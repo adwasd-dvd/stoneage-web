@@ -132,11 +132,23 @@ func residentRecruitmentSlots(e *entity) int {
 
 func (w *World) reportResidentRecruitment(e *entity, state, detail string) {
 	if req := w.residentRecruitments[e]; req != nil {
-		aidResidentID := 0
+		// The button and its caption must name the same responder even
+		// when a different responder just reported progress.
+		var target *entity
+		gap := 0
 		for peer := range req.coming {
-			if w.recruitmentAidAllowed(e, peer) && (aidResidentID == 0 || peer.id < aidResidentID) {
-				aidResidentID = peer.id
+			if need := w.recruitmentAidGap(e, peer); need > 0 && (target == nil || peer.id < target.id) {
+				target, gap = peer, need
 			}
+		}
+		aidResidentID := 0
+		if target != nil {
+			aidResidentID = target.id
+			hint := target.name + " · " + w.recruitmentAidHint(target, gap)
+			if detail != "" {
+				hint += " · " + detail
+			}
+			detail = hint
 		}
 		low, high := summonLevelRange(e, req.tier)
 		req.status = proto.AssistPartyRecruitStatus{State: state, Purpose: req.purpose, Requested: req.count,
@@ -157,14 +169,29 @@ func (w *World) canRequestRecruitmentMedicine(leader, peer *entity) bool {
 }
 
 func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
+	return w.recruitmentAidGap(leader, peer) > 0
+}
+
+func (w *World) recruitmentAidHint(peer *entity, gap int) string {
+	hint := fmt.Sprintf("回复药还差 %d 石币，支援由你决定。", gap)
+	if w.recentRecruitmentAid(peer) {
+		hint += "同村同级的伙伴曾受助买药后入队。"
+	}
+	return hint
+}
+
+func (w *World) recruitmentAidGap(leader, peer *entity) int {
 	if !w.canRequestRecruitmentMedicine(leader, peer) ||
 		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
 		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
 		activeWalkGear(peer).item != nil || !residentRecruiterPresent(leader) || w.recoveryItemSlot(peer) >= 0 {
-		return false
+		return 0
 	}
 	r := peer.aiActor.resident
-	return r.recruitmentLeader == leader && w.now().Before(r.recruitmentFundsUntil) && w.recruitmentMedicineGap(peer) > 0
+	if r.recruitmentLeader != leader || !w.now().Before(r.recruitmentFundsUntil) {
+		return 0
+	}
+	return w.recruitmentMedicineGap(peer)
 }
 
 func (w *World) settleRecruitmentAid(leader, peer *entity, amount int) {
@@ -414,12 +441,13 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 		if !r.recruitmentFundsUntil.IsZero() {
 			return w.now().Before(r.recruitmentFundsUntil)
 		}
-		if w.recruitmentMedicineGap(peer) == 0 {
+		gap := w.recruitmentMedicineGap(peer)
+		if gap == 0 {
 			return false
 		}
 		r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
-		w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
-		w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
+		w.residentTell(peer, leader, w.recruitmentAidHint(peer, gap)+"如愿意帮忙，请在辅助的队伍页核对姓名。")
+		w.reportResidentRecruitment(leader, "gathering", "")
 		w.postRecruitmentAid(peer, leader)
 		return true
 	}

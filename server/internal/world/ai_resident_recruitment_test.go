@@ -640,3 +640,101 @@ func fillAidBag(w *World, peer *entity) {
 		peer.inv[i].QuestReward = true
 	}
 }
+
+func TestResidentRecruitmentAidTarget(t *testing.T) {
+	w, db, _ := setup(t)
+	door := w.fishingResidentCircuit().enterClinic[0]
+	char := newChar(t, db, "队长", fishingVillage, door.x, door.y-1)
+	char.Level, char.Gold = 30, 1000
+	client := &fakeClient{}
+	w.Enter(char, client)
+	done := false
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.adaptiveTraining = true
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		leader := w.players[int(char.ID)]
+		leader.char.Gold = 1000
+		leader.fs |= fsParty
+		leader.fs &^= fsTell
+		if len(w.aiActors.profiles) < aiCompanionProfiles+2 {
+			t.Error("missing responders")
+			return
+		}
+		a := w.spawnAIActor(w.aiActors.profiles[aiCompanionProfiles], leader, 1)
+		b := w.spawnAIActor(w.aiActors.profiles[aiCompanionProfiles+1], leader, 1)
+		if a == nil || b == nil {
+			t.Error("two responders required")
+			return
+		}
+		if a.id > b.id {
+			a, b = b, a
+		}
+		for _, p := range []*entity{a, b} {
+			p.char.Level, p.char.HP = char.Level, -1
+			_, p.char.MP = w.maxHPMP(p)
+			p.aiActor.medic, p.inv = true, &inventory{}
+		}
+		price := w.recruitmentMedicinePrice(a)
+		if price < 2 || w.recruitmentMedicinePrice(b) != price {
+			t.Error("missing reachable quote")
+			return
+		}
+		a.char.Gold = w.residentProtectedGold(a) + price - 1
+		b.char.Gold = w.residentProtectedGold(b) + price - 2
+		w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardHelp, Author: "unrelated-medic", AuthorName: "先例作者", Created: w.now().Unix(), Event: &ResidentBBSEvent{Kind: ResidentBBSEventSupplies, Target: "回复药", Floor: fishingVillage, Level: char.Level, Aid: aidJoined, AidClosed: true}})
+		if reason := w.startResidentRecruitment(leader, 2, "train"); reason != "" {
+			t.Error(reason)
+			return
+		}
+		req := w.residentRecruitments[leader]
+		for _, p := range []*entity{a, b} {
+			if !w.stepResidentRecruitment(p) || !w.recruitmentAidAllowed(leader, p) {
+				t.Error("missing request")
+				return
+			}
+		}
+		lastStatus := func() *proto.AssistPartyRecruitStatus {
+			var last *proto.AssistPartyRecruitStatus
+			for _, m := range client.take() {
+				if status, ok := m.(*proto.AssistPartyRecruitStatus); ok {
+					last = status
+				}
+			}
+			if last == nil || last.AidResidentID != req.status.AidResidentID || last.Detail != req.status.Detail {
+				t.Error("team panel did not receive latest status")
+				return &proto.AssistPartyRecruitStatus{}
+			}
+			return last
+		}
+		check := func(p *entity, gap int, prior bool) {
+			t.Helper()
+			s := lastStatus()
+			if s.AidResidentID != p.id || !strings.Contains(s.Detail, p.name) || !strings.Contains(s.Detail, fmt.Sprintf("差 %d 石币", gap)) || strings.Contains(s.Detail, "同村同级") != prior || strings.Contains(s.Detail, "先例作者") {
+				t.Errorf("button and aid hint disagree: %s", s.Detail)
+			}
+		}
+		check(a, 1, true)
+		w.aiActors.bbs.posts[0].Event.Aid = aidFunded
+		a.char.Gold++
+		w.reportResidentRecruitment(leader, "gathering", "集合中")
+		check(b, 2, false)
+		b.char.Gold += 2
+		w.reportResidentRecruitment(leader, "gathering", "集合中")
+		if s := lastStatus(); s.AidResidentID != 0 || s.Detail != "集合中" || leader.char.Gold != 1000 {
+			t.Error("stale aid or unauthorized payment")
+			return
+		}
+		done = true
+	})
+	if !done || w.Panics() != 0 {
+		t.Fatalf("incomplete scenario: done=%t panics=%d", done, w.Panics())
+	}
+}
