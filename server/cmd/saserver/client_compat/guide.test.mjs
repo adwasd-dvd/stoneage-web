@@ -188,3 +188,16 @@ test("material search keeps personal data out of the public route", () => {
   assert.equal(filterGameGuide(rows,"千年花在哪里打？")[0].script,row.route);
   assert.match(filterGameGuide(rows,"#11899")[0].text,/恩摩摩/);
 });
+
+test("MM stones show hunting sites without promising a ride or a guaranteed roll", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q);
+  assert.deepEqual(find("ＭＭ满石？").map(r => r.stone.floor), [21001,21201,30001,11201]);
+  assert.equal(find("一代 MM 灵石哪里打").length,4);
+  assert.equal(find("二代玛蕾菲雅吃石").length,4);
+  assert.equal(find("火灵石哪里打")[0], find("#19631")[0]);
+  assert.match(find("#19627")[0].text, /30001.*红人龙.*攻击.*19624.*15%.*祖母.*1\/9/);
+  assert.ok(find("满石").every(r => !r.script));
+  assert.equal(gameGuideRows({...doc, stones:undefined}).length,rows.length-4);
+  assert.throws(() => gameGuideRows({...doc, stones:[{...doc.stones[0],floor:0}]}));
+});

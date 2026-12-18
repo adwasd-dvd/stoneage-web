@@ -103,7 +103,14 @@ func TestMarefiaGuideNearby(t *testing.T) {
 	w.Chat(int(c.ID), "near", "二代玛蕾菲雅25级去哪看风景？", 0, 3)
 	for _, event := range client.take() {
 		if msg, ok := event.(*proto.ChatMsg); ok && msg.Channel == "near" && msg.FromID != int(c.ID) && strings.Contains(msg.Text, "5577 或 5578") && strings.Contains(msg.Text, "再对话") && !strings.Contains(msg.Text, "5542") {
-			return
+			w.Do(func() { w.players[int(c.ID)].nextResidentReply = time.Time{} })
+			w.Chat(int(c.ID), "near", "MM满石？", 0, 3)
+			for _, answer := range client.take() {
+				if chat, ok := answer.(*proto.ChatMsg); ok && chat.Channel == "near" && chat.FromID != int(c.ID) && strings.Contains(chat.Text, "19624") && strings.Contains(chat.Text, "11201") && strings.HasSuffix(chat.Text, "看坐标。") {
+					return
+				}
+			}
+			t.Fatal("missing or clipped stone reply")
 		}
 	}
 	t.Fatal("missing generation-specific reply")

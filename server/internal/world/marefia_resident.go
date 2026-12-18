@@ -16,21 +16,12 @@ func (w *World) residentNecklaceTarget(e *entity, it *Item) (slot, gain int) {
 		it.QuestReward || w.residentProtectedItem(def) || e.char.Trans == 0 && e.char.Level < def.Level {
 		return -1, 0
 	}
-	mods := necklaceMods(it)
 	slot = -1
-candidates:
 	for i, p := range e.pets.Pets {
 		if !petIsMarefia(p) || p.Level >= 74 || p.Owner != e.char.ID || p.HP <= 0 || p.Guard || p.Away || p.CommissionID != 0 || p.MailItem != nil || p.incubating() {
 			continue
 		}
-		total := 0
-		for k, old := range p.Alloc {
-			delta := clamp(old+mods[k], 0, 50) - old
-			if delta < 0 {
-				continue candidates
-			}
-			total += delta
-		}
+		total := necklaceGain(p, it)
 		if total > gain {
 			slot, gain = i, total
 		}
