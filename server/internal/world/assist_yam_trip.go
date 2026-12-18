@@ -205,6 +205,26 @@ func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
 
 func (w *World) yamTripEntry(e *entity) proto.AssistScript { a, _ := w.yamTripPlan(e); return a }
 
+// After the mine, normal field care can leave the battle pet below
+// the bridge's 90% threshold. Only spend medicine if health is the
+// missing condition for the walk. The next decision still ranks the trip.
+func (w *World) prepareYamBridge(e *entity) bool {
+	if e.floor != 10605 || !w.hasItem(e, 2474) || !w.residentIslandQuestAvailable(e) ||
+		!w.residentBattlePetAvailable(e, e.pets.Battle) || w.sotBridgeCanPass(e) {
+		return false
+	}
+	probe, pets := *e, *e.pets
+	pet := *w.petAt(e, e.pets.Battle)
+	probe.pets = &pets
+	pets.Pets[pets.Battle] = &pet
+	probe.char.HP, _ = w.maxHPMP(e)
+	pet.HP = w.petMaxHP(&pet)
+	if trip, score := w.residentYamTrip(&probe); score <= 0 || len(trip.MaterialIDs) != 0 {
+		return false
+	}
+	return w.recoverWithAssist(e, fieldRecovery{healHP: 90, petHP: 90, separateRideHP: true, medicine: true})
+}
+
 func (w *World) residentYamTrip(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
 	if !e.eventDone(9) || !e.eventDone(38) || !w.hasItem(e, 2474) || !w.residentIslandQuestReady(e) || residentHasFreight(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: yamTripID}) {

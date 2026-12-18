@@ -28,7 +28,7 @@ func TestNorthCResident(t *testing.T) {
 }
 func TestNorthDResident(t *testing.T) { checkSOTSignupTrip(t, 1, []string{"north"}) }
 func TestSOTDRegistration(t *testing.T) {
-	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
+	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth", "clinic", "pet-care", "hero-care"})
 }
 func TestSOTCRegistration(t *testing.T) {
 	checkSOTSignupTrip(t, 0, []string{"flight", "walk", "wild", "growth", "reload", "katan", "sa"})
@@ -159,11 +159,24 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 			if mode == "wild" {
 				w.Rules.EncounterRate = 1
 			}
-			if mode == "growth" {
+			if mode == "growth" || mode == "clinic" || mode == "pet-care" || mode == "hero-care" {
 				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 140, 62, 90, 70
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
 				pet.Vital, pet.Str, pet.Dex = 9000, 13000, 7000
+				// Vary real guard damage. The original pair can now reach Marina
+				// above the 80% clinic threshold, so retain both outcomes.
+				switch mode {
+				case "clinic":
+					pet.Vital = 8000
+				case "pet-care":
+					pet.Vital = 6500
+				case "hero-care":
+					pet.Vital = 10000
+				}
+				if mode == "hero-care" || mode == "pet-care" {
+					items = append(items, 1507, 1507)
+				}
 				pet.HP = w.petMaxHP(pet)
 			}
 			for _, id := range items {
@@ -202,7 +215,7 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 			last := ""
 			stage := 0
 			wild := 0
-			clinic := false
+			clinic, fieldCare := false, false
 			freePetCare := false
 			abuSpend := 0
 			reloaded := map[int]bool{}
@@ -270,7 +283,13 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 								t.Fatal("spent party feather")
 							}
 						}
-						if branch == 1 && mode == "growth" && !clinic {
+						if (mode == "hero-care" || mode == "pet-care") && !fieldCare {
+							t.Fatal("no field treatment at D11 landing")
+						}
+						if branch == 1 && mode == "growth" && clinic {
+							t.Fatal("unnecessary clinic visit")
+						}
+						if branch == 1 && mode == "clinic" && !clinic {
 							t.Fatal("clinic not exercised")
 						}
 						if mode == "reload" && (!reloaded[2] || !reloaded[11] || !reloaded[10402] || !reloaded[9] || !reloaded[13]) {
@@ -318,7 +337,15 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 				if audit {
 					bag = *e.inv
 				}
+				checkCare := (mode == "hero-care" || mode == "pet-care") && sotVictoryLanding(e) && w.belowEncounterHP(e, 65)
+				doses := w.countItem(e, 1507)
 				w.stepAIResident(e)
+				if checkCare && w.countItem(e, 1507) < doses {
+					if !sotVictoryLanding(e) || w.countItem(e, 1507) != doses-1 {
+						t.Fatal("moved or spent extra medicine during care")
+					}
+					fieldCare = true
+				}
 				if audit && before > e.char.Gold {
 					spent := before - e.char.Gold
 					if !checkSOTAbuSpend(w, e, bag, spent) {

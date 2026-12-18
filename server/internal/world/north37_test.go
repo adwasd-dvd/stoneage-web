@@ -336,6 +336,13 @@ func north37Resident(t *testing.T, flower, six bool) {
 			if stage == 9 {
 				checkNorth37MengEnd(t, w, e)
 			}
+			if stage == 11 && !w.sotBridgeCanPass(e) {
+				before := w.countItem(e, 1507)
+				w.stepAIResident(e)
+				if !w.sotBridgeCanPass(e) || w.countItem(e, 1507) != before-1 {
+					t.Fatal("missing bridge preparation")
+				}
+			}
 			if stage == 15 {
 				checkNorth37Awards(t, w, e, 35000)
 				return

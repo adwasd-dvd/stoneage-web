@@ -1638,6 +1638,15 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
 	}
+	// Keep the exact post-guard landing until the resident can rank
+	// the walk to D11. Ordinary pet care only starts below half HP.
+	if sotVictoryLanding(e) && w.residentIslandQuestAvailable(e) && !residentHasFreight(e) &&
+		w.belowEncounterHP(e, 65) && w.sotDWalkAllowed(e, sotDThieves) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+		return true
+	}
+	if w.prepareYamBridge(e) {
+		return true
+	}
 	// The approach task releases field care at the third floor.
 	if e.floor >= 31603 && e.floor <= 31610 && w.aiActors.adaptiveTraining && w.belowEncounterHP(e, 65) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
 		return true
