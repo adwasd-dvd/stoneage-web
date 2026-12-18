@@ -12025,5 +12025,36 @@
         "Target": {"Action": "exchange", "Floor": 3305, "At": [15, 14], "NPC": "sainasu/event/nevent02_3"}
       }
     ]
+  },
+  {
+    "ID": "salt-merchant",
+    "Title": "盐矿 · 从地城到盐商比兹",
+    "Source": "3.0 盐矿接任务两稿，eden2/salt/salt86_01、salt86_02",
+    "Event": 86, "EntryEvent": 81, "RunMinutes": 40, "Level": 91, "Solo": true, "EscapeWild": true,
+    "Reward": {"Unlock": "可回沙尔特处接寻药委托"},
+    "Stage": [
+      {"Phase": "accept", "Title": "向地城沙尔特打听岩盐", "DialogueType": "request", "DialogueEvent": 86,
+       "Require": {"Finished": 81, "NotActive": 86, "NotFinished": 86},
+       "Target": {"Floor": 7109, "At": [14,12], "Action": "exchange", "NPC": "add80/eden2/salt/salt86_01"},
+       "Travel": [
+         {"Floor": 7112, "At": [13,1], "Action": "walk", "To": 7108},
+         {"Floor": 7108, "At": [0,7], "Action": "walk", "To": 7109}
+       ]},
+      {"Phase": "submit", "Title": "向伊甸盐商比兹问清委托", "DialogueType": "exchange", "DialogueEvent": 86,
+       "Require": {"Active": 86, "Finished": 81, "NotFinished": 86},
+       "Target": {"Floor": 7019, "At": [9,8], "Action": "exchange", "NPC": "add80/eden2/salt/salt86_02"},
+       "Travel": [
+         {"Floor":7109,"At":[28,17],"Action":"walk","To":7108},
+         {"Floor":7108,"At":[14,14],"Action":"walk","To":7112},
+         {"Floor":7112,"At":[13,29],"Action":"walk","To":7100,"Checkpoints":[[10,6],[4,10],[6,15],[10,20],[13,26]]},
+         {"Floor":7100,"At":[12,29],"Action":"walk","To":708},
+         {"Floor":708,"At":[384,388],"Action":"walk","To":701,"Checkpoints":[[142,193],[130,206],[117,216],[109,230],[97,243],[84,257],[70,267],[63,282],[52,294],[40,307],[32,324],[40,340],[49,355],[64,365],[84,368],[108,371],[121,371],[145,371],[163,372],[182,372],[203,372],[224,372],[245,372],[262,372],[284,372],[305,372],[326,372],[347,372],[366,376],[379,380],[384,387]]},
+         {"Floor":701,"At":[393,225],"Action":"walk","To":60004,"Checkpoints":[[385,30],[387,51],[386,62],[386,78],[383,98],[384,119],[384,140],[386,160],[388,180],[389,199],[388,221]]},
+         {"Floor":60004,"At":[48,36],"Action":"walk","To":60003,"Checkpoints":[[14,6],[36,6],[44,19],[45,36]]},
+         {"Floor":60003,"At":[48,8],"Action":"walk","To":700,"Checkpoints":[[7,34],[24,26],[39,17]]},
+         {"Floor":700,"At":[97,224],"Action":"walk","To":7000,"Checkpoints":[[50,213],[68,220],[86,224]]},
+         {"Floor":7000,"At":[61,60],"Action":"walk","To":7019,"Checkpoints":[[20,116],[22,102],[31,98],[43,93],[50,82],[58,73],[61,62]]}
+       ]}
+    ]
   }
 ]
