@@ -107,17 +107,25 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	if e.floor == 999 || e.party != nil && e.party.leader() != nil && e.party.leader().bus != nil {
 		return "", progress + "请等航班到站。"
 	}
+	if offerReturn && e.floor == 3000 && m.Level == 40 && m.LimitLevel == 40 && m.TempNo == transPetRebel && m.EnemyID == 1479 && w.airportFeatherSlot(e) >= 0 && !w.hasItem(e, 13063) {
+		if reason := w.forestShortage(e); reason != "" {
+			progress += reason
+		}
+		if a, q := w.kelEntry(e); a.ID != "" && q.forest {
+			return a.ID, progress + a.Purpose
+		}
+	}
 	if a, _ := w.blueEntry(e); a.ID != "" {
 		return a.ID, progress + a.Purpose
 	}
 	if a, q := w.mmFordSupplyEntry(e); a.ID != "" {
 		// Already supplied players may take the cave walk directly. The
 		// optional shopping order remains available from the catalog.
-		if q.cap == 45 && e.floor == 5000 && !isResident(e) && (!offerReturn || q.feather == 0 && q.energy == 0 && w.kelDoses(e) >= campDoses) {
+		if (q.cap == 45 || q.cap == 50) && e.floor == 5000 && !isResident(e) && (!offerReturn || q.feather == 0 && q.energy == 0 && w.kelDoses(e) >= campDoses) {
 			if q.stored {
 				progress += fordStoredAdvice
 			}
-			return mmFordWalk, progress + practiceTripFor(45).training()
+			return mmFordWalk, progress + practiceTripFor(q.cap).training()
 		}
 		return a.ID, progress + a.Purpose
 	}

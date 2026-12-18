@@ -137,7 +137,7 @@ func (w *World) stepBlueStock(e *entity, t *playerAssistTask) {
 // Only autonomous residents may sell surplus status meat. Retain the
 // usual supply reserve and stop as soon as the next purchases fit.
 func (w *World) blueSale(e *entity, pet *Pet) residentShopOffer {
-	if !isResident(e) || !w.aiActors.adaptiveTraining || w.freeBagSlots(e) >= 5+max(0, blueDoseTarget(pet)-w.kelDoses(e)) {
+	if !isResident(e) || !w.aiActors.adaptiveTraining || w.freeBagSlots(e) >= 5+max(0, fordDoseTarget(pet)-w.kelDoses(e)) {
 		return residentShopOffer{}
 	}
 	slot := w.residentOverflowMatching(e, false, func(id int) bool { return id == 1247 || id == 1248 })
@@ -163,7 +163,3 @@ func (w *World) supplyDoor(e *entity, t *playerAssistTask, x, y, to int) bool {
 	w.walkPlayerAssistRoute(e, t, activities.Route{Floor: e.floor, At: activities.Point{x, y}, To: to, Action: "walk"}, aiWaypoint{x: x, y: y, exitFloor: to})
 	return true
 }
-
-// The 30104 replay exhausted twelve doses at level 43. Budget four
-// single-target heals per remaining level, with room for the last fight.
-func blueDoseTarget(m *Pet) int { return 4 * (45 - m.Level) }

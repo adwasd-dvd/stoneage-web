@@ -22,12 +22,12 @@ type mmFordOrder struct {
 func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 + q.energy*375 }
 
 func (q mmFordOrder) description() string {
-	if q.cap == 45 {
+	if q.cap == 45 || q.cap == 50 {
 		hint := ""
 		if q.stored {
 			hint = fordStoredAdvice
 		}
-		return hint + fmt.Sprintf("蓝洞前准备下次用的福村羽毛 ×%d，体力药 ×%d，气力药 ×%d，共 %d 石币。", q.feather, q.doses, q.energy, q.total())
+		return hint + fmt.Sprintf("练级前准备下次用的福村羽毛 ×%d，体力药 ×%d，气力药 ×%d，共 %d 石币。", q.feather, q.doses, q.energy, q.total())
 	}
 	if q.total() == 0 {
 		return "从店内返回福村，再继续前往奇努伊。"
@@ -57,8 +57,8 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		return q, false
 	}
 	slot, m, block := journeyPet(e)
-	if block == "" && fordStage(e, m) && m.LimitLevel == 45 && m.EnemyID == 1479 && w.blueTicket(e) >= 0 && fordTripFor(45).allowed(e) && !w.groundMarefia(e) {
-		q.pet, q.cap, q.level = m, 45, m.Level
+	if block == "" && fordStage(e, m) && (m.LimitLevel == 45 || m.LimitLevel == 50) && m.EnemyID == 1479 && fordTripFor(m.LimitLevel).ticket(w, e) >= 0 && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
+		q.pet, q.cap, q.level = m, m.LimitLevel, m.Level
 		room := max(0, w.freeBagSlots(e)-3)
 		cash := e.char.Gold
 		if isResident(e) {
@@ -75,7 +75,7 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 			room--
 			cash -= 375
 		}
-		q.doses = max(0, min(room, blueDoseTarget(m)-w.kelDoses(e), cash/75))
+		q.doses = max(0, min(room, fordDoseTarget(m)-w.kelDoses(e), cash/75))
 		if q.feather > 0 && w.mmFordGoods(13065).shop == nil || q.energy > 0 && w.mmFordGoods(1512).shop == nil || q.doses > 0 && w.mmFordGoods(1501).shop == nil {
 			return q, false
 		}
@@ -116,8 +116,8 @@ func (w *World) mmFordSupplyEntry(e *entity) (proto.AssistScript, mmFordOrder) {
 	if !ok || q.total() == 0 && e.floor == 5000 {
 		return proto.AssistScript{}, mmFordOrder{}
 	}
-	if q.cap == 45 {
-		return proto.AssistScript{ID: mmFordSupply, Native: true, Title: "MM · 蓝洞前福村补给", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"购买蓝洞前补给", "回福村继续练级"}}, q
+	if q.cap == 45 || q.cap == 50 {
+		return proto.AssistScript{ID: mmFordSupply, Native: true, Title: "MM · 练级前福村补给", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"购买练级前补给", "回福村继续练级"}}, q
 	}
 	return proto.AssistScript{ID: mmFordSupply, Native: true, Title: mmFordSupplyTitle, Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"核对库存和机票钱", "按缺口在福村购买", "返回福村继续乘机"}}, q
 }
@@ -147,7 +147,7 @@ func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {
 		case q.doses > 0 || q.energy > 0:
 			door(48, 47, 5005)
 		default:
-			if q.cap == 45 {
+			if q.cap == 45 || q.cap == 50 {
 				w.finishPlayerAssistTask(e, "done", "已回福村，按进度继续练级。")
 				return
 			}
@@ -201,7 +201,7 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp {
 		return nil
 	}
-	if q.cap == 45 {
+	if q.cap == 45 || q.cap == 50 {
 		slot, _, _ := journeyPet(e)
 		if e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
 			return nil
@@ -234,3 +234,7 @@ const fordStoredAdvice = "福村单人羽毛（13065）已寄放，请按行程�
 func (w *World) storedFordFeather(e *entity) bool {
 	return !w.hasItem(e, 13065) && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0
 }
+
+// The 30104 replay exhausted twelve doses at level 43. Budget four
+// single-target heals per remaining level, with room for the last fight.
+func fordDoseTarget(m *Pet) int { return 4 * (m.LimitLevel - m.Level) }

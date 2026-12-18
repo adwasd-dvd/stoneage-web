@@ -1016,7 +1016,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			t.Fatal("resident stop", jaja, fights, e.floor, e.x, e.y, e.aiActor.goal, m.LimitLevel, e.pets.Battle)
 		}
 		w, e = reloadPracticeResident(t, w, e, &now)
-		if e == nil || e.floor != k.floor || e.pets.Battle != 2 || w.countItem(e, 13063) != remaining || w.countItem(e, 13061) != remaining || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) {
+		if e == nil || e.floor != k.floor || e.pets.Battle != 2 || w.countItem(e, 13063) != 1 || w.countItem(e, 13061) != remaining || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) {
 			t.Fatal("lost resident stop", k.level)
 		}
 		m = e.pets.Pets[slot]
@@ -1033,19 +1033,22 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	}
 	checkBlueDeparture(t, w, e, e.pets.Pets[slot])
 	startGold := e.char.Gold
+	if startGold != 24520-2000 {
+		t.Fatal("forest ticket charge", startGold)
+	}
 	startMeat := w.countItem(e, 1247) + w.countItem(e, 1248)
 	sold, bought, stocked := false, false, false
 	m = e.pets.Pets[slot]
 	trained, visited, departed := false, false, false
 	injured, healed, low := false, false, false
 	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
-		if e.floor == 3400 && m.Level == 40 && w.freeBagSlots(e) == 25 && e.char.Gold == startGold+2400 {
-			sold = startMeat-w.countItem(e, 1247)-w.countItem(e, 1248) == 21 && w.countItem(e, 1247) >= 4 && w.countItem(e, 1248) >= 4
+		if e.floor == 3400 && m.Level == 40 && w.freeBagSlots(e) == 25 && e.char.Gold == startGold+2520 {
+			sold = startMeat-w.countItem(e, 1247)-w.countItem(e, 1248) == 22 && w.countItem(e, 1247) >= 4 && w.countItem(e, 1248) >= 4
 		}
-		if e.floor == 5000 && w.blueTicket(e) >= 0 && !w.hasItem(e, 13065) && e.char.Gold == startGold+2400-2000 {
+		if e.floor == 5000 && w.blueTicket(e) >= 0 && !w.hasItem(e, 13065) && e.char.Gold == startGold+2520-2000 {
 			bought = true
 		}
-		if e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == startGold+2400-2000-3875 {
+		if e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == startGold+2520-2000-3875 {
 			stocked = true
 		}
 		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
@@ -1074,6 +1077,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				t.Fatal("spent supplies without energy recovery")
 			}
 		}
+		// Simulate a missing forest route at the blue cave. The resident must
+		// keep both tickets until a reload restores the normal route library.
+		if !visited && e.floor == 21201 {
+			delete(w.importedAssistRoutes, fordTripFor(50).walk)
+		}
 		visited = visited || e.floor == 21201
 		if e.floor == 3400 && trained {
 			if m.Level != 45 || e.pets.Battle != 2 {
@@ -1084,6 +1092,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		now = now.Add(time.Second)
 		e.stepTokens = StepBurst
 		w.tickPlayerAssistTasks()
+		if m.LimitLevel == 50 {
+			break
+		}
 		w.stepAIActors(now, true, false, false)
 		if e.fight != nil {
 			room := e.fight.room
@@ -1110,9 +1121,15 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {
 		t.Fatal("lost 45/50")
 	}
+	if w.countItem(e, 13063) != 1 || w.countItem(e, 1501) != 5 || e.char.Gold != 19165 {
+		t.Fatal("lost forest supplies", w.countItem(e, 13063), w.countItem(e, 1501), e.char.Gold)
+	}
 	for _, trip := range fordTrips[1:] {
 		site := trip.site()
-		if trip.cap >= 65 {
+		spare := 0
+		if trip.cap == 50 {
+			spare = 1 // Restock the next Ford ticket on the way to the forest.
+		} else if trip.cap >= 65 {
 			stageFord(w, e, 13067)
 		} else {
 			stageFord(w, e, trip.item)
@@ -1257,6 +1274,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		woke := false
 		var alloc [4]int
 		mineHurt, challenged := false, false
+		forestStocked := false
 
 		visited, trained, departed = false, false, false
 		steps := 40000
@@ -1264,6 +1282,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			steps = 60000
 		}
 		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
+			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-2000-375-15*75 {
+				forestStocked = true
+			}
 			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
 				// Simulate a hit on approach above the ordinary care threshold.
 				hp, _ := w.maxHPMP(e)
@@ -1352,12 +1373,15 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 && !challenged {
 			t.Fatal("missed mine guard approach")
 		}
+		if trip.cap == 50 && (!forestStocked || w.hasItem(e, 1512) || !w.hasItem(e, 13064)) {
+			t.Fatal("forest stock or recovery", forestStocked, e.char.Gold)
+		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
-		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != min(trip.cap+5, 79) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != min(trip.cap+5, 79) || w.countItem(e, 13065) != spare || w.hasItem(e, trip.item) {
 			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
 		}
 		w, e = reloadPracticeResident(t, w, e, &now)
-		if e == nil || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) || w.hasItem(e, site.item) || trip.cap >= 65 && w.countItem(e, 19688) != 3 {
+		if e == nil || !w.hasItem(e, 19624) || w.countItem(e, 13065) != spare || w.hasItem(e, trip.item) || trip.cap != 50 && w.hasItem(e, site.item) || trip.cap >= 65 && w.countItem(e, 19688) != 3 {
 			t.Fatal("lost trip", trip.cap)
 		}
 		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || pet.Owner != e.char.ID || pet.Alloc != alloc {

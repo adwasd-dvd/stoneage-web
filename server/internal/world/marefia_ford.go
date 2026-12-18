@@ -88,9 +88,18 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 		return w.danaPracticeHint(e, practiceTripFor(m.LimitLevel))
 	}
 	fordAdvice := practiceTripFor(m.LimitLevel).training()
-	if m.LimitLevel == 45 && w.storedFordFeather(e) {
+	if m.LimitLevel == 50 && w.jajaFeather(e) < 0 {
+		fordAdvice = w.kelReturnShortage(e, 1) + fordAdvice
+		if e.floor == 21201 || e.floor == fishingElderHouse || e.floor == fishingVillage {
+			return "", fordAdvice
+		}
+	}
+	if (m.LimitLevel == 45 || m.LimitLevel == 50) && w.storedFordFeather(e) {
+		if m.LimitLevel == 50 && (e.floor == 21201 || e.floor == fishingElderHouse || e.floor == fishingVillage) {
+			return "", fordStoredAdvice + fordAdvice
+		}
 		fordAdvice = fordStoredAdvice + fordAdvice
-		if e.floor == 3300 || e.floor == 3400 || e.floor == 200 {
+		if m.LimitLevel == 45 && (e.floor == 3300 || e.floor == 3400 || e.floor == 200) {
 			return "", fordStoredAdvice + blueStockAdvice
 		}
 	}
@@ -99,6 +108,9 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 			return "", "奇喀喀单人羽毛（13066）已寄放，请先取票。"
 		}
 		if e.floor == 3300 || e.floor == 200 || e.floor == 3400 {
+			if e.char.Gold < 2000 {
+				return "", "当前余额不足。" + blueStockAdvice
+			}
 			return "", "请先确认人物满 65 级并完成成人礼，留一个空格，带上福村单人羽毛。" + blueStockAdvice
 		}
 	}
@@ -180,8 +192,10 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	if trip.cap == 45 && (e.floor == 3300 || e.floor == 3400) && w.blueTicket(e) < 0 {
 		return nil, ""
 	}
-	blueDeparture := trip.cap == 45 && (e.floor == 3400 || e.floor == 3300) && w.blueTicket(e) >= 0
-	if !fordStage(e, m) || !blueDeparture && w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, site.walk, site.village, site.floor) {
+	// The departure switch below narrows the eligible origin floors.
+	supplyDeparture := trip.cap == 45 && (e.floor == 3300 || e.floor == 3400) ||
+		trip.cap == 50 && (e.floor == trip.previous() || e.floor == fishingElderHouse || e.floor == fishingVillage)
+	if !fordStage(e, m) || !supplyDeparture && w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, site.walk, site.village, site.floor) {
 		return nil, ""
 	}
 	at := *e
@@ -200,7 +214,10 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 			return nil, ""
 		}
 		landing := afterPracticeFlight(e, ticket, site.village, site.x, site.y)
-		if blueDeparture {
+		if supplyDeparture {
+			if trip.cap == 50 && !w.fordReturnReady(&landing, trip, m) {
+				return nil, ""
+			}
 			// The next action can be restocking, not the walk to the cave.
 			// Check that exact action on the projected bag after spending the ticket.
 			q, ok := w.mmFordQuote(&landing)
