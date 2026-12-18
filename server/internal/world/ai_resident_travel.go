@@ -594,6 +594,12 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		case script.RequiredEvent != 0 && !e.eventDone(script.RequiredEvent):
 			reject(script.Title, "尚未完成原生前置任务")
 			continue
+
+		// The outdoor training detour traverses the same seven cave
+		// floors even when the resident takes the paid sea passage.
+		case script.ID == "giiru-forde-training" && r.nativeRouteID == "" && w.quarryTrainingUnsafe(e):
+			reject(script.Title, quarrySafetyAdvice)
+			continue
 		case w.residentDownBlocked(e, script.Destination.Encounter):
 			reject(script.Title, residentDownBlockReason)
 			continue

@@ -65,6 +65,9 @@ func (w *World) takeResidentFordeFeather(e *entity) bool {
 	}
 
 	slot, feather := w.residentScriptNamedItem(e, fordeFeather)
+	if feather != nil && w.reserveQuarryFeather(e, slot) {
+		return false
+	}
 	def := w.itemDef(feather)
 	var offer residentSupplyPurchase
 	if def == nil {
