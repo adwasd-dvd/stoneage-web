@@ -1136,3 +1136,39 @@ func TestCaptureStorageFordMount(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentMountFlightDefersIntermediateSave(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		w.saveAIActor(e)
+		p := e.aiActor
+		start := p.char.Floor
+		if start == 5000 {
+			t.Fatal("unexpected landing")
+		}
+		ok := w.settleMountFlight(e, func() bool {
+			e.floor = 5000
+			w.save(e)
+			if p.char.Floor != start {
+				t.Error("persisted landing before debit")
+			}
+			w.itemsChanged(e)
+			if p.char.Floor != start {
+				t.Error("persisted inventory before cursor")
+			}
+			return true
+		})
+		if !ok || p.settlingMountFlight || p.char.Floor != 5000 {
+			t.Error("missing settlement")
+		}
+		if w.settleMountFlight(e, func() bool { return false }) || p.settlingMountFlight {
+			t.Error("failed use left save guard active")
+		}
+		e.floor = start
+		w.save(e)
+		if p.char.Floor != start {
+			t.Error("later save lost")
+		}
+	})
+}

@@ -116,3 +116,18 @@ func (w *World) fordMountDeparture(e *entity, p *activities.Script) bool {
 	feather, price := w.residentScriptFeatherQuote(&probe, 5000)
 	return feather != nil && price <= w.residentDiscretionaryGold(&probe)
 }
+
+// warpForAny saves the landing before applyWarpItem consumes the ticket.
+// Both calls are synchronous. Publish just the settled state, including
+// the interpreter's next instruction. A failed use keeps the old cursor.
+func (w *World) settleMountFlight(e *entity, apply func() bool) bool {
+	p := e.aiActor
+	p.settlingMountFlight = true
+	defer func() { p.settlingMountFlight = false }()
+	if !apply() {
+		return false
+	}
+	p.settlingMountFlight = false
+	w.saveAIActor(e)
+	return true
+}

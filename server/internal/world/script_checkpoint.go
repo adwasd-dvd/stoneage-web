@@ -199,15 +199,6 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 	if !residentScriptCheckpointable(run) {
 		return nil
 	}
-	// A warp consumes its feather and saves inventory inside useitem,
-	// before the interpreter advances. The reviewed single-flight hunts
-	// have already landed here. Advance the snapshot only, never the run.
-	if e.floor == 5000 && fordMountSource(run.entryID) != "" && run.script.ID == run.entryID &&
-		run.pc >= 0 && run.pc < len(run.script.Code) && slices.Equal(run.script.Code[run.pc], []string{"useitem", "feather:5000"}) {
-		landed := *run
-		landed.pc++
-		run = &landed
-	}
 	frames := make([]scriptCheckpointFrame, 0, len(run.stack)+1)
 	for _, frame := range append(slices.Clip(run.stack), run.residentScriptFrame) {
 		if frame.script == nil || frame.script.ID == "" {
