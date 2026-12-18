@@ -51,7 +51,9 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 			continue
 		}
 		if p.Author == actor.key || p.Readers[actor.key] != "" || p.CrossChecks[actor.key] != "" || len(p.CrossChecks) >= residentBBSRing {
-			return
+			// Only this post is ineligible. A different author may
+			// still have a comparable report in the freshness window.
+			continue
 		}
 		if p.CrossChecks == nil {
 			p.CrossChecks = make(map[string]string)
