@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -434,6 +435,33 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	}
 	open := proto.AssistPartyRecruit{Action: "aid", ResidentID: peerID}
 	w.AssistPartyRecruit(id, open)
+	price := 0
+	w.Do(func() {
+		peer := w.players[peerID]
+		price = w.recruitmentMedicinePrice(peer)
+		if price <= 0 || price > residentRecruitmentAidMax || peer.char.Gold != 0 || w.recoveryItemSlot(peer) >= 0 {
+			t.Fatal("missing or mutating medicine quote")
+		}
+		village, clinic := w.floors[fishingVillage], w.floors[fishingClinic]
+		w.floors[fishingVillage], w.floors[fishingClinic] = nil, nil
+		empty := w.recruitmentMedicinePrice(peer)
+		w.floors[fishingVillage], w.floors[fishingClinic] = village, clinic
+		if empty != 0 {
+			t.Fatal("quoted absent pharmacy")
+		}
+	})
+	quoted := false
+	for _, m := range client.take() {
+		if chat, ok := m.(*proto.ChatMsg); ok && strings.Contains(chat.Text, fmt.Sprintf("最低 %d 石币", price)) {
+			quoted = true
+			if strings.Contains(chat.Text, "论坛") {
+				t.Error("pending post treated as success")
+			}
+		}
+	}
+	if !quoted {
+		t.Error("no private price message")
+	}
 	w.Trade(id, "gold", 0, residentRecruitmentAidMax+1)
 	w.Do(func() {
 		leader, peer := w.players[id], w.players[peerID]
@@ -521,6 +549,41 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 				stocked = true
 			}
 		}
+		if offer.price != price {
+			t.Errorf("quoted %d bought %d", price, offer.price)
+		}
+		t.Logf("quoted=%d bought=%d stage=%s", price, offer.price, post.Event.Aid)
+		if w.recentRecruitmentAid(peer) {
+			t.Error("read own precedent")
+		}
+		reader, profile := *peer, *peer.aiActor
+		profile.key = "another-reader"
+		reader.aiActor = &profile
+		if !w.recentRecruitmentAid(&reader) {
+			t.Error("peer did not see verified precedent")
+		}
+		reader.char.Level++
+		if w.recentRecruitmentAid(&reader) {
+			t.Error("wrong level")
+		}
+		reader.char.Level--
+		reader.floor++
+		if w.recentRecruitmentAid(&reader) {
+			t.Error("wrong map")
+		}
+		reader.floor--
+		for _, stage := range []string{"", aidFunded, aidStocked} {
+			post.Event.Aid = stage
+			if w.recentRecruitmentAid(&reader) {
+				t.Errorf("accepted incomplete %s", stage)
+			}
+		}
+		post.Event.Aid = aidJoined
+		now = now.Add(residentBBSFresh)
+		if w.recentRecruitmentAid(&reader) {
+			t.Error("expired precedent")
+		}
+		now = now.Add(-residentBBSFresh)
 		checkReceipts(peer, 4)
 		if !stocked || post.Event.Aid != aidJoined || !post.Event.AidClosed || post.Scored || len(w.aiActors.bbs.posts) != 1 {
 			t.Errorf("missing forum receipts stocked=%t event=%+v", stocked, post.Event)
