@@ -1759,8 +1759,17 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
 	// A player can move onto the last cell after the path was cached.
-	if goal.x == nx && goal.y == ny && w.waitForAssistTile(e, task, route, goal) {
-		return
+	if goal.x == nx && goal.y == ny {
+		if w.waitForAssistTile(e, task, route, goal) {
+			return
+		}
+		// A resident retry can also outlive its path check. Recheck the
+		// direct walk's last tile before moving and crediting the arrival.
+		if q := task.help.progress; q != nil && q.plan.plainWalk && q.goal == goal &&
+			isResident(e) && !w.residentWalkable(e, nx, ny) {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, fmt.Sprintf("目标格 (%d,%d) 有障碍，请核对后继续", nx, ny))
+			return
+		}
 	}
 	// A guard can return while following a cached path.
 	if task.training != nil {

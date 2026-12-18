@@ -526,6 +526,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice               string
 		openAtRequest, openAtReply bool
+		afterMove                  string
 	}{
 		{name: "blocked check", choice: "check"},
 		{name: "blocked retry", choice: "retry"},
@@ -533,6 +534,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "cleared retry", choice: "retry", openAtReply: true},
 		{name: "blocked again", choice: "retry", openAtRequest: true},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
+		{name: "blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "npc"},
+		{name: "shared after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "resident"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -628,7 +631,15 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				if expectRetry {
-					checkResidentWalkRetry(t, w, e, task, request, &now, gold)
+					var obstacle *entity
+					switch tc.afterMove {
+					case "npc":
+						obstacle = blocker
+					case "resident":
+						obstacle = &entity{id: blocker.id, kind: "player", floor: blocker.floor, x: blocker.x, y: blocker.y,
+							aiActor: &aiActorProfile{resident: &aiResident{}}}
+					}
+					checkResidentWalkRetry(t, w, e, task, request, &now, gold, obstacle)
 					return
 				}
 				if e.assistTask != task || task.state != "paused" || task.help.request == nil || task.help.request.choice != "keep" ||
@@ -666,22 +677,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if !changed || t.Failed() {
 					return
 				}
-				// A later walk can succeed without executing the stale reply.
-				delete(w.floors[blocker.floor], blocker.id)
-				now = now.Add(residentSharedAssistCooldown)
-				if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) ||
-					e.assistTask == nil || e.assistTask == task || r.sharedAssist == nil || r.sharedAssist.task != e.assistTask {
-					t.Error("expected a new walk after handback and cooldown")
-					return
-				}
-				next := e.assistTask
-				tickHelpWalk(w, e, next, &now)
-				if next.result().State != assistTaskCompleted || e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != checkpoint.Target ||
-					w.stepResidentSharedAssist(e) || r.sharedAssist != nil || residentHistoryCount(e.aiActor, program.Title) != 2 ||
-					task.result().Reason != assistReasonStopped || task.training.step != checkpoint.Step || task.help.progress != nil ||
-					next.help.calls != 0 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
-					t.Errorf("fresh walk must finish without credit to the old diagnosis: %+v %+v", next.result(), w.aiActors.scriptHelp)
-				}
+				checkFreshResidentWalk(t, w, e, task, blocker, &now, gold, checkpoint, want)
 			})
 			if w.Panics() != 0 {
 				t.Fatal("recovered panic during path recheck")
@@ -690,7 +686,29 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	}
 }
 
-func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int) {
+// A later walk must finish without giving credit to the previous request.
+func checkFreshResidentWalk(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, now *time.Time, gold int, checkpoint assistHelpCheckpoint, want ScriptHelpStatus) {
+	t.Helper()
+	program := task.training.destination.program
+	r := e.aiActor.resident
+	delete(w.floors[blocker.floor], blocker.id)
+	*now = now.Add(residentSharedAssistCooldown)
+	if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) ||
+		e.assistTask == nil || e.assistTask == task || r.sharedAssist == nil || r.sharedAssist.task != e.assistTask {
+		t.Error("expected a new walk after handback and cooldown")
+		return
+	}
+	next := e.assistTask
+	tickHelpWalk(w, e, next, now)
+	if next.result().State != assistTaskCompleted || e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != checkpoint.Target ||
+		w.stepResidentSharedAssist(e) || r.sharedAssist != nil || residentHistoryCount(e.aiActor, program.Title) != 2 ||
+		task.result().Reason != assistReasonStopped || task.training.step != checkpoint.Step || task.help.progress != nil ||
+		next.help.calls != 0 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
+		t.Errorf("fresh walk must finish without credit to the old diagnosis: %+v %+v", next.result(), w.aiActors.scriptHelp)
+	}
+}
+
+func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, obstacle *entity) {
 	t.Helper()
 	program := task.training.destination.program
 	checkpoint := request.plan.Checkpoint
@@ -714,7 +732,7 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 		e.stepTokens = StepBurst
 		w.tickPlayerAssistTasks()
 		at := activities.Point{e.x, e.y}
-		if e.floor == checkpoint.Floor && at == checkpoint.Target {
+		if e.floor == checkpoint.Floor && at == checkpoint.Target || task.state != "running" {
 			break
 		}
 		if e.assistTask != task || e.floor != checkpoint.Floor || task.training.step != checkpoint.Step ||
@@ -722,11 +740,36 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 			t.Errorf("lost the retry or advanced before arrival at %v: %+v", at, w.aiActors.scriptHelp)
 			return
 		}
-		moved = moved || at != program.Anchor
+		if !moved && at != program.Anchor {
+			moved = true
+			// Leave the cached path intact. Only the occupancy changes.
+			if obstacle != nil {
+				w.floors[obstacle.floor][obstacle.id] = obstacle
+			}
+		}
+	}
+	if obstacle != nil && !isResident(obstacle) {
+		if !moved || e.assistTask != task || task.state != "paused" || task.reason != assistReasonPath ||
+			task.help.checkpoint != checkpoint || task.help.attempts != 2 || task.help.progress != nil ||
+			e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) == checkpoint.Target || w.aiActors.scriptHelp != want {
+			t.Errorf("expected a second pause before %v, at (%d,%d): %+v %+v", checkpoint.Target, e.x, e.y, task.result(), w.aiActors.scriptHelp)
+			return
+		}
+		want.Routing.SharedChecks++
+		want.SharedSkips.Used++
+		want.Resident.Handback++
+		if w.stepResidentSharedAssist(e) || w.stepResidentSharedAssist(e) || e.assistTask != nil || r.sharedAssist != nil ||
+			r.sharedAssistHandback.id != program.ID || r.sharedAssistHandback.reason != assistReasonPath ||
+			residentHistoryCount(e.aiActor, program.Title) != 1 || task.help.calls != 1 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
+			t.Errorf("expected a single handback of the retried walk: %+v %+v", task.result(), w.aiActors.scriptHelp)
+			return
+		}
+		checkFreshResidentWalk(t, w, e, task, obstacle, now, gold, checkpoint, want)
+		return
 	}
 	want.Resident.Advanced = 1
 	want.ResidentPaths.WithRetry.Advanced = 1
-	if !moved || (activities.Point{e.x, e.y}) != checkpoint.Target || task.help.progress != nil || w.aiActors.scriptHelp != want {
+	if !moved || e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != checkpoint.Target || task.help.progress != nil || w.aiActors.scriptHelp != want {
 		t.Errorf("expected one advance on arrival at %v: %+v", checkpoint.Target, w.aiActors.scriptHelp)
 		return
 	}
