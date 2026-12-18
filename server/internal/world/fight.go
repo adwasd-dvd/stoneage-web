@@ -1486,7 +1486,7 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 			continue
 		}
 		w.arrivalDrop(e, area, id)
-		if area != nil && e.aiActor != nil && personalMaterial(id) && !observed[id] {
+		if area != nil && e.aiActor != nil && (personalMaterial(id) || fishingRation(id)) && !observed[id] {
 			if observed == nil {
 				observed = make(map[int]bool)
 			}

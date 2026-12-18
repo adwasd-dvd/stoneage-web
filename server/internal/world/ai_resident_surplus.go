@@ -103,8 +103,8 @@ func (w *World) residentMaterialNeeded(e *entity, d *data.ItemDef) bool {
 // Evidence belongs to one resident and one session. Two independent
 // successful loot settlements in the same area, never just a catalog hit.
 type residentMaterialFind struct {
-	floor, area    int
-	last, previous time.Time
+	floor, area, x, y int
+	last, previous    time.Time
 }
 
 func personalMaterial(id int) bool {
@@ -126,7 +126,7 @@ func (w *World) noteResidentMaterial(e *entity, a *data.EncountArea, id int) {
 	if old.last.Equal(now) {
 		return
 	}
-	f := residentMaterialFind{floor: a.Floor, area: a.Index, last: now}
+	f := residentMaterialFind{floor: a.Floor, area: a.Index, x: e.x, y: e.y, last: now}
 	if old.floor == a.Floor && old.area == a.Index {
 		f.previous = old.last
 	}
@@ -134,15 +134,25 @@ func (w *World) noteResidentMaterial(e *entity, a *data.EncountArea, id int) {
 }
 
 func (w *World) canReplaceMaterial(e *entity, id int) bool {
+	return w.localMaterialReceipt(e, id) || w.nearbyMaterialReturn(e, id)
+}
+
+func (w *World) recentMaterialReceipt(e *entity, id int) bool {
 	r := e.aiActor.resident
 	f, ok := r.materialFinds[id]
-	if !ok || f.previous.IsZero() || w.now().Sub(f.previous) > 30*time.Minute ||
-		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 || e.hasAngelEncounterProtection() || w.residentDownBlocked(e, f.area) {
+	if !ok || w.game.Battle == nil || f.previous.IsZero() || w.now().Before(f.last) || !f.last.After(f.previous) || w.now().Sub(f.previous) > 30*time.Minute ||
+		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 || w.residentDownBlocked(e, f.area) {
 		return false
 	}
-	// After returning home, a drop across the sea is no longer local.
-	// A resident may still sell redundant stock but keeps the last one.
-	if w.game.Battle == nil || e.floor != f.floor {
+	// Equipment can suppress encounters at the source but not in town.
+	target := *e
+	target.floor, target.x, target.y = f.floor, f.x, f.y
+	return !w.encounterBlocked(&target) && target.eqRand < 100
+}
+
+func (w *World) localMaterialReceipt(e *entity, id int) bool {
+	f := e.aiActor.resident.materialFinds[id]
+	if e.floor != f.floor || !w.recentMaterialReceipt(e, id) {
 		return false
 	}
 	a := w.game.Battle.AreaAt(e.floor, e.x, e.y)
