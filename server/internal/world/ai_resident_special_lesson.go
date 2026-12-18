@@ -18,6 +18,8 @@ func residentFieldTechnique(s *data.Skill) bool {
 		return s.Func == "PETSKILL_ContinuationAttack" && s.Option == "4"
 	case 503:
 		return s.Func == "PETSKILL_DamageToHp" && s.Option == "30|50"
+	case 600:
+		return s.Func == "PETSKILL_Vary" && s.Option == "攻%+30 敏%+30"
 	case 612:
 		return s.Func == "PETSKILL_BattleProperty" && s.Option == "PET_PetskillPropertyEvent" && s.Target == data.MagicTargetNone
 	case 830:
@@ -70,7 +72,7 @@ func (w *World) stepResidentSpecialLesson(e *entity) bool {
 			continue
 		}
 		for i, s := range w.petSkillShopList(n) {
-			if n.npc.IsVillageTrainer() && s.ID != 830 && s.ID != 612 {
+			if n.npc.IsVillageTrainer() && s.ID != 830 && s.ID != 612 && s.ID != 600 {
 				continue
 			}
 			if !residentFieldTechnique(s) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {

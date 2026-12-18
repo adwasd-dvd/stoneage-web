@@ -41,7 +41,11 @@ func TestSpecialLessonWindows(t *testing.T) {
 		temp, skill, price, count int
 	}{
 		{"01", 304, 12, 15000, 7}, {"02", 291, 210, 3000, 1}, {"04", 957, 503, 2000, 2}, {"06", 301, 615, 10000, 8}, {"08", 768, 543, 1000, 11},
-		{"05", 1133, 830, 2000, 15},
+		{"05", 981, 600, 1000, 15}, {"05", 969, 595, 1000, 15}, {"05", 985, 601, 2500, 15},
+		{"05", 1047, 602, 2500, 15}, {"05", 986, 603, 2500, 15}, {"05", 1048, 604, 2500, 15},
+		{"05", 918, 506, 2000, 15}, {"05", 1052, 606, 3000, 15}, {"05", 725, 211, 3500, 15},
+		{"05", 968, 542, 1000, 15}, {"05", 969, 580, 1000, 15}, {"05", 169, 541, 1000, 15},
+		{"05", 170, 631, 20000, 15}, {"05", 1133, 830, 2000, 15},
 		{"05", 1060, 612, 3000, 15},
 		{"08", 1133, 830, 2000, 11}, {"06", 1178, 831, 10000, 8}, {"08", 1186, 832, 10000, 11}, {"08", 1179, 833, 10000, 11},
 	} {
@@ -65,12 +69,16 @@ func TestSpecialLessonWindows(t *testing.T) {
 		student := givePet(t, w, id, enemyOfTemp(t, w.game, tc.temp), 20)
 		w.Do(func() {
 			p := w.players[id]
-			p.char.Gold = 40000
+			p.char.Gold = 60000
 			for _, j := range []int{student, other} {
 				pet := p.pets.Pets[j]
 				for k := range pet.Skills {
 					pet.Skills[k] = -1
 				}
+			}
+			if tc.file == "05" {
+				// The player can deliberately replace a different skill.
+				p.pets.Pets[student].Skills[0] = 1
 			}
 			w.petsChanged(p)
 		})
@@ -99,7 +107,7 @@ func TestSpecialLessonWindows(t *testing.T) {
 		w.Enter(saved, cl)
 		w.Do(func() {
 			p := w.players[id]
-			if p.char.Gold != 40000-tc.price || p.pets.Pets[student].Skills[0] != tc.skill || p.pets.Pets[other].Skills[0] != -1 {
+			if p.char.Gold != 60000-tc.price || p.pets.Pets[student].Skills[0] != tc.skill || p.pets.Pets[other].Skills[0] != -1 {
 				t.Error(tc, p.char.Gold, p.pets.Pets[student].Skills)
 			}
 		})
@@ -145,7 +153,7 @@ func TestResidentSpecialLesson(t *testing.T) {
 		file               string
 		temp, skill, price int
 	}{
-		{"05", 1133, 830, 2000},
+		{"05", 1047, 602, 2500}, {"05", 981, 600, 1000}, {"05", 1133, 830, 2000},
 		{"05", 1060, 612, 3000},
 		{"04", 957, 503, 2000}, {"08", 1133, 830, 2000}, {"06", 1178, 831, 10000}, {"08", 1186, 832, 10000}, {"08", 1179, 833, 10000},
 	} {
@@ -176,17 +184,21 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		for i := range p.Skills {
 			p.Skills[i] = 1
 		}
+		learn := w.stepResidentSpecialLesson
+		if skill == 602 {
+			learn = w.stepResidentHealingTrainer
+		}
 		e.char.Gold = 140000
-		if w.stepResidentSpecialLesson(e) {
+		if learn(e) {
 			t.Error("full bar")
 		}
 		p.Skills[0] = -1
-		e.char.Gold = 1999
-		if w.stepResidentSpecialLesson(e) {
+		e.char.Gold = price - 1
+		if learn(e) {
 			t.Error("overspent")
 		}
 		e.char.Gold = 140000
-		if !w.stepResidentUsefulItems(e) || e.char.Gold != 140000-price || p.Skills[0] != skill || w.stepResidentSpecialLesson(e) {
+		if !w.stepResidentUsefulItems(e) || e.char.Gold != 140000-price || p.Skills[0] != skill || learn(e) {
 			t.Error("lesson", p.TempNo, p.Slot, p.Skills, e.char.Gold, profile.goal)
 			return
 		}
@@ -210,6 +222,10 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
 		player.HP, player.MaxHP, player.Def = 800, 800, 300
 		pet.HP, pet.MaxHP, pet.Atk, pet.FixAtk, pet.Def, pet.Quick = 60, 100, 250, 250, 150, 100
+		if skill == 600 {
+			pet.HP, pet.MaxHP, pet.FixDef = 500, 500, 150
+			foe.HP, foe.MaxHP = 50000, 50000
+		}
 		if skill == 612 {
 			pet.HP = pet.MaxHP
 			pet.Attr, foe.Attr = [4]int{0, 0, 100}, [4]int{0, 100}
@@ -245,6 +261,18 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		if skill == 612 {
 			if after := ft.b.EstimateNormalHit(pet, foe); after <= before || residentFieldAttack(e, ft, pet, 10) != nil {
 				t.Error("property", before, after, events)
+			}
+			return
+		}
+		if skill == 602 {
+			if pet.HP <= 60 {
+				t.Error("no healing", events)
+			}
+			return
+		}
+		if skill == 600 {
+			if !pet.WolfForm() || ft.petCmd.Target != pet.Slot {
+				t.Error("wolf", events)
 			}
 			return
 		}
@@ -333,4 +361,56 @@ func TestSpecialLessonManorDoors(t *testing.T) {
 	if w.Panics() != 0 {
 		t.Fatal("panic")
 	}
+}
+
+func TestVillageSkillInnate(t *testing.T) {
+	w := specialLessonWorld(t)
+	n := findNPC(t, w, "NPC_FreePetSkill", "freeshop05.arg")
+	c, cl := besideNPC(t, w, w.db, "native-water", n)
+	id := int(c.ID)
+	slot := givePet(t, w, id, enemyOfTemp(t, w.game, 1047), 20)
+	w.Do(func() {
+		p := w.players[id]
+		p.char.Gold = 40000
+		pet := p.pets.Pets[slot]
+		if pet.Slot < 4 || pet.Skills[2] != 602 || pet.Skills[3] != -1 {
+			t.Error("native water pet", pet.Skills)
+			return
+		}
+		before := pet.Skills
+		for _, k := range []int{3, 4} {
+			if w.buyFreePetSkill(p, n, fmt.Sprintf("4|%d|%d|2500", slot+1, k)) || p.char.Gold != 40000 || pet.Skills != before {
+				t.Error("already known", k, p.char.Gold, pet.Skills)
+			}
+		}
+	})
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err := w.db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		p := w.players[id]
+		pet := p.pets.Pets[slot]
+		if p.char.Gold != 40000 || pet.Skills[2] != 602 || pet.Skills[3] != -1 {
+			t.Error("reload", p.char.Gold, pet.Skills)
+		}
+		// A missing technique still requires an available pet and an unlocked slot.
+		pet.Skills[2] = -1
+		pet.Slot = 3
+		for _, tc := range []struct {
+			guard      bool
+			commission int64
+			field      int
+		}{{true, 0, 3}, {false, 1, 3}, {false, 0, 4}} {
+			pet.Guard, pet.CommissionID = tc.guard, tc.commission
+			if w.buyFreePetSkill(p, n, fmt.Sprintf("4|%d|%d|2500", slot+1, tc.field)) || p.char.Gold != 40000 || pet.Skills[tc.field-1] != -1 {
+				t.Error("invalid lesson", tc)
+			}
+		}
+	})
 }
