@@ -4771,6 +4771,28 @@ test("same-map NPC exchanges refresh the visible quest once without starting an 
   assert.equal(requests, 2);
 });
 
+test("MM Kalu confirms the return, purchase and use together, then only use after relog", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = {id:"quest:mm-kalu-transfer", title:"前往卡鲁它那", category:"宠物培养", native:true,
+    purpose:"先回渔村记录点，购买集体羽毛并单人使用。", ticket:"卡鲁它那集体羽毛（13044）", goldBudget:7500};
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /回渔村.*单人使用.*7500.*使用羽毛/);
+  yes = true;
+  assist.startNative(row);
+  assert.equal(sent[0].confirmTicket, true);
+  assert.equal(sent[0].goldLimit, 7500);
+  assist.startNative({...row,goldBudget:0});
+  assert.match(prompts.at(-1), /13044/);
+  assert.doesNotMatch(prompts.at(-1), /7500/);
+  assert.equal(sent[1].confirmTicket, true);
+  assert.ok(!sent[1].goldLimit);
+});
+
 test("MM Ford shopping shows the exact shortfall and cancellation sends nothing", t => {
   const { assist } = harness();
   const sent = [];

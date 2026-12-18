@@ -100,6 +100,9 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	if level == 25 && next == 30 && len(floors[0]) > 0 && floors[0][0] == "5542" {
 		msg += "一代解限后，" + poruPracticeAdvice + kaluAdvice + poruReturnAdvice + mmFordSupplyAdvice
 	}
+	if level == 30 && next == 35 && slices.Contains(floors[0], "4000") {
+		msg += "一代" + kaluAdvice
+	}
 	if kinzo {
 		msg += kinzoAdvice
 	}

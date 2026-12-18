@@ -219,6 +219,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		if e.char.HP >= 0 && e.char.HP*100 < hp*below {
 			return "", progress + fmt.Sprintf("请先将人物体力恢复到 %d%%，再使用单人羽毛前往卡鲁它那。", e.assistResumePercent(below))
 		}
+		if a, _ := w.kaluEntry(e); a.ID != "" {
+			return a.ID, progress + a.Purpose
+		}
 		leg, _ := w.kaluFeather(e)
 		switch leg {
 		case mmKaluDirect:

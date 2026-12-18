@@ -743,12 +743,11 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	saved.Rules.EncounterRate = 1
 	saved.RecordAIHistory = true
 	saved.healPets(re)
-	if saved.addItem(re.inv, saved.newItem(saved.game.Items[13064])) < 0 {
-		t.Fatal("no room for Kalu ticket")
-	}
+	// Start the return leg without a Kalu ticket. Keep the same medicine
+	// load as the earlier replay and room for the purchase.
 	// Reuse medicine carried from Kel. Top up a short pack only when there is room for drops.
 	for range 14 {
-		if saved.freeBagSlots(re) <= 1 {
+		if saved.freeBagSlots(re) <= 2 {
 			break
 		}
 		if saved.addItem(re.inv, saved.newItem(saved.game.Items[1506])) < 0 {
@@ -797,7 +796,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			}
 			saved.startAIResident(final)
 			re = final.entity
-			if re == nil || re.floor != 5540 || !saved.hasItem(re, 13064) {
+			if re == nil || re.floor != 5540 || saved.hasItem(re, 13064) || saved.hasItem(re, 13044) {
 				t.Fatal("lost island departure")
 			}
 			mm = re.pets.Pets[mmSlot]
@@ -825,13 +824,19 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("poru training", resumed, mm.Level, re.floor, re.pets.Battle, final.goal, final.resident.intent.Goal)
 	}
 	saved.Rules.EncounterRate = 0
+	cashBefore := re.char.Gold
+	t.Log("Kalu offer", saved.elderPos(re).Floor, cashBefore, saved.freeBagSlots(re), saved.kaluOffer().shop != nil, saved.residentMarefiaPlan(re))
+	bought := false
 	for i := 0; i < 1800 && mm.LimitLevel == 30; i++ {
 		now = now.Add(time.Second)
 		re.stepTokens = StepBurst
 		saved.tickPlayerAssistTasks()
 		saved.stepAIActors(now, true, false, false)
+		if re.floor == fishingVillage && saved.hasItem(re, 13044) && re.char.Gold == cashBefore-7500 {
+			bought = true
+		}
 	}
-	if mm.LimitLevel != 35 || re.floor != 4000 || saved.hasItem(re, 13064) || re.pets.Battle != 2 {
+	if !bought || re.char.Gold != cashBefore-7500 || saved.hasItem(re, 13044) || mm.LimitLevel != 35 || re.floor != 4000 || saved.hasItem(re, 13064) || re.pets.Battle != 2 {
 		t.Fatal("Kalu arrival", re.floor, re.x, re.y, mm.Level, mm.LimitLevel, re.pets.Battle)
 	}
 	saved.removeAIActor(final)
@@ -848,7 +853,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	actor := again.aiActors.profiles[aiCompanionProfiles]
 	again.startAIResident(actor)
 	e2 := actor.entity
-	if e2 == nil || e2.floor != 4000 || e2.pets.Battle != 2 || !again.hasItem(e2, 19624) || again.hasItem(e2, 13064) {
+	if e2 == nil || e2.floor != 4000 || e2.char.Gold != cashBefore-7500 || again.hasItem(e2, 13044) || e2.pets.Battle != 2 || !again.hasItem(e2, 19624) || again.hasItem(e2, 13064) {
 		t.Fatal("Kalu reload")
 	}
 	if m := e2.pets.Pets[mmSlot]; m == nil || m.Owner != e2.char.ID || m.Level != 30 || m.LimitLevel != 35 {
