@@ -30,6 +30,7 @@ func giiruThroughBrothers(t *testing.T, w *World, e *entity) (int, fiveBrothersR
 		t.Errorf("tower at %d prize %d", e.floor, prize)
 		return 0, fiveBrothersReward{}
 	}
+	checkGiiru(t, w, e, giiruBrothers)
 	if !ai {
 		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:five-brothers", ConfirmTicket: true})
 		if task == nil {

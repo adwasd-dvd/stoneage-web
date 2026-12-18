@@ -4852,3 +4852,16 @@ test("north itineraries keep independent goals, opt-in detours and the original 
   assert.deepEqual([...menus("", "quest:sot-C-2", "").find(g => g.handoff === "north-34").choices.keys()],
     ["quest:sot-C-2", "sot-c1-to-c2"]);
 });
+
+test("Giiru offers a separate exchange only beside the brothers departure", () => {
+  const rows = ["quest:five-brothers","quest:compass-prize","quest:garuna-bon","quest:garuna-paru"].map(id=>({id,title:id,native:true}));
+  const menu = (script, option) => taskChoices(rows, [{group:"giiru-39",script,hint:"提示"},
+    {group:"giiru-39-optional",script:option}]).find(g=>g.handoff==="giiru-39");
+  const g = menu(rows[0].id,rows[1].id);
+  assert.equal(g.target, rows[0].id);
+  assert.equal(g.choices.get(rows[1].id),"另选");
+  assert.equal(menu(rows[2].id,rows[1].id).choices.size,1);
+  assert.equal(menu(rows[2].id,rows[3].id).choices.size,2);
+  assert.equal(menu("",rows[1].id).choices.size,0);
+  assert.equal(menu(rows[0].id,"").choices.size,1);
+});

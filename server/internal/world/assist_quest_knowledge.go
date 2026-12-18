@@ -308,6 +308,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 	if e.floor == adultRiteHall && e.eventNow(4) && !e.eventDone(4) {
 		return w.questKnowledgeFor(e, "adult-rite")
 	}
+	if k := w.residentGiiruKnowledge(e); k != nil {
+		return k
+	}
 	return w.residentNorthKnowledge(e)
 }
 

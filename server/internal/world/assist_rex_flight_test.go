@@ -41,6 +41,7 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 				if e.char.ID != actorID || countItem(e, towerPrize) != 1 {
 					t.Errorf("relogin prize %d", towerPrize)
 				}
+				checkGiiru(t, world, e, "")
 				rexEndCheck(t, world, e, 47000)
 				checkOreResult(t, world, e, garunaBon)
 				antelopeEndGold(t, world, e, 47000)
@@ -88,6 +89,9 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 							return
 						}
 					}
+					if full {
+						checkGiiru(t, w, e, antelopeID)
+					}
 					startHunt := antelopeStart
 					if brothers && ai {
 						startHunt = startAfterBrothers
@@ -130,9 +134,17 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
 				start := func(a proto.AssistScript) bool {
+					if full {
+						checkGiiru(t, w, e, a.ID)
+					}
 					if ai {
 						w.chooseResidentIntent(e)
 						b := residentSelectedBid(e.aiActor.resident.intent)
+						if full {
+							if k := w.residentGiiruKnowledge(e); k == nil || k.Next == "" {
+								t.Errorf("missing advice %s", a.ID)
+							}
+						}
 						if b.Quest != a.ID || !w.runResidentScoredAction(e, b) {
 							t.Errorf("expected %s got %s %s %s", a.ID, b.Goal, b.Quest, b.Reason)
 							return false
