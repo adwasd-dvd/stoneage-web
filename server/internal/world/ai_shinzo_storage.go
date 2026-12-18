@@ -79,7 +79,13 @@ func (w *World) stepShinzoStorage(e *entity) bool {
 		// Finish the chosen step before a new ranking can divert the resident
 		// at the shop door. Recheck the live ticket and quest before every action.
 		moved := residentSelectedBid(r.intent).Quest == shinzoQuest && w.shinzoLeg(e) == t.leg && w.advanceShinzo(e, t.leg)
-		if !moved || e.eventDone(70) || t.leg == shinzoStart && e.eventNow(69) {
+		// Keep the selected departure through the next tick. A fresh
+		// ranking here can spend the fare on an unrelated expedition.
+		if moved && t.leg == shinzoStart && e.eventNow(69) && w.now().Before(r.shinzoFareUntil) {
+			t.leg = shinzoFlight
+			return true
+		}
+		if !moved || e.eventDone(70) || t.leg == shinzoFlight || t.leg == shinzoStart && e.eventNow(69) {
 			r.shinzoStorage = nil
 			r.intent.Until, r.nextIntent = time.Time{}, time.Time{}
 		}
