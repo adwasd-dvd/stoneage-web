@@ -140,7 +140,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			if w.requestResidentReentry(e) {
 				return true
 			}
-			w.recordAIProfile(e.aiActor, "路线恢复", "当前状态不宜重登，保留现场继续")
+			// Retry in place. Backtracking could repeat a paid interaction.
+			fail("当前状态不宜原地重登")
+			run.backtrack = false
+			return true
 		default:
 			return fail("客户端断线命令未映射")
 		}

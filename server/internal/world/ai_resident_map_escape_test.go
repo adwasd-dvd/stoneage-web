@@ -7,7 +7,7 @@ import (
 )
 
 func TestResidentMapEscape(t *testing.T) {
-	for _, kind := range []string{"return", "denied", "egg", "marlon", "practice", "swap", "doctor", "locked mount", "locked battle", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
+	for _, kind := range []string{"return", "refused", "denied", "egg", "marlon", "practice", "swap", "doctor", "locked mount", "locked battle", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
 		t.Run(kind, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -18,10 +18,18 @@ func TestResidentMapEscape(t *testing.T) {
 				e.inv[data.EquipSlots] = w.newItem(g.Items[1578])
 				gold := e.char.Gold
 				floor, x, y := e.floor, e.x, e.y
-				if kind == "script" || kind == "denied" {
+				if kind == "script" || kind == "denied" || kind == "refused" {
 					program.Floor = e.floor
 					program.Code = [][]string{{"log", "0"}, {"delay", "30000"}, {"end"}}
 					w.startResidentScript(e, program)
+					if kind == "refused" {
+						run := r.script
+						e.water = 1
+						if !w.executeResidentScriptLine(e, run, "log", []string{"0"}) || r.escape.pending != nil || r.script != run || run.pc != 0 || run.acted || run.backtrack || run.retries != 1 {
+							t.Error("refused request must retry in place")
+						}
+						return
+					}
 					if kind == "denied" {
 						run := r.script
 						w.executeResidentScriptLine(e, run, "log", []string{"0"})
