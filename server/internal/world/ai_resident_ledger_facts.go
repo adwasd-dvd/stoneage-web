@@ -208,17 +208,24 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 	}
 	q.fact.Option, q.fact.Method, q.fact.Floor = "action/supply/"+b.Key, remedy.kind, remedy.npc.floor
 	q.remedy = remedy
-	if remedy.kind == remedyBuy {
-		if c := b.checkpoint; c != nil {
-			p := w.aiActors.scripts[b.Bid.Script]
-			if !e.aiActor.resident.canResumeScriptGap(b.Key, w.now()) || p == nil || p.Unavailable != "" || b.Key != "script:"+p.ID || c.run == nil || !c.valid(e, p, w.now()) || c.run.pc < 0 || c.run.pc >= len(p.Code) {
+	if c := b.checkpoint; c != nil {
+		p := w.aiActors.scripts[b.Bid.Script]
+		if !e.aiActor.resident.canResumeScriptGap(b.Key, w.now()) || p == nil || p.Unavailable != "" || b.Key != "script:"+p.ID || c.run == nil || !c.valid(e, p, w.now()) || c.run.pc < 0 || c.run.pc >= len(p.Code) {
+			q.fact.Option, q.fact.Failure = "", "stale_checkpoint"
+			return q
+		}
+		if remedy.kind == remedyWithdraw {
+			line := p.Code[c.run.pc]
+			if c.run.entryID != p.ID || scriptArg(line, 0) != "useitem" || len(line) < 2 || b.NeedItem.Name == "" || scriptArg(c.run.args(e, line[1:]), 0) != b.NeedItem.Name {
 				q.fact.Option, q.fact.Failure = "", "stale_checkpoint"
 				return q
 			}
-			q.originFloor = c.floor
-			q.resumeUntil = e.aiActor.resident.lastScriptUntil
-			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
 		}
+		q.originFloor = c.floor
+		q.resumeUntil = e.aiActor.resident.lastScriptUntil
+		q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
+	}
+	if remedy.kind == remedyBuy {
 		// Snapshot the current offer by value so callback equality also
 		// checks the landing, seller location and single/group semantics.
 		travel, notes, history, forum := w.travelKnowledgeFor(e, remedy.supplyLine(), b.NeedCount, have)
