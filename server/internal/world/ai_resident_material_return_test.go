@@ -96,6 +96,21 @@ func TestResidentMaterialReturn(t *testing.T) {
 		}
 		w.placeOnFloor(e, c.marketFloor, x, y, 0)
 		t.Logf("counter %d,%d", x, y)
+		e.noenemy = 1
+		if w.sellResidentMeat(e) {
+			t.Fatal("sold under repel")
+		}
+		e.noenemy = 0
+		for _, d := range g.Items {
+			if d.AttachFunc == "ITEM_equipNoenemy" && itemArg(d, "noen") == 40 {
+				e.inv[data.SlotDeco1] = w.newItem(d)
+				break
+			}
+		}
+		if e.inv[data.SlotDeco1] == nil || w.encounterBlocked(e) || w.canReplaceMaterial(e, id) || w.sellResidentMeat(e) {
+			t.Fatal("expected equipment to suppress field only")
+		}
+		e.inv[data.SlotDeco1] = nil
 		gold := e.char.Gold
 		if !w.sellResidentMeat(e) || w.freeBagSlots(e) != 1 || e.char.Gold != gold+offer.total || w.countItem(e, id) != 2 {
 			t.Fatalf("counter refused route=%v ration=%d", w.nearbyMaterialReturn(e, id), w.marketSpaceRation(e, 3))

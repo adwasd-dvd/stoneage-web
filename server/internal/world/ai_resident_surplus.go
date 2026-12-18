@@ -141,10 +141,13 @@ func (w *World) recentMaterialReceipt(e *entity, id int) bool {
 	r := e.aiActor.resident
 	f, ok := r.materialFinds[id]
 	if !ok || w.game.Battle == nil || f.previous.IsZero() || w.now().Before(f.last) || !f.last.After(f.previous) || w.now().Sub(f.previous) > 30*time.Minute ||
-		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 || e.hasAngelEncounterProtection() || w.residentDownBlocked(e, f.area) {
+		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 || w.residentDownBlocked(e, f.area) {
 		return false
 	}
-	return true
+	// Equipment can suppress encounters at the source but not in town.
+	target := *e
+	target.floor, target.x, target.y = f.floor, f.x, f.y
+	return !w.encounterBlocked(&target) && (target.eqRand < 100 || noEnemyFloor(target.floor))
 }
 
 func (w *World) localMaterialReceipt(e *entity, id int) bool {
