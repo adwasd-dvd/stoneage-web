@@ -106,6 +106,8 @@ type petBag struct {
 	Battle  int            `json:"battle"`
 	Standby int            `json:"standby"`
 	Pool    []*Pet         `json:"pool,omitempty"` // 寄放在宠物店的宠物（CHAR_POOLPET，petshop.go）
+	// The ground entity is a view of this pet, not a second copy.
+	Following *Pet `json:"following,omitempty"`
 	// 骑宠（ride.go）：骑着的那一格（CHAR_RIDEPET，-1 没有）、能骑的宠物等级上限（CHAR_LEARNRIDE，0 当作预设）、
 	// 骑宠证书（CHAR_LOWRIDEPETS / 1 / 2 的位元）
 	Ride            int       `json:"ride"`

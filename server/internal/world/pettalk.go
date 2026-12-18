@@ -82,6 +82,16 @@ func (w *World) petTalk(p, o *entity, text string) {
 		return
 	}
 	seg := picks[w.rnd.IntN(len(picks))]
+	// MM can receive flowers and a new level cap in the same dialogue.
+	// Do not save the reward while the follower still has its old cap.
+	if _, changesCap := data.ArgField(seg, "LimitLevel"); changesCap && p.follow == o && p.pets.Following == pet {
+		p.savingFollowTalk = true
+		defer func() {
+			p.savingFollowTalk = false
+			p.char.Pets = p.pets.String()
+			w.saveProgress(p)
+		}()
+	}
 	if !w.petTalkRun(p, o, pet, seg) {
 		p.client.Send(&proto.NpcTalk{ID: o.id, Name: o.name, Text: "．．．．！"})
 		return
