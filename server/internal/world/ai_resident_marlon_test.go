@@ -387,7 +387,7 @@ func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode strin
 		}
 	}
 	previous := r.intent
-	r.intent = residentIntent{Goal: "quest", Until: w.now().Add(time.Minute), Ranking: &ranking}
+	r.intent = residentIntent{Goal: "quest", Until: w.now().Add(time.Minute), Ranking: ranking}
 	checkPrep()
 	r.intent = previous
 	var seen, gotBait, fought, caught bool
