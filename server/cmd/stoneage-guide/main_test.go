@@ -379,3 +379,18 @@ func TestGuideMissingMaterialWithoutMM(t *testing.T) {
 		t.Fatalf("%v %s", err, out.String())
 	}
 }
+
+func TestGuideStoneCatalog(t *testing.T) {
+	var out bytes.Buffer
+	if err := query([]string{"--catalog", "stones"}, os.Getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Schema       string
+		Records      []world.MarefiaStoneFact
+		SocketAdvice string
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Schema != "stoneage.stones.v1" || len(got.Records) != 4 || got.Records[2].Floor != 30001 || !strings.Contains(got.SocketAdvice, "1/9") {
+		t.Fatal(err, got)
+	}
+}

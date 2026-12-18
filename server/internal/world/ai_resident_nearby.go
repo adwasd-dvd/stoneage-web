@@ -84,6 +84,12 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	player.nextResidentReply = now.Add(3 * time.Second)
 	r.nextPublicReply = now.Add(12 * time.Second)
 	if travelQuestion {
+		if travel.Title == mmStoneTitle {
+			// chatLocked clips public messages to MaxChatRunes.
+			if short, ok := stoneGuide(text, true); ok {
+				travel = short
+			}
+		}
 		w.replyInNearbyConversation(player, reply, travel.Text)
 		return
 	}

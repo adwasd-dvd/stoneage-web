@@ -72,7 +72,7 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	}
 	progress := fmt.Sprintf("MM %d/%d · ", m.Level, m.LimitLevel)
 	if m.Level >= 65 {
-		progress += mmStoneProgress(m)
+		progress += mmStoneProgress(m) + w.mmStoneNext(e, m)
 	}
 	if m.Level >= 79 {
 		return "", progress + w.petCaveAdvice(e)

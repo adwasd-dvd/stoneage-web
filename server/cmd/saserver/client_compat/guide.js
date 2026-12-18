@@ -64,6 +64,14 @@ export function gameGuideRows(doc) {
         south ? "quest:jot-" + r.line.toLowerCase() : "quest:sot-" + r.line + "-" + r.step, r.step ? [r.requiredStone] : []);
     }
   }
+  for (const r of doc.stones ?? []) {
+    if (![r.item, r.floor, r.x, r.y, r.pure, r.gate?.floor, r.gate?.x, r.gate?.y, r.gate?.minLevel].every(v => Number.isSafeInteger(v) && v > 0) ||
+        !r.gate?.village || !r.stat || !r.name || !r.carrier || !doc.socketAdvice) throw new Error("invalid stone");
+    add(r.name + " · " + r.stat + "成长 · #" + r.item,
+      `从${r.gate.village}出发，人物满 ${r.gate.minLevel} 级且完成成人礼，单人经守人 ${r.gate.floor}（${r.gate.x},${r.gate.y}），到 ${r.floor}（${r.x},${r.y}）附近打${r.carrier}。纯项链 #${r.pure} 加${r.stat} 2 点。四项各 50 才算满石，74 级起仍消耗但不再增加。${doc.socketAdvice}`,
+      null, [r.item, r.pure, 19624]);
+    rows[rows.length - 1].stone = r;
+  }
   for (const r of doc.marefia ?? []) {
     if (![1, 2].includes(r.generation) || !Number.isInteger(r.level) || r.level < 10 || r.level > 75 ||
         r.level % 5 || r.nextLimit !== Math.min(79, r.level + 5) || !Number.isSafeInteger(r.floor) ||
@@ -93,6 +101,13 @@ export function filterGameGuide(rows, query) {
   const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
   const material = compact.replace(/^(?:在哪里打|哪里打|在哪打|在哪里刷|哪里刷|怎么获得|素材)/u, "")
     .replace(/(?:在哪里打|哪里打|在哪打|在哪里刷|哪里刷|在哪刷|怎么获得|怎么获取|哪里掉落|在哪掉落)$/u, "");
+  if (rows.some(r => r.stone)) {
+    if (/^(一代|二代)?(mm|玛[蕾雷]菲[雅亚])?(满石|吃石|怎么吃石|怎么满石|几级前吃石|成长项链|满石条件|灵石|打灵石)$/u.test(material)) {
+      return rows.filter(r => r.stone);
+    }
+    const stones = rows.filter(r => r.stone && (r.stone.name === material || "#" + r.stone.item === material || "#" + r.stone.pure === material));
+    if (stones.length) return stones;
+  }
   const drops = rows.filter(r => r.dropName === material);
   if (drops.length && material !== compact) return drops;
   // Match the current cap separately from the new cap and map numbers.
