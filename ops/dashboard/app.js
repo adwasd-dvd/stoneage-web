@@ -450,10 +450,16 @@ function spendFunnelCards(f) {
 function plannerCards(p) {
   if (!p) return [];
   const reporting = p.model_lines === p.lines ? "" : "仅 " + p.model_lines + "/" + p.lines + " 条线路上报调用。";
-  const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
-    reporting + "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
-  const f = p.flights, forum = p.forum_flights;
   const scope = row => row.lines + "/" + p.lines + " 条线路";
+  const events = p.triggers;
+  const triggers = !events ? "缺少完整触发统计。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。" :
+    "触发统计覆盖 " + scope(events) + "，调用 " + number(events.calls) + " 次。" +
+    (events.calls ? "触发原因可重叠。首次观察 " + number(events.life) + "、状态变化 " + number(events.changed) +
+      "、工作完成 " + number(events.completed) + "、受阻 " + number(events.blocked) + "、复盘 " + number(events.reviews) + " 次。" :
+      "暂无调用样本。") + (events.budget ? "预算拦截 " + number(events.budget) + " 次，未发起调用。" : "未发生预算拦截。");
+  const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
+    reporting + "派发也包括非脚本行动。" + triggers);
+  const f = p.flights, forum = p.forum_flights;
   const orders = row => row.paid ? "付费 " + number(row.paid) + " 次，原步骤推进 " + number(row.advanced) + " 次" : "暂无付费样本";
   const flights = metricCard("模型直接补票 · 本次运行", f ? orders(f) : "暂无有效回执",
     f ? "直接补票覆盖 " + scope(f) + "。" + (forum ?

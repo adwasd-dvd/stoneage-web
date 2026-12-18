@@ -1375,6 +1375,14 @@ def planner_totals(reported, line_count):
     if not models:
         return None
     total = {k: sum(m[k] for m in models) for k in PLANNER_COUNTS}
+    # Each event bit can be set once per call. Budget denials precede calls.
+    events = ("life", "changed", "completed", "blocked", "reviews")
+    fields = events + ("calls", "budget")
+    triggers = [m for m in models if valid(m, fields)
+                and all(m[k] <= m["calls"] for k in events + ("dispatched",))]
+    total["triggers"] = dict(lines=len(triggers), **{
+        k: sum(m[k] for m in triggers) for k in fields
+    }) if triggers else None
     # A prioritized wish may dispatch, fail to dispatch, or have no bid.
     # Unanswered calls need not have an outcome yet.
     skipped = ("kept", "invalid", "timeout", "stale")

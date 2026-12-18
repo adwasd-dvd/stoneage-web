@@ -502,6 +502,23 @@ console.log(JSON.stringify([
         partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
         self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
 
+    def test_planner_triggers(self):
+        old = dict(calls=10, dispatched=1, changed=1, completed=0)
+        idle = dict(calls=0, dispatched=0, changed=0, completed=0, blocked=0, life=0, reviews=0, budget=4)
+        row = dict(idle, calls=2, changed=1, completed=1, blocked=2, life=1, reviews=1, budget=5)
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
+
+        self.assertIsNone(aggregate(old)["triggers"])
+        mixed = aggregate(old, row, idle)
+        self.assertEqual(mixed["calls"], 12)
+        self.assertEqual(mixed["triggers"], dict(lines=2, calls=2, changed=1, completed=1,
+                                                 blocked=2, life=1, reviews=1, budget=9))
+        for bad in (dict(budget=-1), dict(life=True), dict(blocked=3), dict(reviews=None),
+                    dict(completed=3), dict(changed=3), dict(dispatched=3)):
+            self.assertIsNone(aggregate(dict(row, **bad))["triggers"], bad)
+
     def test_planner_stale_reasons(self):
         zero = dict.fromkeys(("event", "floor", "life", "goal", "intent_until", "busy",
                               "wish", "action", "supply_need", "supply_quote", "training_quote"), 0)
@@ -657,12 +674,21 @@ const supply = {lines: 2, bought: 2, withdrawn: 1, failed: 1, gold: 70};
 const training = {lines: 2, offers: 4, preparations: 3, route_starts: 1, pet_levels: 1};
 const decisions = {lines: 2, calls: 9, kept: 1, wishes: 5, dispatched: 4, dispatch_failed: 1, invalid: 1, timeout: 1, stale: 1};
 const stale_reasons = {lines: 2, before: 3, after: 7, wish: 1, action: 2, supply_need: 1, supply_quote: 0, training_quote: 1};
-const rows = [{}, {stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0}, training: {lines: 1, offers: 0}, floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
-              {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons}];
+const triggers = {lines: 2, calls: 2, life: 1, changed: 1, completed: 1, blocked: 2, reviews: 1, budget: 9};
+const rows = [{}, {triggers: {lines: 1, calls: 0, budget: 4}, stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0}, training: {lines: 1, offers: 0}, floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
+              {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons, triggers}];
 console.log(JSON.stringify(cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}))));
 """
         cards = json.loads(subprocess.check_output([node, "-e", script], text=True))
         missing, empty, mixed = (next(c for c in group if "补票" in c) for group in cards)
+        absent, idle, active = (next(c for c in group if "台账模型" in c) for group in cards)
+        self.assertIn("缺少完整触发统计", absent)
+        self.assertIn("暂无调用样本", idle)
+        self.assertIn("预算拦截 4 次", idle)
+        self.assertIn("覆盖 2/3 条线路，调用 2 次", active)
+        self.assertIn("首次观察 1、状态变化 1、工作完成 1、受阻 2、复盘 1", active)
+        self.assertIn("可重叠", active)
+        self.assertIn("预算拦截 9 次，未发起调用", active)
         absent, idle, stale = (next(c for c in group if "规划失效" in c) for group in cards)
         self.assertIn("暂无有效回执", absent)
         self.assertIn("暂无失效样本", idle)
