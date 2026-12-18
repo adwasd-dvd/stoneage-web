@@ -164,7 +164,25 @@ func TestResidentMountPracticeUsesCombatBenefit(t *testing.T) {
 		if w.residentPetPracticeTarget(e, m) != 20 {
 			t.Error("practice would outgrow the riding course")
 		}
+		w.Rules.ShareExp = true
+		m.VariableAI = 10000
+		r := e.aiActor.resident
+		r.training.gateLayover = false
+		for i := range e.pets.Pets {
+			if i != e.pets.Battle {
+				e.pets.Pets[i] = nil
+			}
+		}
+		slot := e.pets.free()
+		e.pets.Pets[slot] = m
+		w.beginResidentPractice(e, slot)
+		if plan, why := w.inspectResidentAbuPetPractice(e, false); plan.target > 20 {
+			t.Fatalf("Abu target %d: %s", plan.target, why)
+		}
 		m.Level = 20
+		if plan, _ := w.inspectResidentAbuPetPractice(e, false); plan.target > 0 {
+			t.Error("Abu continued past course")
+		}
 		if w.residentPetPracticeTarget(e, m) > m.Level {
 			t.Error("riding limit reached")
 		}

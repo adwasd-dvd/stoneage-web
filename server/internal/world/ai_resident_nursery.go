@@ -585,8 +585,8 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		if w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
 			return 25
 		}
-		if w.game.Ride != nil && e.pets.Ride < 0 && w.rideRequirements(e, pet, false) == "ok" && w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
-			return min(25, learnRide(e), e.char.Level+RideLevel)
+		if limit := w.residentMountPracticeLimit(e, pet); limit > 0 {
+			return limit
 		}
 		return 16
 	}
@@ -616,6 +616,14 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		return 16
 	}
 	return 6
+}
+
+// A substitute raised for riding must stay usable after the next leg.
+func (w *World) residentMountPracticeLimit(e *entity, pet *Pet) int {
+	if w.game.Ride != nil && e.pets.Ride < 0 && w.rideRequirements(e, pet, false) == "ok" && w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
+		return min(25, learnRide(e), e.char.Level+RideLevel)
+	}
+	return 0
 }
 
 func (w *World) residentRaisedFromLevelOne(pet *Pet) bool {
@@ -1063,6 +1071,18 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 	if recovering && plan.floor == 10006 && plan.nextRoute == nil && !plan.forSeaLoyalty {
 		plan.recovery = true
 		plan.target = pet.Level + 1
+	}
+	// The nursery temporarily assigns its trainee to the battle slot.
+	// Do not let the Abu offer reinterpret it as an unrestricted veteran.
+	if r.practicePet == pet && r.previousBattlePet != nil && !fish && pet.Level >= 16 && pet.Level < 25 &&
+		pet.LimitLevel == 0 && !doctorRecruit(e, pet) && (pet.TempNo < 901 || pet.TempNo > 904) &&
+		w.residentRaisedFromLevelOne(pet) && !w.residentPetInvestmentUpgrade(pet, []*Pet{r.previousBattlePet}) {
+		if limit := w.residentMountPracticeLimit(e, pet); limit > 0 && limit < plan.target {
+			if plan.nextRoute != nil || plan.forSeaLoyalty || pet.Level >= limit {
+				return residentAbuPractice{}, "补练会超过当前骑乘课程上限"
+			}
+			plan.target = limit
+		}
 	}
 	loyalty := residentSeaMinPetLoyalty
 	if plan.recovery || plan.forSeaLoyalty {
