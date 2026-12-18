@@ -1,0 +1,118 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+// Buy only techniques the autonomous wild battle policy can use.
+func residentFieldTechnique(s *data.Skill) bool {
+	if s == nil || s.Field != 1 {
+		return false
+	}
+	switch s.ID {
+	case 12:
+		return s.Func == "PETSKILL_ContinuationAttack" && s.Option == "4"
+	case 503:
+		return s.Func == "PETSKILL_DamageToHp" && s.Option == "30|50"
+	case 615:
+		return s.Func == "PETSKILL_BattleTearDamage" && s.Option == "20"
+	}
+	return false
+}
+
+// At both manor shops a counter separates the reachable aisle from
+// the instructor. The original NPC allows a two-tile facing conversation.
+func specialLessonGoal(n *entity) aiWaypoint {
+	if n.floor == 3036 || n.floor == 4035 {
+		return aiWaypoint{x: n.x - 2, y: n.y}
+	}
+	return aiWaypoint{x: n.x, y: n.y, radius: 1}
+}
+
+func (w *World) stepResidentSpecialLesson(e *entity) bool {
+	r := e.aiActor.resident
+	if w.game.TrainingFloors[e.floor] == nil || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || e.window != nil || r.intent.Goal != "pet" || r.script != nil || e.busy() || e.char.Level < 12 {
+		return false
+	}
+	slot := e.pets.Battle
+	if !w.residentBattlePetAvailable(e, slot) {
+		return false
+	}
+	p := e.pets.Pets[slot]
+	if p.Owner != e.char.ID || p.MailItem != nil || p.CommissionID != 0 || p.Guard || w.petLoyalty(e, p) < 50 {
+		return false
+	}
+	field := slices.Index(p.Skills[:clamp(p.Slot, 0, len(p.Skills))], -1)
+	if field < 0 {
+		return false
+	}
+	for _, id := range p.Skills {
+		if residentFieldTechnique(w.game.Battle.Skills[id]) {
+			return false
+		}
+	}
+	for _, n := range w.floors[e.floor] {
+		if n.npc == nil || !n.npc.IsSpecialTrainer() || n.hidden() || !w.freePetSkillShopPass(e, n) {
+			continue
+		}
+		for i, s := range w.petSkillShopList(n) {
+			if !residentFieldTechnique(s) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
+				continue
+			}
+			goal := specialLessonGoal(n)
+			if !goal.reached(e.x, e.y) && !w.canUseFreePetSkillShop(e, n) {
+				if len(w.searchAIResidentPath(e, e.x, e.y, goal, 20)) == 0 {
+					return false
+				}
+				r.nextPetResourceCheck = w.now()
+				e.aiActor.goal = "找训练师学习" + s.Name
+				w.walkAIResident(e, goal)
+				return true
+			}
+			defer func() { e.window = nil; e.residentGoldReason = "" }()
+			w.face(e, n)
+			w.talkNPC(e, n)
+			if win := e.window; win != nil && win.npc == n.id && win.seq == seqFreePetSkillStart {
+				w.npcWindowReply(e.id, n.id, win.seq, BtnNext, "")
+			}
+			if win := e.window; win != nil && win.npc == n.id && win.seq == seqFreePetSkillTeach {
+				e.noteResidentGold("学习宠技")
+				w.npcWindowReply(e.id, n.id, win.seq, 0, fmt.Sprintf("%d|%d|%d|%d", i+1, slot+1, field+1, s.Price))
+			}
+			if p.Skills[field] != s.ID {
+				return false
+			}
+			e.aiActor.goal = "给战宠学习" + s.Name
+			w.recordAIProfile(e.aiActor, "宠物学技", fmt.Sprintf("%s向%s学会%s，支付%d石币", p.displayName(), n.name, s.Name, s.Price))
+			w.saveAIActor(e)
+			return true
+		}
+	}
+	return false
+}
+
+// Only substitute an ordinary attack in the same safe solo window as
+// donation. Never redirect a capture, a scripted command or a finishing hit.
+func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) *data.Skill {
+	room := ft.room
+	if room.pvp || room.familyWar || room.npc != nil || room.onEnd != nil || len(room.members) != 1 || room.help || e.aiActor.resident.script != nil || e.assistTask != nil || e.party != nil || ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != target || target < 0 || target >= len(ft.b.F) {
+		return nil
+	}
+	foe := ft.b.F[target]
+	if !foe.Alive() || foe.Player || foe.Pet || foe.Side() == pet.Side() {
+		return nil
+	}
+	for i, s := range pet.Skills {
+		if !residentFieldTechnique(s) || pet.ForgottenSkillMask()&(1<<i) != 0 {
+			continue
+		}
+		if s.ID == 12 || s.ID == 503 && pet.HP*4 < pet.MaxHP*3 || s.ID == 615 && foe.HP*2 < foe.MaxHP {
+			return s
+		}
+	}
+	return nil
+}
