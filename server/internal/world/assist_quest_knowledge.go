@@ -128,7 +128,7 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.samugirStoreKnowledge(e, w.samugirStoreEntry(e))
 	case "marju-approach":
 		return w.marjuApproachKnowledge(e)
-	case "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
+	case saltPlan, "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
 		return w.activityKnowledge(e, name)
 	case "cedar-bracelet":
 		return w.cedarKnowledge(e, nil)
@@ -529,6 +529,11 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 			k.Next = plan.Title + "阶段已完成，无需重复执行"
 		}
 		switch name {
+		case saltPlan:
+			k.Next = "已向比兹打听岩盐。回地城可找沙尔特了解寻药委托，交药前确认哈罗的香草用途。"
+			if e.eventDone(87) {
+				k.Next = "寻药已完成。先核对采盐证和岩盐，勿重复交香草。"
+			}
 		case shellFlowerPlan:
 			if !w.hasItem(e, 2415) {
 				k.Next = w.flowerRecoveryHint(e)
@@ -568,6 +573,8 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 			switch name {
 			case heroWaterStonePlan:
 				k.Next = "请核对英雄岛前传、四圣石委托和当前所在位置，暂未找到涛之圣石的可行步骤"
+			case saltPlan:
+				k.Next = w.playerAssistUnavailable(e, plan)
 			case "forestry-permit":
 				k.Next = "请核对采伐委托和所在位置，初次办证从乌鲁力村找樵夫巴尔开始"
 			case foobaFatherPlan:

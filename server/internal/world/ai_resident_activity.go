@@ -705,6 +705,10 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 			return w.residentScriptApproach(e, target, routes)
 		}
 	}
+	// Only the two reviewed walks. Do not start a separate journey to reach the mine.
+	if plan.ID == saltPlan {
+		state.Approach = nil
+	}
 	if plan.ID == foobaPlan && !w.hasItem(e, 2447) && w.countItem(e, 2446) < 10 {
 		// Only the reviewed approach to Dodo, never another village's travel graph.
 		state.Approach = nil

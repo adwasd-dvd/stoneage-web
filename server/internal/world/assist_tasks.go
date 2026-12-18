@@ -998,6 +998,14 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	if spendItems := w.playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 		return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认任务会消耗列出的关键材料")
 	}
+	if quest && plan.ID == saltPlan {
+		if w.nativeActivityComplete(e, plan) {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "已经向比兹打听过岩盐")
+		}
+		if _, ok := w.playerActivityStep(e, plan); !ok {
+			return nil, task.rejectStart(e, assistReasonUnavailable, w.playerAssistUnavailable(e, plan))
+		}
+	}
 	if quest && !w.nativeActivityComplete(e, plan) {
 		if questApproachOnly(e, plan) {
 			p := w.questWalkPreview(e, plan)
@@ -1731,6 +1739,15 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if plan.ID == saltPlan {
+		if e.char.Level < 91 || !e.eventDone(81) {
+			return "需达到 91 级并完成金飞航空委托"
+		}
+		if e.eventNow(86) {
+			return "请从沙尔特到比兹的途中继续，或前往伊甸盐商处"
+		}
+		return "请单人从地城传送师到沙尔特一带出发"
+	}
 	if gap := w.dreamGuideGap(e, plan); gap != "" {
 		return gap
 	}

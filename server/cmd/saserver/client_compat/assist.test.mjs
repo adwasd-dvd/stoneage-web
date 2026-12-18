@@ -5128,3 +5128,14 @@ test("airline offers formation only when supplied and never auto-starts it", () 
   assert.equal(group.choices.get(id), "单段");
   assert.match(group.hint, /金刚阵按落点接战/);
 });
+
+test("salt errand keeps the merchant goal distinct from manual material walks", () => {
+  const id = "quest:salt-merchant";
+  const routes = ["s2-47b1ed0eca88", "s2-300170971948", "s2-300170971948-p27", "s2-e213c7485afe", "s2-1a1ca74050d3"];
+  const groups = taskChoices([id, ...routes].map(id => ({ id, native: true, title: id, category: "任务", folder: "版本任务 › 3.0" })));
+  const salt = groups.find(g => g.title === "盐矿委托");
+  assert.equal(salt.target, id);
+  assert.match(salt.hint, /哈罗/);
+  assert.equal(groups.find(g => g.title === "3.0 任务").choices.get(id), "目标");
+  for (const route of routes) assert.equal(salt.choices.get(route), "带路");
+});

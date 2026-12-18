@@ -659,6 +659,7 @@ const versionRoles = new Map([
   ...compassParts.map(id => [id, "单段"]),
   ["quest:eden-white-radish", "单段"],
   ["quest:eden-radish-trade", "单段"],
+  ["quest:salt-merchant", "目标"],
   ["quest:jiajia-mouse", "目标"],
   ["quest:haro-herb", "目标"], ["quest:jot-a", "目标"], ["quest:jot-b", "目标"],
 ]);
@@ -913,6 +914,10 @@ const taskGroups = [
       if (!this.routes.slice(0, 9).every(id => choices.has(id))) return "只列当前已有的路线。自己做任务从渔村祖父处接委托，帮打者按所处地图选择返程。";
       return "自己做任务时，成人礼后在渔村接委托，先备好返程用的渔村羽毛，再选交通「渔村-福村」。②按所在地图二选一。找库伊领护身符，交给卡卡金宝。单人过门，洞内重新组队。先找新藏领金珠，再打蛙王换黑玉。交玉后再与新藏对话一次。帮打者跟持金珠的队长，返程到新藏处后选⑦出洞。自己完成委托后选⑧回渔村找祖母，预留一个宠位和一个道具格。";
     } },
+  { title: "盐矿委托", main: "quest:salt-merchant", aliases: "沙尔特 比兹 地城 岩盐 采盐证", ordered: true,
+    routes: ["s2-47b1ed0eca88", "s2-300170971948", "s2-300170971948-p27", "s2-e213c7485afe", "s2-1a1ca74050d3"],
+    mainHint: "91 级并完成金飞航空后，单人从地城出发，找沙尔特再找比兹。到比兹处结束。后续寻药、交香草和采盐请自行确认，香草也用于哈罗任务。",
+    hint: "分段带路到站即停，交材料请自行确认。" },
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
     hint: "单人从塔姆塔姆村出发，或在龙洞领奖返加加后带上奖品，从加加步行前往塔姆塔姆。返程优先用单人羽毛，也可用同村集体羽毛。没有羽毛时可确认花 2000 石币购买。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
