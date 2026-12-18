@@ -2401,6 +2401,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 
 	w.Do(func() { stageFinalPractice(t, w, w.players[id]); w.Rules.EncounterRate = 0 })
 	use(13067)
+	w.Do(func() { w.players[id].pets.Pets[0].FreeName = "*MM" })
 	runStep(mmFinalWalk, 0)
 	w.Do(func() { w.Rules.EncounterRate = 1 })
 	practiceToCap(t, w, cl, id, 79)
@@ -2418,7 +2419,13 @@ func testFirstPractice(t *testing.T, walk bool) {
 		t.Fatal(err)
 	}
 	w.Enter(saved, cl)
-	w.Do(func() { checkFinalPractice(t, w, w.players[id], 0, spirit.Alloc) })
+	w.Do(func() {
+		e := w.players[id]
+		checkFinalPractice(t, w, e, 0, spirit.Alloc)
+		if e == nil || e.pets.Pets[0] == nil || e.pets.Pets[0].FreeName != "*MM" {
+			t.Error("lost binding")
+		}
+	})
 }
 
 func walkGuardAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, b *sceneryBattle, route string, dest int) {
