@@ -1392,6 +1392,24 @@ def planner_totals(reported, line_count):
     total["forum_flights"] = dict(lines=len(forum), **{
         k: sum(f[k] for f in forum) for k in ("paid", "advanced", "promoted")
     }) if forum else None
+    floors, rechecks = [], []
+    for m in models:
+        before, after = m.get("stale_before_callback"), m.get("stale_after_callback")
+        if not (valid(m, ("stale",)) and valid(before, ("floor",)) and valid(after, ("floor",))):
+            continue
+        moved = before["floor"] + after["floor"]
+        if not moved <= m["stale"] <= m["calls"]:
+            continue
+        floors.append((before["floor"], after["floor"]))
+        # Both counters use omitempty. Only a reported queue establishes
+        # support on this line and lets us interpret omitted sends as zero.
+        queued, sent = m.get("floor_rechecks_queued"), m.get("floor_rechecks_sent", 0)
+        if type(queued) is int and type(sent) is int and 0 <= sent <= queued <= moved:
+            rechecks.append((queued, sent))
+    total["floor_stale"] = dict(lines=len(floors), before=sum(b for b, _ in floors),
+                                after=sum(a for _, a in floors)) if floors else None
+    total["floor_rechecks"] = dict(lines=len(rechecks), queued=sum(q for q, _ in rechecks),
+                                   sent=sum(s for _, s in rechecks)) if rechecks else None
     total["lines"] = line_count
     total["model_lines"] = len(models)
     total["outcome_lines"] = len(outcomes)

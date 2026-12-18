@@ -502,6 +502,35 @@ console.log(JSON.stringify([
         partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
         self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
 
+    def test_planner_floor_rechecks(self):
+        old = dict(calls=8, dispatched=2, changed=1, completed=0)
+        base = dict(old, stale=5, stale_before_callback=dict(floor=2, private="secret"),
+                    stale_after_callback=dict(floor=1))
+        queued = dict(base, floor_rechecks_queued=2)
+        sent = dict(queued, floor_rechecks_sent=1)
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]
+
+        self.assertIsNone(aggregate(old)["floor_stale"])
+        self.assertIsNone(aggregate(base)["floor_rechecks"])
+        mixed = aggregate(old, base, queued, sent)
+        self.assertEqual(mixed["floor_stale"], dict(lines=3, before=6, after=3))
+        self.assertEqual(mixed["floor_rechecks"], dict(lines=2, queued=4, sent=1))
+        self.assertEqual(mixed["calls"], 32)
+        self.assertNotIn("secret", json.dumps(mixed))
+        for bad in (dict(stale=2), dict(stale=9), dict(stale_after_callback={}),
+                    dict(stale_before_callback=dict(floor=True))):
+            result = aggregate(dict(sent, **bad))
+            self.assertIsNone(result["floor_stale"])
+            self.assertIsNone(result["floor_rechecks"])
+        for bad in (dict(floor_rechecks_sent=1), dict(floor_rechecks_queued=4),
+                    dict(floor_rechecks_queued=2, floor_rechecks_sent=3),
+                    dict(floor_rechecks_queued=True), dict(floor_rechecks_queued=1, floor_rechecks_sent=-1)):
+            result = aggregate(dict(base, **bad))
+            self.assertIsNone(result["floor_rechecks"])
+            self.assertEqual(result["floor_stale"]["before"], 2)
+
     def test_planner_flight_receipts(self):
         old = dict(calls=5, dispatched=4, changed=4, completed=3)
         direct = dict(old, flights_paid=3, flights_advanced=2)
@@ -540,9 +569,19 @@ console.log(JSON.stringify([
 const flights = {lines: 2, paid: 3, advanced: 2};
 const forum_flights = {lines: 1, paid: 2, advanced: 1, promoted: 1};
 const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights, outcomes: {}}];
-console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).find(c => c.includes("补票")))));
+const floor_stale = {lines: 2, before: 3, after: 1};
+const floor_rechecks = {lines: 1, queued: 2, sent: 0};
+const rows = [{}, {floor_stale}, {floor_stale, floor_rechecks}];
+console.log(JSON.stringify(cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}))));
 """
-        missing, empty, mixed = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        cards = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        missing, empty, mixed = (next(c for c in group if "补票" in c) for group in cards)
+        absent, partial, full = (next(c for c in group if "换图" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("未见重查记录", partial)
+        self.assertIn("回调前 3 次，回调后 1 次", full)
+        self.assertIn("覆盖 2/3 条线路", full)
+        self.assertIn("重查覆盖 1/3 条线路，排队 2 次，发出 0 次", full)
         self.assertIn("暂无有效回执", missing)
         self.assertIn("暂无付费样本", empty)
         self.assertIn("未见有效论坛分项", empty)

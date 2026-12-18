@@ -460,10 +460,17 @@ function plannerCards(p) {
       "其中带论坛线索的回执覆盖 " + scope(forum) + "，" + orders(forum) + "，攻略升级 " + number(forum.promoted) +
       " 次。无法据此判断选择原因。" : "未见有效论坛分项，可能无样本或版本未上报。") :
       "当前线路缺少有效补票统计，无法判断原步骤是否推进。");
+  const moved = p.floor_stale, retry = p.floor_rechecks;
+  const floor = metricCard("换图作废 · 本次运行", moved ?
+    "回调前 " + number(moved.before) + " 次，回调后 " + number(moved.after) + " 次" : "暂无有效回执",
+    moved ? "作废统计覆盖 " + scope(moved) + "。" + (retry ?
+      "原卡点重查覆盖 " + scope(retry) + "，排队 " + number(retry.queued) + " 次，发出 " + number(retry.sent) +
+      " 次。发出已计入调用，无法据此判断行动派发或目标接回。" :
+      "未见重查记录，可能无样本或版本未上报。") : "当前线路缺少有效的换图作废分类。");
   const o = p.outcomes;
-  if (!o) return [calls, flights, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  if (!o) return [calls, floor, flights, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
-  return [calls, flights, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+  return [calls, floor, flights, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
     coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
     " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
     " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];
