@@ -617,3 +617,35 @@ func checkGateRoundTrip(t *testing.T, pause string) {
 		t.Error("world panic")
 	}
 }
+
+func TestResidentGateRepeatedStartDoesNotFailModel(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		f := newGateBounceFixture(t, w)
+		f.bounce(t)
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableResidentLedgerModel()
+		e, r := f.e, f.p.resident
+		w.observeResidentWorkLedger(e)
+		script := &activities.Script{ID: "gate-restart", Title: "出村任务", Category: "任务", Code: [][]string{{"delay", "2000"}, {"end"}}}
+		f.trial.gateScriptID = script.ID
+		w.startResidentScript(e, script)
+		if r.script == nil || r.workLedger == nil {
+			t.Error("missing script or ledger")
+			return
+		}
+		p := &r.workLedger.planner
+		p.script = r.script
+		if !w.residentGateHeld(e) || r.script != nil {
+			t.Error("same trip should pause before retry")
+			return
+		}
+		m := w.aiActors.workLedgerStats.Model
+		if p.script != nil || p.recentFailure != "" || m.ScriptFailed != 0 || m.ScriptOutcomes.BeforeAttempt != 1 {
+			t.Errorf("gate pause failed=%d before=%d failure=%q", m.ScriptFailed, m.ScriptOutcomes.BeforeAttempt, p.recentFailure)
+		}
+	})
+}

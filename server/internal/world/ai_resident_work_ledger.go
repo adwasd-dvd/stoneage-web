@@ -1294,7 +1294,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	// A pickup cancelled before accepting cargo is not a failed delivery.
 	// Its display text must not create a route or item block.
 	// A player standing on the next tile prevents testing the route.
-	beforeAttempt := !complete && run.deaths == 0 && (run.occupiedPaused || run.freightPickupPaused || run.arrival != nil && run.huntAttempts == 0)
+	beforeAttempt := !complete && run.deaths == 0 && (run.occupiedPaused || run.gateRetryPaused || run.freightPickupPaused || run.arrival != nil && run.huntAttempts == 0)
 	if w.residentLedgerPlannerEnabled() && !run.ledgerPlanNoted {
 		run.ledgerPlanNoted = complete
 		if complete && useful {
