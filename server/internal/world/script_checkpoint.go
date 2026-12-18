@@ -427,6 +427,11 @@ func (w *World) resumeResidentScript(e *entity) bool {
 	remaining := max(time.Duration(resume.RemainingSeconds)*time.Second, 3*time.Minute)
 	run := w.newResidentScriptRun(e, entry, remaining)
 	run.residentScriptFrame, run.stack = frames[len(frames)-1], frames[:len(frames)-1]
+	// A completed native login is an interaction. A subsequent pause
+	// must still stop the script after restoring the next instruction.
+	if run.pc > 0 && run.pc <= len(run.script.Code) && scriptArg(run.script.Code[run.pc-1], 0) == "log" {
+		run.acted = true
+	}
 	if resume.Vars != nil {
 		run.vars = maps.Clone(resume.Vars)
 	}

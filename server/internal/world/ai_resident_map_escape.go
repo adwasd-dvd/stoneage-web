@@ -43,6 +43,18 @@ func (w *World) canReenterResident(e *entity) bool {
 		return false
 	}
 	r := e.aiActor.resident
+	// Rebuilding the roster would invalidate session pet references
+	// and reset the next feeding time for incubating eggs.
+	if r.marlon != nil || r.marlonPrep != nil || r.petSwap != nil || r.abuPracticePet != nil || r.freshCapture != nil || r.practicePet != nil || r.previousBattlePet != nil || w.now().Before(r.seaPetPrepUntil) {
+		return false
+	}
+	if e.pets != nil {
+		for _, pet := range e.pets.Pets {
+			if pet.incubating() {
+				return false
+			}
+		}
+	}
 	if r.script != nil && (r.script.mountChosen || r.script.battleChosen || r.returning || r.script.help != nil || w.residentPauseExclusion(r.script) != "" || w.aiActors.scripts[r.script.entryID] == nil) {
 		return false
 	}

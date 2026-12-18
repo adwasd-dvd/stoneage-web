@@ -7,7 +7,7 @@ import (
 )
 
 func TestResidentMapEscape(t *testing.T) {
-	for _, kind := range []string{"return", "doctor", "locked mount", "locked battle", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
+	for _, kind := range []string{"return", "egg", "marlon", "practice", "swap", "doctor", "locked mount", "locked battle", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
 		t.Run(kind, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -28,12 +28,27 @@ func TestResidentMapEscape(t *testing.T) {
 						t.Error("script did not relog")
 						return
 					}
-					if !w.resumeResidentScript(p.entity) || r.script == nil || r.script.pc != 1 {
+					if !w.resumeResidentScript(p.entity) || r.script == nil || r.script.pc != 1 || !r.script.acted {
 						t.Error("lost next step")
 					}
 					return
 				}
 				switch kind {
+				case "egg", "marlon", "practice", "swap":
+					switch kind {
+					case "egg":
+						e.pets.Pets[0] = &Pet{Egg: &PetEgg{Feeds: 1}}
+					case "marlon":
+						r.marlon = &marlonTrip{}
+					case "practice":
+						r.practicePet = &Pet{}
+					case "swap":
+						r.petSwap = &residentPetSwapHold{}
+					}
+					if w.requestResidentReentry(e) {
+						t.Error("would invalidate pet state")
+					}
+					return
 				case "doctor":
 					r.doctorTraining = &doctorTraining{}
 				case "locked mount", "locked battle":
