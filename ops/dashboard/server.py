@@ -1403,6 +1403,10 @@ def planner_totals(reported, line_count):
     return total
 
 
+RESUME_MISSES = ("blocked", "deadline", "activity_changed", "interrupted",
+                 "superseded", "closed", "queue_full", "life_ended")
+
+
 def resume_totals(reported, line_count):
     """Count attempts in each line's current process, including inherited attempts."""
     fields = ("resume_inherited", "resume_queued", "resume_pending", "resume_applied", "resumed", "resume_failed")
@@ -1417,6 +1421,18 @@ def resume_totals(reported, line_count):
     if not rows:
         return None
     total = {k: sum(row[k] for row in rows) for k in fields}
+    # Only reconcile reasons within a process. Older lines still contribute
+    # to the attempt totals even if they do not report a breakdown.
+    details = []
+    for row in rows:
+        misses = row.get("resume_misses")
+        if (isinstance(misses, dict)
+                and all(type(misses.get(k)) is int and misses[k] >= 0 for k in RESUME_MISSES)
+                and sum(misses[k] for k in RESUME_MISSES) == row["resume_failed"]):
+            details.append(misses)
+    if details:
+        reasons = {k: sum(d[k] for d in details) for k in RESUME_MISSES}
+        total["misses"] = dict(lines=len(details), count=sum(reasons.values()), reasons=reasons)
     return dict(total, lines=len(rows), total_lines=line_count, decided=total["resumed"] + total["resume_failed"])
 
 

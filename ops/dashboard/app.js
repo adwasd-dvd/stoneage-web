@@ -485,12 +485,23 @@ function plannerCards(p) {
 function workBlockCards(b) {
   if (!b) return [];
   const a = b.resume;
+  const misses = a?.misses;
+  const causes = [["blocked", "再次受阻"], ["deadline", "超过接回时限"], ["activity_changed", "活动条件变化"],
+    ["interrupted", "再次被打断"], ["superseded", "被其他接回请求替代"], ["closed", "原条目已结束"],
+    ["queue_full", "排队已满"], ["life_ended", "本世结束"]];
+  const detail = !misses ? "未接回原因缺报或计数不一致。" :
+    "原因覆盖 " + misses.lines + "/" + a.total_lines + " 条线路，" +
+    (misses.count ? "解释 " + number(misses.count) + "/" + number(a.resume_failed) + " 次未接回。" +
+      causes.filter(([key]) => misses.reasons[key] > 0)
+        .sort(([x], [y]) => misses.reasons[y] - misses.reasons[x])
+        .map(([key, name]) => name + " " + number(misses.reasons[key])).join(" · ") + "。" :
+      "覆盖线路暂无未接回记录。");
   const resume = metricCard("台账接回 · 各线当前进程", !a ? "暂无有效回执" : a.decided ?
     "已判定 " + number(a.decided) + " 次，接回 " + number(a.resumed) + " 次，未接回 " + number(a.resume_failed) + " 次" :
     "暂无已判定样本", a ?
     "覆盖 " + a.lines + "/" + a.total_lines + " 条线路。继承 " + number(a.resume_inherited) +
     " · 新排队 " + number(a.resume_queued) + " · 待定 " + number(a.resume_pending) +
-    "。意图应用 " + number(a.resume_applied) + " 次，可重复。接回仅表示原任务恢复运行，越过断点需另行核实。" :
+    "。意图应用 " + number(a.resume_applied) + " 次，可重复。" + detail + "接回仅表示原任务恢复运行，越过断点需另行核实。" :
     "缺少完整且一致的接回计数。");
   const r = b.by_reason;
   const names = [["no_spot", "没有合适的练级点"], ["pet_weak", "宠物素质不够"], ["gold", "缺钱"], ["item", "缺道具"],
