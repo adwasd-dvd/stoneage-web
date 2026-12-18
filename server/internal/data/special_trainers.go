@@ -18,13 +18,15 @@ var specialTrainers = []struct {
 	{4035, 7, 6, "01", "151,152,211,12,13,41,52"},
 	{3036, 7, 6, "02", "210"},
 	{1003, 19, 20, "04", "575,503"},
-	{5103, 21, 13, "06", "615,616,617,618,631,635,636"},
-	{4000, 92, 49, "08", "543,583,625,627,629,632,637,639"},
+	{5103, 21, 13, "06", "615,616,617,618,631,635,636,638"},
+	{4000, 92, 49, "08", "543,583,614,625,627,629,632,637,639,640,641"},
 }
 
-// RestoreSpecialTrainers validates the whole batch before changing the world.
 // 614, 638, 640 and 641 differ in effect or have no active skill. Never
 // substitute the ability at the same number or modify existing pet skills.
+var specialLessonIDs = map[int]int{614: 830, 638: 831, 640: 832, 641: 833}
+
+// RestoreSpecialTrainers validates the whole batch before changing the world.
 func (g *Game) RestoreSpecialTrainers(dir string) (int, error) {
 	if g.Battle == nil {
 		return 0, fmt.Errorf("缺少宠技数据")
@@ -76,12 +78,24 @@ func (g *Game) RestoreSpecialTrainers(dir string) (int, error) {
 			return 0, fmt.Errorf("训练师参数变化 %s", path)
 		}
 		list, _ := ArgField(n.Arg, "pet_skill")
+		if list != spec.offers {
+			return 0, fmt.Errorf("训练师菜单变化 %s", path)
+		}
 		offers := strings.Split(list, ",")
 		training := &PetTraining{Skills: map[int]*Skill{}, Codes: codes}
-		for _, token := range strings.Split(spec.offers, ",") {
+		for row, token := range offers {
 			id, _ := strconv.Atoi(token)
 			a, b := skills[id], regional.Skills[id]
-			if !slices.Contains(offers, token) || a == nil || b == nil ||
+			// Only redirect these rows. Old pets still resolve their original IDs.
+			if mapped := specialLessonIDs[id]; mapped != 0 {
+				b = g.Battle.Skills[mapped]
+				if a == nil || b == nil || b.ID != mapped || a.Name != b.Name || a.Func != b.Func ||
+					a.Price != b.Price || a.TrainingCode != b.TrainingCode || a.TrainingCondition != b.TrainingCondition || a.Unlisted != b.Unlisted {
+					return 0, fmt.Errorf("训练师 %s 技能 %d 与本服 %d 不匹配", path, id, mapped)
+				}
+				offers[row] = strconv.Itoa(mapped)
+			}
+			if a == nil || b == nil ||
 				a.Option != b.Option || a.Field != b.Field || a.Target != b.Target ||
 				b.Price <= 0 || b.Unlisted || b.TrainingCode == "" || b.TrainingCondition != "" {
 				return 0, fmt.Errorf("训练师 %s 技能 %d 不匹配", path, id)
@@ -96,8 +110,9 @@ func (g *Game) RestoreSpecialTrainers(dir string) (int, error) {
 			if !found {
 				return 0, fmt.Errorf("技能 %d 未找到符合条件的宠物", id)
 			}
-			training.Skills[id] = b
+			training.Skills[b.ID] = b
 		}
+		n.Arg = strings.Replace(n.Arg, "pet_skill:"+list, "pet_skill:"+strings.Join(offers, ","), 1)
 		f := g.Floors[n.Floor]
 		if f == nil || !f.In(n.X, n.Y) || !g.Tiles.Walkable(f, n.X, n.Y) || n.Sprite <= 0 || n.CreateNum != 1 {
 			return 0, fmt.Errorf("训练师位置无效 %s", path)

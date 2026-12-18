@@ -18,6 +18,14 @@ func residentFieldTechnique(s *data.Skill) bool {
 		return s.Func == "PETSKILL_ContinuationAttack" && s.Option == "4"
 	case 503:
 		return s.Func == "PETSKILL_DamageToHp" && s.Option == "30|50"
+	case 830:
+		return s.Func == "PETSKILL_AttackShoot" && s.Option == "3|5"
+	case 831:
+		return s.Func == "PETSKILL_BattleModel" && s.Option == "5|4|麻|1|30|攻%-30|101867 101868"
+	case 832:
+		return s.Func == "PETSKILL_Regret" && s.Option == "命%20 攻%30 防-50%"
+	case 833:
+		return s.Func == "PETSKILL_BattleModel" && s.Option == "5|4|麻|2|30|攻%-30|101867 101868"
 	case 615:
 		return s.Func == "PETSKILL_BattleTearDamage" && s.Option == "20"
 	}
@@ -109,6 +117,10 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 	for i, s := range pet.Skills {
 		if !residentFieldTechnique(s) || pet.ForgottenSkillMask()&(1<<i) != 0 {
 			continue
+		}
+		// Save multi-hit and control moves for enemies still above half HP.
+		if s.ID >= 830 && s.ID <= 833 && foe.HP*2 > foe.MaxHP {
+			return s
 		}
 		if s.ID == 12 || s.ID == 503 && pet.HP*4 < pet.MaxHP*3 || s.ID == 615 && foe.HP*2 < foe.MaxHP {
 			return s

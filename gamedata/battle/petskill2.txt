@@ -240,3 +240,7 @@ T憾甲一击,使用时无视敌方装备防御攻击前后方敌人，使用时攻上升30%防御下降30%,PETSK
 G一击必杀改,攻击力上升20%并给予2倍的攻击伤害,PETSKILL_Mighty,攻%+20 倍2 回避-5,,Gt,827,1,6,2,50000,PETSKILL_MIGHTY2
 剧毒,敌单体中毒5回合　　第六回合前未解则阵亡,PETSKILL_Deeppoison,剧 turn 5 成 50,,,828,1,6,2,0,PETSKILL_DEEPPOISON
 狂猫乱抓改,猫人专属技能，攻击力上升15% 全体麻痹1回合,PETSKILL_BattleModel,5|5|麻|1|30|攻%20|101885 101884,,Zx,829,1,3,3,10000,PETSKILL_NONE
+栗子连激,乱数连续投掷栗子3~5颗,PETSKILL_AttackShoot,3|5,,Pa,830,1,1,2,2000,PETSKILL_AttShoot
+群蜂乱舞,攻击力下降30% 全体麻痹一回合,PETSKILL_BattleModel,5|4|麻|1|30|攻%-30|101867 101868,,Aq,831,1,3,3,10000,PETSKILL_NONE
+憾甲一击,无视装备防御，攻击提升30%，有20%机会晕眩，防御不变,PETSKILL_Regret,命%20 攻%30 防-50%,,Re,832,1,7,2,10000,PETSKILL_NONE
+群蜂乱舞改,攻击力下降30% 全体麻痹两回合,PETSKILL_BattleModel,5|4|麻|2|30|攻%-30|101867 101868,,As,833,1,3,3,10000,PETSKILL_NONE
