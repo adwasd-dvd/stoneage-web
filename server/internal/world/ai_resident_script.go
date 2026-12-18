@@ -882,6 +882,7 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 			w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
 		}
 	}
+	w.saveAIActor(e)
 }
 
 func (w *World) resumeMountHunt(e *entity) {
