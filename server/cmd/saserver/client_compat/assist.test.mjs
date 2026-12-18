@@ -5171,3 +5171,14 @@ test("尼克斯城手环让玩家自行选奖励，不默认代选", () => {
   assert.deepEqual([...group.choices.keys()], ids);
   assert.match(group.hint, /圣兽之鳞/);
 });
+
+test("顽皮公主按进度分段，保留原有带路，交付由玩家确认", () => {
+  const phases = ["escort", "training", "kidd", "ring"].map(s => "quest:princess-" + s);
+  const walk = "s2-01f33e83882b-p290";
+  const group = taskChoices([...phases, walk].map(id => ({ id, native: true, category: "任务", title: id }))).find(g => g.title === "顽皮公主");
+  assert.equal(group.target, "");
+  for (const id of phases) assert.equal(group.choices.get(id), "单段");
+  assert.equal(group.choices.get(walk), "带路");
+  assert.match(group.hint, /所有符合条件/);
+  assert.match(group.hint, /自行确认/);
+});

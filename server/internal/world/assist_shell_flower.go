@@ -58,7 +58,7 @@ func (w *World) residentQuestFinished(e *entity, plan activities.Plan) bool {
 	if plan.ID == foobaPlan && w.hasItem(e, 1264) {
 		return true
 	}
-	if plan.ID == "hero-shell" || plan.ID == kugaPlan || plan.ID == krakenPlan {
+	if plan.ID == "hero-shell" || plan.ID == kugaPlan || plan.ID == krakenPlan || plan.ID == princessRing || plan.ID == princessTraining {
 		return w.nativeActivityComplete(e, plan)
 	}
 	return e.eventDone(plan.Event)

@@ -241,6 +241,7 @@ type aiWaypoint struct {
 	office       bool
 	kuga         bool
 	love         bool
+	princess     bool
 }
 
 type aiRouteNode struct{ x, y, prev, dir, depth int }

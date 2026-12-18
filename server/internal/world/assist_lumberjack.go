@@ -35,6 +35,10 @@ func (w *World) scriptExit(e *entity, warp data.Warp, dest int) (data.Warp, bool
 }
 
 func (w *World) waypointExit(e *entity, wp data.Warp, goal aiWaypoint) bool {
+	if goal.princess {
+		_, ok := w.princessDoor(e, wp, goal.exitFloor)
+		return ok
+	}
 	if goal.love {
 		_, ok := w.loveExit(e, wp, goal.exitFloor)
 		return ok

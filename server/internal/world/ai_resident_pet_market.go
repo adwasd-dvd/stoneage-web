@@ -83,6 +83,9 @@ func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
 }
 
 func (w *World) residentPetSlotProtected(e *entity, slot int) bool {
+	if p := e.pets.Pets[slot]; isResident(e) && p != nil && p.TempNo == 946 && e.eventNow(116) && !e.eventDone(116) {
+		return true
+	}
 	if p := e.pets.Pets[slot]; isResident(e) && p != nil && p.KugaRecipient != 0 && p.KugaRecipient == e.char.ID && ((p.TempNo == 913 && !e.eventDone(99)) || (p.TempNo == 914 && !e.eventDone(102))) {
 		return true
 	}

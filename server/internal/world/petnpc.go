@@ -246,6 +246,7 @@ func (w *World) exAcceptPets(p, n *entity, st exState, b, group string) bool {
 		if reward.EnemyID == 93 && reward.TempNo == 171 && n != nil && n == w.katanCollector() {
 			reward.Owner = p.char.ID
 		}
+		bindPrincess(p, n, reward, b)
 		bindHeroRecruit(p, n, reward, b)
 		bindResidentKuga(p, n, reward, b)
 		w.exReceivePet(p, reward, false)
