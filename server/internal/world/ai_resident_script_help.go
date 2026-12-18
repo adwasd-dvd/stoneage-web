@@ -174,7 +174,7 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 	if fresh, ok := w.interpreterPlan(e, run); ok && slices.Contains(q.plan.Options, q.choice) && q.plan.matches(fresh) &&
 		w.residentLedgerPlannerEnabled() && q.ledger == e.aiActor.resident.workLedger && !q.ledger.fromPreviousLife(e) &&
 		now.Before(run.expires) && now.Before(q.deadline) && run.residentScriptFrame == run.retryFrame {
-		q.stats.Valid++
+		q.recordChoice(q.choice)
 		counts := w.aiActors.scriptHelp.Choices.group(q.plan)
 		switch q.choice {
 		case "keep":
@@ -196,9 +196,8 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 			}
 		case "retry":
 			counts.Retry++
-			q.stats.Selected++
 			q.choice = "walking"
-			q.stats.Executed++
+			q.recordExecution()
 			w.recordAIProfile(e.aiActor, "脚本求助回执", "重新寻路，继续原坐标")
 			q.from = assistRoutePoint{e.floor, e.x, e.y}
 			run.backtrack = false

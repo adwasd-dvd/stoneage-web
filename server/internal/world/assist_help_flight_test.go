@@ -196,6 +196,10 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Handback: 1}
 					if mode == "fare-expired" || mode == "proof-revised" || mode == "mixed-revised" {
 						want = ScriptHelpStats{Requested: 1, WithFeatherProof: 1, Handback: 1}
+						want.FeatherProof.Requested = 1
+					}
+					if withFare {
+						want.ForumFareWarning.Requested = 1
 					}
 					if mode == "expired" {
 						want = ScriptHelpStats{Requested: 1, Timeout: 1, Handback: 1}
@@ -237,6 +241,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					if e.assistTask != task || task.state != "paused" || e.char.Gold != startingGold || w.contractItemCount(e, item) != 0 || w.aiActors.scriptHelp.Resident.Executed != 0 {
 						t.Error("withdrawn evidence did not stop checkout")
 					}
+					if got := w.aiActors.scriptHelp.Resident.ForumFeatherUse; got != (scriptHelpUsage{Requested: 1, Fill: 1}) {
+						t.Errorf("withdrawn evidence credited: %+v", got)
+					}
 					return
 				}
 				if e.assistTask != task || task.state != "running" || e.char.Gold != startingGold-facts.FillGold || w.contractItemCount(e, item) != 1 || e.floor != fishingVillage || e.x != program.Anchor[0] || e.y != program.Anchor[1] {
@@ -244,8 +251,15 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
+				if withFare {
+					want.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1, Executed: 1}
+				}
+				if peer {
+					want.ForumFeatherUse = scriptHelpUsage{Requested: 1, Fill: 1, Executed: 1}
+				}
 				if withProof {
 					want.WithFeatherProof = 1
+					want.FeatherProof = scriptHelpUsage{Requested: 1, Fill: 1, Executed: 1}
 				}
 				if got := w.aiActors.scriptHelp.Resident; got != want {
 					t.Errorf("before flight %+v", got)
@@ -261,8 +275,15 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				want.Advanced++
+				if withFare {
+					want.ForumFareWarning.Advanced++
+				}
+				if peer {
+					want.ForumFeatherUse.Advanced++
+				}
 				if withProof {
 					want.AdvancedWithFeatherProof = 1
+					want.FeatherProof.Advanced = 1
 				}
 				if w.aiActors.scriptHelp.Resident != want || task.help.progress != nil {
 					t.Errorf("flight %+v", w.aiActors.scriptHelp)

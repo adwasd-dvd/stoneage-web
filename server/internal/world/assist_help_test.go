@@ -100,9 +100,11 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	if mixedHistory {
 		if scenario == "forde" {
 			step.Target.To = 5000
+			want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
 		}
 		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
 		want.Player.WithFeatherProof = 1
+		want.Player.FeatherProof = scriptHelpUsage{Requested: 1, Fill: 1}
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson = publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
@@ -295,8 +297,11 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.Routing.PlayerAttempts++
 		want.Player.Requested++
 		want.Player.WithFeatherProof++
+		want.Player.FeatherProof.Requested++
+		want.Player.FeatherProof.Fill++
 		want.Player.Valid++
 		want.Player.Selected++
+		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
 		w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
 		w.Do(func() {
 			e := w.players[id]
@@ -325,6 +330,12 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			t.Fatal("the original script should resume after exactly one purchase")
 		}
 		want.Player.Executed = 1
+		if mixedHistory {
+			want.Player.FeatherProof.Executed = 1
+		}
+		if newFare || scenario == "forde" {
+			want.Player.ForumFareWarning.Executed = 1
+		}
 		if got := w.aiActors.scriptHelp.Player; got != want.Player {
 			t.Fatalf("purchase should resume without crediting progress: %+v", got)
 		}
@@ -365,6 +376,10 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			}
 		}
 		want.Player.Advanced = 1
+		if newFare || scenario == "forde" {
+			want.Player.ForumFareWarning.Advanced = 1
+		}
+		want.Player.FeatherProof.Advanced = min(1, want.Player.WithFeatherProof)
 		want.Player.AdvancedWithFeatherProof = min(1, want.Player.WithFeatherProof)
 		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
@@ -1020,6 +1035,24 @@ func TestScriptHelpQuestKnowledge(t *testing.T) {
 		if k := w.questKnowledgeFor(e, "adult-rite"); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.summary(), "接取记录") {
 			t.Errorf("missing event %+v", k)
 		}
+		e.setEventNow(4)
+		submit := w.assistHelpPlan(e, task)
+		if k := submit.QuestKnowledge; k == nil || k.Phase != "submit" || !k.PastExchange {
+			t.Fatalf("missing learned exchange %+v", k)
+		}
+		var stats ScriptHelpStats
+		q := assistHelpRequest{stats: &stats, plan: submit}
+		q.recordRequest()
+		delete(w.learnedJourneys, "only-submit")
+		current := w.assistHelpPlan(e, task)
+		if current.QuestKnowledge == nil || current.QuestKnowledge.PastExchange || !submit.matches(current) {
+			t.Fatal("history alone changed the recheck")
+		}
+		q.recordChoice("check")
+		if stats.ExchangeGuide != (scriptHelpUsage{Requested: 1, Check: 1}) {
+			t.Fatalf("lost original exchange context %+v", stats)
+		}
+		e.clearEventNow(4)
 		e.setEventDone(4)
 		if k := w.questKnowledgeFor(e, "quest:adult-rite"); k == nil || k.Phase != "done" {
 			t.Errorf("done %+v", k)
@@ -1147,11 +1180,20 @@ func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 			}
 			cl.take()
 			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			q.stats = &ScriptHelpStats{}
+			q.recordRequest()
 			task.help.request = q
 			if choice == "fill" {
 				w.settleAssistHelp(e, task, q, "fill", false)
 			} else {
 				w.settleAssistHelp(e, task, q, "check", false)
+			}
+			want := scriptHelpUsage{Requested: 1, Check: 1}
+			if choice == "fill" {
+				want = scriptHelpUsage{Requested: 1, Fill: 1}
+			}
+			if q.stats.Guide.scriptHelpUsage != want {
+				t.Errorf("%s before confirmation: %+v", choice, q.stats.Guide)
 			}
 			s, ok := find[*proto.AssistHelpStatus](cl.take())
 			if !ok || task.state != "paused" || e.char.Gold != 100000 || (q.previewID != "") != (choice == "fill") {
@@ -1398,12 +1440,158 @@ func TestScriptHelpPlayerForumIndependentUse(t *testing.T) {
 	if preview == "" {
 		t.Fatal("no preview")
 	}
-	w.Do(func() { post.Failed = 2; post.Experience.Reliable = false })
+	checkPreview := func() {
+		stats := w.aiActors.scriptHelp
+		if stats.Player.ForumFeatherUse != (scriptHelpUsage{Requested: 1, Fill: 1}) ||
+			stats.Player.ForumFareWarning != (scriptHelpUsage{}) || stats.Resident.ForumFeatherUse != (scriptHelpUsage{}) {
+			t.Errorf("unexpected preview counters: %+v", stats)
+		}
+	}
+	w.Do(func() {
+		checkPreview()
+		post.Failed = 2
+		post.Experience.Reliable = false
+	})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview})
 	w.Do(func() {
 		e := w.players[id]
 		if e.assistTask != task || task.state != "paused" || task.help.request != nil || e.char.Gold != 100000 || w.assistHelpPlan(e, task).ForumFeatherUse != "" || w.aiActors.scriptHelp.Player.Executed != 0 {
 			t.Fatal("withdrawn report authorized payment")
 		}
+		checkPreview()
 	})
+}
+
+func TestScriptHelpForumFareStagesJSON(t *testing.T) {
+	var stats ScriptHelpStats
+	q := assistHelpRequest{stats: &stats}
+	q.plan.ForumFareWarning = "warning"
+	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.recordRequest()
+		q.recordChoice(choice)
+	}
+	q.recordExecution()
+	q.recordAdvance()
+	q.plan.ForumFareWarning = ""
+	q.plan.ForumFeatherUse = forumFeatherUseNote
+	q.recordRequest()
+	q.recordChoice("fill")
+	q.recordExecution()
+	q.recordAdvance()
+	stats.Guide.Requested = 2
+	stats.Guide.ExchangeRequested = 1
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Peer    map[string]uint64 `json:"forum_feather_use"`
+		Warning map[string]uint64 `json:"forum_fare_warning"`
+		Guide   map[string]uint64 `json:"guide"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if g := got.Guide; g["requested"] != 2 || g["exchange_requested"] != 1 || g["executed"] != 0 {
+		t.Fatalf("guide changed: %s", raw)
+	}
+	if p := got.Peer; len(p) != 4 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
+		t.Fatalf("unexpected peer counters: %s", raw)
+	}
+	f := got.Warning
+	if f["requested"] != 4 || len(f) != 7 {
+		t.Fatalf("unexpected warning counters: %s", raw)
+	}
+	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
+		if f[key] != 1 {
+			t.Fatalf("wrong %s: %s", key, raw)
+		}
+	}
+}
+
+func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
+	var stats ScriptHelpStats
+	q := assistHelpRequest{stats: &stats}
+	q.plan.PriorFeatherFlight = "历史记录"
+	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.recordRequest()
+		q.recordChoice(choice)
+	}
+	q.recordExecution()
+	q.recordAdvance()
+	q.plan.PriorFeatherFlight = ""
+	q.recordRequest()
+	q.recordChoice("fill")
+	q.recordExecution()
+	q.recordAdvance()
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Requested uint64            `json:"with_feather_proof"`
+		Advanced  uint64            `json:"advanced_with_feather_proof"`
+		Proof     map[string]uint64 `json:"feather_proof"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Requested != 4 || got.Advanced != 1 || got.Proof["requested"] != got.Requested {
+		t.Fatalf("unexpected proof totals: %s", raw)
+	}
+	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
+		if got.Proof[key] != 1 {
+			t.Fatalf("wrong %s: %s", key, raw)
+		}
+	}
+}
+
+func TestScriptHelpExchangeGuideStages(t *testing.T) {
+	var stats ScriptHelpStatus
+	for _, side := range []*ScriptHelpStats{&stats.Player, &stats.Resident} {
+		for _, choice := range []string{"keep", "check", "retry", "fill"} {
+			q := &assistHelpRequest{stats: side}
+			q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+			q.recordRequest()
+			q.recordChoice(choice)
+			if choice == "retry" || (choice == "fill" && side == &stats.Resident) {
+				q.recordExecution()
+			}
+			if choice == "retry" {
+				s := assistHelpState{progress: q}
+				s.advance()
+				s.advance()
+			}
+		}
+		// A stale request has no validated choice. A plain guide can still advance.
+		q := &assistHelpRequest{stats: side}
+		q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+		q.recordRequest()
+		plain := &assistHelpRequest{stats: side}
+		plain.plan.QuestKnowledge = &questKnowledge{}
+		plain.recordRequest()
+		plain.recordChoice("retry")
+		plain.recordExecution()
+		plain.recordAdvance()
+
+		want := scriptHelpUsage{Requested: 5, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1}
+		if side == &stats.Resident {
+			want.Executed++ // Player fill stopped at preview.
+		}
+		if side.ExchangeGuide != want || side.Guide.ExchangeRequested != want.Requested || side.Guide.ExchangeAdvanced != want.Advanced ||
+			side.Guide.Requested != 6 || side.Guide.Executed != want.Executed+1 || side.Guide.Advanced != 2 {
+			t.Fatalf("unexpected exchange stages: %+v", side)
+		}
+		raw, err := json.Marshal(side)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Guide    map[string]uint64 `json:"guide"`
+			Exchange scriptHelpUsage   `json:"exchange_guide"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil || got.Exchange != want || got.Guide["exchange_requested"] != 5 || got.Guide["exchange_advanced"] != 1 {
+			t.Fatalf("exchange JSON: %s (%v)", raw, err)
+		}
+	}
 }

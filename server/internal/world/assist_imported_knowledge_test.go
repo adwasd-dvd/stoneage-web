@@ -120,7 +120,7 @@ func TestImportedQuestGuideModelInput(t *testing.T) {
 	})
 	facts := nextScriptHelpFacts(t, m)
 	w.Do(func() {
-		if w.aiActors.scriptHelp.Resident.Guide != (scriptGuideUsage{Requested: 1}) || w.aiActors.scriptHelp.Player.Guide != (scriptGuideUsage{}) {
+		if w.aiActors.scriptHelp.Resident.Guide != (scriptGuideUsage{scriptHelpUsage: scriptHelpUsage{Requested: 1}}) || w.aiActors.scriptHelp.Player.Guide != (scriptGuideUsage{}) {
 			t.Errorf("unexpected guide accounting %+v", w.aiActors.scriptHelp)
 		}
 	})
@@ -140,7 +140,7 @@ func TestQuestGuideProgressAccounting(t *testing.T) {
 		s.advance()
 		s.advance()
 	}
-	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{Requested: 2, Advanced: 2, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
+	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{scriptHelpUsage: scriptHelpUsage{Requested: 2, Advanced: 2}, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
 		t.Fatalf("unexpected totals %+v", stats)
 	}
 }
@@ -276,7 +276,7 @@ func TestScriptHelpNativeActivity(t *testing.T) {
 	w.Do(func() {
 		w.stepResidentScript(e)
 		stats := w.aiActors.scriptHelp
-		if stats.Choices.Activity != (interpreterChoiceCounts{Requested: 1, Check: 1}) || stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {
+		if stats.Resident.Guide.Check != 1 || stats.Resident.Guide.Executed != 0 || stats.Choices.Activity != (interpreterChoiceCounts{Requested: 1, Check: 1}) || stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {
 			t.Errorf("activity %+v", stats)
 		}
 		if !slices.ContainsFunc(e.aiActor.history, func(h aiActorMilestone) bool {

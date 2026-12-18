@@ -102,6 +102,10 @@ func (p assistHelpPlan) matches(other assistHelpPlan) bool {
 type ScriptHelpStats struct {
 	WithFeatherProof         uint64           `json:"with_feather_proof,omitempty"`
 	AdvancedWithFeatherProof uint64           `json:"advanced_with_feather_proof,omitempty"`
+	FeatherProof             scriptHelpUsage  `json:"feather_proof,omitzero"`
+	ForumFareWarning         scriptHelpUsage  `json:"forum_fare_warning,omitzero"`
+	ForumFeatherUse          scriptHelpUsage  `json:"forum_feather_use,omitzero"`
+	ExchangeGuide            scriptHelpUsage  `json:"exchange_guide,omitzero"`
 	Guide                    scriptGuideUsage `json:"guide,omitzero"`
 	Requested                uint64           `json:"requested"`
 	Valid                    uint64           `json:"valid"`
@@ -112,37 +116,118 @@ type ScriptHelpStats struct {
 	Handback                 uint64           `json:"handback"`
 }
 
-// Exchange counts are a subset of guide counts. These describe the
+// These overlapping counts describe the
 // context supplied with the request, never attribution to a particular hint.
+type scriptHelpUsage struct {
+	Keep      uint64 `json:"keep,omitempty"`
+	Check     uint64 `json:"check,omitempty"`
+	Retry     uint64 `json:"retry,omitempty"`
+	Fill      uint64 `json:"fill,omitempty"`
+	Executed  uint64 `json:"executed,omitempty"`
+	Requested uint64 `json:"requested"`
+	Advanced  uint64 `json:"advanced"`
+}
+
 type scriptGuideUsage struct {
-	Requested         uint64 `json:"requested"`
-	Advanced          uint64 `json:"advanced"`
+	scriptHelpUsage
 	ExchangeRequested uint64 `json:"exchange_requested"`
 	ExchangeAdvanced  uint64 `json:"exchange_advanced"`
 }
 
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.Requested++
+	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.Requested++
+	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.WithFeatherProof++
+		q.stats.FeatherProof.Requested++
 	}
 	if k := q.plan.QuestKnowledge; k != nil {
 		q.stats.Guide.Requested++
 		if k.PastExchange {
 			q.stats.Guide.ExchangeRequested++
+			q.stats.ExchangeGuide.Requested++
+		}
+	}
+}
+
+// Count only choices accepted after rechecking the original request.
+// A player preview may never be confirmed.
+func (q *assistHelpRequest) recordChoice(choice string) {
+	q.stats.Valid++
+	if choice == "fill" || choice == "retry" {
+		q.stats.Selected++
+	}
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.recordChoice(choice)
+	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.recordChoice(choice)
+	}
+	if q.plan.PriorFeatherFlight != "" {
+		q.stats.FeatherProof.recordChoice(choice)
+	}
+	if k := q.plan.QuestKnowledge; k != nil {
+		q.stats.Guide.recordChoice(choice)
+		if k.PastExchange {
+			q.stats.ExchangeGuide.recordChoice(choice)
+		}
+	}
+}
+
+func (g *scriptHelpUsage) recordChoice(choice string) {
+	switch choice {
+	case "keep":
+		g.Keep++
+	case "check":
+		g.Check++
+	case "retry":
+		g.Retry++
+	case "fill":
+		g.Fill++
+	}
+}
+
+func (q *assistHelpRequest) recordExecution() {
+	q.stats.Executed++
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.Executed++
+	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.Executed++
+	}
+	if q.plan.PriorFeatherFlight != "" {
+		q.stats.FeatherProof.Executed++
+	}
+	if k := q.plan.QuestKnowledge; k != nil {
+		q.stats.Guide.Executed++
+		if k.PastExchange {
+			q.stats.ExchangeGuide.Executed++
 		}
 	}
 }
 
 func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.Advanced++
+	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.Advanced++
+	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.AdvancedWithFeatherProof++
+		q.stats.FeatherProof.Advanced++
 	}
 	if k := q.plan.QuestKnowledge; k != nil {
 		q.stats.Guide.Advanced++
 		if k.PastExchange {
 			q.stats.Guide.ExchangeAdvanced++
+			q.stats.ExchangeGuide.Advanced++
 		}
 	}
 }
@@ -587,10 +672,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 		state, detail = "unavailable", "未得到可用建议，已保留原步骤。"
 	default:
 		if q.stats != nil {
-			q.stats.Valid++
-			if choice == "fill" || choice == "retry" {
-				q.stats.Selected++
-			}
+			q.recordChoice(choice)
 		}
 		if q.plan.Failure == assistReasonPath && w.aiActors != nil && q.stats != nil {
 			counts := w.aiActors.scriptHelp.pathChoices(e, q.plan)
@@ -691,7 +773,7 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 		w.resumePlayerAssistTask(e, task, "条件复核通过，继续原步骤")
 		task.hasRoute = keepRoute
 		if q.stats != nil {
-			q.stats.Executed++
+			q.recordExecution()
 			task.help.progress = q
 		}
 	case "fill":
