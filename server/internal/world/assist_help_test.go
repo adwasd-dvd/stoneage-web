@@ -528,6 +528,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		name, choice                         string
 		openAtRequest, openAtReply           bool
 		learned, restored, noExit            bool
+		freshWorld                           bool
 		learnDetour, secondWalk              string
 		budgetChange, blockDetour, afterMove string
 		loseBudget                           bool
@@ -549,6 +550,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "learned detour retry after timeout handback", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "planner"},
 		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
+		{name: "peer detour restored in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshWorld: true},
 		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "shorter before request"},
 		{name: "learned detour shortened before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, secondWalk: "shorter before reply"},
 		{name: "another resident shortens and saves detour before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "shorter before reply"},
@@ -584,7 +586,9 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			expires := tc.deadlineFirst != ""
 			expectRetry := tc.openAtRequest && !changed && !expires && tc.choice == "retry"
 			const gold = 10000
-			if tc.restored {
+			if tc.freshWorld {
+				w, e, program, detour = restoreDetourInFreshWorld(t, w)
+			} else if tc.restored {
 				e, program, detour, publisher = restorePeerWalkDetour(t, w, tc.secondWalk)
 			}
 			w.Do(func() {
@@ -1114,7 +1118,7 @@ func restorePeerWalkDetour(t *testing.T, w *World, secondWalk string) (*entity, 
 	var publisher, peer *aiActorProfile
 	var program *activities.Script
 	w.Do(func() {
-		publisher, _, program = sharedAssistResidentRoster(t, w, 2)
+		publisher, _, program = sharedAssistResidentRoster(t, w, 2, 0)
 		peer = w.aiActors.profiles[aiCompanionProfiles+1]
 	})
 	var old learnedAssistRoute
@@ -1134,6 +1138,80 @@ func restorePeerWalkDetour(t *testing.T, w *World, secondWalk string) (*entity, 
 		t.Fatalf("expected a shorter second observation of the same fragment: before=%+v after=%+v", old, route)
 	}
 	return reader, program, route.Trace, publisher
+}
+
+func publishWalkDetour(t *testing.T, w *World, walker *entity, script *activities.Script, goal aiWaypoint, radius int) []assistRouteMove {
+	t.Helper()
+	path := helpWalkDetourPath(t, w, walker, goal, radius)
+	if len(path) < 4 {
+		t.Error("need a reusable detour of at least four steps")
+		return nil
+	}
+	trace := helpWalkTrace(walker, path)
+	w.startResidentScript(walker, script)
+	for i, dir := range path {
+		walker.stepTokens = StepBurst
+		w.movePlayer(walker, walker.x, walker.y, dir)
+		if got := (assistRoutePoint{walker.floor, walker.x, walker.y}); got != trace[i].To {
+			t.Errorf("first resident landed at %v, want %v", got, trace[i].To)
+			return nil
+		}
+	}
+	// As in TestLearnedAssistRouteSharedAndRestored, qualify the walk
+	// for publication without requiring a random encounter.
+	walker.aiActor.resident.script.earnedXP = 1
+	w.finishResidentScript(walker, "已走通", true)
+	return trace
+}
+
+func restoreDetourInFreshWorld(t *testing.T, source *World) (*World, *entity, *activities.Script, []assistRouteMove) {
+	t.Helper()
+	var publisherID int64
+	var id string
+	var trace []assistRouteMove
+	source.Do(func() {
+		publisher, walker, script := sharedAssistResidentFixture(t, source)
+		publisherID = walker.char.ID
+		to := script.Contract.Produces.At.Anchor
+		trace = publishWalkDetour(t, source, walker, script, aiWaypoint{x: to[0], y: to[1]}, 1)
+		publisher.suspended = true
+		source.removeAIActor(publisher)
+		for key := range source.learnedRoutes {
+			id = key
+		}
+		if len(source.learnedRoutes) != 1 || !slices.Equal(source.learnedRoutes[id].Trace, trace) {
+			t.Error("expected exactly the witnessed fragment before saving")
+		}
+	})
+	if t.Failed() || source.Panics() != 0 || id == "" {
+		t.Fatal("could not publish the detour")
+	}
+	flushSaves(source)
+
+	// Rebuild the roster and script before starting the new world's loop.
+	// Only the temporary database carries experience across worlds.
+	w := New(source.game, source.db, source.log, 1)
+	t.Cleanup(func() { close(w.saves) })
+	_, reader, script := sharedAssistResidentRoster(t, w, 2, 1)
+	to := script.Contract.Produces.At.Anchor
+	goal := aiWaypoint{x: to[0], y: to[1]}
+	if reader.char.ID == publisherID || len(w.learnedRoutes) != 0 || len(w.learnedAssistPath(reader, goal)) != 0 {
+		t.Fatal("expected a different resident with no learned path before loading")
+	}
+	w.loadLearnedAssistRoutes()
+	route := w.learnedRoutes[id]
+	if len(w.learnedRoutes) != 1 || route.Observations != 1 || !slices.Equal(route.Trace, trace) ||
+		!slices.Equal(helpWalkTrace(reader, w.learnedAssistPath(reader, goal)), trace) {
+		t.Fatal("fresh world did not recover the published walk")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	return w, reader, script, trace
 }
 
 func walkAndReloadDetour(t *testing.T, w *World, publisher, next *aiActorProfile, script *activities.Script, radius int, retain []assistRouteMove) (*entity, learnedAssistRoute) {
@@ -1160,25 +1238,10 @@ func walkAndReloadDetour(t *testing.T, w *World, publisher, next *aiActorProfile
 			t.Error("could not place the publishing resident")
 			return
 		}
-		path := helpWalkDetourPath(t, w, walker, goal, radius)
-		if len(path) < 4 {
-			t.Error("need a reusable detour of at least four steps")
+		trace = publishWalkDetour(t, w, walker, script, goal, radius)
+		if trace == nil {
 			return
 		}
-		trace = helpWalkTrace(walker, path)
-		w.startResidentScript(walker, script)
-		for i, dir := range path {
-			walker.stepTokens = StepBurst
-			w.movePlayer(walker, walker.x, walker.y, dir)
-			if got := (assistRoutePoint{walker.floor, walker.x, walker.y}); got != trace[i].To {
-				t.Errorf("first resident landed at %v, want %v", got, trace[i].To)
-				return
-			}
-		}
-		// As in TestLearnedAssistRouteSharedAndRestored, qualify the walk
-		// for publication without requiring a random encounter.
-		walker.aiActor.resident.script.earnedXP = 1
-		w.finishResidentScript(walker, "已走通", true)
 		walker.aiActor.suspended = next != walker.aiActor
 		w.removeAIActor(walker.aiActor)
 		reader = atStart(next)
