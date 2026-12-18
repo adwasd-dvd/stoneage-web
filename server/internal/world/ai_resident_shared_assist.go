@@ -582,6 +582,31 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	}
 }
 
+// A roster rotation is not a failed training walk. Only a standalone,
+// cost-free walk can be re-evaluated at its normal entrance on readmission.
+// Never carry a task handle, purchase permission or cursor across actors.
+func (w *World) trainingWalkAdmissionPause(run *residentSharedAssist) bool {
+	task := run.task
+	if task.training == nil || task.after != nil || task.resumed != nil || run.transferObjective != "" || run.care != 0 || run.wellCraft || run.abuTrip || run.afterSupply != nil {
+		return false
+	}
+	t := task.training
+	if t.goal != nil || t.hub != nil || len(t.chain) > 0 || t.boughtFeather || t.confirmTicket || t.guardAttempted {
+		return false
+	}
+	d := t.destination
+	p := d.program
+	if p == nil || p.ID != run.id || p.Category != "练级" || p.Composite() || p.Goal != nil || p.StartFeather != 0 || w.aiActors.scripts[run.id] != p || d.script == nil || d.script.TravelBudget != 0 || len(d.script.Steps) == 0 || d.craft != nil {
+		return false
+	}
+	for _, s := range d.script.Steps {
+		if s.Action != activities.RouteWalk && s.Action != activities.RouteWarp && s.Action != activities.RouteEscapeWild {
+			return false
+		}
+	}
+	return true
+}
+
 // releaseResidentSharedAssist runs when the resident's entity leaves the
 // world: the task stops with it and its history is written then.
 func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
@@ -611,6 +636,8 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		case marjuApproachID:
 			p.resident.marjuRoad = residentMarjuRoad(e)
 			run.admissionPause = true
+		default:
+			run.admissionPause = before.State == assistTaskRunning && w.trainingWalkAdmissionPause(run)
 		}
 	}
 	if run.entity != nil {
