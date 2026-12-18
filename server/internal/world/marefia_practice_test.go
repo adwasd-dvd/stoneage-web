@@ -121,7 +121,8 @@ func residentFirstPractice(t *testing.T, scenario quarryScenario) {
 				p.char = e.char
 				w.EnableResidentScoreV2()
 				if r := p.resident; r.ledger.Score == nil || r.netPoints() != residentScoreStart || r.ledger.Score.Level != e.char.Level {
-					t.Fatal("unexpected opening balance", r.netPoints())
+					t.Error("unexpected opening balance", r.netPoints())
+					return
 				}
 			}
 			battles, last := 0, 0
