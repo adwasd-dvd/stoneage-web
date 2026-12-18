@@ -45,6 +45,7 @@ type residentItemKeep struct {
 	scripts, activities int
 	ids                 map[int]bool
 	names               map[string]bool
+	recipeInputs        map[int]bool
 }
 
 // residentProgramItems collects, once per loaded program set, every item a
@@ -56,7 +57,7 @@ func (w *World) residentProgramItems() *residentItemKeep {
 		return k
 	}
 	k := &residentItemKeep{scripts: len(a.scripts), activities: len(a.activityScripts),
-		ids: map[int]bool{}, names: map[string]bool{}}
+		ids: map[int]bool{}, names: map[string]bool{}, recipeInputs: map[int]bool{}}
 	add := func(items []activities.ContractItem) {
 		for _, item := range items {
 			if item.ID > 0 {
@@ -85,6 +86,10 @@ func (w *World) residentProgramItems() *residentItemKeep {
 						}
 						if id := scriptNumber(arg); id > 0 {
 							k.ids[id] = true
+							if i >= 2 {
+								// prepareScriptCraft selects distinct physical slots.
+								k.recipeInputs[id] = true
+							}
 						}
 					}
 				}
@@ -507,6 +512,9 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 	if limit < 2 {
 		return false
 	}
+	// A catalog mention (including a discard policy) protects against
+	// disposal. Only a recipe or this resident's plans require separate slots.
+	neededByPlan := make(map[int]bool)
 	freed := 0
 	for from := data.EquipSlots; from < data.ItemSlots && freed < needed; from++ {
 		it := e.inv[from]
@@ -522,8 +530,19 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 			if it.ID != 1238 || !residentMeat(def) {
 				continue
 			}
-		} else if def.UseFunc != "" || (def.Type != data.ItemDish && def.Type != data.ItemOther) || w.residentProtectedItem(def) {
+		} else if def.UseFunc != "" || (def.Type != data.ItemDish && def.Type != data.ItemOther) {
 			continue
+		} else if w.residentProtectedItem(def) {
+			if !personalMaterial(it.ID) || residentExchangeDrop(it.ID) || w.residentLedgerMode() != residentLedgerOn ||
+				it.Dur != 0 || def.VanishDrop || w.residentProgramItems().recipeInputs[it.ID] {
+				continue
+			}
+			if _, ok := neededByPlan[it.ID]; !ok {
+				neededByPlan[it.ID] = w.residentMaterialNeeded(e, def)
+			}
+			if neededByPlan[it.ID] {
+				continue
+			}
 		}
 		for to := data.EquipSlots; to < from; to++ {
 			dst := e.inv[to]
