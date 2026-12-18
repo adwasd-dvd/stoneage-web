@@ -263,6 +263,11 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	if gearDue && w.quarryAtHome(e) {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmQuarryTicket {
+			gearDue = false
+		}
+	}
 	if e.floor == fishingVillage && (w.savingResidentQuestFare(e) || w.fundedQuestInVillage(e)) {
 		gearDue = false
 	}

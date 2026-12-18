@@ -794,6 +794,11 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	if r.spendPending || r.spendRoom != nil || now.Before(r.nextBehaviorSpend) {
 		return false
 	}
+	// A field check cannot buy anything. Don't start the off-site retry
+	// timer just as a capped trainee is returning to the village counter.
+	if e.floor == 30104 && cappedQuarryPet(e) != nil && r.netPoints() >= residentSpendSurplus {
+		return false
+	}
 	r.nextBehaviorSpend = now.Add(residentSpendCheckGap)
 	if !w.residentAtExchangeCounter(e) {
 		r.nextBehaviorSpend = now.Add(residentSpendRetryGap)
@@ -848,14 +853,22 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	if mount != nil {
 		fix = open[0]
 	}
-	var bow *residentExchangeOffer
+	var gear *residentExchangeOffer
+	var use string
+	prefer := w.marefiaFinalBow
 	if kind == spendTriggerSurplus && !risk.Trigger {
-		bow = w.marefiaFinalBow(e, open)
-		if bow != nil {
-			trigger += "；一代 MM 已解限到 79，深红七层长练缺少免气治疗装备"
-			i := slices.Index(open, bow)
+		gear = prefer(e, open)
+		use = "为一代 MM 深红七层长练免气治疗"
+		if gear == nil {
+			prefer = w.marefiaQuarryArmour
+			gear = prefer(e, open)
+			use = "降低一代 MM 采石场途中人物被先手击倒的风险"
+		}
+		if gear != nil {
+			trigger += "；" + use
+			i := slices.Index(open, gear)
 			copy(open[1:i+1], open[:i])
-			open[0] = bow
+			open[0] = gear
 		}
 	}
 	offers := open[:min(len(open), residentSpendCandidates)]
@@ -863,16 +876,16 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		offers = append(slices.Clone(offers[:len(offers)-1]), fix)
 	}
 	// The rule takes the offer that fixes the shortfall. A base trigger
-	// without one prefers the MM bow for surplus, otherwise the highest price.
+	// without one prefers the MM equipment for surplus, otherwise the highest price.
 	commit := func(offer *residentExchangeOffer, decider, reason string) bool {
 		if mount != nil {
 			if other, _ := w.residentSpendTrigger(e); other != "" || w.residentSpendRisk(e).Trigger || !w.residentAtExchangeCounter(e) || w.residentMountFoodNeed(e) != mount {
 				return false
 			}
 		}
-		if offer == bow {
+		if offer == gear {
 			// A model reply can arrive after a change of pet or equipment.
-			if _, k := w.residentSpendTrigger(e); k != spendTriggerSurplus || w.residentSpendRisk(e).Trigger || w.marefiaFinalBow(e, open) != bow {
+			if _, k := w.residentSpendTrigger(e); k != spendTriggerSurplus || w.residentSpendRisk(e).Trigger || prefer(e, open) != gear {
 				return false
 			}
 		}
@@ -883,8 +896,8 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		if fix != nil {
 			return commit(fix, "规则", why+"，选能直接补上短板的条目")
 		}
-		if bow != nil && !needOnly {
-			return commit(bow, "规则", why+"，换弓为 MM 免气治疗")
+		if gear != nil && !needOnly {
+			return commit(gear, "规则", why+"，"+use)
 		}
 		if kind != spendTriggerNone && !needOnly {
 			return w.commitResidentExchange(e, offers[0], trigger, "规则", why+"，选能换的最高价条目")
@@ -904,8 +917,8 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 			if mount != nil {
 				candidates[i].Use += fmt.Sprintf("，标称忠诚 +%d，实际有浮动，当前 %d/100", residentPetFoodLoyalty(offer.item), w.petLoyalty(e, mount))
 			}
-			if offer == bow {
-				candidates[i].Use += "，可为 MM 免气治疗"
+			if offer == gear {
+				candidates[i].Use += "，" + use
 			}
 		} else if e.pets.free() < 0 {
 			candidates[i].Use = "宠物栏满了，要先去宠物店寄放一只闲置宠物腾位置"
