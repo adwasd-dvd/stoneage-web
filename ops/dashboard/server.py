@@ -1457,6 +1457,8 @@ def planner_totals(reported, line_count):
     flights = [m for m in models if valid(m, ("flights_paid", "flights_advanced"))
                and m["flights_advanced"] <= m["flights_paid"]]
     forum = []
+    stages = []
+    stage_keys = ("requests", "replies", "dispatched", "paid", "advanced")
     other_paid = other_advanced = 0
     for m in flights:
         f = m.get("forum_flights")
@@ -1467,6 +1469,16 @@ def planner_totals(reported, line_count):
             # Missing forum detail cannot establish a non-forum order.
             other_paid += m["flights_paid"] - f["paid"]
             other_advanced += m["flights_advanced"] - f["advanced"]
+            # Older forum receipts start at payment. Keep a separate cohort
+            # so their payments never get paired with another line's offers.
+            if (valid(f, stage_keys)
+                    and f["paid"] <= f["dispatched"] <= f["replies"] <= f["requests"] <= m["calls"]
+                    and m["flights_paid"] - f["paid"] <= m["dispatched"] - f["dispatched"]
+                    <= m["calls"] - f["replies"]):
+                stages.append(f)
+    total["forum_flight_stages"] = dict(lines=len(stages), **{
+        k: sum(f[k] for f in stages) for k in stage_keys
+    }) if stages else None
     total["other_flights"] = dict(lines=len(forum), paid=other_paid, advanced=other_advanced) if forum else None
     total["flights"] = dict(lines=len(flights), paid=sum(m["flights_paid"] for m in flights),
                             advanced=sum(m["flights_advanced"] for m in flights)) if flights else None

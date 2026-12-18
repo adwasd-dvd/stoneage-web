@@ -694,7 +694,16 @@ function plannerCards(p) {
       "售杂物后启动原路线 " + number(t.route_starts) + " 次，原出战宠在目标区域升级 " + number(t.pet_levels) +
       " 次。无法据此判断原目标是否接回。" : "未派发准备动作，无法判断练级成效。"));
   const o = p.outcomes;
-  const cards = [calls, decisions, callbacks, timeout, stale, floor, flights, supply, training];
+  const cards = [calls, decisions, callbacks, timeout, stale, floor, flights];
+  const stages = p.forum_flight_stages;
+  if (stages) {
+    cards.push(metricCard("论坛补票决策 · 本次运行", stages.requests ?
+      "带线索请求 " + number(stages.requests) + " 次，模型选中 " + number(stages.replies) + " 次" : "暂无请求样本",
+      "完整分项覆盖 " + scope(stages) + "。" + (stages.requests ?
+        "引擎派发 " + number(stages.dispatched) + " 次，实付 " + number(stages.paid) +
+        " 次，原步骤推进 " + number(stages.advanced) + " 次。模型选中按复核前的回复计数。" : "")));
+  }
+  cards.push(supply, training);
   if (!o) return [...cards, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
   return [...cards, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
