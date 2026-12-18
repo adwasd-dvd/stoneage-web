@@ -85,3 +85,84 @@ func TestResidentPlansPetPracticeWithGrowthWithoutSwitchingBattlePet(t *testing.
 		}
 	})
 }
+
+func TestResidentLongTermPetPractice(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		e.char.Charm = 100
+		w.Rules.ShareExp = true
+		r := e.aiActor.resident
+		r.training.gateLayover = false
+		e.pets.Ride = -1
+		old := e.pets.Battle
+		for i := range e.pets.Pets {
+			if i != old {
+				e.pets.Pets[i] = nil
+			}
+		}
+		v := w.petAt(e, old)
+		v.Level, v.GetLevel = 48, 1
+		v.Vital, v.Str, v.Tgh, v.Dex = 4500, 4500, 4500, 4500
+		v.Born = &[4]int{4000, 4000, 4000, 4000}
+		v.HP, v.VariableAI = w.petMaxHP(v), 10000
+		p := w.petFromEnemy(g.Battle.Enemies[983])
+		p.Owner, p.Level, p.GetLevel = e.char.ID, 16, 1
+		p.Vital, p.Str, p.Tgh, p.Dex = 4000, 4000, 4000, 4000
+		p.Born = &[4]int{1000, 1000, 1000, 1000}
+		p.HP, p.VariableAI = w.petMaxHP(p), 10000
+		slot := e.pets.free()
+		e.pets.Pets[slot] = p
+		if w.residentPetPracticeTarget(e, p) != 25 || w.residentTrainee(e, false) == slot || w.residentPetPracticeOffer(e) != slot || e.pets.Battle != old {
+			t.Fatalf("target=%d supervised=%d offer=%d", w.residentPetPracticeTarget(e, p), w.residentBabyForPractice(e), w.residentPetPracticeOffer(e))
+			return
+		}
+		w.placeOnFloor(e, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y, 0)
+		e.noenemy = 1
+		if !w.stepResidentPetPracticeFor(e, nil) || r.practicePet != p || r.previousBattlePet != v || e.pets.Battle != slot || w.residentPetPracticeTarget(e, p) != 25 {
+			t.Fatal("practice did not preserve veteran")
+			return
+		}
+		p.Level = 25
+		if w.residentBabyForPractice(e) == slot {
+			t.Error("unbounded practice")
+		}
+		p.Level = 16
+		p.CommissionID = 1
+		if w.residentBabyForPractice(e) == slot {
+			t.Error("commissioned pet")
+		}
+	})
+}
+
+func TestResidentMountPracticeUsesCombatBenefit(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		e.char.Str, e.char.Tgh, e.char.Dex, e.char.Charm = 50, 50, 50, 100
+		e.pets.Ride = -1
+		e.pets.LearnRide = 100
+		v := w.petAt(e, e.pets.Battle)
+		v.Vital, v.Str, v.Tgh, v.Dex = 20000, 20000, 20000, 20000
+		v.Level, v.GetLevel = 50, 1
+		v.Born = &[4]int{1000, 1000, 1000, 1000}
+		m := w.petFromEnemy(g.Battle.Enemies[w.aiActorMountEnemy(e)])
+		m.Owner, m.Level, m.GetLevel = e.char.ID, 16, 1
+		m.Vital, m.Str, m.Tgh, m.Dex = 100, 100, 100, 100
+		m.Born = &[4]int{100, 100, 100, 100}
+		m.HP = w.petMaxHP(m)
+		if w.residentPetPracticeTarget(e, m) > 16 {
+			t.Error("weak ride should not displace better investment")
+		}
+		m.Vital, m.Str, m.Tgh, m.Dex = 6000, 6000, 6000, 6000
+		m.Born = &[4]int{5900, 5900, 5900, 5900}
+		m.HP = w.petMaxHP(m)
+		if w.residentPetInvestmentUpgrade(m, []*Pet{v}) || w.residentPetPracticeTarget(e, m) != 25 {
+			t.Error("valuable mount should qualify independently of battle forecast")
+		}
+		e.pets.LearnRide = 10
+		if w.residentPetPracticeTarget(e, m) > 16 {
+			t.Error("riding requirement ignored")
+		}
+	})
+}

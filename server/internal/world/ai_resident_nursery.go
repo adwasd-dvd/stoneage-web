@@ -414,7 +414,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 		}
 		first := w.residentMarefiaTrainee(e, pet)
 		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
-		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) && !(supervised && first) || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) && !supervised || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
 			pet.HP*100 < w.petMaxHP(pet)*minHP && !(supervised && w.marefiaVillageRation(e, pet) >= 0) || w.petLoyalty(e, pet) < 50 {
 			continue
@@ -568,6 +568,27 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	}
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6
+	}
+	// Reassess ordinary prospects at 16 before committing another
+	// supervised leg. Do not replace a veteran outside the practice area.
+	if pet.Level >= 16 {
+		if pet.Level >= 25 || pet.LimitLevel > 0 || pet.CommissionID != 0 || pet.EventPet || pet.Egg != nil || !w.residentRaisedFromLevelOne(pet) {
+			return 16
+		}
+		veteran := w.petAt(e, e.pets.Battle)
+		if pet == e.aiActor.resident.practicePet {
+			veteran = e.aiActor.resident.previousBattlePet
+		}
+		if veteran == nil || veteran == pet {
+			return 16
+		}
+		if w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
+			return 25
+		}
+		if w.game.Ride != nil && e.pets.Ride < 0 && w.rideRequirements(e, pet, false) == "ok" && w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
+			return 25
+		}
+		return 16
 	}
 	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.Trans == 0 {
 		return 16
