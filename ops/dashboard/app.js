@@ -460,6 +460,13 @@ function plannerCards(p) {
       "其中带论坛线索的回执覆盖 " + scope(forum) + "，" + orders(forum) + "，攻略升级 " + number(forum.promoted) +
       " 次。无法据此判断选择原因。" : "未见有效论坛分项，可能无样本或版本未上报。") :
       "当前线路缺少有效补票统计，无法判断原步骤是否推进。");
+  const d = p.decisions;
+  const decisions = metricCard("规划选择 · 本次运行", !d ? "暂无有效回执" : d.calls ?
+    "保留原计划 " + number(d.kept) + " 次，优先愿望 " + number(d.wishes) + " 次" : "暂无调用样本",
+    !d ? "当前线路缺少完整的选择和派发统计。" : "覆盖 " + scope(d) + "，调用 " + number(d.calls) + " 次。" +
+      (d.calls ? "无效回复 " + number(d.invalid) + " 次，超时 " + number(d.timeout) + " 次，失效 " + number(d.stale) +
+        " 次。引擎派发 " + number(d.dispatched) + " 次，派发失败 " + number(d.dispatch_failed) +
+        " 次。优先愿望可与派发重叠，无法判断原目标是否推进。" : ""));
   const moved = p.floor_stale, retry = p.floor_rechecks;
   const floor = metricCard("换图作废 · 本次运行", moved ?
     "回调前 " + number(moved.before) + " 次，回调后 " + number(moved.after) + " 次" : "暂无有效回执",
@@ -479,9 +486,9 @@ function plannerCards(p) {
       "售杂物后启动原路线 " + number(t.route_starts) + " 次，原出战宠在目标区域升级 " + number(t.pet_levels) +
       " 次。无法据此判断原目标是否接回。" : "未派发准备动作，无法判断练级成效。"));
   const o = p.outcomes;
-  if (!o) return [calls, floor, flights, supply, training, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  if (!o) return [calls, decisions, floor, flights, supply, training, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
-  return [calls, floor, flights, supply, training, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+  return [calls, decisions, floor, flights, supply, training, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
     coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
     " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
     " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];

@@ -1375,6 +1375,15 @@ def planner_totals(reported, line_count):
     if not models:
         return None
     total = {k: sum(m[k] for m in models) for k in PLANNER_COUNTS}
+    # A prioritized wish may dispatch, fail to dispatch, or have no bid.
+    # Unanswered calls need not have an outcome yet.
+    skipped = ("kept", "invalid", "timeout", "stale")
+    fields = skipped + ("calls", "wishes", "dispatched", "dispatch_failed")
+    decisions = [m for m in models if valid(m, fields)
+                 and sum(m[k] for k in skipped) + max(m["wishes"], m["dispatched"] + m["dispatch_failed"]) <= m["calls"]]
+    total["decisions"] = dict(lines=len(decisions), **{
+        k: sum(m[k] for m in decisions) for k in fields
+    }) if decisions else None
     outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
     # A forum receipt is a subset of direct orders on the same line.
     # Go omits an all-zero forum_flights. Older builds also omit it.
