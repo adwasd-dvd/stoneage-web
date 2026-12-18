@@ -30,20 +30,21 @@ const (
 
 // ResidentBBSEvent is the payload of a help, team or trade post.
 type ResidentBBSEvent struct {
-	Aid       string            `json:"aid,omitempty"`
-	AidClosed bool              `json:"aidClosed,omitempty"`
-	Kind      string            `json:"kind"`
-	Floor     int               `json:"floor"`
-	FloorName string            `json:"floorName"`
-	X         int               `json:"x"`
-	Y         int               `json:"y"`
-	Level     int               `json:"level"` // author's level
-	LevelMin  int               `json:"levelMin,omitempty"`
-	LevelMax  int               `json:"levelMax,omitempty"`
-	Party     int               `json:"party,omitempty"`
-	Target    string            `json:"target,omitempty"` // boss or the item asked for
-	Items     []ResidentBBSItem `json:"items,omitempty"`
-	Until     int64             `json:"until,omitempty"` // Unix seconds the offer or call lasts
+	Camp      *residentCampEvidence `json:"camp,omitempty"`
+	Aid       string                `json:"aid,omitempty"`
+	AidClosed bool                  `json:"aidClosed,omitempty"`
+	Kind      string                `json:"kind"`
+	Floor     int                   `json:"floor"`
+	FloorName string                `json:"floorName"`
+	X         int                   `json:"x"`
+	Y         int                   `json:"y"`
+	Level     int                   `json:"level"` // author's level
+	LevelMin  int                   `json:"levelMin,omitempty"`
+	LevelMax  int                   `json:"levelMax,omitempty"`
+	Party     int                   `json:"party,omitempty"`
+	Target    string                `json:"target,omitempty"` // boss or the item asked for
+	Items     []ResidentBBSItem     `json:"items,omitempty"`
+	Until     int64                 `json:"until,omitempty"` // Unix seconds the offer or call lasts
 }
 
 // ResidentBBSItem is one entry of a stall post.
@@ -98,6 +99,8 @@ func (w *World) residentBBSEventsBusy(now time.Time) bool {
 func residentBBSEventText(event *ResidentBBSEvent) string {
 	place := fmt.Sprintf("%s (%d,%d)", strings.TrimSpace(event.FloorName), event.X, event.Y)
 	switch event.Kind {
+	case campEvent:
+		return fmt.Sprintf("练宠：在%s带%s", place, event.Target)
 	case ResidentBBSEventBossHelp:
 		return fmt.Sprintf("求助：在%s挑战%s，请附近居民来帮忙", place, event.Target)
 	case ResidentBBSEventSupplies:

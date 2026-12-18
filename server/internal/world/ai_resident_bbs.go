@@ -283,11 +283,13 @@ func (w *World) EnableResidentBBS() error {
 	// independent evidence on the next reload. Votes can outlive freshness:
 	// preserve both slots until repaired when a vote is still outstanding.
 	for _, p := range bbs.posts {
-		if !bbs.conflictedIDs[p.ID] || p.Board != residentBBSBoardTrain || p.Training == nil {
+		training := p.Board == residentBBSBoardTrain && p.Training != nil
+		camp := p.Board == "chat" && p.Event != nil && p.Event.Kind == campEvent && p.Event.Camp != nil
+		if !bbs.conflictedIDs[p.ID] || !(training || camp) {
 			continue
 		}
 		until := time.Unix(p.Created, 0).Add(residentBBSFresh)
-		if p.Scored && p.target() != p.Points {
+		if training && p.Scored && p.target() != p.Points {
 			until = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 		}
 		if !w.now().Before(until) {

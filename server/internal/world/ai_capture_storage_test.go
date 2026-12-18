@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -760,6 +761,10 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 
 // After the synthetic setup, use native encounters and field rations only.
 func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time) {
+	original := *pet
+	if err := w.EnableResidentBBS(); err != nil {
+		t.Fatal(err)
+	}
 	t.Helper()
 	r := e.aiActor.resident
 	stop, ok := w.residentMountCamp(e, 4)
@@ -817,6 +822,7 @@ func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time)
 	if decisions < 2 || e.floor != stop.floor || e.pets.Battle != 4 || pet.Level != 56 || orders != 1 || purchased != o.count || spent != purchased*o.good.price || w.countItem(e, 1501) >= purchased {
 		t.Fatal("missing native level-up or field recovery")
 	}
+	checkCampReader(t, w, e, original, old, stop)
 	r.petChoiceRoom = &battleRoom{pvp: true}
 	if _, ok := w.residentMountCamp(e, 4); ok {
 		t.Fatal("camp practice in PvP")
@@ -904,4 +910,77 @@ func checkCampSupplyLimits(t *testing.T, w *World, e *entity, pet *Pet, o reside
 	}
 	r.returning = false
 	e.char.Gold, e.inv = gold, bag
+}
+
+func checkCampReader(t *testing.T, w *World, e *entity, original Pet, old int, stop trainingTransportStop) {
+	t.Helper()
+	if !w.Flush(5 * time.Second) {
+		t.Fatal("save timeout")
+	}
+	if err := w.EnableResidentBBS(); err != nil {
+		t.Fatal(err)
+	}
+	peer, actor, r, bag := *e, *e.aiActor, *e.aiActor.resident, *e.pets
+	peer.aiActor, actor.resident, peer.pets = &actor, &r, &bag
+	peer.floor, peer.x, peer.y = fishingVillage, 107, 81
+	bag.Pets[4], bag.Battle = &original, old
+	r.mountCampArea, r.previousBattlePet, r.practicePet, r.petChoiceRoom = 0, nil, nil, nil
+	if w.campReference(&peer, 4, stop) != 0 {
+		t.Fatal("reused own post")
+	}
+	actor.key = "camp-reader"
+	id := w.campReference(&peer, 4, stop)
+	if id == 0 {
+		t.Fatalf("no camp post reused: posts=%d trial=%+v build=%+v", len(w.aiActors.bbs.posts), r.campTrial, w.residentTrainingLoadout(residentWithBattlePet(&peer, 4)))
+	}
+	r.trainingRide, r.retryTrainingRoute, r.intent = residentTrainingRide{}, time.Time{}, residentIntent{}
+	rank := func() residentBid {
+		for _, b := range w.rankResidentActions(&peer, w.residentDecisionState(&peer)) {
+			if b.Goal == "pet" {
+				return b
+			}
+		}
+		return residentBid{}
+	}
+	learned := rank()
+	if !strings.Contains(learned.Reason, "同类宠升级实战帖 #"+strconv.Itoa(id)) {
+		t.Fatalf("peer ignored post %+v, offer=%d", learned, w.residentPetPracticeOffer(&peer))
+	}
+	board := w.aiActors.bbs
+	w.aiActors.bbs = nil
+	baseline := rank()
+	w.aiActors.bbs = board
+	if learned.Rate-baseline.Rate < 0.249 || learned.Rate-baseline.Rate > 0.251 {
+		t.Fatalf("scores %v vs %v", learned, baseline)
+	}
+	t.Logf("peer used #%d after reload, %.2f -> %.2f", id, baseline.Rate, learned.Rate)
+	r.downGuard.blocked = map[int]time.Time{stop.encounter: w.now().Add(time.Minute)}
+	if strings.Contains(rank().Reason, "同类宠升级实战帖") {
+		t.Fatal("ignored reader loss")
+	}
+	r.downGuard.blocked = nil
+	for _, p := range board.posts {
+		if p.ID == id {
+			created := p.Created
+			p.Created -= int64(residentBBSFresh / time.Second)
+			if w.campReference(&peer, 4, stop) != 0 {
+				t.Fatal("expired advice")
+			}
+			p.Created = created
+			p.Event.Camp.Build.PetHealth += 10000
+			if w.campReference(&peer, 4, stop) != 0 {
+				t.Fatal("reader too weak")
+			}
+			p.Event.Camp.Build.PetHealth -= 10000
+		}
+	}
+	original.Level++
+	if w.campReference(&peer, 4, stop) != 0 {
+		t.Fatal("wrong level")
+	}
+	original.Level--
+	stop.encounter++
+	if w.campReference(&peer, 4, stop) != 0 {
+		t.Fatal("wrong area")
+	}
 }

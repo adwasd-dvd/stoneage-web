@@ -751,6 +751,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	deposit := w.residentBackupStorageSlot(e)
 	var trainee *Pet
+	var campReason string
+	var campID int
 	practice := w.residentPetPracticeOffer(e)
 	returnPet, ticket := w.katanPracticeReturn(e)
 	journeyPetCandidate, leg := w.residentMarefiaLeg(e)
@@ -775,6 +777,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				reason = fmt.Sprintf("继续培养%s到 Lv.%d，接上阿布补练", pet.displayName(), target)
 				if camp, ok := w.residentMountCamp(e, practice); ok {
 					reason = fmt.Sprintf("到%s培养%s到 Lv.%d，复查骑乘收益", camp.name, pet.displayName(), target)
+					campReason, campID = reason, w.campReference(e, practice, camp)
 				}
 				rate = max(rate, 3.5)
 			}
@@ -965,6 +968,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.Reason += "，附近可寻找 Lv.1 " + hunt
 		}
 		bid.Factors = state.factors(bid.Goal, bid.Quest)
+		if campID > 0 && bid.Goal == "pet" && bid.Script == "" && bid.trainee == nil && strings.HasSuffix(bid.Reason, campReason) {
+			label := fmt.Sprintf("同类宠升级实战帖 #%d", campID)
+			bid.Reason += "，参考" + label
+			bid.Factors = append(bid.Factors, residentScoreFactor{label, 0.25})
+		}
 		if factor, ok := w.kinzoContinuity(e, bid, state); ok {
 			bid.Factors = append(bid.Factors, factor)
 		}
