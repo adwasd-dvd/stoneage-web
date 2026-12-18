@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
 
@@ -538,5 +539,120 @@ func TestCaptureStorageFirstMountRoute(t *testing.T) {
 			return
 		}
 		t.Fatal("no 加加 start")
+	})
+}
+
+func TestCaptureStorageMountFlight(t *testing.T) {
+	testCaptureStorageAt(t, arrivalTarget{floor: 2000, x: 64, y: 58}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+		e.char.Sprite = 100005
+		r := e.aiActor.resident
+		r.circuit = &fishingCircuit
+		p := w.aiActors.scripts[jiajiaMountFlight]
+		if p == nil {
+			t.Fatal("missing flight")
+		}
+		for _, plan := range residentActivities {
+			e.setEventDone(plan.Event)
+		}
+		def, price := w.residentScriptFeatherQuote(e, 3000)
+		if def == nil || price <= 0 {
+			t.Fatalf("no quote: %v", price)
+		}
+		before := e.char.Gold
+		state := w.residentDecisionState(e)
+		e.char.Gold = w.residentProtectedGold(e) + price + petPoolCost(e) - 1
+		if _, _, goal := w.residentTransportOpportunity(e, p, state); goal == jiajiaMountHunt {
+			t.Fatal("flight without enough deposit funds")
+		}
+		e.char.Gold = before
+		value, reason, obj := w.residentTransportOpportunity(e, p, state)
+		if obj != jiajiaMountHunt || value <= 0 {
+			t.Fatalf("no flight %q %s %v %v ready=%v", obj, reason, value, def.Argument, w.residentScriptReady(e, p))
+		}
+		if offer, score := w.residentScriptOffer(e, state); offer != p {
+			t.Fatalf("flight did not win: %p score %v", offer, score)
+		}
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) {
+			t.Fatalf("cannot start: %s", e.aiActor.goal)
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 400 {
+			now = now.Add(time.Second)
+			if r.script != nil && r.script.script.ID == jiajiaMountHunt {
+				break
+			}
+			if r.script != nil {
+				w.stepResidentScript(e)
+			} else if r.captureStorage != nil {
+				w.stepCaptureStorage(e)
+			} else if !w.stepResidentSelectedSkill(e) {
+				break
+			}
+		}
+		if r.script == nil || r.script.script.ID != jiajiaMountHunt || len(e.pets.Pool) != 1 || before-e.char.Gold != price+petPoolCost(e) {
+			t.Fatalf("at %d/%d/%d goal=%s review=%s selected=%s debit=%d want=%d", e.floor, e.x, e.y, e.aiActor.goal, r.review, residentSelectedBid(r.intent).Script, before-e.char.Gold, price+petPoolCost(e))
+		}
+		w.observeResidentWorkLedger(e)
+		run := r.script
+		w.Rules.EncounterRate = 1
+		w.rnd = rand.New(rand.NewPCG(836, 1))
+		for range 3000 {
+			now = now.Add(200 * time.Millisecond)
+			e.stepTokens = 2
+			e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			if e.fight != nil {
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+				continue
+			}
+			w.stepResidentScript(e)
+			if r.script != run || run.arrival != nil {
+				break
+			}
+		}
+		if r.script != run || run.arrival == nil || !run.arrival.at(e) {
+			t.Fatalf("travel ended %d/%d/%d pc=%d reason=%v %s", e.floor, e.x, e.y, run.pc, run.retryReason, e.aiActor.goal)
+		}
+		w.rnd = rand.New(rand.NewPCG(763, 10))
+		for range 25 {
+			now = now.Add(10 * time.Second)
+			w.stepResidentScript(e)
+			if r.script != run {
+				break
+			}
+			for turn := 0; turn < 20 && e.fight != nil; turn++ {
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+			}
+		}
+		w.observeResidentWorkLedger(e)
+		pet := e.pets.Pets[4]
+		if pet == nil || pet.Name != "贝鲁卡" || pet.Level != 1 || w.aiActors.arrivals.Caught != 1 {
+			t.Fatalf("not caught: %+v", w.aiActors.arrivals)
+		}
+		if x := r.workLedger.find(residentTierShort, "script:"+jiajiaMountHunt); x == nil || x.Successes != 1 || x.Status != residentWorkDone {
+			t.Fatalf("capture credit: %+v", x)
+		}
+		// Supply native food separately; this does not simulate a shop purchase.
+		loyalty := w.petLoyalty(e, pet)
+		for range 2 {
+			slot := data.EquipSlots
+			for slot < data.ItemSlots && e.inv[slot] != nil {
+				slot++
+			}
+			if slot >= data.ItemSlots {
+				t.Fatal("no food slot")
+			}
+			e.inv[slot] = w.newItem(w.game.Items[1598])
+			if !w.stepResidentPetCare(e) {
+				t.Fatalf("no care, loyalty %d", w.petLoyalty(e, pet))
+			}
+		}
+		w.maintainAIActorMount(e)
+		t.Logf("pet %s Lv%d loyalty %d -> %d ride %d", pet.Name, pet.Level, loyalty, w.petLoyalty(e, pet), e.pets.Ride)
+		if e.pets.Ride != 4 {
+			t.Fatalf("did not ride: %s, mounted %d on foot %d, hp %d, battle %d", w.rideInfo(e, pet), w.residentMountValue(e, pet), w.residentMountValue(e, nil), pet.HP, e.pets.Battle)
+		}
 	})
 }

@@ -165,7 +165,9 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 		return false
 	}
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
-	if same || now.Before(r.nextScriptTrial) {
+	// A paid flight books one specific follow-up, not another trial.
+	booked := program.ID == jiajiaMountHunt && e.floor == 3000 && r.lastScript == jiajiaMountFlight && now.Before(r.mountHuntUntil)
+	if same || !booked && now.Before(r.nextScriptTrial) {
 		if !same {
 			if !w.freightFundedResume(e, program) && (!w.materialResume(e, program) || len(w.scriptShortfalls(e, program)) != 0) {
 				return false
@@ -303,7 +305,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			}
 		case p.Category == "抓宠":
 			if target, verified := arrivalFor(p); verified && w.residentFirstMountRoute(e, target) {
-				value = 2.2
+				value = residentFirstMountValue
 			} else if (verified || e.pets.freeCount() > 1) && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
 				value = 1.6
 			}

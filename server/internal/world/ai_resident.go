@@ -205,7 +205,7 @@ type aiResident struct {
 	tripRetry                                    map[string]time.Time
 	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
 	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
-	nextScriptTrial                              time.Time
+	nextScriptTrial, mountHuntUntil              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
 	followUpUntil                                time.Time
@@ -1357,7 +1357,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			w.startResidentScript(e, program)
 			run := e.aiActor.resident.script
-			run.travelQuest = objective
+			if objective == jiajiaMountHunt {
+				// Keep transport and capture as separate script ledger entries.
+				run.travelScript = objective
+			} else {
+				run.travelQuest = objective
+			}
 			if fish != nil {
 				run.fish = fish
 				// Verified hunts can outlast a five-minute trial at world tick speed.
