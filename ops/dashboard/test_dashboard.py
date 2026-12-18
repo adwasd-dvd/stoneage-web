@@ -585,9 +585,20 @@ const rows = [null, pending, {...pending, resume_queued:2, resumed:1, resume_fai
 const receipts = rows.map(resume => workBlockCards({resume}).find(c => c.includes("台账接回")));
 const counts = {blocks:4, block_lines:2, total_lines:3, reason_lines:1,
   by_reason:{no_spot:2, gold:1, item:0, pet_weak:0, quest_location:0, route:0}};
-console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(counts)[0]]));
+const events = {total_lines:3, release_lines:1, block_releases:0, switch_lines:2, switched_after_block:1,
+  filler_lines:1, fillers:0, fillers_closed:1};
+console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(counts)[0],
+  workBlockCards({})[1], workBlockCards(events)[1],
+  workBlockCards({...events, block_releases:2, average_blocked_minutes:12.5})[1]]));
 """
-        missing, pending, done, absent, partial = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        output = subprocess.check_output([node, "-e", script], text=True)
+        missing, pending, done, absent, partial, unknown, empty, released = json.loads(output)
+        self.assertEqual(unknown.count("暂无有效回执"), 3)
+        self.assertIn("暂无已结束样本（覆盖 1/3", empty)
+        self.assertIn("改做别的 1 次（覆盖 2/3", empty)
+        self.assertIn("新开补缺目标 0 个，按时补上 1 个", empty)
+        self.assertIn("已结束 2 次，平均受阻 12.5 分钟", released)
+        self.assertNotIn("%", unknown + empty + released)
         self.assertIn("暂无完整一致的原因分项", absent)
         self.assertNotIn("没有合适的练级点 0", absent)
         self.assertIn("4 次（覆盖 2/3", partial)
@@ -623,6 +634,24 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
         self.assertEqual(total["total_lines"], 12)
         self.assertEqual(total["blocks"], 13)
 
+    def test_work_block_events_need_matching_process_counters(self):
+        def totals(*rows):
+            return dashboard.work_blocks([{"work_ledger": row} for row in rows])
+
+        invalid = totals({"block_releases": 1, "fillers": 1}, {"blocked_seconds": 600, "fillers_closed": 1},
+                         {"block_releases": 0, "blocked_seconds": 600, "switched_after_block": False},
+                         {"block_releases": True, "blocked_seconds": 60, "switched_after_block": -1})
+        for key in ("block_releases", "blocked_seconds", "average_blocked_minutes",
+                    "switched_after_block", "fillers", "fillers_closed"):
+            self.assertIsNone(invalid[key])
+        inherited = totals(dict(blocks=0, block_releases=0, blocked_seconds=0, switched_after_block=1,
+                                fillers=0, fillers_closed=1))
+        self.assertEqual(inherited["switched_after_block"], 1)
+        self.assertEqual(inherited["fillers_closed"], 1)
+        self.assertEqual(inherited["block_releases"], 0)
+        self.assertIsNone(inherited["average_blocked_minutes"])
+        self.assertNotIn("switched_share", inherited)
+
     def test_work_blocks_sum_across_lines(self):
         lines = [
             {"work_ledger": {"mode": "on", "blocks": 4, "block_releases": 2, "blocked_seconds": 1500,
@@ -637,8 +666,11 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
         self.assertEqual(total["blocked_seconds"], 1500)
         self.assertEqual(total["by_reason"], {"no_spot": 0, "pet_weak": 0, "gold": 1, "item": 0,
                                               "quest_location": 3, "route": 0})
-        self.assertEqual(total["average_blocked_minutes"], round(1500 / 60 / 3, 1))
-        self.assertEqual(total["switched_share"], 0.75)
+        self.assertEqual(total["average_blocked_minutes"], 12.5)
+        self.assertEqual(total["block_releases"], 2)
+        self.assertEqual(total["switched_after_block"], 3)
+        for key in ("release_lines", "switch_lines", "filler_lines"):
+            self.assertEqual(total[key], 1)
         self.assertEqual(total["mode"], "on")
         self.assertIsNone(dashboard.work_blocks([{"humans": 1}]))
         with TemporaryDirectory() as directory:

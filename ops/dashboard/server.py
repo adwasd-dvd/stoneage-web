@@ -1358,7 +1358,6 @@ def spend_funnel(lines):
     return total
 
 
-WORK_BLOCK_COUNTS = ("blocks", "block_releases", "blocked_seconds", "switched_after_block", "fillers", "fillers_closed")
 WORK_BLOCK_REASONS = ("no_spot", "pet_weak", "gold", "item", "quest_location", "route")
 
 
@@ -1421,7 +1420,19 @@ def work_blocks(lines):
     reported = [line["work_ledger"] for line in lines if isinstance(line.get("work_ledger"), dict)]
     if not reported:
         return None
-    total = {key: sum(funnel_count(s.get(key)) for s in reported) for key in WORK_BLOCK_COUNTS}
+    total = {"blocks": sum(funnel_count(s.get("blocks")) for s in reported)}
+    # Releases and switches can concern blocks inherited from a previous
+    # process. New blocks are not a denominator for these events.
+    for group, fields in (("release_lines", ("block_releases", "blocked_seconds")),
+                          ("switch_lines", ("switched_after_block",)),
+                          ("filler_lines", ("fillers", "fillers_closed"))):
+        rows = [row for row in reported if all(type(row.get(k)) is int and row[k] >= 0 for k in fields)]
+        if group == "release_lines":
+            rows = [row for row in rows if row["block_releases"] or not row["blocked_seconds"]]
+        total[group] = len(rows)
+        for key in fields:
+            total[key] = sum(row[key] for row in rows) if rows else None
+
     # Every booking increments blocks and one reason together. Check each
     # process separately so opposite errors on two lines cannot cancel.
     parts = []
@@ -1443,7 +1454,6 @@ def work_blocks(lines):
     total["planner"] = planner_totals(reported, len(lines))
     total["average_blocked_minutes"] = (round(total["blocked_seconds"] / 60 / total["block_releases"], 1)
                                         if total["block_releases"] else None)
-    total["switched_share"] = round(total["switched_after_block"] / total["blocks"], 3) if total["blocks"] else None
     return total
 
 

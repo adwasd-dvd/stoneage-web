@@ -483,17 +483,22 @@ function workBlockCards(b) {
   const r = b.by_reason;
   const names = [["no_spot", "没有合适的练级点"], ["pet_weak", "宠物素质不够"], ["gold", "缺钱"], ["item", "缺道具"],
     ["quest_location", "任务接不上"], ["route", "路线走不通"]];
-  const share = b.switched_share == null ? "—" : Math.round(b.switched_share * 100) + "%";
-  const average = b.average_blocked_minutes == null ? "—" : b.average_blocked_minutes + " 分钟";
+  const coverage = lines => "（覆盖 " + lines + "/" + b.total_lines + " 条线路）";
+  const switches = b.switch_lines ? "改做别的 " + number(b.switched_after_block) + " 次" + coverage(b.switch_lines) :
+    "改做次数暂无有效回执";
+  const releases = b.release_lines ? (b.block_releases ?
+    "已结束 " + number(b.block_releases) + " 次，平均受阻 " + b.average_blocked_minutes + " 分钟" :
+    "暂无已结束样本") + coverage(b.release_lines) : "受阻时长暂无有效回执";
+  const fillers = b.filler_lines ? "新开补缺目标 " + number(b.fillers) + " 个，按时补上 " +
+    number(b.fillers_closed) + " 个" + coverage(b.filler_lines) : "补缺暂无有效回执";
   return [
     metricCard("居民受阻记账 · 各线当前进程", b.block_lines ?
       number(b.blocks) + " 次（覆盖 " + b.block_lines + "/" + b.total_lines + " 条线路）" : "暂无有效回执",
       (r && b.reason_lines ? "原因覆盖 " + b.reason_lines + "/" + b.total_lines + " 条线路：" +
         names.map(([key, label]) => label + " " + number(r[key])).join(" · ") : "暂无完整一致的原因分项") +
       "（台账 " + (b.mode || "—") + "）。同一目标重试可重复记账，不能据此推算人数、练级方案数或模型失败次数。"),
-    metricCard("受阻后的去向", "改做别的 " + share,
-      "平均受阻 " + average + "（已结束 " + number(b.block_releases || 0) + " 次）· 补缺目标 " + number(b.fillers || 0) +
-      " 个，按时补上 " + number(b.fillers_closed || 0) + " 个"),
+    metricCard("受阻后的去向 · 各线当前进程", switches, releases + " · " + fillers +
+      "。改做、结束和补上可来自上个进程的目标，不能据此推算接回率。"),
     resume,
     ...plannerCards(b.planner),
   ];
