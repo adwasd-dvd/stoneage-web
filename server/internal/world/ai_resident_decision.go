@@ -1535,13 +1535,21 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 			return false
 		}
 		pending.executed = true
-		if dp.active != nil {
-			w.finishResidentExperience(e, dp.active.experience, now, true, !now.Before(dp.active.measureAt))
-			dp.active.experience = nil
-		}
+		// Settle an expired window before the new action changes state.
+		// An open window ends only if the replacement actually starts.
+		w.settleResidentDecision(e, now, false)
 		experience = w.beginResidentExperience(e, pending, opt, source, now)
 	}
+	previous := dp.active
 	applied := opt.run != nil && opt.run(w, e, c, now)
+	if experience != nil && previous != nil && dp.active == previous {
+		// The new attempt owns its synchronous costs even on rejection.
+		// Shift the older baseline so neither attempt charges them twice.
+		if prior := previous.experience; prior != nil && prior.bank == experience.bank {
+			prior.gold += e.char.Gold - experience.gold
+			prior.spent += e.aiActor.resident.ledger.Spent - experience.spent
+		}
+	}
 	dp.tried = append(dp.tried, opt.ID)
 	r := e.aiActor.resident
 	if applied {

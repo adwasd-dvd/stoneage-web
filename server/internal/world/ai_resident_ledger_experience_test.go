@@ -340,3 +340,46 @@ func TestResidentLedgerExperienceSurvivesReplacedArea(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentLedgerExperienceRejectedReplacement(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, clock, _ := decisionResident(t, w, "")
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		r := e.aiActor.resident
+		e.char.Gold = 1000
+		p := &residentDecisionPending{options: testOptions(100, 95, map[string]int{}), diag: testDiagnosis()}
+		p.options[0].experienceArea = 42
+		at := *clock
+		if !w.executeResidentDecision(e, &r.waitCap, at, p, 0, "model", "") {
+			t.Fatal("first decision failed")
+		}
+		a := r.decision.active.experience
+		e.char.Gold -= 11
+		r.ledger.Spent += 2
+		next := &residentDecisionPending{options: testOptions(100, 95, map[string]int{}), diag: testDiagnosis()}
+		next.options[1].run = func(*World, *entity, *residentWaitCap, time.Time) bool {
+			e.char.Gold -= 7
+			r.ledger.Spent += 3
+			return false
+		}
+		*clock = at.Add(residentDecisionHold)
+		if w.executeResidentDecision(e, &r.waitCap, *clock, next, 1, "rule", "") {
+			t.Fatal("replacement unexpectedly applied")
+		}
+		stats := w.residentDecisionStats()
+		if r.decision.active == nil || r.decision.active.experience != a || a.number == 0 || stats.Experience.Observed != 0 {
+			t.Fatal("rejected replacement discarded the original training evidence")
+		}
+		a.observeSample(42, residentTrainingSample{MeasuredAt: clock.Add(3 * time.Minute), Minutes: 3, ExpRate: w.Rules.ExpRate, Spot: &residentPracticeSpot{XPPerMinute: 100}, Base: &residentPracticeBase{Pace: a.key.context.pace, XPPerMinute: 10}})
+		*clock = at.Add(residentDecisionOutcomeAfter)
+		w.settleResidentDecision(e, *clock, false)
+		hist := a.bank.model[a.key].recent
+		if len(hist) != 1 || !hist[0].progressed || hist[0].gold != 11 || hist[0].points != 2 || stats.Experience.GoldCost != 18 || stats.Experience.PointsSpent != 5 || stats.TrainingBySource.Model.TargetProgress != 1 || stats.TrainingBySource.Rule.Rejected != 1 {
+			t.Fatalf("incorrect attribution after rejection: %+v %+v", hist, stats.Experience)
+		}
+	})
+}
