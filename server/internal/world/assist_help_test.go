@@ -530,7 +530,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		learned, restored, shorten, noExit   bool
 		learnDetour                          string
 		budgetChange, blockDetour, afterMove string
-		loseBudget, lateReply                bool
+		loseBudget                           bool
+		deadlineFirst                        string
 	}{
 		{name: "blocked check", choice: "check"},
 		{name: "blocked retry", choice: "retry"},
@@ -541,7 +542,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "detour learned before reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "before reply"},
 		{name: "detour learned after reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "after reply"},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
-		{name: "learned detour retry after timeout handback", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, lateReply: true},
+		{name: "learned detour retry after timeout handback", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "planner"},
+		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, shorten: true},
 		{name: "detour learned during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, budgetChange: "learn detour"},
@@ -571,7 +573,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			routing := scriptHelpRouting{SharedChecks: 1}
 			hitChanged := tc.blockDetour == "before reply" || tc.learnDetour == "before reply"
 			changed := tc.openAtRequest != tc.openAtReply || hitChanged
-			expectRetry := tc.openAtRequest && !changed && !tc.lateReply && tc.choice == "retry"
+			expires := tc.deadlineFirst != ""
+			expectRetry := tc.openAtRequest && !changed && !expires && tc.choice == "retry"
 			const gold = 10000
 			if tc.restored {
 				e, program, detour = restorePeerWalkDetour(t, w, tc.shorten)
@@ -693,8 +696,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				facts.PathRecheck != recheck || !slices.Equal(facts.Options, options) {
 				t.Fatalf("unexpected walk facts: %+v", facts)
 			}
-			if tc.lateReply {
-				// Hold the model reply until the planner has taken back the walk.
+			if expires {
+				// Both orderings reach the same deadline with the reply still pending.
 				w.Do(func() {
 					want := ScriptHelpStatus{Routing: routing, Resident: ScriptHelpStats{Requested: 1}}
 					want.ResidentPaths.WithRetry.Requested = 1
@@ -706,6 +709,9 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						return
 					}
 					now = now.Add(time.Nanosecond)
+					if tc.deadlineFirst == "callback" {
+						return
+					}
 					want.Resident.Timeout, want.Resident.Handback = 1, 1
 					if w.stepResidentSharedAssist(e) || !e.aiActor.planning || request.choice != "keep" ||
 						e.assistTask != nil || e.aiActor.resident.sharedAssist != nil || task.result().Reason != assistReasonStopped ||
@@ -804,27 +810,6 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					checkResidentWalkRetry(t, w, e, task, request, &now, gold, retry)
 					return
 				}
-				if tc.lateReply {
-					if request.choice != "keep" || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil {
-						t.Error("late reply revived the expired walk")
-					}
-				} else if e.assistTask != task || task.state != "paused" || task.help.request != request || request.choice != "keep" ||
-					w.aiActors.scriptHelp.Resident.Handback != 0 {
-					t.Error("callback must leave the original pause for the planner")
-				}
-				if w.stepResidentSharedAssist(e) || w.stepResidentSharedAssist(e) {
-					t.Error("blocked walk retained control after diagnosis")
-				}
-				r := e.aiActor.resident
-				if e.assistTask != nil || r.sharedAssist != nil || task.result().Reason != assistReasonStopped ||
-					r.sharedAssistHandback.id != program.ID || r.sharedAssistHandback.reason != assistReasonPath ||
-					residentHistoryCount(e.aiActor, program.Title) != 1 {
-					t.Errorf("expected one path handback: %+v", r.sharedAssistHandback)
-				}
-				if task.training.step != checkpoint.Step || task.help.progress != nil || e.floor != program.Floor ||
-					(activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold {
-					t.Error("diagnosis moved the resident, advanced the script or changed the balance")
-				}
 				want := ScriptHelpStatus{
 					Routing:       routing,
 					Resident:      ScriptHelpStats{Requested: 1, Handback: 1},
@@ -833,7 +818,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if tc.openAtRequest {
 					// The reply was decoded against the original offer, but is now stale.
 					want.ResidentPaths = sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1}}
-					if tc.lateReply {
+					if expires {
 						want.Resident.Timeout = 1
 					}
 					if wantLearned {
@@ -845,10 +830,43 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					want.Resident.Valid = 1
 					want.ResidentPaths.WithoutRetry.Check = 1
 				}
+				if tc.deadlineFirst == "planner" {
+					if request.choice != "keep" || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil {
+						t.Error("late reply revived the expired walk")
+					}
+				} else if e.assistTask != task || task.state != "paused" || task.help.request != request || request.choice != "keep" ||
+					w.aiActors.scriptHelp.Resident.Handback != 0 {
+					t.Error("callback must leave the original pause for the planner")
+				}
+				r := e.aiActor.resident
+				if tc.deadlineFirst == "callback" {
+					beforePoll := want
+					beforePoll.Resident.Handback = 0
+					if !now.Equal(request.deadline) || r.sharedAssist == nil || r.sharedAssist.task != task ||
+						task.help.progress != nil || !r.sharedAssistHandback.at.IsZero() || residentHistoryCount(e.aiActor, program.Title) != 0 ||
+						w.aiActors.scriptHelp != beforePoll {
+						t.Errorf("expected only the model retry and timeout before polling: %+v", w.aiActors.scriptHelp)
+					}
+				}
+				if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || w.aiActors.scriptHelp.Resident.Handback != 1 {
+					t.Error("expected handback by the first poll after diagnosis")
+				}
+				if w.stepResidentSharedAssist(e) {
+					t.Error("blocked walk retained control after diagnosis")
+				}
+				if e.assistTask != nil || r.sharedAssist != nil || task.result().Reason != assistReasonStopped ||
+					r.sharedAssistHandback.id != program.ID || r.sharedAssistHandback.reason != assistReasonPath ||
+					residentHistoryCount(e.aiActor, program.Title) != 1 {
+					t.Errorf("expected one path handback: %+v", r.sharedAssistHandback)
+				}
+				if task.training.step != checkpoint.Step || task.help.progress != nil || e.floor != program.Floor ||
+					(activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold {
+					t.Error("diagnosis moved the resident, advanced the script or changed the balance")
+				}
 				if got := w.aiActors.scriptHelp; got != want || task.help.calls != 1 {
 					t.Errorf("unexpected diagnosis accounting: %+v calls=%d", got, task.help.calls)
 				}
-				if (!changed && !waitForBudget && !tc.lateReply) || t.Failed() {
+				if (!changed && !waitForBudget && !expires) || t.Failed() {
 					return
 				}
 				checkFreshResidentWalk(t, w, e, task, blocker, &now, gold, checkpoint, want)
