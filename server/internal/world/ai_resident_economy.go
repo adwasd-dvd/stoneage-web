@@ -405,9 +405,9 @@ func (w *World) residentMarketRationReserve(e *entity, shortfall int) int {
 // Prefer a whole stack at the counter too. A partial sale can consume
 // the entire surplus and leave no free slot for the interrupted task.
 func (w *World) residentCounterSupply(e *entity, nearby bool) residentShopOffer {
-	if w.freeBagSlots(e) < 3 && !w.residentCashSaleTrip(e) {
+	if w.freeBagSlots(e) < 3 && e.floor == e.aiActor.resident.circuit.marketFloor && !w.residentCashSaleTrip(e) {
 		whole := w.residentSupplyOffer(e, e.floor, nearby, true)
-		if whole.shop != nil || e.aiActor.resident.returning || legacyBagSale(e.aiActor.resident.intent) || w.residentJunkOffer(e, e.floor, nearby).shop != nil {
+		if whole.shop != nil {
 			return whole
 		}
 	}

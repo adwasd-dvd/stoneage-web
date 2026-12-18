@@ -926,7 +926,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 func (w *World) residentCashSaleTrip(e *entity) bool {
 	r := e.aiActor.resident
 	finalSale := r.livelihood != nil && w.now().Before(r.livelihood.FinalSaleUntil) && w.residentCashShortfall(e) > 0
-	return !w.aiActors.adaptiveTraining || r.fundingTreatment || finalSale || ordinaryMarketTrip(r.intent)
+	return !w.aiActors.adaptiveTraining || r.fundingTreatment || finalSale || ordinaryMarketTrip(r.intent) && (w.now().Before(r.intent.Until) || r.returning && r.intent.MarketReturn)
 }
 
 // A full bag can independently trigger a return on the tick after a
@@ -1279,6 +1279,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if !ordinaryMarketTrip(r.intent) {
 				r.intent = residentIntent{Goal: "market", Until: w.now()}
 			}
+			r.intent.MarketReturn = true
 			r.returning = true
 			return w.travelAIResident(e)
 		}
@@ -1704,6 +1705,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 				reason = "背包已满，有货可出售，回村卸货"
 			}
 			if reason != "" {
+				r.intent.MarketReturn = false
 				r.returning = true
 				w.recordAIProfile(e.aiActor, "补给", reason)
 			}

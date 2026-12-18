@@ -13,6 +13,7 @@ import (
 )
 
 type residentIntent struct {
+	MarketReturn bool `json:"marketReturn,omitempty"`
 	// Retain only a non-spending activity, never old bids or authorizations.
 	AfterCraft string                 `json:"afterCraft,omitempty"`
 	Goal       string                 `json:"goal"`
@@ -108,7 +109,7 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 			}
 		}
 	}
-	r.intent = residentIntent{AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
+	r.intent = residentIntent{MarketReturn: goal == "market" && r.returning, AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
 	if changed {
 		w.recordAIProfile(e.aiActor, "打算", fmt.Sprintf("%s · %s", residentIntentName(goal), reason))
 	}

@@ -108,6 +108,10 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 			t.Fatal("ordinary market lost buyer")
 		}
 		r.intent.Until = now.Add(-time.Minute)
+		if w.walkResidentHomeMarket(e) || w.aiActorSnapshot(e, e.char).Intent != nil {
+			t.Fatal("unstarted expired market bid authorized a pet sale")
+		}
+		r.intent.MarketReturn = true
 		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
 			t.Fatal("long ordinary market trip lost buyer")
 		}
@@ -122,7 +126,7 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		w.warpForAny(e, fishingOutskirts, 118, 663, false)
 		r.intent = residentIntent{Goal: "help", Until: now.Add(time.Minute)}
 		w.runResidentScoredAction(e, residentBid{Goal: "market"})
-		if !r.returning || !ordinaryMarketTrip(r.intent) {
+		if !r.returning || !r.intent.MarketReturn || !ordinaryMarketTrip(r.intent) {
 			t.Fatal("ordinary fallback lost market purpose")
 		}
 	})

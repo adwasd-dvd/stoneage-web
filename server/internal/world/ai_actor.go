@@ -423,8 +423,8 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				}
 				if state.Intent != nil && w.now().Before(state.Intent.Until) && !legacyBagSale(*state.Intent) {
 					p.resident.intent = *state.Intent
-				} else if state.Returning && state.Intent != nil && ordinaryMarketTrip(*state.Intent) {
-					p.resident.intent = residentIntent{Goal: "market", Until: w.now()}
+				} else if state.Returning && state.Intent != nil && state.Intent.MarketReturn && ordinaryMarketTrip(*state.Intent) {
+					p.resident.intent = residentIntent{Goal: "market", MarketReturn: true, Until: w.now()}
 				}
 				if state.TrainingRate != nil {
 					p.resident.training.rate, p.resident.training.measured = *state.TrainingRate, true
@@ -679,9 +679,9 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		selected := residentSelectedBid(intent)
 		if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
-		} else if p.resident.returning && ordinaryMarketTrip(intent) {
+		} else if p.resident.returning && intent.MarketReturn && ordinaryMarketTrip(intent) {
 			// Preserve only the purpose of the trip. Never replay an expired bid.
-			state.Intent = &residentIntent{Goal: "market", Until: w.now()}
+			state.Intent = &residentIntent{Goal: "market", MarketReturn: true, Until: w.now()}
 		}
 		merit := p.resident.tradeMerit
 		merit.Recent = maps.Clone(merit.Recent)
