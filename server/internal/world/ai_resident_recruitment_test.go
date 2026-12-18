@@ -26,6 +26,7 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		w.RecordAIHistory = true
 		w.aiActors.adaptiveTraining = true
 		now := w.now()
 		w.now = func() time.Time { return now }
@@ -62,6 +63,19 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 	})
 	w.AssistPartyRecruit(id, proto.AssistPartyRecruit{Action: "start", Count: 4, Purpose: "train"})
 	w.Do(func() {
+		checkJoin := func(peer *entity, human bool) {
+			t.Helper()
+			var joins []string
+			for _, event := range peer.aiActor.history {
+				if event.Kind == "组队" && strings.HasSuffix(event.Text, "级召集并在渔村入队") {
+					joins = append(joins, event.Text)
+				}
+			}
+			// The same responders join the player first, then a resident leader.
+			if len(joins) == 0 || joins[0] != "响应真人第 1 级召集并在渔村入队" || human && len(joins) != 1 || !human && (len(joins) != 2 || !strings.HasPrefix(joins[1], "响应第 ")) {
+				t.Errorf("wrong join receipts for human=%v: %v", human, joins)
+			}
+		}
 		leader := w.players[id]
 		req := w.residentRecruitments[leader]
 		if req == nil {
@@ -103,6 +117,7 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 				t.Errorf("resident %d did not reach and join the original native party", i)
 				return
 			}
+			checkJoin(peer, true)
 		}
 		if req.joined != 4 || residentRecruitmentSlots(leader) != 0 || w.residentRecruitments[leader] != nil ||
 			busy.aiActor.resident.script == nil {
@@ -144,6 +159,7 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 				t.Error("the resident script did not assemble a native resident-led party")
 				return
 			}
+			checkJoin(peer, false)
 		}
 		if w.residentRecruitments[residentLeader] != nil || !w.stepResidentScript(residentLeader) || !run.protect {
 			t.Error("the same resident script must resume behind the completed native gathering")

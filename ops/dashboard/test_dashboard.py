@@ -2175,6 +2175,16 @@ class ResidentStoryTest(unittest.TestCase):
         self.assertEqual(many["counts"], {"joined": 18})
         self.assertEqual([e["at"] for e in many["recent"]], list(range(17, 7, -1)))
 
+    def test_confirmed_human_summon_join_only(self):
+        events = [dict(at=i, kind="组队", text=f"响应真人第 {i} 级召集并在渔村入队", peer="private")
+                  for i in range(1, 5)]
+        events += [dict(events[0], kind="私信"), dict(events[0], text=events[0]["text"] + " private"),
+                   dict(events[0], text="响应第 1 级召集并在渔村入队"),
+                   dict(events[0], text="响应真人第 5 级召集并在渔村入队")]
+        self.assertEqual(dashboard.resident_story(events)["cooperation"], {
+            "counts": {"joined": 4},
+            "recent": [{"at": n, "action": "joined"} for n in range(4, 0, -1)]})
+
     def test_human_aid_receipts(self):
         texts = ["应真人召集，在论坛发帖求助回复药", "真人队长的购药支援已到账",
                  "收到真人队长支援后买到回复药", "带着回复药加入真人队长的队伍"]
