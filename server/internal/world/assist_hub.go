@@ -83,6 +83,9 @@ func (w *World) needsCaveHub(e *entity, id string) bool {
 }
 
 func (w *World) needsAssistHub(e *entity, id string) bool {
+	if id == mmSocketWalk {
+		return w.mmPlayerReturn(e)
+	}
 	if id == shinzoGrandma {
 		return e.aiActor == nil && e.party == nil && e.floor == 5000 && e.eventDone(69) && e.eventNow(70) && !e.eventDone(70) && w.importedAssistRoutes[id].script != nil
 	}
@@ -152,7 +155,19 @@ func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScri
 		preview.Title = "回渔村找愿藏的祖母"
 		preview.Purpose = "只回渔村。到站后选⑧找祖母，留一个宠位和一个道具格。"
 	}
+	if id == mmSocketWalk {
+		preview.Title = "带灵石回渔村找祖母"
+		preview.Purpose = "仅回渔村。落地再选 MM · 按进度继续，镶嵌须手动确认。"
+		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 {
+			gap = "请先备渔村单人羽毛 #13062，或自行回渔村"
+			return
+		}
+	}
 	_, held := w.playerHeldFeather(e, fishingVillage)
+	if id == mmSocketWalk && (held == nil || held.ID != 13062 || held.QuestReward || held.Merged) {
+		gap = "请先核对渔村单人羽毛 #13062"
+		return
+	}
 	def := w.itemDef(held)
 	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
 		gap = "请先处理货物或会被传送移除的任务道具"
@@ -178,6 +193,9 @@ func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScri
 				preview.Steps = append(preview.Steps, fmt.Sprintf("到%s「%s」购买渔村羽毛 1 张，共 %d 石币", w.assistFloorName(e.floor), offer.shop.name, q.price))
 			}
 		}
+	}
+	if gap != "" && id == mmSocketWalk {
+		return
 	}
 	if gap != "" {
 		d = w.freeFishingRoute(e)
@@ -245,6 +263,10 @@ func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
 	}
 	q := t.hub
 	safe := w.hubLeg(e, q.target) == q.leg && e.party == nil
+	if q.target == mmSocketWalk {
+		slot, _ := w.playerHeldFeather(e, fishingVillage)
+		safe = safe && slot >= 0 && slot == w.marefiaSoloFeather(e, 13062, "0 2000 65 58") && q.item == 13062
+	}
 	// Intermediate maps on a free route may have different shops.
 	if safe && q.item == 0 && q.target != shinzoGrandma {
 		safe = w.caveHubEligible(e, q.target, q.leg)
