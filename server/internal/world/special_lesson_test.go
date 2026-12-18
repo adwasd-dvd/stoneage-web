@@ -343,6 +343,11 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 			t.Error("drain")
 		}
 		pet.HP = 100
+		// At full HP, a second known physical attack can take over from drain.
+		if got := residentFieldAttack(e, ft, pet, 10); got == nil || got.ID != 541 {
+			t.Error("full HP alternative", got)
+		}
+		pet.Skills[2], pet.Skills[3] = nil, nil
 		if residentFieldAttack(e, ft, pet, 10) != nil {
 			t.Error("full HP")
 		}
