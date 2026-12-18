@@ -123,6 +123,7 @@ type residentWaitReceipt struct {
 }
 
 type residentWaitCap struct {
+	floor              int
 	receipt            *residentWaitReceipt
 	reason             string
 	since, seen        time.Time
@@ -154,11 +155,31 @@ func (c *residentWaitCap) status(now time.Time) *residentWaitCapStatus {
 	return &residentWaitCapStatus{Reason: c.reason, Minutes: int(now.Sub(c.since) / time.Minute), Stage: int(c.stage)}
 }
 
+const residentVillageWait = "在村内多次复查仍无安全练级路线"
+
+// A gate round trip can report two diagnoses for the same training goal.
+// Keep the time and attempts, but never carry a pending choice across maps.
+func (c *residentWaitCap) crossesTrainingGate(route *aiResidentCircuit, floor int, reason string) bool {
+	if route == nil || c.floor == floor {
+		return false
+	}
+	for _, gate := range route.leaveVillage {
+		if gate.exitFloor == 0 {
+			continue
+		}
+		if c.floor == route.villageFloor && c.reason == residentVillageWait && floor == gate.exitFloor && reason == residentTrainingRouteStall ||
+			c.floor == gate.exitFloor && c.reason == residentTrainingRouteStall && floor == route.villageFloor && reason == residentVillageWait {
+			return true
+		}
+	}
+	return false
+}
+
 // residentWaitReasonAliases folds wait reasons that describe one wait. The
 // gate layover reports its default reason until its first recheck notes the
 // in-village stall, and both alternate during the same wait.
 var residentWaitReasonAliases = map[string]string{
-	"回村后从实际出口复查练级路线": "在村内多次复查仍无安全练级路线",
+	"回村后从实际出口复查练级路线": residentVillageWait,
 }
 
 func residentWaitReasonKey(reason string) string {
@@ -201,6 +222,11 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 	reason := ""
 	if status := trainingWaitStatus(e, now); status != nil {
 		reason = residentWaitReasonKey(status.Reason)
+		// seekResidentTraining clears the route stall on the first step
+		// home. The gate layover starts outside, before the actual warp.
+		if r.training.gateLayover && e.floor == fishingOutskirts && reason == residentVillageWait {
+			reason = residentTrainingRouteStall
+		}
 	}
 	_, _, lapse := w.aiActors.waitCap.thresholds()
 	if c.reason != "" {
@@ -216,6 +242,13 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 			w.endResidentWait(e, c, now, "经验有进展")
 		case now.Sub(c.seen) >= lapse:
 			w.endResidentWait(e, c, now, "已不再等待")
+		case c.crossesTrainingGate(r.circuit, e.floor, reason):
+			c.reason = reason
+			w.dropResidentDecisionQuestion(e)
+			r.decision.done = false
+			if c.receipt != nil && !c.receipt.accepted {
+				c.receipt = nil
+			}
 		case reason != "" && reason != c.reason:
 			w.endResidentWait(e, c, now, "等待原因改变")
 		}
@@ -229,7 +262,7 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 			lowerTierUntil: c.lowerTierUntil,
 		}
 	}
-	c.seen = now
+	c.floor, c.seen = e.floor, now
 	return c, true
 }
 
