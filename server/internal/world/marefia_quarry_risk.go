@@ -17,6 +17,12 @@ func (w *World) quarryRisk(e *entity) int {
 	if d.script == nil || w.game.Battle == nil || e.inv == nil || e.pets == nil {
 		return 0
 	}
+	// Only count protections that persist across the whole walk. A timed
+	// repellent can expire before reaching the last room. randEnemyPass
+	// compares a draw in [0,100] strictly against the active threshold.
+	if w.Rules.EncounterRate <= 0 || e.hasAngelEncounterProtection() || e.eqRand >= 100 || w.eqNoenemy(e) >= 200 {
+		return 0
+	}
 	at := *e
 	player := w.playerFighter(&at, 0)
 	player.HP = player.MaxHP
@@ -27,7 +33,7 @@ func (w *World) quarryRisk(e *entity) int {
 			continue
 		}
 		a := w.game.Battle.AreaAt(step.Floor, step.At[0], step.At[1])
-		if a == nil || seen[a.Index] {
+		if a == nil || a.ProbMax <= 0 || seen[a.Index] {
 			continue
 		}
 		seen[a.Index] = true

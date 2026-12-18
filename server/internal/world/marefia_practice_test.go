@@ -1438,6 +1438,15 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					if w.takeResidentMarefiaLeg(&probe, bid) || probe.inv[ticket] != bid.practiceFeather {
 						t.Fatal("stale quarry ticket bid")
 					}
+					protected := probe
+					protected.eqRand = 100
+					if w.quarryRisk(&protected) != 0 {
+						t.Fatal("guaranteed encounter protection ignored")
+					}
+					protected.eqRand, protected.noenemy = 99, 6
+					if w.quarryRisk(&protected) == 0 {
+						t.Fatal("partial or temporary protection accepted")
+					}
 					gate := probe
 					gate.floor, gate.x, gate.y = 300, 247, 223
 					if !w.beforeQuarry(&gate) || w.residentSceneryReady(&gate, w.importedAssistRoutes[trip.walk].program, 60) {
