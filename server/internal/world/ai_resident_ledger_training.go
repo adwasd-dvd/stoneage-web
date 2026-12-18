@@ -169,8 +169,11 @@ func (w *World) quoteTrainingSale(e, probe *entity, q *residentTrainingQuote) bo
 	}
 	var needs []int
 	for _, d := range residentTrainingDestinations {
-		if d.script != nil && d.script.MinFreeBag > q.fact.Free {
-			needs = append(needs, d.script.MinFreeBag)
+		if d.script == nil {
+			continue
+		}
+		if need := w.residentTrainingDepartureSlots(probe, d); need > q.fact.Free {
+			needs = append(needs, need)
 		}
 	}
 	slices.Sort(needs)

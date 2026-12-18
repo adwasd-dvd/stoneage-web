@@ -618,6 +618,13 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, step.Note)
 	case activities.RouteBuy:
+		// A resident may already have the pass from an interrupted attempt.
+		// Match the departure check even when arriving from the previous map.
+		if e.aiActor != nil && e.aiActor.resident != nil && t.goal != nil &&
+			d.script != nil && d.script.Approach == "namida-entry" && w.hasItem(e, step.Item) {
+			t.step++
+			return
+		}
 		w.buyPlayerTrainingPass(e, task, route, step.Item)
 	case activities.RouteCollect:
 		if !w.needsRouteHerb(e, step) {
