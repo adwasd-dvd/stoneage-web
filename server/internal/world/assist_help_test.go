@@ -1187,7 +1187,9 @@ func TestScriptHelpFillRequote(t *testing.T) {
 					t.Errorf("fill counts %+v, want %+v", got.PlayerFills, want)
 				}
 			})
-			if strings.HasSuffix(stage, "shortage") {
+			// A fatal assertion in the first phase can stop the world goroutine.
+			// Do not send it another command after a failed check.
+			if !t.Failed() && strings.HasSuffix(stage, "shortage") {
 				checkManualRefill(t, w, id, client, task, now, program, facts, item, cmd)
 			}
 		})
