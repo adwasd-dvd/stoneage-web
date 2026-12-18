@@ -506,17 +506,17 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 	if len(members) == 0 {
 		members = []*entity{p}
 	}
+	members = slices.DeleteFunc(slices.Clone(members), func(m *entity) bool {
+		return m.floor != n.floor || m.fight != nil || w.players[m.id] != m
+	})
 	if !newType {
-		members = slices.DeleteFunc(slices.Clone(members), func(m *entity) bool {
-			return m.floor != n.floor || m.fight != nil || w.players[m.id] != m
-		})
 		if msg, ok := data.ArgField(arg, "endmsg"); ok {
 			for _, m := range members {
 				w.npcSay(m, n, msg)
 			}
 		}
 	}
-	if s, ok := data.ArgField(arg, "steal"); ok && data.Atoi(s) == 1 && (newType || slices.Contains(members, p)) {
+	if s, ok := data.ArgField(arg, "steal"); ok && data.Atoi(s) == 1 && slices.Contains(members, p) {
 		w.npcEnemySteal(p, arg)
 	}
 	if s, ok := data.ArgField(arg, "additem"); ok {
@@ -538,15 +538,32 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		w.warpLegacyWinners(p, n, members, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
 		return
 	}
-	if pt, party, ok := w.npcEnemyCheckFree(p, n); ok && pt != [3]int{} {
-		if !party { // CHECKPARTY:FALSE：队长带着全队一起传（NPC_WarpAllMsg），不是队长就不传
-			if p.party == nil || p.isLeader() {
-				w.warpTo(p, pt[0], pt[1], pt[2])
+	// NPC_NPCEnemy_Dying evaluates FREE and runs actions in seat order.
+	for _, m := range members {
+		pt, individual, ok := w.npcEnemyCheckFree(m, n)
+		if !ok {
+			continue
+		}
+		if !individual {
+			// NPC_WarpAllMsg ends the entire callback only for a party leader.
+			if !m.isLeader() {
+				continue
+			}
+			if pt != [3]int{} {
+				team := m.party
+				w.warpTo(m, pt[0], pt[1], pt[2])
+				for _, peer := range team.slots[1:] {
+					if peer != nil && peer.fight == nil {
+						w.save(peer)
+					}
+				}
 			}
 			return
 		}
-		w.leaveParty(p, false) // CHAR_DischargeParty：拆队，只传说话的人
-		w.warpTo(p, pt[0], pt[1], pt[2])
+		if pt != [3]int{} {
+			w.leaveParty(m, true)
+			w.warpTo(m, pt[0], pt[1], pt[2])
+		}
 	}
 }
 
