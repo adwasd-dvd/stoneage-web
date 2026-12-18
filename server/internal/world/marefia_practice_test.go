@@ -1075,7 +1075,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 		}
 		visited = visited || e.floor == 21201
-		if e.floor == 3400 && m.Level == 45 {
+		if e.floor == 3400 && trained {
 			if m.Level != 45 || e.pets.Battle != 2 {
 				t.Fatal("early crossing")
 			}

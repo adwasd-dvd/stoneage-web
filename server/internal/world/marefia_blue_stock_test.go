@@ -85,6 +85,15 @@ func TestMarefiaBlueStock(t *testing.T) {
 				if a, q := w.mmFordSupplyEntry(e); q.feather != 0 || a.GoldBudget != 1875 || !strings.Contains(a.Purpose, fordStoredAdvice) {
 					t.Error("stored spare", a.GoldBudget, q)
 				}
+				probe, bag := *e, *e.inv
+				probe.inv = &bag
+				for range campDoses {
+					w.addItem(probe.inv, w.newItem(g.Items[1501]))
+				}
+				w.addItem(probe.inv, w.newItem(g.Items[1512]))
+				if step, h := w.marefiaJourney(&probe); step != mmFordWalk || !strings.Contains(h, fordStoredAdvice) {
+					t.Error("stored while skipping shopping", step, h)
+				}
 				e.char.Pool = ""
 			})
 		}

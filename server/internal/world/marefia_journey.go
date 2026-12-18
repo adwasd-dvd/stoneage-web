@@ -114,6 +114,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		// Already supplied players may take the cave walk directly. The
 		// optional shopping order remains available from the catalog.
 		if q.cap == 45 && e.floor == 5000 && !isResident(e) && (!offerReturn || q.feather == 0 && q.energy == 0 && w.kelDoses(e) >= campDoses) {
+			if q.stored {
+				progress += fordStoredAdvice
+			}
 			return mmFordWalk, progress + practiceTripFor(45).training()
 		}
 		return a.ID, progress + a.Purpose
