@@ -14,7 +14,7 @@ import (
 
 func TestResidentStockReturn(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	run := func(name string, sample int, report *activities.Script, cancelFare bool) {
+	run := func(name string, sample int, report *activities.Script, response string) {
 		t.Run(name, func(t *testing.T) {
 			// Repeat C at the legal departure threshold. Leave all subsequent
 			// damage, healing, market sales and ticket purchases to the game.
@@ -271,8 +271,8 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 					r.earnGoal = goal
 					if report != nil {
-						dispatchPeerFare(t, w, e, q.hunt, report, saleValue, cancelFare)
-						if cancelFare {
+						dispatchPeerFare(t, w, e, q.hunt, report, saleValue, response)
+						if response != "forage" {
 							return
 						}
 					} else if !w.applyResidentLedgerPlan(e, r.workLedger, q) {
@@ -382,6 +382,13 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Error("missed injured escort detour")
 				}
 				m := w.aiActors.workLedgerStats.Model
+				var peer ledgerPeerFareStats
+				if report == &residentHeroIslandEntryScript {
+					peer = ledgerPeerFareStats{Requests: 1, ForageReplies: 1, Trips: 1, Funded: 1, Resumed: 1, Completed: 1}
+				}
+				if m.PeerFare != peer {
+					t.Errorf("peer fare outcomes %+v, want %+v", m.PeerFare, peer)
+				}
 				t.Log("trips, funded, resumed", m.ForageTrips, m.ForageFunded, m.ForageResumed)
 				var want uint64
 				if model {
@@ -440,18 +447,19 @@ func TestResidentStockReturn(t *testing.T) {
 		})
 	}
 	for seed := range 14 {
-		run(string(rune(65+seed)), seed, nil, false)
+		run(string(rune(65+seed)), seed, nil, "")
 	}
 	// Repeat the two-stack case with identical funds, options and model choice.
 	// Only the current report may count, and neither report grants permission.
 	old := residentHeroIslandEntryScript
 	old.Code = [][]string{{"end"}}
-	run("peer-current", 9, &residentHeroIslandEntryScript, false)
-	run("peer-old", 9, &old, false)
-	run("peer-cancelled", 9, &residentHeroIslandEntryScript, true)
+	run("peer-current", 9, &residentHeroIslandEntryScript, "forage")
+	run("peer-old", 9, &old, "forage")
+	run("peer-cancelled", 9, &residentHeroIslandEntryScript, "cancel")
+	run("peer-keep", 9, &residentHeroIslandEntryScript, "keep")
 }
 
-func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, report *activities.Script, sale int, cancelFare bool) {
+func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, report *activities.Script, sale int, response string) {
 	t.Helper()
 	const author = "peer-fare-author"
 	const option = "action/forage//"
@@ -461,15 +469,29 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 			Fare: &residentFareReport{Quest: hunt.quest, Revision: residentSupplyRevision(report)}},
 	})
 	w.EnableResidentLedgerModel()
-	model := residentDecisionModel{reply: `{"goal":"` + option + `"}`, requests: make(chan loreRequest, 1)}
+	choice := option
+	if response == "keep" {
+		choice = "keep"
+	}
+	model := residentDecisionModel{reply: `{"goal":"` + choice + `"}`, requests: make(chan loreRequest, 1)}
 	r := e.aiActor.resident
 	stats := &w.aiActors.workLedgerStats
 	before, gold, bag := stats.Model, e.char.Gold, e.inv.String()
-	dispatched := dispatchLedgerChoice(t, w, e, r.workLedger, model, option, func(q *residentLedgerPlanRequest) {
+	dispatched := dispatchLedgerChoice(t, w, e, r.workLedger, model, choice, func(q *residentLedgerPlanRequest) {
 		if q != r.workLedger.planner.pending || q.hunt == nil || *q.hunt != *hunt || r.earnGoal == nil || *r.earnGoal != hunt.fare {
 			t.Fatal("reply lost the original active fare")
 		}
-		if cancelFare {
+		var want ledgerPeerFareStats
+		if report == &residentHeroIslandEntryScript {
+			want.Requests = 1
+			if choice == option {
+				want.ForageReplies = 1
+			}
+		}
+		if got := stats.Model.PeerFare; got != want {
+			t.Fatalf("before revalidation peer fare %+v, want %+v", got, want)
+		}
+		if response == "cancel" {
 			r.earnGoal = nil
 		}
 	})
@@ -493,11 +515,17 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 	default:
 		t.Fatal("no planner request")
 	}
-	if cancelFare {
+	if response == "keep" {
+		if dispatched || stats.Model.Kept != before.Kept+1 || stats.Model.PeerFare != (ledgerPeerFareStats{Requests: 1}) || r.gateFare != nil {
+			t.Fatal("keeping the rule plan counted as peer forage")
+		}
+		return
+	}
+	if response == "cancel" {
 		// The fixture also probes synchronous rejection before asking the model.
 		// Only the additional rejection after this callback counts here.
 		m := stats.Model
-		if dispatched || m.Dispatched != before.Dispatched || m.DispatchFailed != before.DispatchFailed ||
+		if dispatched || m.PeerFare != (ledgerPeerFareStats{Requests: 1, ForageReplies: 1}) || m.Dispatched != before.Dispatched || m.DispatchFailed != before.DispatchFailed ||
 			m.Stale != before.Stale+1 || m.StaleAfterCallback.Action != before.StaleAfterCallback.Action+1 {
 			t.Fatal("cancelled fare was not rejected as a stale action after the callback")
 		}
@@ -509,8 +537,12 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 		}
 		return
 	}
-	if !dispatched {
-		t.Fatal("planner did not dispatch the selected forage trip")
+	var want ledgerPeerFareStats
+	if report == &residentHeroIslandEntryScript {
+		want = ledgerPeerFareStats{Requests: 1, ForageReplies: 1, Trips: 1}
+	}
+	if !dispatched || stats.Model.PeerFare != want {
+		t.Fatalf("after dispatch peer fare %+v, want %+v", stats.Model.PeerFare, want)
 	}
 }
 

@@ -577,7 +577,8 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 			// The flight initially belongs to another counter. The shared
 			// forum guide stays applicable throughout the purchase.
 			lesson.spec.X++
-			runResidentLedgerFlightPlan(t, w, b, now, program, destination, true, false, "", func(run *residentScriptRun) {
+			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/supply/script:ledger-share-test"}`}
+			runResidentFlightChoice(t, w, b, now, program, destination, true, false, "", func(run *residentScriptRun) {
 				checkout = b.aiActor.resident.sharedAssist.task
 				line := checkout.care.supply.lines[0]
 				order := line.ledgerOrder
@@ -600,7 +601,7 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 				if w.featherHistoryFor(b, line).FeatherPriceConflict == "" {
 					t.Fatal("missing first local fare conflict")
 				}
-			}, func(q residentLedgerSupplyQuote) {
+			}, model, func(q residentLedgerSupplyQuote) {
 				if q.attempt == nil || q.attempt.source != "shared" || q.fact.PriorStep == "" || q.fact.featherHistory != (featherHistory{}) {
 					t.Fatal("expected shared advice without local flight evidence")
 				}
@@ -621,7 +622,7 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 			t.Errorf("expected one failed supply, got %d", stats.Model.SupplyFailed)
 		}
 		if stats.Model.Dispatched != 1 || stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 ||
-			stats.Resumed != 0 || stats.Model.FlightsPaid != 0 || stats.Model.FlightsAdvanced != 0 || stats.Model.ForumFlights != (ledgerForumFlights{}) ||
+			stats.Resumed != 0 || stats.Model.FlightsPaid != 0 || stats.Model.FlightsAdvanced != 0 || stats.Model.ForumFlights != (ledgerForumFlights{Requests: 1, Replies: 1, Dispatched: 1}) ||
 			post.Succeeded != 1 || post.Experience.Reliable {
 			t.Error("expected a single dispatch without payment, progress or guide confirmation")
 		}
@@ -1144,6 +1145,48 @@ func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLe
 	}
 }
 
+func TestResidentSharedFlightWithoutDispatch(t *testing.T) {
+	for _, mode := range []string{"keep", "withdrawn_after_reply"} {
+		t.Run(mode, func(t *testing.T) {
+			withSharedFlightGuide(t, 50, 5000, false, func(w *World, _, e *entity, now *time.Time, program *activities.Script) {
+				f := interruptLedgerFlight(t, w, e, now, program, 5000, true, func() {
+					*now = now.Add(time.Second)
+					w.stepAIActors(*now, true, true, false)
+				})
+				l := e.aiActor.resident.workLedger
+				block := l.block("script:" + program.ID)
+				if block.Filler != nil {
+					block.Filler.Until = *now
+				}
+				block.Fill = true
+				e.char.Points = 0
+				w.EnableResidentLedgerModel()
+
+				option := "action/supply/" + block.Key
+				choice := option
+				want := ledgerForumFlights{Requests: 1, Replies: 1}
+				if mode == "keep" {
+					choice, want.Replies = "keep", 0
+				}
+				model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + choice + `"}`}
+				m := &w.aiActors.workLedgerStats.Model
+				acted := dispatchLedgerChoice(t, w, e, l, model, choice, func(q *residentLedgerPlanRequest) {
+					if q.supply[option].fact.PriorStep == "" || m.ForumFlights != want {
+						t.Fatalf("unexpected forum evidence or counters before recheck: %+v", m.ForumFlights)
+					}
+					if mode == "withdrawn_after_reply" {
+						w.aiActors.bbs.posts[0].Failed = 2
+					}
+				})
+				if acted || m.ForumFlights != want || m.Dispatched != 0 || m.FlightsPaid != 0 ||
+					e.char.Gold != f.gold || f.run.pc != 2 || m.Kept != 1-want.Replies || m.StaleAfterCallback.SupplyQuote != want.Replies {
+					t.Fatalf("unexpected outcome: forum=%+v keep=%d stale=%d", m.ForumFlights, m.Kept, m.StaleAfterCallback.SupplyQuote)
+				}
+			})
+		})
+	}
+}
+
 func TestResidentSharedFlightModelChoice(t *testing.T) {
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/supply/script:ledger-share-test"}`}
 	checkSharedFlightModelChoice(t, model)
@@ -1177,7 +1220,7 @@ func checkSharedFlightModelChoice(t *testing.T, model DialogueModel) {
 			}
 		})
 		finishExperienceIntegrationFlight(w, b, now)
-		if got := w.aiActors.workLedgerStats.Model.ForumFlights; got != (ledgerForumFlights{Paid: 1, Advanced: 1, Promoted: 1}) {
+		if got := w.aiActors.workLedgerStats.Model.ForumFlights; got != (ledgerForumFlights{Requests: 1, Replies: 1, Dispatched: 1, Paid: 1, Advanced: 1, Promoted: 1}) {
 			t.Errorf("shared flight did not promote its own guide exactly once: %+v", got)
 		}
 		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
@@ -1356,13 +1399,14 @@ func TestResidentSharedFlightAttribution(t *testing.T) {
 				case "corroborated":
 					w.aiActors.bbs.experienceWitnesses[post.ID]["another-witness"] = ResidentBBSResultGood
 					post.Succeeded, post.Experience.Reliable = 2, true
-					want.Paid, want.Advanced = 1, 1
+					want = ledgerForumFlights{Requests: 1, Replies: 1, Dispatched: 1, Paid: 1, Advanced: 1}
 				case "different-price":
 					post.Experience.MaxCost++
 				case "withdrawn":
 					post.Failed = 2
 				}
-				runResidentLedgerFlightPlan(t, w, b, now, program, 5000, true, false, "", nil, func(q residentLedgerSupplyQuote) {
+				model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/supply/script:ledger-share-test"}`}
+				runResidentFlightChoice(t, w, b, now, program, 5000, true, false, "", nil, model, func(q residentLedgerSupplyQuote) {
 					if (q.fact.PriorStep != "") != (want.Paid == 1) || (q.fact.ForumCaution != "") != (want.Paid == 0) {
 						t.Fatal("unexpected guide status")
 					}

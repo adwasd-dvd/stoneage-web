@@ -1,11 +1,15 @@
 package world
 
-// Subset of direct planner flights with a matching forum lead in the
-// selected offer. Co-occurrence does not establish why the model chose it.
+// Count each request with a matching forum lead once. Later stages
+// require that specific offer, even if the request had other choices.
+// Co-occurrence does not establish why the model chose it.
 type ledgerForumFlights struct {
-	Paid     uint64 `json:"paid"`
-	Advanced uint64 `json:"advanced"`
-	Promoted uint64 `json:"promoted"`
+	Requests   uint64 `json:"requests"`
+	Replies    uint64 `json:"replies"`
+	Dispatched uint64 `json:"dispatched"`
+	Paid       uint64 `json:"paid"`
+	Advanced   uint64 `json:"advanced"`
+	Promoted   uint64 `json:"promoted"`
 }
 
 // Only the planner's direct, paid order on an interrupted run creates a
@@ -24,10 +28,20 @@ type ledgerFlightReceipt struct {
 	travel         TravelFact
 }
 
+func (q *residentLedgerSupplyQuote) directFlight() bool {
+	f := &q.fact
+	return q.run != nil && !q.detour && f.TravelQuote.Source == "current-quote" &&
+		f.Count == 1 && f.Have == 0 && f.Need == 1 && f.Gold > 0 && f.Use == "ITEM_useWarp"
+}
+
+func (q *residentLedgerSupplyQuote) forumFlight() bool {
+	a := q.attempt
+	return a != nil && a.run == q.run && a.post > 0 && q.fact.PriorStep != "" && q.fact.ForumCaution == "" && q.directFlight()
+}
+
 func (w *World) noteLedgerFlight(e *entity, q residentLedgerSupplyQuote, spent int) {
 	f := q.fact
-	if q.run == nil || q.detour || f.TravelQuote.Source != "current-quote" ||
-		f.Count != 1 || f.Have != 0 || f.Need != 1 || spent != f.Gold || spent <= 0 || f.Use != "ITEM_useWarp" {
+	if !q.directFlight() || spent != f.Gold {
 		return
 	}
 	l := e.aiActor.resident.workLedger
@@ -49,7 +63,7 @@ func (w *World) noteLedgerFlight(e *entity, q residentLedgerSupplyQuote, spent i
 	if a := q.attempt; a != nil && a.run == q.run {
 		// Keep the binding even after takeLedgerFlight consumes the receipt.
 		a.ticket = item
-		if a.post > 0 && f.PriorStep != "" && f.ForumCaution == "" {
+		if q.forumFlight() {
 			q.run.flight.forum = a
 			stats.ForumFlights.Paid++
 		}

@@ -80,6 +80,7 @@ type residentWorkBlock struct {
 	freightFunded  bool
 	earnStartUntil time.Time         // selected script awaiting its first purchase
 	modelFare      *residentEarnGoal // Identifies one model-selected trip, never saved.
+	peerFare       bool
 	modelFunded    bool
 	modelEarned    bool   // First positive credit on this trip, never saved.
 	earnQuest      string // native quest that requested this script, valid only during the savings window
@@ -368,7 +369,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
-	b.modelFare, b.modelFunded, b.modelEarned = nil, false, false
+	b.modelFare, b.modelFunded, b.modelEarned, b.peerFare = nil, false, false, false
 	b.earnStartUntil, b.earnQuest = time.Time{}, ""
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded = false
@@ -477,7 +478,7 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 					return
 				}
 				if b.modelFunded {
-					res.modelHunt = b.modelFare
+					res.modelHunt, res.peerFare = b.modelFare, b.peerFare
 				} else if g := r.gateFare; g != nil && r.circuit != nil && e.floor == r.circuit.marketFloor &&
 					now.Before(r.gateForageUntil) && g.For == residentLedgerQuestTitle(b.earnQuest) &&
 					g.Target == b.NeedGold && g.Until.Equal(b.earnStartUntil) && e.char.Gold >= g.Target {
@@ -924,7 +925,7 @@ func (w *World) reconsiderForageFunding(e *entity, b *residentWorkBlock, now tim
 	// checks. Later freight receipts must not be credited to the hunt.
 	if now.Before(r.gateForageUntil) && r.gateFare != nil && r.gateFare == b.modelFare {
 		r.gateFare, r.gateForageUntil = nil, time.Time{}
-		b.modelFare, b.modelEarned = nil, false
+		b.modelFare, b.modelEarned, b.peerFare = nil, false, false
 	}
 	y := r.workLedger.entry(f.Entry)
 	f.Bid, f.Key = bid, residentBidWorkKey(bid)

@@ -51,7 +51,8 @@ func TestResidentResumeQuestProof(t *testing.T) {
 					w.aiActors.activityScripts = map[string]*activities.Script{id: pinned}
 					res.Bid.Script = pinned.ID
 					res.modelHunt = &residentEarnGoal{}
-					if tc.name == "model" {
+					res.peerFare = true
+					if tc.name != "unrelated-model" {
 						bid := res.Bid
 						bid.fundedDispatch = res
 						r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}}
@@ -62,6 +63,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				w.observeResidentWorkLedger(e)
 				if l.clone().questProof.run != nil || w.aiActors.workLedgerStats.Resumed != 1 {
 					t.Error("snapshot leaked a run or handback was not counted once")
+				}
+				if got := w.aiActors.workLedgerStats.Model.PeerFare.Resumed; got != tc.model {
+					t.Errorf("peer fare handbacks %d, want %d", got, tc.model)
 				}
 				if len(w.aiActors.bbs.fareWitnesses) != 0 {
 					t.Fatal("published before completion")
@@ -84,6 +88,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				run := r.script
 				w.finishResidentScript(e, "测试结束", tc.name != "paused")
 				w.settleResumeQuest(e, l, run, true)
+				if got := w.aiActors.workLedgerStats.Model.PeerFare.Completed; got != tc.model {
+					t.Errorf("peer fare completions %d, want %d", got, tc.model)
+				}
 				if len(w.aiActors.bbs.fareWitnesses) != int(tc.model) {
 					t.Error("unverified or missing witness")
 				}
