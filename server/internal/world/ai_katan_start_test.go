@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"sa/server/internal/battle"
 	"sa/server/internal/store"
 )
 
@@ -411,56 +410,91 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	if a == nil || b == nil || a.temp != 221 || b.temp != 222 {
 		t.Fatalf("unexpected second targets %v %v", a, b)
 	}
+	r := e.aiActor.resident
+	gold := e.char.Gold
+	slot := w.katanFlightSlot(e)
+	if slot < 0 || r.ledger.GiftStage == nil || w.countItem(e, 13066) != 1 {
+		t.Fatal("missing departure prerequisites")
+	}
+	receipt, _ := w.katanReceipt(e)
+	checkBlocked := func(why string) {
+		t.Helper()
+		if w.takeKatanFlight(e) || e.floor != 100 || e.pets.freeCount() < 1 {
+			t.Fatalf("unsafe flight: %s", why)
+		}
+	}
+	receipt.QuestReward = false
+	checkBlocked("unverified receipt")
+	receipt.QuestReward = true
+	ticket := e.inv[slot]
+	e.inv[slot] = nil
+	checkBlocked("no personal ticket")
+	e.inv[slot] = ticket
+	e.char.Gold = 0
+	checkBlocked("no replacement budget")
+	e.char.Gold = gold
+	hp := e.char.HP
+	e.char.HP = 1
+	checkBlocked("injured")
+	e.char.HP = hp
+	e.pets.Pets[0] = e.pets.Pets[2]
+	checkBlocked("one slot")
+	e.pets.Pets[0] = nil
 	now := w.now()
 	w.now = func() time.Time { return now }
-	r := e.aiActor.resident
-	var gift, caught *Pet
-	const steps = 600
-	for step := 0; step < steps; step++ {
+	var hunt *residentScriptRun
+	landed, purchased := false, false
+	for step := 0; step < 4000; step++ {
 		now = now.Add(time.Second)
 		if ft := e.fight; ft != nil {
 			w.aiBattleCommands(e)
-			capture := ft.cmd != nil && ft.cmd.Kind == battle.Capture
 			w.resolveTurn(ft.room)
-			if caught == nil && w.petAt(e, 1) != nil {
-				caught = w.petAt(e, 1)
-				if gift == nil || !capture || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || caught.TempNo != 3 || caught.EnemyID != 143 {
-					t.Fatalf("unexpected second slot at step=%d capture=%v species=%d enemy=%d", step, capture, caught.TempNo, caught.EnemyID)
-				}
-				t.Logf("wild capture step=%d floor=%d species=%d", step, e.floor, caught.TempNo)
-			}
 		} else {
 			e.stepTokens = StepBurst
 			w.maintainAIActorMount(e)
 			w.improveResidentBattlePet(e)
-			pending := r.ledger.GiftStage != nil
+			if e.assistTask != nil {
+				w.advanceAssistTask(e, e.assistTask)
+			}
 			w.stepAIResident(e)
-			if gift == nil && w.petAt(e, 0) != nil {
-				gift = w.petAt(e, 0)
-				if !pending || r.ledger.GiftStage != nil || gift.TempNo != 1241 || gift.EnemyID != 2626 || e.pets.freeCount() != 1 {
-					t.Fatalf("unexpected first slot at step=%d pending=%v species=%d enemy=%d", step, pending, gift.TempNo, gift.EnemyID)
-				}
-				t.Logf("gift step=%d floor=%d species=%d", step, e.floor, gift.TempNo)
+		}
+		if e.floor == 3400 && e.pets.freeCount() == 2 {
+			if w.countItem(e, 13066) == 0 && e.char.Gold == gold {
+				landed = true
+			}
+			if landed && w.countItem(e, 13066) == 1 && e.char.Gold == gold-2000 {
+				purchased = true
 			}
 		}
-		if caught == nil {
-			continue
+		if run := r.script; hunt == nil && run != nil && run.entryID == airlineFishPrepared {
+			hunt = run
 		}
-		// Keep scheduling after the first full roster to distinguish transient
-		// occupancy from a blocker throughout this bounded observation.
-		if e.pets.freeCount() != 0 || w.petAt(e, 0) != gift || w.petAt(e, 1) != caught ||
-			!e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 ||
-			w.katanTarget(e, prepared) != nil || w.katanTarget(e, sam) != nil {
-			t.Fatalf("second hunt changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
+		if e.fight == nil && e.pets.freeCount() < 2 {
+			break
 		}
 	}
-	if caught == nil || w.Panics() != 0 {
-		t.Fatalf("missing full roster or callback failure: free=%d panics=%d", e.pets.freeCount(), w.Panics())
+	got := w.petAt(e, 0)
+	if w.Panics() != 0 || !landed || !purchased || hunt == nil || !hunt.huntCaught || hunt.huntAttempts == 0 || got == nil || got.TempNo != 221 || !got.KatanCatch || got.Owner != e.char.ID || r.ledger.GiftStage == nil || w.countItem(e, 2607) != 1 || e.pets.freeCount() != 1 {
+		t.Fatalf("hunt failed landed=%t bought=%t floor=%d free=%d", landed, purchased, e.floor, e.pets.freeCount())
 	}
-	for i, pet := range []*Pet{gift, caught} {
-		if pet.KatanCatch || pet.GetLevel != 1 || pet.Owner != e.char.ID {
-			t.Fatalf("unexpected second-stage pet in slot %d", i)
-		}
+	w.saveAIActor(e)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("save after catch")
+	}
+	after := New(w.game, w.db, slog.Default(), 1)
+	defer close(after.fam.saves)
+	defer close(after.saves)
+	defer after.Flush(8 * time.Second)
+	back := reloadKatanResident(t, w, e, false, after)
+	if _, err := after.LoadAIResidentScripts(lib); err != nil {
+		t.Fatal(err)
+	}
+	after.EnableAIResidentExpeditions()
+	after.Rules.EncounterRate = 1
+	other := after.katanTarget(back, after.aiActors.scripts[airlineFishSam])
+	fish := after.petAt(back, 0)
+	if fish == nil || fish.TempNo != 221 || !fish.KatanCatch || fish.Owner != back.char.ID || back.pets.freeCount() != 1 || after.countItem(back, 2607) != 1 || back.aiActor.resident.ledger.GiftStage == nil || other == nil || other.temp != 222 || after.katanTarget(back, after.aiActors.scripts[airlineFishPrepared]) != nil {
+		t.Fatal("second hunt state lost on reload")
 	}
 }
 
