@@ -964,3 +964,81 @@ func TestResidentBBSPoorTrialsChangeSpotChoice(t *testing.T) {
 		}
 	})
 }
+
+// An ineligible recent report must not hide an independent report still
+// within the freshness window. Personal bonuses are never compared.
+func TestResidentBBSEarlierReport(t *testing.T) {
+	for _, mode := range []string{"own", "adopted", "checked", "full", "expired", "other-pace", "acting"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				residents, now := bbsResidents(t, w, 2, true)
+				witness, reader := residents[0], residents[1]
+				witness.char.Level, reader.char.Level = 54, 54
+				route := residentNativeRouteByID("giiru-danna-training")
+				d := route.Destination
+				post := func(score float64) *ResidentBBSPost { return bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 54, score) }
+				oldest := post(1)
+				*now = now.Add(residentBBSDedupe + time.Minute)
+				earlier := post(4)
+				earlier.Author = "independent"
+				earlier.Training.XPPerMinute = 2000
+				*now = now.Add(residentBBSDedupe + time.Minute)
+				latest := post(2)
+				key := witness.aiActor.key
+				latest.Author = key
+				skip := false
+				switch mode {
+				case "adopted":
+					latest.Author = "other"
+					latest.Readers = map[string]string{key: ResidentBBSResultGood}
+				case "checked":
+					latest.Author = "other"
+					latest.CrossChecks = map[string]string{key: "lower"}
+				case "full":
+					latest.Author = "other"
+					latest.CrossChecks = map[string]string{}
+					for i := 0; i < residentBBSRing; i++ {
+						latest.CrossChecks[string(rune('一'+i))] = "close"
+					}
+				case "expired":
+					*now = now.Add(residentBBSFresh - residentBBSDedupe)
+					skip = true
+				case "other-pace":
+					earlier.Training.Pace = 2
+					oldest.Training.Pace = 2
+					skip = true
+				case "acting":
+					w.markResidentBBSCandidate(witness, d.Floor, d.Encounter, earlier.ID)
+					skip = true
+				}
+				*now = now.Add(10 * time.Minute)
+				tally := residentBBSTally{first: now.Add(-6 * time.Minute), pace: 1, floor: d.Floor, area: d.Encounter, levelMin: 54, levelMax: 54, party: 1, minutes: 6, baseXP: 1200, xp: 1200}
+				before := len(latest.CrossChecks)
+				w.crossCheckTraining(witness, &tally, *now)
+				w.crossCheckTraining(witness, &tally, *now)
+				if len(oldest.CrossChecks) != 0 || len(latest.CrossChecks) != before || earlier.Adopted != 0 || earlier.Points != 0 || len(earlier.Votes) != 0 || w.aiActors.workLedgerStats.Model.Calls != 0 {
+					t.Error("multiple updates or unintended side effect")
+				}
+				if skip {
+					if tally.checked || len(earlier.CrossChecks) != 0 {
+						t.Error("ineligible evidence")
+					}
+					return
+				}
+				if !tally.checked || earlier.CrossChecks[key] != "close" {
+					t.Error("missed earlier comparable report")
+					return
+				}
+				var q residentTrainingQuote
+				w.trainingCrossChecks(reader, &q, route)
+				if q.forumPost != earlier.ID || !strings.Contains(q.fact.Forum, "原帖每分钟 200.0") || !strings.Contains(q.fact.Forum, "一半到两倍之间 1 人") || strings.Contains(q.fact.Forum, "2000") || strings.Contains(q.fact.Forum, key) {
+					t.Errorf("unexpected evidence %q", q.fact.Forum)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
+}
