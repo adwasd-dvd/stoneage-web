@@ -1042,6 +1042,27 @@ func TestCaptureStorageFordMount(t *testing.T) {
 						t.Fatal("unfunded trip")
 					}
 					e.char.Gold = before
+					deposit := e.pets.Pets[4]
+					if seed == 1 {
+						deposit.Owner = e.char.ID + 1
+						if w.captureStorageSlot(e, p) >= 0 {
+							t.Fatal("foreign owner")
+						}
+						deposit.Owner = 0
+						deposit.CommissionID = 42
+						if w.captureStorageSlot(e, p) >= 0 {
+							t.Fatal("commission")
+						}
+						deposit.CommissionID = 0
+						r.practicePet = deposit
+						if w.captureStorageSlot(e, p) >= 0 {
+							t.Fatal("trainee")
+						}
+						r.practicePet = nil
+						if !w.residentPetSaleProtected(e, 4) || w.captureStorageSlot(e, p) != 4 {
+							t.Fatal("personal storage only")
+						}
+					}
 					if offer, rate := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != p {
 						t.Fatalf("expected %s, no offer=%t, score=%v", p.ID, offer == nil, rate)
 					}
@@ -1103,6 +1124,9 @@ func TestCaptureStorageFordMount(t *testing.T) {
 						t.Fatalf("arrival failed: %s", r.review)
 					}
 					run := r.script
+					if seed == 1 && (e.pets.Pool[0] != deposit || deposit.Owner != 0) {
+						t.Fatal("deposit changed identity")
+					}
 					w.rnd = rand.New(rand.NewPCG(763+uint64(seed), 10))
 					for range 985 {
 						now = now.Add(time.Second)

@@ -47,14 +47,34 @@ func (w *World) captureStorageSlot(e *entity, p *activities.Script) int {
 	if req.Pet != nil || req.FreePetSlots > 1 || p.StartFeather != 0 && (fordMountSource(p.ID) == "" || !w.fordMountDeparture(e, p)) {
 		return -1
 	}
-	best := -1
+	best, spare := -1, -1
 	for i, pet := range e.pets.Pets {
-		if w.residentPetSaleProtected(e, i) || w.residentKeepForPractice(e, pet) || pet.Rare > 0 || pet.Trans != 0 || pet.Level*2 >= e.char.Level || pet.Name == t.pet {
+		if w.residentPetSlotProtected(e, i) || w.residentKeepForPractice(e, pet) || pet.Rare > 0 || pet.Trans != 0 || pet.Level*2 >= e.char.Level || pet.Name == t.pet {
+			continue
+		}
+		// Owner zero does not authorize sale. Only a first mount outing
+		// can put such a pet in the same resident's personal pool.
+		if pet.Owner != e.char.ID {
+			if pet.Owner != 0 || (p.ID != jiajiaMountHunt && fordMountSource(p.ID) == "") ||
+				pet.Fused != 0 || pet.Egg != nil || pet.KatanCatch || pet.NameKey != nil ||
+				residentKeepsMarefia(pet) || katanProspect(pet) || pet.TempNo >= 901 && pet.TempNo <= 904 ||
+				!w.residentFirstMountRoute(e, t) || w.game.Ride != nil && w.mountSprite(e, w.petSprite(pet)) != 0 {
+				continue
+			}
+			if veteran := w.petAt(e, e.pets.Battle); veteran != nil && w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
+				continue
+			}
+			if spare < 0 || pet.Level < e.pets.Pets[spare].Level {
+				spare = i
+			}
 			continue
 		}
 		if best < 0 || pet.Level < e.pets.Pets[best].Level {
 			best = i
 		}
+	}
+	if best < 0 {
+		return spare
 	}
 	return best
 }
