@@ -537,6 +537,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "blocked again", choice: "retry", openAtRequest: true},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
+		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "during wait"},
 		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "before reply"},
 		{name: "learned detour blocked after reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "after reply"},
 		{name: "learned detour blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc"},
@@ -553,7 +554,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			var program *activities.Script
 			var checkpoint assistHelpCheckpoint
 			var request *assistHelpRequest
-			var detour []assistRouteMove
+			var detour, wakeRoute []assistRouteMove
+			waitForBudget := tc.blockDetour == "during wait"
 			changed := tc.openAtRequest != tc.openAtReply || tc.blockDetour == "before reply"
 			expectRetry := tc.openAtRequest && !changed && tc.choice == "retry"
 			const gold = 10000
@@ -601,6 +603,12 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						return
 					}
 				}
+				if waitForBudget {
+					wakeRoute = blockDetourDuringBudgetWait(t, w, e, task, blocker, detour[0].Through, &now)
+					if wakeRoute == nil {
+						return
+					}
+				}
 				if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
 					t.Error("resident did not wait for the diagnosis")
 				}
@@ -625,7 +633,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				options, recheck = append(options, "retry"), plainWalkRecheck
 			}
 			if facts.Checkpoint != checkpoint || facts.Failure != assistReasonPath || facts.Attempts != 1 ||
-				facts.Map != program.Floor || facts.At != program.Anchor || facts.PathReachableNow != tc.openAtRequest || facts.LearnedPath != tc.learned ||
+				facts.Map != program.Floor || facts.At != program.Anchor || facts.PathReachableNow != tc.openAtRequest || facts.LearnedPath != (tc.learned && !waitForBudget) ||
 				facts.PathRecheck != recheck || !slices.Equal(facts.Options, options) {
 				t.Fatalf("unexpected walk facts: %+v", facts)
 			}
@@ -660,22 +668,23 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				if expectRetry {
-					var obstacle *entity
+					retry := walkRetryExpectation{
+						route: detour, noExit: tc.noExit, routing: scriptHelpRouting{SharedChecks: 1},
+					}
 					switch tc.afterMove {
 					case "detour npc":
 						if len(detour) < 3 {
 							t.Error("need an intermediate step after the first move")
 							return
 						}
-						obstacle = blocker
-						obstacle.x, obstacle.y = detour[1].Through.X, detour[1].Through.Y
+						retry.obstacle = blocker
+						retry.obstacle.x, retry.obstacle.y = detour[1].Through.X, detour[1].Through.Y
 					case "npc":
-						obstacle = blocker
+						retry.obstacle = blocker
 					case "resident":
-						obstacle = &entity{id: blocker.id, kind: "player", floor: blocker.floor, x: blocker.x, y: blocker.y,
+						retry.obstacle = &entity{id: blocker.id, kind: "player", floor: blocker.floor, x: blocker.x, y: blocker.y,
 							aiActor: &aiActorProfile{resident: &aiResident{}}}
 					}
-					wantWalk := detour
 					if tc.blockDetour == "after reply" {
 						// The retry was accepted with the detour still usable. Change
 						// occupancy only, leaving the engine to plan the first move.
@@ -687,12 +696,16 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						first := detour[0].Through
 						blocker.x, blocker.y = first.X, first.Y
 						w.floors[blocker.floor][blocker.id] = blocker
-						wantWalk = ordinaryHelpWalkAround(t, w, e, task.goal, first)
-						if wantWalk == nil {
+						retry.route = ordinaryHelpWalkAround(t, w, e, task.goal, first)
+						if retry.route == nil {
 							return
 						}
 					}
-					checkResidentWalkRetry(t, w, e, task, request, &now, gold, obstacle, wantWalk, tc.noExit)
+					if waitForBudget {
+						retry.routing.SharedBudgetWaits, retry.routing.SharedBudgetSent = 1, 1
+						retry.route = wakeRoute
+					}
+					checkResidentWalkRetry(t, w, e, task, request, &now, gold, retry)
 					return
 				}
 				if e.assistTask != task || task.state != "paused" || task.help.request == nil || task.help.request.choice != "keep" ||
@@ -811,6 +824,39 @@ func ordinaryHelpWalkAround(t *testing.T, w *World, e *entity, goal aiWaypoint, 
 	return trace
 }
 
+// Move the blocker while the pause is waiting for a shared slot. Leave
+// the actual wake-up and prompt to the same polling loop as immediate calls.
+func blockDetourDuringBudgetWait(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, first assistRoutePoint, now *time.Time) []assistRouteMove {
+	t.Helper()
+	if plan := w.assistHelpPlan(e, task); !plan.LearnedPath || !plan.PathReachableNow || !slices.Contains(plan.Options, "retry") {
+		t.Errorf("expected a usable detour before waiting: %+v", plan)
+		return nil
+	}
+	b := w.aiActors.brain
+	wake := now.Add(10 * time.Second)
+	fillHelpBudget(b, *now, wake, aiModelPoolShared)
+	personal, shared, reserved := e.aiActor.modelCalls, b.planningCalls, b.stallCalls
+	want := ScriptHelpStatus{Routing: scriptHelpRouting{SharedChecks: 1, SharedBudgetWaits: 1}}
+	waiting := func() bool {
+		return w.stepResidentSharedAssist(e) && task.help.budgetAt.Equal(wake) && task.help.request == nil && task.help.calls == 0 &&
+			e.aiActor.modelCalls == personal && b.planningCalls == shared && b.stallCalls == reserved &&
+			len(b.decisions) == 0 && w.aiActors.scriptHelp == want
+	}
+	if !waiting() {
+		t.Errorf("expected a budget wait without a call or reservation: %+v", w.aiActors.scriptHelp)
+		return nil
+	}
+	blocker.x, blocker.y = first.X, first.Y
+	w.floors[blocker.floor][blocker.id] = blocker
+	*now = wake.Add(-time.Second)
+	if !waiting() {
+		t.Errorf("blockage changed the wait before the slot reopened: %+v", w.aiActors.scriptHelp)
+		return nil
+	}
+	*now = wake
+	return ordinaryHelpWalkAround(t, w, e, task.goal, first)
+}
+
 // Close the remaining exits at the first landing, leaving the goal itself free.
 func blockHelpWalkExits(t *testing.T, w *World, e *entity, goal aiWaypoint) []int {
 	t.Helper()
@@ -836,12 +882,20 @@ func blockHelpWalkExits(t *testing.T, w *World, e *entity, goal aiWaypoint) []in
 	return ids
 }
 
-func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, obstacle *entity, wantWalk []assistRouteMove, noExit bool) {
+type walkRetryExpectation struct {
+	obstacle *entity
+	route    []assistRouteMove
+	noExit   bool
+	routing  scriptHelpRouting
+}
+
+func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, retry walkRetryExpectation) {
 	t.Helper()
+	obstacle, wantWalk := retry.obstacle, retry.route
 	program := task.training.destination.program
 	checkpoint := request.plan.Checkpoint
 	want := ScriptHelpStatus{
-		Routing:       scriptHelpRouting{SharedChecks: 1},
+		Routing:       retry.routing,
 		Resident:      ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1},
 		ResidentPaths: sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1}},
 	}
@@ -886,7 +940,7 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 					t.Error("expected the learned first step and its cached continuation")
 					return
 				}
-				if noExit {
+				if retry.noExit {
 					exitBlockers = blockHelpWalkExits(t, w, e, task.goal)
 					if exitBlockers == nil {
 						return
@@ -905,7 +959,7 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 	if !slices.Equal(walked, wantWalk) {
 		t.Errorf("retry walked %v, want route %v", walked, wantWalk)
 	}
-	if noExit || (blockGoal && !isResident(obstacle)) {
+	if retry.noExit || (blockGoal && !isResident(obstacle)) {
 		landing := assistRoutePoint{e.floor, e.x, e.y}
 		if !moved || e.assistTask != task || task.state != "paused" || task.reason != assistReasonPath ||
 			task.training.step != checkpoint.Step || task.help.checkpoint != checkpoint || task.help.attempts != 2 || task.help.progress != nil ||
@@ -2376,6 +2430,17 @@ func TestScriptHelpCheckStage(t *testing.T) {
 	})
 }
 
+// Exhaust both eligible pools and let one slot reopen at wake.
+func fillHelpBudget(b *AIActorBrain, now, wake time.Time, pool aiModelPool) {
+	for i := range b.planningCalls {
+		b.planningCalls[i] = now
+	}
+	for i := range b.stallCalls {
+		b.stallCalls[i] = now
+	}
+	b.modelRing(pool)[0] = wake.Add(-aiModelWindow)
+}
+
 func TestScriptHelpBudgetWake(t *testing.T) {
 	for _, tc := range []string{"stall", "shared", "personal", "lost", "ledger", "resume"} {
 		t.Run(tc, func(t *testing.T) {
@@ -2400,19 +2465,12 @@ func TestScriptHelpBudgetWake(t *testing.T) {
 				task := e.assistTask
 				w.pausePlayerAssistTaskFor(e, assistReasonPath, "private")
 				b := w.aiActors.brain
-				for i := range b.planningCalls {
-					b.planningCalls[i] = now
-				}
-				for i := range b.stallCalls {
-					b.stallCalls[i] = now
-				}
-				soon := now.Add(-aiModelWindow + 10*time.Second)
+				pool := aiModelPoolStall
 				if tc == "shared" {
-					b.planningCalls[0] = soon
-				} else {
-					b.stallCalls[0] = soon
+					pool = aiModelPoolShared
 				}
 				delay := 10 * time.Second
+				fillHelpBudget(b, now, now.Add(delay), pool)
 				if tc == "personal" {
 					delay = 20 * time.Second
 					for i := range p.modelCalls {
