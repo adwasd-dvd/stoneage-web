@@ -159,7 +159,7 @@ test("MM lookups distinguish generations, current cap and alternate landing", ()
     assert.match(ford.text, /30104.*65 级.*成人礼/);
     // The shopping advice may mention the return ticket before the outbound one.
     assert.match(ford.text, /福村单人羽毛（13065）[^。]*到福村补给/);
-    assert.match(ford.text, /奇喀喀单人羽毛（13066）[^。]*留到 45 级/);
+    assert.match(ford.text, /奇喀喀单人羽毛（13066）[^。]*留到 45 级再用/);
   }
   for (const [level, item, expected] of [[45,13063,/30104.*50 级.*20105.*13063/], [50,13065,/30104.*55 级.*6000.*两枚/]]) {
     const [row] = find(`一代MM${level}`);
