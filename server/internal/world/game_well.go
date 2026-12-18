@@ -41,6 +41,9 @@ func MaterialReferences() []MaterialFact { return []MaterialFact{wellHerb()} }
 
 func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
+	if mmStoneQuestion.MatchString(q) {
+		return residentGuideExcerpt{Title: "玛蕾菲雅满石", Text: mmStoneRule}, true
+	}
 	if note, ok := petGrowthGuide(q); ok {
 		return note, true
 	}

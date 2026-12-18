@@ -67,6 +67,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 			action = "已到站"
 		}
 		hint := sceneryAdvice(pet.TempNo, pet.Level, floor, next)
+		if pet.Level >= 65 {
+			hint += mmStoneRule
+		}
 		if kinzoDestination(pet.Level, floor) && floor != e.floor {
 			hint += kinzoAdvice
 		}
