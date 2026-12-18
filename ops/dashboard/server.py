@@ -1378,6 +1378,38 @@ def planner_totals(reported, line_count):
     if not models:
         return None
     total = {k: sum(m[k] for m in models) for k in PLANNER_COUNTS}
+    # Each event bit can be set once per call. Budget denials precede calls.
+    events = ("life", "changed", "completed", "blocked", "reviews")
+    fields = events + ("calls", "budget")
+    triggers = [m for m in models if valid(m, fields)
+                and all(m[k] <= m["calls"] for k in events + ("dispatched",))
+                and sum(m[k] for k in events) >= m["calls"]]
+    total["triggers"] = dict(lines=len(triggers), **{
+        k: sum(m[k] for m in triggers) for k in fields
+    }) if triggers else None
+    # A prioritized wish may dispatch, fail to dispatch, or have no bid.
+    # Unanswered calls need not have an outcome yet.
+    skipped = ("kept", "invalid", "timeout", "stale")
+    fields = skipped + ("calls", "wishes", "dispatched", "dispatch_failed")
+    decisions = [m for m in models if valid(m, fields)
+                 and sum(m[k] for k in skipped) + max(m["wishes"], m["dispatched"] + m["dispatch_failed"]) <= m["calls"]]
+    total["decisions"] = dict(lines=len(decisions), **{
+        k: sum(m[k] for m in decisions) for k in fields
+    }) if decisions else None
+    # The world counts one reason per timeout, giving request deadlines
+    # precedence. An omitted all-zero breakdown also occurs on older builds.
+    phases = ("request", "before_callback", "after_callback")
+    timeouts = []
+    for m in models:
+        reasons = m.get("timeout_reasons")
+        if (valid(m, ("timeout",)) and valid(reasons, phases)
+                and sum(reasons[k] for k in phases) == m["timeout"]
+                and m["timeout"] + m["dispatched"] <= m["calls"]):
+            timeouts.append(reasons)
+    total["timeout_reasons"] = None
+    if timeouts:
+        counts = {k: sum(row[k] for row in timeouts) for k in phases}
+        total["timeout_reasons"] = dict(lines=len(timeouts), timeout=sum(counts.values()), **counts)
     outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
     # A forum receipt is a subset of direct orders on the same line.
     # Go omits an all-zero forum_flights. Older builds also omit it.
@@ -1400,6 +1432,67 @@ def planner_totals(reported, line_count):
     total["forum_flights"] = dict(lines=len(forum), **{
         k: sum(f[k] for f in forum) for k in ("paid", "advanced", "promoted")
     }) if forum else None
+    # Each preparation consumes one offer and can credit at most one milestone.
+    keys = ("offers", "preparations", "route_starts", "pet_levels")
+    fields = tuple("training_" + k for k in keys)
+    training = [m for m in models if valid(m, fields)
+                and m["training_route_starts"] + m["training_pet_levels"] <= m["training_preparations"]
+                <= m["training_offers"] <= m["calls"]
+                and m["training_preparations"] <= m["dispatched"]]
+    total["training"] = dict(lines=len(training), **{
+        k: sum(m["training_" + k] for m in training) for k in keys
+    }) if training else None
+    # A purchase callback can precede a timeout of the same trip.
+    # Only failed trips and actual withdrawals are disjoint dispatches.
+    fields = ("supplies_bought", "supplies_withdrawn", "supply_failed", "supply_gold")
+    supplies = [m for m in models if valid(m, fields)
+                and m["supplies_withdrawn"] + m["supply_failed"] <= m["dispatched"]
+                and (m["dispatched"] or not m["supplies_bought"])
+                and (m["supplies_bought"] or not m["supply_gold"])]
+    total["supply"] = dict(lines=len(supplies),
+                           bought=sum(m["supplies_bought"] for m in supplies),
+                           withdrawn=sum(m["supplies_withdrawn"] for m in supplies),
+                           failed=sum(m["supply_failed"] for m in supplies),
+                           gold=sum(m["supply_gold"] for m in supplies)) if supplies else None
+    # The planner records exactly one reason per stale call. Only a reply
+    # can reach option revalidation, so these reasons must be zero before it.
+    state = ("event", "floor", "life", "goal", "intent_until", "busy")
+    options = ("wish", "action", "supply_need", "supply_quote", "training_quote")
+    reasons = dict.fromkeys(("lines", "before", "after") + options, 0)
+    reasons["before_state"] = dict.fromkeys(state, 0)
+    reasons["after_state"] = dict.fromkeys(state, 0)
+    floors, rechecks = [], []
+    for m in models:
+        before, after = m.get("stale_before_callback"), m.get("stale_after_callback")
+        if not (valid(m, ("stale",)) and valid(before, ("floor",)) and valid(after, ("floor",))):
+            continue
+        moved = before["floor"] + after["floor"]
+        if not moved <= m["stale"] <= m["calls"] - m["dispatched"]:
+            continue
+        if (valid(before, state + options) and valid(after, state + options)
+                and not any(before[k] for k in options)):
+            pre = sum(before[k] for k in state)
+            post = sum(after[k] for k in state + options)
+            if pre + post == m["stale"]:
+                reasons["lines"] += 1
+                reasons["before"] += pre
+                reasons["after"] += post
+                for k in state:
+                    reasons["before_state"][k] += before[k]
+                    reasons["after_state"][k] += after[k]
+                for k in options:
+                    reasons[k] += after[k]
+        floors.append((before["floor"], after["floor"]))
+        # Both counters use omitempty. Only a reported queue establishes
+        # support on this line and lets us interpret omitted sends as zero.
+        queued, sent = m.get("floor_rechecks_queued"), m.get("floor_rechecks_sent", 0)
+        if type(queued) is int and type(sent) is int and 0 <= sent <= queued <= moved:
+            rechecks.append((queued, sent))
+    total["stale_reasons"] = reasons if reasons["lines"] else None
+    total["floor_stale"] = dict(lines=len(floors), before=sum(b for b, _ in floors),
+                                after=sum(a for _, a in floors)) if floors else None
+    total["floor_rechecks"] = dict(lines=len(rechecks), queued=sum(q for q, _ in rechecks),
+                                   sent=sum(s for _, s in rechecks)) if rechecks else None
     total["lines"] = line_count
     total["model_lines"] = len(models)
     total["outcome_lines"] = len(outcomes)

@@ -461,10 +461,16 @@ function spendFunnelCards(f) {
 function plannerCards(p) {
   if (!p) return [];
   const reporting = p.model_lines === p.lines ? "" : "仅 " + p.model_lines + "/" + p.lines + " 条线路上报调用。";
-  const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
-    reporting + "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
-  const f = p.flights, forum = p.forum_flights;
   const scope = row => row.lines + "/" + p.lines + " 条线路";
+  const events = p.triggers;
+  const triggers = !events ? "缺少完整触发统计。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。" :
+    "触发统计覆盖 " + scope(events) + "，调用 " + number(events.calls) + " 次。" +
+    (events.calls ? "触发原因可重叠。首次观察 " + number(events.life) + "、状态变化 " + number(events.changed) +
+      "、工作完成 " + number(events.completed) + "、受阻 " + number(events.blocked) + "、复盘 " + number(events.reviews) + " 次。" :
+      "暂无调用样本。") + (events.budget ? "预算拦截 " + number(events.budget) + " 次，未发起调用。" : "未发生预算拦截。");
+  const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
+    reporting + "派发也包括非脚本行动。" + triggers);
+  const f = p.flights, forum = p.forum_flights;
   const orders = row => row.paid ? "付费 " + number(row.paid) + " 次，原步骤推进 " + number(row.advanced) + " 次" : "暂无付费样本";
   const flights = metricCard("模型直接补票 · 本次运行", f ? orders(f) : "暂无有效回执",
     f ? "直接补票覆盖 " + scope(f) + "。" + (forum ?
@@ -472,10 +478,55 @@ function plannerCards(p) {
       " 次。" + (p.other_flights ? "同批线路的其余补票，" + orders(p.other_flights) + "。" : "") +
       "无法据此判断选择原因。" : "未见有效论坛分项，可能无样本或版本未上报。") :
       "当前线路缺少有效补票统计，无法判断原步骤是否推进。");
+  const d = p.decisions;
+  const decisions = metricCard("规划选择 · 本次运行", !d ? "暂无有效回执" : d.calls ?
+    "保留原计划 " + number(d.kept) + " 次，优先愿望 " + number(d.wishes) + " 次" : "暂无调用样本",
+    !d ? "当前线路缺少完整的选择和派发统计。" : "覆盖 " + scope(d) + "，调用 " + number(d.calls) + " 次。" +
+      (d.calls ? "无效回复 " + number(d.invalid) + " 次，超时 " + number(d.timeout) + " 次，失效 " + number(d.stale) +
+        " 次。引擎派发 " + number(d.dispatched) + " 次，派发失败 " + number(d.dispatch_failed) +
+        " 次。优先愿望可与派发重叠，无法判断原目标是否推进。" : ""));
+  const expiry = p.timeout_reasons;
+  const timeout = metricCard("规划超时 · 本次运行", !expiry ? "暂无有效回执" : expiry.timeout ?
+    "超时 " + number(expiry.timeout) + " 次" : "暂无超时样本",
+    !expiry ? "缺少有效分项，可能无样本或版本未上报。" : "覆盖 " + scope(expiry) + "。" +
+      (expiry.timeout ? "请求到期 " + number(expiry.request) + " 次，回调前 " + number(expiry.before_callback) +
+        " 次，回调后 " + number(expiry.after_callback) + " 次。请求到期优先归类，超时规划未派发。" : ""));
+  const r = p.stale_reasons;
+  const stateDetail = (phase, counts) => counts ? phase + "新事件 " + number(counts.event) +
+    "、换图 " + number(counts.floor) + "、等级或转数变化 " + number(counts.life) +
+    "、目标变化 " + number(counts.goal) + "、意图期限变化 " + number(counts.intent_until) +
+    "、未就绪 " + number(counts.busy) + "。" : "";
+  const stale = metricCard("规划失效 · 本次运行", !r ? "暂无有效回执" : r.before || r.after ?
+    "回调前 " + number(r.before) + " 次，回调后 " + number(r.after) + " 次" : "暂无失效样本",
+    !r ? "当前线路缺少完整的失效分类。" : "覆盖 " + scope(r) + "。失效的规划未派发。" +
+      (r.before ? stateDetail("回调前", r.before_state) : "") +
+      (r.after ? stateDetail("回调后", r.after_state) : "") +
+      (r.after ? "回调后因状态变化 " + number(r.after - r.wish - r.action - r.supply_need - r.supply_quote - r.training_quote) +
+        " 次，选项复核未通过的次数为愿望 " + number(r.wish) + "、行动 " + number(r.action) +
+        "、补给需求 " + number(r.supply_need) + "、补给报价 " + number(r.supply_quote) +
+        "、练级方案 " + number(r.training_quote) + "。" : ""));
+  const moved = p.floor_stale, retry = p.floor_rechecks;
+  const floor = metricCard("换图作废 · 本次运行", moved ?
+    "回调前 " + number(moved.before) + " 次，回调后 " + number(moved.after) + " 次" : "暂无有效回执",
+    moved ? "作废统计覆盖 " + scope(moved) + "。" + (retry ?
+      "原卡点重查覆盖 " + scope(retry) + "，排队 " + number(retry.queued) + " 次，发出 " + number(retry.sent) +
+      " 次。发出已计入调用，无法据此判断行动派发或目标接回。" :
+      "未见重查记录，可能无样本或版本未上报。") : "当前线路缺少有效的换图作废分类。");
+  const s = p.supply;
+  const supply = metricCard("模型补给 · 本次运行", !s ? "暂无有效回执" :
+    s.bought || s.withdrawn || s.failed ? "购买 " + number(s.bought) + " 次，柜台取回 " + number(s.withdrawn) + " 次" :
+    "暂无执行结果", s ? "覆盖 " + scope(s) + "。购买支出 " + number(s.gold) + " 石币，购买流程启动后失败 " +
+      number(s.failed) + " 次。购买后流程仍可能失败。前往柜台不计取回，无法据此判断原目标是否推进。" : "当前线路缺少完整的补给统计。");
+  const t = p.training;
+  const training = metricCard("练级准备 · 本次运行", !t ? "暂无有效回执" : t.offers ?
+    "提供方案 " + number(t.offers) + " 次，派发准备动作 " + number(t.preparations) + " 次" : "暂无可选方案样本",
+    !t ? "当前线路缺少完整的练级统计。" : "覆盖 " + scope(t) + "。" + (t.preparations ?
+      "售杂物后启动原路线 " + number(t.route_starts) + " 次，原出战宠在目标区域升级 " + number(t.pet_levels) +
+      " 次。无法据此判断原目标是否接回。" : "未派发准备动作，无法判断练级成效。"));
   const o = p.outcomes;
-  if (!o) return [calls, flights, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  if (!o) return [calls, decisions, timeout, stale, floor, flights, supply, training, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
-  return [calls, flights, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+  return [calls, decisions, timeout, stale, floor, flights, supply, training, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
     coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
     " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
     " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];

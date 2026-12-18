@@ -519,6 +519,153 @@ console.log(JSON.stringify([
         partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
         self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
 
+    def test_planner_triggers(self):
+        old = dict(calls=10, dispatched=1, changed=1, completed=0)
+        idle = dict(calls=0, dispatched=0, changed=0, completed=0, blocked=0, life=0, reviews=0, budget=4)
+        row = dict(idle, calls=2, changed=1, completed=1, blocked=2, life=1, reviews=1, budget=5)
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
+
+        self.assertIsNone(aggregate(old)["triggers"])
+        mixed = aggregate(old, row, idle)
+        self.assertEqual(mixed["calls"], 12)
+        self.assertEqual(mixed["triggers"], dict(lines=2, calls=2, changed=1, completed=1,
+                                                 blocked=2, life=1, reviews=1, budget=9))
+        for bad in (dict(budget=-1), dict(life=True), dict(blocked=3), dict(reviews=None),
+                    dict(completed=3), dict(changed=3), dict(dispatched=3), dict(calls=7)):
+            self.assertIsNone(aggregate(dict(row, **bad))["triggers"], bad)
+
+    def test_planner_timeout_reasons(self):
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
+
+        old = dict(calls=12, dispatched=3, changed=1, completed=0, timeout=4)
+        reasons = dict(request=1, before_callback=2, after_callback=1)
+        row = dict(old, timeout_reasons=reasons)
+        idle = dict(old, timeout=0, timeout_reasons=dict.fromkeys(reasons, 0))
+        self.assertIsNone(aggregate(old)["timeout_reasons"])
+        mixed = aggregate(old, row, idle, dict(row, timeout=3), dict(row, timeout=5))
+        self.assertEqual(mixed["timeout_reasons"], dict(lines=2, timeout=4, **reasons))
+        for bad in (dict(timeout=True), dict(timeout=-1), dict(calls=3), dict(dispatched=9),
+                    dict(timeout_reasons=dict(reasons, request=True)),
+                    dict(timeout_reasons=dict(reasons, before_callback=-1, after_callback=4)),
+                    dict(timeout_reasons={"request": 4})):
+            self.assertIsNone(aggregate(dict(row, **bad))["timeout_reasons"], bad)
+
+    def test_planner_stale_reasons(self):
+        zero = dict.fromkeys(("event", "floor", "life", "goal", "intent_until", "busy",
+                              "wish", "action", "supply_need", "supply_quote", "training_quote"), 0)
+        old = dict(calls=10, dispatched=1, changed=1, completed=0, stale=9)
+        empty = dict(old, stale=0, stale_before_callback=zero, stale_after_callback=zero)
+        before = dict(zero, floor=2, busy=1)
+        after = dict(zero, goal=1, wish=1, action=1, supply_need=1, supply_quote=1, training_quote=1)
+        row = dict(old, stale_before_callback=before, stale_after_callback=after)
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))["stale_reasons"]
+
+        self.assertIsNone(aggregate(old))
+        self.assertEqual(aggregate(empty)["after"], 0)
+        self.assertEqual(aggregate(old, empty, row, row, dict(row, stale=8), dict(row, stale=10)),
+                         dict(lines=3, before=6, after=12, wish=2, action=2, supply_need=2,
+                              supply_quote=2, training_quote=2,
+                              before_state=dict(event=0, floor=4, life=0, goal=0, intent_until=0, busy=2),
+                              after_state=dict(event=0, floor=0, life=0, goal=2, intent_until=0, busy=0)))
+        for bad in (dict(calls=8), dict(dispatched=2), dict(stale=True), dict(stale_before_callback=None),
+                    dict(stale_before_callback=dict(before, busy=0, action=1)),
+                    dict(stale_after_callback=dict(after, wish=True)),
+                    dict(stale_after_callback=dict(after, wish=-1, action=3)),
+                    dict(stale_after_callback={k: v for k, v in after.items() if k != "life"})):
+            self.assertIsNone(aggregate(dict(row, **bad)))
+
+    def test_planner_decisions(self):
+        old = dict(calls=9, dispatched=4, changed=1, completed=0)
+        row = dict(old, kept=1, invalid=1, timeout=1, stale=1, wishes=5, dispatch_failed=1)
+        empty = dict.fromkeys(row, 0)
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))["decisions"]
+
+        self.assertIsNone(aggregate(old))
+        self.assertEqual(aggregate(empty)["calls"], 0)
+        self.assertEqual(aggregate(old, row, empty, dict(row, calls=10, wishes=6)),
+                         dict(lines=3, calls=19, dispatched=8, kept=2, invalid=2, timeout=2,
+                              stale=2, wishes=11, dispatch_failed=2))
+        for bad in (dict(invalid=True), dict(kept=None), dict(timeout=-1), dict(stale=2),
+                    dict(wishes=6), dict(dispatch_failed=2), dict(dispatched=5)):
+            with self.subTest(bad=bad):
+                self.assertEqual(aggregate(row, dict(row, **bad)), aggregate(row))
+
+    def test_planner_training(self):
+        old = dict(calls=5, dispatched=3, changed=1, completed=0)
+        empty = dict(old, training_offers=0, training_preparations=0,
+                     training_route_starts=0, training_pet_levels=0)
+        row = dict(empty, training_offers=4, training_preparations=2,
+                   training_route_starts=1, training_pet_levels=1, private="secret")
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))["training"]
+
+        self.assertIsNone(aggregate(old))
+        self.assertEqual(aggregate(old, empty, row, dict(row, training_pet_levels=0)),
+                         dict(lines=3, offers=8, preparations=4, route_starts=2, pet_levels=1))
+        for bad in (dict(training_pet_levels=None), dict(training_route_starts=True),
+                    dict(training_offers=6), dict(training_preparations=-1), dict(training_offers=1),
+                    dict(dispatched=1), dict(training_pet_levels=2)):
+            with self.subTest(bad=bad):
+                self.assertIsNone(aggregate(dict(row, **bad)))
+                self.assertEqual(aggregate(empty, dict(row, **bad)), aggregate(empty))
+
+    def test_planner_floor_rechecks(self):
+        old = dict(calls=8, dispatched=2, changed=1, completed=0)
+        base = dict(old, stale=5, stale_before_callback=dict(floor=2, private="secret"),
+                    stale_after_callback=dict(floor=1))
+        queued = dict(base, floor_rechecks_queued=2)
+        sent = dict(queued, floor_rechecks_sent=1)
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]
+
+        self.assertIsNone(aggregate(old)["floor_stale"])
+        self.assertIsNone(aggregate(base)["floor_rechecks"])
+        mixed = aggregate(old, base, queued, sent)
+        self.assertEqual(mixed["floor_stale"], dict(lines=3, before=6, after=3))
+        self.assertEqual(mixed["floor_rechecks"], dict(lines=2, queued=4, sent=1))
+        self.assertEqual(mixed["calls"], 32)
+        self.assertNotIn("secret", json.dumps(mixed))
+        for bad in (dict(stale=2), dict(stale=9), dict(dispatched=4), dict(stale_after_callback={}),
+                    dict(stale_before_callback=dict(floor=True))):
+            result = aggregate(dict(sent, **bad))
+            self.assertIsNone(result["floor_stale"])
+            self.assertIsNone(result["floor_rechecks"])
+        for bad in (dict(floor_rechecks_sent=1), dict(floor_rechecks_queued=4),
+                    dict(floor_rechecks_queued=2, floor_rechecks_sent=3),
+                    dict(floor_rechecks_queued=True), dict(floor_rechecks_queued=1, floor_rechecks_sent=-1)):
+            result = aggregate(dict(base, **bad))
+            self.assertIsNone(result["floor_rechecks"])
+            self.assertEqual(result["floor_stale"]["before"], 2)
+
+    def test_planner_supply_receipts(self):
+        old = dict(calls=6, dispatched=4, changed=1, completed=0)
+        empty = dict(old, supplies_bought=0, supplies_withdrawn=0, supply_failed=0, supply_gold=0)
+        active = dict(old, supplies_bought=2, supplies_withdrawn=1, supply_failed=1, supply_gold=70,
+                      private="secret")
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]["supply"]
+
+        self.assertIsNone(aggregate(old))
+        self.assertEqual(aggregate(empty), dict(lines=1, bought=0, withdrawn=0, failed=0, gold=0))
+        self.assertEqual(aggregate(old, empty, active, active),
+                         dict(lines=3, bought=4, withdrawn=2, failed=2, gold=140))
+        timeout = dict(active, dispatched=1, supplies_bought=1, supplies_withdrawn=0)
+        self.assertEqual(aggregate(timeout), dict(lines=1, bought=1, withdrawn=0, failed=1, gold=70))
+        self.assertIsNone(aggregate(dict(timeout, dispatched=0, supply_failed=0)))
+        for bad in (dict(supplies_bought=True), dict(supply_failed=-1), dict(supply_gold="70"),
+                    dict(supplies_withdrawn=4), dict(supplies_bought=0)):
+            self.assertEqual(aggregate(dict(active, **bad), empty), aggregate(empty))
+
     def test_planner_flight_receipts(self):
         old = dict(calls=5, dispatched=4, changed=4, completed=3)
         direct = dict(old, flights_paid=3, flights_advanced=2)
@@ -551,16 +698,106 @@ console.log(JSON.stringify([
                 self.assertIsNone(result["other_flights"])
                 self.assertEqual(result["flights"]["paid"], 3)
 
-    def test_planner_flight_cards(self):
+    def planner_card_prelude(self):
         import re
         import shutil
-        import subprocess
         node = shutil.which("node")
         if not node:
             self.skipTest("node unavailable")
         source = Path(__file__).with_name("app.js").read_text()
         cards = re.search(r"\nfunction plannerCards\(.*?\n}\n", source, re.S).group(0)
-        script = "const metricCard = (...args) => args.join(' '), number = String;" + cards + """
+        return node, "const metricCard = (...args) => args.join(' '), number = String;" + cards
+
+    def test_planner_decision_cards(self):
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        script = prelude + """
+const floor_stale = {lines: 2, before: 3, after: 1};
+const floor_rechecks = {lines: 1, queued: 2, sent: 0};
+const supply = {lines: 2, bought: 2, withdrawn: 1, failed: 1, gold: 70};
+const training = {lines: 2, offers: 4, preparations: 3, route_starts: 1, pet_levels: 1};
+const decisions = {lines: 2, calls: 9, kept: 1, wishes: 5, dispatched: 4, dispatch_failed: 1, invalid: 1, timeout: 1, stale: 1};
+const stale_reasons = {lines: 2, before: 3, after: 7, wish: 1, action: 2, supply_need: 1, supply_quote: 0, training_quote: 1};
+stale_reasons.before_state = {event: 1, floor: 0, life: 1, goal: 0, intent_until: 0, busy: 1};
+stale_reasons.after_state = {event: 0, floor: 0, life: 0, goal: 1, intent_until: 1, busy: 0};
+const triggers = {lines: 2, calls: 2, life: 1, changed: 1, completed: 1, blocked: 2, reviews: 1, budget: 9};
+const idle = {
+  triggers: {lines: 1, calls: 0, budget: 4}, timeout_reasons: {lines: 1, timeout: 0},
+  stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0},
+  training: {lines: 1, offers: 0}, floor_stale,
+  supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}
+};
+const timeout_reasons = {lines: 2, timeout: 4, request: 1, before_callback: 2, after_callback: 1};
+const rows = [{}, idle, {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons,
+                         triggers, timeout_reasons, outcomes: {}}];
+const result = rows.map(row => plannerCards({...row, lines: 3}));
+result.push(plannerCards({lines: 1, triggers: {lines: 1, calls: 0, budget: 0}}));
+console.log(JSON.stringify(result));
+"""
+        cards = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("未发生预算拦截", next(c for c in cards.pop() if "台账模型" in c))
+        absent, idle, active = (next(c for c in group if "台账模型" in c) for group in cards)
+        self.assertIn("缺少完整触发统计", absent)
+        self.assertIn("暂无调用样本", idle)
+        self.assertIn("预算拦截 4 次", idle)
+        self.assertIn("覆盖 2/3 条线路，调用 2 次", active)
+        self.assertIn("首次观察 1、状态变化 1、工作完成 1、受阻 2、复盘 1", active)
+        self.assertIn("可重叠", active)
+        self.assertIn("预算拦截 9 次，未发起调用", active)
+        absent, idle, expired = (next(c for c in group if "规划超时" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("暂无超时样本", idle)
+        self.assertIn("覆盖 2/3 条线路", expired)
+        self.assertIn("超时 4 次", expired)
+        self.assertIn("请求到期 1 次，回调前 2 次，回调后 1 次", expired)
+        self.assertIn("未派发", expired)
+        absent, idle, stale = (next(c for c in group if "规划失效" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("暂无失效样本", idle)
+        self.assertIn("覆盖 2/3 条线路", stale)
+        self.assertIn("回调前 3 次，回调后 7 次", stale)
+        self.assertIn("状态变化 2 次", stale)
+        self.assertIn("回调前新事件 1、换图 0、等级或转数变化 1、目标变化 0、意图期限变化 0、未就绪 1", stale)
+        self.assertIn("回调后新事件 0、换图 0、等级或转数变化 0、目标变化 1、意图期限变化 1、未就绪 0", stale)
+        self.assertNotIn("新事件", idle)
+        self.assertIn("愿望 1、行动 2、补给需求 1、补给报价 0、练级方案 1", stale)
+        self.assertIn("未派发", stale)
+        absent, idle, chosen = (next(c for c in group if "规划选择" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("暂无调用样本", idle)
+        self.assertIn("覆盖 2/3 条线路，调用 9 次", chosen)
+        self.assertIn("保留原计划 1 次，优先愿望 5 次", chosen)
+        self.assertIn("派发 4 次，派发失败 1 次", chosen)
+        self.assertIn("无效回复 1 次，超时 1 次，失效 1 次", chosen)
+        self.assertIn("优先愿望可与派发重叠", chosen)
+        self.assertIn("无法判断原目标是否推进", chosen)
+        absent, empty_training, active = (next(c for c in group if "练级准备" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("暂无可选方案样本", empty_training)
+        self.assertIn("覆盖 1/3 条线路", empty_training)
+        self.assertIn("提供方案 4 次，派发准备动作 3 次", active)
+        self.assertIn("覆盖 2/3 条线路", active)
+        self.assertIn("售杂物后启动原路线 1 次，原出战宠在目标区域升级 1 次", active)
+        self.assertIn("无法据此判断原目标是否接回", active)
+        unknown, zero, actual = (next(c for c in group if "模型补给" in c) for group in cards)
+        self.assertIn("暂无有效回执", unknown)
+        self.assertIn("暂无执行结果", zero)
+        self.assertIn("覆盖 1/3 条线路", zero)
+        self.assertIn("购买 2 次，柜台取回 1 次", actual)
+        self.assertIn("覆盖 2/3 条线路", actual)
+        self.assertIn("支出 70 石币，购买流程启动后失败 1 次", actual)
+        self.assertIn("无法据此判断原目标是否推进", actual)
+        absent, partial, full = (next(c for c in group if "换图作废" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("未见重查记录", partial)
+        self.assertIn("回调前 3 次，回调后 1 次", full)
+        self.assertIn("覆盖 2/3 条线路", full)
+        self.assertIn("重查覆盖 1/3 条线路，排队 2 次，发出 0 次", full)
+
+    def test_planner_flight_cards(self):
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        script = prelude + """
 const flights = {lines: 2, paid: 3, advanced: 2};
 const forum_flights = {lines: 1, paid: 2, advanced: 1, promoted: 1};
 const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights},
