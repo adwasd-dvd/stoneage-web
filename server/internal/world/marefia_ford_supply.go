@@ -19,10 +19,12 @@ type mmFordOrder struct {
 	cap, level, feather, doses, energy int
 }
 
+func fordStockCap(cap int) bool { return cap == 45 || cap == 50 || cap == 55 }
+
 func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 + q.energy*375 }
 
 func (q mmFordOrder) description() string {
-	if q.cap == 45 || q.cap == 50 || q.cap == 55 {
+	if fordStockCap(q.cap) {
 		hint := ""
 		if q.stored {
 			hint = fordStoredAdvice
@@ -63,7 +65,7 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		return q, false
 	}
 	slot, m, block := journeyPet(e)
-	if block == "" && fordStage(e, m) && (m.LimitLevel == 45 || m.LimitLevel == 50 || m.LimitLevel == 55) && m.EnemyID == 1479 && fordTripFor(m.LimitLevel).ticket(w, e) >= 0 && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
+	if block == "" && fordStage(e, m) && fordStockCap(m.LimitLevel) && m.EnemyID == 1479 && fordTripFor(m.LimitLevel).ticket(w, e) >= 0 && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
 		q.pet, q.cap, q.level = m, m.LimitLevel, m.Level
 		room := max(0, w.freeBagSlots(e)-3)
 		cash := e.char.Gold
@@ -74,7 +76,7 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		if q.cap == 50 && w.countItem(e, 13065) == 1 && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0 {
 			q.stored = true
 		}
-		if room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
+		if q.cap == 45 && room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
 			q.feather = 1
 			room--
 			cash -= 2000
@@ -87,8 +89,9 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		q.doses = max(0, min(room, fordDoseTarget(m)-w.kelDoses(e), cash/75))
 		// The Qinui round trip needs two Ford tickets. Only reserve the second
 		// when the forest medicine order already fits and storage has none.
-		if q.cap == 50 && !q.stored && room > q.doses && cash-q.doses*75 >= 2000 && (q.feather == 1 || w.countItem(e, 13065) == 1 && w.airportFeatherSlot(e) >= 0) {
-			q.feather++
+		if q.cap == 50 && !q.stored {
+			need := max(0, 2-w.countItem(e, 13065))
+			q.feather = min(need, room-q.doses, (cash-q.doses*75)/2000)
 		}
 		if q.feather > 0 && w.mmFordGoods(13065).shop == nil || q.energy > 0 && w.mmFordGoods(1512).shop == nil || q.doses > 0 && w.mmFordGoods(1501).shop == nil {
 			return q, false
@@ -130,7 +133,7 @@ func (w *World) mmFordSupplyEntry(e *entity) (proto.AssistScript, mmFordOrder) {
 	if !ok || q.total() == 0 && e.floor == 5000 {
 		return proto.AssistScript{}, mmFordOrder{}
 	}
-	if q.cap == 45 || q.cap == 50 || q.cap == 55 {
+	if fordStockCap(q.cap) {
 		return proto.AssistScript{ID: mmFordSupply, Native: true, Title: "MM · 练级前福村补给", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"购买练级前补给", "回福村继续练级"}}, q
 	}
 	return proto.AssistScript{ID: mmFordSupply, Native: true, Title: mmFordSupplyTitle, Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"核对库存和机票钱", "按缺口在福村购买", "返回福村继续乘机"}}, q
@@ -161,7 +164,7 @@ func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {
 		case q.doses > 0 || q.energy > 0:
 			door(48, 47, 5005)
 		default:
-			if q.cap == 45 || q.cap == 50 || q.cap == 55 {
+			if fordStockCap(q.cap) {
 				w.finishPlayerAssistTask(e, "done", "已回福村，按进度继续练级。")
 				return
 			}
@@ -215,7 +218,7 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp {
 		return nil
 	}
-	if q.cap == 45 || q.cap == 50 || q.cap == 55 {
+	if fordStockCap(q.cap) {
 		slot, _, _ := journeyPet(e)
 		if e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
 			return nil

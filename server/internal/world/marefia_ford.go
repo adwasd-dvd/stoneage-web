@@ -131,11 +131,14 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 		return "", kelNoFlight + fordAdvice
 	}
 	if w.importedAssistRoutes[mmFordWalk].script != nil && w.airportFeatherSlot(e) >= 0 {
-		if m.LimitLevel == 55 && w.countItem(e, 13065) < 2 {
-			if w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0 {
-				return "", fordStoredAdvice + qinuiStockAdvice
+		if m.LimitLevel == 55 {
+			landing := afterPracticeFlight(e, w.airportFeatherSlot(e), 5000, 45, 53)
+			if w.airportFeatherSlot(&landing) < 0 {
+				if w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0 {
+					return "", fordStoredAdvice + qinuiStockAdvice
+				}
+				return "", "目前只有一枚可用，请先补齐返程票。" + qinuiStockAdvice
 			}
-			return "", "目前只有一枚，请先补齐返程票。" + qinuiStockAdvice
 		}
 		if m.LimitLevel >= 55 {
 			return "", "往返福村各用一枚单人羽毛（13065），也可自行前往。" + fordAdvice

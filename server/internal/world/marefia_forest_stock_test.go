@@ -136,6 +136,10 @@ func TestMarefiaQinuiStock(t *testing.T) {
 		w.publishPets(e)
 		w.addItem(e.inv, w.newItem(g.Items[13063]))
 		w.itemsChanged(e)
+		e.char.Gold = 2000
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 1875 || q.feather != 0 || q.doses != 20 || q.energy != 1 {
+			t.Error("medicine first", q)
+		}
 		e.char.Gold = 5874
 		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 3875 || q.feather != 1 || q.doses != 20 {
 			t.Error("reserve pharmacy", q)

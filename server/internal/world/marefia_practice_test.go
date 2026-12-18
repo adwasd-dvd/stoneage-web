@@ -1347,6 +1347,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 					t.Fatalf("expected meat-filled bag at wake, got %+v", inventoryState())
 				}
 			}
+			if trip.cap == 50 && !visited && e.floor == trip.dest {
+				delete(w.importedAssistRoutes, qinuiID)
+			}
 			if e.floor == trip.dest {
 				visited = true
 			}
