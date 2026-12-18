@@ -72,6 +72,16 @@ func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemD
 	return true
 }
 
+func (w *World) residentRecoveryUpgrade(e *entity, slot int, def *data.ItemDef) bool {
+	if def == nil || w.game.Battle == nil {
+		return false
+	}
+	oldMagic, oldCost := w.equipMagic(e, slot)
+	newMagic := w.game.Battle.Magics[def.MagicID]
+	return residentRecoveryValue(newMagic, w.magicMP(e, newMagic, def.MagicMP)) >
+		residentRecoveryValue(oldMagic, oldCost)
+}
+
 func residentReservesQuestItem(e *entity, item int) bool {
 	// Katan's second exchange reads the bag, not equipped rings.
 	if item == 2607 && e.eventNow(35) && !e.eventDone(35) {
@@ -216,6 +226,8 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 			gain := w.residentEquipmentOfferValue(def) - w.residentItemValue(e.inv[to])
 			firstWeapon := e.inv[to] == nil && to == data.SlotArm && def.Mods[data.ModAtk][0] > 0
 			firstSpirit := needsSpirit && w.itemSpiritValue(def, nil) > 0
+			recoveryUpgrade := !needsSpirit && w.residentRecoveryUpgrade(e, to, def)
+			fundedRecoveryUpgrade := recoveryUpgrade && good.price <= available/4
 			fillsBasic := fillsResidentBasicGear(e, def)
 			investment := need != nil && good.price <= available/4 && w.residentGearBuildInvestment(e, def, to, *need)
 			opens, closes := w.residentAbuEquipmentImpact(e, to, residentEquipmentQuote(def))
@@ -223,10 +235,10 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 			if closes {
 				continue
 			}
-			if !fillsBasic && !firstSpirit && good.price > upgradeBudget && !investment && !reopensAbu {
+			if !fillsBasic && !firstSpirit && !fundedRecoveryUpgrade && good.price > upgradeBudget && !investment && !reopensAbu {
 				continue
 			}
-			if !reopensAbu && (gain < 5 || !firstWeapon && !firstSpirit && good.price > gain*500) {
+			if !reopensAbu && !fundedRecoveryUpgrade && (gain < 5 || !firstWeapon && !firstSpirit && good.price > gain*500) {
 				continue
 			}
 			// The spending cap keeps the next expedition affordable. Within
@@ -238,6 +250,9 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 			}
 			if firstSpirit {
 				score += 100
+			}
+			if fundedRecoveryUpgrade {
+				score += 80
 			}
 			if investment {
 				score += 15

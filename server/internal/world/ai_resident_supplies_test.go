@@ -250,6 +250,68 @@ func TestResidentDeclinesExpensiveMarginalWeaponUpgrade(t *testing.T) {
 	})
 }
 
+func TestResidentBuysAffordableLv3RecoveryUpgradeOverLv1(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 5101, 12, 12)
+		e.char.Level, e.char.Gold, e.char.HP = 90, 300_000, -1
+		lv1, lv3 := game.Items[1012], game.Items[1058]
+		if lv1 == nil || lv3 == nil || lv3.Cost != 16_665 {
+			t.Fatalf("missing expected native Lv1/Lv3 recovery equipment: Lv1=%+v Lv3=%+v", lv1, lv3)
+		}
+		slot := residentGearSlot(e, lv1, w.residentItemValue)
+		if slot < 0 || residentGearSlot(e, lv3, w.residentItemValue) != slot {
+			t.Fatalf("recovery equipment must compare in the same slot: lv1 slot=%d", slot)
+		}
+		e.inv[slot] = w.newItem(lv1)
+		if w.itemSpiritValue(lv3, nil) <= w.itemSpiritValue(lv1, e.inv[slot]) {
+			t.Fatal("Lv3 healing value should exceed Lv1 instead of tying at a score cap")
+		}
+		var shops []*entity
+		for _, shop := range w.floors[e.floor] {
+			if shop.npc != nil && !shop.hidden() && ordinaryAIShop(shop) {
+				shops = append(shops, shop)
+			}
+		}
+		offer := w.residentEquipmentPurchase(e, shops)
+		if offer.shop == nil || offer.good.def.ID != lv3.ID || offer.good.price != lv3.Cost {
+			t.Fatalf("resident failed to choose the affordable Lv3 upgrade: %+v", offer)
+		}
+		gold := e.char.Gold
+		if !w.upgradeResidentEquipment(e, shops) {
+			t.Fatal("resident did not complete the native shop purchase")
+		}
+		if e.inv[slot] == nil || e.inv[slot].ID != lv3.ID || gold-e.char.Gold != offer.good.price ||
+			e.char.Gold < w.residentCashReserve(e) {
+			t.Fatalf("purchase must equip Lv3, debit its quote, and preserve reserve: item=%v spent=%d remain=%d reserve=%d",
+				e.inv[slot], gold-e.char.Gold, e.char.Gold, w.residentCashReserve(e))
+		}
+		if next := w.residentEquipmentPurchase(e, shops); next.shop != nil &&
+			data.EquipSlot(next.good.def.Type) == slot &&
+			w.itemSpiritValue(next.good.def, nil) <= w.itemSpiritValue(lv3, e.inv[slot]) {
+			t.Fatalf("resident should not rebuy or downgrade its stronger recovery spirit: %+v", next)
+		}
+		magic, mp := w.equipMagic(e, slot)
+		heal := argNum(" "+magic.Option, " ", 0)
+		pet := w.petAt(e, e.pets.Battle)
+		petMaxHP := w.petMaxHP(pet)
+		pet.HP = petMaxHP - min(petMaxHP/2, heal+40)
+		oldPetHP, oldMP := pet.HP, e.char.MP
+		charMaxHP, _ := w.maxHPMP(e)
+		e.char.HP, e.char.MP = charMaxHP, max(oldMP, mp)
+		oldMP = e.char.MP
+		if !w.residentFieldSpirit(e, charMaxHP, false) || pet.HP-oldPetHP != min(heal, petMaxHP-oldPetHP) || e.char.MP != oldMP-mp {
+			t.Fatalf("purchased Lv3 must use its native heal and MP values: magic=%+v heal=%d mp=%d pet=%d->%d MP=%d->%d",
+				magic, heal, mp, oldPetHP, pet.HP, oldMP, e.char.MP)
+		}
+	})
+}
+
 func TestResidentBuysNativeHealingEquipmentAndUsesEnergyLoop(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
