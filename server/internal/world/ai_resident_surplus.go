@@ -147,7 +147,7 @@ func (w *World) recentMaterialReceipt(e *entity, id int) bool {
 	// Equipment can suppress encounters at the source but not in town.
 	target := *e
 	target.floor, target.x, target.y = f.floor, f.x, f.y
-	return !w.encounterBlocked(&target) && (target.eqRand < 100 || noEnemyFloor(target.floor))
+	return !w.encounterBlocked(&target) && target.eqRand < 100
 }
 
 func (w *World) localMaterialReceipt(e *entity, id int) bool {

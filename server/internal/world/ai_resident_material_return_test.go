@@ -96,6 +96,15 @@ func TestResidentMaterialReturn(t *testing.T) {
 		}
 		w.placeOnFloor(e, c.marketFloor, x, y, 0)
 		t.Logf("counter %d,%d", x, y)
+		e.eqRand = 100
+		if w.canReplaceMaterial(e, id) || w.sellResidentMeat(e) {
+			t.Fatal("impossible random encounter")
+		}
+		e.eqRand = 99
+		if !w.canReplaceMaterial(e, id) {
+			t.Fatal("reduced encounter rate counted as impossible")
+		}
+		e.eqRand = 0
 		e.noenemy = 1
 		if w.sellResidentMeat(e) {
 			t.Fatal("sold under repel")
