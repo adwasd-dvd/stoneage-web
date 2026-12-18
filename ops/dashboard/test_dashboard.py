@@ -533,7 +533,13 @@ console.log(JSON.stringify([
         empty = aggregate(dict(old, flights_paid=0, flights_advanced=0))
         self.assertEqual(empty["flights"], dict(lines=1, paid=0, advanced=0))
         self.assertIsNone(empty["forum_flights"])
+        self.assertIsNone(empty["other_flights"])
+        only = dict(new, flights_paid=2, flights_advanced=1)
+        self.assertEqual(aggregate(only)["other_flights"], dict(lines=1, paid=0, advanced=0))
         mixed = aggregate(old, direct, new, new)
+        self.assertEqual(mixed["other_flights"], dict(lines=2, paid=2, advanced=2))
+        partial = aggregate(direct, only, dict(new, flights_advanced=1), dict(new, forum_flights={}))
+        self.assertEqual(partial["other_flights"], dict(lines=2, paid=1, advanced=0))
         self.assertEqual(mixed["flights"], dict(lines=3, paid=9, advanced=6))
         self.assertEqual(mixed["forum_flights"], dict(lines=2, paid=4, advanced=2, promoted=2))
         self.assertNotIn("secret", json.dumps(mixed))
@@ -542,6 +548,7 @@ console.log(JSON.stringify([
             with self.subTest(bad=bad):
                 result = aggregate(dict(new, forum_flights=bad))
                 self.assertIsNone(result["forum_flights"])
+                self.assertIsNone(result["other_flights"])
                 self.assertEqual(result["flights"]["paid"], 3)
 
     def test_planner_flight_cards(self):
@@ -556,13 +563,18 @@ console.log(JSON.stringify([
         script = "const metricCard = (...args) => args.join(' '), number = String;" + cards + """
 const flights = {lines: 2, paid: 3, advanced: 2};
 const forum_flights = {lines: 1, paid: 2, advanced: 1, promoted: 1};
-const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights, outcomes: {}}];
+const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights},
+  {flights, forum_flights, other_flights: {lines: 1, paid: 1, advanced: 0}, outcomes: {}},
+  {flights, forum_flights, other_flights: {lines: 1, paid: 0, advanced: 0}}];
 console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).find(c => c.includes("补票")))));
 """
-        missing, empty, mixed = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        missing, empty, legacy, mixed, only = json.loads(subprocess.check_output([node, "-e", script], text=True))
         self.assertIn("暂无有效回执", missing)
         self.assertIn("暂无付费样本", empty)
         self.assertIn("未见有效论坛分项", empty)
+        self.assertNotIn("其余补票", legacy)
+        self.assertIn("同批线路的其余补票，暂无付费样本", only)
+        self.assertIn("同批线路的其余补票，付费 1 次，原步骤推进 0 次", mixed)
         self.assertIn("付费 3 次，原步骤推进 2 次", mixed)
         self.assertIn("覆盖 2/3 条线路", mixed)
         self.assertIn("覆盖 1/3 条线路，付费 2 次，原步骤推进 1 次，攻略升级 1 次", mixed)

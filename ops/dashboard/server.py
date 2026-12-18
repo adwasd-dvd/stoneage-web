@@ -1380,12 +1380,17 @@ def planner_totals(reported, line_count):
     flights = [m for m in models if valid(m, ("flights_paid", "flights_advanced"))
                and m["flights_advanced"] <= m["flights_paid"]]
     forum = []
+    other_paid = other_advanced = 0
     for m in flights:
         f = m.get("forum_flights")
         if (valid(f, ("paid", "advanced", "promoted"))
                 and f["promoted"] <= f["advanced"] <= f["paid"] <= m["flights_paid"]
                 and 0 <= m["flights_advanced"] - f["advanced"] <= m["flights_paid"] - f["paid"]):
             forum.append(f)
+            # Missing forum detail cannot establish a non-forum order.
+            other_paid += m["flights_paid"] - f["paid"]
+            other_advanced += m["flights_advanced"] - f["advanced"]
+    total["other_flights"] = dict(lines=len(forum), paid=other_paid, advanced=other_advanced) if forum else None
     total["flights"] = dict(lines=len(flights), paid=sum(m["flights_paid"] for m in flights),
                             advanced=sum(m["flights_advanced"] for m in flights)) if flights else None
     total["forum_flights"] = dict(lines=len(forum), **{

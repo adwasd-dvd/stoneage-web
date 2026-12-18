@@ -469,7 +469,8 @@ function plannerCards(p) {
   const flights = metricCard("模型直接补票 · 本次运行", f ? orders(f) : "暂无有效回执",
     f ? "直接补票覆盖 " + scope(f) + "。" + (forum ?
       "其中带论坛线索的回执覆盖 " + scope(forum) + "，" + orders(forum) + "，攻略升级 " + number(forum.promoted) +
-      " 次。无法据此判断选择原因。" : "未见有效论坛分项，可能无样本或版本未上报。") :
+      " 次。" + (p.other_flights ? "同批线路的其余补票，" + orders(p.other_flights) + "。" : "") +
+      "无法据此判断选择原因。" : "未见有效论坛分项，可能无样本或版本未上报。") :
       "当前线路缺少有效补票统计，无法判断原步骤是否推进。");
   const o = p.outcomes;
   if (!o) return [calls, flights, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
