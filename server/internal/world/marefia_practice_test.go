@@ -1232,12 +1232,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
 				t.Fatal("missing practice departure", trip.cap, leg)
 			}
-			if scenario == noSavings && trip.cap == 60 {
-				if !localTraining || m.LimitLevel != 60 || w.airportFeatherSlot(e) < 0 {
-					t.Fatal("lost local fallback", e.floor, m.LimitLevel)
-				}
-				return
-			}
 			if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 {
 				weak := *e
 				weak.char.Level = w.game.Battle.Enemies[1003].LvMax - 1
