@@ -122,6 +122,7 @@ type residentScriptRun struct {
 	cavePets        *petBlessing // live pair only, never a saved exchange authorization
 	flight          *ledgerFlightReceipt
 	occupiedPaused  bool
+	gateRetryPaused bool      // Same trip prevented from leaving before a new attempt.
 	occupiedSince   time.Time // temporary player occupancy at an ordinary walk target
 	bridgeAttempted bool
 	toothAssigned   bool // Only an explicit assignment authorizes this one guardian.
@@ -130,6 +131,7 @@ type residentScriptRun struct {
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string
+	crossedHeldGate            bool // This run may return through the same gate and continue.
 	ledgerPlanNoted            bool
 	ledgerOutcomeNoted         bool
 	recruitment                *residentRecruitment

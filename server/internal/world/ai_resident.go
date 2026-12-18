@@ -92,6 +92,7 @@ type aiResident struct {
 	babyHuntStarted                              time.Time
 	nextRouteCheck                               time.Time
 	nextCraft, nextPetQuest                      time.Time
+	campaignVillageRetry                         time.Time // #647
 	brudeHelpTarget                              int
 	brudeHelpUntil, brudeWaitUntil               time.Time
 	craftExperience                              map[string]residentCraftExperience
@@ -461,6 +462,12 @@ func (w *World) stepAIResident(e *entity) {
 		w.resumeSuppliedActivity(e)
 		return
 	}
+	// A resident that bounced through the village gate waits inside until
+	// its recheck or a change of its own state, before any other plan can
+	// walk it out to the same empty map again (#647).
+	if w.aiActors.adaptiveTraining && w.stepResidentGateHold(e) {
+		return
+	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
 		return
 	}
@@ -555,10 +562,17 @@ func (w *World) stepAIResident(e *entity) {
 			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
 			return
 		}
-		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
-			return
+		if e.floor == fishingVillage {
+			if w.pursueResidentActivity(e, quest) {
+				return
+			}
+			// The quest cannot start in the village now. Whatever plan walks
+			// the resident out next, it should not be walked straight back
+			// in for the same quest at the gate (#647).
+			r.campaignVillageRetry = w.now().Add(residentGateBounceWindow)
 		}
-		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave" || quest == "genou-cave") && !r.returning && !e.busy() {
+		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave" || quest == "genou-cave") && !r.returning && !e.busy() &&
+			!w.now().Before(r.campaignVillageRetry) {
 			door := r.circuit.returnVillage[r.doorOffset]
 			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 &&
 				w.walkPublicResidentExitWithin(e, door, "回渔村准备转生前置任务", 16) {
@@ -2009,6 +2023,16 @@ func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave fu
 	if e.floor != floor {
 		if beforeSave != nil {
 			beforeSave()
+		}
+		if floor == fishingVillage && e.floor == fishingOutskirts && r.script != nil &&
+			r.training.gateBounces > 0 && w.now().Before(r.training.gateRecheck) {
+			for _, exit := range fishingCircuit.leaveVillage {
+				if x == exit.x && y == exit.y {
+					r.training.gateScriptID = r.script.entryID
+					r.script.crossedHeldGate = true
+					break
+				}
+			}
 		}
 		w.saveAIActor(e)
 	}

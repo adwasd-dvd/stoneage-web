@@ -1258,12 +1258,18 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 	}
 }
 
+func (w *World) residentGateCheckpointPending(e *entity) bool {
+	r := e.aiActor.resident
+	return r.scriptCheckpoint != nil && r.script == nil && e.floor == fishingVillage &&
+		r.training.gateBounces > 0 && w.now().Before(r.training.gateRecheck)
+}
+
 // residentDecisionHasPlan reports that the resident has an active plan of its
 // own: a script, a trip home or to the clinic, a native route, a party or a
 // gathering, freight, an assist workflow, or pet practice.
 func (w *World) residentDecisionHasPlan(e *entity) bool {
 	r := e.aiActor.resident
-	return r.script != nil || r.returning || r.nativeRouteID != "" || e.party != nil || r.supportAssembly != nil ||
+	return r.script != nil || w.residentGateCheckpointPending(e) || r.returning || r.nativeRouteID != "" || e.party != nil || r.supportAssembly != nil ||
 		residentHasFreight(e) || len(r.assistWorkflow.legs) > 0 || e.assistTask != nil ||
 		r.practicePet != nil || r.abuPracticePet != nil || w.residentWorkResumePending(e)
 }
