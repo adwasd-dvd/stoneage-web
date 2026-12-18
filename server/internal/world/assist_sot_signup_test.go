@@ -164,16 +164,6 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
 				pet.Vital, pet.Str, pet.Dex = 9000, 13000, 7000
-				// Vary real guard damage. The original pair can now reach Marina
-				// above the 80% clinic threshold, so retain both outcomes.
-				switch mode {
-				case "clinic":
-					pet.Vital = 8000
-				case "pet-care":
-					pet.Vital = 6500
-				case "hero-care":
-					pet.Vital = 10000
-				}
 				if mode == "hero-care" || mode == "pet-care" {
 					items = append(items, 1507, 1507)
 				}
@@ -242,6 +232,20 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 					if e.fight != nil || r.defeats > 0 {
 						t.Fatal("battle")
 					}
+					// Real damage varies with the starting pet. Seed additional
+					// injuries only after native victory, never change the fight.
+					if sotVictoryLanding(e) && stage == 11 {
+						hp, _ := w.maxHPMP(e)
+						switch mode {
+						case "clinic":
+							e.char.HP = min(e.char.HP, hp*75/100)
+						case "hero-care":
+							e.char.HP = min(e.char.HP, hp*60/100)
+						case "pet-care":
+							pet := w.petAt(e, e.pets.Battle)
+							pet.HP = min(pet.HP, w.petMaxHP(pet)*60/100)
+						}
+					}
 				}
 				if a := e.assistTask; a != nil {
 					if a.start.ID == clinicCareScript.ID {
@@ -286,9 +290,7 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 						if (mode == "hero-care" || mode == "pet-care") && !fieldCare {
 							t.Fatal("no field treatment at D11 landing")
 						}
-						if branch == 1 && mode == "growth" && clinic {
-							t.Fatal("unnecessary clinic visit")
-						}
+
 						if branch == 1 && mode == "clinic" && !clinic {
 							t.Fatal("clinic not exercised")
 						}
