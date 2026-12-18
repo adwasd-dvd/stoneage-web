@@ -4,11 +4,13 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/store"
 )
 
 func TestResidentShinzo(t *testing.T) {
@@ -22,7 +24,18 @@ func testShinzoResident(t *testing.T, legacy, lost, interrupted bool) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	w, db, g := setup(t)
+	// Every incarnation is stepped explicitly. setup(t) would leave the
+	// first world's actor ticker running against the same DB and clock
+	// through both reloads, allowing it to respawn the old resident.
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "w.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := New(g, db, slog.Default(), 1)
+	defer close(w.saves)
+	defer w.Flush(8 * time.Second)
 	var e *entity
 	var now time.Time
 	const gold = 50000
@@ -67,7 +80,7 @@ func testShinzoResident(t *testing.T, legacy, lost, interrupted bool) {
 		}
 		return true
 	}
-	w.Do(func() {
+	func() {
 		load(w)
 		if t.Failed() {
 			return
@@ -155,7 +168,7 @@ func testShinzoResident(t *testing.T, legacy, lost, interrupted bool) {
 			delete(e.aiActor.resident.milestones, shinzoPrepared)
 		}
 		w.removeAIActor(e.aiActor)
-	})
+	}()
 	if t.Failed() {
 		return
 	}
