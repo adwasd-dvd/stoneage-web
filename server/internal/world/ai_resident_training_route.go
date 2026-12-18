@@ -603,8 +603,6 @@ func (w *World) monitorResidentTraining(e *entity, area *data.EncountArea, ancho
 }
 
 func (w *World) walkResidentTrainingApproach(e *entity, goal aiWaypoint) {
-	goal.radius = 0
-	e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", goal.x, goal.y)
 	markResidentActivity(e, activityTrainingTravel)
 	floor, before := e.floor, e.fight
 	w.walkAIResident(e, goal)
@@ -640,6 +638,8 @@ func (w *World) grindAIResident(e *entity, anchor aiWaypoint) bool {
 	}
 	if bd.AreaAt(e.floor, e.x, e.y) != area {
 		w.pauseResidentTraining(e)
+		anchor.radius = 0
+		e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", anchor.x, anchor.y)
 		w.walkResidentTrainingApproach(e, anchor)
 		return true
 	}
@@ -653,6 +653,8 @@ func (w *World) grindAIResident(e *entity, anchor aiWaypoint) bool {
 			w.bumpSpotDiag("reset:outside_goal_area")
 		}
 		trial.start = time.Time{}
+		goal.radius = 0
+		e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", goal.x, goal.y)
 		w.walkResidentTrainingApproach(e, goal)
 		return true
 	}
@@ -772,7 +774,7 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		t.replacement, t.replacementFloor = nearby.anchor, nearby.floor
 		e.aiActor.goal = "换点练级 · " + nearby.name
 		w.recordAIProfile(e.aiActor, "换练级点", fmt.Sprintf("去%s (%d,%d) 练级", nearby.name, nearby.anchor.x, nearby.anchor.y))
-		w.walkAIResident(e, nearby.anchor)
+		w.walkResidentTrainingApproach(e, nearby.anchor)
 	} else if suggested.floor != 0 {
 		e.aiActor.goal = fmt.Sprintf("建议去%s (%d,%d)", suggested.name, suggested.anchor.x, suggested.anchor.y)
 		if !canTravel && suggested.floor != e.floor {

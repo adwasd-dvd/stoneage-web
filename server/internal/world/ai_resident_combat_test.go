@@ -532,3 +532,32 @@ func TestResidentTrainingApproachEncounter(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentTrainingApproachFirstStep(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.rnd = rand.New(rand.NewPCG(1729, 33))
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		w.Rules.EncounterRate, e.cep, e.stepTokens = 1000, 120, 2
+		for _, move := range MOVE {
+			goal := aiWaypoint{x: e.x + move[0], y: e.y + move[1]}
+			area := g.Battle.AreaAt(e.floor, goal.x, goal.y)
+			if area == nil || !w.residentWalkable(e, goal.x, goal.y) {
+				continue
+			}
+			spot := residentLowerSpot{area: area.Index, floor: e.floor, anchor: goal}
+			if !w.runResidentTrainingCandidate(e, &e.aiActor.resident.waitCap, spot, w.now()) {
+				continue
+			}
+			if e.fight == nil || e.fight.trainingApproach != area {
+				t.Errorf("first local step did not bind the encounter to area %d at %d,%d", area.Index, e.x, e.y)
+			}
+			return
+		}
+		t.Error("no reachable adjacent training tile")
+	})
+}
