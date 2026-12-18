@@ -551,6 +551,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, shorten: "before request"},
 		{name: "learned detour shortened before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, shorten: "before reply"},
+		{name: "another resident shortens and saves detour before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, shorten: "before reply"},
 		{name: "detour learned during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, budgetChange: "learn detour"},
 		{name: "shared slot lost after learning detour", budgetChange: "learn detour", loseBudget: true},
 		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "block detour"},
@@ -574,6 +575,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			var checkpoint assistHelpCheckpoint
 			var request *assistHelpRequest
 			var detour, wakeRoute []assistRouteMove
+			var publisher *aiActorProfile
 			waitForBudget := tc.budgetChange != ""
 			routing := scriptHelpRouting{SharedChecks: 1}
 			hitChanged := tc.blockDetour == "before reply" || tc.learnDetour == "before reply"
@@ -582,7 +584,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			expectRetry := tc.openAtRequest && !changed && !expires && tc.choice == "retry"
 			const gold = 10000
 			if tc.restored {
-				e, program, detour = restorePeerWalkDetour(t, w, tc.shorten == "before request")
+				e, program, detour, publisher = restorePeerWalkDetour(t, w, tc.shorten)
 			}
 			w.Do(func() {
 				if !tc.restored {
@@ -736,23 +738,45 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				})
 			}
 			if tc.shorten == "before reply" {
+				var shorter []assistRouteMove
+				var originalID string
 				w.Do(func() {
 					// Both plans report a hit. The model never sees the individual steps.
-					if !e.aiActor.planning || task.help.request != request || request.choice != "" ||
+					if e.assistTask != task || !e.aiActor.planning || task.help.request != request || request.choice != "" ||
 						!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
 						t.Error("expected the original detour while waiting for the reply")
 						return
 					}
-					shorter := storeHelpWalkDetour(t, w, e, task.goal, 1)
+					for id := range w.learnedRoutes {
+						originalID = id
+					}
+					if !tc.restored {
+						shorter = storeHelpWalkDetour(t, w, e, task.goal, 1)
+					}
+				})
+				if t.Failed() || w.Panics() != 0 {
+					t.Fatal("missing pending request before shortening the walk")
+				}
+				if tc.restored {
+					reader, route := walkAndReloadDetour(t, w, publisher, e.aiActor, program, 1)
+					if reader != e {
+						t.Fatal("reloading the peer walk replaced the waiting resident")
+					}
+					shorter = route.Trace
+				}
+				w.Do(func() {
 					if shorter == nil || len(shorter) >= len(detour) || len(w.learnedRoutes) != 1 {
 						t.Error("expected the shorter walk to replace the original fragment")
 						return
 					}
-					for _, route := range w.learnedRoutes {
-						if route.Observations != 2 || !slices.Equal(route.Trace, shorter) {
-							t.Error("expected the second observation to retain only the shorter trace")
-							return
-						}
+					route := w.learnedRoutes[originalID]
+					if route.Observations != 2 || !slices.Equal(route.Trace, shorter) {
+						t.Error("expected the second observation to retain only the shorter trace")
+						return
+					}
+					if e.assistTask != task || task.state != "paused" || !e.aiActor.planning || task.help.request != request || request.choice != "" {
+						t.Error("expected the original task and request to stay pending after the replacement")
+						return
 					}
 					current := w.assistHelpPlan(e, task)
 					if !reflect.DeepEqual(current.assistHelpFacts, facts) || !request.plan.matches(current) {
@@ -1075,38 +1099,57 @@ func storeHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint, rad
 
 // Only the first resident sees the constrained search. The second must recover
 // the witnessed moves from storage before asking for help on the same walk.
-func restorePeerWalkDetour(t *testing.T, w *World, shorten bool) (*entity, *activities.Script, []assistRouteMove) {
+func restorePeerWalkDetour(t *testing.T, w *World, shorten string) (*entity, *activities.Script, []assistRouteMove, *aiActorProfile) {
 	t.Helper()
-	var walker *entity
-	var peer *aiActorProfile
+	var publisher, peer *aiActorProfile
 	var program *activities.Script
 	w.Do(func() {
-		_, walker, program = sharedAssistResidentRoster(t, w, 2)
+		publisher, _, program = sharedAssistResidentRoster(t, w, 2)
 		peer = w.aiActors.profiles[aiCompanionProfiles+1]
 	})
 	var old learnedAssistRoute
-	if shorten {
+	radius := 1
+	if shorten == "before request" {
 		// Force a wider detour first. The same resident must recover it
 		// from storage before walking the shorter alternative.
-		walker, old = walkAndReloadDetour(t, w, walker, walker.aiActor, program, 2)
+		_, old = walkAndReloadDetour(t, w, publisher, publisher, program, 2)
+	} else if shorten == "before reply" {
+		radius = 2
 	}
-	reader, route := walkAndReloadDetour(t, w, walker, peer, program, 1)
-	if reader.char.ID == walker.char.ID {
+	reader, route := walkAndReloadDetour(t, w, publisher, peer, program, radius)
+	if reader.char.ID == publisher.char.ID {
 		t.Fatal("expected a different resident to reuse the walk")
 	}
-	if shorten && (old.ID != route.ID || len(old.Trace) <= len(route.Trace) || old.Observations != 1 || route.Observations != 2) {
+	if shorten == "before request" && (old.ID != route.ID || len(old.Trace) <= len(route.Trace) || old.Observations != 1 || route.Observations != 2) {
 		t.Fatalf("expected a shorter second observation of the same fragment: before=%+v after=%+v", old, route)
 	}
-	return reader, program, route.Trace
+	return reader, program, route.Trace, publisher
 }
 
-func walkAndReloadDetour(t *testing.T, w *World, walker *entity, next *aiActorProfile, script *activities.Script, radius int) (*entity, learnedAssistRoute) {
+func walkAndReloadDetour(t *testing.T, w *World, publisher, next *aiActorProfile, script *activities.Script, radius int) (*entity, learnedAssistRoute) {
 	t.Helper()
 	to := script.Contract.Produces.At.Anchor
 	goal := aiWaypoint{x: to[0], y: to[1]}
 	var reader *entity
 	var trace []assistRouteMove
 	w.Do(func() {
+		atStart := func(p *aiActorProfile) *entity {
+			// Never reset a reader already waiting on a model callback.
+			if p.entity != nil {
+				return p.entity
+			}
+			p.suspended = false
+			e := w.placeAIActor(p, script.Floor, script.Anchor[0], script.Anchor[1])
+			if e != nil {
+				prepareSharedAssistResident(w, e)
+			}
+			return e
+		}
+		walker := atStart(publisher)
+		if walker == nil {
+			t.Error("could not place the publishing resident")
+			return
+		}
 		path := helpWalkDetourPath(t, w, walker, goal, radius)
 		if len(path) < 4 {
 			t.Error("need a reusable detour of at least four steps")
@@ -1128,12 +1171,11 @@ func walkAndReloadDetour(t *testing.T, w *World, walker *entity, next *aiActorPr
 		w.finishResidentScript(walker, "已走通", true)
 		walker.aiActor.suspended = next != walker.aiActor
 		w.removeAIActor(walker.aiActor)
-		reader = w.placeAIActor(next, script.Floor, script.Anchor[0], script.Anchor[1])
+		reader = atStart(next)
 		if reader == nil || len(w.learnedRoutes) != 1 {
 			t.Error("expected a resident at the start and one published fragment")
 			return
 		}
-		prepareSharedAssistResident(w, reader)
 	})
 	if t.Failed() || w.Panics() != 0 {
 		t.Fatal("could not publish the first resident's walk")
