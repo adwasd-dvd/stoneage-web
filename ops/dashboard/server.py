@@ -1057,7 +1057,10 @@ def bbs_experience_post(post, now):
     # Coercion can invent witnesses or hide counterexamples. Skip the
     # malformed post before pagination and aggregation.
     consumed, unchanged = post.get("succeeded", 0), post.get("failed", 0)
-    if any(type(n) is not int or not 0 <= n <= (1 << 63) - 1 for n in (consumed, unchanged)):
+    # The engine caps witnesses at residentBBSRing. Reload preserves
+    # independent floors and overflow can add one non-consumption even
+    # with a full set of successes, so never cap the sum.
+    if any(type(n) is not int or not 0 <= n <= BBS_RING for n in (consumed, unchanged)):
         raise ValueError("invalid experience counts")
     # ResidentBBSPost.Created is an integer Unix timestamp. A coerced
     # timestamp could make an invalid guide look fresh and sort it first.

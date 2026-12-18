@@ -902,6 +902,20 @@ class DashboardTest(unittest.TestCase):
                 self.assertTrue(invalid["stale"])
                 self.assertEqual(invalid["experienceStatus"], "攻略已过期或版本不可用")
 
+    def test_resident_forum_limits_each_witness_count_separately(self):
+        limit = dashboard.BBS_RING
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
+                   floor=100, shopFloor=100, item=42)
+        guide = dict(board="experience", created=100, succeeded=limit,
+                     experience=dict(reliable=True, key=key, minCost=0, maxCost=0))
+        self.assertIn("独立确认", dashboard.bbs_view(guide, 101)["experienceStatus"])
+        for failed in (1, limit):
+            view = dashboard.bbs_view(dict(guide, failed=failed), 101)
+            self.assertEqual(view["supplyRecords"], {"consumed": limit, "unchanged": failed})
+        for field in ("succeeded", "failed"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                dashboard.bbs_view(dict(guide, **{field: limit + 1}), 101)
+
     def test_forum_api_separates_training_from_supply_records_before_pagination(self):
         now = int(time.time())
         training = {"board": "train", "id": 1, "training": {"floorName": "渔村外"},
@@ -919,7 +933,9 @@ class DashboardTest(unittest.TestCase):
                     (f"bbs:post:1:{row['board']}:{row['id']:03}", json.dumps(dict(row, seq=row["id"])))
                     for row in (training, guide, older, dict(guide, id=4, succeeded=2.9),
                                 dict(guide, id=5, failed=True), dict(guide, id=6, succeeded="2"),
-                                dict(guide, id=7, failed=-1), dict(guide, id=8, succeeded=2**63))])
+                                dict(guide, id=7, failed=-1), dict(guide, id=8, succeeded=2**63),
+                                dict(guide, id=9, succeeded=dashboard.BBS_RING + 1),
+                                dict(guide, id=10, failed=dashboard.BBS_RING + 1))])
             with patch.object(dashboard, "REPO", root), patch.object(dashboard, "BBS_PAGE", 1):
                 headers, body = self.request("/api/bbs")
         self.assertIn(b"200 OK", headers)
