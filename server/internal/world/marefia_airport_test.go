@@ -16,15 +16,19 @@ func TestResidentMarefiaAirport(t *testing.T) {
 		disconnect bool
 		resume     bool
 		full       bool
-	}{{start: 6000}, {start: 5000}, {start: 2006}, {start: 6000, disconnect: true}, {start: 2006, resume: true}, {start: 2006, resume: true, full: true}} {
+		empty      bool
+	}{{start: 6000}, {start: 5000}, {start: 2006}, {start: 6000, disconnect: true}, {start: 2006, resume: true}, {start: 2006, resume: true, empty: true}, {start: 2006, resume: true, full: true}} {
 		start := tc.start
-		t.Run(fmt.Sprint(start, "-disconnect-", tc.disconnect, "-resume-", tc.resume, "-full-", tc.full), func(t *testing.T) {
+		t.Run(fmt.Sprint(start, "-disconnect-", tc.disconnect, "-resume-", tc.resume, "-full-", tc.full, "-empty-", tc.empty), func(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, true)
 			landingCash := 49000
 			feather, medicine := 0, 0
 			if start != 6000 && !tc.full {
 				medicine = 2
+				if tc.empty {
+					medicine = 12
+				}
 				if !tc.resume {
 					feather = 1
 				}
@@ -52,7 +56,7 @@ func TestResidentMarefiaAirport(t *testing.T) {
 				prepareSharedAssistResident(w, e)
 				e.char.Level, e.char.Gold, e.char.Charm, e.char.Points = 90, 50000, 100, 0
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				for j := 0; j < 10; j++ {
+				for j := 0; !tc.empty && j < 10; j++ {
 					w.addItem(e.inv, w.newItem(g.Items[1506]))
 				}
 				if start == 2006 {
@@ -116,7 +120,13 @@ func TestResidentMarefiaAirport(t *testing.T) {
 					e.inv = &inventory{}
 					e.inv[ticket] = bid.practiceFeather
 					w.addItem(e.inv, w.newItem(g.Items[19624]))
-					refuse("no recovery")
+					e.char.Gold = 1899
+					refuse("no recovery and cannot afford restocking plus fare")
+					e.char.Gold = 50000
+					route := w.importedAssistRoutes[flightStop]
+					delete(w.importedAssistRoutes, flightStop)
+					refuse("no recovery route")
+					w.importedAssistRoutes[flightStop] = route
 					e.inv = bag
 					if k := w.sceneryKnowledge(e, mmAirportWalk); k == nil || k.Phase != "raised" || !strings.Contains(k.Next, "13065") || !strings.Contains(w.residentMarefiaPlan(e), "13065") {
 						t.Error("missing knowledge", k)
@@ -195,7 +205,7 @@ func TestResidentMarefiaAirport(t *testing.T) {
 						landingCash = e.char.Gold - 1000
 					}
 					if tc.resume && e.floor == 5540 && e.pets.Battle == 0 {
-						if e.char.Gold != landingCash || m.LimitLevel != 30 || m.Level != 29 || w.hasItem(e, 13065) || max(abs(e.x-226), abs(e.y-430)) > 10 {
+						if e.char.Gold != landingCash || w.countItem(e, 1501) != medicine || m.LimitLevel != 30 || m.Level != 29 || w.hasItem(e, 13065) || max(abs(e.x-226), abs(e.y-430)) > 10 {
 							t.Error("wrong return", e.char.Gold, e.x, e.y)
 						}
 						w.removeAIActor(p)

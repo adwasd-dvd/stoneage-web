@@ -1221,16 +1221,16 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.mmFord != nil {
-		w.stepMMFordSupply(e, task)
-		return
-	}
-	if task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != samugirStoreID && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.mmFord == nil && task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != samugirStoreID && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		w.pausePlayerAssistUntil(e, assistReasonBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
+		return
+	}
+	if task.mmFord != nil {
+		w.stepMMFordSupply(e, task)
 		return
 	}
 	if task.ranch != nil {

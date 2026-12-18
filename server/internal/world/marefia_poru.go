@@ -119,8 +119,27 @@ func (w *World) poruJourney(e *entity) (string, string) {
 
 func (w *World) residentPoruReturn(e *entity) *Pet {
 	slot, m, block := journeyPet(e)
-	if block != "" || !poruRaised(e, m) || m.EnemyID != 1479 || e.floor == 5542 || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, mmPoruReturn, 5543, 5540) {
+	if block != "" || !poruRaised(e, m) || m.EnemyID != 1479 || e.floor == 5542 || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmPoruReturn, 5543, 5540) {
 		return nil
+	}
+	// Only spend the last ticket without medicine if a fresh order is
+	// feasible at its destination. All later legs require actual recovery.
+	if w.residentRecoverySlotFor(e, true, false, 1) < 0 {
+		if e.floor != fishingVillage && e.floor != fishingElderHouse {
+			return nil
+		}
+		i := w.airportFeatherSlot(e)
+		if i < 0 {
+			return nil
+		}
+		landing, bag := *e, *e.inv
+		bag[i] = nil
+		landing.inv = &bag
+		landing.floor, landing.x, landing.y = 5000, 45, 53
+		if w.residentMMFordSupply(&landing) != m {
+			return nil
+		}
+		return m
 	}
 	at := *e
 	at.floor, at.x, at.y = 5540, poruPracticeAnchor.x, poruPracticeAnchor.y

@@ -75,6 +75,15 @@ func TestMarefiaFordSupply(t *testing.T) {
 			t.Error("first start")
 			return
 		}
+		runHuntTest(t, w, e, 5001, 0, 0)
+		e.window = &npcWindow{}
+		w.stepPlayerAssistTask(e, e.assistTask)
+		if e.assistTask == nil || e.assistTask.state != "paused" || e.char.Gold != 3900 || w.hasItem(e, 13065) {
+			t.Error("did not pause during interaction")
+			return
+		}
+		e.window = nil
+		w.tickPlayerAssistTasks()
 		runHuntTest(t, w, e, 0, 13065, 1)
 		if e.floor != 5001 || e.char.Gold != 1900 || w.countItem(e, 13065) != 1 {
 			t.Error("feather receipt", e.floor, e.char.Gold)

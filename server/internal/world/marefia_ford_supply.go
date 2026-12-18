@@ -143,7 +143,6 @@ func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {
 	t.goldRemaining -= spent
 	*count = 0
 	w.itemsChanged(e)
-	w.saveProgress(e)
 	t.sendStatus(e, "running", fmt.Sprintf("已支付 %d 石币，返回福村。", spent), true)
 }
 
