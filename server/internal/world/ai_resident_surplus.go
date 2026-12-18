@@ -41,6 +41,10 @@ func (w *World) materialReservedForWork(e *entity, d *data.ItemDef, bagSale bool
 // Both disposal and temporary storage must respect the same plans.
 // The counter checks the departure program even before its first bid.
 func (w *World) materialInPersonalPlans(e *entity, d *data.ItemDef, departure *activities.Script) bool {
+	return w.checkPersonalMaterial(e, d, departure, "")
+}
+
+func (w *World) checkPersonalMaterial(e *entity, d *data.ItemDef, departure *activities.Script, consumingPlan string) bool {
 	r := e.aiActor.resident
 	mentions := func(p *activities.Script) bool {
 		if p == nil {
@@ -77,7 +81,7 @@ func (w *World) materialInPersonalPlans(e *entity, d *data.ItemDef, departure *a
 	}
 	// The rite itself needs empty slots. Only its single native frame at
 	// the hall may release a spare, and never an input or pending reserve.
-	if run := r.script; run != nil && (run.activityID != "adult-rite" || e.floor != adultRiteHall || run.script == nil || len(run.stack) != 0 || mentions(run.script)) {
+	if run := r.script; run != nil && (consumingPlan == "" || run.activityID != consumingPlan) && (run.activityID != "adult-rite" || e.floor != adultRiteHall || run.script == nil || len(run.stack) != 0 || mentions(run.script)) {
 		return true
 	}
 	uses := func(b residentBid) bool {

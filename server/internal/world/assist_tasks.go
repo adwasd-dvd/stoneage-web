@@ -171,6 +171,9 @@ func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
+	if plan.ID == kugaPlan && e.eventDone(98) {
+		return nil
+	}
 	if plan.ID == marjuPlan && e.eventDone(37) {
 		return nil
 	}
@@ -998,6 +1001,15 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	if spendItems := w.playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 		return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认任务会消耗列出的关键材料")
 	}
+	if quest && plan.ID == kugaPlan {
+		step, ok := w.playerActivityStep(e, plan)
+		if !ok {
+			return nil, task.rejectStart(e, assistReasonUnavailable, w.playerAssistUnavailable(e, plan))
+		}
+		if step.Blocked != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, step.Blocked)
+		}
+	}
 	if quest && plan.ID == saltPlan {
 		if w.nativeActivityComplete(e, plan) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "已经向比兹打听过岩盐")
@@ -1628,7 +1640,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 		}
 	case "walk":
-		goal := aiWaypoint{x: route.At[0], y: route.At[1], exitFloor: route.To}
+		goal := activityWalkGoal(task.plan.ID, route)
 		w.walkPlayerAssistRoute(e, task, route, goal)
 	case "encounter":
 		if !w.activityEncounterEnabled(e, route) {
@@ -1739,6 +1751,12 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if plan.ID == kugaPlan {
+		if w.nativeActivityComplete(e, plan) {
+			return "已接取伊吉欧的委托"
+		}
+		return residentKugaScript.Purpose
+	}
 	if plan.ID == saltPlan {
 		if e.char.Level < 91 || !e.eventDone(81) {
 			return "需达到 91 级并完成金飞航空委托"
@@ -1895,6 +1913,14 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		w.pauseAssistForWarpTime(e, reason+"，开放后可继续")
 		return
 	}
+	if goal.kuga && (portal || goal.reached(nx, ny)) {
+		var allowed bool
+		warp, allowed = w.kugaExit(e, warp)
+		if !portal || !goal.reached(nx, ny) || !allowed {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "古瓜入口条件变化，请核对任务进度")
+			return
+		}
+	}
 	if goal.office && (portal || goal.reached(nx, ny)) {
 		var allowed bool
 		warp, allowed = w.scriptExit(e, warp, goal.exitFloor)
@@ -1959,6 +1985,10 @@ func (w *World) runAssistDialogue(e *entity, task *playerAssistTask, step activi
 }
 
 func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step activities.Step, npc *entity) {
+	if task.plan.ID == kugaPlan && step.DialogueEvent == 98 && step.DialogueType == "exchange" && (!sameIntSet(task.start.ConfirmItems, task.plan.Reward.SpendItems) || w.kugaGap(e, task.plan) != "") {
+		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "请重新核对古瓜的五种食材并确认交付")
+		return
+	}
 	fire := task.plan.ID == heroFireStonePlan && e.aiActor == nil
 	if fire && (step.Target.NPC == "poru/mary12" || step.Target.NPC == "poru/mary13") {
 		items := w.playerAssistSpendItems(e, task.plan)

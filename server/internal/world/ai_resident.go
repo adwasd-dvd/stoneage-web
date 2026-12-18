@@ -239,6 +239,7 @@ type aiWaypoint struct {
 	exitFloor    int
 	counter      bool
 	office       bool
+	kuga         bool
 }
 
 type aiRouteNode struct{ x, y, prev, dir, depth int }
