@@ -12,7 +12,10 @@ const mmKelStock = playerQuestPrefix + "mm-kel-stock"
 const kelToJaja = "s2-8618552da9d5"
 const kelStockAdvice = "一代 30/35 缺票时，从卡鲁它那步行到加加村（94,94），补两根加加单人羽毛，再买萨村集体羽毛单人飞。到萨村（94,101）补下一轮的单人羽毛，空手共 13500 石币。"
 
+const forestStockAdvice = "过桥前在加加村（94,94）花 2000 石币备一根加加单人羽毛（13063），留到 50 级去森林洞窟。"
+
 type kelOrder struct {
+	forest bool
 	pet    *Pet
 	flight *Item
 	jaja   int
@@ -27,6 +30,9 @@ func (q kelOrder) slots() int {
 }
 
 func (q kelOrder) cost() int {
+	if q.forest {
+		return 2000
+	}
 	cost := (q.jaja + 1) * 2000
 	if !q.landed && q.flight == nil {
 		cost += 7500
@@ -68,6 +74,18 @@ func (w *World) kelGood(id int) residentSupplyPurchase {
 	return residentSupplyPurchase{}
 }
 
+func (w *World) forestShortage(e *entity) string {
+	switch {
+	case w.poolItemCount(e, activities.ContractItem{ID: 13063}) > 0:
+		return "加加羽毛（13063）已寄放，去森林洞窟前请先取出。"
+	case w.freeBagSlots(e) == 0:
+		return "预购森林洞窟返程票需腾出一个空格。"
+	case e.char.Gold < 2000:
+		return "加加单人羽毛（13063）需 2000 石币，当前余额不足。"
+	}
+	return ""
+}
+
 func (w *World) kelOrder(e *entity) (kelOrder, bool) {
 	q, ok := w.kelOrderForTrip(e)
 	if ok && isResident(e) && w.residentRecoverySlotFor(e, true, false, 1) < 0 {
@@ -82,6 +100,17 @@ func (w *World) kelOrderForTrip(e *entity) (kelOrder, bool) {
 		return q, false
 	}
 	slot, m, block := journeyPet(e)
+	if e.floor == 3000 && block == "" && m != nil && m.Level == 40 && m.LimitLevel == 40 && m.TempNo == transPetRebel && m.EnemyID == 1479 && !m.Away && m.Owner == e.char.ID && w.airportFeatherSlot(e) >= 0 && !w.hasItem(e, 13063) && !w.kelFlightBlocked(e) && !w.groundMarefia(e) && w.freeBagSlots(e) > 0 && fordTripFor(45).allowed(e) {
+		cash := e.char.Gold
+		if isResident(e) {
+			cash = w.residentDiscretionaryGold(e)
+			// Keep the full blue ticket, Ford spare and pharmacy budget available.
+			if cash < 2000+2000+2000+375+20*75 || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+				return q, false
+			}
+		}
+		return kelOrder{pet: m, forest: true, jaja: 1}, cash >= 2000
+	}
 	if block != "" || !kelReturnStage(e, m) || m.LimitLevel != 35 || m.EnemyID != 1479 || w.kelFlightBlocked(e) || w.groundMarefia(e) || w.kaluHealthBlock(e) != "" || w.hasItem(e, 13061) || w.importedAssistRoutes[mmKelReturn].script == nil {
 		return q, false
 	}
@@ -128,6 +157,14 @@ func (w *World) kelEntry(e *entity) (proto.AssistScript, kelOrder) {
 	none := proto.AssistScript{}
 	if !ok {
 		return none, q
+	}
+	if q.forest {
+		o := w.kelGood(13063)
+		if o.shop == nil || w.poolItemCount(e, activities.ContractItem{ID: 13063}) > 0 || !w.residentPathReaches(e, residentCounter(o.shop), 32) {
+			return none, q
+		}
+		msg := forestStockAdvice
+		return proto.AssistScript{ID: mmKelStock, Native: true, Title: "MM · 森林洞窟返程备票", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: msg, GoldBudget: q.cost(), Steps: []string{msg}}, q
 	}
 	route := w.importedAssistRoutes[mmKelReturn]
 	if route.program == nil || route.program.Unavailable != "" || route.floor != 10103 || len(route.script.Steps) == 0 || route.script.Steps[0].Floor != 1000 {
@@ -235,6 +272,10 @@ func (w *World) stepKelStock(e *entity, t *playerAssistTask) {
 	w.itemsChanged(e)
 	switch id {
 	case 13063:
+		if q.forest {
+			w.finishPlayerAssistTask(e, "done", "已备加加羽毛，继续过桥。")
+			return
+		}
 		r.order.jaja = 0
 	case 13041:
 		i := w.exactMarefiaFeather(e, 13041, "1 1000 92 99")

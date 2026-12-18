@@ -511,7 +511,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			return nil, task.rejectStart(e, assistReasonUnavailable, "请核对往返羽毛和使用条件。")
 		}
 		if !command.ConfirmGold || command.GoldLimit < a.GoldBudget || !isResident(e) && command.GoldLimit != a.GoldBudget {
-			return nil, task.rejectStart(e, assistReasonBudget, "请重新确认两轮羽毛费用。")
+			return nil, task.rejectStart(e, assistReasonBudget, "请重新确认羽毛费用。")
 		}
 		task.kelStock = &kelSupply{order: q, cursor: -1}
 		task.goldRemaining = a.GoldBudget

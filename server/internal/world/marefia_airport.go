@@ -56,6 +56,11 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		}
 	}
 	if m, leg := w.residentKinzoLeg(e); leg != "" {
+		if e.floor == 3000 && m.Level == 40 && (r.lastScript != mmKelStock || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmKelStock}) {
+			if a, q := w.kelEntry(e); a.ID != "" && q.forest && q.pet == m {
+				return m, mmKelStock
+			}
+		}
 		return m, leg
 	}
 	if a, q := w.blueEntry(e); a.ID != "" && (r.lastScript != mmBlueStock || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmBlueStock}) && w.marefiaRouteReady(e, blueApproach, 3300, 3400) && w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {

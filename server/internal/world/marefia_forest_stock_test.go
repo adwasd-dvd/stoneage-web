@@ -1,0 +1,122 @@
+package world
+
+import (
+	"strings"
+	"testing"
+
+	"sa/server/internal/proto"
+)
+
+// Player checkpoints exercise explicit orders. The resident replay covers the
+// intervening bridge, training and cap change without setting pet levels.
+func TestMarefiaForestStock(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
+	loadSealLibrary(t, w, false)
+	id := int(c.ID)
+	reload := func() {
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 3000, 94, 97, 0)
+		w.Rules.EncounterRate = 0
+		m := e.pets.Pets[0]
+		m.Level, m.LimitLevel = 40, 40
+		w.healPets(e)
+		w.publishPets(e)
+		w.addItem(e.inv, w.newItem(g.Items[13065]))
+		w.itemsChanged(e)
+		e.char.Gold = 1999
+		if step, h := w.marefiaJourney(e); step == mmKelStock || !strings.Contains(h, "余额不足") {
+			t.Error(step, h)
+		}
+		e.char.Gold = 5875
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13063])})
+		if a, _ := w.kelEntry(e); a.ID != "" {
+			t.Error("stored")
+		}
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "已寄放") {
+			t.Error(h)
+		}
+		e.char.Pool = ""
+		if step, h := w.marefiaJourney(e); step != mmKelStock || !strings.Contains(h, "森林洞窟") {
+			t.Error(step, h)
+		}
+	})
+	start := func(key string, n int) {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start", ConfirmGold: n > 0, GoldLimit: n})
+	}
+	for _, n := range []int{0, 1999, 2001} {
+		start(mmKelStock, n)
+		w.Do(func() {
+			if w.players[id].assistTask != nil {
+				t.Error("consent", n)
+			}
+		})
+	}
+	if t.Failed() {
+		return
+	}
+	buy := func(key string, n, cash int) {
+		t.Helper()
+		start(key, n)
+		w.Do(func() {
+			e := w.players[id]
+			if e.assistTask == nil {
+				t.Error("start", key)
+				return
+			}
+			runHuntTest(t, w, e, 0, 0, 0)
+			if e.char.Gold != cash || w.countItem(e, 13063) != 1 || w.countItem(e, 13065) != 1 {
+				t.Error("order", e.floor, e.char.Gold)
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+		reload()
+	}
+	buy(mmKelStock, 2000, 3875)
+	var i int
+	var guard string
+	w.Do(func() {
+		e := w.players[id]
+		if a, _ := w.kelEntry(e); a.ID != "" || e.floor != 3000 || w.countItem(e, 13063) != 1 {
+			t.Error("repeat")
+		}
+		w.placeOnFloor(e, 21201, 60, 56, 0)
+		m := e.pets.Pets[0]
+		m.Level, m.LimitLevel = 45, 50
+		w.publishPets(e)
+		i = w.airportFeatherSlot(e)
+		if i < 0 {
+			t.Error("missing Ford ticket")
+			return
+		}
+		guard = e.inv[i].dropGuard()
+	})
+	if t.Failed() {
+		return
+	}
+	w.CheckedItemUse(id, i, 0, guard)
+	w.Do(func() {
+		e := w.players[id]
+		if step, h := w.marefiaJourney(e); step != mmFordSupply || !strings.Contains(h, "3875") {
+			t.Error(step, h)
+		}
+	})
+	buy(mmFordSupply, 3875, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if step, h := w.marefiaJourney(e); step != mmFordWalk || e.floor != 5000 || w.countItem(e, 1501) != 20 || w.countItem(e, 1512) != 1 || w.countItem(e, 13063) != 1 {
+			t.Error("restock", step, h)
+		}
+	})
+}

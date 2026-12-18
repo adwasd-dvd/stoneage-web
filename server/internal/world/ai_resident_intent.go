@@ -241,7 +241,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if trip := fordTicketLeg(b.marefiaLeg); (e.floor == 5000 || e.floor == 5106) && b.marefiaLeg == mmFordTicket || trip != nil && e.floor == trip.start {
 		r.intent.Until, r.nextIntent = now, now
 	}
-	if (e.floor == 3400 && b.marefiaLeg == mmBlueStock || e.floor == 5000 && b.marefiaLeg == mmFordSupply) && r.sharedAssist == nil {
+	if (e.floor == 3000 && b.marefiaLeg == mmKelStock || e.floor == 3400 && b.marefiaLeg == mmBlueStock || e.floor == 5000 && b.marefiaLeg == mmFordSupply) && r.sharedAssist == nil {
 		r.intent.Until, r.nextIntent = now, now
 	}
 	if b.marefiaLeg != mmFordTicket && e.pets != nil && fordDepartureFloor(e.floor) {
