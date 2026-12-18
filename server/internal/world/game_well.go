@@ -63,6 +63,10 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return note, true
 	}
 	switch q {
+	case "狂暴攻击", "狂暴攻击怎么学", "狂暴攻击怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 狂暴攻击", Text: "布尔摩、鲁比、朵巴奈特可到渔村（72,38）核对资格，补学需1000石币。选敌后攻击加100%，实战防御降35%，分3到10次攻击，敌方更易闪避。"}, true
+	case "疾速攻击", "疾速攻击怎么学", "疾速攻击怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 疾速攻击", Text: "艾迪希洛可到渔村（72,38）补学，需1000石币。选敌后本回合防御降30%，出手顺序按敏捷加20后乘1.3计算。适合抢先出手。"}, true
 	case "南岛七连", "南岛七连怎么做", "南岛38":
 		return residentGuideExcerpt{Title: "南岛七连 · 按进度继续", Text: sevenGuide}, true
 	case "南岛八连", "南岛八连怎么做", "南岛35":

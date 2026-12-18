@@ -22,7 +22,7 @@ import (
 //	ShowMercy       手下留情：普通攻击，打不死对方
 //	Vary            暗月变身：变成狼人 6 次行动（攻 ×1.3、防 ×0.5、敏 ×1.3），原版这些加减只改到 WORKFIX*，这里直接加在工作值上
 //	SetDuck         闪避术：3 回合 61% 自动闪避
-//	SpeedyAttack    疾速攻击：防 ×0.7，出手速度 ×1.3；DamageToHp2 浴血狂袭：攻敏 ×1.2、会心 ×1.3、出手 ×1.2、吸血 50%
+//	SpeedyAttack    疾速攻击：防按参数扣减，出手速度 ×1.3；DamageToHp2 浴血狂袭：攻敏 ×1.2、会心 ×1.3、出手 ×1.2、吸血 50%
 //	Lighttakeed     穿透术 / 破镜重圆：对方的光镜守正好是这种时，自己也得到一次
 //	Steal           偷窃：50% 偷走玩家的钱（8..12%）或随机一件道具（不会给偷的人），之后离开战场（由世界层处理）
 //	BatFly / DivideAttack  群蝠四窜 / 分身地裂：敌方每人扣 HP 的固定比例（不会闪避），群蝠的伤害回到自己身上
@@ -80,6 +80,27 @@ func scale(f *Fighter, atk, def, quick float64) {
 	}
 }
 
+func (f *Fighter) speedyDefense(option string) {
+	// PETSKILL_SpeedyAttack truncates the change before adding it.
+	// BATTLE_DexCalc applies the speed bonus only to turn order.
+	if v, ok := optNum(option, "防%"); ok {
+		base := f.modifiedDefense()
+		f.Def = base + int(float32(base)*(float32(v)/100))
+	}
+}
+
+// EstimatePhysicalStance leaves the current turn and its RNG unchanged.
+func (f *Fighter) EstimatePhysicalStance(s *data.Skill) Fighter {
+	stance := *f
+	switch s.Func {
+	case "PETSKILL_WildViolentAttack":
+		applyMods(&stance, s.Option)
+	case "PETSKILL_SpeedyAttack":
+		stance.speedyDefense(s.Option)
+	}
+	return stance
+}
+
 // setup2 是 skill2.go 这些技能下指令时的处理；handled 为 false 表示不是这里的技能。
 func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 	s := c.Skill
@@ -124,7 +145,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 		scale(f, 0.7, 0.5, 0)
 	case "PETSKILL_SpeedyAttack":
-		scale(f, 0, 0.7, 0) // 参数的 敏% 没有读
+		f.speedyDefense(s.Option)
 	case "PETSKILL_DamageToHp2":
 		scale(f, 1.2, 0, 1.2)
 	case "PETSKILL_Firekill":
