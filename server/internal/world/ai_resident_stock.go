@@ -154,7 +154,9 @@ func (w *World) planResidentStock(e *entity, p *activities.Script) (residentStoc
 		return no, false
 	}
 	for w.freeBagSlots(&probe) < need {
-		if len(pool)+len(take)+len(plan.deposit) >= itemPoolLimit(e) {
+		// pool already excludes the items we will collect. A full
+		// counter can release one of them before accepting a deposit.
+		if len(pool)+len(plan.deposit) >= itemPoolLimit(e) {
 			return no, false
 		}
 		slot := w.stockSpare(&probe, req.Items, p)
@@ -298,11 +300,13 @@ func (w *World) stepResidentStock(e *entity) bool {
 	}
 	w.face(e, plan.clerk)
 	pool := parsePool(e.char.Pool)
-	if len(plan.deposit) > 0 {
+	// Replan after every operation. At capacity take a required item
+	// first, using the bag space guaranteed by the final departure budget.
+	if len(plan.deposit) > 0 && len(pool) < itemPoolLimit(e) {
 		if w.poolItem(e, plan.clerk, plan.deposit[0], pool) != "" {
 			return w.cancelResidentStock(e)
 		}
-	} else if !w.drawItem(e, plan.withdraw[0], pool) {
+	} else if len(plan.withdraw) == 0 || !w.drawItem(e, plan.withdraw[0], pool) {
 		return w.cancelResidentStock(e)
 	}
 	w.recordAIProfile(e.aiActor, "道具寄放店", e.aiActor.goal)

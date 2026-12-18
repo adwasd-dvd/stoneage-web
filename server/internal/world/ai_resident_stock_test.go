@@ -8,7 +8,7 @@ import (
 )
 
 func TestResidentStock(t *testing.T) {
-	for _, kind := range []string{"forage", "withdraw", "no budget", "full pool", "shadow", "gap closed", "protected", "invalid pool"} {
+	for _, kind := range []string{"forage", "withdraw", "exchange", "no exchange room", "no exchange fee", "no budget", "full pool", "shadow", "gap closed", "protected", "invalid pool"} {
 		t.Run(kind, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -27,7 +27,7 @@ func TestResidentStock(t *testing.T) {
 				}
 				var p *activities.Script
 				switch kind {
-				case "withdraw":
+				case "withdraw", "exchange", "no exchange room", "no exchange fee":
 					p = &activities.Script{ID: "stock-test", Title: "测试取回", Floor: fishingVillage, Contract: &activities.ScriptContract{Requires: activities.ContractRequires{Items: []activities.ContractItem{{ID: 1568, Count: 1}}, FreeBag: 2}}}
 					if w.aiActors.scripts == nil {
 						w.aiActors.scripts = map[string]*activities.Script{}
@@ -36,6 +36,20 @@ func TestResidentStock(t *testing.T) {
 					e.char.HP, e.char.MP = w.maxHPMP(e)
 					w.aiActors.scriptStarts = map[int][]residentScriptEntry{fishingVillage: {{program: p, anchor: activities.Point{91, 90}, trial: true}}}
 					e.char.Pool = poolString([]*Item{w.newItem(game.Items[1568])})
+					if kind != "withdraw" {
+						pool := parsePool(e.char.Pool)
+						for len(pool) < itemPoolLimit(e) {
+							pool = append(pool, w.newItem(game.Items[1572]))
+						}
+						e.char.Pool = poolString(pool)
+						e.inv[data.ItemSlots-1] = nil
+						if kind != "no exchange room" {
+							e.inv[data.ItemSlots-2] = nil
+						}
+						if kind == "no exchange fee" {
+							e.char.Gold = w.residentProtectedGold(e)
+						}
+					}
 				case "no budget":
 					e.char.Gold = w.residentProtectedGold(e)
 				case "full pool":
@@ -57,7 +71,7 @@ func TestResidentStock(t *testing.T) {
 				if gold != e.char.Gold || bag != e.inv.String() || pool != e.char.Pool {
 					t.Fatal("planning mutated stock")
 				}
-				if kind != "forage" && kind != "withdraw" && kind != "gap closed" {
+				if kind != "forage" && kind != "withdraw" && kind != "exchange" && kind != "gap closed" {
 					if ok || w.startResidentStock(e, p) {
 						t.Fatal("unsafe trip")
 					}
@@ -98,16 +112,19 @@ func TestResidentStock(t *testing.T) {
 				if w.countItem(e, 11899)+w.poolItemCount(e, activities.ContractItem{ID: 11899}) != total {
 					t.Fatal("lost material")
 				}
-				if e.char.Gold != gold-plan.fee || w.freeBagSlots(e) != 2 || len(parsePool(e.char.Pool)) != len(plan.deposit) {
+				if e.char.Gold != gold-plan.fee || w.freeBagSlots(e) != 2 || len(parsePool(e.char.Pool)) != len(parsePool(pool))-len(plan.withdraw)+len(plan.deposit) {
 					t.Fatalf("bad inventory free=%d pool=%d gold=%d fee=%d floor=%d goal=%s", w.freeBagSlots(e), len(parsePool(e.char.Pool)), e.char.Gold, plan.fee, e.floor, e.aiActor.goal)
+				}
+				if kind == "exchange" && (len(plan.deposit) != 1 || len(plan.withdraw) != 1 || plan.fee != poolCost(plan.clerk.npc.Arg) || w.poolItemCount(e, activities.ContractItem{ID: 1572}) != itemPoolLimit(e)-1) {
+					t.Fatal("exchange changed unrelated stock or fee")
 				}
 				if kind == "forage" && e.floor != fishingOutskirts {
 					t.Fatalf("did not hunt: %d %s", e.floor, e.aiActor.goal)
 				}
-				if kind == "withdraw" && r.afterSupply == nil && r.script == nil {
+				if p != nil && r.afterSupply == nil && r.script == nil {
 					t.Fatal("did not resume script")
 				}
-				if kind == "withdraw" && (e.floor != fishingVillage || w.countItem(e, 1568) != 1 || len(w.scriptShortfalls(e, p)) != 0) {
+				if p != nil && (e.floor != fishingVillage || w.countItem(e, 1568) != 1 || len(w.scriptShortfalls(e, p)) != 0) {
 					t.Fatal("departure not restored")
 				}
 			})
