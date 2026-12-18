@@ -44,16 +44,17 @@ func TestNativeZhuangDongDrinkReward(t *testing.T) {
 		reward, poolIndex int
 		attrs             []int
 	}{
+		{"pet fin with receipt", true, 21161, 0, nil},
 		{"beer with receipt", true, 20599, 4, []int{9, 0, 0, 1}},
 		{"cocktail without receipt", false, 20600, 5, []int{9, 1, 0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if game.Items[tc.reward] == nil {
-				t.Fatalf("native drink %d is missing", tc.reward)
+				t.Fatalf("native reward %d is missing", tc.reward)
 			}
 			index := slices.Index(rewards, strconv.Itoa(tc.reward))
 			if index != tc.poolIndex {
-				t.Fatalf("drink %d moved in the configured prize pool %q", tc.reward, pool)
+				t.Fatalf("reward %d moved in the configured prize pool %q", tc.reward, pool)
 			}
 			c, client := besideNPC(t, w, db, fmt.Sprintf("zhuang%d", tc.reward), npc)
 			id := int(c.ID)
@@ -107,7 +108,7 @@ func TestNativeZhuangDongDrinkReward(t *testing.T) {
 				return ok && strings.Contains(chat.Text, game.Items[tc.reward].Name)
 			})
 			if !rewardMsg || exCount(w, id, tc.reward) != 1 {
-				t.Fatalf("expected one drink %d and its receipt message; got %s", tc.reward, fmtMsgs(msgs))
+				t.Fatalf("expected one reward %d and its receipt message; got %s", tc.reward, fmtMsgs(msgs))
 			}
 			if exCount(w, id, receipt) != 0 {
 				t.Fatal("receipt remained after the hand-in")
@@ -126,6 +127,24 @@ func TestNativeZhuangDongDrinkReward(t *testing.T) {
 			})
 			if bagSlot < 0 {
 				t.Fatal("reward never entered the bag")
+			}
+			if tc.reward == 21161 {
+				target := givePet(t, w, id, petEnemy(t, game, 2), 60)
+				w.Do(func() { w.players[id].pets.Pets[target].VariableAI = 100 })
+				w.PetItemEquip(id, target, bagSlot, -1)
+				w.Do(func() {})
+				if !w.Flush(3 * time.Second) {
+					t.Fatal("save pet equipment")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p := parsePets(saved.Pets).Pets[target]
+				if p == nil || p.item(6) == nil || p.item(6).ID != tc.reward || parseInventory(saved.Items)[bagSlot] != nil || exCount(w, id, tc.reward) != 0 {
+					t.Fatal("native fin reward not equipped exactly once")
+				}
+				return
 			}
 			w.ItemUse(id, bagSlot, 0)
 			status, sent := find[*proto.Status](client.take())

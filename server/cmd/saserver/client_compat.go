@@ -189,6 +189,10 @@ function saProgress(now) {
 
 	// v0.2.3 predates the manual item level gates in menu.cpp and battlemenu.cpp.
 	items, _ := fs.ReadFile(client, "dist/items.js")
+	// Consume pet gear double-clicks in the shipped client as in items.ts.
+	if patched := replaceClientScript(items, `this.lastClick = { slot, at: now };`, `this.lastClick = { slot: dbl && it && petEquipSlot(it.type) >= 0 ? -1 : slot, at: now };`); patched != nil {
+		items = patched
+	}
 	if bytes.Contains(items, []byte(`if (it.field === 1) return;`)) {
 		items = replaceClientScript(items, `if (it.field === 1) return;`, `if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;`)
 	}

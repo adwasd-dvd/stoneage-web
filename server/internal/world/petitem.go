@@ -76,64 +76,69 @@ func (w *World) petMaxHP(p *Pet) int {
 // PetItemEquip 是 lssproto_PETITEM_recv（CHAR_movePetItem）。战斗中不能动。
 func (w *World) PetItemEquip(charID, petSlot, from, to int) {
 	w.Do(func() {
-		e := w.players[charID]
-		if e == nil || e.busy() || petSlot < 0 || petSlot >= PetSlots || e.pets.Pets[petSlot] == nil {
-			return
-		}
-		p := e.pets.Pets[petSlot]
-		bag := func(i int) bool { return i >= data.EquipSlots && i < data.ItemSlots }
-		pet := func(i int) bool { return i >= 0 && i < data.PetItemSlots }
-		switch {
-		case to == -1 && bag(from):
-			if it := e.inv[from]; it != nil {
-				if def := w.game.Items[it.ID]; def != nil {
-					to = data.PetEquipSlot(def.Type) // 不是宠物装备时是 -1，下面就不动
-				}
-			}
-		case to == -2:
-			if from < data.PetItemSlots {
-				w.sysMsg(e, "无法丢弃宠物身上的物品。", colorYellow)
-			} else {
-				w.dropItem(e, from)
-			}
-			return
-		}
-		var bagSlot, petItem int
-		switch {
-		case bag(from) && pet(to):
-			bagSlot, petItem = from, to
-		case pet(from) && bag(to):
-			bagSlot, petItem = to, from
-		default:
-			return
-		}
-		mine, worn := e.inv[bagSlot], p.item(petItem)
-		name := p.displayName()
-		if bag(from) && mine == nil {
-			return
-		}
-		if pet(from) && worn == nil {
-			return
-		}
-		if pet(from) {
-			w.sysMsg(e, fmt.Sprintf("宠物%s 卸下%s", name, w.itemName(worn)), colorWhite) // 原版先说卸下，再检查换上去的那一件
-		}
-		if mine != nil {
-			if msg, color := w.petCanEquip(p, mine, petItem); msg != "" {
-				w.sysMsg(e, msg, color)
-				return
-			}
-			if bag(from) && worn != nil {
-				w.sysMsg(e, fmt.Sprintf("宠物%s 卸下%s", name, w.itemName(worn)), colorWhite)
-			}
-			w.sysMsg(e, fmt.Sprintf("宠物%s 装备%s", name, w.itemName(mine)), colorWhite)
-		}
-		e.inv[bagSlot] = worn
-		p.setItem(petItem, mine)
-		p.HP = min(p.HP, w.petMaxHP(p))
-		w.itemsChanged(e)
-		w.petsChanged(e)
+		w.movePetItem(w.players[charID], petSlot, from, to)
 	})
+}
+
+// Keep inventory and pet gear in one save even when the bag is full.
+func (w *World) movePetItem(e *entity, petSlot, from, to int) {
+	if e == nil || e.busy() || petSlot < 0 || petSlot >= PetSlots || e.pets.Pets[petSlot] == nil {
+		return
+	}
+	p := e.pets.Pets[petSlot]
+	bag := func(i int) bool { return i >= data.EquipSlots && i < data.ItemSlots }
+	pet := func(i int) bool { return i >= 0 && i < data.PetItemSlots }
+	switch {
+	case to == -1 && bag(from):
+		if it := e.inv[from]; it != nil {
+			if def := w.game.Items[it.ID]; def != nil {
+				to = data.PetEquipSlot(def.Type) // 不是宠物装备时是 -1，下面就不动
+			}
+		}
+	case to == -2:
+		if from < data.PetItemSlots {
+			w.sysMsg(e, "无法丢弃宠物身上的物品。", colorYellow)
+		} else {
+			w.dropItem(e, from)
+		}
+		return
+	}
+	var bagSlot, petItem int
+	switch {
+	case bag(from) && pet(to):
+		bagSlot, petItem = from, to
+	case pet(from) && bag(to):
+		bagSlot, petItem = to, from
+	default:
+		return
+	}
+	mine, worn := e.inv[bagSlot], p.item(petItem)
+	name := p.displayName()
+	if bag(from) && mine == nil {
+		return
+	}
+	if pet(from) && worn == nil {
+		return
+	}
+	if pet(from) {
+		w.sysMsg(e, fmt.Sprintf("宠物%s 卸下%s", name, w.itemName(worn)), colorWhite) // 原版先说卸下，再检查换上去的那一件
+	}
+	if mine != nil {
+		if msg, color := w.petCanEquip(p, mine, petItem); msg != "" {
+			w.sysMsg(e, msg, color)
+			return
+		}
+		if bag(from) && worn != nil {
+			w.sysMsg(e, fmt.Sprintf("宠物%s 卸下%s", name, w.itemName(worn)), colorWhite)
+		}
+		w.sysMsg(e, fmt.Sprintf("宠物%s 装备%s", name, w.itemName(mine)), colorWhite)
+	}
+	e.inv[bagSlot] = worn
+	p.setItem(petItem, mine)
+	p.HP = min(p.HP, w.petMaxHP(p))
+	w.publishItems(e, false)
+	w.publishPets(e)
+	w.saveProgress(e)
 }
 
 // petCanEquip 是 CHAR_movePetItem 装上去之前的检查，可以装时回传空字串。
