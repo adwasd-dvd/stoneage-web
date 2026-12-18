@@ -331,10 +331,14 @@ func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 	}
 }
 
+func dragonReturnLanding(floor, x, y int) bool {
+	return floor == 3000 && x == 94 && y == 97
+}
+
 func (w *World) residentHaro(e *entity) (proto.AssistScript, float64) {
 	// Only bid at the actual feather landing. Do not redirect residents
 	// on unrelated trips across the island.
-	landing := e.floor == 3000 && e.x == 94 && e.y == 97 && e.aiActor.resident.lastScript == dragonReturnID && w.now().Before(e.aiActor.resident.followUpUntil) && w.haroAfterDragon(e)
+	landing := dragonReturnLanding(e.floor, e.x, e.y) && e.aiActor.resident.lastScript == dragonReturnID && w.now().Before(e.aiActor.resident.followUpUntil) && w.haroAfterDragon(e)
 	if !haroInVillage(e) && !e.eventNow(1) && !landing || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}

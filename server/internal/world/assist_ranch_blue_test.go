@@ -786,15 +786,19 @@ func checkSouthBid(t *testing.T, w *World, e *entity, jan bool) {
 func TestSouthFollowUpBoundaries(t *testing.T) {
 	now := time.Unix(1000, 0)
 	f := southFollowUp{From: ranchID, Until: now.Add(30 * time.Second)}
-	if !f.valid(201, now) || f.valid(3406, now) || f.valid(201, now.Add(-time.Second)) || f.valid(201, f.Until) {
+	if !f.valid(201, 0, 0, now) || f.valid(3406, 0, 0, now) || f.valid(201, 0, 0, now.Add(-time.Second)) || f.valid(201, 0, 0, f.Until) {
 		t.Fatal("invalid payroll window")
 	}
 	f.From = janID
-	if !f.valid(3406, now) || f.valid(201, now) {
+	if !f.valid(3406, 0, 0, now) || f.valid(201, 0, 0, now) {
 		t.Fatal("invalid Jan location")
 	}
 	f.From = dragonReturnID
-	if f.valid(201, now) || f.valid(3406, now) {
+	if !f.valid(3000, 94, 97, now) || f.valid(3000, 94, 96, now) || f.valid(200, 94, 97, now) || f.valid(3000, 94, 97, f.Until) {
+		t.Fatal("invalid dragon return")
+	}
+	f.From = mmKatanApproach
+	if f.valid(201, 0, 0, now) || f.valid(3406, 0, 0, now) {
 		t.Fatal("unrelated journey")
 	}
 }
