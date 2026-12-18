@@ -31,6 +31,7 @@ func (w *World) postRecruitmentAid(peer, leader *entity) {
 		req.aidPosts = make(map[*entity]recruitmentAidPost)
 	}
 	req.aidPosts[peer] = recruitmentAidPost{post: posts[len(posts)-1], life: residentExperienceLifeOf(peer), deadline: until}
+	w.recordAIProfile(peer.aiActor, "真人合作", "应真人召集，在论坛发帖求助回复药")
 }
 
 func (w *World) noteRecruitmentAid(leader, peer *entity, stage string) {
@@ -49,16 +50,20 @@ func (w *World) noteRecruitmentAid(leader, peer *entity, stage string) {
 		residentExperienceLifeOf(peer) != link.life || p.Event.AidClosed || !now.Before(req.until) || !now.Before(req.coming[peer]) {
 		return
 	}
+	var receipt string
 	switch stage {
 	case aidFunded:
+		receipt = "真人队长的购药支援已到账"
 		if p.Event.Aid != "" || !now.Before(link.deadline) || !link.deadline.Equal(peer.aiActor.resident.recruitmentFundsUntil) {
 			return
 		}
 	case aidStocked:
+		receipt = "收到真人队长支援后买到回复药"
 		if p.Event.Aid != aidFunded || w.recoveryItemSlot(peer) < 0 {
 			return
 		}
 	case aidJoined:
+		receipt = "带着回复药加入真人队长的队伍"
 		if p.Event.Aid != aidStocked || peer.party == nil || peer.party != leader.party || peer.aiActor.owner != leader || w.recoveryItemSlot(peer) < 0 {
 			return
 		}
@@ -67,6 +72,7 @@ func (w *World) noteRecruitmentAid(leader, peer *entity, stage string) {
 		return
 	}
 	p.Event.Aid = stage
+	w.recordAIProfile(peer.aiActor, "真人合作", receipt)
 	w.saveResidentBBSPost(p)
 }
 

@@ -561,6 +561,10 @@ NET_GOLD = re.compile(r"净收益\s*([+-]?[\d,]+)\s*石币")
 # Match only game-generated milestones. Generic summons, help and companion
 # scoring can also be triggered by other residents. Never copy peer or chat text.
 HUMAN_MILESTONES = {
+    ("真人合作", "应真人召集，在论坛发帖求助回复药"): "aid_requested",
+    ("真人合作", "真人队长的购药支援已到账"): "aid_funded",
+    ("真人合作", "收到真人队长支援后买到回复药"): "aid_stocked",
+    ("真人合作", "带着回复药加入真人队长的队伍"): "aid_joined",
     ("组队", "响应玩家邀请，加入练级队"): "joined",
     ("学习", "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"): "learned",
     ("陪练回队", "原真人在等待期内再次召集，同一陪练回来会合"): "returned",

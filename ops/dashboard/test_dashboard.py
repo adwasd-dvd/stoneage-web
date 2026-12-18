@@ -1804,6 +1804,21 @@ class ResidentStoryTest(unittest.TestCase):
         self.assertEqual(many["counts"], {"joined": 18})
         self.assertEqual([e["at"] for e in many["recent"]], list(range(17, 7, -1)))
 
+    def test_human_aid_receipts(self):
+        texts = ["应真人召集，在论坛发帖求助回复药", "真人队长的购药支援已到账",
+                 "收到真人队长支援后买到回复药", "带着回复药加入真人队长的队伍"]
+        keys = ["aid_requested", "aid_funded", "aid_stocked", "aid_joined"]
+        events = [dict(at=i, kind="真人合作", text=text, peer="private") for i, text in enumerate(texts, 1)]
+        events += [dict(events[1], kind="私聊"), dict(events[2], text=texts[2] + " private")]
+        for n in range(1, 5):
+            report = dashboard.resident_story(events[:n] + events[4:])["cooperation"]
+            self.assertEqual(report["counts"], dict.fromkeys(keys[:n], 1))
+            self.assertEqual(report["recent"], [{"at": i, "action": keys[i-1]} for i in range(n, 0, -1)])
+        self.assertNotIn("private", json.dumps(report))
+        source = Path(__file__).with_name("resident-story.js").read_text()
+        for key in keys:
+            self.assertIn(key + ": [", source)
+
     def test_human_interactions_exposes_only_daily_totals(self):
         score = {"day": "2026-12-13", "peers": {"human:3": 5, "human:9": 2, "human:0": 7,
                  "human:19": True, "human:90": -1, "human:private": 3, "ai-player:v1:x": 98}}
