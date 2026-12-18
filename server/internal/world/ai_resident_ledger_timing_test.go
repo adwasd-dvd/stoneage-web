@@ -141,13 +141,18 @@ func TestResidentLedgerWarpTiming(t *testing.T) {
 					w.EnableResidentLedgerModel()
 				}
 				w.observeResidentWorkLedger(e)
+				e.aiActor.resident.workLedger.Wishes = []residentWish{{ID: "wealth", Weight: 65}, {ID: "helper", Weight: 35}}
 				if tc.name == "deferred" {
 					e.aiActor.resident.workLedger.planner.next = now.Add(time.Second)
 				}
 			})
 
-			var landingX, landingY int
-			for sec := 0; sec <= 7; sec++ {
+			// Check the same native route in all arms, through one step
+			// beyond the later callback. No dependency on subtest order.
+			var path []int
+			var x, y int
+			exit := fishingCircuit.leaveVillage[0]
+			for sec := 0; sec <= 8; sec++ {
 				if sec > 0 {
 					w.Do(func() { *now = now.Add(time.Second) })
 				}
@@ -168,10 +173,19 @@ func TestResidentLedgerWarpTiming(t *testing.T) {
 						t.Errorf("t=%d unexpected floor %d", sec, e.floor)
 					}
 					if sec == 2 {
-						landingX, landingY = e.x, e.y
-					}
-					if sec == 3 && (e.x == landingX && e.y == landingY || r.destination.exitFloor != fishingOutskirts) {
-						t.Errorf("did not continue toward the village exit: %+v", r.destination)
+						x, y = e.x, e.y
+						path = slices.Clone(w.aiResidentPath(e, exit))
+					} else if sec > 2 {
+						if len(path) == 0 {
+							t.Errorf("t=%d missing route to village exit", sec)
+							return
+						}
+						delta := MOVE[path[0]]
+						path = path[1:]
+						x, y = x+delta[0], y+delta[1]
+						if e.x != x || e.y != y || r.destination != exit || r.activity != activityExplore {
+							t.Errorf("t=%d expected exploration at (%d,%d), got (%d,%d) activity=%s", sec, x, y, e.x, e.y, r.activity)
+						}
 					}
 					if tc.ask == -1 || sec < tc.ask {
 						if s.Calls != 0 {
@@ -185,7 +199,7 @@ func TestResidentLedgerWarpTiming(t *testing.T) {
 					select {
 					case input := <-model.input:
 						if input.Map != game.Floors[tc.floor].Name || input.Goal != residentIntentName("explore") ||
-							input.LedgerPlanFacts == nil || !input.LedgerPlanFacts.Encounters || !slices.Contains(input.Options, "keep") {
+							input.LedgerPlanFacts == nil || !input.LedgerPlanFacts.Encounters || !slices.Equal(input.Options, []string{"keep", "wish/wealth", "wish/helper"}) {
 							t.Fatalf("unexpected observation: map=%s goal=%s choices=%v", input.Map, input.Goal, input.Options)
 						}
 						t.Logf("t=%d map=%s choices=%v fixed=keep", sec, input.Map, input.Options)
@@ -198,8 +212,14 @@ func TestResidentLedgerWarpTiming(t *testing.T) {
 				}
 			}
 			w.Do(func() {
-				s := &w.aiActors.workLedgerStats.Model
-				t.Logf("crossed=2s continued=3s calls=%d stale=%d kept=%d dispatched=%d", s.Calls, s.Stale, s.Kept, s.Dispatched)
+				// Exploration is an intent, not a resumed short-term ledger item.
+				ledger := w.aiActors.workLedgerStats
+				if ledger.ResumeInherited != 0 || ledger.ResumeQueued != 0 || ledger.ResumeApplied != 0 ||
+					ledger.Resumed != 0 || ledger.ResumeFailed != 0 || ledger.ResumePending != 0 {
+					t.Error("ordinary movement counted as a ledger resume")
+				}
+				s := &ledger.Model
+				t.Logf("crossed=2s continued=3s..8s calls=%d stale=%d kept=%d dispatched=%d", s.Calls, s.Stale, s.Kept, s.Dispatched)
 				if s.Stale != tc.stale || s.StaleBeforeCallback.Floor != tc.stale || s.Callbacks.Discarded != tc.stale ||
 					s.Kept != tc.kept || s.Dispatched != 0 || s.Timeout != 0 || s.Invalid != 0 || e.aiActor.resident.workLedger.planner.pending != nil {
 					t.Error("unexpected planner settlement after crossing")
