@@ -129,6 +129,9 @@ func (w *World) freightFundedResume(e *entity, p *activities.Script) bool {
 }
 
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
+	if fordMountSource(program.ID) != "" {
+		return w.residentScriptReadyWithSpace(e, program, max(w.fordMountBagNeed(e), program.Requirements().FreeBag))
+	}
 	return w.residentScriptReadyWithSpace(e, program, 2)
 }
 func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {

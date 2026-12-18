@@ -1042,6 +1042,20 @@ func TestCaptureStorageFordMount(t *testing.T) {
 						t.Fatal("unfunded trip")
 					}
 					e.char.Gold = before
+					if seed >= 2 {
+						for i := data.EquipSlots; i < data.ItemSlots; i++ {
+							e.inv[i] = w.newItem(w.game.Items[1568])
+						}
+						if w.captureStorageSlot(e, p) >= 0 || w.residentScriptReady(e, p) || w.residentScriptTripReady(e, p) || w.beginCaptureStorage(e, p) || e.char.Gold != before {
+							t.Fatal("full bag without ticket")
+						}
+						if seed == 2 {
+							e.inv[data.ItemSlots-1] = nil
+						} else {
+							e.inv[data.ItemSlots-1] = w.newItem(def)
+							cost -= price
+						}
+					}
 					deposit := e.pets.Pets[4]
 					if seed == 1 {
 						deposit.Owner = e.char.ID + 1
@@ -1124,6 +1138,9 @@ func TestCaptureStorageFordMount(t *testing.T) {
 						t.Fatalf("arrival failed: %s", r.review)
 					}
 					run := r.script
+					if seed >= 2 && w.freeBagSlots(e) != 1 {
+						t.Fatal("flight did not restore inventory slot")
+					}
 					if seed == 1 && (e.pets.Pool[0] != deposit || deposit.Owner != 0) {
 						t.Fatal("deposit changed identity")
 					}
