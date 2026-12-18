@@ -158,7 +158,16 @@ func TestMarefiaQinuiStock(t *testing.T) {
 		}
 		probe, bag = *e, *e.inv
 		probe.inv = &bag
-		w.addItem(&bag, w.newItem(g.Items[13065]))
+		ticket := w.addItem(&bag, w.newItem(g.Items[13065]))
+		if ticket < 0 {
+			t.Error("ticket")
+			return
+		}
+		bag[ticket].Merged = true
+		if _, q := w.mmFordSupplyEntry(&probe); q.feather != 2 {
+			t.Error("merged counted", q)
+		}
+		bag[ticket].Merged = false
 		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 3875 || q.feather != 1 {
 			t.Error("one carried", q)
 		}
@@ -171,6 +180,21 @@ func TestMarefiaQinuiStock(t *testing.T) {
 		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 1875 || q.feather != 0 || q.cap != 55 {
 			t.Error("landing blocked its own pharmacy", q)
 		}
+		probe.floor = 20105
+		probe.char.Pool = poolString([]*Item{w.newItem(g.Items[13065])})
+		if _, h := w.fordHint(&probe, &petCopy); !strings.Contains(h, fordStoredAdvice) {
+			t.Error("one carried, occupied destination", h)
+		}
+		bag[ticket].QuestReward = true
+		if w.fordTicketGap(&probe) != 2 {
+			t.Error("reward counted")
+		}
+		bag[ticket] = nil
+		if _, h := w.fordHint(&probe, &petCopy); !strings.Contains(h, fordStoredAdvice) {
+			t.Error("stored only", h)
+		}
+		probe.floor = e.floor
+		bag[ticket] = w.newItem(g.Items[13065])
 		probe.pets = e.pets
 		probe.char.Pool = poolString([]*Item{w.newItem(g.Items[13065])})
 		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 1875 || q.feather != 0 || !q.stored {

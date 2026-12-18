@@ -59,6 +59,20 @@ func (w *World) mmFordGoods(id int) residentSupplyPurchase {
 	return o
 }
 
+// Count up to two uses, ignoring merged or quest-only lookalikes. The
+// flight projection consumes a single use on a copy, including stacked items.
+func (w *World) fordTicketGap(e *entity) int {
+	i := w.exactMarefiaFeather(e, 13065, "0 5000 45 53")
+	if i < 0 {
+		return 2
+	}
+	at := afterPracticeFlight(e, i, 5000, 45, 53)
+	if w.exactMarefiaFeather(&at, 13065, "0 5000 45 53") < 0 {
+		return 1
+	}
+	return 0
+}
+
 // A customer standing on the Ford warp tile blocks that tile for flying.
 // Check the item itself here. Flight still checks the destination at use.
 func (w *World) fordStockTicket(e *entity, cap int) bool {
@@ -82,8 +96,10 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 			cash = w.residentDiscretionaryGold(e)
 		}
 		q.stored = w.storedFordFeather(e)
-		if q.cap == 50 && w.countItem(e, 13065) == 1 && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0 {
-			q.stored = true
+		need := 0
+		if q.cap == 50 {
+			need = w.fordTicketGap(e)
+			q.stored = need > 0 && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0
 		}
 		if q.cap == 45 && room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
 			q.feather = 1
@@ -99,7 +115,6 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		// The Qinui round trip needs two Ford tickets. Only reserve the second
 		// when the forest medicine order already fits and storage has none.
 		if q.cap == 50 && !q.stored {
-			need := max(0, 2-w.countItem(e, 13065))
 			q.feather = min(need, room-q.doses, (cash-q.doses*75)/2000)
 		}
 		if q.feather > 0 && w.mmFordGoods(13065).shop == nil || q.energy > 0 && w.mmFordGoods(1512).shop == nil || q.doses > 0 && w.mmFordGoods(1501).shop == nil {
