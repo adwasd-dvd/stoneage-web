@@ -432,10 +432,12 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if b := r.workLedger.block("script:" + bid.Script); b == nil || b.NeedGold != r.earnGoal.Target {
 				t.Fatal("missing pre-start feather budget")
 			}
+			// The same journey must not gain another 500-coin requirement
+			// when the resident walks out of the house to the village shop.
+			if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
+				t.Fatalf("incomplete fare target %d protected %d", r.earnGoal.Target, w.residentProtectedGold(e))
+			}
 			if mode == "street" || mode == "streetRelog" || mode == "streetRevoked" || mode == "streetShadow" {
-				if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
-					t.Fatalf("incomplete fare target %d", r.earnGoal.Target)
-				}
 				// Keep the selected intent through the first observation.
 				w.observeResidentWorkLedger(e)
 				if w.aiActors.workLedgerStats.SwitchedAfterBlock != 0 {

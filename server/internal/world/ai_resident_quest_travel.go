@@ -16,6 +16,10 @@ type residentQuestFare struct {
 	goldGap       *scriptShortfall
 }
 
+func (w *World) residentTravelWorkingGold(e *entity, plan activities.Plan) int {
+	return max(500, w.heroReturnSupplies(e, plan))
+}
+
 // Quote every missing feather before committing to the first purchase.
 // The final feather takes the resident to the original quest giver.
 func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (residentQuestFare, bool) {
@@ -48,7 +52,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 
 	// Keep the character's clinic reserve, debt repayment and working
 	// money aside for supplies during and after the trip.
-	working := max(500, w.heroReturnSupplies(e, plan))
+	working := w.residentTravelWorkingGold(e, plan)
 	budget := w.residentDiscretionaryGold(e) - working
 	if plan.RepeatTripAfter > 0 && !w.residentQuestRecordInVillage(e) {
 		return residentQuestFare{}, false
