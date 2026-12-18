@@ -37,10 +37,10 @@ type battleRoom struct {
 	turn    int
 	timer   *time.Timer
 	started time.Time
-	// npc 是开这场战斗的 NPC（BattleArray.createindex，遇敌为 nil）；onEnd 在结果送出之后以队长的 "win" / "lose" / "escape" 调用
+	// npc 是开这场战斗的 NPC（BattleArray.createindex，遇敌为 nil）；onEnd 在结果送出之后以首个有效席位的 "win" / "lose" / "escape" 调用
 	// （原版 BattleArray.WinFunc 只在打赢时由 BATTLE_Finish 调用，见 startBattleWith）。
 	npc          *entity
-	onEnd        func(result string, members []*entity) // members 是打完时还在场的玩家（队长在前）
+	onEnd        func(result string, members []*entity) // members 是打完时还在场的玩家（按参战顺序）
 	no           int                                    // 战斗编号（地图上的战斗记号）
 	help         bool                                   // 我方开着求救（BSIDE_FLG_HELP_OK），别人可以加入
 	field        int                                    // 战斗背景（加入的人用同一张）
@@ -1039,7 +1039,7 @@ func (w *World) endDepartingMember(e *entity) {
 	}
 }
 
-// endBattle 结算这场战斗的每个玩家，最后以队长的结果调用 onEnd。
+// endBattle 结算这场战斗的每个玩家，最后以首个有效席位的结果调用 onEnd。
 func (w *World) endBattle(room *battleRoom, win int) {
 	if room.timer != nil {
 		room.timer.Stop()
@@ -1047,14 +1047,14 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	result := ""
 	var warps []*heroTokenWarp
 	members := append([]*entity(nil), room.members...)
-	// BATTLE_Exit precedes the old NPCEnemy win callback even when the
+	// BATTLE_Exit precedes the NPCEnemy win callback even when the
 	// last enemy falls on the same turn. Keep individual settlement intact.
-	legacy := room.npc != nil && room.npc.npc != nil && room.npc.npc.Function == "NPCEnemy" && !strings.Contains(room.npc.npc.Arg, "NEWNPCENEMY")
+	npcEnemy := room.npc != nil && room.npc.npc != nil && room.npc.npc.Function == "NPCEnemy"
 	seats := members[:0]
 	for _, m := range members {
 		f := m.fight.b.F[m.fight.slot]
 		flown := f.Flown
-		eligible := !legacy || !flown && !f.Escaped
+		eligible := !npcEnemy || !flown && !f.Escaped
 		if !flown && m.fight.heroWarp != nil {
 			warps = append(warps, m.fight.heroWarp)
 		}
