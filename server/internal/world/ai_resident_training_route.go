@@ -602,6 +602,19 @@ func (w *World) monitorResidentTraining(e *entity, area *data.EncountArea, ancho
 	return goal, w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(e.floor, goal.x, goal.y))
 }
 
+func (w *World) walkResidentTrainingApproach(e *entity, goal aiWaypoint) {
+	goal.radius = 0
+	e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", goal.x, goal.y)
+	markResidentActivity(e, activityTrainingTravel)
+	floor, before := e.floor, e.fight
+	w.walkAIResident(e, goal)
+	// Carry intent only into a fight started by this step, even before
+	// the next tick assigns the destination as the active training spot.
+	if before == nil && e.fight != nil && e.floor == floor {
+		e.fight.trainingApproach = w.game.Battle.AreaAt(floor, goal.x, goal.y)
+	}
+}
+
 // Deliberate grinding respects monster suitability. Native battles along
 // routes and actions with a separate objective (quests, capturing, pet practice)
 // still use the regular world rules.
@@ -627,10 +640,7 @@ func (w *World) grindAIResident(e *entity, anchor aiWaypoint) bool {
 	}
 	if bd.AreaAt(e.floor, e.x, e.y) != area {
 		w.pauseResidentTraining(e)
-		anchor.radius = 0
-		e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", anchor.x, anchor.y)
-		markResidentActivity(e, activityTrainingTravel)
-		w.walkAIResident(e, anchor)
+		w.walkResidentTrainingApproach(e, anchor)
 		return true
 	}
 	trial.replacementFloor = 0
@@ -643,10 +653,7 @@ func (w *World) grindAIResident(e *entity, anchor aiWaypoint) bool {
 			w.bumpSpotDiag("reset:outside_goal_area")
 		}
 		trial.start = time.Time{}
-		goal.radius = 0
-		e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", goal.x, goal.y)
-		markResidentActivity(e, activityTrainingTravel)
-		w.walkAIResident(e, goal)
+		w.walkResidentTrainingApproach(e, goal)
 		return true
 	}
 	e.aiActor.goal = "train"

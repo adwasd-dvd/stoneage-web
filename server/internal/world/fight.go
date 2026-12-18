@@ -104,6 +104,7 @@ type fight struct {
 	backupCaptureAttempts   int
 	residentPetThreatAttack bool
 	residentHunt            *residentEarnGoal // Set only by a step on the matching hunt or return leg.
+	trainingApproach        *data.EncountArea // destination of the step that started this encounter
 	residentGateReturn      bool              // this encounter started on a step back to the village
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout

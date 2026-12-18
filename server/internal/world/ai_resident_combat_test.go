@@ -502,3 +502,33 @@ func TestResidentRemembersRepeatedPetLossesEvenWhenWinning(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentTrainingApproachEncounter(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		e.aiActor.goal, e.aiActor.resident.intent.Goal = "前往练级点 (31,89)", "train"
+		foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 52, HP: 456, MaxHP: 456, Atk: 150, Def: 500, Quick: 1}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+		ft := e.fight
+		ft.room.practiceArea = &data.EncountArea{Floor: e.floor, Index: 1}
+		ft.trainingApproach = &data.EncountArea{Floor: e.floor, Index: 2}
+		if !w.residentEscapesWildEncounter(e, ft) {
+			t.Error("fought on the way to another area")
+		}
+		ft.room.pvp = true
+		if w.residentEscapesWildEncounter(e, ft) {
+			t.Error("applied travel policy to pvp")
+		}
+		ft.room.pvp = false
+		ft.trainingApproach = ft.room.practiceArea
+		player := ft.b.F[ft.slot]
+		if w.residentEscapesWildEncounter(e, ft) || !w.residentTrainingNeedsWithdrawal(e, player, player.HP, 5, -1, foe.Slot, false) {
+			t.Error("arrival step must assess danger like training, not automatically flee")
+		}
+		ft.trainingApproach = nil
+		if w.residentEscapesWildEncounter(e, ft) || w.residentTrainingNeedsWithdrawal(e, player, player.HP, 5, -1, foe.Slot, false) {
+			t.Error("stale display goal affected an unrelated battle")
+		}
+	})
+}

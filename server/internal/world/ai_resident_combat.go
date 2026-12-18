@@ -268,6 +268,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
 	}
+	if ft.approachingTrainingArea(e) && ft.trainingApproach.Index != room.practiceArea.Index {
+		return true
+	}
 	// Seeking a training spot can lead to a walk back to the village.
 	// Only the active solo return leg is travel, never the field itself.
 	if ft.residentGateReturn && r.training.gateLayover && e.floor == fishingOutskirts && !r.returning &&
@@ -411,6 +414,14 @@ func (w *World) residentCombatTarget(e *entity, player *battle.Fighter, protect 
 	return slot, incoming, fastest, canFinish && count == 1 && slot >= 0 && protect < 0, petReliable
 }
 
+func (ft *fight) approachingTrainingArea(e *entity) bool {
+	r := e.aiActor.resident
+	area := ft.room.practiceArea
+	return ft.trainingApproach != nil && ft.trainingApproach.Floor == e.floor && area != nil && area.Floor == e.floor &&
+		e.party == nil && len(ft.room.members) == 1 && !r.returning && r.script == nil && r.sharedAssist == nil &&
+		e.assistTask == nil && !residentHasFreight(e) && r.intent.Goal != "quest" && r.intent.Goal != "pet"
+}
+
 func (w *World) residentTrainingNeedsWithdrawal(e *entity, player *battle.Fighter, incoming, fastest, protected, target int, canFinish bool) bool {
 	ft, r := e.fight, e.aiActor.resident
 	room := ft.room
@@ -428,7 +439,7 @@ func (w *World) residentTrainingNeedsWithdrawal(e *entity, player *battle.Fighte
 		return false
 	}
 	route := residentNativeRouteByID(r.nativeRouteID)
-	atTraining := atFordePractice || atMountCamp || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
+	atTraining := ft.approachingTrainingArea(e) || atFordePractice || atMountCamp || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
 		route != nil && route.Destination.Floor == e.floor && route.Destination.Encounter == area.Index
 	if !atTraining {
 		return false
