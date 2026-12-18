@@ -111,6 +111,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	if e.floor == 999 || e.party != nil && e.party.leader() != nil && e.party.leader().bus != nil {
 		return "", progress + "请等航班到站。"
 	}
+	if a, _ := w.mmFordSupplyEntry(e); a.ID != "" {
+		return a.ID, progress + a.Purpose
+	}
 	if m.Level < m.LimitLevel {
 		switch {
 		case fordStage(e, m):

@@ -22,6 +22,9 @@ func hasMatureMarefia(e *entity) bool {
 }
 
 func (w *World) residentMarefiaPlan(e *entity) string {
+	if a, _ := w.mmFordSupplyEntry(e); a.ID != "" {
+		return a.Purpose
+	}
 	if hasMatureMarefia(e) {
 		for _, p := range e.pets.Pets {
 			if petIsMarefia(p) && p.Level > 79 {

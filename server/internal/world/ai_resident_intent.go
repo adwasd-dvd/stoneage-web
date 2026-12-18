@@ -23,7 +23,8 @@ type residentIntent struct {
 }
 
 type residentBid struct {
-	questSeconds    int    // World-only estimate for the selected native quest.
+	questSeconds    int // World-only estimate for the selected native quest.
+	mmFordCost      int
 	marefiaLeg      string // Live departure only.
 	practiceFeather *Item  // Only the carried ticket selected by this live bid.
 	trainee         *Pet   // Live MM bid only. Re-evaluate after reload or pet replacement.
@@ -863,6 +864,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				reason = mmKatanApproachHint
 			case mmKelReturn:
 				reason = "带一代 MM 从萨村去柯尔克坑道练级"
+			case mmFordSupply:
+				_, q := w.mmFordSupplyEntry(e)
+				reason = q.description()
 			case mmAirportFeather:
 				reason = "使用已有福尔德单人羽毛，带一代 MM 前往乘机点"
 			case flightStop:
@@ -949,6 +953,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
 				bid.marefiaLeg = leg
+				if leg == mmFordSupply {
+					_, q := w.mmFordSupplyEntry(e)
+					bid.mmFordCost = q.total()
+				}
 				if leg == mmKinzoFeather {
 					if i := w.jajaFeather(e); i >= 0 {
 						bid.practiceFeather = e.inv[i]
