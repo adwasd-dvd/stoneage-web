@@ -81,11 +81,11 @@ func (w *World) stepShinzoStorage(e *entity) bool {
 		moved := residentSelectedBid(r.intent).Quest == shinzoQuest && w.shinzoLeg(e) == t.leg && w.advanceShinzo(e, t.leg)
 		// Keep the selected departure through the next tick. A fresh
 		// ranking here can spend the fare on an unrelated expedition.
-		if moved && t.leg == shinzoStart && e.eventNow(69) && w.now().Before(r.shinzoFareUntil) {
+		if moved && t.leg == shinzoStart && e.eventNow(69) {
 			t.leg = shinzoFlight
 			return true
 		}
-		if !moved || e.eventDone(70) || t.leg == shinzoFlight || t.leg == shinzoStart && e.eventNow(69) {
+		if !moved || e.eventDone(70) || t.leg == shinzoFlight {
 			r.shinzoStorage = nil
 			r.intent.Until, r.nextIntent = time.Time{}, time.Time{}
 		}
@@ -122,4 +122,25 @@ func (w *World) stepShinzoStorage(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return true
+}
+
+// On reload a pending gift and routine gear shopping run before the
+// resident can resume or rank a paid departure. Defer only while viable.
+func (w *World) shinzoDepartureReady(e *entity) bool {
+	if e.floor != fishingVillage || e.inv == nil || e.pets == nil || !e.eventDone(4) || e.eventDone(69) {
+		return false
+	}
+	intent := e.aiActor.resident.intent
+	if intent.Goal != "" && residentSelectedBid(intent).Quest != shinzoQuest {
+		return false
+	}
+	if _, back := w.playerHeldFeather(e, fishingVillage); back == nil {
+		return false
+	}
+	leg := w.shinzoLeg(e)
+	return leg == shinzoStart || leg == shinzoFlight
+}
+
+func (w *World) shinzoNeedsLastSlot(e *entity) bool {
+	return e.pets != nil && e.pets.freeCount() == 1 && w.shinzoDepartureReady(e)
 }

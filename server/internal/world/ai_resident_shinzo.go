@@ -140,7 +140,7 @@ func (w *World) shinzoLeg(e *entity) string {
 			if _, held := w.playerHeldFeather(e, target); held != nil {
 				continue
 			}
-			if active && !w.now().Before(r.shinzoFareUntil) {
+			if active {
 				// Older saves may contain only the paid outbound ticket.
 				// Resume that flight without authorizing either purchase.
 				if target == fishingVillage && !prepared {
@@ -280,14 +280,17 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 		w.saveAIActor(e)
 		return true
 	}
-	// Prepare the return ticket before accepting 69. A fresh acceptance
-	// must never look like an older one-way save after a timeout.
+	// Prepare both tickets before the NPC records event 69. After a
+	// restart an accepted quest can no longer distinguish loss from nonpayment.
 	if id == shinzoStart {
-		if _, held := w.playerHeldFeather(e, fishingVillage); held == nil {
-			if w.shinzoLeg(e) != id {
-				return false
+		if w.shinzoLeg(e) != id {
+			return false
+		}
+		for _, target := range []int{fishingVillage, 5000} {
+			if _, held := w.playerHeldFeather(e, target); held != nil {
+				continue
 			}
-			offer := w.playerFeatherOffer(e, fishingVillage)
+			offer := w.playerFeatherOffer(e, target)
 			goal := residentCounter(offer.shop)
 			if !goal.reached(e.x, e.y) {
 				x, y := e.x, e.y
@@ -306,15 +309,10 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 			return false
 		}
 		r := e.aiActor.resident
-		_, held := w.playerHeldFeather(e, 5000)
-
-		r.shinzoFareUntil = time.Time{}
 		if !w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil) {
 			return false
 		}
-		if held != nil {
-			r.sharedAssist.task.training.budget = 0
-		}
+		r.sharedAssist.task.training.budget = 0
 		return true
 	}
 	if !w.residentSharedAssistProgram(d.program) {
@@ -418,7 +416,6 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		// Zero points. Remember the prepared trip across restarts so a lost
 		// return ticket cannot make this look like an old one-way save.
 		w.awardResidentMilestone(e, shinzoPrepared, 0)
-		e.aiActor.resident.shinzoFareUntil = w.now().Add(time.Minute)
 		w.saveAIActor(e)
 		return true
 	}

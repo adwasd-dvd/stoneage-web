@@ -123,8 +123,10 @@ func testShinzoResident(t *testing.T, legacy, lost, interrupted bool) {
 					t.Error("accepted before preparing return")
 					return
 				}
-			}
-			if _, item := w.playerHeldFeather(e, 5000); item != nil {
+				if _, out := w.playerHeldFeather(e, 5000); out == nil {
+					t.Error("accepted without outbound ticket")
+					return
+				}
 				break
 			}
 		}
@@ -145,9 +147,8 @@ func testShinzoResident(t *testing.T, legacy, lost, interrupted bool) {
 				return
 			}
 			e.inv[slot] = nil
-			e.aiActor.resident.shinzoFareUntil = now.Add(-time.Second)
 			if w.shinzoLeg(e) != "" || w.advanceShinzo(e, shinzoFlight) {
-				t.Error("expired fresh acceptance mistaken for legacy")
+				t.Error("fresh acceptance mistaken for legacy")
 			}
 		}
 		if legacy {
@@ -274,7 +275,7 @@ func testShinzoResident(t *testing.T, legacy, lost, interrupted bool) {
 		t.Fatal("no interruption")
 	}
 	if !fought || !e.eventDone(69) || e.floor != 5000 || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != shinzoGrandma {
-		t.Fatalf("incomplete at %d %d,%d fought=%v slots=%d pets=%d remaining=%s", e.floor, e.x, e.y, fought, next.freeBagSlots(e), e.pets.freeCount(), e.aiActor.resident.shinzoFareUntil.Sub(now))
+		t.Fatalf("incomplete at %d %d,%d fought=%v slots=%d pets=%d", e.floor, e.x, e.y, fought, next.freeBagSlots(e), e.pets.freeCount())
 	}
 	saved := e.pets.Pets
 	for i := range e.pets.Pets {
