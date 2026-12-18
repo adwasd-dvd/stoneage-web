@@ -761,6 +761,12 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	if q.peerFare {
 		stats.PeerFare.Requests++
 	}
+	for _, offer := range q.supply {
+		if offer.forumFlight() {
+			stats.ForumFlights.Requests++
+			break
+		}
+	}
 	input.LedgerPlanFailure = p.recentFailure
 	for _, b := range l.Blocked {
 		if !b.blocked(now) {
@@ -811,7 +817,11 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			w.aiActors.modelUsage.tokens(w.now(), aiModelKindLedgerPlanner, usage)
 			current := actor.entity == e && actor.resident.workLedger == l && p.pending == q
 			stats.Callbacks.record(elapsed, timedOut, !current)
-			if q.peerFare && strings.TrimSpace(reply.Goal) == ledgerForageOption {
+			choice := strings.TrimSpace(reply.Goal)
+			if offer, ok := q.supply[choice]; ok && offer.forumFlight() {
+				stats.ForumFlights.Replies++
+			}
+			if q.peerFare && choice == ledgerForageOption {
 				stats.PeerFare.ForageReplies++
 			}
 			if actor.entity != e {
@@ -819,7 +829,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			}
 			actor.planning = false
 			if current {
-				q.reply, q.replied, q.timedOut = strings.TrimSpace(reply.Goal), true, timedOut
+				q.reply, q.replied, q.timedOut = choice, true, timedOut
 			}
 		})
 	}()
@@ -841,7 +851,11 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		return w.applyLedgerTraining(e, l, q.training, ranking[0], state)
 	}
 	if offered, ok := q.supply[q.reply]; ok {
-		return w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
+		started := w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
+		if started && offered.forumFlight() {
+			stats.ForumFlights.Dispatched++
+		}
+		return started
 	}
 	i := -1
 	if id, wish := strings.CutPrefix(q.reply, "wish/"); wish {

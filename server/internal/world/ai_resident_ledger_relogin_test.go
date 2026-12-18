@@ -317,7 +317,7 @@ func checkLedgerCheckoutExit(t *testing.T, mode string) {
 			if mode == "after_payment" || mode == "replacement_after_login" {
 				w.removeAIActor(actor)
 				if old.bank.supply != old || f.run.flight != receipt || post.Succeeded != 1 || post.Failed != 0 ||
-					m.FlightsPaid != 1 || m.FlightsAdvanced != 0 || m.ForumFlights != (ledgerForumFlights{Paid: 1}) {
+					m.FlightsPaid != 1 || m.FlightsAdvanced != 0 || m.ForumFlights != (ledgerForumFlights{Requests: 1, Replies: 1, Dispatched: 1, Paid: 1}) {
 					t.Fatal("leaving after payment lost the receipt or confirmed it before use")
 				}
 				*now = now.Add(time.Second)
@@ -388,12 +388,12 @@ func checkLedgerCheckoutExit(t *testing.T, mode string) {
 			t.Fatal("expected one purchase and one actual resume")
 		}
 		if mode == "original" || mode == "before_payment" {
-			if m.FlightsAdvanced != 1 || m.ForumFlights != (ledgerForumFlights{Paid: 1, Advanced: 1, Promoted: 1}) ||
+			if m.FlightsAdvanced != 1 || m.ForumFlights != (ledgerForumFlights{Requests: calls, Replies: calls, Dispatched: calls, Paid: 1, Advanced: 1, Promoted: 1}) ||
 				post.Succeeded != 2 || !post.Experience.Reliable || (mode == "before_payment" && old.bought) {
 				t.Fatal("only the completed order may pay, advance and confirm the guide once")
 			}
 		} else if w.aiActors.spotDiag["experience:unverified:unmatched_item"] != 1 ||
-			m.FlightsAdvanced != 0 || m.ForumFlights != (ledgerForumFlights{Paid: 1}) ||
+			m.FlightsAdvanced != 0 || m.ForumFlights != (ledgerForumFlights{Requests: 1, Replies: 1, Dispatched: 1, Paid: 1}) ||
 			post.Succeeded != 1 || post.Experience.Reliable || old.promoted || len(old.bank.supplyMemory) != 0 || !old.bank.supplyRetry.IsZero() {
 			t.Fatal("an unverifiable ticket changed the paid flight or the guide")
 		}
