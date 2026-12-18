@@ -268,7 +268,7 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 			gearDue = false
 		}
 	}
-	if e.floor == fishingVillage && (w.savingResidentQuestFare(e) || w.fundedQuestInVillage(e)) {
+	if e.floor == fishingVillage && (w.savingResidentQuestFare(e) || w.fundedQuestInVillage(e) || now.Before(r.shinzoFareUntil) && e.eventNow(69)) {
 		gearDue = false
 	}
 	// A free return to the registrar can compete with other goals before

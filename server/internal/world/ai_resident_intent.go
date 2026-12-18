@@ -32,6 +32,7 @@ type residentBid struct {
 	trainee         *Pet   // Live MM bid only. Re-evaluate after reload or pet replacement.
 	blessing        *petBlessing
 	shinzoStorage   *shinzoStorageTrip
+	shinzoSavings   int
 	Recipe          int `json:"recipe,omitempty"`
 	transfer        *residentTransfer
 	freightProof    *residentWorkResume   // observation only, never a spend authorization
@@ -437,6 +438,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	var timedChoice residentChoice
 	var timedSeconds int
 	bestQuestID := ""
+	var shinzoSavings int
 	blessing := w.residentPetBlessing(e)
 	if blessing != nil {
 		bestQuestID = petBlessingQuest
@@ -499,7 +501,14 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 	}
 	if bestQuest.value < 5 {
-		if id := w.shinzoBidLeg(e); id != "" {
+		id := w.shinzoBidLeg(e)
+		if id == "" && bestQuest.value < 3.2 {
+			shinzoSavings = w.shinzoSavingsTarget(e)
+			if shinzoSavings > 0 {
+				id = shinzoStart
+			}
+		}
+		if id != "" {
 			score := 5.0
 			if !e.eventNow(69) {
 				score = 3.2
@@ -728,8 +737,14 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			choices = append(choices, residentChoice{"craft", reason, value})
 		}
 	}
-	if value, reason := w.residentMarketValue(e, state); value > 0 && w.residentCampaignNeedsSale(e, state) {
-		choices = append(choices, residentChoice{"market", reason, value})
+	if value, reason := w.residentMarketValue(e, state); value > 0 {
+		cover := w.shinzoSaleCoversFare(e)
+		if cover {
+			value += 3
+		}
+		if cover || w.residentCampaignNeedsSale(e, state) {
+			choices = append(choices, residentChoice{"market", reason, value})
+		}
 	}
 	freightScriptID := ""
 	if w.aiActors.residentRescue {
@@ -960,7 +975,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		if choice.goal == "quest" {
 			bid.Quest = bestQuestID
 			if bestQuestID == shinzoQuest {
-				bid.shinzoStorage = w.planShinzoStorage(e)
+				bid.shinzoSavings = shinzoSavings
+				if shinzoSavings == 0 {
+					bid.shinzoStorage = w.planShinzoStorage(e)
+				}
 			}
 			// A later specialist bid can replace the scored quest.
 			if bestQuestID == timedID && choice == timedChoice {

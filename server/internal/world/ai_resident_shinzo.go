@@ -200,10 +200,55 @@ func (w *World) shinzoLeg(e *entity) string {
 	return ""
 }
 
+// Quote only missing tickets and a necessary deposit. Retry the normal
+// preflight on a copy so money alone cannot bypass the solo risk check.
+func (w *World) shinzoSavingsTarget(e *entity) int {
+	if e.floor != fishingVillage || !e.eventDone(4) || e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) || e.pets == nil || e.inv == nil || !w.canBidToEarn(e) || e.aiActor.resident.shinzoStorage != nil {
+		return 0
+	}
+	cost := 0
+	if e.pets.freeCount() == 0 {
+		cost = petPoolCost(e)
+	}
+	for _, dst := range []int{fishingVillage, 5000} {
+		if _, held := w.playerHeldFeather(e, dst); held != nil {
+			continue
+		}
+		offer := w.playerFeatherOffer(e, dst)
+		if offer.shop == nil {
+			return 0
+		}
+		cost += offer.good.price
+	}
+	target := cost + w.residentProtectedGold(e)
+	if cost == 0 || target <= e.char.Gold || target > maxGold(e.char.Trans) {
+		return 0
+	}
+	probe := *e
+	probe.char.Gold = target
+	if w.shinzoBidLeg(&probe) != shinzoStart {
+		return 0
+	}
+	return target
+}
+
 func (w *World) stepShinzo(e *entity) bool {
 	r := e.aiActor.resident
 	if !w.now().Before(r.intent.Until) || residentSelectedBid(r.intent).Quest != shinzoQuest {
 		return false
+	}
+	if target := residentSelectedBid(r.intent).shinzoSavings; target > 0 {
+		// Savings never authorize a purchase, even if money arrived in the meantime.
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+		if w.shinzoSavingsTarget(e) != target {
+			return false
+		}
+		w.commitResidentGoldGap(e, residentLedgerQuestTitle(shinzoQuest), &scriptShortfall{Kind: shortfallGold, Need: target})
+		// Give the first earning trip a chance before optional equipment shopping.
+		if until := w.now().Add(2 * time.Minute); r.nextGearSupply.Before(until) {
+			r.nextGearSupply = until
+		}
+		return true
 	}
 	id := w.shinzoLeg(e)
 	if id == "" {
@@ -467,4 +512,15 @@ func (w *World) shinzoApproach(e *entity, amulet bool) string {
 // The village road also extends north of the front door at (266,294).
 func shinzoRearYard(e *entity) bool {
 	return e.floor == 300 && e.x >= 264 && e.x <= 266 && e.y >= 284 && e.y <= 287
+}
+
+// As with a cash shortfall, prefer one market visit over a training trip
+// when existing surplus can cover the whole gap. Never boost a pet sale.
+func (w *World) shinzoSaleCoversFare(e *entity) bool {
+	g := e.aiActor.resident.earnGoal
+	if e.floor != fishingVillage || g == nil || g.For != residentLedgerQuestTitle(shinzoQuest) || w.canBidToEarn(e) {
+		return false
+	}
+	offer, _ := w.residentBestTownSale(e)
+	return offer.shop != nil && offer.shop.floor == e.aiActor.resident.circuit.marketFloor && max(offer.total, offer.batchTotal) >= g.Target-e.char.Gold
 }
