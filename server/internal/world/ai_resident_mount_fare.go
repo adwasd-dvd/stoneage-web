@@ -1,0 +1,59 @@
+package world
+
+import (
+	"fmt"
+	"math"
+)
+
+// Quote the real merchant without the cash filter. Only consider saving
+// when the same trip could otherwise start from here. The preview never
+// enters an interpreter or touches the resident's actual purse.
+func (w *World) residentMountFare(e *entity) residentScoreFactor {
+	r := e.aiActor.resident
+	if e.floor != fishingVillage || e.aiActor.owner != nil || !w.aiActors.adaptiveTraining ||
+		e.pets == nil || e.pets.Ride >= 0 || e.char.Level < 18 || e.busy() || e.party != nil || e.bus != nil || r.returning ||
+		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || e.assistTask != nil || r.prepTrip != nil ||
+		r.captureStorage != nil || r.pendingSupply != nil || r.earnGoal != nil || w.freeBagSlots(e) < 2 || w.fixedResidentLeveling(e) || w.fixedResidentReadyForRebirth(e) {
+		return residentScoreFactor{}
+	}
+	for _, leg := range fordMountLegs {
+		p := w.aiActors.scripts[leg.id]
+		if p == nil || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: leg.id}) || !w.residentFirstMountRoute(e, arrivalTargets[leg.source]) {
+			continue
+		}
+		total := w.residentProtectedGold(e)
+		if _, it := w.residentScriptNamedItem(e, "feather:5000"); it == nil {
+			offer := w.residentFeatherOffer(e, fishingVillage, "feather:5000", math.MaxInt)
+			if offer.shop == nil {
+				return residentScoreFactor{}
+			}
+			total += offer.good.price
+		}
+		if e.pets.free() < 0 {
+			total += petPoolCost(e)
+		}
+		if total <= e.char.Gold {
+			return residentScoreFactor{}
+		}
+		probe := *e
+		probe.char.Gold = total
+		if _, ok := w.residentScriptStart(&probe, p); !ok {
+			continue
+		}
+		if probe.pets.free() < 0 {
+			slot := w.captureStorageSlot(&probe, p)
+			if slot < 0 {
+				continue
+			}
+			bag := *e.pets
+			bag.Pets[slot] = nil
+			probe.pets = &bag
+			probe.char.Gold -= petPoolCost(e)
+		}
+		if len(w.scriptShortfalls(&probe, p)) > 0 || w.arrivalDeparture(&probe, p) != "" {
+			continue
+		}
+		return residentScoreFactor{fmt.Sprintf("为「%s」预留路费和寄存费，保留治疗费与欠款后还差 %d 石币", p.Title, total-e.char.Gold), 1.2}
+	}
+	return residentScoreFactor{}
+}

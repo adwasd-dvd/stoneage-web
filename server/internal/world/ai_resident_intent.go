@@ -894,6 +894,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			buildRate})
 	}
 	ranking := new([13]residentBid)
+	// Requote per village decision. No persistent claim on earnings or
+	// permission to spend. A quest with its own savings plan takes precedence.
+	fare := w.residentMountFare(e)
 	for i, choice := range choices {
 		bid := residentBid{Goal: choice.goal, Reason: choice.reason, Rate: choice.value, Base: &choice.value}
 		if choice.goal == "craft" {
@@ -991,6 +994,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if factor, ok := w.residentEarnFactor(e, choice.goal); ok {
 			bid.Factors = append(bid.Factors, factor)
+		} else if fare.Delta > 0 {
+			switch choice.goal {
+			case "market", "freight", "forage", "train":
+				bid.Factors = append(bid.Factors, fare)
+			}
 		}
 		if preference := r.disposition.scoreAdjustment(choice.goal); preference != 0 {
 			bid.Factors = append(bid.Factors, residentScoreFactor{"性格偏好", preference})
