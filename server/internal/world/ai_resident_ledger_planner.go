@@ -175,6 +175,7 @@ type residentLedgerPlanStats struct {
 }
 
 type residentLedgerPlanState struct {
+	withdrawal                 *ledgerWithdrawal
 	triggers                   map[string]ledgerGapIdentity
 	gapRetry                   *ledgerGapRetry
 	refresh                    *forumPriceRefresh

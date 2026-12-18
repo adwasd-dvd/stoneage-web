@@ -119,6 +119,9 @@ func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable i
 }
 
 type residentLedgerSupplyFact struct {
+	FreeSlots int `json:"freeSlotsBeforeWithdrawal,omitempty"`
+	DrawSlots int `json:"withdrawalSlots,omitempty"`
+	Remaining int `json:"missingAfterWithdrawal,omitempty"`
 	featherHistory
 	Work             string                   `json:"work"`
 	Item             activities.ContractItem  `json:"item"`
@@ -142,6 +145,8 @@ type residentLedgerSupplyFact struct {
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
+	pool        string
+	counter     aiWaypoint
 	resumeUntil time.Time // display only; checkout independently checks the live cooldown
 	reference   *travelReferenceNotes
 	// Checkout must stay bound to the interrupted step even when the
@@ -196,7 +201,10 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			return q
 		}
 	} else {
-		q.fact.Count = min(s.Need-have, w.poolItemCount(e, s.Item))
+		if remedy.kind != remedyWithdraw || !w.quoteLedgerWithdrawal(e, &q, remedy.npc) {
+			q.fact.Failure = "storage_unavailable"
+			return q
+		}
 	}
 	q.fact.Option, q.fact.Method, q.fact.Floor = "action/supply/"+b.Key, remedy.kind, remedy.npc.floor
 	q.remedy = remedy
@@ -430,7 +438,7 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	}
 	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 	current := w.ledgerSupplyQuote(e, b, safe)
-	if !current.at.Equal(offered.at) || current.fact != offered.fact || !offered.sameGuide(current) || current.remedy.npc != offered.remedy.npc {
+	if !current.sameSource(offered) || !offered.sameGuide(current) {
 		if b.forumRefresh == nil && offered.widerForumRange(current) {
 			b.forumRefresh = &forumPriceRefresh{key: current.attempt.key, post: current.warning.post}
 		}
@@ -463,15 +471,10 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 			stats.Dispatched++
 			return true
 		}
-	} else if goal := residentCounter(r.npc); !goal.reached(e.x, e.y) {
-		w.walkAIResident(e, goal)
-		stats.Dispatched++
-		return true
-	} else {
-		w.face(e, r.npc)
-		if w.withdrawResidentPoolItem(e, r.shortfall) {
+	} else if r.kind == remedyWithdraw && l.planner.withdrawal == nil {
+		l.planner.withdrawal = &ledgerWithdrawal{offer: current, gap: ledgerGapOf(b), intent: e.aiActor.resident.intent, until: w.now().Add(90 * time.Second), level: e.char.Level, trans: e.char.Trans}
+		if w.stepLedgerWithdrawal(e, l) {
 			stats.Dispatched++
-			stats.SuppliesWithdrawn++
 			return true
 		}
 	}
