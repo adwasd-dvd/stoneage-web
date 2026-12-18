@@ -39,6 +39,7 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		}
 		_, valuable := residentTestJunk(t, w, e)
 		e.inv[data.EquipSlots] = w.newItem(valuable)
+		w.warpForAny(e, fishingOutskirts, 118, 663, false)
 		o := trainingBagChoice(w, e)
 		if o == nil || !o.run(w, e, &r.waitCap, *now) || !residentSelectedBid(r.intent).bagOnly || e.aiActor.goal == "pet_shop" {
 			t.Fatal("did not select item sale")
@@ -47,11 +48,10 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 			t.Fatal("bag-only intent would reload as a generic sale")
 		}
 		e.inv[data.EquipSlots].QuestReward = true
-		r.returning = true
-		if w.walkResidentTownMarket(e, 0) {
-			t.Fatal("returning resident diverted to pet shop")
+		if r.returning || w.aiActorSnapshot(e, e.char).Returning {
+			t.Fatal("item errand persisted a generic return")
 		}
-		r.returning = false
+		w.warpForAny(e, fishingVillage, 91, 90, false)
 		if buyer := w.residentPetBuyer(e, r.circuit.petShopFloor, 1, false); buyer != nil && w.petSellCost(e, buyer, pet) > 0 {
 			if sale, _ := w.residentBestTownSale(e); sale.shop != buyer {
 				t.Fatal("treatment funding lost its buyer")

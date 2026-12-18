@@ -373,7 +373,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			fix(residentOptionBag, "整理背包：清理多余杂物", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
 				return w.freeBagSlots(e) < 3 && (w.discardResidentOverflow(e, false) || w.dropResidentFieldJunk(e))
 			})
-		} else if w.residentBagSaleReady(e) {
+		} else if _, ok := w.residentBagSaleDoor(e); ok {
 			fix(residentOptionBag, "整理背包：回村出售闲置道具", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
 				bid := residentBid{Goal: "market", Reason: residentBagSaleReason, bagOnly: true}
 				if !w.runResidentScoredAction(e, bid) {
@@ -460,17 +460,40 @@ func legacyBagSale(intent residentIntent) bool {
 	return intent.Goal == "market" && intent.Reason == residentBagSaleReason
 }
 
-func (w *World) residentBagSaleReady(e *entity) bool {
+// Never set returning for an item-only errand: that flag survives logout
+// and would let the ordinary homecoming routine choose a pet buyer.
+func (w *World) residentBagSaleDoor(e *entity) (aiWaypoint, bool) {
 	r := e.aiActor.resident
-	if w.freeBagSlots(e) >= 3 || residentHasFreight(e) || e.party != nil || r.script != nil || w.residentClinicBeforeMarket(e) {
-		return false
-	}
 	c := r.circuit
-	if e.floor != c.villageFloor && (e.floor == c.homeFloor || e.floor == c.clinicFloor || residentShopInterior(e) || noWarpFloors[e.floor] || w.residentDeferProtectedSeaMarketReturn(e, w.residentCashShortfall(e))) {
-		return false
+	if c == nil || w.freeBagSlots(e) >= 3 || e.busy() || residentHasFreight(e) || e.party != nil || e.bus != nil || r.script != nil || r.returning || r.stockTrip != nil || r.sharedAssist != nil || e.assistTask != nil {
+		return aiWaypoint{}, false
 	}
-	offer, _ := w.residentTownItemSale(e)
-	return offer.shop != nil
+	village := e
+	gate := c.returnVillage[r.doorOffset]
+	reachable := func(from *entity, to aiWaypoint) bool {
+		return to.reached(from.x, from.y) || len(w.searchAIResidentPath(from, from.x, from.y, to, 85)) > 0
+	}
+	if e.floor != c.villageFloor {
+		if e.floor != c.leaveVillage[r.doorOffset].exitFloor || gate.exitFloor != c.villageFloor || noWarpFloors[e.floor] || w.residentDeferProtectedSeaMarketReturn(e, w.residentCashShortfall(e)) || !reachable(e, gate) {
+			return aiWaypoint{}, false
+		}
+		var ok bool
+		village, ok = w.gateArrival(e, gate, c.villageFloor)
+		if !ok {
+			return aiWaypoint{}, false
+		}
+	}
+	offer, door := w.residentTownItemSale(village)
+	if offer.shop == nil || door.exitFloor == c.petShopFloor || !reachable(village, door) {
+		return aiWaypoint{}, false
+	}
+	if _, ok := w.gateArrival(village, door, offer.shop.floor); !ok {
+		return aiWaypoint{}, false
+	}
+	if village != e {
+		return gate, true
+	}
+	return door, true
 }
 
 // Feasibility: options that cannot run now are left out when the list is
