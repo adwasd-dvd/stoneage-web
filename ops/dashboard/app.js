@@ -715,13 +715,13 @@ function plannerCards(p) {
       " 次。无法据此判断原目标是否接回。" : "未派发准备动作，无法判断练级成效。"));
   const o = p.outcomes;
   const cards = [calls, decisions, callbacks, timeout, stale, floor, flights];
-  const stages = p.forum_flight_stages;
-  if (stages) {
-    cards.push(metricCard("论坛补票决策 · 本次运行", stages.requests ?
+  for (const [title, stages] of [["论坛补票决策", p.forum_flight_stages], ["本人经验补票决策", p.personal_flight_stages]]) {
+    if (!stages) continue;
+    cards.push(metricCard(title + " · 本次运行", stages.requests ?
       "带线索请求 " + number(stages.requests) + " 次，模型选中 " + number(stages.replies) + " 次" : "暂无请求样本",
       "完整分项覆盖 " + scope(stages) + "。" + (stages.requests ?
         "引擎派发 " + number(stages.dispatched) + " 次，实付 " + number(stages.paid) +
-        " 次，原步骤推进 " + number(stages.advanced) + " 次。模型选中按复核前的回复计数。" : "")));
+        " 次，原步骤推进 " + number(stages.advanced) + " 次。选中按复核前的回复计数，无法判断线索是否影响选择。" : "")));
   }
   cards.push(supply, training);
   const evidence = p.forum_training;
