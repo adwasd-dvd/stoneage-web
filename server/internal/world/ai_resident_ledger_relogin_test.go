@@ -7,7 +7,7 @@ import (
 )
 
 func TestResidentLedgerReloginTiming(t *testing.T) {
-	for _, timing := range []string{"rules", "before", "after"} {
+	for _, timing := range []string{"rules", "before", "after", "delivered", "replaced", "replenished"} {
 		t.Run(timing, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() { checkLedgerRelogin(t, w, timing) })
@@ -28,7 +28,7 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 	l := r.workLedger
 	key := "script:" + program.ID
 	b := l.block(key)
-	// The normal filler already had its chance, in all three arms.
+	// The normal filler already had its chance, in every arm.
 	if b.Filler != nil {
 		b.Filler.Until = *now
 	}
@@ -53,7 +53,7 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 	}
 
 	// Let the worker post its answer before changing the entity. Only the
-	// world callback is delayed, by four simulated seconds in both arms.
+	// world callback is delayed, by four simulated seconds in every model arm.
 	checkRequest := func() *residentLedgerPlanRequest {
 		t.Helper()
 		q := p.pending
@@ -82,29 +82,69 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 		}
 		return q
 	}
-	var q *residentLedgerPlanRequest
-	if w.stepResidentLedgerPlanner(e) || (p.pending != nil) != (timing == "before") {
+
+	// In the last three arms the old entity receives the answer at +4s.
+	// Leave at +5s, before the planner can execute it. In the original
+	// comparison the actor leaves at +1s, before any answer is delivered.
+	delivered := timing == "delivered" || timing == "replaced" || timing == "replenished"
+	askBefore := timing == "before" || delivered
+	if w.stepResidentLedgerPlanner(e) || (p.pending != nil) != askBefore {
 		t.Fatal("unexpected request before leaving")
 	}
-	if timing == "before" {
+	var q *residentLedgerPlanRequest
+	if askBefore {
 		q = checkRequest()
 	}
-	*now = start.Add(time.Second)
+	if delivered {
+		*now = start.Add(4 * time.Second)
+		w.drain()
+		if !q.replied || q.reply != option || q.timedOut || p.pending != q ||
+			m.Dispatched != 0 || r.sharedAssist != nil || e.char.Gold != f.gold {
+			t.Fatal("expected a delivered choice awaiting execution")
+		}
+	}
+	*now = now.Add(time.Second)
 	w.removeAIActor(actor)
-	*now = start.Add(2 * time.Second)
+	*now = now.Add(time.Second)
 	old := e
 	e = w.placeAIActor(actor, old.floor, old.x, old.y)
 	if e == nil || e == old || actor.resident.workLedger != l || e.char.Gold != f.gold ||
 		l.block(key) != b || b.checkpoint == nil || b.checkpoint.run != f.run || f.run.pc != 2 || w.contractItemCount(e, f.missing) != 0 {
 		t.Fatal("re-entry changed the interrupted flight")
 	}
-	if w.stepResidentLedgerPlanner(e) {
-		t.Fatal("supply started before delivery")
+	if askBefore && p.pending != q {
+		t.Fatal("pending request replaced during re-entry")
 	}
-	if timing == "after" {
-		q = checkRequest()
+	switch timing {
+	case "replaced":
+		// Same program, step, item and current price, different run.
+		replacement := *f.run
+		b.checkpoint.run = &replacement
+		fresh := w.ledgerSupplyQuote(e, b, true)
+		if fresh.run != &replacement || fresh.pc != 2 || fresh.fact.Option != option || !fresh.sameSource(q.supply[option]) {
+			t.Fatal("expected the same offer for a different checkpoint instance")
+		}
+	case "replenished":
+		w.addItem(e.inv, w.newItem(f.awayDef))
+		if w.contractItemCount(e, f.missing) != 1 || w.ledgerSupplyQuote(e, b, true).fact.Failure != "gap_closed" {
+			t.Fatal("the second flight should no longer need a purchase")
+		}
 	}
-	if q != nil {
+	wantStart := timing == "delivered"
+	if w.stepResidentLedgerPlanner(e) != wantStart {
+		t.Fatal("only the unchanged, delivered choice should start supply on re-entry")
+	}
+	if delivered {
+		if p.pending != nil || (r.sharedAssist != nil) != wantStart {
+			t.Fatal("re-entry did not settle the delivered choice")
+		}
+		if !wantStart && m.StaleAfterCallback.SupplyQuote != 1 {
+			t.Fatal("expected an immediate rejection of the delivered supply quote")
+		}
+	} else if timing == "before" || timing == "after" {
+		if timing == "after" {
+			q = checkRequest()
+		}
 		if p.pending != q {
 			t.Fatal("pending request replaced before delivery")
 		}
@@ -133,7 +173,8 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 		step()
 		if stats.ResumeQueued != 0 && queued == 0 {
 			queued = now.Sub(start)
-			if l.Resume == nil || l.Resume.Key != key || l.Resume.Entry != f.entryID || l.Resume.checkpoint == nil || l.Resume.checkpoint.run != f.run {
+			if w.contractItemCount(e, f.missing) != 1 || l.Resume == nil || l.Resume.Key != key ||
+				l.Resume.Entry != f.entryID || l.Resume.checkpoint == nil || l.Resume.checkpoint.run != f.run {
 				t.Fatal("queued a different flight")
 			}
 		}
@@ -153,14 +194,19 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 	}
 	t.Logf("price=%d calls=%d discarded=%d stale=%d dispatched=%d debit=%d queued=%v resumed=%v advanced=%v observed=%v",
 		f.price, m.Calls, m.Callbacks.Discarded, m.Stale, m.Dispatched, f.gold-e.char.Gold, queued, resumed, advanced, now.Sub(start))
-	var calls, discarded, bought uint64
+	var calls, discarded, rejected, bought, completed uint64
 	switch timing {
 	case "before":
 		calls, discarded = 1, 1
-	case "after":
-		calls, bought = 1, 1
+	case "after", "delivered":
+		calls, bought, completed = 1, 1, 1
+	case "replaced":
+		calls, rejected = 1, 1
+	case "replenished":
+		calls, rejected, completed = 1, 1, 1
 	}
-	if m.Calls != calls || m.Callbacks.Discarded != discarded || m.Stale != discarded || m.Timeout != 0 ||
+	if m.Calls != calls || m.Callbacks.Discarded != discarded || m.Stale != discarded+rejected ||
+		m.StaleAfterCallback.SupplyQuote != rejected || m.Timeout != 0 ||
 		m.Dispatched != bought || m.DispatchFailed != 0 || m.SuppliesBought != bought || m.SupplyFailed != 0 ||
 		m.FlightsPaid != bought || m.FlightsAdvanced != bought || p.pending != nil || r.sharedAssist != nil {
 		t.Fatal("unexpected planner or supply settlement")
@@ -169,18 +215,23 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 		w.contractItemCount(e, f.missing) != 0 || w.contractItemCount(e, f.home) != 0 {
 		t.Fatal("unexpected charge or unconsumed feather")
 	}
-	if stats.ResumeInherited != 0 || stats.ResumeQueued != bought || stats.ResumeApplied != bought ||
-		stats.Resumed != bought || stats.ResumeFailed != 0 || stats.ResumePending != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
+	if stats.ResumeInherited != 0 || stats.ResumeQueued != completed || stats.ResumeApplied != completed ||
+		stats.Resumed != completed || stats.ResumeFailed != 0 || stats.ResumePending != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
 		t.Fatal("unexpected ledger resume accounting")
 	}
 	entry := l.find(residentTierShort, key)
 	if entry == nil || entry.ID != f.entryID {
 		t.Fatal("original ledger entry changed")
 	}
-	if timing == "after" {
-		if queued != 9*time.Second || resumed != 11*time.Second || advanced != resumed ||
+	if completed != 0 {
+		wantQueue, wantResume := 9*time.Second, 11*time.Second
+		if timing == "replenished" {
+			// No shopping trip. The first tick queues the gap and the next uses the feather.
+			wantQueue, wantResume = 7*time.Second, 8*time.Second
+		}
+		if queued != wantQueue || resumed != wantResume || advanced != resumed ||
 			entry.Status != residentWorkActive || l.block(key) != nil {
-			t.Fatal("fresh offer did not resume and advance the original flight on time")
+			t.Fatal("did not resume and advance the original flight on time")
 		}
 	} else if gap := l.block(key); gap == nil || gap.NeedItem.Name != f.missing.Name || gap.NeedCount != 1 ||
 		f.run.pc != 2 || advanced != 0 || now.Sub(start) != 126*time.Second {
