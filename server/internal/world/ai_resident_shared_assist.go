@@ -280,6 +280,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		if sceneryLevel(run.id) != 0 {
 			w.saveAIActor(e)
+			if run.id == qinuiID && e.floor == 6000 {
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+				return true
+			}
 			if run.id == mmKatanFromCamp || run.id == mmKelFromCamp {
 				return true
 			}

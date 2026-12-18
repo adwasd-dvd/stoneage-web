@@ -88,6 +88,15 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 		return w.danaPracticeHint(e, practiceTripFor(m.LimitLevel))
 	}
 	fordAdvice := practiceTripFor(m.LimitLevel).training()
+	if m.LimitLevel == 60 && e.floor == 6000 && w.fordTicketGap(e) > 0 {
+		if !fordTripFor(60).allowed(e) || w.mmCaveGate() == nil {
+			return "", mmGateAdvice
+		}
+		if w.quarryReturnReady(e, m) {
+			return mmQuarryReturn, mmQuarryReturnAdvice
+		}
+		return "", mmQuarryReturnAdvice + "请检查通路、余额和队伍。"
+	}
 	if m.LimitLevel == 50 && w.jajaFeather(e) < 0 {
 		fordAdvice = w.kelReturnShortage(e, 1) + fordAdvice
 		if e.floor == 21201 || e.floor == fishingElderHouse || e.floor == fishingVillage {
@@ -145,10 +154,57 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 	return "", "请自行前往福村。" + fordAdvice
 }
 
+func (w *World) quarryReturnReady(e *entity, m *Pet) bool {
+	d := w.importedAssistRoutes[mmQuarryReturn]
+	if d.program == nil || d.program.ID != mmQuarryReturn || d.script == nil || d.script.ID != mmQuarryReturn || d.program.Floor != 6000 || d.floor != 5000 || d.script.TravelBudget != seaPassFare || e.party != nil || residentHasFreight(e) || !w.canPaySeaPass(e, mmQuarryReturn) {
+		return false
+	}
+	grown := *m
+	grown.Level = 60
+	slot, _, _ := journeyPet(e)
+	if petDropRestriction(e, slot) != "" || !w.canCareForPet(e, &grown) {
+		return false
+	}
+	if reason, _ := w.script2StartBlock(e, d, false); reason != "" {
+		return false
+	}
+	if !isResident(e) {
+		return true
+	}
+	r := e.aiActor.resident
+	if r.lastScript == mmQuarryReturn && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmQuarryReturn}) || w.residentScriptOnHold(mmQuarryReturn, 6000) || !w.marefiaRouteReady(e, mmQuarryFull, 5000, 31901) {
+		return false
+	}
+	for _, s := range d.script.Steps {
+		if w.residentFreshOwnDownOnFloor(e, s.Floor) {
+			return false
+		}
+	}
+	// Project the fare and the actual warehouse/stock situation at the
+	// destination. A return feather already in the bag need not be rebought.
+	landing := *e
+	landing.floor, landing.x, landing.y = d.floor, d.anchor.x, d.anchor.y
+	landing.char.Gold -= seaPassFare
+	walk := w.importedAssistRoutes[mmFordWalk]
+	if walk.script == nil || len(walk.script.Steps) == 0 || !w.residentPathReaches(&landing, nativeRouteWaypoint(walk.script.Steps[0]), 50) {
+		return false
+	}
+	q, ok := w.mmFordQuote(&landing)
+	if !ok || q.total() > 0 && w.residentMMFordSupply(&landing) != m {
+		return false
+	}
+	return (q.doses > 0 || w.residentRecoverySlotFor(&landing, true, false, 1) >= 0) && (q.energy > 0 || w.residentRecoverySlot(&landing, false, false) >= 0)
+}
+
 func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	slot, m, block := journeyPet(e)
 	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || !e.eventDone(70) || !w.hasItem(e, 19624) || !w.residentBattlePetAvailable(e, e.pets.Battle) {
 		return nil, ""
+	}
+	// A paid walk can finish even when the next practice session needs
+	// supplies. Use the shared travel safety threshold until arrival.
+	if m.LimitLevel == 60 && fordStage(e, m) && w.quarrySuffix(e) >= 0 && !w.belowEncounterHP(e, 40) {
+		return m, mmQuarryReturn
 	}
 	trip := practiceTripFor(m.LimitLevel)
 	if trip == nil || trip.cap == 79 && !fordStage(e, m) || (trip.cap == 60 || trip.cap == 65) && (!trip.allowed(e) || w.mmCaveGate() == nil) || e.pets.Battle == slot && (trip.cap == 45 || !fordStage(e, m) || w.fordVeteran(e, m) == nil) {
@@ -200,7 +256,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	}
 	// The departure switch below narrows the eligible origin floors.
 	supplyDeparture := trip.cap == 45 && (e.floor == 3300 || e.floor == 3400) ||
-		(trip.cap == 50 || trip.cap == 55) && (e.floor == trip.previous() || e.floor == fishingElderHouse || e.floor == fishingVillage)
+		(trip.cap == 50 || trip.cap == 55 || trip.cap == 60) && (e.floor == trip.previous() || e.floor == fishingElderHouse || e.floor == fishingVillage)
 	if !fordStage(e, m) || !supplyDeparture && w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, site.walk, site.village, site.floor) {
 		return nil, ""
 	}
@@ -213,6 +269,12 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	switch e.floor {
 	case 40, 3300, 3400, 21201, 20105, 6000, 31901, 30703, 31201, fishingElderHouse, fishingVillage:
 		if trip.cap == 45 && e.floor != 3300 && e.floor != 3400 || trip.cap != 45 && e.floor != trip.previous() && e.floor != fishingElderHouse && e.floor != fishingVillage {
+			return nil, ""
+		}
+		if trip.cap == 60 && e.floor == 6000 && w.fordTicketGap(e) > 0 {
+			if w.quarryReturnReady(e, m) {
+				return m, mmQuarryReturn
+			}
 			return nil, ""
 		}
 		ticket := site.ticket(w, e)
@@ -256,6 +318,9 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		}
 	default:
 		if !d.script.IncludesFloor(e.floor) {
+			return nil, ""
+		}
+		if trip.cap == 60 && e.floor == 5000 && w.exactMarefiaFeather(e, 13065, "0 5000 45 53") < 0 {
 			return nil, ""
 		}
 		if id, _ := w.fordHint(e, m); id == site.walk {
@@ -527,6 +592,9 @@ func (t *fordTrip) publicAdvice() string {
 		travel = "去达那用 13067，练满回福村用 13065。"
 	} else if t.item == 13065 {
 		travel = "两程都用福村单人羽毛 13065，全程飞行需备两枚。"
+		if t.cap == 60 {
+			travel += mmQuarryReturnAdvice
+		}
 	}
 	return fmt.Sprintf("一代 MM 解限到 %d 后，先确认 MM 可放出。未转生且没有特殊收宠装备时，人物至少 %d 级才能收回练满的 MM。", t.cap, t.cap-20) + t.training() + t.advice + travel + "仅限单人，带货或携带 2609、2704 时勿飞。"
 }
@@ -596,4 +664,24 @@ func (t *fordTrip) site() mmTrainingSite {
 }
 func mmTrainingFloor(f int) bool {
 	return f == 30104 || f == 31701 || f == 31705 || f == 30003 || f == 30007
+}
+
+// A hit on the sea crossing can leave MM just below the nursery threshold.
+// Spend a carried ration only if the healed team could resume practice.
+func (w *World) prepareQuarryPractice(e *entity, m *Pet) bool {
+	if m == nil || m.LimitLevel != 60 || m != w.petAt(e, e.pets.Battle) || m.HP <= 0 || m.HP*4 >= w.petMaxHP(m)*3 || e.char.HP == 0 || e.inv == nil || e.party != nil || e.busy() || e.window != nil || e.assistTask != nil {
+		return false
+	}
+	at := w.healthyKinzoTeam(e)
+	at.char.HP = e.char.HP
+	if _, leg := w.residentMarefiaLeg(&at); leg != mmFordWalk {
+		return false
+	}
+	slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP)
+	if slot < 0 {
+		return false
+	}
+	before := m.HP
+	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), m)
+	return m.HP > before
 }

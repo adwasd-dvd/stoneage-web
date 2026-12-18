@@ -204,6 +204,9 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	}
 	if r.intent.Goal == "pet" && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
+		if e.floor == 5000 && bid.marefiaLeg == mmFordSupply && w.prepareQuarryPractice(e, bid.trainee) {
+			return true
+		}
 		if e.floor == 10103 && w.prepareKinzoCrossing(e, bid.trainee) {
 			return true
 		}
@@ -241,7 +244,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if trip := fordTicketLeg(b.marefiaLeg); (e.floor == 5000 || e.floor == 5106) && b.marefiaLeg == mmFordTicket || trip != nil && e.floor == trip.start {
 		r.intent.Until, r.nextIntent = now, now
 	}
-	if (e.floor == 3000 && b.marefiaLeg == mmKelStock || e.floor == 3400 && b.marefiaLeg == mmBlueStock || e.floor == 5000 && b.marefiaLeg == mmFordSupply) && r.sharedAssist == nil {
+	if (e.floor == 5000 && b.marefiaLeg == mmQuarryReturn || e.floor == 3000 && b.marefiaLeg == mmKelStock || e.floor == 3400 && b.marefiaLeg == mmBlueStock || e.floor == 5000 && b.marefiaLeg == mmFordSupply) && r.sharedAssist == nil {
 		r.intent.Until, r.nextIntent = now, now
 	}
 	if b.marefiaLeg != mmFordTicket && e.pets != nil && fordDepartureFloor(e.floor) {
@@ -846,6 +849,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			trainee = journeyPetCandidate
 			rate = 6
 			switch leg {
+			case mmQuarryReturn:
+				reason = mmQuarryReturnAdvice
+				if e.floor != 6000 {
+					reason = "沿已付费的海底通路继续到福村，不再付费。"
+				}
 			case mmFordTicket:
 				reason = "使用福村单人羽毛，带 MM 入洞练级"
 				if trainee.LimitLevel >= 65 {

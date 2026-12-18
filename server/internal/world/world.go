@@ -1534,6 +1534,9 @@ func (w *World) markTileArrival(e *entity) {
 
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
+	if e.aiActor != nil && e.aiActor.resident != nil && floor != 31301 && floor != 300 {
+		e.aiActor.resident.quarryPaidRoute = ""
+	}
 	if floor != ticketFloor {
 		e.ticketStart, e.ticketEnd = 0, 0
 	}

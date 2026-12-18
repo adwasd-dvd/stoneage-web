@@ -263,6 +263,21 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 		w.recordResidentTravel(e, bid.Reason)
 		return true
 	}
+	if leg == mmQuarryReturn && e.floor != 6000 {
+		step := w.quarrySuffix(e)
+		if step < 0 {
+			return false
+		}
+		d := w.importedAssistRoutes[leg]
+		run, _ := w.holdResidentAssistAt(e, proto.AssistTaskControl{ID: leg}, bid.Reason, nil, &d, assistPaidCrossing)
+		if run == nil {
+			return false
+		}
+		run.task.training.step = step
+		e.aiActor.resident.lastScript = leg
+		e.aiActor.goal = "辅助 · " + bid.Reason
+		return true
+	}
 	if leg != mmAirportFare {
 		return w.startResidentSharedAssist(e, leg, bid.Reason)
 	}
@@ -314,4 +329,36 @@ func (w *World) airportFeatherSlot(e *entity) int {
 		}
 	}
 	return -1
+}
+
+// Bind the walking suffix to the paid route even across a long shutdown.
+// The restored task never has permission or budget to pay another NPC.
+func (w *World) quarrySuffix(e *entity) int {
+	if e.floor != 31301 && e.floor != 300 {
+		return -1
+	}
+	d := w.importedAssistRoutes[mmQuarryReturn]
+	r := e.aiActor.resident
+	if d.program == nil || d.script == nil || d.floor != 5000 || d.program.ID != mmQuarryReturn || d.script.ID != mmQuarryReturn || d.program.Unavailable != "" || e.party != nil || residentHasFreight(e) || r.quarryPaidRoute == "" || r.quarryPaidRoute != assistPlanRouteHash(d) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmQuarryReturn}) || w.residentScriptOnHold(mmQuarryReturn, e.floor) {
+		return -1
+	}
+	gate, idx, dist := -1, -1, 60
+	for i, s := range d.script.Steps {
+		if s.Action == activities.RouteGate {
+			if gate >= 0 || s.To != 31301 {
+				return -1
+			}
+			gate = i
+			continue
+		}
+		if gate < 0 || s.Floor != e.floor {
+			continue
+		}
+		goal := nativeRouteWaypoint(s)
+		delta := max(abs(goal.x-e.x), abs(goal.y-e.y))
+		if delta < dist && w.residentPathReaches(e, goal, 60) {
+			dist, idx = delta, i
+		}
+	}
+	return idx
 }
