@@ -387,7 +387,7 @@ func TestKatanFishDelivery(t *testing.T) {
 				t.Fatal("final reload")
 			}
 			for _, p := range e.pets.Pets[:2] {
-				if p != nil && (p.TempNo != 171 || p.Level != 1 || p.EnemyID != 93 || p.KatanCatch) {
+				if p != nil && (p.TempNo != 171 || p.Level != 1 || p.EnemyID != 93 || p.KatanCatch || p.Owner != e.char.ID) {
 					t.Fatal("wrong reward")
 				}
 			}
@@ -592,7 +592,7 @@ func TestKatanFishPlayerExchange(t *testing.T) {
 			t.Error("flag")
 		}
 		for _, pet := range p.pets.Pets {
-			if pet != nil && pet.TempNo == 171 && pet.Level == 1 && pet.EnemyID == 93 {
+			if pet != nil && pet.TempNo == 171 && pet.Level == 1 && pet.EnemyID == 93 && pet.Owner == p.char.ID && !pet.EventPet && !pet.KatanCatch {
 				t.Log("reward", pet.Name)
 				return
 			}
