@@ -533,6 +533,9 @@ func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ str
 	case angelAskSeq:
 		w.answerAngelOffer(e, win.angelOfferID, button)
 		return
+	case partyLeaderSeq:
+		w.answerPartyLeader(e, win, button, data_)
+		return
 	case partySelectSeq:
 		w.partySelectReply(e, win, button, data_)
 		return

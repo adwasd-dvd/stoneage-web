@@ -198,6 +198,9 @@ func TestClientMaterialPanelMatchesSource(t *testing.T) {
 func TestClientRideQuery(t *testing.T) {
 	forEachClientEntry(t, func(t *testing.T, node, dir string) {
 		served, main := servedBattleClient(t, dir)
+		if strings.Count(main, `t: "PartyLeader"`) != 1 {
+			t.Fatal("missing or duplicate leader sender")
+		}
 		if strings.Count(main, `t: "RideQuery"`) != 1 {
 			t.Fatal("missing or duplicate ride query sender")
 		}

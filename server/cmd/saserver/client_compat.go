@@ -154,6 +154,21 @@ function saProgress(now) {
 			panel, main = withButton, withSend
 		}
 	}
+	if !bytes.Contains(panel, []byte("fp-leader")) && !bytes.Contains(main, []byte("partyLeader:")) {
+		withButton := replaceClientScript(panel, `    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();`, `    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();
+    if (h.inParty()) {
+      rects.push([286, 5, 350, 37]);
+      ui.box(286, 5, 350, 37, "#162539", true);
+      ui.text(297, 13, "换队长", FONT.AQUA, undefined, 14);
+      if (ui.hitBox(286, 5, 350, 37, "fp-leader")) ui.bottomLine = "队长可交接并开启原地遇敌。委托居民后再点可收回。";
+      if (ui.clicked("fp-leader") && !h.walking() && this.canSend()) h.partyLeader();
+    }`)
+		withSend := replaceClientScript(main, `    rideQuery: () => app.net?.send({ t: "RideQuery" }),`, `    rideQuery: () => app.net?.send({ t: "RideQuery" }),
+    partyLeader: () => app.net?.send({ t: "PartyLeader" }),`)
+		if withButton != nil && withSend != nil {
+			panel, main = withButton, withSend
+		}
+	}
 	battle := patchClientScript(client, "dist/battle.js",
 		`    this.menuAt = 0; this.selecting = false; this.turns++;`,
 		`    this.menuAt = 0; this.petMenuAt = 0; this.selecting = false; this.turns++;`,

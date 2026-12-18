@@ -5,7 +5,7 @@
 //   右上（x = 504 + 160）：底图 26260 在 (rx + 54, 33)、参战 26111 与决斗 26113 在 (rx + 38, 32)、动作 26115 在 (rx + 68, 32)、
 //     任务查询（原图 55237 不在资源里，用旧的 26248 / 26249）在 (rx + 115, 33)
 //   有窗口开着时整排按钮都不画（drawFieldButtonFlag = 0）；送出的按钮共用 500 毫秒的间隔（FIELD_BTN_PUSH_WAIT）。
-// 与原版不同：骑宠查询用文字入口，队长切换、商城的图不在资源里（这台服务端按了也没有作用），不画；右上的昼夜条原版要裁在底图的小窗里，
+// 与原版不同：骑宠查询和队长切换用文字入口，商城的图不在资源里（这台服务端按了也没有作用），不画；右上的昼夜条原版要裁在底图的小窗里，
 // 这里画固定的 CG_FIELD_MENU_RIGHT_BACK 26121；摆摊与任务查询的窗口自己画（vendor.ts、quests.ts）。
 
 import { FONT, boxColor, type Ui } from "./ui.ts";
@@ -41,6 +41,7 @@ export interface PanelHost {
   card(): void;                      // lssproto_AAB_send
   trade(): void;                     // Ctrl+T → TD "D|D"
   rideQuery(): void;
+  partyLeader(): void;
   vendor(): void;                    // 摆摊钮（lssproto_STREET_VENDOR_send "O|"）
   joinBattle(): void;                // lssproto_JB_send
   duel(): void;                      // lssproto_DU_send
@@ -105,6 +106,13 @@ export class FieldPanel {
     ui.text(217, 13, "骑宠查询", FONT.AQUA, undefined, 14);
     if (ui.hitBox(207, 5, 283, 37, "fp-ride-query")) ui.bottomLine = "按人物、骑乘书、庄园和装备查看骑宠资格。";
     if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();
+    if (h.inParty()) {
+      rects.push([286, 5, 350, 37]);
+      ui.box(286, 5, 350, 37, "#162539", true);
+      ui.text(297, 13, "换队长", FONT.AQUA, undefined, 14);
+      if (ui.hitBox(286, 5, 350, 37, "fp-leader")) ui.bottomLine = "队长可交接并开启原地遇敌。委托居民后再点可收回。";
+      if (ui.clicked("fp-leader") && !h.walking() && this.canSend()) h.partyLeader();
+    }
 
     // 右上
     ui.image(CG.RIGHT, RX + 54, 33);
