@@ -18,7 +18,12 @@ import (
 //                                  守护精灵颜色对上（蓝暴 0 光明、红暴 1 黑暗）、不是申请中的人才能骑，形象按人物编号查 PointRideNoList
 //   EquipagePetlist + EquipageRideNoList  佩戴已镶入指定代码的精工装备才能骑。
 
-// Ride 是骑宠资料。
+// RideEntry 是骑宠查询的原形象与显示名。
+type RideEntry struct {
+	Sprite int
+	Name   string
+}
+
 type Ride struct {
 	packMounts   map[int]packMount
 	RidePets     []int    // ridepet：宠物窗口显示骑乘按钮的宠物原形象（FamilyRideCheck）
@@ -354,4 +359,43 @@ func (r *Ride) addPackMounts() {
 			r.PetNames = append(r.PetNames, m.name)
 		}
 	}
+}
+
+// QueryRoster keeps the Lua order, then includes equipment-only mounts
+// accepted by Rideable. Do not change the actual ride or licence tables.
+func (r *Ride) QueryRoster(b *BattleData) []RideEntry {
+	if r == nil {
+		return nil
+	}
+	rows := make([]RideEntry, 0, len(r.RidePets)+len(r.equipment))
+	for i, sprite := range r.RidePets {
+		name := "未命名"
+		if i < len(r.PetNames) && r.PetNames[i] != "" {
+			name = r.PetNames[i]
+		}
+		rows = append(rows, RideEntry{sprite, name})
+	}
+	var extra []int
+	for sprite := range r.equipment {
+		if !slices.Contains(r.RidePets, sprite) {
+			extra = append(extra, sprite)
+		}
+	}
+	slices.Sort(extra)
+	for _, sprite := range extra {
+		name := "精工坐骑"
+		var first *EnemyTemp
+		if b != nil {
+			for _, pet := range b.Temps {
+				if pet != nil && pet.Image == sprite && pet.Name != "" && (first == nil || pet.TempNo < first.TempNo) {
+					first = pet
+				}
+			}
+		}
+		if first != nil {
+			name = first.Name
+		}
+		rows = append(rows, RideEntry{sprite, name})
+	}
+	return rows
 }

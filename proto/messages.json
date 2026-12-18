@@ -109,6 +109,7 @@
     "PetRename": [["slot", "int"], ["name", "string"]],
     "PetDrop": [["slot", "int"]],
     "PetRide": [["slot", "int"]],
+    "RideQuery": [],
     "ItemMove": [["from", "int"], ["to", "int"], ["guard", "string?"]],
     "PetItemEquip": [["pet", "int"], ["from", "int"], ["to", "int"]],
     "PetSkillUse": [["pet", "int"], ["skill", "int"], ["data", "string"]],

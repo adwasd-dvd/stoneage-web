@@ -575,6 +575,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.PetRename(id, m.Slot, m.Name)
 	case *proto.PetDrop:
 		w.PetDrop(id, m.Slot)
+	case *proto.RideQuery:
+		w.RideQuery(id)
 	case *proto.PetRide:
 		w.PetRide(id, m.Slot)
 	case *proto.ItemMove:

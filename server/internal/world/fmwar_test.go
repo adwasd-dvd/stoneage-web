@@ -305,6 +305,9 @@ func TestManorRideTracksFamilyChanges(t *testing.T) {
 		}
 		return answer.Text
 	}
+	if !strings.Contains(rideQueryList(t, w, id, client), "100372  有资格  随身") {
+		t.Fatal("query missed manor qualification")
+	}
 	if got := list(); !strings.Contains(got, "左迪洛斯") || strings.Contains(got, "巴朵兰恩") {
 		t.Fatalf("光明庄园的训练师清单应包含蓝暴但不包含红暴：%s", got)
 	}
@@ -321,6 +324,9 @@ func TestManorRideTracksFamilyChanges(t *testing.T) {
 			t.Error("失去庄园资格后人物应下马并恢复原形象")
 		}
 	})
+	if !strings.Contains(rideQueryList(t, w, id, client), "100372  无资格  随身") {
+		t.Fatal("query retained lost manor")
+	}
 	if got := list(); strings.Contains(got, "左迪洛斯") {
 		t.Fatalf("失去庄园后的训练师清单仍显示蓝暴：%s", got)
 	}
