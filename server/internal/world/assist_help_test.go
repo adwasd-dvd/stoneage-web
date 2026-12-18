@@ -115,6 +115,8 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
 		want.Player.WithFeatherProof = 1
 		want.Player.FeatherProof = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
+		want.Player.FeatherPriceConflict = want.Player.FeatherProof
+		want.Player.FeatherNeedsRecheck = want.Player.FeatherProof
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson = publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
@@ -314,6 +316,8 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.Player.FeatherProof.FillOffered++
 		want.Player.FeatherProof.ModelFill++
 		want.Player.FeatherProof.Fill++
+		want.Player.FeatherPriceConflict = want.Player.FeatherProof
+		want.Player.FeatherNeedsRecheck = want.Player.FeatherProof
 		want.Player.Valid++
 		want.Player.Selected++
 		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
@@ -349,6 +353,8 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		if mixedHistory {
 			want.Player.FeatherProof.Executed = 1
 			want.Player.FeatherProof.FillExecuted = 1
+			want.Player.FeatherPriceConflict = want.Player.FeatherProof
+			want.Player.FeatherNeedsRecheck = want.Player.FeatherProof
 		}
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Executed = 1
@@ -401,6 +407,8 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		}
 		want.Player.FeatherProof.Advanced = min(1, want.Player.WithFeatherProof)
 		want.Player.FeatherProof.FillAdvanced = min(1, want.Player.WithFeatherProof)
+		want.Player.FeatherPriceConflict = want.Player.FeatherProof
+		want.Player.FeatherNeedsRecheck = want.Player.FeatherProof
 		want.Player.AdvancedWithFeatherProof = min(1, want.Player.WithFeatherProof)
 		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
