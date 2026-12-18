@@ -901,7 +901,7 @@ BBS_BOARDS = (
     ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
     ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
     ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
-    ("chat", "闲聊", "日常交流（居民暂未发帖）"),
+    ("chat", "闲聊", "居民的练宠记录与任务筹款实测"),
 )
 BBS_RESULTS = {"good": ("效果相符", "mint"), "poor": ("效果偏低", "gold"), "fail": ("没有成功", "red")}
 BBS_FRESH = 6 * 3600  # residents stop reading a post after this (residentBBSFresh)
@@ -1181,6 +1181,23 @@ def bbs_guide_fields(exp):
 
 def bbs_view(post, now):
     training, event = post.get("training"), bbs_supply_event(post.get("event"))
+    if isinstance(event, dict) and (event.get("kind") == "quest_fare_v1" or "fare" in event):
+        fare, title, created = event.get("fare"), event.get("target"), post.get("created")
+        if (post.get("board") != "chat" or post.get("v") != 1 or event.get("kind") != "quest_fare_v1"
+                or training is not None or post.get("experience") is not None or event.get("camp") is not None
+                or not isinstance(fare, dict) or not isinstance(title, str) or not title.strip()
+                or not isinstance(fare.get("quest"), str) or not fare["quest"]
+                or not isinstance(fare.get("revision"), str) or not re.fullmatch("[0-9a-f]{64}", fare["revision"])
+                or type(created) is not int or not 0 < created <= now):
+            raise ValueError("malformed fare report")
+        stale = now - created >= BBS_FRESH
+        return {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "author": "匿名居民",
+                "created": created, "title": f"{title} · 筹足路费后完成任务",
+                "facts": ["一名居民通过采猎补给流程筹足路费，接回并完成了原任务。"],
+                "summary": "出发前先核对已有羽毛和差额，留足治疗费与补给钱。可先卖多余物品，再决定是否需要打猎。",
+                "experienceStatus": "历史记录" if stale else "单次实测", "stale": stale, "event": True,
+                "adopted": 0, "results": {"good": 0, "poor": 0, "fail": 0}, "adoptions": [],
+                "support": 0, "oppose": 0, "points": 0, "score": ""}
     # Supply requests must never fall through to training or stall rendering.
     if isinstance(event, dict) and event.get("kind") == "supplies":
         if post.get("board") != "help" or training is not None or not isinstance(event.get("floorName", ""), str):
@@ -1263,6 +1280,7 @@ def resident_forum(path, now=None):
             rows, available = [], False
         guides = {}
         live_guides = {}
+        identities = {}
         for storage_key, raw in rows:
             try:
                 post = json.loads(raw, object_pairs_hook=BBSObject)
@@ -1282,6 +1300,7 @@ def resident_forum(path, now=None):
                              storage_key == f"bbs:post:{line}:{board}:{seq % BBS_RING:03}")
                 if valid_id:
                     identity = (line, post_id)
+                    identities[identity] = identities.get(identity, 0) + 1
                     if ambiguous or board != "experience":
                         guides[identity] = None
                     else:
@@ -1305,11 +1324,13 @@ def resident_forum(path, now=None):
                 if not ambiguous and board != "experience" and board in posts and bbs_int(post_id) > 0:
                     view = bbs_view(post, now)
                     # Only the original slot receives settlement updates.
-                    if "aidStatus" in view and not live_slot:
+                    if ("aidStatus" in view or "experienceStatus" in view) and not live_slot:
                         continue
                     posts[board].append(view)
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
+        posts["chat"] = [v for v in posts["chat"] if "experienceStatus" not in v
+                         or identities.get((v["line"], v["id"])) == 1]
         posts["experience"].extend(view for identity, view in live_guides.items()
                                    if guides[identity] is not None)
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}

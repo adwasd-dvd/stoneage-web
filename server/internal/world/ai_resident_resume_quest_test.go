@@ -144,3 +144,59 @@ func TestResidentPeerFarePlanning(t *testing.T) {
 		check(0)
 	})
 }
+
+func TestResidentPeerFareReload(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	var a, b *entity
+	var now *time.Time
+	const quest = "hero-island-entry"
+	prog := &residentHeroIslandEntryScript
+	w.Do(func() {
+		actors, clock := bbsResidents(t, w, 2, true)
+		a, b, now = actors[0], actors[1], clock
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		w.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
+		w.aiActors.activityScripts = map[string]*activities.Script{quest: prog}
+		w.aiActors.bbs.rememberFareCompletion(a.aiActor.key, quest, prog, *now)
+		event := &ResidentBBSEvent{Kind: fareCompletionEvent, Target: residentLedgerQuestTitle(quest), Fare: &residentFareReport{Quest: quest, Revision: residentSupplyRevision(prog)}}
+		if !w.postResidentBBSEvent(a, "chat", event) || w.postResidentBBSEvent(a, "chat", event) {
+			t.Fatal("publication or throttle")
+		}
+		if w.peerFareCompletions(b, quest) != 1 {
+			t.Fatal("counted both memory and post")
+		}
+	})
+	flushSaves(w)
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		bbs := w.aiActors.bbs
+		if len(bbs.fareWitnesses) != 0 || len(bbs.posts) != 1 {
+			t.Fatal("expected clean reload from one persisted post")
+		}
+		p := bbs.posts[0]
+		if p.AuthorName != "匿名居民" || p.Event == nil || p.Event.Fare == nil || p.Scored || w.peerFareCompletions(a, quest) != 0 || w.peerFareCompletions(b, quest) != 1 {
+			t.Fatal("missing independent report or identity leak")
+		}
+		old := *prog
+		old.Code = [][]string{{"end"}}
+		w.aiActors.activityScripts[quest], w.aiActors.scripts[prog.ID] = &old, &old
+		if w.peerFareCompletions(b, quest) != 0 {
+			t.Fatal("old revision counted")
+		}
+		w.aiActors.activityScripts[quest], w.aiActors.scripts[prog.ID] = prog, prog
+		bbs.conflictedIDs = map[int]bool{p.ID: true}
+		if w.peerFareCompletions(b, quest) != 0 {
+			t.Fatal("conflicting receipt")
+		}
+		bbs.conflictedIDs = nil
+		*now = now.Add(residentBBSFresh)
+		if w.peerFareCompletions(b, quest) != 0 {
+			t.Fatal("expired post counted")
+		}
+	})
+}

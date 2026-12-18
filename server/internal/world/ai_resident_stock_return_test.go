@@ -309,6 +309,17 @@ func TestResidentStockReturn(t *testing.T) {
 				if got := len(w.aiActors.bbs.fareWitnesses); got != int(want) {
 					t.Errorf("shared fare witnesses=%d, want %d", got, want)
 				}
+				if mixed {
+					found := false
+					for _, post := range w.aiActors.bbs.posts {
+						if post.Event != nil && post.Event.Kind == fareCompletionEvent && post.Event.Fare != nil && post.Event.Fare.Quest == plan.ID && post.AuthorName == "匿名居民" {
+							found = true
+						}
+					}
+					if !found {
+						t.Error("verified mixed sale did not publish the completed quest")
+					}
+				}
 				if m.ForageTrips != want || m.ForageFunded != want || m.ForageResumed != want {
 					t.Error("incorrect attribution")
 				}

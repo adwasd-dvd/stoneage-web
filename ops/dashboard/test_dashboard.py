@@ -2041,6 +2041,28 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
         self.assertEqual(dashboard.bbs_number(int(huge)), "0")
         self.assertEqual(dashboard.bbs_number(float("nan")), "0")
 
+    def test_resident_fare_report(self):
+        event = {"kind": "quest_fare_v1", "target": "深红洞窟", "fare": {"quest": "shinku-cave", "revision": "a"*64}}
+        post = {"v": 1, "board": "chat", "authorName": "private", "line": 1, "id": 2,
+                "event": event, "created": 123, "adopted": 9, "adoptions": [{"reader": "private"}]}
+        view = dashboard.bbs_view(post, 124)
+        self.assertIn("深红洞窟", view["title"])
+        self.assertNotIn("private", str(view))
+        self.assertEqual(view["adopted"], 0)
+        self.assertEqual(view["experienceStatus"], "单次实测")
+        self.assertEqual(dashboard.bbs_view(post, 123+dashboard.BBS_FRESH)["experienceStatus"], "历史记录")
+        with self.assertRaises(ValueError):
+            dashboard.bbs_view(dict(post, board="trade"), 124)
+        with TemporaryDirectory() as d:
+            path = Path(d) / "forum.db"
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE kv(key TEXT, value TEXT)")
+                for slot, expected in [(0, 1), (1, 0)]:
+                    db.execute("INSERT INTO kv VALUES (?, ?)", (f"bbs:post:1:chat:{slot:03}", json.dumps(post)))
+                    db.commit()
+                    report = dashboard.resident_forum(path, 124)
+                    self.assertEqual(report["totals"]["posts"], expected)
+
     def test_resident_forum_separates_personal_and_base_xp(self):
         post = {"training": {"xpPerMinute": 500, "baseXPPerMinute": 100},
                 "adoptions": [{"xpPerMinute": 100, "baseXPPerMinute": 100, "result": "good"}]}

@@ -17,6 +17,7 @@ import (
 // Event posts are not scored yet: #525 scores the help, team and trade
 // boards by their outcomes, and those outcome votes are left to that rule.
 const (
+	fareCompletionEvent   = "quest_fare_v1"
 	residentBBSBoardHelp  = "help"
 	residentBBSBoardTeam  = "team"
 	residentBBSBoardTrade = "trade"
@@ -28,8 +29,15 @@ const (
 	ResidentBBSEventStall    = "stall"     // trade: opened a stall
 )
 
+// A fare report is evidence of completion, never a purchase instruction.
+type residentFareReport struct {
+	Quest    string `json:"quest"`
+	Revision string `json:"revision"`
+}
+
 // ResidentBBSEvent is the payload of a help, team or trade post.
 type ResidentBBSEvent struct {
+	Fare      *residentFareReport   `json:"fare,omitempty"`
 	Camp      *residentCampEvidence `json:"camp,omitempty"`
 	Aid       string                `json:"aid,omitempty"`
 	AidClosed bool                  `json:"aidClosed,omitempty"`
@@ -76,6 +84,11 @@ func (w *World) postResidentBBSEvent(e *entity, board string, event *ResidentBBS
 	}
 	r.nextBBSEvent = now.Add(residentBBSAuthorGap)
 	post := &ResidentBBSPost{Board: board, Author: e.aiActor.key, AuthorName: e.name, Created: now.Unix(), Event: event}
+	if event.Kind == fareCompletionEvent {
+		post.AuthorName = "匿名居民"
+		event.FloorName = ""
+		event.Level = 0
+	}
 	w.publishResidentBBS(post)
 	w.recordAIProfile(e.aiActor, "论坛发帖", residentBBSEventText(event))
 	return true
@@ -99,6 +112,8 @@ func (w *World) residentBBSEventsBusy(now time.Time) bool {
 func residentBBSEventText(event *ResidentBBSEvent) string {
 	place := fmt.Sprintf("%s (%d,%d)", strings.TrimSpace(event.FloorName), event.X, event.Y)
 	switch event.Kind {
+	case fareCompletionEvent:
+		return "筹款后接回并完成" + event.Target
 	case campEvent:
 		return fmt.Sprintf("练宠：在%s带%s", place, event.Target)
 	case ResidentBBSEventBossHelp:
