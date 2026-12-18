@@ -694,7 +694,7 @@ func (w *World) bagJunk(e *entity, slot int, keep []activities.ContractItem) *da
 	def := w.aiTradeItem(e, slot)
 	// This path sells the entire slot. Apply the same personal reserve
 	// at quotation and checkout, including plans acquired on the way.
-	if def != nil && isResident(e) && w.residentLedgerMode() == residentLedgerOn && personalMaterial(def.ID) && !w.spareGatheringMaterial(e, slot) {
+	if def != nil && isResident(e) && w.residentLedgerMode() == residentLedgerOn && personalMaterial(def.ID) && !w.spareMaterialForSale(e, slot, true) {
 		return nil
 	}
 	if def == nil || e.inv[slot].QuestReward || def.Type == data.ItemWares || data.EquipSlot(def.Type) >= 0 || isBattleRecovery(def) ||

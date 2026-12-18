@@ -82,3 +82,26 @@ func TestResidentEggIngredient(t *testing.T) {
 		t.Error("simulation panic")
 	}
 }
+
+func TestResidentEggIngredientSupplySale(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		_, e, _, _ := bagFullResident(t, w)
+		w.aiActors.workLedger = residentLedgerOn
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(g.Items[1583])
+		}
+		gold := e.char.Gold
+		if !w.startResidentBagRemedy(e, 3, "卖多余双星藻") {
+			t.Error("no sale")
+			return
+		}
+		runResidentSupply(t, w, e)
+		if w.freeBagSlots(e) != 3 || e.char.Gold <= gold || e.inv[data.EquipSlots] == nil {
+			t.Errorf("sale free=%d delta=%d", w.freeBagSlots(e), e.char.Gold-gold)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("simulation panic")
+	}
+}
