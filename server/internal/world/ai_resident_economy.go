@@ -271,6 +271,12 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 			supply[def.ID] += item.count()
 		}
 	}
+	var keep [data.ItemSlots]int
+	if stock > residentMeatReserve && shortfall <= 0 && w.freeBagSlots(e) >= 8 && floor == e.aiActor.resident.circuit.marketFloor {
+		if pet := w.campSupplyPet(e); pet != nil {
+			_, _, keep = w.campRationStock(e, pet)
+		}
+	}
 	var best residentShopOffer
 	spaceSlot := -1
 	if meatReserve == residentMeatReserve && floor == e.aiActor.resident.circuit.marketFloor {
@@ -329,7 +335,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 			if sellOneCure && price >= shortfall {
 				excess = 1
 			}
-			count := min(item.count(), excess, (maxGold(e.char.Trans)-1-e.char.Gold)/price)
+			count := min(item.count()-keep[slot], excess, (maxGold(e.char.Trans)-1-e.char.Gold)/price)
 			if meat && meatReserve < residentMeatReserve {
 				count = min(count, max(stock-residentMeatReserve, (shortfall+price-1)/price))
 			}

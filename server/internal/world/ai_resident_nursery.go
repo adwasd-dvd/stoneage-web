@@ -906,6 +906,9 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 			return false
 		}
 		if e.floor == fishingVillage {
+			if w.startMountCampSupply(e, pet) {
+				return true
+			}
 			npc := w.fishingTrainingTransport()
 			if npc == nil || !w.stepResidentTrainingTransport(e, npc, stop) {
 				return false
@@ -1408,7 +1411,7 @@ func (w *World) residentMountCamp(e *entity, slot int) (trainingTransportStop, b
 	r, pet := e.aiActor.resident, w.petAt(e, slot)
 	none := trainingTransportStop{}
 	if pet == nil || pet.Level < 34 || pet.Level >= e.char.Level || !w.Rules.ShareExp || w.Rules.EncounterRate <= 0 ||
-		w.game.Battle == nil || r.circuit != &fishingCircuit || e.aiActor.owner != nil || e.party != nil || e.bus != nil ||
+		w.game.Battle == nil || r.circuit == nil || r.circuit.villageFloor != fishingVillage || e.aiActor.owner != nil || e.party != nil || e.bus != nil ||
 		r.returning || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || r.abuPracticePet != nil ||
 		r.trainingRoute != nil || r.nativeRouteID != "" || !w.residentTrainingTransportReady(e) ||
 		!w.residentBattlePetAvailable(e, slot) || w.petLoyalty(e, pet) < residentSafeBattleLoyalty ||

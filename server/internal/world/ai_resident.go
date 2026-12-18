@@ -73,6 +73,7 @@ type aiResident struct {
 	mountHunt                        residentMountHunt
 	nextPetMarket                    time.Time
 	nextGearSupply, nextEnergySupply time.Time
+	nextCampSupply                   time.Time
 	// pendingSupply hands the planner's order to the resupply script as it
 	// starts; nextSupplyRetry spaces out runs after one that did not finish.
 	pendingSupply                                *playerAssistSupply

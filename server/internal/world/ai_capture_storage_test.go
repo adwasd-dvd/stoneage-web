@@ -253,7 +253,9 @@ func testCaptureStorageAt(t *testing.T, start arrivalTarget, checkSelection func
 		t.Fatal("missing green turtle route")
 	}
 	r := e.aiActor.resident
-	r.circuit = &samugirCircuit
+	if start.floor != fishingVillage {
+		r.circuit = &samugirCircuit
+	}
 	w.aiActors.adaptiveTraining = true
 	now := w.now()
 	w.now = func() time.Time { return now }
@@ -556,7 +558,9 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 	testCaptureStorageAt(t, arrivalTarget{floor: 2000, x: 64, y: 58}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
 		e.char.Sprite = 100005
 		r := e.aiActor.resident
-		r.circuit = &fishingCircuit
+		if r.circuit.villageFloor != fishingVillage {
+			t.Fatal("expected fishing resident")
+		}
 		p := w.aiActors.scripts[jiajiaMountFlight]
 		if p == nil {
 			t.Fatal("missing flight")
@@ -770,28 +774,15 @@ func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time)
 		t.Fatal("ignored recent loss")
 	}
 	r.downGuard.blocked = nil
-	var food *data.ItemDef
-	for _, d := range w.game.Items {
-		if residentMeat(d) && argNum(d.Argument, "体", 0) >= 150 && (food == nil || d.ID < food.ID) {
-			food = d
-		}
+	gold := e.char.Gold
+	o := w.campSupplyOffer(e, pet)
+	if o.shop == nil || o.good.def.ID != 1501 || o.count != campDoses || w.countItem(e, 1501) != 0 {
+		t.Fatalf("bad quote %+v free=%d", o, w.freeBagSlots(e))
 	}
-	if food == nil {
-		t.Fatal("missing field ration")
-	}
-	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if e.inv[i] == nil {
-			e.inv[i] = w.newItem(food)
-			if w.countItem(e, food.ID) >= 18 {
-				break
-			}
-		}
-	}
-	beforeFood := w.countItem(e, food.ID)
+	checkCampSupplyLimits(t, w, e, pet, o)
 	old := e.pets.Battle
 	r.intent, r.nextIntent = residentIntent{}, time.Time{}
-	checks := 0
-	xp := pet.Exp
+	decisions, purchased, spent, orders := 0, 0, 0, 0
 	for range 2500 {
 		*now = now.Add(200 * time.Millisecond)
 		e.stepTokens = 2
@@ -804,26 +795,28 @@ func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time)
 		if pet.Level > 55 {
 			break
 		}
+		previous := r.intent.Until
+		before, cash := w.countItem(e, 1501), e.char.Gold
+		w.maintainAIActorMount(e)
 		w.improveResidentBattlePet(e)
-		if !now.Before(r.intent.Until) {
-			checks++
-			if w.chooseResidentIntent(e) || r.intent.Goal != "pet" {
-				t.Fatalf("changed goal at %d after %d XP: %s %s", e.floor, pet.Exp, r.intent.Goal, r.intent.Reason)
-			}
-		}
 		if e.floor == fishingVillage && e.pets.Battle != old {
 			t.Fatal("early swap")
 		}
-		if !w.stepResidentSelectedSkill(e) {
-			t.Fatalf("failed step %d/%d/%d %s battle=%d active=%v intent=%s offer=%d", e.floor, e.x, e.y, e.aiActor.goal, e.pets.Battle, r.practicePet == pet, r.intent.Goal, w.residentPetPracticeOffer(e))
+		w.stepAIResident(e)
+		w.observeResidentWorkLedger(e)
+		if r.intent.Goal == "pet" && r.intent.Until.After(previous) {
+			decisions++
+		}
+		if delta := w.countItem(e, 1501) - before; delta > 0 && e.floor == r.circuit.clinicFloor {
+			orders++
+			purchased += delta
+			spent += cash - e.char.Gold
 		}
 	}
-	t.Logf("camp %s at %d/%d/%d level %d xp %d -> %d, pet HP %d, battle %d", stop.name, e.floor, e.x, e.y, pet.Level, xp, pet.Exp, pet.HP, e.pets.Battle)
-	if checks < 2 || e.floor != stop.floor || e.pets.Battle != 4 || pet.Level != 56 || beforeFood <= w.countItem(e, food.ID) {
-		t.Fatal("no native level-up with recovery")
+	t.Logf("camp %s at %d/%d/%d level %d xp %d HP %d battle %d pet decisions %d orders %d bought %d spent %d total %d stock %d", stop.name, e.floor, e.x, e.y, pet.Level, pet.Exp, pet.HP, e.pets.Battle, decisions, orders, purchased, spent, gold-e.char.Gold, w.countItem(e, 1501))
+	if decisions < 2 || e.floor != stop.floor || e.pets.Battle != 4 || pet.Level != 56 || orders != 1 || purchased != o.count || spent != purchased*o.good.price || w.countItem(e, 1501) >= purchased {
+		t.Fatal("missing native level-up or field recovery")
 	}
-	t.Logf("food %s used %d", food.Name, beforeFood-w.countItem(e, food.ID))
-	t.Logf("target exp %d, decisions %d", w.game.Battle.NextLevelExp(55), checks)
 	r.petChoiceRoom = &battleRoom{pvp: true}
 	if _, ok := w.residentMountCamp(e, 4); ok {
 		t.Fatal("camp practice in PvP")
@@ -844,4 +837,64 @@ func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time)
 	}
 	r.returning, r.petChoiceRoom = false, nil
 	r.intent = residentIntent{}
+}
+
+func checkCampSupplyLimits(t *testing.T, w *World, e *entity, pet *Pet, o residentSupplyPurchase) {
+	t.Helper()
+	r := e.aiActor.resident
+	gold, bag := e.char.Gold, e.inv
+	line := supplyLine{category: supplyCamp, campPet: pet, shop: o.shop, good: o.good, count: o.count}
+	count := func() int {
+		n, why := w.supplyLineCount(e, r.circuit, line)
+		if why != "" {
+			t.Fatal(why)
+		}
+		return n
+	}
+	e.char.Gold = w.residentProtectedGold(e) + o.good.price*8
+	if count() != 1 {
+		t.Fatal("quote did not shrink with budget")
+	}
+	e.char.Gold = w.residentProtectedGold(e)
+	if count() != 0 {
+		t.Fatal("spent emergency reserve")
+	}
+	e.char.Gold = gold
+	r.returning = true
+	if count() != 0 {
+		t.Fatal("stale trip")
+	}
+	r.returning = false
+	e.inv = &inventory{}
+	for i := range campDoses {
+		e.inv[data.EquipSlots+i] = w.newItem(o.good.def)
+	}
+	if count() != 0 {
+		t.Fatal("restocked despite existing medicine")
+	}
+	for i := data.EquipSlots; i < data.ItemSlots-8; i++ {
+		e.inv[i] = w.newItem(w.game.Items[2344])
+	}
+	if w.campSupplyOffer(e, pet).shop != nil {
+		t.Fatal("spent reserved loot slots")
+	}
+	e.inv = &inventory{}
+	for i := range campDoses {
+		e.inv[data.EquipSlots+i] = w.newItem(w.game.Items[2347])
+	}
+	if q := w.campSupplyOffer(e, pet); q.count <= 0 || q.count >= campDoses {
+		t.Fatalf("ignored meat strength: %d", q.count)
+	}
+	if sale := w.residentMeatOffer(e, r.circuit.marketFloor, false); sale.shop != nil {
+		t.Fatal("sold practice rations")
+	}
+	e.inv[data.EquipSlots+campDoses] = w.newItem(w.game.Items[2344])
+	if sale := w.residentMeatOffer(e, r.circuit.marketFloor, false); sale.shop == nil || sale.slot != data.EquipSlots+campDoses {
+		t.Fatalf("did not sell the weakest surplus: %+v", sale)
+	}
+	e.char.Gold = 0
+	if sale := w.residentMeatOffer(e, r.circuit.marketFloor, false); sale.shop == nil || sale.batchTotal <= sale.total {
+		t.Fatal("blocked emergency sale")
+	}
+	e.char.Gold, e.inv = gold, bag
 }
