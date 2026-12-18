@@ -1423,6 +1423,11 @@ def planner_totals(reported, line_count):
                            withdrawn=sum(m["supplies_withdrawn"] for m in supplies),
                            failed=sum(m["supply_failed"] for m in supplies),
                            gold=sum(m["supply_gold"] for m in supplies)) if supplies else None
+    # The planner records exactly one reason per stale call. Only a reply
+    # can reach option revalidation, so these reasons must be zero before it.
+    state = ("event", "floor", "life", "goal", "intent_until", "busy")
+    options = ("wish", "action", "supply_need", "supply_quote", "training_quote")
+    reasons = dict.fromkeys(("lines", "before", "after") + options, 0)
     floors, rechecks = [], []
     for m in models:
         before, after = m.get("stale_before_callback"), m.get("stale_after_callback")
@@ -1431,12 +1436,23 @@ def planner_totals(reported, line_count):
         moved = before["floor"] + after["floor"]
         if not moved <= m["stale"] <= m["calls"]:
             continue
+        if (valid(before, state + options) and valid(after, state + options)
+                and not any(before[k] for k in options)):
+            pre = sum(before[k] for k in state)
+            post = sum(after[k] for k in state + options)
+            if pre + post == m["stale"]:
+                reasons["lines"] += 1
+                reasons["before"] += pre
+                reasons["after"] += post
+                for k in options:
+                    reasons[k] += after[k]
         floors.append((before["floor"], after["floor"]))
         # Both counters use omitempty. Only a reported queue establishes
         # support on this line and lets us interpret omitted sends as zero.
         queued, sent = m.get("floor_rechecks_queued"), m.get("floor_rechecks_sent", 0)
         if type(queued) is int and type(sent) is int and 0 <= sent <= queued <= moved:
             rechecks.append((queued, sent))
+    total["stale_reasons"] = reasons if reasons["lines"] else None
     total["floor_stale"] = dict(lines=len(floors), before=sum(b for b, _ in floors),
                                 after=sum(a for _, a in floors)) if floors else None
     total["floor_rechecks"] = dict(lines=len(rechecks), queued=sum(q for q, _ in rechecks),
