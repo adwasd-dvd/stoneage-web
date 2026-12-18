@@ -56,7 +56,7 @@ func (w *World) appendKatanHunts(entries []proto.AssistScript, e *entity) []prot
 			}
 		}
 		if !k.at(e) {
-			if !atSite && w.fishCandidateBlock(e, k) == "" && (e.floor != 200 || k.floor == 200) {
+			if (!atSite || w.hasOtherFish(e, k)) && w.fishCandidateBlock(e, k) == "" {
 				entries = append(entries, w.fishSiteEntry(e, k))
 			}
 			continue

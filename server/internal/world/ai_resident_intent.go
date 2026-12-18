@@ -755,6 +755,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bestQuest = residentChoice{"quest", "向卡坦交付本次委托的两只 25 级恐龙", 3.6}
 		}
 	}
+	if bestQuest.value < katanSecondValue && w.katanSamTrip(e) != nil {
+		bestQuestID = katanCrossing
+		bestQuest = residentChoice{"quest", "带上已捕的任务鱼，经萨村去海底洞窟抓另一只鱼", katanSecondValue}
+	}
 	if bestQuest.value < katanSecondValue && w.katanFlightSlot(e) >= 0 {
 		bestQuestID = katanDeparture
 		bestQuest = residentChoice{"quest", "用奇喀喀羽毛出发，捉第二批克邦凯斯", katanSecondValue}

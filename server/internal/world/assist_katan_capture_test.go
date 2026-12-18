@@ -8,11 +8,14 @@ import (
 	"time"
 )
 
-func TestPlayerKatanCapture(t *testing.T) {
+func TestPlayerKatanCapture(t *testing.T)  { testKatanPlayer(t, false) }
+func TestPlayerKatanCrossing(t *testing.T) { testKatanPlayer(t, true) }
+func testKatanPlayer(t *testing.T, cross bool) {
 	if len(katanHunts) != 4 {
 		t.Fatal(len(katanHunts))
 	}
 	for _, k := range katanHunts {
+
 		t.Run(k.pet, func(t *testing.T) {
 			w, db := setupQuestChains(t)
 			c := newChar(t, db, "fish", k.floor, k.x, k.y)
@@ -106,6 +109,10 @@ func TestPlayerKatanCapture(t *testing.T) {
 					t.Error("reload", count)
 					return
 				}
+				if cross {
+					checkFishCrossing(t, w, e, cl, k, &now)
+					return
+				}
 				checkKatanAbu(t, w, e, k, &now)
 			})
 			if w.Panics() != 0 {
@@ -181,5 +188,52 @@ func captureKatanFish(t *testing.T, w *World, e *entity, cl *fakeClient, k katan
 	}
 	if task.state != "done" || !task.capture.caught {
 		t.Error("catch", task.state, task.detail)
+	}
+}
+
+func checkFishCrossing(t *testing.T, w *World, e *entity, cl *fakeClient, k katanCatch, now *time.Time) {
+	t.Helper()
+	route := airlineFishSam
+	if k.floor == 10201 {
+		route = airlineFishQika
+	}
+	dest, _ := katanSite(route, k.temp <= 222)
+	cmd := proto.AssistTaskControl{ID: dest.siteID()}
+	if task, _ := w.startAssistTask(e, cmd); task != nil {
+		t.Error("no pass")
+		return
+	}
+	slot := w.addItem(e.inv, w.newItem(w.game.Items[2422]))
+	var listed bool
+	for _, entry := range w.appendKatanHunts(nil, e) {
+		if entry.ID == cmd.ID && entry.Reason == "" {
+			listed = true
+		}
+	}
+	task, r := w.startAssistTask(e, cmd)
+	if !listed || task == nil {
+		t.Error("missing crossing", r)
+		return
+	}
+	seen := map[int]bool{}
+	gold, free, pass := e.char.Gold, e.pets.freeCount(), e.inv[slot]
+	for steps := 0; steps < 3600 && task.state == "running"; steps++ {
+		seen[e.floor] = true
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		if e.fight != nil {
+			doctorTransitBattle(t, w, e)
+			w.battleDone(e, e.battleScreenSeq)
+			continue
+		}
+		w.tickPlayerAssistTasks()
+	}
+	if task.state != "done" || !dest.at(e) || !seen[10203] || !seen[10202] || gold != e.char.Gold || e.inv[slot] != pass || e.pets.freeCount() != free || e.fight != nil {
+		t.Error("cross", task.state, task.detail, seen, e.floor, e.x, e.y)
+		return
+	}
+	captureKatanFish(t, w, e, cl, dest, now)
+	if e.pets.freeCount() != free-1 || w.fishCandidateBlock(e, k) == "" || w.fishCandidateBlock(e, dest) == "" {
+		t.Error("pair")
 	}
 }

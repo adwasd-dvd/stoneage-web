@@ -496,6 +496,98 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	if fish == nil || fish.TempNo != 221 || !fish.KatanCatch || fish.Owner != back.char.ID || back.pets.freeCount() != 1 || after.countItem(back, 2607) != 1 || back.aiActor.resident.ledger.GiftStage == nil || other == nil || other.temp != 222 || after.katanTarget(back, after.aiActors.scripts[airlineFishPrepared]) != nil {
 		t.Fatal("second hunt state lost on reload")
 	}
+	checkKatanCrossing(t, after, back, fish)
+}
+
+func checkKatanCrossing(t *testing.T, after *World, back *entity, fish *Pet) {
+	t.Helper()
+	after.Rules.ShareExp = true
+	after.rnd = rand.New(rand.NewPCG(234, 222))
+	now := after.now()
+	after.now = func() time.Time { return now }
+	gold := back.char.Gold
+	if after.katanSamTrip(back) == nil || after.hasItem(back, 13041) || after.hasItem(back, 13061) || after.hasItem(back, 2422) {
+		t.Fatal("missing transfer or unexpected tickets")
+	}
+	r := back.aiActor.resident
+	savedTrial := r.nextScriptTrial
+	r.nextScriptTrial = now.Add(time.Minute)
+	if after.stepKatanCrossing(back) || back.char.Gold != gold {
+		t.Fatal("paid during cooldown")
+	}
+	r.nextScriptTrial = savedTrial
+	fish.KatanCatch = false
+	if after.stepKatanCrossing(back) {
+		t.Fatal("personal fish started trip")
+	}
+	fish.KatanCatch = true
+	back.char.Gold = 0
+	if after.stepKatanCrossing(back) {
+		t.Fatal("unfunded trip")
+	}
+	back.char.Gold = gold
+	owner := fish.Owner
+	fish.Owner = 0
+	if after.stepKatanCrossing(back) {
+		t.Fatal("unowned fish started trip")
+	}
+	fish.Owner = owner
+	if back.floor != 200 {
+		t.Fatal("moved on refusal")
+	}
+	seen := map[int]bool{}
+	purchased, landed := false, false
+	var hunt *residentScriptRun
+	for step := 0; step < 1500; step++ {
+		now = now.Add(time.Second)
+		if ft := back.fight; ft != nil {
+			after.aiBattleCommands(back)
+			after.resolveTurn(ft.room)
+		} else {
+			back.stepTokens = StepBurst
+			after.maintainAIActorMount(back)
+			after.improveResidentBattlePet(back)
+			if back.assistTask != nil {
+				after.advanceAssistTask(back, back.assistTask)
+			}
+			after.stepAIResident(back)
+		}
+		seen[back.floor] = true
+		if back.floor == 2000 && after.countItem(back, 13041) == 1 && back.char.Gold == gold-7500 {
+			purchased = true
+		}
+		if purchased && back.floor == 1000 && !after.hasItem(back, 13041) {
+			landed = true
+		}
+		if run := back.aiActor.resident.script; hunt == nil && run != nil && run.entryID == airlineFishSam {
+			hunt = run
+		}
+		if back.fight == nil && back.pets.freeCount() == 0 {
+			break
+		}
+	}
+	if !seen[2006] || !seen[1100] || !landed || back.floor != 10201 || hunt == nil || !hunt.huntCaught || hunt.huntAttempts == 0 || after.Panics() != 0 || after.petAt(back, 0) != fish {
+		t.Fatalf("incomplete crossing maps=%v purchased=%t landed=%t free=%d", seen, purchased, landed, back.pets.freeCount())
+	}
+	after.saveAIActor(back)
+	if !after.Flush(8 * time.Second) {
+		t.Fatal("save pair")
+	}
+	final := New(after.game, after.db, slog.Default(), 1)
+	defer close(final.fam.saves)
+	defer close(final.saves)
+	defer final.Flush(8 * time.Second)
+	saved := reloadKatanResident(t, after, back, false, final)
+	for i, temp := range []int{221, 222} {
+		p := final.petAt(saved, i)
+		if p == nil || p.TempNo != temp || !p.KatanCatch || p.Owner != saved.char.ID {
+			t.Fatal("missing catch", temp)
+		}
+	}
+	receipt, valid := final.katanReceipt(saved)
+	if !valid || receipt == nil || saved.aiActor.resident.ledger.GiftStage == nil || final.countItem(saved, 13066) != 1 || final.hasItem(saved, 13041) || saved.char.Gold != gold-7500 {
+		t.Fatal("lost receipt, pending gift or fare")
+	}
 }
 
 func reloadKatanResident(t *testing.T, practice *World, trained *entity, stored bool, w *World) *entity {
