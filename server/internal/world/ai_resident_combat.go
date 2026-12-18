@@ -268,6 +268,14 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
 	}
+	// Seeking a training spot can lead to a walk back to the village.
+	// Only the active solo return leg is travel, never the field itself.
+	if r.training.gateLayover && e.floor == fishingOutskirts && r.circuit != nil &&
+		r.destination == r.circuit.returnVillage[r.doorOffset] && !r.returning &&
+		r.trainingRoute == nil && r.nativeRouteID == "" && r.script == nil && r.sharedAssist == nil && e.assistTask == nil &&
+		e.party == nil && len(room.members) == 1 && room.practiceArea != nil && !residentHasFreight(e) {
+		return true
+	}
 	if r.freightWalkHome || r.returning && (r.jiajiaCrystalRetreat != nil ||
 		w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
