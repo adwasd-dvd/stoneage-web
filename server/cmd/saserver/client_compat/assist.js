@@ -1028,7 +1028,7 @@ export function taskChoices(catalog, handoffs = []) {
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
       : walkHint || (target && group.mainHint) || (group.handoff === "seal" && handoffHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
-      ? (group.handoff === "katan-fish" ? advice.hint + " " : "") + "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后可手动捉鱼。" +
+      ? (group.handoff === "katan-fish" ? advice.hint + " " : "") + "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
         (choices.has(preparedFish) ? "奇喀喀备羽毛路线缺少时可花 2000 石币补一根，已有单人或集体羽毛就跳过。" : "") +
         (fishStarts.includes("奇喀喀") ? "奇喀喀外有 15–17 级克邦凯斯和邦恩吉。" : "") +
         (fishStarts.some(v => v !== "奇喀喀") ? "洞内有 18–22 级加克拉和加格。" : "") +
