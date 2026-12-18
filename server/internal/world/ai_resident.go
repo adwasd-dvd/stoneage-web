@@ -18,6 +18,7 @@ const (
 )
 
 type aiResident struct {
+	mmSocket                                                        *mmSocketTrip
 	katanTalk                                                       sceneryTalk
 	kelTalk                                                         sceneryTalk
 	forestTalk, qinuiTalk, quarryTalk, doorTalk, mineTalk, poolTalk sceneryTalk
@@ -365,7 +366,7 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
 	// use and the 2.5-hour penalty does not wait (#584).
-	if w.feedResidentEgg(e) {
+	if w.feedResidentEgg(e) || w.stepMMSocketTrip(e) {
 		return
 	}
 	// After the crystal exchange a training recall during NPC cooldown

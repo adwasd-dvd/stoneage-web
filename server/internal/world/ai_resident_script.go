@@ -281,7 +281,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	}
 	for _, p := range programs {
 		// Residents reach this spot through their own risk-scored practice bid.
-		if mmPracticeWalk(p.ID) {
+		if mmPracticeWalk(p.ID) || p.ID == mmSocketWalk {
 			continue
 		}
 		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
@@ -820,6 +820,9 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	}
 	if run.arrival != nil {
 		w.aiActors.arrivals.record(run, complete && useful)
+		if s, ok := mmHunts[run.entryID]; ok && complete && useful && run.arrival.item == s.Item && run.arrival.at(e) && run.arrival.done(w, e, run) {
+			r.mmSocket = &mmSocketTrip{actor: e, hunt: s, until: w.now().Add(time.Minute)}
+		}
 		if complete && useful && run.arrival.item != 0 && run.arrival.done(w, e, run) && r.workLedger != nil {
 			for i := range r.workLedger.Blocked {
 				b := &r.workLedger.Blocked[i]

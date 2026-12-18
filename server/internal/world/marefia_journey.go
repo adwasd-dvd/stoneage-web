@@ -16,6 +16,12 @@ const mmKelPractice = "mm-journey-kel-practice"
 
 func (w *World) withMarefiaJourney(programs []*activities.Script) []*activities.Script {
 	n := len(programs)
+	w.classicWalkBuilder(&programs, "MM · ", "渔村羽毛落点到祖母，手动核对消耗后再镶嵌")(mmSocketWalk, "渔村祖母镶嵌灵石", fishingVillage, []classicWalkPoint{{64, 58, 0}, {48, 48, 0}})
+	if len(programs) > n {
+		programs[n].Folder = "玛蕾菲雅 › 灵石"
+		programs[n].Purpose = "仅带路到渔村（49,47）祖母旁。预览返程后再确认用票，镶嵌消耗一颗灵石，由你手动对话，结果随机。"
+	}
+	n = len(programs)
 	w.classicWalkBuilder(&programs, "MM · ", "柯尔克解限后从村内进入坑道第三层，抵达练宠点停止")(mmKelPractice, "20–24 级 · 柯尔克到坑道练宠点", 1200, []classicWalkPoint{
 		{48, 37, 0}, {kelPracticeExit.x, kelPracticeExit.y, kelPracticeExit.exitFloor}, {kelPracticeAnchor.x, kelPracticeAnchor.y, 0},
 	})
@@ -50,6 +56,11 @@ func journeyPet(e *entity) (int, *Pet, string) {
 
 // Rebuild from native pet state. A finished walk is never evidence of a cap change.
 func (w *World) marefiaJourney(e *entity) (string, string) {
+	return w.mmJourneyChoice(e, true)
+}
+
+// An optional stone return must not veto an explicitly selected practice walk.
+func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	if e.pets == nil || e.inv == nil {
 		return "", "请先读取宠物和背包。"
 	}
@@ -73,6 +84,15 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	progress := fmt.Sprintf("MM %d/%d · ", m.Level, m.LimitLevel)
 	if m.Level >= 65 {
 		progress += mmStoneProgress(m) + w.mmStoneNext(e, m)
+		if offerReturn && w.mmPlayerReturn(e) {
+			return mmSocketWalk, progress + "选回渔村，核对羽毛后确认。落地再点按进度继续。"
+		}
+		if offerReturn && e.floor == fishingVillage && w.importedAssistRoutes[mmSocketWalk].script != nil && w.mmPlayerStone(e) != 0 {
+			if max(abs(e.x-49), abs(e.y-47)) <= 1 {
+				return "", progress + "已在祖母旁，请手动对话。"
+			}
+			return mmSocketWalk, progress
+		}
 	}
 	if m.Level >= 79 {
 		return "", progress + w.petCaveAdvice(e)

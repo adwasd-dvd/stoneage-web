@@ -198,6 +198,7 @@ test("MM stones show hunting sites without promising a ride or a guaranteed roll
   assert.equal(find("二代玛蕾菲雅吃石").length,4);
   assert.equal(find("#19627？")[0],find("火灵石")[0]);
   assert.equal(find("灵石哪里打？").length,4);
+  assert.match(find("水灵石")[0].text, /67,62.*13062.*2000 石币.*回村.*手动镶嵌/);
   assert.equal(find("火灵石哪里打")[0], find("#19631")[0]);
   assert.match(find("#19627")[0].text, /30001.*红人龙.*攻击.*19624.*15%.*祖母.*1\/9/);
   assert.deepEqual(find("满石").map(r => r.script), ["mm-stone-earth","mm-stone-water","mm-stone-fire","mm-stone-wind"]);

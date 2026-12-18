@@ -398,7 +398,7 @@ func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyw
 				return assistReasonUnavailable, "居民根据战力和补给自行选择练宠地点。"
 			}
 		}
-		if id, hint := w.marefiaJourney(e); id != d.program.ID {
+		if id, hint := w.mmJourneyChoice(e, false); id != d.program.ID {
 			return assistReasonUnavailable, hint
 		}
 	}

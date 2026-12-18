@@ -46,6 +46,18 @@ func TestMarefiaHuntRoad(t *testing.T) {
 				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 500, 300, 300, 160
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.char.Gold = 1000
+				e.setEventDone(69)
+				e.setEventDone(70)
+				p := w.petFromEnemy(g.Battle.Enemies[1479])
+				p.Owner = e.char.ID
+				p.Level, p.LimitLevel = 65, 70
+				p.Alloc = [4]int{40, 40, 40, 40}
+				w.addPet(e, p)
+				w.petsChanged(e)
+				e.inv[10] = w.newItem(g.Items[13062])
+				for i := 11; i <= 13; i++ {
+					e.inv[i] = w.newItem(g.Items[1506])
+				}
 			})
 			var task *playerAssistTask
 			var now time.Time
@@ -149,12 +161,42 @@ func TestMarefiaHuntRoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.Enter(saved, cl)
+			entry := gapEntry(t, w, cl, id, mmSocketWalk)
+			hub := false
+			for _, gap := range entry.Gaps {
+				if gap.Kind == "return_hub" {
+					hub = true
+				}
+			}
+			if !hub {
+				t.Errorf("catalog no return hub: %s %+v", entry.Reason, entry.Gaps)
+			}
 			w.Do(func() {
 				e := w.players[id]
 				if !w.hasItem(e, s.Item) || !w.hasItem(e, 19624) {
 					t.Error("missing stone or necklace after relog")
 				}
+				for i := 11; i <= 13 && e.char.HP >= 0 && e.char.HP*4 < w.stats(e).MaxHP*3; i++ {
+					w.itemUse(e, i, 0)
+				}
 			})
+			checkPlayerMMReturn(t, w, id, cl, s)
+			if t.Failed() {
+				return
+			}
+			classicWalkReplay(t, w, id, 1000)(mmSocketWalk, 2000, 48, 48)
+			grandma := findNPC(t, w, "ExChangeMan", "king/event69_7")
+			var before int
+			w.Do(func() { before = w.countItem(w.players[id], s.Item) })
+			talkThrough(w, cl, id, grandma)
+			w.Leave(id, cl)
+			flushSaves(w)
+			saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Enter(saved, cl)
+			w.Do(func() { checkMMSocketResult(t, w, w.players[id], s, before) })
 		})
 	}
 }
@@ -184,7 +226,7 @@ func TestMarefiaHuntResident(t *testing.T) {
 					e.pets = parsePets("")
 					p := w.petFromEnemy(g.Battle.Enemies[1479])
 					p.Owner = e.char.ID
-					p.Level = 65
+					p.Level, p.LimitLevel = 65, 70
 					p.Alloc = [4]int{40, 40, 40, 40}
 					w.addPet(e, p)
 					for _, flag := range []int{4, 69, 70} {
@@ -199,7 +241,7 @@ func TestMarefiaHuntResident(t *testing.T) {
 					if s.needsGrowth(e) || s.wanted(w, e) {
 						t.Error("past feeding limit")
 					}
-					p.Level = 65
+					p.Level, p.LimitLevel = 65, 70
 					p.Alloc[s.stat] = 50
 					if s.wanted(w, e) {
 						t.Error("full growth still wanted")
@@ -222,6 +264,7 @@ func TestMarefiaHuntResident(t *testing.T) {
 						e.inv[10] = w.newItem(g.Items[s.Item])
 						before = 1
 					}
+					e.inv[11] = w.newItem(g.Items[13062])
 					choice, score := w.residentScriptOffer(e, w.residentDecisionState(e))
 					if choice == nil || choice.ID != key {
 						got := "none"
@@ -272,6 +315,64 @@ func TestMarefiaHuntResident(t *testing.T) {
 					if collected && s.wanted(w, e) {
 						t.Error("already has spare")
 					}
+					if !collected {
+						if r.mmSocket != nil {
+							t.Error("flight after empty hunt")
+						}
+						return
+					}
+					if r.mmSocket == nil {
+						t.Error("no socket trip")
+						return
+					}
+					// A protected ticket must cancel the follow-up before spending.
+					trip := r.mmSocket
+					e.inv[11].QuestReward = true
+					if w.stepMMSocketTrip(e) || r.mmSocket != nil || e.floor != s.Floor || w.countItem(e, 13062) != 1 {
+						t.Error("spent protected ticket")
+					}
+					e.inv[11].QuestReward = false
+					r.mmSocket = trip
+					trip.until = now
+					if w.stepMMSocketTrip(e) || r.mmSocket != nil || w.countItem(e, 13062) != 1 {
+						t.Error("expired return")
+					}
+					trip.until = now.Add(time.Minute)
+					r.mmSocket = trip
+					previous := e.inv[14]
+					e.inv[14] = w.newItem(g.Items[2609])
+					if w.stepMMSocketTrip(e) || r.mmSocket != nil || !w.hasItem(e, 2609) || !w.hasItem(e, 13062) {
+						t.Error("unsafe warp")
+					}
+					e.inv[14] = previous
+					r.mmSocket = trip
+					for i := 0; i < 100 && r.mmSocket != nil; i++ {
+						now = now.Add(500 * time.Millisecond)
+						e.stepTokens = StepBurst
+						w.stepAIResident(e)
+					}
+					checkMMSocketResult(t, w, e, s, got)
+					snapshot := *e
+					snapshot.inv = parseInventory(a.char.Items)
+					checkMMSocketResult(t, w, &snapshot, s, got)
+					for _, it := range e.inv {
+						if it == nil || !(it.ID >= 19629 && it.ID <= 19632 || it.ID >= 19672 && it.ID <= 19687) {
+							continue
+						}
+						effect := necklaceChange(p, it)
+						old := p.Alloc
+						used := w.feedResidentMarefia(e)
+						if used != (effect.safeGain() > 0) {
+							t.Errorf("wrong feeding choice for %v", effect)
+						}
+						for k, v := range p.Alloc {
+							if v < old[k] || used && v != old[k]+effect[k] || !used && v != old[k] {
+								t.Errorf("unsafe growth %v -> %v", old, p.Alloc)
+							}
+						}
+						t.Logf("necklace=%d effect=%v used=%t", it.ID, effect, used)
+						break
+					}
 				})
 				if t.Failed() {
 					return
@@ -282,4 +383,110 @@ func TestMarefiaHuntResident(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkMMSocketResult(t *testing.T, w *World, e *entity, s stoneHunt, before int) {
+	t.Helper()
+	count := w.countItem(e, s.Pure)
+	for i := range 4 {
+		count += w.countItem(e, 19672+4*(s.Item-19625)+i)
+	}
+	if e.floor != 2000 || max(abs(e.x-49), abs(e.y-47)) > 1 || w.hasItem(e, 13062) || w.countItem(e, s.Item) != before-1 || count != 1 || !w.hasItem(e, 19624) {
+		t.Errorf("after socket %d (%d,%d) reserved=%v tickets=%d stones=%d necklaces=%d", e.floor, e.x, e.y, residentReservesQuestItem(e, 13062), w.countItem(e, 13062), w.countItem(e, s.Item), count)
+	}
+}
+
+func checkPlayerMMReturn(t *testing.T, w *World, id int, cl *fakeClient, s stoneHunt) {
+	t.Helper()
+	send := func(action, plan string) *proto.AssistPlanResult {
+		t.Helper()
+		cl.take()
+		w.AssistPlan(id, proto.AssistPlanReq{Action: action, Parts: []string{mmSocketWalk}, PlanID: plan})
+		result, ok := find[*proto.AssistPlanResult](cl.take())
+		if !ok {
+			t.Fatal("missing plan reply")
+		}
+		return result
+	}
+	var ticket, group *Item
+	w.Do(func() {
+		e := w.players[id]
+		if key, hint := w.marefiaJourney(e); key != mmSocketWalk {
+			t.Errorf("return %s %s", key, hint)
+			return
+		}
+		_, m, _ := journeyPet(e)
+		m.Level = 64
+	})
+	if t.Failed() {
+		return
+	}
+	if send("hub", "").Gap == "" {
+		t.Fatal("preview below 65")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		_, m, _ := journeyPet(e)
+		m.Level = 65
+		// Put a group ticket before the actual fare.
+		ticket = e.inv[10]
+		group = w.newItem(w.game.Items[13042])
+		for i := len(e.inv) - 1; i > 10; i-- {
+			if e.inv[i] == nil {
+				e.inv[i], e.inv[10] = ticket, group
+				return
+			}
+		}
+		t.Error("no space for ticket")
+	})
+	pre := send("hub", "")
+	if pre.Gap != "" || pre.Preview.Ticket == "" {
+		t.Fatalf("preview %+v", pre)
+	}
+	w.Do(func() { ticket.Merged = true })
+	if result := send("confirm-hub", pre.Preview.ID); result.Started || result.Gap == "" {
+		t.Fatal("stale consent")
+	}
+	w.Do(func() { ticket.Merged = false })
+	if result := send("confirm-hub", pre.Preview.ID); result.Started || result.Gap == "" {
+		t.Fatal("replayed confirmation")
+	}
+	pre = send("hub", "")
+	if result := send("confirm-hub", pre.Preview.ID); !result.Started {
+		t.Fatal(result.Gap)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		for i := 0; i < 5 && e.assistTask != nil; i++ {
+			w.tickPlayerAssistTasks()
+		}
+		key, hint := w.marefiaJourney(e)
+		if e.inv[10] != group || w.countItem(e, 13042) != 1 {
+			t.Error("spent group ticket")
+		}
+		if e.floor != 2000 || w.hasItem(e, 13062) || !w.hasItem(e, s.Item) || key != mmSocketWalk {
+			t.Errorf("flight %d %s %s", e.floor, key, hint)
+			if e.assistTask != nil {
+				t.Logf("task %+v", e.assistTask.result())
+			}
+		}
+	})
+}
+
+// Check the published price and landing separately from the staged trip
+// to the departure villages. The merchant and ticket are native handlers.
+func TestMarefiaHuntReturnFare(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "mmfare", 2000, 65, 58)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	w.Do(func() { e := w.players[id]; e.char.Gold = 2000; e.inv = &inventory{} })
+	buyMarinaReturn(t, w, cl, id)
+	w.Do(func() {
+		e := w.players[id]
+		if e.char.Gold != 0 || w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 {
+			t.Error("return fare or destination changed")
+		}
+	})
 }
