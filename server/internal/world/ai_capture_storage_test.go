@@ -587,6 +587,9 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) {
 			t.Fatalf("cannot start: %s", e.aiActor.goal)
 		}
+		if r.script == nil || r.script.ledgerQuest() != "" || !w.suspendResidentScript(e, "途中暂停") || !w.resumeResidentScript(e) || r.script == nil || r.script.travelQuest != jiajiaMountHunt || r.script.ledgerQuest() != "" {
+			t.Fatal("lost mount booking or created quest credit across checkpoint")
+		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		for range 400 {

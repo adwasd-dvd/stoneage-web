@@ -133,7 +133,7 @@ type residentScriptRun struct {
 	ledgerPlanNoted            bool
 	ledgerOutcomeNoted         bool
 	recruitment                *residentRecruitment
-	travelQuest, travelScript  string
+	travelQuest                string
 	walkGear                   walkAccessory
 	activityID                 string
 	activityGrace              bool
@@ -875,13 +875,13 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	if complete && run.cavePets != nil {
 		r.intent.Until, r.nextIntent = w.now(), w.now()
 	}
-	if complete && run.travelScript == jiajiaMountHunt && run.entryID == jiajiaMountFlight && w.transportArrived(e, run.script) {
-		w.resumeMountHunt(e)
-	}
 	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {
-		w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
+		if run.entryID == jiajiaMountFlight && run.travelQuest == jiajiaMountHunt {
+			w.resumeMountHunt(e)
+		} else {
+			w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
+		}
 	}
-	w.saveAIActor(e)
 }
 
 func (w *World) resumeMountHunt(e *entity) {

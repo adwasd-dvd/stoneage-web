@@ -1357,12 +1357,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			w.startResidentScript(e, program)
 			run := e.aiActor.resident.script
-			if objective == jiajiaMountHunt {
-				// Keep transport and capture as separate script ledger entries.
-				run.travelScript = objective
-			} else {
-				run.travelQuest = objective
-			}
+			run.travelQuest = objective
 			if fish != nil {
 				run.fish = fish
 				// Verified hunts can outlast a five-minute trial at world tick speed.
