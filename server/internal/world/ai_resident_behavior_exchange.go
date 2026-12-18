@@ -392,7 +392,7 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
 	stage := r.ledger.GiftStage
-	if stage == nil || r.spendPending || now.Before(r.nextGift) || e.pets.free() < 0 || !w.residentAtExchangeCounter(e) || w.shinzoNeedsLastSlot(e) {
+	if stage == nil || r.spendPending || now.Before(r.nextGift) || e.pets.free() < 0 || !w.residentAtExchangeCounter(e) || w.shinzoNeedsLastSlot(e) || w.rescueNeedsLastSlot(e) {
 		return false
 	}
 	catalog := w.residentPetCatalog()
@@ -449,7 +449,7 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 func (w *World) giveResidentGiftPet(e *entity, offer *residentExchangeOffer, occasion, decider, reason string) bool {
 	p := e.aiActor
 	r := p.resident
-	if p.entity != e || r.ledger.GiftStage == nil || e.busy() || w.shinzoNeedsLastSlot(e) {
+	if p.entity != e || r.ledger.GiftStage == nil || e.busy() || w.shinzoNeedsLastSlot(e) || w.rescueNeedsLastSlot(e) {
 		return false
 	}
 	pet := w.residentLevelOnePet(offer.giftEnemy, e.char.ID)
@@ -713,6 +713,9 @@ func (w *World) checkResidentSpendOffer(e *entity, offer *residentExchangeOffer,
 		}
 	}
 	passed = len(checks)
+	if offer.item == nil && offer.box == nil && w.rescueNeedsLastSlot(e) {
+		return spendBlockPetsFull, passed, "留出最后一个宠位领取龙王奖励"
+	}
 	if claim {
 		if offer.item == nil && offer.box == nil {
 			if e.pets.freeCount() == 1 {
