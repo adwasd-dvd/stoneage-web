@@ -474,6 +474,9 @@ func (w *World) stepAIResident(e *entity) {
 		w.resumeSuppliedActivity(e)
 		return
 	}
+	if w.waitForTransferredFare(e) {
+		return
+	}
 	// A resident that bounced through the village gate waits inside until
 	// its recheck or a change of its own state, before any other plan can
 	// walk it out to the same empty map again (#647).
