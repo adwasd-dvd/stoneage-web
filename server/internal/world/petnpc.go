@@ -170,6 +170,9 @@ func eventPetReturns(p *entity, spec string) ([]int, bool) {
 // exGetPet 是 NPC_EventAddPet：宠物栏满了回 false（原版显示 PetFullMsg）；参数是敌人编号，有 "," 时随机一种；
 // 接下委托（mode 0）给的是任务宠物（CHAR_ENDEVENT = 1），交换（mode 1）给的是一般宠物。
 func (w *World) exGetPet(p *entity, spec string, mode int) bool {
+	return w.exGetPetFrom(p, nil, "", spec, mode)
+}
+func (w *World) exGetPetFrom(p, n *entity, b, spec string, mode int) bool {
 	if p.pets.free() < 0 {
 		return false
 	}
@@ -177,6 +180,7 @@ func (w *World) exGetPet(p *entity, spec string, mode int) bool {
 	if pet == nil {
 		return false
 	}
+	bindResidentKuga(p, n, pet, b)
 	w.exReceivePet(p, pet, mode == 0)
 	w.petsChanged(p)
 	return true
@@ -243,6 +247,7 @@ func (w *World) exAcceptPets(p, n *entity, st exState, b, group string) bool {
 			reward.Owner = p.char.ID
 		}
 		bindHeroRecruit(p, n, reward, b)
+		bindResidentKuga(p, n, reward, b)
 		w.exReceivePet(p, reward, false)
 	}
 	if reward != nil || len(slots) > 0 {

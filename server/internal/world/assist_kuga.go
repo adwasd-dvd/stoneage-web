@@ -99,7 +99,7 @@ func (w *World) kugaAfterEigior(e *entity) string {
 	case e.eventNow(100):
 		return "带 100 级任务古瓜去找雅修（2009，18，45），留一格背包并准备 10 万石币购买尼斯特产。"
 	case e.eventDone(99):
-		return "留一个宠位，去猜谜道场找姆罗伊（830，23，14）领任务古瓜。"
+		return "留一个宠位，去猜谜道场找姆罗伊（810 或 850 的 23，14）领任务古瓜。"
 	default:
 		return "已接取伊吉欧的委托。欧司马（3008，24，13）会收走一只普通古瓜，请自行核对宠位、装备和邮件后确认。"
 	}

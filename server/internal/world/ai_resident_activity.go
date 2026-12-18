@@ -204,7 +204,7 @@ var residentActivities = func() []activities.Plan {
 	if fire != nil && rescue != nil {
 		fire.Travel = append(fire.Travel, rescue.Travel...)
 	}
-	return plans
+	return append(plans, kugaVisitPlan)
 }()
 
 func residentCanRunActivityWithParty(e *entity, id string) bool {
@@ -598,6 +598,21 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 }
 
 func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
+	if plan.ID == kugaVisitID {
+		if e.eventDone(105) {
+			return true
+		}
+		if isResident(e) {
+			if run := e.aiActor.resident.script; run != nil && run.activityID == kugaVisitID {
+				for _, id := range []int{99, 100, 101, 102, 104} {
+					if e.eventDone(id) && !hasFlag(run.entryEvents, id) || e.eventNow(id) && !hasFlag(run.entryActive, id) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
 	if plan.ID == kugaPlan && e.eventNow(99) {
 		return true
 	}
@@ -611,6 +626,9 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
+	if plan.ID == kugaVisitID {
+		return w.kugaVisitStep(e)
+	}
 	step, ok := w.nativeActivityStepWithSubplan(e, plan, true)
 	if !ok && plan.ID == "dark-cave-entry" {
 		return w.petCaveTravel(e)
@@ -1451,6 +1469,17 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	r.nextPetQuest = w.now().Add(2 * time.Second)
 	result := e.captureResidentNPC()
 	result.handIn = residentActivityHandIn(e, plan, step)
+	if plan.ID == kugaVisitID {
+		visit, ok := w.kugaVisitAt(e)
+		if !ok || w.residentActivityNPC(visit.route()) != n {
+			e.residentNPC = nil
+			return false
+		}
+		result.kuga = &visit
+		if visit.event == 99 || visit.event == 102 {
+			result.handIn = residentKugaPet(e, visit.event == 102)
+		}
+	}
 	defer func() {
 		e.residentNPC = nil
 		e.window = nil

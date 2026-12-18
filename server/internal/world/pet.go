@@ -29,7 +29,8 @@ const (
 type Pet struct {
 	fruitEffect addExp // Session-only. _PET_ADD_EXP is disabled, so this never boosts XP.
 
-	HeroRecruit int `json:"heroRecruit,omitempty"` // Original hero-island training event, never inferred from species.
+	KugaRecipient int64 `json:"kugaRecipient,omitempty"`
+	HeroRecruit   int   `json:"heroRecruit,omitempty"` // Original hero-island training event, never inferred from species.
 	// Only a resident capture on the reviewed event 35 hunt may be surrendered automatically.
 	KatanCatch   bool   `json:"katanCatch,omitempty"`
 	CommissionID int64  `json:"commissionId,omitempty"`

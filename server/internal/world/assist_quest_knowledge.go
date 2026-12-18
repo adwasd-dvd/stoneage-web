@@ -36,6 +36,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if name == kugaVisitID {
+		name = kugaPlan
+	}
 	if name == skyQuest || name == darkTrialQuest || skyWalk(name) {
 		if skyWalk(name) && w.importedAssistRoutes[name].script == nil {
 			return nil
