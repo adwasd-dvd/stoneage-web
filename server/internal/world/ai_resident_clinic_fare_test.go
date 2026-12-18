@@ -59,7 +59,34 @@ func TestResidentClinicFare(t *testing.T) {
 				observe()
 				if immediate {
 					if l.Resume == nil {
-						t.Error("unnecessary delay")
+						t.Fatal("unnecessary delay")
+					}
+					if !r.returning {
+						return
+					}
+					w.observeResidentWorkLedger(e) // Initialize observation while still returning.
+					res := l.Resume
+					if res.Tries != 0 || !res.NextTry.IsZero() || w.aiActors.workLedgerStats.ResumeApplied != 0 {
+						t.Errorf("returning consumed an attempt: tries=%d wait=%s", res.Tries, res.NextTry.Sub(*now))
+					}
+					*now = now.Add(15 * time.Second)
+					if mode == "visited" {
+						*now = until
+					}
+					r.returning = false
+					w.observeResidentWorkLedger(e)
+					if mode == "visited" {
+						if l.Resume != nil || w.aiActors.workLedgerStats.ResumeApplied != 0 || w.aiActors.workLedgerStats.ResumeMisses.Deadline != 1 {
+							t.Error("expired return was dispatched or not settled")
+						}
+						return
+					}
+					if l.Resume != res || residentSelectedBid(r.intent).fundedDispatch != res || res.Tries != 1 || w.aiActors.workLedgerStats.ResumeApplied != 1 || !r.intent.Until.Equal(until) {
+						t.Errorf("missed first eligible tick: applied=%d", w.aiActors.workLedgerStats.ResumeApplied)
+					}
+					w.observeResidentWorkLedger(e)
+					if res.Tries != 1 || w.aiActors.workLedgerStats.ResumeApplied != 1 {
+						t.Error("duplicate or missing dispatch")
 					}
 					return
 				}
