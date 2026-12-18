@@ -721,6 +721,7 @@ type ResidentDecisionOutcomeStat struct {
 
 // ResidentDecisionStats is the aggregate marker for the dashboard. Counts only.
 type ResidentDecisionStats struct {
+	TrainingBySource residentTrainingSources `json:"training_by_source,omitzero"`
 	Decisions        uint64                  `json:"decisions"`
 	Obvious          uint64                  `json:"obvious"`
 	Rule             uint64                  `json:"rule"`
@@ -1501,8 +1502,9 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		w.finishResidentExperience(e, experience, now, false, true)
 	} else if experience != nil {
 		stats.Experience.Started++
+		stats.TrainingBySource.forChoice(source).Started++
 	}
-	if experience != nil && source == "experience" {
+	if applied && experience != nil && source == "experience" {
 		stats.Experience.Reused++
 	}
 	switch source {

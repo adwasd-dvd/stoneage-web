@@ -183,6 +183,39 @@ type residentExperienceAttempt struct {
 	spent                float64
 }
 
+// Counts only ledger-tracked training decisions. A preparation can be
+// followed by progress elsewhere. Only an option naming a training area
+// earns target credit, and only evidence from that area can earn it.
+type residentTrainingResults struct {
+	Started                  uint64 `json:"started"`
+	Rejected                 uint64 `json:"rejected"`
+	Observed                 uint64 `json:"observed"`
+	Failed                   uint64 `json:"failed"`
+	Progressed               uint64 `json:"progressed"`
+	TargetProgress           uint64 `json:"target_progress"`
+	NonDefaultTargetProgress uint64 `json:"non_default_target_progress"`
+}
+
+type residentTrainingSources struct {
+	Model      residentTrainingResults `json:"model"`
+	Experience residentTrainingResults `json:"experience"`
+	Rule       residentTrainingResults `json:"rule"`
+	Fallback   residentTrainingResults `json:"fallback"`
+}
+
+func (s *residentTrainingSources) forChoice(source string) *residentTrainingResults {
+	switch source {
+	case "model":
+		return &s.Model
+	case "experience":
+		return &s.Experience
+	case "rule", "obvious":
+		return &s.Rule
+	default:
+		return &s.Fallback
+	}
+}
+
 type residentExperienceStats struct {
 	Reused      uint64  `json:"reused"`
 	Started     uint64  `json:"started"`
@@ -246,17 +279,21 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 	}
 	r := e.aiActor.resident
 	result := residentExperienceResult{gold: max(0, a.gold-e.char.Gold), points: max(0, r.ledger.Spent-a.spent)}
-	stats := &w.residentDecisionStats().Experience
+	decisions := w.residentDecisionStats()
+	bySource := decisions.TrainingBySource.forChoice(a.source)
+	stats := &decisions.Experience
 	stats.GoldCost += result.gold
 	stats.PointsSpent += result.points
 	switch {
 	case !started:
 		stats.StartFailed++
+		bySource.Rejected++
 		// Keep synchronous costs and rejection counts, but only compare executed choices.
 		return
 	case !full || now.After(a.at.Add(residentDecisionOutcomeAfter+time.Minute)) || w.residentCurrentWork(e).Key != "" || e.assistTask != nil ||
 		w.Rules.ExpRate != a.key.context.expRate || w.stableBBSPace(a.at, now, a.key.context.pace) == 0:
 		stats.Observed++
+		bySource.Observed++
 		return
 	default:
 		for area, sample := range r.training.known {
@@ -266,12 +303,21 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 		result.progressed = result.xpPerHour > 0
 		if result.progressed && !a.defeated {
 			stats.Progressed++
+			bySource.Progressed++
+			if a.area > 0 {
+				bySource.TargetProgress++
+				if a.key.option != a.key.context.control {
+					bySource.NonDefaultTargetProgress++
+				}
+			}
 		} else if !a.defeated || result.progressed || a.unverified || e.char.Level != a.level || e.char.Exp != a.exp {
 			// Missing or conflicting evidence stays out of both comparison groups.
 			stats.Observed++
+			bySource.Observed++
 			return
 		} else {
 			stats.Failed++
+			bySource.Failed++
 		}
 	}
 	switch a.source {
