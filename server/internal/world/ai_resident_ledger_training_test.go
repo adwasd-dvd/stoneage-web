@@ -264,6 +264,7 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
 	var e *entity
+	var quoted *residentTrainingQuote
 	w.Do(func() {
 		w.UseAIDialogue(t.Context())
 		_, actor, _, _ := bagFullResident(t, w)
@@ -279,6 +280,7 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		if q == nil {
 			return
 		}
+		quoted = q.training
 		// Replay the same quoted sale on a copy. Only the route cooldown
 		// changes between cases, never the resident's real bag or balance.
 		after := w.residentDecisionProbe(e)
@@ -323,6 +325,8 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 			}
 		} else if input.LedgerPlanFacts.Training == nil || input.LedgerPlanFacts.Training.Option != ledgerSellJunk || !slices.Equal(input.Options, []string{"keep", ledgerSellJunk}) {
 			t.Fatalf("training options %+v", input.Options)
+		} else if *input.LedgerPlanFacts.Training != quoted.fact || quoted.fact.Free != 0 || quoted.fact.Recoverable <= 0 {
+			t.Fatal("model did not receive the full-bag sale quote")
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no model request")
@@ -339,6 +343,39 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		}
 		if s.TrainingOffers != 1 || s.TrainingPreparations != 1 || s.TrainingRouteStarts != 0 || e.aiActor.resident.sharedAssist == nil {
 			t.Errorf("expected supply start only: %+v", s)
+			return
+		}
+		x := w.ledgerTrainingReceipt(e, ledgerSellJunk)
+		if x == nil || x.quote.route != quoted.route || x.quote.key != quoted.key || x.quote.at != quoted.at {
+			t.Error("dispatch changed the quoted route or blocked episode")
+			return
+		}
+		runResidentSupply(t, w, e)
+		stats := &w.aiActors.workLedgerStats.Model
+		slots := quoted.fact.Recoverable
+		freed := w.freeBagSlots(e)
+		if !residentShopInterior(e) || freed != slots || stats.TrainingRouteStarts != 0 {
+			t.Errorf("after sale: shop=%t free=%d quote=%d starts=%d", residentShopInterior(e), freed, slots, stats.TrainingRouteStarts)
+			return
+		}
+		// Keep the resident at the counter. Let the normal scheduler choose
+		// the walk out, any further sales and the eventual route.
+		r := e.aiActor.resident
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 300 {
+			now = now.Add(time.Second)
+			if now.Before(e.aiActor.nextStep) {
+				continue
+			}
+			w.stepAIResident(e)
+			if stats.TrainingRouteStarts != 0 || r.nativeRouteID != "" {
+				break
+			}
+		}
+		t.Logf("sale=%d free=%d quote=%s active=%s starts=%d", freed, w.freeBagSlots(e), quoted.route, r.nativeRouteID, stats.TrainingRouteStarts)
+		if r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 {
+			t.Errorf("expected quoted route, floor=%d goal=%s", e.floor, e.aiActor.goal)
 		}
 	})
 }
