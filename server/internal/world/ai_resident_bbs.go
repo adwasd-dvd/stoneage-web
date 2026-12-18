@@ -174,6 +174,7 @@ type residentBBSWindow struct {
 	battles, petDowns          int
 	unsafe                     bool
 	field                      bool // a field run outside a formal training window
+	paceSettled                bool // continuous field run checked at its last battle
 	monsters                   []string
 }
 
@@ -411,7 +412,9 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		w.bumpSpotDiag("bbs:not_counted")
 		return
 	}
-	window.pace = w.stableBBSPace(window.started, now, window.pace)
+	if !window.paceSettled {
+		window.pace = w.stableBBSPace(window.started, now, window.pace)
+	}
 	rate := window.baseXP / window.minutes
 	key := residentBBSSpotKey{floor: window.floor, area: window.area, party: window.party, band: window.level / residentBBSLevelBand}
 	t := r.bbsTallies[key]
