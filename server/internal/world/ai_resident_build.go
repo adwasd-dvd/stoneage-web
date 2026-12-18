@@ -128,6 +128,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 				break
 			}
 		}
+		r.campTrial = nil
 		r.practicePet, r.previousBattlePet, r.mountCampArea = nil, nil, 0
 	}
 	if route := residentNativeRouteByID(r.nativeRouteID); !r.returning && residentRouteNeedsPet(route) &&

@@ -917,6 +917,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 				w.pauseResidentTraining(e)
 				w.beginResidentPractice(e, slot)
 				r.mountCampArea = stop.encounter
+				w.beginCampTrial(e, pet, stop)
 			}
 			return true
 		}

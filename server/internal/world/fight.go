@@ -1201,6 +1201,9 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		if w.aiActors.adaptiveTraining {
 			w.chargeResidentBattleLoss(e, loss)
+			if r.campTrial != nil {
+				w.noteCampTrial(e, ft, res.Pets, res.Result == "win" && !dead && loss.PetDowns == 0)
+			}
 			if loss.PetDowns > 0 && w.RecordAIHistory {
 				switch {
 				case battlePetDown && mountDown:
