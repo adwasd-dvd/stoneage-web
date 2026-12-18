@@ -63,7 +63,17 @@ const route = (routing, resident = idle) => line(idle, resident, {routing});
 const exchange = (row, usage = row.guide) => ({...history(row, row.advanced), exchange_guide:usage});
 const pending = {...idle, requested:1, guide:{requested:1, advanced:0}};
 const proof = (row, usage = row.guide) => ({...history(row, row.advanced), feather_proof:usage});
+const warning = row => ({...proof(row), forum_fare_warning:row.guide});
+const peer = row => ({...proof(row), forum_feather_use:row.guide});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(warning(fill), peer(retry)),
+    line(peer(fill), warning(retry)),
+    line({...pending, forum_fare_warning:pending.guide}, {...pending, forum_feather_use:pending.guide}),
+    line(proof(fill), proof(retry)),
+    line({...fill, forum_fare_warning:{requested:1}, forum_feather_use:pending.guide},
+      {...retry, forum_fare_warning:fill.guide, forum_feather_use:{...retry.guide, executed:null}}),
+  ]),
   scriptHelpCards([
     line(proof(fill), proof(retry)),
     line(proof(pending), proof(checks, {requested:1, advanced:0, check:1})),
@@ -158,7 +168,7 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
         self.assertIn("共享辅助（2/6 线）其他跳过（台账不可用 2，冷却中 3）", skipped)
         self.assertIn("共享辅助（1/6 线）达到求助次数上限 1 次", skipped)
@@ -189,6 +199,14 @@ console.log(JSON.stringify([
             self.assertIn(label + "（1/7 线）请求 2，复核后维持 1、检查 1。", interpreter)
         self.assertIn("解释器 NPC（2/7 线）请求 4，复核后维持 2、检查 2。", interpreter)
         self.assertIn("解释器路径可重试（1/7 线）请求 1，复核后维持 0、检查 0、选重试 1。", interpreter)
+        for card in (forum_player, forum_resident):
+            self.assertIn("请求 5 次", card)
+            self.assertIn("同票购飞凭据明细（3/5 线）请求 3", card)
+            self.assertIn("同一请求可携带多种线索，各组不相加", card)
+        self.assertNotIn("论坛", flight_preview + flight_done)
+        for label, player_count, resident_count in (("论坛异价提醒", 2, 1), ("论坛同价多人实耗", 1, 2)):
+            self.assertIn(f"{label}（{player_count}/5 线）请求 {player_count}，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", forum_player)
+            self.assertIn(f"{label}（{resident_count}/5 线）请求 {resident_count}，复核后维持 0、检查 0、重试 1、补给 0，引擎执行 1，越过原步 1", forum_resident)
         self.assertIn("同票购飞凭据明细（2/6 线）请求 2，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", flight_preview)
         self.assertIn("同票购飞凭据明细（2/6 线）请求 2，复核后维持 0、检查 1、重试 1、补给 0，引擎执行 1，越过原步 1", flight_done)
         self.assertIn("携同票购飞凭据（6/6 线）请求 6", flight_preview)
