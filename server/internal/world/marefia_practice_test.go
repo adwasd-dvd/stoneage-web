@@ -24,6 +24,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		// see the same instant when loading the saved resident.
 		now := time.Date(2026, time.December, 18, 2, 0, 0, 0, time.UTC)
 		var veteran int
+		w.Do(func() { start := now; w.now = func() time.Time { return start }; w.updateTimeMen() })
 		loadSealLibrary(t, w, true)
 		w.Do(func() {
 			clock := w.now
@@ -726,13 +727,22 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	saved.Rules.ShareExp = true
 	saved.Rules.EncounterRate = 1
 	saved.healPets(re)
-	saved.addItem(re.inv, saved.newItem(saved.game.Items[13064]))
+	if saved.addItem(re.inv, saved.newItem(saved.game.Items[13064])) < 0 {
+		t.Fatal("no room for Kalu ticket")
+	}
+	// As at Kel, keep room for drops instead of filling every last slot.
 	for range 14 {
-		saved.addItem(re.inv, saved.newItem(saved.game.Items[1506]))
+		if saved.freeBagSlots(re) <= 5 {
+			break
+		}
+		if saved.addItem(re.inv, saved.newItem(saved.game.Items[1506])) < 0 {
+			t.Fatal("cannot pack island medicine")
+		}
 	}
 	re.char.HP, re.char.MP = saved.maxHPMP(re)
 
 	mm = re.pets.Pets[mmSlot]
+	t.Log("island supplies", saved.freeBagSlots(re), saved.countItem(re, 1506), saved.residentPetPracticeOffer(re), saved.fieldPracticeReady(re, mmSlot), saved.residentTripCommitment(re))
 	fights = 0
 	resumed := false
 	for i := 0; i < 16000 && mm.Level < 30; i++ {
@@ -789,7 +799,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	}
 	t.Log("poru result", mm.Level, fights, re.floor, re.x, re.y, re.pets.Battle, mm.HP)
 	if !resumed || mm.Level != 30 {
-		t.Fatal("poru training", resumed, mm.Level, re.floor, re.pets.Battle)
+		t.Fatal("poru training", resumed, mm.Level, re.floor, re.pets.Battle, final.goal, final.resident.intent.Goal)
 	}
 	saved.Rules.EncounterRate = 0
 	for i := 0; i < 1800 && mm.LimitLevel == 30; i++ {
