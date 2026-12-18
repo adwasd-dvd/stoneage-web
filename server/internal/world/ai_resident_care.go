@@ -263,6 +263,9 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	if e.floor == fishingVillage && (w.savingResidentQuestFare(e) || w.fundedQuestInVillage(e)) {
+		gearDue = false
+	}
 	// A free return to the registrar can compete with other goals before
 	// optional gear shopping moves the resident away. Keep energy care.
 	if gearDue && e.floor == fishingVillage && r.lastScript == abuToMarina {
@@ -378,7 +381,7 @@ func (w *World) residentOutskirtsGearTrip(e *entity) string {
 			}
 		}
 	}
-	if e.inv[data.SlotArm] != nil && e.inv[data.SlotBody] != nil {
+	if w.savingResidentQuestFare(e) || e.inv[data.SlotArm] != nil && e.inv[data.SlotBody] != nil {
 		return ""
 	}
 	if _, ready := w.residentNativeTrainingDestination(e); !ready {
@@ -388,4 +391,27 @@ func (w *World) residentOutskirtsGearTrip(e *entity) string {
 		return "远行前回村补齐武器或护甲"
 	}
 	return ""
+}
+
+// Protect the selected quest's budget on both sides of the gate.
+// Clinic care and gear needed after a failed fight still take priority.
+func (w *World) savingResidentQuestFare(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	g := r.earnGoal
+	if g == nil || !now.Before(g.Until) || e.char.Gold >= g.Target || r.circuit == nil || r.circuit.villageFloor != fishingVillage ||
+		w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || r.workLedger.fromPreviousLife(e) {
+		return false
+	}
+	for _, b := range r.workLedger.Blocked {
+		if b.Reason == residentBlockGold && b.earnQuest != "" && b.NeedGold == g.Target && b.earnStartUntil.Equal(g.Until) && g.For == residentLedgerQuestTitle(b.earnQuest) {
+			program := w.aiActors.activityScripts[b.earnQuest]
+			return program != nil && program.ID == b.Bid.Script && program == w.aiActors.scripts[b.Bid.Script]
+		}
+	}
+	return false
+}
+
+func (w *World) fundedQuestInVillage(e *entity) bool {
+	l := e.aiActor.resident.workLedger
+	return e.floor == fishingVillage && l != nil && l.Resume != nil && l.Resume.fundedActivity() && w.residentLedgerMode() == residentLedgerOn && !l.fromPreviousLife(e) && !w.staleFundedActivity(l.Resume, w.now())
 }

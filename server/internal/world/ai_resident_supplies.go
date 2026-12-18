@@ -142,6 +142,12 @@ func (w *World) recoverResidentFieldPet(e *entity) bool {
 		maxHP := w.petMaxHP(pet)
 		deficit := (maxHP - pet.HP) * 100 / maxHP
 		threshold := minimumDeficit
+		// A funded departure needs a fit escort. Use the existing field
+		// ration before retrying, and only when no other escort qualifies.
+		if slot == e.pets.Battle && pet.HP*4 < maxHP*3 && pet.Level+12 >= e.char.Level && w.fundedQuestInVillage(e) &&
+			w.residentBattlePetAvailable(e, slot) && w.petLoyalty(e, pet) >= 45 && w.residentQuestTravelPet(e) < 0 {
+			threshold = min(threshold, 25)
+		}
 		if pet == r.practicePet || e.aiActor.goal == residentAbuPetPracticeGoal && slot == e.pets.Battle {
 			threshold = min(threshold, 25)
 			// A 44–46 group can take a trainee below half HP in one fight.

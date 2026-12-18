@@ -250,7 +250,9 @@ func (w *World) stepResidentStock(e *entity) bool {
 		}
 		r.stockTrip = nil
 		if t.program == nil {
+			r.gateSaleStopped = false
 			r.gateForageUntil = t.until
+			w.allowQuestHunt(e)
 			return w.resumeGateForage(e)
 		}
 		if len(t.purchases) > 0 {

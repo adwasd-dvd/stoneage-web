@@ -894,7 +894,7 @@ func (w *World) gateForageOffer(e *entity, floor int, nearby bool) (residentShop
 func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 	r := e.aiActor.resident
 	c := r.circuit
-	if w.residentLedgerMode() != residentLedgerOn || c.villageFloor != fishingVillage || (e.floor != fishingVillage && e.floor != c.marketFloor) || w.freeBagSlots(e) >= 2 || !w.residentLedgerActiveBlock(e, residentBlockGold) ||
+	if w.residentLedgerMode() != residentLedgerOn || c.villageFloor != fishingVillage || (e.floor != fishingVillage && e.floor != c.marketFloor) || w.freeBagSlots(e) >= 2 || !w.gateFareNeeded(e) ||
 		r.returning || r.script != nil || r.sharedAssist != nil || e.party != nil || residentHasFreight(e) || e.busy() ||
 		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
 		return aiWaypoint{}, false
@@ -987,6 +987,7 @@ func (w *World) stepGateSale(e *entity) bool {
 			}
 			if nearby, other := w.gateForageOffer(e, e.floor, true); nearby == offer && other == junk {
 				if junk && w.sellResidentJunk(e) || !junk && w.sellResidentMeat(e) {
+					w.allowQuestHunt(e)
 					return true
 				}
 			}
@@ -1003,11 +1004,66 @@ func (w *World) stepGateSale(e *entity) bool {
 	return true
 }
 
+// A completed deposit or sale starts a bounded field leg, not another
+// three-minute walk to the counter. Walking alone never resets the clock.
+func (w *World) allowQuestHunt(e *entity) {
+	if !w.savingResidentQuestFare(e) {
+		return
+	}
+	r := e.aiActor.resident
+	r.gateForageUntil = w.now().Add(residentForagePartialWait)
+	if r.earnGoal.Until.Before(r.gateForageUntil) {
+		r.gateForageUntil = r.earnGoal.Until
+	}
+}
+
+// The short block may expire on the way to the shop. The selected
+// quest retains its own deadline; never extend or recreate the block.
+func (w *World) gateFareNeeded(e *entity) bool {
+	return w.residentLedgerActiveBlock(e, residentBlockGold) || w.now().Before(e.aiActor.resident.gateForageUntil) && w.savingResidentQuestFare(e)
+}
+
+// After a drop the two-slot hunt can no longer run. Finish the
+// existing market trip instead of abandoning it at the village gate.
+func (w *World) returnGateCatch(e *entity) bool {
+	r := e.aiActor.resident
+	if w.freeBagSlots(e) >= 2 || r.circuit.villageFloor != fishingVillage || r.gateSaleStopped || w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	door := r.circuit.returnVillage[r.doorOffset]
+	village := e
+	if e.floor == fishingOutskirts {
+		if !w.residentPathReaches(e, door, 85) {
+			return false
+		}
+		var ok bool
+		village, ok = w.gateArrival(e, door, fishingVillage)
+		if !ok {
+			return false
+		}
+	} else if e.floor != fishingVillage {
+		return false
+	}
+	market, ok := w.gateForageMarket(village)
+	if !ok {
+		return false
+	}
+	if e.floor == fishingVillage {
+		door = market
+	}
+	e.aiActor.goal = "带猎物回渔村市场筹路费"
+	w.walkAIResident(e, door)
+	return true
+}
+
 // Only keep the handoff while the original cash gap remains. A new
 // assignment, failed sale or expired window returns control to the planner.
 func (w *World) resumeGateForage(e *entity) bool {
 	r := e.aiActor.resident
-	if w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy() && w.residentLedgerActiveBlock(e, residentBlockGold) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
+	if w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy() && w.gateFareNeeded(e) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
+		if w.returnGateCatch(e) {
+			return true
+		}
 		if (e.floor == fishingVillage || e.floor == fishingOutskirts) && (!w.fixedResidentLeveling(e) || w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false)) && w.forageResidentMeat(e) {
 			return true
 		}
