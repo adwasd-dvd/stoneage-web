@@ -35,15 +35,7 @@ func (w *World) planShinzoStorage(e *entity) *shinzoStorageTrip {
 	if w.residentDiscretionaryGold(e) < fee {
 		return nil
 	}
-	best := -1
-	for i, p := range e.pets.Pets {
-		if w.residentPetSaleProtected(e, i) || w.residentKeepForPractice(e, p) || p.AutoSwap || p.Fused != 0 || p.Trans != 0 || p.Rare > 0 || p.Level*2 >= e.char.Level || p.KatanCatch || p.NameKey != nil {
-			continue
-		}
-		if best < 0 || p.Level < e.pets.Pets[best].Level {
-			best = i
-		}
-	}
+	best := w.residentRewardStorageSlot(e)
 	if best < 0 {
 		return nil
 	}
@@ -151,4 +143,18 @@ func (w *World) shinzoClaimPending(e *entity) bool {
 
 func (w *World) shinzoNeedsLastSlot(e *entity) bool {
 	return e.pets != nil && e.pets.freeCount() == 1 && (w.shinzoDepartureReady(e) || w.shinzoClaimPending(e))
+}
+
+// Only an owned, idle pet may make room for a quest reward.
+func (w *World) residentRewardStorageSlot(e *entity) int {
+	best := -1
+	for i, p := range e.pets.Pets {
+		if w.residentPetSaleProtected(e, i) || w.residentKeepForPractice(e, p) || p.AutoSwap || p.Fused != 0 || p.Trans != 0 || p.Rare > 0 || p.Level*2 >= e.char.Level || p.KatanCatch || p.NameKey != nil {
+			continue
+		}
+		if best < 0 || p.Level < e.pets.Pets[best].Level {
+			best = i
+		}
+	}
+	return best
 }

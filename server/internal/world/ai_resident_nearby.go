@@ -259,7 +259,7 @@ func (w *World) residentLootValue(e, object *entity) int {
 	}
 	if object.kind == "pet" {
 		pet := object.ground.pet
-		if pet != nil && e.pets.free() >= 0 && !w.shinzoNeedsLastSlot(e) && w.canCareForPet(e, pet) &&
+		if pet != nil && e.pets.free() >= 0 && !w.shinzoNeedsLastSlot(e) && !w.rescueNeedsLastSlot(e) && w.canCareForPet(e, pet) &&
 			w.canAdoptGroundPet(e, object.ground) &&
 			(e.pets.freeCount() >= 2 || w.residentNeedsReplacementPet(e) || w.residentPetHealPower(pet) > 0) {
 			return 100

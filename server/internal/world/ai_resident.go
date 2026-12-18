@@ -201,6 +201,7 @@ type aiResident struct {
 	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	captureStorage                               *captureStorageTrip
 	shinzoStorage                                *shinzoStorageTrip
+	rescueStorage                                *rescueStorageTrip
 	startingTransfer                             *residentTransfer
 	sharedAssist                                 *residentSharedAssist
 	nextScriptHelp                               time.Time
@@ -405,6 +406,9 @@ func (w *World) stepAIResident(e *entity) {
 				w.pauseResidentTraining(e)
 			}
 		}()
+	}
+	if r.rescueStorage != nil && w.stepRescueStorage(e) {
+		return
 	}
 	if r.shinzoStorage != nil && w.stepShinzoStorage(e) {
 		return
@@ -1238,6 +1242,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(bid.Quest) {
 			return false
+		}
+		if bid.Quest == "hero-island-entry" && w.beginRescueStorage(e, bid) {
+			return true
 		}
 		// Only a scored dispatch carrying the selected script can claim
 		// a new savings goal. Cover the interpreter, full trial slots and

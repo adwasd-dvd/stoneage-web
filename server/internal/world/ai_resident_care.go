@@ -273,6 +273,9 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	}
 	// Let a prepared resident rank the trip or claim on rejoin before
 	// an optional gear purchase. Keep energy care.
+	if gearDue && e.floor == fishingVillage && w.rescueNeedsLastSlot(e) {
+		gearDue = false
+	}
 	if gearDue && (w.shinzoDepartureReady(e) || w.shinzoClaimPending(e) && e.pets.freeCount() == 1 && w.shinzoLeg(e) == shinzoGrandma) {
 		gearDue = false
 	}
