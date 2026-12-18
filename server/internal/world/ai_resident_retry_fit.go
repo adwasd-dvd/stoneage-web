@@ -62,25 +62,43 @@ func (w *World) residentRetrySurvives(e *entity, b *battle.Battle, enemies int) 
 			return false
 		}
 		first, firstRisk := normal, petHit
-		if enemies == 1 && w.aiActors.adaptiveTraining {
+		if w.aiActors.adaptiveTraining {
 			ft.cmd = &battle.Command{Kind: battle.Attack, Target: target}
-			if normal < foe.HP && (hpHit/2)*5 < p.HP {
+			if enemies == 1 && normal < foe.HP && (hpHit/2)*5 < p.HP {
 				first, firstRisk = residentRetryOpening(e, ft, foe, normal, petHit)
 			}
 		}
 		more := (max(0, foe.HP-first) + normal - 1) / normal
-		// On the final normal swing use the combat AI's speed and
-		// damage margins. A slow partner still takes the counter.
-		if ft.cmd != nil && more > 0 {
-			foe.HP -= first + (more-1)*normal
-			if p.HP-more*hpHit > 0 && q.HP-firstRisk-(more-1)*petHit >= max(1, q.MaxHP/3) && residentPetCanAttackToRemoveThreat(ft, p, q, target) {
-				more--
+		// The first volley of the battle tests concentrated fire against
+		// either partner. For sustained fire share pressure as in
+		// residentCombatTarget, only while both partners are reliable.
+		for turn := 0; turn <= more; turn++ {
+			if turn == more && more > 0 {
+				foe.HP -= first + (more-1)*normal
 			}
-		}
-		p.HP -= (1 + more) * hpHit
-		q.HP -= firstRisk + more*petHit
-		if p.HP <= 0 || q.HP <= 0 {
-			return false
+			human, pet := hpHit, petHit
+			if turn == 0 {
+				pet = firstRisk
+			}
+
+			if ft.cmd != nil && q.HP*3 >= q.MaxHP {
+				if turn == more && residentPetCanAttackToRemoveThreat(ft, p, q, target) {
+					human = residentConcentratedPressure(ft, p, target)
+					pet = residentConcentratedPressure(ft, q, target)
+				}
+				if left > 1 && (left < enemies || turn > 0) {
+					if human >= p.HP || pet >= q.HP {
+						return false
+					}
+					human = (human + 1) / 2
+					pet = (pet + 1) / 2
+				}
+			}
+			p.HP -= human
+			q.HP -= pet
+			if !p.Alive() || !q.Alive() {
+				return false
+			}
 		}
 		foe.HP = 0
 	}

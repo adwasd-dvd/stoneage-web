@@ -93,3 +93,68 @@ func TestResidentRetryPairOpening(t *testing.T) {
 		t.Fatal("world did not complete")
 	}
 }
+
+// Killing the first enemy before it attacks must not erase its ally's hit.
+func TestResidentRetryPairSurvivingCounter(t *testing.T) {
+	w, _, _ := setup(t)
+	complete := false
+	w.Do(func() {
+		e, _, _ := decisionResident(t, w, "")
+		w.aiActors.adaptiveTraining = true
+		for _, slow := range []bool{false, true} {
+			b := battle.New(rand.New(rand.NewPCG(11, 7)))
+			p := &battle.Fighter{Player: true, Slot: 0, Atk: 150, Quick: 90, HP: 500, MaxHP: 500, Weapon: -1}
+			q := &battle.Fighter{Pet: true, Slot: 5, Atk: 150, Quick: 90, HP: 500, MaxHP: 500, Weapon: -1, Loyalty: 100}
+			if slow {
+				q.Quick = 1
+			}
+			b.Add(p)
+			b.Add(q)
+			first := &battle.Fighter{Slot: battle.EnemySlot(0), Atk: 40, Quick: 50, HP: 50, MaxHP: 50, Weapon: -1}
+			other := &battle.Fighter{Slot: battle.EnemySlot(1), Atk: 20, Quick: 50, HP: 100, MaxHP: 100, Weapon: -1}
+			b.Add(first)
+			b.Add(other)
+			want := b.EstimateNormalHit(other, p)
+			if slow {
+				want += residentConcentratedPressure(&fight{b: b}, p, -1)
+			}
+			if !w.residentRetrySurvives(e, b, 2) || p.MaxHP-p.HP != want || q.MaxHP-q.HP != want {
+				t.Fatalf("slow=%v losses %d/%d want %d", slow, p.MaxHP-p.HP, q.MaxHP-q.HP, want)
+			}
+		}
+		complete = true
+	})
+	if !complete {
+		t.Fatal("world did not complete")
+	}
+}
+
+func TestResidentRetryPairAreaPressure(t *testing.T) {
+	w, _, _ := setup(t)
+	complete := false
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(610, 13))
+		e, _, _ := waitCapResident(t, w, false)
+		a := w.residentEncounterArea(470)
+		if a == nil {
+			t.Fatal("missing training area")
+		}
+		w.placeOnFloor(e, 300, 424, 147, e.dir)
+		e.char.Level = w.residentAreaMonsterLevel(e, a) + 3
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex, e.char.Charm = 110, 110, 110, 110, 100
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		q := w.petAt(e, e.pets.Battle)
+		q.Level, q.VariableAI = e.char.Level, 10000
+		for _, value := range []int{6000, 11000} {
+			q.Vital, q.Str, q.Tgh, q.Dex = value, value, value, value
+			q.HP = w.petMaxHP(q)
+			if !w.residentReadyForDangerRetry(e) || w.residentRetryPairFits(e, a) != (value == 11000) {
+				t.Fatalf("unexpected retry fit for pet base %d", value)
+			}
+		}
+		complete = true
+	})
+	if !complete {
+		t.Fatal("world did not complete")
+	}
+}
