@@ -261,6 +261,30 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 	t.Run("crossing", func(t *testing.T) { testTrainingModelRequest(t, false, true) })
 }
 
+func fullBagTrainingOffer(t *testing.T, w *World, model ledgerPlannerTestModel, crossing bool) (*entity, *residentTrainingQuote) {
+	t.Helper()
+	w.UseAIDialogue(t.Context())
+	_, e, _, _ := bagFullResident(t, w)
+	w.aiActors.nextTick = w.now().Add(time.Hour)
+	w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+	e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
+	// Give the crossing control enough combat stats before quoting.
+	// Keep both levels, the full bag and the native guard battle.
+	pet := w.petAt(e, e.pets.Battle)
+	pet.Level, pet.VariableAI = 53, 10000
+	if crossing {
+		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+		pet.Vital, pet.Str, pet.Dex = 18000, 26000, 20000
+	}
+	pet.HP = w.petMaxHP(pet)
+	w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
+	_, q := trainingOffer(t, w, e, residentBlockNoSpot, ledgerSellJunk)
+	if q == nil {
+		return e, nil
+	}
+	return e, q.training
+}
+
 func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
@@ -268,27 +292,11 @@ func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 	var quoted *residentTrainingQuote
 	var feeKey string
 	w.Do(func() {
-		w.UseAIDialogue(t.Context())
-		_, actor, _, _ := bagFullResident(t, w)
-		e = actor
-		w.aiActors.nextTick = w.now().Add(time.Hour)
-		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
-		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
-		// Give the crossing control enough combat stats before quoting.
-		// Keep both levels, the full bag and the native guard battle.
-		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = 53, 10000
-		if crossing {
-			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
-			pet.Vital, pet.Str, pet.Dex = 18000, 26000, 20000
-		}
-		pet.HP = w.petMaxHP(pet)
-		w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
-		l, q := trainingOffer(t, w, e, residentBlockNoSpot, ledgerSellJunk)
-		if q == nil {
+		e, quoted = fullBagTrainingOffer(t, w, model, crossing)
+		if quoted == nil {
 			return
 		}
-		quoted = q.training
+		l := e.aiActor.resident.workLedger
 		// Replay the same quoted sale on a copy. Only the route cooldown
 		// changes between cases, never the resident's real bag or balance.
 		after := w.residentDecisionProbe(e)
@@ -298,10 +306,10 @@ func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 		}
 		bag := *e.inv
 		after.inv = &bag
-		for _, item := range q.training.items[:q.training.fact.Recoverable] {
+		for _, item := range quoted.items[:quoted.fact.Recoverable] {
 			bag[slices.Index(bag[:], item)] = nil
 		}
-		after.char.Gold += q.training.revenue
+		after.char.Gold += quoted.revenue
 		if cooldown {
 			e.aiActor.resident.retryTrainingRoute = w.now().Add(time.Minute)
 		}
@@ -311,7 +319,7 @@ func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 			if ok || len(checks) != 1 || checks[0].Result != "原生路线的失败冷却尚未结束" {
 				t.Errorf("expected route cooldown after sale, got %+v", checks)
 			}
-		} else if !ok || dest.script.ID != q.training.route {
+		} else if !ok || dest.script.ID != quoted.route {
 			t.Errorf("missing quoted route after sale: %+v", checks)
 		} else {
 			feeKey = residentRouteFeeKey(dest.script)
@@ -465,7 +473,7 @@ func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 			return
 		}
 		if crossing {
-			checkQuotedTrainingEncounter(t, w, e, quoted, &now, step)
+			checkQuotedTrainingEncounter(t, w, e, quoted, &now, step, 1)
 		}
 	})
 	if n := w.Panics(); n != 0 {
@@ -475,7 +483,7 @@ func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 
 // Keep road encounters disabled until the quoted area. Measure from
 // arrival so XP earned at the bridge cannot count as training.
-func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *residentTrainingQuote, now *time.Time, step func()) {
+func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *residentTrainingQuote, now *time.Time, step func(), wantStarts uint64) {
 	t.Helper()
 	r := e.aiActor.resident
 	dest := residentNativeRouteByID(quoted.route).Destination
@@ -536,7 +544,7 @@ func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *res
 			t.Error("expected first encounter XP for rider and pet without a level change")
 		}
 		stats := w.aiActors.workLedgerStats.Model
-		if stats.TrainingRouteStarts != 1 || stats.TrainingPetLevels != 0 {
+		if stats.TrainingRouteStarts != wantStarts || stats.TrainingPetLevels != 0 {
 			t.Error("unexpected sale or pet preparation credit after training")
 		}
 		checkTrainingBlock(t, w, r.workLedger, quoted)
@@ -652,5 +660,141 @@ func checkGiiruLoss(t *testing.T, w *World, e *entity, destination int, petWon b
 	}
 	if residentRiskRouteID(e) != "" || r.nativeRouteID != "" {
 		t.Error("spent evidence survived loss")
+	}
+}
+
+// Isolate one decision. Movement starts at +7s in both arms, after a
+// +3s rule rerank and a fixed four seconds of simulated model latency.
+// Run the same planner case on the parent of #2277 to measure the old
+// timing. An early request fails the timing assertion but still follows
+// the rules through the original training gap.
+func TestResidentLedgerTrainingRenewal(t *testing.T) {
+	t.Run("rules", func(t *testing.T) { testTrainingRenewal(t, false) })
+	t.Run("planner", func(t *testing.T) { testTrainingRenewal(t, true) })
+}
+
+func testTrainingRenewal(t *testing.T, planner bool) {
+	w, _, _ := setup(t)
+	start := time.Unix(1800000000, 0)
+	now := start
+	const rerank, latency = 3 * time.Second, 4 * time.Second
+	release := make(chan struct{})
+	defer close(release)
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), release: release, reply: `{"goal":"action/training/sell-junk"}`}
+	var e *entity
+	var quoted *residentTrainingQuote
+	var early bool
+	w.Do(func() {
+		w.now = func() time.Time { return now }
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		e, quoted = fullBagTrainingOffer(t, w, model, true)
+		if quoted == nil {
+			return
+		}
+		r := e.aiActor.resident
+		r.workLedger.Wishes = []residentWish{{ID: "collector", Weight: 65}}
+		w.aiActors.ledgerPlanner = planner
+		w.chooseResidentIntent(e)
+		r.intent.Until = start.Add(time.Second)
+		r.nextIntent = start.Add(rerank)
+		w.observeResidentWorkLedger(e)
+		w.stepResidentLedgerPlanner(e)
+		early = e.aiActor.planning
+	})
+	if t.Failed() {
+		return
+	}
+	receive := func() {
+		t.Helper()
+		select {
+		case input := <-model.input:
+			f := input.LedgerPlanFacts
+			if f == nil || f.Training == nil || *f.Training != quoted.fact || !slices.Equal(input.Options, []string{"keep", ledgerSellJunk}) {
+				t.Fatal("missing original full-bag quote")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing request")
+		}
+	}
+	if early {
+		receive()
+	}
+	w.Do(func() {
+		now = start.Add(rerank)
+		w.chooseResidentIntent(e)
+		if !e.aiActor.resident.intent.Until.After(now) {
+			t.Error("missing rule rerank")
+		}
+		w.stepResidentLedgerPlanner(e)
+	})
+	if planner {
+		requested := time.Duration(0)
+		if !early {
+			receive()
+			requested = rerank
+		}
+		t.Logf("request=%v reply=%v", requested, requested+latency)
+		w.Do(func() { now = start.Add(requested + latency) })
+		release <- struct{}{}
+		waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	}
+	w.Do(func() {
+		w.stepResidentLedgerPlanner(e)
+		s := &w.aiActors.workLedgerStats.Model
+		r := e.aiActor.resident
+		t.Logf("key=%s route=%s calls=%d stale=%d intent=%d dispatched=%d goal=%s", quoted.key, quoted.route, s.Calls, s.Stale, s.StaleBeforeCallback.IntentUntil, s.Dispatched, r.intent.Goal)
+		if planner {
+			if early || s.Calls != 1 || s.Stale != 0 || s.Dispatched != 1 || s.TrainingPreparations != 1 {
+				t.Error("expected one fresh sale dispatch after the rerank")
+			}
+		} else if s.Calls != 0 || s.Stale != 0 || s.Dispatched != 0 {
+			t.Error("unexpected planner intervention")
+		}
+		// Allow no further model calls. Keep the receipt and the native
+		// scheduler active, including shop purchases and the bridge fight.
+		w.aiActors.brain = nil
+		now = start.Add(rerank + latency)
+		feeKey := residentRouteFeeKey(residentNativeRouteByID(quoted.route))
+		e.noenemy = 1
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		payments := 0
+		step := func() {
+			gold, paid := e.char.Gold, r.nativeRouteFees[feeKey]
+			w.stepAIResident(e)
+			w.observeResidentWorkLedger(e)
+			if r.nativeRouteFees[feeKey] != paid {
+				payments++
+				if gold-e.char.Gold != 300 || payments > 1 {
+					t.Errorf("unexpected toll %d at %d", gold-e.char.Gold, e.floor)
+				}
+			}
+		}
+		for range 3600 {
+			now = now.Add(time.Second)
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc == nil || !residentBridgeGuard(room.npc) {
+					t.Error("unexpected battle before sea crossing")
+					return
+				}
+				w.aiBattleCommands(e)
+				w.tryResolve(room)
+			} else if !now.Before(e.aiActor.nextStep) {
+				step()
+			}
+			if e.floor == 31301 {
+				break
+			}
+		}
+		t.Logf("elapsed=%v free=%d route=%s floor=%d payments=%d starts=%d", now.Sub(start), w.freeBagSlots(e), r.nativeRouteID, e.floor, payments, s.TrainingRouteStarts)
+		if e.floor != 31301 || r.nativeRouteID != quoted.route || payments != 1 || w.freeBagSlots(e) == 0 {
+			t.Error("missing quoted crossing")
+			return
+		}
+		checkQuotedTrainingEncounter(t, w, e, quoted, &now, step, s.Dispatched)
+		t.Logf("elapsed=%v", now.Sub(start))
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
 	}
 }
