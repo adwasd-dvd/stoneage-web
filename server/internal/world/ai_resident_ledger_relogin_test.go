@@ -1,0 +1,189 @@
+package world
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestResidentLedgerReloginTiming(t *testing.T) {
+	for _, timing := range []string{"rules", "before", "after"} {
+		t.Run(timing, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() { checkLedgerRelogin(t, w, timing) })
+		})
+	}
+}
+
+func checkLedgerRelogin(t *testing.T, w *World, timing string) {
+	t.Helper()
+	e, now, program := ledgerResident(t, w, "on")
+	step := func() {
+		*now = now.Add(time.Second)
+		w.stepAIActors(*now, true, true, false)
+	}
+	f := interruptLedgerFlight(t, w, e, now, program, 3000, true, step)
+	actor := e.aiActor
+	r := actor.resident
+	l := r.workLedger
+	key := "script:" + program.ID
+	b := l.block(key)
+	// The normal filler already had its chance, in all three arms.
+	if b.Filler != nil {
+		b.Filler.Until = *now
+	}
+	b.Fill = true
+	e.char.Points = 0
+	stats := &w.aiActors.workLedgerStats
+	m := &stats.Model
+	start := *now
+	option := "action/supply/" + key
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
+	brain := NewAIDialogue(model, fishingVillage, "", "").NewActorBrain()
+	previous := w.aiActors.brain
+	w.UseAIActorBrain(brain)
+	p := &l.planner
+	if timing != "rules" {
+		w.EnableResidentLedgerModel()
+		p.queue(ledgerPlanBlocked, start)
+		p.triggers = map[string]ledgerGapIdentity{key: ledgerGapOf(b)}
+		if timing == "after" {
+			p.next = start.Add(2 * time.Second)
+		}
+	}
+
+	// Let the worker post its answer before changing the entity. Only the
+	// world callback is delayed, by four simulated seconds in both arms.
+	checkRequest := func() *residentLedgerPlanRequest {
+		t.Helper()
+		q := p.pending
+		if q == nil || q.replied || q.supply[option].run != f.run || q.supply[option].pc != 2 || m.Calls != 1 || m.Blocked != 1 {
+			t.Fatal("expected one request bound to the original second flight")
+		}
+		select {
+		case brain.decisions <- struct{}{}:
+			<-brain.decisions
+		case <-time.After(10 * time.Second):
+			t.Fatal("planner did not release its slot")
+		}
+		select {
+		case input := <-model.input:
+			if !slices.Contains(input.Options, "keep") || !slices.Contains(input.Options, option) ||
+				input.LedgerPlanFacts == nil || len(input.LedgerPlanFacts.Supply) != 1 {
+				t.Fatal("missing flight choices")
+			}
+			s := input.LedgerPlanFacts.Supply[0]
+			if s.Work != key || s.Option != option || s.Gold != f.price || s.ItemID != f.awayDef.ID ||
+				s.Have != 0 || s.Need != 1 || s.TravelQuote.Destination != 3000 {
+				t.Fatal("model did not receive the same gap and price")
+			}
+		default:
+			t.Fatal("missing model input")
+		}
+		return q
+	}
+	var q *residentLedgerPlanRequest
+	if w.stepResidentLedgerPlanner(e) || (p.pending != nil) != (timing == "before") {
+		t.Fatal("unexpected request before leaving")
+	}
+	if timing == "before" {
+		q = checkRequest()
+	}
+	*now = start.Add(time.Second)
+	w.removeAIActor(actor)
+	*now = start.Add(2 * time.Second)
+	old := e
+	e = w.placeAIActor(actor, old.floor, old.x, old.y)
+	if e == nil || e == old || actor.resident.workLedger != l || e.char.Gold != f.gold ||
+		l.block(key) != b || b.checkpoint == nil || b.checkpoint.run != f.run || f.run.pc != 2 || w.contractItemCount(e, f.missing) != 0 {
+		t.Fatal("re-entry changed the interrupted flight")
+	}
+	if w.stepResidentLedgerPlanner(e) {
+		t.Fatal("supply started before delivery")
+	}
+	if timing == "after" {
+		q = checkRequest()
+	}
+	if q != nil {
+		if p.pending != q {
+			t.Fatal("pending request replaced before delivery")
+		}
+		*now = start.Add(4 * time.Second)
+		if timing == "after" {
+			*now = start.Add(6 * time.Second)
+		}
+		w.drain()
+		if timing == "before" {
+			if q.replied || m.Callbacks.Discarded != 1 || w.stepResidentLedgerPlanner(e) {
+				t.Fatal("old entity's callback survived re-entry")
+			}
+		} else if !q.replied || q.reply != option || m.Callbacks.Discarded != 0 || !w.stepResidentLedgerPlanner(e) {
+			t.Fatal("fresh quote did not start native supply")
+		}
+	}
+
+	// Resume native ticks at the same time, with the original brain.
+	w.UseAIActorBrain(previous)
+	*now = start.Add(6 * time.Second)
+	if e.char.Gold != f.gold || stats.ResumeQueued != 0 || stats.Resumed != 0 {
+		t.Fatal("charge or resume before native movement")
+	}
+	var queued, resumed, advanced time.Duration
+	for range 120 {
+		step()
+		if stats.ResumeQueued != 0 && queued == 0 {
+			queued = now.Sub(start)
+			if l.Resume == nil || l.Resume.Key != key || l.Resume.Entry != f.entryID || l.Resume.checkpoint == nil || l.Resume.checkpoint.run != f.run {
+				t.Fatal("queued a different flight")
+			}
+		}
+		if stats.Resumed != 0 && resumed == 0 {
+			resumed = now.Sub(start)
+		}
+		if f.run.pc != 2 {
+			if r.script != f.run || f.run.pc != 3 || e.floor != 3000 {
+				t.Fatal("did not complete the original flight")
+			}
+			advanced = now.Sub(start)
+			for range 3 {
+				step()
+			}
+			break
+		}
+	}
+	t.Logf("price=%d calls=%d discarded=%d stale=%d dispatched=%d debit=%d queued=%v resumed=%v advanced=%v observed=%v",
+		f.price, m.Calls, m.Callbacks.Discarded, m.Stale, m.Dispatched, f.gold-e.char.Gold, queued, resumed, advanced, now.Sub(start))
+	var calls, discarded, bought uint64
+	switch timing {
+	case "before":
+		calls, discarded = 1, 1
+	case "after":
+		calls, bought = 1, 1
+	}
+	if m.Calls != calls || m.Callbacks.Discarded != discarded || m.Stale != discarded || m.Timeout != 0 ||
+		m.Dispatched != bought || m.DispatchFailed != 0 || m.SuppliesBought != bought || m.SupplyFailed != 0 ||
+		m.FlightsPaid != bought || m.FlightsAdvanced != bought || p.pending != nil || r.sharedAssist != nil {
+		t.Fatal("unexpected planner or supply settlement")
+	}
+	if m.SupplyGold != bought*uint64(f.price) || f.gold-e.char.Gold != int(bought)*f.price ||
+		w.contractItemCount(e, f.missing) != 0 || w.contractItemCount(e, f.home) != 0 {
+		t.Fatal("unexpected charge or unconsumed feather")
+	}
+	if stats.ResumeInherited != 0 || stats.ResumeQueued != bought || stats.ResumeApplied != bought ||
+		stats.Resumed != bought || stats.ResumeFailed != 0 || stats.ResumePending != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
+		t.Fatal("unexpected ledger resume accounting")
+	}
+	entry := l.find(residentTierShort, key)
+	if entry == nil || entry.ID != f.entryID {
+		t.Fatal("original ledger entry changed")
+	}
+	if timing == "after" {
+		if queued != 9*time.Second || resumed != 11*time.Second || advanced != resumed ||
+			entry.Status != residentWorkActive || l.block(key) != nil {
+			t.Fatal("fresh offer did not resume and advance the original flight on time")
+		}
+	} else if gap := l.block(key); gap == nil || gap.NeedItem.Name != f.missing.Name || gap.NeedCount != 1 ||
+		f.run.pc != 2 || advanced != 0 || now.Sub(start) != 126*time.Second {
+		t.Fatal("expected the original second flight to remain short one feather")
+	}
+}
