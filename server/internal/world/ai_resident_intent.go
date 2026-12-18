@@ -116,11 +116,17 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 	if ranking != nil {
 		duration = 30 * time.Second
 		// One bounded window for the walk to the feather counter and departure.
-		if goal == "quest" && w.shinkuDepartureReady(e, ranking[0]) {
-			duration = 2 * time.Minute
-		} else if d := w.shinkuSaleWindow(e, ranking[0]); goal == "quest" && d > 0 {
-			r.shinkuSale = &shinkuSaleTrip{ranking: ranking, remaining: 3 - w.freeBagSlots(e)}
-			duration = d
+		if goal == "quest" && ranking[0].Quest == "shinku-cave" {
+			if storage, ok := w.shinkuStock(e); ok {
+				duration = 4 * time.Minute
+				ticket := &ticketStorage{ranking: ranking, deposits: len(storage.deposit), fee: storage.fee, withdraw: len(storage.withdraw) > 0}
+				r.stockTrip = &residentStockTrip{ticket: ticket, until: w.now().Add(duration)}
+			} else if w.shinkuDepartureReady(e, ranking[0]) {
+				duration = 2 * time.Minute
+			} else if d := w.shinkuSaleWindow(e, ranking[0]); d > 0 {
+				r.shinkuSale = &shinkuSaleTrip{ranking: ranking, remaining: 3 - w.freeBagSlots(e)}
+				duration = d
+			}
 		}
 	}
 	after := ""
@@ -500,6 +506,13 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			} else {
 				quote, ok := w.residentQuestTravelQuote(e, plan)
 				market := plan.ID == "shinku-cave" && e.floor == fishingVillage && quote.needsBagSpace
+				warehouse := false
+				if plan.ID == "shinku-cave" && e.floor == fishingVillage {
+					if stock, can := w.shinkuStock(e); can {
+						warehouse, market, ok = true, false, true
+						quote = residentQuestFare{cost: stock.fee + stock.ticketCost}
+					}
+				}
 				if market {
 					_, quote, ok = w.shinkuMarket(e)
 				}
@@ -511,11 +524,15 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}}, state)
 				bid.value -= .2 + min(.6, .6*float64(quote.cost)/float64(max(1, state.Spendable)))
 				bid.reason = fmt.Sprintf("%s · 采购及前往任务入口还需 %d 石币", plan.Title, quote.cost)
-				if market {
+				if market || warehouse {
 					// Allow a minute for the extra round trip before pricing the quest.
 					bid.value *= float64(seconds) / float64(seconds+60)
 					seconds += 60
-					bid.reason += "，先去市场出售余粮腾出道具栏"
+					if warehouse {
+						bid.reason += "，先到仓库整理道具和羽毛"
+					} else {
+						bid.reason += "，先去市场出售余粮腾出道具栏"
+					}
 				}
 				// Give a funded, already accepted rebirth leg the normal quest
 				// ceiling. Other needs, ledger blocks and campaign rules still apply.
@@ -791,8 +808,12 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		if cover {
 			value += 3
 		}
-		// The ticket trip already includes a market visit. Preserve independent cash needs.
-		covered := bestQuestID == "shinku-cave" && state.ReviewShortfall <= 0 && w.residentCashShortfall(e) <= 0 && w.shinkuSaleWindow(e, residentBid{Goal: "quest", Quest: bestQuestID}) > 0
+		// Ticket preparation already makes room. Preserve independent cash needs.
+		covered := false
+		if bestQuestID == "shinku-cave" && state.ReviewShortfall <= 0 && w.residentCashShortfall(e) <= 0 {
+			_, storage := w.shinkuStock(e)
+			covered = storage || w.shinkuSaleWindow(e, residentBid{Goal: "quest", Quest: bestQuestID}) > 0
+		}
 		if cover || !covered && w.residentCampaignNeedsSale(e, state) {
 			choices = append(choices, residentChoice{"market", reason, value})
 		}

@@ -270,7 +270,8 @@ func (w *World) startResidentSupply(e *entity, gearSelected bool) bool {
 	// Let an accepted Phoenix trip compete before optional shopping eats its fare.
 	if gearDue && !gearSelected && e.floor == fishingVillage && e.eventNow(40) && !now.Before(r.intent.Until) && !now.Before(r.nextIntent) {
 		b := residentBid{Goal: "quest", Quest: "shinku-cave"}
-		if !w.residentWorkBlocked(e, b) && (w.shinkuDepartureReady(e, b) || w.shinkuSaleWindow(e, b) > 0) {
+		_, storage := w.shinkuStock(e)
+		if !w.residentWorkBlocked(e, b) && (storage || w.shinkuDepartureReady(e, b) || w.shinkuSaleWindow(e, b) > 0) {
 			gearDue = false
 		}
 	}

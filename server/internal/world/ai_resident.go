@@ -1069,6 +1069,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		return w.craftResidentEquipment(e)
 	case "quest":
+		// Model dispatch runs the selected bid immediately, before the next tick.
+		if bid.Quest == "shinku-cave" && r.stockTrip != nil && r.stockTrip.ticket != nil {
+			return w.stepResidentStock(e)
+		}
 		if bid.Quest == petBlessingQuest {
 			return w.stepPetBlessing(e, bid)
 		}
