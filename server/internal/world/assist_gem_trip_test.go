@@ -49,17 +49,22 @@ func levelTripPet(t *testing.T, w *World, e *entity, level int) {
 
 func equipGemTraveller(t *testing.T, w *World, e *entity) {
 	t.Helper()
+	equipGemTravellerAt(t, w, e, 125, []int{1948, 1944, 1950})
+}
+
+func equipGemTravellerAt(t *testing.T, w *World, e *entity, level int, gear []int) {
+	t.Helper()
 	w.rnd = rand.New(rand.NewPCG(1569, 2))
 	e.char.Gold = 50000
 	if isResident(e) {
-		levelTripPet(t, w, e, 125)
-		for e.char.Level < 125 {
+		levelTripPet(t, w, e, level)
+		for e.char.Level < level {
 			if w.gainExp(e, w.game.Battle.NextLevelExp(e.char.Level)) != 1 {
 				t.Error("level")
 				return
 			}
 		}
-		for _, id := range []int{1948, 1944, 1950} {
+		for _, id := range gear {
 			d := w.game.Items[id]
 			slot := data.EquipSlot(d.Type)
 			it := w.newItem(d)
@@ -70,7 +75,7 @@ func equipGemTraveller(t *testing.T, w *World, e *entity) {
 			e.inv[slot] = it
 		}
 	} else {
-		e.char.Level = 125
+		e.char.Level = level
 		e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
 	}
 	e.char.HP, e.char.MP = w.maxHPMP(e)

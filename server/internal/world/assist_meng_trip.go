@@ -82,7 +82,13 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 			!residentHasFreight(e) && w.residentReadyForDangerRetry(e) && w.north37MengGuardsReady(e) {
 			return a, 5
 		}
-		if !w.residentHuntEquipped(e) || e.eventNow(69) || e.eventNow(70) {
+		if !w.residentHuntEquipped(e) {
+			if e.floor == 2000 && w.north34MengPrepared(e) && w.mengGuardsReady(e, false) {
+				return a, 4.5
+			}
+			return a, 3
+		}
+		if e.eventNow(69) || e.eventNow(70) {
 			return a, 3
 		}
 		return a, 4.5
@@ -577,12 +583,25 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 	next()
 }
 
+// North 34 continues from the mine via Marina. Judge the two guards
+// on this route separately from the repeated fire hunt.
+func (w *World) north34MengPrepared(e *entity) bool {
+	return !e.eventNow(69) && !e.eventNow(70) && e.aiActor.resident.disposition.Style == "做任务" &&
+		e.eventDone(4) && w.hasItem(e, 2474) && w.hasItem(e, 2477) && !w.hasItem(e, 2471) &&
+		!residentHasFreight(e) && w.residentReadyForDangerRetry(e) && w.residentHuntProtection(e) &&
+		w.sotBridgeCanPass(e)
+}
+
 func (w *World) north37MengGuardsReady(e *entity) bool {
+	return w.mengGuardsReady(e, w.hasItem(e, 13072))
+}
+
+func (w *World) mengGuardsReady(e *entity, skipBridge bool) bool {
 	if _, next := sotProgress(e); next != 0 {
 		return false
 	}
 	for _, at := range [][3]int{{100, 472, 297}, {11107, 22, 41}} {
-		if at[0] == 100 && w.hasItem(e, 13072) {
+		if at[0] == 100 && skipBridge {
 			continue
 		}
 		n := w.mineNPC(&entity{floor: at[0]}, at[1], at[2], mengNPCs[at])

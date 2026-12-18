@@ -202,7 +202,7 @@ func north34Record(t *testing.T, mail, dragon bool) {
 				reload()
 				cost += 2000
 				exChar(w, id, func(e *entity) {
-					checkNorthMail(t, w, e, 46950-cost)
+					checkNorthMail(t, w, e, 46950-cost, true)
 					if !t.Failed() {
 						startNorthAxe(t, w, e)
 					}
