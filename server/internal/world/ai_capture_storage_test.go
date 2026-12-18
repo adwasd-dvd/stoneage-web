@@ -1024,6 +1024,17 @@ func TestCaptureStorageFordMount(t *testing.T) {
 					if w.residentSeaReturnReady(e) || w.residentScriptTripReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
 						t.Fatal("departed without safe return for quest crystal")
 					}
+					other := e.inv[data.EquipSlots+1]
+					for _, def := range w.game.Items {
+						if def != nil && w.residentReturnFeatherValid(e, def) {
+							e.inv[data.EquipSlots+1] = w.newItem(def)
+							break
+						}
+					}
+					if !w.residentSeaReturnReady(e) || w.residentScriptTripReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("return feather cannot bypass protected log 1")
+					}
+					e.inv[data.EquipSlots+1] = other
 					e.inv[data.EquipSlots] = old
 					e.char.Gold = w.residentProtectedGold(e) + cost - 1
 					if w.residentScriptReady(e, p) || w.captureStorageSlot(e, p) >= 0 {

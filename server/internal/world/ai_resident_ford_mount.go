@@ -99,6 +99,11 @@ func (w *World) fordMountDeparture(e *entity, p *activities.Script) bool {
 	if r.scriptCheckpoint != nil || r.prepTrip != nil || r.circuit == nil || r.circuit.villageFloor != fishingVillage || e.floor != fishingVillage && e.floor != r.circuit.petShopFloor || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || residentHasFreight(e) || !w.residentSeaReturnReady(e) || w.automaticWarpBlocked(e) || w.fixedResidentReadyForRebirth(e) {
 		return false
 	}
+	// The reviewed flight starts with log 1. A return feather can
+	// protect the trip home but cannot authorize that first command.
+	if home, block := w.checkReturnHome(e); block != returnHomeAllowed || home.Floor != fishingVillage {
+		return false
+	}
 	t, ok := arrivalFor(p)
 	if !ok || !w.residentFirstMountRoute(e, t) || e.pets.free() >= 0 && w.arrivalDeparture(e, p) != "" {
 		return false
