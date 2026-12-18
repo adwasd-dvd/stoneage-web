@@ -560,6 +560,18 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 		}
 		before := e.char.Gold
 		state := w.residentDecisionState(e)
+		spare, rate := e.pets.Pets[4], w.Rules.EncounterRate
+		e.pets.Pets[4], w.Rules.EncounterRate = nil, 0
+		if _, _, goal := w.residentTransportOpportunity(e, p, state); goal == jiajiaMountHunt {
+			t.Fatal("no encounters with a free slot")
+		}
+		e.pets.Pets[4], w.Rules.EncounterRate = spare, rate
+		old := e.inv[data.EquipSlots]
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[2609])
+		if _, _, goal := w.residentTransportOpportunity(e, p, state); goal != "" {
+			t.Fatal("paid trip carrying a warp blocker")
+		}
+		e.inv[data.EquipSlots] = old
 		e.char.Gold = w.residentProtectedGold(e) + price + petPoolCost(e) - 1
 		if _, _, goal := w.residentTransportOpportunity(e, p, state); goal == jiajiaMountHunt {
 			t.Fatal("flight without enough deposit funds")
@@ -636,23 +648,48 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 		}
 		// Supply native food separately; this does not simulate a shop purchase.
 		loyalty := w.petLoyalty(e, pet)
-		for range 2 {
-			slot := data.EquipSlots
-			for slot < data.ItemSlots && e.inv[slot] != nil {
-				slot++
-			}
-			if slot >= data.ItemSlots {
-				t.Fatal("no food slot")
-			}
-			e.inv[slot] = w.newItem(w.game.Items[1598])
-			if !w.stepResidentPetCare(e) {
-				t.Fatalf("no care, loyalty %d", w.petLoyalty(e, pet))
+		fed := 0
+		feed := func() {
+			t.Helper()
+			for w.petLoyalty(e, pet) < 100 {
+				before := w.petLoyalty(e, pet)
+
+				slot := data.EquipSlots
+				for slot < data.ItemSlots && e.inv[slot] != nil {
+					slot++
+				}
+				if slot >= data.ItemSlots {
+					t.Fatal("no food slot")
+				}
+				e.inv[slot] = w.newItem(w.game.Items[1598])
+				if !w.stepResidentPetCare(e) || w.petLoyalty(e, pet) <= before {
+					t.Fatalf("no care, loyalty %d", w.petLoyalty(e, pet))
+				}
+
+				fed++
 			}
 		}
+		feed()
+		if loyalty >= 100 || w.petLoyalty(e, pet) != 100 || w.rideInfo(e, pet) != "ok" {
+			t.Fatal("expected a loyal eligible mount")
+		}
 		w.maintainAIActorMount(e)
-		t.Logf("pet %s Lv%d loyalty %d -> %d ride %d", pet.Name, pet.Level, loyalty, w.petLoyalty(e, pet), e.pets.Ride)
-		if e.pets.Ride != 4 {
-			t.Fatalf("did not ride: %s, mounted %d on foot %d, hp %d, battle %d", w.rideInfo(e, pet), w.residentMountValue(e, pet), w.residentMountValue(e, nil), pet.HP, e.pets.Battle)
+		if e.pets.Ride >= 0 || w.residentMountValue(e, pet) >= w.residentMountValue(e, nil) {
+			t.Fatal("weak newborn should not displace the stronger unmounted build")
+		}
+		// Separate growth simulation: no claim that this replay earned the XP.
+		for pet.Level < e.char.Level && e.pets.Ride < 0 {
+			w.petLevelUp(pet)
+			pet.Level++
+			pet.HP = w.petMaxHP(pet)
+			if w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
+				feed()
+			}
+			w.maintainAIActorMount(e)
+		}
+		t.Logf("贝鲁卡 loyalty %d -> %d, first ride at simulated level %d, mounted %d on foot %d food %d", loyalty, w.petLoyalty(e, pet), pet.Level, w.residentMountValue(e, pet), w.residentMountValue(e, nil), fed)
+		if e.pets.Ride != 4 || w.residentMountValue(e, pet) <= w.residentMountValue(e, nil) {
+			t.Fatal("expected a beneficial mount after growth")
 		}
 	})
 }

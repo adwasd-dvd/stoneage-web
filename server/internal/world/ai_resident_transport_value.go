@@ -41,7 +41,7 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 		d := w.importedAssistRoutes[p.ID]
 		after.floor, after.x, after.y = d.floor, d.anchor.x, d.anchor.y
 	} else {
-		if p.StartFeather < 0 || p.StartFeather == e.floor {
+		if p.StartFeather < 0 || p.StartFeather == e.floor || p.ID == jiajiaMountFlight && w.automaticWarpBlocked(e) {
 			return 0, "", ""
 		}
 		feather, quote := w.residentScriptFeatherQuote(e, p.StartFeather)
@@ -227,7 +227,7 @@ const (
 // it. Only the booked continuation may follow a just-finished flight.
 func (w *World) jiajiaMountReady(e *entity) *activities.Script {
 	p := w.aiActors.scripts[jiajiaMountHunt]
-	if e.floor != 3000 || p == nil || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.bus != nil || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+	if e.floor != 3000 || p == nil || w.Rules.EncounterRate <= 0 || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.bus != nil || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
 		return nil
 	}
 	target, ok := arrivalFor(p)
