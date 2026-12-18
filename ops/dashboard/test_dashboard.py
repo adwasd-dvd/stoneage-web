@@ -659,7 +659,7 @@ class DashboardTest(unittest.TestCase):
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
                 db.executemany("INSERT INTO kv VALUES (?, ?)", [
-                    (f"bbs:post:1:{row['board']}:{i}", json.dumps(dict(row, id=i)))
+                    (f"bbs:post:1:{row['board']}:{i:03}", json.dumps(dict(row, id=i, line=1, seq=i)))
                     for i, row in enumerate(rows, 1)])
             with patch.object(dashboard, "BBS_PAGE", 1):
                 forum = dashboard.resident_forum(path, now=130)
@@ -688,7 +688,7 @@ class DashboardTest(unittest.TestCase):
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
                 db.executemany("INSERT INTO kv VALUES (?, ?)", [
-                    (f"bbs:post:1:help:{i}", json.dumps(dict(id=i, board="help", event=row,
+                    (f"bbs:post:1:help:{i:03}", json.dumps(dict(id=i, line=1, seq=i, board="help", event=row,
                         adoptions=[dict(readerName="private-reader")])))
                     for i, row in enumerate(rows, 1)])
             forum = dashboard.resident_forum(path, now=130)
@@ -697,6 +697,31 @@ class DashboardTest(unittest.TestCase):
         posts = next(b["posts"] for b in forum["boards"] if b["id"] == "help")
         self.assertEqual({p["id"]: p["aidStatus"] for p in posts}, {1: "求助已结束", 2: "已收到支援", 6: "等待支援"})
         self.assertTrue(all("渔村" in p["title"] for p in posts if p["id"] != 6))
+
+    def test_resident_forum_counts_only_original_supply_request_slot(self):
+        request = dict(board="help", line=1, id=7, seq=dashboard.BBS_RING + 1,
+                       created=90, event=dict(Kind="supplies", Until=200))
+        old = dict(request, created=99, event=dict(Kind="supplies", Aid="funded"))
+        rows = [
+            ("1:help:001", request),
+            ("1:help:002", old),
+            ("2:help:001", old),
+            ("1:chat:001", old),
+            ("1:help:003", dict(old, seq=3.0)),
+            ("1:help:004", dict(old, seq=4, id="8")),
+            ("1:help:005", dict(old, seq=5, line=True)),
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)",
+                               [("bbs:post:" + k, json.dumps(v)) for k, v in rows])
+            with patch.object(dashboard, "BBS_PAGE", 1):
+                forum = dashboard.resident_forum(path, now=100)
+        self.assertEqual(forum["totals"]["posts"], 1)
+        post, = next(b["posts"] for b in forum["boards"] if b["id"] == "help")
+        self.assertEqual((post["id"], post["aidStatus"]), (7, "等待支援"))
 
     def test_resident_forum_experience_requires_valid_conditions(self):
         key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,

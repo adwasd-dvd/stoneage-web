@@ -1235,16 +1235,19 @@ def resident_forum(path, now=None):
                 line, post_id = post.get("line"), post.get("id")
                 # EnableResidentBBS reserves IDs across all boards on a line,
                 # even for posts the dashboard cannot render.
-                if (type(post_id) is int and 0 < post_id < 1 << 63 and
-                        type(line) is int and -(1 << 63) <= line < 1 << 63 and
-                        storage_key.startswith(f"bbs:post:{line}:")):
+                valid_id = (type(post_id) is int and 0 < post_id < 1 << 63 and
+                            type(line) is int and -(1 << 63) <= line < 1 << 63 and
+                            storage_key.startswith(f"bbs:post:{line}:"))
+                seq = post.get("seq", 0)
+                valid_seq = type(seq) is int and 0 <= seq < 1 << 63
+                live_slot = (valid_id and valid_seq and isinstance(board, str) and
+                             storage_key == f"bbs:post:{line}:{board}:{seq % BBS_RING:03}")
+                if valid_id:
                     identity = (line, post_id)
                     if ambiguous or board != "experience":
                         guides[identity] = None
                     else:
-                        seq = post.get("seq", 0)
-                        if (type(seq) is not int or not 0 <= seq < 1 << 63 or
-                                post.get("training") is not None or post.get("event") is not None):
+                        if not valid_seq or post.get("training") is not None or post.get("event") is not None:
                             guides[identity] = None
                             continue
                         # Keep conflicts excluded regardless of row order. An
@@ -1252,10 +1255,14 @@ def resident_forum(path, now=None):
                         payload = json.dumps(post, sort_keys=True)
                         if guides.setdefault(identity, payload) != payload:
                             guides[identity] = None
-                        if storage_key == f"bbs:post:{line}:experience:{seq % BBS_RING:03}":
+                        if live_slot:
                             live_guides[identity] = bbs_view(post, now)
                 if not ambiguous and board != "experience" and board in posts and bbs_int(post_id) > 0:
-                    posts[board].append(bbs_view(post, now))
+                    view = bbs_view(post, now)
+                    # Only the original slot receives settlement updates.
+                    if "aidStatus" in view and not live_slot:
+                        continue
+                    posts[board].append(view)
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
         posts["experience"].extend(view for identity, view in live_guides.items()
