@@ -164,7 +164,7 @@ func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
 		return false
 	}
 	r := peer.aiActor.resident
-	return r.recruitmentLeader == leader && w.now().Before(r.recruitmentFundsUntil)
+	return r.recruitmentLeader == leader && w.now().Before(r.recruitmentFundsUntil) && w.recruitmentMedicineGap(peer) > 0
 }
 
 func (w *World) settleRecruitmentAid(leader, peer *entity, amount int) {
@@ -410,14 +410,18 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 		return true
 	}
 	if peer.aiActor.medic && w.recoveryItemSlot(peer) < 0 &&
-		w.residentDiscretionaryGold(peer) == 0 && chebyshev(peer, leader) <= 3 && w.canRequestRecruitmentMedicine(leader, peer) {
-		if r.recruitmentFundsUntil.IsZero() {
-			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
-			w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
-			w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
-			w.postRecruitmentAid(peer, leader)
+		chebyshev(peer, leader) <= 3 && w.canRequestRecruitmentMedicine(leader, peer) {
+		if !r.recruitmentFundsUntil.IsZero() {
+			return w.now().Before(r.recruitmentFundsUntil)
 		}
-		return w.now().Before(r.recruitmentFundsUntil)
+		if w.recruitmentMedicineGap(peer) == 0 {
+			return false
+		}
+		r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
+		w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
+		w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
+		w.postRecruitmentAid(peer, leader)
+		return true
 	}
 	return false
 }
@@ -521,4 +525,17 @@ func (w *World) recruitmentMedicinePrice(peer *entity) int {
 		}
 	}
 	return best.price
+}
+
+// Match aiMedicineOffer before a voluntary transfer. A confirmed gift is
+// already included in Gold and must never be counted a second time.
+func (w *World) recruitmentMedicineGap(peer *entity) int {
+	return max(0, w.recruitmentMedicinePrice(peer)-w.recruitmentMedicineFunds(peer))
+}
+
+func (w *World) recruitmentMedicineFunds(peer *entity) int {
+	if w.aiActors.adaptiveTraining {
+		return w.residentDiscretionaryGold(peer)
+	}
+	return peer.char.Gold
 }
