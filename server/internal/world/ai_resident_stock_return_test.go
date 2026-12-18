@@ -272,6 +272,10 @@ func TestResidentStockReturn(t *testing.T) {
 					r.earnGoal = goal
 					if report != nil {
 						dispatchPeerFare(t, w, e, q.hunt, report, saleValue, response)
+						if name == "peer-expired" {
+							checkPeerHuntExpiry(t, w, e, now, q, saleValue)
+							return
+						}
 						if response != "forage" {
 							return
 						}
@@ -494,6 +498,7 @@ func TestResidentStockReturn(t *testing.T) {
 	// Only the current report may count, and neither report grants permission.
 	old := residentHeroIslandEntryScript
 	old.Code = [][]string{{"end"}}
+	run("peer-expired", 9, &residentHeroIslandEntryScript, "forage")
 	run("peer-current", 9, &residentHeroIslandEntryScript, "forage")
 	run("peer-old", 9, &old, "forage")
 	run("peer-cancelled", 9, &residentHeroIslandEntryScript, "cancel")
@@ -846,4 +851,83 @@ func checkPaidQuestWake(t *testing.T, w *World, e *entity) *entity {
 		t.Fatal("lost funds or extended deadline")
 	}
 	return a.entity
+}
+
+func checkPeerHuntExpiry(t *testing.T, w *World, e *entity, now *time.Time, q *residentLedgerPlanRequest, gap int) {
+	t.Helper()
+	r := e.aiActor.resident
+	l := r.workLedger
+	b := l.block(q.hunt.key)
+	stats := &w.aiActors.workLedgerStats
+	if b == nil || !b.peerFare || b.modelFare == nil || b.modelFare != r.gateFare || b.NeedGold-e.char.Gold != gap || !now.Before(r.gateForageUntil) {
+		t.Fatal("missing active peer trip")
+	}
+	before := *b
+	forum := func() string {
+		var posts []*ResidentBBSPost
+		for _, p := range w.aiActors.bbs.posts {
+			if p.Event != nil && p.Event.Kind == fareCompletionEvent {
+				posts = append(posts, p)
+			}
+		}
+		if len(posts) != 1 || len(w.aiActors.bbs.fareWitnesses) != 0 {
+			t.Fatal("unexpected success record")
+		}
+		raw, err := json.Marshal(posts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	post := forum()
+	w.noteExpiredHunt(e)
+	*now = r.gateForageUntil
+	b.modelFunded = true
+	w.noteExpiredHunt(e)
+	b.modelFunded = false
+	other := *r.gateFare
+	r.gateFare = &other
+	w.noteExpiredHunt(e)
+	r.gateFare = b.modelFare
+	r.earnGoal.Target++
+	w.noteExpiredHunt(e)
+	r.earnGoal.Target--
+	if stats.Model.ForageExpiredShort != 0 {
+		t.Fatal("premature or unrelated expiry")
+	}
+	if w.resumeGateForage(e) || r.gateFare != nil {
+		t.Fatal("expired trip still running")
+	}
+	w.observeResidentWorkLedger(e)
+	b = l.block(q.hunt.key)
+	if b == nil || b.lastHuntGap != gap || b.modelFare != nil || b.Failures != before.Failures || b.RetryAfter != before.RetryAfter {
+		t.Fatal("lost expiry or penalized original work")
+	}
+	r.gateFare, r.gateForageUntil = before.modelFare, *now
+	w.noteExpiredHunt(e)
+	if stats.Model.PeerFare != (ledgerPeerFareStats{Requests: 1, ForageReplies: 1, Trips: 1, ExpiredShort: 1}) || stats.Model.ForageExpiredShort != 1 || stats.ResumeQueued != 0 || stats.ResumeFailed != 0 || post != forum() {
+		t.Fatal("duplicate or misattributed expiry")
+	}
+	r.gateFare, r.gateForageUntil = nil, time.Time{}
+	// Only the original active gap carries the previous shortfall. A
+	// resident evaluating alternatives may no longer be allowed to forage.
+	state := w.residentDecisionState(e)
+	facts, _ := w.residentLedgerPlanFacts(e, l, w.residentLedgerPlanRanking(e, state), state)
+	next := &residentLedgerPlanRequest{options: []string{"keep"}}
+	w.finalizeLedgerGoldFacts(e, next, facts)
+	found := false
+	for _, g := range facts.GoldGaps {
+		if g.Work == b.Key {
+			found = true
+			if g.LastHuntGap != gap || g.FareOption != "" || g.Forage || g.PeerCompletions != 0 {
+				t.Fatalf("wrong personal evidence %+v", g)
+			}
+		} else if g.LastHuntGap != 0 {
+			t.Fatal("unrelated task inherited expiry")
+		}
+	}
+	payload, err := json.Marshal(facts)
+	if err != nil || !found || !strings.Contains(string(payload), "ownPreviousForageExpiredShortBy") {
+		t.Fatal("missing next planner evidence")
+	}
 }

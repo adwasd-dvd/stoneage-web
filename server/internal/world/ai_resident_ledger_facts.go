@@ -71,6 +71,7 @@ func (w *World) peerFareCompletions(e *entity, quest string) int {
 }
 
 type residentLedgerGoldFact struct {
+	LastHuntGap     int    `json:"ownPreviousForageExpiredShortBy,omitempty"`
 	PeerCompletions int    `json:"otherResidentsCompletedQuestAfterForageFundingLast6h,omitempty"`
 	Work            string `json:"work"`
 	Need            int    `json:"need"`
@@ -420,7 +421,7 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 		}
 		scripts = append(scripts, b.Bid.Script)
 		if target, gap := b.goldGap(e.char.Gold); gap > 0 {
-			facts.GoldGaps = append(facts.GoldGaps, residentLedgerGoldFact{Work: b.Key, Need: target, Shortfall: gap, Forage: slices.ContainsFunc(ranking[:], func(b residentBid) bool {
+			facts.GoldGaps = append(facts.GoldGaps, residentLedgerGoldFact{LastHuntGap: b.lastHuntGap, Work: b.Key, Need: target, Shortfall: gap, Forage: slices.ContainsFunc(ranking[:], func(b residentBid) bool {
 				return b.Goal == "forage" && w.residentLedgerPlanBidAllowed(e, b, ranking[0], state)
 			})})
 		}

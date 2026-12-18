@@ -1224,6 +1224,7 @@ func (w *World) gateArrival(e *entity, door aiWaypoint, floor int) (*entity, boo
 // Take priority over ordinary shop auto-sales. Recheck the remaining
 // itinerary on every step and leave on a failed sale or changed demand.
 func (w *World) stepGateSale(e *entity) bool {
+	w.noteExpiredHunt(e)
 	r := e.aiActor.resident
 	if r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil || r.nativeRouteID != "" || e.party != nil || residentHasFreight(e) || e.busy() || w.residentClinicBeforeMarket(e) {
 		r.gateForageUntil = time.Time{}
@@ -1371,6 +1372,7 @@ func (w *World) returnGateCatch(e *entity) bool {
 // Only keep the handoff while the original cash gap remains. A new
 // assignment, failed sale or expired window returns control to the planner.
 func (w *World) resumeGateForage(e *entity) bool {
+	w.noteExpiredHunt(e)
 	r := e.aiActor.resident
 	available := w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy()
 	// A field payout can close the gap before unloading. Keep the original
