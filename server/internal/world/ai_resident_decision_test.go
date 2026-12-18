@@ -2332,3 +2332,87 @@ func TestResidentDecisionPendingPaceChange(t *testing.T) {
 		}
 	})
 }
+
+// A gate crossing preserves the wait episode but retires its question.
+// Order the world callback on either side of that observation. The same
+// metered answer must run only in the unchanged village.
+func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
+	for _, crossing := range []string{"none", "before_callback", "after_callback"} {
+		t.Run(crossing, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, requests := decisionResident(t, w, `{"goal":"pet_train"}`)
+				r := e.aiActor.resident
+				w.stepResidentWaitCap(e)
+				start := r.waitCap.since
+				*now = now.Add(residentWaitRemedyAfter)
+				runs := map[string]int{}
+				w.decideResidentTraining(e, &r.waitCap, *now, testDiagnosis(), testOptions(100, 95, runs), -1)
+				q := r.decision.pending
+				if q == nil || !q.asked || q.replied || r.waitCap.reason != residentVillageWait {
+					t.Fatal("expected one unanswered village question")
+				}
+				// Wait for the worker to post the reply without draining the world.
+				brain := w.aiActors.brain
+				select {
+				case brain.decisions <- struct{}{}:
+					<-brain.decisions
+				case <-time.After(10 * time.Second):
+					t.Fatal("decision worker did not return")
+				}
+				select {
+				case req := <-requests:
+					for _, fact := range []string{`"diagnosis"`, `"lower_spot"`, `"pet_train"`} {
+						if !strings.Contains(req.input, fact) {
+							t.Fatalf("missing decision input %s", fact)
+						}
+					}
+				default:
+					t.Fatal("missing model request")
+				}
+				*now = now.Add(5 * time.Second)
+				cross := func() {
+					t.Helper()
+					if !w.warpForAny(e, fishingOutskirts, 114, 663, false) {
+						t.Fatal("cannot place resident outside the gate")
+					}
+					r.training.gateLayover = false
+					w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "复查路线", Result: "无路"})
+					if r.decision.pending != q {
+						t.Fatal("question disappeared before the gate observation")
+					}
+					c, waiting := w.observeResidentWait(e, *now)
+					if !waiting || c.reason != residentTrainingRouteStall || !c.since.Equal(start) || r.decision.pending != nil {
+						t.Fatal("expected the same wait and a retired village question")
+					}
+				}
+				if crossing == "before_callback" {
+					cross()
+				}
+				w.drain()
+				if q.replied != (crossing != "before_callback") || q.replied && q.reply.Goal != residentOptionPetTrain || e.aiActor.planning {
+					t.Fatal("reply did not match the current question")
+				}
+				if crossing == "after_callback" {
+					cross()
+				}
+				if crossing == "none" {
+					w.stepResidentTrainingDecision(e, &r.waitCap, *now)
+				}
+				s := w.residentDecisionStats()
+				t.Logf("metered=%d delivered=%t model=%d actions=%d fallback=%d", s.ModelMetered, q.replied, s.Model, len(runs), s.Fallback)
+				if s.ModelCalls != 1 || s.ModelMetered != 1 || s.InputTokens != 240 || s.OutputTokens != 32 ||
+					s.ModelInvalid != 0 || s.ModelTimeout != 0 || s.Fallback != 0 || s.NotApplied != 0 || r.decision.pending != nil {
+					t.Fatal("expected one metered reply and no fallback or rejected execution")
+				}
+				if crossing == "none" {
+					if s.Decisions != 1 || s.Model != 1 || runs[residentOptionPetTrain] != 1 || len(runs) != 1 || r.decision.active == nil {
+						t.Fatal("the current choice should start once")
+					}
+				} else if s.Decisions != 0 || s.Model != 0 || len(runs) != 0 || r.decision.active != nil || len(r.decision.tried) != 0 {
+					t.Fatal("a retired question started an action or recorded a trial")
+				}
+			})
+		})
+	}
+}
