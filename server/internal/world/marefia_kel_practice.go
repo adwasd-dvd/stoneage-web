@@ -2,7 +2,7 @@ package world
 
 const mmKelReturn = "mm-journey-kel-return"
 const kelPracticeRoad = "从萨村到柯尔克坑道 10103（43,43），备好人宠补给，练至当前上限。"
-const kelReturnAdvice = "一代 MM 解限到 35 或 40 后，" + kelPracticeRoad + "单人羽毛仅限未组队时使用，带货或携带 2609、2704 时勿飞。萨村用 13061，到达上限后回加加村用 13063。"
+const kelReturnAdvice = "一代 MM 解限到 35 或 40 后，" + kelPracticeRoad + "单人羽毛仅限未组队时使用，带货或携带 2609、2704 时勿飞。萨村用 13061，到达上限后回加加村用 13063。" + kelStockAdvice
 const kelNoFlight = "暂勿使用羽毛。检查队伍、货物和传送限制，飞行会清除 2609、2704。"
 
 func (w *World) kelFlightBlocked(e *entity) bool {
@@ -89,7 +89,7 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 		if max(abs(e.x-kelPracticeAnchor.x), abs(e.y-kelPracticeAnchor.y)) <= 10 {
 			return nil, ""
 		}
-	case 4000, 20301, 1000, 100, 10101, 10102:
+	case 4000, 200, 3000, 20301, 1000, 100, 10101, 10102:
 	default:
 		return nil, ""
 	}
@@ -113,12 +113,23 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 	// On a starting map the route cursor always returns step zero. Check
 	// that the resident can actually walk there before committing a ticket.
 	start := nativeRouteWaypoint(d.script.Steps[0])
-	if e.floor == 4000 || e.floor == 20301 {
+	if e.floor == 4000 || e.floor == 20301 || e.floor == 200 || e.floor == 3000 || e.floor == 1000 {
 		landing := *e
 		landing.floor, landing.x, landing.y = 1000, 92, 99
-		if !w.residentPathReaches(&landing, start, 32) {
+		if e.floor != 1000 && !w.residentPathReaches(&landing, start, 32) {
 			return nil, ""
 		}
+		if a, order := w.kelEntry(e); a.ID != "" {
+			r := e.aiActor.resident
+			if (r.lastScript != mmKelStock || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmKelStock}) && (!order.needsJaja() || e.floor != 200 && e.floor != 4000 || w.marefiaRouteReady(e, kelToJaja, 4000, 3000)) {
+				return m, mmKelStock
+			}
+		}
+		if e.floor == 200 || e.floor == 3000 {
+			return nil, ""
+		}
+	}
+	if e.floor == 4000 || e.floor == 20301 {
 		if w.kelFlightBlocked(e) || w.samugirPracticeTicket(e) < 0 || !w.aiWalkable(1000, 92, 99) {
 			return nil, ""
 		}

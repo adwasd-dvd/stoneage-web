@@ -4771,6 +4771,28 @@ test("same-map NPC exchanges refresh the visible quest once without starting an 
   assert.equal(requests, 2);
 });
 
+test("MM Kel confirms only outstanding purchases and flight", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = {id:"quest:mm-kel-stock", native:true, title:"柯尔克往返",
+    purpose:"加加单人羽毛两根。", ticket:"萨村集体羽毛", goldBudget:13500};
+  for (const order of [row, {...row, ticket:"", goldBudget:2000, purpose:"补萨村单人羽毛。"}]) {
+    yes = false;
+    const before = sent.length;
+    assert.equal(assist.startNative(order), null);
+    assert.equal(sent.length, before);
+    yes = true;
+    assist.startNative(order);
+    assert.equal(sent.at(-1).goldLimit, order.goldBudget);
+    assert.equal(sent.at(-1).confirmTicket, !!order.ticket);
+    if (order.ticket) assert.match(prompts.at(-1), /加加.*13500.*单人使用萨村集体/);
+    else assert.doesNotMatch(prompts.at(-1), /集体/);
+  }
+});
+
 test("MM Kalu confirms the return, purchase and use together, then only use after relog", t => {
   const { assist } = harness();
   const sent = [];

@@ -872,61 +872,45 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
 	w.healPets(e)
 	e.char.HP, e.char.MP = w.maxHPMP(e)
-	// Keep the purchased Ford feather and island drops. Reserve five travel slots and one for the hazard probe.
-	for range min(17-w.countItem(e, 1506), w.freeBagSlots(e)-6) {
+	// Keep the purchased Ford feather and island drops. Reserve three purchase slots, a sentinel and a spare for loot.
+	for range min(18-w.countItem(e, 1506), w.freeBagSlots(e)-5) {
 		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
 	}
-	for _, id := range []int{13063, 13063, 13064} {
-		if w.addItem(e.inv, w.newItem(w.game.Items[id])) < 0 {
-			t.Fatal("travel supplies")
-		}
+	// Keep an unrelated Kalu ticket as a sentinel. No Samugir or Jaja tickets.
+	if w.addItem(e.inv, w.newItem(w.game.Items[13064])) < 0 {
+		t.Fatal("sentinel")
 	}
-	ticket := w.addItem(e.inv, w.newItem(w.game.Items[13061]))
 	m := e.pets.Pets[slot]
-	if p, leg := w.residentMarefiaLeg(e); ticket < 0 || p != m || leg != mmKelFeather {
-		t.Fatal("kel departure", leg, ticket, w.freeBagSlots(e), w.countItem(e, 1506), e.floor, m.Level, m.LimitLevel)
-	}
-	first := &w.importedAssistRoutes[mmKelReturn].script.Steps[0]
-	old := first.At
-	first.At = activities.Point{-1, -1}
-	_, blockedLeg := w.residentMarefiaLeg(e)
-	first.At = old
-	if blockedLeg == mmKelFeather {
-		t.Fatal("ticket for unreachable approach")
-	}
-	hazard := w.addItem(e.inv, w.newItem(w.game.Items[2609]))
-	if hazard < 0 {
-		t.Fatal("hazard setup")
-	}
-	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
-		t.Fatal("unsafe flight")
-	}
-
-	e.inv[hazard] = nil
-	// Probe the next round on a copy without changing the replay's pet.
-	probe := *e
-	bag, next := *e.pets, *m
-	probe.floor = 20301
-	probe.pets = &bag
-	next.Level, next.LimitLevel = 35, 40
-	bag.Pets[slot] = &next
-	if p, leg := w.residentMarefiaLeg(&probe); p != &next || leg != mmKelFeather {
-		t.Error("next cap departure", leg)
-	}
-	held := e.inv[ticket]
-	e.inv[ticket] = nil
-	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
-		t.Fatal("travel without a ticket")
-	}
-	e.inv[ticket] = held
-	stale := residentBid{trainee: m, marefiaLeg: mmKelFeather, practiceFeather: w.newItem(w.game.Items[13061])}
-	if w.takeResidentMarefiaLeg(e, stale) || e.floor != 4000 || w.samugirPracticeTicket(e) != ticket {
-		t.Fatal("stale kel ticket")
+	checkExistingKelTicket(t, w, e, slot)
+	cash := e.char.Gold
+	if p, leg := w.residentMarefiaLeg(e); p != m || leg != mmKelStock {
+		a, q := w.kelEntry(e)
+		t.Fatal("stock missing", leg, a.ID, q)
 	}
 	now := w.now()
 	w.now = func() time.Time { return now }
-	if w.addItem(e.inv, w.newItem(w.game.Items[13061])) < 0 {
-		t.Fatal("second kel ticket")
+	prev := 0
+	for tick := 0; tick < 3600 && w.samugirPracticeTicket(e) < 0; tick++ {
+		if prev != e.floor {
+			prev = e.floor
+			t.Log("stock leg", tick, e.floor, e.x, e.y, e.char.Gold, e.aiActor.goal)
+		}
+		if e.fight != nil {
+			room := e.fight.room
+			for j := 0; j < 80 && e.fight != nil; j++ {
+				w.aiBattleCommands(e)
+				if e.fight != nil {
+					w.tryResolve(room)
+				}
+			}
+		}
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+		w.stepAIActors(now, true, false, false)
+	}
+	if e.floor != 1000 || w.countItem(e, 13063) != 2 || w.countItem(e, 13061) != 1 || w.hasItem(e, 13041) || e.char.Gold != cash-13500 {
+		t.Fatal("stock failed", e.floor, e.x, e.y, e.char.Gold, e.aiActor.goal, w.countItem(e, 13063), w.countItem(e, 13061))
 	}
 	for i, k := range kinzoTrips {
 		remaining := 1 - i
@@ -3070,4 +3054,54 @@ func TestMarefiaPoruReturn(t *testing.T) {
 			t.Error("practice", step, hint, e.floor, e.x, e.y, e.char.Gold)
 		}
 	})
+}
+
+// Keep the original already-equipped route checks separate from the no-ticket replay.
+func checkExistingKelTicket(t *testing.T, w *World, actor *entity, slot int) {
+	t.Helper()
+	copyActor, inv := *actor, *actor.inv
+	e := &copyActor
+	e.inv = &inv
+	ticket := w.addItem(e.inv, w.newItem(w.game.Items[13061]))
+	m := e.pets.Pets[slot]
+	if p, leg := w.residentMarefiaLeg(e); ticket < 0 || p != m || leg != mmKelFeather {
+		t.Fatal("kel departure", leg, ticket, w.freeBagSlots(e), w.countItem(e, 1506), e.floor, m.Level, m.LimitLevel)
+	}
+	first := &w.importedAssistRoutes[mmKelReturn].script.Steps[0]
+	old := first.At
+	first.At = activities.Point{-1, -1}
+	_, blockedLeg := w.residentMarefiaLeg(e)
+	first.At = old
+	if blockedLeg == mmKelFeather {
+		t.Fatal("ticket for unreachable approach")
+	}
+	hazard := w.addItem(e.inv, w.newItem(w.game.Items[2609]))
+	if hazard < 0 {
+		t.Fatal("hazard setup")
+	}
+	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
+		t.Fatal("unsafe flight")
+	}
+
+	e.inv[hazard] = nil
+	// Probe the next round on a copy without changing the replay's pet.
+	probe := *e
+	bag, next := *e.pets, *m
+	probe.floor = 20301
+	probe.pets = &bag
+	next.Level, next.LimitLevel = 35, 40
+	bag.Pets[slot] = &next
+	if p, leg := w.residentMarefiaLeg(&probe); p != &next || leg != mmKelFeather {
+		t.Error("next cap departure", leg)
+	}
+	held := e.inv[ticket]
+	e.inv[ticket] = nil
+	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
+		t.Fatal("travel without a ticket")
+	}
+	e.inv[ticket] = held
+	stale := residentBid{trainee: m, marefiaLeg: mmKelFeather, practiceFeather: w.newItem(w.game.Items[13061])}
+	if w.takeResidentMarefiaLeg(e, stale) || e.floor != 4000 || w.samugirPracticeTicket(e) != ticket {
+		t.Fatal("stale kel ticket")
+	}
 }
