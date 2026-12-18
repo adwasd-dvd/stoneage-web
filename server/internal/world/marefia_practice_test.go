@@ -1132,13 +1132,10 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 		woke := false
 		var alloc [4]int
-		mineHurt := false
+		mineHurt, challenged := false, false
 
 		visited, trained, departed = false, false, false
 		for i := 0; i < 40000 && m.LimitLevel == trip.cap; i++ {
-			if trip.walk == mineSceneryID && e.floor == 31204 && e.assistTask != nil && e.pets.Battle != 2 {
-				t.Fatal("lost veteran at mine guard")
-			}
 			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
 				// Simulate a hit on approach above the ordinary care threshold.
 				hp, _ := w.maxHPMP(e)
@@ -1153,8 +1150,12 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				e.char.HP, e.char.MP = hp*60/100, mp*45/100
 				if trip.walk == mineSceneryID {
 					e.char.HP, e.char.MP = hp*85/100, mp
-					v := e.pets.Pets[2]
-					v.HP = w.petMaxHP(v) * 85 / 100
+					// All eligible reserves need treatment, whichever slot wins.
+					for j, v := range e.pets.Pets {
+						if j != slot && w.residentBattlePetAvailable(e, j) {
+							v.HP = w.petMaxHP(v) * 85 / 100
+						}
+					}
 				}
 				w, e = reloadPracticeResident(t, w, e, &now)
 				if e == nil || e.floor != site.floor || e.pets.Battle != slot || e.aiActor.resident.practicePet != nil {
@@ -1178,6 +1179,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				trained = true
 			}
 			if e.floor == trip.start && m.Level == trip.cap && e.pets.Battle == 2 {
+				if trip.walk == mineSceneryID && !w.mineReady(e) {
+					t.Fatal("unprepared departure")
+				}
 				departed = true
 			}
 			if e.floor == site.floor && m.Level < trip.cap && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 10 {
@@ -1191,6 +1195,14 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			w.stepAIActors(now, true, false, false)
 			if e.fight != nil {
 				room := e.fight.room
+				// Once this fight is won, ordinary encounters may choose another pet.
+				if trip.walk == mineSceneryID && room.npc != nil && room.npc.name == mineBattle.name {
+					if !departed || !mineHurt || challenged || e.floor != 31204 || e.fight.pet != 2 || !w.residentReadyForDangerRetry(e) {
+						t.Fatal("unsafe mine challenge", e.fight.pet)
+					}
+					challenged = true
+				}
+
 				for j := 0; j < 80 && e.fight != nil; j++ {
 					w.aiBattleCommands(e)
 					if e.fight != nil {
@@ -1199,7 +1211,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				}
 			}
 		}
-		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 && !mineHurt {
+		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 && !challenged {
 			t.Fatal("missed mine guard approach")
 		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
