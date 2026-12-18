@@ -11,6 +11,7 @@ import (
 // never a permission to spend after the inventory or ledger has changed.
 type residentStockTrip struct {
 	ticket    *ticketStorage
+	ruriPool  string // exact storage snapshot for the fixed campaign departure
 	fare      *residentEarnGoal
 	program   *activities.Script // nil for a gate hunting trip
 	until     time.Time
@@ -110,18 +111,28 @@ func (w *World) stockSpare(e *entity, keep []activities.ContractItem, departure 
 
 // Simulate the complete departure before paying for a single row.
 func (w *World) planResidentStock(e *entity, p *activities.Script) (residentStockPlan, bool) {
-	return w.planStockDeparture(e, p, false)
+	return w.planStockDeparture(e, p, "")
 }
 
 // A native departure has no script object. Reuse the same clerk, spare
 // material selection, capacity checks and per-operation repricing as scripts.
-func (w *World) planStockDeparture(e *entity, p *activities.Script, ticket bool) (residentStockPlan, bool) {
+func (w *World) planStockDeparture(e *entity, p *activities.Script, quest string) (residentStockPlan, bool) {
 	var no residentStockPlan
 	if !w.stockEligible(e) {
 		return no, false
 	}
 	req := activities.ContractRequires{}
-	if ticket {
+	switch quest {
+	case "ruri-cave":
+		r := e.aiActor.resident
+		if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || !e.eventDone(40) || e.eventDone(39) || e.eventNow(39) ||
+			e.inv == nil || e.pets == nil || e.aiActor.owner != nil || e.assistOffer != nil || r.spendRoom != nil || !r.gateForageUntil.IsZero() ||
+			w.residentTripCommitment(e) != "" || w.now().Before(r.nextPetQuest) || w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[quest]) ||
+			w.residentQuestFeatherCount(e, "feather:3400") != 0 || w.freeBagSlots(e) < 3 {
+			return no, false
+		}
+		req.Items = []activities.ContractItem{{Name: "feather:3400"}}
+	case "shinku-cave":
 		r := e.aiActor.resident
 		if !e.eventNow(40) || w.hasItem(e, 2706) || e.inv == nil || e.pets == nil || e.aiActor.owner != nil ||
 			w.residentQuestFeatherCount(e, "feather:3300") == 0 ||
@@ -130,12 +141,16 @@ func (w *World) planStockDeparture(e *entity, p *activities.Script, ticket bool)
 			return no, false
 		}
 		req.Items = []activities.ContractItem{{Name: "feather:30502"}}
-	} else if p != nil {
-		req = departureRequirements(e, p)
-		if !p.Starts(fishingVillage) || w.aiActors.scripts[p.ID] != p || w.residentItemContinuation(e, p) != nil {
+	case "":
+		if p != nil {
+			req = departureRequirements(e, p)
+			if !p.Starts(fishingVillage) || w.aiActors.scripts[p.ID] != p || w.residentItemContinuation(e, p) != nil {
+				return no, false
+			}
+		} else if !w.residentLedgerActiveBlock(e, residentBlockGold) || w.freeBagSlots(e) >= 2 || w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
 			return no, false
 		}
-	} else if !w.residentLedgerActiveBlock(e, residentBlockGold) || w.freeBagSlots(e) >= 2 || w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
+	default:
 		return no, false
 	}
 	pool := parsePool(e.char.Pool)
@@ -165,6 +180,10 @@ func (w *World) planStockDeparture(e *entity, p *activities.Script, ticket bool)
 			return no, false
 		}
 		buySlots += max(0, missing)
+	}
+	// Retrieval only. Never turn an unavailable ticket into a deposit or purchase.
+	if quest == "ruri-cave" && len(take) != 1 {
+		return no, false
 	}
 	need := max(2, req.FreeBag) + len(take) + buySlots
 	if len(take) == 0 && w.freeBagSlots(e) >= need {
@@ -202,13 +221,13 @@ func (w *World) planStockDeparture(e *entity, p *activities.Script, ticket bool)
 	}
 	out.inv = &bag
 	out.char.Gold -= plan.fee
-	if ticket {
-		activity, found := playerAssistPlan("quest:shinku-cave")
+	if quest != "" {
+		activity, found := playerAssistPlan("quest:" + quest)
 		if !found {
 			return no, false
 		}
 		q, ready := w.residentQuestTravelQuote(out, activity)
-		if !ready {
+		if !ready || quest == "ruri-cave" && q.cost != 0 {
 			return no, false
 		}
 		plan.ticketCost = q.cost
@@ -253,7 +272,7 @@ func (w *World) shinkuStock(e *entity) (residentStockPlan, bool) {
 	if e.floor != fishingVillage || !e.eventNow(40) || e.aiActor.resident.stockTrip != nil || e.inv == nil || w.residentQuestFeatherCount(e, "feather:30502") != 0 {
 		return residentStockPlan{}, false
 	}
-	plan, ok := w.planStockDeparture(e, nil, true)
+	plan, ok := w.planStockDeparture(e, nil, "shinku-cave")
 	if !ok {
 		return residentStockPlan{}, false
 	}
@@ -312,7 +331,7 @@ func (w *World) stepResidentStock(e *entity) bool {
 			return true
 		}
 		r.stockTrip = nil
-		if t.ticket != nil {
+		if t.ticket != nil || t.ruriPool != "" {
 			return true
 		}
 		if t.program == nil {
@@ -341,7 +360,16 @@ func (w *World) stepResidentStock(e *entity) bool {
 		w.resumeSuppliedActivity(e)
 		return true
 	}
-	plan, ok := w.planStockDeparture(e, t.program, t.ticket != nil)
+	quest := ""
+	if t.ticket != nil {
+		quest = "shinku-cave"
+	} else if t.ruriPool != "" {
+		if e.char.Pool != t.ruriPool {
+			return w.cancelResidentStock(e)
+		}
+		quest = "ruri-cave"
+	}
+	plan, ok := w.planStockDeparture(e, t.program, quest)
 	if x := t.ticket; x != nil && (len(plan.deposit) > x.deposits || plan.fee > x.fee || (len(plan.withdraw) > 0) != x.withdraw) {
 		return w.cancelResidentStock(e)
 	}

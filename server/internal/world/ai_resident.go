@@ -587,6 +587,14 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if e.floor == fishingVillage {
+			if quest == "ruri-cave" && e.char.Pool != "" && r.stockTrip == nil {
+				if _, ok := w.planStockDeparture(e, nil, quest); ok {
+					r.stockTrip = &residentStockTrip{ruriPool: e.char.Pool, until: w.now().Add(2 * time.Minute)}
+					if w.stepResidentStock(e) {
+						return
+					}
+				}
+			}
 			if w.pursueResidentActivity(e, quest) {
 				return
 			}
