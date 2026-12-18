@@ -876,6 +876,17 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""
 	r.nextScriptTrial = w.now().Add(4 * time.Minute)
+	r.katanConnection = nil
+	if complete && useful && run.fish != nil && run.huntCaught && run.fish.floor == 200 && run.fish.at(e) {
+		for i, pet := range e.pets.Pets {
+			if pet != nil && pet.TempNo == run.fish.temp && w.katanQuestPet(e, i) {
+				r.katanConnection = pet
+				r.katanUntil = r.nextScriptTrial
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+				break
+			}
+		}
+	}
 	r.lastScriptUntil = w.now().Add(20 * time.Minute)
 	if run.entryID == residentCaptureScript.ID {
 		r.nextBabyHunt = w.now().Add(7 * time.Minute)

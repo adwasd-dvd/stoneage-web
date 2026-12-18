@@ -36,7 +36,10 @@ func (w *World) katanSamTrip(e *entity) *katanTransfer {
 		if !katanProspect(pet) || pet.TempNo != from.temp {
 			continue
 		}
-		if found || !pet.KatanCatch || pet.Owner != e.char.ID || pet.Guard || pet.Away || pet.CommissionID != 0 || i == e.pets.Battle || i == e.pets.Ride {
+		if found || !pet.KatanCatch || pet.Owner != e.char.ID || pet.Guard || pet.Away || pet.CommissionID != 0 || i == e.pets.Ride {
+			return nil
+		}
+		if i == e.pets.Battle && (!w.katanConnectionLive(e) || pet != r.katanConnection || !w.katanQuestPet(e, i) || !w.residentSeaPetReady(e, pet)) {
 			return nil
 		}
 		found = true
@@ -127,4 +130,53 @@ func (w *World) stepKatanCrossing(e *entity) bool {
 	r.intent.Until, r.nextIntent = w.now(), w.now()
 	w.saveAIActor(e)
 	return true
+}
+
+// Only the companion from the immediately preceding successful Qika
+// hunt can connect to the Samugir walk during the normal trial cooldown.
+func (w *World) katanConnectionReady(e *entity) bool {
+	if !isResident(e) {
+		return false
+	}
+	r := e.aiActor.resident
+	if e.floor != 1000 || !w.katanConnectionLive(e) {
+		return false
+	}
+	receipt, ok := w.katanReceipt(e)
+	from, _ := katanSite(airlineFishQika, receipt != nil)
+	if !ok || r.katanConnection.TempNo != from.temp || w.katanTarget(e, w.aiActors.scripts[airlineFishSam]) == nil {
+		return false
+	}
+	for i, pet := range e.pets.Pets {
+		if pet == r.katanConnection {
+			return w.katanQuestPet(e, i)
+		}
+	}
+	return false
+}
+
+func (w *World) katanConnectionLive(e *entity) bool {
+	r := e.aiActor.resident
+	return r.katanConnection != nil && (r.lastScript == airlineFishQika || r.lastScript == airlineFishPrepared) &&
+		r.katanUntil.Equal(r.nextScriptTrial) && w.now().Before(r.katanUntil)
+}
+
+// A clinic detour leaves the returning flag set until the resident gets
+// home. Only resume the chosen crossing in the village after full care.
+func (w *World) resumeKatanAfterCare(e *entity) bool {
+	r := e.aiActor.resident
+	if e.floor != fishingVillage || !r.clinicVisited || !w.katanConnectionLive(e) || w.residentReturnNeedsClinic(e) {
+		return false
+	}
+	bid := residentSelectedBid(r.intent)
+	if bid.Quest != katanCrossing || bid.Goal != "quest" {
+		return false
+	}
+	returning := r.returning
+	r.returning = false
+	if w.runResidentScoredAction(e, bid) {
+		return true
+	}
+	r.returning = returning
+	return false
 }
