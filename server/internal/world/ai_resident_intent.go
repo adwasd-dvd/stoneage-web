@@ -23,6 +23,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	bagOnly         bool   // A training bag remedy never authorizes selling pets or opening a stall.
 	questSeconds    int    // World-only estimate for the selected native quest.
 	marefiaLeg      string // Live departure only.
 	practiceFeather *Item  // Only the carried ticket selected by this live bid.

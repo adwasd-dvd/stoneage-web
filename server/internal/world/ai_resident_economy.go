@@ -141,7 +141,7 @@ func (o residentShopOffer) cashValue(shortfall int) int {
 	return o.total
 }
 
-func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
+func (w *World) residentTownItemSale(e *entity) (residentShopOffer, aiWaypoint) {
 	r := e.aiActor.resident
 	c, side := r.circuit, r.doorOffset
 	best, door := w.residentMeatOffer(e, c.marketFloor, false), c.enterMarket[side]
@@ -158,6 +158,17 @@ func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) 
 			best, door = offer, entry
 		}
 	}
+	return best, door
+}
+
+func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
+	best, door := w.residentTownItemSale(e)
+	r := e.aiActor.resident
+	if r.intent.Goal == "market" && w.now().Before(r.intent.Until) && residentSelectedBid(r.intent).bagOnly {
+		return best, door
+	}
+	c, side := r.circuit, r.doorOffset
+	shortfall := w.residentCashShortfall(e)
 	slot := w.residentSalePetSlot(e)
 	if shop := w.residentPetBuyer(e, c.petShopFloor, slot, false); shop != nil {
 		if price := w.petSellCost(e, shop, e.pets.Pets[slot]); price > best.cashValue(shortfall) {

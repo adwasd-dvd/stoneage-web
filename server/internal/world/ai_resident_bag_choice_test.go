@@ -1,0 +1,98 @@
+package world
+
+import (
+	"sa/server/internal/data"
+	"testing"
+	"time"
+)
+
+func trainingBagChoice(w *World, e *entity) *residentDecisionOption {
+	d := residentTrainingDiagnosis{Gaps: []residentGapCount{{Gap: residentGapBag, Spots: 1}}}
+	for _, o := range w.residentDecisionOptions(e, d) {
+		if o.Kind == residentOptionBag {
+			return &o
+		}
+	}
+	return nil
+}
+func TestResidentBagChoiceNoPetMarket(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		e.char.Gold = 5000
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(game.Items[11899])
+			e.inv[i].QuestReward = true
+		}
+		pet := w.petFromEnemy(game.Battle.Enemies[95])
+		pet.Level, pet.GetLevel, pet.Owner, pet.Rare, pet.LimitLevel, pet.TempNo = 2, 2, e.char.ID, 0, 0, 95
+		keep := *pet
+		keep.Level = 10
+		e.pets.Pets[0], e.pets.Pets[1] = &keep, pet
+		e.pets.Battle, e.pets.Ride, e.pets.Standby = 0, -1, 0
+		if w.residentSalePetSlot(e) != 1 {
+			t.Fatal("need a sale candidate")
+		}
+		if trainingBagChoice(w, e) != nil {
+			t.Fatal("selling a pet cannot free item space")
+		}
+		_, valuable := residentTestJunk(t, w, e)
+		e.inv[data.EquipSlots] = w.newItem(valuable)
+		o := trainingBagChoice(w, e)
+		if o == nil || !o.run(w, e, &r.waitCap, *now) || !residentSelectedBid(r.intent).bagOnly || e.aiActor.goal == "pet_shop" {
+			t.Fatal("did not select item sale")
+		}
+		e.inv[data.EquipSlots].QuestReward = true
+		if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) || e.pets.Pets[1] != pet {
+			t.Fatal("changed offer fell back to pet market")
+		}
+	})
+}
+
+func TestResidentBagChoiceStocksBeforeHunting(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		e.setEventDone(4)
+		e.char.Gold, e.char.Level, e.char.HP = 2000, 102, -1
+		w.Rules.DropRate = 1
+		w.aiActors.workLedger = residentLedgerOn
+		r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{Key: "script:stock", Reason: residentBlockGold, NeedGold: 8102, RetryAfter: now.Add(time.Hour)}}}
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(game.Items[11899])
+			e.inv[i].Pile = w.inventoryPileLimit(e)
+			e.inv[i].QuestReward = i >= data.EquipSlots+5
+		}
+		// Simulate a village where the carried surplus has no buyer.
+		for _, floor := range []int{r.circuit.marketFloor, r.circuit.gearShopFloor, r.circuit.accessoryShopFloor} {
+			for id, n := range w.floors[floor] {
+				if n.npc != nil && ordinaryAIShop(n) {
+					delete(w.floors[floor], id)
+				}
+			}
+		}
+		gold := e.char.Gold
+		plan, ok := w.planResidentStock(e, nil)
+		if !ok {
+			t.Fatal("no warehouse plan")
+		}
+		o := trainingBagChoice(w, e)
+		if o == nil || !o.run(w, e, &r.waitCap, *now) || r.stockTrip == nil {
+			t.Fatalf("no stock visit: %+v", o)
+		}
+		for range 180 {
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+			if r.stockTrip == nil && e.floor == fishingOutskirts {
+				break
+			}
+		}
+		if r.stockTrip != nil || e.floor != fishingOutskirts || len(parsePool(e.char.Pool)) != 2 || w.freeBagSlots(e) != 2 || e.char.Gold != gold-plan.fee {
+			t.Fatal("failed to resume hunt after storing materials")
+		}
+	})
+}

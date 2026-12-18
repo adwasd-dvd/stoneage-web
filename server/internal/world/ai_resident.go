@@ -924,12 +924,16 @@ func (w *World) stepResidentRuleAction(e *entity) {
 }
 
 func (w *World) walkResidentTownMarket(e *entity, minimumProceeds int) bool {
-	p, r := e.aiActor, e.aiActor.resident
-	circuit := r.circuit
+	circuit := e.aiActor.resident.circuit
 	if e.floor != circuit.villageFloor || w.residentClinicBeforeMarket(e) {
 		return false
 	}
 	offer, door := w.residentBestTownSale(e)
+	return w.walkResidentSale(e, offer, door, minimumProceeds)
+}
+
+func (w *World) walkResidentSale(e *entity, offer residentShopOffer, door aiWaypoint, minimumProceeds int) bool {
+	p, circuit := e.aiActor, e.aiActor.resident.circuit
 	if offer.shop == nil || offer.cashValue(minimumProceeds) < minimumProceeds {
 		return false
 	}
@@ -1211,16 +1215,26 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		return w.helpNearbyResident(e)
 	case "market":
 		shortfall := w.residentCashShortfall(e)
-		if shortfall > 0 && w.walkResidentTownMarket(e, shortfall) {
-			return true
-		}
-		if sale, _ := w.residentBestTownSale(e); w.residentDeferTrainingSale(e, max(sale.total, sale.batchTotal)) {
-			return false
-		}
-		// A shop sale comes first: junk, and gear past its listing deadline,
-		// go to the NPC; the stall is only for gear with a real market (#646).
-		if w.walkResidentTownMarket(e, 0) || w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) {
-			return true
+		if bid.bagOnly {
+			if !w.residentBagSaleReady(e) {
+				return false
+			}
+			if e.floor == r.circuit.villageFloor {
+				offer, door := w.residentTownItemSale(e)
+				return w.walkResidentSale(e, offer, door, 0)
+			}
+		} else {
+			if shortfall > 0 && w.walkResidentTownMarket(e, shortfall) {
+				return true
+			}
+			if sale, _ := w.residentBestTownSale(e); w.residentDeferTrainingSale(e, max(sale.total, sale.batchTotal)) {
+				return false
+			}
+			// A shop sale comes first: junk, and gear past its listing deadline,
+			// go to the NPC; the stall is only for gear with a real market (#646).
+			if w.walkResidentTownMarket(e, 0) || w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) {
+				return true
+			}
 		}
 		c := e.aiActor.resident.circuit
 		if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&

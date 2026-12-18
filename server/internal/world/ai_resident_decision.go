@@ -368,21 +368,27 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			return true
 		})
 	}
-	if w.freeBagSlots(e) < 3 && (w.residentOverflowSlot(e, false) >= 0 || w.residentSalePetSlot(e) >= 0 ||
-		w.residentMeatOffer(e, c.marketFloor, false).shop != nil ||
-		w.residentGearOffer(e, c.gearShopFloor, false).shop != nil ||
-		w.residentHasHomeJunkSale(e) || !residentInTown(e) && len(w.residentFieldJunk(e, false)) > 0) {
-		fix(residentOptionBag, "整理背包：丢弃多余杂物或回村出售", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
-			if w.discardResidentOverflow(e, false) || w.dropResidentFieldJunk(e) {
+	if free && d.hasGap(residentGapBag) && w.freeBagSlots(e) < 3 {
+		if w.residentOverflowSlot(e, false) >= 0 || !residentInTown(e) && len(w.residentFieldJunk(e, false)) > 0 {
+			fix(residentOptionBag, "整理背包：清理多余杂物", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+				return w.freeBagSlots(e) < 3 && (w.discardResidentOverflow(e, false) || w.dropResidentFieldJunk(e))
+			})
+		} else if w.residentBagSaleReady(e) {
+			fix(residentOptionBag, "整理背包：回村出售闲置道具", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
+				bid := residentBid{Goal: "market", Reason: "决策点：出售闲置货物腾出背包", bagOnly: true}
+				if !w.runResidentScoredAction(e, bid) {
+					return false
+				}
+				w.commitResidentWaitIntent(e, bid, now)
 				return true
+			})
+		} else if e.floor == fishingVillage && r.stockTrip == nil {
+			if plan, ok := w.planResidentStock(e, nil); ok {
+				fix(residentOptionBag, fmt.Sprintf("整理背包：寄存闲置材料（%d 石币），出村打猎", plan.fee), func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+					return w.startResidentStock(e, nil)
+				})
 			}
-			bid := residentBid{Goal: "market", Reason: "决策点：出售闲置货物腾出背包"}
-			if !w.runResidentScoredAction(e, bid) {
-				return false
-			}
-			w.commitResidentWaitIntent(e, bid, now)
-			return true
-		})
+		}
 	}
 	if offer := w.residentSupplyAt(e, c.gearShopFloor, false); free && offer.shop != nil &&
 		offer.good.price <= w.residentDiscretionaryGold(e) {
@@ -445,6 +451,19 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		break
 	}
 	return opts
+}
+
+func (w *World) residentBagSaleReady(e *entity) bool {
+	r := e.aiActor.resident
+	if w.freeBagSlots(e) >= 3 || residentHasFreight(e) || e.party != nil || r.script != nil || w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	c := r.circuit
+	if e.floor != c.villageFloor && (e.floor == c.homeFloor || e.floor == c.clinicFloor || residentShopInterior(e) || noWarpFloors[e.floor] || w.residentDeferProtectedSeaMarketReturn(e, w.residentCashShortfall(e))) {
+		return false
+	}
+	offer, _ := w.residentTownItemSale(e)
+	return offer.shop != nil
 }
 
 // Feasibility: options that cannot run now are left out when the list is
