@@ -508,7 +508,9 @@ func (w *World) residentWaitAlternatives(e *entity) []residentBid {
 		if w.residentForageScriptReady(e) {
 			bid.Script = residentForageScript.ID
 		}
-		bids = append(bids, bid)
+		if !w.residentWorkBlocked(e, bid) {
+			bids = append(bids, bid)
+		}
 	}
 	return bids
 }
