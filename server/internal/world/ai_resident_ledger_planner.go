@@ -170,9 +170,24 @@ func (s *residentLedgerPlanStats) recordDispatch(action string) {
 
 const ledgerForageOption = "action/forage//"
 
-// Count requests carrying a current peer example for the bound fare, not
-// witnesses. A returned choice can be discarded before the engine acts.
-type ledgerPeerFareStats struct {
+// Snapshot only the evidence accompanying the bound forage option. The
+// groups can overlap. Neither authorizes a trip or implies why it was chosen.
+type ledgerFareEvidence struct {
+	peer, ownGap bool
+}
+
+func (e ledgerFareEvidence) record(stats *residentLedgerPlanStats, count func(*ledgerFareStats)) {
+	if e.peer {
+		count(&stats.PeerFare)
+	}
+	if e.ownGap {
+		count(&stats.OwnFareGap)
+	}
+}
+
+// Count requests, not witnesses. A returned choice can be discarded before
+// the engine acts.
+type ledgerFareStats struct {
 	Requests      uint64 `json:"requests"`
 	ForageReplies uint64 `json:"forage_replies"`
 	Trips         uint64 `json:"trips"`
@@ -183,7 +198,8 @@ type ledgerPeerFareStats struct {
 }
 
 type residentLedgerPlanStats struct {
-	PeerFare           ledgerPeerFareStats   `json:"peer_fare,omitzero"`
+	OwnFareGap         ledgerFareStats       `json:"own_fare_gap,omitzero"`
+	PeerFare           ledgerFareStats       `json:"peer_fare,omitzero"`
 	DispatchByAction   ledgerDispatchActions `json:"dispatch_by_action,omitzero"`
 	DispatchedFromWish uint64                `json:"dispatched_from_wish,omitempty"`
 	TimeoutReasons     ledgerTimeoutReasons  `json:"timeout_reasons,omitzero"`
@@ -304,7 +320,7 @@ func (w *World) ledgerHuntQuote(e *entity) *ledgerHuntQuote {
 }
 
 type residentLedgerPlanRequest struct {
-	peerFare                    bool
+	fareEvidence                ledgerFareEvidence
 	hunt                        *ledgerHuntQuote
 	afterMove                   *ledgerGapRetry
 	blocked                     bool
@@ -775,9 +791,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			b.huntRechecked = true
 		}
 	}
-	if q.peerFare {
-		stats.PeerFare.Requests++
-	}
+	q.fareEvidence.record(stats, func(s *ledgerFareStats) { s.Requests++ })
 	for _, offer := range q.supply {
 		if offer.forumFlight() {
 			stats.ForumFlights.Requests++
@@ -838,8 +852,8 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			if offer, ok := q.supply[choice]; ok && offer.forumFlight() {
 				stats.ForumFlights.Replies++
 			}
-			if q.peerFare && choice == ledgerForageOption {
-				stats.PeerFare.ForageReplies++
+			if choice == ledgerForageOption {
+				q.fareEvidence.record(stats, func(s *ledgerFareStats) { s.ForageReplies++ })
 			}
 			if actor.entity != e {
 				return
@@ -951,10 +965,8 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 				r.gateSaleStopped = false
 				w.allowQuestHunt(e)
 				stats.ForageTrips++
-				b.peerFare = q.peerFare
-				if b.peerFare {
-					stats.PeerFare.Trips++
-				}
+				b.fareEvidence = q.fareEvidence
+				b.fareEvidence.record(stats, func(s *ledgerFareStats) { s.Trips++ })
 				action = "fare_forage"
 			}
 		}
@@ -1024,9 +1036,7 @@ func (w *World) noteHuntFunding(e *entity, b *residentWorkBlock, before int, bat
 	w.recordAIProfile(e.aiActor, "模型筹款", fmt.Sprintf("%s · %s到账 %d 石币，已筹足", b.modelFare.For, source, e.char.Gold-before))
 	b.modelFunded = true
 	stats.ForageFunded++
-	if b.peerFare {
-		stats.PeerFare.Funded++
-	}
+	b.fareEvidence.record(stats, func(s *ledgerFareStats) { s.Funded++ })
 	if battle {
 		stats.ForageBattleFunded++
 	}

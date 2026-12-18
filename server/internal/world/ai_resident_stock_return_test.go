@@ -67,7 +67,8 @@ func TestResidentStockReturn(t *testing.T) {
 					e.inv[i].QuestReward = i >= data.EquipSlots+12
 				}
 				w.observeResidentWorkLedger(e)
-				if name == "peer-retry" {
+				retry := strings.HasPrefix(name, "peer-retry")
+				if retry {
 					// Let one previous block expire to get the native second backoff.
 					prev := w.blockResidentWork(e, "script:"+residentHeroIslandEntryScript.ID, residentBlockGold, "prior preflight", residentWorkNeed{Gold: e.char.Gold + 1})
 					*now = prev.RetryAfter
@@ -277,8 +278,8 @@ func TestResidentStockReturn(t *testing.T) {
 					r.earnGoal = goal
 					if report != nil {
 						dispatchPeerFare(t, w, e, q.hunt, report, saleValue, response)
-						if name == "peer-retry" || name == "peer-short-window" {
-							if !retryExpiredPeerFare(t, w, e, now, q.hunt, name == "peer-short-window") {
+						if retry || name == "peer-short-window" {
+							if !retryExpiredPeerFare(t, w, e, now, q.hunt, name) {
 								return
 							}
 						}
@@ -434,11 +435,18 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Error("missed injured escort detour")
 				}
 				m := w.aiActors.workLedgerStats.Model
-				var peer ledgerPeerFareStats
+				var peer ledgerFareStats
 				if report == &residentHeroIslandEntryScript {
-					peer = ledgerPeerFareStats{Requests: 1, ForageReplies: 1, Trips: 1, Funded: 1, Resumed: 1, Completed: 1}
+					peer = ledgerFareStats{Requests: 1, ForageReplies: 1, Trips: 1, Funded: 1, Resumed: 1, Completed: 1}
 				}
-				if name == "peer-retry" {
+				var own ledgerFareStats
+				if retry {
+					own = ledgerFareStats{Requests: 1, ForageReplies: 1, Trips: 1, Funded: 1, Resumed: 1, Completed: 1}
+				}
+				if m.OwnFareGap != own {
+					t.Errorf("previous shortfall outcomes %+v, want %+v", m.OwnFareGap, own)
+				}
+				if retry && report == &residentHeroIslandEntryScript {
 					peer.Requests, peer.ForageReplies, peer.Trips, peer.ExpiredShort = 2, 2, 2, 1
 				}
 				if m.PeerFare != peer {
@@ -474,7 +482,7 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 				}
 				trips := want
-				if name == "peer-retry" {
+				if retry {
 					trips++
 				}
 				if m.DispatchByAction.FareForage != trips || m.DispatchByAction.Forage != 0 || m.ForageTrips != trips || m.ForageEarned != want || m.ForageFunded != want || m.ForageResumed != want {
@@ -516,7 +524,10 @@ func TestResidentStockReturn(t *testing.T) {
 	old := residentHeroIslandEntryScript
 	old.Code = [][]string{{"end"}}
 	run("peer-short-window", 9, &residentHeroIslandEntryScript, "forage")
-	run("peer-retry", 9, &residentHeroIslandEntryScript, "forage")
+	for _, name := range []string{"peer-retry", "peer-retry-busy", "peer-retry-keep", "peer-retry-cancel", "peer-retry-expire"} {
+		run(name, 9, &residentHeroIslandEntryScript, "forage")
+	}
+	run("peer-retry-old", 9, &old, "forage")
 	run("peer-expired", 9, &residentHeroIslandEntryScript, "forage")
 	run("peer-current", 9, &residentHeroIslandEntryScript, "forage")
 	run("peer-old", 9, &old, "forage")
@@ -546,7 +557,7 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 		if q != r.workLedger.planner.pending || q.hunt == nil || *q.hunt != *hunt || r.earnGoal == nil || *r.earnGoal != hunt.fare {
 			t.Fatal("reply lost the original active fare")
 		}
-		var want ledgerPeerFareStats
+		var want ledgerFareStats
 		if report == &residentHeroIslandEntryScript {
 			want.Requests = 1
 			if choice == option {
@@ -581,7 +592,7 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 		t.Fatal("no planner request")
 	}
 	if response == "keep" {
-		if dispatched || stats.Model.Kept != before.Kept+1 || stats.Model.PeerFare != (ledgerPeerFareStats{Requests: 1}) || r.gateFare != nil {
+		if dispatched || stats.Model.Kept != before.Kept+1 || stats.Model.PeerFare != (ledgerFareStats{Requests: 1}) || r.gateFare != nil {
 			t.Fatal("keeping the rule plan counted as peer forage")
 		}
 		return
@@ -590,7 +601,7 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 		// The fixture also probes synchronous rejection before asking the model.
 		// Only the additional rejection after this callback counts here.
 		m := stats.Model
-		if dispatched || m.PeerFare != (ledgerPeerFareStats{Requests: 1, ForageReplies: 1}) || m.Dispatched != before.Dispatched || m.DispatchFailed != before.DispatchFailed ||
+		if dispatched || m.PeerFare != (ledgerFareStats{Requests: 1, ForageReplies: 1}) || m.Dispatched != before.Dispatched || m.DispatchFailed != before.DispatchFailed ||
 			m.Stale != before.Stale+1 || m.StaleAfterCallback.Action != before.StaleAfterCallback.Action+1 {
 			t.Fatal("cancelled fare was not rejected as a stale action after the callback")
 		}
@@ -602,9 +613,9 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 		}
 		return
 	}
-	var want ledgerPeerFareStats
+	var want ledgerFareStats
 	if report == &residentHeroIslandEntryScript {
-		want = ledgerPeerFareStats{Requests: 1, ForageReplies: 1, Trips: 1}
+		want = ledgerFareStats{Requests: 1, ForageReplies: 1, Trips: 1}
 	}
 	if !dispatched || stats.Model.PeerFare != want {
 		t.Fatalf("after dispatch peer fare %+v, want %+v", stats.Model.PeerFare, want)
@@ -878,7 +889,7 @@ func checkPeerHuntExpiry(t *testing.T, w *World, e *entity, now *time.Time, q *r
 	l := r.workLedger
 	b := l.block(q.hunt.key)
 	stats := &w.aiActors.workLedgerStats
-	if b == nil || !b.peerFare || b.modelFare == nil || b.modelFare != r.gateFare || b.NeedGold-e.char.Gold != gap || !now.Before(r.gateForageUntil) {
+	if b == nil || !b.fareEvidence.peer || b.modelFare == nil || b.modelFare != r.gateFare || b.NeedGold-e.char.Gold != gap || !now.Before(r.gateForageUntil) {
 		t.Fatal("missing active peer trip")
 	}
 	before := *b
@@ -924,7 +935,7 @@ func checkPeerHuntExpiry(t *testing.T, w *World, e *entity, now *time.Time, q *r
 	}
 	r.gateFare, r.gateForageUntil = before.modelFare, *now
 	w.noteExpiredHunt(e)
-	if stats.Model.PeerFare != (ledgerPeerFareStats{Requests: 1, ForageReplies: 1, Trips: 1, ExpiredShort: 1}) || stats.Model.ForageExpiredShort != 1 || stats.ResumeQueued != 0 || stats.ResumeFailed != 0 || post != forum() {
+	if stats.Model.PeerFare != (ledgerFareStats{Requests: 1, ForageReplies: 1, Trips: 1, ExpiredShort: 1}) || stats.Model.ForageExpiredShort != 1 || stats.ResumeQueued != 0 || stats.ResumeFailed != 0 || post != forum() {
 		t.Fatal("duplicate or misattributed expiry")
 	}
 	r.gateFare, r.gateForageUntil = nil, time.Time{}
@@ -951,7 +962,7 @@ func checkPeerHuntExpiry(t *testing.T, w *World, e *entity, now *time.Time, q *r
 	}
 }
 
-func retryExpiredPeerFare(t *testing.T, w *World, e *entity, now *time.Time, h *ledgerHuntQuote, short bool) bool {
+func retryExpiredPeerFare(t *testing.T, w *World, e *entity, now *time.Time, h *ledgerHuntQuote, name string) bool {
 	t.Helper()
 	r := e.aiActor.resident
 	l := r.workLedger
@@ -978,7 +989,11 @@ func retryExpiredPeerFare(t *testing.T, w *World, e *entity, now *time.Time, h *
 		t.Fatal("ordinary funding not protected")
 	}
 	t.Logf("remaining=%v gap=%d filler=%s duration=%v", retry.Sub(*now), gap, b.Filler.Bid.Goal, b.Filler.Until.Sub(*now))
-	if short {
+	stats := &w.aiActors.workLedgerStats.Model
+	if stats.OwnFareGap != (ledgerFareStats{}) {
+		t.Fatal("first trip credited as a request with a previous shortfall")
+	}
+	if name == "peer-short-window" {
 		if b.Filler.Until.Before(retry) || w.aiActors.workLedgerStats.Model.ForageExpiredShort != 1 {
 			t.Fatal("unexpected retry window")
 		}
@@ -992,7 +1007,13 @@ func retryExpiredPeerFare(t *testing.T, w *World, e *entity, now *time.Time, h *
 		t.Fatalf("no second window remaining=%v ready=%v quote=%v", retry.Sub(*now), w.ledgerQuestionReady(e, l), w.ledgerHuntQuote(e) != nil)
 	}
 	const option = "action/forage//"
-	model := residentDecisionModel{reply: `{"goal":"action/forage//"}`, requests: make(chan loreRequest, 1)}
+	choice := option
+	want := ledgerFareStats{Requests: 1, ForageReplies: 1}
+	if name == "peer-retry-keep" {
+		choice = "keep"
+		want.ForageReplies = 0
+	}
+	model := residentDecisionModel{reply: `{"goal":"` + choice + `"}`, requests: make(chan loreRequest, 1)}
 	if l.planner.events != ledgerPlanHuntRefresh || l.planner.until.After(retry) {
 		t.Fatal("missing automatic retry")
 	}
@@ -1002,9 +1023,25 @@ func retryExpiredPeerFare(t *testing.T, w *World, e *entity, now *time.Time, h *
 		t.Fatal("funded trip still requests a review")
 	}
 	e.char.Gold = gold
-	acted := dispatchQueuedLedgerChoice(t, w, e, l, model, option, func(q *residentLedgerPlanRequest) {
-		if q.hunt == nil || *q.hunt != *h || b.lastHuntGap != gap {
-			t.Fatal("lost first shortfall before dispatch")
+	if name == "peer-retry-busy" {
+		brain := NewAIDialogue(model, fishingVillage, "", "").NewActorBrain()
+		w.UseAIActorBrain(brain)
+		brain.decisions <- struct{}{}
+		calls := stats.Calls
+		w.stepResidentLedgerPlanner(e)
+		<-brain.decisions
+		if stats.Calls != calls || l.planner.pending != nil || stats.OwnFareGap != (ledgerFareStats{}) {
+			t.Fatal("occupied planner counted as a second request")
+		}
+		return false
+	}
+	before := *stats
+	acted := dispatchQueuedLedgerChoice(t, w, e, l, model, choice, func(q *residentLedgerPlanRequest) {
+		if q.hunt == nil || *q.hunt != *h || b.lastHuntGap != gap || stats.OwnFareGap != want {
+			t.Fatalf("wrong pre-dispatch shortfall evidence %+v", stats.OwnFareGap)
+		}
+		if name == "peer-retry-cancel" {
+			r.earnGoal = nil
 		}
 	})
 	select {
@@ -1014,7 +1051,11 @@ func retryExpiredPeerFare(t *testing.T, w *World, e *entity, now *time.Time, h *
 			t.Fatal("second offer missing")
 		}
 		g := obs.LedgerPlanFacts.GoldGaps[0]
-		if g.Work != h.key || g.LastHuntGap != gap || g.FareOption != option || g.PeerCompletions != 1 {
+		peers := 1
+		if name == "peer-retry-old" {
+			peers = 0
+		}
+		if g.Work != h.key || g.LastHuntGap != gap || g.FareOption != option || g.PeerCompletions != peers {
 			t.Fatalf("wrong second offer %+v", g)
 		}
 	default:
@@ -1025,8 +1066,26 @@ func retryExpiredPeerFare(t *testing.T, w *World, e *entity, now *time.Time, h *
 		t.Fatal("premature evidence")
 	}
 	m := w.aiActors.workLedgerStats.Model
-	if !acted || r.gateFare == nil || r.gateFare == first || b.modelFare != r.gateFare || b.lastHuntGap != 0 || b.RetryAfter != retry || b.Failures != failures || m.ForageExpiredShort != 1 || m.ForageTrips != 2 {
+	if choice == "keep" || name == "peer-retry-cancel" {
+		if acted || r.gateFare != nil || m.OwnFareGap != want || m.ForageTrips != before.ForageTrips || e.char.Gold != gold ||
+			(choice == "keep" && m.Kept != before.Kept+1) || (name == "peer-retry-cancel" && m.StaleAfterCallback.Action != before.StaleAfterCallback.Action+1) {
+			t.Fatalf("unaccepted retry changed trip or credited progress %+v", m.OwnFareGap)
+		}
+		return false
+	}
+	want.Trips = 1
+	if m.OwnFareGap != want || !acted || r.gateFare == nil || r.gateFare == first || b.modelFare != r.gateFare || b.lastHuntGap != 0 || b.RetryAfter != retry || b.Failures != failures || m.ForageExpiredShort != 1 || m.ForageTrips != 2 {
 		t.Fatal("incorrect second dispatch")
+	}
+	if name == "peer-retry-expire" {
+		*now = r.gateForageUntil
+		w.noteExpiredHunt(e)
+		w.noteExpiredHunt(e)
+		want.ExpiredShort = 1
+		if stats.OwnFareGap != want || stats.ForageExpiredShort != 2 || b.fareEvidence != (ledgerFareEvidence{}) {
+			t.Fatalf("wrong second expiry %+v", stats.OwnFareGap)
+		}
+		return false
 	}
 	return true
 }
