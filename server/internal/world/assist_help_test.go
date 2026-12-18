@@ -1035,6 +1035,24 @@ func TestScriptHelpQuestKnowledge(t *testing.T) {
 		if k := w.questKnowledgeFor(e, "adult-rite"); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.summary(), "接取记录") {
 			t.Errorf("missing event %+v", k)
 		}
+		e.setEventNow(4)
+		submit := w.assistHelpPlan(e, task)
+		if k := submit.QuestKnowledge; k == nil || k.Phase != "submit" || !k.PastExchange {
+			t.Fatalf("missing learned exchange %+v", k)
+		}
+		var stats ScriptHelpStats
+		q := assistHelpRequest{stats: &stats, plan: submit}
+		q.recordRequest()
+		delete(w.learnedJourneys, "only-submit")
+		current := w.assistHelpPlan(e, task)
+		if current.QuestKnowledge == nil || current.QuestKnowledge.PastExchange || !submit.matches(current) {
+			t.Fatal("history alone changed the recheck")
+		}
+		q.recordChoice("check")
+		if stats.ExchangeGuide != (scriptHelpUsage{Requested: 1, Check: 1}) {
+			t.Fatalf("lost original exchange context %+v", stats)
+		}
+		e.clearEventNow(4)
 		e.setEventDone(4)
 		if k := w.questKnowledgeFor(e, "quest:adult-rite"); k == nil || k.Phase != "done" {
 			t.Errorf("done %+v", k)
@@ -1524,6 +1542,56 @@ func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
 	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
 		if got.Proof[key] != 1 {
 			t.Fatalf("wrong %s: %s", key, raw)
+		}
+	}
+}
+
+func TestScriptHelpExchangeGuideStages(t *testing.T) {
+	var stats ScriptHelpStatus
+	for _, side := range []*ScriptHelpStats{&stats.Player, &stats.Resident} {
+		for _, choice := range []string{"keep", "check", "retry", "fill"} {
+			q := &assistHelpRequest{stats: side}
+			q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+			q.recordRequest()
+			q.recordChoice(choice)
+			if choice == "retry" || (choice == "fill" && side == &stats.Resident) {
+				q.recordExecution()
+			}
+			if choice == "retry" {
+				s := assistHelpState{progress: q}
+				s.advance()
+				s.advance()
+			}
+		}
+		// A stale request has no validated choice. A plain guide can still advance.
+		q := &assistHelpRequest{stats: side}
+		q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+		q.recordRequest()
+		plain := &assistHelpRequest{stats: side}
+		plain.plan.QuestKnowledge = &questKnowledge{}
+		plain.recordRequest()
+		plain.recordChoice("retry")
+		plain.recordExecution()
+		plain.recordAdvance()
+
+		want := scriptHelpUsage{Requested: 5, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1}
+		if side == &stats.Resident {
+			want.Executed++ // Player fill stopped at preview.
+		}
+		if side.ExchangeGuide != want || side.Guide.ExchangeRequested != want.Requested || side.Guide.ExchangeAdvanced != want.Advanced ||
+			side.Guide.Requested != 6 || side.Guide.Executed != want.Executed+1 || side.Guide.Advanced != 2 {
+			t.Fatalf("unexpected exchange stages: %+v", side)
+		}
+		raw, err := json.Marshal(side)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Guide    map[string]uint64 `json:"guide"`
+			Exchange scriptHelpUsage   `json:"exchange_guide"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil || got.Exchange != want || got.Guide["exchange_requested"] != 5 || got.Guide["exchange_advanced"] != 1 {
+			t.Fatalf("exchange JSON: %s (%v)", raw, err)
 		}
 	}
 }

@@ -105,6 +105,7 @@ type ScriptHelpStats struct {
 	FeatherProof             scriptHelpUsage  `json:"feather_proof,omitzero"`
 	ForumFareWarning         scriptHelpUsage  `json:"forum_fare_warning,omitzero"`
 	ForumFeatherUse          scriptHelpUsage  `json:"forum_feather_use,omitzero"`
+	ExchangeGuide            scriptHelpUsage  `json:"exchange_guide,omitzero"`
 	Guide                    scriptGuideUsage `json:"guide,omitzero"`
 	Requested                uint64           `json:"requested"`
 	Valid                    uint64           `json:"valid"`
@@ -149,6 +150,7 @@ func (q *assistHelpRequest) recordRequest() {
 		q.stats.Guide.Requested++
 		if k.PastExchange {
 			q.stats.Guide.ExchangeRequested++
+			q.stats.ExchangeGuide.Requested++
 		}
 	}
 }
@@ -169,8 +171,11 @@ func (q *assistHelpRequest) recordChoice(choice string) {
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.FeatherProof.recordChoice(choice)
 	}
-	if q.plan.QuestKnowledge != nil {
+	if k := q.plan.QuestKnowledge; k != nil {
 		q.stats.Guide.recordChoice(choice)
+		if k.PastExchange {
+			q.stats.ExchangeGuide.recordChoice(choice)
+		}
 	}
 }
 
@@ -198,8 +203,11 @@ func (q *assistHelpRequest) recordExecution() {
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.FeatherProof.Executed++
 	}
-	if q.plan.QuestKnowledge != nil {
+	if k := q.plan.QuestKnowledge; k != nil {
 		q.stats.Guide.Executed++
+		if k.PastExchange {
+			q.stats.ExchangeGuide.Executed++
+		}
 	}
 }
 
@@ -219,6 +227,7 @@ func (q *assistHelpRequest) recordAdvance() {
 		q.stats.Guide.Advanced++
 		if k.PastExchange {
 			q.stats.Guide.ExchangeAdvanced++
+			q.stats.ExchangeGuide.Advanced++
 		}
 	}
 }
