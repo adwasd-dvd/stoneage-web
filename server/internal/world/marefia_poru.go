@@ -94,11 +94,14 @@ func (w *World) poruJourney(e *entity) (string, string) {
 		if w.residentRecoverySlotFor(e, true, false, 1) < 0 {
 			return "", "先备好恢复体力的药，再乘机返岛。"
 		}
+		if w.importedAssistRoutes[mmPoruReturn].script == nil {
+			return "", "下机后的返岛路线不可用，暂勿使用羽毛或购票。"
+		}
 		if e.floor == 6000 {
 			return flightHint(e)
 		}
 		d := w.importedAssistRoutes[flightStop]
-		if d.script == nil || w.importedAssistRoutes[mmPoruReturn].script == nil {
+		if d.script == nil {
 			return "", "请先检查福村乘机和返岛路线。"
 		}
 		if e.floor == fishingVillage || e.floor == fishingElderHouse {

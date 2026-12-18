@@ -2938,6 +2938,15 @@ func flyPlayerToMiranda(t *testing.T, w *World, id, feather int, runStep func(st
 		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "1000") || e.floor != 6000 || e.x != 40 || e.y != 79 || e.char.Gold != 1500 {
 			t.Error("station", step, hint, e.floor, e.x, e.y, e.char.Gold)
 		}
+		if poruRaised(e, e.pets.Pets[0]) {
+			route := w.importedAssistRoutes[mmPoruReturn]
+			delete(w.importedAssistRoutes, mmPoruReturn)
+			step, hint := w.marefiaJourney(e)
+			w.importedAssistRoutes[mmPoruReturn] = route
+			if step != "" || !strings.Contains(hint, "暂勿") || e.char.Gold != 1500 {
+				t.Error("missing landing route", step, hint)
+			}
+		}
 		var ready bool
 		plane, ready = w.activityVehicle(activities.Route{Floor: 6000, At: activities.Point{40, 78}, To: 5543, NPC: "chatroom/airplane6.arg"})
 		if !ready {
