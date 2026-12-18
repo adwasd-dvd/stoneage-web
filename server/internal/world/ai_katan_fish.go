@@ -295,14 +295,34 @@ func (w *World) katanRelay(e *entity) (int, residentAbuPractice) {
 // Both automatic selectors must leave the trainee available for field care.
 // The assist still handles health and loyalty emergencies before quality.
 func (w *World) keepKatanTrainee(e *entity) bool {
-	if e.floor != 10001 || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.goal != residentAbuPetPracticeGoal || e.pets == nil || e.pets.Battle < 0 || w.katanRelaySlot(e) != e.pets.Battle {
+	if e.aiActor == nil || e.aiActor.resident == nil || e.pets == nil || e.pets.Battle < 0 {
 		return false
 	}
-	room := e.aiActor.resident.petChoiceRoom
+	r := e.aiActor.resident
+	room := r.petChoiceRoom
+	if e.floor != 10001 {
+		if r.katanClinicTrainee == nil || r.katanClinicTrainee.Level != 15 || !w.now().Before(r.katanClinicUntil) ||
+			(e.floor != fishingVillage && e.floor != fishingOutskirts) || w.petAt(e, e.pets.Battle) != r.katanClinicTrainee ||
+			room != nil && (room.pvp || room.npc != nil || room.onEnd != nil || room.practiceArea == nil) {
+			return false
+		}
+		return w.katanTrainee(e, e.pets.Battle) && w.residentPetPracticeOffer(e) == e.pets.Battle
+	}
+	// The scheduler may compare pets at the cave entrance, before the
+	// practice goal has been published. Keep the approved trainee for
+	// ordinary practice only, never for a guard, duel or scripted fight.
+	if room != nil && (room.pvp || room.npc != nil || room.onEnd != nil || room.practiceArea == nil || room.practiceArea.Index != 72) {
+		return false
+	}
+	if e.aiActor.goal != residentAbuPetPracticeGoal || w.katanRelaySlot(e) != e.pets.Battle {
+		return r.scriptCheckpoint == nil && r.practicePet == nil && r.sharedAssist == nil && !e.eventNow(4) &&
+			w.katanTrainee(e, e.pets.Battle) && w.bothKatanTrainees(e) && w.residentTripCommitment(e) == "" &&
+			w.residentAbuPetPractice(e).target == 25
+	}
 	if room == nil {
 		return w.petLoyalty(e, e.pets.Pets[e.pets.Battle]) >= residentSafeBattleLoyalty
 	}
-	return !room.pvp && room.npc == nil && room.onEnd == nil && room.practiceArea != nil && room.practiceArea.Index == 72 && w.residentAbuPetPractice(e).target == 25
+	return w.residentAbuPetPractice(e).target == 25
 }
 
 // Resume only a unique, current pair on the Koao corridor. Let other
@@ -360,22 +380,42 @@ func (w *World) stepKatanAfterClinic(e *entity) bool {
 	if pending == nil && e.floor != fishingVillage {
 		return false
 	}
-	slot, plan := w.katanRelay(e)
+	slot := w.katanRelaySlot(e)
 	if slot < 0 {
 		return false
 	}
 	pet := w.petAt(e, slot)
-	if pending == nil {
-		if e.pets.Battle == slot && !w.bothKatanTrainees(e) {
+	if pending != nil && pending != pet {
+		return false
+	}
+	trail := pet.Level == 15
+	// Preview the active pet without changing the roster. Below Abu's
+	// minimum, require a real village practice offer for this exact fish.
+	probe, bag := *e, *e.pets
+	probe.pets = &bag
+	bag.Battle = slot
+	var plan residentAbuPractice
+	if trail {
+		if e.floor != fishingVillage && e.pets.Battle != slot || w.residentWorkBlocked(e, residentBid{Goal: "pet"}) || w.residentPetPracticeOffer(&probe) != slot {
 			return false
 		}
-	} else if pending != pet {
-		return false
+	} else {
+		if pending == nil && e.pets.Battle == slot && !w.bothKatanTrainees(e) {
+			return false
+		}
+		plan = w.residentAbuPetPractice(&probe)
+		if plan.floor != 10001 || plan.target != 25 || plan.recovery {
+			return false
+		}
 	}
 	if e.pets.Battle != slot && (w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) || !w.requestPetState(e, slot, "battle")) {
 		return false
 	}
-	if !w.travelResidentWithPractice(e, plan) {
+	if trail {
+		if !w.stepResidentPetPractice(e) {
+			return false
+		}
+	} else if !w.travelResidentWithPractice(e, plan) {
 		return false
 	}
 	if pending == nil {
