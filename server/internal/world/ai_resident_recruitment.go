@@ -375,7 +375,13 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 	req.joined++
 	req.joinedBy[req.tier]++
 	w.aiActors.summons.JoinedByTier[req.tier]++
-	w.recordAIProfile(peer.aiActor, "组队", fmt.Sprintf("响应第 %d 级召集并在渔村入队", req.tier))
+	// Only a confirmed native join can identify a human summon. Keep
+	// the older ambiguous wording out of the human cooperation rollup.
+	milestone := fmt.Sprintf("响应第 %d 级召集并在渔村入队", req.tier)
+	if leader.aiActor == nil && peer.party != nil && peer.party == leader.party && peer.aiActor.owner == leader && leader.isLeader() {
+		milestone = fmt.Sprintf("响应真人第 %d 级召集并在渔村入队", req.tier)
+	}
+	w.recordAIProfile(peer.aiActor, "组队", milestone)
 	w.saveAIActor(peer)
 	if req.joined >= req.count || residentRecruitmentSlots(leader) == 0 {
 		w.finishResidentRecruitment(leader, "ready", "已完成集合")
