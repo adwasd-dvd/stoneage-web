@@ -56,6 +56,26 @@ func TestNorth37YamRoad(t *testing.T) {
 						e.char.Gold = 2000
 					}
 				}
+				if name == "resident-flight" || name == "resident" {
+					pet := w.petAt(e, e.pets.Battle)
+					prevHP := pet.HP
+					pet.HP = w.petMaxHP(pet) * 8 / 10
+					before := w.countItem(e, 1507)
+					gold := e.char.Gold
+					if name == "resident" {
+						e.char.Gold = 0
+						if w.prepareYamBridge(e) || before != w.countItem(e, 1507) {
+							t.Error("spent medicine without fare")
+						}
+						e.char.Gold = gold
+						if w.sotBridgeCanPass(e) || !w.prepareYamBridge(e) || !w.sotBridgeCanPass(e) || w.countItem(e, 1507) != before-1 || w.prepareYamBridge(e) {
+							t.Error("bridge treatment", pet.HP, w.petMaxHP(pet))
+						}
+					} else if w.prepareYamBridge(e) || w.countItem(e, 1507) != before {
+						t.Error("spent medicine before direct flight")
+					}
+					pet.HP = prevHP
+				}
 				startGold := e.char.Gold
 				a := w.yamTripEntry(e)
 				if preserve && (a.GoldBudget != 0 || len(a.MaterialIDs) != 0) {
