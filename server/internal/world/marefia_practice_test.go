@@ -1128,6 +1128,17 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		site := trip.site()
 		spare := 0
 		if trip.cap == 50 {
+			r := e.aiActor.resident
+			old, until := r.lastScript, r.lastScriptUntil
+			r.lastScript, r.lastScriptUntil = mmFordSupply, w.now().Add(time.Minute)
+			if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
+				t.Fatal("optional restock blocked supplied departure", leg)
+			}
+			landing := afterPracticeFlight(e, w.airportFeatherSlot(e), 5000, 45, 53)
+			if _, leg := w.residentMarefiaLeg(&landing); leg != mmFordWalk {
+				t.Fatal("optional restock blocked practice", leg)
+			}
+			r.lastScript, r.lastScriptUntil = old, until
 			spare = 1 // Restock the next Ford ticket on the way to the forest.
 		} else if trip.cap >= 65 {
 			stageFord(w, e, 13067)

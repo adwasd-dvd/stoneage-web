@@ -215,24 +215,20 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		}
 		landing := afterPracticeFlight(e, ticket, site.village, site.x, site.y)
 		if supplyDeparture {
-			if trip.cap == 50 && !w.fordReturnReady(&landing, trip, m) {
-				return nil, ""
-			}
-			// The next action can be restocking, not the walk to the cave.
-			// Check that exact action on the projected bag after spending the ticket.
-			q, ok := w.mmFordQuote(&landing)
-			if !ok || w.residentRecoverySlotFor(e, true, false, 1) < 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
-				return nil, ""
-			}
-			if q.total() > 0 {
-				door := aiWaypoint{x: 48, y: 47, exitFloor: 5005}
-				if q.feather > 0 {
-					door = aiWaypoint{x: 52, y: 30, exitFloor: 5001}
+			// A purchase can replace missing medicine. If shopping is unavailable,
+			// already supplied residents still follow the ordinary walk checks.
+			if w.residentMMFordSupply(&landing) == m {
+				q, ok := w.mmFordQuote(&landing)
+				if !ok || w.residentRecoverySlotFor(e, true, false, 1) < 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
+					return nil, ""
 				}
-				if w.residentMMFordSupply(&landing) != m || !w.residentPathReaches(&landing, door, 32) || len(d.script.Steps) == 0 || !w.residentPathReaches(&landing, nativeRouteWaypoint(d.script.Steps[0]), 50) {
+				if trip.cap == 50 && !w.fordReturnReady(&landing, trip, m) || len(d.script.Steps) == 0 || !w.residentPathReaches(&landing, nativeRouteWaypoint(d.script.Steps[0]), 50) {
 					return nil, ""
 				}
 				return m, mmFordTicket
+			}
+			if w.residentRecoverySlotFor(e, true, false, 1) < 0 {
+				return nil, ""
 			}
 		}
 		// This long trip can exhaust equipped healing spirits. Do not spend

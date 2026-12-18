@@ -206,6 +206,15 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 		if e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
 			return nil
 		}
+		if e.floor == 5000 {
+			door := aiWaypoint{x: 48, y: 47, exitFloor: 5005}
+			if q.feather > 0 {
+				door = aiWaypoint{x: 52, y: 30, exitFloor: 5001}
+			}
+			if !w.residentPathReaches(e, door, 32) {
+				return nil
+			}
+		}
 		return q.pet
 	}
 	if w.now().Before(r.nativeRouteFees[mmAirportFare]) || !w.marefiaRouteReady(e, flightStop, 5000, 6000) {
