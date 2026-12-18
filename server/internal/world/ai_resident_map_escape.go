@@ -13,9 +13,9 @@ type residentMapEscape struct {
 }
 
 type residentReentry struct {
-	from        *entity
-	floor, x, y int
-	script      *residentScriptRun
+	from         *entity
+	floor, x, y  int
+	script, next *residentScriptRun
 }
 
 func (w *World) residentEscapeSafe(e *entity) bool {
@@ -66,7 +66,22 @@ func (w *World) requestResidentReentry(e *entity) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	r.escape.pending = &residentReentry{e, e.floor, e.x, e.y, r.script}
+	q := &residentReentry{from: e, floor: e.floor, x: e.x, y: e.y, script: r.script}
+	if r.script != nil {
+		// Stage the next instruction without changing the running cursor.
+		next := *r.script
+		next.advance()
+		next.acted, next.stagnant, next.lastFloor = true, 0, 0
+		cp := w.residentScriptCheckpoint(e, &next, true)
+		if cp == nil {
+			return false
+		}
+		if why, wait := w.residentCheckpointProblem(e, cp); why != "" || wait {
+			return false
+		}
+		q.next = &next
+	}
+	r.escape.pending = q
 	return true
 }
 
@@ -81,11 +96,12 @@ func (w *World) finishResidentReentry(e *entity) bool {
 		return false
 	}
 	if q.script != nil {
-		cp := w.residentScriptCheckpoint(e, q.script, true)
-		if cp == nil {
+		if q.next.pc != q.script.pc+1 || q.next.script != q.script.script {
 			return false
 		}
-		if why, wait := w.residentCheckpointProblem(e, cp); why != "" || wait || w.trySuspendResidentScript(e, "原地重登") != "" {
+		r.script = q.next
+		if w.trySuspendResidentScript(e, "原地重登") != "" {
+			r.script = q.script
 			return false
 		}
 	}

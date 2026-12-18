@@ -138,7 +138,7 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return native()
 		case "0", "2", "重登", "原地":
 			if w.requestResidentReentry(e) {
-				return native()
+				return true
 			}
 			w.recordAIProfile(e.aiActor, "路线恢复", "当前状态不宜重登，保留现场继续")
 		default:

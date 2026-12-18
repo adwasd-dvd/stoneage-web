@@ -7,7 +7,7 @@ import (
 )
 
 func TestResidentMapEscape(t *testing.T) {
-	for _, kind := range []string{"return", "egg", "marlon", "practice", "swap", "doctor", "locked mount", "locked battle", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
+	for _, kind := range []string{"return", "denied", "egg", "marlon", "practice", "swap", "doctor", "locked mount", "locked battle", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
 		t.Run(kind, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -18,10 +18,22 @@ func TestResidentMapEscape(t *testing.T) {
 				e.inv[data.EquipSlots] = w.newItem(g.Items[1578])
 				gold := e.char.Gold
 				floor, x, y := e.floor, e.x, e.y
-				if kind == "script" {
+				if kind == "script" || kind == "denied" {
 					program.Floor = e.floor
 					program.Code = [][]string{{"log", "0"}, {"delay", "30000"}, {"end"}}
 					w.startResidentScript(e, program)
+					if kind == "denied" {
+						run := r.script
+						w.executeResidentScriptLine(e, run, "log", []string{"0"})
+						if r.escape.pending == nil || run.pc != 0 || run.acted {
+							t.Error("premature progress")
+						}
+						e.water = 1
+						if w.finishResidentReentry(e) || r.script != run || run.pc != 0 || run.acted {
+							t.Error("rejected login advanced")
+						}
+						return
+					}
 					p.nextStep = *now
 					w.stepAIActors(*now, true, true, false)
 					if p.entity == nil || p.entity == e || r.scriptCheckpoint == nil {
