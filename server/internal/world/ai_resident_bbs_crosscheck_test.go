@@ -163,6 +163,10 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 	checkPassingPlanner(t, passingScenario{withdraw: true})
 }
 
+func TestResidentBBSPassingPlannerKeep(t *testing.T) {
+	checkPassingPlanner(t, passingScenario{keep: true})
+}
+
 func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
 	t.Run("quoted-sale", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true}) })
 	t.Run("window-deadline", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, deadline: true}) })
@@ -170,13 +174,16 @@ func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
 	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, passingScenario{}) })
 }
 
-type passingScenario struct{ withdraw, limitSale, deadline, autonomous, adopted bool }
+type passingScenario struct{ withdraw, limitSale, deadline, autonomous, adopted, keep bool }
 
 func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 	t.Helper()
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
 	var e *entity
+	if scenario.keep {
+		model.reply = `{"goal":"keep"}`
+	}
 	var original *ResidentBBSPost
 	var routeID string
 	w.Do(func() {
@@ -253,24 +260,36 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 	w.Do(func() {
 		stats := &w.aiActors.workLedgerStats.Model
 		r := e.aiActor.resident
+		want := ledgerForumTrainingStats{Sale: ledgerTrainingStages{Offers: 1}}
+		if scenario.keep {
+			if w.stepResidentLedgerPlanner(e) || stats.Kept != 1 || stats.ForumTraining != want || r.sharedAssist != nil {
+				t.Errorf("keep credited a sale: %+v", stats.ForumTraining)
+			}
+			return
+		}
+		want.Sale.Replies++
+		if stats.ForumTraining != want {
+			t.Errorf("before revalidation: %+v", stats.ForumTraining)
+		}
 		if scenario.withdraw {
 			if scenario.adopted {
 				original.Readers["private-reader"] = ResidentBBSResultPoor
 			} else {
 				original.CrossChecks = nil
 			}
-			if w.stepResidentLedgerPlanner(e) || stats.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || r.sharedAssist != nil {
+			if w.stepResidentLedgerPlanner(e) || stats.StaleAfterCallback.TrainingQuote != 1 || stats.ForumTraining != want || w.freeBagSlots(e) != 0 || r.sharedAssist != nil {
 				t.Error("old advice dispatched after evidence changed")
 			}
 			return
 		}
-		if !w.stepResidentLedgerPlanner(e) || stats.TrainingPreparations != 1 || stats.TrainingRouteStarts != 0 ||
+		want.Sale.Dispatched++
+		if !w.stepResidentLedgerPlanner(e) || stats.ForumTraining != want || stats.TrainingPreparations != 1 || stats.TrainingRouteStarts != 0 ||
 			r.sharedAssist == nil || slots <= 0 || w.freeBagSlots(e) != 0 {
 			t.Errorf("expected only a sale dispatch: slots=%d stats=%+v", slots, stats)
 			return
 		}
 		runResidentSupply(t, w, e)
-		if w.freeBagSlots(e) != slots || stats.TrainingRouteStarts != 0 {
+		if w.freeBagSlots(e) != slots || stats.TrainingRouteStarts != 0 || stats.ForumTraining != want {
 			t.Errorf("sale freed %d slots, expected %d, route starts=%d", w.freeBagSlots(e), slots, stats.TrainingRouteStarts)
 			return
 		}
@@ -300,7 +319,8 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 		free := w.freeBagSlots(e)
 		t.Logf("sale=%d free at start=%d quote=%s active=%s starts=%d", slots, free, routeID, r.nativeRouteID, stats.TrainingRouteStarts)
 		if scenario.limitSale {
-			if free != slots || r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
+			want.Sale.Progressed++
+			if free != slots || r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 || stats.ForumTraining != want {
 				t.Error("expected the quoted route to start once")
 				return
 			}
@@ -417,7 +437,7 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 				w.aiActors.spotDiag[spotMeasured] != 1 || stats.TrainingRouteStarts != 1 {
 				t.Errorf("expected one measured window at the quoted destination: sample=%+v diag=%v", sample, w.aiActors.spotDiag)
 			}
-		} else if free <= slots || r.nativeRouteID == "" || r.nativeRouteID == routeID || stats.TrainingRouteStarts != 0 {
+		} else if stats.ForumTraining != want || free <= slots || r.nativeRouteID == "" || r.nativeRouteID == routeID || stats.TrainingRouteStarts != 0 {
 			t.Error("expected additional sales and a different route without credit for the quote")
 		}
 	})

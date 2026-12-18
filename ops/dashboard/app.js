@@ -724,6 +724,17 @@ function plannerCards(p) {
         " 次，原步骤推进 " + number(stages.advanced) + " 次。模型选中按复核前的回复计数。" : "")));
   }
   cards.push(supply, training);
+  const evidence = p.forum_training;
+  if (evidence) {
+    const stages = (action, row, milestone) => !row.offers ? action + "暂无方案样本。" :
+      action + "方案 " + number(row.offers) + " 次，模型选中 " + number(row.replies) +
+      " 次，引擎派发 " + number(row.dispatched) + " 次，" + milestone + " " + number(row.progressed) + " 次。";
+    const offers = evidence.sale.offers + evidence.practice.offers;
+    cards.push(metricCard("带论坛复验的练级准备 · 本次运行", offers ? "提供方案 " + number(offers) + " 次" : "暂无方案样本",
+      stages("卖杂物", evidence.sale, "启动原路线") + stages("补练战宠", evidence.practice, "原宠在目标区域升级") +
+      "覆盖 " + scope(evidence) +
+      "。选中按复核前回复统计，无法判断复验是否影响了选择。"));
+  }
   if (!o) return [...cards, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
   return [...cards, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",

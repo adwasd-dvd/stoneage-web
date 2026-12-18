@@ -194,6 +194,8 @@ type residentLedgerPlanStats struct {
 	StaleBeforeCallback ledgerStaleReasons `json:"stale_before_callback"`
 	StaleAfterCallback  ledgerStaleReasons `json:"stale_after_callback"`
 
+	ForumTraining ledgerForumTrainingStats `json:"forum_training,omitzero"`
+
 	TrainingOffers       uint64 `json:"training_offers"`
 	TrainingPreparations uint64 `json:"training_preparations"`
 	TrainingRouteStarts  uint64 `json:"training_route_starts"`
@@ -741,6 +743,9 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		if option := q.training.fact.Option; option != "" {
 			q.options = append(q.options, option)
 			stats.TrainingOffers++
+			if stages := stats.ForumTraining.stages(q.training); stages != nil {
+				stages.Offers++
+			}
 		}
 	}
 	input.Reason, input.Ledger = events.label(), w.residentWorkLedgerBrief(e)
@@ -847,6 +852,9 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 				} else if offer.personalFlight() {
 					stats.PersonalFlights.Replies++
 				}
+			}
+			if stages := stats.ForumTraining.stages(q.training); stages != nil && choice == q.training.fact.Option {
+				stages.Replies++
 			}
 			if q.peerFare && choice == ledgerForageOption {
 				stats.PeerFare.ForageReplies++

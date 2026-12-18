@@ -12,6 +12,33 @@ const (
 	ledgerRaisePet = "action/training/practice-pet"
 )
 
+// An offer carries destination evidence, not necessarily a recommendation.
+// Replies precede revalidation. A dispatch can earn only its own milestone.
+type ledgerForumTrainingStats struct {
+	Sale     ledgerTrainingStages `json:"sale"`
+	Practice ledgerTrainingStages `json:"practice"`
+}
+
+type ledgerTrainingStages struct {
+	Offers     uint64 `json:"offers"`
+	Replies    uint64 `json:"replies"`
+	Dispatched uint64 `json:"dispatched"`
+	Progressed uint64 `json:"progressed"` // quoted route started or original pet leveled
+}
+
+func (s *ledgerForumTrainingStats) stages(q *residentTrainingQuote) *ledgerTrainingStages {
+	if q == nil || q.fact.Forum == "" {
+		return nil
+	}
+	switch q.fact.Option {
+	case ledgerSellJunk:
+		return &s.Sale
+	case ledgerRaisePet:
+		return &s.Practice
+	}
+	return nil
+}
+
 // Only the public fact reaches the model. The executor retains the identity
 // of the blocked episode, native destination and pet for reply validation.
 type residentTrainingFact struct {
@@ -114,6 +141,9 @@ func (w *World) applyLedgerTraining(e *entity, l *residentWorkLedger, offered *r
 	}
 	l.planner.training = &residentTrainingReceipt{quote: *fresh, task: e.assistTask, until: w.now().Add(residentLedgerResumeWindow)}
 	stats.TrainingPreparations++
+	if stages := stats.ForumTraining.stages(fresh); stages != nil {
+		stages.Dispatched++
+	}
 	stats.recordDispatch("training")
 	w.recordAIProfile(e.aiActor, "台账", "规划准备："+description)
 	return true
@@ -144,7 +174,11 @@ func (w *World) noteLedgerTrainingRoute(e *entity, id string) {
 	}
 	e.aiActor.resident.workLedger.planner.training = nil
 	if x.sold && id == x.quote.route && w.freeBagSlots(e) > x.quote.fact.Free {
-		w.aiActors.workLedgerStats.Model.TrainingRouteStarts++
+		stats := &w.aiActors.workLedgerStats.Model
+		stats.TrainingRouteStarts++
+		if stages := stats.ForumTraining.stages(&x.quote); stages != nil {
+			stages.Progressed++
+		}
 		w.recordAIProfile(e.aiActor, "台账", "售杂物后开始练级路线："+x.quote.fact.Route)
 	}
 }
@@ -156,7 +190,11 @@ func (w *World) noteLedgerTrainingPet(e *entity, slot, area int) {
 		return
 	}
 	r.workLedger.planner.training = nil
-	w.aiActors.workLedgerStats.Model.TrainingPetLevels++
+	stats := &w.aiActors.workLedgerStats.Model
+	stats.TrainingPetLevels++
+	if stages := stats.ForumTraining.stages(&x.quote); stages != nil {
+		stages.Progressed++
+	}
 	w.recordAIProfile(e.aiActor, "台账", "补练中原出战宠在目标遇敌区升级")
 }
 

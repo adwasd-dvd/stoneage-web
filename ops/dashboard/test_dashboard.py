@@ -878,6 +878,55 @@ console.log(JSON.stringify([
                 self.assertIsNone(aggregate(dict(row, **bad)))
                 self.assertEqual(aggregate(empty, dict(row, **bad)), aggregate(empty))
 
+    def test_planner_forum_training(self):
+        old = dict(calls=5, dispatched=3, changed=1, completed=0, training_offers=5,
+                   training_preparations=3, training_route_starts=1, training_pet_levels=1)
+        sale = dict(offers=3, replies=2, dispatched=1, progressed=1)
+        practice = dict(offers=1, replies=1, dispatched=1, progressed=1)
+        row = dict(old, forum_training=dict(sale=dict(sale, private="secret"), practice=practice))
+        zero = dict.fromkeys(sale, 0)
+        keep = dict(old, forum_training=dict(sale=dict(zero, offers=1), practice=zero))
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
+
+        self.assertIsNone(aggregate(old)["forum_training"])
+        mixed = aggregate(old, row, keep)
+        self.assertEqual(mixed["training"]["lines"], 3)
+        self.assertEqual(mixed["forum_training"], dict(lines=2, sale=dict(sale, offers=4), practice=practice))
+        self.assertNotIn("secret", json.dumps(mixed))
+        bad = [dict(row, forum_training=g) for g in (
+            {}, dict(sale=sale), dict(sale=sale, practice=None),
+            dict(sale=dict(sale, replies=True), practice=practice),
+            dict(sale=dict(sale, replies=4), practice=practice),
+            dict(sale=dict(sale, dispatched=0), practice=practice),
+            dict(sale=sale, practice=dict(practice, progressed=-1)),
+            dict(sale=sale, practice=dict(practice, replies=0)))]
+        bad.extend([dict(row, training_offers=4), dict(row, training_route_starts=0),
+                    dict(row, training_pet_levels=0), dict(row, training_preparations=1),
+                    dict(row, training_pet_levels=2, training_preparations=2)])
+        self.assertIsNone(aggregate(*bad)["forum_training"])
+
+    def test_planner_forum_training_cards(self):
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        script = prelude + """
+const sale = {offers: 3, replies: 2, dispatched: 1, progressed: 1};
+const practice = {offers: 1, replies: 1, dispatched: 1, progressed: 0};
+const rows = [null, {lines:1, sale, practice:{offers:0}}, {lines:2, sale, practice}];
+console.log(JSON.stringify(rows.map(forum_training => plannerCards({lines:3, forum_training})
+  .find(card => card.includes("带论坛复验")))));
+"""
+        absent, partial, active = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIsNone(absent)
+        self.assertIn("补练战宠暂无方案样本", partial)
+        self.assertNotIn("升级", partial)
+        self.assertIn("覆盖 2/3 条线路", active)
+        self.assertIn("提供方案 4 次", active)
+        self.assertIn("卖杂物方案 3 次，模型选中 2 次，引擎派发 1 次，启动原路线 1 次", active)
+        self.assertIn("补练战宠方案 1 次，模型选中 1 次，引擎派发 1 次，原宠在目标区域升级 0 次", active)
+        self.assertNotIn("%", active)
+
     def test_planner_floor_rechecks(self):
         old = dict(calls=8, dispatched=2, changed=1, completed=0)
         base = dict(old, stale=5, stale_before_callback=dict(floor=2, private="secret"),
