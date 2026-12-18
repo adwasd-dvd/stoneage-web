@@ -361,6 +361,7 @@ func (w *World) stepResidentGateTransport(e *entity, npc *entity) bool {
 		t.abuTrial = nil
 		return false
 	}
+	w.releaseIdleForage(e, w.now())
 	if e.floor == stop.floor {
 		t.gateTransport = trainingTransportStop{}
 		t.gateLayover = false
