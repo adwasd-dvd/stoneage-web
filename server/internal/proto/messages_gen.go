@@ -771,6 +771,11 @@ type PetRide struct {
 
 func (*PetRide) MsgType() string { return "PetRide" }
 
+type RideQuery struct {
+}
+
+func (*RideQuery) MsgType() string { return "RideQuery" }
+
 type ItemMove struct {
 	From  int    `json:"from,omitempty"`
 	To    int    `json:"to,omitempty"`
@@ -1618,6 +1623,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &PetDrop{}
 	case "PetRide":
 		m = &PetRide{}
+	case "RideQuery":
+		m = &RideQuery{}
 	case "ItemMove":
 		m = &ItemMove{}
 	case "PetItemEquip":

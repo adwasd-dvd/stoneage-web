@@ -194,3 +194,16 @@ func TestClientMaterialPanelMatchesSource(t *testing.T) {
 		t.Fatal("client_compat/material.js must match the panel in menus.ts")
 	}
 }
+
+func TestClientRideQuery(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, main := servedBattleClient(t, dir)
+		if strings.Count(main, `t: "RideQuery"`) != 1 {
+			t.Fatal("missing or duplicate ride query sender")
+		}
+		cmd := exec.Command(node, "client_compat/ride_query_test.mjs", filepath.Join(served, "fieldpanel.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("ride query: %v\n%s", err, output)
+		}
+	})
+}

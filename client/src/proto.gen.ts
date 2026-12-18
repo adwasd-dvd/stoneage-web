@@ -80,6 +80,7 @@ export interface C2SPetState { t: "PetState"; slot: number; state: string; }
 export interface C2SPetRename { t: "PetRename"; slot: number; name: string; }
 export interface C2SPetDrop { t: "PetDrop"; slot: number; }
 export interface C2SPetRide { t: "PetRide"; slot: number; }
+export interface C2SRideQuery { t: "RideQuery"; }
 export interface C2SItemMove { t: "ItemMove"; from: number; to: number; guard?: string; }
 export interface C2SPetItemEquip { t: "PetItemEquip"; pet: number; from: number; to: number; }
 export interface C2SPetSkillUse { t: "PetSkillUse"; pet: number; skill: number; data: string; }
@@ -97,7 +98,7 @@ export interface C2SGmListReq { t: "GmListReq"; kind: string; }
 export interface C2SQuestReq { t: "QuestReq"; }
 export interface C2SGmDetailReq { t: "GmDetailReq"; kind: string; id: number; }
 export interface C2SLogout { t: "Logout"; }
-export type C2S = C2SAssistConfig | C2SAssistPlanReq | C2SAssistCatalogReq | C2SAssistPartyRecruit | C2SAssistHelp | C2SAssistTaskControl | C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SStopStayEncounter | C2SBattleDone | C2SBattleDoneSupport | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SProfessionFieldUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SGmDetailReq | C2SLogout;
+export type C2S = C2SAssistConfig | C2SAssistPlanReq | C2SAssistCatalogReq | C2SAssistPartyRecruit | C2SAssistHelp | C2SAssistTaskControl | C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SStopStayEncounter | C2SBattleDone | C2SBattleDoneSupport | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SRideQuery | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SProfessionFieldUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SGmDetailReq | C2SLogout;
 export type C2SType = C2S["t"];
 
 export interface S2CAssistPlanResult { t: "AssistPlanResult"; parts: string[]; preview: AssistScript; gap: string; started: boolean; checkSeq: number; }

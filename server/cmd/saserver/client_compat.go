@@ -140,6 +140,20 @@ function saProgress(now) {
     } else {
       ui.image(CG.RIGHT_BACK, RX + 68, 32);
     }`)
+	// Generated clients already include both halves. Patch the shipped pair together.
+	if !bytes.Contains(panel, []byte("fp-ride-query")) && !bytes.Contains(main, []byte("rideQuery:")) {
+		withButton := replaceClientScript(panel, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");`, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");
+    rects.push([207, 5, 283, 37]);
+    ui.box(207, 5, 283, 37, "#162539", true);
+    ui.text(217, 13, "骑宠查询", FONT.AQUA, undefined, 14);
+    if (ui.hitBox(207, 5, 283, 37, "fp-ride-query")) ui.bottomLine = "按人物、骑乘书、庄园和装备查看骑宠资格。";
+    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();`)
+		withSend := replaceClientScript(main, `    vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),`, `    vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),
+    rideQuery: () => app.net?.send({ t: "RideQuery" }),`)
+		if withButton != nil && withSend != nil {
+			panel, main = withButton, withSend
+		}
+	}
 	battle := patchClientScript(client, "dist/battle.js",
 		`    this.menuAt = 0; this.selecting = false; this.turns++;`,
 		`    this.menuAt = 0; this.petMenuAt = 0; this.selecting = false; this.turns++;`,

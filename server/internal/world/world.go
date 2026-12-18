@@ -176,6 +176,7 @@ func transNameColor(trans int) int {
 }
 
 type World struct {
+	rideRoster           []data.RideEntry
 	playerRoutes         aiRouteSearch
 	learnedRoutes        map[string]learnedAssistRoute
 	learnedJourneys      map[string]learnedAssistRoute
@@ -265,6 +266,7 @@ func New(game *data.Game, db store.Store, log *slog.Logger, seed int64) *World {
 		rnd: rand.New(rand.NewPCG(uint64(seed), 1)), saves: make(chan func(), 4096), started: time.Now(),
 		quizzes: map[int]*quizState{}, wake: make(chan struct{}, 1), Rules: DefaultRules()}
 
+	w.rideRoster = game.Ride.QueryRoster(game.Battle)
 	w.fam = NewFamilies(db, log)
 	go func() {
 		for f := range w.saves {
