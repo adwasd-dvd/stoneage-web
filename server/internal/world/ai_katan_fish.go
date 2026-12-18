@@ -232,7 +232,7 @@ func (w *World) deferRiteForKatan(e *entity, id string) bool {
 // between duplicate catches or displace another training assignment.
 func (w *World) katanRelaySlot(e *entity) int {
 	r := e.aiActor.resident
-	if e.floor != 10001 || !e.eventNow(35) || e.eventDone(35) || e.window != nil ||
+	if !e.eventNow(35) || e.eventDone(35) || e.window != nil ||
 		r.scriptCheckpoint != nil || r.practicePet != nil || r.sharedAssist != nil || w.residentTripCommitment(e) != "" {
 		return -1
 	}
@@ -244,7 +244,7 @@ func (w *World) katanRelaySlot(e *entity) int {
 	if receipt != nil {
 		first = 221
 	}
-	ready, slot := -1, -1
+	partner, slot := -1, -1
 	for i, p := range e.pets.Pets {
 		if p == nil || (p.TempNo != first && p.TempNo != first+1) {
 			continue
@@ -253,15 +253,22 @@ func (w *World) katanRelaySlot(e *entity) int {
 			return -1
 		}
 		switch {
-		case p.Level == 25 && ready < 0:
-			ready = i
+		case p.Level == 25 && partner < 0:
+			partner = i
 		case slot < 0 && w.katanTrainee(e, i):
 			slot = i
+		case partner < 0 && e.floor != 10001 && w.katanTrainee(e, i):
+			// After a clinic stop both catches may still need practice.
+			// Prefer the current fighter, then the one closer to delivery.
+			partner = i
+			if i == e.pets.Battle || slot != e.pets.Battle && p.Level > e.pets.Pets[slot].Level {
+				slot, partner = partner, slot
+			}
 		default:
 			return -1
 		}
 	}
-	if ready < 0 || slot < 0 || e.pets.Pets[ready].TempNo == e.pets.Pets[slot].TempNo {
+	if partner < 0 || slot < 0 || e.pets.Pets[partner].TempNo == e.pets.Pets[slot].TempNo {
 		return -1
 	}
 	return slot
@@ -277,7 +284,7 @@ func (w *World) katanRelay(e *entity) (int, residentAbuPractice) {
 	probe.pets = &bag
 	bag.Battle = slot
 	plan := w.residentAbuPetPractice(&probe)
-	if plan.floor != e.floor || plan.target != 25 || plan.recovery {
+	if plan.floor != 10001 || plan.target != 25 || plan.recovery {
 		return -1, residentAbuPractice{}
 	}
 	return slot, plan
@@ -311,27 +318,7 @@ func (w *World) stepKatanApproach(e *entity) bool {
 		r.scriptCheckpoint != nil || e.eventNow(4) || w.residentTripCommitment(e) != "" || !w.katanTrainee(e, e.pets.Battle) {
 		return false
 	}
-	receipt, ok := w.katanReceipt(e)
-	if !ok {
-		return false
-	}
-	first := 223
-	if receipt != nil {
-		first = 221
-	}
-	// Once either reaches 25, the existing relay owns care and delivery.
-	var seen [2]bool
-	for i, p := range e.pets.Pets {
-		if p == nil || p.TempNo < first || p.TempNo > first+1 {
-			continue
-		}
-		j := p.TempNo - first
-		if seen[j] || !w.katanTrainee(e, i) {
-			return false
-		}
-		seen[j] = true
-	}
-	if !seen[0] || !seen[1] {
+	if !w.bothKatanTrainees(e) {
 		return false
 	}
 	switch e.floor {
@@ -351,4 +338,70 @@ func (w *World) stepKatanApproach(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// A clinic visit can leave a different fighter active. Start a new
+// handoff only in the fishing village. Bind the walk to the same pet,
+// and leave a sole active trainee on its normal route.
+func (w *World) stepKatanAfterClinic(e *entity) bool {
+	r := e.aiActor.resident
+	pending := r.katanClinicTrainee
+	r.katanClinicTrainee = nil
+	if !e.eventNow(35) || e.eventDone(35) || r.circuit.villageFloor != fishingVillage ||
+		(e.floor != fishingVillage && e.floor != fishingOutskirts) || e.eventNow(4) || e.busy() ||
+		r.nativeRouteID != "" || r.defeats > 0 || w.residentCashShortfall(e) >= residentCashMaterialShortfall {
+		return false
+	}
+	if pending != nil && !w.now().Before(r.katanClinicUntil) {
+		return false
+	}
+	if pending == nil && e.floor != fishingVillage {
+		return false
+	}
+	slot, plan := w.katanRelay(e)
+	if slot < 0 {
+		return false
+	}
+	pet := w.petAt(e, slot)
+	if pending == nil {
+		if e.pets.Battle == slot && !w.bothKatanTrainees(e) {
+			return false
+		}
+	} else if pending != pet {
+		return false
+	}
+	if e.pets.Battle != slot && (w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) || !w.requestPetState(e, slot, "battle")) {
+		return false
+	}
+	if !w.travelResidentWithPractice(e, plan) {
+		return false
+	}
+	if pending == nil {
+		r.katanClinicUntil = w.now().Add(20 * time.Minute)
+	}
+	r.katanClinicTrainee = pet
+	return true
+}
+
+func (w *World) bothKatanTrainees(e *entity) bool {
+	receipt, ok := w.katanReceipt(e)
+	if !ok {
+		return false
+	}
+	first := 223
+	if receipt != nil {
+		first = 221
+	}
+	var seen [2]bool
+	for i, p := range e.pets.Pets {
+		if p == nil || p.TempNo < first || p.TempNo > first+1 {
+			continue
+		}
+		j := p.TempNo - first
+		if seen[j] || !w.katanTrainee(e, i) {
+			return false
+		}
+		seen[j] = true
+	}
+	return seen[0] && seen[1]
 }

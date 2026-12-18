@@ -21,7 +21,7 @@ func TestKatanFishReturn(t *testing.T) {
 		t.Skip("requires imported scripts")
 	}
 	g := testWorldGame(t)
-	for _, mode := range []string{"healthy", "encounter", "critical", "relay", "second", "second-relay"} {
+	for _, mode := range []string{"healthy", "village", "encounter", "critical", "relay", "second", "second-relay"} {
 		t.Run(mode, func(t *testing.T) {
 			second := strings.HasPrefix(mode, "second")
 			relay := strings.HasSuffix(mode, "relay")
@@ -45,7 +45,11 @@ func TestKatanFishReturn(t *testing.T) {
 
 				w.Rules.EncounterRate = 1
 				a := w.aiActors.profiles[aiCompanionProfiles]
-				e := w.placeAIActor(a, 10001, 40, 7)
+				floor, x, y := 10001, 40, 7
+				if mode == "village" {
+					floor, x, y = fishingVillage, 56, 48
+				}
+				e := w.placeAIActor(a, floor, x, y)
 				prepareSharedAssistResident(w, e)
 				if mode == "encounter" || relay {
 					e.noenemy = 0
@@ -137,6 +141,9 @@ func TestKatanFishReturn(t *testing.T) {
 				// after leaving Abu the same budget as an already trained pair.
 				const roadLimit = 5000
 				steps := roadLimit
+				if mode == "village" {
+					steps = 8000
+				}
 				if relay {
 					steps = 20000
 				}
@@ -157,7 +164,10 @@ func TestKatanFishReturn(t *testing.T) {
 						returned = returned || a.resident.returning
 						home = e.floor == a.resident.circuit.homeFloor
 						if e.floor == 100 {
-							if !outside && (e.x != 191 || e.y != 365) {
+							if !outside && mode == "village" && (e.x != 114 || e.y != 662) {
+								t.Errorf("village landing %d,%d", e.x, e.y)
+							}
+							if !outside && mode != "village" && (e.x != 191 || e.y != 365) {
 								t.Errorf("unexpected landing %d,%d", e.x, e.y)
 							}
 							if !outside && relay {
