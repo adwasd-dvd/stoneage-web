@@ -60,3 +60,25 @@ func (w *World) quarryWarning(e *entity) string {
 	}
 	return ""
 }
+
+// Map 300 occurs both before the guard and after leaving the cave.
+// Use the same route cursor as a fresh dispatch, including after relog.
+func (w *World) beforeQuarry(e *entity) bool {
+	if e.floor != 300 {
+		return e.floor == 5000
+	}
+	d := w.importedAssistRoutes[mmQuarryFull]
+	if d.script == nil || len(d.script.Steps) == 0 {
+		return false
+	}
+	_, i, ok := w.nativeTrainingRouteStep(e, d, -1)
+	if !ok {
+		return false
+	}
+	for _, s := range d.script.Steps[i:] {
+		if s.Floor == 30301 {
+			return true
+		}
+	}
+	return false
+}

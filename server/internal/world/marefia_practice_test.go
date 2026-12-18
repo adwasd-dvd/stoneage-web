@@ -1438,6 +1438,15 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					if w.takeResidentMarefiaLeg(&probe, bid) || probe.inv[ticket] != bid.practiceFeather {
 						t.Fatal("stale quarry ticket bid")
 					}
+					gate := probe
+					gate.floor, gate.x, gate.y = 300, 247, 223
+					if !w.beforeQuarry(&gate) || w.residentSceneryReady(&gate, w.importedAssistRoutes[trip.walk].program, 60) {
+						t.Fatal("unsafe quarry gate resume")
+					}
+					gate.x, gate.y = 178, 162
+					if w.beforeQuarry(&gate) || !w.residentSceneryReady(&gate, w.importedAssistRoutes[trip.walk].program, 60) {
+						t.Fatal("blocked after leaving cave")
+					}
 					// Only the armour is staged. The resident must equip it and
 					// complete the trip with its existing weapon and supplies.
 					if w.addItem(e.inv, w.newItem(w.game.Items[20739])) < 0 {
