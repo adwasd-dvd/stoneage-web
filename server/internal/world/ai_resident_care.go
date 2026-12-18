@@ -396,19 +396,27 @@ func (w *World) residentOutskirtsGearTrip(e *entity) string {
 // Protect the selected quest's budget on both sides of the gate.
 // Clinic care and gear needed after a failed fight still take priority.
 func (w *World) savingResidentQuestFare(e *entity) bool {
+	return w.residentFareBlock(e) != nil
+}
+
+func (w *World) residentFareBlock(e *entity) *residentWorkBlock {
 	r, now := e.aiActor.resident, w.now()
 	g := r.earnGoal
 	if g == nil || !now.Before(g.Until) || e.char.Gold >= g.Target || r.circuit == nil || r.circuit.villageFloor != fishingVillage ||
 		w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || r.workLedger.fromPreviousLife(e) {
-		return false
+		return nil
 	}
-	for _, b := range r.workLedger.Blocked {
+	for i := range r.workLedger.Blocked {
+		b := &r.workLedger.Blocked[i]
 		if b.Reason == residentBlockGold && b.earnQuest != "" && b.NeedGold == g.Target && b.earnStartUntil.Equal(g.Until) && g.For == residentLedgerQuestTitle(b.earnQuest) {
 			program := w.aiActors.activityScripts[b.earnQuest]
-			return program != nil && program.ID == b.Bid.Script && program == w.aiActors.scripts[b.Bid.Script]
+			if program != nil && program.ID == b.Bid.Script && program == w.aiActors.scripts[b.Bid.Script] {
+				return b
+			}
+			return nil
 		}
 	}
-	return false
+	return nil
 }
 
 func (w *World) fundedQuestInVillage(e *entity) bool {

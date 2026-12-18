@@ -108,7 +108,7 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist"} {
+	for _, name := range []string{"dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist", "stock", "market", "packed", "pet_storage"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
@@ -265,6 +265,14 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					r.intent.Until = r.intent.Until.Add(time.Second)
 				case "blocked":
 					w.blockResidentWork(e, "goal:team", residentBlockRoute, "route closed", residentWorkNeed{})
+				case "stock":
+					r.stockTrip = &residentStockTrip{}
+				case "market":
+					r.gateForageUntil = now.Add(time.Minute)
+				case "packed":
+					r.packedForage = &packedForage{}
+				case "pet_storage":
+					r.captureStorage = &captureStorageTrip{}
 				case "assist":
 					r.sharedAssist = &residentSharedAssist{}
 				}
@@ -273,6 +281,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				s := w.aiActors.workLedgerStats.Model
 				want := map[string]ledgerStaleReasons{
 					"level": {Life: 1}, "goal": {Goal: 1}, "moved": {Floor: 1}, "new_intent": {IntentUntil: 1}, "assist": {Busy: 1},
+					"stock": {Busy: 1}, "market": {Busy: 1}, "packed": {Busy: 1}, "pet_storage": {Busy: 1},
 					"event": {Event: 1}, "blocked": {Action: 1}, "lost_budget": {Action: 1}, "blocked_wish": {Wish: 1},
 				}
 				if s.StaleBeforeCallback != (ledgerStaleReasons{}) || s.StaleAfterCallback != want[name] {

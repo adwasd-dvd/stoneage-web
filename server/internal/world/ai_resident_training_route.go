@@ -987,7 +987,13 @@ func (w *World) stepGateSale(e *entity) bool {
 				return true
 			}
 			if nearby, other := w.gateForageOffer(e, e.floor, true); nearby == offer && other == junk {
+				// Inspect the original shortfall before the sale closes it.
+				b := w.residentFareBlock(e)
 				if junk && w.sellResidentJunk(e) || !junk && w.sellResidentMeat(e) {
+					if b != nil && b.modelFare != nil && b.modelFare == r.gateFare && !b.modelFunded && e.char.Gold >= b.NeedGold {
+						b.modelFunded = true
+						w.aiActors.workLedgerStats.Model.ForageFunded++
+					}
 					w.allowQuestHunt(e)
 					return true
 				}

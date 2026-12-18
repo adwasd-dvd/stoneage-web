@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 5 {
+	for seed := range 6 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -24,7 +24,7 @@ func TestResidentStockReturn(t *testing.T) {
 				w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: &residentHeroIslandEntryScript}
 				w.aiActors.scripts = map[string]*activities.Script{residentHeroIslandEntryScript.ID: &residentHeroIslandEntryScript}
 				w.Rules.DropRate = 1
-				w.rnd = rand.New(rand.NewPCG(145+uint64(seed), 19))
+				w.rnd = rand.New(rand.NewPCG(145+uint64(seed%5), 19))
 				e.char.Level, e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 85, 180, 180, 180, 100
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
@@ -81,7 +81,37 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 					return
 				}
-				if !w.startResidentStock(e, nil) {
+				model := seed == 5
+				if model {
+					e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
+					e.stepTokens = StepBurst
+					q := &residentLedgerPlanRequest{hunt: w.ledgerHuntQuote(e), blocked: true, reply: "action/forage//", options: []string{"action/forage//"}}
+					if q.hunt == nil {
+						t.Fatal("missing active fare quote")
+					}
+					r.stockTrip = &residentStockTrip{}
+					if w.ledgerQuestionReady(e, r.workLedger) || w.applyResidentLedgerPlan(e, r.workLedger, q) {
+						t.Fatal("interrupted stock trip")
+					}
+					r.stockTrip = nil
+					r.earnGoal.Target++
+					if w.applyResidentLedgerPlan(e, r.workLedger, q) {
+						t.Fatal("accepted changed target")
+					}
+					r.earnGoal.Target--
+					goal := r.earnGoal
+					r.earnGoal = nil
+					if w.applyResidentLedgerPlan(e, r.workLedger, q) {
+						t.Fatal("accepted cancelled fare")
+					}
+					r.earnGoal = goal
+					if !w.applyResidentLedgerPlan(e, r.workLedger, q) {
+						t.Fatalf("not dispatched, floor %d, active %t, available %t", e.floor, w.residentLedgerActiveBlock(e, residentBlockGold), w.residentLedgerForageAvailable(e, w.residentDecisionState(e)))
+					}
+					if r.gateFare == nil {
+						t.Fatal("model dispatched but no fare handoff")
+					}
+				} else if !w.startResidentStock(e, nil) {
 					t.Fatalf("no stock %s %d %d", e.aiActor.goal, e.char.Gold, target)
 				}
 				if target != e.char.Gold+1 {
@@ -126,8 +156,21 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 				}
 				t.Log("target", target, "remaining", e.char.Gold, "sales", sales, "paid", paid, "battles", w.battleSeq, "resumed", w.aiActors.workLedgerStats.Resumed)
-				if len(parsePool(e.char.Pool)) != 2 || sales < 101 || paid != 7500 || w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
-					t.Error("missing storage, hunt, sale or quest receipt")
+				m := w.aiActors.workLedgerStats.Model
+				t.Log("trips, funded, resumed", m.ForageTrips, m.ForageFunded, m.ForageResumed)
+				var want uint64
+				if model {
+					want = 1
+				}
+				if m.ForageTrips != want || m.ForageFunded != want || m.ForageResumed != want {
+					t.Error("incorrect attribution")
+				}
+				// Only the stock route incurs the 100-coin deposit fee.
+				if !model && (len(parsePool(e.char.Pool)) != 2 || sales < 101) {
+					t.Error("missing storage or deposit cost recovery")
+				}
+				if sales < 1 || paid != 7500 || w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
+					t.Error("missing hunt, sale or quest receipt")
 				}
 				if e.floor != 500 {
 					t.Error("original trip not completed", peak, ready, escort, minSpace, last, w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.ResumeFailed)

@@ -140,6 +140,9 @@ type residentLedgerPlanStats struct {
 
 	ForumFlights ledgerForumFlights `json:"forum_flights,omitzero"`
 
+	ForageTrips           uint64  `json:"forage_trips,omitempty"`
+	ForageFunded          uint64  `json:"forage_funded,omitempty"`
+	ForageResumed         uint64  `json:"forage_resumed,omitempty"`
 	SupplyGold            uint64  `json:"supply_gold"`
 	SuppliesBought        uint64  `json:"supplies_bought"`
 	SuppliesWithdrawn     uint64  `json:"supplies_withdrawn"`
@@ -213,7 +216,25 @@ type residentLedgerPlanBlock struct {
 	gold, count int
 }
 
+type ledgerHuntQuote struct {
+	key, quest string
+	gap        ledgerGapIdentity
+	fare       residentEarnGoal
+}
+
+func (w *World) ledgerHuntQuote(e *entity) *ledgerHuntQuote {
+	if e.floor != fishingVillage && e.floor != fishingOutskirts {
+		return nil
+	}
+	b := w.residentFareBlock(e)
+	if b == nil || !b.blocked(w.now()) || b.filling(w.now()) {
+		return nil
+	}
+	return &ledgerHuntQuote{b.Key, b.earnQuest, ledgerGapOf(b), *e.aiActor.resident.earnGoal}
+}
+
 type residentLedgerPlanRequest struct {
+	hunt                        *ledgerHuntQuote
 	afterMove                   *ledgerGapRetry
 	blocked                     bool
 	training                    *residentTrainingQuote
@@ -451,6 +472,13 @@ func (w *World) ledgerExitNext(e *entity, oldX, oldY int) bool {
 	return ok && goal.reached(x, y) && w.waypointExit(e, warp, goal) && !w.blockedByGround(e.floor, x, y)
 }
 
+// Keep committed trips out of model arbitration. The trip controllers
+// themselves still use residentLedgerPlanReady to recheck safety.
+func (w *World) ledgerQuestionReady(e *entity, l *residentWorkLedger) bool {
+	r := e.aiActor.resident
+	return r.stockTrip == nil && r.packedForage == nil && r.captureStorage == nil && r.gateForageUntil.IsZero() && w.residentLedgerPlanReady(e, l)
+}
+
 func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 	if !w.residentLedgerPlannerEnabled() {
 		return false
@@ -497,7 +525,7 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 			reasons.Goal++
 		case !q.intentUntil.Equal(r.intent.Until):
 			reasons.IntentUntil++
-		case !w.residentLedgerPlanReady(e, l):
+		case !w.ledgerQuestionReady(e, l):
 			reasons.Busy++
 		case q.replied:
 			p.pending = nil
@@ -509,7 +537,7 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		stats.Stale++
 		return false
 	}
-	if p.events == 0 || now.Before(p.next) || !w.residentLedgerPlanReady(e, l) {
+	if p.events == 0 || now.Before(p.next) || !w.ledgerQuestionReady(e, l) {
 		return false
 	}
 	if !now.Before(p.until) {
@@ -607,7 +635,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	state := w.residentDecisionState(e)
 	ranking := w.residentLedgerPlanRanking(e, state)
 	q := &residentLedgerPlanRequest{
-		afterMove: afterMove, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
+		hunt: w.ledgerHuntQuote(e), afterMove: afterMove, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
 		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
 	}
 	input := w.actorObservation(e)
@@ -762,6 +790,14 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	}
 
 	r := e.aiActor.resident
+	hunt := q.hunt != nil && q.reply == "action/forage//"
+	if hunt {
+		if current := w.ledgerHuntQuote(e); current == nil || *current != *q.hunt || !w.ledgerQuestionReady(e, l) {
+			stats.StaleAfterCallback.Action++
+			stats.Stale++
+			return false
+		}
+	}
 	oldIntent, oldAlternate := r.intent, r.alternateSpot
 	promoteResidentLedgerBid(ranking, i)
 	bid := ranking[0]
@@ -783,6 +819,15 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	stats.PointsSpentAtDispatch += max(0, r.ledger.Spent-points)
 	if acted {
 		stats.Dispatched++
+		if hunt {
+			if b := w.residentFareBlock(e); b != nil && b.Key == q.hunt.key && ledgerGapOf(b) == q.hunt.gap {
+				r.gateFare = &q.hunt.fare
+				b.modelFare = r.gateFare
+				r.gateSaleStopped = false
+				w.allowQuestHunt(e)
+				stats.ForageTrips++
+			}
+		}
 		if q.blocked && bid.Goal == "quest" && len(q.supply) == 1 {
 			for _, offer := range q.supply {
 				if w.revisitableSupply(offer) {
