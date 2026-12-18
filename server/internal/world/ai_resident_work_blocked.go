@@ -548,6 +548,7 @@ func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now 
 	}
 	if w.staleFundedActivity(&res, now) {
 		w.aiActors.workLedgerStats.ResumeMisses.stale(&res, now)
+		w.recordStaleResume(e, &res, now)
 		w.failResidentWorkResume(l, res, "筹款任务已变更或接回超时")
 		return
 	}

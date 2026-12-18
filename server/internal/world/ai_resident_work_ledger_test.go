@@ -1000,3 +1000,62 @@ func TestResidentWorkLedgerReviewSeparatesExpiryFromFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentWorkLedgerResumeReturnBoundary(t *testing.T) {
+	for _, expired := range []bool{true, false} {
+		name := "接回超时"
+		if !expired {
+			name = "再次打断"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				w.RecordAIHistory = true
+				r := e.aiActor.resident
+				w.observeResidentWorkLedger(e)
+				w.startResidentScript(e, program)
+				w.observeResidentWorkLedger(e)
+				r.returning = true
+				w.finishResidentScript(e, "先处理补给或队伍活动", false)
+				w.observeResidentWorkLedger(e)
+				*now = now.Add(time.Minute)
+				r.returning = false
+				w.observeResidentWorkLedger(e)
+				l := r.workLedger
+				if l.Resume == nil || l.Resume.Tries != 1 {
+					t.Fatal("expected first dispatch")
+				}
+				*now = l.Resume.Deadline
+				if !expired {
+					*now = now.Add(-time.Second)
+				}
+				r.returning = true
+				w.observeResidentWorkLedger(e)
+				*now = now.Add(time.Minute)
+				r.returning = false
+				w.observeResidentWorkLedger(e)
+				s := w.aiActors.workLedgerStats
+				if s.ResumeFailed != 1 || s.Resumed != 0 {
+					t.Fatal("incorrect settlement")
+				}
+				if expired {
+					if s.ResumeMisses.Deadline != 1 || s.ResumeRequeued != 0 || l.Resume != nil || s.ResumeQueued != 1 {
+						t.Fatalf("renewed expired attempt: %+v requeued %d", s.ResumeMisses, s.ResumeRequeued)
+					}
+				} else if s.ResumeMisses.Interrupted != 1 || s.ResumeRequeued != 1 || l.Resume == nil || s.ResumeQueued != 2 {
+					t.Fatal("lost eligible retry")
+				}
+				count := 0
+				for _, h := range e.aiActor.history {
+					if h.Kind == "台账" && strings.Contains(h.Text, name) && strings.Contains(h.Text, "已派发 1 次") {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Errorf("got %d receipts", count)
+				}
+			})
+		})
+	}
+}
