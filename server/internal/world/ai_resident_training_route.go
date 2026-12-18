@@ -773,9 +773,13 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			r.returning = true
 			w.recordAIProfile(e.aiActor, "补给", "阿布没有合适的经验，沿原生出口重新选路线")
 		}
+	}
+	if nearby.floor == 0 && !r.returning {
+		// A distant training suggestion is not a route. Let the same
+		// village supply and recheck flow run with or without that hint.
 		door := r.circuit.returnVillage[r.doorOffset]
 		if e.floor == fishingOutskirts && e.char.Level >= 20 && e.party == nil &&
-			!canTravel && !r.returning && !residentHasFreight(e) &&
+			!canTravel && !residentHasFreight(e) &&
 			max(abs(e.x-door.x), abs(e.y-door.y)) <= residentTrainingGateReturnSteps {
 			t.gateLayover = true
 			if w.stepResidentGateLayover(e) {
@@ -783,8 +787,6 @@ func (w *World) seekResidentTraining(e *entity) bool {
 				return true
 			}
 		}
-	}
-	if nearby.floor == 0 && !r.returning {
 		if !canTravel {
 			w.noteResidentStall(e, residentTrainingRouteStall,
 				append([]residentStallAttempt{
