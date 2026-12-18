@@ -660,6 +660,7 @@ const versionRoles = new Map([
   ["quest:eden-white-radish", "单段"],
   ["quest:eden-radish-trade", "单段"],
   ["quest:kraken-rescue", "单段"],
+  ["quest:love-power", "连做"], ["quest:love-heart", "连做"],
   ["quest:kuga-journey", "目标"],
   ["quest:salt-merchant", "目标"],
   ["quest:jiajia-mouse", "目标"],
@@ -918,6 +919,9 @@ const taskGroups = [
       if (!this.routes.slice(0, 9).every(id => choices.has(id))) return "只列当前已有的路线。自己做任务从渔村祖父处接委托，帮打者按所处地图选择返程。";
       return "自己做任务时，成人礼后在渔村接委托，先备好返程用的渔村羽毛，再选交通「渔村-福村」。②按所在地图二选一。找库伊领护身符，交给卡卡金宝。单人过门，洞内重新组队。先找新藏领金珠，再打蛙王换黑玉。交玉后再与新藏对话一次。帮打者跟持金珠的队长，返程到新藏处后选⑦出洞。自己完成委托后选⑧回渔村找祖母，预留一个宠位和一个道具格。";
     } },
+  { title: "尼克斯城手环", aliases: "力之手环 心之手环 喀尔斯 莉娜 麦特 卡蜜儿 花贝项链", ordered: true,
+    rewards: ["quest:love-power", "quest:love-heart"],
+    hint: "100 级起，完成金飞后单人找喀尔斯。千年花、草的蔓、柔软的黏土、圣兽之鳞各带一份，留两格。力加攻减敏，心加敏减攻。还花圈后向莉娜说卡蜜儿选力，向麦特说卡蜜儿选心。已选请续走原线。" },
   { title: "古瓜委托", main: "quest:kuga-journey", aliases: "小小战士大大志向 汉斯 伊吉欧 地城 古瓜", ordered: true,
     routes: ["s2-c05a159704b2"],
     routeHint: (_, target, entry) => target && entry?.reason?.startsWith("带路已结束。") ? entry.reason : "",
@@ -1023,7 +1027,7 @@ export function taskChoices(catalog, handoffs = []) {
     if (!choices.size) return [];
     const target = choices.has(group.main) ? group.main : group.goals?.find(id => choices.has(id) &&
       !catalog.find(e => e.id === id)?.reason) || group.goals?.find(id => choices.has(id)) || "";
-    const label = group.rewards?.some(id => choices.has(id)) ? group.title + "（三选一）" : target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
+    const label = group.rewards?.some(id => choices.has(id)) ? group.title + (group.rewards.length === 2 ? "（二选一）" : "（三选一）") : target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
     const fishStarts = ["airline", "katan-fish"].includes(group.handoff) ? [...choices.keys()]

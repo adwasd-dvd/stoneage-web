@@ -130,6 +130,11 @@ func (w *World) timedQuestOpportunity(e *entity, plan activities.Plan, step acti
 			}
 		}
 	}
+	// The bracelets exchange 37 points of attack for agility or vice versa.
+	if plan.ID == lovePower && e.char.Str > e.char.Dex || plan.ID == loveHeart && e.char.Dex > e.char.Str {
+		value += 12
+		reasons = append(reasons, "手环契合自身加点")
+	}
 	if reward.Unlock != "" && (reward.Item == 0 || !w.hasItem(e, reward.Item)) {
 		reasons = append(reasons, reward.Unlock)
 		value += 9

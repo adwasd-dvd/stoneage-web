@@ -748,7 +748,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	// Only the two reviewed walks. Do not start a separate journey to reach the mine.
-	if plan.ID == saltPlan || plan.ID == kugaPlan {
+	if plan.ID == saltPlan || plan.ID == kugaPlan || lovePlan(plan.ID) {
 		state.Approach = nil
 	}
 	if plan.ID == foobaPlan && !w.hasItem(e, 2447) && w.countItem(e, 2446) < 10 {
@@ -766,6 +766,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		state.Approach = nil
 	}
 	step, ok := plan.Next(state)
+	if ok && lovePlan(plan.ID) && step.Blocked == "" {
+		step.Blocked = w.loveGap(e, plan)
+	}
 	if ok && plan.ID == krakenPlan && step.Blocked == "" {
 		if !krakenEligible(e) || w.residentActivityNPC(step.Target) == nil {
 			step.Blocked = "请核对副园长巴克和小水怪任务进度"
@@ -1255,7 +1258,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			return false
 		}
 		goal := w.residentActivityWaypoint(e, step)
-		if goal.kuga {
+		if goal.kuga || goal.love {
 			// Never teach a conditional portal as a reusable fixed shortcut.
 			w.walkAIResident(e, goal)
 		} else {
@@ -1527,7 +1530,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			}
 		}
 	}
-	if plan.ID == foobaPlan && route.Action == "exchange" && route.Keyword != "" {
+	if (plan.ID == foobaPlan || lovePlan(plan.ID)) && route.Action == "exchange" && route.Keyword != "" {
 		w.face(e, n)
 		w.exchangeTalk(e, n, route.Keyword)
 	} else if route.Action == "gate" && route.Keyword != "" {
