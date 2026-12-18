@@ -824,6 +824,9 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 			if b := w.residentFareBlock(e); b != nil && b.Key == q.hunt.key && ledgerGapOf(b) == q.hunt.gap {
 				r.gateFare = &q.hunt.fare
 				b.modelFare = r.gateFare
+				if e.fight != nil {
+					e.fight.residentHunt = r.gateFare
+				}
 				r.gateSaleStopped = false
 				w.allowQuestHunt(e)
 				stats.ForageTrips++

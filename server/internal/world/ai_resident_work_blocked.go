@@ -473,7 +473,9 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 					program == nil || program != w.aiActors.scripts[bid.Script] || w.residentWorkBlocked(e, bid) {
 					return
 				}
-				res.modelFunded = b.modelFunded
+				if b.modelFunded {
+					res.modelHunt = b.modelFare
+				}
 				res.Key, res.Bid = residentBidWorkKey(bid), bid
 				if b.earnStartUntil.Before(res.Deadline) {
 					res.Deadline = b.earnStartUntil

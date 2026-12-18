@@ -103,7 +103,8 @@ type fight struct {
 	babyCaptureAttempts     int
 	backupCaptureAttempts   int
 	residentPetThreatAttack bool
-	residentGateReturn      bool // this encounter started on a step back to the village
+	residentHunt            *residentEarnGoal // Set only by a step on the matching hunt or return leg.
+	residentGateReturn      bool              // this encounter started on a step back to the village
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
@@ -1134,7 +1135,7 @@ func (w *World) endMember(e *entity, win int) string {
 		var hunt *residentWorkBlock
 		if ft.room.npc == nil && e.floor == fishingOutskirts && e.aiActor != nil && e.aiActor.resident != nil {
 			r := e.aiActor.resident
-			if r.activity == activityForage && r.gateFare != nil && r.script == nil && !r.returning && e.party == nil {
+			if ft.residentHunt != nil && r.gateFare == ft.residentHunt && r.script == nil && !r.returning && e.party == nil {
 				hunt = w.residentFareBlock(e)
 			}
 		}

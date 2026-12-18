@@ -1082,7 +1082,21 @@ func (w *World) returnGateCatch(e *entity) bool {
 // assignment, failed sale or expired window returns control to the planner.
 func (w *World) resumeGateForage(e *entity) bool {
 	r := e.aiActor.resident
-	if w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy() && w.gateFareNeeded(e) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
+	available := w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy()
+	// A field payout can close the gap before unloading. Keep the original
+	// deadline and travel only for the resume funded by this exact hunt.
+	if available && r.defeats == 0 && w.fundedHuntReturn(e) &&
+		w.walkPublicResidentExitWithin(e, r.circuit.returnVillage[r.doorOffset], "路费已足，回渔村接回原任务", 85) {
+		return true
+	}
+	if available && w.gateFareNeeded(e) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
+		if r.gateFare != nil && e.fight == nil {
+			defer func() {
+				if e.fight != nil {
+					e.fight.residentHunt = r.gateFare
+				}
+			}()
+		}
 		if w.returnGateCatch(e) {
 			return true
 		}
