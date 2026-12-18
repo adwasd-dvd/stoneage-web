@@ -12,7 +12,7 @@ import (
 	"sa/server/internal/proto"
 )
 
-// 战斗 NPC（npc_npcenemy.c，functionset NPCEnemy，281 个）：说话（或走到它身上）后与参数 enemyno 指定的敌人战斗，
+// 战斗 NPC（npc_npcenemy.c，functionset NPCEnemy）：说话（或走到它身上）后与参数 enemyno 指定的敌人战斗，
 // 打赢后按 dieact 把玩家传送到 warpfl/warpx/warpy，或让 NPC 消失 time 秒再出现。gym 是道场的弟子（Doujyou_GetEnemy）。
 //
 // 参数（NPC_Util_GetStrFromStrWithDelim / NPC_Util_GetNumFromStrWithDelim，都是子串比对）：
@@ -23,7 +23,7 @@ import (
 //   startmsg / endmsg 开打时、打赢后说的话；steal:0/1 开打时 / 打赢后收走 item 指定的道具；additem 打赢后给的道具
 //   dieact:0 打赢后消失 time 秒（预设 120）；dieact:1 打赢后传送（NEWNPCENEMY 的按 OVER 各段的 FREE 条件选 WARP）
 //
-// 打赢后 endmsg 与 additem 给打完时还在场的每个玩家（原版 NPC_NPCEnemy_Dying 跑 Side[0] 的 5 格），steal 与传送只对队长（Entry[0]）。
+// 打赢后 endmsg 与 additem 给打完时还在场的每个玩家（原版 NPC_NPCEnemy_Dying 跑 Side[0] 的 5 格），steal 只对发起者。旧式传送逐人解队，牙洞护送和漆黑队伍另见下文。
 // 没做的部分：NEWTIME/Time_Msg（NPC_NPCEnemyWatch 的时间，数据没用到）、
 // sktype（BATTLE_EnemyRandowSetSkill，数据没用到）、_NPC_REPLACEMENT 的 REPLACEMENT（Check_EnemyWarpMe，数据没用到）、
 // 道场弟子 NPC 本身的随机外形（NPC_NPCEnemyInit 的 gymbody：NPC 照 .create 的图号；战斗中第一个敌人用 NPC 的图号与名字，
@@ -507,11 +507,16 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		members = []*entity{p}
 	}
 	if !newType {
-		for _, m := range members {
-			w.npcEnemySay(m, n, "endmsg")
+		members = slices.DeleteFunc(slices.Clone(members), func(m *entity) bool {
+			return m.floor != n.floor || m.fight != nil || w.players[m.id] != m
+		})
+		if msg, ok := data.ArgField(arg, "endmsg"); ok {
+			for _, m := range members {
+				w.npcSay(m, n, msg)
+			}
 		}
 	}
-	if s, ok := data.ArgField(arg, "steal"); ok && data.Atoi(s) == 1 {
+	if s, ok := data.ArgField(arg, "steal"); ok && data.Atoi(s) == 1 && (newType || slices.Contains(members, p)) {
 		w.npcEnemySteal(p, arg)
 	}
 	if s, ok := data.ArgField(arg, "additem"); ok {
@@ -530,23 +535,7 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		fl, _ := data.ArgField(arg, "warpfl")
 		x, _ := data.ArgField(arg, "warpx")
 		y, _ := data.ArgField(arg, "warpy")
-		// NPC_NPCEnemy_Dying with _NEW_WARPMAN discharges the battle
-		// participants individually. A party warp would bring bystanders
-		// and leave rescuers behind. Never recall a flown player from home.
-		if n.floor == 30605 && w.shinzoNPC(30605) == n {
-			for _, m := range members {
-				if m.floor == n.floor && m.fight == nil && w.players[m.id] == m {
-					w.leaveParty(m, true)
-					w.warpTo(m, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
-				}
-			}
-			return
-		}
-		travelers := toothTravelers(p, n)
-		w.warpTo(p, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
-		for _, m := range travelers {
-			finishToothGuard(m)
-		}
+		w.warpLegacyWinners(p, n, members, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
 		return
 	}
 	if pt, party, ok := w.npcEnemyCheckFree(p, n); ok && pt != [3]int{} {
@@ -559,6 +548,63 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		w.leaveParty(p, false) // CHAR_DischargeParty：拆队，只传说话的人
 		w.warpTo(p, pt[0], pt[1], pt[2])
 	}
+}
+
+// Two 8801 routes have explicit party handoffs. Keep a waiting tooth
+// escort (#1189) and complete dark-cave teams through their next solo gate.
+// Independent rescuers still get their own exit.
+func (w *World) warpLegacyWinners(p, n *entity, members []*entity, floor, x, y int) {
+	tooth := toothGuardian(n)
+	var carried []*entity
+	if p.isLeader() && slices.Contains(members, p) && (tooth || darkCavePartyExit(n, floor, x, y)) {
+		carried = append(carried, p)
+		for _, m := range p.party.slots[1:] {
+			if m == nil {
+				continue
+			}
+			task := m.assistTask
+			waiting := tooth && task != nil && task.state == "paused" && task.training != nil && task.training.atToothGuard()
+			if m.floor != n.floor || m.fight != nil || w.players[m.id] != m || !slices.Contains(members, m) && !waiting {
+				carried = nil
+				break
+			}
+			carried = append(carried, m)
+		}
+	}
+	if len(carried) > 0 {
+		w.warpTo(p, floor, x, y)
+		for _, m := range carried {
+			if m != p {
+				w.save(m)
+			}
+			if tooth {
+				finishToothGuard(m)
+			}
+		}
+	}
+	for _, m := range members {
+		if slices.Contains(carried, m) {
+			continue
+		}
+		w.leaveParty(m, true)
+		w.warpTo(m, floor, x, y)
+		if tooth {
+			finishToothGuard(m)
+		}
+	}
+}
+
+func darkCavePartyExit(n *entity, floor, x, y int) bool {
+	if n.floor != 32010 && n.floor != 32020 {
+		return false
+	}
+	for _, ref := range DarkCaveReferences() {
+		if n.floor == ref.Floor && n.x == ref.X && n.y == ref.Y && n.name == ref.NPC &&
+			floor == ref.LandingFloor && x == ref.LandingX && y == ref.LandingY {
+			return true
+		}
+	}
+	return false
 }
 
 // npcEnemyCheckFree 是 NPC_NPCEnemy_CheckFree（_NEW_WARPMAN）：以 OVER 分开的各段里，找第一个含 NEWEVENT、FREE 条件成立、

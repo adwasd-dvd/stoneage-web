@@ -1047,14 +1047,23 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	result := ""
 	var warps []*heroTokenWarp
 	members := append([]*entity(nil), room.members...)
-	for i, m := range members {
-		flown := m.fight != nil && m.fight.b.F[m.fight.slot].Flown
+	// BATTLE_Exit precedes the old NPCEnemy win callback even when the
+	// last enemy falls on the same turn. Keep individual settlement intact.
+	legacy := room.npc != nil && room.npc.npc != nil && room.npc.npc.Function == "NPCEnemy" && !strings.Contains(room.npc.npc.Arg, "NEWNPCENEMY")
+	seats := members[:0]
+	for _, m := range members {
+		f := m.fight.b.F[m.fight.slot]
+		flown := f.Flown
+		eligible := !legacy || !flown && !f.Escaped
 		if !flown && m.fight.heroWarp != nil {
 			warps = append(warps, m.fight.heroWarp)
 		}
 		r := w.endMember(m, win)
-		if i == 0 {
-			result = r
+		if eligible {
+			if len(seats) == 0 {
+				result = r
+			}
+			seats = append(seats, m)
 		}
 		if flown { // 整场一起结束时被击飞的人也要传回记录点（BATTLE_UltimateExtra）
 			w.flownHome(m)
@@ -1063,7 +1072,7 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	room.members = nil
 	w.endWatchers(room)
 	if room.onEnd != nil && result != "" {
-		room.onEnd(result, members)
+		room.onEnd(result, seats)
 	}
 	for _, dest := range warps {
 		w.finishHeroWarp(dest)
