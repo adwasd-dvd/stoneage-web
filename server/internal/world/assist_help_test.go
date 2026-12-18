@@ -3319,6 +3319,66 @@ func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 	})
 }
 
+func TestScriptHelpPlayerGuideReplies(t *testing.T) {
+	for _, tc := range []struct {
+		choice, state string
+		want          scriptHelpUsage
+	}{
+		{"keep", "kept", scriptHelpUsage{Requested: 1, ModelKeep: 1, Keep: 1}},
+		{"check", "kept", scriptHelpUsage{Requested: 1, ModelCheck: 1, Check: 1}},
+		{"keep", "stale", scriptHelpUsage{Requested: 1, ModelKeep: 1}},
+		{"check", "stale", scriptHelpUsage{Requested: 1, ModelCheck: 1}},
+		{"retry", "unavailable", scriptHelpUsage{Requested: 1}},
+	} {
+		t.Run(tc.choice+"-"+tc.state, func(t *testing.T) {
+			w, client, id, _, _ := gapPlayer(t, "guide-reply")
+			var model scriptHelpModel
+			var cmd proto.AssistHelp
+			task := &playerAssistTask{state: "running"}
+			task.plan.ID = "adult-rite"
+			w.Do(func() {
+				model = useTestScriptHelp(w, t.Context())
+				e := w.players[id]
+				e.assistTask = task
+				w.pausePlayerAssistTaskFor(e, assistReasonAction, "private")
+				cmd.PauseID = task.help.pauseID
+			})
+			w.AssistHelp(id, cmd)
+			facts := nextScriptHelpFacts(t, model)
+			if facts.QuestKnowledge == nil || facts.Checkpoint.Script != task.plan.ID ||
+				facts.Failure != assistReasonAction || !slices.Equal(facts.Options, []string{"keep", "check"}) {
+				t.Fatal("missing player guide or unexpected actions")
+			}
+			if pending, ok := find[*proto.AssistHelpStatus](client.take()); !ok || pending.State != "pending" || pending.PauseID != cmd.PauseID {
+				t.Fatal("missing pending diagnosis for this pause")
+			}
+			if tc.state == "stale" {
+				// Change the guide phase while the model still holds the original request.
+				w.Do(func() { w.players[id].setEventNow(4) })
+			}
+			model.reply <- `{"goal":"` + tc.choice + `"}`
+			waitActorCondition(t, w, func() bool { return task.help.request == nil })
+			w.Do(func() {
+				e := w.players[id]
+				got, ok := find[*proto.AssistHelpStatus](client.take())
+				if !ok || got.PauseID != cmd.PauseID || got.State != tc.state || got.PreviewID != "" {
+					t.Fatalf("unexpected player reply: %+v", got)
+				}
+				if tc.choice == "check" && tc.state == "kept" && got.Detail != facts.QuestKnowledge.summary() {
+					t.Error("check did not return the requested guide")
+				}
+				want := ScriptHelpStats{Requested: 1, Valid: tc.want.Keep + tc.want.Check, Guide: scriptGuideUsage{scriptHelpUsage: tc.want}}
+				if s := w.aiActors.scriptHelp; s.Player != want || s.Resident != (ScriptHelpStats{}) {
+					t.Errorf("unexpected diagnosis counters: player=%+v resident=%+v", s.Player, s.Resident)
+				}
+				if e.assistTask != task || task.state != "paused" || w.assistHelpCheckpoint(e, task) != facts.Checkpoint || e.char.Gold != 100000 {
+					t.Error("diagnosis changed the paused task or balance")
+				}
+			})
+		})
+	}
+}
+
 func TestScriptHelpCheckStage(t *testing.T) {
 	w, cl, id, program, _ := gapPlayer(t, "guide-check")
 	w.Do(func() {
