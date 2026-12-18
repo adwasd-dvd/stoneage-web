@@ -3,6 +3,7 @@ package world
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -140,6 +141,7 @@ type residentLedgerPlanStats struct {
 
 	ForumFlights ledgerForumFlights `json:"forum_flights,omitzero"`
 
+	ForageEarned          uint64  `json:"forage_earned,omitempty"`
 	ForageTrips           uint64  `json:"forage_trips,omitempty"`
 	ForageBattleFunded    uint64  `json:"forage_battle_funded,omitempty"`
 	ForageFunded          uint64  `json:"forage_funded,omitempty"`
@@ -826,7 +828,8 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		if hunt {
 			if b := w.residentFareBlock(e); b != nil && b.Key == q.hunt.key && ledgerGapOf(b) == q.hunt.gap {
 				r.gateFare = &q.hunt.fare
-				b.modelFare = r.gateFare
+				b.modelFare, b.modelEarned, b.modelFunded = r.gateFare, false, false
+				w.recordAIProfile(e.aiActor, "模型筹款", fmt.Sprintf("%s · 派出采猎，还差 %d 石币", r.gateFare.For, b.NeedGold-e.char.Gold))
 				if e.fight != nil {
 					e.fight.residentHunt = r.gateFare
 				}
@@ -868,17 +871,34 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 }
 
 // The caller captures the matching, still underfunded block before credit.
-// Count only the payment that crosses the threshold on this trip.
-func (w *World) noteHuntFunding(e *entity, b *residentWorkBlock, battle bool) {
-	if b == nil || b.modelFare == nil || b.modelFunded || e.char.Gold < b.NeedGold {
+// Record the first positive credit once per trip, then the payment that
+// crosses the threshold. A partial credit is not a failed quest.
+func (w *World) noteHuntFunding(e *entity, b *residentWorkBlock, before int, battle bool) {
+	if b == nil || b.modelFare == nil || b.modelFunded || before >= b.NeedGold || e.char.Gold <= before {
 		return
 	}
 	r := e.aiActor.resident
 	if b.modelFare != r.gateFare || !w.now().Before(r.gateForageUntil) {
 		return
 	}
-	b.modelFunded = true
 	stats := &w.aiActors.workLedgerStats.Model
+	source := "卖店"
+	if battle {
+		source = "战斗"
+	}
+	first := !b.modelEarned
+	if first {
+		b.modelEarned = true
+		stats.ForageEarned++
+	}
+	if e.char.Gold < b.NeedGold {
+		if first {
+			w.recordAIProfile(e.aiActor, "模型筹款", fmt.Sprintf("%s · %s首次到账 %d 石币，还差 %d", b.modelFare.For, source, e.char.Gold-before, b.NeedGold-e.char.Gold))
+		}
+		return
+	}
+	w.recordAIProfile(e.aiActor, "模型筹款", fmt.Sprintf("%s · %s到账 %d 石币，已筹足", b.modelFare.For, source, e.char.Gold-before))
+	b.modelFunded = true
 	stats.ForageFunded++
 	if battle {
 		stats.ForageBattleFunded++

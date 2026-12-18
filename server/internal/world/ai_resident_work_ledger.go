@@ -1103,6 +1103,7 @@ func (w *World) settleResumeQuest(e *entity, l *residentWorkLedger, run *residen
 	stats.Completed++
 	if proof.modelForage {
 		stats.ModelForageCompleted++
+		w.recordAIProfile(e.aiActor, "模型筹款", residentLedgerQuestTitle(proof.plan.ID)+" · 原任务完成")
 		if program := proof.fareProgram; program != nil && w.residentSupplySharingEnabled() && w.aiActors.activityScripts[proof.plan.ID] == program && w.aiActors.scripts[run.entryID] == program {
 			w.aiActors.bbs.rememberFareCompletion(e.aiActor.key, proof.plan.ID, program, w.now())
 			w.postResidentBBSEvent(e, "chat", &ResidentBBSEvent{Kind: fareCompletionEvent, Target: residentLedgerQuestTitle(proof.plan.ID),
@@ -1183,6 +1184,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			w.trackResumeQuest(e, l, res)
 			if res.modelHunt != nil {
 				stats.Model.ForageResumed++
+				w.recordAIProfile(e.aiActor, "模型筹款", res.modelHunt.For+" · 已接回原任务")
 			}
 			l.Resume = nil
 			w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
