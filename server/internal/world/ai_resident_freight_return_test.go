@@ -178,6 +178,8 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 }
 func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t, false, "delayed") }
 
+func TestResidentFreightAfterModelSale(t *testing.T) { testFreightHero(t, false, "after-sale") }
+
 func TestResidentFreightPartialAfterForage(t *testing.T) { testFreightHero(t, false, "partial") }
 
 func TestResidentFreightAutonomousNextMorning(t *testing.T) { testFreightHero(t, false, "autonomous") }
@@ -188,7 +190,8 @@ func TestResidentFreightReselectedAfterExpiry(t *testing.T) { testFreightHero(t,
 
 func testFreightHero(t *testing.T, earnShell bool, timing string) {
 	t.Helper()
-	auto := timing == "autonomous"
+	afterSale := timing == "after-sale"
+	auto := timing == "autonomous" || afterSale
 	partial := timing == "partial" || auto
 	wantStarted, wantFinal := uint64(1), 3692
 	if partial {
@@ -220,6 +223,9 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		}
 		if partial {
 			e.char.Gold = 3200
+			if afterSale {
+				e.char.Gold -= 10
+			}
 		}
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		pet := w.petAt(e, e.pets.Battle)
@@ -315,6 +321,54 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 			*now = now.Add(residentBlockFillerGap)
 			f := b.Filler
 			entry, until, tries := f.Entry, f.Until, f.Tries
+			// A single small receipt reopens the hunting window even though
+			// neither the target nor the original retry budget has changed.
+			if afterSale {
+				r.gateFare = w.gateFareSnapshot(e)
+				if r.gateFare == nil {
+					t.Fatal("missing bound fare")
+				}
+				b.modelFare = r.gateFare
+				w.allowQuestHunt(e)
+				if w.forageFreightBid(e, b, *now, false).Goal != "" {
+					t.Fatal("interrupted uncredited hunt")
+				}
+				before := e.char.Gold
+				e.char.Gold += 10
+				w.noteHuntFunding(e, b, before, false)
+				w.allowQuestHunt(e)
+				if !b.modelEarned || b.modelFunded || !now.Before(r.gateForageUntil) {
+					t.Fatal("missing partial receipt")
+				}
+				other := *r.gateFare
+				r.gateFare = &other
+				if w.forageFreightBid(e, b, *now, false).Goal != "" {
+					t.Error("used another hunt receipt")
+				}
+				r.gateFare = b.modelFare
+				inv := e.inv
+				packed := *inv
+				e.inv = &packed
+				for w.freeBagSlots(e) > 1 {
+					if w.addItem(e.inv, w.newItem(game.Items[1612])) < 0 {
+						t.Fatal("cannot fill bag")
+					}
+				}
+				if !w.gateSaleDue(e) || w.forageFreightBid(e, b, *now, false).Goal != "" {
+					t.Error("interrupted unloading")
+				}
+				e.inv = inv
+				active := r.gateForageUntil
+				r.gateForageUntil = time.Time{}
+				outside := w.forageFreightBid(e, b, *now, false)
+				r.gateForageUntil = active
+				live := w.forageFreightBid(e, b, *now, false)
+				t.Log("earnings", e.char.Gold-f.startGold, "gap", b.NeedGold-e.char.Gold, "outside", outside.Goal, "active", live.Goal, "time left", active.Sub(*now))
+				if outside.Goal != "freight" || live.Goal != "freight" {
+					t.Error("eligible trip lost after a small sale")
+					return
+				}
+			}
 			gold, hp := e.char.Gold, e.char.HP
 			if partial {
 				if w.forageFreightBid(e, b, *now, true).Goal != "" {
@@ -327,6 +381,9 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 					t.Fatal("replaced faster hunt with partial funding")
 				}
 				f.startGold = gold
+				if afterSale {
+					f.startGold -= 10
+				}
 			}
 			e.char.Gold = b.NeedGold - 1
 			w.reconsiderForageFunding(e, b, *now)
@@ -340,6 +397,9 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 			}
 			e.char.HP = hp
 			w.observeResidentWorkLedger(e)
+			if afterSale && (r.gateFare != nil || !r.gateForageUntil.IsZero() || b.modelFare != nil) {
+				t.Error("old hunt retained ownership")
+			}
 			if b.Filler != f || f.Entry != entry || f.Until != until || f.Tries != tries+1 || f.Bid.Goal != "freight" {
 				t.Error("funding retry must switch in place without renewing its budget")
 				return
@@ -405,6 +465,9 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 					if e.floor == 500 && r.script == nil {
 						break
 					}
+				}
+				if afterSale && (stats.Model.ForageEarned != 1 || stats.Model.ForageFunded != 0 || stats.Model.ForageResumed != 0) {
+					t.Error("misattributed freight to hunt")
 				}
 				t.Log("autonomous", now.Sub(from), changes, e.floor, e.char.Gold, stats.ResumeQuests)
 				// Allow intervening care expenses before the next morning.

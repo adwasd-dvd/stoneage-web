@@ -918,7 +918,15 @@ func (w *World) reconsiderForageFunding(e *entity, b *residentWorkBlock, now tim
 		return
 	}
 	f := b.Filler
-	y := e.aiActor.resident.workLedger.entry(f.Entry)
+	r := e.aiActor.resident
+	// A village sale renews the hunt even if the proceeds are tiny.
+	// Release the exact trip only after its replacement has passed all
+	// checks. Later freight receipts must not be credited to the hunt.
+	if now.Before(r.gateForageUntil) && r.gateFare != nil && r.gateFare == b.modelFare {
+		r.gateFare, r.gateForageUntil = nil, time.Time{}
+		b.modelFare, b.modelEarned = nil, false
+	}
+	y := r.workLedger.entry(f.Entry)
 	f.Bid, f.Key = bid, residentBidWorkKey(bid)
 	y.Bid, y.Wishes, y.Touched = &bid, residentWorkWishes(bid.Goal, false, ""), now
 	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
@@ -928,7 +936,13 @@ func (w *World) forageFreightBid(e *entity, b *residentWorkBlock, now time.Time,
 	f, r := b.Filler, e.aiActor.resident
 	if f.Bid.Goal != "forage" || w.residentFareBlock(e) != b || e.floor != fishingVillage ||
 		r.stockTrip != nil || r.trainingRoute != nil || r.nativeRouteID != "" || r.freightAccount.ReturnClerk != 0 ||
-		now.Before(r.gateForageUntil) || !w.residentFreightScriptReady(e) {
+		!w.residentFreightScriptReady(e) {
+		return residentBid{}
+	}
+	// A paid leg can be compared at the next scheduled village retry.
+	// Leave an untried hunt, pending unloading and a new order alone.
+	if now.Before(r.gateForageUntil) && (reselected || r.packedForage != nil || r.gateSaleStopped || !b.filling(now) || !b.modelEarned || b.modelFunded ||
+		r.gateFare == nil || r.gateFare != b.modelFare || !w.gateFareMatches(e, r.gateFare) || w.gateSaleDue(e)) {
 		return residentBid{}
 	}
 	y := r.workLedger.entry(f.Entry)
