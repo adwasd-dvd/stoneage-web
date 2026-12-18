@@ -692,6 +692,11 @@ func (w *World) fillThenStart(e *entity, command proto.AssistTaskControl) {
 // (tickets, passes) or one in keep (what an active goal needs).
 func (w *World) bagJunk(e *entity, slot int, keep []activities.ContractItem) *data.ItemDef {
 	def := w.aiTradeItem(e, slot)
+	// This path sells the entire slot. Apply the same personal reserve
+	// at quotation and checkout, including plans acquired on the way.
+	if def != nil && isResident(e) && w.residentLedgerMode() == residentLedgerOn && personalMaterial(def.ID) && !w.spareGatheringMaterial(e, slot) {
+		return nil
+	}
 	if def == nil || e.inv[slot].QuestReward || def.Type == data.ItemWares || data.EquipSlot(def.Type) >= 0 || isBattleRecovery(def) ||
 		isEnergyRecovery(def) || def.UseFunc == "ITEM_useRecovery" || residentTravelFeather(def) ||
 		residentPetFoodLoyalty(def) > 0 || def.ID == 11881 || def.ID == 11841 || def.ID == 2414 || def.ID == 2415 || nativeRouteItem(def.ID) ||

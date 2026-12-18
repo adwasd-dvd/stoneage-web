@@ -47,7 +47,7 @@ func TestResidentEggIngredient(t *testing.T) {
 			d := g.Items[id]
 			fillPersonalStackBag(w, e, id)
 			r.workLedger = &residentWorkLedger{Blocked: []residentWorkBlock{{NeedItem: activities.ContractItem{ID: id}, NeedCount: 4}}}
-			if w.stackResidentMaterials(e) || w.spareGatheringMaterial(e, data.EquipSlots+1) || w.residentOverflowSlot(e, false) >= 0 || w.residentJunk(e, data.EquipSlots) != nil {
+			if w.bagJunk(e, data.EquipSlots+1, nil) != nil || w.stackResidentMaterials(e) || w.spareGatheringMaterial(e, data.EquipSlots+1) || w.residentOverflowSlot(e, false) >= 0 || w.residentJunk(e, data.EquipSlots) != nil {
 				t.Errorf("unprotected personal stock %d", id)
 			}
 			r.workLedger = nil
@@ -61,8 +61,16 @@ func TestResidentEggIngredient(t *testing.T) {
 			}
 		}
 		fillPersonalStackBag(w, e, 1578)
+		if w.bagJunk(e, data.EquipSlots, nil) != nil || w.bagJunk(e, data.EquipSlots+1, nil) == nil {
+			t.Error("resupply must leave one plain slot")
+		}
+		e.inv[data.EquipSlots+1].Pile = 2
+		if w.bagJunk(e, data.EquipSlots+1, nil) != nil {
+			t.Error("resupply quoted whole stack")
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(g.Items[1578])
 		r.intent = residentIntent{Goal: "script", Ranking: &[13]residentBid{{Goal: "script", Script: "s2-7ce4c8342dda"}}}
-		if w.stackResidentMaterials(e) || w.spareGatheringMaterial(e, data.EquipSlots+1) {
+		if w.bagJunk(e, data.EquipSlots+1, nil) != nil || w.stackResidentMaterials(e) || w.spareGatheringMaterial(e, data.EquipSlots+1) {
 			t.Error("lost gathering target")
 		}
 		r.intent = residentIntent{}
