@@ -74,3 +74,33 @@ func (w *World) kugaExit(e *entity, wp data.Warp) (data.Warp, bool) {
 	}
 	return wp, false
 }
+
+// Keep manual hand-ins separate from the automated trip to Eigior.
+func (w *World) kugaAfterEigior(e *entity) string {
+	switch {
+	case e.eventDone(105):
+		return "小小战士大大志向已完成，战士枪与战士铠只能领取一件。"
+	case e.eventDone(104):
+		return "留一格背包，二选一。找汉斯领战士铠，或找卡尔夫领战士枪。"
+	case e.eventDone(102):
+		return "留一格背包，回英嘉处领取地魔法戒指。"
+	case e.eventDone(101):
+		if !w.hasItem(e, 20168) {
+			return "先回英嘉处核对千年枪铠。"
+		}
+		return "向汉斯或卡尔夫交千年枪铠和任务古瓜。会收走符合条件的任务宠和同类材料，请自行核对每个宠位后确认。"
+	case e.eventNow(101):
+		return "带任务古瓜去找英嘉，留一格背包领取千年枪铠。"
+	case e.eventDone(100):
+		if !w.hasItem(e, 20167) {
+			return "先带任务古瓜回雅修处核对尼斯特产，补买需 10 万石币。"
+		}
+		return "带任务古瓜和尼斯特产回伊吉欧处。"
+	case e.eventNow(100):
+		return "带 100 级任务古瓜去找雅修（2009，18，45），留一格背包并准备 10 万石币购买尼斯特产。"
+	case e.eventDone(99):
+		return "留一个宠位，去猜谜道场找姆罗伊（830，23，14）领任务古瓜。"
+	default:
+		return "已接取伊吉欧的委托。欧司马（3008，24，13）会收走一只普通古瓜，请自行核对宠位、装备和邮件后确认。"
+	}
+}

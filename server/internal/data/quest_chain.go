@@ -19,6 +19,9 @@ type questChainNPC struct {
 
 // Only restore the audited quest sources and handoffs (#542, #767).
 var questChainNPCs = []questChainNPC{
+	// 小小战士大大志向，99 和 100 的交接人不在本服 add80 的 fight.create 中。
+	{"eden2/fight.create", 3008, 24, 13, "欧司马"},
+	{"eden2/fight.create", 2009, 18, 45, "雅修"},
 	{"sa70/dance/dance.create", 1000, 63, 43, "莉儿"},
 	{"sa60/mouse/mouse.create", 3000, 63, 101, "帕尔多"},
 	{"sa60/mouse/mouse.create", 3000, 119, 93, "偷吃的老鼠"},
