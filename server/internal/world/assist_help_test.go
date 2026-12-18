@@ -588,15 +588,29 @@ func testResidentHelpFill(t *testing.T, scenario string) {
 		w.EnableResidentLedgerModel()
 		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
 		m = useTestScriptHelp(w, t.Context())
-		if !w.startResidentSharedAssist(e, program.ID, program.Title) {
-			t.Fatal("resident script did not start")
+		if shortReturn {
+			// Offer the fixture as a standalone walk, without a transport objective.
+			program.Category = "练级"
+			w.RecordAIHistory = true
+			w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+			w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: program, anchor: program.Anchor, trial: residentScriptTrialReady(program)}}}
+			if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || e.assistTask == nil {
+				t.Error("resident script bid did not start the walk")
+				return
+			}
+		} else if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+			t.Error("resident script did not start")
+			return
 		}
 		task = e.assistTask
 		w.pausePlayerAssistForItem(e, item, "first missing item")
 		if !w.stepResidentSharedAssist(e) {
-			t.Fatal("resident did not wait for its diagnosis")
+			t.Error("resident did not wait for its diagnosis")
 		}
 	})
+	if t.Failed() {
+		return
+	}
 	facts := nextScriptHelpFacts(t, m)
 	if facts.FillGold <= 0 || facts.Need != item.Need() || facts.Have != 0 || !slices.Contains(facts.Options, "fill") {
 		t.Fatalf("missing native supply quote: %+v", facts)
@@ -683,6 +697,90 @@ func testResidentHelpFill(t *testing.T, scenario string) {
 		}
 		if task.help.calls != 1 || e.char.Gold != startingGold-cost {
 			t.Error("the repeated gap should leave one diagnosis and one purchase")
+		}
+	})
+	if shortReturn && !t.Failed() {
+		checkResidentRedispatch(t, w, e, task, now, program, item, facts, m)
+	}
+}
+
+func checkResidentRedispatch(t *testing.T, w *World, e *entity, old *playerAssistTask, now *time.Time,
+	program *activities.Script, item activities.ContractItem, first assistHelpFacts, m scriptHelpModel) {
+	t.Helper()
+	var next *playerAssistTask
+	var request *assistHelpRequest
+	var gold int
+	var before ScriptHelpStatus
+	w.Do(func() {
+		gold, before = e.char.Gold, w.aiActors.scriptHelp
+		r := e.aiActor.resident
+		bid := residentBid{Goal: "script", Script: program.ID}
+		until := now.Add(residentSharedAssistCooldown)
+		for _, at := range []time.Time{*now, until.Add(-time.Second)} {
+			*now = at
+			w.tickPlayerAssistTasks()
+			if w.stepResidentSharedAssist(e) || w.runResidentScoredAction(e, bid) || e.assistTask != nil || r.sharedAssist != nil ||
+				old.result().Reason != assistReasonStopped || residentHistoryCount(e.aiActor, program.Title) != 1 ||
+				w.aiActors.scriptHelp != before || e.char.Gold != gold || w.contractItemCount(e, item) != 1 {
+				t.Error("cooldown redispatch reopened the task or repeated a handback, diagnosis or payment")
+				return
+			}
+		}
+		*now = until
+		if !w.runResidentScoredAction(e, bid) || r.sharedAssist == nil || e.assistTask == nil || e.assistTask == old ||
+			e.assistTask != r.sharedAssist.task || e.assistTask.help.calls != 0 || w.assistHelpCheckpoint(e, e.assistTask) != first.Checkpoint {
+			t.Error("expected a fresh task at the same checkpoint after cooldown")
+			return
+		}
+		next = e.assistTask
+		w.pausePlayerAssistForItem(e, item, "still missing one ticket")
+		if !w.stepResidentSharedAssist(e) || e.assistTask != next || next.state != "paused" || next.help.request == nil || e.char.Gold != gold ||
+			w.aiActors.scriptHelp.ResidentFills.Started != 1 {
+			t.Error("fresh shortage must wait for another decision before ordering")
+			return
+		}
+		request = next.help.request
+	})
+	if t.Failed() {
+		return
+	}
+	facts := nextScriptHelpFacts(t, m)
+	if facts.Checkpoint != first.Checkpoint || facts.Map != first.Map || facts.At != first.At ||
+		facts.Failure != assistReasonMissingItem || facts.Item != first.Item || facts.Have != 1 || facts.Need != 2 ||
+		facts.FillGold*2 != first.FillGold || !slices.Contains(facts.Options, "fill") {
+		t.Fatalf("expected a fresh one-ticket quote: %+v", facts)
+	}
+	m.reply <- `{"goal":"fill"}`
+	waitActorCondition(t, w, func() bool {
+		fill := e.assistTask
+		return fill != nil && fill.after != nil && fill.after.resume == next
+	})
+	w.Do(func() {
+		fill := e.assistTask
+		if fill.after.help != request || request.choice != "fill" {
+			t.Error("second order must belong to the new fill decision")
+			return
+		}
+		tickUntilFillEnds(w, e, fill, now)
+		if fill.state != "done" || len(fill.care.supply.bought) != 1 || fill.care.supply.spent != facts.FillGold ||
+			e.char.Gold != gold-facts.FillGold || w.contractItemCount(e, item) != 2 || e.assistTask != next ||
+			next.state != "running" || w.assistHelpCheckpoint(e, next) != first.Checkpoint || next.help.progress != request ||
+			e.floor != first.Map || (activities.Point{e.x, e.y}) != first.At || first.At == program.Contract.Produces.At.Anchor {
+			t.Error("one new payment must resume only the new task at the original checkpoint")
+			return
+		}
+		want := sharedFillCounts{Requested: 2, ModelFill: 2, Fill: 2, Started: 2, Paid: 2, Executed: before.ResidentFills.Executed + 1}
+		stats := ScriptHelpStats{Requested: 2, Valid: 2, Selected: 2, Executed: want.Executed, Handback: 1}
+		s := &w.aiActors.scriptHelp
+		if s.ResidentFills != want || s.Resident != stats {
+			t.Errorf("return counted as progress: %+v %+v", s.ResidentFills, s.Resident)
+		}
+		checkRequotedWalk(t, w, e, next, now, program, item, 100000-gold+facts.FillGold)
+		want.Advanced, stats.Advanced = 1, 1
+		if w.stepResidentSharedAssist(e) || e.aiActor.resident.sharedAssist != nil || old.result().Reason != assistReasonStopped ||
+			old.help.calls != 1 || old.help.progress != nil || old.training.step != first.Checkpoint.Step ||
+			s.ResidentFills != want || s.Resident != stats || residentHistoryCount(e.aiActor, program.Title) != 2 {
+			t.Errorf("expected one handback and only the new walk to advance: %+v %+v", s.ResidentFills, s.Resident)
 		}
 	})
 }
