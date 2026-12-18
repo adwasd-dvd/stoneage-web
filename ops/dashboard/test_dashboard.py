@@ -598,6 +598,21 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
             resume_applied=17, resumed=4, resume_failed=7, decided=11))
         self.assertEqual(aggregate(inherited)["decided"], 0)
 
+    def test_resume_miss_coverage(self):
+        zero = dict.fromkeys(dashboard.RESUME_MISSES, 0)
+        row = dict(resume_inherited=0, resume_queued=3, resume_pending=0,
+                   resume_applied=5, resumed=1, resume_failed=2)
+        good = dict(row, resume_misses=dict(zero, blocked=1, deadline=1))
+        bad = [dict(row, resume_misses=dict(zero, blocked=n)) for n in (1, 3, True, 2.0, "2")]
+        bad.extend([dict(row, resume_misses=dict(zero, blocked=-1, deadline=3)),
+                    dict(row, resume_misses={"deadline": 2}), dict(row, resume_misses=None)])
+        rows = [good, row, *bad, dict(good, resume_pending=1)]
+        totals = dashboard.work_blocks([{"work_ledger": r} for r in rows])["resume"]
+        self.assertEqual(totals["resume_failed"], 2 * (len(rows) - 1))
+        self.assertEqual(totals["misses"], dict(lines=1, count=2, reasons=good["resume_misses"]))
+        empty = dict(row, resume_misses=zero, resumed=3, resume_failed=0)
+        self.assertEqual(dashboard.resume_totals([empty], 1)["misses"]["count"], 0)
+
     def test_work_block_cards(self):
         import re
         import shutil
@@ -611,6 +626,8 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
 const pending = {lines:1, total_lines:2, resume_inherited:1, resume_queued:0, resume_pending:1,
                  resume_applied:3, resumed:0, resume_failed:0, decided:0};
 const rows = [null, pending, {...pending, resume_queued:2, resumed:1, resume_failed:1, decided:2}];
+rows.push({...rows[2], misses:{lines:1, count:1, reasons:{deadline:1}}},
+          {...pending, misses:{lines:1, count:0, reasons:{}}});
 const receipts = rows.map(resume => workBlockCards({resume}).find(c => c.includes("台账接回")));
 const counts = {blocks:4, block_lines:2, total_lines:3, reason_lines:1,
   by_reason:{no_spot:2, gold:1, item:0, pet_weak:0, quest_location:0, route:0}};
@@ -621,7 +638,7 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
   workBlockCards({...events, block_releases:2, average_blocked_minutes:12.5})[1]]));
 """
         output = subprocess.check_output([node, "-e", script], text=True)
-        missing, pending, done, absent, partial, unknown, empty, released = json.loads(output)
+        missing, pending, done, detailed, zero, absent, partial, unknown, empty, released = json.loads(output)
         self.assertEqual(unknown.count("暂无有效回执"), 3)
         self.assertIn("暂无已结束样本（覆盖 1/3", empty)
         self.assertIn("改做别的 1 次（覆盖 2/3", empty)
@@ -639,6 +656,11 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
         self.assertIn("覆盖 1/2", done)
         self.assertIn("已判定 2 次，接回 1 次，未接回 1 次", done)
         self.assertIn("意图应用 3 次", done)
+        self.assertIn("未接回原因缺报或计数不一致", done)
+        self.assertIn("原因覆盖 1/2 条线路，解释 1/1 次未接回", detailed)
+        self.assertIn("超过接回时限 1", detailed)
+        self.assertNotIn("再次受阻", detailed)
+        self.assertIn("覆盖线路暂无未接回记录", zero)
         self.assertNotIn("%", pending + done)
 
     def test_work_block_reason_coverage(self):
