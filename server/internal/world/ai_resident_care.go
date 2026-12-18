@@ -263,6 +263,16 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	// Give a ready resident a chance to compare the trip before optional
+	// equipment shopping takes it away from the village ticket counter.
+	if gearDue && e.floor == fishingVillage && e.eventDone(4) && !e.eventDone(31) &&
+		!now.Before(r.nextPetQuest) && (r.intent.Goal == "" || residentSelectedBid(r.intent).Quest == "five-brothers") {
+		if plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers"); ok {
+			if _, ready := w.residentQuestTravelQuote(e, plan); ready {
+				gearDue = false
+			}
+		}
+	}
 	if gearDue && w.quarryAtHome(e) {
 		if _, leg := w.residentMarefiaLeg(e); leg == mmQuarryTicket {
 			gearDue = false

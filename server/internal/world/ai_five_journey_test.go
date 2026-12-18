@@ -8,18 +8,38 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
 
-func TestResidentFiveBrothersJourneyFromDanna(t *testing.T)   { residentFiveJourney(t, false, false) }
-func TestResidentFiveBrothersJourneyFromCompass(t *testing.T) { residentFiveJourney(t, true, false) }
-func TestResidentFiveBrothersCompassToAntelope(t *testing.T)  { residentFiveJourney(t, true, true) }
-func residentFiveJourney(t *testing.T, fromCompass, onward bool) {
+func TestResidentFiveBrothersJourneyFromDanna(t *testing.T)   { residentFiveJourney(t, 5106, false) }
+func TestResidentFiveBrothersJourneyFromCompass(t *testing.T) { residentFiveJourney(t, 31610, false) }
+func TestResidentFiveBrothersCompassToAntelope(t *testing.T)  { residentFiveJourney(t, 31610, true) }
+func TestResidentFiveBrothersFromMarina(t *testing.T)         { residentFiveJourney(t, fishingVillage, false) }
+
+func residentFiveJourney(t *testing.T, origin int, onward bool) {
+	fromCompass, village := origin == 31610, origin == fishingVillage
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
 		t.Skip("requires native script catalog")
 	}
-	g := testWorldGame(t)
+	var g *data.Game
+	if village {
+		base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+		if base == "" || pack == "" {
+			t.Skip("requires fishing village pack")
+		}
+		var err error
+		g, err = data.Load(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = g.ApplyFishingArea(pack); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		g = testWorldGame(t)
+	}
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "brothers.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -39,11 +59,14 @@ func residentFiveJourney(t *testing.T, fromCompass, onward bool) {
 	w.Rules.EncounterRate = 0
 	w.rnd = rand.New(rand.NewPCG(31, 28))
 	p := w.aiActors.profiles[aiCompanionProfiles+2]
-	floor, x, y := 5106, 20, 36
+	x, y := 20, 36
 	if fromCompass {
-		floor, x, y = 31610, 25, 26
+		x, y = 25, 26
 	}
-	e := w.placeAIActor(p, floor, x, y)
+	if village {
+		x, y = 91, 90
+	}
+	e := w.placeAIActor(p, origin, x, y)
 	if fromCompass && !onward {
 		w.addItem(e.inv, w.newItem(g.Items[13067]))
 		// Keeping the four gems is also valid. No implicit exchange.
@@ -87,10 +110,22 @@ func residentFiveJourney(t *testing.T, fromCompass, onward bool) {
 	} else {
 		ready := e.char
 		e.char.Str, e.char.Tgh, e.char.Vital = 15, 18, 15
-		if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" {
+		if village {
+			if _, ready := w.residentQuestTravelQuote(e, plan); ready {
+				t.Fatal("weak resident should not buy a ticket")
+			}
+		} else if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" {
 			t.Fatal("weak resident should postpone the trip")
 		}
 		e.char = ready
+	}
+	wantGold := 15000
+	if village {
+		q, ready := w.residentQuestTravelQuote(e, plan)
+		if !ready || q.cost != 7500 || w.residentQuestFeatherCount(e, "feather:5000") != 0 {
+			t.Fatal("unexpected departure", q.cost)
+		}
+		wantGold -= q.cost
 	}
 	selected := false
 	visited := map[int]bool{}
@@ -102,6 +137,13 @@ func residentFiveJourney(t *testing.T, fromCompass, onward bool) {
 	for i := 0; i < 3200; i++ {
 		if !visited[e.floor] {
 			t.Log("visit", i, e.floor, p.goal, e.char.Gold)
+		}
+		if village && e.floor == 5000 && !visited[5000] {
+			// A newcomer may collect a separate gift pet before leaving Marina.
+			free = e.pets.freeCount()
+			if free < 1 || e.char.Gold != wantGold || w.residentQuestFeatherCount(e, "feather:5000") != 0 {
+				t.Fatal("bad landing", free, e.char.Gold)
+			}
 		}
 		visited[e.floor] = true
 		sheet = sheet || w.hasItem(e, 2507)
@@ -131,7 +173,11 @@ func residentFiveJourney(t *testing.T, fromCompass, onward bool) {
 	}
 	reward, ok := residentBrothersProof(e)
 	t.Log("end", e.floor, p.goal, e.char.Gold, sheet, crystal, guardian, reward.item, e.eventDone(31))
-	if !selected || !ok || !guardian || !crystal || !sheet || !visited[5106] || w.countItem(e, 13067) != boolInt(onward) || !visited[5100] || visited[5000] || visited[30108] || e.char.Gold != 15000 || e.floor != endFloor || !e.eventDone(31) || e.pets.freeCount() != free-1 {
+	routeOK := visited[5106] && visited[5100] && !visited[5000] && !visited[30108]
+	if village {
+		routeOK = visited[5000] && visited[30101] && visited[30107] && visited[30108] && w.residentQuestFeatherCount(e, "feather:5000") == 0
+	}
+	if !selected || !ok || !guardian || !crystal || !sheet || !routeOK || w.countItem(e, 13067) != boolInt(onward) || e.char.Gold != wantGold || e.floor != endFloor || !e.eventDone(31) || e.pets.freeCount() != free-1 {
 		t.Fatal("incomplete journey")
 	}
 	if !w.Flush(8 * time.Second) {
@@ -153,7 +199,7 @@ func residentFiveJourney(t *testing.T, fromCompass, onward bool) {
 		}
 	}
 	got, ok := residentBrothersProof(restored)
-	if !ok || got.item != reward.item || !restored.eventDone(31) || next.hasItem(restored, 2517) || restored.char.Gold != 15000 || restored.pets.freeCount() != free-1 {
+	if !ok || got.item != reward.item || !restored.eventDone(31) || next.hasItem(restored, 2517) || restored.char.Gold != wantGold || restored.pets.freeCount() != free-1 {
 		t.Fatalf("lost progress floor=%d proof=%d flag=%t gold=%d slots=%d", restored.floor, got.item, restored.eventDone(31), restored.char.Gold, restored.pets.freeCount())
 	}
 	for _, q := range restored.pets.Pets {
