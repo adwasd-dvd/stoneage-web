@@ -1239,6 +1239,9 @@ func (w *World) endMember(e *entity, win int) string {
 		if !r.training.start.IsZero() {
 			r.training.exp += res.Exp
 			if area := ft.room.practiceArea; area != nil && area.Index == r.training.area && area.Floor == e.floor {
+				if active := r.decision.active; active != nil && ft.room.npc == nil && (dead || res.Result == "lose") {
+					active.experience.observeDefeat(area.Index, ft.room.started, w.now())
+				}
 				r.training.spotXP += res.Exp
 				r.training.forumYield.add(rawExp, res.Exp, w.game.Battle.NextLevelExp(levelBeforeFight))
 			}

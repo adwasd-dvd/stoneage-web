@@ -169,16 +169,18 @@ func (w *World) reuseResidentExperience(e *entity, p *residentDecisionPending, c
 }
 
 type residentExperienceAttempt struct {
-	bank   *residentDecisionExperience
-	number uint64
-	key    residentExperienceKey
-	source string
-	area   int
-	at     time.Time
-	gold   int
-	level  int
-	exp    int
-	spent  float64
+	verifiedXP           float64
+	unverified, defeated bool
+	bank                 *residentDecisionExperience
+	number               uint64
+	key                  residentExperienceKey
+	source               string
+	area                 int
+	at                   time.Time
+	gold                 int
+	level                int
+	exp                  int
+	spent                float64
 }
 
 type residentExperienceStats struct {
@@ -202,6 +204,34 @@ func (w *World) beginResidentExperience(e *entity, p *residentDecisionPending, o
 		level: e.char.Level, exp: e.char.Exp, spent: e.aiActor.resident.ledger.Spent}
 }
 
+// Retain a settled personal sample before the area's rolling cache replaces
+// it. Taking the best eligible window also makes a second read idempotent.
+func (a *residentExperienceAttempt) observeSample(area int, sample residentTrainingSample) {
+	if a == nil || a.number == 0 {
+		return
+	}
+	end := sample.MeasuredAt
+	duration := time.Duration(sample.Minutes * float64(time.Minute))
+	if area <= 0 || a.area != 0 && area != a.area || sample.Shared || sample.Avoid ||
+		sample.Spot == nil || sample.Spot.XPPerMinute <= 0 || duration < time.Minute ||
+		!end.After(a.at) || end.After(a.at.Add(residentDecisionOutcomeAfter)) || end.Add(-duration).Before(a.at) {
+		return
+	}
+	if sample.ExpRate != a.key.context.expRate || sample.Base == nil || sample.Base.Pace != a.key.context.pace || sample.Base.XPPerMinute <= 0 {
+		a.unverified = true
+		return
+	}
+	a.verifiedXP = max(a.verifiedXP, sample.Base.XPPerMinute*sample.Minutes/residentDecisionOutcomeAfter.Hours())
+}
+
+// Only defeat in a fight on the chosen training route proves a failed
+// attempt. An empty window, an escape or an unrelated fight proves nothing.
+func (a *residentExperienceAttempt) observeDefeat(area int, start, end time.Time) {
+	if a != nil && a.number != 0 && a.area > 0 && area == a.area && !start.Before(a.at) && !end.Before(start) && !end.After(a.at.Add(residentDecisionOutcomeAfter)) {
+		a.defeated = true
+	}
+}
+
 // finish consumes the attempt before inspecting the result. A repeated
 // settlement or a receipt from a previous life has no effect.
 func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt, now time.Time, started, full bool) {
@@ -209,7 +239,7 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 		return
 	}
 	number := a.number
-	a.number = 0
+	defer func() { a.number = 0 }()
 	if !w.residentLedgerExperienceEnabled() || a.bank.life != residentExperienceLifeOf(e) ||
 		a.bank != e.aiActor.resident.decision.experience {
 		return
@@ -229,33 +259,15 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 		stats.Observed++
 		return
 	default:
-		// A settled personal encounter sample contains battle XP. A route
-		// launch, an inherited/shared sample, and quest XP cannot prove progress.
-		unverified := false
 		for area, sample := range r.training.known {
-			end := sample.MeasuredAt
-			minutes := time.Duration(sample.Minutes * float64(time.Minute))
-			if area <= 0 || a.area != 0 && area != a.area || sample.Shared || sample.Avoid ||
-				sample.Spot == nil || sample.Spot.XPPerMinute <= 0 || minutes < time.Minute ||
-				!end.After(a.at) || end.After(a.at.Add(residentDecisionOutcomeAfter)) ||
-				end.Add(-minutes).Before(a.at) {
-				continue
-			}
-			// Compare the same pre-bonus battle receipts as the forum. A
-			// payout alone cannot separate the route from a temporary buff.
-			if sample.ExpRate != a.key.context.expRate || sample.Base == nil ||
-				sample.Base.Pace != a.key.context.pace || sample.Base.XPPerMinute <= 0 {
-				unverified = true
-				continue
-			}
-			result.progressed = true
-			result.xpPerHour = max(result.xpPerHour, sample.Base.XPPerMinute*sample.Minutes/residentDecisionOutcomeAfter.Hours())
+			a.observeSample(area, sample)
 		}
-		if result.progressed {
+		result.xpPerHour = a.verifiedXP
+		result.progressed = result.xpPerHour > 0
+		if result.progressed && !a.defeated {
 			stats.Progressed++
-		} else if unverified || e.char.Level != a.level || e.char.Exp != a.exp {
-			// Progress occurred, but the available receipts could also be
-			// from another route or a quest. Keep this as observation.
+		} else if !a.defeated || result.progressed || a.unverified || e.char.Level != a.level || e.char.Exp != a.exp {
+			// Missing or conflicting evidence stays out of both comparison groups.
 			stats.Observed++
 			return
 		} else {
