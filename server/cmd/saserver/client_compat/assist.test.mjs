@@ -5054,3 +5054,28 @@ test("MM checkpoint requires a fresh order even at the same price", t => {
   assert.equal(prompts.length, 4);
   for (const prompt of prompts) assert.match(prompt, /本次仅补返程票.*2000/);
 });
+
+for (const [id, name, low, high] of [["capture:224","邦恩吉",15,17], ["capture:223","加格",18,22],
+  ["capture:221","克邦凯斯",15,17], ["capture:222","加克拉",18,22]]) {
+test("Katan catch at destination " + name, () => {
+  const group = taskChoices([{ id, native: true }, { id: "airline-fish-kuo", native: true }],
+    [{ group: "katan-fish", hint: "凭证" }]).find(g => g.handoff === "katan-fish");
+  assert.equal(group.choices.get(id), "单段");
+  assert.doesNotMatch(group.hint, /航空委托/);
+  const { assist } = harness();
+  assist.serverTask = { id, state: "running" };
+  for (const level of [low, high]) {
+    const wild = { wild: true, assistCapture: name, fighters: [
+      fighter(15, name, 1, { level: low - 1 }), fighter(16, name, 1, { level, captureDenied: true }),
+      fighter(17, name, 1, { level }), fighter(18, name, 1, { level: high + 1 }),
+    ] };
+    assist.battleStarted(wild, true);
+    const options = assist.battleOptions(wild);
+    assert.deepEqual([...options.capture.targets], [17]);
+    const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠"), wild.fighters[2]].map(f => [f.slot, f]));
+    const result = round(options, mercy, { fighters });
+    assert.equal(result.kind, "capture");
+    assert.equal(result.target, 17);
+  }
+});
+}

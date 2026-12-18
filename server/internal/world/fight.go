@@ -401,7 +401,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 				info.CaptureDenied = !w.offerCapture(m, player, f)
 				if msg.AssistCapture != "" && f.Seed != nil {
 					c := m.assistTask.capture
-					if f.Seed.TempNo != captureTemplate || c != nil && c.spot == doctorKatanSpot && !c.matchesLevel(f.Level) {
+					if f.Seed.TempNo != captureTemplate || c != nil && (c.spot == doctorKatanSpot || c.spot.fishTarget() != nil) && !c.matchesLevel(f.Level) {
 						info.CaptureDenied = true
 					}
 				}
@@ -646,8 +646,12 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			}
 		case battle.Attack, battle.Guard, battle.None:
 		case battle.Capture:
-			if task := e.assistTask; task != nil && task.state == "running" && task.capture != nil && task.capture.spot == doctorKatanSpot && doctorKatanSpot.matchesBattle(e.fight) {
-				w.lockDoctorCapture(e, &c, 46)
+			if task := e.assistTask; task != nil && task.state == "running" && task.capture != nil {
+				if k := task.capture.spot.fishTarget(); k != nil {
+					w.lockFishCapture(e, task.capture, *k, &c)
+				} else if task.capture.spot == doctorKatanSpot && doctorKatanSpot.matchesBattle(e.fight) {
+					w.lockDoctorCapture(e, &c, 46)
+				}
 			}
 
 		case battle.Profession:
