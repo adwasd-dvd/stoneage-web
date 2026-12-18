@@ -143,6 +143,10 @@ func (w *World) katanContact(e *entity, quest string) *entity {
 	if r.script != nil || r.returning || r.sharedAssist != nil || r.afterSupply != nil || r.prepTrip != nil || w.now().Before(r.nextPetQuest) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: quest}) {
 		return nil
 	}
+	return w.katanCollector()
+}
+
+func (w *World) katanCollector() *entity {
 	n := w.residentActivityNPC(activities.Route{Floor: 100, Action: "exchange", Mobile: true, NPC: "seimu/event/event02_1"})
 	if n == nil ||
 		fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "b1f9430dccc0b21ea406546903a05d2cf7bdf0db6483cb7771f5c00d0961ee9a" {

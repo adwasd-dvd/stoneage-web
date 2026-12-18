@@ -157,7 +157,7 @@ func (w *World) assistHandoffs(e *entity) []proto.AssistHandoff {
 			out = append(out, proto.AssistHandoff{Group: "seal", Script: id, Hint: k.Next})
 		}
 	}
-	if len(w.katanWalks) > 0 {
+	if len(w.katanWalks) > 0 || e.aiActor == nil && !e.eventDone(35) {
 		out = append(out, proto.AssistHandoff{Group: "katan-fish", Hint: w.katanFishHint(e)})
 	}
 	if e.char.Trans == transMax-1 && !e.eventDone(63) {
