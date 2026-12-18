@@ -442,13 +442,12 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		opts = append(opts, residentDecisionOption{ID: residentOptionActivity + ":" + bid.Goal, Kind: residentOptionActivity,
 			Label: residentIntentName(bid.Goal) + " · " + bid.Reason, GainPerHour: 60 * max(0, bid.Rate), Risk: "low",
 			Source: "ranking", run: func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
-				if !w.runResidentScoredAction(e, bid) {
+				if w.residentWorkBlocked(e, bid) || !w.runResidentScoredAction(e, bid) {
 					return false
 				}
 				w.commitResidentWaitIntent(e, bid, now)
 				return true
 			}})
-		break
 	}
 	return opts
 }
@@ -565,9 +564,24 @@ func (w *World) residentCharmRecoveryReady(e *entity) bool {
 // option still open keeps the hub trip and weaker work out of the list.
 func (w *World) residentDecisionCandidates(e *entity, diag residentTrainingDiagnosis, now time.Time) []residentDecisionOption {
 	dp := &e.aiActor.resident.decision
-	return residentPreferTraining(slices.DeleteFunc(w.residentDecisionOptions(e, diag), func(o residentDecisionOption) bool {
-		return slices.Contains(dp.tried, o.ID) || now.Before(dp.unavailable[o.ID])
-	}))
+	opts := w.residentDecisionOptions(e, diag)
+	open := opts[:0]
+	// Keep one ranked activity in the model menu. Apply the episode and
+	// cooldown filters first so a failed first choice cannot hide the next.
+	haveActivity := false
+	for _, o := range opts {
+		if slices.Contains(dp.tried, o.ID) || now.Before(dp.unavailable[o.ID]) {
+			continue
+		}
+		if o.Kind == residentOptionActivity {
+			if haveActivity {
+				continue
+			}
+			haveActivity = true
+		}
+		open = append(open, o)
+	}
+	return residentPreferTraining(open)
 }
 
 // residentDangerRetry is an area closed only by the resident's own old
