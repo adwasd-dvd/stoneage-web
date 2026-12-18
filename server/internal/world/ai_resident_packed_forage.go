@@ -34,6 +34,7 @@ func (w *World) resumePackedForage(e *entity) bool {
 	// Consume first so every failed check cancels the handoff.
 	r.packedForage = nil
 	if p == nil || !now.Before(p.until) || r.intent != p.intent || w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || !w.aiActors.adaptiveTraining ||
+		r.training.gateTransport.floor != 0 || r.workLedger.fromPreviousLife(e) || w.residentWorkResumePending(e) ||
 		r.circuit.villageFloor != fishingVillage || !r.gateForageUntil.IsZero() || r.returning || r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.trainingRoute != nil || r.nativeRouteID != "" || r.stockTrip != nil || r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil || r.captureStorage != nil || e.assistOffer != nil || e.assistTask != nil || e.busy() || w.residentTripCommitment(e) != "" {
 		return false
 	}

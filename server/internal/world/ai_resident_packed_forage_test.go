@@ -71,6 +71,15 @@ func TestResidentPackedForageStops(t *testing.T) {
 		w.aiActors.workLedger = residentLedgerShadow
 		check("shadow")
 		w.aiActors.workLedger = residentLedgerOn
+		r.training.gateTransport = trainingTransportStops[0]
+		check("training transport")
+		r.training.gateTransport = trainingTransportStop{}
+		r.workLedger.Resume = &residentWorkResume{Key: "script:other", Deadline: now.Add(time.Minute)}
+		check("pending resume")
+		r.workLedger.Resume = nil
+		r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{Key: "other", RetryAfter: now.Add(time.Hour), Filler: &residentWorkFiller{Until: now.Add(time.Minute)}})
+		check("other filler")
+		r.workLedger.Blocked = r.workLedger.Blocked[:1]
 		e.char.Gold = 8102
 		check("funded")
 		e.char.Gold = 1000
