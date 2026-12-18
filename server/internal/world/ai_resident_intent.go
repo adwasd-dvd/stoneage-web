@@ -501,7 +501,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if bestQuest.value < 5 {
 		if id := w.shinzoBidLeg(e); id != "" {
 			score := 5.0
-			if !e.eventNow(69) && !e.eventNow(70) {
+			if !e.eventNow(69) {
 				score = 3.2
 			}
 			if bestQuest.value < score {

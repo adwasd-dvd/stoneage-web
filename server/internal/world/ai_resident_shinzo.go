@@ -47,8 +47,9 @@ func (w *World) shinzoContactAt(floor int, c shinzoContact) *entity {
 			continue
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
-		// The older NPC file differs only in four necklace messages.
-		oldText := c == shinzoGrandmaContact && hash == "a8f0fead6071585bbc868c34c6cde5892532c73d323f5eed003d354abbb95009"
+		// The fishing-area copy uses 项炼 instead of 项链 and has a trailing newline.
+		oldText := c == shinzoGrandmaContact && (hash == "a8f0fead6071585bbc868c34c6cde5892532c73d323f5eed003d354abbb95009" ||
+			hash == "6823c31d5f4a77792f6de42853faa4dfcfaaf221bb929a9f59092e8acc6d94d1")
 		if found != nil || n.name != c.name || n.npc.Function != c.fn || !slices.Contains(n.npc.Args, c.file) || hash != c.hash && !oldText {
 			return nil
 		}
