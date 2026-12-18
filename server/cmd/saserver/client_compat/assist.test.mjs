@@ -5154,3 +5154,11 @@ test("Kuga shows the manual step after the assisted journey ends", () => {
   const groups = taskChoices([{ id: "quest:kuga-journey", native: true, category: "任务", title: "古瓜", reason }]);
   assert.match(groups.find(g => g.title === "古瓜委托").hint, /10 万石币/);
 });
+
+test("水城水怪仅提供战后领宠单段，交宠由玩家决定", () => {
+  const id = "quest:kraken-rescue";
+  const group = taskChoices(["assa-06da460b2694", id].map(id => ({ id, native: true, category: "任务", title: id }))).find(g => g.title === "水城水怪");
+  assert.equal(group.target, "");
+  assert.equal(group.choices.get(id), "单段");
+  assert.match(group.hint, /不可思议的贝壳/);
+});

@@ -12086,5 +12086,15 @@
        "Require":{"FinishedEvents":[98,103]},
        "Target":{"Action":"exchange","Floor":7000,"At":[155,147],"NPC":"add80/eden2/fight/fight-eigior"}}
     ]
+  },
+  {
+    "ID":"kraken-rescue","Title":"小水怪 · 战后找副园长巴克","Source":"eden2/kraken/kraken88.create 第二条路线",
+    "Event":89,"Level":91,"Solo":true,"RequirementPhases":true,
+    "Reward":{"Unlock":"领小水怪并取得送还委托"},
+    "Stage":[
+      {"Phase":"accept","Title":"找副园长巴克领小水怪","FreePets":1,"DialogueEvent":89,
+       "Require":{"Floor":60212,"Finished":81,"Active":88,"NotActive":89,"NotFinished":89},
+       "Target":{"Floor":60212,"At":[7,11],"Action":"exchange","NPC":"scipt_plus/new_shuiguai/yuanzhang"}}
+    ]
   }
 ]

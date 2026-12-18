@@ -613,6 +613,9 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 		}
 		return false
 	}
+	if plan.ID == krakenPlan && e.eventNow(89) {
+		return true
+	}
 	if plan.ID == kugaPlan && e.eventNow(99) {
 		return true
 	}
@@ -763,6 +766,11 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		state.Approach = nil
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == krakenPlan && step.Blocked == "" {
+		if !krakenEligible(e) || w.residentActivityNPC(step.Target) == nil {
+			step.Blocked = "请核对副园长巴克和小水怪任务进度"
+		}
+	}
 	if ok && plan.ID == kugaPlan && step.Blocked == "" {
 		step.Blocked = w.kugaGap(e, plan)
 	}

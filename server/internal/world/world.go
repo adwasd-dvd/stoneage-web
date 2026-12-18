@@ -1516,6 +1516,9 @@ func (w *World) addToFloor(e *entity) {
 	if w.floors[e.floor] == nil {
 		w.floors[e.floor] = map[int]*entity{}
 	}
+	if e.floor == 60212 && krakenEligible(e) {
+		w.returnKrakenKeeper()
+	}
 	w.floors[e.floor][e.id] = e
 	w.markTileArrival(e)
 }

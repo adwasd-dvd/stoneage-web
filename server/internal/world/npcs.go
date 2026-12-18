@@ -253,6 +253,9 @@ func (w *World) newWarpmanOpen(p, n *entity, talk string) {
 		if i == 1 && n.floor == 40 && talk == sealPhrase && p.eventDone(71) && !p.eventNow(71) && w.shinzoContactAt(40, sealContacts[40]) == n {
 			continue
 		}
+		if i == 3 && krakenKeeper(n) && (n.floor != 60212 || !krakenEligible(p)) {
+			continue
+		}
 		if rt := w.checkWarpMsg(p, n, b, talk); rt > 1 {
 			return
 		} else if rt != 0 {
@@ -288,6 +291,9 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 	}
 	arg := n.npc.Arg
 	if win.seq == seqNewWarpMan {
+		if win.event == 3 && krakenKeeper(n) && (n.floor != 60212 || !krakenEligible(p)) {
+			return
+		}
 		found := false
 		for _, b := range strings.Split(arg, "OVER") {
 			if strings.Contains(b, fmt.Sprintf("TALKEVENT%d", win.event)) {

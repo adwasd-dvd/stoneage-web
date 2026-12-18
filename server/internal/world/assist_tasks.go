@@ -1004,6 +1004,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	if spendItems := w.playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 		return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认任务会消耗列出的关键材料")
 	}
+	if quest && plan.ID == krakenPlan && !krakenEligible(e) {
+		return nil, task.rejectStart(e, assistReasonUnavailable, w.playerAssistUnavailable(e, plan))
+	}
 	if quest && plan.ID == kugaPlan {
 		step, ok := w.playerActivityStep(e, plan)
 		if !ok {
@@ -1754,6 +1757,12 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if plan.ID == krakenPlan {
+		if w.nativeActivityComplete(e, plan) {
+			return "已经领过小水怪"
+		}
+		return residentKrakenScript.Purpose
+	}
 	if plan.ID == kugaPlan {
 		if w.nativeActivityComplete(e, plan) {
 			return "已接取伊吉欧的委托"
