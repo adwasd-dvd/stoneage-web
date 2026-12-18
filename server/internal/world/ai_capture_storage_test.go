@@ -219,6 +219,16 @@ func testCaptureStorageAt(t *testing.T, start arrivalTarget, checkSelection func
 		t.Skip("requires the generated script catalog")
 	}
 	g := testWorldGame(t)
+	if start.floor == fishingVillage && os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") != "" {
+		var err error
+		g, err = data.Load(os.Getenv("STONEAGE_TEST_DATA"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = g.ApplyFishingArea(os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "storage.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -722,8 +732,13 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 					}
 					e.pets.LearnRide = course
 				}
-				if pet.Level == 55 && w.residentPetPracticeOffer(e) == 4 {
-					t.Fatal("low XP area should be rejected")
+				if pet.Level == 55 {
+					if _, area := w.residentPetPracticeAnchor(e, 55); area != nil || w.residentMountAbuReady(e, 4) {
+						t.Fatal("low XP area should be rejected")
+					}
+					if os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") != "" {
+						checkMountCamp(t, w, e, pet, &now)
+					}
 				}
 				if target <= pet.Level || w.residentTrainee(e, false) == 4 {
 					t.Fatalf("late mount target %d at Lv%d", target, pet.Level)
@@ -732,9 +747,97 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 
 			w.maintainAIActorMount(e)
 		}
-		t.Logf("贝鲁卡 loyalty %d -> %d, first ride at simulated level %d, mounted %d on foot %d without food", loyalty, w.petLoyalty(e, pet), pet.Level, w.residentMountValue(e, pet), w.residentMountValue(e, nil))
+		t.Logf("贝鲁卡 loyalty %d -> %d, first ride at simulated level %d, mounted %d on foot %d without loyalty food", loyalty, w.petLoyalty(e, pet), pet.Level, w.residentMountValue(e, pet), w.residentMountValue(e, nil))
 		if e.pets.Ride != 4 || w.residentMountValue(e, pet) <= w.residentMountValue(e, nil) {
 			t.Fatal("expected a beneficial mount after growth")
 		}
 	})
+}
+
+// After the synthetic setup, use native encounters and field rations only.
+func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time) {
+	t.Helper()
+	r := e.aiActor.resident
+	stop, ok := w.residentMountCamp(e, 4)
+	if !ok || w.residentPetPracticeOffer(e) != 4 {
+		t.Fatalf("no camp: %+v npc %t veteran %d battle %d floor %d retry %v ready %v", stop, w.fishingTrainingTransport() != nil, w.residentBabyForPractice(e), e.pets.Battle, e.floor, now.Before(r.retryTrainingRoute), w.residentTrainingTransportReady(e))
+	}
+	if stop.encounter != 478 {
+		t.Fatalf("unexpected stop: %s", stop.name)
+	}
+	r.downGuard.blocked = map[int]time.Time{stop.encounter: now.Add(time.Minute)}
+	if alt, ok := w.residentMountCamp(e, 4); ok && alt.encounter == stop.encounter {
+		t.Fatal("ignored recent loss")
+	}
+	r.downGuard.blocked = nil
+	var food *data.ItemDef
+	for _, d := range w.game.Items {
+		if residentMeat(d) && argNum(d.Argument, "体", 0) >= 150 && (food == nil || d.ID < food.ID) {
+			food = d
+		}
+	}
+	if food == nil {
+		t.Fatal("missing field ration")
+	}
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if e.inv[i] == nil {
+			e.inv[i] = w.newItem(food)
+			if w.countItem(e, food.ID) >= 18 {
+				break
+			}
+		}
+	}
+	beforeFood := w.countItem(e, food.ID)
+	old := e.pets.Battle
+	r.intent, r.nextIntent = residentIntent{}, time.Time{}
+	checks := 0
+	xp := pet.Exp
+	for range 2500 {
+		*now = now.Add(200 * time.Millisecond)
+		e.stepTokens = 2
+		e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+		if e.fight != nil {
+			w.aiBattleCommands(e)
+			w.tryResolve(e.fight.room)
+			continue
+		}
+		if pet.Level > 55 {
+			break
+		}
+		w.improveResidentBattlePet(e)
+		if !now.Before(r.intent.Until) {
+			checks++
+			if w.chooseResidentIntent(e) || r.intent.Goal != "pet" {
+				t.Fatalf("changed goal at %d after %d XP: %s %s", e.floor, pet.Exp, r.intent.Goal, r.intent.Reason)
+			}
+		}
+		if e.floor == fishingVillage && e.pets.Battle != old {
+			t.Fatal("early swap")
+		}
+		if !w.stepResidentSelectedSkill(e) {
+			t.Fatalf("failed step %d/%d/%d %s battle=%d active=%v intent=%s offer=%d", e.floor, e.x, e.y, e.aiActor.goal, e.pets.Battle, r.practicePet == pet, r.intent.Goal, w.residentPetPracticeOffer(e))
+		}
+	}
+	t.Logf("camp %s at %d/%d/%d level %d xp %d -> %d, pet HP %d, battle %d", stop.name, e.floor, e.x, e.y, pet.Level, xp, pet.Exp, pet.HP, e.pets.Battle)
+	if checks < 2 || e.floor != stop.floor || e.pets.Battle != 4 || pet.Level != 56 || beforeFood <= w.countItem(e, food.ID) {
+		t.Fatal("no native level-up with recovery")
+	}
+	t.Logf("food %s used %d", food.Name, beforeFood-w.countItem(e, food.ID))
+	t.Logf("target exp %d, decisions %d", w.game.Battle.NextLevelExp(55), checks)
+	r.petChoiceRoom = &battleRoom{pvp: true}
+	if _, ok := w.residentMountCamp(e, 4); ok {
+		t.Fatal("camp practice in PvP")
+	}
+	r.petChoiceRoom = nil
+	hp, bag := pet.HP, e.inv
+	pet.HP, e.inv = w.petMaxHP(pet)/2, &inventory{}
+	if _, ok := w.residentMountCamp(e, 4); ok {
+		t.Fatal("continued without field care")
+	}
+	pet.HP, e.inv = hp, bag
+	r.intent = residentIntent{}
+	w.improveResidentBattlePet(e)
+	if e.pets.Battle != old || r.practicePet != nil {
+		t.Fatal("veteran not restored")
+	}
 }

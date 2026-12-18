@@ -753,18 +753,8 @@ func (w *World) practiceAnchorForCircuit(e *entity, petLevel int, circuit *aiRes
 		w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[area.Index]) {
 		return aiWaypoint{}, nil
 	}
-	// Check the active group as well as the map, including event item gates.
-	for i, id := range area.Groups {
-		group := bd.Groups[id]
-		if group == nil || area.GroupProbs[i] <= 0 ||
-			group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) || group.HideItem > 0 && w.hasItem(e, group.HideItem) {
-			continue
-		}
-		for j, id := range group.Enemies {
-			if enemy := bd.Enemies[id]; enemy != nil && group.Probs[j] > 0 && enemy.LvMax > maxEnemyLevel {
-				return aiWaypoint{}, nil
-			}
-		}
+	if !w.practiceEnemiesWithin(e, area, maxEnemyLevel) {
+		return aiWaypoint{}, nil
 	}
 	if petLevel >= 6 {
 		probe := *e
@@ -789,6 +779,11 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
 	circuit := r.circuit
+	if r.practicePet != nil && e.floor != fishingVillage {
+		if _, ok := w.residentMountCamp(e, e.pets.Battle); ok {
+			return e.pets.Battle
+		}
+	}
 	field := mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
 	if (!field && e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
 		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
@@ -837,7 +832,7 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 		radius = 120
 	}
 	if area == nil {
-		if w.residentMountAbuReady(e, slot) {
+		if _, ok := w.residentMountCamp(e, slot); ok || w.residentMountAbuReady(e, slot) {
 			return slot
 		}
 		return -1
@@ -906,6 +901,28 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 		label = marefiaPracticeGoal(pet)
 	} else if trainee != nil {
 		return false
+	} else if stop, ok := w.residentMountCamp(e, slot); ok {
+		if r.intent.Goal != "pet" || !w.now().Before(r.intent.Until) {
+			return false
+		}
+		if e.floor == fishingVillage {
+			npc := w.fishingTrainingTransport()
+			if npc == nil || !w.stepResidentTrainingTransport(e, npc, stop) {
+				return false
+			}
+			if e.floor == stop.floor {
+				w.pauseResidentTraining(e)
+				w.beginResidentPractice(e, slot)
+			}
+			return true
+		}
+		if pet.HP*4 < w.petMaxHP(pet)*3 {
+			return w.recoverResidentFieldPet(e)
+		}
+		e.aiActor.goal = fmt.Sprintf("在%s带练%s，Lv.%d 复查骑乘收益", stop.name, pet.displayName(), target)
+		markResidentActivity(e, activityPetPractice)
+		w.walkResidentPracticeArea(e, aiWaypoint{x: stop.x, y: stop.y}, stop.encounter)
+		return true
 	} else if w.residentMountAbuReady(e, slot) {
 		// A fallback bid cannot keep the trainee selected on the next tick.
 		if r.intent.Goal != "pet" || !w.now().Before(r.intent.Until) {
@@ -1364,4 +1381,87 @@ func (w *World) stepCampaignYearBeastTransport(e *entity) bool {
 		return true
 	}
 	return false
+}
+
+func (w *World) practiceEnemiesWithin(e *entity, area *data.EncountArea, maxEnemyLevel int) bool {
+	bd := w.game.Battle
+	// Check the active group as well as the map, including event item gates.
+	for i, id := range area.Groups {
+		group := bd.Groups[id]
+		if group == nil || area.GroupProbs[i] <= 0 ||
+			group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) || group.HideItem > 0 && w.hasItem(e, group.HideItem) {
+			continue
+		}
+		for j, id := range group.Enemies {
+			if enemy := bd.Enemies[id]; enemy != nil && group.Probs[j] > 0 && enemy.LvMax > maxEnemyLevel {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Keep the veteran in battle until the village NPC actually delivers us.
+// At a camp only continue the same supervised trip, never swap in the wild.
+func (w *World) residentMountCamp(e *entity, slot int) (trainingTransportStop, bool) {
+	r, pet := e.aiActor.resident, w.petAt(e, slot)
+	none := trainingTransportStop{}
+	if pet == nil || pet.Level < 34 || pet.Level >= e.char.Level || !w.Rules.ShareExp || w.Rules.EncounterRate <= 0 ||
+		w.game.Battle == nil || r.circuit != &fishingCircuit || e.aiActor.owner != nil || e.party != nil || e.bus != nil ||
+		r.returning || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || r.abuPracticePet != nil ||
+		r.trainingRoute != nil || r.nativeRouteID != "" || !w.residentTrainingTransportReady(e) ||
+		!w.residentBattlePetAvailable(e, slot) || w.petLoyalty(e, pet) < residentSafeBattleLoyalty ||
+		pet.LimitLevel != 0 || pet.EventPet || doctorRecruit(e, pet) || katanProspect(pet) || pet.TempNo >= 901 && pet.TempNo <= 904 ||
+		!w.residentRaisedFromLevelOne(pet) || w.residentPetPracticeTarget(e, pet) <= pet.Level {
+		return none, false
+	}
+	depart := e.floor == fishingVillage
+	// Only keep a hurt trainee selected for immediate field care. Never
+	// start another fight or a new trip below the departure threshold.
+	if hp := w.petMaxHP(pet); pet.HP*4 < hp*3 && (depart || r.petChoiceRoom != nil || w.residentRecoverySlotFor(e, true, false, hp-pet.HP) < 0) {
+		return none, false
+	}
+	if depart {
+		v := w.petAt(e, e.pets.Battle)
+		if r.practicePet != nil || slot == e.pets.Battle || !w.residentBattlePetAvailable(e, e.pets.Battle) || v.HP*2 < w.petMaxHP(v) ||
+			e.busy() || w.now().Before(r.retryTrainingRoute) || w.fishingTrainingTransport() == nil {
+			return none, false
+		}
+	} else if pet != r.practicePet || slot != e.pets.Battle || r.previousBattlePet == nil {
+		return none, false
+	}
+	team := residentWithBattlePet(e, slot)
+	probe := *team
+	probe.char.Level = pet.Level
+	for i := len(trainingTransportStops) - 1; i >= 0; i-- {
+		stop := trainingTransportStops[i]
+		if stop.level > pet.Level || stop.level < 34 || !depart && (e.floor != stop.floor || r.trainingRide.last != stop.name) {
+			continue
+		}
+		var landing trainingTransportStop
+		var ok bool
+		if depart {
+			landing, ok = w.residentEligibleTrainingLanding(team, stop)
+		} else {
+			landing, ok = w.trainingTransportLanding(stop)
+		}
+		if !ok {
+			continue
+		}
+		area := w.trainingTransportArea(landing)
+		if !depart && (w.game.Battle.AreaAt(e.floor, e.x, e.y) != area || max(abs(e.x-landing.x), abs(e.y-landing.y)) > 5) {
+			continue
+		}
+		if room := r.petChoiceRoom; room != nil && (room.pvp || room.npc != nil || room.onEnd != nil || room.practiceArea != area) {
+			continue
+		}
+		// Evaluate XP at the pupil's level but keep the owner's real level
+		// and the proposed battle pet for personal and shared loss records.
+		if !w.residentTrainingAreaFitsStandard(&probe, area) || !w.practiceEnemiesWithin(team, area, pet.Level) ||
+			!w.residentTrainingSpotSafe(team, area) || depart && w.residentTrainingRideBlocked(e, landing) {
+			continue
+		}
+		return landing, true
+	}
+	return none, false
 }

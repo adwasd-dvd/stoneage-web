@@ -315,6 +315,15 @@ func (w *World) residentBestTransportLanding(e *entity) (trainingTransportStop, 
 }
 
 func (w *World) residentTrainingFallbackLanding(e *entity, stop trainingTransportStop) (trainingTransportStop, bool) {
+	landing, ok := w.residentEligibleTrainingLanding(e, stop)
+	if !ok || w.residentTrainingRideBlocked(e, landing) {
+		return trainingTransportStop{}, false
+	}
+	area := w.trainingTransportArea(landing)
+	return landing, w.residentTrainingAreaFits(e, area) && w.residentTrainingSpotAllowed(e, area)
+}
+
+func (w *World) residentEligibleTrainingLanding(e *entity, stop trainingTransportStop) (trainingTransportStop, bool) {
 	if stop.level > e.char.Level || noWarpFloors[stop.floor] || stop.floor == 31401 && !w.residentReadyForSea(e) {
 		return trainingTransportStop{}, false
 	}
@@ -334,11 +343,7 @@ func (w *World) residentTrainingFallbackLanding(e *entity, stop trainingTranspor
 		return trainingTransportStop{}, false
 	}
 	landing, available := w.trainingTransportLanding(stop)
-	if !available || w.trainingTransportTeamBlock(e, landing) != "" || w.residentTrainingRideBlocked(e, landing) {
-		return trainingTransportStop{}, false
-	}
-	area := w.trainingTransportArea(landing)
-	return landing, w.residentTrainingAreaFits(e, area) && w.residentTrainingSpotAllowed(e, area)
+	return landing, available && w.trainingTransportTeamBlock(e, landing) == ""
 }
 
 func (w *World) stepResidentGateTransport(e *entity, npc *entity) bool {
@@ -403,7 +408,7 @@ var residentTrainingDestinations = func() []residentTrainingDestination {
 	return destinations
 }()
 
-func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) bool {
+func (w *World) residentTrainingSpotSafe(e *entity, area *data.EncountArea) bool {
 	if area == nil {
 		return false
 	}
@@ -414,6 +419,14 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 			abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
 		return false
 	}
+	return true
+}
+
+func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) bool {
+	if !w.residentTrainingSpotSafe(e, area) {
+		return false
+	}
+	sample := e.aiActor.resident.training.known[area.Index]
 	if w.residentTrainingAreaFits(e, area) {
 		return true
 	}
