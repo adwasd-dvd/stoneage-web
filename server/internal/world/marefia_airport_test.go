@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,11 +14,14 @@ func TestResidentMarefiaAirport(t *testing.T) {
 	for _, tc := range []struct {
 		start      int
 		disconnect bool
-	}{{6000, false}, {5000, false}, {2006, false}, {6000, true}} {
+		resume     bool
+		full       bool
+	}{{start: 6000}, {start: 5000}, {start: 2006}, {start: 6000, disconnect: true}, {start: 2006, resume: true}, {start: 2006, resume: true, full: true}} {
 		start := tc.start
-		t.Run(fmt.Sprint(start, "-disconnect-", tc.disconnect), func(t *testing.T) {
+		t.Run(fmt.Sprint(start, "-disconnect-", tc.disconnect, "-resume-", tc.resume, "-full-", tc.full), func(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, true)
+			landingCash := 49000
 			w.Do(func() {
 				now, clock := w.now(), w.now
 				defer func() { w.now = clock }()
@@ -60,6 +64,70 @@ func TestResidentMarefiaAirport(t *testing.T) {
 				m.HP = w.petMaxHP(m)
 				e.pets.Pets[0] = m
 				w.publishPets(e)
+				if tc.resume {
+					e.noenemy = 0
+					e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 90, 65, 60, 40
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					for range 28 {
+						w.petLevelUp(m)
+					}
+					m.HP = w.petMaxHP(m)
+					m.Level, m.LimitLevel = 29, 30
+					w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+					if w.importedAssistRoutes[mmPoruReturn].script == nil {
+						t.Error("no return walk")
+						return
+					}
+					id, hint := w.marefiaJourney(e)
+					if id != "" || !strings.Contains(hint, "13065") {
+						t.Error("missing handoff", id, hint)
+					}
+					if pick, leg := w.residentMarefiaLeg(e); pick != m || leg != mmAirportFeather {
+						t.Error("missing return", leg)
+						return
+					}
+				}
+				if tc.resume {
+					ticket := w.airportFeatherSlot(e)
+					bid := residentBid{Goal: "pet", trainee: m, marefiaLeg: mmAirportFeather, practiceFeather: e.inv[ticket]}
+					refuse := func(why string) {
+						if w.takeResidentMarefiaLeg(e, bid) || e.floor != start || e.inv[ticket] != bid.practiceFeather {
+							t.Error("spent stale feather", why)
+						}
+					}
+					m.TempNo = transPetRebl2
+					refuse("second generation")
+					m.TempNo = transPetRebel
+					m.Level = 30
+					refuse("already capped")
+					m.Level = 29
+					e.char.Gold = 1000
+					refuse("protected cash")
+					e.char.Gold = 50000
+					bag := e.inv
+					e.inv = &inventory{}
+					e.inv[ticket] = bid.practiceFeather
+					w.addItem(e.inv, w.newItem(g.Items[19624]))
+					refuse("no recovery")
+					e.inv = bag
+					if k := w.sceneryKnowledge(e, mmAirportWalk); k == nil || k.Phase != "raised" || !strings.Contains(k.Next, "13065") || !strings.Contains(w.residentMarefiaPlan(e), "13065") {
+						t.Error("missing knowledge", k)
+					}
+				}
+				if tc.full {
+					for w.freeBagSlots(e) > 0 {
+						if w.addItem(e.inv, w.newItem(g.Items[1238])) < 0 {
+							t.Error("pack")
+							return
+						}
+					}
+					if _, leg := w.residentMarefiaLeg(e); leg != "" {
+						t.Error("full departure", leg)
+					}
+					if _, hint := w.marefiaJourney(e); !strings.Contains(hint, "背包") {
+						t.Error("full hint", hint)
+					}
+				}
 				plane, _ := w.mirandaPlane()
 				r := p.resident
 				if start == 6000 {
@@ -84,18 +152,47 @@ func TestResidentMarefiaAirport(t *testing.T) {
 						t.Error("swapped ticket")
 					}
 				}
+				sold := false
 				last := -1
-				for i := 0; i < 1450 && m.LimitLevel == 25; i++ {
+				for i := 0; i < 2300 && (m.LimitLevel == 25 || tc.resume); i++ {
+					if tc.resume && e.fight != nil {
+						room := e.fight.room
+						for j := 0; j < 80 && e.fight != nil; j++ {
+							w.aiBattleCommands(e)
+							if e.fight != nil {
+								w.tryResolve(room)
+							}
+						}
+					}
 					now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					if last != e.floor {
 						_, leg := w.residentMarefiaLeg(e)
 						t.Log(start, i, e.floor, e.x, e.y, e.char.Gold, leg, p.goal, r.intent.Goal, r.intent.Reason, e.party != nil)
+						if tc.full && last == fishingCircuit.marketFloor && e.floor == fishingVillage {
+							if e.char.Gold != 54350 || w.countItem(e, 1238) != residentMeatReserve || !w.hasItem(e, 13065) || !w.hasItem(e, 19624) {
+								t.Error("market receipt", e.char.Gold, w.countItem(e, 1238))
+							}
+							sold = true
+						}
 						last = e.floor
 					}
 					w.tickBuses()
 					w.tickPlayerAssistTasks()
 					w.stepAIActors(now, true, false, false)
+					if tc.full && e.floor == 5000 && last != 5000 {
+						if !sold || e.char.Gold <= 50000 || w.freeBagSlots(e) < 2 || !w.hasItem(e, 19624) {
+							t.Error("no sale", e.char.Gold, w.freeBagSlots(e))
+						}
+						landingCash = e.char.Gold - 1000
+					}
+					if tc.resume && e.floor == 5540 && e.pets.Battle == 0 {
+						if e.char.Gold != landingCash || m.LimitLevel != 30 || m.Level != 29 || w.hasItem(e, 13065) || max(abs(e.x-226), abs(e.y-430)) > 10 {
+							t.Error("wrong return", e.char.Gold, e.x, e.y)
+						}
+						w.removeAIActor(p)
+						return
+					}
 					if tc.disconnect && e.floor == 999 {
 						if e.party == nil || e.party.leader() != plane || e.char.Gold != 49000 {
 							t.Error("not a paid passenger")
@@ -105,7 +202,7 @@ func TestResidentMarefiaAirport(t *testing.T) {
 						return
 					}
 				}
-				if tc.disconnect || w.hasItem(e, 13065) || e.floor != 5542 || m.LimitLevel != 30 || e.pets.Battle != 2 || e.char.Gold != 49000 {
+				if tc.resume || tc.disconnect || w.hasItem(e, 13065) || e.floor != 5542 || m.LimitLevel != 30 || e.pets.Battle != 2 || e.char.Gold != 49000 {
 					t.Error("arrival", start, e.floor, e.x, e.y, m.LimitLevel, e.char.Gold, e.pets.Battle, p.goal, r.intent.Reason)
 					return
 				}
@@ -140,6 +237,12 @@ func TestResidentMarefiaAirport(t *testing.T) {
 				last.now = func() time.Time { return until.Add(time.Second) }
 				if _, leg := last.residentMarefiaLeg(e); leg != mmAirportFare {
 					t.Error("no retry after hold", leg)
+				}
+				return
+			}
+			if tc.resume {
+				if m := e.pets.Pets[0]; m == nil || m.Level != 29 || m.LimitLevel != 30 || m.Owner != e.char.ID || e.floor != 5540 || e.char.Gold != landingCash || !last.hasItem(e, 19624) || last.hasItem(e, 13065) {
+					t.Error("lost return", e.floor, e.char.Gold)
 				}
 				return
 			}

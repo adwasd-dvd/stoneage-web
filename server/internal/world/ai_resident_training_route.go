@@ -737,8 +737,17 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		return true
 	}
 	if nearby.floor == 0 {
+		firstMiss := e.floor != t.noPracticeFloor || !now.Before(t.noPracticeUntil) || max(abs(e.x-t.noPracticeAt.x), abs(e.y-t.noPracticeAt.y)) >= 12
 		t.noPracticeFloor, t.noPracticeAt = e.floor, aiWaypoint{x: e.x, y: e.y}
 		t.noPracticeUntil = now.Add(2 * time.Minute)
+		// After a failed search for character XP, price the local pet activity
+		// once before spending another flight. Respect the next winning bid.
+		if firstMiss && !canTravel && (e.floor == 5542 || e.floor == 5540) && (r.intent.Goal == "explore" || r.intent.Goal == "train") && w.freeBagSlots(e) > 0 && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
+			if slot := w.residentPetPracticeOffer(e); slot >= 0 && poruPracticeStage(e, e.pets.Pets[slot]) && !w.residentWorkBlocked(e, residentBid{Goal: "pet"}) {
+				r.intent.Until, r.nextIntent = now, now
+				return true
+			}
+		}
 		if e.char.Gold < w.residentCashReserve(e)+r.credit.Principal && w.forageResidentMeat(e) {
 			return true
 		}

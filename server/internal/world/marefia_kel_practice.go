@@ -33,7 +33,7 @@ var poruPracticeAnchor = aiWaypoint{x: 226, y: 430}
 const poruPracticeAdvice = "米兰达机场内没有野怪。由（31,11）出机场，在波拉岛 5540（226,430）附近练到 30 级。先核对战力和补给。"
 
 func poruPracticeStage(e *entity, pet *Pet) bool {
-	return (e.floor == 5542 || e.floor == 5540) && pet != nil && !pet.Away && pet.Owner == e.char.ID && pet.TempNo == transPetRebel && pet.Level >= 25 && pet.Level < 30 && pet.LimitLevel == 30
+	return (e.floor == 5542 || e.floor == 5540) && poruRaised(e, pet)
 }
 
 func (w *World) fieldPracticeReady(e *entity, slot int) bool {

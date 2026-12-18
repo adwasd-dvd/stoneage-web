@@ -111,7 +111,7 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				row.Action += kelPracticeAdvice
 			}
 			if template == transPetRebel && l == 25 && f == 5542 && n == 30 {
-				row.Action += poruPracticeAdvice + kaluAdvice
+				row.Action += poruPracticeAdvice + kaluAdvice + poruReturnAdvice
 			}
 			if template == transPetRebel && ((l == 30 && f == 4000 && n == 35) || (l == 35 && f == 20301 && n == 40)) {
 				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}
@@ -308,7 +308,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	var crowded, unavailable, raised, katanReturn, kelPractice, poruPractice bool
 	var alternate int
 	for slot, p := range e.pets.Pets {
-		if level == 25 && d.floor == 5542 && poruPracticeStage(e, p) {
+		if level == 25 && d.floor == 5542 && poruRaised(e, p) {
 			poruPractice = true
 		}
 		if level == 20 && d.floor == 1200 && kelPracticeStage(e, p) {
@@ -368,7 +368,8 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	case unavailable:
 		k.Phase, k.Next = "unavailable", "达到当前上限的 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"
 	case poruPractice:
-		k.Phase, k.Next = "raised", poruPracticeAdvice+kaluAdvice
+		_, hint := w.poruJourney(e)
+		k.Phase, k.Next = "raised", hint+kaluAdvice
 	case kelPractice:
 		k.Phase, k.Next = "raised", "本人一代 MM 已解限至 25 级。"+kelPracticeAdvice
 	case katanReturn:

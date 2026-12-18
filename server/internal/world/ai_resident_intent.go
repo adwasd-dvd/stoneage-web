@@ -205,8 +205,17 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 			return true
 		}
 		waiting := bid.marefiaLeg == mmAirportFare && e.floor == 6000
-		if m := bid.trainee; !waiting && m != nil && m.Level == m.LimitLevel {
+		if m := bid.trainee; !waiting && m != nil && (m.Level == m.LimitLevel || poruRaised(e, m) && bid.marefiaLeg != "") {
 			r.intent.Until, r.nextIntent = now, now
+		}
+	}
+	// A bid made inside a shop cannot have compared the flight. Requote
+	// after leaving, but keep a competing winner if this ticket was priced.
+	if e.floor == fishingVillage && (r.intent.Goal == "explore" || r.intent.Goal == "train") && e.pets != nil && e.inv != nil && w.hasItem(e, 13065) {
+		if _, m, block := journeyPet(e); block == "" && poruRaised(e, m) && (r.intent.Ranking == nil || !slices.ContainsFunc(r.intent.Ranking[:], func(b residentBid) bool { return b.marefiaLeg == mmAirportFeather && b.trainee == m })) {
+			if _, leg := w.residentMarefiaLeg(e); leg == mmAirportFeather {
+				r.intent.Until, r.nextIntent = now, now
+			}
 		}
 	}
 	// Selling battle drops can make room to continue a capped MM trip.
@@ -239,7 +248,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	// After a reload the saved trip can outlive the cap increase.
 	if (mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.marefiaLeg == mmFinalWalk || bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.marefiaLeg == mmPoruReturn || bid.marefiaLeg == mmFinalWalk || bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -860,6 +869,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				reason = "带一代 MM 从福村前往奇努伊乘机点"
 			case mmAirportFare:
 				reason = "花 1000 石币乘机去米兰达，带一代 MM 看风景"
+				if poruRaised(e, trainee) {
+					reason = "花 1000 石币乘机回波拉岛练 MM"
+				}
+			case mmPoruReturn:
+				reason = "下机后直接带一代 MM 去波拉岛练宠点"
 			case mmKaluWalk:
 				reason = "陪一代 MM 去卡鲁它那看风景"
 			case mmKaluDirect:
