@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"sa/server/internal/activities"
@@ -116,19 +117,18 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 	}
 	src := w.residentRemedySource(e)
 	src.transport = func(to int) (residentScriptRemedy, bool) { return w.residentTransportOption(e, plan, to) }
-	// A held ticket or free transport still works. Protect the next
-	// purchase only when this trip actually needs a paid feather.
-	if len(missing) == 1 && missing[0].Kind == shortfallItem && missing[0].Item.Name == "feather:1000" {
-		if reserve := w.heroReturnSupplies(e, plan); reserve > 0 {
-			if _, cheap, ok := choosePrep(w.itemOptions(e, missing[0], src), max(0, src.budget-reserve)); !ok && cheap.kind != "" && cheap.gold > 0 {
-				short := w.residentProtectedGold(e) + reserve + cheap.gold - e.char.Gold
-				sale, gap := w.residentEarnRemedy(e, short, plan.Title, "备齐羽毛与涛之圣石用品", goalItems(missing))
-				if gap != nil {
-					return nil, gap
-				}
-				return []residentScriptRemedy{sale}, nil
+	// A feather one door ahead needs the same working balance as a
+	// ticket bought on the street. Held tickets and free rides stay usable.
+	if len(missing) == 1 && missing[0].Kind == shortfallItem && strings.HasPrefix(missing[0].Item.Name, "feather:") {
+		reserve := w.residentTravelWorkingGold(e, plan)
+		src.budget = max(0, src.budget-reserve)
+		if _, cheap, ok := choosePrep(w.itemOptions(e, missing[0], src), src.budget); !ok && cheap.kind != "" && cheap.gold > 0 {
+			short := w.residentProtectedGold(e) + reserve + cheap.gold - e.char.Gold
+			sale, gap := w.residentEarnRemedy(e, short, plan.Title, "备齐羽毛与旅途补给", goalItems(missing))
+			if gap != nil {
+				return nil, gap
 			}
-			src.budget = max(0, src.budget-reserve)
+			return []residentScriptRemedy{sale}, nil
 		}
 	}
 	return w.residentShortfallRemedies(e, src, plan.Title, missing, nil, nil)
