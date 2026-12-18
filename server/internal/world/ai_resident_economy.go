@@ -482,6 +482,10 @@ func (w *World) residentSupplyRecoveryPoints(e *entity, shortfallBefore, proceed
 // A resident only sells a low-level duplicate it owns and keeps its
 // starter, the stronger copy and every assigned or special pet.
 func (w *World) residentSalePetSlot(e *entity) int {
+	// A trip to retrieve a follower must never fall back to a sale.
+	if e.pets.Following != nil {
+		return -1
+	}
 	for i := 1; i < len(e.pets.Pets); i++ {
 		p := e.pets.Pets[i]
 		if p == nil || p.CommissionID != 0 || p.Owner != e.char.ID || p.FreeName != "" || p.Level > 5 || p.GetLevel > 5 ||

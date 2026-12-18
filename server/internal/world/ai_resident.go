@@ -202,6 +202,7 @@ type aiResident struct {
 	captureStorage                               *captureStorageTrip
 	shinzoStorage                                *shinzoStorageTrip
 	rescueStorage                                *rescueStorageTrip
+	followStorage                                *followStorageTrip
 	startingTransfer                             *residentTransfer
 	sharedAssist                                 *residentSharedAssist
 	nextScriptHelp                               time.Time
@@ -432,6 +433,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if !r.gateForageUntil.IsZero() && e.floor == r.circuit.marketFloor && w.stepGateSale(e) {
+		return
+	}
+	if e.follow != nil && w.stepFollowStorage(e) {
 		return
 	}
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) || w.prepareAIResident(e) {

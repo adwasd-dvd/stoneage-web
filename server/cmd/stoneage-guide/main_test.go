@@ -194,7 +194,10 @@ func TestGuideStorage(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	for question, want := range map[string]string{"寄放和仓库有什么区别？": "AI 居民只能用普通寄放", "宠物寄放多少钱": "人物等级乘 4", "道具仓库": "每件看柜台报价"} {
+	if !strings.Contains(got.Records[0].Restrictions, "跟宠") {
+		t.Fatal("missing pickup guide")
+	}
+	for question, want := range map[string]string{"跟宠怎么收回？": "右键", "寄放和仓库有什么区别？": "AI 居民只能用普通寄放", "宠物寄放多少钱": "人物等级乘 4", "道具仓库": "每件看柜台报价"} {
 		b.Reset()
 		if err := query([]string{"--answer", question}, func(string) string { return "" }, &b); err != nil || !strings.Contains(b.String(), want) {
 			t.Fatal(err, b.String())
