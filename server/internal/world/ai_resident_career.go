@@ -31,6 +31,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 	if a, _ := w.kaluEntry(e); a.ID != "" {
 		return a.Purpose
 	}
+	if a, _ := w.blueEntry(e); a.ID != "" {
+		return a.Purpose
+	}
 	if a, _ := w.mmFordSupplyEntry(e); a.ID != "" {
 		return a.Purpose
 	}

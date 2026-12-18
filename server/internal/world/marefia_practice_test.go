@@ -1027,31 +1027,27 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	if w.countItem(e, 13065) != 1 {
 		t.Fatal("lost Ford spare")
 	}
-	stageFord(w, e, 13066)
-	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
-		t.Fatal("no Ford bid", leg)
+	if _, leg := w.residentMarefiaLeg(e); leg != mmBlueStock {
+		a, q := w.blueEntry(e)
+		t.Fatal("missing blue", leg, a.ID, q, w.blueGood().shop != nil)
 	}
-	oldTicket := w.airportFeatherSlot(e)
-	fordFeather := e.inv[oldTicket]
-	e.inv[oldTicket] = w.newItem(w.game.Items[13065])
-	if w.takeResidentMarefiaLeg(e, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: fordFeather}) || e.floor != 3300 || !w.hasItem(e, 13065) {
-		t.Fatal("spent replacement ticket")
-	}
-	e.inv[oldTicket] = fordFeather
-	empty, inv := *e, *e.inv
-	empty.inv = &inv
-	for i, item := range inv {
-		if item != nil && item.ID == 1506 {
-			inv[i] = nil
-		}
-	}
-	if _, leg := w.residentMarefiaLeg(&empty); leg != "" {
-		t.Fatal("no supplies", leg)
-	}
+	checkBlueDeparture(t, w, e, e.pets.Pets[slot])
+	startGold := e.char.Gold
+	startMeat := w.countItem(e, 1247) + w.countItem(e, 1248)
+	sold, bought, stocked := false, false, false
 	m = e.pets.Pets[slot]
 	trained, visited, departed := false, false, false
 	injured, healed, low := false, false, false
 	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
+		if e.floor == 3400 && m.Level == 40 && w.freeBagSlots(e) == 25 && e.char.Gold == startGold+2400 {
+			sold = startMeat-w.countItem(e, 1247)-w.countItem(e, 1248) == 21 && w.countItem(e, 1247) >= 4 && w.countItem(e, 1248) >= 4
+		}
+		if e.floor == 5000 && w.blueTicket(e) >= 0 && !w.hasItem(e, 13065) && e.char.Gold == startGold+2400-2000 {
+			bought = true
+		}
+		if e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == startGold+2400-2000-3875 {
+			stocked = true
+		}
 		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
 		if trained && !injured && m.Level == 44 && e.floor == 30104 && e.fight == nil {
 			m.HP = w.petMaxHP(m) * 49 / 100
@@ -1069,17 +1065,17 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			probe.inv, probe.pets = &bag, &pets
 			pets.Battle = 2
 			for i, it := range bag {
-				if it != nil && it.ID == 1513 {
+				if it != nil && it.ID == 1512 {
 					bag[i] = nil
 				}
 			}
-			before := w.countItem(&probe, 1506)
-			if before == 0 || w.prepareBlueDeparture(&probe, hp, mp) || w.countItem(&probe, 1506) != before || !w.hasItem(&probe, 13066) {
+			before := w.countItem(&probe, 1501)
+			if before == 0 || w.prepareBlueDeparture(&probe, hp, mp) || w.countItem(&probe, 1501) != before || !w.hasItem(&probe, 13066) {
 				t.Fatal("spent supplies without energy recovery")
 			}
 		}
 		visited = visited || e.floor == 21201
-		if e.floor == 3400 {
+		if e.floor == 3400 && trained {
 			if m.Level != 45 || e.pets.Battle != 2 {
 				t.Fatal("early crossing")
 			}
@@ -1099,13 +1095,16 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 		}
 	}
-	if !low || w.hasItem(e, 1513) || !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+	if !sold || !bought || !stocked {
+		t.Fatal("blue purchases", sold, bought, stocked, e.char.Gold)
+	}
+	if !low || w.hasItem(e, 1512) || !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.hasItem(e, 13065) || w.hasItem(e, 13066) {
 		t.Fatal("blue", trained, visited, departed, e.pets.Battle, e.floor, e.x, e.y, m.Level, m.LimitLevel)
 	}
 	// The resident can freely choose its battle pet again after the trip.
 	stop, battle := e.floor, e.pets.Battle
 	w, e = reloadPracticeResident(t, w, e, &now)
-	if e == nil || e.floor != stop || e.pets.Battle != battle || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+	if e == nil || e.floor != stop || e.pets.Battle != battle || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) || !w.hasItem(e, 13065) || w.hasItem(e, 13066) {
 		t.Fatal("lost blue stop")
 	}
 	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {

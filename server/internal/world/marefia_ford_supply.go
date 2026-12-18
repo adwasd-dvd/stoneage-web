@@ -14,13 +14,21 @@ const mmFordSupplyAdvice = "首次经过福村可在商店（5001，25,12）花 
 // A live order is tied to one pet. After a disconnect only the inventory
 // survives: a new order quotes the outstanding goods and needs fresh consent.
 type mmFordOrder struct {
-	pet                        *Pet
-	cap, level, feather, doses int
+	stored                             bool
+	pet                                *Pet
+	cap, level, feather, doses, energy int
 }
 
-func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 }
+func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 + q.energy*375 }
 
 func (q mmFordOrder) description() string {
+	if q.cap == 45 {
+		hint := ""
+		if q.stored {
+			hint = fordStoredAdvice
+		}
+		return hint + fmt.Sprintf("蓝洞前准备下次用的福村羽毛 ×%d，体力药 ×%d，气力药 ×%d，共 %d 石币。", q.feather, q.doses, q.energy, q.total())
+	}
 	if q.total() == 0 {
 		return "从店内返回福村，再继续前往奇努伊。"
 	}
@@ -29,15 +37,15 @@ func (q mmFordOrder) description() string {
 
 func (w *World) mmFordGoods(id int) residentSupplyPurchase {
 	route := activities.Route{Floor: 5001, At: activities.Point{25, 12}, NPC: "genout/ss_5001_25_12", Item: 13065}
-	if id == 1501 {
-		route = activities.Route{Floor: 5005, At: activities.Point{14, 7}, NPC: "genout/ss_5005_14_7", Item: 1501}
+	if id == 1501 || id == 1512 {
+		route = activities.Route{Floor: 5005, At: activities.Point{14, 7}, NPC: "genout/ss_5005_14_7", Item: id}
 	}
 	o := w.activityShopOffer(route)
 	if o.shop == nil || o.good.fame > 0 {
 		return residentSupplyPurchase{}
 	}
 	d := o.good.def
-	if d.DropAtLogout || d.Field == 1 || id == 13065 && (o.good.price != 2000 || d.UseFunc != "ITEM_useWarp" || d.Argument != "0 5000 45 53") || id == 1501 && (o.good.price != 75 || !isBattleRecovery(d) || argNum(d.Argument, "体", 0) != 200) {
+	if id == 1512 && (o.good.price != 375 || !isEnergyRecovery(d) || argNum(d.Argument, "气", 0) != 60) || d.DropAtLogout || d.Field == 1 || id == 13065 && (o.good.price != 2000 || d.UseFunc != "ITEM_useWarp" || d.Argument != "0 5000 45 53") || id == 1501 && (o.good.price != 75 || !isBattleRecovery(d) || argNum(d.Argument, "体", 0) != 200) {
 		return residentSupplyPurchase{}
 	}
 	return o
@@ -49,6 +57,30 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		return q, false
 	}
 	slot, m, block := journeyPet(e)
+	if block == "" && fordStage(e, m) && m.LimitLevel == 45 && m.EnemyID == 1479 && w.blueTicket(e) >= 0 && fordTripFor(45).allowed(e) && !w.groundMarefia(e) {
+		q.pet, q.cap, q.level = m, 45, m.Level
+		room := max(0, w.freeBagSlots(e)-3)
+		cash := e.char.Gold
+		if isResident(e) {
+			cash = w.residentDiscretionaryGold(e)
+		}
+		q.stored = w.storedFordFeather(e)
+		if room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
+			q.feather = 1
+			room--
+			cash -= 2000
+		}
+		if room > 0 && w.residentRecoverySlot(e, false, false) < 0 && cash >= 375 {
+			q.energy = 1
+			room--
+			cash -= 375
+		}
+		q.doses = max(0, min(room, blueDoseTarget(m)-w.kelDoses(e), cash/75))
+		if q.feather > 0 && w.mmFordGoods(13065).shop == nil || q.energy > 0 && w.mmFordGoods(1512).shop == nil || q.doses > 0 && w.mmFordGoods(1501).shop == nil {
+			return q, false
+		}
+		return q, true
+	}
 	if block != "" || m == nil || m.EnemyID != 1479 || m.TempNo != transPetRebel || !(m.Level == 25 && m.LimitLevel == 25 && w.sceneryPetAvailable(e, slot, 25) || poruRaised(e, m)) {
 		return q, false
 	}
@@ -84,6 +116,9 @@ func (w *World) mmFordSupplyEntry(e *entity) (proto.AssistScript, mmFordOrder) {
 	if !ok || q.total() == 0 && e.floor == 5000 {
 		return proto.AssistScript{}, mmFordOrder{}
 	}
+	if q.cap == 45 {
+		return proto.AssistScript{ID: mmFordSupply, Native: true, Title: "MM · 蓝洞前福村补给", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"购买蓝洞前补给", "回福村继续练级"}}, q
+	}
 	return proto.AssistScript{ID: mmFordSupply, Native: true, Title: mmFordSupplyTitle, Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"核对库存和机票钱", "按缺口在福村购买", "返回福村继续乘机"}}, q
 }
 
@@ -109,9 +144,13 @@ func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {
 		switch {
 		case q.feather > 0:
 			door(52, 30, 5001)
-		case q.doses > 0:
+		case q.doses > 0 || q.energy > 0:
 			door(48, 47, 5005)
 		default:
+			if q.cap == 45 {
+				w.finishPlayerAssistTask(e, "done", "已回福村，按进度继续练级。")
+				return
+			}
 			w.finishPlayerAssistTask(e, "done", "已回福村，可继续走到奇努伊乘机点。")
 		}
 		return
@@ -119,6 +158,9 @@ func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {
 	id, count := 13065, &q.feather
 	if e.floor == 5005 {
 		id, count = 1501, &q.doses
+		if q.energy > 0 {
+			id, count = 1512, &q.energy
+		}
 	}
 	if *count == 0 {
 		door(10, 15, 5000)
@@ -148,7 +190,7 @@ func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {
 
 func (w *World) residentMMFordSupply(e *entity) *Pet {
 	r := e.aiActor.resident
-	if r.lastScript == mmFordSupply && w.now().Before(r.lastScriptUntil) || w.now().Before(r.nativeRouteFees[mmAirportFare]) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmFordSupply}) || !w.marefiaRouteReady(e, flightStop, 5000, 6000) {
+	if r.lastScript == mmFordSupply && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmFordSupply}) {
 		return nil
 	}
 	a, q := w.mmFordSupplyEntry(e)
@@ -157,6 +199,16 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 	}
 	hp, mp := w.maxHPMP(e)
 	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp {
+		return nil
+	}
+	if q.cap == 45 {
+		slot, _, _ := journeyPet(e)
+		if e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
+			return nil
+		}
+		return q.pet
+	}
+	if w.now().Before(r.nativeRouteFees[mmAirportFare]) || !w.marefiaRouteReady(e, flightStop, 5000, 6000) {
 		return nil
 	}
 	if q.cap == 25 {
@@ -175,4 +227,10 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 		}
 	}
 	return q.pet
+}
+
+const fordStoredAdvice = "福村单人羽毛（13065）已寄放，请按行程取票，不重复购买。"
+
+func (w *World) storedFordFeather(e *entity) bool {
+	return !w.hasItem(e, 13065) && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0
 }

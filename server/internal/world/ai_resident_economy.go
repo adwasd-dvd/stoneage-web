@@ -72,11 +72,15 @@ func residentSupplyReserve(def *data.ItemDef) int {
 }
 
 func (w *World) residentOverflowSlot(e *entity, onlyVanishing bool) int {
+	return w.residentOverflowMatching(e, onlyVanishing, nil)
+}
+
+func (w *World) residentOverflowMatching(e *entity, onlyVanishing bool, eligible func(int) bool) int {
 	seen := map[int]int{}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
 		def := w.itemDef(item)
-		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop {
+		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop || eligible != nil && !eligible(item.ID) {
 			continue
 		}
 		if w.protectedPersonalMaterial(e, slot) {

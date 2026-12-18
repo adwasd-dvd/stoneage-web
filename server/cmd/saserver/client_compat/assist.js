@@ -2057,7 +2057,7 @@ export class FieldAssist {
       ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币${chosen.ticket ? "并单人使用萨村集体羽毛" : ""}？取消将不启动任务。`
       : chosen.id === "quest:mm-kalu-transfer"
       ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币并使用羽毛？取消将不启动任务。`
-      : chosen.id === "quest:mm-kel-medicine" || chosen.id === "quest:mm-ford-supply"
+      : chosen.id === "quest:mm-blue-stock" || chosen.id === "quest:mm-kel-medicine" || chosen.id === "quest:mm-ford-supply"
       ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币购买补给？取消将不启动任务。`
       : chosen.id === "quest:golden-antelope"
       ? `按缺口购买福村或达那单人羽毛，每根 2000，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
@@ -2092,7 +2092,7 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mm-kel-stock" || chosen.id === "quest:mm-kel-medicine" || chosen.id === "quest:mm-ford-supply" || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mm-kel-stock" || chosen.id === "quest:mm-blue-stock" || chosen.id === "quest:mm-kel-medicine" || chosen.id === "quest:mm-ford-supply" || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.marjuQuote = null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task

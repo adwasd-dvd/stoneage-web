@@ -88,6 +88,20 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 		return w.danaPracticeHint(e, practiceTripFor(m.LimitLevel))
 	}
 	fordAdvice := practiceTripFor(m.LimitLevel).training()
+	if m.LimitLevel == 45 && w.storedFordFeather(e) {
+		fordAdvice = fordStoredAdvice + fordAdvice
+		if e.floor == 3300 || e.floor == 3400 || e.floor == 200 {
+			return "", fordStoredAdvice + blueStockAdvice
+		}
+	}
+	if m.LimitLevel == 45 && w.blueTicket(e) < 0 {
+		if w.poolItemCount(e, activities.ContractItem{ID: 13066}) > 0 {
+			return "", "奇喀喀单人羽毛（13066）已寄放，请先取票。"
+		}
+		if e.floor == 3300 || e.floor == 200 || e.floor == 3400 {
+			return "", "请先确认人物满 65 级并完成成人礼，留一个空格，带上福村单人羽毛。" + blueStockAdvice
+		}
+	}
 	switch e.floor {
 	case 30104, 300, 5000:
 		if e.floor == 30104 && max(abs(e.x-fordAnchor.x), abs(e.y-fordAnchor.y)) <= 2 {
@@ -162,7 +176,12 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	if trip.cap >= 75 && (e.char.Level < 65 || !e.eventDone(4) || fordDepartureFloor(e.floor) && w.mmRedKeeper() == nil) {
 		return nil, ""
 	}
-	if !fordStage(e, m) || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, site.walk, site.village, site.floor) {
+	// Do not strand an autonomous resident in 30104 without a return ticket.
+	if trip.cap == 45 && (e.floor == 3300 || e.floor == 3400) && w.blueTicket(e) < 0 {
+		return nil, ""
+	}
+	blueDeparture := trip.cap == 45 && (e.floor == 3400 || e.floor == 3300) && w.blueTicket(e) >= 0
+	if !fordStage(e, m) || !blueDeparture && w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, site.walk, site.village, site.floor) {
 		return nil, ""
 	}
 	at := *e
@@ -172,8 +191,8 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	}
 	d := w.importedAssistRoutes[site.walk]
 	switch e.floor {
-	case 40, 3300, 21201, 20105, 6000, 31901, 30703, 31201, fishingElderHouse, fishingVillage:
-		if trip.cap == 45 && e.floor != 3300 || trip.cap != 45 && e.floor != trip.previous() && e.floor != fishingElderHouse && e.floor != fishingVillage {
+	case 40, 3300, 3400, 21201, 20105, 6000, 31901, 30703, 31201, fishingElderHouse, fishingVillage:
+		if trip.cap == 45 && e.floor != 3300 && e.floor != 3400 || trip.cap != 45 && e.floor != trip.previous() && e.floor != fishingElderHouse && e.floor != fishingVillage {
 			return nil, ""
 		}
 		ticket := site.ticket(w, e)
@@ -181,6 +200,24 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 			return nil, ""
 		}
 		landing := afterPracticeFlight(e, ticket, site.village, site.x, site.y)
+		if blueDeparture {
+			// The next action can be restocking, not the walk to the cave.
+			// Check that exact action on the projected bag after spending the ticket.
+			q, ok := w.mmFordQuote(&landing)
+			if !ok || w.residentRecoverySlotFor(e, true, false, 1) < 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
+				return nil, ""
+			}
+			if q.total() > 0 {
+				door := aiWaypoint{x: 48, y: 47, exitFloor: 5005}
+				if q.feather > 0 {
+					door = aiWaypoint{x: 52, y: 30, exitFloor: 5001}
+				}
+				if w.residentMMFordSupply(&landing) != m || !w.residentPathReaches(&landing, door, 32) || len(d.script.Steps) == 0 || !w.residentPathReaches(&landing, nativeRouteWaypoint(d.script.Steps[0]), 50) {
+					return nil, ""
+				}
+				return m, mmFordTicket
+			}
+		}
 		// This long trip can exhaust equipped healing spirits. Do not spend
 		// the outbound feather without a usable field MP recovery option.
 		if trip.cap >= 75 && w.residentRecoverySlot(&landing, false, false) < 0 {
@@ -463,7 +500,9 @@ func (t *fordTrip) publicAdvice() string {
 		return mmFinalAdvice
 	}
 	travel := fmt.Sprintf("去福村用 13065，练满去%s用 %d。", t.village, t.item)
-	if t.cap >= 65 {
+	if t.cap == 45 {
+		travel = blueStockAdvice + "福村商店（25,12）可补下一程羽毛，医院（14,7）可补体力和气力药。"
+	} else if t.cap >= 65 {
 		travel = "去达那用 13067，练满回福村用 13065。"
 	} else if t.item == 13065 {
 		travel = "两程都用福村单人羽毛 13065，全程飞行需备两枚。"
@@ -472,7 +511,7 @@ func (t *fordTrip) publicAdvice() string {
 }
 
 func fordDepartureFloor(floor int) bool {
-	return floor == 40 || floor == 3300 || floor == 21201 || floor == 20105 || floor == 6000 || floor == 31901 || floor == 30703 || floor == 31201 || floor == fishingElderHouse || floor == fishingVillage
+	return floor == 3400 || floor == 40 || floor == 3300 || floor == 21201 || floor == 20105 || floor == 6000 || floor == 31901 || floor == 30703 || floor == 31201 || floor == fishingElderHouse || floor == fishingVillage
 }
 
 // A wake between the last fight and the return flight has no practice

@@ -107,7 +107,18 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	if e.floor == 999 || e.party != nil && e.party.leader() != nil && e.party.leader().bus != nil {
 		return "", progress + "请等航班到站。"
 	}
-	if a, _ := w.mmFordSupplyEntry(e); a.ID != "" {
+	if a, _ := w.blueEntry(e); a.ID != "" {
+		return a.ID, progress + a.Purpose
+	}
+	if a, q := w.mmFordSupplyEntry(e); a.ID != "" {
+		// Already supplied players may take the cave walk directly. The
+		// optional shopping order remains available from the catalog.
+		if q.cap == 45 && e.floor == 5000 && !isResident(e) && (!offerReturn || q.feather == 0 && q.energy == 0 && w.kelDoses(e) >= campDoses) {
+			if q.stored {
+				progress += fordStoredAdvice
+			}
+			return mmFordWalk, progress + practiceTripFor(45).training()
+		}
 		return a.ID, progress + a.Purpose
 	}
 	if m.Level < m.LimitLevel {
