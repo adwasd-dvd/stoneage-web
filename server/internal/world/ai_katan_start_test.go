@@ -15,22 +15,23 @@ import (
 )
 
 func TestKatanFishStart(t *testing.T) {
-	testKatanFishStart(t, false, false, false)
+	testKatanFishStart(t, false, false, false, false)
 }
 
 func TestKatanSamAfterFirstCatch(t *testing.T) {
-	testKatanFishStart(t, true, false, false)
+	testKatanFishStart(t, true, false, false, false)
 }
 
 func TestKatanSamWithStoredCompanion(t *testing.T) {
-	testKatanFishStart(t, true, true, false)
+	testKatanFishStart(t, true, true, false, false)
 }
 
 func TestKatanSamFirstFieldCare(t *testing.T) {
-	testKatanFishStart(t, true, false, true)
+	t.Run("pending", func(t *testing.T) { testKatanFishStart(t, true, false, true, false) })
+	t.Run("noGift", func(t *testing.T) { testKatanFishStart(t, true, false, true, true) })
 }
 
-func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
+func testKatanFishStart(t *testing.T, pair, stored, observeCare, noGift bool) {
 	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if lib == "" {
 		t.Skip("requires imported scripts")
@@ -279,7 +280,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 							next.petAt(e, 2) != other || !next.Flush(8*time.Second) {
 							t.Fatal("unexpected delivery or flush failure")
 						}
-						checkKatanReceipt(t, next, e, false, lib)
+						checkKatanReceipt(t, next, e, false, lib, noGift)
 						return
 					}
 					if !switched && settled && active == 1 && e.pets.Battle == 2 {
@@ -377,10 +378,10 @@ func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib 
 	if w.Panics() != 0 || !outside || !near || !delivered {
 		t.Fatalf("return at %d (%d,%d) goal=%q outside=%v near=%v delivered=%v panics=%d free=%d", e.floor, e.x, e.y, e.aiActor.goal, outside, near, delivered, w.Panics(), w.freeBagSlots(e))
 	}
-	checkKatanReceipt(t, practice, trained, stored, "")
+	checkKatanReceipt(t, practice, trained, stored, "", false)
 }
 
-func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bool, lib string) {
+func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bool, lib string, noGift bool) {
 	t.Helper()
 	after := New(practice.game, practice.db, slog.Default(), 1)
 	defer close(after.fam.saves)
@@ -391,13 +392,13 @@ func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bo
 		t.Fatal("incorrect receipt or roster after delivery")
 	}
 	if lib != "" {
-		checkKatanSecondHunt(t, after, e, lib)
+		checkKatanSecondHunt(t, after, e, lib, noGift)
 	}
 }
 
 // Follow the field-care resident after reloading the first receipt. Leave
 // travel, script selection and the two newly free slots to the resident.
-func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
+func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift bool) {
 	t.Helper()
 	if _, err := w.LoadAIResidentScripts(lib); err != nil {
 		t.Fatal(err)
@@ -414,18 +415,49 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	now := w.now()
 	w.now = func() time.Time { return now }
 	r := e.aiActor.resident
-	var gift, caught *Pet
-	const steps = 600
+	if noGift {
+		if r.ledger.GiftStage == nil {
+			t.Fatal("no pending gift")
+		}
+		// Change only the pending award. The same seed need not produce
+		// the same trip once the resident skips the gift decision.
+		r.ledger.GiftStage = nil
+	}
+	var first, caught *Pet
+	shellStep, mengStep := -1, -1
+	townStep, poolSize := -1, len(e.pets.Pool)
+	steps := 600
+	var meng *residentSharedAssist
+	deepStep, releaseStep := -1, -1
+	if noGift {
+		steps = 10000
+	}
 	for step := 0; step < steps; step++ {
 		now = now.Add(time.Second)
 		if ft := e.fight; ft != nil {
 			w.aiBattleCommands(e)
 			capture := ft.cmd != nil && ft.cmd.Kind == battle.Capture
 			w.resolveTurn(ft.room)
+			if noGift && first == nil && w.petAt(e, 0) != nil {
+				first = w.petAt(e, 0)
+				if releaseStep < 0 || step <= releaseStep || !capture || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||
+					e.floor != 100 || r.script != nil || r.sharedAssist != nil || first.TempNo != 1 || first.EnemyID != 140 ||
+					first.GetLevel != 1 || first.Owner != e.char.ID || first.KatanCatch {
+					t.Fatalf("unexpected first capture step=%d floor=%d species=%d enemy=%d", step, e.floor, first.TempNo, first.EnemyID)
+				}
+				a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
+				if a == nil || b == nil || a.temp != 221 || b.temp != 222 {
+					t.Fatalf("lost targets with one free slot: %v %v", a, b)
+				}
+				t.Logf("first wild capture step=%d floor=%d species=%d goal=%q", step, e.floor, first.TempNo, e.aiActor.goal)
+			}
 			if caught == nil && w.petAt(e, 1) != nil {
 				caught = w.petAt(e, 1)
-				if gift == nil || !capture || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || caught.TempNo != 3 || caught.EnemyID != 143 {
+				if first == nil || !capture || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || caught.TempNo != 3 || caught.EnemyID != 143 {
 					t.Fatalf("unexpected second slot at step=%d capture=%v species=%d enemy=%d", step, capture, caught.TempNo, caught.EnemyID)
+				}
+				if noGift && (caught.Owner != e.char.ID || caught.KatanCatch || r.script != nil || r.sharedAssist != nil) {
+					t.Fatalf("unexpected last capture context step=%d", step)
 				}
 				t.Logf("wild capture step=%d floor=%d species=%d", step, e.floor, caught.TempNo)
 			}
@@ -435,29 +467,94 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 			w.improveResidentBattlePet(e)
 			pending := r.ledger.GiftStage != nil
 			w.stepAIResident(e)
-			if gift == nil && w.petAt(e, 0) != nil {
-				gift = w.petAt(e, 0)
-				if !pending || r.ledger.GiftStage != nil || gift.TempNo != 1241 || gift.EnemyID != 2626 || e.pets.freeCount() != 1 {
-					t.Fatalf("unexpected first slot at step=%d pending=%v species=%d enemy=%d", step, pending, gift.TempNo, gift.EnemyID)
+			if !noGift && first == nil && w.petAt(e, 0) != nil {
+				first = w.petAt(e, 0)
+				if !pending || r.ledger.GiftStage != nil || first.TempNo != 1241 || first.EnemyID != 2626 || e.pets.freeCount() != 1 {
+					t.Fatalf("unexpected first slot at step=%d pending=%v species=%d enemy=%d", step, pending, first.TempNo, first.EnemyID)
 				}
-				t.Logf("gift step=%d floor=%d species=%d", step, e.floor, gift.TempNo)
+				t.Logf("gift step=%d floor=%d species=%d", step, e.floor, first.TempNo)
+			}
+		}
+		if noGift {
+			// stepAIResident observes shared tasks. The world actor tick
+			// separately advances their executor, including the Meng trip.
+			w.tickPlayerAssistTasks()
+			if meng != nil {
+				if e.floor == prepared.Floor || e.floor == sam.Floor {
+					t.Fatalf("returned to a hunt start at step=%d floor=%d", step, e.floor)
+				}
+				if r.sharedAssist == meng && e.floor == 11107 && deepStep < 0 {
+					deepStep = step
+				}
+				if r.sharedAssist != meng && releaseStep < 0 {
+					releaseStep = step
+					t.Logf("Meng floor 11107 step=%d handback=%d floor=%d state=%v", deepStep, step, e.floor, meng.lastResult.State)
+				}
+			}
+			if run := r.script; run != nil {
+				if w.katanWalks[run.script] {
+					t.Fatalf("unexpected fish walk %q at step=%d", run.entryID, step)
+				}
+				if shellStep < 0 && run.entryID == residentHeroShellScript.ID {
+					shellStep = step
+				}
+			}
+			if run := r.sharedAssist; mengStep < 0 && run != nil && run.id == mengID {
+				mengStep = step
+				meng = run
+				a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
+				t.Logf("shell=%d meng=%d floor=%d starts=%d/%d", shellStep, mengStep, e.floor, prepared.Floor, sam.Floor)
+				if shellStep < 0 || shellStep >= mengStep || r.script != nil || e.floor != 2000 || e.floor == prepared.Floor || e.floor == sam.Floor {
+					t.Fatal("unexpected script order or departure floor")
+				}
+				if a == nil || b == nil || a.temp != 221 || b.temp != 222 {
+					t.Fatal("unexpected second hunt state at Meng departure")
+				}
+			}
+			if caught == nil {
+				wantFree := 2
+				if first != nil {
+					wantFree--
+				}
+				if r.ledger.GiftStage != nil || e.pets.freeCount() != wantFree || w.petAt(e, 0) != first || w.petAt(e, 1) != nil ||
+					!e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 {
+					t.Fatalf("control changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
+				}
+				continue
 			}
 		}
 		if caught == nil {
 			continue
 		}
+		// Distinguish a trip back to town from returning to either hunt
+		// start. Check the pool too, so a full bag alone cannot mask storage.
+		if noGift {
+			if len(e.pets.Pool) != poolSize {
+				t.Fatalf("pool changed at step=%d floor=%d size=%d", step, e.floor, len(e.pets.Pool))
+			}
+			if townStep < 0 && e.floor == 2000 {
+				townStep = step
+				t.Logf("full roster in town step=%d floor=%d circuit=%d shop=%d", step, e.floor, r.circuit.villageFloor, r.circuit.petShopFloor)
+			}
+		}
 		// Keep scheduling after the first full roster to distinguish transient
 		// occupancy from a blocker throughout this bounded observation.
-		if e.pets.freeCount() != 0 || w.petAt(e, 0) != gift || w.petAt(e, 1) != caught ||
+		if r.ledger.GiftStage != nil || e.pets.freeCount() != 0 || w.petAt(e, 0) != first || w.petAt(e, 1) != caught ||
 			!e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 ||
 			w.katanTarget(e, prepared) != nil || w.katanTarget(e, sam) != nil {
 			t.Fatalf("second hunt changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
 		}
 	}
+	if noGift && townStep < 0 {
+		t.Fatal("no town visit after filling the last slot")
+	}
+	if noGift && (mengStep < 0 || deepStep <= mengStep || releaseStep <= deepStep || !meng.closed || first == nil) {
+		t.Fatalf("incomplete Meng trip or first catch start=%d depth=%d release=%d", mengStep, deepStep, releaseStep)
+	}
 	if caught == nil || w.Panics() != 0 {
 		t.Fatalf("missing full roster or callback failure: free=%d panics=%d", e.pets.freeCount(), w.Panics())
 	}
-	for i, pet := range []*Pet{gift, caught} {
+	for i, pet := range []*Pet{first, caught} {
 		if pet.KatanCatch || pet.GetLevel != 1 || pet.Owner != e.char.ID {
 			t.Fatalf("unexpected second-stage pet in slot %d", i)
 		}
