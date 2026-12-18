@@ -40,6 +40,13 @@ func TestResidentMarefiaQuarryCounter(t *testing.T) {
 				r := p.resident
 				r.training.points = 1250
 				r.disposition.Risk = 2
+				w.EnableFixedResidentLevelingCampaign()
+				e.char.Level = 69
+				if !w.fixedResidentLeveling(e) || w.quarryAtHome(e) || w.stepQuarryExchange(e) || e.pets.Battle != 0 || r.ledger.Spent != 0 {
+					t.Error("diverted fixed training")
+					return
+				}
+				e.char.Level = 80
 				w.UseAIDialogue(t.Context())
 				w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
 				if tc == "busy" {

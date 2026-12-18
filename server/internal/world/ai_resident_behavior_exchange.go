@@ -796,7 +796,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	}
 	// A field check cannot buy anything. Don't start the off-site retry
 	// timer just as a capped trainee is returning to the village counter.
-	if e.floor == 30104 && cappedQuarryPet(e) != nil && r.netPoints() >= residentSpendSurplus {
+	if e.floor == 30104 && cappedQuarryPet(e) != nil && r.netPoints() >= residentSpendSurplus && w.quarryGoalAllowed(e) {
 		return false
 	}
 	r.nextBehaviorSpend = now.Add(residentSpendCheckGap)

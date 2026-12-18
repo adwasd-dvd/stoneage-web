@@ -15,12 +15,17 @@ func cappedQuarryPet(e *entity) *Pet {
 	return m
 }
 
+// Fixed trainees cannot rank a pet bid until training needs support.
+func (w *World) quarryGoalAllowed(e *entity) bool {
+	return !w.fixedResidentLeveling(e) || w.residentTrainingSupportNeed(e) != nil
+}
+
 func (w *World) quarryAtHome(e *entity) bool {
 	if !isResident(e) || e.floor == 5000 {
 		return false
 	}
 	c := e.aiActor.resident.circuit
-	return c != nil && (e.floor == c.homeFloor || e.floor == c.villageFloor) && cappedQuarryPet(e) != nil
+	return c != nil && (e.floor == c.homeFloor || e.floor == c.villageFloor) && cappedQuarryPet(e) != nil && w.quarryGoalAllowed(e)
 }
 
 func (w *World) quarryCustomer(e *entity) *Pet {
