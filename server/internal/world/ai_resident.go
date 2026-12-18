@@ -782,7 +782,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 	side, circuit := r.doorOffset, r.circuit
 	switch e.floor {
 	case circuit.homeFloor:
-		if r.returning && (r.clinicVisited || !w.residentNeedsClinic(e)) {
+		if r.returning && (r.clinicVisited || !w.residentReturnNeedsClinic(e)) {
 			goal = circuit.home
 			if goal.reached(e.x, e.y) {
 				r.returning, r.trainingSteps = false, 0
@@ -814,7 +814,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		}
 		if r.returning {
 			goal = circuit.returnHome[side]
-			if w.residentNeedsClinic(e) && !r.clinicVisited && w.startResidentClinicScript(e) {
+			if !r.clinicVisited && w.residentReturnNeedsClinic(e) && w.startResidentClinicScript(e) {
 				return
 			}
 		} else if !r.resupplied {
@@ -1825,6 +1825,24 @@ func (w *World) prepareResidentFieldRecovery(e *entity, hp int, recoverHP, deple
 func (w *World) residentNeedsClinic(e *entity) bool {
 	hp, mp := w.maxHPMP(e)
 	return (e.char.HP >= 0 && e.char.HP < hp) || e.char.MP < mp || w.petsHurt(e)
+}
+
+// On the way home, avoid an MP-only detour the nurse would decline
+// under the resident's own reserve rule. Requote on every return so a
+// market sale can fund the visit. HP and free pet care keep priority.
+func (w *World) residentReturnNeedsClinic(e *entity) bool {
+	if !w.aiActors.adaptiveTraining {
+		return w.residentNeedsClinic(e)
+	}
+	hp, mp := w.residentClinicNeeds(e)
+	if hp || w.petsHurt(e) {
+		return true
+	}
+	if !mp {
+		return false
+	}
+	nurse := w.careNurse(e.aiActor.resident.circuit)
+	return nurse != nil && !w.residentReservesMPFee(e, nurse)
 }
 
 // residentClinicNeeds is what the resident's own rule wants treated at the
