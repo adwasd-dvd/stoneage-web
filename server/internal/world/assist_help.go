@@ -136,6 +136,9 @@ type scriptGuideUsage struct {
 
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
+	if q.fills != nil {
+		q.fills.Requested++
+	}
 	if q.choices != nil {
 		q.choices.Requested++
 	}
@@ -162,6 +165,16 @@ func (q *assistHelpRequest) recordRequest() {
 // A player preview may never be confirmed.
 func (q *assistHelpRequest) recordChoice(choice string) {
 	q.stats.Valid++
+	if q.fills != nil {
+		switch choice {
+		case "fill":
+			q.fills.Fill++
+		case "keep":
+			q.fills.Keep++
+		case "check":
+			q.fills.Check++
+		}
+	}
 	if q.choices != nil {
 		switch choice {
 		case "retry":
@@ -207,6 +220,9 @@ func (g *scriptHelpUsage) recordChoice(choice string) {
 
 func (q *assistHelpRequest) recordExecution() {
 	q.stats.Executed++
+	if q.fills != nil {
+		q.fills.Executed++
+	}
 	if q.choices != nil {
 		q.choices.Executed++
 	}
@@ -229,6 +245,9 @@ func (q *assistHelpRequest) recordExecution() {
 
 func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
+	if q.fills != nil {
+		q.fills.Advanced++
+	}
 	if q.choices != nil {
 		q.choices.Advanced++
 	}
@@ -320,7 +339,24 @@ func (s *ScriptHelpStatus) pathChoices(e *entity, p assistHelpPlan) *interpreter
 	return &g.WithoutRetry
 }
 
+// One row per endpoint, counting requests that offered a priced fill.
+// Paid counts the first debit even if the bill shrank or the return was
+// interrupted. Executed retains the full-quote settlement definition.
+type sharedFillCounts struct {
+	Requested uint64 `json:"requested"`
+	ModelFill uint64 `json:"model_fill"`
+	Keep      uint64 `json:"keep"`
+	Check     uint64 `json:"check"`
+	Fill      uint64 `json:"fill"`
+	Started   uint64 `json:"started"`
+	Paid      uint64 `json:"paid"`
+	Executed  uint64 `json:"executed"`
+	Advanced  uint64 `json:"advanced"`
+}
+
 type ScriptHelpStatus struct {
+	PlayerFills   sharedFillCounts   `json:"player_fills,omitzero"`
+	ResidentFills sharedFillCounts   `json:"resident_fills,omitzero"`
 	PlayerPaths   sharedPathChoices  `json:"player_paths,omitzero"`
 	ResidentPaths sharedPathChoices  `json:"resident_paths,omitzero"`
 	Routing       scriptHelpRouting  `json:"routing,omitzero"`
@@ -332,6 +368,7 @@ type ScriptHelpStatus struct {
 }
 
 type assistHelpRequest struct {
+	fills     *sharedFillCounts
 	choices   *interpreterChoiceCounts // original path or interpreter group, retained through execution
 	skips     *scriptHelpSkips
 	route     activities.Route
@@ -559,7 +596,12 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 		if isResident(e) {
 			q.skips = &w.aiActors.scriptHelp.SharedSkips
 		}
-		if q.plan.Failure == assistReasonPath {
+		if slices.Contains(q.plan.Options, "fill") {
+			q.fills = &w.aiActors.scriptHelp.PlayerFills
+			if e.aiActor != nil {
+				q.fills = &w.aiActors.scriptHelp.ResidentFills
+			}
+		} else if q.plan.Failure == assistReasonPath {
 			q.choices = w.aiActors.scriptHelp.pathChoices(e, q.plan)
 		}
 	}
@@ -659,6 +701,9 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 			// stale reply. Only this callback counts the model response.
 			if q.choices != nil && reply.Goal == "retry" && slices.Contains(q.plan.Options, "retry") {
 				q.choices.ModelRetry++
+			}
+			if q.fills != nil && reply.Goal == "fill" {
+				q.fills.ModelFill++
 			}
 			settle(reply.Goal, timedOut)
 		})
@@ -801,8 +846,19 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 		s.Have = q.plan.Have
 		cmd := proto.AssistTaskControl{FillItems: q.plan.items, FillGold: q.plan.FillGold}
 		origin := assistRoutePoint{e.floor, e.x, e.y}
-		if _, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin, help: q}); why != "" {
+		fill, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin, help: q})
+		if why != "" {
 			return false
+		}
+		if counts := q.fills; counts != nil {
+			counts.Started++
+			supply := fill.care.supply
+			supply.onBought = func(_ *World, _ *entity, _ supplyLine, spent int) {
+				if spent > 0 {
+					counts.Paid++
+					supply.onBought = nil
+				}
+			}
 		}
 	default:
 		return false

@@ -290,11 +290,22 @@ function scriptHelpCards(lines) {
     );
     const buckets = specs.map(() => []);
     const outcomes = specs.map(() => []);
+    const fills = [];
     for (const {script_help: help} of lines) {
-      const row = help?.[key];
+      let row = help?.[key];
       if (!complete(row)) continue;
-      // Shared paths and interpreter requests are disjoint. Check their
-      // combined counts against this endpoint before adding any coverage.
+      // Priced fills, shared paths and interpreter requests are disjoint.
+      // Reserve the fill group before validating the remaining choices.
+      const fill = help[key + "_fills"];
+      if (fill !== undefined) {
+        const steps = ["model_fill", "fill", "started", "paid", "executed", "advanced"];
+        if (!["requested", "keep", "check", ...steps].every(k => count(fill?.[k])) ||
+            fill.model_fill > fill.requested - fill.keep - fill.check ||
+            steps.some((k, i) => i && fill[k] > fill[steps[i - 1]])) continue;
+        const part = {...fill, valid: fill.keep + fill.check + fill.fill, selected: fill.fill};
+        row = Object.fromEntries(stages.map(k => [k, row[k] - part[k]]));
+        if (!complete(row)) continue;
+      }
       const groups = specs.map(([source, name]) => help[source]?.[name]);
       if (groups.some((g, i) => g !== undefined && (
         !["requested", "keep", "check", "retry"].every(k => count(g?.[k])) ||
@@ -319,11 +330,17 @@ function scriptHelpCards(lines) {
       const executed = total("executed"), advanced = total("advanced");
       if (advanced > row.advanced || row.advanced - advanced > row.executed - executed ||
           row.executed - executed > row.selected - retry) continue;
+      if (fill?.requested) fills.push(fill);
       groups.forEach((g, i) => {
         if (g?.requested && specs[i][3]) outcomes[i].push(g);
       });
     }
-    return buckets.map((rows, i) => {
+    const purchases = fills.length ? "共享辅助可补给（" + fills.length + "/" + lines.length + " 线）请求 " +
+      sum(fills, "requested") + "，模型返回补给 " + sum(fills, "model_fill") + "，复核通过 " +
+      sum(fills, "fill") + "，启动 " + sum(fills, "started") + "，实际付款 " + sum(fills, "paid") +
+      "，按原报价结算 " + sum(fills, "executed") + "，越过原步 " + sum(fills, "advanced") +
+      "。每次请求只计首次扣款，减量购买也计付款。" : "";
+    return purchases + buckets.map((rows, i) => {
       const [, , label, retry] = specs[i];
       // A returned retry may still be pending or stale. Keep old lines
       // without reply counts separate and never infer a missing zero.

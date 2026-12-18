@@ -87,8 +87,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	w, client, id, program, now := gapPlayer(t, "private-player")
 	item := villageFeather
 	want := ScriptHelpStatus{
-		Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1},
-		Player:  ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
+		PlayerFills: sharedFillCounts{Requested: 1, ModelFill: 1, Fill: 1},
+		Routing:     scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1},
+		Player:      ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
 	}
 	expired := scenario == "mixed-flight-expired"
 	newFare := scenario == "new-forum-fare"
@@ -296,6 +297,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		}
 		want.Routing.PlayerAttempts++
 		want.Player.Requested++
+		want.PlayerFills.Requested++
+		want.PlayerFills.ModelFill++
+		want.PlayerFills.Fill++
 		want.Player.WithFeatherProof++
 		want.Player.FeatherProof.Requested++
 		want.Player.FeatherProof.Fill++
@@ -329,6 +333,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			w.contractItemCount(e, item) != 1 {
 			t.Fatal("the original script should resume after exactly one purchase")
 		}
+		want.PlayerFills.Started, want.PlayerFills.Paid, want.PlayerFills.Executed = 1, 1, 1
 		want.Player.Executed = 1
 		if mixedHistory {
 			want.Player.FeatherProof.Executed = 1
@@ -375,6 +380,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 				w.tickPlayerAssistTasks()
 			}
 		}
+		want.PlayerFills.Advanced = 1
 		want.Player.Advanced = 1
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Advanced = 1
@@ -568,13 +574,17 @@ func testResidentHelpFill(t *testing.T, timeout bool) {
 		return fill != nil && fill.after != nil && fill.after.resume == task
 	})
 	w.Do(func() {
+		want := sharedFillCounts{Requested: 1, ModelFill: 1, Fill: 1, Started: 1}
+		if got := w.aiActors.scriptHelp.ResidentFills; got != want {
+			t.Fatalf("expected one unpaid fill start, got %+v", got)
+		}
 		if timeout {
 			*now = now.Add(residentSharedAssistPatience + time.Second)
 			if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.char.Gold != startingGold {
 				t.Error("timed out fill must hand back without spending")
 			}
 			status := w.aiActors.scriptHelp
-			if status.Resident.Handback != 1 || status.Resident.Requested != 1 || status.SharedSkips != (scriptHelpSkips{}) {
+			if status.ResidentFills != want || status.Resident.Handback != 1 || status.Resident.Requested != 1 || status.SharedSkips != (scriptHelpSkips{}) {
 				t.Errorf("same fill counted twice: %+v", status)
 			}
 			return
@@ -591,6 +601,7 @@ func testResidentHelpFill(t *testing.T, timeout bool) {
 			w.contractItemCount(e, villageFeather) != 1 {
 			t.Fatal("one native purchase should resume the same task")
 		}
+		want.Paid, want.Executed = 1, 1
 		// Model a consumable used by the step before it fails again.
 		*e.inv = inventory{}
 		w.pausePlayerAssistForItem(e, villageFeather, "same missing item")
@@ -600,6 +611,9 @@ func testResidentHelpFill(t *testing.T, timeout bool) {
 		}
 		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
 			t.Errorf("fill handback %+v", got)
+		}
+		if got := w.aiActors.scriptHelp.ResidentFills; got != want {
+			t.Errorf("repeated gap counted progress or another payment: %+v", got)
 		}
 		if task.help.calls != 1 || e.char.Gold != startingGold-facts.FillGold {
 			t.Error("the repeated gap should leave one diagnosis and one purchase")
@@ -657,8 +671,97 @@ func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T
 			})
 			w.Do(func() {
 				gold := e.char.Gold
+				if w.aiActors.scriptHelp.ResidentFills != (sharedFillCounts{}) {
+					t.Error("unoffered fill counted as a priced request")
+				}
 				if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.char.Gold != gold {
 					t.Fatal("an illegal candidate must hand the task back without buying or advancing")
+				}
+			})
+		})
+	}
+}
+
+func TestScriptHelpFillRequote(t *testing.T) {
+	for _, stage := range []string{"before reply", "before confirmation", "after start"} {
+		t.Run(stage, func(t *testing.T) {
+			w, _, id, program, now := gapPlayer(t, "fill-requote")
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+			var m scriptHelpModel
+			var task *playerAssistTask
+			var cmd proto.AssistHelp
+			item := villageFeather
+			item.Count = 2
+			w.Do(func() {
+				m = useTestScriptHelp(w, t.Context())
+				e := w.players[id]
+				task = e.assistTask
+				w.pausePlayerAssistForItem(e, item, "missing")
+				cmd.PauseID = task.help.pauseID
+			})
+			w.AssistHelp(id, cmd)
+			facts := nextScriptHelpFacts(t, m)
+			if facts.Need != 2 || facts.Have != 0 || facts.FillGold <= 0 {
+				t.Fatalf("expected a two-ticket quote, got %+v", facts)
+			}
+			supplyOne := func() {
+				w.Do(func() {
+					e := w.players[id]
+					itemID := task.help.request.plan.items[0]
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[itemID])
+					if fresh := w.assistHelpPlan(e, task); fresh.Have != 1 || fresh.FillGold*2 != facts.FillGold {
+						t.Fatalf("expected a one-ticket quote, got %+v", fresh)
+					}
+				})
+			}
+			want := sharedFillCounts{Requested: 1, ModelFill: 1}
+			if stage == "before reply" {
+				supplyOne()
+			}
+			m.reply <- `{"goal":"fill"}`
+			waitActorCondition(t, w, func() bool {
+				q := task.help.request
+				return q == nil || q.previewID != ""
+			})
+			if stage != "before reply" {
+				want.Fill = 1
+				w.Do(func() { cmd.PreviewID = task.help.request.previewID })
+				if stage == "before confirmation" {
+					supplyOne()
+				}
+				w.AssistHelp(id, cmd)
+			}
+			w.Do(func() {
+				e := w.players[id]
+				if stage == "after start" {
+					want.Started = 1
+					fill := e.assistTask
+					if fill == task || fill.after.resume != task {
+						t.Fatal("expected the approved fill")
+					}
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[fill.after.help.plan.items[0]])
+					for range 600 {
+						if e.assistTask == task {
+							break
+						}
+						*now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						w.tickPlayerAssistTasks()
+						if e.char.Gold < 100000 {
+							want.Paid = 1
+							if got := w.aiActors.scriptHelp.PlayerFills; got != want {
+								t.Fatalf("first debit must be visible before return: %+v", got)
+							}
+						}
+					}
+					if e.assistTask != task || task.state != "running" || e.char.Gold != 100000-facts.FillGold/2 || w.contractItemCount(e, item) != 2 || task.help.progress != nil {
+						t.Fatal("reduced bill must buy just the outstanding ticket without full-quote credit")
+					}
+				} else if e.assistTask != task || task.state != "paused" || task.help.request != nil || e.char.Gold != 100000 || w.contractItemCount(e, item) != 1 {
+					t.Fatal("stale quote changed the original pause or spent gold")
+				}
+				if got := w.aiActors.scriptHelp; got.PlayerFills != want || got.ResidentFills != (sharedFillCounts{}) {
+					t.Errorf("fill counts %+v, want %+v", got.PlayerFills, want)
 				}
 			})
 		})
