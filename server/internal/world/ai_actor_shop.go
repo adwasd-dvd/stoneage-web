@@ -110,26 +110,37 @@ func (w *World) packResidentQuestEquipment(e *entity) bool {
 	return false
 }
 
+// Preview the same swap for spending decisions without equipping or drawing new gear.
+func (w *World) residentLootUpgrade(e *entity, item *Item) (int, int, bool) {
+	def := w.itemDef(item)
+	if def == nil || def.DropAtLogout || residentReservesQuestItem(e, def.ID) {
+		return -1, 0, false
+	}
+	target := residentGearSlot(e, def, w.residentItemValue)
+	if target < 0 {
+		return -1, 0, false
+	}
+	old := e.inv[target]
+	gain := w.residentItemValue(item) - w.residentItemValue(old)
+	if w.canEquip(e, item, target) != nil || w.residentKeepsRecoverySpirit(e, target, def, item) {
+		return -1, 0, false
+	}
+	opens, closes := w.residentAbuEquipmentImpact(e, target, item)
+	if closes || gain < 5 && !opens {
+		return -1, 0, false
+	}
+	return target, gain, opens
+}
+
 func (w *World) equipResidentLoot(e *entity) bool {
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
-		def := w.itemDef(item)
-		if def == nil || def.DropAtLogout || residentReservesQuestItem(e, def.ID) {
-			continue
-		}
-		target := residentGearSlot(e, def, w.residentItemValue)
+		target, gain, opens := w.residentLootUpgrade(e, item)
 		if target < 0 {
 			continue
 		}
 		old := e.inv[target]
-		gain := w.residentItemValue(item) - w.residentItemValue(old)
-		if w.canEquip(e, item, target) != nil || w.residentKeepsRecoverySpirit(e, target, def, item) {
-			continue
-		}
-		opens, closes := w.residentAbuEquipmentImpact(e, target, item)
-		if closes || gain < 5 && !opens {
-			continue
-		}
+		def := w.itemDef(item)
 		e.inv[target], e.inv[slot] = item, old
 		w.equipChanged(e, old, item)
 		text := fmt.Sprintf("从背包换上%s，实装评分提高 %d", def.Name, gain)
