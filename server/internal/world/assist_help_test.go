@@ -1316,13 +1316,29 @@ func checkPeerDetour(t *testing.T, published, loaded detourWitness) {
 
 func restoreDetourInFreshWorld(t *testing.T, w *World) (*entity, *activities.Script, detourWitness) {
 	t.Helper()
-	_, reader, script := sharedAssistResidentRoster(t, w, 2, 1)
-	to := script.Contract.Produces.At.Anchor
+	reader, walk := newSharedAssistWalk(t, w, 2, 1)
+	to := walk.Contract.Produces.At.Anchor
 	goal := aiWaypoint{x: to[0], y: to[1]}
 	if len(w.learnedRoutes) != 0 || len(w.learnedAssistPath(reader, goal)) != 0 {
 		t.Fatal("expected no learned path before loading")
 	}
-	w.loadLearnedAssistRoutes()
+	// As at startup, loading the catalog must also restore the published routes.
+	raw, err := json.Marshal(map[string]any{"version": 1, "programs": []*activities.Script{walk}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "walk.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.LoadAIResidentScripts(path); err != nil || n != 1 {
+		t.Fatalf("load resident walk: imported %d, error %v", n, err)
+	}
+	script := w.aiActors.scripts[walk.ID]
+	if !w.residentSharedAssistProgram(script) || w.importedAssistRoutes[walk.ID].program != script ||
+		script.Contract == nil || script.Contract.Produces.At == nil || script.Contract.Produces.At.Anchor != to {
+		t.Fatal("expected the loaded walk and its original goal in the shared executor")
+	}
 	if len(w.learnedRoutes) != 1 {
 		t.Fatalf("expected one restored route, got %d", len(w.learnedRoutes))
 	}

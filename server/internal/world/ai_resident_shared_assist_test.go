@@ -18,6 +18,21 @@ func sharedAssistResidentFixture(t *testing.T, w *World) (*aiActorProfile, *enti
 
 func sharedAssistResidentRoster(t *testing.T, w *World, residents, slot int) (*aiActorProfile, *entity, *activities.Script) {
 	t.Helper()
+	e, program := newSharedAssistWalk(t, w, residents, slot)
+	w.importedAssistRoutes = map[string]residentTrainingDestination{}
+	w.assistPrograms = []*activities.Script{program}
+	w.loadScript2AssistRoutes(w.assistPrograms)
+	if !w.residentSharedAssistProgram(program) {
+		t.Fatal("walk-only program did not open to the shared executor")
+	}
+	w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+	w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: program, anchor: program.Anchor, trial: residentScriptTrialReady(program)}}}
+	return e.aiActor, e, program
+}
+
+// Build the walk without registering it so callers can exercise the catalog loader.
+func newSharedAssistWalk(t *testing.T, w *World, residents, slot int) (*entity, *activities.Script) {
+	t.Helper()
 	if err := w.LoadAIActors(t.Context(), 1, residents); err != nil {
 		t.Fatal(err)
 	}
@@ -51,15 +66,7 @@ func sharedAssistResidentRoster(t *testing.T, w *World, residents, slot int) (*a
 		Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{
 			At: &activities.ContractPlace{Floor: e.floor, Anchor: from}},
 			Produces: activities.ContractProduces{At: &activities.ContractPlace{Floor: e.floor, Anchor: to}}}}
-	w.importedAssistRoutes = map[string]residentTrainingDestination{}
-	w.assistPrograms = []*activities.Script{program}
-	w.loadScript2AssistRoutes(w.assistPrograms)
-	if !w.residentSharedAssistProgram(program) {
-		t.Fatal("walk-only program did not open to the shared executor")
-	}
-	w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
-	w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: program, anchor: from, trial: residentScriptTrialReady(program)}}}
-	return p, e, program
+	return e, program
 }
 
 func prepareSharedAssistResident(w *World, e *entity) {
