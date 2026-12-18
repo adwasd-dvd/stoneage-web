@@ -82,7 +82,7 @@ function updatePalette(now: number, floorPalette: number) {
 // 模态窗口：commonMsgWin（宽度随文字、居中、黄色ＯＫ）与 commonYesNoWindow
 
 type Modal = { kind: "msg"; lines: string[]; then?: () => void } | { kind: "yesno"; text: string; then: (yes: boolean) => void }
-  | { kind: "npc"; win: S2CNpcWindow; lines: string[]; page: number } | { kind: "shop" } | { kind: "petskill" };
+  | { kind: "npc"; win: S2CNpcWindow; lines: string[]; page: number; alt?: { win: S2CNpcWindow; lines: string[] } } | { kind: "shop" } | { kind: "petskill" };
 let modal: Modal | null = null;
 // 服务端窗口打开时人物所在格；走开两格、换地图、进战斗就关（照原版，见 serverwindow.ts）
 let modalAt: WindowSpot | null = null;
@@ -147,7 +147,12 @@ function drawModal() {
       const button = drawWideWindow(ui, modal);
       if (button || keyPressed.has("Escape")) modal = null;
       if (button) app.net?.send({ t: "NpcWindowReply", id, seq, button, data: "" });
-    } else drawNpcWindow(modal.win, modal.lines);
+    } else {
+      const npc = modal, alt = npc.alt;
+      drawNpcWindow(npc.win, npc.lines, alt ? () => {
+        if (modal === npc) modal = { kind: "npc", ...alt, page: 0, alt: { win: npc.win, lines: npc.lines } };
+      } : undefined);
+    }
   } else if (modal.kind === "shop") {
     shop.draw(ui, keyPressed.has("Escape"));
     if (!shop.open) modal = null;
@@ -202,7 +207,7 @@ function drawInputWindow(win: S2CNpcWindow, text: string) {
  *   message：每行 20 像素，最多 8 行；select：每行 21 像素，第 selStartLine（没写时为 1）行起可点，回传第几个可选行（从 1 起）
  *   按钮依位元由左到右均分：OK「确  定」、CANCEL「取  消」、YES「确  定」、NO「取  消」；Esc 关闭（选单回传取消）
  */
-function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
+function drawNpcWindow(win: S2CNpcWindow, lines: string[], swap?: () => void) {
   if (win.kind === "wideinput" || win.kind === "input") { drawInputWindow(win, win.text); return; }
   if (win.kind === "petselect") {
     // 宠物店选宠物（serverWindowType2）：Esc 关掉不回传
@@ -235,9 +240,11 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
     body.slice(0, 8).forEach((l, i) => { if (l) ui.text(x + 44, y + 30 + i * 20, l, FONT.WHITE); });
   }
   const bits = [0, 1, 2, 3, 4, 5].filter((i) => win.buttons & (1 << i)).slice(0, 4);
-  const bw = W * 64 / (bits.length + 1), by = win.kind === "select" ? 196 : 198;
+  const extra = swap ? 1 : 0;
+  const bw = W * 64 / (bits.length + extra + 1), by = win.kind === "select" ? 196 : 198;
+  if (swap && ui.text(x + bw - 27, y + by, win.seq === 21 ? "观  战" : "参  战", FONT.YELLOW, "npc-swap")) { swap(); return; }
   bits.forEach((bit, k) => {
-    if (ui.text(x + bw * (k + 1) - 27, y + by, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) reply(1 << bit);
+    if (ui.text(x + bw * (k + extra + 1) - 27, y + by, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) reply(1 << bit);
   });
   if (keyPressed.has("Escape") && modal) { if (win.kind === "select") reply(2); else modal = null; }
 }
@@ -409,7 +416,14 @@ const app: App = {
       petSkillShop.close();
       npcInput?.remove(); npcInput = null; // 传言板翻页、留言后重发的窗口重新建输入框
       noteServerWindowSpot();
-      modal = { kind: "npc", win: m, lines: npcWindowLines(m.text, m.kind === "widemessage" ? 58 : 40), page: 0 };
+      const lines = npcWindowLines(m.text, m.kind === "widemessage" ? 58 : 40);
+      // GMSV may send the join list followed by a different watch list.
+      if (m.id === 0 && m.kind === "select" && m.seq === 24 && modal?.kind === "npc" && !modal.alt &&
+          modal.win.id === 0 && modal.win.kind === "select" && modal.win.seq === 21) {
+        modal.alt = { win: m, lines };
+        return;
+      }
+      modal = { kind: "npc", win: m, lines, page: 0 };
     });
     c.on("ShopWindow", (m) => { shop.show(m); modal = { kind: "shop" }; noteServerWindowSpot(); });
     c.on("NpcTalk", (m) => {
