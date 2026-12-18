@@ -88,6 +88,12 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 		return w.danaPracticeHint(e, practiceTripFor(m.LimitLevel))
 	}
 	fordAdvice := practiceTripFor(m.LimitLevel).training()
+	if m.LimitLevel == 45 && w.storedFordFeather(e) {
+		fordAdvice = fordStoredAdvice + fordAdvice
+		if e.floor == 3300 || e.floor == 3400 || e.floor == 200 {
+			return "", fordStoredAdvice + blueStockAdvice
+		}
+	}
 	if m.LimitLevel == 45 && w.blueTicket(e) < 0 {
 		if w.poolItemCount(e, activities.ContractItem{ID: 13066}) > 0 {
 			return "", "奇喀喀单人羽毛（13066）已寄放，请先取票。"
@@ -170,6 +176,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	if trip.cap >= 75 && (e.char.Level < 65 || !e.eventDone(4) || fordDepartureFloor(e.floor) && w.mmRedKeeper() == nil) {
 		return nil, ""
 	}
+	// Do not strand an autonomous resident in 30104 without a return ticket.
 	if trip.cap == 45 && (e.floor == 3300 || e.floor == 3400) && w.blueTicket(e) < 0 {
 		return nil, ""
 	}
@@ -197,7 +204,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 			// The next action can be restocking, not the walk to the cave.
 			// Check that exact action on the projected bag after spending the ticket.
 			q, ok := w.mmFordQuote(&landing)
-			if !ok || q.doses == 0 && w.residentRecoverySlotFor(e, true, false, 1) < 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0 {
+			if !ok || w.residentRecoverySlotFor(e, true, false, 1) < 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
 				return nil, ""
 			}
 			if q.total() > 0 {

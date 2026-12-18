@@ -140,8 +140,8 @@ func (w *World) blueSale(e *entity, pet *Pet) residentShopOffer {
 	if !isResident(e) || !w.aiActors.adaptiveTraining || w.freeBagSlots(e) >= 5+max(0, blueDoseTarget(pet)-w.kelDoses(e)) {
 		return residentShopOffer{}
 	}
-	slot := w.residentOverflowSlot(e, false)
-	if slot < 0 || (e.inv[slot].ID != 1247 && e.inv[slot].ID != 1248) {
+	slot := w.residentOverflowMatching(e, false, func(id int) bool { return id == 1247 || id == 1248 })
+	if slot < 0 {
 		return residentShopOffer{}
 	}
 	for _, n := range w.floors[chikakaMeatFloor] {

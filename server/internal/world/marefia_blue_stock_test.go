@@ -30,6 +30,9 @@ func TestMarefiaBlueStock(t *testing.T) {
 		if a, _ := w.blueEntry(e); a.ID != "" {
 			t.Error("stored")
 		}
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "已寄放") {
+			t.Error("stored return hint", h)
+		}
 		e.char.Pool = ""
 		if step, h := w.marefiaJourney(e); step != mmBlueStock || !strings.Contains(h, "13066") {
 			t.Error(step, h)
@@ -76,6 +79,14 @@ func TestMarefiaBlueStock(t *testing.T) {
 				return
 			}
 			w.CheckedItemUse(id, i, 0, guard)
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Pool = poolString([]*Item{w.newItem(g.Items[13065])})
+				if a, q := w.mmFordSupplyEntry(e); q.feather != 0 || a.GoldBudget != 1875 || !strings.Contains(a.Purpose, fordStoredAdvice) {
+					t.Error("stored spare", a.GoldBudget, q)
+				}
+				e.char.Pool = ""
+			})
 		}
 		start(s.key, s.amount)
 		w.Do(func() {
@@ -130,7 +141,13 @@ func checkBlueDeparture(t *testing.T, w *World, actor *entity, m *Pet) {
 	if _, leg := w.residentMarefiaLeg(e); leg != "" {
 		t.Fatal("no room for medicine", leg)
 	}
-	if w.addItem(e.inv, w.newItem(w.game.Items[1501])) < 0 || w.addItem(e.inv, w.newItem(w.game.Items[1512])) < 0 {
+	if w.addItem(e.inv, w.newItem(w.game.Items[1501])) < 0 {
+		t.Fatal("HP probe")
+	}
+	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
+		t.Fatal("existing HP-only departure", leg)
+	}
+	if w.addItem(e.inv, w.newItem(w.game.Items[1512])) < 0 {
 		t.Fatal("medicine probe")
 	}
 	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {

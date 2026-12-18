@@ -14,6 +14,7 @@ const mmFordSupplyAdvice = "首次经过福村可在商店（5001，25,12）花 
 // A live order is tied to one pet. After a disconnect only the inventory
 // survives: a new order quotes the outstanding goods and needs fresh consent.
 type mmFordOrder struct {
+	stored                             bool
 	pet                                *Pet
 	cap, level, feather, doses, energy int
 }
@@ -22,7 +23,11 @@ func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 + q.energy
 
 func (q mmFordOrder) description() string {
 	if q.cap == 45 {
-		return fmt.Sprintf("蓝洞前准备下次用的福村羽毛 ×%d，体力药 ×%d，气力药 ×%d，共 %d 石币。", q.feather, q.doses, q.energy, q.total())
+		hint := ""
+		if q.stored {
+			hint = fordStoredAdvice
+		}
+		return hint + fmt.Sprintf("蓝洞前准备下次用的福村羽毛 ×%d，体力药 ×%d，气力药 ×%d，共 %d 石币。", q.feather, q.doses, q.energy, q.total())
 	}
 	if q.total() == 0 {
 		return "从店内返回福村，再继续前往奇努伊。"
@@ -59,7 +64,8 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		if isResident(e) {
 			cash = w.residentDiscretionaryGold(e)
 		}
-		if room > 0 && !w.hasItem(e, 13065) && w.poolItemCount(e, activities.ContractItem{ID: 13065}) == 0 && cash >= 2000 {
+		q.stored = w.storedFordFeather(e)
+		if room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
 			q.feather = 1
 			room--
 			cash -= 2000
@@ -221,4 +227,10 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 		}
 	}
 	return q.pet
+}
+
+const fordStoredAdvice = "福村单人羽毛（13065）已寄放，请按行程取票，不重复购买。"
+
+func (w *World) storedFordFeather(e *entity) bool {
+	return !w.hasItem(e, 13065) && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0
 }
