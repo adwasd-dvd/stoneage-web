@@ -410,6 +410,9 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		r.leaveMarlonUntil = time.Time{}
 	}
+	if l := r.workLedger; l != nil && l.planner.withdrawal != nil && w.stepLedgerWithdrawal(e, l) {
+		return
+	}
 	if w.stepResidentStock(e) {
 		return
 	}
