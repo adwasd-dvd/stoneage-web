@@ -660,7 +660,7 @@ func (w *World) residentDangerRetryAt(e *entity, area *data.EncountArea) (reside
 		return residentDangerRetry{}, false
 	}
 	retry.rate, retry.xph, _ = w.residentAreaGain(e, area)
-	return retry, retry.rate > 0
+	return retry, retry.rate > 0 && w.residentRetryPairFits(e, area)
 }
 
 // residentNativeRouteReaches reports a native training route from the
