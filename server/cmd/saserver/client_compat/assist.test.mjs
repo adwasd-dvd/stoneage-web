@@ -5139,3 +5139,12 @@ test("salt errand keeps the merchant goal distinct from manual material walks", 
   assert.equal(groups.find(g => g.title === "3.0 任务").choices.get(id), "目标");
   for (const route of routes) assert.equal(salt.choices.get(route), "带路");
 });
+
+test("Kuga distinguishes the commission from the short Hans walk", () => {
+  const id = "quest:kuga-journey", route = "s2-c05a159704b2";
+  const groups = taskChoices([id, route].map(id => ({ id, native: true, title: id, category: "任务", folder: "版本任务 › 3.0" })));
+  const group = groups.find(g => g.title === "古瓜委托");
+  assert.equal(group.target, id);
+  assert.match(group.hint, /不交宠/);
+  assert.equal(group.choices.get(route), "带路");
+});

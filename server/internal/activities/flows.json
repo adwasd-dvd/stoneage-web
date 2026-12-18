@@ -12056,5 +12056,35 @@
          {"Floor":7000,"At":[61,60],"Action":"walk","To":7019,"Checkpoints":[[20,116],[22,102],[31,98],[43,93],[50,82],[58,73],[61,62]]}
        ]}
     ]
+  },
+  {
+    "ID": "kuga-journey", "Title": "小小战士大大志向 · 古瓜到伊吉欧",
+    "Source": "3.0 古瓜两段，eden2/fight/fight-kuga、fight-hans、fight-eigior",
+    "Event": 99, "RunMinutes": 45, "Level": 101, "Solo": true, "EscapeWild": true, "RequirementPhases": true,
+    "Reward": {"SpendItems": [12201,12144,12069,12064,12196], "Unlock": "带古瓜接取伊吉欧的委托"},
+    "Travel": [
+      {"Floor":7112,"At":[28,16],"Action":"walk","To":7106},
+      {"Floor":7106,"At":[5,19],"Action":"walk","To":7105},
+      {"Floor":7105,"At":[26,26],"Action":"walk","To":7129},
+      {"Floor":7129,"At":[32,29],"Action":"walk","To":7130},
+      {"Floor":7130,"At":[10,3],"Action":"walk","To":7129},
+      {"Floor":7129,"At":[0,19],"Action":"walk","To":7105},
+      {"Floor":7105,"At":[22,2],"Action":"walk","To":7106},
+      {"Floor":7106,"At":[0,13],"Action":"walk","To":7112}
+    ],
+    "Stage": [
+      {"Phase":"accept","Title":"向古瓜接取食材委托","DialogueType":"request","DialogueEvent":98,"FreePets":1,
+       "Require":{"NotActive":98,"NotFinished":98,"FinishedEvents":[81,72,84]},
+       "Target":{"Action":"exchange","Floor":7130,"At":[14,6],"NPC":"add80/eden2/fight/fight-kuga"}},
+      {"Phase":"collect","Title":"向古瓜交五种食材各一份","DialogueType":"exchange","DialogueEvent":98,"FreePets":1,
+       "Require":{"Active":98,"NotFinished":98},
+       "Target":{"Action":"exchange","Floor":7130,"At":[14,6],"NPC":"add80/eden2/fight/fight-kuga"}},
+      {"Phase":"collect","Title":"向汉斯领取古瓜","DialogueType":"exchange","DialogueEvent":103,"FreePets":1,
+       "Require":{"Finished":98,"NotFinished":103},
+       "Target":{"Action":"exchange","Floor":7129,"At":[34,16],"NPC":"add80/eden2/fight/fight-hans"}},
+      {"Phase":"submit","Title":"带古瓜向伊吉欧接取委托","DialogueType":"request","DialogueEvent":99,
+       "Require":{"FinishedEvents":[98,103]},
+       "Target":{"Action":"exchange","Floor":7000,"At":[155,147],"NPC":"add80/eden2/fight/fight-eigior"}}
+    ]
   }
 ]

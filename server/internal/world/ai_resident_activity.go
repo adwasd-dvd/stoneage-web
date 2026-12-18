@@ -174,13 +174,31 @@ var residentActivities = func() []activities.Plan {
 	if err != nil {
 		panic(err)
 	}
-	var fire, rescue *activities.Plan
+	var fire, rescue, salt, kuga *activities.Plan
 	for i := range plans {
 		switch plans[i].ID {
+		case saltPlan:
+			salt = &plans[i]
+		case kugaPlan:
+			kuga = &plans[i]
 		case heroFireStonePlan:
 			fire = &plans[i]
 		case heroIslandRescuePlan:
 			rescue = &plans[i]
+		}
+	}
+	// Share only the verified walk from the earth city to Eden.
+	if salt != nil && kuga != nil {
+		for _, stage := range salt.Stage {
+			if stage.Phase != "submit" {
+				continue
+			}
+			for _, r := range stage.Travel {
+				switch r.Floor {
+				case 7112, 7100, 708, 701, 60004, 60003, 700:
+					kuga.Travel = append(kuga.Travel, r)
+				}
+			}
 		}
 	}
 	if fire != nil && rescue != nil {
@@ -580,6 +598,9 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 }
 
 func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
+	if plan.ID == kugaPlan && e.eventNow(99) {
+		return true
+	}
 	if plan.CompletionFloor > 0 {
 		return e.floor == plan.CompletionFloor
 	}
@@ -706,7 +727,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	// Only the two reviewed walks. Do not start a separate journey to reach the mine.
-	if plan.ID == saltPlan {
+	if plan.ID == saltPlan || plan.ID == kugaPlan {
 		state.Approach = nil
 	}
 	if plan.ID == foobaPlan && !w.hasItem(e, 2447) && w.countItem(e, 2446) < 10 {
@@ -724,6 +745,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		state.Approach = nil
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == kugaPlan && step.Blocked == "" {
+		step.Blocked = w.kugaGap(e, plan)
+	}
 	if ok && plan.ID == marlonFlightID && step.Blocked == "" {
 		step.Blocked = w.marlonFlightGap(e)
 	}
@@ -1200,12 +1224,17 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			e.aiActor.nextStep = e.aiActor.pacedStep
 		}
 		warp, ok := w.game.WarpAt(route.Floor, x, y)
-		if !ok || warp.ToFloor != route.To || warp.Free != "" {
+		if !ok || !w.waypointExit(e, warp, activityWalkGoal(plan.ID, route)) {
 			w.residentActivityBlocked(e, step, "原生入口不存在、落点改变或需要另行确认")
 			return false
 		}
 		goal := w.residentActivityWaypoint(e, step)
-		w.walkResidentWorkflowEntrance(e, plan, step, goal)
+		if goal.kuga {
+			// Never teach a conditional portal as a reusable fixed shortcut.
+			w.walkAIResident(e, goal)
+		} else {
+			w.walkResidentWorkflowEntrance(e, plan, step, goal)
+		}
 		if w.now().Before(e.aiActor.nextStep) && !e.aiActor.nextStep.Equal(e.aiActor.pacedStep) {
 			if len(route.Checkpoints) > 0 {
 				// A retreat can bring the resident back to the same map with
@@ -1714,7 +1743,7 @@ func activityReply(step activities.Step, event int, win *npcWindow) int {
 
 func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWaypoint {
 	r, route := e.aiActor.resident, step.Target
-	exit := aiWaypoint{x: route.At[0], y: route.At[1], exitFloor: route.To}
+	exit := activityWalkGoal(step.PlanID, route)
 	if len(route.Checkpoints) == 0 {
 		return exit
 	}

@@ -143,6 +143,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if plan.ID == kugaPlan {
+				entry.Folder = "版本任务 › 3.0"
+				entry.Purpose = residentKugaScript.Purpose
+			}
 			if plan.ID == saltPlan {
 				entry.Folder = "版本任务 › 3.0"
 				entry.Purpose = residentSaltScript.Purpose

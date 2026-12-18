@@ -35,6 +35,10 @@ func (w *World) scriptExit(e *entity, warp data.Warp, dest int) (data.Warp, bool
 }
 
 func (w *World) waypointExit(e *entity, wp data.Warp, goal aiWaypoint) bool {
+	if goal.kuga {
+		_, ok := w.kugaExit(e, wp)
+		return ok && goal.exitFloor == 7130
+	}
 	if wp.Free == "" {
 		return wp.ToFloor == goal.exitFloor
 	}
