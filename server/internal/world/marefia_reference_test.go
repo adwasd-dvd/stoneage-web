@@ -50,6 +50,9 @@ func TestMarefiaReferences(t *testing.T) {
 					if level == 70 {
 						expected = MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 30003, X: 6, Y: 42}
 					}
+					if strings.Contains(r.Action, forestStockAdvice) != (level == 40) {
+						t.Error("wrong prebooking", r)
+					}
 					if r.Practice != expected || !strings.Contains(r.Action, trip.publicAdvice()) {
 						t.Error("wrong Ford advice", r)
 					}
@@ -152,6 +155,9 @@ func TestMarefiaBrainGuide(t *testing.T) {
 		}
 		if strings.Contains(note.Text, "30104") != (q == "一代MM40" || q == "一代MM45" || q == "一代MM50") {
 			t.Error("wrong Ford itinerary", q, note)
+		}
+		if strings.Contains(note.Text, forestStockAdvice) != (q == "一代MM40") || strings.Contains(note.Text, "先查加加单人羽毛 13063") != (q == "一代MM45") {
+			t.Error("forest guide", q, note)
 		}
 		kelReturn := q == "一代MM30" || q == "一代MM35"
 		if strings.Contains(note.Text, kelReturnAdvice) != kelReturn {

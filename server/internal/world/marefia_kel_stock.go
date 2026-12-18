@@ -12,6 +12,8 @@ const mmKelStock = playerQuestPrefix + "mm-kel-stock"
 const kelToJaja = "s2-8618552da9d5"
 const kelStockAdvice = "一代 30/35 缺票时，从卡鲁它那步行到加加村（94,94），补两根加加单人羽毛，再买萨村集体羽毛单人飞。到萨村（94,101）补下一轮的单人羽毛，空手共 13500 石币。"
 
+const forestStockAdvice = "过桥前在加加村（94,94）花 2000 石币备一根加加单人羽毛（13063），留到 50 级去森林洞窟。"
+
 type kelOrder struct {
 	forest bool
 	pet    *Pet
@@ -161,7 +163,7 @@ func (w *World) kelEntry(e *entity) (proto.AssistScript, kelOrder) {
 		if o.shop == nil || w.poolItemCount(e, activities.ContractItem{ID: 13063}) > 0 || !w.residentPathReaches(e, residentCounter(o.shop), 32) {
 			return none, q
 		}
-		msg := "过桥前在加加村（94,94）花 2000 石币备一根加加单人羽毛（13063），留到 50 级去森林洞窟。"
+		msg := forestStockAdvice
 		return proto.AssistScript{ID: mmKelStock, Native: true, Title: "MM · 森林洞窟返程备票", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: msg, GoldBudget: q.cost(), Steps: []string{msg}}, q
 	}
 	route := w.importedAssistRoutes[mmKelReturn]

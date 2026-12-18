@@ -514,7 +514,9 @@ func (t *fordTrip) publicAdvice() string {
 	}
 	travel := fmt.Sprintf("去福村用 13065，练满去%s用 %d。", t.village, t.item)
 	if t.cap == 45 {
-		travel = blueStockAdvice + "福村商店（25,12）可补下一程羽毛，医院（14,7）可补体力和气力药。"
+		travel = forestStockAdvice + blueStockAdvice + "福村商店（25,12）可补下一程羽毛，医院（14,7）可补体力和气力药。"
+	} else if t.cap == 50 {
+		travel = "先查加加单人羽毛 13063，已寄放的先取出。" + travel + "到福村按库存补药和下一程福村票。"
 	} else if t.cap >= 65 {
 		travel = "去达那用 13067，练满回福村用 13065。"
 	} else if t.item == 13065 {
