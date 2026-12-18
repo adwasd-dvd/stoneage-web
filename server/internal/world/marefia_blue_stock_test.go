@@ -147,12 +147,27 @@ func checkBlueDeparture(t *testing.T, w *World, actor *entity, m *Pet) {
 	if w.addItem(e.inv, w.newItem(w.game.Items[13066])) < 0 {
 		t.Fatal("return probe")
 	}
+	// The replay may carry field remedies from earlier drops. Make the
+	// no-remedy case explicit on the copy without freeing bag slots.
+	for attempts := 0; attempts < len(bag); attempts++ {
+		i := w.residentRecoverySlotFor(e, true, false, 1)
+		if i < 0 {
+			break
+		}
+		t.Log("departure probe replaced field remedy", e.inv[i].ID)
+		e.inv[i] = w.newItem(w.game.Items[1247])
+	}
 	if _, leg := w.residentMarefiaLeg(e); leg != "" {
 		t.Fatal("no room for medicine", leg)
 	}
-	if w.addItem(e.inv, w.newItem(w.game.Items[1501])) < 0 {
+	hp := w.addItem(e.inv, w.newItem(w.game.Items[1500]))
+	if hp < 0 {
 		t.Fatal("HP probe")
 	}
+	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
+		t.Fatal("existing half-dose departure", leg)
+	}
+	e.inv[hp] = w.newItem(w.game.Items[1501])
 	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
 		t.Fatal("existing HP-only departure", leg)
 	}

@@ -204,7 +204,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 			// The next action can be restocking, not the walk to the cave.
 			// Check that exact action on the projected bag after spending the ticket.
 			q, ok := w.mmFordQuote(&landing)
-			if !ok || w.kelDoses(e) == 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
+			if !ok || w.residentRecoverySlotFor(e, true, false, 1) < 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
 				return nil, ""
 			}
 			if q.total() > 0 {
