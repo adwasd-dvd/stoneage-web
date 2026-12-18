@@ -68,26 +68,26 @@ func (w *World) withFordPractice(programs []*activities.Script) []*activities.Sc
 }
 
 func fordStage(e *entity, m *Pet) bool {
-	return m != nil && !m.Away && m.Owner == e.char.ID && m.TempNo == transPetRebel && fordTripFor(m.LimitLevel) != nil && m.Level >= m.LimitLevel-5 && m.Level < m.LimitLevel
+	return m != nil && !m.Away && m.Owner == e.char.ID && m.TempNo == transPetRebel && practiceTripFor(m.LimitLevel) != nil && m.Level >= practiceTripFor(m.LimitLevel).firstLevel() && m.Level < m.LimitLevel
 }
 
 func fordTraining(e *entity, m *Pet) bool {
-	return fordStage(e, m) && e.floor == fordTripFor(m.LimitLevel).site().floor
+	return fordStage(e, m) && e.floor == practiceTripFor(m.LimitLevel).site().floor
 }
 
 func (w *World) blueTicket(e *entity) int { return w.marefiaSoloFeather(e, 13066, "0 3400 63 48") }
 
 func (w *World) fordHint(e *entity, m *Pet) (string, string) {
-	if m.LimitLevel == 75 && e.floor != 30003 && e.floor != 30002 && e.floor != 30001 && w.mmRedKeeper() == nil {
+	if m.LimitLevel >= 75 && !(e.floor >= 30001 && e.floor <= 30007) && w.mmRedKeeper() == nil {
 		return "", "深红洞窟守人或通行条件有变，先不要用羽毛。"
 	}
-	if m.LimitLevel == 75 && (e.char.Level < 65 || !e.eventDone(4) || e.party != nil) {
+	if m.LimitLevel >= 75 && (e.char.Level < 65 || !e.eventDone(4) || e.party != nil) {
 		return "", mmRedGate
 	}
 	if m.LimitLevel >= 65 {
-		return w.danaPracticeHint(e, fordTripFor(m.LimitLevel))
+		return w.danaPracticeHint(e, practiceTripFor(m.LimitLevel))
 	}
-	fordAdvice := fordTripFor(m.LimitLevel).training()
+	fordAdvice := practiceTripFor(m.LimitLevel).training()
 	switch e.floor {
 	case 30104, 300, 5000:
 		if e.floor == 30104 && max(abs(e.x-fordAnchor.x), abs(e.y-fordAnchor.y)) <= 2 {
@@ -118,8 +118,8 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || !e.eventDone(70) || !w.hasItem(e, 19624) || !w.residentBattlePetAvailable(e, e.pets.Battle) {
 		return nil, ""
 	}
-	trip := fordTripFor(m.LimitLevel)
-	if trip == nil || (trip.cap == 60 || trip.cap == 65) && (!trip.allowed(e) || w.mmCaveGate() == nil) || e.pets.Battle == slot && (trip.cap == 45 || !fordStage(e, m) || w.fordVeteran(e, m) == nil) {
+	trip := practiceTripFor(m.LimitLevel)
+	if trip == nil || trip.cap == 79 && !fordStage(e, m) || (trip.cap == 60 || trip.cap == 65) && (!trip.allowed(e) || w.mmCaveGate() == nil) || e.pets.Battle == slot && (trip.cap == 45 || !fordStage(e, m) || w.fordVeteran(e, m) == nil) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
@@ -159,7 +159,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	if e.floor == site.floor && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 10 {
 		return nil, ""
 	}
-	if trip.cap == 75 && (e.char.Level < 65 || !e.eventDone(4) || fordDepartureFloor(e.floor) && w.mmRedKeeper() == nil) {
+	if trip.cap >= 75 && (e.char.Level < 65 || !e.eventDone(4) || fordDepartureFloor(e.floor) && w.mmRedKeeper() == nil) {
 		return nil, ""
 	}
 	if !fordStage(e, m) || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, site.walk, site.village, site.floor) {
@@ -172,7 +172,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	}
 	d := w.importedAssistRoutes[site.walk]
 	switch e.floor {
-	case 3300, 21201, 20105, 6000, 31901, 30703, 31201, fishingElderHouse, fishingVillage:
+	case 40, 3300, 21201, 20105, 6000, 31901, 30703, 31201, fishingElderHouse, fishingVillage:
 		if trip.cap == 45 && e.floor != 3300 || trip.cap != 45 && e.floor != trip.previous() && e.floor != fishingElderHouse && e.floor != fishingVillage {
 			return nil, ""
 		}
@@ -183,12 +183,16 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		landing := afterPracticeFlight(e, ticket, site.village, site.x, site.y)
 		// This long trip can exhaust equipped healing spirits. Do not spend
 		// the outbound feather without a usable field MP recovery option.
-		if trip.walk == mmPool && w.residentRecoverySlot(&landing, false, false) < 0 {
+		if trip.cap >= 75 && w.residentRecoverySlot(&landing, false, false) < 0 {
 			return nil, ""
 		}
 		// At 55 the same village ticket is needed twice. Check the bag
 		// after the first use so the remaining ticket is a distinct use.
-		if trip.cap > 45 && !w.fordReturnReady(&landing, trip, m) {
+		if trip.cap == 79 {
+			if w.airportFeatherSlot(&landing) < 0 {
+				return nil, ""
+			}
+		} else if trip.cap > 45 && !w.fordReturnReady(&landing, trip, m) {
 			return nil, ""
 		}
 		if w.practiceLandingReady(&landing, d) {
@@ -380,6 +384,9 @@ func (t *fordTrip) allowed(e *entity) bool {
 	}
 }
 func (t *fordTrip) training() string {
+	if t.cap == 79 {
+		return mmFinalAdvice
+	}
 	if t.cap == 75 {
 		return mmRedGate + "备好人宠体力及气力回复品，从达那走到 30003（6,42），练到 75 级。若要满石，最迟 73 级补满四项。"
 	}
@@ -419,7 +426,16 @@ func fordTicketLeg(leg string) *fordTrip {
 func fordScenery(id string) bool {
 	return id == blueSceneryID || id == forestID || id == qinuiID || id == mmQuarryFull || id == mmDoorFull || id == mineSceneryID || id == mmPool
 }
+func (t *fordTrip) firstLevel() int {
+	if t.cap == 79 {
+		return 75
+	}
+	return t.cap - 5
+}
 func (t *fordTrip) previous() int {
+	if t.cap == 79 {
+		return 40
+	}
 	if t.cap == 45 {
 		return 3300
 	}
@@ -443,6 +459,9 @@ func (w *World) fordVeteran(e *entity, m *Pet) *Pet {
 }
 
 func (t *fordTrip) publicAdvice() string {
+	if t.cap == 79 {
+		return mmFinalAdvice
+	}
 	travel := fmt.Sprintf("去福村用 13065，练满去%s用 %d。", t.village, t.item)
 	if t.cap >= 65 {
 		travel = "去达那用 13067，练满回福村用 13065。"
@@ -453,7 +472,7 @@ func (t *fordTrip) publicAdvice() string {
 }
 
 func fordDepartureFloor(floor int) bool {
-	return floor == 3300 || floor == 21201 || floor == 20105 || floor == 6000 || floor == 31901 || floor == 30703 || floor == 31201 || floor == fishingElderHouse || floor == fishingVillage
+	return floor == 40 || floor == 3300 || floor == 21201 || floor == 20105 || floor == 6000 || floor == 31901 || floor == 30703 || floor == 31201 || floor == fishingElderHouse || floor == fishingVillage
 }
 
 // A wake between the last fight and the return flight has no practice
@@ -501,6 +520,9 @@ type mmTrainingSite struct {
 }
 
 func (t *fordTrip) site() mmTrainingSite {
+	if t.cap == 79 {
+		return mmTrainingSite{30007, 486, mmFinalAnchor, 5106, 20, 36, 13067, mmFinalWalk, (*World).mmDanaTicket}
+	}
 	if t.cap == 75 {
 		return mmTrainingSite{30003, 482, mmRedAnchor, 5106, 20, 36, 13067, mmRedWalk, (*World).mmDanaTicket}
 	}
@@ -512,4 +534,6 @@ func (t *fordTrip) site() mmTrainingSite {
 	}
 	return mmTrainingSite{30104, 392, fordAnchor, 5000, 45, 53, 13065, mmFordWalk, (*World).airportFeatherSlot}
 }
-func mmTrainingFloor(f int) bool { return f == 30104 || f == 31701 || f == 31705 || f == 30003 }
+func mmTrainingFloor(f int) bool {
+	return f == 30104 || f == 31701 || f == 31705 || f == 30003 || f == 30007
+}

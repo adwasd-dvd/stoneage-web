@@ -9,7 +9,7 @@ import (
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"
@@ -83,13 +83,16 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	if m.Level < m.LimitLevel {
 		switch {
 		case fordStage(e, m):
-			grown := *m
-			grown.Level = m.LimitLevel
-			if !w.canCareForPet(e, &grown) {
-				return "", progress + fmt.Sprintf("练满后无法收回 MM。请先将人物升到 %d 级或检查收宠装备。", grown.Level-20)
-			}
-			if reason := petDropRestriction(e, slot); reason != "" {
-				return "", progress + reason
+			// The final practice has no scenery dialogue or drop/pickup.
+			if m.LimitLevel != 79 {
+				grown := *m
+				grown.Level = m.LimitLevel
+				if !w.canCareForPet(e, &grown) {
+					return "", progress + fmt.Sprintf("练满后无法收回 MM。请先将人物升到 %d 级或检查收宠装备。", grown.Level-20)
+				}
+				if reason := petDropRestriction(e, slot); reason != "" {
+					return "", progress + reason
+				}
 			}
 			id, hint := w.fordHint(e, m)
 			return id, progress + hint

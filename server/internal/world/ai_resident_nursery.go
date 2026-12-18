@@ -456,8 +456,8 @@ func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 }
 
 func marefiaPracticeGoal(m *Pet) string {
-	if m.LimitLevel == 60 || m.LimitLevel == 65 || m.LimitLevel == 70 || m.LimitLevel == 75 {
-		return fordTripFor(m.LimitLevel).training()
+	if m.LimitLevel == 60 || m.LimitLevel == 65 || m.LimitLevel == 70 || m.LimitLevel == 75 || m.LimitLevel == 79 {
+		return practiceTripFor(m.LimitLevel).training()
 	}
 	if m.LimitLevel == 50 {
 		return "带玛蕾菲雅练到 50 级，准备去森林洞窟"
@@ -503,7 +503,7 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 		if !poruPracticeStage(e, pet) {
 			return false
 		}
-	case 45, 50, 55, 60, 65, 70, 75:
+	case 45, 50, 55, 60, 65, 70, 75, 79:
 		if !fordTraining(e, pet) {
 			return false
 		}
@@ -819,7 +819,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	}
 	if trainee != nil && fordTraining(e, pet) {
 		w.beginResidentPractice(e, slot)
-		site := fordTripFor(pet.LimitLevel).site()
+		site := practiceTripFor(pet.LimitLevel).site()
 		w.walkResidentPracticeArea(e, site.anchor, site.area)
 		return true
 	}

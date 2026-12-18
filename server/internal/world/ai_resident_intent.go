@@ -239,7 +239,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	// After a reload the saved trip can outlive the cap increase.
 	if (mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.marefiaLeg == mmFinalWalk || bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -827,8 +827,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				if trainee.LimitLevel >= 65 {
 					reason = "使用达那单人羽毛，带 MM 入洞练级"
 				}
-			case mmRedWalk, mmDeepWalk, mmDanaWalk, mmFordWalk:
-				reason = fordTripFor(trainee.LimitLevel).training()
+			case mmFinalWalk, mmRedWalk, mmDeepWalk, mmDanaWalk, mmFordWalk:
+				reason = practiceTripFor(trainee.LimitLevel).training()
 			case mmForestTicket, mmQinuiTicket, mmQuarryTicket, mmDoorTicket, mmMineTicket, mmPoolTicket:
 				reason = "使用已有单人羽毛，" + fordTicketLeg(leg).advice
 			case forestID, qinuiID, mmQuarryFull, mmDoorFull, mineSceneryID, mmPool:
@@ -942,7 +942,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 					}
 				}
 				if leg == mmFordTicket {
-					if i := fordTripFor(trainee.LimitLevel).site().ticket(w, e); i >= 0 {
+					if i := practiceTripFor(trainee.LimitLevel).site().ticket(w, e); i >= 0 {
 						bid.practiceFeather = e.inv[i]
 					}
 				} else if leg == mmAirportFeather {

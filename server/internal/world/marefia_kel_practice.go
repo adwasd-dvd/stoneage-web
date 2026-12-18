@@ -39,7 +39,10 @@ func poruPracticeStage(e *entity, pet *Pet) bool {
 func (w *World) fieldPracticeReady(e *entity, slot int) bool {
 	exit, anchor, index, reach := kelPracticeExit, kelPracticeAnchor, 81, 10
 	if fordTraining(e, e.pets.Pets[slot]) {
-		site := fordTripFor(e.pets.Pets[slot].LimitLevel).site()
+		if e.pets.Pets[slot].LimitLevel == 79 && !w.finalMarefiaReady(e) {
+			return false
+		}
+		site := practiceTripFor(e.pets.Pets[slot].LimitLevel).site()
 		exit, anchor, index = aiWaypoint{exitFloor: site.floor}, site.anchor, site.area
 	}
 	if poruPracticeStage(e, e.pets.Pets[slot]) {
