@@ -1392,11 +1392,12 @@ def planner_totals(reported, line_count):
     total["forum_flights"] = dict(lines=len(forum), **{
         k: sum(f[k] for f in forum) for k in ("paid", "advanced", "promoted")
     }) if forum else None
-    # Each direct order can settle once. An unfinished walk to storage
-    # has no receipt, and synchronous refusals are dispatch failures.
+    # A purchase callback can precede a timeout of the same trip.
+    # Only failed trips and actual withdrawals are disjoint dispatches.
     fields = ("supplies_bought", "supplies_withdrawn", "supply_failed", "supply_gold")
     supplies = [m for m in models if valid(m, fields)
-                and m["supplies_bought"] + m["supplies_withdrawn"] + m["supply_failed"] <= m["dispatched"]
+                and m["supplies_withdrawn"] + m["supply_failed"] <= m["dispatched"]
+                and (m["dispatched"] or not m["supplies_bought"])
                 and (m["supplies_bought"] or not m["supply_gold"])]
     total["supply"] = dict(lines=len(supplies),
                            bought=sum(m["supplies_bought"] for m in supplies),

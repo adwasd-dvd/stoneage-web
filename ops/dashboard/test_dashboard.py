@@ -544,8 +544,11 @@ console.log(JSON.stringify([
         self.assertEqual(aggregate(empty), dict(lines=1, bought=0, withdrawn=0, failed=0, gold=0))
         self.assertEqual(aggregate(old, empty, active, active),
                          dict(lines=3, bought=4, withdrawn=2, failed=2, gold=140))
+        timeout = dict(active, dispatched=1, supplies_bought=1, supplies_withdrawn=0)
+        self.assertEqual(aggregate(timeout), dict(lines=1, bought=1, withdrawn=0, failed=1, gold=70))
+        self.assertIsNone(aggregate(dict(timeout, dispatched=0, supply_failed=0)))
         for bad in (dict(supplies_bought=True), dict(supply_failed=-1), dict(supply_gold="70"),
-                    dict(supplies_withdrawn=2), dict(supplies_bought=0)):
+                    dict(supplies_withdrawn=4), dict(supplies_bought=0)):
             self.assertEqual(aggregate(dict(active, **bad), empty), aggregate(empty))
 
     def test_planner_flight_receipts(self):
@@ -601,7 +604,7 @@ console.log(JSON.stringify(cases.map((row, i) => plannerCards({...row, ...rows[i
         self.assertIn("覆盖 1/3 条线路", zero)
         self.assertIn("购买 2 次，柜台取回 1 次", actual)
         self.assertIn("覆盖 2/3 条线路", actual)
-        self.assertIn("支出 70 石币，购买启动后失败 1 次", actual)
+        self.assertIn("支出 70 石币，购买流程启动后失败 1 次", actual)
         self.assertIn("无法据此判断原目标是否推进", actual)
         absent, partial, full = (next(c for c in group if "换图" in c) for group in cards)
         self.assertIn("暂无有效回执", absent)

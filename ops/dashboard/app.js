@@ -470,8 +470,8 @@ function plannerCards(p) {
   const s = p.supply;
   const supply = metricCard("模型补给 · 本次运行", !s ? "暂无有效回执" :
     s.bought || s.withdrawn || s.failed ? "购买 " + number(s.bought) + " 次，柜台取回 " + number(s.withdrawn) + " 次" :
-    "暂无执行结果", s ? "覆盖 " + scope(s) + "。购买支出 " + number(s.gold) + " 石币，购买启动后失败 " +
-      number(s.failed) + " 次。前往柜台不计取回，无法据此判断原目标是否推进。" : "当前线路缺少完整的补给统计。");
+    "暂无执行结果", s ? "覆盖 " + scope(s) + "。购买支出 " + number(s.gold) + " 石币，购买流程启动后失败 " +
+      number(s.failed) + " 次。购买后流程仍可能失败。前往柜台不计取回，无法据此判断原目标是否推进。" : "当前线路缺少完整的补给统计。");
   const o = p.outcomes;
   if (!o) return [calls, floor, flights, supply, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
