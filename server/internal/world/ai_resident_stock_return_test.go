@@ -474,3 +474,76 @@ func TestResidentHuntFirstCredit(t *testing.T) {
 		t.Fatal("incomplete credit check")
 	}
 }
+
+func TestResidentHuntMarketBatch(t *testing.T) {
+	for _, stock := range []int{8, 18} {
+		for _, model := range []bool{false, true} {
+			w, _, game := setup(t)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				r := e.aiActor.resident
+				p := &residentHeroIslandEntryScript
+				const quest = "hero-island-entry"
+				w.aiActors.activityScripts = map[string]*activities.Script{quest: p}
+				w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+				w.aiActors.workLedger = residentLedgerOn
+				w.Rules.DropRate = 1
+				e.char.Gold = 1000
+				e.inv = &inventory{}
+				for i := data.EquipSlots; i < data.ItemSlots-1; i++ {
+					e.inv[i] = w.newItem(game.Items[1612])
+					e.inv[i].QuestReward = i >= data.EquipSlots+stock
+				}
+				until := now.Add(15 * time.Minute)
+				g := &residentEarnGoal{Target: 8000, For: residentLedgerQuestTitle(quest), Until: until}
+				r.earnGoal = g
+				r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{Reason: residentBlockGold, Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID, NeedGold: g.Target, earnQuest: quest, earnStartUntil: until}}}
+				r.gateFare = w.gateFareSnapshot(e)
+				w.allowQuestHunt(e)
+				b := &r.workLedger.Blocked[0]
+				if model {
+					b.modelFare = r.gateFare
+				}
+				c := r.circuit
+				// The market-only exception must never call a resident back early.
+				saved := e.inv[data.EquipSlots+1]
+				e.inv[data.EquipSlots+1] = nil
+				if w.gateSaleDue(e) {
+					t.Error("partial batch started a new trip")
+				}
+				e.inv[data.EquipSlots+1] = saved
+				entry, ok := w.gateArrival(e, c.enterMarket[r.doorOffset], c.marketFloor)
+				if !ok {
+					t.Fatal("no market")
+				}
+				w.placeOnFloor(e, entry.floor, entry.x, entry.y, 0)
+				for i := range 120 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if !w.stepGateSale(e) {
+						t.Fatalf("interrupted at %d", i)
+					}
+					if e.floor == fishingVillage {
+						break
+					}
+				}
+				for slot := data.EquipSlots + stock; slot < data.ItemSlots-1; slot++ {
+					if it := e.inv[slot]; it == nil || !it.QuestReward {
+						t.Fatal("sold reward")
+					}
+				}
+				t.Logf("model=%t floor=%d sold=%d free=%d balance=%d", model, e.floor, (e.char.Gold-1000)/10, w.freeBagSlots(e), e.char.Gold)
+				want := 1
+				if model {
+					want = min(stock-residentMeatReserve, residentTownJunkFree-1)
+				}
+				if e.floor != fishingVillage || e.char.Gold != 1000+10*want || w.freeBagSlots(e) != 1+want || w.countItem(e, 1612) != data.ItemSlots-data.EquipSlots-1-want || b.modelFunded || b.modelEarned != model || !r.earnGoal.Until.Equal(until) {
+					t.Error("wrong market handoff")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		}
+	}
+}

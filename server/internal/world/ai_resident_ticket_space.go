@@ -1,10 +1,6 @@
 package world
 
-import (
-	"time"
-
-	"sa/server/internal/data"
-)
+import "time"
 
 // Tied to one choice, never persisted. Extra pickups cannot authorize more sales.
 type shinkuSaleTrip struct {
@@ -62,14 +58,7 @@ func (w *World) shinkuMarket(e *entity) (residentShopOffer, residentQuestFare, b
 			return no()
 		}
 		offer := w.residentMeatOffer(exit, c.marketFloor, false)
-		stock := 0
-		for _, it := range bag[data.EquipSlots:] {
-			if it != nil && !it.QuestReward && !it.Merged && residentMeat(w.itemDef(it)) {
-				stock += it.count()
-			}
-		}
-		if offer.shop == nil || stock-offer.count < residentMeatReserve ||
-			offer.total <= 0 || offer.count != bag[offer.slot].count() || !residentMeat(w.itemDef(bag[offer.slot])) || exit.char.Gold > maxGold(exit.char.Trans)-offer.total {
+		if !w.wholeSurplusRation(exit, offer) || exit.char.Gold > maxGold(exit.char.Trans)-offer.total {
 			return no()
 		}
 		if n == 0 {
