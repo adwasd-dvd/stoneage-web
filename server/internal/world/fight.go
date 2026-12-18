@@ -1154,7 +1154,7 @@ func (w *World) endMember(e *entity, win int) string {
 			}
 		}
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
-		w.noteHuntFunding(e, hunt, true)
+		w.noteHuntFunding(e, hunt, goldBefore, true)
 	}
 	levelBeforeFight := c.Level
 	c.HP, c.MP = p.HP, p.MP

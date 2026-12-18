@@ -320,7 +320,12 @@ func TestResidentStockReturn(t *testing.T) {
 						t.Error("verified mixed sale did not publish the completed quest")
 					}
 				}
-				if m.ForageTrips != want || m.ForageFunded != want || m.ForageResumed != want {
+				for _, stage := range []string{"派出采猎", "已筹足", "已接回原任务", "原任务完成"} {
+					if historyHas(e, "模型筹款", stage) != model {
+						t.Errorf("wrong model receipt %s", stage)
+					}
+				}
+				if m.ForageTrips != want || m.ForageEarned != want || m.ForageFunded != want || m.ForageResumed != want {
 					t.Error("incorrect attribution")
 				}
 				// Only the stock route incurs the 100-coin deposit fee.
@@ -397,4 +402,45 @@ func TestResidentStockFareWindow(t *testing.T) {
 			t.Fatal("expired savings kept control")
 		}
 	})
+}
+
+func TestResidentHuntFirstCredit(t *testing.T) {
+	w, _, _ := setup(t)
+	done := false
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		g := &residentEarnGoal{For: "英雄岛入岛", Target: 100}
+		b := &residentWorkBlock{modelFare: g, NeedGold: 100}
+		r.gateFare = &residentEarnGoal{}
+		r.gateForageUntil = now.Add(time.Minute)
+		e.char.Gold = 60
+		w.noteHuntFunding(e, b, 50, false)
+		r.gateFare = g
+		r.gateForageUntil = *now
+		w.noteHuntFunding(e, b, 50, false)
+		r.gateForageUntil = now.Add(time.Minute)
+		w.noteHuntFunding(e, b, 60, true)
+		m := &w.aiActors.workLedgerStats.Model
+		if b.modelEarned || m.ForageEarned != 0 {
+			t.Error("stale or empty payment credited")
+		}
+		start := len(e.aiActor.history)
+		w.noteHuntFunding(e, b, 50, false)
+		e.char.Gold = 80
+		w.noteHuntFunding(e, b, 60, true)
+		if !historyHas(e, "模型筹款", "卖店首次到账 10 石币，还差 40") || len(e.aiActor.history) != start+1 || m.ForageEarned != 1 || m.ForageFunded != 0 {
+			t.Error("partial credit attribution")
+		}
+		e.char.Gold = 101
+		w.noteHuntFunding(e, b, 80, true)
+		w.noteHuntFunding(e, b, 80, true)
+		if m.ForageEarned != 1 || m.ForageFunded != 1 || m.ForageBattleFunded != 1 || len(e.aiActor.history) != start+2 || !historyHas(e, "模型筹款", "战斗到账 21 石币，已筹足") {
+			t.Error("final credit attribution")
+		}
+		done = true
+	})
+	if !done || w.Panics() != 0 {
+		t.Fatal("incomplete credit check")
+	}
 }
