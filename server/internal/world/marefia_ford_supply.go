@@ -23,6 +23,22 @@ func fordStockCap(cap int) bool { return cap == 45 || cap == 50 || cap == 55 || 
 
 func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 + q.energy*375 }
 
+// Repeat each item in purchase order so equal totals cannot authorize
+// different goods or quantities. Keep the existing shopping-list wire format.
+func (q mmFordOrder) items() []int {
+	var ids []int
+	for range q.feather {
+		ids = append(ids, 13065)
+	}
+	for range q.energy {
+		ids = append(ids, 1512)
+	}
+	for range q.doses {
+		ids = append(ids, 1501)
+	}
+	return ids
+}
+
 func (q mmFordOrder) description() string {
 	if fordStockCap(q.cap) {
 		hint := ""
@@ -173,9 +189,9 @@ func (w *World) mmFordSupplyEntry(e *entity) (proto.AssistScript, mmFordOrder) {
 		return proto.AssistScript{}, mmFordOrder{}
 	}
 	if fordStockCap(q.cap) {
-		return proto.AssistScript{ID: mmFordSupply, Native: true, Title: "MM · 练级前福村补给", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"购买练级前补给", "回福村继续练级"}}, q
+		return proto.AssistScript{ID: mmFordSupply, Native: true, Title: "MM · 练级前福村补给", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), MaterialIDs: q.items(), GoldBudget: q.total(), Steps: []string{"购买练级前补给", "回福村继续练级"}}, q
 	}
-	return proto.AssistScript{ID: mmFordSupply, Native: true, Title: mmFordSupplyTitle, Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"核对库存和机票钱", "按缺口在福村购买", "返回福村继续乘机"}}, q
+	return proto.AssistScript{ID: mmFordSupply, Native: true, Title: mmFordSupplyTitle, Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), MaterialIDs: q.items(), GoldBudget: q.total(), Steps: []string{"核对库存和机票钱", "按缺口在福村购买", "返回福村继续乘机"}}, q
 }
 
 func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {

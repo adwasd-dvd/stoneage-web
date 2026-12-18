@@ -37,7 +37,7 @@ func TestMarefiaQuarryStock(t *testing.T) {
 		return
 	}
 	start := func(key string, n int) {
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start", ConfirmGold: n > 0, GoldLimit: n})
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, ConfirmItems: fordTestItems(w, id, key), Action: "start", ConfirmGold: n > 0, GoldLimit: n})
 	}
 	for _, n := range []int{0, 299} {
 		start(mmQuarryReturn, n)
