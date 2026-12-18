@@ -368,8 +368,46 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 					if e.char.Gold < before && floor == fishingVillage {
 						if lastSale {
-							checkPaidQuestAdmission(t, w, e, *now)
-							e = checkPaidQuestWake(t, w, e)
+							if name == "ticket-return" || name == "ticket-lost" || name == "ticket-deadline" || name == "ticket-defeat" {
+								res := r.workLedger.Resume
+								deadline, tries := res.Deadline, res.Tries
+								if !residentFullBag(e) || !res.ticketPaid || res.paidFeatherID <= 0 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+									t.Fatal("missing fully loaded paid departure")
+								}
+								r.returning = true
+								w.observeResidentWorkLedger(e)
+								if r.workLedger.Resume != res || !res.ticketReturn {
+									t.Fatal("did not hold original resume")
+								}
+								*now = now.Add(10 * time.Second)
+								switch name {
+								case "ticket-lost":
+									for i, it := range e.inv {
+										if it != nil && it.ID == res.paidFeatherID {
+											e.inv[i] = nil
+										}
+									}
+								case "ticket-deadline":
+									*now = deadline
+								case "ticket-defeat":
+									r.defeats++
+								}
+								r.returning = false
+								w.observeResidentWorkLedger(e)
+								stats := w.aiActors.workLedgerStats
+								if name != "ticket-return" {
+									if r.workLedger.Resume != nil || stats.ResumeFailed != 1 || stats.Resumed != 0 || (name == "ticket-deadline" && stats.ResumeMisses.Deadline != 1) || (name != "ticket-deadline" && stats.ResumeMisses.Interrupted != 1) {
+										t.Fatalf("stale ticket retained or misclassified: %+v", stats.ResumeMisses)
+									}
+									return
+								}
+								if r.workLedger.Resume != res || res.Deadline != deadline || res.Tries != tries || res.ticketReturn || stats.ResumeFailed != 0 || stats.Resumed != 0 {
+									t.Fatalf("paid attempt lost or reset, interrupted=%d", w.aiActors.workLedgerStats.ResumeMisses.Interrupted)
+								}
+							} else {
+								checkPaidQuestAdmission(t, w, e, *now)
+								e = checkPaidQuestWake(t, w, e)
+							}
 						}
 						payments++
 						paid += before - e.char.Gold
@@ -445,6 +483,9 @@ func TestResidentStockReturn(t *testing.T) {
 				t.Fatal("stock return scenario panicked")
 			}
 		})
+	}
+	for _, name := range []string{"ticket-return", "ticket-lost", "ticket-deadline", "ticket-defeat"} {
+		run(name, 8, nil, "")
 	}
 	for seed := range 14 {
 		run(string(rune(65+seed)), seed, nil, "")
