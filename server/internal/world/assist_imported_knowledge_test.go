@@ -252,6 +252,15 @@ func TestImportedQuestGuideCampaign(t *testing.T) {
 }
 
 func TestScriptHelpNativeActivity(t *testing.T) {
+	for _, choice := range []string{"keep", "check", "retry"} {
+		t.Run(choice, func(t *testing.T) { testNativeActivityReply(t, choice, false) })
+		if choice != "retry" {
+			t.Run(choice+"-stale", func(t *testing.T) { testNativeActivityReply(t, choice, true) })
+		}
+	}
+}
+
+func testNativeActivityReply(t *testing.T, choice string, stale bool) {
 	w, _, _ := setup(t)
 	var m scriptHelpModel
 	var e *entity
@@ -275,13 +284,34 @@ func TestScriptHelpNativeActivity(t *testing.T) {
 	if facts.QuestKnowledge == nil || facts.Failure != assistReasonAction || !slices.Equal(facts.Options, []string{"keep", "check"}) {
 		t.Fatal("missing diagnosis")
 	}
-	m.reply <- `{"goal":"check"}`
+	m.reply <- `{"goal":"` + choice + `"}`
 	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 	w.Do(func() {
+		want := scriptHelpUsage{Requested: 1}
+		if choice == "keep" {
+			want.ModelKeep = 1
+		} else if choice == "check" {
+			want.ModelCheck = 1
+		}
+		if got := w.aiActors.scriptHelp.Resident.Guide.scriptHelpUsage; got != want {
+			t.Errorf("before recheck %+v, want %+v", got, want)
+		}
+		if stale {
+			e.setEventNow(4) // The rite moved to the collection phase before revalidation.
+		}
 		w.stepResidentScript(e)
 		stats := w.aiActors.scriptHelp
-		if stats.Resident.Guide.Check != 1 || stats.Resident.Guide.Executed != 0 || stats.Choices.Activity != (interpreterChoiceCounts{Requested: 1, Check: 1}) || stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {
+		if !stale {
+			want.Keep, want.Check = want.ModelKeep, want.ModelCheck
+		}
+		choices := interpreterChoiceCounts{Requested: 1, Keep: want.Keep, Check: want.Check}
+		if stats.Resident.Guide.scriptHelpUsage != want || stats.Choices.Activity != choices ||
+			stats.Resident.Valid != want.Keep+want.Check || stats.Resident.Selected != 0 ||
+			stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {
 			t.Errorf("activity %+v", stats)
+		}
+		if stale || choice != "check" {
+			return
 		}
 		if !slices.ContainsFunc(e.aiActor.history, func(h aiActorMilestone) bool {
 			return h.Kind == "脚本求助回执" && h.Text == facts.QuestKnowledge.summary()

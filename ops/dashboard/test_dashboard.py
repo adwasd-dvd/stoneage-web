@@ -137,7 +137,20 @@ const stale = {...pending.guide, ...retryReply, ...zero};
 const arrived = {...retry.guide, ...retryReply, ...byRetry};
 const withRetry = (row, fields) => ({...row, guide:{...row.guide, ...fields}});
 const stalePair = {...pending, requested:2, guide:{...stale, requested:2, retry_offered:2}};
+const diagnostic = {...pending.guide, ...retryReply, retry_offered:0, model_retry:0, model_keep:1, model_check:0};
+const diagnosed = withRetry(checks, {...diagnostic, ...checks.guide, model_keep:2, model_check:1});
+const signal = fields => warning(withRetry(pending, {...diagnostic, ...fields}));
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(exchange(diagnosed, diagnostic), exchange(diagnosed, {...diagnostic, model_keep:0, model_check:1})),
+    line(checks, exchange(diagnosed, {...diagnostic, model_check:undefined})),
+  ]),
+  scriptHelpCards([
+    line(signal({}), signal({model_check:null})),
+    line(signal({model_keep:0}), signal({model_check:1})),
+    line(warning(checks), signal(retryReply)),
+    line(warning(pending), signal({fill_offered:1, model_fill:1})),
+  ]),
   scriptHelpCards([
     line(exchange(stalePair, stale), exchange({...stalePair, guide:{...stale, requested:2}}, {...stale, model_retry:0})),
     line(exchange(withRetry(retry, arrived)), exchange(stalePair, {...stale, retry_offered:0})),
@@ -341,8 +354,17 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (retry_groups, bad_groups), (retry_signals, bad_signals), (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (diagnostics, bad_diagnostics), (signals, bad_replies), (retry_groups, bad_groups), (retry_signals, bad_signals), (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("携攻略明细诊断回复（1/2 线）请求 3，模型返回维持 2、检查 1，复核通过维持 1、检查 1", diagnostics)
+        self.assertIn("交换攻略明细诊断回复（1/2 线）请求 1，模型返回维持 1、检查 0，复核通过维持 0、检查 0", diagnostics)
+        self.assertIn("攻略不含交换记录诊断回复（1/2 线）请求 2，模型返回维持 1、检查 1，复核通过维持 1、检查 1", diagnostics)
+        self.assertIn("携攻略明细诊断回复（2/2 线）", bad_diagnostics)
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertNotIn(name + "诊断回复", bad_diagnostics)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "诊断回复（2/4 线）请求 2，模型返回维持 1、检查 0", signals)
+        self.assertNotIn("诊断回复", bad_replies)
         self.assertIn("携攻略明细重试回复（2/3 线）可选重试 3，模型返回重试 2，复核通过 1", retry_groups)
         self.assertIn("交换攻略明细重试回复（2/3 线）可选重试 2，模型返回重试 2，复核通过 1", retry_groups)
         self.assertIn("攻略不含交换记录重试回复（1/3 线）可选重试 1，模型返回重试 0，复核通过 0", retry_groups)
