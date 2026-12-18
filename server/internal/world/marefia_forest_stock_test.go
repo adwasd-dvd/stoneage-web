@@ -120,3 +120,83 @@ func TestMarefiaForestStock(t *testing.T) {
 		}
 	})
 }
+
+func TestMarefiaQinuiStock(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
+	loadSealLibrary(t, w, false)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 5000, 45, 53, 0)
+		w.Rules.EncounterRate = 0
+		m := e.pets.Pets[0]
+		m.Level, m.LimitLevel = 45, 50
+		w.healPets(e)
+		w.publishPets(e)
+		w.addItem(e.inv, w.newItem(g.Items[13063]))
+		w.itemsChanged(e)
+		e.char.Gold = 5874
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 3875 || q.feather != 1 || q.doses != 20 {
+			t.Error("reserve pharmacy", q)
+		}
+		e.char.Gold = 5875
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 5875 || q.feather != 2 || q.doses != 20 || !strings.Contains(a.Purpose, qinuiStockAdvice) {
+			t.Error("pair", q)
+		}
+		probe, bag := *e, *e.inv
+		probe.inv = &bag
+		for w.freeBagSlots(&probe) > 25 {
+			w.addItem(&bag, w.newItem(g.Items[1247]))
+		}
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 3875 || q.feather != 1 || q.doses != 20 {
+			t.Error("slots", q)
+		}
+		probe, bag = *e, *e.inv
+		probe.inv = &bag
+		w.addItem(&bag, w.newItem(g.Items[13065]))
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 3875 || q.feather != 1 {
+			t.Error("one carried", q)
+		}
+		probe.char.Pool = poolString([]*Item{w.newItem(g.Items[13065])})
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 1875 || q.feather != 0 || !q.stored {
+			t.Error("one stored", q)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	for _, n := range []int{3875, 5875} {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFordSupply, Action: "start", ConfirmGold: true, GoldLimit: n})
+		w.Do(func() {
+			e := w.players[id]
+			if n == 3875 {
+				if e.assistTask != nil || e.char.Gold != 5875 {
+					t.Error("stale price")
+				}
+				return
+			}
+			if e.assistTask == nil {
+				t.Error("pair start")
+				return
+			}
+			runHuntTest(t, w, e, 0, 13065, 2)
+			if e.char.Gold != 1875 || w.countItem(e, 13065) != 2 {
+				t.Error("pair charge", e.char.Gold)
+			}
+		})
+	}
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 1875 || q.feather != 0 || w.countItem(e, 13065) != 2 || w.countItem(e, 13063) != 1 {
+			t.Error("repeat", q)
+		}
+	})
+}

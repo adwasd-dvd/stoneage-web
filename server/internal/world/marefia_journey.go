@@ -121,7 +121,7 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	if a, q := w.mmFordSupplyEntry(e); a.ID != "" {
 		// Already supplied players may take the cave walk directly. The
 		// optional shopping order remains available from the catalog.
-		if (q.cap == 45 || q.cap == 50) && e.floor == 5000 && (!offerReturn || !isResident(e) && q.feather == 0 && q.energy == 0 && w.kelDoses(e) >= campDoses) {
+		if (q.cap == 45 || q.cap == 50 || q.cap == 55) && e.floor == 5000 && (!offerReturn || !isResident(e) && q.feather == 0 && q.energy == 0 && w.kelDoses(e) >= campDoses) {
 			if q.stored {
 				progress += fordStoredAdvice
 			}

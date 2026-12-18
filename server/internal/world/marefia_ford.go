@@ -131,6 +131,12 @@ func (w *World) fordHint(e *entity, m *Pet) (string, string) {
 		return "", kelNoFlight + fordAdvice
 	}
 	if w.importedAssistRoutes[mmFordWalk].script != nil && w.airportFeatherSlot(e) >= 0 {
+		if m.LimitLevel == 55 && w.countItem(e, 13065) < 2 {
+			if w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0 {
+				return "", fordStoredAdvice + qinuiStockAdvice
+			}
+			return "", "目前只有一枚，请先补齐返程票。" + qinuiStockAdvice
+		}
 		if m.LimitLevel >= 55 {
 			return "", "往返福村各用一枚单人羽毛（13065），也可自行前往。" + fordAdvice
 		}
@@ -194,7 +200,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	}
 	// The departure switch below narrows the eligible origin floors.
 	supplyDeparture := trip.cap == 45 && (e.floor == 3300 || e.floor == 3400) ||
-		trip.cap == 50 && (e.floor == trip.previous() || e.floor == fishingElderHouse || e.floor == fishingVillage)
+		(trip.cap == 50 || trip.cap == 55) && (e.floor == trip.previous() || e.floor == fishingElderHouse || e.floor == fishingVillage)
 	if !fordStage(e, m) || !supplyDeparture && w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, site.walk, site.village, site.floor) {
 		return nil, ""
 	}
@@ -222,7 +228,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 				if !ok || w.residentRecoverySlotFor(e, true, false, 1) < 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
 					return nil, ""
 				}
-				if trip.cap == 50 && !w.fordReturnReady(&landing, trip, m) || len(d.script.Steps) == 0 || !w.residentPathReaches(&landing, nativeRouteWaypoint(d.script.Steps[0]), 50) {
+				if trip.cap >= 50 && !w.fordReturnReady(&landing, trip, m) || len(d.script.Steps) == 0 || !w.residentPathReaches(&landing, nativeRouteWaypoint(d.script.Steps[0]), 50) {
 					return nil, ""
 				}
 				return m, mmFordTicket
@@ -516,7 +522,7 @@ func (t *fordTrip) publicAdvice() string {
 	if t.cap == 45 {
 		travel = forestStockAdvice + blueStockAdvice + "福村商店（25,12）可补下一程羽毛，医院（14,7）可补体力和气力药。"
 	} else if t.cap == 50 {
-		travel = "先查加加单人羽毛 13063，已寄放的先取出。" + travel + "到福村按库存补药和下一程福村票。"
+		travel = "先查加加单人羽毛 13063，已寄放的先取出。" + travel + qinuiStockAdvice
 	} else if t.cap >= 65 {
 		travel = "去达那用 13067，练满回福村用 13065。"
 	} else if t.item == 13065 {

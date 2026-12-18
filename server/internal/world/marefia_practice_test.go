@@ -1139,7 +1139,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				t.Fatal("optional restock blocked practice", leg)
 			}
 			r.lastScript, r.lastScriptUntil = old, until
-			spare = 1 // Restock the next Ford ticket on the way to the forest.
+			spare = 2 // Reserve both uses of the Ford ticket before the forest.
+		} else if trip.cap == 55 {
+			t.Log("QINUISTART", e.floor, e.char.Gold, w.freeBagSlots(e), w.countItem(e, 13065), w.countItem(e, 1501), w.countItem(e, 1512))
 		} else if trip.cap >= 65 {
 			stageFord(w, e, 13067)
 		} else {
@@ -1293,8 +1295,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			steps = 60000
 		}
 		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
-			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-2000-375-15*75 {
+			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-4000-375-15*75 {
 				forestStocked = true
+			}
+			if trip.cap == 55 && i%1500 == 0 {
+				t.Log("QINUI", i, e.floor, e.x, e.y, m.Level, w.countItem(e, 1501), w.countItem(e, 1512), w.freeBagSlots(e), e.char.Gold, e.char.HP, e.char.MP, e.aiActor.goal)
 			}
 			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
 				// Simulate a hit on approach above the ordinary care threshold.

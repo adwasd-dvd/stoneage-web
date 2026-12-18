@@ -22,10 +22,16 @@ type mmFordOrder struct {
 func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 + q.energy*375 }
 
 func (q mmFordOrder) description() string {
-	if q.cap == 45 || q.cap == 50 {
+	if q.cap == 45 || q.cap == 50 || q.cap == 55 {
 		hint := ""
 		if q.stored {
 			hint = fordStoredAdvice
+		}
+		if q.cap == 50 {
+			hint += qinuiStockAdvice
+		}
+		if q.cap == 55 {
+			hint += "保留福村返程票。"
 		}
 		return hint + fmt.Sprintf("练级前准备下次用的福村羽毛 ×%d，体力药 ×%d，气力药 ×%d，共 %d 石币。", q.feather, q.doses, q.energy, q.total())
 	}
@@ -57,7 +63,7 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		return q, false
 	}
 	slot, m, block := journeyPet(e)
-	if block == "" && fordStage(e, m) && (m.LimitLevel == 45 || m.LimitLevel == 50) && m.EnemyID == 1479 && fordTripFor(m.LimitLevel).ticket(w, e) >= 0 && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
+	if block == "" && fordStage(e, m) && (m.LimitLevel == 45 || m.LimitLevel == 50 || m.LimitLevel == 55) && m.EnemyID == 1479 && fordTripFor(m.LimitLevel).ticket(w, e) >= 0 && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
 		q.pet, q.cap, q.level = m, m.LimitLevel, m.Level
 		room := max(0, w.freeBagSlots(e)-3)
 		cash := e.char.Gold
@@ -65,6 +71,9 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 			cash = w.residentDiscretionaryGold(e)
 		}
 		q.stored = w.storedFordFeather(e)
+		if q.cap == 50 && w.countItem(e, 13065) == 1 && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0 {
+			q.stored = true
+		}
 		if room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
 			q.feather = 1
 			room--
@@ -76,6 +85,11 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 			cash -= 375
 		}
 		q.doses = max(0, min(room, fordDoseTarget(m)-w.kelDoses(e), cash/75))
+		// The Qinui round trip needs two Ford tickets. Only reserve the second
+		// when the forest medicine order already fits and storage has none.
+		if q.cap == 50 && !q.stored && room > q.doses && cash-q.doses*75 >= 2000 && (q.feather == 1 || w.countItem(e, 13065) == 1 && w.airportFeatherSlot(e) >= 0) {
+			q.feather++
+		}
 		if q.feather > 0 && w.mmFordGoods(13065).shop == nil || q.energy > 0 && w.mmFordGoods(1512).shop == nil || q.doses > 0 && w.mmFordGoods(1501).shop == nil {
 			return q, false
 		}
@@ -116,7 +130,7 @@ func (w *World) mmFordSupplyEntry(e *entity) (proto.AssistScript, mmFordOrder) {
 	if !ok || q.total() == 0 && e.floor == 5000 {
 		return proto.AssistScript{}, mmFordOrder{}
 	}
-	if q.cap == 45 || q.cap == 50 {
+	if q.cap == 45 || q.cap == 50 || q.cap == 55 {
 		return proto.AssistScript{ID: mmFordSupply, Native: true, Title: "MM · 练级前福村补给", Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"购买练级前补给", "回福村继续练级"}}, q
 	}
 	return proto.AssistScript{ID: mmFordSupply, Native: true, Title: mmFordSupplyTitle, Category: "宠物培养", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: q.description(), GoldBudget: q.total(), Steps: []string{"核对库存和机票钱", "按缺口在福村购买", "返回福村继续乘机"}}, q
@@ -147,7 +161,7 @@ func (w *World) stepMMFordSupply(e *entity, t *playerAssistTask) {
 		case q.doses > 0 || q.energy > 0:
 			door(48, 47, 5005)
 		default:
-			if q.cap == 45 || q.cap == 50 {
+			if q.cap == 45 || q.cap == 50 || q.cap == 55 {
 				w.finishPlayerAssistTask(e, "done", "已回福村，按进度继续练级。")
 				return
 			}
@@ -201,7 +215,7 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp {
 		return nil
 	}
-	if q.cap == 45 || q.cap == 50 {
+	if q.cap == 45 || q.cap == 50 || q.cap == 55 {
 		slot, _, _ := journeyPet(e)
 		if e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
 			return nil
@@ -246,4 +260,8 @@ func (w *World) storedFordFeather(e *entity) bool {
 
 // The 30104 replay exhausted twelve doses at level 43. Budget four
 // single-target heals per remaining level, with room for the last fight.
-func fordDoseTarget(m *Pet) int { return 4 * (m.LimitLevel - m.Level) }
+const fordDosesPerLevel = 4
+
+func fordDoseTarget(m *Pet) int { return fordDosesPerLevel * (m.LimitLevel - m.Level) }
+
+const qinuiStockAdvice = "森林洞窟之后去奇努伊需两枚福村单人羽毛（13065），先留足本程药费和空格再备票。"
