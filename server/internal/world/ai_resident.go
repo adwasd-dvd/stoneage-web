@@ -25,8 +25,7 @@ type aiResident struct {
 	blueTalk                                                        sceneryTalk
 	kinzoTalk                                                       [2]sceneryTalk
 	sceneryWakeFloor                                                int
-	abuVisit                                                        string    // independent spring stops, never authorize a tour battle
-	shinzoFareUntil                                                 time.Time // single-use permission from a fresh acceptance, never persisted
+	abuVisit                                                        string // independent spring stops, never authorize a tour battle
 	experienceDraft                                                 *experienceScriptDraft
 
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)

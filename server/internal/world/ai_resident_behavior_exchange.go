@@ -392,7 +392,7 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
 	stage := r.ledger.GiftStage
-	if stage == nil || r.spendPending || now.Before(r.nextGift) || e.pets.free() < 0 || !w.residentAtExchangeCounter(e) {
+	if stage == nil || r.spendPending || now.Before(r.nextGift) || e.pets.free() < 0 || !w.residentAtExchangeCounter(e) || w.shinzoNeedsLastSlot(e) {
 		return false
 	}
 	catalog := w.residentPetCatalog()
@@ -449,7 +449,7 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 func (w *World) giveResidentGiftPet(e *entity, offer *residentExchangeOffer, occasion, decider, reason string) bool {
 	p := e.aiActor
 	r := p.resident
-	if p.entity != e || r.ledger.GiftStage == nil || e.busy() {
+	if p.entity != e || r.ledger.GiftStage == nil || e.busy() || w.shinzoNeedsLastSlot(e) {
 		return false
 	}
 	pet := w.residentLevelOnePet(offer.giftEnemy, e.char.ID)
