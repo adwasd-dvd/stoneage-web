@@ -227,16 +227,15 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 		return ranks[a.key]
 	}
+	pauseOrder := func(a, b *aiActorProfile) int {
+		return compareResidentPause(a, b, rank(a), rank(b))
+	}
 	paused = len(resting)
 	active := total - paused
 	switch {
 	case active > p.admissionLimit:
 		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
-		if prioritized {
-			slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
-				return cmp.Compare(rank(a), rank(b))
-			})
-		}
+		slices.SortStableFunc(candidates, pauseOrder)
 		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
 			actor.suspended = true
 			w.removeAIActor(actor)
@@ -245,7 +244,7 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	case active == p.admissionLimit && prioritized:
 		// Match highest priority waiters with lowest priority pausable actors.
 		slices.SortStableFunc(resting, func(a, b *aiActorProfile) int { return cmp.Compare(rank(b), rank(a)) })
-		slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int { return cmp.Compare(rank(a), rank(b)) })
+		slices.SortStableFunc(candidates, pauseOrder)
 		for i, waiting := range resting {
 			if i >= len(candidates) || rank(candidates[i]) >= rank(waiting) {
 				break
@@ -283,6 +282,21 @@ func residentAdmissionTarget(hostLimit, total int) int {
 		return min(total, 48)
 	}
 	return total
+}
+
+// compareResidentPause only breaks ties within the existing priority.
+// A running script or assist can still yield when no other slot is available.
+func compareResidentPause(a, b *aiActorProfile, rankA, rankB int) int {
+	if c := cmp.Compare(rankA, rankB); c != 0 {
+		return c
+	}
+	executing := func(p *aiActorProfile) int {
+		if p.entity != nil && (p.resident.script != nil || p.resident.sharedAssist != nil || p.entity.assistTask != nil) {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Compare(executing(a), executing(b))
 }
 
 func (w *World) residentCanPause(actor *aiActorProfile) bool {
