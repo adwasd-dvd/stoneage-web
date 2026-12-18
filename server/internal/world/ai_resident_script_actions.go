@@ -544,6 +544,9 @@ func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
 }
 
 func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bool {
+	if heroMountSource(script.ID) != "" {
+		return w.heroMountDeparture(e, script)
+	}
 	if fordMountSource(script.ID) != "" {
 		return e.floor == fishingVillage && w.fordMountDeparture(e, script)
 	}

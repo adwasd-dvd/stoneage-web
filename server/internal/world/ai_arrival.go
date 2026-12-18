@@ -25,6 +25,9 @@ func arrivalFor(p *activities.Script) (arrivalTarget, bool) {
 		return arrivalTarget{floor: s.Floor, x: s.X, y: s.Y, item: s.Item}, true
 	}
 	t, ok := arrivalTargets[p.ID]
+	if source := heroMountSource(p.ID); source != "" {
+		t, ok = arrivalTargets[source]
+	}
 	if source := fordMountSource(p.ID); source != "" {
 		t, ok = arrivalTargets[source]
 	}
@@ -72,9 +75,8 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	}
 	run.assistNext = time.Time{}
 	run.expires = w.now().Add(4 * time.Minute)
-	// Native level-one sightings at these three spots occur in only
-	// about 1–2% of encounters. Amortize the trip, retaining every stop rule.
-	if (run.entryID == jiajiaMountHunt || fordMountSource(run.entryID) != "") && w.residentFirstMountRoute(e, t) {
+	// Give rare level-one first mounts a longer window, retaining every stop rule.
+	if (run.entryID == jiajiaMountHunt || fordMountSource(run.entryID) != "" || heroMountSource(run.entryID) != "") && w.residentFirstMountRoute(e, t) {
 		j.firstMount = true
 		run.expires = w.now().Add(16 * time.Minute)
 	}

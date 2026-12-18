@@ -61,6 +61,47 @@ func (w *World) residentMountFare(e *entity) residentScoreFactor {
 		}
 		return residentScoreFactor{fmt.Sprintf("为「%s」准备出行费用，保留治疗费与欠款后还差 %d 石币", p.Title, total-e.char.Gold), 1.2}
 	}
+	if e.char.Level >= 80 && w.hasItem(e, 2414) {
+		for _, leg := range heroMountLegs {
+			p := w.aiActors.scripts[leg.id]
+			if p == nil || !w.residentFirstMountRoute(e, arrivalTargets[leg.source]) {
+				continue
+			}
+			cost := 0
+			if _, item := w.residentScriptNamedItem(e, "feather:1000"); item == nil {
+				offer := w.residentFeatherOffer(e, fishingVillage, "feather:1000", math.MaxInt)
+				if offer.shop == nil {
+					continue
+				}
+				// Same working reserve as residentQuestTravelQuote.
+				cost = offer.good.price + 500
+			}
+			if e.pets.free() < 0 {
+				cost += petPoolCost(e)
+			}
+			probe := *e
+			probe.char.Gold = w.residentProtectedGold(e) + cost
+			if cost == 0 || probe.char.Gold <= e.char.Gold || !w.residentScriptReady(&probe, p) {
+				continue
+			}
+			if _, ok := w.residentScriptStart(&probe, p); !ok {
+				continue
+			}
+			if probe.pets.free() < 0 {
+				slot := w.captureStorageSlot(&probe, p)
+				if slot < 0 {
+					continue
+				}
+				bag := *e.pets
+				bag.Pets[slot] = nil
+				probe.pets = &bag
+				probe.char.Gold -= petPoolCost(e)
+			}
+			if len(w.scriptShortfalls(&probe, p)) == 0 && w.heroMountDeparture(&probe, p) {
+				return residentScoreFactor{fmt.Sprintf("为「%s」准备出行费用，保留补给、治疗费与欠款后还差 %d 石币", p.Title, w.residentProtectedGold(e)+cost-e.char.Gold), 1.2}
+			}
+		}
+	}
 	flight := w.aiActors.scripts[jiajiaMountFlight]
 	if flight == nil || flight.StartFeather != 3000 || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: flight.ID}) ||
 		!w.residentFirstMountRoute(e, arrivalTargets[jiajiaMountHunt]) {
