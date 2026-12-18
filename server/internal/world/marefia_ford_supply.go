@@ -59,13 +59,22 @@ func (w *World) mmFordGoods(id int) residentSupplyPurchase {
 	return o
 }
 
+// A customer standing on the Ford warp tile blocks that tile for flying.
+// Check the item itself here. Flight still checks the destination at use.
+func (w *World) fordStockTicket(e *entity, cap int) bool {
+	if cap == 55 {
+		return w.exactMarefiaFeather(e, 13065, "0 5000 45 53") >= 0
+	}
+	return fordTripFor(cap).ticket(w, e) >= 0
+}
+
 func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 	var q mmFordOrder
 	if e.floor != 5000 && e.floor != 5001 && e.floor != 5005 || e.pets == nil || e.inv == nil || e.party != nil || !e.eventDone(70) || !w.hasItem(e, 19624) || w.automaticWarpBlocked(e) || residentHasFreight(e) || antelopeReserved(e, 13065) {
 		return q, false
 	}
 	slot, m, block := journeyPet(e)
-	if block == "" && fordStage(e, m) && fordStockCap(m.LimitLevel) && m.EnemyID == 1479 && fordTripFor(m.LimitLevel).ticket(w, e) >= 0 && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
+	if block == "" && fordStage(e, m) && fordStockCap(m.LimitLevel) && m.EnemyID == 1479 && w.fordStockTicket(e, m.LimitLevel) && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
 		q.pet, q.cap, q.level = m, m.LimitLevel, m.Level
 		room := max(0, w.freeBagSlots(e)-3)
 		cash := e.char.Gold

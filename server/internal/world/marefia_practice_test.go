@@ -1298,7 +1298,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-4000-375-15*75 {
 				forestStocked = true
 			}
-			if trip.cap == 55 && i%1500 == 0 {
+			if trip.cap == 55 && (i%1500 == 0 || i < 25 || i < 600 && i%50 == 0) {
 				t.Log("QINUI", i, e.floor, e.x, e.y, m.Level, w.countItem(e, 1501), w.countItem(e, 1512), w.freeBagSlots(e), e.char.Gold, e.char.HP, e.char.MP, e.aiActor.goal)
 			}
 			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {

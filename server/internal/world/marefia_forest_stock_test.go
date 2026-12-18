@@ -162,6 +162,16 @@ func TestMarefiaQinuiStock(t *testing.T) {
 		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 3875 || q.feather != 1 {
 			t.Error("one carried", q)
 		}
+		// The arriving player occupies 5000 (45,53). The ticket in hand
+		// is for the return after training, not for immediate use.
+		petCopy, pets := *m, *probe.pets
+		petCopy.Level, petCopy.LimitLevel = 50, 55
+		pets.Pets[0] = &petCopy
+		probe.pets = &pets
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 1875 || q.feather != 0 || q.cap != 55 {
+			t.Error("landing blocked its own pharmacy", q)
+		}
+		probe.pets = e.pets
 		probe.char.Pool = poolString([]*Item{w.newItem(g.Items[13065])})
 		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 1875 || q.feather != 0 || !q.stored {
 			t.Error("one stored", q)
