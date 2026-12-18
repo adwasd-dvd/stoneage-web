@@ -235,8 +235,12 @@ func (w *World) admitSummonWake() bool {
 		if !w.residentCanPause(p) {
 			continue
 		}
-		if donor == nil || pace.admissionPriority[p.key] < pace.admissionPriority[donor.key] ||
-			pace.admissionPriority[p.key] == pace.admissionPriority[donor.key] && p.key < donor.key {
+		if donor == nil {
+			donor = p
+			continue
+		}
+		order := compareResidentPause(p, donor, pace.admissionPriority[p.key], pace.admissionPriority[donor.key])
+		if order < 0 || order == 0 && p.key < donor.key {
 			donor = p
 		}
 	}
