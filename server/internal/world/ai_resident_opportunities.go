@@ -286,6 +286,9 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			value = 4
 		case fish != nil:
 			value = 3.5
+			if receipt, valid := w.katanReceipt(e); valid && receipt != nil {
+				value = katanSecondValue
+			}
 		case campScenery(p.ID):
 			value = 6
 		case sceneryLevel(p.ID) != 0:

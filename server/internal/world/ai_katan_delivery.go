@@ -123,6 +123,8 @@ func (w *World) stepKatanDelivery(e *entity) bool {
 		w.npcWindowReply(e.id, n.id, win.seq, reply[1], "")
 	}
 	if d.receipt == nil && w.countItem(e, 2607) == 1 {
+		r := e.aiActor.resident
+		r.intent.Until, r.nextIntent = w.now(), w.now()
 		w.recordAIProfile(e.aiActor, "卡坦委托", "交付加格和邦恩吉，收好捕获证明")
 		return true
 	}
