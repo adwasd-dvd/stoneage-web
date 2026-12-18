@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -1069,7 +1070,25 @@ func TestCaptureStorageFordMount(t *testing.T) {
 							break
 						}
 						if !resumed && e.floor == 5000 && seed == 0 {
-							if !w.suspendResidentScript(e, "飞行后暂停") || !w.resumeResidentScript(e) || r.script == nil || r.script.entryID != p.ID {
+							// Read the actual synchronous item-use snapshot, not one
+							// taken later by a voluntary suspension.
+							if !w.Flush(5 * time.Second) {
+								t.Fatal("landing flush")
+							}
+							raw, err := w.db.GetKV(t.Context(), e.aiActor.key)
+							var saved aiActorSave
+							if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.ScriptCheckpoint == nil || saved.Floor != 5000 || saved.Gold != before-cost {
+								t.Fatal("missing paid landing snapshot")
+							}
+							cp := saved.ScriptCheckpoint
+							if cp.Resident == nil || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].PC != r.script.pc {
+								t.Fatalf("paid cursor mismatch at %d", r.script.pc)
+							}
+							if !w.suspendResidentScript(e, "飞行后暂停") {
+								t.Fatal("pause")
+							}
+							r.scriptCheckpoint = cp
+							if !w.resumeResidentScript(e) || r.script == nil || r.script.entryID != p.ID {
 								t.Fatal("lost paid flight")
 							}
 							resumed = true
