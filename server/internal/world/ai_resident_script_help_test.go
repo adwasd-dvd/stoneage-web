@@ -10,7 +10,7 @@ import (
 )
 
 func TestScriptHelpInterpreter(t *testing.T) {
-	for _, tc := range []string{"button", "path-check", "walk-keep", "walk-check", "timeout", "declined", "disabled", "walk", "walk-reserved", "walk-moved", "full", "stale", "cancelled", "cooldown", "budget", "planning"} {
+	for _, tc := range []string{"button", "path-check", "walk-keep", "walk-check", "timeout", "declined", "disabled", "walk", "walk-reserved", "walk-moved", "full", "stale", "moved-after-reply", "cancelled", "cooldown", "budget", "planning"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
 			defer func() {
@@ -24,7 +24,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 			var now time.Time
 			var gold int
 			retryWalk := tc == "walk" || tc == "walk-reserved"
-			walk := retryWalk || tc == "walk-moved" || tc == "walk-keep" || tc == "walk-check" || tc == "stale" || tc == "cancelled"
+			walk := retryWalk || tc == "walk-moved" || tc == "walk-keep" || tc == "walk-check" || tc == "stale" || tc == "moved-after-reply" || tc == "cancelled"
 			w.Do(func() {
 				p, actor, program := sharedAssistResidentFixture(t, w)
 				e = actor
@@ -135,6 +135,13 @@ func TestScriptHelpInterpreter(t *testing.T) {
 			m.reply <- "{\"goal\":\"" + reply + "\"}"
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
+				if tc == "moved-after-reply" {
+					if run.help == nil || run.help.choice != "retry" ||
+						w.aiActors.scriptHelp.Choices.Retryable != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1}) {
+						t.Fatal("expected a delivered retry before interpreter revalidation")
+					}
+					e.x++
+				}
 				if e.aiActor.resident.script != nil {
 					w.stepResidentScript(e)
 				}
@@ -178,6 +185,9 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					counts = &groups.Retryable
 				}
 				counts.Requested = 1
+				if walk && reply == "retry" {
+					counts.ModelRetry = 1
+				}
 				if retryWalk || tc == "walk-moved" {
 					counts.Retry = 1
 					counts.Executed = 1
@@ -272,6 +282,9 @@ func TestScriptHelpMapWait(t *testing.T) {
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				w.stepResidentScript(e)
+				if got := w.aiActors.scriptHelp.Choices.Path; got.ModelRetry != 0 || got.Retry != 0 {
+					t.Errorf("diagnosis-only wait counted a retry: %+v", got)
+				}
 				got := w.aiActors.scriptHelp.Resident
 				if got.Requested != 1 || got.Selected != 0 || got.Executed != 0 || got.Advanced != 0 {
 					t.Error(got)

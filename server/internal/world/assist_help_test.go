@@ -492,7 +492,7 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		if r.sharedAssistHandback.reason != assistReasonPath || r.sharedAssistHandback.id != task.training.destination.program.ID {
 			t.Error("planner did not receive the original route failure")
 		}
-		if got := w.aiActors.scriptHelp.ResidentPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1, Executed: 1}) {
+		if got := w.aiActors.scriptHelp.ResidentPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1}) {
 			t.Errorf("resident route choices %+v", got)
 		}
 		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
@@ -781,6 +781,15 @@ func TestScriptHelpExternalArrivalDoesNotAdvance(t *testing.T) {
 }
 
 func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
+	testScriptHelpActivityWalk(t, false)
+}
+
+func TestScriptHelpPlayerMovedBeforeRetryReply(t *testing.T) {
+	testScriptHelpActivityWalk(t, true)
+}
+
+func testScriptHelpActivityWalk(t *testing.T, moveBeforeReply bool) {
+	t.Helper()
 	w, _, id, program, now := gapPlayer(t, "activity-walk")
 	var m scriptHelpModel
 	var cmd proto.AssistHelp
@@ -817,7 +826,22 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 	if facts := nextScriptHelpFacts(t, m); facts.PathRecheck != plainWalkRecheck {
 		t.Fatalf("player walk facts: %+v", facts)
 	}
+	if moveBeforeReply {
+		w.Do(func() { w.players[id].x++ })
+	}
 	m.reply <- `{"goal":"retry"}`
+	if moveBeforeReply {
+		waitActorCondition(t, w, func() bool { return w.players[id].assistTask.help.request == nil })
+		w.Do(func() {
+			e := w.players[id]
+			status := w.aiActors.scriptHelp
+			if status.PlayerPaths.WithRetry != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1}) ||
+				status.Player != (ScriptHelpStats{Requested: 1}) || e.assistTask.state != "paused" || e.char.Gold != 100000 {
+				t.Errorf("stale retry changed player state or counters: %+v", status)
+			}
+		})
+		return
+	}
 	waitActorCondition(t, w, func() bool {
 		q := w.players[id].assistTask.help.request
 		return q != nil && q.previewID != ""
@@ -825,11 +849,11 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 	w.Do(func() {
 		cmd.PreviewID = w.players[id].assistTask.help.request.previewID
 		got := w.aiActors.scriptHelp.PlayerPaths.WithRetry
-		if got != (interpreterChoiceCounts{Requested: 1, Retry: 1}) {
+		if got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1}) {
 			t.Errorf("preview %+v", got)
 		}
 		wire, err := json.Marshal(got)
-		if err != nil || !strings.Contains(string(wire), `"executed":0`) || !strings.Contains(string(wire), `"advanced":0`) {
+		if err != nil || !strings.Contains(string(wire), `"model_retry":1`) || !strings.Contains(string(wire), `"executed":0`) || !strings.Contains(string(wire), `"advanced":0`) {
 			t.Errorf("missing explicit preview counters: %s (%v)", wire, err)
 		}
 	})
@@ -839,7 +863,7 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 		e := w.players[id]
 		task := e.assistTask
 		goal, route := task.goal, task.route
-		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1, Executed: 1}) {
+		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1}) {
 			t.Errorf("confirmed %+v", got)
 		}
 		for range 20 {
@@ -851,7 +875,7 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		}
 		stats := w.aiActors.scriptHelp.Player
-		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1, Executed: 1, Advanced: 1}) {
+		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1, Advanced: 1}) {
 			t.Errorf("walk outcomes %+v", got)
 		}
 		if !goal.reached(e.x, e.y) || stats.Executed != 1 || stats.Advanced != 1 || task.help.progress != nil {

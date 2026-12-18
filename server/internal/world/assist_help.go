@@ -269,14 +269,16 @@ type scriptHelpSkips struct {
 }
 
 // Separate a diagnosis-only offer from declining an available retry.
-// Count choices only after the original frame and current plan match.
+// ModelRetry counts decoded retry replies for an offered retry, even if
+// the task has changed. Keep, Check and Retry require successful revalidation.
 type interpreterChoiceCounts struct {
-	Requested uint64 `json:"requested"`
-	Keep      uint64 `json:"keep"`
-	Check     uint64 `json:"check"`
-	Retry     uint64 `json:"retry"`
-	Executed  uint64 `json:"executed"`
-	Advanced  uint64 `json:"advanced"`
+	ModelRetry uint64 `json:"model_retry"`
+	Requested  uint64 `json:"requested"`
+	Keep       uint64 `json:"keep"`
+	Check      uint64 `json:"check"`
+	Retry      uint64 `json:"retry"`
+	Executed   uint64 `json:"executed"`
+	Advanced   uint64 `json:"advanced"`
 }
 
 type interpreterChoices struct {
@@ -652,6 +654,11 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 			w.aiActors.modelUsage.tokens(w.now(), aiModelKindScriptHelp, usage)
 			if actor != nil && actor.entity == e {
 				actor.planning = false
+			}
+			// Use the original offer, before either executor can discard a
+			// stale reply. Only this callback counts the model response.
+			if q.choices != nil && reply.Goal == "retry" && slices.Contains(q.plan.Options, "retry") {
+				q.choices.ModelRetry++
 			}
 			settle(reply.Goal, timedOut)
 		})

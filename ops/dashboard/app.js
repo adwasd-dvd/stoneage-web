@@ -320,18 +320,26 @@ function scriptHelpCards(lines) {
       if (advanced > row.advanced || row.advanced - advanced > row.executed - executed ||
           row.executed - executed > row.selected - retry) continue;
       groups.forEach((g, i) => {
-        if (g?.retry) outcomes[i].push(g);
+        if (g?.requested && specs[i][3]) outcomes[i].push(g);
       });
     }
     return buckets.map((rows, i) => {
       const [, , label, retry] = specs[i];
-      const results = outcomes[i];
+      // A returned retry may still be pending or stale. Keep old lines
+      // without reply counts separate and never infer a missing zero.
+      const replies = outcomes[i].filter(g => count(g.model_retry) && g.retry <= g.model_retry &&
+        g.model_retry <= g.requested - g.keep - g.check);
+      const model = replies.length ? label + "回复（" + replies.length + "/" + lines.length + " 线）请求 " +
+        sum(replies, "requested") + "，模型返回重试 " + sum(replies, "model_retry") +
+        "，复核通过 " + sum(replies, "retry") + "，引擎执行 " + sum(replies, "executed") +
+        "，越过原步 " + sum(replies, "advanced") + "。" : "";
+      const results = outcomes[i].filter(g => g.model_retry === undefined && g.retry);
       const progress = results.length ? label + "重试结果" +
         "（" + results.length + "/" + lines.length + " 线）选重试 " + sum(results, "retry") +
         "，引擎执行 " + sum(results, "executed") + "，越过原步 " + sum(results, "advanced") + "。" : "";
       return !rows.length ? "" : label + (retry ? "可重试" : "") + "（" + rows.length + "/" + lines.length + " 线）请求 " +
         sum(rows, "requested") + "，复核后维持 " + sum(rows, "keep") + "、检查 " + sum(rows, "check") +
-        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。" + progress;
+        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。" + model + progress;
     }).join("");
   }
   function playerEntry() {

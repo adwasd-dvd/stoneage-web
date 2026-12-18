@@ -83,8 +83,19 @@ const paths = (shared, direct) => ({
   player_paths:{with_retry:shared}, resident_paths:{with_retry:shared},
   interpreter_choices:{path_with_retry:direct},
 });
+const returned = (model_retry, more) => ({...path(0, 0), retry:0, model_retry, ...more});
 const twice = {...done, requested:2, valid:2, selected:2, executed:2};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(pending, {...idle, requested:2}, paths(returned(1), returned(0))),
+    line(done, twice, paths(returned(1, path(1, 1)), returned(1, path(1, 0)))),
+    line(done, done, paths(path(1, 1))), // predates model reply counts
+    line(done, done, paths(returned(0, path(1, 1)))), // more adoptions than replies
+    line(pending, pending, paths(returned(true))),
+    line(pending, pending, paths(returned(2))),
+    line({...idle, requested:1, valid:1}, idle, paths(returned(1, {check:1}))),
+    line(done, idle, paths(returned(1, {...path(1, 1), advanced:2}))),
+  ]),
   scriptHelpCards([
     line(preview, {...twice, executed:1}, paths(path(0, 0), path(1, 1))),
     line(done, twice, paths(path(1, 1), path(1, 0))),
@@ -223,8 +234,12 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        for card in (player_reply, resident_reply):
+            self.assertIn("共享辅助路径回复（2/8 线）请求 2，模型返回重试 2，复核通过 1，引擎执行 1，越过原步 1", card)
+        self.assertIn("解释器路径回复（2/8 线）请求 2，模型返回重试 1，复核通过 1，引擎执行 1，越过原步 0", resident_reply)
+        self.assertNotIn("模型返回重试", player_retry + resident_retry)
         self.assertIn("共享辅助路径重试结果（2/9 线）选重试 2，引擎执行 1，越过原步 1", player_retry)
         self.assertNotIn("解释器路径", player_retry)
         self.assertIn("共享辅助路径重试结果（3/9 线）选重试 3，引擎执行 2，越过原步 1", resident_retry)
