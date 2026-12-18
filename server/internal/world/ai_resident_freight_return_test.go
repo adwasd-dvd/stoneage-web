@@ -179,6 +179,8 @@ func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t,
 
 func TestResidentFreightAfterForage(t *testing.T) { testFreightHero(t, false, "forage") }
 
+func TestResidentFreightReselectedAfterExpiry(t *testing.T) { testFreightHero(t, false, "expired") }
+
 func testFreightHero(t *testing.T, earnShell bool, timing string) {
 	t.Helper()
 	w, _, game := setup(t)
@@ -227,6 +229,53 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		bid := residentBid{Goal: "quest", Quest: id, Script: p.ID}
 		r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
 		w.runResidentScoredAction(e, bid)
+		if timing == "expired" {
+			r.nextFreight = now.Add(residentBlockFillerWindow)
+			w.observeResidentWorkLedger(e)
+			b := r.workLedger.block("script:" + p.ID)
+			if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "forage" {
+				t.Error("expected initial forage")
+				return
+			}
+			b.Failures = 6
+			b.RetryAfter = b.At.Add(residentBlockRetry(b.Failures))
+			b.Filler.Tries = residentBlockFillerTries
+			retry := b.RetryAfter
+			*now = b.Filler.Until
+			raw, err := json.Marshal(r.workLedger)
+			var restored residentWorkLedger
+			if err != nil || json.Unmarshal(raw, &restored) != nil {
+				t.Error("ledger reload")
+				return
+			}
+			r.workLedger, r.earnGoal, r.intent = &restored, nil, residentIntent{}
+			w.observeResidentWorkLedger(e)
+			b = restored.block("script:" + p.ID)
+			if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "forage" || b.filling(*now) {
+				t.Error("an expired filler must not restart from storage alone")
+				return
+			}
+			r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+			w.runResidentScoredAction(e, bid)
+			w.observeResidentWorkLedger(e)
+			if w.residentFareBlock(e) != b || !w.residentFreightScriptReady(e) || b.Filler == nil || b.Filler.Bid.Goal != "forage" || b.filling(*now) || e.char.Gold != 7000 {
+				t.Error("must decline an open desk when the destination will be closed")
+				return
+			}
+			*now = time.Unix(saEra+saDay+3700, 0)
+			w.observeResidentWorkLedger(e)
+			if b.filling(*now) {
+				t.Error("stale order was reused next morning")
+				return
+			}
+			r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+			w.runResidentScoredAction(e, bid)
+			w.observeResidentWorkLedger(e)
+			if !b.RetryAfter.Equal(retry) || b.Failures != 6 || b.Filler == nil || b.Filler.Bid.Goal != "freight" {
+				t.Errorf("reselection failed: fare=%t ready=%t retry unchanged=%t", w.residentFareBlock(e) == b, w.residentFreightScriptReady(e), b.RetryAfter.Equal(retry))
+				return
+			}
+		}
 		if timing == "forage" {
 			r.nextFreight = now.Add(residentBlockFillerGap)
 			w.observeResidentWorkLedger(e)
