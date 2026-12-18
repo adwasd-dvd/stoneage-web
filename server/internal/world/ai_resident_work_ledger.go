@@ -1088,6 +1088,9 @@ func (w *World) trackResumeQuest(e *entity, l *residentWorkLedger, res *resident
 		stats.Tracked++
 		if model {
 			stats.ModelForageTracked++
+			if res.peerFare {
+				w.aiActors.workLedgerStats.Model.PeerFare.Resumed++
+			}
 		}
 		return
 	}
@@ -1191,9 +1194,6 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			w.trackResumeQuest(e, l, res)
 			if res.modelHunt != nil {
 				stats.Model.ForageResumed++
-				if res.peerFare {
-					stats.Model.PeerFare.Resumed++
-				}
 				w.recordAIProfile(e.aiActor, "模型筹款", res.modelHunt.For+" · 已接回原任务")
 			}
 			l.Resume = nil

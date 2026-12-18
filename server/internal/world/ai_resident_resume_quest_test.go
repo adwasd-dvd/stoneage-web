@@ -52,7 +52,7 @@ func TestResidentResumeQuestProof(t *testing.T) {
 					res.Bid.Script = pinned.ID
 					res.modelHunt = &residentEarnGoal{}
 					res.peerFare = true
-					if tc.name == "model" {
+					if tc.name != "unrelated-model" {
 						bid := res.Bid
 						bid.fundedDispatch = res
 						r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}}
@@ -63,6 +63,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				w.observeResidentWorkLedger(e)
 				if l.clone().questProof.run != nil || w.aiActors.workLedgerStats.Resumed != 1 {
 					t.Error("snapshot leaked a run or handback was not counted once")
+				}
+				if got := w.aiActors.workLedgerStats.Model.PeerFare.Resumed; got != tc.model {
+					t.Errorf("peer fare handbacks %d, want %d", got, tc.model)
 				}
 				if len(w.aiActors.bbs.fareWitnesses) != 0 {
 					t.Fatal("published before completion")
