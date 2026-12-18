@@ -678,6 +678,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	p.revisit = nil // A new decision supersedes any earlier detour.
 	p.pending = q
 	input.Options = q.options
+	w.finalizeLedgerGoldFacts(e, q, input.LedgerPlanFacts)
 	input.LedgerPlanFailure = p.recentFailure
 	for _, b := range l.Blocked {
 		if !b.blocked(now) {

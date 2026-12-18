@@ -1064,36 +1064,42 @@ func (w *World) gateSaleDue(e *entity) bool {
 	}
 	for i := range r.workLedger.Blocked {
 		if b := &r.workLedger.Blocked[i]; b.modelFare == r.gateFare && !b.modelFunded && b.NeedGold == r.gateFare.Target {
-			offer, junk := w.gateForageOffer(e, r.circuit.marketFloor, false)
-			if offer.shop == nil {
-				return false
-			}
-			// The seller checks supplies first, then ordinary surplus.
-			// Include both in the prefilter. Only the per-slot replay
-			// below can confirm the fare, even if two quotes overlap.
-			gap := r.gateFare.Target - e.char.Gold
-			estimate := max(offer.total, offer.batchTotal)
-			if estimate < gap && !junk {
-				extra := w.residentJunkOffer(e, r.circuit.marketFloor, false)
-				estimate += max(extra.total, extra.batchTotal)
-			}
-			if estimate < gap {
-				return false
-			}
-			probe, bag := *e, *e.inv
-			probe.inv = &bag
-			for offer.shop != nil && offer.total > 0 && offer.count == bag[offer.slot].count() {
-				probe.char.Gold += offer.total
-				if probe.char.Gold >= r.gateFare.Target {
-					return true
-				}
-				bag[offer.slot] = nil
-				offer, _ = w.gateForageOffer(&probe, r.circuit.marketFloor, false)
-			}
-			return false
+			return w.surplusCoveringFare(e, r.gateFare.Target) > 0
 		}
 	}
 	return false
+}
+
+// Quote only the whole stacks needed to cover the fare, without selling them.
+func (w *World) surplusCoveringFare(e *entity, target int) int {
+	r := e.aiActor.resident
+	offer, junk := w.gateForageOffer(e, r.circuit.marketFloor, false)
+	if offer.shop == nil {
+		return 0
+	}
+	// The seller checks supplies first, then ordinary surplus.
+	// Include both in the prefilter. Only the per-slot replay
+	// below can confirm the fare, even if two quotes overlap.
+	gap := target - e.char.Gold
+	estimate := max(offer.total, offer.batchTotal)
+	if estimate < gap && !junk {
+		extra := w.residentJunkOffer(e, r.circuit.marketFloor, false)
+		estimate += max(extra.total, extra.batchTotal)
+	}
+	if estimate < gap {
+		return 0
+	}
+	probe, bag := *e, *e.inv
+	probe.inv = &bag
+	for offer.shop != nil && offer.total > 0 && offer.count == bag[offer.slot].count() {
+		probe.char.Gold += offer.total
+		if probe.char.Gold >= target {
+			return probe.char.Gold - e.char.Gold
+		}
+		bag[offer.slot] = nil
+		offer, _ = w.gateForageOffer(&probe, r.circuit.marketFloor, false)
+	}
+	return 0
 }
 
 // A resident waiting for a route can also be short of the cash for a

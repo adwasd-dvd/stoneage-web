@@ -21,10 +21,28 @@ type residentLedgerPlanningFacts struct {
 }
 
 type residentLedgerGoldFact struct {
-	Work      string `json:"work"`
-	Need      int    `json:"need"`
-	Shortfall int    `json:"shortfall"`
-	Forage    bool   `json:"forageAvailable"`
+	Work       string `json:"work"`
+	Need       int    `json:"need"`
+	Shortfall  int    `json:"shortfall"`
+	Forage     bool   `json:"forageAvailable"`
+	FareOption string `json:"fareFundingOption,omitempty"`
+	SaleQuote  int    `json:"wholeStackSaleQuoteCoveringGap,omitempty"`
+}
+
+// Only the bound fare receives automatic handoff after a forage dispatch.
+// A sale quote is neither cash on hand nor a guarantee of onward travel.
+func (w *World) finalizeLedgerGoldFacts(e *entity, q *residentLedgerPlanRequest, facts *residentLedgerPlanningFacts) {
+	const option = "action/forage//"
+	available := slices.Contains(q.options, option)
+	for i := range facts.GoldGaps {
+		g := &facts.GoldGaps[i]
+		g.Forage = available
+		g.FareOption, g.SaleQuote = "", 0
+		if available && q.hunt != nil && q.hunt.key == g.Work && q.hunt.fare.Target == g.Need && g.Shortfall > 0 && g.Need-e.char.Gold == g.Shortfall {
+			g.FareOption = option
+			g.SaleQuote = w.surplusCoveringFare(e, g.Need)
+		}
+	}
 }
 
 type residentLedgerScriptFact struct {
