@@ -78,7 +78,8 @@ type residentWorkBlock struct {
 	fundSearches   int
 	nextFundSearch time.Time
 	freightFunded  bool
-	earnStartUntil time.Time         // selected script awaiting its first purchase
+	earnStartUntil time.Time // selected script awaiting its first purchase
+	huntRechecked  bool
 	lastHuntGap    int               // Unfunded at expiry, only for this block in this life.
 	modelFare      *residentEarnGoal // Identifies one model-selected trip, never saved.
 	peerFare       bool
@@ -370,7 +371,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
-	b.lastHuntGap = 0
+	b.lastHuntGap, b.huntRechecked = 0, false
 	b.modelFare, b.modelFunded, b.modelEarned, b.peerFare = nil, false, false, false
 	b.earnStartUntil, b.earnQuest = time.Time{}, ""
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}

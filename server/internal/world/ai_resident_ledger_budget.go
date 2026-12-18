@@ -28,6 +28,7 @@ type ledgerGapRetry struct {
 
 func (p *residentLedgerPlanState) clearQueuedPlan() {
 	p.waitedForIntent = false
+	p.huntRefresh = nil
 	p.events, p.triggers, p.refresh, p.gapRetry = 0, nil, nil, nil
 }
 

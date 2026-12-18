@@ -1239,6 +1239,15 @@ func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedg
 // callback before draining the inbox on the world goroutine.
 func dispatchLedgerChoice(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string, beforeApply func(*residentLedgerPlanRequest)) bool {
 	t.Helper()
+	// The first resident enabled planning without a brain. Start this
+	// controlled request after the simulated retry gate opens.
+	l.planner.next = w.now()
+	l.planner.queue(ledgerPlanBlocked, w.now())
+	return dispatchQueuedLedgerChoice(t, w, e, l, model, option, beforeApply)
+}
+
+func dispatchQueuedLedgerChoice(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string, beforeApply func(*residentLedgerPlanRequest)) bool {
+	t.Helper()
 	brain := NewAIDialogue(model, fishingVillage, "", "").NewActorBrain()
 	previous := w.aiActors.brain
 	w.UseAIActorBrain(brain)
@@ -1247,10 +1256,6 @@ func dispatchLedgerChoice(t *testing.T, w *World, e *entity, l *residentWorkLedg
 	gold := e.char.Gold
 	stats := &w.aiActors.workLedgerStats.Model
 	calls, blocked, dispatched := stats.Calls, stats.Blocked, stats.Dispatched
-	// The first resident enabled planning without a brain. Start this
-	// controlled request after the simulated retry gate opens.
-	l.planner.next = w.now()
-	l.planner.queue(ledgerPlanBlocked, w.now())
 	if w.stepResidentLedgerPlanner(e) || l.planner.pending == nil || stats.Calls != calls+1 || stats.Blocked != blocked+1 {
 		t.Errorf("expected one pending blocked planner request, calls=%d blocked=%d budget=%d pending=%t", stats.Calls, stats.Blocked, stats.Budget, l.planner.pending != nil)
 		return false
