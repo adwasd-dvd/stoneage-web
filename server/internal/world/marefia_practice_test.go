@@ -25,13 +25,23 @@ func setPracticeClock(w *World, at *time.Time) {
 	}
 }
 
-func TestResidentMarefiaFirstPractice(t *testing.T) { residentFirstPractice(t, false) }
-func TestResidentMarefiaPaidReturn(t *testing.T)    { residentFirstPractice(t, true) }
-func residentFirstPractice(t *testing.T, paidReload bool) {
+func TestResidentMarefiaFirstPractice(t *testing.T) { residentFirstPractice(t, savedPoints) }
+func TestResidentMarefiaPaidReturn(t *testing.T)    { residentFirstPractice(t, paidReturn) }
+
+type quarryScenario int
+
+const (
+	savedPoints quarryScenario = iota
+	paidReturn
+	noSavings
+)
+
+func TestResidentMarefiaQuarryBudget(t *testing.T) { residentFirstPractice(t, noSavings) }
+func residentFirstPractice(t *testing.T, scenario quarryScenario) {
 	for _, tc := range []struct{ fixed, visitor, walk, loss bool }{
 		{}, {fixed: true}, {walk: true}, {walk: true, fixed: true}, {walk: true, visitor: true}, {walk: true, loss: true},
 	} {
-		if paidReload && (!tc.walk || tc.fixed || tc.loss || tc.visitor) {
+		if scenario != savedPoints && (!tc.walk || tc.fixed || tc.loss || tc.visitor) {
 			continue
 		}
 		fixed := tc.fixed
@@ -411,12 +421,12 @@ func residentFirstPractice(t *testing.T, paidReload bool) {
 			t.Fatal("lost Katan cap", tc)
 		}
 		if !fixed && !tc.loss {
-			practiceAfterKatan(t, after, landed, mmSlot, tc.visitor, paidReload)
+			practiceAfterKatan(t, after, landed, mmSlot, tc.visitor, scenario)
 		}
 	}
 }
 
-func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, walk, paidReload bool) {
+func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, walk bool, scenario quarryScenario) {
 	t.Helper()
 	p := landed.aiActor
 	if _, err := after.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
@@ -864,9 +874,9 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if m := e2.pets.Pets[mmSlot]; m == nil || m.Owner != e2.char.ID || m.Level != 30 || m.LimitLevel != 35 {
 		t.Fatal("lost resident 30/35")
 	}
-	testResidentKelReturn(t, again, e2, mmSlot, paidReload)
+	testResidentKelReturn(t, again, e2, mmSlot, scenario)
 }
-func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidReload bool) {
+func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario quarryScenario) {
 	if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}
@@ -1222,6 +1232,12 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 			if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
 				t.Fatal("missing practice departure", trip.cap, leg)
 			}
+			if scenario == noSavings && trip.cap == 60 {
+				if !localTraining || m.LimitLevel != 60 || w.airportFeatherSlot(e) < 0 {
+					t.Fatal("lost local fallback", e.floor, m.LimitLevel)
+				}
+				return
+			}
 			if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 {
 				weak := *e
 				weak.char.Level = w.game.Battle.Enemies[1003].LvMax - 1
@@ -1335,7 +1351,16 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 		if trip.walk == mmPool {
 			steps = 60000
 		}
+		var localTraining bool
 		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
+			if scenario == noSavings && trip.cap == 60 && woke {
+				if w.airportFeatherSlot(e) < 0 || w.hasItem(e, quarryArmour) || e.floor >= 30301 && e.floor <= 30307 {
+					t.Fatal("unfunded departure or lost ticket", i, e.floor)
+				}
+				if e.floor == fishingOutskirts {
+					localTraining = true
+				}
+			}
 			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-4000-375-15*75 {
 				forestStocked = true
 			}
@@ -1350,7 +1375,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					stocked = true
 				}
 			}
-			if trip.cap == 60 && paidReload {
+			if trip.cap == 60 && scenario == paidReturn {
 				if e.floor == 31301 && !reloaded {
 					now = now.Add(time.Hour)
 					w, e = reloadPracticeResident(t, w, e, &now)
@@ -1421,7 +1446,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 				}
 				trace("reload")
 				if trip.cap == 60 {
-					if paidReload || !crossed || !stocked || !trained || !w.hasItem(e, 13064) {
+					if scenario == paidReturn || !crossed || !stocked || !trained || !w.hasItem(e, 13064) {
 						t.Fatal("unstaged practice", trained, crossed, stocked)
 					}
 					// A fully healed team still risks a knockout before the first escape.
@@ -1472,6 +1497,20 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					if w.marefiaQuarryArmour(&counter, available) != offer {
 						t.Fatal("no viable armour")
 					}
+					for _, floor := range []int{counter.floor, fishingOutskirts} {
+						outside := counter
+						outside.floor = floor
+						if !w.reserveQuarryFeather(&outside, ticket) {
+							t.Fatal("lost reservation", floor)
+						}
+						extra := *bag[ticket]
+						extra.Pile = 2
+						bag[ticket] = &extra
+						if w.reserveQuarryFeather(&outside, ticket) || extra.Pile != 2 {
+							t.Fatal("spare ticket blocked or consumed")
+						}
+						bag[ticket] = probe.inv[ticket]
+					}
 					bag[ticket] = nil
 					if w.marefiaQuarryArmour(&counter, available) != nil {
 						t.Fatal("lost ticket")
@@ -1482,7 +1521,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					}
 					// Simulate prior savings, never supply the item or force
 					// an exchange, a return to town or a pet choice.
-					r.training.points += 1200
+					if scenario == savedPoints {
+						r.training.points += 1200
+					}
 					itemSpendBefore = r.ledger.ItemSpent
 				}
 				woke = true
@@ -1541,6 +1582,12 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					}
 				}
 			}
+		}
+		if scenario == noSavings && trip.cap == 60 {
+			if !localTraining || m.LimitLevel != 60 || w.airportFeatherSlot(e) < 0 {
+				t.Fatal("lost local fallback", e.floor, m.LimitLevel)
+			}
+			return
 		}
 		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 && !challenged {
 			t.Fatal("missed mine guard approach")

@@ -36,7 +36,16 @@ func (w *World) quarryCustomer(e *entity) *Pet {
 	if r.returning || r.defeats > 0 || r.sharedAssist != nil || e.assistTask != nil || w.residentTripCommitment(e) != "" {
 		return nil
 	}
+	return w.quarryTraveller(e)
+}
+
+// A training shortcut is offered both in town and just outside the gate.
+// Only the counter needs the resident to still be in town.
+func (w *World) quarryTraveller(e *entity) *Pet {
 	m := cappedQuarryPet(e)
+	if m == nil {
+		return nil
+	}
 	trip := fordTripFor(60)
 	if !trip.allowed(e) || trip.ticket(w, e) < 0 || w.mmCaveGate() == nil || w.pickSceneryPet(e, 60, 31901, true).pet != m || !w.marefiaRouteReady(e, mmQuarryFull, 5000, 31901) {
 		return nil
@@ -122,4 +131,18 @@ func (w *World) stepQuarryExchange(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// Keep one usable ticket for the cap raise, including on the next
+// training decision just outside the village. Ignore unusable copies.
+func (w *World) reserveQuarryFeather(e *entity, slot int) bool {
+	if e.inv[slot].ID != 13065 || !w.aiActors.adaptiveTraining || !w.aiActors.expeditions || !w.quarryGoalAllowed(e) || w.quarryTraveller(e) == nil || w.airportFeatherSlot(e) != slot {
+		return false
+	}
+	after := afterPracticeFlight(e, slot, 5000, 45, 53)
+	return w.airportFeatherSlot(&after) < 0
+}
+
+func (w *World) quarryTrainingUnsafe(e *entity) bool {
+	return w.aiActors.adaptiveTraining && w.aiActors.expeditions && cappedQuarryPet(e) != nil && w.quarryGoalAllowed(e) && w.quarryRisk(e) != 0
 }
