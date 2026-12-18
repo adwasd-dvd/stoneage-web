@@ -211,7 +211,7 @@ func TestResidentStockReturn(t *testing.T) {
 					if e.char.Gold < before && floor == fishingVillage {
 						paid += before - e.char.Gold
 					}
-					if e.floor == 500 {
+					if e.floor == 500 && r.script == nil {
 						break
 					}
 				}
@@ -221,6 +221,11 @@ func TestResidentStockReturn(t *testing.T) {
 				var want uint64
 				if model {
 					want = 1
+				}
+				// Observe the actual interpreter end, including the tick after landing.
+				proof := w.aiActors.workLedgerStats.ResumeQuests
+				if proof.Tracked != 1 || proof.Completed != 1 || proof.ModelForageTracked != want || proof.ModelForageCompleted != want {
+					t.Errorf("hero island handback proof %+v, model want %d, active %t", proof, want, r.script != nil)
 				}
 				if m.ForageTrips != want || m.ForageFunded != want || m.ForageResumed != want {
 					t.Error("incorrect attribution")
