@@ -94,5 +94,5 @@ func (w *World) stepLedgerWithdrawal(e *entity, l *residentWorkLedger) bool {
 }
 
 func (q residentLedgerSupplyQuote) sameSource(o residentLedgerSupplyQuote) bool {
-	return q.fact == o.fact && q.at.Equal(o.at) && q.pool == o.pool && q.counter == o.counter && q.remedy.npc == o.remedy.npc
+	return (q.fact.Method != remedyWithdraw || q.sameGuide(o) && q.resumeUntil.Equal(o.resumeUntil)) && q.fact == o.fact && q.at.Equal(o.at) && q.pool == o.pool && q.counter == o.counter && q.remedy.npc == o.remedy.npc
 }
