@@ -35,7 +35,24 @@ const (
 	savedPoints quarryScenario = iota
 	paidReturn
 	noSavings
+	liveLedger
 )
+
+func TestResidentMarefiaQuarryLedger(t *testing.T) { residentFirstPractice(t, liveLedger) }
+
+func (scenario quarryScenario) unfunded() bool {
+	return scenario == noSavings || scenario == liveLedger
+}
+
+func (scenario quarryScenario) resumeLedger(t *testing.T, w *World) {
+	t.Helper()
+	if scenario == liveLedger {
+		if w.aiActors.profiles[aiCompanionProfiles].resident.ledger.Score == nil {
+			t.Fatal("missing saved behavior score before v2 startup")
+		}
+		w.EnableResidentScoreV2()
+	}
+}
 
 func TestResidentMarefiaQuarryBudget(t *testing.T) { residentFirstPractice(t, noSavings) }
 func residentFirstPractice(t *testing.T, scenario quarryScenario) {
@@ -100,6 +117,15 @@ func residentFirstPractice(t *testing.T, scenario quarryScenario) {
 			e.setEventDone(4)
 			e.setEventDone(69)
 			e.setEventNow(70)
+			if scenario == liveLedger {
+				// Start at the fixture's level. Do not award 79 artificial level-ups.
+				p.char = e.char
+				w.EnableResidentScoreV2()
+				if r := p.resident; r.ledger.Score == nil || r.netPoints() != residentScoreStart || r.ledger.Score.Level != e.char.Level {
+					t.Error("unexpected opening balance", r.netPoints())
+					return
+				}
+			}
 			battles, last := 0, 0
 			training, ready, walking := false, false, false
 			for i := 0; i < 14000; i++ {
@@ -186,6 +212,7 @@ func residentFirstPractice(t *testing.T, scenario quarryScenario) {
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
 		}
+		scenario.resumeLedger(t, next)
 		profile := next.aiActors.profiles[aiCompanionProfiles]
 		e := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
 		if !next.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[2] == nil || e.pets.Pets[2].TempNo != veteran {
@@ -348,6 +375,7 @@ func residentFirstPractice(t *testing.T, scenario quarryScenario) {
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 					t.Fatal(err)
 				}
+				scenario.resumeLedger(t, w)
 				if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 					t.Fatal(err)
 				}
@@ -407,6 +435,7 @@ func residentFirstPractice(t *testing.T, scenario quarryScenario) {
 		if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
 		}
+		scenario.resumeLedger(t, after)
 		p := after.aiActors.profiles[aiCompanionProfiles]
 		landed := after.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 		if landed.floor != 1400 || landed.x != 72 || landed.y != 107 || !after.hasItem(landed, 19624) || landed.pets.Battle != 2 || landed.pets.Pets[2] == nil || landed.pets.Pets[2].TempNo != veteran {
@@ -515,6 +544,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if err := reload.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
+	scenario.resumeLedger(t, reload)
 	pr := reload.aiActors.profiles[aiCompanionProfiles]
 	back := reload.placeAIActor(pr, pr.char.Floor, pr.char.X, pr.char.Y)
 	if q := back.pets.Pets[mmSlot]; q == nil || q.TempNo != transPetRebel || q.Owner != back.char.ID || q.Level != 20 || q.LimitLevel != 20 || back.pets.Battle != 2 || !reload.hasItem(back, 19624) {
@@ -571,6 +601,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if err := end.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
+	scenario.resumeLedger(t, end)
 	profile := end.aiActors.profiles[aiCompanionProfiles]
 	arrived := end.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
 	if q := arrived.pets.Pets[mmSlot]; arrived.floor != 1200 || q == nil || q.Owner != arrived.char.ID || q.TempNo != transPetRebel || q.Level != 20 || q.LimitLevel != 25 || arrived.pets.Battle != 2 || !end.hasItem(arrived, 19624) {
@@ -648,6 +679,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
+	scenario.resumeLedger(t, last)
 	done := last.aiActors.profiles[aiCompanionProfiles]
 	e := last.placeAIActor(done, done.char.Floor, done.char.X, done.char.Y)
 	if q := e.pets.Pets[mmSlot]; e.floor != home.Floor || e.x != home.X || e.y != home.Y || q == nil || q.Level != 25 || q.LimitLevel != 25 || q.TempNo != transPetRebel || q.Owner != e.char.ID || e.pets.Battle != 2 || !last.hasItem(e, 19624) || !strings.Contains(last.residentMarefiaPlan(e), "5542") {
@@ -691,6 +723,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
 				t.Fatal(err)
 			}
+			scenario.resumeLedger(t, last)
 			if _, err := last.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 				t.Fatal(err)
 			}
@@ -738,6 +771,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
+	scenario.resumeLedger(t, saved)
 	final := saved.aiActors.profiles[aiCompanionProfiles]
 	saved.startAIResident(final)
 	re := final.entity
@@ -800,6 +834,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
 				t.Fatal(err)
 			}
+			scenario.resumeLedger(t, saved)
 			if _, err := saved.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 				t.Fatal(err)
 			}
@@ -866,6 +901,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if err := again.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
+	scenario.resumeLedger(t, again)
 	actor := again.aiActors.profiles[aiCompanionProfiles]
 	again.startAIResident(actor)
 	e2 := actor.entity
@@ -1143,6 +1179,12 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	for _, trip := range fordTrips[1:] {
 		site := trip.site()
 		spare := 0
+		// With the v2 balance the resident can exchange for a pet at level 50.
+		// It reaches Qinui with three fewer potions and buys the difference in Ford.
+		qinuiHP := 14
+		if scenario == liveLedger {
+			qinuiHP = 11
+		}
 		if trip.cap == 50 {
 			r := e.aiActor.resident
 			old, until := r.lastScript, r.lastScriptUntil
@@ -1161,7 +1203,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 				t.Fatal("lost Qinui supplies", e.char.Gold)
 			}
 		} else if trip.cap == 60 {
-			if e.floor != 6000 || w.countItem(e, 13065) != 0 || w.countItem(e, 1501) != 14 || w.hasItem(e, 1512) || e.char.Gold != 12765 {
+			if e.floor != 6000 || w.countItem(e, 13065) != 0 || w.countItem(e, 1501) != qinuiHP || w.hasItem(e, 1512) || e.char.Gold != 12765 {
 				t.Fatal("lost Qinui landing", e.floor, e.char.Gold)
 			}
 		} else if trip.cap >= 65 {
@@ -1348,7 +1390,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 		}
 		var localTraining bool
 		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
-			if scenario == noSavings && trip.cap == 60 && woke {
+			if scenario.unfunded() && trip.cap == 60 && woke {
 				if w.airportFeatherSlot(e) < 0 || w.hasItem(e, quarryArmour) || e.floor >= 30301 && e.floor <= 30307 {
 					t.Fatal("unfunded departure or lost ticket", i, e.floor)
 				}
@@ -1366,7 +1408,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 				if e.char.Gold == 12765-seaPassFare && !w.hasItem(e, 13065) {
 					crossed = true
 				}
-				if crossed && e.char.Gold == 12765-seaPassFare-3425 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 18 && w.countItem(e, 1512) == 3 {
+				if crossed && e.char.Gold == 12765-seaPassFare-3425-(14-qinuiHP)*75 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 18 && w.countItem(e, 1512) == 3 {
 					stocked = true
 				}
 			}
@@ -1589,8 +1631,17 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 				}
 			}
 		}
-		if scenario == noSavings && trip.cap == 60 {
-			if r := e.aiActor.resident; r.ledger.ItemSpent != itemSpendBefore || r.ledger.Spent != 10 || !slices.Equal(r.ledger.Items, []int{1222}) {
+		if scenario.unfunded() && trip.cap == 60 {
+			if scenario == liveLedger {
+				r := e.aiActor.resident
+				b := r.ledger.Score
+				if b == nil || b.ByKind[scorePetLevel] <= 0 || b.ByKind[scoreExplore] <= 0 ||
+					r.ledger.Spent != 50 || len(r.ledger.Entries) != 1 || r.ledger.Entries[0].Kind != "pet" ||
+					r.netPoints() != residentScoreStart+b.Points-r.ledger.Spent {
+					t.Fatal("missing score or exchange", r.netPoints(), r.ledger.Spent)
+				}
+				t.Log("quarry balance", r.netPoints(), r.ledger.Spent, b.ByKind, e.char.Gold)
+			} else if r := e.aiActor.resident; r.ledger.ItemSpent != itemSpendBefore || r.ledger.Spent != 10 || !slices.Equal(r.ledger.Items, []int{1222}) {
 				t.Fatal("unexpected spend during capped practice", r.ledger.Spent, r.ledger.Items)
 			}
 			if !localTraining || m.LimitLevel != 60 || w.airportFeatherSlot(e) < 0 {
@@ -1702,6 +1753,8 @@ func stageFinalPractice(t *testing.T, w *World, e *entity) {
 
 func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time) (*World, *entity) {
 	t.Helper()
+	v2 := w.aiActors.scoreV2
+	net, spent := e.aiActor.resident.netPoints(), e.aiActor.resident.ledger.Spent
 	w.removeAIActor(e.aiActor)
 	if !w.Flush(8 * time.Second) {
 		t.Fatal("save")
@@ -1712,6 +1765,12 @@ func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time)
 	setPracticeClock(w, clock)
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
+	}
+	if v2 {
+		liveLedger.resumeLedger(t, w)
+		if r := w.aiActors.profiles[aiCompanionProfiles].resident; r.netPoints() != net || r.ledger.Spent != spent {
+			t.Fatal("quarry balance changed on reload", net, spent, r.netPoints(), r.ledger.Spent)
+		}
 	}
 	if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
