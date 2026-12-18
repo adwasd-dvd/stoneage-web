@@ -20,10 +20,13 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 	} {
 		fixed := tc.fixed
 		w, db, g := setup(t)
+		// Advance one clock through the simulated logins. A new World must
+		// see the same instant when loading the saved resident.
+		now := time.Date(2026, time.December, 18, 2, 0, 0, 0, time.UTC)
 		var veteran int
 		loadSealLibrary(t, w, true)
 		w.Do(func() {
-			now, clock := w.now(), w.now
+			clock := w.now
 			defer func() { w.now = clock }()
 			w.now = func() time.Time { return now }
 			w.Rules.EncounterRate = 1
@@ -149,6 +152,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			t.Fatal("flush failed")
 		}
 		next := New(g, db, slog.Default(), 1)
+		next.now = func() time.Time { return now }
 		defer close(next.saves)
 		defer next.Flush(8 * time.Second)
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -190,8 +194,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		w.Rules.EncounterRate = 1
 		w.Rules.ShareExp = true
 		w.rnd = rand.New(rand.NewPCG(2097, 1))
-		now := w.now()
-		w.now = func() time.Time { return now }
+
 		var spirit *Pet
 		for _, m := range e.pets.Pets {
 			if m != nil && m.TempNo == transPetRebel {
@@ -308,6 +311,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					t.Fatal("wake flush")
 				}
 				w = New(g, db, slog.Default(), 1)
+				w.now = func() time.Time { return now }
 				defer close(w.saves)
 				defer w.Flush(8 * time.Second)
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -353,7 +357,9 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			e.stepTokens = StepBurst
 			now = now.Add(time.Second)
 			w.tickPlayerAssistTasks()
-			w.stepAIActors(now, true, false, false)
+			// tickPlayerAssistTasks may have opened the bridge fight. The loop
+			// above must observe it before the AI can win in a single turn.
+			w.stepAIActors(now, false, false, false)
 		}
 		if fixed != cleared || tc.visitor != bridgeWound || fixed != injured || (!tc.loss && guards != 1) || tc.loss && (!resumed || guards < 2) || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
@@ -363,6 +369,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			t.Fatal("Katan flush")
 		}
 		after := New(g, db, slog.Default(), 1)
+		after.now = func() time.Time { return now }
 		defer close(after.saves)
 		defer after.Flush(8 * time.Second)
 		if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -470,6 +477,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("flush")
 	}
 	reload := New(after.game, after.db, slog.Default(), 1)
+	reload.now = func() time.Time { return now }
 	defer close(reload.saves)
 	defer reload.Flush(8 * time.Second)
 	if err := reload.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -496,8 +504,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	reload.Rules.ShareExp = true
 	reload.Rules.EncounterRate = 1
 	reload.rnd = rand.New(rand.NewPCG(2116, 1))
-	now = reload.now()
-	reload.now = func() time.Time { return now }
+
 	spirit := back.pets.Pets[mmSlot]
 	picked := false
 	for i := 0; i < 6000 && spirit.LimitLevel == 20; i++ {
@@ -526,6 +533,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("Kel flush")
 	}
 	end := New(after.game, after.db, slog.Default(), 1)
+	end.now = func() time.Time { return now }
 	defer close(end.saves)
 	defer end.Flush(8 * time.Second)
 	if err := end.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -546,7 +554,6 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	end.Rules.ShareExp = true
 	end.Rules.EncounterRate = 1
 	end.rnd = rand.New(rand.NewPCG(2129, 1))
-	end.now = func() time.Time { return now }
 	end.healPets(arrived)
 	arrived.char.HP = end.stats(arrived).MaxHP
 	// Pack the onward solo feather with the Kel supplies, keeping room for drops.
@@ -603,6 +610,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("practice flush")
 	}
 	last := New(end.game, end.db, slog.Default(), 1)
+	last.now = func() time.Time { return now }
 	defer close(last.saves)
 	defer last.Flush(8 * time.Second)
 	if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -626,8 +634,6 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	last.healPets(e)
 	e.char.HP, e.char.MP = last.maxHPMP(e)
 	last.Rules.EncounterRate = 0
-	now = last.now()
-	last.now = func() time.Time { return now }
 	gold := e.char.Gold
 	mm = e.pets.Pets[mmSlot]
 	t.Log("airport departure", e.floor, e.x, e.y, gold, last.residentDiscretionaryGold(e), last.freeBagSlots(e), done.resident.intent.Goal)
@@ -694,6 +700,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("final airport flush")
 	}
 	saved := New(end.game, end.db, slog.Default(), 1)
+	saved.now = func() time.Time { return now }
 	defer close(saved.saves)
 	defer saved.Flush(8 * time.Second)
 	if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -724,8 +731,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		saved.addItem(re.inv, saved.newItem(saved.game.Items[1506]))
 	}
 	re.char.HP, re.char.MP = saved.maxHPMP(re)
-	now = saved.now()
-	saved.now = func() time.Time { return now }
+
 	mm = re.pets.Pets[mmSlot]
 	fights = 0
 	resumed := false
@@ -800,6 +806,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("Kalu flush")
 	}
 	again := New(end.game, end.db, slog.Default(), 1)
+	again.now = func() time.Time { return now }
 	defer close(again.saves)
 	defer again.Flush(8 * time.Second)
 	if err := again.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -1187,6 +1194,27 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if site.ticket(w, &partial) < 0 || w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
 			t.Fatal("missing return ticket", trip.cap)
 		}
+		// Trace actual drops, stacking and medicine use independently of the
+		// final full-bag assertion. Count occupied meat slots separately.
+		type supplies struct{ free, meat, stacks, hp, mp int }
+		inventoryState := func() supplies {
+			b := supplies{free: w.freeBagSlots(e), meat: w.countItem(e, 1238), hp: w.countItem(e, 1506), mp: w.countItem(e, 1513)}
+			for _, it := range e.inv[data.EquipSlots:] {
+				if it != nil && it.ID == 1238 {
+					b.stacks++
+				}
+			}
+			return b
+		}
+		previous := inventoryState()
+		trace := func(stage string) {
+			state := inventoryState()
+			if state != previous || stage != "step" {
+				t.Logf("cap=%d level=%d %s bag=%+v", trip.cap, m.Level, stage, state)
+				previous = state
+			}
+		}
+		trace("depart")
 		woke := false
 		var alloc [4]int
 		mineHurt, challenged := false, false
@@ -1203,6 +1231,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				e.char.HP = hp * 85 / 100
 				mineHurt = true
 			}
+			trace("step")
 			if !woke && e.floor == site.floor && m.Level == trip.cap && e.fight == nil {
 				if e.pets.Battle != slot {
 					t.Fatal("lost trainee before save")
@@ -1231,11 +1260,15 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				if m == nil || m.Level != trip.cap || m.LimitLevel != trip.cap || w.countItem(e, trip.item) != 1 {
 					t.Fatal("missing return", trip.cap)
 				}
+				if loaded := inventoryState(); loaded != previous {
+					t.Fatalf("cap=%d supplies changed at reload: before=%+v after=%+v", trip.cap, previous, loaded)
+				}
+				trace("reload")
 				woke = true
 				alloc = m.Alloc
 				t.Log("wake", trip.cap, e.aiActor.resident.intent.Goal, e.char.HP, e.char.MP)
 				if trip.cap == 65 && (w.freeBagSlots(e) != 0 || w.countItem(e, 1238) < 6) {
-					t.Fatal("expected meat-filled bag at wake")
+					t.Fatalf("expected meat-filled bag at wake, got %+v", inventoryState())
 				}
 			}
 			if e.floor == trip.dest {
