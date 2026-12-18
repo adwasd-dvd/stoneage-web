@@ -78,7 +78,24 @@ const split = (extra, part) => ({
   exchange_guide:part,
 });
 const mixedGuide = guide => ({...preview, requested:2, valid:2, selected:2, executed:1, advanced:1, guide});
+const path = (executed, advanced) => ({...offered, executed, advanced});
+const paths = (shared, direct) => ({
+  player_paths:{with_retry:shared}, resident_paths:{with_retry:shared},
+  interpreter_choices:{path_with_retry:direct},
+});
+const twice = {...done, requested:2, valid:2, selected:2, executed:2};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(preview, {...twice, executed:1}, paths(path(0, 0), path(1, 1))),
+    line(done, twice, paths(path(1, 1), path(1, 0))),
+    line(done, done, paths(offered)), // legacy, no outcomes
+    line(done, done, paths(path(1, undefined))),
+    line(done, done, paths(path(true, 1))),
+    line(done, done, paths(path(0, 1))),
+    line(done, twice, paths(path(1, 0), path(1, 1))), // player remainder impossible
+    line(idle, twice, paths(path(1, 1), path(1, 1))), // combined advances exceed total
+    line(idle, {...twice, executed:1}, {interpreter_choices:{path_with_retry:path(0, 0)}}),
+  ]),
   scriptHelpCards([
     line(mixedGuide(retry.guide), mixedGuide(fill.guide)),
     line(mixedGuide(done.guide), mixedGuide(undefined)),
@@ -206,8 +223,13 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("共享辅助路径重试结果（2/9 线）选重试 2，引擎执行 1，越过原步 1", player_retry)
+        self.assertNotIn("解释器路径", player_retry)
+        self.assertIn("共享辅助路径重试结果（3/9 线）选重试 3，引擎执行 2，越过原步 1", resident_retry)
+        self.assertIn("解释器路径重试结果（3/9 线）选重试 3，引擎执行 3，越过原步 2", resident_retry)
+        self.assertNotIn("重试结果", paths + interpreter)
         paired = "同线携任务攻略（1/4 线）请求 1，复核有效 1，选重试或补给 1，引擎执行 "
         self.assertIn(paired + "1，越过原步 1", no_guide_preview)
         self.assertIn(paired + "0，越过原步 0", no_guide_done)

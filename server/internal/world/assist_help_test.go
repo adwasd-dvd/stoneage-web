@@ -492,7 +492,7 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		if r.sharedAssistHandback.reason != assistReasonPath || r.sharedAssistHandback.id != task.training.destination.program.ID {
 			t.Error("planner did not receive the original route failure")
 		}
-		if got := w.aiActors.scriptHelp.ResidentPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1}) {
+		if got := w.aiActors.scriptHelp.ResidentPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1, Executed: 1}) {
 			t.Errorf("resident route choices %+v", got)
 		}
 		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
@@ -782,7 +782,10 @@ func TestScriptHelpExternalArrivalDoesNotAdvance(t *testing.T) {
 
 func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 	w, _, id, program, now := gapPlayer(t, "activity-walk")
+	var m scriptHelpModel
+	var cmd proto.AssistHelp
 	w.Do(func() {
+		m = useTestScriptHelp(w, t.Context())
 		e := w.players[id]
 		to := program.Contract.Produces.At.Anchor
 		route := activities.Route{Action: "walk", Floor: e.floor, At: to}
@@ -791,11 +794,7 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 		task.plan.ID = "walk-test"
 		e.assistTask = task
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
-		var stats ScriptHelpStats
-		q := &assistHelpRequest{stats: &stats, plan: w.assistHelpPlan(e, task), choice: "retry"}
-		if q.plan.PathRecheck != plainWalkRecheck {
-			t.Errorf("player walk facts: %+v", q.plan)
-		}
+		cmd.PauseID = task.help.pauseID
 		for _, mutate := range []func(*playerAssistTask){
 			func(a *playerAssistTask) { a.route.To = 200 },
 			func(a *playerAssistTask) { a.help.checkpoint.TargetFloor = 200 },
@@ -813,9 +812,35 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 		if portal.plainAssistWalk(e, task, task.help.checkpoint) {
 			t.Error("classified a warp as a plain walk")
 		}
-		if !w.applyAssistHelp(e, task, q) {
-			t.Error("no retry")
-			return
+	})
+	w.AssistHelp(id, cmd)
+	if facts := nextScriptHelpFacts(t, m); facts.PathRecheck != plainWalkRecheck {
+		t.Fatalf("player walk facts: %+v", facts)
+	}
+	m.reply <- `{"goal":"retry"}`
+	waitActorCondition(t, w, func() bool {
+		q := w.players[id].assistTask.help.request
+		return q != nil && q.previewID != ""
+	})
+	w.Do(func() {
+		cmd.PreviewID = w.players[id].assistTask.help.request.previewID
+		got := w.aiActors.scriptHelp.PlayerPaths.WithRetry
+		if got != (interpreterChoiceCounts{Requested: 1, Retry: 1}) {
+			t.Errorf("preview %+v", got)
+		}
+		wire, err := json.Marshal(got)
+		if err != nil || !strings.Contains(string(wire), `"executed":0`) || !strings.Contains(string(wire), `"advanced":0`) {
+			t.Errorf("missing explicit preview counters: %s (%v)", wire, err)
+		}
+	})
+	w.AssistHelp(id, cmd)
+	w.AssistHelp(id, cmd)
+	w.Do(func() {
+		e := w.players[id]
+		task := e.assistTask
+		goal, route := task.goal, task.route
+		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1, Executed: 1}) {
+			t.Errorf("confirmed %+v", got)
 		}
 		for range 20 {
 			if goal.reached(e.x, e.y) {
@@ -824,6 +849,10 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 			*now = now.Add(time.Second)
 			e.stepTokens = StepBurst
 			w.walkPlayerAssistRoute(e, task, route, goal)
+		}
+		stats := w.aiActors.scriptHelp.Player
+		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1, Executed: 1, Advanced: 1}) {
+			t.Errorf("walk outcomes %+v", got)
 		}
 		if !goal.reached(e.x, e.y) || stats.Executed != 1 || stats.Advanced != 1 || task.help.progress != nil {
 			t.Errorf("walk %+v", stats)

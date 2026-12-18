@@ -180,6 +180,8 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				counts.Requested = 1
 				if retryWalk || tc == "walk-moved" {
 					counts.Retry = 1
+					counts.Executed = 1
+					counts.Advanced = want.Advanced
 				} else if tc == "walk-keep" {
 					counts.Keep = 1
 				} else if tc == "declined" || tc == "walk-check" || tc == "path-check" {

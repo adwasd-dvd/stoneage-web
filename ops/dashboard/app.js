@@ -279,16 +279,17 @@ function scriptHelpCards(lines) {
   function choiceDetails(key) {
     const paths = key + "_paths";
     const specs = [
-      [paths, "with_retry", "共享辅助路径可重试", true],
+      [paths, "with_retry", "共享辅助路径", true],
       [paths, "without_retry", "共享辅助路径未提供重试", false],
     ];
     if (key === "resident") specs.push(
       ["interpreter_choices", "activity", "解释器活动", false],
       ["interpreter_choices", "npc", "解释器 NPC", false],
-      ["interpreter_choices", "path_with_retry", "解释器路径可重试", true],
+      ["interpreter_choices", "path_with_retry", "解释器路径", true],
       ["interpreter_choices", "path_without_retry", "解释器路径未提供重试", false],
     );
     const buckets = specs.map(() => []);
+    const outcomes = specs.map(() => []);
     for (const {script_help: help} of lines) {
       const row = help?.[key];
       if (!complete(row)) continue;
@@ -309,12 +310,28 @@ function scriptHelpCards(lines) {
       groups.forEach((g, i) => {
         if (g?.requested) buckets[i].push(g);
       });
+      // Older lines only report choices. Check the disjoint groups together
+      // and leave enough selections and executions for all other requests.
+      if (groups.some(g => g && (!count(g.executed) || !count(g.advanced) ||
+          g.advanced > g.executed || g.executed > g.retry))) continue;
+      const direct = key === "resident" && help.interpreter_choices?.path_with_retry;
+      if (direct && direct.executed !== direct.retry) continue;
+      const executed = total("executed"), advanced = total("advanced");
+      if (advanced > row.advanced || row.advanced - advanced > row.executed - executed ||
+          row.executed - executed > row.selected - retry) continue;
+      groups.forEach((g, i) => {
+        if (g?.retry) outcomes[i].push(g);
+      });
     }
     return buckets.map((rows, i) => {
       const [, , label, retry] = specs[i];
-      return !rows.length ? "" : label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+      const results = outcomes[i];
+      const progress = results.length ? label + "重试结果" +
+        "（" + results.length + "/" + lines.length + " 线）选重试 " + sum(results, "retry") +
+        "，引擎执行 " + sum(results, "executed") + "，越过原步 " + sum(results, "advanced") + "。" : "";
+      return !rows.length ? "" : label + (retry ? "可重试" : "") + "（" + rows.length + "/" + lines.length + " 线）请求 " +
         sum(rows, "requested") + "，复核后维持 " + sum(rows, "keep") + "、检查 " + sum(rows, "check") +
-        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。";
+        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。" + progress;
     }).join("");
   }
   function playerEntry() {

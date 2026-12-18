@@ -136,6 +136,9 @@ type scriptGuideUsage struct {
 
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
+	if q.choices != nil {
+		q.choices.Requested++
+	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Requested++
 	}
@@ -159,6 +162,16 @@ func (q *assistHelpRequest) recordRequest() {
 // A player preview may never be confirmed.
 func (q *assistHelpRequest) recordChoice(choice string) {
 	q.stats.Valid++
+	if q.choices != nil {
+		switch choice {
+		case "retry":
+			q.choices.Retry++
+		case "check":
+			q.choices.Check++
+		case "keep":
+			q.choices.Keep++
+		}
+	}
 	if choice == "fill" || choice == "retry" {
 		q.stats.Selected++
 	}
@@ -194,6 +207,9 @@ func (g *scriptHelpUsage) recordChoice(choice string) {
 
 func (q *assistHelpRequest) recordExecution() {
 	q.stats.Executed++
+	if q.choices != nil {
+		q.choices.Executed++
+	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Executed++
 	}
@@ -213,6 +229,9 @@ func (q *assistHelpRequest) recordExecution() {
 
 func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
+	if q.choices != nil {
+		q.choices.Advanced++
+	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Advanced++
 	}
@@ -256,6 +275,8 @@ type interpreterChoiceCounts struct {
 	Keep      uint64 `json:"keep"`
 	Check     uint64 `json:"check"`
 	Retry     uint64 `json:"retry"`
+	Executed  uint64 `json:"executed"`
+	Advanced  uint64 `json:"advanced"`
 }
 
 type interpreterChoices struct {
@@ -309,6 +330,7 @@ type ScriptHelpStatus struct {
 }
 
 type assistHelpRequest struct {
+	choices   *interpreterChoiceCounts // original path or interpreter group, retained through execution
 	skips     *scriptHelpSkips
 	route     activities.Route
 	goal      aiWaypoint
@@ -531,8 +553,13 @@ func sendAssistHelp(e *entity, id, state, detail, previewID string) {
 
 func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 	q := &assistHelpRequest{plan: w.assistHelpPlan(e, task)}
-	if isResident(e) && w.aiActors != nil {
-		q.skips = &w.aiActors.scriptHelp.SharedSkips
+	if w.aiActors != nil {
+		if isResident(e) {
+			q.skips = &w.aiActors.scriptHelp.SharedSkips
+		}
+		if q.plan.Failure == assistReasonPath {
+			q.choices = w.aiActors.scriptHelp.pathChoices(e, q.plan)
+		}
 	}
 	if !w.requestScriptHelp(e, q, func(choice string, timedOut bool) {
 		w.settleAssistHelp(e, task, q, choice, timedOut)
@@ -540,9 +567,6 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 		return false
 	}
 	s := &task.help
-	if q.plan.Failure == assistReasonPath {
-		w.aiActors.scriptHelp.pathChoices(e, q.plan).Requested++
-	}
 	s.unresolved = q.stats
 	s.request = q
 	s.calls++
@@ -673,17 +697,6 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 	default:
 		if q.stats != nil {
 			q.recordChoice(choice)
-		}
-		if q.plan.Failure == assistReasonPath && w.aiActors != nil && q.stats != nil {
-			counts := w.aiActors.scriptHelp.pathChoices(e, q.plan)
-			switch choice {
-			case "retry":
-				counts.Retry++
-			case "check":
-				counts.Check++
-			case "keep":
-				counts.Keep++
-			}
 		}
 		q.choice = choice
 		switch choice {
