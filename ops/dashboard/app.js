@@ -103,7 +103,62 @@ function modelUsageCard(lines, total) {
     " · token 输入 " + number(input) + " / 输出 " + number(output) + (detail ? "。" + detail : ""));
 }
 
+// game_world flattens the live residents across lines. The two groups can overlap.
+function trainingProgress(game) {
+  const { live, residents } = game || {};
+  const at = live?.updated;
+  if (!Number.isSafeInteger(at) || at <= 0 || !live.lines?.length || !Array.isArray(residents) ||
+      !live.lines.every(line => Number.isSafeInteger(line.resident_count) && line.resident_count >= 0) ||
+      live.lines.reduce((sum, line) => sum + line.resident_count, 0) !== residents.length ||
+      residents.some(actor => !actor?.Profile || actor.Human) ||
+      new Set(residents.map(actor => actor.Profile)).size !== residents.length) return null;
+  const earned = residents.filter(({ LastBattleXPAt: time }) =>
+    Number.isSafeInteger(time) && time > 0 && time >= at - 300 && time <= at);
+  const waiting = residents.filter(actor => actor.TrainingWait);
+  const reasons = new Map();
+  for (const { TrainingWait } of waiting) {
+    const reason = TrainingWait.reason || "原因待更新";
+    reasons.set(reason, (reasons.get(reason) || 0) + 1);
+  }
+  return { earned, waiting, reasons: [...reasons].sort((a, b) => b[1] - a[1]) };
+}
+
+function renderTrainingProgress(game) {
+  const panel = el("training-progress");
+  if (!panel) return;
+  const groups = trainingProgress(game);
+  panel.hidden = !groups || !game.residents.length;
+  if (panel.hidden) return;
+  const total = game.residents.length;
+  for (const key of ["earned", "waiting"]) {
+    const card = el("progress-" + key);
+    const group = groups[key];
+    card.querySelector("strong").textContent = number(group.length) + " / " + number(total) + " 人";
+    const bar = card.querySelector("meter");
+    bar.max = total;
+    bar.value = group.length;
+    const list = card.querySelector("div");
+    const focus = list.contains(document.activeElement) ? document.activeElement.dataset.profile : null;
+    list.replaceChildren(...group.map(actor => {
+      const button = node("button", actor.Name, "outline");
+      button.type = "button";
+      button.dataset.profile = actor.Profile;
+      button.setAttribute("aria-controls", "game-history-panel");
+      button.addEventListener("click", event => openResidentHistory(actor.Profile, event.detail === 0));
+      return button;
+    }));
+    if (!group.length) list.append(node("span", "暂无符合条件的居民"));
+    if (focus) {
+      const match = [...list.children].find(button => button.dataset.profile === focus);
+      (match || card.querySelector("summary")).focus({ preventScroll: true });
+    }
+  }
+  el("progress-reasons").textContent = groups.reasons.length ?
+    groups.reasons.map(([reason, count]) => reason + " " + number(count) + " 人").join(" · ") : "当前无人复查练级路线";
+}
+
 function renderLiveMetrics() {
+  renderTrainingProgress(data.game);
   const live = data.game?.live;
   const lines = live?.lines || [];
   const sum = (key) => lines.reduce((total, item) => total + (item[key] || 0), 0);
@@ -135,8 +190,6 @@ function renderLiveMetrics() {
   }))].join(" / ");
   const maxLevel = Math.max(0, ...(data.game?.residents || []).map((actor) => actor.Level || 0));
   const fighting = (data.game?.residents || []).filter((actor) => actor.Activity === "战斗").length;
-  const since = Date.now() / 1000 - 300;
-  const earnedXP = lines.flatMap((line) => line.residents || []).filter((actor) => actor.LastBattleXPAt >= since).length;
   const hasRates = lines.some((item) => typeof item.rounds_per_second === "number");
   const rosterDetail = [
     roster ? "名册 " + number(roster) + " 人" : "",
@@ -161,7 +214,6 @@ function renderLiveMetrics() {
     ...(hasRates ? [
       metricCard("居民走步", displayRate("moves_per_second") + " 步/秒", "所有居民合计，每走一格计一步。"),
       metricCard("居民战斗回合", displayRate("rounds_per_second") + " 回合/秒", "纯居民队伍合计，一场战斗通常有多个回合。"),
-      metricCard("最近有战斗经验", number(earnedXP) + " 人", "过去 5 分钟实际打到经验的在线居民。"),
       metricCard("居民行为调度", displayRate("actions_per_second") + " 次/秒", "派发走路、补给等行动的次数，部分行动会等待或没有进展。"),
     ] : [])
   );
@@ -1794,6 +1846,7 @@ async function refresh(force = false) {
     el("updated").textContent = "最后刷新 " + stamp(data.updated);
   } catch {
     if (request !== lastRequest) return;
+    renderTrainingProgress(null);
     refreshFailures++;
     if (refreshFailures >= 3) {
       el("connection").textContent = "暂时连不上看板";
