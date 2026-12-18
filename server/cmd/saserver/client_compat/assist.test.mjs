@@ -4930,6 +4930,7 @@ test("South leaves the reward unselected and rechecks the chosen exchange before
   const { assist, requests, commands, prompts } = journeyPanel(t);
   const rows = ["spear","mail","robe"].map(name => ({id:"quest:dragon-"+name, native:true,
     title:"龙洞任务 "+name, category:"任务", materialIDs:[2457,2458,2459,2505]}));
+  rows.push({id:"marlon-jan", native:true, title:"红虎带路",category:"任务"});
   const handoffs = [{group:"south-38",hint:"三选一"}, ...rows.map(r => ({group:"south-38-choice",script:r.id})),
     {group:"south-35",script:"quest:forestry-permit",hint:"八连"}];
   assist.panel.hidden = false;

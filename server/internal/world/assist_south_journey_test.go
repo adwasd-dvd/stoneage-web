@@ -10,7 +10,7 @@ import (
 func checkSouthNext(t *testing.T, w *World, e *entity, g, id string) {
 	t.Helper()
 	a := w.southNext(e, g)
-	if a.id != id && !slices.Contains(a.choices, id) || id == "" && (len(a.choices) > 0 || !strings.Contains(a.hint, "停手")) {
+	if a.id != id && !slices.Contains(a.choices, id) || id == "" && !strings.Contains(a.hint, "停手") {
 		t.Errorf("south %s at %d want %s got %+v", g, e.floor, id, a)
 	}
 }
@@ -112,5 +112,85 @@ func TestSouthJourneyEvidence(t *testing.T) {
 		w.addItem(e.inv, w.newItem(g.Items[2589]))
 		checkSouthNext(t, w, e, southEight, ranchID)
 		stop(southSeven, "牧场")
+	})
+}
+
+func TestSouthJourneyTiger(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "tigerwalk", 3400, 60, 50)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: "marlon-house"})
+		if task == nil {
+			t.Error(res)
+			return
+		}
+		k := w.assistHelpPlan(e, task).QuestKnowledge
+		if k == nil || !strings.Contains(k.Next, "亲自") {
+			t.Error(k)
+		}
+	})
+	w.Do(func() {
+		e := &entity{floor: 3400, x: 59, y: 72, inv: &inventory{}, pets: parsePets("")}
+		w.addItem(e.inv, w.newItem(g.Items[2456]))
+		checkSouthNext(t, w, e, southSeven, marlonVillage)
+		e.x, e.y = 58, 49
+		checkSouthNext(t, w, e, southSeven, "marlon-field")
+		e.floor, e.x, e.y = 200, 298, 928
+		if a := w.southTiger(e); a.id != "" || !strings.Contains(a.hint, "手动捕获") {
+			t.Error(a)
+		}
+		e.inv = &inventory{}
+		e.pets.Pets[0] = &Pet{TempNo: 524, Level: 15, Owner: e.char.ID}
+		if a := w.southTiger(e); a.id != "marlon-return" {
+			t.Error(a)
+		}
+		e.pets.Pets[0].Guard = true
+		if a := w.southTiger(e); a.id != "" || !strings.Contains(a.hint, "保留旧宠") {
+			t.Error(a)
+		}
+	})
+}
+
+func TestSouthJourneyLegacy(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e := &entity{floor: 3406, inv: &inventory{}, pets: parsePets("")}
+		put := func(id int) { w.addItem(e.inv, w.newItem(g.Items[id])) }
+		for _, event := range []int{1, 6, 7, 8, 18, 19, 20, 21, 22} {
+			e.setEventDone(event)
+		}
+		e.floor = 2006
+		if a := w.southNext(e, southEight); a.id != "" || !strings.Contains(a.hint, "寄放店") {
+			t.Error(a)
+		}
+		e.floor = 3406
+		put(2481)
+		// Manuscript 38 discards the harp, but leaves the whistle.
+		put(1264)
+		a := w.southNext(e, southSeven)
+		if a.id != "" || slices.Contains(a.choices, southHerb) || !slices.Contains(a.choices, "marlon-jan") || !slices.Contains(a.choices, dragonRewards[1].id) {
+			t.Error(a)
+		}
+		put(2455)
+		if a := w.southNext(e, southSeven); a.id != "" || !strings.Contains(a.hint, "毒蘑菇") {
+			t.Error(a)
+		}
+		// Manuscript 35 can discard the whistle, the ranch letter and grapes.
+		e.inv = &inventory{}
+		put(2481)
+		e.setEventDone(17)
+		for _, letter := range []bool{false, true} {
+			if letter {
+				put(2593)
+			}
+			a = w.southNext(e, southEight)
+			if a.id != "" || !slices.Equal(a.choices, []string{southHerb, ranchID, "marlon-jan"}) || !strings.Contains(a.hint, "停手") {
+				t.Error(a)
+			}
+		}
 	})
 }

@@ -277,8 +277,10 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
-	if r.marlon != nil {
-		return w.residentSouthKnowledge(e)
+	if r.marlon != nil || r.marlonPrep != nil || residentSelectedBid(r.intent).Quest == marlonQuest {
+		if k := w.residentSouthKnowledge(e); k != nil {
+			return k
+		}
 	}
 	if run := r.script; run != nil {
 		if id := run.questGuideID(); id != "" {

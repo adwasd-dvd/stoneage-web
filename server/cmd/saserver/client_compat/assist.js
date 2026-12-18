@@ -1045,9 +1045,12 @@ export function taskChoices(catalog, handoffs = []) {
     const choices = new Map(target ? [[target, "下一步"]] : []);
     if ((key === "south-38" || key === "south-35") && !journey.script) {
       const options = handoffs.filter(h => h.group === key + "-choice").map(h => h.script);
-      const allowed = [["quest:dragon-spear","quest:dragon-mail","quest:dragon-robe"]];
-      if (key === "south-35") allowed.push(["quest:ranch-blue","quest:jan-family"]);
-      if (allowed.some(ids => ids.length === options.length && ids.every(id => options.includes(id)))) {
+      const allowed = new Set(["quest:fooba-antidote","quest:dragon-spear","quest:dragon-mail","quest:dragon-robe",
+        "quest:dragon-return","quest:marlon-flight","marlon-jan","marlon-house","marlon-return"]);
+      if (key === "south-35") {
+        for (const id of ["quest:ranch-blue","quest:jan-family","quest:haro-herb","south-jaja-tam","quest:goaya","quest:goaya-mail"]) allowed.add(id);
+      }
+      if (options.every(id => allowed.has(id))) {
         for (const id of options) {
           if (available.has(id) && catalog.some(e => e.native && e.id === id)) choices.set(id, "另选");
         }

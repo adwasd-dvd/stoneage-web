@@ -104,6 +104,12 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 	if has(2505) != (now(17) && !done(17)) || done(8) && (has(2424) || has(2425) || has(2426)) || done(1) && has(2401) || done(21) && has(2488) {
 		return southStop("随身交付物与委托记录不符，先核对背包和寄放店。")
 	}
+	if g == southEight && done(17) && e.floor == 20807 && !has(dragonJajaFeather) {
+		if stored[dragonJajaFeather] > 0 {
+			return southStop("加加羽毛在寄放店。确认记录点后手动返回，去寄放柜取 13063，再飞加加。")
+		}
+		return southStop("缺加加单人羽毛 13063，请核对记录点和返程方式。")
+	}
 	order := []string{haroID, southGoaya, goayaMailID, janID, southPermit, southHerb, tiger, dragon}
 	if g == southEight {
 		order = []string{southPermit, southHerb, dragon, haroID, southGoaya, goayaMailID, ranchID, janID, tiger}
@@ -114,13 +120,28 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 		}
 		order = []string{active}
 	}
+	// These repeatable exchanges have no permanent event. Old manuscripts
+	// discard their rewards. Keep the unverified legs selectable, without
+	// arming either them or the following leg.
+	var uncertain southAdvice
+	offer := func(a southAdvice) southAdvice {
+		if uncertain.hint == "" {
+			return a
+		}
+		if a.id != "" {
+			uncertain.choices = append(uncertain.choices, a.id)
+		}
+		uncertain.choices = append(uncertain.choices, a.choices...)
+		uncertain.hint += a.hint
+		return uncertain
+	}
 	for _, id := range order {
 		switch id {
 		case southPermit:
 			if !done(18) || !done(19) {
 				if !now(18) && !now(19) {
 					switch e.floor {
-					case 2000, 2009, 7407, 7119, 7203, 7305:
+					case 2000, 2006, 2009, 7407, 7119, 7203, 7305:
 						return southStop("先核对寄放店。取乌鲁力单人羽毛 13071 和加加单人羽毛 13063，留好奇喀喀票。飞乌鲁力再办证。")
 					}
 				}
@@ -141,7 +162,7 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 			}
 			return southNext(cedarID, "在加加收集十四份良质木材。赛尚会收走介绍信，先寄放。")
 		case southHerb, southFather:
-			if any(1264) && !has(2449) && any(2447) {
+			if any(1264) && !has(2449) {
 				continue
 			}
 			if has(2449) {
@@ -150,78 +171,92 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 			if stored[2447] > 0 || stored[2446] > 0 {
 				return southStop("寄放店有竖琴或骨头，核对后继续。")
 			}
-			return southNext(southHerb, "先取竖琴。药剂师会收走全部同种骨头，留用的先寄放。")
+			if has(2446) {
+				return southNext(southHerb, "药剂师会收走全部同种骨头，留用的先寄放。")
+			}
+			uncertain.choices = append(uncertain.choices, southHerb)
+			uncertain.hint += "旧稿可能丢弃竖琴和鸣子。未送药选呼拔拔，已交药可选后续。"
+			continue
 		case dragon:
 			if done(17) {
 				if e.floor == 20807 {
-					return southNext(dragonReturnID, "已领龙洞奖励，可另用一张加加单人羽毛返村。")
+					return offer(southNext(dragonReturnID, "已领龙洞奖励，可另用一张加加单人羽毛返村。"))
 				}
 				continue
 			}
-			return southOptions("自选龙洞奖励，三玉和笛子会一并交出。先核对乌鲁力羽毛和空位。", dragonRewards[0].id, dragonRewards[1].id, dragonRewards[2].id)
+			return offer(southOptions("自选龙洞奖励，三玉和笛子会一并交出。先核对乌鲁力羽毛和空位。", dragonRewards[0].id, dragonRewards[1].id, dragonRewards[2].id))
 		case haroID:
 			if !done(1) {
 				if e.floor == 3000 && !now(1) && !has(2401) && !w.haroAfterDragon(e) {
-					return southNext(southToTam, "从加加（92,97）步行到塔姆塔姆村，抵达后再选草药任务。")
+					return offer(southNext(southToTam, "从加加（92,97）步行到塔姆塔姆村，抵达后再选草药任务。"))
 				}
 				if !now(1) && !has(2401) && w.haroFeather(e) < 0 && (stored[13069] > 0 || stored[13049] > 0) {
-					return southStop("寄放店有塔姆塔姆羽毛，先取票再出发。")
+					return offer(southStop("寄放店有塔姆塔姆羽毛，先取票再出发。"))
 				}
-				return southNext(haroID, "从塔姆塔姆村出发。龙洞领奖后可从加加步行，留好返程羽毛和香草。")
+				return offer(southNext(haroID, "从塔姆塔姆村出发。龙洞领奖后可从加加步行，留好返程羽毛和香草。"))
 			}
 		case southGoaya:
 			if !done(6) {
 				if stored[2414] > 0 && !has(2414) {
-					return southStop("寄放店有贝壳，先核对其他用途。")
+					return offer(southStop("寄放店有贝壳，先核对其他用途。"))
 				}
-				return southNext(southGoaya, "哥亚山先领宠，留一个宠位。交出贝壳后再进英雄岛需另取。")
+				return offer(southNext(southGoaya, "哥亚山先领宠，留一个宠位。交出贝壳后再进英雄岛需另取。"))
 			}
 		case goayaMailID:
 			if !done(8) {
-				return southNext(goayaMailID, "哥亚山送信，按信件和月光花进度续办。")
+				return offer(southNext(goayaMailID, "哥亚山送信，按信件和月光花进度续办。"))
 			}
 		case ranchID:
-			if done(21) {
-				if has(2589) {
-					return southNext(ranchID, "还有调查证明书，先核对结算。")
-				}
-				if !any(2593) {
-					return southStop("强恩已完成，但没有牧场介绍信。请先核对是否已结算，必要时手选牧场。")
-				}
-				continue
+			if has(2589) {
+				return southNext(ranchID, "还有调查证明书，请先确认交证领取 450 石币。")
 			}
 			if stored[2593] > 0 || stored[2596] > 0 {
-				return southStop("核对寄放店的打工介绍信和蓝手环。")
+				return offer(southStop("先核对寄放的介绍信和蓝手环。"))
 			}
-			if has(2593) && !has(2589) {
-				return southOptions("介绍信不证明已领工资。已结算 450 石币可选强恩，否则继续牧场。重登后已有宠物须手动换证。", ranchID, janID)
-			}
-			return southNext(ranchID, "牧场留三个空格和一个宠位，核对捕获栏位后再交宠。有证明书可直接领工资。")
+
+			uncertain.choices = append(uncertain.choices, ranchID)
+			uncertain.hint += "介绍信和强恩记录不能证明工资已领。未领 450 石币选牧场，已领再选后续。重登后已有宠物须手动换证。"
+			continue
 		case janID:
 			if !done(21) {
-				return southNext(janID, "强恩一族。核对奇喀喀与返程羽毛、发饰和信件。")
+				return offer(southNext(janID, "强恩一族。核对奇喀喀与返程羽毛、发饰和信件。"))
 			}
 		case tiger:
-			grapes := 0
-			for i := 2451; i <= 2454; i++ {
-				grapes += w.countItem(e, i) + stored[i]
+			payouts := 0
+			for i := 2451; i <= 2455; i++ {
+				payouts += w.countItem(e, i) + stored[i]
 			}
-			if grapes > 0 {
-				if has(2456) {
-					return southStop("已有葡萄又有食物，请核对是否重接红虎。")
-				}
-				if g == southEight {
-					return southStop("已有葡萄，请核对红虎交付，八连到此停手。")
-				}
-				if !done(17) {
-					return southOptions("葡萄不能证明已交宠。核对红虎已完成后再选龙洞奖励，交三玉与笛子。", dragonRewards[0].id, dragonRewards[1].id, dragonRewards[2].id)
-				}
-				continue
+			if has(2456) && payouts > 0 {
+				return southStop("已有葡萄或毒蘑菇又有食物，请核对是否重接红虎。")
 			}
-			return w.southTiger(e)
+			if any(2455) {
+				uncertain.hint += "已有马伦的毒蘑菇，请核对是否已按普通分支交宠。"
+			} else if payouts > 0 {
+				uncertain.hint += "已有葡萄，请核对是否已交宠。"
+			}
+			tigerLeg := w.southTiger(e)
+			if has(2456) {
+				return tigerLeg
+			}
+			for _, p := range e.pets.Pets {
+				if marlonPet(p) {
+					return offer(tigerLeg)
+				}
+			}
+			if tigerLeg.id != "" {
+				uncertain.choices = append(uncertain.choices, tigerLeg.id)
+			}
+			uncertain.hint += "旧稿可能丢弃葡萄，请核对红虎是否已交宠。若未交宠，" + tigerLeg.hint
+			if g == southEight {
+				return offer(southStop("已交宠且牧场已结算则八连到此停手。"))
+			}
+			if done(17) {
+				return offer(southStop("已交宠且龙洞已领奖则七连到此停手。"))
+			}
+			uncertain.hint += "已交宠再选龙洞奖励。"
 		}
 	}
-	return southStop("已到末段，请核对奖励。没有自动重接。")
+	return offer(southStop("请核对奖励，不自动重接。"))
 }
 
 func (w *World) southTiger(e *entity) southAdvice {
@@ -300,11 +335,19 @@ func (w *World) residentSouthKnowledge(e *entity) *questKnowledge {
 		}
 		return k
 	}
+	if prep := r.marlonPrep; prep != nil {
+		if !w.now().Before(prep.until) {
+			return nil
+		}
+		return &questKnowledge{Quest: "马伦的红虎", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: "核对寄放宠物、手续费和奇喀喀单人羽毛，预留两个宠位。"}
+	}
 	if r.intent.Goal != "quest" || !w.now().Before(r.intent.Until) {
 		return nil
 	}
 	id := residentSelectedBid(r.intent).Quest
 	switch id {
+	case marlonQuest:
+		return &questKnowledge{Quest: "马伦的红虎", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: "确认两个空宠位和奇喀喀行程，保留已有宠物。"}
 	case "forestry-permit", "goaya", foobaPlan, foobaFatherPlan, marlonFlightID:
 		id = playerQuestPrefix + id
 	case haroID, goayaMailID, janID, ranchID, cedarID, dragonReturnID:
@@ -339,4 +382,31 @@ func (w *World) withSouthWalk(programs []*activities.Script) []*activities.Scrip
 	path = append(path, classicWalkPoint{81, 70, 0})
 	w.classicWalkBuilder(&programs, "南岛七连 · ", "稿 38 加加起步，复用草药返程路线")(southToTam, "加加到塔姆塔姆村", 3000, path)
 	return programs
+}
+
+// A walk never grants permission to hand in a pet. Describe only what
+// this leg does, including when the help model is asked about a pause.
+func (w *World) southWalkKnowledge(e *entity, id string) *questKnowledge {
+	title := "马伦的红虎"
+	var next string
+	switch id {
+	case southToTam:
+		title = "南岛七连 · 到塔姆塔姆村"
+		next = "步行到塔姆塔姆村（81,70）停止，再确认草药任务。"
+	case "marlon-jan":
+		next = "从吉德家走到奇喀喀（60,50），再去马伦家。"
+	case "marlon-house":
+		next = "带路去马伦家，到站后亲自找马伦领取食物。"
+	case "marlon-exit":
+		next = "带食物走出马伦家，再去村北。"
+	case marlonVillage:
+		next = "步行到村北（58,49），保留食物。"
+	case "marlon-field":
+		next = "带食物到（298,928），到站后手动捕获卡特利奴。"
+	case "marlon-return":
+		next = "仅带路回马伦处。请亲自核对本次捕获的宠物和栏位。"
+	default:
+		return nil
+	}
+	return &questKnowledge{Quest: title, Phase: "route", Next: next, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
 }
