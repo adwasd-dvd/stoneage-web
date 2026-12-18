@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ func TestResidentCharge(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		profile := w.aiActors.profiles[aiCompanionProfiles]
 		profile.char.Level = 95
+		profile.char.Pets = "" // Isolate skill choice from the resident’s pre-battle pet selection.
 		e := w.placeAIActor(profile, 1000, 60, 70)
 		p := w.petFromEnemy(en)
 		p.Owner = e.char.ID
@@ -28,8 +30,13 @@ func TestResidentCharge(t *testing.T) {
 		p.Skills[0], p.Skills[1] = 31, 30
 		e.pets.Battle = w.addPet(e, p)
 		foe := &battle.Fighter{Slot: 10, Level: 12, HP: 2000, MaxHP: 2000, Atk: 2, Def: 200, Quick: 1, Tactics: "gu:1"}
+		w.rnd = rand.New(rand.NewPCG(2370, 503))
 		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 		ft := e.fight
+		if ft == nil || ft.pet < 0 || e.pets.Pets[ft.pet] != p {
+			t.Error("charge pet not deployed")
+			return
+		}
 		player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
 		player.HP, player.MaxHP, player.Def = 800, 800, 300
 		pet.HP, pet.MaxHP, pet.Atk, pet.FixAtk, pet.Def = 500, 500, 100, 100, 150
@@ -116,6 +123,7 @@ func TestPlayerCharge(t *testing.T) {
 		for _, i := range []int{10, 11} {
 			foes = append(foes, &battle.Fighter{Slot: i, Level: 12, HP: 2000, MaxHP: 2000, Atk: 2, Def: 2, Tactics: "gu:1"})
 		}
+		w.rnd = rand.New(rand.NewPCG(2370, 503))
 		w.startBattleWith(e, foes, nil, nil)
 		actor = e.fight.slot + 5
 	})
