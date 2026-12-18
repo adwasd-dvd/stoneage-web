@@ -1062,6 +1062,14 @@ func (w *World) gateSaleDue(e *entity) bool {
 	if r.gateFare != nil && r.workLedger != nil && e.char.Gold < r.gateFare.Target {
 		for i := range r.workLedger.Blocked {
 			if b := &r.workLedger.Blocked[i]; b.modelFare == r.gateFare && !b.modelFunded && b.NeedGold == r.gateFare.Target {
+				// Once at the market, clear a town-sized batch instead of
+				// walking back after each drop. Never start a trip for a
+				// partial payment, or use this exception for non-food items.
+				if e.floor == r.circuit.marketFloor && w.freeBagSlots(e) < residentTownJunkFree &&
+					w.now().Before(r.gateForageUntil) && w.residentFareBlock(e) == b &&
+					w.wholeSurplusRation(e, w.residentMeatOffer(e, e.floor, false)) {
+					return true
+				}
 				return w.surplusCoveringFare(e, r.gateFare.Target) > 0
 			}
 		}
@@ -1291,6 +1299,34 @@ func (w *World) gateFareMatches(e *entity, original *residentEarnGoal) bool {
 	return original != nil && g != nil && original.For == g.For && original.Target == g.Target && original.Until.Equal(g.Until) && w.savingResidentQuestFare(e)
 }
 
+// If only the escort blocks the last sale, visit the public nurse first.
+// A hypothetical heal may justify the detour, never a sale or departure.
+func (w *World) gateCatchNeedsClinic(village *entity) bool {
+	r := village.aiActor.resident
+	if village.pets == nil || r.clinicVisited || !w.aiActors.adaptiveTraining || w.residentQuestTravelPet(village) >= 0 || !w.now().Before(r.gateForageUntil) {
+		return false
+	}
+	b := w.residentFareBlock(village)
+	if b == nil || w.surplusCoveringFare(village, b.NeedGold) == 0 || village.char.Gold < w.residentCashReserve(village) {
+		return false
+	}
+	probe, pets := *village, *village.pets
+	probe.pets = &pets
+	for slot, pet := range pets.Pets {
+		if !w.residentBattlePetAvailable(village, slot) {
+			continue
+		}
+		full := *pet
+		full.HP = w.petMaxHP(pet)
+		pets.Pets[slot] = &full
+	}
+	if w.residentQuestTravelPet(&probe) < 0 {
+		return false
+	}
+	_, ok := w.gateForageMarket(&probe)
+	return ok
+}
+
 // After a drop the two-slot hunt can no longer run. Finish the
 // existing market trip instead of abandoning it at the village gate.
 func (w *World) returnGateCatch(e *entity) bool {
@@ -1314,7 +1350,15 @@ func (w *World) returnGateCatch(e *entity) bool {
 	}
 	market, ok := w.gateForageMarket(village)
 	if !ok {
-		return false
+		if !w.gateCatchNeedsClinic(village) {
+			return false
+		}
+		if e.floor == fishingVillage {
+			return w.stepResidentQuestResupply(e)
+		}
+		e.aiActor.goal = "护送宠受伤，先回渔村治疗再卖猎物筹路费"
+		w.walkAIResident(e, door)
+		return true
 	}
 	if e.floor == fishingVillage {
 		door = market
@@ -1352,6 +1396,12 @@ func (w *World) resumeGateForage(e *entity) bool {
 					e.fight.residentHunt = r.gateFare
 				}
 			}()
+		}
+		// The clinic script stops at the counter. Keep the existing fare
+		// deadline through the public exit and reprice in the village.
+		if e.floor == fishingClinic && r.clinicVisited && r.gateFare != nil && w.residentFareBlock(e) != nil &&
+			w.walkPublicResidentExit(e, r.circuit.leaveClinic[r.doorOffset], "护送宠就诊结束，回村重新核算路费") {
+			return true
 		}
 		if w.returnGateCatch(e) {
 			return true

@@ -320,3 +320,32 @@ func (w *World) stepResidentQuestResupply(e *entity) bool {
 	}
 	return true
 }
+
+// A transfer can close the gap without dispatching a hunt or a sale.
+// Only wait for the selected trip while its complete quote still fits.
+// Do not renew either deadline or give the transfer a funding source.
+func (w *World) waitForTransferredFare(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	if e.floor != fishingVillage || !now.Before(r.nextPetQuest) || !w.fundedQuestInVillage(e) ||
+		r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil || r.nativeRouteID != "" ||
+		e.party != nil || residentHasFreight(e) || e.busy() || r.defeats != 0 || w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	res := r.workLedger.Resume
+	if res.modelHunt != nil || res.marketFare != nil || res.freightFunded ||
+		residentSelectedBid(r.intent).fundedDispatch != res || !r.nextPetQuest.Before(res.Deadline) ||
+		!r.nextPetQuest.Before(r.intent.Until) || !w.validSupplyResume(e, res) {
+		return false
+	}
+	for _, plan := range residentActivities {
+		if plan.ID == res.Bid.Quest {
+			q, ok := w.residentQuestTravelQuote(e, plan)
+			if !ok || q.cost <= 0 {
+				return false
+			}
+			e.aiActor.goal = "路费已足，在渔村等候原任务冷却"
+			return true
+		}
+	}
+	return false
+}

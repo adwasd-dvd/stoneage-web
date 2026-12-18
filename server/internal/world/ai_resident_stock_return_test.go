@@ -14,8 +14,15 @@ import (
 
 func TestResidentStockReturn(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	run := func(name string, seed int, report *activities.Script, cancelFare bool) {
+	run := func(name string, sample int, report *activities.Script, cancelFare bool) {
 		t.Run(name, func(t *testing.T) {
+			// Repeat C at the legal departure threshold. Leave all subsequent
+			// damage, healing, market sales and ticket purchases to the game.
+			seed := sample
+			injured := sample == 13
+			if injured {
+				seed = 2
+			}
 			w, _, game := setup(t)
 			w.Do(func() {
 				w.rnd = rand.New(rand.NewPCG(32, 99))
@@ -298,7 +305,12 @@ func TestResidentStockReturn(t *testing.T) {
 				last := ""
 				minSpace := 99
 
-				for range 2400 {
+				if injured {
+					pet.HP = (3*full + 3) / 4
+				}
+				initialHP := pet.HP
+				checked, treated := false, false
+				for sec := range 2400 {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					if e.fight != nil {
@@ -317,7 +329,36 @@ func TestResidentStockReturn(t *testing.T) {
 						last = e.aiActor.goal
 					}
 					before, floor := e.char.Gold, e.floor
+					hp := pet.HP
+					if injured && !checked && floor == fishingVillage && hp < initialHP && w.gateCatchNeedsClinic(e) {
+						checked = true
+						until := r.gateForageUntil
+						r.gateForageUntil = *now
+						if w.gateCatchNeedsClinic(e) {
+							t.Error("expired catch")
+						}
+						r.gateForageUntil = until
+						delete(w.aiActors.activityScripts, plan.ID)
+						if w.gateCatchNeedsClinic(e) {
+							t.Error("cancelled quest")
+						}
+						w.aiActors.activityScripts[plan.ID] = &residentHeroIslandEntryScript
+						if _, ok := w.gateForageMarket(e); ok || e.char.Gold != before || pet.HP != hp {
+							t.Error("preview changed readiness")
+						}
+						t.Log("blocked before sale", sec, hp, full, before)
+					}
 					w.stepAIResident(e)
+					if injured && floor == r.circuit.clinicFloor && pet.HP > hp {
+						t.Log("treated", sec, hp, pet.HP, before, e.char.Gold)
+						if !checked || e.char.Gold != before || before >= target {
+							t.Error("expected free pet care before final sale")
+						}
+						treated = true
+					}
+					if injured && before < target && e.char.Gold >= target && !treated {
+						t.Error("sold before treatment")
+					}
 					waited = waited || e.aiActor.goal == "路费已足，在渔村等候原任务冷却"
 					w.observeResidentWorkLedger(e)
 					if e.char.Gold > before && floor == r.circuit.marketFloor {
@@ -333,7 +374,9 @@ func TestResidentStockReturn(t *testing.T) {
 						break
 					}
 				}
-				t.Log("target", target, "remaining", e.char.Gold, "sales", sales, "payments", payments, "paid", paid, "battles", w.battleSeq, "resumed", w.aiActors.workLedgerStats.Resumed)
+				if injured && (!checked || !treated) {
+					t.Error("missed injured escort detour")
+				}
 				m := w.aiActors.workLedgerStats.Model
 				t.Log("trips, funded, resumed", m.ForageTrips, m.ForageFunded, m.ForageResumed)
 				var want uint64
@@ -392,7 +435,7 @@ func TestResidentStockReturn(t *testing.T) {
 			}
 		})
 	}
-	for seed := range 13 {
+	for seed := range 14 {
 		run(string(rune(65+seed)), seed, nil, false)
 	}
 	// Repeat the two-stack case with identical funds, options and model choice.
@@ -557,5 +600,78 @@ func TestResidentHuntFirstCredit(t *testing.T) {
 	})
 	if !done || w.Panics() != 0 {
 		t.Fatal("incomplete credit check")
+	}
+}
+
+func TestResidentHuntMarketBatch(t *testing.T) {
+	for _, stock := range []int{8, 18} {
+		for _, model := range []bool{false, true} {
+			w, _, game := setup(t)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				r := e.aiActor.resident
+				p := &residentHeroIslandEntryScript
+				const quest = "hero-island-entry"
+				w.aiActors.activityScripts = map[string]*activities.Script{quest: p}
+				w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+				w.aiActors.workLedger = residentLedgerOn
+				w.Rules.DropRate = 1
+				e.char.Gold = 1000
+				e.inv = &inventory{}
+				for i := data.EquipSlots; i < data.ItemSlots-1; i++ {
+					e.inv[i] = w.newItem(game.Items[1612])
+					e.inv[i].QuestReward = i >= data.EquipSlots+stock
+				}
+				until := now.Add(15 * time.Minute)
+				g := &residentEarnGoal{Target: 8000, For: residentLedgerQuestTitle(quest), Until: until}
+				r.earnGoal = g
+				r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{Reason: residentBlockGold, Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID, NeedGold: g.Target, earnQuest: quest, earnStartUntil: until}}}
+				r.gateFare = w.gateFareSnapshot(e)
+				w.allowQuestHunt(e)
+				b := &r.workLedger.Blocked[0]
+				if model {
+					b.modelFare = r.gateFare
+				}
+				c := r.circuit
+				// The market-only exception must never call a resident back early.
+				saved := e.inv[data.EquipSlots+1]
+				e.inv[data.EquipSlots+1] = nil
+				if w.gateSaleDue(e) {
+					t.Error("partial batch started a new trip")
+				}
+				e.inv[data.EquipSlots+1] = saved
+				entry, ok := w.gateArrival(e, c.enterMarket[r.doorOffset], c.marketFloor)
+				if !ok {
+					t.Fatal("no market")
+				}
+				w.placeOnFloor(e, entry.floor, entry.x, entry.y, 0)
+				for i := range 120 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if !w.stepGateSale(e) {
+						t.Fatalf("interrupted at %d", i)
+					}
+					if e.floor == fishingVillage {
+						break
+					}
+				}
+				for slot := data.EquipSlots + stock; slot < data.ItemSlots-1; slot++ {
+					if it := e.inv[slot]; it == nil || !it.QuestReward {
+						t.Fatal("sold reward")
+					}
+				}
+				t.Logf("model=%t floor=%d sold=%d free=%d balance=%d", model, e.floor, (e.char.Gold-1000)/10, w.freeBagSlots(e), e.char.Gold)
+				want := 1
+				if model {
+					want = min(stock-residentMeatReserve, residentTownJunkFree-1)
+				}
+				if e.floor != fishingVillage || e.char.Gold != 1000+10*want || w.freeBagSlots(e) != 1+want || w.countItem(e, 1612) != data.ItemSlots-data.EquipSlots-1-want || b.modelFunded || b.modelEarned != model || !r.earnGoal.Until.Equal(until) {
+					t.Error("wrong market handoff")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		}
 	}
 }

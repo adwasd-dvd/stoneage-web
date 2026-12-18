@@ -27,23 +27,32 @@ func (w *World) planKatanDelivery(e *entity) *katanDelivery {
 	return w.katanOffer(e, n)
 }
 
+func (w *World) katanReceipt(e *entity) (*Item, bool) {
+	var receipt *Item
+	// DelItem without a quantity removes every copy, including worn rings.
+	for i, it := range e.inv {
+		if it == nil || it.ID != 2607 {
+			continue
+		}
+		if i < data.EquipSlots || receipt != nil || !it.QuestReward || it.count() != 1 || it.Inlay != "" || it.Merged || it.Name != "" || it.Magic != nil || it.InlaidDamage != nil {
+			return nil, false
+		}
+		receipt = it
+	}
+	return receipt, true
+}
+
 // Checking an offer for travel does not authorize a conversation.
 func (w *World) katanOffer(e, n *entity) *katanDelivery {
 	k, b, _, g, ok := w.exSelect(e, n, 0)
 	if !ok {
 		return nil
 	}
-	d := &katanDelivery{npc: n, offer: currentExchangeOffer(e, n, k, b, g)}
-	// DelItem without a quantity removes every copy, including worn rings.
-	for i, it := range e.inv {
-		if it == nil || it.ID != 2607 {
-			continue
-		}
-		if i < data.EquipSlots || d.receipt != nil || !it.QuestReward || it.count() != 1 || it.Inlay != "" || it.Merged || it.Name != "" || it.Magic != nil || it.InlaidDamage != nil {
-			return nil
-		}
-		d.receipt = it
+	receipt, valid := w.katanReceipt(e)
+	if !valid {
+		return nil
 	}
+	d := &katanDelivery{npc: n, offer: currentExchangeOffer(e, n, k, b, g), receipt: receipt}
 	first := 223
 	if d.receipt != nil {
 		first = 221
@@ -114,6 +123,8 @@ func (w *World) stepKatanDelivery(e *entity) bool {
 		w.npcWindowReply(e.id, n.id, win.seq, reply[1], "")
 	}
 	if d.receipt == nil && w.countItem(e, 2607) == 1 {
+		r := e.aiActor.resident
+		r.intent.Until, r.nextIntent = w.now(), w.now()
 		w.recordAIProfile(e.aiActor, "卡坦委托", "交付加格和邦恩吉，收好捕获证明")
 		return true
 	}
@@ -125,7 +136,7 @@ func (w *World) stepKatanDelivery(e *entity) bool {
 	return false
 }
 
-// Follow the first pair out of Abu. Recheck the mobile collector and both
+// Follow either pair out of Abu. Recheck the mobile collector and both
 // slots on every step. Only the ordinary local plan may start the exchange.
 func (w *World) stepKatanReturn(e *entity) bool {
 	r := e.aiActor.resident
@@ -134,7 +145,7 @@ func (w *World) stepKatanReturn(e *entity) bool {
 	}
 	road := r.katanRoad
 	r.katanRoad = nil
-	if (e.floor != 10001 && e.floor != 100) || !e.eventNow(35) || w.hasItem(e, 2607) || w.residentTripCommitment(e) != "" {
+	if (e.floor != 10001 && e.floor != 100) || !e.eventNow(35) || e.eventDone(35) || w.residentTripCommitment(e) != "" {
 		return false
 	}
 	if slot, plan := w.katanRelay(e); slot >= 0 {
@@ -144,7 +155,11 @@ func (w *World) stepKatanReturn(e *entity) bool {
 		return w.stepResidentAbuTraining(e, plan, false)
 	}
 	n := w.katanContact(e, katanDeliveryQuest)
-	if n == nil || w.katanOffer(e, n) == nil {
+	if n == nil {
+		return false
+	}
+	d := w.katanOffer(e, n)
+	if d == nil {
 		return false
 	}
 	if e.floor == 10001 {
@@ -160,7 +175,7 @@ func (w *World) stepKatanReturn(e *entity) bool {
 		if !w.stepKatanDelivery(e) {
 			return false
 		}
-		if !w.hasItem(e, 2607) {
+		if e.eventNow(35) && !e.eventDone(35) && w.hasItem(e, 2607) == (d.receipt != nil) {
 			r.katanRoad = road
 		}
 		return true

@@ -426,16 +426,7 @@ func (w *World) stepRecruitmentMedicineShop(peer *entity) bool {
 	if !peer.aiActor.medic || w.recoveryItemSlot(peer) >= 0 || w.freeBagSlots(peer) == 0 {
 		return false
 	}
-	var shops []*entity
-	for _, shop := range w.floors[peer.floor] {
-		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
-			continue
-		}
-		counter := residentCounter(shop)
-		if counter.reached(peer.x, peer.y) || len(w.searchAIResidentPath(peer, peer.x, peer.y, counter, 48)) != 0 {
-			shops = append(shops, shop)
-		}
-	}
+	shops := w.recruitmentMedicineShops(peer)
 	if shop, _ := w.aiMedicineOffer(peer, shops); shop != nil {
 		counter := residentCounter(shop)
 		if counter.reached(peer.x, peer.y) {
@@ -497,4 +488,37 @@ func (w *World) settleHumanRecruitmentPractice(e *entity, room *battleRoom, xp i
 		w.publishResidentAssistFragments(e, "跟随真人实战", trace)
 		w.recordAIProfile(e.aiActor, "学习", "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线")
 	}
+}
+
+func (w *World) recruitmentMedicineShops(peer *entity) []*entity {
+	var shops []*entity
+	for _, shop := range w.floors[peer.floor] {
+		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
+			continue
+		}
+		counter := residentCounter(shop)
+		if counter.reached(peer.x, peer.y) || len(w.searchAIResidentPath(peer, peer.x, peer.y, counter, 48)) != 0 {
+			shops = append(shops, shop)
+		}
+	}
+	return shops
+}
+
+// Quote one dose without treating a voluntary gift as paid. The actual
+// purchase still checks inventory, funds, and the seller at the counter.
+func (w *World) recruitmentMedicinePrice(peer *entity) int {
+	if !peer.aiActor.medic || peer.floor != fishingVillage || w.freeBagSlots(peer) == 0 || w.recoveryItemSlot(peer) >= 0 {
+		return 0
+	}
+	_, best := w.aiMedicineOfferWithin(peer, w.recruitmentMedicineShops(peer), residentRecruitmentAidMax)
+	door := w.fishingResidentCircuit().enterClinic[0]
+	if w.residentRecruitExitPassable(peer, door) {
+		if in, ok := w.gateArrival(peer, door, fishingClinic); ok {
+			_, clinic := w.aiMedicineOfferWithin(in, w.recruitmentMedicineShops(in), residentRecruitmentAidMax)
+			if clinic.price > 0 && (best.price == 0 || clinic.price < best.price) {
+				return clinic.price
+			}
+		}
+	}
+	return best.price
 }

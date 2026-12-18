@@ -1795,7 +1795,11 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	goal := points[task.waypoint]
 	if task.goal != goal || task.pathFloor != e.floor || task.pathX != e.x || task.pathY != e.y || len(task.path) == 0 {
 		task.goal = goal
-		task.path = w.aiResidentPath(e, goal)
+		path, learned := w.aiResidentPathSource(e, goal)
+		task.path = path
+		if q := task.help.progress; q != nil {
+			q.walk.learned = learned
+		}
 	}
 	if len(task.path) == 0 {
 		if goal.exitFloor > 0 && goal.reached(e.x, e.y) {
@@ -1819,9 +1823,19 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	// A resident's plain walk retry can outlive the path check at diagnosis.
+	q := task.help.progress
+	blockedRetryStep := q != nil && q.plan.plainWalk && q.goal == goal &&
+		isResident(e) && !w.residentWalkable(e, nx, ny)
 	// A player can move onto the last cell after the path was cached.
-	if goal.x == nx && goal.y == ny && w.waitForAssistTile(e, task, route, goal) {
-		return
+	if goal.x == nx && goal.y == ny {
+		if w.waitForAssistTile(e, task, route, goal) {
+			return
+		}
+		if blockedRetryStep {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, fmt.Sprintf("目标格 (%d,%d) 有障碍，请核对后继续", nx, ny))
+			return
+		}
 	}
 	// A guard can return while following a cached path.
 	if task.training != nil {
@@ -1832,6 +1846,12 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	}
 	if w.blockingBridgeGuard(floor, nx, ny) != nil {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+		return
+	}
+	if blockedRetryStep {
+		// An intermediate tile can be bypassed. Replan from here next tick
+		// without discarding the original request or crediting a move.
+		task.path = nil
 		return
 	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)

@@ -34,6 +34,33 @@ func residentFieldTechnique(s *data.Skill) bool {
 	return false
 }
 
+// Village lessons must not change the eligibility checks at other shops.
+func villagePhysicalSkill(s *data.Skill) bool {
+	if s == nil || s.Field != 1 {
+		return false
+	}
+	switch s.ID {
+	case 541:
+		return s.Func == "PETSKILL_WildViolentAttack" && s.Option == "攻%+100 防%-35 回避30" && s.Target == data.MagicTargetOtherWithoutMyself
+	case 542:
+		return s.Func == "PETSKILL_SpeedyAttack" && s.Option == "防%-30 敏%+30" && s.Target == data.MagicTargetOtherWithoutMyself
+	}
+	return false
+}
+
+func residentLessonOffer(village, dueling bool, s *data.Skill) bool {
+	if !village {
+		return residentFieldTechnique(s)
+	}
+	switch s.ID {
+	case 600:
+		return s.Field == 1 && s.Func == "PETSKILL_Vary" && s.Option == "攻%+30 敏%+30"
+	case 830, 612:
+		return residentFieldTechnique(s)
+	}
+	return villagePhysicalSkill(s) || villageBoost(s) || villageControl(s) && (s.ID == 580 || dueling)
+}
+
 // At both manor shops a counter separates the reachable aisle from
 // the instructor. The original NPC allows a two-tile facing conversation.
 func specialLessonGoal(n *entity) aiWaypoint {
@@ -70,10 +97,7 @@ func (w *World) stepResidentSpecialLesson(e *entity) bool {
 			continue
 		}
 		for i, s := range w.petSkillShopList(n) {
-			if n.npc.IsVillageTrainer() && s.ID != 830 && s.ID != 612 {
-				continue
-			}
-			if !residentFieldTechnique(s) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
+			if !residentLessonOffer(n.npc.IsVillageTrainer(), e.fs&fsDuel != 0, s) || slices.Contains(p.Skills[:], s.ID) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
 				continue
 			}
 			goal := specialLessonGoal(n)
@@ -120,7 +144,19 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 		return nil
 	}
 	for i, s := range pet.Skills {
-		if !residentFieldTechnique(s) || pet.ForgottenSkillMask()&(1<<i) != 0 {
+		if pet.ForgottenSkillMask()&(1<<i) != 0 {
+			continue
+		}
+		if villageControl(s) && s.ID == 580 && foe.HP > 2*(ft.b.EstimateNormalHit(pet, foe)+ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe)) && ft.b.SilenceThreat(pet, foe) {
+			return s
+		}
+		if villageBoost(s) && worthwhileVillageBoost(ft, pet, foe, s) {
+			return s
+		}
+		if villagePhysicalSkill(s) && worthwhilePhysicalTurn(ft, pet, foe, s) {
+			return s
+		}
+		if !residentFieldTechnique(s) {
 			continue
 		}
 		if s.ID == 612 && worthwhilePropertyTurn(ft, pet, foe) {
@@ -192,4 +228,28 @@ func worthwhilePropertyTurn(ft *fight, pet, foe *battle.Fighter) bool {
 	before := 1 + (foe.HP-1)/(owner+normal)
 	after := 2 + (foe.HP-owner-1)/(owner+boosted)
 	return after < before && ft.b.EstimateNormalHit(foe, &adapted) <= ft.b.EstimateNormalHit(foe, pet)
+}
+
+// Trade defense only with enough health to absorb the estimated return hit.
+// Speed matters when it can change the order. Wild attacks divide the damage
+// among swings and suffer extra dodge, so require a substantial gain.
+func worthwhilePhysicalTurn(ft *fight, pet, foe *battle.Fighter, s *data.Skill) bool {
+	if pet.HP*4 < pet.MaxHP*3 || foe.HP*2 <= foe.MaxHP {
+		return false
+	}
+	normal := ft.b.EstimateNormalHit(pet, foe)
+	if normal+ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe) >= foe.HP {
+		return false
+	}
+	stance := pet.EstimatePhysicalStance(s)
+	if ft.b.EstimateNormalHit(foe, &stance)*5 >= pet.HP {
+		return false
+	}
+	if s.ID == 542 {
+		speed := pet.NormalInitiative()
+		enemy := foe.NormalInitiative() + foe.Sequence
+		return speed+pet.Sequence <= enemy && speed*13/10+pet.Sequence > enemy && normal > 1
+	}
+	// Use ten swings for rounding and discount three for the dodge penalty.
+	return (ft.b.EstimateNormalHit(&stance, foe)/10)*7 > normal
 }

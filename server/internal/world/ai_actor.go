@@ -137,6 +137,7 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 
 type aiActorSave struct {
 	store.Character
+	SouthFollowUp      *southFollowUp                      `json:"aiSouthFollowUp,omitempty"`
 	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
 	Goal               string                              `json:"aiGoal,omitempty"`
 	Mount              *string                             `json:"aiMount,omitempty"`
@@ -398,6 +399,10 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
+				if f := state.SouthFollowUp; f.valid(state.Floor, state.X, state.Y, w.now()) && state.ScriptCheckpoint == nil {
+					p.resident.lastScript, p.resident.followUpUntil = f.From, f.Until
+					p.resident.lastScriptUntil = f.Until.Add(residentSharedAssistCooldown - residentFollowUpWindow)
+				}
 				p.resident.abuVisit = state.AbuVisit
 				p.resident.restoreTravelFees(&state, w.now())
 				p.resident.nextBackupStorage = state.NextBackupStorage
@@ -654,6 +659,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		} else if cp := w.residentSharedWalkCheckpoint(e); cp != nil {
 			state.ScriptCheckpoint = cp
 		}
+		state.SouthFollowUp = w.southFollowUp(e, state.ScriptCheckpoint)
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
 		state.QuarryPaidRoute = p.resident.quarryPaidRoute
 		state.NextBackupStorage = p.resident.nextBackupStorage
@@ -1438,11 +1444,14 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			}
 		}
+		if ft.room.pvp && w.aiActors.adaptiveTraining && command.Kind == battle.Attack && command.Skill == nil {
+			command.Skill = residentDuelControl(e, ft, pet, target)
+		}
 		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && !canFinish && enemies == 1 && incoming*5 < player.HP && protected < 0 && baby < 0 {
 			command.Skill = residentDonationSkill(e, ft, pet, target)
 			if command.Skill == nil && !canRemoveThreat {
 				command.Skill = residentFieldAttack(e, ft, pet, target)
-				if command.Skill != nil && (command.Skill.ID == 600 || command.Skill.ID == 612) {
+				if command.Skill != nil && (command.Skill.ID == 600 || command.Skill.ID == 612 || villageBoost(command.Skill)) {
 					command.Target = pet.Slot
 				}
 			}

@@ -225,17 +225,25 @@ func (w *World) deferRiteForKatan(e *entity, id string) bool {
 		e.eventNow(35) && w.katanTrainee(e, e.pets.Battle) && w.freeBagSlots(e) < adultRiteBagSlots
 }
 
-// The first delivery needs exactly one of each species. Do not pick
+// Each delivery needs exactly one of each species. Do not pick
 // between duplicate catches or displace another training assignment.
 func (w *World) katanRelaySlot(e *entity) int {
 	r := e.aiActor.resident
-	if e.floor != 10001 || !e.eventNow(35) || w.hasItem(e, 2607) || e.window != nil ||
+	if e.floor != 10001 || !e.eventNow(35) || e.eventDone(35) || e.window != nil ||
 		r.scriptCheckpoint != nil || r.practicePet != nil || r.sharedAssist != nil || w.residentTripCommitment(e) != "" {
 		return -1
 	}
+	receipt, valid := w.katanReceipt(e)
+	if !valid {
+		return -1
+	}
+	first := 223
+	if receipt != nil {
+		first = 221
+	}
 	ready, slot := -1, -1
 	for i, p := range e.pets.Pets {
-		if p == nil || (p.TempNo != 223 && p.TempNo != 224) {
+		if p == nil || (p.TempNo != first && p.TempNo != first+1) {
 			continue
 		}
 		if !w.katanQuestPet(e, i) {

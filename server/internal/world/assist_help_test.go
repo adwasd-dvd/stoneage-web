@@ -4,6 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +19,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 type scriptHelpModel struct {
@@ -522,6 +530,1270 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 	}
 }
 
+func TestScriptHelpResidentPathRecheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, choice                         string
+		openAtRequest, openAtReply           bool
+		learned, restored, noExit            bool
+		freshWorld, freshProcess             bool
+		disconnected, nearbyGoal             bool
+		learnDetour, secondWalk              string
+		budgetChange, blockDetour, afterMove string
+		loseBudget                           bool
+		deadlineFirst                        string
+		delayFirstStep                       bool
+	}{
+		{name: "blocked keep", choice: "keep"},
+		{name: "blocked check", choice: "check"},
+		{name: "blocked retry", choice: "retry"},
+		{name: "cleared check", choice: "check", openAtReply: true},
+		{name: "cleared retry", choice: "retry", openAtReply: true},
+		{name: "blocked again", choice: "retry", openAtRequest: true},
+		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
+		{name: "detour learned before reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "before reply"},
+		{name: "detour learned after reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "after reply"},
+		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
+		{name: "learned detour keep", choice: "keep", openAtRequest: true, openAtReply: true, learned: true},
+		{name: "learned detour retry before deadline walks after deadline", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, delayFirstStep: true},
+		{name: "learned detour retry after timeout handback", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "planner"},
+		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
+		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
+		{name: "peer detour restored in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshWorld: true},
+		{name: "restored peer detour misses adjacent goal", choice: "retry", openAtRequest: true, openAtReply: true, restored: true, nearbyGoal: true},
+		{name: "disconnected peer detour rejected in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, disconnected: true},
+		{name: "peer detour restored alongside a disconnected fragment", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, disconnected: true},
+		{name: "peer detour restored after publisher exit", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshProcess: true},
+		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "shorter before request"},
+		{name: "learned detour shortened before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, secondWalk: "shorter before reply"},
+		{name: "another resident shortens and saves detour before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "shorter before reply"},
+		{name: "another resident walks a longer detour before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "longer before reply"},
+		{name: "detour learned during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, budgetChange: "learn detour"},
+		{name: "shared slot lost after learning detour", budgetChange: "learn detour", loseBudget: true},
+		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "block detour"},
+		{name: "goal blocked during budget wait", choice: "retry", learned: true, budgetChange: "block goal"},
+		{name: "goal cleared during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "clear goal"},
+		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "before reply"},
+		{name: "learned detour blocked after reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "after reply"},
+		{name: "learned detour blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc"},
+		{name: "goal blocked after switching to ordinary route", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "block after reroute"},
+		{name: "learned detour trapped after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc", noExit: true},
+		{name: "blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "npc"},
+		{name: "shared after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "resident"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var w *World
+			var m scriptHelpModel
+			var e, blocker *entity
+			var now time.Time
+			var task *playerAssistTask
+			var program *activities.Script
+			var checkpoint assistHelpCheckpoint
+			var request *assistHelpRequest
+			var detour, ordinaryFallback, wakeRoute []assistRouteMove
+			var publisher *aiActorProfile
+			waitForBudget := tc.budgetChange != ""
+			routing := scriptHelpRouting{SharedChecks: 1}
+			hitChanged := tc.blockDetour == "before reply" || tc.learnDetour == "before reply"
+			changed := tc.openAtRequest != tc.openAtReply || hitChanged
+			expires := tc.deadlineFirst != ""
+			expectRetry := tc.openAtRequest && !changed && !expires && tc.choice == "retry"
+			const gold = 10000
+			switch {
+			case tc.freshProcess:
+				dir := os.Getenv(detourProcessDir)
+				switch os.Getenv(detourProcessRole) {
+				case "":
+					testWorldGame(t) // Preserve the usual skip when game data is unavailable.
+					dir = filepath.Join(t.TempDir(), "peer")
+					published := runDetourProcess(t, dir, "publisher")
+					loaded := runDetourProcess(t, dir, "reader")
+					checkPeerDetour(t, published, loaded)
+					return
+				case "publisher":
+					if err := os.Mkdir(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					w = openDetourWorld(t, dir)
+					runDetourWorld(t, w)
+					writeDetourWitness(t, dir, publishPeerDetour(t, w))
+					return
+				case "reader":
+					w = openDetourWorld(t, dir)
+					var loaded detourWitness
+					e, program, loaded = restoreDetourInFreshWorld(t, w)
+					writeDetourWitness(t, dir, loaded)
+					detour = loaded.Trace
+				default:
+					t.Fatal("unknown detour test process")
+				}
+			case tc.freshWorld || tc.disconnected || tc.nearbyGoal:
+				source, db, game := setup(t)
+				published := publishPeerDetour(t, source)
+				w = New(game, db, source.log, 1)
+				t.Cleanup(func() { close(w.saves) })
+				if tc.nearbyGoal {
+					e, program = restoreDetourForAdjacentGoal(t, w, published)
+					detour = published.Trace
+					break
+				}
+				if tc.disconnected {
+					e, program = rejectDisconnectedDetour(t, w, published, tc.restored)
+					detour = published.Trace
+					break
+				}
+				var loaded detourWitness
+				e, program, loaded = restoreDetourInFreshWorld(t, w)
+				checkPeerDetour(t, published, loaded)
+				detour = loaded.Trace
+			default:
+				w, _, _ = setup(t)
+				if tc.restored {
+					e, program, detour, publisher = restorePeerWalkDetour(t, w, tc.secondWalk)
+				}
+			}
+			w.Do(func() {
+				if !tc.restored && !tc.disconnected {
+					_, e, program = sharedAssistResidentFixture(t, w)
+				}
+				p := e.aiActor
+				e.char.Gold = gold
+				now = w.now()
+				w.now = func() time.Time { return now }
+				w.aiActors.workLedger = residentLedgerOn
+				w.aiActors.adaptiveTraining = true
+				w.EnableResidentLedgerModel()
+				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+				m = useTestScriptHelp(w, t.Context())
+				if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || e.assistTask == nil {
+					t.Error("resident script bid did not start the walk")
+					return
+				}
+				task = e.assistTask
+				// Every case starts with a real path failure at the same goal.
+				to := program.Contract.Produces.At.Anchor
+				blocker = &entity{id: -600, kind: "npc", floor: e.floor, x: to[0], y: to[1]}
+				floor := w.floors[e.floor]
+				if floor[blocker.id] != nil {
+					t.Error("blocker ID in use")
+					return
+				}
+				floor[blocker.id] = blocker
+				for i := 0; i < 6 && task.state == "running"; i++ {
+					now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.advanceAssistTask(e, task)
+				}
+				if task.state != "paused" || task.reason != assistReasonPath || !task.hasRoute || task.goal != (aiWaypoint{x: to[0], y: to[1]}) {
+					t.Errorf("expected blocked walk, got %+v goal %+v", task.result(), task.goal)
+					return
+				}
+				checkpoint = assistHelpCheckpoint{Script: program.ID, Step: task.training.step, Action: activities.RouteWalk, Floor: e.floor, Target: to}
+				// Clear the goal before applying the case-specific route conditions.
+				if tc.openAtRequest || waitForBudget {
+					delete(floor, blocker.id)
+				}
+				if tc.nearbyGoal || (tc.disconnected && !tc.restored) {
+					ordinaryFallback = helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, task.goal, 0))
+					if len(ordinaryFallback) != 3 || ordinaryFallback[0] == detour[0] || len(w.learnedAssistPath(e, task.goal)) != 0 {
+						t.Error("expected only the three-step ordinary path after clearing the goal")
+						return
+					}
+				} else if tc.restored {
+					ordinary := w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)
+					if (tc.freshProcess || tc.disconnected) && (len(ordinary) != 3 || len(detour) != 4) {
+						t.Errorf("expected 3 ordinary steps and 4 restored steps, got %d and %d", len(ordinary), len(detour))
+						return
+					}
+					if len(ordinary) == 0 || helpWalkTrace(e, ordinary)[0] == detour[0] ||
+						!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
+						t.Error("expected the restored peer detour and a distinct ordinary first step")
+						return
+					}
+				} else if tc.secondWalk == "shorter before reply" {
+					detour = storeHelpWalkDetour(t, w, e, task.goal, 2)
+					if detour == nil {
+						return
+					}
+				} else if tc.learned {
+					detour = learnHelpWalkDetour(t, w, e, task.goal)
+					if detour == nil {
+						return
+					}
+				}
+				if waitForBudget {
+					detour = changeRouteDuringBudgetWait(t, w, e, task, blocker, tc.budgetChange, detour, &now)
+					if detour == nil {
+						return
+					}
+					routing.SharedBudgetWaits = 1
+					switch tc.budgetChange {
+					case "clear goal", "learn detour":
+						wakeRoute = detour
+						if !slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) == 0 {
+							t.Error("expected both the learned detour and ordinary route at wake-up")
+							return
+						}
+					case "block detour":
+						wakeRoute = ordinaryHelpWalkAround(t, w, e, task.goal, detour[0].Through)
+						if wakeRoute == nil {
+							return
+						}
+					case "block goal":
+						if len(w.learnedAssistPath(e, task.goal)) != 0 || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) != 0 {
+							t.Error("expected both routes to be blocked at wake-up")
+							return
+						}
+					}
+					if tc.loseBudget {
+						checkLostWalkBudget(t, w, e, task, blocker, &now, gold, checkpoint, m)
+						return
+					}
+					routing.SharedBudgetSent = 1
+				}
+				if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
+					t.Error("resident did not wait for the diagnosis")
+				}
+				request = task.help.request
+				if request == nil || request.plan.Checkpoint != checkpoint {
+					t.Error("missing request for the blocked walk")
+					return
+				}
+				if expectRetry {
+					// Keep the world ticker from walking between the callback and our first observation.
+					task.retryAt = now.Add(time.Second)
+				}
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("blocked walk setup failed")
+			}
+			if tc.loseBudget {
+				return // No model callback on a budget skip.
+			}
+			facts := nextScriptHelpFacts(t, m)
+			options, recheck := []string{"keep", "check"}, ""
+			if tc.openAtRequest {
+				options, recheck = append(options, "retry"), plainWalkRecheck
+			}
+			wantLearned := tc.learned
+			if waitForBudget {
+				wantLearned = tc.budgetChange == "clear goal" || tc.budgetChange == "learn detour"
+			}
+			if facts.Checkpoint != checkpoint || facts.Failure != assistReasonPath || facts.Attempts != 1 ||
+				facts.Map != program.Floor || facts.At != program.Anchor || facts.PathReachableNow != tc.openAtRequest || facts.LearnedPath != wantLearned ||
+				facts.PathRecheck != recheck || !slices.Equal(facts.Options, options) {
+				t.Fatalf("unexpected walk facts: %+v", facts)
+			}
+			if expires || tc.delayFirstStep {
+				// All deadline cases are still pending one nanosecond before expiry.
+				w.Do(func() {
+					want := ScriptHelpStatus{Routing: routing, Resident: ScriptHelpStats{Requested: 1}}
+					want.ResidentPaths.WithRetry.Requested = 1
+					want.ResidentPaths.LearnedHit.Requested = 1
+					now = now.Add(assistHelpDeadline - time.Nanosecond)
+					if request.deadline.Sub(now) != time.Nanosecond ||
+						!w.stepResidentSharedAssist(e) || !e.aiActor.planning || task.help.request != request ||
+						request.choice != "" || w.aiActors.scriptHelp != want {
+						t.Errorf("expected one pending learned route request before expiry: %+v", w.aiActors.scriptHelp)
+						return
+					}
+					if tc.delayFirstStep {
+						task.retryAt = request.deadline.Add(time.Second)
+						return
+					}
+					now = now.Add(time.Nanosecond)
+					if tc.deadlineFirst == "callback" {
+						return
+					}
+					want.Resident.Timeout, want.Resident.Handback = 1, 1
+					if w.stepResidentSharedAssist(e) || !e.aiActor.planning || request.choice != "keep" ||
+						e.assistTask != nil || e.aiActor.resident.sharedAssist != nil || task.result().Reason != assistReasonStopped ||
+						!e.aiActor.resident.sharedAssistHandback.at.Equal(now) || w.aiActors.scriptHelp != want {
+						t.Errorf("expected timeout and handback before the model replied: %+v", w.aiActors.scriptHelp)
+					}
+				})
+			}
+			if tc.secondWalk == "shorter before reply" || tc.secondWalk == "longer before reply" {
+				var wantTrace []assistRouteMove
+				var originalID string
+				w.Do(func() {
+					// Both plans report a hit. The model never sees the individual steps.
+					if e.assistTask != task || !e.aiActor.planning || task.help.request != request || request.choice != "" ||
+						!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
+						t.Error("expected the original detour while waiting for the reply")
+						return
+					}
+					for id, route := range w.learnedRoutes {
+						if route.Observations != 1 {
+							t.Errorf("expected one initial observation, got %d", route.Observations)
+							return
+						}
+						originalID = id
+					}
+					if !tc.restored {
+						wantTrace = storeHelpWalkDetour(t, w, e, task.goal, 1)
+					}
+				})
+				if t.Failed() || w.Panics() != 0 {
+					t.Fatal("missing pending request before the second walk")
+				}
+				if tc.restored {
+					radius := 1
+					var retain []assistRouteMove
+					if tc.secondWalk == "longer before reply" {
+						radius, retain = 2, slices.Clone(detour)
+					}
+					reader, route := walkAndReloadDetour(t, w, publisher, e.aiActor, program, radius, retain)
+					if reader != e {
+						t.Fatal("reloading the peer walk replaced the waiting resident")
+					}
+					wantTrace = route.Trace
+				}
+				w.Do(func() {
+					if len(wantTrace) == 0 || (tc.secondWalk == "shorter before reply" && len(wantTrace) >= len(detour)) {
+						t.Error("expected a nonempty shortest fragment after the second walk")
+						return
+					}
+					route := w.learnedRoutes[originalID]
+					if len(w.learnedRoutes) != 1 || route.Observations != 2 || !slices.Equal(route.Trace, wantTrace) {
+						t.Error("expected the second observation to retain only the shorter trace")
+						return
+					}
+					if e.assistTask != task || task.state != "paused" || !e.aiActor.planning || task.help.request != request || request.choice != "" {
+						t.Error("expected the original task and request to stay pending after the second walk")
+						return
+					}
+					current := w.assistHelpPlan(e, task)
+					if !reflect.DeepEqual(current.assistHelpFacts, facts) || !request.plan.matches(current) {
+						t.Errorf("second walk changed the offer: before=%+v after=%+v", facts, current)
+					}
+					detour = wantTrace
+				})
+			}
+			if changed {
+				w.Do(func() {
+					floor := w.floors[blocker.floor]
+					if tc.learnDetour == "before reply" {
+						if learnHelpWalkDetour(t, w, e, task.goal) == nil {
+							return
+						}
+					} else if tc.blockDetour == "before reply" {
+						// The ordinary route stays open. Only the learned route disappears.
+						first := detour[0].Through
+						blocker.x, blocker.y = first.X, first.Y
+						floor[blocker.id] = blocker
+					} else if tc.openAtReply {
+						delete(floor, blocker.id)
+					} else {
+						floor[blocker.id] = blocker
+					}
+					current := w.assistHelpPlan(e, task)
+					if !e.aiActor.planning || current.Checkpoint != checkpoint || current.PathReachableNow != tc.openAtReply ||
+						slices.Contains(current.Options, "retry") != tc.openAtReply {
+						t.Errorf("expected a changed route at the pending checkpoint: %+v", current)
+					}
+					if hitChanged {
+						want := request.plan
+						want.LearnedPath = !wantLearned
+						if request.plan.LearnedPath != wantLearned || !reflect.DeepEqual(current, want) || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) == 0 {
+							t.Errorf("expected only the learned path hit to change: before=%+v after=%+v", request.plan, current)
+						}
+					}
+				})
+			}
+			m.reply <- fmt.Sprintf(`{"goal":%q}`, tc.choice)
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+			w.Do(func() {
+				if expectRetry {
+					if tc.delayFirstStep {
+						if request.deadline.Sub(now) != time.Nanosecond || request.choice != "retry" || task.help.progress != request {
+							t.Error("expected the original retry to be authorized just before expiry")
+							return
+						}
+						// Poll the resumed task past the reply deadline, before its first movement tick.
+						now = request.deadline.Add(time.Nanosecond)
+					}
+					retry := walkRetryExpectation{
+						route: detour, noExit: tc.noExit, routing: routing,
+						offeredLearned: wantLearned,
+						firstLearned:   wantLearned && tc.blockDetour != "after reply",
+					}
+					if ordinaryFallback != nil {
+						retry.route = ordinaryFallback
+					}
+					if tc.learnDetour == "after reply" {
+						// The model and the authorization check saw only the ordinary
+						// route. Add a fragment before the engine plans its first step.
+						if task.help.progress != request || request.choice != "retry" || request.plan.LearnedPath {
+							t.Error("expected an authorized ordinary retry before learning")
+							return
+						}
+						retry.route = learnHelpWalkDetour(t, w, e, task.goal)
+						if retry.route == nil {
+							return
+						}
+						retry.firstLearned = true
+					}
+					switch tc.afterMove {
+					case "detour npc", "block after reroute":
+						retry.blockAfterReroute = tc.afterMove == "block after reroute"
+						if len(detour) < 3 {
+							t.Error("need an intermediate step after the first move")
+							return
+						}
+						retry.obstacle = blocker
+						retry.obstacle.x, retry.obstacle.y = detour[1].Through.X, detour[1].Through.Y
+					case "npc":
+						retry.obstacle = blocker
+					case "resident":
+						retry.obstacle = &entity{id: blocker.id, kind: "player", floor: blocker.floor, x: blocker.x, y: blocker.y,
+							aiActor: &aiActorProfile{resident: &aiResident{}}}
+					}
+					if tc.blockDetour == "after reply" {
+						// The retry was accepted with the detour still usable. Change
+						// occupancy only, leaving the engine to plan the first move.
+						if task.help.progress != request || request.choice != "retry" ||
+							!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
+							t.Error("expected an accepted retry with the original detour")
+							return
+						}
+						first := detour[0].Through
+						blocker.x, blocker.y = first.X, first.Y
+						w.floors[blocker.floor][blocker.id] = blocker
+						retry.route = ordinaryHelpWalkAround(t, w, e, task.goal, first)
+						if retry.route == nil {
+							return
+						}
+					}
+					if waitForBudget {
+						retry.route = wakeRoute
+					}
+					checkResidentWalkRetry(t, w, e, task, request, &now, gold, retry)
+					return
+				}
+				want := ScriptHelpStatus{Routing: routing, Resident: ScriptHelpStats{Requested: 1, Handback: 1}}
+				offer := interpreterChoiceCounts{Requested: 1}
+				if tc.openAtRequest && tc.choice == "retry" {
+					// A stale retry reply still counts against the original offer.
+					offer.ModelRetry = 1
+				}
+				if expires {
+					want.Resident.Timeout = 1
+				} else if !changed {
+					// Only a valid choice counts, even when every outcome leaves the task paused.
+					switch tc.choice {
+					case "keep":
+						want.Resident.Valid = 1
+						offer.Keep = 1
+					case "check":
+						want.Resident.Valid = 1
+						offer.Check = 1
+					}
+				}
+				if tc.openAtRequest {
+					want.ResidentPaths.WithRetry = offer
+					if wantLearned {
+						want.ResidentPaths.LearnedHit.interpreterChoiceCounts = offer
+					} else {
+						want.ResidentPaths.OrdinaryOffer.interpreterChoiceCounts = offer
+					}
+				} else {
+					want.ResidentPaths.WithoutRetry = offer
+				}
+				r := e.aiActor.resident
+				if tc.deadlineFirst == "planner" {
+					if request.choice != "keep" || e.assistTask != nil || r.sharedAssist != nil {
+						t.Error("late reply revived the expired walk")
+					}
+				} else {
+					if e.assistTask != task || task.state != "paused" || task.help.request != request || request.choice != "keep" {
+						t.Error("callback must leave the original pause for the planner")
+					}
+					beforePoll := want
+					beforePoll.Resident.Handback = 0
+					if tc.deadlineFirst == "callback" && !now.Equal(request.deadline) {
+						t.Error("expected the callback at the deadline")
+					}
+					if r.sharedAssist == nil || r.sharedAssist.task != task ||
+						task.help.progress != nil || !r.sharedAssistHandback.at.IsZero() || residentHistoryCount(e.aiActor, program.Title) != 0 ||
+						w.aiActors.scriptHelp != beforePoll {
+						t.Errorf("unexpected diagnosis before planner handback: %+v", w.aiActors.scriptHelp)
+					}
+				}
+				if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || w.aiActors.scriptHelp.Resident.Handback != 1 {
+					t.Error("expected handback by the first poll after diagnosis")
+				}
+				if w.stepResidentSharedAssist(e) {
+					t.Error("blocked walk retained control after diagnosis")
+				}
+				if e.assistTask != nil || r.sharedAssist != nil || task.result().Reason != assistReasonStopped ||
+					r.sharedAssistHandback.id != program.ID || r.sharedAssistHandback.reason != assistReasonPath ||
+					residentHistoryCount(e.aiActor, program.Title) != 1 {
+					t.Errorf("expected one path handback: %+v", r.sharedAssistHandback)
+				}
+				if task.training.step != checkpoint.Step || task.help.progress != nil || e.floor != program.Floor ||
+					(activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold {
+					t.Error("diagnosis moved the resident, advanced the script or changed the balance")
+				}
+				if got := w.aiActors.scriptHelp; got != want || task.help.calls != 1 {
+					t.Errorf("unexpected diagnosis accounting: %+v calls=%d", got, task.help.calls)
+				}
+				if t.Failed() {
+					return
+				}
+				checkFreshResidentWalk(t, w, e, task, blocker, &now, gold, checkpoint, want)
+			})
+			if w.Panics() != 0 {
+				t.Fatal("recovered panic during path recheck")
+			}
+		})
+	}
+}
+
+func checkLostWalkBudget(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, now *time.Time, gold int, checkpoint assistHelpCheckpoint, m scriptHelpModel) {
+	t.Helper()
+	b, p := w.aiActors.brain, e.aiActor
+	program := task.training.destination.program
+	plan := w.assistHelpPlan(e, task)
+	if plan.Checkpoint != checkpoint || !plan.LearnedPath || !plan.PathReachableNow || !slices.Contains(plan.Options, "retry") {
+		t.Errorf("expected a retryable learned walk at wake-up: %+v", plan)
+		return
+	}
+	// Another caller takes the newly available shared slot before the resident wakes.
+	if _, full := b.modelBudgetFull(*now, aiModelPoolShared); full {
+		t.Error("shared slot did not reopen")
+		return
+	}
+	b.spendModelBudget(*now, aiModelPoolShared)
+	personal, shared, reserved := p.modelCalls, b.planningCalls, b.stallCalls
+	want := ScriptHelpStatus{
+		Routing:     scriptHelpRouting{SharedChecks: 1, SharedBudgetWaits: 1},
+		SharedSkips: scriptHelpSkips{SharedBudget: 1},
+	}
+	if w.stepResidentSharedAssist(e) || e.assistTask != nil || p.resident.sharedAssist != nil ||
+		task.result().Reason != assistReasonStopped || task.training.step != checkpoint.Step ||
+		e.floor != program.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold {
+		t.Error("lost slot should stop the original walk in place")
+		return
+	}
+	back := p.resident.sharedAssistHandback
+	if back.id != program.ID || back.reason != assistReasonPath || !back.at.Equal(*now) ||
+		w.stepResidentSharedAssist(e) || residentHistoryCount(p, program.Title) != 1 || w.aiActors.scriptHelp != want {
+		t.Errorf("expected one planner handback and only a budget skip: %+v", w.aiActors.scriptHelp)
+		return
+	}
+	checkFreshResidentWalk(t, w, e, task, blocker, now, gold, checkpoint, want)
+	if task.help.request != nil || task.help.calls != 0 || len(m.input) != 0 || len(b.decisions) != 0 ||
+		p.modelCalls != personal || b.planningCalls != shared || b.stallCalls != reserved {
+		t.Error("budget skip or redispatch started a diagnosis or consumed capacity")
+	}
+}
+
+// A later walk must finish without giving credit to the previous request.
+func checkFreshResidentWalk(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, now *time.Time, gold int, checkpoint assistHelpCheckpoint, want ScriptHelpStatus) {
+	t.Helper()
+	program := task.training.destination.program
+	r := e.aiActor.resident
+	delete(w.floors[blocker.floor], blocker.id)
+	bid := residentBid{Goal: "script", Script: program.ID}
+	landing := assistRoutePoint{e.floor, e.x, e.y}
+	until := now.Add(residentSharedAssistCooldown)
+	if !r.sharedAssistHandback.at.Equal(*now) || r.lastScript != program.ID || !r.lastScriptUntil.Equal(until) {
+		t.Error("expected the same script's cooldown to start at handback")
+		return
+	}
+	// The path is already clear. Even after the shorter trial delay expires,
+	// this script must wait for its own cooldown.
+	for _, at := range []time.Time{*now, until.Add(-time.Nanosecond)} {
+		*now = at
+		w.tickPlayerAssistTasks()
+		if w.stepResidentSharedAssist(e) || w.runResidentScoredAction(e, bid) || e.assistTask != nil || r.sharedAssist != nil ||
+			(assistRoutePoint{e.floor, e.x, e.y}) != landing || e.char.Gold != gold || residentHistoryCount(e.aiActor, program.Title) != 1 ||
+			task.result().Reason != assistReasonStopped || task.training.step != checkpoint.Step || task.help.progress != nil || w.aiActors.scriptHelp != want {
+			t.Errorf("walk restarted or changed state with %v of cooldown left: %+v", until.Sub(at), w.aiActors.scriptHelp)
+			return
+		}
+	}
+	*now = until
+	// Expiry permits a fresh eligibility check, not an unconditional restart.
+	program.Unavailable = "temporarily unavailable"
+	started := w.runResidentScoredAction(e, bid)
+	program.Unavailable = ""
+	if started || e.assistTask != nil || r.sharedAssist != nil || w.aiActors.scriptHelp != want {
+		t.Error("unavailable walk restarted at cooldown expiry")
+		return
+	}
+	if !w.runResidentScoredAction(e, bid) ||
+		e.assistTask == nil || e.assistTask == task || r.sharedAssist == nil || r.sharedAssist.task != e.assistTask {
+		t.Error("expected a new walk after handback and cooldown")
+		return
+	}
+	next := e.assistTask
+	tickHelpWalk(w, e, next, now)
+	if next.result().State != assistTaskCompleted || e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != checkpoint.Target ||
+		w.stepResidentSharedAssist(e) || r.sharedAssist != nil || residentHistoryCount(e.aiActor, program.Title) != 2 ||
+		task.result().Reason != assistReasonStopped || task.training.step != checkpoint.Step || task.help.progress != nil ||
+		next.help.calls != 0 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
+		t.Errorf("fresh walk must finish without credit to the old diagnosis: %+v %+v", next.result(), w.aiActors.scriptHelp)
+	}
+}
+
+// Exclude the ordinary first step and force a sideways or backward start.
+// Only the fixture search is constrained. The retry can take either route.
+func helpWalkDetourPath(t *testing.T, w *World, e *entity, goal aiWaypoint, radius int) []int {
+	t.Helper()
+	direct := w.searchAIResidentPath(e, e.x, e.y, goal, 0)
+	if len(direct) == 0 {
+		t.Error("missing ordinary route for comparison")
+		return nil
+	}
+	first := MOVE[direct[0]]
+	allowed := func(x, y int) bool {
+		dx, dy := x-e.x, y-e.y
+		if max(abs(dx), abs(dy)) > radius {
+			return true
+		}
+		return [2]int{dx, dy} != first && dx*(goal.x-e.x)+dy*(goal.y-e.y) <= 0
+	}
+	path := w.findAIPathWithin(e, e.x, e.y, goal, assistFragmentLimit, true, nil, allowed)
+	t.Logf("ordinary route %d steps, detour %d steps", len(direct), len(path))
+	return path
+}
+
+func learnHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint) []assistRouteMove {
+	t.Helper()
+	if len(w.learnedAssistPath(e, goal)) != 0 {
+		t.Error("expected only the ordinary route before learning")
+		return nil
+	}
+	return storeHelpWalkDetour(t, w, e, goal, 1)
+}
+
+func storeHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint, radius int) []assistRouteMove {
+	t.Helper()
+	ordinary := helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, goal, 0))
+	path := helpWalkDetourPath(t, w, e, goal, radius)
+	trace := helpWalkTrace(e, path)
+	if !w.learnResidentAssistFragment(e, "help-detour", trace) {
+		t.Errorf("could not learn detour %v", path)
+		return nil
+	}
+	if len(trace) == 0 || len(ordinary) == 0 || trace[0] == ordinary[0] || !slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, goal)), trace) {
+		t.Error("expected a newly available detour with a distinct first step")
+		return nil
+	}
+	return trace
+}
+
+// Only the first resident sees the constrained search. The second must recover
+// the witnessed moves from storage before asking for help on the same walk.
+func restorePeerWalkDetour(t *testing.T, w *World, secondWalk string) (*entity, *activities.Script, []assistRouteMove, *aiActorProfile) {
+	t.Helper()
+	var publisher, peer *aiActorProfile
+	var program *activities.Script
+	w.Do(func() {
+		publisher, _, program = sharedAssistResidentRoster(t, w, 2, 0)
+		peer = w.aiActors.profiles[aiCompanionProfiles+1]
+	})
+	var old learnedAssistRoute
+	radius := 1
+	if secondWalk == "shorter before request" {
+		// Force a wider detour first. The same resident must recover it
+		// from storage before walking the shorter alternative.
+		_, old = walkAndReloadDetour(t, w, publisher, publisher, program, 2, nil)
+	} else if secondWalk == "shorter before reply" {
+		radius = 2
+	}
+	reader, route := walkAndReloadDetour(t, w, publisher, peer, program, radius, nil)
+	if reader.char.ID == publisher.char.ID {
+		t.Fatal("expected a different resident to reuse the walk")
+	}
+	if secondWalk == "shorter before request" && (old.ID != route.ID || len(old.Trace) <= len(route.Trace) || old.Observations != 1 || route.Observations != 2) {
+		t.Fatalf("expected a shorter second observation of the same fragment: before=%+v after=%+v", old, route)
+	}
+	return reader, program, route.Trace, publisher
+}
+
+func publishWalkDetour(t *testing.T, w *World, walker *entity, script *activities.Script, goal aiWaypoint, radius int) []assistRouteMove {
+	t.Helper()
+	path := helpWalkDetourPath(t, w, walker, goal, radius)
+	if len(path) < 4 {
+		t.Error("need a reusable detour of at least four steps")
+		return nil
+	}
+	trace := helpWalkTrace(walker, path)
+	w.startResidentScript(walker, script)
+	for i, dir := range path {
+		walker.stepTokens = StepBurst
+		w.movePlayer(walker, walker.x, walker.y, dir)
+		if got := (assistRoutePoint{walker.floor, walker.x, walker.y}); got != trace[i].To {
+			t.Errorf("first resident landed at %v, want %v", got, trace[i].To)
+			return nil
+		}
+	}
+	// As in TestLearnedAssistRouteSharedAndRestored, qualify the walk
+	// for publication without requiring a random encounter.
+	walker.aiActor.resident.script.earnedXP = 1
+	w.finishResidentScript(walker, "已走通", true)
+	return trace
+}
+
+type detourWitness struct {
+	ResidentID int64
+	RouteID    string
+	Trace      []assistRouteMove
+}
+
+func publishPeerDetour(t *testing.T, source *World) detourWitness {
+	t.Helper()
+	var publisherID int64
+	var id string
+	var trace []assistRouteMove
+	source.Do(func() {
+		publisher, walker, script := sharedAssistResidentFixture(t, source)
+		publisherID = walker.char.ID
+		to := script.Contract.Produces.At.Anchor
+		trace = publishWalkDetour(t, source, walker, script, aiWaypoint{x: to[0], y: to[1]}, 1)
+		publisher.suspended = true
+		source.removeAIActor(publisher)
+		for key := range source.learnedRoutes {
+			id = key
+		}
+		if len(source.learnedRoutes) != 1 || !slices.Equal(source.learnedRoutes[id].Trace, trace) {
+			t.Error("expected exactly the witnessed fragment before saving")
+		}
+	})
+	if t.Failed() || source.Panics() != 0 || id == "" {
+		t.Fatal("could not publish the detour")
+	}
+	flushSaves(source)
+	return detourWitness{publisherID, id, trace}
+}
+
+func openDetourWorld(t *testing.T, dir string) *World {
+	t.Helper()
+	if !filepath.IsAbs(dir) {
+		t.Fatal("missing absolute temporary directory for detour test")
+	}
+	game := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(dir, "world.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+	t.Cleanup(func() {
+		close(w.saves)
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return w
+}
+
+const (
+	detourProcessRole = "STONEAGE_TEST_DETOUR_ROLE"
+	detourProcessDir  = "STONEAGE_TEST_DETOUR_DIR"
+)
+
+func writeDetourWitness(t *testing.T, dir string, witness detourWitness) {
+	t.Helper()
+	raw, err := json.Marshal(witness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, os.Getenv(detourProcessRole)+".json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only the parent compares the witnesses. Neither child reads the other's trace.
+func runDetourProcess(t *testing.T, dir, role string) detourWitness {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// Re-exec only this subtest, with an independent game cache and SQLite connection.
+	pattern := "^" + strings.ReplaceAll(t.Name(), "/", "$/^") + "$"
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run="+pattern, "-test.v")
+	cmd.Env = append(os.Environ(), detourProcessRole+"="+role, detourProcessDir+"="+dir)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("detour %s: %v\n%s", role, err, output)
+	}
+	t.Logf("%s exited:\n%s", role, output)
+	raw, err := os.ReadFile(filepath.Join(dir, role+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var witness detourWitness
+	if err := json.Unmarshal(raw, &witness); err != nil {
+		t.Fatal(err)
+	}
+	return witness
+}
+
+func checkPeerDetour(t *testing.T, published, loaded detourWitness) {
+	t.Helper()
+	if loaded.ResidentID == published.ResidentID || loaded.RouteID != published.RouteID || !slices.Equal(loaded.Trace, published.Trace) {
+		t.Fatal("a different resident must recover the same route ID and witnessed walk")
+	}
+}
+
+func restoreDetourForAdjacentGoal(t *testing.T, w *World, published detourWitness) (*entity, *activities.Script) {
+	t.Helper()
+	reader, walk := newSharedAssistWalk(t, w, 2, 1)
+	// Keep the witnessed walk intact. Only the reader wants a different tile.
+	end := published.Trace[len(published.Trace)-1].To
+	peerGoal := aiWaypoint{x: end.X, y: end.Y}
+	for _, offset := range MOVE {
+		next := aiWaypoint{x: end.X + offset[0], y: end.Y + offset[1]}
+		if slices.ContainsFunc(published.Trace, func(m assistRouteMove) bool { return next.reached(m.Through.X, m.Through.Y) }) {
+			continue
+		}
+		path := w.searchAIResidentPath(reader, reader.x, reader.y, next, 3)
+		if len(path) != 3 || helpWalkTrace(reader, path)[0] == published.Trace[0] {
+			continue
+		}
+		walk.Contract.Produces.At.Anchor = activities.Point{next.x, next.y}
+		walk.Code[len(walk.Code)-2] = []string{"walkpos", itoa(next.x), itoa(next.y)}
+		script, goal := loadPeerWalk(t, w, reader, walk)
+		checkPeerDetour(t, published, restoredPeerDetour(t, w, reader, peerGoal))
+		if len(w.learnedAssistPath(reader, goal)) != 0 {
+			t.Fatal("a registered peer walk matched an adjacent tile it never visited")
+		}
+		runDetourWorld(t, w)
+		return reader, script
+	}
+	t.Fatal("no distinct three-step walk to an adjacent goal outside the peer trace")
+	return nil, nil
+}
+
+func rejectDisconnectedDetour(t *testing.T, w *World, published detourWitness, keepOriginal bool) (*entity, *activities.Script) {
+	t.Helper()
+	reader, walk := newSharedAssistWalk(t, w, 2, 1)
+	key := w.learnedAssistKey()
+	book := w.readAssistRouteBook(key, "learned-")
+	broken := book[published.RouteID]
+	if reader.char.ID == published.ResidentID || len(book) != 1 || len(broken.Trace) != 4 || !slices.Equal(broken.Trace, published.Trace) {
+		t.Fatal("expected a different reader and the four witnessed steps in storage")
+	}
+	if keepOriginal {
+		// Use a synthetic storage ID so the damaged copy cannot overwrite the original.
+		broken.ID = "learned-0000000000000000"
+		broken.Trace = slices.Clone(broken.Trace)
+	}
+	// Keep every legal move and both endpoints, but break the joins in the middle.
+	broken.Trace[1], broken.Trace[2] = broken.Trace[2], broken.Trace[1]
+	book[broken.ID] = broken
+	raw, err := json.Marshal(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.db.PutKV(t.Context(), key, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	saved := w.readAssistRouteBook(key, "learned-")
+	if !slices.Equal(saved[broken.ID].Trace, broken.Trace) || broken.Trace[0].To == broken.Trace[1].From {
+		t.Fatal("expected the disconnected fragment to survive decoding")
+	}
+	if keepOriginal && (len(saved) != 2 || !slices.Equal(saved[published.RouteID].Trace, published.Trace)) {
+		t.Fatal("expected both the original walk and a separate disconnected fragment")
+	}
+	script, goal := loadPeerWalk(t, w, reader, walk)
+	if _, cached := w.learnedRoutes[broken.ID]; cached || w.aiActors.scripts[broken.ID] != nil {
+		t.Fatal("disconnected fragment was cached or registered")
+	}
+	if keepOriginal {
+		checkPeerDetour(t, published, restoredPeerDetour(t, w, reader, goal))
+	} else if len(w.learnedRoutes) != 0 || len(w.learnedAssistPath(reader, goal)) != 0 {
+		t.Fatal("expected no learned route after rejecting the only fragment")
+	}
+	runDetourWorld(t, w)
+	return reader, script
+}
+
+func loadPeerWalk(t *testing.T, w *World, reader *entity, walk *activities.Script) (*activities.Script, aiWaypoint) {
+	t.Helper()
+	to := walk.Contract.Produces.At.Anchor
+	goal := aiWaypoint{x: to[0], y: to[1]}
+	if len(w.learnedRoutes) != 0 || len(w.learnedAssistPath(reader, goal)) != 0 {
+		t.Fatal("expected no learned path before loading")
+	}
+	// As at startup, loading the catalog must also restore the published routes.
+	raw, err := json.Marshal(map[string]any{"version": 1, "programs": []*activities.Script{walk}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "walk.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.LoadAIResidentScripts(path); err != nil || n != 1 {
+		t.Fatalf("load resident walk: imported %d, error %v", n, err)
+	}
+	script := w.aiActors.scripts[walk.ID]
+	if !w.residentSharedAssistProgram(script) || w.importedAssistRoutes[walk.ID].program != script ||
+		script.Contract == nil || script.Contract.Produces.At == nil || script.Contract.Produces.At.Anchor != to {
+		t.Fatal("expected the loaded walk and its original goal in the shared executor")
+	}
+	return script, goal
+}
+
+func restoreDetourInFreshWorld(t *testing.T, w *World) (*entity, *activities.Script, detourWitness) {
+	t.Helper()
+	reader, walk := newSharedAssistWalk(t, w, 2, 1)
+	script, goal := loadPeerWalk(t, w, reader, walk)
+	witness := restoredPeerDetour(t, w, reader, goal)
+	runDetourWorld(t, w)
+	return reader, script, witness
+}
+
+func restoredPeerDetour(t *testing.T, w *World, reader *entity, goal aiWaypoint) detourWitness {
+	t.Helper()
+	if len(w.learnedRoutes) != 1 {
+		t.Fatalf("expected one restored route, got %d", len(w.learnedRoutes))
+	}
+	route := slices.Collect(maps.Values(w.learnedRoutes))[0]
+	if w.aiActors.scripts[route.ID] == nil || route.Observations != 1 || len(route.Trace) < 4 ||
+		!slices.Equal(helpWalkTrace(reader, w.learnedAssistPath(reader, goal)), route.Trace) {
+		t.Fatal("fresh world did not recover the published walk")
+	}
+	return detourWitness{reader.char.ID, route.ID, slices.Clone(route.Trace)}
+}
+
+func runDetourWorld(t *testing.T, w *World) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+func walkAndReloadDetour(t *testing.T, w *World, publisher, next *aiActorProfile, script *activities.Script, radius int, retain []assistRouteMove) (*entity, learnedAssistRoute) {
+	t.Helper()
+	to := script.Contract.Produces.At.Anchor
+	goal := aiWaypoint{x: to[0], y: to[1]}
+	var reader *entity
+	var trace []assistRouteMove
+	w.Do(func() {
+		atStart := func(p *aiActorProfile) *entity {
+			// Never reset a reader already waiting on a model callback.
+			if p.entity != nil {
+				return p.entity
+			}
+			p.suspended = false
+			e := w.placeAIActor(p, script.Floor, script.Anchor[0], script.Anchor[1])
+			if e != nil {
+				prepareSharedAssistResident(w, e)
+			}
+			return e
+		}
+		walker := atStart(publisher)
+		if walker == nil {
+			t.Error("could not place the publishing resident")
+			return
+		}
+		trace = publishWalkDetour(t, w, walker, script, goal, radius)
+		if trace == nil {
+			return
+		}
+		walker.aiActor.suspended = next != walker.aiActor
+		w.removeAIActor(walker.aiActor)
+		reader = atStart(next)
+		if reader == nil || len(w.learnedRoutes) != 1 {
+			t.Error("expected a resident at the start and one published fragment")
+			return
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("could not publish the first resident's walk")
+	}
+	flushSaves(w)
+	var route learnedAssistRoute
+	w.Do(func() {
+		clear(w.learnedRoutes)
+		if len(w.learnedAssistPath(reader, goal)) != 0 {
+			t.Error("a route was available without reloading the fragment")
+			return
+		}
+		w.loadLearnedAssistRoutes()
+		if len(w.learnedRoutes) != 1 {
+			t.Errorf("expected one saved fragment, got %d", len(w.learnedRoutes))
+			return
+		}
+		for _, saved := range w.learnedRoutes {
+			route = saved
+		}
+		want := trace
+		if retain != nil {
+			if len(retain) == 0 || len(trace) <= len(retain) || trace[0].From != retain[0].From || trace[len(trace)-1].To != retain[len(retain)-1].To {
+				t.Errorf("expected a longer walk between the same endpoints: original %v, walked %v", retain, trace)
+				return
+			}
+			want = retain
+		}
+		if !slices.Equal(route.Trace, want) || !slices.Equal(helpWalkTrace(reader, w.learnedAssistPath(reader, goal)), want) {
+			t.Errorf("resident did not recover the shorter walk: saved %v, want %v", route.Trace, want)
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("could not reload the witnessed walk")
+	}
+	return reader, route
+}
+
+func helpWalkTrace(e *entity, path []int) []assistRouteMove {
+	from := assistRoutePoint{e.floor, e.x, e.y}
+	var trace []assistRouteMove
+	for _, dir := range path {
+		to := assistRoutePoint{e.floor, from.X + MOVE[dir][0], from.Y + MOVE[dir][1]}
+		trace = append(trace, assistRouteMove{from, to, to})
+		from = to
+	}
+	return trace
+}
+
+func ordinaryHelpWalkAround(t *testing.T, w *World, e *entity, goal aiWaypoint, blocked assistRoutePoint) []assistRouteMove {
+	t.Helper()
+	trace := helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, goal, 0))
+	if len(w.learnedAssistPath(e, goal)) != 0 || len(trace) == 0 ||
+		slices.ContainsFunc(trace, func(m assistRouteMove) bool { return m.Through == blocked }) {
+		t.Errorf("expected only an ordinary route avoiding %v, got %v", blocked, trace)
+		return nil
+	}
+	t.Logf("ordinary route after blockage: %d steps", len(trace))
+	return trace
+}
+
+// Return the reference detour, even when it only becomes known during
+// the wait. The caller polls for the actual request at the wake-up time.
+func changeRouteDuringBudgetWait(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, change string, detour []assistRouteMove, now *time.Time) []assistRouteMove {
+	t.Helper()
+	floor := w.floors[blocker.floor]
+	initiallyOpen := change != "clear goal"
+	if !initiallyOpen {
+		floor[blocker.id] = blocker
+	}
+	plan := w.assistHelpPlan(e, task)
+	initiallyLearned := initiallyOpen && change != "learn detour"
+	if plan.LearnedPath != initiallyLearned || plan.PathReachableNow != initiallyOpen || slices.Contains(plan.Options, "retry") != initiallyOpen {
+		t.Errorf("unexpected routes before waiting for %s: %+v", change, plan)
+		return nil
+	}
+	b := w.aiActors.brain
+	wake := now.Add(10 * time.Second)
+	fillHelpBudget(b, *now, wake, aiModelPoolShared)
+	personal, shared, reserved := e.aiActor.modelCalls, b.planningCalls, b.stallCalls
+	want := ScriptHelpStatus{Routing: scriptHelpRouting{SharedChecks: 1, SharedBudgetWaits: 1}}
+	waiting := func() bool {
+		return w.stepResidentSharedAssist(e) && task.help.budgetAt.Equal(wake) && task.help.request == nil && task.help.calls == 0 &&
+			e.aiActor.modelCalls == personal && b.planningCalls == shared && b.stallCalls == reserved &&
+			len(b.decisions) == 0 && w.aiActors.scriptHelp == want
+	}
+	if !waiting() {
+		t.Errorf("expected a budget wait without a call or reservation: %+v", w.aiActors.scriptHelp)
+		return nil
+	}
+	switch change {
+	case "learn detour":
+		detour = learnHelpWalkDetour(t, w, e, task.goal)
+		if detour == nil {
+			return nil
+		}
+	case "clear goal":
+		delete(floor, blocker.id)
+	case "block goal":
+		floor[blocker.id] = blocker
+	case "block detour":
+		first := detour[0].Through
+		blocker.x, blocker.y = first.X, first.Y
+		floor[blocker.id] = blocker
+	default:
+		t.Errorf("unknown route change %q", change)
+		return nil
+	}
+	*now = wake.Add(-time.Second)
+	if !waiting() {
+		t.Errorf("route change %q disturbed the wait before the slot reopened: %+v", change, w.aiActors.scriptHelp)
+		return nil
+	}
+	*now = wake
+	return detour
+}
+
+// Close the remaining exits at the first landing, leaving the goal itself free.
+func blockHelpWalkExits(t *testing.T, w *World, e *entity, goal aiWaypoint) []int {
+	t.Helper()
+	floor := w.floors[e.floor]
+	var ids []int
+	for i, delta := range MOVE {
+		x, y := e.x+delta[0], e.y+delta[1]
+		if !w.residentWalkable(e, x, y) {
+			continue
+		}
+		id := -700 - i
+		if floor[id] != nil {
+			t.Errorf("exit blocker ID %d in use", id)
+			return nil
+		}
+		floor[id] = &entity{id: id, kind: "npc", floor: e.floor, x: x, y: y}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 || !w.residentWalkable(e, goal.x, goal.y) || len(w.aiResidentPath(e, goal)) != 0 {
+		t.Error("expected no learned or ordinary path to the unoccupied goal")
+		return nil
+	}
+	return ids
+}
+
+type walkRetryExpectation struct {
+	offeredLearned                  bool
+	firstLearned, blockAfterReroute bool
+	obstacle                        *entity
+	route                           []assistRouteMove
+	noExit                          bool
+	routing                         scriptHelpRouting
+}
+
+func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, retry walkRetryExpectation) {
+	t.Helper()
+	obstacle, wantWalk := retry.obstacle, retry.route
+	program := task.training.destination.program
+	checkpoint := request.plan.Checkpoint
+	want := ScriptHelpStatus{
+		Routing:       retry.routing,
+		Resident:      ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1},
+		ResidentPaths: sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1}},
+	}
+	source := &want.ResidentPaths.OrdinaryOffer
+	if retry.offeredLearned {
+		source = &want.ResidentPaths.LearnedHit
+	}
+	source.interpreterChoiceCounts = want.ResidentPaths.WithRetry
+	r := e.aiActor.resident
+	if e.assistTask != task || r.sharedAssist == nil || r.sharedAssist.task != task || task.state != "running" ||
+		request.choice != "retry" || request.plan.LearnedPath != retry.offeredLearned ||
+		task.help.progress != request || task.training.step != checkpoint.Step ||
+		e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold ||
+		!w.stepResidentSharedAssist(e) || w.aiActors.scriptHelp != want {
+		t.Errorf("expected the original walk to resume without advance: %+v %+v", task.result(), w.aiActors.scriptHelp)
+		return
+	}
+	// Observe the movement tick itself, before the interpreter can finish the script.
+	blockGoal := obstacle != nil && (activities.Point{obstacle.x, obstacle.y}) == checkpoint.Target
+	moved := false
+	var exitBlockers []int
+	var walked []assistRouteMove
+	for range 60 {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		from := assistRoutePoint{e.floor, e.x, e.y}
+		w.tickPlayerAssistTasks()
+		if to := (assistRoutePoint{e.floor, e.x, e.y}); wantWalk != nil && from != to {
+			walked = append(walked, assistRouteMove{from, to, to})
+			if len(walked) == 2 && obstacle != nil && !blockGoal {
+				source.Mixed = 1
+				if retry.blockAfterReroute {
+					// Move the NPC to the goal only after one ordinary step.
+					obstacle.x, obstacle.y = checkpoint.Target[0], checkpoint.Target[1]
+					wantWalk = wantWalk[:len(wantWalk)-1]
+				}
+			}
+		}
+		at := activities.Point{e.x, e.y}
+		if !moved && at != program.Anchor {
+			if retry.firstLearned {
+				source.FirstLearned = 1
+			} else {
+				source.FirstOrdinary = 1
+			}
+		}
+		if e.floor == checkpoint.Floor && at == checkpoint.Target || task.state != "running" {
+			break
+		}
+		if e.assistTask != task || e.floor != checkpoint.Floor || task.training.step != checkpoint.Step ||
+			task.help.progress != request || w.aiActors.scriptHelp != want {
+			t.Errorf("lost the retry or advanced before arrival at %v: %+v", at, w.aiActors.scriptHelp)
+			return
+		}
+		if !moved && at != program.Anchor {
+			moved = true
+			// Leave the cached path intact. Only the occupancy changes.
+			if obstacle != nil {
+				w.floors[obstacle.floor][obstacle.id] = obstacle
+			}
+			if obstacle != nil && !blockGoal {
+				if len(walked) != 1 || walked[0] != wantWalk[0] || !slices.Equal(helpWalkTrace(e, task.path), wantWalk[1:]) {
+					t.Error("expected the learned first step and its cached continuation")
+					return
+				}
+				if retry.noExit {
+					exitBlockers = blockHelpWalkExits(t, w, e, task.goal)
+					if exitBlockers == nil {
+						return
+					}
+					wantWalk = wantWalk[:1]
+					continue
+				}
+				alternate := ordinaryHelpWalkAround(t, w, e, task.goal, wantWalk[1].Through)
+				if alternate == nil {
+					return
+				}
+				wantWalk = append(wantWalk[:1:1], alternate...)
+			}
+		}
+	}
+	if !slices.Equal(walked, wantWalk) {
+		t.Errorf("retry walked %v, want route %v", walked, wantWalk)
+	}
+	if retry.noExit || retry.blockAfterReroute || (blockGoal && !isResident(obstacle)) {
+		landing := assistRoutePoint{e.floor, e.x, e.y}
+		if !moved || e.assistTask != task || task.state != "paused" || task.reason != assistReasonPath ||
+			task.training.step != checkpoint.Step || task.help.checkpoint != checkpoint || task.help.attempts != 2 || task.help.progress != nil ||
+			e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) == checkpoint.Target || w.aiActors.scriptHelp != want {
+			t.Errorf("expected a second pause before %v, at (%d,%d): %+v %+v", checkpoint.Target, e.x, e.y, task.result(), w.aiActors.scriptHelp)
+			return
+		}
+		want.Routing.SharedChecks++
+		want.SharedSkips.Used++
+		want.Resident.Handback++
+		if w.stepResidentSharedAssist(e) || w.stepResidentSharedAssist(e) || e.assistTask != nil || r.sharedAssist != nil ||
+			(assistRoutePoint{e.floor, e.x, e.y}) != landing ||
+			r.sharedAssistHandback.id != program.ID || r.sharedAssistHandback.reason != assistReasonPath ||
+			residentHistoryCount(e.aiActor, program.Title) != 1 || task.help.calls != 1 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
+			t.Errorf("expected a single handback of the retried walk: %+v %+v", task.result(), w.aiActors.scriptHelp)
+			return
+		}
+		for _, id := range exitBlockers {
+			delete(w.floors[checkpoint.Floor], id)
+		}
+		checkFreshResidentWalk(t, w, e, task, obstacle, now, gold, checkpoint, want)
+		return
+	}
+	want.Resident.Advanced = 1
+	want.ResidentPaths.WithRetry.Advanced = 1
+	source.Advanced = 1
+	switch {
+	case obstacle != nil && !blockGoal:
+		source.AdvancedMixed = 1
+	case retry.firstLearned:
+		source.AdvancedLearned = 1
+	default:
+		source.AdvancedOrdinary = 1
+	}
+	if !moved || e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != checkpoint.Target || task.help.progress != nil || w.aiActors.scriptHelp != want {
+		t.Errorf("expected one advance on arrival at %v: %+v", checkpoint.Target, w.aiActors.scriptHelp)
+		return
+	}
+	tickHelpWalk(w, e, task, now)
+	if task.result().State != assistTaskCompleted || w.stepResidentSharedAssist(e) || w.stepResidentSharedAssist(e) ||
+		e.assistTask != nil || r.sharedAssist != nil || residentHistoryCount(e.aiActor, program.Title) != 1 ||
+		task.help.calls != 1 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
+		t.Errorf("expected a single completion without handback or new charges: %+v %+v", task.result(), w.aiActors.scriptHelp)
+	}
+}
+
 func TestScriptHelpResidentBuysOnceForRepeatedGap(t *testing.T) {
 	testResidentHelpFill(t, "full")
 }
@@ -588,15 +1860,29 @@ func testResidentHelpFill(t *testing.T, scenario string) {
 		w.EnableResidentLedgerModel()
 		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
 		m = useTestScriptHelp(w, t.Context())
-		if !w.startResidentSharedAssist(e, program.ID, program.Title) {
-			t.Fatal("resident script did not start")
+		if shortReturn {
+			// Offer the fixture as a standalone walk, without a transport objective.
+			program.Category = "练级"
+			w.RecordAIHistory = true
+			w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+			w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: program, anchor: program.Anchor, trial: residentScriptTrialReady(program)}}}
+			if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || e.assistTask == nil {
+				t.Error("resident script bid did not start the walk")
+				return
+			}
+		} else if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+			t.Error("resident script did not start")
+			return
 		}
 		task = e.assistTask
 		w.pausePlayerAssistForItem(e, item, "first missing item")
 		if !w.stepResidentSharedAssist(e) {
-			t.Fatal("resident did not wait for its diagnosis")
+			t.Error("resident did not wait for its diagnosis")
 		}
 	})
+	if t.Failed() {
+		return
+	}
 	facts := nextScriptHelpFacts(t, m)
 	if facts.FillGold <= 0 || facts.Need != item.Need() || facts.Have != 0 || !slices.Contains(facts.Options, "fill") {
 		t.Fatalf("missing native supply quote: %+v", facts)
@@ -685,6 +1971,90 @@ func testResidentHelpFill(t *testing.T, scenario string) {
 			t.Error("the repeated gap should leave one diagnosis and one purchase")
 		}
 	})
+	if shortReturn && !t.Failed() {
+		checkResidentRedispatch(t, w, e, task, now, program, item, facts, m)
+	}
+}
+
+func checkResidentRedispatch(t *testing.T, w *World, e *entity, old *playerAssistTask, now *time.Time,
+	program *activities.Script, item activities.ContractItem, first assistHelpFacts, m scriptHelpModel) {
+	t.Helper()
+	var next *playerAssistTask
+	var request *assistHelpRequest
+	var gold int
+	var before ScriptHelpStatus
+	w.Do(func() {
+		gold, before = e.char.Gold, w.aiActors.scriptHelp
+		r := e.aiActor.resident
+		bid := residentBid{Goal: "script", Script: program.ID}
+		until := now.Add(residentSharedAssistCooldown)
+		for _, at := range []time.Time{*now, until.Add(-time.Second)} {
+			*now = at
+			w.tickPlayerAssistTasks()
+			if w.stepResidentSharedAssist(e) || w.runResidentScoredAction(e, bid) || e.assistTask != nil || r.sharedAssist != nil ||
+				old.result().Reason != assistReasonStopped || residentHistoryCount(e.aiActor, program.Title) != 1 ||
+				w.aiActors.scriptHelp != before || e.char.Gold != gold || w.contractItemCount(e, item) != 1 {
+				t.Error("cooldown redispatch reopened the task or repeated a handback, diagnosis or payment")
+				return
+			}
+		}
+		*now = until
+		if !w.runResidentScoredAction(e, bid) || r.sharedAssist == nil || e.assistTask == nil || e.assistTask == old ||
+			e.assistTask != r.sharedAssist.task || e.assistTask.help.calls != 0 || w.assistHelpCheckpoint(e, e.assistTask) != first.Checkpoint {
+			t.Error("expected a fresh task at the same checkpoint after cooldown")
+			return
+		}
+		next = e.assistTask
+		w.pausePlayerAssistForItem(e, item, "still missing one ticket")
+		if !w.stepResidentSharedAssist(e) || e.assistTask != next || next.state != "paused" || next.help.request == nil || e.char.Gold != gold ||
+			w.aiActors.scriptHelp.ResidentFills.Started != 1 {
+			t.Error("fresh shortage must wait for another decision before ordering")
+			return
+		}
+		request = next.help.request
+	})
+	if t.Failed() {
+		return
+	}
+	facts := nextScriptHelpFacts(t, m)
+	if facts.Checkpoint != first.Checkpoint || facts.Map != first.Map || facts.At != first.At ||
+		facts.Failure != assistReasonMissingItem || facts.Item != first.Item || facts.Have != 1 || facts.Need != 2 ||
+		facts.FillGold*2 != first.FillGold || !slices.Contains(facts.Options, "fill") {
+		t.Fatalf("expected a fresh one-ticket quote: %+v", facts)
+	}
+	m.reply <- `{"goal":"fill"}`
+	waitActorCondition(t, w, func() bool {
+		fill := e.assistTask
+		return fill != nil && fill.after != nil && fill.after.resume == next
+	})
+	w.Do(func() {
+		fill := e.assistTask
+		if fill.after.help != request || request.choice != "fill" {
+			t.Error("second order must belong to the new fill decision")
+			return
+		}
+		tickUntilFillEnds(w, e, fill, now)
+		if fill.state != "done" || len(fill.care.supply.bought) != 1 || fill.care.supply.spent != facts.FillGold ||
+			e.char.Gold != gold-facts.FillGold || w.contractItemCount(e, item) != 2 || e.assistTask != next ||
+			next.state != "running" || w.assistHelpCheckpoint(e, next) != first.Checkpoint || next.help.progress != request ||
+			e.floor != first.Map || (activities.Point{e.x, e.y}) != first.At || first.At == program.Contract.Produces.At.Anchor {
+			t.Error("one new payment must resume only the new task at the original checkpoint")
+			return
+		}
+		want := sharedFillCounts{Requested: 2, ModelFill: 2, Fill: 2, Started: 2, Paid: 2, Executed: before.ResidentFills.Executed + 1}
+		stats := ScriptHelpStats{Requested: 2, Valid: 2, Selected: 2, Executed: want.Executed, Handback: 1}
+		s := &w.aiActors.scriptHelp
+		if s.ResidentFills != want || s.Resident != stats {
+			t.Errorf("return counted as progress: %+v %+v", s.ResidentFills, s.Resident)
+		}
+		checkRequotedWalk(t, w, e, next, now, program, item, 100000-gold+facts.FillGold)
+		want.Advanced, stats.Advanced = 1, 1
+		if w.stepResidentSharedAssist(e) || e.aiActor.resident.sharedAssist != nil || old.result().Reason != assistReasonStopped ||
+			old.help.calls != 1 || old.help.progress != nil || old.training.step != first.Checkpoint.Step ||
+			s.ResidentFills != want || s.Resident != stats || residentHistoryCount(e.aiActor, program.Title) != 2 {
+			t.Errorf("expected one handback and only the new walk to advance: %+v %+v", s.ResidentFills, s.Resident)
+		}
+	})
 }
 
 func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T) {
@@ -748,8 +2118,7 @@ func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T
 	}
 }
 
-func checkRequotedWalk(t *testing.T, w *World, e *entity, task *playerAssistTask, now *time.Time, program *activities.Script, item activities.ContractItem, cost int) {
-	t.Helper()
+func tickHelpWalk(w *World, e *entity, task *playerAssistTask, now *time.Time) {
 	for range 60 {
 		if e.assistTask != task {
 			break
@@ -758,6 +2127,11 @@ func checkRequotedWalk(t *testing.T, w *World, e *entity, task *playerAssistTask
 		e.stepTokens = StepBurst
 		w.tickPlayerAssistTasks()
 	}
+}
+
+func checkRequotedWalk(t *testing.T, w *World, e *entity, task *playerAssistTask, now *time.Time, program *activities.Script, item activities.ContractItem, cost int) {
+	t.Helper()
+	tickHelpWalk(w, e, task, now)
 	dest := program.Contract.Produces.At
 	if task.result().State != assistTaskCompleted || e.floor != dest.Floor || (activities.Point{e.x, e.y}) != dest.Anchor ||
 		task.help.calls != 1 || e.char.Gold != 100000-cost || w.contractItemCount(e, item) != 2 {
@@ -799,6 +2173,14 @@ func runHelpFillToPayment(t *testing.T, w *World, e *entity, task *playerAssistT
 	return fill
 }
 
+func tickUntilFillEnds(w *World, e *entity, fill *playerAssistTask, now *time.Time) {
+	for i := 0; i < 600 && e.assistTask == fill; i++ {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+	}
+}
+
 // Remove one of two tickets after checkout. Returning with one distinguishes
 // a fresh inventory check from both the initial gap and the paid order.
 func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistTask, now *time.Time, facts assistHelpFacts, item activities.ContractItem, cost int, atCounter bool) {
@@ -829,14 +2211,7 @@ func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistT
 	if facts.Need != 2 || !w.takeItems(e, []itemNeed{{ID: id, N: 1}}, false) {
 		t.Fatal("expected two tickets at checkout and one removed before return")
 	}
-	for range 600 {
-		if e.assistTask != fill {
-			break
-		}
-		*now = now.Add(time.Second)
-		e.stepTokens = StepBurst
-		w.tickPlayerAssistTasks()
-	}
+	tickUntilFillEnds(w, e, fill, now)
 	if len(fill.care.supply.bought) != 1 || e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
 		t.Fatalf("expected one debit of %d, got debit=%d spent=%d purchases=%d held=%d", cost,
 			gold-e.char.Gold, fill.care.supply.spent, len(fill.care.supply.bought), w.contractItemCount(e, item))
@@ -878,6 +2253,62 @@ func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistT
 		e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
 		t.Fatalf("short return repeated the purchase or credited progress: %+v %+v", *counts, *stats)
 	}
+}
+
+// Confirm the new one-ticket offer through the panel after replaying the old help preview.
+func checkManualRefill(t *testing.T, w *World, id int, client *fakeClient, task *playerAssistTask, now *time.Time,
+	program *activities.Script, facts assistHelpFacts, item activities.ContractItem, old proto.AssistHelp) {
+	t.Helper()
+	offer := lastAssistStatus(client)
+	if offer == nil || offer.ID != program.ID || offer.State != "paused" || len(offer.FillItems) != 1 ||
+		offer.FillGold*2 != facts.FillGold || old.PauseID == "" || old.PreviewID == "" {
+		t.Fatalf("expected a new single-ticket offer after a confirmed preview: %+v", offer)
+	}
+	var gold int
+	var counts sharedFillCounts
+	var stats ScriptHelpStats
+	w.Do(func() {
+		gold = w.players[id].char.Gold
+		counts, stats = w.aiActors.scriptHelp.PlayerFills, w.aiActors.scriptHelp.Player
+	})
+	w.AssistHelp(id, old)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != task || task.state != "paused" || task.help.request != nil || task.help.progress != nil ||
+			w.aiActors.scriptHelp.PlayerFills != counts || w.aiActors.scriptHelp.Player != stats ||
+			w.assistHelpCheckpoint(e, task) != facts.Checkpoint || e.char.Gold != gold || w.contractItemCount(e, item) != 1 {
+			t.Error("replaying the old preview changed the new pause or assets")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: offer.FillItems, FillGold: offer.FillGold})
+	w.Do(func() {
+		e := w.players[id]
+		fill := e.assistTask
+		if fill == nil || fill.after == nil || fill.after.resume != task || fill.after.help != nil {
+			t.Error("expected a separate manual refill for the original task")
+			return
+		}
+		tickUntilFillEnds(w, e, fill, now)
+		if fill.state != "done" || len(fill.care.supply.bought) != 1 || fill.care.supply.spent != offer.FillGold ||
+			e.char.Gold != gold-offer.FillGold || w.contractItemCount(e, item) != 2 {
+			t.Errorf("expected one new debit of %d, got %d, held %d", offer.FillGold, gold-e.char.Gold, w.contractItemCount(e, item))
+			return
+		}
+		status := &w.aiActors.scriptHelp
+		if e.assistTask != task || task.state != "running" || task.gap != nil || task.help.progress != nil ||
+			w.assistHelpCheckpoint(e, task) != facts.Checkpoint || status.PlayerFills != counts || status.Player != stats {
+			t.Errorf("manual refill did not independently resume the checkpoint: %+v %+v %+v", task.result(), w.assistHelpCheckpoint(e, task), status.PlayerFills)
+			return
+		}
+		if (activities.Point{e.x, e.y}) == program.Contract.Produces.At.Anchor {
+			t.Error("manual refill already at the destination before the original walk")
+			return
+		}
+		checkRequotedWalk(t, w, e, task, now, program, item, 100000-gold+offer.FillGold)
+		if status.PlayerFills != counts || status.Player != stats {
+			t.Errorf("manual progress credited to the previous help request: %+v %+v", status.PlayerFills, status.Player)
+		}
+	})
 }
 
 // Occupy the departure tile only after checkout. Let the return pathfinder
@@ -1015,7 +2446,7 @@ func TestScriptHelpFillRequote(t *testing.T) {
 		"full return shortage", "reduced return shortage", "reduced counter shortage",
 	} {
 		t.Run(stage, func(t *testing.T) {
-			w, _, id, program, now := gapPlayer(t, "fill-requote")
+			w, client, id, program, now := gapPlayer(t, "fill-requote")
 			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
 			var m scriptHelpModel
 			var task *playerAssistTask
@@ -1074,6 +2505,7 @@ func TestScriptHelpFillRequote(t *testing.T) {
 						cost /= 2
 					}
 					if strings.HasSuffix(stage, "shortage") {
+						client.take()
 						checkShortHelpReturn(t, w, e, task, now, facts, item, cost, stage == "reduced counter shortage")
 						return
 					}
@@ -1129,6 +2561,11 @@ func TestScriptHelpFillRequote(t *testing.T) {
 					t.Errorf("fill counts %+v, want %+v", got.PlayerFills, want)
 				}
 			})
+			// A fatal assertion in the first phase can stop the world goroutine.
+			// Do not send it another command after a failed check.
+			if !t.Failed() && strings.HasSuffix(stage, "shortage") {
+				checkManualRefill(t, w, id, client, task, now, program, facts, item, cmd)
+			}
 		})
 	}
 }
@@ -1304,6 +2741,7 @@ func testScriptHelpActivityWalk(t *testing.T, moveBeforeReply bool) {
 			e := w.players[id]
 			status := w.aiActors.scriptHelp
 			if status.PlayerPaths.WithRetry != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1}) ||
+				status.PlayerPaths.OrdinaryOffer != (pathRetryCounts{interpreterChoiceCounts: status.PlayerPaths.WithRetry}) ||
 				status.Player != (ScriptHelpStats{Requested: 1}) || e.assistTask.state != "paused" || e.char.Gold != 100000 {
 				t.Errorf("stale retry changed player state or counters: %+v", status)
 			}
@@ -1316,8 +2754,10 @@ func testScriptHelpActivityWalk(t *testing.T, moveBeforeReply bool) {
 	})
 	w.Do(func() {
 		cmd.PreviewID = w.players[id].assistTask.help.request.previewID
-		got := w.aiActors.scriptHelp.PlayerPaths.WithRetry
-		if got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1}) {
+		paths := w.aiActors.scriptHelp.PlayerPaths
+		got := paths.WithRetry
+		if got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1}) ||
+			paths.OrdinaryOffer != (pathRetryCounts{interpreterChoiceCounts: got}) || paths.LearnedHit != (pathRetryCounts{}) {
 			t.Errorf("preview %+v", got)
 		}
 		wire, err := json.Marshal(got)
@@ -1343,13 +2783,53 @@ func testScriptHelpActivityWalk(t *testing.T, moveBeforeReply bool) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		}
 		stats := w.aiActors.scriptHelp.Player
-		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1, Advanced: 1}) {
-			t.Errorf("walk outcomes %+v", got)
+		paths := w.aiActors.scriptHelp.PlayerPaths
+		if paths.WithRetry != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1, Advanced: 1}) ||
+			paths.OrdinaryOffer != (pathRetryCounts{interpreterChoiceCounts: paths.WithRetry, FirstOrdinary: 1, AdvancedOrdinary: 1}) ||
+			paths.LearnedHit != (pathRetryCounts{}) {
+			t.Errorf("walk outcomes %+v", paths)
 		}
 		if !goal.reached(e.x, e.y) || stats.Executed != 1 || stats.Advanced != 1 || task.help.progress != nil {
 			t.Errorf("walk %+v", stats)
 		}
 	})
+}
+
+func TestScriptHelpPathSourcesJSON(t *testing.T) {
+	var status ScriptHelpStatus
+	for _, learned := range []bool{true, false} {
+		q := &assistHelpRequest{stats: &status.Resident}
+		q.plan.Options = []string{"retry"}
+		q.plan.LearnedPath = learned
+		status.trackPathChoices(&entity{aiActor: &aiActorProfile{}}, q)
+		q.recordRequest()
+		q.recordChoice("retry")
+		q.recordExecution()
+		if learned {
+			q.walk.learned = true
+			q.walk.moved(false)
+			q.walk.learned = false
+		}
+		q.walk.moved(true)
+		q.recordAdvance()
+	}
+	wire, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Paths map[string]map[string]uint64 `json:"resident_paths"`
+	}
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	hit, ordinary := got.Paths["learned_hit"], got.Paths["ordinary_offer"]
+	if len(got.Paths) != 3 || got.Paths["with_retry"]["advanced"] != 2 ||
+		hit["requested"] != 1 || hit["first_learned"] != 1 || hit["mixed"] != 1 || hit["advanced_mixed"] != 1 ||
+		ordinary["requested"] != 1 || ordinary["first_ordinary"] != 1 || ordinary["advanced_ordinary_only"] != 1 ||
+		!strings.Contains(string(wire), `"advanced_learned_only":0`) {
+		t.Errorf("unexpected path groups: %s", wire)
+	}
 }
 
 func TestScriptHelpPathGoalBeforeWarpOrNPC(t *testing.T) {
@@ -1790,6 +3270,17 @@ func TestScriptHelpCheckStage(t *testing.T) {
 	})
 }
 
+// Exhaust both eligible pools and let one slot reopen at wake.
+func fillHelpBudget(b *AIActorBrain, now, wake time.Time, pool aiModelPool) {
+	for i := range b.planningCalls {
+		b.planningCalls[i] = now
+	}
+	for i := range b.stallCalls {
+		b.stallCalls[i] = now
+	}
+	b.modelRing(pool)[0] = wake.Add(-aiModelWindow)
+}
+
 func TestScriptHelpBudgetWake(t *testing.T) {
 	for _, tc := range []string{"stall", "shared", "personal", "lost", "ledger", "resume"} {
 		t.Run(tc, func(t *testing.T) {
@@ -1814,19 +3305,12 @@ func TestScriptHelpBudgetWake(t *testing.T) {
 				task := e.assistTask
 				w.pausePlayerAssistTaskFor(e, assistReasonPath, "private")
 				b := w.aiActors.brain
-				for i := range b.planningCalls {
-					b.planningCalls[i] = now
-				}
-				for i := range b.stallCalls {
-					b.stallCalls[i] = now
-				}
-				soon := now.Add(-aiModelWindow + 10*time.Second)
+				pool := aiModelPoolStall
 				if tc == "shared" {
-					b.planningCalls[0] = soon
-				} else {
-					b.stallCalls[0] = soon
+					pool = aiModelPoolShared
 				}
 				delay := 10 * time.Second
+				fillHelpBudget(b, now, now.Add(delay), pool)
 				if tc == "personal" {
 					delay = 20 * time.Second
 					for i := range p.modelCalls {

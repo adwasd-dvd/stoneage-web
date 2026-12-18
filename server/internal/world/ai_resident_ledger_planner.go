@@ -456,25 +456,40 @@ func promoteResidentLedgerBid(ranking *[13]residentBid, i int) {
 	ranking[0] = bid
 }
 
-// A fresh plan for this map would be discarded on the next step. Keep
-// the event queued without spending a call. Require actual movement so
-// a blocked door or an abandoned path cannot keep delaying the planner.
+// Preserve a queued question through the last two verified steps to a
+// different map. Only defer after real movement. A stopped or diverted
+// resident gets another planning opportunity on the next tick.
 func (w *World) ledgerExitNext(e *entity, oldX, oldY int) bool {
 	r := e.aiActor.resident
-	if (e.x == oldX && e.y == oldY) || len(r.path) != 1 || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y {
+	if (e.x == oldX && e.y == oldY) || len(r.path) == 0 || len(r.path) > 2 || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y {
 		return false
 	}
 	goal := r.destination
 	if goal.exitFloor == 0 || goal.exitFloor == e.floor {
 		return false
 	}
-	if r.path[0] < 0 || r.path[0] >= len(MOVE) {
-		return false
+	if len(r.path) == 2 {
+		// Don't add a tick to short-lived retries or expiring requests.
+		p := &r.workLedger.planner
+		if p.events&(ledgerPlanGapRetry|ledgerPlanForumRefresh) != 0 || !w.now().Add(3*residentStepGap).Before(p.until) {
+			return false
+		}
 	}
-	delta := MOVE[r.path[0]]
-	x, y := e.x+delta[0], e.y+delta[1]
-	warp, ok := w.game.WarpAt(e.floor, x, y)
-	return ok && goal.reached(x, y) && w.waypointExit(e, warp, goal) && !w.blockedByGround(e.floor, x, y)
+	x, y := e.x, e.y
+	for i, dir := range r.path {
+		if dir < 0 || dir >= len(MOVE) {
+			return false
+		}
+		x, y = x+MOVE[dir][0], y+MOVE[dir][1]
+		warp, ok := w.game.WarpAt(e.floor, x, y)
+		if i == len(r.path)-1 {
+			return ok && goal.reached(x, y) && w.waypointExit(e, warp, goal) && w.warpClosedReason(warp) == "" && !w.blockedByGround(e.floor, x, y)
+		}
+		if ok || !w.residentWalkable(e, x, y) {
+			return false
+		}
+	}
+	return false
 }
 
 // Keep committed trips out of model arbitration. The trip controllers

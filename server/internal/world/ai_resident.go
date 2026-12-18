@@ -142,6 +142,7 @@ type aiResident struct {
 	gateFare                                     *residentEarnGoal
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
+	shinkuSale                                   *shinkuSaleTrip
 	gateSaleStopped                              bool
 	stockTrip                                    *residentStockTrip
 	stockRetry                                   time.Time
@@ -429,6 +430,9 @@ func (w *World) stepAIResident(e *entity) {
 	if l := r.workLedger; l != nil && l.planner.withdrawal != nil && w.stepLedgerWithdrawal(e, l) {
 		return
 	}
+	if r.shinkuSale != nil && w.stepShinkuMarket(e) {
+		return
+	}
 	if w.stepResidentStock(e) {
 		return
 	}
@@ -468,6 +472,9 @@ func (w *World) stepAIResident(e *entity) {
 	// could immediately buy a second time for the still-active intent.
 	if r.afterSupply != nil {
 		w.resumeSuppliedActivity(e)
+		return
+	}
+	if w.waitForTransferredFare(e) {
 		return
 	}
 	// A resident that bounced through the village gate waits inside until
@@ -736,7 +743,7 @@ func (w *World) stepAIResident(e *entity) {
 		if w.retryPartialArrival(e) {
 			return
 		}
-		if w.chooseResidentIntent(e) {
+		if w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
 			return
 		}
 		// Settle a pending decision before acting. For a new request, let
@@ -1065,6 +1072,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		return w.craftResidentEquipment(e)
 	case "quest":
+		// Model dispatch runs the selected bid immediately, before the next tick.
+		if bid.Quest == "shinku-cave" && r.stockTrip != nil && r.stockTrip.ticket != nil {
+			return w.stepResidentStock(e)
+		}
 		if bid.Quest == petBlessingQuest {
 			return w.stepPetBlessing(e, bid)
 		}
@@ -1240,6 +1251,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if bid.Quest == jotA || bid.Quest == jotB {
 			return w.startResidentJOT(e, bid.Quest)
+		}
+		if bid.Quest == katanCrossing {
+			return w.stepKatanCrossing(e)
+		}
+		if bid.Quest == katanDeparture {
+			return w.takeKatanFlight(e)
 		}
 		if bid.Quest == katanDeliveryQuest {
 			return w.stepKatanDelivery(e)
@@ -2139,10 +2156,17 @@ func (w *World) discardResidentYearBeastRecallItems(e *entity) bool {
 
 // Plan through ordinary walkable tiles and allow only the expected public exit at the destination.
 func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
+	path, _ := w.aiResidentPathSource(e, goal)
+	return path
+}
+
+// Return the source selected by the walker, which may differ from the
+// route available when a help request was sent.
+func (w *World) aiResidentPathSource(e *entity, goal aiWaypoint) (path []int, learned bool) {
 	if path := w.learnedAssistPath(e, goal); len(path) != 0 {
-		return path
+		return path, true
 	}
-	return w.searchAIResidentPath(e, e.x, e.y, goal, 0)
+	return w.searchAIResidentPath(e, e.x, e.y, goal, 0), false
 }
 
 func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int) []int {

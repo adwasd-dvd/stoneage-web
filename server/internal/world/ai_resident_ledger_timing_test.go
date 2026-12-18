@@ -33,7 +33,7 @@ func ledgerDoorResident(t *testing.T, w *World, model ledgerPlannerTestModel, y 
 }
 
 func TestResidentLedgerSameStep(t *testing.T) {
-	for _, mode := range []string{"exit", "walk", "approach", "script", "receipt"} {
+	for _, mode := range []string{"exit", "walk", "two steps", "approach", "script", "receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 4), reply: `{"goal":"keep"}`}
@@ -42,6 +42,8 @@ func TestResidentLedgerSameStep(t *testing.T) {
 				if mode == "approach" {
 					y = 19
 				} else if mode == "walk" {
+					y = 17
+				} else if mode == "two steps" {
 					y = 18
 				}
 				e, now, program := ledgerDoorResident(t, w, model, y, mode == "script")
@@ -53,8 +55,33 @@ func TestResidentLedgerSameStep(t *testing.T) {
 				switch mode {
 				case "walk":
 					w.stepAIResident(e)
-					if e.y != 19 || len(r.path) != 2 || stats.Calls != 1 {
+					if e.y != 18 || len(r.path) != 3 || stats.Calls != 1 {
 						t.Fatalf("ordinary walk: y=%d remaining=%d calls=%d", e.y, len(r.path), stats.Calls)
+					}
+					return
+				case "two steps":
+					w.stepAIResident(e)
+					if e.y != 19 || len(r.path) != 2 || stats.Calls != 0 || stats.Budget != 0 || l.planner.events&ledgerPlanLife == 0 || !w.ledgerExitNext(e, 20, 18) {
+						t.Fatalf("two steps y=%d path=%v calls=%d", e.y, r.path, stats.Calls)
+					}
+					if w.ledgerExitNext(e, e.x, e.y) {
+						t.Fatal("deferred without movement")
+					}
+					dir := r.path[0]
+					obstacle := &entity{id: -9876, kind: "player", floor: e.floor, x: e.x + MOVE[dir][0], y: e.y + MOVE[dir][1]}
+					w.floors[e.floor][obstacle.id] = obstacle
+					if w.ledgerExitNext(e, 20, 18) {
+						t.Error("blocked step delayed planning")
+					}
+					delete(w.floors[e.floor], obstacle.id)
+					l.planner.events |= ledgerPlanGapRetry
+					if w.ledgerExitNext(e, 20, 18) {
+						t.Error("delayed budget recheck")
+					}
+					l.planner.events = ledgerPlanLife
+					l.planner.until = now.Add(time.Second)
+					if w.ledgerExitNext(e, 20, 18) {
+						t.Error("delayed expiring question")
 					}
 					return
 				case "approach":
@@ -114,10 +141,8 @@ func TestResidentLedgerSameStep(t *testing.T) {
 	}
 }
 
-// Start at the ordinary walk in TestResidentLedgerSameStep. A one-second
-// difference in eligibility puts the next opportunity on the approach to
-// the door. Only the test controls eligibility and the four-second reply
-// delay. Movement, exit detection and reply validation use the normal tick.
+// Compare native movement, an already in-flight request, and a fresh
+// event with the same four-second simulated model latency.
 func TestResidentLedgerWarpTiming(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -125,7 +150,8 @@ func TestResidentLedgerWarpTiming(t *testing.T) {
 		stale, kept uint64
 	}{
 		{"rules", -1, 0, 0, 0},
-		{"immediate", 0, fishingElderHouse, 1, 0},
+		{"in flight", 0, fishingElderHouse, 1, 0},
+		{"fresh", 3, fishingVillage, 0, 1},
 		{"deferred", 3, fishingVillage, 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,6 +168,9 @@ func TestResidentLedgerWarpTiming(t *testing.T) {
 				}
 				w.observeResidentWorkLedger(e)
 				e.aiActor.resident.workLedger.Wishes = []residentWish{{ID: "wealth", Weight: 65}, {ID: "helper", Weight: 35}}
+				if tc.name == "in flight" {
+					w.stepResidentLedgerPlanner(e)
+				}
 				if tc.name == "deferred" {
 					e.aiActor.resident.workLedger.planner.next = now.Add(time.Second)
 				}

@@ -16,6 +16,7 @@ const residentSharedAssistPatience = 3 * time.Minute
 // interaction (a window, a follower state) to end.
 const residentSharedAssistBusyPatience = 2 * time.Minute
 
+const residentFollowUpWindow = 30 * time.Second
 const residentSharedAssistCooldown = 20 * time.Minute
 
 // residentSharedAssist is the plan layer's hold on a task it started in the
@@ -252,8 +253,11 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		switch run.id {
 		case janID, ranchID, dragonReturnID, mmKatanApproach:
 			now := w.now()
-			r.followUpUntil = now.Add(30 * time.Second)
+			r.followUpUntil = now.Add(residentFollowUpWindow)
 			r.intent.Until, r.nextIntent = now, now
+			if run.id == ranchID || run.id == janID || run.id == dragonReturnID {
+				w.saveAIActor(e)
+			}
 		}
 
 		// The statue took all four gems. Retire the spent exchange decision
@@ -690,4 +694,26 @@ func (w *World) residentCanFieldRecover(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// Save only the short invitation to reconsider the next leg. The ordinary
+// planner still checks funds, tickets, party status and capture eligibility.
+type southFollowUp struct {
+	From  string
+	Until time.Time
+}
+
+func (f *southFollowUp) valid(floor, x, y int, now time.Time) bool {
+	return f != nil && now.Before(f.Until) && f.Until.Sub(now) <= residentFollowUpWindow &&
+		(f.From == ranchID && floor == 201 || f.From == janID && floor == 3406 ||
+			f.From == dragonReturnID && dragonReturnLanding(floor, x, y))
+}
+
+func (w *World) southFollowUp(e *entity, cp *scriptCheckpoint) *southFollowUp {
+	r := e.aiActor.resident
+	f := southFollowUp{From: r.lastScript, Until: r.followUpUntil}
+	if !f.valid(e.floor, e.x, e.y, w.now()) || cp != nil || r.sharedAssist != nil || r.marlon != nil || r.script != nil || e.assistTask != nil || e.aiActor.owner != nil {
+		return nil
+	}
+	return &f
 }

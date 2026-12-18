@@ -78,6 +78,9 @@ func (w *World) mineRock() *entity {
 
 func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
+	if mineAtFishingGate(e) {
+		return none, 0
+	}
 	if e.floor != 1000 && e.floor != 100 && !(e.floor == 1006 && w.hasItem(e, 2477)) && (e.floor < 10601 || e.floor > 10605) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}

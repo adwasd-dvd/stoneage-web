@@ -63,6 +63,26 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return note, true
 	}
 	switch q {
+	case "MP攻击", "MP攻击怎么学", "MP攻击怎么用", "mp攻击", "mp攻击怎么学", "mp攻击怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · MP攻击", Text: "凯恩在渔村（72,38）补学，需2000石币。打出伤害后扣玩家当前气力的一半，向下取整。对野怪和宠物不扣气力。"}, true
+	case "怯战", "怯战怎么学", "怯战怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 怯战", Text: "帖尼布、帖尼贝、帖尼恩、帖尼斯在渔村（72,38）补学，需3000石币。伤害大于1时有15%机会赶走对方。本回合防御只剩四成，捕捉时别用。"}, true
+	case "沉默", "沉默怎么学", "沉默怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 沉默", Text: "蒙奇在渔村（72,38）补学，需1000石币。点敌方，逐个判定能否封住咒术，持续3回合。宠物免疫，已有异常状态时不叠加。"}, true
+	case "乌力化", "乌力化怎么学", "乌力化怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 乌力化", Text: "乌力王在渔村（72,38）补学，需20000石币。命中仍存活的敌方玩家后有30%机会变成乌力并落马，每次60秒，可累加。野怪和宠物不会变。"}, true
+	case "闪避术", "闪避术怎么学", "闪避术怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 闪避术", Text: "蒙奇在渔村（72,38）补学，需1000石币。只点出招宠物自己，持续3回合，重复使用不续时。回避提示为60，实际额外判定为61%。"}, true
+	case "大地铠甲", "大地铠甲怎么学", "大地铠甲怎么用":
+		return villageTeamGuide("大地铠甲", "赫拉克勒斯", "防御", "15%"), true
+	case "火焰威能", "火焰威能怎么学", "火焰威能怎么用":
+		return villageTeamGuide("火焰威能", "翟贝里恩", "攻击", "10%"), true
+	case "风之吹息", "风之吹息怎么学", "风之吹息怎么用":
+		return villageTeamGuide("风之吹息", "缪那", "敏捷", "15%"), true
+	case "狂暴攻击", "狂暴攻击怎么学", "狂暴攻击怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 狂暴攻击", Text: "布尔摩、鲁比、朵巴奈特可到渔村（72,38）核对资格，补学需1000石币。选敌后攻击加100%，实战防御降35%，分3到10次攻击，敌方更易闪避。"}, true
+	case "疾速攻击", "疾速攻击怎么学", "疾速攻击怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 疾速攻击", Text: "艾迪希洛可到渔村（72,38）补学，需1000石币。选敌后本回合防御降30%，出手顺序按敏捷加20后乘1.3计算。适合抢先出手。"}, true
 	case "南岛七连", "南岛七连怎么做", "南岛38":
 		return residentGuideExcerpt{Title: "南岛七连 · 按进度继续", Text: sevenGuide}, true
 	case "南岛八连", "南岛八连怎么做", "南岛35":
@@ -150,4 +170,8 @@ func JourneyReferences() []JourneyFact {
 		{"北岛十连", northTenGuide},
 		{"恐龙博士", doctorGuide},
 	}
+}
+
+func villageTeamGuide(skill, pet, stat, rate string) residentGuideExcerpt {
+	return residentGuideExcerpt{Title: "渔村宠技 · " + skill, Text: pet + "在渔村（72,38）补学，需2500石币。选己方，持续3回合。各自按基础防御的" + rate + "增加" + stat + "。已有闪避或攻防敏临时效果者跳过。"}
 }

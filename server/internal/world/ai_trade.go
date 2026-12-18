@@ -96,7 +96,14 @@ func (w *World) startAITrade(t *trade, player, actor *entity) {
 	t.aiDeadline = w.now().Add(aiTradeLifetime)
 	if t.aiRecruitmentAid {
 		t.aiDeadline = actor.aiActor.resident.recruitmentFundsUntil
-		w.sysMsg(player, fmt.Sprintf("当前为补给支援，可自愿放入 1–%d 石币并确认。", residentRecruitmentAidMax), colorYellow)
+		hint := "暂未查到可用药价。"
+		if price := w.recruitmentMedicinePrice(actor); price > 0 {
+			hint = fmt.Sprintf("当前可到达的商店里，一份回复药最低 %d 石币。", price)
+			if w.recentRecruitmentAid(actor) {
+				hint += "近6小时论坛有同村同级居民受助购药后入队的记录。"
+			}
+		}
+		w.sysMsg(player, hint+fmt.Sprintf("支援自愿，可放入 1–%d 石币并确认。", residentRecruitmentAidMax), colorYellow)
 		return
 	}
 	if offer := t.aiPet; offer != nil {
