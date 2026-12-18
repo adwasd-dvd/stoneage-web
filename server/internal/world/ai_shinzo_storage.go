@@ -144,7 +144,7 @@ func (w *World) shinzoDepartureReady(e *entity) bool {
 // Event 70 is still owed even during dialogue cooldown, a different
 // activity or a temporary lack of bag space. Don't depend on shinzoLeg.
 func (w *World) shinzoClaimPending(e *entity) bool {
-	return e.floor == fishingVillage && e.pets != nil && e.inv != nil && e.eventDone(4) && e.eventDone(69) &&
+	return e.pets != nil && e.inv != nil && e.eventDone(4) && e.eventDone(69) &&
 		e.eventNow(70) && !e.eventDone(70) && !hasShinzoMarefia(e) && !w.hasItem(e, 19624) &&
 		w.aiActors != nil && w.aiActors.adaptiveTraining && e.aiActor != nil && e.aiActor.resident != nil && e.aiActor.owner == nil
 }

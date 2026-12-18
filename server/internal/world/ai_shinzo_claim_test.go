@@ -87,6 +87,9 @@ func TestShinzoClaimCompetingRewards(t *testing.T) {
 		}
 		r.intent = residentIntent{Goal: "train", Until: w.now().Add(time.Minute)}
 		r.nextPetQuest = w.now().Add(time.Minute)
+		if w.supplyQuote(e, r.circuit, supplyGear, e.char.Gold).shop != nil {
+			t.Fatal("gear took necklace slot")
+		}
 		if !w.shinzoClaimPending(e) || w.shinzoLeg(e) != "" || w.stepResidentGiftPet(e) || w.residentSpendBlock(e, direct, 100000) == "" {
 			t.Fatal("cooldown or different activity released last slot")
 		}
@@ -95,11 +98,20 @@ func TestShinzoClaimCompetingRewards(t *testing.T) {
 		if w.collectResidentLoot(e) {
 			t.Fatal("picked up a box into the necklace slot")
 		}
+		w.placeOnFloor(e, r.circuit.homeFloor, r.circuit.home.x, r.circuit.home.y, e.dir)
+		if !w.residentAtExchangeCounter(e) || w.stepResidentGiftPet(e) || r.ledger.GiftStage == nil {
+			t.Fatal("gift in elder house")
+		}
+		w.placeOnFloor(e, r.circuit.gearShopFloor, 14, 15, e.dir)
+		if w.supplyQuote(e, r.circuit, supplyGear, e.char.Gold).shop != nil {
+			t.Fatal("shop requote took necklace slot")
+		}
 		w.addItem(e.inv, w.newItem(def))
 		w.stepResidentUsefulItems(e)
 		if w.countItem(e, 25833) != 1 || e.pets.freeCount() != 1 || w.stepResidentGiftPet(e) || r.ledger.GiftStage == nil {
 			t.Fatal("full bag released pet slot")
 		}
+		w.placeOnFloor(e, r.circuit.homeFloor, r.circuit.home.x, r.circuit.home.y, e.dir)
 		e.setEventDone(70)
 		if w.shinzoClaimPending(e) || !w.stepResidentGiftPet(e) || r.ledger.GiftStage != nil {
 			t.Fatal("completed claim held gift")

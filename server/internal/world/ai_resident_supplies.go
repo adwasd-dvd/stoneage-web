@@ -268,6 +268,9 @@ func (w *World) residentSupplyAt(e *entity, floor int, energy bool) residentSupp
 		return best
 	}
 	if !energy {
+		if free == 1 && w.shinzoClaimPending(e) {
+			return best
+		}
 		shops := make([]*entity, 0, len(w.floors[floor]))
 		for _, n := range w.floors[floor] {
 			shops = append(shops, n)
