@@ -175,6 +175,7 @@ type ledgerPeerFareStats struct {
 	Requests      uint64 `json:"requests"`
 	ForageReplies uint64 `json:"forage_replies"`
 	Trips         uint64 `json:"trips"`
+	ExpiredShort  uint64 `json:"expired_short,omitempty"`
 	Funded        uint64 `json:"funded"`
 	Resumed       uint64 `json:"resumed"`
 	Completed     uint64 `json:"completed"`
@@ -203,6 +204,7 @@ type residentLedgerPlanStats struct {
 	ForumFlights ledgerForumFlights `json:"forum_flights,omitzero"`
 
 	ForageEarned          uint64  `json:"forage_earned,omitempty"`
+	ForageExpiredShort    uint64  `json:"forage_expired_short,omitempty"`
 	ForageTrips           uint64  `json:"forage_trips,omitempty"`
 	ForageBattleFunded    uint64  `json:"forage_battle_funded,omitempty"`
 	ForageFunded          uint64  `json:"forage_funded,omitempty"`
@@ -925,6 +927,7 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		if hunt {
 			if b := w.residentFareBlock(e); b != nil && b.Key == q.hunt.key && ledgerGapOf(b) == q.hunt.gap {
 				r.gateFare = &q.hunt.fare
+				b.lastHuntGap = 0
 				b.modelFare, b.modelEarned, b.modelFunded = r.gateFare, false, false
 				w.recordAIProfile(e.aiActor, "模型筹款", fmt.Sprintf("%s · 派出采猎，还差 %d 石币", r.gateFare.For, b.NeedGold-e.char.Gold))
 				if e.fight != nil {
