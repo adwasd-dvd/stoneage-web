@@ -35,6 +35,9 @@ func runtimeGame(pack, overlay string) (*data.Game, error) {
 	if _, err := g.RestoreGemTrainer(overlay); err != nil {
 		return nil, fmt.Errorf("RestoreGemTrainer: %w", err)
 	}
+	if _, err := g.RestoreSpecialTrainers(overlay); err != nil {
+		return nil, fmt.Errorf("RestoreSpecialTrainers: %w", err)
+	}
 	if _, err := g.RestoreQuestChainSources(overlay); err != nil {
 		return nil, fmt.Errorf("RestoreQuestChainSources: %w", err)
 	}

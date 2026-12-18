@@ -162,6 +162,11 @@ func main() {
 		} else {
 			log.Info("镶宝石训练师已核对", "restored", restored)
 		}
+		if restored, err := game.RestoreSpecialTrainers(cfg.FishingAreaData); err != nil {
+			log.Warn("特殊宠技训练师未补回", "err", err)
+		} else {
+			log.Info("特殊宠技训练师已核对", "added", restored)
+		}
 		if restored, err := game.RestoreQuestChainSources(cfg.FishingAreaData); err != nil {
 			log.Warn("未能从参考包补回任务链来源", "err", err)
 		} else {

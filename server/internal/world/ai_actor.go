@@ -1436,6 +1436,9 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && !canFinish && enemies == 1 && incoming*5 < player.HP && protected < 0 && baby < 0 {
 			command.Skill = residentDonationSkill(e, ft, pet, target)
+			if command.Skill == nil && !canRemoveThreat {
+				command.Skill = residentFieldAttack(e, ft, pet, target)
+			}
 		}
 		ft.petCmd = &command
 		if canRemoveThreat && command.Kind == battle.Attack && !ft.residentPetThreatAttack {

@@ -1,0 +1,241 @@
+package world
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+func specialLessonWorld(t *testing.T) *World {
+	t.Helper()
+	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if base == "" || pack == "" {
+		t.Skip("requires both packs")
+	}
+	g, err := data.Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = g.ApplyFishingArea(pack); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := g.RestoreSpecialTrainers(pack); err != nil || n != 5 {
+		t.Fatal(n, err)
+	}
+	w, _, _ := setupWithGame(t, g)
+	return w
+}
+
+func TestSpecialLessonWindows(t *testing.T) {
+	w := specialLessonWorld(t)
+	for i, tc := range []struct {
+		file                      string
+		temp, skill, price, count int
+	}{
+		{"01", 304, 12, 15000, 7}, {"02", 291, 210, 3000, 1}, {"04", 957, 503, 2000, 2}, {"06", 301, 615, 10000, 7}, {"08", 768, 543, 1000, 8},
+	} {
+		n := findNPC(t, w, "NPC_FreePetSkill", "freeshop"+tc.file+".arg")
+		list := w.petSkillShopList(n)
+		if len(list) != tc.count {
+			t.Fatal(tc, len(list))
+		}
+		row := 0
+		for j, s := range list {
+			if s.ID == tc.skill {
+				row = j + 1
+			}
+		}
+		if row == 0 {
+			t.Fatal(tc)
+		}
+		c, cl := besideNPC(t, w, w.db, fmt.Sprintf("teach%d", i), n)
+		id := int(c.ID)
+		other := givePet(t, w, id, enemyOfTemp(t, w.game, 1), 20)
+		student := givePet(t, w, id, enemyOfTemp(t, w.game, tc.temp), 20)
+		w.Do(func() {
+			p := w.players[id]
+			p.char.Gold = 40000
+			for _, j := range []int{student, other} {
+				pet := p.pets.Pets[j]
+				for k := range pet.Skills {
+					pet.Skills[k] = -1
+				}
+			}
+			w.petsChanged(p)
+		})
+		cl.take()
+		w.Talk(id, n.id)
+		intro, _ := find[*proto.NpcWindow](cl.take())
+		if intro == nil || intro.Seq != seqFreePetSkillStart {
+			t.Fatal(tc, "intro")
+		}
+		w.NpcWindowReply(id, n.id, intro.Seq, BtnNext, "")
+		menu, _ := find[*proto.NpcWindow](cl.take())
+		if menu == nil || menu.Seq != seqFreePetSkillTeach || len(strings.Split(menu.Text, "|")) != 3+3*tc.count || !strings.Contains(menu.Text, fmt.Sprintf("|%s|%d|", list[row-1].Name, tc.price)) {
+			t.Fatal(tc, "menu", menu)
+		}
+		for _, slot := range []int{other, student, student} {
+			w.NpcWindowReply(id, n.id, menu.Seq, 0, fmt.Sprintf("%d|%d|1|1", row, slot+1))
+		}
+		<-w.Leave(id, cl)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+		saved, err := w.db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			p := w.players[id]
+			if p.char.Gold != 40000-tc.price || p.pets.Pets[student].Skills[0] != tc.skill || p.pets.Pets[other].Skills[0] != -1 {
+				t.Error(tc, p.char.Gold, p.pets.Pets[student].Skills)
+			}
+		})
+	}
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestResidentSpecialLesson(t *testing.T) {
+	w := specialLessonWorld(t)
+	n := findNPC(t, w, "NPC_FreePetSkill", "freeshop04.arg")
+	en := enemyOfTemp(t, w.game, 957)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.char.Level = 95
+		e := w.placeAIActor(profile, n.floor, n.x-1, n.y)
+		e.inv = &inventory{}
+		profile.resident.intent.Goal = "pet"
+		p := w.petFromEnemy(en)
+		p.Owner = e.char.ID
+		p.VariableAI = 10000
+		slot := w.addPet(e, p)
+		e.pets.Battle = slot
+		for i := range p.Skills {
+			p.Skills[i] = 1
+		}
+		e.char.Gold = 60000
+		if w.stepResidentSpecialLesson(e) {
+			t.Error("full bar")
+		}
+		p.Skills[0] = -1
+		e.char.Gold = 1999
+		if w.stepResidentSpecialLesson(e) {
+			t.Error("overspent")
+		}
+		e.char.Gold = 60000
+		if !w.stepResidentUsefulItems(e) || e.char.Gold != 58000 || p.Skills[0] != 503 || w.stepResidentSpecialLesson(e) {
+			t.Error("lesson", p.TempNo, p.Slot, p.Skills, e.char.Gold, profile.goal)
+			return
+		}
+		barrier := make(chan struct{})
+		w.saves <- func() { close(barrier) }
+		<-barrier
+		raw, err := w.db.GetKV(t.Context(), profile.key)
+		var saved aiActorSave
+		if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Gold != 58000 || parsePets(saved.Pets).Pets[slot].Skills[0] != 503 {
+			t.Error("save")
+			return
+		}
+		w.rnd = rand.New(rand.NewPCG(2370, 503))
+		foe := &battle.Fighter{Slot: 10, Level: 12, HP: 2000, MaxHP: 2000, Atk: 2, Def: 5, Quick: 1, Tactics: "gu:1"}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+		ft := e.fight
+		if ft == nil || ft.b.F[ft.slot+5] == nil {
+			t.Error("battle")
+			return
+		}
+		player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
+		player.HP, player.MaxHP, player.Def = 800, 800, 300
+		pet.HP, pet.MaxHP, pet.Atk, pet.FixAtk, pet.Def, pet.Quick = 60, 100, 250, 250, 150, 100
+		w.aiBattleCommands(e)
+		if ft.petCmd == nil || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != 503 {
+			t.Errorf("drain command %+v %+v", ft.cmd, ft.petCmd)
+			return
+		}
+		ft.b.Resolve(map[int]battle.Command{ft.slot: *ft.cmd, pet.Slot: *ft.petCmd})
+		if pet.HP <= 60 {
+			t.Error("drain did not restore HP", pet.HP)
+		}
+		pet.HP = 60
+		if residentFieldAttack(e, ft, pet, 10) != pet.Skills[0] {
+			t.Error("drain")
+		}
+		pet.HP = 100
+		if residentFieldAttack(e, ft, pet, 10) != nil {
+			t.Error("full HP")
+		}
+		pet.HP = 60
+		ft.cmd.Kind = battle.Capture
+		if residentFieldAttack(e, ft, pet, 10) != nil {
+			t.Error("capture")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestSpecialLessonManorDoors(t *testing.T) {
+	w := specialLessonWorld(t)
+	for i, tc := range []struct {
+		key           string
+		ticket, floor int
+	}{{"wpm3_2", 19003, 3036}, {"wpm3_2", 19332, 3036}, {"wpm4_2", 19004, 4035}, {"wpm4_2", 19333, 4035}} {
+		gate := findNPC(t, w, "WarpMan", "family/npc/"+tc.key)
+		c, cl := besideNPC(t, w, w.db, fmt.Sprintf("door%d", i), gate)
+		id := int(c.ID)
+		talkThrough(w, cl, id, gate)
+		w.Do(func() {
+			e := w.players[id]
+			if e.floor != gate.floor {
+				t.Error("entered without ticket")
+			}
+			w.addItem(e.inv, w.newItem(w.game.Items[tc.ticket]))
+		})
+		talkThrough(w, cl, id, gate)
+		w.Do(func() {
+			e := w.players[id]
+			if e.floor != tc.floor || w.hasItem(e, tc.ticket) {
+				t.Error("pass", tc, e.floor)
+				return
+			}
+			for _, n := range w.floors[e.floor] {
+				if n.npc == nil || !n.npc.IsSpecialTrainer() {
+					continue
+				}
+				path := w.findAIResidentPath(e, e.x, e.y, specialLessonGoal(n), 0, true)
+				for _, dir := range path {
+					e.stepTokens = StepBurst
+					w.movePlayer(e, e.x, e.y, dir)
+				}
+				w.face(e, n)
+				w.talkNPC(e, n)
+				if chebyshev(e, n) != 2 || e.window == nil || e.window.seq != seqFreePetSkillStart {
+					t.Error("trainer inaccessible", tc, e.x, e.y)
+				}
+				return
+			}
+			t.Error("no trainer")
+		})
+		<-w.Leave(id, cl)
+	}
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
