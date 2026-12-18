@@ -84,7 +84,7 @@ type residentLedgerGoldFact struct {
 // Only the bound fare receives automatic handoff after a forage dispatch.
 // A sale quote is neither cash on hand nor a guarantee of onward travel.
 func (w *World) finalizeLedgerGoldFacts(e *entity, q *residentLedgerPlanRequest, facts *residentLedgerPlanningFacts) {
-	q.peerFare = false
+	q.fareEvidence = ledgerFareEvidence{}
 	available := slices.Contains(q.options, ledgerForageOption)
 	for i := range facts.GoldGaps {
 		g := &facts.GoldGaps[i]
@@ -93,7 +93,7 @@ func (w *World) finalizeLedgerGoldFacts(e *entity, q *residentLedgerPlanRequest,
 		if available && q.hunt != nil && q.hunt.key == g.Work && q.hunt.fare.Target == g.Need && g.Shortfall > 0 && g.Need-e.char.Gold == g.Shortfall {
 			g.FareOption = ledgerForageOption
 			g.PeerCompletions = w.peerFareCompletions(e, q.hunt.quest)
-			q.peerFare = g.PeerCompletions > 0
+			q.fareEvidence = ledgerFareEvidence{peer: g.PeerCompletions > 0, ownGap: g.LastHuntGap > 0}
 			g.SaleQuote = w.surplusCoveringFare(e, g.Need)
 		}
 	}

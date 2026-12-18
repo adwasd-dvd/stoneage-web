@@ -51,7 +51,7 @@ func TestResidentResumeQuestProof(t *testing.T) {
 					w.aiActors.activityScripts = map[string]*activities.Script{id: pinned}
 					res.Bid.Script = pinned.ID
 					res.modelHunt = &residentEarnGoal{}
-					res.peerFare = true
+					res.fareEvidence = ledgerFareEvidence{peer: true, ownGap: true}
 					if tc.name != "unrelated-model" {
 						bid := res.Bid
 						bid.fundedDispatch = res
@@ -63,6 +63,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				w.observeResidentWorkLedger(e)
 				if l.clone().questProof.run != nil || w.aiActors.workLedgerStats.Resumed != 1 {
 					t.Error("snapshot leaked a run or handback was not counted once")
+				}
+				if got := w.aiActors.workLedgerStats.Model.OwnFareGap.Resumed; got != tc.model {
+					t.Errorf("own fare gap handbacks %d, want %d", got, tc.model)
 				}
 				if got := w.aiActors.workLedgerStats.Model.PeerFare.Resumed; got != tc.model {
 					t.Errorf("peer fare handbacks %d, want %d", got, tc.model)
@@ -88,6 +91,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				run := r.script
 				w.finishResidentScript(e, "测试结束", tc.name != "paused")
 				w.settleResumeQuest(e, l, run, true)
+				if got := w.aiActors.workLedgerStats.Model.OwnFareGap.Completed; got != tc.model {
+					t.Errorf("own fare gap completions %d, want %d", got, tc.model)
+				}
 				if got := w.aiActors.workLedgerStats.Model.PeerFare.Completed; got != tc.model {
 					t.Errorf("peer fare completions %d, want %d", got, tc.model)
 				}
@@ -128,6 +134,7 @@ func TestResidentPeerFarePlanning(t *testing.T) {
 		g := residentLedgerGoldFact{Need: goal.Target, Shortfall: 99, Work: "bound"}
 		f := &residentLedgerPlanningFacts{GoldGaps: []residentLedgerGoldFact{g, g}}
 		f.GoldGaps[1].Work = "unrelated"
+		f.GoldGaps[1].LastHuntGap = 20
 		check := func(want int) {
 			t.Helper()
 			w.finalizeLedgerGoldFacts(b, q, f)
@@ -137,8 +144,19 @@ func TestResidentPeerFarePlanning(t *testing.T) {
 			}
 		}
 		check(2)
+		if q.fareEvidence.ownGap {
+			t.Fatal("borrowed a shortfall from another task")
+		}
+		f.GoldGaps[0].LastHuntGap = 15
+		check(2)
+		if !q.fareEvidence.ownGap {
+			t.Fatal("missed a previous shortfall different from today's gap")
+		}
 		q.options = q.options[:1]
 		check(0)
+		if q.fareEvidence != (ledgerFareEvidence{}) {
+			t.Fatal("kept fare credit without a forage option")
+		}
 		q.options = append(q.options, "action/forage//")
 		copyProgram := *prog
 		w.aiActors.activityScripts[quest], w.aiActors.scripts[prog.ID] = &copyProgram, &copyProgram

@@ -82,7 +82,7 @@ type residentWorkBlock struct {
 	huntRechecked  bool
 	lastHuntGap    int               // Unfunded at expiry, only for this block in this life.
 	modelFare      *residentEarnGoal // Identifies one model-selected trip, never saved.
-	peerFare       bool
+	fareEvidence   ledgerFareEvidence
 	modelFunded    bool
 	modelEarned    bool   // First positive credit on this trip, never saved.
 	earnQuest      string // native quest that requested this script, valid only during the savings window
@@ -372,7 +372,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
 	b.lastHuntGap, b.huntRechecked = 0, false
-	b.modelFare, b.modelFunded, b.modelEarned, b.peerFare = nil, false, false, false
+	b.modelFare, b.modelFunded, b.modelEarned, b.fareEvidence = nil, false, false, ledgerFareEvidence{}
 	b.earnStartUntil, b.earnQuest = time.Time{}, ""
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded = false
@@ -481,7 +481,7 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 					return
 				}
 				if b.modelFunded {
-					res.modelHunt, res.peerFare = b.modelFare, b.peerFare
+					res.modelHunt, res.fareEvidence = b.modelFare, b.fareEvidence
 				} else if g := r.gateFare; g != nil && r.circuit != nil && e.floor == r.circuit.marketFloor &&
 					now.Before(r.gateForageUntil) && g.For == residentLedgerQuestTitle(b.earnQuest) &&
 					g.Target == b.NeedGold && g.Until.Equal(b.earnStartUntil) && e.char.Gold >= g.Target {
@@ -928,7 +928,7 @@ func (w *World) reconsiderForageFunding(e *entity, b *residentWorkBlock, now tim
 	// checks. Later freight receipts must not be credited to the hunt.
 	if now.Before(r.gateForageUntil) && r.gateFare != nil && r.gateFare == b.modelFare {
 		r.gateFare, r.gateForageUntil = nil, time.Time{}
-		b.modelFare, b.modelEarned, b.peerFare = nil, false, false
+		b.modelFare, b.modelEarned, b.fareEvidence = nil, false, ledgerFareEvidence{}
 	}
 	y := r.workLedger.entry(f.Entry)
 	f.Bid, f.Key = bid, residentBidWorkKey(bid)
