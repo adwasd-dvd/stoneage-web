@@ -645,6 +645,20 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn("private", str(view))
             self.assertNotIn("12345", str(view))
 
+    def test_resident_forum_requires_a_valid_open_aid_window(self):
+        event = dict(kind="supplies", until=101, aidClosed=False, aid="")
+        post = dict(board="help", event=event)
+        self.assertEqual(dashboard.bbs_view(post, 100)["aidStatus"], "等待支援")
+        for change in (dict(until=None), dict(until=0), dict(until="101"),
+                       dict(until=101.5), dict(until=1 << 63),
+                       dict(aidClosed=1), dict(aidClosed="true"), dict(aidClosed=None),
+                       dict(aid="unknown"), dict(aid=[]), dict(aid=None)):
+            with self.subTest(change=change):
+                view = dashboard.bbs_view(dict(post, event=dict(event, **change)), 100)
+                self.assertEqual(view["aidStatus"], "求助状态未知")
+                self.assertTrue(view["stale"])
+                self.assertNotIn("确认支援", view["summary"])
+
     def test_resident_forum_isolates_malformed_aid_before_pagination(self):
         event = dict(kind="supplies", until=200, aid="funded", floorName="渔村",
                      target="private-target", items=[dict(name="private-item", price=12345)])
