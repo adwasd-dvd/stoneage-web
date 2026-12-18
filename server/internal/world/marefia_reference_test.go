@@ -34,6 +34,35 @@ func TestMarefiaReferences(t *testing.T) {
 				r := rows[0]
 				rows = rows[1:]
 				dest, next := w.marefiaScenery(template, level, floor)
+				if gen == 0 && (level == 30 || level == 35) {
+					if r.Practice != (MarefiaPractice{SoloItem: 13061, ReturnSoloItem: 13063, Floor: 10103, X: 43, Y: 43}) {
+						t.Error("wrong practice itinerary", r)
+					}
+				} else if gen == 0 && (level == 40 || level == 45 || level == 50 || level == 55 || level == 60 || level == 65 || level == 70) {
+					trip := fordTripFor(level + 5)
+					expected := MarefiaPractice{SoloItem: 13065, ReturnSoloItem: trip.item, Floor: 30104, X: 20, Y: 40}
+					if level == 60 {
+						expected = MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 31701, X: 29, Y: 45}
+					}
+					if level == 65 {
+						expected = MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 31705, X: 13, Y: 63}
+					}
+					if level == 70 {
+						expected = MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 30003, X: 6, Y: 42}
+					}
+					if r.Practice != expected || !strings.Contains(r.Action, trip.publicAdvice()) {
+						t.Error("wrong Ford advice", r)
+					}
+				} else if gen == 0 && level == 75 {
+					if r.Practice != (MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 30007, X: 15, Y: 5}) || !strings.Contains(r.Action, mmFinalAdvice) || r.Practice.publicAdvice(79) != mmFinalAdvice {
+						t.Error("missing final practice", r)
+					}
+				} else if r.Practice.ReturnSoloItem != 0 {
+					t.Error("unexpected return ticket", r)
+				}
+				if strings.Contains(r.Action, kelReturnAdvice) != (gen == 0 && (level == 30 || level == 35)) {
+					t.Error("wrong cave advice", r)
+				}
 				if strings.Contains(r.Action, kinzoAdvice) != (level == 35 || level == 40) {
 					t.Error("wrong crossing", r)
 				}
@@ -103,20 +132,31 @@ func TestMarefiaBrainGuide(t *testing.T) {
 	if got := brain.LoadMarefiaGuide(g.PetTalk); got != 29 {
 		t.Fatalf("got %d rows", got)
 	}
-	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "一代MM25", "二代 MM 25 级去哪看风景？", "MM25", "一代MM35", "二代MM40", "玛蕾菲雅65级", "MM二代75解限"} {
+	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "一代MM25", "二代 MM 25 级去哪看风景？", "MM25", "一代MM30", "二代MM30", "一代MM35", "二代MM35", "一代MM40", "二代MM40", "一代MM45", "二代MM45", "一代MM50", "二代MM50", "玛蕾菲雅65级", "MM75", "一代MM75", "MM二代75解限"} {
 		note, ok := w.publicFieldGuide(q)
 		hits := brain.QueryGuide(q)
 		model := brain.residentGuideFor(actorObservation{Message: q})
-		if strings.Contains(note.Text, kinzoAdvice) != (q == "一代MM35" || q == "二代MM40") {
+		final := q == "MM75" || q == "一代MM75"
+		if strings.Contains(note.Text, "30007") != final || strings.Contains(note.Text, "仅适用于水池解限后的一代 MM") != final {
+			t.Error("wrong generation for final training", q, note)
+		}
+		if strings.Contains(note.Text, kinzoAdvice) != (q == "一代MM35" || q == "二代MM35" || q == "一代MM40" || q == "二代MM40") {
 			t.Error("wrong crossing", q, note)
 		}
-		if strings.Contains(note.Text, "13061") != (q == "一代MM15") {
+		if strings.Contains(note.Text, "30104") != (q == "一代MM40" || q == "一代MM45" || q == "一代MM50") {
+			t.Error("wrong Ford itinerary", q, note)
+		}
+		kelReturn := q == "一代MM30" || q == "一代MM35"
+		if strings.Contains(note.Text, kelReturnAdvice) != kelReturn {
+			t.Errorf("wrong kel return %s %+v", q, note)
+		}
+		if strings.Contains(note.Text, "13061") != (q == "一代MM15" || kelReturn) {
 			t.Errorf("%s wrong practice %+v", q, note)
 		}
 		if strings.Contains(note.Text, poruPracticeAdvice+kaluAdvice) != (q == "一代MM25" || q == "MM25") {
 			t.Errorf("wrong island advice %s %+v", q, note)
 		}
-		if strings.Contains(note.Text, "10103") != (q == "一代MM20") {
+		if strings.Contains(note.Text, "10103") != (q == "一代MM20" || kelReturn) {
 			t.Errorf("wrong tunnel %s %+v", q, note)
 		}
 		if !ok || len(hits) != 1 || len(model) != 1 || model[0] != note || hits[0].Excerpt != note.Text || hits[0].Section != note.Title {

@@ -792,3 +792,175 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		t.Error("credited the quoted post without a new window")
 	}
 }
+
+func TestResidentBBSTrainingEvidenceBeforeRanking(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		e.char.Level = 54
+		route := residentNativeRouteByID("giiru-danna-training")
+		d := route.Destination
+		p := bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 54, 2)
+		p.CrossChecks = map[string]string{"private-peer": "close"}
+		*now = now.Add(10 * time.Minute)
+		bbs := w.aiActors.bbs
+		for _, mode := range []string{"future", "wrong-board", "mixed", "levels", "duplicate", "expired"} {
+			bad := *p
+			bad.ID++
+			x := *p.Training
+			bad.Training = &x
+			x.Score = 6
+			x.BaseXPPerMinute = 999
+			bad.CrossChecks = nil
+			bad.Author = "private-invalid"
+			invalid := []*ResidentBBSPost{&bad}
+			switch mode {
+			case "future":
+				bad.Created = now.Unix() + 1
+			case "wrong-board":
+				bad.Board = "help"
+			case "mixed":
+				bad.Event = &ResidentBBSEvent{}
+			case "levels":
+				x.LevelMin, x.LevelMax = 55, 53
+			case "duplicate":
+				copy := bad
+				invalid = append(invalid, &copy)
+			case "expired":
+				bad.Created = now.Add(-residentBBSFresh).Unix()
+			}
+			bbs.posts = invalid
+			if w.residentBBSDuplicate(e.aiActor.key, p.Training, *now) || w.recordResidentBBSAdoption(e, bad.ID, bbsWindow(d.Encounter, 54, 500)) {
+				t.Errorf("%s suppressed posting or received credit", mode)
+			}
+			bbs.posts = append([]*ResidentBBSPost{p}, invalid...)
+			score, id, ok := w.residentBBSEstimate(e, d.Floor, d.Encounter)
+			var q residentTrainingQuote
+			w.trainingCrossChecks(e, &q, route)
+			if !ok || id != p.ID || score != 2 || q.forumPost != id || !strings.Contains(q.fact.Forum, "200.0") || strings.Contains(q.fact.Forum, "private") {
+				t.Errorf("%s shadowed evidence: %d %v %s", mode, id, score, q.fact.Forum)
+			}
+			delete(p.CrossChecks, e.aiActor.key)
+			a := residentBBSTally{first: now.Add(-6 * time.Minute), pace: 1, floor: d.Floor, area: d.Encounter, levelMin: 54, levelMax: 54, party: 1, minutes: 6, baseXP: 1200}
+			w.crossCheckTraining(e, &a, *now)
+			if p.CrossChecks[e.aiActor.key] != "close" || len(bad.CrossChecks) != 0 {
+				t.Errorf("%s misdirected cross-check", mode)
+			}
+		}
+	})
+}
+
+func TestResidentBBSMixedPaceDedupesWithoutRanking(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 1, true)
+		p := bbsTrainingPost(w, fishingOutskirts, 7, 150, 620, 20, 2)
+		p.Training.Pace = 0
+		*now = now.Add(residentBBSAuthorGap)
+		if !w.residentBBSDuplicate(p.Author, p.Training, *now) {
+			t.Error("mixed pace bypassed deduplication")
+		}
+		if _, ok := w.residentBBSTrainingIntel(actors[0], fishingOutskirts, 7); ok {
+			t.Error("mixed pace used in estimate")
+		}
+		if w.residentBBSDuplicate(p.Author, p.Training, time.Unix(p.Created, 0).Add(residentBBSDedupe)) {
+			t.Error("deduplication did not expire")
+		}
+	})
+}
+
+func TestResidentBBSPoorTrialsChangeRouteEstimate(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 3, true)
+		e := actors[0]
+		for _, a := range actors {
+			a.char.Level = 54
+		}
+		route := residentNativeRouteByID("giiru-danna-training")
+		dest := route.Destination
+		d := residentTrainingDestination{name: route.Title, level: route.Level, floor: dest.Floor, script: route}
+		prior, ok := w.residentNativeRouteUtility(e, d)
+		if !ok {
+			t.Fatal("missing prior")
+		}
+		p := bbsTrainingPost(w, dest.Floor, dest.Encounter, 0, 0, 54, 6)
+		*now = now.Add(5 * time.Minute)
+		window := bbsWindow(dest.Encounter, 54, 90)
+		window.floor, window.started = dest.Floor, now.Add(-3*time.Minute)
+		window.xp = 10 * window.baseXP
+		p.CrossChecks = map[string]string{"bystander": "lower"}
+		if !w.recordResidentBBSAdoption(actors[1], p.ID, window) {
+			t.Fatal("first trial")
+		}
+		p.Readers[p.Author], p.Readers[e.aiActor.key], p.Readers[""] = ResidentBBSResultPoor, ResidentBBSResultPoor, ResidentBBSResultPoor
+		if got, ok := w.residentNativeRouteUtility(e, d); !ok || got != (prior+6)/2 {
+			t.Fatal("one independent low trial changed the estimate")
+		}
+		if !w.recordResidentBBSAdoption(actors[2], p.ID, window) {
+			t.Fatal("second trial")
+		}
+		if got, ok := w.residentNativeRouteUtility(e, d); !ok || got != prior || p.Failed != 0 {
+			t.Fatal("disputed gain should revert to prior without blocking travel")
+		}
+		var q residentTrainingQuote
+		w.trainingCrossChecks(e, &q, route)
+		if q.forumPost != p.ID || !strings.Contains(q.fact.Forum, "不足一半 2 人") || !strings.Contains(q.fact.Forum, "未采用") {
+			t.Fatal(q.fact.Forum)
+		}
+		w.noteResidentBBSRouteChoice(e, d)
+		if len(e.aiActor.resident.bbsCandidates) != 0 {
+			t.Error("disregarded post received credit")
+		}
+		p.Training.Score = -2
+		if got, ok := w.residentNativeRouteUtility(e, d); !ok || got != (prior-2)/2 {
+			t.Error("lost negative evidence")
+		}
+		p.Training.Score = 6
+		other := bbsTrainingPost(w, dest.Floor, dest.Encounter, 0, 0, 54, 3)
+		other.Author = "independent"
+		other.Readers = map[string]string{"witness": ResidentBBSResultGood}
+		if score, id, ok := w.residentBBSEstimate(e, dest.Floor, dest.Encounter); !ok || id != other.ID || score != 3 {
+			t.Error("other report shadowed")
+		}
+		var alt residentTrainingQuote
+		w.trainingCrossChecks(e, &alt, route)
+		if alt.forumPost != other.ID || strings.Contains(alt.fact.Forum, "未采用") {
+			t.Fatal("planner and engine used different reports")
+		}
+		window.baseXP = window.xp
+		if !w.recordResidentBBSAdoption(actors[2], p.ID, window) {
+			t.Fatal("updated trial")
+		}
+		if _, id, ok := w.residentBBSEstimate(e, dest.Floor, dest.Encounter); !ok || id != p.ID {
+			t.Error("updated verdict did not restore estimate")
+		}
+	})
+}
+
+func TestResidentBBSPoorTrialsChangeSpotChoice(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		actors, _ := bbsResidents(t, w, 1, true)
+		w.EnableAIResidentExpeditions()
+		e := actors[0]
+		e.char.Level = 13
+		here := game.Battle.AreaAt(e.floor, e.x, e.y)
+		target := aiWaypoint{x: 156, y: 628}
+		there := game.Battle.AreaAt(e.floor, target.x, target.y)
+		trial := &e.aiActor.resident.training
+		trial.area, trial.floor, trial.anchor = here.Index, e.floor, aiWaypoint{x: e.x, y: e.y}
+		trial.latest = &residentTrainingScore{PerMinute: 1, Elapsed: 3}
+		trial.latestLocation, trial.locationPace = trial.latest, 1
+		p := bbsTrainingPost(w, e.floor, there.Index, target.x, target.y, 13, 6)
+		p.Readers = map[string]string{"first": ResidentBBSResultPoor, "second": ResidentBBSResultPoor}
+		if _, _, found := w.betterResidentTrainingSpot(e, trial); found {
+			t.Fatal("moved on disputed advice")
+		}
+		p.Readers["second"] = ResidentBBSResultGood
+		if anchor, area, found := w.betterResidentTrainingSpot(e, trial); !found || area != there.Index || anchor != target {
+			t.Fatal("failed to choose reachable alternative after correction")
+		}
+	})
+}

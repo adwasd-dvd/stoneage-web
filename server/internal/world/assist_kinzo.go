@@ -205,3 +205,115 @@ func kinzoDestination(level, floor int) bool {
 	}
 	return false
 }
+
+const mmKinzoFeather = "mm-kinzo-from-kel"
+
+// Score the actual Jaja walk at the projected landing, including guard
+// strength, recent losses and a reachable first step. Never use a Kalu ticket.
+func (w *World) residentKinzoDeparture(e *entity) *Pet {
+	_, m, block := journeyPet(e)
+	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || m.Level != m.LimitLevel || (m.Level != 35 && m.Level != 40) {
+		return nil
+	}
+	ticket := w.jajaFeather(e)
+	if w.kelFlightBlocked(e) || ticket < 0 || !w.aiWalkable(3000, 94, 97) {
+		return nil
+	}
+	if !w.residentBattlePetAvailable(e, e.pets.Battle) || w.petAt(e, e.pets.Battle) == m {
+		return nil
+	}
+	// Validate the state after landing, including the ticket just consumed.
+	at := afterPracticeFlight(e, ticket, 3000, 94, 97)
+	pick, leg := w.residentKinzoLeg(&at)
+	if pick != m || kinzoCrossing(leg) != m.Level {
+		return nil
+	}
+	d := w.importedAssistRoutes[leg]
+	if !w.practiceLandingReady(&at, d) {
+		return nil
+	}
+	return m
+}
+func afterPracticeFlight(e *entity, ticket, f, x, y int) entity {
+	at, inv := *e, *e.inv
+	at.inv = &inv
+	if inv[ticket].count() == 1 {
+		inv[ticket] = nil
+	} else {
+		left := *inv[ticket]
+		left.Pile--
+		inv[ticket] = &left
+	}
+	at.floor, at.x, at.y = f, x, y
+	return at
+}
+func (w *World) practiceLandingReady(at *entity, d residentTrainingDestination) bool {
+	if reason, _ := w.script2StartBlock(at, d, false); reason != "" {
+		return false
+	}
+	route := d.script
+	if len(route.Steps) == 0 || route.Steps[0].Floor != at.floor || !w.residentPathReaches(at, nativeRouteWaypoint(route.Steps[0]), 50) {
+		return false
+	}
+	return true
+}
+
+// Only use carried recovery items if a healthy team could actually depart.
+func (w *World) prepareKinzoCrossing(e *entity, m *Pet) bool {
+	if m == nil || m.Level != m.LimitLevel || (m.Level != 35 && m.Level != 40) || e.char.HP == 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentReadyForDangerRetry(e) {
+		return false
+	}
+	at := w.healthyKinzoTeam(e)
+	if p, leg := w.residentMarefiaLeg(&at); leg != mmKinzoFeather || p != m {
+		return false
+	}
+	return w.recoverSceneryTeam(e)
+}
+
+// Match the two points for limited bag space in residentMarketValue.
+// Only a funded, supplied practice trip can compete with selling the loot.
+func (w *World) kinzoContinuity(e *entity, bid residentBid, state residentDecisionState) (residentScoreFactor, bool) {
+	if (e.floor != 10103 && !mmTrainingFloor(e.floor)) || bid.trainee == nil || state.FreeBag >= 5 || state.Spendable < state.Reserve || state.ReviewShortfall > 0 || w.residentCashShortfall(e) > 0 {
+		return residentScoreFactor{}, false
+	}
+	if (bid.marefiaLeg == mmKinzoFeather || fordTicketLeg(bid.marefiaLeg) != nil) && bid.practiceFeather != nil && bid.practiceFeather.count() == 1 {
+		return residentScoreFactor{"使用回程羽毛可腾出一个背包空位", 2}, true
+	}
+	if bid.marefiaLeg == "" && (kelReturnStage(e, bid.trainee) && w.jajaFeather(e) >= 0 || fordTraining(e, bid.trainee) && practiceTripFor(bid.trainee.LimitLevel).ticket(w, e) >= 0) && e.aiActor.resident.practicePet == bid.trainee && !w.kelFlightBlocked(e) && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
+		return residentScoreFactor{"有药和回程羽毛，继续当前 MM 陪练可省去往返", 2}, true
+	}
+	return residentScoreFactor{}, false
+}
+
+// Project only health. Never modify the real team or spend a ration until
+// the same guard, quest and combat checks pass with the projected team.
+func (w *World) healthyKinzoTeam(e *entity) entity {
+	at, bag := *e, *e.pets
+	pet := *bag.Pets[bag.Battle]
+	pet.HP = w.petMaxHP(&pet)
+	bag.Pets[bag.Battle] = &pet
+	at.pets = &bag
+	at.char.HP, _ = w.maxHPMP(e)
+	return at
+}
+
+func (w *World) recoverAtSceneryGuard(e, guard *entity, program *activities.Script, b *sceneryBattle) bool {
+	level := kinzoCrossing(program.ID)
+	if b == mineBattle && program.ID == mineSceneryID {
+		level = sceneryLevel(program.ID)
+	} else if b != kinzoBattle {
+		return false
+	}
+	if level == 0 || e.aiActor.owner != nil || e.aiActor.resident == nil || e.party != nil || e.busy() || e.window != nil || e.char.HP == 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentReadyForDangerRetry(e) {
+		return false
+	}
+	if !slices.Equal(enemyNo(guard.npc.Arg, 64), b.foes) || !b.validVictory(guard) {
+		return false
+	}
+	at := w.healthyKinzoTeam(e)
+	d := w.importedAssistRoutes[program.ID]
+	if w.pickSceneryPet(e, level, d.floor, true).pet == nil || !w.residentSceneryReady(&at, program, level) {
+		return false
+	}
+	return w.recoverSceneryTeam(e)
+}

@@ -81,7 +81,18 @@ func (w *World) improveResidentBattlePet(e *entity) {
 			return
 		}
 	}
+	if e.floor == 31701 && e.aiActor.owner == nil && e.inv != nil && e.pets != nil && e.eventDone(70) && w.hasItem(e, 19624) && w.freeBagSlots(e) < 3 {
+		if _, pet, block := journeyPet(e); block == "" && pet != nil && pet.TempNo == transPetRebel && pet.Level == 65 && pet.LimitLevel == 65 {
+			w.stackResidentBag(e, true)
+		}
+	}
+	if w.restoreFordVeteran(e) {
+		return
+	}
 	if r.practicePet != nil {
+		if w.fordCarePending(e) {
+			return
+		}
 		if w.fixedResidentLeveling(e) && !r.returning && r.intent.Goal == "pet" &&
 			r.practicePet.TempNo >= 901 && r.practicePet.TempNo <= 904 &&
 			r.practicePet == w.petAt(e, e.pets.Battle) &&
@@ -118,7 +129,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
 	current := e.pets.Battle
-	if w.keepKatanTrainee(e) {
+	if w.keepKatanTrainee(e) || w.keepBlueVeteran(e) {
 		return
 	}
 	// With the assist's pet swap on, this choice and the assist share one

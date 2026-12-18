@@ -16,6 +16,20 @@ type sceneryStop struct {
 
 func (r *aiResident) sceneryStop(floor int) sceneryStop {
 	switch floor {
+	case 31901:
+		return sceneryStop{mmQuarryFull, "吉鲁采石场", 8, 43, &r.quarryTalk}
+	case 40:
+		return sceneryStop{mmPool, "奇努伊水池", 9, 4, &r.poolTalk}
+	case 31201:
+		return sceneryStop{mineSceneryID, "没落矿坑", 23, 40, &r.mineTalk}
+	case 30703:
+		return sceneryStop{mmDoorFull, "门的洞窟", 40, 33, &r.doorTalk}
+	case 20105:
+		return sceneryStop{forestID, "森林洞窟", 25, 36, &r.forestTalk}
+	case 6000:
+		return sceneryStop{qinuiID, "奇努伊", 32, 76, &r.qinuiTalk}
+	case 21201:
+		return sceneryStop{blueSceneryID, "碧青洞窟", 60, 56, &r.blueTalk}
 	case 20301:
 		return sceneryStop{"mm-kinzo-35", "拉多拉回廊", 281, 126, &r.kinzoTalk[0]}
 	case 3300:

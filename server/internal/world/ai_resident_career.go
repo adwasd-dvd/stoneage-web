@@ -46,7 +46,13 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		if poruPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
 			poruPractice = true
 		}
+		if fordStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			return practiceTripFor(pet.LimitLevel).publicAdvice()
+		}
 		if kelPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			if kelReturnStage(e, pet) {
+				return kelReturnAdvice
+			}
 			kelPractice = true
 		}
 		if pet.Level != pet.LimitLevel {
@@ -61,6 +67,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 			action = "已到站"
 		}
 		hint := sceneryAdvice(pet.TempNo, pet.Level, floor, next)
+		if pet.Level >= 65 {
+			hint += mmStoneRule
+		}
 		if kinzoDestination(pet.Level, floor) && floor != e.floor {
 			hint += kinzoAdvice
 		}

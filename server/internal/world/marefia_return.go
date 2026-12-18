@@ -1,10 +1,6 @@
 package world
 
-import (
-	"fmt"
-
-	"sa/server/internal/data"
-)
+import "fmt"
 
 const katanSamugirWalk = "s2-5cf6e5eadf82"
 const katanPracticeTrip = "mm-katan-practice-20"
@@ -36,16 +32,7 @@ func (w *World) katanPracticeReturn(e *entity) (trainee *Pet, ticket int) {
 }
 
 func (w *World) samugirPracticeTicket(e *entity) int {
-	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		item := e.inv[i]
-		if item == nil || item.ID != samugirSoloFeather || item.QuestReward || item.Merged {
-			continue
-		}
-		if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == "0 1000 92 99" && d.Field != 1 {
-			return i
-		}
-	}
-	return -1
+	return w.marefiaSoloFeather(e, samugirSoloFeather, "0 1000 92 99")
 }
 
 func (w *World) flyToPractice(e *entity, bid residentBid) bool {
@@ -65,21 +52,31 @@ const samugirSoloFeather = 13061
 
 // This is a route suggestion, not a shop quote or permission to use an item.
 type MarefiaPractice struct {
-	SoloItem int `json:"soloItem"`
-	Floor    int `json:"floor"`
-	X        int `json:"x"`
-	Y        int `json:"y"`
+	SoloItem       int `json:"soloItem"`
+	ReturnSoloItem int `json:"returnSoloItem,omitempty"`
+	Floor          int `json:"floor"`
+	X              int `json:"x"`
+	Y              int `json:"y"`
 }
 
 func samugirPractice() MarefiaPractice {
-	return MarefiaPractice{samugirSoloFeather, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y}
+	return MarefiaPractice{SoloItem: samugirSoloFeather, Floor: fishingOutskirts, X: residentPetTrailAnchor.x, Y: residentPetTrailAnchor.y}
 }
 
 func (r MarefiaPractice) advice(flight string) string {
 	return fmt.Sprintf("一代 MM 解限后可回萨村。%s步行过愿藏桥前检查太阳神首饰和战力。可到地图 %d（%d,%d）附近练到 20 级。", flight, r.Floor, r.X, r.Y)
 }
 
-func (r MarefiaPractice) publicAdvice() string {
+func (r MarefiaPractice) publicAdvice(next int) string {
+	if r.SoloItem == 13065 || r.SoloItem == 13067 {
+		if trip := practiceTripFor(next); trip != nil && trip.item == r.ReturnSoloItem {
+			return trip.publicAdvice()
+		}
+		return ""
+	}
+	if r.ReturnSoloItem == jajaSoloFeather {
+		return kelReturnAdvice
+	}
 	return r.advice(fmt.Sprintf("单人羽毛 #%d 仅限未组队时使用，带货或携带 2609、2704 时勿飞。", r.SoloItem))
 }
 

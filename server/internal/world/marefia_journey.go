@@ -8,7 +8,9 @@ import (
 
 const mmPoruPractice = "mm-journey-poru-practice"
 
-func mmPracticeWalk(id string) bool { return id == mmKelPractice || id == mmPoruPractice }
+func mmPracticeWalk(id string) bool {
+	return id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+}
 
 const mmKelPractice = "mm-journey-kel-practice"
 
@@ -69,6 +71,9 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return w.shinzoHandoff(e)
 	}
 	progress := fmt.Sprintf("MM %d/%d · ", m.Level, m.LimitLevel)
+	if m.Level >= 65 {
+		progress += mmStoneProgress(m)
+	}
 	if m.Level >= 79 {
 		return "", progress + w.petCaveAdvice(e)
 	}
@@ -77,6 +82,42 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	}
 	if m.Level < m.LimitLevel {
 		switch {
+		case fordStage(e, m):
+			// The final practice has no scenery dialogue or drop/pickup.
+			if m.LimitLevel != 79 {
+				grown := *m
+				grown.Level = m.LimitLevel
+				if !w.canCareForPet(e, &grown) {
+					return "", progress + fmt.Sprintf("练满后无法收回 MM。请先将人物升到 %d 级或检查收宠装备。", grown.Level-20)
+				}
+				if reason := petDropRestriction(e, slot); reason != "" {
+					return "", progress + reason
+				}
+			}
+			id, hint := w.fordHint(e, m)
+			return id, progress + hint
+		case kelReturnStage(e, m):
+			switch e.floor {
+			case 1000, 100, 10101, 10102, 10103:
+				if e.floor == 10103 && max(abs(e.x-kelPracticeAnchor.x), abs(e.y-kelPracticeAnchor.y)) <= 2 {
+					return "", progress + fmt.Sprintf("已到坑道练宠点。检查补给，练到 %d 级后再继续。", m.LimitLevel)
+				}
+				if route := w.importedAssistRoutes[mmKelReturn].script; route != nil && (e.floor == 1000 || route.IncludesFloor(e.floor)) {
+					if _, _, ok := w.nativeTrainingRouteStep(e, w.importedAssistRoutes[mmKelReturn], -1); ok {
+						return mmKelReturn, progress + kelPracticeRoad
+					}
+				}
+			}
+			if e.floor == 1000 {
+				return "", progress + "已在萨村，检查路线起点（93,101）。" + kelPracticeRoad
+			}
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + kelPracticeRoad
+			}
+			if w.samugirPracticeTicket(e) >= 0 {
+				return "", progress + "可手动使用萨村单人羽毛（13061）。" + kelPracticeRoad
+			}
+			return "", progress + "请先自行前往萨村。" + kelPracticeRoad
 		case poruPracticeStage(e, m):
 			if e.floor == 5542 && w.importedAssistRoutes[mmPoruPractice].script != nil {
 				return mmPoruPractice, progress + poruPracticeAdvice
@@ -96,6 +137,9 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	if floor == 0 || next <= m.Level || m.Level != m.LimitLevel {
 		return "", progress + "请核对宠物等级上限和当前对话。"
 	}
+	if !w.canCareForPet(e, m) {
+		return "", progress + fmt.Sprintf("请勿放出 MM。先将人物升到 %d 级或检查收宠装备。", m.Level-20)
+	}
 	if !w.sceneryPetAvailable(e, slot, m.Level) {
 		return "", progress + "请先检查 MM 是否可放出，解除占用后继续。"
 	}
@@ -107,6 +151,10 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 			return "", progress + hint
 		}
 		return "", progress + sceneryAdvice(m.TempNo, m.Level, floor, next)
+	}
+	if m.Level == 60 && floor == 31901 || m.Level == 65 && floor == 30703 {
+		id, hint := w.mmCaveRoad(e, m.Level, floor)
+		return id, progress + hint
 	}
 	if m.Level == 25 && m.TempNo == transPetRebel && e.floor != 5543 && e.floor != 5540 {
 		if e.floor == 31301 || e.floor == 40 {
@@ -144,8 +192,29 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return "", progress + "请先到加加村（3000）或卡鲁它那（4000），检查单人羽毛和传送限制。"
 	}
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
+	if trip := fordTripFor(m.Level); trip != nil && floor == trip.dest && m.TempNo == transPetRebel {
+		hint = trip.advice
+		if !trip.allowed(e) || e.party != nil {
+			return "", progress + hint
+		}
+		if e.floor == trip.site().floor {
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + hint
+			}
+			if trip.ticket(w, e) >= 0 && w.importedAssistRoutes[trip.walk].script != nil {
+				return "", progress + fmt.Sprintf("可手动使用%s单人羽毛（%d）。", trip.village, trip.item) + hint
+			}
+			return "", progress + hint
+		}
+	}
 	if kinzoDestination(m.Level, floor) {
 		hint = kinzoAdvice
+		if e.floor == 10103 && m.TempNo == transPetRebel && (m.Level == 35 || m.Level == 40) {
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + kinzoAdvice
+			}
+			return "", progress + "换回主战宠，检查体力和补给，手动使用加加村单人羽毛（13063）或自行到加加村。" + kinzoAdvice
+		}
 	}
 	for _, p := range w.assistPrograms {
 		if sceneryLevel(p.ID) != m.Level {
@@ -159,7 +228,7 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 			continue
 		}
 		// A shared map alone does not establish that a route is reachable.
-		resume := (p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route.IncludesFloor(e.floor)
+		resume := (fordResume(p.ID, e.floor) || p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route.IncludesFloor(e.floor)
 		if p.Floor != e.floor && !resume {
 			continue
 		}

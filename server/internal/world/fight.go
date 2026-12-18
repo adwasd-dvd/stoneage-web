@@ -1465,6 +1465,7 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 		material, slots = j.item, j.need-j.received
 	}
 	skippedOrdinary := false
+	var observed map[int]bool
 	for _, id := range got {
 		if w.reserveAdultRiteBag(e) {
 			break
@@ -1485,6 +1486,13 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 			continue
 		}
 		w.arrivalDrop(e, area, id)
+		if area != nil && e.aiActor != nil && (personalMaterial(id) || fishingRation(id)) && !observed[id] {
+			if observed == nil {
+				observed = make(map[int]bool)
+			}
+			observed[id] = true
+			w.noteResidentMaterial(e, area, id)
+		}
 		if slots > 0 && id == material {
 			slots--
 		}

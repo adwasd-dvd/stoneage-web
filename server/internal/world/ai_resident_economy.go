@@ -79,6 +79,9 @@ func (w *World) residentOverflowSlot(e *entity, onlyVanishing bool) int {
 		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop {
 			continue
 		}
+		if w.protectedPersonalMaterial(e, slot) {
+			continue
+		}
 		if reserve := residentSupplyReserve(def); reserve > 0 {
 			if seen[def.ID] >= reserve && item.count() == 1 {
 				return slot
@@ -257,7 +260,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
-		if item == nil || item.QuestReward || item.Merged {
+		if item == nil || item.QuestReward || item.Merged || w.protectedPersonalMaterial(e, slot) {
 			continue
 		}
 		def := w.itemDef(item)
@@ -269,7 +272,11 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 		}
 	}
 	var best residentShopOffer
-	if stock <= meatReserve && len(supply) == 0 {
+	spaceSlot := -1
+	if meatReserve == residentMeatReserve && floor == e.aiActor.resident.circuit.marketFloor {
+		spaceSlot = w.marketSpaceRation(e, stock)
+	}
+	if stock <= meatReserve && len(supply) == 0 && spaceSlot < 0 {
 		return best
 	}
 	for _, n := range w.floors[floor] {
@@ -286,7 +293,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 			item := e.inv[slot]
 			def := w.itemDef(item)
-			if item == nil || item.QuestReward || item.Merged || def == nil {
+			if item == nil || item.QuestReward || item.Merged || w.protectedPersonalMaterial(e, slot) || def == nil {
 				continue
 			}
 			reserve := residentSupplyReserve(def)
@@ -294,6 +301,9 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 			meat := residentMeat(def)
 			if meat {
 				excess = stock - meatReserve
+				if slot == spaceSlot {
+					excess = 1
+				}
 			}
 			emergency := excess <= 0 && treatmentShortfall > 0 && trainingMaterialBuyback(def) > 0
 			sellOneCure := emergencyDannaSale && excess == 0 && reserve >= 4 &&

@@ -132,6 +132,7 @@ type ResidentBBSAdoption struct {
 
 // residentBBS is the in-memory copy of this line's posts, oldest first.
 type residentBBS struct {
+	conflictedIDs       map[int]bool // includes identifiable copies rejected during reload
 	protectedSlots      map[string]time.Time
 	posts               []*ResidentBBSPost
 	nextID              int
@@ -248,6 +249,16 @@ func (w *World) EnableResidentBBS() error {
 		}
 		guides[post.ID] = &post
 	}
+	// Count raw slots, including malformed or misplaced copies which
+	// will not appear in the in-memory list used for training and scores.
+	for id, keys := range slots {
+		if len(keys) > 1 {
+			if bbs.conflictedIDs == nil {
+				bbs.conflictedIDs = make(map[int]bool)
+			}
+			bbs.conflictedIDs[id] = true
+		}
+	}
 	for id, post := range guides {
 		// Only the live ring slot can be updated safely on the next receipt.
 		if post == nil && canonical[id] && w.now().Before(expires[id]) {
@@ -268,8 +279,31 @@ func (w *World) EnableResidentBBS() error {
 		post.Experience.Reliable = false
 		bbs.posts = append(bbs.posts, post)
 	}
+	// A ring write must not turn a conflicting pair into apparently
+	// independent evidence on the next reload. Votes can outlive freshness:
+	// preserve both slots until repaired when a vote is still outstanding.
+	for _, p := range bbs.posts {
+		if !bbs.conflictedIDs[p.ID] || p.Board != residentBBSBoardTrain || p.Training == nil {
+			continue
+		}
+		until := time.Unix(p.Created, 0).Add(residentBBSFresh)
+		if p.Scored && p.target() != p.Points {
+			until = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+		}
+		if !w.now().Before(until) {
+			continue
+		}
+		if bbs.protectedSlots == nil {
+			bbs.protectedSlots = make(map[string]time.Time)
+		}
+		for _, key := range slots[p.ID] {
+			if until.After(bbs.protectedSlots[key]) {
+				bbs.protectedSlots[key] = until
+			}
+		}
+	}
 	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
-	bbs.markUnsettled()
+	bbs.markUnsettled(w.now())
 	roster.bbs = bbs
 	return nil
 }
@@ -492,21 +526,49 @@ func roundTenth(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
 func (w *World) residentBBSLineBusy(now time.Time) bool {
 	count := 0
 	for _, post := range w.aiActors.bbs.posts {
-		if now.Sub(time.Unix(post.Created, 0)) < time.Hour {
+		if age := now.Sub(time.Unix(post.Created, 0)); age >= 0 && age < time.Hour {
 			count++
 		}
 	}
 	return count >= residentBBSLineHourly
 }
 
+// Reload sorts by ID and publication appends in ID order. A
+// duplicate ID cannot safely identify which author should receive a receipt.
+func (bbs *residentBBS) uniquePostID(i int) bool {
+	posts := bbs.posts
+	id := posts[i].ID
+	return id > 0 && !bbs.conflictedIDs[id] && (i == 0 || posts[i-1].ID != id) && (i+1 == len(posts) || posts[i+1].ID != id)
+}
+
+// Historical votes may settle after expiry. A missing pace or base rate
+// on an old post precludes new comparisons, not previously earned votes.
+func (bbs *residentBBS) validTrainingPost(i int, now time.Time) bool {
+	p := bbs.posts[i]
+	x := p.Training
+	return p.Board == residentBBSBoardTrain && x != nil && p.Event == nil && p.Experience == nil &&
+		bbs.uniquePostID(i) && p.Author != "" && p.Created > 0 && p.Created <= now.Unix() &&
+		x.LevelMin >= 1 && x.LevelMin <= x.LevelMax && x.Party >= 1
+}
+
+func (bbs *residentBBS) trainingReport(i int, now time.Time) *ResidentBBSPost {
+	p := bbs.posts[i]
+	if !bbs.validTrainingPost(i, now) || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh || p.Training.Pace <= 0 || p.Training.BaseXPPerMinute <= 0 {
+		return nil
+	}
+	return p
+}
+
 // residentBBSDuplicate reports whether a recent post already covers this
 // spot, party size and level band.
 func (w *World) residentBBSDuplicate(author string, intel *ResidentBBSTraining, now time.Time) bool {
-	for _, post := range w.aiActors.bbs.posts {
-		old := post.Training
-		if old == nil || old.BaseXPPerMinute <= 0 || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
+	bbs := w.aiActors.bbs
+	// A mixed pace prevents comparison, but it is still a publication.
+	for i, post := range bbs.posts {
+		if !bbs.validTrainingPost(i, now) || post.Training.BaseXPPerMinute <= 0 || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
 			continue
 		}
+		old := post.Training
 		if old.Floor == intel.Floor && old.Area == intel.Area && old.Party == intel.Party &&
 			old.LevelMin-2 <= intel.LevelMax && intel.LevelMin <= old.LevelMax+2 {
 			return true
@@ -526,16 +588,18 @@ func (w *World) residentBBSTrainingPosts(e *entity, floor int) []*ResidentBBSPos
 	if !w.residentBBSEnabled() || e.aiActor == nil {
 		return nil
 	}
-	party := 1
-	if e.isLeader() {
-		party = len(w.battleMembers(e))
-	}
+	party := w.residentBBSPartySize(e)
 	now, level := w.now(), e.char.Level
 	pace := w.residentIdleSpeed(now)
 	var out []*ResidentBBSPost
-	for _, post := range w.aiActors.bbs.posts {
+	bbs := w.aiActors.bbs
+	for i := range bbs.posts {
+		post := bbs.trainingReport(i, now)
+		if post == nil {
+			continue
+		}
 		t := post.Training
-		if t == nil || t.Pace <= 0 || t.Pace != pace || t.BaseXPPerMinute <= 0 || t.Floor != floor || post.Author == e.aiActor.key || now.Sub(time.Unix(post.Created, 0)) >= residentBBSFresh ||
+		if t.Pace != pace || t.Floor != floor || post.Author == e.aiActor.key ||
 			level < t.LevelMin-2 || level > t.LevelMax+2 || t.Party != party ||
 			post.Failed >= 2 && post.Failed > post.Succeeded {
 			continue
@@ -548,11 +612,24 @@ func (w *World) residentBBSTrainingPosts(e *entity, floor int) []*ResidentBBSPos
 // residentBBSTrainingIntel returns the best usable post for one encounter
 // area on floor.
 func (w *World) residentBBSTrainingIntel(e *entity, floor, area int) (*ResidentBBSPost, bool) {
-	var best *ResidentBBSPost
+	var best, caution *ResidentBBSPost
 	for _, post := range w.residentBBSTrainingPosts(e, floor) {
-		if post.Training.Area == area && (best == nil || post.Training.Score > best.Training.Score) {
+		if post.Training.Area != area {
+			continue
+		}
+		if post.disputedTrainingGain(e.aiActor.key) {
+			if caution == nil || post.Created > caution.Created {
+				caution = post
+			}
+			continue
+		}
+		if best == nil || post.Training.Score > best.Training.Score {
 			best = post
 		}
+	}
+	// Keep a warning visible to the planner when no usable report remains.
+	if best == nil {
+		best = caution
 	}
 	return best, best != nil
 }
@@ -586,8 +663,16 @@ func residentBBSResult(post *ResidentBBSTraining, window residentBBSWindow) stri
 // reader counts once per post, also after its detail row rolled off or a
 // reload; a later result replaces its earlier one in the totals.
 func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSWindow) bool {
-	post := w.residentBBSPost(id)
-	if post == nil || post.Training == nil || e.aiActor == nil || post.Author == e.aiActor.key {
+	if !w.residentBBSEnabled() || e.aiActor == nil {
+		return false
+	}
+	bbs := w.aiActors.bbs
+	i, ok := slices.BinarySearchFunc(bbs.posts, id, func(p *ResidentBBSPost, id int) int { return cmp.Compare(p.ID, id) })
+	if !ok {
+		return false
+	}
+	post := bbs.trainingReport(i, w.now())
+	if post == nil || post.Author == e.aiActor.key {
 		return false
 	}
 	// Conditions can change after selection. A mixed or unknown pace

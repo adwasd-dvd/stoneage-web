@@ -746,6 +746,11 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
 		r.katanTalk = sceneryTalk{}
 		r.kelTalk = sceneryTalk{}
+		r.blueTalk = sceneryTalk{}
+		r.forestTalk, r.qinuiTalk = sceneryTalk{}, sceneryTalk{}
+		r.quarryTalk, r.doorTalk = sceneryTalk{}, sceneryTalk{}
+		r.mineTalk = sceneryTalk{}
+		r.poolTalk = sceneryTalk{}
 		r.kinzoTalk = [2]sceneryTalk{}
 		r.sceneryWakeFloor = 0
 		if stop := r.sceneryStop(floor); stop.talk != nil && floor == c.Floor && stop.near(c.X, c.Y) && stop.near(x, y) && (x != stop.x || y != stop.y) {
@@ -1070,6 +1075,9 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 				w.improveResidentBattlePet(e)
 			}
 			w.stepAIResident(e)
+			if p.resident.escape.pending != nil && w.finishResidentReentry(e) {
+				continue
+			}
 			w.observeResidentWorkLedger(e)
 			if w.residentPace != nil {
 				w.residentPace.actions++

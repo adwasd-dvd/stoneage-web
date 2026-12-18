@@ -94,6 +94,7 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 		want[k.fullID()] = k.level + 5
 	}
 
+	want[mmQuarryFull], want[mmDoorFull] = 65, 70
 	for id, c := range sceneryCases {
 		want[id] = c.next
 	}
@@ -131,6 +132,7 @@ func TestMarefiaSceneryRoutes(t *testing.T) {
 	}
 	floors := map[string]int{mmKelFromCamp: 1200, mmSamugir: 1000, mmKakUru: 3400, mmKakDodo: 3400, mmKakBridge: 3400, "mm-mine-70": 31201, "s2-cef88f7328b6": 300}
 
+	floors[mmQuarryFull], floors[mmDoorFull] = 31901, 30703
 	for id, c := range sceneryCases {
 		floors[id] = c.floor
 	}
@@ -178,10 +180,13 @@ func TestMarefiaKelJoin(t *testing.T) {
 		}
 		source := []*activities.Script{p}
 		got := w.withKelFromCamp(source)
-		if len(got) != 2 || got[1].ID != mmKelFromCamp || got[1].Floor != 100 || got[1].Anchor != (activities.Point{365, 440}) || got[1].Contract.Requires.WildLevel != p.Contract.Requires.WildLevel || p.Floor != 1000 || p.Anchor != (activities.Point{93, 101}) {
+		if len(got) != 3 || got[1].ID != mmKelFromCamp || got[1].Floor != 100 || got[1].Anchor != (activities.Point{365, 440}) || got[1].Contract.Requires.WildLevel != p.Contract.Requires.WildLevel || p.Floor != 1000 || p.Anchor != (activities.Point{93, 101}) {
 			t.Fatal("missing independent camp entry")
 		}
-		if len(w.withKelFromCamp(got)) != 2 {
+		if p2 := got[2]; p2.ID != mmKelReturn || p2.Floor != 1000 || p2.Anchor != p.Anchor || p2.Contract.Requires.WildLevel != p.Contract.Requires.WildLevel || p2.Contract.Produces.At.Floor != 10103 || p2.Contract.Produces.At.Anchor != (activities.Point{43, 43}) {
+			t.Fatal("wrong cave approach")
+		}
+		if len(w.withKelFromCamp(got)) != 3 {
 			t.Fatal("duplicate camp entry")
 		}
 		p.Contract.Requires.Events = []int{70}

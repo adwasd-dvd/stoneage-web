@@ -17,9 +17,11 @@ const (
 // from a saved intent: the live pet and departure must still match.
 func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 	switch e.floor {
-	case fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000:
+	case 5106, 5100, 31701, 31702, 31703, 31704, 31705, 31201, 31202, 31203, 31204, 31205, 31901, 30301, 30302, 30303, 30304, 30305, 30306, 30307, 30701, 30702, 30703, 20101, 20102, 20103, 20104, 20105, 3300, 300, 30104, 3400, 21201, fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000, 20301, 1000, 100, 10101, 10102, 10103:
 	default:
-		return nil, ""
+		if !redPracticeFloor(e.floor) {
+			return nil, ""
+		}
 	}
 	p := e.aiActor
 	if p == nil || p.owner != nil || p.resident == nil || w.aiActors == nil || !w.aiActors.expeditions || e.pets == nil || e.inv == nil || e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.busy() || e.assistTask != nil {
@@ -34,7 +36,18 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 			return m, leg
 		}
 	}
+	if e.floor == 10103 {
+		if m := w.residentKinzoDeparture(e); m != nil {
+			return m, mmKinzoFeather
+		}
+	}
 	if m, leg := w.residentKinzoLeg(e); leg != "" {
+		return m, leg
+	}
+	if m, leg := w.residentFordLeg(e); leg != "" {
+		return m, leg
+	}
+	if m, leg := w.residentKelReturn(e); leg != "" {
 		return m, leg
 	}
 	m := w.pickSceneryPet(e, 25, 5542, true).pet
@@ -124,6 +137,24 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
 	}
+	if trip := fordTicketLeg(leg); trip != nil || leg == mmKelFeather || leg == mmKinzoFeather {
+		i, to := w.samugirPracticeTicket(e), 1000
+		if leg == mmKinzoFeather {
+			i, to = w.jajaFeather(e), 3000
+		}
+		if trip != nil {
+			i, to = trip.ticket(w, e), trip.start
+		}
+		if i < 0 || e.inv[i] != bid.practiceFeather {
+			return false
+		}
+		w.itemUse(e, i, 0)
+		if e.floor != to {
+			return false
+		}
+		w.recordResidentTravel(e, bid.Reason)
+		return true
+	}
 	if leg == mmKaluDirect || leg == mmKaluViaJaja {
 		_, i := w.kaluFeather(e)
 		if i < 0 || e.inv[i] != bid.practiceFeather {
@@ -136,16 +167,20 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 		w.recordResidentTravel(e, bid.Reason)
 		return true
 	}
-	if leg == mmAirportFeather {
-		i := w.airportFeatherSlot(e)
+	if leg == mmFordTicket || leg == mmAirportFeather {
+		i, to := w.airportFeatherSlot(e), 5000
+		if leg == mmFordTicket {
+			site := practiceTripFor(m.LimitLevel).site()
+			i, to = site.ticket(w, e), site.village
+		}
 		if i < 0 || bid.practiceFeather != e.inv[i] {
 			return false
 		}
 		w.itemUse(e, i, 0)
-		if e.floor != 5000 {
+		if e.floor != to {
 			return false
 		}
-		w.recordResidentTravel(e, "带一代 MM 使用已有福尔德单人羽毛，前往奇努伊乘机点")
+		w.recordResidentTravel(e, bid.Reason)
 		return true
 	}
 	if leg != mmAirportFare {

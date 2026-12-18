@@ -67,6 +67,7 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
+	stockProgram   *activities.Script
 	ledgerOrder    *residentLedgerSupplyQuote
 	heroEntryFare  bool
 	freightResume  *residentWorkResume
@@ -561,6 +562,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			w.finishPlayerAssistTask(e, "stopped", "羽毛报价或论坛复验已变化，请重新核对")
 			return
 		}
+	}
+	if line.stockProgram != nil && !w.validStockPurchase(e, line.stockProgram, s.lines[s.next:]) {
+		w.finishPlayerAssistTask(e, "stopped", "原任务、空位或可用资金已变化，停止补购")
+		return
 	}
 	if line.ledgerOrder != nil && !w.validLedgerCheckout(e, *line) {
 		w.finishPlayerAssistTask(e, "stopped", "原步骤或补给条件已变化，停止购买")

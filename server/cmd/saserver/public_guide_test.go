@@ -16,7 +16,7 @@ import (
 
 func TestPublicGuideHTTP(t *testing.T) {
 	mux := http.NewServeMux()
-	registerPublicGuide(mux, guidePetTalk())
+	registerPublicGuide(mux, &data.Game{PetTalk: guidePetTalk()})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	var original string
@@ -75,7 +75,15 @@ func TestClientPublicGuide(t *testing.T) {
 	}
 	files := os.DirFS(dir)
 	mux := http.NewServeMux()
-	registerPublicGuide(mux, guidePetTalk())
+	g := &data.Game{}
+	if root := os.Getenv("STONEAGE_TEST_DATA"); root != "" {
+		g, err = data.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.PetTalk = guidePetTalk()
+	registerPublicGuide(mux, g)
 	mux.Handle("/", clientFieldCompatibility(http.FileServerFS(files), files))
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

@@ -154,6 +154,7 @@ type residentScriptResume struct {
 	Fast                  bool                    `json:"fast,omitempty"`
 	Catch                 bool                    `json:"catch,omitempty"`
 	EscapeEncounters      bool                    `json:"escape,omitempty"`
+	Acted                 bool                    `json:"acted,omitempty"`
 	RegularEncounters     bool                    `json:"regular,omitempty"`
 	SuppressWaterBreath   bool                    `json:"noWaterBreath,omitempty"`
 	StationaryWithoutItem bool                    `json:"stationary,omitempty"`
@@ -232,7 +233,7 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 		EarnedXP: run.earnedXP, EarnedLevels: run.earnedLevels, BattlesCompleted: run.battlesCompleted,
 		CasualtyCost:  run.casualtyCost,
 		ActivityGrace: run.activityGrace, Protect: run.protect, Walk: run.walk, Fast: run.fast, Catch: run.catch,
-		EscapeEncounters: run.escapeEncounters, RegularEncounters: run.regularEncounters,
+		Acted: run.acted, EscapeEncounters: run.escapeEncounters, RegularEncounters: run.regularEncounters,
 		SuppressWaterBreath: run.suppressWaterBreath, StationaryWithoutItem: run.stationaryWithoutItem,
 		CatchNames: run.catchNames, CatchLevel: run.catchLevel, CatchHP: run.catchHP}
 	// A patrol belongs to the checkpoint floor. Never carry an old map's
@@ -427,6 +428,7 @@ func (w *World) resumeResidentScript(e *entity) bool {
 	remaining := max(time.Duration(resume.RemainingSeconds)*time.Second, 3*time.Minute)
 	run := w.newResidentScriptRun(e, entry, remaining)
 	run.residentScriptFrame, run.stack = frames[len(frames)-1], frames[:len(frames)-1]
+	run.acted = resume.Acted
 	if resume.Vars != nil {
 		run.vars = maps.Clone(resume.Vars)
 	}

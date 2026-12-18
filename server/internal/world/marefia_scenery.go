@@ -105,7 +105,7 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			}
 			if template == transPetRebel && l == 15 && f == 1400 && n == 20 {
 				row.Practice = samugirPractice()
-				row.Action += row.Practice.publicAdvice()
+				row.Action += row.Practice.publicAdvice(n)
 			}
 			if template == transPetRebel && l == 20 && f == 1200 && n == 25 {
 				row.Action += kelPracticeAdvice
@@ -113,8 +113,23 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			if template == transPetRebel && l == 25 && f == 5542 && n == 30 {
 				row.Action += poruPracticeAdvice + kaluAdvice
 			}
+			if template == transPetRebel && ((l == 30 && f == 4000 && n == 35) || (l == 35 && f == 20301 && n == 40)) {
+				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}
+				row.Action += row.Practice.publicAdvice(n)
+			}
+			if trip := practiceTripFor(n); template == transPetRebel && trip != nil && f == trip.previous() && l == trip.firstLevel() {
+				site := trip.site()
+				row.Practice = MarefiaPractice{SoloItem: site.item, ReturnSoloItem: trip.item, Floor: site.floor, X: site.anchor.x, Y: site.anchor.y}
+				row.Action += trip.publicAdvice()
+			}
+			if l == 60 && f == 31901 || l == 65 && f == 30703 {
+				row.Action = mmGateAdvice + row.Action
+			}
 			if l == 65 {
 				row.FreeBag = 3
+			}
+			if l >= 65 {
+				row.Action += mmStoneRule
 			}
 			rows = append(rows, row)
 		}
@@ -163,17 +178,17 @@ func sceneryLevel(id string) int {
 		return 20
 	case "s2-2716f66b1dc2", mmReferral, mmRescue:
 		return 25
-	case "s2-71c1475a4f0b":
+	case forestID:
 		return 50
-	case "s2-4345f718b24f":
+	case qinuiID:
 		return 55
 	case mmKaluWalk:
 		return 30
-	case "s2-fd2538a07c3b":
+	case mmQuarry, mmQuarryFull:
 		return 60
-	case "s2-8dcb8360e7ed":
+	case mmDoor, mmDoorFull:
 		return 65
-	case "s2-43befbcd4f6b":
+	case mmPool:
 		return 75
 	default:
 		if level := kinzoCrossing(id); level != 0 {

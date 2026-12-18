@@ -41,10 +41,13 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 	}
 	posts := w.aiActors.bbs.posts
 	for i := len(posts) - 1; i >= 0; i-- {
-		p := posts[i]
+		p := w.aiActors.bbs.trainingReport(i, now)
+		if p == nil {
+			continue
+		}
 		x := p.Training
-		if p.Board != residentBBSBoardTrain || x == nil || x.Floor != t.floor || x.Area != t.area || x.Party != t.party || x.Pace != t.pace ||
-			x.BaseXPPerMinute <= 0 || t.levelMin < x.LevelMin-2 || t.levelMax > x.LevelMax+2 || p.Created >= t.first.Unix() || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh {
+		if x.Floor != t.floor || x.Area != t.area || x.Party != t.party || x.Pace != t.pace ||
+			t.levelMin < x.LevelMin-2 || t.levelMax > x.LevelMax+2 || p.Created >= t.first.Unix() {
 			continue
 		}
 		if p.Author == actor.key || p.Readers[actor.key] != "" || p.CrossChecks[actor.key] != "" || len(p.CrossChecks) >= residentBBSRing {
@@ -67,12 +70,43 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 	}
 }
 
+func (post *ResidentBBSPost) trainingVerdicts(reader string) (good, poor, unsafe int) {
+	// A formal trial replaces a passing measurement. Readers keeps one
+	// latest verdict per resident even when the detailed row rolls off.
+	// Its "good" threshold has no upper bound, so do not pool it with close.
+
+	for key, result := range post.Readers {
+		if key == "" || key == reader || key == post.Author {
+			continue
+		}
+		switch result {
+		case ResidentBBSResultGood:
+			good++
+		case ResidentBBSResultPoor:
+			poor++
+		case ResidentBBSResultFail:
+			unsafe++
+		}
+	}
+	return
+}
+
+// A lower yield is not a failure. Keep the report for diagnosis but
+// stop recommending it on its original positive score while disputed.
+func (post *ResidentBBSPost) disputedTrainingGain(reader string) bool {
+	if post.Training.Score <= 0 || len(post.Readers) < 2 {
+		return false
+	}
+	good, poor, _ := post.trainingVerdicts(reader)
+	return poor >= 2 && poor > good
+}
+
 // Include only aggregate evidence about a destination already admitted by
 // the native planner. A differing rate is not a failed attempt.
 func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *activities.NativeRoute) {
 	dest := route.Destination
 	post, ok := w.residentBBSTrainingIntel(e, dest.Floor, dest.Encounter)
-	if !ok || post.Board != residentBBSBoardTrain || post.Training.Pace <= 0 || post.Training.Pace != w.residentIdleSpeed(w.now()) || post.Created > w.now().Unix() {
+	if !ok {
 		return
 	}
 	var close, lower, higher int
@@ -89,23 +123,7 @@ func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *
 			higher++
 		}
 	}
-	// A formal trial replaces a passing measurement. Readers keeps one
-	// latest verdict per resident even when the detailed row rolls off.
-	// Its "good" threshold has no upper bound, so do not pool it with close.
-	var good, poor, unsafe int
-	for key, result := range post.Readers {
-		if key == "" || key == e.aiActor.key || key == post.Author {
-			continue
-		}
-		switch result {
-		case ResidentBBSResultGood:
-			good++
-		case ResidentBBSResultPoor:
-			poor++
-		case ResidentBBSResultFail:
-			unsafe++
-		}
-	}
+	good, poor, unsafe := post.trainingVerdicts(e.aiActor.key)
 	if close+lower+higher+good+poor+unsafe == 0 {
 		return
 	}
@@ -116,6 +134,9 @@ func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *
 	}
 	if good+poor+unsafe > 0 {
 		summary += fmt.Sprintf("采信实测：达到原帖一半以上 %d 人，不足一半 %d 人，遇险 %d 人。", good, poor, unsafe)
+	}
+	if post.disputedTrainingGain(e.aiActor.key) {
+		summary += "多人复验收益偏低，选点时未采用原帖的正向评分。"
 	}
 	q.fact.Forum = summary + "仅供参考，不代表个人收益或路线可达。"
 }

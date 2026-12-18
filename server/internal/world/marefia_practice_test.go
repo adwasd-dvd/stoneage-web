@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -812,6 +814,598 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if m := e2.pets.Pets[mmSlot]; m == nil || m.Owner != e2.char.ID || m.Level != 30 || m.LimitLevel != 35 {
 		t.Fatal("lost resident 30/35")
 	}
+	testResidentKelReturn(t, again, e2, mmSlot)
+}
+func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
+	if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	for _, o := range w.aiActors.profiles {
+		o.suspended = o != e.aiActor
+	}
+	w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+	w.healPets(e)
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	for range max(0, 17-w.countItem(e, 1506)) {
+		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
+	}
+	for _, id := range []int{13063, 13063, 13064} {
+		if w.addItem(e.inv, w.newItem(w.game.Items[id])) < 0 {
+			t.Fatal("travel supplies")
+		}
+	}
+	ticket := w.addItem(e.inv, w.newItem(w.game.Items[13061]))
+	m := e.pets.Pets[slot]
+	if p, leg := w.residentMarefiaLeg(e); ticket < 0 || p != m || leg != mmKelFeather {
+		t.Fatal("kel departure", leg, w.countItem(e, 1506), e.floor, m.Level, m.LimitLevel)
+	}
+	first := &w.importedAssistRoutes[mmKelReturn].script.Steps[0]
+	old := first.At
+	first.At = activities.Point{-1, -1}
+	_, blockedLeg := w.residentMarefiaLeg(e)
+	first.At = old
+	if blockedLeg == mmKelFeather {
+		t.Fatal("ticket for unreachable approach")
+	}
+	hazard := w.addItem(e.inv, w.newItem(w.game.Items[2609]))
+	if hazard < 0 {
+		t.Fatal("hazard setup")
+	}
+	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
+		t.Fatal("unsafe flight")
+	}
+
+	e.inv[hazard] = nil
+	// Probe the next round on a copy without changing the replay's pet.
+	probe := *e
+	bag, next := *e.pets, *m
+	probe.floor = 20301
+	probe.pets = &bag
+	next.Level, next.LimitLevel = 35, 40
+	bag.Pets[slot] = &next
+	if p, leg := w.residentMarefiaLeg(&probe); p != &next || leg != mmKelFeather {
+		t.Error("next cap departure", leg)
+	}
+	held := e.inv[ticket]
+	e.inv[ticket] = nil
+	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
+		t.Fatal("travel without a ticket")
+	}
+	e.inv[ticket] = held
+	stale := residentBid{trainee: m, marefiaLeg: mmKelFeather, practiceFeather: w.newItem(w.game.Items[13061])}
+	if w.takeResidentMarefiaLeg(e, stale) || e.floor != 4000 || w.samugirPracticeTicket(e) != ticket {
+		t.Fatal("stale kel ticket")
+	}
+	now := w.now()
+	w.now = func() time.Time { return now }
+	if w.addItem(e.inv, w.newItem(w.game.Items[13061])) < 0 {
+		t.Fatal("second kel ticket")
+	}
+	for i, k := range kinzoTrips {
+		remaining := 1 - i
+		w.Rules.EncounterRate = 1
+		landed, walked := false, false
+		fights := 0
+		for tick := 0; tick < 40000 && m.Level < k.level; tick++ {
+			if e.floor == fishingVillage || e.floor == e.aiActor.resident.circuit.homeFloor {
+				t.Fatal("unplanned return", tick, k.level, m.Level, e.aiActor.resident.intent.Goal, e.char.HP, m.HP, w.countItem(e, 1506))
+			}
+			if e.fight != nil {
+				fights++
+				room := e.fight.room
+				for j := 0; j < 80 && e.fight != nil; j++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
+				}
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+			if e.floor == 1000 && w.countItem(e, 13061) == remaining {
+				landed = true
+			}
+			if run := e.aiActor.resident.sharedAssist; run != nil && run.id == mmKelReturn && landed {
+				walked = true
+			}
+		}
+		if m.Level != k.level || e.floor != 10103 || !walked || fights == 0 {
+			t.Fatal("kel practice", landed, walked, e.floor, e.x, e.y, e.aiActor.goal, m.Level, m.HP, e.char.HP, e.pets.Battle, fights, w.countItem(e, 1506))
+		}
+		t.Log("practice completed", k.level, fights, w.countItem(e, 1506))
+		w.Rules.EncounterRate = 0
+		// A strong team may win in the same tick in which dialogue starts.
+		// Observe the native guard's death even when no room survives that tick.
+		var guard *entity
+		for _, o := range w.floors[200] {
+			if o.npc != nil && o.name == kinzoBattle.name && o.x == 479 && o.y == 507 {
+				guard = o
+			}
+		}
+		if guard == nil || guard.hidden() {
+			t.Fatal("missing guard")
+		}
+		fights = 0
+		suppliesBefore := -1
+		jaja := false
+		for tick := 0; tick < 2200 && m.LimitLevel == k.level; tick++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+			// Model chip damage from an encounter just before the guard.
+			// Neither member is below the usual field recovery threshold.
+			if suppliesBefore < 0 && e.floor == 200 && e.x == 479 && e.y == 506 && e.fight == nil {
+				suppliesBefore = w.countItem(e, 1506)
+				hp, _ := w.maxHPMP(e)
+				e.char.HP = hp * 85 / 100
+				veteran := e.pets.Pets[2]
+				veteran.HP = w.petMaxHP(veteran) * 85 / 100
+			}
+			if e.floor == 3000 && w.countItem(e, 13063) == remaining && e.pets.Battle == 2 {
+				jaja = true
+			}
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc == nil || room.npc.name != kinzoBattle.name || e.fight.pet != 2 {
+					t.Fatal("wrong guard fight", e.floor, e.fight.pet)
+				}
+				fights++
+				for j := 0; j < 80 && e.fight != nil; j++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
+				}
+			}
+		}
+		if suppliesBefore < 2 || w.countItem(e, 1506) > suppliesBefore-2 {
+			t.Fatal("bridge recovery", suppliesBefore, w.countItem(e, 1506))
+		}
+		if _, won := npcEnemyDied.Load(guard); !won || !guard.hidden() {
+			t.Fatal("no native victory", k.level, fights)
+		}
+		if !jaja || fights > 1 || e.floor != k.floor || m.LimitLevel != k.level+5 || e.pets.Battle != 2 || !w.hasItem(e, 13064) {
+			t.Fatal("resident stop", jaja, fights, e.floor, e.x, e.y, e.aiActor.goal, m.LimitLevel, e.pets.Battle)
+		}
+		w, e = reloadPracticeResident(t, w, e, &now)
+		if e == nil || e.floor != k.floor || e.pets.Battle != 2 || w.countItem(e, 13063) != remaining || w.countItem(e, 13061) != remaining || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) {
+			t.Fatal("lost resident stop", k.level)
+		}
+		m = e.pets.Pets[slot]
+		if m == nil || m.Owner != e.char.ID || m.Level != k.level || m.LimitLevel != k.level+5 {
+			t.Fatal("lost MM", k.level)
+		}
+	}
+	stageFord(w, e, 13066)
+	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
+		t.Fatal("no Ford bid", leg)
+	}
+	oldTicket := w.airportFeatherSlot(e)
+	fordFeather := e.inv[oldTicket]
+	e.inv[oldTicket] = w.newItem(w.game.Items[13065])
+	if w.takeResidentMarefiaLeg(e, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: fordFeather}) || e.floor != 3300 || !w.hasItem(e, 13065) {
+		t.Fatal("spent replacement ticket")
+	}
+	e.inv[oldTicket] = fordFeather
+	empty, inv := *e, *e.inv
+	empty.inv = &inv
+	for i, item := range inv {
+		if item != nil && item.ID == 1506 {
+			inv[i] = nil
+		}
+	}
+	if _, leg := w.residentMarefiaLeg(&empty); leg != "" {
+		t.Fatal("no supplies", leg)
+	}
+	m = e.pets.Pets[slot]
+	trained, visited, departed := false, false, false
+	injured, healed, low := false, false, false
+	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
+		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
+		if trained && !injured && m.Level == 44 && e.floor == 30104 && e.fight == nil {
+			m.HP = w.petMaxHP(m) * 49 / 100
+			injured = true
+		}
+		if injured && m.Level == 44 && m.HP*4 >= w.petMaxHP(m)*3 && e.pets.Battle == slot {
+			healed = true
+		}
+		if !low && m.Level == 45 && e.floor == 30104 && e.fight == nil {
+			hp, mp := w.maxHPMP(e)
+			e.char.HP, e.char.MP = hp*60/100, mp*45/100
+			low = true
+			// With no MP source even a healthy veteran cannot make the route viable.
+			probe, bag, pets := *e, *e.inv, *e.pets
+			probe.inv, probe.pets = &bag, &pets
+			pets.Battle = 2
+			for i, it := range bag {
+				if it != nil && it.ID == 1513 {
+					bag[i] = nil
+				}
+			}
+			before := w.countItem(&probe, 1506)
+			if before == 0 || w.prepareBlueDeparture(&probe, hp, mp) || w.countItem(&probe, 1506) != before || !w.hasItem(&probe, 13066) {
+				t.Fatal("spent supplies without energy recovery")
+			}
+		}
+		visited = visited || e.floor == 21201
+		if e.floor == 3400 {
+			if m.Level != 45 || e.pets.Battle != 2 {
+				t.Fatal("early crossing")
+			}
+			departed = true
+		}
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+		w.stepAIActors(now, true, false, false)
+		if e.fight != nil {
+			room := e.fight.room
+			for j := 0; j < 80 && e.fight != nil; j++ {
+				w.aiBattleCommands(e)
+				if e.fight != nil {
+					w.tryResolve(room)
+				}
+			}
+		}
+	}
+	if !low || w.hasItem(e, 1513) || !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+		t.Fatal("blue", trained, visited, departed, e.pets.Battle, e.floor, e.x, e.y, m.Level, m.LimitLevel)
+	}
+	// The resident can freely choose its battle pet again after the trip.
+	stop, battle := e.floor, e.pets.Battle
+	w, e = reloadPracticeResident(t, w, e, &now)
+	if e == nil || e.floor != stop || e.pets.Battle != battle || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+		t.Fatal("lost blue stop")
+	}
+	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {
+		t.Fatal("lost 45/50")
+	}
+	for _, trip := range fordTrips[1:] {
+		site := trip.site()
+		if trip.cap >= 65 {
+			stageFord(w, e, 13067)
+		} else {
+			stageFord(w, e, trip.item)
+		}
+		if trip.cap == 70 {
+			// Supply pure necklaces at 65. The resident must choose the pet
+			// and apply every item via normal use before resuming combat.
+			for color, stat := range []int{2, 0, 1, 3} {
+				for n := 0; n < 25 && e.pets.Pets[slot].Alloc[stat] < 50; n++ {
+					if w.addItem(e.inv, w.newItem(w.game.Items[19629+color])) < 0 || !w.feedResidentMarefia(e) {
+						t.Fatal("stone", stat, e.pets.Pets[slot].Alloc)
+					}
+				}
+			}
+			if e.pets.Pets[slot].Alloc != ([4]int{50, 50, 50, 50}) {
+				t.Fatal("missing full growth")
+			}
+		}
+		if trip.cap >= 60 {
+			equipCave(t, w, e)
+		}
+		if trip.walk == mmPool {
+			// This longer route has meat drops but drains the resident's MP supplies.
+			// Swap bag slots at the previous stop, never replenish in the field.
+			left := 12
+			for i := data.EquipSlots; i < data.ItemSlots && left > 0; i++ {
+				if it := e.inv[i]; it != nil && it.ID == 1506 {
+					e.inv[i] = w.newItem(w.game.Items[1513])
+					left--
+				}
+			}
+			if left != 0 {
+				t.Fatal("missing travel rations")
+			}
+		}
+
+		m = e.pets.Pets[slot]
+		if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
+			t.Fatal("missing practice departure", trip.cap, leg)
+		}
+		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 {
+			weak := *e
+			weak.char.Level = w.game.Battle.Enemies[1003].LvMax - 1
+			if w.fordReturnReady(&weak, &trip, m) {
+				t.Fatal("outbound despite unsupported mine fight")
+			}
+		}
+		// The pet can be reclaimed today but would be too high after training.
+		under := *e
+		under.char.Level, under.char.Trans = trip.cap-21, 0
+		if !w.canCareForPet(&under, m) || w.fordReturnReady(&under, &trip, m) {
+			t.Fatal("unsafe future pickup", trip.cap)
+		}
+		name := m.FreeName
+		m.FreeName = "*MM"
+		_, boundLeg := w.residentMarefiaLeg(e)
+		m.FreeName = name
+		if boundLeg != "" {
+			t.Fatal("cannot release bound MM", boundLeg)
+		}
+		// Losing the onward route between scoring and ticket use invalidates the bid.
+		out := site.ticket(w, e)
+		if out < 0 {
+			t.Fatal("missing outbound ticket")
+		}
+		bid := residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: e.inv[out]}
+		if trip.walk == mmPool {
+			dry, pack := *e, *e.inv
+			dry.inv = &pack
+			for i, it := range pack {
+				if it != nil && it.ID == 1513 {
+					pack[i] = nil
+				}
+			}
+			if w.residentRecoverySlot(&dry, false, false) >= 0 || w.takeResidentMarefiaLeg(&dry, bid) || dry.floor != e.floor || pack[out] != bid.practiceFeather {
+				t.Fatal("spent outbound feather without MP supplies")
+			}
+			gate := w.mmRedKeeper()
+			if gate == nil {
+				t.Fatal("missing red gate")
+			}
+			sprite := gate.sprite
+			gate.sprite = timeManHidden
+			used := w.takeResidentMarefiaLeg(e, bid)
+			step, hint := w.marefiaJourney(e)
+			gate.sprite = sprite
+			if used || step != "" || !strings.Contains(hint, "守人") || e.inv[out] != bid.practiceFeather {
+				t.Fatal("used stale gate", step, hint)
+			}
+			junior := *e
+			junior.char.Level = 64
+			if _, leg := w.residentMarefiaLeg(&junior); leg != "" {
+				t.Fatal("underlevel departure", leg)
+			}
+		}
+		route := w.importedAssistRoutes[trip.walk]
+		delete(w.importedAssistRoutes, trip.walk)
+		accepted := w.takeResidentMarefiaLeg(e, bid)
+		w.importedAssistRoutes[trip.walk] = route
+		if accepted || e.inv[out] != bid.practiceFeather || e.floor == site.village {
+			t.Fatal("spent outbound ticket without return route", trip.cap)
+		}
+		// A missing return feather must not strand the resident. At 55 the
+		// outbound and return tickets are the same item.
+		partial, bag := *e, *e.inv
+		partial.inv = &bag
+		for i, it := range bag {
+			if it != nil && it.ID == trip.item {
+				if i == out {
+					copy := *it
+					copy.Pile = 1
+					bag[i] = &copy
+				} else {
+					bag[i] = nil
+				}
+			}
+		}
+		if site.ticket(w, &partial) < 0 || w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
+			t.Fatal("missing return ticket", trip.cap)
+		}
+		woke := false
+		var alloc [4]int
+		mineHurt, challenged := false, false
+
+		visited, trained, departed = false, false, false
+		steps := 40000
+		if trip.walk == mmPool {
+			steps = 60000
+		}
+		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
+			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
+				// Simulate a hit on approach above the ordinary care threshold.
+				hp, _ := w.maxHPMP(e)
+				e.char.HP = hp * 85 / 100
+				mineHurt = true
+			}
+			if !woke && e.floor == site.floor && m.Level == trip.cap && e.fight == nil {
+				if e.pets.Battle != slot {
+					t.Fatal("lost trainee before save")
+				}
+				hp, mp := w.maxHPMP(e)
+				if trip.walk == mmPool {
+					if e.char.MP < mp*45/100 || w.residentRecoverySlot(e, false, false) < 0 {
+						t.Fatal("missing pool recovery")
+					}
+				}
+				e.char.HP, e.char.MP = hp*60/100, mp*45/100
+				if trip.walk == mineSceneryID {
+					e.char.HP, e.char.MP = hp*85/100, mp
+					// All eligible reserves need treatment, whichever slot wins.
+					for j, v := range e.pets.Pets {
+						if j != slot && w.residentBattlePetAvailable(e, j) {
+							v.HP = w.petMaxHP(v) * 85 / 100
+						}
+					}
+				}
+				w, e = reloadPracticeResident(t, w, e, &now)
+				if e == nil || e.floor != site.floor || e.pets.Battle != slot || e.aiActor.resident.practicePet != nil {
+					t.Fatal("lost capped stop")
+				}
+				m = e.pets.Pets[slot]
+				if m == nil || m.Level != trip.cap || m.LimitLevel != trip.cap || w.countItem(e, trip.item) != 1 {
+					t.Fatal("missing return", trip.cap)
+				}
+				woke = true
+				alloc = m.Alloc
+				t.Log("wake", trip.cap, e.aiActor.resident.intent.Goal, e.char.HP, e.char.MP)
+				if trip.cap == 65 && (w.freeBagSlots(e) != 0 || w.countItem(e, 1238) < 6) {
+					t.Fatal("expected meat-filled bag at wake")
+				}
+			}
+			if e.floor == trip.dest {
+				visited = true
+			}
+			if e.floor == site.floor && e.pets.Battle == slot && m.Level == trip.cap-1 {
+				trained = true
+			}
+			if e.floor == trip.start && m.Level == trip.cap && e.pets.Battle == 2 {
+				if trip.walk == mineSceneryID && !w.mineReady(e) {
+					t.Fatal("unprepared departure")
+				}
+				departed = true
+			}
+			if e.floor == site.floor && m.Level < trip.cap && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 10 {
+				if _, leg := w.residentMarefiaLeg(e); leg == site.walk {
+					t.Fatal("repeated approach during practice")
+				}
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+			if e.fight != nil {
+				room := e.fight.room
+				// Once this fight is won, ordinary encounters may choose another pet.
+				if trip.walk == mineSceneryID && room.npc != nil && room.npc.name == mineBattle.name {
+					if !departed || !mineHurt || challenged || e.floor != 31204 || e.fight.pet != 2 || !w.residentReadyForDangerRetry(e) {
+						t.Fatal("unsafe mine challenge", e.fight.pet)
+					}
+					challenged = true
+				}
+
+				for j := 0; j < 80 && e.fight != nil; j++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
+				}
+			}
+		}
+		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 && !challenged {
+			t.Fatal("missed mine guard approach")
+		}
+		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
+		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != min(trip.cap+5, 79) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
+		}
+		w, e = reloadPracticeResident(t, w, e, &now)
+		if e == nil || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) || w.hasItem(e, site.item) || trip.cap >= 65 && w.countItem(e, 19688) != 3 {
+			t.Fatal("lost trip", trip.cap)
+		}
+		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || pet.Owner != e.char.ID || pet.Alloc != alloc {
+			t.Fatal("lost raise", trip.cap)
+		}
+	}
+	stageFinalPractice(t, w, e)
+	m = e.pets.Pets[slot]
+	if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
+		t.Fatal("no final flight", leg, e.floor, e.pets.Battle, w.finalMarefiaReady(e))
+	}
+	out := w.mmDanaTicket(e)
+	for _, missing := range []int{13065, 24140, 1513, 1506} {
+		partial, bag := *e, *e.inv
+		partial.inv = &bag
+		for i, it := range bag {
+			if it != nil && it.ID == missing {
+				bag[i] = nil
+			}
+		}
+		if w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
+			t.Fatal("unsafe final departure", missing)
+		}
+	}
+	battles := 0
+	for i := 0; i < 95000 && m.Level < 79; i++ {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+		w.stepAIActors(now, true, false, false)
+		if e.fight != nil {
+			room := e.fight.room
+			if e.floor == 30007 && e.fight.pet == slot {
+				battles++
+			}
+			if room.npc != nil {
+				t.Fatal("unexpected guard", e.floor)
+			}
+			for j := 0; j < 80 && e.fight != nil; j++ {
+				w.aiBattleCommands(e)
+				if e.fight != nil {
+					w.tryResolve(room)
+				}
+			}
+		}
+	}
+	t.Log("final practice", battles, m.Alloc)
+	if m.Level != 79 || e.floor != 30007 || battles == 0 {
+		t.Fatal("failed final", m.Level, e.floor)
+	}
+	w, e = reloadPracticeResident(t, w, e, &now)
+	checkFinalPractice(t, w, e, slot, [4]int{50, 50, 50, 50})
+}
+
+func checkFinalPractice(t *testing.T, w *World, e *entity, slot int, alloc [4]int) {
+	if e == nil || !w.hasItem(e, 19624) || w.countItem(e, 19688) != 3 || w.hasItem(e, 13067) || w.countItem(e, 13065) != 1 {
+		t.Error("lost final supplies")
+		return
+	}
+	p := w.petAt(e, slot)
+	if p == nil || p.Owner != e.char.ID || p.TempNo != transPetRebel || p.EnemyID != 1479 || p.Level != 79 || p.LimitLevel != 79 || p.Alloc != alloc {
+		t.Error("lost final MM")
+	}
+}
+
+func stageFinalPractice(t *testing.T, w *World, e *entity) {
+	stageFord(w, e, 13067)
+	equipCave(t, w, e)
+	for _, number := range []int{24140, 18034} {
+		gear := w.newItem(w.game.Items[number])
+		slot := data.EquipSlot(w.itemDef(gear).Type)
+		if err := w.canEquip(e, gear, slot); err != nil {
+			t.Error("gear", err)
+		}
+		e.inv[slot] = gear
+	}
+}
+
+func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time) (*World, *entity) {
+	t.Helper()
+	w.removeAIActor(e.aiActor)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("save")
+	}
+	w = New(w.game, w.db, slog.Default(), 1)
+	t.Cleanup(func() { w.Flush(8 * time.Second); close(w.saves) })
+
+	w.now = func() time.Time { return *clock }
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	w.Rules.ShareExp = true
+	actor := w.aiActors.profiles[aiCompanionProfiles]
+	for _, o := range w.aiActors.profiles {
+		o.suspended = o != actor
+	}
+	w.startAIResident(actor)
+	e = actor.entity
+	return w, e
+}
+
+// Stage travel and recovery supplies between stations. Never grant XP or flags.
+func stageFord(w *World, e *entity, ret int) {
+	w.healPets(e)
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if it := e.inv[i]; it != nil && it.ID != 19624 && it.ID != 19688 && it.ID != 13064 {
+			e.inv[i] = nil
+		}
+	}
+	for _, id := range []int{13065, ret, 1513} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+	}
+	for range 17 {
+		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
+	}
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
@@ -1290,45 +1884,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("Ford landing", e.floor, e.x, e.y)
 		}
 	})
-	runStep := func(want string, stopAt int) {
-		t.Helper()
-		w.Do(func() {
-			e := w.players[id]
-			if step, hint := w.marefiaJourney(e); step != want {
-				t.Error("journey", step, hint, e.floor, e.x, e.y)
-			}
-		})
-		if t.Failed() {
-			t.FailNow()
-		}
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: want, Action: "start"})
-		w.Do(func() {
-			e := w.players[id]
-			task := e.assistTask
-			if task == nil {
-				t.Error("missing step", want, w.playerTrainingBlock(e, w.importedAssistRoutes[want]))
-				return
-			}
-			clock := w.now
-			now := clock()
-			defer func() { w.now = clock }()
-			w.now = func() time.Time { return now }
-			for i := 0; i < 1600 && e.assistTask != nil; i++ {
-				now = now.Add(time.Second)
-				e.stepTokens = StepBurst
-				w.tickPlayerAssistTasks()
-				if stopAt != 0 && e.floor == stopAt {
-					return
-				}
-			}
-			if stopAt != 0 || task.result().State != assistTaskCompleted {
-				t.Error(task.result(), e.floor, e.x, e.y)
-			}
-		})
-		if t.Failed() {
-			t.FailNow()
-		}
-	}
+	runStep := marefiaWalkRunner(t, w, id)
 	runStep(flightStop, 31301)
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
 	runStep(flightStop, 40)
@@ -1497,6 +2053,496 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("repeat Kalu", step, hint)
 		}
 	})
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		w.healPets(e)
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		slot = w.addItem(e.inv, w.newItem(g.Items[13061]))
+		if slot < 0 {
+			t.Error("ticket")
+			return
+		}
+		if _, hint := w.marefiaJourney(e); !strings.Contains(hint, "13061") {
+			t.Error("no ticket hint", hint)
+		}
+		checkKelFlightHazard(t, w, e, 2609)
+		for _, item := range []int{13061, 13063, 13063} {
+			if w.addItem(e.inv, w.newItem(g.Items[item])) < 0 {
+				t.Error("travel supplies")
+			}
+		}
+		ticketGuard = e.inv[slot].dropGuard()
+		for range 14 {
+			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
+				t.Error("stock")
+				return
+			}
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.CheckedItemUse(id, slot, 0, ticketGuard)
+	runStep(mmKelReturn, 10102)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	runStep(mmKelReturn, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if step, hint := w.marefiaJourney(e); e.floor != 10103 || step != "" || !strings.Contains(hint, "已到坑道") || w.countItem(e, 13061) != 1 {
+			t.Error("arrival", step, hint, e.floor, e.x, e.y)
+		}
+		w.Rules.EncounterRate = 1
+	})
+	kinzoGuard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
+	for i, k := range kinzoTrips {
+		if i > 0 {
+			w.Do(func() {
+				e := w.players[id]
+				slot = w.samugirPracticeTicket(e)
+				if slot < 0 {
+					t.Error("missing ticket")
+					return
+				}
+				ticketGuard = e.inv[slot].dropGuard()
+			})
+			w.CheckedItemUse(id, slot, 0, ticketGuard)
+			runStep(mmKelReturn, 0)
+			w.Do(func() { w.Rules.EncounterRate = 1 })
+		}
+		practiceToCap(t, w, cl, id, k.level)
+		w.Do(func() {
+			e := w.players[id]
+			if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "13063") {
+				t.Error("return", step, hint)
+			}
+			checkKelFlightHazard(t, w, e, 2704)
+		})
+		w.Do(func() {
+			e := w.players[id]
+			w.Rules.EncounterRate = 0
+			if hp, _ := w.maxHPMP(e); e.char.HP >= 0 && e.char.HP*10 < hp*9 {
+				medicine := w.residentRecoverySlotFor(e, true, false, hp-e.char.HP)
+				if medicine < 0 {
+					t.Error("no supplies before crossing")
+					return
+				}
+				w.itemUse(e, medicine, 0)
+			}
+			slot = w.jajaFeather(e)
+			if slot < 0 {
+				t.Error("no Jaja ticket")
+				return
+			}
+			ticketGuard = e.inv[slot].dropGuard()
+		})
+		if t.Failed() {
+			return
+		}
+		w.CheckedItemUse(id, slot, 0, ticketGuard)
+		walkGuardAfterPractice(t, w, cl, id, kinzoGuard, kinzoBattle, k.fullID(), k.floor)
+		w.Do(func() {
+			e := w.players[id]
+			spirit = e.pets.Pets[0]
+			x, y = e.x, e.y
+			var ok bool
+			d, ok = walkableStep(g, g.Floors[e.floor], x, y)
+			if !ok {
+				t.Error("no drop position")
+			}
+			e.dir = d
+		})
+		talkAtGrowthStation(t, w, cl, id, spirit, k.level, k.floor, x, y, d)
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			e := w.players[id]
+			m := e.pets.Pets[0]
+			if e.floor != k.floor || m == nil || m.Owner != e.char.ID || m.Level != k.level || m.LimitLevel != k.level+5 || e.pets.Battle != 2 || w.countItem(e, 13061) != 1-i || w.countItem(e, 13063) != 1-i || !w.hasItem(e, 19624) {
+				t.Error("lost player stop", k.level)
+			}
+		})
+	}
+	use := func(item int) {
+		w.Do(func() {
+			e := w.players[id]
+			if _, hint := w.marefiaJourney(e); !strings.Contains(hint, fmt.Sprint(item)) {
+				t.Error("flight", hint, e.char.Level, e.eventDone(4))
+			}
+			slot = w.airportFeatherSlot(e)
+			if item == 13063 {
+				slot = w.jajaFeather(e)
+			}
+			if item == 13067 {
+				slot = w.mmDanaTicket(e)
+			}
+			if item == 13066 {
+				slot = w.blueTicket(e)
+			}
+			if slot < 0 {
+				t.Error("ticket", item)
+				return
+			}
+			ticketGuard = e.inv[slot].dropGuard()
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+		w.CheckedItemUse(id, slot, 0, ticketGuard)
+	}
+	w.Do(func() { stageFord(w, w.players[id], 13066); w.Rules.EncounterRate = 0 })
+	use(13065)
+	runStep(mmFordWalk, 300)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	runStep(mmFordWalk, 0)
+	w.Do(func() { w.Rules.EncounterRate = 1 })
+	practiceToCap(t, w, cl, id, 45)
+	w.Do(func() { w.Rules.EncounterRate = 0 })
+	w.Do(func() {
+		e := w.players[id]
+		for _, adult := range []bool{true, false} {
+			probe := *e
+			if adult {
+				probe.char.Level = 64
+			} else {
+				probe.clearEvent(4)
+			}
+			if id, hint := w.marefiaJourney(&probe); id != "" || !strings.Contains(hint, "成人礼") || strings.Contains(hint, "13066") {
+				t.Error("bad gate hint", hint)
+			}
+		}
+		checkKelFlightHazard(t, w, e, 2704)
+	})
+	use(13066)
+	runStep(blueSceneryID, 0)
+	w.Do(func() {
+		e := w.players[id]
+		spirit = e.pets.Pets[0]
+		x, y = e.x, e.y
+		d, _ = walkableStep(g, g.Floors[e.floor], x, y)
+		e.dir = d
+	})
+	talkAtGrowthStation(t, w, cl, id, spirit, 45, 21201, x, y, d)
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		pet := e.pets.Pets[0]
+		if e.floor != 21201 || pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 || e.pets.Battle != 2 || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+			t.Error("lost blue stop")
+		}
+	})
+
+	for _, trip := range fordTrips[1:3] {
+		w.Do(func() { stageFord(w, w.players[id], trip.item); w.Rules.EncounterRate = 0 })
+		w.Do(func() {
+			e := *w.players[id]
+			e.char.Level, e.char.Trans = trip.cap-21, 0
+			if step, hint := w.marefiaJourney(&e); step != "" || !strings.Contains(hint, "无法收回") {
+				t.Error("unsafe level", hint)
+			}
+		})
+		use(13065)
+		runStep(mmFordWalk, 0)
+		w.Do(func() { w.Rules.EncounterRate = 1 })
+		practiceToCap(t, w, cl, id, trip.cap)
+		w.Do(func() {
+			e := w.players[id]
+			w.Rules.EncounterRate = 0
+			checkKelFlightHazard(t, w, e, 2609)
+			t.Log("remaining", trip.cap, w.countItem(e, 1506))
+		})
+		use(trip.item)
+		mid := 20103
+		if trip.cap == 55 {
+			mid = 31301
+		}
+		runStep(trip.walk, mid)
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		runStep(trip.walk, 0)
+		w.Do(func() {
+			e := w.players[id]
+			spirit = e.pets.Pets[0]
+			x, y = e.x, e.y
+			d, _ = walkableStep(g, g.Floors[e.floor], x, y)
+			e.dir = d
+		})
+		talkAtGrowthStation(t, w, cl, id, spirit, trip.cap, trip.dest, x, y, d)
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			e := w.players[id]
+			pet := e.pets.Pets[0]
+			if e.floor != trip.dest || pet == nil || pet.Owner != e.char.ID || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || e.pets.Battle != 2 || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+				t.Error("lost stop", trip.cap, e.floor)
+			}
+		})
+	}
+	for _, route := range []string{mmQuarry, mmDoor, mineSceneryID, mmPool} {
+		level := sceneryLevel(route)
+		w.Do(func() {
+			e := w.players[id]
+			if level >= 65 {
+				stageFord(w, e, 13067)
+			} else {
+				stageFord(w, e, 13065)
+			}
+			equipCave(t, w, e)
+			w.Rules.EncounterRate = 0
+		})
+		if level >= 65 {
+			use(13067)
+			runStep(fordTripFor(level).site().walk, 0)
+		} else {
+			use(13065)
+			runStep(mmFordWalk, 0)
+		}
+		w.Do(func() { w.Rules.EncounterRate = 1 })
+		practiceToCap(t, w, cl, id, level)
+		w.Do(func() {
+			e := w.players[id]
+			w.Rules.EncounterRate = 0
+			t.Log("stock", level, e.floor, w.countItem(e, 1506), w.freeBagSlots(e))
+		})
+		if level == 65 {
+			// A player can stack ordinary meat through the inventory UI.
+			for range 3 {
+				from, to := -1, -1
+				w.Do(func() {
+					e := w.players[id]
+					if w.freeBagSlots(e) >= 3 {
+						return
+					}
+					for i := data.EquipSlots; i < data.ItemSlots; i++ {
+						a := e.inv[i]
+						if a == nil || !w.itemDef(a).CanPile || !residentMeat(w.itemDef(a)) {
+							continue
+						}
+						for j := data.EquipSlots; j < i; j++ {
+							if b := e.inv[j]; b != nil && a.ID == b.ID && a.count()+b.count() <= w.inventoryPileLimit(e) {
+								from, to = i, j
+								return
+							}
+						}
+					}
+				})
+				if from < 0 {
+					break
+				}
+				w.ItemMove(id, from, to)
+			}
+		}
+		use(13065)
+		if entry, ok := g.WarpAt(300, 444, 494); route == mineSceneryID && ok && entry.ToFloor == 31205 {
+			walkGuardAfterPractice(t, w, cl, id, findNPC(t, w, "NPCEnemy", "sb_hag.arg"), mineBattle, route, 31201)
+		} else {
+			runStep(fordTripFor(level).walk, 0)
+		}
+		var f int
+		w.Do(func() {
+			e := w.players[id]
+			spirit = e.pets.Pets[0]
+			x, y, f = e.x, e.y, e.floor
+			d, _ = walkableStep(g, g.Floors[f], x, y)
+			e.dir = d
+		})
+		talkAtGrowthStation(t, w, cl, id, spirit, level, f, x, y, d)
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			e := w.players[id]
+			m := e.pets.Pets[0]
+			if m == nil || m.Alloc != spirit.Alloc || m.Level != level || m.LimitLevel != min(level+5, 79) || m.Owner != e.char.ID || w.hasItem(e, 13065) || w.hasItem(e, 13067) || level >= 65 && w.countItem(e, 19688) != 3 {
+				t.Error("lost cave", level)
+			}
+		})
+	}
+
+	w.Do(func() { stageFinalPractice(t, w, w.players[id]); w.Rules.EncounterRate = 0 })
+	use(13067)
+	w.PetRename(id, 0, "*MM")
+	runStep(mmFinalWalk, 30005)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if e.pets.Pets[0] == nil || e.pets.Pets[0].FreeName != "*MM" || e.floor != 30005 || w.hasItem(e, 13067) || w.countItem(e, 13065) != 1 {
+			t.Error("lost fifth floor stop")
+		}
+	})
+	runStep(mmFinalWalk, 0)
+	w.Do(func() {
+		if step, hint := w.marefiaJourney(w.players[id]); step != "" || !strings.Contains(hint, "已到深红洞窟七层") || strings.Contains(hint, "13067") {
+			t.Error("repeat trip", step, hint)
+		}
+	})
+	w.Do(func() { w.Rules.EncounterRate = 1 })
+	practiceToCap(t, w, cl, id, 79)
+	w.Do(func() {
+		e := w.players[id]
+		spirit = e.pets.Pets[0]
+		if e.floor != 30007 {
+			t.Error("missed seven")
+		}
+	})
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		checkFinalPractice(t, w, e, 0, spirit.Alloc)
+		if e == nil || e.pets.Pets[0] == nil || e.pets.Pets[0].FreeName != "*MM" {
+			t.Error("lost binding")
+		}
+	})
+}
+
+func walkGuardAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, b *sceneryBattle, route string, dest int) {
+	t.Helper()
+	var now time.Time
+	var clock func() time.Time
+	w.Do(func() {
+		clock = w.now
+		now = clock()
+		w.now = func() time.Time { return now }
+		if n.hidden() {
+			if death, ok := npcEnemyDied.Load(n); ok {
+				now = death.(time.Time).Add(w.npcEnemyRevivalTime(n) + time.Second)
+			}
+			w.npcEnemyLoop(n)
+		}
+		if step, hint := w.marefiaJourney(w.players[id]); step != route {
+			t.Error(route, step, hint)
+		}
+	})
+	defer w.Do(func() { w.now = clock })
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: route, Action: "start"})
+	var task *playerAssistTask
+	tick := func() {
+		w.Do(func() {
+			e := w.players[id]
+			if task == nil {
+				task = e.assistTask
+			}
+			if task == nil {
+				t.Error("missing guard walk")
+				return
+			}
+			for i := 0; i < 2200 && task.state == "running"; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+	tick()
+	w.Do(func() {
+		e := w.players[id]
+		if task.state != "paused" || task.detail != b.prompt || e.floor != b.floor || e.x != b.approach[0] || e.y != b.approach[1] {
+			t.Error("guard", e.floor, e.x, e.y, task.result())
+		}
+		w.face(e, n)
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	cl.take()
+	talkYes(t, w, id, cl, n)
+	for turn := 0; turn < 80; turn++ {
+		target, skill := -1, -1
+		w.Do(func() {
+			if e := w.players[id]; e.fight != nil {
+				target, skill = trainingAim(e)
+			}
+		})
+		if target < 0 {
+			break
+		}
+		w.BattleCommand(id, "attack", target, -1)
+		w.BattlePetCommand(id, skill, target)
+		cl.take()
+	}
+	w.Do(func() {
+		if !n.hidden() {
+			t.Error("guard still blocking")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	tick()
+	w.Do(func() {
+		e := w.players[id]
+		if task.state != "done" || e.floor != dest {
+			t.Error("after guard", e.floor, task.result())
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+
+}
+func checkKelFlightHazard(t *testing.T, w *World, e *entity, id int) {
+	t.Helper()
+	// Training loot may fill the pack. Restore the slot before continuing.
+	old := e.inv[len(e.inv)-1]
+	defer func() { e.inv[len(e.inv)-1] = old }()
+	e.inv[len(e.inv)-1] = w.newItem(w.game.Items[id])
+	if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, kelNoFlight) {
+		t.Error("unsafe flight", step, hint)
+	}
 }
 func trainingAim(e *entity) (target, skill int) {
 	target, skill = -1, -1
@@ -1522,7 +2568,7 @@ func practiceToCap(t *testing.T, w *World, cl *fakeClient, id, cap int) {
 	t.Helper()
 	w.PetState(id, 0, "battle")
 	last, battles := 0, 0
-	for i := 0; i < 6000 && !t.Failed(); i++ {
+	for i := 0; i < 35000 && !t.Failed(); i++ {
 		target, skill := -1, -1
 		w.Do(func() {
 			e := w.players[id]
@@ -1532,6 +2578,28 @@ func practiceToCap(t *testing.T, w *World, cl *fakeClient, id, cap int) {
 				return
 			}
 			if e.fight == nil {
+				if cap == 79 {
+					for j := 0; j < 6; j++ {
+						target := -1
+						if e.char.HP > 0 && e.char.HP*4 < w.stats(e).MaxHP*3 {
+							target = 0
+						} else if m.HP*4 < w.petMaxHP(m)*3 {
+							target = 1
+						}
+						if target < 0 {
+							break
+						}
+						w.magicUseField(e, data.EquipSlot(w.game.Items[24140].Type), target)
+					}
+				}
+				if cap >= 35 && e.char.HP*2 < w.stats(e).MaxHP {
+					slot := w.residentRecoverySlotFor(e, true, false, w.stats(e).MaxHP-e.char.HP)
+					if slot < 0 {
+						t.Error("no hero recovery")
+						return
+					}
+					w.itemUse(e, slot, 0)
+				}
 				if cap >= 20 && m.Level < cap && m.HP*2 < w.petMaxHP(m) {
 					slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP)
 					if slot < 0 {
@@ -1765,5 +2833,66 @@ func checkKelPracticeAdmission(t *testing.T, w *World, e *entity, slot int) {
 	e.party = nil
 	if w.residentPetPracticeOffer(e) != slot {
 		t.Fatal("lost eligibility")
+	}
+}
+
+func marefiaWalkRunner(t *testing.T, w *World, id int) func(string, int) {
+	return func(want string, stopAt int) {
+		t.Helper()
+		w.Do(func() {
+			e := w.players[id]
+			if step, hint := w.marefiaJourney(e); step != want && !(want == mmGateRoad && (step == mmDoorFull || step == mmQuarryFull)) {
+				t.Error("journey", step, hint, e.floor, e.x, e.y)
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: want, Action: "start"})
+		w.Do(func() {
+			e := w.players[id]
+			task := e.assistTask
+			if task == nil {
+				t.Error("missing step", want, w.playerTrainingBlock(e, w.importedAssistRoutes[want]))
+				return
+			}
+			clock := w.now
+			now := clock()
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			for i := 0; i < 2800 && e.assistTask != nil; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+				if stopAt != 0 && e.floor == stopAt && (stopAt != 30301 || e.y <= 10) {
+					return
+				}
+			}
+			if stopAt != 0 || task.result().State != assistTaskCompleted {
+				t.Error(task.result(), e.floor, e.x, e.y)
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+}
+func equipCave(t *testing.T, w *World, e *entity) {
+	for _, i := range []int{2358, 20738, 20739, 20615} {
+		d := w.game.Items[i]
+		s := data.EquipSlot(d.Type)
+		it := w.newItem(d)
+		if err := w.canEquip(e, it, s); err != nil {
+			t.Error(i, err)
+			return
+		}
+		e.inv[s] = it
+	}
+	for _, item := range []int{1513, 1506} {
+		for range 7 {
+			if w.addItem(e.inv, w.newItem(w.game.Items[item])) < 0 {
+				t.Error("no room for staged supplies")
+			}
+		}
 	}
 }

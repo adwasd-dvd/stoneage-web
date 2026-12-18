@@ -134,6 +134,23 @@ test("MM lookups distinguish generations, current cap and alternate landing", ()
     assert.match(find("一代MM20")[0].text, /49,26.*10103.*43,43.*25 级/);
     assert.ok(find("二代MM20").every(r => !r.text.includes("10103")));
   }
+  for (const level of [30, 35]) {
+    const [row] = find(`一代MM${level}`);
+    if (!row) continue; // Partial catalog fixtures may omit these levels.
+    assert.deepEqual(row.marefia.practice, {soloItem:13061, returnSoloItem:13063, floor:10103, x:43, y:43});
+    assert.match(row.text, /10103.*2609.*2704.*13061.*13063/);
+  }
+  const [ford] = find("一代MM40");
+  if (ford) {
+    assert.deepEqual(ford.marefia.practice, {soloItem:13065, returnSoloItem:13066, floor:30104, x:20, y:40});
+    assert.match(ford.text, /30104.*65 级.*成人礼.*13065.*13066/);
+  }
+  for (const [level, item, expected] of [[45,13063,/30104.*50 级.*20105.*13063/], [50,13065,/30104.*55 级.*6000.*两枚/]]) {
+    const [row] = find(`一代MM${level}`);
+    if (!row) continue;
+    assert.deepEqual(row.marefia.practice, {soloItem:13065, returnSoloItem:item, floor:30104, x:20, y:40});
+    assert.match(row.text, expected);
+  }
   const first = find("一代MM15")[0];
   assert.match(first.text, /13061.*2609.*愿藏桥.*365,440/);
   assert.equal(doc.travel.find(t => t.itemId === first.marefia.practice.soloItem).destination, 1000);
@@ -159,4 +176,15 @@ test("Ford tickets distinguish departure shops and share a landing", () => {
   assert.deepEqual(find("福尔德村单体羽毛"), find("#13065"));
   assert.match(find("#13045")[0].text, /渔村地图 2000.*7500.*5000（45,53）/);
   assert.match(find("#13065")[0].text, /福尔德村内地图 5001.*2000.*5000（45,53）/);
+});
+
+test("material search keeps personal data out of the public route", () => {
+  const row = {name:"千年花", itemID:11899, floor:300, x:155, y:229, map:"吉鲁岛", enemy:"恩摩摩", route:"s2-a242bb33ab36"};
+  if (doc.drops) {
+    assert.deepEqual(doc.drops.find(r => r.itemID === 11899), row);
+    assert.ok(doc.drops.every(r => !("stored" in r || "assignedGatheringScript" in r || "recentRepeatedLocalDrop" in r)));
+  }
+  const rows = gameGuideRows({...doc,drops:[row]});
+  assert.equal(filterGameGuide(rows,"千年花在哪里打？")[0].script,row.route);
+  assert.match(filterGameGuide(rows,"#11899")[0].text,/恩摩摩/);
 });

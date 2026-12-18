@@ -906,7 +906,7 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 	}
 	current := w.residentPracticeConditions(e)
 	for _, post := range w.residentBBSTrainingPosts(e, e.floor) {
-		if post.Training.Area != trial.area {
+		if post.Training.Area != trial.area && !post.disputedTrainingGain(e.aiActor.key) {
 			goals = append(goals, aiWaypoint{x: post.Training.X, y: post.Training.Y})
 		}
 	}

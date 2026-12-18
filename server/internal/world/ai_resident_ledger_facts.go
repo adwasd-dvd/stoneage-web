@@ -40,6 +40,7 @@ type residentLedgerScriptFact struct {
 // Keep the countdown out of the executable quote. Time passes while the
 // model is answering, and the world checks the actual deadline on return.
 type residentSupplyOption struct {
+	Material *materialReference `json:"materialReference,omitempty"`
 	residentLedgerSupplyFact
 	Reference *travelReferenceNotes     `json:"publicTravelReference,omitempty"`
 	Resume    *residentSupplyResumeFact `json:"resumeCandidate,omitempty"`
@@ -118,6 +119,9 @@ func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable i
 }
 
 type residentLedgerSupplyFact struct {
+	FreeSlots int `json:"freeSlotsBeforeWithdrawal,omitempty"`
+	DrawSlots int `json:"withdrawalSlots,omitempty"`
+	Remaining int `json:"missingAfterWithdrawal,omitempty"`
 	featherHistory
 	Work             string                   `json:"work"`
 	Item             activities.ContractItem  `json:"item"`
@@ -141,6 +145,8 @@ type residentLedgerSupplyFact struct {
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
+	pool        string
+	counter     aiWaypoint
 	resumeUntil time.Time // display only; checkout independently checks the live cooldown
 	reference   *travelReferenceNotes
 	// Checkout must stay bound to the interrupted step even when the
@@ -195,21 +201,31 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			return q
 		}
 	} else {
-		q.fact.Count = min(s.Need-have, w.poolItemCount(e, s.Item))
+		if remedy.kind != remedyWithdraw || !w.quoteLedgerWithdrawal(e, &q, remedy.npc) {
+			q.fact.Failure = "storage_unavailable"
+			return q
+		}
 	}
 	q.fact.Option, q.fact.Method, q.fact.Floor = "action/supply/"+b.Key, remedy.kind, remedy.npc.floor
 	q.remedy = remedy
-	if remedy.kind == remedyBuy {
-		if c := b.checkpoint; c != nil {
-			p := w.aiActors.scripts[b.Bid.Script]
-			if !e.aiActor.resident.canResumeScriptGap(b.Key, w.now()) || p == nil || p.Unavailable != "" || b.Key != "script:"+p.ID || c.run == nil || !c.valid(e, p, w.now()) || c.run.pc < 0 || c.run.pc >= len(p.Code) {
+	if c := b.checkpoint; c != nil {
+		p := w.aiActors.scripts[b.Bid.Script]
+		if !e.aiActor.resident.canResumeScriptGap(b.Key, w.now()) || p == nil || p.Unavailable != "" || b.Key != "script:"+p.ID || c.run == nil || !c.valid(e, p, w.now()) || c.run.pc < 0 || c.run.pc >= len(p.Code) {
+			q.fact.Option, q.fact.Failure = "", "stale_checkpoint"
+			return q
+		}
+		if remedy.kind == remedyWithdraw {
+			line := p.Code[c.run.pc]
+			if c.run.entryID != p.ID || scriptArg(line, 0) != "useitem" || len(line) < 2 || b.NeedItem.Name == "" || scriptArg(c.run.args(e, line[1:]), 0) != b.NeedItem.Name {
 				q.fact.Option, q.fact.Failure = "", "stale_checkpoint"
 				return q
 			}
-			q.originFloor = c.floor
-			q.resumeUntil = e.aiActor.resident.lastScriptUntil
-			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
 		}
+		q.originFloor = c.floor
+		q.resumeUntil = e.aiActor.resident.lastScriptUntil
+		q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
+	}
+	if remedy.kind == remedyBuy {
 		// Snapshot the current offer by value so callback equality also
 		// checks the landing, seller location and single/group semantics.
 		travel, notes, history, forum := w.travelKnowledgeFor(e, remedy.supplyLine(), b.NeedCount, have)
@@ -341,6 +357,10 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 			safe := residentLedgerPlanSafe(ranking[0], state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 			q := w.ledgerSupplyQuote(e, &b, safe)
 			option := q.modelOption(&b, w.residentDiscretionaryGold(e))
+			option.Material = w.materialForGap(e, &b)
+			if ref := option.Material; ref != nil && ref.Assigned != "" {
+				scripts = append(scripts, ref.Assigned)
+			}
 			facts.Supply = append(facts.Supply, option)
 			if q.fact.Option != "" {
 				quotes[q.fact.Option] = q
@@ -425,7 +445,7 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	}
 	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 	current := w.ledgerSupplyQuote(e, b, safe)
-	if !current.at.Equal(offered.at) || current.fact != offered.fact || !offered.sameGuide(current) || current.remedy.npc != offered.remedy.npc {
+	if !current.sameSource(offered) || !offered.sameGuide(current) {
 		if b.forumRefresh == nil && offered.widerForumRange(current) {
 			b.forumRefresh = &forumPriceRefresh{key: current.attempt.key, post: current.warning.post}
 		}
@@ -458,15 +478,10 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 			stats.Dispatched++
 			return true
 		}
-	} else if goal := residentCounter(r.npc); !goal.reached(e.x, e.y) {
-		w.walkAIResident(e, goal)
-		stats.Dispatched++
-		return true
-	} else {
-		w.face(e, r.npc)
-		if w.withdrawResidentPoolItem(e, r.shortfall) {
+	} else if r.kind == remedyWithdraw && l.planner.withdrawal == nil {
+		l.planner.withdrawal = &ledgerWithdrawal{offer: current, gap: ledgerGapOf(b), intent: e.aiActor.resident.intent, until: w.now().Add(90 * time.Second), level: e.char.Level, trans: e.char.Trans}
+		if w.stepLedgerWithdrawal(e, l) {
 			stats.Dispatched++
-			stats.SuppliesWithdrawn++
 			return true
 		}
 	}

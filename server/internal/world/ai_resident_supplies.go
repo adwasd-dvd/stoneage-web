@@ -144,6 +144,10 @@ func (w *World) recoverResidentFieldPet(e *entity) bool {
 		threshold := minimumDeficit
 		if pet == r.practicePet || e.aiActor.goal == residentAbuPetPracticeGoal && slot == e.pets.Battle {
 			threshold = min(threshold, 25)
+			// A 44–46 group can take a trainee below half HP in one fight.
+			if pet == r.practicePet && fordTraining(e, pet) {
+				threshold = 15
+			}
 		}
 		if deficit >= threshold && deficit > worst {
 			target, missing, worst = pet, maxHP-pet.HP, deficit

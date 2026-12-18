@@ -891,7 +891,8 @@ def resident_financial_interactions(path, residents):
 # bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
 BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
-    ("experience", "任务攻略", "居民在原步骤使用补给道具后的背包变化。数量未减少时，任务结果仍待核对。请先确认版本、地点和当前报价。"),
+    ("experience", "任务攻略", "这里只记录居民在原步骤使用补给道具后的背包变化。独立确认指历史记录，重载后需重新复验。"
+     "仅凭这些记录无法判断模型是否采用攻略、任务是否推进。请先确认版本、地点和当前报价。"),
     ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
     ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
     ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
@@ -1005,20 +1006,25 @@ def bbs_event_post(post, event, now):
         low, high = bbs_int(event.get("levelMin")), bbs_int(event.get("levelMax"))
         facts.append(f"队员 Lv{low}" if low == high else f"队员 Lv{low}–{high}")
     if kind == "supplies" and post.get("board") == "help":
-        stage = event.get("aid")
-        expired = bbs_int(event.get("until")) <= now or event.get("aidClosed") is True
+        stage = event.get("aid", "")
+        closed = event.get("aidClosed", False)
+        until = event.get("until")
+        # Only a valid ResidentBBSEvent deadline can invite a new transfer.
+        valid_until = type(until) is int and 0 < until < 1 << 63
         if stage == "joined":
             status, text = "已带药入队", "收到队长支援后，买到回复药并回到队伍。"
         elif stage == "stocked":
             status, text = "已买到回复药", "已收到支援并买到药，还没有带药入队的记录。"
         elif stage == "funded":
             status, text = "已收到支援", "队长的支援已到账，还没有购药记录。"
-        elif expired:
+        elif closed is True or (valid_until and until <= now):
             status, text = "求助已结束", "没有确认支援结果。"
+        elif not valid_until or closed is not False or stage != "":
+            status, text = "求助状态未知", "求助记录不完整，无法确认是否仍需支援。"
         else:
             status, text = "等待支援", "招募队长可以从辅助的队伍页确认支援。"
         return {"title": f"{place} · 回复药补给求助", "facts": facts,
-                "stale": expired or status != "等待支援", "event": True,
+                "stale": status != "等待支援", "event": True,
                 "aidStatus": status, "summary": text}
     items = event.get("items")
     for item in (items if isinstance(items, list) else [])[:5]:
@@ -1052,7 +1058,10 @@ def bbs_experience_post(post, now):
     # Coercion can invent witnesses or hide counterexamples. Skip the
     # malformed post before pagination and aggregation.
     consumed, unchanged = post.get("succeeded", 0), post.get("failed", 0)
-    if any(type(n) is not int or not 0 <= n <= (1 << 63) - 1 for n in (consumed, unchanged)):
+    # The engine caps witnesses at residentBBSRing. Reload preserves
+    # independent floors and overflow can add one non-consumption even
+    # with a full set of successes, so never cap the sum.
+    if any(type(n) is not int or not 0 <= n <= BBS_RING for n in (consumed, unchanged)):
         raise ValueError("invalid experience counts")
     # ResidentBBSPost.Created is an integer Unix timestamp. A coerced
     # timestamp could make an invalid guide look fresh and sort it first.
@@ -1094,7 +1103,7 @@ def bbs_experience_post(post, now):
     elif unchanged or not consumed:
         status = "尚未确认消耗"
     elif exp.get("reliable") is True and consumed >= 2:
-        status = "至少两名居民独立确认道具消耗"
+        status = "至少两名居民曾独立确认道具消耗"
     elif consumed == 1:
         status = "一次消耗记录，待复验"
     else:
@@ -1112,6 +1121,12 @@ def bbs_experience_post(post, now):
         facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
         if low < high:
             facts.append("历史成交价不一，购买前请核对柜台报价")
+    # addLedgerSupplyEvidence withholds PriorStep on either warning.
+    # A price range cannot match any single current quote at both ends.
+    if not stale and (unchanged or (consumed and low < high)):
+        facts.append("台账规划只把这条攻略作为提醒，不作为补给推荐")
+        if unchanged:
+            facts.append("仅凭数量未减少无法判断任务成败")
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
         "author": "匿名居民", "title": f"缺少 {guide_text(exp.get('itemName')) or '指定道具'} ×{count or '未知'}",
@@ -1132,17 +1147,31 @@ def bbs_supply_event(event):
     if not any(k.casefold() == "kind" and v == "supplies" for k, v in pairs):
         return event
     fields = ("kind", "aid", "aidClosed", "until", "floorName", "x", "y", "level")
+    return bbs_tagged_fields(event, fields)
+
+
+def bbs_tagged_fields(obj, fields):
     names = {field.casefold(): field for field in fields}
-    supply = {}
-    for key, value in pairs:
+    result = {}
+    for key, value in getattr(obj, "pairs", obj.items()):
         name = names.get(key.casefold())
         # Go folds one rune at a time, never a ligature into two letters.
         if name is None or len(key) != len(name):
             continue
-        if name in supply:
-            raise ValueError("ambiguous supply request")
-        supply[name] = value
-    return supply
+        if name in result:
+            raise ValueError("ambiguous forum field")
+        result[name] = value
+    return result
+
+
+def bbs_guide_fields(exp):
+    if not isinstance(exp, dict):
+        raise ValueError("malformed experience guide")
+    guide = bbs_tagged_fields(exp, ("key", "floorName", "shopFloorName", "itemName", "minCost", "maxCost", "reliable"))
+    if isinstance(guide.get("key"), dict):
+        guide["key"] = bbs_tagged_fields(guide["key"], (
+            "version", "revision", "program", "floor", "levelBand", "step", "item", "count", "shopFloor"))
+    return guide
 
 
 def bbs_view(post, now):
@@ -1151,8 +1180,10 @@ def bbs_view(post, now):
     if isinstance(event, dict) and event.get("kind") == "supplies":
         if post.get("board") != "help" or training is not None or not isinstance(event.get("floorName", ""), str):
             raise ValueError("malformed supply request")
-        # Only training posts can have trial results or reader details.
-        post = dict(post, adopted=0, succeeded=0, poor=0, failed=0, adoptions=[])
+        # postResidentBBSEvent publishes supply requests without scoring.
+        # Settlement updates the receipt, never votes or training outcomes.
+        post = dict(post, adopted=0, succeeded=0, poor=0, failed=0, adoptions=[],
+                    scored=False, support=0, oppose=0, points=0)
     if post.get("board") == "experience":
         return bbs_experience_post(post, now)
     # A misfiled anonymous guide must never expose names or count as training.
@@ -1237,16 +1268,26 @@ def resident_forum(path, now=None):
                 line, post_id = post.get("line"), post.get("id")
                 # EnableResidentBBS reserves IDs across all boards on a line,
                 # even for posts the dashboard cannot render.
-                if (type(post_id) is int and 0 < post_id < 1 << 63 and
-                        type(line) is int and -(1 << 63) <= line < 1 << 63 and
-                        storage_key.startswith(f"bbs:post:{line}:")):
+                valid_id = (type(post_id) is int and 0 < post_id < 1 << 63 and
+                            type(line) is int and -(1 << 63) <= line < 1 << 63 and
+                            storage_key.startswith(f"bbs:post:{line}:"))
+                seq = post.get("seq", 0)
+                valid_seq = type(seq) is int and 0 <= seq < 1 << 63
+                live_slot = (valid_id and valid_seq and isinstance(board, str) and
+                             storage_key == f"bbs:post:{line}:{board}:{seq % BBS_RING:03}")
+                if valid_id:
                     identity = (line, post_id)
                     if ambiguous or board != "experience":
                         guides[identity] = None
                     else:
-                        seq = post.get("seq", 0)
-                        if (type(seq) is not int or not 0 <= seq < 1 << 63 or
-                                post.get("training") is not None or post.get("event") is not None):
+                        if not valid_seq or post.get("training") is not None or post.get("event") is not None:
+                            guides[identity] = None
+                            continue
+                        # Check raw pairs before serialization collapses repeated
+                        # keys, including on copies outside the live slot.
+                        try:
+                            post["experience"] = bbs_guide_fields(post.get("experience"))
+                        except ValueError:
                             guides[identity] = None
                             continue
                         # Keep conflicts excluded regardless of row order. An
@@ -1254,10 +1295,14 @@ def resident_forum(path, now=None):
                         payload = json.dumps(post, sort_keys=True)
                         if guides.setdefault(identity, payload) != payload:
                             guides[identity] = None
-                        if storage_key == f"bbs:post:{line}:experience:{seq % BBS_RING:03}":
+                        if live_slot:
                             live_guides[identity] = bbs_view(post, now)
                 if not ambiguous and board != "experience" and board in posts and bbs_int(post_id) > 0:
-                    posts[board].append(bbs_view(post, now))
+                    view = bbs_view(post, now)
+                    # Only the original slot receives settlement updates.
+                    if "aidStatus" in view and not live_slot:
+                        continue
+                    posts[board].append(view)
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
         posts["experience"].extend(view for identity, view in live_guides.items()
@@ -1331,6 +1376,22 @@ def planner_totals(reported, line_count):
         return None
     total = {k: sum(m[k] for m in models) for k in PLANNER_COUNTS}
     outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
+    # A forum receipt is a subset of direct orders on the same line.
+    # Go omits an all-zero forum_flights. Older builds also omit it.
+    flights = [m for m in models if valid(m, ("flights_paid", "flights_advanced"))
+               and m["flights_advanced"] <= m["flights_paid"]]
+    forum = []
+    for m in flights:
+        f = m.get("forum_flights")
+        if (valid(f, ("paid", "advanced", "promoted"))
+                and f["promoted"] <= f["advanced"] <= f["paid"] <= m["flights_paid"]
+                and 0 <= m["flights_advanced"] - f["advanced"] <= m["flights_paid"] - f["paid"]):
+            forum.append(f)
+    total["flights"] = dict(lines=len(flights), paid=sum(m["flights_paid"] for m in flights),
+                            advanced=sum(m["flights_advanced"] for m in flights)) if flights else None
+    total["forum_flights"] = dict(lines=len(forum), **{
+        k: sum(f[k] for f in forum) for k in ("paid", "advanced", "promoted")
+    }) if forum else None
     total["lines"] = line_count
     total["model_lines"] = len(models)
     total["outcome_lines"] = len(outcomes)

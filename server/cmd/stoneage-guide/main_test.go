@@ -321,3 +321,61 @@ func TestMarefiaAnswer(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestGuideMaterialQuestion(t *testing.T) {
+	root := os.Getenv("STONEAGE_TEST_DATA")
+	if root == "" {
+		t.Skip("requires public game data")
+	}
+	getenv := func(key string) string {
+		if key == "STONEAGE_GUIDE_DATA" {
+			return root
+		}
+		return ""
+	}
+	var out bytes.Buffer
+	if err := query([]string{"--answer", "千年花在哪里打？"}, getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "地图 300，坐标 155，229") || !strings.Contains(out.String(), "道具 11899") {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if err := query([]string{"--answer", "新月果有啥用？"}, getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "宠物蛋四级加血药剂材料") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestGuideRestoredMaterial(t *testing.T) {
+	root, ref := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if root == "" || ref == "" {
+		t.Skip("requires source and reference packs")
+	}
+	env := func(k string) string {
+		return map[string]string{"STONEAGE_GUIDE_DATA": root, "STONEAGE_GUIDE_REFERENCE": ref}[k]
+	}
+	var out bytes.Buffer
+	if err := query([]string{"--answer", "哪里打麻黄藻"}, env, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "道具 1571") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestGuideMissingMaterialWithoutMM(t *testing.T) {
+	root := t.TempDir()
+	env := func(k string) string {
+		if k == "STONEAGE_GUIDE_DATA" {
+			return root
+		}
+		return ""
+	}
+	var out bytes.Buffer
+	if err := query([]string{"--answer", "不存在的素材在哪里打"}, env, &out); err != nil || !strings.Contains(out.String(), "未命中") {
+		t.Fatalf("%v %s", err, out.String())
+	}
+}

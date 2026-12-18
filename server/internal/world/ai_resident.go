@@ -18,13 +18,15 @@ const (
 )
 
 type aiResident struct {
-	katanTalk        sceneryTalk
-	kelTalk          sceneryTalk
-	kinzoTalk        [2]sceneryTalk
-	sceneryWakeFloor int
-	abuVisit         string    // independent spring stops, never authorize a tour battle
-	shinzoFareUntil  time.Time // single-use permission from a fresh acceptance, never persisted
-	experienceDraft  *experienceScriptDraft
+	katanTalk                                                       sceneryTalk
+	kelTalk                                                         sceneryTalk
+	forestTalk, qinuiTalk, quarryTalk, doorTalk, mineTalk, poolTalk sceneryTalk
+	blueTalk                                                        sceneryTalk
+	kinzoTalk                                                       [2]sceneryTalk
+	sceneryWakeFloor                                                int
+	abuVisit                                                        string    // independent spring stops, never authorize a tour battle
+	shinzoFareUntil                                                 time.Time // single-use permission from a fresh acceptance, never persisted
+	experienceDraft                                                 *experienceScriptDraft
 
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
@@ -132,6 +134,12 @@ type aiResident struct {
 	supportGate                                  *residentSupportGate
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
+	gateForageUntil                              time.Time
+	packedForage                                 *packedForage
+	gateSaleStopped                              bool
+	stockTrip                                    *residentStockTrip
+	stockRetry                                   time.Time
+	materialFinds                                map[int]residentMaterialFind
 	returning                                    bool
 	defeats                                      int
 	criticalSince                                time.Time
@@ -147,6 +155,7 @@ type aiResident struct {
 	pathFloor, pathX, pathY                      int
 	destination                                  aiWaypoint
 	blockedWalk                                  int
+	escape                                       residentMapEscape
 	routeIndex                                   int
 	routeStarted, routeReturning, routeComplete  bool
 	behaviorScore                                *residentBehaviorScore
@@ -402,7 +411,22 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		r.leaveMarlonUntil = time.Time{}
 	}
+	if l := r.workLedger; l != nil && l.planner.withdrawal != nil && w.stepLedgerWithdrawal(e, l) {
+		return
+	}
+	if w.stepResidentStock(e) {
+		return
+	}
+	if !r.gateForageUntil.IsZero() && e.floor == r.circuit.marketFloor && w.stepGateSale(e) {
+		return
+	}
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.prepareAIResident(e) {
+		return
+	}
+	if r.packedForage != nil && w.resumePackedForage(e) {
+		return
+	}
+	if !r.gateForageUntil.IsZero() && w.resumeGateForage(e) {
 		return
 	}
 	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {
@@ -1572,7 +1596,16 @@ func (w *World) prepareAIResident(e *entity) bool {
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
 	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
-	preparing := w.aiActors.adaptiveTraining && (inField || traveling || r.script != nil && r.script.activityID != "" ||
+	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
+		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, false, true)
+	}
+	if mmTrainingFloor(e.floor) && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
+		return true
+	}
+	// Keep the normal recovery margin at MM practice sites outside
+	// the usual dungeon circuits.
+	mmTraining := (mmTrainingFloor(e.floor) || e.floor == 10103) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	preparing := w.aiActors.adaptiveTraining && (mmTraining || inField || traveling || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
 	if run := r.script; run != nil && run.recovery != nil {
@@ -1582,7 +1615,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	} else if w.prepareResidentFieldRecovery(e, hp, recoverHP, depleted, preparing) {
 		return true
 	}
-	if w.aiActors.adaptiveTraining && !hurt && (inField || residentInTown(e)) && w.stackResidentMaterials(e) {
+	if w.aiActors.adaptiveTraining && !hurt && (inField || residentInTown(e)) && w.packBeforeForage(e) {
 		return true
 	}
 	if inField {
@@ -1891,14 +1924,7 @@ func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave fu
 	}
 	if len(r.path) == 0 {
 		e.aiActor.nextStep = w.now().Add(5 * time.Second)
-		if w.game.FishingMarket != nil && data.IsFishingArea(e.floor) && r.script == nil && !goal.reached(e.x, e.y) {
-			r.pathFloor, r.pathX, r.pathY = e.floor, e.x, e.y
-			r.blockedWalk++
-			if r.blockedWalk >= 4 {
-				r.blockedWalk = 0
-				w.resetResidentAtRecordPoint(e, "连续找不到通路，已按原生规则返回记录点")
-			}
-		}
+		w.noteResidentNoPath(e, goal)
 		return
 	}
 	r.blockedWalk = 0
