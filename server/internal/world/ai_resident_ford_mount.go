@@ -101,7 +101,7 @@ func (w *World) fordMountDeparture(e *entity, p *activities.Script) bool {
 	}
 	// The reviewed flight starts with log 1. A return feather can
 	// protect the trip home but cannot authorize that first command.
-	if home, block := w.checkReturnHome(e); block != returnHomeAllowed || home.Floor != fishingVillage {
+	if home, block := w.checkReturnHome(e); block != returnHomeAllowed || home.Floor != fishingVillage && home.Floor != r.circuit.homeFloor {
 		return false
 	}
 	t, ok := arrivalFor(p)
