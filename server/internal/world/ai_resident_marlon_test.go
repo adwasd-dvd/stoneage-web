@@ -424,6 +424,11 @@ func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode strin
 			}
 			break
 		}
+		if !seen || !caught && r.marlon.caught != nil {
+			if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Quest != "马伦的红虎" || k.Next == "" || r.marlon.caught != nil && k.Phase != "return" {
+				t.Errorf("missing tiger advice %+v", k)
+			}
+		}
 		seen = true
 		gotBait = gotBait || w.hasItem(e, 2456)
 		caught = caught || r.marlon.caught != nil

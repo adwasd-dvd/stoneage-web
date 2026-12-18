@@ -62,6 +62,7 @@ func runSouth35ToMail(t *testing.T, w *World, id int, ai bool) (*entity, time.Ti
 			return
 		}
 		w.Rules.EncounterRate = 1
+		checkSouthNext(t, w, e, southEight, southPermit)
 		now = w.now()
 		if ai {
 			// A hero campaign needs its permit intact, even right beside Baal.
@@ -100,6 +101,7 @@ func runSouth35ToMail(t *testing.T, w *World, id int, ai bool) (*entity, time.Ti
 		w.now = func() time.Time { return now }
 		now = now.Add(time.Minute)
 		w.Rules.EncounterRate = 1
+		checkSouthNext(t, w, e, southEight, cedarID)
 		if !cedarStart(t, w, e) {
 			return
 		}
@@ -154,11 +156,12 @@ func runSouth35ToMail(t *testing.T, w *World, id int, ai bool) (*entity, time.Ti
 			w.chooseResidentIntent(e)
 			b := residentSelectedBid(e.aiActor.resident.intent)
 			reward = dragonChoice(b.Quest)
+			checkSouthNext(t, w, e, southEight, b.Quest)
 			if reward == nil || !w.runResidentScoredAction(e, b) {
 				t.Errorf("clinic got %s/%s %s items %v", b.Goal, b.Quest, b.Reason, residentScriptItemCounts(e))
 				return
 			}
-		} else if !dragonStart(t, w, e, reward) {
+		} else if checkSouthNext(t, w, e, southEight, reward.id); !dragonStart(t, w, e, reward) {
 			return
 		}
 		runGemTest(t, w, e, 0)
@@ -168,6 +171,7 @@ func runSouth35ToMail(t *testing.T, w *World, id int, ai bool) (*entity, time.Ti
 			return
 		}
 		now = e.lastStep.Add(time.Minute)
+		checkSouthNext(t, w, e, southEight, dragonReturnID)
 		if ai {
 			w.chooseResidentIntent(e)
 			b := residentSelectedBid(e.aiActor.resident.intent)

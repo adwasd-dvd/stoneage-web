@@ -197,6 +197,7 @@ func TestHaroGoaya(t *testing.T) {
 						pet.HP = w.petMaxHP(pet)
 					}
 				}
+				checkSouthNext(t, w, e, southSeven, janID)
 				a, phase := w.janEntry(e)
 				if phase != janFlower || a.Reason != "" || a.GoldBudget != fare || countIntValue(a.MaterialIDs, 13066) != 2 || e.char.Gold != 50000 {
 					t.Errorf("jan departure at %d: %s, items %v cost %d", e.floor, a.Reason, a.MaterialIDs, a.GoldBudget)
@@ -323,6 +324,7 @@ func TestHaroGoaya(t *testing.T) {
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
 				w.Rules.EncounterRate = 1
+				checkSouthNext(t, w, e, southSeven, cedarID)
 				if !cedarStart(t, w, e) {
 					return
 				}
@@ -477,6 +479,11 @@ func continueSouthFooba(t *testing.T, w *World, e *entity, id int, now time.Time
 		clock = w.now
 		w.now = func() time.Time { return now }
 		w.rnd = rand.New(rand.NewPCG(1744, 1))
+		group := southEight
+		if e.eventDone(21) {
+			group = southSeven
+		}
+		checkSouthNext(t, w, e, group, southHerb)
 		if isResident(e) {
 			// Follow the resident tick after the hunt. The last battle can
 			// leave a different pet active from the one chosen for travel.
@@ -504,7 +511,15 @@ func continueSouthFooba(t *testing.T, w *World, e *entity, id int, now time.Time
 	if t.Failed() {
 		return
 	}
-	w.Do(func() { now = now.Add(4 * time.Minute); runFoobaFather(t, w, e, &now) })
+	w.Do(func() {
+		group := southEight
+		if e.eventDone(21) {
+			group = southSeven
+		}
+		checkSouthNext(t, w, e, group, southFather)
+		now = now.Add(4 * time.Minute)
+		runFoobaFather(t, w, e, &now)
+	})
 }
 
 func checkSouthMarlon(t *testing.T, w *World, e *entity, prize, freePets, gold int) {
@@ -547,7 +562,11 @@ func continueSouthDragon(t *testing.T, w *World, e *entity, db store.Store, priz
 	w.improveResidentBattlePet(e)
 	w.chooseResidentIntent(e)
 	bid := residentSelectedBid(e.aiActor.resident.intent)
+	checkSouthNext(t, w, e, southSeven, bid.Quest)
 	d := dragonChoice(bid.Quest)
+	if k := w.actorObservation(e).QuestKnowledge; d == nil || k == nil || !strings.Contains(k.Quest, d.name) {
+		t.Fatalf("resident reward mismatch %+v", k)
+	}
 	if d == nil || !w.runResidentScoredAction(e, bid) {
 		a, v := w.residentDragon(e)
 		t.Fatalf("bid %s/%s offer %s %f equipped=%v meds=%d items=%v", bid.Goal, bid.Quest, a.Reason, v, w.residentHuntEquipped(e), w.gemDoses(e), residentScriptItemCounts(e))
@@ -683,6 +702,7 @@ func continuePlayerSouth(t *testing.T, w *World, db store.Store, cl *fakeClient,
 		}
 		w.Rules.EncounterRate = 1
 		e.assist.fieldRecovery = basicResidentFieldRecovery()
+		checkSouthNext(t, w, e, southSeven, d.id)
 		if dragonStart(t, w, e, d) {
 			runGemTest(t, w, e, 3300)
 		}
@@ -723,6 +743,7 @@ func continuePlayerSouth(t *testing.T, w *World, db store.Store, cl *fakeClient,
 	if t.Failed() {
 		return
 	}
+	exChar(w, id, func(e *entity) { checkSouthNext(t, w, e, southSeven, dragonReturnID) })
 	a := gapEntry(t, w, cl, id, dragonReturnID)
 	if a.Reason != "" || len(a.MaterialIDs) != 1 || a.MaterialIDs[0] != dragonJajaFeather {
 		t.Fatalf("return %+v", a)
@@ -751,8 +772,13 @@ func continuePlayerSouth(t *testing.T, w *World, db store.Store, cl *fakeClient,
 func runHaroMail(t *testing.T, w *World, e *entity, now *time.Time) {
 	t.Helper()
 	ai := isResident(e)
+	group := southSeven
+	if e.eventDone(17) {
+		group = southEight
+	}
 	tick := func() { *now = now.Add(3 * time.Second); e.stepTokens = 2 }
 	run := func(command proto.AssistTaskControl) bool {
+		checkSouthNext(t, w, e, group, command.ID)
 		t.Helper()
 		if ai {
 			w.chooseResidentIntent(e)

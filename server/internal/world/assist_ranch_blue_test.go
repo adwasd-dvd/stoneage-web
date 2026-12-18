@@ -174,6 +174,9 @@ func TestRanchBlueTrip(t *testing.T) {
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
 				w.Rules.EncounterRate = 1
+				if full {
+					checkSouthNext(t, w, e, southEight, ranchID)
+				}
 				if ai {
 					ranked := w.rankResidentActions(e, w.residentDecisionState(e))
 					if len(ranked) == 0 || ranked[0].Quest != ranchID || !w.runResidentScoredAction(e, ranked[0]) {
@@ -205,6 +208,9 @@ func TestRanchBlueTrip(t *testing.T) {
 				}
 				paid = e.char.Gold
 				if jan && !t.Failed() {
+					if full {
+						checkSouthNext(t, w, e, southEight, janID)
+					}
 					if ai {
 						for range 10 {
 							now = now.Add(800 * time.Millisecond)
@@ -243,6 +249,9 @@ func TestRanchBlueTrip(t *testing.T) {
 					now = janAdvance(t, w, e, 0, 0)
 					janCheckTickets(t, w, e, paid, 0)
 					if marlon && !t.Failed() {
+						if full {
+							checkSouthNext(t, w, e, southEight, "marlon-jan")
+						}
 						slot = e.pets.free()
 						for i, p := range e.pets.Pets {
 							if p != nil {
@@ -313,6 +322,7 @@ func TestRanchBlueTrip(t *testing.T) {
 				}
 				check := func(w *World, e *entity) {
 					if full {
+						checkSouthNext(t, w, e, southEight, "")
 						for _, item := range []int{2481, 2484, 2447, 1264, earlier.dragon, 2427} {
 							if countItem(e, item) != 1 {
 								t.Errorf("missing earlier reward %d", item)

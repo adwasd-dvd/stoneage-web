@@ -15,8 +15,10 @@ test("shared journey guides explain the steps without arming a script", () => {
   assert.equal(find("吉鲁岛五连")[0].script, null);
   assert.match(find("北岛十连")[0].text, /三龙/);
   assert.match(find("北岛六连")[0].text, /萨顿/);
+  assert.match(find("南岛七连")[0].text, /护身符.*龙洞/);
+  assert.match(find("南岛八连")[0].text, /伐木.*牧场/);
   assert.match(find("恐龙博士")[0].text, /贝鲁卡/);
-  assert.equal(gameGuideRows({ ...doc, journeys: undefined }).length, rows.length - 4);
+  assert.equal(gameGuideRows({ ...doc, journeys: undefined }).length, rows.length - 6);
 });
 
 test("public snapshot, exact numbers and branch ambiguity", () => {

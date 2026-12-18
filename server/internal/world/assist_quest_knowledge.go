@@ -277,6 +277,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
+	if r.marlon != nil {
+		return w.residentSouthKnowledge(e)
+	}
 	if run := r.script; run != nil {
 		if id := run.questGuideID(); id != "" {
 			return w.questKnowledgeFor(e, id)
@@ -313,6 +316,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 	}
 	if e.floor == adultRiteHall && e.eventNow(4) && !e.eventDone(4) {
 		return w.questKnowledgeFor(e, "adult-rite")
+	}
+	if k := w.residentSouthKnowledge(e); k != nil {
+		return k
 	}
 	if k := w.residentGiiruKnowledge(e); k != nil {
 		return k

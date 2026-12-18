@@ -981,7 +981,7 @@ function northIslandChoices(catalog) {
   return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
 }
 
-const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"]]);
+const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
@@ -1043,6 +1043,16 @@ export function taskChoices(catalog, handoffs = []) {
     const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
     const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
     const choices = new Map(target ? [[target, "下一步"]] : []);
+    if ((key === "south-38" || key === "south-35") && !journey.script) {
+      const options = handoffs.filter(h => h.group === key + "-choice").map(h => h.script);
+      const allowed = [["quest:dragon-spear","quest:dragon-mail","quest:dragon-robe"]];
+      if (key === "south-35") allowed.push(["quest:ranch-blue","quest:jan-family"]);
+      if (allowed.some(ids => ids.length === options.length && ids.every(id => options.includes(id)))) {
+        for (const id of options) {
+          if (available.has(id) && catalog.some(e => e.native && e.id === id)) choices.set(id, "另选");
+        }
+      }
+    }
     if (key === "giiru-39" && target) {
       const option = handoffs.find(h => h.group === "giiru-39-optional")?.script;
       const allowed = new Map([["quest:five-brothers", "quest:compass-prize"],

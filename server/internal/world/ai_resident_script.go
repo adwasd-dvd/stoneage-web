@@ -238,6 +238,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withAirlineFish(programs)
 	programs = w.withDragonCaveWalks(programs)
 	programs = w.withGiiruWalks(programs)
+	programs = w.withSouthWalk(programs)
 	programs = w.withRexWalks(programs)
 	programs = w.withAntelopeWalks(programs)
 	programs = w.withShinzoWalks(programs)

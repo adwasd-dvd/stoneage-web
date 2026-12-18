@@ -4866,7 +4866,7 @@ test("Giiru offers a separate exchange only beside the brothers departure", () =
   assert.equal(menu(rows[0].id,"").choices.size,1);
 });
 
-test("Giiru rechecks the optional statue trade on submit and retires it after moving", t => {
+function journeyPanel(t) {
   class El {
     children = [];
     classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
@@ -4890,6 +4890,11 @@ test("Giiru rechecks the optional statue trade on submit and retires it after mo
   const assist = new FieldAssist(new El("stage"), {requestCatalog: seq => requests.push(seq),
     controlTask: cmd => commands.push(cmd), state: () => ({}), takeMovement(){}, directions:[]});
   t.after(() => clearTimeout(assist.progressTimer));
+  return { assist, requests, commands, prompts };
+}
+
+test("Giiru rechecks the optional statue trade on submit and retires it after moving", t => {
+  const { assist, requests, commands, prompts } = journeyPanel(t);
   const brothers = {id:"quest:five-brothers",native:true,title:"五兄弟之谜",category:"任务"};
   const prize = {id:"quest:compass-prize",native:true,title:"十楼石像兑奖",category:"任务",materialIDs:[2528,2529,2530,2531]};
   const rows = [brothers,prize], handoffs = [{group:"giiru-39",script:brothers.id,hint:"十楼"},
@@ -4919,4 +4924,37 @@ test("Giiru rechecks the optional statue trade on submit and retires it after mo
   assert.equal(assist.catalogID,brothers.id);
   assert.equal(commands.length,1);
   assert.equal(prompts.length,1);
+});
+
+test("South leaves the reward unselected and rechecks the chosen exchange before spending", t => {
+  const { assist, requests, commands, prompts } = journeyPanel(t);
+  const rows = ["spear","mail","robe"].map(name => ({id:"quest:dragon-"+name, native:true,
+    title:"龙洞任务 "+name, category:"任务", materialIDs:[2457,2458,2459,2505]}));
+  const handoffs = [{group:"south-38",hint:"三选一"}, ...rows.map(r => ({group:"south-38-choice",script:r.id})),
+    {group:"south-35",script:"quest:forestry-permit",hint:"八连"}];
+  assist.panel.hidden = false;
+  assist.selectPage("script");
+  assist.setCatalog(rows, handoffs);
+  assist.taskPicker.value = "南岛七连 · 按进度继续";
+  assist.taskPicker.onchange();
+  assert.equal(assist.catalogID,null);
+  const submit = () => {
+    assist.catalogSelect.value = rows[2].id;
+    assist.catalogSelect.onchange();
+    assist.panel.onsubmit({preventDefault(){}});
+    return requests.at(-1);
+  };
+  const stale = submit();
+  assert.ok(stale>0);
+  assist.setCatalog(rows,[handoffs[0]],stale);
+  assert.equal(assist.catalogID,null);
+  assert.equal(commands.length,0);
+  assist.setCatalog(rows,handoffs);
+  const fresh = submit();
+  assert.ok(fresh>stale);
+  assist.setCatalog(rows,handoffs,fresh);
+  assert.equal(commands.length,1);
+  assert.equal(prompts.length,1);
+  assert.equal(commands[0].id,rows[2].id);
+  assert.deepEqual(commands[0].confirmItems,rows[2].materialIDs);
 });
