@@ -1,0 +1,202 @@
+package world
+
+import (
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+const (
+	fishAbuWalk   = "quest:katan-abu"
+	fishAbuFlight = "quest:katan-flight"
+)
+
+type fishTrip struct {
+	ticket *Item
+	floor  int
+	road   []aiWaypoint
+	until  time.Time
+}
+
+func (w *World) hasFishToTrain(e *entity) bool {
+	if e.aiActor != nil || !e.eventNow(35) || e.eventDone(35) {
+		return false
+	}
+	for _, p := range e.pets.Pets {
+		if !katanProspect(p) || p.Level >= 25 || p.Away || p.Guard || p.CommissionID != 0 || petMaxLevel(p) < 25 {
+			continue
+		}
+		for _, k := range katanHunts {
+			if p.TempNo == k.temp && w.currentFish(e, k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *World) fishAbuEntry(e *entity, flight bool) proto.AssistScript {
+	a := proto.AssistScript{ID: fishAbuWalk, Title: "卡坦捉鱼 · 步行到阿布练宠区", Native: true, Category: "任务", Folder: "版本任务 › 1.82",
+		Purpose: "单人步行。奇喀喀外经海底洞窟需通行证 2422，洞窟一层经柯奥无需通行证。", Steps: []string{"不切换宠物，沿路有野怪。", "到阿布一层（40,7）停止。先回复，再将待练鱼设为战宠，刷新目录。"}}
+	if flight {
+		a.ID = fishAbuFlight
+		a.Title = "卡坦捉鱼 · 飞渔村再去阿布"
+		a.Ticket = "渔村单人羽毛 13062"
+		a.Purpose = "从奇喀喀外单人飞渔村，再经北门步行到阿布。仅使用一张羽毛。"
+	}
+	a.Reason = w.fishTripBlock(e, flight)
+	return a
+}
+
+func (w *World) fishGate(e *entity) *entity {
+	g := w.residentNamidaReturnGate(e)
+	if g == nil || !assistGateWithoutCostsOrActions(g.npc.Arg) {
+		return nil
+	}
+	dest, _ := data.ArgField(g.npc.Arg, "WARP")
+	free, _ := data.ArgField(g.npc.Arg, "FREE")
+	if dest != "10202,21,27" || free != "ITEM=2422" {
+		return nil
+	}
+	return g
+}
+
+func (w *World) fishTripBlock(e *entity, flight bool) string {
+	if !w.hasFishToTrain(e) {
+		return "请核对卡坦凭证和当前批次待练的鱼"
+	}
+	if e.party != nil || e.bus != nil {
+		return "请单人前往阿布"
+	}
+	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
+		if katanProspect(w.petAt(e, slot)) {
+			return "请让待交的鱼休息，抵达阿布后再出战"
+		}
+	}
+	if flight {
+		if e.floor != 200 || !w.doctorMarinaExit() {
+			return "请在奇喀喀村外核对渔村航线"
+		}
+		if w.automaticWarpBlocked(e) || residentHasFreight(e) {
+			return automaticWarpAdvice
+		}
+		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 {
+			return "缺少渔村单人羽毛 13062"
+		}
+		return ""
+	}
+	switch e.floor {
+	case 200, 10203:
+		if w.fishGate(e) == nil {
+			return "请备好海底洞窟通行证 2422，或在奇喀喀外选择飞渔村"
+		}
+	case 10202, 10201, 1100, 2000, 100, 10001:
+	default:
+		return "请先回到海底洞窟、柯奥或阿布沿线"
+	}
+	return ""
+}
+
+func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
+	f := t.fishTrip
+	if !w.now().Before(f.until) {
+		w.finishPlayerAssistTask(e, "stopped", "行程超时，请按位置重选")
+		return
+	}
+	if e.busy() || e.window != nil {
+		w.pausePlayerAssistTask(e, "请先结束交互")
+		return
+	}
+	if why := w.fishTripBlock(e, f.ticket != nil); why != "" {
+		w.pausePlayerAssistTask(e, why)
+		return
+	}
+	if f.ticket != nil {
+		slot := w.marefiaSoloFeather(e, 13062, "0 2000 65 58")
+		if slot < 0 || e.inv[slot] != f.ticket {
+			w.finishPlayerAssistTask(e, "stopped", "羽毛有变，请重新确认")
+			return
+		}
+		f.ticket = nil
+		w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+		if e.floor != 2000 {
+			w.finishPlayerAssistTask(e, "stopped", "未抵达渔村，请核对羽毛")
+		}
+		return
+	}
+	if e.floor != f.floor {
+		f.road = nil
+		f.floor = e.floor
+	}
+	walk := func(goal aiWaypoint) {
+		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, To: goal.exitFloor, Action: "walk"}, goal)
+	}
+	t.sendStatus(e, "running", "前往阿布一层练宠区", false)
+	var exit aiWaypoint
+	switch e.floor {
+	case 200:
+		exit = aiWaypoint{x: 174, y: 402, exitFloor: 10203}
+	case 10203:
+		exit = aiWaypoint{x: 8, y: 6, exitFloor: 10202}
+	case 10202:
+		exit = aiWaypoint{x: 9, y: 7, exitFloor: 10201}
+		if !exit.reached(e.x, e.y) && len(w.aiResidentPath(e, exit)) == 0 {
+			gate := w.fishGate(e)
+			if gate == nil {
+				w.pausePlayerAssistTask(e, "请核对海底洞窟通行证 2422 和关卡")
+				return
+			}
+			goal := aiWaypoint{x: gate.x, y: gate.y, radius: 1}
+			if !goal.reached(e.x, e.y) {
+				walk(goal)
+				return
+			}
+			w.face(e, gate)
+			w.talkNPC(e, gate)
+			if win := e.window; win != nil && win.npc == gate.id && win.seq == seqWarpMan && win.cost == -1 && win.buttons&BtnYes != 0 {
+				w.npcWindowReply(e.id, gate.id, win.seq, BtnYes, "")
+			}
+			if e.floor != 10202 || e.x != 21 || e.y != 27 {
+				w.pausePlayerAssistTask(e, "请手动核对返程关卡")
+			}
+			return
+		}
+	case 10201:
+		exit = aiWaypoint{x: 6, y: 4, exitFloor: 1100}
+	case 1100:
+		exit = aiWaypoint{x: 65, y: 34, exitFloor: 100}
+	case 2000:
+		exit = aiWaypoint{x: 74, y: 34, exitFloor: 100}
+	case 100:
+		exit = aiWaypoint{x: 191, y: 365, exitFloor: 10001}
+	case 10001:
+		if e.x == 40 && e.y == 7 {
+			w.finishPlayerAssistTask(e, "done", "已到阿布一层，请先回复，选待练鱼出战后刷新目录")
+			return
+		}
+		walk(aiWaypoint{x: 40, y: 7})
+		return
+	}
+	warp, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
+	if !ok || warp.ToFloor != exit.exitFloor || warp.Free != "" {
+		w.pausePlayerAssistTask(e, "原生出口已变化，请核对路线")
+		return
+	}
+	if e.floor == 200 || e.floor == 100 {
+		if len(f.road) == 0 {
+			road, guard := w.residentFieldRouteTo(e.floor, e.x, e.y, []aiWaypoint{exit}, exit.exitFloor)
+			if len(road) == 0 || guard {
+				w.pausePlayerAssistTask(e, "请先回到通往阿布的道路或手动过桥")
+				return
+			}
+			f.road = road
+		}
+		for len(f.road) > 1 && f.road[0].reached(e.x, e.y) {
+			f.road = f.road[1:]
+		}
+		exit = f.road[0]
+	}
+	walk(exit)
+}

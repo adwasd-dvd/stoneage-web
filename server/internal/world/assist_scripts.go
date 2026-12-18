@@ -120,6 +120,12 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		if e.aiActor == nil && !e.eventDone(35) {
 			entries = append(entries, w.katanVisitEntry(e))
 		}
+		if w.hasFishToTrain(e) {
+			entries = append(entries, w.fishAbuEntry(e, false))
+			if e.floor == 200 {
+				entries = append(entries, w.fishAbuEntry(e, true))
+			}
+		}
 		entries = w.appendKatanHunts(entries, e)
 		if _, _, ok := w.playerCaptureDestination(doctorKatanSpot.assistID()); ok {
 			entries = append(entries, w.doctorHuntEntry(e))

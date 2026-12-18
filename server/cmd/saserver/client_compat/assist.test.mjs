@@ -5097,3 +5097,12 @@ test("Katan walk ends before request or exchange", () => {
   assert.equal(group.choices.get(id), "单段");
   assert.match(group.hint, /找卡坦.*愿藏.*自行对话/);
 });
+
+test("Katan land and ticket trips remain separate", () => {
+  const ids = ["quest:katan-abu", "quest:katan-flight", "airline-fish-kuo"];
+  const group = taskChoices(ids.map(id => ({ id, native: true })),
+    [{ group: "katan-fish", hint: "卡坦" }]).find(g => g.handoff === "katan-fish");
+  assert.equal(group.choices.get(ids[0]), "单段");
+  assert.equal(group.choices.get(ids[1]), "单段");
+  assert.match(group.hint, /步行.*2422.*确认.*羽毛/);
+});
