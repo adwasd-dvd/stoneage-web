@@ -366,13 +366,18 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		r := e.aiActor.resident
 		now := w.now()
 		w.now = func() time.Time { return now }
+		// As in the actor tick, observe the ledger after each decision.
+		step := func() {
+			w.stepAIResident(e)
+			w.observeResidentWorkLedger(e)
+		}
 		inVillage, exited := false, false
 		for range 300 {
 			now = now.Add(time.Second)
 			if now.Before(e.aiActor.nextStep) {
 				continue
 			}
-			w.stepAIResident(e)
+			step()
 			inVillage = inVillage || e.floor == fishingVillage
 			exited = exited || inVillage && e.floor == fishingOutskirts
 			if stats.TrainingRouteStarts != 0 || r.nativeRouteID != "" {
@@ -389,6 +394,10 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		// the sale test, but leave movement and payment to the scheduler.
 		e.noenemy = 1
 		w.rnd = rand.New(rand.NewPCG(15, 937))
+		if w.bridgeResting(e) {
+			t.Error("unexpected bridge cooldown before approach")
+			return
+		}
 		before, defeats := e.char.Gold, r.defeats
 		foughtBridge, entered := false, false
 		payments := 0
@@ -404,18 +413,19 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 				foughtBridge = true
 				w.aiBattleCommands(e)
 				w.tryResolve(room)
-				// Keep the original loadout. A loss at the bridge ends this
-				// attempt before the sea toll, even if the route is retried later.
-				if r.defeats > defeats {
-					t.Logf("bridge defeat: floor=%d defeats=+%d entered=%t spent=%d", e.floor, r.defeats-defeats, entered, before-e.char.Gold)
-					if e.fight != nil || entered || e.char.Gold != before || payments != 0 ||
+				// A fallen rider can still win through the pet. Only a solo
+				// loss to this guard sets the cooldown in noteBridgeLoss.
+				if w.bridgeResting(e) {
+					if e.fight != nil || r.defeats != defeats+1 || entered || e.char.Gold != before || payments != 0 ||
 						now.Before(r.nativeRouteFees[feeKey]) || stats.TrainingRouteStarts != 1 {
-						t.Error("expected settled bridge defeat before any sea crossing or toll")
+						t.Error("expected settled bridge loss before any sea crossing or toll")
+						return
 					}
+					checkTrainingRetryAfterBridge(t, w, e, quoted, &now, step)
 					return
 				}
 			} else if !now.Before(e.aiActor.nextStep) {
-				w.stepAIResident(e)
+				step()
 			}
 			entered = entered || e.floor == 31401
 			if delta := gold - e.char.Gold; delta != 0 {
@@ -437,6 +447,41 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world caught %d panics during training request", n)
 	}
+}
+
+// A second approach is not evidence of a ledger handback or a crossing.
+func checkTrainingRetryAfterBridge(t *testing.T, w *World, e *entity, quoted *residentTrainingQuote, now *time.Time, step func()) {
+	t.Helper()
+	r := e.aiActor.resident
+	stats := &w.aiActors.workLedgerStats
+	back := false
+	for range 300 {
+		*now = now.Add(time.Second)
+		if now.Before(e.aiActor.nextStep) {
+			continue
+		}
+		step()
+		if e.fight != nil || e.floor == 31401 || e.floor == 31301 || stats.Model.TrainingRouteStarts != 1 {
+			t.Errorf("unexpected battle, crossing or duplicate sale credit: floor=%d starts=%d", e.floor, stats.Model.TrainingRouteStarts)
+			return
+		}
+		back = back || (r.returning && e.floor == fishingVillage && r.nativeRouteID == "")
+		if !back || r.nativeRouteID == "" {
+			continue
+		}
+		l := r.workLedger
+		b := l.block(quoted.key)
+		t.Logf("bridge loss, returned to village, retry=%s floor=%d queued=%d resumed=%d pending=%d", r.nativeRouteID, e.floor, stats.ResumeQueued, stats.Resumed, l.pendingResumes())
+		if r.returning || e.floor != fishingOutskirts || r.nativeRouteID != quoted.route {
+			t.Errorf("expected another approach on %s after returning to the village", quoted.route)
+		}
+		if b == nil || b.Since != quoted.since || b.At != quoted.at || b.Reason != residentBlockNoSpot ||
+			l.current.Key == quoted.key || stats.ResumeQueued != 0 || stats.Resumed != 0 || l.pendingResumes() != 0 {
+			t.Errorf("expected original %s block without a ledger handback", quoted.key)
+		}
+		return
+	}
+	t.Errorf("no route retry after bridge loss: returned=%t floor=%d goal=%s", back, e.floor, e.aiActor.goal)
 }
 
 // Inject a defeat in the field, before the destination. Use the native
