@@ -27,6 +27,269 @@ class MemoryHandler(dashboard.Handler):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_script_help_cards(self):
+        import re
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node unavailable")
+        source = Path(__file__).with_name("app.js").read_text()
+        self.assertIn("...scriptHelpCards(lines)", source)
+        fn = re.search(r"\nfunction scriptHelpCards\(.*?\n}\n", source, re.S).group()
+        script = "const metricCard = (...parts) => parts.join(' '), number = String;" + fn + """
+const idle = {requested:0, valid:0, selected:0, executed:0, advanced:0};
+const preview = {...idle, requested:1, valid:1, selected:1};
+const done = {...preview, executed:1, advanced:1, guide:{requested:1, advanced:1}};
+const line = (player, resident, extra) => ({script_help:{player, resident, ...extra}});
+const wait = (n, sent) => ({routing:{shared_budget_waits:n, shared_budget_sent:sent}});
+const fill = {...preview, guide:{requested:1, advanced:0, fill:1}};
+const retry = {...done, guide:{...done.guide, retry:1, executed:1}};
+const checks = {...idle, requested:3, valid:2, guide:{requested:3, advanced:0, keep:1, check:1}};
+const skips = {already_asked:0, disabled:0, ledger:0, cooldown:0, expired:0,
+  unsupported:0, provider:0, planning:0, busy:0, shared_budget:0, actor_budget:0};
+const offered = {requested:1, keep:0, check:0, retry:1};
+const diagnosis = {requested:2, keep:1, check:1, retry:0};
+const both = {with_retry:offered, without_retry:diagnosis};
+const all = {...preview, requested:3, valid:3};
+const history = (row, advanced) => ({...row, with_feather_proof:1,
+  ...(advanced ? {advanced_with_feather_proof:advanced} : {}),
+  guide:{...row.guide, exchange_requested:1, exchange_advanced:advanced}});
+const interpreter = {activity:diagnosis, npc:diagnosis, path_without_retry:diagnosis, path_with_retry:offered};
+const timeout = {...idle, requested:1, timeout:1, handback:1};
+const entry = (player, player_offers, player_attempts) =>
+  line(player, idle, {routing:{player_offers, player_attempts}});
+const route = (routing, resident = idle) => line(idle, resident, {routing});
+const exchange = (row, usage = row.guide) => ({...history(row, row.advanced), exchange_guide:usage});
+const pending = {...idle, requested:1, guide:{requested:1, advanced:0}};
+const proof = (row, usage = row.guide) => ({...history(row, row.advanced), feather_proof:usage});
+const warning = row => ({...proof(row), forum_fare_warning:row.guide});
+const peer = row => ({...proof(row), forum_feather_use:row.guide});
+const plain = {...pending, guide:{...pending.guide, exchange_requested:0, exchange_advanced:0}};
+const fare = {...plain, forum_fare_warning:pending.guide};
+const use = {...plain, forum_feather_use:pending.guide};
+const flight = {...plain, with_feather_proof:1, feather_proof:pending.guide};
+const legacy = history(pending, 0);
+const inconsistent = exchange(pending, {requested:1, advanced:0, check:1});
+const split = (extra, part) => ({
+  ...preview, requested:2, valid:2, selected:2, executed:1, advanced:1,
+  guide:{requested:2, advanced:1, retry:1, fill:1, executed:1,
+    exchange_requested:1, exchange_advanced:part.advanced, ...extra},
+  exchange_guide:part,
+});
+console.log(JSON.stringify([
+  scriptHelpCards([
+    line(split({}, retry.guide), split({}, fill.guide)),
+    line(split({exchange_requested:2}, retry.guide), split({}, {...fill.guide, fill:2})),
+    line(exchange(fill), exchange(retry)),
+    line(history(fill, 0), history(retry, 1)),
+    line(fill, retry),
+  ]),
+  scriptHelpCards([
+    line(fare, use), line(use, flight), line(flight, fare),
+    line(plain, plain), line({...plain, with_feather_proof:1}, plain),
+    line({...fare, forum_fare_warning:{requested:1}}, {...flight, with_feather_proof:2}),
+    line({...use, forum_feather_use:{...pending.guide, keep:1}}, {...flight, feather_proof:null}),
+    line(plain, fare),
+  ]),
+  scriptHelpCards([
+    line(exchange(pending), exchange(pending)),
+    line(legacy, inconsistent),
+    line(inconsistent, legacy),
+  ]),
+  scriptHelpCards([
+    line(warning(fill), peer(retry)),
+    line(peer(fill), warning(retry)),
+    line({...pending, forum_fare_warning:pending.guide}, {...pending, forum_feather_use:pending.guide}),
+    line(proof(fill), proof(retry)),
+    line({...fill, forum_fare_warning:{requested:1}, forum_feather_use:pending.guide},
+      {...retry, forum_fare_warning:fill.guide, forum_feather_use:{...retry.guide, executed:null}}),
+  ]),
+  scriptHelpCards([
+    line(proof(fill), proof(retry)),
+    line(proof(pending), proof(checks, {requested:1, advanced:0, check:1})),
+    line(history(fill, 0), history(retry, 1)),
+    line(proof(checks), proof(retry, {...retry.guide, executed:0})),
+    line(proof(fill, {...fill.guide, fill:null}), proof({...retry, requested:2, valid:2, selected:2, executed:2}, {...retry.guide, advanced:0})),
+    line(proof(fill, pending.guide), {...retry, feather_proof:retry.guide}),
+  ]),
+  scriptHelpCards([
+    line(exchange(fill), exchange(retry)),
+    line(history(fill, 0), history(retry, 1)),
+    line(exchange(pending), exchange(checks, {requested:1, advanced:0, check:1})),
+    line(exchange(fill, {...fill.guide, fill:null}), exchange(retry, {...retry.guide, executed:0})),
+    line(exchange(fill, {...fill.guide, fill:0, retry:1}), exchange(retry, {...retry.guide, advanced:0})),
+    line(exchange(fill, {...fill.guide, requested:2}), exchange(checks, {requested:1, advanced:0, fill:1})),
+  ]),
+  scriptHelpCards([
+    route({interpreter_retries:3, interpreter_item_handbacks:1}),
+    route({interpreter_checks:2}),
+    route({shared_checks:5, shared_waits:2}),
+    route({shared_gate_pauses:1, shared_unclassified:3}),
+    route({interpreter_checks:null, interpreter_retries:9, shared_checks:null, shared_waits:10}),
+    route({interpreter_item_handbacks:-1, shared_gate_pauses:-1}),
+    route({interpreter_checks:1, shared_checks:1}, {}),
+  ]),
+  scriptHelpCards([entry(idle, 1, 2), entry(idle, 2), line(idle, idle, wait(1))]),
+  scriptHelpCards([entry(done, 1, 2), entry(done, 1), entry(done, 1, 0),
+    entry(idle, 1, null), entry(idle, false, 2), entry(idle, 0, 1), entry({}, 1, 1)]),
+  scriptHelpCards([
+    line(timeout, timeout),
+    line({...preview, timeout:0}, {...preview, handback:1}),
+    line(done, {...done, timeout:1, handback:1}),
+    line({...idle, timeout:null}, {...idle, timeout:false, handback:-1}),
+    line(idle, {...idle, timeout:0, handback:0}),
+  ]),
+  scriptHelpCards([
+    line(done, {...done, requested:9, valid:9, advanced:0},
+      {interpreter_choices:interpreter, resident_paths:{without_retry:diagnosis}}),
+    line(idle, checks, {interpreter_choices:{npc:diagnosis}}),
+    line(done, done),
+    line(done, done, {interpreter_choices:{activity:offered}}),
+    line(done, preview, {interpreter_choices:{path_with_retry:offered}}),
+    line(done, checks, {interpreter_choices:{npc:diagnosis}, resident_paths:{without_retry:diagnosis}}),
+    line(done, checks, {interpreter_choices:{npc:{...diagnosis, retry:null}}}),
+  ]),
+  scriptHelpCards([
+    line(history(fill, 0), history(retry, 1)),
+    line(done, {...done, guide:{...done.guide, exchange_requested:1}}),
+    // The only advance cannot come from outside a subset covering all requests.
+    line(history(done, 0), history(fill, 1)),
+    line({...done, with_feather_proof:true}, {...done, with_feather_proof:1,
+      advanced_with_feather_proof:null, guide:{requested:0, advanced:0, exchange_requested:1, exchange_advanced:1}}),
+  ]),
+  scriptHelpCards([
+    line(preview, checks, {player_paths:{with_retry:offered}, resident_paths:{without_retry:diagnosis}}),
+    line(all, done, {player_paths:both}), line(done, idle),
+  ]),
+  scriptHelpCards([
+    line(preview, done, {player_paths:{without_retry:offered}, resident_paths:both}),
+    line(checks, all, {player_paths:{with_retry:offered}, resident_paths:{with_retry:{...offered, retry:true}}}),
+    line(all, all, {player_paths:{...both, without_retry:null},
+      resident_paths:{without_retry:{...diagnosis, check:0}}}),
+    line(all, all, {player_paths:{without_retry:{...diagnosis, keep:2, check:1}},
+      resident_paths:{with_retry:{...offered, retry:0, keep:1}, without_retry:diagnosis}}),
+  ]),
+  scriptHelpCards([{work_ledger:{model:{calls:10}}}, line(idle)]),
+  scriptHelpCards([line(preview, done), line({...idle, requested:true}, preview),
+    line({...preview, executed:2}, {...done, guide:{requested:1, advanced:0}})]),
+  scriptHelpCards([line(idle, idle, {...wait(2),
+    shared_assist_skips:{shared_budget:1, actor_budget:0},
+    interpreter_skips:{shared_budget:0, actor_budget:3}})]),
+  scriptHelpCards([line(idle, done, wait(2, 1)), line(idle, idle, wait(1, 1)),
+    line(idle, done, wait(0, 1)), line(idle, done, wait(3, null)),
+    line(idle, done, {routing:{shared_waits:4}, interpreter_skips:{shared_budget:1}})]),
+  scriptHelpCards([line(fill, retry), line(done, checks), line(idle, done)]),
+  scriptHelpCards([
+    line({...fill, guide:{...fill.guide, fill:true}}, {...retry, guide:{...retry.guide, executed:null}}),
+    line({...fill, guide:{...fill.guide, executed:1}}, {...retry, guide:{...retry.guide, executed:0}}),
+    // The only selected action cannot belong to the non-guide requests.
+    line({...preview, requested:2, guide:{requested:1, advanced:0, keep:1}}, done),
+  ]),
+  scriptHelpCards([
+    line(idle, idle, {shared_assist_skips:{...skips, cooldown:2, call_limit:1},
+      interpreter_skips:{...skips, expired:3, busy:1}}),
+    line(idle, idle, {shared_assist_skips:{...skips, cooldown:1, ledger:2}}),
+    line(idle, idle, {shared_assist_skips:{...skips, disabled:true, cooldown:8},
+      interpreter_skips:{...skips, planning:-1}}),
+    line(idle, idle, {shared_assist_skips:{cooldown:9},
+      interpreter_skips:{...skips, busy:1.5}}),
+    line(idle, idle, {shared_assist_skips:{...skips, call_limit:null}}),
+    line(idle, null, {shared_assist_skips:{...skips, ledger:9}}),
+  ]),
+]));
+"""
+        (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+            subprocess.check_output([node, "-e", script], text=True))
+        prefix = "攻略不含交换记录（1/5 线）请求 1，复核后维持 0、检查 0、"
+        self.assertIn(prefix + "重试 0、补给 1，引擎执行 0，越过原步 0", plain_preview)
+        self.assertIn(prefix + "重试 1、补给 0，引擎执行 1，越过原步 1", plain_done)
+        for card, n in [(plain_player, 3), (plain_resident, 4)]:
+            self.assertIn(f"携攻略明细（{n}/8 线）请求 {n}，复核后维持 0、检查 0、重试 0、补给 0，引擎执行 0，越过原步 0", card)
+            self.assertIn(f"攻略不含交换记录（{n}/8 线）请求 {n}", card)
+            self.assertNotIn("交换攻略明细", card)
+        for card in pending_cards:
+            self.assertIn("携任务攻略（3/3 线）请求 3", card)
+            for group in ("携攻略明细", "交换攻略明细"):
+                self.assertIn(group + "（1/3 线）请求 1，复核后维持 0、检查 0、重试 0、补给 0，引擎执行 0，越过原步 0", card)
+        self.assertIn("共享辅助（2/6 线）其他跳过（台账不可用 2，冷却中 3）", skipped)
+        self.assertIn("共享辅助（1/6 线）达到求助次数上限 1 次", skipped)
+        self.assertIn("解释器（1/6 线）其他跳过（脚本过期 3，决策队列已满 1）", skipped)
+        self.assertIn("已报线路未发起", skipped)
+        self.assertNotIn("引擎执行", skipped)
+        self.assertNotIn("其他跳过", person + waiting)
+        self.assertNotIn("求助次数上限", person + waiting)
+        self.assertIn("解释器求助前（2/7 线）自动重试 3 次，缺物交回 1 次，检查求助条件 2 次", routed)
+        self.assertIn("共享辅助求助前（2/7 线）等开门 1 次，暂停等待 2 次，未分类交回 3 次，检查求助条件 5 次", routed)
+        self.assertIn("同一暂停可先等待再检查", routed)
+        self.assertNotIn("共享辅助求助前", viewer + other + waiting)
+        self.assertIn("已报线路未发起", routed)
+        self.assertNotIn("引擎执行", routed)
+        self.assertNotIn("解释器求助前", viewer + other)
+        self.assertIn("可求助停点（2/3 线）3 次，尝试 2 次，发出请求 0 次", before)
+        self.assertIn("未发起", before)
+        self.assertNotIn("可求助停点", other)
+        self.assertIn("可求助停点（1/7 线）1 次，尝试 2 次，发出请求 1 次", sent)
+        self.assertIn("诊断超时（2/5 线）请求 2，超时 1", human_timeout)
+        self.assertIn("诊断超时（2/5 线）请求 1，超时 1", returned)
+        self.assertNotIn("交回台账", human_timeout)
+        self.assertIn("交回台账（3/5 线）请求 2，交回 2", returned)
+        self.assertIn("超时与交回可能重叠", returned)
+        self.assertNotIn("诊断超时", idle + missing + player + resident)
+        self.assertNotIn("解释器", player_card)
+        for label in ("解释器活动", "解释器路径未提供重试", "共享辅助路径未提供重试"):
+            self.assertIn(label + "（1/7 线）请求 2，复核后维持 1、检查 1。", interpreter)
+        self.assertIn("解释器 NPC（2/7 线）请求 4，复核后维持 2、检查 2。", interpreter)
+        self.assertIn("解释器路径可重试（1/7 线）请求 1，复核后维持 0、检查 0、选重试 1。", interpreter)
+        for card in (forum_player, forum_resident):
+            self.assertIn("请求 5 次", card)
+            self.assertIn("同票购飞凭据明细（3/5 线）请求 3", card)
+            self.assertIn("同一请求可携带多种线索，各组不相加", card)
+        self.assertNotIn("论坛", flight_preview + flight_done)
+        for label, player_count, resident_count in (("论坛异价提醒", 2, 1), ("论坛同价多人实耗", 1, 2)):
+            self.assertIn(f"{label}（{player_count}/5 线）请求 {player_count}，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", forum_player)
+            self.assertIn(f"{label}（{resident_count}/5 线）请求 {resident_count}，复核后维持 0、检查 0、重试 1、补给 0，引擎执行 1，越过原步 1", forum_resident)
+        self.assertIn("同票购飞凭据明细（2/6 线）请求 2，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", flight_preview)
+        self.assertIn("同票购飞凭据明细（2/6 线）请求 2，复核后维持 0、检查 1、重试 1、补给 0，引擎执行 1，越过原步 1", flight_done)
+        self.assertIn("携同票购飞凭据（6/6 线）请求 6", flight_preview)
+        self.assertNotIn("同票购飞凭据明细", past_preview + past_done)
+        self.assertIn("交换攻略明细（2/6 线）请求 2，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", exchange_preview)
+        self.assertIn("交换攻略明细（2/6 线）请求 2，复核后维持 0、检查 1、重试 1、补给 0，引擎执行 1，越过原步 1", exchange_done)
+        self.assertIn("攻略含同阶段交换记录（6/6 线）请求 6", exchange_preview)
+        self.assertNotIn("交换攻略明细", past_preview + past_done)
+        for label in ("攻略含同阶段交换记录", "携同票购飞凭据"):
+            self.assertIn(label + "（1/4 线）请求 1，越过原步 0", past_preview)
+            self.assertIn(label + "（1/4 线）请求 1，越过原步 1", past_done)
+            self.assertNotIn(label, preview + choices)
+        self.assertIn("共享辅助路径可重试（2/3 线）请求 2，复核后维持 0、检查 0、选重试 2", paths)
+        self.assertIn("引擎执行 1", paths)
+        for card in (paths, diagnosis):
+            self.assertIn("共享辅助路径未提供重试（1/3 线）请求 2，复核后维持 1、检查 1。", card)
+        self.assertNotIn("选重试 2", diagnosis)
+        self.assertNotIn("共享辅助路径", "".join(bad_paths) + resident)
+        self.assertIn("真人脚本求助 已报线路未发起", idle)
+        self.assertIn("1/2", idle)
+        self.assertIn("居民脚本求助 暂无完整数据", missing)
+        self.assertIn("1/3", player)
+        self.assertIn("选重试或补给 1 · 引擎执行 0 · 越过原步 0", player)
+        self.assertIn("暂无完整的任务攻略统计", player)
+        self.assertIn("请求 3 次", resident)
+        self.assertIn("引擎执行 2 · 越过原步 2", resident)
+        self.assertIn("携任务攻略（1/3 线）请求 1，越过原步 1", resident)
+        self.assertNotIn("%", idle + missing + player + resident)
+        self.assertNotIn("额度", human + resident)
+        self.assertIn("已报线路未发起", waiting)
+        self.assertIn("共享辅助（1/1 线）等额度 2 次，等待后发出 0 次", waiting)
+        self.assertIn("共享辅助（1/1 线）额度跳过（共享 1，个人 0）", waiting)
+        self.assertIn("解释器（1/1 线）额度跳过（共享 0，个人 3）", waiting)
+        self.assertIn("不计为求助失败", waiting)
+        self.assertIn("共享辅助（1/5 线）等额度 2 次，等待后发出 1 次", mixed)
+        self.assertNotIn("额度跳过", mixed)
+        self.assertIn("携任务攻略（2/3 线）请求 2，越过原步 1", preview)
+        self.assertIn("携攻略明细（1/3 线）请求 1，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", preview)
+        self.assertIn("携攻略明细（2/3 线）请求 4，复核后维持 1、检查 1、重试 1、补给 0，引擎执行 1，越过原步 1", choices)
+        self.assertNotIn("携攻略明细", "".join(invalid) + resident)
+
     def test_career_books_join_by_profile_and_only_show_settled_exchanges(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

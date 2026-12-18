@@ -155,6 +155,7 @@ function renderLiveMetrics() {
   detail.replaceChildren(
     ...(host ? [host] : []),
     ...(usage ? [usage] : []),
+    ...scriptHelpCards(lines),
     ...spendFunnelCards(live.spend_funnel),
     ...workBlockCards(live.work_blocks),
     ...(hasRates ? [
@@ -164,6 +165,253 @@ function renderLiveMetrics() {
       metricCard("居民行为调度", displayRate("actions_per_second") + " 次/秒", "派发走路、补给等行动的次数，部分行动会等待或没有进展。"),
     ] : [])
   );
+}
+
+// Process totals from ScriptHelpStats. A preview can stop at selected.
+function scriptHelpCards(lines) {
+  const stages = ["requested", "valid", "selected", "executed", "advanced"];
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const complete = row => stages.every((key, i) =>
+    count(row?.[key]) && (!i || row[key] <= row[stages[i - 1]]));
+  const sum = (rows, key) => number(rows.reduce((n, row) => n + row[key], 0));
+  // Validate both the subset and its complement on the same line.
+  function subset(parent, requested, advanced) {
+    return count(requested) && count(advanced) && requested <= parent.requested &&
+      advanced <= Math.min(requested, parent.advanced) &&
+      parent.advanced - advanced <= parent.requested - requested;
+  }
+  function describe(rows, label, requests = "requested", advances = "advanced") {
+    return rows.length ? label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+      sum(rows, requests) + "，越过原步 " + sum(rows, advances) + "。" : "";
+  }
+  function returnDetails(rows, key) {
+    // A timeout cannot be a validated choice. Handback can follow execution,
+    // but advancing the original step clears the outstanding request.
+    function describeCount(field, excluded, label, verb) {
+      const reports = rows.filter(r => count(r[field]) && r[field] <= r.requested - r[excluded]);
+      if (!reports.some(r => r.requested)) return "";
+      return label + "（" + reports.length + "/" + lines.length + " 线）请求 " +
+        sum(reports, "requested") + "，" + verb + " " + sum(reports, field) + "。";
+    }
+    const timeout = describeCount("timeout", "valid", "诊断超时", "超时");
+    if (key !== "resident") return timeout;
+    const handback = describeCount("handback", "advanced", "交回台账", "交回");
+    return timeout + handback + (timeout && handback ? "超时与交回可能重叠。" : "");
+  }
+  const usageFields = ["keep", "check", "retry", "fill", "executed"];
+  function usageWithin(parent, usage) {
+    const detail = {keep: 0, check: 0, retry: 0, fill: 0, executed: 0, ...usage};
+    if (!usageFields.every(k => count(detail[k]))) return;
+    detail.selected = detail.retry + detail.fill;
+    detail.valid = detail.keep + detail.check + detail.selected;
+    if (!complete(detail)) return;
+    const rest = Object.fromEntries(stages.map(k => [k, parent[k] - detail[k]]));
+    if (complete(rest)) return detail;
+  }
+  function forumDetails(rows, detailedRows) {
+    // Each signal can overlap flight evidence. Validate against the actor's
+    // full funnel independently, including requests still awaiting a choice.
+    function group(field, label) {
+      const details = [];
+      for (const row of rows) {
+        const usage = usageWithin(row, row[field]);
+        if (usage?.requested > 0) {
+          details.push(usage);
+          detailedRows.add(row);
+        }
+      }
+      return describeUsage(details, label);
+    }
+    const text = group("forum_fare_warning", "论坛异价提醒") +
+      group("forum_feather_use", "论坛同价多人实耗");
+    return text && text + "同一请求可携带多种线索，各组不相加。";
+  }
+  function guideDetails(rows, detailedRows) {
+    const guides = [], exchanges = [], ordinary = [];
+    for (const row of rows) {
+      const guide = usageWithin(row, row.guide);
+      if (!guide) continue;
+      // Older guide reports omit all five optional counters. A separate
+      // exchange_guide object identifies the newer schema even before a choice.
+      const exchange = usageWithin(guide, row.exchange_guide);
+      const hasExchange = exchange && exchange.requested > 0 &&
+          exchange.requested === guide.exchange_requested && exchange.advanced === guide.exchange_advanced &&
+          usageFields.every(k => exchange[k] <= guide[k]);
+      // Forum and flight breakdowns shipped after guide choice counters.
+      // They establish the schema for this endpoint, not a shared request.
+      const noExchange = guide.requested > 0 && guide.exchange_requested === 0 &&
+          guide.exchange_advanced === 0 && row.exchange_guide === undefined;
+      const reported = usageFields.some(k => row.guide[k] !== undefined);
+      if (!hasExchange && !reported && !(noExchange && detailedRows.has(row))) continue;
+      guides.push(guide);
+      // Coverage differs across lines. Subtract only a validated subset
+      // of this actor's guide counters before aggregating the remainder.
+      if (noExchange) ordinary.push(guide);
+      if (hasExchange) {
+        exchanges.push(exchange);
+        if (exchange.requested < guide.requested) {
+          ordinary.push(Object.fromEntries(["requested", "advanced", ...usageFields]
+            .map(k => [k, guide[k] - exchange[k]])));
+        }
+      }
+    }
+    return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细") +
+      describeUsage(ordinary, "攻略不含交换记录");
+  }
+  function describeUsage(details, label) {
+    if (!details.length) return "";
+    return label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
+      "，复核后维持 " + sum(details, "keep") + "、检查 " + sum(details, "check") +
+      "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
+      "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";
+  }
+  function choiceDetails(key) {
+    const paths = key + "_paths";
+    const specs = [
+      [paths, "with_retry", "共享辅助路径可重试", true],
+      [paths, "without_retry", "共享辅助路径未提供重试", false],
+    ];
+    if (key === "resident") specs.push(
+      ["interpreter_choices", "activity", "解释器活动", false],
+      ["interpreter_choices", "npc", "解释器 NPC", false],
+      ["interpreter_choices", "path_with_retry", "解释器路径可重试", true],
+      ["interpreter_choices", "path_without_retry", "解释器路径未提供重试", false],
+    );
+    const buckets = specs.map(() => []);
+    for (const {script_help: help} of lines) {
+      const row = help?.[key];
+      if (!complete(row)) continue;
+      // Shared paths and interpreter requests are disjoint. Check their
+      // combined counts against this endpoint before adding any coverage.
+      const groups = specs.map(([source, name]) => help[source]?.[name]);
+      if (groups.some((g, i) => g !== undefined && (
+        !["requested", "keep", "check", "retry"].every(k => count(g?.[k])) ||
+        g.keep + g.check + g.retry > g.requested || (!specs[i][3] && g.retry)))) continue;
+      const total = k => groups.reduce((n, g) => n + (g?.[k] ?? 0), 0);
+      const held = total("keep") + total("check");
+      const retry = total("retry");
+      // stepInterpreterHelp executes a validated retry immediately.
+      if (total("requested") > row.requested || retry > row.selected ||
+          (key === "resident" && help.interpreter_choices?.path_with_retry?.retry > row.executed) ||
+          held > row.valid - row.selected ||
+          total("requested") - held - retry > row.requested - row.valid) continue;
+      groups.forEach((g, i) => {
+        if (g?.requested) buckets[i].push(g);
+      });
+    }
+    return buckets.map((rows, i) => {
+      const [, , label, retry] = specs[i];
+      return !rows.length ? "" : label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+        sum(rows, "requested") + "，复核后维持 " + sum(rows, "keep") + "、检查 " + sum(rows, "check") +
+        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。";
+    }).join("");
+  }
+  function playerEntry() {
+    // An offer can receive repeated attempts, even without a model request.
+    // Both routing fields omit zero. Unrelated fields cannot prove coverage.
+    const entries = [];
+    for (const {script_help: help} of lines) {
+      const r = help?.routing;
+      if (!complete(help?.player) || !count(r?.player_offers)) continue;
+      const attempts = r.player_attempts === undefined ? 0 : r.player_attempts;
+      if (!count(attempts) || attempts < help.player.requested || (!r.player_offers && attempts)) continue;
+      entries.push({offers: r.player_offers, attempts, requested: help.player.requested});
+    }
+    return entries.length ? "可求助停点（" + entries.length + "/" + lines.length + " 线）" +
+      sum(entries, "offers") + " 次，尝试 " + sum(entries, "attempts") + " 次，发出请求 " +
+      sum(entries, "requested") + " 次。同一停点可多次尝试。" : "";
+  }
+  function residentEntry() {
+    const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
+    const parts = [];
+    const coverage = rows => "（" + rows.length + "/" + lines.length + " 线）";
+    // Each group shipped together and omits zero counters. A field from
+    // another group alone does not establish coverage.
+    function routingGroup(fields) {
+      const defaults = Object.fromEntries(fields.map(k => [k, 0]));
+      return reports.map(h => h.routing)
+        .filter(r => fields.some(k => r?.[k] !== undefined))
+        .map(r => ({...defaults, ...r}))
+        .filter(r => fields.every(k => count(r[k])));
+    }
+    const routes = routingGroup(["interpreter_retries", "interpreter_item_handbacks", "interpreter_checks"]);
+    const shared = routingGroup(["shared_gate_pauses", "shared_waits", "shared_unclassified", "shared_checks"]);
+    let routing = "";
+    if (routes.length) routing += "解释器求助前" + coverage(routes) + "自动重试 " +
+      sum(routes, "interpreter_retries") + " 次，缺物交回 " + sum(routes, "interpreter_item_handbacks") +
+      " 次，检查求助条件 " + sum(routes, "interpreter_checks") + " 次。";
+    if (shared.length) routing += "共享辅助求助前" + coverage(shared) + "等开门 " +
+      sum(shared, "shared_gate_pauses") + " 次，暂停等待 " + sum(shared, "shared_waits") +
+      " 次，未分类交回 " + sum(shared, "shared_unclassified") + " 次，检查求助条件 " +
+      sum(shared, "shared_checks") + " 次。同一暂停可先等待再检查。";
+    if (routing) routing += "以上不计为模型调用。";
+    // Routing omits individual zero counters. A reported wait establishes
+    // support for this pair, but unrelated routing fields do not.
+    const waits = reports.filter(({routing: r, resident}) =>
+      count(r?.shared_budget_waits) &&
+      (r.shared_budget_sent === undefined || (count(r.shared_budget_sent) &&
+        r.shared_budget_sent <= Math.min(r.shared_budget_waits, resident.requested)))
+    ).map(({routing: r}) => ({waits: r.shared_budget_waits, sent: r.shared_budget_sent ?? 0}));
+    if (waits.length) parts.push("共享辅助" + coverage(waits) + "等额度 " + sum(waits, "waits") +
+      " 次，等待后发出 " + sum(waits, "sent") + " 次");
+    const reasons = [
+      ["already_asked", "已求助"], ["disabled", "规划未启用"], ["ledger", "台账不可用"],
+      ["cooldown", "冷却中"], ["expired", "脚本过期"], ["unsupported", "不支持求助"],
+      ["provider", "模型服务不可用"], ["planning", "正在规划"], ["busy", "决策队列已满"],
+    ];
+    for (const [key, label] of [["shared_assist_skips", "共享辅助"], ["interpreter_skips", "解释器"]]) {
+      const skips = reports.map(h => h[key]).filter(s => count(s?.shared_budget) && count(s.actor_budget));
+      if (skips.length) parts.push(label + coverage(skips) + "额度跳过（共享 " +
+        sum(skips, "shared_budget") + "，个人 " + sum(skips, "actor_budget") + "）");
+      // The original reasons include explicit zeros. Newer call_limit
+      // omits zero, so only count lines that actually reported it.
+      const details = skips.filter(s => reasons.every(([field]) => count(s[field])) &&
+        (s.call_limit === undefined || count(s.call_limit)));
+      const active = reasons.filter(([field]) => details.some(s => s[field] > 0));
+      if (active.length) parts.push(label + coverage(details) + "其他跳过（" +
+        active.map(([field, name]) => name + " " + sum(details, field)).join("，") + "）");
+      const limited = details.filter(s => s.call_limit > 0);
+      if (limited.length) parts.push(label + coverage(limited) + "达到求助次数上限 " +
+        sum(limited, "call_limit") + " 次");
+    }
+    return routing + (parts.length ? parts.join("。") + "。等待和跳过不计为求助失败。" : "");
+  }
+  return [["player", "真人"], ["resident", "居民"]].map(([key, label]) => {
+    const rows = lines.map(line => line.script_help?.[key]).filter(complete);
+    const title = label + "脚本求助";
+    const coverage = "当前进程，完整上报 " + rows.length + "/" + lines.length + " 条线路。" +
+      (key === "resident" ? residentEntry() : playerEntry());
+    if (!rows.length) return metricCard(title, "暂无完整数据", coverage);
+    if (!rows.some(row => row.requested)) return metricCard(title, "已报线路未发起", coverage);
+
+    const guides = rows.filter(row => subset(row, row.guide?.requested, row.guide?.advanced))
+      .map(row => row.guide);
+    const exchanges = guides.filter(g => subset(g, g.exchange_requested, g.exchange_advanced));
+    // Both feather counters use omitempty. Only a reported request count
+    // makes an absent advance count interpretable as zero.
+    const feathers = rows.map(row => ({
+      parent: row, requested: row.with_feather_proof,
+      advanced: row.advanced_with_feather_proof === undefined ? 0 : row.advanced_with_feather_proof,
+    })).filter(g => subset(g.parent, g.requested, g.advanced));
+    const flights = [];
+    const detailedRows = new Set();
+    for (const {parent, requested, advanced} of feathers) {
+      const flight = usageWithin(parent, parent.feather_proof);
+      if (requested > 0 && flight?.requested === requested && flight.advanced === advanced) {
+        flights.push(flight);
+        detailedRows.add(parent);
+      }
+    }
+    const forum = forumDetails(rows, detailedRows);
+    const knowledge = (describe(guides, "携任务攻略") || "暂无完整的任务攻略统计。") +
+      describe(exchanges, "攻略含同阶段交换记录", "exchange_requested", "exchange_advanced") +
+      describe(feathers, "携同票购飞凭据") + describeUsage(flights, "同票购飞凭据明细") +
+      forum + (guides.length || feathers.length || forum ? "携带线索不代表采纳。" : "");
+    return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
+      "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
+      " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
+      "。仅预览不计执行。" + returnDetails(rows, key) + knowledge + guideDetails(rows, detailedRows) + choiceDetails(key));
+  });
 }
 
 // Behavior-point spend funnel (#608): aggregate counts summed over lines.
