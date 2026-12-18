@@ -974,7 +974,7 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 		}
 		e.char.HP, e.char.Charm = -1, 100
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = e.char.Level, 10000
+		prepareRetryPair(e, pet)
 		pet.HP = w.petMaxHP(pet)
 		loadout := w.residentTrainingLoadout(e)
 		report := func(age time.Duration) {
@@ -1548,7 +1548,7 @@ func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
 		}
 		e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = e.char.Level, 10000
+		prepareRetryPair(e, pet)
 		pet.HP = w.petMaxHP(pet)
 		loadout := w.residentTrainingLoadout(e)
 		report := func() {
@@ -1562,9 +1562,14 @@ func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
 		// Built before the block, run after it: refused, report kept.
 		*now = now.Add(residentDownBlockCooldown)
 		report()
+		if _, ok := w.residentDangerRetryAt(e, west); ok {
+			t.Fatal("floor loss still fresh after the shorter area cooldown")
+		}
+		*now = now.Add(residentDangerReportLifetime - residentDownBlockCooldown)
+		report()
 		retry, ok := w.residentDangerRetryAt(e, west)
 		if !ok || !retry.local {
-			t.Skip("the west field is not a local retry for this resident")
+			t.Fatal("expected a local retry after both cooldowns")
 		}
 		block()
 		if w.runResidentDangerRetry(e, retry, *now) || r.training.known[west.Index].UnsafeLoadout == nil {
@@ -1572,6 +1577,11 @@ func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
 		}
 		// After the cooldown both are allowed again.
 		*now = now.Add(residentDownBlockCooldown)
+		report()
+		if _, ok := w.residentDangerRetryAt(e, west); ok {
+			t.Fatal("floor loss still fresh after the shorter area cooldown")
+		}
+		*now = now.Add(residentDangerReportLifetime - residentDownBlockCooldown)
 		report()
 		if _, ok := w.residentAreaAnchor(e, west, residentDecisionLocalRange); !ok {
 			t.Fatal("the candidate should be built again after the cooldown")
@@ -1884,7 +1894,7 @@ func TestResidentDecisionRetryProbeSurvivesTheTrip(t *testing.T) {
 		}
 		e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = e.char.Level, 10000
+		prepareRetryPair(e, pet)
 		pet.HP = w.petMaxHP(pet)
 		loadout := w.residentTrainingLoadout(e)
 		r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
@@ -2039,7 +2049,7 @@ func TestResidentDecisionRetryProbeNeverBlocksTheOldTargetOffTheTrip(t *testing.
 			}
 			e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 			pet := w.petAt(e, e.pets.Battle)
-			pet.Level, pet.VariableAI = e.char.Level, 10000
+			prepareRetryPair(e, pet)
 			pet.HP = w.petMaxHP(pet)
 			loadout := w.residentTrainingLoadout(e)
 			r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
@@ -2100,7 +2110,7 @@ func retryFixtureWest(t *testing.T, w *World, e *entity, now *time.Time) (*data.
 	}
 	e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 	pet := w.petAt(e, e.pets.Battle)
-	pet.Level, pet.VariableAI = e.char.Level, 10000
+	prepareRetryPair(e, pet)
 	pet.HP = w.petMaxHP(pet)
 	loadout := w.residentTrainingLoadout(e)
 	r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
@@ -2482,4 +2492,11 @@ func TestResidentDecisionMeteredExecutionRejected(t *testing.T) {
 			t.Fatalf("rejected choice must not start practice: calls=%d, stats=%+v", calls, s)
 		}
 	})
+}
+
+// Retry lifecycle fixtures need actual combat stats as well as levels.
+func prepareRetryPair(e *entity, pet *Pet) {
+	e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 180, 180, 180, 100
+	pet.Level, pet.VariableAI = e.char.Level, 10000
+	pet.Vital, pet.Str, pet.Tgh, pet.Dex = 18000, 18000, 18000, 10000
 }
