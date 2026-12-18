@@ -8,8 +8,6 @@ import (
 	"sa/server/internal/data"
 )
 
-const residentVillageWait = "在村内多次复查仍无安全练级路线"
-
 // waitCapResident places one adaptive resident in the fishing village, waiting
 // at the gate for a training route, with a controllable clock.
 func waitCapResident(t *testing.T, w *World, brain bool) (*entity, *time.Time, residentStallModel) {
@@ -480,4 +478,52 @@ func TestResidentWaitModelOutcome(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestResidentWaitCapGateRoundTrip(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		start := *now
+		*now = now.Add(residentWaitRemedyAfter)
+		w.stepResidentWaitCap(e)
+		c := &r.waitCap
+		if len(c.remedies) == 0 {
+			t.Fatal("missing first remedy")
+		}
+		first := c.remedies[0]
+		c.modelAsked = true
+		c.receipt = &residentWaitReceipt{}
+		r.decision.pending = &residentDecisionPending{}
+		r.decision.done = true
+		cross := func(floor, x, y int, reason string) {
+			*now = now.Add(time.Minute)
+			if !w.warpForAny(e, floor, x, y, false) {
+				t.Fatal("warp")
+			}
+			r.training.gateLayover = floor == fishingVillage
+			w.noteResidentStall(e, reason, residentStallAttempt{Direction: "复查路线", Result: "无路"})
+			if _, ok := w.observeResidentWait(e, *now); !ok || c.reason != reason || !c.since.Equal(start) || c.stage != residentWaitRemedy || len(c.remedies) == 0 || c.remedies[0] != first || !c.modelAsked || w.aiActors.waitEscalations.Resolved != 0 {
+				t.Fatalf("gate crossing restarted training wait: %+v", c)
+			}
+		}
+		cross(fishingOutskirts, 114, 663, residentTrainingRouteStall)
+		if r.decision.pending != nil || r.decision.done || c.receipt != nil {
+			t.Fatal("retained obsolete question or exhausted destination")
+		}
+		accepted := &residentWaitReceipt{accepted: true, level: e.char.Level, trans: e.char.Trans, exp: e.char.Exp}
+		c.receipt = accepted
+		cross(fishingVillage, 91, 90, residentVillageWait)
+		if c.receipt != accepted {
+			t.Fatal("lost accepted advice")
+		}
+		*now = now.Add(time.Minute)
+		e.char.Level++
+		w.observeResidentWait(e, *now)
+		if !c.since.Equal(*now) || w.aiActors.waitEscalations.Resolved != 1 || w.aiActors.waitEscalations.ProgressAfterModel != 1 {
+			t.Fatal("expected one real progress event")
+		}
+	})
 }
