@@ -550,11 +550,18 @@ func TestScriptHelpResidentBlockedReturn(t *testing.T) {
 	}
 }
 
+func TestScriptHelpResidentReturnShortage(t *testing.T) {
+	for _, scenario := range []string{"full return shortage", "reduced return shortage", "reduced counter shortage"} {
+		t.Run(scenario, func(t *testing.T) { testResidentHelpFill(t, scenario) })
+	}
+}
+
 func testResidentHelpFill(t *testing.T, scenario string) {
 	w, client, id, program, now := gapPlayer(t, "resident-help-supply")
 	reduced := strings.HasPrefix(scenario, "reduced")
 	item := villageFeather
-	if reduced {
+	shortReturn := strings.HasSuffix(scenario, "shortage")
+	if reduced || shortReturn {
 		item.Count = 2
 	}
 	<-w.Leave(id, client)
@@ -619,6 +626,10 @@ func testResidentHelpFill(t *testing.T, scenario string) {
 		if reduced {
 			e.inv[data.EquipSlots] = w.newItem(w.game.Items[e.assistTask.after.help.plan.items[0]])
 			cost, tickets = facts.FillGold/2, 2
+		}
+		if shortReturn {
+			checkShortHelpReturn(t, w, e, task, now, facts, item, cost, scenario == "reduced counter shortage")
+			return
 		}
 		blocked := strings.HasSuffix(scenario, "blocked return")
 		if blocked || strings.HasSuffix(scenario, "paid timeout") {
@@ -788,6 +799,87 @@ func runHelpFillToPayment(t *testing.T, w *World, e *entity, task *playerAssistT
 	return fill
 }
 
+// Remove one of two tickets after checkout. Returning with one distinguishes
+// a fresh inventory check from both the initial gap and the paid order.
+func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistTask, now *time.Time, facts assistHelpFacts, item activities.ContractItem, cost int, atCounter bool) {
+	t.Helper()
+	t.Cleanup(func() {
+		if n := w.Panics(); n != 0 {
+			t.Errorf("world caught %d panics", n)
+		}
+	})
+	gold, budget := e.char.Gold, task.training.budget
+	fill := runHelpFillToPayment(t, w, e, task, now, facts, item, cost)
+	if !atCounter {
+		counter := assistRoutePoint{e.floor, e.x, e.y}
+		for range 600 {
+			if e.assistTask != fill || (assistRoutePoint{e.floor, e.x, e.y}) != counter {
+				break
+			}
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		at := assistRoutePoint{e.floor, e.x, e.y}
+		if e.assistTask != fill || fill.state != "running" || at == counter || at == *fill.after.returnTo {
+			t.Fatal("expected to be on the way back from the shop")
+		}
+	}
+	id := fill.after.help.plan.items[0]
+	if facts.Need != 2 || !w.takeItems(e, []itemNeed{{ID: id, N: 1}}, false) {
+		t.Fatal("expected two tickets at checkout and one removed before return")
+	}
+	for range 600 {
+		if e.assistTask != fill {
+			break
+		}
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+	}
+	if e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
+		t.Fatalf("expected one debit of %d, got debit=%d spent=%d purchases=%d held=%d", cost,
+			gold-e.char.Gold, fill.care.supply.spent, len(fill.care.supply.bought), w.contractItemCount(e, item))
+	}
+	if fill.state != "done" || e.assistTask != task || task.state != "paused" || task.reason != assistReasonMissingItem ||
+		e.floor != facts.Map || (activities.Point{e.x, e.y}) != facts.At || w.assistHelpCheckpoint(e, task) != facts.Checkpoint ||
+		task.gap == nil || task.gap.Item != item || task.gap.Have != 1 || task.gap.Need != 2 || task.help.progress != nil {
+		t.Fatalf("expected a fresh shortage at the original checkpoint: %+v gap=%+v", task.result(), task.gap)
+	}
+	status := &w.aiActors.scriptHelp
+	counts, stats := &status.PlayerFills, &status.Player
+	want := sharedFillCounts{Requested: 1, ModelFill: 1, Fill: 1, Started: 1, Paid: 1}
+	wantStats := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}
+	if cost == facts.FillGold {
+		want.Executed, wantStats.Executed = 1, 1
+	}
+	if isResident(e) {
+		counts, stats = &status.ResidentFills, &status.Resident
+		r := e.aiActor.resident
+		if w.stepResidentSharedAssist(e) || e.assistTask != nil || r.sharedAssist != nil || task.help.unresolved != nil ||
+			r.sharedAssistHandback.id != facts.Checkpoint.Script || r.sharedAssistHandback.reason != assistReasonMissingItem ||
+			task.training.budget != budget-cost {
+			t.Fatalf("expected one missing-item handback charging only the bill: %+v", r.sharedAssistHandback)
+		}
+		wantStats.Handback = 1
+	} else {
+		view := task.gapView
+		if len(view.gaps) != 1 || view.gaps[0].Have != 1 || view.gaps[0].Need != 2 ||
+			!slices.Equal(view.fillItems, []int{id}) || view.fillGold*2 != facts.FillGold {
+			t.Fatalf("expected a new offer for only the missing ticket: %+v", view)
+		}
+		*now = now.Add(time.Minute)
+		w.tickPlayerAssistTasks()
+		if e.assistTask != task || task.state != "paused" {
+			t.Fatal("the new offer must wait for confirmation")
+		}
+	}
+	if *counts != want || *stats != wantStats || task.help.calls != 1 || task.training.step != facts.Checkpoint.Step ||
+		e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
+		t.Fatalf("short return repeated the purchase or credited progress: %+v %+v", *counts, *stats)
+	}
+}
+
 // Occupy the departure tile only after checkout. Let the return pathfinder
 // encounter the obstacle, then clear it without moving the actor.
 func blockHelpReturn(t *testing.T, w *World, e *entity, fill *playerAssistTask, now *time.Time, facts assistHelpFacts) {
@@ -917,7 +1009,11 @@ func checkPlayerHelpReturn(t *testing.T, w *World, id int, task *playerAssistTas
 }
 
 func TestScriptHelpFillRequote(t *testing.T) {
-	for _, stage := range []string{"before reply", "before confirmation", "after start", "after start then pause", "stop after full payment", "stop after reduced payment", "full blocked return", "reduced blocked return"} {
+	for _, stage := range []string{
+		"before reply", "before confirmation", "after start", "after start then pause",
+		"stop after full payment", "stop after reduced payment", "full blocked return", "reduced blocked return",
+		"full return shortage", "reduced return shortage", "reduced counter shortage",
+	} {
 		t.Run(stage, func(t *testing.T) {
 			w, _, id, program, now := gapPlayer(t, "fill-requote")
 			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
@@ -971,11 +1067,15 @@ func TestScriptHelpFillRequote(t *testing.T) {
 			}
 			w.Do(func() {
 				e := w.players[id]
-				if strings.HasPrefix(stage, "stop after") {
+				if strings.HasPrefix(stage, "stop after") || strings.HasSuffix(stage, "shortage") {
 					cost := facts.FillGold
-					if stage == "stop after reduced payment" {
+					if strings.Contains(stage, "reduced") {
 						e.inv[data.EquipSlots] = w.newItem(w.game.Items[e.assistTask.after.help.plan.items[0]])
 						cost /= 2
+					}
+					if strings.HasSuffix(stage, "shortage") {
+						checkShortHelpReturn(t, w, e, task, now, facts, item, cost, stage == "reduced counter shortage")
+						return
 					}
 					checkInterruptedHelpFill(t, w, e, task, now, facts, item, cost, false)
 					return
