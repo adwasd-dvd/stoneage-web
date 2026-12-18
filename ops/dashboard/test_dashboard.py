@@ -71,7 +71,20 @@ const use = {...plain, forum_feather_use:pending.guide};
 const flight = {...plain, with_feather_proof:1, feather_proof:pending.guide};
 const legacy = history(pending, 0);
 const inconsistent = exchange(pending, {requested:1, advanced:0, check:1});
+const split = (extra, part) => ({
+  ...preview, requested:2, valid:2, selected:2, executed:1, advanced:1,
+  guide:{requested:2, advanced:1, retry:1, fill:1, executed:1,
+    exchange_requested:1, exchange_advanced:part.advanced, ...extra},
+  exchange_guide:part,
+});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(split({}, retry.guide), split({}, fill.guide)),
+    line(split({exchange_requested:2}, retry.guide), split({}, {...fill.guide, fill:2})),
+    line(exchange(fill), exchange(retry)),
+    line(history(fill, 0), history(retry, 1)),
+    line(fill, retry),
+  ]),
   scriptHelpCards([
     line(fare, use), line(use, flight), line(flight, fare),
     line(plain, plain), line({...plain, with_feather_proof:1}, plain),
@@ -186,10 +199,14 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        prefix = "攻略不含交换记录（1/5 线）请求 1，复核后维持 0、检查 0、"
+        self.assertIn(prefix + "重试 0、补给 1，引擎执行 0，越过原步 0", plain_preview)
+        self.assertIn(prefix + "重试 1、补给 0，引擎执行 1，越过原步 1", plain_done)
         for card, n in [(plain_player, 3), (plain_resident, 4)]:
             self.assertIn(f"携攻略明细（{n}/8 线）请求 {n}，复核后维持 0、检查 0、重试 0、补给 0，引擎执行 0，越过原步 0", card)
+            self.assertIn(f"攻略不含交换记录（{n}/8 线）请求 {n}", card)
             self.assertNotIn("交换攻略明细", card)
         for card in pending_cards:
             self.assertIn("携任务攻略（3/3 线）请求 3", card)

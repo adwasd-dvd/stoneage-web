@@ -227,7 +227,7 @@ function scriptHelpCards(lines) {
     return text && text + "同一请求可携带多种线索，各组不相加。";
   }
   function guideDetails(rows, detailedRows) {
-    const guides = [], exchanges = [];
+    const guides = [], exchanges = [], ordinary = [];
     for (const row of rows) {
       const guide = usageWithin(row, row.guide);
       if (!guide) continue;
@@ -239,12 +239,24 @@ function scriptHelpCards(lines) {
           usageFields.every(k => exchange[k] <= guide[k]);
       // Forum and flight breakdowns shipped after guide choice counters.
       // They establish the schema for this endpoint, not a shared request.
-      const plain = guide.requested > 0 && guide.exchange_requested === 0 &&
-          guide.exchange_advanced === 0 && row.exchange_guide === undefined && detailedRows.has(row);
-      if (hasExchange || plain || usageFields.some(k => row.guide[k] !== undefined)) guides.push(guide);
-      if (hasExchange) exchanges.push(exchange);
+      const noExchange = guide.requested > 0 && guide.exchange_requested === 0 &&
+          guide.exchange_advanced === 0 && row.exchange_guide === undefined;
+      const reported = usageFields.some(k => row.guide[k] !== undefined);
+      if (!hasExchange && !reported && !(noExchange && detailedRows.has(row))) continue;
+      guides.push(guide);
+      // Coverage differs across lines. Subtract only a validated subset
+      // of this actor's guide counters before aggregating the remainder.
+      if (noExchange) ordinary.push(guide);
+      if (hasExchange) {
+        exchanges.push(exchange);
+        if (exchange.requested < guide.requested) {
+          ordinary.push(Object.fromEntries(["requested", "advanced", ...usageFields]
+            .map(k => [k, guide[k] - exchange[k]])));
+        }
+      }
     }
-    return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细");
+    return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细") +
+      describeUsage(ordinary, "攻略不含交换记录");
   }
   function describeUsage(details, label) {
     if (!details.length) return "";
