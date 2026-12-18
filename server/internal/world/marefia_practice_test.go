@@ -3005,6 +3005,14 @@ func TestMarefiaPoruReturn(t *testing.T) {
 			t.Error("short medicine", step, hint)
 		}
 		w.addItem(e.inv, w.newItem(g.Items[1506]))
+		if i := w.addItem(e.inv, w.newItem(g.Items[2402])); i >= 0 {
+			if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "禁运") || !w.hasItem(e, 13065) {
+				t.Error("denied cargo", step, hint)
+			}
+			e.inv[i] = nil
+		} else {
+			t.Error("missing denied item")
+		}
 		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "13065") || feather < 0 {
 			t.Error("no return", step, hint)
 		}

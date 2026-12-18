@@ -90,13 +90,8 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	n, ready := w.mirandaPlane()
-	if n == nil || n.bus.stone != 1000 || e.char.Level < n.bus.level || len(n.bus.allow) > 0 {
+	if w.mirandaBoardingBlock(e, n) != "" {
 		return nil, ""
-	}
-	for _, id := range n.bus.deny {
-		if w.hasItem(e, id) {
-			return nil, ""
-		}
 	}
 	if e.floor != 6000 {
 		if !w.marefiaRouteReady(e, flightStop, 5000, 6000) {
@@ -146,6 +141,23 @@ var airportPlatform = aiWaypoint{x: 40, y: 78, radius: 1}
 
 func (w *World) mirandaPlane() (*entity, bool) {
 	return w.activityVehicle(activities.Route{Floor: 6000, At: activities.Point{40, 78}, To: 5543, NPC: "chatroom/airplane6.arg"})
+}
+
+// Check lasting admission rules before the first ticket is spent. The
+// native bus still checks the live stop, capacity and payment on boarding.
+func (w *World) mirandaBoardingBlock(e, n *entity) string {
+	if n == nil || n.bus.stone != 1000 || len(n.bus.allow) > 0 {
+		return "请核对米兰达航班、票价与登机要求，暂勿使用羽毛。"
+	}
+	if e.char.Level < n.bus.level {
+		return "人物等级不足，暂时无法登机。"
+	}
+	for _, id := range n.bus.deny {
+		if w.hasItem(e, id) {
+			return "携带航班禁运物品，先检查背包，暂勿使用羽毛。"
+		}
+	}
+	return ""
 }
 
 func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {

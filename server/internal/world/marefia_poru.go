@@ -81,6 +81,10 @@ func (w *World) poruJourney(e *entity) (string, string) {
 		if e.party != nil || residentHasFreight(e) || w.automaticWarpBlocked(e) {
 			return "", "先检查队伍、货物和传送限制。"
 		}
+		n, _ := w.mirandaPlane()
+		if block := w.mirandaBoardingBlock(e, n); block != "" {
+			return "", block
+		}
 		if w.freeBagSlots(e) == 0 {
 			return "", "背包已满，先整理背包，给战斗掉落留空位。"
 		}
