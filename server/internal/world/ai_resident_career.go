@@ -22,6 +22,9 @@ func hasMatureMarefia(e *entity) bool {
 }
 
 func (w *World) residentMarefiaPlan(e *entity) string {
+	if a, _ := w.kelEntry(e); a.ID != "" {
+		return a.Purpose
+	}
 	if a, _ := w.kaluEntry(e); a.ID != "" {
 		return a.Purpose
 	}

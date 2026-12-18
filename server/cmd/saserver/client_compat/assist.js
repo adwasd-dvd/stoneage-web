@@ -2053,7 +2053,9 @@ export class FieldAssist {
       "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
     ].includes(chosen.id);
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign && chosen.id !== "quest:marju-mail";
-    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:mm-kalu-transfer"
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:mm-kel-stock"
+      ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币${chosen.ticket ? "并单人使用萨村集体羽毛" : ""}？取消将不启动任务。`
+      : chosen.id === "quest:mm-kalu-transfer"
       ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币并使用羽毛？取消将不启动任务。`
       : chosen.id === "quest:mm-ford-supply"
       ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币购买补给？取消将不启动任务。`
@@ -2090,7 +2092,7 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mm-ford-supply" || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mm-kel-stock" || chosen.id === "quest:mm-ford-supply" || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.marjuQuote = null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task

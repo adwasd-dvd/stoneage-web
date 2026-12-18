@@ -127,6 +127,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 			id, hint := w.fordHint(e, m)
 			return id, progress + hint
 		case kelReturnStage(e, m):
+			if a, _ := w.kelEntry(e); a.ID != "" {
+				return a.ID, progress + a.Purpose
+			}
 			switch e.floor {
 			case 1000, 100, 10101, 10102, 10103:
 				if e.floor == 10103 && max(abs(e.x-kelPracticeAnchor.x), abs(e.y-kelPracticeAnchor.y)) <= 2 {

@@ -174,6 +174,13 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
 	}
+	if leg == mmKelStock {
+		a, q := w.kelEntry(e)
+		if a.ID == "" || a.GoldBudget != bid.marefiaCost || q.flight != bid.practiceFeather {
+			return false
+		}
+		return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: leg, ConfirmTicket: true}, bid.Reason, nil)
+	}
 	if leg == mmKaluTransfer {
 		if q, ok := w.kaluOrder(e); !ok || q.price != bid.marefiaCost || q.ticket != bid.practiceFeather {
 			return false
