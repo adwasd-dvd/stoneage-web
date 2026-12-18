@@ -418,11 +418,30 @@ func testKaluReload(t *testing.T, checkpoint int) {
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
 		w.aiActors.adaptiveTraining = true
+		w.RecordAIHistory = true
 		for i := 0; i < 1800; i++ {
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
+			before, place := e.char.Gold, e.floor
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
+			// On wake the resident can improve its gear before boarding.
+			// Account only for a separate, witnessed gear purchase, never another fare.
+			if checkpoint == fishingVillage && until == 4000 && before != e.char.Gold {
+				spent := before - e.char.Gold
+				gear := false
+				for _, event := range p.history {
+					if event.Kind == "装备" && event.At == now.Unix() && strings.HasPrefix(event.Text, fmt.Sprintf("花 %d 石币装备 ", spent)) {
+						gear = true
+						break
+					}
+				}
+				if !gear || spent <= 0 || gold-spent < 41920 {
+					t.Error("unexpected expense", place, e.floor, spent, gear)
+				}
+				t.Log("gear receipt", place, spent)
+				gold -= spent
+			}
 			if until == checkpoint && e.floor == checkpoint && w.countItem(e, ticket) == 1 || until == 4000 && e.pets.Pets[0].LimitLevel == 35 {
 				break
 			}
