@@ -14,12 +14,12 @@ import (
 )
 
 func TestRanchBlueTrip(t *testing.T) {
-	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "player-jan", "resident-jan", "player-marlon", "resident-marlon", "player-south35", "resident-south35"} {
+	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "resident-payroll", "player-jan", "resident-jan", "player-marlon", "resident-marlon", "player-south35", "resident-south35"} {
 		t.Run(role, func(t *testing.T) {
 			full := strings.HasSuffix(role, "-south35")
 			marlon := full || strings.HasSuffix(role, "-marlon")
-			if marlon && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
-				t.Skip("Marlon requires the village walk library")
+			if (marlon || role == "resident-jan" || role == "resident-payroll") && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+				t.Skip("South Island continuation requires the village walk library")
 			}
 			w, db := setupQuestChains(t)
 			floor, x, y := 201, 11, 23
@@ -28,7 +28,9 @@ func TestRanchBlueTrip(t *testing.T) {
 			}
 
 			jan := marlon || strings.HasSuffix(role, "-jan")
-			if jan || strings.HasSuffix(role, "-mail") {
+			payroll := role == "resident-payroll"
+			resume := payroll || role == "resident-jan"
+			if jan || payroll || strings.HasSuffix(role, "-mail") {
 				floor, x, y = 20401, 14, 11
 			}
 			start := floor
@@ -98,7 +100,7 @@ func TestRanchBlueTrip(t *testing.T) {
 						w.addItem(e.inv, w.newItem(w.game.Items[1206]))
 					}
 					if floor == 20401 {
-						if jan {
+						if jan || payroll {
 							e.char.Gold = 50000
 							w.addItem(e.inv, w.newItem(w.game.Items[13066]))
 							if ai {
@@ -310,7 +312,17 @@ func TestRanchBlueTrip(t *testing.T) {
 						}
 					}
 				}
-				if ai && floor == 20401 {
+				if resume {
+					// Consume the payroll result, as janAdvance does for the letter.
+					if payroll {
+						w.stepResidentSharedAssist(e)
+						if e.aiActor.resident.lastScript != ranchID || !e.aiActor.resident.followUpUntil.After(now) {
+							t.Error("missing payroll handoff")
+						}
+					} else {
+						checkSouthBid(t, w, e, jan)
+					}
+				} else if ai && floor == 20401 {
 					w.saveAIActor(e)
 				}
 			})
@@ -365,14 +377,68 @@ func TestRanchBlueTrip(t *testing.T) {
 				}
 				if ai {
 					flushSaves(w)
+					if resume {
+						expired := New(w.game, db, w.log, 1)
+						defer close(expired.saves)
+						defer expired.Flush(8 * time.Second)
+						expired.now = func() time.Time { return now.Add(30 * time.Second) }
+						if err := expired.LoadAIActors(t.Context(), 1, 1); err != nil {
+							t.Fatal(err)
+						}
+						r := expired.aiActors.profiles[aiCompanionProfiles].resident
+						if !r.followUpUntil.IsZero() || r.lastScript != "" {
+							t.Fatal("expired connection revived")
+						}
+					}
 					next := New(w.game, db, w.log, 1)
 					defer close(next.saves)
 					defer next.Flush(8 * time.Second)
+					at := now.Add(time.Second)
+					if resume {
+						next.now = func() time.Time { return at }
+					}
 					if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Fatal(err)
 					}
 					a := next.aiActors.profiles[aiCompanionProfiles]
-					check(next, next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y))
+					if resume {
+						if _, err := next.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+							t.Fatal(err)
+						}
+						next.EnableAIResidentExpeditions()
+						next.Rules.EncounterRate = 1
+					}
+					loaded := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+					check(next, loaded)
+					if resume && !t.Failed() {
+						if jan {
+							checkSouthBid(t, next, loaded, jan)
+						}
+						if !a.resident.followUpUntil.Equal(now.Add(residentFollowUpWindow)) {
+							t.Fatal("deadline changed")
+						}
+						if jan {
+							next.rnd = rand.New(rand.NewPCG(1283, 1))
+							runMarlonTrip(t, next, loaded, &at, "jan", true)
+						} else {
+							for range 10 {
+								at = at.Add(800 * time.Millisecond)
+								loaded.stepTokens = 2
+								next.maintainAIActorMount(loaded)
+								next.improveResidentBattlePet(loaded)
+								next.stepAIResident(loaded)
+								if loaded.assistTask != nil {
+									break
+								}
+							}
+							if loaded.assistTask == nil || loaded.assistTask.start.ID != janID {
+								a, score := next.residentJan(loaded)
+								t.Fatalf("no Jan dispatch after payroll reload: %q score %.1f goal=%s last=%s window=%v", a.Reason, score, loaded.aiActor.goal, loaded.aiActor.resident.lastScript, loaded.window != nil)
+							}
+							janAdvance(t, next, loaded, 0, 0)
+							janCheckTickets(t, next, loaded, paid, 0)
+						}
+					}
 				} else {
 					<-w.Leave(int(c.ID), cl)
 					saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
@@ -701,5 +767,34 @@ func runRanchPayroll(t *testing.T, w *World, e *entity, clock *time.Time, floor 
 
 	if _, blocked := w.checkReturnHome(e); blocked != returnHomeProtectedItem {
 		t.Errorf("ranch bracelet did not block recall: %s", blocked)
+	}
+}
+
+func checkSouthBid(t *testing.T, w *World, e *entity, jan bool) {
+	t.Helper()
+	want := janID
+	if jan {
+		want = marlonQuest
+	}
+	ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+	if len(ranking) == 0 || ranking[0].Quest != want {
+		_, score := w.residentJan(e)
+		t.Errorf("floor=%d expected %s Jan score=%v Marlon ready=%v last=%s", e.floor, want, score, w.marlonReady(e), e.aiActor.resident.lastScript)
+	}
+}
+
+func TestSouthFollowUpBoundaries(t *testing.T) {
+	now := time.Unix(1000, 0)
+	f := southFollowUp{From: ranchID, Until: now.Add(30 * time.Second)}
+	if !f.valid(201, now) || f.valid(3406, now) || f.valid(201, now.Add(-time.Second)) || f.valid(201, f.Until) {
+		t.Fatal("invalid payroll window")
+	}
+	f.From = janID
+	if !f.valid(3406, now) || f.valid(201, now) {
+		t.Fatal("invalid Jan location")
+	}
+	f.From = dragonReturnID
+	if f.valid(201, now) || f.valid(3406, now) {
+		t.Fatal("unrelated journey")
 	}
 }
