@@ -86,6 +86,7 @@ type residentNPCResult struct {
 	doctor             *entity
 	npc, text, refused string
 	marlon             *entity
+	kuga               *kugaVisit
 	handIn             *Pet // valid only during the current resident activity dialogue
 }
 

@@ -37,6 +37,12 @@ func (w *World) boardActivityVehicle(e, vehicle *entity, budget int) (spent int,
 }
 
 func (w *World) playerAssistQuestGoldQuote(e *entity, plan activities.Plan) int {
+	if plan.ID == kugaVisitID {
+		if v, ok := w.kugaVisitAt(e); ok && v.item == 20167 {
+			return kugaPrice
+		}
+		return 0
+	}
 	if plan.ID == heroWaterStonePlan {
 		return w.heroWaterStoneGoldQuote(e, plan)
 	}

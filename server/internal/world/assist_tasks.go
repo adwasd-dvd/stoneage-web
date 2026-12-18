@@ -204,6 +204,9 @@ func playerAssistPlan(id string) (activities.Plan, bool) {
 	if !ok {
 		return activities.Plan{}, false
 	}
+	if name == kugaVisitID {
+		return activities.Plan{}, false
+	}
 	if name == marlonFlightID {
 		return marlonFlight, true
 	}

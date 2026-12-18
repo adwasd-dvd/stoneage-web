@@ -141,6 +141,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			entries = append(entries, flight)
 		}
 		for _, plan := range residentActivities {
+			if plan.ID == kugaVisitID {
+				continue
+			}
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
 			if plan.ID == kugaPlan {

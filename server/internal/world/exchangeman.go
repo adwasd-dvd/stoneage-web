@@ -1055,7 +1055,7 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState, b string, g int) 
 			w.itemsChanged(p)
 		}
 	}()
-	if spec, ok := data.ArgField(b, "GetPet"); ok && mode == 0 && !w.exGetPet(p, spec, 0) {
+	if spec, ok := data.ArgField(b, "GetPet"); ok && mode == 0 && !w.exGetPetFrom(p, n, b, spec, 0) {
 		w.exMsgDisp(p, n, exPetFull, st) // 接下委托时给的是任务宠物
 		return false
 	}
