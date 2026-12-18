@@ -138,6 +138,7 @@ type aiResident struct {
 	supportGate                                  *residentSupportGate
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
+	gateFare                                     *residentEarnGoal
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
 	gateSaleStopped                              bool
@@ -1702,6 +1703,11 @@ func (w *World) prepareAIResident(e *entity) bool {
 			case !r.criticalSince.IsZero() && now.Sub(r.criticalSince) >= 2*time.Minute:
 				reason = "耐久连续两分钟低于三成，回村治疗"
 			case canUnload:
+				// A second drop on the walk back can fill the last slot.
+				// Keep the checked market return unless care takes priority.
+				if !hurt && now.Before(r.gateForageUntil) && w.savingResidentQuestFare(e) && w.resumeGateForage(e) {
+					return true
+				}
 				reason = "背包已满，有货可出售，回村卸货"
 			}
 			if reason != "" {

@@ -120,6 +120,11 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	if plan.ID == "genou-cave" && (!e.eventNow(plan.Event) && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) || featherRoute && step.Target.To == plan.StartFeather) {
 		bag--
 	}
+	// The hero gate only checks the held shell. The purchased feather
+	// is consumed before the gate and frees its own slot.
+	if plan.ID == "hero-island-entry" && featherRoute && step.Target.To == 1000 && w.hasItem(e, 2414) && missing == 1 {
+		bag = 0
+	}
 	// The stone takes one slot. The Forde feather is consumed before the hunt.
 	if plan.ID == "hekisei-cave" && e.eventNow(plan.Event) && featherRoute && step.Target.To == 5000 && w.hasItem(e, 2768) && !w.hasItem(e, 2767) {
 		bag = 1

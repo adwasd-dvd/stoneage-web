@@ -894,7 +894,7 @@ func (w *World) gateForageOffer(e *entity, floor int, nearby bool) (residentShop
 func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 	r := e.aiActor.resident
 	c := r.circuit
-	if w.residentLedgerMode() != residentLedgerOn || c.villageFloor != fishingVillage || (e.floor != fishingVillage && e.floor != c.marketFloor) || w.freeBagSlots(e) >= 2 || !w.residentLedgerActiveBlock(e, residentBlockGold) ||
+	if w.residentLedgerMode() != residentLedgerOn || c.villageFloor != fishingVillage || (e.floor != fishingVillage && e.floor != c.marketFloor) || w.freeBagSlots(e) >= 2 || !w.gateFareNeeded(e) ||
 		r.returning || r.script != nil || r.sharedAssist != nil || e.party != nil || residentHasFreight(e) || e.busy() ||
 		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
 		return aiWaypoint{}, false
@@ -974,6 +974,7 @@ func (w *World) stepGateSale(e *entity) bool {
 	r := e.aiActor.resident
 	if r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil || r.nativeRouteID != "" || e.party != nil || residentHasFreight(e) || e.busy() || w.residentClinicBeforeMarket(e) {
 		r.gateForageUntil = time.Time{}
+		r.gateFare = nil
 		return false
 	}
 	if !r.gateSaleStopped && w.now().Before(r.gateForageUntil) && w.freeBagSlots(e) < 2 {
@@ -987,6 +988,7 @@ func (w *World) stepGateSale(e *entity) bool {
 			}
 			if nearby, other := w.gateForageOffer(e, e.floor, true); nearby == offer && other == junk {
 				if junk && w.sellResidentJunk(e) || !junk && w.sellResidentMeat(e) {
+					w.allowQuestHunt(e)
 					return true
 				}
 			}
@@ -999,7 +1001,77 @@ func (w *World) stepGateSale(e *entity) bool {
 	// suppressed until the resident has actually left the shop.
 	if e.floor != r.circuit.marketFloor && (!w.now().Before(r.gateForageUntil) || r.gateSaleStopped) {
 		r.gateForageUntil = time.Time{}
+		r.gateFare = nil
 	}
+	return true
+}
+
+// A completed deposit or sale starts a bounded field leg, not another
+// three-minute walk to the counter. Walking alone never resets the clock.
+func (w *World) allowQuestHunt(e *entity) {
+	if !w.gateFareMatches(e, e.aiActor.resident.gateFare) {
+		return
+	}
+	r := e.aiActor.resident
+	r.gateForageUntil = w.now().Add(residentForagePartialWait)
+	if r.earnGoal.Until.Before(r.gateForageUntil) {
+		r.gateForageUntil = r.earnGoal.Until
+	}
+}
+
+// The short block may expire on the way to the shop. The selected
+// quest retains its own deadline; never extend or recreate the block.
+func (w *World) gateFareNeeded(e *entity) bool {
+	r := e.aiActor.resident
+	if r.gateFare != nil && !r.gateForageUntil.IsZero() {
+		return w.now().Before(r.gateForageUntil) && w.gateFareMatches(e, r.gateFare)
+	}
+	return w.residentLedgerActiveBlock(e, residentBlockGold)
+}
+
+func (w *World) gateFareSnapshot(e *entity) *residentEarnGoal {
+	if !w.savingResidentQuestFare(e) {
+		return nil
+	}
+	g := *e.aiActor.resident.earnGoal
+	return &g
+}
+
+func (w *World) gateFareMatches(e *entity, original *residentEarnGoal) bool {
+	g := e.aiActor.resident.earnGoal
+	return original != nil && g != nil && original.For == g.For && original.Target == g.Target && original.Until.Equal(g.Until) && w.savingResidentQuestFare(e)
+}
+
+// After a drop the two-slot hunt can no longer run. Finish the
+// existing market trip instead of abandoning it at the village gate.
+func (w *World) returnGateCatch(e *entity) bool {
+	r := e.aiActor.resident
+	if w.freeBagSlots(e) >= 2 || r.circuit.villageFloor != fishingVillage || r.gateSaleStopped || w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	door := r.circuit.returnVillage[r.doorOffset]
+	village := e
+	if e.floor == fishingOutskirts {
+		if !w.residentPathReaches(e, door, 85) {
+			return false
+		}
+		var ok bool
+		village, ok = w.gateArrival(e, door, fishingVillage)
+		if !ok {
+			return false
+		}
+	} else if e.floor != fishingVillage {
+		return false
+	}
+	market, ok := w.gateForageMarket(village)
+	if !ok {
+		return false
+	}
+	if e.floor == fishingVillage {
+		door = market
+	}
+	e.aiActor.goal = "带猎物回渔村市场筹路费"
+	w.walkAIResident(e, door)
 	return true
 }
 
@@ -1007,12 +1079,16 @@ func (w *World) stepGateSale(e *entity) bool {
 // assignment, failed sale or expired window returns control to the planner.
 func (w *World) resumeGateForage(e *entity) bool {
 	r := e.aiActor.resident
-	if w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy() && w.residentLedgerActiveBlock(e, residentBlockGold) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
+	if w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy() && w.gateFareNeeded(e) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
+		if w.returnGateCatch(e) {
+			return true
+		}
 		if (e.floor == fishingVillage || e.floor == fishingOutskirts) && (!w.fixedResidentLeveling(e) || w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false)) && w.forageResidentMeat(e) {
 			return true
 		}
 	}
 	r.gateForageUntil = time.Time{}
+	r.gateFare = nil
 	return false
 }
 
@@ -1061,10 +1137,21 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	}
 	if door, ok := w.gateForageMarket(e); ok {
 		e.aiActor.goal = "任务缺钱，先去市场卖多余物资，腾出打猎空位"
-		w.walkAIResident(e, door)
-		if e.floor == c.marketFloor {
-			r.gateSaleStopped = false
+		// Pin the savings goal before moving. Subsequent steps use
+		// resumeGateForage even while still on the village side.
+		fare := w.gateFareSnapshot(e)
+		if fare != nil {
+			r.gateFare = fare
 			r.gateForageUntil = now.Add(3 * time.Minute)
+			r.gateSaleStopped = false
+		}
+		w.walkAIResident(e, door)
+		if fare != nil || e.floor == c.marketFloor {
+			if fare == nil {
+				r.gateFare = nil
+				r.gateSaleStopped = false
+				r.gateForageUntil = now.Add(3 * time.Minute)
+			}
 			t.gateLayover = false
 			t.gateRest = aiWaypoint{}
 			r.stall = residentStall{}

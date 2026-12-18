@@ -1,0 +1,190 @@
+package world
+
+import (
+	"math/rand/v2"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+func TestResidentStockReturn(t *testing.T) {
+	for seed := range 5 {
+		t.Run(string(rune(65+seed)), func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				w.rnd = rand.New(rand.NewPCG(32, 99))
+				e, now, _ := waitCapResident(t, w, false)
+				r := e.aiActor.resident
+				plan := activityPlanByID(t, "hero-island-entry")
+				if err := w.EnableResidentWorkLedger("on"); err != nil {
+					t.Fatal(err)
+				}
+				w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: &residentHeroIslandEntryScript}
+				w.aiActors.scripts = map[string]*activities.Script{residentHeroIslandEntryScript.ID: &residentHeroIslandEntryScript}
+				w.Rules.DropRate = 1
+				w.rnd = rand.New(rand.NewPCG(145+uint64(seed), 19))
+				e.char.Level, e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 85, 180, 180, 180, 100
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				pet := w.petAt(e, e.pets.Battle)
+				pet.Level, pet.VariableAI = 85, 10000
+				pet.HP = w.petMaxHP(pet)
+				e.inv = &inventory{}
+				e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+				e.setEventNow(2)
+				e.setEventDone(4)
+				e.char.Gold = w.residentProtectedGold(e) + 7999
+				for i := data.EquipSlots + 1; i < data.ItemSlots; i++ {
+					if i <= data.EquipSlots+4 {
+						e.inv[i] = w.newItem(game.Items[1612])
+						continue
+					}
+					e.inv[i] = w.newItem(game.Items[11899])
+					e.inv[i].Pile = w.inventoryPileLimit(e)
+					e.inv[i].QuestReward = i >= data.EquipSlots+12
+				}
+				w.observeResidentWorkLedger(e)
+				bid := residentBid{Goal: "quest", Quest: plan.ID, Script: residentHeroIslandEntryScript.ID}
+				r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+				w.runResidentScoredAction(e, bid)
+				if r.earnGoal == nil {
+					t.Fatalf("no earnGoal %s", e.aiActor.goal)
+				}
+				target := r.earnGoal.Target
+				// No sale is allowed after funding. The final sale may have
+				// freed exactly one slot, which is enough for the consumed ticket.
+				probe, bag := *e, *e.inv
+				probe.inv = &bag
+				probe.char.Gold = target
+				if q, ok := w.residentQuestTravelQuote(&probe, plan); ok || !q.needsBagSpace {
+					t.Fatal("zero slots allowed")
+				}
+				bag[data.ItemSlots-1] = nil
+				if q, ok := w.residentQuestTravelQuote(&probe, plan); !ok || q.cost != 7500 {
+					t.Fatal("one free slot could not hold the ticket")
+				}
+
+				if seed == 4 {
+					for i := data.EquipSlots + 5; i < data.EquipSlots+8; i++ {
+						e.inv[i] = w.newItem(game.Items[1612])
+					}
+					e.stepTokens = 1
+					if !w.stepResidentGateLayover(e) || r.gateFare == nil || e.floor != fishingVillage {
+						t.Fatal("no fare bound before market walk")
+					}
+					before := e.inv.String()
+					r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{Reason: residentBlockGold, NeedGold: target + 500, RetryAfter: now.Add(time.Hour)})
+					delete(w.aiActors.activityScripts, plan.ID)
+					if w.resumeGateForage(e) || !r.gateForageUntil.IsZero() || e.inv.String() != before {
+						t.Fatal("cancelled trip continued")
+					}
+					return
+				}
+				if !w.startResidentStock(e, nil) {
+					t.Fatalf("no stock %s %d %d", e.aiActor.goal, e.char.Gold, target)
+				}
+				if target != e.char.Gold+1 {
+					t.Fatal("fixture needs a one-coin shortfall")
+				}
+				sales, paid := 0, 0
+				peak := 0
+				ready := false
+				escort := false
+				last := ""
+				minSpace := 99
+
+				for range 2400 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if e.fight != nil {
+						w.aiBattleCommands(e)
+						w.tryResolve(e.fight.room)
+						continue
+					}
+					if e.char.Gold >= target && e.floor == fishingVillage {
+						minSpace = min(minSpace, w.freeBagSlots(e))
+						_, ok := w.residentQuestTravelQuote(e, plan)
+						ready = ready || ok
+						escort = escort || w.residentQuestTravelPet(e) >= 0
+					}
+					peak = max(peak, e.char.Gold)
+					if now.Before(r.gateForageUntil) {
+						last = e.aiActor.goal
+					}
+					before, floor := e.char.Gold, e.floor
+					w.stepAIResident(e)
+					w.observeResidentWorkLedger(e)
+					if e.char.Gold > before && floor == r.circuit.marketFloor {
+						sales += e.char.Gold - before
+					}
+					if e.char.Gold < before && floor == fishingVillage {
+						paid += before - e.char.Gold
+					}
+					if e.floor == 500 {
+						break
+					}
+				}
+				t.Log("target", target, "remaining", e.char.Gold, "sales", sales, "paid", paid, "battles", w.battleSeq, "resumed", w.aiActors.workLedgerStats.Resumed)
+				if len(parsePool(e.char.Pool)) != 2 || sales < 101 || paid != 7500 || w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
+					t.Error("missing storage, hunt, sale or quest receipt")
+				}
+				if e.floor != 500 {
+					t.Error("original trip not completed", peak, ready, escort, minSpace, last, w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.ResumeFailed)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentStockFareWindow(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		p := &residentHeroIslandEntryScript
+		const quest = "hero-island-entry"
+		w.aiActors.activityScripts = map[string]*activities.Script{quest: p}
+		w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+		w.aiActors.workLedger = residentLedgerOn
+		until := now.Add(time.Minute)
+		g := &residentEarnGoal{Target: e.char.Gold + 1, For: residentLedgerQuestTitle(quest), Until: until}
+		r.earnGoal = g
+		r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{Reason: residentBlockGold, Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID, NeedGold: g.Target, Released: *now, earnQuest: quest, earnStartUntil: until}}}
+		if w.gateFareNeeded(e) {
+			t.Fatal("released gap started a new hunt")
+		}
+		r.gateFare = w.gateFareSnapshot(e)
+		w.allowQuestHunt(e)
+		if !r.gateForageUntil.Equal(until) || !w.gateFareNeeded(e) {
+			t.Fatal("lost remaining savings window")
+		}
+		w.aiActors.workLedger = residentLedgerShadow
+		if w.gateFareNeeded(e) {
+			t.Fatal("shadow kept control")
+		}
+		w.aiActors.workLedger = residentLedgerOn
+		r.workLedger.Blocked[0].Released = time.Time{}
+		r.workLedger.Blocked[0].RetryAfter = until
+		r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{Reason: residentBlockGold, NeedGold: g.Target + 500, RetryAfter: until})
+		g.Target++
+		if w.gateFareNeeded(e) {
+			t.Fatal("another active gap took over")
+		}
+		g.Target--
+		delete(w.aiActors.activityScripts, quest)
+		if w.gateFareNeeded(e) {
+			t.Fatal("removed quest kept control")
+		}
+		w.aiActors.activityScripts[quest] = p
+		e.char.Gold++
+		if w.gateFareNeeded(e) {
+			t.Fatal("funded quest kept hunting")
+		}
+		e.char.Gold--
+		*now = until
+		if w.gateFareNeeded(e) || w.savingResidentQuestFare(e) {
+			t.Fatal("expired savings kept control")
+		}
+	})
+}
