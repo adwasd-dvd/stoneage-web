@@ -136,7 +136,7 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 		return false
 	}
 	// These legs require the quest bid's stone, location and battle checks.
-	if mmPracticeWalk(program.ID) || sotCDetourRoute(program.ID) || sotDWalkStep(program.ID) != 0 {
+	if doctorWalk(program.ID) || mmPracticeWalk(program.ID) || sotCDetourRoute(program.ID) || sotDWalkStep(program.ID) != 0 {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()

@@ -281,6 +281,12 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, entry *proto.AssistScript) {
 	p := d.program
 	entry.Category = p.Category
+	if doctorWalk(p.ID) {
+		if id, hint := w.doctorJourney(e); id != p.ID {
+			entry.Reason = hint
+			entry.StartAnyway = false
+		}
+	}
 	describeManorWalk(d, entry)
 	describeClassicWalk(d, entry)
 	if hint := w.abuHint(e, p.ID); hint != "" {
@@ -387,6 +393,11 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 // player who chose to start anyway is refused only for a fatal shortfall
 // (nonFatalShortfall); the run pauses later if the rest is really needed.
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
+	if d.program != nil && doctorWalk(d.program.ID) {
+		if id, hint := w.doctorJourney(e); e.aiActor != nil || id != d.program.ID {
+			return assistReasonUnavailable, hint
+		}
+	}
 	if d.program != nil {
 		if s, ok := mmHunts[d.program.ID]; ok && (!s.ready(w, e) || w.freeBagSlots(e) < 2 || s.keeper(w) == nil) {
 			return assistReasonUnavailable, d.program.Purpose

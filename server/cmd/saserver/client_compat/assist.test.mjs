@@ -4800,3 +4800,21 @@ test("MM refreshes on fare payment and disband even if landing preceded disband"
   }
   assert.equal(requests, 3);
 });
+
+test("Haru continues one native leg at a time and keeps manual exchanges unarmed", () => {
+  const rows = ["capture:74", "capture:191", "s2-97af12c2955a", "doctor-haru-exit",
+    "doctor-abu-10001", "doctor-abu-10005", "doctor-abu-10006"].map(id => ({id, native:true, title:id}));
+  const pick = script => taskChoices(rows, [{group:"doctor", script, hint:"核对第2栏"}]).find(g => g.handoff === "doctor");
+  for (const {id} of rows) {
+    const g = pick(id);
+    assert.equal(g.title, "恐龙博士 · 按进度继续");
+    assert.deepEqual([...g.choices.keys()], [id]);
+    assert.equal(g.target, id);
+  }
+  for (const script of ["", undefined, "missing"]) {
+    assert.equal(pick(script).target, "");
+    assert.equal(pick(script).choices.size, 0);
+    assert.match(pick(script).hint, /第2栏/);
+  }
+  assert.ok(!taskChoices(rows).some(g => g.handoff === "doctor"));
+});

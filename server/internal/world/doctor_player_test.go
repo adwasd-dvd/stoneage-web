@@ -18,7 +18,9 @@ import (
 
 // The fixture starts after the first assignment with travel and healing
 // supplies. All subsequent map changes, captures and levels are earned.
-func TestDoctorPlayerJourney(t *testing.T) {
+func TestDoctorPlayerJourney(t *testing.T) { testDoctorPlayerJourney(t, false) }
+func TestDoctorContinue(t *testing.T)      { testDoctorPlayerJourney(t, true) }
+func testDoctorPlayerJourney(t *testing.T, journey bool) {
 	pack, path := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if pack == "" || path == "" {
 		t.Skip("requires fishing and script packs")
@@ -58,10 +60,12 @@ func TestDoctorPlayerJourney(t *testing.T) {
 	w.Do(func() {
 		w.now = func() time.Time { return now }
 		// A previously trained, eligible pet sits behind the free capture slot.
-		old := petFromFighter(enemyFighter(w, enemyOfTemp(t, g, 191), 31, 15), c.ID)
-		old.FreeName = "旧贝"
-		w.players[id].pets.Pets[PetSlots-1] = old
-		w.petsChanged(w.players[id])
+		if !journey {
+			old := petFromFighter(enemyFighter(w, enemyOfTemp(t, g, 191), 31, 15), c.ID)
+			old.FreeName = "旧贝"
+			w.players[id].pets.Pets[PetSlots-1] = old
+			w.petsChanged(w.players[id])
+		}
 		w.rnd = rand.New(rand.NewPCG(1304, 1))
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Error(err)
@@ -69,7 +73,9 @@ func TestDoctorPlayerJourney(t *testing.T) {
 		}
 		e = w.players[id]
 		w.face(e, n)
-		e.setEventDone(15)
+		if !journey {
+			e.setEventDone(15)
+		}
 		e.char.Level, e.char.Charm = 120, 100
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 100
 		e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -87,6 +93,42 @@ func TestDoctorPlayerJourney(t *testing.T) {
 		t.Fatal("setup")
 	}
 	cl.take()
+	reload := func() {
+		<-w.Leave(id, cl)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("reload save")
+		}
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		e = w.players[id]
+		cl.take()
+	}
+	if journey {
+		// The first capture is replayed by TestDoctorTrail. Carry that qualifying pet
+		// through both real requests and hand-ins here, without granting event bits.
+		first, _ := exTalk(w, cl, id, n)
+		if first == nil || first.Seq != seqExReqMain {
+			t.Fatal("missing first request")
+		}
+		exFinish(w, cl, id, n, first)
+		if !e.eventNow(15) {
+			t.Fatal("not accepted first")
+		}
+		givePet(t, w, id, g.Battle.Enemies[173], 15)
+		offer, _ := exTalk(w, cl, id, n)
+		if offer == nil || !strings.Contains(offer.Text, "鲁尼帖斯") {
+			t.Fatal("missing first offer")
+		}
+		exFinish(w, cl, id, n, offer)
+		reload()
+		w.face(e, n)
+		if k, msg := w.doctorJourney(e); !e.eventDone(15) || k != "" || !strings.Contains(msg, "接取贝鲁卡") {
+			t.Fatal("second request", k, msg)
+		}
+	}
 	req, _ := exTalk(w, cl, id, n)
 	if req == nil || req.Seq != seqExReqMain {
 		t.Fatal("missing request")
@@ -162,6 +204,20 @@ func TestDoctorPlayerJourney(t *testing.T) {
 		if !ok {
 			t.Fatal("missing catalog")
 		}
+		if journey {
+			found := false
+			for _, h := range catalog.Handoffs {
+				if h.Group == "doctor" {
+					found = true
+					if h.Script != key {
+						t.Fatalf("want %s got %+v", key, h)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("missing handoff")
+			}
+		}
 		listed := false
 		for _, row := range catalog.Scripts {
 			if row.ID == key {
@@ -200,8 +256,12 @@ func TestDoctorPlayerJourney(t *testing.T) {
 			t.Fatalf("flight %d at %d", item, e.floor)
 		}
 	}
-	for _, leg := range doctorExitTrail {
-		walk(leg.floor, leg.x, leg.y, leg.to)
+	if journey {
+		run(doctorExit)
+	} else {
+		for _, leg := range doctorExitTrail {
+			walk(leg.floor, leg.x, leg.y, leg.to)
+		}
 	}
 	fly(13071, 3300)
 	slot := e.pets.free()
@@ -211,9 +271,25 @@ func TestDoctorPlayerJourney(t *testing.T) {
 		t.Fatal("missing wild baby")
 	}
 	t.Log("caught", p.TempNo, p.Level, battles, attempts)
+	if journey {
+		reload()
+		p = w.petAt(e, slot)
+		if k, msg := w.doctorJourney(e); p == nil || p.TempNo != 191 || k != "" || !strings.Contains(msg, "回渔村") {
+			t.Fatal("catch resume", k, msg)
+		}
+	}
 	fly(13062, 2000)
+	camp := 0
 	for _, leg := range doctorTrail {
-		walk(leg.floor, leg.x, leg.y, leg.to)
+		if !journey {
+			walk(leg.floor, leg.x, leg.y, leg.to)
+		} else if leg.area != 0 {
+			run(doctorCamps[camp].id)
+			camp++
+			if id, _ := w.doctorJourney(e); id != "" {
+				t.Fatal("must wait at camp", id)
+			}
+		}
 		if leg.area == 0 {
 			continue
 		}
@@ -239,6 +315,13 @@ func TestDoctorPlayerJourney(t *testing.T) {
 			t.Fatal("failed to train")
 		}
 		w.PetState(id, slot, "rest")
+		if journey && leg.level == 20 {
+			reload()
+			p = w.petAt(e, slot)
+			if p == nil || p.Level < 20 {
+				t.Fatal("lost trainee")
+			}
+		}
 	}
 	fly(13062, 2000)
 	run(doctorReturn)
@@ -281,8 +364,11 @@ func TestDoctorPlayerJourney(t *testing.T) {
 	}
 	w.Enter(saved, cl)
 	e = w.players[id]
+	if k, msg := w.doctorJourney(e); k != "" || !strings.Contains(msg, "完成") {
+		t.Fatal("finished", k, msg)
+	}
 	old := w.petAt(e, PetSlots-1)
-	if old == nil || old.TempNo != 191 || old.Level != 31 || old.FreeName != "旧贝" {
+	if !journey && (old == nil || old.TempNo != 191 || old.Level != 31 || old.FreeName != "旧贝") {
 		t.Fatal("lost pre-existing pet")
 	}
 	t.Log("round trip encounters including escapes", battles)

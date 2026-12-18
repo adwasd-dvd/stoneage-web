@@ -252,6 +252,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withMMCaveRoads(programs)
 	programs = w.withDanaPractice(programs)
 	programs = w.withRedPractice(programs)
+	programs = w.withDoctorWalks(programs)
 	programs = w.withMarefiaHunts(programs)
 	programs = w.withMengWalks(programs)
 	programs = w.withMarlonWalks(programs)
@@ -281,7 +282,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	}
 	for _, p := range programs {
 		// Residents reach this spot through their own risk-scored practice bid.
-		if mmPracticeWalk(p.ID) || p.ID == mmSocketWalk {
+		if doctorWalk(p.ID) || mmPracticeWalk(p.ID) || p.ID == mmSocketWalk {
 			continue
 		}
 		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
