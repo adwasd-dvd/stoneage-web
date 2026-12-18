@@ -1470,10 +1470,12 @@ func stageFord(w *World, e *entity, ret int) {
 			e.inv[i] = nil
 		}
 	}
-	for _, id := range []int{13065, ret, 1513} {
-		if id != 13065 || !w.hasItem(e, 13065) {
-			w.addItem(e.inv, w.newItem(w.game.Items[id]))
-		}
+	// The return leg can also require 13065. Only reuse the outbound feather.
+	if !w.hasItem(e, 13065) {
+		w.addItem(e.inv, w.newItem(w.game.Items[13065]))
+	}
+	for _, id := range []int{ret, 1513} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
 	}
 	for range 17 {
 		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
