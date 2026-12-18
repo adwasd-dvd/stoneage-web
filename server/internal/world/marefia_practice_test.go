@@ -2401,7 +2401,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 
 	w.Do(func() { stageFinalPractice(t, w, w.players[id]); w.Rules.EncounterRate = 0 })
 	use(13067)
-	w.Do(func() { w.players[id].pets.Pets[0].FreeName = "*MM" })
+	w.PetRename(id, 0, "*MM")
 	runStep(mmFinalWalk, 30005)
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
 	<-w.Leave(id, cl)
@@ -2413,7 +2413,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[id]
-		if e.floor != 30005 || w.hasItem(e, 13067) || w.countItem(e, 13065) != 1 {
+		if e.pets.Pets[0] == nil || e.pets.Pets[0].FreeName != "*MM" || e.floor != 30005 || w.hasItem(e, 13067) || w.countItem(e, 13065) != 1 {
 			t.Error("lost fifth floor stop")
 		}
 	})
