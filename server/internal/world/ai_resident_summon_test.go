@@ -323,8 +323,13 @@ func TestPartySummonSparringFlagOnCreatesJoinsAndRecalls(t *testing.T) {
 		if len(w.aiActors.sparring) != summonSparringMax {
 			t.Fatal("released sparring residents must linger for their human first")
 		}
+		w.aiActors.sparring[0].resident.decision.pending = &residentDecisionPending{asked: true, replied: true, metered: true}
+		w.residentDecisionStats().ModelMetered++
 		*now = now.Add(summonSparringLinger)
 		w.tickSummonSparring(*now)
+		if w.residentDecisionStats().MeteredReplies != (residentMeteredReplies{DroppedAfterDelivery: 1}) {
+			t.Error("recall must retire a delivered decision reply once")
+		}
 		if len(w.aiActors.sparring) != 0 || w.aiActors.summons.SparringRecalled != 2 {
 			t.Fatal("sparring residents must be recalled once the linger period ends")
 		}

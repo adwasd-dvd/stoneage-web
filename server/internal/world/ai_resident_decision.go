@@ -793,6 +793,18 @@ type ResidentDecisionOutcomeStat struct {
 	ScorePerHour        float64 `json:"score_per_hour"`
 }
 
+// residentMeteredReplies partitions ModelMetered by terminal disposition.
+// The remainder is delivered but still awaiting a decision. A timeout before
+// delivery retires the question, so its eventual callback is stale only.
+type residentMeteredReplies struct {
+	StaleAtCallback      uint64 `json:"stale_at_callback"`
+	DroppedAfterDelivery uint64 `json:"dropped_after_delivery"`
+	Invalid              uint64 `json:"invalid"`
+	Late                 uint64 `json:"late"`
+	Applied              uint64 `json:"applied"`
+	NotApplied           uint64 `json:"not_applied"`
+}
+
 // ResidentDecisionStats is the aggregate marker for the dashboard. Counts only.
 type ResidentDecisionStats struct {
 	TrainingBySource residentTrainingSources `json:"training_by_source,omitzero"`
@@ -807,6 +819,7 @@ type ResidentDecisionStats struct {
 	ModelUnavailable uint64                  `json:"model_unavailable"`
 	ModelTimeout     uint64                  `json:"model_timeout"`
 	ModelMetered     uint64                  `json:"model_metered"`
+	MeteredReplies   residentMeteredReplies  `json:"metered_replies,omitzero"`
 	InputTokens      uint64                  `json:"input_tokens"`
 	OutputTokens     uint64                  `json:"output_tokens"`
 	Exhausted        uint64                  `json:"exhausted"`
@@ -1090,6 +1103,7 @@ type residentDecisionPending struct {
 	nextTry time.Time
 	asked   bool
 	replied bool
+	metered bool
 	// repliedAt is the game time the reply was delivered to the world.
 	repliedAt         time.Time
 	reply             actorDecision
@@ -1259,7 +1273,11 @@ func (w *World) residentDecisionHasPlan(e *entity) bool {
 // as an assist task. The reply is ignored when it arrives.
 func (w *World) dropResidentDecisionQuestion(e *entity) {
 	if e.aiActor != nil && e.aiActor.resident != nil {
-		e.aiActor.resident.decision.pending = nil
+		dp := &e.aiActor.resident.decision
+		if dp.pending != nil && dp.pending.metered {
+			w.residentDecisionStats().MeteredReplies.DroppedAfterDelivery++
+		}
+		dp.pending = nil
 	}
 }
 
@@ -1279,6 +1297,7 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 		return false, false
 	}
 	if !dp.episode.Equal(c.since) {
+		w.dropResidentDecisionQuestion(e)
 		*dp = residentDecisionPoint{episode: c.since, active: dp.active, sequence: dp.sequence, unavailable: dp.unavailable, experience: dp.experience}
 	}
 	if dp.pending != nil {
@@ -1381,21 +1400,21 @@ func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time
 	dp := &e.aiActor.resident.decision
 	pending := dp.pending
 	if pending.pace > 0 && pending.pace != w.residentIdleSpeed(now) {
-		dp.pending = nil
+		w.dropResidentDecisionQuestion(e)
 		return false
 	}
 	// A queued answer is tied to its original life and candidate conditions.
 	if pending.experienceContext.goal != "" && (pending.replied || !now.Equal(pending.started) &&
 		(now.Sub(pending.started) >= residentDecisionModelTimeout || !pending.asked && !now.Before(pending.nextTry))) {
 		if !w.residentLedgerExperienceEnabled() || pending.experienceLife != residentExperienceLifeOf(e) {
-			dp.pending = nil
+			w.dropResidentDecisionQuestion(e)
 			return false
 		}
 		fresh := *pending
 		fresh.diag = w.diagnoseResidentTraining(e, c.reason)
 		fresh.options = w.residentDecisionCandidates(e, fresh.diag, now)
 		if len(fresh.options) == 0 || w.residentExperienceContext(e, &fresh) != pending.experienceContext {
-			dp.pending = nil
+			w.dropResidentDecisionQuestion(e)
 			return false
 		}
 		// Preserve the model's choice by ID but run the current closure.
@@ -1412,8 +1431,14 @@ func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time
 			stats.ModelBudget++
 		case "invalid":
 			stats.ModelInvalid++
+			if pending.metered {
+				stats.MeteredReplies.Invalid++
+			}
 		case "timeout":
 			stats.ModelTimeout++
+			if pending.metered {
+				stats.MeteredReplies.Late++
+			}
 		}
 		return w.executeResidentDecision(e, c, now, pending, best, "fallback", cause)
 	}
@@ -1512,12 +1537,16 @@ func (w *World) askResidentDecisionModel(e *entity, pending *residentDecisionPen
 				stats.InputTokens += usage.Input
 				stats.OutputTokens += usage.Output
 			}
-			if p.entity != e {
-				return
+			if p.entity == e {
+				p.planning = false
+				if current := e.aiActor.resident.decision.pending; current != nil && current.sequence == sequence {
+					current.replied, current.reply, current.repliedAt = true, d, w.now()
+					current.metered = usage.Reported
+					return
+				}
 			}
-			p.planning = false
-			if current := e.aiActor.resident.decision.pending; current != nil && current.sequence == sequence {
-				current.replied, current.reply, current.repliedAt = true, d, w.now()
+			if usage.Reported {
+				stats.MeteredReplies.StaleAtCallback++
 			}
 		})
 	}()
@@ -1532,6 +1561,9 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 	var experience *residentExperienceAttempt
 	if w.residentLedgerExperienceEnabled() {
 		if pending.executed || slices.Contains(dp.tried, opt.ID) {
+			if source == "model" && pending.metered && !pending.executed {
+				w.residentDecisionStats().MeteredReplies.DroppedAfterDelivery++
+			}
 			return false
 		}
 		pending.executed = true
@@ -1596,6 +1628,13 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		stats.Rule++
 	case "model":
 		stats.Model++
+		if pending.metered {
+			if applied {
+				stats.MeteredReplies.Applied++
+			} else {
+				stats.MeteredReplies.NotApplied++
+			}
+		}
 	case "experience":
 	default:
 		stats.Fallback++
