@@ -267,6 +267,10 @@ func (w *World) startResidentSupply(e *entity, gearSelected bool) bool {
 	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	// Keep the selected Phoenix trip's ticket budget out of optional gear.
+	if gearDue && !gearSelected && now.Before(r.intent.Until) && w.shinkuDepartureReady(e, residentSelectedBid(r.intent)) {
+		gearDue = false
+	}
 	// Give a ready resident a chance to compare the trip before optional
 	// equipment shopping takes it away from the village ticket counter.
 	if gearDue && !gearSelected && e.floor == fishingVillage && e.eventDone(4) && !e.eventDone(31) &&

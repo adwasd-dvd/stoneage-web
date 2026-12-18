@@ -84,6 +84,20 @@ func (w *World) setResidentIntent(e *entity, goal, reason string) bool {
 	return w.setResidentIntentRanking(e, goal, reason, nil, nil)
 }
 
+func (w *World) shinkuDepartureReady(e *entity, bid residentBid) bool {
+	if bid.Goal != "quest" || bid.Quest != "shinku-cave" || e.floor != fishingVillage ||
+		!e.eventNow(40) || w.hasItem(e, 2706) || w.now().Before(e.aiActor.resident.nextPetQuest) ||
+		w.residentQuestFeatherCount(e, "feather:3300") == 0 {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + bid.Quest)
+	if !ok {
+		return false
+	}
+	_, ready := w.residentQuestTravelQuote(e, plan)
+	return ready
+}
+
 func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking *[13]residentBid, state *residentDecisionState) bool {
 	r := e.aiActor.resident
 	if r == nil || ranking == nil && !slices.Contains(w.residentOptions(e), goal) || r.returning && goal != "rest" {
@@ -100,6 +114,10 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 	duration := 4 * time.Minute
 	if ranking != nil {
 		duration = 30 * time.Second
+		// One bounded window for the walk to the feather counter and departure.
+		if goal == "quest" && w.shinkuDepartureReady(e, ranking[0]) {
+			duration = 2 * time.Minute
+		}
 	}
 	after := ""
 	if goal == "craft" && ranking != nil && residentSelectedBid(residentIntent{Goal: goal, Ranking: ranking}).Recipe == wellAxe {
