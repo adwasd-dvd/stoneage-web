@@ -188,7 +188,7 @@ func sceneryLevel(id string) int {
 		return 60
 	case mmDoor, mmDoorFull:
 		return 65
-	case "s2-43befbcd4f6b":
+	case mmPool:
 		return 75
 	default:
 		if level := kinzoCrossing(id); level != 0 {

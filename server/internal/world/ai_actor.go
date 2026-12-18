@@ -750,6 +750,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		r.forestTalk, r.qinuiTalk = sceneryTalk{}, sceneryTalk{}
 		r.quarryTalk, r.doorTalk = sceneryTalk{}, sceneryTalk{}
 		r.mineTalk = sceneryTalk{}
+		r.poolTalk = sceneryTalk{}
 		r.kinzoTalk = [2]sceneryTalk{}
 		r.sceneryWakeFloor = 0
 		if stop := r.sceneryStop(floor); stop.talk != nil && floor == c.Floor && stop.near(c.X, c.Y) && stop.near(x, y) && (x != stop.x || y != stop.y) {
