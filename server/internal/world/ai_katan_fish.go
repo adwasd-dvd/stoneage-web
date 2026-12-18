@@ -184,6 +184,8 @@ func (w *World) stepKatanRequest(e *entity) bool {
 		e.aiActor.resident.nextPetQuest = w.now().Add(time.Minute)
 		return false
 	}
+	r := e.aiActor.resident
+	r.intent.Until, r.nextIntent = w.now(), w.now()
 	w.recordAIProfile(e.aiActor, "卡坦委托", "先找加格和邦恩吉，各练到 25 级")
 	w.saveProgress(e)
 	return true
