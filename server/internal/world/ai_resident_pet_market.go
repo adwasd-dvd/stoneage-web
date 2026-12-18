@@ -79,6 +79,10 @@ func (w *World) residentPetRoleUsable(e *entity, p *Pet) int {
 }
 
 func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
+	return w.residentPetSlotProtected(e, slot) || e.pets.Pets[slot].Owner != e.char.ID
+}
+
+func (w *World) residentPetSlotProtected(e *entity, slot int) bool {
 	// Keep both pairs through practice and until the collector's last
 	// exchange. This guard is also used for fusion and storage candidates.
 	if p := e.pets.Pets[slot]; isResident(e) && katanProspect(p) && e.eventNow(35) && !e.eventDone(35) {
@@ -95,7 +99,7 @@ func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
 	}
 	p := e.pets.Pets[slot]
 	return p == nil || p.incubating() || p.CommissionID != 0 || slot == 0 || slot == e.pets.Battle || slot == e.pets.Ride ||
-		e.pets.Standby&(1<<slot) != 0 || p.Owner != e.char.ID || p.HP <= 0 || p.Away || p.Guard ||
+		e.pets.Standby&(1<<slot) != 0 || p.HP <= 0 || p.Away || p.Guard ||
 		p.EventPet || p.MailItem != nil || len(p.Items) != 0 || p.FreeName != "" ||
 		strings.HasPrefix(p.Name, "*") || p.LimitLevel > 0 || p.TempNo == transPetRebel || p.TempNo == transPetRebl2 ||
 		p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) ||
