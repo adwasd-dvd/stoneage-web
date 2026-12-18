@@ -1142,8 +1142,17 @@ func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, titl
 		f := b.Filler
 		if quest == "" || gap.Need <= e.char.Gold || !b.earnStartUntil.IsZero() || b.earnQuest != "" ||
 			b.Bid.Goal != "script" || b.Bid.Script != p.ID || w.aiActors.scripts[p.ID] != p ||
-			f == nil || f.Bid.Goal != "forage" || b.filling(now) || !f.Frame.Resumable ||
-			f.Frame.Entry != 0 || f.Frame.Key != key || r.freightAccount.ReturnClerk != 0 || residentHasFreight(e) {
+			r.freightAccount.ReturnClerk != 0 || residentHasFreight(e) {
+			return
+		}
+		if f == nil {
+			// A restart can fall between the quote and the first funding
+			// search. Never adopt a paused script as a preflight order.
+			if b.Fill || l.find(residentTierShort, key) != nil || !now.Before(goal.Until) {
+				return
+			}
+		} else if f.Bid.Goal != "forage" || b.filling(now) || !f.Frame.Resumable ||
+			f.Frame.Entry != 0 || f.Frame.Key != key {
 			return
 		}
 		b.NeedGold, b.Detail = gap.Need, residentLedgerShort(gap.Detail)
