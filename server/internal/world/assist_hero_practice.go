@@ -139,6 +139,9 @@ func residentActivityHandIn(e *entity, plan activities.Plan, step activities.Ste
 		return nil
 	}
 	_, pet := activityPracticePet(e, enemy)
+	if !residentHeroRecruit(e, pet) {
+		return nil
+	}
 	return pet
 }
 

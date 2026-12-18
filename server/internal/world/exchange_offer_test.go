@@ -202,9 +202,10 @@ func TestExchangeCrossesDawn(t *testing.T) {
 
 func TestExchangeResidentHandIn(t *testing.T) {
 	p := &entity{aiActor: &aiActorProfile{resident: &aiResident{}}, pets: &petBag{Ride: -1, Battle: -1}}
+	p.char.ID = 51
 	p.setEventNow(64)
 	p.setEventNow(56)
-	pet := &Pet{TempNo: 719, EnemyID: heroDioEnemy, Level: 30}
+	pet := &Pet{HeroRecruit: 56, Owner: p.char.ID, TempNo: 719, EnemyID: heroDioEnemy, Level: 30}
 	p.pets.Pets[1] = pet
 	plan, _ := playerAssistPlan("quest:hero-water-stone")
 	step := activities.Step{Phase: "submit", Target: activities.Route{Action: "exchange", NPC: "poru/team02"}}
@@ -230,6 +231,9 @@ func TestExchangeResidentHandIn(t *testing.T) {
 	pet.CommissionID = 0
 	other := *pet
 	p.pets.Pets[2] = &other
+	if offer.safeResidentHandIn(p) {
+		t.Fatal("second matching recruit after preview")
+	}
 	if residentActivityHandIn(p, plan, step) != nil {
 		t.Fatal("ambiguous recruit")
 	}

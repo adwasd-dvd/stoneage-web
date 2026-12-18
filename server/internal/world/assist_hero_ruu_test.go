@@ -278,6 +278,9 @@ func TestHeroRuuTrainingResumesOverNativeMineReturn(t *testing.T) {
 					w.addItem(e.inv, w.newItem(game.Items[item]))
 				}
 				pet := w.petFromEnemy(game.Battle.Enemies[1483])
+				if resident {
+					pet.HeroRecruit, pet.Owner = 55, e.char.ID
+				}
 				pet.Level = 6
 				w.addPet(e, pet)
 				if resident {
@@ -412,6 +415,7 @@ func TestResidentHeroWaterStoneTitanRechecksSpareCertificate(t *testing.T) {
 		e.setEventNow(64)
 		e.setEventNow(55)
 		ruu := w.petFromEnemy(game.Battle.Enemies[1483])
+		ruu.HeroRecruit, ruu.Owner = 55, e.char.ID
 		ruu.Level = 30
 		w.addPet(e, ruu)
 		w.addItem(e.inv, w.newItem(game.Items[2474]))

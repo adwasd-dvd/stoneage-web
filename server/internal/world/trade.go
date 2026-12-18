@@ -432,6 +432,7 @@ func giveTradePets(bag *petBag, owner int64, pets []*Pet) {
 		}
 		copy := *p
 		copy.Owner = owner
+		copy.HeroRecruit = 0 // A trade transfers ownership, never a quest hand-in authorization.
 		bag.Pets[slot] = &copy
 	}
 }
