@@ -1,0 +1,90 @@
+package world
+
+import (
+	"strings"
+	"testing"
+
+	"sa/server/internal/proto"
+)
+
+func TestMarefiaKelMedicine(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
+	loadSealLibrary(t, w, false)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 4000, 94, 60, 0)
+		w.Rules.EncounterRate = 0
+		m := e.pets.Pets[0]
+		m.Level, m.LimitLevel = 30, 35
+		w.healPets(e)
+		w.publishPets(e)
+		e.char.Gold = 14099
+		if a, _ := w.kelMedicine(e); a.ID != "" {
+			t.Error("travel funds")
+		}
+		e.char.Gold = 13499
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "还差 1 石币") {
+			t.Error(h)
+		}
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13063])})
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "先取出") {
+			t.Error(h)
+		}
+		e.char.Pool = ""
+		i := w.addItem(e.inv, w.newItem(g.Items[13061]))
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "缺 2 根加加") {
+			t.Error(h)
+		}
+		e.inv[i] = nil
+		e.char.Gold = 14100
+		if step, h := w.marefiaJourney(e); step != mmKelMedicine || !strings.Contains(h, "12 份") {
+			t.Error(step, h)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	start := func(n int) {
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: mmKelMedicine, GoldLimit: n, ConfirmGold: n > 0})
+	}
+	for _, v := range []int{0, 599, 601} {
+		start(v)
+		w.Do(func() {
+			if w.players[id].assistTask != nil {
+				t.Error("consent", v)
+			}
+		})
+	}
+	for _, s := range []struct{ cost, floor, item, n, cash int }{{600, 4005, 0, 0, 14100}, {600, 0, 1501, 12, 13500}, {0, 0, 0, 0, 13500}} {
+		start(s.cost)
+		w.Do(func() {
+			e := w.players[id]
+			if e.assistTask == nil {
+				t.Error("start", s, e.floor)
+				return
+			}
+			runHuntTest(t, w, e, s.floor, s.item, s.n)
+			if e.char.Gold != s.cash {
+				t.Error("charge", s, e.char.Gold)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if step, h := w.marefiaJourney(e); step != mmKelStock || e.floor != 4000 || w.countItem(e, 1501) != 12 || e.char.Gold != 13500 {
+			t.Error(step, h, e.floor, e.char.Gold)
+		}
+	})
+}

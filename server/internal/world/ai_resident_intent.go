@@ -230,11 +230,11 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	// A cap raise invalidates the previous scenery bid. A spent ticket
 	// and the end of the approach likewise hand control back to the planner.
 	if (e.floor == 4000 || e.floor == 20301) && (r.intent.Goal == "pet" || r.intent.Goal == "explore" || r.intent.Goal == "train") && residentSelectedBid(r.intent).marefiaLeg != mmKelFeather {
-		if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather || leg == mmKelStock && residentSelectedBid(r.intent).marefiaLeg != mmKelStock {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather || (leg == mmKelStock || leg == mmKelMedicine) && residentSelectedBid(r.intent).marefiaLeg != leg {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
-	if b := residentSelectedBid(r.intent); e.floor == 1000 && (b.marefiaLeg == mmKelFeather || b.marefiaLeg == mmKelStock) {
+	if b := residentSelectedBid(r.intent); e.floor == 1000 && (b.marefiaLeg == mmKelFeather || b.marefiaLeg == mmKelStock) || (e.floor == 4000 || e.floor == 1000) && b.marefiaLeg == mmKelMedicine {
 		r.intent.Until, r.nextIntent = now, now
 	}
 	b := residentSelectedBid(r.intent)
@@ -880,6 +880,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}
 			case mmPoruReturn:
 				reason = "下机后直接带一代 MM 去波拉岛练宠点"
+			case mmKelMedicine:
+				a, _ := w.kelMedicine(e)
+				reason = a.Purpose
 			case mmKelStock:
 				a, _ := w.kelEntry(e)
 				reason = a.Purpose
@@ -961,6 +964,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
 				bid.marefiaLeg = leg
+				if leg == mmKelMedicine {
+					a, _ := w.kelMedicine(e)
+					bid.marefiaCost = a.GoldBudget
+				}
 				if leg == mmKelStock {
 					a, q := w.kelEntry(e)
 					bid.practiceFeather, bid.marefiaCost = q.flight, a.GoldBudget

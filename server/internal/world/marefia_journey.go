@@ -127,6 +127,10 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 			id, hint := w.fordHint(e, m)
 			return id, progress + hint
 		case kelReturnStage(e, m):
+			progress += w.kelShortage(e, m)
+			if a, _ := w.kelMedicine(e); a.ID != "" {
+				return a.ID, progress + a.Purpose
+			}
 			if a, _ := w.kelEntry(e); a.ID != "" {
 				return a.ID, progress + a.Purpose
 			}

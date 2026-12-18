@@ -19,6 +19,13 @@ type kelOrder struct {
 	landed bool
 }
 
+func (q kelOrder) slots() int {
+	if q.flight != nil {
+		return q.jaja
+	}
+	return q.jaja + 1
+}
+
 func (q kelOrder) cost() int {
 	cost := (q.jaja + 1) * 2000
 	if !q.landed && q.flight == nil {
@@ -62,6 +69,14 @@ func (w *World) kelGood(id int) residentSupplyPurchase {
 }
 
 func (w *World) kelOrder(e *entity) (kelOrder, bool) {
+	q, ok := w.kelOrderForTrip(e)
+	if ok && isResident(e) && w.residentRecoverySlotFor(e, true, false, 1) < 0 {
+		return kelOrder{}, false
+	}
+	return q, ok
+}
+
+func (w *World) kelOrderForTrip(e *entity) (kelOrder, bool) {
 	var q kelOrder
 	if e.floor != 4000 && e.floor != 200 && e.floor != 3000 && e.floor != 1000 || e.inv == nil || e.pets == nil || !e.eventDone(70) || !w.hasItem(e, 19624) {
 		return q, false
@@ -70,7 +85,7 @@ func (w *World) kelOrder(e *entity) (kelOrder, bool) {
 	if block != "" || !kelReturnStage(e, m) || m.LimitLevel != 35 || m.EnemyID != 1479 || w.kelFlightBlocked(e) || w.groundMarefia(e) || w.kaluHealthBlock(e) != "" || w.hasItem(e, 13061) || w.importedAssistRoutes[mmKelReturn].script == nil {
 		return q, false
 	}
-	if isResident(e) && (e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentRecoverySlotFor(e, true, false, 1) < 0) {
+	if isResident(e) && (e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle)) {
 		return q, false
 	}
 	q.pet, q.landed, q.jaja = m, e.floor == 1000, 2
@@ -93,11 +108,7 @@ func (w *World) kelOrder(e *entity) (kelOrder, bool) {
 			return q, false
 		}
 	}
-	need := q.jaja
-	if q.flight == nil {
-		need++
-	}
-	if w.freeBagSlots(e) < need || !q.landed && !w.aiWalkable(1000, 92, 99) {
+	if w.freeBagSlots(e) < q.slots() || !q.landed && !w.aiWalkable(1000, 92, 99) {
 		return q, false
 	}
 	cash := e.char.Gold
@@ -243,4 +254,54 @@ func (w *World) stepKelStock(e *entity, t *playerAssistTask) {
 	case 13061:
 		w.finishPlayerAssistTask(e, "done", "已备好两轮羽毛，继续从萨村去柯尔克坑道。")
 	}
+}
+
+// Explain missing supplies without authorizing a different route or ticket.
+func (w *World) kelShortage(e *entity, m *Pet) string {
+	if !kelReturnStage(e, m) || m.EnemyID != 1479 || w.kelFlightBlocked(e) {
+		return ""
+	}
+	need := 1
+	if m.LimitLevel == 35 {
+		need = 2
+	}
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it != nil && it.ID == 13063 && !it.Merged && !it.QuestReward {
+			need = max(0, need-it.count())
+		}
+	}
+	if need > 0 && w.poolItemCount(e, activities.ContractItem{ID: 13063}) > 0 {
+		return "仓库有加加单人羽毛（13063），请先取出。"
+	}
+	if w.samugirPracticeTicket(e) >= 0 || m.LimitLevel == 40 {
+		if need > 0 {
+			return fmt.Sprintf("还缺 %d 根加加返程羽毛（13063），可在加加村（94,94）补齐，每根 2000 石币。", need)
+		}
+		return ""
+	}
+	if e.floor != 4000 && e.floor != 3000 && e.floor != 200 && e.floor != 1000 {
+		return ""
+	}
+	q, _ := w.kelOrderForTrip(e)
+	if q.pet == nil || q.landed && need > 0 {
+		return ""
+	}
+	if w.poolItemCount(e, activities.ContractItem{ID: 13061}) > 0 {
+		return "仓库有萨村单人羽毛（13061），请先取出。"
+	}
+	if !q.landed && q.flight == nil && w.poolItemCount(e, activities.ContractItem{ID: 13041}) > 0 {
+		return "仓库有萨村集体羽毛（13041），请先取出。"
+	}
+	slots := q.slots()
+	if slots > w.freeBagSlots(e) {
+		return fmt.Sprintf("备票需要 %d 个背包空格，请先整理背包。", slots)
+	}
+	cash := e.char.Gold
+	if isResident(e) {
+		cash = w.residentDiscretionaryGold(e)
+	}
+	if cash < q.cost() {
+		return fmt.Sprintf("两轮备票还差 %d 石币。", q.cost()-cash)
+	}
+	return ""
 }
