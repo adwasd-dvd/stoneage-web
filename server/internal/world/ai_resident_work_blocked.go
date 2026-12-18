@@ -625,6 +625,30 @@ func (b *residentWorkBlock) searchDue(g *residentEarnGoal, now time.Time) bool {
 		g.Until.Equal(b.earnStartUntil) && now.Before(g.Until)
 }
 
+// A sale on the way home can cross the fare target just before the nurse
+// takes payment. Only release a funded quest if the scheduled treatment
+// still leaves enough. This neither spends money nor extends either timer.
+func (w *World) residentGapReadyForRelease(e *entity, b *residentWorkBlock, now time.Time) bool {
+	if !w.residentWorkGapClosed(e, b) {
+		return false
+	}
+	r := e.aiActor.resident
+	if b.Reason != residentBlockGold || b.earnQuest == "" || !now.Before(b.earnStartUntil) ||
+		w.residentLedgerMode() != residentLedgerOn || !r.returning || r.clinicVisited || r.circuit == nil {
+		return true
+	}
+	for _, n := range w.floors[r.circuit.clinicFloor] {
+		if n.npc == nil || n.npc.Function != "WindowHealer" {
+			continue
+		}
+		hp, mp := w.residentClinicTreatment(e, n)
+		if (hp || mp) && e.char.Gold-healerCost(e, n, hp, mp) < b.NeedGold {
+			return false
+		}
+	}
+	return true
+}
+
 // releaseResidentWorkBlocks runs from observeResidentWorkLedger: it ends
 // blocks whose retry time came or whose gap closed, forgets old ones, notes a
 // switch to other work, and starts or keeps up fillers (mode on).
@@ -647,7 +671,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			// A ten-minute retry releases the block, not the longer savings
 			// goal. Observe late funding without extending the block or
 			// settling its filler and statistics a second time.
-			if now.Before(b.earnStartUntil) && w.residentWorkGapClosed(e, b) && w.residentLedgerMode() == residentLedgerOn {
+			if now.Before(b.earnStartUntil) && w.residentGapReadyForRelease(e, b, now) && w.residentLedgerMode() == residentLedgerOn {
 				if l.find(residentTierShort, b.Key) == nil && w.aiActors.scripts[b.Bid.Script] != nil {
 					frame := residentWorkFrame{Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
 					w.queueResidentGapResume(e, l, frame, now, b.Reason)
@@ -662,7 +686,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			i++
 			continue
 		}
-		if closed := w.residentWorkGapClosed(e, b); closed || !now.Before(b.RetryAfter) {
+		if closed := w.residentGapReadyForRelease(e, b, now); closed || !now.Before(b.RetryAfter) {
 			// Loot can be visible a tick before the gathering interpreter
 			// finishes. Bind the resume to the cooldown installed at settlement.
 			if closed && b.Filler != nil && r.script != nil && r.script.arrival != nil && r.script.arrival.item != 0 && b.Filler.Bid.Script == r.script.entryID {
