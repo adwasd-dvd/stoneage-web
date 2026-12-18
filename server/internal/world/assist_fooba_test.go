@@ -422,12 +422,11 @@ func TestFoobaFatherOneDose(t *testing.T) {
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: a.ID, ConfirmItems: a.MaterialIDs})
 	exChar(w, id, func(e *entity) {
-		for range 10 {
-			if e.assistTask == nil || e.assistTask.state != "running" {
-				break
-			}
-			w.advanceAssistTask(e, e.assistTask)
+		if e.assistTask == nil {
+			t.Error("missing hand-in")
+			return
 		}
+		runGemTest(t, w, e, 0)
 		if w.countItem(e, 2449) != 1 || countItem(e, 1264) != 1 {
 			t.Errorf("expected one dose left and one prize %v", residentScriptItemCounts(e))
 		}
