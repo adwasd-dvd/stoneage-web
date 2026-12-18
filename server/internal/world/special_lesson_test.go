@@ -184,6 +184,10 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		for i := range p.Skills {
 			p.Skills[i] = 1
 		}
+		if skill == 503 {
+			// A previously learned transformation must not block another trainer.
+			p.Skills[1] = 600
+		}
 		learn := w.stepResidentSpecialLesson
 		if skill == 602 {
 			learn = w.stepResidentHealingTrainer
@@ -193,6 +197,13 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 			t.Error("full bar")
 		}
 		p.Skills[0] = -1
+		if skill == 600 || skill == 602 {
+			p.Skills[2] = skill
+			if learn(e) || e.char.Gold != 140000 || p.Skills[0] != -1 {
+				t.Error("innate skill repurchased")
+			}
+			p.Skills[2] = 1
+		}
 		e.char.Gold = price - 1
 		if learn(e) {
 			t.Error("overspent")
