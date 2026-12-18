@@ -609,7 +609,11 @@ func (w *World) residentHuntEquipped(e *entity) bool {
 	pet := w.petAt(e, e.pets.Battle)
 	// A high level alone did not keep lightly equipped travellers
 	// alive in repeated fire encounters. Check the actual loadout.
-	if e.char.Level < 100 || pet == nil || pet.Level < 90 || pet.HP <= 0 || e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
+	return e.char.Level >= 100 && pet != nil && pet.Level >= 90 && pet.HP > 0 && w.residentHuntProtection(e)
+}
+
+func (w *World) residentHuntProtection(e *entity) bool {
+	if e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
 		return false
 	}
 	kit := w.residentTrainingLoadout(e)

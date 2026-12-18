@@ -469,7 +469,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				// A just-completed transfer may keep its chosen commission
 				// within the same half-point margin as scored advice.
 				if plan.ID == shellFlowerPlan && bid.value > 0 && e.floor == 2000 && w.northFlowerReady(e) && w.hasItem(e, 13061) && residentSelectedBid(r.intent).Quest == flowerDeparture {
-					bid.value += 0.5
+					// The transfer includes the walk to Yayoi. Keep its counter
+					// valuation on arrival, but report the actual walking time.
+					counter := *e
+					counter.x, counter.y = step.Target.At[0], step.Target.At[1]
+					bid.value = w.residentQuestOpportunity(&counter, plan, step, state).value + 0.5
 				}
 			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok || quote.goldGap != nil && w.canBidToEarn(e) {
 				bid, seconds = w.timedQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
@@ -599,7 +603,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bestQuestID = yamDeparture
 			bestQuest = residentChoice{"quest", "马祖送信后取寄放票飞到卡坦送斧", trip.value}
 		}
-	} else if a, v := w.residentYamTrip(e); v > bestQuest.value {
+	} else if a, v := w.residentYamTrip(e); v > bestQuest.value && !(bestQuestID == flowerDeparture && e.floor == 1400 && w.hasItem(e, 13061)) {
+		// North 34 needs the Samugir ticket after picking up the shell in Marina.
+		// The optional Yam return would spend it before the exchange.
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}

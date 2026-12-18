@@ -29,7 +29,8 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 	}
 	if !w.hasItem(e, 2474) || e.eventNow(9) || e.eventDone(9) || e.party != nil || e.bus != nil ||
 		!w.residentIslandQuestReady(e) || residentHasFreight(e) || w.automaticWarpBlocked(e) ||
-		!w.residentHuntEquipped(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: mengDeparture}) {
+		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: mengDeparture}) ||
+		!w.residentHuntEquipped(e) && !w.north34MengPrepared(e) {
 		return none
 	}
 	if _, n := sotProgress(e); n != 0 || !e.eventDone(38) && (e.eventNow(37) || e.eventDone(37) || w.hasItem(e, 2687)) {
@@ -89,11 +90,8 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 			return none
 		}
 	}
-	for _, pos := range [][3]int{{100, 472, 297}, {11107, 22, 41}} {
-		n := w.mineNPC(&entity{floor: pos[0]}, pos[1], pos[2], mengNPCs[pos])
-		if n == nil || !w.npcEnemyValid(n) || w.guardAttackRisk(e, n, "梦德") != "" {
-			return none
-		}
+	if !w.mengGuardsReady(e, false) {
+		return none
 	}
 	trip := southDeparturePlan{value: v}
 	if need != 0 {
