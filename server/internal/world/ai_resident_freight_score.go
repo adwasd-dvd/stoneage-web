@@ -73,6 +73,14 @@ func (w *World) settleResidentFreightAccount(e *entity) {
 	if account.Started != 0 {
 		elapsed = int(now.Sub(time.Unix(0, account.Started)).Seconds())
 	}
+	// A short local delivery is evidence for the next village retry,
+	// not a permanent change to flight pricing or the saved road average.
+	if !account.LongRoute && (account.Cargo == fishingFreight.cargo || account.Cargo == samugirFreight.cargo) {
+		r.recentFreightAt, r.recentFreightLeg = time.Time{}, 0
+		if account.Travel == 0 && net > 0 && elapsed > 0 && elapsed < 8*60 {
+			r.recentFreightAt, r.recentFreightLeg = now, time.Duration(elapsed)*time.Second
+		}
+	}
 	if account.Travel == 0 && net > 0 && elapsed >= 8*60 && elapsed <= 35*60 {
 		if r.freightRoadSeconds == 0 {
 			r.freightRoadSeconds = elapsed

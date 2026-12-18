@@ -178,6 +178,8 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 }
 func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t, false, "delayed") }
 
+func TestResidentFreightRoadDelay(t *testing.T)      { testFreightHero(t, false, "road-delay") }
+func TestResidentFreightAfterRoadSale(t *testing.T)  { testFreightHero(t, false, "road-sale") }
 func TestResidentFreightAfterModelSale(t *testing.T) { testFreightHero(t, false, "after-sale") }
 
 func TestResidentFreightPartialAfterForage(t *testing.T) { testFreightHero(t, false, "partial") }
@@ -190,7 +192,9 @@ func TestResidentFreightReselectedAfterExpiry(t *testing.T) { testFreightHero(t,
 
 func testFreightHero(t *testing.T, earnShell bool, timing string) {
 	t.Helper()
-	afterSale := timing == "after-sale"
+	slow := timing == "road-delay"
+	road := timing == "road-sale" || slow
+	afterSale := timing == "after-sale" || road
 	auto := timing == "autonomous" || afterSale
 	partial := timing == "partial" || auto
 	wantStarted, wantFinal := uint64(1), 3692
@@ -333,10 +337,60 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				if w.forageFreightBid(e, b, *now, false).Goal != "" {
 					t.Fatal("interrupted uncredited hunt")
 				}
-				before := e.char.Gold
-				e.char.Gold += 10
-				w.noteHuntFunding(e, b, before, false)
-				w.allowQuestHunt(e)
+				if road {
+					// Enter the market on a normal two-slot bag shortfall.
+					for range 5 {
+						w.addItem(e.inv, w.newItem(game.Items[1612]))
+					}
+					for w.freeBagSlots(e) > 1 {
+						protected := w.newItem(game.Items[11899])
+						protected.QuestReward = true
+						if w.addItem(e.inv, protected) < 0 {
+							t.Fatal("could not fill bag")
+						}
+					}
+					entryPoint, ok := w.gateArrival(e, r.circuit.enterMarket[r.doorOffset], r.circuit.marketFloor)
+					if !ok {
+						t.Fatal("missing market")
+					}
+					w.placeOnFloor(e, entryPoint.floor, entryPoint.x, entryPoint.y, 0)
+					for range 90 {
+						*now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						if !w.stepGateSale(e) {
+							t.Fatal("market interrupted")
+						}
+						if e.floor == fishingVillage {
+							break
+						}
+					}
+					t.Log("native meat sale", e.floor, e.char.Gold, w.countItem(e, 1612), w.freeBagSlots(e), now.Sub(f.Frame.At))
+					if e.floor != fishingVillage || e.char.Gold != 3200 || w.countItem(e, 1612) != 4 {
+						t.Fatal("missing sale")
+					}
+
+					if w.forageFreightBid(e, b, *now, false).Goal != "" {
+						t.Fatal("unmeasured walk")
+					}
+					r.freightAccount = residentFreightAccount{Cargo: fishingFreight.cargo, Deposit: 8, Revenue: 80, Started: now.Add(-150 * time.Second).UnixNano()}
+					w.settleResidentFreightAccount(e)
+					at := r.recentFreightAt
+					r.recentFreightAt = at.Add(-saDay * time.Second)
+					if w.forageFreightBid(e, b, *now, false).Goal != "" {
+						t.Fatal("stale walk")
+					}
+					r.recentFreightAt = at
+					r.recentFreightLeg = 7 * time.Minute
+					if w.forageFreightBid(e, b, *now, false).Goal != "" {
+						t.Fatal("would arrive after closing")
+					}
+					r.recentFreightLeg = 150 * time.Second
+				} else {
+					before := e.char.Gold
+					e.char.Gold += 10
+					w.noteHuntFunding(e, b, before, false)
+					w.allowQuestHunt(e)
+				}
 				if !b.modelEarned || b.modelFunded || !now.Before(r.gateForageUntil) {
 					t.Fatal("missing partial receipt")
 				}
@@ -364,7 +418,7 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				r.gateForageUntil = active
 				live := w.forageFreightBid(e, b, *now, false)
 				t.Log("earnings", e.char.Gold-f.startGold, "gap", b.NeedGold-e.char.Gold, "outside", outside.Goal, "active", live.Goal, "time left", active.Sub(*now))
-				if outside.Goal != "freight" || live.Goal != "freight" {
+				if !road && outside.Goal != "freight" || live.Goal != "freight" {
 					t.Error("eligible trip lost after a small sale")
 					return
 				}
@@ -427,10 +481,24 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		}
 		if partial {
 			target := b.NeedGold
-			for range 1200 {
-				*now = now.Add(time.Second)
+			ticks := 1200
+			if road {
+				ticks = 2400
+			}
+			if slow {
+				ticks = saDay + 600
+			}
+			for tick := range ticks {
+				step := time.Second
+				if road && !slow {
+					step = baseWalkStep
+				}
+				*now = now.Add(step)
 				e.stepTokens = 2
-				w.stepAIActors(*now, true, true, false)
+				w.stepAIActors(*now, true, !road || slow, road && !slow)
+				if slow && tick == 1199 && (e.floor != fishingVillage || e.char.Gold != 3328 || !residentHasFreight(e) || r.freightAccount.Deposit != 16) {
+					t.Fatal("lost paid return cargo while depot closed")
+				}
 				if l.Resume != nil || w.aiActors.workLedgerStats.Resumed != 0 {
 					t.Fatal("partial funding resumed quest")
 				}
@@ -439,6 +507,13 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				}
 			}
 			t.Log("first trip", e.floor, e.char.Gold, target, r.nextFreight.Sub(*now), w.aiActors.workLedgerStats.FreightFunding)
+			if road {
+				if e.floor != fishingVillage || e.char.Gold != 3488 || w.freeBagSlots(e) != 2 || w.countItem(e, 1612) != 4 || w.countItem(e, 11899) != 38 || !w.hasItem(e, 2414) || r.freightAccount.ReturnClerk != 0 || residentHasFreight(e) || l.block("script:"+p.ID) == nil {
+					t.Errorf("lost walk receipt, cargo space or original goal: slots %d meat %d reward %d shell %t blocked %t", w.freeBagSlots(e), w.countItem(e, 1612), w.countItem(e, 11899), w.hasItem(e, 2414), l.block("script:"+p.ID) != nil)
+				}
+				checkFreightFunding(t, w, 1, 0, 0, 0, 0)
+				return
+			}
 			if e.floor != fishingVillage || e.char.Gold != 7392 || e.char.Gold >= target || !now.Before(r.nextFreight) || w.residentFreightScriptReady(e) {
 				t.Fatal("first trip must settle below target and respect cooldown")
 			}
