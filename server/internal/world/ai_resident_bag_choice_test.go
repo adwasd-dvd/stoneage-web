@@ -44,7 +44,7 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 			}
 			e.inv[data.EquipSlots] = w.newItem(def)
 			e.inv[data.EquipSlots].Pile = residentMeatReserve + 1
-			if offer, _ := w.residentTownItemSale(e); offer.shop != nil && offer.count == 1 {
+			if offer, _ := w.residentTownItemSale(e, false); offer.shop != nil && offer.count == 1 {
 				partial = true
 				break
 			}
@@ -52,6 +52,12 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		if !partial || trainingBagChoice(w, e) != nil || w.walkResidentHomeMarket(e) {
 			t.Fatal("partial meat sale cannot free a slot")
 		}
+		e.inv[data.EquipSlots+1] = w.newItem(w.itemDef(e.inv[data.EquipSlots]))
+		if offer, _ := w.residentTownItemSale(e, true); offer.shop == nil || offer.slot != data.EquipSlots+1 {
+			t.Fatal("partial stack masked a whole one")
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[11899])
+		e.inv[data.EquipSlots+1].QuestReward = true
 		_, valuable := residentTestJunk(t, w, e)
 		e.inv[data.EquipSlots] = w.newItem(valuable)
 		w.warpForAny(e, fishingOutskirts, 118, 663, false)
@@ -79,6 +85,13 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		if buyer == nil || w.petSellCost(e, buyer, pet) <= 0 {
 			t.Fatal("need real buyer")
 		}
+		oldLife, oldGold := r.livelihood, e.char.Gold
+		r.livelihood = &residentLivelihood{FinalSaleUntil: now.Add(time.Minute)}
+		e.char.Gold = 0
+		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
+			t.Fatal("last livelihood sale lost buyer")
+		}
+		r.livelihood, e.char.Gold = oldLife, oldGold
 		r.fundingTreatment = true
 		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
 			t.Fatal("treatment funding lost its buyer")

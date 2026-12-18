@@ -491,7 +491,7 @@ func (w *World) residentBagSaleDoor(e *entity) (aiWaypoint, bool) {
 			return aiWaypoint{}, false
 		}
 	}
-	offer, door := w.residentTownItemSale(village)
+	offer, door := w.residentTownItemSale(village, true)
 	// Selling excess from a stack may leave the same number of occupied
 	// slots. Keep the warehouse fallback available in that case.
 	if !residentSaleFreesSlot(e, offer) || door.exitFloor == c.petShopFloor || !reachable(village, door) {

@@ -931,13 +931,14 @@ func (w *World) walkResidentHomeMarket(e *entity) bool {
 	r := e.aiActor.resident
 	// The short market intent may expire during the walk. An ordinary
 	// market trip still gets a fresh quote, never a saved price or pet.
-	if !w.aiActors.adaptiveTraining || r.fundingTreatment || ordinaryMarketTrip(r.intent) {
+	finalSale := r.livelihood != nil && w.now().Before(r.livelihood.FinalSaleUntil) && w.residentCashShortfall(e) > 0
+	if !w.aiActors.adaptiveTraining || r.fundingTreatment || finalSale || ordinaryMarketTrip(r.intent) {
 		return w.walkResidentTownMarket(e, 0)
 	}
 	if e.floor != r.circuit.villageFloor || w.residentClinicBeforeMarket(e) {
 		return false
 	}
-	offer, door := w.residentTownItemSale(e)
+	offer, door := w.residentTownItemSale(e, true)
 	if !residentSaleFreesSlot(e, offer) {
 		return false
 	}
