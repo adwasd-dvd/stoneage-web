@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"sa/server/internal/data"
 )
 
@@ -65,7 +67,7 @@ const MarefiaSocketAdvice = "带任务项链 #19624 才能遇到对应精灵王�
 const mmStoneTitle = "玛蕾菲雅满石"
 
 func stoneGuide(q string, nearby bool) (residentGuideExcerpt, bool) {
-	name := materialQuestion(strings.TrimRight(strings.Join(strings.Fields(q), ""), "？?。！!"))
+	name := materialQuestion(strings.TrimRight(strings.Join(strings.Fields(norm.NFKC.String(q)), ""), "？?。！!"))
 	all := mmStoneQuestion.MatchString(name) || name == "满石" || name == "灵石" || name == "打灵石"
 	var lines []string
 	for _, s := range MarefiaStoneReferences() {
@@ -131,6 +133,9 @@ func (w *World) mmStoneNext(e *entity, m *Pet) string {
 	if !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) {
 		return "找祖母镶嵌须完成成人礼、新藏和祖母领宠任务。"
 	}
+	if w.hasItem(e, 19624) && !w.hasItem(e, 19625) && !w.hasItem(e, 19626) && !w.hasItem(e, 19627) && !w.hasItem(e, 19628) {
+		return "在游戏知识库搜「MM满石」查看四种灵石的猎场。"
+	}
 	// The grandmother's earlier event branches can preempt both a
 	// replacement necklace and a socket, even with the stone in the bag.
 	if n := w.shinzoContactAt(2000, shinzoGrandmaContact); n != nil {
@@ -149,8 +154,5 @@ func (w *World) mmStoneNext(e *entity, m *Pet) string {
 			}
 		}
 	}
-	if !w.hasItem(e, 19624) || w.hasItem(e, 19625) || w.hasItem(e, 19626) || w.hasItem(e, 19627) || w.hasItem(e, 19628) {
-		return "当前未确认祖母能补项链或镶嵌，先核对转宠任务进度和对话。"
-	}
-	return "在游戏知识库搜「MM满石」查看四种灵石的猎场。"
+	return "当前未确认祖母能补项链或镶嵌，先核对转宠任务进度和对话。"
 }

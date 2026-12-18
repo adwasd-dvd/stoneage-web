@@ -94,7 +94,7 @@ func TestMarefiaStoneSources(t *testing.T) {
 			t.Fatal("existing necklace did not block another exchange")
 		}
 		e.inv[11] = nil
-		for _, q := range []string{s.Name + "哪里打？", "#" + strconv.Itoa(s.Item), "MM满石", "一代MM灵石哪里打", "灵石哪里打？", "#" + strconv.Itoa(s.Item) + "？"} {
+		for _, q := range []string{s.Name + "哪里打？", "#" + strconv.Itoa(s.Item), "MM满石", "一代MM灵石哪里打", "灵石哪里打？", "ＭＭ满石？", "#" + strconv.Itoa(s.Item) + "？"} {
 			short, ok := stoneGuide(q, true)
 			if !ok || len([]rune(short.Text)) > MaxChatRunes || !strings.Contains(short.Text, "73") || !strings.Contains(short.Text, strconv.Itoa(s.Floor)) {
 				t.Fatal(q, short)
