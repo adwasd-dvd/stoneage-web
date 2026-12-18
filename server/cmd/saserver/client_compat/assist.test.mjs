@@ -4821,7 +4821,7 @@ test("MM Ford shopping shows the exact shortfall and cancellation sends nothing"
   assist.host.controlTask = cmd => sent.push(cmd);
   let yes = false;
   const prompts = withConfirm(t, () => yes);
-  const row = {id:"quest:mm-ford-supply", title:"福村补给", category:"宠物培养", native:true,
+  const row = {id:"quest:mm-ford-supply", materialIDs:[13065, ...Array(12).fill(1501)], title:"福村补给", category:"宠物培养", native:true,
     purpose:"福村单人羽毛 ×1，药 ×12。另留 1000 石币机票钱。", goldBudget:2900};
   assert.equal(assist.startNative(row), null);
   assert.equal(sent.length, 0);
@@ -4830,6 +4830,8 @@ test("MM Ford shopping shows the exact shortfall and cancellation sends nothing"
   assist.startNative(row);
   assert.equal(sent[0].confirmGold, true);
   assert.equal(sent[0].goldLimit, 2900);
+  assert.deepEqual(sent[0].confirmItems, row.materialIDs);
+  assert.equal(prompts.length, 2);
 });
 
 test("MM journey offers only the live native step, including stops without a runnable route", () => {

@@ -51,7 +51,7 @@ func TestMarefiaForestStock(t *testing.T) {
 		}
 	})
 	start := func(key string, n int) {
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start", ConfirmGold: n > 0, GoldLimit: n})
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, ConfirmItems: fordTestItems(w, id, key), Action: "start", ConfirmGold: n > 0, GoldLimit: n})
 	}
 	// A legacy checkpoint for another 2000-coin order cannot authorize
 	// today's forest ticket, even if an old client asks to resume directly.
@@ -221,7 +221,7 @@ func TestMarefiaQinuiStock(t *testing.T) {
 		return
 	}
 	for _, n := range []int{3875, 5875} {
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFordSupply, Action: "start", ConfirmGold: true, GoldLimit: n})
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFordSupply, ConfirmItems: fordTestItems(w, id, mmFordSupply), Action: "start", ConfirmGold: true, GoldLimit: n})
 		w.Do(func() {
 			e := w.players[id]
 			if n == 3875 {
