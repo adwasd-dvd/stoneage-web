@@ -256,6 +256,11 @@ func TestResidentLedgerTrainingPet(t *testing.T) {
 }
 
 func TestResidentLedgerTrainingModelRequest(t *testing.T) {
+	t.Run("available", func(t *testing.T) { testTrainingModelRequest(t, false) })
+	t.Run("cooldown", func(t *testing.T) { testTrainingModelRequest(t, true) })
+}
+
+func testTrainingModelRequest(t *testing.T, cooldown bool) {
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
 	var e *entity
@@ -274,6 +279,31 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 		if q == nil {
 			return
 		}
+		// Replay the same quoted sale on a copy. Only the route cooldown
+		// changes between cases, never the resident's real bag or balance.
+		after := w.residentDecisionProbe(e)
+		if after == e {
+			t.Error("missing village exit")
+			return
+		}
+		bag := *e.inv
+		after.inv = &bag
+		for _, item := range q.training.items[:q.training.fact.Recoverable] {
+			bag[slices.Index(bag[:], item)] = nil
+		}
+		after.char.Gold += q.training.revenue
+		if cooldown {
+			e.aiActor.resident.retryTrainingRoute = w.now().Add(time.Minute)
+		}
+		var checks []residentStallAttempt
+		dest, ok := w.inspectResidentNativeTraining(after, &checks)
+		if cooldown {
+			if ok || len(checks) != 1 || checks[0].Result != "原生路线的失败冷却尚未结束" {
+				t.Errorf("expected route cooldown after sale, got %+v", checks)
+			}
+		} else if !ok || dest.script.ID != q.training.route {
+			t.Errorf("missing quoted route after sale: %+v", checks)
+		}
 		l.Wishes = []residentWish{{ID: "collector", Weight: 65}}
 		w.observeResidentWorkLedger(e)
 		w.stepResidentLedgerPlanner(e)
@@ -283,7 +313,15 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 	}
 	select {
 	case input := <-model.input:
-		if input.LedgerPlanFacts == nil || input.LedgerPlanFacts.Training == nil || input.LedgerPlanFacts.Training.Option != ledgerSellJunk || !slices.Equal(input.Options, []string{"keep", ledgerSellJunk}) {
+		if input.LedgerPlanFacts == nil {
+			t.Fatal("missing ledger facts")
+		}
+		if cooldown {
+			f := input.LedgerPlanFacts.Training
+			if (f != nil && f.Option != "") || slices.Contains(input.Options, ledgerSellJunk) || slices.Contains(input.Options, ledgerRaisePet) {
+				t.Fatalf("unexpected training offer during cooldown: %+v, %v", f, input.Options)
+			}
+		} else if input.LedgerPlanFacts.Training == nil || input.LedgerPlanFacts.Training.Option != ledgerSellJunk || !slices.Equal(input.Options, []string{"keep", ledgerSellJunk}) {
 			t.Fatalf("training options %+v", input.Options)
 		}
 	case <-time.After(3 * time.Second):
@@ -293,6 +331,12 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 	w.Do(func() {
 		w.stepResidentLedgerPlanner(e)
 		s := w.aiActors.workLedgerStats.Model
+		if cooldown {
+			if s.TrainingOffers != 0 || s.TrainingPreparations != 0 || s.TrainingRouteStarts != 0 || e.aiActor.resident.sharedAssist != nil {
+				t.Errorf("unexpected offer or dispatch during cooldown: %+v", s)
+			}
+			return
+		}
 		if s.TrainingOffers != 1 || s.TrainingPreparations != 1 || s.TrainingRouteStarts != 0 || e.aiActor.resident.sharedAssist == nil {
 			t.Errorf("expected supply start only: %+v", s)
 		}
