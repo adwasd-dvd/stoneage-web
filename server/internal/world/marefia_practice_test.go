@@ -1190,6 +1190,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 			}
 		}
 
+		var itemSpendBefore float64
 		m = e.pets.Pets[slot]
 		if trip.cap == 60 {
 			if _, leg := w.residentMarefiaLeg(e); leg != mmQuarryReturn {
@@ -1456,11 +1457,33 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					if w.beforeQuarry(&gate) || !w.residentSceneryReady(&gate, w.importedAssistRoutes[trip.walk].program, 60) {
 						t.Fatal("blocked after leaving cave")
 					}
-					// Only the armour is staged. The resident must equip it and
-					// complete the trip with its existing weapon and supplies.
-					if w.addItem(e.inv, w.newItem(w.game.Items[20739])) < 0 {
-						t.Fatal("armour space")
+					// The journey alone has not earned enough. Keep the original
+					// budget check separate from the pre-existing savings case.
+					r := e.aiActor.resident
+					offer := residentOffer(w, "item", quarryArmour)
+					budget, _ := w.residentSpendBudgetFor(e, w.residentSpendRisk(e))
+					if offer == nil || offer.price != 120 || w.residentSpendBlock(e, offer, budget) != "超出预算" || w.hasItem(e, quarryArmour) {
+						t.Fatal("expected unfunded armour", budget)
 					}
+					// Quote from the village without changing the live bag or ticket.
+					counter, bag := probe, *probe.inv
+					counter.floor, counter.inv = r.circuit.villageFloor, &bag
+					available := []*residentExchangeOffer{offer}
+					if w.marefiaQuarryArmour(&counter, available) != offer {
+						t.Fatal("no viable armour")
+					}
+					bag[ticket] = nil
+					if w.marefiaQuarryArmour(&counter, available) != nil {
+						t.Fatal("lost ticket")
+					}
+					bag[ticket] = probe.inv[ticket]
+					if w.addItem(&bag, residentEquipmentQuote(offer.item)) < 0 || w.marefiaQuarryArmour(&counter, available) != nil {
+						t.Fatal("redundant armour")
+					}
+					// Simulate prior savings, never supply the item or force
+					// an exchange, a return to town or a pet choice.
+					r.training.points += 1200
+					itemSpendBefore = r.ledger.ItemSpent
 				}
 				woke = true
 				alloc = m.Alloc
@@ -1483,7 +1506,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 			if e.floor == trip.start && m.Level == trip.cap && e.pets.Battle == 2 {
 				if trip.cap == 60 && !departed {
 					armour := e.inv[data.EquipSlot(w.game.Items[20739].Type)]
-					if armour == nil || armour.ID != 20739 || w.quarryRisk(e) != 0 {
+					if armour == nil || armour.ID != quarryArmour || w.quarryRisk(e) != 0 || e.aiActor.resident.ledger.ItemSpent != itemSpendBefore+120 {
 						t.Fatal("unsafe departure")
 					}
 				}
@@ -1538,6 +1561,12 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 		w, e = reloadPracticeResident(t, w, e, &now)
 		if e == nil || !w.hasItem(e, 19624) || w.countItem(e, 13065) != spare || w.hasItem(e, trip.item) || trip.cap != 50 && w.hasItem(e, site.item) || trip.cap >= 65 && w.countItem(e, 19688) != 3 {
 			t.Fatal("lost trip", trip.cap)
+		}
+		if trip.cap == 60 {
+			it := e.inv[data.SlotBody]
+			if it == nil || it.ID != quarryArmour || e.aiActor.resident.ledger.ItemSpent != itemSpendBefore+120 {
+				t.Fatal("lost quarry armour or spend")
+			}
 		}
 		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || pet.Owner != e.char.ID || pet.Alloc != alloc {
 			t.Fatal("lost raise", trip.cap)

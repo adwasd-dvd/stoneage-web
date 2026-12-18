@@ -426,7 +426,7 @@ func (w *World) stepAIResident(e *entity) {
 	if !r.gateForageUntil.IsZero() && e.floor == r.circuit.marketFloor && w.stepGateSale(e) {
 		return
 	}
-	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.prepareAIResident(e) {
+	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) || w.prepareAIResident(e) {
 		return
 	}
 	if r.packedForage != nil && w.resumePackedForage(e) {
@@ -663,7 +663,9 @@ func (w *World) stepAIResident(e *entity) {
 		// Gifts, exchanges and experience boosts are instant and leave the
 		// step to the resident's ordinary plan (#531).
 		w.stepResidentGiftPet(e)
-		w.stepResidentBehaviorSpend(e)
+		if w.stepResidentBehaviorSpend(e) && r.spendPending {
+			return
+		}
 		w.useResidentExperienceItem(e)
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || w.shopResidentVendors(e)) {
@@ -1651,7 +1653,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
 		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, false, true)
 	}
-	if mmTrainingFloor(e.floor) && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
+	if (mmTrainingFloor(e.floor) || w.quarryAtHome(e)) && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
 		return true
 	}
 	// Keep the normal recovery margin at MM practice sites outside

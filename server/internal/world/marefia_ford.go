@@ -221,7 +221,8 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		}
 		d := w.importedAssistRoutes[trip.walk]
 		at := *e
-		if e.floor == site.floor {
+		flight := e.floor == site.floor || trip.cap == 60 && w.quarryAtHome(e)
+		if flight {
 			ticket := trip.ticket(w, e)
 			if w.kelFlightBlocked(e) || ticket < 0 || !w.aiWalkable(trip.start, trip.x, trip.y) {
 				return nil, ""
@@ -233,7 +234,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		if !w.residentScriptReadyWithSpace(&at, d.program, 0) {
 			return nil, ""
 		}
-		if e.floor == site.floor {
+		if flight {
 			if !w.practiceLandingReady(&at, d) {
 				return nil, ""
 			}
@@ -608,15 +609,16 @@ func fordDepartureFloor(floor int) bool {
 // pointer. Reconstruct a viable reserve from the saved team, without
 // restoring spending authority or relying on the old battle slot number.
 func (w *World) restoreFordVeteran(e *entity) bool {
-	if !mmTrainingFloor(e.floor) || e.aiActor.owner != nil || e.pets == nil || e.inv == nil {
+	home := w.quarryAtHome(e)
+	if !mmTrainingFloor(e.floor) && !home || e.aiActor.owner != nil || e.pets == nil || e.inv == nil {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.practicePet != nil || r.petChoiceRoom != nil || r.intent.Goal != "" && r.intent.Goal != "pet" {
+	if r.practicePet != nil || r.petChoiceRoom != nil || r.intent.Goal != "" && r.intent.Goal != "pet" && !(home && (r.intent.Goal == "train" || r.intent.Goal == "explore")) {
 		return false
 	}
 	slot, m, block := journeyPet(e)
-	if block != "" || m == nil || slot != e.pets.Battle || m.Level != m.LimitLevel || fordTripFor(m.Level) == nil {
+	if block != "" || m == nil || slot != e.pets.Battle && !home || m.Level != m.LimitLevel || fordTripFor(m.Level) == nil || home && w.quarryCustomer(e) != m {
 		return false
 	}
 	veteran := w.fordVeteran(e, m)
@@ -631,6 +633,9 @@ func (w *World) restoreFordVeteran(e *entity) bool {
 		hp, mp := w.maxHPMP(at)
 		if !w.fordRecoveryReady(at, fordTripFor(m.Level), hp, mp) {
 			return false
+		}
+		if e.pets.Battle == i {
+			return true
 		}
 		e.pets.Battle = i
 		w.petsChanged(e)

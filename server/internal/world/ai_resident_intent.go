@@ -247,6 +247,16 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if (e.floor == 5000 && b.marefiaLeg == mmQuarryReturn || e.floor == 3000 && b.marefiaLeg == mmKelStock || e.floor == 3400 && b.marefiaLeg == mmBlueStock || e.floor == 5000 && b.marefiaLeg == mmFordSupply) && r.sharedAssist == nil {
 		r.intent.Until, r.nextIntent = now, now
 	}
+	if b.marefiaLeg != mmQuarryTicket && w.quarryAtHome(e) && (r.intent.Goal == "pet" || r.intent.Goal == "train" || r.intent.Goal == "explore") {
+		// Reconsider once after gearing up. If another bid won against
+		// this ticket, keep the resident's choice.
+		ranked := r.intent.Ranking != nil && slices.ContainsFunc(r.intent.Ranking[:], func(option residentBid) bool {
+			return option.marefiaLeg == mmQuarryTicket && option.trainee == cappedQuarryPet(e)
+		})
+		if _, leg := w.residentMarefiaLeg(e); !ranked && leg == mmQuarryTicket {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	if b.marefiaLeg != mmFordTicket && e.pets != nil && fordDepartureFloor(e.floor) {
 		if _, m, block := journeyPet(e); block == "" && fordStage(e, m) {
 			if _, leg := w.residentMarefiaLeg(e); leg == mmFordTicket || leg == mmBlueStock && b.marefiaLeg != mmBlueStock {
