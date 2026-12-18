@@ -34,7 +34,7 @@ func (w *World) kaluOrder(e *entity) (kaluOrder, bool) {
 	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || !w.sceneryPetAvailable(e, i, 30) || !w.aiWalkable(4000, 66, 55) || w.importedAssistRoutes[mmKaluWalk].script == nil {
 		return q, false
 	}
-	if leg, _ := w.kaluFeather(e); leg != "" || w.kaluHealthBlock(e) != "" {
+	if leg, _ := w.kaluFeather(e); leg != "" || w.kaluHealthBlock(e) != "" || w.groundMarefia(e) {
 		return q, false
 	}
 	d := w.game.Items[13044]

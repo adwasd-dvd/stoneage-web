@@ -51,6 +51,14 @@ func TestMarefiaKaluTransfer(t *testing.T) {
 		e.party = &party{}
 		reject("group")
 		e.party = nil
+		other := *m
+		other.TempNo = transPetRebl2
+		o := w.putGround(e.floor, e.x+1, e.y, "pet", "", 0, &ground{pet: &other, owner: e.char.ID})
+		reject("second MM on ground")
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "收回") {
+			t.Error("ground MM hint", step, hint)
+		}
+		w.removeGround(o)
 		for _, item := range []int{13063, 13064, 2609, 2704} {
 			i := w.addItem(e.inv, w.newItem(g.Items[item]))
 			reject("alternate or protected")
