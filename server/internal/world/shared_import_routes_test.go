@@ -245,6 +245,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				if trainee != nil && (resident.pets.Pets[2] != trainee || trainee.LimitLevel != min(sceneryLevel(p.ID)+5, 79)) {
 					t.Error("resident arrived without the original MM breakthrough")
 				}
+				if p.ID == mmPool && !profile.resident.scriptExperience[p.ID].Useful {
+					t.Error("pool breakthrough not recorded")
+				}
 				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
 					t.Errorf("unexpected resident cost: gold delta %d", resident.char.Gold-gold)
 				}
