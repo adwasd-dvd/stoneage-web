@@ -486,6 +486,19 @@ func (w *World) commitResidentWaitIntent(e *entity, bid residentBid, now time.Ti
 	r.alternateSpot = false
 }
 
+const residentIdleForageReason = "等待上限：在村口低风险遇敌区打猎攒肉，多余的回村卖钱"
+
+// This fallback fills idle time only. A checked training departure takes
+// its place without extending the intent or cancelling an earning job.
+func (w *World) releaseIdleForage(e *entity, now time.Time) {
+	r := e.aiActor.resident
+	if r.intent.Goal != "forage" || r.intent.Reason != residentIdleForageReason || !now.Before(r.intent.Until) ||
+		w.residentCashShortfall(e) > 0 || w.savingResidentQuestFare(e) || w.residentLedgerActiveBlock(e, residentBlockGold) || r.script != nil || r.gateFare != nil {
+		return
+	}
+	r.intent = residentIntent{Goal: "train", Reason: "已有可行练级路线，结束村口临时打猎", Until: r.intent.Until}
+}
+
 // residentWaitAlternatives lists the productive work the resident supports
 // now, in the order of its own action ranking. Gathering at the village gate
 // stays available even without a cash shortfall.
@@ -504,7 +517,7 @@ func (w *World) residentWaitAlternatives(e *entity) []residentBid {
 	}
 	if !slices.ContainsFunc(bids, func(bid residentBid) bool { return bid.Goal == "forage" }) &&
 		w.residentForageAvailable(e, state.HP) && w.residentCampaignGoalAllowed(e, state, "forage", "", false) {
-		bid := residentBid{Goal: "forage", Reason: "等待上限：在村口低风险遇敌区打猎攒肉，多余的回村卖钱"}
+		bid := residentBid{Goal: "forage", Reason: residentIdleForageReason}
 		if w.residentForageScriptReady(e) {
 			bid.Script = residentForageScript.ID
 		}

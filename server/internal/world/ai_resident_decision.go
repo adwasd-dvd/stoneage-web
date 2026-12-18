@@ -778,6 +778,7 @@ func (w *World) runResidentTrainingCandidate(e *entity, c *residentWaitCap, spot
 	}
 	t.replacement, t.replacementFloor = spot.anchor, spot.floor
 	t.gateLayover = false
+	w.releaseIdleForage(e, now)
 	e.aiActor.goal = "换点练级 · " + spot.name
 	w.walkAIResident(e, spot.anchor)
 	return true
