@@ -114,13 +114,14 @@ type residentWorkBlock struct {
 // residentWorkFiller is the short goal that closes a block's gap. Frame is
 // the 补缺 frame: the original goal the resident returns to.
 type residentWorkFiller struct {
-	Entry   int               `json:"entry"`
-	Key     string            `json:"key"`
-	Bid     residentBid       `json:"bid"`
-	Frame   residentWorkFrame `json:"frame"`
-	Until   time.Time         `json:"until"`
-	Tries   int               `json:"tries,omitempty"`
-	NextTry time.Time         `json:"nextTry,omitzero"`
+	startGold int               // session only, like the native quest savings window
+	Entry     int               `json:"entry"`
+	Key       string            `json:"key"`
+	Bid       residentBid       `json:"bid"`
+	Frame     residentWorkFrame `json:"frame"`
+	Until     time.Time         `json:"until"`
+	Tries     int               `json:"tries,omitempty"`
+	NextTry   time.Time         `json:"nextTry,omitzero"`
 }
 
 // residentWorkNeed is what closes a gold or item gap.
@@ -729,7 +730,8 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 		l.Resume != nil && now.Before(l.Resume.Deadline) || len(l.ResumeNext) > 0 {
 		return
 	}
-	if f := active.fillerDue(r, now); f {
+	if active.fillerDue(r, now) {
+		w.reconsiderForageFunding(e, active, now)
 		w.applyResidentWorkFiller(e, active, now)
 		return
 	}
@@ -851,10 +853,48 @@ func (w *World) bookWorkFiller(e *entity, l *residentWorkLedger, b *residentWork
 		Title:  fmt.Sprintf("补缺：%s（为了%s）", residentBlockReasonNames[b.Reason], b.Title),
 		Wishes: residentWorkWishes(bid.Goal, false, ""), Parent: parent, Bid: &fillBid,
 		Status: residentWorkActive, Created: now, Touched: now}, stats)
-	b.Filler = &residentWorkFiller{Entry: y.ID, Key: key, Bid: bid, Frame: frame, Until: now.Add(residentBlockFillerWindow)}
+	b.Filler = &residentWorkFiller{startGold: e.char.Gold, Entry: y.ID, Key: key, Bid: bid, Frame: frame, Until: now.Add(residentBlockFillerWindow)}
 	stats.Fillers++
 	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
 	w.applyResidentWorkFiller(e, b, now)
+}
+
+// A closed depot may reopen between attempts. Compare actual wallet growth
+// (including treatment) with a complete round trip, not gross cargo receipts.
+// Replace only the earning action; the original frame and retry budget survive.
+func (w *World) reconsiderForageFunding(e *entity, b *residentWorkBlock, now time.Time) {
+	f, r := b.Filler, e.aiActor.resident
+	if f.Bid.Goal != "forage" || w.residentFareBlock(e) != b || e.floor != fishingVillage ||
+		r.stockTrip != nil || r.trainingRoute != nil || r.nativeRouteID != "" || r.freightAccount.ReturnClerk != 0 ||
+		now.Before(r.gateForageUntil) || !w.residentFreightScriptReady(e) {
+		return
+	}
+	y := r.workLedger.entry(f.Entry)
+	if y == nil || residentWorkClosed(y.Status) {
+		return
+	}
+	home, away, back := w.residentWorkOffer(e, true)
+	if home == nil || back {
+		return
+	}
+	plan, _, _ := w.residentFreightShuttlePlan(e, home, away)
+	gap := b.NeedGold - e.char.Gold
+	elapsed := int(now.Sub(f.Frame.At).Seconds())
+	seconds := plan.legs * residentFreightFlightSeconds
+	if plan.legs == 0 {
+		_, plan.net, seconds = w.residentFreightReturnQuote(e, home, away)
+	}
+	if plan.net < gap || seconds <= 0 || elapsed <= 0 || !now.Add(time.Duration(seconds)*time.Second).Before(b.earnStartUntil) ||
+		int64(e.char.Gold-f.startGold)*int64(seconds) >= int64(gap)*int64(elapsed) {
+		return
+	}
+	bid := residentBid{Goal: "freight", Script: residentFreightScript.ID, Rate: 1, Reason: fmt.Sprintf("筹款期间净增 %d 石币，改跑往返货运，预计净赚 %d 石币后继续%s", e.char.Gold-f.startGold, plan.net, b.Title)}
+	if w.residentWorkBlocked(e, bid) {
+		return
+	}
+	f.Bid, f.Key = bid, residentBidWorkKey(bid)
+	y.Bid, y.Wishes, y.Touched = &bid, residentWorkWishes(bid.Goal, false, ""), now
+	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
 }
 
 func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now time.Time) {

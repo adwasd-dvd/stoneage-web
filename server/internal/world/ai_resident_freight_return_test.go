@@ -172,12 +172,14 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 // No injected income: the village controller delivers both loads before
 // funding the selected native quest and buying its Samugir feather.
 func TestResidentFreightFundsHeroEntry(t *testing.T) {
-	t.Run("held shell", func(t *testing.T) { testFreightHero(t, false, false) })
-	t.Run("earn shell", func(t *testing.T) { testFreightHero(t, true, false) })
+	t.Run("held shell", func(t *testing.T) { testFreightHero(t, false, "immediate") })
+	t.Run("earn shell", func(t *testing.T) { testFreightHero(t, true, "immediate") })
 }
-func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t, false, true) }
+func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t, false, "delayed") }
 
-func testFreightHero(t *testing.T, earnShell, delayed bool) {
+func TestResidentFreightAfterForage(t *testing.T) { testFreightHero(t, false, "forage") }
+
+func testFreightHero(t *testing.T, earnShell bool, timing string) {
 	t.Helper()
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -225,7 +227,36 @@ func testFreightHero(t *testing.T, earnShell, delayed bool) {
 		bid := residentBid{Goal: "quest", Quest: id, Script: p.ID}
 		r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
 		w.runResidentScoredAction(e, bid)
-		if delayed {
+		if timing == "forage" {
+			r.nextFreight = now.Add(residentBlockFillerGap)
+			w.observeResidentWorkLedger(e)
+			b := r.workLedger.block("script:" + p.ID)
+			if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "forage" {
+				t.Errorf("expected initial forage: %+v", b)
+				return
+			}
+			*now = now.Add(residentBlockFillerGap)
+			f := b.Filler
+			entry, until, tries := f.Entry, f.Until, f.Tries
+			gold, hp := e.char.Gold, e.char.HP
+			e.char.Gold = b.NeedGold - 1
+			w.reconsiderForageFunding(e, b, *now)
+			if f.Bid.Goal != "forage" {
+				t.Error("replaced faster income")
+			}
+			e.char.Gold, e.char.HP = gold, 1
+			w.reconsiderForageFunding(e, b, *now)
+			if f.Bid.Goal != "forage" {
+				t.Error("dispatched injured resident")
+			}
+			e.char.HP = hp
+			w.observeResidentWorkLedger(e)
+			if b.Filler != f || f.Entry != entry || f.Until != until || f.Tries != tries+1 || f.Bid.Goal != "freight" {
+				t.Error("funding retry must switch in place without renewing its budget")
+				return
+			}
+		}
+		if timing == "delayed" {
 			rescue, rate := w.aiActors.residentRescue, w.Rules.EncounterRate
 			w.aiActors.residentRescue, w.Rules.EncounterRate = false, 0
 			w.observeResidentWorkLedger(e)
