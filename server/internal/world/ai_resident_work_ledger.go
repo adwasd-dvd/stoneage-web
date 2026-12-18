@@ -1537,6 +1537,12 @@ func (w *World) reviewResidentWorkLedger(e *entity, l *residentWorkLedger, now t
 			x.Status = residentWorkDropped
 			stats.Dropped++
 			dropped = append(dropped, x.Title+"（"+x.Drop+"）")
+			// Expiry retires old plans without judging the wish. Only a
+			// failed short task reached the retry limit itself. Parent
+			// entries can accumulate failures from unrelated children.
+			if x.Tier != residentTierShort || x.Failures < residentLedgerFailLimit {
+				continue
+			}
 			for _, id := range x.Wishes {
 				l.adjustWish(id, -residentLedgerWeightNudge)
 			}

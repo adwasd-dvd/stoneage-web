@@ -948,3 +948,55 @@ func TestResidentWorkLedgerResumeQueueOrder(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentWorkLedgerReviewSeparatesExpiryFromFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		failures     int
+		penalize     bool
+	}{
+		{"untried", residentWorkWaiting, 0, false},
+		{"interrupted", residentWorkPaused, 1, false},
+		{"completed", residentWorkDone, 0, false},
+		{"failed", residentWorkDrop, residentLedgerFailLimit, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			checked := false
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				w.observeResidentWorkLedger(e)
+				l := e.aiActor.resident.workLedger
+				l.WishChanged = *now
+				id := l.Wishes[len(l.Wishes)-1].ID // The heaviest wish absorbs rounding.
+				before := l.wishWeight(id)
+				key := "script:" + program.ID
+				x := l.add(residentWorkEntry{Tier: residentTierShort, Key: key, Wishes: []string{id}, Status: tc.status, Touched: now.Add(-residentLedgerStaleAfter), Failures: tc.failures}, &w.aiActors.workLedgerStats)
+				if tc.penalize {
+					x.Drop = "连续失败 5 次"
+				}
+				w.reviewResidentWorkLedger(e, l, *now, "")
+				x = l.find(residentTierShort, key)
+				want := residentWorkDropped
+				if tc.status == residentWorkDone {
+					want = residentWorkDone
+				}
+				if x == nil || x.Status != want || x.Failures != tc.failures {
+					t.Errorf("reviewed entry: %+v", x)
+				}
+				if got := l.wishWeight(id); tc.penalize && got >= before || !tc.penalize && got != before {
+					t.Errorf("weight %d -> %d, penalize=%v", before, got, tc.penalize)
+				}
+				w.startResidentScript(e, program)
+				w.observeResidentWorkLedger(e)
+				if x = l.find(residentTierShort, key); x == nil || x.Status != residentWorkActive {
+					t.Errorf("fresh attempt: %+v", x)
+				}
+				checked = true
+			})
+			if !checked {
+				t.Fatal("review did not finish")
+			}
+		})
+	}
+}
