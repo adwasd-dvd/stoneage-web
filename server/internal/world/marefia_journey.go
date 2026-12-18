@@ -127,6 +127,10 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 			id, hint := w.fordHint(e, m)
 			return id, progress + hint
 		case kelReturnStage(e, m):
+			progress += w.kelShortage(e, m)
+			if a, _ := w.kelMedicine(e); a.ID != "" {
+				return a.ID, progress + a.Purpose
+			}
 			if a, _ := w.kelEntry(e); a.ID != "" {
 				return a.ID, progress + a.Purpose
 			}
@@ -252,6 +256,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		if e.floor == 10103 && m.TempNo == transPetRebel && (m.Level == 35 || m.Level == 40) {
 			if w.kelFlightBlocked(e) {
 				return "", progress + kelNoFlight + kinzoAdvice
+			}
+			if w.jajaFeather(e) < 0 {
+				return "", progress + w.kelReturnShortage(e, 1) + "请自行到加加村。" + kinzoAdvice
 			}
 			return "", progress + "换回主战宠，检查体力和补给，手动使用加加村单人羽毛（13063）或自行到加加村。" + kinzoAdvice
 		}

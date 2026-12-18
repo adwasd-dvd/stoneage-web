@@ -2,7 +2,7 @@ package world
 
 const mmKelReturn = "mm-journey-kel-return"
 const kelPracticeRoad = "从萨村到柯尔克坑道 10103（43,43），备好人宠补给，练至当前上限。"
-const kelReturnAdvice = "一代 MM 解限到 35 或 40 后，" + kelPracticeRoad + "单人羽毛仅限未组队时使用，带货或携带 2609、2704 时勿飞。萨村用 13061，到达上限后回加加村用 13063。" + kelStockAdvice
+const kelReturnAdvice = "一代 MM 解限到 35 或 40 后，" + kelPracticeRoad + "单人羽毛仅限未组队时使用，带货或携带 2609、2704 时勿飞。萨村用 13061，到达上限后回加加村用 13063。" + kelStockAdvice + kelMedicineAdvice
 const kelNoFlight = "暂勿使用羽毛。检查队伍、货物和传送限制，飞行会清除 2609、2704。"
 
 func (w *World) kelFlightBlocked(e *entity) bool {
@@ -135,7 +135,8 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 		}
 		return m, mmKelFeather
 	}
-	if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok || e.floor == 1000 && !w.residentPathReaches(e, start, 32) {
+	// The clinic exit is farther from the first waypoint than a feather landing.
+	if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok || e.floor == 1000 && !w.residentPathReaches(e, start, 64) {
 		return nil, ""
 	}
 	return m, mmKelReturn

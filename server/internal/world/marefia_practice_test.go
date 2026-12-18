@@ -872,20 +872,20 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
 	w.healPets(e)
 	e.char.HP, e.char.MP = w.maxHPMP(e)
-	// Keep the purchased Ford feather and island drops. Reserve three purchase slots, a sentinel and a spare for loot.
-	for range min(18-w.countItem(e, 1506), w.freeBagSlots(e)-5) {
-		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
+	if w.gemDoses(e) != 0 {
+		t.Fatal("expected no medicine", w.gemDoses(e))
 	}
+	checkExistingKelTicket(t, w, e, slot)
 	// Keep an unrelated Kalu ticket as a sentinel. No Samugir or Jaja tickets.
 	if w.addItem(e.inv, w.newItem(w.game.Items[13064])) < 0 {
 		t.Fatal("sentinel")
 	}
 	m := e.pets.Pets[slot]
-	checkExistingKelTicket(t, w, e, slot)
+
 	cash := e.char.Gold
-	if p, leg := w.residentMarefiaLeg(e); p != m || leg != mmKelStock {
-		a, q := w.kelEntry(e)
-		t.Fatal("stock missing", leg, a.ID, q)
+	if p, leg := w.residentMarefiaLeg(e); p != m || leg != mmKelMedicine {
+		a, q := w.kelMedicine(e)
+		t.Fatal("medicine missing", leg, a.ID, q)
 	}
 	now := w.now()
 	w.now = func() time.Time { return now }
@@ -909,17 +909,28 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		w.tickPlayerAssistTasks()
 		w.stepAIActors(now, true, false, false)
 	}
-	if e.floor != 1000 || w.countItem(e, 13063) != 2 || w.countItem(e, 13061) != 1 || w.hasItem(e, 13041) || e.char.Gold != cash-13500 {
+	if e.floor != 1000 || w.countItem(e, 13063) != 2 || w.countItem(e, 13061) != 1 || w.hasItem(e, 13041) || e.char.Gold != cash-13500-600 || w.countItem(e, 1501) != 12 {
 		t.Fatal("stock failed", e.floor, e.x, e.y, e.char.Gold, e.aiActor.goal, w.countItem(e, 13063), w.countItem(e, 13061))
 	}
 	for i, k := range kinzoTrips {
 		remaining := 1 - i
 		w.Rules.EncounterRate = 1
 		landed, walked := false, false
+		restocked := false
+		beforeShop := false
 		fights := 0
 		for tick := 0; tick < 40000 && m.Level < k.level; tick++ {
+			if i == 1 && e.floor == 1005 {
+				// Seven doses carried, five free slots: keep three slots for drops.
+				if w.countItem(e, 1501) == 7 && e.char.Gold == cash-13500-600 && w.freeBagSlots(e) == 5 {
+					beforeShop = true
+				}
+				if beforeShop && w.countItem(e, 1501) == 9 && e.char.Gold == cash-13500-600-2*50 && w.freeBagSlots(e) == 3 {
+					restocked = true
+				}
+			}
 			if e.floor == fishingVillage || e.floor == e.aiActor.resident.circuit.homeFloor {
-				t.Fatal("unplanned return", tick, k.level, m.Level, e.aiActor.resident.intent.Goal, e.char.HP, m.HP, w.countItem(e, 1506))
+				t.Fatal("unplanned return", tick, k.level, m.Level, e.aiActor.resident.intent.Goal, e.char.HP, m.HP, w.countItem(e, 1501))
 			}
 			if e.fight != nil {
 				fights++
@@ -942,10 +953,13 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				walked = true
 			}
 		}
-		if m.Level != k.level || e.floor != 10103 || !walked || fights == 0 {
-			t.Fatal("kel practice", landed, walked, e.floor, e.x, e.y, e.aiActor.goal, m.Level, m.HP, e.char.HP, e.pets.Battle, fights, w.countItem(e, 1506))
+		if i == 1 && !restocked {
+			t.Fatal("missing Samugir top-up")
 		}
-		t.Log("practice completed", k.level, fights, w.countItem(e, 1506))
+		if m.Level != k.level || e.floor != 10103 || !walked || fights == 0 {
+			t.Fatal("kel practice", landed, walked, e.floor, e.x, e.y, e.aiActor.goal, m.Level, m.HP, e.char.HP, e.pets.Battle, fights, w.countItem(e, 1501))
+		}
+		t.Log("practice completed", k.level, fights, w.countItem(e, 1501))
 		w.Rules.EncounterRate = 0
 		// A strong team may win in the same tick in which dialogue starts.
 		// Observe the native guard's death even when no room survives that tick.
@@ -969,7 +983,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			// Model chip damage from an encounter just before the guard.
 			// Neither member is below the usual field recovery threshold.
 			if suppliesBefore < 0 && e.floor == 200 && e.x == 479 && e.y == 506 && e.fight == nil {
-				suppliesBefore = w.countItem(e, 1506)
+				suppliesBefore = w.countItem(e, 1501)
 				hp, _ := w.maxHPMP(e)
 				e.char.HP = hp * 85 / 100
 				veteran := e.pets.Pets[2]
@@ -992,8 +1006,8 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				}
 			}
 		}
-		if suppliesBefore < 2 || w.countItem(e, 1506) > suppliesBefore-2 {
-			t.Fatal("bridge recovery", suppliesBefore, w.countItem(e, 1506))
+		if suppliesBefore < 2 || w.countItem(e, 1501) > suppliesBefore-2 {
+			t.Fatal("bridge recovery", suppliesBefore, w.countItem(e, 1501))
 		}
 		if _, won := npcEnemyDied.Load(guard); !won || !guard.hidden() {
 			t.Fatal("no native victory", k.level, fights)
@@ -3062,6 +3076,12 @@ func checkExistingKelTicket(t *testing.T, w *World, actor *entity, slot int) {
 	copyActor, inv := *actor, *actor.inv
 	e := &copyActor
 	e.inv = &inv
+	// The ticket-only probes need a supplied actor; never add to the replay.
+	for range campDoses {
+		if w.addItem(e.inv, w.newItem(w.game.Items[1501])) < 0 {
+			t.Fatal("probe medicine")
+		}
+	}
 	ticket := w.addItem(e.inv, w.newItem(w.game.Items[13061]))
 	m := e.pets.Pets[slot]
 	if p, leg := w.residentMarefiaLeg(e); ticket < 0 || p != m || leg != mmKelFeather {

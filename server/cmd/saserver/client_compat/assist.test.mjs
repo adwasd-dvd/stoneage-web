@@ -4779,7 +4779,7 @@ test("MM Kel confirms only outstanding purchases and flight", t => {
   const prompts = withConfirm(t, () => yes);
   const row = {id:"quest:mm-kel-stock", native:true, title:"柯尔克往返",
     purpose:"加加单人羽毛两根。", ticket:"萨村集体羽毛", goldBudget:13500};
-  for (const order of [row, {...row, ticket:"", goldBudget:2000, purpose:"补萨村单人羽毛。"}]) {
+  for (const order of [row, {...row, ticket:"", goldBudget:2000, purpose:"补萨村单人羽毛。"}, {...row, id:"quest:mm-kel-medicine", ticket:"", goldBudget:600, purpose:"补药。"}]) {
     yes = false;
     const before = sent.length;
     assert.equal(assist.startNative(order), null);
