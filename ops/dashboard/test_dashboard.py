@@ -920,6 +920,58 @@ console.log(JSON.stringify([
                 self.assertIsNone(result["other_flights"])
                 self.assertEqual(result["flights"]["paid"], 3)
 
+    def test_planner_forum_flight_stages(self):
+        import subprocess
+
+        def line(requests, replies, dispatched, paid, advanced):
+            forum = dict(requests=requests, replies=replies, dispatched=dispatched,
+                         paid=paid, advanced=advanced, promoted=0, private="secret")
+            return dict(calls=requests, dispatched=dispatched, changed=0, completed=0,
+                        flights_paid=paid, flights_advanced=advanced, forum_flights=forum)
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]
+
+        current = line(1, 1, 1, 1, 1)
+        legacy = dict(current, forum_flights=dict(paid=1, advanced=1, promoted=0))
+        self.assertIsNone(aggregate(legacy)["forum_flight_stages"])
+        for bad in (dict(requests=True), dict(requests=2), dict(replies="1"), dict(replies=-1),
+                    dict(replies=0), dict(dispatched=0), dict(promoted=2)):
+            with self.subTest(bad=bad):
+                broken = dict(current, forum_flights=dict(current["forum_flights"], **bad))
+                self.assertIsNone(aggregate(broken)["forum_flight_stages"])
+        for bad in (dict(current, dispatched=0), dict(current, dispatched=2),
+                    dict(line(1, 1, 0, 0, 0), dispatched=1),
+                    dict(current, flights_paid=2), line(1, 2, 1, 1, 1)):
+            self.assertEqual(aggregate(current, bad)["forum_flight_stages"],
+                             aggregate(current)["forum_flight_stages"])
+
+        empty = aggregate(line(0, 0, 0, 0, 0))
+        offered = aggregate(line(1, 0, 0, 0, 0))
+        selected = aggregate(line(1, 1, 0, 0, 0))
+        extra = dict(current, calls=2, dispatched=2, flights_paid=2)
+        mixed = aggregate(legacy, extra, line(1, 0, 0, 0, 0), line(1, 1, 0, 0, 0),
+                          line(1, 1, 1, 0, 0), line(1, 1, 1, 1, 0))
+        self.assertEqual(mixed["forum_flights"], dict(lines=6, paid=3, advanced=2, promoted=0))
+        self.assertEqual(mixed["forum_flight_stages"],
+                         dict(lines=5, requests=5, replies=4, dispatched=3, paid=2, advanced=1))
+        self.assertNotIn("secret", json.dumps(mixed))
+
+        node, prelude = self.planner_card_prelude()
+        rows = [aggregate(legacy), empty, offered, selected, mixed]
+        script = prelude + "const rows = " + json.dumps(rows) + """
+console.log(JSON.stringify(rows.map(p => plannerCards(p).find(c => c.includes("论坛补票决策")))));
+"""
+        old, zero, request, reply, full = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIsNone(old)
+        self.assertIn("暂无请求样本", zero)
+        self.assertIn("带线索请求 1 次，模型选中 0 次", request)
+        self.assertIn("模型选中 1 次", reply)
+        self.assertIn("引擎派发 0 次", reply)
+        self.assertIn("覆盖 5/6 条线路", full)
+        self.assertIn("带线索请求 5 次，模型选中 4 次", full)
+        self.assertIn("引擎派发 3 次，实付 2 次，原步骤推进 1 次", full)
+
     def planner_card_prelude(self):
         import re
         import shutil
