@@ -223,6 +223,7 @@ type residentDecisionOption struct {
 	Training         bool `json:"training,omitempty"`
 	experienceArea   int
 	experienceTarget string
+	activity         *residentBid // exact local selection, never taken from model text
 	// run executes the option and reports whether it took effect.
 	run func(w *World, e *entity, c *residentWaitCap, now time.Time) bool
 }
@@ -441,7 +442,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		bid := bid
 		opts = append(opts, residentDecisionOption{ID: residentOptionActivity + ":" + bid.Goal, Kind: residentOptionActivity,
 			Label: residentIntentName(bid.Goal) + " · " + bid.Reason, GainPerHour: 60 * max(0, bid.Rate), Risk: "low",
-			Source: "ranking", run: func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
+			Source: "ranking", activity: &bid, run: func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
 				if w.residentWorkBlocked(e, bid) || !w.runResidentScoredAction(e, bid) {
 					return false
 				}
@@ -1579,7 +1580,13 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		experience = w.beginResidentExperience(e, pending, opt, source, now)
 	}
 	previous := dp.active
+	before := e.aiActor.resident.earnGoal
 	applied := opt.run != nil && opt.run(w, e, c, now)
+	// A failed dispatch cannot commit a wait intent. Keep the fare from
+	// this synchronous rule choice without claiming the quest started.
+	if !applied && source == "rule" && pending.started.Equal(now) && opt.activity != nil {
+		w.rememberShinkuDecisionFare(e, *opt.activity, before)
+	}
 	if experience != nil && previous != nil && dp.active == previous {
 		// The new attempt owns its synchronous costs even on rejection.
 		// Shift the older baseline so neither attempt charges them twice.

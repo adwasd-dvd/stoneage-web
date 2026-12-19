@@ -1111,13 +1111,38 @@ func (w *World) deferBlockedResidentBids(e *entity, ranking *[13]residentBid) {
 // return to a program that has not started. Native quests book the price
 // against the script but must return through the quest's normal checks.
 func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, title string, gap *scriptShortfall) {
+	intent := e.aiActor.resident.intent
+	if w.now().Before(intent.Until) {
+		w.rememberSelectedFare(e, residentSelectedBid(intent), p, quest, title, gap)
+	}
+}
+
+// The village decision can quote all three tickets before accepting Shinku.
+// Only a fresh, unbooked shortfall belongs to this dispatch. Existing orders
+// and interrupted scripts retain their own authorization and retry windows.
+func (w *World) rememberShinkuDecisionFare(e *entity, bid residentBid, before *residentEarnGoal) {
+	r := e.aiActor.resident
+	g, l := r.earnGoal, r.workLedger
+	if bid.Goal != "quest" || bid.Quest != "shinku-cave" || e.floor != fishingVillage || e.eventNow(40) || e.eventDone(40) ||
+		w.residentLedgerMode() != residentLedgerOn || l == nil || r.script != nil || r.sharedAssist != nil ||
+		g == nil || g == before || g.For != residentLedgerQuestTitle(bid.Quest) || g.Target <= e.char.Gold || !w.now().Before(g.Until) {
+		return
+	}
+	p := w.aiActors.activityScripts[bid.Quest]
+	key := "script:" + bid.Script
+	if p == nil || p != w.aiActors.scripts[bid.Script] || l.block(key) != nil || l.find(residentTierShort, key) != nil {
+		return
+	}
+	w.rememberSelectedFare(e, bid, p, bid.Quest, g.For, &scriptShortfall{Kind: shortfallGold, Need: g.Target, Detail: g.For + "：出发资金不足"})
+}
+
+func (w *World) rememberSelectedFare(e *entity, bid residentBid, p *activities.Script, quest, title string, gap *scriptShortfall) {
 	r, now := e.aiActor.resident, w.now()
 	l, goal := r.workLedger, r.earnGoal
 	if gap.Kind != shortfallGold || l == nil || w.residentLedgerMode() == residentLedgerOff || l.fromPreviousLife(e) ||
-		!now.Before(r.intent.Until) || goal == nil || goal.For != title || goal.Target != gap.Need {
+		goal == nil || goal.For != title || goal.Target != gap.Need {
 		return
 	}
-	bid := residentSelectedBid(r.intent)
 	if quest == "" {
 		if bid.Goal != "script" || bid.Script != p.ID {
 			return
