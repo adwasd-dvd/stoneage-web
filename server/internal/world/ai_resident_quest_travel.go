@@ -252,6 +252,13 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.itemsChanged(e)
 		return true
 	}
+	return w.useResidentStartFeather(e, plan)
+}
+
+// This leg can use a held feather only. Keep shopping and making space in
+// stepResidentQuestTravel, where the resident chose to prepare the trip.
+func (w *World) useResidentStartFeather(e *entity, plan activities.Plan) bool {
+	p := e.aiActor
 	// A route feather is only a prerequisite for the ordinary activity step.
 	// Let that step consume it so we do not mistake route.To for StartFeather.
 	if step, ok := w.residentActivityStep(e, plan); ok && step.Target.Action == "feather" {
@@ -354,13 +361,13 @@ func (w *World) waitForTransferredFare(e *entity) bool {
 	return false
 }
 
-// A cold load keeps the interrupted quest but loses its intent. Before a
-// competing task can claim the landing, give the original dispatch one
-// local start check. Never reconstruct a purchase or a return trip.
-func (w *World) resumeLandedShinku(e *entity) bool {
+// A cold load keeps the interrupted quest but loses its intent. Recheck the
+// original dispatch before ranking new work, then once more at the destination.
+// Neither check restores permission to spend.
+func (w *World) resumeReloadedShinku(e *entity, arrival *residentWorkResume) bool {
 	r := e.aiActor.resident
 	l := r.workLedger
-	if l == nil || l.observed || l.Resume == nil || w.residentLedgerMode() != residentLedgerOn ||
+	if l == nil || l.Resume == nil || l.observed && arrival != l.Resume || w.residentLedgerMode() != residentLedgerOn ||
 		l.fromPreviousLife(e) || len(l.Stack) != 0 {
 		return false
 	}
@@ -385,16 +392,25 @@ func (w *World) resumeLandedShinku(e *entity) bool {
 			continue
 		}
 		hp, _ := w.maxHPMP(e)
-		if e.floor != plan.StartFeather || e.eventNow(plan.Event) || w.nativeActivityComplete(e, plan) ||
+		depart := !l.observed && arrival == nil && e.floor == fishingVillage
+		if !depart && e.floor != plan.StartFeather {
+			return false
+		}
+		if e.eventNow(plan.Event) || w.nativeActivityComplete(e, plan) ||
 			!plan.EntryReady(e.eventDone) || e.char.Level < plan.Level || w.questFeatherWouldDiscardItems(e) ||
 			decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 ||
 			w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
 			return false
 		}
+		// Check the same slot the script will use, including the onward legs.
 		for _, leg := range plan.EntryFeathers {
-			if w.residentQuestFeatherCount(e, fmt.Sprintf("feather:%d", leg)) < 1 {
+			_, ticket := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", leg))
+			if ticket == nil || ticket.QuestReward {
 				return false
 			}
+		}
+		if depart {
+			return w.departReloadedShinku(e, plan, res)
 		}
 		step, ok := w.residentActivityStep(e, plan)
 		if !ok || step.Blocked != "" || step.Phase != "accept" || step.Target.Floor != e.floor {
@@ -414,4 +430,28 @@ func (w *World) resumeLandedShinku(e *entity) bool {
 		return true
 	}
 	return false
+}
+
+func (w *World) departReloadedShinku(e *entity, plan activities.Plan, res *residentWorkResume) bool {
+	r := e.aiActor.resident
+	if w.automaticWarpBlocked(e) || w.now().Before(r.nextPetQuest) || w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[plan.ID]) {
+		return false
+	}
+	name := fmt.Sprintf("feather:%d", plan.StartFeather)
+	_, ticket := w.residentScriptNamedItem(e, name)
+	if ticket == nil || ticket.QuestReward {
+		return false
+	}
+	quote, ready := w.residentQuestTravelQuote(e, plan)
+	if !ready || quote.cost != 0 || quote.offer.shop != nil || quote.goldGap != nil || quote.needsBagSpace {
+		return false
+	}
+	before := w.residentQuestFeatherCount(e, name)
+	if !w.now().Before(res.Deadline) || !w.useResidentStartFeather(e, plan) {
+		return false
+	}
+	if w.residentQuestFeatherCount(e, name) == before-1 {
+		r.shinkuArrival = res
+	}
+	return true
 }
