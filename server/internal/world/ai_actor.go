@@ -759,7 +759,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		floor: floor, x: x, y: y, dir: c.Dir, client: nopClient{}, char: c, visible: map[int]bool{},
 		inv: parseInventory(c.Items), pets: w.loginPets(c.Pets), magic: parseMagic(c.Magic),
 		addExp: parseAddExp(c.AddExp), book: parseAddressBook(c.AddressBook), fs: fsTell | fsTrade,
-		stepTokens: StepBurst}
+		fmc: parseFmChar(c.Family), stepTokens: StepBurst}
 	if r := p.resident; r != nil {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
 		r.katanTalk = sceneryTalk{}
