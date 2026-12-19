@@ -430,6 +430,11 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 			}
 			p.setEventNow(evNo)
 			w.exEndFlags(p, b, evNo)
+			// The letter REQUEST has EventNo:-1, so EndSetFlg:81 alone
+			// does not retire the active commission.
+			if airlineClerk(n) && airlineLetter(b) {
+				p.clearEventNow(81)
+			}
 			w.saveProgress(p)
 		}
 		st.page = first
@@ -477,7 +482,13 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 			if !w.exAcceptDel(p, n, st, b, group) {
 				return
 			}
-			w.exEndFlags(p, b, evNo)
+			// eden81_2 says EndSetFlg:0, but the three guard rows and
+			// the letter all require NOWEV=81. Start it only after payment.
+			if evNo == 81 && airlineClerk(n) && airlineDragonDelivery(b) {
+				p.setEventNow(81)
+			} else {
+				w.exEndFlags(p, b, evNo)
+			}
 			// The Miranda deputy closes the recruiting event and hands
 			// over Dio. The captain's next dialog requires NOWEV=56.
 			if evNo == 56 && p.eventNow(67) && p.eventDone(67) &&
@@ -637,10 +648,41 @@ func (w *World) exSelect(p, n *entity, key int) (k int, b string, evNo, group in
 	return 0, "", 0, 0, false
 }
 
+func airlineClerk(n *entity) bool {
+	return n != nil && n.npc != nil && slices.Contains(n.npc.Args, "file:add80/eden1/init/eden81_2")
+}
+
+func airlineLetter(b string) bool {
+	end, _ := data.ArgField(b, "EndSetFlg")
+	report, _ := data.ArgField(b, "GetItem")
+	return strings.TrimSpace(end) == "81" && strings.TrimSpace(report) == "19699"
+}
+
+func airlineDragonDelivery(b string) bool {
+	manual, _ := data.ArgField(b, "DelItem")
+	end, _ := data.ArgField(b, "EndSetFlg")
+	if strings.TrimSpace(manual) != "19697*1" || strings.TrimSpace(end) != "0" {
+		return false
+	}
+	pet, _ := data.ArgField(b, "DelPet")
+	switch strings.TrimSpace(pet) {
+	case "PET>0-271*1", "PET>0-272*1", "PET>0-273*1", "PET>0-274*1":
+		return true
+	}
+	return false
+}
+
 // exEventCheck 是 NPC_ExChangeManEventCheck：EVENT 以 "," 分成几组（任一组成立即可），组内以 "&" 连接（全部成立），
 // 回传成立的第几组（从 1 起），都不成立（或没写 EVENT）为 -1。n 是说话的 NPC（宠物条件的 Pet_Name 要用，可为 nil）。
 func (w *World) exEventCheck(p *entity, b string, n *entity) int {
 	ev, _ := data.ArgField(b, "EVENT")
+	// Apply to both the preview and the final re-selection. A second
+	// manual must not cost another dragon, nor a stale NOWEV pay twice.
+	if airlineClerk(n) {
+		if (p.eventNow(81) && airlineDragonDelivery(b)) || (p.eventDone(81) && airlineLetter(b)) {
+			return -1
+		}
+	}
 	name, need := "", false
 	if n != nil {
 		name, need = exPetName(n, b)
