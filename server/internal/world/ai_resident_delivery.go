@@ -57,6 +57,8 @@ func residentHasFreight(e *entity) bool {
 		residentCargoSlot(e, &jiajiaShuttleHome) >= 0 || residentCargoSlot(e, &jiajiaShuttleAway) >= 0
 }
 
+const residentFreightFull = "货运名额已满"
+
 func (w *World) residentFreightHasCapacity(candidate *entity) bool {
 	carriers := 0
 	for _, p := range w.aiActors.profiles {
@@ -191,7 +193,7 @@ func (w *World) residentPickupRoute(e *entity, compare bool) (source, target *re
 		return nil, nil, false, "体力不足，先治疗"
 	}
 	if !w.residentFreightHasCapacity(e) {
-		return nil, nil, false, "货运名额已满"
+		return nil, nil, false, residentFreightFull
 	}
 	return source, target, backhaul, ""
 }
