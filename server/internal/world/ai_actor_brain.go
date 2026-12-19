@@ -562,9 +562,9 @@ func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing in
 		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
 			continue
 		}
-		// A reward excluded from the fare sale must not become pet food
-		// on the way to the counter or during the next hunting leg.
-		if e.inv[slot].QuestReward && isResident(e) && w.savingResidentQuestFare(e) {
+		// Automatic recovery must respect the saved reward marker even
+		// when the temporary fare plan expires or is lost on reload.
+		if e.inv[slot].QuestReward && isResident(e) {
 			continue
 		}
 		// Marlon's bait is also a 5 HP recovery item. Reserve it for the
@@ -690,6 +690,11 @@ func (w *World) reserveHaroHerb(e *entity, id int) bool {
 
 func (w *World) recoveryItemSlot(e *entity) int {
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		// Count only supplies the resident may use when joining a party
+		// or healing an ally. Keep marked rewards out of both decisions.
+		if it := e.inv[i]; it != nil && it.QuestReward && isResident(e) {
+			continue
+		}
 		if d := w.itemDef(e.inv[i]); isBattleRecovery(d) && !w.reserveHaroHerb(e, d.ID) {
 			return i
 		}
