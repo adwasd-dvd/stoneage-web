@@ -107,6 +107,7 @@ type ScriptHelpStats struct {
 	FeatherProof             scriptHelpUsage  `json:"feather_proof,omitzero"`
 	ForumFareWarning         scriptHelpUsage  `json:"forum_fare_warning,omitzero"`
 	ForumFeatherUse          scriptHelpUsage  `json:"forum_feather_use,omitzero"`
+	TravelReference          scriptHelpUsage  `json:"travel_reference,omitzero"`
 	ExchangeGuide            scriptHelpUsage  `json:"exchange_guide,omitzero"`
 	Guide                    scriptGuideUsage `json:"guide,omitzero"`
 	Requested                uint64           `json:"requested"`
@@ -173,6 +174,10 @@ func (q *assistHelpRequest) evidenceGroups(yield func(*scriptHelpUsage) bool) {
 		return
 	}
 	if q.plan.PriorFeatherFlight != "" && !yield(&q.stats.FeatherProof) {
+		return
+	}
+	// The quote can carry an empty lookup. Count matching sections once per request.
+	if ref := q.plan.Reference; ref != nil && len(ref.Sections) > 0 && !yield(&q.stats.TravelReference) {
 		return
 	}
 	if k := q.plan.QuestKnowledge; k != nil && yield(&q.stats.Guide.scriptHelpUsage) && k.PastExchange {
