@@ -767,7 +767,7 @@ func (w *World) stepAIResident(e *entity) {
 		if w.retryPartialArrival(e) {
 			return
 		}
-		if w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
+		if w.resumeLandedShinku(e) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
 			return
 		}
 		// Settle a pending decision before acting. For a new request, let

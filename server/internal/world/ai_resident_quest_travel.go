@@ -353,3 +353,65 @@ func (w *World) waitForTransferredFare(e *entity) bool {
 	}
 	return false
 }
+
+// A cold load keeps the interrupted quest but loses its intent. Before a
+// competing task can claim the landing, give the original dispatch one
+// local start check. Never reconstruct a purchase or a return trip.
+func (w *World) resumeLandedShinku(e *entity) bool {
+	r := e.aiActor.resident
+	l := r.workLedger
+	if l == nil || l.observed || l.Resume == nil || w.residentLedgerMode() != residentLedgerOn ||
+		l.fromPreviousLife(e) || len(l.Stack) != 0 {
+		return false
+	}
+	res, now := l.Resume, w.now()
+	const id = "shinku-cave"
+	if res.Bid.Quest != id || !res.fundedActivity() || res.Tries != 1 || now.Before(res.Since) ||
+		!now.Before(res.NextTry) || w.staleFundedActivity(res, now) || w.residentWorkBlocked(e, res.Bid) ||
+		res.ticketPaid || res.paidFeatherID != 0 || res.ticketReturn || res.marketFare != nil || res.Bid.fundedDispatch != nil {
+		return false
+	}
+	if x := l.entry(res.Entry); x != nil && (x.Key != res.Key || residentWorkClosed(x.Status)) {
+		return false
+	}
+	if r.intent.Goal != "" || r.script != nil || r.scriptCheckpoint != nil || r.afterSupply != nil ||
+		r.returning || r.sharedAssist != nil || e.assistTask != nil || e.busy() || e.party != nil || e.bus != nil ||
+		e.aiActor.owner != nil || e.aiActor.retiring || w.aiActors.activeScriptTrials >= 6 ||
+		w.residentTripCommitment(e) != "" || !r.livelihoodDue().IsZero() {
+		return false
+	}
+	for _, plan := range residentActivities {
+		if plan.ID != id {
+			continue
+		}
+		hp, _ := w.maxHPMP(e)
+		if e.floor != plan.StartFeather || e.eventNow(plan.Event) || w.nativeActivityComplete(e, plan) ||
+			!plan.EntryReady(e.eventDone) || e.char.Level < plan.Level || w.questFeatherWouldDiscardItems(e) ||
+			decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 ||
+			w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
+			return false
+		}
+		for _, leg := range plan.EntryFeathers {
+			if w.residentQuestFeatherCount(e, fmt.Sprintf("feather:%d", leg)) < 1 {
+				return false
+			}
+		}
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Blocked != "" || step.Phase != "accept" || step.Target.Floor != e.floor {
+			return false
+		}
+		if remedies, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(remedies) != 0 {
+			return false
+		}
+		if !w.now().Before(res.Deadline) || !w.tryResidentActivityScript(e, w.aiActors.activityScripts[id], id, false) {
+			return false
+		}
+		// The first observation only primes the ledger. Settle the actual
+		// start now, even if the next observation is past the deadline.
+		if run := r.script; run != nil && run.activityID == id && run.entryID == res.Bid.Script && l.Resume == res {
+			w.recordResidentWorkResume(e, l, w.residentCurrentWork(e))
+		}
+		return true
+	}
+	return false
+}
