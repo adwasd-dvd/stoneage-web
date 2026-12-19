@@ -14,6 +14,7 @@ type fieldAssist struct {
 	fieldRecovery
 	encounterRecovery encounterRecoveryState
 	petSwap           petSwapState
+	lockedRide        *Pet // Session only. A replacement in the same slot must not inherit it.
 }
 
 type fieldRecovery struct {
@@ -198,6 +199,7 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 // residents that are not currently running a player-assist task.
 func (w *World) tickConfiguredFieldRecovery() {
 	for _, e := range w.players {
+		w.resumeLockedRide(e)
 		if task := e.assistTask; task != nil && task.state == "running" {
 			continue
 		}
@@ -206,6 +208,8 @@ func (w *World) tickConfiguredFieldRecovery() {
 }
 
 func (w *World) recoverBeforeWildEncounter(e *entity) bool {
+	// A walk can roll another encounter before the next assist tick.
+	w.resumeLockedRide(e)
 	recovered := w.tickAssistRecovery(e)
 	_, state := e.fieldRecoveryPolicy()
 	return recovered || state.paused

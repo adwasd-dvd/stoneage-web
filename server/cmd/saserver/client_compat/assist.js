@@ -2875,6 +2875,24 @@ export class FieldAssist {
       });
       square.disabled = locked || !next || next === status;
       const info = element("span", petStats(pet), row);
+      if (status === "ride" || status === "battleRide" || pet.rideLocked) {
+        const label = element("label", "锁定", row, {
+          class: "sa-assist-check sa-assist-ride-lock",
+          title: "本次在线，落马战后或下机后自动骑回这只宠物。手动下骑会解除锁定。",
+        });
+        const box = element("input", "", label, { type: "checkbox", "aria-label": "锁定骑宠 " + (pet.freeName || pet.name) });
+        box.checked = !!pet.rideLocked;
+        box.disabled = locked;
+        box.onchange = () => {
+          if (!this.host.state?.()?.battle) this.host.petState?.(pet.slot, box.checked ? "lockRide" : "unlockRide");
+          // Wait for the authoritative Pets update, including a rejected request.
+          box.checked = !!pet.rideLocked;
+        };
+        if (pet.rideLocked && pets.ride !== pet.slot) {
+          element("br", "", info);
+          element("small", "等待自动骑回", info);
+        }
+      }
       if (this.policy.petSwap && status === "standby") {
         element("br", "", info);
         element("small", standbyHint(pet, this.policy), info);

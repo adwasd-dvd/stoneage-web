@@ -211,7 +211,7 @@ func (e *entity) passengerSprite() int {
 
 func (w *World) dismountTransportPassenger(p, vehicle *entity) {
 	if vehicle.changesPassengerAppearance() && p.pets != nil && p.pets.Ride >= 0 {
-		w.dismount(p)
+		w.interruptRide(p)
 		w.petsChanged(p)
 	}
 }

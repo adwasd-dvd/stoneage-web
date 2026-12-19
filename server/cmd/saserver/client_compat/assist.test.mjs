@@ -5182,3 +5182,35 @@ test("顽皮公主按进度分段，保留原有带路，交付由玩家确认",
   assert.match(group.hint, /所有符合条件/);
   assert.match(group.hint, /自行确认/);
 });
+
+test("the ride lock follows the server pet through a dismount and can be cancelled while waiting", t => {
+  const { assist } = journeyPanel(t);
+  const calls = [];
+  assist.host.petState = (...args) => calls.push(args);
+  const body = document.createElement("div");
+  const pets = { ride: 1, battle: 0, pets: [tiger(0), tiger(1)] };
+  function controls(battle = null) {
+    assist.renderPlayer(body, {}, pets, {}, battle, () => "", p => p.name);
+    const group = body.children.find(el => el["aria-label"] === "宠物");
+    const rows = group.children.filter(el => el.class === "sa-assist-pet");
+    return rows.flatMap(row => row.children.filter(el => el.textContent === "锁定").map(el => el.children[0]));
+  }
+  const [lock] = controls();
+  assert.equal(lock.checked, false);
+  lock.checked = true;
+  lock.onchange();
+  assert.deepEqual(calls, [[1, "lockRide"]]);
+  assert.equal(lock.checked, false, "wait for the server acknowledgement");
+  pets.pets[1].rideLocked = true;
+  pets.battle = 1;
+  assert.deepEqual(controls().map(el => el.checked), [true]);
+  assert.equal(controls({})[0].disabled, true);
+  pets.ride = -1;
+  const [pending] = controls();
+  assert.equal(pending.checked, true);
+  pending.checked = false;
+  pending.onchange();
+  assert.deepEqual(calls, [[1, "lockRide"], [1, "unlockRide"]]);
+  delete pets.pets[1].rideLocked;
+  assert.deepEqual(controls(), []);
+});
