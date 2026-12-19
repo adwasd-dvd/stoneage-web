@@ -361,6 +361,8 @@ func (w *World) stepAIResident(e *entity) {
 	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
 	// An intervening controller also consumes the chance to resume on arrival.
+	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
+	r.intent.heroGate = false
 	arrival := r.shinkuArrival
 	r.shinkuArrival = nil
 	r.activity = ""
@@ -769,6 +771,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if w.retryPartialArrival(e) {
+			return
+		}
+		if heroGate && r.intent.Ranking == original && r.intent.heroReload == reload && w.continuePaidHeroGate(e) {
 			return
 		}
 		if w.resumeReloadedShinku(e, arrival) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {

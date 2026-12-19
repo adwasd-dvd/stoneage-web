@@ -1,0 +1,365 @@
+package world
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func TestPaidHeroGate(t *testing.T) {
+	for _, mode := range []string{
+		"open", "full", "before", "boundary", "late", "cancel", "redirect", "injured",
+		"expired", "short", "blocked", "complete", "otherFloor", "noTicketProof",
+		"otherIntent", "returning", "missingShell", "cooldown",
+		"reload", "reload-open", "reload-twice", "reload-early", "reload-late",
+		"reload-cancel", "reload-redirect", "reload-fare-only", "reload-expired",
+		"reload-stale", "reload-low", "reload-injured", "reload-no-shell",
+		"reload-cancelled-before", "reload-redirect-before", "reload-cooldown-before",
+		"reload-at-expiry", "reload-after-expiry", "reload-expire-before-action",
+		"reload-after-gate",
+	} {
+		for _, money := range []int{0, 110000} {
+			t.Run(fmt.Sprintf("%s/%d", mode, money), func(t *testing.T) {
+				w, _, g := setup(t)
+				w.Do(func() {
+					e, now, _ := ledgerResident(t, w, "on")
+					*now = time.Unix(saEra+3700, 0)
+					w.rnd = rand.New(rand.NewPCG(32, 99))
+					w.EnableResidentPacing()
+					p := &residentHeroIslandEntryScript
+					plan := activityPlanByID(t, "hero-island-entry")
+					w.aiActors.scripts[residentFreightScript.ID] = &residentFreightScript
+					w.aiActors.scripts[p.ID] = p
+					w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: p}
+					r := e.aiActor.resident
+					r.circuit = w.fishingResidentCircuit()
+					r.nextGearSupply = now.Add(time.Hour)
+					e.inv = &inventory{}
+					w.addItem(e.inv, w.newItem(g.Items[2414]))
+					e.setEventNow(2)
+					e.setEventDone(4)
+					e.char.Hometown = 1
+					e.char.Level, e.char.Gold, e.noenemy = 85, 7000, 1
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					pet := w.petAt(e, e.pets.Battle)
+					pet.Level, pet.VariableAI = 85, 10000
+					pet.HP = w.petMaxHP(pet)
+					pet.FreeName = "trace-original"
+					target := w.residentProtectedGold(e) + w.residentTravelWorkingGold(e, plan) + 7500
+					initial := money
+					if money == 0 {
+						initial = target
+					}
+					e.char.Gold = initial
+					offer := w.residentFeatherOffer(e, e.floor, "feather:1000", maxGold(e.char.Trans))
+					if offer.shop == nil {
+						t.Error("no shop")
+						return
+					}
+					goal := residentCounter(offer.shop)
+					path := w.aiResidentPath(e, goal)
+					x, y := e.x, e.y
+					for _, dir := range path[:max(0, len(path)-6)] {
+						x += MOVE[dir][0]
+						y += MOVE[dir][1]
+					}
+					w.placeOnFloor(e, fishingVillage, x, y, 0)
+					w.aiActors.activeScriptTrials = 6
+					if mode == "open" {
+						w.aiActors.activeScriptTrials = 5
+					}
+					w.observeResidentWorkLedger(e)
+					bid := residentBid{Goal: "quest", Quest: plan.ID, Script: p.ID}
+					w.setResidentIntentRanking(e, bid.Goal, "hero", &[13]residentBid{bid}, nil)
+
+					// Advance the synthetic clock only after the old world has flushed.
+					restore := func(at time.Time) bool {
+						w.saveAIActor(e)
+						w.removeAIActor(e.aiActor)
+						if !w.Flush(8 * time.Second) {
+							t.Error("flush")
+							return false
+						}
+						*now = at
+						if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+							t.Error(err)
+							return false
+						}
+						w.EnableAIResidentExpeditions()
+						if err := w.EnableResidentWorkLedger("on"); err != nil {
+							t.Error(err)
+							return false
+						}
+						w.aiActors.scripts = map[string]*activities.Script{p.ID: p, residentFreightScript.ID: &residentFreightScript}
+						w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: p}
+						w.aiActors.activeScriptTrials = 6
+						profile := w.aiActors.profiles[aiCompanionProfiles]
+						profile.resident.circuit = w.fishingResidentCircuit()
+						w.startAIResident(profile)
+						e = profile.entity
+						if e == nil {
+							t.Error("reload failed")
+							return false
+						}
+						r = e.aiActor.resident
+						return true
+					}
+					originalPet := func() bool {
+						for _, q := range e.pets.Pets {
+							if q != nil && q.FreeName == "trace-original" && q.Owner == pet.Owner && q.TempNo == pet.TempNo && q.EnemyID == pet.EnemyID {
+								return true
+							}
+						}
+						return false
+					}
+					reload := strings.HasPrefix(mode, "reload")
+					reloadAt := 29
+					if mode == "reload-early" {
+						reloadAt = 15
+					}
+					if mode == "reload-late" {
+						reloadAt = 64
+					}
+					paid, landed, started, gate := -1, -1, -1, -1
+					payments, flights, starts := 0, 0, 0
+					for sec := 0; sec <= 180; sec++ {
+						if sec > 0 {
+							*now = now.Add(time.Second)
+						}
+						if sec == 28 && mode == "before" || sec == 30 && mode == "boundary" || sec == 60 && mode == "late" {
+							w.aiActors.activeScriptTrials = 5
+						}
+						if sec == 13 && mode == "noTicketProof" {
+							r.intent.heroFeather = nil
+						}
+						if reload && (sec == reloadAt || mode == "reload-twice" && sec == 52) {
+							if !r.intent.heroGate {
+								t.Error("missing original approach")
+								return
+							}
+							until := r.nativeRouteFees[heroEntryFareKey]
+							want := true
+							switch mode {
+							case "reload-fare-only":
+								r.intent.heroGate = false
+								r.intent.Until = *now
+								want = false
+							case "reload-cancelled-before":
+								r.intent = residentIntent{}
+								want = false
+							case "reload-redirect-before":
+								r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+								want = false
+							case "reload-cooldown-before":
+								r.nextPetQuest = now.Add(time.Minute)
+								want = false
+							}
+							snap := w.aiActorSnapshot(e, e.char)
+							if (snap.HeroGateUntil != nil) != want || want && snap.Intent != nil {
+								t.Error("checkpoint or original bid saved incorrectly")
+								return
+							}
+							at := *now
+							switch mode {
+							case "reload-at-expiry":
+								at = until
+							case "reload-after-expiry":
+								at = until.Add(time.Second)
+							case "reload-expire-before-action":
+								at = until.Add(-4 * time.Second)
+							}
+							if !restore(at) {
+								return
+							}
+							active := at.Before(until)
+							want = want && active
+							if r.intent.heroGate != want || (r.intent.heroReload != nil) != want || (want || !active) && (r.intent.Goal != "" || r.intent.Ranking != nil || !r.intent.Until.IsZero()) || !until.Equal(r.nativeRouteFees[heroEntryFareKey]) || r.intent.heroFeather != nil || w.holdHeroEntryFare(e, plan, "feather:1000") != active || e.char.Gold != initial-7500 || e.floor != 1000 {
+								t.Error("unexpected persisted state")
+								return
+							}
+						}
+						if reload && sec == reloadAt+4 {
+							switch mode {
+							case "reload", "reload-early", "reload-late", "reload-twice", "reload-after-gate":
+							case "reload-open":
+								w.aiActors.activeScriptTrials = 5
+							default:
+								switch mode {
+								case "reload-at-expiry", "reload-after-expiry", "reload-expire-before-action":
+									if w.holdHeroEntryFare(e, plan, "feather:1000") || !w.hasItem(e, 2414) || !originalPet() {
+										t.Error("expiry or inventory changed")
+									}
+								case "reload-expired":
+									r.nativeRouteFees[heroEntryFareKey] = *now
+								case "reload-stale":
+									r.nativeRouteFees[heroEntryFareKey] = now.Add(time.Hour)
+								case "reload-cancel":
+									r.intent = residentIntent{}
+								case "reload-redirect":
+									r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+								case "reload-low":
+									e.char.Gold = target - 7501
+								case "reload-injured":
+									e.char.HP = 1
+								case "reload-no-shell":
+									e.inv = &inventory{}
+								}
+								before := e.char.Gold
+								e.stepTokens = 2
+								w.stepAIActors(*now, true, false, false)
+								if payments != 1 || flights != 1 || e.char.Gold != before || e.floor == plan.CompletionFloor || r.intent.heroGate || r.script != nil && r.script.activityID == plan.ID || w.aiActorSnapshot(e, e.char).HeroGateUntil != nil || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+									t.Errorf("unsafe retry gate=%t script=%t delta=%d", r.intent.heroGate, r.script != nil, e.char.Gold-before)
+								}
+								t.Logf("REJECT %s cashChange=%d", mode, e.char.Gold-before)
+								return
+							}
+						}
+						if sec == 30 && !reload {
+							if paid != 12 || landed != 14 || e.floor != 1000 {
+								t.Errorf("unexpected outbound pay=%d landing=%d floor=%d", paid, landed, e.floor)
+								return
+							}
+							if mode != "open" && mode != "before" && mode != "noTicketProof" && !r.intent.heroGate {
+								t.Errorf("lost gate before expiry: script=%v active=%d pet=%d", r.script != nil, w.aiActors.activeScriptTrials, w.residentQuestTravelPet(e))
+								return
+							}
+							if mode == "noTicketProof" && r.intent.heroGate {
+								t.Error("fare alone opened gate")
+								return
+							}
+							switch mode {
+							case "open", "before", "full", "boundary", "late":
+							default:
+								w.aiActors.activeScriptTrials = 5
+								switch mode {
+								case "cancel":
+									r.intent = residentIntent{}
+								case "redirect":
+									r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+								case "injured":
+									e.char.HP = 1
+								case "expired":
+									r.nativeRouteFees[heroEntryFareKey] = *now
+								case "short":
+									e.char.Gold = target - 7501
+								case "blocked":
+									for i, delta := range MOVE {
+										id := -700 - i
+										if w.floors[e.floor][id] != nil {
+											t.Error("occupied test ID")
+											return
+										}
+										w.floors[e.floor][id] = &entity{id: id, kind: "npc", floor: e.floor, x: e.x + delta[0], y: e.y + delta[1]}
+									}
+								case "complete":
+									w.placeOnFloor(e, plan.CompletionFloor, 10, 10, 0)
+								case "otherFloor":
+									w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+								case "otherIntent":
+									r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+								case "returning":
+									r.returning = true
+								case "missingShell":
+									e.inv = &inventory{}
+								case "cooldown":
+									r.nextPetQuest = now.Add(time.Minute)
+								}
+								oldCash, x, y, oldFloor := e.char.Gold, e.x, e.y, e.floor
+								e.stepTokens = 2
+								w.stepAIActors(*now, true, false, false)
+								if mode == "injured" && !r.returning {
+									t.Error("treatment did not preempt")
+								}
+								if mode == "otherIntent" {
+									// The new selection can use the free gate on its own merits.
+									if r.intent.heroGate || r.script == nil || r.script.activityID != plan.ID || e.char.Gold != oldCash {
+										t.Error("fresh explicit selection rejected")
+									}
+									return
+								}
+								if r.intent.heroGate || r.script != nil && r.script.activityID == plan.ID || e.char.Gold != oldCash || e.floor == plan.CompletionFloor && oldFloor != plan.CompletionFloor {
+									t.Errorf("invalid continuation: gate=%t script=%t delta=%d move=%t floor=%d", r.intent.heroGate, r.script != nil, e.char.Gold-oldCash, x != e.x || y != e.y, e.floor)
+								}
+								t.Logf("NEG mode=%s return=%t hp=%d script=%t floor=%d", mode, r.returning, e.char.HP, r.script != nil, e.floor)
+								return
+							}
+						}
+						old, before, was := e.floor, e.char.Gold, r.script
+						e.stepTokens = 2
+						w.stepAIActors(*now, true, false, false)
+						if before != e.char.Gold {
+							if before-e.char.Gold != 7500 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+								t.Error("unexpected spend")
+								return
+							}
+							paid = sec
+							payments++
+						}
+						if old == fishingVillage && e.floor == 1000 {
+							landed = sec
+							flights++
+						}
+						if was == nil && r.script != nil && r.script.activityID == plan.ID {
+							started = sec
+							starts++
+						}
+						if landed >= 0 && e.floor != 1000 && e.floor != plan.CompletionFloor {
+							t.Errorf("left paid trip at %d for floor %d", sec, e.floor)
+							return
+						}
+						if e.floor == plan.CompletionFloor {
+							if gate < 0 {
+								gate = sec
+							}
+							if r.script == nil {
+								break
+							}
+						}
+					}
+					if mode == "reload-after-gate" {
+						if payments != 1 || flights != 1 || starts != 0 || gate < 0 || !w.nativeActivityComplete(e, plan) || w.aiActorSnapshot(e, e.char).HeroGateUntil != nil {
+							t.Error("missing completed gate")
+							return
+						}
+						until := r.nativeRouteFees[heroEntryFareKey]
+						if !restore(now.Add(time.Second)) {
+							return
+						}
+						if r.intent.heroGate || r.intent.heroReload != nil || r.intent.heroFeather != nil || r.intent.Ranking != nil ||
+							!w.nativeActivityComplete(e, plan) || !until.Equal(r.nativeRouteFees[heroEntryFareKey]) || !w.holdHeroEntryFare(e, plan, "feather:1000") {
+							t.Error("gate or payment replay after completion")
+							return
+						}
+						*now = now.Add(4 * time.Second)
+						e.stepTokens = 2
+						w.stepAIActors(*now, true, false, false)
+						if r.intent.heroGate || r.script != nil && r.script.activityID == plan.ID || w.aiActorSnapshot(e, e.char).HeroGateUntil != nil ||
+							!until.Equal(r.nativeRouteFees[heroEntryFareKey]) || e.char.Gold != initial-7500 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || !originalPet() || !w.hasItem(e, 2414) {
+							t.Error("finished trip restarted or assets changed")
+						}
+						t.Logf("POST gate=%d net=%d", gate, e.char.Gold-initial)
+						return
+					}
+					kept := originalPet()
+					t.Logf("POS mode=%s initial=%d pay=%d land=%d start=%d gate=%d bal=%d entries=%d pet=%t", mode, initial, paid, landed, started, gate, e.char.Gold, starts, kept)
+					if !kept || !w.hasItem(e, 2414) || payments != 1 || flights != 1 || gate < 0 || !w.nativeActivityComplete(e, plan) || r.intent.heroGate || r.script != nil || e.char.Gold != initial-7500 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+						t.Error("gate completion or asset mismatch")
+					}
+					if reload && (w.aiActorSnapshot(e, e.char).HeroGateUntil != nil || !w.holdHeroEntryFare(e, plan, "feather:1000")) {
+						t.Error("completion must retire only the walk")
+					}
+					if (mode == "full" || reload) && starts != 0 || mode != "full" && !reload && starts != 1 || mode == "boundary" && started != 30 || mode == "late" && started != 60 {
+						t.Error("script handoff mismatch")
+					}
+				})
+				if w.Panics() != 0 {
+					t.Error("world panic")
+				}
+			})
+		}
+	}
+}
