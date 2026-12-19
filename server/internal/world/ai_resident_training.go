@@ -230,6 +230,18 @@ func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScor
 	}
 	if r.script != nil {
 		r.script.deaths += outcome.Deaths
+		// Genou can save the return to town before the next script tick.
+		// Keep the original deadline even if there is no experience slot.
+		if outcome.Deaths > 0 && r.script.activityID == "genou-cave" && r.script.deathHoldUntil.IsZero() {
+			if r.nativeRouteFees == nil {
+				r.nativeRouteFees = make(map[string]time.Time)
+			}
+			until := w.now().Add(residentScriptDeathHold)
+			if until.After(r.nativeRouteFees[genouDeathHoldKey]) {
+				r.nativeRouteFees[genouDeathHoldKey] = until
+			}
+			r.script.deathHoldUntil = r.nativeRouteFees[genouDeathHoldKey]
+		}
 		// Save before the next decision. A defeated run cannot checkpoint,
 		// and the bounded experience table may not have room for it.
 		if outcome.Deaths > 0 && r.script.cavePets != nil && residentRebirthCavePlan(r.script.activityID) {
