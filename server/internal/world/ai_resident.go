@@ -144,6 +144,7 @@ type aiResident struct {
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
 	shinkuSale                                   *shinkuSaleTrip
+	shinkuArrival                                *residentWorkResume // one local check after a reloaded departure
 	gateSaleStopped                              bool
 	stockTrip                                    *residentStockTrip
 	stockRetry                                   time.Time
@@ -359,6 +360,9 @@ func (w *World) startAIResident(p *aiActorProfile) {
 func (w *World) stepAIResident(e *entity) {
 	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
+	// An intervening controller also consumes the chance to resume on arrival.
+	arrival := r.shinkuArrival
+	r.shinkuArrival = nil
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
 	w.checkResidentRetryProbe(e)
@@ -767,7 +771,7 @@ func (w *World) stepAIResident(e *entity) {
 		if w.retryPartialArrival(e) {
 			return
 		}
-		if w.resumeLandedShinku(e) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
+		if w.resumeReloadedShinku(e, arrival) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
 			return
 		}
 		// Settle a pending decision before acting. For a new request, let
