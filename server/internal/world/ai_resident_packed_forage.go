@@ -13,17 +13,31 @@ type packedForage struct {
 func (w *World) packBeforeForage(e *entity) bool {
 	r := e.aiActor.resident
 	waiting := r.training.gateLayover && e.floor == fishingVillage && r.circuit.villageFloor == fishingVillage && w.freeBagSlots(e) < 2
-	if !w.stackResidentMaterials(e) {
-		return false
-	}
-	if waiting && r.packedForage == nil && r.gateForageUntil.IsZero() && w.freeBagSlots(e) >= 2 && w.residentLedgerMode() == residentLedgerOn && r.workLedger != nil {
-		now := w.now()
+	var handoff *packedForage
+	now := w.now()
+	if waiting && r.packedForage == nil && r.gateForageUntil.IsZero() && w.residentLedgerMode() == residentLedgerOn && r.workLedger != nil {
 		for _, b := range r.workLedger.Blocked {
 			if b.Reason == residentBlockGold && b.Key != "" && b.NeedGold > 0 && b.NeedGold > e.char.Gold && b.blocked(now) && !b.filling(now) {
-				r.packedForage = &packedForage{key: b.Key, at: b.At, until: now.Add(3 * time.Minute), need: b.NeedGold, intent: r.intent}
+				handoff = &packedForage{key: b.Key, at: b.At, until: now.Add(3 * time.Minute), need: b.NeedGold, intent: r.intent}
 				break
 			}
 		}
+	}
+	if !w.stackResidentMaterials(e) {
+		// Only close the final one-slot gap for a pending hunt. A ration
+		// reserved by another plan must remain individually accessible.
+		const smallMeat = 1234
+		if handoff == nil || w.freeBagSlots(e) != 1 || !w.aiActors.adaptiveTraining ||
+			r.training.gateTransport.floor != 0 || now.Before(r.waitCap.lowerTierUntil) ||
+			r.decision.active != nil || r.decision.pending != nil ||
+			r.workLedger.fromPreviousLife(e) || !w.residentLedgerPlanReady(e, r.workLedger) ||
+			w.residentTripCommitment(e) != "" || !residentMeat(w.game.Items[smallMeat]) ||
+			w.residentMaterialNeeded(e, w.game.Items[smallMeat]) || !w.stackResidentPiles(e, 2, smallMeat) {
+			return false
+		}
+	}
+	if handoff != nil && w.freeBagSlots(e) >= 2 {
+		r.packedForage = handoff
 	}
 	return true
 }
