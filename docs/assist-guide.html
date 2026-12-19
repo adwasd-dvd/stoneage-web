@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>任务与攻略 · 真人辅助预览</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#243936;--jade:#11695a;--muted:#60695e;--line:#d5cdb2;--gold:#f4ce86;--paper:#fff9e9}
+body{margin:0;background:radial-gradient(ellipse at 50% 12%,#34615b,transparent 80%),#102624;color:var(--ink);font:16px/1.6 "Microsoft YaHei","PingFang SC",sans-serif;min-height:100vh;padding:clamp(10px,4vw,60px) 14px}
+h1,h2,h3,p{margin:0}
+h1{font-size:23px;letter-spacing:2px}
+h2{font-size:clamp(24px,4vw,34px);letter-spacing:2px;line-height:1.35}
+h3{font-size:17px}
+small,.note{font-size:14px;color:var(--muted)}
+button{font:inherit;font-weight:600;cursor:pointer;color:inherit;background:transparent;border:1px solid #9eaa98;border-radius:8px;min-height:44px;padding:8px 17px}
+button:hover{background:#92744115}
+:focus-visible{outline:3px solid #dd842b;outline-offset:3px}
+[hidden]{display:none!important}
+header,.row,.actions,.brand{display:flex;align-items:center;gap:12px}
+header,.row{justify-content:space-between}
+header,main,footer{max-width:1000px;margin:auto}
+header{color:#fff5d6;margin-bottom:18px;flex-wrap:wrap}
+header button{border-color:#98b5a77a;font-size:14px}
+main{display:grid;grid-template-columns:254px 1fr;box-shadow:0 24px 56px #091a18aa;border:2px solid #c1a369;outline:1px solid #695538;outline-offset:3px;border-radius:16px;background:#183e38;overflow:hidden}
+aside{padding:24px 16px;color:#fbf6df;display:flex;flex-direction:column;gap:12px}
+aside small{color:#bbd3c7}
+aside h3{color:var(--gold);font-size:14px;letter-spacing:2px;margin:0 10px}
+aside button{display:flex;text-align:left;padding:13px 10px;align-items:center;gap:12px;border:1px solid transparent;background:#ffffff08}
+aside button:hover{background:#ffffff12}
+aside button[aria-pressed=true]{background:#30594c;border:1px solid #d4b578;box-shadow:inset 4px 0 #efc57d}
+aside svg{width:36px;flex-shrink:0}
+aside small,code{display:block;font-weight:400;margin-top:3px}
+aside .meta{margin:auto 6px 0;border-top:1px solid #ffffff35;padding:16px 4px 0;color:#c6d6ca;font-size:13px}
+code{font-size:13px;overflow-wrap:anywhere;letter-spacing:0;line-height:1.5}
+.meta code{color:#ffda96;margin-bottom:10px}
+article{min-width:0;background:linear-gradient(115deg,#fffdf2,#f7eed7)}
+.hero{position:relative;isolation:isolate;overflow:hidden;padding:26px 30px 22px;background:#f3e4ba}
+.land{position:absolute;right:0;bottom:0;height:100%;width:auto;z-index:-2}
+.hero:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#f9edca 8%,#f9edcaf0 31%,transparent 66%)}
+.eyebrow{font-size:14px;color:#76521e;letter-spacing:2px;font-weight:bold;margin-bottom:6px}
+.hero p{margin-top:8px;font-size:14px}
+section{padding:20px 30px 0}
+.track{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;margin:10px 0 18px;gap:4px;font-size:14px}
+.track span{border-top:6px solid #338370;border-radius:3px;padding-top:6px;color:var(--jade)}
+.track span:last-child{border-color:#d88d36;color:#924313;font-weight:bold}
+.box{border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:16px 18px}
+.ok{color:var(--jade);font-weight:bold}
+.warn{color:#a4431c;font-weight:bold}
+.item{border-bottom:1px dashed var(--line);padding-bottom:12px;margin-bottom:12px}
+fieldset{border:0;padding:0;margin:10px 0 0;display:grid;grid-template-columns:1fr 1fr;gap:10px;min-width:0}
+label{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-radius:7px;border:1px solid var(--line);cursor:pointer}
+label:has(:checked){background:#e6efdb;border-color:#49836c}
+label small{display:block;font-size:13px}
+input{width:16px;height:16px;accent-color:var(--jade);flex:none;margin:5px 0 0}
+.price{font-weight:bold;font-size:15px;color:#82501c}
+.status{padding:15px 0 0}
+.actions{flex-wrap:wrap;margin-top:16px;gap:9px}
+.actions button:first-child{flex:auto}
+.primary{background:var(--jade);color:white;border-color:#155e51;box-shadow:inset 0 -2px #103c3540}
+.primary:hover{background:#17554b}
+details{font-size:14px;margin:16px 0 20px}
+summary{cursor:pointer;color:var(--jade);font-weight:bold;padding:4px 0}
+details p,.box p,dialog p{margin-top:8px}
+dialog{color:var(--ink);background:var(--paper);max-width:min(420px,93vw);border:2px solid #c1a369;border-radius:14px;padding:24px;box-shadow:0 14px 55px #04181699}
+dialog h2{font-size:22px}
+dialog::backdrop{background:#0b2120aa}
+footer{text-align:center;font-size:13px;margin-top:20px;color:#c0d6cc}
+@media(max-width:780px){
+ body{padding:14px 10px}
+ main{display:block}
+ header{margin:0 auto 12px}
+ h1{font-size:19px}
+ aside{display:grid;grid-template-columns:1fr 1fr;padding:10px;gap:6px}
+ aside h3{display:none}
+ aside button{padding:8px;font-size:15px;gap:6px}
+ aside svg{width:26px}
+ aside small{font-size:12px}
+ .meta{grid-column:1/-1;display:flex;flex-wrap:wrap;column-gap:8px}
+ aside .meta{padding:6px 0 0;font-size:12px}
+ .meta code{margin:0;font-size:12px}
+ .meta span{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+ section,.hero{padding:16px}
+ section{padding-bottom:1px}
+ .hero:before{background:linear-gradient(90deg,#f9edca 8%,#f9edcae8 46%,transparent 90%)}
+ .land{right:-27px;height:90%}
+ header button,.actions button{padding:8px 12px}
+ .box{padding:12px}
+}
+@media(max-width:510px){
+ fieldset{grid-template-columns:1fr;gap:6px}
+ label{padding:7px 10px}
+ label span{width:100%;display:grid;grid-template-columns:1fr auto}
+ label small{grid-column:1/-1;grid-row:2}
+ .track{font-size:13px}
+ .row{gap:4px;flex-wrap:wrap}
+ .hero p{background:#f9edcae6;width:fit-content;padding-right:5px}
+ .brand{gap:6px}
+}
+@media(max-width:370px){aside svg{display:none}section{padding:12px}header svg{width:26px}}
+</style>
+<header>
+  <div class="brand">
+    <svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="16" stroke="#e7bb6b" stroke-width="2" fill="#183932"/>
+      <path d="M20 0 24 16 40 20 24 24 20 40 16 24 0 20 16 16Z" fill="#f4cc82"/>
+      <path d="M20 0V20H40L24 16ZM0 20H20V40L16 24Z" fill="#ffedbe"/>
+      <circle cx="20" cy="20" r="4" fill="#286e60"/>
+    </svg>
+    <h1>任务与攻略</h1>
+  </div>
+  <button id="reset">↻ 重置离线演示</button>
+</header>
+<main>
+  <aside aria-label="任务切换">
+    <h3>我的任务</h3>
+    <button id="rebirth" aria-pressed="true" aria-controls="cave">
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="#e6a954" d="M2 19 12 7 28 7 38 19 20 38Z"/>
+        <path fill="#ffdf88" d="M2 19 12 7 28 7 20 19Z"/>
+        <path fill="#ffeeae" d="M10 19 20 2 30 19Z"/>
+        <path fill="#914922" d="M10 19 20 35 30 19Z"/>
+        <path fill="#e99041" d="M20 8 14 19 20 29 26 19Z"/>
+      </svg>
+      <span>人物转生<small>四大洞窟 · 3 / 4</small></span>
+    </button>
+    <button id="mm" aria-pressed="false" aria-controls="marefia">
+      <svg viewBox="0 0 40 40" aria-hidden="true" fill="#9ddabd">
+        <ellipse cx="9" cy="16" rx="4" ry="6" transform="rotate(-24 9 16)"/>
+        <ellipse cx="17" cy="10" rx="4" ry="6"/>
+        <ellipse cx="27" cy="12" rx="4" ry="6" transform="rotate(22 27 12)"/>
+        <ellipse cx="33" cy="21" rx="4" ry="6" transform="rotate(28 33 21)"/>
+        <path d="M8 30Q8 26 15 21Q21 15 26 24Q35 38 22 35L16 34Q7 36 8 30" fill="#d1edbc"/>
+      </svg>
+      <span>一代 MM<small>看风景 · 15 / 15</small></span>
+    </button>
+    <div class="meta">
+      <span>共用任务 <code id="ref"></code></span>
+      <span id="entry"></span>
+      <span id="next"></span>
+    </div>
+  </aside>
+  <article>
+    <div class="hero">
+      <svg class="land" viewBox="0 0 480 160" aria-hidden="true">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#8dc9bf"/><stop offset=".72" stop-color="#ffdfa0"/></linearGradient>
+          <g id="tree"><path d="M0 0 -14 27 -8 25 -20 43 -10 41 -25 64 25 64 10 41 20 43 8 25 14 27Z"/></g>
+        </defs>
+        <path fill="url(#sky)" d="M0 0H480V160H0Z"/>
+        <circle fill="#fff4b0" cx="252" cy="57" r="35"/>
+        <path fill="#fff5ce" opacity=".8" d="M150 35H281L253 32H223L209 27H176ZM329 21H470L436 17H414L395 12H365Z"/>
+        <path fill="#86b2a0" d="M0 94 97 37 179 78 206 58 264 99 315 51 341 69 425 25 480 57V160H0Z"/>
+        <path fill="#538b7f" d="M0 115 120 63 161 91 193 82 252 112 327 65 353 87 439 44 480 68V160H0Z"/>
+        <path fill="#347269" d="M0 89 183 113 222 135 300 110 326 74 350 65 372 30 405 51 429 96 480 80V160H0Z"/>
+        <path fill="#739c71" d="M372 30 367 67 340 92 312 133 262 133 302 109 325 73 348 63Z"/>
+        <path fill="#214d49" d="M323 132 343 85 370 69 396 82 417 132Z"/>
+        <path fill="#102f31" d="M345 133 353 100 367 87 384 99 389 131Z"/>
+        <path fill="#fbc966" d="M352 127 359 107 368 102 380 112 382 129Z"/>
+        <path fill="#91ad66" d="M80 160Q230 142 339 124L410 125 480 160Z"/>
+        <path fill="#f9d48c" d="M353 124Q374 129 324 137T313 160H375Q325 147 358 142T379 124Z"/>
+        <g fill="#194f46"><use href="#tree" transform="translate(415 68)"/><use href="#tree" transform="translate(444 27) scale(1.7)"/><use href="#tree" transform="translate(262 97) scale(.7)"/></g>
+        <path fill="#103d39" d="M0 160V89L224 126 288 160ZM370 160 480 95V160Z"/>
+        <use href="#tree" transform="translate(478 61) scale(1.6)" fill="#103d39"/>
+        <path d="M311 126V69" stroke="#69462c" stroke-width="3"/>
+        <path fill="#d26730" d="M312 69 344 76 334 81 341 89 312 88Z"/>
+        <path fill="none" stroke="#234f47" stroke-width="2" d="M278 27q6 0 9 4 2-6 9-7M295 39q5 0 7 3 2-5 7-6"/>
+      </svg>
+      <div class="eyebrow" id="chapter"></div>
+      <h2 id="title"></h2>
+      <p id="profile"></p>
+    </div>
+    <section id="cave">
+      <div class="row"><h3>四大精灵洞窟</h3><small>已完成 3 / 4</small></div>
+      <div class="track"><span>✓ 玄黄</span><span>✓ 琉璃</span><span>✓ 深红</span><span>碧青</span></div>
+      <div class="box">
+        <div class="row item"><strong>奇喀喀羽毛</strong><span class="ok" id="held"></span></div>
+        <div class="row"><strong>福尔德羽毛</strong><span id="lack"></span></div>
+        <p class="note" id="hint">单人、集体羽毛可互相替代，任选一张。以下为参考价。</p>
+        <fieldset aria-label="可替代的福尔德羽毛" id="options">
+          <label><input type="radio" name="ticket" checked value="13065"><span>单人羽毛<small>福村巫女 · 25,12</small><b class="price">2,000 石币</b></span></label>
+          <label><input type="radio" name="ticket" value="13045"><span>集体羽毛<small>渔村巫女 · 67,62</small><b class="price">7,500 石币</b></span></label>
+        </fieldset>
+      </div>
+      <div class="status" aria-live="polite" aria-atomic="true">
+        <div class="row"><strong id="phase"></strong><small id="wallet"></small></div>
+        <p class="note" id="message"></p>
+      </div>
+      <div class="actions">
+        <button class="primary" id="action">自动准备</button>
+        <button id="pause">暂停</button>
+        <button id="help">求助</button>
+      </div>
+      <details>
+        <summary>查看攻略与后续交付</summary>
+        <p>满 65 级、完成成人礼和前三洞中任意一洞，单独行动，接任务时留两格。飞去奇喀喀用一张，到村后还要留一张奇喀喀和一张福尔德。携货时请先交货。</p>
+        <p>四洞完成且满 80 级后再核对村庄记录点和属性点，走漆黑洞穴连做。一转交地守护兽，交付前另行确认，精灵王会收走背包中全部对应碎片。转数增加、等级回到 1 并核清消耗后才算完成。</p>
+      </details>
+    </section>
+    <section id="marefia" hidden>
+      <div class="row"><h3>本人成长进度</h3><strong class="ok">等级 15 / 当前上限 15</strong></div>
+      <div class="box" style="margin:18px 0">
+        <h3>下一段 · 渔村到练宠地</h3>
+        <p>已领一代玛蕾菲雅，当前达到等级上限。先从渔村步行到萨伊那斯（365,440），到站后核对战力和补给，再选卡坦。过桥可能需要挑战愿藏。</p>
+        <p class="note">这一段只负责带路。到达景点后放出、对话、收回，确认同一只 MM 的上限提高。</p>
+      </div>
+      <h3>培养目标 · 79 / 79</h3>
+      <p>满石另核体、攻、防、敏各 50。培养结束后不会自动交宠。</p>
+      <details open>
+        <summary>脚本选择依据</summary>
+        <p>示例设定为本人唯一可用的一代 MM，在渔村且符合带路条件。实际按代数、位置和进度选段。多只需手选，无匹配脚本只给提示。</p>
+      </details>
+    </section>
+  </article>
+</main>
+<footer>离线交互原型 · 仅使用示例数据，操作不会影响游戏或发送消息</footer>
+<dialog id="sheet" aria-labelledby="question" aria-describedby="detail">
+  <h2 id="question"></h2>
+  <p id="detail"></p>
+  <p class="note" id="limit"></p>
+  <div class="actions"><button class="primary" id="yes"></button><button id="cancel" autofocus>取消</button></div>
+</dialog>
+<script>
+// Fixed SA-06 references from #1938. All progress and quotes below are offline fixtures.
+const el = id => document.getElementById(id);
+const text = (id, value) => { el(id).textContent = value; };
+const tasks = {
+  rebirth: {id:"task.character-rebirth", version:1, chapter:"人物一转 · 前置任务",
+    title:"碧青洞窟", profile:"80 级 · 已过成人礼 · 单人",
+    entry:["当前脚本","quest:elemental-caves"], next:["四洞完成后","native-dark-rebirth"]},
+  mm: {id:"task.marefia", version:1, chapter:"宠物培养 · 一代 MM",
+    title:"带 MM 看风景", profile:"渔村 · 已领宠 · 可放出",
+    entry:["进度分组","marefia"], next:["候选脚本","mm-journey-katan-camp"]}
+};
+function showTask(key) {
+  const task = tasks[key];
+  for (const id of ["chapter","title","profile"]) text(id,task[id]);
+  if (key === "rebirth") render();
+  text("ref",task.id+" · v"+task.version);
+  for (const id of ["entry","next"]) {
+    const code = document.createElement("code");
+    code.textContent = task[id][1];
+    el(id).replaceChildren(task[id][0],code);
+  }
+  for (const name of Object.keys(tasks)) {
+    el(name).setAttribute("aria-pressed",name === key);
+    el(el(name).getAttribute("aria-controls")).hidden = name !== key;
+  }
+}
+const tickets = {
+  13065:{name:"单人羽毛",shop:"福尔德村内巫女（25,12）",price:2000},
+  13045:{name:"集体羽毛",shop:"渔村巫女（67,62）",price:7500}
+};
+const amount = n => n.toLocaleString("zh-CN")+" 石币";
+const selected = () => tickets[document.querySelector("input:checked").value];
+const balance = 10000;
+// One confirmed purchase and one flight at most. Never advance on a timer.
+let stage = "missing", paused = false;
+function render() {
+  const ticket = selected();
+  const bought = stage !== "missing";
+  const flew = stage === "walking" || stage === "arrived";
+  const done = stage === "arrived";
+  const states = {
+    missing:["等待备票","到"+ticket.shop+"处核价。","自动准备"],
+    ready:["准备就绪","已备福尔德"+ticket.name+"，尚未用票。下一步飞往奇喀喀。","准备出发"],
+    walking:["正在前往接任务地点","已用一张奇喀喀羽毛。可暂停，或模拟步行到达。","模拟到达"],
+    arrived:["已到达 · 等待接任务","剩余两张羽毛已留好。碧青尚未完成，演示在此停下。",""]
+  };
+  const [phase,message,action] = states[stage];
+  // The sample starts with two stacked departure feathers.
+  text("profile", tasks.rebirth.profile+" · 空位 "+(bought ? 3 : 4)+" 格");
+  el("options").disabled = bought || paused;
+  el("options").hidden = bought;
+  el("hint").hidden = bought;
+  text("held",flew ? "已留 1 张 · 飞行用去 1 张" : "已有 2 / 2 张");
+  text("lack",bought ? ticket.name+" · 已有 1 / 1 张" : "缺 1 张 · 0 / 1");
+  el("lack").className = bought ? "ok" : "warn";
+  text("wallet","余额 "+amount(balance - (bought ? ticket.price : 0)));
+  text("phase",paused ? "已暂停 · "+phase : phase);
+  text("message",paused ? "已保留当前进度。点继续返回此步，未确认的操作仍需确认。" : message);
+  text("action",paused ? "继续" : action);
+  el("action").hidden = done;
+  el("pause").hidden = paused || done;
+}
+function sheet(title,detail,limit,label,accept) {
+  text("question",title);
+  text("detail",detail);
+  text("limit",limit);
+  text("yes",label);
+  el("cancel").hidden = !accept;
+  el("yes").onclick = () => {
+    el("sheet").close();
+    if (accept) accept();
+    render();
+  };
+  el("sheet").showModal();
+}
+el("cancel").onclick = () => el("sheet").close();
+el("options").onchange = render;
+el("action").onclick = () => {
+  if (paused) {
+    paused = false;
+  } else if (stage === "missing") {
+    const ticket = selected();
+    sheet("确认自动准备？","模拟到"+ticket.shop+"购买福尔德"+ticket.name+" × 1，花费 "+amount(ticket.price)+"，剩余 "+amount(balance-ticket.price)+"。",
+      "仅演示这一笔购票。实际需核对路线和当场报价，变价需重新确认。","确认购买",() => { stage = "ready"; });
+  } else if (stage === "ready") {
+    sheet("确认使用羽毛？","消耗奇喀喀羽毛 × 1，飞往奇喀喀，随后步行去接任务。保留奇喀喀和福尔德羽毛各一张。",
+      "示例为单人、未携货、无飞行限制。此次不交宠、不转生。","确认出发",() => { stage = "walking"; });
+  } else if (stage === "walking") {
+    stage = "arrived";
+  }
+  render();
+};
+el("pause").onclick = () => {
+  paused = true;
+  render();
+  el("action").focus();
+};
+el("help").onclick = () => {
+  const tips = {
+    missing:"福尔德单人和集体羽毛到达同一地点。可选福村单人票节省 5,500 石币。若已寄放，先取出并核对背包，避免重复购买。",
+    ready:"出发前检查是否单独行动、已交货、没有会被飞行移除的任务物品。接任务时需要两格空位。",
+    walking:"已经飞到奇喀喀。继续步行去接任务，不要再用预留的羽毛。",
+    arrived:"核对成人礼、等级和空位，向接任务的 NPC 确认进度。到达目的地不能算作通关。"
+  };
+  sheet("求助 · 碧青洞窟",tips[stage],"本地攻略提示，不会发送背包或角色资料。","知道了");
+};
+for (const key of Object.keys(tasks)) el(key).onclick = () => showTask(key);
+el("reset").onclick = () => {
+  stage = "missing";
+  paused = false;
+  el("options").querySelector("input").checked = true;
+  el("cave").querySelector("details").open = false;
+  el("marefia").querySelector("details").open = true;
+  showTask("rebirth");
+};
+showTask("rebirth");
+</script>
+</html>
