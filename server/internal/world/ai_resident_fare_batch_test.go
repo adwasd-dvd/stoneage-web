@@ -2,6 +2,7 @@ package world
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,10 +11,14 @@ import (
 )
 
 // Start with a load already collected at the village gate. From dispatch
-// onward only native drops, shop sales and travel may change stock or cash.
+// to landing, only native drops, shop sales and travel change stock or cash.
+// Reload controls vary one condition after checking the saved inventory.
 func TestResidentFareBatch(t *testing.T) {
-	for _, mode := range []string{"multiple", "small", "cancel", "reassign", "expired", "loss", "reserve"} {
+	for _, mode := range []string{"multiple", "small", "cancel", "reassign", "expired", "loss", "reserve",
+		"reload-ready", "reload-last-tick", "reload-expired", "reload-cancel", "reload-reassigned",
+		"reload-busy", "reload-missing", "reload-stale", "reload-wrong-key", "reload-low-reserve"} {
 		t.Run(mode, func(t *testing.T) {
+			scenario, reload := strings.CutPrefix(mode, "reload-")
 			w, _, game := setup(t)
 			w.Do(func() {
 				w.rnd = rand.New(rand.NewPCG(32, 99))
@@ -159,13 +164,21 @@ func TestResidentFareBatch(t *testing.T) {
 						t.Error("lost fare")
 						return
 					}
+					if reload && e.floor == plan.StartFeather {
+						if visits < 2 || income != gap || cost != 23000 || e.char.Gold != reserve || stats.ResumeQueued != 1 || stats.Resumed != 0 || r.script != nil {
+							t.Error("expected a fully paid landing before the script started")
+							return
+						}
+						checkShinkuLandingReload(t, w, e, plan, scenario)
+						return
+					}
 					if r.script != nil && r.script.activityID == id {
 						break
 					}
 				}
 				stats := w.aiActors.workLedgerStats
 				t.Logf("actual visits=%d receipts=%d cost=%d balance=%d queued=%d resumed=%d", visits, income, cost, e.char.Gold, stats.ResumeQueued, stats.Resumed)
-				if cancelled || mode == "small" && (visits != 1 || income != gap) || mode == "multiple" && visits < 2 || income < gap || cost != 23000 || e.char.Gold < reserve || e.floor != plan.StartFeather || r.script == nil || r.script.activityID != id || stats.ResumeQueued != 1 || stats.Resumed != 1 {
+				if reload || cancelled || mode == "small" && (visits != 1 || income != gap) || mode == "multiple" && visits < 2 || income < gap || cost != 23000 || e.char.Gold < reserve || e.floor != plan.StartFeather || r.script == nil || r.script.activityID != id || stats.ResumeQueued != 1 || stats.Resumed != 1 {
 					t.Error("expected exactly one funded departure")
 				}
 			})
@@ -173,5 +186,147 @@ func TestResidentFareBatch(t *testing.T) {
 				t.Fatal("world panic")
 			}
 		})
+	}
+}
+
+// Run inside the original world's Do callback. Only the save queue of the
+// new world runs concurrently. Drive the resident and its clock explicitly.
+func checkShinkuLandingReload(t *testing.T, old *World, before *entity, plan activities.Plan, scenario string) {
+	t.Helper()
+	bag, gold, pet := before.inv.String(), before.char.Gold, old.petAt(before, before.pets.Battle)
+	now := old.now()
+	old.removeAIActor(before.aiActor)
+	if !old.Flush(8 * time.Second) {
+		t.Error("landing save did not finish")
+		return
+	}
+	w := New(old.game, old.db, old.log, 1)
+	defer func() {
+		if !w.Flush(8 * time.Second) {
+			t.Error("reload save queue")
+		}
+		close(w.saves)
+	}()
+	w.now = func() time.Time { return now }
+	w.UseAIDialogue(t.Context())
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Error(err)
+		return
+	}
+	w.EnableAIResidentExpeditions()
+	w.RecordAIHistory = true
+	w.Rules.EncounterRate, w.Rules.DropRate = old.Rules.EncounterRate, old.Rules.DropRate
+	w.rnd = old.rnd
+	w.aiActors.workLedger = residentLedgerOn
+	p := old.aiActors.activityScripts[plan.ID]
+	w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: p}
+	w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+	a := w.aiActors.profiles[aiCompanionProfiles]
+	w.startAIResident(a)
+	e, r := a.entity, a.resident
+	if e == nil || e.floor != plan.StartFeather || e.inv.String() != bag || e.char.Gold != gold || r.workLedger == nil || r.intent.Goal != "" {
+		t.Error("incomplete cold landing")
+		return
+	}
+	l := r.workLedger
+	res := l.Resume
+	if res == nil || res.Bid.Script != p.ID || res.Bid.Quest != plan.ID || res.Tries != 1 || !now.Before(res.NextTry) || !now.Before(res.Deadline) {
+		t.Error("missing original dispatch")
+		return
+	}
+	ready := scenario == "ready" || scenario == "last-tick"
+	switch scenario {
+	case "expired":
+		res.Deadline = now.Add(time.Second)
+	case "last-tick":
+		res.Deadline = now.Add(2 * time.Second)
+	case "cancel":
+		l.Resume = nil
+	case "wrong-key":
+		res.Key = residentLedgerQuestKey + rexID
+	case "stale":
+		w.aiActors.activityScripts[plan.ID] = nil
+	case "reassigned":
+		r.intent = residentIntent{Goal: "freight", Until: now.Add(time.Minute)}
+	case "low-reserve":
+		e.char.Gold--
+		gold--
+	case "busy":
+		if !w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: rexID}) || r.sharedAssist == nil {
+			t.Error("expected a competing mine task")
+			return
+		}
+	case "missing":
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			if it := e.inv[i]; it != nil && scriptItemMatches(w.itemDef(it), w.itemName(it), "feather:3300") {
+				e.inv[i] = nil
+				break
+			}
+		}
+		if w.residentQuestFeatherCount(e, "feather:3300") != 0 {
+			t.Error("expected a missing onward ticket")
+			return
+		}
+	}
+	held := r.sharedAssist
+	until := now.Add(3 * time.Second)
+	if ready {
+		until = now.Add(10 * time.Minute)
+	}
+	var run *residentScriptRun
+	accepted := 0
+	for tick := 1; now.Before(until); tick++ {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		wasActive := e.eventNow(plan.Event)
+		if e.fight != nil {
+			w.aiBattleCommands(e)
+			w.tryResolve(e.fight.room)
+		} else {
+			w.stepAIResident(e)
+			if tick == 1 && ready {
+				run = r.script
+				if run == nil || run.entryID != p.ID || run.activityID != plan.ID || r.sharedAssist != nil || l.Resume != nil || w.aiActors.workLedgerStats.Resumed != 1 {
+					t.Error("first decision did not settle the exact landed script")
+					return
+				}
+				if scenario == "last-tick" {
+					// Simulate the deadline passing before the first observation.
+					now = res.Deadline
+				}
+			}
+			w.observeResidentWorkLedger(e)
+		}
+		if !wasActive && e.eventNow(plan.Event) {
+			accepted++
+		}
+		if e.char.Gold != gold || res.Tries != 1 || res.ticketPaid || res.paidFeatherID != 0 || res.marketFare != nil ||
+			res.Bid.fundedDispatch != nil || residentSelectedBid(r.intent).fundedDispatch != nil {
+			t.Error("repeated payment, retry or restored authority")
+			return
+		}
+		reward, current := e.inv[data.EquipSlots], w.petAt(e, e.pets.Battle)
+		if reward == nil || !reward.QuestReward || reward.ID != 1612 || current == nil || current.Owner != pet.Owner || current.TempNo != pet.TempNo || current.EnemyID != pet.EnemyID {
+			t.Error("reward or battle pet changed")
+			return
+		}
+		if held != nil && r.sharedAssist != held || r.script != nil && r.script.activityID == plan.ID && r.script != run {
+			t.Error("unexpected takeover or repeat start")
+			return
+		}
+	}
+	stats := w.aiActors.workLedgerStats
+	if stats.ResumeApplied != 0 || stats.ResumeQueued != 0 {
+		t.Error("landing dispatched or queued the quest again")
+	}
+	if scenario == "expired" && stats.ResumeMisses.Deadline != 1 {
+		t.Error("expired dispatch was not settled as a timeout")
+	}
+	if ready {
+		if accepted != 1 || stats.Resumed != 1 || stats.ResumeQuests.Tracked != 1 || stats.ResumeFailed != 0 || l.Resume != nil {
+			t.Errorf("accepted=%d resumed=%d tracked=%d failed=%d", accepted, stats.Resumed, stats.ResumeQuests.Tracked, stats.ResumeFailed)
+		}
+	} else if accepted != 0 || stats.Resumed != 0 || stats.ResumeQuests.Tracked != 0 {
+		t.Error("ineligible landing started or recorded a resume")
 	}
 }

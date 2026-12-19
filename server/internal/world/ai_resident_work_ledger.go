@@ -1066,6 +1066,20 @@ type residentResumeProof struct {
 	fareProgram  *activities.Script
 }
 
+func (w *World) recordResidentWorkResume(e *entity, l *residentWorkLedger, work residentWorkItem) {
+	if res := l.Resume; res != nil && res.Key == work.Key {
+		stats := &w.aiActors.workLedgerStats
+		stats.Resumed++
+		w.trackResumeQuest(e, l, res)
+		if res.modelHunt != nil {
+			stats.Model.ForageResumed++
+			w.recordAIProfile(e.aiActor, "模型筹款", res.modelHunt.For+" · 已接回原任务")
+		}
+		l.Resume = nil
+		w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
+	}
+}
+
 func (w *World) trackResumeQuest(e *entity, l *residentWorkLedger, res *residentWorkResume) {
 	r := e.aiActor.resident
 	run := r.script
@@ -1202,16 +1216,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			}
 		}
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
-		if res := l.Resume; res != nil && res.Key == work.Key {
-			stats.Resumed++
-			w.trackResumeQuest(e, l, res)
-			if res.modelHunt != nil {
-				stats.Model.ForageResumed++
-				w.recordAIProfile(e.aiActor, "模型筹款", res.modelHunt.For+" · 已接回原任务")
-			}
-			l.Resume = nil
-			w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
-		}
+		w.recordResidentWorkResume(e, l, work)
 	}
 	l.current = work
 	w.releaseResidentWorkBlocks(e, l, work)
