@@ -3794,8 +3794,9 @@ export class FieldAssist {
       this.move(field, [x, y]);
       return;
     }
-    if (!run.neighbor || !field.plainWalkable(...run.neighbor)) {
-      run.neighbor = this.host.directions.map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => field.plainWalkable(nx, ny));
+    const canWalk = (nx, ny) => field.plainWalkable(nx, ny) && field.canStep(x, y, nx, ny);
+    if (!run.neighbor || !canWalk(...run.neighbor)) {
+      run.neighbor = this.host.directions.map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => canWalk(nx, ny));
     }
     if (!run.neighbor) return this.finish("旁边没有可走的格子");
     this.move(field, [...run.neighbor]);

@@ -740,7 +740,7 @@ func (w *World) actorTrainingStep(e *entity) (int, bool) {
 		for d, offset := range MOVE {
 			x, y := c.x+offset[0], c.y+offset[1]
 			point := [2]int{x, y}
-			if visited[point] || !w.aiWalkable(e.floor, x, y) {
+			if visited[point] || !w.aiCanStep(e.floor, c.x, c.y, x, y) {
 				continue
 			}
 			visited[point] = true

@@ -954,7 +954,7 @@ func (w *World) residentFieldRouteTo(floor, sx, sy int, targets []aiWaypoint, to
 		x, y := at%f.W, at/f.W
 		for _, m := range MOVE {
 			nx, ny := x+m[0], y+m[1]
-			if !f.In(nx, ny) || prev[ny*f.W+nx] != -2 {
+			if !f.In(nx, ny) || prev[ny*f.W+nx] != -2 || !w.game.Tiles.ClearStepSides(f, x, y, nx, ny) {
 				continue
 			}
 			k := ny*f.W + nx

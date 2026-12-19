@@ -661,7 +661,7 @@ class FieldScreen implements Screen {
     // 先试上次的方向，再按顺序找旁边一格能走、不是传送点的
     for (let k = 0; k < 8; k++) {
       const d = (e.dir + k) & 7, nx = e.x + MOVE[d][0], ny = e.y + MOVE[d][1];
-      if (f.plainWalkable(nx, ny)) { e.dir = d; e.target = [nx, ny]; f.target = e.target; return; }
+      if (f.plainWalkable(nx, ny) && f.canStep(e.x, e.y, nx, ny)) { e.dir = d; e.target = [nx, ny]; f.target = e.target; return; }
     }
     stop("旁边没有可以走的格子");
   }

@@ -2033,7 +2033,7 @@ func (w *World) walkResidentEncounterArea(e *entity, anchor aiWaypoint, area int
 		x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 		a := w.game.Battle.AreaAt(e.floor, x, y)
 		if max(abs(x-anchor.x), abs(y-anchor.y)) <= 5 && a != nil && a.ProbMax > 0 &&
-			(area < 0 || a.Index == area) && w.residentWalkable(e, x, y) {
+			(area < 0 || a.Index == area) && w.residentCanStep(e, x, y) {
 			w.movePlayer(e, e.x, e.y, dir)
 			return true
 		}
@@ -2044,6 +2044,10 @@ func (w *World) walkResidentEncounterArea(e *entity, anchor aiWaypoint, area int
 func residentShopInterior(e *entity) bool {
 	circuit := e.aiActor.resident.circuit
 	return e.floor == circuit.marketFloor || e.floor == circuit.petShopFloor || e.floor == circuit.gearShopFloor || e.floor == circuit.accessoryShopFloor
+}
+
+func (w *World) residentCanStep(e *entity, x, y int) bool {
+	return w.residentWalkable(e, x, y) && w.game.Tiles.ClearStepSides(w.game.Floors[e.floor], e.x, e.y, x, y)
 }
 
 func (w *World) residentWalkable(e *entity, x, y int) bool {
@@ -2079,7 +2083,7 @@ func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave fu
 	if goal.exitFloor != 0 && goal.reached(e.x, e.y) {
 		if warp, ok := w.game.WarpAt(e.floor, e.x, e.y); ok && w.waypointExit(e, warp, goal) {
 			for dir, move := range MOVE {
-				if w.residentWalkable(e, e.x+move[0], e.y+move[1]) {
+				if w.residentCanStep(e, e.x+move[0], e.y+move[1]) {
 					r.path = nil
 					w.movePlayer(e, e.x, e.y, dir)
 					return
@@ -2106,7 +2110,8 @@ func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave fu
 	dir := r.path[0]
 	x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 	wp, warp := w.game.WarpAt(e.floor, x, y)
-	if w.blockedByGround(e.floor, x, y) || (!warp && !w.residentWalkable(e, x, y)) ||
+	if !w.game.Tiles.ClearStepSides(w.game.Floors[e.floor], e.x, e.y, x, y) ||
+		w.blockedByGround(e.floor, x, y) || (!warp && !w.residentWalkable(e, x, y)) ||
 		(warp && (!goal.reached(x, y) || !w.waypointExit(e, wp, goal))) {
 		r.path = nil
 		return
@@ -2298,6 +2303,9 @@ func (w *World) findAIPathWithin(e *entity, startX, startY int, goal aiWaypoint,
 				}
 			default:
 				continue
+			}
+			if !w.game.Tiles.ClearStepSides(f, at.x, at.y, x, y) {
+				continue // Another approach to this tile may still be legal.
 			}
 			seen[point] = mark
 			search.queue = append(search.queue, aiRouteNode{x: x, y: y, prev: i, dir: dir, depth: at.depth + 1})

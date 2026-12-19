@@ -41,7 +41,7 @@ test("quick battle shows poison HP and MP against the afflicted fighter", () => 
 function harness() {
   const field = {
     floor: 1, self: { x: 4, y: 5, moving: () => false }, target: null,
-    plainWalkable: () => true, canEnter: () => true,
+    plainWalkable: () => true, canStep: () => true, canEnter: () => true,
   };
   const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
   return {
@@ -926,7 +926,7 @@ const AROUND = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0
 function dropHarness(items, t) {
   const actors = new Map();
   const field = { floor: 1, self: { x: 10, y: 10, moving: () => false }, target: null, actors,
-    plainWalkable: () => true, canEnter: () => true };
+    plainWalkable: () => true, canStep: () => true, canEnter: () => true };
   const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
   const inventory = { gold: 0, items, dropCounts: [] };
   const sent = [];

@@ -97,7 +97,7 @@ func newChar(t *testing.T, db store.Store, name string, floor, x, y int) store.C
 // 在 floor 上找一个从 (x,y) 出发、方向 d 可走的格子
 func walkableStep(g *data.Game, f *data.Floor, x, y int) (int, bool) {
 	for d := 0; d < 8; d++ {
-		if g.Tiles.Walkable(f, x+MOVE[d][0], y+MOVE[d][1]) {
+		if g.Tiles.CanStep(f, x, y, x+MOVE[d][0], y+MOVE[d][1]) {
 			if _, warp := g.WarpAt(f.ID, x+MOVE[d][0], y+MOVE[d][1]); !warp {
 				return d, true
 			}
@@ -297,7 +297,7 @@ func TestWarp(t *testing.T) {
 		for p, warp := range warps {
 			for d := 0; d < 8; d++ {
 				sx, sy := p[0]-MOVE[d][0], p[1]-MOVE[d][1]
-				if _, isWarp := g.WarpAt(floor, sx, sy); isWarp || !g.Tiles.Walkable(f, sx, sy) || !g.Tiles.Walkable(f, p[0], p[1]) {
+				if _, isWarp := g.WarpAt(floor, sx, sy); isWarp || !g.Tiles.Walkable(f, sx, sy) || !g.Tiles.CanStep(f, sx, sy, p[0], p[1]) {
 					continue
 				}
 				c := newChar(t, db, "walker", floor, sx, sy)

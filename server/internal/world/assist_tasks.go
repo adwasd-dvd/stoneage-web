@@ -1877,7 +1877,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 			// A character may have loaded standing on the exit. Move off before stepping back onto it.
 			for dir, offset := range MOVE {
 				x, y := e.x+offset[0], e.y+offset[1]
-				if w.aiWalkable(e.floor, x, y) {
+				if w.aiCanStep(e.floor, e.x, e.y, x, y) {
 					task.path = []int{dir}
 					break
 				}
@@ -1894,6 +1894,10 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	if !w.game.Tiles.ClearStepSides(w.game.Floors[floor], x, y, nx, ny) {
+		task.path = nil
+		return
+	}
 	// A resident's plain walk retry can outlive the path check at diagnosis.
 	q := task.help.progress
 	blockedRetryStep := q != nil && q.plan.plainWalk && q.goal == goal &&

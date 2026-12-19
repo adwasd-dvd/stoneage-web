@@ -303,3 +303,24 @@ func TestEnemyTempFusionCode(t *testing.T) {
 		t.Errorf("only %d templates carry a fusion code 0..28", fusable)
 	}
 }
+
+func TestStepSides(t *testing.T) {
+	// The bridge object opens its underlying tile, even as a diagonal side.
+	f := &Floor{W: 2, H: 2, Tiles: []uint16{1, 2, 1, 1}, Objs: []uint16{0, 8, 0, 0}}
+	s := TileSet{0: {Walkable: 1}, 1: {Walkable: 1}, 2: {Walkable: 0}, 8: {Walkable: 2}, 9: {Walkable: 0}}
+	if !s.CanStep(f, 0, 0, 1, 0) || !s.CanStep(f, 0, 0, 1, 1) {
+		t.Fatal("bridge blocked")
+	}
+	f.Objs[1] = 0
+	if s.CanStep(f, 0, 0, 1, 1) || s.CanStep(f, 1, 1, 0, 0) {
+		t.Fatal("crossed blocked tile")
+	}
+	f.Objs[1], f.Objs[2] = 8, 9
+	if s.CanStep(f, 0, 0, 1, 1) || !s.CanStep(f, 0, 0, 1, 0) {
+		t.Fatal("blocked object must affect only its own edge")
+	}
+	f.Objs[2], f.Objs[3] = 0, 9
+	if s.CanStep(f, 0, 0, 1, 1) {
+		t.Fatal("blocked destination")
+	}
+}

@@ -122,6 +122,19 @@ func TestBattleItemPages(t *testing.T) {
 	})
 }
 
+func TestClientDiagonalSteps(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, main := servedBattleClient(t, dir)
+		if !strings.Contains(main, "f.canStep(e.x, e.y, nx, ny)") {
+			t.Fatal("encounter walk missing step check")
+		}
+		cmd := exec.Command(node, "client_compat/diagonal.mjs", filepath.Join(served, "field.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("diagonal: %v\n%s", err, output)
+		}
+	})
+}
+
 func TestClientMapEffect(t *testing.T) {
 	forEachClientEntry(t, func(t *testing.T, node, dir string) {
 		served, _ := servedBattleClient(t, dir)
