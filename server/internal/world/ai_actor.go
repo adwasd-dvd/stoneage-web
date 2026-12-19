@@ -796,6 +796,10 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	return e
 }
 
+func (w *World) aiCanStep(floor, x, y, nx, ny int) bool {
+	return w.aiWalkable(floor, nx, ny) && w.game.Tiles.ClearStepSides(w.game.Floors[floor], x, y, nx, ny)
+}
+
 func (w *World) aiWalkable(floor, x, y int) bool {
 	f := w.game.Floors[floor]
 	if f == nil || !w.game.Tiles.Walkable(f, x, y) || w.blockedByGround(floor, x, y) {
@@ -1166,7 +1170,7 @@ func (w *World) roamAIActor(e *entity) {
 	for i := range MOVE {
 		dir := (start + i) % len(MOVE)
 		x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
-		if w.aiWalkable(e.floor, x, y) {
+		if w.aiCanStep(e.floor, e.x, e.y, x, y) {
 			w.movePlayer(e, e.x, e.y, dir)
 			return
 		}

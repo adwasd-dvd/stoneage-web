@@ -1003,7 +1003,7 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 	}
 	for dir, offset := range MOVE {
 		nx, ny := e.x+offset[0], e.y+offset[1]
-		if max(abs(nx-x), abs(ny-y)) > radius || !w.residentWalkable(e, nx, ny) {
+		if max(abs(nx-x), abs(ny-y)) > radius || !w.residentCanStep(e, nx, ny) {
 			continue
 		}
 		if other := w.game.Battle.AreaAt(e.floor, nx, ny); other != nil && other.Index == area.Index {

@@ -434,7 +434,8 @@ func (w *World) partyFollow(e *entity, ox, oy int) {
 		dx, dy := sign(ex-sx), sign(ey-sy)
 		m.dir = moveDir(dx, dy)
 		ex, ey = sx, sy
-		if w.blockedByGround(m.floor, sx+dx, sy+dy) {
+		if e.bus == nil && !w.game.Tiles.CanStep(w.game.Floors[m.floor], sx, sy, sx+dx, sy+dy) ||
+			w.blockedByGround(m.floor, sx+dx, sy+dy) {
 			continue
 		}
 		m.x, m.y = sx+dx, sy+dy

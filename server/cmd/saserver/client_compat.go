@@ -302,6 +302,21 @@ const ITEM_FLAG`,
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	// v0.2.3 predates Field.canStep. Generated clients already check the
+	// same edge during input, fallback pathfinding and encounter selection.
+	if patched := replaceClientScript(fieldBase,
+		`export class Field {`, `export class Field {
+  canStep(x, y, nx, ny) {
+    return this.canEnter(nx, ny) && (x === nx || y === ny ||
+      (this.walk[y * this.width + nx] >= 2 && this.walk[ny * this.width + x] >= 2));
+  }`,
+		`if (!this.canEnter(nx, ny)) {`, `if (!this.canStep(s.x, s.y, nx, ny)) {`,
+		`if (prev.has(nk) || !this.canEnter(nx, ny)) continue;`, `if (prev.has(nk) || !this.canStep(x, y, nx, ny)) continue;`); patched != nil {
+		fieldBase = patched
+		if encounter := replaceClientScript(main, `if (f.plainWalkable(nx, ny))`, `if (f.plainWalkable(nx, ny) && f.canStep(e.x, e.y, nx, ny))`); encounter != nil {
+			main = encounter
+		}
+	}
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)

@@ -176,7 +176,7 @@ func (w *World) assistMoveDirection(step assistRouteMove) (int, bool) {
 	through, landing := w.game.Floors[step.Through.Floor], w.game.Floors[step.To.Floor]
 	if dir < 0 || step.From.Floor != step.Through.Floor || through == nil || landing == nil ||
 		!w.game.Tiles.Walkable(through, step.From.X, step.From.Y) ||
-		!w.game.Tiles.Walkable(through, step.Through.X, step.Through.Y) ||
+		!w.game.Tiles.CanStep(through, step.From.X, step.From.Y, step.Through.X, step.Through.Y) ||
 		!w.game.Tiles.Walkable(landing, step.To.X, step.To.Y) {
 		return -1, false
 	}
@@ -282,8 +282,8 @@ func (w *World) learnedAssistPath(e *entity, goal aiWaypoint) []int {
 			} else if !w.aiWalkable(at.Floor, at.X, at.Y) || arrived && goal.exitFloor != 0 {
 				break
 			}
-			dir := slices.Index(MOVE[:], [2]int{at.X - step.From.X, at.Y - step.From.Y})
-			if dir < 0 {
+			dir, valid := w.assistMoveDirection(step)
+			if !valid {
 				break
 			}
 			path = append(path, dir)

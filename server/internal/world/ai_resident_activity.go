@@ -1123,7 +1123,7 @@ func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 			x, y := e.x+delta[0], e.y+delta[1]
 			next := *e
 			next.x, next.y = x, y
-			if !w.residentWalkable(e, x, y) {
+			if !w.residentCanStep(e, x, y) {
 				continue
 			}
 			if _, _, ok := w.dropTile(&next, false, "item", "gold"); ok {

@@ -67,3 +67,15 @@ func (s TileSet) Walkable(f *Floor, x, y int) bool {
 		return false
 	}
 }
+
+// CanStep checks the terrain for one ordinary MOVE offset (CHAR_walk_move).
+// Only the destination can trigger a warp or a dynamic obstacle check.
+func (s TileSet) CanStep(f *Floor, x, y, nx, ny int) bool {
+	return s.Walkable(f, nx, ny) && s.ClearStepSides(f, x, y, nx, ny)
+}
+
+// ClearStepSides is an edge check. Searches can cache the destination's
+// Walkable result, but must check both orthogonal tiles for each approach.
+func (s TileSet) ClearStepSides(f *Floor, x, y, nx, ny int) bool {
+	return x == nx || y == ny || s.Walkable(f, nx, y) && s.Walkable(f, x, ny)
+}

@@ -715,7 +715,7 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	if ok {
 		nx, ny = e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 		ok = w.game.Tiles.Walkable(f, nx, ny)
-		if ok && w.blockedByGround(e.floor, nx, ny) {
+		if ok && (!w.game.Tiles.ClearStepSides(f, x, y, nx, ny) || w.blockedByGround(e.floor, nx, ny)) {
 			e.dir = dir
 			ok = false
 		}
