@@ -60,7 +60,8 @@ func residentHasFreight(e *entity) bool {
 func (w *World) residentFreightHasCapacity(candidate *entity) bool {
 	carriers := 0
 	for _, p := range w.aiActors.profiles {
-		if e := p.entity; e != nil && e != candidate && p.resident != nil &&
+		// A door preview copies the entity but retains the carrier profile.
+		if e := p.entity; e != nil && p != candidate.aiActor && p.resident != nil &&
 			(residentHasFreight(e) || p.resident.freightAccount.ShuttleLegs > 0 ||
 				p.resident.script != nil && residentFreightProgram(p.resident.script.entryID)) {
 			carriers++
