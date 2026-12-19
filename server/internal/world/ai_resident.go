@@ -140,6 +140,7 @@ type aiResident struct {
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
 	gateFare                                     *residentEarnGoal
+	gateBatch                                    *residentFareBatch
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
 	shinkuSale                                   *shinkuSaleTrip

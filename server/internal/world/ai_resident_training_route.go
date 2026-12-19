@@ -1052,9 +1052,12 @@ func (w *World) gateForageOffer(e *entity, floor int, nearby bool) (residentShop
 	return w.residentJunkOffer(e, floor, nearby), true
 }
 
-// An active model hunt can turn back early. A resident already waiting
-// in the village can use the same whole-stack quote before leaving to hunt.
+// Only a pinned hunt may turn back early from the field. An ordinary
+// forage filler can start a partial sale at an existing village stop.
 func (w *World) gateSaleDue(e *entity) bool {
+	if e.aiActor.resident.gateBatch != nil {
+		return w.fareBatchDue(e, w.residentFareBlock(e))
+	}
 	if w.freeBagSlots(e) < 2 {
 		return true
 	}
@@ -1086,7 +1089,7 @@ func (w *World) gateSaleDue(e *entity) bool {
 		return false
 	}
 	b := w.residentFareBlock(e)
-	return b != nil && w.surplusCoveringFare(e, b.NeedGold) > 0
+	return b != nil && (w.surplusCoveringFare(e, b.NeedGold) > 0 || w.fareBatchDue(e, b))
 }
 
 // Quote only the whole stacks needed to cover the fare, without selling them.
@@ -1153,8 +1156,12 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 		}
 	}
 	fare := w.residentFareBlock(e)
-	for w.gateSaleDue(&probe) {
+	batch := r.gateBatch != nil || w.partialFareStop(e, fare)
+	for batch || w.gateSaleDue(&probe) {
 		offer, _ := w.gateForageOffer(&probe, c.marketFloor, false)
+		if batch && !w.wholeSurplusRation(&probe, offer) {
+			break
+		}
 		if offer.shop == nil || offer.count != bag[offer.slot].count() || offer.total <= 0 {
 			return aiWaypoint{}, false
 		}
@@ -1227,8 +1234,12 @@ func (w *World) stepGateSale(e *entity) bool {
 	w.noteExpiredHunt(e)
 	r := e.aiActor.resident
 	if r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil || r.nativeRouteID != "" || e.party != nil || residentHasFreight(e) || e.busy() || w.residentClinicBeforeMarket(e) {
+		if r.gateBatch != nil {
+			r.gateSaleStopped = true
+			w.finishFareBatch(e)
+		}
 		r.gateForageUntil = time.Time{}
-		r.gateFare = nil
+		r.gateFare, r.gateBatch = nil, nil
 		return false
 	}
 	if !r.gateSaleStopped && w.now().Before(r.gateForageUntil) && w.gateSaleDue(e) {
@@ -1245,21 +1256,29 @@ func (w *World) stepGateSale(e *entity) bool {
 				before := e.char.Gold
 				b := w.residentFareBlock(e)
 				if junk && w.sellResidentJunk(e) || !junk && w.sellResidentMeat(e) {
-					w.noteHuntFunding(e, b, before, false)
-					w.allowQuestHunt(e)
+					if t := r.gateBatch; t != nil {
+						t.proceeds += e.char.Gold - before
+						if e.char.Gold <= before {
+							r.gateSaleStopped = true
+						}
+					} else {
+						w.noteHuntFunding(e, b, before, false)
+						w.allowQuestHunt(e)
+					}
 					return true
 				}
 			}
 		}
 		r.gateSaleStopped = true
 	}
+	w.finishFareBatch(e)
 	e.aiActor.goal = "结束市场行程，返回村内"
 	w.walkAIResident(e, r.circuit.leaveMarket[r.doorOffset])
 	// Expiry cancels sales, not the walk out. Keep ordinary selling
 	// suppressed until the resident has actually left the shop.
 	if e.floor != r.circuit.marketFloor && (!w.now().Before(r.gateForageUntil) || r.gateSaleStopped) {
 		r.gateForageUntil = time.Time{}
-		r.gateFare = nil
+		r.gateFare, r.gateBatch = nil, nil
 	}
 	return true
 }
@@ -1281,6 +1300,9 @@ func (w *World) allowQuestHunt(e *entity) {
 // quest retains its own deadline; never extend or recreate the block.
 func (w *World) gateFareNeeded(e *entity) bool {
 	r := e.aiActor.resident
+	if r.gateBatch != nil {
+		return w.fareBatchCurrent(e, w.residentFareBlock(e))
+	}
 	if r.gateFare != nil && !r.gateForageUntil.IsZero() {
 		return w.now().Before(r.gateForageUntil) && w.gateFareMatches(e, r.gateFare)
 	}
@@ -1414,7 +1436,7 @@ func (w *World) resumeGateForage(e *entity) bool {
 		}
 	}
 	r.gateForageUntil = time.Time{}
-	r.gateFare = nil
+	r.gateFare, r.gateBatch = nil, nil
 	return false
 }
 
@@ -1477,6 +1499,9 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		// resumeGateForage even while still on the village side.
 		fare := w.gateFareSnapshot(e)
 		if fare != nil {
+			if b := w.residentFareBlock(e); w.partialFareStop(e, b) {
+				r.gateBatch = &residentFareBatch{fare: fare, goal: r.earnGoal, key: b.Key, at: b.At, balance: b.Filler.startGold}
+			}
 			r.gateFare = fare
 			r.gateForageUntil = now.Add(3 * time.Minute)
 			r.gateSaleStopped = false
@@ -1484,7 +1509,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		w.walkAIResident(e, door)
 		if fare != nil || e.floor == c.marketFloor {
 			if fare == nil {
-				r.gateFare = nil
+				r.gateFare, r.gateBatch = nil, nil
 				r.gateSaleStopped = false
 				r.gateForageUntil = now.Add(3 * time.Minute)
 			}
