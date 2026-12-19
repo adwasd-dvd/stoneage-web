@@ -295,7 +295,7 @@ func TestResidentRecruitmentPreservesNativeRecallAndExpires(t *testing.T) {
 }
 
 func TestResidentRecruitmentAidUsesNativeTradeAndPersistsOnlyOnConfirmation(t *testing.T) {
-	for _, mode := range []string{"approach", "cancel", "full before", "full after lock", "expired after lock", "gap", "covered", "funds after lock"} {
+	for _, mode := range []string{"forum burst", "approach", "cancel", "full before", "full after lock", "expired after lock", "gap", "covered", "funds after lock"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, _ := setup(t)
 			verifyResidentRecruitmentAid(t, w, db, mode)
@@ -325,6 +325,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	var peerID int
 	initial := 0
 	var post *ResidentBBSPost
+	priorPosts := 0
 	checkReceipts := func(peer *entity, n int) {
 		t.Helper()
 		want := []string{"应真人召集，在论坛发帖求助回复药", "真人队长的购药支援已到账", "收到真人队长支援后买到回复药", "带着回复药加入真人队长的队伍"}
@@ -398,6 +399,17 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 			}
 			checkReceipts(peer, 0)
 			return
+		}
+		if mode == "forum burst" {
+			// Simulate a resident who just advertised a stall on a busy line.
+			if !w.postResidentBBSEvent(peer, residentBBSBoardTrade, stallEvent(peer)) {
+				t.Error("failed to publish a trade event before the aid request")
+				return
+			}
+			for range 12 {
+				w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardTeam, Created: w.now().Unix(), Author: "other", Event: &ResidentBBSEvent{Kind: ResidentBBSEventPair}})
+			}
+			priorPosts = len(w.aiActors.bbs.posts)
 		}
 		w.stepResidentRecruitment(peer)
 		req := w.residentRecruitments[leader]
@@ -639,7 +651,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 		}
 		now = now.Add(-residentBBSFresh)
 		checkReceipts(peer, 4)
-		if !stocked || post.Event.Aid != aidJoined || !post.Event.AidClosed || post.Scored || len(w.aiActors.bbs.posts) != 1 {
+		if !stocked || post.Event.Aid != aidJoined || !post.Event.AidClosed || post.Scored || len(w.aiActors.bbs.posts) != priorPosts+1 {
 			t.Errorf("missing forum receipts stocked=%t event=%+v", stocked, post.Event)
 		}
 		if initial > 0 && peer.char.Gold != w.residentProtectedGold(peer) {

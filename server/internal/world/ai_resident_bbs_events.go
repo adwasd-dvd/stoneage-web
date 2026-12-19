@@ -9,13 +9,11 @@ import (
 // Event posts (#651). The help, team and trade boards carry what residents
 // actually did: asked others for help, formed a party, or opened a stall.
 // Each post is written at the moment of the event from the world's own
-// state, so it cannot claim more than happened. The same limits as the
-// training board apply: one event post per resident per author gap, a
-// matching recent post by the same author suppresses a new one, and event
-// posts use at most half the line's hourly cap so training intel keeps room.
+// state. Routine announcements share a personal cooldown. Help is
+// time-sensitive and is suppressed only for a repeated request. No
+// resident's activity can consume another resident's posting allowance.
 //
-// Event posts are not scored yet: #525 scores the help, team and trade
-// boards by their outcomes, and those outcome votes are left to that rule.
+// Event posts are not scored.
 const (
 	fareCompletionEvent   = "quest_fare_v1"
 	residentBBSBoardHelp  = "help"
@@ -37,6 +35,7 @@ type residentFareReport struct {
 
 // ResidentBBSEvent is the payload of a help, team or trade post.
 type ResidentBBSEvent struct {
+	QuestHelp *residentQuestHelp    `json:"questHelp,omitempty"`
 	Fare      *residentFareReport   `json:"fare,omitempty"`
 	Camp      *residentCampEvidence `json:"camp,omitempty"`
 	Aid       string                `json:"aid,omitempty"`
@@ -62,18 +61,36 @@ type ResidentBBSItem struct {
 	Pet   bool   `json:"pet,omitempty"`
 }
 
+// The identity deliberately excludes coordinates, prices and timestamps.
+// Neither a step nor an offer refresh makes a repeated request new.
+type residentBBSEventKey struct {
+	board, kind, quest, reason, item string
+}
+
+func (event *ResidentBBSEvent) dedupeKey(board string) residentBBSEventKey {
+	k := residentBBSEventKey{board: board, kind: event.Kind}
+	if q := event.QuestHelp; event.Kind == questHelpEvent && q != nil {
+		k.quest, k.reason, k.item = q.Quest, q.Reason, q.Item
+	}
+	return k
+}
+
 // postResidentBBSEvent publishes an event post by e on board. It reports
 // whether the post went out.
 func (w *World) postResidentBBSEvent(e *entity, board string, event *ResidentBBSEvent) bool {
-	if !w.residentBBSEnabled() || e == nil || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil {
+	if event == nil || !w.residentBBSEnabled() || e == nil || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
-	if _, ok := w.residentBBSSlot(board); !ok || now.Before(r.nextBBSEvent) || w.residentBBSEventsBusy(now) {
+	key := event.dedupeKey(board)
+	if (board != residentBBSBoardHelp && now.Before(r.nextBBSEvent)) || now.Before(r.bbsEventExpiry[key]) {
+		return false
+	}
+	if _, ok := w.residentBBSSlot(board); !ok {
 		return false
 	}
 	for _, post := range w.aiActors.bbs.posts {
-		if post.Board == board && post.Author == e.aiActor.key && post.Event != nil && post.Event.Kind == event.Kind &&
+		if post.Board == board && post.Author == e.aiActor.key && post.Event != nil && post.Event.dedupeKey(board) == key &&
 			now.Sub(time.Unix(post.Created, 0)) < residentBBSDedupe {
 			return false
 		}
@@ -82,36 +99,39 @@ func (w *World) postResidentBBSEvent(e *entity, board string, event *ResidentBBS
 	if event.Level == 0 {
 		event.Level = e.char.Level
 	}
-	r.nextBBSEvent = now.Add(residentBBSAuthorGap)
 	post := &ResidentBBSPost{Board: board, Author: e.aiActor.key, AuthorName: e.name, Created: now.Unix(), Event: event}
-	if event.Kind == fareCompletionEvent {
+	if event.Kind == fareCompletionEvent || event.Kind == questHelpEvent {
 		post.AuthorName = "匿名居民"
 		event.FloorName = ""
-		event.Level = 0
+		event.Floor, event.X, event.Y, event.Level = 0, 0, 0, 0
 	}
 	w.publishResidentBBS(post)
-	w.recordAIProfile(e.aiActor, "论坛发帖", residentBBSEventText(event))
-	return true
-}
-
-// residentBBSEventsBusy reports whether event posts used their share of
-// the line's hourly cap, or the line is at the cap.
-func (w *World) residentBBSEventsBusy(now time.Time) bool {
-	all, events := 0, 0
-	for _, post := range w.aiActors.bbs.posts {
-		if now.Sub(time.Unix(post.Created, 0)) < time.Hour {
-			all++
-			if post.Event != nil {
-				events++
-			}
+	if post.ID == 0 {
+		return false
+	}
+	if board != residentBBSBoardHelp {
+		r.nextBBSEvent = now.Add(residentBBSAuthorGap)
+	}
+	// A burst can replace the board slot before the dedupe window closes.
+	// Keep only recent event keys on this resident, never receipts or posts.
+	if r.bbsEventExpiry == nil {
+		r.bbsEventExpiry = make(map[residentBBSEventKey]time.Time)
+	}
+	for k, until := range r.bbsEventExpiry {
+		if !now.Before(until) {
+			delete(r.bbsEventExpiry, k)
 		}
 	}
-	return all >= residentBBSLineHourly || events >= residentBBSLineHourly/2
+	r.bbsEventExpiry[key] = now.Add(residentBBSDedupe)
+	w.recordAIProfile(e.aiActor, "论坛发帖", residentBBSEventText(event))
+	return true
 }
 
 func residentBBSEventText(event *ResidentBBSEvent) string {
 	place := fmt.Sprintf("%s (%d,%d)", strings.TrimSpace(event.FloorName), event.X, event.Y)
 	switch event.Kind {
+	case questHelpEvent:
+		return "求助：" + event.Target + "的任务准备"
 	case fareCompletionEvent:
 		return "筹款后接回并完成" + event.Target
 	case campEvent:

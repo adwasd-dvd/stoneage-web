@@ -1152,6 +1152,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 	}
 	r := e.aiActor.resident
+	if finish := w.watchResidentQuestHelp(e, plan, step); finish != nil {
+		defer finish()
+	}
 	if finish := w.watchActivityReview(e, plan, step); finish != nil {
 		defer finish()
 	}

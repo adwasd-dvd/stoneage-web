@@ -28,6 +28,11 @@ func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
 		program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
 		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
 		w.EnableExperienceScripts()
+		// Verified progress remains publishable even during an unrelated burst.
+		const prior = 12
+		for i := range prior {
+			bbsTrainingPost(w, fishingOutskirts, i+1, 150, 620, 20, 1)
+		}
 		runResidentLedgerFlight(t, w, a, now, program, true, false)
 		finishExperienceIntegrationFlight(w, a, now)
 		if len(w.experienceScripts) != 1 {
@@ -35,10 +40,10 @@ func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
 		}
 		// Keep the source version valid while an independent resident adopts.
 		*now = now.Add(time.Second)
-		if len(w.aiActors.bbs.posts) != 1 {
-			t.Fatalf("expected one guide, got %d; tried=%d passed=%d failed=%d", len(w.aiActors.bbs.posts), w.aiActors.spotDiag["experience:trial:exploration"], w.aiActors.spotDiag["experience:exploration:good"], w.aiActors.spotDiag["experience:exploration:fail"])
+		if len(w.aiActors.bbs.posts) != prior+1 {
+			t.Fatalf("expected one additional guide, got %d total posts; tried=%d passed=%d failed=%d", len(w.aiActors.bbs.posts), w.aiActors.spotDiag["experience:trial:exploration"], w.aiActors.spotDiag["experience:exploration:good"], w.aiActors.spotDiag["experience:exploration:fail"])
 		}
-		post := w.aiActors.bbs.posts[0]
+		post := w.aiActors.bbs.posts[prior]
 		if post.Experience == nil || post.Experience.Reliable || post.Succeeded != 1 ||
 			w.aiActors.spotDiag["experience:exploration:good"] != 1 {
 			t.Fatal("one actual step should publish a single, unverified result")
@@ -74,7 +79,7 @@ func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
 				t.Fatal("BBS adoption did not run the shared M script version")
 			}
 		}
-		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
+		if len(w.aiActors.bbs.posts) != prior+1 || post.Succeeded != 2 || !post.Experience.Reliable ||
 			w.aiActors.spotDiag["experience:shared:good"] != 1 {
 			t.Fatalf("expected an independent adoption and no duplicate guide: good=%d shared=%d",
 				post.Succeeded, w.aiActors.spotDiag["experience:shared:good"])

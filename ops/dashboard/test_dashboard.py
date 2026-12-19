@@ -1737,6 +1737,99 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
         self.assertEqual(boards["help"]["posts"][0]["title"], "未知地图 (0,0) · 居民帖子")
         self.assertNotIn("ai-player:", json.dumps(forum))
 
+    def test_resident_forum_camp_uses_witnessed_levels_only(self):
+        camp = dict(species=100, area=2, **{"from": 51, "to": 52})
+        event = dict(kind="mountPractice", party=1, floorName="吉鲁岛", camp=camp,
+                     target="库胖达从 Lv.51 升至 Lv.52，出发时可能已有经验")
+        post = dict(v=1, board="chat", event=event, authorName="private", created=100,
+                    adopted=9, adoptions=[dict(readerName="private")])
+        view = dashboard.bbs_view(post, 100)
+        self.assertIn("吉鲁岛", view["title"])
+        self.assertIn("库胖达从 Lv.51 升至 Lv.52", view["facts"][0])
+        self.assertEqual((view["adopted"], view["experienceStatus"]), (0, "单次实测"))
+        self.assertNotIn("private", str(view))
+        self.assertEqual(dashboard.bbs_view(post, 100 + dashboard.BBS_FRESH)["experienceStatus"], "历史记录")
+        for target in ("private", "private从 Lv.50 升至 Lv.52，出发时可能已有经验", {"private": 1}):
+            result = dashboard.bbs_view(dict(post, event=dict(event, target=target)), 100)
+            self.assertNotIn("private", str(result))
+            self.assertIn("宠物从 Lv.51 升至 Lv.52", result["facts"][0])
+        for change in (dict(camp=dict(camp, to=53)), dict(camp=dict(camp, TO=52)), dict(party=True),
+                       dict(questHelp={}), dict(kind="stall")):
+            with self.assertRaises(ValueError):
+                dashboard.bbs_view(dict(post, event=dict(event, **change)), 100)
+
+    def test_resident_forum_distinguishes_replies_completion_and_expiry(self):
+        until = 100 + dashboard.BBS_FRESH
+        question = dict(quest="genou-cave", reason="pet", need=1)
+        def show(**updates):
+            event = dict(kind="quest_help_v1", target="private", until=until, questHelp=dict(question, **updates))
+            return dict(v=1, board="help", created=100, event=event, authorName="private", adopted=3)
+        with patch.object(dashboard, "bbs_quest_titles", return_value={"genou-cave": "玄黄洞窟"}):
+            view = dashboard.bbs_view(show(), 100)
+        self.assertIn("玄黄洞窟", view["title"])
+        self.assertIn("宠物栏留出 1 格", view["facts"][0])
+        self.assertEqual(view["experienceStatus"], "等待实测")
+        self.assertNotIn("private", str(view))
+        self.assertEqual(dashboard.bbs_view(show(), until)["experienceStatus"], "求助已过期")
+        for reason, proof in (("pet", "pass"), ("bag", "pass"), ("feather", "flight")):
+            post = show(reason=reason, proof=proof, witnessLevel=90, item="卡坦村")
+            result = dashboard.bbs_view(post, until - 1)
+            self.assertIn("Lv.90", result["summary"])
+            self.assertIn("卡坦村" if reason == "feather" else "同一步", result["summary"])
+            self.assertEqual((result["experienceStatus"], result["adopted"]), ("已有实测回复", 0))
+            post["event"]["questHelp"]["resolved"] = True
+            self.assertEqual(dashboard.bbs_view(post, until)["experienceStatus"], "求助者已完成任务")
+        for fields in (dict(witnessLevel=90), dict(proof="pass", witnessLevel=True),
+                       dict(proof="flight", witnessLevel=90), dict(proof="private", witnessLevel=90)):
+            self.assertEqual(dashboard.bbs_view(show(**fields), 100)["summary"], "")
+        for fields in (dict(need=True), dict(need=46), dict(reason="private"), dict(resolved=1)):
+            with self.assertRaises(ValueError):
+                dashboard.bbs_view(show(**fields), 100)
+
+    def test_resident_forum_counts_independent_checks_before_pagination(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT)")
+                for seq in (1, 2):
+                    post = dict(id=seq, line=1, seq=seq, board="train", created=100 + seq,
+                                author="private-author", training=dict(pace=1, baseXPPerMinute=100),
+                                crossChecks={"private-witness": "close", "private-author": "lower"})
+                    db.execute("INSERT INTO kv VALUES (?,?)", (f"bbs:post:1:train:{seq:03}", json.dumps(post)))
+            with patch.object(dashboard, "BBS_PAGE", 1):
+                forum = dashboard.resident_forum(path, 200)
+        train = forum["boards"][0]
+        view, = train["posts"]
+        self.assertEqual((train["count"], train["checked"], view["checked"]), (2, 2, 1))
+        self.assertEqual(forum["totals"]["adopted"], 0)
+        self.assertIn("已有顺路复验", view["summary"])
+        self.assertNotIn("private", str(forum))
+
+    def test_resident_forum_observations_only_in_original_slot(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT)")
+                event = dict(kind="quest_help_v1", until=100 + dashboard.BBS_FRESH,
+                             questHelp=dict(quest="genou-cave", reason="pet", need=1))
+                post = dict(v=1, board="help", created=100, event=event, line=1, seq=1, id=1)
+                db.execute("INSERT INTO kv VALUES (?,?)", ("bbs:post:1:help:001", json.dumps(post)))
+                db.commit()
+                self.assertEqual(dashboard.resident_forum(path, 100)["totals"]["posts"], 1)
+                db.execute("INSERT INTO kv VALUES (?,?)", ("bbs:post:1:help:002", json.dumps(post)))
+                db.commit()
+                self.assertEqual(dashboard.resident_forum(path, 100)["totals"]["posts"], 0)
+
+    def test_resident_forum_deadlines_are_not_live_offers(self):
+        def status(kind, until):
+            return dashboard.bbs_view(dict(event=dict(kind=kind, until=until), created=100), 110)
+        self.assertEqual(status("assembly", None)["recordStatus"], "成队记录")
+        self.assertEqual(status("pair", 120)["recordStatus"], "成队记录")
+        self.assertEqual(status("stall", "120")["recordStatus"], "摆摊记录")
+        self.assertEqual(status("stall", 111)["recordStatus"], "报价公示中")
+        self.assertEqual(status("stall", 110)["recordStatus"], "公告已过期")
+        self.assertTrue(status("stall", 110)["stale"])
+
     def test_resident_forum_aid_receipts_never_award_points(self):
         for stage, until, status in (("", 101, "等待支援"), ("", 100, "求助已结束"),
                                      ("funded", 101, "已收到支援"), ("stocked", 101, "已买到回复药"),

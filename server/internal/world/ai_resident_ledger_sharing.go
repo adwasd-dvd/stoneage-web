@@ -225,7 +225,7 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 	if post == nil && (progressed || a.post == 0) {
 		post = w.residentSupplyExperiencePost(a.key, now)
 	}
-	if progressed && post == nil && !w.residentBBSLineBusy(now) {
+	if progressed && post == nil {
 		payload := &residentSupplyExperiencePost{Key: a.key, FloorName: w.assistFloorName(a.key.Floor),
 			ShopFloorName: w.assistFloorName(a.key.ShopFloor), MinCost: a.paid, MaxCost: a.paid}
 		if def := w.game.Items[a.key.Item]; def != nil {

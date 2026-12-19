@@ -41,9 +41,8 @@ const (
 	residentBBSMinMinutes = 4.0
 	residentBBSMaxSpread  = 2.0 // highest window XP/min at most twice the lowest
 
-	residentBBSAuthorGap  = 30 * time.Minute // one post per resident in this time
-	residentBBSLineHourly = 12               // posts per line and hour
-	residentBBSDedupe     = 2 * time.Hour    // a matching recent post suppresses a new one
+	residentBBSAuthorGap = 30 * time.Minute // personal training or routine event cooldown
+	residentBBSDedupe    = 2 * time.Hour    // a matching recent post suppresses a new one
 
 	// Evidence is kept per spot for a day, for a few spots per resident
 	// (#651). A spot is a floor, encounter area, party size and level band.
@@ -52,8 +51,7 @@ const (
 	residentBBSLevelBand   = 5
 )
 
-// ResidentBBSBoards lists the boards in display order. Only the training
-// board has a posting rule in v1; the others are reserved.
+// ResidentBBSBoards lists the boards in display order.
 var ResidentBBSBoards = []string{residentBBSBoardTrain, residentExperienceBoard, "trade", "team", "help", "chat"}
 
 // ResidentBBSPost is one stored post. The dashboard reads the same JSON.
@@ -140,8 +138,25 @@ type residentFareWitness struct {
 	at            time.Time
 }
 
+// A burst may evict a report before the two-hour duplicate window ends.
+// Keep just its matching fields, never the post ID or a readable recommendation.
+type residentBBSTrainingKey struct {
+	author                        string
+	floor, area, party, low, high int
+}
+
+func trainingKey(author string, t *ResidentBBSTraining) residentBBSTrainingKey {
+	return residentBBSTrainingKey{author, t.Floor, t.Area, t.Party, t.LevelMin, t.LevelMax}
+}
+
+func (k residentBBSTrainingKey) matches(author string, t *ResidentBBSTraining) bool {
+	return k.floor == t.Floor && k.area == t.Area &&
+		(k.author == author || k.party == t.Party && k.low-2 <= t.LevelMax && t.LevelMin <= k.high+2)
+}
+
 // residentBBS is the in-memory copy of this line's posts, oldest first.
 type residentBBS struct {
+	evictedTraining     map[residentBBSTrainingKey]time.Time
 	fareWitnesses       []residentFareWitness
 	conflictedIDs       map[int]bool // includes identifiable copies rejected during reload
 	protectedSlots      map[string]time.Time
@@ -389,7 +404,21 @@ func (w *World) publishResidentBBS(post *ResidentBBSPost) {
 		replace = slices.IndexFunc(bbs.posts, func(old *ResidentBBSPost) bool { return old.Board == post.Board })
 	}
 	if replace >= 0 {
-		delete(bbs.experienceWitnesses, bbs.posts[replace].ID)
+		old := bbs.posts[replace]
+		if now := w.now(); bbs.validTrainingPost(replace, now) && old.Training.BaseXPPerMinute > 0 {
+			for k, until := range bbs.evictedTraining {
+				if !now.Before(until) {
+					delete(bbs.evictedTraining, k)
+				}
+			}
+			if until := time.Unix(old.Created, 0).Add(residentBBSDedupe); now.Before(until) {
+				if bbs.evictedTraining == nil {
+					bbs.evictedTraining = make(map[residentBBSTrainingKey]time.Time)
+				}
+				bbs.evictedTraining[trainingKey(old.Author, old.Training)] = until
+			}
+		}
+		delete(bbs.experienceWitnesses, old.ID)
 		bbs.posts = slices.Delete(bbs.posts, replace, replace+1)
 	}
 	bbs.posts = append(bbs.posts, post)
@@ -481,7 +510,7 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		return
 	}
 	w.crossCheckTraining(e, t, now)
-	if _, ok := w.residentBBSSlot(residentBBSBoardTrain); !ok || now.Before(r.nextBBSPost) || w.residentBBSLineBusy(now) {
+	if _, ok := w.residentBBSSlot(residentBBSBoardTrain); !ok || now.Before(r.nextBBSPost) {
 		w.bumpSpotDiag("bbs:held")
 		return // keep the tally; a later window may still post
 	}
@@ -540,16 +569,6 @@ func (r *aiResident) dropOldestBBSTally() {
 
 func roundTenth(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
 
-func (w *World) residentBBSLineBusy(now time.Time) bool {
-	count := 0
-	for _, post := range w.aiActors.bbs.posts {
-		if age := now.Sub(time.Unix(post.Created, 0)); age >= 0 && age < time.Hour {
-			count++
-		}
-	}
-	return count >= residentBBSLineHourly
-}
-
 // Reload sorts by ID and publication appends in ID order. A
 // duplicate ID cannot safely identify which author should receive a receipt.
 func (bbs *residentBBS) uniquePostID(i int) bool {
@@ -585,12 +604,12 @@ func (w *World) residentBBSDuplicate(author string, intel *ResidentBBSTraining, 
 		if !bbs.validTrainingPost(i, now) || post.Training.BaseXPPerMinute <= 0 || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
 			continue
 		}
-		old := post.Training
-		if old.Floor == intel.Floor && old.Area == intel.Area && old.Party == intel.Party &&
-			old.LevelMin-2 <= intel.LevelMax && intel.LevelMin <= old.LevelMax+2 {
+		if trainingKey(post.Author, post.Training).matches(author, intel) {
 			return true
 		}
-		if post.Author == author && old.Floor == intel.Floor && old.Area == intel.Area {
+	}
+	for k, until := range bbs.evictedTraining {
+		if now.Before(until) && k.matches(author, intel) {
 			return true
 		}
 	}

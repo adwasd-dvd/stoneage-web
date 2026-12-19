@@ -34,7 +34,8 @@ type aiResident struct {
 	bbsFieldPool                 map[residentBBSSpotKey]*residentBBSFieldRun // short field runs pooled per spot (#651)
 	activity                     residentActivity                            // this step's activity category, diagnostics only
 	nextBBSPost                  time.Time
-	nextBBSEvent                 time.Time                                        // help, team and trade posts (#651)
+	nextBBSEvent                 time.Time // routine updates do not block requests for help
+	bbsEventExpiry               map[residentBBSEventKey]time.Time
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap

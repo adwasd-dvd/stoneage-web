@@ -204,22 +204,23 @@ func TestResidentBBSRateLimitsAndDedupes(t *testing.T) {
 		if len(bbsTrainingPosts(w)) != 2 {
 			t.Fatal("after the gap the held evidence posts")
 		}
-		// The line-wide hourly cap.
-		for i := range residentBBSLineHourly {
+		// Other residents no longer exhaust a shared hourly budget.
+		const burst = 12
+		for i := range burst {
 			w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardTrain, Author: "other", Created: now.Unix(),
 				Training: &ResidentBBSTraining{Floor: 100 + i}})
 		}
 		*now = now.Add(residentBBSAuthorGap)
 		w.noteResidentBBSTraining(a, bbsWindow(11, 20, 100))
 		w.noteResidentBBSTraining(a, bbsWindow(11, 20, 100))
-		if got := len(bbsTrainingPosts(w)); got != 2+residentBBSLineHourly {
-			t.Fatalf("the hourly cap should hold the post, got %d posts", got)
+		if got := len(bbsTrainingPosts(w)); got != 3+burst {
+			t.Fatalf("another resident blocked verified training intel, got %d posts", got)
 		}
 		// The dedupe window expires.
 		*now = now.Add(residentBBSDedupe + time.Hour)
 		w.noteResidentBBSTraining(b, bbsWindow(7, 21, 110))
 		w.noteResidentBBSTraining(b, bbsWindow(7, 21, 110))
-		if got := len(bbsTrainingPosts(w)); got != 3+residentBBSLineHourly {
+		if got := len(bbsTrainingPosts(w)); got != 4+burst {
 			t.Fatalf("an old post no longer suppresses a fresh measurement, got %d posts", got)
 		}
 	})
@@ -363,6 +364,27 @@ func TestResidentBBSAdoptionRecordsOutcomes(t *testing.T) {
 		w.recordResidentBBSAdoption(reader, id, failed)
 		if post.Adopted != 2+residentBBSMaxAdoption+5 || post.Failed != 1 {
 			t.Fatalf("a reload must keep readers deduplicated: %+v", post)
+		}
+	})
+}
+
+func TestResidentBBSRotationKeepsOnlyDuplicateGuard(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 2, true)
+		a, b := residents[0], residents[1]
+		for range 2 {
+			w.noteResidentBBSTraining(a, bbsWindow(9, 20, 100))
+		}
+		old := bbsTrainingPosts(w)[0]
+		for i := range residentBBSRing {
+			bbsTrainingPost(w, fishingOutskirts, 100+i, 150, 620, 20, 1)
+		}
+		if w.residentBBSPost(old.ID) != nil || w.recordResidentBBSAdoption(b, old.ID, bbsWindow(9, 20, 100)) {
+			t.Error("evicted training report still accepts feedback")
+		}
+		if !w.residentBBSDuplicate(b.aiActor.key, old.Training, *now) || w.residentBBSDuplicate(b.aiActor.key, old.Training, now.Add(residentBBSDedupe)) {
+			t.Error("slot replacement altered the duplicate window")
 		}
 	})
 }
