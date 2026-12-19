@@ -47,6 +47,36 @@ func (w *World) residentHPTreatmentCost(e *entity) (int, bool) {
 	return 0, false
 }
 
+// Credit and return trips share the freight road, but a profitable load
+// alone does not authorize pickup. Check the same offer that the station
+// will see after entry, including the actual direction of a return leg.
+func (w *World) travelResidentCreditRoute(e *entity, source, target *residentFreightStop) bool {
+	r := e.aiActor.resident
+	if r.script != nil || r.scriptCheckpoint != nil || residentHasFreight(e) || r.freightAccount.LongRoute {
+		return false
+	}
+	switch e.floor {
+	case source.circuit.villageFloor:
+		if door, ok := w.freightEntrance(source); ok && w.waypointExit(e, door, source.in) {
+			inside := *e
+			inside.floor, inside.x, inside.y = door.ToFloor, door.ToX, door.ToY
+			from, to, _ := w.residentWorkOffer(&inside, r.intent.Goal == "freight")
+			if from == source && to == target {
+				e.aiActor.goal = "送货"
+				return w.residentFreightBetween(e, source, target, -1, true)
+			}
+		}
+		e.aiActor.goal = "沿货运公路步行前往邻村"
+		w.walkAIResident(e, source.circuit.leaveVillage[0])
+	case fishingOutskirts:
+		e.aiActor.goal = "沿货运公路步行前往邻村"
+		w.walkResidentFreightRoad(e, target)
+	default:
+		return false
+	}
+	return true
+}
+
 func (w *World) residentCreditStep(e *entity) bool {
 	p, r := e.aiActor, e.aiActor.resident
 	if residentCargoSlot(e, &fishingFreight) >= 0 || residentCargoSlot(e, &samugirFreight) >= 0 {
@@ -125,18 +155,18 @@ func (w *World) residentCreditStep(e *entity) bool {
 			r.returning = true
 			return false
 		}
-		return w.residentFreight(e, &fishingFreight, -1)
+		return w.travelResidentCreditRoute(e, &samugirFreight, &fishingFreight)
 	}
 	if circuit.villageFloor == samugirCircuit.villageFloor {
 		if e.floor == fishingCircuit.clinicFloor {
 			w.walkAIResident(e, w.fishingResidentCircuit().leaveClinic[0])
 			return true
 		}
-		if !r.returning && (e.floor == fishingVillage || e.floor == fishingFreight.floor) {
-			return w.residentFreight(e, &samugirFreight, -1)
+		if !r.returning && e.floor == fishingVillage {
+			return w.travelResidentCreditRoute(e, &fishingFreight, &samugirFreight)
 		}
-	} else if !r.returning && (e.floor == samugirCircuit.villageFloor || e.floor == samugirFreight.floor) && credit.Principal > 0 {
-		return w.residentFreight(e, &fishingFreight, -1)
+	} else if !r.returning && e.floor == samugirCircuit.villageFloor && credit.Principal > 0 {
+		return w.travelResidentCreditRoute(e, &samugirFreight, &fishingFreight)
 	}
 	if e.floor == circuit.clinicFloor && e.char.HP > 0 {
 		hp, _ := w.maxHPMP(e)
