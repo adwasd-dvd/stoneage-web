@@ -193,8 +193,10 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					counts.Executed = 1
 					counts.Advanced = want.Advanced
 				} else if tc == "walk-keep" {
+					counts.ModelKeep = 1
 					counts.Keep = 1
 				} else if tc == "declined" || tc == "walk-check" || tc == "path-check" {
+					counts.ModelCheck = 1
 					counts.Check = 1
 				}
 				if w.aiActors.scriptHelp.Choices != groups {
