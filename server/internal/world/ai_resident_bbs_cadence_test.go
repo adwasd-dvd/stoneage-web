@@ -287,18 +287,18 @@ func TestResidentBBSEventPostsAreLimited(t *testing.T) {
 			t.Fatalf("another kind posts after the gap, got %+v", team)
 		}
 		*now = now.Add(residentBBSDedupe)
-		// Event posts use at most half the line's hourly cap.
-		for i := range residentBBSLineHourly / 2 {
+		// A burst of offers cannot block fresh requests for help.
+		for i := range 12 {
 			w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardTrade, Author: "other", Created: now.Unix(),
 				Event: &ResidentBBSEvent{Kind: ResidentBBSEventStall, Floor: 100 + i}})
 		}
-		if w.postResidentBBSEvent(c, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp, Floor: c.floor}) {
-			t.Fatal("event posts are capped at half the hourly line cap")
+		if !w.postResidentBBSEvent(c, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp, Floor: c.floor}) {
+			t.Fatal("trade posts suppressed unrelated help")
 		}
 		w.noteResidentBBSTraining(c, bbsWindow(9, 20, 100))
 		w.noteResidentBBSTraining(c, bbsWindow(9, 20, 100))
 		if len(bbsTrainingPosts(w)) != 2 {
-			t.Fatal("training intel still has room under the line cap")
+			t.Fatal("other events blocked training intel")
 		}
 	})
 }
@@ -490,4 +490,36 @@ func TestResidentBBSDelayedFieldPace(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestResidentBBSHelpSurvivesRingPressure(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		ask := func() bool {
+			return w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp, Floor: e.floor})
+		}
+		if !ask() {
+			t.Error("first appeal blocked")
+			return
+		}
+		old := w.aiActors.bbs.posts[0]
+		for range residentBBSRing {
+			w.publishResidentBBS(&ResidentBBSPost{Author: "other", Board: residentBBSBoardHelp, Created: now.Unix(), Event: &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp}})
+		}
+		if w.residentBBSPost(old.ID) != nil || len(w.aiActors.bbs.posts) != residentBBSRing {
+			t.Error("old ID survived ring replacement")
+		}
+		if ask() {
+			t.Error("a burst allowed a repeated request")
+		}
+		if !w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventSupplies, Floor: e.floor}) {
+			t.Error("unrelated shortage blocked")
+		}
+		*now = now.Add(residentBBSDedupe)
+		if !ask() {
+			t.Error("suppression persisted after the dedupe window")
+		}
+	})
 }

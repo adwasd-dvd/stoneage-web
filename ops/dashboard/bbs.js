@@ -19,7 +19,8 @@ function forumPost(post) {
   head.append(node("span", post.title, "work-link"));
   if (post.experienceStatus) head.append(badge(post.experienceStatus));
   else if (post.aidStatus) head.append(badge(post.aidStatus, post.aidStatus === "已带药入队" ? "mint" : "sky"));
-  else if (post.event) head.append(post.stale ? badge("已结束") : badge("进行中", "sky"));
+  else if (post.event) head.append(badge(post.recordStatus || "活动记录"));
+  else if (!post.stale && !post.adopted && post.checked) head.append(badge("已有顺路复验", "sky"));
   else head.append(post.stale ? badge("已过期，居民不再参考") : badge(post.adopted ? post.adopted + " 人试过" : "待验证", post.adopted ? "sky" : ""));
   card.append(head, node("p", post.facts.join(" · "), "work-excerpt"));
   card.append(node("p", post.author + " · " + (post.line ? post.line + " 线 · " : "") + forumAgo(post.created), "ov-note"));
@@ -54,7 +55,7 @@ function renderForum() {
 
   const tabs = el("forum-boards");
   tabs.replaceChildren(...data.boards.map((board) => {
-    const button = node("button", board.name + (board.count ? " " + board.count : ""));
+    const button = node("button", board.name + " " + number(board.count));
     button.type = "button";
     button.setAttribute("aria-pressed", board.id === forumState.board);
     button.addEventListener("click", () => { forumState.board = board.id; box.dataset.key = ""; renderForum(); });
@@ -63,16 +64,18 @@ function renderForum() {
   const board = data.boards.find((b) => b.id === forumState.board) || data.boards[0];
   el("forum-board-note").textContent = board.note;
   const t = data.totals, supply = data.supplyRecords;
-  let overview = "共 " + number(t.posts) + " 帖";
+  let overview = "全站留存 " + number(t.posts) + " 帖 · 本板 " + number(board.count) + " 帖";
+  if (board.count > board.posts.length) overview += "，显示最新 " + number(board.posts.length) + " 帖";
   if (supply && board.id === "experience") {
     overview += " · 补给记录含首发和过期帖，已消耗 " + number(supply.consumed) + " 条，使用后数量未减少 " + number(supply.unchanged) + " 条";
-  } else if (supply && board.id === "train") {
+  } else if (board.id === "train") {
+    if (board.checked) overview += " · 顺路复验 " + number(board.checked) + " 次（不计采信）";
     overview += " · 练级采信 " + number(t.adopted) + " 次，相符 " + number(t.good) + "，偏低 " + number(t.poor) + "，失败 " + number(t.fail);
   }
-  el("forum-totals").textContent = data.available ? overview : "还没有游戏数据库，论坛为空";
+  el("forum-totals").textContent = data.available ? overview : "论坛数据暂不可用";
   list.replaceChildren(...(board.posts.length ? board.posts.map(forumPost)
-    : [empty(board.id === "train" ? "还没有居民发练级情报" : "这个板块居民还没有发帖")]));
-  el("forum-updated").textContent = "数据时间 " + stamp(data.updated) + " · 只读，真人不能发帖；帖子是居民按规则自动发的，居民照着去试之前仍会做安全检查";
+    : [empty(data.available ? "暂无" + board.name + "记录" : "暂时无法读取论坛数据")]));
+  el("forum-updated").textContent = "数据时间 " + stamp(data.updated) + " · 本页只读。内容来自居民的实际行动，参考帖子前仍需通过安全检查。";
 }
 
 setInterval(renderForum, 5000);

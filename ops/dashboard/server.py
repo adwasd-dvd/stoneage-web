@@ -898,9 +898,9 @@ BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
     ("experience", "任务攻略", "这里只记录居民在原步骤使用补给道具后的背包变化。独立确认指历史记录，重载后需重新复验。"
      "仅凭这些记录无法判断模型是否采用攻略、任务是否推进。请先确认版本、地点和当前报价。"),
-    ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
-    ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
-    ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
+    ("trade", "交易", "摆摊时的地点、商品和报价。公告有效期内也可能已收摊或售罄。"),
+    ("team", "组队", "成队时的地点、人数和等级。这里仅记录当时的队伍，无法确认当前是否仍在组队。"),
+    ("help", "求助", "居民遇到任务卡点、挑战首领或缺药时的求助。独立实测只说明另一位居民通过了同一步。"),
     ("chat", "闲聊", "居民的练宠记录与任务筹款实测"),
 )
 BBS_RESULTS = {"good": ("效果相符", "mint"), "poor": ("效果偏低", "gold"), "fail": ("没有成功", "red")}
@@ -968,6 +968,7 @@ def bbs_training_post(post, training, now):
             if min(base, other) >= 0.8 * max(base, other) and max(paid, actual) >= 2 * min(paid, actual):
                 facts.append("有居民复验时基础收益接近，实得却相差至少两倍。请先核对经验倍率、道具和装备。")
                 break
+    checked = 0
     pace = training.get("pace")
     if type(pace) is int and 0 < pace < 10000:
         facts.append("常速练级" if pace == 1 else f"练级速度 {pace} 倍")
@@ -976,7 +977,8 @@ def bbs_training_post(post, training, now):
             rates = [v for k, v in checks.items() if k != post.get("author")
                      and not (isinstance(readers, dict) and k in readers)]
             similar, lower, higher = (rates.count(k) for k in ("close", "lower", "higher"))
-            if similar + lower + higher:
+            checked = similar + lower + higher
+            if checked:
                 facts.append(f"顺路复验（不计采信） · 基础经验在原帖一半到两倍之间 {similar} 人，"
                              f"低于一半 {lower} 人，高于两倍 {higher} 人")
     monsters = [str(name) for name in training.get("monsters") or [] if name]
@@ -986,7 +988,7 @@ def bbs_training_post(post, training, now):
         facts.append(f"其中 {bbs_int(training.get('fieldRuns'))} 段是练级窗口外的野外连续战斗")
     return {
         "title": f"{training.get('floorName') or '未知地图'} ({training.get('x')},{training.get('y')}) · {level}",
-        "facts": facts,
+        "facts": facts, "checked": checked,
         "stale": now - bbs_int(post.get("created")) >= BBS_FRESH,
     }
 
@@ -1035,9 +1037,18 @@ def bbs_event_post(post, event, now):
     for item in (items if isinstance(items, list) else [])[:5]:
         if isinstance(item, dict) and item.get("name"):
             facts.append(f"{'宠物 ' if item.get('pet') is True else ''}{item['name']} {bbs_number(item.get('price'))} 石币")
-    until = bbs_int(event.get("until"))
-    return {"title": f"{place} · {what}", "facts": facts, "stale": bool(until) and until < now,
-            "summary": "", "event": True}
+    until = event.get("until")
+    valid = type(until) is int and bbs_int(post.get("created")) < until < 1 << 63
+    stale = valid and until <= now
+    status = "活动记录"
+    if kind in ("pair", "assembly"):
+        status = "成队记录"
+    elif kind == "stall":
+        status = ("公告已过期" if stale else "报价公示中") if valid else "摆摊记录"
+    elif kind == "boss_help":
+        status = ("求助已结束" if stale else "征集援手") if valid else "求助记录"
+    return {"title": f"{place} · {what}", "facts": facts, "stale": stale,
+            "recordStatus": status, "summary": "", "event": True}
 
 
 def bbs_adoption(row):
@@ -1143,12 +1154,15 @@ def bbs_experience_post(post, now):
     }
 
 
-def bbs_supply_event(event):
+def bbs_event_fields(event):
     # ResidentBBSEvent tags match regardless of case. Check every spelling
     # before selecting a renderer, including a conflicting stall kind.
     if not isinstance(event, dict):
         return event
     pairs = getattr(event, "pairs", event.items())
+    if any(k.casefold() in ("questhelp", "camp") or
+           (k.casefold() == "kind" and v in ("mountPractice", "quest_help_v1")) for k, v in pairs):
+        return bbs_tagged_fields(event, ("kind", "camp", "floorName", "target", "party", "questHelp", "until", "fare"))
     if not any(k.casefold() == "kind" and v == "supplies" for k, v in pairs):
         return event
     fields = ("kind", "aid", "aidClosed", "until", "floorName", "x", "y", "level")
@@ -1179,8 +1193,87 @@ def bbs_guide_fields(exp):
     return guide
 
 
+@lru_cache(maxsize=4)
+def bbs_quest_titles(path):
+    """Resolve the native title locally. Do not display the request's text."""
+    try:
+        return {r["ID"]: r["Title"] for r in json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(r, dict) and isinstance(r.get("ID"), str) and isinstance(r.get("Title"), str)}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def bbs_game_label(value, fallback):
+    # The forum protocol has no field for public free text.
+    return value if isinstance(value, str) and re.fullmatch(r"[一-鿿０-９0-9·（）]{1,24}", value) else fallback
+
+
+def bbs_observation(post, event, now):
+    kind, created = event.get("kind"), post.get("created")
+    if (type(post.get("v")) is not int or post["v"] != 1 or type(created) is not int or not 0 < created <= now
+            or post.get("training") is not None or post.get("experience") is not None or "fare" in event):
+        raise ValueError("malformed forum observation")
+    stale = now - created >= BBS_FRESH
+    if kind == "mountPractice":
+        if (post.get("board") != "chat" or not isinstance(event.get("camp"), dict) or "questHelp" in event
+                or type(event.get("party")) is not int or event["party"] != 1):
+            raise ValueError("malformed camp post")
+        camp = bbs_tagged_fields(event["camp"], ("species", "from", "to"))
+        start, end = camp.get("from"), camp.get("to")
+        if (type(camp.get("species")) is not int or camp["species"] <= 0 or type(start) is not int
+                or type(end) is not int or not 0 < start < 1000 or end != start + 1):
+            raise ValueError("malformed camp levels")
+        # Old posts have no separate pet name. Only take a short game label
+        # from the exact native format when both levels match the evidence.
+        suffix = f"从 Lv.{start} 升至 Lv.{end}，出发时可能已有经验"
+        target = event.get("target")
+        pet = bbs_game_label(target[:-len(suffix)], "宠物") if isinstance(target, str) and target.endswith(suffix) else "宠物"
+        title = bbs_game_label(event.get("floorName"), "野外") + " · 练宠见闻"
+        facts = [f"单人练宠，{pet}从 Lv.{start} 升至 Lv.{end}。"]
+        summary = "出发前可能已积累经验，本次升级无法推算练级速度。"
+        status = "历史记录" if stale else "单次实测"
+    elif kind == "quest_help_v1":
+        if post.get("board") != "help" or "camp" in event or not isinstance(event.get("questHelp"), dict):
+            raise ValueError("malformed quest request")
+        q = bbs_tagged_fields(event["questHelp"], ("quest", "reason", "need", "item", "proof", "witnessLevel", "resolved"))
+        quest, reason, need = q.get("quest"), q.get("reason"), q.get("need")
+        if (not isinstance(quest, str) or not re.fullmatch("[a-z0-9-]{1,64}", quest)
+                or type(need) is not int or not 1 <= need <= 45 or reason not in ("bag", "pet", "feather", "item")
+                or type(event.get("until")) is not int or not created < event["until"] <= created + BBS_FRESH
+                or type(q.get("resolved", False)) is not bool):
+            raise ValueError("malformed quest conditions")
+        stale = now >= event["until"]
+        titles = bbs_quest_titles(REPO / "server/internal/activities/flows.json")
+        title = titles.get(quest, "任务") + " · 卡关求助"
+        item = bbs_game_label(q.get("item"), "指定道具" if reason == "item" else "目的地")
+        requirement = {"bag": f"背包留出 {need} 格", "pet": f"随身宠物栏留出 {need} 格",
+                       "item": f"备好{item} ×{need}", "feather": f"备好飞往{item}的羽毛 ×{need}"}[reason]
+        facts = [f"卡在这一步，需要{requirement}。"]
+        level = q.get("witnessLevel")
+        witnessed = type(level) is int and 0 < level < 1000 and q.get("proof") == ("flight" if reason == "feather" else "pass")
+        summary = ""
+        if witnessed:
+            result = f"用羽毛飞往{item}并成功落地" if reason == "feather" else "满足条件后已通过同一步"
+            summary = f"Lv.{level} 居民独立实测，{result}。"
+        if q.get("resolved"):
+            status = "求助者已完成任务"
+        elif stale:
+            status = "求助已过期"
+        else:
+            status = "已有实测回复" if witnessed else "等待实测"
+    else:
+        raise ValueError("unrecognized observation")
+    return {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "author": "匿名居民",
+            "created": created, "title": title, "facts": facts, "summary": summary,
+            "experienceStatus": status, "stale": stale, "event": True, "adopted": 0, "adoptions": [],
+            "results": {"good": 0, "poor": 0, "fail": 0}, "support": 0, "oppose": 0, "points": 0, "score": ""}
+
+
 def bbs_view(post, now):
-    training, event = post.get("training"), bbs_supply_event(post.get("event"))
+    training, event = post.get("training"), bbs_event_fields(post.get("event"))
+    if isinstance(event, dict) and ("camp" in event or "questHelp" in event
+                                    or event.get("kind") in ("mountPractice", "quest_help_v1")):
+        return bbs_observation(post, event, now)
     if isinstance(event, dict) and (event.get("kind") == "quest_fare_v1" or "fare" in event):
         fare, title, created = event.get("fare"), event.get("target"), post.get("created")
         if (post.get("board") != "chat" or post.get("v") != 1 or event.get("kind") != "quest_fare_v1"
@@ -1234,6 +1327,8 @@ def bbs_view(post, now):
                                                               reverse=True)[:5]]}
     if isinstance(training, dict):
         view.update(bbs_training_post(post, training, now))
+        if view["checked"] and not adopted:
+            view["summary"] = "已有顺路复验，暂无居民专程照帖尝试。"
     elif isinstance(event, dict):
         view.update(bbs_event_post(post, event, now))
     return view
@@ -1329,8 +1424,9 @@ def resident_forum(path, now=None):
                     posts[board].append(view)
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
-        posts["chat"] = [v for v in posts["chat"] if "experienceStatus" not in v
-                         or identities.get((v["line"], v["id"])) == 1]
+        for board in ("chat", "help"):
+            posts[board] = [v for v in posts[board] if "experienceStatus" not in v
+                            or identities.get((v["line"], v["id"])) == 1]
         posts["experience"].extend(view for identity, view in live_guides.items()
                                    if guides[identity] is not None)
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
@@ -1347,7 +1443,10 @@ def resident_forum(path, now=None):
             totals["adopted"] += view["adopted"]
             for key in ("good", "poor", "fail"):
                 totals[key] += view["results"][key]
-        boards.append({"id": board, "name": name, "note": note, "count": len(views), "posts": views[:BBS_PAGE]})
+        entry = {"id": board, "name": name, "note": note, "count": len(views), "posts": views[:BBS_PAGE]}
+        if board == "train":
+            entry["checked"] = sum(view.get("checked", 0) for view in views)
+        boards.append(entry)
     return {"updated": now, "available": available, "boards": boards, "totals": totals, "supplyRecords": supply}
 
 
