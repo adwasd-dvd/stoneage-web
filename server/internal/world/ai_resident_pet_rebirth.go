@@ -390,6 +390,14 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 		w.petsChanged(e)
 		return true
 	}
+	// Do not lose a paid cave run to an unrelated expedition during
+	// the existing defeat cooldown. Remain available for treatment.
+	// At expiry the regular planner must quote and qualify a new run.
+	if e.floor == fishingVillage && !a.mmCareOnly && r.defeats == 0 && !residentHasFreight(e) &&
+		w.petCaveRetryHeld(e, "dark-cave-entry") && !w.residentReturnNeedsClinic(e) {
+		a.goal = "MM 专训 · 漆黑战败冷却，保留原战宠与 MM，暂不购票"
+		return true
+	}
 	if e.floor == 30007 {
 		if home, why := w.checkReturnHome(e); why == returnHomeAllowed &&
 			(home.Floor == fishingVillage || home.Floor == fishingElderHouse) {
@@ -449,4 +457,32 @@ func (w *World) mmBlessingRemainder(e *entity, m *Pet) bool {
 		found[it.ID-19625] = true
 	}
 	return found != [4]bool{}
+}
+
+// Only withhold a new, unrelated island bid. A ticket, a pending
+// handoff or an accepted trip is never cancelled to make room for MM.
+func (w *World) deferIslandForMM(e *entity, id string) bool {
+	switch id {
+	case heroFireStonePlan, heroWaterStonePlan, "hero-shell":
+	default:
+		return false
+	}
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
+		e.floor != fishingVillage || e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || e.eventDone(71) ||
+		e.party != nil || e.pets == nil || e.inv == nil || e.assistTask != nil || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" {
+		return false
+	}
+	a, r := e.aiActor, e.aiActor.resident
+	if !a.mmCareOnly && (a.mmTarget == nil || a.mmBinding.resolve(e) != a.mmTarget) {
+		return false
+	}
+	_, m, why := journeyPet(e)
+	if why != "" || m == nil || m.Level < 75 || m.LimitLevel != 79 || m.Owner != e.char.ID || m.Away || w.needsCampaignStones(e, m) {
+		return false
+	}
+	if r.intent.heroGate || r.intent.heroReload != nil || r.intent.heroFallback != nil || r.intent.heroFeather != nil || w.now().Before(r.nativeRouteFees[heroEntryFareKey]) ||
+		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.stockTrip != nil || residentHasFreight(e) || w.residentTripCommitment(e) != "" || w.blessingResumeConflict(e) {
+		return false
+	}
+	return residentSelectedBid(r.intent).Quest != id
 }

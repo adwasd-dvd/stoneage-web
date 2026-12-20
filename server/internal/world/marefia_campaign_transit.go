@@ -340,6 +340,37 @@ func (w *World) mmMirandaRecall(e *entity, m *Pet) bool {
 	return false
 }
 
+// A nearly full bag on returning from the last visit can strand both
+// tickets. Treat actual damage with a spare ration before buying anything.
+// Retain four doses, and one slot beyond the still-missing tickets.
+func (w *World) mmFinalRation(e *entity, m *Pet) bool {
+	if w.aiActors == nil || !w.aiActors.mmDiscardSurplus || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
+		e.floor != fishingVillage || e.inv == nil || e.pets == nil || e.party != nil || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.assistTask != nil || e.busy() || w.kelFlightBlocked(e) ||
+		m == nil || m.Level < 75 || m.Level >= 79 || m.LimitLevel != 79 || m.TempNo != transPetRebel || m.Owner != e.char.ID || m.Away || w.needsCampaignStones(e, m) || w.kelDoses(e) < 5 {
+		return false
+	}
+	if _, pet, why := journeyPet(e); why != "" || pet != m {
+		return false
+	}
+	tickets := 0
+	if w.campaignFordSlot(e) < 0 {
+		tickets++
+	}
+	if w.campaignDanaSlot(e) < 0 {
+		tickets++
+	}
+	if tickets == 0 || w.freeBagSlots(e) > tickets {
+		return false
+	}
+	if w.mmTravelRation(e) {
+		return true
+	}
+	if m.HP <= 0 || m.HP*100 >= w.petMaxHP(m)*95 {
+		return false
+	}
+	return w.useMMRation(e, m)
+}
+
 func (w *World) mmTravelRation(e *entity) bool {
 	if w.aiActors == nil || !w.aiActors.mmDiscardSurplus {
 		return false
@@ -348,9 +379,16 @@ func (w *World) mmTravelRation(e *entity) bool {
 	if e.char.HP <= 0 || e.char.HP*100 >= hp*95 || w.kelDoses(e) < 3 {
 		return false
 	}
+	return w.useMMRation(e, nil)
+}
+
+func (w *World) useMMRation(e *entity, pet *Pet) bool {
 	for i := data.EquipSlots; i < len(e.inv); i++ {
 		it := e.inv[i]
 		if it == nil || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) || (it.ID != 1501 && !residentMeat(w.itemDef(it))) || w.riteMaterialReserved(e, i) || w.protectedPersonalMaterial(e, i) || residentReservesQuestItem(e, it.ID) {
+			continue
+		}
+		if _, listed := e.aiActor.resident.listedSince[it]; listed {
 			continue
 		}
 		d := w.itemDef(it)
@@ -358,8 +396,15 @@ func (w *World) mmTravelRation(e *entity) bool {
 			continue
 		}
 		before := e.char.HP
-		w.useRecoveryField(e, e, i, d, nil)
-		if e.char.HP > before && e.inv[i] == nil {
+		if pet != nil {
+			before = pet.HP
+		}
+		w.useRecoveryField(e, e, i, d, pet)
+		after := e.char.HP
+		if pet != nil {
+			after = pet.HP
+		}
+		if after > before && e.inv[i] == nil {
 			w.recordAIProfile(e.aiActor, "补给", "使用一份普通口粮恢复耐久并为下一程留位")
 			return true
 		}

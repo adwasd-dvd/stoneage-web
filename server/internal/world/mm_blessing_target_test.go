@@ -94,6 +94,30 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			if !n.resumeMMBlessing(e) || e.pets.Battle != 3 {
 				t.Fatal("did not select original veteran")
 			}
+			// Re-evaluate the village after treatment with the same original pair.
+			key := petCaveHoldPrefix + "dark-cave-upper"
+			floor, x, y, dir := e.floor, e.x, e.y, e.dir
+			n.placeOnFloor(e, fishingVillage, 66, 82, 0)
+			n.healPets(e)
+			cash := e.char.Gold
+			p.resident.nativeRouteFees = map[string]time.Time{key: n.now().Add(residentScriptDeathHold)}
+			if !n.resumeMMBlessing(e) || e.char.Gold != cash || e.pets.Battle != 3 || n.marefia(e, 0) != m {
+				t.Fatal("lost post-clinic cave hold", p.goal)
+			}
+			p.resident.nativeRouteFees[key] = n.now()
+			if n.resumeMMBlessing(e) || e.char.Gold != cash {
+				t.Fatal("stale cave hold or auto-purchase at expiry")
+			}
+			delete(p.resident.nativeRouteFees, key)
+			if !n.deferIslandForMM(e, heroFireStonePlan) || n.deferIslandForMM(e, "dark-cave-entry") {
+				t.Fatal("fresh diversion or blocked cave")
+			}
+			p.resident.nativeRouteFees[heroEntryFareKey] = n.now().Add(time.Minute)
+			if n.deferIslandForMM(e, heroFireStonePlan) {
+				t.Fatal("interrupted paid island handoff")
+			}
+			delete(p.resident.nativeRouteFees, heroEntryFareKey)
+			n.placeOnFloor(e, floor, x, y, dir)
 			m.Alloc[3]--
 			if n.residentPetBlessing(e) != nil {
 				t.Fatal("premature blessing without full stones")

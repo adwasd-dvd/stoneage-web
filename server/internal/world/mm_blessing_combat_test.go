@@ -129,3 +129,47 @@ func TestMMHuntReserve(t *testing.T) {
 		}
 	}
 }
+
+func TestMMFinalRation(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			w.EnableMMSurplusCleanup()
+			e.aiActor.mmCareOnly = true
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			m.Level, m.LimitLevel, m.Alloc = 75, 79, [4]int{50, 50, 50, 50}
+			for i := 10; i < len(e.inv); i++ {
+				e.inv[i] = w.newItem(g.Items[1511])
+			}
+			for i := 10; i < 16; i++ {
+				e.inv[i] = w.newItem(g.Items[1501])
+			}
+			e.inv[16] = nil
+			hp, _ := w.maxHPMP(e)
+			e.char.HP, m.HP = hp*85/100, w.petMaxHP(m)*85/100
+			before, petBefore := e.char.HP, m.HP
+			if w.freeBagSlots(e) != 1 || !w.mmFinalRation(e, m) || e.char.HP <= before || m.HP != petBefore {
+				t.Error("player ration", w.freeBagSlots(e), e.char.HP, m.HP, w.kelDoses(e))
+				return
+			}
+			e.char.HP = hp // Isolate the pet branch even for high-HP owners.
+			if !w.mmFinalRation(e, m) || m.HP <= petBefore || w.freeBagSlots(e) != 3 || w.kelDoses(e) != 4 {
+				t.Error("MM ration", w.freeBagSlots(e), m.HP, w.kelDoses(e))
+				return
+			}
+			for i := 10; i < len(e.inv); i++ {
+				if e.inv[i] == nil {
+					e.inv[i] = w.newItem(g.Items[1511])
+				}
+			}
+			e.char.HP = before
+			if w.mmFinalRation(e, m) || w.kelDoses(e) != 4 || e.char.HP != before {
+				t.Error("reserve")
+			}
+		})
+	})
+}
