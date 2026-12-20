@@ -139,10 +139,11 @@ func (w *World) pauseAtScriptBridge(e *entity, task *playerAssistTask, pause int
 	if next.Action != activities.RouteWalk || next.Floor != e.floor || w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At) == nil {
 		return false
 	}
-	prompt := bridgePrompt
+	prompt, b := bridgePrompt, katanBattle
 	if e.floor == 200 {
-		prompt = kinzoBridgePrompt
+		prompt, b = kinzoBridgePrompt, kinzoBattle
 	}
+	w.offerBridge(e, task, b, step.SkipPauseIfEquipped)
 	w.pausePlayerAssistTaskFor(e, assistReasonUser, prompt)
 	return true
 }

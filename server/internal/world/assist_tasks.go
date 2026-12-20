@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	bridge                  *assistBridgeOffer
 	dream                   *dreamTrip
 	meng                    *mengRun
 	mine                    *mineRun
@@ -239,6 +240,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		task.reason = ""
 	}
 	if state != "paused" {
+		task.bridge = nil
 		task.ticket, task.ticketPrompt = "", ""
 		task.resume = assistResumeCondition{}
 		task.gap, task.gapView = nil, gapView{}
@@ -250,6 +252,9 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		// ticket prompt. Checkpoint messages use their own route fingerprint.
 		status.RouteHash = task.ticketPrompt
 		status.PauseKind = string(task.reason)
+		if task.bridge != nil {
+			status.GuardToken = task.bridge.token
+		}
 		status.HelpID = task.help.pauseID
 		if task.resume.auto() {
 			status.Resume = "满足条件后自动继续：" + task.resume.describe()
@@ -297,6 +302,8 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		}
 		task := e.assistTask
 		switch command.Action {
+		case "guard", "guard-cancel":
+			w.controlBridge(e, task, command)
 		case "start":
 			if task != nil {
 				task.sendStatus(e, task.state, task.detail, true)
@@ -329,6 +336,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
 		case "resume":
 			if task != nil && task.state == "paused" {
+				e.cancelBridgeOffer()
 				if task.rebirth != nil && task.rebirth.chain && task.reason == darkConsent {
 					if command.ConfirmRebirth == "" || command.ConfirmRebirth != task.detail {
 						return
@@ -1126,6 +1134,9 @@ func (w *World) pausePlayerAssistUntil(e *entity, code assistTaskReason, reason 
 
 func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	reason, code := pause.reason, pause.kind
+	if code == assistReasonUser && e.assistTask != nil && e.assistTask.state == "paused" {
+		e.cancelBridgeOffer()
+	}
 	if task := e.assistTask; task != nil && task.state == "paused" && code == assistReasonUser && task.resume.auto() {
 		// The player's own pause takes over an automatic one, so the task no
 		// longer continues by itself when the old condition clears.
@@ -1291,6 +1302,10 @@ func residentPacesTask(e *entity, task *playerAssistTask) bool {
 
 // advanceAssistTask is one executor tick for one character.
 func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.state == "paused" && task.bridge != nil {
+		w.tickBridgeOffer(e, task)
+		return
+	}
 	if task.state == "paused" && task.reason == sigHunting {
 		w.tickSigHunt(e, task)
 		return

@@ -1232,7 +1232,7 @@ function foldedSceneryParts(entries, keep) {
 
 function scriptLabel(entry) {
   const guard = entry.native && sceneryRoutes.get(entry.id)?.guard;
-  if (guard) return entry.title + " · " + guard + "在场时手动挑战，胜后点继续";
+  if (guard) return entry.title + " · " + guard + "默认手动挑战，胜后点继续，也可开启守桥接管";
   if (pastSigGate(entry)) return "伊甸地下通道 · 席格后续进度";
   if (entry.category === "素材" && entry.steps?.at(-1) === "抵达指定遇敌区，完成 10 场野怪胜利") {
     return entry.title + "（到站自动战斗至 10 胜）";
@@ -1432,9 +1432,31 @@ export class FieldAssist {
     this.pauseButton.onclick = () => this.toggleTaskPause();
     this.stopButton = element("button", "停止", bar, { type: "button" });
     this.stopButton.onclick = () => {
+      this.finishGuard("guard-cancel");
       if (this.serverTask) this.host.controlTask({ action: "stop" });
       else this.finish("已手动停止");
     };
+    const guard = this.guardBar = element("div", "", hud, { class: "sa-assist-guard", "aria-label": "守桥挑战", role: "group" });
+    guard.hidden = true;
+    this.guardTime = element("strong", "", guard, { role: "timer" });
+    this.guardCancel = element("button", "改为手动", guard, { type: "button" });
+    const cancelGuard = () => this.finishGuard("guard-cancel");
+    this.guardCancel.onclick = cancelGuard;
+    // Block expiry as soon as the player presses the button. Leave it
+    // under the pointer until release so the click cannot reach the map.
+    document.defaultView?.addEventListener("pointerdown", event => {
+      if (!this.guard) return;
+      if (event.target !== this.guardCancel || event.button !== 0) return cancelGuard();
+      this.guard.cancelling = true;
+    }, true);
+    for (const event of ["pointerup", "pointercancel"]) {
+      document.defaultView?.addEventListener(event, e => {
+        if (this.guard?.cancelling && (event === "pointercancel" || e.target !== this.guardCancel)) cancelGuard();
+      }, true);
+    }
+    for (const event of ["keydown", "blur", "visibilitychange", "pagehide"]) {
+      document.defaultView?.addEventListener(event, cancelGuard, event === "keydown");
+    }
     // #659: a script interrupted by going offline is offered again at login.
     const resume = this.resumeBox = element("div", "", hud, { class: "sa-assist-resume", role: "group", "aria-label": "脚本断点" });
     resume.hidden = true;
@@ -1527,6 +1549,10 @@ export class FieldAssist {
     const route = this.routeFields = this.pages.get("script").section;
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
+    const consent = element("label", "守桥接管 · 等待 30 秒后自动挑战", picker, { class: "sa-assist-check" });
+    this.guardEnabled = element("input", "", consent, { type: "checkbox", autocomplete: "off" });
+    this.guardEnabled.onchange = cancelGuard;
+    element("small", "仅本次登录。到桥前开启，遇近藏或愿藏时由助手备战，胜后续走。倒计时中按键、点击或切走页面可取消本次接管。", picker);
     this.gameGuide = attachGameGuide(picker, this);
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
     this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
@@ -2680,6 +2706,7 @@ export class FieldAssist {
   }
 
   toggleTaskPause() {
+    this.finishGuard("guard-cancel");
     if (this.waitingForTile()) {
       this.host.controlTask({ action: "pause" });
     } else if (this.serverTask?.state === "paused") {
@@ -2712,7 +2739,56 @@ export class FieldAssist {
     }
   }
 
+  // Only the server can offer a bridge encounter. A repeated status must
+  // neither reset a countdown nor rearm one the player already dismissed.
+  offerGuard(message) {
+    const { id, guardToken } = message;
+    const eligible = message.state === "paused" && message.pauseKind === "user" &&
+      id && typeof guardToken === "string" && guardToken &&
+      !message.ticket && !message.resume && !message.fillItems?.length && !message.fillGold;
+    if (eligible && guardToken === this.lastGuardToken && this.serverTask?.id === id) return;
+    this.finishGuard();
+    if (!eligible) return;
+    this.lastGuardToken = guardToken;
+    if (!this.guardEnabled?.checked || this.serverTask?.state !== "running" || this.serverTask.id !== id) return;
+    const connection = this.host.guardConnection();
+    if (!connection) return;
+    const now = performance.now();
+    const name = message.detail?.match(/近藏|愿藏/)?.[0] || "守桥人";
+    this.guard = { id, guardToken, name, connection, due: now + 30000, last: now };
+    this.tickGuard(now);
+  }
+
+  // Run on visible game frames only. Never catch up a suspended tab or
+  // transfer permission to a new connection, map, character or task.
+  tickGuard(now) {
+    const pending = this.guard;
+    if (!pending || pending.cancelling) return;
+    const { field, manual, battle, blocked } = this.host.state();
+    if (this.hud.hidden || this.settings.open || document.hidden || !document.hasFocus() || !this.guardEnabled.checked ||
+        !field?.self || field.target || manual || battle || blocked || now - pending.last > 2000 ||
+        pending.connection !== this.host.guardConnection()) return this.finishGuard("guard-cancel");
+    pending.last = now;
+    const seconds = Math.ceil((pending.due - now) / 1000);
+    if (seconds <= 0) return this.finishGuard("guard");
+    if (pending.seconds === seconds) return;
+    pending.seconds = seconds;
+    this.guardTime.textContent = `${seconds} 秒后自动挑战${pending.name}`;
+    this.guardBar.hidden = false;
+  }
+
+  finishGuard(action) {
+    if (!this.guard) return;
+    const { id, guardToken, connection } = this.guard;
+    this.guard = null;
+    this.guardBar.hidden = true;
+    if (action && connection === this.host.guardConnection()) {
+      this.host.controlTask({ action, id, guardToken });
+    }
+  }
+
   reportTask(message) {
+    if (message.guardToken || this.guard) this.offerGuard(message);
     this.offerHaro = message.id === "quest:dragon-return" && message.state === "done";
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
@@ -3362,6 +3438,9 @@ export class FieldAssist {
   character(name) {
     const key = name ? `sa.assist.${name}` : "";
     if (key === this.key) return;
+    this.finishGuard();
+    this.lastGuardToken = null;
+    if (this.guardEnabled) this.guardEnabled.checked = false;
     clearTimeout(this.progressTimer);
     this.progressTimer = this.progressPets = this.progressItems = null;
     this.finish("待命", true);
@@ -3414,6 +3493,7 @@ export class FieldAssist {
     if (!this.hud) return;
     if (!show && this.settings.open) this.settings.close();
     this.hud.hidden = !show;
+    if (this.guard) this.tickGuard(performance.now());
     if (!show || blocked) this.cancelPoint();
     if (show && !this.panel.hidden) this.syncView();
   }
@@ -3720,11 +3800,15 @@ export class FieldAssist {
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
     const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave" || task.id === "quest:yam-trip") && message.event && !message.watch && !message.pvp;
-    const train = working && message.assistTraining && (pve && message.wild || !!rock);
+    // Trigger intelligent play for this event only, leaving the saved
+    // manual/quick preference and wild encounter policy unchanged.
+    const guard = message.assistGuard === true && message.event && !message.watch && !message.pvp;
+    const train = guard || working && message.assistTraining && (pve && message.wild || !!rock);
     return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {
+    this.finishGuard("guard-cancel");
     this.mapSequence++;
     this.selected = null;
     this.cancelPoint();
@@ -3733,6 +3817,7 @@ export class FieldAssist {
   }
 
   battleStarted(message = {}, quick) {
+    this.finishGuard("guard-cancel");
     this.clearTarget();
     this.cancelPoint();
     // Some tasks hunt adults. Follow the server-approved

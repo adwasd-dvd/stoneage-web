@@ -37,7 +37,7 @@ export interface C2SAssistPlanReq { t: "AssistPlanReq"; parts: string[]; action:
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; checkSeq: number; }
 export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
 export interface C2SAssistHelp { t: "AssistHelp"; pauseId: string; previewId: string; }
-export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; }
+export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; }
 export interface C2SSetFlags { t: "SetFlags"; flags: number; }
 export interface C2SCardExchange { t: "CardExchange"; }
 export interface C2SCardDelete { t: "CardDelete"; index: number; }
@@ -105,7 +105,7 @@ export type C2SType = C2S["t"];
 export interface S2CAssistPlanResult { t: "AssistPlanResult"; parts: string[]; preview: AssistScript; gap: string; started: boolean; checkSeq: number; }
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; handoffs: AssistHandoff[]; checkSeq: number; }
 export interface S2CAssistHelpStatus { t: "AssistHelpStatus"; pauseId: string; state: string; detail: string; previewId: string; }
-export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; protectPoint: boolean; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; }
+export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; protectPoint: boolean; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; guardToken?: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
 export interface S2CAssistEncounterRecovery { t: "AssistEncounterRecovery"; paused: boolean; reason: string; }
 export interface S2CAssistPartyRecruitStatus { t: "AssistPartyRecruitStatus"; state: string; purpose: string; requested: number; coming: number; joined: number; detail: string; aidResidentId: number; tier: number; levelMin: number; levelMax: number; woken: number; sparring: number; }
@@ -167,7 +167,7 @@ export interface S2CShopWindow { t: "ShopWindow"; id: number; seq: number; mode:
 export interface S2CChatMsg { t: "ChatMsg"; channel: string; fromId: number; from: string; text: string; color: number; }
 export interface S2CPong { t: "Pong"; seq: number; serverTime: number; }
 export interface S2CStayEncounterState { t: "StayEncounterState"; active: boolean; }
-export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; battleMode: number; professionSkills?: ProfessionBattleSkill[]; wild: boolean; assistEscape: boolean; assistTraining: boolean; assistCapture: string; stayEncounter?: boolean; assistTravel?: boolean; noEscape?: boolean; }
+export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; battleMode: number; professionSkills?: ProfessionBattleSkill[]; wild: boolean; assistEscape: boolean; assistTraining: boolean; assistCapture: string; stayEncounter?: boolean; assistTravel?: boolean; noEscape?: boolean; assistGuard?: boolean; }
 export interface S2CBattleTurn { t: "BattleTurn"; turn: number; events: BattleEvent[]; self?: BattleSelfState; }
 export interface S2CBattleEnd { t: "BattleEnd"; result: string; exp: number; levelUp: number; level: number; items: string[]; pets: PetResult[]; seq: number; }
 export interface S2CPets { t: "Pets"; battle: number; ride: number; pets: PetInfo[]; }

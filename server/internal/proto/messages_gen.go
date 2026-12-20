@@ -480,6 +480,7 @@ type AssistTaskControl struct {
 	StartAnyway    bool   `json:"startAnyway,omitempty"`
 	Step           int    `json:"step,omitempty"`
 	RouteHash      string `json:"routeHash,omitempty"`
+	GuardToken     string `json:"guardToken,omitempty"`
 }
 
 func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
@@ -941,6 +942,7 @@ type AssistTaskStatus struct {
 	Step         int         `json:"step,omitempty"`
 	Route        bool        `json:"route,omitempty"`
 	RouteHash    string      `json:"routeHash,omitempty"`
+	GuardToken   string      `json:"guardToken,omitempty"`
 }
 
 func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }
@@ -1480,6 +1482,7 @@ type BattleStart struct {
 	StayEncounter    bool                    `json:"stayEncounter,omitempty"`
 	AssistTravel     bool                    `json:"assistTravel,omitempty"`
 	NoEscape         bool                    `json:"noEscape,omitempty"`
+	AssistGuard      bool                    `json:"assistGuard,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }

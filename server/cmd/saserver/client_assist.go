@@ -44,6 +44,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   requestCatalog: (checkSeq) => app.net?.send({ t: "AssistCatalogReq", checkSeq }),
   planScripts: (command) => app.net?.send({ t: "AssistPlanReq", ...command }),
   scriptHelp: (command) => app.net?.send({ t: "AssistHelp", ...command }),
+  guardConnection: () => screen instanceof FieldScreen && app.net?.ws?.readyState === WebSocket.OPEN ? app.net : null,
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
   recruitParty: (command) => app.net?.send({ t: "AssistPartyRecruit", ...command }),
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
