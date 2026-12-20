@@ -125,7 +125,7 @@ func (w *World) withKinzoCrossings(programs []*activities.Script) []*activities.
 		p := *north
 		p.ID, p.Aliases, p.SourceLines = k.fullID(), nil, nil
 		p.Title = fmt.Sprintf("MM · %d级（加加村经近藏桥到%s）", k.level, k.destination)
-		p.Purpose = "经近藏桥去" + k.destination + "。近藏在场时须手动挑战，打赢后继续。"
+		p.Purpose = "经近藏桥去" + k.destination + "。近藏在场时需挑战，打赢后继续。"
 		p.Code = append(slices.Clone(north.Code[:len(north.Code)-1]), []string{"walkpos", "479", "507"}, []string{"walkpos", "479", "508"})
 		p.Code = append(p.Code, south.Code[1:]...)
 		c := *north.Contract
@@ -176,10 +176,13 @@ func (w *World) residentKinzoLeg(e *entity) (*Pet, string) {
 // A high level alone does not make an unbuilt resident ready for the pair.
 // Estimate native retaliation at the maximum levels without consuming combat RNG.
 func (w *World) kinzoFightReady(e *entity) bool {
+	return w.bridgeFightReady(e, kinzoBattle.foes)
+}
+func (w *World) bridgeFightReady(e *entity, enemies []string) bool {
 	rng := rand.New(rand.NewPCG(440, 441))
 	bd := w.game.Battle
 	var foes []*battle.Fighter
-	for _, id := range kinzoBattle.foes {
+	for _, id := range enemies {
 		enemy := bd.Enemies[scriptNumber(id)]
 		if enemy == nil || bd.Temps[enemy.TempNo] == nil {
 			return false

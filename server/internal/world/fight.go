@@ -369,6 +369,9 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
 		Speed: w.battleSpeedPct(), BattleMode: mode}
+	if t := m.assistTask; msg.Event && !msg.Pvp && t != nil && t.bridge != nil && t.bridge.token == "" && !t.bridge.won && t.bridge.guard == m.fight.room.npc {
+		msg.AssistGuard = true
+	}
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
 	captureTemplate := 0
 	if msg.Wild {
@@ -1097,6 +1100,13 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
 	w.noteBridgeLoss(e, ft, res.Result)
+	if t := e.assistTask; t != nil && t.bridge != nil {
+		if t.bridge.token == "" && t.bridge.guard == ft.room.npc && res.Result == "win" && p.HP > 0 {
+			t.bridge.won = true
+		} else {
+			e.cancelBridgeOffer()
+		}
+	}
 	if t := e.assistTask; t != nil && t.dream != nil && t.dream.guard != nil && t.dream.guard == ft.room.npc {
 		t.dream.guard = nil
 		t.dream.passed = res.Result == "win"

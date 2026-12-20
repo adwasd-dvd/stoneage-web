@@ -729,6 +729,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		if b := t.sceneryBattle(); b != nil {
 			if guard := b.guard(w, e, step.At); guard != nil {
 				if e.aiActor == nil {
+					w.offerBridge(e, task, b, nil)
 					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)
 				} else if !t.guardAttempted && t.destination.program != nil && e.x == b.approach[0] && e.y == b.approach[1] &&
 					((t.destination.program.ID == mmKatanFromCamp && w.recoverKatanTeam(e, nil)) ||

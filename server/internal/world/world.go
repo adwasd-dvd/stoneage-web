@@ -806,6 +806,7 @@ func (w *World) Turn(charID, dir int) {
 		if e == nil || dir < 0 || dir >= 8 {
 			return
 		}
+		e.cancelBridgeOffer()
 		e.dir = dir
 		for _, o := range w.floors[e.floor] {
 			if o != e && o.client != nil && o.visible[e.id] {
@@ -826,6 +827,7 @@ func (w *World) Talk(charID, npcID int) {
 		if p == nil {
 			return
 		}
+		p.cancelBridgeOffer()
 		n := w.floors[p.floor][npcID]
 		if n != nil && n.ground != nil && n.ground.pet != nil && !p.busy() { // 点地上的宠物：跟它说话（pettalk.go）
 			if max(abs(n.x-p.x), abs(n.y-p.y)) <= 1 {
