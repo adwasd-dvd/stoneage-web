@@ -149,6 +149,8 @@ func TestMMFinalRation(t *testing.T) {
 				e.inv[i] = w.newItem(g.Items[1501])
 			}
 			e.inv[16] = nil
+			// Use ordinary attributes so even the lowest recovery roll fills a 6% gap.
+			e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 110, 140, 90, 100
 			hp, _ := w.maxHPMP(e)
 			e.char.HP, m.HP = hp*94/100, w.petMaxHP(m)*85/100
 			before, petBefore := e.char.HP, m.HP
