@@ -1446,7 +1446,7 @@ export class FieldAssist {
     // under the pointer until release so the click cannot reach the map.
     document.defaultView?.addEventListener("pointerdown", event => {
       if (!this.guard) return;
-      if (event.target !== this.guardCancel) return cancelGuard();
+      if (event.target !== this.guardCancel || event.button !== 0) return cancelGuard();
       this.guard.cancelling = true;
     }, true);
     for (const event of ["pointerup", "pointercancel"]) {
