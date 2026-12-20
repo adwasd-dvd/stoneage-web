@@ -62,6 +62,10 @@ func TestMMKelAfterScenery(t *testing.T) {
 			m.Level, m.LimitLevel = 20, 25
 			m.HP = w.petMaxHP(m) / 2
 			e.inv[10] = w.newItem(g.Items[1501])
+			if w.prepareMMKelPractice(e, m) {
+				t.Fatal("unbound resident used medicine")
+			}
+			e.aiActor.mmCareOnly = true
 			e.inv[10].QuestReward = true
 			if w.prepareMMKelPractice(e, m) {
 				t.Fatal("used protected medicine")

@@ -182,6 +182,9 @@ func (w *World) prepareMMKelPractice(e *entity, m *Pet) bool {
 		e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.char.Trans != 0 || e.eventNow(71) || e.pets == nil || e.inv == nil || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || e.assistTask != nil || e.assistOffer != nil || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
 		return false
 	}
+	if !e.aiActor.mmCareOnly && (e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget) {
+		return false
+	}
 	slot, pet, why := journeyPet(e)
 	if why != "" || pet == nil || pet != m || m.LimitLevel != 25 || !kelPracticeStage(e, m) || !w.residentBattlePetAvailable(e, slot) || m.HP <= 0 || m.MailItem != nil || m.Guard || m.Fused != 0 || m.CommissionID != 0 || e.toxicated {
 		return false

@@ -142,6 +142,7 @@ func TestMMBlessingReplay(t *testing.T) {
 		if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
 			w.EnableMMSurplusCleanup()
 		}
+		fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones)
 		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 			t.Fatal(err)
 		}

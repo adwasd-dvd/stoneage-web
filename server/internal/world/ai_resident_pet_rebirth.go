@@ -175,7 +175,7 @@ func (w *World) checkBlessingPair(e *entity, run *residentScriptRun, previewRemo
 			continue
 		}
 		for _, ids := range petTransDelItems {
-			if item.ID >= ids[0] && item.ID <= ids[1] && !w.mmBlessingRemainder(e, m) {
+			if item.ID >= ids[0] && item.ID <= ids[1] && (item.ID < 19625 || item.ID > 19628 || !w.mmBlessingRemainder(e, m)) {
 				return nil
 			}
 		}

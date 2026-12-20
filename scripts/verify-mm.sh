@@ -26,12 +26,35 @@ resume_clock() {
   export STONEAGE_MM_ELAPSED=$elapsed
 }
 
+# Never inherit live inventory permissions into isolated tests. Each run
+# has a separate opt-in for each class of irreversible item consumption.
+check_consent() {
+  local n=false s=false r=false
+  if [[ $mode != bless && ${STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP:-0} == 1 ]]; then n=true; fi
+  if [[ ${STONEAGE_AI_MM_SURPLUS_CLEANUP:-0} == 1 ]]; then s=true; fi
+  if [[ ${STONEAGE_AI_MM_BLESSING_RESIDUE:-0} == 1 ]]; then r=true; fi
+  [[ $(grep -c '^CONSENT ' "$out/test.log") == 1 ]]
+  grep -Fx "CONSENT necklaces=$n surplus=$s residue=$r" "$out/test.log"
+}
+
+case $mode in
+  natural|claim|bless|level|career)
+    unset STONEAGE_AI_MM_BLESSING_RESIDUE STONEAGE_AI_MM_SURPLUS_CLEANUP STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP
+    export STONEAGE_AI_MM_SURPLUS_CLEANUP=${STONEAGE_MM_TEST_SURPLUS:-0}
+    if [[ $mode != bless ]]; then
+      export STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP=${STONEAGE_MM_TEST_NECKLACES:-0}
+    fi
+    if [[ $mode == bless || $mode == natural ]]; then
+      export STONEAGE_AI_MM_BLESSING_RESIDUE=${STONEAGE_MM_TEST_RESIDUE:-0}
+    fi
+    ;;
+esac
 case "$mode" in
   quick)
     command -v node >/dev/null
     STONEAGE_TEST_CLIENT=$(realpath "${STONEAGE_TEST_CLIENT:?v0.2.3 client required}")
     export STONEAGE_TEST_CLIENT
-    tests='TestMMBlessingRecovery|TestMMKelAfterScenery|TestMMVillageSmallRation|TestMMTravelRoom|TestMMEscortCare|TestMMProgressFare|TestResidentMarefiaBlueRecovery|TestMarefiaStoneCleanupConsent|TestPlayerMMDeclineTakeover|TestRebirthTravelWesternGate|TestMilestoneGuide|TestResidentMarefiaArrival|TestResidentMarefiaArrivalGuards|TestResidentMarefiaOfferRechecksAtDispatch|TestYoungMMResumeNursery|TestYoungMMResumeKatan|TestResidentMMShinzoClinic|TestResidentMMShinzoRetry|TestResidentMMShinzoJadeRetry|TestResidentMMShinzoPair|TestResidentMMShinzoDefeat|TestMarefiaStoneCampaignEscape|TestMarefiaStoneHuntHold|TestMarefiaStoneCampaignGuards|TestMarefiaStoneProgress|TestMarefiaStoneGates|TestMarefiaStoneDrops|TestPlayerMMSceneryOnly|TestPlayerMMFeedOnly|TestPlayerMMStandaloneGuide|TestPlayerMMBlessingNeedsNativeConfirmation|TestPlayerMMCapSequence|TestPlayerMMClaimAndSightseeing|TestPlayerMMEarlyPractice|TestPlayerMMGoalJourneys|TestPlayerMMHuntSelection|TestPlayerMMNursery|TestPlayerMMSpend|TestMarefiaStoneYield|TestMarefiaHuntRoad|TestMarefiaHuntResident|TestMarefiaStoneSources|TestMarefiaSocketSeries|TestMilestoneStoneStop|TestRebirthMilestoneMMRouteChoice|TestRebirthMilestoneOrderGuide|TestMilestoneMarefiaTrade|TestOriginalMMTarget|TestMMCampaignBlessingTarget|TestResidentPetBlessing|TestMarefiaFullStones|TestClientAssistControllerAndBattlePolicy|TestClientPublicGuide'
+    tests='TestRebirthMilestoneWestGate|TestMMBlessingRecovery|TestMMKelAfterScenery|TestMMVillageSmallRation|TestMMTravelRoom|TestMMEscortCare|TestMMProgressFare|TestResidentMarefiaBlueRecovery|TestMarefiaStoneCleanupConsent|TestPlayerMMDeclineTakeover|TestRebirthTravelWesternGate|TestMilestoneGuide|TestResidentMarefiaArrival|TestResidentMarefiaArrivalGuards|TestResidentMarefiaOfferRechecksAtDispatch|TestYoungMMResumeNursery|TestYoungMMResumeKatan|TestResidentMMShinzoClinic|TestResidentMMShinzoRetry|TestResidentMMShinzoJadeRetry|TestResidentMMShinzoPair|TestResidentMMShinzoDefeat|TestMarefiaStoneCampaignEscape|TestMarefiaStoneHuntHold|TestMarefiaStoneCampaignGuards|TestMarefiaStoneProgress|TestMarefiaStoneGates|TestMarefiaStoneDrops|TestPlayerMMSceneryOnly|TestPlayerMMFeedOnly|TestPlayerMMStandaloneGuide|TestPlayerMMBlessingNeedsNativeConfirmation|TestPlayerMMCapSequence|TestPlayerMMClaimAndSightseeing|TestPlayerMMEarlyPractice|TestPlayerMMGoalJourneys|TestPlayerMMHuntSelection|TestPlayerMMNursery|TestPlayerMMSpend|TestMarefiaStoneYield|TestMarefiaHuntRoad|TestMarefiaHuntResident|TestMarefiaStoneSources|TestMarefiaSocketSeries|TestMilestoneStoneStop|TestRebirthMilestoneMMRouteChoice|TestRebirthMilestoneOrderGuide|TestMilestoneMarefiaTrade|TestOriginalMMTarget|TestMMCampaignBlessingTarget|TestResidentPetBlessing|TestMarefiaFullStones|TestClientAssistControllerAndBattlePolicy|TestClientPublicGuide'
     go test -p 1 -parallel 1 -count=1 -v -run "^($tests)$" ./internal/world ./cmd/saserver |
       awk -v names="$tests" '
         BEGIN {n=split(names, expected, /[|]/)}
@@ -68,6 +91,7 @@ case "$mode" in
     export STONEAGE_MILESTONE_OUTPUT=$out
     rc=0
     go test -p 1 -parallel 1 -count=1 -timeout=90m -v -run '^TestMMBlessingReplay$' ./internal/world >"$out/test.log" 2>&1 || rc=$?
+    check_consent
     (cd "$out" && find . -type f \( -name "*.json" -o -name "*.log" \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --quiet -c SHA256SUMS)
     grep -E '^MARK |^--- (PASS|FAIL|SKIP)' "$out/test.log" || true
     (( rc==0 )) && grep -q '^--- PASS: TestMMBlessingReplay ' "$out/test.log" &&
@@ -90,6 +114,7 @@ case "$mode" in
     export STONEAGE_MM_REPLICA=$3 STONEAGE_MM_GROUP=$mode
     rc=0
     go test -p 1 -parallel 1 -count=1 -timeout=90m -v -run "^TestMMCampaign$/^$cohort$/^4$" ./internal/world >"$out/test.log" 2>&1 || rc=$?
+    check_consent
     (cd "$out" && find . -type f \( -name "*.json" -o -name test.log \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --quiet -c SHA256SUMS)
     grep -E '^MARK |^COST |^--- (PASS|FAIL|SKIP)' "$out/test.log" || true
     (( rc == 0 )) && grep -q '^--- PASS: TestMMCampaign ' "$out/test.log" || exit 1
@@ -127,6 +152,7 @@ case "$mode" in
     printf 'SOURCE %s %s\n' "$cohort" "$STONEAGE_MM_ELAPSED" >"$out/clock.log"
     rc=0
     go test -p 1 -parallel 1 -count=1 -timeout=90m -v -run '^TestMMTraining$' ./internal/world >"$out/test.log" 2>&1 || rc=$?
+    check_consent
     (cd "$out" && find . -type f \( -name "*.json" -o -name "*.log" \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --quiet -c SHA256SUMS)
     grep -E '^MARK mm-5 |^--- (PASS|FAIL|SKIP)' "$out/test.log" || true
     tag=mm79
