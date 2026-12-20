@@ -233,3 +233,14 @@ test("training guide links transport stages and excludes the finished tier", () 
   assert.match(filterGameGuide(rows, "70级练级")[1].text, /成人礼/);
   assert.equal(gameGuideRows({...doc, training: undefined}).some(r => r.training), false);
 });
+
+test("pet routes follow the lower pet level separately from character training", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q).map(r => r.script);
+  assert.equal(find("练宠").length, 18);
+  assert.deepEqual(find("1级练宠"), ["fishing-training-pets-140", "fishing-training-pets-zone-28"]);
+  assert.deepEqual(find("139级去哪练宠"), ["fishing-training-pets-140", "fishing-training-pets-zone-880"]);
+  assert.deepEqual(find("140级练宠"), []);
+  assert.match(filterGameGuide(rows, "70级练宠")[1].text, /成人礼/);
+  assert.equal(gameGuideRows({...doc, petTraining: undefined}).some(r => r.petTraining), false);
+});

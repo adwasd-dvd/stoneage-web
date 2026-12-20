@@ -30,7 +30,10 @@ type trainingCycle struct {
 
 func (w *World) trainingStatus(e *entity, t *playerAssistTraining, stop trainingTransportStop) string {
 	msg := fmt.Sprintf("%s · 当前 %d 级，目标 %d 级 · 魅力 %d", stop.name, e.char.Level, t.destination.campaignFact().Until, w.stats(e).Charm)
-	if pet := w.petAt(e, e.pets.Battle); pet != nil && !pet.Away {
+	if t.destination.petPair {
+		a, b := t.pair.ride, t.pair.battle
+		msg = fmt.Sprintf("%s · 目标 %d 级 · 魅力 %d · 骑宠 %d 级 %d/%d 忠诚 %d · 战宠 %d 级 %d/%d 忠诚 %d", stop.name, t.destination.campaignFact().Until, w.stats(e).Charm, a.Level, a.HP, w.petMaxHP(a), w.petLoyalty(e, a), b.Level, b.HP, w.petMaxHP(b), w.petLoyalty(e, b))
+	} else if pet := w.petAt(e, e.pets.Battle); pet != nil && !pet.Away {
 		msg += fmt.Sprintf(" · 战宠体力 %d/%d，忠诚 %d", pet.HP, w.petMaxHP(pet), w.petLoyalty(e, pet))
 	}
 	if !isResident(e) && t.budget > 0 {
@@ -331,7 +334,7 @@ func (w *World) restTraining(e *entity, task *playerAssistTask) bool {
 		}
 	}
 	for _, stop := range trainingTransportStops {
-		if stop.level > e.char.Level || e.char.Level > stop.level+32 || stop.event != 0 && !e.eventDone(stop.event) {
+		if level := w.trainingLevel(e, t.destination); stop.level > level || level > stop.level+32 || stop.event != 0 && !e.eventDone(stop.event) {
 			continue
 		}
 		sample := r.training.known[stop.encounter]

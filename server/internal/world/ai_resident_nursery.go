@@ -375,6 +375,9 @@ func (w *World) residentCaptureMercy(e *entity, target int) *battle.Command {
 }
 
 func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *battle.Command {
+	if e.trainingPets() {
+		return nil
+	}
 	ft, r := e.fight, e.aiActor.resident
 	if !w.aiActors.adaptiveTraining || r.returning || r.script != nil || ft.b.Turn != 0 ||
 		ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||

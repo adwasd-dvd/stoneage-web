@@ -1244,7 +1244,7 @@ func (w *World) aiBattleCommands(e *entity) {
 	pairWithdraws := supportingResidentPair && w.residentSupportPairNeedsWithdrawal(p.owner, p.owner.fight) ||
 		adaptivePvE && w.residentSupportPairNeedsWithdrawal(e, ft)
 	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
-	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
+	deferOptionalCapture := e.trainingPets() || petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if r := p.resident; r != nil && (r.doctorTraining != nil || r.doctorOut != nil || r.sharedAssist != nil && r.sharedAssist.doctorHome != nil) {
 		deferOptionalCapture = true
 	}

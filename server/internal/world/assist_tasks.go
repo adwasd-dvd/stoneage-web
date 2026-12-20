@@ -953,6 +953,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			budget = min(budget, command.GoldLimit)
 		}
 		task.training = &playerAssistTraining{destination: destination, step: -1, budget: budget, confirmTicket: command.ConfirmTicket}
+		if destination.petPair {
+			task.training.pair = w.selectedTrainingPair(e)
+		}
 		manual := routeNeedsPlayer(destination.script)
 		if manual && e.aiActor != nil && !w.residentTransferPausesReady(e, planned) && (planned != nil || !w.residentEquipmentRoute(e, destination.program)) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "这条路线需要玩家手动继续")

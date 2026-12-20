@@ -14,6 +14,10 @@ export function gameGuideRows(doc) {
     add(r.title, r.text, r.id);
     rows.at(-1).training = r;
   }
+  for (const r of doc.petTraining ?? []) {
+    add(r.title, r.text, r.id);
+    rows.at(-1).petTraining = r;
+  }
   for (const r of doc.travel) {
     const place = r.destination === 5000 ? ({ 2000: "渔村", 5001: "福尔德村内" }[r.shopFloor] ?? "") : "";
     add(r.village + (r.group ? "集体" : "单人") + "羽毛 #" + r.itemId,
@@ -107,6 +111,12 @@ export function gameGuideRows(doc) {
 export function filterGameGuide(rows, query) {
   const normalized = query.normalize("NFKC").trim().toLowerCase();
   const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
+  if (/^(?:自动练宠|练宠|双宠练级)$/u.test(compact)) return rows.filter(r => r.petTraining);
+  const pets = /^(\d{1,3})级(?:去哪练宠|在哪里练宠|练宠)$/u.exec(compact);
+  if (pets) {
+    const level = Number(pets[1]);
+    return rows.filter(({ petTraining: r }) => r && r.level <= level && level < r.until);
+  }
   const training = /^(\d{1,3})级(?:去哪练级|在哪里练级|去哪练|练级)$/u.exec(compact);
   if (training) {
     const level = Number(training[1]);

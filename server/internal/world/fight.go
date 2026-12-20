@@ -1144,7 +1144,7 @@ func (w *World) endMember(e *entity, win int) string {
 			t.retreats++
 			t.clinic = true
 			t.avoid = t.area
-			t.avoidLevel = e.char.Level
+			t.avoidLevel = w.trainingLevel(e, t.destination)
 			t.avoidUntil = w.now().Add(25 * time.Minute)
 		} else {
 			w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
@@ -1236,6 +1236,9 @@ func (w *World) endMember(e *entity, win int) string {
 		pet := ft.b.F[ft.slot+5]
 		battlePetDown := ft.pet >= 0 && pet != nil && (pet.HP <= 0 || pet.Flown)
 		mountDown := p.Ride != nil && p.Ride.Fell
+		if t := e.soloTraining(); t != nil && t.destination.petPair && (mountDown || battlePetDown) && ft.room.npc == nil && ft.room.onEnd == nil && ft.room.practiceArea != nil && ft.room.practiceArea.Index == t.area {
+			t.pairDown, t.clinic = true, true
+		}
 		if battlePetDown {
 			loss.PetDowns++
 		}

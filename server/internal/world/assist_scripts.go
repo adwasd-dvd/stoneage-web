@@ -285,8 +285,8 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		}
 		native := w.fishingTrainingTransport() != nil
 		if native {
-			for i, r := range TrainingReferences() {
-				entries = append(entries, w.playerTrainingEntry(e, residentTrainingDestination{name: r.Title, campaign: true, stage: i}))
+			for _, d := range trainingDestinations() {
+				entries = append(entries, w.playerTrainingEntry(e, d))
 			}
 		}
 		for _, destination := range residentTrainingDestinations {
