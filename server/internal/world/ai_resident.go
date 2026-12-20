@@ -113,6 +113,7 @@ type aiResident struct {
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
+	nativeKinzoAttempted                         bool
 	nativeRouteStep, nativeRouteFailures         int
 	nativeRouteRetry                             time.Time
 	airportWaitUntil                             time.Time

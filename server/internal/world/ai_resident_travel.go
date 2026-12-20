@@ -833,6 +833,23 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 		}
 	}
 	goal := nativeRouteWaypoint(step)
+	// The Namida approach spans the guarded bridge in one walk. Visit the
+	// north bank without advancing the route. Only normal movement after
+	// the guard clears can reach the original south-bank checkpoint.
+	bridge := kinzoBattle
+	if script.Approach == "namida-entry" && step.Action == activities.RouteWalk &&
+		step.Floor == bridge.floor && e.y < bridge.point[1] && step.At[1] > bridge.point[1] {
+		if guard := bridge.guard(w, e, bridge.point); guard != nil {
+			goal = aiWaypoint{x: bridge.approach[0], y: bridge.approach[1]}
+			if goal.reached(e.x, e.y) {
+				if bridge.challenge(w, e, guard, &r.nativeKinzoAttempted) {
+					w.recordAIProfile(e.aiActor, "赶路", "在桥北挑战"+guard.name)
+					return true
+				}
+				return w.retryResidentNativeRoute(e, script.Title, bridge.wait)
+			}
+		}
+	}
 	if r.destination != goal || len(r.path) == 0 || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y {
 		path := w.aiResidentPath(e, goal)
 		if len(path) == 0 {
@@ -854,7 +871,7 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 			r.nativeRouteStep++
 		}
 	case activities.RouteWalk:
-		if e.floor == floor && goal.reached(e.x, e.y) {
+		if e.floor == floor && nativeRouteWaypoint(step).reached(e.x, e.y) {
 			r.nativeRouteStep++
 		}
 	}
@@ -1331,6 +1348,7 @@ func (w *World) startResidentNativeRoute(e *entity, script *activities.NativeRou
 	r := e.aiActor.resident
 	r.fordeShortcutLoadout = nil
 	r.nativeRouteCaptureStop = false
+	r.nativeKinzoAttempted = false
 	r.nativeRouteID, r.nativeRouteStep = script.ID, index
 	r.assistTravel = residentAssistTravel{}
 	r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
