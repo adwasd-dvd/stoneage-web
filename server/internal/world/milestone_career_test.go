@@ -102,12 +102,15 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 	if e == nil || w.selectedTrainingPair(e).level() != 140 || e.eventDone(4) {
 		t.Fatal("initial formation or quest state")
 	}
+	var route rebirthObservation
 	if stage == 3 {
 		probe := &guardianObservation{Client: e.client, actor: e}
 		e.client = probe
 		defer func() {
 			fmt.Printf("GUARDIAN %s seen=%d offered=%d mixed=%d solo=%d escape=%d loss=%d hits=%d lethal=%d attempts=%d caught=%d\n",
 				source, probe.seen, probe.offered, probe.mixed, probe.seen-probe.mixed, probe.escape, probe.loss, probe.hits, probe.lethal, probe.attempts, probe.caught)
+			fmt.Printf("REBIRTH %s complete=%t guardianToFirstS=%d firstToRebirthS=%d guardianToRebirthS=%d visits=%d gateS=%d insideS=%d awayS=%d kingBattleS=%d awayBattleS=%d awayCaveS=%d\n",
+				source, route.complete, route.travel, route.king+route.away, route.travel+route.king+route.away, route.visits, route.gate, route.king-route.gate, route.away, route.kingBattle, route.awayBattle, route.awayCave)
 		}()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -183,6 +186,9 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 			if e.char.Trans > 0 {
 				stamp("after")
 			}
+			if stage == 3 && markers["guardian"] && (sec < limit || markers["after"]) {
+				route.sample(w, e, source, sec, markers["before"], markers["after"])
+			}
 			key := fmt.Sprintf("f=%d script=%t assist=%t done=%t/%d t=%d lv=%d", e.floor, r.script != nil, e.assistTask != nil, e.eventDone(4), caves, e.char.Trans, e.char.Level)
 			end = markers["adult"] && (stage == 1 || markers["four"] && (stage == 2 || markers["after"]))
 			last = key
@@ -195,6 +201,52 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 		}
 	}
 	t.Fatal("no completion within observation window", last)
+}
+
+// Count one-second samples in [guardian, before) and [before, after).
+// The first landing is south of the gate. A recall and a second cave run
+// can occur before rebirth. Exclude the automatic warp home at rebirth.
+type rebirthObservation struct {
+	complete, onFloor                bool
+	travel, visits, king, gate, away int
+	kingBattle, awayBattle, awayCave int
+}
+
+func (o *rebirthObservation) sample(w *World, e *entity, source string, sec int, before, after bool) {
+	if after {
+		o.complete = true
+		return
+	}
+	if !before {
+		o.travel++
+		return
+	}
+	if onFloor := e.floor == spiritKingFloor; onFloor != o.onFloor {
+		o.onFloor = onFloor
+		if onFloor {
+			o.visits++
+		}
+		r := e.aiActor.resident
+		fmt.Printf("KING %s s=%d visit=%d floor=%d upperScript=%t returning=%t travelPet=%t\n",
+			source, sec, o.visits, e.floor, r.script != nil && r.script.entryID == residentDarkCaveUpperScript.ID, r.returning, w.residentQuestTravelPet(e) >= 0)
+	}
+	if o.onFloor {
+		o.king++
+		if outsideKingRoom(e) {
+			o.gate++
+		}
+		if e.fight != nil {
+			o.kingBattle++
+		}
+	} else {
+		o.away++
+		if e.floor >= 32001 && e.floor < spiritKingFloor {
+			o.awayCave++
+		}
+		if e.fight != nil {
+			o.awayBattle++
+		}
+	}
 }
 
 // Count delivered battle events without predicting the random damage roll or
