@@ -183,7 +183,11 @@ func (w *World) checkBlessingPair(e *entity, run *residentScriptRun, previewRemo
 	if n == nil {
 		return nil
 	}
-	return &petBlessing{king: n, target: p, mm: m, slot: slot, materialSlot: slices.Index(e.pets.Pets[:], m), trans: p.Trans, targetTemplate: p.TempNo, materialTemplate: m.TempNo, name: p.displayName()}
+	return battlePetBlessing(e, n, p, m)
+}
+
+func battlePetBlessing(e, n *entity, p, m *Pet) *petBlessing {
+	return &petBlessing{king: n, target: p, mm: m, slot: e.pets.Battle, materialSlot: slices.Index(e.pets.Pets[:], m), trans: p.Trans, targetTemplate: p.TempNo, materialTemplate: m.TempNo, name: p.displayName()}
 }
 
 // Native windows own the actual exchange, including the final identity check,
@@ -210,9 +214,36 @@ func (w *World) stepPetBlessing(e *entity, bid residentBid) bool {
 		defer func() { e.window = nil }()
 		return w.passRebirthGate(e, n)
 	}
+	if !w.selectPetBlessing(e, b) {
+		return false
+	}
+	defer func() { e.window = nil }()
+	w.npcWindowReply(e.id, n.id, e.window.seq, BtnYes, "")
+	if e.pets.Pets[b.slot] != b.target || b.target.Trans != b.trans+1 || b.target.Level != 1 || !e.eventNow(71) || slices.Contains(e.pets.Pets[:], b.mm) {
+		return false
+	}
+	r.intent.Until, r.nextIntent = w.now(), w.now()
+	w.saveAIActor(e)
+	return true
+}
+
+// Stop at the native confirmation. A player must answer this window in
+// person. Only stepPetBlessing may confirm on behalf of a free resident.
+func (w *World) selectPetBlessing(e *entity, b *petBlessing) (selected bool) {
+	if b == nil || b.king == nil || e.floor != spiritKingFloor || e.busy() || e.window != nil ||
+		w.shinzoContactAt(e.floor, petBlessingKing) != b.king || chebyshev(e, b.king) > 1 ||
+		e.pets == nil || w.petBlessingAdvice(e) != "" || b.target != w.petAt(e, e.pets.Battle) ||
+		b.mm != w.marefia(e, b.target.Trans) || *b != *battlePetBlessing(e, b.king, b.target, b.mm) {
+		return false
+	}
+	n := b.king
 	w.face(e, n)
 	w.talkNPC(e, n)
-	defer func() { e.window = nil }()
+	defer func() {
+		if !selected {
+			w.dismissWindow(e)
+		}
+	}()
 	for _, step := range []int{seqPetTransStart, seqPetTransSelect, seqPetTransSelPet, seqPetTransMain1} {
 		win := e.window
 		if win == nil || win.npc != n.id || win.petTrans == nil || win.petTrans.step != step || win.petTrans.marefia != b.mm {
@@ -228,18 +259,12 @@ func (w *World) stepPetBlessing(e *entity, bid residentBid) bool {
 			}
 			answer, input = 0, strconv.Itoa(b.slot+1)
 		case seqPetTransMain1:
-			if win.petTrans.slot != b.slot || win.petTrans.name != b.name {
-				return false
-			}
+			return win.petTrans.slot == b.slot && win.petTrans.name == b.name &&
+				win.petTrans.pets[b.slot] == b.target && b.stillTravelling(e)
 		}
 		w.npcWindowReply(e.id, n.id, win.seq, answer, input)
 	}
-	if e.pets.Pets[b.slot] != b.target || b.target.Trans != b.trans+1 || b.target.Level != 1 || !e.eventNow(71) || slices.Contains(e.pets.Pets[:], b.mm) {
-		return false
-	}
-	r.intent.Until, r.nextIntent = w.now(), w.now()
-	w.saveAIActor(e)
-	return true
+	return false
 }
 
 // A checkpoint can resume a walk, never a trade. Compare both persisted
