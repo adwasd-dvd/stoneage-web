@@ -113,3 +113,40 @@ func TestBattleGoldResidentLedger(t *testing.T) {
 		t.Fatalf("battle credits = %v, want [100 10]", credits)
 	}
 }
+
+func TestBattleGoldResidentMixedAndDeferred(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		w.Rules.BattleGold = 100
+		w.saveAIActor(e)
+		win := func() {
+			foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 10, MaxHP: 10}
+			w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+			foe.HP = 0
+			w.resolveTurn(e.fight.room)
+		}
+		before := e.char.Gold
+		e.char.Gold -= 5
+		win()
+		if e.aiActor.char.Gold != before+95 {
+			t.Fatal("missing mixed settlement")
+		}
+		e.savingFollowTalk = true
+		win()
+		e.savingFollowTalk = false
+		if e.residentGoldReason != "" || e.aiActor.char.Gold != before+95 {
+			t.Fatal("deferred save kept a battle label or saved early")
+		}
+		e.char.Gold -= 10
+		w.saveAIActor(e)
+		if e.aiActor.char.Gold != before+185 {
+			t.Fatal("incorrect deferred balance")
+		}
+		for _, ev := range e.aiActor.history {
+			if ev.Kind == "石币流水" && ev.Text == "战斗奖励" {
+				t.Error("mixed income counted as a pure battle reward")
+			}
+		}
+	})
+}
