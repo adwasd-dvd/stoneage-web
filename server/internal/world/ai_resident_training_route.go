@@ -95,6 +95,14 @@ func (w *World) residentTrainingAreaFitsWithExperience(e *entity, area *data.Enc
 	if e.char.Level >= MaxLevel {
 		return true // Level-capped residents may still train their pets.
 	}
+	return w.trainingYieldAtLevel(e, area, e.char.Level, maxGap, minPercent, minEarned)
+}
+
+// The lowest trainee has its own KillExp curve, even with a capped owner.
+func (w *World) trainingYieldAtLevel(e *entity, area *data.EncountArea, trainee, maxGap, minPercent, minEarned int) bool {
+	if area == nil || area.ProbMax <= 0 {
+		return false
+	}
 	bd := w.game.Battle
 	maxEnemyLevel := e.char.Level + 18
 	minRaw := 2
@@ -126,8 +134,8 @@ func (w *World) residentTrainingAreaFitsWithExperience(e *entity, area *data.Enc
 			raw := data.EnemyExp(enemy, template, level)
 			// KillExp floors the award at one. A one-XP opponent
 			// must not pass the percentage test simply by hitting that floor.
-			earned := battle.KillExp(raw, e.char.Level, level)
-			if raw >= minRaw && earned >= minEarned && level <= maxEnemyLevel && e.char.Level <= level+maxGap &&
+			earned := battle.KillExp(raw, trainee, level)
+			if raw >= minRaw && earned >= minEarned && level <= maxEnemyLevel && trainee <= level+maxGap &&
 				earned*100 >= raw*minPercent {
 				good += weight
 			}
@@ -149,6 +157,9 @@ type residentTrainingDestination struct {
 	script       *activities.NativeRoute
 	craft        *assistCraftRecipe
 	campaign     bool
+	petPair      bool
+	trio         bool
+	stage        int
 	verifiedWalk bool
 	program      *activities.Script // an imported program with a contract (assist_script2.go)
 }

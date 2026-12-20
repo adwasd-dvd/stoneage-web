@@ -50,6 +50,19 @@ function harness() {
   };
 }
 
+test("training summary keeps battle totals while travelling and clears on a new session", () => {
+  const { assist } = harness();
+  const id = "fishing-training-trio-140";
+  const title = "人物与双宠同练";
+  assist.reportTask({ id, title, state: "running", detail: "10胜 · 战斗入账900 诊费20" });
+  assist.reportTask({ id, title, state: "running", detail: "回渔村医院补给" });
+  assert.match(assist.trainingSummary, /战斗入账900 诊费20\n回渔村/);
+  assist.reportTask({ id, title, state: "done", detail: "三者均已达标 · 战斗入账950 诊费20" });
+  assert.match(assist.trainingSummary, /三者均已达标/);
+  assist.reportTask({ id, title, state: "running", detail: "前往练级传送员" });
+  assert.doesNotMatch(assist.trainingSummary, /战斗入账/);
+});
+
 test("training pause, resume, manual movement, and low HP stop", () => {
   const { assist, field, state } = harness();
   assist.start(0);

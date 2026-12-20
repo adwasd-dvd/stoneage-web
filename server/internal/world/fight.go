@@ -1116,7 +1116,16 @@ func (w *World) endMember(e *entity, win int) string {
 		if res.Result == "lose" {
 			reason = assistReasonBattleLost
 		}
-		w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
+		if t := e.soloTraining(); t != nil && t.retreats < 2 && !ft.room.pvp && ft.room.npc == nil &&
+			ft.room.onEnd == nil && len(ft.room.members) == 1 && ft.room.practiceArea != nil && ft.room.practiceArea.Index == t.area {
+			t.retreats++
+			t.clinic = true
+			t.avoid = t.area
+			t.avoidLevel = w.trainingLevel(e, t.destination)
+			t.avoidUntil = w.now().Add(25 * time.Minute)
+		} else {
+			w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
+		}
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
@@ -1143,6 +1152,7 @@ func (w *World) endMember(e *entity, win int) string {
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
 		w.noteHuntFunding(e, hunt, true)
 	}
+	goldAfterReward := c.Gold
 	levelBeforeFight := c.Level
 	c.HP, c.MP = p.HP, p.MP
 	c.Items = e.inv.String() // 战斗中的耐久磨损
@@ -1173,6 +1183,7 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		res.Pets = w.battlePetResults(e, ft, petExp, rideExp)
 	}
+	w.noteTrainingResult(e, ft, res, goldAfterReward-goldBefore)
 	if c.Gold != goldBefore && len(res.Items) == 0 {
 		w.sendInventory(e)
 	}
@@ -1203,6 +1214,9 @@ func (w *World) endMember(e *entity, win int) string {
 		pet := ft.b.F[ft.slot+5]
 		battlePetDown := ft.pet >= 0 && pet != nil && (pet.HP <= 0 || pet.Flown)
 		mountDown := p.Ride != nil && p.Ride.Fell
+		if t := e.soloTraining(); t != nil && t.destination.petPair && (mountDown || battlePetDown) && ft.room.npc == nil && ft.room.onEnd == nil && ft.room.practiceArea != nil && ft.room.practiceArea.Index == t.area {
+			t.pairDown, t.clinic = true, true
+		}
 		if battlePetDown {
 			loss.PetDowns++
 		}

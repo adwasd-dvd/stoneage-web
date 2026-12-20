@@ -135,6 +135,7 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 }
 
 type aiActorSave struct {
+	Trio *trioResume `json:"trioTraining,omitempty"`
 	store.Character
 	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
 	Goal               string                              `json:"aiGoal,omitempty"`
@@ -398,6 +399,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
+				p.resident.trio = state.Trio
 				p.resident.abuVisit = state.AbuVisit
 				p.resident.restoreTravelFees(&state, w.now())
 				p.resident.nextBackupStorage = state.NextBackupStorage
@@ -652,6 +654,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// A running script is saved as a checkpoint too, so a server restart
 		// continues it like a roster pause does (#657).
 		state.ScriptCheckpoint = p.resident.scriptCheckpoint
+		state.Trio = w.trainingResume(e, c.Pets)
 		state.AbuVisit = p.resident.abuVisit
 		if cp := w.residentScriptCheckpoint(e, p.resident.script, false); cp != nil {
 			state.ScriptCheckpoint = cp
@@ -796,7 +799,9 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	w.setLuck(e)
 	w.loginAttach(e)
 	w.placeOnFloor(e, floor, x, y, e.dir)
-	w.maintainAIActorMount(e)
+	if !w.resumeTrio(e) {
+		w.maintainAIActorMount(e)
+	}
 	w.saveAIActor(e)
 	return e
 }
@@ -841,6 +846,9 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 			}
 		}
 		if p.resident != nil {
+			if p.suspended {
+				p.resident.trio = w.trainingResume(e, e.pets.String())
+			}
 			w.releaseResidentSharedAssist(p)
 		}
 		w.leave(e)
@@ -1205,7 +1213,7 @@ func (w *World) aiBattleCommands(e *entity) {
 	pairWithdraws := supportingResidentPair && w.residentSupportPairNeedsWithdrawal(p.owner, p.owner.fight) ||
 		adaptivePvE && w.residentSupportPairNeedsWithdrawal(e, ft)
 	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
-	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
+	deferOptionalCapture := e.trainingPets() || petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if r := p.resident; r != nil && (r.doctorTraining != nil || r.doctorOut != nil || r.sharedAssist != nil && r.sharedAssist.doctorHome != nil) {
 		deferOptionalCapture = true
 	}
@@ -1304,6 +1312,21 @@ func (w *World) aiBattleCommands(e *entity) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		escapeTravel := p.owner == nil && p.resident != nil && w.residentEscapesWildEncounter(e, ft)
+		// A solo trainee can skip a crowded wild encounter. Do not override
+		// a withdrawal that must record danger against this loadout.
+		crowded := enemies > 2 && player.Level >= 45
+		exposed := enemies > 1 && (incoming*2 >= player.HP || petMayFall)
+		if adaptivePvE && !withdrawFromTraining && !canFinish &&
+			e.soloTraining() != nil && ft.room.practiceArea != nil && protected < 0 &&
+			ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 &&
+			!slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+			// A training pet can lose its entire health bar to two
+			// comparable endgame opponents focusing the same slot.
+			peer := player.Level >= 114 && target >= 0 && ft.b.F[target].Level >= player.Level-8
+			if crowded || exposed || peer && enemies > 1 {
+				escapeTravel = true
+			}
+		}
 		// Never clear escorts with ordinary attacks. Both a player's combo
 		// and a queued pet hit can retarget the wanted guardian.
 		pet := ft.b.F[ft.slot+5]
@@ -1411,6 +1434,11 @@ func (w *World) aiBattleCommands(e *entity) {
 			canRemoveThreat = petMayFall && petReliable && residentPetCanAttackToRemoveThreat(ft, player, pet, target)
 			protectPet = receivingCare && (petMayFall || pet.HP*5 < pet.MaxHP*2) ||
 				!canFinish && petMayFall && !canRemoveThreat
+		}
+		if adaptivePvE && e.soloTraining() != nil && player.Level >= 114 && target >= 0 &&
+			ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 && ft.room.practiceArea != nil &&
+			ft.b.F[target].Level >= player.Level-8 && pet.HP < pet.MaxHP*3/4 && !canRemoveThreat {
+			protectPet = true
 		}
 		// Quest trainees need to survive to earn XP. Keep them guarding and
 		// let the normal healing-skill check below decide when to intervene.

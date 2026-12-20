@@ -18,6 +18,7 @@ const (
 )
 
 type aiResident struct {
+	trio                                                            *trioResume
 	mmSocket                                                        *mmSocketTrip
 	katanTalk                                                       sceneryTalk
 	kelTalk                                                         sceneryTalk
@@ -1441,6 +1442,16 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepResidentScript(e)
 		}
 	case "pet":
+		if bid.Script == trioTrainingID {
+			return e.char.Level < MaxLevel && bid.trainingPets == w.selectedTrainingPair(e) && w.residentPairPractice(e) && w.startResidentSharedAssist(e, trioTrainingID, "人物与双宠同练")
+		}
+		if bid.Script == petTrainingID {
+			if bid.trainingPets != w.selectedTrainingPair(e) || !w.residentPairPractice(e) || !w.startResidentPetTraining(e) {
+				return false
+			}
+			e.assistTask.training.pairPractice = true
+			return true
+		}
 		if bid.trainee != nil {
 			if bid.marefiaLeg != "" {
 				return bid.Script == "" && w.takeResidentMarefiaLeg(e, bid)
@@ -1591,6 +1602,10 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 	for i := range min(points, c.Points) {
 		stat := 3
 		switch {
+		case e.soloTraining() != nil:
+			// On the solo circuit there is no party tank. Spend the normal
+			// level grants on endurance and offense before raising speed.
+			stat = [...]int{0, 1, 2, 1, 2, 3}[((level%2)*3+i)%6]
 		case style == "养宠" && level <= 30 && i%3 == 1:
 			stat = 0
 		case style == "冲级" && level <= 30 && i%3 == 1:

@@ -159,6 +159,9 @@ func (w *World) aiActorMountEnemy(e *entity) int {
 }
 
 func (w *World) maintainAIActorMount(e *entity) {
+	if e.trainingPets() {
+		return
+	}
 	if w.game.Ride == nil || e.busy() {
 		return
 	}

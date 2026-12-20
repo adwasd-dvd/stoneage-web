@@ -488,21 +488,39 @@ func (w *World) stackResidentMaterials(e *entity) bool {
 	return w.stackResidentBag(e, false)
 }
 
-// Only the MM flower stop also packs ordinary recovery meat from practice.
+// The MM flower stop packs plain practice meat instead of materials.
 func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
-	if e.aiActor == nil || e.aiActor.resident == nil || e.busy() || e.party != nil ||
-		e.assistTask != nil || e.assistOffer != nil {
+	meatID := 0
+	if packMeat {
+		meatID = 1238
+	}
+	return w.stackResidentPiles(e, 0, meatID)
+}
+
+// A non-zero meatID limits packing to that one type of plain ration.
+func (w *World) stackResidentPiles(e *entity, target, meatID int) bool {
+	return w.stackPilesDuringTask(e, target, meatID, nil)
+}
+
+func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *playerAssistTask) bool {
+	if !isResident(e) || e.busy() || e.party != nil ||
+		e.assistTask != task || e.assistOffer != nil {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
+	if task != nil && (e.soloTraining() == nil || r.sharedAssist == nil || r.sharedAssist.task != task || e.aiActor.owner != nil) {
+		return false
+	}
+	if r.script != nil || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
 		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil ||
 		r.freightAccount.ShuttleLegs > 0 || residentHasFreight(e) {
 		return false
 	}
-	target := residentFieldJunkFree
-	if residentInTown(e) {
-		target = residentTownJunkFree
+	if target == 0 {
+		target = residentFieldJunkFree
+		if residentInTown(e) {
+			target = residentTownJunkFree
+		}
 	}
 	needed := target - w.freeBagSlots(e)
 	if needed <= 0 {
@@ -525,9 +543,8 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 		if def == nil || !def.CanPile || def.DropAtLogout || strings.HasPrefix(def.Name, "*") {
 			continue
 		}
-		if packMeat {
-			// Only combine identical plain practice drops. Keep the total quantity.
-			if it.ID != 1238 || !residentMeat(def) {
+		if meatID != 0 {
+			if it.ID != meatID || !residentMeat(def) {
 				continue
 			}
 		} else if def.UseFunc != "" || (def.Type != data.ItemDish && def.Type != data.ItemOther) {

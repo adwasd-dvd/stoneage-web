@@ -247,11 +247,16 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			w.addCatalogContractProducts(&entry, script)
 			entries = append(entries, entry)
 		}
-		for _, destination := range residentTrainingDestinations {
-			entries = append(entries, w.playerTrainingEntry(e, destination))
+		native := w.fishingTrainingTransport() != nil
+		if native {
+			for _, d := range trainingDestinations() {
+				entries = append(entries, w.playerTrainingEntry(e, d))
+			}
 		}
-		if campaign, ok := w.playerTrainingDestination(trainingCampaignID); ok {
-			entries = append(entries, w.playerTrainingEntry(e, campaign))
+		for _, destination := range residentTrainingDestinations {
+			if !native || !duplicateTrainingPoint(destination) {
+				entries = append(entries, w.playerTrainingEntry(e, destination))
+			}
 		}
 		for i := range entries {
 			// A post-Sig entry is guidance only. Do not regenerate the old

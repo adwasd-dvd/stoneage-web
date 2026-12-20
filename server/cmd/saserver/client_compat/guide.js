@@ -10,6 +10,18 @@ export function gameGuideRows(doc) {
     if ((title + text).includes("undefined")) throw new Error("incomplete guide");
     rows.push({ title, text, script, items });
   };
+  for (const r of doc.training ?? []) {
+    add(r.title, r.text, r.id);
+    rows.at(-1).training = r;
+  }
+  for (const r of doc.trioTraining ?? []) {
+    add(r.title, r.text, r.id);
+    rows.at(-1).trioTraining = r;
+  }
+  for (const r of doc.petTraining ?? []) {
+    add(r.title, r.text, r.id);
+    rows.at(-1).petTraining = r;
+  }
   for (const r of doc.travel) {
     const place = r.destination === 5000 ? ({ 2000: "渔村", 5001: "福尔德村内" }[r.shopFloor] ?? "") : "";
     add(r.village + (r.group ? "集体" : "单人") + "羽毛 #" + r.itemId,
@@ -103,6 +115,23 @@ export function gameGuideRows(doc) {
 export function filterGameGuide(rows, query) {
   const normalized = query.normalize("NFKC").trim().toLowerCase();
   const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
+  if (/^(?:人宠同练|三者同练|自动人宠同练)$/u.test(compact)) return rows.filter(r => r.trioTraining);
+  const trio = /^(\d{1,3})级(?:人宠同练|去哪人宠同练|三者同练)$/u.exec(compact);
+  if (trio) {
+    const level = Number(trio[1]);
+    return rows.filter(({ trioTraining: r }) => r && r.level <= level && level < r.until);
+  }
+  if (/^(?:自动练宠|练宠|双宠练级)$/u.test(compact)) return rows.filter(r => r.petTraining);
+  const pets = /^(\d{1,3})级(?:去哪练宠|在哪里练宠|练宠)$/u.exec(compact);
+  if (pets) {
+    const level = Number(pets[1]);
+    return rows.filter(({ petTraining: r }) => r && r.level <= level && level < r.until);
+  }
+  const training = /^(\d{1,3})级(?:去哪练级|在哪里练级|去哪练|练级)$/u.exec(compact);
+  if (training) {
+    const level = Number(training[1]);
+    return rows.filter(({ training: r }) => r && r.level <= level && level < r.until);
+  }
   const material = compact.replace(/^(?:在哪里打|哪里打|在哪打|在哪里刷|哪里刷|怎么获得|素材)/u, "")
     .replace(/(?:在哪里打|哪里打|在哪打|在哪里刷|哪里刷|在哪刷|怎么获得|怎么获取|哪里掉落|在哪掉落)$/u, "");
   if (rows.some(r => r.stone)) {
