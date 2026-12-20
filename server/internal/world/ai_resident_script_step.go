@@ -504,7 +504,7 @@ func (w *World) residentScriptCondition(e *entity, run *residentScriptRun, op st
 		}
 		actual, compare, want, target = a[0], a[1], a[2], a[3]
 		if op != "if" {
-			actual = w.residentScriptInventoryValue(e, op == "ifpet", actual, want)
+			return w.scriptInventoryCondition(e, run, op == "ifpet", false, actual, compare, want, target)
 		} else if strings.HasPrefix(actual, "@") {
 			return false, "", false
 		}
@@ -584,7 +584,7 @@ func (w *World) residentScriptCondition(e *entity, run *residentScriptRun, op st
 				return false, "", false
 			}
 		case "道具", "宠物":
-			actual = w.residentScriptInventoryValue(e, a[0] == "宠物", a[1], want)
+			return w.scriptInventoryCondition(e, run, a[0] == "宠物", true, a[1], compare, want, target)
 		case "对话":
 			return scriptDialogMatches(e.window, want, a[1]) == (compare != "!="), target, compare == "=" || compare == "!=" || strings.EqualFold(compare, "LIKE")
 		case "任务":
