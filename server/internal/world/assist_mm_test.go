@@ -90,6 +90,7 @@ func TestPlayerMMSpend(t *testing.T) {
 		e.pets.Pets[0] = m
 		e.inv[9] = w.newItem(g.Items[19624])
 		e.inv[10] = w.newItem(g.Items[19625])
+		e.inv[11] = w.newItem(g.Items[19625]) // A single consent may spend only one.
 		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmFull, ConfirmItems: []int{19625}})
 		if task == nil {
 			t.Error(result)
@@ -97,7 +98,7 @@ func TestPlayerMMSpend(t *testing.T) {
 		}
 		w.advanceAssistTask(e, task)
 		token = task.ticketPrompt
-		if task.reason != mmConsent || token == "" || !strings.Contains(task.detail, "地灵石") || w.countItem(e, 19625) != 1 {
+		if task.reason != mmConsent || token == "" || !strings.Contains(task.detail, "地灵石") || w.countItem(e, 19625) != 2 {
 			t.Errorf("missing socket offer: %s", task.detail)
 		}
 	})
@@ -111,14 +112,14 @@ func TestPlayerMMSpend(t *testing.T) {
 	confirm("stale")
 	w.Do(func() {
 		e := w.players[id]
-		if e.assistTask.state != "paused" || w.countItem(e, 19625) != 1 {
+		if e.assistTask.state != "paused" || w.countItem(e, 19625) != 2 {
 			t.Error("generic or stale approval spent a stone")
 		}
 	})
 	confirm(token)
 	w.Do(func() {
 		e := w.players[id]
-		if w.countItem(e, 19625) != 0 || e.window != nil {
+		if w.countItem(e, 19625) != 1 || e.window != nil {
 			t.Error("native socket failed")
 		}
 		if m.Alloc != [4]int{49, 49, 48, 50} {
@@ -779,5 +780,109 @@ func TestPlayerMMStandaloneGuide(t *testing.T) {
 		if !ok || !strings.Contains(note.Text, "MM · 专训") || !strings.Contains(note.Text, detail) || len([]rune(note.Text))+19 > MaxChatRunes {
 			t.Errorf("%s: %+v", q, note)
 		}
+	}
+}
+
+// Declining revokes one prompt. Neither a delayed answer nor a generic
+// resume can turn the old trip into a paid exchange after manual travel.
+func TestPlayerMMDeclineTakeover(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "mm-decline", 1000, 93, 101)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	m := enemyPet(t, w, 1479, 70, c.ID)
+	m.LimitLevel, m.Alloc = 70, [4]int{49, 49, 48, 50}
+	var task *playerAssistTask
+	var ticket, second string
+	reply := func(action, token string) {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFeedOnly, Action: action, RouteHash: token})
+	}
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.HP = 100, -1
+		for _, event := range []int{4, 69, 70} {
+			e.setEventDone(event)
+		}
+		e.pets.Pets[0] = m
+		for i, item := range []int{19624, 19625, 13062} {
+			e.inv[data.EquipSlots+i] = w.newItem(g.Items[item])
+		}
+		var result assistTaskResult
+		task, result = w.startAssistTask(e, proto.AssistTaskControl{ID: mmFeedOnly})
+		if task == nil {
+			t.Error(result)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		ticket = task.ticketPrompt
+		if task.reason != mmConsent || ticket == "" || task.mm.offer.id != 13062 {
+			t.Error("missing flight prompt", task.detail)
+		}
+	})
+	if task == nil || t.Failed() {
+		return
+	}
+	reply("mm-decline", "stale")
+	w.Do(func() {
+		if task.reason != mmConsent || task.ticketPrompt != ticket {
+			t.Error("stale decline revoked the current prompt")
+		}
+	})
+	reply("mm-decline", ticket)
+	reply("mm-confirm", ticket)
+	w.Do(func() {
+		e := w.players[id]
+		w.advanceAssistTask(e, task)
+		if task.state != "paused" || task.reason != assistReasonUser || task.mm.approved || task.mm.offer != (mmOffer{}) || task.ticketPrompt != "" || task.resume.auto() || !strings.Contains(task.detail, "继续") || !strings.Contains(task.detail, "停止") || e.floor != 1000 || w.countItem(e, 13062) != 1 {
+			t.Error("decline failed to leave manual control", task.result())
+		}
+	})
+	// A resume without traveling first needs a completely new approval.
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: ticket})
+	w.Do(func() {
+		e := w.players[id]
+		w.advanceAssistTask(e, task)
+		second = task.ticketPrompt
+		if task.reason != mmConsent || task.mm.offer.id != 13062 || second == "" || second == ticket || task.confirmTravelTicket || e.floor != 1000 {
+			t.Error("inherited prior approval", task.result())
+		}
+	})
+	reply("mm-confirm", ticket)
+	reply("mm-decline", ticket)
+	w.Do(func() {
+		if task.reason != mmConsent || task.ticketPrompt != second {
+			t.Error("late reply affected new prompt")
+		}
+	})
+	// A manual move revokes the pending prompt even without a dialog reply.
+	w.Move(id, 93, 101, 0)
+	reply("mm-confirm", second)
+	w.Do(func() {
+		e := w.players[id]
+		if task.reason != assistReasonUser || task.ticketPrompt != "" || e.floor != 1000 || w.countItem(e, 13062) != 1 {
+			t.Error("move failed to revoke", task.result())
+		}
+		w.placeOnFloor(e, fishingVillage, 48, 48, 0)
+	})
+	reply("resume", "")
+	w.Do(func() {
+		e := w.players[id]
+		w.advanceAssistTask(e, task)
+		if task.reason != mmConsent || task.mm.offer.id != 19625 || task.ticketPrompt == second || w.countItem(e, 19625) != 1 || w.countItem(e, 13062) != 1 {
+			t.Error("did not recheck at the new position", task.result())
+		}
+		ticket = task.ticketPrompt
+	})
+	reply("mm-decline", ticket)
+	reply("stop", "")
+	reply("mm-confirm", ticket)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != nil || w.countItem(e, 19625) != 1 || w.countItem(e, 13062) != 1 {
+			t.Error("late confirmation after stop")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
 	}
 }

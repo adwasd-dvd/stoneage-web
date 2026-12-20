@@ -5580,15 +5580,24 @@ test("MM consumption prompts require an explicit answer for this specific offer"
   const detail = "确认镶嵌地灵石？";
   const old = globalThis.confirm;
   t.after(() => { globalThis.confirm = old; });
-  globalThis.confirm = () => false;
+  globalThis.confirm = prompt => {
+    assert.ok(prompt.startsWith(detail));
+    assert.match(prompt, /保持暂停.*继续.*停止/);
+    return false;
+  };
   assist.serverTask = { state: "paused", pauseKind: "confirm_mm", id, detail, routeHash: "one" };
   assist.toggleTaskPause();
-  globalThis.confirm = prompt => prompt === detail;
+  assert.deepEqual(commands, [{ action: "mm-decline", id, routeHash: "one" }]);
+  assist.serverTask = { state: "paused", pauseKind: "user", id, detail: "可自行操作" };
+  assist.toggleTaskPause();
+  assert.deepEqual(commands[1], { action: "resume" });
+  globalThis.confirm = prompt => prompt.startsWith(detail);
+  assist.serverTask = { state: "paused", pauseKind: "confirm_mm", id, detail };
   assist.serverTask.routeHash = "";
   assist.toggleTaskPause();
   assist.serverTask.routeHash = "two";
   assist.toggleTaskPause();
-  assert.deepEqual(commands, [{ action: "mm-confirm", id, routeHash: "two" }]);
+  assert.deepEqual(commands.slice(2), [{ action: "mm-confirm", id, routeHash: "two" }]);
 });
 
 test("MM standalone scenery and feeding stay visible under MM and pet care", () => {

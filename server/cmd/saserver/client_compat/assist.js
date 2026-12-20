@@ -2734,9 +2734,9 @@ export class FieldAssist {
       const command = { action: "resume" };
       if (this.serverTask.pauseKind === "confirm_mm") {
         const { id, detail } = this.serverTask;
-        if (routeHash && id && detail && confirm(detail)) {
-          this.host.controlTask({ action: "mm-confirm", id, routeHash });
-        }
+        if (!routeHash || !id || !detail) return;
+        const accept = confirm(detail + "\n取消后保持暂停，可自行操作。点「继续」重新核对，或点「停止」结束专训。");
+        this.host.controlTask({ action: accept ? "mm-confirm" : "mm-decline", id, routeHash });
         return;
       }
       if (this.serverTask.pauseKind === "confirm_rebirth") {
@@ -3646,6 +3646,7 @@ export class FieldAssist {
     }
     this.pauseButton.hidden = !mode;
     this.pauseButton.textContent = this.waitingForTile() ? "保持暂停" :
+      this.serverTask?.state === "paused" && this.serverTask.pauseKind === "confirm_mm" ? "核对" :
       this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;

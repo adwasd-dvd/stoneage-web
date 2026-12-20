@@ -314,8 +314,12 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			if _, outcome := w.startAssistTask(e, command); outcome.Reason == assistReasonUnknownTask {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: outcome.Detail})
 			}
-		case "mm-confirm":
+		case "mm-confirm", "mm-decline":
 			if task != nil && task.mm != nil && task.state == "paused" && task.reason == mmConsent && command.ID == task.start.ID && command.RouteHash != "" && command.RouteHash == task.ticketPrompt {
+				if command.Action == "mm-decline" {
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, "已取消本次提议")
+					return
+				}
 				task.mm.approved = true
 				task.mm.until = w.now().Add(2 * time.Hour)
 				defer func() { task.mm.approved = false }()
@@ -347,7 +351,12 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		case "resume":
 			if task != nil && task.state == "paused" {
 				e.cancelBridgeOffer()
-				if task.reason == mmConsent {
+				if task.mm != nil {
+					// A normal resume never answers or carries consent.
+					if task.reason != mmConsent {
+						task.mm.until = w.now().Add(2 * time.Hour)
+						w.resumePlayerAssistTask(e, task, "从当前位置重新核对 MM 目标和进度")
+					}
 					return
 				}
 				if task.rebirth != nil && task.rebirth.chain && task.reason == darkConsent {
@@ -1169,8 +1178,19 @@ func (w *World) pausePlayerAssistUntil(e *entity, code assistTaskReason, reason 
 
 func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	reason, code := pause.reason, pause.kind
-	if code == assistReasonUser && e.assistTask != nil && e.assistTask.state == "paused" {
+	if task := e.assistTask; code == assistReasonUser && task != nil && task.state == "paused" {
 		e.cancelBridgeOffer()
+		if task.mm != nil && task.reason == mmConsent {
+			// Both a declined prompt and a manual move revoke the old
+			// ticket. Stay paused until the player explicitly resumes.
+			task.mm.offer, task.mm.approved = mmOffer{}, false
+			task.mm.lastWalk = ""
+			task.ticket, task.ticketPrompt = "", ""
+			task.reason, task.resume = code, assistResumeCondition{}
+			task.help.clearPause()
+			task.sendStatus(e, "paused", reason+"。可自行操作，点「继续」按当前进度重新核对，或点「停止」结束专训。", true)
+			return
+		}
 	}
 	if task := e.assistTask; task != nil && task.state == "paused" && code == assistReasonUser && task.resume.auto() {
 		// The player's own pause takes over an automatic one, so the task no
