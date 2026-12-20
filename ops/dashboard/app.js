@@ -275,7 +275,8 @@ function scriptHelpCards(lines) {
       }
       return describeUsage(details, label);
     }
-    const text = group("forum_fare_warning", "论坛异价提醒") +
+    const text = group("travel_reference", "羽毛采购或柜台资料") +
+      group("forum_fare_warning", "论坛异价提醒") +
       group("forum_feather_use", "论坛同价多人实耗") +
       group("feather_price_conflict", "羽毛历史异价") +
       group("feather_needs_recheck", "羽毛历史待复验");

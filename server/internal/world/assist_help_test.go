@@ -110,6 +110,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	if mixedHistory {
 		if scenario == "forde" {
 			step.Target.To = 5000
+			want.Player.TravelReference = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 			want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 		}
 		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
@@ -356,6 +357,10 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			want.Player.FeatherPriceConflict = want.Player.FeatherProof
 			want.Player.FeatherNeedsRecheck = want.Player.FeatherProof
 		}
+		if scenario == "forde" {
+			want.Player.TravelReference.Executed = 1
+			want.Player.TravelReference.FillExecuted = 1
+		}
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Executed = 1
 			want.Player.ForumFareWarning.FillExecuted = 1
@@ -401,6 +406,10 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		}
 		want.PlayerFills.Advanced = 1
 		want.Player.Advanced = 1
+		if scenario == "forde" {
+			want.Player.TravelReference.Advanced = 1
+			want.Player.TravelReference.FillAdvanced = 1
+		}
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Advanced = 1
 			want.Player.ForumFareWarning.FillAdvanced = 1
