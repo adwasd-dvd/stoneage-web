@@ -359,7 +359,7 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
 	if a.owner != nil || a.sparring || a.retiring || a.suspended || a.entity != e || a.commission.State == "accepted" ||
-		e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || e.char.HP <= 0 ||
+		e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || e.char.HP == 0 || e.char.HP < -1 ||
 		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || e.assistTask != nil ||
 		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.pendingSupply != nil ||
 		r.petChoiceRoom != nil || w.residentTripCommitment(e) != "" || w.blessingResumeConflict(e) {

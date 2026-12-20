@@ -349,6 +349,9 @@ func (w *World) mmFinalRation(e *entity, m *Pet) bool {
 		m == nil || m.Level < 75 || m.Level >= 79 || m.LimitLevel != 79 || m.TempNo != transPetRebel || m.Owner != e.char.ID || m.Away || w.needsCampaignStones(e, m) || w.kelDoses(e) < 5 {
 		return false
 	}
+	if !e.aiActor.mmCareOnly && (e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget) {
+		return false
+	}
 	if _, pet, why := journeyPet(e); why != "" || pet != m {
 		return false
 	}
@@ -362,8 +365,10 @@ func (w *World) mmFinalRation(e *entity, m *Pet) bool {
 	if tickets == 0 || w.freeBagSlots(e) > tickets {
 		return false
 	}
-	if w.mmTravelRation(e) {
-		return true
+	// Choose one recipient before using an item. A failed heal never
+	// falls through to a second recipient in the same decision.
+	if hp, _ := w.maxHPMP(e); e.char.HP > 0 && e.char.HP*100 < hp*95 {
+		return w.mmTravelRation(e)
 	}
 	if m.HP <= 0 || m.HP*100 >= w.petMaxHP(m)*95 {
 		return false
@@ -403,6 +408,9 @@ func (w *World) useMMRation(e *entity, pet *Pet) bool {
 		after := e.char.HP
 		if pet != nil {
 			after = pet.HP
+		} else if after == -1 {
+			// Players store full health as a sentinel, pets store actual HP.
+			after, _ = w.maxHPMP(e)
 		}
 		if after > before && e.inv[i] == nil {
 			w.recordAIProfile(e.aiActor, "补给", "使用一份普通口粮恢复耐久并为下一程留位")
@@ -476,7 +484,9 @@ func (w *World) mmBlueReturn(e *entity, m *Pet) bool {
 		if offer.shop == nil || offer.good.price <= 0 || offer.good.price > 7500 || offer.good.def.ID != 13046 || offer.good.def.Argument != "1 3400 63 48" || w.residentDiscretionaryGold(e) < offer.good.price+17000 {
 			return false
 		}
-		at.char.Gold -= offer.good.price
+		preview := e.char
+		preview.Gold -= offer.good.price
+		at.char = preview
 	}
 	if pet, leg := w.residentMarefiaLeg(&at); pet != m || leg != mmBlueStock || w.residentDiscretionaryGold(&at) < 17000 {
 		return false

@@ -101,6 +101,12 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			n.healPets(e)
 			cash := e.char.Gold
 			p.resident.nativeRouteFees = map[string]time.Time{key: n.now().Add(residentScriptDeathHold)}
+			prevHP := e.char.HP
+			e.char.HP = 0
+			if n.resumeMMBlessing(e) {
+				t.Fatal("unconscious owner")
+			}
+			e.char.HP = -1 // native recovery stores a fully healed player as -1
 			if !n.resumeMMBlessing(e) || e.char.Gold != cash || e.pets.Battle != 3 || n.marefia(e, 0) != m {
 				t.Fatal("lost post-clinic cave hold", p.goal)
 			}
@@ -117,6 +123,7 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				t.Fatal("interrupted paid island handoff")
 			}
 			delete(p.resident.nativeRouteFees, heroEntryFareKey)
+			e.char.HP = prevHP
 			n.placeOnFloor(e, floor, x, y, dir)
 			m.Alloc[3]--
 			if n.residentPetBlessing(e) != nil {

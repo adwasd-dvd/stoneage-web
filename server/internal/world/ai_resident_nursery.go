@@ -802,6 +802,13 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
+	// Do not start a new nursery trip while the dedicated pair is
+	// eligible for a cave departure. This does not authorize any fare.
+	if e.floor == fishingVillage && r.practicePet == nil && w.aiActors != nil && w.aiActors.petFirstCampaign &&
+		residentCampaignProfile(e) && !e.aiActor.mmCareOnly && e.aiActor.mmTarget != nil &&
+		w.residentOnPetCaveTrip(e) {
+		return -1
+	}
 	circuit := r.circuit
 	if r.practicePet != nil && e.floor != fishingVillage {
 		if _, ok := w.residentMountCamp(e, e.pets.Battle); ok {

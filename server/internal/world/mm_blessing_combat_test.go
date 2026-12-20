@@ -150,13 +150,18 @@ func TestMMFinalRation(t *testing.T) {
 			}
 			e.inv[16] = nil
 			hp, _ := w.maxHPMP(e)
-			e.char.HP, m.HP = hp*85/100, w.petMaxHP(m)*85/100
+			e.char.HP, m.HP = hp*94/100, w.petMaxHP(m)*85/100
 			before, petBefore := e.char.HP, m.HP
-			if w.freeBagSlots(e) != 1 || !w.mmFinalRation(e, m) || e.char.HP <= before || m.HP != petBefore {
+			e.aiActor.mmCareOnly = false
+			if w.mmFinalRation(e, m) || e.char.HP != before || m.HP != petBefore || w.kelDoses(e) != 6 {
+				t.Fatal("unbound campaign spent a ration")
+			}
+			e.aiActor.mmCareOnly = true
+			if w.freeBagSlots(e) != 1 || !w.mmFinalRation(e, m) || e.char.HP != -1 || m.HP != petBefore || w.kelDoses(e) != 5 {
 				t.Error("player ration", w.freeBagSlots(e), e.char.HP, m.HP, w.kelDoses(e))
 				return
 			}
-			e.char.HP = hp // Isolate the pet branch even for high-HP owners.
+
 			if !w.mmFinalRation(e, m) || m.HP <= petBefore || w.freeBagSlots(e) != 3 || w.kelDoses(e) != 4 {
 				t.Error("MM ration", w.freeBagSlots(e), m.HP, w.kelDoses(e))
 				return
