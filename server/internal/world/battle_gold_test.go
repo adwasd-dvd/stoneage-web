@@ -16,13 +16,15 @@ func TestBattleGoldSettlement(t *testing.T) {
 		trans      int
 		before     int
 		want       int
+		wantCapped int
 		pvp        bool
 		duelPoints bool
 		escaped    bool
 		knockedOut bool
 	}{
 		{name: "win without XP and with battle pet", reward: 100, before: 900, want: 1000},
-		{name: "purse cap", reward: 35, trans: 2, before: 4_999_990, want: 5_000_000},
+		{name: "purse cap", reward: 35, trans: 2, before: 4_999_990, want: 5_000_000, wantCapped: 25},
+		{name: "full purse", reward: 35, trans: 2, before: 5_000_000, want: 5_000_000, wantCapped: 35},
 		{name: "disabled", before: 900, want: 900},
 		{name: "escaped", reward: 35, before: 900, want: 900, escaped: true},
 		{name: "knocked out", reward: 35, before: 900, want: 900, knockedOut: true},
@@ -46,9 +48,12 @@ func TestBattleGoldSettlement(t *testing.T) {
 				if tc.duelPoints {
 					foe.DuelPoints = 1
 				}
-				w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+				w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 				room := e.fight.room
 				room.pvp = tc.pvp
+				room.practiceArea = &data.EncountArea{Index: 28}
+				train := &playerAssistTraining{area: room.practiceArea.Index, destination: residentTrainingDestination{campaign: true}}
+				e.assistTask = &playerAssistTask{training: train, state: "running"}
 				if f := room.b.F[0]; tc.knockedOut {
 					f.HP = 0
 				} else if tc.escaped {
@@ -58,6 +63,10 @@ func TestBattleGoldSettlement(t *testing.T) {
 					foe.HP = 0
 				}
 				w.resolveTurn(room)
+				e.assistTask = nil
+				if s := train.session; s.earned != tc.want-tc.before || s.capped != tc.wantCapped {
+					t.Errorf("training earned = %d, capped = %d, want %d, %d", s.earned, s.capped, tc.want-tc.before, tc.wantCapped)
+				}
 				if e.fight != nil || e.char.Gold != tc.want {
 					t.Errorf("battle finished = %t, stone coins = %d, want %d", e.fight == nil, e.char.Gold, tc.want)
 				}
