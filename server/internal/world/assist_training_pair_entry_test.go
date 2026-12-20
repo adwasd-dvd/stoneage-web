@@ -78,6 +78,24 @@ func TestTrainingPlayerPair(t *testing.T) {
 			t.Error("pair start or consent")
 			return
 		}
+		// A player restores their own mount after a fall. Only unowned
+		// residents receive the battle-result flag for automatic recovery.
+		w.interruptRide(e)
+		w.stepPlayerAssistTraining(e, task)
+		if task.state != "paused" || task.training.pairDown || e.pets.Ride >= 0 {
+			t.Error("player must decide whether to remount", task.state)
+			return
+		}
+		if !w.requestPetRide(e, 0) {
+			t.Error("manual remount")
+			return
+		}
+		w.resumePlayerAssistTask(e, task, "继续")
+		w.stepPlayerAssistTraining(e, task)
+		if task.state != "running" || w.selectedTrainingPair(e) != pair {
+			t.Error("restored player pair paused again", task.state, task.detail)
+			return
+		}
 		pair.battle.Level = 140
 		if s := w.trainingCampaignStop(e, task.training.destination); s.level != 1 {
 			t.Error("should follow mount", s)
