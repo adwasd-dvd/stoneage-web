@@ -12,7 +12,7 @@ import (
 // These notes are for readers only. They never grant eligibility or consent.
 const (
 	petFirstKing       = "带一只本人的 79 级 MM 走漆黑，满石可选。将要转的 80 级以上宠设为战宠，在精灵王处核名再确认。超过 79 级的 MM 会被清除，切勿带去。"
-	petThenCharacter   = "交出 MM 后，另行核对人物转生和守护兽。只转人时先寄放 MM。五转要交齐地、水、火、风四只守护兽。宠位不足时可先转宠，再走一次漆黑补抓。"
+	petThenCharacter   = "交出 MM 后，目标宠回到 1 级，另行核对人物转生和守护兽。只转人时先寄放 MM。五转要交齐地、水、火、风四只守护兽。宠位不足时可先转宠，再走一次漆黑补抓。"
 	petBeforeCharacter = petFirstKing + petThenCharacter
 	marefiaCharacter   = "人物转生不用再领玛蕾菲雅。请先寄存79级玛蕾菲雅，带着它见精灵王会进入宠转对话。人物一至五转要对应守护兽，六转另需指定二转长老宠和碎片。"
 

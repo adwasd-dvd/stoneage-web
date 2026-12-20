@@ -73,17 +73,17 @@ func TestRebirthTravelWesternGate(t *testing.T) {
 	w.Do(func() {
 		e := w.players[int(c.ID)]
 		e.char.Level = 80
-		step, ok := w.playerRebirthTravel(e)
+		step, ok := w.rebirthTravel(e, true)
 		if !ok || step.Blocked == "" {
 			t.Error("gate accepted without adulthood")
 		}
 		e.setEventDone(4)
-		step, ok = w.playerRebirthTravel(e)
+		step, ok = w.rebirthTravel(e, true)
 		if !ok || step.Target.Action != "gate" || step.Target.At != (activities.Point{118, 171}) || step.Blocked != "" || !w.passMMDoor(e) {
 			t.Errorf("missing western checkpoint: %+v", step)
 			return
 		}
-		step, ok = w.playerRebirthTravel(e)
+		step, ok = w.rebirthTravel(e, true)
 		if !ok || step.Target.To != 30701 || step.Blocked != "" {
 			t.Errorf("route did not resume at the landing: %+v", step)
 		}
