@@ -409,14 +409,14 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 	}
-	if w.resumeMMBlessing(e) {
+	if w.prepareShinzoParty(e) || w.resumeMMBlessing(e) {
 		return
 	}
 	// A confirmed MM leg takes priority over unrelated training and shopping.
 	// Keep the shared assist, existing contracts and recovery decisions intact.
 	focusedMM := false
 	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.eventDone(70) && !e.eventNow(71) && e.char.Trans == 0 && e.pets != nil && e.inv != nil {
-		if _, m, why := journeyPet(e); why == "" && m != nil && m.Level >= 20 && m.Level < 79 {
+		if _, m, why := journeyPet(e); why == "" && m != nil && (m.Level >= 20 || m.Level == m.LimitLevel && (m.Level == 10 || m.Level == 15)) && m.Level < 79 {
 			focusedMM = true
 			if w.firstPetCampaignStep(e) {
 				return

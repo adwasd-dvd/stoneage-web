@@ -455,7 +455,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		// a replacement. A stored ticket or an earlier purchase blocks it.
 		miranda := m.Level == 25 && m.LimitLevel == 25
 		forest := m.Level >= 45 && m.Level < 50 && m.LimitLevel == 50
-		if m.Level >= 45 && m.Level < 79 && w.aiActors.adaptiveTraining && (m.Level == m.LimitLevel || fordStage(e, m)) && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e) || w.mmSupplyRoom(e)) {
+		if m.Level >= 40 && m.Level < 79 && w.aiActors.adaptiveTraining && (m.Level == m.LimitLevel || fordStage(e, m)) && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e) || w.mmSupplyRoom(e)) {
 			return true
 		}
 		if w.prepareMMIsland(e, m) {
@@ -576,7 +576,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			}
 			return false // Regular practice must retain its live pet bid.
 		}
-		if m.Level == 20 && m.LimitLevel == 20 && w.resumeKelCamp(e) {
+		if m.Level == m.LimitLevel && (m.Level == 10 || m.Level == 15 || m.Level == 20) && w.resumeKelCamp(e) {
 			return true
 		}
 		if e.floor == fishingOutskirts && m.Level == m.LimitLevel && (m.Level == 10 || m.Level == 15 || m.Level == 20) && !w.belowEncounterHP(e, 75) && e.aiActor.owner == nil && e.window == nil && e.bus == nil && e.follow == nil && w.residentTripCommitment(e) == "" {
@@ -586,7 +586,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 					w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
 					return e.char.MP > before
 				}
-				if home, why := w.checkReturnHome(e); m.Level == 20 && why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) && !w.automaticWarpBlocked(e) {
+				if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) && !w.automaticWarpBlocked(e) {
 					return w.returnHome(e)
 				}
 				return false
@@ -676,7 +676,7 @@ func (w *World) resumeKelCamp(e *entity) bool {
 	default:
 		return false
 	}
-	e.aiActor.goal = "回营地衔接柯尔克观景"
+	e.aiActor.goal = "回营地衔接 MM 观景"
 	w.walkAIResident(e, goal)
 	return true
 }

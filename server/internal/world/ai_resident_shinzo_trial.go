@@ -57,3 +57,51 @@ func (w *World) assembleShinzo(e, n *entity) bool {
 	}
 	return true
 }
+
+// The losing pair stays in the frog room. Release only the two campaign
+// members, then tend to injuries before allowing another native challenge.
+func (w *World) prepareShinzoParty(e *entity) bool {
+	if !w.aiActors.petFirstCampaign || !w.shinzoParticipant(e) || e.busy() || e.window != nil || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.script != nil || e.follow != nil || e.bus != nil {
+		return false
+	}
+	if e.floor == 30605 && w.hasItem(e, 19622) {
+		if e.party != nil {
+			if o := w.shinzoPartner(e); o != nil && e.isLeader() && e.party.slots[1] == o && e.party.slots[2] == nil && !o.busy() && o.floor == 30605 && w.hasItem(o, 19622) {
+				w.leaveParty(e, false)
+				return true
+			}
+			return false
+		}
+		care := basicResidentFieldRecovery()
+		care.healHP, care.petHP = 95, 90
+		if w.recoverWithAssist(e, care) {
+			return true
+		}
+	}
+	if e.party != nil || e.eventNow(69) || e.aiActor.resident.returning {
+		return false
+	}
+	c := w.fishingResidentCircuit()
+	_, mp := w.maxHPMP(e)
+	need := w.belowEncounterHP(e, 95) || e.char.MP >= 0 && e.char.MP*4 < mp*3
+	switch e.floor {
+	case fishingVillage:
+		if !need || w.shinzoPartner(e) == nil {
+			return false
+		}
+		w.walkAIResident(e, c.enterClinic[e.aiActor.resident.doorOffset])
+	case fishingClinic:
+		if !need {
+			w.walkAIResident(e, c.leaveClinic[e.aiActor.resident.doorOffset])
+		} else if !c.nurse.reached(e.x, e.y) {
+			w.walkAIResident(e, c.nurse)
+		} else if n := w.careNurse(c); n != nil && w.residentDiscretionaryGold(e) >= healerCost(e, n, true, true) {
+			w.residentClinicAt(e, n, true, true)
+		} else {
+			return false
+		}
+	default:
+		return false
+	}
+	return true
+}
