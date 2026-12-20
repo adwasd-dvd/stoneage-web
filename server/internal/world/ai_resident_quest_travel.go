@@ -247,6 +247,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		}
 		if plan.ID == "hero-island-entry" {
 			p.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
+			if selected := residentSelectedBid(r.intent); good.price > 0 && selected.Goal == "quest" && selected.Quest == plan.ID && selected.Script == residentHeroIslandEntryScript.ID {
+				_, ticket := w.residentScriptNamedItem(e, "feather:1000")
+				if ticket != nil && ticket.ID == good.def.ID && !ticket.QuestReward {
+					r.intent.heroFeather = ticket
+				}
+			}
 		}
 		w.recordAIProfile(p, "任务补给", fmt.Sprintf("为%s向%s买羽毛，实付 %d 石币", plan.Title, shop.name, good.price))
 		w.itemsChanged(e)
@@ -453,5 +459,78 @@ func (w *World) departReloadedShinku(e *entity, plan activities.Plan, res *resid
 	if w.residentQuestFeatherCount(e, name) == before-1 {
 		r.shinkuArrival = res
 	}
+	return true
+}
+
+func (intent residentIntent) paidHeroWalk(until time.Time) bool {
+	if intent.heroReload != nil {
+		return intent.Goal == "" && intent.Ranking == nil && intent.heroReload.Equal(until)
+	}
+	selected := residentSelectedBid(intent)
+	return selected.Goal == "quest" && selected.Quest == "hero-island-entry" && selected.Script == residentHeroIslandEntryScript.ID
+}
+
+// continuePaidHeroGate rechecks only the free step after an observed purchase
+// and flight. Neither the fare cooldown nor an old bid alone can start a trip.
+func (w *World) continuePaidHeroGate(e *entity) bool {
+	const id = "hero-island-entry"
+	r, now := e.aiActor.resident, w.now()
+	if !r.intent.paidHeroWalk(r.nativeRouteFees[heroEntryFareKey]) {
+		return false
+	}
+	// This key only checks the ledger. Never dispatch it as a scored action.
+	bid := residentBid{Goal: "quest", Quest: id, Script: residentHeroIslandEntryScript.ID}
+	program := w.aiActors.activityScripts[id]
+	if program == nil || program.ID != bid.Script || w.aiActors.scripts[program.ID] != program ||
+		!now.Before(r.nativeRouteFees[heroEntryFareKey]) || now.Before(r.nextPetQuest) || r.returning ||
+		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || e.assistTask != nil || e.aiActor.owner != nil || e.aiActor.retiring ||
+		e.busy() || e.party != nil || e.window != nil || e.bus != nil || w.residentTripCommitment(e) != "" ||
+		!r.livelihoodDue().IsZero() || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, bid) || w.residentActivityCoolingAfterDeath(e, program) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + id)
+	hp, _ := w.maxHPMP(e)
+	if !ok || w.nativeActivityComplete(e, plan) || decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 ||
+		w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Target.Action != "gate" || step.Target.Floor != e.floor || step.Target.To != plan.CompletionFloor {
+		return false
+	}
+	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) != 0 {
+		return false
+	}
+	n := w.residentActivityNPC(step.Target)
+	if n == nil {
+		return false
+	}
+	free, ok := data.ArgField(n.npc.Arg, "FREE")
+	if !ok || !w.passCheck(e, free) {
+		return false
+	}
+	// After a reload, execute only this verified free step. A script can
+	// replan future steps, so leave script handoff to live selections.
+	handoff := r.intent.heroReload == nil && w.aiActors.activeScriptTrials < 6
+	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+	// The native walker validates its next step. Reuse a current path on
+	// the full-roster walk, but recheck the route before script handoff.
+	cached := len(r.path) > 0 && r.destination == goal && r.pathFloor == e.floor && r.pathX == e.x && r.pathY == e.y
+	if handoff || !cached {
+		if !w.residentPathReaches(e, goal, 0) {
+			return false
+		}
+	} else if w.residentPathCrossesDownBlock(e, e.x, e.y, r.path) {
+		return false
+	}
+	if handoff {
+		return w.tryResidentActivityScript(e, program, id, false)
+	}
+	// Do not keep a blocked walk alive, or renew an expired spending intent.
+	x, y := e.x, e.y
+	if !w.executeResidentActivity(e, plan, step) {
+		return false
+	}
+	r.intent.heroGate = e.floor == step.Target.Floor && (e.x != x || e.y != y)
 	return true
 }
