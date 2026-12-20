@@ -62,8 +62,11 @@ func (w *World) trainingCampaignAtStop(e *entity) bool {
 func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (trainingTransportStop, string) {
 	level := w.trainingLevel(e, d)
 	if d.petPair {
-		if why := w.trainingPairBlock(e, d.campaignFact().Until); why != "" {
+		if why := w.trainingPairBlock(e, d.campaignFact().Until, d.trio); why != "" {
 			return trainingTransportStop{}, why
+		}
+		if d.trio && level >= MaxLevel {
+			return trainingTransportStop{}, "人物与双宠均已满级"
 		}
 		if level >= MaxLevel {
 			return trainingTransportStop{}, "两只宠物已满级"
@@ -102,7 +105,7 @@ func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (
 		}
 	}
 	stop := w.trainingCampaignStop(e, d)
-	if stop.floor == 0 || level >= stop.level+22 && (d.petPair || !isResident(e) || !w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(stop), 20, 1)) {
+	if stop.floor == 0 || level >= stop.level+22 && (!isResident(e) || !w.trainingYieldAtLevel(e, w.trainingTransportArea(stop), level, 20, 1, 2)) {
 		return trainingTransportStop{}, noTrainingSpot
 	}
 	return stop, ""

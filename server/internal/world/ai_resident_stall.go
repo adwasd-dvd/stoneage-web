@@ -286,6 +286,8 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 	id := trainingCampaignID
 	if e.char.Level >= MaxLevel {
 		id = petTrainingID
+	} else if w.residentPairPractice(e) {
+		id = trioTrainingID
 	}
 	if campaign, ok := w.playerTrainingDestination(id); ok {
 		entry := w.playerTrainingEntry(e, campaign)

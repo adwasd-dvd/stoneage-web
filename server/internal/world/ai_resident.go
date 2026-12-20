@@ -18,6 +18,7 @@ const (
 )
 
 type aiResident struct {
+	trio                                                            *trioResume
 	mmSocket                                                        *mmSocketTrip
 	katanTalk                                                       sceneryTalk
 	kelTalk                                                         sceneryTalk
@@ -1571,6 +1572,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepResidentScript(e)
 		}
 	case "pet":
+		if bid.Script == trioTrainingID {
+			return e.char.Level < MaxLevel && bid.trainingPets == w.selectedTrainingPair(e) && w.residentPairPractice(e) && w.startResidentSharedAssist(e, trioTrainingID, "人物与双宠同练")
+		}
 		if bid.Script == petTrainingID {
 			if bid.trainingPets != w.selectedTrainingPair(e) || !w.residentPairPractice(e) || !w.startResidentPetTraining(e) {
 				return false

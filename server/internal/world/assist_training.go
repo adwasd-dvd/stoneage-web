@@ -75,7 +75,11 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 			folder = "全自动"
 		}
 		if d.petPair {
-			folder = "双宠练级 / " + folder
+			if d.trio {
+				folder = "人宠同练 / " + folder
+			} else {
+				folder = "双宠练级 / " + folder
+			}
 		}
 		return proto.AssistScript{ID: r.ID, Title: r.Title, Category: "练级", Folder: folder, Native: true, GoldBudget: trainingClinicLimit,
 			Purpose: r.Text, Steps: []string{"检查单人状态、记录点和出战宠物", "由练级传送员送往可用练级点", "战后检查人物、战宠和骑宠，按授权回诊后续练"}, Reason: w.playerTrainingBlock(e, d)}
@@ -402,7 +406,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	if d.campaign && w.trainingLevel(e, d) >= d.campaignFact().Until {
-		if d.petPair {
+		if d.trio {
+			w.finishPlayerAssistTask(e, "done", fmt.Sprintf("人物 %d 级、骑宠 %d 级、战宠 %d 级，三者均已达标", e.char.Level, t.pair.ride.Level, t.pair.battle.Level))
+		} else if d.petPair {
 			w.finishPlayerAssistTask(e, "done", fmt.Sprintf("骑宠 %d 级、战宠 %d 级，双宠均已达标", t.pair.ride.Level, t.pair.battle.Level))
 			return
 		}

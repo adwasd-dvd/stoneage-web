@@ -2,6 +2,7 @@ package world
 
 import "fmt"
 
+const trioTrainingID = "fishing-training-trio-140"
 const petTrainingID = "fishing-training-pets-140"
 
 // Bind the original objects, not a name or a slot that can be reused.
@@ -25,13 +26,17 @@ func (p trainingPair) level() int {
 
 func (w *World) trainingLevel(e *entity, d residentTrainingDestination) int {
 	if d.petPair {
-		return w.selectedTrainingPair(e).level()
+		lv := w.selectedTrainingPair(e).level()
+		if d.trio {
+			return min(lv, e.char.Level)
+		}
+		return lv
 	}
 	return e.char.Level
 }
 
-func (w *World) trainingPairBlock(e *entity, until int) string {
-	if e.char.Level < MaxLevel {
+func (w *World) trainingPairBlock(e *entity, until int, trio bool) string {
+	if !trio && e.char.Level < MaxLevel {
 		return "双宠练级需要 140 级人物带队"
 	}
 	if w.game.Ride == nil {
@@ -49,7 +54,11 @@ func (w *World) trainingPairBlock(e *entity, until int) string {
 			return fmt.Sprintf("请检查两只宠物的状态和等级上限，目标 %d 级", until)
 		}
 	}
-	if w.rideInfo(e, pair.ride) != "ok" || learnRide(e) < until {
+	// Loyalty 100 is required to mount again, not to remain seated.
+	if trio && w.petLoyalty(e, pair.ride) < residentSafeBattleLoyalty {
+		return "骑宠忠诚度不足，请先照料"
+	}
+	if w.rideRequirements(e, pair.ride, !trio) != "ok" || learnRide(e) < until {
 		return "请检查骑乘资格、课程和骑宠忠诚度（需要 100）"
 	}
 	if w.petLoyalty(e, pair.battle) < residentSafeBattleLoyalty {
@@ -67,26 +76,34 @@ func (e *entity) trainingPets() bool {
 }
 
 func (w *World) startResidentPetTraining(e *entity) bool {
-	if !isResident(e) || w.trainingPairBlock(e, MaxLevel) != "" {
+	if !isResident(e) || w.trainingPairBlock(e, MaxLevel, false) != "" {
 		return false
 	}
 	return w.startResidentSharedAssist(e, petTrainingID, "双宠练级")
 }
 
-// The autonomous planner can spend one ordinary practice block on a pair.
-// Explicit script starts retain the requested full or single-stage target.
+// A max-level leader can spend one practice block on a pair. A developing
+// resident can take the full shared route if no prior commitment intervenes.
 func (w *World) residentPairPractice(e *entity) bool {
-	if !isResident(e) || e.char.Level != MaxLevel || e.party != nil || e.bus != nil || e.busy() || e.assistTask != nil ||
+	if !isResident(e) || e.party != nil || e.bus != nil || e.busy() || e.assistTask != nil ||
 		(e.floor != fishingVillage && e.floor != fishingElderHouse) || residentHasFreight(e) {
 		return false
 	}
 	r := e.aiActor.resident
+	trio := e.char.Level < MaxLevel
+	id := petTrainingID
+	if trio {
+		if !w.freeForTrio(e) {
+			return false
+		}
+		id = trioTrainingID
+	}
 	if e.aiActor.owner != nil || r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil ||
 		r.nativeRouteID != "" || r.practicePet != nil || r.abuPracticePet != nil || r.intent.heroDeparture != nil || r.intent.heroFeather != nil ||
-		w.residentWorkResumePending(e) || r.lastScript == petTrainingID && w.now().Before(r.lastScriptUntil) {
+		w.residentWorkResumePending(e) || r.lastScript == id && w.now().Before(r.lastScriptUntil) {
 		return false
 	}
-	_, why := w.trainingCampaignPlan(e, residentTrainingDestination{campaign: true, petPair: true})
+	_, why := w.trainingCampaignPlan(e, residentTrainingDestination{campaign: true, petPair: true, trio: trio})
 	return why == ""
 }
 

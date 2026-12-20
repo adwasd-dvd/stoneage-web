@@ -234,6 +234,17 @@ test("training guide links transport stages and excludes the finished tier", () 
   assert.equal(gameGuideRows({...doc, training: undefined}).some(r => r.training), false);
 });
 
+test("joint training has a separate full course and a stage for the lowest level", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q).map(r => r.script);
+  assert.equal(find("人宠同练").length, 18);
+  assert.deepEqual(find("1级三者同练"), ["fishing-training-trio-140", "fishing-training-trio-zone-28"]);
+  assert.deepEqual(find("125级人宠同练"), ["fishing-training-trio-140", "fishing-training-trio-zone-878"]);
+  assert.match(filterGameGuide(rows, "70级人宠同练")[1].text, /成人礼/);
+  assert.deepEqual(find("140级人宠同练"), []);
+  assert.equal(gameGuideRows({...doc, trioTraining: undefined}).some(r => r.trioTraining), false);
+});
+
 test("pet routes follow the lower pet level separately from character training", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q).map(r => r.script);

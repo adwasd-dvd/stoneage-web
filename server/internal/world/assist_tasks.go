@@ -928,6 +928,13 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 	}
 	if training {
+		// A native campaign has no imported script preflight. Validate the
+		// entire trio before taking control, including on roster readmission.
+		if destination.trio {
+			if code, detail := w.playerTrainingObstruction(e, destination); code != "" {
+				return nil, task.rejectStart(e, code, detail)
+			}
+		}
 		var budget int
 		if !paidCrossing && destination.script != nil && isSeaPass(destination.script.ID) {
 			if !command.ConfirmGold || command.GoldLimit < seaPassFare {
@@ -953,6 +960,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			budget = min(budget, command.GoldLimit)
 		}
 		task.training = &playerAssistTraining{destination: destination, step: -1, budget: budget, confirmTicket: command.ConfirmTicket}
+		if destination.campaign {
+			task.training.session.started = w.now()
+		}
 		if destination.petPair {
 			task.training.pair = w.selectedTrainingPair(e)
 		}
@@ -1243,6 +1253,9 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 			if note := w.noteScriptContractRun(t.destination.program, measureScriptRun(e, t.entryGold, t.entryItems, minutes)); note != "" {
 				reason += " · " + note
 			}
+		}
+		if t := task.training; e.aiActor == nil && state == "done" && t != nil && t.destination.campaign {
+			reason += " · " + w.trainingReport(e, t)
 		}
 		task.sendStatus(e, state, reason, true)
 		if _, ok := villageCrossings[task.start.ID]; ok && e.aiActor == nil && e.assistCheckpointStored && e.assistOffer == nil {
