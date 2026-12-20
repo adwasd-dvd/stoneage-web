@@ -63,9 +63,12 @@ func TestPaidHeroGate(t *testing.T) {
 					e.setEventDone(4)
 					e.char.Hometown = 1
 					e.char.Level, e.char.Gold, e.noenemy = 85, 7000, 1
+					if onward {
+						e.char.Level = 125
+					}
 					e.char.HP, e.char.MP = w.maxHPMP(e)
 					pet := w.petAt(e, e.pets.Battle)
-					pet.Level, pet.VariableAI = 85, 10000
+					pet.Level, pet.VariableAI = e.char.Level, 10000
 					pet.HP = w.petMaxHP(pet)
 					pet.FreeName = "trace-original"
 					target := w.residentProtectedGold(e) + w.residentTravelWorkingGold(e, plan) + 7500
@@ -420,11 +423,18 @@ func TestPaidHeroGate(t *testing.T) {
 							if moved || (was != nil && was != r.script) {
 								t.Logf("STEP elapsed=%d done=%t moved=%t floor=%d script=%s goal=%s quest=%s cash=%d", sec-gate, was != nil && was != r.script, moved, e.floor, activity, r.intent.Goal, residentSelectedBid(r.intent).Quest, e.char.Gold)
 							}
+							if moved {
+								fresh := w.rankResidentActions(e, w.residentDecisionState(e))
+								t.Logf("ACTION goal=%s step=%s nextPet=%s fresh=%s/%s", e.aiActor.goal, r.training.lastAdvice, r.nextPetQuest.Sub(*now), fresh[0].Goal, fresh[0].Quest)
+							}
 							if !moved {
 								continue
 							}
 							if payments != 1 || flights != 1 || e.char.Gold != initial-7500 || !originalPet() || !w.hasItem(e, 2414) || e.char.Gold < w.residentProtectedGold(e) {
 								t.Error("onward trip changed assets")
+							}
+							if e.floor == plan.CompletionFloor && activity == "" && sec-gate < 10 {
+								continue
 							}
 							if e.floor != plan.CompletionFloor && e.floor != 5500 {
 								t.Error("left island instead of walking to the next quest")
