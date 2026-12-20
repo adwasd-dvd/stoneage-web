@@ -366,9 +366,9 @@ func (w *World) stepAIResident(e *entity) {
 	// An intervening controller also consumes the chance to resume on arrival.
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
 	r.intent.heroGate = false
-	rescueFare := r.intent.heroRescueFare
+	rescue := r.intent.heroRescue
 	if e.floor != 1000 {
-		r.intent.heroRescueFare = time.Time{}
+		r.intent.heroRescue = nil
 	}
 	departure := r.intent.heroDeparture
 	r.intent.heroDeparture = nil
@@ -813,7 +813,7 @@ func (w *World) stepAIResident(e *entity) {
 		if genou != nil && r.intent == (residentIntent{}) && w.resumeReloadedGenou(e, genou) {
 			return
 		}
-		if e.floor == 500 && !rescueFare.IsZero() && r.intent.Ranking == original && w.startPaidIslandRescue(e, rescueFare) {
+		if e.floor == 500 && rescue != nil && rescue.landed && r.intent.Ranking == original && w.startPaidIslandRescue(e, rescue.fare) {
 			return
 		}
 		if w.resumeReloadedShinku(e, arrival) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {

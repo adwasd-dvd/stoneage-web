@@ -647,7 +647,16 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	spent := gold - e.char.Gold
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {
-		e.aiActor.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
+		r := e.aiActor.resident
+		r.rememberHeroFare(w.now().Add(20 * time.Minute))
+		// A script can check out through shared supply instead of the street counter.
+		bid := residentSelectedBid(r.intent)
+		if count == 1 && bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID &&
+			w.residentQuestFeatherCount(e, "feather:1000") == 1 {
+			if _, item := w.residentScriptNamedItem(e, "feather:1000"); item != nil && item.ID == line.good.def.ID && !item.QuestReward {
+				r.intent.heroFeather = item
+			}
+		}
 	}
 	line.bought += count
 	task.goldRemaining -= spent

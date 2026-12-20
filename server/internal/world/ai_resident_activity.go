@@ -1292,7 +1292,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			consumed := e.inv[slot] != item || item.count() < before
 			r.intent.heroGate = r.script == nil && consumed
 			if consumed && route.To == 1000 {
-				r.intent.heroRescueFare = r.nativeRouteFees[heroEntryFareKey]
+				r.intent.heroRescue = &residentHeroRescue{fare: r.nativeRouteFees[heroEntryFareKey]}
 			}
 		}
 		if plan.ID == marjuPlan && contact.Floor == 1300 && route.To == 1000 && w.buyMarjuShellFare(e) {
@@ -1625,6 +1625,10 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	if plan.ID == "five-brothers" && step.DialogueEvent == 31 && e.floor == 31706 && e.eventDone(31) {
 		// The old decision predates the reward. Let the next ranking include it.
 		r.intent.Until, r.nextIntent = w.now(), w.now()
+	}
+	if receipt := r.intent.heroRescue; receipt != nil && plan.ID == "hero-island-entry" && route.Action == "gate" && floor == 1000 &&
+		e.floor == plan.CompletionFloor && result.refused == "" && gold == e.char.Gold && receipt.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) {
+		receipt.landed = true
 	}
 	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {

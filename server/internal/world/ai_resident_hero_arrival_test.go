@@ -416,6 +416,7 @@ func TestPaidHeroGate(t *testing.T) {
 						if onward && (gate >= 0 || e.floor == plan.CompletionFloor) {
 							if gate < 0 {
 								gate = sec
+								t.Logf("proof=%t landed=%t fareMatch=%t", r.intent.heroRescue != nil, r.intent.heroRescue != nil && r.intent.heroRescue.landed, r.intent.heroRescue != nil && r.intent.heroRescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]))
 								t.Logf("GATE t=%d script=%t goal=%s quest=%s until=%s cash=%d reserve=%d", sec, r.script != nil, r.intent.Goal, residentSelectedBid(r.intent).Quest, r.intent.Until.Sub(*now), e.char.Gold, w.residentProtectedGold(e))
 								continue
 							}

@@ -771,7 +771,7 @@ func (w *World) startPaidIslandRescue(e *entity, fare time.Time) bool {
 	r, now := e.aiActor.resident, w.now()
 	program := w.aiActors.activityScripts[heroIslandRescuePlan]
 	if program == nil || program.ID != residentHeroIslandRescueScript.ID || w.aiActors.scripts[program.ID] != program ||
-		!now.Before(fare) || !fare.Equal(r.nativeRouteFees[heroEntryFareKey]) || !r.intent.paidHeroWalk(fare) ||
+		!now.Before(fare) || !now.Before(r.nativeRouteFees[heroEntryFareKey]) || !r.intent.paidHeroWalk(fare) ||
 		r.intent.heroReload != nil || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil ||
 		w.aiActors.activeScriptTrials >= 6 || e.aiActor.owner != nil || e.aiActor.retiring || e.assistTask != nil ||
 		e.busy() || e.bus != nil || e.party != nil || e.window != nil || r.returning || !r.livelihoodDue().IsZero() ||
