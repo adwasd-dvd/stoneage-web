@@ -5,6 +5,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"sa/server/internal/battle"
 )
 
 // A staged 70/70 MM starts at home. No tickets, stones, necklaces,
@@ -124,6 +126,78 @@ func TestMarefiaStoneCampaignGuards(t *testing.T) {
 			e.inv[11] = nil
 			if w.stoneCampaignPet(e) != m || !w.socketResidentMarefia(e) || w.hasItem(e, stone) || !w.hasItem(e, 19624) {
 				t.Error("campaign failed a valid exchange")
+			}
+		})
+	})
+}
+
+// A failed hunt can still have a longer hold after the ordinary script
+// cooldown. Do not use this gap to visit the mine or spend another fare.
+func TestMarefiaStoneHuntHold(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("requires script library")
+	}
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Error(err)
+				return
+			}
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			h := w.stoneCampaignTarget(e, m)
+			r := e.aiActor.resident
+			r.lastScript, r.lastScriptUntil = h.Script, w.now().Add(-time.Second)
+			r.scriptExperience = map[string]residentScriptExperience{h.Script: {Until: w.now().Add(time.Minute)}}
+			e.char.Gold = 20000
+			e.inv[10] = w.newItem(g.Items[13070])
+			if !w.stepMarefiaStoneCampaign(e, m) || e.char.Gold != 20000 || w.countItem(e, 13070) != 1 || e.floor != fishingVillage || r.script != nil {
+				t.Error("failed hunt hold did not retain the campaign")
+			}
+			delete(r.scriptExperience, h.Script)
+			if !w.stepMarefiaStoneCampaign(e, m) || e.char.Gold != 20000 || w.hasItem(e, 13070) || e.floor != h.start {
+				t.Error("cleared hold did not resume with the existing fare")
+			}
+		})
+	})
+}
+
+func TestMarefiaStoneCampaignEscape(t *testing.T) {
+	g := testWorldGame(t)
+	h := mmHunts["mm-stone-wind"]
+	runStoneTrial(t, g, 2, h.Floor, h.X, h.Y, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			e.assist.nextEncounter = w.now().Add(10 * time.Second)
+			foe := &battle.Fighter{Slot: battle.EnemySlot(0), Name: "其他敌人", Level: 55, HP: 500, MaxHP: 500}
+			w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+			ft := e.fight
+			ft.room.practiceArea = g.Battle.AreaAt(e.floor, e.x, e.y)
+			if !w.residentEscapesWildEncounter(e, ft) {
+				t.Error("unrelated wild encounter")
+			}
+			foe.Name = g.Battle.Temps[g.Battle.Enemies[h.Enemy].TempNo].Name
+			if w.residentEscapesWildEncounter(e, ft) {
+				t.Error("ignored visible target")
+			}
+			foe.Name = "其他敌人"
+			w.aiActors.petFirstCampaign = false
+			if w.residentEscapesWildEncounter(e, ft) {
+				t.Error("ordinary hunt changed")
+			}
+			w.aiActors.petFirstCampaign = true
+			w.Rules.NoEscapeFloors = append(w.Rules.NoEscapeFloors, e.floor)
+			if w.residentEscapesWildEncounter(e, ft) {
+				t.Error("ignored escape prohibition")
 			}
 		})
 	})

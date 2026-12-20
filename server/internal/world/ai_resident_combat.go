@@ -250,6 +250,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 			return task.travelEncounter(room.practiceArea, training)
 		}
 	}
+	if w.skipStoneEncounter(e, ft) {
+		return true
+	}
 	// The resident is here to catch the named Lv.1, not to train.
 	if w.soloGoldHunt(e, room) && ft.b != nil {
 		return !w.goldHuntTargetPresent(e, ft.b.F[:])

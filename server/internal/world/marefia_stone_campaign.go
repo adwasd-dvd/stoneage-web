@@ -11,9 +11,16 @@ import (
 // The explicit simulation campaign parks its only MM at 70. A normal
 // resident still reserves its last stone and keeps every rejected necklace.
 func (w *World) stoneCampaignPet(e *entity) *Pet {
+	if e == nil || e.busy() {
+		return nil
+	}
+	return w.stoneCampaignTrainee(e)
+}
+
+func (w *World) stoneCampaignTrainee(e *entity) *Pet {
 	if w.aiActors == nil || !isResident(e) || !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || !residentCampaignProfile(e) ||
 		e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.pets == nil || e.inv == nil ||
-		e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.busy() || e.assistTask != nil ||
+		e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.assistTask != nil ||
 		residentHasFreight(e) || e.char.Trans != 0 || e.eventNow(71) || !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) ||
 		kingGateIncomplete(e) || !w.hasItem(e, 19624) {
 		return nil
@@ -23,6 +30,50 @@ func (w *World) stoneCampaignPet(e *entity) *Pet {
 		return nil
 	}
 	return m
+}
+
+// The ordinary solo escape rules have already excluded scripted battles
+// and no-escape floors. Recognize the species by its displayed name alone.
+// Keep fighting a group containing the target, whatever it may drop.
+func (w *World) skipStoneEncounter(e *entity, ft *fight) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || ft.b == nil || ft != e.fight ||
+		len(ft.room.members) != 1 || ft.room.practiceArea == nil || w.game.Battle == nil {
+		return false
+	}
+	m := w.stoneCampaignTrainee(e)
+	if m == nil {
+		return false
+	}
+	h := w.stoneCampaignTarget(e, m)
+	if h.Floor != e.floor || h.X != e.x || h.Y != e.y || ft.room.practiceArea != w.game.Battle.AreaAt(e.floor, e.x, e.y) {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.sharedAssist != nil || r.returning || r.scriptCheckpoint != nil {
+		return false
+	}
+	if run := r.script; run != nil {
+		if run.entryID != h.Script || run.arrival == nil || !run.arrival.at(e) {
+			return false
+		}
+	} else if e.assist.nextEncounter.IsZero() {
+		return false
+	}
+	en := w.game.Battle.Enemies[h.Enemy]
+	if en == nil || w.game.Battle.Temps[en.TempNo] == nil {
+		return false
+	}
+	want := w.game.Battle.Temps[en.TempNo].Name
+	seen := false
+	for _, foe := range ft.b.F {
+		if foe != nil && foe.Enemy() {
+			if foe.Name == "" || foe.Name == want {
+				return false
+			}
+			seen = true
+		}
+	}
+	return seen
 }
 
 // Only the reward of this exact exchange may be discarded. Native mixed
@@ -89,8 +140,14 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 	if w.countItem(e, h.Item) >= want {
 		return w.stoneCampaignRecall(e)
 	}
+	// Prioritize field rations when drops fill the bag. A hunter with a
+	// healing spirit would otherwise carry meals home and stop early.
+	if w.freeBagSlots(e) < 9 && w.belowEncounterHP(e, 95) &&
+		w.recoverWithAssist(e, fieldRecovery{medicine: true, healHP: 95, petHP: 95}) {
+		return true
+	}
 	if w.freeBagSlots(e) < 3 {
-		if w.packMarefiaSupplies(e, 5) || w.discardResidentOverflow(e, true) {
+		if w.packMarefiaSupplies(e, 5) || w.mmSupplyRoom(e) || w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e) {
 			return true
 		}
 		// Native combat assigns up to three loot items to a player.
@@ -98,9 +155,10 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 			return w.stoneCampaignRecall(e)
 		}
 	}
-	if w.belowEncounterHP(e, 75) {
+	_, maxMP := w.maxHPMP(e)
+	if w.belowEncounterHP(e, 85) || e.char.MP >= 0 && e.char.MP*4 < maxMP && trainingBottles(w, e) > 0 {
 		care := basicResidentFieldRecovery()
-		care.healHP, care.petHP = 75, 75
+		care.healHP, care.petHP = 85, 85
 		return w.recoverWithAssist(e, care) || w.stoneCampaignRecall(e)
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
@@ -121,7 +179,14 @@ func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
-	if now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) {
+	// A fruitless first dozen encounters can leave a hold longer than
+	// the ordinary repeat delay, even if the later batch earned stones.
+	// Keep the current objective without buying a ticket during the hold.
+	last := r.scriptExperience[h.Script]
+	area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y)
+	if now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) ||
+		!last.Useful && now.Before(last.Until) || w.residentScriptOnHold(h.Script, h.start) ||
+		area != nil && (w.residentDownBlocked(e, area.Index) || w.residentRecentTrainingDanger(e, r.training.known[area.Index])) {
 		e.aiActor.goal = "满石专训 · 等待猎场路线冷却"
 		return true
 	}
@@ -191,6 +256,78 @@ func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
 	return true
 }
 
+// A bow can be a real upgrade over the combined spear and shield, but
+// the normal one-slot preview rejects it while the shield is equipped.
+// Preview both changes together, keeping the old gear in the bag.
+func (w *World) stoneCampaignBow(e *entity) bool {
+	const arm, off = data.SlotArm, data.SlotShield
+	if w.freeBagSlots(e) < 4 || w.finalMarefiaReady(e) {
+		return false
+	}
+	shield := e.inv[off]
+	at, bag := *e, *e.inv
+	at.inv = &bag
+	space := -1
+	if shield != nil {
+		if shield.QuestReward || shield.Merged || residentReservesQuestItem(e, shield.ID) {
+			return false
+		}
+		for i := data.EquipSlots; i < len(bag); i++ {
+			if bag[i] == nil {
+				space = i
+				break
+			}
+		}
+		if space < 0 {
+			return false
+		}
+		bag[off], bag[space] = nil, shield
+	}
+	for i := data.EquipSlots; i < len(bag); i++ {
+		it := bag[i]
+		if it == nil || it.QuestReward || it.Merged || it.ID != 24139 && it.ID != 24140 {
+			continue
+		}
+		target, gain, _ := w.residentLootUpgrade(&at, it)
+		if target != arm || gain < w.residentItemValue(shield)+5 {
+			continue
+		}
+		bag[i], bag[arm] = bag[arm], it
+		magic, cost := w.equipMagic(&at, arm)
+		if !recoverySpirit(magic) || cost != 0 {
+			return false
+		}
+		if shield != nil {
+			e.inv[off], e.inv[space] = nil, shield
+			w.equipChanged(e, shield, nil)
+		}
+		w.ItemMoveLocked(e, i)
+		w.recordAIProfile(e.aiActor, "装备", "灵石狩猎改用已有的免气回复弓，保留原装备")
+		w.saveAIActor(e)
+		return true
+	}
+	return false
+}
+
+// A full-strength escort can still exhaust all MP in the first few
+// encounters. Buy ordinary energy medicine only when a healing spirit
+// can use it, retaining the fare and room for loot.
+func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
+	if !w.residentHasHealingSpirit(e) {
+		return residentSupplyPurchase{}
+	}
+	budget := w.residentDiscretionaryGold(e) - 7500
+	need := min(2-trainingBottles(w, e), w.freeBagSlots(e)-10)
+	if need <= 0 || budget <= 0 {
+		return residentSupplyPurchase{}
+	}
+	o := w.energySupplyOffer(e, fishingClinic, budget, 80, 10)
+	if o.shop != nil {
+		o.count = min(need, budget/o.good.price)
+	}
+	return o
+}
+
 func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 	if m == nil || w.stoneCampaignPet(e) != m {
 		return false
@@ -219,7 +356,7 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 	}
 	c := w.fishingResidentCircuit()
 	_, mp := w.maxHPMP(e)
-	needCare := w.belowEncounterHP(e, 75) || e.char.MP*2 < mp
+	needCare := w.belowEncounterHP(e, 85) || e.char.MP >= 0 && e.char.MP*4 < 3*mp
 	switch e.floor {
 	case h.Floor:
 		return w.stoneCampaignField(e, m, h)
@@ -241,6 +378,10 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 		return w.sellResidentSupplyOffer(e, offer)
 	case fishingClinic:
 		if !needCare {
+			if o := w.stoneCampaignSupply(e); o.shop != nil {
+				e.aiActor.goal = "满石专训 · 补充气力药"
+				return w.stepSouthPurchase(e, o)
+			}
 			w.walkAIResident(e, c.leaveClinic[r.doorOffset])
 		} else if !c.nurse.reached(e.x, e.y) {
 			w.walkAIResident(e, c.nurse)
@@ -253,7 +394,7 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 		}
 		return true
 	case fishingVillage:
-		if w.packMarefiaSupplies(e, 6) {
+		if w.packMarefiaSupplies(e, 12) || w.mmSupplyRoom(e) || w.stoneCampaignBow(e) {
 			return true
 		}
 		if w.hasItem(e, h.Item) {
@@ -268,7 +409,7 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 			w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
 			return true
 		}
-		if needCare {
+		if needCare || w.stoneCampaignSupply(e).shop != nil {
 			w.walkAIResident(e, c.enterClinic[r.doorOffset])
 			return true
 		}
