@@ -408,3 +408,83 @@ func TestPlayerMMGoalJourneys(t *testing.T) {
 		})
 	}
 }
+
+// Supply XP and travel directly. Each cap still requires the native
+// dialogue. A single full-stone session stops at 70 until its final
+// missing point is actually earned with the player's consent.
+func TestPlayerMMCapSequence(t *testing.T) {
+	for _, template := range []int{transPetRebel, transPetRebl2} {
+		w, db, g := setup(t)
+		grandma := findNPC(t, w, "ExChangeMan", "king/event69_7")
+		c, _ := claimGrowthSpirit(t, w, db, g, grandma, template)
+		id := int(c.ID)
+		floors := []int{1000, 1400, 1200, 5542, 4000, 20301, 3300, 21201, 20105, 6000, 31901, 30703, 31201, 40}
+		if template == transPetRebl2 {
+			floors[0], floors[1], floors[3] = 3000, 3400, 5577
+		}
+		var task *playerAssistTask
+		w.Do(func() {
+			e := w.players[id]
+			e.char.HP = w.stats(e).MaxHP
+			e.pets.Pets[0].Alloc = [4]int{50, 50, 49, 50}
+			task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: mmFull})
+			if task != nil {
+				w.pausePlayerAssistTask(e, "fixture")
+			}
+		})
+		if task == nil {
+			t.Fatal("no full-stone goal")
+		}
+		for i, floor := range append(floors, 40) {
+			x, y, d := petTalkSpot(t, g, floor)
+			level := min(10+5*i, 79)
+			var token string
+			w.Do(func() {
+				e, m := w.players[id], task.mm.pet
+				for m.Level < level {
+					if w.petGainExp(e, m, g.Battle.NextLevelExp(m.Level)-m.Exp) != 1 {
+						t.Errorf("unexpected cap %d before level %d", m.LimitLevel, level)
+						return
+					}
+				}
+				e.char.HP = w.stats(e).MaxHP
+				w.healPets(e)
+				w.placeOnFloor(e, floor, x, y, d)
+				if level == 70 {
+					w.addItem(e.inv, w.newItem(g.Items[19629]))
+				}
+				w.resumePlayerAssistTask(e, task, "arrived")
+				w.advanceAssistTask(e, task)
+				if level == 70 {
+					if task.reason != mmConsent || m.LimitLevel != 70 || m.Alloc[2] != 49 {
+						t.Error("raised cap before feeding")
+					}
+					token = task.ticketPrompt
+				}
+			})
+			if token != "" {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "mm-confirm", ID: mmFull, RouteHash: token})
+			}
+			w.Do(func() {
+				e, m := w.players[id], task.mm.pet
+				if level == 70 && m.LimitLevel == 70 {
+					w.advanceAssistTask(e, task)
+				}
+				if m.LimitLevel != min(79, level+5) || e.pets.Pets[0] != m || e.char.Trans != 0 {
+					t.Errorf("template %d level %d: %s", template, level, task.detail)
+					return
+				}
+				if level == 79 {
+					if task.state != "done" || m.Alloc != [4]int{50, 50, 50, 50} || w.countItem(e, 19688) != 3 {
+						t.Error("incomplete goal")
+					}
+				} else {
+					w.pausePlayerAssistTask(e, "fixture")
+				}
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("cap sequence interrupted")
+			}
+		}
+	}
+}
