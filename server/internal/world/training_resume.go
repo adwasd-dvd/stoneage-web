@@ -15,13 +15,13 @@ type trioResume struct {
 	Until               time.Time
 }
 
-func (w *World) freeForTrio(e *entity) bool {
+func (w *World) freeForPairTraining(e *entity, id string) bool {
 	r := e.aiActor.resident
 	return !e.aiActor.retiring && !e.aiActor.sparring && e.aiActor.owner == nil &&
 		e.party == nil && !residentHasFreight(e) && e.bus == nil && r.scriptCheckpoint == nil && r.script == nil &&
 		r.trainingRoute == nil && !r.returning && r.nativeRouteID == "" && r.practicePet == nil && r.abuPracticePet == nil &&
 		r.intent.heroDeparture == nil && r.intent.heroFeather == nil && w.residentTripCommitment(e) == "" &&
-		!w.residentWorkResumePending(e) && !w.residentWorkBlocked(e, residentBid{Goal: "pet", Script: trioTrainingID})
+		!w.residentWorkResumePending(e) && !w.residentWorkBlocked(e, residentBid{Goal: "pet", Script: id})
 }
 
 func (w *World) trainingResume(e *entity, pets string) *trioResume {
@@ -30,7 +30,7 @@ func (w *World) trainingResume(e *entity, pets string) *trioResume {
 	if run == nil {
 		return r.trio
 	}
-	if run.id != trioTrainingID || run.entity != e || e.assistTask != run.task || run.task == nil || run.task.after != nil || !w.freeForTrio(e) {
+	if run.id != trioTrainingID || run.entity != e || e.assistTask != run.task || run.task == nil || run.task.after != nil || !w.freeForPairTraining(e, trioTrainingID) {
 		return nil
 	}
 	t := e.soloTraining()
@@ -50,7 +50,7 @@ func (w *World) resumeTrio(e *entity) bool {
 	r.trio = nil
 	if cp == nil || !w.now().Before(cp.Until) || cp.Character != e.char.ID || cp.Floor != e.floor || cp.Level != e.char.Level || cp.Trans != e.char.Trans ||
 		cp.Pets != sha256.Sum256([]byte(e.pets.String())) ||
-		!w.freeForTrio(e) || r.sharedAssist != nil || e.assistTask != nil || e.busy() ||
+		!w.freeForPairTraining(e, trioTrainingID) || r.sharedAssist != nil || e.assistTask != nil || e.busy() ||
 		w.aiActors == nil || !w.aiActors.expeditions || !w.aiActors.adaptiveTraining {
 		return false
 	}
