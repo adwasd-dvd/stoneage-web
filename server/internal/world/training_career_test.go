@@ -176,7 +176,7 @@ func TestTrainingCatalog(t *testing.T) {
 	next := 1
 	seen := map[string]bool{}
 	for i, r := range refs[1:] {
-		if seen[r.ID] || r.Level != next || r.Until <= r.Level || playerTrainingID(residentTrainingDestination{campaign: true, stage: i + 1}) != r.ID {
+		if seen[r.ID] || r.Level != next || r.Until <= r.Level || r.Until-r.Level > 22 || playerTrainingID(residentTrainingDestination{campaign: true, stage: i + 1}) != r.ID {
 			t.Fatal(r)
 		}
 		seen[r.ID] = true
@@ -249,6 +249,11 @@ func TestTrainingLoyaltyGate(t *testing.T) {
 		task := &playerAssistTask{training: &playerAssistTraining{destination: residentTrainingDestination{campaign: true}}}
 		if w.stepTrainingKit(e, task) || !task.training.clinic || e.char.Gold != 10000 {
 			t.Error("low loyalty should route to the clinic without paying remotely")
+		}
+		e.char.Charm = 100
+		pet.VariableAI = -10000
+		if w.residentLoyaltyCharmPet(e) != nil || e.char.Gold != 10000 {
+			t.Error("charm cap must stop further stylist visits")
 		}
 	})
 }

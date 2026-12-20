@@ -22,7 +22,14 @@ func (w *World) trainingCampaignStop(e *entity, d residentTrainingDestination) t
 					gap = 7
 				}
 				mob := w.residentAreaMonsterLevel(e, w.trainingTransportArea(landing))
-				if mob > e.char.Level-gap && w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(chosen), 18, 5) {
+				// When the previous area has fallen below half yield, prefer
+				// an unlocked, safe stop close to our own level. Do not jump
+				// to a much stronger group just to retire a slow route.
+				maxGap, minYield := 18, 5
+				if e.char.Level >= 114 && mob <= e.char.Level+8 {
+					maxGap, minYield = 12, 50
+				}
+				if mob > e.char.Level-gap && w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(chosen), maxGap, minYield) {
 					continue
 				}
 			}

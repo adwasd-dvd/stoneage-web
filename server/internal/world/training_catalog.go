@@ -26,7 +26,7 @@ func trainingStage(i int) TrainingFact {
 	}
 	text := fmt.Sprintf("从渔村练级传送员出发，地图 %d。到 %d 级停止。", stop.floor, until)
 	if stop.event != 0 {
-		text += "需已完成成人礼。无成人礼时全自动会留在可用区域。"
+		text += "需已完成成人礼。全自动会跳过未解锁地点，无适级区时暂停。"
 	}
 	return TrainingFact{fmt.Sprintf("fishing-training-zone-%d", stop.encounter), fmt.Sprintf("%d–%d 级 · %s", stop.level, until-1, stop.name), text, stop.level, until}
 }
@@ -34,6 +34,7 @@ func trainingStage(i int) TrainingFact {
 func fullTraining() TrainingFact {
 	return TrainingFact{trainingCampaignID, "渔村传送练级 1–140", "单人从渔村出发，按等级换区，140 级结束。用渔村记录点免费回村，留一枚羽毛备用。可授权回诊，宠物与装备由玩家决定。", 1, 140}
 }
+
 func TrainingReferences() []TrainingFact {
 	out := []TrainingFact{fullTraining()}
 	for i := range trainingTransportStops {

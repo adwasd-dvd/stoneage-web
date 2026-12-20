@@ -1347,11 +1347,16 @@ func (w *World) aiBattleCommands(e *entity) {
 		// a withdrawal that must record danger against this loadout.
 		crowded := enemies > 2 && player.Level >= 45
 		exposed := enemies > 1 && (incoming*2 >= player.HP || petMayFall)
-		if adaptivePvE && !withdrawFromTraining && !canFinish && (crowded || exposed) &&
+		if adaptivePvE && !withdrawFromTraining && !canFinish &&
 			e.soloTraining() != nil && ft.room.practiceArea != nil && protected < 0 &&
 			ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 &&
 			!slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
-			escapeTravel = true
+			// A training pet can lose its entire health bar to two
+			// comparable endgame opponents focusing the same slot.
+			peer := player.Level >= 114 && target >= 0 && ft.b.F[target].Level >= player.Level-8
+			if crowded || exposed || peer && enemies > 1 {
+				escapeTravel = true
+			}
 		}
 		// Never clear escorts with ordinary attacks. Both a player's combo
 		// and a queued pet hit can retarget the wanted guardian.
@@ -1463,6 +1468,11 @@ func (w *World) aiBattleCommands(e *entity) {
 			canRemoveThreat = petMayFall && petReliable && residentPetCanAttackToRemoveThreat(ft, player, pet, target)
 			protectPet = receivingCare && (petMayFall || pet.HP*5 < pet.MaxHP*2) ||
 				!canFinish && petMayFall && !canRemoveThreat
+		}
+		if adaptivePvE && e.soloTraining() != nil && player.Level >= 114 && target >= 0 &&
+			ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 && ft.room.practiceArea != nil &&
+			ft.b.F[target].Level >= player.Level-8 && pet.HP < pet.MaxHP*3/4 && !canRemoveThreat {
+			protectPet = true
 		}
 		// Quest trainees need to survive to earn XP. Keep them guarding and
 		// let the normal healing-skill check below decide when to intervene.
