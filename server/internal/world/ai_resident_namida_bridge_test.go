@@ -6,6 +6,26 @@ import (
 	"time"
 )
 
+// The three Namida routes share a guarded bridge. Level alone is not
+// enough to survive the native challenge, even with wild encounters off.
+func prepareNamidaTeam(w *World, e *entity, pet *Pet) {
+	w.rnd = rand.New(rand.NewPCG(2545, 1))
+	e.char.Vital, e.char.Str, e.char.Tgh = 60, 60, 40
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	pet.Vital, pet.Str, pet.Tgh = 7500, 7500, 5200
+	pet.HP = w.petMaxHP(pet)
+}
+
+func stepNamidaTrip(w *World, e *entity) bool {
+	if e.fight == nil {
+		return w.travelAIResident(e)
+	}
+	room := e.fight.room
+	w.aiBattleCommands(e)
+	w.tryResolve(room)
+	return true
+}
+
 func TestResidentNamidaBridge(t *testing.T) {
 	for _, ready := range []bool{true, false} {
 		name := "unready"
@@ -23,15 +43,11 @@ func TestResidentNamidaBridge(t *testing.T) {
 				w.EnableAIResidentExpeditions()
 				p := w.aiActors.profiles[aiCompanionProfiles]
 				e := w.placeAIActor(p, 200, 479, 503)
-				e.char.Level, e.char.Charm, e.char.Vital, e.char.Str, e.char.Tgh = 55, 100, 70, 75, 45
-				e.char.HP, e.char.MP = w.maxHPMP(e)
-				e.noenemy = 1
+				e.char.Level, e.char.Charm, e.noenemy = 49, 100, 1
 				w.addItem(e.inv, w.newItem(game.Items[2422]))
-				w.rnd = rand.New(rand.NewPCG(2545, 1))
 				pet := w.petAt(e, e.pets.Battle)
 				pet.Level, pet.VariableAI = 45, 10000
-				pet.Vital, pet.Str, pet.Tgh = 9000, 9000, 6500
-				pet.HP = w.petMaxHP(pet)
+				prepareNamidaTeam(w, e, pet)
 				if !ready {
 					e.char.HP = 1
 				}
@@ -67,9 +83,7 @@ func TestResidentNamidaBridge(t *testing.T) {
 					return
 				}
 				for n := 0; n < 60 && e.fight != nil; n++ {
-					room := e.fight.room
-					w.aiBattleCommands(e)
-					w.tryResolve(room)
+					stepNamidaTrip(w, e)
 				}
 				if e.fight != nil || !guard.hidden() {
 					t.Error("guard not defeated")
@@ -83,7 +97,6 @@ func TestResidentNamidaBridge(t *testing.T) {
 				if r.nativeRouteStep != cross+1 || !nativeRouteWaypoint(route.Steps[cross]).reached(e.x, e.y) {
 					t.Errorf("did not resume at south bank (%d,%d), step %d", e.x, e.y, r.nativeRouteStep)
 				}
-
 			})
 		})
 	}
