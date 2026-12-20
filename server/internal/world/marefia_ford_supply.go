@@ -270,7 +270,7 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 		return nil
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp {
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP >= 0 && e.char.MP*2 < mp {
 		return nil
 	}
 	if fordStockCap(q.cap) {

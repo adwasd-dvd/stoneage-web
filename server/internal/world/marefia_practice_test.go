@@ -2406,6 +2406,30 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("repeat Kalu", step, hint)
 		}
 	})
+	// As a player would, stack identical meat drops before restocking.
+	for range data.ItemSlots {
+		from, to := -1, -1
+		w.Do(func() {
+			e := w.players[id]
+			limit := w.inventoryPileLimit(e)
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				item := e.inv[i]
+				if item == nil || item.ID != 1247 && item.ID != 1248 || !g.Items[item.ID].CanPile || item.count() >= limit {
+					continue
+				}
+				for j := data.EquipSlots; j < i; j++ {
+					if prev := e.inv[j]; prev != nil && prev.ID == item.ID && prev.count() < limit {
+						from, to = i, j
+						return
+					}
+				}
+			}
+		})
+		if from < 0 {
+			break
+		}
+		w.ItemMove(id, from, to)
+	}
 	w.Do(func() {
 		e := w.players[id]
 		w.Rules.EncounterRate = 0
@@ -2426,7 +2450,8 @@ func testFirstPractice(t *testing.T, walk bool) {
 			}
 		}
 		ticketGuard = e.inv[slot].dropGuard()
-		for range 14 {
+		// Refill to the planned supply, counting unused bottles from the last leg.
+		for range max(0, 14-w.countItem(e, 1506)) {
 			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
 				t.Error("stock")
 				return

@@ -167,7 +167,7 @@ func (w *World) shinzoLeg(e *entity) string {
 			}
 		}
 		boss := w.shinzoNPC(30605)
-		if boss == nil || !w.npcEnemyValid(boss) || w.guardAttackRisk(e, boss, boss.name) != "" {
+		if boss == nil || !w.npcEnemyValid(boss) || !w.shinzoFormationReady(e, boss) {
 			return ""
 		}
 		if active {
@@ -331,6 +331,9 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 			w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
 			return e.x != x || e.y != y
 		}
+		if e.floor == 30605 && w.assembleShinzo(e, n) {
+			return true
+		}
 		return w.talkShinzo(e, n)
 	}
 	// Rejoin an interrupted walk at the next exit on the current floor.
@@ -374,7 +377,7 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		if w.belowEncounterHP(e, 65) || !w.npcEnemyValid(n) || w.npcEnemyBusy(n) {
 			return false
 		}
-		if why := w.guardAttackRisk(e, n, n.name); why != "" {
+		if why := w.guardAttackRisk(e, n, n.name); why != "" && !w.shinzoFormationReady(e, n) {
 			w.recordAIProfile(e.aiActor, "暂缓挑战", why)
 			return false
 		}

@@ -147,6 +147,9 @@ func (w *World) checkBlessingPair(e *entity, run *residentScriptRun, previewRemo
 	slot := e.pets.Battle
 	p := w.petAt(e, slot)
 	m := w.marefia(e, p.Trans)
+	if w.needsCampaignStones(e, m) {
+		return nil
+	}
 	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) ||
 		p.KatanCatch || p.LimitLevel > 0 || p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) ||
 		m.HP <= 0 || m.incubating() {

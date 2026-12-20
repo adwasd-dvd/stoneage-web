@@ -174,6 +174,15 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 	if program.ID == mmKatanFromCamp && r.lastScript == mmKatanApproach && now.Before(r.followUpUntil) && e.floor == fishingOutskirts && residentPetTrailAnchor.reached(e.x, e.y) {
 		booked = true
 	}
+	// The transfer ended at the entrance to the free local walk.
+	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) && program.ID == mmKaluWalk && r.lastScript == mmKaluTransfer && now.Before(r.lastScriptUntil) && e.floor == 4000 && e.x == 66 && e.y == 55 {
+		booked = true
+	}
+	// Keep the free walk after an already paid Miranda flight even if
+	// the bus landed before the previous walk's trial cooldown expired.
+	if program.ID == mmAirportWalk && e.floor == 5543 && r.lastScript == flightStop && now.Before(r.nativeRouteFees[mmAirportFare]) && w.marefiaRouteReady(e, mmAirportWalk, 5543, 5542) {
+		booked = true
+	}
 	if program.ID == airlineFishSam && w.katanConnectionReady(e) {
 		booked = true
 	}

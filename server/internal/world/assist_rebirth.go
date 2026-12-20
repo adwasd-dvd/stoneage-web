@@ -173,6 +173,18 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 		goal := nativeRouteWaypoint(leg)
 		var checkpoints []activities.Point
 		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+			// The west entrance is behind a same-floor WarpMan, not a
+			// walkable continuation of the two approach checkpoints.
+			if e.floor == 300 && leg.To == 30701 {
+				gate := aiWaypoint{x: 117, y: 171}
+				if gate.reached(e.x, e.y) || len(w.aiResidentPath(e, gate)) > 0 {
+					step.Target = activities.Route{Floor: 300, At: activities.Point{118, 171}, To: 300, Action: "gate"}
+					if w.mmDoorKeeper() == nil || !w.passCheck(e, mmDoorFree) || e.party != nil {
+						step.Blocked = mmDoorAdvice
+					}
+					return step, true
+				}
+			}
 			for j := i - 1; j >= 0 && route.Steps[j].Floor == e.floor && route.Steps[j].Action == activities.RouteWalk; j-- {
 				checkpoints = append(checkpoints, route.Steps[j].At)
 			}

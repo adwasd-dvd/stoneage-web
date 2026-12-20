@@ -589,6 +589,17 @@ export function relatedScriptChoices(id, catalog, sixthRescue) {
   const choices = garden ? [garden] : preparationLinks.get(id);
   if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
   const links = rebirthChoices(id, catalog);
+  const available = target => catalog.some(row => row.id === target && !referenceOnly(row));
+  // Navigation only. Even reaching the king must never confirm a handover.
+  if (available(id)) {
+    if (["fishing-training-trio-140", "fishing-training-140", "fishing-training-pets-140"].includes(id) &&
+        available("quest:adult-rite")) {
+      links.push({ target: "quest:adult-rite", label: "练级后 · 查看成人礼，领仪玉前留 15 格" });
+    }
+    if (["quest:elemental-caves", "native-dark-rebirth", "native-character-rebirth"].includes(id) && available("shinzo-grandfather")) {
+      links.push({ target: "shinzo-grandfather", label: "先领 MM 再转宠 · 查看找新藏，人物转生会回到 1 级" });
+    }
+  }
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
       sixthRescue?.script === "quest:hero-island-rescue" && catalog.some(row => row.id === sixthRescue.script && row.native)) {
     links.push({ target: sixthRescue.script, label: sixthRescue.hint });

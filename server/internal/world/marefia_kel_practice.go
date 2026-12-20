@@ -98,7 +98,7 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, mmKelReturn, 1000, 10103) {
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP >= 0 && e.char.MP*2 < mp || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, mmKelReturn, 1000, 10103) {
 		return nil, ""
 	}
 	at := *e

@@ -101,6 +101,16 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		}
 		return false
 	}
+	if has("MM", "玛蕾菲雅", "玛雷菲雅", "mm") && has("交易", "转手", "买来", "买的", "换主人", "购买", "买MM", "买 MM") {
+		return []residentGuideExcerpt{{Title: "MM 交易与转宠", Text: "当面交易后 MM 归买家，保留等级与成长点。买家转宠还须达到 80 级，完成成人礼、找新藏和祖母领宠。只做四洞不能代替后两项。" + petRebirthNext}}
+	}
+	if has("满级以后", "满级之后", "140级以后", "140级之后", "140 级以后", "140 级之后", "成人礼到MM", "成人礼到 MM") {
+		return []residentGuideExcerpt{
+			rebirthGuide[0], rebirthGuide[1],
+			{Title: "03 领 MM 和培养", Text: petRebirthStart + "给祖母的奖励留一个宠位和一个道具位。一代 10 级先去萨姆吉尔，15 级卡坦，20 级柯尔克。放出对话后收回，复查等级上限。灵石交给渔村祖母镶项链，再给 MM 使用。" + mmStoneRule},
+			{Title: "04 先转宠再转人", Text: "带一只满石 79 级 MM 走漆黑，西吉鲁（118,171）找守门人。先在精灵王处选要转的 80 级以上宠，核对名字再确认。交出 MM 后，另行核对人物转生和守护兽，转生者回到 1 级。只转人时，先寄放 MM。"},
+		}
+	}
 	// Match explicit character subjects, or a character stage preceding
 	// a pet prerequisite. A later bare 转生 can still refer to the pet.
 	petAt := len(text)

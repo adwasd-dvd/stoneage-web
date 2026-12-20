@@ -1015,7 +1015,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				_, q := w.mmFordSupplyEntry(e)
 				reason = q.description()
 			case mmAirportFeather:
-				reason = "使用已有福尔德单人羽毛，带一代 MM 前往乘机点"
+				reason = "使用已有福尔德羽毛，带一代 MM 前往乘机点"
 			case flightStop:
 				reason = "带一代 MM 从福村前往奇努伊乘机点"
 			case mmAirportFare:
@@ -1184,7 +1184,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 						bid.practiceFeather = e.inv[i]
 					}
 				} else if leg == mmAirportFeather {
-					if i := w.airportFeatherSlot(e); i >= 0 {
+					if i := w.mirandaDepartureSlot(e); i >= 0 {
 						bid.practiceFeather = e.inv[i]
 					}
 				}

@@ -5535,3 +5535,16 @@ test("pressing manual blocks expiry even if release never becomes a click", t =>
     assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: action }]);
   }
 });
+
+test("training, adulthood and MM links only inspect available scripts", () => {
+  const catalog = ["quest:adult-rite", "fishing-training-trio-140", "native-character-rebirth", "shinzo-grandfather"].map(id => ({ id, native: true }));
+  const links = i => relatedScriptChoices(catalog[i].id, catalog);
+  assert.equal(links(1)[0].target, catalog[0].id);
+  assert.match(links(1)[0].label, /15 格/);
+  assert.equal(links(2)[0].target, catalog[3].id);
+  assert.match(links(2)[0].label, /1 级/);
+  assert.ok(relatedScriptChoices("quest:elemental-caves", [...catalog, { id: "quest:elemental-caves", native: true }]).some(link => link.target === "shinzo-grandfather"));
+  catalog[3].reason = "尚未开放给真人";
+  assert.deepEqual(links(2), []);
+  assert.deepEqual(relatedScriptChoices(catalog[1].id, catalog.slice(1)), []);
+});

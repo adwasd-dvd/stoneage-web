@@ -85,6 +85,7 @@ type aiActorRoster struct {
 	expeditions                                           bool
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
+	petFirstCampaign                                      bool
 	goalSegments                                          bool
 	petSwap                                               bool // residents use the assist's automatic pet swap (#623)
 	residentRescue                                        bool
@@ -1272,11 +1273,11 @@ func (w *World) aiBattleCommands(e *entity) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 && p.resident.marlon == nil && p.resident.doctorFirst == nil {
 				backup = guardian
-				if backup < 0 {
+				if backup < 0 && !w.reserveMilestonePetSlot(e) {
 					backup = w.residentBackupCaptureTarget(e, player)
 				}
 			}
-			if baby < 0 && backup < 0 {
+			if baby < 0 && backup < 0 && !w.reserveMilestonePetSlot(e) {
 				baby = w.residentBabyTarget(e, player)
 			}
 		}

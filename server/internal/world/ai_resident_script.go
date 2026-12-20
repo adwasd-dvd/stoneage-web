@@ -738,6 +738,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 		for _, entry := range program.Entries {
 			if e.floor == entry.Floor {
 				if !w.residentScriptTripReady(e, program) {
+					if why := w.mmDoorBlock(e, program.ID); why != "" {
+						return why
+					}
 					if residentDepositSpecies(program) != "" {
 						return "没有可寄放的同名闲置宠物，或仓库、预算不足。"
 					}
