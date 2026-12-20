@@ -394,6 +394,14 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 					t.Error("unexpected rebirth")
 				}
 			}
+			if stage == 4 && !markers["mm"] && sec >= 70000 {
+				t.Error("no MM within the initial acquisition window", last)
+				return
+			}
+			if stage == 4 && markers["mm79"] && !markers["pet-trans"] && sec-lastProgress > 50000 {
+				t.Error("no blessing after the verified MM79 checkpoint", last)
+				return
+			}
 			if stage == 4 && mm == 0 && sec%600 == 0 {
 				other := w.aiActors.profiles[aiCompanionProfiles+1].entity
 				if other != nil {
