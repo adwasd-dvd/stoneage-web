@@ -142,6 +142,9 @@ func (w *World) assistHandoffs(e *entity) []proto.AssistHandoff {
 	if id, hint := w.doctorJourney(e); hint != "" {
 		out = append(out, proto.AssistHandoff{Group: "doctor", Script: id, Hint: hint})
 	}
+	if id, hint := w.mmStoneHandoff(e); hint != "" {
+		out = append(out, proto.AssistHandoff{Group: "marefia-stones", Script: id, Hint: hint})
+	}
 	if id, hint := w.marefiaJourney(e); hint != "" {
 		out = append(out, proto.AssistHandoff{Group: "marefia", Script: id, Hint: hint})
 	}

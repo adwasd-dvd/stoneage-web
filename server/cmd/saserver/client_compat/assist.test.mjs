@@ -4868,6 +4868,18 @@ test("MM journey offers only the live native step, including stops without a run
   assert.ok(!taskChoices(rows).some(g => g.handoff === "marefia"));
 });
 
+test("MM stone training is optional and exposes only the current native leg", () => {
+  const rows = [{id:"mm-stone-earth", native:true}, {id:"local"}];
+  const pick = script => taskChoices(rows, [{group:"marefia-stones", script, hint:"核对成长项链"}]).find(g => g.handoff === "marefia-stones");
+  assert.equal(pick("").title, "MM · 满石培养");
+  assert.deepEqual([...pick("mm-stone-earth").choices.keys()], ["mm-stone-earth"]);
+  for (const id of ["", "local", "missing"]) {
+    assert.equal(pick(id).target, "");
+    assert.equal(pick(id).choices.size, 0);
+    assert.match(pick(id).hint, /核对成长项链/);
+  }
+});
+
 test("MM refreshes on fare payment and disband even if landing preceded disband", async () => {
   const main = readFileSync(join(modules, "main.js"), "utf8");
   assert.ok(main.includes('c.on("PartyResult", (m) => { if (m.ok) assist.questProgressChanged(m);'));
@@ -5534,4 +5546,17 @@ test("pressing manual blocks expiry even if release never becomes a click", t =>
     assert.equal(assist.guardBar.hidden, true);
     assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: action }]);
   }
+});
+
+test("training, adulthood and MM links only inspect available scripts", () => {
+  const catalog = ["quest:adult-rite", "fishing-training-trio-140", "native-character-rebirth", "shinzo-grandfather"].map(id => ({ id, native: true }));
+  const links = i => relatedScriptChoices(catalog[i].id, catalog);
+  assert.equal(links(1)[0].target, catalog[0].id);
+  assert.match(links(1)[0].label, /15 格/);
+  assert.equal(links(2)[0].target, catalog[3].id);
+  assert.match(links(2)[0].label, /1 级/);
+  assert.ok(relatedScriptChoices("quest:elemental-caves", [...catalog, { id: "quest:elemental-caves", native: true }]).some(link => link.target === "shinzo-grandfather"));
+  catalog[3].reason = "尚未开放给真人";
+  assert.deepEqual(links(2), []);
+  assert.deepEqual(relatedScriptChoices(catalog[1].id, catalog.slice(1)), []);
 });

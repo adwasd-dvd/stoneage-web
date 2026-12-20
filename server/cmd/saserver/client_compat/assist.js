@@ -589,6 +589,17 @@ export function relatedScriptChoices(id, catalog, sixthRescue) {
   const choices = garden ? [garden] : preparationLinks.get(id);
   if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
   const links = rebirthChoices(id, catalog);
+  const available = target => catalog.some(row => row.id === target && !referenceOnly(row));
+  // Navigation only. Even reaching the king must never confirm a handover.
+  if (available(id)) {
+    if (["fishing-training-trio-140", "fishing-training-140", "fishing-training-pets-140"].includes(id) &&
+        available("quest:adult-rite")) {
+      links.push({ target: "quest:adult-rite", label: "练级后 · 查看成人礼，领仪玉前留 15 格" });
+    }
+    if (["quest:elemental-caves", "native-dark-rebirth", "native-character-rebirth"].includes(id) && available("shinzo-grandfather")) {
+      links.push({ target: "shinzo-grandfather", label: "先领 MM 再转宠 · 查看找新藏，人物转生会回到 1 级" });
+    }
+  }
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
       sixthRescue?.script === "quest:hero-island-rescue" && catalog.some(row => row.id === sixthRescue.script && row.native)) {
     links.push({ target: sixthRescue.script, label: sixthRescue.hint });
@@ -1006,7 +1017,7 @@ function northIslandChoices(catalog) {
   return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
 }
 
-const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
+const journeys = new Map([["marefia", "MM"], ["marefia-stones", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
@@ -1064,7 +1075,7 @@ export function taskChoices(catalog, handoffs = []) {
   for (const [key, name] of journeys) {
     const journey = handoffs.find(h => h.group === key);
     if (!journey) continue;
-    const title = name + " · 按进度继续";
+    const title = key === "marefia-stones" ? "MM · 满石培养" : name + " · 按进度继续";
     const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
     const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
     const choices = new Map(target ? [[target, "下一步"]] : []);
