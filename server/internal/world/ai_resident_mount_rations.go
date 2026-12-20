@@ -43,8 +43,12 @@ func (w *World) campSupplyPet(e *entity, forSale bool) *Pet {
 }
 
 func (w *World) campSupplyOffer(e *entity, pet *Pet) residentSupplyPurchase {
+	return w.campSupplyReserve(e, pet, 8)
+}
+
+func (w *World) campSupplyReserve(e *entity, pet *Pet, keepFree int) residentSupplyPurchase {
 	var best residentSupplyPurchase
-	budget, free := w.residentDiscretionaryGold(e)/8, w.freeBagSlots(e)-8
+	budget, free := w.residentDiscretionaryGold(e)/8, w.freeBagSlots(e)-keepFree
 	if pet == nil || budget <= 0 || free <= 0 {
 		return best
 	}

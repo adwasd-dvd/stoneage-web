@@ -54,13 +54,33 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	r := e.aiActor.resident
 	_, mp := w.maxHPMP(e)
 	needCare := w.belowEncounterHP(e, 75) || e.char.MP >= 0 && e.char.MP*2 < mp
-	energy := !capVisit && m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 && w.freeBagSlots(e) >= 4 && w.residentDiscretionaryGold(e) > 17000
+	// A shortage after real field progress can require a second outing.
+	// Use the free recorded return, keep the scenery feather and verify the
+	// next purchase against the new level. No progress means no ticket retry.
+	if !capVisit && e.floor == trip.site().floor && m.LimitLevel >= 65 && (w.kelDoses(e) == 0 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 || m.LimitLevel == 79 && !w.finalMarefiaReady(e) && w.kelDoses(e) < 4) {
+		if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
+			return w.returnHome(e)
+		}
+	}
+	var supply residentSupplyPurchase
+	if (e.floor == fishingVillage || e.floor == fishingClinic) && !capVisit && m.LimitLevel >= 65 && w.residentDiscretionaryGold(e) > 19000 {
+		// Keep space for both tickets and a spare. Prefer the missing type.
+		if m.LimitLevel >= 75 && trainingBottles(w, e) < 4 && w.freeBagSlots(e) > 3 {
+			keep := 3
+			if w.kelDoses(e) < 4 {
+				keep += min(4-w.kelDoses(e), max(0, w.freeBagSlots(e)-4))
+			}
+			supply = w.energySupplyOffer(e, fishingClinic, 1500, mp, keep)
+		}
+		if supply.shop == nil && w.kelDoses(e) < 6 {
+			supply = w.campSupplyReserve(e, m, 3)
+			supply.count = min(supply.count, 6-w.kelDoses(e))
+		}
+	}
 	switch e.floor {
 	case fishingClinic:
-		if !needCare && energy {
-			if o := w.energySupplyOffer(e, fishingClinic, 1500, mp, 3); o.shop != nil {
-				return w.stepSouthPurchase(e, o)
-			}
+		if !needCare && supply.shop != nil && supply.count > 0 {
+			return w.stepSouthPurchase(e, supply)
 		}
 		if !needCare {
 			w.walkAIResident(e, c.leaveClinic[r.doorOffset])
@@ -88,11 +108,11 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 			w.walkAIResident(e, c.enterClinic[r.doorOffset])
 			return true
 		}
-		if w.freeBagSlots(e) < 9 && w.residentMeatOffer(e, c.marketFloor, false).shop != nil {
+		if w.freeBagSlots(e) < 6 && w.residentMeatOffer(e, c.marketFloor, false).shop != nil {
 			w.walkAIResident(e, c.enterMarket[r.doorOffset])
 			return true
 		}
-		if energy && w.energySupplyOffer(e, fishingClinic, 1500, mp, 3).shop != nil {
+		if supply.shop != nil && supply.count > 0 {
 			w.walkAIResident(e, c.enterClinic[r.doorOffset])
 			return true
 		}
@@ -189,7 +209,7 @@ func (w *World) mmSupplyRoom(e *entity) bool {
 		}
 		switch it.ID {
 		case 1238, 1239, 1246, 1247, 1248, 1249:
-			if w.freeBagSlots(e) >= 6 || !residentMeat(w.itemDef(it)) || w.kelDoses(e) < 6 {
+			if w.freeBagSlots(e) >= 6 || !residentMeat(w.itemDef(it)) || w.kelDoses(e)-it.count() < 5 {
 				continue
 			}
 		case 2012, 21670, 21729, 21738:
