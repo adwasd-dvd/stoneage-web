@@ -8,11 +8,29 @@ func (w *World) shinzoPartner(e *entity) *entity {
 		return nil
 	}
 	for _, p := range w.aiActors.profiles {
-		if o := p.entity; o != e && w.shinzoParticipant(o) {
+		if o := p.entity; o != e && w.shinzoParticipant(o) && shinzoPairAvailable(e, o) {
 			return o
 		}
 	}
 	return nil
+}
+
+// A departing third member may leave a gap in the roster. Never take
+// control of a delegated team or disband a party with another member.
+func shinzoPairAvailable(e, o *entity) bool {
+	if e.party == nil {
+		return o.party == nil
+	}
+	p := e.party
+	if p != o.party || p.delegator != nil || !e.isLeader() || p.slots[1] != o {
+		return false
+	}
+	for _, m := range p.slots[2:] {
+		if m != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *World) shinzoParticipant(e *entity) bool {
@@ -30,7 +48,7 @@ func (w *World) shinzoFormationReady(e, n *entity) bool {
 	if e.floor == fishingVillage {
 		return e.party == nil
 	}
-	return e.floor == 30605 && e.isLeader() && e.party.slots[1] == o && o.party == e.party && e.party.slots[2] == nil &&
+	return e.floor == 30605 && e.isLeader() && e.party.slots[1] == o && o.party == e.party &&
 		o.floor == e.floor && w.hasItem(o, 19622) && w.hasItem(e, 19622) && !w.belowEncounterHP(o, 75) && !w.belowEncounterHP(e, 75)
 }
 
@@ -58,8 +76,26 @@ func (w *World) assembleShinzo(e, n *entity) bool {
 	return true
 }
 
-// The losing pair stays in the frog room. Release only the two campaign
-// members, then tend to injuries before allowing another native challenge.
+// The two independent participants do not own each other. After a defeat
+// neither is scheduled for solo decisions until the leader releases the pair.
+func (w *World) releaseShinzoParty(e *entity) bool {
+	if e.floor != 30605 || !e.isLeader() || e.busy() {
+		return false
+	}
+	o := w.shinzoPartner(e)
+	if o == nil || e.aiActor.key == o.aiActor.key || o.floor != e.floor || o.busy() {
+		return false
+	}
+	for _, m := range []*entity{e, o} {
+		if !m.eventNow(69) || m.eventNow(70) || m.inv == nil || !w.hasItem(m, 19622) || w.hasItem(m, 19623) ||
+			m.window != nil || m.assistTask != nil || m.bus != nil || m.follow != nil || w.residentTripCommitment(m) != "" {
+			return false
+		}
+	}
+	w.leaveParty(e, false)
+	return true
+}
+
 func (w *World) prepareShinzoParty(e *entity) bool {
 	if !w.aiActors.petFirstCampaign || !w.shinzoParticipant(e) || e.busy() || e.window != nil || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.script != nil || e.follow != nil || e.bus != nil {
 		return false
@@ -71,14 +107,26 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 			e.aiActor.mmTarget = pet
 		}
 	}
-	if e.floor == 30605 && w.hasItem(e, 19622) {
-		if e.party != nil {
-			if o := w.shinzoPartner(e); o != nil && e.isLeader() && e.party.slots[1] == o && e.party.slots[2] == nil && !o.busy() && o.floor == 30605 && w.hasItem(o, 19622) {
-				w.leaveParty(e, false)
-				return true
-			}
-			return false
+	// The fight releases the pair. Before a training recall can strand
+	// either jade back in the village, keep the native exchange, return
+	// walk and both Shinzo conversations together for each participant.
+	if e.eventNow(69) && e.party == nil && e.inv != nil && e.pets != nil &&
+		(e.floor == 30607 || e.floor >= 30602 && e.floor <= 30604) &&
+		w.residentTripCommitment(e) == "" && w.shinzoLeg(e) == shinzoJade &&
+		w.residentSharedAssistProgram(w.importedAssistRoutes[shinzoJade].program) && w.shinzoNPC(30602) != nil {
+		if w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+			return true
 		}
+		e.aiActor.goal = "找新藏 · " + shinzoJade
+		if w.advanceShinzo(e, shinzoJade) {
+			return true
+		}
+		// A rejected departure keeps its normal retry delay. Re-evaluate
+		// route, quest and inventory every tick without starting other work.
+		r := e.aiActor.resident
+		return e.floor == 30607 && w.hasItem(e, 19623) && r.lastScript == shinzoJade && w.now().Before(r.lastScriptUntil)
+	}
+	if e.floor == 30605 && e.party == nil && w.hasItem(e, 19622) {
 		care := basicResidentFieldRecovery()
 		care.healHP, care.petHP = 95, 90
 		if w.recoverWithAssist(e, care) {
@@ -93,12 +141,22 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 	need := w.belowEncounterHP(e, 95) || e.char.MP >= 0 && e.char.MP*4 < mp*3
 	switch e.floor {
 	case fishingVillage:
-		if !need || w.shinzoPartner(e) == nil {
+		if w.shinzoPartner(e) == nil || !need && w.shinzoRecoveryStock(e).shop == nil {
 			return false
 		}
 		w.walkAIResident(e, c.enterClinic[e.aiActor.resident.doorOffset])
 	case fishingClinic:
 		if !need {
+			if offer := w.shinzoRecoveryStock(e); offer.shop != nil {
+				if goal := residentCounter(offer.shop); !goal.reached(e.x, e.y) {
+					w.walkAIResident(e, goal)
+					return true
+				}
+				if w.buyActivityShopItem(e, offer) {
+					w.saveAIActor(e)
+					return true
+				}
+			}
 			w.walkAIResident(e, c.leaveClinic[e.aiActor.resident.doorOffset])
 		} else if !c.nurse.reached(e.x, e.y) {
 			w.walkAIResident(e, c.nurse)
@@ -111,4 +169,24 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 		return false
 	}
 	return true
+}
+
+// Keep energy for healing after the guardian fight. Price both village
+// tickets first and leave room for quest items and the return journey.
+func (w *World) shinzoRecoveryStock(e *entity) residentSupplyPurchase {
+	if e.inv == nil || e.pets == nil || e.pets.freeCount() < 1 || !w.residentHasHealingSpirit(e) ||
+		w.shinzoPartner(e) == nil || e.eventNow(69) || w.residentTripCommitment(e) != "" {
+		return residentSupplyPurchase{}
+	}
+	cash := w.residentDiscretionaryGold(e)
+	for _, floor := range []int{fishingVillage, 5000} {
+		if _, held := w.playerHeldFeather(e, floor); held == nil {
+			offer := w.playerFeatherOfferAt(e, fishingVillage, floor)
+			if offer.shop == nil {
+				return residentSupplyPurchase{}
+			}
+			cash -= offer.good.price
+		}
+	}
+	return w.energySupplyOffer(e, fishingClinic, cash/8, w.energyShortfall(e, 80), 6)
 }

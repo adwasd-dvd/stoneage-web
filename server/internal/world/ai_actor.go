@@ -1142,6 +1142,9 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 			w.reviewResidentLivelihood(e)
 		}
 		ready := !now.Before(p.nextStep) || (fast && p.nextStep.Equal(p.pacedStep))
+		if ready && roster.petFirstCampaign && e.party != nil && w.releaseShinzoParty(e) {
+			continue
+		}
 		if p.resident != nil && p.owner == nil && !e.busy() && ready && (e.party == nil || residentOwnTeam(e)) {
 			if e.party != nil {
 				w.expireResidentTrainingTeam(e, now)
