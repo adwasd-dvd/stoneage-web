@@ -281,6 +281,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		if b := sceneryBattleFor(run.script.ID); op == "walkpos" && b != nil {
 			point, _ := scriptPoint(a)
 			if guard := b.guard(w, e, point); guard != nil {
+				if b == kinzoBattle && !run.bridgeAttempted && run.casualtyCost == 0 && w.switchKinzoAtGuard(e, guard, run.script) {
+					return true
+				}
 				if run.casualtyCost > 0 || !b.challenge(w, e, guard, &run.bridgeAttempted) {
 					w.finishResidentScript(e, b.wait, false)
 				}

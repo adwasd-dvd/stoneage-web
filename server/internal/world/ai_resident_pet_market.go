@@ -82,7 +82,9 @@ func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
 	return w.residentPetSlotProtected(e, slot) || e.pets.Pets[slot].Owner != e.char.ID
 }
 
-func (w *World) residentPetSlotProtected(e *entity, slot int) bool {
+// Active hand-ins remain unavailable to both the market and guard preparation.
+// Other sale exclusions (such as a named starter) do not forbid combat.
+func (w *World) residentPetQuestReserved(e *entity, slot int) bool {
 	if p := e.pets.Pets[slot]; isResident(e) && p != nil && p.TempNo == 946 && e.eventNow(116) && !e.eventDone(116) {
 		return true
 	}
@@ -101,6 +103,13 @@ func (w *World) residentPetSlotProtected(e *entity, slot int) bool {
 		return true
 	}
 	if isResident(e) && e.eventNow(16) && e.pets.Pets[slot] != nil && e.pets.Pets[slot].TempNo == 191 {
+		return true
+	}
+	return false
+}
+
+func (w *World) residentPetSlotProtected(e *entity, slot int) bool {
+	if w.residentPetQuestReserved(e, slot) {
 		return true
 	}
 	p := e.pets.Pets[slot]

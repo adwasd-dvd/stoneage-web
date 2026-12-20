@@ -63,6 +63,9 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		}
 		return m, leg
 	}
+	if m, leg := w.kinzoReserveLeg(e); m != nil {
+		return m, leg
+	}
 	if a, q := w.blueEntry(e); a.ID != "" && (r.lastScript != mmBlueStock || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmBlueStock}) && w.marefiaRouteReady(e, blueApproach, 3300, 3400) && w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
 		return q.pet, mmBlueStock
 	}
@@ -189,6 +192,18 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	m, leg := w.residentMarefiaLeg(e)
 	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
+	}
+	if (leg == mmKinzoFeather || kinzoCrossing(leg) != 0) && !kinzoBattle.ready(w, e) {
+		if leg == mmKinzoFeather {
+			i := w.jajaFeather(e)
+			if i < 0 || e.inv[i] != bid.practiceFeather {
+				return false
+			}
+		}
+		// A successful swap is this turn's action. Re-evaluate the entire
+		// departure and ticket identity before any later flight.
+		slot := w.kinzoReserve(e)
+		return slot >= 0 && w.requestPetState(e, slot, "battle")
 	}
 	if leg == mmBlueStock {
 		a, q := w.blueEntry(e)
