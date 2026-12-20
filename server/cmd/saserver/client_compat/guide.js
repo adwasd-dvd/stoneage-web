@@ -143,8 +143,15 @@ export function filterGameGuide(rows, query) {
   }
   const drops = rows.filter(r => r.dropName === material);
   if (drops.length && material !== compact) return drops;
+  // Mentioning a goal in a supply note does not make it a route to the king.
+  // Preserve the dedicated MM overview even with legacy scenery data.
+  const mmGoal = compact.replace(/玛[蕾雷]菲[雅亚]/gu, "mm");
+  if (/^mm(?:转宠|宠物转生)?$/u.test(mmGoal)) {
+    return rows.filter(r => (mmGoal === "mm" && r.marefia) ||
+      r.script === "quest:dark-cave-maze" || r.script === "quest:dark-cave-upper");
+  }
   // Match the current cap separately from the new cap and map numbers.
-  const mm = compact.replace(/玛[蕾雷]菲[雅亚]/gu, "mm")
+  const mm = mmGoal
     .match(/^(一代|二代)?mm(一代|二代)?(\d{1,2})?级?(?:看风景|解限)?$/u);
   if (mm && compact !== "mm" && rows.some(row => row.marefia)) {
     const gen = mm[1] || mm[2];

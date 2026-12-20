@@ -132,6 +132,8 @@ test("cave battles show destinations and tolerate an older snapshot", () => {
   assert.equal(gameGuideRows({ ...doc, darkCave: undefined }).length, rows.length - 2);
   const find = q => filterGameGuide(rows, q);
   assert.deepEqual(find("MM 转宠").map(r => r.script), ["quest:dark-cave-maze", "quest:dark-cave-upper"]);
+  assert.deepEqual(find("玛蕾菲雅宠物转生"), find("MM 转宠"));
+  assert.deepEqual(find("ＭＭ转宠？"), find("MM 转宠"));
   assert.match(find("漆黑的守护兽")[0].text, /5 名敌人，最高 110 级.*32011（56,36）/);
   assert.match(find("帖拉所伊朵 32020")[0].text, /10 名敌人，最高 120 级.*32021（29,57）/);
   assert.equal(find("#32020").length, 0);
