@@ -144,7 +144,7 @@ func TestResidentMMShinzoDefeat(t *testing.T) {
 // A defeated pair can have just enough MP for one field cast. Neither
 // actor may pull the other into combat until the injured pet recovers.
 func TestResidentMMShinzoRetry(t *testing.T) {
-	w, _, g := setup(t)
+	w, _, g := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
 			t.Error(err)
