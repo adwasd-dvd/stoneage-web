@@ -321,6 +321,9 @@ func main() {
 					w.EnableFixedResidentLevelingCampaign()
 					if os.Getenv("STONEAGE_AI_MM_CAMPAIGN") == "1" {
 						w.EnableMMTrainingCampaign()
+						if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
+							w.EnableMMRejectedNecklaceCleanup()
+						}
 					}
 				}
 				if value := os.Getenv("STONEAGE_AI_WAIT_CAP_MINUTES"); value != "" {

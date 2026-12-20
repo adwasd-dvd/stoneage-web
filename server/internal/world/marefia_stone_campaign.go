@@ -254,7 +254,7 @@ func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
 	area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y)
 	if now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) ||
 		!last.Useful && now.Before(last.Until) || w.residentScriptOnHold(h.Script, h.start) ||
-		w.stonePetRest(e, area) || area != nil && (w.residentDownBlocked(e, area.Index) || w.residentRecentTrainingDanger(e, r.training.known[area.Index])) {
+		w.stonePetRest(e, area) || area != nil && (w.residentDownBlocked(e, area.Index) || w.residentTrainingAreaDanger(e, area, r.training.known[area.Index])) {
 		e.aiActor.goal = "满石专训 · 等待猎场路线冷却"
 		return true
 	}

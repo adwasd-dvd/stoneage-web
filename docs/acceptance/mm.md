@@ -17,10 +17,10 @@
 
 ## 居民与验证
 
-- 居民按实际属性变化选项链。任何一项降低、归属不符、超过喂养等级或净增长为零时保留道具。专训在 70 级暂停未满石的练宠段。普通居民没有强制满石目标。
+- 居民按实际属性变化选项链。默认保留有减项、归属不符、过级或无净增益的项链。专训在 70 级暂停未满石的练宠段。普通居民没有强制满石目标。
 - 共享测试锁内运行 `bash scripts/verify-mm.sh quick`。需要游戏数据、渔村数据、脚本库和真实 v0.2.3 客户端目录，分别配置 `STONEAGE_TEST_DATA`、`STONEAGE_FISHING_AREA_TEST_DATA`、`STONEAGE_SCRIPT_TEST_DATA` 和 `STONEAGE_TEST_CLIENT`。脚本检查缺项和跳过。
 - `TestMarefiaSocketSeries` 从两种成长值出发，每种四个种子，使用原生祖母随机镶嵌。测试提供灵石，暂存不适用的项链。`TestMarefiaFullStones` 另行提供纯项链、经验与到站条件，验证观景解限、79 级重登及转宠。两种结果均不能证明自主全程。
-- 运行 `bash scripts/verify-mm.sh career baseline 1` 或 `bash scripts/verify-mm.sh career checkpoint 2`，种子取 1 至 8。用 `STONEAGE_MM_ARCHIVE` 指定校验过的合成封存目录，`STONEAGE_MM_ELAPSED` 指定领养时相对世界起点的累计秒数。默认窗口 400000 个模拟秒，可用 `STONEAGE_MM_WINDOW` 调整。角色 140 级，经验三倍，战后发钱设置 100。全程逐秒核对世界时钟，只有同一只 MM 四项各 50、等级与上限均为 79，且未误转人物，才算本次专训完成。下一阶段另用副本。
+- 运行 `bash scripts/verify-mm.sh career baseline 1` 或 `bash scripts/verify-mm.sh career checkpoint 2`，种子取 1 至 8。用 `STONEAGE_MM_ARCHIVE` 指定校验过的合成封存目录，脚本自动核对领养时相对世界起点的累计秒数。默认窗口 400000 个模拟秒，可用 `STONEAGE_MM_WINDOW` 调整。角色 140 级，经验三倍，战后发钱设置 100。全程逐秒核对世界时钟，只有同一只 MM 四项各 50、等级与上限均为 79，且未误转人物，才算本次专训完成。下一阶段另用副本。
 - 自主样本和受控测试分别汇总。保留领养、各次解限及满石断点。存档、完整日志和校验清单仅在隔离机留存。
 
 ## 复跑与归档
@@ -37,6 +37,11 @@
 | `bash scripts/verify-mm.sh bless baseline 1` | 从已封存的满石培养输出恢复，核对初始指定战宠，走漆黑和精灵王。只接受目标宠 1 级一转、人物 140 级未转。 |
 | `bash scripts/verify-mm.sh natural baseline 1` | D 组自原始控制组运行至转宠，不能用断点复跑结果代替。 |
 
-`STONEAGE_MILESTONE_CONTROLS` 指向含 baseline.json、checkpoint.json 和 SHA256SUMS 的隔离控制目录。level 和 career 用对应 claim 的输出作为 `STONEAGE_MM_ARCHIVE`，bless 用 career 的输出。重放时按该断点累计世界秒数设置 `STONEAGE_MM_ELAPSED`。每次都用新输出目录，检查输入清单并回读输出。COST 行记录人物现金净变化、羽毛库存减量、死亡和各系入袋数，库存减量不直接等于成功航程数。零成长时以观察窗口和停滞检查为准，不推断已通关。
+`STONEAGE_MILESTONE_CONTROLS` 指向含 baseline.json、checkpoint.json 和 SHA256SUMS 的隔离控制目录。level 和 career 用对应 claim 的输出作为 `STONEAGE_MM_ARCHIVE`，bless 用 career 的输出。重放时从已校验日志和起点推导累计秒数。可用 `STONEAGE_MM_ELAPSED` 核对，不吻合则停止。每次都用新输出目录，检查输入清单并回读输出。COST 行记录人物现金净变化、羽毛库存减量、死亡和各系入袋数，库存减量不直接等于成功航程数。零成长时以观察窗口和停滞检查为准，不推断已通关。
 
 专训必须同时启用 `STONEAGE_AI_FIXED_LEVELING_CAMPAIGN` 和 `STONEAGE_AI_MM_CAMPAIGN`，后者默认关闭。普通居民不自动获得该目标。交易时重新检查当前主人、所持任务项链与本人任务进度，不沿用前任主人的授权。没有把自动出售、寄存或人物转生接在转宠之后。
+
+
+### 隔离实验的物品消耗
+
+原生镶嵌会被已有灵项链阻断。混合项链有时会提高一项同时降低另一项，即使净值为正也不符合无减项培养。默认暂停并保留，真人始终自行决定。仅在前述两个开关都打开后，第三个开关 `STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP=1` 才允许专训居民销毁本次新产、不可安全喂养的混合项链。不会清理旧项链。专训回放在合成副本内显式启用该选项，实际部署须另行核对配置与风险。

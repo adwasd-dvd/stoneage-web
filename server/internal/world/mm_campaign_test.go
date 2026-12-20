@@ -174,6 +174,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	w.EnableAIResidentExpeditions()
 	w.EnableFixedResidentLevelingCampaign()
 	w.EnableMMTrainingCampaign()
+	w.EnableMMRejectedNecklaceCleanup()
 	if _, err = w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}
