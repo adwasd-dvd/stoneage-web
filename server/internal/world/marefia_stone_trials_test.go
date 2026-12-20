@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -80,7 +81,9 @@ func TestMarefiaStoneYield(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/%s", seed, h.Script), func(t *testing.T) {
 				runStoneTrial(t, g, seed, h.Floor, h.X, h.Y, func(t *testing.T, w *World, e *entity, m *Pet) {
 					var next time.Time
-					var battles, carriers, rolls, deaths int
+					var battles, carriers, rolls, deaths, won, escaped, eligible, previous int
+					client := &fakeClient{}
+					w.Do(func() { e.client = client })
 					var last *fight
 					gold, before := e.char.Gold, m.Alloc
 					for sec := 1; sec <= 1800; sec++ {
@@ -89,6 +92,18 @@ func TestMarefiaStoneYield(t *testing.T) {
 						finished := false
 						w.Do(func() {
 							if last != nil && e.fight == nil {
+								end, ok := find[*proto.BattleEnd](client.take())
+								if !ok {
+									t.Error("battle settled without a result")
+									finished = true
+									return
+								}
+								if end.Result == "win" {
+									won++
+									eligible += rolls - previous
+								} else if end.Result == "escape" {
+									escaped++
+								}
 								if last.b.F[last.slot].HP <= 0 {
 									deaths++
 								}
@@ -104,6 +119,7 @@ func TestMarefiaStoneYield(t *testing.T) {
 							w.assistStationary(e, &next)
 							if ft := e.fight; ft != nil {
 								last = ft
+								previous = rolls
 								battles++
 								for _, f := range ft.b.F {
 									if f == nil || !f.Enemy() || f.Seed == nil || f.Seed.EnemyID != h.Enemy {
@@ -122,8 +138,8 @@ func TestMarefiaStoneYield(t *testing.T) {
 							continue
 						}
 						got := w.countItem(e, h.Item)
-						t.Logf("MM-B seed=%d stone=%d s=%d battles=%d carriers=%d rolled=%d acquired=%d gold_cost=%d feathers=0 deaths=%d growth=%v", seed, h.Item, sec, battles, carriers, rolls, got, gold-e.char.Gold, deaths, stoneTrialGrowth(before, m.Alloc))
-						if battles == 0 || got > rolls || rolls > carriers || !w.hasItem(e, 19624) || m.Alloc != before {
+						t.Logf("MM-B seed=%d stone=%d s=%d battles=%d wins=%d escapes=%d carriers=%d rolled=%d win_rolls=%d acquired=%d gold_cost=%d feathers=0 deaths=%d growth=%v", seed, h.Item, sec, battles, won, escaped, carriers, rolls, eligible, got, gold-e.char.Gold, deaths, stoneTrialGrowth(before, m.Alloc))
+						if battles == 0 || got > eligible || eligible > rolls || rolls > carriers || !w.hasItem(e, 19624) || m.Alloc != before {
 							t.Error("stone trial accounting")
 						}
 						return
