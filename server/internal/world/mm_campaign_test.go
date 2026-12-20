@@ -331,7 +331,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 				if e.char.Trans != 0 {
 					t.Error("unexpected rebirth")
 				}
-				if sec%300 == 0 || sec < 8 || end || sec == limit {
+				if sec%300 == 0 || sec < 700 && sec%10 == 0 || end || sec == limit {
 					_, m, why := journeyPet(e)
 					if m != nil {
 						_, leg := w.residentMarefiaLeg(e)

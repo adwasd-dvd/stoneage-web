@@ -454,6 +454,17 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		// a replacement. A stored ticket or an earlier purchase blocks it.
 		miranda := m.Level == 25 && m.LimitLevel == 25
 		forest := m.Level >= 45 && m.Level < 50 && m.LimitLevel == 50
+		if forest && !w.hasItem(e, 13065) && !w.hasItem(e, 13045) && !w.storedFordFeather(e) && !w.kelFlightBlocked(e) {
+			if e.floor == 21201 {
+				if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
+					return w.returnHome(e)
+				}
+			}
+			if e.floor == fishingElderHouse {
+				w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+				return true
+			}
+		}
 		if e.floor == fishingVillage && (miranda || forest) && w.aiActors.adaptiveTraining && !w.hasItem(e, 13065) && !w.hasItem(e, 13045) && !w.storedFordFeather(e) && w.freeBagSlots(e) >= 3 {
 			ticketKey, required, reason := "travel:mm-first-miranda", mmAirportFeather, "米兰达航程先备福村羽毛"
 			if forest {
@@ -547,7 +558,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			}
 		}
 		if m.Level < m.LimitLevel {
-			if w.stepResidentPetPracticeFor(e, m) {
+			if i := w.residentPetPracticeOffer(e); i >= 0 && w.petAt(e, i) == m && w.stepResidentPetPracticeFor(e, m) {
 				return true
 			}
 			return false // Regular practice must retain its live pet bid.
