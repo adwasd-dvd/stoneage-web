@@ -2,11 +2,12 @@ package world
 
 import (
 	"os"
+	"testing"
+	"time"
+
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
-	"testing"
-	"time"
 )
 
 func bridgePlayer(t *testing.T) (*World, *fakeClient, int, *time.Time) {
@@ -186,7 +187,20 @@ func TestAssistBridgeCountdown(t *testing.T) {
 				})
 				return
 			}
-			npcEnemyWin(t, w, id, cl)
+			// npcEnemyWin sets all non-player HP to zero, including our
+			// fighter. Preserve it to isolate the post-victory handoff.
+			w.Do(func() {
+				for _, f := range w.players[id].fight.b.F {
+					if f != nil && f.Enemy() {
+						f.HP = 0
+					}
+				}
+			})
+			w.BattlePetCommand(id, -1, -1)
+			w.BattleCommand(id, "guard", -1, -1)
+			if end, ok := find[*proto.BattleEnd](cl.take()); !ok || end.Result != "win" {
+				t.Fatal("missing personal win")
+			}
 			w.Do(func() {
 				e := w.players[id]
 				if mode == "revival" {
