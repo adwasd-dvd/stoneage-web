@@ -32,6 +32,31 @@ func (w *World) stoneCampaignTrainee(e *entity) *Pet {
 	return m
 }
 
+// Keep the mount out of stationary hunts. A fallen mount counts as
+// a pet casualty even when the active escort and rider remain healthy.
+func (w *World) stoneCampaignOnFoot(e *entity) bool {
+	m := w.stoneCampaignPet(e)
+	if m == nil {
+		return false
+	}
+	h := w.stoneCampaignTarget(e, m)
+	if e.floor != h.Floor || e.x != h.X || e.y != h.Y {
+		return false
+	}
+	r := e.aiActor.resident
+	return (r.script == nil || r.script.entryID == h.Script) && r.sharedAssist == nil && !r.returning && r.scriptCheckpoint == nil
+}
+
+// The first loss sends the hunter home. Do not expose another pet to
+// the same area during the normal repeat-loss observation window.
+func (w *World) stonePetRest(e *entity, area *data.EncountArea) bool {
+	if area == nil {
+		return false
+	}
+	last := e.aiActor.resident.training.known[area.Index].PetDownAt
+	return !last.IsZero() && !w.now().After(last.Add(residentPetLossWindow))
+}
+
 // The ordinary solo escape rules have already excluded scripted battles
 // and no-escape floors. Recognize the species by its displayed name alone.
 // Keep fighting a group containing the target, whatever it may drop.
@@ -162,6 +187,9 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 		return w.recoverWithAssist(e, care) || w.stoneCampaignRecall(e)
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	if w.stonePetRest(e, area) {
+		return w.stoneCampaignRecall(e)
+	}
 	if area == nil || area.ProbMax <= 0 || w.residentDownBlocked(e, area.Index) {
 		return false
 	}
@@ -186,7 +214,7 @@ func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
 	area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y)
 	if now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) ||
 		!last.Useful && now.Before(last.Until) || w.residentScriptOnHold(h.Script, h.start) ||
-		area != nil && (w.residentDownBlocked(e, area.Index) || w.residentRecentTrainingDanger(e, r.training.known[area.Index])) {
+		w.stonePetRest(e, area) || area != nil && (w.residentDownBlocked(e, area.Index) || w.residentRecentTrainingDanger(e, r.training.known[area.Index])) {
 		e.aiActor.goal = "满石专训 · 等待猎场路线冷却"
 		return true
 	}
@@ -356,7 +384,7 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 	}
 	c := w.fishingResidentCircuit()
 	_, mp := w.maxHPMP(e)
-	needCare := w.belowEncounterHP(e, 85) || e.char.MP >= 0 && e.char.MP*4 < 3*mp
+	needCare := w.belowEncounterHP(e, 85) || w.petsHurt(e) || e.char.MP >= 0 && e.char.MP*4 < 3*mp
 	switch e.floor {
 	case h.Floor:
 		return w.stoneCampaignField(e, m, h)

@@ -152,6 +152,7 @@ func TestMarefiaStoneHuntHold(t *testing.T) {
 			}
 			h := w.stoneCampaignTarget(e, m)
 			r := e.aiActor.resident
+			m.HP = w.petMaxHP(m)
 			r.lastScript, r.lastScriptUntil = h.Script, w.now().Add(-time.Second)
 			r.scriptExperience = map[string]residentScriptExperience{h.Script: {Until: w.now().Add(time.Minute)}}
 			e.char.Gold = 20000
@@ -160,6 +161,12 @@ func TestMarefiaStoneHuntHold(t *testing.T) {
 				t.Error("failed hunt hold did not retain the campaign")
 			}
 			delete(r.scriptExperience, h.Script)
+			area := g.Battle.AreaAt(h.Floor, h.X, h.Y)
+			r.training.known = map[int]residentTrainingSample{area.Index: {PetDownAt: w.now()}}
+			if !w.stepMarefiaStoneCampaign(e, m) || w.countItem(e, 13070) != 1 || e.floor != fishingVillage {
+				t.Error("repeated a hunt immediately after a pet went down")
+			}
+			delete(r.training.known, area.Index)
 			if !w.stepMarefiaStoneCampaign(e, m) || e.char.Gold != 20000 || w.hasItem(e, 13070) || e.floor != h.start {
 				t.Error("cleared hold did not resume with the existing fare")
 			}
@@ -176,6 +183,9 @@ func TestMarefiaStoneCampaignEscape(t *testing.T) {
 			w.EnableMMTrainingCampaign()
 			for _, id := range transNeedEvents {
 				e.setEventDone(id)
+			}
+			if !w.stoneCampaignOnFoot(e) {
+				t.Error("mount must rest at the hunt point")
 			}
 			e.assist.nextEncounter = w.now().Add(10 * time.Second)
 			foe := &battle.Fighter{Slot: battle.EnemySlot(0), Name: "其他敌人", Level: 55, HP: 500, MaxHP: 500}

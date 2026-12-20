@@ -166,6 +166,13 @@ func (w *World) maintainAIActorMount(e *entity) {
 		return
 	}
 	r := e.aiActor.resident
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && w.stoneCampaignOnFoot(e) {
+		if e.pets.Ride >= 0 {
+			w.dismount(e)
+			w.petsChanged(e)
+		}
+		return
+	}
 	// Keep the on-foot hunt selected by approachResidentRebirth between rolls.
 	if e.aiActor.goal == guardianHuntGoal && e.char.Trans == 0 && e.pets.Ride < 0 &&
 		w.residentSeeksRebirthGuardian(e) && w.guardianAvailableHere(e) {
