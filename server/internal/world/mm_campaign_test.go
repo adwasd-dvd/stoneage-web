@@ -125,6 +125,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	w.rnd = rand.New(rand.NewPCG(2570, seed))
 	w.Rules.ExpRate = 3
 	w.Rules.BattleGold = 100
+	if w.Rules.EncounterRate != 1 || w.Rules.DropRate != 1 {
+		t.Fatal("encounter/drop rates changed")
+	}
 	w.UseAIDialogue(t.Context())
 	w.RecordAIHistory = true
 	count := 1
@@ -273,7 +276,10 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	last := ""
 	limit := 210000
 	if stage == 4 {
-		limit = 300000
+		limit = 1200000
+		if os.Getenv("STONEAGE_MM_GROUP") == "claim" {
+			limit = 50000
+		}
 	}
 	if stage == 5 {
 		limit, err = strconv.Atoi(os.Getenv("STONEAGE_MM_WINDOW"))
@@ -373,21 +379,19 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 				if e.char.Trans != 0 {
 					t.Error("unexpected rebirth")
 				}
-				if sec%300 == 0 || sec < 700 && sec%10 == 0 || end || sec == limit {
+			}
+			if stage == 4 && mm == 0 && sec%600 == 0 {
+				other := w.aiActors.profiles[aiCompanionProfiles+1].entity
+				if other != nil {
+					fmt.Printf("CLAIM s=%d %s xy=%d,%d health=%d mp=%d slot=%d 69=%t/%t 70=%t bead=%t jade=%t party=%t peer=%d/%d,%d %s 69=%t/%t 70=%t bead=%t jade=%t party=%t\n", sec, key, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), e.eventNow(69), e.eventDone(69), e.eventNow(70), w.hasItem(e, 19622), w.hasItem(e, 19623), e.party != nil, other.floor, other.x, other.y, other.aiActor.goal, other.eventNow(69), other.eventDone(69), other.eventNow(70), w.hasItem(other, 19622), w.hasItem(other, 19623), other.party != nil)
+				}
+			}
+			if mm > 0 {
+				if sec%300 == 0 || end || sec == limit {
 					_, m, why := journeyPet(e)
 					if m != nil {
 						_, leg := w.residentMarefiaLeg(e)
-						if t0 := practiceTripFor(m.LimitLevel); t0 != nil && m.Level < m.LimitLevel {
-							site := t0.site()
-							at := *e
-							at.floor, at.x, at.y = site.floor, site.anchor.x, site.anchor.y
-							fs := site.ticket(w, e)
-							fmt.Printf("CHECK s=%d hp=%d/%d loyal=%d holder=%d slot=%d flight=%d return=%d offer=%d heal=%d energy=%d trip=%s retr=%t rest=%t route=%t id=%s script=%t pool=%t\n", sec, m.HP, w.petMaxHP(m), w.petLoyalty(e, m), e.pets.Battle, slices.Index(e.pets.Pets[:], m), fs, t0.ticket(w, e), w.residentPetPracticeOffer(&at), w.residentRecoverySlotFor(e, true, false, 1), w.residentRecoverySlot(e, false, false), w.residentTripCommitment(e), r.returning, r.defeats > 0, r.trainingRoute != nil, r.nativeRouteID, r.scriptCheckpoint != nil, w.storedFordFeather(e))
-							if fs >= 0 {
-								ld := afterPracticeFlight(e, fs, site.village, site.x, site.y)
-								fmt.Printf("FLY free=%d ret=%t supply=%t blocked=%t\n", w.freeBagSlots(&ld), w.fordReturnReady(&ld, t0, m), w.residentMMFordSupply(&ld) == m, w.kelFlightBlocked(e))
-							}
-						}
+						fmt.Printf("TEAM s=%d hp=%d/%d loyal=%d holder=%d trainee=%d ford=%d dana=%d heal=%d mp=%d trip=%s retr=%t rest=%t route=%s\n", sec, m.HP, w.petMaxHP(m), w.petLoyalty(e, m), e.pets.Battle, slices.Index(e.pets.Pets[:], m), w.countItem(e, 13065), w.countItem(e, 13067), w.kelDoses(e), w.residentRecoverySlot(e, false, false), w.residentTripCommitment(e), r.returning, r.defeats > 0, r.nativeRouteID)
 						fmt.Printf("MM s=%d %s cap=%d alloc=%v xy=%d,%d hp=%d mp=%d free=%d pot=%d gold=%d leg=%s block=%s\n", sec, key, m.LimitLevel, m.Alloc, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), w.kelDoses(e), e.char.Gold, leg, why)
 					}
 				}

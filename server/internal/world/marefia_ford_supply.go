@@ -134,6 +134,14 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		if q.cap == 60 && q.feather == 0 && w.exactMarefiaFeather(e, 13065, "0 5000 45 53") < 0 {
 			return q, false
 		}
+		// The next two paid legs both leave from a village without a
+		// Ford vendor. Reserve the two single tickets before optional doses.
+		reserve := q.cap == 50 && !q.stored && w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e)
+		if reserve && need > 0 && room >= need && cash >= 2000*need+450 {
+			q.feather = need
+			room -= need
+			cash -= 2000 * need
+		}
 		if room > 0 && w.residentRecoverySlot(e, false, false) < 0 && cash >= 375 {
 			q.energy = 1
 			if q.cap == 60 {
@@ -145,7 +153,7 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		q.doses = max(0, min(room, fordDoseTarget(m)-w.kelDoses(e), cash/75))
 		// The Qinui round trip needs two Ford tickets. Only reserve the second
 		// when the forest medicine order already fits and storage has none.
-		if q.cap == 50 && !q.stored {
+		if q.cap == 50 && !q.stored && !reserve {
 			q.feather = min(need, room-q.doses, (cash-q.doses*75)/2000)
 		}
 		if q.feather > 0 && w.mmFordGoods(13065).shop == nil || q.energy > 0 && w.mmFordGoods(1512).shop == nil || q.doses > 0 && w.mmFordGoods(1501).shop == nil {

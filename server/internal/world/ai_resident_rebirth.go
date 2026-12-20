@@ -455,6 +455,9 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		// a replacement. A stored ticket or an earlier purchase blocks it.
 		miranda := m.Level == 25 && m.LimitLevel == 25
 		forest := m.Level >= 45 && m.Level < 50 && m.LimitLevel == 50
+		if m.Level >= 45 && m.Level < 79 && w.aiActors.adaptiveTraining && (m.Level == m.LimitLevel || fordStage(e, m)) && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {
+			return true
+		}
 		if forest && !w.hasItem(e, 13065) && !w.hasItem(e, 13045) && !w.storedFordFeather(e) && !w.kelFlightBlocked(e) {
 			if e.floor == 21201 {
 				if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
