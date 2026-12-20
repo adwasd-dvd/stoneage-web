@@ -29,7 +29,10 @@ func TestMarefiaStoneCircuit(t *testing.T) {
 			}
 			w.EnableFixedResidentLevelingCampaign()
 			w.EnableMMTrainingCampaign()
-			if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
+			// The short synthetic positive control must be able to reject
+			// a necklace. TestMarefiaStoneCleanupConsent covers the default
+			// hold. Full campaigns still require explicit operator opt-in.
+			if limit == 45000 || os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
 				w.EnableMMRejectedNecklaceCleanup()
 			}
 			if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
