@@ -409,7 +409,7 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 	}
-	if w.prepareShinzoParty(e) || w.resumeMMBlessing(e) {
+	if w.prepareShinzoParty(e) || w.packForestTickets(e) || w.resumeMMBlessing(e) {
 		return
 	}
 	// A confirmed MM leg takes priority over unrelated training and shopping.
