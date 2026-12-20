@@ -35,14 +35,22 @@ func TestMMBlessingRecovery(t *testing.T) {
 			for _, slot := range []int{0, 10} {
 				player := &battle.Fighter{Slot: slot, Player: true, HP: 630, MaxHP: 679, MP: 40}
 				pet := &battle.Fighter{Slot: slot + 5, Pet: true, HP: 400, MaxHP: 1433}
+				ft.b = battle.New(w.rnd)
 				ft.slot = slot
-				ft.b.F[slot], ft.b.F[slot+5] = player, pet
+				ft.b.Add(player)
+				ft.b.Add(pet)
 				cmd := w.mmBlessingHeal(e, ft, player, 10, true)
 				if cmd == nil || cmd.Kind != battle.Magic || cmd.Target != 20+player.Side() || cmd.MP != 0 || !magicTargetValid(cmd.Magic, cmd.Target, slot) {
 					t.Fatalf("invalid group target %#v", cmd)
 				}
 				if w.mmBlessingHeal(e, ft, player, 10, false) != nil || w.mmBlessingHeal(e, ft, player, 1, true) != nil {
 					t.Error("healing outside group fight")
+				}
+				foe := (slot + battle.SideOffset) % 20
+				ft.b.Add(&battle.Fighter{Slot: foe, HP: 100, MaxHP: 800})
+				ft.b.Resolve(map[int]battle.Command{slot: *cmd, slot + 5: {Kind: battle.Guard}, foe: {Kind: battle.Guard}})
+				if pet.HP <= 400 || player.HP <= 630 || player.MP != 40 || ft.b.F[foe].HP != 100 {
+					t.Fatalf("actual recovery side %d hp %d/%d mana %d foe %d", slot, player.HP, pet.HP, player.MP, ft.b.F[foe].HP)
 				}
 				pet.HP = pet.MaxHP
 				if w.mmBlessingHeal(e, ft, player, 10, true) != nil {

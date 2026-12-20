@@ -418,6 +418,9 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			if e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || r.scriptCheckpoint != nil || r.prepTrip != nil || r.afterSupply != nil || r.pendingSupply != nil || r.defeats > 0 || e.window != nil || e.follow != nil || e.bus != nil || w.residentTripCommitment(e) != "" {
 				return false
 			}
+			if w.mmStoreOre(e, m) {
+				return true
+			}
 			if w.needsCampaignStones(e, m) && (w.feedResidentMarefia(e) || w.stepMarefiaStoneCampaign(e, m)) {
 				return true
 			}

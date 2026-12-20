@@ -1,0 +1,56 @@
+package world
+
+import (
+	"sa/server/internal/data"
+	"testing"
+)
+
+func TestMMStoreOre(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			e.aiActor.mmCareOnly = true
+			e.char.Gold = 50000
+			for i := 10; i < data.ItemSlots-8; i++ {
+				e.inv[i] = &Item{ID: 19626, Pile: 1}
+			}
+			e.inv[10] = &Item{ID: 20240, Pile: 6}
+			e.inv[11] = &Item{ID: 20240, Pile: 2}
+			if w.mmStoreOre(e, m) {
+				t.Error("implicit deposit")
+			}
+			w.EnableMMSurplusCleanup()
+			e.inv[11].QuestReward = true
+			if w.mmOreSlot(e) >= 0 {
+				t.Error("reward")
+			}
+			e.inv[11].QuestReward = false
+			if w.mmOreSlot(e) != 11 {
+				t.Error("ordinary duplicate not recognized", poolable(g.Items[20240]), residentReservesQuestItem(e, 20240), w.materialInPersonalPlans(e, g.Items[20240], nil))
+				return
+			}
+			n, _ := w.stockCounter(e)
+			if n == nil {
+				t.Error("village clerk")
+				return
+			}
+			fee := poolCost(n.npc.Arg)
+			for j := 0; j < 200 && e.inv[11] != nil; j++ {
+				e.stepTokens = StepBurst
+				if !w.mmStoreOre(e, m) {
+					t.Error("no deposit", fee, e.floor, e.x, e.y)
+					return
+				}
+			}
+			pool := parsePool(e.char.Pool)
+			if e.char.Gold != 50000-fee || e.inv[10] == nil || e.inv[11] != nil || len(pool) != 1 || pool[0].ID != 20240 || pool[0].count() != 2 || w.mmOreSlot(e) >= 0 {
+				t.Errorf("invalid deposit fee=%d gold=%d pool=%d", fee, e.char.Gold, len(pool))
+			}
+		})
+	})
+}

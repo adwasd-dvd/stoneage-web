@@ -1,0 +1,93 @@
+package world
+
+import (
+	"sa/server/internal/data"
+	"time"
+)
+
+// Spare yellow ore stacks from the stone hunts can displace the return
+// ticket or the last four doses. Use the ordinary paid village counter,
+// never a raw MM stone, a flower, gear or the last stack of ore.
+func (w *World) mmOreSlot(e *entity) int {
+	const ore = 20240
+	d := w.game.Items[ore]
+	if !poolable(d) || residentReservesQuestItem(e, ore) || w.materialInPersonalPlans(e, d, nil) {
+		return -1
+	}
+	kept := false
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		it := e.inv[i]
+		if it == nil || it.ID != ore || it.Pile < 1 || *it != (Item{ID: ore, Pile: it.Pile}) || !plainPoolItem(it, d) {
+			continue
+		}
+		if _, listed := e.aiActor.resident.listedSince[it]; listed {
+			continue
+		}
+		if !kept {
+			kept = true
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
+func (w *World) mmStoreOre(e *entity, m *Pet) bool {
+	a := w.aiActors
+	if a == nil || !a.fixedLevelingCampaign || !a.petFirstCampaign || !a.mmDiscardSurplus || !residentCampaignProfile(e) || e.floor != fishingVillage && e.floor != 2009 || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.pets == nil || e.inv == nil || e.assistTask != nil || e.assistOffer != nil || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || residentHasFreight(e) || e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || !e.eventDone(70) || m == nil || m.Level < 70 || m.Level >= 79 || m.Owner != e.char.ID || m.TempNo != transPetRebel || !w.hasItem(e, 19624) {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.stockTrip != nil || r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.returning || r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil || r.captureStorage != nil || r.defeats > 0 || r.petChoiceRoom != nil || r.nativeRouteID != "" || r.trainingRoute != nil || w.residentTripCommitment(e) != "" || w.residentWorkResumePending(e) {
+		return false
+	}
+	if _, pet, why := journeyPet(e); why != "" || pet != m || !e.aiActor.mmCareOnly && (e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget) {
+		return false
+	}
+	leave := func() bool {
+		if e.floor != 2009 {
+			return false
+		}
+		w.walkAIResident(e, stockExit)
+		return true
+	}
+	if w.freeBagSlots(e) >= 10 || w.now().Before(r.stockRetry) {
+		return leave()
+	}
+	i := w.mmOreSlot(e)
+	if i < 0 {
+		return leave()
+	}
+	pool := parsePool(e.char.Pool)
+	if poolString(pool) != e.char.Pool || len(pool)+1 >= itemPoolLimit(e) {
+		return leave()
+	}
+	n, _ := w.stockCounter(e)
+	if n == nil {
+		return leave()
+	}
+	cost := poolCost(n.npc.Arg)
+	if cost > defaultPoolCost || cost+19000 > w.residentDiscretionaryGold(e) {
+		return leave()
+	}
+	e.aiActor.goal = "MM 专训 · 寄存富余黄宝石矿，预留补给位置"
+	if e.floor == fishingVillage {
+		w.walkAIResident(e, stockEntrance)
+		if e.floor == 2009 {
+			r.training.gateLayover = false
+		}
+		return true
+	}
+	if counter := residentCounter(n); !counter.reached(e.x, e.y) {
+		w.walkAIResident(e, counter)
+		return true
+	}
+	w.face(e, n)
+	if w.poolItem(e, n, i, pool) != "" {
+		r.stockRetry = w.now().Add(time.Minute)
+		return leave()
+	}
+	w.recordAIProfile(e.aiActor, "道具寄放店", e.aiActor.goal)
+	w.saveAIActor(e)
+	return true
+}

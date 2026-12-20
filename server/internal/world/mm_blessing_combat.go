@@ -23,8 +23,12 @@ func (w *World) mmBlessingHeal(e *entity, ft *fight, player *battle.Fighter, ene
 	if !pet.Alive() || player.Status() == battle.StNocast || enemies < 2 || player.MaxHP-player.HP < 60 && pet.MaxHP-pet.HP < 180 {
 		return nil
 	}
-	_, cost, m := w.residentHealingSpirit(e, player.MaxHP, player.MP, true, false)
-	if m == nil || cost != 0 || m.Target != data.MagicTargetAllMySide || !magicTargetValid(m, 20+player.Side(), player.Slot) {
+	// The free weapon spirit (#23) selects either whole side. Always
+	// choose our own. A stronger paid single-target spell on another
+	// slot must not mask it or inherit this group command.
+	m, cost := w.equipMagic(e, data.SlotArm)
+	if !recoverySpirit(m) || cost != 0 || m.Field == 2 ||
+		(m.Target != data.MagicTargetAllMySide && m.Target != data.MagicTargetWholeOtherSide) || !magicTargetValid(m, 20+player.Side(), player.Slot) {
 		return nil
 	}
 	return &battle.Command{Kind: battle.Magic, Target: 20 + player.Side(), Magic: m}
