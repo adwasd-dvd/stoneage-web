@@ -210,10 +210,14 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 // Keep one whole pile of each kind. Only plain duplicate hunting materials
 // eligible under the existing rite policy can give way to travel supplies.
 func (w *World) mmSupplyRoom(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.mmDiscardSurplus {
+		return false
+	}
 	if !residentCampaignProfile(e) || !w.aiActors.petFirstCampaign || e.aiActor.owner != nil || e.char.Trans != 0 || e.char.Level != MaxLevel || w.freeBagSlots(e) >= 10 || residentHasFreight(e) || e.busy() || e.party != nil || e.assistTask != nil {
 		return false
 	}
 	seen := map[int]bool{}
+	plain := map[int]int{}
 	for i := data.EquipSlots; i < len(e.inv); i++ {
 		it := e.inv[i]
 		if it == nil || *it != (Item{ID: it.ID, Pile: it.Pile}) {
@@ -225,7 +229,12 @@ func (w *World) mmSupplyRoom(e *entity) bool {
 			// After merging, retain a full stack of each. A blue-cave
 			// ticket and Kel's onward reservations require separate slots.
 			d := w.itemDef(it)
-			if w.freeBagSlots(e) >= 4 || d == nil || d.Type != data.ItemDish || d.UseFunc != "ITEM_useStatusRecovery" || d.VanishDrop || d.DropAtLogout || w.countItem(e, it.ID)-it.count() < w.inventoryPileLimit(e) {
+			plain[it.ID] += it.count()
+			if !seen[it.ID] {
+				seen[it.ID] = true
+				continue
+			}
+			if w.freeBagSlots(e) >= 4 || d == nil || d.Type != data.ItemDish || d.UseFunc != "ITEM_useStatusRecovery" || d.VanishDrop || d.DropAtLogout || plain[it.ID]-it.count() < w.inventoryPileLimit(e) {
 				continue
 			}
 		case 1238, 1239, 1246, 1249:
@@ -244,7 +253,14 @@ func (w *World) mmSupplyRoom(e *entity) bool {
 		if d == nil || d.BlocksWalk || w.riteMaterialReserved(e, i) || w.protectedPersonalMaterial(e, i) || residentReservesQuestItem(e, it.ID) || !w.hasSpareMaterial(e, i) {
 			continue
 		}
+		before := it.count()
 		w.dropItem(e, i)
+		if e.inv[i] == it && it.count() == before-1 {
+			// Native drops remove one unit. Never issue a second disposal
+			// or switch activities on the same decision tick.
+			w.saveAIActor(e)
+			return true
+		}
 		if e.inv[i] == nil {
 			w.recordAIProfile(e.aiActor, "整理背包", "为 MM 后程票和补给腾出一格，保留同种材料")
 			w.saveAIActor(e)
@@ -329,4 +345,12 @@ func (w *World) mmTravelRation(e *entity) bool {
 		return false
 	}
 	return false
+}
+
+// EnableMMSurplusCleanup opts dedicated autonomous trainees into dropping
+// duplicate plain supplies. It does not enable necklace cleanup.
+func (w *World) EnableMMSurplusCleanup() {
+	if a := w.aiActors; a != nil && a.fixedLevelingCampaign && a.petFirstCampaign {
+		a.mmDiscardSurplus = true
+	}
 }

@@ -30,6 +30,7 @@ func TestMarefiaStoneCircuit(t *testing.T) {
 			w.EnableFixedResidentLevelingCampaign()
 			w.EnableMMTrainingCampaign()
 			w.EnableMMRejectedNecklaceCleanup()
+			e.aiActor.mmCareOnly = true
 			for _, id := range transNeedEvents {
 				e.setEventDone(id)
 			}
@@ -306,6 +307,15 @@ func TestMMTravelRoom(t *testing.T) {
 			}
 			w.EnableFixedResidentLevelingCampaign()
 			w.EnableMMTrainingCampaign()
+			if w.mmSupplyRoom(e) {
+				t.Fatal("missing surplus consent")
+			}
+			w.EnableMMSurplusCleanup()
+			for left := n - 1; left > 0; left-- {
+				if !w.mmSupplyRoom(e) || e.inv[12] == nil || e.inv[12].count() != left || w.freeBagSlots(e) != 0 {
+					t.Fatalf("expected one native drop and no free slot, left=%d", left)
+				}
+			}
 			if !w.mmSupplyRoom(e) || e.inv[10] == nil || e.inv[11] == nil || e.inv[12] != nil || !e.inv[11].QuestReward || w.freeBagSlots(e) != 1 {
 				t.Error("lost status reserve or missed extra stack")
 			}

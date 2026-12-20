@@ -21,6 +21,7 @@ const (
 )
 
 type aiActorProfile struct {
+	mmCareOnly       bool // isolated acquisition/training trials, never a blessing authorization
 	mmTarget         *Pet
 	mmBinding        *mmVeteranBinding
 	mmBattleFallback bool
@@ -91,7 +92,7 @@ type aiActorRoster struct {
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
 	petFirstCampaign                                      bool
-	mmDiscardRejected                                     bool
+	mmDiscardRejected, mmDiscardSurplus                   bool
 	goalSegments                                          bool
 	petSwap                                               bool // residents use the assist's automatic pet swap (#623)
 	residentRescue                                        bool

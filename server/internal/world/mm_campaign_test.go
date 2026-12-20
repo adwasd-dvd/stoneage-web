@@ -174,7 +174,13 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	w.EnableAIResidentExpeditions()
 	w.EnableFixedResidentLevelingCampaign()
 	w.EnableMMTrainingCampaign()
-	w.EnableMMRejectedNecklaceCleanup()
+	if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
+		w.EnableMMRejectedNecklaceCleanup()
+	}
+	if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
+		w.EnableMMSurplusCleanup()
+	}
+	fmt.Printf("CONSENT necklaces=%t surplus=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus)
 	if _, err = w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +215,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	if stage == 4 && (p.mmTarget != pair.battle || p.mmBinding == nil) {
 		t.Fatal("original battle pet was not bound during startup")
 	}
+	p.mmCareOnly = stage == 5
 	p.mmPracticeOnly = stage == 5 && os.Getenv("STONEAGE_MM_GROUP") == "A"
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -371,6 +378,13 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 					stamp("mm")
 					if p.mmPracticeOnly && mm == 79 && pet == trainee && pet.HP > 0 && !pet.Away {
 						stamp("level-only-79")
+					}
+					if mm >= 70 && mm < 74 {
+						for idx, v := range pet.Alloc {
+							if v == 50 {
+								stamp(fmt.Sprintf("stone-%d-full", idx))
+							}
+						}
 					}
 					if mm == 70 && pet.Alloc == [4]int{50, 50, 50, 50} {
 						stamp("stage-70-full")
