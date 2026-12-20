@@ -22,11 +22,17 @@ func (w *World) talkToSceneryPet(e *entity, program *activities.Script, level in
 		e.aiActor.owner != nil || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.assistTask != nil || e.char.HP == 0 {
 		return "", false
 	}
+	return w.runMMScenery(e, pick)
+}
+
+// Both executors reserve the original slot and save the cap and flowers
+// together. PET_Talkfunc still decides which dialogue actually runs.
+func (w *World) runMMScenery(e *entity, pick sceneryPick) (string, bool) {
 	pet, next := pick.pet, pick.next
 	if pet == nil || e.pets.Pets[pick.slot] != pet || w.petDropBlock(e, pick.slot) != "" {
 		return "", false
 	}
-	if level == 65 && w.freeBagSlots(e) < 3 {
+	if pet.Level == 65 && w.freeBagSlots(e) < 3 {
 		return "MM 对话暂缓，请先留三个道具空位接收三朵花", false
 	}
 	x, y, ok := w.sceneryDropPosition(e)
@@ -41,8 +47,16 @@ func (w *World) talkToSceneryPet(e *entity, program *activities.Script, level in
 	w.face(e, o)
 	// EVENTRUN7 gives flowers before updating the cap. The caller saves
 	// after both changes, so an intermediate item save cannot duplicate them.
-	e.aiActor.inSceneryTalk = true
-	defer func() { e.aiActor.inSceneryTalk = false }()
+	if e.aiActor != nil {
+		e.aiActor.inSceneryTalk = true
+		defer func() { e.aiActor.inSceneryTalk = false }()
+	} else {
+		e.savingFollowTalk = true
+		defer func() {
+			e.savingFollowTalk = false
+			w.petsChanged(e)
+		}()
+	}
 	w.petTalk(e, o, "")
 	if win := e.window; win != nil && win.npc == o.id {
 		w.dismissWindow(e)
@@ -50,7 +64,7 @@ func (w *World) talkToSceneryPet(e *entity, program *activities.Script, level in
 	if pet.LimitLevel == next {
 		return fmt.Sprintf("MM 对话已完成，上限升至 %d 级", next), true
 	}
-	if e.floor == 5578 && level == 25 {
+	if e.floor == 5578 && pet.Level == 25 {
 		return "MM 对话后上限未变，已收回。请在飞龙场再次对话。", false
 	}
 	return "MM 对话后上限未变，已收回", false

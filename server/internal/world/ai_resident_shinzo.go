@@ -383,28 +383,7 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		}
 		step.Target.Action = "battle"
 	}
-	result := e.captureResidentNPC()
-	defer func() { e.window = nil; e.residentNPC = nil }()
-	w.face(e, n)
-	w.talkNPC(e, n)
-	for range 10 {
-		win := e.window
-		if win == nil || win.npc != n.id || result.refused != "" {
-			break
-		}
-		button := 0
-		if floor == 30606 {
-			if win.seq == seqWarpMan && win.cost == -1 && win.buttons == BtnYesNo {
-				button = BtnYes
-			}
-		} else {
-			button = activityReply(step, 69, win)
-		}
-		if button == 0 {
-			break
-		}
-		w.npcWindowReply(e.id, n.id, win.seq, button, "")
-	}
+	w.runShinzoDialogue(e, n, step)
 	if floor == 30605 {
 		return e.fight != nil
 	}
@@ -430,6 +409,33 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		return true
 	}
 	return false
+}
+
+// The caller verifies the native contact and current quest phase first.
+func (w *World) runShinzoDialogue(e, n *entity, step activities.Step) {
+	floor := e.floor
+	result := e.captureResidentNPC()
+	defer func() { w.dismissWindow(e); e.residentNPC = nil }()
+	w.face(e, n)
+	w.talkNPC(e, n)
+	for range 10 {
+		win := e.window
+		if win == nil || win.npc != n.id || result.refused != "" {
+			break
+		}
+		button := 0
+		if floor == 30606 {
+			if win.seq == seqWarpMan && win.cost == -1 && win.buttons == BtnYesNo {
+				button = BtnYes
+			}
+		} else {
+			button = activityReply(step, 69, win)
+		}
+		if button == 0 {
+			break
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, button, "")
+	}
 }
 
 func hasShinzoMarefia(e *entity) bool {
