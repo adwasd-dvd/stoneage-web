@@ -298,6 +298,9 @@ func (w *World) healthyKinzoTeam(e *entity) entity {
 }
 
 func (w *World) recoverAtSceneryGuard(e, guard *entity, program *activities.Script, b *sceneryBattle) bool {
+	if b == kinzoBattle && w.switchKinzoAtGuard(e, guard, program) {
+		return true
+	}
 	level := kinzoCrossing(program.ID)
 	if b == mineBattle && program.ID == mineSceneryID {
 		level = sceneryLevel(program.ID)
