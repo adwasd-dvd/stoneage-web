@@ -279,6 +279,12 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < guardianGuardLoyalty {
 			return false
 		}
+		// BATTLE_adjustRidePet3A adds mount attack. Hunt on foot before
+		// rolling encounters so a single blow can leave the guardian alive.
+		if e.char.Trans == 0 && e.pets.Ride >= 0 && e.assist.lockedRide == nil {
+			w.dismount(e)
+			w.petsChanged(e)
+		}
 		e.aiActor.goal = guardianHuntGoal
 		w.assistStationary(e, &e.assist.nextEncounter)
 		return true
