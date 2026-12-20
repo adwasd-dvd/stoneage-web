@@ -9,6 +9,10 @@ import (
 	"sa/server/internal/activities"
 )
 
+func (w *World) residentTravelWorkingGold(e *entity, plan activities.Plan) int {
+	return max(500, w.heroReturnSupplies(e, plan))
+}
+
 type residentQuestFare struct {
 	offer         residentSupplyPurchase
 	cost          int
@@ -48,7 +52,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 
 	// Keep the character's clinic reserve, debt repayment and working
 	// money aside for supplies during and after the trip.
-	working := max(500, w.heroReturnSupplies(e, plan))
+	working := w.residentTravelWorkingGold(e, plan)
 	budget := w.residentDiscretionaryGold(e) - working
 	if plan.RepeatTripAfter > 0 && !w.residentQuestRecordInVillage(e) {
 		return residentQuestFare{}, false
@@ -180,8 +184,56 @@ func (w *World) residentQuestFeatherCount(e *entity, wanted string) int {
 	return count
 }
 
+// Only the live intent that paid for this itinerary can hand it off. The
+// next decision gets one chance to start the free approach, not a new bid.
+type residentGenouEntry struct {
+	program *activities.Script
+	ticket  *Item
+	until   time.Time
+}
+
+func (w *World) continuePaidGenou(e *entity) bool {
+	const id = "genou-cave"
+	r, now := e.aiActor.resident, w.now()
+	proof := r.intent.genou
+	r.intent.genou = nil
+	bid := residentSelectedBid(r.intent)
+	program := w.aiActors.activityScripts[id]
+	if proof == nil || proof.ticket != nil || !proof.until.Equal(r.intent.Until) || now.Before(proof.until) || !now.Before(proof.until.Add(residentStepGap)) ||
+		bid.Goal != "quest" || bid.Quest != id || program == nil || proof.program != program || w.aiActors.scripts[program.ID] != program || (bid.Script != "" && bid.Script != program.ID) {
+		return false
+	}
+	if w.aiActors.activeScriptTrials >= 6 || r.returning || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil || r.dispatchReceipt != nil || e.assistTask != nil ||
+		e.aiActor.owner != nil || e.aiActor.retiring || e.busy() || e.party != nil || e.window != nil || e.bus != nil || w.residentTripCommitment(e) != "" ||
+		!r.livelihoodDue().IsZero() || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, bid) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: program.ID}) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + id)
+	hp, _ := w.maxHPMP(e)
+	if !ok || e.floor != plan.StartFeather || !plan.EntryReady(e.eventDone) || e.eventNow(plan.Event) || e.eventNow(plan.RepeatTripAfter) || e.eventDone(plan.RepeatTripAfter) ||
+		!w.residentQuestRecordInVillage(e) || decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 || w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
+		return false
+	}
+	_, onward := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", plan.StartFeather))
+	if onward == nil || onward.QuestReward {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Phase != "accept" || step.Target.Action != "walk" || step.Target.Floor != e.floor {
+		return false
+	}
+	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) > 0 {
+		return false
+	}
+	return w.tryResidentActivityScript(e, program, id, false)
+}
+
 func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	r := e.aiActor.resident
+	// The walking fallback may run without a loaded activity program.
+	if plan.ID == "genou-cave" && w.now().Before(r.nativeRouteFees[genouDeathHoldKey]) {
+		return false
+	}
 	if r.script != nil && r.script.activityID == plan.ID && plan.RepeatTripAfter > 0 &&
 		e.eventNow(plan.RepeatTripAfter) && !e.eventNow(plan.Event) &&
 		w.stepResidentQuestResupply(e) {
@@ -234,11 +286,25 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
 		}
+		if plan.ID == "genou-cave" && good.price > 0 && !e.eventNow(plan.Event) && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) {
+			bid := residentSelectedBid(r.intent)
+			program := w.aiActors.activityScripts[plan.ID]
+			_, ticket := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", plan.StartFeather))
+			if ticket != nil && ticket.ID == good.def.ID && !ticket.QuestReward && program != nil && bid.Goal == "quest" && bid.Quest == plan.ID && (bid.Script == "" || bid.Script == program.ID) && w.now().Before(r.intent.Until) {
+				r.intent.genou = &residentGenouEntry{program: program, ticket: ticket, until: r.intent.Until}
+			}
+		}
 		if res := r.dispatchReceipt; res != nil && res.Bid.Quest == plan.ID && w.freightReceipt(e, res.Bid.Script) == res {
 			w.noteFreightPayment(e, res, good.price)
 		}
 		if plan.ID == "hero-island-entry" {
 			p.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
+			if selected := residentSelectedBid(r.intent); good.price > 0 && selected.Goal == "quest" && selected.Quest == plan.ID && selected.Script == residentHeroIslandEntryScript.ID {
+				_, ticket := w.residentScriptNamedItem(e, "feather:1000")
+				if ticket != nil && ticket.ID == good.def.ID && !ticket.QuestReward {
+					r.intent.heroFeather = ticket
+				}
+			}
 		}
 		w.recordAIProfile(p, "任务补给", fmt.Sprintf("为%s向%s买羽毛，实付 %d 石币", plan.Title, shop.name, good.price))
 		w.itemsChanged(e)
@@ -264,6 +330,10 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	}
 	if !w.residentScriptUseItem(e, []string{name}) || e.floor != plan.StartFeather {
 		return false
+	}
+	if proof := p.resident.intent.genou; proof != nil && plan.ID == "genou-cave" && feather != nil && proof.ticket == feather && !feather.QuestReward &&
+		(e.inv[slot] != feather || feather.count() < before) && w.now().Before(proof.until) {
+		proof.ticket = nil // A confirmed landing, never permission to buy another ticket.
 	}
 	if ready && step.Blocked == "" && entrance.Action == caveDepartureFeather && feather != nil &&
 		(e.inv[slot] != feather || feather.count() < before) && residentCanLearnWorkflowTravel(e, plan, step, entrance) {
@@ -314,5 +384,78 @@ func (w *World) stepResidentQuestResupply(e *entity) bool {
 	default:
 		return false
 	}
+	return true
+}
+
+func (intent residentIntent) paidHeroWalk(until time.Time) bool {
+	if intent.heroReload != nil {
+		return intent.Goal == "" && intent.Ranking == nil && intent.heroReload.Equal(until)
+	}
+	selected := residentSelectedBid(intent)
+	return selected.Goal == "quest" && selected.Quest == "hero-island-entry" && selected.Script == residentHeroIslandEntryScript.ID
+}
+
+// continuePaidHeroGate rechecks only the free step after an observed purchase
+// and flight. Neither the fare cooldown nor an old bid alone can start a trip.
+func (w *World) continuePaidHeroGate(e *entity) bool {
+	const id = "hero-island-entry"
+	r, now := e.aiActor.resident, w.now()
+	if !r.intent.paidHeroWalk(r.nativeRouteFees[heroEntryFareKey]) {
+		return false
+	}
+	// This key only checks the ledger. Never dispatch it as a scored action.
+	bid := residentBid{Goal: "quest", Quest: id, Script: residentHeroIslandEntryScript.ID}
+	program := w.aiActors.activityScripts[id]
+	if program == nil || program.ID != bid.Script || w.aiActors.scripts[program.ID] != program ||
+		!now.Before(r.nativeRouteFees[heroEntryFareKey]) || now.Before(r.nextPetQuest) || r.returning ||
+		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || e.assistTask != nil || e.aiActor.owner != nil || e.aiActor.retiring ||
+		e.busy() || e.party != nil || e.window != nil || e.bus != nil || w.residentTripCommitment(e) != "" ||
+		!r.livelihoodDue().IsZero() || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, bid) || w.residentActivityCoolingAfterDeath(e, program) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + id)
+	hp, _ := w.maxHPMP(e)
+	if !ok || w.nativeActivityComplete(e, plan) || decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 ||
+		w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Target.Action != "gate" || step.Target.Floor != e.floor || step.Target.To != plan.CompletionFloor {
+		return false
+	}
+	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) != 0 {
+		return false
+	}
+	n := w.residentActivityNPC(step.Target)
+	if n == nil {
+		return false
+	}
+	free, ok := data.ArgField(n.npc.Arg, "FREE")
+	if !ok || !w.passCheck(e, free) {
+		return false
+	}
+	// After a reload, execute only this verified free step. A script can
+	// replan future steps, so leave script handoff to live selections.
+	handoff := r.intent.heroReload == nil && w.aiActors.activeScriptTrials < 6
+	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+	// The native walker validates its next step. Reuse a current path on
+	// the full-roster walk, but recheck the route before script handoff.
+	cached := len(r.path) > 0 && r.destination == goal && r.pathFloor == e.floor && r.pathX == e.x && r.pathY == e.y
+	if handoff || !cached {
+		if !w.residentPathReaches(e, goal, 0) {
+			return false
+		}
+	} else if w.residentPathCrossesDownBlock(e, e.x, e.y, r.path) {
+		return false
+	}
+	if handoff {
+		return w.tryResidentActivityScript(e, program, id, false)
+	}
+	// Do not keep a blocked walk alive, or renew an expired spending intent.
+	x, y := e.x, e.y
+	if !w.executeResidentActivity(e, plan, step) {
+		return false
+	}
+	r.intent.heroGate = e.floor == step.Target.Floor && (e.x != x || e.y != y)
 	return true
 }

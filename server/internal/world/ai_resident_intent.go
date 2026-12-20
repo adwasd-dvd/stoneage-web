@@ -13,7 +13,11 @@ import (
 )
 
 type residentIntent struct {
-	MarketReturn bool `json:"marketReturn,omitempty"`
+	// The current selection alone can carry this purchase into a free gate walk.
+	heroFeather  *Item
+	heroGate     bool
+	heroReload   *time.Time // original fare deadline, free walk only
+	MarketReturn bool       `json:"marketReturn,omitempty"`
 	// Retain only a non-spending activity, never old bids or authorizations.
 	AfterCraft string                 `json:"afterCraft,omitempty"`
 	Goal       string                 `json:"goal"`
@@ -21,6 +25,8 @@ type residentIntent struct {
 	Until      time.Time              `json:"until"`
 	Ranking    *[13]residentBid       `json:"ranking,omitempty"`
 	State      *residentDecisionState `json:"state,omitempty"`
+
+	genou *residentGenouEntry // Live purchase only. Never restored from a saved intent.
 }
 
 type residentBid struct {
@@ -330,6 +336,9 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if (!r.intent.Until.IsZero() && now.Before(r.intent.Until)) || now.Before(r.nextIntent) || r.returning {
 		return false
 	}
+	if r.intent.genou != nil && w.continuePaidGenou(e) {
+		return true
+	}
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
 	ranking := w.rankResidentActions(e, state)
@@ -448,6 +457,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
+				continue
+			}
+			if plan.ID == "genou-cave" && now.Before(r.nativeRouteFees[genouDeathHoldKey]) {
 				continue
 			}
 			if !residentCanRunActivityWithParty(e, plan.ID) || w.residentQuestFinished(e, plan) ||

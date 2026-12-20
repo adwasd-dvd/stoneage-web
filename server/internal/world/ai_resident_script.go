@@ -142,6 +142,7 @@ type residentScriptRun struct {
 	expectedActivityArrival    int
 	earnedXP, earnedLevels     int
 	deaths, casualtyCost       int
+	deathHoldUntil             time.Time // Already recorded during the battle, before the script pauses.
 	storedPets                 int
 	entryGold                  int
 	freightResult              *int
@@ -574,6 +575,7 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 			duration = max(duration, time.Duration(travel+plan.legs*residentFreightFlightSeconds+5*60)*time.Second)
 		}
 	}
+	r.intent.genou = nil // A script has taken ownership of the next action.
 	r.script = w.newResidentScriptRun(e, p, duration)
 	if res := r.dispatchReceipt; res != nil {
 		w.observeFreightDispatch(e, res)
@@ -1056,6 +1058,9 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 		duration, useful = residentScriptDeathHold, false
 	}
 	outcome.Until, outcome.Useful = now.Add(duration), useful
+	if outcome.Deaths > 0 && !r.script.deathHoldUntil.IsZero() {
+		outcome.Until = r.script.deathHoldUntil
+	}
 	// A later free arrival may replace this result. Keep the paid
 	// deadline separately, even when the experience table is full.
 	if id == residentHeroIslandEntryScript.ID && outcome.InputValue > 0 {

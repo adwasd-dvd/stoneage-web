@@ -149,6 +149,7 @@ type aiActorSave struct {
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
 	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
 	QuarryPaidRoute    string                              `json:"aiQuarryPaidRoute,omitempty"`
+	HeroGateUntil      *time.Time                          `json:"aiHeroGateUntil,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -422,7 +423,11 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 						roster.verifiedPractice[receipt] = true
 					}
 				}
-				if state.Intent != nil && w.now().Before(state.Intent.Until) && !legacyBagSale(*state.Intent) {
+				if until := state.HeroGateUntil; until != nil && state.Intent == nil && !state.Returning && state.ScriptCheckpoint == nil &&
+					w.now().Before(*until) && until.Equal(state.NativeRouteFees[heroEntryFareKey]) {
+					// No ranking, payment authority or previous intent deadline.
+					p.resident.intent = residentIntent{heroGate: true, heroReload: until}
+				} else if state.Intent != nil && w.now().Before(state.Intent.Until) && !legacyBagSale(*state.Intent) {
 					p.resident.intent = *state.Intent
 				} else if state.Returning && state.Intent != nil && state.Intent.MarketReturn && ordinaryMarketTrip(*state.Intent) {
 					p.resident.intent = residentIntent{Goal: "market", MarketReturn: true, Until: w.now()}
@@ -679,7 +684,15 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// Bag-only sales must be replanned after login, never restored as open market orders.
 		intent := p.resident.intent
 		selected := residentSelectedBid(intent)
-		if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
+		if intent.heroGate {
+			// Only a live approach can become a checkpoint. The fee on its
+			// own survives cancellations and is never evidence of a flight.
+			until := state.NativeRouteFees[heroEntryFareKey]
+			if !p.resident.returning && state.ScriptCheckpoint == nil && p.resident.script == nil &&
+				!w.now().Before(p.resident.nextPetQuest) && w.now().Before(until) && intent.paidHeroWalk(until) {
+				state.HeroGateUntil = &until
+			}
+		} else if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
 		} else if p.resident.returning && intent.MarketReturn && ordinaryMarketTrip(intent) {
 			// Preserve only the purpose of the trip. Never replay an expired bid.

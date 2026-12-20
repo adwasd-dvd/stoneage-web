@@ -345,6 +345,8 @@ func (w *World) startAIResident(p *aiActorProfile) {
 func (w *World) stepAIResident(e *entity) {
 	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
+	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
+	r.intent.heroGate = false
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
 	w.checkResidentRetryProbe(e)
@@ -708,6 +710,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if w.retryPartialArrival(e) {
+			return
+		}
+		if heroGate && r.intent.Ranking == original && r.intent.heroReload == reload && w.continuePaidHeroGate(e) {
 			return
 		}
 		if w.chooseResidentIntent(e) {

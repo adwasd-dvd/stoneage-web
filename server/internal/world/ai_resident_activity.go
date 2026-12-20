@@ -521,9 +521,15 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	return false
 }
 
+const genouDeathHoldKey = "quest:genou-cave:retry"
+
 func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities.Script) bool {
 	if program == nil {
 		return false
+	}
+	if len(program.Code) == 1 && scriptArg(program.Code[0], 0) == "activity" && scriptArg(program.Code[0], 1) == "genou-cave" &&
+		w.now().Before(e.aiActor.resident.nativeRouteFees[genouDeathHoldKey]) {
+		return true
 	}
 	outcome := e.aiActor.resident.scriptExperience[program.ID]
 	return outcome.Deaths > 0 && w.now().Before(outcome.Until)
@@ -1165,6 +1171,10 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		if !w.residentScriptUseItem(e, []string{name}) || e.floor != route.To {
 			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
 			return false
+		}
+		if plan.ID == "hero-island-entry" && r.intent.heroFeather == item {
+			r.intent.heroFeather = nil
+			r.intent.heroGate = r.script == nil && (e.inv[slot] != item || item.count() < before)
 		}
 		if plan.ID == marjuPlan && contact.Floor == 1300 && route.To == 1000 && w.buyMarjuShellFare(e) {
 			w.recordResidentTravel(e, "在萨村花 2000 石币备好贝壳换花的单人羽毛")
