@@ -236,10 +236,10 @@ func (w *World) noteResidentSupplyBought(e *entity, line supplyLine, spent int) 
 // recovery spirit to use it (residentSupplyAt). The trip itself is the
 // shared script.
 func (w *World) startResidentSupplyScript(e *entity) bool {
-	return w.startResidentSupply(e, false)
+	return w.startResidentSupply(e, false, false)
 }
 
-func (w *World) startResidentSupply(e *entity, gearSelected bool) bool {
+func (w *World) startResidentSupply(e *entity, gearSelected, deferGear bool) bool {
 	r, p, now := e.aiActor.resident, e.aiActor, w.now()
 	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
 		return false
@@ -266,7 +266,7 @@ func (w *World) startResidentSupply(e *entity, gearSelected bool) bool {
 		}
 	}
 	c := r.circuit
-	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	gearDue, energyDue := !deferGear && !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
 	// Let an accepted Phoenix trip compete before optional shopping eats its fare.
 	if gearDue && !gearSelected && e.floor == fishingVillage && e.eventNow(40) && !now.Before(r.intent.Until) && !now.Before(r.nextIntent) {
 		b := residentBid{Goal: "quest", Quest: "shinku-cave"}

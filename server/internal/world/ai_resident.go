@@ -364,6 +364,8 @@ func (w *World) stepAIResident(e *entity) {
 	// An intervening controller also consumes the chance to resume on arrival.
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
 	r.intent.heroGate = false
+	genou := r.intent.genouReload
+	r.intent.genouReload = nil
 	arrival := r.shinkuArrival
 	r.shinkuArrival = nil
 	r.activity = ""
@@ -734,7 +736,10 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || w.shopResidentVendors(e)) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && w.startResidentSupplyScript(e) {
+	// Give a paid departure one check before optional shopping on login.
+	// Energy supply and clinic care still run.
+	deferGear := genou != nil && genou.DepartureItem != 0 && e.floor == r.circuit.villageFloor && w.now().Before(genou.Until) && r.intent == (residentIntent{})
+	if w.aiActors.adaptiveTraining && w.startResidentSupply(e, false, deferGear) {
 		return
 	}
 	if w.aiActors.residentRescue && (w.residentCreditStep(e) || w.stepResidentEmergencyForage(e)) {
@@ -775,6 +780,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if heroGate && r.intent.Ranking == original && r.intent.heroReload == reload && w.continuePaidHeroGate(e) {
+			return
+		}
+		if genou != nil && r.intent == (residentIntent{}) && w.resumeReloadedGenou(e, genou) {
 			return
 		}
 		if w.resumeReloadedShinku(e, arrival) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {

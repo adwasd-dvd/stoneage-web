@@ -26,7 +26,8 @@ type residentIntent struct {
 	Ranking    *[13]residentBid       `json:"ranking,omitempty"`
 	State      *residentDecisionState `json:"state,omitempty"`
 
-	genou *residentGenouEntry // Live purchase only. Never restored from a saved intent.
+	genouReload *residentGenouTrip
+	genou       *residentGenouEntry // Live purchase only. Never restored from a saved intent.
 }
 
 type residentBid struct {

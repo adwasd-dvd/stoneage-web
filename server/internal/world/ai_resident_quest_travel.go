@@ -184,8 +184,30 @@ func (w *World) residentQuestFeatherCount(e *entity, wanted string) int {
 	return count
 }
 
-// Only the live intent that paid for this itinerary can hand it off. The
-// next decision gets one chance to start the free approach, not a new bid.
+// A paid trip can resume with a held ticket or a free walk. Only a
+// confirmed flight clears the departure item. Neither step can buy.
+type residentGenouTrip struct {
+	DepartureItem int       `json:"departureItem,omitempty"`
+	Script        string    `json:"script"`
+	Until         time.Time `json:"until"`
+}
+
+func (i residentIntent) genouTrip() *residentGenouTrip {
+	if a := i.genouReload; a != nil && i == (residentIntent{genouReload: a}) {
+		return a
+	}
+	proof, bid := i.genou, residentSelectedBid(i)
+	if proof == nil || proof.program == nil || !proof.until.Equal(i.Until) ||
+		bid.Goal != "quest" || bid.Quest != "genou-cave" || (bid.Script != "" && bid.Script != proof.program.ID) {
+		return nil
+	}
+	trip := &residentGenouTrip{Script: proof.program.ID, Until: proof.until}
+	if proof.ticket != nil {
+		trip.DepartureItem = proof.ticket.ID
+	}
+	return trip
+}
+
 type residentGenouEntry struct {
 	program *activities.Script
 	ticket  *Item
@@ -199,23 +221,64 @@ func (w *World) continuePaidGenou(e *entity) bool {
 	r.intent.genou = nil
 	bid := residentSelectedBid(r.intent)
 	program := w.aiActors.activityScripts[id]
-	if proof == nil || proof.ticket != nil || !proof.until.Equal(r.intent.Until) || now.Before(proof.until) || !now.Before(proof.until.Add(residentStepGap)) ||
+	if w.aiActors.activeScriptTrials >= 6 || proof == nil || proof.ticket != nil || !proof.until.Equal(r.intent.Until) || now.Before(proof.until) || !now.Before(proof.until.Add(residentStepGap)) ||
 		bid.Goal != "quest" || bid.Quest != id || program == nil || proof.program != program || w.aiActors.scripts[program.ID] != program || (bid.Script != "" && bid.Script != program.ID) {
 		return false
 	}
-	if w.aiActors.activeScriptTrials >= 6 || r.returning || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil || r.dispatchReceipt != nil || e.assistTask != nil ||
+	return w.stepPaidGenouTrip(e, program, bid, nil)
+}
+
+// A cold arrival can wait for a slot only until the original decision.
+// It carries no ranking, purchase request or right to prepare supplies.
+func (w *World) resumeReloadedGenou(e *entity, a *residentGenouTrip) bool {
+	const id = "genou-cave"
+	program := w.aiActors.activityScripts[id]
+	if program == nil || program.ID != a.Script || w.aiActors.scripts[program.ID] != program ||
+		len(program.Code) != 1 || scriptArg(program.Code[0], 0) != "activity" || scriptArg(program.Code[0], 1) != id ||
+		!w.now().Before(a.Until.Add(residentStepGap)) {
+		return false
+	}
+	return w.stepPaidGenouTrip(e, program, residentBid{Goal: "quest", Quest: id, Script: program.ID}, a)
+}
+
+func (w *World) stepPaidGenouTrip(e *entity, program *activities.Script, bid residentBid, arrival *residentGenouTrip) bool {
+	const id = "genou-cave"
+	r := e.aiActor.resident
+	if r.returning || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil || r.dispatchReceipt != nil || e.assistTask != nil ||
 		e.aiActor.owner != nil || e.aiActor.retiring || e.busy() || e.party != nil || e.window != nil || e.bus != nil || w.residentTripCommitment(e) != "" ||
 		!r.livelihoodDue().IsZero() || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, bid) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: program.ID}) {
 		return false
 	}
 	plan, ok := playerAssistPlan(playerQuestPrefix + id)
 	hp, _ := w.maxHPMP(e)
-	if !ok || e.floor != plan.StartFeather || !plan.EntryReady(e.eventDone) || e.eventNow(plan.Event) || e.eventNow(plan.RepeatTripAfter) || e.eventDone(plan.RepeatTripAfter) ||
+	if !ok || !plan.EntryReady(e.eventDone) || e.eventNow(plan.Event) || e.eventNow(plan.RepeatTripAfter) || e.eventDone(plan.RepeatTripAfter) ||
 		!w.residentQuestRecordInVillage(e) || decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 || w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
 		return false
 	}
-	_, onward := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", plan.StartFeather))
+	name := fmt.Sprintf("feather:%d", plan.StartFeather)
+	_, onward := w.residentScriptNamedItem(e, name)
 	if onward == nil || onward.QuestReward {
+		return false
+	}
+	if arrival != nil && arrival.DepartureItem != 0 {
+		if !w.now().Before(arrival.Until) || e.floor != r.circuit.villageFloor || onward.ID != arrival.DepartureItem ||
+			w.now().Before(r.nextPetQuest) || w.residentActivityCoolingAfterDeath(e, program) || w.automaticWarpBlocked(e) {
+			return false
+		}
+		quote, ready := w.residentQuestTravelQuote(e, plan)
+		if !ready || quote.offer.shop != nil || quote.cost != 0 {
+			return false
+		}
+		// Both the departure and the next leg need ordinary tickets.
+		available := 0
+		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+			if item := e.inv[slot]; item != nil && item.ID == arrival.DepartureItem && !item.QuestReward {
+				available += item.count()
+			}
+		}
+		return available >= 2 && w.useResidentStartFeather(e, plan, arrival)
+	}
+	if e.floor != plan.StartFeather {
 		return false
 	}
 	step, ok := w.residentActivityStep(e, plan)
@@ -224,6 +287,13 @@ func (w *World) continuePaidGenou(e *entity) bool {
 	}
 	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) > 0 {
 		return false
+	}
+	if w.aiActors.activeScriptTrials >= 6 {
+		if arrival == nil || !w.now().Before(arrival.Until) || w.now().Before(r.nextPetQuest) || w.residentActivityCoolingAfterDeath(e, program) {
+			return false
+		}
+		r.intent.genouReload = arrival
+		return true
 	}
 	return w.tryResidentActivityScript(e, program, id, false)
 }
@@ -314,12 +384,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.itemsChanged(e)
 		return true
 	}
-	return w.useResidentStartFeather(e, plan)
+	return w.useResidentStartFeather(e, plan, nil)
 }
 
 // This leg can use a held feather only. Keep shopping and making space in
 // stepResidentQuestTravel, where the resident chose to prepare the trip.
-func (w *World) useResidentStartFeather(e *entity, plan activities.Plan) bool {
+func (w *World) useResidentStartFeather(e *entity, plan activities.Plan, trip *residentGenouTrip) bool {
 	p := e.aiActor
 	// A route feather is only a prerequisite for the ordinary activity step.
 	// Let that step consume it so we do not mistake route.To for StartFeather.
@@ -342,9 +412,12 @@ func (w *World) useResidentStartFeather(e *entity, plan activities.Plan) bool {
 	if !w.residentScriptUseItem(e, []string{name}) || e.floor != plan.StartFeather {
 		return false
 	}
-	if proof := p.resident.intent.genou; proof != nil && plan.ID == "genou-cave" && feather != nil && proof.ticket == feather && !feather.QuestReward &&
-		(e.inv[slot] != feather || feather.count() < before) && w.now().Before(proof.until) {
-		proof.ticket = nil // A confirmed landing, never permission to buy another ticket.
+	if plan.ID == "genou-cave" && feather != nil && !feather.QuestReward && (e.inv[slot] != feather || feather.count() < before) {
+		if proof := p.resident.intent.genou; proof != nil && proof.ticket == feather && w.now().Before(proof.until) {
+			proof.ticket = nil
+		} else if trip != nil && feather.ID == trip.DepartureItem && w.now().Before(trip.Until) {
+			p.resident.intent.genouReload = &residentGenouTrip{Script: trip.Script, Until: trip.Until}
+		}
 	}
 	if ready && step.Blocked == "" && entrance.Action == caveDepartureFeather && feather != nil &&
 		(e.inv[slot] != feather || feather.count() < before) && residentCanLearnWorkflowTravel(e, plan, step, entrance) {
@@ -513,7 +586,7 @@ func (w *World) departReloadedShinku(e *entity, plan activities.Plan, res *resid
 		return false
 	}
 	before := w.residentQuestFeatherCount(e, name)
-	if !w.now().Before(res.Deadline) || !w.useResidentStartFeather(e, plan) {
+	if !w.now().Before(res.Deadline) || !w.useResidentStartFeather(e, plan, nil) {
 		return false
 	}
 	if w.residentQuestFeatherCount(e, name) == before-1 {
