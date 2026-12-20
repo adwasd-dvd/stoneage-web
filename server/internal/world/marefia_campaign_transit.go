@@ -1,0 +1,157 @@
+package world
+
+import (
+	"fmt"
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+// The village sells group tickets. An opted-in solo resident can spend one
+// on itself, but never move a party or borrow another activity's supplies.
+func (w *World) mmGroupTicket(e *entity, id int, arg string) int {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || e.inv == nil || e.party != nil || e.aiActor.owner != nil || w.kelFlightBlocked(e) || residentReservesQuestItem(e, id) {
+		return -1
+	}
+	return w.exactMarefiaFeather(e, id, arg)
+}
+
+func (w *World) campaignFordSlot(e *entity) int {
+	if slot := w.airportFeatherSlot(e); slot >= 0 {
+		return slot
+	}
+	if !w.aiWalkable(5000, 45, 53) {
+		return -1
+	}
+	return w.mmGroupTicket(e, 13045, "1 5000 45 53")
+}
+
+func (w *World) campaignDanaSlot(e *entity) int {
+	if s := w.mmDanaTicket(e); s >= 0 {
+		return s
+	}
+	if e.floor != fishingVillage || !w.aiWalkable(5106, 20, 36) {
+		return -1
+	}
+	return w.mmGroupTicket(e, 13047, "1 5106 20 36")
+}
+
+// After the mining route, each new training site is reached from Dana,
+// whereas every scenery walk still starts in Ford. Price both before
+// spending either. The final qualification uses the live departure logic.
+func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
+	if m.LimitLevel < 65 || !residentCampaignProfile(e) || !w.aiActors.petFirstCampaign || w.kelFlightBlocked(e) || !e.eventDone(4) || !e.eventDone(69) || e.char.Level < 65 || w.needsCampaignStones(e, m) && m.Level >= 70 {
+		return false
+	}
+	trip := practiceTripFor(m.LimitLevel)
+	if trip == nil || !trip.allowed(e) {
+		return false
+	}
+	capVisit := m.Level == m.LimitLevel && m.Level == 70
+	if !capVisit && !fordStage(e, m) {
+		return false
+	}
+	if e.floor == fishingElderHouse {
+		r := e.aiActor.resident
+		w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+		return true
+	}
+	if !capVisit && e.floor == trip.previous() && (trip.site().ticket(w, e) < 0 || w.campaignFordSlot(e) < 0) {
+		home, why := w.checkReturnHome(e)
+		if why == returnHomeAllowed && (home.Floor == fishingVillage || home.Floor == fishingElderHouse) {
+			return w.returnHome(e)
+		}
+	}
+	if e.floor != fishingVillage || w.freeBagSlots(e) < 4 {
+		return false
+	}
+	at, bag := *e, *e.inv
+	at.inv = &bag
+	var first residentSupplyPurchase
+	cost := 0
+	for _, target := range []struct {
+		floor, item int
+		slot        func(*entity) int
+	}{{5000, 13065, w.campaignFordSlot}, {5106, 13067, w.campaignDanaSlot}} {
+		if capVisit && target.floor == 5106 || target.slot(e) >= 0 {
+			continue
+		}
+		for _, id := range []int{target.item, target.item - 20} {
+			if w.hasItem(e, id) || residentReservesQuestItem(e, id) || w.poolItemCount(e, activities.ContractItem{ID: id}) > 0 {
+				return false
+			}
+		}
+		o := w.playerFeatherOffer(e, target.floor)
+		if o.shop == nil || o.good.price <= 0 || o.good.price > 7500 || (o.good.def.ID != target.item && o.good.def.ID != target.item-20) {
+			return false
+		}
+		for i := data.EquipSlots; i < len(bag); i++ {
+			if bag[i] == nil {
+				bag[i] = &Item{ID: o.good.def.ID}
+				break
+			}
+		}
+		if target.slot(&at) < 0 {
+			return false
+		}
+		cost += o.good.price
+		if first.shop == nil {
+			first = o
+		}
+	}
+	if first.shop == nil || cost+1000 > w.residentDiscretionaryGold(e) {
+		return false
+	}
+	expected := mmFordTicket
+	if capVisit {
+		expected = trip.leg
+	}
+	if pet, leg := w.residentMarefiaLeg(&at); pet != m || leg != expected {
+		return false
+	}
+	key := fmt.Sprintf("travel:mm-%d-%d-%d", m.Level, m.LimitLevel, first.good.def.ID)
+	if _, paid := e.aiActor.resident.milestones[key]; paid {
+		return false
+	}
+	if !w.stepSouthPurchase(e, first) {
+		return false
+	}
+	if w.hasItem(e, first.good.def.ID) {
+		w.awardResidentMilestone(e, key, 0)
+	}
+	return true
+}
+
+// Keep one whole pile of each kind. Only plain duplicate hunting materials
+// eligible under the existing rite policy can give way to travel supplies.
+func (w *World) mmSupplyRoom(e *entity) bool {
+	if !residentCampaignProfile(e) || !w.aiActors.petFirstCampaign || e.aiActor.owner != nil || e.char.Trans != 0 || e.char.Level != MaxLevel || w.freeBagSlots(e) >= 10 || residentHasFreight(e) || e.busy() || e.party != nil || e.assistTask != nil {
+		return false
+	}
+	seen := map[int]bool{}
+	for i := data.EquipSlots; i < len(e.inv); i++ {
+		it := e.inv[i]
+		if it == nil || *it != (Item{ID: it.ID, Pile: it.Pile}) {
+			continue
+		}
+		switch it.ID {
+		case 2012, 21670, 21729, 21738:
+		default:
+			continue
+		}
+		if !seen[it.ID] {
+			seen[it.ID] = true
+			continue
+		}
+		d := w.itemDef(it)
+		if d == nil || d.BlocksWalk || w.riteMaterialReserved(e, i) || w.protectedPersonalMaterial(e, i) || residentReservesQuestItem(e, it.ID) || !w.hasSpareMaterial(e, i) {
+			continue
+		}
+		w.dropItem(e, i)
+		if e.inv[i] == nil {
+			w.recordAIProfile(e.aiActor, "整理背包", "为 MM 后程票和补给腾出一格，保留同种材料")
+			w.saveAIActor(e)
+			return true
+		}
+	}
+	return false
+}

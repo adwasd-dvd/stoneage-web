@@ -211,7 +211,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp {
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP >= 0 && e.char.MP*2 < mp {
 		return nil, ""
 	}
 	site := trip.site()
@@ -224,7 +224,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		}
 		d := w.importedAssistRoutes[trip.walk]
 		at := *e
-		flight := e.floor == site.floor || trip.cap == 60 && w.quarryAtHome(e)
+		flight := e.floor == site.floor || trip.cap == 70 && e.floor == fishingVillage && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && !w.needsCampaignStones(e, m) || trip.cap == 60 && w.quarryAtHome(e)
 		if flight {
 			ticket := trip.ticket(w, e)
 			if w.kelFlightBlocked(e) || ticket < 0 || !w.aiWalkable(trip.start, trip.x, trip.y) {
@@ -311,7 +311,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		// At 55 the same village ticket is needed twice. Check the bag
 		// after the first use so the remaining ticket is a distinct use.
 		if trip.cap == 79 {
-			if w.airportFeatherSlot(&landing) < 0 {
+			if w.campaignFordSlot(&landing) < 0 {
 				return nil, ""
 			}
 		} else if trip.cap > 45 && !w.fordReturnReady(&landing, trip, m) {
@@ -485,11 +485,11 @@ type fordTrip struct {
 var fordTrips = []fordTrip{
 	{45, 3400, 21201, 13066, 63, 48, blueSceneryID, mmBlueTicket, "奇喀喀", blueAdvice, (*World).blueTicket},
 	{50, 3000, 20105, 13063, 94, 97, forestID, mmForestTicket, "加加村", "换回主战宠，从加加村走到森林洞窟 20105（25,36）。", (*World).jajaFeather},
-	{55, 5000, 6000, 13065, 45, 53, qinuiID, mmQinuiTicket, "福尔德", "换回主战宠，从福村走到奇努伊 6000（32,76），无需登机。", (*World).airportFeatherSlot},
-	{60, 5000, 31901, 13065, 45, 53, mmQuarryFull, mmQuarryTicket, "福尔德", "前往吉鲁采石场。" + mmGateAdvice, (*World).airportFeatherSlot},
-	{65, 5000, 30703, 13065, 45, 53, mmDoorFull, mmDoorTicket, "福尔德", "预留三个空位。" + mmDoorAdvice, (*World).airportFeatherSlot},
-	{70, 5000, 31201, 13065, 45, 53, mineSceneryID, mmMineTicket, "福尔德", "换回主战宠，从福村前往没落矿坑一层（23,40）。四层遇到走失的格鲁西斯时需挑战。", (*World).airportFeatherSlot},
-	{75, 5000, 40, 13065, 45, 53, mmPool, mmPoolTicket, "福尔德", "换回主战宠，从福村到奇努伊水池 40（9,4），放宠对话，收回后核对上限 79。", (*World).airportFeatherSlot},
+	{55, 5000, 6000, 13065, 45, 53, qinuiID, mmQinuiTicket, "福尔德", "换回主战宠，从福村走到奇努伊 6000（32,76），无需登机。", (*World).campaignFordSlot},
+	{60, 5000, 31901, 13065, 45, 53, mmQuarryFull, mmQuarryTicket, "福尔德", "前往吉鲁采石场。" + mmGateAdvice, (*World).campaignFordSlot},
+	{65, 5000, 30703, 13065, 45, 53, mmDoorFull, mmDoorTicket, "福尔德", "预留三个空位。" + mmDoorAdvice, (*World).campaignFordSlot},
+	{70, 5000, 31201, 13065, 45, 53, mineSceneryID, mmMineTicket, "福尔德", "换回主战宠，从福村前往没落矿坑一层（23,40）。四层遇到走失的格鲁西斯时需挑战。", (*World).campaignFordSlot},
+	{75, 5000, 40, 13065, 45, 53, mmPool, mmPoolTicket, "福尔德", "换回主战宠，从福村到奇努伊水池 40（9,4），放宠对话，收回后核对上限 79。", (*World).campaignFordSlot},
 }
 
 func fordTripFor(cap int) *fordTrip {
@@ -658,16 +658,16 @@ type mmTrainingSite struct {
 
 func (t *fordTrip) site() mmTrainingSite {
 	if t.cap == 79 {
-		return mmTrainingSite{30007, 486, mmFinalAnchor, 5106, 20, 36, 13067, mmFinalWalk, (*World).mmDanaTicket}
+		return mmTrainingSite{30007, 486, mmFinalAnchor, 5106, 20, 36, 13067, mmFinalWalk, (*World).campaignDanaSlot}
 	}
 	if t.cap == 75 {
-		return mmTrainingSite{30003, 482, mmRedAnchor, 5106, 20, 36, 13067, mmRedWalk, (*World).mmDanaTicket}
+		return mmTrainingSite{30003, 482, mmRedAnchor, 5106, 20, 36, 13067, mmRedWalk, (*World).campaignDanaSlot}
 	}
 	if t.cap == 70 {
-		return mmTrainingSite{31705, 342, mmDeepAnchor, 5106, 20, 36, 13067, mmDeepWalk, (*World).mmDanaTicket}
+		return mmTrainingSite{31705, 342, mmDeepAnchor, 5106, 20, 36, 13067, mmDeepWalk, (*World).campaignDanaSlot}
 	}
 	if t.cap == 65 {
-		return mmTrainingSite{31701, 338, mmDanaAnchor, 5106, 20, 36, 13067, mmDanaWalk, (*World).mmDanaTicket}
+		return mmTrainingSite{31701, 338, mmDanaAnchor, 5106, 20, 36, 13067, mmDanaWalk, (*World).campaignDanaSlot}
 	}
 	return mmTrainingSite{30104, 392, fordAnchor, 5000, 45, 53, 13065, mmFordWalk, (*World).mirandaDepartureSlot}
 }
