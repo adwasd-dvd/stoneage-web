@@ -304,7 +304,10 @@ func testNativeActivityReply(t *testing.T, choice string, stale bool) {
 		if !stale {
 			want.Keep, want.Check = want.ModelKeep, want.ModelCheck
 		}
-		choices := interpreterChoiceCounts{Requested: 1, Keep: want.Keep, Check: want.Check}
+		choices := interpreterChoiceCounts{
+			Requested: 1, ModelKeep: want.ModelKeep, ModelCheck: want.ModelCheck,
+			Keep: want.Keep, Check: want.Check,
+		}
 		if stats.Resident.Guide.scriptHelpUsage != want || stats.Choices.Activity != choices ||
 			stats.Resident.Valid != want.Keep+want.Check || stats.Resident.Selected != 0 ||
 			stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {

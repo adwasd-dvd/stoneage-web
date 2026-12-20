@@ -365,9 +365,12 @@ function scriptHelpCards(lines) {
   // Each request returns at most one offered choice, including replies
   // rejected during revalidation. Older reports only counted accepted diagnoses.
   function hasDiagnosticReplies(row) {
-    return hasRetryReplies(row) && count(row.model_keep) && count(row.model_check) &&
+    return hasRetryReplies(row) && validDiagnoses(row, row.model_retry + row.model_fill);
+  }
+  function validDiagnoses(row, actionReplies) {
+    return count(row.model_keep) && count(row.model_check) &&
       row.keep <= row.model_keep && row.check <= row.model_check &&
-      row.model_keep <= row.requested - row.model_retry - row.model_fill - row.model_check;
+      row.model_keep <= row.requested - actionReplies - row.model_check;
   }
   // Check both actions on the same reports. A reduced purchase can resume
   // the step without entering the full-quote execution or advance totals.
@@ -377,6 +380,12 @@ function scriptHelpCards(lines) {
       row.fill_advanced <= row.fill_executed && row.fill_executed <= row.fill &&
       row.retry_executed + row.fill_executed === row.executed &&
       row.retry_advanced + row.fill_advanced === row.advanced;
+  }
+  function describeDiagnoses(diagnoses, label) {
+    return diagnoses.some(r => r.model_keep || r.model_check) ?
+      label + "诊断回复（" + diagnoses.length + "/" + lines.length + " 线）请求 " + sum(diagnoses, "requested") +
+      "，模型返回维持 " + sum(diagnoses, "model_keep") + "、检查 " + sum(diagnoses, "model_check") +
+      "，复核通过维持 " + sum(diagnoses, "keep") + "、检查 " + sum(diagnoses, "check") + "。" : "";
   }
   function describeUsage(details, label) {
     if (!details.length) return "";
@@ -390,11 +399,7 @@ function scriptHelpCards(lines) {
       label + "重试回复（" + retries.length + "/" + lines.length + " 线）可选重试 " +
       sum(retries, "retry_offered") + "，模型返回重试 " + sum(retries, "model_retry") +
       "，复核通过 " + sum(retries, "retry") + "。" : "";
-    const diagnoses = retries.filter(hasDiagnosticReplies);
-    const diagnosticReplies = diagnoses.some(r => r.model_keep || r.model_check) ?
-      label + "诊断回复（" + diagnoses.length + "/" + lines.length + " 线）请求 " + sum(diagnoses, "requested") +
-      "，模型返回维持 " + sum(diagnoses, "model_keep") + "、检查 " + sum(diagnoses, "model_check") +
-      "，复核通过维持 " + sum(diagnoses, "keep") + "、检查 " + sum(diagnoses, "check") + "。" : "";
+    const diagnosticReplies = describeDiagnoses(retries.filter(hasDiagnosticReplies), label);
     const split = reported.filter(hasOutcomes);
     const actions = [];
     if (split.some(r => r.retry)) actions.push("重试复核通过 " + sum(split, "retry") +
@@ -483,6 +488,10 @@ function scriptHelpCards(lines) {
       "。未观察到后续结果的接回不计为失败。" : "";
     return purchases + returns + buckets.map((rows, i) => {
       const [, , label, retry] = specs[i];
+      // These groups never offer fill. A diagnosis can be returned even
+      // when the request becomes stale before any choice is accepted.
+      const diagnoses = rows.filter(g => count(g.model_retry) && g.retry <= g.model_retry &&
+        (retry || !g.model_retry) && validDiagnoses(g, g.model_retry));
       // A returned retry may still be pending or stale. Keep old lines
       // without reply counts separate and never infer a missing zero.
       const replies = outcomes[i].filter(g => count(g.model_retry) && g.retry <= g.model_retry &&
@@ -497,7 +506,8 @@ function scriptHelpCards(lines) {
         "，引擎执行 " + sum(results, "executed") + "，越过原步 " + sum(results, "advanced") + "。" : "";
       return !rows.length ? "" : label + (retry ? "可重试" : "") + "（" + rows.length + "/" + lines.length + " 线）请求 " +
         sum(rows, "requested") + "，复核后维持 " + sum(rows, "keep") + "、检查 " + sum(rows, "check") +
-        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。" + model + progress;
+        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。" +
+        describeDiagnoses(diagnoses, label) + model + progress;
     }).join("");
   }
   function playerEntry() {

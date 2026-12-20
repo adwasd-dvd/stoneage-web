@@ -57,17 +57,60 @@ console.log(JSON.stringify([
         self.assertEqual(result[3:-1], [None] * 5)
         self.assertEqual(result[-1], {"earned": [], "waiting": [], "reasons": []})
 
-    def test_script_help_cards(self):
+    def script_help_card_prelude(self):
         import re
         import shutil
-        import subprocess
         node = shutil.which("node")
         if not node:
             self.skipTest("node unavailable")
         source = Path(__file__).with_name("app.js").read_text()
         self.assertIn("...scriptHelpCards(lines)", source)
         fn = re.search(r"\nfunction scriptHelpCards\(.*?\n}\n", source, re.S).group()
-        script = "const metricCard = (...parts) => parts.join(' '), number = String;" + fn + """
+        return node, "const metricCard = (...parts) => parts.join(' '), number = String;" + fn
+
+    def test_script_help_choice_replies(self):
+        import subprocess
+        node, prelude = self.script_help_card_prelude()
+        script = prelude + """
+const pending = {requested:1, valid:0, selected:0, executed:0, advanced:0};
+const row = {...pending, requested:3, valid:2};
+const stale = {requested:1, keep:0, check:0, retry:0, executed:0, advanced:0,
+               model_keep:0, model_check:1, model_retry:0};
+const reviewed = {...stale, requested:3, keep:1, check:1, model_keep:2};
+const line = (player, resident, group) => ({script_help:{
+  player, resident, player_paths:{with_retry:group},
+  resident_paths:{without_retry:group},
+}});
+const activity = {script_help:{player:pending, resident:row, interpreter_choices:{activity:reviewed}}};
+console.log(JSON.stringify([
+  scriptHelpCards([
+    line(pending, pending, stale),
+    line(row, row, reviewed),
+    line(row, row, {...reviewed, model_check:undefined}),
+    activity,
+  ]),
+  scriptHelpCards([
+    line(row, row, {...reviewed, model_keep:0}),
+    line(row, row, {...reviewed, model_check:null}),
+    line(pending, pending, {...stale, model_retry:1}),
+    line(pending, pending, {...stale, model_check:0, model_retry:undefined}),
+    line(pending, pending, {...stale, model_check:0}),
+    {script_help:{player:pending, resident:{...pending, requested:2},
+                  interpreter_choices:{npc:{...stale, requested:2, model_retry:1}}}},
+  ]),
+]));
+"""
+        (player, resident), invalid = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        for card, label in ((player, "共享辅助路径"), (resident, "共享辅助路径未提供重试")):
+            self.assertIn(label + "诊断回复（2/4 线）请求 4，模型返回维持 2、检查 2，复核通过维持 1、检查 1", card)
+            self.assertIn("（3/4 线）请求 7，复核后维持 2、检查 2", card)
+        self.assertIn("解释器活动诊断回复（1/4 线）请求 3，模型返回维持 2、检查 1，复核通过维持 1、检查 1", resident)
+        self.assertNotIn("诊断回复", "".join(invalid))
+
+    def test_script_help_cards(self):
+        import subprocess
+        node, prelude = self.script_help_card_prelude()
+        script = prelude + """
 const idle = {requested:0, valid:0, selected:0, executed:0, advanced:0};
 const preview = {...idle, requested:1, valid:1, selected:1};
 const done = {...preview, executed:1, advanced:1, guide:{requested:1, advanced:1}};

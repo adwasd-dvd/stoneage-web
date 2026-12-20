@@ -197,12 +197,18 @@ func (q *assistHelpRequest) recordModelReply(choice string) {
 		if !slices.Contains(q.plan.Options, choice) {
 			return
 		}
-		for g := range q.evidenceGroups {
+		record := func(keep, check *uint64) {
 			if choice == "keep" {
-				g.ModelKeep++
+				*keep++
 			} else {
-				g.ModelCheck++
+				*check++
 			}
+		}
+		for g := range q.choiceGroups {
+			record(&g.ModelKeep, &g.ModelCheck)
+		}
+		for g := range q.evidenceGroups {
+			record(&g.ModelKeep, &g.ModelCheck)
 		}
 	}
 }
@@ -363,9 +369,11 @@ type scriptHelpSkips struct {
 }
 
 // Separate a diagnosis-only offer from declining an available retry.
-// ModelRetry counts decoded retry replies for an offered retry, even if
-// the task has changed. Keep, Check and Retry require successful revalidation.
+// Model counts include offered replies even if the task has changed.
+// Keep, Check and Retry require successful revalidation.
 type interpreterChoiceCounts struct {
+	ModelKeep  uint64 `json:"model_keep"`
+	ModelCheck uint64 `json:"model_check"`
 	ModelRetry uint64 `json:"model_retry"`
 	Requested  uint64 `json:"requested"`
 	Keep       uint64 `json:"keep"`
