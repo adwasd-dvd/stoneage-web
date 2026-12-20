@@ -154,7 +154,13 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 		// An idle Bangino can also stay at the native inn. Keep its active
 		// combat, ride and standby roles protected by residentDepositSlot.
 		starter := pet.TempNo >= 1 && pet.TempNo <= 3
-		if (!starter && pet.TempNo != 94) || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
+		// Additional idle pets may take the only remaining slot before
+		// the cave rewards arrive. Use reversible native storage only.
+		idleExtra := e.char.Trans == 0 && w.reserveMilestonePetSlot(e) && !w.residentPetSlotProtected(e, i) && !w.kinzoPetReserved(e, i) && pet.Level < transMinLevel &&
+			pet.LimitLevel == 0 && pet.Fused == 0 && pet.MailItem == nil && !pet.AutoSwap && !petIsMarefia(pet) &&
+			!slices.Contains(transGuardians[:], pet.TempNo) && len(captureNeeds[pet.TempNo]) == 0 &&
+			pet != r.practicePet && pet != r.abuPracticePet && pet != r.previousBattlePet && !katanProspect(pet)
+		if (!starter && pet.TempNo != 94 && !idleExtra) || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
 			pet.CommissionID != 0 || w.residentDepositSlot(e, pet.Name) != i {
 			continue
 		}
@@ -180,6 +186,19 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return reason == ""
+}
+
+// Keep room for the guardian. A commissioned catch and the native
+// guardian target have priority over this optional-capture guard.
+func (w *World) reserveMilestonePetSlot(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.pets.freeCount() > 2 || e.party != nil {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.marlon != nil || r.doctorFirst != nil || r.script != nil && r.script.catch || e.assistTask != nil && e.assistTask.capture != nil {
+		return false
+	}
+	return e.char.Trans == 0 && e.char.Level >= transMinLevel && residentMissingRebirthGuardian(e) != 0
 }
 
 func (w *World) residentSeeksRebirthGuardian(e *entity) bool {

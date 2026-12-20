@@ -543,6 +543,11 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor == adultRiteHall && e.eventDone(4) && e.char.Trans == 0 && e.char.Level >= 90 && e.party == nil && r.script == nil && r.scriptCheckpoint == nil && !e.busy() && !residentHasFreight(e) && w.rebirthCaveRequirement(e) != "" {
+		if w.returnHome(e) || w.leaveResidentAdultRite(e) {
+			return
+		}
+	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentRebirth(e)) {
 		return
 	}
@@ -552,6 +557,16 @@ func (w *World) stepAIResident(e *entity) {
 		if e.char.Trans > 0 && (e.floor == 7402 || residentKutaiTrainingFloor(e.floor)) && !e.busy() && !r.returning &&
 			w.residentQuestRecordInVillage(e) && w.recallResidentForRebirthWork(e) {
 			return
+		}
+		if e.eventDone(4) && !r.returning && !e.busy() && e.char.Trans == 0 && e.char.Level == MaxLevel && r.scriptCheckpoint == nil && r.sharedAssist == nil {
+			if e.floor == r.circuit.homeFloor {
+				w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+				return
+			}
+			if e.floor == fishingVillage && w.now().Before(r.nextPetQuest) {
+				p.nextStep = r.nextPetQuest
+				return
+			}
 		}
 		quest, event := "shinku-cave", 40
 		if e.eventDone(40) && e.eventDone(39) && e.eventDone(46) {

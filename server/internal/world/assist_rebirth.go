@@ -138,6 +138,12 @@ func characterRebirthPets(e *entity) []*Pet {
 // to reach the west side of Giiru. Pick the last exit reachable on this
 // side of the floor, since several floors recur on the route.
 func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
+	return w.rebirthTravel(e, false)
+}
+
+// Pet-cave travel borrows the original route. Only the character
+// approach adds the same-floor gate to the west entrance.
+func (w *World) rebirthTravel(e *entity, character bool) (activities.Step, bool) {
 	step := activities.Step{Task: "前往吉鲁岛西侧"}
 	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
 		step.Target = activities.Route{Floor: e.floor, To: 5000, Action: "feather"}
@@ -173,6 +179,18 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 		goal := nativeRouteWaypoint(leg)
 		var checkpoints []activities.Point
 		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+			// The west entrance is behind a same-floor WarpMan, not a
+			// walkable continuation of the two approach checkpoints.
+			if character && e.floor == 300 && leg.To == 30701 {
+				gate := aiWaypoint{x: 117, y: 171}
+				if gate.reached(e.x, e.y) || len(w.aiResidentPath(e, gate)) > 0 {
+					step.Target = activities.Route{Floor: 300, At: activities.Point{118, 171}, To: 300, Action: "gate"}
+					if w.mmDoorKeeper() == nil || !w.passCheck(e, mmDoorFree) || e.party != nil {
+						step.Blocked = mmDoorAdvice
+					}
+					return step, true
+				}
+			}
 			for j := i - 1; j >= 0 && route.Steps[j].Floor == e.floor && route.Steps[j].Action == activities.RouteWalk; j-- {
 				checkpoints = append(checkpoints, route.Steps[j].At)
 			}
@@ -215,7 +233,7 @@ func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.St
 			return plan, step, step.Blocked
 		}
 	}
-	if step, ok := w.playerRebirthTravel(e); ok {
+	if step, ok := w.rebirthTravel(e, true); ok {
 		if e.party != nil {
 			step.Lack = nil
 			step.Blocked = "请单独行动后继续人物转生"
