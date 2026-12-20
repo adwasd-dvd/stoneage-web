@@ -710,6 +710,17 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		})
 	case activities.RouteWalk:
+		if step.Floor == 300 && step.At == (activities.Point{119, 171}) && mmDoorWalk(d, index-offset) {
+			task.answering = true
+			passed := w.passMMDoor(e)
+			task.answering = false
+			if passed {
+				t.step++
+			} else {
+				w.pausePlayerAssistTaskFor(e, assistReasonNPC, mmDoorAdvice)
+			}
+			return
+		}
 		// A manual equipment pause advances the cursor before the player
 		// resumes. The bridge guard may have respawned in the meantime.
 		if w.pauseAtScriptBridge(e, task, index-1) || w.stepDragonCaveStairs(e, task, step) {

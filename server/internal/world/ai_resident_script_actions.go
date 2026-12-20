@@ -45,6 +45,15 @@ func (run *residentScriptRun) confirmedExitFloor() int {
 }
 
 func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string, a []string) bool {
+	if e.floor == 300 && op == "walkpos" && mmDoorMarker(run.script, run.pc) {
+		if !w.passMMDoor(e) {
+			w.finishResidentScript(e, mmDoorAdvice, false)
+			return true
+		}
+		run.advance()
+		run.acted = true
+		return true
+	}
 	point, ok := run.walkTarget(e.floor, op, a)
 	floor := w.game.Floors[e.floor]
 	if !ok || floor == nil || !floor.In(point[0], point[1]) {
@@ -544,6 +553,9 @@ func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
 }
 
 func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bool {
+	if w.mmDoorBlock(e, script.ID) != "" {
+		return false
+	}
 	if heroMountSource(script.ID) != "" {
 		return w.heroMountDeparture(e, script)
 	}

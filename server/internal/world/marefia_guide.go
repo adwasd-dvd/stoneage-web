@@ -88,7 +88,9 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	if level == 60 && (slices.Contains(floors[0], "31901") || slices.Contains(floors[1], "31901")) {
 		msg += quarrySafetyAdvice
 	}
-	if level == 60 || level == 65 {
+	if level == 65 {
+		msg = mmDoorAdvice + msg
+	} else if level == 60 {
 		msg = mmGateAdvice + msg
 	}
 	if practice.SoloItem != 0 {

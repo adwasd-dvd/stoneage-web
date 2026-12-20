@@ -121,7 +121,10 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				player := w.players[playerID]
 				playerGold, playerItems = player.char.Gold, residentScriptItemCounts(player)
 				player.noenemy = 1 << 30
-				if p.ID == mmQuarryFull || p.ID == mmDoorFull {
+				if mmDoorRoute(p.ID) {
+					player.char.Level = 80
+					player.setEventDone(4)
+				} else if p.ID == mmQuarryFull {
 					player.char.Level = 65
 					player.setEventDone(4)
 				}
@@ -174,7 +177,10 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				w.leave(player)
 				resident := contractTestResident(t, w, p.Floor, p.Anchor[0], p.Anchor[1])
 				prepareSharedAssistResident(w, resident)
-				if p.ID == mmQuarryFull || p.ID == mmDoorFull {
+				if mmDoorRoute(p.ID) {
+					resident.char.Level = 80
+					resident.setEventDone(4)
+				} else if p.ID == mmQuarryFull {
 					resident.char.Level = 65
 					resident.setEventDone(4)
 				}
