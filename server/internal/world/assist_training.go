@@ -604,12 +604,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	route := activities.Route{Floor: step.Floor, At: step.At, To: step.To, Action: step.Action}
 	switch step.Action {
 	case activities.RoutePause:
-		if d.script != nil && index >= 0 && index+1 < len(d.script.Steps) {
-			next := d.script.Steps[index+1]
-			if next.Action == activities.RouteWalk && next.Floor == e.floor && w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At) != nil {
-				w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
-				return
-			}
+		if w.pauseAtScriptBridge(e, task, index) {
+			return
 		}
 		// The next explicit resume (including at login) acknowledges this step.
 		t.step++
@@ -716,12 +712,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	case activities.RouteWalk:
 		// A manual equipment pause advances the cursor before the player
 		// resumes. The bridge guard may have respawned in the meantime.
-		if script := t.destination.script; script != nil && index > 0 && index < len(script.Steps) {
-			prev := script.Steps[index-1]
-			if prev.Action == activities.RoutePause && prev.Floor == e.floor && w.scriptBridgeGuard(e, prev.SkipPauseIfEquipped, step.At) != nil {
-				w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
-				return
-			}
+		if w.pauseAtScriptBridge(e, task, index-1) || w.stepDragonCaveStairs(e, task, step) {
+			return
 		}
 		if b := t.sceneryBattle(); b != nil {
 			if guard := b.guard(w, e, step.At); guard != nil {

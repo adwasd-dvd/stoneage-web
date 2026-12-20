@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -383,4 +384,82 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScript2DragonCaveStairScope(t *testing.T) {
+	w, _, id, _, now := gapPlayer(t, "stair-scope")
+	w.Do(func() {
+		e := w.players[id]
+		g := *w.game
+		g.Warps = maps.Clone(g.Warps)
+		g.Warps[151] = maps.Clone(g.Warps[151])
+		w.game = &g
+		for _, row := range []struct {
+			y               int
+			target, landing activities.Point
+		}{
+			{28, activities.Point{24, 18}, activities.Point{23, 19}},
+			{24, activities.Point{15, 25}, activities.Point{17, 24}},
+		} {
+			pos := [2]int{30, row.y}
+			warp, ok := w.game.WarpAt(151, pos[0], pos[1])
+			if !ok {
+				t.Error("missing native stair")
+				return
+			}
+			steps := []activities.NativeRouteStep{
+				{Floor: 151, At: activities.Point{31, row.y}, Action: activities.RouteWalk},
+				{Floor: 151, At: row.target, Action: activities.RouteWalk},
+			}
+			program := &activities.Script{ID: "s2-36b04297da5e"}
+			d := residentTrainingDestination{program: program, script: &activities.NativeRoute{Steps: steps}}
+			for _, mode := range []string{"wrong program", "nearby target", "wrong approach", "wrong map", "conditional", "moved landing", "native"} {
+				task := &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: true, destination: d, step: 1}}
+				e.assistTask = task
+				w.placeOnFloor(e, 151, 31, row.y, 0)
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				e.noenemy = 1 << 30
+				next := steps[1]
+				check := warp
+				switch mode {
+				case "wrong program":
+					program.ID += "-other"
+				case "nearby target":
+					next.At[1]++
+				case "wrong approach":
+					steps[0].At[0]++
+				case "wrong map":
+					next.Floor++
+				case "conditional":
+					check.Free = "conditional"
+				case "moved landing":
+					check.ToX++
+				}
+				w.game.Warps[151][pos] = check
+				handled := w.stepDragonCaveStairs(e, task, next)
+				w.game.Warps[151][pos] = warp
+				program.ID = "s2-36b04297da5e"
+				steps[0].At[0] = 31
+				if task.training.step != 1 || e.floor != 151 {
+					t.Errorf("%s consumed original walk", mode)
+				}
+				at := activities.Point{e.x, e.y}
+				switch mode {
+				case "native":
+					if !handled || task.state != "running" || at != row.landing {
+						t.Errorf("y=%d native stair: %s %v", row.y, task.state, at)
+					}
+				case "conditional", "moved landing":
+					if !handled || task.state != "paused" || task.reason != assistReasonPath || at != steps[0].At {
+						t.Errorf("%s should pause before stairs", mode)
+					}
+				default:
+					if handled || task.state != "running" || at != steps[0].At {
+						t.Errorf("%s matched unrelated route", mode)
+					}
+				}
+			}
+		}
+	})
 }

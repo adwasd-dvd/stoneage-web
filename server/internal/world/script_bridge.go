@@ -7,12 +7,19 @@ import (
 )
 
 // The sun accessory suppresses wild encounters. It does not open the
-// occupied bridge between the two approaches on floor 100.
+// occupied bridges on floors 100 and 200.
 func (w *World) scriptBridgeGuard(e *entity, check *activities.EquippedItemCheck, next activities.Point) *entity {
-	if e.floor != 100 || e.x != 472 || check == nil || check.Name != "*太阳神*" || check.Operator != "LIKE" || check.Slots != "104-105" {
+	if check == nil || check.Name != "*太阳神*" || check.Operator != "LIKE" || check.Slots != "104-105" {
 		return nil
 	}
-	if !(e.y == 296 && (next == (activities.Point{470, 303}) || next == (activities.Point{474, 303})) || e.y == 298 && next == (activities.Point{472, 291})) {
+	if e.floor == 200 && e.x == 479 {
+		if e.y == 506 && (next == (activities.Point{479, 508}) || next == (activities.Point{481, 513})) ||
+			e.y == 508 && (next == (activities.Point{479, 501}) || next == (activities.Point{479, 502})) {
+			return kinzoBattle.guard(w, e, kinzoBattle.point)
+		}
+		return nil
+	}
+	if e.floor != 100 || e.x != 472 || !(e.y == 296 && (next == (activities.Point{470, 303}) || next == (activities.Point{474, 303})) || e.y == 298 && next == (activities.Point{472, 291})) {
 		return nil
 	}
 	return w.blockingBridgeGuard(e.floor, 472, 297)
@@ -108,4 +115,31 @@ func (w *World) bridgeResting(e *entity) bool {
 		return false
 	}
 	return w.now().Before(e.aiActor.resident.nativeRouteFees[bridgeLossKey])
+}
+
+const kinzoBridgePrompt = "太阳神首饰只能避开野怪。请先挑战守桥的近藏（479，507），桥面开放后点继续。"
+
+func (w *World) pauseAtScriptBridge(e *entity, task *playerAssistTask, pause int) bool {
+	script := task.training.destination.script
+	if script == nil || pause < 0 || pause+1 >= len(script.Steps) {
+		return false
+	}
+	step := script.Steps[pause]
+	if step.Action != activities.RoutePause || step.Floor != e.floor || step.SkipPauseIfEquipped == nil {
+		return false
+	}
+	next := script.Steps[pause+1]
+	// One material route repeats its current bank before crossing.
+	if e.floor == 200 && e.x == 479 && e.y == 506 && next.Action == activities.RouteWalk && next.Floor == 200 && next.At == (activities.Point{479, 506}) && pause+2 < len(script.Steps) {
+		next = script.Steps[pause+2]
+	}
+	if next.Action != activities.RouteWalk || next.Floor != e.floor || w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At) == nil {
+		return false
+	}
+	prompt := bridgePrompt
+	if e.floor == 200 {
+		prompt = kinzoBridgePrompt
+	}
+	w.pausePlayerAssistTaskFor(e, assistReasonUser, prompt)
+	return true
 }

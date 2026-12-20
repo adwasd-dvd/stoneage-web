@@ -8,6 +8,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 // Use the loaded label table and compiled route from the same library. Start
@@ -141,21 +142,26 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 		t.Errorf("%s unexpected crossing %v to %v", p.ID, at, to)
 		return
 	}
-	var guard *entity
-	var sprite int
-	if step.Floor == 100 {
-		guard = w.blockingBridgeGuard(100, 472, 297)
-		if guard == nil {
-			t.Errorf("%s missing wish guard", p.ID)
-			return
+	guardAtBridge := func() *entity {
+		if step.Floor == 200 {
+			return kinzoBattle.guard(w, player, kinzoBattle.point)
 		}
-		sprite = guard.sprite
-		defer func() { guard.sprite = sprite }()
+		return w.blockingBridgeGuard(100, 472, 297)
 	}
+	prompt := bridgePrompt
+	if step.Floor == 200 {
+		prompt = kinzoBridgePrompt
+	}
+	w.placeOnFloor(player, step.Floor, at[0], at[1], 0)
+	guard := guardAtBridge()
+	if guard == nil {
+		t.Errorf("%s missing bridge guard", p.ID)
+		return
+	}
+	sprite := guard.sprite
+	defer func() { guard.sprite = sprite }()
 	for _, slot := range []int{data.EquipSlots, data.SlotDeco1, data.SlotDeco2} {
-		if guard != nil {
-			guard.sprite = sprite
-		}
+		guard.sprite = sprite
 		w.placeOnFloor(player, step.Floor, at[0], at[1], 0)
 		w.placeOnFloor(resident, step.Floor, at[0], at[1], 0)
 		for _, e := range []*entity{player, resident} {
@@ -170,27 +176,22 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 		task := &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: true, destination: d, step: index}}
 		player.assistTask = task
 		w.stepPlayerAssistTraining(player, task)
-		if step.Floor == 100 || slot == data.EquipSlots {
-			want := index
-			if step.Floor == 200 {
-				want++
-			}
-			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != want || player.fight != nil || player.inv[slot] != playerItem || player.window != nil || player.floor != step.Floor || (activities.Point{player.x, player.y}) != at {
-				t.Errorf("%s slot %d expected manual pause at %d, got %s at %d", p.ID, slot, want, task.state, task.training.step)
-			}
-			player.assistTask = nil
-			if guard != nil {
-				if task.detail != bridgePrompt || guard.sprite != sprite || w.blockingBridgeGuard(100, 472, 297) != guard {
-					t.Errorf("%s slot %d lost closed guard or prompt: %q", p.ID, slot, task.detail)
-				}
-				// Model a bridge already open after another party's victory.
-				// Keep the closed-bridge check above separate from item gating.
-				guard.sprite = timeManHidden
-				task = &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: true, destination: d, step: index}}
-				player.assistTask = task
-				w.stepPlayerAssistTraining(player, task)
-			}
+		if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != index || player.fight != nil || player.inv[slot] != playerItem || player.window != nil || player.floor != step.Floor || (activities.Point{player.x, player.y}) != at {
+			t.Errorf("%s slot %d expected manual pause at %d, got %s at %d", p.ID, slot, index, task.state, task.training.step)
 		}
+		player.assistTask = nil
+		if task.detail != prompt || guard.sprite != sprite || guardAtBridge() != guard {
+			t.Errorf("%s slot %d lost closed guard or prompt: %q", p.ID, slot, task.detail)
+		}
+		if step.Floor == 200 && len(w.aiResidentPath(resident, aiWaypoint{x: to[0], y: to[1]})) != 0 {
+			t.Errorf("%s slot %d resident found a bypass around Kinzo", p.ID, slot)
+		}
+		// Model a bridge already open after another party's victory.
+		// Keep the closed-bridge check above separate from item gating.
+		guard.sprite = timeManHidden
+		task = &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: true, destination: d, step: index}}
+		player.assistTask = task
+		w.stepPlayerAssistTraining(player, task)
 		if slot == data.EquipSlots {
 			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != index+1 || player.fight != nil || player.window != nil || player.floor != step.Floor || player.inv[slot] != playerItem || (activities.Point{player.x, player.y}) != at {
 				t.Errorf("%s unequipped player did not stop at equipment gate", p.ID)
@@ -206,7 +207,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 		if task.state != "running" || task.training.step != index+1 || player.inv[slot] != playerItem || player.fight != nil || player.window != nil {
 			t.Errorf("%s slot %d equipped player failed to bypass pause", p.ID, slot)
 		}
-		// Map 200 has a walkable tile beside the guard. Map 100 is open here.
+		// Neither bridge has a legal bypass around the occupied guard.
 		for _, e := range []*entity{player, resident} {
 			item := e.inv[slot]
 			if e == resident {
@@ -386,6 +387,66 @@ func TestScriptBridgeLateEquip(t *testing.T) {
 					}
 				} else if e.fight != nil || r.script != run || run.pc != 1 || run.retries != 2 || e.x != 472 || e.y != 298 {
 					t.Errorf("unexpected resume pc=%d retries=%d", run.pc, run.retries)
+				}
+			})
+		})
+	}
+}
+
+// Exercise the actual confirmation window and death handler separately from
+// the open-bridge matrix. The battle outcome is controlled by npcEnemyWin.
+func TestScriptBridgeKinzoVictoryResume(t *testing.T) {
+	for _, y := range []int{506, 508} {
+		t.Run(itoa(y), func(t *testing.T) {
+			w, cl, id, p, now := gapPlayer(t, "kinzo-resume")
+			guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
+			to := activities.Point{479, 508}
+			if y == 508 {
+				to[1] = 501
+			}
+			var task *playerAssistTask
+			var item *Item
+			w.Do(func() {
+				e := w.players[id]
+				w.placeOnFloor(e, 200, 479, y, 0)
+				p.Floor, p.Anchor = 200, activities.Point{479, y}
+				p.Entries = []activities.ScriptEntry{{Floor: 200, Anchor: p.Anchor}}
+				p.Contract.Requires.At = &activities.ContractPlace{Floor: 200, Anchor: p.Anchor}
+				p.Contract.Produces.At = &activities.ContractPlace{Floor: 200, Anchor: to}
+				p.Code = bridgeInstructions(to)
+				delete(w.importedAssistRoutes, p.ID)
+				w.loadScript2AssistRoutes(w.assistPrograms)
+				item = w.newItem(w.game.Items[18546])
+				e.inv[data.SlotDeco1] = item
+				task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: p.ID})
+				w.tickPlayerAssistTasks()
+				if task == nil || task.state != "paused" || task.training.step != 0 || task.detail != kinzoBridgePrompt || e.fight != nil || e.window != nil {
+					t.Error("must wait for player at Kinzo")
+					return
+				}
+				w.face(e, guard)
+			})
+			if t.Failed() {
+				return
+			}
+			cl.take()
+			talkYes(t, w, id, cl, guard)
+			npcEnemyWin(t, w, id, cl)
+			w.Do(func() {
+				if !guard.hidden() || task.state != "paused" || task.training.step != 0 {
+					t.Error("victory should clear guard and retain cursor")
+				}
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+			w.Do(func() {
+				e := w.players[id]
+				for range 40 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.tickPlayerAssistTasks()
+				}
+				if task.state != "done" || e.floor != 200 || (activities.Point{e.x, e.y}) != to || e.inv[data.SlotDeco1] != item || e.fight != nil || e.window != nil {
+					t.Errorf("expected resumed crossing to %v, got %s (%d,%d) %s", to, task.state, e.x, e.y, task.detail)
 				}
 			})
 		})

@@ -76,3 +76,39 @@ func (w *World) script2ManualGate(id string, code [][]string, floor int, at acti
 	}
 	return activities.NativeRouteStep{Floor: floor, At: g.landing, To: g.to, Action: activities.RoutePause, Note: hint}, g.landing, i, true
 }
+
+// The STW dragon cave walk lists the tiles before the first two stairs,
+// then a point past each landing. Both stairs stay on 151. Walk onto the
+// reviewed native exit without consuming the target walk or renumbering
+// existing checkpoints. Only the player's already confirmed route uses it.
+func (w *World) stepDragonCaveStairs(e *entity, task *playerAssistTask, step activities.NativeRouteStep) bool {
+	if e.aiActor != nil || e.floor != 151 || step.Floor != 151 || e.x != 31 {
+		return false
+	}
+	tr := task.training
+	d := tr.destination
+	if d.program == nil || d.program.ID != "s2-36b04297da5e" || d.script == nil || tr.step <= 0 || tr.step >= len(d.script.Steps) {
+		return false
+	}
+	prev := d.script.Steps[tr.step-1]
+	if prev.Action != activities.RouteWalk || prev.Floor != 151 || prev.At != (activities.Point{e.x, e.y}) {
+		return false
+	}
+	var landing activities.Point
+	switch {
+	case e.y == 28 && step.At == (activities.Point{24, 18}):
+		landing = activities.Point{23, 19}
+	case e.y == 24 && step.At == (activities.Point{15, 25}):
+		landing = activities.Point{17, 24}
+	default:
+		return false
+	}
+	warp, ok := w.game.WarpAt(151, 30, e.y)
+	if !ok || warp.Source != "mapwarp.txt" || warp.Period != "NULL" || warp.Free != "" || warp.ToFloor != 151 || (activities.Point{warp.ToX, warp.ToY}) != landing {
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "龙蜥洞楼梯或落点已变更，请核对后继续")
+		return true
+	}
+	stairs := activities.NativeRouteStep{Floor: 151, At: activities.Point{30, e.y}, Action: activities.RouteWarp, To: 151}
+	w.walkPlayerAssistRoute(e, task, activities.Route{Floor: 151, At: stairs.At, Action: stairs.Action, To: 151}, nativeRouteWaypoint(stairs))
+	return true
+}
