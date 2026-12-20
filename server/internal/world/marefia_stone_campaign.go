@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -10,7 +11,7 @@ import (
 // The explicit simulation campaign parks its only MM at 70. A normal
 // resident still reserves its last stone and keeps every rejected necklace.
 func (w *World) stoneCampaignPet(e *entity) *Pet {
-	if !isResident(e) || !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || !residentCampaignProfile(e) ||
+	if w.aiActors == nil || !isResident(e) || !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || !residentCampaignProfile(e) ||
 		e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.pets == nil || e.inv == nil ||
 		e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.busy() || e.assistTask != nil ||
 		residentHasFreight(e) || e.char.Trans != 0 || e.eventNow(71) || !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) ||
@@ -131,7 +132,19 @@ func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
 		if _, ok := w.residentScriptStart(e, p); !ok {
 			return false
 		}
-		return w.runResidentScoredAction(e, bid)
+		if !w.runResidentScoredAction(e, bid) {
+			return false
+		}
+		// The regular world clock can spend several seconds per walkpos.
+		// Account for this long approach on the current campaign run only.
+		// beginArrival still sets its own normal encounter window.
+		if run := r.script; run != nil && run.script == p && run.arrival == nil {
+			travel := min(45*time.Minute, time.Duration(len(p.Code))*10*time.Second)
+			if until := run.entryAt.Add(travel); run.expires.Before(until) {
+				run.expires = until
+			}
+		}
+		return true
 	}
 	if e.floor != fishingVillage {
 		return false
@@ -198,7 +211,6 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 		}
 		r.practicePet, r.previousBattlePet = nil, nil
 		w.petsChanged(e)
-		return true
 	}
 	h := w.stoneCampaignTarget(e, m)
 	if h.Item == 0 || w.shinzoContactAt(fishingVillage, shinzoGrandmaContact) == nil {
@@ -215,6 +227,17 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 	case fishingElderHouse:
 		w.walkAIResident(e, c.leaveHome[r.doorOffset])
 		return true
+	case c.marketFloor:
+		offer := w.residentMeatOffer(e, c.marketFloor, false)
+		if offer.shop == nil {
+			w.walkAIResident(e, c.leaveMarket[r.doorOffset])
+			return true
+		}
+		if goal := residentCounter(offer.shop); !goal.reached(e.x, e.y) {
+			w.walkAIResident(e, goal)
+			return true
+		}
+		return w.sellResidentSupplyOffer(e, offer)
 	case fishingClinic:
 		if !needCare {
 			w.walkAIResident(e, c.leaveClinic[r.doorOffset])
@@ -248,7 +271,8 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 			w.walkAIResident(e, c.enterClinic[r.doorOffset])
 			return true
 		}
-		if w.freeBagSlots(e) < 6 && w.walkResidentTownMarket(e, 1) {
+		if w.freeBagSlots(e) < 14 && w.residentMeatOffer(e, c.marketFloor, false).shop != nil {
+			w.walkAIResident(e, c.enterMarket[r.doorOffset])
 			return true
 		}
 		return w.stoneCampaignDeparture(e, h)

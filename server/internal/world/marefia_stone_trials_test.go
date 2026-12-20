@@ -83,7 +83,13 @@ func TestMarefiaStoneYield(t *testing.T) {
 					var next time.Time
 					var battles, carriers, rolls, deaths, won, escaped, eligible, previous int
 					client := &fakeClient{}
-					w.Do(func() { e.client = client })
+					w.Do(func() {
+						// The battle service chooses again on entry. Isolate the hunter
+						// by parking its MM with the standard standby setting.
+						slot, _, _ := journeyPet(e)
+						e.pets.Standby |= 1 << slot
+						e.client = client
+					})
 					var last *fight
 					gold, before := e.char.Gold, m.Alloc
 					for sec := 1; sec <= 1800; sec++ {
@@ -118,6 +124,11 @@ func TestMarefiaStoneYield(t *testing.T) {
 							}
 							w.assistStationary(e, &next)
 							if ft := e.fight; ft != nil {
+								if w.petAt(e, ft.pet) == m {
+									t.Error("parked MM entered combat")
+									finished = true
+									return
+								}
 								last = ft
 								previous = rolls
 								battles++

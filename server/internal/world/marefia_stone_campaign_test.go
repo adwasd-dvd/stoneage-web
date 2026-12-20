@@ -46,11 +46,14 @@ func TestMarefiaStoneCircuit(t *testing.T) {
 					return
 				}
 				full = m.Alloc == [4]int{50, 50, 50, 50}
-				if sec%1000 == 0 || full {
+				if sec == 5 || sec%500 == 0 || full {
 					h := w.stoneCampaignTarget(e, m)
 					t.Logf("MM-stones s=%d f=%d xy=%d,%d hp=%d mp=%d free=%d gold=%d alloc=%v item=%d held=%d goal=%s", sec, e.floor, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), e.char.Gold, m.Alloc, h.Item, w.countItem(e, h.Item), e.aiActor.goal)
 				}
 			})
+			if sec == 500 && e.floor == fishingVillage && e.char.Gold == 700000 {
+				t.Fatal("departure did not start")
+			}
 			if full {
 				return
 			}
