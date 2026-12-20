@@ -5308,7 +5308,7 @@ test("MM 35 and 40 prefer the Kinzo crossing while old legs and ordinary transpo
   assist.taskPicker.value = "MM · 带MM看风景脚本";
   assist.taskPicker.onchange();
   assert.deepEqual(ids(), [rows[1].id, rows[5].id]);
-  for (const option of assist.catalogSelect.options) assert.match(option.textContent, /近藏在场时手动挑战，胜后点继续/);
+  for (const option of assist.catalogSelect.options) assert.match(option.textContent, /近藏默认手动挑战，胜后点继续，也可开启守桥接管/);
   assist.catalogUse.value = "单段";
   assist.catalogUse.onchange();
   assert.deepEqual(ids().sort(), [0,2,4,6].map(i => rows[i].id).sort());
@@ -5352,7 +5352,7 @@ test("MM gate-only routes remain when the extension needs the adult rite, level 
   const ids = () => assist.catalogSelect.options.map(o => o.value);
   assist.setCatalog(rows);
   assert.deepEqual(ids(), ["mm-katan-15", "mm-blue-45", "mm-katan-from-camp-15"]);
-  assert.match(assist.catalogSelect.options[0].textContent, /愿藏在场时手动挑战/);
+  assert.match(assist.catalogSelect.options[0].textContent, /愿藏默认手动挑战/);
   assert.doesNotMatch(assist.catalogSelect.options[1].textContent, /挑战/);
   assist.catalogSource.value = "STW";
   assist.catalogSource.onchange();
@@ -5365,4 +5365,124 @@ test("MM gate-only routes remain when the extension needs the adult rite, level 
     assert.equal(ids().length, rows.length);
   }
   assert.deepEqual(commands, []);
+});
+
+function guardPanel(t) {
+  const panel = journeyPanel(t);
+  const { assist } = panel;
+  const { state } = harness();
+  document.hasFocus = () => true;
+  assist.host.state = () => state;
+  const connection = {};
+  assist.host.guardConnection = () => connection;
+  assist.hud.hidden = false;
+  const id = "mm-kinzo-35-jaja";
+  const pause = { id, state: "paused", pauseKind: "user", detail: "请手动挑战近藏", guardToken: "bridge-1" };
+  assist.reportTask({ id, state: "running" });
+  return { ...panel, state, id, pause };
+}
+
+test("bridge countdown needs prior consent and a server offer for the current task", t => {
+  const { assist, commands, pause, id } = guardPanel(t);
+  assert.ok(!assist.guardEnabled.checked);
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  assist.guardEnabled.checked = true;
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  for (const override of [
+    { guardToken: "" }, { guardToken: 1 }, { id: "other" }, { pauseKind: "confirm_rebirth" },
+    { resume: "满足条件后自动继续" }, { ticket: "卡坦村羽毛" }, { fillGold: 1 }, { fillItems: [1] },
+  ]) {
+    assist.reportTask({ id, state: "running" });
+    assist.reportTask({ ...pause, guardToken: "bridge-2", ...override });
+    assert.equal(assist.guardBar.hidden, true);
+  }
+  assert.deepEqual(commands, []);
+});
+
+test("one full foreground countdown sends one guard command, never a generic continue or ticket approval", t => {
+  const { assist, commands, pause, id, prompts } = guardPanel(t);
+  assist.guardEnabled.checked = true;
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, false);
+  assert.match(assist.guardTime.textContent, /30 秒后自动挑战近藏/);
+  const start = assist.guard.last;
+  assert.equal(assist.guard.due, start + 30000);
+  for (let second = 1; second <= 29; second++) {
+    assist.tickGuard(start + 1000 * second);
+    assist.reportTask(pause);
+    assert.equal(assist.guard.due, start + 30000);
+  }
+  assist.tickGuard(start + 29999);
+  assert.match(assist.guardTime.textContent, /^1 秒/);
+  assert.deepEqual(commands, []);
+  assist.tickGuard(start + 30000);
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  assist.tickGuard(start + 31000);
+  assert.deepEqual(commands, [{ action: "guard", id, guardToken: pause.guardToken }]);
+  assert.deepEqual(prompts, []);
+});
+
+test("manual takeover, focus loss, blocked input or a frozen frame revoke a bridge once", t => {
+  const { assist, commands, pause, state, id } = guardPanel(t);
+  assist.guardEnabled.checked = true;
+  let token = 0;
+  for (const stop of [
+    () => assist.guardCancel.onclick(), () => assist.floorEntered(),
+    () => { document.hidden = true; }, () => { document.hasFocus = () => false; },
+    () => { state.manual = true; }, () => { state.blocked = true; }, () => { state.battle = {}; },
+    () => { state.field.target = [4, 5]; }, () => assist.tickGuard(assist.guard.due),
+  ]) {
+    const offer = { ...pause, guardToken: String(++token), detail: "愿藏在场" };
+    assist.reportTask({ id, state: "running" });
+    assist.reportTask(offer);
+    assert.match(assist.guardTime.textContent, /愿藏/);
+    const start = assist.guard.last;
+    stop();
+    assist.tickGuard(start + 1000);
+    document.hidden = state.manual = state.blocked = false;
+    document.hasFocus = () => true;
+    state.battle = state.field.target = null;
+    assist.reportTask(offer);
+    assert.equal(assist.guardBar.hidden, true);
+    assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: offer.guardToken }]);
+  }
+});
+
+test("stopping, disconnecting or changing tasks cannot send a late guard command", t => {
+  const { assist, commands, pause, id } = guardPanel(t);
+  assist.guardEnabled.checked = true;
+  assist.reportTask(pause);
+  assist.stopButton.onclick();
+  assert.deepEqual(commands.splice(0).map(c => c.action), ["guard-cancel", "stop"]);
+  assist.reportTask({ id, state: "running" });
+  assist.reportTask({ ...pause, guardToken: "bridge-2" });
+  assist.reportTask({ id, state: "done" });
+  assert.equal(assist.guardBar.hidden, true);
+  assist.reportTask({ id, state: "running" });
+  assist.reportTask({ ...pause, guardToken: "bridge-3" });
+  assist.host.guardConnection = () => null;
+  assist.tickGuard(assist.guard.last + 1000);
+  assert.equal(assist.guardBar.hidden, true);
+  assist.character("another");
+  assert.equal(assist.guardEnabled.checked, false);
+  assert.deepEqual(commands, []);
+});
+
+test("only the server-marked bridge battle switches to smart play and ignores travel escape", () => {
+  const { assist } = harness();
+  assist.policy.autoFlee = true;
+  assist.serverTask = { state: "paused" };
+  const battle = { event: true, assistGuard: true, assistEscape: true, assistTravel: true, wild: true };
+  const opted = assist.battleOptions(battle);
+  assert.equal(opted.train, true);
+  assert.equal(opted.flee, false);
+  assert.notEqual(round(opted, attack, { noEscape: true }, { escape: true }).kind, "escape");
+  for (const override of [{ watch: true }, { pvp: true }, { event: false }, { assistGuard: false }]) {
+    assert.ok(!assist.battleOptions({ ...battle, ...override }).train);
+  }
+  assist.serverTask = null;
+  assert.equal(assist.battleOptions({ wild: true }).flee, true);
 });

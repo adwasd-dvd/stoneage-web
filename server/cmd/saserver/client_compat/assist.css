@@ -252,6 +252,30 @@
 .sa-assist-gaps li[data-buyable="true"] em { color: #9fd99a; background: rgb(159 217 154 / 0.16); }
 .sa-assist-gaps small { flex-basis: 100%; color: var(--assist-muted); font-weight: 400; overflow-wrap: anywhere; }
 .sa-assist-fill { color: #9cc7ff; margin-top: 2px; }
+.sa-assist-guard {
+  position: absolute;
+  bottom: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 94%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  color: #ffda88;
+  font-variant-numeric: tabular-nums;
+  background: var(--assist-surface);
+  border: 1px solid #d8a85c;
+  border-radius: 5px;
+  box-shadow: 0 3px 12px #0008;
+  pointer-events: auto;
+}
+.sa-assist-guard button { flex-shrink: 0; }
+
 /* #659: the checkpoint offer after login, below the bar. */
 .sa-assist-resume {
   pointer-events: auto;
