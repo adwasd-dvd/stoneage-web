@@ -151,6 +151,7 @@ type aiActorSave struct {
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
 	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
 	QuarryPaidRoute    string                              `json:"aiQuarryPaidRoute,omitempty"`
+	GenouTrip          *residentGenouTrip                  `json:"aiGenouTrip,omitempty"`
 	HeroGateUntil      *time.Time                          `json:"aiHeroGateUntil,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
@@ -429,7 +430,11 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 						roster.verifiedPractice[receipt] = true
 					}
 				}
-				if until := state.HeroGateUntil; until != nil && state.Intent == nil && !state.Returning && state.ScriptCheckpoint == nil &&
+				if a := state.GenouTrip; a != nil {
+					if a.Script != "" && state.Intent == nil && state.HeroGateUntil == nil && !state.Returning && state.ScriptCheckpoint == nil && w.now().Before(a.Until) {
+						p.resident.intent = residentIntent{genouReload: a}
+					}
+				} else if until := state.HeroGateUntil; until != nil && state.Intent == nil && !state.Returning && state.ScriptCheckpoint == nil &&
 					w.now().Before(*until) && until.Equal(state.NativeRouteFees[heroEntryFareKey]) {
 					// No ranking, payment authority or previous intent deadline.
 					p.resident.intent = residentIntent{heroGate: true, heroReload: until}
@@ -703,6 +708,12 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			if !p.resident.returning && state.ScriptCheckpoint == nil && p.resident.script == nil &&
 				!w.now().Before(p.resident.nextPetQuest) && w.now().Before(until) && intent.paidHeroWalk(until) {
 				state.HeroGateUntil = &until
+			}
+		} else if intent.genouReload != nil || intent.genou != nil {
+			// A paid trip may use held tickets, never replay the purchase bid.
+			if a := intent.genouTrip(); a != nil && !p.resident.returning && state.ScriptCheckpoint == nil && p.resident.script == nil &&
+				w.now().Before(a.Until) && !w.now().Before(p.resident.nextPetQuest) && !w.now().Before(p.resident.nativeRouteFees[genouDeathHoldKey]) {
+				state.GenouTrip = a
 			}
 		} else if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
