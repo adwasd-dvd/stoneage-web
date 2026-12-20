@@ -163,6 +163,9 @@ func (w *World) requestPetRide(e *entity, slot int) bool {
 		if e.pets.Ride >= 0 {
 			w.dismount(e)
 			w.petsChanged(e)
+		} else if e.assist.lockedRide != nil {
+			e.assist.lockedRide = nil
+			w.sendPets(e)
 		}
 		return slot < 0
 	}
@@ -216,6 +219,9 @@ func (w *World) setMountedPet(e *entity, slot int) {
 }
 
 func (w *World) mountPetKeepingBattle(e *entity, slot int) {
+	if e.assist.lockedRide != e.pets.Pets[slot] {
+		e.assist.lockedRide = nil
+	}
 	e.pets.Ride = slot
 	e.pets.RideInlaySprite = w.inlayMountSprite(e, w.petSprite(e.pets.Pets[slot]))
 	e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
@@ -269,9 +275,50 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 
 // dismount：下来（RIDEPET = -1，形象换回拿武器的样子）。
 func (w *World) dismount(e *entity) {
+	e.assist.lockedRide = nil
+	w.interruptRide(e)
+}
+
+// Only a fall or transport boarding leaves the rider's lock in place.
+func (w *World) interruptRide(e *entity) {
 	e.pets.Ride = -1
 	e.pets.RideInlaySprite = 0
 	w.updateSprite(e)
+}
+
+// Validate the identity on roster updates too, so storing and later
+// withdrawing a pet cannot silently restore a cancelled lock.
+func (e *entity) lockedRideSlot() int {
+	p := e.assist.lockedRide
+	if p == nil {
+		return -1
+	}
+	if !p.Away && !p.Guard && p.CommissionID == 0 {
+		for slot, pet := range e.pets.Pets {
+			if pet == p {
+				return slot
+			}
+		}
+	}
+	e.assist.lockedRide = nil
+	return -1
+}
+
+func (w *World) resumeLockedRide(e *entity) {
+	if e.assist.lockedRide == nil || e.aiActor != nil || e.pets.Ride >= 0 ||
+		e.busy() || e.isPassenger() || e.window != nil || w.battleScreenOpen(e) || e.char.Pig > 0 {
+		return
+	}
+	slot := e.lockedRideSlot()
+	if slot < 0 {
+		return
+	}
+	// Check silently while waiting, then use the normal ride request. A
+	// rejected request would otherwise repeat its chat warning every tick.
+	p := e.pets.Pets[slot]
+	if p.HP > 0 && w.rideInfo(e, p) == "ok" {
+		w.requestPetRide(e, slot)
+	}
 }
 
 // learnRideItem 是 ITEM_useLearnRideCode：道具参数 "RIDE_PETn|宠物名[|转生次数]"，把证书第 n 位打开（n 每 32 个换下一组），
@@ -349,7 +396,7 @@ func (w *World) settleRide(e *entity, ft *fight) {
 		p.HP = max(1, f.Ride.HP)
 	}
 	if f.Ride.Fell {
-		w.dismount(e)
+		w.interruptRide(e)
 	}
 	e.char.Pets = e.pets.String()
 }

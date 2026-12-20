@@ -306,6 +306,9 @@
 .sa-assist-item { cursor: default; user-select: none; }
 .sa-assist-item:hover { background: rgb(255 255 255 / 0.06); }
 .sa-assist .sa-assist-item input[type="checkbox"] { min-height: 0; margin: 0 2px 0 0; }
+.sa-assist-pet > span { min-width: 0; overflow-wrap: anywhere; }
+.sa-assist-pet .sa-assist-ride-lock { flex: none; margin-left: auto; white-space: nowrap; cursor: pointer; }
+.sa-assist .sa-assist-ride-lock input { min-height: 0; margin: 0; }
 .sa-assist .sa-assist-pet-state {
   flex: none; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 2px;
   color: #fff; font-size: 13px; line-height: 20px; text-align: center; cursor: pointer;

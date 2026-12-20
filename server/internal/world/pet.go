@@ -372,11 +372,13 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 }
 
 func (w *World) sendPets(e *entity) {
+	locked := e.lockedRideSlot()
 	msg := &proto.Pets{Battle: e.pets.Battle, Ride: e.pets.Ride, Pets: []proto.PetInfo{}}
 	for i, p := range e.pets.Pets {
 		if p != nil {
 			info := w.petInfo(e, i)
 			if e.aiActor == nil {
+				info.RideLocked = i == locked
 				info.Marefia = petIsMarefia(p)
 				info.FeedGuard = necklaceTargetGuard(i, p)
 			}
@@ -415,6 +417,18 @@ func (w *World) addPet(e *entity, p *Pet) int {
 func (w *World) PetState(charID, slot int, state string) {
 	w.Do(func() {
 		if e := w.players[charID]; e != nil {
+			if state == "lockRide" || state == "unlockRide" {
+				p := w.petAt(e, slot)
+				if e.aiActor == nil && p != nil {
+					if state == "unlockRide" && p == e.assist.lockedRide {
+						e.assist.lockedRide = nil
+					} else if state == "lockRide" && slot == e.pets.Ride && !e.busy() {
+						e.assist.lockedRide = p
+					}
+				}
+				w.sendPets(e)
+				return
+			}
 			w.requestPetState(e, slot, state)
 		}
 	})
@@ -481,6 +495,9 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 		b.Battle = slot
 		b.Standby &^= bit
 		ok = true
+	}
+	if ok && (state == "rest" || state == "standby") && e.assist.lockedRide == b.Pets[slot] {
+		e.assist.lockedRide = nil
 	}
 	w.petsChanged(e)
 	return ok
