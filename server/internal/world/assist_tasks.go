@@ -1835,11 +1835,13 @@ func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string 
 	return "当前进度或位置没有可走的任务步骤，请到任务入口，或完成前置条件后继续"
 }
 
-func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) {
-	w.walkPlayerAssistRouteStep(e, task, route, goal, nil)
+func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
+	return w.walkPlayerAssistRouteStep(e, task, route, goal, nil)
 }
 
-func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, route activities.Route, end aiWaypoint, onWarp func()) {
+// A step counts toward the calling script only when the original route
+// still owns the move after its synchronous encounter and warp callbacks.
+func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, route activities.Route, end aiWaypoint, onWarp func()) (moved bool) {
 	nextStep := func() { w.walkPlayerAssistRouteStep(e, task, route, end, onWarp) }
 	paced := humanAssistWalk(e, task)
 	if paced {
@@ -1892,7 +1894,8 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		}
 	}
 	floor, x, y := e.floor, e.x, e.y
-	dir := task.path[0]
+	path := task.path
+	dir := path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
 	if !w.game.Tiles.ClearStepSides(w.game.Floors[floor], x, y, nx, ny) {
 		task.path = nil
@@ -1980,6 +1983,17 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	}
 	w.movePlayer(e, x, y, dir)
 	if e.floor != floor || e.x != x || e.y != y {
+		if e.floor == floor && !(portal && paced) {
+			e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
+		}
+		// An ambush can resolve the first turn inside movePlayer. A loss
+		// pauses the task and clears its path before this call returns.
+		// Keep the position update, but never consume a replacement path,
+		// credit progress, or schedule another step on stale instructions.
+		if e.assistTask != task || task.state != "running" || !task.hasRoute ||
+			len(task.path) != len(path) || &task.path[0] != &path[0] || task.goal != goal {
+			return false
+		}
 		landed := portal && goal.x == nx && goal.y == ny && warp.ToFloor == e.floor && warp.ToX == e.x && warp.ToY == e.y
 		task.helpMoved(e, route, goal, assistRoutePoint{floor, x, y}, landed)
 		if portal && paced {
@@ -1987,9 +2001,6 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		} else {
 			task.path = task.path[1:]
 			task.pathFloor, task.pathX, task.pathY = e.floor, e.x, e.y
-		}
-		if e.floor == floor && !(portal && paced) {
-			e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
 		}
 		if portal && onWarp != nil {
 			onWarp()
@@ -1999,11 +2010,13 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 				w.game.Battle.AreaAt(floor, x, y) == w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
 			w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), nextStep)
 		}
+		return true
 	} else if paced {
 		// A newly blocked step is corrected by movePlayer. Replan on the
 		// regular actor tick instead of retrying the same step at walk speed.
 		task.path = nil
 	}
+	return false
 }
 
 func samePlayerAssistRoute(a, b activities.Route) bool {
