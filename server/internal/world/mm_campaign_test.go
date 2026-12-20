@@ -206,8 +206,8 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		t.Fatal("initial formation or quest state")
 	}
 	pair := w.selectedTrainingPair(e)
-	if stage == 4 {
-		p.mmTarget = pair.battle
+	if stage == 4 && (p.mmTarget != pair.battle || p.mmBinding == nil) {
+		t.Fatal("original battle pet was not bound during startup")
 	}
 	p.mmPracticeOnly = stage == 5 && os.Getenv("STONEAGE_MM_GROUP") == "A"
 	ctx, cancel := context.WithCancel(context.Background())
