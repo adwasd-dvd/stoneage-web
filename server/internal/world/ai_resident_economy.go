@@ -633,6 +633,9 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		ft.babyCaptureAttempts++
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
+	if w.reserveMilestonePetSlot(e) {
+		return nil
+	}
 	if replacing && e.pets.freeCount() == 1 && w.now().Before(r.nextBackupStorage) &&
 		(enemy.Level < residentBackupMinLevel(e.char.Level, true) || enemy.Level > e.char.Level) {
 		return nil

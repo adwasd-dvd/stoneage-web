@@ -93,6 +93,7 @@ type aiResident struct {
 	babyHuntStarted                              time.Time
 	nextRouteCheck                               time.Time
 	nextCraft, nextPetQuest                      time.Time
+	campaignVillageRetry                         time.Time // #647
 	brudeHelpTarget                              int
 	brudeHelpUntil, brudeWaitUntil               time.Time
 	craftExperience                              map[string]residentCraftExperience
@@ -498,6 +499,11 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor == adultRiteHall && e.eventDone(4) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.party == nil && r.script == nil && r.scriptCheckpoint == nil && !e.busy() && !residentHasFreight(e) && w.rebirthCaveRequirement(e) != "" {
+		if w.returnHome(e) || w.leaveResidentAdultRite(e) {
+			return
+		}
+	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentRebirth(e)) {
 		return
 	}
@@ -507,6 +513,16 @@ func (w *World) stepAIResident(e *entity) {
 		if e.char.Trans > 0 && (e.floor == 7402 || residentKutaiTrainingFloor(e.floor)) && !e.busy() && !r.returning &&
 			w.residentQuestRecordInVillage(e) && w.recallResidentForRebirthWork(e) {
 			return
+		}
+		if e.eventDone(4) && !r.returning && !e.busy() && e.char.Trans == 0 && e.char.Level == MaxLevel && r.scriptCheckpoint == nil && r.sharedAssist == nil {
+			if r.circuit != nil && e.floor == r.circuit.homeFloor && r.doorOffset >= 0 && r.doorOffset < len(r.circuit.leaveHome) {
+				w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+				return
+			}
+			if delay := r.nextPetQuest.Sub(w.now()); e.floor == fishingVillage && delay > 0 && delay <= 3*time.Minute {
+				p.nextStep = r.nextPetQuest
+				return
+			}
 		}
 		quest, event := "shinku-cave", 40
 		if e.eventDone(40) && e.eventDone(39) && e.eventDone(46) {
@@ -558,10 +574,17 @@ func (w *World) stepAIResident(e *entity) {
 			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
 			return
 		}
-		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
-			return
+		if e.floor == fishingVillage {
+			if w.pursueResidentActivity(e, quest) {
+				return
+			}
+			// The quest cannot start in the village now. Whatever plan walks
+			// the resident out next, it should not be walked straight back
+			// in for the same quest at the gate (#647).
+			r.campaignVillageRetry = w.now().Add(5 * time.Minute)
 		}
-		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave" || quest == "genou-cave") && !r.returning && !e.busy() {
+		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave" || quest == "genou-cave") && !r.returning && !e.busy() &&
+			!w.now().Before(r.campaignVillageRetry) {
 			door := r.circuit.returnVillage[r.doorOffset]
 			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 &&
 				w.walkPublicResidentExitWithin(e, door, "回渔村准备转生前置任务", 16) {

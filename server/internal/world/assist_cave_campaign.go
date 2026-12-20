@@ -73,6 +73,9 @@ func (w *World) playerCaveCampaignEntry(e *entity) proto.AssistScript {
 	plan, found := w.nextCaveCampaignPlan(e)
 	if !found {
 		entry.Reason = "这个角色已完成四座精灵洞窟"
+		if e.char.Trans == 0 && e.char.Level >= transMinLevel && e.eventDone(4) {
+			entry.Progress = "人物转生可选「" + darkChainTitle + "」，交付守护兽前须确认。"
+		}
 		return entry
 	}
 	step := w.playerCaveCampaignStep(e, plan)

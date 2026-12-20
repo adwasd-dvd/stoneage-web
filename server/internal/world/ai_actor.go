@@ -1233,11 +1233,11 @@ func (w *World) aiBattleCommands(e *entity) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 && p.resident.marlon == nil && p.resident.doctorFirst == nil {
 				backup = guardian
-				if backup < 0 {
+				if backup < 0 && !w.reserveMilestonePetSlot(e) {
 					backup = w.residentBackupCaptureTarget(e, player)
 				}
 			}
-			if baby < 0 && backup < 0 {
+			if baby < 0 && backup < 0 && !w.reserveMilestonePetSlot(e) {
 				baby = w.residentBabyTarget(e, player)
 			}
 		}
@@ -1380,6 +1380,22 @@ func (w *World) aiBattleCommands(e *entity) {
 			} else if target >= 0 && !p.resident.returning {
 				if guardian >= 0 && enemies > 1 {
 					command = battle.Command{Kind: battle.Capture, Target: guardian}
+				} else if guardian >= 0 && e.char.Trans == 0 {
+					// BATTLE_CaptureCheck rolls RAND(1,100) < rate. Take even a
+					// slim chance instead of striking a wounded guardian again.
+					foe := ft.b.F[guardian]
+					if battle.CaptureRate(player, foe) > 1 {
+						ft.backupCaptureAttempts++
+						command = battle.Command{Kind: battle.Capture, Target: guardian}
+					} else {
+						command = battle.Command{Kind: battle.Escape, Target: -1}
+						// Allow one melee hit at a time, leaving room for the
+						// damage roll. Never queue the pet as a second attacker.
+						hit := ft.b.EstimateNormalHit(player, foe)
+						if player.NormalMelee() && hit > 0 && hit*10 < foe.HP*9 && ft.b.Turn < 12 {
+							command = battle.Command{Kind: battle.Attack, Target: guardian}
+						}
+					}
 				} else if target == backup && enemies == 1 && battle.CaptureRate(player, ft.b.F[target]) >= 8 {
 					ft.backupCaptureAttempts++
 					command = battle.Command{Kind: battle.Capture, Target: target}

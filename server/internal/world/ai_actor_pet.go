@@ -166,6 +166,11 @@ func (w *World) maintainAIActorMount(e *entity) {
 		return
 	}
 	r := e.aiActor.resident
+	// Keep the on-foot hunt selected by approachResidentRebirth between rolls.
+	if e.aiActor.goal == guardianHuntGoal && e.char.Trans == 0 && e.pets.Ride < 0 &&
+		w.residentSeeksRebirthGuardian(e) && w.guardianAvailableHere(e) {
+		return
+	}
 	keepMarefia := r != nil
 	// The script can pin a battle pet (or no pet) while leaving the mount free.
 	battleLocked := r != nil && r.script != nil && r.script.battleChosen
