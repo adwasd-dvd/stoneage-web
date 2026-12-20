@@ -93,7 +93,8 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 		if w.packMarefiaSupplies(e, 5) || w.discardResidentOverflow(e, true) {
 			return true
 		}
-		if w.freeBagSlots(e) < 2 {
+		// Native combat assigns up to three loot items to a player.
+		if w.freeBagSlots(e) < 3 {
 			return w.stoneCampaignRecall(e)
 		}
 	}

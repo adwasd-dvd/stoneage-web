@@ -58,9 +58,9 @@ func (w *World) feedResidentMarefia(e *entity) bool {
 	return true
 }
 
-// Only spend a spare stone at the original socketing NPC. Inspect the
-// possible rewards without drawing one. The normal exchange rolls once,
-// and a later tick evaluates the actual item (including negative rolls).
+// Preview the native exchange without drawing a reward. Keep a spare
+// stone outside the dedicated campaign and evaluate the actual roll
+// before a later tick feeds the necklace.
 func (w *World) socketResidentMarefia(e *entity) bool {
 	if e.window != nil || e.party != nil || !e.eventDone(70) || !w.hasItem(e, 19624) || w.freeBagSlots(e) < 1 {
 		return false
@@ -102,8 +102,24 @@ func (w *World) marefiaSocketStone(e, n *entity) int {
 	_, b, _, _, ok := w.exSelect(e, n, 0)
 	cost, _ := data.ArgField(b, "DelItem")
 	stone, quantity, valid := exFixedItem(cost)
-	if !ok || !valid || quantity != 1 || stone < 19625 || stone > 19628 || w.countItem(e, stone) < 2 && w.stoneCampaignPet(e) == nil || w.residentProtectedItem(w.game.Items[stone]) {
+	if !ok || !valid || quantity != 1 || stone < 19625 || stone > 19628 || w.residentProtectedItem(w.game.Items[stone]) {
 		return 0
+	}
+	if w.stoneCampaignPet(e) == nil {
+		if w.countItem(e, stone) < 2 {
+			return 0
+		}
+	} else {
+		// The native exchange chooses the physical slot. Never let it
+		// consume an ambiguous stack, even if other copies are spare.
+		if residentReservesQuestItem(e, stone) || w.countItem(e, stone) < 1 {
+			return 0
+		}
+		for _, it := range e.inv[data.EquipSlots:] {
+			if it != nil && it.ID == stone && (it.QuestReward || it.Merged) {
+				return 0
+			}
+		}
 	}
 	if typ, _ := data.ArgField(b, "TYPE"); typ != "ACCEPT" {
 		return 0

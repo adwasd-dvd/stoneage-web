@@ -81,7 +81,7 @@ func TestMarefiaStoneYield(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/%s", seed, h.Script), func(t *testing.T) {
 				runStoneTrial(t, g, seed, h.Floor, h.X, h.Y, func(t *testing.T, w *World, e *entity, m *Pet) {
 					var next time.Time
-					var battles, carriers, rolls, deaths, won, escaped, eligible, previous int
+					var battles, carriers, rolls, deaths, won, escaped, eligible, assigned, previous int
 					client := &fakeClient{}
 					w.Do(func() {
 						// The battle service chooses again on entry. Isolate the hunter
@@ -107,6 +107,11 @@ func TestMarefiaStoneYield(t *testing.T) {
 								if end.Result == "win" {
 									won++
 									eligible += rolls - previous
+									for _, item := range last.b.F[last.slot].Loot {
+										if item == h.Item {
+											assigned++
+										}
+									}
 								} else if end.Result == "escape" {
 									escaped++
 								}
@@ -118,7 +123,7 @@ func TestMarefiaStoneYield(t *testing.T) {
 							if e.fight != nil {
 								return
 							}
-							if deaths > 0 || e.floor != h.Floor || sec > 1200 || w.freeBagSlots(e) < 2 {
+							if deaths > 0 || e.floor != h.Floor || sec > 1200 || w.freeBagSlots(e) < 3 {
 								finished = true
 								return
 							}
@@ -149,8 +154,8 @@ func TestMarefiaStoneYield(t *testing.T) {
 							continue
 						}
 						got := w.countItem(e, h.Item)
-						t.Logf("MM-B seed=%d stone=%d s=%d battles=%d wins=%d escapes=%d carriers=%d rolled=%d win_rolls=%d acquired=%d gold_cost=%d feathers=0 deaths=%d growth=%v", seed, h.Item, sec, battles, won, escaped, carriers, rolls, eligible, got, gold-e.char.Gold, deaths, stoneTrialGrowth(before, m.Alloc))
-						if battles == 0 || got > eligible || eligible > rolls || rolls > carriers || !w.hasItem(e, 19624) || m.Alloc != before {
+						t.Logf("MM-B seed=%d stone=%d s=%d battles=%d wins=%d escapes=%d carriers=%d rolled=%d win_rolls=%d assigned=%d acquired=%d gold_cost=%d feathers=0 deaths=%d growth=%v", seed, h.Item, sec, battles, won, escaped, carriers, rolls, eligible, assigned, got, gold-e.char.Gold, deaths, stoneTrialGrowth(before, m.Alloc))
+						if battles == 0 || got != assigned || assigned > eligible || eligible > rolls || rolls > carriers || !w.hasItem(e, 19624) || m.Alloc != before {
 							t.Error("stone trial accounting")
 						}
 						return
