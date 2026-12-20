@@ -5302,6 +5302,9 @@ test("MM 35 and 40 prefer the Kinzo crossing while old legs and ordinary transpo
   const ids = () => assist.catalogSelect.options.map(o => o.value);
   assist.setCatalog(rows);
   assert.deepEqual(ids().sort(), [1,3,5,7].map(i => rows[i].id).sort());
+  assist.catalogSource.value = "STW";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids().sort(), [0,3,4,7].map(i => rows[i].id).sort());
   assist.taskPicker.value = "MM · 带MM看风景脚本";
   assist.taskPicker.onchange();
   assert.deepEqual(ids(), [rows[1].id, rows[5].id]);
@@ -5351,6 +5354,11 @@ test("MM gate-only routes remain when the extension needs the adult rite, level 
   assert.deepEqual(ids(), ["mm-katan-15", "mm-blue-45", "mm-katan-from-camp-15"]);
   assert.match(assist.catalogSelect.options[0].textContent, /愿藏在场时手动挑战/);
   assert.doesNotMatch(assist.catalogSelect.options[1].textContent, /挑战/);
+  assist.catalogSource.value = "STW";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids(), ["s2-dbbdab93d932", "s2-182c05b12c2c"]);
+  assist.catalogSource.value = "";
+  assist.catalogSource.onchange();
   for (const reason of ["建议 65 级后使用", "请先完成成人礼"]) {
     assist.setCatalog(rows.map(r => r.id === "mm-blue-45" ? { ...r, reason, startAnyway: true } :
       r.id === "mm-katan-15" ? { ...r, reason: "请先到路线入口（地图 1000）" } : r));

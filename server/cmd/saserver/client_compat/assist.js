@@ -1218,7 +1218,8 @@ function foldedSceneryParts(entries, keep) {
   const ready = entry => !entry.reason || entry.startAnyway;
   for (const [id, route] of sceneryRoutes) {
     const full = entries.find(e => e.id === id && e.native && playerScript(e));
-    // A level warning alone cannot prove that the adult rite is complete.
+    // Keep the Katan approach until the village departure is available.
+    // Blue Cave also needs the adult rite, even with a level override.
     if (!full || (route.requireReady && full.reason)) continue;
     for (const leg of route.parts) {
       const part = entries.find(e => e.id === leg && e.native);
@@ -1325,7 +1326,10 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
   return entries.filter((entry) => {
     if (view) {
       if (view.source && scriptSource(entry.id) !== view.source) return false;
-      if (!terms.length && !["all", "单段"].includes(view.use) && view.folded.has(entry.id) && entry.id !== view.selected) return false;
+      // An explicit source excludes native extensions. Keep their original
+      // walks visible instead of showing neither route under STW.
+      if (!view.source && !terms.length && !["all", "单段"].includes(view.use) &&
+          view.folded.has(entry.id) && entry.id !== view.selected) return false;
       if (view.use !== "all" && !playerScript(entry)) return false;
       if (view.use && view.use !== "all" && !view.roles.get(entry.id)?.has(view.use)) return false;
     }
