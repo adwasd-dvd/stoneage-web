@@ -457,6 +457,9 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		// Blue Cave. Recheck the entire next leg from home before buying
 		// a replacement. A stored ticket or an earlier purchase blocks it.
 		miranda := m.Level == 25 && m.LimitLevel == 25
+		if miranda && w.mmMirandaRecall(e, m) {
+			return true
+		}
 		forest := m.Level >= 45 && m.Level < 50 && m.LimitLevel == 50
 		if m.Level >= 25 && m.Level < 79 && w.aiActors.adaptiveTraining && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.mmSupplyRoom(e) || m.Level >= 40 && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e))) {
 			return true

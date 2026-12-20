@@ -343,7 +343,7 @@ const qinuiStockAdvice = "森林洞窟之后去奇努伊需两枚福村单人羽
 // Merge plain drops before quoting. The live shop order retains its own
 // slot, cash and storage checks and still prioritizes medicine.
 func (w *World) packForestTickets(e *entity) bool {
-	if e.floor != 5000 || w.aiActors == nil || !w.aiActors.adaptiveTraining || !isResident(e) || e.pets == nil || e.inv == nil ||
+	if e.floor != 5000 || w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || !w.aiActors.adaptiveTraining || !isResident(e) || e.pets == nil || e.inv == nil ||
 		e.aiActor.owner != nil || e.party != nil || e.busy() || e.assistTask != nil ||
 		!e.eventDone(70) || !w.hasItem(e, 19624) || w.residentTripCommitment(e) != "" {
 		return false

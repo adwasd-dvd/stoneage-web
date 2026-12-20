@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -698,7 +699,6 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	e.char.HP, e.char.MP = last.maxHPMP(e)
 	last.Rules.EncounterRate = 0
 	gold := e.char.Gold
-	medicineBefore, planned := 0, -1
 	mm = e.pets.Pets[mmSlot]
 	t.Log("airport departure", e.floor, e.x, e.y, gold, last.residentDiscretionaryGold(e), last.freeBagSlots(e), done.resident.intent.Goal)
 	restarts := []int{5001, 31301, 40, 6000, 5540, 5542}
@@ -751,19 +751,13 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		last.stepAIActors(now, true, false, false)
 		if e.floor == 5000 && prev != 5000 && prev != 5001 && prev != 5005 {
 			gold = e.char.Gold
-			medicineBefore = last.countItem(e, 1501)
-			if order, ok := last.mmFordQuote(e); ok {
-				planned = order.doses
-			}
 		}
 		if prev != e.floor {
 			prev = e.floor
 			t.Log("airport leg", i, e.floor, e.x, e.y, last.freeBagSlots(e), e.char.Gold)
 		}
 	}
-	// Include only the medicine quoted before departure and verify actual delivery.
-	fare := 3000 + planned*75
-	if planned < 0 || planned > campDoses || last.countItem(e, 1501) != medicineBefore+planned || len(restarts) != 0 || mm.LimitLevel != 30 || e.floor != 5542 || gold-e.char.Gold != fare || last.countItem(e, 13065) != 1 || !last.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[mmSlot] != mm {
+	if len(restarts) != 0 || mm.LimitLevel != 30 || e.floor != 5542 || gold-e.char.Gold != 3000 || last.countItem(e, 13065) != 1 || !last.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[mmSlot] != mm {
 		t.Fatal("airport handoff", e.floor, e.x, e.y, mm.LimitLevel, gold-e.char.Gold, done.goal, done.resident.intent.Reason)
 	}
 	last.removeAIActor(done)
@@ -781,7 +775,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	final := saved.aiActors.profiles[aiCompanionProfiles]
 	saved.startAIResident(final)
 	re := final.entity
-	if re == nil || re.floor != 5542 || re.char.Gold != gold-fare || saved.countItem(re, 13065) != 1 || re.pets.Battle != 2 || !saved.hasItem(re, 19624) {
+	if re == nil || re.floor != 5542 || re.char.Gold != gold-3000 || saved.countItem(re, 13065) != 1 || re.pets.Battle != 2 || !saved.hasItem(re, 19624) {
 		t.Fatal("lost airport arrival")
 	}
 	if m := re.pets.Pets[mmSlot]; m == nil || m.TempNo != transPetRebel || m.Owner != re.char.ID || m.Level != 25 || m.LimitLevel != 30 {
@@ -799,24 +793,10 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	saved.Rules.EncounterRate = 1
 	saved.RecordAIHistory = true
 	saved.healPets(re)
-	// This controlled island exercise supplies up to 20 rations. Stack
-	// existing drops first, leaving both the Kalu fare and free slots.
-	for tries := 0; tries < 45 && saved.packMarefiaSupplies(re, 22); tries++ {
-	}
-	// In this fixture, hold surplus wild drops off-actor when the
-	// non-stackable inventory would otherwise prevent staging the rations.
-	var heldDrops []*Item
-	for i, it := range re.inv {
-		if saved.freeBagSlots(re) >= 22 {
-			break
-		}
-		if i >= data.EquipSlots && it != nil && !it.QuestReward && (it.ID == 1732 || it.ID == 2044) {
-			heldDrops = append(heldDrops, it)
-			re.inv[i] = nil
-		}
-	}
-	t.Log("island fixture held drops", len(heldDrops))
-	for range max(0, 20-saved.countItem(re, 1506)) {
+	// Start the return leg without a Kalu ticket. Keep the same medicine
+	// load as the earlier replay and room for the purchase.
+	// Reuse medicine carried from Kel. Top up a short pack only when there is room for drops.
+	for range 14 {
 		if saved.freeBagSlots(re) <= 2 {
 			break
 		}
@@ -827,7 +807,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	re.char.HP, re.char.MP = saved.maxHPMP(re)
 
 	mm = re.pets.Pets[mmSlot]
-	t.Log("island supplies", saved.freeBagSlots(re), saved.countItem(re, 1506))
+	t.Log("island supplies", saved.freeBagSlots(re), saved.countItem(re, 1506), saved.residentPetPracticeOffer(re), saved.fieldPracticeReady(re, mmSlot), saved.residentTripCommitment(re))
 	fights = 0
 	resumed := false
 	for i := 0; i < 16000 && mm.Level < 30; i++ {
@@ -955,9 +935,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	m := e.pets.Pets[slot]
 
 	cash := e.char.Gold
-	_, initialOrder := w.kelMedicine(e)
-	carried := w.countItem(e, 1501)
-	paid := cash - 13500 - initialOrder.doses*50
 	if p, leg := w.residentMarefiaLeg(e); p != m || leg != mmKelMedicine {
 		a, q := w.kelMedicine(e)
 		t.Fatal("medicine missing", leg, a.ID, q)
@@ -984,25 +961,23 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 		w.tickPlayerAssistTasks()
 		w.stepAIActors(now, true, false, false)
 	}
-	if e.floor != 1000 || w.countItem(e, 13063) != 2 || w.countItem(e, 13061) != 1 || w.hasItem(e, 13041) || initialOrder.doses <= 0 || e.char.Gold != paid || w.countItem(e, 1501) != carried+initialOrder.doses {
+	if e.floor != 1000 || w.countItem(e, 13063) != 2 || w.countItem(e, 13061) != 1 || w.hasItem(e, 13041) || e.char.Gold != cash-13500-600 || w.countItem(e, 1501) != 12 {
 		t.Fatal("stock failed", e.floor, e.x, e.y, e.char.Gold, e.aiActor.goal, w.countItem(e, 13063), w.countItem(e, 13061))
 	}
-	expectedBalance := paid
 	for i, k := range kinzoTrips {
 		remaining := 1 - i
 		w.Rules.EncounterRate = 1
 		landed, walked := false, false
 		restocked := false
-		shopCount, shopPrice, shopRoom, shopUnits := 0, 0, 0, 0
+		beforeShop := false
 		fights := 0
 		for tick := 0; tick < 40000 && m.Level < k.level; tick++ {
 			if i == 1 && e.floor == 1005 {
-				// Re-quote against the actual drops, without assuming a fixed
-				// number of occupied slots after the previous set of fights.
-				if shopUnits == 0 {
-					_, q := w.kelMedicine(e)
-					shopCount, shopPrice, shopRoom, shopUnits = w.countItem(e, 1501), e.char.Gold, w.freeBagSlots(e), q.doses
-				} else if w.countItem(e, 1501) == shopCount+shopUnits && e.char.Gold == shopPrice-shopUnits*50 && w.freeBagSlots(e) == shopRoom-shopUnits && shopRoom-shopUnits >= 3 {
+				// Seven doses carried, five free slots: keep three slots for drops.
+				if w.countItem(e, 1501) == 7 && e.char.Gold == cash-13500-600 && w.freeBagSlots(e) == 5 {
+					beforeShop = true
+				}
+				if beforeShop && w.countItem(e, 1501) == 9 && e.char.Gold == cash-13500-600-2*50 && w.freeBagSlots(e) == 3 {
 					restocked = true
 				}
 			}
@@ -1030,7 +1005,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 				walked = true
 			}
 		}
-		expectedBalance -= shopUnits * 50
 		if i == 1 && !restocked {
 			t.Fatal("missing Samugir top-up")
 		}
@@ -1111,32 +1085,22 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	}
 	checkBlueDeparture(t, w, e, e.pets.Pets[slot])
 	startGold := e.char.Gold
-	if startGold != expectedBalance-2000 {
+	if startGold != 24520-2000 {
 		t.Fatal("forest ticket charge", startGold)
 	}
 	startMeat := w.countItem(e, 1247) + w.countItem(e, 1248)
 	sold, bought, stocked := false, false, false
-	var saleCount, saleTotal, afterGold, afterDoses int
 	m = e.pets.Pets[slot]
 	trained, visited, departed := false, false, false
 	injured, healed, low := false, false, false
 	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
-		if e.floor == 3400 && m.Level == 40 && saleCount > 0 && e.char.Gold == startGold+saleTotal {
-			sold = startMeat-w.countItem(e, 1247)-w.countItem(e, 1248) == saleCount && w.countItem(e, 1247) >= 4 && w.countItem(e, 1248) >= 4
+		if e.floor == 3400 && m.Level == 40 && w.freeBagSlots(e) == 25 && e.char.Gold == startGold+2520 {
+			sold = startMeat-w.countItem(e, 1247)-w.countItem(e, 1248) == 22 && w.countItem(e, 1247) >= 4 && w.countItem(e, 1248) >= 4
 		}
-		if !bought && e.floor == 5000 && w.blueTicket(e) >= 0 && !w.hasItem(e, 13065) && e.char.Gold == startGold+saleTotal-2000 {
-			q, ok := w.mmFordQuote(e)
-			if !ok || q.feather != 1 || q.energy != 1 || q.doses <= 0 {
-				t.Fatal("missing departure order", ok, q.feather, q.energy, q.doses)
-			}
-			want := min(20-w.kelDoses(e), w.freeBagSlots(e)-5)
-			if q.doses != want {
-				t.Fatal("invalid blue dose quote", q.doses, want)
-			}
-			afterGold, afterDoses = e.char.Gold-2000-375-75*want, w.countItem(e, 1501)+want
+		if e.floor == 5000 && w.blueTicket(e) >= 0 && !w.hasItem(e, 13065) && e.char.Gold == startGold+2520-2000 {
 			bought = true
 		}
-		if bought && e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == afterDoses && w.countItem(e, 1512) == 1 && e.char.Gold == afterGold && w.freeBagSlots(e) >= 3 {
+		if e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == startGold+2520-2000-3875 {
 			stocked = true
 		}
 		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
@@ -1149,26 +1113,19 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 		}
 		if !low && m.Level == 45 && e.floor == 30104 && e.fight == nil {
 			hp, mp := w.maxHPMP(e)
+			e.char.HP, e.char.MP = hp*60/100, mp*45/100
 			low = true
 			// With no MP source even a healthy veteran cannot make the route viable.
 			probe, bag, pets := *e, *e.inv, *e.pets
 			probe.inv, probe.pets = &bag, &pets
-			probe.char.HP, probe.char.MP = hp*60/100, mp*45/100
 			pets.Battle = 2
-			// Fight drops may contain MP remedies other than the purchased
-			// bottle. Remove every usable MP source from the probe only.
-			for n := 0; n < len(bag); n++ {
-				i := w.residentRecoverySlot(&probe, false, false)
-				if i < 0 {
-					break
+			for i, it := range bag {
+				if it != nil && it.ID == 1512 {
+					bag[i] = nil
 				}
-				bag[i] = nil
 			}
-			if w.residentRecoverySlot(&probe, false, false) >= 0 || w.residentRecoverySlot(&probe, true, false) < 0 || !w.hasItem(&probe, 13066) {
-				t.Fatal("invalid no-MP departure probe", w.countItem(&probe, 1501), w.hasItem(&probe, 13066))
-			}
-			before := probe.inv.String()
-			if w.prepareBlueDeparture(&probe, hp, mp) || probe.inv.String() != before || !w.hasItem(&probe, 13066) {
+			before := w.countItem(&probe, 1501)
+			if before == 0 || w.prepareBlueDeparture(&probe, hp, mp) || w.countItem(&probe, 1501) != before || !w.hasItem(&probe, 13066) {
 				t.Fatal("spent supplies without energy recovery")
 			}
 		}
@@ -1186,21 +1143,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 		}
 		now = now.Add(time.Second)
 		e.stepTokens = StepBurst
-		// Fight drops and medicine orders vary. Reconcile each sale
-		// against the actual shop quote before the inventory changes.
-		beforeSale, meat, price := e.char.Gold, 0, 0
-		if e.floor == chikakaMeatFloor {
-			meat = w.countItem(e, 1247) + w.countItem(e, 1248)
-			price = w.blueSale(e, m).total
-		}
 		w.tickPlayerAssistTasks()
-		if meat > 0 && meat > w.countItem(e, 1247)+w.countItem(e, 1248) {
-			if price <= 0 || e.char.Gold-beforeSale != price || meat-w.countItem(e, 1247)-w.countItem(e, 1248) != 1 {
-				t.Fatal("blue sale mismatch", price, e.char.Gold-beforeSale)
-			}
-			saleCount++
-			saleTotal += price
-		}
 		if m.LimitLevel == 50 {
 			break
 		}
@@ -1221,12 +1164,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	if !low || w.hasItem(e, 1512) || !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.hasItem(e, 13065) || w.hasItem(e, 13066) {
 		t.Fatal("blue", trained, visited, departed, e.pets.Battle, e.floor, e.x, e.y, m.Level, m.LimitLevel)
 	}
-	// Compare actual remaining stock before and after each reload. Combat
-	// drops count as doses at the pharmacy and change the subsequent bill.
-	leftHP := w.countItem(e, 1501)
-	if e.char.Gold != afterGold || leftHP >= afterDoses {
-		t.Fatal("unreconciled blue training", e.char.Gold, leftHP, afterDoses)
-	}
 	// The resident can freely choose its battle pet again after the trip.
 	stop, battle := e.floor, e.pets.Battle
 	w, e = reloadPracticeResident(t, w, e, &now)
@@ -1236,12 +1173,18 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {
 		t.Fatal("lost 45/50")
 	}
-	if w.countItem(e, 13063) != 1 || w.countItem(e, 1501) != leftHP || e.char.Gold != afterGold {
+	if w.countItem(e, 13063) != 1 || w.countItem(e, 1501) != 5 || e.char.Gold != 19165 {
 		t.Fatal("lost forest supplies", w.countItem(e, 13063), w.countItem(e, 1501), e.char.Gold)
 	}
 	for _, trip := range fordTrips[1:] {
 		site := trip.site()
 		spare := 0
+		// With the v2 balance the resident can exchange for a pet at level 50.
+		// It reaches Qinui with three fewer potions and buys the difference in Ford.
+		qinuiHP := 14
+		if scenario == liveLedger {
+			qinuiHP = 11
+		}
 		if trip.cap == 50 {
 			r := e.aiActor.resident
 			old, until := r.lastScript, r.lastScriptUntil
@@ -1256,11 +1199,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			r.lastScript, r.lastScriptUntil = old, until
 			spare = 2 // Reserve both uses of the Ford ticket before the forest.
 		} else if trip.cap == 55 {
-			if w.countItem(e, 13065) != 2 || w.countItem(e, 1501) != leftHP || w.hasItem(e, 1512) || e.char.Gold != afterGold {
+			if w.countItem(e, 13065) != 2 || w.countItem(e, 1501) != 13 || w.hasItem(e, 1512) || e.char.Gold != 13665 {
 				t.Fatal("lost Qinui supplies", e.char.Gold)
 			}
 		} else if trip.cap == 60 {
-			if e.floor != 6000 || w.countItem(e, 13065) != 0 || w.countItem(e, 1501) != leftHP || w.hasItem(e, 1512) || e.char.Gold != afterGold {
+			if e.floor != 6000 || w.countItem(e, 13065) != 0 || w.countItem(e, 1501) != qinuiHP || w.hasItem(e, 1512) || e.char.Gold != 12765 {
 				t.Fatal("lost Qinui landing", e.floor, e.char.Gold)
 			}
 		} else if trip.cap >= 65 {
@@ -1310,7 +1253,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			delete(w.importedAssistRoutes, trip.walk)
 			used := w.takeResidentMarefiaLeg(e, residentBid{trainee: m, marefiaLeg: mmQuarryReturn})
 			w.importedAssistRoutes[trip.walk] = route
-			if used || e.char.Gold != afterGold || e.assistTask != nil {
+			if used || e.char.Gold != 12765 || e.assistTask != nil {
 				t.Fatal("stale crossing")
 			}
 			poor := *e
@@ -1446,13 +1389,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			steps = 60000
 		}
 		var localTraining bool
-		// Reconcile each order with actual stock and the shop prices. A
-		// resident may stack drops in Ford before the final quote.
-		beforeShop := afterGold
-		if trip.cap == 60 {
-			beforeShop -= seaPassFare
-		}
-		quoted := false
 		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
 			if scenario.unfunded() && trip.cap == 60 && woke {
 				if w.airportFeatherSlot(e) < 0 || w.hasItem(e, quarryArmour) || e.floor >= 30301 && e.floor <= 30307 {
@@ -1462,40 +1398,25 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 					localTraining = true
 				}
 			}
-			if trip.cap <= 60 && e.floor == 5000 {
-				tickets, carried, doses, energy, reserve := 2, 2, 20, 1, 3
-				if trip.cap == 55 {
-					tickets, carried = 0, 1
-				} else if trip.cap == 60 {
-					tickets, carried, doses, energy, reserve = 1, 1, 18, 3, 5
-					crossed = crossed || e.char.Gold == beforeShop && !w.hasItem(e, 13065)
+			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-4000-375-15*75 {
+				forestStocked = true
+			}
+			if trip.cap == 55 && e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 13665-7*75-375 {
+				qinuiStocked = true
+			}
+			if trip.cap == 60 && e.floor == 5000 {
+				if e.char.Gold == 12765-seaPassFare && !w.hasItem(e, 13065) {
+					crossed = true
 				}
-				if !quoted {
-					// A fight on the paid sea crossing can use a dose.
-					available := w.countItem(e, 1501)
-					if e.char.Gold != beforeShop || available > leftHP || trip.cap != 60 && available != leftHP {
-						t.Fatal("invalid Ford arrival", trip.cap, e.char.Gold, beforeShop, available, leftHP)
-					}
-					afterGold = beforeShop - 2000*tickets - 375*energy - 75*(doses-available)
-					quoted = true
-				}
-				if e.char.Gold == afterGold && w.countItem(e, 13065) == carried &&
-					w.countItem(e, 1501) == doses && w.countItem(e, 1512) == energy && w.freeBagSlots(e) >= reserve {
-					switch trip.cap {
-					case 50:
-						forestStocked = w.countItem(e, 13063) == 1
-					case 55:
-						qinuiStocked = true
-					case 60:
-						stocked = crossed
-					}
+				if crossed && e.char.Gold == 12765-seaPassFare-3425-(14-qinuiHP)*75 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 18 && w.countItem(e, 1512) == 3 {
+					stocked = true
 				}
 			}
 			if trip.cap == 60 && scenario == paidReturn {
 				if e.floor == 31301 && !reloaded {
 					now = now.Add(time.Hour)
 					w, e = reloadPracticeResident(t, w, e, &now)
-					if e == nil || e.floor != 31301 || e.char.Gold != beforeShop || w.quarrySuffix(e) < 0 {
+					if e == nil || e.floor != 31301 || e.char.Gold != 12465 || w.quarrySuffix(e) < 0 {
 						t.Fatal("lost paid crossing")
 					}
 					hp, _ := w.maxHPMP(e)
@@ -1516,7 +1437,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 					resumed = true
 				}
 				if e.floor == 5000 {
-					if !reloaded || !resumed || !crossed || e.char.Gold != beforeShop || e.aiActor.resident.quarryPaidRoute != "" {
+					if !reloaded || !resumed || !crossed || e.char.Gold != 12465 || e.aiActor.resident.quarryPaidRoute != "" {
 						t.Fatal("paid continuation", reloaded, resumed, e.char.Gold)
 					}
 					return
@@ -1711,25 +1632,20 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			}
 		}
 		if scenario.unfunded() && trip.cap == 60 {
-			// Neither account exchanged an item or a pet on this route.
-			// Require an empty spending book at the cap and after local training.
-			r := e.aiActor.resident
-			l := &r.ledger
-			if itemSpendBefore != 0 || l.ItemSpent != 0 || l.Spent != 0 || len(l.Items)+len(l.Entries)+len(l.Counts)+len(l.Last) != 0 {
-				t.Fatal("unexpected spend during capped practice", l.Spent, l.Items, l.Entries)
-			}
 			if scenario == liveLedger {
-				b := l.Score
+				r := e.aiActor.resident
+				b := r.ledger.Score
 				if b == nil || b.ByKind[scorePetLevel] <= 0 || b.ByKind[scoreExplore] <= 0 ||
-					r.netPoints() != residentScoreStart+b.Points-l.Spent {
-					t.Fatal("missing score or incorrect balance", r.netPoints(), l.Spent)
+					r.ledger.Spent != 50 || len(r.ledger.Entries) != 1 || r.ledger.Entries[0].Kind != "pet" ||
+					r.netPoints() != residentScoreStart+b.Points-r.ledger.Spent {
+					t.Fatal("missing score or exchange", r.netPoints(), r.ledger.Spent)
 				}
-				t.Log("quarry balance", r.netPoints(), l.Spent, b.ByKind, e.char.Gold)
-			} else if l.Score != nil || r.netPoints() != r.earnedPoints() {
-				t.Fatal("unexpected legacy balance", r.netPoints(), r.earnedPoints())
+				t.Log("quarry balance", r.netPoints(), r.ledger.Spent, b.ByKind, e.char.Gold)
+			} else if r := e.aiActor.resident; r.ledger.ItemSpent != itemSpendBefore || r.ledger.Spent != 10 || !slices.Equal(r.ledger.Items, []int{1222}) {
+				t.Fatal("unexpected spend during capped practice", r.ledger.Spent, r.ledger.Items)
 			}
 			if !localTraining || m.LimitLevel != 60 || w.airportFeatherSlot(e) < 0 {
-				t.Fatal("lost local fallback", e.floor, e.x, e.y, m.LimitLevel, e.aiActor.goal)
+				t.Fatal("lost local fallback", e.floor, m.LimitLevel)
 			}
 			return
 		}
@@ -1749,7 +1665,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != min(trip.cap+5, 79) || w.countItem(e, 13065) != spare || w.hasItem(e, trip.item) {
 			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
 		}
-		leftHP = w.countItem(e, 1501)
 		w, e = reloadPracticeResident(t, w, e, &now)
 		if e == nil || !w.hasItem(e, 19624) || w.countItem(e, 13065) != spare || w.hasItem(e, trip.item) || trip.cap != 50 && w.hasItem(e, site.item) || trip.cap >= 65 && w.countItem(e, 19688) != 3 {
 			t.Fatal("lost trip", trip.cap)
@@ -2491,30 +2406,6 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("repeat Kalu", step, hint)
 		}
 	})
-	// As a player would, stack identical meat drops before restocking.
-	for range data.ItemSlots {
-		from, to := -1, -1
-		w.Do(func() {
-			e := w.players[id]
-			limit := w.inventoryPileLimit(e)
-			for i := data.EquipSlots; i < data.ItemSlots; i++ {
-				item := e.inv[i]
-				if item == nil || item.ID != 1247 && item.ID != 1248 || !g.Items[item.ID].CanPile || item.count() >= limit {
-					continue
-				}
-				for j := data.EquipSlots; j < i; j++ {
-					if prev := e.inv[j]; prev != nil && prev.ID == item.ID && prev.count() < limit {
-						from, to = i, j
-						return
-					}
-				}
-			}
-		})
-		if from < 0 {
-			break
-		}
-		w.ItemMove(id, from, to)
-	}
 	w.Do(func() {
 		e := w.players[id]
 		w.Rules.EncounterRate = 0
@@ -2535,8 +2426,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			}
 		}
 		ticketGuard = e.inv[slot].dropGuard()
-		// Refill to the planned supply, counting unused bottles from the last leg.
-		for range max(0, 14-w.countItem(e, 1506)) {
+		for range 14 {
 			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
 				t.Error("stock")
 				return

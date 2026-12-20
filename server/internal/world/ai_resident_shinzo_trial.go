@@ -188,5 +188,16 @@ func (w *World) shinzoRecoveryStock(e *entity) residentSupplyPurchase {
 			cash -= offer.good.price
 		}
 	}
-	return w.energySupplyOffer(e, fishingClinic, cash/8, w.energyShortfall(e, 80), 6)
+	if o := w.energySupplyOffer(e, fishingClinic, cash/8, w.energyShortfall(e, 80), 6); o.shop != nil {
+		return o
+	}
+	// Keep a separate post-boss reserve. Healing spirits cannot be cast
+	// after the last turn has exhausted both the player's MP and bottles.
+	if w.kelDoses(e) < 4 {
+		if o := w.campSupplyReserve(e, w.petAt(e, e.pets.Battle), 6); o.shop != nil && o.good.price <= cash/8 {
+			o.count = 1
+			return o
+		}
+	}
+	return residentSupplyPurchase{}
 }

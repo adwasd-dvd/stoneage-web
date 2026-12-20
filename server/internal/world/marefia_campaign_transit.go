@@ -245,3 +245,55 @@ func (w *World) mmSupplyRoom(e *entity) bool {
 	}
 	return false
 }
+
+// Finishing practice in Kel is not an outbound flight. There is no
+// Miranda vendor in the mine. Return on the resident's own record before
+// pricing the next ticket, instead of picking up the same overflow again.
+func (w *World) mmMirandaRecall(e *entity, m *Pet) bool {
+	if !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || !w.aiActors.adaptiveTraining || w.kelFlightBlocked(e) || e.aiActor.owner != nil || e.window != nil || e.bus != nil || e.follow != nil || e.busy() || e.assistTask != nil || w.residentTripCommitment(e) != "" {
+		return false
+	}
+	r := e.aiActor.resident
+	c := w.fishingResidentCircuit()
+	switch e.floor {
+	case 10103:
+		if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingVillage || home.Floor == fishingElderHouse) {
+			return w.returnHome(e)
+		}
+	case fishingElderHouse:
+		w.walkAIResident(e, c.leaveHome[r.doorOffset])
+		return true
+	case fishingClinic, fishingVillage:
+		_, mp := w.maxHPMP(e)
+		need := w.belowEncounterHP(e, 75) || m.HP*4 < w.petMaxHP(m)*3 || e.char.MP >= 0 && e.char.MP*2 < mp
+		if e.floor == fishingVillage {
+			if need {
+				w.walkAIResident(e, c.enterClinic[r.doorOffset])
+				return true
+			}
+			if w.petAt(e, e.pets.Battle) == m && !w.residentPetSwapHolds(e) && !w.assistPetSwapHolds(e) && r.petChoiceRoom == nil {
+				if veteran := w.fordVeteran(e, m); veteran != nil {
+					for i, p := range e.pets.Pets {
+						if p == veteran {
+							return w.requestPetState(e, i, "battle")
+						}
+					}
+				}
+			}
+			return false
+		}
+		if !need {
+			w.walkAIResident(e, c.leaveClinic[r.doorOffset])
+			return true
+		}
+		if !c.nurse.reached(e.x, e.y) {
+			w.walkAIResident(e, c.nurse)
+			return true
+		}
+		if n := w.careNurse(c); n != nil && w.residentDiscretionaryGold(e) >= healerCost(e, n, true, true) {
+			w.residentClinicAt(e, n, true, true)
+			return true
+		}
+	}
+	return false
+}

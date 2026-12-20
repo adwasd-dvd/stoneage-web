@@ -565,7 +565,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && (e.floor == fishingVillage || e.floor == fishingElderHouse) && e.eventDone(70) && e.aiActor.owner == nil && e.party == nil && r.script == nil && w.freeBagSlots(e) < campDoses+2 && w.hasItem(e, 19624) && w.hasItem(e, 13065) {
+	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) && w.aiActors.adaptiveTraining && (e.floor == fishingVillage || e.floor == fishingElderHouse) && e.eventDone(70) && e.aiActor.owner == nil && e.party == nil && r.script == nil && w.freeBagSlots(e) < campDoses+2 && w.hasItem(e, 19624) && w.hasItem(e, 13065) {
 		if m := w.pickSceneryPet(e, 25, 5542, true).pet; m != nil && w.packMarefiaSupplies(e, campDoses+2) {
 			return
 		}
@@ -1862,10 +1862,11 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	// Keep the normal recovery margin at MM practice sites outside
 	// the usual dungeon circuits.
-	mmTraining := (mmTrainingFloor(e.floor) || e.floor == 10103 || e.floor == 5540) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	poruCampaign := e.floor == 5540 && w.aiActors.petFirstCampaign && residentCampaignProfile(e)
+	mmTraining := (mmTrainingFloor(e.floor) || e.floor == 10103 || poruCampaign) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
 	// A relog loses the practice pointer. Keep the nursery's admission
 	// margin while the same resident is still escorting the island trainee.
-	if e.floor == 5540 && !mmTraining && e.aiActor.owner == nil && e.party == nil && !residentHasFreight(e) {
+	if poruCampaign && !mmTraining && e.aiActor.owner == nil && e.party == nil && !residentHasFreight(e) {
 		if _, pet, why := journeyPet(e); why == "" && pet != nil && poruPracticeStage(e, pet) && w.residentMarefiaTrainee(e, pet) {
 			mmTraining = true
 		}

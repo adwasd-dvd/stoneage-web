@@ -145,7 +145,7 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 // A reload drops practicePet before the scheduler selects an escort.
 // Reserve one actual field ration only for the resident's current trainee.
 func (w *World) resumedMMCare(e *entity) (int, *Pet) {
-	if w.aiActors == nil || !w.aiActors.adaptiveTraining || !(e.floor == 5540 || e.floor == 10103 || mmTrainingFloor(e.floor)) ||
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || !w.aiActors.adaptiveTraining || !(e.floor == 5540 || e.floor == 10103 || mmTrainingFloor(e.floor)) ||
 		e.pets == nil || e.inv == nil || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.busy() || e.assistTask != nil || residentHasFreight(e) {
 		return -1, nil
 	}
