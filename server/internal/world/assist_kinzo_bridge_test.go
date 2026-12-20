@@ -21,43 +21,7 @@ func TestScriptBridgeLibraryBranches(t *testing.T) {
 	w, _, id, _, now := gapPlayer(t, "bridge-batch")
 	guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
 	completed := false
-	// ID and instruction cursor, then the two banks from library 697f9e99.
-	pending := map[string][5]int{
-		"s2-8ba8929edf3b": {52, 472, 296, 470, 303},
-		"s2-0a2204756c0b": {52, 472, 296, 470, 303},
-		"s2-f76956c6d7dc": {52, 472, 296, 470, 303},
-		"s2-5cf6e5eadf82": {52, 472, 296, 474, 303},
-		"s2-820548787a96": {92, 472, 298, 472, 291},
-		"s2-94ef3d5b6ca6": {92, 472, 298, 472, 291},
-		"s2-d787f1b9a4a5": {115, 472, 298, 472, 291},
-		"s2-071c51053ff9": {115, 472, 298, 472, 291},
-		"s2-92b97ba9c239": {114, 472, 298, 472, 291},
-		"s2-e35a02f7d30b": {115, 472, 298, 472, 291},
-		"s2-ac3536ba0409": {63, 472, 298, 472, 291},
-		"s2-6cee9cb58348": {63, 472, 298, 472, 291},
-		"s2-985d631686cc": {47, 472, 296, 470, 303},
-		"s2-51f8a8d9c19b": {47, 472, 296, 470, 303},
-		"s2-6a843af81948": {47, 472, 296, 474, 303},
-		"s2-d82259d9e6eb": {54, 479, 508, 479, 501},
-		"s2-20f3414c373b": {54, 479, 508, 479, 502},
-		"s2-e893b5b73f7b": {54, 479, 508, 479, 501},
-		"s2-a50575e417ae": {47, 479, 506, 479, 508},
-		"s2-c1848f490dd8": {54, 479, 506, 481, 513},
-		"s2-31cd8e525b69": {54, 479, 506, 481, 513},
-		"s2-69f8743e254d": {104, 479, 506, 481, 513},
-		"s2-a9eee603aa23": {104, 479, 506, 481, 513},
-		"s2-17e5cd57e7db": {104, 479, 506, 481, 513},
-		"s2-8134ff2c802f": {129, 479, 506, 481, 513},
-		"s2-b3f52c8fbc2c": {108, 479, 506, 481, 513},
-		"s2-0252eaa038c8": {108, 479, 506, 481, 513},
-		"s2-a54c55c649f8": {20, 479, 508, 479, 501},
-		"s2-c8f59ed054de": {20, 479, 508, 479, 501},
-		"s2-462b569ed9ca": {20, 479, 508, 479, 501},
-		"s2-87bdae5381c4": {138, 479, 508, 479, 501},
-		"s2-9195f0716a1a": {138, 479, 508, 479, 502},
-		"s2-1a5d0d1f9d3c": {138, 479, 508, 479, 501},
-		"s2-9b86703149ba": {56, 479, 506, 479, 508},
-	}
+	pending := libraryBridgeBranches()
 	var wish, kinzo int
 	w.Do(func() {
 		resident := arrivalHunter(t, w, arrivalTarget{floor: 200, x: 479, y: 506})
@@ -450,5 +414,197 @@ func TestScriptBridgeKinzoVictoryResume(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func libraryBridgeBranches() map[string][5]int {
+	// ID and instruction cursor, then the two banks from library 697f9e99.
+	return map[string][5]int{
+		"s2-8ba8929edf3b": {52, 472, 296, 470, 303},
+		"s2-0a2204756c0b": {52, 472, 296, 470, 303},
+		"s2-f76956c6d7dc": {52, 472, 296, 470, 303},
+		"s2-5cf6e5eadf82": {52, 472, 296, 474, 303},
+		"s2-820548787a96": {92, 472, 298, 472, 291},
+		"s2-94ef3d5b6ca6": {92, 472, 298, 472, 291},
+		"s2-d787f1b9a4a5": {115, 472, 298, 472, 291},
+		"s2-071c51053ff9": {115, 472, 298, 472, 291},
+		"s2-92b97ba9c239": {114, 472, 298, 472, 291},
+		"s2-e35a02f7d30b": {115, 472, 298, 472, 291},
+		"s2-ac3536ba0409": {63, 472, 298, 472, 291},
+		"s2-6cee9cb58348": {63, 472, 298, 472, 291},
+		"s2-985d631686cc": {47, 472, 296, 470, 303},
+		"s2-51f8a8d9c19b": {47, 472, 296, 470, 303},
+		"s2-6a843af81948": {47, 472, 296, 474, 303},
+		"s2-d82259d9e6eb": {54, 479, 508, 479, 501},
+		"s2-20f3414c373b": {54, 479, 508, 479, 502},
+		"s2-e893b5b73f7b": {54, 479, 508, 479, 501},
+		"s2-a50575e417ae": {47, 479, 506, 479, 508},
+		"s2-c1848f490dd8": {54, 479, 506, 481, 513},
+		"s2-31cd8e525b69": {54, 479, 506, 481, 513},
+		"s2-69f8743e254d": {104, 479, 506, 481, 513},
+		"s2-a9eee603aa23": {104, 479, 506, 481, 513},
+		"s2-17e5cd57e7db": {104, 479, 506, 481, 513},
+		"s2-8134ff2c802f": {129, 479, 506, 481, 513},
+		"s2-b3f52c8fbc2c": {108, 479, 506, 481, 513},
+		"s2-0252eaa038c8": {108, 479, 506, 481, 513},
+		"s2-a54c55c649f8": {20, 479, 508, 479, 501},
+		"s2-c8f59ed054de": {20, 479, 508, 479, 501},
+		"s2-462b569ed9ca": {20, 479, 508, 479, 501},
+		"s2-87bdae5381c4": {138, 479, 508, 479, 501},
+		"s2-9195f0716a1a": {138, 479, 508, 479, 502},
+		"s2-1a5d0d1f9d3c": {138, 479, 508, 479, 501},
+		"s2-9b86703149ba": {56, 479, 506, 479, 508},
+	}
+}
+
+// Exercise each actual imported ifitem at its bank, including the repeated
+// walkpos in the material script. Keep the real guard, battle and walk.
+func TestScriptBridgeResidentKinzo(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	programs, err := activities.LoadScripts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := libraryBridgeBranches()
+	count := 0
+	for _, p := range programs {
+		want, ok := cases[p.ID]
+		if !ok || want[1] != 479 {
+			continue
+		}
+		count++
+		modes := []string{"win"}
+		if p.ID == "s2-d82259d9e6eb" {
+			modes = append(modes, "weak", "loss", "casualty", "attempted", "reload", "revived", "nearby")
+		}
+		for _, mode := range modes {
+			t.Run(p.ID+"/"+mode, func(t *testing.T) {
+				w, _, _ := setup(t)
+				w.Do(func() {
+					e := arrivalHunter(t, w, arrivalTarget{floor: 200, x: 479, y: want[2]})
+					if e == nil {
+						t.Error("missing resident")
+						return
+					}
+					w.aiActors.adaptiveTraining = true
+					now := w.now()
+					w.now = func() time.Time { return now }
+					e.noenemy = 1 << 30
+					e.char.Str, e.char.Tgh, e.char.Vital = 600, 600, 600
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					slot := data.SlotDeco1
+					if want[2] == 508 {
+						slot = data.SlotDeco2
+					}
+					item := w.newItem(w.game.Items[18546])
+					e.inv[slot] = item
+					guard := kinzoBattle.guard(w, e, kinzoBattle.point)
+					if guard == nil {
+						t.Error("missing guard")
+						return
+					}
+					r := e.aiActor.resident
+					w.startResidentScript(e, p)
+					run := r.script
+					run.pc, run.acted, run.escapeEncounters = want[0], true, true
+					switch mode {
+					case "weak":
+						e.char.HP = 1
+					case "attempted":
+						run.bridgeAttempted = true
+					case "casualty":
+						run.casualtyCost = 1
+					case "nearby":
+						w.placeOnFloor(e, 200, 478, 508, 0)
+					}
+					w.stepResidentScript(e)
+					if mode != "win" && mode != "loss" && mode != "reload" && mode != "revived" {
+						if e.fight != nil || e.window != nil || guard.hidden() || e.y != want[2] {
+							t.Error("unqualified challenge")
+						}
+						return
+					}
+					if e.fight == nil || e.fight.room.npc != guard || r.script != run || !run.bridgeAttempted || run.pc != want[0]+3 {
+						t.Errorf("expected guard challenge at %d, got pc=%d active=%t retry=%s", want[0]+3, run.pc, r.script == run, run.retryReason)
+						return
+					}
+					if !run.escapeEncounters || w.residentEscapesWildEncounter(e, e.fight) {
+						t.Error("wild-escape setting must stay enabled and exclude the guard")
+						return
+					}
+					room := e.fight.room
+					if mode == "loss" {
+						// A living companion would still be waiting for its command.
+						e.fight.b.F[e.fight.slot].HP = 0
+						e.fight.b.F[e.fight.slot+5].HP = 0
+						w.tryResolve(room)
+						w.stepResidentScript(e)
+						if e.fight != nil || guard.hidden() || r.script != nil || e.floor == 200 && e.y < 507 {
+							t.Errorf("loss continued: fighting=%t hidden=%t running=%t deaths=%d floor=%d y=%d", e.fight != nil, guard.hidden(), r.script != nil, run.deaths, e.floor, e.y)
+						}
+						return
+					}
+					for turn := 0; turn < 80 && e.fight != nil; turn++ {
+						w.aiBattleCommands(e)
+						if e.fight != nil {
+							w.tryResolve(room)
+						}
+					}
+					if e.fight != nil || !guard.hidden() {
+						t.Error("native battle did not open bridge")
+						return
+					}
+					if mode == "reload" || mode == "revived" {
+						w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+						if !w.suspendResidentScript(e, "test") {
+							t.Error("cannot suspend after victory")
+							return
+						}
+						raw, err := json.Marshal(r.scriptCheckpoint)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						r.scriptCheckpoint = nil
+						if mode == "revived" {
+							now = now.Add(w.npcEnemyRevivalTime(guard) + time.Second)
+							w.npcEnemyLoop(guard)
+						}
+						if err := json.Unmarshal(raw, &r.scriptCheckpoint); err != nil || !w.resumeResidentScript(e) || r.script.pc != want[0]+3 {
+							t.Errorf("cannot reload pending walk: %v", err)
+							return
+						}
+						run = r.script
+						if mode == "revived" {
+							w.stepResidentScript(e)
+							if guard.hidden() || e.fight != nil || e.window != nil || r.script != nil || e.y != want[2] {
+								t.Error("repeated challenge or crossed after guard revived")
+							}
+							return
+						}
+					}
+					for range 40 {
+						if e.fight != nil || r.script != run || e.x == want[3] && e.y == want[4] {
+							break
+						}
+						now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						w.stepResidentScript(e)
+					}
+					if !run.escapeEncounters || e.fight != nil || e.floor != 200 || e.x != want[3] || e.y != want[4] || e.inv[slot] != item {
+						t.Errorf("after victory pc=%d at %d,%d, want %d,%d", run.pc, e.x, e.y, want[3], want[4])
+					}
+				})
+				if w.Panics() != 0 {
+					t.Fatal("world panic")
+				}
+			})
+		}
+	}
+	if count != 19 {
+		t.Errorf("found %d Kinzo branches", count)
 	}
 }

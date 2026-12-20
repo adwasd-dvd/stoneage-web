@@ -54,6 +54,14 @@ func TestResidentScriptOccupiedWaypoint(t *testing.T) {
 				switch mode {
 				case "vacated":
 					w.placeOnFloor(player, fishingVillage, 91, 90, 0)
+					// A vacant waypoint is insufficient while Kinzo still occupies
+					// the only crossing. A plain walk cannot start a battle.
+					guard := kinzoBattle.guard(w, e, kinzoBattle.point)
+					if guard == nil || len(w.aiResidentPath(e, aiWaypoint{x: 479, y: 501})) != 0 {
+						t.Error("expected closed bridge after player left")
+						return
+					}
+					w.npcEnemyHide(guard) // prior victory by another traveler
 					for range 35 {
 						tick()
 						if run.pc > 1 || r.script == nil {

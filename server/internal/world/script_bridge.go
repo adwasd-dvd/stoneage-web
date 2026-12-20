@@ -40,6 +40,9 @@ func (w *World) blockingBridgeGuard(floor, x, y int) *entity {
 }
 
 func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, pc int) bool {
+	if e.floor == 200 {
+		return w.residentKinzoBridge(e, run, pc)
+	}
 	if e.floor != 100 || pc < 0 || pc+3 >= len(run.script.Code) || run.script.Category != "交通" {
 		return false
 	}
@@ -141,5 +144,54 @@ func (w *World) pauseAtScriptBridge(e *entity, task *playerAssistTask, pause int
 		prompt = kinzoBridgePrompt
 	}
 	w.pausePlayerAssistTaskFor(e, assistReasonUser, prompt)
+	return true
+}
+
+// These STW branches only skip an equipment pause. Do not turn arbitrary
+// walkpos instructions into challenges. Match the bank, branch destination
+// and real guard, including the material walk's repeated bank coordinate.
+func (w *World) residentKinzoBridge(e *entity, run *residentScriptRun, pc int) bool {
+	p := run.script
+	code := p.Code
+	if pc < 1 || pc+3 >= len(code) || e.x != 479 || (e.y != 506 && e.y != 508) || (p.Category != "交通" && !(p.Category == "素材" && p.ID == "s2-9b86703149ba")) {
+		return false
+	}
+	check, err := scriptEquipmentPrompt(code, pc)
+	if err != nil {
+		return false
+	}
+	if target, ok := p.Jump(pc, code[pc][4]); !ok || target != pc+2 {
+		return false
+	}
+	walk := func(i int) activities.Point {
+		if i < len(code) && len(code[i]) == 3 && code[i][0] == "walkpos" {
+			if pt, ok := scriptPoint(code[i][1:]); ok {
+				return pt
+			}
+		}
+		return activities.Point{}
+	}
+	bank := walk(pc - 1)
+	if bank != (activities.Point{e.x, e.y}) {
+		return false
+	}
+	next := walk(pc + 3)
+	if p.Category == "素材" && next == bank {
+		next = walk(pc + 4)
+	}
+	guard := w.scriptBridgeGuard(e, check, next)
+	if guard == nil {
+		return false
+	}
+	// A restored walk may follow an already completed challenge. Do not
+	// spend another attempt or pay for a casualty again after a restart.
+	if run.pc != pc || run.casualtyCost > 0 || !w.assistPauseSatisfied(e, check) || !kinzoBattle.challengeFrom(w, e, guard, &run.bridgeAttempted, bank) {
+		w.finishResidentScript(e, kinzoBattle.wait, false)
+		return true
+	}
+	// Commit only ifitem/pause/label. The walk must still clear the bridge.
+	for range 3 {
+		run.advance()
+	}
 	return true
 }
