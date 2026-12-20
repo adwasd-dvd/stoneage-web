@@ -5214,3 +5214,155 @@ test("the ride lock follows the server pet through a dismount and can be cancell
   delete pets.pets[1].rideLocked;
   assert.deepEqual(controls(), []);
 });
+
+test("player catalogue keeps prerequisites visible and separates fragments and legacy scripts", t => {
+  const { assist, commands } = journeyPanel(t);
+  const rows = [
+    { id: "assa-5cbf6511de10", title: "伊甸传送师", category: "交通", steps: ["waitmap 1"] },
+    { id: "s2-92b97ba9c239", title: "渔村到卡坦", category: "交通", native: true, steps: ["到站后停止"] },
+    { id: "s2-ba5c0d0b4863-1", title: "仅一段", category: "片段", native: true },
+    { id: "resident-ford-grusis", title: "渔村飞福村", category: "抓宠", reason: "该脚本的启程道具流程暂只供居民使用" },
+    { id: "assa-old", title: "旧任务", category: "任务", reason: "此脚本包含尚未开放给真人的任务或交互指令" },
+    { id: "assa-dialog", title: "居民对话", category: "任务", reason: "真人面板暂不运行（未映射），居民可以运行" },
+    { id: "assa-start", title: "天梯", category: "任务", reason: "请先到脚本的起始地图" },
+    { id: "quest:adult-rite", title: "成年任务", category: "任务", native: true, reason: "等级还不足" },
+  ];
+  assist.setCatalog(rows);
+  const ids = () => assist.catalogSelect.options.map(o => o.value);
+  assert.deepEqual(ids(), [rows[1].id, rows[0].id, rows[7].id, rows[6].id]);
+  assert.equal(assist.catalogID, rows[1].id);
+  assist.catalogSource.value = "ASSA";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids(), [rows[0].id, rows[6].id]);
+  assist.catalogSearch.value = "旧任务";
+  assist.catalogSearch.oninput();
+  assert.deepEqual(ids(), ["assa-old"]);
+  assist.catalogSearch.value = "ASSA-DIALOG";
+  assist.catalogSearch.oninput();
+  assert.deepEqual(ids(), ["assa-dialog"]);
+  assist.catalogSearch.value = "";
+  assist.catalogSearch.oninput();
+  assert.ok(!ids().includes("assa-dialog"));
+  assist.catalogSource.value = "";
+  assist.catalogUse.value = "all";
+  assist.catalogUse.onchange();
+  assert.equal(ids().length, rows.length);
+  assist.showUnavailable.checked = false;
+  assist.showUnavailable.onchange();
+  assert.equal(ids().length, 3);
+  assert.deepEqual(commands, []);
+});
+
+test("task goal, chain, step, preparation and travel stay distinct without arming a hidden selection", t => {
+  const { assist, commands } = journeyPanel(t);
+  const rows = [
+    ["quest:adult-rite", "成年任务", "目标"], ["quest:elemental-caves", "四大洞", "连做"],
+    ["quest:genou-cave", "玄黄", "单段"], ["quest:forestry-permit", "伐木证", "准备"],
+    ["s2-163beb2c0536-walk874", "福村出发", "带路"],
+  ];
+  assist.setCatalog(rows.map(([id, title]) => ({ id, title, category: "任务", native: true })));
+  for (const [id, , kind] of rows) {
+    assist.catalogUse.value = kind;
+    assist.catalogUse.onchange();
+    const options = assist.catalogSelect.options;
+    assert.ok(options.some(o => o.value === id && o.textContent.includes(kind)));
+    if (kind === "连做") {
+      assert.equal(assist.catalogID, null);
+      assert.match(options[0].textContent, /四大精灵洞窟/);
+    }
+  }
+  assist.catalogSource.value = "ASSA";
+  assist.catalogSource.onchange();
+  assert.equal(assist.catalogSelect.options.length, 0);
+  assert.ok(assist.selectCatalogScript("quest:adult-rite"));
+  assert.equal(assist.catalogSelect.value, "quest:adult-rite");
+  assist.taskPicker.value = "四大精灵洞窟";
+  assist.taskPicker.onchange();
+  assert.deepEqual(assist.catalogSelect.options.map(o => o.value), ["quest:elemental-caves", "quest:genou-cave"]);
+  assert.equal(assist.catalogSelect.value, "quest:elemental-caves");
+  assert.deepEqual(commands, []);
+});
+
+test("MM 35 and 40 prefer the Kinzo crossing while old legs and ordinary transport remain addressable", t => {
+  const { assist, commands } = journeyPanel(t);
+  const folder = "玛蕾菲雅 › 带MM看风景脚本";
+  const trips = [
+    [35, "拉多拉回廊", "s2-55fcabfba6d3", "s2-e61e5ff2e4b8-w2134"],
+    [40, "乌鲁力", "s2-c51875862d9a", "s2-b6523c8aa9d5-w1615"],
+  ];
+  const rows = trips.flatMap(([level, place, north, road]) => {
+    const mm = { native: true, category: "宠物培养", folder, reason: "请先到路线入口（地图 3000）" };
+    return [
+      { ...mm, id: north, title: "MM · " + level + "级 · 到关口" },
+      { ...mm, id: "mm-kinzo-" + level + "-jaja", title: "MM · " + level + "级（加加村经近藏桥到" + place + "）" },
+      { ...mm, id: "mm-kinzo-" + level, title: "MM · " + level + "级（近藏桥南到" + place + "） · 到景点", reason: "请先到路线入口（地图 200）" },
+      { native: true, category: "交通", folder: "8.0无毛交通 › 南岛", id: road, title: "近藏桥南到" + place },
+    ];
+  });
+  const ids = () => assist.catalogSelect.options.map(o => o.value);
+  assist.setCatalog(rows);
+  assert.deepEqual(ids().sort(), [1,3,5,7].map(i => rows[i].id).sort());
+  assist.catalogSource.value = "STW";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids().sort(), [0,3,4,7].map(i => rows[i].id).sort());
+  assist.taskPicker.value = "MM · 带MM看风景脚本";
+  assist.taskPicker.onchange();
+  assert.deepEqual(ids(), [rows[1].id, rows[5].id]);
+  for (const option of assist.catalogSelect.options) assert.match(option.textContent, /近藏在场时手动挑战，胜后点继续/);
+  assist.catalogUse.value = "单段";
+  assist.catalogUse.onchange();
+  assert.deepEqual(ids().sort(), [0,2,4,6].map(i => rows[i].id).sort());
+  assist.catalogUse.value = "";
+  assist.catalogSearch.value = rows[0].id;
+  assist.catalogSearch.oninput();
+  assert.deepEqual(ids(), [rows[0].id]);
+  assist.selectCatalogScript(rows[0].id);
+  assist.catalogSearch.value = "";
+  assist.catalogSearch.oninput();
+  assert.equal(assist.catalogSelect.value, rows[0].id);
+  assist.serverTask = { id: rows[6].id, state: "paused" };
+  assist.setCatalog(rows);
+  assert.equal(assist.catalogSelect.value, rows[0].id);
+  assert.ok(ids().includes(rows[6].id));
+  assert.equal(assist.serverTask.state, "paused");
+  assert.deepEqual(commands, []);
+});
+
+test("MM keeps a ready south-bank continuation and never folds by title or a missing crossing", t => {
+  const { assist } = journeyPanel(t);
+  const mm = { category: "宠物培养", folder: "玛蕾菲雅 › 带MM看风景脚本", native: true };
+  const rows = [
+    { ...mm, id: "mm-kinzo-35-jaja", title: "MM · 35级", reason: "请先到路线入口（地图 3000）" },
+    { ...mm, id: "mm-kinzo-35", title: "到景点" },
+    { ...mm, id: "s2-c51875862d9a", title: "到关口" },
+    { ...mm, id: "mm-kinzo-40", title: "到景点" },
+    { ...mm, id: "other", title: "到关口" },
+  ];
+  assist.setCatalog(rows);
+  assert.equal(assist.catalogSelect.options.length, rows.length);
+  assert.equal(assist.catalogID, "mm-kinzo-35");
+  assist.setCatalog([{ ...rows[0], reason: "" }, ...rows.slice(1)]);
+  assert.equal(assist.catalogSelect.value, "mm-kinzo-35");
+});
+
+test("MM gate-only routes remain when the extension needs the adult rite, level or a different start", t => {
+  const { assist, commands } = journeyPanel(t);
+  const rows = ["s2-dbbdab93d932", "mm-katan-15", "s2-182c05b12c2c", "mm-blue-45", "mm-katan-from-camp-15"]
+    .map(id => ({ id, title: id, native: true, category: "宠物培养", folder: "玛蕾菲雅 › 带MM看风景脚本" }));
+  const ids = () => assist.catalogSelect.options.map(o => o.value);
+  assist.setCatalog(rows);
+  assert.deepEqual(ids(), ["mm-katan-15", "mm-blue-45", "mm-katan-from-camp-15"]);
+  assert.match(assist.catalogSelect.options[0].textContent, /愿藏在场时手动挑战/);
+  assert.doesNotMatch(assist.catalogSelect.options[1].textContent, /挑战/);
+  assist.catalogSource.value = "STW";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids(), ["s2-dbbdab93d932", "s2-182c05b12c2c"]);
+  assist.catalogSource.value = "";
+  assist.catalogSource.onchange();
+  for (const reason of ["建议 65 级后使用", "请先完成成人礼"]) {
+    assist.setCatalog(rows.map(r => r.id === "mm-blue-45" ? { ...r, reason, startAnyway: true } :
+      r.id === "mm-katan-15" ? { ...r, reason: "请先到路线入口（地图 1000）" } : r));
+    assert.equal(ids().length, rows.length);
+  }
+  assert.deepEqual(commands, []);
+});
