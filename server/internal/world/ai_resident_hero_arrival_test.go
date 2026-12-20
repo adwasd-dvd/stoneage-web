@@ -12,6 +12,7 @@ import (
 
 func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
+		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
 		"open", "full", "before", "boundary", "late", "cancel", "redirect", "injured",
 		"expired", "short", "blocked", "complete", "otherFloor", "noTicketProof",
 		"otherIntent", "returning", "missingShell", "cooldown",
@@ -28,7 +29,8 @@ func TestPaidHeroGate(t *testing.T) {
 		"fallback-depart-expired", "fallback-depart-reward", "fallback-depart-cancel",
 		"fallback-depart-missing", "fallback-depart-stale", "fallback-depart-redirect",
 	} {
-		source, wait := strings.CutPrefix(scenario, "wait-")
+		journey, onward := strings.CutPrefix(scenario, "island-")
+		source, wait := strings.CutPrefix(journey, "wait-")
 		mode, fallback := strings.CutPrefix(source, "fallback-")
 		for _, money := range []int{0, 110000} {
 			t.Run(fmt.Sprintf("%s/%d", scenario, money), func(t *testing.T) {
@@ -43,6 +45,15 @@ func TestPaidHeroGate(t *testing.T) {
 					w.aiActors.scripts[residentFreightScript.ID] = &residentFreightScript
 					w.aiActors.scripts[p.ID] = p
 					w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: p}
+					if onward {
+						for id, program := range map[string]*activities.Script{
+							heroIslandRescuePlan: &residentHeroIslandRescueScript,
+							heroWaterStonePlan:   &residentHeroWaterStoneScript,
+						} {
+							w.aiActors.scripts[program.ID] = program
+							w.aiActors.activityScripts[id] = program
+						}
+					}
 					r := e.aiActor.resident
 					r.circuit = w.fishingResidentCircuit()
 					r.nextGearSupply = now.Add(time.Hour)
@@ -344,6 +355,7 @@ func TestPaidHeroGate(t *testing.T) {
 								return
 							}
 						}
+						oldX, oldY := e.x, e.y
 						old, before, was := e.floor, e.char.Gold, r.script
 						e.stepTokens = 2
 						if wait && (sec == 12 || mode == "walk" && sec == 0) {
@@ -394,6 +406,31 @@ func TestPaidHeroGate(t *testing.T) {
 							started = sec
 							starts++
 						}
+						if onward && (gate >= 0 || e.floor == plan.CompletionFloor) {
+							if gate < 0 {
+								gate = sec
+								t.Logf("GATE t=%d script=%t goal=%s quest=%s until=%s cash=%d reserve=%d", sec, r.script != nil, r.intent.Goal, residentSelectedBid(r.intent).Quest, r.intent.Until.Sub(*now), e.char.Gold, w.residentProtectedGold(e))
+								continue
+							}
+							activity := ""
+							if r.script != nil {
+								activity = r.script.activityID
+							}
+							moved := oldX != e.x || oldY != e.y || old != e.floor
+							if moved || (was != nil && was != r.script) {
+								t.Logf("STEP elapsed=%d done=%t moved=%t floor=%d script=%s goal=%s quest=%s cash=%d", sec-gate, was != nil && was != r.script, moved, e.floor, activity, r.intent.Goal, residentSelectedBid(r.intent).Quest, e.char.Gold)
+							}
+							if !moved {
+								continue
+							}
+							if payments != 1 || flights != 1 || e.char.Gold != initial-7500 || !originalPet() || !w.hasItem(e, 2414) || e.char.Gold < w.residentProtectedGold(e) {
+								t.Error("onward trip changed assets")
+							}
+							if e.floor != plan.CompletionFloor && e.floor != 5500 {
+								t.Error("left island instead of walking to the next quest")
+							}
+							return
+						}
 						if landed >= 0 && e.floor != 1000 && e.floor != plan.CompletionFloor {
 							t.Errorf("left paid trip at %d for floor %d", sec, e.floor)
 							return
@@ -406,6 +443,10 @@ func TestPaidHeroGate(t *testing.T) {
 								break
 							}
 						}
+					}
+					if onward {
+						t.Error("no first step on island")
+						return
 					}
 					if mode == "reload-after-gate" {
 						if payments != 1 || flights != 1 || starts != 0 || gate < 0 || !w.nativeActivityComplete(e, plan) || w.aiActorSnapshot(e, e.char).HeroGateUntil != nil {
