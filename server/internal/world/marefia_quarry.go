@@ -27,9 +27,12 @@ func (w *World) mmCaveGate() *entity {
 // Map 300 occurs on both sides of the cave. Only join a nearby walkable
 // segment. The interior roads also visit 30305 and 30306 twice.
 func (w *World) mmCaveRoad(e *entity, level, floor int) (string, string) {
-	id := mmQuarry
+	id, advice := mmQuarry, mmGateAdvice
 	if level == 65 {
-		id = mmDoor
+		id, advice = mmDoor, mmDoorAdvice
+		if block := w.mmDoorBlock(e, id); block != "" {
+			return "", block
+		}
 	}
 	d := w.importedAssistRoutes[id]
 	if d.script == nil || d.floor != floor || len(d.script.Steps) == 0 {
@@ -67,21 +70,21 @@ func (w *World) mmCaveRoad(e *entity, level, floor int) (string, string) {
 		return "", "请核对守门人和福村路线，暂勿使用羽毛。"
 	}
 	if e.party != nil || e.char.Level < 65 || !e.eventDone(4) {
-		return "", mmGateAdvice
+		return "", advice
 	}
 	if e.floor == 300 && max(abs(e.x-247), abs(e.y-222)) == 1 {
-		return "", mmGateAdvice
+		return "", advice
 	}
 	if near(w.importedAssistRoutes[mmGateRoad]) {
 		if full := fordTripFor(level).walk; e.floor == 5000 && near(w.importedAssistRoutes[full]) {
-			return full, mmGateAdvice
+			return full, advice
 		}
-		return mmGateRoad, mmGateAdvice
+		return mmGateRoad, advice
 	}
 	if e.floor != 5000 && e.floor != 300 && !d.script.IncludesFloor(e.floor) && !w.kelFlightBlocked(e) && w.airportFeatherSlot(e) >= 0 {
-		return "", "可手动使用福尔德单人羽毛（13065）。" + mmGateAdvice
+		return "", "可手动使用福尔德单人羽毛（13065）。" + advice
 	}
-	return "", mmGateAdvice
+	return "", advice
 }
 
 const (
@@ -132,6 +135,7 @@ func (w *World) withMMCaveRoads(programs []*activities.Script) []*activities.Scr
 		c.Requires.Events = append(slices.Clone(c.Requires.Events), 4)
 		c.Requires.Gates = append(slices.Clone(c.Requires.Gates), "守门人：LV>64&ENDEV=4")
 		if id == mmDoorFull {
+			full.Purpose = mmDoorAdvice
 			c.Requires.FreeBag = max(3, c.Requires.FreeBag)
 		}
 		c.Evidence = "福村到守门人，原生免费进洞，接 MM 洞内步行段。"

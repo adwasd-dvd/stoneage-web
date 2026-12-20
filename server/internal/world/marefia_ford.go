@@ -216,6 +216,9 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	}
 	site := trip.site()
 	if m.Level == trip.cap {
+		if w.mmDoorBlock(e, trip.walk) != "" {
+			return nil, ""
+		}
 		if !trip.allowed(e) || !w.marefiaRouteReady(e, trip.walk, trip.start, trip.dest) || w.pickSceneryPet(e, trip.cap, trip.dest, true).pet != m {
 			return nil, ""
 		}
@@ -484,7 +487,7 @@ var fordTrips = []fordTrip{
 	{50, 3000, 20105, 13063, 94, 97, forestID, mmForestTicket, "加加村", "换回主战宠，从加加村走到森林洞窟 20105（25,36）。", (*World).jajaFeather},
 	{55, 5000, 6000, 13065, 45, 53, qinuiID, mmQinuiTicket, "福尔德", "换回主战宠，从福村走到奇努伊 6000（32,76），无需登机。", (*World).airportFeatherSlot},
 	{60, 5000, 31901, 13065, 45, 53, mmQuarryFull, mmQuarryTicket, "福尔德", "前往吉鲁采石场。" + mmGateAdvice, (*World).airportFeatherSlot},
-	{65, 5000, 30703, 13065, 45, 53, mmDoorFull, mmDoorTicket, "福尔德", "预留三个空位，前往门的洞窟。" + mmGateAdvice, (*World).airportFeatherSlot},
+	{65, 5000, 30703, 13065, 45, 53, mmDoorFull, mmDoorTicket, "福尔德", "预留三个空位。" + mmDoorAdvice, (*World).airportFeatherSlot},
 	{70, 5000, 31201, 13065, 45, 53, mineSceneryID, mmMineTicket, "福尔德", "换回主战宠，从福村前往没落矿坑一层（23,40）。四层遇到走失的格鲁西斯时需挑战。", (*World).airportFeatherSlot},
 	{75, 5000, 40, 13065, 45, 53, mmPool, mmPoolTicket, "福尔德", "换回主战宠，从福村到奇努伊水池 40（9,4），放宠对话，收回后核对上限 79。", (*World).airportFeatherSlot},
 }

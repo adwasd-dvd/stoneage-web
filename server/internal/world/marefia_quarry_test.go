@@ -37,6 +37,15 @@ func TestMarefiaQuarry(t *testing.T) {
 					t.Error("below gate level", s)
 				}
 				e.char.Level = 65
+				if level == 65 {
+					for _, lv := range []int{65, 79} {
+						e.char.Level = lv
+						if s, h := w.marefiaJourney(e); s != "" || !strings.Contains(h, "80") {
+							t.Errorf("lv=%d offered premature door trip %s %s", lv, s, h)
+						}
+					}
+					e.char.Level = 80
+				}
 				for _, pt := range [][3]int{{5000, 35, 34}, {300, 215, 329}} {
 					probe := *e
 					probe.floor, probe.x, probe.y = pt[0], pt[1], pt[2]
