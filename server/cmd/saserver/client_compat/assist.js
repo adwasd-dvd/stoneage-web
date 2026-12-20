@@ -1442,8 +1442,20 @@ export class FieldAssist {
     this.guardCancel = element("button", "改为手动", guard, { type: "button" });
     const cancelGuard = () => this.finishGuard("guard-cancel");
     this.guardCancel.onclick = cancelGuard;
-    for (const event of ["keydown", "pointerdown", "blur", "visibilitychange", "pagehide"]) {
-      document.defaultView?.addEventListener(event, cancelGuard, event === "keydown" || event === "pointerdown");
+    // Block expiry as soon as the player presses the button. Leave it
+    // under the pointer until release so the click cannot reach the map.
+    document.defaultView?.addEventListener("pointerdown", event => {
+      if (!this.guard) return;
+      if (event.target !== this.guardCancel) return cancelGuard();
+      this.guard.cancelling = true;
+    }, true);
+    for (const event of ["pointerup", "pointercancel"]) {
+      document.defaultView?.addEventListener(event, e => {
+        if (this.guard?.cancelling && (event === "pointercancel" || e.target !== this.guardCancel)) cancelGuard();
+      }, true);
+    }
+    for (const event of ["keydown", "blur", "visibilitychange", "pagehide"]) {
+      document.defaultView?.addEventListener(event, cancelGuard, event === "keydown");
     }
     // #659: a script interrupted by going offline is offered again at login.
     const resume = this.resumeBox = element("div", "", hud, { class: "sa-assist-resume", role: "group", "aria-label": "脚本断点" });
@@ -2751,7 +2763,7 @@ export class FieldAssist {
   // transfer permission to a new connection, map, character or task.
   tickGuard(now) {
     const pending = this.guard;
-    if (!pending) return;
+    if (!pending || pending.cancelling) return;
     const { field, manual, battle, blocked } = this.host.state();
     if (this.hud.hidden || this.settings.open || document.hidden || !document.hasFocus() || !this.guardEnabled.checked ||
         !field?.self || field.target || manual || battle || blocked || now - pending.last > 2000 ||
@@ -2776,7 +2788,7 @@ export class FieldAssist {
   }
 
   reportTask(message) {
-    this.offerGuard(message);
+    if (message.guardToken || this.guard) this.offerGuard(message);
     this.offerHaro = message.id === "quest:dragon-return" && message.state === "done";
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
