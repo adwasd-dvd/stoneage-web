@@ -7,12 +7,19 @@ import (
 )
 
 // The sun accessory suppresses wild encounters. It does not open the
-// occupied bridge between the two approaches on floor 100.
+// occupied bridges on floors 100 and 200.
 func (w *World) scriptBridgeGuard(e *entity, check *activities.EquippedItemCheck, next activities.Point) *entity {
-	if e.floor != 100 || e.x != 472 || check == nil || check.Name != "*太阳神*" || check.Operator != "LIKE" || check.Slots != "104-105" {
+	if check == nil || check.Name != "*太阳神*" || check.Operator != "LIKE" || check.Slots != "104-105" {
 		return nil
 	}
-	if !(e.y == 296 && (next == (activities.Point{470, 303}) || next == (activities.Point{474, 303})) || e.y == 298 && next == (activities.Point{472, 291})) {
+	if e.floor == 200 && e.x == 479 {
+		if e.y == 506 && (next == (activities.Point{479, 508}) || next == (activities.Point{481, 513})) ||
+			e.y == 508 && (next == (activities.Point{479, 501}) || next == (activities.Point{479, 502})) {
+			return kinzoBattle.guard(w, e, kinzoBattle.point)
+		}
+		return nil
+	}
+	if e.floor != 100 || e.x != 472 || !(e.y == 296 && (next == (activities.Point{470, 303}) || next == (activities.Point{474, 303})) || e.y == 298 && next == (activities.Point{472, 291})) {
 		return nil
 	}
 	return w.blockingBridgeGuard(e.floor, 472, 297)
@@ -33,6 +40,9 @@ func (w *World) blockingBridgeGuard(floor, x, y int) *entity {
 }
 
 func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, pc int) bool {
+	if e.floor == 200 {
+		return w.residentKinzoBridge(e, run, pc)
+	}
 	if e.floor != 100 || pc < 0 || pc+3 >= len(run.script.Code) || run.script.Category != "交通" {
 		return false
 	}
@@ -108,4 +118,80 @@ func (w *World) bridgeResting(e *entity) bool {
 		return false
 	}
 	return w.now().Before(e.aiActor.resident.nativeRouteFees[bridgeLossKey])
+}
+
+const kinzoBridgePrompt = "太阳神首饰只能避开野怪。请先挑战守桥的近藏（479，507），桥面开放后点继续。"
+
+func (w *World) pauseAtScriptBridge(e *entity, task *playerAssistTask, pause int) bool {
+	script := task.training.destination.script
+	if script == nil || pause < 0 || pause+1 >= len(script.Steps) {
+		return false
+	}
+	step := script.Steps[pause]
+	if step.Action != activities.RoutePause || step.Floor != e.floor || step.SkipPauseIfEquipped == nil {
+		return false
+	}
+	next := script.Steps[pause+1]
+	// One material route repeats its current bank before crossing.
+	if e.floor == 200 && e.x == 479 && e.y == 506 && next.Action == activities.RouteWalk && next.Floor == 200 && next.At == (activities.Point{479, 506}) && pause+2 < len(script.Steps) {
+		next = script.Steps[pause+2]
+	}
+	if next.Action != activities.RouteWalk || next.Floor != e.floor || w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At) == nil {
+		return false
+	}
+	prompt := bridgePrompt
+	if e.floor == 200 {
+		prompt = kinzoBridgePrompt
+	}
+	w.pausePlayerAssistTaskFor(e, assistReasonUser, prompt)
+	return true
+}
+
+// These STW branches only skip an equipment pause. Do not turn arbitrary
+// walkpos instructions into challenges. Match the bank, branch destination
+// and real guard, including the material walk's repeated bank coordinate.
+func (w *World) residentKinzoBridge(e *entity, run *residentScriptRun, pc int) bool {
+	p := run.script
+	code := p.Code
+	if pc < 1 || pc+3 >= len(code) || e.x != 479 || (e.y != 506 && e.y != 508) || (p.Category != "交通" && !(p.Category == "素材" && p.ID == "s2-9b86703149ba")) {
+		return false
+	}
+	check, err := scriptEquipmentPrompt(code, pc)
+	if err != nil {
+		return false
+	}
+	if target, ok := p.Jump(pc, code[pc][4]); !ok || target != pc+2 {
+		return false
+	}
+	walk := func(i int) activities.Point {
+		if i < len(code) && len(code[i]) == 3 && code[i][0] == "walkpos" {
+			if pt, ok := scriptPoint(code[i][1:]); ok {
+				return pt
+			}
+		}
+		return activities.Point{}
+	}
+	bank := walk(pc - 1)
+	if bank != (activities.Point{e.x, e.y}) {
+		return false
+	}
+	next := walk(pc + 3)
+	if p.Category == "素材" && next == bank {
+		next = walk(pc + 4)
+	}
+	guard := w.scriptBridgeGuard(e, check, next)
+	if guard == nil {
+		return false
+	}
+	// A restored walk may follow an already completed challenge. Do not
+	// spend another attempt or pay for a casualty again after a restart.
+	if run.pc != pc || run.casualtyCost > 0 || !w.assistPauseSatisfied(e, check) || !kinzoBattle.challengeFrom(w, e, guard, &run.bridgeAttempted, bank) {
+		w.finishResidentScript(e, kinzoBattle.wait, false)
+		return true
+	}
+	// Commit only ifitem/pause/label. The walk must still clear the bridge.
+	for range 3 {
+		run.advance()
+	}
+	return true
 }

@@ -1919,6 +1919,10 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 			return
 		}
 	}
+	if kinzoBattle.guard(w, e, activities.Point{nx, ny}) != nil {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, kinzoBridgePrompt)
+		return
+	}
 	if w.blockingBridgeGuard(floor, nx, ny) != nil {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
 		return

@@ -78,7 +78,16 @@ func (b *sceneryBattle) ready(w *World, e *entity) bool {
 
 // Never advance the walk until native victory actually clears the tile.
 func (b *sceneryBattle) challenge(w *World, e, guard *entity, attempted *bool) bool {
-	if *attempted || e.floor != b.floor || (activities.Point{e.x, e.y}) != b.approach ||
+	return b.challengeFrom(w, e, guard, attempted, b.approach)
+}
+
+// Keep the north-only scenery contract. Imported STW walks can also
+// start at the opposite bank of this particular bridge.
+func (b *sceneryBattle) challengeFrom(w *World, e, guard *entity, attempted *bool, approach activities.Point) bool {
+	if approach != b.approach && (b != kinzoBattle || approach != (activities.Point{479, 508})) {
+		return false
+	}
+	if *attempted || e.floor != b.floor || (activities.Point{e.x, e.y}) != approach ||
 		e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil ||
 		!b.ready(w, e) || !slices.Equal(enemyNo(guard.npc.Arg, 64), b.foes) || !b.validVictory(guard) {
 		return false
