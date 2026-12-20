@@ -1095,6 +1095,8 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 			w.vendorEnd(e)
 			w.recordAIProfile(p, "收摊", "本次摆摊结束，继续原来的活动")
 			w.saveAIActor(e)
+		} else if e.stall != nil && e.stall.ad != nil {
+			w.advertiseResidentStall(e, now)
 		}
 		if p.owner != nil && (w.players[p.owner.id] != p.owner || e.party == nil || e.party != p.owner.party) && !e.busy() {
 			w.releaseCompanion(p)

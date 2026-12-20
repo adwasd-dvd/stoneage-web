@@ -733,7 +733,7 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		w.useResidentExperienceItem(e)
 	}
-	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || w.shopResidentVendors(e)) {
+	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || (genou == nil && !heroGate && w.shopResidentVendors(e))) {
 		return
 	}
 	// Give a paid departure one check before optional shopping on login.

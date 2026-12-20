@@ -123,14 +123,14 @@ func (w *World) residentReadPetAcquisition(e *entity) residentPetAcquisitionChec
 	now := w.now()
 	report := residentPetAcquisitionChecks{
 		FreePetSlots: e.pets.freeCount(), FreeStorageSlots: max(0, poolLimit(e)-len(e.pets.Pool)),
-		MarketBlocked: residentVendorBrowseBlock(e, now),
+		MarketBlocked: w.residentVendorBrowseBlock(e, now),
 	}
 	if retry := e.aiActor.resident.nextVendorBuy.Sub(now); retry > 0 {
 		report.MarketRetryAfter = int((retry + time.Second - 1) / time.Second)
 	}
 	for _, seller := range w.floors[e.floor] {
-		distance := chebyshev(e, seller)
-		if seller == e || seller.stall == nil || seller.stall.who != nil || seller.hidden() || distance == 0 || distance > 5 {
+		steps := w.residentVendorPathLimit(e, seller, now)
+		if steps == 0 {
 			continue
 		}
 		for _, entry := range seller.stall.entries {
@@ -142,8 +142,11 @@ func (w *World) residentReadPetAcquisition(e *entity) residentPetAcquisitionChec
 				continue
 			}
 			blocked := w.residentPetPurchaseBlock(e, offer)
-			if blocked == "" && distance > 1 && len(w.searchAIResidentPath(e, e.x, e.y,
-				aiWaypoint{x: seller.x, y: seller.y, radius: 1}, 8)) == 0 {
+			if blocked == "" && seller.char.Gold+entry.price > maxGold(seller.char.Trans) {
+				blocked = "摊主石币已满"
+			}
+			if blocked == "" && chebyshev(e, seller) > 1 && len(w.searchAIResidentPath(e, e.x, e.y,
+				aiWaypoint{x: seller.x, y: seller.y, radius: 1}, steps)) == 0 {
 				blocked = "走不到摊位旁边"
 			}
 			report.NearbyOffers = append(report.NearbyOffers, residentPetQuoteCheck{
