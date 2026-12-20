@@ -47,7 +47,7 @@ func resetMMSupplyApproval(cmd *proto.AssistTaskControl) {
 
 // assistTaskCheckpoint records a human's running or paused task, or nil.
 func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptCheckpoint {
-	if task == nil || task.state != "running" && task.state != "paused" || task.start.ID == "" || task.after != nil {
+	if task == nil || task.state != "running" && task.state != "paused" || task.start.ID == "" || task.after != nil || task.mm != nil || task.mmParent != nil {
 		return nil
 	}
 	id, title := task.identity()

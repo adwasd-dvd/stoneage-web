@@ -51,6 +51,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			return
 		}
 		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e), w.darkChainEntry(e)}
+		entries = append(entries, w.mmGoalEntries(e)...)
 		jot, _ := w.jotEntry(e)
 		bon, _ := w.oreEntry(e, garunaBon)
 		paru, _ := w.oreEntry(e, garunaParu)

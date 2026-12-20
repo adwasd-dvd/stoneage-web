@@ -589,15 +589,16 @@ export function relatedScriptChoices(id, catalog, sixthRescue) {
   const choices = garden ? [garden] : preparationLinks.get(id);
   if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
   const links = rebirthChoices(id, catalog);
-  const available = target => catalog.some(row => row.id === target && !referenceOnly(row));
+  const available = target => catalog.some(row => row.id === target && row.native && !referenceOnly(row));
   // Navigation only. Even reaching the king must never confirm a handover.
   if (available(id)) {
     if (["fishing-training-trio-140", "fishing-training-140", "fishing-training-pets-140"].includes(id) &&
         available("quest:adult-rite")) {
       links.push({ target: "quest:adult-rite", label: "练级后 · 查看成人礼，领仪玉前留 15 格" });
     }
-    if (["quest:elemental-caves", "native-dark-rebirth", "native-character-rebirth"].includes(id) && available("shinzo-grandfather")) {
-      links.push({ target: "shinzo-grandfather", label: "先领 MM 再转宠 · 查看找新藏，人物转生会回到 1 级" });
+    if (["quest:elemental-caves", "native-dark-rebirth", "native-character-rebirth"].includes(id)) {
+      const target = ["quest:mm-bless-battle", "quest:mm-full-79", "quest:mm-claim", "shinzo-grandfather"].find(available);
+      if (target) links.push({ target, label: "先转宠 · 查看 MM 进度，人物转生会回到 1 级" });
     }
   }
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
@@ -974,6 +975,7 @@ function referenceOnly(entry) {
 
 const materialHint = "先留好背包空位。「带路」到站后自行设置原地遇敌。「单段」请核对末步，标有自动战斗的路线到站后会继续打怪。";
 const routeFolders = new Map([
+  ["MM · 专训", ["任务", "单人选择一项目标。普通培养不等满石，满石培养到 70 级先核对成长点。打石新增一颗即停。转宠前把指定宠物设为战宠，精灵王处本人确认。可暂停或停止接管。"]],
   ["庄园交通", ["交通", "按出发地点和目的地选择一条路线。请核对起点坐标，伊甸庄途中会暂停询问是否换训兽戒指。"]],
   ["尼斯大陆交通", ["交通", "按出发村和目的地选一条路线。途中若提示调整太阳神首饰，处理后点「继续」。"]],
   ["伊甸大陆交通", ["交通", "先核对出发城市和坐标，站点步行路线从站旁出发，到站后停止。"]],
@@ -1129,7 +1131,8 @@ export function taskChoices(catalog, handoffs = []) {
     if (!folders.has(title)) folders.set(title, new Map());
     // Material routes may keep fighting at the destination. Only an
     // explicit stop in the server preview qualifies as travel alone.
-    const role = path[0] === "素材" && entry.steps?.at(-1) !== "到站后停止" ? "单段" : "带路";
+    const role = title === "MM · 专训" ? "目标" :
+      path[0] === "素材" && entry.steps?.at(-1) !== "到站后停止" ? "单段" : "带路";
     // The version picker must disclose the same native quest action as
     // the dedicated picker. Keep explicit single-step labels authoritative.
     const goal = title === "1.82 任务" && entry.id.startsWith("quest:") &&
@@ -2729,6 +2732,13 @@ export class FieldAssist {
     } else if (this.serverTask?.state === "paused") {
       const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
+      if (this.serverTask.pauseKind === "confirm_mm") {
+        const { id, detail } = this.serverTask;
+        if (routeHash && id && detail && confirm(detail)) {
+          this.host.controlTask({ action: "mm-confirm", id, routeHash });
+        }
+        return;
+      }
       if (this.serverTask.pauseKind === "confirm_rebirth") {
         const prompt = this.serverTask.detail;
         if (!prompt || !confirm(prompt)) return;

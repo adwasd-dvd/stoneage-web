@@ -5560,3 +5560,33 @@ test("training, adulthood and MM links only inspect available scripts", () => {
   assert.deepEqual(links(2), []);
   assert.deepEqual(relatedScriptChoices(catalog[1].id, catalog.slice(1)), []);
 });
+
+test("MM goals are distinct from travel and never authorize the character chain", () => {
+  const entries = ["quest:mm-claim", "quest:mm-raise-79", "quest:mm-full-79", "quest:mm-collect-earth", "quest:mm-bless-battle"]
+    .map(id => ({ id, folder: "玛蕾菲雅 › 专训", native: true }));
+  const rows = [...entries, { id: "native-character-rebirth", native: true }];
+  const goals = taskChoices(rows).find(g => g.title === "MM · 专训");
+  assert.deepEqual([...goals.choices.keys()], entries.map(e => e.id));
+  assert.deepEqual([...new Set(goals.choices.values())], ["目标"]);
+  assert.match(goals.hint, /本人确认/);
+  assert.equal(relatedScriptChoices("native-character-rebirth", rows)[0].target, "quest:mm-bless-battle");
+});
+
+test("MM consumption prompts require an explicit answer for this specific offer", t => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = command => commands.push(command);
+  const id = "quest:mm-full-79";
+  const detail = "确认镶嵌地灵石？";
+  const old = globalThis.confirm;
+  t.after(() => { globalThis.confirm = old; });
+  globalThis.confirm = () => false;
+  assist.serverTask = { state: "paused", pauseKind: "confirm_mm", id, detail, routeHash: "one" };
+  assist.toggleTaskPause();
+  globalThis.confirm = prompt => prompt === detail;
+  assist.serverTask.routeHash = "";
+  assist.toggleTaskPause();
+  assist.serverTask.routeHash = "two";
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, [{ action: "mm-confirm", id, routeHash: "two" }]);
+});

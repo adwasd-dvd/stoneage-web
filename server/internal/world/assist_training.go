@@ -978,6 +978,11 @@ func (w *World) playerAssistWildPolicy(e *entity, area *data.EncountArea) (flee,
 	if area == nil || task == nil || task.state != "running" {
 		return false, false
 	}
+	if q := task.mm; q != nil {
+		// Only the explicitly selected training or hunting point authorizes
+		// ordinary auto-combat. A walking or dialogue goal has no such right.
+		return false, q.encounter != nil && q.encounter == area && q.matches(e)
+	}
 	if f := task.fishPractice; f != nil {
 		return false, area.Floor == 10001 && area.Index == 72 && w.petAt(e, e.pets.Battle) == f.pet && f.pet.Level < 25
 	}

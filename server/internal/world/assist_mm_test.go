@@ -1,0 +1,304 @@
+package world
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+// Stage each native endpoint independently. No route, battle or drop is
+// credited for the injected travel, experience and inventory below.
+func TestPlayerMMClaimAndSightseeing(t *testing.T) {
+	w, db, _ := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "king/event69_7")
+	c, _ := besideNPC(t, w, db, "mm-claim", n)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.HP = 100, -1
+		e.setEventDone(4)
+		e.setEventDone(69)
+		e.setEventNow(70)
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmClaim})
+		if task == nil {
+			t.Error(result)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		m := e.pets.Pets[0]
+		if task.state != "done" || !e.eventDone(70) || !w.hasItem(e, 19624) || m == nil || m.Owner != c.ID {
+			t.Errorf("native claim failed: %s", task.detail)
+			return
+		}
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: mmClaim}); task != nil {
+			t.Error("claimed twice")
+			return
+		}
+		m.Level, m.LimitLevel = 10, 10
+		w.placeOnFloor(e, 1000, 93, 101, 0)
+		task, result = w.startAssistTask(e, proto.AssistTaskControl{ID: mmRaise})
+		if task == nil {
+			t.Error(result)
+			return
+		}
+		w.pausePlayerAssistTask(e, "manual")
+		w.advanceAssistTask(e, task)
+		if m.LimitLevel != 10 {
+			t.Error("acted while paused")
+		}
+		w.resumePlayerAssistTask(e, task, "continue")
+		w.advanceAssistTask(e, task)
+		if m.LimitLevel != 15 || e.pets.Pets[0] != m || w.groundMarefia(e) || e.window != nil || e.savingFollowTalk {
+			t.Errorf("scenery result: %d %s", m.LimitLevel, task.detail)
+		}
+		m.Level, m.LimitLevel = 65, 65
+		w.placeOnFloor(e, 30703, 40, 33, 0)
+		w.advanceAssistTask(e, task)
+		if m.LimitLevel != 70 || w.countItem(e, 19688) != 3 || w.groundMarefia(e) {
+			t.Errorf("65 scenery: %d %s", m.LimitLevel, task.detail)
+		}
+		copyPet := *m
+		e.pets.Pets[0] = &copyPet
+		w.advanceAssistTask(e, task)
+		if task.state != "stopped" || e.assistTask != nil {
+			t.Error("same-slot replacement kept old goal")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestPlayerMMSpend(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "king/event69_7")
+	c, _ := besideNPC(t, w, db, "mm-spend", n)
+	id := int(c.ID)
+	m := enemyPet(t, w, 1479, 70, c.ID)
+	m.LimitLevel, m.Alloc = 70, [4]int{49, 49, 48, 50}
+	var token string
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.HP = 100, -1
+		for _, ev := range []int{4, 69, 70} {
+			e.setEventDone(ev)
+		}
+		e.pets.Pets[0] = m
+		e.inv[9] = w.newItem(g.Items[19624])
+		e.inv[10] = w.newItem(g.Items[19625])
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmFull, ConfirmItems: []int{19625}})
+		if task == nil {
+			t.Error(result)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		token = task.ticketPrompt
+		if task.reason != mmConsent || token == "" || !strings.Contains(task.detail, "地灵石") || w.countItem(e, 19625) != 1 {
+			t.Errorf("missing socket offer: %s", task.detail)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	confirm := func(hash string) {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFull, Action: "mm-confirm", RouteHash: hash})
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true})
+	confirm("stale")
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask.state != "paused" || w.countItem(e, 19625) != 1 {
+			t.Error("generic or stale approval spent a stone")
+		}
+	})
+	confirm(token)
+	w.Do(func() {
+		e := w.players[id]
+		if w.countItem(e, 19625) != 0 || e.window != nil {
+			t.Error("native socket failed")
+		}
+		if m.Alloc != [4]int{49, 49, 48, 50} {
+			t.Error("feeding bundled with socket")
+		}
+		// Replace the random result with known rolls to check selection.
+		e.inv = &inventory{}
+		e.inv[9] = w.newItem(g.Items[19624])
+		e.inv[10] = w.newItem(g.Items[19630])
+		e.inv[11] = w.newItem(g.Items[19629])
+		e.inv[12] = w.newItem(g.Items[19631])
+		e.inv[12].Mods[data.ModDef] = -1
+		task := e.assistTask
+		if task.state == "paused" {
+			w.resumePlayerAssistTask(e, task, "new inventory")
+		}
+		w.advanceAssistTask(e, task)
+		if task.reason != mmConsent || task.mm.offer.slot != 11 || !strings.Contains(task.detail, "净增 2") {
+			t.Errorf("unsafe necklace selection: %s", task.detail)
+			return
+		}
+		token = task.ticketPrompt
+		e.inv[11] = w.newItem(g.Items[19629])
+	})
+	if t.Failed() {
+		return
+	}
+	confirm(token)
+	w.Do(func() {
+		task := w.players[id].assistTask
+		if task.ticketPrompt == token || task.reason != mmConsent || m.Alloc[2] != 48 {
+			t.Error("accepted a replacement stack")
+		}
+		token = task.ticketPrompt
+	})
+	confirm(token)
+	confirm(token)
+	w.Do(func() {
+		e := w.players[id]
+		if m.Alloc != [4]int{49, 49, 50, 50} || e.inv[10] == nil || e.inv[11] != nil || e.inv[12] == nil {
+			t.Error("expected exactly one safe feed")
+		}
+		w.cancelAssistTask(e, e.assistTask)
+		m.Level, m.LimitLevel = 74, 75
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: mmFull}); task != nil || e.inv[10] == nil {
+			t.Error("late feed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestPlayerMMHuntSelection(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "mm-hunt", 21001, 23, 10)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.HP = 100, -1
+		e.setEventDone(4)
+		m := w.petFromEnemy(g.Battle.Enemies[1479])
+		m.Owner, m.Level, m.LimitLevel = c.ID, 70, 70
+		e.pets.Pets[0] = m
+		w.Rules.EncounterRate = 1
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: mmCollect + "earth"}); task != nil {
+			t.Error("missing #19624")
+		}
+		e.inv[9] = w.newItem(g.Items[19624])
+		for _, s := range MarefiaStoneReferences() {
+			w.placeOnFloor(e, s.Floor, s.X, s.Y, 0)
+			e.inv[10] = w.newItem(g.Items[s.Item])
+			task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmCollect + strings.TrimPrefix(s.Script, "mm-stone-")})
+			if task == nil {
+				t.Error(s.Name, result)
+				return
+			}
+			w.advanceAssistTask(e, task)
+			if flee, train := w.playerAssistWildPolicy(e, g.Battle.AreaAt(e.floor, e.x, e.y)); flee || !train || task.nextEncounter.IsZero() || task.state != "running" {
+				t.Errorf("%s: %s", s.Name, task.detail)
+			}
+			e.inv[11] = w.newItem(g.Items[s.Item])
+			w.advanceAssistTask(e, task)
+			if task.state != "done" || e.assistTask != nil || w.countItem(e, s.Item) != 2 {
+				t.Error(s.Name, "did not stop on extra stone")
+			}
+			e.inv[11] = nil
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestPlayerMMBlessingNeedsNativeConfirmation(t *testing.T) {
+	for _, confirm := range []bool{false, true} {
+		w, db, g := setup(t)
+		n := transNPC(t, w)
+		c, _ := besideNPC(t, w, db, "mm-bless", n)
+		id := int(c.ID)
+		m := enemyPet(t, w, 1479, 79, c.ID)
+		m.LimitLevel = 79
+		p := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
+		other := *p
+		var seq int
+		w.Do(func() {
+			e := w.players[id]
+			e.char.Level, e.char.HP = 100, -1
+			for _, ev := range []int{4, 69, 70} {
+				e.setEventDone(ev)
+			}
+			e.pets.Pets[0], e.pets.Pets[1], e.pets.Pets[2], e.pets.Battle = m, &other, p, 2
+			task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmBless, ConfirmPet: true, ConfirmRebirth: "yes"})
+			if task == nil {
+				t.Error(result)
+				return
+			}
+			w.advanceAssistTask(e, task)
+			if e.assistTask != nil || task.state != "done" || e.window == nil || e.window.petTrans == nil || e.window.petTrans.step != seqPetTransMain1 || e.window.petTrans.slot != 2 || e.pets.Pets[0] != m || p.Trans != 0 || e.char.Trans != 0 {
+				t.Errorf("expected native confirmation only: %s", task.detail)
+				return
+			}
+			seq = e.window.seq
+		})
+		if seq == 0 {
+			t.Fatal("missing native confirmation")
+		}
+		answer := BtnNo
+		if confirm {
+			answer = BtnYes
+		}
+		w.NpcWindowReply(id, n.id, seq, answer, "")
+		w.Do(func() {
+			e := w.players[id]
+			if e.char.Trans != 0 || e.char.Level != 100 || other.Trans != 0 || (p.Trans == 1) != confirm || (e.pets.Pets[0] == nil) != confirm {
+				t.Error("wrong target, no consent or character rebirth")
+			}
+		})
+		if w.Panics() != 0 {
+			t.Fatal("world panic")
+		}
+	}
+}
+
+func TestPlayerMMNursery(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "mm-nursery", fishingVillage, 48, 48)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.HP = 100, -1
+		e.char.Str, e.char.Dex = 100, 100
+		m := w.petFromEnemy(g.Battle.Enemies[1479])
+		m.Owner, m.Level, m.LimitLevel = c.ID, 1, 10
+		m.HP = w.petMaxHP(m)
+		e.pets.Pets[0], e.pets.Battle = m, 0
+		w.Rules.ShareExp = true
+		now := w.now()
+		w.now = func() time.Time { return now }
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmRaise})
+		if task == nil {
+			t.Error(result)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		for i := 0; i < 500 && task.state == "running"; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			if e.floor == fishingOutskirts && fishingCircuit.training[0].reached(e.x, e.y) {
+				w.Rules.EncounterRate = 1
+			}
+			w.advanceAssistTask(e, task)
+			if !task.nextEncounter.IsZero() {
+				break
+			}
+		}
+		if task.nextEncounter.IsZero() || e.floor != fishingOutskirts || task.mm.encounter == nil {
+			t.Errorf("nursery at %d (%d,%d): %s", e.floor, e.x, e.y, task.detail)
+		}
+		w.cancelAssistTask(e, task)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
