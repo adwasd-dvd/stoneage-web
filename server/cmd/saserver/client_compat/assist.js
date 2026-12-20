@@ -2753,7 +2753,7 @@ export class FieldAssist {
     const pending = this.guard;
     if (!pending) return;
     const { field, manual, battle, blocked } = this.host.state();
-    if (this.hud.hidden || document.hidden || !document.hasFocus() || !this.guardEnabled.checked ||
+    if (this.hud.hidden || this.settings.open || document.hidden || !document.hasFocus() || !this.guardEnabled.checked ||
         !field?.self || field.target || manual || battle || blocked || now - pending.last > 2000 ||
         pending.connection !== this.host.guardConnection()) return this.finishGuard("guard-cancel");
     pending.last = now;
