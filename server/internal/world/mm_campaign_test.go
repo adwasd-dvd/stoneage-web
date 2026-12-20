@@ -104,6 +104,12 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		elapsed = 10112970
 	}
 	seed := uint64(1)
+	if v := os.Getenv("STONEAGE_MM_REPLICA"); v != "" {
+		seed, err = strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if stage == 5 {
 		elapsed, err = strconv.Atoi(os.Getenv("STONEAGE_MM_ELAPSED"))
 		if err != nil || elapsed < 1 {
@@ -199,11 +205,39 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	if stage == 4 {
 		p.mmTarget = pair.battle
 	}
+	p.mmPracticeOnly = stage == 5 && os.Getenv("STONEAGE_MM_GROUP") == "A"
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 	markers := map[string]bool{}
+	originGold := e.char.Gold
+	var used int
+	var mined [4]int
+	var prev [44]int
+	sample := func() {
+		var counts [44]int
+		for _, it := range e.inv {
+			if it == nil {
+				continue
+			}
+			if it.ID >= 13040 && it.ID < 13080 {
+				counts[it.ID-13040] += it.count()
+			}
+			if it.ID >= 19625 && it.ID <= 19628 {
+				counts[40+it.ID-19625] += it.count()
+			}
+		}
+		for i := 0; i < 40; i++ {
+			used += max(0, prev[i]-counts[i])
+		}
+		for i := 0; i < 4; i++ {
+			mined[i] += max(0, counts[40+i]-prev[40+i])
+		}
+		prev = counts
+	}
+	sample()
+	mined = [4]int{}
 	stamp := func(tag string) {
 		if markers[tag] {
 			return
@@ -233,6 +267,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		if tag == "mm" && (!markers["four"] || !e.eventDone(69) || !w.hasItem(e, 19624)) {
 			t.Error("incomplete grandmother handoff")
 		}
+		fmt.Printf("COST s=%d net=%d featherOut=%d deaths=%d stonesIn=%v\n", int(time.Since(start).Seconds()), e.char.Gold-originGold, used, p.mmDeaths, mined)
 		fmt.Printf("MARK %s-%d %s s=%d lv=%d trans=%d\n", source, stage, tag, int(time.Since(start).Seconds()), c.Level, c.Trans)
 	}
 	last := ""
@@ -256,6 +291,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		}
 		end := false
 		w.Do(func() {
+			sample()
 			if p.entity != e {
 				t.Error("resident changed")
 				end = true
@@ -305,10 +341,16 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			for _, pet := range e.pets.Pets {
 				if e.eventDone(70) && pet != nil && pet.TempNo == transPetRebel && pet.Owner == e.char.ID {
 					mm = pet.Level
-					if mm >= 74 && pet.Alloc != [4]int{50, 50, 50, 50} {
+					if !p.mmPracticeOnly && mm >= 74 && pet.Alloc != [4]int{50, 50, 50, 50} {
 						t.Error("missed stone deadline")
 					}
+					if !markers["mm"] && stage == 4 && mm != 1 {
+						t.Error("not a newborn MM")
+					}
 					stamp("mm")
+					if p.mmPracticeOnly && mm == 79 && pet == trainee && pet.HP > 0 && !pet.Away {
+						stamp("level-only-79")
+					}
 					if mm == pet.LimitLevel || mm%5 == 0 && mm+5 == pet.LimitLevel {
 						stamp(fmt.Sprintf("stage-%d-%d", mm, pet.LimitLevel))
 					}
@@ -325,9 +367,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 				id, _ = e.assistTask.identity()
 			}
 			key := fmt.Sprintf("f=%d run=%s goal=%s done=%t/%d t=%d lv=%d mm=%d", e.floor, id, p.goal, e.eventDone(4), caves, e.char.Trans, e.char.Level, mm)
-			end = markers["pet-trans"]
+			end = markers["pet-trans"] || os.Getenv("STONEAGE_MM_GROUP") == "claim" && markers["mm"]
 			if stage == 5 {
-				end = markers["mm79"]
+				end = markers["mm79"] || markers["level-only-79"]
 				if e.char.Trans != 0 {
 					t.Error("unexpected rebirth")
 				}

@@ -205,6 +205,9 @@ func (s residentTrainingScore) cost() int {
 
 func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScore) {
 	r := e.aiActor.resident
+	if w.aiActors != nil && w.aiActors.petFirstCampaign {
+		e.aiActor.mmDeaths += outcome.Deaths
+	}
 	outcome.Stage = w.residentCareer(e).Name
 	cost := outcome.cost()
 	if cost == 0 {

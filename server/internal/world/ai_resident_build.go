@@ -41,7 +41,9 @@ func (w *World) residentPetFit(e *entity, pet *Pet) int {
 }
 
 func (w *World) residentBattlePetAvailable(e *entity, slot int) bool {
-	return w.residentPetRoleAvailable(e, slot) && !(isResident(e) && katanAtTarget(&e.char, w.petAt(e, slot)))
+	pet := w.petAt(e, slot)
+	return w.residentPetRoleAvailable(e, slot) && !(isResident(e) && katanAtTarget(&e.char, pet)) &&
+		!(petIsMarefia(pet) && pet.Level >= 70 && pet.Level < 74 && w.needsCampaignStones(e, pet))
 }
 
 // A resting quest fish must still pass the ordinary status checks for

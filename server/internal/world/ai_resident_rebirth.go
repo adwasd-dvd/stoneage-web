@@ -559,8 +559,14 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			}
 		}
 		if m.Level < m.LimitLevel {
-			if i := w.residentPetPracticeOffer(e); i >= 0 && w.petAt(e, i) == m && w.stepResidentPetPracticeFor(e, m) {
-				return true
+			if i := w.residentPetPracticeOffer(e); i >= 0 && w.petAt(e, i) == m {
+				if r.intent.Goal != "pet" || residentSelectedBid(r.intent).trainee != m || !w.now().Before(r.intent.Until) {
+					b := residentBid{Goal: "pet", trainee: m, Reason: marefiaPracticeGoal(m)}
+					if !w.setResidentIntentRanking(e, b.Goal, b.Reason, &[13]residentBid{b}, nil) {
+						return false
+					}
+				}
+				return w.stepResidentPetPracticeFor(e, m)
 			}
 			return false // Regular practice must retain its live pet bid.
 		}
@@ -599,7 +605,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 }
 
 func (w *World) needsCampaignStones(e *entity, m *Pet) bool {
-	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && petIsMarefia(m) && m.Owner == e.char.ID && m.Alloc != [4]int{50, 50, 50, 50}
+	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && !e.aiActor.mmPracticeOnly && petIsMarefia(m) && m.Owner == e.char.ID && m.Alloc != [4]int{50, 50, 50, 50}
 }
 
 // After refilling at home the capped trainee no longer qualifies for

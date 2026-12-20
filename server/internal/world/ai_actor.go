@@ -21,8 +21,10 @@ const (
 )
 
 type aiActorProfile struct {
-	mmTarget      *Pet
-	inSceneryTalk bool
+	mmTarget       *Pet
+	mmPracticeOnly bool
+	mmDeaths       int
+	inSceneryTalk  bool
 
 	settlingMountFlight bool
 
