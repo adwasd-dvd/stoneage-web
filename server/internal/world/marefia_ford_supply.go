@@ -113,7 +113,7 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 	if block == "" && fordStage(e, m) && fordStockCap(m.LimitLevel) && m.EnemyID == 1479 && w.fordStockTicket(e, m.LimitLevel) && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
 		q.pet, q.cap, q.level = m, m.LimitLevel, m.Level
 		room := max(0, w.freeBagSlots(e)-3)
-		if q.cap == 60 {
+		if q.cap == 60 && !(w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e)) {
 			room = max(0, w.freeBagSlots(e)-5)
 		}
 		cash := e.char.Gold

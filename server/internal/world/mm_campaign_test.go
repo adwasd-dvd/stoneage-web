@@ -173,7 +173,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	}
 	w.EnableAIResidentExpeditions()
 	w.EnableFixedResidentLevelingCampaign()
-	w.aiActors.petFirstCampaign = stage >= 4
+	w.EnableMMTrainingCampaign()
 	if _, err = w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +274,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		fmt.Printf("MARK %s-%d %s s=%d lv=%d trans=%d\n", source, stage, tag, int(time.Since(start).Seconds()), c.Level, c.Trans)
 	}
 	last := ""
+	lastProgress, lastMM, lastCap := 0, 0, 0
 	limit := 210000
 	if stage == 4 {
 		limit = 1200000
@@ -347,6 +348,13 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			for _, pet := range e.pets.Pets {
 				if e.eventDone(70) && pet != nil && pet.TempNo == transPetRebel && pet.Owner == e.char.ID {
 					mm = pet.Level
+					if mm != lastMM || pet.LimitLevel != lastCap {
+						lastMM, lastCap, lastProgress = mm, pet.LimitLevel, sec
+					}
+					if p.mmPracticeOnly && sec-lastProgress > 18000 {
+						t.Errorf("no MM level or cap progress for five world hours at %d/%d, %s", mm, pet.LimitLevel, last)
+						return
+					}
 					if !p.mmPracticeOnly && mm >= 74 && pet.Alloc != [4]int{50, 50, 50, 50} {
 						t.Error("missed stone deadline")
 					}

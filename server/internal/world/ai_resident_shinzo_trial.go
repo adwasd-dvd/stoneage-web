@@ -64,6 +64,13 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 	if !w.aiActors.petFirstCampaign || !w.shinzoParticipant(e) || e.busy() || e.window != nil || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.script != nil || e.follow != nil || e.bus != nil {
 		return false
 	}
+	// Never infer the replacement pet after acquiring the bead or after
+	// ownership changes. Keep the exact original veteran for this session.
+	if e.aiActor.mmTarget == nil && e.floor == fishingVillage && !e.eventNow(69) && e.party == nil && e.pets != nil {
+		if pet := w.petAt(e, e.pets.Battle); pet != nil && pet.Level >= 80 && pet.Trans == 0 && pet.Owner == e.char.ID && !petIsMarefia(pet) && w.residentBattlePetAvailable(e, e.pets.Battle) {
+			e.aiActor.mmTarget = pet
+		}
+	}
 	if e.floor == 30605 && w.hasItem(e, 19622) {
 		if e.party != nil {
 			if o := w.shinzoPartner(e); o != nil && e.isLeader() && e.party.slots[1] == o && e.party.slots[2] == nil && !o.busy() && o.floor == 30605 && w.hasItem(o, 19622) {

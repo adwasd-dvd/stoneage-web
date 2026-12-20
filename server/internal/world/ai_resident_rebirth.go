@@ -38,7 +38,7 @@ var residentRebirthScript = activities.Script{
 }
 
 func (w *World) fixedResidentReadyForRebirth(e *entity) bool {
-	return w.aiActors != nil && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (!w.aiActors.petFirstCampaign || e.char.Trans != 0 || e.eventNow(71)) &&
+	return w.aiActors != nil && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.aiActors.petFirstCampaign &&
 		e.char.Trans < 5 && w.characterRebirthQualification(e) == ""
 }
 
@@ -59,6 +59,9 @@ func (w *World) residentRebirthNPC(e *entity) *entity {
 }
 
 func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) {
+		return false, "MM 专训不执行人物转生"
+	}
 	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
 	if !goal.reached(e.x, e.y) {
 		r := e.aiActor.resident
@@ -455,7 +458,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		// a replacement. A stored ticket or an earlier purchase blocks it.
 		miranda := m.Level == 25 && m.LimitLevel == 25
 		forest := m.Level >= 45 && m.Level < 50 && m.LimitLevel == 50
-		if m.Level >= 40 && m.Level < 79 && w.aiActors.adaptiveTraining && (m.Level == m.LimitLevel || fordStage(e, m)) && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e) || w.mmSupplyRoom(e)) {
+		if m.Level >= 25 && m.Level < 79 && w.aiActors.adaptiveTraining && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.mmSupplyRoom(e) || m.Level >= 40 && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e))) {
 			return true
 		}
 		if w.prepareMMIsland(e, m) {

@@ -319,6 +319,9 @@ func main() {
 				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
+					if os.Getenv("STONEAGE_AI_MM_CAMPAIGN") == "1" {
+						w.EnableMMTrainingCampaign()
+					}
 				}
 				if value := os.Getenv("STONEAGE_AI_WAIT_CAP_MINUTES"); value != "" {
 					remedy, alternative, model, err := parseResidentWaitCap(value)

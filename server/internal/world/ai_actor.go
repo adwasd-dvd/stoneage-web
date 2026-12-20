@@ -139,6 +139,14 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 	}
 }
 
+// EnableMMTrainingCampaign opts the existing pair of experimental profiles
+// into the MM-first route. Normal resident worlds leave both switches off.
+func (w *World) EnableMMTrainingCampaign() {
+	if w.aiActors != nil && w.aiActors.fixedLevelingCampaign {
+		w.aiActors.petFirstCampaign = true
+	}
+}
+
 type aiActorSave struct {
 	Trio *trioResume `json:"trioTraining,omitempty"`
 	store.Character

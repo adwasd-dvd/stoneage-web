@@ -50,9 +50,45 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	if !capVisit && !fordStage(e, m) {
 		return false
 	}
+	c := w.fishingResidentCircuit()
+	r := e.aiActor.resident
+	_, mp := w.maxHPMP(e)
+	needCare := w.belowEncounterHP(e, 75) || e.char.MP >= 0 && e.char.MP*2 < mp
+	switch e.floor {
+	case fishingClinic:
+		if !needCare {
+			w.walkAIResident(e, c.leaveClinic[r.doorOffset])
+		} else if !c.nurse.reached(e.x, e.y) {
+			w.walkAIResident(e, c.nurse)
+		} else if n := w.careNurse(c); n != nil && w.residentDiscretionaryGold(e) >= healerCost(e, n, true, true) {
+			w.residentClinicAt(e, n, true, true)
+		} else {
+			return false
+		}
+		return true
+	case c.marketFloor:
+		offer := w.residentMeatOffer(e, c.marketFloor, false)
+		if offer.shop == nil || w.freeBagSlots(e) >= 10 {
+			w.walkAIResident(e, c.leaveMarket[r.doorOffset])
+			return true
+		}
+		if goal := residentCounter(offer.shop); !goal.reached(e.x, e.y) {
+			w.walkAIResident(e, goal)
+			return true
+		}
+		return w.sellResidentSupplyOffer(e, offer)
+	case fishingVillage:
+		if needCare {
+			w.walkAIResident(e, c.enterClinic[r.doorOffset])
+			return true
+		}
+		if w.freeBagSlots(e) < 7 && w.residentMeatOffer(e, c.marketFloor, false).shop != nil {
+			w.walkAIResident(e, c.enterMarket[r.doorOffset])
+			return true
+		}
+	}
 	if e.floor == fishingElderHouse {
-		r := e.aiActor.resident
-		w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+		w.walkAIResident(e, c.leaveHome[r.doorOffset])
 		return true
 	}
 	if !capVisit && e.floor == trip.previous() && (trip.site().ticket(w, e) < 0 || w.campaignFordSlot(e) < 0) {
