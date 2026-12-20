@@ -5428,6 +5428,12 @@ test("one full foreground countdown sends one guard command, never a generic con
 test("manual takeover, focus loss, blocked input or a frozen frame revoke a bridge once", t => {
   const { assist, commands, pause, state, id } = guardPanel(t);
   assist.guardEnabled.checked = true;
+  // A native modal opened en route would obscure the entire countdown.
+  assist.settings.open = true;
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: pause.guardToken }]);
+  assist.settings.open = false;
   let token = 0;
   for (const stop of [
     () => assist.guardCancel.onclick(), () => assist.floorEntered(),
