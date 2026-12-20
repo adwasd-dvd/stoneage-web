@@ -317,6 +317,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		case "mm-confirm":
 			if task != nil && task.mm != nil && task.state == "paused" && task.reason == mmConsent && command.ID == task.start.ID && command.RouteHash != "" && command.RouteHash == task.ticketPrompt {
 				task.mm.approved = true
+				task.mm.until = w.now().Add(2 * time.Hour)
 				defer func() { task.mm.approved = false }()
 				w.resumePlayerAssistTask(e, task, "重新核对目标和消耗")
 				w.stepPlayerAssistTask(e, task)

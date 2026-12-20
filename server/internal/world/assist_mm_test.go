@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -305,7 +306,9 @@ func TestPlayerMMNursery(t *testing.T) {
 }
 
 // Replay with the original library, free gates, solo feathers and a strong
-// player. Skip incidental walks' random encounters, not the frog boss.
+// player. Skip random encounters on walks. At each hunting point use
+// the corresponding positive encounter seed from TestMarefiaStoneDrops.
+// Only the real carrier's defeat can deliver a stone and stop the goal.
 func TestPlayerMMGoalJourneys(t *testing.T) {
 	for _, goal := range []string{mmClaim, mmCollect + "earth", mmCollect + "water", mmCollect + "fire", mmCollect + "wind"} {
 		t.Run(goal, func(t *testing.T) {
@@ -346,6 +349,7 @@ func TestPlayerMMGoalJourneys(t *testing.T) {
 			if task == nil {
 				return
 			}
+			seeded := false
 			for range 32 {
 				var done bool
 				var token string
@@ -362,8 +366,15 @@ func TestPlayerMMGoalJourneys(t *testing.T) {
 							w.Rules.EncounterRate = 1
 						}
 						w.advanceAssistTask(e, current)
-						if task.mm.encounter != nil {
-							break
+						if task.mm.encounter != nil && !seeded {
+							if e.floor != h.Floor || e.x != h.X || e.y != h.Y {
+								t.Error("encounter outside the designated hunting point")
+								return
+							}
+							seed := [4]uint64{127, 505, 172, 42}[h.Item-19625]
+							w.rnd = rand.New(rand.NewPCG(816, seed))
+							now = now.Add(11 * time.Second)
+							seeded = true
 						}
 					}
 					switch {
@@ -383,8 +394,7 @@ func TestPlayerMMGoalJourneys(t *testing.T) {
 						token = task.ticketPrompt
 					case goal == mmClaim && task.state == "done" && e.eventDone(70) && w.hasItem(e, 19624) && hasShinzoMarefia(e):
 						done = true
-					case h.Item != 0 && e.assistTask == task && e.floor == h.Floor && e.x == h.X && e.y == h.Y && task.mm.encounter != nil:
-						w.cancelAssistTask(e, task)
+					case h.Item != 0 && e.assistTask == nil && task.state == "done" && w.countItem(e, h.Item) == 1:
 						done = true
 					default:
 						t.Errorf("stalled on %d (%d,%d), parent=%+v", e.floor, e.x, e.y, task.result())

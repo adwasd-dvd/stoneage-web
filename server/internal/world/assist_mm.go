@@ -179,7 +179,7 @@ func (w *World) stepPlayerMM(e *entity, t *playerAssistTask) {
 		q.until = w.now().Add(2 * time.Hour)
 	}
 	if !w.now().Before(q.until) {
-		w.finishPlayerAssistTask(e, "stopped", "连续两小时未见 MM 练级进展，已停下。核对进度后可重新选择")
+		w.finishPlayerAssistTask(e, "stopped", "连续两小时未见 MM 专训进展，已停下。核对进度后可重新选择")
 		return
 	}
 	if e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.follow != nil || e.char.HP == 0 {
