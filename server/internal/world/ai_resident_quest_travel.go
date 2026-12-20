@@ -298,6 +298,30 @@ func (w *World) stepPaidGenouTrip(e *entity, program *activities.Script, bid res
 	return w.tryResidentActivityScript(e, program, id, false)
 }
 
+// A paid flight to Uru can leave just three slots for corridor drops
+// and the Phoenix feather. Pack one extra slot if possible, without
+// changing the fare, delaying the trip or authorizing a later purchase.
+func (w *World) packShinkuRations(e *entity, offer residentSupplyPurchase) {
+	const smallMeat = 1234
+	r := e.aiActor.resident
+	b := residentSelectedBid(r.intent)
+	if e.floor != fishingVillage || !e.eventNow(40) || w.hasItem(e, 2706) ||
+		w.freeBagSlots(e) != 3 || b.Goal != "quest" || b.Quest != "shinku-cave" || !w.now().Before(r.intent.Until) ||
+		w.residentLedgerMode() != residentLedgerOn || w.residentWorkBlocked(e, b) || w.residentTripCommitment(e) != "" ||
+		offer.good.def == nil || !scriptItemMatches(offer.good.def, offer.good.def.Name, "feather:3300") {
+		return
+	}
+	program := w.aiActors.activityScripts[b.Quest]
+	if program == nil || b.Script != "" && b.Script != program.ID || w.now().Before(r.nextPetQuest) || w.residentActivityCoolingAfterDeath(e, program) {
+		return
+	}
+	_, onward := w.residentScriptNamedItem(e, "feather:30502")
+	if onward == nil || onward.QuestReward || !residentMeat(w.game.Items[smallMeat]) || w.residentMaterialNeeded(e, w.game.Items[smallMeat]) {
+		return
+	}
+	w.stackResidentPiles(e, 4, smallMeat)
+}
+
 func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	r := e.aiActor.resident
 	// The walking fallback may run without a loaded activity program.
@@ -343,11 +367,15 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	if shop := quote.offer.shop; shop != nil {
 		goal := residentCounter(shop)
 		p.goal = "采购羽毛，准备前往" + plan.Title
-		if !goal.reached(e.x, e.y) {
-			if len(w.aiResidentPath(e, goal)) == 0 {
-				p.resident.nextPetQuest = w.now().Add(2 * time.Minute)
-				return false
-			}
+		atCounter := goal.reached(e.x, e.y)
+		if !atCounter && len(w.aiResidentPath(e, goal)) == 0 {
+			p.resident.nextPetQuest = w.now().Add(2 * time.Minute)
+			return false
+		}
+		if plan.ID == "shinku-cave" {
+			w.packShinkuRations(e, quote.offer)
+		}
+		if !atCounter {
 			w.walkAIResident(e, goal)
 			return true
 		}
