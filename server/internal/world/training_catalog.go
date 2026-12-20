@@ -44,25 +44,60 @@ func TrainingReferences() []TrainingFact {
 }
 
 func (d residentTrainingDestination) campaignFact() TrainingFact {
+	r := fullTraining()
 	if d.stage > 0 {
-		return trainingStage(d.stage - 1)
+		r = trainingStage(d.stage - 1)
 	}
-	return fullTraining()
+	if !d.petPair {
+		return r
+	}
+	if d.stage == 0 {
+		return TrainingFact{petTrainingID, "双宠练级 1–140", "140 级人物先骑乘，再让另一只宠物出战。按两宠较低等级换区，均到 140 级结束。需要经验共享和骑宠忠诚 100。可授权回诊，换宠后暂停。", 1, 140}
+	}
+	r.ID = strings.Replace(r.ID, "-zone-", "-pets-zone-", 1)
+	r.Title = "双宠练级 · " + r.Title
+	r.Text = "140 级人物带不同的骑宠和战宠，按较低等级选区。" + strings.Replace(r.Text, "到 ", "双宠均到 ", 1)
+	return r
+}
+
+func trainingDestinations() []residentTrainingDestination {
+	out := make([]residentTrainingDestination, 0, 2*(len(trainingTransportStops)+1))
+	for _, pair := range []bool{false, true} {
+		for stage := 0; stage <= len(trainingTransportStops); stage++ {
+			d := residentTrainingDestination{campaign: true, petPair: pair, stage: stage}
+			d.name = d.campaignFact().Title
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func PetTrainingReferences() []TrainingFact {
+	var out []TrainingFact
+	for i := 0; i <= len(trainingTransportStops); i++ {
+		out = append(out, residentTrainingDestination{petPair: true, stage: i}.campaignFact())
+	}
+	return out
 }
 
 func trainingHint(q string) (residentGuideExcerpt, bool) {
+	if q == "练宠" || q == "双宠练级" || q == "自动练宠" {
+		r := residentTrainingDestination{petPair: true}.campaignFact()
+		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
+	}
 	if q == "练级" || q == "自动练级" || q == "练级路线" {
 		r := fullTraining()
 		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
 	}
 	prefix, rest, ok := strings.Cut(q, "级")
-	if !ok || rest != "去哪练级" && rest != "在哪里练级" && rest != "练级" && rest != "去哪练" {
+	pair := rest == "去哪练宠" || rest == "练宠" || rest == "在哪里练宠"
+	if !ok || !pair && rest != "去哪练级" && rest != "在哪里练级" && rest != "练级" && rest != "去哪练" {
 		return residentGuideExcerpt{}, false
 	}
 	level, err := strconv.Atoi(prefix)
 	if err == nil {
 		for i := range trainingTransportStops {
-			r := trainingStage(i)
+			r := residentTrainingDestination{petPair: pair, stage: i + 1}.campaignFact()
 			if level >= r.Level && level < r.Until {
 				return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
 			}

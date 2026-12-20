@@ -15,6 +15,9 @@ const assistTrainingWins = 10
 
 type playerAssistTraining struct {
 	trainingCycle
+	pairDown       bool
+	pairPractice   bool
+	pair           trainingPair
 	strictOrder    bool
 	guardAttempted bool
 	hub            *assistHubQuote
@@ -46,9 +49,10 @@ func playerTrainingID(d residentTrainingDestination) string {
 
 func (w *World) playerTrainingDestination(id string) (residentTrainingDestination, bool) {
 	if strings.HasPrefix(id, "fishing-training-") && w.fishingTrainingTransport() != nil {
-		for i, r := range TrainingReferences() {
+		for _, d := range trainingDestinations() {
+			r := d.campaignFact()
 			if id == r.ID {
-				return residentTrainingDestination{name: r.Title, campaign: true, stage: i}, true
+				return d, true
 			}
 		}
 	}
@@ -69,6 +73,9 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 		folder := "按等级和地点"
 		if d.stage == 0 {
 			folder = "全自动"
+		}
+		if d.petPair {
+			folder = "双宠练级 / " + folder
 		}
 		return proto.AssistScript{ID: r.ID, Title: r.Title, Category: "练级", Folder: folder, Native: true, GoldBudget: trainingClinicLimit,
 			Purpose: r.Text, Steps: []string{"检查单人状态、记录点和出战宠物", "由练级传送员送往可用练级点", "战后检查人物、战宠和骑宠，按授权回诊后续练"}, Reason: w.playerTrainingBlock(e, d)}
@@ -387,8 +394,23 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", detail)
 		return
 	}
-	if d.campaign && e.char.Level >= d.campaignFact().Until {
+	if d.petPair && w.recoverTrainingPair(e, task) {
+		return
+	}
+	if d.petPair && t.pair != w.selectedTrainingPair(e) {
+		w.pausePlayerAssistTask(e, "双宠阵容已变动，请恢复原骑宠和战宠再继续")
+		return
+	}
+	if d.campaign && w.trainingLevel(e, d) >= d.campaignFact().Until {
+		if d.petPair {
+			w.finishPlayerAssistTask(e, "done", fmt.Sprintf("骑宠 %d 级、战宠 %d 级，双宠均已达标", t.pair.ride.Level, t.pair.battle.Level))
+			return
+		}
 		w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已达到 %d 级", d.campaignFact().Until))
+		return
+	}
+	if t.pairPractice && t.wins >= assistTrainingWins {
+		w.finishPlayerAssistTask(e, "done", "双宠已练十胜，重新评估培养计划")
 		return
 	}
 	if routeDone && t.goal != nil && w.stepAssistGoal(e, task) {

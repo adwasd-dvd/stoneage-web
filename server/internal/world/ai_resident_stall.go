@@ -283,7 +283,11 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 		}
 	}
 
-	if campaign, ok := w.playerTrainingDestination(trainingCampaignID); ok {
+	id := trainingCampaignID
+	if e.char.Level >= MaxLevel {
+		id = petTrainingID
+	}
+	if campaign, ok := w.playerTrainingDestination(id); ok {
 		entry := w.playerTrainingEntry(e, campaign)
 		facts.AssistChecks = append(facts.AssistChecks, proto.AssistScript{
 			ID: entry.ID, Title: entry.Title, Purpose: entry.Purpose, Reason: entry.Reason, Ticket: entry.Ticket,

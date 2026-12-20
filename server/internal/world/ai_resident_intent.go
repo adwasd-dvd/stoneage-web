@@ -42,11 +42,12 @@ type residentIntent struct {
 
 type residentBid struct {
 	marefiaCost     int
-	bagOnly         bool   // A training bag remedy never authorizes selling pets or opening a stall.
-	questSeconds    int    // World-only estimate for the selected native quest.
-	marefiaLeg      string // Live departure only.
-	practiceFeather *Item  // Only the carried ticket selected by this live bid.
-	trainee         *Pet   // Live MM bid only. Re-evaluate after reload or pet replacement.
+	bagOnly         bool         // A training bag remedy never authorizes selling pets or opening a stall.
+	questSeconds    int          // World-only estimate for the selected native quest.
+	marefiaLeg      string       // Live departure only.
+	practiceFeather *Item        // Only the carried ticket selected by this live bid.
+	trainingPets    trainingPair // Live offer only. Re-evaluate the pair after reload.
+	trainee         *Pet         // Live MM bid only. Re-evaluate after reload or pet replacement.
 	blessing        *petBlessing
 	shinzoStorage   *shinzoStorageTrip
 	shinzoSavings   int
@@ -1049,6 +1050,18 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		choices = append(choices, residentChoice{"pet", reason, rate})
 	}
+	pairBid := false
+	if trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0 && w.residentPairPractice(e) {
+		offer := residentChoice{"pet", "到渔村传送点带练当前骑宠和战宠，十胜后再评估", 3.5}
+		i := slices.IndexFunc(choices, func(c residentChoice) bool { return c.goal == "pet" })
+		if i < 0 {
+			choices = append(choices, offer)
+			pairBid = true
+		} else if choices[i].value < offer.value {
+			choices[i] = offer
+			pairBid = true
+		}
+	}
 	// Fusion is another way to get a pet (#584): it takes the pet goal when
 	// it is worth more than catching or practice right now.
 	fusionBid := false
@@ -1112,6 +1125,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "pet" && fusionBid {
 			bid.Script = residentFusionScript.ID
+		} else if choice.goal == "pet" && pairBid {
+			bid.Script = petTrainingID
+			bid.trainingPets = w.selectedTrainingPair(e)
 		} else if choice.goal == "pet" && trainee != nil {
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {

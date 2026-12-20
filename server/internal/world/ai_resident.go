@@ -1571,6 +1571,13 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepResidentScript(e)
 		}
 	case "pet":
+		if bid.Script == petTrainingID {
+			if bid.trainingPets != w.selectedTrainingPair(e) || !w.residentPairPractice(e) || !w.startResidentPetTraining(e) {
+				return false
+			}
+			e.assistTask.training.pairPractice = true
+			return true
+		}
 		if bid.trainee != nil {
 			if bid.marefiaLeg != "" {
 				return bid.Script == "" && w.takeResidentMarefiaLeg(e, bid)

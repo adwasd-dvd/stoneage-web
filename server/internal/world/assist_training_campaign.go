@@ -3,22 +3,23 @@ package world
 const trainingCampaignID = "fishing-training-140"
 
 func (w *World) trainingCampaignStop(e *entity, d residentTrainingDestination) trainingTransportStop {
+	level := w.trainingLevel(e, d)
 	var chosen trainingTransportStop
 	for i, stop := range trainingTransportStops {
-		if d.stage != 0 && d.stage != i+1 || isResident(e) && d.stage == 0 && e.char.Level > stop.level+32 {
+		if d.stage != 0 && d.stage != i+1 || isResident(e) && d.stage == 0 && level > stop.level+32 {
 			continue
 		}
-		if stop.level > e.char.Level {
+		if stop.level > level {
 			break
 		}
 		if landing, ok := w.trainingTransportLanding(stop); ok && w.trainingTransportBlock(e, landing) == "" {
 			if isResident(e) && !w.residentTrainingSpotSafe(e, w.trainingTransportArea(landing)) {
 				continue
 			}
-			if isResident(e) && chosen.floor != 0 {
-				gap := min(12, e.char.Level/3)
+			if isResident(e) && !d.petPair && chosen.floor != 0 {
+				gap := min(12, level/3)
 				// Retiring a low-yield zone sooner matters late in the curve.
-				if e.char.Level >= 110 {
+				if level >= 110 {
 					gap = 7
 				}
 				mob := w.residentAreaMonsterLevel(e, w.trainingTransportArea(landing))
@@ -26,14 +27,14 @@ func (w *World) trainingCampaignStop(e *entity, d residentTrainingDestination) t
 				// an unlocked, safe stop close to our own level. Do not jump
 				// to a much stronger group just to retire a slow route.
 				maxGap, minYield := 18, 5
-				if e.char.Level >= 114 && mob <= e.char.Level+8 {
+				if level >= 114 && mob <= level+8 {
 					maxGap, minYield = 12, 50
 				}
-				if mob > e.char.Level-gap && w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(chosen), maxGap, minYield) {
+				if mob > level-gap && w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(chosen), maxGap, minYield) {
 					continue
 				}
 			}
-			if task := e.assistTask; isResident(e) && task != nil && task.training != nil && task.training.avoid == stop.encounter && task.training.avoidLevel == e.char.Level && w.now().Before(task.training.avoidUntil) {
+			if task := e.assistTask; isResident(e) && task != nil && task.training != nil && task.training.avoid == stop.encounter && task.training.avoidLevel == level && w.now().Before(task.training.avoidUntil) {
 				continue
 			}
 			chosen = landing
@@ -59,7 +60,16 @@ func (w *World) trainingCampaignAtStop(e *entity) bool {
 }
 
 func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (trainingTransportStop, string) {
-	if e.char.Level >= 140 {
+	level := w.trainingLevel(e, d)
+	if d.petPair {
+		if why := w.trainingPairBlock(e, d.campaignFact().Until); why != "" {
+			return trainingTransportStop{}, why
+		}
+		if level >= MaxLevel {
+			return trainingTransportStop{}, "两只宠物已满级"
+		}
+	}
+	if level >= 140 {
 		return trainingTransportStop{}, "角色已经达到 140 级"
 	}
 	if e.party != nil {
@@ -80,7 +90,7 @@ func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (
 	}
 	if d.stage > 0 {
 		fact := d.campaignFact()
-		if e.char.Level < fact.Level || e.char.Level >= fact.Until {
+		if level < fact.Level || level >= fact.Until {
 			return trainingTransportStop{}, "当前等级不在本段范围，请选择对应等级或全自动。"
 		}
 		stop, ok := w.trainingTransportLanding(trainingTransportStops[d.stage-1])
@@ -92,7 +102,7 @@ func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (
 		}
 	}
 	stop := w.trainingCampaignStop(e, d)
-	if stop.floor == 0 || e.char.Level >= stop.level+22 && (!isResident(e) || !w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(stop), 20, 1)) {
+	if stop.floor == 0 || level >= stop.level+22 && (d.petPair || !isResident(e) || !w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(stop), 20, 1)) {
 		return trainingTransportStop{}, noTrainingSpot
 	}
 	return stop, ""
