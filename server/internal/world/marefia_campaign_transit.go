@@ -2,6 +2,8 @@ package world
 
 import (
 	"fmt"
+	"time"
+
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
@@ -49,6 +51,9 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	capVisit := m.Level == m.LimitLevel && m.Level == 70
 	if !capVisit && !fordStage(e, m) {
 		return false
+	}
+	if m.LimitLevel >= 65 && e.floor == fishingVillage && w.stoneCampaignBow(e) {
+		return true
 	}
 	c := w.fishingResidentCircuit()
 	r := e.aiActor.resident
@@ -128,7 +133,7 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 			return w.returnHome(e)
 		}
 	}
-	if e.floor != fishingVillage || w.freeBagSlots(e) < 3 {
+	if e.floor != fishingVillage || w.freeBagSlots(e) < 2 {
 		return false
 	}
 	at, bag := *e, *e.inv
@@ -160,7 +165,7 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 				break
 			}
 		}
-		if target.slot(&at) < 0 {
+		if target.slot(&at) < 0 || w.freeBagSlots(&at) < 1 {
 			return false
 		}
 		cost += o.good.price
@@ -176,6 +181,13 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		expected = trip.leg
 	}
 	if pet, leg := w.residentMarefiaLeg(&at); pet != m || leg != expected {
+		// Do not switch to a different trainee on the way out of the
+		// clinic just because the projected route is still cooling down.
+		if w.now().Before(r.lastScriptUntil) && m.LimitLevel >= 65 {
+			e.aiActor.goal = "MM 专训 · 等待核验下一段行程"
+			e.aiActor.nextStep = w.now().Add(3 * time.Second)
+			return true
+		}
 		return false
 	}
 	key := fmt.Sprintf("travel:mm-%d-%d-%d", m.Level, m.LimitLevel, first.good.def.ID)
