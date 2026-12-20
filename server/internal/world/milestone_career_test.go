@@ -15,7 +15,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -100,6 +102,14 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 	if e == nil || w.selectedTrainingPair(e).level() != 140 || e.eventDone(4) {
 		t.Fatal("initial formation or quest state")
 	}
+	if stage == 3 {
+		probe := &guardianObservation{Client: e.client, actor: e}
+		e.client = probe
+		defer func() {
+			fmt.Printf("GUARDIAN %s seen=%d offered=%d mixed=%d solo=%d escape=%d loss=%d hits=%d lethal=%d attempts=%d caught=%d\n",
+				source, probe.seen, probe.offered, probe.mixed, probe.seen-probe.mixed, probe.escape, probe.loss, probe.hits, probe.lethal, probe.attempts, probe.caught)
+		}()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
@@ -173,14 +183,7 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 			if e.char.Trans > 0 {
 				stamp("after")
 			}
-			id := ""
-			if r.script != nil {
-				id = r.script.script.ID
-			}
-			if e.assistTask != nil {
-				id, _ = e.assistTask.identity()
-			}
-			key := fmt.Sprintf("f=%d run=%s goal=%s done=%t/%d t=%d lv=%d", e.floor, id, p.goal, e.eventDone(4), caves, e.char.Trans, e.char.Level)
+			key := fmt.Sprintf("f=%d script=%t assist=%t done=%t/%d t=%d lv=%d", e.floor, r.script != nil, e.assistTask != nil, e.eventDone(4), caves, e.char.Trans, e.char.Level)
 			end = markers["adult"] && (stage == 1 || markers["four"] && (stage == 2 || markers["after"]))
 			last = key
 		})
@@ -192,4 +195,85 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 		}
 	}
 	t.Fatal("no completion within observation window", last)
+}
+
+// Count delivered battle events without predicting the random damage roll or
+// touching decisions. Count a battle once, even with two earth guardians.
+type guardianObservation struct {
+	Client
+	actor                                                              *entity
+	targets                                                            map[int]bool
+	slot                                                               int
+	seen, offered, mixed, escape, loss, hits, lethal, attempts, caught int
+}
+
+func (o *guardianObservation) Send(m proto.Message) {
+	o.Client.Send(m)
+	switch v := m.(type) {
+	case *proto.BattleStart:
+		o.targets = nil
+		e := o.actor
+		if !v.Wild || e.fight == nil || e.char.Trans != 0 || !e.eventDone(4) || residentMissingRebirthGuardian(e) != 693 {
+			return
+		}
+		for _, event := range transNeedEvents {
+			if !e.eventDone(event) {
+				return
+			}
+		}
+		o.slot = v.MySlot
+		enemies := 0
+		offered := false
+		for _, f := range v.Fighters {
+			if f.Slot/battle.SideOffset == o.slot/battle.SideOffset {
+				continue
+			}
+			enemies++
+			enemy := e.fight.b.F[f.Slot]
+			if enemy == nil || enemy.Seed == nil || enemy.Seed.TempNo != 693 {
+				continue
+			}
+			if o.targets == nil {
+				o.targets = make(map[int]bool)
+			}
+			o.targets[f.Slot] = true
+			offered = offered || !f.CaptureDenied
+		}
+		if o.targets != nil {
+			o.seen++
+			if offered {
+				o.offered++
+			}
+			if enemies > 1 {
+				o.mixed++
+			}
+		}
+	case *proto.BattleTurn:
+		for _, ev := range v.Events {
+			if !o.targets[ev.Target] {
+				continue
+			}
+			if ev.Kind == string(battle.Capture) && ev.Actor == o.slot {
+				o.attempts++
+				if ev.OK {
+					o.caught++
+				}
+			} else if ev.Damage > 0 && (ev.Actor == o.slot || ev.Actor == o.slot+5) {
+				o.hits++
+				if ev.Dead || ev.Fly != 0 || ev.HP <= 0 {
+					o.lethal++
+				}
+			}
+		}
+	case *proto.BattleEnd:
+		if o.targets != nil {
+			switch v.Result {
+			case "lose":
+				o.loss++
+			case "escape":
+				o.escape++
+			}
+		}
+		o.targets = nil
+	}
 }

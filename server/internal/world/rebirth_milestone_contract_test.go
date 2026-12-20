@@ -61,6 +61,14 @@ func TestRebirthMilestoneWestGate(t *testing.T) {
 		check(true)
 		e.party = nil
 		step := check(false)
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		plan, approach, reason := w.playerRebirthApproach(e)
+		if plan.ID != "rebirth-travel" || reason != "" || approach.Blocked != "" ||
+			approach.Target.Action != "gate" || approach.Target.At != step.Target.At || approach.Target.To != 300 {
+			t.Errorf("character approach bypassed the free gate: plan=%s step=%+v reason=%s", plan.ID, approach, reason)
+		}
 		if activityReply(step, 0, &npcWindow{seq: seqWarpMan, buttons: BtnYesNo, cost: 1}) != 0 {
 			t.Error("paid gate must never be accepted")
 		}
@@ -107,6 +115,17 @@ func TestRebirthMilestoneReservation(t *testing.T) {
 			e.pets.Pets[i] = pet
 		}
 		e.pets.Battle = 0
+		e.setEventDone(4)
+		if !w.reserveMilestonePetSlot(e) {
+			t.Error("must leave room before the cave rewards arrive")
+		}
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		if !w.reserveMilestonePetSlot(e) {
+			t.Error("expected reservation with every prerequisite")
+		}
+		e.clearEvent(4)
 		if w.reserveMilestonePetSlot(e) {
 			t.Error("before rite")
 		}
@@ -134,9 +153,6 @@ func TestRebirthMilestoneReservation(t *testing.T) {
 			t.Error("later rebirth")
 		}
 		e.char.Trans = 0
-		for _, event := range transNeedEvents {
-			e.setEventDone(event)
-		}
 		if !w.reserveMilestonePetSlot(e) {
 			t.Error("missing first guardian reservation")
 			return
