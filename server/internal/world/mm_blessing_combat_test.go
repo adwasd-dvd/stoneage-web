@@ -107,3 +107,17 @@ func TestMMVillageSmallRation(t *testing.T) {
 		})
 	})
 }
+
+func TestMMHuntReserve(t *testing.T) {
+	for _, c := range []struct {
+		doses, bottles int
+		spirit         bool
+		want           int
+	}{
+		{0, 0, true, 6}, {1, 0, true, 6}, {2, 0, true, 10}, {0, 1, true, 10}, {1, 2, false, 6}, {6, 0, false, 10},
+	} {
+		if got := mmHuntReserve(c.doses, c.bottles, c.spirit); got != c.want {
+			t.Errorf("%+v got %d", c, got)
+		}
+	}
+}

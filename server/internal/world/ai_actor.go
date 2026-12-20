@@ -1341,6 +1341,10 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	mmGuard := adaptivePvE && protected < 0 && target >= 0 && w.mmBlessingFight(e, ft)
+	// Only support the designated escort at its active stone site. Escape,
+	// capture and the normal finish decision have priority over extra aid.
+	mmHunt := adaptivePvE && protected < 0 && target >= 0 && enemies >= 2 &&
+		p.mmTarget != nil && p.mmBinding.resolve(e) == p.mmTarget && w.petAt(e, ft.pet) == p.mmTarget && w.mmHunterGuard(e, ft)
 	if mmGuard {
 		// Focus a dangerous front-row opponent while the veteran is exposed.
 		for _, foe := range ft.b.F {
@@ -1447,7 +1451,7 @@ func (w *World) aiBattleCommands(e *entity) {
 				if protectGoldBaby || guardian >= 0 {
 					command = battle.Command{Kind: battle.Guard, Target: -1}
 				}
-			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard); recovery != nil {
+			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || mmHunt && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
 				command = *recovery
 			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
 				command = *recovery

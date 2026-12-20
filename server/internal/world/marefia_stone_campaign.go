@@ -402,11 +402,25 @@ func (w *World) stoneCampaignBow(e *entity) bool {
 // A full-strength escort can still exhaust all MP in the first few
 // encounters. Buy ordinary energy medicine only when a healing spirit
 // can use it, retaining the fare and room for loot.
+// A paid hunt needs space for three native drops, a ticket and a
+// necklace. Keep a sixth slot free. Once stocked for two treatments,
+// restore the usual ten-slot reserve rather than buying to capacity.
+func mmHuntReserve(doses, bottles int, hasSpirit bool) int {
+	if doses < 2 && (!hasSpirit || bottles == 0) {
+		return 6
+	}
+	return 10
+}
+
 func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
+	reserve := mmHuntReserve(w.kelDoses(e), trainingBottles(w, e), w.residentHasHealingSpirit(e))
 	if m := w.stoneCampaignPet(e); m != nil && w.fordVeteran(e, m) != nil && w.residentDiscretionaryGold(e) > 15000 && w.kelDoses(e) < 6 {
-		o := w.campSupplyReserve(e, m, 10)
+		o := w.campSupplyReserve(e, m, reserve)
 		if o.shop != nil {
 			o.count = min(6-w.kelDoses(e), o.count)
+			if reserve < 10 {
+				o.count = min(o.count, 2-w.kelDoses(e))
+			}
 			if o.count > 0 {
 				return o
 			}
@@ -420,7 +434,7 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 	if m := w.stoneCampaignPet(e); m != nil && w.stoneCampaignTarget(e, m).Item == 19627 && e.aiActor.mmTarget != nil {
 		bottles = 6
 	}
-	need := min(bottles-trainingBottles(w, e), w.freeBagSlots(e)-10)
+	need := min(bottles-trainingBottles(w, e), w.freeBagSlots(e)-reserve)
 	if need <= 0 || budget <= 0 {
 		return residentSupplyPurchase{}
 	}
