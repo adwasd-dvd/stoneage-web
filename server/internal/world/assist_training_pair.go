@@ -58,8 +58,14 @@ func (w *World) trainingPairBlock(e *entity, until int, trio bool) string {
 	if trio && w.petLoyalty(e, pair.ride) < residentSafeBattleLoyalty {
 		return "骑宠忠诚度不足，请先照料"
 	}
-	if w.rideRequirements(e, pair.ride, !trio) != "ok" || learnRide(e) < until {
+	if why := w.rideRequirements(e, pair.ride, !trio); why != "ok" {
+		if trio {
+			return "请检查当前骑乘资格和课程，重新上骑需要忠诚度 100"
+		}
 		return "请检查骑乘资格、课程和骑宠忠诚度（需要 100）"
+	}
+	if learnRide(e) < until {
+		return fmt.Sprintf("请先完成可骑乘 %d 级骑宠的课程", until)
 	}
 	if w.petLoyalty(e, pair.battle) < residentSafeBattleLoyalty {
 		return "战宠忠诚度不足，请先照料"

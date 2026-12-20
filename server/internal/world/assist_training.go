@@ -406,13 +406,13 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	if d.campaign && w.trainingLevel(e, d) >= d.campaignFact().Until {
+		detail := fmt.Sprintf("已达到 %d 级", d.campaignFact().Until)
 		if d.trio {
-			w.finishPlayerAssistTask(e, "done", fmt.Sprintf("人物 %d 级、骑宠 %d 级、战宠 %d 级，三者均已达标", e.char.Level, t.pair.ride.Level, t.pair.battle.Level))
+			detail = fmt.Sprintf("人物 %d 级、骑宠 %d 级、战宠 %d 级，三者均已达标", e.char.Level, t.pair.ride.Level, t.pair.battle.Level)
 		} else if d.petPair {
-			w.finishPlayerAssistTask(e, "done", fmt.Sprintf("骑宠 %d 级、战宠 %d 级，双宠均已达标", t.pair.ride.Level, t.pair.battle.Level))
-			return
+			detail = fmt.Sprintf("骑宠 %d 级、战宠 %d 级，双宠均已达标", t.pair.ride.Level, t.pair.battle.Level)
 		}
-		w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已达到 %d 级", d.campaignFact().Until))
+		w.finishPlayerAssistTask(e, "done", detail)
 		return
 	}
 	if t.pairPractice && t.wins >= assistTrainingWins {

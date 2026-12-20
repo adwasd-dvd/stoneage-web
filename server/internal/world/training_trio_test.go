@@ -46,7 +46,8 @@ func TestTrioPlayer(t *testing.T) {
 	c := newChar(t, db, "trio-player", h.Floor, h.X, h.Y)
 	c.Hometown, c.Elder, c.Level, c.Charm, c.Sprite = 1, -1, 1, 100, 100080
 	id := int(c.ID)
-	w.Enter(c, &fakeClient{})
+	client := &fakeClient{}
+	w.Enter(c, client)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -101,6 +102,15 @@ func TestTrioPlayer(t *testing.T) {
 		w.stepPlayerAssistTraining(e, task)
 		if task.state != "done" || !strings.Contains(task.detail, "20/10/16") || !strings.Contains(task.detail, "三者均已达标") {
 			t.Error(task.state, task.detail)
+		}
+		completions := 0
+		for _, message := range client.take() {
+			if m, ok := message.(*proto.AssistTaskStatus); ok && m.State == "done" {
+				completions++
+			}
+		}
+		if completions != 1 || e.assistTask != nil {
+			t.Errorf("got %d completion messages, active=%v", completions, e.assistTask != nil)
 		}
 	})
 }
