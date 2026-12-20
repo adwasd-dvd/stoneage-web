@@ -64,6 +64,9 @@ func (w *World) stepMMSocketTrip(e *entity) bool {
 		return false
 	}
 	s := trip.hunt
+	if w.stoneCampaignPet(e) != nil {
+		return false // Continue the batch before using the recorded return.
+	}
 	if !s.ready(w, e) || !s.needsGrowth(e) || !e.eventDone(69) || !e.eventDone(70) {
 		return false
 	}

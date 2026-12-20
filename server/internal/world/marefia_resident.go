@@ -74,6 +74,7 @@ func (w *World) socketResidentMarefia(e *entity) bool {
 		return false
 	}
 	before := w.countItem(e, stone)
+	trainee, bag := w.stoneCampaignPet(e), *e.inv
 	w.face(e, n)
 	w.talkNPC(e, n)
 	defer func() { e.window = nil }()
@@ -87,6 +88,10 @@ func (w *World) socketResidentMarefia(e *entity) bool {
 		return false
 	}
 	e.aiActor.goal = "用多余的灵石镶嵌项链"
+	if trainee != nil {
+		e.aiActor.goal = "满石专训 · 镶嵌成长项链"
+		w.rejectStoneRoll(e, trainee, stone, bag)
+	}
 	w.recordAIProfile(e.aiActor, "宠物成长", e.aiActor.goal)
 	w.saveAIActor(e)
 	return true
@@ -97,7 +102,7 @@ func (w *World) marefiaSocketStone(e, n *entity) int {
 	_, b, _, _, ok := w.exSelect(e, n, 0)
 	cost, _ := data.ArgField(b, "DelItem")
 	stone, quantity, valid := exFixedItem(cost)
-	if !ok || !valid || quantity != 1 || stone < 19625 || stone > 19628 || w.countItem(e, stone) < 2 || w.residentProtectedItem(w.game.Items[stone]) {
+	if !ok || !valid || quantity != 1 || stone < 19625 || stone > 19628 || w.countItem(e, stone) < 2 && w.stoneCampaignPet(e) == nil || w.residentProtectedItem(w.game.Items[stone]) {
 		return 0
 	}
 	if typ, _ := data.ArgField(b, "TYPE"); typ != "ACCEPT" {
