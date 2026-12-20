@@ -1087,6 +1087,67 @@ console.log(JSON.stringify(rows.map(p => plannerCards(p).find(c => c.includes("�
         self.assertIn("带线索请求 5 次，模型选中 4 次", full)
         self.assertIn("引擎派发 3 次，实付 2 次，原步骤推进 1 次", full)
 
+    def test_planner_personal_flight_stages(self):
+        import subprocess
+
+        def line(requests, replies, dispatched, paid, advanced):
+            own = dict(requests=requests, replies=replies, dispatched=dispatched,
+                       paid=paid, advanced=advanced, private="secret")
+            return dict(calls=requests, dispatched=dispatched, changed=0, completed=0,
+                        flights_paid=paid, flights_advanced=advanced, personal_flights=own)
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]
+
+        paid = line(1, 1, 1, 1, 0)
+        done = line(1, 1, 1, 1, 1)
+        own = done["personal_flights"]
+        forum = dict(own, promoted=1)
+        both = dict(done, calls=2, dispatched=2, flights_paid=2, flights_advanced=2, forum_flights=forum)
+        legacy = dict(both, forum_flights=dict(paid=1, advanced=1, promoted=1))
+        del legacy["personal_flights"]
+        self.assertIsNone(aggregate(legacy)["personal_flight_stages"])
+        for bad in (None, {}, dict(own, requests=True), dict(own, replies="1"), dict(own, dispatched=-1),
+                    dict(own, paid=0), dict(own, advanced=2), dict(own, requests=3)):
+            with self.subTest(bad=bad):
+                result = aggregate(dict(both, personal_flights=bad))
+                self.assertIsNone(result["personal_flight_stages"])
+                self.assertEqual(result["forum_flight_stages"]["advanced"], 1)
+
+        # Two sources can appear in a request, but cannot claim the same
+        # selection or ticket. Legacy forum payments still count as payments.
+        shared = dict(done, forum_flights=dict(line(1, 0, 0, 0, 0)["personal_flights"], promoted=0))
+        self.assertEqual(aggregate(shared)["personal_flight_stages"]["advanced"], 1)
+        self.assertEqual(aggregate(shared)["forum_flight_stages"]["replies"], 0)
+        for bad in (dict(done, forum_flights=forum), dict(done, forum_flights=legacy["forum_flights"]),
+                    dict(both, flights_advanced=1), dict(done, flights_advanced=0),
+                    dict(line(1, 1, 0, 0, 0), forum_flights=dict(own, dispatched=0, paid=0, advanced=0, promoted=0))):
+            self.assertIsNone(aggregate(bad)["personal_flight_stages"])
+
+        selected = line(1, 1, 0, 0, 0)
+        mixed = aggregate(legacy, line(1, 0, 0, 0, 0), selected, line(1, 1, 1, 0, 0), paid, both)
+        self.assertEqual(mixed["personal_flight_stages"],
+                         dict(lines=5, requests=5, replies=4, dispatched=3, paid=2, advanced=1))
+        self.assertEqual(mixed["forum_flight_stages"]["lines"], 1)
+        self.assertEqual(mixed["forum_flights"], dict(lines=2, paid=2, advanced=2, promoted=2))
+        self.assertNotIn("secret", json.dumps(mixed))
+
+        node, prelude = self.planner_card_prelude()
+        rows = [aggregate(legacy), aggregate(line(0, 0, 0, 0, 0)), aggregate(selected), aggregate(paid), mixed]
+        script = prelude + "const rows = " + json.dumps(rows) + """
+console.log(JSON.stringify(rows.map(p => plannerCards(p).find(c => c.includes("本人经验补票决策")))));
+"""
+        old, zero, reply, pending, full = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIsNone(old)
+        self.assertIn("暂无请求样本", zero)
+        self.assertIn("模型选中 1 次", reply)
+        self.assertIn("引擎派发 0 次", reply)
+        self.assertIn("实付 1 次，原步骤推进 0 次", pending)
+        self.assertIn("覆盖 5/6 条线路", full)
+        self.assertIn("带线索请求 5 次，模型选中 4 次", full)
+        self.assertIn("引擎派发 3 次，实付 2 次，原步骤推进 1 次", full)
+        self.assertNotIn("攻略升级", full)
+
     def planner_card_prelude(self):
         import re
         import shutil

@@ -1551,33 +1551,55 @@ def planner_totals(reported, line_count):
         counts = {k: sum(row[k] for row in timeouts) for k in phases}
         total["timeout_reasons"] = dict(lines=len(timeouts), timeout=sum(counts.values()), **counts)
     outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
-    # A forum receipt is a subset of direct orders on the same line.
-    # Go omits an all-zero forum_flights. Older builds also omit it.
+    # Go omits all-zero evidence groups. Older builds also omit them.
     flights = [m for m in models if valid(m, ("flights_paid", "flights_advanced"))
                and m["flights_advanced"] <= m["flights_paid"]]
-    forum = []
-    stages = []
     stage_keys = ("requests", "replies", "dispatched", "paid", "advanced")
+
+    def payments_fit(m, paid, advanced):
+        return (advanced <= paid <= m["flights_paid"]
+                and 0 <= m["flights_advanced"] - advanced <= m["flights_paid"] - paid)
+
+    def stages_fit(m, *groups):
+        # A request can carry several offers, but only one reply can be
+        # selected. The remaining orders must fit the remaining dispatches.
+        replies = sum(g["replies"] for g in groups)
+        dispatched = sum(g["dispatched"] for g in groups)
+        paid = sum(g["paid"] for g in groups)
+        advanced = sum(g["advanced"] for g in groups)
+        return (payments_fit(m, paid, advanced)
+                and all(g["paid"] <= g["dispatched"] <= g["replies"] <= g["requests"] <= m["calls"]
+                        for g in groups)
+                and m["flights_paid"] - paid <= m["dispatched"] - dispatched <= m["calls"] - replies)
+
+    forum, forum_stages, personal_stages = [], [], []
     other_paid = other_advanced = 0
     for m in flights:
-        f = m.get("forum_flights")
-        if (valid(f, ("paid", "advanced", "promoted"))
-                and f["promoted"] <= f["advanced"] <= f["paid"] <= m["flights_paid"]
-                and 0 <= m["flights_advanced"] - f["advanced"] <= m["flights_paid"] - f["paid"]):
+        f, p = m.get("forum_flights"), m.get("personal_flights")
+        # Older forum receipts start at payment. Preserve that coverage
+        # separately, without inferring personal evidence from the difference.
+        receipt = (valid(f, ("paid", "advanced", "promoted")) and f["promoted"] <= f["advanced"]
+                   and payments_fit(m, f["paid"], f["advanced"]))
+        if receipt:
             forum.append(f)
-            # Missing forum detail cannot establish a non-forum order.
             other_paid += m["flights_paid"] - f["paid"]
             other_advanced += m["flights_advanced"] - f["advanced"]
-            # Older forum receipts start at payment. Keep a separate cohort
-            # so their payments never get paired with another line's offers.
-            if (valid(f, stage_keys)
-                    and f["paid"] <= f["dispatched"] <= f["replies"] <= f["requests"] <= m["calls"]
-                    and m["flights_paid"] - f["paid"] <= m["dispatched"] - f["dispatched"]
-                    <= m["calls"] - f["replies"]):
-                stages.append(f)
-    total["forum_flight_stages"] = dict(lines=len(stages), **{
-        k: sum(f[k] for f in stages) for k in stage_keys
-    }) if stages else None
+        has_forum = receipt and valid(f, stage_keys) and stages_fit(m, f)
+        has_personal = valid(p, stage_keys) and stages_fit(m, p)
+        if has_personal and receipt:
+            if has_forum:
+                if not stages_fit(m, f, p):
+                    continue  # Conflicting sources cannot establish either decision chain.
+            elif not payments_fit(m, f["paid"] + p["paid"], f["advanced"] + p["advanced"]):
+                continue
+        if has_forum:
+            forum_stages.append(f)
+        if has_personal:
+            personal_stages.append(p)
+    for key, rows in (("forum_flight_stages", forum_stages), ("personal_flight_stages", personal_stages)):
+        total[key] = dict(lines=len(rows), **{
+            k: sum(row[k] for row in rows) for k in stage_keys
+        }) if rows else None
     total["other_flights"] = dict(lines=len(forum), paid=other_paid, advanced=other_advanced) if forum else None
     total["flights"] = dict(lines=len(flights), paid=sum(m["flights_paid"] for m in flights),
                             advanced=sum(m["flights_advanced"] for m in flights)) if flights else None
