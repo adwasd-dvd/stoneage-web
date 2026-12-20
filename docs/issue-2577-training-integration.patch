@@ -1,0 +1,547 @@
+diff --git a/server/internal/world/assist_training_pair.go b/server/internal/world/assist_training_pair.go
+--- a/server/internal/world/assist_training_pair.go
++++ b/server/internal/world/assist_training_pair.go
+@@ -28,6 +28,10 @@
+ }
+ 
+ func (w *World) trainingLevel(e *entity, d residentTrainingDestination) int {
++	if d.goals != nil {
++		level, _ := d.goals.next(e)
++		return level
++	}
+ 	if d.petPair {
+ 		lv := w.selectedTrainingPair(e).level()
+ 		if d.trio {
+@@ -90,7 +94,7 @@
+ 
+ func (e *entity) trainingPets() bool {
+ 	t := e.assistTask
+-	return t != nil && t.state == "running" && t.training != nil && t.training.destination.petPair
++	return t != nil && t.state == "running" && t.training != nil && (t.training.destination.petPair || t.training.destination.goals.hasPets())
+ }
+ 
+ func (w *World) startResidentPetTraining(e *entity) bool {
+diff --git a/server/internal/world/assist_training.go b/server/internal/world/assist_training.go
+--- a/server/internal/world/assist_training.go
++++ b/server/internal/world/assist_training.go
+@@ -73,6 +73,17 @@
+ 		folder := "按等级和地点"
+ 		if d.stage == 0 {
+ 			folder = "全自动"
++			if !d.petPair && !isResident(e) {
++				reason := ""
++				if e.party != nil {
++					reason = "请先离队"
++				} else if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
++					reason = "请从渔村、村长家或练级点开始"
++				}
++				return proto.AssistScript{ID: r.ID, Title: r.Title, Category: "练级", Folder: folder, Native: true,
++					GoldBudget: trainingClinicLimit, Purpose: r.Text, Reason: reason,
++					Steps: []string{"选择人物和宠物目标", "按未达标对象当前等级选区", "回诊续练，全部达标后停止"}}
++			}
+ 		}
+ 		if d.petPair {
+ 			if d.trio {
+@@ -398,6 +409,9 @@
+ 		w.finishPlayerAssistTask(e, "done", detail)
+ 		return
+ 	}
++	if d.goals != nil && w.stepTrainingGoals(e, d.goals) {
++		return
++	}
+ 	if d.petPair && w.recoverTrainingPair(e, task) {
+ 		return
+ 	}
+@@ -416,7 +430,7 @@
+ 		return
+ 	}
+ 	if t.pairPractice && t.wins >= assistTrainingWins {
+-		w.finishPlayerAssistTask(e, "done", "双宠已练十胜，重新评估培养计划")
++		w.finishPlayerAssistTask(e, "done", "宠物已练十胜，重新评估培养计划")
+ 		return
+ 	}
+ 	if routeDone && t.goal != nil && w.stepAssistGoal(e, task) {
+diff --git a/server/internal/world/assist_training_cycle.go b/server/internal/world/assist_training_cycle.go
+--- a/server/internal/world/assist_training_cycle.go
++++ b/server/internal/world/assist_training_cycle.go
+@@ -36,6 +36,9 @@
+ 		msg = fmt.Sprintf("%s · 目标 %d 级 · 魅力 %d · 骑宠 %d 级 %d/%d 忠诚 %d · 战宠 %d 级 %d/%d 忠诚 %d", stop.name, t.destination.campaignFact().Until, w.stats(e).Charm, a.Level, a.HP, w.petMaxHP(a), w.petLoyalty(e, a), b.Level, b.HP, w.petMaxHP(b), w.petLoyalty(e, b))
+ 	} else if pet := w.petAt(e, e.pets.Battle); pet != nil && !pet.Away {
+ 		msg += fmt.Sprintf(" · 战宠体力 %d/%d，忠诚 %d", pet.HP, w.petMaxHP(pet), w.petLoyalty(e, pet))
++	}
++	if g := t.destination.goals; g != nil {
++		msg = stop.name + " · " + g.progress(e)
+ 	}
+ 	if !isResident(e) && t.budget > 0 {
+ 		msg += fmt.Sprintf(" · 剩余诊费额度 %d", t.budget)
+@@ -307,6 +310,10 @@
+ // Keep the spare for a failed native recall with a protected item. No
+ // consuming player items, freight, quest tickets or a different village.
+ func (w *World) returnFromTraining(e *entity) {
++	if !isResident(e) && w.elderPos(e).Floor != fishingElderHouse {
++		w.pausePlayerAssistTask(e, "记录点不在渔村，请自行回渔村或村长家后继续")
++		return
++	}
+ 	_, block := w.checkReturnHome(e)
+ 	visitor := w.trainingOrigin(e) != 0
+ 	if (visitor || block == returnHomeProtectedItem) && isResident(e) && e.party == nil && !w.automaticWarpBlocked(e) && !w.residentTrainingFeatherHazard(e) {
+diff --git a/server/internal/world/assist_training_campaign.go b/server/internal/world/assist_training_campaign.go
+--- a/server/internal/world/assist_training_campaign.go
++++ b/server/internal/world/assist_training_campaign.go
+@@ -72,6 +72,9 @@
+ 			return trainingTransportStop{}, "两只宠物已满级"
+ 		}
+ 	}
++	if d.goals != nil && level >= MaxLevel {
++		return trainingTransportStop{}, "所选对象均已达到目标等级"
++	}
+ 	if level >= 140 {
+ 		return trainingTransportStop{}, "角色已经达到 140 级"
+ 	}
+@@ -82,7 +85,7 @@
+ 		return trainingTransportStop{}, "此世界没有渔村练级传送员。"
+ 	}
+ 	visitor := d.stage == 0 && w.trainingOrigin(e) != 0
+-	if !visitor && w.elderPos(e).Floor != fishingElderHouse {
++	if !visitor && (d.goals == nil || isResident(e)) && w.elderPos(e).Floor != fishingElderHouse {
+ 		return trainingTransportStop{}, "请在渔村村长家设置记录点，供升级后自动换区。"
+ 	}
+ 	if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
+diff --git a/server/internal/world/training_catalog.go b/server/internal/world/training_catalog.go
+--- a/server/internal/world/training_catalog.go
++++ b/server/internal/world/training_catalog.go
+@@ -36,7 +36,7 @@
+ }
+ 
+ func fullTraining() TrainingFact {
+-	return TrainingFact{trainingCampaignID, "渔村传送练级 1–140", "单人在渔村村长家设记录点，按等级自动换区，未完成成人礼可跳过受限地点，140 级结束。可用记录点免费回村，羽毛备用。玩家可授权回诊，自选宠物和装备。", 1, 140}
++	return TrainingFact{trainingCampaignID, "渔村自选练级", "单人可在渔村或村长家从当前等级开始。勾选练人、单宠、多宠或人宠同练，分别设目标，按未达标者的最低等级选区。所选宠物轮换出战，无须满级带队或骑乘。等级和成人礼仍限制传送。按需授权回诊，记录点不在渔村时请自行回村。可按体腕耐敏比例分配人物升级点，默认关闭，使用已有点数须另行确认。", 1, MaxLevel}
+ }
+ 
+ func TrainingReferences() []TrainingFact {
+@@ -110,11 +110,16 @@
+ }
+ 
+ func trainingHint(q string) (residentGuideExcerpt, bool) {
+-	if q == "人宠同练" || q == "三者同练" || q == "自动人宠同练" {
++	switch q {
++	case "人物练级", "练人", "练宠", "单宠", "单宠练级", "多宠", "多宠练级", "自动练宠", "人宠同练", "自动人宠同练", "自动加点", "自选练级":
++		r := fullTraining()
++		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
++	}
++	if q == "三者同练" {
+ 		r := residentTrainingDestination{trio: true}.campaignFact()
+ 		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
+ 	}
+-	if q == "练宠" || q == "双宠练级" || q == "自动练宠" {
++	if q == "双宠练级" {
+ 		r := residentTrainingDestination{petPair: true}.campaignFact()
+ 		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
+ 	}
+diff --git a/server/internal/world/ai_resident_training_route.go b/server/internal/world/ai_resident_training_route.go
+--- a/server/internal/world/ai_resident_training_route.go
++++ b/server/internal/world/ai_resident_training_route.go
+@@ -157,6 +157,7 @@
+ 	script       *activities.NativeRoute
+ 	craft        *assistCraftRecipe
+ 	campaign     bool
++	goals        *trainingGoals
+ 	petPair      bool
+ 	trio         bool
+ 	stage        int
+diff --git a/server/internal/world/assist_tasks.go b/server/internal/world/assist_tasks.go
+--- a/server/internal/world/assist_tasks.go
++++ b/server/internal/world/assist_tasks.go
+@@ -928,6 +928,19 @@
+ 		}
+ 	}
+ 	if training {
++		if command.TrainGoals != nil || command.TrainStats != nil || command.TrainSaved != 0 {
++			if command.ID != trainingCampaignID || !destination.campaign || planned != nil || goal != nil {
++				return nil, task.rejectStart(e, assistReasonUnavailable, "请从自选练级入口配置目标")
++			}
++			g, why := w.bindTrainingGoals(e, command)
++			if why != "" {
++				return nil, task.rejectStart(e, assistReasonUnavailable, why)
++			}
++			destination.goals = g
++			if _, why := w.trainingCampaignPlan(e, destination); why != "" {
++				return nil, task.rejectStart(e, assistReasonUnavailable, why)
++			}
++		}
+ 		// A native campaign has no imported script preflight. Validate the
+ 		// entire trio before taking control, including on roster readmission.
+ 		if destination.trio {
+diff --git a/server/internal/world/ai_resident_intent.go b/server/internal/world/ai_resident_intent.go
+--- a/server/internal/world/ai_resident_intent.go
++++ b/server/internal/world/ai_resident_intent.go
+@@ -42,10 +42,11 @@
+ 
+ type residentBid struct {
+ 	marefiaCost     int
+-	bagOnly         bool         // A training bag remedy never authorizes selling pets or opening a stall.
+-	questSeconds    int          // World-only estimate for the selected native quest.
+-	marefiaLeg      string       // Live departure only.
+-	practiceFeather *Item        // Only the carried ticket selected by this live bid.
++	bagOnly         bool   // A training bag remedy never authorizes selling pets or opening a stall.
++	questSeconds    int    // World-only estimate for the selected native quest.
++	marefiaLeg      string // Live departure only.
++	practiceFeather *Item  // Only the carried ticket selected by this live bid.
++	practiceGoals   [PetSlots]*Pet
+ 	trainingPets    trainingPair // Live offer only. Re-evaluate the pair after reload.
+ 	trainee         *Pet         // Live MM bid only. Re-evaluate after reload or pet replacement.
+ 	blessing        *petBlessing
+@@ -1051,9 +1052,17 @@
+ 		choices = append(choices, residentChoice{"pet", reason, rate})
+ 	}
+ 	pairBid := false
+-	if trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0 && w.residentPairPractice(e) {
++	freePractice := trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0
++	var practiceGoals [PetSlots]*Pet
++	fixedPair := freePractice && w.residentPairPractice(e)
++	if freePractice && !fixedPair {
++		practiceGoals, _ = w.residentPracticeGoals(e)
++	}
++	if fixedPair || practiceGoals != [PetSlots]*Pet{} {
+ 		offer := residentChoice{"pet", "到渔村传送点带练当前骑宠和战宠，十胜后再评估", 3.5}
+-		if e.char.Level < MaxLevel {
++		if !fixedPair {
++			offer.reason = "从当前等级带练未达标的自养宠物，十胜后再评估"
++		} else if e.char.Level < MaxLevel {
+ 			offer.reason = "按人物和双宠的最低等级共同练级，达标后再评估"
+ 		}
+ 		i := slices.IndexFunc(choices, func(c residentChoice) bool { return c.goal == "pet" })
+@@ -1128,6 +1137,8 @@
+ 		}
+ 		if choice.goal == "pet" && fusionBid {
+ 			bid.Script = residentFusionScript.ID
++		} else if choice.goal == "pet" && pairBid && !fixedPair {
++			bid.Script, bid.practiceGoals = trainingCampaignID, practiceGoals
+ 		} else if choice.goal == "pet" && pairBid {
+ 			bid.Script = petTrainingID
+ 			if e.char.Level < MaxLevel {
+diff --git a/server/internal/world/ai_resident.go b/server/internal/world/ai_resident.go
+--- a/server/internal/world/ai_resident.go
++++ b/server/internal/world/ai_resident.go
+@@ -1587,6 +1587,14 @@
+ 			return w.stepResidentScript(e)
+ 		}
+ 	case "pet":
++		if bid.Script == trainingCampaignID {
++			pets, cmd := w.residentPracticeGoals(e)
++			if pets == [PetSlots]*Pet{} || pets != bid.practiceGoals || !w.startResidentSharedGoal(e, cmd, "渔村自选练级", nil) {
++				return false
++			}
++			e.assistTask.training.pairPractice = true
++			return true
++		}
+ 		if bid.Script == trioTrainingID {
+ 			return e.char.Level < MaxLevel && bid.trainingPets == w.selectedTrainingPair(e) && w.residentPairPractice(e) && w.startResidentSharedAssist(e, trioTrainingID, "人物与双宠同练")
+ 		}
+diff --git a/server/internal/world/fight.go b/server/internal/world/fight.go
+--- a/server/internal/world/fight.go
++++ b/server/internal/world/fight.go
+@@ -1480,6 +1480,10 @@
+ 		c.Points += w.Rules.LevelUpPoints
+ 		if e.aiActor != nil && e.aiActor.resident != nil {
+ 			w.distributeResidentPoints(e, w.Rules.LevelUpPoints, c.Level)
++		} else if task := e.assistTask; task != nil && task.state == "running" && task.training != nil {
++			if g := task.training.destination.goals; g != nil && g.weights != [4]int{} && c.Level <= g.target[0] {
++				g.pending += w.Rules.LevelUpPoints
++			}
+ 		}
+ 	}
+ 	c.Charm = min(100, c.Charm+ups*CharmPerLevel)
+diff --git a/AI-DEVELOPMENT.md b/AI-DEVELOPMENT.md
+--- a/AI-DEVELOPMENT.md
++++ b/AI-DEVELOPMENT.md
+@@ -88,11 +88,15 @@
+ 
+ 启动时核对窗口列出的羽毛、机票、材料、宠物或石币上限。任务中途需要重新授权交通道具时，点「继续」确认本次使用。取消保持道具未授权，已经手动到达下一段时仍可按实际进度继续。停止后重新选择同一脚本，服务端会从角色当前的原生任务阶段判断下一步。
+ 
++**渔村自选练级**　在渔村或村长家单人打开辅助的练级目录。从当前等级起练，无须回到 1 级。只勾人物就只看人物目标。只勾一只或多只宠物就练宠，可同时勾选人物。每个目标单独填写，例如人物 48 到 55 级，宠物 2 从 7 到 15 级，宠物 4 从 9 到 20 级。脚本按未达标对象的最低等级选择已解锁区域，优先让等级最低的目标宠物出战，直到所有目标达标。这里的目标决定脚本何时停止，正常参战仍会分得经验。
++
++所选宠物无需骑乘。要练当前骑宠请先下骑。更换目标宠物后请恢复原宠或重新配置。回诊沿用诊费授权，回村记录不在渔村时需要手动返回。可选攻敏、体攻、均衡或体腕耐敏自定比例。默认手动加点，自动模式只分配本次人物达标前升级所得，另行确认才能使用已有点数。职业上限不变。手选分段、原双宠脚本仍可在对应目录查看。
++
+ | 想做的事 | 目录任务 ID |
+ | --- | --- |
+-| 渔村传送练级 1–140 | `fishing-training-140` |
+-| 人宠同练 1–140 | `fishing-training-trio-140` |
+-| 双宠练级 1–140 | `fishing-training-pets-140` |
++| 渔村自选练级（人物、单宠、多宠、人宠同练） | `fishing-training-140` |
++| 旧版固定骑宠、战宠与人物同练 | `fishing-training-trio-140` |
++| 旧版满级人物带骑宠和战宠 | `fishing-training-pets-140` |
+ | 练到下一档就停 | `fishing-training-zone-<遇敌区编号>` |
+ | 成人礼／五兄弟之谜 | `quest:adult-rite`／`quest:five-brothers` |
+ | 四大精灵洞窟连做 | `quest:elemental-caves` |
+diff --git a/server/cmd/saserver/client_compat/assist.js b/server/cmd/saserver/client_compat/assist.js
+--- a/server/cmd/saserver/client_compat/assist.js
++++ b/server/cmd/saserver/client_compat/assist.js
+@@ -310,6 +310,81 @@
+   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+   parent.append(node);
+   return node;
++}
++
++// Keep the form across catalog refreshes. Recheck its roster before sending.
++function rosterKey({ status, pets }) {
++  return JSON.stringify([status?.name, status?.level, pets?.ride,
++    (pets?.pets ?? []).map(p => [p.slot, p.sprite, p.name, p.freeName, p.level, p.trans])]);
++}
++
++export function trainingEditor(details) {
++  const root = document.createElement("fieldset");
++  element("legend", "自选练级目标", root);
++  element("div", "勾选任意组合，按当前等级开始。宠物按等级从低到高轮换出战。", root);
++  const subjects = [];
++  const add = (index, name, level) => {
++    const row = element("div", "", root);
++    const label = element("label", "", row);
++    const box = element("input", "", label, { type: "checkbox" });
++    element("span", name + " Lv." + level + " → ", label);
++    const target = element("input", "", row, { type: "number", min: 1, max: 140, step: 1, "aria-label": name + "目标等级" });
++    target.style.width = "5em";
++    box.disabled = level >= 140;
++    box.checked = index === 0 && !box.disabled;
++    target.value = index ? Math.min(140, level + 10) : 140;
++    target.disabled = !box.checked;
++    box.onchange = () => { target.disabled = !box.checked; refresh(); };
++    subjects.push({ index, level, box, target });
++  };
++  add(0, "人物", details.status?.level ?? 0);
++  for (const p of details.pets?.pets ?? []) add(p.slot + 1, "宠物 " + (p.slot + 1) + " · " + (p.freeName || p.name), p.level);
++  const stats = element("div", "", root);
++  const mode = element("select", "", stats, { "aria-label": "人物升级加点" });
++  for (const [value, title] of [["", "手动加点"], ["0,1,0,1", "攻敏"], ["1,1,0,0", "体攻"], ["1,1,1,1", "均衡"], ["custom", "自定比例"]]) {
++    element("option", title, mode, { value });
++  }
++  const ratios = element("div", "", stats);
++  const fields = ["体", "腕", "耐", "敏"].map(name => {
++    const field = element("input", "", element("label", name, ratios), { type: "number", min: 0, max: 100, step: 1, value: 1 });
++    field.style.width = "4em";
++    return field;
++  });
++  const label = element("label", "", stats);
++  const saved = element("input", "", label, { type: "checkbox" });
++  element("span", "同时分配已有点数（另行确认）", label);
++  const refresh = () => {
++    stats.hidden = !subjects[0].box.checked;
++    ratios.hidden = mode.value !== "custom";
++    label.hidden = !mode.value;
++    if (stats.hidden || label.hidden) saved.checked = false;
++  };
++  mode.onchange = refresh;
++  refresh();
++  const key = rosterKey(details);
++  return { key, root, read(current) {
++    if (rosterKey(current) !== key) throw new Error("等级或宠物已变化，请重新选择目标");
++    const trainGoals = Array(6).fill(0);
++    for (const { index, level, box, target } of subjects) {
++      if (!box.checked) continue;
++      const n = Number(target.value);
++      if (!Number.isInteger(n) || n <= level || n > 140) throw new Error("目标等级须高于当前等级且不超过 140");
++      trainGoals[index] = n;
++    }
++    if (!trainGoals.some(Boolean)) throw new Error("请勾选人物或至少一只宠物");
++    const cmd = { trainGoals };
++    if (trainGoals[0] && mode.value) {
++      const weights = mode.value === "custom" ? fields.map(f => Number(f.value)) : mode.value.split(",").map(Number);
++      if (weights.some(n => !Number.isInteger(n) || n < 0 || n > 100) || !weights.some(Boolean)) throw new Error("请输入至少一个正权重，范围 0 至 100");
++      cmd.trainStats = weights;
++      const points = current.status?.points ?? 0;
++      if (saved.checked && points > 0) {
++        if (!confirm("确认同时分配现有 " + points + " 点？体腕耐敏比例为 " + weights.join("∶") + "，不能撤销。")) return null;
++        cmd.trainSaved = points;
++      }
++    }
++    return cmd;
++  }};
+ }
+ 
+ // The inventory starts after nine equipment slots. Use one-based labels
+@@ -1325,6 +1400,8 @@
+   const score = new Map();
+   return entries.filter((entry) => {
+     if (view) {
++      if (!terms.length && !folder && view.use !== "all" && entry.id !== view.selected &&
++          /^fishing-training-(?:pets-|trio-)?(?:140|zone-\d+)$/.test(entry.id) && entry.id !== "fishing-training-140") return false;
+       if (view.source && scriptSource(entry.id) !== view.source) return false;
+       // An explicit source excludes native extensions. Keep their original
+       // walks visible instead of showing neither route under STW.
+@@ -2127,6 +2204,10 @@
+   // may start anyway after the player confirms. Returns the command sent.
+   startNative(chosen, fill = false) {
+     if (!chosen) return null;
++    const custom = chosen.id === "fishing-training-140";
++    if (custom && !this.trainingForm) throw new Error("请打开自选练级并确认目标");
++    const training = custom ? this.trainingForm.read(this.host.details()) : {};
++    if (!training) return null;
+     const gaps = scriptGapView(chosen);
+     const order = fill ? gaps.fill : null;
+     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
+@@ -2230,7 +2311,7 @@
+       : chosen.id === "quest:hero-water-stone"
+         ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
+         : chosen.id.startsWith("fishing-training-")
+-        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会主动换装或购买羽毛。${chosen.id.includes("-trio-") || chosen.id.includes("-pets-") ? "带练锁定两只原宠，落马或倒宠请手动恢复阵容。" : "原有换宠设置仍生效。"}取消后仍可练级，缺少回复手段时暂停。`
++        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会主动换装或购买羽毛。${chosen.id.includes("-trio-") || chosen.id.includes("-pets-") ? "带练锁定两只原宠，落马或倒宠请手动恢复阵容。" : training.trainGoals?.slice(1).some(Boolean) ? "按选择轮换出战，宠物被替换时暂停。" : "原有换宠设置仍生效。"}取消后仍可练级，缺少回复手段时暂停。`
+         : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
+     const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
+       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
+@@ -2242,6 +2323,7 @@
+     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
+     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
+     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
++    Object.assign(command, training);
+     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
+     else if (chosen.reason) command.startAnyway = true;
+     this.host.controlTask(command);
+@@ -2590,6 +2672,13 @@
+     const origin = this.sourceOrigin();
+     if (chosen) {
+       element("strong", scriptLabel(chosen), this.catalogDetails);
++      if (chosen.id === "fishing-training-140") {
++        const details = this.host.details();
++        if (this.trainingForm?.key !== rosterKey(details)) this.trainingForm = trainingEditor(details);
++        this.catalogDetails.append(this.trainingForm.root);
++      } else {
++        this.trainingForm = null;
++      }
+       if (chosen.products?.length) {
+         const products = chosen.products.map(p => p.name + "（#" + p.id + "）").join("、");
+         element("div", "目标产物：" + products, this.catalogDetails);
+diff --git a/server/cmd/saserver/client_compat/guide.js b/server/cmd/saserver/client_compat/guide.js
+--- a/server/cmd/saserver/client_compat/guide.js
++++ b/server/cmd/saserver/client_compat/guide.js
+@@ -115,6 +115,10 @@
+ export function filterGameGuide(rows, query) {
+   const normalized = query.normalize("NFKC").trim().toLowerCase();
+   const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
++  if (/^(?:练级|自动练级|自选练级|人物练级|练人|自动加点|单宠|多宠|单宠练级|多宠练级|练宠|自动练宠|人宠同练|自动人宠同练)$/u.test(compact)) {
++    const entry = rows.find(r => r.script === "fishing-training-140");
++    if (entry) return [entry];
++  }
+   if (/^(?:人宠同练|三者同练|自动人宠同练)$/u.test(compact)) return rows.filter(r => r.trioTraining);
+   const trio = /^(\d{1,3})级(?:人宠同练|去哪人宠同练|三者同练)$/u.exec(compact);
+   if (trio) {
+diff --git a/proto/messages.json b/proto/messages.json
+--- a/proto/messages.json
++++ b/proto/messages.json
+@@ -64,7 +64,7 @@
+     "AssistCatalogReq": [["checkSeq", "int"]],
+     "AssistPartyRecruit": [["action", "string"], ["count", "int"], ["purpose", "string"], ["residentId", "int"]],
+     "AssistHelp": [["pauseId", "string"], ["previewId", "string"]],
+-    "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"], ["step", "int"], ["routeHash", "string"], ["guardToken", "string?"]],
++    "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"], ["step", "int"], ["routeHash", "string"], ["guardToken", "string?"], ["trainGoals", "int[]?"], ["trainStats", "int[]?"], ["trainSaved", "int?"]],
+     "SetFlags": [["flags", "int"]],
+     "CardExchange": [],
+     "CardDelete": [["index", "int"]],
+diff --git a/server/internal/proto/messages_gen.go b/server/internal/proto/messages_gen.go
+--- a/server/internal/proto/messages_gen.go
++++ b/server/internal/proto/messages_gen.go
+@@ -481,6 +481,9 @@
+ 	Step           int    `json:"step,omitempty"`
+ 	RouteHash      string `json:"routeHash,omitempty"`
+ 	GuardToken     string `json:"guardToken,omitempty"`
++	TrainGoals     []int  `json:"trainGoals,omitempty"`
++	TrainStats     []int  `json:"trainStats,omitempty"`
++	TrainSaved     int    `json:"trainSaved,omitempty"`
+ }
+ 
+ func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
+diff --git a/client/src/proto.gen.ts b/client/src/proto.gen.ts
+--- a/client/src/proto.gen.ts
++++ b/client/src/proto.gen.ts
+@@ -37,7 +37,7 @@
+ export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; checkSeq: number; }
+ export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
+ export interface C2SAssistHelp { t: "AssistHelp"; pauseId: string; previewId: string; }
+-export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; }
++export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; trainGoals?: number[]; trainStats?: number[]; trainSaved?: number; }
+ export interface C2SSetFlags { t: "SetFlags"; flags: number; }
+ export interface C2SCardExchange { t: "CardExchange"; }
+ export interface C2SCardDelete { t: "CardDelete"; index: number; }
+diff --git a/server/cmd/saserver/client_compat/guide.test.mjs b/server/cmd/saserver/client_compat/guide.test.mjs
+--- a/server/cmd/saserver/client_compat/guide.test.mjs
++++ b/server/cmd/saserver/client_compat/guide.test.mjs
+@@ -237,7 +237,10 @@
+ test("joint training has a separate full course and a stage for the lowest level", () => {
+   const rows = gameGuideRows(doc);
+   const find = q => filterGameGuide(rows, q).map(r => r.script);
+-  assert.equal(find("人宠同练").length, 18);
++  assert.equal(find("三者同练").length, 18);
++  for (const q of ["人宠同练", "练人", "自动加点", "单宠练级", "多宠练级"]) {
++    assert.deepEqual(find(q), ["fishing-training-140"]);
++  }
+   assert.deepEqual(find("1级三者同练"), ["fishing-training-trio-140", "fishing-training-trio-zone-28"]);
+   assert.deepEqual(find("125级人宠同练"), ["fishing-training-trio-140", "fishing-training-trio-zone-878"]);
+   assert.match(filterGameGuide(rows, "70级人宠同练")[1].text, /成人礼/);
+@@ -248,7 +251,8 @@
+ test("pet routes follow the lower pet level separately from character training", () => {
+   const rows = gameGuideRows(doc);
+   const find = q => filterGameGuide(rows, q).map(r => r.script);
+-  assert.equal(find("练宠").length, 18);
++  assert.deepEqual(find("练宠"), ["fishing-training-140"]);
++  assert.equal(find("双宠练级").length, 18);
+   assert.deepEqual(find("1级练宠"), ["fishing-training-pets-140", "fishing-training-pets-zone-28"]);
+   assert.deepEqual(find("139级去哪练宠"), ["fishing-training-pets-140", "fishing-training-pets-zone-880"]);
+   assert.deepEqual(find("140级练宠"), []);
+diff --git a/server/cmd/saserver/client_compat/assist.test.mjs b/server/cmd/saserver/client_compat/assist.test.mjs
+--- a/server/cmd/saserver/client_compat/assist.test.mjs
++++ b/server/cmd/saserver/client_compat/assist.test.mjs
+@@ -5,8 +5,54 @@
+ import { pathToFileURL } from "node:url";
+ 
+ const modules = process.env.STONEAGE_ASSIST_MODULES;
+-const { manualGateHint, rebirthChoices, relatedScriptChoices, materialSourceChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
++const { trainingEditor, manualGateHint, rebirthChoices, relatedScriptChoices, materialSourceChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+ const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
++
++test("custom training binds goals by slot and asks separately for saved points", () => {
++  const before = { document: globalThis.document, confirm: globalThis.confirm };
++  const nodes = [];
++  globalThis.document = { createElement(tag) {
++    const n = { tag, style: {}, setAttribute(k, v) { this[k] = String(v); }, append() {} };
++    nodes.push(n);
++    return n;
++  } };
++  try {
++    const details = { status: { level: 48, points: 7 }, pets: { pets: [
++      { slot: 3, name: "甲", level: 9 }, { slot: 1, name: "乙", level: 7 },
++    ] } };
++    const editor = trainingEditor(details);
++    const [human, a, b, saved] = nodes.filter(n => n.type === "checkbox");
++    const [level, pa, pb, vit, str, tgh, dex] = nodes.filter(n => n.type === "number");
++    const mode = nodes.find(n => n.tag === "select");
++    const toggle = (n, checked) => { n.checked = checked; n.onchange?.(); };
++    level.value = "55";
++    assert.deepEqual(editor.read(details), { trainGoals: [55, 0, 0, 0, 0, 0] });
++    toggle(human, false);
++    assert.throws(() => editor.read(details), /勾选/);
++    toggle(a, true);
++    pa.value = "20";
++    assert.deepEqual(editor.read(details).trainGoals, [0, 0, 0, 0, 20, 0]);
++    toggle(b, true);
++    pb.value = "15";
++    assert.deepEqual(editor.read(details).trainGoals, [0, 0, 15, 0, 20, 0]);
++    toggle(human, true);
++    mode.value = "custom";
++    mode.onchange();
++    [vit.value, str.value, tgh.value, dex.value] = ["2", "3", "0", "1"];
++    assert.deepEqual(editor.read(details), { trainGoals: [55, 0, 15, 0, 20, 0], trainStats: [2, 3, 0, 1] });
++    saved.checked = true;
++    globalThis.confirm = () => false;
++    assert.equal(editor.read(details), null);
++    globalThis.confirm = () => true;
++    assert.equal(editor.read(details).trainSaved, 7);
++    pa.value = "9";
++    assert.throws(() => editor.read(details), /目标等级/);
++    details.pets.pets[0].name = "丙";
++    assert.throws(() => editor.read(details), /已变化/);
++  } finally {
++    Object.assign(globalThis, before);
++  }
++});
+ 
+ test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
+   const actor = { slot: 0, name: "队长", hp: 45 };
