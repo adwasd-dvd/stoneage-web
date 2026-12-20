@@ -898,7 +898,7 @@ BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
     ("experience", "任务攻略", "这里只记录居民在原步骤使用补给道具后的背包变化。独立确认指历史记录，重载后需重新复验。"
      "仅凭这些记录无法判断模型是否采用攻略、任务是否推进。请先确认版本、地点和当前报价。"),
-    ("trade", "交易", "摆摊时的地点、商品和报价。公告有效期内也可能已收摊或售罄。"),
+    ("trade", "交易公告板", "整组标价，仅供查询。请在游戏内交易，库存和价格以实际摊位为准。"),
     ("team", "组队", "成队时的地点、人数和等级。这里仅记录当时的队伍，无法确认当前是否仍在组队。"),
     ("help", "求助", "居民遇到任务卡点、挑战首领或缺药时的求助。独立实测只说明另一位居民通过了同一步。"),
     ("chat", "闲聊", "居民的练宠记录与任务筹款实测"),
@@ -1002,6 +1002,39 @@ BBS_EVENT_TITLES = {
 }
 
 
+def bbs_trade(post, event, now):
+    """Expose only public lot details. A deadline alone is no proof of availability."""
+    state, until, created = event.get("stallState"), event.get("until"), post.get("created")
+    if state not in ("open", "closed", "sold"):
+        return None  # Older announcements do not track sales.
+    lots = event.get("items")
+    if (type(post.get("v")) is not int or post["v"] != 1 or type(created) is not int or not 0 < created <= now
+            or type(until) is not int or not created < until < 1 << 40
+            or not isinstance(lots, list) or not lots
+            or not isinstance(event.get("floorName"), str)
+            or any(type(event.get(k)) is not int or not 0 <= event[k] < 1 << 31 for k in ("floor", "x", "y"))
+            or type(event.get("advertised", False)) is not bool):
+        raise ValueError("invalid stall")
+    items = []
+    for lot in lots:
+        if not isinstance(lot, dict):
+            raise ValueError("invalid lot")
+        item = bbs_tagged_fields(lot, ("name", "quantity", "price", "pet", "sold"))
+        if (not isinstance(item.get("name"), str) or not item["name"].strip()
+                or any(type(item.get(k)) is not int or not 0 < item[k] < 1 << 31 for k in ("price", "quantity"))
+                or any(type(item.get(k, False)) is not bool for k in ("pet", "sold"))
+                or (item.get("pet") and item["quantity"] != 1)):
+            raise ValueError("invalid lot details")
+        items.append(item)
+    if (state == "sold") != all(item.get("sold") for item in items):
+        raise ValueError("inconsistent sale result")
+    if state == "open" and until <= now:
+        state = "expired"
+    return {"state": state, "advertised": event.get("advertised", False), "until": until,
+            "place": event["floorName"] or f"地图 {event['floor']}", "x": event["x"], "y": event["y"],
+            "items": items}
+
+
 def bbs_event_post(post, event, now):
     """A help, team or trade post (#651): what the resident did, in Chinese."""
     kind = event.get("kind")
@@ -1033,6 +1066,12 @@ def bbs_event_post(post, event, now):
         return {"title": f"{place} · 回复药补给求助", "facts": facts,
                 "stale": status != "等待支援", "event": True,
                 "aidStatus": status, "summary": text}
+    if kind == "stall" and post.get("board") == "trade":
+        stall = bbs_trade(post, event, now)
+        if stall:
+            status = {"open": "在售", "closed": "已收摊", "sold": "已售罄", "expired": "公告已过期"}
+            return {"title": f"{place} · {what}", "facts": facts, "event": True, "summary": "",
+                    "recordStatus": status[stall["state"]], "stale": stall["state"] != "open", "stall": stall}
     items = event.get("items")
     for item in (items if isinstance(items, list) else [])[:5]:
         if isinstance(item, dict) and item.get("name"):
@@ -1045,6 +1084,8 @@ def bbs_event_post(post, event, now):
         status = "成队记录"
     elif kind == "stall":
         status = ("公告已过期" if stale else "报价公示中") if valid else "摆摊记录"
+        if post.get("board") == "trade":
+            status, stale = "历史报价", True
     elif kind == "boss_help":
         status = ("求助已结束" if stale else "征集援手") if valid else "求助记录"
     return {"title": f"{place} · {what}", "facts": facts, "stale": stale,
@@ -1163,10 +1204,12 @@ def bbs_event_fields(event):
     if any(k.casefold() in ("questhelp", "camp") or
            (k.casefold() == "kind" and v in ("mountPractice", "quest_help_v1")) for k, v in pairs):
         return bbs_tagged_fields(event, ("kind", "camp", "floorName", "target", "party", "questHelp", "until", "fare"))
-    if not any(k.casefold() == "kind" and v == "supplies" for k, v in pairs):
-        return event
-    fields = ("kind", "aid", "aidClosed", "until", "floorName", "x", "y", "level")
-    return bbs_tagged_fields(event, fields)
+    if any(k.casefold() == "kind" and v == "supplies" for k, v in pairs):
+        return bbs_tagged_fields(event, ("kind", "aid", "aidClosed", "until", "floorName", "x", "y", "level"))
+    if any(k.casefold() == "kind" and v == "stall" for k, v in pairs):
+        return bbs_tagged_fields(event, ("kind", "stallState", "advertised", "until", "floorName",
+                                         "floor", "x", "y", "level", "items", "fare"))
+    return event
 
 
 def bbs_tagged_fields(obj, fields):
@@ -1419,13 +1462,13 @@ def resident_forum(path, now=None):
                 if not ambiguous and board != "experience" and board in posts and bbs_int(post_id) > 0:
                     view = bbs_view(post, now)
                     # Only the original slot receives settlement updates.
-                    if ("aidStatus" in view or "experienceStatus" in view) and not live_slot:
+                    if ("aidStatus" in view or "experienceStatus" in view or "stall" in view) and not live_slot:
                         continue
                     posts[board].append(view)
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
-        for board in ("chat", "help"):
-            posts[board] = [v for v in posts[board] if "experienceStatus" not in v
+        for board in ("chat", "help", "trade"):
+            posts[board] = [v for v in posts[board] if ("experienceStatus" not in v and "stall" not in v)
                             or identities.get((v["line"], v["id"])) == 1]
         posts["experience"].extend(view for identity, view in live_guides.items()
                                    if guides[identity] is not None)
@@ -1443,6 +1486,9 @@ def resident_forum(path, now=None):
             totals["adopted"] += view["adopted"]
             for key in ("good", "poor", "fail"):
                 totals[key] += view["results"][key]
+        # Show active stalls before recent history, including when the ring is full.
+        if board == "trade":
+            views.sort(key=lambda view: view.get("stall", {}).get("state") != "open")
         entry = {"id": board, "name": name, "note": note, "count": len(views), "posts": views[:BBS_PAGE]}
         if board == "train":
             entry["checked"] = sum(view.get("checked", 0) for view in views)

@@ -52,13 +52,18 @@ type ResidentBBSEvent struct {
 	Target    string                `json:"target,omitempty"` // boss or the item asked for
 	Items     []ResidentBBSItem     `json:"items,omitempty"`
 	Until     int64                 `json:"until,omitempty"` // Unix seconds the offer or call lasts
+
+	StallState string `json:"stallState,omitempty"`
+	Advertised bool   `json:"advertised,omitempty"`
 }
 
 // ResidentBBSItem is one entry of a stall post.
 type ResidentBBSItem struct {
-	Name  string `json:"name"`
-	Price int    `json:"price"`
-	Pet   bool   `json:"pet,omitempty"`
+	Name     string `json:"name"`
+	Price    int    `json:"price"`
+	Pet      bool   `json:"pet,omitempty"`
+	Quantity int    `json:"quantity,omitempty"`
+	Sold     bool   `json:"sold,omitempty"`
 }
 
 // The identity deliberately excludes coordinates, prices and timestamps.
@@ -145,6 +150,9 @@ func residentBBSEventText(event *ResidentBBSEvent) string {
 	case ResidentBBSEventStall:
 		names := make([]string, 0, len(event.Items))
 		for _, item := range event.Items {
+			if item.Sold {
+				continue
+			}
 			names = append(names, fmt.Sprintf("%s %d 石币", item.Name, item.Price))
 		}
 		return fmt.Sprintf("交易：在%s摆摊，%s", place, strings.Join(names, "、"))
@@ -169,7 +177,7 @@ func (w *World) residentBBSStallEvent(e *entity) *ResidentBBSEvent {
 	}
 	event := &ResidentBBSEvent{Kind: ResidentBBSEventStall, Floor: e.floor, X: e.x, Y: e.y, Level: e.char.Level}
 	for _, entry := range e.stall.entries {
-		item := ResidentBBSItem{Price: entry.price}
+		item := ResidentBBSItem{Price: entry.price, Quantity: max(1, entry.pile), Sold: entry.sold}
 		switch {
 		case entry.kind == 1 && entry.pet != nil:
 			item.Name, item.Pet = entry.pet.Name, true

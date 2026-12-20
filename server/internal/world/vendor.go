@@ -42,6 +42,7 @@ type vendorEntry struct {
 
 // vendorStall 是一个摊位（CHAR_WORKSTREETVENDOR 1 / 2 与贩卖清单）。
 type vendorStall struct {
+	ad      *residentStallAd
 	title   string
 	entries []vendorEntry
 	who     *entity // 正在看摊位的买家（CHAR_WORKSTREETVENDOR_WHO）
@@ -214,6 +215,7 @@ func (w *World) vendorEnd(e *entity) {
 		w.sysMsg(b, "店家取消交易", colorYellow)
 		w.broadcastMark(b)
 	}
+	w.closeResidentStallAd(e)
 	e.stall = nil
 	w.broadcastMark(e)
 }
@@ -356,6 +358,7 @@ func (w *World) vendorBuy(b *entity, want []int) {
 		if v.kind == 0 {
 			it := s.inv[v.slot]
 			if it == nil || w.game.Items[it.ID] == nil || it.ID != v.itemID || it.count() != v.pile {
+				w.closeResidentStallAd(s)
 				v.sold = true // 那一格的东西和开张时不一样（照理不会：摆着时不能动道具），这项作废
 				continue
 			}
@@ -372,6 +375,7 @@ func (w *World) vendorBuy(b *entity, want []int) {
 		} else {
 			p := s.pets.Pets[v.slot]
 			if p == nil || p != v.pet || s.pets.Ride == v.slot {
+				w.closeResidentStallAd(s)
 				v.sold = true
 				continue
 			}
@@ -407,6 +411,7 @@ func (w *World) vendorBuy(b *entity, want []int) {
 		}
 	}
 	if bought > 0 {
+		w.updateResidentStallAd(s)
 		for _, x := range [2]*entity{b, s} {
 			w.itemsChanged(x)
 			w.petsChanged(x)

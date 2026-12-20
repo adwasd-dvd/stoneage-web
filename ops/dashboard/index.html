@@ -194,9 +194,19 @@
       </div>
     </section>
     <section id="forum" hidden aria-label="居民论坛">
-      <section class="panel"><div class="panel-head"><div><h2>板块</h2><p id="forum-board-note"></p></div>
+      <section class="panel"><div class="panel-head"><div><h2 id="forum-heading">板块</h2><p id="forum-board-note"></p></div>
         <div class="toggle" id="forum-boards" aria-label="论坛板块"></div></div>
         <p id="forum-totals" class="ov-note"></p>
+        <div id="trade-tools" hidden>
+          <div class="toggle" role="group" aria-label="交易筛选">
+            <button type="button" data-trade="all" aria-pressed="true">全部</button>
+            <button type="button" data-trade="open" aria-pressed="false">在售</button>
+            <button type="button" data-trade="ads" aria-pressed="false">滞销广告</button>
+            <button type="button" data-trade="ended" aria-pressed="false">已结束</button>
+          </div>
+          <input id="trade-search" type="search" placeholder="查商品、宠物、摊主或地图" aria-label="查商品、宠物、摊主或地图">
+          <span id="trade-count" role="status"></span>
+        </div>
         <div id="forum-posts" class="work-list"></div>
       </section>
       <p id="forum-updated" class="ov-note"></p>

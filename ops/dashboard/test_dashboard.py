@@ -1831,7 +1831,7 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
                 ])
             forum = dashboard.resident_forum(path, now)
         self.assertTrue(forum["available"])
-        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "任务攻略", "交易", "组队", "求助", "闲聊"])
+        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "任务攻略", "交易公告板", "组队", "求助", "闲聊"])
         train = forum["boards"][0]
         self.assertEqual((train["count"], [p["id"] for p in train["posts"]]), (2, [3, 1]))
         first, second = train["posts"]
@@ -1963,6 +1963,50 @@ console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(c
                 db.execute("INSERT INTO kv VALUES (?,?)", ("bbs:post:1:help:002", json.dumps(post)))
                 db.commit()
                 self.assertEqual(dashboard.resident_forum(path, 100)["totals"]["posts"], 0)
+
+    def test_resident_forum_trade_announcements(self):
+        lot = dict(name="肉", quantity=3, price=120, internal="private")
+        pet = dict(name="乌力", quantity=1, price=3100, pet=True, sold=True)
+        event = dict(kind="stall", floor=2000, floorName="渔村", x=30, y=20, items=[lot, pet],
+                     stallState="open", advertised=True, until=120, private="private")
+        post = dict(v=1, board="trade", author="private", line=1, id=15, created=90)
+        def render(now=100, **changes):
+            return dashboard.bbs_view(dict(post, event=dict(event, **changes)), now)
+        current = render()
+        self.assertNotIn("private", json.dumps(current))
+        self.assertEqual(current["stall"], dict(state="open", advertised=True, place="渔村", x=30, y=20,
+                                               until=120, items=[dict(name="肉", quantity=3, price=120), pet]))
+        self.assertFalse(current["stale"])
+        self.assertEqual(render(120)["stall"]["state"], "expired")
+        self.assertEqual(render(130, stallState="sold", items=[pet])["recordStatus"], "已售罄")
+        self.assertEqual(render(stallState="closed")["recordStatus"], "已收摊")
+        self.assertEqual(render(stallState=None)["recordStatus"], "历史报价")
+        for changes in (dict(items=[]), dict(items=[pet]), dict(stallState="sold"), dict(advertised=1),
+                        dict(until=90), dict(until=True), dict(x=-1), dict(STALLSTATE="closed"),
+                        *(dict(items=[dict(lot, **patch)]) for patch in
+                          (dict(sold=1), dict(quantity=True), dict(price=0), dict(SOLD=True, sold=False)))):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                render(**changes)
+
+    def test_resident_forum_trade_only_current_slots_and_active_first(self):
+        event = dict(kind="stall", floor=2000, floorName="渔村", x=20, y=30, until=500,
+                     items=[dict(name="肉", price=100, quantity=2)])
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                for seq in range(1, dashboard.BBS_PAGE + 4):
+                    state = "open" if seq <= 3 else "closed"
+                    post = dict(v=1, id=seq, seq=seq, line=1, created=seq, board="trade",
+                                event=dict(event, stallState=state))
+                    # Slot 2 only has a stale copy. Slot 3 has conflicting identities.
+                    for slot in {1: [1], 2: [112], 3: [3, 113]}.get(seq, [seq]):
+                        db.execute("INSERT INTO kv VALUES (?, ?)", (f"bbs:post:1:trade:{slot:03}", json.dumps(post)))
+            forum = dashboard.resident_forum(path, 100)
+        board = next(b for b in forum["boards"] if b["id"] == "trade")
+        self.assertEqual(board["count"], dashboard.BBS_PAGE + 1)
+        self.assertEqual([p["id"] for p in board["posts"] if not p["stale"]], [1])
+        self.assertEqual(board["posts"][0]["id"], 1)
 
     def test_resident_forum_deadlines_are_not_live_offers(self):
         def status(kind, until):
