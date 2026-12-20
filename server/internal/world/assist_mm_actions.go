@@ -62,6 +62,10 @@ func (w *World) mmFly(e *entity, t *playerAssistTask, to int) {
 		id, landing, village = 13066, "0 3400 63 48", "奇喀喀"
 	case 5106:
 		id, landing, village = 13067, "0 5106 20 36", "达那村"
+	case 1400:
+		id, landing, village = 13070, "0 1400 74 104", "卡坦"
+	case 3300:
+		id, landing, village = 13071, "0 3300 69 51", "乌鲁力"
 	default:
 		w.pausePlayerAssistTask(e, "未核对单人羽毛落点，请自行转场")
 		return
@@ -81,7 +85,10 @@ func (w *World) mmFly(e *entity, t *playerAssistTask, to int) {
 	w.itemUse(e, slot, 0)
 	if e.floor != to {
 		w.pausePlayerAssistTask(e, "羽毛未能送达，请核对当前地图")
+		return
 	}
+	t.mm.lastWalk = ""
+	t.hasRoute, t.path = false, nil
 }
 
 func (w *World) stepMMStones(e *entity, t *playerAssistTask) {
@@ -157,9 +164,25 @@ func (w *World) stepMMStones(e *entity, t *playerAssistTask) {
 		w.stepMMHunt(e, t, h)
 		return
 	}
-	for _, h := range mmHunts {
-		if e.floor == h.Floor && h.needsGrowth(e) && e.eventDone(69) && e.eventDone(70) && !w.hasItem(e, h.Item) {
-			w.stepMMHunt(e, t, h)
+	// An earlier quest branch can prevent socketing despite having a
+	// stone. Do not go on collecting when the next exchange is blocked.
+	if e.eventDone(69) && e.eventDone(70) && w.freeBagSlots(e) >= 2 {
+		var best stoneHunt
+		for _, s := range MarefiaStoneReferences() {
+			if w.hasItem(e, s.Item) {
+				w.pausePlayerAssistTask(e, hint)
+				return
+			}
+			h := mmHunts[s.Script]
+			if !h.ready(w, e) || !h.needsGrowth(e) {
+				continue
+			}
+			if h.Floor == e.floor || best.Floor != e.floor && w.importedAssistRoutes[h.Script].script != nil && (best.Item == 0 || m.Alloc[h.stat] < m.Alloc[best.stat]) {
+				best = h
+			}
+		}
+		if best.Item != 0 {
+			w.stepMMHunt(e, t, best)
 			return
 		}
 	}

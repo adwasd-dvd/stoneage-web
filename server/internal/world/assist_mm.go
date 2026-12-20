@@ -279,6 +279,10 @@ func (w *World) stepMMHunt(e *entity, t *playerAssistTask, h stoneHunt) {
 			w.mmLeg(e, t, h.Script, "请先核对"+h.Gate.Village+"出发条件")
 			return
 		}
+		if w.importedAssistRoutes[h.Script].script != nil && h.keeper(w) != nil {
+			w.mmFly(e, t, h.start)
+			return
+		}
 		w.pausePlayerAssistTask(e, "请到"+h.Gate.Village+"或对应猎场继续收集"+h.Name)
 		return
 	}

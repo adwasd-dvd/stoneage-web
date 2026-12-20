@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -300,5 +301,110 @@ func TestPlayerMMNursery(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
+	}
+}
+
+// Replay with the original library, free gates, solo feathers and a strong
+// player. Skip incidental walks' random encounters, not the frog boss.
+func TestPlayerMMGoalJourneys(t *testing.T) {
+	for _, goal := range []string{mmClaim, mmCollect + "earth", mmCollect + "water", mmCollect + "fire", mmCollect + "wind"} {
+		t.Run(goal, func(t *testing.T) {
+			w, db, g := setup(t)
+			loadSealLibrary(t, w, false)
+			c := newChar(t, db, "mm-journey", fishingVillage, 64, 58)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			id := int(c.ID)
+			var task *playerAssistTask
+			var now time.Time
+			h := mmHuntForGoal(goal)
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Level, e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 100, 3500, 3500, 600, 1400
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.setEventDone(4)
+				if goal != mmClaim {
+					m := w.petFromEnemy(g.Battle.Enemies[1479])
+					m.Owner, m.Level, m.LimitLevel = c.ID, 70, 70
+					e.pets.Pets[0] = m
+					e.setEventDone(69)
+					e.setEventDone(70)
+					e.inv[9] = w.newItem(g.Items[19624])
+				}
+				for i, ticket := range []int{13062, 13065, 13071, 13066, 13067, 13070} {
+					e.inv[10+i] = w.newItem(g.Items[ticket])
+				}
+				now = w.now()
+				w.now = func() time.Time { return now }
+				w.Rules.EncounterRate = 0
+				var result assistTaskResult
+				task, result = w.startAssistTask(e, proto.AssistTaskControl{ID: goal})
+				if task == nil {
+					t.Error(result)
+				}
+			})
+			if task == nil {
+				return
+			}
+			for range 32 {
+				var done bool
+				var token string
+				w.Do(func() {
+					e := w.players[id]
+					for range 5000 {
+						current := e.assistTask
+						if current == nil || e.fight != nil || current.state != "running" {
+							break
+						}
+						now = now.Add(300 * time.Millisecond)
+						e.stepTokens = StepBurst
+						if h.Item != 0 && current == task && e.floor == h.Floor {
+							w.Rules.EncounterRate = 1
+						}
+						w.advanceAssistTask(e, current)
+						if task.mm.encounter != nil {
+							break
+						}
+					}
+					switch {
+					case e.fight != nil:
+						for range 100 {
+							if e.fight == nil {
+								break
+							}
+							target, _ := trainingAim(e)
+							if target < 0 {
+								break
+							}
+							e.fight.cmd = &battle.Command{Kind: battle.Attack, Target: target}
+							w.resolveTurn(e.fight.room)
+						}
+					case e.assistTask == task && task.reason == mmConsent:
+						token = task.ticketPrompt
+					case goal == mmClaim && task.state == "done" && e.eventDone(70) && w.hasItem(e, 19624) && hasShinzoMarefia(e):
+						done = true
+					case h.Item != 0 && e.assistTask == task && e.floor == h.Floor && e.x == h.X && e.y == h.Y && task.mm.encounter != nil:
+						w.cancelAssistTask(e, task)
+						done = true
+					default:
+						t.Errorf("stalled on %d (%d,%d), parent=%+v", e.floor, e.x, e.y, task.result())
+						if e.assistTask != nil {
+							t.Errorf("step %s %+v", e.assistTask.start.ID, e.assistTask.result())
+						}
+					}
+				})
+				cl.take()
+				if w.Panics() != 0 {
+					t.Fatal("world panic")
+				}
+				if done || t.Failed() {
+					return
+				}
+				if token != "" {
+					w.AssistTaskControl(id, proto.AssistTaskControl{Action: "mm-confirm", ID: goal, RouteHash: token})
+				}
+			}
+			t.Error("did not finish goal")
+		})
 	}
 }

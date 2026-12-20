@@ -317,9 +317,9 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		case "mm-confirm":
 			if task != nil && task.mm != nil && task.state == "paused" && task.reason == mmConsent && command.ID == task.start.ID && command.RouteHash != "" && command.RouteHash == task.ticketPrompt {
 				task.mm.approved = true
+				defer func() { task.mm.approved = false }()
 				w.resumePlayerAssistTask(e, task, "重新核对目标和消耗")
 				w.stepPlayerAssistTask(e, task)
-				task.mm.approved = false
 			}
 		case "doctor-walk":
 			if task != nil && task.state == "paused" && task.capture != nil && task.capture.approach != nil && task.capture.approach.flight && e.floor == 2000 &&
