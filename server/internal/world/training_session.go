@@ -26,7 +26,7 @@ func (w *World) noteTrainingResult(e *entity, ft *fight, res *proto.BattleEnd, c
 	t := task.training
 	s := &t.session
 	s.earned += credit
-	if res.Result == "win" && ft.b.F[ft.slot].Alive() && credit < w.Rules.BattleGold {
+	if res.Result == "win" && !ft.b.DuelPointBattle && ft.b.F[ft.slot].Alive() && credit < w.Rules.BattleGold {
 		s.capped += w.Rules.BattleGold - credit
 	}
 	if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet != nil && pet.HP <= 0 {
