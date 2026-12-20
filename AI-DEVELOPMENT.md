@@ -91,6 +91,7 @@ go run ./tools/gmsvref -md -src code,go 20613       # 输出 Markdown 表，贴�
 | 想做的事 | 目录任务 ID |
 | --- | --- |
 | 渔村传送练级 1–140 | `fishing-training-140` |
+| 练到下一档就停 | `fishing-training-zone-<遇敌区编号>` |
 | 成人礼／五兄弟之谜 | `quest:adult-rite`／`quest:five-brothers` |
 | 四大精灵洞窟连做 | `quest:elemental-caves` |
 | 精灵王人物转生 | `native-character-rebirth` |
@@ -99,7 +100,18 @@ go run ./tools/gmsvref -md -src code,go 20613       # 输出 Markdown 表，贴�
 
 「常用」可切换自动战斗或快速战斗，开关减少野怪、野外自动恢复和普通野怪自动逃跑。原地等怪使用所在地图的原生遇敌区，主动等怪时恢复正常遇敌判定。需要设置出招、回复来源和阈值时，从侧栏或系统菜单打开「辅助设置」。水灵滋润仍按原生要求在战斗中使用。
 
+#### 渔村单人练级
+
+把记录点设在渔村，离队后打开「练级」。选「全自动」会按当前等级和传送资格重新选区，达到 140 级结束。选「按等级和地点」只跑这一段，达到下一档即结束。问攻略「48级去哪练级」可以查看对应地点。脚本清单和攻略共用[练级传送员的站点表](server/internal/world/training_transport.go)。未完成成人礼时，全自动会跳过要求成人礼的地点。
+
+先设好战宠、骑宠和野外恢复。启动时可选是否让脚本自动回诊，每次启动累计最多支付 10,000 石币，按护士实际收费扣减。取消授权仍可练级。练级脚本不会替玩家购买或消耗羽毛、自动更换装备或重新指定战宠。原有辅助设置仍生效。遇到无法回记录点、无法补足体力等情况，先处理提示再继续。
+
 ### 居民调用
+
+居民执行同一全自动脚本时，可以从其他出生村开始。先在村口练级，赚够去程与回村羽毛费用，再按实际报价购买，保留原记录点。渔村记录点可用时优先免费回村。居民会检查人物和宠物的体力、气力、魅力与忠诚，按持有物、预算和兑换资格补给。危险区和任务资格仍由游戏判定。单个居民启动这个任务不会改变其他居民的目标。
+
+验证时把出生村回程、整段高倍率路线和常规倍率长跑分开记录。设置 `STONEAGE_TRAINING_CAREER=1` 和两套测试数据目录后可运行 `TestTrainingOrigins`、`TestAcceleratedTrainingRoute` 和 `TestPureTrainingCareer`。三项都用同一个虚拟时钟驱动游戏循环。高倍率路线只验证衔接，须另以常规倍率核算练级耗时及开销。
+
 
 居民的服务端决策在 [`chooseResidentIntent`](server/internal/world/ai_resident_intent.go) 根据地图、任务阶段、战力与物品选择当前可执行的行动。[原生任务阶段](server/internal/activities/flows.json) 和 [脚本执行器](server/internal/world/ai_resident_script.go) 负责移动、NPC 交互、战斗和交付。野外遇敌、回复和赶路逃跑也由服务端按现有规则执行。真人的目录 ID 属于已登录角色的控制入口，居民在世界循环内启动规则允许的脚本或子步骤。
 

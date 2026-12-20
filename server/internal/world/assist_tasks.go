@@ -940,6 +940,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 				return nil, task.rejectStart(e, assistReasonUnavailable, "请先离队，关卡仅允许单人通行")
 			}
 		}
+		if destination.campaign && command.ConfirmGold && !isResident(e) {
+			budget = max(0, min(command.GoldLimit, trainingClinicLimit))
+		}
 		if !paidCrossing && destination.script != nil && command.ConfirmGold {
 			budget = destination.script.TravelBudget
 			if playerTrainingFeather(e, destination) > 0 || destination.craft != nil {
@@ -1073,6 +1076,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	if e.aiActor != nil {
 		task.residentFieldRecovery = basicResidentFieldRecovery()
 		task.residentFieldRecovery.setEncounterThresholds(40, 80)
+		if destination.campaign {
+			task.residentFieldRecovery.setEncounterThresholds(85, 95)
+		}
 	}
 	e.assist.stopStationary()
 	task.start = command

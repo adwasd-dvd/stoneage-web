@@ -809,7 +809,7 @@ func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
 	id := int(c.ID)
 	w.Do(func() {
 		e := w.players[id]
-		stop := w.trainingCampaignStop(e)
+		stop := w.trainingCampaignStop(e, residentTrainingDestination{campaign: true})
 		w.placeOnFloor(e, stop.floor, stop.x, stop.y, e.dir)
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})

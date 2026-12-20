@@ -2225,6 +2225,8 @@ export class FieldAssist {
         ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "quest:hero-water-stone"
         ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
+        : chosen.id.startsWith("fishing-training-")
+        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会自动换宠、换装或花钱购买羽毛。取消后仍可练级，缺少回复手段时暂停。`
         : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
     const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`

@@ -1721,6 +1721,10 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 	for i := range min(points, c.Points) {
 		stat := 3
 		switch {
+		case e.soloTraining() != nil:
+			// On the solo circuit there is no party tank. Spend the normal
+			// level grants on endurance and offense before raising speed.
+			stat = [...]int{0, 1, 2, 1, 2, 3}[((level%2)*3+i)%6]
 		case style == "养宠" && level <= 30 && i%3 == 1:
 			stat = 0
 		case style == "冲级" && level <= 30 && i%3 == 1:

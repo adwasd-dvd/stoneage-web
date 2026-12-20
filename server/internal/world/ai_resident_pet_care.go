@@ -272,22 +272,7 @@ func (w *World) stepResidentPetCare(e *entity) bool {
 	if pet == nil {
 		return false
 	}
-	gap := target - w.petLoyalty(e, pet)
-	slot, best := -1, 0
-	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if loyalty := residentPetFoodLoyalty(w.itemDef(e.inv[i])); loyalty > 0 {
-			value := 3*min(loyalty, gap) - max(0, loyalty-gap)
-			if value > best || slot < 0 {
-				slot, best = i, value
-			}
-		}
-	}
-	if slot >= 0 {
-		def, before := w.itemDef(e.inv[slot]), w.petLoyalty(e, pet)
-		w.useRecoveryField(e, e, slot, def, pet)
-		e.aiActor.goal = "喂养宠物"
-		w.recordAIProfile(e.aiActor, "养宠", fmt.Sprintf("给%s用了%s，忠诚 %d → %d", pet.displayName(), def.Name, before, w.petLoyalty(e, pet)))
-		w.saveAIActor(e)
+	if w.feedResidentPet(e, pet, target) {
 		return true
 	}
 	r.nextPetCare = now.Add(30 * time.Second)
@@ -555,4 +540,26 @@ func (w *World) residentCharmTrainingRoute(e *entity) string {
 		}
 	}
 	return ""
+}
+
+func (w *World) feedResidentPet(e *entity, pet *Pet, target int) bool {
+	gap := target - w.petLoyalty(e, pet)
+	slot, best := -1, 0
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if loyalty := residentPetFoodLoyalty(w.itemDef(e.inv[i])); loyalty > 0 {
+			value := 3*min(loyalty, gap) - max(0, loyalty-gap)
+			if value > best || slot < 0 {
+				slot, best = i, value
+			}
+		}
+	}
+	if slot >= 0 {
+		def, before := w.itemDef(e.inv[slot]), w.petLoyalty(e, pet)
+		w.useRecoveryField(e, e, slot, def, pet)
+		e.aiActor.goal = "喂养宠物"
+		w.recordAIProfile(e.aiActor, "养宠", fmt.Sprintf("给%s用了%s，忠诚 %d → %d", pet.displayName(), def.Name, before, w.petLoyalty(e, pet)))
+		w.saveAIActor(e)
+		return true
+	}
+	return false
 }

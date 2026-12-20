@@ -1139,7 +1139,16 @@ func (w *World) endMember(e *entity, win int) string {
 		if res.Result == "lose" {
 			reason = assistReasonBattleLost
 		}
-		w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
+		if t := e.soloTraining(); t != nil && t.retreats < 2 && !ft.room.pvp && ft.room.npc == nil &&
+			ft.room.onEnd == nil && len(ft.room.members) == 1 && ft.room.practiceArea != nil && ft.room.practiceArea.Index == t.area {
+			t.retreats++
+			t.clinic = true
+			t.avoid = t.area
+			t.avoidLevel = e.char.Level
+			t.avoidUntil = w.now().Add(25 * time.Minute)
+		} else {
+			w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
+		}
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
