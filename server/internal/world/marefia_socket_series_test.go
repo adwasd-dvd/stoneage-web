@@ -1,93 +1,110 @@
 package world
 
 import (
-	"math/rand/v2"
+	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"sa/server/internal/data"
 )
 
-// Controlled exchange only. The fixture supplies spare stones and holds
-// unusable necklaces off-actor. Neither service is present in a career.
+// Controlled exchange only. Supply fresh stones and retain rejected
+// necklaces off-actor. The net-positive policy is an experimental control,
+// never used by the resident. Both use the native exchange and item actions.
 func TestMarefiaSocketSeries(t *testing.T) {
-	w, _, g := setup(t)
-	n := findNPC(t, w, "ExChangeMan", "king/event69_7")
-	w.Do(func() {
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Error(err)
-			return
-		}
-		w.EnableAIResidentExpeditions()
-		a := w.aiActors.profiles[aiCompanionProfiles]
-		a.char.Level = 140
-		e := w.placeAIActor(a, n.floor, n.x+1, n.y)
-		for _, flag := range []int{4, 69, 70} {
-			e.setEventDone(flag)
-		}
-		for seed := uint64(1); seed <= 8; seed++ {
-			w.rnd = rand.New(rand.NewPCG(2570, seed))
-			e.inv = &inventory{}
-			e.inv[9] = w.newItem(g.Items[19624])
-			e.pets = parsePets("")
-			m := w.petFromEnemy(g.Battle.Enemies[1479])
-			m.Level, m.LimitLevel, m.Owner = 70, 70, e.char.ID
-			m.Alloc = [4]int{27, 23, 23, 27}
-			if seed%2 == 0 {
-				m.Alloc = [4]int{24, 23, 27, 26}
-			}
-			slot := w.addPet(e, m)
-			var held []*Item
-			draws, uses := 0, 0
-			for _, fact := range MarefiaStoneReferences() {
-				h := mmHunts[fact.Script]
-				for m.Alloc[h.stat] < 50 && draws < 2000 {
-					e.inv[10], e.inv[11] = w.newItem(g.Items[h.Item]), w.newItem(g.Items[h.Item])
-					if !w.socketResidentMarefia(e) || w.countItem(e, h.Item) != 1 {
-						t.Errorf("seed %d socket failed after %d", seed, draws)
-						return
+	g := testWorldGame(t)
+	for seed := uint64(1); seed <= 8; seed++ {
+		for _, policy := range []string{"safe", "net"} {
+			t.Run(fmt.Sprintf("%d/%s", seed, policy), func(t *testing.T) {
+				runStoneTrial(t, g, seed, fishingVillage, 48, 47, func(t *testing.T, w *World, e *entity, m *Pet) {
+					slot, pet, why := journeyPet(e)
+					if why != "" || pet != m {
+						t.Fatal("missing trainee", why)
 					}
-					draws++
-					pos := -1
-					for i, it := range e.inv[data.EquipSlots:] {
-						if it != nil && (it.ID >= 19629 && it.ID <= 19632 || it.ID >= 19672 && it.ID <= 19687) {
-							pos = i + data.EquipSlots
-							break
-						}
-					}
-					if pos < 0 {
-						t.Error("missing NPC reward")
-						return
-					}
-					it := e.inv[pos]
-					before := m.Alloc
-					change := necklaceChange(m, it)
-					if w.feedResidentMarefia(e) {
-						uses++
-						if change.safeGain() <= 0 || e.inv[pos] != nil || parsePets(e.char.Pets).Pets[slot].Alloc != m.Alloc {
-							t.Error("unsafe or unsaved feed")
-							return
-						}
-						for i, v := range before {
-							if m.Alloc[i] != v+change[i] || m.Alloc[i] < v {
-								t.Error("growth mismatch")
-								return
+					gold, initial := e.char.Gold, m.Alloc
+					var held []*Item
+					var spent [4]int
+					draws, uses, losses := 0, 0, 0
+					for m.Alloc != [4]int{50, 50, 50, 50} && draws < 2000 {
+						// Fill one missing stat at a time, revisiting any
+						// shortfalls created by the experimental policy.
+						var h stoneHunt
+						for _, fact := range MarefiaStoneReferences() {
+							candidate := mmHunts[fact.Script]
+							if m.Alloc[candidate.stat] < 50 {
+								h = candidate
+								break
 							}
 						}
-					} else {
-						if change.safeGain() > 0 || m.Alloc != before || it != e.inv[pos] {
-							t.Error("incorrect stop")
+						time.Sleep(time.Second)
+						synctest.Wait()
+						pos := -1
+						w.Do(func() {
+							e.inv[10], e.inv[11] = w.newItem(g.Items[h.Item]), w.newItem(g.Items[h.Item])
+							if !w.socketResidentMarefia(e) || w.countItem(e, h.Item) != 1 {
+								t.Errorf("socket failed after %d", draws)
+								return
+							}
+							draws++
+							spent[h.Item-19625]++
+							for i, it := range e.inv[data.EquipSlots:] {
+								if it != nil && (it.ID >= 19629 && it.ID <= 19632 || it.ID >= 19672 && it.ID <= 19687) {
+									pos = i + data.EquipSlots
+									break
+								}
+							}
+						})
+						if pos < 0 {
+							t.Fatal("missing NPC reward")
+						}
+						time.Sleep(time.Second)
+						synctest.Wait()
+						w.Do(func() {
+							it := e.inv[pos]
+							before := m.Alloc
+							change := necklaceChange(m, it)
+							net := change[0] + change[1] + change[2] + change[3]
+							want := change.safeGain() > 0
+							if policy == "net" && net > 0 && !want {
+								want = true
+								w.itemUse(e, pos, slot+1)
+							} else if w.feedResidentMarefia(e) != want {
+								t.Error("wrong feeding choice")
+								return
+							}
+							if want {
+								uses++
+								if e.inv[pos] != nil || parsePets(e.char.Pets).Pets[slot].Alloc != m.Alloc {
+									t.Error("unsaved feed")
+									return
+								}
+								for i, v := range before {
+									if m.Alloc[i] != v+change[i] || policy == "safe" && m.Alloc[i] < v {
+										t.Error("growth mismatch")
+										return
+									}
+									losses += max(0, v-m.Alloc[i])
+								}
+							} else {
+								if m.Alloc != before || it != e.inv[pos] {
+									t.Error("incorrect stop")
+									return
+								}
+								held = append(held, it)
+								e.inv[pos] = nil
+							}
+						})
+						if t.Failed() {
 							return
 						}
-						held = append(held, it)
-						e.inv[pos] = nil
 					}
-				}
-			}
-			if draws != uses+len(held) || m.Alloc != [4]int{50, 50, 50, 50} || !w.hasItem(e, 19624) {
-				t.Errorf("incomplete seed %d %v", seed, m.Alloc)
-				return
-			}
-			t.Logf("controlled seed=%d draws=%d used=%d held=%d", seed, draws, uses, len(held))
+					if draws != uses+len(held) || m.Alloc != [4]int{50, 50, 50, 50} || !w.hasItem(e, 19624) {
+						t.Fatalf("incomplete %v", m.Alloc)
+					}
+					t.Logf("MM-C seed=%d policy=%s s=%d draws=%d spent=%v used=%d held=%d losses=%d gold_cost=%d feathers=0 deaths=0 acquired=0 growth=%v final=%v", seed, policy, int(w.now().Sub(w.started).Seconds()), draws, spent, uses, len(held), losses, gold-e.char.Gold, stoneTrialGrowth(initial, m.Alloc), m.Alloc)
+				})
+			})
 		}
-	})
+	}
 }
