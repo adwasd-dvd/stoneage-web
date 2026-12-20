@@ -220,7 +220,15 @@ func (w *World) mmSupplyRoom(e *entity) bool {
 			continue
 		}
 		switch it.ID {
-		case 1238, 1239, 1246, 1247, 1248, 1249:
+		case 1247, 1248:
+			// These cure status effects and never count toward HP stock.
+			// After merging, retain a full stack of each. A blue-cave
+			// ticket and Kel's onward reservations require separate slots.
+			d := w.itemDef(it)
+			if w.freeBagSlots(e) >= 4 || d == nil || d.Type != data.ItemDish || d.UseFunc != "ITEM_useStatusRecovery" || d.VanishDrop || d.DropAtLogout || w.countItem(e, it.ID)-it.count() < w.inventoryPileLimit(e) {
+				continue
+			}
+		case 1238, 1239, 1246, 1249:
 			if w.freeBagSlots(e) >= 6 || !residentMeat(w.itemDef(it)) || w.kelDoses(e)-it.count() < 5 {
 				continue
 			}
@@ -294,6 +302,31 @@ func (w *World) mmMirandaRecall(e *entity, m *Pet) bool {
 			w.residentClinicAt(e, n, true, true)
 			return true
 		}
+	}
+	return false
+}
+
+func (w *World) mmTravelRation(e *entity) bool {
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP <= 0 || e.char.HP*100 >= hp*95 || w.kelDoses(e) < 3 {
+		return false
+	}
+	for i := data.EquipSlots; i < len(e.inv); i++ {
+		it := e.inv[i]
+		if it == nil || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) || (it.ID != 1501 && !residentMeat(w.itemDef(it))) || w.riteMaterialReserved(e, i) || w.protectedPersonalMaterial(e, i) || residentReservesQuestItem(e, it.ID) {
+			continue
+		}
+		d := w.itemDef(it)
+		if d == nil || d.Field == 1 || !isBattleRecovery(d) || argNum(d.Argument, "体", 0) <= 0 {
+			continue
+		}
+		before := e.char.HP
+		w.useRecoveryField(e, e, i, d, nil)
+		if e.char.HP > before && e.inv[i] == nil {
+			w.recordAIProfile(e.aiActor, "补给", "使用一份普通口粮恢复耐久并为下一程留位")
+			return true
+		}
+		return false
 	}
 	return false
 }

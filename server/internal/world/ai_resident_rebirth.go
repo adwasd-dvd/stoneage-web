@@ -421,6 +421,11 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			if w.needsCampaignStones(e, m) && (w.feedResidentMarefia(e) || w.stepMarefiaStoneCampaign(e, m)) {
 				return true
 			}
+			// Use one ordinary ration for real wounds when the next
+			// independent ticket order would otherwise be impossible.
+			if w.aiActors.adaptiveTraining && (e.floor == 4000 && m.Level == 30 && m.LimitLevel == 35 && w.freeBagSlots(e) < 3 || e.floor == 3300 && m.Level == 40 && m.LimitLevel == 45 && w.freeBagSlots(e) < 1) && w.mmTravelRation(e) {
+				return true
+			}
 			if w.belowEncounterHP(e, 65) {
 				return w.recoverWithAssist(e, basicResidentFieldRecovery())
 			}

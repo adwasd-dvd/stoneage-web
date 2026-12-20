@@ -290,6 +290,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			t.Fatal("invalid training window")
 		}
 	}
+	defer func() {
+		fmt.Printf("OUTCOME net=%d featherOut=%d deaths=%d stonesIn=%v alloc=%v\n", e.char.Gold-originGold, used, p.mmDeaths, mined, lastAlloc)
+	}()
 	for sec := 0; sec <= limit; sec++ {
 		if sec > 0 {
 			time.Sleep(time.Second)
@@ -406,14 +409,33 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			if stage == 4 && mm == 0 && sec%600 == 0 {
 				other := w.aiActors.profiles[aiCompanionProfiles+1].entity
 				if other != nil {
+					if n := w.shinzoNPC(30605); n != nil && e.floor == 30605 && other.floor == 30605 {
+						for _, x := range []*entity{e, other} {
+							o := other
+							if x == other {
+								o = e
+							}
+							rr := x.aiActor.resident
+							hp, mp := w.maxHPMP(x)
+							fmt.Printf("PAIR %d %d/%d mp%d/%d reason=%v pot=%d party=%t busy=%t eligible=%t risk=%s hold=%t%t%t%t%t\n", sec, x.char.HP, hp, x.char.MP, mp, w.encounterHPReason(x, 75), w.kelDoses(x), w.partyCandidate(o, x) == x, w.npcEnemyBusy(n), w.npcEnemyCheck(x, n.npc.Arg), w.guardAttackRisk(x, n, n.name), x.busy(), x.window != nil, x.assistTask != nil, rr.sharedAssist != nil, rr.script != nil)
+						}
+					}
 					fmt.Printf("CLAIM s=%d %s xy=%d,%d health=%d mp=%d slot=%d 69=%t/%t 70=%t bead=%t jade=%t party=%t peer=%d/%d,%d %s 69=%t/%t 70=%t bead=%t jade=%t party=%t\n", sec, key, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), e.eventNow(69), e.eventDone(69), e.eventNow(70), w.hasItem(e, 19622), w.hasItem(e, 19623), e.party != nil, other.floor, other.x, other.y, other.aiActor.goal, other.eventNow(69), other.eventDone(69), other.eventNow(70), w.hasItem(other, 19622), w.hasItem(other, 19623), other.party != nil)
 				}
 			}
 			if mm > 0 {
-				if sec%300 == 0 || end || sec == limit {
+				if sec%300 == 0 || end || sec == limit || stage == 5 && sec < 180 && sec%3 == 0 {
 					_, m, why := journeyPet(e)
 					if m != nil {
 						_, leg := w.residentMarefiaLeg(e)
+						if m.Level >= 70 && w.needsCampaignStones(e, m) {
+							h := w.stoneCampaignTarget(e, m)
+							if area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y); area != nil {
+								now := w.now()
+								last := r.scriptExperience[h.Script]
+								fmt.Printf("HUNT s=%d hold=%t%t%t%t%t%t%t deaths=%d in=%v\n", sec, now.Before(r.nextScriptTrial), r.lastScript == h.Script && now.Before(r.lastScriptUntil), !last.Useful && now.Before(last.Until), w.residentScriptOnHold(h.Script, h.start), w.stonePetRest(e, area), w.residentDownBlocked(e, area.Index), w.residentTrainingAreaDanger(e, area, r.training.known[area.Index]), p.mmDeaths, mined)
+							}
+						}
 						fmt.Printf("TEAM s=%d hp=%d/%d loyal=%d holder=%d trainee=%d ford=%d dana=%d heal=%d mp=%d trip=%s retr=%t rest=%t route=%s\n", sec, m.HP, w.petMaxHP(m), w.petLoyalty(e, m), e.pets.Battle, slices.Index(e.pets.Pets[:], m), w.countItem(e, 13065), w.countItem(e, 13067), w.kelDoses(e), w.residentRecoverySlot(e, false, false), w.residentTripCommitment(e), r.returning, r.defeats > 0, r.nativeRouteID)
 						fmt.Printf("MM s=%d %s cap=%d alloc=%v xy=%d,%d hp=%d mp=%d free=%d pot=%d gold=%d leg=%s block=%s\n", sec, key, m.LimitLevel, m.Alloc, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), w.kelDoses(e), e.char.Gold, leg, why)
 					}

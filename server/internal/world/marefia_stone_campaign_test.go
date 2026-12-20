@@ -285,3 +285,38 @@ func TestMarefiaStoneCampaignEscape(t *testing.T) {
 		})
 	})
 }
+
+// The blue and Kel connections need inventory slots. A normal resident
+// and a bound reward must remain untouched even under a full bag.
+func TestMMTravelRoom(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 3300, 45, 67, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			for i := 10; i < len(e.inv); i++ {
+				e.inv[i] = w.newItem(g.Items[1501])
+			}
+			n := w.inventoryPileLimit(e)
+			for i := 10; i <= 12; i++ {
+				e.inv[i] = w.newItem(g.Items[1247])
+				e.inv[i].Pile = n
+			}
+			e.inv[11].QuestReward = true
+			if w.mmSupplyRoom(e) {
+				t.Error("ordinary resident cleaned inventory")
+			}
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			if !w.mmSupplyRoom(e) || e.inv[10] == nil || e.inv[11] == nil || e.inv[12] != nil || !e.inv[11].QuestReward || w.freeBagSlots(e) != 1 {
+				t.Error("lost status reserve or missed extra stack")
+			}
+			if w.mmSupplyRoom(e) || w.mmTravelRation(e) {
+				t.Error("full health or protected stack")
+			}
+			e.char.HP /= 2
+			before := e.char.HP
+			if !w.mmTravelRation(e) || e.char.HP <= before || w.freeBagSlots(e) != 2 {
+				t.Error("failed to consume ordinary ration")
+			}
+		})
+	})
+}

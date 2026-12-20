@@ -233,7 +233,13 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 	if area == nil || area.ProbMax <= 0 || w.residentDownBlocked(e, area.Index) {
 		return false
 	}
-	if !w.now().Before(e.assist.nextEncounter) && !w.residentCaptureTripReady(e, aiWaypoint{x: e.x, y: e.y}) {
+	// A capture run spends turns attempting to capture an enemy.
+	// For stationary combat use the same danger reports as a training
+	// site. Recheck after every fight and keep the trainee out of battle.
+	if !w.residentTrainingSpotSafe(e, area) {
+		return w.stoneCampaignRecall(e)
+	}
+	if !w.now().Before(e.assist.nextEncounter) && !w.residentCaptureTripReady(e, aiWaypoint{x: e.x, y: e.y}) && !w.mmHuntEscortReady(e, m) {
 		return w.stoneCampaignRecall(e)
 	}
 	e.aiActor.goal = fmt.Sprintf("满石专训 · %s %d/%d", h.Name, w.countItem(e, h.Item), want)
@@ -265,6 +271,9 @@ func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
 	if e.floor == h.start {
 		if _, ok := w.residentScriptStart(e, p); !ok {
 			return false
+		}
+		if w.mmNextHuntFare(e, h, p) {
+			return true
 		}
 		if !w.runResidentScoredAction(e, bid) {
 			return false
@@ -381,6 +390,15 @@ func (w *World) stoneCampaignBow(e *entity) bool {
 // encounters. Buy ordinary energy medicine only when a healing spirit
 // can use it, retaining the fare and room for loot.
 func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
+	if m := w.stoneCampaignPet(e); m != nil && w.fordVeteran(e, m) != nil && w.residentDiscretionaryGold(e) > 15000 && w.kelDoses(e) < 6 {
+		o := w.campSupplyReserve(e, m, 10)
+		if o.shop != nil {
+			o.count = min(6-w.kelDoses(e), o.count)
+			if o.count > 0 {
+				return o
+			}
+		}
+	}
 	if !w.residentHasHealingSpirit(e) {
 		return residentSupplyPurchase{}
 	}
@@ -495,4 +513,55 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 		return w.stoneCampaignRecall(e)
 	}
 	return false
+}
+
+// Only a fit veteran with field recovery may continue a normal hunt
+// after the initial route. Never use MM herself as the escort.
+func (w *World) mmHuntEscortReady(e *entity, m *Pet) bool {
+	p := w.petAt(e, e.pets.Battle)
+	_, cost, heal := w.residentHealingSpirit(e, 150, max(0, e.char.MP), false, false)
+	return e.char.Level == MaxLevel && p != nil && p != m && p.Owner == e.char.ID && p.Level == MaxLevel && w.residentBattlePetAvailable(e, e.pets.Battle) && w.petLoyalty(e, p) >= residentSafeBattleLoyalty && !w.belowEncounterHP(e, 85) && (heal != nil && (cost == 0 || e.char.MP >= 2*cost) || w.kelDoses(e) >= 2)
+}
+
+func (w *World) mmHunterGuard(e *entity, ft *fight) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || ft.room.practiceArea == nil || ft.room.npc != nil || ft.room.pvp || len(ft.room.members) != 1 || e.inv == nil {
+		return false
+	}
+	arm := e.inv[data.SlotArm]
+	if arm == nil || arm.ID != 24139 && arm.ID != 24140 {
+		return false
+	}
+	m := w.stoneCampaignTrainee(e)
+	if m == nil {
+		return false
+	}
+	h := w.stoneCampaignTarget(e, m)
+	return h.Floor == e.floor && h.X == e.x && h.Y == e.y
+}
+
+// Only buy the local single for a likely repeat trip. Carry at most one,
+// keep the healing reserve, and prefer a held or stored ticket of either
+// type. The actual next trip still rechecks its current native conditions.
+func (w *World) mmNextHuntFare(e *entity, h stoneHunt, p *activities.Script) bool {
+	m := w.stoneCampaignPet(e)
+	if m == nil || e.floor != h.start || h.Item < 19625 || h.Item > 19628 || m.Alloc[h.stat] > 46 || w.freeBagSlots(e) < 8 || w.residentDiscretionaryGold(e) < 17000 || w.arrivalDeparture(e, p) != "" {
+		return false
+	}
+	id := []int{13071, 13066, 13067, 13070}[h.Item-19625]
+	for _, item := range []int{id, id - 20} {
+		if w.hasItem(e, item) || w.poolItemCount(e, activities.ContractItem{ID: item}) > 0 || residentReservesQuestItem(e, item) {
+			return false
+		}
+	}
+	o := w.playerFeatherOffer(e, h.start)
+	if o.shop == nil || o.good.def.ID != id || o.good.price != 2000 || chebyshev(e, o.shop) > 6 {
+		return false
+	}
+	goal := residentCounter(o.shop)
+	if !goal.reached(e.x, e.y) && !w.residentPathReaches(e, goal, 10) {
+		return false
+	}
+	e.aiActor.goal = "满石专训 · 备下一趟单人羽毛"
+	o.count = 1
+	return w.stepSouthPurchase(e, o)
 }
