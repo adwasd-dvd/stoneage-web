@@ -1166,6 +1166,7 @@ func (w *World) endMember(e *entity, win int) string {
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
 		w.noteHuntFunding(e, hunt, goldBefore, true)
 	}
+	goldAfterReward := c.Gold
 	levelBeforeFight := c.Level
 	c.HP, c.MP = p.HP, p.MP
 	c.Items = e.inv.String() // 战斗中的耐久磨损
@@ -1397,7 +1398,16 @@ func (w *World) endMember(e *entity, win int) string {
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
 	}
-	w.saveProgress(e)
+	// History records the delta since the last save. Label only an isolated
+	// credit and keep the label local even when saving is deferred.
+	if p := e.aiActor; p != nil && p.resident != nil && goldAfterReward > goldBefore &&
+		p.char.Gold == goldBefore && c.Gold == goldAfterReward {
+		e.noteResidentGold("战斗奖励")
+		w.saveProgress(e)
+		e.residentGoldReason = ""
+	} else {
+		w.saveProgress(e)
+	}
 	if e.floor == ticketFloor && e.ticketEnd > 0 && e.ticketEnd < w.now().Unix() {
 		w.checkTimeTicket(e)
 	}

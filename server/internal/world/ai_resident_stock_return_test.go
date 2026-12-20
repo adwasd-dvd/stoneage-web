@@ -128,6 +128,9 @@ func TestResidentStockReturn(t *testing.T) {
 				battleGold := seed == 6
 				if battleGold {
 					w.Rules.BattleGold = 10
+					if name == "G-100" {
+						w.Rules.BattleGold = 100
+					}
 				}
 				if lastSale {
 					// Four rations, one surplus, all remaining slots protected.
@@ -519,6 +522,7 @@ func TestResidentStockReturn(t *testing.T) {
 	for seed := range 14 {
 		run(string(rune(65+seed)), seed, nil, "")
 	}
+	run("G-100", 6, nil, "")
 	// Repeat the two-stack case with identical funds, options and model choice.
 	// Only the current report may count, and neither report grants permission.
 	old := residentHeroIslandEntryScript

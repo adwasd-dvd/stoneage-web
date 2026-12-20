@@ -15,6 +15,8 @@ func TestBattleGoldConfiguration(t *testing.T) {
 		want int
 	}{
 		{"", 0},
+		{"rules:\n  battleGold: 0\n", 0},
+		{"rules:\n  battleGold: 100\n", 100},
 		{"rules:\n  battleGold: -10\n", 0},
 		{"rules:\n  battleGold: 42\n", 42},
 		{"rules:\n  battleGold: 101\n", 100},

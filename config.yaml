@@ -31,7 +31,7 @@ rules:
   watchOnly: false        # WATCHFLOOR：所有地图的参战按钮只进入观战
   noHelpFloors: []        # nohelpmap：额外指定不能开启求救的楼层
   watchOnlyFloors: []     # WATCHFLOOR1–5：额外指定只能观战的楼层
-  battleGold: 0           # 普通 PvE 结算每位存活角色收到的石币，范围 0..100
+  battleGold: 100         # 战后给钱：普通 PvE 每位存活且未逃跑的角色每场 100 石币，0 关闭，最多 100
   dropRate: 1             # 战利品机率倍率
   walkSpeed: 1            # 走路速度倍数（0.25..4，1 是原版）
   busStep: 200            # 长毛象巴士行驶循环，毫秒
