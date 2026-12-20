@@ -415,6 +415,9 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			if e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || r.scriptCheckpoint != nil || r.prepTrip != nil || r.afterSupply != nil || r.pendingSupply != nil || r.defeats > 0 || e.window != nil || e.follow != nil || e.bus != nil || w.residentTripCommitment(e) != "" {
 				return false
 			}
+			if w.needsCampaignStones(e, m) && (w.feedResidentMarefia(e) || w.stepMarefiaStoneCampaign(e, m)) {
+				return true
+			}
 			if w.belowEncounterHP(e, 65) {
 				return w.recoverWithAssist(e, basicResidentFieldRecovery())
 			}
@@ -431,9 +434,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 				}
 			}
 		}
-		if w.needsCampaignStones(e, m) && w.feedResidentMarefia(e) {
-			return true
-		}
+
 		if e.floor == 1000 && m.Level == 10 && m.LimitLevel == 15 && w.samugirPracticeTicket(e) < 0 && w.freeBagSlots(e) > 2 && !w.automaticWarpBlocked(e) {
 			offer := w.playerFeatherOffer(e, 1000)
 			if offer.shop != nil && offer.good.def.ID == samugirSoloFeather && offer.good.price <= w.residentDiscretionaryGold(e) {

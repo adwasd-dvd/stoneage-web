@@ -669,7 +669,7 @@ func (t *fordTrip) site() mmTrainingSite {
 	if t.cap == 65 {
 		return mmTrainingSite{31701, 338, mmDanaAnchor, 5106, 20, 36, 13067, mmDanaWalk, (*World).mmDanaTicket}
 	}
-	return mmTrainingSite{30104, 392, fordAnchor, 5000, 45, 53, 13065, mmFordWalk, (*World).airportFeatherSlot}
+	return mmTrainingSite{30104, 392, fordAnchor, 5000, 45, 53, 13065, mmFordWalk, (*World).mirandaDepartureSlot}
 }
 func mmTrainingFloor(f int) bool {
 	return f == 30104 || f == 31701 || f == 31705 || f == 30003 || f == 30007
