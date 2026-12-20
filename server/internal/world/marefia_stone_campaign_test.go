@@ -315,6 +315,11 @@ func TestMMTravelRoom(t *testing.T) {
 			if w.mmSupplyRoom(e) {
 				t.Fatal("missing surplus consent")
 			}
+			e.char.HP /= 2
+			if w.mmTravelRation(e) {
+				t.Fatal("spent travel ration without consent")
+			}
+			e.char.HP, _ = w.maxHPMP(e)
 			w.EnableMMSurplusCleanup()
 			for left := n - 1; left > 0; left-- {
 				if !w.mmSupplyRoom(e) || e.inv[12] == nil || e.inv[12].count() != left || w.freeBagSlots(e) != 0 {
@@ -334,4 +339,63 @@ func TestMMTravelRoom(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestMMEscortCare(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			p := e.aiActor
+			pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
+			pet.Level, pet.VariableAI = MaxLevel, -9000
+			pet.HP = w.petMaxHP(pet)
+			e.char.Charm = 100
+			e.pets.Pets[2] = pet
+			p.mmTarget = pet
+			p.mmBinding = &mmVeteranBinding{Profile: p.key, Pet: mmVeteran(pet)}
+			e.inv[10] = w.newItem(g.Items[1598])
+			before := w.petLoyalty(e, pet)
+			e.inv[10].QuestReward = true
+			if w.mmFeedEscort(e) || !w.hasItem(e, 1598) {
+				t.Error("spent protected food")
+				return
+			}
+			e.inv[10].QuestReward = false
+			pet.Owner++
+			if w.mmFeedEscort(e) || !w.hasItem(e, 1598) {
+				t.Error("fed a transferred escort")
+				return
+			}
+			pet.Owner--
+			if !w.mmFeedEscort(e) || w.hasItem(e, 1598) || w.petLoyalty(e, pet) <= before || e.pets.Battle != -1 || p.mmBinding.resolve(e) != pet {
+				t.Error("feeding did not preserve the target", before, w.petLoyalty(e, pet))
+			}
+		})
+	})
+}
+
+func TestMMProgressFare(t *testing.T) {
+	const k = "travel:mm-test"
+	if mmProgressFare(map[string]int{k: 0}, k, 20) != "" || mmProgressFare(map[string]int{k + ":xp:bad": 0}, k, 20) != "" {
+		t.Fatal("legacy or malformed receipt")
+	}
+	paid := map[string]int{}
+	for i := 0; i < 4; i++ {
+		key := mmProgressFare(paid, k, i)
+		if key == "" {
+			t.Fatal("lost actual progress", i)
+		}
+		paid[key] = 0
+		if mmProgressFare(paid, k, i) != "" || mmProgressFare(paid, k, 0) != "" {
+			t.Fatal("replayed without progress")
+		}
+	}
+	if mmProgressFare(paid, k, 50) != "" {
+		t.Fatal("unbounded top ups")
+	}
 }

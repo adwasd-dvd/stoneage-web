@@ -181,3 +181,49 @@ func checkBlueDeparture(t *testing.T, w *World, actor *entity, m *Pet) {
 		t.Fatal("spent replacement ticket")
 	}
 }
+func TestResidentMarefiaBlueRecovery(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		e.aiActor.resident.intent.Goal = "pet"
+		w.placeOnFloor(e, 30104, fordAnchor.x, fordAnchor.y, 0)
+		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 90, 65, 60, 40
+		e.char.Gold, e.char.Charm = 20000, 100
+		for _, id := range []int{13065, 13066, 1501} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		e.setEventDone(4)
+		e.setEventDone(69)
+		m.Level, m.LimitLevel = 45, 45
+		m.HP = w.petMaxHP(m)
+		hp, mp := w.maxHPMP(e)
+		e.char.HP, e.char.MP = hp, mp
+		if pet, leg := w.residentMarefiaLeg(e); pet != m || leg != mmBlueTicket {
+			t.Error("invalid blue recovery setup", leg, w.blueTicket(e), w.sceneryPetAvailable(e, 0, 45), w.marefiaRouteReady(e, blueSceneryID, 3400, 21201))
+			return
+		}
+		e.char.HP, e.char.MP = hp*60/100, mp*45/100
+		before := e.inv.String()
+		if w.prepareBlueDeparture(e, hp, mp) || e.inv.String() != before {
+			t.Error("spent recovery supplies with no MP source")
+			return
+		}
+		w.addItem(e.inv, w.newItem(g.Items[1512]))
+		for range 2 {
+			if !w.prepareBlueDeparture(e, hp, mp) {
+				t.Error("missed blue recovery", e.char.HP, e.char.MP)
+				return
+			}
+		}
+		pet, leg := w.residentMarefiaLeg(e)
+		if pet != m || leg != mmBlueTicket || w.hasItem(e, 1501) || w.hasItem(e, 1512) ||
+			w.countItem(e, 13065) != 1 || w.countItem(e, 13066) != 1 || decisionHP(e.char.HP, hp) < 75 || e.char.MP*2 < mp {
+			t.Error("failed recovery or premature ticket use", leg, e.char.HP, e.char.MP)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("blue recovery panic")
+	}
+}

@@ -114,7 +114,7 @@ func (w *World) skipStoneEncounter(e *entity, ft *fight) bool {
 			escort := ft.b.F[ft.slot+5]
 			player := ft.b.F[ft.slot]
 			if player != nil && e.char.Level == MaxLevel && e.aiActor.mmTarget != nil {
-				return count > 2 || !escort.Alive() || player.HP*2 < player.MaxHP || escort.HP*3 < escort.MaxHP
+				return count > 1 || !escort.Alive() || player.HP*2 < player.MaxHP || escort.HP*3 < escort.MaxHP
 			}
 		}
 		return count > 3 && w.mmHunterGuard(e, ft)
@@ -416,7 +416,11 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 		return residentSupplyPurchase{}
 	}
 	budget := w.residentDiscretionaryGold(e) - 7500
-	need := min(2-trainingBottles(w, e), w.freeBagSlots(e)-10)
+	bottles := 2
+	if m := w.stoneCampaignPet(e); m != nil && w.stoneCampaignTarget(e, m).Item == 19627 && e.aiActor.mmTarget != nil {
+		bottles = 6
+	}
+	need := min(bottles-trainingBottles(w, e), w.freeBagSlots(e)-10)
 	if need <= 0 || budget <= 0 {
 		return residentSupplyPurchase{}
 	}
@@ -439,6 +443,23 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 	if e.floor == fishingVillage && holdsGrowthNecklace(e.inv) {
 		e.aiActor.goal = "满石专训 · 保留成长项链，等待手动处理"
 		return true
+	}
+	if w.mmFeedEscort(e) {
+		return true
+	}
+	// A clinic visit can leave a newly received pet in the active slot.
+	// Recheck ownership and loyalty, never substitute the MM recipient.
+	if e.floor == fishingVillage && e.aiActor.mmTarget != nil && w.petAt(e, e.pets.Battle) != e.aiActor.mmTarget &&
+		e.aiActor.mmBinding != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget &&
+		r.petChoiceRoom == nil && !w.residentPetSwapHolds(e) && !w.assistPetSwapHolds(e) {
+		for i, veteran := range e.pets.Pets {
+			if veteran == e.aiActor.mmTarget && veteran != m && veteran.Level == MaxLevel && w.residentBattlePetAvailable(e, i) && w.petLoyalty(e, veteran) >= residentSafeBattleLoyalty && veteran.HP*100 >= w.petMaxHP(veteran)*85 {
+				e.pets.Battle = i
+				r.practicePet, r.previousBattlePet = nil, nil
+				w.petsChanged(e)
+				return true
+			}
+		}
 	}
 	if w.petAt(e, e.pets.Battle) == m {
 		if r.petChoiceRoom != nil || w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) {
@@ -521,7 +542,14 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 			w.walkAIResident(e, c.enterMarket[r.doorOffset])
 			return true
 		}
-		return w.stoneCampaignDeparture(e, h)
+		if w.stoneCampaignDeparture(e, h) {
+			return true
+		}
+		if w.residentDiscretionaryGold(e) >= 15000 {
+			e.aiActor.goal = "满石专训 · 等待护航宠、余位或可用路线"
+			return true
+		}
+		return false
 	case 31705, 31201, 30003:
 		return w.stoneCampaignRecall(e)
 	}
@@ -557,7 +585,7 @@ func (w *World) mmHunterGuard(e *entity, ft *fight) bool {
 // type. The actual next trip still rechecks its current native conditions.
 func (w *World) mmNextHuntFare(e *entity, h stoneHunt, p *activities.Script) bool {
 	m := w.stoneCampaignPet(e)
-	if m == nil || e.floor != h.start || h.Item < 19625 || h.Item > 19628 || m.Alloc[h.stat] > 46 || w.freeBagSlots(e) < 8 || w.residentDiscretionaryGold(e) < 17000 || w.arrivalDeparture(e, p) != "" {
+	if m == nil || e.floor != h.start || h.Item < 19625 || h.Item > 19628 || m.Alloc[h.stat] > 48 || w.freeBagSlots(e) < 5 || w.residentDiscretionaryGold(e) < 17000 || w.arrivalDeparture(e, p) != "" {
 		return false
 	}
 	id := []int{13071, 13066, 13067, 13070}[h.Item-19625]
@@ -567,11 +595,18 @@ func (w *World) mmNextHuntFare(e *entity, h stoneHunt, p *activities.Script) boo
 		}
 	}
 	o := w.playerFeatherOffer(e, h.start)
-	if o.shop == nil || o.good.def.ID != id || o.good.price != 2000 || chebyshev(e, o.shop) > 6 {
+	if o.shop == nil || o.good.def.ID != id || o.good.price != 2000 || chebyshev(e, o.shop) > 32 {
 		return false
 	}
 	goal := residentCounter(o.shop)
-	if !goal.reached(e.x, e.y) && !w.residentPathReaches(e, goal, 10) {
+	// Dana's local counter is 24 tiles from the flight exit. Check
+	// both walks before leaving the script entry area.
+	probe := *e
+	probe.x, probe.y = o.shop.x, o.shop.y
+	if _, ok := w.residentScriptStart(&probe, p); !ok {
+		return false
+	}
+	if !goal.reached(e.x, e.y) && !w.residentPathReaches(e, goal, 40) {
 		return false
 	}
 	e.aiActor.goal = "满石专训 · 备下一趟单人羽毛"
@@ -597,4 +632,77 @@ func (w *World) mmHarvestReady(e *entity, t arrivalTarget) bool {
 	it := e.inv[data.SlotArm]
 	a := w.game.Battle.AreaAt(t.floor, t.x, t.y)
 	return it != nil && (it.ID == 24139 || it.ID == 24140) && a != nil && a.ProbMax > 0 && !w.stonePetRest(e, a) && w.residentTrainingSpotSafe(e, a)
+}
+
+// Feed the original escort before buying another hunting ticket. A newly
+// acquired pet must never inherit that assignment. Use the native pet shop
+// budget, buy just one serving at a time and leave the travel reserve intact.
+func (w *World) mmFeedEscort(e *entity) bool {
+	if w.stoneCampaignPet(e) == nil {
+		return false
+	}
+	c := w.fishingResidentCircuit()
+	if e.floor != fishingVillage && e.floor != c.petShopFloor {
+		return false
+	}
+	a, r := e.aiActor, e.aiActor.resident
+	p := a.mmTarget
+	if p != nil && a.mmBinding != nil && a.mmBinding.resolve(e) == p && w.petLoyalty(e, p) < residentReliableBackupLoyalty {
+		for i, pet := range e.pets.Pets {
+			if p != pet || !w.residentBattlePetAvailable(e, i) {
+				continue
+			}
+			for _, it := range e.inv[data.EquipSlots:] {
+				if it != nil && residentPetFoodLoyalty(w.itemDef(it)) > 0 && (it.Merged || it.QuestReward || residentReservesQuestItem(e, it.ID)) {
+					return false
+				}
+			}
+			if w.feedResidentPet(e, p, residentReliableBackupLoyalty) {
+				return true
+			}
+			gold := w.residentDiscretionaryGold(e)
+			if gold <= 15000 || w.freeBagSlots(e) < 3 {
+				break
+			}
+			offer := w.petFoodOfferAt(e, c.petShopFloor, min(gold/6, gold-15000))
+			if offer.shop == nil || offer.good.fame > 0 || residentPetFoodLoyalty(offer.good.def) <= 0 {
+				// No cash stock. A single normal exchange (life, budget,
+				// stock and cooldown rules included) can rescue the trip.
+				if w.petLoyalty(e, p) < residentSafeBattleLoyalty && !r.spendPending && r.spendRoom == nil &&
+					!w.now().Before(r.nextBehaviorSpend) && w.residentAtExchangeCounter(e) && r.petChoiceRoom == nil &&
+					!w.assistPetSwapHolds(e) && !w.residentPetSwapHolds(e) {
+					probe, bag := *e, *e.pets
+					probe.pets = &bag
+					bag.Battle = i
+					budget, _ := w.residentSpendBudgetFor(&probe, w.residentSpendRisk(&probe))
+					open, _ := w.residentSpendCandidatesFor(&probe, min(10, budget), true)
+					for _, o := range open {
+						if o.item == nil || o.item.ID != 1598 || o.price != 10 || residentPetFoodLoyalty(o.item) != 30 {
+							continue
+						}
+						if i != e.pets.Battle {
+							e.pets.Battle = i
+							r.practicePet, r.previousBattlePet = nil, nil
+							w.petsChanged(e)
+							return true
+						}
+						r.nextBehaviorSpend = w.now().Add(residentSpendCheckGap)
+						return w.exchangeResidentOffer(e, o, "护航宠无法出战", "规则", "补充原护航宠忠诚")
+					}
+				}
+				break
+			}
+			e.aiActor.goal = "满石专训 · 补充护航宠忠诚"
+			if e.floor == fishingVillage {
+				w.walkAIResident(e, c.enterPetShop[r.doorOffset])
+				return true
+			}
+			return w.stepSouthPurchase(e, offer)
+		}
+	}
+	if e.floor == c.petShopFloor {
+		w.walkAIResident(e, c.leavePetShop[r.doorOffset])
+		return true
+	}
+	return false
 }

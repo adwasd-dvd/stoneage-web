@@ -163,5 +163,13 @@ func (w *World) resumedMMCare(e *entity) (int, *Pet) {
 // A supervised campaign can also use carried field medicine on the final
 // stretch. Recheck care and the return ticket each time practice is offered.
 func (w *World) mmFinalSupplied(e *entity) bool {
-	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.aiActor.owner == nil && w.campaignFordSlot(e) >= 0 && w.kelDoses(e) >= 4 && w.residentRecoverySlotFor(e, true, false, 1) >= 0 && w.residentRecoverySlot(e, false, false) >= 0
+	doses := 4
+	// The departure reserve is for use at the training site. Only an
+	// active, already supervised MM may use the last three doses there.
+	if e.floor == 30007 && residentCampaignProfile(e) && e.pets != nil {
+		if m := e.aiActor.resident.practicePet; m != nil && w.petAt(e, e.pets.Battle) == m && m.LimitLevel == 79 && fordTraining(e, m) {
+			doses = 1
+		}
+	}
+	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.aiActor.owner == nil && w.campaignFordSlot(e) >= 0 && w.kelDoses(e) >= doses && w.residentRecoverySlotFor(e, true, false, 1) >= 0 && w.residentRecoverySlot(e, false, false) >= 0
 }

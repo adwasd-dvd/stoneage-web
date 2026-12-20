@@ -71,6 +71,13 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	if a.Reason != "" || a.GoldBudget > w.residentDiscretionaryGold(e) {
 		return none, 0
 	}
+	// Never start a new Meng expedition while an owned spirit is in a
+	// dedicated training campaign. Existing quests retain their priority.
+	if !e.eventNow(9) && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.eventDone(70) && !e.eventNow(71) && e.pets != nil && e.inv != nil && w.hasItem(e, 19624) {
+		if _, m, why := journeyPet(e); why == "" && m != nil && m.Owner == e.char.ID && m.Level < 79 {
+			return none, 0
+		}
+	}
 	// Keep an active commission ahead of fresh departures. An
 	// unprepared new hunt should not displace a viable Shinzo route.
 	if !e.eventNow(9) {

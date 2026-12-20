@@ -2,6 +2,8 @@ package world
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"sa/server/internal/activities"
@@ -62,7 +64,7 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	// A shortage after real field progress can require a second outing.
 	// Use the free recorded return, keep the scenery feather and verify the
 	// next purchase against the new level. No progress means no ticket retry.
-	if !capVisit && e.floor == trip.site().floor && m.LimitLevel >= 65 && (w.kelDoses(e) == 0 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 || m.LimitLevel == 79 && !w.finalMarefiaReady(e) && w.kelDoses(e) < 4) {
+	if !capVisit && e.floor == trip.site().floor && m.LimitLevel >= 65 && (w.kelDoses(e) == 0 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 || m.LimitLevel == 79 && !w.finalMarefiaReady(e) && !w.mmFinalSupplied(e)) {
 		if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
 			return w.returnHome(e)
 		}
@@ -70,15 +72,19 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	var supply residentSupplyPurchase
 	if (e.floor == fishingVillage || e.floor == fishingClinic) && !capVisit && m.LimitLevel >= 65 && w.residentDiscretionaryGold(e) > 19000 {
 		// Keep space for both tickets and a spare. Prefer the missing type.
-		if m.LimitLevel >= 75 && trainingBottles(w, e) < 4 && w.freeBagSlots(e) > 3 {
-			keep := 3
+		reserve := 3
+		if m.LimitLevel == 79 && w.campaignFordSlot(e) >= 0 {
+			reserve--
+		}
+		if m.LimitLevel >= 75 && trainingBottles(w, e) < 4 && w.freeBagSlots(e) > reserve {
+			keep := reserve
 			if w.kelDoses(e) < 4 {
-				keep += min(4-w.kelDoses(e), max(0, w.freeBagSlots(e)-4))
+				keep += min(4-w.kelDoses(e), max(0, w.freeBagSlots(e)-reserve-1))
 			}
 			supply = w.energySupplyOffer(e, fishingClinic, 1500, mp, keep)
 		}
 		if supply.shop == nil && w.kelDoses(e) < 6 {
-			supply = w.campSupplyReserve(e, m, 3)
+			supply = w.campSupplyReserve(e, m, reserve)
 			supply.count = min(supply.count, 6-w.kelDoses(e))
 		}
 	}
@@ -194,7 +200,12 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	if twice {
 		key += fmt.Sprintf("-%d", w.countItem(e, 13065)+w.countItem(e, 13045))
 	}
-	if _, paid := e.aiActor.resident.milestones[key]; paid {
+	if m.LimitLevel == 79 && (first.good.def.ID == 13047 || first.good.def.ID == 13067) {
+		key = mmProgressFare(r.milestones, key, m.Exp)
+		if key == "" {
+			return false
+		}
+	} else if _, paid := r.milestones[key]; paid {
 		return false
 	}
 	before := w.countItem(e, first.good.def.ID)
@@ -323,6 +334,9 @@ func (w *World) mmMirandaRecall(e *entity, m *Pet) bool {
 }
 
 func (w *World) mmTravelRation(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.mmDiscardSurplus {
+		return false
+	}
 	hp, _ := w.maxHPMP(e)
 	if e.char.HP <= 0 || e.char.HP*100 >= hp*95 || w.kelDoses(e) < 3 {
 		return false
@@ -353,4 +367,25 @@ func (w *World) EnableMMSurplusCleanup() {
 	if a := w.aiActors; a != nil && a.fixedLevelingCampaign && a.petFirstCampaign {
 		a.mmDiscardSurplus = true
 	}
+}
+
+// A partial level can consume all rations. Only a strictly larger XP total
+// permits another ticket on the last leg. Unknown legacy receipts block it.
+func mmProgressFare(paid map[string]int, key string, exp int) string {
+	if _, old := paid[key]; old || exp < 0 {
+		return ""
+	}
+	prefix := key + ":xp:"
+	attempts := 0
+	for k := range paid {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(k, prefix))
+		attempts++
+		if err != nil || n < 0 || n >= exp || attempts >= 4 {
+			return ""
+		}
+	}
+	return prefix + strconv.Itoa(exp)
 }

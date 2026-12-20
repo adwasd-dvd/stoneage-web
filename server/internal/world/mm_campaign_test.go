@@ -382,6 +382,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 					}
 					if mm >= 70 && mm < 74 {
 						for idx, v := range pet.Alloc {
+							if v >= 30 && v < 50 && v%5 == 0 && !e.busy() && e.floor == fishingVillage {
+								stamp(fmt.Sprintf("stone-%d-at-%d", idx, v))
+							}
 							if v == 50 {
 								stamp(fmt.Sprintf("stone-%d-full", idx))
 							}
