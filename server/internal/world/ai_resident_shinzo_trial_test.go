@@ -3,6 +3,8 @@ package world
 import (
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 // A victory can leave both residents with a jade and no active walk. Each
@@ -136,5 +138,92 @@ func TestResidentMMShinzoDefeat(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("defeat release panic")
+	}
+}
+
+// A defeated pair can have just enough MP for one field cast. Neither
+// actor may pull the other into combat until the injured pet recovers.
+func TestResidentMMShinzoRetry(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		w.EnableMMTrainingCampaign()
+		place := func(i int) *entity {
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+i], 30605, 7, 10)
+			e.char.Level = MaxLevel
+			e.setEventDone(4)
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			e.inv = &inventory{}
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			return e
+		}
+		e, o := place(0), place(2)
+		boss := w.shinzoNPC(30605)
+		if boss == nil || w.partyCandidate(o, e) != e || w.guardAttackRisk(e, boss, boss.name) == "" {
+			t.Error("expected a same-tile pair facing a risky boss")
+			return
+		}
+		o.char.Gold = 50000
+		for i := range 4 {
+			o.inv[data.EquipSlots+i] = w.newItem(g.Items[1501])
+		}
+		if offer := w.shinzoRecoveryStock(o); offer.shop == nil || offer.count != 1 || offer.good.price <= 0 {
+			t.Error("missing paid retry rations without a healing spirit")
+			return
+		}
+		for i := data.EquipSlots + 4; i < data.ItemSlots-8; i++ {
+			o.inv[i] = w.newItem(g.Items[19622])
+		}
+		if w.freeBagSlots(o) != 8 || w.shinzoRecoveryStock(o).shop != nil {
+			t.Error("used space reserved for two tickets and six empty slots")
+			return
+		}
+		o.inv = &inventory{}
+		for _, m := range []*entity{e, o} {
+			m.setEventNow(69)
+			w.addItem(m.inv, w.newItem(g.Items[19622]))
+		}
+		for _, def := range g.Items {
+			m := g.Battle.Magics[def.MagicID]
+			if m != nil && m.Func == "MAGIC_OtherRecovery" && m.Field == 0 && def.MagicMP > 0 &&
+				def.MagicMP <= 50 && data.EquipSlot(def.Type) >= 0 && argNum(" "+m.Option, " ", 0) >= 20 {
+				o.inv[data.EquipSlot(def.Type)] = w.newItem(def)
+				break
+			}
+		}
+		o.char.HP, o.char.MP = w.maxHPMP(o)
+		_, cost, _ := w.healingSpirit(o, 100, o.char.MP, false, true, false)
+		pet := w.petAt(o, o.pets.Battle)
+		if cost <= 0 || pet == nil {
+			t.Error("missing native field heal or battle pet")
+			return
+		}
+		pet.HP = w.petMaxHP(pet) * 74 / 100
+		o.char.MP = cost - 1
+		if w.prepareShinzoParty(o) || !w.assembleShinzo(e, boss) || e.party != nil || o.party != nil ||
+			o.char.MP != cost-1 || !w.belowEncounterHP(o, 75) {
+			t.Error("joined without recovery or cast without paying")
+			return
+		}
+		o.char.MP = cost
+		if !w.prepareShinzoParty(o) || o.char.MP != 0 || w.belowEncounterHP(o, 75) || !w.hasItem(o, 19622) {
+			t.Error("did not recover with the last affordable cast")
+			return
+		}
+		if !w.assembleShinzo(e, boss) || e.fight == nil || o.fight == nil || e.fight.room != o.fight.room ||
+			e.fight.room.npc != boss || !shinzoPairAvailable(e, o) {
+			t.Error("healthy pair did not start the native frog king battle")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("retry panic")
 	}
 }

@@ -58,7 +58,15 @@ func (w *World) assembleShinzo(e, n *entity) bool {
 		return false
 	}
 	e.aiActor.goal = "等持金珠的同伴一起挑战里昂蛙王"
-	if e.party != nil || o.party != nil || o.floor != e.floor || o.busy() || o.window != nil || o.assistTask != nil || o.aiActor.resident.sharedAssist != nil || o.aiActor.resident.script != nil || !w.hasItem(o, 19622) || !w.hasItem(e, 19622) || chebyshev(o, n) > 1 || w.npcEnemyBusy(n) || w.belowEncounterHP(o, 75) || w.belowEncounterHP(e, 75) {
+	if e.party != nil || o.party != nil || o.floor != e.floor || o.busy() || o.window != nil || o.assistTask != nil || o.aiActor.resident.sharedAssist != nil || o.aiActor.resident.script != nil || !w.hasItem(o, 19622) || !w.hasItem(e, 19622) || chebyshev(o, n) > 1 || w.npcEnemyBusy(n) {
+		return true
+	}
+	if w.belowEncounterHP(e, 75) {
+		e.aiActor.goal = "保留金珠 · 自己或宠物耐久不足，暂缓挑战里昂蛙王"
+		return true
+	}
+	if w.belowEncounterHP(o, 75) {
+		e.aiActor.goal = "保留金珠 · 等同伴恢复耐久再挑战里昂蛙王"
 		return true
 	}
 	if w.partyCandidate(o, e) != e {
@@ -125,6 +133,16 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 		if w.recoverWithAssist(e, care) {
 			return true
 		}
+		// Ordinary care keeps a quarter of MP in reserve. If neither
+		// medicine nor a cast above that reserve can make this pair fit
+		// to fight, allow one affordable field heal and reassess.
+		if e.eventNow(69) && !e.eventNow(70) && e.char.HP != 0 && !e.toxicated &&
+			w.belowEncounterHP(e, 75) && w.shinzoPartner(e) != nil {
+			care.healHP, care.petHP, care.mp, care.medicine = 75, 75, 0, false
+			if w.recoverWithAssist(e, care) {
+				return true
+			}
+		}
 	}
 	if e.party != nil || e.eventNow(69) || e.aiActor.resident.returning {
 		return false
@@ -167,11 +185,11 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 // Keep energy for healing after the guardian fight. Price both village
 // tickets first and leave room for quest items and the return journey.
 func (w *World) shinzoRecoveryStock(e *entity) residentSupplyPurchase {
-	if e.inv == nil || e.pets == nil || e.pets.freeCount() < 1 || !w.residentHasHealingSpirit(e) ||
+	if e.inv == nil || e.pets == nil || e.pets.freeCount() < 1 ||
 		w.shinzoPartner(e) == nil || e.eventNow(69) || w.residentTripCommitment(e) != "" {
 		return residentSupplyPurchase{}
 	}
-	cash := w.residentDiscretionaryGold(e)
+	cash, keepFree := w.residentDiscretionaryGold(e), 6
 	for _, floor := range []int{fishingVillage, 5000} {
 		if _, held := w.playerHeldFeather(e, floor); held == nil {
 			offer := w.playerFeatherOfferAt(e, fishingVillage, floor)
@@ -179,15 +197,18 @@ func (w *World) shinzoRecoveryStock(e *entity) residentSupplyPurchase {
 				return residentSupplyPurchase{}
 			}
 			cash -= offer.good.price
+			keepFree++
 		}
 	}
-	if o := w.energySupplyOffer(e, fishingClinic, cash/8, w.energyShortfall(e, 80), 6); o.shop != nil {
-		return o
+	if w.residentHasHealingSpirit(e) {
+		if o := w.energySupplyOffer(e, fishingClinic, cash/8, w.energyShortfall(e, 80), keepFree); o.shop != nil {
+			return o
+		}
 	}
-	// Keep a separate post-boss reserve. Healing spirits cannot be cast
-	// after the last turn has exhausted both the player's MP and bottles.
-	if w.kelDoses(e) < 4 {
-		if o := w.campSupplyReserve(e, w.petAt(e, e.pets.Battle), 6); o.shop != nil && o.good.price <= cash/8 {
+	// Carry a second round of field rations for a retry after a loss.
+	// A resident without a healing spirit needs the same provision.
+	if w.kelDoses(e) < 8 {
+		if o := w.campSupplyReserve(e, w.petAt(e, e.pets.Battle), keepFree); o.shop != nil && o.good.price <= cash/8 {
 			o.count = 1
 			return o
 		}
