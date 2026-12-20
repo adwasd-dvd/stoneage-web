@@ -22,3 +22,21 @@
 - `TestMarefiaSocketSeries` 从两种成长值出发，每种四个种子，使用原生祖母随机镶嵌。测试提供灵石，暂存不适用的项链。`TestMarefiaFullStones` 另行提供纯项链、经验与到站条件，验证观景解限、79 级重登及转宠。两种结果均不能证明自主全程。
 - 运行 `bash scripts/verify-mm.sh career baseline 1` 或 `bash scripts/verify-mm.sh career checkpoint 2`，种子取 1 至 8。用 `STONEAGE_MM_ARCHIVE` 指定校验过的合成封存目录，`STONEAGE_MM_ELAPSED` 指定领养时相对世界起点的累计秒数。默认窗口 400000 个模拟秒，可用 `STONEAGE_MM_WINDOW` 调整。角色 140 级，经验三倍，战后发钱设置 100。全程逐秒核对世界时钟，只有同一只 MM 四项各 50、等级与上限均为 79，且未误转人物，才算本次专训完成。下一阶段另用副本。
 - 自主样本和受控测试分别汇总。保留领养、各次解限及满石断点。存档、完整日志和校验清单仅在隔离机留存。
+
+## 复跑与归档
+
+实验均使用合成数据副本。四组中 A、D 采用两套人物、战宠和骑宠初始配置，各配四个随机种子。B、C 用独立的猎场和祖母起点。完整实验由同一世界时钟驱动脚本、移动、战斗、治疗和物品使用，三倍经验、战后石币设置 100、原生遇敌与掉率。脚本在共享队列内串行执行。单次执行示例如下。
+
+| 命令 | 验收与限制 |
+|---|---|
+| `bash scripts/verify-mm.sh claim baseline 1` | 从原始人物控制组领取 1 级 MM，保留成人礼、四洞和领宠断点。 |
+| `bash scripts/verify-mm.sh level baseline 1` | A 组从已封存的领宠快照练到 79，只检查原宠、等级和上限，不能证明满石。 |
+| `bash scripts/verify-mm.sh quick` | 包含 B 组四系掉落和 C 组项链配对对照。B 区分持石、掷出、分配和实际入包，C 按实际增减对比消耗。 |
+| `bash scripts/verify-mm.sh stones` | 指定 70 级起点，零石零票，真实采购、打石和喂养。 |
+| `bash scripts/verify-mm.sh career baseline 1` | 满石培养，记录各段、四项各 50 和 79 级快照。 |
+| `bash scripts/verify-mm.sh bless baseline 1` | 从已封存的满石培养输出恢复，核对初始指定战宠，走漆黑和精灵王。只接受目标宠 1 级一转、人物 140 级未转。 |
+| `bash scripts/verify-mm.sh natural baseline 1` | D 组自原始控制组运行至转宠，不能用断点复跑结果代替。 |
+
+`STONEAGE_MILESTONE_CONTROLS` 指向含 baseline.json、checkpoint.json 和 SHA256SUMS 的隔离控制目录。level 和 career 用对应 claim 的输出作为 `STONEAGE_MM_ARCHIVE`，bless 用 career 的输出。重放时按该断点累计世界秒数设置 `STONEAGE_MM_ELAPSED`。每次都用新输出目录，检查输入清单并回读输出。COST 行记录人物现金净变化、羽毛库存减量、死亡和各系入袋数，库存减量不直接等于成功航程数。零成长时以观察窗口和停滞检查为准，不推断已通关。
+
+专训必须同时启用 `STONEAGE_AI_FIXED_LEVELING_CAMPAIGN` 和 `STONEAGE_AI_MM_CAMPAIGN`，后者默认关闭。普通居民不自动获得该目标。交易时重新检查当前主人、所持任务项链与本人任务进度，不沿用前任主人的授权。没有把自动出售、寄存或人物转生接在转宠之后。
