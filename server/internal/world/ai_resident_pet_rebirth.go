@@ -147,7 +147,10 @@ func (w *World) checkBlessingPair(e *entity, run *residentScriptRun, previewRemo
 	slot := e.pets.Battle
 	p := w.petAt(e, slot)
 	m := w.marefia(e, p.Trans)
-	if w.needsCampaignStones(e, m) {
+	// A campaign authorizes only its original battle pet. The current
+	// strongest pet, a recycled slot and a stale pointer cannot replace it.
+	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
+		(a.mmTarget != p || m.LimitLevel != 79 || w.needsCampaignStones(e, m)) {
 		return nil
 	}
 	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) ||
@@ -342,4 +345,52 @@ func (w *World) pendingCavePair(e *entity) bool {
 	}
 	// Allow one scheduling interval for renewal while walking to the shop.
 	return w.now().Before(r.intent.Until.Add(residentStepGap)) && residentSelectedBid(r.intent).Quest == "dark-cave-entry" && w.residentBlessingCandidate(e, nil) != nil
+}
+
+// resumeMMBlessing returns the original veteran to battle after training.
+// Leave travel, fares, cave fights and the king's bid to their native steps.
+func (w *World) resumeMMBlessing(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
+		e.aiActor.mmTarget == nil || e.pets == nil || e.inv == nil || e.char.Trans != 0 || e.eventNow(71) ||
+		!hasMatureMarefia(e) || kingGateIncomplete(e) || !w.petTransCheck(e) {
+		return false
+	}
+	a := e.aiActor
+	r := a.resident
+	if a.owner != nil || a.sparring || a.retiring || a.suspended || a.entity != e || a.commission.State == "accepted" ||
+		e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || e.char.HP <= 0 ||
+		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || e.assistTask != nil ||
+		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.pendingSupply != nil ||
+		r.petChoiceRoom != nil || w.residentTripCommitment(e) != "" || w.blessingResumeConflict(e) {
+		return false
+	}
+	_, m, reason := journeyPet(e)
+	if reason != "" || m == nil || m.Level != 79 || m.LimitLevel != 79 || w.needsCampaignStones(e, m) {
+		return false
+	}
+	slot := slices.Index(e.pets.Pets[:], a.mmTarget)
+	if slot < 0 || !w.residentBattlePetAvailable(e, slot) || a.mmTarget.Owner != e.char.ID ||
+		w.petBlessingAdvice(residentWithBattlePet(e, slot)) != "" {
+		return false
+	}
+	if e.pets.Battle != slot {
+		if w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) || w.petLoyalty(e, a.mmTarget) < residentSafeBattleLoyalty {
+			return false
+		}
+		e.pets.Battle = slot
+		r.practicePet, r.previousBattlePet = nil, nil
+		w.petsChanged(e)
+		return true
+	}
+	if e.floor == 30007 {
+		if home, why := w.checkReturnHome(e); why == returnHomeAllowed &&
+			(home.Floor == fishingVillage || home.Floor == fishingElderHouse) {
+			return w.returnHome(e)
+		}
+	}
+	if e.floor == fishingElderHouse {
+		w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+		return true
+	}
+	return false
 }
