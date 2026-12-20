@@ -8,6 +8,14 @@ import (
 	"sa/server/internal/data"
 )
 
+// EnableMMRejectedNecklaceCleanup opts the MM experiment into destroying
+// unusable mixed rolls. This is never restored from resident saves.
+func (w *World) EnableMMRejectedNecklaceCleanup() {
+	if a := w.aiActors; a != nil && a.fixedLevelingCampaign && a.petFirstCampaign {
+		a.mmDiscardRejected = true
+	}
+}
+
 // The explicit simulation campaign parks its only MM at 70. A normal
 // resident still reserves its last stone and keeps every rejected necklace.
 func (w *World) stoneCampaignPet(e *entity) *Pet {
@@ -101,30 +109,62 @@ func (w *World) skipStoneEncounter(e *entity, ft *fight) bool {
 	return seen
 }
 
-// Only the reward of this exact exchange may be discarded. Native mixed
-// necklaces vanish on drop, cannot be pooled, and block the next exchange.
-// Never infer authorization from an existing item ID or a saved inventory.
+// Native king/event69_7 checks for all growth necklaces before any
+// exchange. An old roll is a reason to wait, never permission to discard.
+func holdsGrowthNecklace(inv *inventory) bool {
+	for _, it := range inv {
+		if it != nil && (it.ID >= 19629 && it.ID <= 19632 || it.ID >= 19672 && it.ID <= 19687) {
+			return true
+		}
+	}
+	return false
+}
+
+// Only the reward of this synchronous exchange may be discarded. Verify
+// that exactly one stone left and one new mixed necklace took its place
+// (possibly in a different free slot). Reject any ambiguous inventory delta.
 func (w *World) rejectStoneRoll(e *entity, m *Pet, stone int, before inventory) {
+	a := w.aiActors
+	if a == nil || !a.mmDiscardRejected || !a.fixedLevelingCampaign || m == nil || w.stoneCampaignPet(e) != m ||
+		stone < 19625 || stone > 19628 || holdsGrowthNecklace(&before) {
+		return
+	}
 	first := 19672 + (stone-19625)*4
-	for i := data.EquipSlots; i < len(before); i++ {
+	spent, slot := false, -1
+	for i, old := range before {
 		it := e.inv[i]
-		if it == nil || it.ID < first || it.ID >= first+4 || it.QuestReward || it.Merged || it.count() != 1 || necklaceChange(m, it).safeGain() > 0 {
+		if it == old {
 			continue
 		}
-		for _, old := range before {
-			if old == it {
-				return
-			}
-		}
-		d := w.itemDef(it)
-		if d == nil || d.UseFunc != "ITEM_useOtherEditBase" || !d.VanishDrop || poolable(d) || w.residentProtectedItem(d) {
+		if i < data.EquipSlots {
 			return
 		}
-		w.dropItem(e, i)
-		if e.inv[i] == nil {
-			w.recordAIProfile(e.aiActor, "灵石", "清理本次镶嵌中会降低成长或没有增益的混合项链")
+		if old != nil {
+			if spent || old.ID != stone || old.count() != 1 || old.QuestReward || old.Merged {
+				return
+			}
+			spent = true
 		}
+		if it != nil {
+			if slot >= 0 || it.ID < first || it.ID >= first+4 {
+				return
+			}
+			slot = i
+		}
+	}
+	if !spent || slot < 0 {
 		return
+	}
+	it := e.inv[slot]
+	d := w.itemDef(it)
+	if d == nil || d.Type != data.ItemOther || d.UseFunc != "ITEM_useOtherEditBase" || !d.VanishDrop ||
+		d.CanPetMail || d.CanMergeFrom || w.residentProtectedItem(d) || residentReservesQuestItem(e, it.ID) ||
+		*it != (Item{ID: it.ID, Mods: it.Mods, Pile: 1, Dur: durStart(d)}) || necklaceChange(m, it).safeGain() > 0 {
+		return
+	}
+	w.dropItem(e, slot)
+	if e.inv[slot] == nil {
+		w.recordAIProfile(e.aiActor, "灵石", fmt.Sprintf("专训试验清理本次镶嵌的混合项链 #%d（%s）", it.ID, necklaceChange(m, it)))
 	}
 }
 
@@ -363,6 +403,11 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 	r := e.aiActor.resident
 	if r.script != nil || r.sharedAssist != nil || r.returning || r.scriptCheckpoint != nil || r.defeats > 0 || w.residentTripCommitment(e) != "" {
 		return false
+	}
+	// Safe feeding runs first. A remaining necklace blocks all colors.
+	if e.floor == fishingVillage && holdsGrowthNecklace(e.inv) {
+		e.aiActor.goal = "满石专训 · 保留成长项链，等待手动处理"
+		return true
 	}
 	if w.petAt(e, e.pets.Battle) == m {
 		if r.petChoiceRoom != nil || w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) {

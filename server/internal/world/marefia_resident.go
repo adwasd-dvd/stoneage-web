@@ -77,13 +77,13 @@ func (w *World) socketResidentMarefia(e *entity) bool {
 	trainee, bag := w.stoneCampaignPet(e), *e.inv
 	w.face(e, n)
 	w.talkNPC(e, n)
-	defer func() { e.window = nil }()
 	if win := e.window; win != nil && win.npc == n.id && win.seq == seqExAccMain && win.buttons&BtnYes != 0 {
 		w.npcWindowReply(e.id, n.id, win.seq, BtnYes, "")
 		if thanks := e.window; thanks != nil && thanks.npc == n.id && thanks.seq == seqExAccThankNew && thanks.buttons == BtnOK {
 			w.npcWindowReply(e.id, n.id, thanks.seq, BtnOK, "")
 		}
 	}
+	e.window = nil
 	if w.countItem(e, stone) != before-1 {
 		return false
 	}

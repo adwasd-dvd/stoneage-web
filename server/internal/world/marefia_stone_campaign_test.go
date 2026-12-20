@@ -28,7 +28,8 @@ func TestMarefiaStoneCircuit(t *testing.T) {
 				return
 			}
 			w.EnableFixedResidentLevelingCampaign()
-			w.aiActors.petFirstCampaign = true
+			w.EnableMMTrainingCampaign()
+			w.EnableMMRejectedNecklaceCleanup()
 			for _, id := range transNeedEvents {
 				e.setEventDone(id)
 			}
@@ -106,7 +107,8 @@ func TestMarefiaStoneCampaignGuards(t *testing.T) {
 				t.Error("ordinary resident spent its last stone")
 			}
 			w.EnableFixedResidentLevelingCampaign()
-			w.aiActors.petFirstCampaign = true
+			w.EnableMMTrainingCampaign()
+			w.EnableMMRejectedNecklaceCleanup()
 			m.Level = 74
 			if w.stoneCampaignPet(e) != nil || w.socketResidentMarefia(e) || e.inv[10] != spare {
 				t.Error("campaign continued past the feeding limit")
@@ -126,6 +128,77 @@ func TestMarefiaStoneCampaignGuards(t *testing.T) {
 			e.inv[11] = nil
 			if w.stoneCampaignPet(e) != m || !w.socketResidentMarefia(e) || w.hasItem(e, stone) || !w.hasItem(e, 19624) {
 				t.Error("campaign failed a valid exchange")
+			}
+		})
+	})
+}
+
+func TestMarefiaStoneCleanupConsent(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 48, 47, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			const stone = 19625
+			e.inv[10] = w.newItem(g.Items[stone])
+			before := *e.inv
+			mixed := w.newItem(g.Items[19672])
+			if effect := necklaceChange(m, mixed); effect != (necklaceEffect{0, -1, 2, 0}) {
+				t.Errorf("expected positive total with one loss, got %v", effect)
+				return
+			}
+			e.inv[10] = mixed
+			keep := func(reason string, previous inventory) {
+				t.Helper()
+				w.rejectStoneRoll(e, m, stone, previous)
+				if e.inv[10] != mixed {
+					t.Errorf("removed necklace despite %s", reason)
+				}
+			}
+			keep("default settings", before)
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMRejectedNecklaceCleanup() // Too early, consent must not latch.
+			w.EnableMMTrainingCampaign()
+			keep("campaign without explicit cleanup", before)
+			if w.feedResidentMarefia(e) || !w.stepMarefiaStoneCampaign(e, m) || e.inv[10] != mixed {
+				t.Error("campaign did not pause with a retained necklace")
+			}
+			w.EnableMMRejectedNecklaceCleanup()
+			actor := e.aiActor
+			e.aiActor = nil
+			keep("human player", before)
+			e.aiActor = actor
+			w.aiActors.petFirstCampaign = false
+			keep("inactive MM campaign", before)
+			w.EnableMMTrainingCampaign()
+			w.aiActors.fixedLevelingCampaign = false
+			keep("inactive leveling campaign", before)
+			w.EnableFixedResidentLevelingCampaign()
+			m.Level = 74
+			keep("pet past feeding limit", before)
+			m.Level = 70
+			noStone := before
+			noStone[10] = nil
+			keep("no stone spent", noStone)
+			old := before
+			old[11] = mixed
+			keep("moved necklace", old)
+			old[11] = w.newItem(g.Items[19672])
+			keep("previous copy", old)
+			mixed.QuestReward = true
+			keep("quest reward", before)
+			mixed.QuestReward = false
+			mixed.Merged = true
+			keep("crafted item", before)
+			mixed.Merged = false
+			attack := m.Alloc[1]
+			m.Alloc[1] = 0
+			keep("loss clipped at zero, safe to feed", before)
+			m.Alloc[1] = attack
+			w.rejectStoneRoll(e, m, stone, before)
+			if e.inv[10] != nil || e.inv[9] != before[9] {
+				t.Error("explicit cleanup failed to remove just the new mixed roll")
 			}
 		})
 	})
@@ -204,7 +277,7 @@ func TestMarefiaStoneCampaignEscape(t *testing.T) {
 			if w.residentEscapesWildEncounter(e, ft) {
 				t.Error("ordinary hunt changed")
 			}
-			w.aiActors.petFirstCampaign = true
+			w.EnableMMTrainingCampaign()
 			w.Rules.NoEscapeFloors = append(w.Rules.NoEscapeFloors, e.floor)
 			if w.residentEscapesWildEncounter(e, ft) {
 				t.Error("ignored escape prohibition")
