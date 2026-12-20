@@ -763,3 +763,39 @@ func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture
 	r.intent.heroGate = e.floor == step.Target.Floor && (e.x != x || e.y != y)
 	return true
 }
+
+// The gate can finish in the same step that a failed training search would
+// recall the resident. Offer the free local rescue walk once, before ranking
+// or retrying the completed entry. No shopping, ticket or roster fallback.
+func (w *World) startPaidIslandRescue(e *entity, fare time.Time) bool {
+	r, now := e.aiActor.resident, w.now()
+	program := w.aiActors.activityScripts[heroIslandRescuePlan]
+	if program == nil || program.ID != residentHeroIslandRescueScript.ID || w.aiActors.scripts[program.ID] != program ||
+		!now.Before(fare) || !fare.Equal(r.nativeRouteFees[heroEntryFareKey]) || !r.intent.paidHeroWalk(fare) ||
+		r.intent.heroReload != nil || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil ||
+		w.aiActors.activeScriptTrials >= 6 || e.aiActor.owner != nil || e.aiActor.retiring || e.assistTask != nil ||
+		e.busy() || e.bus != nil || e.party != nil || e.window != nil || r.returning || !r.livelihoodDue().IsZero() ||
+		w.residentTripCommitment(e) != "" || w.fixedResidentReadyForRebirth(e) || e.eventDone(63) ||
+		e.pets == nil || e.pets.freeCount() == 0 || !w.hasItem(e, 2414) || w.residentQuestTravelPet(e) < 0 {
+		return false
+	}
+	hp, _ := w.maxHPMP(e)
+	bid := residentBid{Goal: "quest", Quest: heroIslandRescuePlan, Script: program.ID}
+	outcome := r.scriptExperience[program.ID]
+	if decisionHP(e.char.HP, hp) < 80 || w.residentDiscretionaryGold(e) < 500 || w.residentWorkBlocked(e, bid) || !outcome.Useful && now.Before(outcome.Until) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + heroIslandRescuePlan)
+	if !ok {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Target.Floor != e.floor || step.Target.Action != "walk" {
+		return false
+	}
+	if !w.tryResidentActivityScript(e, program, plan.ID, false) {
+		return false
+	}
+	w.setResidentIntentRanking(e, bid.Goal, plan.Title, &[13]residentBid{bid}, nil)
+	return true
+}

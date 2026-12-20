@@ -152,7 +152,11 @@ func TestPaidHeroGate(t *testing.T) {
 					}
 					paid, landed, started, gate := -1, -1, -1, -1
 					payments, flights, starts := 0, 0, 0
-					for sec := 0; sec <= 180; sec++ {
+					limit := 180
+					if onward {
+						limit = 900
+					}
+					for sec := 0; sec <= limit; sec++ {
 						if sec > 0 {
 							*now = now.Add(time.Second)
 						}
@@ -420,26 +424,28 @@ func TestPaidHeroGate(t *testing.T) {
 								activity = r.script.activityID
 							}
 							moved := oldX != e.x || oldY != e.y || old != e.floor
-							if moved || (was != nil && was != r.script) {
-								t.Logf("STEP elapsed=%d done=%t moved=%t floor=%d script=%s goal=%s quest=%s cash=%d", sec-gate, was != nil && was != r.script, moved, e.floor, activity, r.intent.Goal, residentSelectedBid(r.intent).Quest, e.char.Gold)
+							if sec-gate == 2 {
+								t.Logf("FIRST moved=%t done=%t script=%s floor=%d goal=%s", moved, was != nil && was != r.script, activity, e.floor, r.intent.Goal)
 							}
-							if moved {
-								fresh := w.rankResidentActions(e, w.residentDecisionState(e))
-								t.Logf("ACTION goal=%s step=%s nextPet=%s fresh=%s/%s", e.aiActor.goal, r.training.lastAdvice, r.nextPetQuest.Sub(*now), fresh[0].Goal, fresh[0].Quest)
-							}
-							if !moved {
-								continue
-							}
-							if payments != 1 || flights != 1 || e.char.Gold != initial-7500 || !originalPet() || !w.hasItem(e, 2414) || e.char.Gold < w.residentProtectedGold(e) {
+							if payments != 1 || flights != 1 || e.char.Gold != initial-7500 || !originalPet() || !w.hasItem(e, 2414) || e.char.Gold < w.residentProtectedGold(e) || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
 								t.Error("onward trip changed assets")
+								return
 							}
-							if e.floor == plan.CompletionFloor && activity == "" && sec-gate < 10 {
-								continue
+							if mode == "full" && sec-gate >= 2 {
+								if activity != "" || w.aiActors.activeScriptTrials != 6 || e.eventNow(63) {
+									t.Error("bypassed full roster")
+								}
+								return
 							}
 							if e.floor != plan.CompletionFloor && e.floor != 5500 {
-								t.Error("left island instead of walking to the next quest")
+								t.Errorf("left island instead of walking to the next quest elapsed=%d", sec-gate)
+								return
 							}
-							return
+							if e.eventNow(63) {
+								t.Logf("ACCEPT t=%d cash=%d", sec, e.char.Gold)
+								return
+							}
+							continue
 						}
 						if landed >= 0 && e.floor != 1000 && e.floor != plan.CompletionFloor {
 							t.Errorf("left paid trip at %d for floor %d", sec, e.floor)
