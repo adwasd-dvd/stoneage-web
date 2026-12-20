@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"testing"
 
 	"sa/server/internal/battle"
@@ -20,7 +21,7 @@ func TestBattleGoldSettlement(t *testing.T) {
 		escaped    bool
 		knockedOut bool
 	}{
-		{name: "win without XP and with battle pet", reward: 35, before: 900, want: 935},
+		{name: "win without XP and with battle pet", reward: 100, before: 900, want: 1000},
 		{name: "purse cap", reward: 35, trans: 2, before: 4_999_990, want: 5_000_000},
 		{name: "disabled", before: 900, want: 900},
 		{name: "escaped", reward: 35, before: 900, want: 900, escaped: true},
@@ -73,5 +74,42 @@ func TestBattleGoldSettlement(t *testing.T) {
 				t.Errorf("stored stone coins = %d, want %d, err = %v", row.Gold, tc.want, err)
 			}
 		})
+	}
+}
+
+func TestBattleGoldResidentLedger(t *testing.T) {
+	w, db, _ := setup(t)
+	var key string
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		key = e.aiActor.key
+		w.Rules.BattleGold = 100
+		e.char.Gold = maxGold(e.char.Trans) - 110
+		w.saveAIActor(e)
+		for _, gap := range []int{10, 0, 0} {
+			foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 10, MaxHP: 10}
+			w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+			foe.HP = 0
+			w.resolveTurn(e.fight.room)
+			if e.fight != nil || maxGold(e.char.Trans)-e.char.Gold != gap {
+				t.Errorf("after battle: gold = %d, want %d below cap", e.char.Gold, gap)
+				return
+			}
+		}
+	})
+	flushSaves(w)
+	raw, err := db.GetKV(t.Context(), key)
+	var saved aiActorSave
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Character.Gold != maxGold(saved.Character.Trans) {
+		t.Fatalf("saved balance = %d, err = %v", saved.Character.Gold, err)
+	}
+	var credits []int
+	for _, event := range saved.History {
+		if event.Kind == "石币流水" && event.Text == "战斗奖励" {
+			credits = append(credits, event.GoldDelta)
+		}
+	}
+	if len(credits) != 2 || credits[0] != 100 || credits[1] != 10 {
+		t.Fatalf("battle credits = %v, want [100 10]", credits)
 	}
 }

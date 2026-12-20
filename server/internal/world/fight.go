@@ -1164,6 +1164,9 @@ func (w *World) endMember(e *entity, win int) string {
 			}
 		}
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
+		if c.Gold > goldBefore {
+			e.noteResidentGold("战斗奖励")
+		}
 		w.noteHuntFunding(e, hunt, goldBefore, true)
 	}
 	levelBeforeFight := c.Level
