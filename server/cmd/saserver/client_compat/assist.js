@@ -1203,7 +1203,35 @@ function inFolder(entry, group) {
   return scriptFolder(entry)[0] === group;
 }
 
+// Match only the server's exact MM extensions. Keep ordinary transport
+// and the different departure from the training camp independent.
+const sceneryRoutes = new Map([
+  ["mm-katan-15", { parts: ["s2-dbbdab93d932"], guard: "愿藏", requireReady: true }],
+  ["mm-kinzo-35-jaja", { parts: ["s2-55fcabfba6d3", "mm-kinzo-35"], guard: "近藏" }],
+  ["mm-kinzo-40-jaja", { parts: ["s2-c51875862d9a", "mm-kinzo-40"], guard: "近藏" }],
+  ["mm-blue-45", { parts: ["s2-182c05b12c2c"], requireReady: true }],
+]);
+const sceneryParts = new Set([...sceneryRoutes.values()].flatMap(route => route.parts));
+
+function foldedSceneryParts(entries, keep) {
+  const folded = new Set();
+  const ready = entry => !entry.reason || entry.startAnyway;
+  for (const [id, route] of sceneryRoutes) {
+    const full = entries.find(e => e.id === id && e.native && playerScript(e));
+    // A level warning alone cannot prove that the adult rite is complete.
+    if (!full || (route.requireReady && full.reason)) continue;
+    for (const leg of route.parts) {
+      const part = entries.find(e => e.id === leg && e.native);
+      if (!part || part.progress || keep.includes(leg) || (!ready(full) && ready(part))) continue;
+      folded.add(leg);
+    }
+  }
+  return folded;
+}
+
 function scriptLabel(entry) {
+  const guard = entry.native && sceneryRoutes.get(entry.id)?.guard;
+  if (guard) return entry.title + " · " + guard + "在场时手动挑战，胜后点继续";
   if (pastSigGate(entry)) return "伊甸地下通道 · 席格后续进度";
   if (entry.category === "素材" && entry.steps?.at(-1) === "抵达指定遇敌区，完成 10 场野怪胜利") {
     return entry.title + "（到站自动战斗至 10 胜）";
@@ -1253,7 +1281,40 @@ function searchedItemRoles(entry, ids) {
   return labels;
 }
 
-export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "", taskOptions) {
+// A script can be the goal of one task and preparation for another.
+// Use the picker and the server's explicit stop, never the filename.
+function catalogRoles(entries, groups) {
+  const roles = new Map();
+  const add = (id, role) => {
+    if (!roles.has(id)) roles.set(id, new Set());
+    roles.get(id).add(role);
+  };
+  for (const group of groups) {
+    for (const [id, kind] of group.choices) {
+      if (kind === "下一步" || kind === "另选") continue;
+      add(id, kind === "可选带路" ? "带路" : kind);
+    }
+  }
+  for (const entry of entries) {
+    if (entry.steps?.at(-1) === "到站后停止" || entry.purpose?.startsWith("仅带路")) add(entry.id, "带路");
+    if (entry.category === "补给" || isSupplyOrder(entry.id)) add(entry.id, "准备");
+    if (entry.native && sceneryParts.has(entry.id)) add(entry.id, "单段");
+  }
+  return roles;
+}
+
+function scriptSource(id) {
+  return id.startsWith("s2-") ? "STW" : id.startsWith("assa-") ? "ASSA" : "";
+}
+
+// Missing a starting map, level or item is still useful for planning.
+// Old scripts remain searchable without changing the server's permissions.
+function playerScript(entry) {
+  return !referenceOnly(entry) && !["片段", "居民任务"].includes(entry.category) &&
+    !/暂只供居民使用|真人面板暂不运行|旧脚本依赖未映射|旧脚本.*没有对应/.test(entry.reason || "");
+}
+
+export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "", taskOptions, view) {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
   // A #number matches only an explicit item ID, never a map, price or script hash.
@@ -1262,6 +1323,12 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
   const roleTerm = terms.length > 1 && terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   const score = new Map();
   return entries.filter((entry) => {
+    if (view) {
+      if (view.source && scriptSource(entry.id) !== view.source) return false;
+      if (!terms.length && !["all", "单段"].includes(view.use) && view.folded.has(entry.id) && entry.id !== view.selected) return false;
+      if (view.use !== "all" && !playerScript(entry)) return false;
+      if (view.use && view.use !== "all" && !view.roles.get(entry.id)?.has(view.use)) return false;
+    }
     if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
@@ -1311,7 +1378,8 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
       itemTerms.includes(term) ? itemTermID(term) === p.id : normalize(p.name).includes(term)));
     score.set(entry, (score.get(entry) || 0) + order + (group === "旧版参考" ? 200 : 0) - (source ? 120 : 0));
     return true;
-  }).sort((a, b) => score.get(a) - score.get(b));
+  }).sort((a, b) => score.get(a) - score.get(b) ||
+    (view ? Number(scriptSource(a.id) === "ASSA") - Number(scriptSource(b.id) === "ASSA") : 0));
 }
 
 export class FieldAssist {
@@ -1463,6 +1531,7 @@ export class FieldAssist {
       const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
       this.checkingTarget = this.preparingRoute = null;
       this.catalogID = group?.target || null;
+      this.catalogUse.value = this.catalogSource.value = "";
       this.catalogSearch.value = this.catalogCategory.value = "";
       this.showUnavailable.checked = true;
       this.updateFolders();
@@ -1470,9 +1539,23 @@ export class FieldAssist {
     };
     const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
     this.catalogSearch = element("input", "", filters, {
-      type: "search", placeholder: "搜名称、地图、道具或产物，编号如 #2426", "aria-label": "搜索脚本",
+      type: "search", placeholder: "搜全库 · 名称、旧 ID、地图、道具或 #2426", "aria-label": "搜索脚本",
       autocomplete: "off", enterkeyhint: "search",
     });
+    this.catalogUse = element("select", "", filters, { "aria-label": "脚本用途" });
+    this.playerView = element("option", "玩家目录", this.catalogUse, { value: "" });
+    for (const [value, label] of [["目标", "任务目标"], ["连做", "按进度连做"], ["准备", "准备与补给"],
+      ["带路", "带路"], ["单段", "任务单段"], ["all", "全部含旧脚本"]]) {
+      element("option", label, this.catalogUse, { value });
+    }
+    this.catalogSource = element("select", "", filters, { "aria-label": "脚本来源" });
+    element("option", "全部来源", this.catalogSource, { value: "" });
+    element("option", "STW（脚本2）", this.catalogSource, { value: "STW" });
+    element("option", "ASSA", this.catalogSource, { value: "ASSA" });
+    this.catalogUse.onchange = this.catalogSource.onchange = () => {
+      this.taskPicker.value = "";
+      this.renderCatalog();
+    };
     this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
     this.catalogFolder = element("select", "", filters, { "aria-label": "脚本子分类" });
     const browse = element("div", "", picker, { class: "sa-assist-catalog-options" });
@@ -2147,12 +2230,17 @@ export class FieldAssist {
       // The next leg may start on a map the player hasn't reached yet.
       if (id) {
         if (!this.firstPart) this.beforeChainUnavailable = this.showUnavailable.checked;
+        if (this.catalogUse) {
+          this.catalogUse.value = "all";
+          this.catalogSource.value = "";
+        }
         this.catalogSearch.value = this.catalogCategory.value = "";
         if (this.taskPicker) this.taskPicker.value = "";
         this.updateFolders();
         this.showUnavailable.checked = true;
       } else {
         this.showUnavailable.checked = this.beforeChainUnavailable;
+        if (this.catalogUse) this.catalogUse.value = "";
       }
     }
     this.firstPart = id;
@@ -2288,15 +2376,15 @@ export class FieldAssist {
     this.gameGuide?.refresh();
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
-    if (this.catalogID === undefined && entries.length) {
-      this.catalogID = entries.find((entry) => !entry.reason && !referenceOnly(entry))?.id ?? null;
-    } else if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
+    if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
       this.catalogID = null;
     }
     const previousTask = this.taskPicker.value;
-    this.taskOptions = taskChoices(entries, handoffs);
+    this.foldedLegs = foldedSceneryParts(entries, [this.catalogID, this.serverTask?.id, this.firstPart]);
+    this.taskOptions = taskChoices(entries.filter(e => !this.foldedLegs.has(e.id)), handoffs);
+    this.catalogRoles = catalogRoles(entries, this.taskOptions);
     this.taskPicker.replaceChildren();
-    element("option", "按任务选脚本 · 全部脚本", this.taskPicker, { value: "" });
+    element("option", "按任务选脚本", this.taskPicker, { value: "" });
     for (const group of this.taskOptions) element("option", group.label, this.taskPicker, { value: group.title });
     this.taskPicker.hidden = !this.taskOptions.length;
     if (this.taskOptions.some(g => g.title === previousTask)) this.taskPicker.value = previousTask;
@@ -2308,7 +2396,7 @@ export class FieldAssist {
     for (const group of groups) element("option", group, this.catalogCategory, { value: group });
     this.catalogCategory.value = groups.includes(category) ? category : "";
     this.updateFolders();
-    this.renderCatalog();
+    this.renderCatalog(this.catalogID === undefined && entries.length > 0);
     this.expirePreparation(true);
     const checking = this.checkingTarget;
     if (!checking) return;
@@ -2332,6 +2420,10 @@ export class FieldAssist {
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
       this.catalogCategory.value = "";
+      if (this.catalogUse) {
+        this.catalogUse.value = "all";
+        this.catalogSource.value = "";
+      }
       this.taskPicker.value = "";
       this.updateFolders();
       this.showUnavailable.checked = true;
@@ -2358,11 +2450,17 @@ export class FieldAssist {
     this.catalogFolder.disabled = sections.size < 2;
   }
 
-  renderCatalog() {
+  renderCatalog(firstLoad = false) {
     const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
     this.taskHint.hidden = !group;
     this.taskHint.textContent = group ? group.hint || (group.target ? "查看准备条件后再运行。" : "按当前进度选择一段，完成后停止。") : "";
     const ids = group ? [...group.choices.keys()] : [];
+    const searchAll = !group && (this.catalogSearch.value.trim() || this.catalogCategory.value === "旧版参考");
+    if (this.playerView) this.playerView.textContent = searchAll ? "不限用途" : "玩家目录";
+    const view = this.catalogUse && {
+      use: this.catalogUse.value || (searchAll ? "all" : ""),
+      source: this.catalogSource.value, roles: this.catalogRoles, folded: this.foldedLegs, selected: this.catalogID,
+    };
     const entries = group ? this.catalog.filter(e => group.choices.has(e.id) && catalogListed(e, this.showUnavailable.checked))
       .sort((a, b) => {
         if (!group.ordered && group.choices.get(a.id) === "带路" && group.choices.get(b.id) === "带路") {
@@ -2372,7 +2470,7 @@ export class FieldAssist {
         return ids.indexOf(a.id) - ids.indexOf(b.id);
       })
       : filterScriptCatalog(this.catalog, this.catalogSearch.value,
-      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value, this.taskOptions);
+      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value, this.taskOptions, view);
     // Task groups ignore the search box. A map or price alone is never an item role.
     const itemIDs = new Set(group ? [] : this.catalogSearch.value.normalize("NFKC").split(/\s+/u)
       .filter(isItemTerm).map(itemTermID).filter(id => id > 0));
@@ -2394,13 +2492,20 @@ export class FieldAssist {
       const title = group?.rewards?.includes(entry.id) ? "连做 · " + scriptLabel(entry) :
         role === "连做" ? "按进度连做" : scriptLabel(entry);
       const status = scriptAvailability(entry).label;
-      const label = [group?.captions?.get(entry.id), ...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
+      const usage = !group && view && (playerScript(entry) ? [...(view.roles.get(entry.id) || [])].join("/") :
+        entry.category === "片段" ? "片段" : "旧版参考");
+      const label = [group?.captions?.get(entry.id), ...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, usage,
+        oldTransit.has(entry.id) ? "旧服路线" : "", title, !group && scriptSource(entry.id),
         this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
     }
     if (journeys.has(group?.handoff) && !["可选带路", "另选"].includes(group.choices.get(this.catalogID))) {
       this.catalogID = entries.some(e => e.id === group.target) ? group.target : null;
+    }
+    // On first arrival use the first visible ready script, not the server's raw order.
+    if (firstLoad) {
+      this.catalogID = entries.find(entry => !entry.reason && playerScript(entry))?.id ?? null;
     }
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
@@ -2462,7 +2567,7 @@ export class FieldAssist {
       if (chosen.native && preparationHints.has(chosen.id)) lines.push(preparationHints.get(chosen.id));
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
-      if (duplicate) element("small", chosen.id, this.catalogDetails);
+      if (duplicate || scriptSource(chosen.id)) element("small", chosen.id, this.catalogDetails);
       const related = relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue);
       if (origin) {
         // Keep any warning on a curated link, e.g. trading away a permit.
@@ -3276,6 +3381,7 @@ export class FieldAssist {
     this.catalogID = undefined;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
+      if (this.catalogUse) this.catalogUse.value = this.catalogSource.value = "";
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
       this.setCatalog([]);
