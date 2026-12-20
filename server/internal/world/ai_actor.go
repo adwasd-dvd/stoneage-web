@@ -85,6 +85,7 @@ type aiActorRoster struct {
 	expeditions                                           bool
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
+	petFirstCampaign                                      bool
 	goalSegments                                          bool
 	petSwap                                               bool // residents use the assist's automatic pet swap (#623)
 	residentRescue                                        bool

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -74,4 +75,78 @@ func TestTrade(t *testing.T) {
 	if !strings.Contains(fmtMsgs(cla.take()), "buyer将交易取消了！") {
 		t.Error("应说对方取消了")
 	}
+}
+
+func TestMilestoneMarefiaTrade(t *testing.T) {
+	w, db, game := setup(t)
+	king := transNPC(t, w)
+	seller, _ := petOwner(t, w, db, "mm-seller", 140, 80)
+	buyer, _ := petOwner(t, w, db, "mm-buyer", 140, 80)
+	a, b := int(seller.ID), int(buyer.ID)
+	mm := enemyPet(t, w, 1479, 79, seller.ID)
+	mm.Alloc = [4]int{50, 50, 50, 50}
+	target := enemyPet(t, w, petEnemy(t, game, 2).ID, 80, buyer.ID)
+	target.Alloc = [4]int{22, 23, 11, 23}
+	slot := -1
+	w.Do(func() {
+		s, p := w.players[a], w.players[b]
+		p.x, p.y = s.x+MOVE[s.dir][0], s.y+MOVE[s.dir][1]
+		slot = w.addPet(s, mm)
+		p.setEventDone(4)
+		for _, ev := range transNeedEvents {
+			p.setEventDone(ev)
+		}
+		p.char.Gold = 200
+	})
+	w.SetFlags(b, fsParty|fsTrade)
+	w.Trade(a, "request", 0, 0)
+	w.Trade(a, "pet", slot, 0)
+	w.Trade(b, "gold", 0, 100)
+	for _, cmd := range []string{"lock", "ok"} {
+		w.Trade(a, cmd, 0, 0)
+		w.Trade(b, cmd, 0, 0)
+	}
+	w.Do(func() {
+		p := w.players[b]
+		received := w.marefia(p, 0)
+		if received == nil || received.Owner != buyer.ID || received.Alloc != mm.Alloc || p.char.Gold != 100 || w.players[a].pets.Pets[slot] != nil {
+			t.Error("trade or ownership")
+			return
+		}
+		for _, ev := range []int{0, 69, 70} {
+			if ev != 0 {
+				p.setEventDone(ev)
+			}
+			w.transTalk(p, king)
+			if p.window == nil || p.window.petTrans == nil {
+				t.Error("lost pet route")
+				return
+			}
+			w.petTransReply(p, king, p.window, BtnNext, "")
+			if p.window == nil || (p.window.seq == seqPetTransSelect) != (ev == 70) || (ev != 70 && p.window.seq != seqPetTransEnd) || p.char.Trans != 0 || w.marefia(p, 0) != received {
+				t.Error("eligibility changed", ev)
+			}
+			if ev == 70 {
+				targetSlot := w.addPet(p, target)
+				if targetSlot < 0 {
+					t.Error("missing target slot")
+					return
+				}
+				for _, reply := range []struct {
+					button int
+					input  string
+				}{{BtnYes, ""}, {0, strconv.Itoa(targetSlot + 1)}, {BtnYes, ""}} {
+					if p.window == nil || p.window.petTrans == nil {
+						t.Error("missing confirmation")
+						return
+					}
+					w.petTransReply(p, king, p.window, reply.button, reply.input)
+				}
+				if target.Trans != 1 || target.Level != 1 || p.pets.Pets[targetSlot] != target || p.char.Trans != 0 || p.char.Level != 140 || !p.eventNow(71) || w.marefia(p, 0) != nil {
+					t.Error("pet-only blessing after transfer")
+				}
+			}
+			p.window = nil
+		}
+	})
 }

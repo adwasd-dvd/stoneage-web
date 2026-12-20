@@ -495,6 +495,11 @@ const firstMarefiaPracticeGoal = "带玛蕾菲雅练到 10 级，准备去萨姆
 // A box can award the same enemy. Check the owner's quest and necklace,
 // not the pet template alone. Provenance isn't persisted.
 func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
+	// Stop at the previous five-level checkpoint. A single battle can
+	// otherwise carry the spirit past the last usable necklace level.
+	if pet != nil && pet.Level >= 70 && w.needsCampaignStones(e, pet) {
+		return false
+	}
 	if pet == nil || pet.TempNo != transPetRebel || pet.EnemyID != 1479 || pet.Level >= pet.LimitLevel || pet.Owner != e.char.ID {
 		return false
 	}
@@ -516,7 +521,7 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 			return false
 		}
 	case 15, 20:
-		if pet.Level < pet.LimitLevel-5 || (e.floor != 1000 && e.floor != fishingOutskirts) {
+		if pet.Level < pet.LimitLevel-5 || (e.floor != 1000 && e.floor != fishingOutskirts && !(w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.floor == fishingVillage)) {
 			return false
 		}
 	default:
@@ -730,6 +735,9 @@ var residentPetSamugirTrail = []aiWaypoint{
 // nearby nursery until the two trails meet, without changing home.
 func (w *World) practiceCircuit(e *entity, pet *Pet) *aiResidentCircuit {
 	home := e.aiActor.resident.circuit
+	if pet != nil && pet.LimitLevel >= 15 && pet.LimitLevel <= 20 && w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && (e.floor == fishingVillage || e.floor == fishingOutskirts && e.x < residentPetTrailAnchor.x) && w.residentMarefiaTrainee(e, pet) {
+		return &fishingCircuit
+	}
 	if pet != nil && pet.LimitLevel >= 15 && w.residentMarefiaTrainee(e, pet) {
 		return &samugirCircuit
 	}

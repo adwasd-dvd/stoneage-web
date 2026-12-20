@@ -65,3 +65,34 @@ func TestMarefiaDoorNativeGate(t *testing.T) {
 		}
 	})
 }
+
+func TestRebirthTravelWesternGate(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "west-gate", 300, 117, 171)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level = 80
+		step, ok := w.playerRebirthTravel(e)
+		if !ok || step.Blocked == "" {
+			t.Error("gate accepted without adulthood")
+		}
+		e.setEventDone(4)
+		step, ok = w.playerRebirthTravel(e)
+		if !ok || step.Target.Action != "gate" || step.Target.At != (activities.Point{118, 171}) || step.Blocked != "" || !w.passMMDoor(e) {
+			t.Errorf("missing western checkpoint: %+v", step)
+			return
+		}
+		step, ok = w.playerRebirthTravel(e)
+		if !ok || step.Target.To != 30701 || step.Blocked != "" {
+			t.Errorf("route did not resume at the landing: %+v", step)
+		}
+	})
+}
+
+func TestMilestoneGuide(t *testing.T) {
+	hints := rebirthTopic("140级以后怎么走")
+	if len(hints) != 4 || !strings.Contains(hints[0].Text, "15 格") || !strings.Contains(hints[3].Text, "1 级") || !strings.Contains(hints[2].Text, "祖母") {
+		t.Errorf("missing milestones: %+v", hints)
+	}
+}

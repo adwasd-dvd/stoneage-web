@@ -50,7 +50,7 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 			return m, leg
 		}
 	}
-	if e.floor == 10103 {
+	if e.floor == 10103 || (e.floor == fishingVillage || e.floor == fishingElderHouse) && w.aiActors.petFirstCampaign && residentCampaignProfile(e) {
 		if m := w.residentKinzoDeparture(e); m != nil {
 			return m, mmKinzoFeather
 		}
@@ -93,7 +93,7 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < 2 {
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP >= 0 && e.char.MP*2 < mp || w.freeBagSlots(e) < 2 {
 		return nil, ""
 	}
 	if e.floor == 5543 || e.floor == 5540 || e.floor == 5542 {
@@ -126,7 +126,7 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 			return nil, ""
 		}
 		if e.floor == fishingElderHouse || e.floor == fishingVillage {
-			if w.airportFeatherSlot(e) < 0 {
+			if w.mirandaDepartureSlot(e) < 0 {
 				return nil, ""
 			}
 			return m, mmAirportFeather
@@ -263,7 +263,7 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 		return true
 	}
 	if leg == mmFordTicket || leg == mmAirportFeather {
-		i, to := w.airportFeatherSlot(e), 5000
+		i, to := w.mirandaDepartureSlot(e), 5000
 		if leg == mmFordTicket {
 			site := practiceTripFor(m.LimitLevel).site()
 			i, to = site.ticket(w, e), site.village
@@ -328,6 +328,14 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 		w.recordResidentTravel(e, "支付 1000 石币乘加美航空，带一代 MM 去米兰达机场看风景")
 	}
 	return true
+}
+
+func (w *World) mirandaDepartureSlot(e *entity) int {
+	slot := w.airportFeatherSlot(e)
+	if slot >= 0 || w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || e.party != nil || e.floor != fishingVillage || noWarpFloors[e.floor] || !w.aiWalkable(5000, 45, 53) {
+		return slot
+	}
+	return w.exactMarefiaFeather(e, 13045, "1 5000 45 53")
 }
 
 func (w *World) airportFeatherSlot(e *entity) int {

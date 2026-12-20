@@ -54,6 +54,13 @@ func TestMarefiaHuntRoad(t *testing.T) {
 				p.Alloc = [4]int{40, 40, 40, 40}
 				w.addPet(e, p)
 				w.petsChanged(e)
+				if id, hint := w.mmStoneHandoff(e); id != key || hint == "" {
+					t.Errorf("stone handoff %s: %s", id, hint)
+				}
+				e.inv[10] = w.newItem(g.Items[19681])
+				if id, _ := w.mmStoneHandoff(e); id != "" || e.inv[10] == nil {
+					t.Error("unresolved necklace must stop the hunt")
+				}
 				e.inv[10] = w.newItem(g.Items[13062])
 				for i := 11; i <= 13; i++ {
 					e.inv[i] = w.newItem(g.Items[1506])

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -170,6 +171,16 @@ func checkBlueDeparture(t *testing.T, w *World, actor *entity, m *Pet) {
 	e.inv[hp] = w.newItem(w.game.Items[1501])
 	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
 		t.Fatal("existing HP-only departure", leg)
+	}
+	// The half-dose case can fill the very last slot. Only on this
+	// detached probe, replace a plain drop so the MP case still runs.
+	if w.freeBagSlots(e) == 0 {
+		for i, it := range e.inv[data.EquipSlots:] {
+			if it != nil && it.ID == 1247 && !it.QuestReward {
+				e.inv[i+data.EquipSlots] = nil
+				break
+			}
+		}
 	}
 	if w.addItem(e.inv, w.newItem(w.game.Items[1512])) < 0 {
 		t.Fatal("medicine probe")

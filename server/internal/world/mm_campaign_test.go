@@ -1,0 +1,349 @@
+package world
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+func TestMMCampaign(t *testing.T) {
+	dir := os.Getenv("STONEAGE_MILESTONE_CONTROLS")
+	if dir == "" || os.Getenv("STONEAGE_MILESTONE_OUTPUT") == "" {
+		t.Skip("isolated synthetic saves only")
+	}
+	for _, source := range []string{"baseline", "checkpoint"} {
+		t.Run(source, func(t *testing.T) {
+			for stage := 4; stage <= 4; stage++ {
+				t.Run(fmt.Sprint(stage), func(t *testing.T) {
+					raw, err := os.ReadFile(filepath.Join(dir, source+".json"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var saved aiActorSave
+					if json.Unmarshal(raw, &saved) != nil || saved.Trans != 0 || saved.Level != 140 {
+						t.Fatal("invalid control")
+					}
+					g, err := data.Load(os.Getenv("STONEAGE_TEST_DATA"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = g.ApplyFishingArea(os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")); err != nil {
+						t.Fatal(err)
+					}
+					out := filepath.Join(os.Getenv("STONEAGE_MILESTONE_OUTPUT"), fmt.Sprintf("%s-%d", source, stage))
+					if err = os.Mkdir(out, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err = os.WriteFile(filepath.Join(out, "origin.json"), raw, 0600); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Test(t, func(t *testing.T) { runMMCampaign(t, g, source, stage, raw, out) })
+				})
+			}
+		})
+	}
+}
+
+// TestMMTraining replays one immutable, naturally earned post-claim checkpoint.
+// Each process owns its database and output directory. The clock is advanced
+// by the time already spent in both the leveling and the quest runs.
+func TestMMTraining(t *testing.T) {
+	path := os.Getenv("STONEAGE_MM_CHECKPOINT")
+	if path == "" {
+		t.Skip("isolated MM controls only")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := data.Load(os.Getenv("STONEAGE_TEST_DATA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = g.ApplyFishingArea(os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.MkdirTemp(os.Getenv("STONEAGE_MILESTONE_OUTPUT"), "issue-2570-mm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) { runMMCampaign(t, g, "mm", 5, raw, out) })
+}
+
+func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []byte, out string) {
+	const key = "ai-player:v1:1:reef"
+	db, err := store.OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.PutKV(t.Context(), key, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+	defer close(w.saves)
+	defer close(w.fam.saves)
+	start := time.Now()
+	elapsed := 9518535
+	if source == "checkpoint" {
+		elapsed = 10112970
+	}
+	seed := uint64(1)
+	if stage == 5 {
+		elapsed, err = strconv.Atoi(os.Getenv("STONEAGE_MM_ELAPSED"))
+		if err != nil || elapsed < 1 {
+			t.Fatal("invalid elapsed time")
+		}
+		seed, err = strconv.ParseUint(os.Getenv("STONEAGE_MM_REPLICA"), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.now = func() time.Time { return time.Unix(1800000000+int64(elapsed), 0).UTC().Add(time.Since(start)) }
+	w.started = w.now()
+	w.rnd = rand.New(rand.NewPCG(2570, seed))
+	w.Rules.ExpRate = 3
+	w.Rules.BattleGold = 100
+	w.UseAIDialogue(t.Context())
+	w.RecordAIHistory = true
+	count := 1
+	if stage == 4 {
+		other := "checkpoint"
+		if source == "checkpoint" {
+			other = "baseline"
+		}
+		data, err := os.ReadFile(filepath.Join(os.Getenv("STONEAGE_MILESTONE_CONTROLS"), other+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var helper aiActorSave
+		if json.Unmarshal(data, &helper) != nil || helper.Level != 140 || helper.Trans != 0 {
+			t.Fatal("invalid partner")
+		}
+		// Both controls are from the same resident slot. Scope the other
+		// actor and its own pets to the other campaign roster key.
+		pets := parsePets(helper.Pets)
+		for _, pet := range append(pets.Pets[:], pets.Pool...) {
+			if pet != nil && pet.Owner == helper.ID {
+				pet.Owner += 2
+			}
+		}
+		helper.ID += 2
+		helper.Pets = pets.String()
+		raw, err := json.Marshal(helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = db.PutKV(t.Context(), "ai-player:v1:1:shell", string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		count += 2
+	}
+	if err = w.LoadUnifiedAIActors(t.Context(), 1, count); err != nil {
+		t.Fatal(err)
+	}
+	if stage == 4 {
+		// Only reef and shell are campaign participants. Exclude the unrelated tide profile.
+		roster := w.aiActors.profiles
+		w.aiActors.profiles = append(roster[:aiCompanionProfiles+1], roster[aiCompanionProfiles+2])
+	}
+	w.EnableAIResidentExpeditions()
+	w.EnableFixedResidentLevelingCampaign()
+	w.aiActors.petFirstCampaign = stage >= 4
+	if _, err = w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	w.LoadAssistJourneys(1)
+	p := w.aiActors.profiles[aiCompanionProfiles]
+	if p.key != key || p.char.Level != 140 || p.char.Trans != 0 {
+		t.Fatal("wrong control")
+	}
+	w.startAIResident(p)
+	if stage == 4 {
+		other := w.aiActors.profiles[aiCompanionProfiles+1]
+		w.startAIResident(other)
+		if other.entity == nil || other.char.ID != p.char.ID+2 || w.selectedTrainingPair(other.entity).level() != MaxLevel {
+			t.Fatal("invalid partner placement")
+		}
+	}
+	e := p.entity
+	var trainee *Pet
+	if stage == 5 {
+		if e == nil || !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || !w.hasItem(e, 19624) || kingGateIncomplete(e) {
+			t.Fatal("missing MM prerequisites")
+		}
+		_, pet, why := journeyPet(e)
+		trainee = pet
+		if pet == nil || why != "" || pet.Owner != e.char.ID || pet.TempNo != transPetRebel || pet.Away {
+			t.Fatal("no owned MM")
+		}
+	} else if e == nil || w.selectedTrainingPair(e).level() != 140 || e.eventDone(4) {
+		t.Fatal("initial formation or quest state")
+	}
+	pair := w.selectedTrainingPair(e)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	markers := map[string]bool{}
+	stamp := func(tag string) {
+		if markers[tag] {
+			return
+		}
+		markers[tag] = true
+		c := e.char
+		c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
+		c.Items, c.Pets = residentSavedInventory(e).String(), e.pets.String()
+		b, err := json.Marshal(w.aiActorSnapshot(e, c))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		name := filepath.Join(out, tag+".json")
+		if err = os.WriteFile(name, b, 0600); err != nil {
+			t.Error(err)
+			return
+		}
+		disk, err := os.ReadFile(name)
+		var restored aiActorSave
+		if err != nil || !bytes.Equal(b, disk) || json.Unmarshal(disk, &restored) != nil || !reflect.DeepEqual(restored.Character, c) {
+			t.Error("snapshot readback", tag)
+		}
+		if tag == "after" && (!markers["before"] || c.Level != 1 || c.Trans != 1 || !e.eventDone(48)) {
+			t.Error("first rebirth without a verified pre/post pair")
+		}
+		if tag == "mm" && (!markers["four"] || !e.eventDone(69) || !w.hasItem(e, 19624)) {
+			t.Error("incomplete grandmother handoff")
+		}
+		fmt.Printf("MARK %s-%d %s s=%d lv=%d trans=%d\n", source, stage, tag, int(time.Since(start).Seconds()), c.Level, c.Trans)
+	}
+	last := ""
+	limit := 210000
+	if stage == 4 {
+		limit = 300000
+	}
+	if stage == 5 {
+		limit, err = strconv.Atoi(os.Getenv("STONEAGE_MM_WINDOW"))
+		if err != nil || limit < 1 {
+			t.Fatal("invalid training window")
+		}
+	}
+	for sec := 0; sec <= limit; sec++ {
+		if sec > 0 {
+			time.Sleep(time.Second)
+			synctest.Wait()
+		}
+		if w.Panics() != 0 || time.Since(start) != time.Duration(sec)*time.Second {
+			t.Fatal("clock/world")
+		}
+		end := false
+		w.Do(func() {
+			if p.entity != e {
+				t.Error("resident changed")
+				end = true
+				return
+			}
+			r := p.resident
+			if stage == 5 && (!slices.Contains(e.pets.Pets[:], trainee) || trainee.Owner != e.char.ID || trainee.Away) {
+				t.Error("original trainee missing or transferred")
+				return
+			}
+			if e.eventDone(4) {
+				stamp("adult")
+			}
+			caves := 0
+			for _, id := range transNeedEvents {
+				if e.eventDone(id) {
+					caves++
+					stamp(fmt.Sprint("cave-", id))
+				}
+			}
+			if caves == 4 {
+				stamp("four")
+				if e.char.Trans == 0 && residentMissingRebirthGuardian(e) == 0 {
+					stamp("guardian")
+				}
+			}
+			if stage == 4 && pair.battle.Trans == 1 {
+				if !markers["before-pet"] || !markers["mm79"] || pair.battle.Level != 1 && !markers["pet-trans"] || !e.eventNow(71) && !markers["pet-trans"] {
+					t.Error("unverified pet rebirth")
+				}
+				stamp("pet-trans")
+			}
+			if e.floor == spiritKingFloor && e.char.Trans == 0 && caves == 4 {
+				if stage == 4 && !markers["pet-trans"] {
+					stamp("before-pet")
+				} else {
+					stamp("before")
+				}
+			}
+			if stage == 4 && e.char.Trans > 0 && !markers["pet-trans"] {
+				t.Error("premature rebirth")
+			}
+			if e.char.Trans > 0 {
+				stamp("after")
+			}
+			mm := 0
+			for _, pet := range e.pets.Pets {
+				if e.eventDone(70) && pet != nil && pet.TempNo == transPetRebel && pet.Owner == e.char.ID {
+					mm = pet.Level
+					if mm >= 74 && pet.Alloc != [4]int{50, 50, 50, 50} {
+						t.Error("missed stone deadline")
+					}
+					stamp("mm")
+					if mm == pet.LimitLevel || mm%5 == 0 && mm+5 == pet.LimitLevel {
+						stamp(fmt.Sprintf("stage-%d-%d", mm, pet.LimitLevel))
+					}
+					if (stage != 5 || pet == trainee) && mm == 79 && pet.LimitLevel == 79 && pet.HP > 0 && !pet.Away && pet.Alloc == [4]int{50, 50, 50, 50} {
+						stamp("mm79")
+					}
+				}
+			}
+			id := ""
+			if r.script != nil {
+				id = r.script.script.ID
+			}
+			if e.assistTask != nil {
+				id, _ = e.assistTask.identity()
+			}
+			key := fmt.Sprintf("f=%d run=%s goal=%s done=%t/%d t=%d lv=%d mm=%d", e.floor, id, p.goal, e.eventDone(4), caves, e.char.Trans, e.char.Level, mm)
+			end = markers["pet-trans"]
+			if stage == 5 {
+				end = markers["mm79"]
+				if e.char.Trans != 0 {
+					t.Error("unexpected rebirth")
+				}
+				if sec%300 == 0 || end || sec == limit {
+					_, m, why := journeyPet(e)
+					if m != nil {
+						_, leg := w.residentMarefiaLeg(e)
+						fmt.Printf("MM s=%d %s cap=%d alloc=%v xy=%d,%d hp=%d mp=%d free=%d pot=%d gold=%d leg=%s block=%s\n", sec, key, m.LimitLevel, m.Alloc, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), w.kelDoses(e), e.char.Gold, leg, why)
+					}
+				}
+			}
+			last = key
+		})
+		if t.Failed() {
+			return
+		}
+		if end {
+			return
+		}
+	}
+	t.Fatal("no completion within observation window", last)
+}

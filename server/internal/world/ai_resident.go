@@ -401,6 +401,25 @@ func (w *World) stepAIResident(e *entity) {
 	if w.feedResidentEgg(e) || w.stepMMSocketTrip(e) {
 		return
 	}
+	if slot, m := w.resumedMMCare(e); slot >= 0 {
+		before := m.HP
+		w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), m)
+		if m.HP > before {
+			w.recordAIProfile(e.aiActor, "补给", "为重登后的 MM 恢复耐久")
+			return
+		}
+	}
+	// A confirmed MM leg takes priority over unrelated training and shopping.
+	// Keep the shared assist, existing contracts and recovery decisions intact.
+	focusedMM := false
+	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.eventDone(70) && !e.eventNow(71) && e.char.Trans == 0 && e.pets != nil && e.inv != nil {
+		if _, m, why := journeyPet(e); why == "" && m != nil && m.Level >= 20 && m.Level < 79 {
+			focusedMM = true
+			if w.firstPetCampaignStep(e) {
+				return
+			}
+		}
+	}
 	// After the crystal exchange a training recall during NPC cooldown
 	// would leave the reward room before the onward trip can be scored.
 	if w.aiActors.adaptiveTraining && e.floor == 31706 && antelopeAfterBrothers(e) && !r.returning && r.script == nil && w.now().Before(r.nextPetQuest) {
@@ -543,12 +562,17 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
+	if w.aiActors.adaptiveTraining && (e.floor == fishingVillage || e.floor == fishingElderHouse) && e.eventDone(70) && e.aiActor.owner == nil && e.party == nil && r.script == nil && w.freeBagSlots(e) < campDoses+2 && w.hasItem(e, 19624) && w.hasItem(e, 13065) {
+		if m := w.pickSceneryPet(e, 25, 5542, true).pet; m != nil && w.packMarefiaSupplies(e, campDoses+2) {
+			return
+		}
+	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor == adultRiteHall && e.eventDone(4) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.party == nil && r.script == nil && r.scriptCheckpoint == nil && !e.busy() && !residentHasFreight(e) && w.rebirthCaveRequirement(e) != "" {
 		if w.returnHome(e) || w.leaveResidentAdultRite(e) {
 			return
 		}
 	}
-	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentRebirth(e)) {
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) && (w.prepareResidentGuardianSlot(e) || !focusedMM && w.firstPetCampaignStep(e)) {
 		return
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
@@ -1835,7 +1859,14 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	// Keep the normal recovery margin at MM practice sites outside
 	// the usual dungeon circuits.
-	mmTraining := (mmTrainingFloor(e.floor) || e.floor == 10103) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	mmTraining := (mmTrainingFloor(e.floor) || e.floor == 10103 || e.floor == 5540) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	// A relog loses the practice pointer. Keep the nursery's admission
+	// margin while the same resident is still escorting the island trainee.
+	if e.floor == 5540 && !mmTraining && e.aiActor.owner == nil && e.party == nil && !residentHasFreight(e) {
+		if _, pet, why := journeyPet(e); why == "" && pet != nil && poruPracticeStage(e, pet) && w.residentMarefiaTrainee(e, pet) {
+			mmTraining = true
+		}
+	}
 	preparing := w.aiActors.adaptiveTraining && (mmTraining || inField || traveling || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
@@ -2003,6 +2034,9 @@ func (w *World) residentClinicNeeds(e *entity) (health, energy bool) {
 	health, energy = e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp
 	if w.aiActors.adaptiveTraining {
 		energy = energy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e)
+		if w.reservedMarefiaFordTrip(e) && e.char.MP >= 0 && e.char.MP*2 < mp {
+			energy = true
+		}
 	}
 	return health, energy
 }

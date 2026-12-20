@@ -49,7 +49,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					prepareSharedAssistResident(w, e)
 					key, owner = e.aiActor.key, e.char.ID
 					e.char.Level = 90
-					if level == 45 {
+					if level == 45 || level == 65 {
 						e.setEventDone(4)
 					}
 					e.char.HP, _ = w.maxHPMP(e)
@@ -300,8 +300,13 @@ func TestResidentMarefiaOfferRechecksAtDispatch(t *testing.T) {
 		if w.petDropBlock(e, 2) == "" {
 			t.Error("crowd fixture ineffective")
 		}
+		// A level-65 spirit does not satisfy the owner's adult gate.
+		if w.residentScriptReady(e, w.aiActors.scripts[mmDoor]) {
+			t.Error("door offered before adult rite")
+		}
+		e.setEventDone(4)
 		s, _ := w.residentScriptOffer(e, w.residentDecisionState(e))
-		if s == nil || s.ID != "s2-8dcb8360e7ed" {
+		if s == nil || s.ID != mmDoor {
 			t.Error("missing initial offer")
 			return
 		}
