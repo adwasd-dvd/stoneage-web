@@ -4936,7 +4936,7 @@ test("Giiru offers a separate exchange only beside the brothers departure", () =
   assert.equal(menu(rows[0].id,"").choices.size,1);
 });
 
-function journeyPanel(t) {
+function journeyPanel(t, defaultView) {
   class El {
     children = [];
     classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
@@ -4954,7 +4954,7 @@ function journeyPanel(t) {
     contains() { return false; }
   }
   const before = globalThis.document;
-  globalThis.document = {createElement: tag => new El(tag), createDocumentFragment: () => new El("fragment")};
+  globalThis.document = {defaultView, createElement: tag => new El(tag), createDocumentFragment: () => new El("fragment")};
   t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
   const requests = [], commands = [], prompts = withConfirm(t, () => true);
   const assist = new FieldAssist(new El("stage"), {requestCatalog: seq => requests.push(seq),
@@ -5367,8 +5367,8 @@ test("MM gate-only routes remain when the extension needs the adult rite, level 
   assert.deepEqual(commands, []);
 });
 
-function guardPanel(t) {
-  const panel = journeyPanel(t);
+function guardPanel(t, view) {
+  const panel = journeyPanel(t, view);
   const { assist } = panel;
   const { state } = harness();
   document.hasFocus = () => true;
@@ -5491,4 +5491,34 @@ test("only the server-marked bridge battle switches to smart play and ignores tr
   }
   assist.serverTask = null;
   assert.equal(assist.battleOptions({ wild: true }).flee, true);
+});
+
+test("pressing manual blocks expiry even if release never becomes a click", t => {
+  const events = {};
+  const { assist, commands, pause, id } = guardPanel(t, {
+    addEventListener: (type, listener) => { events[type] = listener; },
+  });
+  assist.guardEnabled.checked = true;
+  const target = assist.guardCancel;
+  for (const action of ["click", "outside", "pointercancel", "middle", "right"]) {
+    assist.reportTask({ id, state: "running" });
+    assist.reportTask({ ...pause, guardToken: action });
+    const due = assist.guard.due;
+    const button = action === "middle" ? 1 : action === "right" ? 2 : 0;
+    events.pointerdown({ target, button });
+    if (!button) {
+      assert.equal(assist.guardBar.hidden, false);
+      assist.guard.last = due - 10;
+      assist.tickGuard(due);
+      assert.deepEqual(commands, []);
+      if (action === "pointercancel") events.pointercancel({ target });
+      else events.pointerup({ target: action === "outside" ? assist.hud : target });
+      if (action === "click") {
+        assert.equal(assist.guardBar.hidden, false);
+        target.onclick();
+      }
+    }
+    assert.equal(assist.guardBar.hidden, true);
+    assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: action }]);
+  }
 });
