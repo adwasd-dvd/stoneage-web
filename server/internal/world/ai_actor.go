@@ -152,6 +152,7 @@ type aiActorSave struct {
 	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
 	QuarryPaidRoute    string                              `json:"aiQuarryPaidRoute,omitempty"`
 	GenouTrip          *residentGenouTrip                  `json:"aiGenouTrip,omitempty"`
+	HeroDeparture      *residentHeroDeparture              `json:"aiHeroDeparture,omitempty"`
 	HeroGateUntil      *time.Time                          `json:"aiHeroGateUntil,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
@@ -430,7 +431,11 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 						roster.verifiedPractice[receipt] = true
 					}
 				}
-				if a := state.GenouTrip; a != nil {
+				if d := state.HeroDeparture; d != nil {
+					if state.GenouTrip == nil && state.HeroGateUntil == nil && state.Intent == nil && !state.Returning && state.ScriptCheckpoint == nil && d.valid(w.now(), state.NativeRouteFees[heroEntryFareKey]) {
+						p.resident.intent = residentIntent{heroDeparture: d}
+					}
+				} else if a := state.GenouTrip; a != nil {
 					if a.Script != "" && state.Intent == nil && state.HeroGateUntil == nil && !state.Returning && state.ScriptCheckpoint == nil && w.now().Before(a.Until) {
 						p.resident.intent = residentIntent{genouReload: a}
 					}
@@ -701,13 +706,17 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			intent = residentIntent{}
 		}
 		selected := residentSelectedBid(intent)
-		if intent.heroGate {
-			// Only a live approach can become a checkpoint. The fee on its
-			// own survives cancellations and is never evidence of a flight.
+		if intent.heroGate || intent.heroFallback != nil || intent.heroDeparture != nil {
+			// Never replay a paid fallback's original ranking. The cooldown
+			// alone proves neither a held ticket nor a completed flight.
 			until := state.NativeRouteFees[heroEntryFareKey]
 			if !p.resident.returning && state.ScriptCheckpoint == nil && p.resident.script == nil &&
-				!w.now().Before(p.resident.nextPetQuest) && w.now().Before(until) && intent.paidHeroWalk(until) {
-				state.HeroGateUntil = &until
+				!w.now().Before(p.resident.nextPetQuest) && w.now().Before(until) {
+				if !intent.heroGate {
+					state.HeroDeparture = w.heroDepartureCheckpoint(e, intent, until)
+				} else if intent.paidHeroWalk(until) {
+					state.HeroGateUntil = &until
+				}
 			}
 		} else if intent.genouReload != nil || intent.genou != nil {
 			// A paid trip may use held tickets, never replay the purchase bid.
