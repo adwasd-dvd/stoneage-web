@@ -499,12 +499,19 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 
 // A non-zero meatID limits packing to that one type of plain ration.
 func (w *World) stackResidentPiles(e *entity, target, meatID int) bool {
-	if e.aiActor == nil || e.aiActor.resident == nil || e.busy() || e.party != nil ||
-		e.assistTask != nil || e.assistOffer != nil {
+	return w.stackPilesDuringTask(e, target, meatID, nil)
+}
+
+func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *playerAssistTask) bool {
+	if !isResident(e) || e.busy() || e.party != nil ||
+		e.assistTask != task || e.assistOffer != nil {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
+	if task != nil && (e.soloTraining() == nil || r.sharedAssist == nil || r.sharedAssist.task != task || e.aiActor.owner != nil) {
+		return false
+	}
+	if r.script != nil || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
 		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil ||
 		r.freightAccount.ShuttleLegs > 0 || residentHasFreight(e) {
 		return false

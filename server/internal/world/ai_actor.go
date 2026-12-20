@@ -136,6 +136,7 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 }
 
 type aiActorSave struct {
+	Trio *trioResume `json:"trioTraining,omitempty"`
 	store.Character
 	SouthFollowUp      *southFollowUp                      `json:"aiSouthFollowUp,omitempty"`
 	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
@@ -402,6 +403,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
+				p.resident.trio = state.Trio
 				if f := state.SouthFollowUp; f.valid(state.Floor, state.X, state.Y, w.now()) && state.ScriptCheckpoint == nil {
 					p.resident.lastScript, p.resident.followUpUntil = f.From, f.Until
 					p.resident.lastScriptUntil = f.Until.Add(residentSharedAssistCooldown - residentFollowUpWindow)
@@ -668,6 +670,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// A running script is saved as a checkpoint too, so a server restart
 		// continues it like a roster pause does (#657).
 		state.ScriptCheckpoint = p.resident.scriptCheckpoint
+		state.Trio = w.trainingResume(e, c.Pets)
 		state.AbuVisit = p.resident.abuVisit
 		if cp := w.residentScriptCheckpoint(e, p.resident.script, false); cp != nil {
 			state.ScriptCheckpoint = cp
@@ -829,7 +832,9 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	w.loginAttach(e)
 	w.placeOnFloor(e, floor, x, y, e.dir)
 	w.restoreFollowingPet(e)
-	w.maintainAIActorMount(e)
+	if !w.resumeTrio(e) {
+		w.maintainAIActorMount(e)
+	}
 	w.saveAIActor(e)
 	return e
 }
@@ -878,6 +883,9 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 			}
 		}
 		if p.resident != nil {
+			if p.suspended {
+				p.resident.trio = w.trainingResume(e, e.pets.String())
+			}
 			w.releaseResidentSharedAssist(p)
 		}
 		w.leave(e)

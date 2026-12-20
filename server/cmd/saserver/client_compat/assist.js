@@ -1636,6 +1636,10 @@ export class FieldAssist {
     this.routeText = element("textarea", "", edit, { rows: "5", "aria-label": "本地路线指令", spellcheck: "false" });
     this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
     this.scriptProgress = element("output", "", route);
+    const report = this.trainingReport = element("details", "", route);
+    report.hidden = true;
+    element("summary", "练级战报", report);
+    this.trainingText = element("div", "", report, { class: "sa-assist-catalog-details" });
     const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
     this.routePointsText = element("output", "", points);
     this.clearRouteButton = element("button", "清除选点", points, { type: "button" });
@@ -2226,7 +2230,7 @@ export class FieldAssist {
       : chosen.id === "quest:hero-water-stone"
         ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
         : chosen.id.startsWith("fishing-training-")
-        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会自动换宠、换装或花钱购买羽毛。取消后仍可练级，缺少回复手段时暂停。`
+        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会主动换装或购买羽毛。${chosen.id.includes("-trio-") || chosen.id.includes("-pets-") ? "带练锁定两只原宠，落马或倒宠请手动恢复阵容。" : "原有换宠设置仍生效。"}取消后仍可练级，缺少回复手段时暂停。`
         : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
     const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
@@ -2790,6 +2794,15 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    if (message.id?.startsWith("fishing-training-") && message.state !== "checkpoint") {
+      if (message.id !== this.trainingID || message.state === "running" && !this.serverTask) {
+        this.trainingRecord = "";
+      }
+      this.trainingID = message.id;
+      if (message.detail?.includes("战斗入账")) this.trainingRecord = message.detail;
+      this.trainingSummary = [message.title, this.trainingRecord, message.detail !== this.trainingRecord && message.detail]
+        .filter(Boolean).join("\n");
+    }
     if (message.guardToken || this.guard) this.offerGuard(message);
     this.offerHaro = message.id === "quest:dragon-return" && message.state === "done";
     if (message.state === "checkpoint") {
@@ -3450,6 +3463,7 @@ export class FieldAssist {
     this.checkpointOffer = null;
     this.key = key;
     this.gameGuide?.clear();
+    this.trainingID = this.trainingRecord = this.trainingSummary = "";
     this.serverTask = null;
     this.drops = null;
     this.dropStatus = "";
@@ -3647,6 +3661,8 @@ export class FieldAssist {
       ? `遇敌地点 · 地图 ${destination.floor} (${destination.x}, ${destination.y})` : "遇敌地点 · 原地";
     const run = this.run;
     const step = run?.steps[run.cursor];
+    this.trainingReport.hidden = !this.trainingSummary;
+    this.trainingText.textContent = this.trainingSummary || "";
     this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
     this.renderRoutePoints(!!mode);

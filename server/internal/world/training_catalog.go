@@ -48,6 +48,15 @@ func (d residentTrainingDestination) campaignFact() TrainingFact {
 	if d.stage > 0 {
 		r = trainingStage(d.stage - 1)
 	}
+	if d.trio {
+		if d.stage == 0 {
+			return TrainingFact{trioTrainingID, "人物与双宠同练 1–140", "单人开启经验共享，在渔村设记录点。先骑乘，再让另一只战宠出战。按人物和两只原宠中的最低等级选区，三者均到 140 才完成。可授权回诊，落马请恢复原阵容后继续。", 1, 140}
+		}
+		r.ID = strings.Replace(r.ID, "-zone-", "-trio-zone-", 1)
+		r.Title = "人宠同练 · " + r.Title
+		r.Text = "按人物、骑宠和战宠的最低等级选区。" + strings.Replace(r.Text, "到 ", "三者均到 ", 1)
+		return r
+	}
 	if !d.petPair {
 		return r
 	}
@@ -61,10 +70,10 @@ func (d residentTrainingDestination) campaignFact() TrainingFact {
 }
 
 func trainingDestinations() []residentTrainingDestination {
-	out := make([]residentTrainingDestination, 0, 2*(len(trainingTransportStops)+1))
-	for _, pair := range []bool{false, true} {
+	out := make([]residentTrainingDestination, 0, 3*(len(trainingTransportStops)+1))
+	for mode := 0; mode < 3; mode++ {
 		for stage := 0; stage <= len(trainingTransportStops); stage++ {
-			d := residentTrainingDestination{campaign: true, petPair: pair, stage: stage}
+			d := residentTrainingDestination{campaign: true, petPair: mode > 0, trio: mode == 2, stage: stage}
 			d.name = d.campaignFact().Title
 			out = append(out, d)
 		}
@@ -80,7 +89,19 @@ func PetTrainingReferences() []TrainingFact {
 	return out
 }
 
+func TrioTrainingReferences() []TrainingFact {
+	out := make([]TrainingFact, 0, len(trainingTransportStops)+1)
+	for i := 0; i <= len(trainingTransportStops); i++ {
+		out = append(out, residentTrainingDestination{campaign: true, petPair: true, trio: true, stage: i}.campaignFact())
+	}
+	return out
+}
+
 func trainingHint(q string) (residentGuideExcerpt, bool) {
+	if q == "人宠同练" || q == "三者同练" || q == "自动人宠同练" {
+		r := residentTrainingDestination{trio: true}.campaignFact()
+		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
+	}
 	if q == "练宠" || q == "双宠练级" || q == "自动练宠" {
 		r := residentTrainingDestination{petPair: true}.campaignFact()
 		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
@@ -91,13 +112,14 @@ func trainingHint(q string) (residentGuideExcerpt, bool) {
 	}
 	prefix, rest, ok := strings.Cut(q, "级")
 	pair := rest == "去哪练宠" || rest == "练宠" || rest == "在哪里练宠"
-	if !ok || !pair && rest != "去哪练级" && rest != "在哪里练级" && rest != "练级" && rest != "去哪练" {
+	trio := rest == "人宠同练" || rest == "去哪人宠同练" || rest == "三者同练"
+	if !ok || !pair && !trio && rest != "去哪练级" && rest != "在哪里练级" && rest != "练级" && rest != "去哪练" {
 		return residentGuideExcerpt{}, false
 	}
 	level, err := strconv.Atoi(prefix)
 	if err == nil {
 		for i := range trainingTransportStops {
-			r := residentTrainingDestination{petPair: pair, stage: i + 1}.campaignFact()
+			r := residentTrainingDestination{petPair: pair || trio, trio: trio, stage: i + 1}.campaignFact()
 			if level >= r.Level && level < r.Until {
 				return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
 			}

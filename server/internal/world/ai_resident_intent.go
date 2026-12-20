@@ -65,7 +65,7 @@ type residentBid struct {
 	Factors         []residentScoreFactor `json:"factors,omitempty"`
 }
 
-const residentGuide = `公开攻略：渔村村外开荒，12级左右可试柯奥山，20级后可试阿布洞窟，海洞先找队友并确认通行。低耐久先吃肉，野外迷路或需要回村补给时，先用免费的「返回记录点」回已记录的村庄。携带货物或限制回城的任务物品、战斗中、作为队员时可能无法返回；保留物品，确认羽毛可用且落点合适，或沿已知道路步行回村。有货可回村出售。抓到的宠先比较能力和成长，有任务可以领宠，有加工技能和材料才做装备。先自用，闲置品可出售，交换优先缺的补给和装备。成年礼、五兄弟、MM和转生各有路线，任一条都可作为阶段目标。评分：练级看经验/分钟，有经验的胜场和升级加分，死亡和倒宠扣分，安全撤退只计耗时。帮助队友、完成任务、培养主力和有用的交易加分。转生时可选择快转或留点，六转140级才一起核算时间和基础点。`
+const residentGuide = `公开攻略：渔村村外开荒，按练级传送员的等级和通行条件选区。人宠同练看人物、骑宠、战宠最低等级，保留原阵容。海洞先找队友并确认通行。低耐久先吃肉，野外迷路或需要回村补给时，先用免费的「返回记录点」回已记录的村庄。携带货物或限制回城的任务物品、战斗中、作为队员时可能无法返回；保留物品，确认羽毛可用且落点合适，或沿已知道路步行回村。有货可回村出售。抓到的宠先比较能力和成长，有任务可以领宠，有加工技能和材料才做装备。先自用，闲置品可出售，交换优先缺的补给和装备。成年礼、五兄弟、MM和转生各有路线，任一条都可作为阶段目标。评分：练级看经验/分钟，有经验的胜场和升级加分，死亡和倒宠扣分，安全撤退只计耗时。帮助队友、完成任务、培养主力和有用的交易加分。转生时可选择快转或留点，六转140级才一起核算时间和基础点。`
 
 func (w *World) residentOptions(e *entity) []string {
 	r := e.aiActor.resident
@@ -1053,6 +1053,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	pairBid := false
 	if trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0 && w.residentPairPractice(e) {
 		offer := residentChoice{"pet", "到渔村传送点带练当前骑宠和战宠，十胜后再评估", 3.5}
+		if e.char.Level < MaxLevel {
+			offer.reason = "按人物和双宠的最低等级共同练级，达标后再评估"
+		}
 		i := slices.IndexFunc(choices, func(c residentChoice) bool { return c.goal == "pet" })
 		if i < 0 {
 			choices = append(choices, offer)
@@ -1127,6 +1130,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.Script = residentFusionScript.ID
 		} else if choice.goal == "pet" && pairBid {
 			bid.Script = petTrainingID
+			if e.char.Level < MaxLevel {
+				bid.Script = trioTrainingID
+			}
 			bid.trainingPets = w.selectedTrainingPair(e)
 		} else if choice.goal == "pet" && trainee != nil {
 			bid.trainee = trainee

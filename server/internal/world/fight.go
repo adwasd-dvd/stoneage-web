@@ -1206,6 +1206,7 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		res.Pets = w.battlePetResults(e, ft, petExp, rideExp)
 	}
+	w.noteTrainingResult(e, ft, res, goldAfterReward-goldBefore)
 	if c.Gold != goldBefore && len(res.Items) == 0 {
 		w.sendInventory(e)
 	}

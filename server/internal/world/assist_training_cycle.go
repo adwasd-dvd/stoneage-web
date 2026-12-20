@@ -18,6 +18,7 @@ func (e *entity) soloTraining() *playerAssistTraining {
 // A campaign suspends encounters for one prerequisite at a time. The
 // parent task retains its stage, consent, remaining budget and win count.
 type trainingCycle struct {
+	session                     trainingSession
 	avoidUntil                  time.Time
 	gate                        bool
 	clinic                      bool
@@ -38,6 +39,12 @@ func (w *World) trainingStatus(e *entity, t *playerAssistTraining, stop training
 	}
 	if !isResident(e) && t.budget > 0 {
 		msg += fmt.Sprintf(" · 剩余诊费额度 %d", t.budget)
+	}
+	if t.destination.trio {
+		msg = fmt.Sprintf("人物 %d 级 · %s", e.char.Level, msg)
+	}
+	if !isResident(e) {
+		msg += " · " + w.trainingReport(e, t)
 	}
 	return msg
 }
@@ -71,6 +78,10 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 			return true
 		}
 		t.clinic = true
+	}
+	if resident && !t.clinic && t.destination.trio && w.freeBagSlots(e) < residentFieldJunkFree &&
+		w.trainingCampaignAtStop(e) && w.dropResidentFieldJunk(e) {
+		return true
 	}
 	if resident && w.stepTrainingOverflow(e, task) {
 		return true
@@ -114,6 +125,12 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 				budget = max(0, e.char.Gold-e.aiActor.resident.credit.Principal)
 			}
 			paid := w.playerClinicTreatment(e, nurse, budget)
+			t.session.fees += paid
+			if paid > 0 {
+				t.session.paidVisits++
+			} else {
+				t.session.freeVisits++
+			}
 			if !isResident(e) {
 				t.budget -= paid
 			}
@@ -254,7 +271,10 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 		if bottles <= 2 {
 			offer := w.energySupplyOffer(e, fishingClinic, cash/4, 80, 2)
 			if offer.shop != nil && offer.good.price > 0 {
-				count := min(w.freeBagSlots(e)-2, cash/4/offer.good.price)
+				// Keep space for drops and a spare ticket. Smaller batches
+				// are still useful if protected items limit the available bag.
+				free := w.freeBagSlots(e)
+				count := min(max(free-16, min(4, free-3)), cash/4/offer.good.price)
 				if count+bottles > 2 {
 					switch e.floor {
 					case fishingVillage:
@@ -401,16 +421,25 @@ func (w *World) trainingExchange(e *entity) bool {
 	return w.exchangeResidentOffer(e, best, "练级整备", "规则", "优先补足可穿戴装备，其次补充经验道具")
 }
 
-// Clear a real slot before buying a return ticket or medicine. Use only
-// whole stacks that the ordinary market would buy above protected reserves.
+// Pack first, then use the resident's ordinary sales and protected
+// overflow policies. Human campaigns never enter this path.
 func (w *World) stepTrainingOverflow(e *entity, task *playerAssistTask) bool {
 	c := w.fishingResidentCircuit()
 	if e.floor != fishingVillage && e.floor != c.marketFloor {
 		return false
 	}
 	var offer residentShopOffer
-	if !task.training.clinic && w.freeBagSlots(e) < 3 {
+	if e.floor == fishingVillage && !task.training.clinic && w.freeBagSlots(e) < 16 && w.stackPilesDuringTask(e, 16, 0, task) {
+		return true
+	}
+	if !task.training.clinic && !residentHasFreight(e) && w.freeBagSlots(e) < residentTownJunkFree {
 		offer = w.residentSupplyOffer(e, c.marketFloor, false, true)
+		if offer.shop == nil {
+			offer = w.residentJunkOffer(e, c.marketFloor, false)
+		}
+		if offer.shop == nil && e.floor == fishingVillage && w.dropResidentTownJunk(e) {
+			return true
+		}
 	}
 	var goal aiWaypoint
 	switch {
