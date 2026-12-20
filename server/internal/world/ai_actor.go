@@ -690,6 +690,11 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// Pet exchanges likewise require live pet identities after a warp.
 		// Bag-only sales must be replanned after login, never restored as open market orders.
 		intent := p.resident.intent
+		// A cold load cannot restore the wait that owns a rejected walk.
+		// Replan instead of replaying its single bid until the old deadline.
+		if c := &p.resident.waitCap; c.freightFull && c.awaitingFreight(e) {
+			intent = residentIntent{}
+		}
 		selected := residentSelectedBid(intent)
 		if intent.heroGate {
 			// Only a live approach can become a checkpoint. The fee on its

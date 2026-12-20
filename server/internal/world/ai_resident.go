@@ -1055,8 +1055,18 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 	if r.returning || r.script != nil || !w.now().Before(r.intent.Until) {
 		return false
 	}
-	if selected := residentSelectedBid(r.intent); !w.residentWorkBlocked(e, selected) && w.runResidentScoredAction(e, selected) {
-		return true
+	if selected := residentSelectedBid(r.intent); !w.residentWorkBlocked(e, selected) {
+		if c := &r.waitCap; c.awaitingFreight(e) {
+			if c.freightFull && !w.residentFreightHasCapacity(e) {
+				return false
+			}
+			acted, why := w.tryResidentFreightPickup(e, true)
+			c.freightFull, c.freightChecked = why == residentFreightFull, false
+			return acted
+		}
+		if w.runResidentScoredAction(e, selected) {
+			return true
+		}
 	}
 	if r.intent.Goal == "train" || r.intent.Goal == "explore" || r.intent.Ranking == nil {
 		return false

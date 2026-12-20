@@ -123,6 +123,11 @@ type residentWaitReceipt struct {
 }
 
 type residentWaitCap struct {
+	// Only the exact walk chosen during this wait, never a saved authorization.
+	freightWalk    *[13]residentBid
+	freightFull    bool
+	freightChecked bool
+
 	floor              int
 	receipt            *residentWaitReceipt
 	reason             string
@@ -328,6 +333,9 @@ func (w *World) stepResidentWaitCap(e *entity) bool {
 	if !waiting {
 		return false
 	}
+	if w.reconsiderWaitFreight(e, c, now) {
+		return true
+	}
 	remedyAfter, alternativeAfter, modelAfter := w.aiActors.waitCap.thresholds()
 	elapsed := now.Sub(c.since)
 	if elapsed >= remedyAfter {
@@ -491,6 +499,59 @@ func (w *World) commitResidentWaitIntent(e *entity, bid residentBid, now time.Ti
 	r.intent = residentIntent{MarketReturn: marketReturn, Goal: bid.Goal, Reason: bid.Reason, Until: now.Add(residentWaitAlternativeWindow), Ranking: ranking}
 	r.nextIntent = r.intent.Until
 	r.alternateSpot = false
+	r.waitCap.freightWalk, r.waitCap.freightFull, r.waitCap.freightChecked = nil, false, false
+	if bid.Goal == "freight" && bid.Script == "" && bid.freightFiller == nil && bid.freightProof == nil && bid.fundedDispatch == nil {
+		r.waitCap.freightWalk = ranking
+	}
+}
+
+// The walk to the counter does not reserve a slot. Keep walking back through
+// the gate on rejection. At the village, let the training planner compare
+// fresh alternatives once, unless the slot has already reopened.
+func (w *World) reconsiderWaitFreight(e *entity, c *residentWaitCap, now time.Time) bool {
+	r := e.aiActor.resident
+	if !c.freightFull || c.freightChecked || !c.awaitingFreight(e) ||
+		!now.Before(r.intent.Until) || e.floor != r.circuit.villageFloor || !r.training.gateLayover ||
+		r.trainingRoute != nil || r.sharedAssist != nil || r.gateFare != nil || w.residentDecisionHasPlan(e) {
+		return false
+	}
+	// A different blocker on arrival (e.g. low HP) belongs to its usual handler.
+	if _, _, _, reason := w.residentPickupRoute(e, true); reason != residentFreightFull {
+		return false
+	}
+	c.freightChecked = true
+	train := false
+	if probe, ok := w.residentGateLanding(e); ok && w.Rules.EncounterRate > 0 && w.game.Battle != nil {
+		train = w.residentGateRouteOpen(e, probe, nil)
+		if !train {
+			_, train = w.residentNearbyTrainingAnchor(probe)
+		}
+	}
+	// Only settle this walk's decision. A different activity may already
+	// have an observation window of its own.
+	a := r.decision.active
+	until := r.intent.Until
+	if train {
+		// The ordinary gate controller still owns the actual departure.
+		r.intent = residentIntent{Goal: "train", Reason: residentFreightFull, Until: until}
+		c.freightWalk = nil
+	} else {
+		if !w.startResidentWaitAlternative(e, c, now) {
+			return false
+		}
+		c.nextAlternative = now.Add(residentWaitAlternativeGap)
+	}
+	if a != nil && a == r.decision.active && a.id == residentOptionActivity+":freight" && a.at.Add(residentWaitAlternativeWindow).Equal(until) {
+		w.settleResidentDecision(e, now, true)
+	}
+	w.recordAIProfileState(e.aiActor, "受阻", residentFreightFull+"，改做"+residentIntentName(r.intent.Goal))
+	return !train
+}
+
+func (c *residentWaitCap) awaitingFreight(e *entity) bool {
+	r := e.aiActor.resident
+	return c.freightWalk != nil && r.intent.Ranking == c.freightWalk && r.intent.Goal == "freight" &&
+		r.freightAccount == (residentFreightAccount{}) && r.credit.FreightStake == 0 && !residentHasFreight(e)
 }
 
 const residentIdleForageReason = "等待上限：在村口低风险遇敌区打猎攒肉，多余的回村卖钱"
@@ -540,6 +601,19 @@ func (w *World) tryResidentWaitAlternative(e *entity, c *residentWaitCap, now ti
 		return false
 	}
 	c.nextAlternative = now.Add(residentWaitAlternativeGap)
+	if w.startResidentWaitAlternative(e, c, now) {
+		return true
+	}
+	c.noAlternative = true
+	if !c.noAlternativeNoted {
+		c.noAlternativeNoted = true
+		w.residentWaitEscalations().NoAlternative++
+		w.recordResidentWaitEscalation(e, c, now, residentWaitAlternative.String(), "没有可做的替代活动")
+	}
+	return false
+}
+
+func (w *World) startResidentWaitAlternative(e *entity, c *residentWaitCap, now time.Time) bool {
 	for _, bid := range w.residentWaitAlternatives(e) {
 		if !w.runResidentScoredAction(e, bid) {
 			continue
@@ -553,12 +627,6 @@ func (w *World) tryResidentWaitAlternative(e *entity, c *residentWaitCap, now ti
 			w.recordResidentWaitEscalation(e, c, now, residentWaitAlternative.String(), name)
 		}
 		return true
-	}
-	c.noAlternative = true
-	if !c.noAlternativeNoted {
-		c.noAlternativeNoted = true
-		w.residentWaitEscalations().NoAlternative++
-		w.recordResidentWaitEscalation(e, c, now, residentWaitAlternative.String(), "没有可做的替代活动")
 	}
 	return false
 }
