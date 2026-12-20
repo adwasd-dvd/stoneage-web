@@ -39,6 +39,10 @@ func (w *World) darkChainEntry(e *entity) proto.AssistScript {
 	entry := proto.AssistScript{ID: darkChainID, Title: darkChainTitle, Category: "转生", Native: true,
 		Purpose: "四洞完成后，从四大村、福尔德村、达那村或洞内接续。守护兽由你抓，交宠转生前再次确认。",
 		Steps:   []string{"四大村用福尔德羽毛，或从吉鲁岛西侧入洞", "缺守护兽时在 8 楼暂停，错过可在 12 楼补抓", "走迷宫、挑战两场首领，最终守门人前离队", "核对交付宠物，确认后与精灵王对话并回村"}}
+	if slot := characterRebirthMarefiaSlot(e); slot >= 0 {
+		entry.Reason = w.characterRebirthMarefiaHint(e, slot)
+		return entry
+	}
 	if missing := missingDarkGuardians(e); len(missing) > 0 {
 		entry.Purpose += fmt.Sprintf(" 本次缺%s守护兽，建议留 %d 个宠物空位（当前 %d 个）。", strings.Join(missing, "、"), len(missing), e.pets.freeCount()) + guardianSpaceHint(e, len(missing))
 	}
@@ -54,7 +58,7 @@ func guardianStop(e *entity) string {
 		return ""
 	}
 	missing := missingDarkGuardians(e)
-	if len(missing) == 0 {
+	if len(missing) == 0 || characterRebirthMarefiaSlot(e) >= 0 {
 		return ""
 	}
 	hint := fmt.Sprintf("还缺%s守护兽，需 %d 个宠物空位（当前 %d 个）。", strings.Join(missing, "、"), len(missing), e.pets.freeCount()) + guardianSpaceHint(e, len(missing))

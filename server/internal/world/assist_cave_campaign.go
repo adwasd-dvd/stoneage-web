@@ -73,6 +73,11 @@ func (w *World) playerCaveCampaignEntry(e *entity) proto.AssistScript {
 	plan, found := w.nextCaveCampaignPlan(e)
 	if !found {
 		entry.Reason = "这个角色已完成四座精灵洞窟"
+		if slot := characterRebirthMarefiaSlot(e); slot >= 0 {
+			entry.Progress = w.characterRebirthMarefiaHint(e, slot)
+		} else if e.char.Trans < transMax {
+			entry.Progress = "只转人物可选「" + darkChainTitle + "」。若先转宠，请先培养满石 79 级 MM，目标宠须至少 80 级。"
+		}
 		return entry
 	}
 	step := w.playerCaveCampaignStep(e, plan)

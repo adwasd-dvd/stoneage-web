@@ -47,6 +47,35 @@ func (w *World) rebirthCaveRequirement(e *entity) string {
 	return reason
 }
 
+// A 79-level Marefia changes the native king dialogue. An over-level
+// one can be removed, even when another slot holds a valid one.
+func characterRebirthMarefiaSlot(e *entity) int {
+	if e.pets == nil {
+		return -1
+	}
+	first := -1
+	for slot, pet := range e.pets.Pets {
+		if !residentKeepsMarefia(pet) {
+			continue
+		}
+		if pet.Level > 79 {
+			return slot
+		}
+		if first == -1 {
+			first = slot
+		}
+	}
+	return first
+}
+
+func (w *World) characterRebirthMarefiaHint(e *entity, slot int) string {
+	prefix := "若先转宠，请退出人物转生脚本，核对本人 79 级 MM 和目标宠，再走宠物转生流程。"
+	if e.pets.Pets[slot].Level > 79 {
+		prefix = "有超过 79 级的 MM，与精灵王对话可能被清除，请勿对话。"
+	}
+	return prefix + w.marefiaStorageHint(e, slot)
+}
+
 func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 	if e.char.Trans >= transMax {
 		return "已达到原生转生上限"
@@ -56,6 +85,9 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 	}
 	if hint := w.rebirthCaveRequirement(e); hint != "" {
 		return hint
+	}
+	if slot := characterRebirthMarefiaSlot(e); slot >= 0 {
+		return w.characterRebirthMarefiaHint(e, slot)
 	}
 	if transVillage(e) < 0 {
 		return "请先取得原生村庄记录点"
@@ -75,13 +107,6 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 			detail = "请准备本次所需的守护兽和原生转生资格"
 		}
 		return detail
-	}
-	for slot, pet := range e.pets.Pets {
-		// The native conversation can branch to pet rebirth or remove an
-		// over-levelled Marefia. Only start the character conversation.
-		if pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
-			return w.marefiaStorageHint(e, slot)
-		}
 	}
 	return ""
 }

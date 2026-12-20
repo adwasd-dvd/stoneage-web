@@ -11,7 +11,10 @@ import (
 // transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
 // These notes are for readers only. They never grant eligibility or consent.
 const (
-	marefiaCharacter = "人物转生不用再领玛蕾菲雅。请先寄存79级玛蕾菲雅，带着它见精灵王会进入宠转对话。人物一至五转要对应守护兽，六转另需指定二转长老宠和碎片。"
+	petFirstKing       = "带一只本人的满石 79 级 MM 走漆黑，西吉鲁（118,171）找守门人。先在精灵王处选要转的 80 级以上宠，核对名字再确认。超过 79 级的 MM 会被清除，切勿带去。"
+	petThenCharacter   = "交出 MM 后，另行核对人物转生和守护兽。只转人时先寄放 MM。五转要交齐地、水、火、风四只守护兽。宠位不足时可先转宠，再走一次漆黑补抓。"
+	petBeforeCharacter = petFirstKing + petThenCharacter
+	marefiaCharacter   = "人物转生不用再领玛蕾菲雅。请先寄存79级玛蕾菲雅，带着它见精灵王会进入宠转对话。人物一至五转要对应守护兽，六转另需指定二转长老宠和碎片。"
 
 	marefiaBox      = "免任务再拿一只玛蕾菲雅：可以，前提是有宠物包并留一个宠位。一代包（24800）、二代包（24818）同名，看说明区分。每包一只普通1级宠。开包不补任务进度，转宠仍须成人礼、找新藏、祖母领宠。"
 	marefiaRepeat   = "任务奖励另算：一代找祖母不能重领，人物转生也保留记录，补项链不发宠。二代水晶柱每轮限领一次，宠物转生不重置。人物转生后需重新满足灵体任务条件，至少80级，交火的守护、绿珀石和绿蓝红黄四种水晶石。"
@@ -63,7 +66,7 @@ func (w *World) rebirthDeliveryNote(e *entity) string {
 
 var rebirthGuide = []residentGuideExcerpt{
 	{Title: "01 成人仪式", Text: "30 级起，可从渔村出发找仪式审判官。领 15 个仪玉前留 15 格背包，交回后接「四大精灵洞窟连做」。"},
-	{Title: "02 四大精灵洞窟", Text: "先完成成人礼，单独行动。按玄黄、琉璃、深红、碧青的进度补做，出发前核对当前洞窟所需的羽毛。四洞完成后接「漆黑洞穴连做」。"},
+	{Title: "02 四大精灵洞窟", Text: "先完成成人礼，单独行动。按玄黄、琉璃、深红、碧青的进度补做，出发前核对当前洞窟所需的羽毛。四洞完成后，转人物选「漆黑洞穴连做」。先转宠则另行核对 MM 和目标宠。"},
 	{Title: "03 漆黑洞穴连做", Text: "人物转生需 80 级并完成四洞。可从吉鲁岛西侧入洞。一至五转可在漆黑 4、6 楼手动遇敌。缺守护兽时连做在 8 楼暂停，错过可去 12 楼补抓。一至四转依次交地、水、火、风守护兽，五转各一只。留足宠物空位。连做已含精灵王对话。"},
 	{Title: "人物转生 · 交付前", Text: "已备齐交付宠物可选「精灵王人物转生」。先分配属性点，最终守门人前离队。" + sixthPrep + shardWarning},
 }
@@ -108,8 +111,11 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return []residentGuideExcerpt{
 			rebirthGuide[0], rebirthGuide[1],
 			{Title: "03 领 MM 和培养", Text: petRebirthStart + "给祖母的奖励留一个宠位和一个道具位。一代 10 级先去萨姆吉尔，15 级卡坦，20 级柯尔克。放出对话后收回，复查等级上限。灵石交给渔村祖母镶项链，再给 MM 使用。" + mmStoneRule},
-			{Title: "04 先转宠再转人", Text: "带一只满石 79 级 MM 走漆黑，西吉鲁（118,171）找守门人。先在精灵王处选要转的 80 级以上宠，核对名字再确认。交出 MM 后，另行核对人物转生和守护兽，转生者回到 1 级。只转人时，先寄放 MM。"},
+			{Title: "04 先转宠再转人", Text: petBeforeCharacter},
 		}
+	}
+	if has("先转宠", "先宠后人", "先给宠物转生", "先转人还是转宠") {
+		return []residentGuideExcerpt{{Title: "先转宠再转人", Text: petBeforeCharacter}, {Title: "宠物转生条件", Text: petRebirthCost}}
 	}
 	// Match explicit character subjects, or a character stage preceding
 	// a pet prerequisite. A later bare 转生 can still refer to the pet.
@@ -228,6 +234,9 @@ func implicitMarefiaQuestion(text string) bool {
 // Keep the irreversible hand-in and the level cap literal even if the model is offline.
 func petRebirthAnswer(text string) string {
 	notes := rebirthTopic(text)
+	if len(notes) == 2 && notes[0].Text == petBeforeCharacter && notes[1].Text == petRebirthCost {
+		return petBeforeCharacter + petRebirthCost
+	}
 	if len(notes) == 1 && notes[0].Text == marefiaCharacter {
 		return marefiaCharacter
 	}
@@ -238,6 +247,12 @@ func petRebirthAnswer(text string) string {
 }
 
 func (w *World) showPetRebirthGuide(player, actor *entity, color int, answer string) {
+	if answer == petBeforeCharacter+petRebirthCost {
+		for _, line := range []string{petFirstKing, petRebirthCost, petThenCharacter} {
+			w.sysMsg(player, actor.name+"告诉你："+line, color)
+		}
+		return
+	}
 	if answer == marefiaCharacter {
 		w.sysMsg(player, actor.name+"告诉你："+answer, color)
 		return
