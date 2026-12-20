@@ -58,6 +58,13 @@ func (s stoneHunt) wanted(w *World, e *entity) bool {
 	if !s.ready(w, e) || !e.eventDone(69) || !e.eventDone(70) || e.aiActor == nil || e.aiActor.owner != nil || !w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || residentHasFreight(e) || w.freeBagSlots(e) < 2 {
 		return false
 	}
+	// On the dedicated full-stone itinerary the first visit to Uru
+	// is a transfer for the 40–45 trip. Hunting now strands the trainee.
+	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) {
+		if _, m, why := journeyPet(e); why != "" || m == nil || m.Level < 65 {
+			return false
+		}
+	}
 	if !s.needsGrowth(e) {
 		return false
 	}

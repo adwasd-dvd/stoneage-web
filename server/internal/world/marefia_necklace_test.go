@@ -256,6 +256,12 @@ func TestMilestoneStoneStop(t *testing.T) {
 			t.Error("ordinary profile opted into full-stone trial")
 		}
 		w.aiActors.petFirstCampaign = true
+		for _, level := range []int{20, 25, 30, 35, 40, 44, 45, 55, 59, 60, 70} {
+			m.Level = level
+			if w.reservedMarefiaFordTrip(e) != (level >= 25 && level < 60) {
+				t.Error("wrong Ford reservation", level)
+			}
+		}
 		if !w.needsCampaignStones(e, m) || w.residentMarefiaTrainee(e, m) {
 			t.Error("practice with missing growth")
 		}

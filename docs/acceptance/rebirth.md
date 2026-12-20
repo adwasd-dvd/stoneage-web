@@ -1,6 +1,6 @@
 # 140 级后独立验收成人礼、四洞与首次人物转生
 
-关联 [#2570](https://github.com/adwasd-dvd/stoneage-web/issues/2570) 和 [#2571](https://github.com/adwasd-dvd/stoneage-web/pull/2571)。入口是 `scripts/verify-rebirth.sh`。它只运行 `TestMilestoneCareer` 的前三组，并要求两份起点各有三项通过记录。没有匹配测试、跳过或只跑一份都不能通过。第四组的 MM 培养、转宠和五转需要单独验收。
+关联 [#2570](https://github.com/adwasd-dvd/stoneage-web/issues/2570) 和 [#2571](https://github.com/adwasd-dvd/stoneage-web/pull/2571)。入口是 `scripts/verify-rebirth.sh`。加上 `quick` 参数检查 12 项指引、辅助与确认行为，不读写生涯存档。无参数时只运行 `TestMilestoneCareer` 的前三组，并要求两份起点各有三项通过记录。没有匹配测试、跳过或只跑一份都不能通过。第四组的 MM 培养、转宠和五转需要单独验收。
 
 ## 真人和居民的转生分流
 

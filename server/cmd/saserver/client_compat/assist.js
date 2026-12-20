@@ -1017,7 +1017,7 @@ function northIslandChoices(catalog) {
   return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
 }
 
-const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
+const journeys = new Map([["marefia", "MM"], ["marefia-stones", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
@@ -1075,7 +1075,7 @@ export function taskChoices(catalog, handoffs = []) {
   for (const [key, name] of journeys) {
     const journey = handoffs.find(h => h.group === key);
     if (!journey) continue;
-    const title = name + " · 按进度继续";
+    const title = key === "marefia-stones" ? "MM · 满石培养" : name + " · 按进度继续";
     const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
     const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
     const choices = new Map(target ? [[target, "下一步"]] : []);

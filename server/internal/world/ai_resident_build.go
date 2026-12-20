@@ -89,6 +89,17 @@ func (w *World) improveResidentBattlePet(e *entity) {
 			w.stackResidentBag(e, true)
 		}
 	}
+	if ration, _ := w.resumedMMCare(e); ration >= 0 {
+		return
+	}
+	// Keep an already valid escort through the handoff. The next
+	// scheduler step rechecks the live ticket and route before spending.
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
+		(e.floor == 20301 || e.floor == 3300) && r.petChoiceRoom == nil && !w.belowEncounterHP(e, 65) {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather || leg == mmBlueStock || leg == mmFordTicket {
+			return
+		}
+	}
 	if w.restoreFordVeteran(e) {
 		return
 	}

@@ -404,6 +404,26 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			return true
 		}
 	} else if _, m, reason := journeyPet(e); reason == "" && m != nil && e.eventDone(69) && w.hasItem(e, 19624) {
+		if m.Level >= 20 && m.Level < 79 {
+			if e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || r.scriptCheckpoint != nil || r.prepTrip != nil || r.afterSupply != nil || r.pendingSupply != nil || r.defeats > 0 || e.window != nil || e.follow != nil || e.bus != nil || w.residentTripCommitment(e) != "" {
+				return false
+			}
+			if w.belowEncounterHP(e, 65) {
+				return w.recoverWithAssist(e, basicResidentFieldRecovery())
+			}
+			// Kel's admission check includes the parked trainee. Heal
+			// that pet before using a ticket, even with a fit escort.
+			if kelReturnStage(e, m) && (e.floor == 20301 || e.floor == 1000 || e.floor == 4000) && m.HP*4 < w.petMaxHP(m)*3 {
+				if ration := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP); ration >= 0 {
+					before := m.HP
+					w.useRecoveryField(e, e, ration, w.itemDef(e.inv[ration]), m)
+					if m.HP > before {
+						w.recordAIProfile(e.aiActor, "补给", "练宠前为待命 MM 恢复耐久")
+						return true
+					}
+				}
+			}
+		}
 		if w.needsCampaignStones(e, m) && w.feedResidentMarefia(e) {
 			return true
 		}
@@ -422,8 +442,16 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 				}
 			}
 		}
-		if e.floor == fishingVillage && m.Level == 25 && m.LimitLevel == 25 && !w.hasItem(e, 13065) && !w.hasItem(e, 13045) && w.freeBagSlots(e) >= 3 {
-			const ticketKey = "travel:mm-first-miranda"
+		// A full bag can prevent buying the Ford spare before visiting
+		// Blue Cave. Recheck the entire next leg from home before buying
+		// a replacement. A stored ticket or an earlier purchase blocks it.
+		miranda := m.Level == 25 && m.LimitLevel == 25
+		forest := m.Level >= 45 && m.Level < 50 && m.LimitLevel == 50
+		if e.floor == fishingVillage && (miranda || forest) && w.aiActors.adaptiveTraining && !w.hasItem(e, 13065) && !w.hasItem(e, 13045) && !w.storedFordFeather(e) && w.freeBagSlots(e) >= 3 {
+			ticketKey, required, reason := "travel:mm-first-miranda", mmAirportFeather, "米兰达航程先备福村羽毛"
+			if forest {
+				ticketKey, required, reason = "travel:mm-forest-ford", mmFordTicket, "碧青观景后补福村羽毛，继续森林洞窟陪练"
+			}
 			if _, paid := r.milestones[ticketKey]; paid {
 				return false
 			}
@@ -437,10 +465,10 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 						break
 					}
 				}
-				if target, leg := w.residentMarefiaLeg(&at); target == m && leg == mmAirportFeather {
+				if target, leg := w.residentMarefiaLeg(&at); target == m && leg == required {
 					goal := residentCounter(offer.shop)
 					if !goal.reached(e.x, e.y) {
-						e.aiActor.goal = "米兰达航程先备福村羽毛"
+						e.aiActor.goal = reason
 						w.walkAIResident(e, goal)
 						return true
 					}
@@ -452,12 +480,35 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 				}
 			}
 		}
-		// A full pack on the landing square can trigger an immediate retreat.
-		// Consolidate plain, identical rations before quoting a return trip.
-		if (e.floor == 20301 || e.floor == 3300 || e.floor == 4000) && w.freeBagSlots(e) < 5 && e.aiActor.owner == nil && e.follow == nil && e.window == nil && e.bus == nil {
-			for _, id := range []int{1234, 1238, 1247, 1248} {
-				if w.stackResidentPiles(e, 5, id) {
-					return true
+		// Rebuild the escort after a relog or a scenery dialogue. An MM
+		// left in the battle slot blocks both paid flights and the next trail.
+		if m.Level >= 25 && m.Level < 79 && e.aiActor.owner == nil && e.follow == nil && e.window == nil && e.bus == nil && w.residentTripCommitment(e) == "" && r.scriptCheckpoint == nil {
+			if w.packMarefiaSupplies(e, 8) {
+				return true
+			}
+			// Keep the three slots needed by the Kel ticket order. Use
+			// the existing field surplus rules before leaving Poru, or
+			// immediately after the cap increase before a town recall.
+			if w.aiActors.adaptiveTraining && w.freeBagSlots(e) < residentFieldJunkFree &&
+				(e.floor == 5540 && m.LimitLevel == 30 && m.Level >= 25 && m.Level <= 30 ||
+					e.floor == 4000 && m.LimitLevel == 35 && m.Level == 30) &&
+				(w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {
+				return true
+			}
+			if w.petAt(e, e.pets.Battle) == m && !w.residentMarefiaTrainee(e, m) && r.petChoiceRoom == nil && !w.residentPetSwapHolds(e) && !w.assistPetSwapHolds(e) {
+				if veteran := w.fordVeteran(e, m); veteran != nil {
+					for slot, pet := range e.pets.Pets {
+						if pet != veteran {
+							continue
+						}
+						at := residentWithBattlePet(e, slot)
+						if other, leg := w.residentMarefiaLeg(at); other == m && leg != "" {
+							e.pets.Battle = slot
+							r.practicePet, r.previousBattlePet = nil, nil
+							w.petsChanged(e)
+							return true
+						}
+					}
 				}
 			}
 		}
@@ -469,26 +520,52 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 				return true
 			}
 		}
-		if m.Level >= 25 && e.window == nil && e.bus == nil && e.follow == nil && e.aiActor.owner == nil && w.residentTripCommitment(e) == "" {
-			if other, leg := w.residentMarefiaLeg(e); other == m && leg != "" {
-				bids := w.rankResidentActions(e, w.residentDecisionState(e))
-				for _, bid := range bids {
-					if bid.Goal == "pet" && bid.trainee == m && bid.marefiaLeg == leg && bid.Script == "" {
-						return w.takeResidentMarefiaLeg(e, bid)
+		if m.Level == 30 && m.LimitLevel == 30 && e.floor == 5540 && w.petAt(e, e.pets.Battle) != m && e.aiActor.owner == nil && e.follow == nil && e.bus == nil && e.window == nil && w.residentTripCommitment(e) == "" {
+			// Below the onward MP reserve, use the free recorded return for
+			// resupply. Do not issue or consume a Kalu ticket here.
+			_, mp := w.maxHPMP(e)
+			if e.char.MP >= 0 && e.char.MP*2 < mp && !w.kelFlightBlocked(e) {
+				if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
+					if w.returnHome(e) {
+						return true
 					}
 				}
+			}
+		}
+		if m.Level >= 25 && m.Level < 79 && e.window == nil && e.bus == nil && e.follow == nil && e.aiActor.owner == nil && w.residentTripCommitment(e) == "" {
+			if other, leg := w.residentMarefiaLeg(e); other == m && leg != "" {
+				bid := residentBid{Goal: "pet", trainee: m, Reason: marefiaPracticeGoal(m)}
+				w.quoteMarefiaLeg(e, &bid, m, leg)
+				return w.takeResidentMarefiaLeg(e, bid)
 			}
 		}
 		if m.Level < m.LimitLevel {
 			return false // Regular practice must retain its live pet bid.
 		}
-		if e.floor == fishingOutskirts && !w.belowEncounterHP(e, 75) {
+		if m.Level == 20 && m.LimitLevel == 20 && w.resumeKelCamp(e) {
+			return true
+		}
+		if e.floor == fishingOutskirts && m.Level == m.LimitLevel && (m.Level == 10 || m.Level == 15 || m.Level == 20) && !w.belowEncounterHP(e, 75) && e.aiActor.owner == nil && e.window == nil && e.bus == nil && e.follow == nil && w.residentTripCommitment(e) == "" {
+			if _, maxMP := w.maxHPMP(e); e.char.MP >= 0 && e.char.MP*2 < maxMP {
+				if slot := w.residentRecoverySlotFor(e, false, false, maxMP-e.char.MP); slot >= 0 {
+					before := e.char.MP
+					w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+					return e.char.MP > before
+				}
+				if home, why := w.checkReturnHome(e); m.Level == 20 && why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) && !w.automaticWarpBlocked(e) {
+					return w.returnHome(e)
+				}
+				return false
+			}
 			id := map[int]string{10: mmSamugir, 15: mmKatanFromCamp, 20: mmKelFromCamp}[m.Level]
 			if prog := w.aiActors.scripts[id]; prog != nil && id != "" && w.residentSceneryReady(e, prog, m.Level) {
 				if _, ok := w.residentScriptStart(e, prog); ok {
 					return w.runResidentScoredAction(e, residentBid{Goal: "script", Script: id})
 				}
-				if max(abs(e.x-residentPetTrailAnchor.x), abs(e.y-residentPetTrailAnchor.y)) <= 90 && !residentPetTrailAnchor.reached(e.x, e.y) {
+				if w.packMarefiaSupplies(e, 2) {
+					return true
+				}
+				if distance := max(abs(e.x-residentPetTrailAnchor.x), abs(e.y-residentPetTrailAnchor.y)); distance > residentScriptStartRadius && distance <= 90 && w.residentScriptReady(e, prog) {
 					e.aiActor.goal = "带 MM 回到看风景脚本起点"
 					w.walkAIResident(e, residentPetTrailAnchor)
 					return true
@@ -501,4 +578,79 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 
 func (w *World) needsCampaignStones(e *entity, m *Pet) bool {
 	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && petIsMarefia(m) && m.Owner == e.char.ID && m.Alloc != [4]int{50, 50, 50, 50}
+}
+
+// After refilling at home the capped trainee no longer qualifies for
+// ordinary practice. Follow the same public trail without assigning the MM
+// to battle. The standard scenery script still owns its own start checks.
+func (w *World) resumeKelCamp(e *entity) bool {
+	r := e.aiActor.resident
+	if e.aiActor.owner != nil || e.follow != nil || e.bus != nil || e.window != nil || r.scriptCheckpoint != nil || r.prepTrip != nil || r.afterSupply != nil || r.pendingSupply != nil || r.defeats != 0 || w.residentTripCommitment(e) != "" || w.aiActors.scripts[mmKelFromCamp] == nil {
+		return false
+	}
+	_, mp := w.maxHPMP(e)
+	ready := !w.belowEncounterHP(e, 75) && (e.char.MP < 0 || e.char.MP*2 >= mp)
+	c := w.fishingResidentCircuit()
+	var goal aiWaypoint
+	switch e.floor {
+	case fishingElderHouse:
+		goal = c.leaveHome[r.doorOffset]
+	case fishingVillage:
+		if ready {
+			goal = c.leaveVillage[r.doorOffset]
+		} else {
+			goal = c.enterClinic[r.doorOffset]
+		}
+	case fishingClinic:
+		if ready {
+			goal = c.leaveClinic[r.doorOffset]
+		} else if !c.nurse.reached(e.x, e.y) {
+			goal = c.nurse
+		} else {
+			for _, n := range w.floors[e.floor] {
+				if n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
+					continue
+				}
+				hp, energy := w.residentClinicTreatment(e, n)
+				if !energy && e.char.MP >= 0 && e.char.MP*2 < mp && !w.residentReservesMPFee(e, n) && w.residentDiscretionaryGold(e) >= healerCost(e, n, hp, true) {
+					energy = true
+				}
+				if !energy && !hp && !w.petsHurt(e) {
+					return false
+				}
+				w.residentClinicAt(e, n, hp, energy)
+				return true
+			}
+			return false
+		}
+	case fishingOutskirts:
+		if !ready || max(abs(e.x-residentPetTrailAnchor.x), abs(e.y-residentPetTrailAnchor.y)) <= residentScriptStartRadius {
+			return false
+		}
+		trail := residentPetMarinusTrail
+		idx := slices.Index(trail, r.destination)
+		if idx < 0 || max(abs(e.x-trail[idx].x), abs(e.y-trail[idx].y)) > 90 {
+			idx = nearestResidentWaypoint(trail, e.x, e.y)
+		}
+		if max(abs(e.x-trail[idx].x), abs(e.y-trail[idx].y)) > 90 {
+			return false
+		}
+		if idx+1 < len(trail) && trail[idx].reached(e.x, e.y) {
+			idx++
+		}
+		goal = trail[idx]
+	default:
+		return false
+	}
+	e.aiActor.goal = "回营地衔接柯尔克观景"
+	w.walkAIResident(e, goal)
+	return true
+}
+
+func (w *World) reservedMarefiaFordTrip(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || e.pets == nil || e.inv == nil || e.char.Trans != 0 || !e.eventDone(70) || !w.hasItem(e, 19624) || e.eventNow(71) {
+		return false
+	}
+	_, m, why := journeyPet(e)
+	return why == "" && m != nil && m.TempNo == transPetRebel && m.EnemyID == 1479 && m.Level >= 25 && m.Level < 60
 }

@@ -141,3 +141,21 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 	}
 	return m, mmKelReturn
 }
+
+// A reload drops practicePet before the scheduler selects an escort.
+// Reserve one actual field ration only for the resident's current trainee.
+func (w *World) resumedMMCare(e *entity) (int, *Pet) {
+	if w.aiActors == nil || !w.aiActors.adaptiveTraining || !(e.floor == 5540 || e.floor == 10103 || mmTrainingFloor(e.floor)) ||
+		e.pets == nil || e.inv == nil || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.busy() || e.assistTask != nil || residentHasFreight(e) {
+		return -1, nil
+	}
+	r := e.aiActor.resident
+	if r.returning || r.script != nil || r.sharedAssist != nil || r.practicePet != nil || r.petChoiceRoom != nil || r.defeats > 0 {
+		return -1, nil
+	}
+	slot, m, why := journeyPet(e)
+	if why != "" || m == nil || slot != e.pets.Battle || !w.residentMarefiaTrainee(e, m) || !w.residentBattlePetAvailable(e, slot) || m.HP*4 >= w.petMaxHP(m)*3 {
+		return -1, nil
+	}
+	return w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP), m
+}

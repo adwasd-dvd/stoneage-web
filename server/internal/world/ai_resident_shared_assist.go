@@ -251,6 +251,15 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		// Briefly reconsider a connecting trip after a successful arrival.
 		// Each route checks lastScript and its own location, costs and inventory.
 		switch run.id {
+		case mmKelStock:
+			// Only a completed purchase at Jaja can hand the walk back
+			// before a full bag triggers the ordinary return-to-town bid.
+			if e.floor == 3000 && w.jajaFeather(e) >= 0 && w.airportFeatherSlot(e) >= 0 && e.aiActor.commission.State != "accepted" && r.scriptCheckpoint == nil {
+				r.followUpUntil = w.now().Add(residentFollowUpWindow)
+				if m, leg := w.residentMarefiaLeg(e); m != nil && kinzoCrossing(leg) == 40 && w.takeResidentMarefiaLeg(e, residentBid{trainee: m, marefiaLeg: leg, Goal: "pet", Reason: marefiaPracticeGoal(m)}) {
+					return true
+				}
+			}
 		case janID, ranchID, dragonReturnID, mmKatanApproach:
 			now := w.now()
 			r.followUpUntil = now.Add(residentFollowUpWindow)

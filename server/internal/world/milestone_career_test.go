@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -57,6 +59,32 @@ func TestMilestoneCareer(t *testing.T) {
 	}
 }
 
+// TestMMTraining replays one immutable, naturally earned post-claim checkpoint.
+// Each process owns its database and output directory. The clock is advanced
+// by the time already spent in both the leveling and the quest runs.
+func TestMMTraining(t *testing.T) {
+	path := os.Getenv("STONEAGE_MM_CHECKPOINT")
+	if path == "" {
+		t.Skip("isolated MM controls only")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := data.Load(os.Getenv("STONEAGE_TEST_DATA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = g.ApplyFishingArea(os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.MkdirTemp(os.Getenv("STONEAGE_MILESTONE_OUTPUT"), "issue-2570-mm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) { runMilestone(t, g, "mm", 5, raw, out) })
+}
+
 func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []byte, out string) {
 	const key = "ai-player:v1:1:reef"
 	db, err := store.OpenSQLite(":memory:")
@@ -75,9 +103,20 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 	if source == "checkpoint" {
 		elapsed = 10112970
 	}
+	seed := uint64(1)
+	if stage == 5 {
+		elapsed, err = strconv.Atoi(os.Getenv("STONEAGE_MM_ELAPSED"))
+		if err != nil || elapsed < 1 {
+			t.Fatal("invalid elapsed time")
+		}
+		seed, err = strconv.ParseUint(os.Getenv("STONEAGE_MM_REPLICA"), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.now = func() time.Time { return time.Unix(1800000000+int64(elapsed), 0).UTC().Add(time.Since(start)) }
 	w.started = w.now()
-	w.rnd = rand.New(rand.NewPCG(2570, 1))
+	w.rnd = rand.New(rand.NewPCG(2570, seed))
 	w.Rules.ExpRate = 3
 	w.Rules.BattleGold = 100
 	w.UseAIDialogue(t.Context())
@@ -125,13 +164,13 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 	}
 	w.EnableAIResidentExpeditions()
 	w.EnableFixedResidentLevelingCampaign()
-	w.aiActors.petFirstCampaign = stage == 4
+	w.aiActors.petFirstCampaign = stage >= 4
 	if _, err = w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}
 	w.LoadAssistJourneys(1)
 	p := w.aiActors.profiles[aiCompanionProfiles]
-	if p.key != key || p.char.Level != 140 {
+	if p.key != key || p.char.Level != 140 || p.char.Trans != 0 {
 		t.Fatal("wrong control")
 	}
 	w.startAIResident(p)
@@ -143,7 +182,17 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 		}
 	}
 	e := p.entity
-	if e == nil || w.selectedTrainingPair(e).level() != 140 || e.eventDone(4) {
+	var trainee *Pet
+	if stage == 5 {
+		if e == nil || !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || !w.hasItem(e, 19624) || kingGateIncomplete(e) {
+			t.Fatal("missing MM prerequisites")
+		}
+		_, pet, why := journeyPet(e)
+		trainee = pet
+		if pet == nil || why != "" || pet.Owner != e.char.ID || pet.TempNo != transPetRebel || pet.Away {
+			t.Fatal("no owned MM")
+		}
+	} else if e == nil || w.selectedTrainingPair(e).level() != 140 || e.eventDone(4) {
 		t.Fatal("initial formation or quest state")
 	}
 	pair := w.selectedTrainingPair(e)
@@ -188,6 +237,12 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 	if stage == 4 {
 		limit = 110000
 	}
+	if stage == 5 {
+		limit, err = strconv.Atoi(os.Getenv("STONEAGE_MM_WINDOW"))
+		if err != nil || limit < 1 {
+			t.Fatal("invalid training window")
+		}
+	}
 	for sec := 0; sec <= limit; sec++ {
 		if sec > 0 {
 			time.Sleep(time.Second)
@@ -204,6 +259,10 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 				return
 			}
 			r := p.resident
+			if stage == 5 && (!slices.Contains(e.pets.Pets[:], trainee) || trainee.Owner != e.char.ID || trainee.Away) {
+				t.Error("original trainee missing or transferred")
+				return
+			}
 			if e.eventDone(4) {
 				stamp("adult")
 			}
@@ -250,7 +309,7 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 					if mm == pet.LimitLevel || mm%5 == 0 && mm+5 == pet.LimitLevel {
 						stamp(fmt.Sprintf("stage-%d-%d", mm, pet.LimitLevel))
 					}
-					if mm == 79 && pet.Alloc == [4]int{50, 50, 50, 50} {
+					if (stage != 5 || pet == trainee) && mm == 79 && pet.LimitLevel == 79 && pet.HP > 0 && !pet.Away && pet.Alloc == [4]int{50, 50, 50, 50} {
 						stamp("mm79")
 					}
 				}
@@ -264,6 +323,19 @@ func runMilestone(t *testing.T, g *data.Game, source string, stage int, raw []by
 			}
 			key := fmt.Sprintf("f=%d run=%s goal=%s done=%t/%d t=%d lv=%d mm=%d", e.floor, id, p.goal, e.eventDone(4), caves, e.char.Trans, e.char.Level, mm)
 			end = markers["adult"] && (stage == 1 || markers["four"] && (stage == 2 || markers["after"] && (stage == 3 || markers["pet-trans"])))
+			if stage == 5 {
+				end = markers["mm79"]
+				if e.char.Trans != 0 {
+					t.Error("unexpected rebirth")
+				}
+				if sec%300 == 0 || end || sec == limit {
+					_, m, why := journeyPet(e)
+					if m != nil {
+						_, leg := w.residentMarefiaLeg(e)
+						fmt.Printf("MM s=%d %s cap=%d alloc=%v xy=%d,%d hp=%d mp=%d free=%d pot=%d gold=%d leg=%s block=%s\n", sec, key, m.LimitLevel, m.Alloc, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), w.kelDoses(e), e.char.Gold, leg, why)
+					}
+				}
+			}
 			last = key
 		})
 		if t.Failed() {

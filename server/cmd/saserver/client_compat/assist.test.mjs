@@ -4868,6 +4868,18 @@ test("MM journey offers only the live native step, including stops without a run
   assert.ok(!taskChoices(rows).some(g => g.handoff === "marefia"));
 });
 
+test("MM stone training is optional and exposes only the current native leg", () => {
+  const rows = [{id:"mm-stone-earth", native:true}, {id:"local"}];
+  const pick = script => taskChoices(rows, [{group:"marefia-stones", script, hint:"核对成长项链"}]).find(g => g.handoff === "marefia-stones");
+  assert.equal(pick("").title, "MM · 满石培养");
+  assert.deepEqual([...pick("mm-stone-earth").choices.keys()], ["mm-stone-earth"]);
+  for (const id of ["", "local", "missing"]) {
+    assert.equal(pick(id).target, "");
+    assert.equal(pick(id).choices.size, 0);
+    assert.match(pick(id).hint, /核对成长项链/);
+  }
+});
+
 test("MM refreshes on fare payment and disband even if landing preceded disband", async () => {
   const main = readFileSync(join(modules, "main.js"), "utf8");
   assert.ok(main.includes('c.on("PartyResult", (m) => { if (m.ok) assist.questProgressChanged(m);'));

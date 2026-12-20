@@ -2,6 +2,18 @@
 
 本分支起点为上游 v0.2.3（`b28455e`），包含本地已有的出生宠物修改。开发服使用独立存档。
 
+## 练级和转生验收
+
+按任务选择[人物 1–140](docs/acceptance/character-140.md)、[双宠及人宠同练](docs/acceptance/pets-140.md)、[成人礼、四洞与转生](docs/acceptance/rebirth.md)或[MM 满石专训](docs/acceptance/mm.md)。每项均保留真人操作、居民决策和隔离复跑入口。引用历史结果时同时标明阵容、经验倍率、脚本版本与是否提供补给。
+
+切换分支或合并后，先在隔离机设置游戏数据、渔村数据、脚本库与客户端路径，获取共享测试锁后从仓库根目录串行检查。以下命令覆盖入口与关键行为，长程生涯另按各验收文档执行。
+
+```bash
+for suite in character-140 pets-140 rebirth mm; do
+  bash "scripts/verify-$suite.sh" quick || exit 1
+done
+```
+
 ## 启动开发服
 
 完整检出 `ai-game` 后，准备 Go 1.27.1 和 Node.js 22.13+，在仓库根目录执行 `bash run-ai-dev.sh`。脚本会构建客户端与服务端，浏览器打开 `http://127.0.0.1:8801/` 即可试玩。

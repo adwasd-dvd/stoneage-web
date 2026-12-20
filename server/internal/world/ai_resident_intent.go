@@ -1137,57 +1137,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		} else if choice.goal == "pet" && trainee != nil {
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
-				bid.marefiaLeg = leg
-				if leg == mmBlueStock {
-					a, q := w.blueEntry(e)
-					bid.marefiaCost = a.GoldBudget
-					bid.practiceFeather = q.ford
-				}
-				if leg == mmKelMedicine {
-					a, _ := w.kelMedicine(e)
-					bid.marefiaCost = a.GoldBudget
-				}
-				if leg == mmKelStock {
-					a, q := w.kelEntry(e)
-					bid.practiceFeather, bid.marefiaCost = q.flight, a.GoldBudget
-				}
-				if leg == mmKaluTransfer {
-					q, _ := w.kaluOrder(e)
-					bid.practiceFeather, bid.marefiaCost = q.ticket, q.price
-				}
-				if leg == mmFordSupply {
-					_, q := w.mmFordSupplyEntry(e)
-					bid.marefiaCost = q.total()
-				}
-				if leg == mmKinzoFeather {
-					if i := w.jajaFeather(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if leg == mmKelFeather {
-					if i := w.samugirPracticeTicket(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if leg == mmKaluDirect || leg == mmKaluViaJaja {
-					if _, i := w.kaluFeather(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if trip := fordTicketLeg(leg); trip != nil {
-					if i := trip.ticket(w, e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if leg == mmFordTicket {
-					if i := practiceTripFor(trainee.LimitLevel).site().ticket(w, e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				} else if leg == mmAirportFeather {
-					if i := w.mirandaDepartureSlot(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
+				w.quoteMarefiaLeg(e, &bid, trainee, leg)
 			}
 			if ticket >= 0 && trainee == returnPet {
 				bid.practiceFeather = e.inv[ticket]
@@ -1449,4 +1399,60 @@ func residentOwnTeam(e *entity) bool {
 		}
 	}
 	return true
+}
+
+// Quote against the current inventory. Both the ordinary auction and
+// focused training recheck the quote at dispatch, including ticket identity.
+func (w *World) quoteMarefiaLeg(e *entity, bid *residentBid, trainee *Pet, leg string) {
+	bid.marefiaLeg = leg
+	if leg == mmBlueStock {
+		a, q := w.blueEntry(e)
+		bid.marefiaCost = a.GoldBudget
+		bid.practiceFeather = q.ford
+	}
+	if leg == mmKelMedicine {
+		a, _ := w.kelMedicine(e)
+		bid.marefiaCost = a.GoldBudget
+	}
+	if leg == mmKelStock {
+		a, q := w.kelEntry(e)
+		bid.practiceFeather, bid.marefiaCost = q.flight, a.GoldBudget
+	}
+	if leg == mmKaluTransfer {
+		q, _ := w.kaluOrder(e)
+		bid.practiceFeather, bid.marefiaCost = q.ticket, q.price
+	}
+	if leg == mmFordSupply {
+		_, q := w.mmFordSupplyEntry(e)
+		bid.marefiaCost = q.total()
+	}
+	if leg == mmKinzoFeather {
+		if i := w.jajaFeather(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if leg == mmKelFeather {
+		if i := w.samugirPracticeTicket(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if leg == mmKaluDirect || leg == mmKaluViaJaja {
+		if _, i := w.kaluFeather(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if trip := fordTicketLeg(leg); trip != nil {
+		if i := trip.ticket(w, e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if leg == mmFordTicket {
+		if i := practiceTripFor(trainee.LimitLevel).site().ticket(w, e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	} else if leg == mmAirportFeather {
+		if i := w.mirandaDepartureSlot(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
 }

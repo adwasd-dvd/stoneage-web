@@ -2,6 +2,23 @@
 # Issue #2570. Run inside the shared suite lock on an isolated worker.
 set -euo pipefail
 umask 077
+if [[ $# == 1 && $1 == quick ]]; then
+  for key in STONEAGE_TEST_DATA STONEAGE_FISHING_AREA_TEST_DATA STONEAGE_SCRIPT_TEST_DATA; do
+    test -e "${!key:?missing test data or script library}"
+    export "$key=$(realpath -e -- "${!key}")"
+  done
+  cd "$(dirname "$0")/../server"
+  tests='TestResidentRebirthGuide|TestResidentGuideRebirthSubject|TestResidentPetGuide|TestMarefiaCombinedGuideQuery|TestPlayerCaveCampaignCompletesNativeSubflows|TestDarkKnowledgeRequirements|TestDarkKnowledgeLedger|TestDarkChainHelpAtGuardianStop|TestPlayerAssistRebirthUsesNativeRequirementsAndConfirmation|TestPlayerAssistRebirthGuide|TestRebirthMilestoneRouteChoice|TestRebirthMilestoneOrderGuide'
+  go test -p 1 -parallel 1 -count=1 -v -run "^($tests)$" ./internal/world |
+    awk -v names="$tests" '
+      BEGIN {n=split(names, expected, /[|]/)}
+      {print}
+      /--- SKIP:/ {bad=1}
+      /^--- PASS:/ {passed[$3]++}
+      END {for(i=1;i<=n;i++) if(passed[expected[i]]!=1) bad=1;exit bad}'
+  exit 0
+fi
+
 : "${STONEAGE_MILESTONE_CONTROLS:?set the immutable synthetic control directory}"
 controls=$(realpath -e -- "$STONEAGE_MILESTONE_CONTROLS")
 export STONEAGE_MILESTONE_CONTROLS="$controls"
@@ -36,7 +53,7 @@ elif [[ $# == 0 ]]; then
   fi
   mode=run
 else
-  echo 'usage: verify-rebirth.sh [--check-snapshots ARCHIVE]' >&2
+  echo 'usage: verify-rebirth.sh [quick | --check-snapshots ARCHIVE]' >&2
   exit 2
 fi
 
