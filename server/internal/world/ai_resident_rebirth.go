@@ -547,6 +547,9 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			}
 		}
 		if m.Level < m.LimitLevel {
+			if w.stepResidentPetPracticeFor(e, m) {
+				return true
+			}
 			return false // Regular practice must retain its live pet bid.
 		}
 		if m.Level == 20 && m.LimitLevel == 20 && w.resumeKelCamp(e) {

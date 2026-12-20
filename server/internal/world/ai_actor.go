@@ -21,6 +21,7 @@ const (
 )
 
 type aiActorProfile struct {
+	mmTarget      *Pet
 	inSceneryTalk bool
 
 	settlingMountFlight bool

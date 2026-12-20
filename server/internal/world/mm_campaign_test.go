@@ -196,6 +196,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		t.Fatal("initial formation or quest state")
 	}
 	pair := w.selectedTrainingPair(e)
+	if stage == 4 {
+		p.mmTarget = pair.battle
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
@@ -328,10 +331,21 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 				if e.char.Trans != 0 {
 					t.Error("unexpected rebirth")
 				}
-				if sec%300 == 0 || end || sec == limit {
+				if sec%300 == 0 || sec < 8 || end || sec == limit {
 					_, m, why := journeyPet(e)
 					if m != nil {
 						_, leg := w.residentMarefiaLeg(e)
+						if t0 := practiceTripFor(m.LimitLevel); t0 != nil && m.Level < m.LimitLevel {
+							site := t0.site()
+							at := *e
+							at.floor, at.x, at.y = site.floor, site.anchor.x, site.anchor.y
+							fs := site.ticket(w, e)
+							fmt.Printf("CHECK s=%d hp=%d/%d loyal=%d holder=%d slot=%d flight=%d return=%d offer=%d heal=%d energy=%d trip=%s retr=%t rest=%t route=%t id=%s script=%t pool=%t\n", sec, m.HP, w.petMaxHP(m), w.petLoyalty(e, m), e.pets.Battle, slices.Index(e.pets.Pets[:], m), fs, t0.ticket(w, e), w.residentPetPracticeOffer(&at), w.residentRecoverySlotFor(e, true, false, 1), w.residentRecoverySlot(e, false, false), w.residentTripCommitment(e), r.returning, r.defeats > 0, r.trainingRoute != nil, r.nativeRouteID, r.scriptCheckpoint != nil, w.storedFordFeather(e))
+							if fs >= 0 {
+								ld := afterPracticeFlight(e, fs, site.village, site.x, site.y)
+								fmt.Printf("FLY free=%d ret=%t supply=%t blocked=%t\n", w.freeBagSlots(&ld), w.fordReturnReady(&ld, t0, m), w.residentMMFordSupply(&ld) == m, w.kelFlightBlocked(e))
+							}
+						}
 						fmt.Printf("MM s=%d %s cap=%d alloc=%v xy=%d,%d hp=%d mp=%d free=%d pot=%d gold=%d leg=%s block=%s\n", sec, key, m.LimitLevel, m.Alloc, e.x, e.y, e.char.HP, e.char.MP, w.freeBagSlots(e), w.kelDoses(e), e.char.Gold, leg, why)
 					}
 				}
