@@ -488,3 +488,133 @@ func TestPlayerMMCapSequence(t *testing.T) {
 		}
 	}
 }
+
+// Begin at the real reward. Supply a strong solo trainer, one feather,
+// full recovery between encounters and normal attack orders. Keep native
+// XP, all travel, all dialogue and a manual challenge at the bridge.
+func TestPlayerMMEarlyPractice(t *testing.T) {
+	w, db, g := setup(t)
+	loadSealLibrary(t, w, false)
+	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
+	guard := findNPC(t, w, "NPCEnemy", "sb_ganzo.arg")
+	id := int(c.ID)
+	var task *playerAssistTask
+	var now time.Time
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex, e.char.Charm = 3500, 3500, 600, 1400, 100
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		w.addItem(e.inv, w.newItem(g.Items[13061]))
+		now = w.now()
+		w.now = func() time.Time { return now }
+	})
+	w.PetState(id, 0, "battle")
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmRaise, Action: "start"})
+	guardWon, flown := false, false
+	wins := 0
+	for range 8 {
+		var challenge, done bool
+		var token string
+		w.Do(func() {
+			e := w.players[id]
+			if task == nil {
+				task = e.assistTask
+			}
+			if task == nil || task.mm == nil {
+				t.Error("no goal")
+				return
+			}
+			last := 0
+			for range 20000 {
+				m := task.mm.pet
+				if m.Level != last {
+					t.Log("level", m.Level, "battles", wins, "on", e.floor, e.x, e.y)
+					last = m.Level
+				}
+				if m.LimitLevel == 25 && e.floor == 10103 && m.Level == 25 {
+					done = true
+					return
+				}
+				current := e.assistTask
+				if e.fight != nil {
+					for range 100 {
+						if e.fight == nil {
+							break
+						}
+						target, skill := trainingAim(e)
+						if target < 0 {
+							break
+						}
+						ft := e.fight
+						ft.cmd = &battle.Command{Kind: battle.Attack, Target: target}
+						if skill >= 0 {
+							ft.petCmd = &battle.Command{Kind: battle.Attack, Target: target, Skill: ft.b.F[ft.slot+5].Skills[skill]}
+						}
+						w.resolveTurn(ft.room)
+					}
+					if e.fight != nil || m.HP <= 0 {
+						t.Error("battle failed")
+						return
+					}
+					cl.take()
+					wins++
+					w.healPets(e)
+					e.char.HP = w.stats(e).MaxHP
+					continue
+				}
+				if current == nil {
+					break
+				}
+				if current.state == "paused" {
+					if current.detail == katanBattle.prompt && !guardWon {
+						w.face(e, guard)
+						challenge = true
+						return
+					}
+					if current.detail == katanBattle.prompt && guard.hidden() {
+						w.resumePlayerAssistTask(e, current, "guard passed")
+						continue
+					}
+					if current.reason == mmConsent && task.mm.offer.id == 13061 {
+						token = task.ticketPrompt
+						return
+					}
+					break
+				}
+				now = now.Add(300 * time.Millisecond)
+				if task.mm.encounter != nil {
+					now = now.Add(10 * time.Second)
+				}
+				e.stepTokens = StepBurst
+				w.advanceAssistTask(e, current)
+			}
+			t.Errorf("stalled at %d (%d,%d), after %d battles, parent=%+v", e.floor, e.x, e.y, wins, task.result())
+			if e.assistTask != nil {
+				t.Errorf("step %s %+v", e.assistTask.start.ID, e.assistTask.result())
+			}
+		})
+		if w.Panics() != 0 {
+			t.Fatal("world panic")
+		}
+		if t.Failed() {
+			return
+		}
+		if done {
+			if !guardWon || !flown || wins == 0 {
+				t.Error("missing encounters, guard or return")
+			}
+			return
+		}
+		cl.take()
+		if challenge {
+			talkYes(t, w, id, cl, guard)
+			guardWon = true
+		}
+		if token != "" {
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "mm-confirm", ID: mmRaise, RouteHash: token})
+			flown = true
+		}
+	}
+	t.Fatal("incomplete training")
+}

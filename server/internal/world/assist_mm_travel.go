@@ -15,15 +15,25 @@ func (w *World) mmNursery(e *entity, t *playerAssistTask) bool {
 		w.mmFly(e, t, 1000)
 		return true
 	}
-	var circuit *aiResidentCircuit
+	// The two trails cross before the camp. Keep following the trail
+	// we started until actually entering the next village.
+	circuit := t.mm.nursery
 	switch {
-	case e.floor == fishingVillage || e.floor == fishingOutskirts && e.x < residentPetTrailAnchor.x && m.LimitLevel == 10:
+	case e.floor == fishingVillage:
 		circuit = &fishingCircuit
-	case e.floor == 1000 || e.floor == fishingOutskirts && e.x >= residentPetTrailAnchor.x:
+	case e.floor == 1000:
 		circuit = &samugirCircuit
+	case e.floor == fishingOutskirts:
+		if circuit == nil {
+			circuit = &samugirCircuit
+			if m.LimitLevel == 10 && e.x < residentPetTrailAnchor.x {
+				circuit = &fishingCircuit
+			}
+		}
 	default:
 		return false
 	}
+	t.mm.nursery = circuit
 	if t.mm.slot != e.pets.Battle || t.mm.slot == e.pets.Ride {
 		w.pausePlayerAssistTask(e, "请先把本次 MM 单独设为战宠，再出村练宠")
 		return true

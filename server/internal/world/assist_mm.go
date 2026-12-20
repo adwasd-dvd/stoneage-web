@@ -23,16 +23,18 @@ const (
 // An MM goal only lives on the current connection. Reopening the catalog
 // re-reads the roster, the cap, quest events and items. It grants no consent.
 type playerMMGoal struct {
-	slot      int
-	pet       *Pet
-	pair      *petBlessing
-	hunt      stoneHunt
-	before    int
-	encounter *data.EncountArea
-	until     time.Time
-	lastWalk  string
-	offer     mmOffer
-	approved  bool
+	slot            int
+	pet             *Pet
+	pair            *petBlessing
+	hunt            stoneHunt
+	before          int
+	encounter       *data.EncountArea
+	nursery         *aiResidentCircuit
+	until           time.Time
+	level, exp, cap int
+	lastWalk        string
+	offer           mmOffer
+	approved        bool
 }
 
 func mmHuntForGoal(id string) stoneHunt {
@@ -170,8 +172,14 @@ func (w *World) stepPlayerMM(e *entity, t *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "MM 或指定战宠已变更，请重新选择")
 		return
 	}
+	// An active training run can take many hours. Limit stalls, never
+	// the total duration of a run which is still earning experience.
+	if m := q.pet; m != nil && q.hunt.Item == 0 && q.pair == nil && (m.Level > q.level || m.LimitLevel > q.cap || m.Exp > q.exp) {
+		q.level, q.cap, q.exp = m.Level, m.LimitLevel, m.Exp
+		q.until = w.now().Add(2 * time.Hour)
+	}
 	if !w.now().Before(q.until) {
-		w.finishPlayerAssistTask(e, "stopped", "本轮 MM 专训已满两小时，可按当前进度重选")
+		w.finishPlayerAssistTask(e, "stopped", "连续两小时未见 MM 练级进展，已停下。核对进度后可重新选择")
 		return
 	}
 	if e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.follow != nil || e.char.HP == 0 {
