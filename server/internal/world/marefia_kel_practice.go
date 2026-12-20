@@ -39,7 +39,7 @@ func poruPracticeStage(e *entity, pet *Pet) bool {
 func (w *World) fieldPracticeReady(e *entity, slot int) bool {
 	exit, anchor, index, reach := kelPracticeExit, kelPracticeAnchor, 81, 10
 	if fordTraining(e, e.pets.Pets[slot]) {
-		if e.pets.Pets[slot].LimitLevel == 79 && !w.finalMarefiaReady(e) {
+		if e.pets.Pets[slot].LimitLevel == 79 && !w.finalMarefiaReady(e) && !w.mmFinalSupplied(e) {
 			return false
 		}
 		site := practiceTripFor(e.pets.Pets[slot].LimitLevel).site()
@@ -158,4 +158,10 @@ func (w *World) resumedMMCare(e *entity) (int, *Pet) {
 		return -1, nil
 	}
 	return w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP), m
+}
+
+// A supervised campaign can also use carried field medicine on the final
+// stretch. Recheck care and the return ticket each time practice is offered.
+func (w *World) mmFinalSupplied(e *entity) bool {
+	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.aiActor.owner == nil && w.campaignFordSlot(e) >= 0 && w.kelDoses(e) >= 4 && w.residentRecoverySlotFor(e, true, false, 1) >= 0 && w.residentRecoverySlot(e, false, false) >= 0
 }

@@ -275,6 +275,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	}
 	last := ""
 	lastProgress, lastMM, lastCap := 0, 0, 0
+	var lastAlloc, lastMined [4]int
 	limit := 210000
 	if stage == 4 {
 		limit = 1200000
@@ -348,11 +349,13 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			for _, pet := range e.pets.Pets {
 				if e.eventDone(70) && pet != nil && pet.TempNo == transPetRebel && pet.Owner == e.char.ID {
 					mm = pet.Level
-					if mm != lastMM || pet.LimitLevel != lastCap {
+					if mm != lastMM || pet.LimitLevel != lastCap || pet.Alloc != lastAlloc || mined != lastMined {
+						lastMined = mined
+						lastAlloc = pet.Alloc
 						lastMM, lastCap, lastProgress = mm, pet.LimitLevel, sec
 					}
-					if p.mmPracticeOnly && sec-lastProgress > 18000 {
-						t.Errorf("no MM level or cap progress for five world hours at %d/%d, %s", mm, pet.LimitLevel, last)
+					if sec-lastProgress > 50000 || p.mmPracticeOnly && sec-lastProgress > 18000 {
+						t.Errorf("no MM growth for %d world seconds at %d/%d, %s", sec-lastProgress, mm, pet.LimitLevel, last)
 						return
 					}
 					if !p.mmPracticeOnly && mm >= 74 && pet.Alloc != [4]int{50, 50, 50, 50} {
@@ -365,7 +368,10 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 					if p.mmPracticeOnly && mm == 79 && pet == trainee && pet.HP > 0 && !pet.Away {
 						stamp("level-only-79")
 					}
-					if mm == pet.LimitLevel || mm%5 == 0 && mm+5 == pet.LimitLevel {
+					if mm == 70 && pet.Alloc == [4]int{50, 50, 50, 50} {
+						stamp("stage-70-full")
+					}
+					if mm == pet.LimitLevel || mm == 75 && pet.LimitLevel == 79 || mm%5 == 0 && mm+5 == pet.LimitLevel {
 						stamp(fmt.Sprintf("stage-%d-%d", mm, pet.LimitLevel))
 					}
 					if (stage != 5 || pet == trainee) && mm == 79 && pet.LimitLevel == 79 && pet.HP > 0 && !pet.Away && pet.Alloc == [4]int{50, 50, 50, 50} {

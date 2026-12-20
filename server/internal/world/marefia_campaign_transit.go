@@ -39,7 +39,7 @@ func (w *World) campaignDanaSlot(e *entity) int {
 // whereas every scenery walk still starts in Ford. Price both before
 // spending either. The final qualification uses the live departure logic.
 func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
-	if m.LimitLevel < 65 || !residentCampaignProfile(e) || !w.aiActors.petFirstCampaign || w.kelFlightBlocked(e) || !e.eventDone(4) || !e.eventDone(69) || e.char.Level < 65 || w.needsCampaignStones(e, m) && m.Level >= 70 {
+	if m.LimitLevel != 55 && m.LimitLevel < 65 || !residentCampaignProfile(e) || !w.aiActors.petFirstCampaign || w.kelFlightBlocked(e) || !e.eventDone(4) || !e.eventDone(69) || e.char.Level < 65 || w.needsCampaignStones(e, m) && m.Level >= 70 {
 		return false
 	}
 	trip := practiceTripFor(m.LimitLevel)
@@ -54,8 +54,14 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	r := e.aiActor.resident
 	_, mp := w.maxHPMP(e)
 	needCare := w.belowEncounterHP(e, 75) || e.char.MP >= 0 && e.char.MP*2 < mp
+	energy := !capVisit && m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 && w.freeBagSlots(e) >= 4 && w.residentDiscretionaryGold(e) > 17000
 	switch e.floor {
 	case fishingClinic:
+		if !needCare && energy {
+			if o := w.energySupplyOffer(e, fishingClinic, 1500, mp, 3); o.shop != nil {
+				return w.stepSouthPurchase(e, o)
+			}
+		}
 		if !needCare {
 			w.walkAIResident(e, c.leaveClinic[r.doorOffset])
 		} else if !c.nurse.reached(e.x, e.y) {
@@ -82,8 +88,12 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 			w.walkAIResident(e, c.enterClinic[r.doorOffset])
 			return true
 		}
-		if w.freeBagSlots(e) < 7 && w.residentMeatOffer(e, c.marketFloor, false).shop != nil {
+		if w.freeBagSlots(e) < 9 && w.residentMeatOffer(e, c.marketFloor, false).shop != nil {
 			w.walkAIResident(e, c.enterMarket[r.doorOffset])
+			return true
+		}
+		if energy && w.energySupplyOffer(e, fishingClinic, 1500, mp, 3).shop != nil {
+			w.walkAIResident(e, c.enterClinic[r.doorOffset])
 			return true
 		}
 	}
@@ -91,13 +101,14 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		w.walkAIResident(e, c.leaveHome[r.doorOffset])
 		return true
 	}
-	if !capVisit && e.floor == trip.previous() && (trip.site().ticket(w, e) < 0 || w.campaignFordSlot(e) < 0) {
+	twice := m.LimitLevel == 55
+	if !capVisit && e.floor == trip.previous() && (trip.site().ticket(w, e) < 0 || w.campaignFordSlot(e) < 0 || twice && w.countItem(e, 13065) < 2 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0) {
 		home, why := w.checkReturnHome(e)
 		if why == returnHomeAllowed && (home.Floor == fishingVillage || home.Floor == fishingElderHouse) {
 			return w.returnHome(e)
 		}
 	}
-	if e.floor != fishingVillage || w.freeBagSlots(e) < 4 {
+	if e.floor != fishingVillage || w.freeBagSlots(e) < 3 {
 		return false
 	}
 	at, bag := *e, *e.inv
@@ -108,11 +119,14 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		floor, item int
 		slot        func(*entity) int
 	}{{5000, 13065, w.campaignFordSlot}, {5106, 13067, w.campaignDanaSlot}} {
-		if capVisit && target.floor == 5106 || target.slot(e) >= 0 {
+		if twice && target.floor == 5106 {
+			target.floor, target.item, target.slot = 5000, 13065, w.campaignFordSlot
+		}
+		if twice && w.countItem(&at, 13065)+w.countItem(&at, 13045) >= 2 || !twice && (capVisit && target.floor == 5106 || target.slot(e) >= 0) {
 			continue
 		}
 		for _, id := range []int{target.item, target.item - 20} {
-			if w.hasItem(e, id) || residentReservesQuestItem(e, id) || w.poolItemCount(e, activities.ContractItem{ID: id}) > 0 {
+			if (!twice && w.hasItem(e, id)) || residentReservesQuestItem(e, id) || w.poolItemCount(e, activities.ContractItem{ID: id}) > 0 {
 				return false
 			}
 		}
@@ -145,13 +159,17 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		return false
 	}
 	key := fmt.Sprintf("travel:mm-%d-%d-%d", m.Level, m.LimitLevel, first.good.def.ID)
+	if twice {
+		key += fmt.Sprintf("-%d", w.countItem(e, 13065)+w.countItem(e, 13045))
+	}
 	if _, paid := e.aiActor.resident.milestones[key]; paid {
 		return false
 	}
+	before := w.countItem(e, first.good.def.ID)
 	if !w.stepSouthPurchase(e, first) {
 		return false
 	}
-	if w.hasItem(e, first.good.def.ID) {
+	if w.countItem(e, first.good.def.ID) > before {
 		w.awardResidentMilestone(e, key, 0)
 	}
 	return true
@@ -170,6 +188,10 @@ func (w *World) mmSupplyRoom(e *entity) bool {
 			continue
 		}
 		switch it.ID {
+		case 1238, 1239, 1246, 1247, 1248, 1249:
+			if w.freeBagSlots(e) >= 6 || !residentMeat(w.itemDef(it)) || w.kelDoses(e) < 6 {
+				continue
+			}
 		case 2012, 21670, 21729, 21738:
 		default:
 			continue

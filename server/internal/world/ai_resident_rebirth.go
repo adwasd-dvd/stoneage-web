@@ -426,7 +426,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			}
 			// Kel's admission check includes the parked trainee. Heal
 			// that pet before using a ticket, even with a fit escort.
-			if kelReturnStage(e, m) && (e.floor == 20301 || e.floor == 1000 || e.floor == 4000) && m.HP*4 < w.petMaxHP(m)*3 {
+			if (kelReturnStage(e, m) && (e.floor == 20301 || e.floor == 1000 || e.floor == 4000) || m.Level >= 25 && m.Level < 79) && m.HP > 0 && m.HP*4 < w.petMaxHP(m)*3 {
 				if ration := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP); ration >= 0 {
 					before := m.HP
 					w.useRecoveryField(e, e, ration, w.itemDef(e.inv[ration]), m)

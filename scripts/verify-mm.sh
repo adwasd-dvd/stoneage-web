@@ -14,7 +14,7 @@ case "$mode" in
     command -v node >/dev/null
     STONEAGE_TEST_CLIENT=$(realpath "${STONEAGE_TEST_CLIENT:?v0.2.3 client required}")
     export STONEAGE_TEST_CLIENT
-    tests='TestMarefiaHuntRoad|TestMarefiaHuntResident|TestMarefiaStoneSources|TestMarefiaSocketSeries|TestMilestoneStoneStop|TestRebirthMilestoneMMRouteChoice|TestRebirthMilestoneOrderGuide|TestMilestoneMarefiaTrade|TestOriginalMMTarget|TestMMCampaignBlessingTarget|TestResidentPetBlessing|TestMarefiaFullStones|TestClientAssistControllerAndBattlePolicy|TestClientPublicGuide'
+    tests='TestPlayerMMBlessingNeedsNativeConfirmation|TestPlayerMMCapSequence|TestPlayerMMClaimAndSightseeing|TestPlayerMMEarlyPractice|TestPlayerMMGoalJourneys|TestPlayerMMHuntSelection|TestPlayerMMNursery|TestPlayerMMSpend|TestMarefiaStoneYield|TestMarefiaHuntRoad|TestMarefiaHuntResident|TestMarefiaStoneSources|TestMarefiaSocketSeries|TestMilestoneStoneStop|TestRebirthMilestoneMMRouteChoice|TestRebirthMilestoneOrderGuide|TestMilestoneMarefiaTrade|TestOriginalMMTarget|TestMMCampaignBlessingTarget|TestResidentPetBlessing|TestMarefiaFullStones|TestClientAssistControllerAndBattlePolicy|TestClientPublicGuide'
     go test -p 1 -parallel 1 -count=1 -v -run "^($tests)$" ./internal/world ./cmd/saserver |
       awk -v names="$tests" '
         BEGIN {n=split(names, expected, /[|]/)}
@@ -22,6 +22,35 @@ case "$mode" in
         /--- SKIP:/ {bad=1}
         /^--- PASS:/ {passed[$3]++}
         END {for(i=1;i<=n;i++) if(passed[expected[i]]!=1) bad=1;exit bad}'
+    ;;
+  stones)
+    export STONEAGE_MM_STONE_FULL=1
+    go test -p 1 -parallel 1 -count=1 -timeout=90m -v -run '^TestMarefiaStoneCircuit$' ./internal/world |
+      awk '{print} /^--- PASS: TestMarefiaStoneCircuit /{ok++} /--- SKIP:/{bad=1} END{exit bad || ok!=1}'
+    ;;
+  bless)
+    case ${2:-} in baseline|checkpoint) cohort=$2 ;; *) exit 2 ;; esac
+    [[ ${3:-} =~ ^[1-8]$ ]] || exit 2
+    dir=$(realpath "${STONEAGE_MM_ARCHIVE:?sealed career result required}")
+    controls=$(realpath "${STONEAGE_MILESTONE_CONTROLS:?original synthetic controls required}")
+    verify() { (cd "$dir" && sha256sum -c --quiet SHA256SUMS) && (cd "$controls" && sha256sum -c --quiet SHA256SUMS); }
+    verify
+    trap 'verify || exit 1' EXIT
+    grep -Eq "^[0-9a-f]{64}  (\./)?$cohort[.]json$" "$controls/SHA256SUMS"
+    mapfile -t checkpoints < <(sed -nE 's@^[0-9a-f]{64}  (\./)?(issue-2570-mm-[0-9]+/mm79[.]json)$@\2@p' "$dir/SHA256SUMS")
+    [[ ${#checkpoints[@]} == 1 ]]
+    export STONEAGE_MM_SOURCE=$cohort STONEAGE_MM_REPLICA=$3 STONEAGE_MILESTONE_CONTROLS=$controls
+    export STONEAGE_MM_CHECKPOINT="$dir/${checkpoints[0]}" STONEAGE_MM_WINDOW=${STONEAGE_MM_WINDOW:-30000}
+    export STONEAGE_MM_ELAPSED=${STONEAGE_MM_ELAPSED:?elapsed world seconds at mm79 required}
+    mkdir -p "$HOME/stoneage-archive"
+    out=$(mktemp -d "$HOME/stoneage-archive/issue-2570-bless-$cohort-$3-XXXXXXXX")
+    export STONEAGE_MILESTONE_OUTPUT=$out
+    rc=0
+    go test -p 1 -parallel 1 -count=1 -timeout=90m -v -run '^TestMMBlessingReplay$' ./internal/world >"$out/test.log" 2>&1 || rc=$?
+    (cd "$out" && find . -type f \( -name "*.json" -o -name "test.log" \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --quiet -c SHA256SUMS)
+    grep -E '^MARK |^--- (PASS|FAIL|SKIP)' "$out/test.log" || true
+    (( rc==0 )) && grep -q '^--- PASS: TestMMBlessingReplay ' "$out/test.log" &&
+      grep -q '^MARK mm-6 pet-trans .*lv=140 trans=0 petLv=1 petTrans=1$' "$out/test.log" || exit 1
     ;;
   claim|natural)
     case ${2:-} in baseline|checkpoint) cohort=$2 ;; *) exit 2 ;; esac
@@ -64,7 +93,7 @@ case "$mode" in
     export STONEAGE_MM_GROUP=full
     if [[ $mode == level ]];then export STONEAGE_MM_GROUP=A;fi
     export STONEAGE_MM_CHECKPOINT="$dir/$file" STONEAGE_MM_REPLICA=$3
-    export STONEAGE_MM_WINDOW=${STONEAGE_MM_WINDOW:-90000}
+    export STONEAGE_MM_WINDOW=${STONEAGE_MM_WINDOW:-400000}
     export STONEAGE_MM_ELAPSED=${STONEAGE_MM_ELAPSED:?seconds at verified claim required}
     mkdir -p "$HOME/stoneage-archive"
     out=$(mktemp -d "$HOME/stoneage-archive/issue-2570-mm-$cohort-$3-XXXXXXXX")
@@ -78,5 +107,5 @@ case "$mode" in
     (( rc == 0 )) && grep -q '^--- PASS: TestMMTraining ' "$out/test.log" &&
       grep -q "^MARK mm-5 $tag .*lv=140 trans=0$" "$out/test.log" || exit 1
     ;;
-  *) echo "Usage: bash scripts/verify-mm.sh quick | {claim|level|career|natural} {baseline|checkpoint} SEED" >&2; exit 2 ;;
+  *) echo "Usage: bash scripts/verify-mm.sh quick | stones | {claim|level|career|natural|bless} {baseline|checkpoint} SEED" >&2; exit 2 ;;
 esac
