@@ -965,10 +965,32 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 	w.now = func() time.Time { return now }
 	defer func() { w.now = clock }()
 	var village, sale time.Duration
+	var trio *playerAssistTraining
+	var original trainingPair
+	var matchedTurns int
 	for elapsed := time.Second; elapsed <= 8*time.Minute; elapsed += time.Second {
 		now = start.Add(elapsed)
 		e.stepTokens = 2
 		gold := e.char.Gold
+		// The ride fixture suppresses wild encounters. Restore them only once
+		// the resident has independently selected a post-sale trio session.
+		run := e.soloTraining()
+		if sale > 0 && trio == nil && run != nil && run.destination.trio {
+			trio, original = run, run.pair
+			if original.ride == nil || original.battle == nil || original.ride == original.battle || w.selectedTrainingPair(e) != original {
+				t.Fatal("invalid original trio after sale")
+			}
+			e.noenemy = 0
+		}
+		ft := e.fight
+		matched := trio != nil && run == trio && trio.pair == original && w.selectedTrainingPair(e) == original &&
+			ft != nil && ft.room.practiceArea != nil && trio.area != 0 && ft.room.practiceArea.Index == trio.area &&
+			ft.b.F[ft.slot].Ride != nil && w.petAt(e, ft.pet) == original.battle && ft.b.F[ft.slot+5] != nil
+		var wins int
+		if matched {
+			matchedTurns++
+			wins = trio.wins
+		}
 		w.tickAIActors()
 		w.tickConfiguredFieldRecovery()
 		w.tickPlayerAssistTasks()
@@ -982,6 +1004,12 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 				t.Errorf("village=%v sale=%v free=%d", village, sale, free)
 			}
 			t.Logf("return=%v village to sale=%v sale at=%v free=%d", village, sale-village, sale, free)
+		}
+		// A qualifying win must settle during this tick with the original
+		// mount and battle pet. A goal label or arrival alone is insufficient.
+		if matched && e.fight == nil && trio.wins == wins+1 {
+			t.Logf("trio win after sale in %v area=%d xp=%v", elapsed-sale, trio.area, trio.session.xp)
+			return
 		}
 		// An autonomous resident can choose local pet practice after selling.
 		// Verify the assigned battle pet in the field, not just the goal label.
@@ -1005,6 +1033,9 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 	if sale == 0 {
 		t.Errorf("no sale in 8m, village=%v floor=%d goal=%s", village, e.floor, p.goal)
 		return
+	}
+	if trio != nil {
+		t.Logf("trio area=%d matched ticks=%d wins=%d xp=%v escapes=%d losses=%d fighting=%v original pair=%v", trio.area, matchedTurns, trio.wins, trio.session.xp, trio.session.escapes, trio.session.losses, e.fight != nil, w.selectedTrainingPair(e) == original)
 	}
 	t.Errorf("neither reboarding nor local training within %v after sale, floor=%d goal=%s", 8*time.Minute-sale, e.floor, p.goal)
 }
