@@ -110,6 +110,14 @@ func TrioTrainingReferences() []TrainingFact {
 }
 
 func trainingHint(q string) (residentGuideExcerpt, bool) {
+	switch strings.ToUpper(q) {
+	case "MM专训", "MM·专训", "玛蕾菲雅专训", "MM自动培养", "一键培养MM":
+		return residentGuideExcerpt{Title: "MM · 专训", Text: "辅助里选「MM · 专训」。单人选普通或满石培养，满石目标会在 70 级停练补成长。自动看风景和自动镶嵌与智能喂养可单选。可暂停或停止接管。"}, true
+	case "MM自动看风景", "自动看风景", "自动带MM看风景", "玛蕾菲雅自动看风景":
+		return residentGuideExcerpt{Title: "MM · 自动看风景", Text: "带一只本人已练到上限的 MM，选「MM · 专训」中的「自动看风景」。" + mmSceneryHint}, true
+	case "MM自动镶嵌", "MM智能喂养", "自动镶嵌与智能喂养", "MM自动镶嵌与智能喂养", "MM自动喂养", "玛蕾菲雅智能喂养":
+		return residentGuideExcerpt{Title: "MM · 自动镶嵌与智能喂养", Text: "选「MM · 专训」中的「自动镶嵌与智能喂养」。" + mmFeedHint}, true
+	}
 	if q == "人宠同练" || q == "三者同练" || q == "自动人宠同练" {
 		r := residentTrainingDestination{trio: true}.campaignFact()
 		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true

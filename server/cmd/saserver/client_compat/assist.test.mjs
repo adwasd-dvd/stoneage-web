@@ -5562,7 +5562,7 @@ test("training, adulthood and MM links only inspect available scripts", () => {
 });
 
 test("MM goals are distinct from travel and never authorize the character chain", () => {
-  const entries = ["quest:mm-claim", "quest:mm-raise-79", "quest:mm-full-79", "quest:mm-collect-earth", "quest:mm-bless-battle"]
+  const entries = ["quest:mm-claim", "quest:mm-raise-79", "quest:mm-full-79", "quest:mm-scenery", "quest:mm-feed", "quest:mm-collect-earth", "quest:mm-bless-battle"]
     .map(id => ({ id, folder: "玛蕾菲雅 › 专训", native: true }));
   const rows = [...entries, { id: "native-character-rebirth", native: true }];
   const goals = taskChoices(rows).find(g => g.title === "MM · 专训");
@@ -5589,4 +5589,18 @@ test("MM consumption prompts require an explicit answer for this specific offer"
   assist.serverTask.routeHash = "two";
   assist.toggleTaskPause();
   assert.deepEqual(commands, [{ action: "mm-confirm", id, routeHash: "two" }]);
+});
+
+test("MM standalone scenery and feeding stay visible under MM and pet care", () => {
+  const rows = [
+    { id: "quest:mm-scenery", title: "MM · 自动看风景", reason: "请先练到上限" },
+    { id: "quest:mm-feed", title: "MM · 自动镶嵌与智能喂养" },
+  ].map(entry => ({ ...entry, category: "任务", folder: "玛蕾菲雅 › 专训", native: true }));
+  for (const group of ["MM", "养宠", "任务"]) {
+    assert.deepEqual(filterScriptCatalog(rows, "自动看风景", group, false, "专训"), rows.slice(0, 1));
+    assert.deepEqual(filterScriptCatalog(rows, "智能喂养", group, false, "专训"), rows.slice(1));
+  }
+  const hint = taskChoices(rows).find(g => g.title === "MM · 专训").hint;
+  assert.match(hint, /只解当前上限/);
+  assert.match(hint, /已有材料、逐次确认/);
 });

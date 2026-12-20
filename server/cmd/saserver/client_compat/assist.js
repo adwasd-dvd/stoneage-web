@@ -444,7 +444,7 @@ export function petTransition(pet, pets, wanted) {
 // the list; so does a script with progress (a quest taken, a campaign partly
 // done), with why it is blocked and what it needs (#660).
 export function catalogListed(entry, showUnavailable) {
-  return (entry.native && preparationLinks.has(entry.id)) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+  return (entry.native && (preparationLinks.has(entry.id) || entry.folder === "玛蕾菲雅 › 专训")) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
 function levelWarning(entry) {
@@ -975,7 +975,7 @@ function referenceOnly(entry) {
 
 const materialHint = "先留好背包空位。「带路」到站后自行设置原地遇敌。「单段」请核对末步，标有自动战斗的路线到站后会继续打怪。";
 const routeFolders = new Map([
-  ["MM · 专训", ["任务", "单人选择一项目标。普通培养不等满石，满石培养到 70 级先核对成长点。打石新增一颗即停。转宠前把指定宠物设为战宠，精灵王处本人确认。可暂停或停止接管。"]],
+  ["MM · 专训", ["任务", "单人选一项目标。普通培养不等满石，满石培养到 70 级先补成长。单选看风景只解当前上限，镶嵌与喂养只用已有材料、逐次确认。打石新增一颗即停。转宠前把指定宠物设为战宠，精灵王处本人确认。可暂停或停止接管。"]],
   ["庄园交通", ["交通", "按出发地点和目的地选择一条路线。请核对起点坐标，伊甸庄途中会暂停询问是否换训兽戒指。"]],
   ["尼斯大陆交通", ["交通", "按出发村和目的地选一条路线。途中若提示调整太阳神首饰，处理后点「继续」。"]],
   ["伊甸大陆交通", ["交通", "先核对出发城市和坐标，站点步行路线从站旁出发，到站后停止。"]],

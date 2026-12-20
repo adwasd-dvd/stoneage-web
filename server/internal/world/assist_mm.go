@@ -12,12 +12,16 @@ import (
 )
 
 const (
-	mmClaim                    = "quest:mm-claim"
-	mmRaise                    = "quest:mm-raise-79"
-	mmFull                     = "quest:mm-full-79"
-	mmBless                    = "quest:mm-bless-battle"
-	mmCollect                  = "quest:mm-collect-"
-	mmConsent assistTaskReason = "confirm_mm"
+	mmClaim                        = "quest:mm-claim"
+	mmRaise                        = "quest:mm-raise-79"
+	mmFull                         = "quest:mm-full-79"
+	mmSceneryOnly                  = "quest:mm-scenery"
+	mmFeedOnly                     = "quest:mm-feed"
+	mmSceneryHint                  = "单人到景点自动放出、对话、收回。只解当前上限，成功即停。65 级请留三个背包空位接花。"
+	mmFeedHint                     = "已有成长项链可直接喂。带灵石到渔村祖母处随机镶嵌。逐次确认，只喂净增且无减项的项链。最迟 73 级使用，不会打石或练级。"
+	mmBless                        = "quest:mm-bless-battle"
+	mmCollect                      = "quest:mm-collect-"
+	mmConsent     assistTaskReason = "confirm_mm"
 )
 
 // An MM goal only lives on the current connection. Reopening the catalog
@@ -32,6 +36,8 @@ type playerMMGoal struct {
 	nursery         *aiResidentCircuit
 	until           time.Time
 	level, exp, cap int
+	sceneryCap      int // fixed at selection, including while a child walks
+	fed             int
 	lastWalk        string
 	offer           mmOffer
 	approved        bool
@@ -45,7 +51,7 @@ func mmHuntForGoal(id string) stoneHunt {
 }
 
 func isMMGoal(id string) bool {
-	return id == mmClaim || id == mmRaise || id == mmFull || id == mmBless || mmHuntForGoal(id).Item != 0
+	return id == mmClaim || id == mmRaise || id == mmFull || id == mmSceneryOnly || id == mmFeedOnly || id == mmBless || mmHuntForGoal(id).Item != 0
 }
 
 func (w *World) mmGoalEntries(e *entity) []proto.AssistScript {
@@ -89,6 +95,28 @@ func (w *World) mmGoalEntries(e *entity) []proto.AssistScript {
 		why = mmStoneProgress(m)
 	}
 	add(mmFull, "满石培养到 79 级", training+"70 级起未满石先停练。按缺项收集，逐次确认镶嵌和净增无减项的喂养。"+mmStoneProgress(m), why)
+	reason := ""
+	floor, next := w.marefiaScenery(m.TempNo, m.LimitLevel, e.floor)
+	switch {
+	case m.Level != m.LimitLevel:
+		reason = fmt.Sprintf("当前 %d 级，请先练到上限 %d 级再看风景。", m.Level, m.LimitLevel)
+	case floor == 0 || next <= m.LimitLevel:
+		reason = "请先核对 MM 的原生等级上限。"
+	case !w.sceneryPetAvailable(e, slot, m.Level):
+		reason = "请核对收宠资格，并解除骑乘或其他占用。"
+	case m.Level == 65 && w.freeBagSlots(e) < 3:
+		reason = "请先留三个背包空位接收三朵花。"
+	}
+	scene := info + mmSceneryHint
+	if floor != 0 && next > m.LimitLevel {
+		scene += fmt.Sprintf("本段景点地图 %d，目标上限 %d 级。", floor, next)
+	}
+	add(mmSceneryOnly, "自动看风景", scene, reason)
+	reason = ""
+	if full || m.Level >= 74 {
+		reason = mmStoneProgress(m)
+	}
+	add(mmFeedOnly, "自动镶嵌与智能喂养", info+mmFeedHint+"镶嵌须本人完成成人礼、新藏和祖母领宠，携带任务项链 #19624。"+mmStoneProgress(m), reason)
 	for _, s := range MarefiaStoneReferences() {
 		h := mmHunts[s.Script]
 		if !h.needsGrowth(e) {
@@ -118,6 +146,9 @@ func (w *World) startPlayerMM(e *entity, c proto.AssistTaskControl) (*playerAssi
 		}
 		slot, m, _ := journeyPet(e)
 		q := &playerMMGoal{slot: slot, pet: m, hunt: mmHuntForGoal(c.ID), until: w.now().Add(2 * time.Hour)}
+		if c.ID == mmSceneryOnly {
+			q.sceneryCap = m.LimitLevel
+		}
 		if q.hunt.Item != 0 {
 			q.before = w.countItem(e, q.hunt.Item)
 		}
@@ -139,6 +170,9 @@ func (q *playerMMGoal) matches(e *entity) bool {
 		return false
 	}
 	slot, m, why := journeyPet(e)
+	if q.sceneryCap != 0 && (m == nil || m.LimitLevel != q.sceneryCap || m.Level != q.sceneryCap) {
+		return false
+	}
 	return why == "" && m == q.pet && slot == q.slot && (m == nil || !m.incubating()) && (q.pair == nil || q.pair.stillTravelling(e))
 }
 
@@ -203,7 +237,7 @@ func (w *World) stepPlayerMM(e *entity, t *playerAssistTask) {
 		return
 	}
 	m := q.pet
-	if t.start.ID == mmFull && m.Alloc != [4]int{50, 50, 50, 50} && m.Level >= 70 {
+	if t.start.ID == mmFeedOnly || t.start.ID == mmFull && m.Alloc != [4]int{50, 50, 50, 50} && m.Level >= 70 {
 		w.stepMMStones(e, t)
 		return
 	}
@@ -228,6 +262,10 @@ func (w *World) stepPlayerMM(e *entity, t *playerAssistTask) {
 			detail, ok := w.runMMScenery(e, pick)
 			if !ok {
 				w.pausePlayerAssistTask(e, detail)
+				return
+			}
+			if q.sceneryCap != 0 {
+				w.finishPlayerAssistTask(e, "done", detail+"，本次看风景已结束")
 				return
 			}
 			q.lastWalk = ""

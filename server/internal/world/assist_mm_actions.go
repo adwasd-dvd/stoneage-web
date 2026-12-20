@@ -15,6 +15,7 @@ type mmOffer struct {
 	prompt                 string
 	npc                    *entity
 	floor, slot, count, id int
+	level                  int
 	item                   *Item
 	effect                 necklaceEffect
 	alloc                  [4]int
@@ -32,6 +33,7 @@ func (w *World) mmAccept(e *entity, t *playerAssistTask, o mmOffer) bool {
 	}
 	if t.mm.pet != nil {
 		o.alloc = t.mm.pet.Alloc
+		o.level = t.mm.pet.Level
 	}
 	if t.mm.approved && t.mm.offer == o {
 		t.mm.offer = mmOffer{}
@@ -93,6 +95,10 @@ func (w *World) mmFly(e *entity, t *playerAssistTask, to int) {
 
 func (w *World) stepMMStones(e *entity, t *playerAssistTask) {
 	q, m := t.mm, t.mm.pet
+	if m.Alloc == [4]int{50, 50, 50, 50} {
+		w.finishPlayerAssistTask(e, "done", mmStoneProgress(m))
+		return
+	}
 	if m.Level >= 74 {
 		w.finishPlayerAssistTask(e, "stopped", mmStoneProgress(m))
 		return
@@ -123,6 +129,8 @@ func (w *World) stepMMStones(e *entity, t *playerAssistTask) {
 		w.itemUse(e, best, q.slot+1)
 		if before == m.Alloc {
 			w.pausePlayerAssistTask(e, "成长点未变，请核对项链和 MM")
+		} else {
+			q.fed++
 		}
 		return
 	}
@@ -130,7 +138,7 @@ func (w *World) stepMMStones(e *entity, t *playerAssistTask) {
 		w.pausePlayerAssistTask(e, "没有可安全使用的成长项链，请先整理。"+w.mmStoneNext(e, m))
 		return
 	}
-	if stone := w.mmPlayerStone(e); stone != 0 {
+	if stone := w.mmSocketMaterial(e); stone != 0 {
 		if w.freeBagSlots(e) < 1 {
 			w.pausePlayerAssistTask(e, "请为成长项链留一个背包空位")
 			return
@@ -156,6 +164,22 @@ func (w *World) stepMMStones(e *entity, t *playerAssistTask) {
 		w.runShinzoDialogue(e, n, activities.Step{DialogueType: "exchange", Target: activities.Route{Action: "exchange"}})
 		if w.countItem(e, stone) != before-1 {
 			w.pausePlayerAssistTask(e, "镶嵌未完成，请核对祖母对话")
+		}
+		return
+	}
+	if t.start.ID == mmFeedOnly {
+		// Spare feathers or a valid cave do not authorize a hunt here.
+		for _, s := range MarefiaStoneReferences() {
+			if w.hasItem(e, s.Item) {
+				w.pausePlayerAssistTask(e, "祖母未开放镶嵌。"+w.mmStoneNext(e, m))
+				return
+			}
+		}
+		hint := "背包没有灵石或成长项链。如需打石，请另选收集目标。"
+		if q.fed > 0 {
+			w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已喂养 %d 条项链。", q.fed)+hint+mmStoneProgress(m))
+		} else {
+			w.pausePlayerAssistTask(e, hint)
 		}
 		return
 	}

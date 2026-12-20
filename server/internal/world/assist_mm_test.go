@@ -628,3 +628,156 @@ func TestPlayerMMEarlyPractice(t *testing.T) {
 	}
 	t.Fatal("incomplete training")
 }
+
+// A new owner can talk to the spirit even without the original owner's
+// quest flags. One request must not train it or unlock a second cap.
+func TestPlayerMMSceneryOnly(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "mm-scene", 1000, 93, 101)
+	w.Enter(c, &fakeClient{})
+	m := enemyPet(t, w, 1479, 10, c.ID)
+	m.LimitLevel = 10
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.HP = 100, -1
+		e.pets.Pets[0] = m
+		w.healPets(e)
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmSceneryOnly})
+		if task == nil {
+			t.Error(result)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "done" || e.assistTask != nil || m.Level != 10 || m.LimitLevel != 15 || e.pets.Pets[0] != m || w.groundMarefia(e) || !task.nextEncounter.IsZero() {
+			t.Errorf("single stop failed: %+v", task.result())
+			return
+		}
+		if next, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: mmSceneryOnly}); next != nil {
+			t.Error("accepted before reaching the cap")
+			return
+		}
+		m.Level = 15
+		next, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmSceneryOnly})
+		if next == nil {
+			t.Error(result)
+			return
+		}
+		m.Level, m.LimitLevel = 20, 20
+		w.advanceAssistTask(e, next)
+		if next.state != "stopped" || e.assistTask != nil {
+			t.Error("consent followed a different cap")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestPlayerMMFeedOnly(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "king/event69_7")
+	c, _ := besideNPC(t, w, db, "mm-feed", n)
+	id := int(c.ID)
+	m := enemyPet(t, w, 1479, 10, c.ID)
+	m.LimitLevel, m.Alloc = 10, [4]int{47, 45, 45, 46}
+	var token string
+	var task *playerAssistTask
+	confirm := func() {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFeedOnly, Action: "mm-confirm", RouteHash: token})
+	}
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.HP = 100, -1
+		e.pets.Pets[0] = m
+		e.inv[9] = w.newItem(g.Items[19624])
+		e.inv[10] = w.newItem(g.Items[19625])
+		var result assistTaskResult
+		task, result = w.startAssistTask(e, proto.AssistTaskControl{ID: mmFeedOnly})
+		if task == nil {
+			t.Error(result)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.reason == mmConsent || task.state != "paused" || !strings.Contains(task.detail, "成人礼") || !w.hasItem(e, 19625) {
+			t.Error("inherited another owner's quest eligibility")
+			return
+		}
+		// Using a necklace already in hand has no event prerequisite.
+		e.inv[11] = w.newItem(g.Items[19629])
+		w.resumePlayerAssistTask(e, task, "feed")
+		w.advanceAssistTask(e, task)
+		if task.reason != mmConsent || task.mm.offer.id != 19629 || task.mm.offer.effect.safeGain() != 2 {
+			t.Error(task.detail)
+			return
+		}
+		token = task.ticketPrompt
+	})
+	if token == "" {
+		t.Fatal("missing feeding confirmation")
+	}
+	confirm()
+	w.Do(func() {
+		e := w.players[id]
+		if m.Alloc[2] != 47 || e.inv[11] != nil || w.countItem(e, 19625) != 1 {
+			t.Error("wrong feed or bundled socket")
+			return
+		}
+		for _, flag := range []int{4, 69, 70} {
+			e.setEventDone(flag)
+		}
+		if w.mmPlayerStone(e) != 0 {
+			t.Error("early MM enabled the late return walk")
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.reason != mmConsent || task.mm.offer.id != 19625 || task.ticketPrompt == token {
+			t.Error("missing separate socket confirmation", task.detail)
+			return
+		}
+		token = task.ticketPrompt
+	})
+	if t.Failed() {
+		return
+	}
+	confirm()
+	w.Do(func() {
+		e := w.players[id]
+		if w.countItem(e, 19625) != 0 || m.Alloc[2] != 47 {
+			t.Error("socket and feed must be separate")
+			return
+		}
+		// Simulate putting the randomized result away. The selected goal
+		// has no authority to fight, even at an eligible hunt point.
+		e.inv = &inventory{}
+		e.inv[9] = w.newItem(g.Items[19624])
+		m.Level, m.LimitLevel = 70, 70
+		w.placeOnFloor(e, 21001, 23, 10, 0)
+		w.Rules.EncounterRate = 1
+		w.advanceAssistTask(e, task)
+		if e.assistTask != nil || task.state != "done" || !task.nextEncounter.IsZero() || !strings.Contains(task.detail, "没有灵石") {
+			t.Errorf("continued without materials: %+v", task.result())
+			return
+		}
+		retry, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmFeedOnly})
+		if retry == nil {
+			t.Error(result)
+			return
+		}
+		w.advanceAssistTask(e, retry)
+		if retry.state != "paused" || !retry.nextEncounter.IsZero() || retry.mm.encounter != nil || !strings.Contains(retry.detail, "没有灵石") {
+			t.Error("started hunt without consent", retry.detail)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestPlayerMMStandaloneGuide(t *testing.T) {
+	for q, detail := range map[string]string{"MM 专训": "暂停", "自动带MM看风景": "只解当前上限", "MM智能喂养": "不会打石", "自动镶嵌与智能喂养": "无减项"} {
+		note, ok := publicGameGuide(q)
+		if !ok || !strings.Contains(note.Text, "MM · 专训") || !strings.Contains(note.Text, detail) || len([]rune(note.Text))+19 > MaxChatRunes {
+			t.Errorf("%s: %+v", q, note)
+		}
+	}
+}
