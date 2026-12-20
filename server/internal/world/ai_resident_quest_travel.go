@@ -400,11 +400,18 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 			w.noteFreightPayment(e, res, good.price)
 		}
 		if plan.ID == "hero-island-entry" {
-			p.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
-			if selected := residentSelectedBid(r.intent); good.price > 0 && selected.Goal == "quest" && selected.Quest == plan.ID && selected.Script == residentHeroIslandEntryScript.ID {
+			until := w.now().Add(20 * time.Minute)
+			r.rememberHeroFare(until)
+			selected := residentSelectedBid(r.intent)
+			primary := selected.Goal == "quest" && selected.Quest == plan.ID && selected.Script == residentHeroIslandEntryScript.ID
+			fallback := r.intent.heroFallback
+			if good.price > 0 && (primary || fallback != nil && fallback.until.IsZero()) {
 				_, ticket := w.residentScriptNamedItem(e, "feather:1000")
 				if ticket != nil && ticket.ID == good.def.ID && !ticket.QuestReward {
 					r.intent.heroFeather = ticket
+					if fallback != nil {
+						fallback.until = until
+					}
 				}
 			}
 		}
@@ -623,7 +630,48 @@ func (w *World) departReloadedShinku(e *entity, plan activities.Plan, res *resid
 	return true
 }
 
+// Keep the shorter dispatch deadline for takeoff. Once landed the fare
+// deadline bounds the free walk, just as on an uninterrupted trip.
+type residentHeroDeparture struct {
+	Item      int       `json:"item"`
+	Until     time.Time `json:"until"`
+	FareUntil time.Time `json:"fareUntil"`
+}
+
+func (d *residentHeroDeparture) valid(now, fare time.Time) bool {
+	return d.Item > 0 && now.Before(d.Until) && now.Before(fare) && d.FareUntil.Equal(fare)
+}
+
+func (w *World) heroDepartureTicket(e *entity, d *residentHeroDeparture) *Item {
+	r := e.aiActor.resident
+	if e.floor != r.circuit.villageFloor || !d.valid(w.now(), r.nativeRouteFees[heroEntryFareKey]) {
+		return nil
+	}
+	_, ticket := w.residentScriptNamedItem(e, "feather:1000")
+	if ticket == nil || ticket.ID != d.Item || ticket.QuestReward {
+		return nil
+	}
+	return ticket
+}
+
+func (w *World) heroDepartureCheckpoint(e *entity, i residentIntent, fare time.Time) *residentHeroDeparture {
+	if d := i.heroDeparture; d != nil && i == (residentIntent{heroDeparture: d}) && w.heroDepartureTicket(e, d) != nil {
+		return d
+	}
+	if i.heroFallback == nil || i.heroFeather == nil || !i.paidHeroWalk(fare) {
+		return nil
+	}
+	d := &residentHeroDeparture{Item: i.heroFeather.ID, Until: i.Until, FareUntil: fare}
+	if w.heroDepartureTicket(e, d) != i.heroFeather {
+		return nil
+	}
+	return d
+}
+
 func (intent residentIntent) paidHeroWalk(until time.Time) bool {
+	if fallback := intent.heroFallback; fallback != nil {
+		return fallback.ranking == intent.Ranking && fallback.goal == intent.Goal && fallback.until.Equal(until)
+	}
 	if intent.heroReload != nil {
 		return intent.Goal == "" && intent.Ranking == nil && intent.heroReload.Equal(until)
 	}
@@ -631,12 +679,11 @@ func (intent residentIntent) paidHeroWalk(until time.Time) bool {
 	return selected.Goal == "quest" && selected.Quest == "hero-island-entry" && selected.Script == residentHeroIslandEntryScript.ID
 }
 
-// continuePaidHeroGate rechecks only the free step after an observed purchase
-// and flight. Neither the fare cooldown nor an old bid alone can start a trip.
-func (w *World) continuePaidHeroGate(e *entity) bool {
+// Neither a fare cooldown nor a saved ranking alone can start a trip.
+func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture) bool {
 	const id = "hero-island-entry"
 	r, now := e.aiActor.resident, w.now()
-	if !r.intent.paidHeroWalk(r.nativeRouteFees[heroEntryFareKey]) {
+	if departure == nil && !r.intent.paidHeroWalk(r.nativeRouteFees[heroEntryFareKey]) {
 		return false
 	}
 	// This key only checks the ledger. Never dispatch it as a scored action.
@@ -656,10 +703,31 @@ func (w *World) continuePaidHeroGate(e *entity) bool {
 		return false
 	}
 	step, ok := w.residentActivityStep(e, plan)
-	if !ok || step.Blocked != "" || step.Target.Action != "gate" || step.Target.Floor != e.floor || step.Target.To != plan.CompletionFloor {
+	if !ok || step.Blocked != "" || step.Target.Floor != e.floor {
 		return false
 	}
 	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) != 0 {
+		return false
+	}
+	if departure != nil {
+		ticket := w.heroDepartureTicket(e, departure)
+		if step.Target.Action != "feather" || step.Target.To != 1000 || w.automaticWarpBlocked(e) || r.afterSupply != nil || ticket == nil {
+			return false
+		}
+		quote, ready := w.residentQuestTravelQuote(e, plan)
+		if !ready || quote.cost != 0 || quote.offer.shop != nil {
+			return false
+		}
+		// Use the ordinary flight's identity and actual consumption checks.
+		r.intent.heroFeather = ticket
+		acted := w.executeResidentActivity(e, plan, step)
+		r.intent.heroFeather = nil
+		if r.intent.heroGate {
+			r.intent.heroReload = &departure.FareUntil
+		}
+		return acted
+	}
+	if step.Target.Action != "gate" || step.Target.To != plan.CompletionFloor {
 		return false
 	}
 	n := w.residentActivityNPC(step.Target)
@@ -670,9 +738,9 @@ func (w *World) continuePaidHeroGate(e *entity) bool {
 	if !ok || !w.passCheck(e, free) {
 		return false
 	}
-	// After a reload, execute only this verified free step. A script can
-	// replan future steps, so leave script handoff to live selections.
-	handoff := r.intent.heroReload == nil && w.aiActors.activeScriptTrials < 6
+	// Only a live primary selection may hand off to a script that can
+	// replan later steps. Reloads and paid fallbacks get the free gate only.
+	handoff := r.intent.heroFallback == nil && r.intent.heroReload == nil && w.aiActors.activeScriptTrials < 6
 	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
 	// The native walker validates its next step. Reuse a current path on
 	// the full-roster walk, but recheck the route before script handoff.

@@ -11,7 +11,7 @@ import (
 )
 
 func TestPaidHeroGate(t *testing.T) {
-	for _, mode := range []string{
+	for _, scenario := range []string{
 		"open", "full", "before", "boundary", "late", "cancel", "redirect", "injured",
 		"expired", "short", "blocked", "complete", "otherFloor", "noTicketProof",
 		"otherIntent", "returning", "missingShell", "cooldown",
@@ -21,9 +21,15 @@ func TestPaidHeroGate(t *testing.T) {
 		"reload-cancelled-before", "reload-redirect-before", "reload-cooldown-before",
 		"reload-at-expiry", "reload-after-expiry", "reload-expire-before-action",
 		"reload-after-gate",
+		"fallback-full", "fallback-boundary", "fallback-redirect", "fallback-cancel",
+		"fallback-noTicketProof", "fallback-reload-early", "fallback-reload-twice",
+		"fallback-reload-at-expiry", "fallback-reload-after-gate", "fallback-reload-departure",
+		"fallback-depart-expired", "fallback-depart-reward", "fallback-depart-cancel",
+		"fallback-depart-missing", "fallback-depart-stale", "fallback-depart-redirect",
 	} {
+		mode, fallback := strings.CutPrefix(scenario, "fallback-")
 		for _, money := range []int{0, 110000} {
-			t.Run(fmt.Sprintf("%s/%d", mode, money), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/%d", scenario, money), func(t *testing.T) {
 				w, _, g := setup(t)
 				w.Do(func() {
 					e, now, _ := ledgerResident(t, w, "on")
@@ -74,7 +80,11 @@ func TestPaidHeroGate(t *testing.T) {
 					}
 					w.observeResidentWorkLedger(e)
 					bid := residentBid{Goal: "quest", Quest: plan.ID, Script: p.ID}
-					w.setResidentIntentRanking(e, bid.Goal, "hero", &[13]residentBid{bid}, nil)
+					rank := &[13]residentBid{bid}
+					if fallback {
+						rank = &[13]residentBid{{Goal: "market"}, bid}
+					}
+					w.setResidentIntentRanking(e, rank[0].Goal, "hero", rank, nil)
 
 					// Advance the synthetic clock only after the old world has flushed.
 					restore := func(at time.Time) bool {
@@ -136,6 +146,50 @@ func TestPaidHeroGate(t *testing.T) {
 						if sec == 13 && mode == "noTicketProof" {
 							r.intent.heroFeather = nil
 						}
+						if sec == 13 && (mode == "reload-departure" || strings.HasPrefix(mode, "depart-")) {
+							if paid != 12 || r.intent.heroFeather == nil || r.intent.heroFallback == nil {
+								t.Error("missing paid fallback ticket")
+								return
+							}
+							until, at := r.nativeRouteFees[heroEntryFareKey], *now
+							if mode == "depart-expired" {
+								at = r.intent.Until
+							}
+							if mode == "depart-cancel" {
+								r.intent = residentIntent{}
+							}
+							if !restore(at) {
+								return
+							}
+							d := r.intent.heroDeparture
+							slot, ticket := w.residentScriptNamedItem(e, "feather:1000")
+							want := mode != "depart-expired" && mode != "depart-cancel"
+							if (d != nil) != want || r.intent != (residentIntent{heroDeparture: d}) || ticket == nil || e.floor != fishingVillage ||
+								!r.nativeRouteFees[heroEntryFareKey].Equal(until) || e.char.Gold != initial-7500 {
+								t.Errorf("invalid departure checkpoint=%t ranking=%t", d != nil, r.intent.Ranking != nil)
+								return
+							}
+							if mode != "reload-departure" {
+								switch mode {
+								case "depart-stale":
+									r.nativeRouteFees[heroEntryFareKey] = until.Add(time.Second)
+								case "depart-reward":
+									ticket.QuestReward = true
+								case "depart-missing":
+									e.inv[slot] = nil
+								case "depart-redirect":
+									w.setResidentIntentRanking(e, "explore", "changed", &[13]residentBid{{Goal: "explore"}}, nil)
+								}
+								*now = now.Add(4 * time.Second)
+								e.stepTokens = 2
+								w.stepAIActors(*now, true, false, false)
+								if e.floor == 1000 || e.floor == plan.CompletionFloor || r.intent.heroGate || r.intent.heroDeparture != nil || e.char.Gold != initial-7500 ||
+									mode != "depart-missing" && e.inv[slot] != ticket || !originalPet() || !w.hasItem(e, 2414) {
+									t.Errorf("unexpected flight or asset change floor=%d cash=%d", e.floor, e.char.Gold)
+								}
+								return
+							}
+						}
 						if reload && (sec == reloadAt || mode == "reload-twice" && sec == 52) {
 							if !r.intent.heroGate {
 								t.Error("missing original approach")
@@ -184,7 +238,7 @@ func TestPaidHeroGate(t *testing.T) {
 						}
 						if reload && sec == reloadAt+4 {
 							switch mode {
-							case "reload", "reload-early", "reload-late", "reload-twice", "reload-after-gate":
+							case "reload", "reload-early", "reload-late", "reload-twice", "reload-after-gate", "reload-departure":
 							case "reload-open":
 								w.aiActors.activeScriptTrials = 5
 							default:
@@ -352,7 +406,8 @@ func TestPaidHeroGate(t *testing.T) {
 					if reload && (w.aiActorSnapshot(e, e.char).HeroGateUntil != nil || !w.holdHeroEntryFare(e, plan, "feather:1000")) {
 						t.Error("completion must retire only the walk")
 					}
-					if (mode == "full" || reload) && starts != 0 || mode != "full" && !reload && starts != 1 || mode == "boundary" && started != 30 || mode == "late" && started != 60 {
+					walkOnly := mode == "full" || reload || fallback
+					if walkOnly && starts != 0 || !walkOnly && (starts != 1 || mode == "boundary" && started != 30 || mode == "late" && started != 60) {
 						t.Error("script handoff mismatch")
 					}
 				})

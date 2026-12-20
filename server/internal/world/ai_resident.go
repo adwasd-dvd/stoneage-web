@@ -365,6 +365,8 @@ func (w *World) stepAIResident(e *entity) {
 	// An intervening controller also consumes the chance to resume on arrival.
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
 	r.intent.heroGate = false
+	departure := r.intent.heroDeparture
+	r.intent.heroDeparture = nil
 	genou := r.intent.genouReload
 	r.intent.genouReload = nil
 	arrival := r.shinkuArrival
@@ -734,12 +736,14 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		w.useResidentExperienceItem(e)
 	}
-	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || (genou == nil && !heroGate && w.shopResidentVendors(e))) {
+	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || (genou == nil && departure == nil && !heroGate && w.shopResidentVendors(e))) {
 		return
 	}
 	// Give a paid departure one check before optional shopping on login.
 	// Energy supply and clinic care still run.
-	deferGear := genou != nil && genou.DepartureItem != 0 && e.floor == r.circuit.villageFloor && w.now().Before(genou.Until) && r.intent == (residentIntent{})
+	paidDeparture := genou != nil && genou.DepartureItem != 0 && w.now().Before(genou.Until) ||
+		departure != nil && departure.valid(w.now(), r.nativeRouteFees[heroEntryFareKey])
+	deferGear := paidDeparture && e.floor == r.circuit.villageFloor && r.intent == (residentIntent{})
 	if w.aiActors.adaptiveTraining && w.startResidentSupply(e, false, deferGear) {
 		return
 	}
@@ -780,7 +784,10 @@ func (w *World) stepAIResident(e *entity) {
 		if w.retryPartialArrival(e) {
 			return
 		}
-		if heroGate && r.intent.Ranking == original && r.intent.heroReload == reload && w.continuePaidHeroGate(e) {
+		if departure != nil && r.intent == (residentIntent{}) && w.continuePaidHeroTrip(e, departure) {
+			return
+		}
+		if heroGate && r.intent.Ranking == original && r.intent.heroReload == reload && w.continuePaidHeroTrip(e, nil) {
 			return
 		}
 		if genou != nil && r.intent == (residentIntent{}) && w.resumeReloadedGenou(e, genou) {
@@ -1085,11 +1092,27 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 			break
 		}
 		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && !w.residentWorkBlocked(e, candidate) &&
-			w.runResidentScoredAction(e, candidate) {
+			w.runResidentFallback(e, candidate) {
 			return true
 		}
 	}
 	return false
+}
+
+func (w *World) runResidentFallback(e *entity, bid residentBid) bool {
+	r := e.aiActor.resident
+	if bid.Goal != "quest" || bid.Quest != "hero-island-entry" || bid.Script != residentHeroIslandEntryScript.ID || r.intent.heroFallback != nil {
+		return w.runResidentScoredAction(e, bid)
+	}
+	// Scope the dispatch to this call. A walk to the shop, a held ticket
+	// or a rejected action must leave no proof of payment.
+	receipt := &residentHeroFallback{ranking: r.intent.Ranking, goal: r.intent.Goal}
+	r.intent.heroFallback = receipt
+	acted := w.runResidentScoredAction(e, bid)
+	if r.intent.heroFallback == receipt && receipt.until.IsZero() {
+		r.intent.heroFallback = nil
+	}
+	return acted
 }
 
 func residentSelectedBid(intent residentIntent) residentBid {

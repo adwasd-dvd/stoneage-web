@@ -12,12 +12,22 @@ import (
 	"sa/server/internal/proto"
 )
 
+// Only a native purchase made by this fallback may carry the walk
+// past reranking. A replacement intent drops the entire receipt.
+type residentHeroFallback struct {
+	ranking *[13]residentBid
+	goal    string
+	until   time.Time
+}
+
 type residentIntent struct {
 	// The current selection alone can carry this purchase into a free gate walk.
-	heroFeather  *Item
-	heroGate     bool
-	heroReload   *time.Time // original fare deadline, free walk only
-	MarketReturn bool       `json:"marketReturn,omitempty"`
+	heroFeather   *Item
+	heroFallback  *residentHeroFallback
+	heroDeparture *residentHeroDeparture
+	heroGate      bool
+	heroReload    *time.Time // original fare deadline, free walk only
+	MarketReturn  bool       `json:"marketReturn,omitempty"`
 	// Retain only a non-spending activity, never old bids or authorizations.
 	AfterCraft string                 `json:"afterCraft,omitempty"`
 	Goal       string                 `json:"goal"`
