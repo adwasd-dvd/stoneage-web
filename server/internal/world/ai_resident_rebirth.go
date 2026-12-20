@@ -190,15 +190,17 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 
 // Keep room for the guardian. A commissioned catch and the native
 // guardian target have priority over this optional-capture guard.
+// Leave two slots for the guardian and a cave reward. This reservation
+// begins after the adult rite at level 140, never during leveling.
 func (w *World) reserveMilestonePetSlot(e *entity) bool {
-	if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.pets.freeCount() > 2 || e.party != nil {
+	if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.pets == nil || e.pets.freeCount() > 2 || e.party != nil {
 		return false
 	}
 	r := e.aiActor.resident
 	if r.marlon != nil || r.doctorFirst != nil || r.script != nil && r.script.catch || e.assistTask != nil && e.assistTask.capture != nil {
 		return false
 	}
-	return e.char.Trans == 0 && e.char.Level >= transMinLevel && residentMissingRebirthGuardian(e) != 0
+	return e.char.Trans == 0 && e.char.Level == MaxLevel && e.eventDone(4) && residentMissingRebirthGuardian(e) != 0
 }
 
 func (w *World) residentSeeksRebirthGuardian(e *entity) bool {

@@ -536,7 +536,7 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		}
 		step, ok := w.residentActivityStep(e, p)
 		if ok && step.BagNeed > 0 && step.Blocked != "" && w.freeBagSlots(e) < step.BagNeed &&
-			w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 0 && e.party == nil && !residentHasFreight(e) && e.eventNow(p.Event) &&
+			w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.eventDone(4) && e.party == nil && !residentHasFreight(e) && e.eventNow(p.Event) &&
 			(p.ID == "genou-cave" || p.ID == "hekisei-cave" || p.ID == "ruri-cave" || p.ID == "shinku-cave") {
 			if slot := w.residentSpareRiteSupply(e); slot >= 0 {
 				if _, _, possible := w.dropTile(e, false, "item", "gold"); possible {
@@ -1083,7 +1083,7 @@ func (w *World) residentSpareRiteSupply(e *entity) int {
 		// A full pile is still eligible for one native drop at a time.
 		// Apply the usual spare-material check to unmodified stacks.
 		if item.count() > 1 {
-			if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 || *item != (Item{ID: item.ID, Pile: item.Pile}) || !w.hasSpareMaterial(e, i) {
+			if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 || e.char.Level != MaxLevel || *item != (Item{ID: item.ID, Pile: item.Pile}) || !w.hasSpareMaterial(e, i) {
 				continue
 			}
 		}

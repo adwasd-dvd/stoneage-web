@@ -8,7 +8,7 @@ if [[ $# == 1 && $1 == quick ]]; then
     export "$key=$(realpath -e -- "${!key}")"
   done
   cd "$(dirname "$0")/../server"
-  tests='TestResidentChoosesAndCompletesAdultRiteScriptFromVillage|TestResidentFinishesLearnedAdultRiteAfterWorldReload|TestPlayerAssistRunsNativeAdultRite|TestPlayerCaveCampaignCompletesNativeSubflows|TestDarkKnowledgeRequirements|TestDarkKnowledgeLedger|TestDarkChainHelpAtGuardianStop|TestPlayerAssistRebirthUsesNativeRequirementsAndConfirmation|TestPlayerAssistRebirthGuide|TestResidentChoosesAndExecutesCharacterRebirthScript|TestRebirthMilestoneRouteChoice'
+  tests='TestResidentChoosesAndCompletesAdultRiteScriptFromVillage|TestResidentFinishesLearnedAdultRiteAfterWorldReload|TestPlayerAssistRunsNativeAdultRite|TestPlayerCaveCampaignCompletesNativeSubflows|TestDarkKnowledgeRequirements|TestDarkKnowledgeLedger|TestDarkChainHelpAtGuardianStop|TestPlayerAssistRebirthUsesNativeRequirementsAndConfirmation|TestPlayerAssistRebirthGuide|TestResidentChoosesAndExecutesCharacterRebirthScript|TestRebirthMilestoneRouteChoice|TestRebirthMilestoneWestGate|TestRebirthMilestoneReservation'
   go test -p 1 -parallel 1 -count=1 -v -run "^($tests)$" ./internal/world |
     awk -v names="$tests" '
       BEGIN {n=split(names, expected, /[|]/)}
@@ -34,6 +34,11 @@ elif [[ $# == 0 ]]; then
     export "$var=$(realpath -e -- "${!var}")"
     [[ -n ${!var} ]] || exit 1
   done
+  output=$(realpath -m -- "$STONEAGE_MILESTONE_OUTPUT")
+  case "$output/" in "$controls/"*) echo 'Output overlaps controls' >&2; exit 2;; esac
+  if repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null); then
+    case "$output/" in "$repo/"*) echo 'Keep snapshots outside the worktree' >&2; exit 2;; esac
+  fi
   mkdir -p -- "$STONEAGE_MILESTONE_OUTPUT"
   archive=$(mktemp -d "$(realpath -e -- "$STONEAGE_MILESTONE_OUTPUT")/issue-2570-rebirth-XXXXXXXX")
   printf '%s\n' '#2570 first three milestone runs. Retain through issue closure + 7 days.' >"$archive/OWNER"

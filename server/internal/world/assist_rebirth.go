@@ -186,7 +186,7 @@ func (w *World) rebirthTravel(e *entity, character bool) (activities.Step, bool)
 				if gate.reached(e.x, e.y) || len(w.aiResidentPath(e, gate)) > 0 {
 					step.Target = activities.Route{Floor: 300, At: activities.Point{118, 171}, To: 300, Action: "gate"}
 					if w.mmDoorKeeper() == nil || !w.passCheck(e, mmDoorFree) || e.party != nil {
-						step.Blocked = mmDoorAdvice
+						step.Blocked = "人物转生前往漆黑洞窟，请单人满 80 级并完成成人礼，核对西吉鲁（118,171）守门人可免费通行。"
 					}
 					return step, true
 				}

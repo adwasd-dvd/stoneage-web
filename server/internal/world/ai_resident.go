@@ -543,7 +543,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
-	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor == adultRiteHall && e.eventDone(4) && e.char.Trans == 0 && e.char.Level >= 90 && e.party == nil && r.script == nil && r.scriptCheckpoint == nil && !e.busy() && !residentHasFreight(e) && w.rebirthCaveRequirement(e) != "" {
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor == adultRiteHall && e.eventDone(4) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.party == nil && r.script == nil && r.scriptCheckpoint == nil && !e.busy() && !residentHasFreight(e) && w.rebirthCaveRequirement(e) != "" {
 		if w.returnHome(e) || w.leaveResidentAdultRite(e) {
 			return
 		}
@@ -559,11 +559,11 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if e.eventDone(4) && !r.returning && !e.busy() && e.char.Trans == 0 && e.char.Level == MaxLevel && r.scriptCheckpoint == nil && r.sharedAssist == nil {
-			if e.floor == r.circuit.homeFloor {
+			if r.circuit != nil && e.floor == r.circuit.homeFloor && r.doorOffset >= 0 && r.doorOffset < len(r.circuit.leaveHome) {
 				w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
 				return
 			}
-			if e.floor == fishingVillage && w.now().Before(r.nextPetQuest) {
+			if delay := r.nextPetQuest.Sub(w.now()); e.floor == fishingVillage && delay > 0 && delay <= 3*time.Minute {
 				p.nextStep = r.nextPetQuest
 				return
 			}
