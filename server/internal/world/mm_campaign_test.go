@@ -175,13 +175,16 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	w.EnableAIResidentExpeditions()
 	w.EnableFixedResidentLevelingCampaign()
 	w.EnableMMTrainingCampaign()
+	if stage == 4 && os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") == "1" {
+		w.EnableMMBlessingResidue()
+	}
 	if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
 		w.EnableMMRejectedNecklaceCleanup()
 	}
 	if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
 		w.EnableMMSurplusCleanup()
 	}
-	fmt.Printf("CONSENT necklaces=%t surplus=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus)
+	fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones)
 	if _, err = w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +290,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	var lastAlloc, lastMined [4]int
 	limit := 210000
 	if stage == 4 {
-		limit = 1200000
+		limit = 2400000
 		if os.Getenv("STONEAGE_MM_GROUP") == "claim" {
 			limit = 50000
 		}
@@ -339,7 +342,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 				}
 			}
 			if stage == 4 && pair.battle.Trans == 1 {
-				if !markers["before-pet"] || !markers["mm79"] || pair.battle.Level != 1 && !markers["pet-trans"] || !e.eventNow(71) && !markers["pet-trans"] {
+				if !markers["before-pet"] || !markers["mm79"] || pair.battle.Level != 1 || !e.eventNow(71) ||
+					e.char.Trans != 0 || e.char.Level != MaxLevel || e.eventDone(48) || e.floor != spiritKingFloor ||
+					!slices.Contains(e.pets.Pets[:], pair.battle) || pair.battle.Owner != e.char.ID || slices.ContainsFunc(e.pets.Pets[:], petIsMarefia) || slices.ContainsFunc(e.pets.Pool, petIsMarefia) {
 					t.Error("unverified pet rebirth")
 				}
 				stamp("pet-trans")

@@ -321,6 +321,9 @@ func main() {
 					w.EnableFixedResidentLevelingCampaign()
 					if os.Getenv("STONEAGE_AI_MM_CAMPAIGN") == "1" {
 						w.EnableMMTrainingCampaign()
+						if os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") == "1" {
+							w.EnableMMBlessingResidue()
+						}
 						if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
 							w.EnableMMSurplusCleanup()
 						}

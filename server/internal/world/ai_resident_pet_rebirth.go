@@ -168,13 +168,14 @@ func (w *World) checkBlessingPair(e *entity, run *residentScriptRun, previewRemo
 			return nil
 		}
 	}
-	// Do not spend spare stones or necklaces for the resident.
+	// Never sacrifice existing necklaces. Only the experimental,
+	// opted-in training pair may finish with a small residual drop.
 	for _, item := range e.inv[data.EquipSlots:data.ItemSlots] {
 		if item == nil {
 			continue
 		}
 		for _, ids := range petTransDelItems {
-			if item.ID >= ids[0] && item.ID <= ids[1] {
+			if item.ID >= ids[0] && item.ID <= ids[1] && !w.mmBlessingRemainder(e, m) {
 				return nil
 			}
 		}
@@ -400,4 +401,39 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 		return true
 	}
 	return false
+}
+
+// EnableMMBlessingResidue allows only the two designated trainees to
+// finish with at most one non-storable raw stone of each kind. It neither
+// discards items nor persists authorization when the world is restarted.
+func (w *World) EnableMMBlessingResidue() {
+	if a := w.aiActors; a != nil && a.fixedLevelingCampaign && a.petFirstCampaign {
+		a.mmUseResidualStones = true
+	}
+}
+
+// A successful native blessing consumes every remaining growth item.
+// Permit at most one ordinary, non-storable drop of each element in an
+// explicitly opted-in full training run. Never touch a necklace or prepay.
+func (w *World) mmBlessingRemainder(e *entity, m *Pet) bool {
+	a := w.aiActors
+	if a == nil || !a.fixedLevelingCampaign || !a.petFirstCampaign || !a.mmUseResidualStones ||
+		!residentCampaignProfile(e) || e.aiActor.mmCareOnly || e.aiActor.owner != nil || e.char.Trans != 0 || e.char.Level != MaxLevel || e.eventNow(71) || e.eventDone(71) ||
+		m == nil || m.TempNo != transPetRebel || m.Level != 79 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} || m.Owner != e.char.ID ||
+		e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget || w.petAt(e, e.pets.Battle) != e.aiActor.mmTarget || holdsGrowthNecklace(e.inv) {
+		return false
+	}
+	var found [4]bool
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it == nil || it.ID < 19625 || it.ID > 19628 {
+			continue
+		}
+		def := w.itemDef(it)
+		if found[it.ID-19625] || it.Pile < 0 || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) ||
+			def == nil || poolable(def) || residentReservesQuestItem(e, it.ID) {
+			return false
+		}
+		found[it.ID-19625] = true
+	}
+	return found != [4]bool{}
 }

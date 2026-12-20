@@ -136,6 +136,12 @@ func TestMMBlessingReplay(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		w.EnableFixedResidentLevelingCampaign()
 		w.EnableMMTrainingCampaign()
+		if os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") == "1" {
+			w.EnableMMBlessingResidue()
+		}
+		if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
+			w.EnableMMSurplusCleanup()
+		}
 		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 			t.Fatal(err)
 		}

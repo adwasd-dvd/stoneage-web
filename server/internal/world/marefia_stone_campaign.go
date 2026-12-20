@@ -652,13 +652,18 @@ func (w *World) mmFeedEscort(e *entity) bool {
 			if p != pet || !w.residentBattlePetAvailable(e, i) {
 				continue
 			}
+			haveFood := false
 			for _, it := range e.inv[data.EquipSlots:] {
-				if it != nil && residentPetFoodLoyalty(w.itemDef(it)) > 0 && (it.Merged || it.QuestReward || residentReservesQuestItem(e, it.ID)) {
+				if it == nil || residentPetFoodLoyalty(w.itemDef(it)) <= 0 {
+					continue
+				}
+				if it.Merged || it.QuestReward || residentReservesQuestItem(e, it.ID) {
 					return false
 				}
+				haveFood = true
 			}
-			if w.feedResidentPet(e, p, residentReliableBackupLoyalty) {
-				return true
+			if haveFood {
+				return w.feedResidentPet(e, p, residentReliableBackupLoyalty)
 			}
 			gold := w.residentDiscretionaryGold(e)
 			if gold <= 15000 || w.freeBagSlots(e) < 3 {

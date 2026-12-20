@@ -92,6 +92,7 @@ type aiActorRoster struct {
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
 	petFirstCampaign                                      bool
+	mmUseResidualStones                                   bool
 	mmDiscardRejected, mmDiscardSurplus                   bool
 	goalSegments                                          bool
 	petSwap                                               bool // residents use the assist's automatic pet swap (#623)
@@ -1339,6 +1340,15 @@ func (w *World) aiBattleCommands(e *entity) {
 			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
 		}
 	}
+	mmGuard := adaptivePvE && protected < 0 && target >= 0 && w.mmBlessingFight(e, ft)
+	if mmGuard {
+		// Focus a dangerous front-row opponent while the veteran is exposed.
+		for _, foe := range ft.b.F {
+			if foe.Alive() && foe.Enemy() && foe.Slot%battle.SideOffset >= battle.SideOffset/2 && foe.Atk*foe.Atk*ft.b.F[target].HP > ft.b.F[target].Atk*ft.b.F[target].Atk*foe.HP {
+				target = foe.Slot
+			}
+		}
+	}
 	if p.owner != nil && p.tactic == "focus" && p.owner.fight != nil && p.owner.fight.room == ft.room {
 		if cmd := p.owner.fight.cmd; cmd != nil && cmd.Kind == battle.Attack &&
 			cmd.Target >= 0 && cmd.Target < len(ft.b.F) && ft.b.F[cmd.Target].Alive() &&
@@ -1437,6 +1447,8 @@ func (w *World) aiBattleCommands(e *entity) {
 				if protectGoldBaby || guardian >= 0 {
 					command = battle.Command{Kind: battle.Guard, Target: -1}
 				}
+			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard); recovery != nil {
+				command = *recovery
 			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
 				command = *recovery
 			} else if protectGoldBaby && baby < 0 {

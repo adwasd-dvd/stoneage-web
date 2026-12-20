@@ -173,3 +173,42 @@ func (w *World) mmFinalSupplied(e *entity) bool {
 	}
 	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.aiActor.owner == nil && w.campaignFordSlot(e) >= 0 && w.kelDoses(e) >= doses && w.residentRecoverySlotFor(e, true, false, 1) >= 0 && w.residentRecoverySlot(e, false, false) >= 0
 }
+
+// Use field recovery on the actual trainee while still at Kel. The
+// combat-only group spirit cannot be cast here. Preserve half the MP
+// for the continuing trip and never use a protected item as a fallback.
+func (w *World) prepareMMKelPractice(e *entity, m *Pet) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || !residentCampaignProfile(e) ||
+		e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.char.Trans != 0 || e.eventNow(71) || e.pets == nil || e.inv == nil || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || e.assistTask != nil || e.assistOffer != nil || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+		return false
+	}
+	slot, pet, why := journeyPet(e)
+	if why != "" || pet == nil || pet != m || m.LimitLevel != 25 || !kelPracticeStage(e, m) || !w.residentBattlePetAvailable(e, slot) || m.HP <= 0 || m.MailItem != nil || m.Guard || m.Fused != 0 || m.CommissionID != 0 || e.toxicated {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.returning || r.defeats != 0 || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.petChoiceRoom != nil || w.residentTripCommitment(e) != "" || w.residentWorkResumePending(e) {
+		return false
+	}
+	before, hp := m.HP, w.petMaxHP(m)
+	if before*4 < hp*3 {
+		_, mp := w.maxHPMP(e)
+		if arm, cost, magic := w.residentHealingSpirit(e, hp-before, e.char.MP, false, true); arm >= 0 && magic != nil && cost >= 0 && (e.char.MP-cost)*2 >= mp {
+			w.magicUseField(e, arm, slot+1)
+			if m.HP > before {
+				w.recordResidentSpiritUse(e, magic, cost, "柯尔克练宠前")
+				return true
+			}
+			return false
+		}
+		if i := w.residentRecoverySlotFor(e, true, false, hp-before); i >= 0 {
+			it := e.inv[i]
+			if it != nil && !it.QuestReward && !it.Merged && !residentReservesQuestItem(e, it.ID) {
+				w.useRecoveryField(e, e, i, w.itemDef(it), m)
+				return m.HP > before
+			}
+		}
+		return false
+	}
+	return w.freeBagSlots(e) < 4 && (w.packMarefiaSupplies(e, 4) || w.mmSupplyRoom(e))
+}

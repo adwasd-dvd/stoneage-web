@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 func TestMMCampaignBlessingTarget(t *testing.T) {
@@ -97,6 +99,27 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				t.Fatal("premature blessing without full stones")
 			}
 			m.Alloc[3]++
+			slot := data.EquipSlots
+			e.inv[slot] = &Item{ID: 19628, Pile: 1}
+			if n.residentPetBlessing(e) != nil {
+				t.Fatal("implicit residue loss")
+			}
+			n.EnableMMBlessingResidue()
+			if n.residentPetBlessing(e) == nil {
+				t.Fatal("ordinary single remainder rejected")
+			}
+			for _, it := range []*Item{{ID: 19628}, {ID: 19626, Pile: 2}, {ID: 19626, QuestReward: true}, {ID: 19629}, {ID: 19674}} {
+				e.inv[slot+1] = it
+				if n.residentPetBlessing(e) != nil {
+					t.Fatal("accepted protected inventory", it.ID)
+				}
+			}
+			e.inv[slot+1] = nil
+			p.mmCareOnly = true
+			if n.residentPetBlessing(e) != nil {
+				t.Fatal("care-only authorized remainder")
+			}
+			p.mmCareOnly = false
 			n.chooseResidentIntent(e)
 			bid := residentSelectedBid(p.resident.intent)
 			if bid.blessing == nil || bid.blessing.target != target || bid.blessing.mm != m {
@@ -108,7 +131,7 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				t.Fatal("confirmed an ambiguous target")
 			}
 			e.pets.Pool = nil
-			if !n.stepPetBlessing(e, bid) || target.Trans != 1 || target.Level != 1 || other.Trans != 0 ||
+			if !n.stepPetBlessing(e, bid) || e.inv[slot] != nil || target.Trans != 1 || target.Level != 1 || other.Trans != 0 ||
 				e.pets.Pets[1] != nil || e.pets.Pets[3] != target || !e.eventNow(71) || e.char.Level != MaxLevel || e.char.Trans != 0 ||
 				p.mmBinding != nil || p.mmTarget != nil {
 				t.Fatal("unexpected exchange")

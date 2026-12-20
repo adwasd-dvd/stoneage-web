@@ -248,6 +248,13 @@ func (w *World) mmSupplyRoom(e *entity) bool {
 			if w.freeBagSlots(e) >= 4 || d == nil || d.Type != data.ItemDish || d.UseFunc != "ITEM_useStatusRecovery" || d.VanishDrop || d.DropAtLogout || plain[it.ID]-it.count() < w.inventoryPileLimit(e) {
 				continue
 			}
+		case 1732, 2044:
+			// Reserve the last of each type and five full doses. Only a
+			// duplicate ordinary 10 HP snack can yield this departure slot.
+			d := w.itemDef(it)
+			if e.floor != fishingVillage || w.stoneCampaignPet(e) == nil || w.freeBagSlots(e) >= 4 || it.count() != 1 || !residentMeat(d) || d.Cost > 10 || argNum(d.Argument, "体", 0) != 10 || w.kelDoses(e) < 6 || w.residentMaterialNeeded(e, d) {
+				continue
+			}
 		case 1238, 1239, 1246, 1249:
 			if w.freeBagSlots(e) >= 6 || !residentMeat(w.itemDef(it)) || w.kelDoses(e)-it.count() < 5 {
 				continue

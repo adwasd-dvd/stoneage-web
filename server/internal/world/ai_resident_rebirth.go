@@ -426,6 +426,11 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			if w.aiActors.adaptiveTraining && (e.floor == 4000 && m.Level == 30 && m.LimitLevel == 35 && w.freeBagSlots(e) < 3 || e.floor == 3300 && m.Level == 40 && m.LimitLevel == 45 && w.freeBagSlots(e) < 1) && w.mmTravelRation(e) {
 				return true
 			}
+			// A sightseeing escort may be healthy while the parked trainee
+			// is still below the next practice gate. Avoid a second paid trip.
+			if m.LimitLevel == 25 && kelPracticeStage(e, m) && w.prepareMMKelPractice(e, m) {
+				return true
+			}
 			if w.belowEncounterHP(e, 65) {
 				return w.recoverWithAssist(e, basicResidentFieldRecovery())
 			}

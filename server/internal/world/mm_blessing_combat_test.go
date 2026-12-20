@@ -1,0 +1,105 @@
+package world
+
+import (
+	"testing"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+func TestMMBlessingRecovery(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 32020, 20, 12, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			target := w.petFromEnemy(g.Battle.Enemies[1])
+			e.pets.Pets[2], e.pets.Battle = target, 2
+			e.aiActor.mmTarget = target
+			e.aiActor.resident.script = &residentScriptRun{cavePets: battlePetBlessing(e, nil, target, m)}
+			defer func() { e.aiActor.resident.script = nil }()
+			ft := &fight{b: &battle.Battle{}, room: &battleRoom{npc: &entity{}, members: []*entity{e}}, pet: 2}
+			if !w.mmBlessingFight(e, ft) {
+				t.Fatal("cave guard not recognized")
+			}
+			ft.room.pvp = true
+			if w.mmBlessingFight(e, ft) {
+				t.Error("PvP")
+			}
+			ft.room.pvp = false
+			ft.room.npc = nil
+			if w.mmBlessingFight(e, ft) {
+				t.Error("random battle")
+			}
+			e.inv[data.SlotArm] = w.newItem(g.Items[24139])
+			for _, slot := range []int{0, 10} {
+				player := &battle.Fighter{Slot: slot, Player: true, HP: 630, MaxHP: 679, MP: 40}
+				pet := &battle.Fighter{Slot: slot + 5, Pet: true, HP: 400, MaxHP: 1433}
+				ft.slot = slot
+				ft.b.F[slot], ft.b.F[slot+5] = player, pet
+				cmd := w.mmBlessingHeal(e, ft, player, 10, true)
+				if cmd == nil || cmd.Kind != battle.Magic || cmd.Target != 20+player.Side() || cmd.MP != 0 || !magicTargetValid(cmd.Magic, cmd.Target, slot) {
+					t.Fatalf("invalid group target %#v", cmd)
+				}
+				if w.mmBlessingHeal(e, ft, player, 10, false) != nil || w.mmBlessingHeal(e, ft, player, 1, true) != nil {
+					t.Error("healing outside group fight")
+				}
+				pet.HP = pet.MaxHP
+				if w.mmBlessingHeal(e, ft, player, 10, true) != nil {
+					t.Error("wasted attack")
+				}
+			}
+		})
+	})
+}
+
+func TestMMKelAfterScenery(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 1200, 48, 37, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			m.Level, m.LimitLevel = 20, 25
+			m.HP = w.petMaxHP(m) / 2
+			e.inv[10] = w.newItem(g.Items[1501])
+			e.inv[10].QuestReward = true
+			if w.prepareMMKelPractice(e, m) {
+				t.Fatal("used protected medicine")
+			}
+			e.inv[10].QuestReward = false
+			before := m.HP
+			if !w.prepareMMKelPractice(e, m) || m.HP <= before || e.pets.Battle != -1 {
+				t.Fatal("did not heal parked trainee")
+			}
+			if w.prepareMMKelPractice(e, m) {
+				t.Error("repeated treatment")
+			}
+		})
+	})
+}
+
+func TestMMVillageSmallRation(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			w.EnableMMSurplusCleanup()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			for i := 10; i < len(e.inv); i++ {
+				e.inv[i] = w.newItem(g.Items[1501])
+			}
+			e.inv[10], e.inv[11] = w.newItem(g.Items[1732]), w.newItem(g.Items[1732])
+			e.inv[11].QuestReward = true
+			if w.mmSupplyRoom(e) {
+				t.Fatal("spent marked food")
+			}
+			e.inv[11].QuestReward = false
+			if !w.mmSupplyRoom(e) || e.inv[11] != nil || e.inv[10] == nil || w.mmSupplyRoom(e) {
+				t.Error("unexpected cleanup")
+			}
+		})
+	})
+}
