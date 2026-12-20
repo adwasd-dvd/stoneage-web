@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,25 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 	w.Do(func() {
 		if _, err := w.LoadAIResidentScripts(library); err != nil {
 			t.Error(err)
+			return
+		}
+		for _, tc := range []struct {
+			id    string
+			level int
+			gates []string
+		}{
+			{mmQuarryFull, 65, []string{"守门人：LV>64&ENDEV=4"}},
+			{mmDoorFull, 80, []string{"守门人：LV>64&ENDEV=4", "守门人（118,171）：LV>79&ENDEV=4"}},
+		} {
+			p := w.importedAssistRoutes[tc.id].program
+			if p == nil || p.Contract == nil {
+				t.Errorf("%s missing full route contract", tc.id)
+				continue
+			}
+			r := p.Contract.Requires
+			if r.CharLevel != tc.level || !slices.Equal(r.Gates, tc.gates) || !slices.Contains(r.Events, 4) {
+				t.Errorf("%s level=%d gates=%v events=%v", tc.id, r.CharLevel, r.Gates, r.Events)
+			}
 		}
 	})
 	w.AssistCatalog(int(c.ID))

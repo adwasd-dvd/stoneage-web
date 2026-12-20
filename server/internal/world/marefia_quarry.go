@@ -136,6 +136,8 @@ func (w *World) withMMCaveRoads(programs []*activities.Script) []*activities.Scr
 		c.Requires.Gates = append(slices.Clone(c.Requires.Gates), "守门人：LV>64&ENDEV=4")
 		if id == mmDoorFull {
 			full.Purpose = mmDoorAdvice
+			c.Requires.CharLevel = max(c.Requires.CharLevel, 80)
+			c.Requires.Gates = append(c.Requires.Gates, "守门人（118,171）："+mmDoorFree)
 			c.Requires.FreeBag = max(3, c.Requires.FreeBag)
 		}
 		c.Evidence = "福村到守门人，原生免费进洞，接 MM 洞内步行段。"
