@@ -67,6 +67,9 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	if pet == nil || pet.HP <= 0 || r.lastScript == mengID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: mengID}) {
 		return none, 0
 	}
+	if !e.eventNow(9) && w.mmCavePriority(e) {
+		return none, 0
+	}
 	a := w.mengEntry(e)
 	if a.Reason != "" || a.GoldBudget > w.residentDiscretionaryGold(e) {
 		return none, 0

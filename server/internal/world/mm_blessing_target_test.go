@@ -107,7 +107,7 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				t.Fatal("unconscious owner")
 			}
 			e.char.HP = -1 // native recovery stores a fully healed player as -1
-			if !n.resumeMMBlessing(e) || e.char.Gold != cash || e.pets.Battle != 3 || n.marefia(e, 0) != m {
+			if n.mmCavePriority(e) || !n.resumeMMBlessing(e) || e.char.Gold != cash || e.pets.Battle != 3 || n.marefia(e, 0) != m {
 				t.Fatal("lost post-clinic cave hold", p.goal)
 			}
 			p.resident.nativeRouteFees[key] = n.now()
@@ -115,6 +115,14 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				t.Fatal("stale cave hold or auto-purchase at expiry")
 			}
 			delete(p.resident.nativeRouteFees, key)
+			if !n.mmCavePriority(e) || e.char.Gold != cash {
+				t.Fatal("qualified pair not retained after cooldown")
+			}
+			p.mmCareOnly = true
+			if n.mmCavePriority(e) {
+				t.Fatal("care-only cave priority")
+			}
+			p.mmCareOnly = false
 			if !n.deferIslandForMM(e, heroFireStonePlan) || n.deferIslandForMM(e, "dark-cave-entry") {
 				t.Fatal("fresh diversion or blocked cave")
 			}

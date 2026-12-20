@@ -560,6 +560,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}
 				// Give a funded, already accepted rebirth leg the normal quest
 				// ceiling. Other needs, ledger blocks and campaign rules still apply.
+				if ok && plan.ID == "dark-cave-entry" && quote.cost > 0 && bid.value > 0 && w.mmCavePriority(e) {
+					bid.value = 6
+					bid.reason += "，原战宠与满石 MM 已就绪"
+				}
 				if ok && plan.ID == "shinku-cave" && e.floor == fishingVillage && e.eventNow(40) && !w.hasItem(e, 2706) && w.residentQuestFeatherCount(e, "feather:3300") > 0 && w.residentQuestFeatherCount(e, "feather:30502") == 0 {
 					bid.value = 6
 					bid.reason += "，优先接回已接的转生任务"

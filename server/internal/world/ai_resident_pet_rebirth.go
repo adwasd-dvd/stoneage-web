@@ -486,3 +486,12 @@ func (w *World) deferIslandForMM(e *entity, id string) bool {
 	}
 	return residentSelectedBid(r.intent).Quest != id
 }
+
+// Reserve the next fresh departure for the original pair after the clinic.
+// The regular quote and dispatch still own the budget and death cooldown.
+func (w *World) mmCavePriority(e *entity) bool {
+	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
+		e.pets != nil && e.inv != nil && e.floor == fishingVillage && !e.aiActor.mmCareOnly && e.aiActor.mmTarget != nil &&
+		e.char.Trans == 0 && !e.eventNow(71) && !e.eventDone(71) &&
+		!w.petCaveRetryHeld(e, "dark-cave-entry") && w.residentOnPetCaveTrip(e)
+}
