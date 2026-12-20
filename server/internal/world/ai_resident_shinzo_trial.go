@@ -118,6 +118,11 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 		if w.recoverWithAssist(e, basicResidentFieldRecovery()) {
 			return true
 		}
+		if e.floor == 30607 && w.hasItem(e, 19623) && w.belowEncounterHP(e, 75) {
+			if w.recoverWithAssist(e, fieldRecovery{healHP: 75, petHP: 75, medicine: true, spirits: true}) || w.recallShinzoPatient(e) {
+				return true
+			}
+		}
 		e.aiActor.goal = "找新藏 · " + shinzoJade
 		if w.advanceShinzo(e, shinzoJade) {
 			return true
@@ -143,16 +148,47 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 				return true
 			}
 		}
+		if w.recallShinzoPatient(e) {
+			return true
+		}
 	}
-	if e.party != nil || e.eventNow(69) || e.aiActor.resident.returning {
+	if e.party != nil || e.aiActor.resident.returning {
+		return false
+	}
+	key := w.shinzoReentry(e)
+	if e.eventNow(69) && key == "" {
 		return false
 	}
 	c := w.fishingResidentCircuit()
-	_, mp := w.maxHPMP(e)
-	need := w.belowEncounterHP(e, 95) || e.char.MP >= 0 && e.char.MP*4 < mp*3
+	need := w.shinzoNeedsClinic(e)
 	switch e.floor {
+	case 5000, 300, 30600, 30606, 30601:
+		if key == "" {
+			return false
+		}
+		// Keep the paid journey on the existing scripted walks. The first
+		// room leads to Shinzo, where the actual item determines the next leg.
+		switch id := w.shinzoLeg(e); id {
+		case shinzoFord, shinzoGate, shinzoFirst, shinzoExit:
+			e.aiActor.goal = "回诊后重返新藏 · " + id
+			w.advanceShinzo(e, id)
+			return true
+		}
+		return false
+	case fishingElderHouse:
+		if key == "" {
+			return false
+		}
+		w.walkAIResident(e, c.leaveHome[e.aiActor.resident.doorOffset])
 	case fishingVillage:
-		if w.shinzoPartner(e) == nil || !need && w.shinzoRecoveryStock(e).shop == nil {
+		if key != "" && !need && w.shinzoRecoveryStock(e).shop == nil {
+			r := e.aiActor.resident
+			if r.lastScript == shinzoFlight && w.now().Before(r.lastScriptUntil) || !w.advanceShinzo(e, shinzoFlight) {
+				e.aiActor.goal = "新藏任务 · 等待回诊后的出发条件"
+			}
+			return true
+		}
+		if key == "" && (w.shinzoPartner(e) == nil || !need && w.shinzoRecoveryStock(e).shop == nil) {
 			return false
 		}
 		w.walkAIResident(e, c.enterClinic[e.aiActor.resident.doorOffset])
@@ -171,7 +207,8 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 			w.walkAIResident(e, c.leaveClinic[e.aiActor.resident.doorOffset])
 		} else if !c.nurse.reached(e.x, e.y) {
 			w.walkAIResident(e, c.nurse)
-		} else if n := w.careNurse(c); n != nil && w.residentDiscretionaryGold(e) >= healerCost(e, n, true, true) {
+		} else if n := w.careNurse(c); n != nil && (key != "" && w.shinzoReentryFunded(e) ||
+			key == "" && w.residentDiscretionaryGold(e) >= healerCost(e, n, true, true)) {
 			w.residentClinicAt(e, n, true, true)
 		} else {
 			return false
@@ -186,7 +223,8 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 // tickets first and leave room for quest items and the return journey.
 func (w *World) shinzoRecoveryStock(e *entity) residentSupplyPurchase {
 	if e.inv == nil || e.pets == nil || e.pets.freeCount() < 1 ||
-		w.shinzoPartner(e) == nil || e.eventNow(69) || w.residentTripCommitment(e) != "" {
+		w.residentTripCommitment(e) != "" || e.eventNow(69) && w.shinzoReentry(e) == "" ||
+		w.shinzoPartner(e) == nil && w.shinzoReentry(e) != shinzoJadeCare {
 		return residentSupplyPurchase{}
 	}
 	cash, keepFree := w.residentDiscretionaryGold(e), 6

@@ -119,7 +119,9 @@ func (w *World) shinzoLeg(e *entity) string {
 	}
 	switch e.floor {
 	case 2000:
-		if bead || jade || w.belowEncounterHP(e, 65) {
+		retry := w.shinzoReentry(e)
+		if (bead || jade) && (retry == "" || amulet || w.shinzoNeedsClinic(e) || w.freeBagSlots(e) < 6) ||
+			w.belowEncounterHP(e, 65) {
 			return ""
 		}
 		d := w.importedAssistRoutes[shinzoFlight]
@@ -140,7 +142,11 @@ func (w *World) shinzoLeg(e *entity) string {
 			if _, held := w.playerHeldFeather(e, target); held != nil {
 				continue
 			}
-			if active {
+			if active && retry != "" && target == 5000 {
+				if _, paid := r.milestones[retry+":ticket"]; paid || slots <= 6 {
+					return ""
+				}
+			} else if active {
 				// Older saves may contain only the paid outbound ticket.
 				// Resume that flight without authorizing either purchase.
 				if target == fishingVillage && !prepared {
@@ -162,9 +168,15 @@ func (w *World) shinzoLeg(e *entity) string {
 			}
 		}
 		for floor := range shinzoContacts {
+			if retry == shinzoJadeCare && floor == 30605 {
+				continue
+			}
 			if w.shinzoNPC(floor) == nil {
 				return ""
 			}
+		}
+		if retry == shinzoJadeCare {
+			return shinzoFlight
 		}
 		boss := w.shinzoNPC(30605)
 		if boss == nil || !w.npcEnemyValid(boss) || !w.shinzoFormationReady(e, boss) {
@@ -175,7 +187,7 @@ func (w *World) shinzoLeg(e *entity) string {
 		}
 		return shinzoStart
 	case 5000, 300, 30600, 30606, 30601:
-		if !bead && !jade {
+		if !bead && !jade || w.shinzoReentry(e) != "" {
 			return w.shinzoApproach(e, amulet)
 		}
 	case 30602, 30603, 30604:
@@ -307,6 +319,23 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 	if id == shinzoFlight {
 		if w.shinzoLeg(e) != id {
 			return false
+		}
+		if _, held := w.playerHeldFeather(e, 5000); held == nil {
+			key := w.shinzoReentry(e)
+			offer := w.playerFeatherOffer(e, 5000)
+			if key == "" || offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
+				return false
+			}
+			if goal := residentCounter(offer.shop); !goal.reached(e.x, e.y) {
+				w.walkAIResident(e, goal)
+				return true
+			}
+			if !w.buyActivityShopItem(e, offer) {
+				return false
+			}
+			w.awardResidentMilestone(e, key+":ticket", 0)
+			w.saveAIActor(e)
+			return true
 		}
 		r := e.aiActor.resident
 		if !w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil) {
