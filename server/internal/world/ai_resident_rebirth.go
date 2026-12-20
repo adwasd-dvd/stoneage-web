@@ -154,7 +154,13 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 		// An idle Bangino can also stay at the native inn. Keep its active
 		// combat, ride and standby roles protected by residentDepositSlot.
 		starter := pet.TempNo >= 1 && pet.TempNo <= 3
-		if (!starter && pet.TempNo != 94) || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
+		// Additional idle pets may take the only remaining slot before
+		// the cave rewards arrive. Use reversible native storage only.
+		idleExtra := e.char.Trans == 0 && w.reserveMilestonePetSlot(e) && !w.residentPetSlotProtected(e, i) && !w.kinzoPetReserved(e, i) && pet.Level < transMinLevel &&
+			pet.LimitLevel == 0 && pet.Fused == 0 && pet.MailItem == nil && !pet.AutoSwap && !petIsMarefia(pet) &&
+			!slices.Contains(transGuardians[:], pet.TempNo) && len(captureNeeds[pet.TempNo]) == 0 &&
+			pet != r.practicePet && pet != r.abuPracticePet && pet != r.previousBattlePet && !katanProspect(pet)
+		if (!starter && pet.TempNo != 94 && !idleExtra) || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
 			pet.CommissionID != 0 || w.residentDepositSlot(e, pet.Name) != i {
 			continue
 		}
@@ -180,6 +186,21 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return reason == ""
+}
+
+// Keep room for the guardian. A commissioned catch and the native
+// guardian target have priority over this optional-capture guard.
+// Leave two slots for the guardian and a cave reward. This reservation
+// begins after the adult rite at level 140, never during leveling.
+func (w *World) reserveMilestonePetSlot(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.pets == nil || e.pets.freeCount() > 2 || e.party != nil {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.marlon != nil || r.doctorFirst != nil || r.script != nil && r.script.catch || e.assistTask != nil && e.assistTask.capture != nil {
+		return false
+	}
+	return e.char.Trans == 0 && e.char.Level == MaxLevel && e.eventDone(4) && residentMissingRebirthGuardian(e) != 0
 }
 
 func (w *World) residentSeeksRebirthGuardian(e *entity) bool {
@@ -257,6 +278,12 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		// Guard orders are unreliable below the battle loyalty threshold.
 		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < guardianGuardLoyalty {
 			return false
+		}
+		// BATTLE_adjustRidePet3A adds mount attack. Hunt on foot before
+		// rolling encounters so a single blow can leave the guardian alive.
+		if e.char.Trans == 0 && e.pets.Ride >= 0 && e.assist.lockedRide == nil {
+			w.dismount(e)
+			w.petsChanged(e)
 		}
 		e.aiActor.goal = guardianHuntGoal
 		w.assistStationary(e, &e.assist.nextEncounter)

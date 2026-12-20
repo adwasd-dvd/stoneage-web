@@ -535,6 +535,19 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			}
 		}
 		step, ok := w.residentActivityStep(e, p)
+		if ok && step.BagNeed > 0 && step.Blocked != "" && w.freeBagSlots(e) < step.BagNeed &&
+			w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.eventDone(4) && e.party == nil && !residentHasFreight(e) && e.eventNow(p.Event) &&
+			(p.ID == "genou-cave" || p.ID == "hekisei-cave" || p.ID == "ruri-cave" || p.ID == "shinku-cave") {
+			if slot := w.residentSpareRiteSupply(e); slot >= 0 {
+				if _, _, possible := w.dropTile(e, false, "item", "gold"); possible {
+					before := e.inv[slot].count()
+					w.dropItem(e, slot)
+					if e.inv[slot] == nil || e.inv[slot].count() < before {
+						return true
+					}
+				}
+			}
+		}
 		prepareAzureDeparture := p.ID == "hekisei-cave" && !e.eventNow(p.Event) && e.floor == fishingVillage && step.Target.Action == "feather"
 		if (!ok || step.Blocked != "" || prepareAzureDeparture) && w.stepResidentQuestTravel(e, p) {
 			return true
@@ -1064,14 +1077,21 @@ func (w *World) residentSpareRiteSupply(e *entity) int {
 	seen := make(map[int]bool)
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		item := e.inv[i]
-		if item == nil || item.QuestReward || item.Merged || item.count() != 1 || w.riteMaterialReserved(e, i) {
+		if item == nil || item.QuestReward || item.Merged || w.riteMaterialReserved(e, i) {
 			continue
+		}
+		// A full pile is still eligible for one native drop at a time.
+		// Apply the usual spare-material check to unmodified stacks.
+		if item.count() > 1 {
+			if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 || e.char.Level != MaxLevel || *item != (Item{ID: item.ID, Pile: item.Pile}) || !w.hasSpareMaterial(e, i) {
+				continue
+			}
 		}
 		switch item.ID {
 		case 1568, 1573, 1575, 1579, 1585, 2006, 2007, 2010, 2011, 2012, 21670, 21702, 21729, 21738: // Ordinary materials from hunting or pet eggs.
 			slot = i
 		case 1246, 1247, 1248, 1249: // Keep one of each treatment.
-			if seen[item.ID] {
+			if seen[item.ID] && item.count() == 1 {
 				slot = i
 			}
 			seen[item.ID] = true
