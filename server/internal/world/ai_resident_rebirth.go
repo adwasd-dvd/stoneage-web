@@ -466,7 +466,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			return true
 		}
 		forest := m.Level >= 45 && m.Level < 50 && m.LimitLevel == 50
-		if m.Level >= 25 && m.Level < 79 && w.aiActors.adaptiveTraining && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.mmSupplyRoom(e) || m.Level >= 40 && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e))) {
+		if m.Level >= 25 && m.Level < 79 && w.aiActors.adaptiveTraining && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.mmSupplyRoom(e) || m.Level >= 40 && w.aiActors.mmDiscardSurplus && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e))) {
 			return true
 		}
 		if w.prepareMMIsland(e, m) {
@@ -525,7 +525,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			// Keep the three slots needed by the Kel ticket order. Use
 			// the existing field surplus rules before leaving Poru, or
 			// immediately after the cap increase before a town recall.
-			if w.aiActors.adaptiveTraining && w.freeBagSlots(e) < residentFieldJunkFree &&
+			if w.aiActors.mmDiscardSurplus && w.aiActors.adaptiveTraining && w.freeBagSlots(e) < residentFieldJunkFree &&
 				(e.floor == 5540 && m.LimitLevel == 30 && m.Level >= 25 && m.Level <= 30 ||
 					e.floor == 4000 && m.LimitLevel == 35 && m.Level == 30) &&
 				(w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {

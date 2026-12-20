@@ -120,6 +120,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			t.Fatal(err)
 		}
 	}
+	fmt.Printf("ORIGIN %s-%d elapsed=%d\n", source, stage, elapsed)
 	w.now = func() time.Time { return time.Unix(1800000000+int64(elapsed), 0).UTC().Add(time.Since(start)) }
 	w.started = w.now()
 	w.rnd = rand.New(rand.NewPCG(2570, seed))

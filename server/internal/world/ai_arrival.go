@@ -121,7 +121,7 @@ func (w *World) setArrivalMaterials(e *entity, run *residentScriptRun) {
 func (w *World) arrivalLoadout(e *entity, run *residentScriptRun) bool {
 	at := aiWaypoint{x: e.x, y: e.y}
 	run.battleChosen = true
-	if w.residentCaptureTripReady(e, at) || w.readyResidentCaptureReserve(e, at) {
+	if w.residentCaptureTripReady(e, at) || w.mmHarvestReady(e, run.arrival.arrivalTarget) || w.readyResidentCaptureReserve(e, at) {
 		return true
 	}
 	if e.pets.Battle < 0 {
@@ -311,6 +311,9 @@ func (w *World) arrivalTargetDeparture(e *entity, t arrivalTarget) string {
 		if w.residentCaptureTripReady(&probe, at) {
 			return ""
 		}
+	}
+	if w.mmHarvestReady(e, t) {
+		return ""
 	}
 	return "当前战力不适合目标区"
 }

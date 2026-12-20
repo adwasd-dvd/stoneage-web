@@ -409,11 +409,17 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 	}
+	if w.pauseUnboundMM(e) {
+		return
+	}
 	if w.prepareShinzoParty(e) || w.packForestTickets(e) || w.resumeMMBlessing(e) {
 		return
 	}
 	// A confirmed MM leg takes priority over unrelated training and shopping.
 	// Keep the shared assist, existing contracts and recovery decisions intact.
+	if w.resumeYoungMM(e) {
+		return
+	}
 	focusedMM := false
 	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.eventDone(70) && !e.eventNow(71) && e.char.Trans == 0 && e.pets != nil && e.inv != nil {
 		if _, m, why := journeyPet(e); why == "" && m != nil && (m.Level >= 20 || m.Level == m.LimitLevel && (m.Level == 10 || m.Level == 15)) && m.Level < 79 {

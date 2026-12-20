@@ -93,3 +93,33 @@ func (a *aiActorProfile) savedMMBinding(e *entity) *mmVeteranBinding {
 	}
 	return &b
 }
+
+// Do not start another paid leg if a dedicated career cannot prove the
+// original beneficiary. Independent care-only trials do not request a rebirth.
+func (w *World) pauseUnboundMM(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 || e.char.Level != MaxLevel || e.eventNow(71) || e.eventDone(71) || !e.eventDone(4) || kingGateIncomplete(e) {
+		return false
+	}
+	a := e.aiActor
+	r := a.resident
+	if a.mmCareOnly || a.owner != nil || a.commission.State == "accepted" || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || r.returning || r.defeats > 0 || residentHasFreight(e) || r.scriptCheckpoint != nil || w.residentTripCommitment(e) != "" {
+		return false
+	}
+	if a.mmTarget != nil && a.mmBinding.resolve(e) == a.mmTarget {
+		return false
+	}
+	if a.mmBinding == nil && !e.eventNow(69) && !e.eventDone(69) && !e.eventDone(70) && !e.eventNow(70) {
+		if !w.startMMTarget(e) {
+			return false
+		}
+		w.saveAIActor(e)
+		if a.mmTarget != nil {
+			return false
+		}
+	}
+	if a.goal != mmBindingPaused {
+		a.goal = mmBindingPaused
+		w.saveAIActor(e)
+	}
+	return true
+}

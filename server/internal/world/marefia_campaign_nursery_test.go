@@ -29,6 +29,7 @@ func youngMMCamp(t *testing.T, level, limit, x, y int, exercise func(*World, *en
 		e.pets.Pets[4], e.pets.Pets[1], e.pets.Battle = m, v, 1
 		p.goal, p.resident.nativeRouteID = "explore", "giiru-forde-training"
 		w.EnableFixedResidentLevelingCampaign()
+		e.aiActor.mmCareOnly = true
 		exercise(w, e, m)
 	})
 }

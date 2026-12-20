@@ -77,6 +77,9 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				t.Fatal("lost pets or accepted current battle pet")
 			}
 			if mode != "original" {
+				if !n.pauseUnboundMM(e) {
+					t.Fatal("uncertain target must pause before attempting a paid leg")
+				}
 				if p.mmTarget != nil || !n.resumeMMBlessing(e) || p.goal != mmBindingPaused || e.pets.Battle != 2 ||
 					n.marefia(e, 0) != m || e.char.Trans != 0 || target.Trans != 0 || other.Trans != 0 {
 					t.Fatal("uncertain identity did not pause safely")

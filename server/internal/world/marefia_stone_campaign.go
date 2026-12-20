@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
@@ -67,7 +68,7 @@ func (w *World) stonePetRest(e *entity, area *data.EncountArea) bool {
 
 // The ordinary solo escape rules have already excluded scripted battles
 // and no-escape floors. Recognize the species by its displayed name alone.
-// Keep fighting a group containing the target, whatever it may drop.
+// An armed escort can retreat from oversized packs. Never inspect drops.
 func (w *World) skipStoneEncounter(e *entity, ft *fight) bool {
 	if w.aiActors == nil || !w.aiActors.petFirstCampaign || ft.b == nil || ft != e.fight ||
 		len(ft.room.members) != 1 || ft.room.practiceArea == nil || w.game.Battle == nil {
@@ -97,14 +98,26 @@ func (w *World) skipStoneEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	want := w.game.Battle.Temps[en.TempNo].Name
-	seen := false
+	seen, carrier, count := false, false, 0
 	for _, foe := range ft.b.F {
 		if foe != nil && foe.Enemy() {
-			if foe.Name == "" || foe.Name == want {
+			if foe.Name == "" {
 				return false
 			}
+			count++
+			carrier = carrier || foe.Name == want
 			seen = true
 		}
+	}
+	if carrier {
+		if h.Item == 19627 {
+			escort := ft.b.F[ft.slot+5]
+			player := ft.b.F[ft.slot]
+			if player != nil && e.char.Level == MaxLevel && e.aiActor.mmTarget != nil {
+				return count > 2 || !escort.Alive() || player.HP*2 < player.MaxHP || escort.HP*3 < escort.MaxHP
+			}
+		}
+		return count > 3 && w.mmHunterGuard(e, ft)
 	}
 	return seen
 }
@@ -212,7 +225,7 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 		return true
 	}
 	if w.freeBagSlots(e) < 3 {
-		if w.packMarefiaSupplies(e, 5) || w.mmSupplyRoom(e) || w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e) {
+		if w.packMarefiaSupplies(e, 5) || w.mmSupplyRoom(e) || w.aiActors.mmDiscardSurplus && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {
 			return true
 		}
 		// Native combat assigns up to three loot items to a player.
@@ -536,7 +549,7 @@ func (w *World) mmHunterGuard(e *entity, ft *fight) bool {
 		return false
 	}
 	h := w.stoneCampaignTarget(e, m)
-	return h.Floor == e.floor && h.X == e.x && h.Y == e.y
+	return h.Item != 19627 && h.Floor == e.floor && h.X == e.x && h.Y == e.y
 }
 
 // Only buy the local single for a likely repeat trip. Carry at most one,
@@ -564,4 +577,24 @@ func (w *World) mmNextHuntFare(e *entity, h stoneHunt, p *activities.Script) boo
 	e.aiActor.goal = "满石专训 · 备下一趟单人羽毛"
 	o.count = 1
 	return w.stepSouthPurchase(e, o)
+}
+
+// A fully equipped hunter can select small groups on a normal escape
+// floor. This is not a capture trip. Continue to honor recent losses,
+// territory warnings, recovery stock and the current native stone order.
+func (w *World) mmHarvestReady(e *entity, t arrivalTarget) bool {
+	if t.item < 19625 || t.item > 19628 || w.aiActors == nil || !w.aiActors.petFirstCampaign || w.game.Battle == nil || w.Rules.EncounterRate <= 0 || e.hasAngelEncounterProtection() || slices.Contains(w.Rules.NoEscapeFloors, t.floor) {
+		return false
+	}
+	m := w.stoneCampaignPet(e)
+	if m == nil || !w.mmHuntEscortReady(e, m) || !w.arrivalSpace(e, t) {
+		return false
+	}
+	h := w.stoneCampaignTarget(e, m)
+	if h.Item != t.item || t.floor != h.Floor || t.x != h.X || t.y != h.Y {
+		return false
+	}
+	it := e.inv[data.SlotArm]
+	a := w.game.Battle.AreaAt(t.floor, t.x, t.y)
+	return it != nil && (it.ID == 24139 || it.ID == 24140) && a != nil && a.ProbMax > 0 && !w.stonePetRest(e, a) && w.residentTrainingSpotSafe(e, a)
 }

@@ -40,6 +40,7 @@ func TestResidentMMShinzoClinic(t *testing.T) {
 				}
 				place := func(i int) *entity {
 					e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+i], floor, 7, 10)
+					e.aiActor.mmCareOnly = true
 					e.char.Level, e.char.Elder, e.char.Hometown = MaxLevel, -1, 1
 					e.char.HP, e.char.MP, e.char.Gold = 1, 0, 50000
 					e.setEventDone(4)

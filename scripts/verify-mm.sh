@@ -14,6 +14,9 @@ cd "$root/server"
 resume_clock() {
   local dir=$1 who=$2 mark=$3 start=$4 values
   grep -Eq '^[0-9a-f]{64}  (\./)?test[.]log$' "$dir/SHA256SUMS"
+  local origin
+  origin=$(awk -v who="$who" '$1=="ORIGIN" && $2==who && $3~/^elapsed=[0-9]+$/ { print substr($3,9) }' "$dir/test.log")
+  [[ $origin == "$start" ]] || return 1
   values=$(awk -v who="$who" -v mark="$mark" '
     $1=="MARK" && $2==who && $3==mark && $4~/^s=[0-9]+$/ { print substr($4,3) }
   ' "$dir/test.log")
@@ -28,7 +31,7 @@ case "$mode" in
     command -v node >/dev/null
     STONEAGE_TEST_CLIENT=$(realpath "${STONEAGE_TEST_CLIENT:?v0.2.3 client required}")
     export STONEAGE_TEST_CLIENT
-    tests='TestMMTravelRoom|TestMarefiaStoneCleanupConsent|TestPlayerMMDeclineTakeover|TestRebirthTravelWesternGate|TestMilestoneGuide|TestResidentMarefiaArrival|TestResidentMarefiaArrivalGuards|TestResidentMarefiaOfferRechecksAtDispatch|TestResidentMMShinzoRetry|TestResidentMMShinzoJadeRetry|TestResidentMMShinzoPair|TestResidentMMShinzoDefeat|TestMarefiaStoneCampaignEscape|TestMarefiaStoneHuntHold|TestMarefiaStoneCampaignGuards|TestMarefiaStoneProgress|TestMarefiaStoneGates|TestMarefiaStoneDrops|TestPlayerMMSceneryOnly|TestPlayerMMFeedOnly|TestPlayerMMStandaloneGuide|TestPlayerMMBlessingNeedsNativeConfirmation|TestPlayerMMCapSequence|TestPlayerMMClaimAndSightseeing|TestPlayerMMEarlyPractice|TestPlayerMMGoalJourneys|TestPlayerMMHuntSelection|TestPlayerMMNursery|TestPlayerMMSpend|TestMarefiaStoneYield|TestMarefiaHuntRoad|TestMarefiaHuntResident|TestMarefiaStoneSources|TestMarefiaSocketSeries|TestMilestoneStoneStop|TestRebirthMilestoneMMRouteChoice|TestRebirthMilestoneOrderGuide|TestMilestoneMarefiaTrade|TestOriginalMMTarget|TestMMCampaignBlessingTarget|TestResidentPetBlessing|TestMarefiaFullStones|TestClientAssistControllerAndBattlePolicy|TestClientPublicGuide'
+    tests='TestMMTravelRoom|TestMarefiaStoneCleanupConsent|TestPlayerMMDeclineTakeover|TestRebirthTravelWesternGate|TestMilestoneGuide|TestResidentMarefiaArrival|TestResidentMarefiaArrivalGuards|TestResidentMarefiaOfferRechecksAtDispatch|TestYoungMMResumeNursery|TestYoungMMResumeKatan|TestResidentMMShinzoClinic|TestResidentMMShinzoRetry|TestResidentMMShinzoJadeRetry|TestResidentMMShinzoPair|TestResidentMMShinzoDefeat|TestMarefiaStoneCampaignEscape|TestMarefiaStoneHuntHold|TestMarefiaStoneCampaignGuards|TestMarefiaStoneProgress|TestMarefiaStoneGates|TestMarefiaStoneDrops|TestPlayerMMSceneryOnly|TestPlayerMMFeedOnly|TestPlayerMMStandaloneGuide|TestPlayerMMBlessingNeedsNativeConfirmation|TestPlayerMMCapSequence|TestPlayerMMClaimAndSightseeing|TestPlayerMMEarlyPractice|TestPlayerMMGoalJourneys|TestPlayerMMHuntSelection|TestPlayerMMNursery|TestPlayerMMSpend|TestMarefiaStoneYield|TestMarefiaHuntRoad|TestMarefiaHuntResident|TestMarefiaStoneSources|TestMarefiaSocketSeries|TestMilestoneStoneStop|TestRebirthMilestoneMMRouteChoice|TestRebirthMilestoneOrderGuide|TestMilestoneMarefiaTrade|TestOriginalMMTarget|TestMMCampaignBlessingTarget|TestResidentPetBlessing|TestMarefiaFullStones|TestClientAssistControllerAndBattlePolicy|TestClientPublicGuide'
     go test -p 1 -parallel 1 -count=1 -v -run "^($tests)$" ./internal/world ./cmd/saserver |
       awk -v names="$tests" '
         BEGIN {n=split(names, expected, /[|]/)}
@@ -38,6 +41,7 @@ case "$mode" in
         END {for(i=1;i<=n;i++) if(passed[expected[i]]!=1) bad=1;exit bad}'
     ;;
   stones)
+    [[ ${STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP:-} == 1 ]] || { echo 'Set STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP=1 for the synthetic stone run' >&2; exit 2; }
     export STONEAGE_MM_STONE_FULL=1
     go test -p 1 -parallel 1 -count=1 -timeout=90m -v -run '^TestMarefiaStoneCircuit$' ./internal/world |
       awk '{print} /^--- PASS: TestMarefiaStoneCircuit /{ok++} /--- SKIP:/{bad=1} END{exit bad || ok!=1}'
@@ -111,8 +115,11 @@ case "$mode" in
     if [[ $mode == level ]];then export STONEAGE_MM_GROUP=A;fi
     export STONEAGE_MM_CHECKPOINT="$dir/$file" STONEAGE_MM_REPLICA=$3
     export STONEAGE_MM_WINDOW=${STONEAGE_MM_WINDOW:-400000}
-    start=9518535
-    if [[ $cohort == checkpoint ]];then start=10112970;fi
+    case $cohort in
+      baseline) start=9518535; digest=acad97d4fd57dd17026c6b159bfc749c7e0eb5ad950a18e08e369bf3c9d66394 ;;
+      checkpoint) start=10112970; digest=534267ae0475a007a6fdbd8dfdc3b50a6de9f269503daa8d69c1dca3380b7ea8 ;;
+    esac
+    grep -Eq "^$digest  (\./)?saves/$cohort-4/origin[.]json$" "$dir/SHA256SUMS"
     resume_clock "$dir" "$cohort-4" mm "$start"
     mkdir -p "$HOME/stoneage-archive"
     out=$(mktemp -d "$HOME/stoneage-archive/issue-2570-mm-$cohort-$3-XXXXXXXX")

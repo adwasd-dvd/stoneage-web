@@ -20,6 +20,7 @@ func TestResidentMMShinzoJadeRetry(t *testing.T) {
 		defer func() { w.now = clock }()
 		w.EnableFixedResidentLevelingCampaign()
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 30607, 7, 10)
+		e.aiActor.mmCareOnly = true
 		e.char.Level = MaxLevel
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		e.setEventDone(4)

@@ -29,7 +29,12 @@ func TestMarefiaStoneCircuit(t *testing.T) {
 			}
 			w.EnableFixedResidentLevelingCampaign()
 			w.EnableMMTrainingCampaign()
-			w.EnableMMRejectedNecklaceCleanup()
+			if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
+				w.EnableMMRejectedNecklaceCleanup()
+			}
+			if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
+				w.EnableMMSurplusCleanup()
+			}
 			e.aiActor.mmCareOnly = true
 			for _, id := range transNeedEvents {
 				e.setEventDone(id)
