@@ -1,6 +1,9 @@
 package world
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 const trioTrainingID = "fishing-training-trio-140"
 const petTrainingID = "fishing-training-pets-140"
@@ -37,7 +40,7 @@ func (w *World) trainingLevel(e *entity, d residentTrainingDestination) int {
 
 func (w *World) trainingPairBlock(e *entity, until int, trio bool) string {
 	if !trio && e.char.Level < MaxLevel {
-		return "双宠练级需要 140 级人物带队"
+		return "双宠练级需要 140 级人物带队，未满级请选「人物与双宠同练」"
 	}
 	if w.game.Ride == nil {
 		return "此世界没有骑乘资料"
@@ -49,26 +52,35 @@ func (w *World) trainingPairBlock(e *entity, until int, trio bool) string {
 	if pair.ride == nil || pair.battle == nil || pair.ride == pair.battle {
 		return "请先骑乘一只宠物，再选另一只战宠出战"
 	}
-	for _, p := range []*Pet{pair.ride, pair.battle} {
-		if p.Away || p.Guard || p.CommissionID != 0 || p.Egg != nil || p.HP <= 0 || p.TempNo == stoneExperiencePet || petMaxLevel(p) < until {
-			return fmt.Sprintf("请检查两只宠物的状态和等级上限，目标 %d 级", until)
+	for i, p := range []*Pet{pair.ride, pair.battle} {
+		role := [2]string{"骑宠", "战宠"}[i]
+		switch {
+		case p.Away || p.Guard || p.CommissionID != 0:
+			return role + "正在外出、驻守或执行委托，请先收回"
+		case p.Egg != nil || p.TempNo == stoneExperiencePet:
+			return role + "不能参加练级，请重新选择"
+		case p.HP <= 0:
+			return role + "已倒下，请先治疗"
+		case petMaxLevel(p) < until:
+			return fmt.Sprintf("%s等级上限为 %d，低于目标 %d 级，请换宠或选择较低的分段", role, petMaxLevel(p), until)
 		}
 	}
-	// Loyalty 100 is required to mount again, not to remain seated.
-	if trio && w.petLoyalty(e, pair.ride) < residentSafeBattleLoyalty {
-		return "骑宠忠诚度不足，请先照料"
+	// Trio training may continue below 100 while mounted. Remounting
+	// still goes through rideInfo and requires full loyalty.
+	if loyalty := w.petLoyalty(e, pair.ride); trio && loyalty < residentSafeBattleLoyalty {
+		return fmt.Sprintf("骑宠忠诚度 %d，低于 %d，请先照料", loyalty, residentSafeBattleLoyalty)
 	}
 	if why := w.rideRequirements(e, pair.ride, !trio); why != "ok" {
-		if trio {
-			return "请检查当前骑乘资格和课程，重新上骑需要忠诚度 100"
+		if need, ok := strings.CutPrefix(why, "need:"); ok {
+			return "暂时无法骑乘，" + need
 		}
-		return "请检查骑乘资格、课程和骑宠忠诚度（需要 100）"
+		return "这只宠物不能骑乘，请更换骑宠"
 	}
 	if learnRide(e) < until {
 		return fmt.Sprintf("请先完成可骑乘 %d 级骑宠的课程", until)
 	}
-	if w.petLoyalty(e, pair.battle) < residentSafeBattleLoyalty {
-		return "战宠忠诚度不足，请先照料"
+	if loyalty := w.petLoyalty(e, pair.battle); loyalty < residentSafeBattleLoyalty {
+		return fmt.Sprintf("战宠忠诚度 %d，低于 %d，请先照料", loyalty, residentSafeBattleLoyalty)
 	}
 	if isResident(e) && !w.residentBattlePetAvailable(e, e.pets.Battle) {
 		return "当前战宠需要保留，请重新选择"
@@ -91,22 +103,18 @@ func (w *World) startResidentPetTraining(e *entity) bool {
 // A max-level leader can spend one practice block on a pair. A developing
 // resident can take the full shared route if no prior commitment intervenes.
 func (w *World) residentPairPractice(e *entity) bool {
-	if !isResident(e) || e.party != nil || e.bus != nil || e.busy() || e.assistTask != nil ||
-		(e.floor != fishingVillage && e.floor != fishingElderHouse) || residentHasFreight(e) {
+	if !isResident(e) || e.busy() || e.assistTask != nil || (e.floor != fishingVillage && e.floor != fishingElderHouse) {
 		return false
 	}
 	r := e.aiActor.resident
 	trio := e.char.Level < MaxLevel
 	id := petTrainingID
 	if trio {
-		if !w.freeForTrio(e) {
-			return false
-		}
 		id = trioTrainingID
 	}
-	if e.aiActor.owner != nil || r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil ||
-		r.nativeRouteID != "" || r.practicePet != nil || r.abuPracticePet != nil || r.intent.heroDeparture != nil || r.intent.heroFeather != nil ||
-		w.residentWorkResumePending(e) || r.lastScript == id && w.now().Before(r.lastScriptUntil) {
+	// Check again at dispatch. A prior script may have paused or a freight
+	// deposit may have been paid since this opportunity was scored.
+	if r.sharedAssist != nil || !w.freeForPairTraining(e, id) || r.lastScript == id && w.now().Before(r.lastScriptUntil) {
 		return false
 	}
 	_, why := w.trainingCampaignPlan(e, residentTrainingDestination{campaign: true, petPair: true, trio: trio})

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -54,14 +55,25 @@ func TestTrainingPlayerPair(t *testing.T) {
 		if !ok || w.playerTrainingBlock(e, d) != "" {
 			t.Error("failed preflight", w.playerTrainingBlock(e, d))
 		}
+		e.char.Level = 139
+		if why := w.playerTrainingBlock(e, d); !strings.Contains(why, "人物与双宠同练") {
+			t.Error("missing alternative for developing leader", why)
+		}
+		e.char.Level = 140
+		hp := pair.ride.HP
+		pair.ride.HP = 0
+		if why := w.playerTrainingBlock(e, d); !strings.Contains(why, "骑宠") || !strings.Contains(why, "治疗") {
+			t.Error("missing injured role or remedy", why)
+		}
+		pair.ride.HP = hp
 		e.pets.Battle = e.pets.Ride
 		if w.playerTrainingBlock(e, d) == "" {
 			t.Error("one pet in both roles")
 		}
 		e.pets.Battle = 1
 		pair.battle.LimitLevel = 25
-		if w.playerTrainingBlock(e, d) == "" {
-			t.Error("limited pet")
+		if why := w.playerTrainingBlock(e, d); !strings.Contains(why, "战宠") || !strings.Contains(why, "25") || !strings.Contains(why, "140") {
+			t.Error("missing limited role, cap or goal", why)
 		}
 		pair.battle.LimitLevel = 0
 		w.Rules.ShareExp = false
@@ -147,6 +159,20 @@ func TestTrainingPairDecision(t *testing.T) {
 			t.Error("not offered as a pet choice")
 			return
 		}
+		r := e.aiActor.resident
+		checkpoint := &scriptCheckpoint{}
+		r.scriptCheckpoint = checkpoint
+		if w.residentPairPractice(e) || w.runResidentScoredAction(e, b) || e.assistTask != nil || r.scriptCheckpoint != checkpoint {
+			t.Error("pair training displaced a paused script")
+			return
+		}
+		r.scriptCheckpoint = nil
+		r.credit.FreightStake = 1
+		if w.residentPairPractice(e) || w.runResidentScoredAction(e, b) || e.assistTask != nil || r.credit.FreightStake != 1 {
+			t.Error("pair training displaced a paid freight commitment")
+			return
+		}
+		r.credit.FreightStake = 0
 		copy := *pair.battle
 		e.pets.Pets[1] = &copy
 		if w.runResidentScoredAction(e, b) {

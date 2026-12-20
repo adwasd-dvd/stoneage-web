@@ -24,15 +24,19 @@ func trainingStage(i int) TrainingFact {
 	if i+1 < len(trainingTransportStops) {
 		until = trainingTransportStops[i+1].level
 	}
-	text := fmt.Sprintf("从渔村练级传送员出发，地图 %d。到 %d 级停止。", stop.floor, until)
+	text := fmt.Sprintf("单人在渔村村长家设记录点，从练级传送员出发，地图 %d。到 %d 级停止。", stop.floor, until)
 	if stop.event != 0 {
-		text += "需已完成成人礼。全自动会跳过未解锁地点，无适级区时暂停。"
+		text += "需已完成成人礼。"
+		if i > 0 {
+			text += fmt.Sprintf("未解锁时选全自动，可在%s续练，%d 级再换区。", trainingTransportStops[i-1].name, until)
+		}
+		text += "无适级区时暂停。"
 	}
 	return TrainingFact{fmt.Sprintf("fishing-training-zone-%d", stop.encounter), fmt.Sprintf("%d–%d 级 · %s", stop.level, until-1, stop.name), text, stop.level, until}
 }
 
 func fullTraining() TrainingFact {
-	return TrainingFact{trainingCampaignID, "渔村传送练级 1–140", "单人从渔村出发，按等级换区，140 级结束。用渔村记录点免费回村，留一枚羽毛备用。可授权回诊，宠物与装备由玩家决定。", 1, 140}
+	return TrainingFact{trainingCampaignID, "渔村传送练级 1–140", "单人在渔村村长家设记录点，按等级自动换区，未完成成人礼可跳过受限地点，140 级结束。可用记录点免费回村，羽毛备用。玩家可授权回诊，自选宠物和装备。", 1, 140}
 }
 
 func TrainingReferences() []TrainingFact {
@@ -43,6 +47,14 @@ func TrainingReferences() []TrainingFact {
 	return out
 }
 
+func pairTrainingRequirements(until int, trio bool) string {
+	loyalty := fmt.Sprintf("骑宠忠诚度需 100，战宠至少 %d。", residentSafeBattleLoyalty)
+	if trio {
+		loyalty = fmt.Sprintf("上骑和重新上骑需忠诚度 100，已骑乘时两宠忠诚度均需至少 %d。", residentSafeBattleLoyalty)
+	}
+	return fmt.Sprintf("需开启经验共享，骑乘课程和两宠等级上限均需覆盖 %d 级。", until) + loyalty
+}
+
 func (d residentTrainingDestination) campaignFact() TrainingFact {
 	r := fullTraining()
 	if d.stage > 0 {
@@ -50,22 +62,22 @@ func (d residentTrainingDestination) campaignFact() TrainingFact {
 	}
 	if d.trio {
 		if d.stage == 0 {
-			return TrainingFact{trioTrainingID, "人物与双宠同练 1–140", "单人开启经验共享，在渔村设记录点。先骑乘，再让另一只战宠出战。按人物和两只原宠中的最低等级选区，三者均到 140 才完成。可授权回诊，落马请恢复原阵容后继续。", 1, 140}
+			return TrainingFact{trioTrainingID, "人物与双宠同练 1–140", "单人在渔村村长家设记录点。先骑乘，再让另一只战宠出战。按三者最低等级选区，均到 140 级结束。可授权回诊，玩家落马后请自行恢复原阵容。" + pairTrainingRequirements(MaxLevel, true), 1, 140}
 		}
 		r.ID = strings.Replace(r.ID, "-zone-", "-trio-zone-", 1)
 		r.Title = "人宠同练 · " + r.Title
-		r.Text = "按人物、骑宠和战宠的最低等级选区。" + strings.Replace(r.Text, "到 ", "三者均到 ", 1)
+		r.Text = "按人物、骑宠和战宠的最低等级选区。" + strings.Replace(r.Text, "到 ", "三者均到 ", 1) + pairTrainingRequirements(r.Until, true)
 		return r
 	}
 	if !d.petPair {
 		return r
 	}
 	if d.stage == 0 {
-		return TrainingFact{petTrainingID, "双宠练级 1–140", "140 级人物先骑乘，再让另一只宠物出战。按两宠较低等级换区，均到 140 级结束。需要经验共享和骑宠忠诚 100。可授权回诊，换宠后暂停。", 1, 140}
+		return TrainingFact{petTrainingID, "双宠练级 1–140", "140 级人物单人在渔村村长家设记录点。先骑乘，再让另一只宠物出战。按两宠较低等级换区，均到 140 级结束。可授权回诊，换宠后暂停，玩家须自行恢复原阵容。" + pairTrainingRequirements(MaxLevel, false), 1, 140}
 	}
 	r.ID = strings.Replace(r.ID, "-zone-", "-pets-zone-", 1)
 	r.Title = "双宠练级 · " + r.Title
-	r.Text = "140 级人物带不同的骑宠和战宠，按较低等级选区。" + strings.Replace(r.Text, "到 ", "双宠均到 ", 1)
+	r.Text = "140 级人物带不同的骑宠和战宠，按较低等级选区。" + strings.Replace(r.Text, "到 ", "双宠均到 ", 1) + pairTrainingRequirements(r.Until, false)
 	return r
 }
 
