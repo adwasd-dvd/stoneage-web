@@ -443,11 +443,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		opts = append(opts, residentDecisionOption{ID: residentOptionActivity + ":" + bid.Goal, Kind: residentOptionActivity,
 			Label: residentIntentName(bid.Goal) + " · " + bid.Reason, GainPerHour: 60 * max(0, bid.Rate), Risk: "low",
 			Source: "ranking", activity: &bid, run: func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
-				if w.residentWorkBlocked(e, bid) || !w.runResidentScoredAction(e, bid) {
-					return false
-				}
-				w.commitResidentWaitIntent(e, bid, now)
-				return true
+				return !w.residentWorkBlocked(e, bid) && w.dispatchResidentWaitActivity(e, bid, now)
 			}})
 	}
 	return opts

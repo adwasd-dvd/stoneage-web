@@ -21,13 +21,15 @@ func TestPaidHeroGate(t *testing.T) {
 		"reload-cancelled-before", "reload-redirect-before", "reload-cooldown-before",
 		"reload-at-expiry", "reload-after-expiry", "reload-expire-before-action",
 		"reload-after-gate",
+		"wait-walk", "wait-held", "wait-boundary", "wait-redirect", "wait-reload-low", "wait-reload-expired", "wait-reload-departure",
 		"fallback-full", "fallback-boundary", "fallback-redirect", "fallback-cancel",
 		"fallback-noTicketProof", "fallback-reload-early", "fallback-reload-twice",
 		"fallback-reload-at-expiry", "fallback-reload-after-gate", "fallback-reload-departure",
 		"fallback-depart-expired", "fallback-depart-reward", "fallback-depart-cancel",
 		"fallback-depart-missing", "fallback-depart-stale", "fallback-depart-redirect",
 	} {
-		mode, fallback := strings.CutPrefix(scenario, "fallback-")
+		source, wait := strings.CutPrefix(scenario, "wait-")
+		mode, fallback := strings.CutPrefix(source, "fallback-")
 		for _, money := range []int{0, 110000} {
 			t.Run(fmt.Sprintf("%s/%d", scenario, money), func(t *testing.T) {
 				w, _, g := setup(t)
@@ -344,7 +346,38 @@ func TestPaidHeroGate(t *testing.T) {
 						}
 						old, before, was := e.floor, e.char.Gold, r.script
 						e.stepTokens = 2
-						w.stepAIActors(*now, true, false, false)
+						if wait && (sec == 12 || mode == "walk" && sec == 0) {
+							// At the counter the wait dispatcher still sees the old
+							// training selection. Only the action can prove payment.
+							r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+							if mode == "held" {
+								w.addItem(e.inv, w.newItem(offer.good.def))
+								r.rememberHeroFare(now.Add(20 * time.Minute))
+							}
+							e.aiActor.nextStep = now.Add(residentStepGap)
+							e.aiActor.pacedStep = e.aiActor.nextStep
+							if !w.dispatchResidentWaitActivity(e, bid, *now) {
+								t.Error("wait activity rejected")
+								return
+							}
+							fare := r.nativeRouteFees[heroEntryFareKey]
+							if mode == "walk" || mode == "held" {
+								if e.char.Gold != initial || r.intent.heroFeather != nil || r.intent.heroFallback != nil || r.intent.heroGate ||
+									w.heroDepartureCheckpoint(e, r.intent, fare) != nil || !originalPet() || !w.hasItem(e, 2414) {
+									t.Error("unpaid wait dispatch minted a receipt or changed assets")
+								}
+								return
+							}
+							if before-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) ||
+								!r.intent.Until.Equal(now.Add(residentWaitAlternativeWindow)) ||
+								r.intent.heroFallback == nil || w.heroDepartureCheckpoint(e, r.intent, fare) == nil {
+								t.Error("paid wait dispatch lost the ticket or changed a deadline")
+								return
+							}
+							w.observeResidentWorkLedger(e)
+						} else {
+							w.stepAIActors(*now, true, false, false)
+						}
 						if before != e.char.Gold {
 							if before-e.char.Gold != 7500 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
 								t.Error("unexpected spend")
@@ -406,7 +439,7 @@ func TestPaidHeroGate(t *testing.T) {
 					if reload && (w.aiActorSnapshot(e, e.char).HeroGateUntil != nil || !w.holdHeroEntryFare(e, plan, "feather:1000")) {
 						t.Error("completion must retire only the walk")
 					}
-					walkOnly := mode == "full" || reload || fallback
+					walkOnly := mode == "full" || reload || fallback || wait
 					if walkOnly && starts != 0 || !walkOnly && (starts != 1 || mode == "boundary" && started != 30 || mode == "late" && started != 60) {
 						t.Error("script handoff mismatch")
 					}
