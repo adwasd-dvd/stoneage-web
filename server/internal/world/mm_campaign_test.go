@@ -230,6 +230,52 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	var used int
 	var mined [4]int
 	var prev [44]int
+	var observed, carriers, rolls, escaped, assigned [4]int
+	var battleSeen *fight
+	lastHunt := -1
+	// Only sample battles already underway. These counters never inform
+	// decisions. Battles shorter than the one-second sample can be missed.
+	observe := func() {
+		if battleSeen == e.fight {
+			return
+		}
+		if lastHunt >= 0 && battleSeen != nil {
+			if player := battleSeen.b.F[battleSeen.slot]; player != nil {
+				if player.Escaped {
+					escaped[lastHunt]++
+				}
+				for _, item := range player.Loot {
+					if item == 19625+lastHunt {
+						assigned[lastHunt]++
+					}
+				}
+			}
+		}
+		battleSeen, lastHunt = e.fight, -1
+		if battleSeen == nil || battleSeen.b == nil {
+			return
+		}
+		for _, h := range mmHunts {
+			if e.floor != h.Floor || e.x != h.X || e.y != h.Y {
+				continue
+			}
+			i := h.Item - 19625
+			lastHunt = i
+			observed[i]++
+			for _, foe := range battleSeen.b.F {
+				if foe == nil || !foe.Enemy() || foe.Seed == nil || foe.Seed.EnemyID != h.Enemy {
+					continue
+				}
+				carriers[i]++
+				for _, id := range foe.Drops {
+					if id == h.Item {
+						rolls[i]++
+					}
+				}
+			}
+			break
+		}
+	}
 	sample := func() {
 		var counts [44]int
 		for _, it := range e.inv {
@@ -302,6 +348,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		}
 	}
 	defer func() {
+		fmt.Printf("SAMPLE battles=%v carriers=%v rolled=%v escaped=%v assigned=%v\n", observed, carriers, rolls, escaped, assigned)
 		fmt.Printf("OUTCOME net=%d featherOut=%d deaths=%d stonesIn=%v alloc=%v\n", e.char.Gold-originGold, used, p.mmDeaths, mined, lastAlloc)
 	}()
 	for sec := 0; sec <= limit; sec++ {
@@ -315,6 +362,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		end := false
 		w.Do(func() {
 			sample()
+			observe()
 			if p.entity != e {
 				t.Error("resident changed")
 				end = true
@@ -456,6 +504,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 							if area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y); area != nil {
 								now := w.now()
 								last := r.scriptExperience[h.Script]
+								if sec%1500 == 0 {
+									fmt.Printf("SAMPLE s=%d battles=%v carriers=%v rolled=%v escaped=%v assigned=%v in=%v\n", sec, observed, carriers, rolls, escaped, assigned, mined)
+								}
 								fmt.Printf("HUNT s=%d hold=%t%t%t%t%t%t%t deaths=%d in=%v\n", sec, now.Before(r.nextScriptTrial), r.lastScript == h.Script && now.Before(r.lastScriptUntil), !last.Useful && now.Before(last.Until), w.residentScriptOnHold(h.Script, h.start), w.stonePetRest(e, area), w.residentDownBlocked(e, area.Index), w.residentTrainingAreaDanger(e, area, r.training.known[area.Index]), p.mmDeaths, mined)
 							}
 						}

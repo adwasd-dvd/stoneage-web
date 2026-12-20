@@ -396,3 +396,64 @@ func mmProgressFare(paid map[string]int, key string, exp int) string {
 	}
 	return prefix + strconv.Itoa(exp)
 }
+
+// A failed departure after the level-40 visit can send the resident to
+// the village clinic instead of leaving it in Uli. Reach the same native
+// blue ticket counter once. Neither the Ford nor the Jaja ticket is spent.
+func (w *World) mmBlueReturn(e *entity, m *Pet) bool {
+	const key = "travel:mm-blue-return-40"
+	if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
+		e.floor != fishingVillage || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.char.Level != MaxLevel || e.char.Trans != 0 ||
+		m == nil || m.Level != 40 || m.LimitLevel != 45 || m.Owner != e.char.ID || m.TempNo != transPetRebel ||
+		e.pets == nil || e.inv == nil || e.assistTask != nil || e.assistOffer != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil ||
+		w.kelFlightBlocked(e) || !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || e.eventNow(71) || !w.hasItem(e, 19624) ||
+		!e.aiActor.mmCareOnly && (e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget) {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.returning || r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.defeats != 0 || r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil || r.petChoiceRoom != nil || r.stockTrip != nil || w.residentTripCommitment(e) != "" || w.residentWorkResumePending(e) || w.belowEncounterHP(e, 75) || w.freeBagSlots(e) < 2 || !w.aiWalkable(3400, 63, 48) {
+		return false
+	}
+	if _, flown := r.milestones[key+":arrived"]; flown {
+		return false
+	}
+	slot := w.mmGroupTicket(e, 13046, "1 3400 63 48")
+	at := *e
+	at.floor, at.x, at.y = 3400, 63, 48
+	var offer residentSupplyPurchase
+	if slot >= 0 {
+		at = afterPracticeFlight(e, slot, 3400, 63, 48)
+	} else {
+		if _, paid := r.milestones[key]; paid || w.hasItem(e, 13046) || w.poolItemCount(e, activities.ContractItem{ID: 13046}) > 0 || residentReservesQuestItem(e, 13046) || w.freeBagSlots(e) < 3 {
+			return false
+		}
+		offer = w.playerFeatherOffer(e, 3400)
+		if offer.shop == nil || offer.good.price <= 0 || offer.good.price > 7500 || offer.good.def.ID != 13046 || offer.good.def.Argument != "1 3400 63 48" || w.residentDiscretionaryGold(e) < offer.good.price+17000 {
+			return false
+		}
+		at.char.Gold -= offer.good.price
+	}
+	if pet, leg := w.residentMarefiaLeg(&at); pet != m || leg != mmBlueStock || w.residentDiscretionaryGold(&at) < 17000 {
+		return false
+	}
+	if slot < 0 {
+		offer.count = 1
+		e.aiActor.goal = "MM 专训 · 回诊后备奇喀喀接续票"
+		if !w.stepSouthPurchase(e, offer) {
+			return false
+		}
+		if w.hasItem(e, 13046) {
+			w.awardResidentMilestone(e, key, 0)
+			w.saveAIActor(e)
+		}
+		return true
+	}
+	w.itemUse(e, slot, 0)
+	if e.floor != 3400 {
+		return false
+	}
+	w.awardResidentMilestone(e, key+":arrived", 0)
+	w.recordResidentTravel(e, "MM 专训 · 回诊后接续蓝洞备票")
+	w.saveAIActor(e)
+	return true
+}

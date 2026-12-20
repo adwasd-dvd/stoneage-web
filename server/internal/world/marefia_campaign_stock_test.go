@@ -1,8 +1,10 @@
 package world
 
 import (
-	"sa/server/internal/data"
 	"testing"
+	"time"
+
+	"sa/server/internal/data"
 )
 
 func TestMMStoreOre(t *testing.T) {
@@ -30,6 +32,39 @@ func TestMMStoreOre(t *testing.T) {
 				t.Error("reward")
 			}
 			e.inv[11].QuestReward = false
+			e.aiActor.resident.listedSince = map[*Item]time.Time{e.inv[11]: w.now()}
+			if w.mmOreSlot(e) >= 0 {
+				t.Error("ore offered for sale")
+			}
+			delete(e.aiActor.resident.listedSince, e.inv[11])
+			for _, lv := range []int{69, 79} {
+				m.Level = lv
+				if w.mmStoreOre(e, m) {
+					t.Error("unexpected storage at level", lv)
+				}
+			}
+			m.Level = 70
+			e.aiActor.mmCareOnly = false
+			if w.mmStoreOre(e, m) {
+				t.Error("missing veteran binding")
+			}
+			e.aiActor.mmCareOnly = true
+			e.char.Gold = 18999
+			if w.mmStoreOre(e, m) {
+				t.Error("travel reserve")
+			}
+			e.char.Gold = 50000
+			for _, tc := range []struct{ rows, id int }{{4, 20240}, {itemPoolLimit(e) - 1, 1501}} {
+				var inventory []*Item
+				for range tc.rows {
+					inventory = append(inventory, &Item{ID: tc.id, Pile: 1})
+				}
+				e.char.Pool = poolString(inventory)
+				if w.mmStoreOre(e, m) {
+					t.Error("storage reserve", tc)
+				}
+			}
+			e.char.Pool = ""
 			if w.mmOreSlot(e) != 11 {
 				t.Error("ordinary duplicate not recognized", poolable(g.Items[20240]), residentReservesQuestItem(e, 20240), w.materialInPersonalPlans(e, g.Items[20240], nil))
 				return

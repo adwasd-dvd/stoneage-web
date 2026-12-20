@@ -2,6 +2,7 @@ package world
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -135,6 +136,13 @@ func TestResidentMMShinzoClinic(t *testing.T) {
 				cash := e.char.Gold
 				if !w.recallShinzoPatient(e) || e.floor != 30605 || e.char.Gold != cash || w.countItem(e, 19622) != 1 {
 					t.Error("repeated an unchanged return")
+				}
+				w.placeOnFloor(e, fishingVillage, 66, 82, 0)
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				w.healPets(e)
+				now = now.Add(time.Hour)
+				if !w.prepareShinzoParty(e) || !strings.Contains(e.aiActor.goal, "回诊补票已用") || e.char.Gold != cash || w.countItem(e, 19622) != 1 {
+					t.Error("missing paid stop", e.aiActor.goal)
 				}
 			})
 			if w.Panics() != 0 || !w.Flush(8*time.Second) {

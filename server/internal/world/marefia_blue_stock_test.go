@@ -227,3 +227,56 @@ func TestResidentMarefiaBlueRecovery(t *testing.T) {
 		t.Fatal("blue recovery panic")
 	}
 }
+
+func TestMMBlueReturn(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		w.EnableMMTrainingCampaign()
+		e.aiActor.mmCareOnly = true
+		w.placeOnFloor(e, fishingVillage, 65, 58, 0)
+		e.char.Level, e.char.Gold, e.char.Charm = MaxLevel, 50000, 100
+		e.setEventDone(4)
+		e.setEventDone(69)
+		m.Level, m.LimitLevel = 40, 45
+		m.HP = w.petMaxHP(m)
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		for _, id := range []int{13065, 13063, 1501, 1511} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		e.aiActor.mmCareOnly = false
+		if w.mmBlueReturn(e, m) {
+			t.Error("unbound")
+		}
+		e.aiActor.mmCareOnly = true
+		e.char.Gold = 16000
+		if w.mmBlueReturn(e, m) {
+			t.Error("no travel reserve")
+		}
+		e.char.Gold = 50000
+		for j := 0; j < 160 && e.floor == fishingVillage; j++ {
+			e.stepTokens = StepBurst
+			if !w.mmBlueReturn(e, m) {
+				t.Error("transfer blocked", j, e.floor, e.x, e.y, e.char.Gold)
+				return
+			}
+		}
+		if e.floor != 3400 || e.char.Gold != 42500 || w.hasItem(e, 13046) || !w.hasItem(e, 13065) || !w.hasItem(e, 13063) {
+			t.Error("wrong landing or payment", e.floor, e.char.Gold)
+			return
+		}
+		if pet, leg := w.residentMarefiaLeg(e); pet != m || leg != mmBlueStock {
+			t.Error("lost destination", leg)
+		}
+		w.placeOnFloor(e, fishingVillage, 65, 58, 0)
+		if w.mmBlueReturn(e, m) || e.char.Gold != 42500 {
+			t.Error("repeat purchase")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("incomplete transfer")
+	}
+}

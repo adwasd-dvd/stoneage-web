@@ -104,6 +104,10 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			if n.residentPetBlessing(e) != nil {
 				t.Fatal("implicit residue loss")
 			}
+			n.EnableMMTrialBatch()
+			if n.aiActors.mmReplayBatch {
+				t.Fatal("batch without residue permission")
+			}
 			n.EnableMMBlessingResidue()
 			if n.residentPetBlessing(e) == nil {
 				t.Fatal("ordinary single remainder rejected")
@@ -116,7 +120,19 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			}
 			e.inv[slot+1] = nil
 			savedBag := *e.inv
+			n.EnableMMTrialBatch()
+			if n.aiActors.mmReplayBatch != mmTrialBuild {
+				t.Fatal("trial build gate")
+			}
 			n.aiActors.mmReplayBatch = true
+			if p.resident.listedSince == nil {
+				p.resident.listedSince = make(map[*Item]time.Time)
+			}
+			p.resident.listedSince[e.inv[slot]] = n.now()
+			if n.residentPetBlessing(e) != nil {
+				t.Fatal("listed raw stone")
+			}
+			delete(p.resident.listedSince, e.inv[slot])
 			for i := 1; i <= 12; i++ {
 				e.inv[slot+i] = &Item{ID: 19628, Pile: 1}
 				if (n.residentPetBlessing(e) != nil) != (i < 12) {

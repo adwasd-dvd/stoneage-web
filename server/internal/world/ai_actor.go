@@ -92,7 +92,7 @@ type aiActorRoster struct {
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
 	petFirstCampaign                                      bool
-	mmReplayBatch                                         bool // additional explicit permission in isolated simulations only
+	mmReplayBatch                                         bool // explicit opt-in for trials and synthetic replays only
 	mmUseResidualStones                                   bool
 	mmDiscardRejected, mmDiscardSurplus                   bool
 	goalSegments                                          bool

@@ -477,6 +477,9 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		if m.Level >= 25 && m.Level < 79 && w.aiActors.adaptiveTraining && w.freeBagSlots(e) < 10 && (w.packMarefiaSupplies(e, 10) || w.mmSupplyRoom(e) || m.Level >= 40 && w.aiActors.mmDiscardSurplus && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e))) {
 			return true
 		}
+		if w.mmBlueReturn(e, m) {
+			return true
+		}
 		if w.prepareMMIsland(e, m) {
 			return true
 		}

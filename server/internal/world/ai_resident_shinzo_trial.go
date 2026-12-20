@@ -181,6 +181,14 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 		}
 		w.walkAIResident(e, c.leaveHome[e.aiActor.resident.doorOffset])
 	case fishingVillage:
+		if key != "" && !need {
+			if _, paid := e.aiActor.resident.milestones[key+":ticket"]; paid {
+				if _, held := w.playerHeldFeather(e, 5000); held == nil {
+					e.aiActor.goal = "新藏任务暂停 · 回诊补票已用或缺失，保留任务物品，不再扣费"
+					return true
+				}
+			}
+		}
 		if key != "" && !need && w.shinzoRecoveryStock(e).shop == nil {
 			r := e.aiActor.resident
 			if r.lastScript == shinzoFlight && w.now().Before(r.lastScriptUntil) || !w.advanceShinzo(e, shinzoFlight) {

@@ -323,6 +323,9 @@ func main() {
 						w.EnableMMTrainingCampaign()
 						if os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") == "1" {
 							w.EnableMMBlessingResidue()
+							if os.Getenv("STONEAGE_AI_MM_TRIAL_BATCH") == "12" {
+								w.EnableMMTrialBatch()
+							}
 						}
 						if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
 							w.EnableMMSurplusCleanup()

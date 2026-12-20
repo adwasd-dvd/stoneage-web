@@ -62,6 +62,17 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	if poolString(pool) != e.char.Pool || len(pool)+1 >= itemPoolLimit(e) {
 		return leave()
 	}
+	// A repeat visit or a reloaded campaign must not gradually occupy
+	// the whole store. Count existing stacks too, regardless of origin.
+	rows := 0
+	for _, item := range pool {
+		if item != nil && item.ID == 20240 {
+			rows++
+		}
+	}
+	if rows >= 4 {
+		return leave()
+	}
 	n, _ := w.stockCounter(e)
 	if n == nil {
 		return leave()

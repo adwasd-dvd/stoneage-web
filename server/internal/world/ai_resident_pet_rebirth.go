@@ -412,9 +412,17 @@ func (w *World) EnableMMBlessingResidue() {
 	}
 }
 
+// EnableMMTrialBatch only takes effect in a trial build. Enabling the
+// singular permission is a separate prerequisite in the same world.
+func (w *World) EnableMMTrialBatch() {
+	if a := w.aiActors; mmTrialBuild && a != nil && a.mmUseResidualStones && a.fixedLevelingCampaign && a.petFirstCampaign {
+		a.mmReplayBatch = true
+	}
+}
+
 // A successful native blessing consumes every remaining growth item.
-// Permit at most one ordinary, non-storable drop of each element in an
-// explicitly opted-in full training run. Never touch a necklace or prepay.
+// With explicit consent, one per element or one batch in a trial world.
+// Never touch a necklace, a listed stone or a storable item.
 func (w *World) mmBlessingRemainder(e *entity, m *Pet) bool {
 	a := w.aiActors
 	if a == nil || !a.fixedLevelingCampaign || !a.petFirstCampaign || !a.mmUseResidualStones ||
@@ -430,6 +438,9 @@ func (w *World) mmBlessingRemainder(e *entity, m *Pet) bool {
 			continue
 		}
 		def := w.itemDef(it)
+		if _, listed := e.aiActor.resident.listedSince[it]; listed {
+			return false
+		}
 		if remaining == 0 || (found[it.ID-19625] && !a.mmReplayBatch) || it.Pile < 0 || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) ||
 			def == nil || poolable(def) || residentReservesQuestItem(e, it.ID) {
 			return false
