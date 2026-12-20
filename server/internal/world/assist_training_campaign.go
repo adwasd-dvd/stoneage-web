@@ -2,13 +2,33 @@ package world
 
 const trainingCampaignID = "fishing-training-140"
 
-func (w *World) trainingCampaignStop(e *entity) trainingTransportStop {
+func (w *World) trainingCampaignStop(e *entity, d residentTrainingDestination) trainingTransportStop {
 	var chosen trainingTransportStop
-	for _, stop := range trainingTransportStops {
+	for i, stop := range trainingTransportStops {
+		if d.stage != 0 && d.stage != i+1 || isResident(e) && d.stage == 0 && e.char.Level > stop.level+32 {
+			continue
+		}
 		if stop.level > e.char.Level {
 			break
 		}
 		if landing, ok := w.trainingTransportLanding(stop); ok && w.trainingTransportBlock(e, landing) == "" {
+			if isResident(e) && !w.residentTrainingSpotSafe(e, w.trainingTransportArea(landing)) {
+				continue
+			}
+			if isResident(e) && chosen.floor != 0 {
+				gap := min(12, e.char.Level/3)
+				// Retiring a low-yield zone sooner matters late in the curve.
+				if e.char.Level >= 110 {
+					gap = 7
+				}
+				mob := w.residentAreaMonsterLevel(e, w.trainingTransportArea(landing))
+				if mob > e.char.Level-gap && w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(chosen), 18, 5) {
+					continue
+				}
+			}
+			if task := e.assistTask; isResident(e) && task != nil && task.training != nil && task.training.avoid == stop.encounter && task.training.avoidLevel == e.char.Level && w.now().Before(task.training.avoidUntil) {
+				continue
+			}
 			chosen = landing
 		}
 	}
@@ -31,25 +51,42 @@ func (w *World) trainingCampaignAtStop(e *entity) bool {
 	return false
 }
 
-func (w *World) trainingCampaignBlock(e *entity) string {
+func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (trainingTransportStop, string) {
 	if e.char.Level >= 140 {
-		return "角色已经达到 140 级"
+		return trainingTransportStop{}, "角色已经达到 140 级"
 	}
 	if e.party != nil {
-		return "自动换区前请先离队；组队可由队长向传送员选点。"
+		return trainingTransportStop{}, "自动换区前请先离队；组队可由队长向传送员选点。"
 	}
 	if w.fishingTrainingTransport() == nil {
-		return "此世界没有渔村练级传送员。"
+		return trainingTransportStop{}, "此世界没有渔村练级传送员。"
 	}
-	if w.elderPos(e).Floor != fishingElderHouse {
-		return "请在渔村村长家设置记录点，供升级后自动换区。"
+	visitor := d.stage == 0 && w.trainingOrigin(e) != 0
+	if !visitor && w.elderPos(e).Floor != fishingElderHouse {
+		return trainingTransportStop{}, "请在渔村村长家设置记录点，供升级后自动换区。"
 	}
-	if e.floor != fishingVillage && e.floor != fishingElderHouse && !w.trainingCampaignAtStop(e) {
-		return "请从渔村、村长家或本线路的练级点开始。"
+	if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
+		if visitor && w.atTrainingOrigin(e) {
+			return trainingTransportStop{}, ""
+		}
+		return trainingTransportStop{}, "请从渔村、村长家或本线路的练级点开始。"
 	}
-	stop := w.trainingCampaignStop(e)
-	if stop.floor == 0 || e.char.Level >= stop.level+22 {
-		return "当前没有可用的适级练级点，请核对进度和练级地图。"
+	if d.stage > 0 {
+		fact := d.campaignFact()
+		if e.char.Level < fact.Level || e.char.Level >= fact.Until {
+			return trainingTransportStop{}, "当前等级不在本段范围，请选择对应等级或全自动。"
+		}
+		stop, ok := w.trainingTransportLanding(trainingTransportStops[d.stage-1])
+		if !ok {
+			return trainingTransportStop{}, "练级点不可用"
+		}
+		if why := w.trainingTransportBlock(e, stop); why != "" {
+			return trainingTransportStop{}, why
+		}
 	}
-	return ""
+	stop := w.trainingCampaignStop(e, d)
+	if stop.floor == 0 || e.char.Level >= stop.level+22 && (!isResident(e) || !w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(stop), 20, 1)) {
+		return trainingTransportStop{}, noTrainingSpot
+	}
+	return stop, ""
 }

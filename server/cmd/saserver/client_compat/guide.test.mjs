@@ -223,3 +223,13 @@ test("MM stones show hunting sites without promising a ride or a guaranteed roll
   assert.equal(gameGuideRows({...doc, stones:undefined}).length,rows.length-4);
   assert.throws(() => gameGuideRows({...doc, stones:[{...doc.stones[0],floor:0}]}));
 });
+
+test("training guide links transport stages and excludes the finished tier", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q).map(r => r.script);
+  assert.deepEqual(find("49级去哪练级"), ["fishing-training-140","fishing-training-zone-478"]);
+  assert.deepEqual(find("139级练级"), ["fishing-training-140","fishing-training-zone-880"]);
+  assert.deepEqual(find("140级练级"), []);
+  assert.match(filterGameGuide(rows, "70级练级")[1].text, /成人礼/);
+  assert.equal(gameGuideRows({...doc, training: undefined}).some(r => r.training), false);
+});

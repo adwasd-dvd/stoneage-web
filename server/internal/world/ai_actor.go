@@ -1343,6 +1343,16 @@ func (w *World) aiBattleCommands(e *entity) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		escapeTravel := p.owner == nil && p.resident != nil && w.residentEscapesWildEncounter(e, ft)
+		// A solo trainee can skip a crowded wild encounter. Do not override
+		// a withdrawal that must record danger against this loadout.
+		crowded := enemies > 2 && player.Level >= 45
+		exposed := enemies > 1 && (incoming*2 >= player.HP || petMayFall)
+		if adaptivePvE && !withdrawFromTraining && !canFinish && (crowded || exposed) &&
+			e.soloTraining() != nil && ft.room.practiceArea != nil && protected < 0 &&
+			ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 &&
+			!slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+			escapeTravel = true
+		}
 		// Never clear escorts with ordinary attacks. Both a player's combo
 		// and a queued pet hit can retarget the wanted guardian.
 		pet := ft.b.F[ft.slot+5]
