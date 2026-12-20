@@ -115,6 +115,23 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				}
 			}
 			e.inv[slot+1] = nil
+			savedBag := *e.inv
+			n.aiActors.mmReplayBatch = true
+			for i := 1; i <= 12; i++ {
+				e.inv[slot+i] = &Item{ID: 19628, Pile: 1}
+				if (n.residentPetBlessing(e) != nil) != (i < 12) {
+					t.Fatal("replay batch bound", i+1)
+				}
+			}
+			*e.inv = savedBag
+			for _, it := range []*Item{{ID: 19626, Pile: 2}, {ID: 19626, QuestReward: true}, {ID: 19674}} {
+				e.inv[slot+1] = it
+				if n.residentPetBlessing(e) != nil {
+					t.Fatal("replay accepted protected inventory", it.ID)
+				}
+			}
+			*e.inv = savedBag
+			n.aiActors.mmReplayBatch = false
 			p.mmCareOnly = true
 			if n.residentPetBlessing(e) != nil {
 				t.Fatal("care-only authorized remainder")

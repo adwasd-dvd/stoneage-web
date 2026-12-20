@@ -424,15 +424,17 @@ func (w *World) mmBlessingRemainder(e *entity, m *Pet) bool {
 		return false
 	}
 	var found [4]bool
+	remaining := 12 // no more than one hunt batch, even in isolated replays
 	for _, it := range e.inv[data.EquipSlots:] {
 		if it == nil || it.ID < 19625 || it.ID > 19628 {
 			continue
 		}
 		def := w.itemDef(it)
-		if found[it.ID-19625] || it.Pile < 0 || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) ||
+		if remaining == 0 || (found[it.ID-19625] && !a.mmReplayBatch) || it.Pile < 0 || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) ||
 			def == nil || poolable(def) || residentReservesQuestItem(e, it.ID) {
 			return false
 		}
+		remaining--
 		found[it.ID-19625] = true
 	}
 	return found != [4]bool{}

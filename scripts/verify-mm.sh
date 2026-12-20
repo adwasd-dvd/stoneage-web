@@ -29,12 +29,13 @@ resume_clock() {
 # Never inherit live inventory permissions into isolated tests. Each run
 # has a separate opt-in for each class of irreversible item consumption.
 check_consent() {
-  local n=false s=false r=false
+  local n=false s=false r=false batch=false
   if [[ $mode != bless && ${STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP:-0} == 1 ]]; then n=true; fi
   if [[ ${STONEAGE_AI_MM_SURPLUS_CLEANUP:-0} == 1 ]]; then s=true; fi
   if [[ ${STONEAGE_AI_MM_BLESSING_RESIDUE:-0} == 1 ]]; then r=true; fi
+  if [[ $r == true && ${STONEAGE_MM_TEST_RESIDUE:-0} == batch ]]; then batch=true; fi
   [[ $(grep -c '^CONSENT ' "$out/test.log") == 1 ]]
-  grep -Fx "CONSENT necklaces=$n surplus=$s residue=$r" "$out/test.log"
+  grep -Fx "CONSENT necklaces=$n surplus=$s residue=$r batch=$batch" "$out/test.log"
 }
 
 case $mode in
@@ -45,7 +46,7 @@ case $mode in
       export STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP=${STONEAGE_MM_TEST_NECKLACES:-0}
     fi
     if [[ $mode == bless || $mode == natural ]]; then
-      export STONEAGE_AI_MM_BLESSING_RESIDUE=${STONEAGE_MM_TEST_RESIDUE:-0}
+      case ${STONEAGE_MM_TEST_RESIDUE:-0} in 1|batch) export STONEAGE_AI_MM_BLESSING_RESIDUE=1 ;; esac
     fi
     ;;
 esac

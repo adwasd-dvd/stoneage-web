@@ -46,6 +46,15 @@ func originalMMTarget(origin *Pet, bag *petBag) *Pet {
 	return match
 }
 
+// The server accepts only the conservative singular setting. A synthetic
+// control may also opt in to using a single batch of ordinary spare stones.
+func enableMMReplayRemainder(w *World) {
+	if os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") != "1" {
+		return
+	}
+	w.EnableMMBlessingResidue()
+	w.aiActors.mmReplayBatch = os.Getenv("STONEAGE_MM_TEST_RESIDUE") == "batch"
+}
 func TestOriginalMMTarget(t *testing.T) {
 	origin := Pet{Owner: 1, Level: MaxLevel, TempNo: 1, Born: &[4]int{1, 2, 3, 4}}
 	other, target := origin, origin
@@ -136,13 +145,11 @@ func TestMMBlessingReplay(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		w.EnableFixedResidentLevelingCampaign()
 		w.EnableMMTrainingCampaign()
-		if os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") == "1" {
-			w.EnableMMBlessingResidue()
-		}
+		enableMMReplayRemainder(w)
 		if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
 			w.EnableMMSurplusCleanup()
 		}
-		fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones)
+		fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t batch=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones, w.aiActors.mmReplayBatch)
 		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 			t.Fatal(err)
 		}
