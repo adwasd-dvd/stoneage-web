@@ -100,13 +100,6 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 	if !w.aiActors.petFirstCampaign || !w.shinzoParticipant(e) || e.busy() || e.window != nil || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.script != nil || e.follow != nil || e.bus != nil {
 		return false
 	}
-	// Never infer the replacement pet after acquiring the bead or after
-	// ownership changes. Keep the exact original veteran for this session.
-	if e.aiActor.mmTarget == nil && e.floor == fishingVillage && !e.eventNow(69) && e.party == nil && e.pets != nil {
-		if pet := w.petAt(e, e.pets.Battle); pet != nil && pet.Level >= 80 && pet.Trans == 0 && pet.Owner == e.char.ID && !petIsMarefia(pet) && w.residentBattlePetAvailable(e, e.pets.Battle) {
-			e.aiActor.mmTarget = pet
-		}
-	}
 	// The fight releases the pair. Before a training recall can strand
 	// either jade back in the village, keep the native exchange, return
 	// walk and both Shinzo conversations together for each participant.

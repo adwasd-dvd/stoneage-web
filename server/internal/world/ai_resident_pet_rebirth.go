@@ -150,7 +150,7 @@ func (w *World) checkBlessingPair(e *entity, run *residentScriptRun, previewRemo
 	// A campaign authorizes only its original battle pet. The current
 	// strongest pet, a recycled slot and a stale pointer cannot replace it.
 	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
-		(a.mmTarget != p || m.LimitLevel != 79 || w.needsCampaignStones(e, m)) {
+		(a.mmTarget != p || a.mmBinding.resolve(e) != p || m.LimitLevel != 79 || w.needsCampaignStones(e, m)) {
 		return nil
 	}
 	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) ||
@@ -351,7 +351,7 @@ func (w *World) pendingCavePair(e *entity) bool {
 // Leave travel, fares, cave fights and the king's bid to their native steps.
 func (w *World) resumeMMBlessing(e *entity) bool {
 	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
-		e.aiActor.mmTarget == nil || e.pets == nil || e.inv == nil || e.char.Trans != 0 || e.eventNow(71) ||
+		e.pets == nil || e.inv == nil || e.char.Trans != 0 || e.eventNow(71) ||
 		!hasMatureMarefia(e) || kingGateIncomplete(e) || !w.petTransCheck(e) {
 		return false
 	}
@@ -367,6 +367,13 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 	_, m, reason := journeyPet(e)
 	if reason != "" || m == nil || m.Level != 79 || m.LimitLevel != 79 || w.needsCampaignStones(e, m) {
 		return false
+	}
+	if a.mmTarget == nil || a.mmBinding.resolve(e) != a.mmTarget {
+		if a.goal != mmBindingPaused {
+			a.goal = mmBindingPaused
+			w.saveAIActor(e)
+		}
+		return true
 	}
 	slot := slices.Index(e.pets.Pets[:], a.mmTarget)
 	if slot < 0 || !w.residentBattlePetAvailable(e, slot) || a.mmTarget.Owner != e.char.ID ||

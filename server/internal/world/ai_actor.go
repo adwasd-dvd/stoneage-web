@@ -21,10 +21,12 @@ const (
 )
 
 type aiActorProfile struct {
-	mmTarget       *Pet
-	mmPracticeOnly bool
-	mmDeaths       int
-	inSceneryTalk  bool
+	mmTarget         *Pet
+	mmBinding        *mmVeteranBinding
+	mmBattleFallback bool
+	mmPracticeOnly   bool
+	mmDeaths         int
+	inSceneryTalk    bool
 
 	settlingMountFlight bool
 
@@ -145,11 +147,17 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 func (w *World) EnableMMTrainingCampaign() {
 	if w.aiActors != nil && w.aiActors.fixedLevelingCampaign {
 		w.aiActors.petFirstCampaign = true
+		for _, p := range w.aiActors.profiles {
+			if e := p.entity; e != nil && w.startMMTarget(e) {
+				w.saveAIActor(e)
+			}
+		}
 	}
 }
 
 type aiActorSave struct {
-	Trio *trioResume `json:"trioTraining,omitempty"`
+	Trio      *trioResume       `json:"trioTraining,omitempty"`
+	MMBinding *mmVeteranBinding `json:"aiMMBinding,omitempty"`
 	store.Character
 	SouthFollowUp      *southFollowUp                      `json:"aiSouthFollowUp,omitempty"`
 	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
@@ -382,6 +390,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			}
 			p.petCareInitialized = state.PetCareInitialized
 			if p.resident != nil {
+				p.mmBinding = state.MMBinding
 				restorePetHealth = state.RestorePetHealth
 				if state.Disposition != nil && state.Disposition.Style != "" {
 					state.Disposition.Personality = state.Disposition.Personality.fillMissing(p.resident.disposition.Personality)
@@ -530,6 +539,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			}
 		}
 		bag := w.loginPets(p.char.Pets)
+		storedBattle := bag.Battle
 		if w.RecordAIHistory && len(p.history) == 0 {
 			if saved == "" {
 				w.recordAIProfile(p, "创建", fmt.Sprintf("以 Lv.%d 开始冒险", p.char.Level))
@@ -579,6 +589,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			}
 		}
 		chooseAIActorBattlePet(bag, p.resident != nil, &p.char)
+		p.mmBattleFallback = p.char.Level == MaxLevel && storedBattle != bag.Battle
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
 	}
@@ -602,6 +613,10 @@ func (w *World) saveAIActor(e *entity) {
 	e.residentGoldReason = ""
 	p.char = c
 	state := w.aiActorSnapshot(e, c)
+	p.mmBinding = state.MMBinding
+	if p.mmBinding == nil || p.mmBinding.Revoked {
+		p.mmTarget = nil
+	}
 	state.settleBehaviorScore(w.now())
 	if p.resident != nil {
 		p.resident.behaviorScore = state.BehaviorScore
@@ -662,7 +677,7 @@ func (w *World) saveAIActor(e *entity) {
 func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 	p := e.aiActor
 	state := aiActorSave{Character: c, Goal: p.goal, PetCareInitialized: p.petCareInitialized,
-		History: slices.Clone(p.history)}
+		History: slices.Clone(p.history), MMBinding: p.savedMMBinding(e)}
 	mount := ""
 	if w.rideSprite(e) != 0 {
 		mount = e.pets.Pets[e.pets.Ride].displayName()
@@ -841,6 +856,8 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		_, e.char.MP = w.maxHPMP(e)
 	}
 	p.entity, w.players[id] = e, e
+	p.mmTarget = p.mmBinding.resolve(e)
+	w.startMMTarget(e)
 	w.setLuck(e)
 	w.loginAttach(e)
 	w.placeOnFloor(e, floor, x, y, e.dir)

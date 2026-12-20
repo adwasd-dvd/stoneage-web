@@ -1,69 +1,115 @@
 package world
 
 import (
+	"os"
 	"testing"
 	"time"
 )
 
 func TestMMCampaignBlessingTarget(t *testing.T) {
-	w, _, g := setup(t)
-	loadSealLibrary(t, w, true)
-	king := transNPC(t, w)
-	en := petEnemy(t, g, 2)
-	w.Do(func() {
-		p := w.aiActors.profiles[aiCompanionProfiles]
-		p.suspended = false
-		p.key = "ai-player:v1:1:reef"
-		w.EnableFixedResidentLevelingCampaign()
-		w.aiActors.petFirstCampaign = true
-		e := w.placeAIActor(p, spiritKingFloor, king.x+1, king.y)
-		e.char.Level, e.char.Points = MaxLevel, 0
-		e.char.HP, e.char.MP = w.maxHPMP(e)
-		e.inv, e.pets = &inventory{}, parsePets("")
-		target := w.petFromEnemy(en)
-		target.Owner, target.Level, target.VariableAI = e.char.ID, MaxLevel, 10000
-		other := *target
-		m := w.petFromEnemy(g.Battle.Enemies[1479])
-		m.Owner, m.Level, m.LimitLevel, m.Alloc = e.char.ID, 79, 79, [4]int{50, 50, 50, 50}
-		e.pets.Pets[1], e.pets.Pets[2], e.pets.Pets[3], e.pets.Battle = m, target, &other, 3
-		for _, flag := range []int{4, 69, 70, 39, 40, 42, 46} {
-			e.setEventDone(flag)
-		}
-		if w.residentPetBlessing(e) != nil {
-			t.Error("allowed an unbound target")
-		}
-		p.mmTarget = target
-		if w.residentPetBlessing(e) != nil {
-			t.Error("accepted other battle pet")
-		}
-		e.pets.Battle = 1
-		if !w.resumeMMBlessing(e) || e.pets.Battle != 2 {
-			t.Error("did not restore original veteran")
-			return
-		}
-		m.Alloc[3]--
-		if w.residentPetBlessing(e) != nil {
-			t.Error("premature blessing without full stones")
-		}
-		m.Alloc[3]++
-		w.chooseResidentIntent(e)
-		bid := residentSelectedBid(p.resident.intent)
-		if bid.blessing == nil || bid.blessing.target != target || bid.blessing.mm != m {
-			t.Error("missing selected pair")
-			return
-		}
-		p.mmTarget = &other
-		if w.stepPetBlessing(e, bid) || target.Trans != 0 || other.Trans != 0 || w.marefia(e, 0) != m || e.char.Trans != 0 {
-			t.Error("confirmed a revoked target")
-			return
-		}
-		p.mmTarget = target
-		if !w.stepPetBlessing(e, bid) || target.Trans != 1 || target.Level != 1 || other.Trans != 0 ||
-			e.pets.Pets[1] != nil || e.pets.Pets[2] != target || !e.eventNow(71) || e.char.Level != MaxLevel || e.char.Trans != 0 {
-			t.Error("unexpected exchange")
-		}
-	})
-	if w.Panics() != 0 || !w.Flush(5*time.Second) {
-		t.Fatal("incomplete blessing")
+	for _, mode := range []string{"original", "legacy", "ambiguous", "replaced", "owner"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, g := setup(t)
+			loadSealLibrary(t, w, true)
+			king := transNPC(t, w)
+			en := petEnemy(t, g, 2)
+			w.Do(func() {
+				w.aiActors.nextTick = w.now().Add(time.Hour)
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				p.suspended = false
+				w.EnableFixedResidentLevelingCampaign()
+				e := w.placeAIActor(p, spiritKingFloor, king.x+1, king.y)
+				e.char.Level, e.char.Points = MaxLevel, 0
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.inv, e.pets = &inventory{}, parsePets("")
+				target := w.petFromEnemy(en)
+				target.Owner, target.Level, target.VariableAI = e.char.ID, MaxLevel, 10000
+				other := *target
+				other.Str++
+				e.pets.Pets[2], e.pets.Pets[3] = target, &other
+				e.pets.Battle, e.pets.Ride = 2, 3
+				if mode != "legacy" {
+					w.EnableMMTrainingCampaign()
+					if p.mmTarget != target || p.mmBinding == nil {
+						t.Error("initial pair did not designate original battle pet")
+						return
+					}
+				}
+				m := w.petFromEnemy(g.Battle.Enemies[1479])
+				m.Owner, m.Level, m.LimitLevel, m.Alloc = e.char.ID, 79, 79, [4]int{50, 50, 50, 50}
+				e.pets.Pets[1], e.pets.Pets[2], e.pets.Pets[3] = m, &other, target
+				e.pets.Battle, e.pets.Ride = 2, -1
+				for _, flag := range []int{4, 69, 70, 39, 40, 42, 46} {
+					e.setEventDone(flag)
+				}
+				clone := *target
+				switch mode {
+				case "ambiguous":
+					e.pets.Pool = []*Pet{&clone}
+				case "replaced":
+					e.pets.Pets[3] = &clone
+				case "owner":
+					target.Owner++
+				}
+				w.removeAIActor(p)
+			})
+			if t.Failed() || w.Panics() != 0 || !w.Flush(8*time.Second) {
+				t.Fatal("incomplete MM79 save")
+			}
+
+			n := New(g, db, w.log, 1)
+			defer close(n.saves)
+			defer close(n.fam.saves)
+			defer n.Flush(8 * time.Second)
+			if err := n.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			n.EnableAIResidentExpeditions()
+			n.EnableFixedResidentLevelingCampaign()
+			n.EnableMMTrainingCampaign()
+			if _, err := n.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+				t.Fatal(err)
+			}
+			p := n.aiActors.profiles[aiCompanionProfiles]
+			e := n.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+			m, other, target := e.pets.Pets[1], e.pets.Pets[2], e.pets.Pets[3]
+			if m == nil || target == nil || other == nil || e.pets.Battle != 2 || n.residentPetBlessing(e) != nil {
+				t.Fatal("lost pets or accepted current battle pet")
+			}
+			if mode != "original" {
+				if p.mmTarget != nil || !n.resumeMMBlessing(e) || p.goal != mmBindingPaused || e.pets.Battle != 2 ||
+					n.marefia(e, 0) != m || e.char.Trans != 0 || target.Trans != 0 || other.Trans != 0 {
+					t.Fatal("uncertain identity did not pause safely")
+				}
+				return
+			}
+			if p.mmTarget != target || !n.residentPetSlotProtected(e, 3) {
+				t.Fatal("original veteran not restored and protected")
+			}
+			if !n.resumeMMBlessing(e) || e.pets.Battle != 3 {
+				t.Fatal("did not select original veteran")
+			}
+			m.Alloc[3]--
+			if n.residentPetBlessing(e) != nil {
+				t.Fatal("premature blessing without full stones")
+			}
+			m.Alloc[3]++
+			n.chooseResidentIntent(e)
+			bid := residentSelectedBid(p.resident.intent)
+			if bid.blessing == nil || bid.blessing.target != target || bid.blessing.mm != m {
+				t.Fatal("missing selected pair")
+			}
+			clone := *target
+			e.pets.Pool = []*Pet{&clone}
+			if n.stepPetBlessing(e, bid) || target.Trans != 0 || other.Trans != 0 || n.marefia(e, 0) != m || e.char.Trans != 0 {
+				t.Fatal("confirmed an ambiguous target")
+			}
+			e.pets.Pool = nil
+			if !n.stepPetBlessing(e, bid) || target.Trans != 1 || target.Level != 1 || other.Trans != 0 ||
+				e.pets.Pets[1] != nil || e.pets.Pets[3] != target || !e.eventNow(71) || e.char.Level != MaxLevel || e.char.Trans != 0 ||
+				p.mmBinding != nil || p.mmTarget != nil {
+				t.Fatal("unexpected exchange")
+			}
+		})
 	}
 }

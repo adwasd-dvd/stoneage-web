@@ -135,7 +135,7 @@ func TestMMBlessingReplay(t *testing.T) {
 		}
 		w.EnableAIResidentExpeditions()
 		w.EnableFixedResidentLevelingCampaign()
-		w.aiActors.petFirstCampaign = true
+		w.EnableMMTrainingCampaign()
 		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +157,9 @@ func TestMMBlessingReplay(t *testing.T) {
 		if original.level() != MaxLevel || target == nil || target.Owner != e.char.ID {
 			t.Fatal("original battle pet absent or ambiguous")
 		}
-		p.mmTarget = target
+		if p.mmTarget != target || p.mmBinding == nil {
+			t.Fatal("campaign failed to restore the original battle pet")
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() { defer close(done); w.Run(ctx) }()
