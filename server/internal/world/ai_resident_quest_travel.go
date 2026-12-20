@@ -184,8 +184,56 @@ func (w *World) residentQuestFeatherCount(e *entity, wanted string) int {
 	return count
 }
 
+// Only the live intent that paid for this itinerary can hand it off. The
+// next decision gets one chance to start the free approach, not a new bid.
+type residentGenouEntry struct {
+	program *activities.Script
+	ticket  *Item
+	until   time.Time
+}
+
+func (w *World) continuePaidGenou(e *entity) bool {
+	const id = "genou-cave"
+	r, now := e.aiActor.resident, w.now()
+	proof := r.intent.genou
+	r.intent.genou = nil
+	bid := residentSelectedBid(r.intent)
+	program := w.aiActors.activityScripts[id]
+	if proof == nil || proof.ticket != nil || !proof.until.Equal(r.intent.Until) || now.Before(proof.until) || !now.Before(proof.until.Add(residentStepGap)) ||
+		bid.Goal != "quest" || bid.Quest != id || program == nil || proof.program != program || w.aiActors.scripts[program.ID] != program || (bid.Script != "" && bid.Script != program.ID) {
+		return false
+	}
+	if w.aiActors.activeScriptTrials >= 6 || r.returning || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil || r.dispatchReceipt != nil || e.assistTask != nil ||
+		e.aiActor.owner != nil || e.aiActor.retiring || e.busy() || e.party != nil || e.window != nil || e.bus != nil || w.residentTripCommitment(e) != "" ||
+		!r.livelihoodDue().IsZero() || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, bid) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: program.ID}) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + id)
+	hp, _ := w.maxHPMP(e)
+	if !ok || e.floor != plan.StartFeather || !plan.EntryReady(e.eventDone) || e.eventNow(plan.Event) || e.eventNow(plan.RepeatTripAfter) || e.eventDone(plan.RepeatTripAfter) ||
+		!w.residentQuestRecordInVillage(e) || decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 || w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
+		return false
+	}
+	_, onward := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", plan.StartFeather))
+	if onward == nil || onward.QuestReward {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Phase != "accept" || step.Target.Action != "walk" || step.Target.Floor != e.floor {
+		return false
+	}
+	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) > 0 {
+		return false
+	}
+	return w.tryResidentActivityScript(e, program, id, false)
+}
+
 func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	r := e.aiActor.resident
+	// The walking fallback may run without a loaded activity program.
+	if plan.ID == "genou-cave" && w.now().Before(r.nativeRouteFees[genouDeathHoldKey]) {
+		return false
+	}
 	if r.script != nil && r.script.activityID == plan.ID && plan.RepeatTripAfter > 0 &&
 		e.eventNow(plan.RepeatTripAfter) && !e.eventNow(plan.Event) &&
 		w.stepResidentQuestResupply(e) {
@@ -238,6 +286,14 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
 		}
+		if plan.ID == "genou-cave" && good.price > 0 && !e.eventNow(plan.Event) && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) {
+			bid := residentSelectedBid(r.intent)
+			program := w.aiActors.activityScripts[plan.ID]
+			_, ticket := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", plan.StartFeather))
+			if ticket != nil && ticket.ID == good.def.ID && !ticket.QuestReward && program != nil && bid.Goal == "quest" && bid.Quest == plan.ID && (bid.Script == "" || bid.Script == program.ID) && w.now().Before(r.intent.Until) {
+				r.intent.genou = &residentGenouEntry{program: program, ticket: ticket, until: r.intent.Until}
+			}
+		}
 		if res := residentSelectedBid(r.intent).fundedDispatch; good.price > 0 && res != nil && res.Bid.Quest == plan.ID && w.validSupplyResume(e, res) {
 			res.ticketPaid = true
 			res.paidFeatherID = good.def.ID
@@ -285,6 +341,10 @@ func (w *World) useResidentStartFeather(e *entity, plan activities.Plan) bool {
 	}
 	if !w.residentScriptUseItem(e, []string{name}) || e.floor != plan.StartFeather {
 		return false
+	}
+	if proof := p.resident.intent.genou; proof != nil && plan.ID == "genou-cave" && feather != nil && proof.ticket == feather && !feather.QuestReward &&
+		(e.inv[slot] != feather || feather.count() < before) && w.now().Before(proof.until) {
+		proof.ticket = nil // A confirmed landing, never permission to buy another ticket.
 	}
 	if ready && step.Blocked == "" && entrance.Action == caveDepartureFeather && feather != nil &&
 		(e.inv[slot] != feather || feather.count() < before) && residentCanLearnWorkflowTravel(e, plan, step, entrance) {

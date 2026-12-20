@@ -556,9 +556,15 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	return false
 }
 
+const genouDeathHoldKey = "quest:genou-cave:retry"
+
 func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities.Script) bool {
 	if program == nil {
 		return false
+	}
+	if len(program.Code) == 1 && scriptArg(program.Code[0], 0) == "activity" && scriptArg(program.Code[0], 1) == "genou-cave" &&
+		w.now().Before(e.aiActor.resident.nativeRouteFees[genouDeathHoldKey]) {
+		return true
 	}
 	outcome := e.aiActor.resident.scriptExperience[program.ID]
 	return outcome.Deaths > 0 && w.now().Before(outcome.Until)
