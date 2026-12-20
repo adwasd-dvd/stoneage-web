@@ -335,3 +335,28 @@ const fordDosesPerLevel = 4
 func fordDoseTarget(m *Pet) int { return fordDosesPerLevel * (m.LimitLevel - m.Level) }
 
 const qinuiStockAdvice = "森林洞窟之后去奇努伊需两枚福村单人羽毛（13065），先留足本程药费和空格再备票。"
+
+// The next trip needs two Ford tickets in addition to the forest rations.
+// Merge plain drops before quoting. The live shop order retains its own
+// slot, cash and storage checks and still prioritizes medicine.
+func (w *World) packForestTickets(e *entity) bool {
+	if e.floor != 5000 || w.aiActors == nil || !w.aiActors.adaptiveTraining || !isResident(e) || e.pets == nil || e.inv == nil ||
+		e.aiActor.owner != nil || e.party != nil || e.busy() || e.assistTask != nil ||
+		!e.eventDone(70) || !w.hasItem(e, 19624) || w.residentTripCommitment(e) != "" {
+		return false
+	}
+	_, m, why := journeyPet(e)
+	if why != "" || !fordStage(e, m) || m.LimitLevel != 50 || w.jajaFeather(e) < 0 {
+		return false
+	}
+	q, ok := w.mmFordQuote(e)
+	gap := w.fordTicketGap(e)
+	if !ok || q.stored || q.feather == gap {
+		return false
+	}
+	doses := max(0, fordDoseTarget(m)-w.kelDoses(e))
+	if cost := 2000*gap + 375*q.energy + 75*doses; cost > w.residentDiscretionaryGold(e) {
+		return false
+	}
+	return w.packMarefiaSupplies(e, 3+doses+q.energy+gap)
+}
