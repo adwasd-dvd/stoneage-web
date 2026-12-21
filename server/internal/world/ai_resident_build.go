@@ -106,7 +106,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return
 	}
 	if r.practicePet != nil {
-		if w.fordCarePending(e) {
+		if w.mmPracticeCarePending(e) {
 			return
 		}
 		if w.fixedResidentLeveling(e) && !r.returning && r.intent.Goal == "pet" &&

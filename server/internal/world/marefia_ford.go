@@ -408,8 +408,21 @@ func (w *World) fordReturnReady(landing *entity, trip *fordTrip, m *Pet) bool {
 // The scheduler chooses a battle pet before field care. A hard hit can
 // invalidate the practice bid itself. Preserve the trainee for one recovery
 // action while training if the resident has appropriate supplies.
-func (w *World) fordCarePending(e *entity) bool {
-	if !mmPracticeFloor(e) || e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
+func (w *World) mmPracticeCarePending(e *entity) bool {
+	if !mmPracticeFloor(e) {
+		if e.floor != 10103 && e.floor != 5540 {
+			return false
+		}
+		// Apply the same one-action hold to the earlier practice sites
+		// only while the resident is actually training there.
+		kel := e.floor == 10103 && max(abs(e.x-kelPracticeAnchor.x), abs(e.y-kelPracticeAnchor.y)) <= 10
+		if w.aiActors == nil || !w.aiActors.adaptiveTraining || !w.aiActors.expeditions ||
+			!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || residentHasFreight(e) ||
+			!kel && !w.supervisedPoruPractice(e) {
+			return false
+		}
+	}
+	if e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
 		return false
 	}
 	r := e.aiActor.resident

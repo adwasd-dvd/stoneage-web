@@ -516,6 +516,7 @@ func testKaluReload(t *testing.T, checkpoint int) {
 func TestResidentMarefiaPoruFieldCare(t *testing.T) {
 	t.Run("airport packing", testResidentMarefiaAirportPacking)
 	t.Run("reentry", testResidentMarefiaReentry)
+	t.Run("initial Kel care", testResidentMarefiaKelCare)
 	t.Run("field meat", testResidentMarefiaPracticeMeat)
 }
 
@@ -644,6 +645,36 @@ func testResidentMarefiaAirportPacking(t *testing.T) {
 		w.stepAIResident(e)
 		if w.freeBagSlots(e) != 2 || w.countItem(e, 1234) != meat || e.inv[feather] != ticket || e.char.Gold != 50000 || e.floor != fishingElderHouse {
 			t.Error("expected only one slot from packing before buying", w.freeBagSlots(e), e.aiActor.goal)
+		}
+	})
+}
+
+func testResidentMarefiaKelCare(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		w.placeOnFloor(e, 10103, kelPracticeAnchor.x, kelPracticeAnchor.y, 0)
+		m.Level, m.LimitLevel = 21, 25
+		e.pets.Battle = 0
+		r := e.aiActor.resident
+		r.practicePet, r.previousBattlePet = m, e.pets.Pets[2]
+		r.intent.Goal = "pet"
+		m.HP = w.petMaxHP(m) / 3
+		before := m.HP
+		if w.mmPracticeCarePending(e) {
+			t.Error("held an injured fighter without a dose")
+		}
+		slot := w.addItem(e.inv, w.newItem(g.Items[1506]))
+		if slot < 0 || !w.mmPracticeCarePending(e) {
+			t.Error("initial Kel practice omitted field care")
+			return
+		}
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != 0 || !w.prepareAIResident(e) || m.HP <= before || e.inv[slot] != nil || w.mmPracticeCarePending(e) {
+			t.Error("failed to treat the active trainee once", m.HP, before, e.pets.Battle)
 		}
 	})
 }

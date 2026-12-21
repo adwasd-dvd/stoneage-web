@@ -1974,7 +1974,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
 	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
-	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
+	if w.aiActors.adaptiveTraining && w.mmPracticeCarePending(e) {
 		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, false, true)
 	}
 	if (mmPracticeFloor(e) || w.quarryAtHome(e)) && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
@@ -1983,7 +1983,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	// Keep the normal recovery margin at MM practice sites outside
 	// the usual dungeon circuits.
 	poruCare := e.floor == 5540 && (w.aiActors.petFirstCampaign && residentCampaignProfile(e) || w.supervisedPoruPractice(e))
-	mmTraining := (mmPracticeFloor(e) || e.floor == 10103 || poruCare) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	mmTraining := (mmPracticeFloor(e) || e.floor == 10103 || poruCare) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelPracticeStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
 	// A relog loses the practice pointer. Keep the nursery's admission
 	// margin while the same resident is still escorting the island trainee.
 	if poruCare && !mmTraining && e.aiActor.owner == nil && e.party == nil && !residentHasFreight(e) {
