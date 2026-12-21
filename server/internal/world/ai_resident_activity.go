@@ -1287,9 +1287,12 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
 			return false
 		}
+		consumed := e.inv[slot] != item || item.count() < before
+		if plan.ID == "hero-island-entry" && route.To == 1000 && consumed {
+			w.equipHeroEscort(e)
+		}
 		if plan.ID == "hero-island-entry" && r.intent.heroFeather == item {
 			r.intent.heroFeather = nil
-			consumed := e.inv[slot] != item || item.count() < before
 			r.intent.heroGate = r.script == nil && consumed
 			if consumed && route.To == 1000 {
 				r.intent.heroRescue = &residentHeroRescue{fare: r.nativeRouteFees[heroEntryFareKey]}
