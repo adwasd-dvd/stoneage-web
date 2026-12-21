@@ -1372,6 +1372,10 @@ func TestResidentTigerEarthExit(t *testing.T) {
 			return
 		}
 		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+		if len(ranking) < 2 {
+			t.Errorf("expected both quest and capture bids, got %d", len(ranking))
+			return
+		}
 		if ranking[0].Quest != "ruri-cave" || ranking[1].Script != residentCaptureScript.ID {
 			t.Errorf("unexpected top bids: %s/%s then %s/%s", ranking[0].Quest, ranking[0].Script, ranking[1].Quest, ranking[1].Script)
 			return
