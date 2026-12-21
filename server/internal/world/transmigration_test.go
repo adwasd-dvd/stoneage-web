@@ -627,6 +627,9 @@ func TestTransmigrationSixthShards(t *testing.T) {
 	elder := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
 	elder.Trans = 2
 	w.Do(func() {
+		// Isolate the carried-shards gate. The default hero-credit check
+		// is exercised by TestTransmigrationSixthRequiresHeroCompletion.
+		w.Rules.CancelAngelTrans = 1
 		p := w.players[id]
 		p.char.Trans, p.char.Level = 5, 100
 		for _, events := range [][]int{transNeedEvents, transSixEvents} {
