@@ -69,6 +69,13 @@ func (w *World) activityStartGaps(e *entity, plan activities.Plan, step activiti
 			return missing, ""
 		}
 		next, ok := w.nativeActivityStep(&probe, plan)
+		// The fixed campaign can reach the gate over two public roads.
+		// Preview the second leg before the resident owns a running script.
+		if plan.ID == "hero-island-entry" && route.Action == "walk" && route.Floor == fishingVillage && probe.floor == fishingOutskirts {
+			if road, valid := w.residentHeroEntryWalk(&probe, plan, next, true); valid {
+				next, ok = road, true
+			}
+		}
 		if !ok {
 			return missing, fmt.Sprintf("走到%s后，「%s」无法从那里接续", w.assistFloorName(landing.Floor), plan.Title)
 		}

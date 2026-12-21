@@ -548,6 +548,17 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 				}
 			}
 		}
+		if ok && p.ID == "hero-island-entry" && (e.floor == fishingVillage || e.floor == fishingOutskirts) &&
+			step.Target.Action == "walk" && step.Blocked != "" {
+			// Readiness can recover. Keep the current task without consuming
+			// an entry-block attempt or offering a paid fallback.
+			if run := r.script; run != nil && run.activityID == p.ID {
+				run.stagnant = 0
+				e.aiActor.goal = step.Plan + " · " + step.Blocked
+				return true
+			}
+			continue
+		}
 		prepareAzureDeparture := p.ID == "hekisei-cave" && !e.eventNow(p.Event) && e.floor == fishingVillage && step.Target.Action == "feather"
 		if (!ok || step.Blocked != "" || prepareAzureDeparture) && w.stepResidentQuestTravel(e, p) {
 			return true
@@ -606,6 +617,11 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 		return activities.Step{}, false
 	}
 	step, ok := w.nativeActivityStep(e, plan)
+	if plan.ID == "hero-island-entry" && e.aiActor != nil && e.aiActor.resident != nil {
+		if walk, ready := w.residentHeroEntryWalk(e, plan, step, false); ready {
+			return walk, true
+		}
+	}
 	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
 		var run *residentScriptRun
 		if isResident(e) {
@@ -1321,6 +1337,15 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		if !ok || !w.waypointExit(e, warp, activityWalkGoal(plan.ID, route)) {
 			w.residentActivityBlocked(e, step, "原生入口不存在、落点改变或需要另行确认")
 			return false
+		}
+		// Match the paid route's escort choice, but only after crossing
+		// the village exit. Looking up a walk must not change the lineup.
+		if plan.ID == "hero-island-entry" && route.Floor == fishingVillage && route.To == fishingOutskirts {
+			defer func() {
+				if e.floor == fishingOutskirts {
+					w.equipHeroEscort(e)
+				}
+			}()
 		}
 		goal := w.residentActivityWaypoint(e, step)
 		if goal.kuga || goal.love || goal.princess {

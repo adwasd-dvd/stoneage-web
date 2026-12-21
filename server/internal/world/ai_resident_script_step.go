@@ -168,7 +168,20 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				run.advance()
 				return false
 			}
-			if w.pursueResidentActivity(e, id) {
+			run.activityBlock = ""
+			handled := w.pursueResidentActivity(e, id)
+			// A rejected native walk returns false, unlike an unmet prerequisite.
+			// Count either refusal, but never a timer wait or a successor script.
+			if id == "hero-island-entry" && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.aiActor.resident.script == run {
+				if run.activityBlock != "" {
+					w.handleBlockedCampaignHeroEntry(e, run)
+					return true
+				}
+				if handled {
+					run.heroEntryBlock = residentActivityBlockStreak{}
+				}
+			}
+			if handled {
 				if e.floor != floor || e.x != x || e.y != y || e.fight != nil {
 					run.stagnant = 0
 				}
