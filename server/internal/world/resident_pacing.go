@@ -33,6 +33,7 @@ const (
 )
 
 type residentPacing struct {
+	forumChanged      time.Time // invalidate measurements spanning a speed transition
 	resumeAt          time.Time
 	hostLimit         int
 	ticks             uint64
@@ -135,6 +136,7 @@ func (w *World) residentHumanArrived() {
 			actor.pacedStep = actor.nextStep
 		}
 	}
+	p.forumChanged = now
 	p.resumeAt = now.Add(residentIdleDelay)
 }
 
@@ -225,30 +227,73 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 		return ranks[a.key]
 	}
+	// Keep time-dependent comparisons stable for the full sort.
+	pauseAt := w.now()
+	pauseOrder := func(a, b *aiActorProfile) int {
+		return w.compareResidentPause(a, b, rank(a), rank(b), pauseAt)
+	}
+	// Only a confirmed payment on this exact attempt may request a
+	// one-time wake. Never take a slot from priority or retirement work.
+	var paid *aiActorProfile
+	if active := total - len(resting); active <= p.admissionLimit && w.residentLedgerMode() == residentLedgerOn {
+		for _, a := range resting {
+			l := a.resident.workLedger
+			if rank(a) != 0 || l == nil || l.Ended != nil || l.Life != 0 && l.Life != a.char.ID || l.Resume == nil {
+				continue
+			}
+			res := l.Resume
+			if res.ticketPaid && !res.ticketWakeUsed && res.fundedActivity() && !w.staleFundedActivity(res, pauseAt) && (paid == nil || res.Deadline.Before(paid.resident.workLedger.Resume.Deadline)) {
+				paid = a
+			}
+		}
+	}
+	waitOrder := func(a, b *aiActorProfile) int {
+		if d := cmp.Compare(rank(b), rank(a)); d != 0 {
+			return d
+		}
+		if a == b {
+			return 0
+		}
+		if a == paid {
+			return -1
+		}
+		if b == paid {
+			return 1
+		}
+		return 0
+	}
 	paused = len(resting)
 	active := total - paused
 	switch {
 	case active > p.admissionLimit:
 		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
-		if prioritized {
-			slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
-				return cmp.Compare(rank(a), rank(b))
-			})
-		}
+		slices.SortStableFunc(candidates, pauseOrder)
 		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
 			actor.suspended = true
 			w.removeAIActor(actor)
 			paused++
 		}
-	case active == p.admissionLimit && prioritized:
+	case active == p.admissionLimit && (prioritized || paid != nil):
 		// Match highest priority waiters with lowest priority pausable actors.
-		slices.SortStableFunc(resting, func(a, b *aiActorProfile) int { return cmp.Compare(rank(b), rank(a)) })
-		slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int { return cmp.Compare(rank(a), rank(b)) })
+		slices.SortStableFunc(resting, waitOrder)
+		slices.SortStableFunc(candidates, pauseOrder)
 		for i, waiting := range resting {
-			if i >= len(candidates) || rank(candidates[i]) >= rank(waiting) {
+			if i >= len(candidates) {
 				break
 			}
 			donor := candidates[i]
+			if waiting == paid {
+				idle := slices.IndexFunc(candidates[i:], func(a *aiActorProfile) bool {
+					return rank(a) == 0 && idleForTicketWake(a, pauseAt)
+				})
+				if idle < 0 {
+					break
+				}
+				donor = candidates[i+idle]
+				waiting.resident.workLedger.Resume.ticketWakeUsed = true
+			} else if rank(donor) >= rank(waiting) {
+				break
+			}
 			donor.suspended = true
 			w.removeAIActor(donor)
 			waiting.suspended = false
@@ -256,18 +301,33 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 	case active < p.admissionLimit:
 		now := w.now()
-		if prioritized {
-			slices.SortStableFunc(resting, func(a, b *aiActorProfile) int {
-				return cmp.Compare(rank(b), rank(a))
-			})
+		if prioritized || paid != nil {
+			slices.SortStableFunc(resting, waitOrder)
 		}
 		for i, actor := range resting[:min(len(resting), p.admissionLimit-active)] {
+			if actor == paid {
+				actor.resident.workLedger.Resume.ticketWakeUsed = true
+			}
 			actor.suspended = false
 			actor.nextStep = now.Add(time.Duration(i) * time.Second)
 			paused--
 		}
 	}
 	return total, paused
+}
+
+// Candidates already passed residentCanPause. An unplaced actor can
+// have an unfinished trip, so only yield a visibly idle village slot.
+func idleForTicketWake(a *aiActorProfile, now time.Time) bool {
+	e, r := a.entity, a.resident
+	if e == nil || e.floor != fishingVillage || e.assistTask != nil || e.stall != nil || e.follow != nil || residentHasFreight(e) {
+		return false
+	}
+	if r.script != nil || r.sharedAssist != nil || r.returning || r.stockTrip != nil || r.trainingRoute != nil || r.nativeRouteID != "" || r.scriptCheckpoint != nil || r.workLedger.pendingResumes() != 0 {
+		return false
+	}
+	f := r.freightAccount
+	return f.Cargo == 0 && f.ReturnClerk == 0 && f.ShuttleLegs == 0 && r.credit.FreightStake == 0 && len(r.path) == 0 && !now.Before(r.intent.Until)
 }
 
 // residentAdmissionTarget is the active-roster size the host limit allows.
@@ -281,6 +341,35 @@ func residentAdmissionTarget(hostLimit, total int) int {
 		return min(total, 48)
 	}
 	return total
+}
+
+// compareResidentPause only breaks ties within the existing priority.
+// A running script or assist can still yield when no other slot is available.
+func (w *World) compareResidentPause(a, b *aiActorProfile, rankA, rankB int, now time.Time) int {
+	if c := cmp.Compare(rankA, rankB); c != 0 {
+		return c
+	}
+	executing := func(p *aiActorProfile) int {
+		r := p.resident
+		if p.entity == nil || r == nil {
+			return 0
+		}
+		if r.script != nil || r.sharedAssist != nil || p.entity.assistTask != nil {
+			return 1
+		}
+		// A dispatched quest can be buying or using its ticket before
+		// the executor starts. A queued goal alone has no claim on a slot.
+		l := r.workLedger
+		if l == nil || l.Resume == nil || !now.Before(r.intent.Until) || w.residentLedgerMode() != residentLedgerOn || l.fromPreviousLife(p.entity) {
+			return 0
+		}
+		res, bid := l.Resume, residentSelectedBid(r.intent)
+		if bid.fundedDispatch == res && res.fundedActivity() && bid.Goal == res.Bid.Goal && bid.Quest == res.Bid.Quest && bid.Script == res.Bid.Script && !w.staleFundedActivity(res, now) {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Compare(executing(a), executing(b))
 }
 
 func (w *World) residentCanPause(actor *aiActorProfile) bool {
@@ -343,6 +432,7 @@ type ResidentWorldStatus struct {
 	// the current UTC day (#608).
 	Arrivals          ArrivalStats               `json:"arrivals"`
 	SupplyExperience  experienceScriptStatus     `json:"supply_experience"`
+	ActivityReviews   ActivityReviewStats        `json:"activity_reviews"`
 	ScriptHelp        ScriptHelpStatus           `json:"script_help"`
 	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
@@ -433,8 +523,8 @@ func trainingWaitStatus(e *entity, now time.Time) *residentTrainingWaitStatus {
 		if status.Reason == "" {
 			status.Reason = "回村后从实际出口复查练级路线"
 		}
-		if r.training.gateRecheck.After(now) {
-			status.RecheckAt = r.training.gateRecheck.Unix()
+		if check := r.training.nextGateCheck(); check.After(now) {
+			status.RecheckAt = check.Unix()
 		}
 	} else if r.training.nextAdvice.After(now) && r.stall.key.Kind == residentTrainingRouteStall {
 		status.RecheckAt = r.training.nextAdvice.Unix()
@@ -460,7 +550,13 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 		if p == nil {
 			return
 		}
-		p.hostLimit = min(ResidentMaxIdleSpeed, max(1, hostLimit))
+		limit := min(ResidentMaxIdleSpeed, max(1, hostLimit))
+		if p.hostLimit != limit {
+			if now := w.now(); !now.Before(p.resumeAt) && w.humanPlayers() == 0 {
+				p.forumChanged = now
+			}
+			p.hostLimit = limit
+		}
 		p.memoryPressure = memoryPressure
 		total, paused := w.adjustResidentAdmission()
 		now := w.now()
@@ -488,6 +584,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			WaitEscalations: w.aiActors.waitEscalations, ModelUsage: w.aiActors.modelUsage.snapshot(now),
 			ScriptResume:     w.aiActors.scriptResume,
 			ScriptHelp:       w.aiActors.scriptHelp,
+			ActivityReviews:  w.aiActors.activityReviews,
 			SupplyExperience: experienceScriptStatus{Enabled: w.experienceLearningEnabled(), Usage: w.experienceUsage},
 			Arrivals:         w.aiActors.arrivals,
 			PetFusion:        w.aiActors.fusion.snapshot(),

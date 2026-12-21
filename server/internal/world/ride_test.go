@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +105,9 @@ func checkInlayRide(t *testing.T, w *World, db store.Store, g *data.Game, name s
 	sprite, _ := find[*proto.ObjSprite](msgs)
 	if sprite == nil || sprite.Sprite != mountSprite {
 		t.Fatalf("应使用原版骑乘图号：%+v", sprite)
+	}
+	if !strings.Contains(rideQueryList(t, w, id, client), fmt.Sprintf("%d  有资格  骑乘中", petSprite)) {
+		t.Fatal("query missed mounted inlay")
 	}
 	w.ItemMove(id, data.SlotArm, bagSlot)
 	w.Do(func() {

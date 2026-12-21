@@ -22,7 +22,7 @@ func TestParty(t *testing.T) {
 		f := w.game.Floors[ea.floor]
 		walkDir = -1
 		for d := 0; d < 8 && walkDir < 0; d++ {
-			if w.game.Tiles.Walkable(f, ea.x+MOVE[d][0], ea.y+MOVE[d][1]) {
+			if w.game.Tiles.CanStep(f, ea.x, ea.y, ea.x+MOVE[d][0], ea.y+MOVE[d][1]) {
 				walkDir = d
 			}
 		}

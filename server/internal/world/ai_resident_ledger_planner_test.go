@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +16,14 @@ type ledgerPlannerTestModel struct {
 	release <-chan struct{}
 }
 
-func (m ledgerPlannerTestModel) Reply(_ context.Context, prompt, input string) (string, error) {
+func (m ledgerPlannerTestModel) Reply(ctx context.Context, prompt, input string) (string, error) {
 	var observation actorObservation
 	if strings.HasPrefix(prompt, "台账规划") {
 		if err := json.Unmarshal([]byte(input), &observation); err != nil {
 			return "", err
+		}
+		if !slices.Equal(LedgerChoices(ctx), observation.Options) {
+			return "", fmt.Errorf("ledger choices differ from observation")
 		}
 		m.input <- observation
 		if m.release != nil {
@@ -104,7 +108,7 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"dispatch", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist"} {
+	for _, name := range []string{"dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist", "stock", "market", "packed", "pet_storage"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
@@ -112,7 +116,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 			const action = "action/team//"
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + action + `"}`}
 			release := make(chan struct{}, 1)
-			if name == "pending_move" {
+			if name == "pending_move" || name == "pending_deadline" {
 				model.release = release
 				defer close(release)
 			}
@@ -159,6 +163,28 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				if name == "blocked_wish" {
 					l.planner.queue(ledgerPlanBlocked, w.now())
 				}
+				if name == "renewal" || name == "short_event" {
+					r := e.aiActor.resident
+					r.intent.Until = now.Add(time.Second)
+					r.nextIntent = now.Add(3 * time.Second)
+					if name == "short_event" {
+						l.planner.until = now.Add(2 * time.Second)
+					} else {
+						until, events := l.planner.until, l.planner.events
+						w.stepResidentLedgerPlanner(e)
+						*now = now.Add(2 * time.Second)
+						w.stepResidentLedgerPlanner(e)
+						if l.planner.pending != nil || w.aiActors.workLedgerStats.Model.Calls != 0 ||
+							l.planner.events != events || l.planner.until != until || e.aiActor.planning {
+							t.Error("spent a call on the retiring intent or lost the trigger")
+						}
+						*now = now.Add(time.Second)
+						w.chooseResidentIntent(e)
+						if !r.intent.Until.After(*now) {
+							t.Error("rule did not renew intent")
+						}
+					}
+				}
 				w.stepResidentLedgerPlanner(e)
 			})
 			select {
@@ -182,9 +208,13 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				t.Fatal("the initial event did not call the model")
 			}
 
-			if name == "pending_move" {
+			if name == "pending_move" || name == "pending_deadline" {
 				w.Do(func() {
-					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+					if name == "pending_deadline" {
+						*now = now.Add(residentLedgerPlanDeadline)
+					} else {
+						w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+					}
 					w.stepResidentLedgerPlanner(e)
 				})
 				release <- struct{}{}
@@ -192,6 +222,15 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				w.Do(func() {
 					w.stepResidentLedgerPlanner(e)
 					s := w.aiActors.workLedgerStats.Model
+					if s.Callbacks.Discarded != 1 || s.Callbacks.Under2s+s.Callbacks.From2To5s+s.Callbacks.From5s != 1 {
+						t.Errorf("late callback: %+v", s.Callbacks)
+					}
+					if name == "pending_deadline" {
+						if s.Timeout != 1 || s.TimeoutReasons != (ledgerTimeoutReasons{BeforeCallback: 1}) || s.Stale != 0 || s.Dispatched != 0 {
+							t.Errorf("late timeout %+v", s)
+						}
+						return
+					}
 					if s.Stale != 1 || s.StaleBeforeCallback != (ledgerStaleReasons{Floor: 1}) ||
 						s.StaleAfterCallback != (ledgerStaleReasons{}) || s.Dispatched != 0 || e.party != nil {
 						t.Errorf("late callback counted twice or dispatched: %+v", s)
@@ -206,6 +245,9 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 			w.Do(func() {
 				r := e.aiActor.resident
 				switch name {
+				case "request_deadline":
+					r.workLedger.planner.pending.timedOut = true
+					*now = now.Add(residentLedgerPlanDeadline)
 				case "deadline":
 					*now = now.Add(residentLedgerPlanDeadline)
 				case "moved":
@@ -223,6 +265,14 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					r.intent.Until = r.intent.Until.Add(time.Second)
 				case "blocked":
 					w.blockResidentWork(e, "goal:team", residentBlockRoute, "route closed", residentWorkNeed{})
+				case "stock":
+					r.stockTrip = &residentStockTrip{}
+				case "market":
+					r.gateForageUntil = now.Add(time.Minute)
+				case "packed":
+					r.packedForage = &packedForage{}
+				case "pet_storage":
+					r.captureStorage = &captureStorageTrip{}
 				case "assist":
 					r.sharedAssist = &residentSharedAssist{}
 				}
@@ -231,6 +281,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				s := w.aiActors.workLedgerStats.Model
 				want := map[string]ledgerStaleReasons{
 					"level": {Life: 1}, "goal": {Goal: 1}, "moved": {Floor: 1}, "new_intent": {IntentUntil: 1}, "assist": {Busy: 1},
+					"stock": {Busy: 1}, "market": {Busy: 1}, "packed": {Busy: 1}, "pet_storage": {Busy: 1},
 					"event": {Event: 1}, "blocked": {Action: 1}, "lost_budget": {Action: 1}, "blocked_wish": {Wish: 1},
 				}
 				if s.StaleBeforeCallback != (ledgerStaleReasons{}) || s.StaleAfterCallback != want[name] {
@@ -243,19 +294,25 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					t.Errorf("unexpected planner counters: %+v", s)
 				}
 				switch name {
-				case "dispatch":
-					if s.Dispatched != 1 || s.PartiesFormed != 1 || r.intent.Goal != "team" || e.party == nil || peer.party != e.party {
+				case "dispatch", "renewal", "short_event":
+					if s.Dispatched != 1 || s.DispatchByAction != (ledgerDispatchActions{Team: 1}) || s.DispatchedFromWish != 0 || s.PartiesFormed != 1 || r.intent.Goal != "team" || e.party == nil || peer.party != e.party {
 						t.Errorf("model did not change goal and form a native party: intent=%s stats=%+v", r.intent.Goal, s)
 					}
 				case "wish":
-					if s.Wishes != 1 || r.workLedger.wishWeight("helper") != 65 {
+					if s.DispatchedFromWish != s.Dispatched || s.Wishes != 1 || r.workLedger.wishWeight("helper") != 65 {
 						t.Errorf("wish priority did not update the ledger: %+v", s)
 					}
 				default:
-					if s.Dispatched != 0 || s.Stale+s.Invalid+s.Timeout != 1 || r.intent.Goal != "explore" {
+					if s.DispatchByAction != (ledgerDispatchActions{}) || s.Dispatched != 0 || s.Stale+s.Invalid+s.Timeout != 1 || r.intent.Goal != "explore" {
 						t.Errorf("unsafe response changed the plan: %+v", s)
 					}
-					if name == "deadline" && s.Timeout != 1 || name == "illegal" && s.Invalid != 1 ||
+					if name == "request_deadline" {
+						if s.Timeout != 1 || s.TimeoutReasons != (ledgerTimeoutReasons{Request: 1}) {
+							t.Errorf("overlapping deadlines: %+v", s)
+						}
+						return
+					}
+					if name == "deadline" && (s.Timeout != 1 || s.TimeoutReasons != (ledgerTimeoutReasons{AfterCallback: 1})) || name == "illegal" && s.Invalid != 1 ||
 						name != "deadline" && name != "illegal" && s.Stale != 1 {
 						t.Errorf("incorrect rejection class: %+v", s)
 					}
@@ -327,5 +384,43 @@ func TestResidentLedgerPlannerScriptOutcomes(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestResidentLedgerCallbackTiming(t *testing.T) {
+	var c ledgerCallbacks
+	c.record(2*time.Second-time.Nanosecond, false, false)
+	c.record(2*time.Second, false, false)
+	c.record(5*time.Second-time.Nanosecond, false, true)
+	c.record(5*time.Second, false, false)
+	c.record(8*time.Second, true, true)
+	if c != (ledgerCallbacks{Under2s: 1, From2To5s: 2, From5s: 2, RequestDeadline: 1, Discarded: 2}) {
+		t.Fatal(c)
+	}
+}
+
+func TestResidentLedgerDispatchActions(t *testing.T) {
+	var s residentLedgerPlanStats
+	for _, goal := range []string{"quest", "script", "team", "help", "craft", "forage", "fare_forage", "buy", "withdraw", "training", "unrecognized"} {
+		s.recordDispatch(goal)
+	}
+	want := ledgerDispatchActions{Quest: 1, Script: 1, Team: 1, Help: 1, Craft: 1, Forage: 1, FareForage: 1, Buy: 1, Withdraw: 1, Training: 1, Other: 1}
+	raw, err := json.Marshal(s)
+	var out struct {
+		Total   uint64            `json:"dispatched"`
+		Actions map[string]uint64 `json:"dispatch_by_action"`
+	}
+	if err != nil || json.Unmarshal(raw, &out) != nil || len(out.Actions) != 11 || out.Actions["fare_forage"] != 1 {
+		t.Fatal("missing public dispatch breakdown")
+	}
+	var sum uint64
+	for _, n := range out.Actions {
+		sum += n
+	}
+	if sum != out.Total {
+		t.Fatalf("action sum=%d, total=%d", sum, out.Total)
+	}
+	if s.Dispatched != 11 || s.DispatchByAction != want {
+		t.Fatalf("dispatch breakdown: %d %+v", s.Dispatched, s.DispatchByAction)
 	}
 }

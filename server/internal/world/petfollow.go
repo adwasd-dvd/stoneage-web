@@ -42,7 +42,7 @@ func (w *World) usePetFollow(e *entity, def *data.ItemDef, petSlot int) {
 func (w *World) dropPetFollow(e *entity, slot int) bool {
 	p := e.pets.Pets[slot]
 	switch {
-	case e.fight != nil:
+	case e.fight != nil || e.pets.Following != nil || p == nil || p.Away || p.MailItem != nil || p.CommissionID != 0:
 		return false
 	case p.Guard:
 		w.sysMsg(e, "家族守护兽无法丢出！", colorYellow)
@@ -60,9 +60,31 @@ func (w *World) dropPetFollow(e *entity, slot int) bool {
 	}
 	e.pets.Pets[slot] = nil
 	e.pets.Standby &^= 1 << slot
-	e.follow = w.putGround(e.floor, x, y, "pet", p.displayName(), w.petSprite(p), &ground{pet: p, owner: e.char.ID, follow: true})
+	e.pets.Following = p
+	w.showFollowingPet(e, x, y)
 	w.petsChanged(e)
 	return true
+}
+
+func (w *World) showFollowingPet(e *entity, x, y int) {
+	p := e.pets.Following
+	e.follow = w.putGround(e.floor, x, y, "pet", p.displayName(), w.petSprite(p), &ground{pet: p, owner: e.char.ID, follow: true})
+}
+
+// A session may have ended before the usual logout pickup. With a full
+// roster the same pet follows again until its owner frees a slot.
+func (w *World) restoreFollowingPet(e *entity) {
+	p := e.pets.Following
+	if p == nil || e.follow != nil {
+		return
+	}
+	if w.addPet(e, p) >= 0 {
+		e.pets.Following = nil
+		w.petsChanged(e)
+		return
+	}
+	w.showFollowingPet(e, e.x, e.y)
+	w.sysMsg(e, "宠物栏已满，"+p.displayName()+"仍在跟随。腾出一格后右键收回。", colorYellow)
 }
 
 // petFollowStep 是主人走了一步之后（char_walk.c）：宠物朝"主人的位置往宠物那边退一格"走一步。
@@ -126,18 +148,17 @@ func (w *World) petFollowWarp(e *entity) {
 
 // pickupFollowPet 是 CHAR_pickupFollowPet：收回跟着的宠物（主人右键点它、下线、走太久）。
 func (w *World) pickupFollowPet(e, o *entity) bool {
-	if e.follow == o {
-		e.follow = nil
+	if o == nil || e.follow != o || w.floors[o.floor][o.id] != o || o.ground == nil || !o.ground.follow || o.ground.owner != e.char.ID || o.ground.pet == nil || o.ground.pet != e.pets.Following {
+		return false
 	}
 	slot := e.pets.free()
 	if slot < 0 {
 		w.sysMsg(e, "宠物栏已满！无法拾回！", colorYellow)
 		return false
 	}
-	if o.ground.owner != e.char.ID {
-		return false
-	}
-	p := o.ground.pet
+	p := e.pets.Following
+	e.pets.Following = nil
+	e.follow = nil
 	w.removeGround(o)
 	e.pets.Pets[slot] = p
 	w.sysMsg(e, "拾回 "+p.displayName(), colorYellow)

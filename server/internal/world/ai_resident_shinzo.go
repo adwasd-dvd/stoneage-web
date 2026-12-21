@@ -47,8 +47,9 @@ func (w *World) shinzoContactAt(floor int, c shinzoContact) *entity {
 			continue
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
-		// The older NPC file differs only in four necklace messages.
-		oldText := c == shinzoGrandmaContact && hash == "a8f0fead6071585bbc868c34c6cde5892532c73d323f5eed003d354abbb95009"
+		// The fishing-area copy uses 项炼 instead of 项链 and has a trailing newline.
+		oldText := c == shinzoGrandmaContact && (hash == "a8f0fead6071585bbc868c34c6cde5892532c73d323f5eed003d354abbb95009" ||
+			hash == "6823c31d5f4a77792f6de42853faa4dfcfaaf221bb929a9f59092e8acc6d94d1")
 		if found != nil || n.name != c.name || n.npc.Function != c.fn || !slices.Contains(n.npc.Args, c.file) || hash != c.hash && !oldText {
 			return nil
 		}
@@ -73,10 +74,15 @@ func (w *World) shinzoLeg(e *entity) string {
 	}
 	if e.eventNow(70) {
 		if !e.eventDone(69) {
-			if e.floor == 30602 && e.eventNow(69) && !w.hasItem(e, 19623) {
+			// event69_1/2 allow a replacement amulet after handing in
+			// the jade, before the second conversation completes event 69.
+			if !e.eventNow(69) || w.hasItem(e, 19622) || w.hasItem(e, 19623) {
+				return ""
+			}
+			if e.floor == 30602 && !w.hasItem(e, 19621) {
 				return shinzoJade
 			}
-			return ""
+			return w.shinzoApproach(e, w.hasItem(e, 19621))
 		}
 		// The backyard and the road to Ford are disconnected parts of 300.
 		// Never send a resident back through the house from the village road.
@@ -113,7 +119,9 @@ func (w *World) shinzoLeg(e *entity) string {
 	}
 	switch e.floor {
 	case 2000:
-		if bead || jade || w.belowEncounterHP(e, 65) {
+		retry := w.shinzoReentry(e)
+		if (bead || jade) && (retry == "" || amulet || w.shinzoNeedsClinic(e) || w.freeBagSlots(e) < 6) ||
+			w.belowEncounterHP(e, 65) {
 			return ""
 		}
 		d := w.importedAssistRoutes[shinzoFlight]
@@ -134,7 +142,11 @@ func (w *World) shinzoLeg(e *entity) string {
 			if _, held := w.playerHeldFeather(e, target); held != nil {
 				continue
 			}
-			if active && !w.now().Before(r.shinzoFareUntil) {
+			if active && retry != "" && target == 5000 {
+				if _, paid := r.milestones[retry+":ticket"]; paid || slots <= 6 {
+					return ""
+				}
+			} else if active {
 				// Older saves may contain only the paid outbound ticket.
 				// Resume that flight without authorizing either purchase.
 				if target == fishingVillage && !prepared {
@@ -156,46 +168,27 @@ func (w *World) shinzoLeg(e *entity) string {
 			}
 		}
 		for floor := range shinzoContacts {
+			if retry == shinzoJadeCare && floor == 30605 {
+				continue
+			}
 			if w.shinzoNPC(floor) == nil {
 				return ""
 			}
 		}
+		if retry == shinzoJadeCare {
+			return shinzoFlight
+		}
 		boss := w.shinzoNPC(30605)
-		if boss == nil || !w.npcEnemyValid(boss) || w.guardAttackRisk(e, boss, boss.name) != "" {
+		if boss == nil || !w.npcEnemyValid(boss) || !w.shinzoFormationReady(e, boss) {
 			return ""
 		}
 		if active {
 			return shinzoFlight
 		}
 		return shinzoStart
-	case 5000:
-		if !bead && !jade && (amulet || w.freeBagSlots(e) > 0) {
-			return shinzoFord
-		}
-	case 300:
-		// Only resume in the corridor between Ford and the cave.
-		if !bead && !jade && e.x >= 250 && e.x <= 300 && e.y >= 275 && e.y <= 420 {
-			if amulet {
-				return shinzoGate
-			}
-			return shinzoFord
-		}
-	case 30600:
-		if !bead && !jade {
-			if amulet {
-				return shinzoGate
-			}
-			if w.freeBagSlots(e) > 0 {
-				return shinzoFord
-			}
-		}
-	case 30606:
-		if amulet && !bead && !jade {
-			return shinzoGate
-		}
-	case 30601:
-		if !amulet && !bead && !jade && w.freeBagSlots(e) > 0 {
-			return shinzoFirst
+	case 5000, 300, 30600, 30606, 30601:
+		if !bead && !jade || w.shinzoReentry(e) != "" {
+			return w.shinzoApproach(e, amulet)
 		}
 	case 30602, 30603, 30604:
 		if jade {
@@ -219,13 +212,63 @@ func (w *World) shinzoLeg(e *entity) string {
 	return ""
 }
 
+// Quote only missing tickets and a necessary deposit. Retry the normal
+// preflight on a copy so money alone cannot bypass the solo risk check.
+func (w *World) shinzoSavingsTarget(e *entity) int {
+	if e.floor != fishingVillage || !e.eventDone(4) || e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) || e.pets == nil || e.inv == nil || !w.canBidToEarn(e) || e.aiActor.resident.shinzoStorage != nil {
+		return 0
+	}
+	cost := 0
+	if e.pets.freeCount() == 0 {
+		cost = petPoolCost(e)
+	}
+	for _, dst := range []int{fishingVillage, 5000} {
+		if _, held := w.playerHeldFeather(e, dst); held != nil {
+			continue
+		}
+		offer := w.playerFeatherOffer(e, dst)
+		if offer.shop == nil {
+			return 0
+		}
+		cost += offer.good.price
+	}
+	target := cost + w.residentProtectedGold(e)
+	if cost == 0 || target <= e.char.Gold || target > maxGold(e.char.Trans) {
+		return 0
+	}
+	probe := *e
+	probe.char.Gold = target
+	if w.shinzoBidLeg(&probe) != shinzoStart {
+		return 0
+	}
+	return target
+}
+
 func (w *World) stepShinzo(e *entity) bool {
 	r := e.aiActor.resident
 	if !w.now().Before(r.intent.Until) || residentSelectedBid(r.intent).Quest != shinzoQuest {
 		return false
 	}
+	if target := residentSelectedBid(r.intent).shinzoSavings; target > 0 {
+		// Savings never authorize a purchase, even if money arrived in the meantime.
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+		if w.shinzoSavingsTarget(e) != target {
+			return false
+		}
+		w.commitResidentGoldGap(e, residentLedgerQuestTitle(shinzoQuest), &scriptShortfall{Kind: shortfallGold, Need: target})
+		// Give the first earning trip a chance before optional equipment shopping.
+		if until := w.now().Add(2 * time.Minute); r.nextGearSupply.Before(until) {
+			r.nextGearSupply = until
+		}
+		return true
+	}
 	id := w.shinzoLeg(e)
 	if id == "" {
+		if bid := residentSelectedBid(r.intent); bid.shinzoStorage != nil && r.shinzoStorage == nil && e.floor == fishingVillage {
+			trip := *bid.shinzoStorage
+			r.shinzoStorage = &trip
+			return w.stepShinzoStorage(e)
+		}
 		return false
 	}
 	if w.advanceShinzo(e, id) {
@@ -249,14 +292,17 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 		w.saveAIActor(e)
 		return true
 	}
-	// Prepare the return ticket before accepting 69. A fresh acceptance
-	// must never look like an older one-way save after a timeout.
+	// Prepare both tickets before the NPC records event 69. After a
+	// restart an accepted quest can no longer distinguish loss from nonpayment.
 	if id == shinzoStart {
-		if _, held := w.playerHeldFeather(e, fishingVillage); held == nil {
-			if w.shinzoLeg(e) != id {
-				return false
+		if w.shinzoLeg(e) != id {
+			return false
+		}
+		for _, target := range []int{fishingVillage, 5000} {
+			if _, held := w.playerHeldFeather(e, target); held != nil {
+				continue
 			}
-			offer := w.playerFeatherOffer(e, fishingVillage)
+			offer := w.playerFeatherOffer(e, target)
 			goal := residentCounter(offer.shop)
 			if !goal.reached(e.x, e.y) {
 				x, y := e.x, e.y
@@ -274,16 +320,28 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 		if w.shinzoLeg(e) != id {
 			return false
 		}
+		if _, held := w.playerHeldFeather(e, 5000); held == nil {
+			key := w.shinzoReentry(e)
+			offer := w.playerFeatherOffer(e, 5000)
+			if key == "" || offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
+				return false
+			}
+			if goal := residentCounter(offer.shop); !goal.reached(e.x, e.y) {
+				w.walkAIResident(e, goal)
+				return true
+			}
+			if !w.buyActivityShopItem(e, offer) {
+				return false
+			}
+			w.awardResidentMilestone(e, key+":ticket", 0)
+			w.saveAIActor(e)
+			return true
+		}
 		r := e.aiActor.resident
-		_, held := w.playerHeldFeather(e, 5000)
-
-		r.shinzoFareUntil = time.Time{}
 		if !w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil) {
 			return false
 		}
-		if held != nil {
-			r.sharedAssist.task.training.budget = 0
-		}
+		r.sharedAssist.task.training.budget = 0
 		return true
 	}
 	if !w.residentSharedAssistProgram(d.program) {
@@ -302,13 +360,16 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 			w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
 			return e.x != x || e.y != y
 		}
+		if e.floor == 30605 && w.assembleShinzo(e, n) {
+			return true
+		}
 		return w.talkShinzo(e, n)
 	}
 	// Rejoin an interrupted walk at the next exit on the current floor.
 	if e.floor != d.program.Floor {
 		for _, s := range d.script.Steps {
 			if s.Floor == e.floor && s.Action == activities.RouteWarp {
-				if id == shinzoExit && e.floor == 300 && (s.To == 5000) != (e.y >= 290) {
+				if id == shinzoExit && e.floor == 300 && (s.To == 30600) != shinzoRearYard(e) {
 					continue
 				}
 				x, y, f := e.x, e.y, e.floor
@@ -345,14 +406,45 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		if w.belowEncounterHP(e, 65) || !w.npcEnemyValid(n) || w.npcEnemyBusy(n) {
 			return false
 		}
-		if why := w.guardAttackRisk(e, n, n.name); why != "" {
+		if why := w.guardAttackRisk(e, n, n.name); why != "" && !w.shinzoFormationReady(e, n) {
 			w.recordAIProfile(e.aiActor, "暂缓挑战", why)
 			return false
 		}
 		step.Target.Action = "battle"
 	}
+	w.runShinzoDialogue(e, n, step)
+	if floor == 30605 {
+		return e.fight != nil
+	}
+	if floor == 2000 && finishing {
+		if !e.eventDone(70) || !w.hasItem(e, 19624) || !hasShinzoMarefia(e) {
+			return false
+		}
+		w.saveAIActor(e)
+		return true
+	}
+	if floor == 2000 && e.eventNow(69) {
+		// Zero points. Remember the prepared trip across restarts so a lost
+		// return ticket cannot make this look like an old one-way save.
+		w.awardResidentMilestone(e, shinzoPrepared, 0)
+		w.saveAIActor(e)
+		return true
+	}
+	if floor == 30600 && w.hasItem(e, 19621) ||
+		floor == 30606 && e.floor == 30601 && !w.hasItem(e, 19621) ||
+		floor == 30602 && (finishing && e.eventDone(69) || !finishing && (w.hasItem(e, 19622) || e.eventNow(70))) ||
+		floor == 30607 && w.hasItem(e, 19623) && !w.hasItem(e, 19622) {
+		w.saveAIActor(e)
+		return true
+	}
+	return false
+}
+
+// The caller verifies the native contact and current quest phase first.
+func (w *World) runShinzoDialogue(e, n *entity, step activities.Step) {
+	floor := e.floor
 	result := e.captureResidentNPC()
-	defer func() { e.window = nil; e.residentNPC = nil }()
+	defer func() { w.dismissWindow(e); e.residentNPC = nil }()
 	w.face(e, n)
 	w.talkNPC(e, n)
 	for range 10 {
@@ -373,32 +465,6 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		}
 		w.npcWindowReply(e.id, n.id, win.seq, button, "")
 	}
-	if floor == 30605 {
-		return e.fight != nil
-	}
-	if floor == 2000 && finishing {
-		if !e.eventDone(70) || !w.hasItem(e, 19624) || !hasShinzoMarefia(e) {
-			return false
-		}
-		w.saveAIActor(e)
-		return true
-	}
-	if floor == 2000 && e.eventNow(69) {
-		// Zero points. Remember the prepared trip across restarts so a lost
-		// return ticket cannot make this look like an old one-way save.
-		w.awardResidentMilestone(e, shinzoPrepared, 0)
-		e.aiActor.resident.shinzoFareUntil = w.now().Add(time.Minute)
-		w.saveAIActor(e)
-		return true
-	}
-	if floor == 30600 && w.hasItem(e, 19621) ||
-		floor == 30606 && e.floor == 30601 && !w.hasItem(e, 19621) ||
-		floor == 30602 && (finishing && e.eventDone(69) || !finishing && (w.hasItem(e, 19622) || e.eventNow(70))) ||
-		floor == 30607 && w.hasItem(e, 19623) && !w.hasItem(e, 19622) {
-		w.saveAIActor(e)
-		return true
-	}
-	return false
 }
 
 func hasShinzoMarefia(e *entity) bool {
@@ -414,4 +480,82 @@ func (w *World) shinzoGrandmaReady(e *entity) bool {
 	return e.eventDone(4) && e.eventDone(69) && e.eventNow(70) && !e.eventDone(70) &&
 		e.pets.freeCount() > 0 && space && !hasShinzoMarefia(e) && !w.hasItem(e, 19624) &&
 		w.residentSharedAssistProgram(w.importedAssistRoutes[shinzoGrandma].program) && w.shinzoContactAt(fishingVillage, shinzoGrandmaContact) != nil
+}
+
+// Only the uncommitted helper's standalone walk may wait for outside aid.
+// Quest holders and planned chains retain their own handback rules.
+func (w *World) shinzoHelperReturning(e *entity, run *residentSharedAssist) bool {
+	if (run.id != shinzoReturn && run.id != shinzoJade) || e == nil || run.entity != e || run.task == nil || e.assistTask != run.task || run.task.training == nil || len(run.task.training.chain) != 0 ||
+		e.party != nil || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" ||
+		e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) ||
+		w.hasItem(e, 19622) || w.hasItem(e, 19623) {
+		return false
+	}
+	switch e.floor {
+	case 30602, 30603, 30604:
+		return true
+	case 30605:
+		return run.id == shinzoReturn
+	case 30607:
+		return run.id == shinzoJade
+	}
+	return false
+}
+
+// Shared route toward Shinzo. After handing in the jade there is no
+// new bead to receive, so the conversation needs no extra bag slot.
+func (w *World) shinzoApproach(e *entity, amulet bool) string {
+	switch e.floor {
+	case 5000:
+		if amulet || w.freeBagSlots(e) > 0 {
+			return shinzoFord
+		}
+	case 300:
+		// Only resume in the corridor between Ford and the cave.
+		if e.x >= 250 && e.x <= 300 && e.y >= 275 && e.y <= 420 {
+			// Map 300 has two disconnected sides of Kui's house.
+			// Reuse one exit step, then choose again in the house.
+			if shinzoRearYard(e) {
+				if amulet {
+					return shinzoGate
+				}
+				return shinzoExit
+			}
+			return shinzoFord
+		}
+	case 30600:
+		if amulet {
+			return shinzoGate
+		}
+		if w.freeBagSlots(e) > 0 {
+			return shinzoFord
+		}
+	case 30606:
+		if amulet {
+			return shinzoGate
+		}
+		return shinzoExit
+	case 30601:
+		if !amulet && (e.eventNow(70) || w.freeBagSlots(e) > 0) {
+			return shinzoFirst
+		}
+	}
+	return ""
+}
+
+// Map 300's cave landing and back door share a small enclosed yard.
+// The village road also extends north of the front door at (266,294).
+func shinzoRearYard(e *entity) bool {
+	return e.floor == 300 && e.x >= 264 && e.x <= 266 && e.y >= 284 && e.y <= 287
+}
+
+// As with a cash shortfall, prefer one market visit over a training trip
+// when existing surplus can cover the whole gap. Never boost a pet sale.
+func (w *World) shinzoSaleCoversFare(e *entity) bool {
+	g := e.aiActor.resident.earnGoal
+	if e.floor != fishingVillage || g == nil || g.For != residentLedgerQuestTitle(shinzoQuest) || w.canBidToEarn(e) {
+		return false
+	}
+	offer, _ := w.residentBestTownSale(e)
+	return offer.shop != nil && offer.shop.floor == e.aiActor.resident.circuit.marketFloor && max(offer.total, offer.batchTotal) >= g.Target-e.char.Gold
 }

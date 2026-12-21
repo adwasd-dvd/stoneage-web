@@ -95,4 +95,17 @@ function harness() {
   assert.equal(h.env.modal.win.id, 5);
   assert.equal(h.env.modal.alt, undefined);
 }
+{ // A subsequent wide NPC message replaces both lists, even after switching.
+  const h = harness();
+  h.receive(join);
+  h.receive(watch);
+  h.frame("npc-swap");
+  h.receive({ id: 9, kind: "widemessage", seq: 15, buttons: 4, text: "items" });
+  assert.equal(h.env.modal.win.id, 9);
+  assert.equal(h.env.modal.alt, undefined);
+  assert.equal(h.sent.length, 0);
+  h.receive(watch);
+  assert.equal(h.env.modal.win.seq, 24);
+  assert.equal(h.env.modal.alt, undefined);
+}
 console.log("battle select menus ok");

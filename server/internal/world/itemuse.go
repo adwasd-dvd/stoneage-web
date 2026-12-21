@@ -517,11 +517,24 @@ func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 // itemWindowReply 处理道具开的窗口（NPC 编号 0）。目前只有技能罐头选技能栏（ITEM_usePetSkillCanned_WindowResult）。
 func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ string) {
 	switch win.seq {
+	case rideQuerySeq:
+		if button&win.buttons != 0 {
+			switch button {
+			case BtnPrev:
+				w.showRideQuery(e, win.ridePage-1)
+			case BtnNext:
+				w.showRideQuery(e, win.ridePage+1)
+			}
+		}
+		return
 	case fiveBrothersRewardSeq, fiveBrothersConfirmSeq:
 		w.answerFiveBrothersReward(e, win, button, data_)
 		return
 	case angelAskSeq:
 		w.answerAngelOffer(e, win.angelOfferID, button)
+		return
+	case partyLeaderSeq:
+		w.answerPartyLeader(e, win, button, data_)
 		return
 	case partySelectSeq:
 		w.partySelectReply(e, win, button, data_)

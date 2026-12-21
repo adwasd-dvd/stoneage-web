@@ -225,7 +225,9 @@ func (w *World) stepGemRestock(e *entity) bool {
 		}
 		r.intent.Until, r.nextIntent = now, now
 		w.saveAIActor(e)
-		w.chooseResidentIntent(e)
+		if w.chooseResidentIntent(e) {
+			return true
+		}
 		bid := residentSelectedBid(r.intent)
 		return bid.Quest == gemsID && w.runResidentScoredAction(e, bid)
 	}

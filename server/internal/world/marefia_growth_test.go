@@ -189,47 +189,58 @@ func levelMarefia(t *testing.T, w *World, g *data.Game, cl *fakeClient, id, temp
 		if level == 79 {
 			break
 		}
-		x, y, d := petTalkSpot(t, g, floor)
-		w.Do(func() {
-			p := w.players[id]
-			// BOTH2..6 can also match a wounded owner or spirit.
-			p.char.HP = w.stats(p).MaxHP
-			w.healPets(p)
-			w.placeOnFloor(p, floor, x, y, d)
-		})
-		cl.take()
-		w.PetDrop(id, 0)
-		var object int
-		w.Do(func() {
-			for _, o := range w.groundAt(floor, x+MOVE[d][0], y+MOVE[d][1]) {
-				if o.ground.pet == pet && w.players[id].visible[o.id] {
-					object = o.id
-				}
+		visitGrowthStation(t, w, g, cl, id, pet, level, floor)
+	}
+}
+
+// Stage arrival and clinic recovery. Unlock only through the normal pet dialogue.
+func visitGrowthStation(t *testing.T, w *World, g *data.Game, cl *fakeClient, id int, pet *Pet, level, floor int) {
+	t.Helper()
+	x, y, d := petTalkSpot(t, g, floor)
+	w.Do(func() {
+		p := w.players[id]
+		// BOTH2..6 can also match a wounded owner or spirit.
+		p.char.HP = w.stats(p).MaxHP
+		w.healPets(p)
+		w.placeOnFloor(p, floor, x, y, d)
+	})
+	talkAtGrowthStation(t, w, cl, id, pet, level, floor, x, y, d)
+}
+
+func talkAtGrowthStation(t *testing.T, w *World, cl *fakeClient, id int, pet *Pet, level, floor, x, y, d int) {
+	t.Helper()
+	cl.take()
+	w.PetDrop(id, 0)
+	var object int
+	w.Do(func() {
+		for _, o := range w.groundAt(floor, x+MOVE[d][0], y+MOVE[d][1]) {
+			if o.ground.pet == pet && w.players[id].visible[o.id] {
+				object = o.id
 			}
-		})
-		if object == 0 {
-			t.Fatalf("no visible dropped spirit at %d on %d: %s", level, floor, fmtMsgs(cl.take()))
 		}
-		cl.take()
-		w.Talk(id, object)
-		win, ok := find[*proto.NpcWindow](cl.take())
-		if !ok || win.ID != object || win.Buttons != BtnOK {
-			t.Fatalf("no pet dialogue at %d on %d", level, floor)
+	})
+	if object == 0 {
+		t.Fatalf("no visible dropped spirit at %d on %d: %s", level, floor, fmtMsgs(cl.take()))
+	}
+	cl.take()
+	w.Talk(id, object)
+	win, ok := find[*proto.NpcWindow](cl.take())
+	if !ok || win.ID != object || win.Buttons != BtnOK {
+		t.Fatalf("no pet dialogue at %d on %d", level, floor)
+	}
+	w.NpcWindowReply(id, object, win.Seq, BtnOK, "")
+	w.PickUp(id, d)
+	w.Do(func() {
+		p := w.players[id]
+		if p.pets.Pets[0] != pet || pet.Owner != p.char.ID || pet.LimitLevel != min(level+5, 79) {
+			t.Errorf("failed pickup or cap at %d on %d (cap %d): %q", level, floor, pet.LimitLevel, win.Text)
 		}
-		w.NpcWindowReply(id, object, win.Seq, BtnOK, "")
-		w.PickUp(id, d)
-		w.Do(func() {
-			p := w.players[id]
-			if p.pets.Pets[0] != pet || pet.Owner != p.char.ID || pet.LimitLevel != min(level+5, 79) {
-				t.Errorf("failed pickup or cap at %d on %d (cap %d): %q", level, floor, pet.LimitLevel, win.Text)
-			}
-			if level == 65 && w.countItem(p, 19688) != 3 {
-				t.Error("missing three flowers")
-			}
-		})
-		if t.Failed() {
-			t.FailNow()
+		if level == 65 && w.countItem(p, 19688) != 3 {
+			t.Error("missing three flowers")
 		}
+	})
+	if t.Failed() {
+		t.FailNow()
 	}
 }
 

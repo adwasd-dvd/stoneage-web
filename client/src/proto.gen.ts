@@ -10,6 +10,7 @@ export interface CharSummary { id: number; name: string; sprite: number; face: n
 export interface LineInfo { id: number; name: string; online: number; }
 export interface ServerGroup { name: string; lines: LineInfo[]; }
 export interface ObjInfo { transport: boolean; blocksWalk: boolean; id: number; kind: string; name: string; sprite: number; x: number; y: number; dir: number; level: number; leader: boolean; battle: number; help: boolean; action: number; family: string; trade: boolean; vendor: string; mind: number; nameColor: number; }
+export interface LandingView { x1: number; y1: number; x2: number; y2: number; tiles: number[]; objs: number[]; walk: string; }
 export interface NpcPos { name: string; x: number; y: number; }
 export interface VendorEntry { index: number; kind: number; slot: number; price: number; name: string; pile: number; image: number; level: number; sprite: number; }
 export interface BattleFighter { slot: number; name: string; sprite: number; level: number; hp: number; maxHp: number; mp: number; maxMp: number; rideName: string; rideLevel: number; rideHp: number; rideMaxHp: number; fallSprite: number; boundary: number; pet?: boolean; captureDenied: boolean; ranged: boolean; }
@@ -22,7 +23,7 @@ export interface ProfessionBattleSkill { slot: number; name: string; mp: number;
 export interface BattleSelfState { mp: number; professionCharging?: boolean; petForgotten?: number; }
 export interface ShopItem { name: string; level: number; price: number; image: number; info: string; sealed: boolean; slot: number; pile: number; fame: number; }
 export interface PetSkill { slot: number; id: number; name: string; memo: string; field: number; target: number; func: string; option: string; }
-export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; fused?: boolean; egg?: PetEgg; marefia?: boolean; feedGuard?: string; }
+export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; fused?: boolean; egg?: PetEgg; marefia?: boolean; feedGuard?: string; rideLocked?: boolean; }
 export interface PetEgg { feeds: number; wait: number; nutrient: number[]; }
 export interface PetExt { rank: number; getLevel: number; enemyId: number; alloc: number[]; std: number[]; grow: number[]; real: number[]; init: number[]; resist: number[]; critical: number; counter: number; rare: number; vai: number; magic: number[]; }
 export interface GmItem { cmd: string; name: string; group: string; args: string[]; kinds: string[]; defaults: string[]; hint: string; }
@@ -36,7 +37,7 @@ export interface C2SAssistPlanReq { t: "AssistPlanReq"; parts: string[]; action:
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; checkSeq: number; }
 export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
 export interface C2SAssistHelp { t: "AssistHelp"; pauseId: string; previewId: string; }
-export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; }
+export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; }
 export interface C2SSetFlags { t: "SetFlags"; flags: number; }
 export interface C2SCardExchange { t: "CardExchange"; }
 export interface C2SCardDelete { t: "CardDelete"; index: number; }
@@ -48,6 +49,7 @@ export interface C2SMind { t: "Mind"; icon: number; }
 export interface C2STrade { t: "Trade"; cmd: string; slot: number; amount: number; }
 export interface C2SParty { t: "Party"; request: number; }
 export interface C2SPartyKick { t: "PartyKick"; slot: number; }
+export interface C2SPartyLeader { t: "PartyLeader"; }
 export interface C2SVendor { t: "Vendor"; cmd: string; title: string; kinds: number[]; slots: number[]; prices: number[]; }
 export interface C2SBattleHelp { t: "BattleHelp"; on: boolean; }
 export interface C2SStopStayEncounter { t: "StopStayEncounter"; }
@@ -79,6 +81,7 @@ export interface C2SPetState { t: "PetState"; slot: number; state: string; }
 export interface C2SPetRename { t: "PetRename"; slot: number; name: string; }
 export interface C2SPetDrop { t: "PetDrop"; slot: number; }
 export interface C2SPetRide { t: "PetRide"; slot: number; }
+export interface C2SRideQuery { t: "RideQuery"; }
 export interface C2SItemMove { t: "ItemMove"; from: number; to: number; guard?: string; }
 export interface C2SPetItemEquip { t: "PetItemEquip"; pet: number; from: number; to: number; }
 export interface C2SPetSkillUse { t: "PetSkillUse"; pet: number; skill: number; data: string; }
@@ -96,13 +99,13 @@ export interface C2SGmListReq { t: "GmListReq"; kind: string; }
 export interface C2SQuestReq { t: "QuestReq"; }
 export interface C2SGmDetailReq { t: "GmDetailReq"; kind: string; id: number; }
 export interface C2SLogout { t: "Logout"; }
-export type C2S = C2SAssistConfig | C2SAssistPlanReq | C2SAssistCatalogReq | C2SAssistPartyRecruit | C2SAssistHelp | C2SAssistTaskControl | C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SStopStayEncounter | C2SBattleDone | C2SBattleDoneSupport | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SProfessionFieldUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SGmDetailReq | C2SLogout;
+export type C2S = C2SAssistConfig | C2SAssistPlanReq | C2SAssistCatalogReq | C2SAssistPartyRecruit | C2SAssistHelp | C2SAssistTaskControl | C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2STrade | C2SParty | C2SPartyKick | C2SPartyLeader | C2SVendor | C2SBattleHelp | C2SStopStayEncounter | C2SBattleDone | C2SBattleDoneSupport | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SRideQuery | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SProfessionFieldUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SGmDetailReq | C2SLogout;
 export type C2SType = C2S["t"];
 
 export interface S2CAssistPlanResult { t: "AssistPlanResult"; parts: string[]; preview: AssistScript; gap: string; started: boolean; checkSeq: number; }
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; handoffs: AssistHandoff[]; checkSeq: number; }
 export interface S2CAssistHelpStatus { t: "AssistHelpStatus"; pauseId: string; state: string; detail: string; previewId: string; }
-export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; protectPoint: boolean; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; }
+export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; protectPoint: boolean; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; guardToken?: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
 export interface S2CAssistEncounterRecovery { t: "AssistEncounterRecovery"; paused: boolean; reason: string; }
 export interface S2CAssistPartyRecruitStatus { t: "AssistPartyRecruitStatus"; state: string; purpose: string; requested: number; coming: number; joined: number; detail: string; aidResidentId: number; tier: number; levelMin: number; levelMax: number; woken: number; sparring: number; }
@@ -148,8 +151,8 @@ export interface S2CLineSelected { t: "LineSelected"; id: number; name: string; 
 export interface S2CCharListResult { t: "CharListResult"; chars: CharSummary[]; maxChars: number; }
 export interface S2CCharCreateResult { t: "CharCreateResult"; ok: boolean; message: string; id: number; }
 export interface S2CSelf { t: "Self"; id: number; name: string; sprite: number; }
-export interface S2CStatus { t: "Status"; name: string; face: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; mp: number; maxMp: number; atk: number; def: number; agi: number; charm: number; dp: number; vital: number; str: number; tgh: number; dex: number; attrs: number[]; hometown: number; trans: number; nameColor: number; points: number; detail: string[]; professionFieldSkills?: ProfessionFieldSkill[]; }
-export interface S2CEnterFloor { t: "EnterFloor"; floor: number; name: string; palette: number; width: number; height: number; x: number; y: number; dir: number; step: number; mapVer: string; }
+export interface S2CStatus { t: "Status"; name: string; face: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; mp: number; maxMp: number; atk: number; def: number; agi: number; charm: number; dp: number; vital: number; str: number; tgh: number; dex: number; attrs: number[]; hometown: number; trans: number; nameColor: number; points: number; detail: string[]; professionFieldSkills?: ProfessionFieldSkill[]; materialExp?: number[]; }
+export interface S2CEnterFloor { t: "EnterFloor"; floor: number; name: string; palette: number; width: number; height: number; x: number; y: number; dir: number; step: number; mapVer: string; landing?: LandingView; }
 export interface S2CMapData { t: "MapData"; floor: number; x1: number; y1: number; x2: number; y2: number; tiles: number[]; objs: number[]; walk: string; ver: string; }
 export interface S2CNpcList { t: "NpcList"; floor: number; npcs: NpcPos[]; }
 export interface S2CPosCorrect { t: "PosCorrect"; x: number; y: number; dir: number; }
@@ -164,7 +167,7 @@ export interface S2CShopWindow { t: "ShopWindow"; id: number; seq: number; mode:
 export interface S2CChatMsg { t: "ChatMsg"; channel: string; fromId: number; from: string; text: string; color: number; }
 export interface S2CPong { t: "Pong"; seq: number; serverTime: number; }
 export interface S2CStayEncounterState { t: "StayEncounterState"; active: boolean; }
-export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; battleMode: number; professionSkills?: ProfessionBattleSkill[]; wild: boolean; assistEscape: boolean; assistTraining: boolean; assistCapture: string; stayEncounter?: boolean; assistTravel?: boolean; noEscape?: boolean; }
+export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; battleMode: number; professionSkills?: ProfessionBattleSkill[]; wild: boolean; assistEscape: boolean; assistTraining: boolean; assistCapture: string; stayEncounter?: boolean; assistTravel?: boolean; noEscape?: boolean; assistGuard?: boolean; }
 export interface S2CBattleTurn { t: "BattleTurn"; turn: number; events: BattleEvent[]; self?: BattleSelfState; }
 export interface S2CBattleEnd { t: "BattleEnd"; result: string; exp: number; levelUp: number; level: number; items: string[]; pets: PetResult[]; seq: number; }
 export interface S2CPets { t: "Pets"; battle: number; ride: number; pets: PetInfo[]; }
@@ -184,6 +187,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   LineInfo: [["id","i"],["name","s"],["online","i"]],
   ServerGroup: [["name","s"],["lines","A:LineInfo"]],
   ObjInfo: [["transport","b"],["blocksWalk","b"],["id","i"],["kind","s"],["name","s"],["sprite","i"],["x","i"],["y","i"],["dir","i"],["level","i"],["leader","b"],["battle","i"],["help","b"],["action","i"],["family","s"],["trade","b"],["vendor","s"],["mind","i"],["nameColor","i"]],
+  LandingView: [["x1","i"],["y1","i"],["x2","i"],["y2","i"],["tiles","a"],["objs","a"],["walk","s"]],
   NpcPos: [["name","s"],["x","i"],["y","i"]],
   VendorEntry: [["index","i"],["kind","i"],["slot","i"],["price","i"],["name","s"],["pile","i"],["image","i"],["level","i"],["sprite","i"]],
   BattleFighter: [["slot","i"],["name","s"],["sprite","i"],["level","i"],["hp","i"],["maxHp","i"],["mp","i"],["maxMp","i"],["rideName","s"],["rideLevel","i"],["rideHp","i"],["rideMaxHp","i"],["fallSprite","i"],["boundary","i"],["captureDenied","b"],["ranged","b"]],

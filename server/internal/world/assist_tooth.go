@@ -40,23 +40,6 @@ func toothGuardian(n *entity) bool {
 		slices.Equal(enemyNo(arg, 64), toothBattle.foes)
 }
 
-// Match the native party warp, which also carries noncombatants. Check
-// both floors so a follower already on the landing tile cannot get credit.
-func toothTravelers(p, n *entity) []*entity {
-	if p.floor != 30007 || !toothGuardian(n) {
-		return nil
-	}
-	travelers := []*entity{p}
-	if p.isLeader() {
-		for _, m := range p.party.slots[1:] {
-			if m != nil && m.floor == 30007 && m.fight == nil {
-				travelers = append(travelers, m)
-			}
-		}
-	}
-	return travelers
-}
-
 // Only the native win callback can consume the obsolete walk, pause and
 // two exit instructions. Keep a paused player paused until they resume.
 func finishToothGuard(e *entity) {

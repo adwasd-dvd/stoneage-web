@@ -74,11 +74,18 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
+	forumRefresh   *forumPriceRefresh
 	fundSearches   int
 	nextFundSearch time.Time
 	freightFunded  bool
 	earnStartUntil time.Time // selected script awaiting its first purchase
-	earnQuest      string    // native quest that requested this script, valid only during the savings window
+	huntRechecked  bool
+	lastHuntGap    int               // Unfunded at expiry, only for this block in this life.
+	modelFare      *residentEarnGoal // Identifies one model-selected trip, never saved.
+	fareEvidence   ledgerFareEvidence
+	modelFunded    bool
+	modelEarned    bool   // First positive credit on this trip, never saved.
+	earnQuest      string // native quest that requested this script, valid only during the savings window
 	materialRetry  *arrivalRetry
 	materialTrip   string
 	checkpoint     *residentItemCheckpoint
@@ -111,13 +118,15 @@ type residentWorkBlock struct {
 // residentWorkFiller is the short goal that closes a block's gap. Frame is
 // the 补缺 frame: the original goal the resident returns to.
 type residentWorkFiller struct {
-	Entry   int               `json:"entry"`
-	Key     string            `json:"key"`
-	Bid     residentBid       `json:"bid"`
-	Frame   residentWorkFrame `json:"frame"`
-	Until   time.Time         `json:"until"`
-	Tries   int               `json:"tries,omitempty"`
-	NextTry time.Time         `json:"nextTry,omitzero"`
+	reselected *residentEarnGoal // fresh native dispatch after forage expired, never persisted
+	startGold  int               // session only, like the native quest savings window
+	Entry      int               `json:"entry"`
+	Key        string            `json:"key"`
+	Bid        residentBid       `json:"bid"`
+	Frame      residentWorkFrame `json:"frame"`
+	Until      time.Time         `json:"until"`
+	Tries      int               `json:"tries,omitempty"`
+	NextTry    time.Time         `json:"nextTry,omitzero"`
 }
 
 // residentWorkNeed is what closes a gold or item gap.
@@ -362,10 +371,13 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
+	b.lastHuntGap, b.huntRechecked = 0, false
+	b.modelFare, b.modelFunded, b.modelEarned, b.fareEvidence = nil, false, false, ledgerFareEvidence{}
 	b.earnStartUntil, b.earnQuest = time.Time{}, ""
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded = false
 	b.checkpoint, b.materialRetry = nil, nil
+	b.forumRefresh = nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
 	b.Reason, b.Detail, b.At, b.RetryAfter, b.Released = reason, detail, now, now.Add(wait), time.Time{}
@@ -386,10 +398,12 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		}
 		if res := l.Resume; res != nil && res.Key == key {
 			// The work came back blocked; it is not waiting to be resumed.
+			stats.ResumeMisses.Blocked++
 			stats.ResumeFailed++
 			l.Resume = nil
 		}
 		if i := slices.IndexFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == key }); i >= 0 {
+			stats.ResumeMisses.Blocked++
 			stats.ResumeFailed++
 			l.ResumeNext = slices.Delete(l.ResumeNext, i, i+1)
 		}
@@ -433,6 +447,11 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 		}
 	}
 	if !closed {
+		// This single counter visit cannot be funded by unrelated income
+		// after a timeout. Do not rebuild a resume from the released block.
+		if f.Bid.fareSale {
+			b.earnStartUntil, b.earnQuest = time.Time{}, ""
+		}
 		return
 	}
 	stats.FillersClosed++
@@ -466,6 +485,15 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 					program == nil || program != w.aiActors.scripts[bid.Script] || w.residentWorkBlocked(e, bid) {
 					return
 				}
+				if b.modelFunded {
+					res.modelHunt, res.fareEvidence = b.modelFare, b.fareEvidence
+				} else if g := r.gateFare; g != nil && r.circuit != nil && e.floor == r.circuit.marketFloor &&
+					now.Before(r.gateForageUntil) && g.For == residentLedgerQuestTitle(b.earnQuest) &&
+					g.Target == b.NeedGold && g.Until.Equal(b.earnStartUntil) && e.char.Gold >= g.Target {
+					// Preserve the original trip across the market exit. A quick
+					// sale can finish before the failed departure cooldown.
+					res.marketFare = g
+				}
 				res.Key, res.Bid = residentBidWorkKey(bid), bid
 				if b.earnStartUntil.Before(res.Deadline) {
 					res.Deadline = b.earnStartUntil
@@ -494,8 +522,10 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 		stats.FreightFunding.Queued++
 	}
 	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("缺口已补上，回到%s", frame.Title))
-	if l.Resume != nil {
+	// An expired head may already be settled before this observation releases gaps.
+	if l.Resume != nil || len(l.ResumeNext) > 0 {
 		if len(l.ResumeNext) >= residentLedgerStackDepth {
+			stats.ResumeMisses.QueueFull++
 			w.failResidentWorkResume(l, l.ResumeNext[0], "接回排队过多")
 			l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
 		}
@@ -528,10 +558,13 @@ func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now 
 	res := l.ResumeNext[0]
 	l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
 	if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
+		w.aiActors.workLedgerStats.ResumeMisses.Closed++
 		w.aiActors.workLedgerStats.ResumeFailed++
 		return
 	}
 	if w.staleFundedActivity(&res, now) {
+		w.aiActors.workLedgerStats.ResumeMisses.stale(&res, now)
+		w.recordStaleResume(e, &res, now)
 		w.failResidentWorkResume(l, res, "筹款任务已变更或接回超时")
 		return
 	}
@@ -609,6 +642,30 @@ func (b *residentWorkBlock) searchDue(g *residentEarnGoal, now time.Time) bool {
 		g.Until.Equal(b.earnStartUntil) && now.Before(g.Until)
 }
 
+// A sale on the way home can cross the fare target just before the nurse
+// takes payment. Only release a funded quest if the scheduled treatment
+// still leaves enough. This neither spends money nor extends either timer.
+func (w *World) residentGapReadyForRelease(e *entity, b *residentWorkBlock, now time.Time) bool {
+	if !w.residentWorkGapClosed(e, b) {
+		return false
+	}
+	r := e.aiActor.resident
+	if b.Reason != residentBlockGold || b.earnQuest == "" || !now.Before(b.earnStartUntil) ||
+		w.residentLedgerMode() != residentLedgerOn || !r.returning || r.clinicVisited || r.circuit == nil {
+		return true
+	}
+	for _, n := range w.floors[r.circuit.clinicFloor] {
+		if n.npc == nil || n.npc.Function != "WindowHealer" {
+			continue
+		}
+		hp, mp := w.residentClinicTreatment(e, n)
+		if (hp || mp) && e.char.Gold-healerCost(e, n, hp, mp) < b.NeedGold {
+			return false
+		}
+	}
+	return true
+}
+
 // releaseResidentWorkBlocks runs from observeResidentWorkLedger: it ends
 // blocks whose retry time came or whose gap closed, forgets old ones, notes a
 // switch to other work, and starts or keeps up fillers (mode on).
@@ -631,7 +688,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			// A ten-minute retry releases the block, not the longer savings
 			// goal. Observe late funding without extending the block or
 			// settling its filler and statistics a second time.
-			if now.Before(b.earnStartUntil) && w.residentWorkGapClosed(e, b) && w.residentLedgerMode() == residentLedgerOn {
+			if now.Before(b.earnStartUntil) && w.residentGapReadyForRelease(e, b, now) && w.residentLedgerMode() == residentLedgerOn {
 				if l.find(residentTierShort, b.Key) == nil && w.aiActors.scripts[b.Bid.Script] != nil {
 					frame := residentWorkFrame{Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
 					w.queueResidentGapResume(e, l, frame, now, b.Reason)
@@ -646,7 +703,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			i++
 			continue
 		}
-		if closed := w.residentWorkGapClosed(e, b); closed || !now.Before(b.RetryAfter) {
+		if closed := w.residentGapReadyForRelease(e, b, now); closed || !now.Before(b.RetryAfter) {
 			// Loot can be visible a tick before the gathering interpreter
 			// finishes. Bind the resume to the cooldown installed at settlement.
 			if closed && b.Filler != nil && r.script != nil && r.script.arrival != nil && r.script.arrival.item != 0 && b.Filler.Bid.Script == r.script.entryID {
@@ -676,7 +733,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 		i++
 	}
 	var pending []string
-	var active *residentWorkBlock
+	var active, reselected *residentWorkBlock
 	for i := range l.Blocked {
 		b := &l.Blocked[i]
 		if !b.blocked(now) {
@@ -704,6 +761,12 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			if active == nil {
 				active = b
 			}
+		case b.Filler != nil && b.Filler.reselected != nil:
+			// Do not carry a one-off selection across a busy observation.
+			if b.Filler.reselected == r.earnGoal {
+				reselected = b
+			}
+			b.Filler.reselected = nil
 		case b.searchDue(r.earnGoal, now) && !residentLedgerSelfResuming(b.Key) && !residentBlockRecordOnly(b.Reason):
 			pending = append(pending, b.Key)
 		}
@@ -715,12 +778,24 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 		l.Resume != nil && now.Before(l.Resume.Deadline) || len(l.ResumeNext) > 0 {
 		return
 	}
-	if f := active.fillerDue(r, now); f {
+	if active.fillerDue(r, now) {
+		w.reconsiderForageFunding(e, active, now)
 		w.applyResidentWorkFiller(e, active, now)
 		return
 	}
 	if active != nil {
 		return
+	}
+	// A long block can outlive its ten-minute earning action. Only a new
+	// selected dispatch can replace that expired hunt, never a reload.
+	if b := reselected; b != nil {
+		f := b.Filler
+		if f.Frame.Resumable && now.Add(residentBlockFillerWindow).Before(b.RetryAfter) {
+			if bid := w.forageFreightBid(e, b, now, true); bid.Goal != "" {
+				w.bookWorkFiller(e, l, b, now, bid)
+				return
+			}
+		}
 	}
 	// Filling scores the actions, which may book new blocks and move
 	// l.Blocked; each block is found again by key.
@@ -787,7 +862,11 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 		if b.NeedGold <= 0 {
 			return false
 		}
-		pick("forage", "freight", "market")
+		if w.heroFareSaleReady(e, b) {
+			bid = residentBid{Goal: "market", fareSale: true}
+		} else {
+			pick("forage", "freight", "market")
+		}
 		if bid.Goal == "" && w.residentForageAvailable(e, w.residentDecisionState(e).HP) {
 			bid = residentBid{Goal: "forage"}
 			if w.residentForageScriptReady(e) {
@@ -837,22 +916,156 @@ func (w *World) bookWorkFiller(e *entity, l *residentWorkLedger, b *residentWork
 		Title:  fmt.Sprintf("补缺：%s（为了%s）", residentBlockReasonNames[b.Reason], b.Title),
 		Wishes: residentWorkWishes(bid.Goal, false, ""), Parent: parent, Bid: &fillBid,
 		Status: residentWorkActive, Created: now, Touched: now}, stats)
-	b.Filler = &residentWorkFiller{Entry: y.ID, Key: key, Bid: bid, Frame: frame, Until: now.Add(residentBlockFillerWindow)}
+	b.Filler = &residentWorkFiller{startGold: e.char.Gold, Entry: y.ID, Key: key, Bid: bid, Frame: frame, Until: now.Add(residentBlockFillerWindow)}
 	stats.Fillers++
 	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
+	if bid.fareSale {
+		// Neither a retry nor a reload may turn this into an ordinary market
+		// order. Only the final native receipt can arm the original frame.
+		b.Filler.Until = now.Add(residentLedgerResumeIntent)
+		if b.earnStartUntil.Before(b.Filler.Until) {
+			b.Filler.Until = b.earnStartUntil
+		}
+		b.Filler.Frame.Resumable = false
+	}
 	w.applyResidentWorkFiller(e, b, now)
+}
+
+// A closed depot may reopen between attempts. Compare actual wallet growth
+// (including treatment) with a complete round trip, not gross cargo receipts.
+// Replace only the earning action; the original frame and retry budget survive.
+func (w *World) reconsiderForageFunding(e *entity, b *residentWorkBlock, now time.Time) {
+	bid := w.forageFreightBid(e, b, now, false)
+	if bid.Goal == "" {
+		return
+	}
+	f := b.Filler
+	r := e.aiActor.resident
+	// A village sale renews the hunt even if the proceeds are tiny.
+	// Release the exact trip only after its replacement has passed all
+	// checks. Later freight receipts must not be credited to the hunt.
+	if now.Before(r.gateForageUntil) && r.gateFare != nil && r.gateFare == b.modelFare {
+		r.gateFare, r.gateForageUntil = nil, time.Time{}
+		b.modelFare, b.modelEarned, b.fareEvidence = nil, false, ledgerFareEvidence{}
+	}
+	y := r.workLedger.entry(f.Entry)
+	f.Bid, f.Key = bid, residentBidWorkKey(bid)
+	y.Bid, y.Wishes, y.Touched = &bid, residentWorkWishes(bid.Goal, false, ""), now
+	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
+}
+
+func (w *World) forageFreightBid(e *entity, b *residentWorkBlock, now time.Time, reselected bool) residentBid {
+	f, r := b.Filler, e.aiActor.resident
+	if f.Bid.Goal != "forage" || w.residentFareBlock(e) != b || e.floor != fishingVillage ||
+		r.stockTrip != nil || r.trainingRoute != nil || r.nativeRouteID != "" || r.freightAccount.ReturnClerk != 0 ||
+		!w.residentFreightScriptReady(e) {
+		return residentBid{}
+	}
+	// A paid leg can be compared at the next scheduled village retry.
+	// Leave an untried hunt, pending unloading and a new order alone.
+	if now.Before(r.gateForageUntil) && (reselected || r.packedForage != nil || r.gateSaleStopped || !b.filling(now) || !b.modelEarned || b.modelFunded ||
+		r.gateFare == nil || r.gateFare != b.modelFare || !w.gateFareMatches(e, r.gateFare) || w.gateSaleDue(e)) {
+		return residentBid{}
+	}
+	y := r.workLedger.entry(f.Entry)
+	if y == nil || residentWorkClosed(y.Status) {
+		return residentBid{}
+	}
+	home, away, back := w.residentWorkOffer(e, true)
+	if home == nil || back {
+		return residentBid{}
+	}
+	plan, _, _ := w.residentFreightShuttlePlan(e, home, away)
+	gap := b.NeedGold - e.char.Gold
+	elapsed := int(now.Sub(f.Frame.At).Seconds())
+	seconds := plan.legs * residentFreightFlightSeconds
+	returnSeconds := residentFreightFlightSeconds
+	if plan.legs == 0 {
+		_, plan.net, seconds = w.residentFreightReturnQuote(e, home, away)
+		if seconds == 0 && !reselected && now.Before(r.gateForageUntil) && home == &fishingFreight && away == &samugirFreight &&
+			r.recentFreightLeg > 0 && !now.Before(r.recentFreightAt) && now.Sub(r.recentFreightAt) < saDay*time.Second &&
+			r.credit.FreightStake == 0 && w.residentFreightFeatherSlot(e, home) < 0 && w.residentFreightFeatherSlot(e, away) < 0 {
+			// Use only the current load and cash for both quotes. Do not count
+			// outbound earnings towards the return deposit or spend a feather.
+			_, out, _ := w.residentFreightLoad(e, w.freightClerk(home), away)
+			_, back, _ := w.residentFreightLoad(e, w.freightClerk(away), home)
+			_, _, outMargin := w.residentFreightQuote(w.freightClerk(home), away)
+			_, _, backMargin := w.residentFreightQuote(w.freightClerk(away), home)
+			if out > 0 && back > 0 && out*outMargin+back*backMargin <= maxGold(e.char.Trans)-1-e.char.Gold {
+				plan.net = out*outMargin + back*backMargin
+				returnSeconds = int(max(4*time.Minute, r.recentFreightLeg) / time.Second)
+				seconds = 2 * returnSeconds
+			}
+		}
+	}
+	// A live hunt has a measured alternative. A partial round trip
+	// can still beat it, but a restored order has no opening balance
+	// and must cover the entire gap as before.
+	if plan.net <= 0 || reselected && plan.net < gap || seconds <= 0 || elapsed <= 0 {
+		return residentBid{}
+	}
+	// An open departure desk is not enough: arriving after morning
+	// strands the deposit and cargo until the next game day.
+	if plan.legs == 0 {
+		for _, stop := range []*residentFreightStop{away, home} {
+			door, ok := w.freightEntrance(stop)
+			arrival := seconds
+			if stop == away {
+				arrival -= returnSeconds
+			}
+			// Morning lasts longer than the pickup window. Both ends
+			// must fit, even if the clerk takes the entire window.
+			first := now.Add(time.Duration(arrival) * time.Second)
+			last := first.Add(residentFreightPickupWindow)
+			if !ok || door.Period == "M" && (lsSection(saHourAt(first)) != 1 || lsSection(saHourAt(last)) != 1) {
+				return residentBid{}
+			}
+		}
+	}
+	duration := time.Duration(seconds)*time.Second + residentFreightPickupWindow
+	bid := residentBid{Goal: "freight", Script: residentFreightScript.ID, Rate: 1}
+	// An expired hunt has no reliable opening balance after reload.
+	if !reselected {
+		gain := e.char.Gold - f.startGold
+		if int64(gain)*int64(duration/time.Second) >= int64(min(plan.net, gap))*int64(elapsed) {
+			return residentBid{}
+		}
+		if plan.net < gap {
+			bid.Reason = fmt.Sprintf("为%s改跑往返货运，预计净赚 %d 石币，结算后还需筹约 %d 石币", b.Title, plan.net, gap-plan.net)
+		} else {
+			bid.Reason = fmt.Sprintf("筹款期间净增 %d 石币，改跑往返货运，预计净赚 %d 石币后继续%s", gain, plan.net, b.Title)
+		}
+	}
+	if !now.Add(duration).Before(b.earnStartUntil) {
+		return residentBid{}
+	}
+	if w.residentWorkBlocked(e, bid) {
+		return residentBid{}
+	}
+	return bid
 }
 
 func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now time.Time) {
 	f := b.Filler
 	f.Tries++
 	f.NextTry = now.Add(residentBlockFillerGap)
+	if f.Bid.fareSale {
+		f.NextTry = f.Until
+	}
 	ranking := &[13]residentBid{f.Bid}
 	if f.Bid.Goal == "freight" && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) {
 		ranking[0].freightFiller = f
 	}
 	if w.setResidentIntentRanking(e, f.Bid.Goal, f.Bid.Reason, ranking, nil) {
-		e.aiActor.resident.intent.Until = now.Add(residentLedgerResumeIntent)
+		r := e.aiActor.resident
+		r.intent.Until = now.Add(residentLedgerResumeIntent)
+		if f.Bid.fareSale {
+			r.intent.Until = f.Until
+			r.gateFare = w.gateFareSnapshot(e)
+			r.gateForageUntil = f.Until
+			r.gateSaleStopped = false
+			r.gateBatch = &residentFareBatch{fare: r.gateFare, goal: r.earnGoal, key: b.Key, at: b.At, balance: e.char.Gold, direct: ranking}
+		}
 	}
 }
 
@@ -927,13 +1140,38 @@ func (w *World) deferBlockedResidentBids(e *entity, ranking *[13]residentBid) {
 // return to a program that has not started. Native quests book the price
 // against the script but must return through the quest's normal checks.
 func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, title string, gap *scriptShortfall) {
+	intent := e.aiActor.resident.intent
+	if w.now().Before(intent.Until) {
+		w.rememberSelectedFare(e, residentSelectedBid(intent), p, quest, title, gap)
+	}
+}
+
+// The village decision can quote all three tickets before accepting Shinku.
+// Only a fresh, unbooked shortfall belongs to this dispatch. Existing orders
+// and interrupted scripts retain their own authorization and retry windows.
+func (w *World) rememberShinkuDecisionFare(e *entity, bid residentBid, before *residentEarnGoal) {
+	r := e.aiActor.resident
+	g, l := r.earnGoal, r.workLedger
+	if bid.Goal != "quest" || bid.Quest != "shinku-cave" || e.floor != fishingVillage || e.eventNow(40) || e.eventDone(40) ||
+		w.residentLedgerMode() != residentLedgerOn || l == nil || r.script != nil || r.sharedAssist != nil ||
+		g == nil || g == before || g.For != residentLedgerQuestTitle(bid.Quest) || g.Target <= e.char.Gold || !w.now().Before(g.Until) {
+		return
+	}
+	p := w.aiActors.activityScripts[bid.Quest]
+	key := "script:" + bid.Script
+	if p == nil || p != w.aiActors.scripts[bid.Script] || l.block(key) != nil || l.find(residentTierShort, key) != nil {
+		return
+	}
+	w.rememberSelectedFare(e, bid, p, bid.Quest, g.For, &scriptShortfall{Kind: shortfallGold, Need: g.Target, Detail: g.For + "：出发资金不足"})
+}
+
+func (w *World) rememberSelectedFare(e *entity, bid residentBid, p *activities.Script, quest, title string, gap *scriptShortfall) {
 	r, now := e.aiActor.resident, w.now()
 	l, goal := r.workLedger, r.earnGoal
 	if gap.Kind != shortfallGold || l == nil || w.residentLedgerMode() == residentLedgerOff || l.fromPreviousLife(e) ||
-		!now.Before(r.intent.Until) || goal == nil || goal.For != title || goal.Target != gap.Need {
+		goal == nil || goal.For != title || goal.Target != gap.Need {
 		return
 	}
-	bid := residentSelectedBid(r.intent)
 	if quest == "" {
 		if bid.Goal != "script" || bid.Script != p.ID {
 			return
@@ -949,8 +1187,34 @@ func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, titl
 		// the interpreter's normal script preflight.
 		b = w.blockResidentWork(e, key, residentBlockGold, gap.Detail, residentWorkNeed{Gold: gap.Need})
 	}
-	if w.residentLedgerMode() == residentLedgerOn && b != nil && b.Reason == residentBlockGold && b.NeedGold == gap.Need {
-		b.earnStartUntil, b.earnQuest = goal.Until, quest
+	if w.residentLedgerMode() != residentLedgerOn || b == nil || b.Reason != residentBlockGold {
+		return
+	}
+	if b.NeedGold != gap.Need {
+		// A saved preflight block retains the old fare but loses its
+		// session-only binding. Only a fresh native dispatch can replace
+		// that estimate. Never restart its backoff or an active trip.
+		f := b.Filler
+		if quest == "" || gap.Need <= e.char.Gold || !b.earnStartUntil.IsZero() || b.earnQuest != "" ||
+			b.Bid.Goal != "script" || b.Bid.Script != p.ID || w.aiActors.scripts[p.ID] != p ||
+			r.freightAccount.ReturnClerk != 0 || residentHasFreight(e) {
+			return
+		}
+		if f == nil {
+			// A restart can fall between the quote and the first funding
+			// search. Never adopt a paused script as a preflight order.
+			if b.Fill || l.find(residentTierShort, key) != nil || !now.Before(goal.Until) {
+				return
+			}
+		} else if f.Bid.Goal != "forage" || b.filling(now) || !f.Frame.Resumable ||
+			f.Frame.Entry != 0 || f.Frame.Key != key {
+			return
+		}
+		b.NeedGold, b.Detail = gap.Need, residentLedgerShort(gap.Detail)
+	}
+	b.earnStartUntil, b.earnQuest = goal.Until, quest
+	if f := b.Filler; quest != "" && f != nil && f.Bid.Goal == "forage" && !b.filling(now) && b.blocked(now) {
+		f.reselected = goal
 	}
 }
 
@@ -978,13 +1242,24 @@ func (w *World) noteResidentWorkSkip(e *entity, p *activities.Script, s *scriptS
 // Model view.
 
 type residentWorkBlockBrief struct {
-	Title   string `json:"title"`
-	Reason  string `json:"reason"`
-	RetryIn int    `json:"retryInMinutes"`
-	Filling string `json:"filling,omitempty"`
+	Title         string `json:"title"`
+	Reason        string `json:"reason"`
+	RetryIn       int    `json:"retryInMinutes"`
+	Filling       string `json:"filling,omitempty"`
+	GoldTarget    int    `json:"goldTarget,omitempty"`
+	GoldShortfall int    `json:"goldShortfall,omitempty"`
 }
 
-func (w *World) residentWorkBlockBriefs(l *residentWorkLedger) []residentWorkBlockBrief {
+// NeedGold is the target balance used by residentWorkGapClosed. Do not
+// subtract the spending reserve again. Zero target means no known price.
+func (b *residentWorkBlock) goldGap(balance int) (target, shortfall int) {
+	if b.Reason != residentBlockGold || b.NeedGold <= 0 {
+		return 0, 0
+	}
+	return b.NeedGold, max(0, b.NeedGold-balance)
+}
+
+func (w *World) residentWorkBlockBriefs(l *residentWorkLedger, balance int) []residentWorkBlockBrief {
 	now := w.now()
 	var out []residentWorkBlockBrief
 	for i := range l.Blocked {
@@ -994,6 +1269,10 @@ func (w *World) residentWorkBlockBriefs(l *residentWorkLedger) []residentWorkBlo
 		}
 		brief := residentWorkBlockBrief{Title: b.Title, Reason: residentBlockReasonNames[b.Reason],
 			RetryIn: int((b.RetryAfter.Sub(now) + time.Minute - 1) / time.Minute)}
+		brief.GoldTarget, brief.GoldShortfall = b.goldGap(balance)
+		if brief.GoldTarget > 0 && brief.GoldShortfall == 0 {
+			continue
+		}
 		if b.filling(now) {
 			brief.Filling = b.Filler.Bid.Reason
 		}

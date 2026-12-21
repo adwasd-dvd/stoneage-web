@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,79 @@ import (
 	"sa/server/internal/proto"
 )
 
+// Publish through the native interpreter, including checkout and resumption.
+func publishLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script) *experienceScript {
+	t.Helper()
+	return publishLedgerFlightUsing(t, w, e, now, program, "feather:3000")
+}
+
+func publishLedgerFlightUsing(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, feather string) *experienceScript {
+	t.Helper()
+	w.EnableExperienceScripts()
+	r := e.aiActor.resident
+	e.inv = &inventory{}
+	e.char.Gold = 100000
+	_, e.char.MP = w.maxHPMP(e)
+	r.nextGearSupply = now.Add(time.Hour)
+	program.Floor = e.floor
+	item := activities.ContractItem{Name: feather, Count: 1}
+	program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
+	program.Code = [][]string{{"useitem", item.Name}, {"end"}}
+	w.aiActors.scriptStarts = map[int][]residentScriptEntry{
+		e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
+	}
+	w.observeResidentWorkLedger(e)
+	w.startResidentScript(e, program)
+	w.observeResidentWorkLedger(e)
+	original := r.script
+	for range 45 {
+		if r.script == nil {
+			break
+		}
+		*now = now.Add(time.Second)
+		w.stepResidentScript(e)
+	}
+	block := r.workLedger.block("script:" + program.ID)
+	if r.script != nil || block == nil || block.checkpoint == nil || block.checkpoint.run != original {
+		t.Fatal("the original interpreter did not retain the blocked feather checkpoint")
+	}
+	remedies, blocked := w.residentInterruptedPreparation(e, program)
+	if blocked != nil || len(remedies) != 1 {
+		t.Fatal("existing preparation could not quote the required feather")
+	}
+	// Exercise the shared entry also used by #714's planner. The active
+	// checkpoint identifies the source without the planner's own files.
+	if !w.holdResidentSupply(e, []supplyLine{remedies[0].supplyLine()}, "台账规划 · 补给", nil, nil) {
+		t.Fatal("the shared executor refused the native quote")
+	}
+	runResidentSupply(t, w, e)
+	if len(w.experienceScripts) != 0 || r.experienceDraft == nil || r.experienceDraft.checkpoint != original {
+		t.Fatal("native purchase alone must leave an unverified draft tied to the blocked run")
+	}
+	w.observeResidentWorkLedger(e)
+	if r.workLedger.Resume == nil || r.workLedger.Resume.checkpoint == nil {
+		t.Fatal("the paid native supply did not queue the original checkpoint")
+	}
+	for range 60 {
+		if len(w.experienceScripts) != 0 {
+			break
+		}
+		// Keep the ledger and executor on the same simulated clock after
+		// the shared supply helper has advanced it.
+		n := w.now().Add(time.Second)
+		w.now = func() time.Time { return n }
+		w.stepAIActors(n, true, true, false)
+	}
+	if len(w.experienceScripts) != 1 {
+		t.Fatalf("native purchase, feather consumption and original completion published %d versions (floor=%d draft=%t script=%t resume=%t held=%t)", len(w.experienceScripts), e.floor, r.experienceDraft != nil, r.script != nil, r.workLedger.Resume != nil, r.sharedAssist != nil)
+	}
+	var lesson *experienceScript
+	for _, published := range w.experienceScripts {
+		lesson = published
+	}
+	return lesson
+}
+
 func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 	w, db, _ := setup(t)
 	player := newChar(t, db, "experience-panel", fishingVillage, 91, 90)
@@ -18,69 +92,10 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 	w.Enter(player, &fakeClient{})
 	w.Do(func() {
 		e, now, program := ledgerResident(t, w, "on")
-		w.EnableExperienceScripts()
+		lesson := publishLedgerFlight(t, w, e, now, program)
 		r := e.aiActor.resident
-		e.inv = &inventory{}
-		e.char.Gold = 100000
-		_, e.char.MP = w.maxHPMP(e)
-		r.nextGearSupply = now.Add(time.Hour)
-		program.Floor = e.floor
 		item := activities.ContractItem{Name: "feather:3000", Count: 1}
-		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
-		program.Code = [][]string{{"useitem", item.Name}, {"end"}}
-		w.aiActors.scriptStarts = map[int][]residentScriptEntry{
-			e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
-		}
-		w.observeResidentWorkLedger(e)
-		w.startResidentScript(e, program)
-		w.observeResidentWorkLedger(e)
-		original := r.script
-		for range 45 {
-			if r.script == nil {
-				break
-			}
-			*now = now.Add(time.Second)
-			w.stepResidentScript(e)
-		}
-		block := r.workLedger.block("script:" + program.ID)
-		if r.script != nil || block == nil || block.checkpoint == nil || block.checkpoint.run != original {
-			t.Fatal("the original interpreter did not retain the blocked feather checkpoint")
-		}
-		remedies, blocked := w.residentInterruptedPreparation(e, program)
-		if blocked != nil || len(remedies) != 1 {
-			t.Fatal("existing preparation could not quote the required feather")
-		}
-		// Exercise the shared entry also used by #714's planner. The active
-		// checkpoint identifies the source without the planner's own files.
-		if !w.holdResidentSupply(e, []supplyLine{remedies[0].supplyLine()}, "台账规划 · 补给", nil, nil) {
-			t.Fatal("the shared executor refused the native quote")
-		}
-		runResidentSupply(t, w, e)
-		if len(w.experienceScripts) != 0 || r.experienceDraft == nil || r.experienceDraft.checkpoint != original {
-			t.Fatal("native purchase alone must leave an unverified draft tied to the blocked run")
-		}
-		w.observeResidentWorkLedger(e)
-		if r.workLedger.Resume == nil || r.workLedger.Resume.checkpoint == nil {
-			t.Fatal("the paid native supply did not queue the original checkpoint")
-		}
-		for range 60 {
-			if len(w.experienceScripts) != 0 {
-				break
-			}
-			// Keep the ledger and executor on the same simulated clock after
-			// the shared supply helper has advanced it.
-			n := w.now().Add(time.Second)
-			w.now = func() time.Time { return n }
-			w.stepAIActors(n, true, true, false)
-		}
 		human := w.players[int(player.ID)]
-		if len(w.experienceScripts) != 1 {
-			t.Fatalf("native purchase, feather consumption and original completion published %d versions", len(w.experienceScripts))
-		}
-		var lesson *experienceScript
-		for _, published := range w.experienceScripts {
-			lesson = published
-		}
 		spec := lesson.spec
 		line, ok := w.experienceScriptOrder(spec)
 		if !ok || lesson.program.ID != spec.version() {
@@ -181,6 +196,27 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			}
 		}
 		checkFeatherProof(t, w, human, lesson, line)
+		func() {
+			defer addAlternativeFeatherRecords(w, lesson)()
+			gap := itemShortfall(line.item, 0)
+			task := &playerAssistTask{gap: &gap, reason: assistReasonMissingItem}
+			task.help.attempts = 1
+			plan := w.assistHelpPlan(human, task)
+			if plan.PriorFeatherFlight == "" || plan.FeatherPriceConflict == "" || plan.FeatherNeedsRecheck == "" ||
+				plan.FillGold != spec.Price || !slices.Equal(plan.items, command.ConfirmItems) || !slices.Contains(plan.Options, "fill") {
+				t.Fatalf("mixed player history changed the order: %+v", plan.assistHelpFacts)
+			}
+			gold := human.char.Gold
+			for _, invalid := range []proto.AssistTaskControl{
+				{ID: command.ID, ConfirmItems: command.ConfirmItems, GoldLimit: spec.Price},
+				{ID: command.ID, ConfirmGold: true, GoldLimit: spec.Price},
+				{ID: command.ID, ConfirmGold: true, ConfirmItems: command.ConfirmItems, GoldLimit: spec.Price + 1},
+			} {
+				if run, reply := w.startAssistTask(human, invalid); run != nil || reply.Reason != assistReasonConfirmation || human.char.Gold != gold || human.assistTask != nil {
+					t.Fatal("mixed history bypassed player confirmation")
+				}
+			}
+		}()
 		checkStaleOrder(human, "expiry")
 		checkStaleOrder(human, "source revision")
 		checkAlreadySupplied(human)
@@ -547,6 +583,14 @@ func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScri
 		if fresh.PriorFeatherFlight != "" || !slices.Equal(plan.Options, fresh.Options) || plan.matches(fresh) {
 			t.Fatal("invalid proof or changed authority")
 		}
+		if !isResident(e) {
+			paused := &playerAssistTask{}
+			w.setTaskGap(e, paused, gap, "缺票")
+			remedy := paused.gapView.gaps[0].Remedy
+			if strings.Contains(remedy, "居民曾按现价") || strings.Contains(remedy, "待复验") != (fresh.FeatherNeedsRecheck != "") || strings.Contains(remedy, "不同价格") != (fresh.FeatherPriceConflict != "") || paused.gapView.fillGold != line.good.price {
+				t.Errorf("invalid history in paused remedy %q", remedy)
+			}
+		}
 		*lesson = original
 		w.experienceScriptsEnabled = true
 	}
@@ -555,6 +599,51 @@ func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScri
 		fresh := w.assistHelpPlan(e, task)
 		if fresh.PriorFeatherFlight != "" || slices.Contains(fresh.Options, "fill") {
 			t.Error("proof exceeded budget")
+		}
+	}
+}
+
+// Keep the native publication intact and seed two independent historical
+// sources at the same counter. Only the original has a current matching quote.
+func addAlternativeFeatherRecords(w *World, lesson *experienceScript) func() {
+	var records []*experienceScript
+	for _, id := range []string{"other-price", "other-expired"} {
+		source := *w.aiActors.scripts[lesson.spec.Source]
+		source.ID = id
+		w.aiActors.scripts[id] = &source
+		record := *lesson
+		record.spec.Source = id
+		record.spec.SourceVersion = flightLessonVersion(&source)
+		if id == "other-price" {
+			record.spec.Price++
+		} else {
+			record.verified = w.now().Add(-experienceScriptLifetime)
+		}
+		record.program.ID = record.spec.version()
+		w.experienceScripts[record.spec.key()] = &record
+		records = append(records, &record)
+	}
+	return func() {
+		for _, record := range records {
+			delete(w.experienceScripts, record.spec.key())
+			delete(w.aiActors.scripts, record.spec.Source)
+		}
+	}
+}
+
+func TestExperienceSourceDigestCompatibility(t *testing.T) {
+	p := &activities.Script{ID: "route", Code: [][]string{{"end"}}}
+	const prefix = `{"ID":"route","StartFeather":0,"Floor":0,"StartItem":"","RequiredItems":null,"Entries":null,"Requires":{"wildLevel":[0,0]},"Code":[["end"]]`
+	pinned := sha256.Sum256([]byte(prefix + "}"))
+	for _, tc := range []struct {
+		lines  []int
+		suffix string
+	}{
+		{nil, `,"SourceLines":null}`}, {[]int{3}, `,"SourceLines":[3]}`},
+	} {
+		p.SourceLines = tc.lines
+		if experienceSourceVersion(p) != pinned || flightLessonVersion(p) != sha256.Sum256([]byte(prefix+tc.suffix)) {
+			t.Fatal("route or lesson digest format changed")
 		}
 	}
 }

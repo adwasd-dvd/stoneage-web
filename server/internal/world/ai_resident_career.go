@@ -12,9 +12,9 @@ type residentCareer struct {
 	Next string `json:"next"`
 }
 
-func residentHasReadyMarefia(e *entity) bool {
+func hasMatureMarefia(e *entity) bool {
 	for _, pet := range e.pets.Pets {
-		if residentKeepsMarefia(pet) && pet.Level == 79 && !pet.Away {
+		if residentKeepsMarefia(pet) && !pet.Away {
 			return true
 		}
 	}
@@ -22,22 +22,61 @@ func residentHasReadyMarefia(e *entity) bool {
 }
 
 func (w *World) residentMarefiaPlan(e *entity) string {
-	if residentHasReadyMarefia(e) {
-		canUse := e.char.Level >= 80 && e.eventDone(4) && e.eventDone(69) && e.eventDone(70)
-		if canUse && e.pets.Battle >= 0 {
-			pet := e.pets.Pets[e.pets.Battle]
-			if pet != nil && pet.Level >= 80 && pet.Trans < 2 {
-				return "优先留一只 79 级 MM 给主力，余下再看换宠或换道具的报价"
+	if a, _ := w.kelMedicine(e); a.ID != "" {
+		return a.Purpose
+	}
+	if a, _ := w.kelEntry(e); a.ID != "" {
+		return a.Purpose
+	}
+	if a, _ := w.kaluEntry(e); a.ID != "" {
+		return a.Purpose
+	}
+	if a, _ := w.blueEntry(e); a.ID != "" {
+		return a.Purpose
+	}
+	if a, _ := w.mmFordSupplyEntry(e); a.ID != "" {
+		return a.Purpose
+	}
+	if e.inv != nil && e.pets != nil {
+		if _, m, b := journeyPet(e); b == "" && kelReturnStage(e, m) {
+			if h := w.kelShortage(e, m); h != "" {
+				return h + kelReturnAdvice
 			}
 		}
-		return "暂留 79 级 MM，自用条件成熟前优先比较换宠或换道具的报价"
+	}
+	if hasMatureMarefia(e) {
+		for _, p := range e.pets.Pets {
+			if petIsMarefia(p) && p.Level > 79 {
+				return w.petBlessingAdvice(e)
+			}
+		}
+		if reason := w.petBlessingAdvice(e); reason != "" {
+			return "暂留 79 级 MM，" + reason
+		}
+		return "主战宠符合转宠基本条件。转生会交出本人 79 级 MM，主战宠回到 1 级。"
 	}
 	growing := false
+	katanReturn, kelPractice, poruPractice := false, false, false
 	for _, pet := range e.pets.Pets {
 		if pet == nil || pet.Away || pet.Level >= 79 || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) {
 			continue
 		}
 		growing = true
+		if katanPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			katanReturn = true
+		}
+		if poruRaised(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			poruPractice = true
+		}
+		if fordStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			return practiceTripFor(pet.LimitLevel).publicAdvice()
+		}
+		if kelPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			if kelReturnStage(e, pet) {
+				return kelReturnAdvice
+			}
+			kelPractice = true
+		}
 		if pet.Level != pet.LimitLevel {
 			continue
 		}
@@ -49,12 +88,27 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		if floor == e.floor {
 			action = "已到站"
 		}
-		hint := sceneryAction(next)
-		// ptalk06 EVENTRUN25 (!5577) can also give a clue instead of a raise.
-		if pet.TempNo == transPetRebl2 && pet.Level == 25 && floor == 5578 {
-			hint = "若只听到提示且上限未变，可再对话。" + hint
+		hint := sceneryAdvice(pet.TempNo, pet.Level, floor, next)
+		if pet.Level == 15 && pet.TempNo == transPetRebel && e.floor == fishingVillage && w.importedAssistRoutes[mmKatanApproach].script != nil && w.importedAssistRoutes[mmKatanFromCamp].script != nil {
+			hint += mmKatanApproachHint
+		}
+		if pet.Level >= 65 {
+			hint += mmStoneRule
+		}
+		if kinzoDestination(pet.Level, floor) && floor != e.floor {
+			hint += kinzoAdvice
 		}
 		return fmt.Sprintf("MM 卡在 %d 级，%s%s地图 %d，%s", pet.Level, action, w.floorName(floor), floor, hint)
+	}
+	if katanReturn {
+		return w.katanReturnAdvice(e)
+	}
+	if poruPractice {
+		_, hint := w.poruJourney(e)
+		return hint + kaluAdvice
+	}
+	if kelPractice {
+		return kelPracticeAdvice
 	}
 	if growing {
 		return "观察手里的 MM 练到 79 级需要多久，再决定自养或交换"

@@ -4783,6 +4783,9 @@
         "Phase": "accept",
         "DialogueEvent": 28,
         "Title": "跟第一层的吉诺接谜题",
+        "Travel": [
+          {"Floor": 31610, "Action": "feather", "To": 5106, "Solo": true}
+        ],
         "FreeBag": 5,
         "Require": {
           "NotActive": 28,
@@ -11942,7 +11945,7 @@
     "Source": "脚本2 1.82 水田家、extra/event/marju、marju01、genout/wpm_120_19_15",
     "Event": 38, "Level": 50, "Item": 2687, "Quantity": 1,
     "Solo": true, "RequirementPhases": true, "EscapeWild": true,
-    "EntryFeathers": [1000, 1300], "RunMinutes": 45,
+    "EntryFeathers": [1000, 1300], "RunMinutes": 100,
     "Reward": {"SpendItems": [2687], "Unlock": "取得切绳石并回村领取随机谢礼", "Minutes": 12},
     "Stage": [
       {
@@ -12021,6 +12024,249 @@
         "Require": {"Floor": 3305, "Item": 2449},
         "Target": {"Action": "exchange", "Floor": 3305, "At": [15, 14], "NPC": "sainasu/event/nevent02_3"}
       }
+    ]
+  },
+  {
+    "ID": "salt-merchant",
+    "Title": "盐矿 · 从地城到盐商比兹",
+    "Source": "3.0 盐矿接任务两稿，eden2/salt/salt86_01、salt86_02",
+    "Event": 86, "EntryEvent": 81, "RunMinutes": 40, "Level": 91, "Solo": true, "EscapeWild": true,
+    "Reward": {"Unlock": "可回沙尔特处接寻药委托"},
+    "Stage": [
+      {"Phase": "accept", "Title": "向地城沙尔特打听岩盐", "DialogueType": "request", "DialogueEvent": 86,
+       "Require": {"Finished": 81, "NotActive": 86, "NotFinished": 86},
+       "Target": {"Floor": 7109, "At": [14,12], "Action": "exchange", "NPC": "add80/eden2/salt/salt86_01"},
+       "Travel": [
+         {"Floor": 7112, "At": [13,1], "Action": "walk", "To": 7108},
+         {"Floor": 7108, "At": [0,7], "Action": "walk", "To": 7109}
+       ]},
+      {"Phase": "submit", "Title": "向伊甸盐商比兹问清委托", "DialogueType": "exchange", "DialogueEvent": 86,
+       "Require": {"Active": 86, "Finished": 81, "NotFinished": 86},
+       "Target": {"Floor": 7019, "At": [9,8], "Action": "exchange", "NPC": "add80/eden2/salt/salt86_02"},
+       "Travel": [
+         {"Floor":7109,"At":[28,17],"Action":"walk","To":7108},
+         {"Floor":7108,"At":[14,14],"Action":"walk","To":7112},
+         {"Floor":7112,"At":[13,29],"Action":"walk","To":7100,"Checkpoints":[[10,6],[4,10],[6,15],[10,20],[13,26]]},
+         {"Floor":7100,"At":[12,29],"Action":"walk","To":708},
+         {"Floor":708,"At":[384,388],"Action":"walk","To":701,"Checkpoints":[[142,193],[130,206],[117,216],[109,230],[97,243],[84,257],[70,267],[63,282],[52,294],[40,307],[32,324],[40,340],[49,355],[64,365],[84,368],[108,371],[121,371],[145,371],[163,372],[182,372],[203,372],[224,372],[245,372],[262,372],[284,372],[305,372],[326,372],[347,372],[366,376],[379,380],[384,387]]},
+         {"Floor":701,"At":[393,225],"Action":"walk","To":60004,"Checkpoints":[[385,30],[387,51],[386,62],[386,78],[383,98],[384,119],[384,140],[386,160],[388,180],[389,199],[388,221]]},
+         {"Floor":60004,"At":[48,36],"Action":"walk","To":60003,"Checkpoints":[[14,6],[36,6],[44,19],[45,36]]},
+         {"Floor":60003,"At":[48,8],"Action":"walk","To":700,"Checkpoints":[[7,34],[24,26],[39,17]]},
+         {"Floor":700,"At":[97,224],"Action":"walk","To":7000,"Checkpoints":[[50,213],[68,220],[86,224]]},
+         {"Floor":7000,"At":[61,60],"Action":"walk","To":7019,"Checkpoints":[[20,116],[22,102],[31,98],[43,93],[50,82],[58,73],[61,62]]}
+       ]}
+    ]
+  },
+  {
+    "ID": "kuga-journey", "Title": "小小战士大大志向 · 古瓜到伊吉欧",
+    "Source": "3.0 古瓜两段，eden2/fight/fight-kuga、fight-hans、fight-eigior",
+    "Event": 99, "RunMinutes": 45, "Level": 101, "Solo": true, "EscapeWild": true, "RequirementPhases": true,
+    "Reward": {"SpendItems": [12201,12144,12069,12064,12196], "Unlock": "带古瓜接取伊吉欧的委托"},
+    "Travel": [
+      {"Floor":7112,"At":[28,16],"Action":"walk","To":7106},
+      {"Floor":7106,"At":[5,19],"Action":"walk","To":7105},
+      {"Floor":7105,"At":[26,26],"Action":"walk","To":7129},
+      {"Floor":7129,"At":[32,29],"Action":"walk","To":7130},
+      {"Floor":7130,"At":[10,3],"Action":"walk","To":7129},
+      {"Floor":7129,"At":[0,19],"Action":"walk","To":7105},
+      {"Floor":7105,"At":[22,2],"Action":"walk","To":7106},
+      {"Floor":7106,"At":[0,13],"Action":"walk","To":7112}
+    ],
+    "Stage": [
+      {"Phase":"accept","Title":"向古瓜接取食材委托","DialogueType":"request","DialogueEvent":98,"FreePets":1,
+       "Require":{"NotActive":98,"NotFinished":98,"FinishedEvents":[81,72,84]},
+       "Target":{"Action":"exchange","Floor":7130,"At":[14,6],"NPC":"add80/eden2/fight/fight-kuga"}},
+      {"Phase":"collect","Title":"向古瓜交五种食材各一份","DialogueType":"exchange","DialogueEvent":98,"FreePets":1,
+       "Require":{"Active":98,"NotFinished":98},
+       "Target":{"Action":"exchange","Floor":7130,"At":[14,6],"NPC":"add80/eden2/fight/fight-kuga"}},
+      {"Phase":"collect","Title":"向汉斯领取古瓜","DialogueType":"exchange","DialogueEvent":103,"FreePets":1,
+       "Require":{"Finished":98,"NotFinished":103},
+       "Target":{"Action":"exchange","Floor":7129,"At":[34,16],"NPC":"add80/eden2/fight/fight-hans"}},
+      {"Phase":"submit","Title":"带古瓜向伊吉欧接取委托","DialogueType":"request","DialogueEvent":99,
+       "Require":{"FinishedEvents":[98,103]},
+       "Target":{"Action":"exchange","Floor":7000,"At":[155,147],"NPC":"add80/eden2/fight/fight-eigior"}}
+    ]
+  },
+  {
+    "ID":"kraken-rescue","Title":"小水怪 · 战后找副园长巴克","Source":"eden2/kraken/kraken88.create 第二条路线",
+    "Event":89,"Level":91,"Solo":true,"RequirementPhases":true,
+    "Reward":{"Unlock":"领小水怪并取得送还委托"},
+    "Stage":[
+      {"Phase":"accept","Title":"找副园长巴克领小水怪","FreePets":1,"DialogueEvent":89,
+       "Require":{"Floor":60212,"Finished":81,"Active":88,"NotActive":89,"NotFinished":89},
+       "Target":{"Floor":60212,"At":[7,11],"Action":"exchange","NPC":"scipt_plus/new_shuiguai/yuanzhang"}}
+    ]
+  },
+  {
+    "ID":"love-power","Title":"力之手环 · 尼克斯城","Source":"eden2/love.create","RunMinutes":20,"Level":100,"EntryEvent":81,"Event":107,"Solo":true,"RequirementPhases":true,"Reward":{"Item":20142,"SpendItems":[11899,11881,11903,13085]},
+    "Travel":[
+      {"Action":"walk","Floor":7200,"At":[60,85],"To":7207},
+      {"Action":"walk","Floor":7207,"At":[0,5],"To":7200},
+      {"Action":"walk","Floor":7200,"At":[16,104],"To":7210},
+      {"Action":"walk","Floor":7210,"At":[0,5],"To":7200}
+    ],
+    "Stage":[
+      {"Phase":"submit","Title":"找卡蜜儿领力之手环","DialogueEvent":107,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Finished":91},
+       "Target":{"Action":"exchange","Floor":7210,"At":[3,3],"NPC":"add80/eden2/love/love-carmeier"}},
+      {"Phase":"submit","Title":"把真心项炼交给麦特","DialogueEvent":91,"DialogueType":"exchange","FreeBag":0,
+       "Require":{"Active":91,"Item":20141},
+       "Target":{"Action":"exchange","Floor":7207,"At":[5,6],"NPC":"add80/eden2/love/love-matt"}},
+      {"Phase":"accept","Title":"找卡蜜儿制作真心项炼","DialogueEvent":91,"DialogueType":"request","FreeBag":1,
+       "Require":{"Finished":90,"NotActive":91,"NotFinished":91,"Items":[20139,20140]},
+       "Target":{"Action":"exchange","Floor":7210,"At":[3,3],"NPC":"add80/eden2/love/love-carmeier"}},
+      {"Phase":"submit","Title":"把信交给喀尔斯，领取两件材料","DialogueEvent":-1,"DialogueType":"exchange","FreeBag":2,
+       "Require":{"Finished":90,"Item":20138,"MissingItems":[20139,20140]},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs"}},
+      {"Phase":"submit","Title":"带花贝项链和信找卡蜜儿","DialogueEvent":-1,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":90,"Items":[20136,20137]},
+       "Target":{"Action":"exchange","Floor":7210,"At":[3,3],"NPC":"add80/eden2/love/love-carmeier"}},
+      {"Phase":"submit","Title":"找喀尔斯取信","DialogueEvent":93,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":90,"NotFinished":93,"MissingItem":20137},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs"}},
+      {"Phase":"accept","Title":"找麦特说卡蜜儿","DialogueEvent":90,"DialogueType":"request","FreeBag":1,
+       "Require":{"Active":93,"NotActive":90,"NotFinished":90,"Item":20136},
+       "Target":{"Action":"exchange","Floor":7207,"At":[5,6],"NPC":"add80/eden2/love/love-matt","Keyword":"卡蜜儿"}},
+      {"Phase":"submit","Title":"向喀尔斯交材料制作花贝项链","DialogueEvent":-1,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":93,"MissingItem":20136,"Item":20135},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs"}},
+      {"Phase":"submit","Title":"找喀尔斯说花贝项炼","DialogueEvent":-1,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":93,"MissingItems":[20135,20136]},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs","Keyword":"花贝项炼"}},
+      {"Phase":"accept","Title":"向莉娜说卡蜜儿，选力之手环","DialogueEvent":93,"DialogueType":"request","FreeBag":1,
+       "Require":{"Finished":92,"NotActive":93,"NotFinished":93},
+       "Target":{"Action":"exchange","Floor":7200,"At":[83,32],"NPC":"add80/eden2/love/love-lina","Keyword":"卡蜜儿"}},
+      {"Phase":"submit","Title":"向喀尔斯交花圈，说莉娜","DialogueEvent":92,"DialogueType":"exchange","FreeBag":0,
+       "Require":{"Active":92,"Item":20134},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs","Keyword":"莉娜"}},
+      {"Phase":"submit","Title":"找莉娜说喀尔斯，取花圈","DialogueEvent":-1,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":92,"MissingItem":20134},
+       "Target":{"Action":"exchange","Floor":7200,"At":[83,32],"NPC":"add80/eden2/love/love-lina","Keyword":"喀尔斯"}},
+      {"Phase":"accept","Title":"向喀尔斯接取委托","DialogueEvent":92,"DialogueType":"request","FreeBag":1,
+       "Require":{"NotActive":92,"NotFinished":92},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs"}}
+    ]
+  },
+  {
+    "ID":"love-heart","Title":"心之手环 · 尼克斯城","Source":"eden2/love.create","RunMinutes":20,"Level":100,"EntryEvent":81,"Event":97,"Solo":true,"RequirementPhases":true,"Reward":{"Item":20145,"SpendItems":[11899,11881,11903,13085]},
+    "Travel":[
+      {"Action":"walk","Floor":7200,"At":[60,85],"To":7207},
+      {"Action":"walk","Floor":7207,"At":[0,5],"To":7200},
+      {"Action":"walk","Floor":7200,"At":[16,104],"To":7210},
+      {"Action":"walk","Floor":7210,"At":[0,5],"To":7200},
+      {"Action":"walk","Floor":7200,"At":[60,85],"To":7213},
+      {"Action":"walk","Floor":7213,"At":[0,5],"To":7200}
+    ],
+    "Stage":[
+      {"Phase":"submit","Title":"向喀尔斯交付并领取心之手环","DialogueEvent":97,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"FinishedEvents":[94,96],"Active":97,"Item":20146},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs"}},
+      {"Phase":"accept","Title":"把信交给莉娜","DialogueEvent":97,"DialogueType":"request","FreeBag":1,
+       "Require":{"FinishedEvents":[94,96],"NotActive":97,"Item":20144},
+       "Target":{"Action":"exchange","Floor":7200,"At":[83,32],"NPC":"add80/eden2/love/love-lina"}},
+      {"Phase":"submit","Title":"找喀尔斯交信","DialogueEvent":94,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Finished":96,"Active":94,"Item":20143},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs"}},
+      {"Phase":"submit","Title":"向卡蜜儿交花贝项链","DialogueEvent":96,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":96,"Item":20136},
+       "Target":{"Action":"exchange","Floor":7210,"At":[3,3],"NPC":"add80/eden2/love/love-carmeier"}},
+      {"Phase":"accept","Title":"进入麦特家查看信件","DialogueEvent":96,"DialogueType":"request","FreeBag":1,
+       "Require":{"Finished":95,"NotActive":96,"NotFinished":96,"Item":20136},
+       "Target":{"Action":"exchange","Floor":7213,"At":[5,6],"NPC":"add80/eden2/love/love-letter"}},
+      {"Phase":"submit","Title":"向莉娜交材料制作花贝项链","DialogueEvent":95,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":95,"Item":20135},
+       "Target":{"Action":"exchange","Floor":7200,"At":[83,32],"NPC":"add80/eden2/love/love-lina"}},
+      {"Phase":"accept","Title":"向莉娜说卡蜜儿，取制作清单","DialogueEvent":95,"DialogueType":"request","FreeBag":1,
+       "Require":{"Active":94,"NotActive":95,"NotFinished":95},
+       "Target":{"Action":"exchange","Floor":7200,"At":[83,32],"NPC":"add80/eden2/love/love-lina","Keyword":"卡蜜儿"}},
+      {"Phase":"accept","Title":"向麦特说卡蜜儿，选心之手环","DialogueEvent":94,"DialogueType":"request","FreeBag":1,
+       "Require":{"Finished":92,"NotActive":94,"NotFinished":94},
+       "Target":{"Action":"exchange","Floor":7207,"At":[5,6],"NPC":"add80/eden2/love/love-matt","Keyword":"卡蜜儿"}},
+      {"Phase":"submit","Title":"向喀尔斯交花圈，说莉娜","DialogueEvent":92,"DialogueType":"exchange","FreeBag":0,
+       "Require":{"Active":92,"Item":20134},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs","Keyword":"莉娜"}},
+      {"Phase":"submit","Title":"找莉娜说喀尔斯，取花圈","DialogueEvent":-1,"DialogueType":"exchange","FreeBag":1,
+       "Require":{"Active":92,"MissingItem":20134},
+       "Target":{"Action":"exchange","Floor":7200,"At":[83,32],"NPC":"add80/eden2/love/love-lina","Keyword":"喀尔斯"}},
+      {"Phase":"accept","Title":"向喀尔斯接取委托","DialogueEvent":92,"DialogueType":"request","FreeBag":1,
+       "Require":{"NotActive":92,"NotFinished":92},
+       "Target":{"Action":"exchange","Floor":7200,"At":[55,51],"NPC":"add80/eden2/love/love-kurs"}}
+    ]
+  },
+  {
+    "ID":"princess-escort","Title":"顽皮公主 · 领伊蕾丝","Source":"eden3/princess/princess.create",
+    "Event":124,"Level":90,"Solo":true,"PetSlots":1,"RunMinutes":12,"RequirementPhases":true,
+    "Reward":{"Pets":["伊蕾丝"],"Unlock":"照顾伊蕾丝"},
+    "Travel":[{"Action":"walk","Floor":7200,"At":[100,22],"To":7215}],
+    "Stage":[
+      {"Phase":"accept","Title":"向娜丽斯接取委托","DialogueEvent":124,"DialogueType":"request",
+       "Require":{"FinishedEvents":[4,81,112],"NotActive":124,"NotFinished":116},
+       "Target":{"Action":"exchange","Floor":7215,"At":[45,18],"NPC":"eden3/princess/naris"}},
+      {"Phase":"accept","Title":"找多莉询问公主","DialogueEvent":116,"DialogueType":"request",
+       "Require":{"FinishedEvents":[4,81,112],"Active":124,"NotActive":116,"NotFinished":116},
+       "Target":{"Action":"exchange","Floor":7215,"At":[24,5],"NPC":"eden3/princess/tori"}},
+      {"Phase":"submit","Title":"再找多莉领伊蕾丝","DialogueEvent":124,"DialogueType":"exchange",
+       "Require":{"FinishedEvents":[4,81,112],"ActiveEvents":[124,116],"NotFinished":116},
+       "Target":{"Action":"exchange","Floor":7215,"At":[24,5],"NPC":"eden3/princess/tori"}}
+    ]
+  },
+  {
+    "ID":"princess-training","Title":"顽皮公主 · 练伊蕾丝到 50 级","Source":"eden3/karo/kidd、原生遇敌区 65、72、337、392",
+    "Event":116,"Level":90,"Solo":true,"RunMinutes":300,"RequirementPhases":true,
+    "Reward":{"Unlock":"伊蕾丝达到吉德要求的 50 级"},
+    "Stage":[
+      {"Phase":"collect","Title":"在萨伊那斯练伊蕾丝到 13 级",
+       "Require":{"Active":116,"FinishedEvents":[4,81,112,124],"PetEnemy":1893,"PetBelow":13},
+       "Target":{"Floor":100,"At":[599,568],"Action":"encounter","Encounter":65,"PracticePet":1893}},
+      {"Phase":"collect","Title":"在阿布洞窟练伊蕾丝到 21 级",
+       "Require":{"Active":116,"FinishedEvents":[4,81,112,124],"PetEnemy":1893,"PetAtLeast":13,"PetBelow":21},
+       "Target":{"Floor":10001,"At":[34,17],"Action":"encounter","Encounter":72,"PracticePet":1893}},
+      {"Phase":"collect","Title":"在福村练宠点练伊蕾丝到 50 级",
+       "Require":{"Floor":30104,"Active":116,"FinishedEvents":[4,81,112,124],"PetEnemy":1893,"PetAtLeast":40,"PetBelow":50},
+       "Target":{"Floor":30104,"At":[20,40],"Action":"encounter","Encounter":392,"PracticePet":1893}},
+      {"Phase":"collect","Title":"在奇努伊海底通路练伊蕾丝到 50 级",
+       "Require":{"Active":116,"FinishedEvents":[4,81,112,124],"PetEnemy":1893,"PetAtLeast":21,"PetBelow":50},
+       "Target":{"Floor":31401,"At":[48,31],"Action":"encounter","Encounter":337,"PracticePet":1893}}
+    ]
+  },
+  {
+    "ID":"princess-kidd","Title":"顽皮公主 · 找吉德交付","Source":"eden3/karo/karo.create",
+    "Event":116,"Level":90,"Solo":true,"RequirementPhases":true,
+    "Reward":{"SpendPet":946,"Unlock":"领取水魔法戒指的资格"},
+    "RunMinutes":30,"EscapeWild":true,
+    "Travel":[
+      {"Action":"walk","Floor":7400,"At":[97,46],"To":704},
+      {"Action":"walk","Floor":704,"At":[16,9],"To":705,"Checkpoints":[[96,101],[79,87],[61,59],[41,40]]},
+      {"Action":"walk","Floor":705,"At":[82,364],"To":60300,"Checkpoints":[[52,352],[95,365]]},
+      {"Action":"walk","Floor":60300,"At":[55,13],"To":60301,"Checkpoints":[[17,31],[29,29],[11,20],[9,4],[25,9],[38,13]]},
+      {"Action":"walk","Floor":60301,"At":[89,19],"To":7352,"Checkpoints":[[10,12],[21,13],[45,18]]},
+      {"Action":"walk","Floor":7352,"At":[86,36],"To":60343}
+    ],
+    "Stage":[
+      {"Phase":"submit","Title":"找吉德核对要交出的伊蕾丝","DialogueEvent":116,"DialogueType":"exchange",
+       "Require":{"Floor":60306,"FinishedEvents":[4,81,112,124],"Active":116},
+       "Target":{"Action":"exchange","Floor":60306,"At":[23,23],"NPC":"eden3/karo/kidd"}},
+      {"Phase":"submit","Title":"找吉德核对要交出的伊蕾丝","DialogueEvent":116,"DialogueType":"exchange",
+       "Require":{"Floor":60312,"FinishedEvents":[4,81,112,124],"Active":116},
+       "Target":{"Action":"exchange","Floor":60312,"At":[23,23],"NPC":"eden3/karo/kidd"}},
+      {"Phase":"submit","Title":"找吉德核对要交出的伊蕾丝","DialogueEvent":116,"DialogueType":"exchange",
+       "Require":{"FinishedEvents":[4,81,112,124],"Active":116},
+       "Target":{"Action":"exchange","Floor":60343,"At":[23,23],"NPC":"eden3/karo/kidd"}}
+    ]
+  },
+  {
+    "ID":"princess-ring","Title":"顽皮公主 · 领取水魔法戒指","Source":"eden3/princess/aqua",
+    "Event":116,"CompletionItem":20180,"Level":90,"Solo":true,"RequirementPhases":true,
+    "Reward":{"Item":20180},
+    "Travel":[
+      {"Action":"walk","Floor":7215,"At":[24,49],"To":7200},
+      {"Action":"walk","Floor":7200,"At":[78,19],"To":7217},
+      {"Action":"walk","Floor":7217,"At":[15,13],"To":60215}
+    ],
+    "Stage":[
+      {"Phase":"submit","Title":"找阿葵丽雅领取水魔法戒指","FreeBag":1,"DialogueEvent":-1,"DialogueType":"exchange",
+       "Require":{"FinishedEvents":[4,81,112,116],"MissingItem":20180},
+       "Target":{"Action":"exchange","Floor":60215,"At":[13,11],"NPC":"eden3/princess/aqua"}}
     ]
   }
 ]

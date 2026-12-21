@@ -1,0 +1,90 @@
+package world
+
+import "time"
+
+// One local handoff, never saved or renewed by subsequent packing.
+type packedForage struct {
+	key       string
+	at, until time.Time
+	need      int
+	intent    residentIntent
+}
+
+func (w *World) packBeforeForage(e *entity) bool {
+	r := e.aiActor.resident
+	waiting := r.training.gateLayover && e.floor == fishingVillage && r.circuit.villageFloor == fishingVillage && w.freeBagSlots(e) < 2
+	var handoff *packedForage
+	now := w.now()
+	if waiting && r.packedForage == nil && r.gateForageUntil.IsZero() && w.residentLedgerMode() == residentLedgerOn && r.workLedger != nil {
+		for _, b := range r.workLedger.Blocked {
+			if b.Reason == residentBlockGold && b.Key != "" && b.NeedGold > 0 && b.NeedGold > e.char.Gold && b.blocked(now) && !b.filling(now) {
+				handoff = &packedForage{key: b.Key, at: b.At, until: now.Add(3 * time.Minute), need: b.NeedGold, intent: r.intent}
+				break
+			}
+		}
+	}
+	if !w.stackResidentMaterials(e) {
+		// Only close the final one-slot gap for a pending hunt. A ration
+		// reserved by another plan must remain individually accessible.
+		const smallMeat = 1234
+		if handoff == nil || w.freeBagSlots(e) != 1 || !w.aiActors.adaptiveTraining ||
+			r.training.gateTransport.floor != 0 || now.Before(r.waitCap.lowerTierUntil) ||
+			r.decision.active != nil || r.decision.pending != nil ||
+			r.workLedger.fromPreviousLife(e) || !w.residentLedgerPlanReady(e, r.workLedger) ||
+			w.residentTripCommitment(e) != "" || !residentMeat(w.game.Items[smallMeat]) ||
+			w.residentMaterialNeeded(e, w.game.Items[smallMeat]) || !w.stackResidentPiles(e, 2, smallMeat) {
+			return false
+		}
+	}
+	if handoff != nil && w.freeBagSlots(e) >= 2 {
+		r.packedForage = handoff
+	}
+	return true
+}
+
+func (w *World) resumePackedForage(e *entity) bool {
+	r := e.aiActor.resident
+	p, now := r.packedForage, w.now()
+	// Consume first so every failed check cancels the handoff.
+	r.packedForage = nil
+	if p == nil || !now.Before(p.until) || r.intent != p.intent || w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || !w.aiActors.adaptiveTraining ||
+		r.training.gateTransport.floor != 0 || now.Before(r.waitCap.lowerTierUntil) ||
+		r.decision.active != nil || r.decision.pending != nil ||
+		r.workLedger.fromPreviousLife(e) || !w.residentLedgerPlanReady(e, r.workLedger) ||
+		r.circuit.villageFloor != fishingVillage || !r.gateForageUntil.IsZero() ||
+		r.scriptCheckpoint != nil || r.stockTrip != nil || r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil || r.captureStorage != nil ||
+		e.assistOffer != nil || w.residentTripCommitment(e) != "" {
+		return false
+	}
+	for _, b := range r.workLedger.Blocked {
+		if b.Key != p.key || b.At != p.at || b.Reason != residentBlockGold || b.NeedGold != p.need || !b.blocked(now) || b.filling(now) || w.residentWorkGapClosed(e, &b) {
+			continue
+		}
+		field := e
+		if e.floor == fishingVillage {
+			door := r.circuit.leaveVillage[r.doorOffset]
+			var ok bool
+			field, ok = w.gateArrival(e, door, fishingOutskirts)
+			if !ok || !w.residentPathReaches(e, door, 85) {
+				return false
+			}
+		}
+		if field.floor != fishingOutskirts || field.eqRand >= 100 || w.encounterBlocked(field) {
+			return false
+		}
+		hp, _ := w.maxHPMP(e)
+		if !w.residentLedgerForageAvailable(field, residentDecisionState{HP: decisionHP(e.char.HP, hp)}) || w.fixedResidentLeveling(e) && !w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false) {
+			return false
+		}
+		spot, ok := w.residentForageSpot(field)
+		area := w.residentForageArea(field, spot.x, spot.y)
+		if !ok || area == nil || w.residentDownBlocked(field, area.Index) || !w.residentPathReaches(field, spot, 80) {
+			return false
+		}
+		r.training.gateLayover = false
+		r.training.gateRest = aiWaypoint{}
+		r.packedForage = p
+		return w.walkResidentForage(e, spot)
+	}
+	return false
+}

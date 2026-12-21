@@ -35,6 +35,7 @@ const (
 // npcWindow 记下玩家当前打开的 NPC 窗口，回传时核对。cost、event 是传送员记的价钱（-1 免费）与 TALKEVENT 段号
 // （原版 CHAR_WORKSHOPRELEVANTTRD / CHAR_WORKSHOPRELEVANT）。
 type npcWindow struct {
+	ridePage     int
 	petTrans     *petTransOffer
 	exchange     *exchangeOffer
 	lesson       *cannedLesson
@@ -85,6 +86,7 @@ type residentNPCResult struct {
 	doctor             *entity
 	npc, text, refused string
 	marlon             *entity
+	kuga               *kugaVisit
 	handIn             *Pet // valid only during the current resident activity dialogue
 }
 

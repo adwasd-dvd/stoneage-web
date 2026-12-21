@@ -226,10 +226,10 @@ func TestResidentWorkLedgerShadowOnlyKeepsBooks(t *testing.T) {
 		*now = now.Add(residentLedgerResumeWindow)
 		w.observeResidentWorkLedger(e)
 		s := w.aiActors.workLedgerStats
-		if s.ResumeFailed != 1 || s.ResumeApplied != 0 {
+		if s.ResumeFailed != 1 || s.ResumeMisses.Deadline != 1 || s.ResumeApplied != 0 {
 			t.Fatalf("an unresumed detour counts as failed: %+v", s)
 		}
-		if x := r.workLedger.find(residentTierShort, "script:"+program.ID); x.Status != residentWorkWaiting || x.Failures != 1 {
+		if x := r.workLedger.find(residentTierShort, "script:"+program.ID); x.Status != residentWorkWaiting || x.Failures != 0 {
 			t.Fatalf("the line waits after a missed resume: %+v", x)
 		}
 	})
@@ -513,7 +513,7 @@ func TestResidentWorkLedgerSurvivesARebirthWhileOff(t *testing.T) {
 			if r.intent.Goal == "script" && residentSelectedBid(r.intent).Script == program.ID || w.residentWorkResumePending(e) {
 				t.Fatalf("the old life's work must not become the new character's intent: %+v", r.intent)
 			}
-			if s := w.aiActors.workLedgerStats; s.ResumeApplied != applied || s.ResumeFailed != before.pendingResumes() {
+			if s := w.aiActors.workLedgerStats; s.ResumeApplied != applied || s.ResumeFailed != before.pendingResumes() || s.ResumeMisses.LifeEnded != s.ResumeFailed {
 				t.Fatalf("nothing is resumed across lives: %+v", s)
 			}
 			reviewed := false
@@ -654,7 +654,7 @@ func TestResidentWorkLedgerResumeCountersReconcile(t *testing.T) {
 		// Interrupted again before the script runs: failed, back on the stack, queued again.
 		detour()
 		check("second detour ends")
-		if s := w.aiActors.workLedgerStats; s.ResumeQueued != 2 || s.ResumeFailed != 1 || s.ResumeRequeued != 1 || s.ResumeRequeuedSupply != 1 || s.Resumed != 0 || r.workLedger.Resume == nil {
+		if s := w.aiActors.workLedgerStats; s.ResumeQueued != 2 || s.ResumeFailed != 1 || s.ResumeMisses.Interrupted != 1 || s.ResumeRequeued != 1 || s.ResumeRequeuedSupply != 1 || s.Resumed != 0 || r.workLedger.Resume == nil {
 			t.Fatalf("the re-interrupted resume is failed once and queued again: %+v", s)
 		}
 		// The same work is interrupted again, this time with no free bag slot.
@@ -718,7 +718,7 @@ func TestResidentWorkLedgerDefeatDoesNotRequeue(t *testing.T) {
 		r.returning = true
 		w.observeResidentWorkLedger(e)
 		s := w.aiActors.workLedgerStats
-		if s.ResumeFailed != 1 || s.ResumeRequeued != 0 || s.ResumeRequeuedFullBag != 0 || s.ResumeRequeuedSupply != 0 || l.Resume != nil || len(l.Stack) != 1 || l.Stack[0].Resumable {
+		if s.ResumeFailed != 1 || s.ResumeMisses.Interrupted != 1 || s.ResumeRequeued != 0 || s.ResumeRequeuedFullBag != 0 || s.ResumeRequeuedSupply != 0 || l.Resume != nil || len(l.Stack) != 1 || l.Stack[0].Resumable {
 			t.Fatalf("defeat should fail the resume without requeueing: %+v", s)
 		}
 	})
@@ -765,7 +765,7 @@ func TestResidentWorkLedgerRestartAccounting(t *testing.T) {
 	check := func(pending, failed, queued, resumed uint64) {
 		t.Helper()
 		s := w.ResidentStatus(1).WorkLedger
-		if s == nil || s.ResumeInherited != 2 || s.ResumePending != pending || s.ResumeFailed != failed || s.ResumeQueued != queued || s.Resumed != resumed ||
+		if s == nil || s.ResumeInherited != 2 || s.ResumePending != pending || s.ResumeFailed != failed || s.ResumeMisses.Superseded != min(failed, 1) || s.ResumeMisses.Superseded+s.ResumeMisses.Deadline != failed || s.ResumeQueued != queued || s.Resumed != resumed ||
 			s.ResumeInherited+s.ResumeQueued != s.Resumed+s.ResumeFailed+s.ResumePending {
 			t.Fatalf("unexpected resume accounting: %+v", s)
 		}
@@ -799,4 +799,263 @@ func TestResidentWorkLedgerRestartAccounting(t *testing.T) {
 		w.observeResidentWorkLedger(p.entity)
 	})
 	check(0, 2, 1, 1)
+}
+
+func TestResidentWorkResumeMissReasons(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := ledgerResident(t, w, "shadow")
+		l := w.ensureResidentWorkLedger(e)
+		l.Resume = &residentWorkResume{Key: "task-a"}
+		l.ResumeNext = []residentWorkResume{{Key: "task-b"}}
+		for _, key := range []string{"task-a", "task-b"} {
+			w.blockResidentWork(e, key, residentBlockGold, "private", residentWorkNeed{Gold: 1})
+		}
+		if l.Resume != nil || len(l.ResumeNext) != 0 {
+			t.Error("blocks did not settle resumes")
+			return
+		}
+		l.Entries = append(l.Entries, residentWorkEntry{ID: 1001, Status: residentWorkDone})
+		stale := residentWorkResume{Key: residentLedgerQuestKey + "missing", Bid: residentBid{Goal: "quest", Quest: "missing", Script: "removed"}, Deadline: now.Add(time.Minute)}
+		expired := stale
+		expired.Deadline = *now
+		l.ResumeNext = []residentWorkResume{{Entry: 1001}, stale, expired}
+		for len(l.ResumeNext) > 0 {
+			w.promoteResidentWorkResume(e, l, *now)
+		}
+		l.Resume = &residentWorkResume{Key: "running"}
+		l.ResumeNext = make([]residentWorkResume, residentLedgerStackDepth)
+		w.queueResidentGapResume(e, l, residentWorkFrame{Key: "new", Resumable: true, At: *now}, *now, "")
+		s := w.aiActors.workLedgerStats
+		want := residentResumeMisses{Blocked: 2, Closed: 1, ActivityChanged: 1, Deadline: 1, QueueFull: 1}
+		if s.ResumeFailed != 6 || s.ResumeMisses != want {
+			t.Errorf("got %d %+v", s.ResumeFailed, s.ResumeMisses)
+		}
+		raw, err := json.Marshal(s)
+		var status struct {
+			Reasons map[string]uint64 `json:"resume_misses"`
+		}
+		if err != nil || json.Unmarshal(raw, &status) != nil || len(status.Reasons) != 8 || strings.Contains(string(raw), "private") {
+			t.Errorf("invalid aggregate: %v %+v", err, status)
+		}
+		var total uint64
+		for _, n := range status.Reasons {
+			total += n
+		}
+		if total != s.ResumeFailed {
+			t.Error("reason counts do not reconcile")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+// Starting the same work after the original window is not a timely
+// handback. Missing the window is not evidence of a failed attempt.
+func TestResidentWorkLedgerResumeBoundary(t *testing.T) {
+	for _, mode := range []string{"in-time", "exact", "late", "closed", "no-attempt", "evicted", "unbound"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				r := e.aiActor.resident
+				w.observeResidentWorkLedger(e)
+				w.startResidentScript(e, program)
+				w.observeResidentWorkLedger(e)
+				r.returning = true
+				w.finishResidentScript(e, "先处理补给或队伍活动", false)
+				w.observeResidentWorkLedger(e)
+				*now = now.Add(time.Minute)
+				r.returning = false
+				w.observeResidentWorkLedger(e)
+				l := r.workLedger
+				res := l.Resume
+				if res == nil || res.Entry == 0 {
+					t.Fatal("missing original resume")
+				}
+				x := l.entry(res.Entry)
+				x.Failures = 1
+				*now = res.Deadline.Add(-time.Nanosecond)
+				switch mode {
+				case "exact", "no-attempt":
+					*now = res.Deadline
+				case "late":
+					*now = res.Deadline.Add(time.Second)
+				case "closed":
+					x.Status = residentWorkDone
+				case "evicted":
+					for i, v := range l.Entries {
+						if v.ID == res.Entry {
+							l.Entries = append(l.Entries[:i], l.Entries[i+1:]...)
+							break
+						}
+					}
+				case "unbound":
+					res.Entry = 0
+				}
+				if mode != "no-attempt" {
+					w.startResidentScript(e, program)
+				}
+				w.observeResidentWorkLedger(e)
+				w.observeResidentWorkLedger(e)
+				s := w.aiActors.workLedgerStats
+				if l.Resume != nil || s.ResumeQueued != 1 || s.Resumed+s.ResumeFailed != 1 {
+					t.Fatal("lost or duplicated settlement")
+				}
+				switch mode {
+				case "in-time", "evicted", "unbound":
+					if s.Resumed != 1 {
+						t.Error("lost valid resume")
+					}
+				case "closed":
+					if s.ResumeMisses.Closed != 1 || s.Resumed != 0 {
+						t.Error("credited a new run against a closed entry")
+					}
+				default:
+					if s.ResumeMisses.Deadline != 1 || s.Resumed != 0 {
+						t.Error("credited a late run")
+					}
+				}
+				x = l.find(residentTierShort, "script:"+program.ID)
+				if x == nil {
+					t.Fatal("missing work")
+				}
+				if mode != "closed" && mode != "evicted" && x.Failures != 1 {
+					t.Errorf("changed past failure count to %d", x.Failures)
+				}
+				if mode != "no-attempt" && x.Status != residentWorkActive {
+					t.Error("fresh work not active")
+				}
+			})
+		})
+	}
+}
+
+func TestResidentWorkLedgerResumeQueueOrder(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := ledgerResident(t, w, "shadow")
+		w.observeResidentWorkLedger(e)
+		l := e.aiActor.resident.workLedger
+		l.Resume = &residentWorkResume{Key: "A", Deadline: *now}
+		l.ResumeNext = []residentWorkResume{{Key: "B"}}
+		e.char.Gold = 100
+		l.Blocked = []residentWorkBlock{{Key: "C", Reason: residentBlockGold, NeedGold: 50, At: *now, RetryAfter: now.Add(time.Minute), Filler: &residentWorkFiller{Frame: residentWorkFrame{Entry: 901, Key: "C", At: *now, Resumable: true}}}}
+		w.observeResidentWorkLedger(e)
+		if l.Resume == nil || l.Resume.Key != "B" || len(l.ResumeNext) != 1 || l.ResumeNext[0].Key != "C" || w.aiActors.workLedgerStats.ResumeMisses.Deadline != 1 {
+			t.Fatal("a fresh fill overtook the waiting resume")
+		}
+	})
+}
+
+func TestResidentWorkLedgerReviewSeparatesExpiryFromFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		failures     int
+		penalize     bool
+	}{
+		{"untried", residentWorkWaiting, 0, false},
+		{"interrupted", residentWorkPaused, 1, false},
+		{"completed", residentWorkDone, 0, false},
+		{"failed", residentWorkDrop, residentLedgerFailLimit, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			checked := false
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				w.observeResidentWorkLedger(e)
+				l := e.aiActor.resident.workLedger
+				l.WishChanged = *now
+				id := l.Wishes[len(l.Wishes)-1].ID // The heaviest wish absorbs rounding.
+				before := l.wishWeight(id)
+				key := "script:" + program.ID
+				x := l.add(residentWorkEntry{Tier: residentTierShort, Key: key, Wishes: []string{id}, Status: tc.status, Touched: now.Add(-residentLedgerStaleAfter), Failures: tc.failures}, &w.aiActors.workLedgerStats)
+				if tc.penalize {
+					x.Drop = "连续失败 5 次"
+				}
+				w.reviewResidentWorkLedger(e, l, *now, "")
+				x = l.find(residentTierShort, key)
+				want := residentWorkDropped
+				if tc.status == residentWorkDone {
+					want = residentWorkDone
+				}
+				if x == nil || x.Status != want || x.Failures != tc.failures {
+					t.Errorf("reviewed entry: %+v", x)
+				}
+				if got := l.wishWeight(id); tc.penalize && got >= before || !tc.penalize && got != before {
+					t.Errorf("weight %d -> %d, penalize=%v", before, got, tc.penalize)
+				}
+				w.startResidentScript(e, program)
+				w.observeResidentWorkLedger(e)
+				if x = l.find(residentTierShort, key); x == nil || x.Status != residentWorkActive {
+					t.Errorf("fresh attempt: %+v", x)
+				}
+				checked = true
+			})
+			if !checked {
+				t.Fatal("review did not finish")
+			}
+		})
+	}
+}
+
+func TestResidentWorkLedgerResumeReturnBoundary(t *testing.T) {
+	for _, expired := range []bool{true, false} {
+		name := "接回超时"
+		if !expired {
+			name = "再次打断"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				w.RecordAIHistory = true
+				r := e.aiActor.resident
+				w.observeResidentWorkLedger(e)
+				w.startResidentScript(e, program)
+				w.observeResidentWorkLedger(e)
+				r.returning = true
+				w.finishResidentScript(e, "先处理补给或队伍活动", false)
+				w.observeResidentWorkLedger(e)
+				*now = now.Add(time.Minute)
+				r.returning = false
+				w.observeResidentWorkLedger(e)
+				l := r.workLedger
+				if l.Resume == nil || l.Resume.Tries != 1 {
+					t.Fatal("expected first dispatch")
+				}
+				*now = l.Resume.Deadline
+				if !expired {
+					*now = now.Add(-time.Second)
+				}
+				r.returning = true
+				w.observeResidentWorkLedger(e)
+				*now = now.Add(time.Minute)
+				r.returning = false
+				w.observeResidentWorkLedger(e)
+				s := w.aiActors.workLedgerStats
+				if s.ResumeFailed != 1 || s.Resumed != 0 {
+					t.Fatal("incorrect settlement")
+				}
+				if expired {
+					if s.ResumeMisses.Deadline != 1 || s.ResumeRequeued != 0 || l.Resume != nil || s.ResumeQueued != 1 {
+						t.Fatalf("renewed expired attempt: %+v requeued %d", s.ResumeMisses, s.ResumeRequeued)
+					}
+				} else if s.ResumeMisses.Interrupted != 1 || s.ResumeRequeued != 1 || l.Resume == nil || s.ResumeQueued != 2 {
+					t.Fatal("lost eligible retry")
+				}
+				count := 0
+				for _, h := range e.aiActor.history {
+					if h.Kind == "台账" && strings.Contains(h.Text, name) && strings.Contains(h.Text, "已派发 1 次") {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Errorf("got %d receipts", count)
+				}
+			})
+		})
+	}
 }

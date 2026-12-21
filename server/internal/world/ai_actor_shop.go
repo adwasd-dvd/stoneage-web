@@ -110,26 +110,37 @@ func (w *World) packResidentQuestEquipment(e *entity) bool {
 	return false
 }
 
+// Preview the same swap for spending decisions without equipping or drawing new gear.
+func (w *World) residentLootUpgrade(e *entity, item *Item) (int, int, bool) {
+	def := w.itemDef(item)
+	if def == nil || def.DropAtLogout || residentReservesQuestItem(e, def.ID) {
+		return -1, 0, false
+	}
+	target := residentGearSlot(e, def, w.residentItemValue)
+	if target < 0 {
+		return -1, 0, false
+	}
+	old := e.inv[target]
+	gain := w.residentItemValue(item) - w.residentItemValue(old)
+	if w.canEquip(e, item, target) != nil || w.residentKeepsRecoverySpirit(e, target, def, item) {
+		return -1, 0, false
+	}
+	opens, closes := w.residentAbuEquipmentImpact(e, target, item)
+	if closes || gain < 5 && !opens {
+		return -1, 0, false
+	}
+	return target, gain, opens
+}
+
 func (w *World) equipResidentLoot(e *entity) bool {
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
-		def := w.itemDef(item)
-		if def == nil || def.DropAtLogout || residentReservesQuestItem(e, def.ID) {
-			continue
-		}
-		target := residentGearSlot(e, def, w.residentItemValue)
+		target, gain, opens := w.residentLootUpgrade(e, item)
 		if target < 0 {
 			continue
 		}
 		old := e.inv[target]
-		gain := w.residentItemValue(item) - w.residentItemValue(old)
-		if w.canEquip(e, item, target) != nil || w.residentKeepsRecoverySpirit(e, target, def, item) {
-			continue
-		}
-		opens, closes := w.residentAbuEquipmentImpact(e, target, item)
-		if closes || gain < 5 && !opens {
-			continue
-		}
+		def := w.itemDef(item)
 		e.inv[target], e.inv[slot] = item, old
 		w.equipChanged(e, old, item)
 		text := fmt.Sprintf("从背包换上%s，实装评分提高 %d", def.Name, gain)
@@ -177,6 +188,10 @@ func (w *World) upgradeResidentEquipment(e *entity, shops []*entity) bool {
 }
 
 func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSupplyPurchase {
+	// Both routine resupply and opportunistic upgrades use this quote.
+	if w.shinzoClaimPending(e) && w.freeBagSlots(e) <= 1 {
+		return residentSupplyPurchase{}
+	}
 	available := w.residentDiscretionaryGold(e)
 	budget := min(available, max(120, available/3))
 	if budget <= 0 {
@@ -303,6 +318,11 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 		return false
 	}
 	if r := e.aiActor.resident; r != nil && r.recruitmentLeader != nil {
+		// After payment, a balance below the gift means the dose
+		// could not have been paid from the resident's free cash alone.
+		if best.price > 0 && (r.recruitmentAidBudget >= best.price || r.recruitmentAidBudget > 0 && w.recruitmentMedicineFunds(e) < r.recruitmentAidBudget) {
+			w.noteRecruitmentAid(r.recruitmentLeader, e, aidStocked)
+		}
 		r.recruitmentAidBudget = max(0, r.recruitmentAidBudget-best.price)
 	}
 	w.face(e, seller)
@@ -311,8 +331,6 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 }
 
 func (w *World) aiMedicineOffer(e *entity, shops []*entity) (*entity, shopGood) {
-	var seller *entity
-	var best shopGood
 	budget := e.char.Gold
 	if r := e.aiActor.resident; r != nil && w.aiActors.adaptiveTraining {
 		budget = w.residentDiscretionaryGold(e)
@@ -320,6 +338,12 @@ func (w *World) aiMedicineOffer(e *entity, shops []*entity) (*entity, shopGood) 
 			budget = max(budget, min(r.recruitmentAidBudget, e.char.Gold))
 		}
 	}
+	return w.aiMedicineOfferWithin(e, shops, budget)
+}
+
+func (w *World) aiMedicineOfferWithin(e *entity, shops []*entity, budget int) (*entity, shopGood) {
+	var seller *entity
+	var best shopGood
 	for _, shop := range shops {
 		for _, good := range w.npcShopGoods(shop) {
 			if !isBattleRecovery(good.def) || good.def.DropAtLogout || good.price <= 0 || good.fame > 0 ||

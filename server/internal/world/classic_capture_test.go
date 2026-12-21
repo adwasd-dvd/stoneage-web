@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -23,7 +25,7 @@ func TestMarlonWalks(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	checkSharedRoutes(t, path, map[string]int{"marlon-house": 3412, "marlon-exit": 3400, marlonVillage: 3400, "marlon-field": 200, "marlon-return": 3412}, false, 200*time.Millisecond)
+	checkSharedRoutes(t, path, map[string]int{"marlon-jan": 3400, "marlon-house": 3412, "marlon-exit": 3400, marlonVillage: 3400, "marlon-field": 200, "marlon-return": 3412}, false, 200*time.Millisecond)
 	replayTiger(t, path, false)
 	replayTiger(t, path, true)
 }
@@ -78,145 +80,11 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 			}
 			gold = p.char.Gold
 		})
-		if fromFooba {
-			flight := gapEntry(t, w, cl, id, playerQuestPrefix+marlonFlightID)
-			if flight.Reason != "" {
-				t.Fatal(flight.Reason)
-			}
-			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: flight.ID})
-			token := ""
-			exChar(w, id, func(p *entity) {
-				task := p.assistTask
-				if task != nil && task.state == "running" {
-					w.advanceAssistTask(p, task)
-				}
-				if task == nil || task.state != "paused" || task.ticketPrompt == "" || !w.hasItem(p, 13066) {
-					t.Error("missing flight consent")
-					return
-				}
-				token = task.ticketPrompt
-			})
-			if t.Failed() {
-				return
-			}
-			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: "stale"})
-			exChar(w, id, func(p *entity) {
-				if p.assistTask == nil || p.assistTask.state != "paused" || p.floor != 3305 || !w.hasItem(p, 13066) {
-					t.Error("used stale consent")
-				}
-			})
-			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
-			exChar(w, id, func(p *entity) {
-				task := p.assistTask
-				if task == nil {
-					t.Error("no flight task")
-					return
-				}
-				for range 6 {
-					if task.state != "running" {
-						break
-					}
-					w.advanceAssistTask(p, task)
-				}
-				if task.state != "done" || p.floor != 3400 || p.x != 63 || p.y != 48 || w.hasItem(p, 13066) {
-					t.Errorf("flight at %d %d,%d %+v", p.floor, p.x, p.y, task.result())
-				}
-			})
-		}
-		classicWalkReplay(t, w, id, gold)("marlon-house", 3412, 14, 15)
 	}
-	request, _ := exTalk(w, cl, id, n)
-	if request == nil {
-		t.Fatal("no bait request")
-	}
-	exFinish(w, cl, id, n, request)
-	if exCount(w, id, 2456) != 1 {
-		t.Fatal("expected one bait")
-	}
-	if path != "" {
-		walk := classicWalkReplay(t, w, id, gold)
-		walk("marlon-exit", 3400, 59, 72)
-		walk(marlonVillage, 3400, 58, 49)
-		walk("marlon-field", 200, 298, 928)
-		exChar(w, id, func(p *entity) {
-			if a := g.Battle.AreaAt(p.floor, p.x, p.y); a == nil || a.Index != 143 {
-				t.Error("wrong tiger area")
-			} else {
-				area = *a
-			}
-		})
-	}
-	slot := battle.EnemySlot(0)
-	ready := false
-	exChar(w, id, func(p *entity) {
-		if !w.residentAreaOffersCapture(p, area, 524, false) {
-			t.Error("resident cannot locate tiger with bait")
-		}
-		for i := 0; i < 500; i++ {
-			enemies := battle.PickEnemies(g.Battle, &area, w.rnd, w.encounterCharacter(p))
-			if len(enemies) != 1 || enemies[0].Enemy.TempNo != 524 {
-				continue
-			}
-			target := battle.NewEnemy(enemies[0], slot, g.Battle.Skills, w.rnd)
-			if !fromFooba {
-				target.HP = 1
-				target.Tactics = "gu:1"
-			} else if target.HP <= 1 {
-				t.Error("expected healthy tiger")
-				return
-			}
-			w.startBattleWith(p, []*battle.Fighter{target}, nil, nil)
-			ready = p.fight != nil
-			return
-		}
-	})
-	if !ready {
-		t.Fatal("no native tiger encounter")
-	}
-	if fromFooba {
-		weakened := false
-		for range 12 {
-			w.BattleCommand(id, string(battle.Guard), -1, -1)
-			w.BattlePetCommand(id, 0, slot)
-			exChar(w, id, func(p *entity) { weakened = p.fight != nil && p.fight.b.F[slot].HP == 1 })
-			if weakened {
-				break
-			}
-		}
-		if !weakened {
-			t.Fatal("could not soften the tiger with mercy")
-		}
-	}
-	for turn := 0; turn < 20; turn++ {
-		w.BattleCommand(id, "capture", slot, -1)
-		if fromFooba {
-			w.BattlePetCommand(id, -1, -1)
-		}
-		var done bool
-		exChar(w, id, func(p *entity) { done = p.fight == nil })
-		if done {
-			break
-		}
-	}
-	exChar(w, id, func(p *entity) {
-		pet := p.pets.Pets[0]
-		if p.fight != nil || pet == nil || pet.TempNo != 524 || pet.Level != 15 || w.countItem(p, 2456) != 0 || w.residentAreaOffersCapture(p, area, 524, false) {
-			t.Error("capture did not consume bait and close opportunity")
-		}
-	})
+	deliverTiger(t, w, cl, id, n, area, gold, path != "", 13066*boolInt(fromFooba), 0, fromFooba)
 	if t.Failed() {
 		return
 	}
-	if path != "" {
-		classicWalkReplay(t, w, id, gold)("marlon-return", 3412, 14, 15)
-	}
-	w.PetRename(id, 0, "加特力奴")
-	cl.take()
-	offer, _ := exTalk(w, cl, id, n)
-	if offer == nil || !strings.Contains(offer.Text, "第1栏  加特力奴  Lv15") {
-		t.Fatalf("bad named offer: %+v", offer)
-	}
-	exFinish(w, cl, id, n, offer)
 	<-w.Leave(id, cl)
 	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
 	if err != nil {
@@ -323,4 +191,156 @@ func TestMarlonVillageTicketChange(t *testing.T) {
 			t.Error("changed ticket not protected")
 		}
 	})
+}
+
+// Share the real NPC and battle sequence with the South Island replay.
+// A zero ticket starts locally. A nonzero ticket flies from Fooba and
+// the long replays use healthy targets and a battle pet with mercy.
+func deliverTiger(t *testing.T, w *World, cl *fakeClient, id int, n *entity, area data.EncountArea, gold int, walk bool, ticket, captureSlot int, healthy bool) {
+	t.Helper()
+	g := w.game
+
+	if walk {
+		if ticket != 0 {
+			flight := gapEntry(t, w, cl, id, playerQuestPrefix+marlonFlightID)
+			if flight.Reason != "" {
+				t.Fatal(flight.Reason)
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: flight.ID})
+			token := ""
+			exChar(w, id, func(p *entity) {
+				task := p.assistTask
+				if task != nil && task.state == "running" {
+					w.advanceAssistTask(p, task)
+				}
+				if task == nil || task.state != "paused" || task.ticketPrompt == "" || !w.hasItem(p, ticket) {
+					t.Error("missing flight consent")
+					return
+				}
+				token = task.ticketPrompt
+			})
+			if t.Failed() {
+				return
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: "stale"})
+			exChar(w, id, func(p *entity) {
+				if p.assistTask == nil || p.assistTask.state != "paused" || p.floor != 3305 || !w.hasItem(p, ticket) {
+					t.Error("used stale consent")
+				}
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
+			exChar(w, id, func(p *entity) {
+				task := p.assistTask
+				if task == nil {
+					t.Error("no flight task")
+					return
+				}
+				for range 6 {
+					if task.state != "running" {
+						break
+					}
+					w.advanceAssistTask(p, task)
+				}
+				if task.state != "done" || p.floor != 3400 || p.x != 63 || p.y != 48 || w.hasItem(p, ticket) {
+					t.Errorf("flight at %d %d,%d %+v", p.floor, p.x, p.y, task.result())
+				}
+			})
+		}
+		classicWalkReplay(t, w, id, gold)("marlon-house", 3412, 14, 15)
+	}
+	request, _ := exTalk(w, cl, id, n)
+	if request == nil {
+		t.Fatal("no bait request")
+	}
+	exFinish(w, cl, id, n, request)
+	if exCount(w, id, 2456) != 1 {
+		t.Fatal("expected one bait")
+	}
+	if walk {
+		walk := classicWalkReplay(t, w, id, gold)
+		walk("marlon-exit", 3400, 59, 72)
+		walk(marlonVillage, 3400, 58, 49)
+		walk("marlon-field", 200, 298, 928)
+		exChar(w, id, func(p *entity) {
+			if a := g.Battle.AreaAt(p.floor, p.x, p.y); a == nil || a.Index != 143 {
+				t.Error("wrong tiger area")
+			} else {
+				area = *a
+			}
+		})
+		if t.Failed() {
+			return
+		}
+	}
+	slot := battle.EnemySlot(0)
+	ready := false
+	exChar(w, id, func(p *entity) {
+		if !w.residentAreaOffersCapture(p, area, 524, false) {
+			t.Error("resident cannot locate tiger with bait")
+		}
+		for i := 0; i < 500; i++ {
+			enemies := battle.PickEnemies(g.Battle, &area, w.rnd, w.encounterCharacter(p))
+			if len(enemies) != 1 || enemies[0].Enemy.TempNo != 524 {
+				continue
+			}
+			target := battle.NewEnemy(enemies[0], slot, g.Battle.Skills, w.rnd)
+			if !healthy {
+				target.HP = 1
+				target.Tactics = "gu:1"
+			} else if target.HP <= 1 {
+				t.Error("expected healthy tiger")
+				return
+			}
+			w.startBattleWith(p, []*battle.Fighter{target}, nil, nil)
+			ready = p.fight != nil
+			return
+		}
+	})
+	if !ready {
+		t.Fatal("no native tiger encounter")
+	}
+	if healthy {
+		weakened := false
+		for range 12 {
+			w.BattleCommand(id, string(battle.Guard), -1, -1)
+			w.BattlePetCommand(id, 0, slot)
+			exChar(w, id, func(p *entity) { weakened = p.fight != nil && p.fight.b.F[slot].HP == 1 })
+			if weakened {
+				break
+			}
+		}
+		if !weakened {
+			t.Fatal("could not soften the tiger with mercy")
+		}
+	}
+	for turn := 0; turn < 20; turn++ {
+		w.BattleCommand(id, "capture", slot, -1)
+		if healthy {
+			w.BattlePetCommand(id, -1, -1)
+		}
+		var done bool
+		exChar(w, id, func(p *entity) { done = p.fight == nil })
+		if done {
+			break
+		}
+	}
+	exChar(w, id, func(p *entity) {
+		pet := p.pets.Pets[captureSlot]
+		if p.fight != nil || pet == nil || pet.TempNo != 524 || pet.Level != 15 || w.countItem(p, 2456) != 0 || w.residentAreaOffersCapture(p, area, 524, false) {
+			t.Error("capture did not consume bait and close opportunity")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	if walk {
+		classicWalkReplay(t, w, id, gold)("marlon-return", 3412, 14, 15)
+	}
+	w.PetRename(id, captureSlot, "加特力奴")
+	cl.take()
+	offer, _ := exTalk(w, cl, id, n)
+	if offer == nil || !strings.Contains(offer.Text, fmt.Sprintf("第%d栏  加特力奴  Lv15", captureSlot+1)) {
+		t.Fatalf("bad named offer: %+v", offer)
+	}
+	exFinish(w, cl, id, n, offer)
 }

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,10 +52,22 @@ func TestJanFamily(t *testing.T) {
 					return
 				}
 				task := e.assistTask
+				var last janPhase
 				fights := 0
 				for range 4000 {
 					if task.state != "running" {
 						break
+					}
+					if phase := task.jan.phase; phase != last {
+						k := w.assistHelpPlan(e, task).QuestKnowledge
+						if ai {
+							k = w.currentQuestKnowledge(e)
+						}
+						if k == nil || k.Phase == "unconfirmed" || phase != last+1 || !strings.Contains(k.Next, janSteps[phase]) || strings.Contains(k.Next, "2000") != (phase == janFlower) {
+							t.Errorf("stage %d after %d: %+v", phase, last, k)
+							return
+						}
+						last = phase
 					}
 					now = now.Add(time.Second)
 					e.stepTokens = 2
@@ -66,6 +79,9 @@ func TestJanFamily(t *testing.T) {
 					if ai {
 						w.stepResidentSharedAssist(e)
 					}
+				}
+				if k := w.questKnowledgeFor(e, janID); k == nil || k.Phase != "done" || last != janFinish {
+					t.Errorf("finished %+v at %d", k, last)
 				}
 				if task.state != "done" || !e.eventDone(21) || w.janPrizes(e) != 1 || w.countItem(e, 2489) != 1 || fights != 1 || e.char.Gold != 48000 {
 					t.Errorf("state %+v detail %s at %d %d,%d phase %+v goal %+v fights %d gold %d", task.result(), task.detail, e.floor, e.x, e.y, task.jan, task.goal, fights, e.char.Gold)
@@ -80,15 +96,23 @@ func TestJanFamily(t *testing.T) {
 
 func janEndCheck(t *testing.T, w *World, e *entity, gold int) {
 	t.Helper()
-	if !e.eventDone(20) || !e.eventDone(21) || !e.eventDone(22) || e.eventNow(20) || e.eventNow(21) || w.janPrizes(e) != 1 || w.countItem(e, 2489) != 1 || e.char.Gold != gold || w.hasItem(e, 13066) || w.hasItem(e, 13046) || w.hasItem(e, 2486) || w.hasItem(e, 2487) || w.hasItem(e, 2488) {
-		t.Errorf("settlement gold=%d prize=%d flute=%d", e.char.Gold, w.janPrizes(e), w.countItem(e, 2489))
+	janCheckTickets(t, w, e, gold, 0)
+}
+
+func janCheckTickets(t *testing.T, w *World, e *entity, gold, spare int) {
+	t.Helper()
+	if !e.eventDone(20) || !e.eventDone(21) || !e.eventDone(22) || e.eventNow(20) || e.eventNow(21) || w.janPrizes(e) != 1 || countItem(e, 2489) != 1 || e.char.Gold != gold || w.hasItem(e, 13066) || w.countItem(e, 13046) != spare || w.hasItem(e, 2486) || w.hasItem(e, 2487) || w.hasItem(e, 2488) {
+		t.Errorf("settlement gold=%d prize=%d flute=%d", e.char.Gold, w.janPrizes(e), countItem(e, 2489))
 	}
 	if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: []int{2488}}); task != nil {
 		t.Error("duplicate delivery")
 	}
+	if got := countItem(e, 2489); got != 1 {
+		t.Errorf("flute count after retry = %d", got)
+	}
 }
 
-func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
+func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) time.Time {
 	t.Helper()
 	task := e.assistTask
 	now, clock := w.now(), w.now
@@ -99,7 +123,7 @@ func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
 			break
 		}
 		if task.jan.phase == until && (floor == 0 || floor == e.floor) {
-			return
+			return now
 		}
 		now = now.Add(time.Second)
 		e.stepTokens = 2
@@ -116,6 +140,7 @@ func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
 	if until != 0 || task.state != "done" {
 		t.Errorf("expected %v %d at %d %d,%d %+v %+v", until, floor, e.floor, e.x, e.y, task.jan, task.result())
 	}
+	return now
 }
 
 func TestJanFamilyPlayerLogin(t *testing.T) {
@@ -547,6 +572,9 @@ func TestJanGoayaTickets(t *testing.T) {
 				}
 				a, _ := w.janEntry(e)
 				cmd := proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: janFare}
+				if k := w.questKnowledgeFor(e, janID); k == nil || k.Phase != "flight" || !strings.Contains(k.Next, "去程") || !strings.Contains(k.Next, "返程") || strings.Contains(k.Next, "2000") != (second < 0) {
+					t.Errorf("quote %+v", k)
+				}
 				if kind == "budget" {
 					cmd.GoldLimit--
 					if task, _ := w.startAssistTask(e, cmd); task != nil || !w.hasItem(e, 13066) || e.char.Gold != 5000 {
@@ -565,11 +593,18 @@ func TestJanGoayaTickets(t *testing.T) {
 					t.Errorf("unexpected start %+v", out)
 					return
 				}
+				before := w.assistHelpPlan(e, task)
 				if kind == "lost" {
 					e.inv[second] = nil
 				}
 				if kind == "blocked" {
 					add(2704)
+				}
+				if kind == "lost" || kind == "blocked" {
+					after := w.assistHelpPlan(e, task)
+					if k := after.QuestKnowledge; k == nil || k.Phase != "unconfirmed" || before.matches(after) {
+						t.Errorf("unsafe departure %+v", k)
+					}
 				}
 				w.stepJan(e, task)
 				if kind == "lost" || kind == "blocked" {
@@ -581,10 +616,56 @@ func TestJanGoayaTickets(t *testing.T) {
 				if e.floor != 3400 || janFeather(e) != second || e.char.Gold != 5000 || task.goldRemaining != 0 {
 					t.Error("expected one remaining feather and no purchase")
 				}
+				if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Phase != "flower" || strings.Contains(k.Next, "去程") {
+					t.Errorf("arrival %+v", k)
+				}
 				cp := w.assistTaskCheckpoint(e, task)
 				entry, _ := w.janEntry(e)
 				if cp == nil || !sameIntSet(cp.Assist.Command.ConfirmItems, entry.MaterialIDs) {
 					t.Error("return checkpoint includes outbound ticket")
+				}
+			})
+		})
+	}
+}
+
+func TestJanRanchDeparture(t *testing.T) {
+	for _, change := range []string{"other-source", "single", "five", "ten", "twenty", "cargo", "lost-introduction"} {
+		t.Run(change, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "jan-ranch", 201, 17, 24)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Gold = janFare
+				e.setEventDone(8)
+				add := func(id int) int { return w.addItem(e.inv, w.newItem(g.Items[id])) }
+				add(13066)
+				if a, _ := w.janEntry(e); a.Reason == "" {
+					t.Error("accepted without introduction")
+				}
+				letter := add(2593)
+				a, _ := w.janEntry(e)
+				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: janFare})
+				if task == nil || w.assistTaskCheckpoint(e, task) != nil {
+					t.Errorf("unexpected start %+v", out)
+					return
+				}
+				switch change {
+				case "other-source":
+					e.floor = 20401
+				case "single", "five", "ten", "twenty":
+					add(map[string]int{"single": 2589, "five": 2590, "ten": 2591, "twenty": 2592}[change])
+				case "cargo":
+					add(2704)
+				case "lost-introduction":
+					e.inv[letter] = nil
+				}
+				if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Phase != "unconfirmed" {
+					t.Errorf("stale advice %+v", k)
+				}
+				w.stepJan(e, task)
+				if task.state == "running" || e.floor == 3400 || !w.hasItem(e, 13066) || e.char.Gold != janFare {
+					t.Error("stale departure")
 				}
 			})
 		})

@@ -301,7 +301,13 @@ function renderWorkBook(actor) {
   if (work?.interrupted) rows.push(bookLine("接回进度", work.interrupted, "book-resume"));
   for (const block of blocks) {
     const box = node("div", null, "book-block");
-    box.append(bookLine(block.title, block.reason || "受阻"));
+    const { goldTarget, goldShortfall } = block;
+    const funding = Number.isSafeInteger(goldTarget) && Number.isSafeInteger(goldShortfall) &&
+      goldShortfall > 0 && goldShortfall <= goldTarget;
+    box.append(bookLine(block.title, funding ? "还差 " + number(goldShortfall) + " 石币" : block.reason || "受阻"));
+    if (funding) {
+      box.append(bookNote("当前 " + number(goldTarget - goldShortfall) + " 石币 · 需备足 " + number(goldTarget) + " 石币"));
+    }
     const retry = block.retryInMinutes;
     const timing = retry == null ? "" : retry > 0 ? retry + " 分钟后可重试" : "可再次尝试";
     box.append(bookNote([block.filling && "正在补缺 · " + block.filling, timing].filter(Boolean).join(" · ")));
@@ -392,7 +398,11 @@ function renderPointBook(actor) {
 }
 
 const cooperationActions = {
-  joined: ["应邀入队", "响应真人玩家邀请，加入练级队。"],
+  aid_requested: ["发帖求药", "响应真人召集时缺回复药，在论坛发出求助。"],
+  aid_funded: ["支援到账", "真人队长已确认支援，居民收到购药款。"],
+  aid_stocked: ["买到回复药", "居民收到真人队长支援后，已买到回复药。"],
+  aid_joined: ["带药入队", "居民买好回复药，已加入发起召集的真人队长的队伍。"],
+  joined: ["应邀入队", "响应真人玩家的邀请或召集，已加入队伍。"],
   learned: ["共享路线", "跟随真人走过公共路线，获胜并获得经验，已记入共用路线。"],
   created: ["陪练生成", "为真人召集生成临时陪练，尚不能确认已入队。"],
   returned: ["再次召集", "原玩家在等待期内再次召集，陪练正在返回。"],

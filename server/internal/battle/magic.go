@@ -26,6 +26,8 @@ import (
 // MagicSkill 是魔法熟练度（CHAR_EARTH_EXP.. / EARTH_RESIST.. / ATTMAGIC_EXP.. / DEFMAGIC_EXP..，地水火风），
 // 玩家与宠物才有，由世界层保存；Fighter.Mag 指向世界层的那一份，战斗中直接改。
 type MagicSkill struct {
+	// Stored with character proficiencies. Crafting alone updates this field.
+	Material                [25]int `json:"material,omitzero"`
 	Lv, Res, AtkExp, DefExp [4]int
 }
 

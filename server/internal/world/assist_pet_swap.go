@@ -111,7 +111,7 @@ func (w *World) assistPetSwap(e *entity) *petSwapState {
 	}
 	// A pet the resident put out on purpose stays out: one it is training
 	// up, one a script chose, or one a native route needs.
-	if !st.enabled || r.practicePet != nil || r.script != nil && r.script.battleChosen ||
+	if !st.enabled || w.pendingCavePair(e) || r.practicePet != nil || r.script != nil && r.script.battleChosen ||
 		residentRouteNeedsPet(residentNativeRouteByID(r.nativeRouteID)) ||
 		w.residentLevelsPet(e, w.petAt(e, e.pets.Battle)) {
 		return nil
@@ -228,6 +228,12 @@ func (w *World) residentPetChoiceScore(e *entity) (func(pet *Pet) (fit, affinity
 // tickAssistPetSwap swaps the battle pet when one of the enabled checks says
 // so and an eligible pet is carried. It reports whether it swapped.
 func (w *World) tickAssistPetSwap(e *entity) bool {
+	if e.trainingPets() {
+		return false
+	}
+	if t := e.assistTask; t != nil && t.state == "running" && (t.fishPractice != nil || t.mm != nil || t.mmParent != nil) {
+		return false
+	}
 	if e.kind != "player" || e.pets == nil || e.busy() || e.window != nil {
 		return false // never during a battle, a trade or an open window
 	}

@@ -15,7 +15,7 @@ import { BattleScreen } from "./battle.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetFusion, drawPetSelect } from "./petshop.ts";
 import { noteEggs } from "./petfusion.ts";
-import { closesWindow, leftWindowSpot, openServerWindow, type WindowSpot } from "./serverwindow.ts";
+import { NPC_BTN, npcWindowLines, drawWideWindow, closesWindow, leftWindowSpot, openServerWindow, type WindowSpot } from "./serverwindow.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
 import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
@@ -82,7 +82,7 @@ function updatePalette(now: number, floorPalette: number) {
 // 模态窗口：commonMsgWin（宽度随文字、居中、黄色ＯＫ）与 commonYesNoWindow
 
 type Modal = { kind: "msg"; lines: string[]; then?: () => void } | { kind: "yesno"; text: string; then: (yes: boolean) => void }
-  | { kind: "npc"; win: S2CNpcWindow; lines: string[] } | { kind: "shop" } | { kind: "petskill" };
+  | { kind: "npc"; win: S2CNpcWindow; lines: string[]; page: number; alt?: { win: S2CNpcWindow; lines: string[] } } | { kind: "shop" } | { kind: "petskill" };
 let modal: Modal | null = null;
 // 服务端窗口打开时人物所在格；走开两格、换地图、进战斗就关（照原版，见 serverwindow.ts）
 let modalAt: WindowSpot | null = null;
@@ -142,7 +142,17 @@ function drawModal() {
       const then = modal.then; modal = null; then?.();
     }
   } else if (modal.kind === "npc") {
-    drawNpcWindow(modal.win, modal.lines);
+    if (modal.win.kind === "widemessage") {
+      const { id, seq } = modal.win;
+      const button = drawWideWindow(ui, modal);
+      if (button || keyPressed.has("Escape")) modal = null;
+      if (button) app.net?.send({ t: "NpcWindowReply", id, seq, button, data: "" });
+    } else {
+      const npc = modal, alt = npc.alt;
+      drawNpcWindow(npc.win, npc.lines, alt ? () => {
+        if (modal === npc) modal = { kind: "npc", ...alt, page: 0, alt: { win: npc.win, lines: npc.lines } };
+      } : undefined);
+    }
   } else if (modal.kind === "shop") {
     shop.draw(ui, keyPressed.has("Escape"));
     if (!shop.open) modal = null;
@@ -159,26 +169,6 @@ function drawModal() {
   }
 }
 
-/**
- * NPC 对话窗口（login.cpp serverWindowType0 / serverWindowType1），7×5 格居中：
- *   message：每行 20 像素，最多 8 行；select：每行 21 像素，第 selStartLine（没写时为 1）行起可点，回传第几个可选行（从 1 起）
- *   按钮依位元由左到右均分：OK「确  定」、CANCEL「取  消」、YES「确  定」、NO「取  消」；Esc 关闭（选单回传取消）
- */
-const NPC_BTN = ["确  定", "取  消", "确  定", "取  消", "上一页", "下一页"];
-function npcWindowLines(text: string, maxBytes = 40): string[] {
-  // getStrSplit：按换行切开，每行最多 40 个半角宽（全角字算 2）
-  const out: string[] = [];
-  for (const para of text.split("\n")) {
-    let line = "", w = 0;
-    for (const ch of para) {
-      const cw = ch.charCodeAt(0) > 0xff ? 2 : 1;
-      if (w + cw > maxBytes) { out.push(line); line = ""; w = 0; }
-      line += ch; w += cw;
-    }
-    out.push(line);
-  }
-  return out;
-}
 /**
  * 文字加输入行（serverWindowType0 mode 1）：input 是 WINDOW_MESSAGETYPE_MESSAGEANDLINEINPUT（7×5 格、每行 40 个半角宽，猜谜写答案），
  * wideinput 是 WIDEMESSAGEANDLINEINPUT（9×9 格、每行 58 个半角宽，传言板）。行距 20，可显示行数 = (高 − 56) ÷ 20，
@@ -212,22 +202,13 @@ function drawInputWindow(win: S2CNpcWindow, text: string) {
   if (keyPressed.has("Escape") && modal) modal = null;
 }
 
-/** WIDEMESSAGE（9×9 格、每行 58 个半角宽，强者表）：文字从上往下，最后一行放按钮 */
-function drawWideWindow(win: S2CNpcWindow) {
-  const W = 9, H = 9, len = 58, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
-  const total = Math.floor((H * 48 - 56) / 20), top = (H * 48 - total * 20) / 2, tx = x + (W * 64 - len * 9) / 2;
-  ui.window(x, y, W, H, "npc-win");
-  npcWindowLines(win.text, len).slice(0, total - 1).forEach((l, i) => { if (l) ui.text(tx, y + top + 20 * i, l, FONT.WHITE); });
-  const reply = (button: number) => { modal = null; app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button, data: "" }); };
-  const bits = [0, 1, 2, 3, 4, 5].filter((i) => win.buttons & (1 << i)).slice(0, 4);
-  const bw = W * 64 / (bits.length + 1);
-  bits.forEach((bit, k) => { if (ui.text(x + bw * (k + 1) - 27, y + top + 20 * (total - 1) + 8, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) reply(1 << bit); });
-  if (keyPressed.has("Escape") && modal) modal = null;
-}
-
-function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
+/**
+ * NPC 对话窗口（login.cpp serverWindowType0 / serverWindowType1），7×5 格居中：
+ *   message：每行 20 像素，最多 8 行；select：每行 21 像素，第 selStartLine（没写时为 1）行起可点，回传第几个可选行（从 1 起）
+ *   按钮依位元由左到右均分：OK「确  定」、CANCEL「取  消」、YES「确  定」、NO「取  消」；Esc 关闭（选单回传取消）
+ */
+function drawNpcWindow(win: S2CNpcWindow, lines: string[], swap?: () => void) {
   if (win.kind === "wideinput" || win.kind === "input") { drawInputWindow(win, win.text); return; }
-  if (win.kind === "widemessage") { drawWideWindow(win); return; }
   if (win.kind === "petselect") {
     // 宠物店选宠物（serverWindowType2）：Esc 关掉不回传
     drawPetSelect(ui, win, pets?.pets ?? [], (button, data) => {
@@ -259,9 +240,11 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
     body.slice(0, 8).forEach((l, i) => { if (l) ui.text(x + 44, y + 30 + i * 20, l, FONT.WHITE); });
   }
   const bits = [0, 1, 2, 3, 4, 5].filter((i) => win.buttons & (1 << i)).slice(0, 4);
-  const bw = W * 64 / (bits.length + 1), by = win.kind === "select" ? 196 : 198;
+  const extra = swap ? 1 : 0;
+  const bw = W * 64 / (bits.length + extra + 1), by = win.kind === "select" ? 196 : 198;
+  if (swap && ui.text(x + bw - 27, y + by, win.seq === 21 ? "观  战" : "参  战", FONT.YELLOW, "npc-swap")) { swap(); return; }
   bits.forEach((bit, k) => {
-    if (ui.text(x + bw * (k + 1) - 27, y + by, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) reply(1 << bit);
+    if (ui.text(x + bw * (k + extra + 1) - 27, y + by, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) reply(1 << bit);
   });
   if (keyPressed.has("Escape") && modal) { if (win.kind === "select") reply(2); else modal = null; }
 }
@@ -433,7 +416,14 @@ const app: App = {
       petSkillShop.close();
       npcInput?.remove(); npcInput = null; // 传言板翻页、留言后重发的窗口重新建输入框
       noteServerWindowSpot();
-      modal = { kind: "npc", win: m, lines: npcWindowLines(m.text) };
+      const lines = npcWindowLines(m.text, m.kind === "widemessage" ? 58 : 40);
+      // GMSV may send the join list followed by a different watch list.
+      if (m.id === 0 && m.kind === "select" && m.seq === 24 && modal?.kind === "npc" && !modal.alt &&
+          modal.win.id === 0 && modal.win.kind === "select" && modal.win.seq === 21) {
+        modal.alt = { win: m, lines };
+        return;
+      }
+      modal = { kind: "npc", win: m, lines, page: 0 };
     });
     c.on("ShopWindow", (m) => { shop.show(m); modal = { kind: "shop" }; noteServerWindowSpot(); });
     c.on("NpcTalk", (m) => {
@@ -671,7 +661,7 @@ class FieldScreen implements Screen {
     // 先试上次的方向，再按顺序找旁边一格能走、不是传送点的
     for (let k = 0; k < 8; k++) {
       const d = (e.dir + k) & 7, nx = e.x + MOVE[d][0], ny = e.y + MOVE[d][1];
-      if (f.plainWalkable(nx, ny)) { e.dir = d; e.target = [nx, ny]; f.target = e.target; return; }
+      if (f.plainWalkable(nx, ny) && f.canStep(e.x, e.y, nx, ny)) { e.dir = d; e.target = [nx, ny]; f.target = e.target; return; }
     }
     stop("旁边没有可以走的格子");
   }
@@ -957,6 +947,8 @@ class FieldScreen implements Screen {
     card: () => app.net?.send({ t: "CardExchange" }),
     trade: () => app.net?.send({ t: "Trade", cmd: "request", slot: 0, amount: 0 }),
     vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),
+    rideQuery: () => app.net?.send({ t: "RideQuery" }),
+    partyLeader: () => app.net?.send({ t: "PartyLeader" }),
     joinBattle: () => app.net?.send({ t: "JoinBattle" }),
     duel: () => app.net?.send({ t: "Duel" }),
     family: () => this.menus.openFamily(),

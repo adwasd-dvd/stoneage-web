@@ -12,6 +12,7 @@ import (
 )
 
 const jotPrice = 2000
+const jotShopX, jotShopY = 94, 94
 const jotA = playerQuestPrefix + "jot-a"
 const jotB = playerQuestPrefix + "jot-b"
 
@@ -19,6 +20,7 @@ type jotRun struct {
 	branch, next, point int
 	flights             []int
 	fly, buy            bool
+	withoutSpare        bool // explicit last-leg start outside the village, no remaining flight
 }
 
 func jotProgress(e *entity) (branch, next int) {
@@ -79,7 +81,7 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 		ID:       []string{jotA, jotB}[b],
 		Title:    "南岛环岛 · " + []string{"A", "B"}[b],
 		Category: "任务", Folder: "版本任务 › 1.82", Native: true,
-		Purpose: "从加加村报名，答完十二站，交石领奖。单人出发，预留一格宠栏和两格背包。优先使用单人羽毛，也可用已有加加村集体羽毛。按缺口补买，最后留一根备用。",
+		Purpose: "从加加村报名，答完十二站，交石领奖。单人出发。优先使用单人羽毛，也可用已有加加村集体羽毛。按缺口补买，最后留一根备用。",
 		Steps:   []string{"ＪＯＴ询问台报名", "按任务石继续答题，飞回加加村后缺羽毛才补买", "交最后一颗任务石领取宠物和物品"},
 	}
 	if next < 0 {
@@ -144,41 +146,92 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 			a.Materials = append(a.Materials, fmt.Sprintf("按缺口补买单人羽毛 %d 根，每根 2000 石币，最后留一根备用", purchases))
 		}
 	}
+	r.withoutSpare = next == 13 && !r.fly && !r.buy && !have
+	if r.withoutSpare {
+		a.Purpose = "只走最后一段交石领奖。当前没有备用羽毛，沿途不会自动补票。"
+	}
+	a.Progress = w.jotProgressText(r)
+	a.Purpose += fmt.Sprintf("本段开始需 1 格宠栏和 %d 格背包。", r.slots())
+	if e.party != nil || (flights > 0 || r.buy) && (residentHasFreight(e) || w.automaticWarpBlocked(e)) {
+		a.Reason = "请先离队并交清货物和传送会损失的物品"
+		return a, r
+	}
+	a.Reason = w.jotPreparation(e, r, a.GoldBudget, a.Reason)
+	return a, r
+}
+
+func (r jotRun) slots() int {
 	slots := 1
-	if next == 0 {
+	if r.next == 0 {
 		slots++
 	}
 	if r.buy {
 		slots++
 	}
-	switch {
-	case e.party != nil || (flights > 0 || r.buy) && (residentHasFreight(e) || w.automaticWarpBlocked(e)):
-		a.Reason = "请先离队并交清货物和传送会损失的物品"
-	case e.pets.freeCount() < 1 || w.freeBagSlots(e) < slots:
-		a.Reason = "请预留一格宠栏及任务石、领奖和补货空间"
-	case flights > 0 && !have && !r.buy:
-		a.Reason = "请携带加加村单人或集体羽毛"
-	case e.char.Gold < a.GoldBudget:
-		a.Reason = "请备足羽毛补货费用"
+	return slots
+}
+
+func (w *World) jotProgressText(r jotRun) string {
+	stop := jotFact(r.branch, r.next)
+	stage := fmt.Sprintf("第 %d/12 站", r.next)
+	switch r.next {
+	case 0:
+		stage = "报名"
+	case 13:
+		stage = "十二站已完成，交石领奖"
 	}
-	return a, r
+	return fmt.Sprintf("%s · %s（%d，%d）", stage, w.assistFloorName(stop.Floor), stop.X, stop.Y)
+}
+
+func (w *World) jotPreparation(e *entity, r jotRun, budget int, reason string) string {
+	var gaps []string
+	if reason != "" {
+		gaps = append(gaps, reason)
+	}
+	if e.pets.freeCount() < 1 {
+		gaps = append(gaps, "宠栏还差 1 格，请先寄存宠物")
+	}
+	if diff := r.slots() - w.freeBagSlots(e); diff > 0 {
+		gaps = append(gaps, fmt.Sprintf("背包需 %d 格，还差 %d 格", r.slots(), diff))
+	}
+	if len(r.flights) > 0 && !r.buy && preferredQuestFeather(e, 13063, 13043) < 0 {
+		gaps = append(gaps, "请携带加加村单人或集体羽毛")
+	}
+	if diff := budget - e.char.Gold; diff > 0 {
+		gaps = append(gaps, fmt.Sprintf("补买 %d 根羽毛需 %d 石币，还差 %d 石币", budget/jotPrice, budget, diff))
+	}
+	return strings.Join(gaps, "。")
+}
+
+// Check the confirmed sequence, not a newly inferred route from a nearby tile.
+func (w *World) jotRunGap(e *entity, t *playerAssistTask) (int, string) {
+	r := t.jot
+	b, next := jotProgress(e)
+	if b != r.branch || next != r.next || e.party != nil || (len(r.flights) > 0 || r.buy) && (residentHasFreight(e) || w.automaticWarpBlocked(e)) {
+		return 0, "分线、任务石或携带状态改变，请重新确认环岛任务"
+	}
+	if len(r.flights) == 0 && !r.buy {
+		// Never reopen a completed purchase under the previous consent.
+		if next == 13 && !r.withoutSpare && preferredQuestFeather(e, 13063, 13043) < 0 {
+			return 0, "备用羽毛已移出，请重新确认最后一段"
+		}
+		return 0, ""
+	}
+	tickets, cost := w.jotTickets(e, len(r.flights))
+	if !slices.Equal(tickets, r.flights) || cost*jotPrice > t.goldRemaining {
+		return 0, "羽毛或补货预算已变化，请重新确认"
+	}
+	return cost * jotPrice, ""
 }
 
 func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 	r := t.jot
-	b, next := jotProgress(e)
 	stop := func(reason string) { w.finishPlayerAssistTask(e, "stopped", reason) }
-	if b != r.branch || next != r.next || e.party != nil || (len(r.flights) > 0 || r.buy) && (residentHasFreight(e) || w.automaticWarpBlocked(e)) {
-		stop("分线、任务石或携带状态改变，请重新确认环岛任务")
+	if _, why := w.jotRunGap(e, t); why != "" {
+		stop(why)
 		return
 	}
-	if len(r.flights) > 0 || r.buy {
-		tickets, cost := w.jotTickets(e, len(r.flights))
-		if !slices.Equal(tickets, r.flights) || cost*jotPrice > t.goldRemaining {
-			stop("羽毛或补货预算已变化，请重新确认")
-			return
-		}
-	}
+	b, next := r.branch, r.next
 	if r.fly {
 		slot := preferredQuestFeather(e, 13063, 13043)
 		prev := jotRoutes[b][next-1]
@@ -273,7 +326,7 @@ func (w *World) buyJOTFeather(e *entity, t *playerAssistTask) bool {
 		return false
 	}
 	for _, n := range w.floors[3000] {
-		if n.npc == nil || n.hidden() || n.npc.Function != "ItemShop" || n.x != 94 || n.y != 94 {
+		if n.npc == nil || n.hidden() || n.npc.Function != "ItemShop" || n.x != jotShopX || n.y != jotShopY {
 			continue
 		}
 		goods := w.buyerShopGoods(e, n)

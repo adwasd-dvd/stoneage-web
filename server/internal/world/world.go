@@ -77,12 +77,14 @@ type entity struct {
 	fm                   famView      // 家族的快照（family.go）
 	fmc                  fmChar       // 存在角色上的家族资料（个人气势、家族银行个人帐户）
 	char                 store.Character
-	visible              map[int]bool // 玩家当前能看到的实体
+	visible              map[int]bool   // 玩家当前能看到的实体
+	landingViews         map[int][2]int // Last view sent per destination for this connection.
 	stepTokens           float64
 	lastStep             time.Time
 	npc                  *data.NPC // NPC 才有：对话行为与内容
-	follow               *entity   // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
-	evWarp               int       // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
+	savingFollowTalk     bool
+	follow               *entity // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
+	evWarp               int     // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
 	professionEncounter  professionEncounterEffect
 	cep                  int          // 遇敌值（原版 CONNECT_get_CEP）
 	watch                *battleRoom  // 正在观战的那场（watch.go），不能走动
@@ -106,6 +108,7 @@ type entity struct {
 	microphone           int   // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation
+	petGuideTell         petGuideThread
 	residentGoldReason   string
 	dbAt                 time.Time // 上次在世界协程里替它同步查库（传言板、强者表）的时间：刷太快就不理，免得卡住所有人
 	// battleScreenUntil 是 BATTLE_CHARMODE_FINAL：结果已送出，客户端还在播最后一回合；收到 BattleDone（EO）或到时为止。
@@ -174,9 +177,11 @@ func transNameColor(trans int) int {
 }
 
 type World struct {
+	rideRoster           []data.RideEntry
 	playerRoutes         aiRouteSearch
 	learnedRoutes        map[string]learnedAssistRoute
 	learnedJourneys      map[string]learnedAssistRoute
+	sotApproachSource    [32]byte // generated route only, never trust a colliding imported ID
 	importedAssistRoutes map[string]residentTrainingDestination
 	scriptContracts      map[string]*scriptContractTally // measured runs per program contract
 	assistPrograms       []*activities.Script
@@ -262,6 +267,7 @@ func New(game *data.Game, db store.Store, log *slog.Logger, seed int64) *World {
 		rnd: rand.New(rand.NewPCG(uint64(seed), 1)), saves: make(chan func(), 4096), started: time.Now(),
 		quizzes: map[int]*quizState{}, wake: make(chan struct{}, 1), Rules: DefaultRules()}
 
+	w.rideRoster = game.Ride.QueryRoster(game.Battle)
 	w.fam = NewFamilies(db, log)
 	go func() {
 		for f := range w.saves {
@@ -370,6 +376,7 @@ func (w *World) Run(ctx context.Context) {
 				w.save(e)
 				w.saveProgress(e)
 			}
+			w.saveFlightLessons()
 			// 等存档队列写完再退出
 			done := make(chan struct{})
 			w.saves <- func() { close(done) }
@@ -540,6 +547,7 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.notifyLoginLogout(e, true) // 名片上的在线
 		w.deliverStoredMails(e)      // MessageFlush
 		w.returnAwayPets(e)
+		w.restoreFollowingPet(e)
 		w.resumeAngelOffer(e)
 		w.offerAssistCheckpoint(e) // #659
 		if e.gm {
@@ -641,7 +649,11 @@ func (w *World) leave(e *entity) {
 	w.dropItemsAtLogout(e)
 	w.leaveParty(e, true) // _CHAR_logout：CHAR_DischargeParty
 	if o := w.followPetOf(e); o != nil {
-		w.pickupFollowPet(e, o) // 下线收回溜着的宠物（栏位满了就留在地上，回来还能右键收回）
+		if !w.pickupFollowPet(e, o) {
+			// Keep the full-roster follower in the owner's save only.
+			w.removeGround(o)
+			e.follow = nil
+		}
 	}
 	w.removeFromFloor(e)
 	delete(w.players, e.id)
@@ -703,7 +715,7 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	if ok {
 		nx, ny = e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 		ok = w.game.Tiles.Walkable(f, nx, ny)
-		if ok && w.blockedByGround(e.floor, nx, ny) {
+		if ok && (!w.game.Tiles.ClearStepSides(f, x, y, nx, ny) || w.blockedByGround(e.floor, nx, ny)) {
 			e.dir = dir
 			ok = false
 		}
@@ -794,6 +806,7 @@ func (w *World) Turn(charID, dir int) {
 		if e == nil || dir < 0 || dir >= 8 {
 			return
 		}
+		e.cancelBridgeOffer()
 		e.dir = dir
 		for _, o := range w.floors[e.floor] {
 			if o != e && o.client != nil && o.visible[e.id] {
@@ -814,6 +827,7 @@ func (w *World) Talk(charID, npcID int) {
 		if p == nil {
 			return
 		}
+		p.cancelBridgeOffer()
 		n := w.floors[p.floor][npcID]
 		if n != nil && n.ground != nil && n.ground.pet != nil && !p.busy() { // 点地上的宠物：跟它说话（pettalk.go）
 			if max(abs(n.x-p.x), abs(n.y-p.y)) <= 1 {
@@ -1111,30 +1125,58 @@ func (w *World) MapReq(charID, floor, x1, y1, x2, y2 int) {
 			x2 <= x1 || y2 <= y1 || x2-x1 > MaxMapReq || y2-y1 > MaxMapReq {
 			return
 		}
-		n := (x2 - x1) * (y2 - y1)
-		md := &proto.MapData{Floor: floor, X1: x1, Y1: y1, X2: x2, Y2: y2, Tiles: make([]int, n), Objs: make([]int, n)}
-		// walk：每格一个字符，'1' 可走、'0' 不可走、'2' 传送点。由服务端按 mapset 规则算好，客户端预判与服务端一致
-		walk := make([]byte, n)
-		i := 0
-		for y := y1; y < y2; y++ {
-			for x := x1; x < x2; x++ {
-				walk[i] = '0'
-				if f.In(x, y) {
-					md.Tiles[i], md.Objs[i] = int(f.Tiles[y*f.W+x]), int(f.Objs[y*f.W+x])
-					if w.game.Tiles.Walkable(f, x, y) {
-						walk[i] = '1'
-						if _, ok := w.game.WarpAt(floor, x, y); ok {
-							walk[i] = '2'
-						}
+		e.client.Send(w.mapRegion(floor, x1, y1, x2, y2))
+	})
+}
+
+// Both requested and bundled views use exactly the same map and collision data.
+func (w *World) mapRegion(floor, x1, y1, x2, y2 int) *proto.MapData {
+	f := w.game.Floors[floor]
+	n := (x2 - x1) * (y2 - y1)
+	md := &proto.MapData{Floor: floor, X1: x1, Y1: y1, X2: x2, Y2: y2, Tiles: make([]int, n), Objs: make([]int, n)}
+	// walk：每格一个字符，'1' 可走、'0' 不可走、'2' 传送点。由服务端按 mapset 规则算好，客户端预判与服务端一致
+	walk := make([]byte, n)
+	i := 0
+	for y := y1; y < y2; y++ {
+		for x := x1; x < x2; x++ {
+			walk[i] = '0'
+			if f.In(x, y) {
+				md.Tiles[i], md.Objs[i] = int(f.Tiles[y*f.W+x]), int(f.Objs[y*f.W+x])
+				if w.game.Tiles.Walkable(f, x, y) {
+					walk[i] = '1'
+					if _, ok := w.game.WarpAt(floor, x, y); ok {
+						walk[i] = '2'
 					}
 				}
-				i++
 			}
+			i++
 		}
-		md.Walk = string(walk)
-		md.Ver = w.floorVer(floor)
-		e.client.Send(md)
-	})
+	}
+	md.Walk = string(walk)
+	md.Ver = w.floorVer(floor)
+	return md
+}
+
+// Send the first visible rectangle in the same frame as the floor change.
+// Repeated doorway crossings can reuse the client's in-memory grid.
+func (w *World) landingView(e *entity, floor, x, y int) *proto.LandingView {
+	if e.aiActor != nil || e.floor == floor {
+		return nil
+	}
+	f := w.game.Floors[floor]
+	if !f.In(x, y) {
+		return nil
+	}
+	if last, ok := e.landingViews[floor]; ok && last == [2]int{x, y} {
+		return nil
+	}
+	if e.landingViews == nil {
+		e.landingViews = make(map[int][2]int)
+	}
+	e.landingViews[floor] = [2]int{x, y}
+	const radius = 15 // v0.2.3 Field.requestView
+	m := w.mapRegion(floor, max(0, x-radius), max(0, y-radius), min(f.W, x+radius+1), min(f.H, y+radius+1))
+	return &proto.LandingView{X1: m.X1, Y1: m.Y1, X2: m.X2, Y2: m.Y2, Tiles: m.Tiles, Objs: m.Objs, Walk: m.Walk}
 }
 
 // Chat 发言。color 为原版文字调色 0..9（FONT_PAL_*）；area 为聊天设定里的"音量"1..10（原版 NowMaxVoice）。
@@ -1449,6 +1491,9 @@ func (w *World) tell(e *entity, rest string, color int) {
 			break
 		}
 	}
+	if e.petGuideTell.actor != to {
+		e.petGuideTell = petGuideThread{}
+	}
 	switch {
 	case to == nil:
 		w.sysMsg(e, fmt.Sprintf("找不到叫 %s 的人。", name), colorYellow)
@@ -1473,6 +1518,9 @@ func (w *World) addToFloor(e *entity) {
 	if w.floors[e.floor] == nil {
 		w.floors[e.floor] = map[int]*entity{}
 	}
+	if e.floor == 60212 && krakenEligible(e) {
+		w.returnKrakenKeeper()
+	}
 	w.floors[e.floor][e.id] = e
 	w.markTileArrival(e)
 }
@@ -1480,6 +1528,18 @@ func (w *World) addToFloor(e *entity) {
 // MAP_appendTailObj puts each entering player after the players already on the tile.
 func (w *World) markTileArrival(e *entity) {
 	if e.kind == "player" {
+		if e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			if e.floor != 100 {
+				r.sharedAssistHandback.yamReplan = false
+			}
+			if stop := r.yamRoad; stop != nil && *stop != (assistRoutePoint{e.floor, e.x, e.y}) {
+				r.yamRoad = nil
+			}
+			if stop := r.marjuRoad; stop != nil && *stop != (assistRoutePoint{e.floor, e.x, e.y}) {
+				r.marjuRoad = nil
+			}
+		}
 		w.tileArrivalSeq++
 		e.tileArrival = w.tileArrivalSeq
 	}
@@ -1487,11 +1547,14 @@ func (w *World) markTileArrival(e *entity) {
 
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
+	if e.aiActor != nil && e.aiActor.resident != nil && floor != 31301 && floor != 300 {
+		e.aiActor.resident.quarryPaidRoute = ""
+	}
 	if floor != ticketFloor {
 		e.ticketStart, e.ticketEnd = 0, 0
 	}
 	delete(w.assistWalks, e)
-	if task := e.assistTask; task != nil && task.resume.tile != nil {
+	if task := e.assistTask; task != nil && (task.resume.tile != nil || task.resume.guard != nil) {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, "位置已重置，请确认后继续")
 	}
 	w.stopWatch(e, true) // 被传送走就不看了
@@ -1500,11 +1563,12 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	e.clearAction()
 	w.cancelTrade(e)
 	w.vendorClear(e)
+	landing := w.landingView(e, floor, x, y)
 	w.removeFromFloor(e)
 	e.floor, e.x, e.y, e.dir = floor, x, y, dir
 	w.addToFloor(e)
 	f := w.game.Floors[floor]
-	e.client.Send(&proto.EnterFloor{Floor: floor, Name: f.Name, Palette: f.Palette, Width: f.W, Height: f.H, X: x, Y: y, Dir: dir, Step: w.clientStepMs(), MapVer: w.floorVer(floor)})
+	e.client.Send(&proto.EnterFloor{Floor: floor, Name: f.Name, Palette: f.Palette, Width: f.W, Height: f.H, X: x, Y: y, Dir: dir, Step: w.clientStepMs(), MapVer: w.floorVer(floor), Landing: landing})
 	e.visible = map[int]bool{}
 	w.refreshView(e)
 	w.announce(e)

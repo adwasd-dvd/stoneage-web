@@ -80,6 +80,10 @@ func (b *Battle) setup(f *Fighter, c Command) Command {
 		f.com = Attack
 		return c
 	}
+	if c.Skill != nil && c.Skill.ID == 600 && f.WolfForm() {
+		f.com = None
+		return Command{Kind: None}
+	}
 	c = b.transformLimit(f, c) // 小狐狸 / 乌力的限制（item2.go）
 	if c.Skill != nil && f.Pet && f.ForgottenSkillMask() != 0 && f.forgottenSkill(c.Skill) {
 		c, f.com = Command{Kind: None}, None
@@ -120,6 +124,7 @@ func (b *Battle) setup(f *Fighter, c Command) Command {
 				n = 1
 			}
 			f.charge = n
+			f.chargeT, f.chargeN = c.Target, s.Name
 			f.chargeP, _ = optNum(s.Option, "攻%")
 		case "PETSKILL_EarthRound":
 			c.Kind = Hide

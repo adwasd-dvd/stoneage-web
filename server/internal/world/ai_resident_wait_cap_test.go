@@ -8,8 +8,6 @@ import (
 	"sa/server/internal/data"
 )
 
-const residentVillageWait = "在村内多次复查仍无安全练级路线"
-
 // waitCapResident places one adaptive resident in the fishing village, waiting
 // at the gate for a training route, with a controllable clock.
 func waitCapResident(t *testing.T, w *World, brain bool) (*entity, *time.Time, residentStallModel) {
@@ -407,6 +405,125 @@ func TestResidentGateLayoverWidensToTheLowerTierAtOnce(t *testing.T) {
 		}
 		if !found {
 			t.Error("the widening should leave a history record")
+		}
+	})
+}
+
+func TestResidentWaitModelOutcome(t *testing.T) {
+	for _, mode := range []string{"progress", "lapsed", "old callback", "rejected", "no progress", "prior xp", "alternative"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			model := make(pendingDialogueModel, 1)
+			var e *entity
+			var now *time.Time
+			w.Do(func() {
+				e, now, _ = waitCapResident(t, w, false)
+				w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+				w.stepResidentWaitCap(e)
+				*now = now.Add(residentWaitModelAfter)
+				c := &e.aiActor.resident.waitCap
+				c.stage = residentWaitAlternative
+				if mode != "alternative" {
+					c.nextAlternative = now.Add(time.Minute)
+				}
+				if mode == "prior xp" {
+					e.char.Exp += max(1, w.game.Battle.NextLevelExp(e.char.Level)/100) - 1
+				}
+				c.seen = now.Add(-time.Minute)
+				w.stepResidentWaitCap(e)
+			})
+			select {
+			case call := <-model:
+				if mode == "old callback" {
+					w.Do(func() {
+						c := &e.aiActor.resident.waitCap
+						w.endResidentWait(e, c, *now, "等待原因改变")
+						w.observeResidentWait(e, *now)
+					})
+				}
+				if mode == "rejected" {
+					call.reply <- `{"goal":"","diagnosis":"没有建议"}`
+				} else {
+					call.reply <- `{"goal":"explore","diagnosis":"尝试另一条路线"}`
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("model did not receive request")
+			}
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+			w.Do(func() {
+				var accepted, progress uint64
+				if mode != "old callback" && mode != "rejected" && mode != "alternative" {
+					accepted = 1
+				}
+				if mode == "progress" {
+					progress = 1
+				}
+				if mode == "lapsed" {
+					*now = now.Add(24 * time.Hour)
+				}
+				if mode == "alternative" && len(e.aiActor.resident.waitCap.alternatives) == 0 {
+					t.Fatal("expected existing alternative")
+				}
+				if mode == "prior xp" {
+					e.char.Exp++
+				} else if mode != "no progress" {
+					e.char.Level++
+				}
+				w.observeResidentWait(e, *now)
+				w.observeResidentWait(e, *now)
+				got := w.residentWaitEscalations()
+				if got.ModelAsks != 1 || got.ModelAccepted != accepted || got.ProgressAfterModel != progress {
+					t.Fatalf("outcomes: %+v", got)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentWaitCapGateRoundTrip(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		start := *now
+		*now = now.Add(residentWaitRemedyAfter)
+		w.stepResidentWaitCap(e)
+		c := &r.waitCap
+		if len(c.remedies) == 0 {
+			t.Fatal("missing first remedy")
+		}
+		first := c.remedies[0]
+		c.modelAsked = true
+		c.receipt = &residentWaitReceipt{}
+		r.decision.pending = &residentDecisionPending{}
+		r.decision.done = true
+		cross := func(floor, x, y int, reason string) {
+			*now = now.Add(time.Minute)
+			if !w.warpForAny(e, floor, x, y, false) {
+				t.Fatal("warp")
+			}
+			r.training.gateLayover = floor == fishingVillage
+			w.noteResidentStall(e, reason, residentStallAttempt{Direction: "复查路线", Result: "无路"})
+			if _, ok := w.observeResidentWait(e, *now); !ok || c.reason != reason || !c.since.Equal(start) || c.stage != residentWaitRemedy || len(c.remedies) == 0 || c.remedies[0] != first || !c.modelAsked || w.aiActors.waitEscalations.Resolved != 0 {
+				t.Fatalf("gate crossing restarted training wait: %+v", c)
+			}
+		}
+		cross(fishingOutskirts, 114, 663, residentTrainingRouteStall)
+		if r.decision.pending != nil || r.decision.done || c.receipt != nil {
+			t.Fatal("retained obsolete question or exhausted destination")
+		}
+		accepted := &residentWaitReceipt{accepted: true, level: e.char.Level, trans: e.char.Trans, exp: e.char.Exp}
+		c.receipt = accepted
+		cross(fishingVillage, 91, 90, residentVillageWait)
+		if c.receipt != accepted {
+			t.Fatal("lost accepted advice")
+		}
+		*now = now.Add(time.Minute)
+		e.char.Level++
+		w.observeResidentWait(e, *now)
+		if !c.since.Equal(*now) || w.aiActors.waitEscalations.Resolved != 1 || w.aiActors.waitEscalations.ProgressAfterModel != 1 {
+			t.Fatal("expected one real progress event")
 		}
 	})
 }

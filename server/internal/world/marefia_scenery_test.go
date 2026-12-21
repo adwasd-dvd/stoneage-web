@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 )
 
@@ -81,6 +83,25 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 	w.Do(func() {
 		if _, err := w.LoadAIResidentScripts(library); err != nil {
 			t.Error(err)
+			return
+		}
+		for _, tc := range []struct {
+			id    string
+			level int
+			gates []string
+		}{
+			{mmQuarryFull, 65, []string{"守门人：LV>64&ENDEV=4"}},
+			{mmDoorFull, 80, []string{"守门人：LV>64&ENDEV=4", "守门人（118,171）：LV>79&ENDEV=4"}},
+		} {
+			p := w.importedAssistRoutes[tc.id].program
+			if p == nil || p.Contract == nil {
+				t.Errorf("%s missing full route contract", tc.id)
+				continue
+			}
+			r := p.Contract.Requires
+			if r.CharLevel != tc.level || !slices.Equal(r.Gates, tc.gates) || !slices.Contains(r.Events, 4) {
+				t.Errorf("%s level=%d gates=%v events=%v", tc.id, r.CharLevel, r.Gates, r.Events)
+			}
 		}
 	})
 	w.AssistCatalog(int(c.ID))
@@ -88,7 +109,12 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog")
 	}
-	want := map[string]int{"mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
+	want := map[string]int{mmKelFromCamp: 25, mmKatanFromCamp: 20, mmSamugir: 15, mmKakUru: 20, mmKakDodo: 20, mmKakBridge: 20, mmReferral: 30, mmRescue: 30, "mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
+	for _, k := range kinzoTrips {
+		want[k.fullID()] = k.level + 5
+	}
+
+	want[mmQuarryFull], want[mmDoorFull] = 65, 70
 	for id, c := range sceneryCases {
 		want[id] = c.next
 	}
@@ -124,7 +150,9 @@ func TestMarefiaSceneryRoutes(t *testing.T) {
 	if library == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
 	}
-	floors := map[string]int{"mm-mine-70": 31201, "s2-cef88f7328b6": 300}
+	floors := map[string]int{mmKelFromCamp: 1200, mmSamugir: 1000, mmKakUru: 3400, mmKakDodo: 3400, mmKakBridge: 3400, "mm-mine-70": 31201, "s2-cef88f7328b6": 300}
+
+	floors[mmQuarryFull], floors[mmDoorFull] = 31901, 30703
 	for id, c := range sceneryCases {
 		floors[id] = c.floor
 	}
@@ -154,4 +182,48 @@ func TestMarefiaSceneryAlternate(t *testing.T) {
 			t.Errorf("%d caps: %v", floor, results)
 		}
 	}
+}
+
+func TestMarefiaKelJoin(t *testing.T) {
+	library := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if library == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	programs, err := activities.LoadScripts(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &World{game: testWorldGame(t)}
+	for _, p := range programs {
+		if p.ID != mmKelVillage {
+			continue
+		}
+		source := []*activities.Script{p}
+		got := w.withKelFromCamp(source)
+		if len(got) != 3 || got[1].ID != mmKelFromCamp || got[1].Floor != 100 || got[1].Anchor != (activities.Point{365, 440}) || got[1].Contract.Requires.WildLevel != p.Contract.Requires.WildLevel || p.Floor != 1000 || p.Anchor != (activities.Point{93, 101}) {
+			t.Fatal("missing independent camp entry")
+		}
+		if p2 := got[2]; p2.ID != mmKelReturn || p2.Floor != 1000 || p2.Anchor != p.Anchor || p2.Contract.Requires.WildLevel != p.Contract.Requires.WildLevel || p2.Contract.Produces.At.Floor != 10103 || p2.Contract.Produces.At.Anchor != (activities.Point{43, 43}) {
+			t.Fatal("wrong cave approach")
+		}
+		if len(w.withKelFromCamp(got)) != 3 {
+			t.Fatal("duplicate camp entry")
+		}
+		p.Contract.Requires.Events = []int{70}
+		if len(w.withKelFromCamp(source)) != 1 {
+			t.Fatal("bypassed new quest requirement")
+		}
+		p.Contract.Requires.Events = nil
+		for i, line := range p.Code {
+			if len(line) == 3 && line[0] == "walkpos" && line[1] == "358" && line[2] == "461" {
+				p.Code[i] = []string{"walkpos", "357", "461"}
+				if len(w.withKelFromCamp(source)) != 1 {
+					t.Fatal("used obsolete join")
+				}
+				return
+			}
+		}
+		t.Fatal("no join on original walk")
+	}
+	t.Fatal("no village route")
 }

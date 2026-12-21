@@ -9,14 +9,13 @@ import (
 // Event posts (#651). The help, team and trade boards carry what residents
 // actually did: asked others for help, formed a party, or opened a stall.
 // Each post is written at the moment of the event from the world's own
-// state, so it cannot claim more than happened. The same limits as the
-// training board apply: one event post per resident per author gap, a
-// matching recent post by the same author suppresses a new one, and event
-// posts use at most half the line's hourly cap so training intel keeps room.
+// state. Routine announcements share a personal cooldown. Help is
+// time-sensitive and is suppressed only for a repeated request. No
+// resident's activity can consume another resident's posting allowance.
 //
-// Event posts are not scored yet: #525 scores the help, team and trade
-// boards by their outcomes, and those outcome votes are left to that rule.
+// Event posts are not scored.
 const (
+	fareCompletionEvent   = "quest_fare_v1"
 	residentBBSBoardHelp  = "help"
 	residentBBSBoardTeam  = "team"
 	residentBBSBoardTrade = "trade"
@@ -28,41 +27,75 @@ const (
 	ResidentBBSEventStall    = "stall"     // trade: opened a stall
 )
 
+// A fare report is evidence of completion, never a purchase instruction.
+type residentFareReport struct {
+	Quest    string `json:"quest"`
+	Revision string `json:"revision"`
+}
+
 // ResidentBBSEvent is the payload of a help, team or trade post.
 type ResidentBBSEvent struct {
-	Kind      string            `json:"kind"`
-	Floor     int               `json:"floor"`
-	FloorName string            `json:"floorName"`
-	X         int               `json:"x"`
-	Y         int               `json:"y"`
-	Level     int               `json:"level"` // author's level
-	LevelMin  int               `json:"levelMin,omitempty"`
-	LevelMax  int               `json:"levelMax,omitempty"`
-	Party     int               `json:"party,omitempty"`
-	Target    string            `json:"target,omitempty"` // boss or the item asked for
-	Items     []ResidentBBSItem `json:"items,omitempty"`
-	Until     int64             `json:"until,omitempty"` // Unix seconds the offer or call lasts
+	QuestHelp *residentQuestHelp    `json:"questHelp,omitempty"`
+	Fare      *residentFareReport   `json:"fare,omitempty"`
+	Camp      *residentCampEvidence `json:"camp,omitempty"`
+	Aid       string                `json:"aid,omitempty"`
+	AidClosed bool                  `json:"aidClosed,omitempty"`
+	Kind      string                `json:"kind"`
+	Floor     int                   `json:"floor"`
+	FloorName string                `json:"floorName"`
+	X         int                   `json:"x"`
+	Y         int                   `json:"y"`
+	Level     int                   `json:"level"` // author's level
+	LevelMin  int                   `json:"levelMin,omitempty"`
+	LevelMax  int                   `json:"levelMax,omitempty"`
+	Party     int                   `json:"party,omitempty"`
+	Target    string                `json:"target,omitempty"` // boss or the item asked for
+	Items     []ResidentBBSItem     `json:"items,omitempty"`
+	Until     int64                 `json:"until,omitempty"` // Unix seconds the offer or call lasts
+
+	StallState string `json:"stallState,omitempty"`
+	Advertised bool   `json:"advertised,omitempty"`
 }
 
 // ResidentBBSItem is one entry of a stall post.
 type ResidentBBSItem struct {
-	Name  string `json:"name"`
-	Price int    `json:"price"`
-	Pet   bool   `json:"pet,omitempty"`
+	Name     string `json:"name"`
+	Price    int    `json:"price"`
+	Pet      bool   `json:"pet,omitempty"`
+	Quantity int    `json:"quantity,omitempty"`
+	Sold     bool   `json:"sold,omitempty"`
+}
+
+// The identity deliberately excludes coordinates, prices and timestamps.
+// Neither a step nor an offer refresh makes a repeated request new.
+type residentBBSEventKey struct {
+	board, kind, quest, reason, item string
+}
+
+func (event *ResidentBBSEvent) dedupeKey(board string) residentBBSEventKey {
+	k := residentBBSEventKey{board: board, kind: event.Kind}
+	if q := event.QuestHelp; event.Kind == questHelpEvent && q != nil {
+		k.quest, k.reason, k.item = q.Quest, q.Reason, q.Item
+	}
+	return k
 }
 
 // postResidentBBSEvent publishes an event post by e on board. It reports
 // whether the post went out.
 func (w *World) postResidentBBSEvent(e *entity, board string, event *ResidentBBSEvent) bool {
-	if !w.residentBBSEnabled() || e == nil || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil {
+	if event == nil || !w.residentBBSEnabled() || e == nil || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
-	if now.Before(r.nextBBSEvent) || w.residentBBSEventsBusy(now) {
+	key := event.dedupeKey(board)
+	if (board != residentBBSBoardHelp && now.Before(r.nextBBSEvent)) || now.Before(r.bbsEventExpiry[key]) {
+		return false
+	}
+	if _, ok := w.residentBBSSlot(board); !ok {
 		return false
 	}
 	for _, post := range w.aiActors.bbs.posts {
-		if post.Board == board && post.Author == e.aiActor.key && post.Event != nil && post.Event.Kind == event.Kind &&
+		if post.Board == board && post.Author == e.aiActor.key && post.Event != nil && post.Event.dedupeKey(board) == key &&
 			now.Sub(time.Unix(post.Created, 0)) < residentBBSDedupe {
 			return false
 		}
@@ -71,31 +104,43 @@ func (w *World) postResidentBBSEvent(e *entity, board string, event *ResidentBBS
 	if event.Level == 0 {
 		event.Level = e.char.Level
 	}
-	r.nextBBSEvent = now.Add(residentBBSAuthorGap)
 	post := &ResidentBBSPost{Board: board, Author: e.aiActor.key, AuthorName: e.name, Created: now.Unix(), Event: event}
+	if event.Kind == fareCompletionEvent || event.Kind == questHelpEvent {
+		post.AuthorName = "匿名居民"
+		event.FloorName = ""
+		event.Floor, event.X, event.Y, event.Level = 0, 0, 0, 0
+	}
 	w.publishResidentBBS(post)
-	w.recordAIProfile(e.aiActor, "论坛发帖", residentBBSEventText(event))
-	return true
-}
-
-// residentBBSEventsBusy reports whether event posts used their share of
-// the line's hourly cap, or the line is at the cap.
-func (w *World) residentBBSEventsBusy(now time.Time) bool {
-	all, events := 0, 0
-	for _, post := range w.aiActors.bbs.posts {
-		if now.Sub(time.Unix(post.Created, 0)) < time.Hour {
-			all++
-			if post.Event != nil {
-				events++
-			}
+	if post.ID == 0 {
+		return false
+	}
+	if board != residentBBSBoardHelp {
+		r.nextBBSEvent = now.Add(residentBBSAuthorGap)
+	}
+	// A burst can replace the board slot before the dedupe window closes.
+	// Keep only recent event keys on this resident, never receipts or posts.
+	if r.bbsEventExpiry == nil {
+		r.bbsEventExpiry = make(map[residentBBSEventKey]time.Time)
+	}
+	for k, until := range r.bbsEventExpiry {
+		if !now.Before(until) {
+			delete(r.bbsEventExpiry, k)
 		}
 	}
-	return all >= residentBBSLineHourly || events >= residentBBSLineHourly/2
+	r.bbsEventExpiry[key] = now.Add(residentBBSDedupe)
+	w.recordAIProfile(e.aiActor, "论坛发帖", residentBBSEventText(event))
+	return true
 }
 
 func residentBBSEventText(event *ResidentBBSEvent) string {
 	place := fmt.Sprintf("%s (%d,%d)", strings.TrimSpace(event.FloorName), event.X, event.Y)
 	switch event.Kind {
+	case questHelpEvent:
+		return "求助：" + event.Target + "的任务准备"
+	case fareCompletionEvent:
+		return "筹款后接回并完成" + event.Target
+	case campEvent:
+		return fmt.Sprintf("练宠：在%s带%s", place, event.Target)
 	case ResidentBBSEventBossHelp:
 		return fmt.Sprintf("求助：在%s挑战%s，请附近居民来帮忙", place, event.Target)
 	case ResidentBBSEventSupplies:
@@ -105,6 +150,9 @@ func residentBBSEventText(event *ResidentBBSEvent) string {
 	case ResidentBBSEventStall:
 		names := make([]string, 0, len(event.Items))
 		for _, item := range event.Items {
+			if item.Sold {
+				continue
+			}
 			names = append(names, fmt.Sprintf("%s %d 石币", item.Name, item.Price))
 		}
 		return fmt.Sprintf("交易：在%s摆摊，%s", place, strings.Join(names, "、"))
@@ -129,7 +177,7 @@ func (w *World) residentBBSStallEvent(e *entity) *ResidentBBSEvent {
 	}
 	event := &ResidentBBSEvent{Kind: ResidentBBSEventStall, Floor: e.floor, X: e.x, Y: e.y, Level: e.char.Level}
 	for _, entry := range e.stall.entries {
-		item := ResidentBBSItem{Price: entry.price}
+		item := ResidentBBSItem{Price: entry.price, Quantity: max(1, entry.pile), Sold: entry.sold}
 		switch {
 		case entry.kind == 1 && entry.pet != nil:
 			item.Name, item.Pet = entry.pet.Name, true

@@ -10,9 +10,10 @@ import (
 const residentGuideExcerptRunes = 300
 
 type residentGuideExcerpt struct {
-	Title  string `json:"section"`
-	Text   string `json:"excerpt"`
-	legacy bool
+	Title    string `json:"section"`
+	Text     string `json:"excerpt"`
+	legacy   bool
+	document bool
 }
 
 // LoadResidentGuide adds a public reference before the shared brain starts.
@@ -24,7 +25,9 @@ func (b *AIActorBrain) LoadResidentGuide(path string, legacy bool) error {
 	excerpts := indexResidentGuide(string(raw))
 	for i := range excerpts {
 		excerpts[i].legacy = legacy
+		excerpts[i].document = true
 	}
+	b.travelGuideIndex.add(excerpts)
 	b.guide = append(b.guide, excerpts...)
 	return nil
 }
@@ -78,11 +81,49 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	if notes := b.materialAnswer(o.Message); len(notes) > 0 {
+		return notes
+	}
+	if match := marefiaQuestion(o.Message); match != nil {
+		// Avoid substituting a generic MM guide for a missing level or conflicting generations.
+		if note, ok := marefiaFieldGuide(match, b.marefiaGuide); ok {
+			return []residentGuideExcerpt{note}
+		}
+		return nil
+	}
+	if note, ok := publicGameGuide(o.Message); ok {
+		return []residentGuideExcerpt{note}
+	}
+	// Follow-up searches may retain only the pet name. Surface both
+	// acquisition and eligibility without changing the direct chat handler.
+	switch strings.TrimRight(strings.ToUpper(strings.Join(strings.Fields(o.Message), "")), "？?。！!") {
+	case "祖母领玛蕾菲雅", "祖母领取玛蕾菲雅", "祖母领宠", "祖母领MM", "玛蕾菲雅领取", "玛蕾菲雅祖母",
+		"玛蕾菲雅", "玛雷菲雅", "马雷菲亚", "MM", "一代玛蕾菲雅", "二代玛蕾菲雅", "一代MM", "二代MM":
+		return []residentGuideExcerpt{
+			{Title: "玛蕾菲雅领取", Text: marefiaBox + marefiaRepeat},
+			{Title: "宠物转生", Text: petRebirthGuide},
+		}
+	}
+	stages := heroStageGuides(o.Message)
+	if permitGuideQuestion(o) {
+		stages = append(stages, residentGuideExcerpt{Title: "南岛 · 采伐许可证", Text: permitGuide})
+		stages = slices.DeleteFunc(stages, func(g residentGuideExcerpt) bool { return g.Title == residentHeroWaterStoneScript.Title })
+	} else if o.Message == "" && o.ActiveScript != nil && o.ActiveScript.Title == residentHeroWaterStoneScript.Title {
+		stages = append(stages, residentGuideExcerpt{Title: residentHeroWaterStoneScript.Title, Text: waterStoneGuide})
+	}
 	if heroGuideQuestion(o.Message) {
-		return []residentGuideExcerpt{{Title: heroCampaignTitle, Text: heroGuideBranches}}
+		stages = append(stages, residentGuideExcerpt{Title: heroCampaignTitle, Text: heroGuideBranches})
 	}
 	if notes := rebirthGuideFor(o); len(notes) > 0 {
-		return notes
+		return slices.Concat(notes, stages)
+	}
+	if len(stages) > 0 {
+		return stages
+	}
+	// A live fare already has its scoped references. Do not mix in
+	// keyword matches for other shops or legacy single-ticket prices.
+	if o.LedgerPlanFacts != nil && slices.ContainsFunc(o.LedgerPlanFacts.Supply, func(s residentSupplyOption) bool { return s.Reference != nil }) {
+		return nil
 	}
 	if len(b.guide) == 0 {
 		return nil
@@ -203,7 +244,7 @@ func heroGuideQuestion(text string) bool {
 
 // Send the directory step only to the asker, never into the public chat,
 // the resident's history, or the model's previousExchange.
-func (w *World) showHeroGuide(player, actor *entity, color int) {
+func (w *World) showHeroGuide(player, actor *entity, color int, question string) {
 	next := heroGuideBranches
 	if player.inv != nil {
 		entry := w.playerHeroCampaignEntry(player)
@@ -214,4 +255,80 @@ func (w *World) showHeroGuide(player, actor *entity, color int) {
 		}
 	}
 	w.sysMsg(player, actor.name+"告诉你：打开辅助脚本「"+heroCampaignTitle+"」。"+next, color)
+	// Nearby listeners only get the public introduction. Share the same
+	// reviewed stage facts as the resident guide, never the raw question.
+	for _, g := range heroStageGuides(question) {
+		w.sysMsg(player, actor.name+"告诉你："+g.Title+"。"+g.Text, color)
+	}
+}
+
+// GuideHit is public reference material, never evidence of a character's state.
+type GuideHit struct {
+	Source  string `json:"source"`
+	Section string `json:"section"`
+	Excerpt string `json:"excerpt"`
+}
+
+// QueryGuide uses the same selection and ordering as a resident answering a player.
+func (b *AIActorBrain) QueryGuide(question string) []GuideHit {
+	hits := []GuideHit{}
+	question = strings.TrimSpace(question)
+	if question == "" {
+		return hits
+	}
+	for _, note := range b.residentGuideFor(actorObservation{Message: question}) {
+		source := "本版内置攻略"
+		if note.legacy {
+			source = "旧版脚本攻略"
+		} else if note.document {
+			source = "玩家资料库"
+		}
+		hits = append(hits, GuideHit{Source: source, Section: note.Title, Excerpt: note.Text})
+	}
+	return hits
+}
+
+// Source: forestry-permit in flows.json, cedarGap and South Island route 35.
+// Keep the original chain's preparation separate from a single permit.
+const permitGuide = "本服「采伐许可证」15级起。初办到乌鲁力村找樵夫巴尔（60,75）领委托书。向哈恩领水壶，找科巴尔特取水，回哈恩处换石斧，留2格交巴尔拿介绍信和折断的斧头，再交加加村赛尚（114,69）领证。重办先找乌鲁力年轻人（46,55）重开委托。" +
+	"用羽毛赶路时，没到乌鲁力才需去乌鲁力的羽毛，另留加加村羽毛。若票已寄存，先在道具寄放店取。" +
+	"南岛第35稿从渔村或伊甸四城记录点起步，原稿建议留15格，居民自动连做伐木起步需16格。单人收集14份良质的木材换手环会消耗证。英雄岛涛之圣石要用这张证，想留证就停在领证。"
+
+func permitGuideQuestion(o actorObservation) bool {
+	text := o.Message
+	if text == "" {
+		if o.ActiveScript != nil {
+			text = o.ActiveScript.Title
+		} else {
+			text = o.Goal + " " + o.Reason
+		}
+	}
+	named := strings.Contains(text, "采伐许可证") || strings.Contains(text, "伐木许可证")
+	if strings.Contains(text, "英雄岛") || strings.Contains(text, "涛之圣石") {
+		// Mixed topics are only safe when the permit is the explicit object
+		// of the final question, not a completed step before the stone.
+		return heroPermitQuestion.MatchString(strings.TrimSpace(text))
+	}
+	return named || (strings.Contains(text, "办证") && (strings.Contains(text, "乌鲁力") || strings.Contains(text, "南岛") || strings.Contains(text, "伐木")))
+}
+
+var heroPermitQuestion = regexp.MustCompile(`^(?:请问)?(?:英雄岛)?(?:涛之圣石)?(?:要的|需要的|所需的|的)?(?:采伐|伐木)许可证(?:怎么领|在哪领|怎么办理)[呢吗？?！!。]*$`)
+
+// The two hand-ins belong to different stages of hero-water-stone.
+const waterStoneGuide = "完成英雄岛前传，向玛丽娜丝接四圣石委托。先做泰坦队的公文任务，训练任务鲁乌到30级，收集5份超特级矿石换采石鉴定书。给泰坦队长交鲁乌和鉴定书，只带一份鉴定书。再找米兰达接任务，向小队长领迪欧，练到30级。米兰达会收走全部采伐许可证，只带一张，和任务迪欧一起交给她领涛之圣石。两次都会交出宠物，核对后再确认。许可证不要拿去换手环。四圣石委托进行中若已领但遗失涛之圣石，向米兰达补领。"
+
+// AnswerParts separates independent conditions for direct display. Keep the
+// original search hits intact for JSON clients and model context.
+func (h GuideHit) AnswerParts() []GuideHit {
+	if h.Source == "本版内置攻略" {
+		box := GuideHit{Source: h.Source, Section: "免任务开包", Excerpt: marefiaBox}
+		switch h.Excerpt {
+		case marefiaBox + marefiaRepeat:
+			return []GuideHit{box, {Source: h.Source, Section: "任务重领", Excerpt: marefiaRepeat}}
+		case petRebirthGuide + marefiaBox + marefiaAfterPet, petRebirthNext + petRebirthCost + marefiaBox + marefiaAfterPet:
+			h.Excerpt = strings.TrimSuffix(h.Excerpt, marefiaBox+marefiaAfterPet)
+			return []GuideHit{h, box, {Source: h.Source, Section: "二代任务重领与灵体材料", Excerpt: marefiaAfterPet}}
+		}
+	}
+	return []GuideHit{h}
 }

@@ -48,6 +48,7 @@ type experienceScriptSpec struct {
 }
 
 type experienceScript struct {
+	quote                                 TravelFact
 	spec                                  experienceScriptSpec
 	program                               activities.Script
 	verified                              time.Time
@@ -62,7 +63,19 @@ type experienceScriptDraft struct {
 	checkpoint *residentScriptRun
 }
 
+// This wire format is pinned by reviewed native routes and saved
+// checkpoints. New evidence must not change those existing digests.
 func experienceSourceVersion(p *activities.Script) [32]byte {
+	return scriptSourceDigest(p, nil)
+}
+
+// Flight lessons also bind relative jumps to their exact source lines.
+// Keep the field present even for nil lines to preserve the lesson format.
+func flightLessonVersion(p *activities.Script) [32]byte {
+	return scriptSourceDigest(p, &p.SourceLines)
+}
+
+func scriptSourceDigest(p *activities.Script, lines *[]int) [32]byte {
 	// Only declared source behavior is used. Contract observations and
 	// interpreter caches may change independently of the program.
 	body, _ := json.Marshal(struct {
@@ -73,7 +86,8 @@ func experienceSourceVersion(p *activities.Script) [32]byte {
 		Entries             []activities.ScriptEntry
 		Requires            activities.ContractRequires
 		Code                [][]string
-	}{p.ID, p.StartFeather, p.Floor, p.StartItem, p.RequiredItems, p.Entries, p.Requirements(), p.Code})
+		SourceLines         *[]int `json:",omitempty"`
+	}{p.ID, p.StartFeather, p.Floor, p.StartItem, p.RequiredItems, p.Entries, p.Requirements(), p.Code, lines})
 	return sha256.Sum256(body)
 }
 
@@ -132,7 +146,7 @@ func (w *World) noteExperiencePurchase(e *entity, p *activities.Script, line sup
 	if err != nil || !contractItemMatches(def, line.item) || !w.hasItem(e, def.ID) {
 		return
 	}
-	s := experienceScriptSpec{Source: p.ID, SourceVersion: experienceSourceVersion(p),
+	s := experienceScriptSpec{Source: p.ID, SourceVersion: flightLessonVersion(p),
 		Floor: e.floor, X: line.shop.x, Y: line.shop.y, Destination: destination, Item: def.ID, Price: spent}
 	if _, ok := w.experienceScriptOrder(s); ok {
 		d := &experienceScriptDraft{spec: s, purchased: w.now(), life: e.char.ID, trans: e.char.Trans}
@@ -155,7 +169,7 @@ func (w *World) experienceFeatherUse(e *entity, run *residentScriptRun, item *It
 		d.checkpoint != nil && d.checkpoint != run || item.ID != d.spec.Item || floor != d.spec.Floor || e.floor != d.spec.Destination ||
 		w.countItem(e, item.ID) >= before || d.life != e.char.ID || d.trans != e.char.Trans ||
 		w.now().Sub(d.purchased) >= experienceProofWindow ||
-		d.spec.SourceVersion != experienceSourceVersion(run.script) {
+		d.spec.SourceVersion != flightLessonVersion(run.script) {
 		return
 	}
 	run.experienceDraft, r.experienceDraft = d, nil
@@ -166,7 +180,7 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 	if !w.experienceLearningEnabled() || d == nil || d.life != e.char.ID || d.trans != e.char.Trans ||
 		w.now().Sub(d.purchased) >= experienceProofWindow ||
 		w.aiActors.scripts[d.spec.Source] != run.script || run.script.Unavailable != "" ||
-		d.spec.SourceVersion != experienceSourceVersion(run.script) {
+		d.spec.SourceVersion != flightLessonVersion(run.script) {
 		return
 	}
 	line, ok := w.experienceScriptOrder(d.spec)
@@ -179,6 +193,10 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 	}
 	if prior := w.experienceScripts[key]; prior != nil && prior.spec == d.spec {
 		prior.verified, prior.residentFailures = w.now(), 0
+		prior.quote = TravelFact{}
+		if quote := line.travelQuote(); quote != nil {
+			prior.quote = *quote
+		}
 		w.experienceUsage.Reverified++
 		return
 	}
@@ -192,18 +210,26 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 			return
 		}
 	}
-	contract := supplyOrderContract([]supplyLine{line})
-	contract.Evidence = "原生柜台实付、羽毛消耗、原脚本完成（单次证据）"
-	program := activities.Script{ID: d.spec.version(), Floor: d.spec.Floor,
-		Title:    "补给经验 · 前往" + w.assistFloorName(d.spec.Destination) + "的羽毛",
-		Category: villageSupplyScript.Category, Purpose: "购买一张羽毛，再自行继续原目标。来源脚本：" + run.script.Title,
-		RunMinutes: villageSupplyScript.RunMinutes, Code: [][]string{{"village_supply"}}, Contract: contract}
 	if w.experienceScripts[key] == nil {
 		w.experienceUsage.Published++
 	} else {
 		w.experienceUsage.Revised++
 	}
-	w.experienceScripts[key] = &experienceScript{spec: d.spec, program: program, verified: w.now()}
+	w.experienceScripts[key] = w.flightLesson(d.spec, line, run.script, w.now())
+}
+
+func (w *World) flightLesson(spec experienceScriptSpec, line supplyLine, source *activities.Script, verified time.Time) *experienceScript {
+	contract := supplyOrderContract([]supplyLine{line})
+	contract.Evidence = "原生柜台实付、羽毛消耗、原脚本完成（单次证据）"
+	program := activities.Script{ID: spec.version(), Floor: spec.Floor,
+		Title:    "补给经验 · 前往" + w.assistFloorName(spec.Destination) + "的羽毛",
+		Category: villageSupplyScript.Category, Purpose: "购买一张羽毛，再自行继续原目标。来源脚本：" + source.Title,
+		RunMinutes: villageSupplyScript.RunMinutes, Code: [][]string{{"village_supply"}}, Contract: contract}
+	lesson := &experienceScript{spec: spec, program: program, verified: verified}
+	if quote := line.travelQuote(); quote != nil {
+		lesson.quote = *quote
+	}
+	return lesson
 }
 
 func (w *World) experienceScriptUsable(s *experienceScript) bool {
@@ -211,26 +237,76 @@ func (w *World) experienceScriptUsable(s *experienceScript) bool {
 		return false
 	}
 	p := w.aiActors.scripts[s.spec.Source]
-	return p != nil && p.Unavailable == "" && s.spec.SourceVersion == experienceSourceVersion(p)
+	return p != nil && p.Unavailable == "" && s.spec.SourceVersion == flightLessonVersion(p)
+}
+
+type featherHistory struct {
+	FeatherPriceConflict string `json:"featherPriceConflict,omitempty"`
+	FeatherNeedsRecheck  string `json:"featherNeedsRecheck,omitempty"`
+	PriorFeatherFlight   string `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
 }
 
 // A previous flight is evidence about this purchase only. The current
 // script independently established its own destination, budget and return
 // path before asking. Never infer that the two quests are interchangeable.
-func (w *World) priorFeatherFlight(e *entity, line supplyLine) bool {
+func (w *World) featherHistoryFor(e *entity, line supplyLine) featherHistory {
+	var facts featherHistory
 	if !w.experienceLearningEnabled() || line.category != supplyItem || line.need != 1 || line.count != 1 || line.shop == nil || line.shop.floor != e.floor || line.good.def == nil || !strings.HasPrefix(line.item.Name, "feather:") {
-		return false
+		return facts
 	}
+	// Different sources may disagree. Keep each category independent of
+	// iteration order and never expose a stale price or source identity.
 	for _, lesson := range w.experienceScripts {
 		s := lesson.spec
-		if s.Floor != e.floor || s.X != line.shop.x || s.Y != line.shop.y || s.Item != line.good.def.ID || s.Price != line.good.price || line.item.Name != "feather:"+strconv.Itoa(s.Destination) || !w.experienceScriptUsable(lesson) {
+		if s.Floor != e.floor || s.X != line.shop.x || s.Y != line.shop.y || s.Item != line.good.def.ID || line.item.Name != "feather:"+strconv.Itoa(s.Destination) {
+			continue
+		}
+		if !w.experienceScriptUsable(lesson) {
+			facts.FeatherNeedsRecheck = "有待重新验证的同柜台羽毛记录，不可作为购买依据。"
+			continue
+		}
+		if s.Price != line.good.price {
+			facts.FeatherPriceConflict = "有同柜台羽毛历史价格与现价冲突，仅以本次柜台报价为准。"
 			continue
 		}
 		if current, ok := w.experienceScriptOrder(s); ok && current.shop == line.shop {
-			return true
+			facts.PriorFeatherFlight = "历史记录中，曾在同一柜台按相同报价购入一张相同羽毛，飞抵目的地并完成当时的脚本。当前背包仍缺一张。"
 		}
 	}
-	return false
+	return facts
+}
+
+// Render evidence categories only. Historical prices, identities and model
+// text never enter the player's remedy or change the native purchase offer.
+func (facts assistHelpFacts) playerFeatherNote() string {
+	if facts.TravelQuote == nil {
+		return ""
+	}
+	var notes []string
+	if facts.Reference != nil {
+		for _, section := range facts.Reference.Sections {
+			notes = append(notes, strings.TrimSuffix(section.Text, "。"))
+		}
+	}
+	if facts.PriorFeatherFlight != "" {
+		notes = append(notes, "居民曾按现价购票并飞抵该地图")
+	}
+	if facts.FeatherPriceConflict != "" {
+		notes = append(notes, "另有不同价格的记录，请以柜台现价为准")
+	}
+	if facts.ForumFeatherUse != "" {
+		notes = append(notes, facts.ForumFeatherUse)
+	}
+	if facts.ForumFareWarning != "" {
+		notes = append(notes, facts.ForumFareWarning)
+	}
+	if facts.FeatherNeedsRecheck != "" {
+		notes = append(notes, "部分记录待复验")
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return "。" + strings.Join(notes, "。") + "。"
 }
 
 func (w *World) experienceScriptEntry(e *entity, s *experienceScript) proto.AssistScript {
@@ -334,6 +410,8 @@ func (w *World) startResidentExperienceSupply(e *entity, p *activities.Script, s
 		}
 		command := proto.AssistTaskControl{ID: s.program.ID, ConfirmGold: true, GoldLimit: spec.Price, ConfirmItems: []int{spec.Item}}
 		if run, _ := w.holdResidentAssist(e, command, s.program.Title); run != nil {
+			run.task.care.supply.lines[0].stockProgram = line.stockProgram
+			run.task.care.supply.lines[0].ledgerOrder = line.ledgerOrder
 			run.task.care.supply.lines[0].freightResume = line.freightResume
 			run.task.care.supply.lines[0].freightReceipt = line.freightReceipt
 			run.task.care.supply.onBought = supply.onBought
@@ -369,7 +447,11 @@ func (w *World) noteExperienceCheckout(s *experienceScript, e *entity, paid bool
 
 // EnableExperienceScripts is called during world setup, before the loop.
 func (w *World) EnableExperienceScripts() {
+	if w.experienceScriptsEnabled {
+		return
+	}
 	w.experienceScriptsEnabled = true
+	w.loadFlightLessons()
 }
 
 // An unsupported local purchase can be investigated by the planner. The

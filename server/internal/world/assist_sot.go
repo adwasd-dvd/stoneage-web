@@ -73,6 +73,9 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
+	if next == 0 && e.floor == 2000 && w.sotApproachReady() {
+		return "可选「" + sotApproachTitle + "」。" + sotApproachHint
+	}
 	if b == 1 && next == 10 {
 		if walk := w.sotAbuWalk(e); walk.ID != "" {
 			return "可选「" + walk.Title + "」，无需羽毛。到站刷新后确认答题。"
@@ -98,7 +101,11 @@ func (w *World) sotWalkHint(e *entity, b, next int) string {
 	}
 	if b == 0 && next == 9 {
 		if a := w.sotCDetour(e); a.ID != "" {
-			return "可选「" + a.Title + "」。可先单独补购一张单人羽毛。"
+			hint := "可选「" + a.Title + "」。"
+			if notice := w.sotGroupNotice(e, next); notice != "" {
+				return hint + notice
+			}
+			return hint + "可先单独补购一张单人羽毛。"
 		}
 	}
 	if b != 0 || next < 2 || next > 12 || e.floor != sotStops[0][next-1].floor {
@@ -144,16 +151,31 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	}
 	a.Title += " · " + action
 	dest := fmt.Sprintf("%s（地图 %d，%d,%d）", s.area, s.floor, s.x, s.y)
+	a.Progress = fmt.Sprintf("%s 线 · %s", line, dest)
+	if next > 0 && next < 13 {
+		a.Progress = fmt.Sprintf("%s 线第 %d/12 站 · %s", line, next, dest)
+	}
 	a.Purpose = "单站执行。请先到" + dest + "所在地图，自动走到检查点。跨图请另选带路。"
+	if next == 0 {
+		a.Purpose += sotBranchHint
+	}
+	if b == 0 && next == 1 {
+		a.Purpose += w.sotCPrizeHint(e)
+	}
 	a.Steps = []string{"前往" + dest, action}
 	slot := w.sotFlightSlot(e, b, next)
 	switch {
 	case b == 1 && next == 11 && e.floor != s.floor:
 		a.Reason = sotGateHint
+		if e.floor == 10007 && e.y < 39 && !sotVictoryLanding(e) {
+			a.Reason = "已在关北侧，请步行回（29,37），再选「查罕关后到第十一站」。"
+		}
 		if leg := w.sotEleventhWalkOffer(e); leg.ID != "" {
 			a.Reason = "可选「" + leg.Title + "」，无需羽毛。"
 		} else if isResident(e) && e.bus == nil && w.sotChallengeReady(e) && w.sotThievesExits() {
 			a.Reason = ""
+		} else if e.floor == fishingElderHouse {
+			a.Reason = "持第十一站检查石走出记录点，回渔村选「渔村重返查罕关前」，到关前手动挑战。"
 		} else if e.floor != 10007 {
 			a.Reason = "请先到第十站或" + dest
 		}
@@ -175,7 +197,7 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
 		if b == 0 && next == 9 && f.floor != 1300 {
-			a.Purpose = "只消耗一张" + name + "，保留检查石。落地刷新后可补购或选带路。也可选择「第八站到第九站」步行，无需羽毛。萨村返程领奖需要另留一张票。"
+			a.Purpose = "只消耗一张" + name + "，保留检查石。落地刷新后可补购或选带路。也可选择「第八站到第九站」步行，无需羽毛。" + sotCLastFareHint
 			a.Materials = []string{name}
 			a.Steps = []string{"使用" + name, "另选带路"}
 			return a
@@ -234,7 +256,9 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请先到" + dest
 		if leg := w.sotFinalWalk(e, next); leg.ID != "" {
 			a.Reason = "可选「" + leg.Title + "」，无需羽毛。到站刷新后单独确认。"
-			if next == 13 && w.sotReturnOffer(e).shop != nil {
+			if next == 13 && e.floor == 2000 && w.sotReturnGroup(e, sotShop(next, e.floor)) {
+				a.Progress += "。" + w.sotGroupNotice(e, next)
+			} else if next == 13 && w.sotReturnOffer(e).shop != nil {
 				a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
 			}
 		}
@@ -312,7 +336,9 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请留一个道具空位"
 	}
 	if spec := sotShop(next, e.floor); b == 1 && next != 13 && sotPurchaseID(next, e.floor) != "" && e.floor == spec.floor && !w.hasItem(e, spec.item) {
-		if w.sotReturnOffer(e).shop != nil {
+		if notice := w.sotGroupNotice(e, next); notice != "" {
+			a.Progress += "。" + notice
+		} else if w.sotReturnOffer(e).shop != nil {
 			a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
 		} else if next < 12 {
 			a.Reason += "建议先备好回" + spec.village + "的羽毛。"
@@ -487,6 +513,9 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		return proto.AssistScript{}, 0
 	}
 	b, next := sotProgress(e)
+	if next == 0 && e.floor == 2000 && !w.now().Before(w.aiActors.nextSOTSignup) {
+		return w.residentNorthSignup(e, b)
+	}
 	if next == 0 && nearSOT(e, sotStops[b][0], 30) && !w.now().Before(w.aiActors.nextSOTSignup) {
 		r := e.aiActor.resident
 		signup := [...]string{sotCSignup, sotDSignup}[b]
@@ -500,6 +529,9 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	}
 	if b == 0 && next == 9 && w.sotCClinicAvailable(e) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotCClinic}) {
 		return proto.AssistScript{ID: sotCClinic, Title: "萨岛环岛 · 柯尔克治疗及返回检查站"}, 5.5
+	}
+	if b == 1 && next == 11 && e.floor == 10007 && len(w.sotRejoinPath(e)) > 0 {
+		return proto.AssistScript{ID: sotRejoinQuest, Title: "萨岛环岛 · 步行回查罕关后集合点"}, 5.5
 	}
 	if b == 1 && e.floor == fishingElderHouse {
 		if _, ok := w.residentSOTHomeExit(e, next); ok && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotHomeExit}) {
@@ -520,6 +552,14 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	var walk proto.AssistScript
 	if b == 0 {
 		walk = w.residentSOTCWalk(e, next)
+		if next == 1 && local && w.northAbuStage(e) && e.eventDone(2) && w.hasItem(e, 2415) && w.sotFeather(e, sotFlights[[2]int{0, 13}]) < 0 {
+			buy := w.sotReturnEntry(e)
+			goal := sotShop(1, 1000).goal
+			if buy.ID != sotCReserveBuy || !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 160)) == 0 {
+				return proto.AssistScript{}, 0
+			}
+			walk = buy
+		}
 		if next == 9 && walk.ID == "" {
 			walk = w.sotCNinthBid(e)
 		}
@@ -698,4 +738,35 @@ func (w *World) sotFeather(e *entity, f sotFlight) int {
 		}
 	}
 	return -1
+}
+
+// After the approach releases field care, the guard still requires both
+// fighters at 90%. Spend medicine only if health alone blocks this leg.
+func (w *World) prepareSOTGuard(e *entity) bool {
+	atGuard := e.floor == 10007 && e.x == 29 && e.y == 40
+	// C requires the same readiness before it will even leave station five.
+	if !atGuard && !nearSOT(e, sotStops[0][5], 4) {
+		return false
+	}
+	if !w.residentIslandQuestAvailable(e) || e.party != nil || e.bus != nil || residentHasFreight(e) || e.aiActor.resident.defeats > 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentReadyForDangerRetry(e) {
+		return false
+	}
+	b, n := sotProgress(e)
+	if !(b == 0 && n == 6 || atGuard && b == 1 && n == 11) {
+		return false
+	}
+	probe, pets := *e, *e.pets
+	pet := *w.petAt(e, e.pets.Battle)
+	probe.pets = &pets
+	pets.Pets[pets.Battle] = &pet
+	probe.char.HP, _ = w.maxHPMP(e)
+	pet.HP = w.petMaxHP(&pet)
+	if atGuard && !w.sotChallengeReady(&probe) {
+		return false
+	}
+	a, v := w.residentSOT(&probe)
+	if v <= 0 || atGuard && a.ID != w.sotEntry(&probe).ID || !atGuard && a.ID != sotCWalkQuest(6) {
+		return false
+	}
+	return w.recoverWithAssist(e, fieldRecovery{healHP: 90, petHP: 90, separateRideHP: true, medicine: true})
 }

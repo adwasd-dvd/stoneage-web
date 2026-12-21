@@ -216,6 +216,14 @@ func TestResidentChecksFirstStrikeBeforeStayingInTraining(t *testing.T) {
 }
 
 func TestResidentWithdrawsBeforeLosingAnOvermatchedTrainingFight(t *testing.T) {
+	testOvermatchedTrainingFight(t, false)
+}
+
+func TestResidentMountCampWithdrawsBeforeLethalHit(t *testing.T) {
+	testOvermatchedTrainingFight(t, true)
+}
+
+func testOvermatchedTrainingFight(t *testing.T, camp bool) {
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
@@ -243,6 +251,14 @@ func TestResidentWithdrawsBeforeLosingAnOvermatchedTrainingFight(t *testing.T) {
 		player.Luck, player.Quick = 5, 999
 		p.goal = "train"
 
+		if camp {
+			p.goal, p.resident.intent.Goal = "带练骑宠", "pet"
+			p.resident.mountCampArea = area.Index + 1
+			if w.residentTrainingNeedsWithdrawal(e, player, player.HP, 5, -1, foe.Slot, false) {
+				t.Fatal("unrelated pet objective treated as camp")
+			}
+			p.resident.mountCampArea = area.Index
+		}
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.withdrawalLoadout == nil || player.HP != player.MaxHP {
 			t.Errorf("expected an early native escape command at full HP: %+v", ft.cmd)
@@ -484,5 +500,64 @@ func TestResidentRemembersRepeatedPetLossesEvenWhenWinning(t *testing.T) {
 		if w.residentRecentTrainingDanger(e, sample) {
 			t.Error("a meaningful defensive upgrade should allow reassessment")
 		}
+	})
+}
+
+func TestResidentTrainingApproachEncounter(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		e.aiActor.goal, e.aiActor.resident.intent.Goal = "前往练级点 (31,89)", "train"
+		foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 52, HP: 456, MaxHP: 456, Atk: 150, Def: 500, Quick: 1}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+		ft := e.fight
+		ft.room.practiceArea = &data.EncountArea{Floor: e.floor, Index: 1}
+		ft.trainingApproach = &data.EncountArea{Floor: e.floor, Index: 2}
+		if !w.residentEscapesWildEncounter(e, ft) {
+			t.Error("fought on the way to another area")
+		}
+		ft.room.pvp = true
+		if w.residentEscapesWildEncounter(e, ft) {
+			t.Error("applied travel policy to pvp")
+		}
+		ft.room.pvp = false
+		ft.trainingApproach = ft.room.practiceArea
+		player := ft.b.F[ft.slot]
+		if w.residentEscapesWildEncounter(e, ft) || !w.residentTrainingNeedsWithdrawal(e, player, player.HP, 5, -1, foe.Slot, false) {
+			t.Error("arrival step must assess danger like training, not automatically flee")
+		}
+		ft.trainingApproach = nil
+		if w.residentEscapesWildEncounter(e, ft) || w.residentTrainingNeedsWithdrawal(e, player, player.HP, 5, -1, foe.Slot, false) {
+			t.Error("stale display goal affected an unrelated battle")
+		}
+	})
+}
+
+func TestResidentTrainingApproachFirstStep(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.rnd = rand.New(rand.NewPCG(1729, 33))
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		w.Rules.EncounterRate, e.cep, e.stepTokens = 1000, 120, 2
+		for _, move := range MOVE {
+			goal := aiWaypoint{x: e.x + move[0], y: e.y + move[1]}
+			area := g.Battle.AreaAt(e.floor, goal.x, goal.y)
+			if area == nil || !w.residentWalkable(e, goal.x, goal.y) {
+				continue
+			}
+			spot := residentLowerSpot{area: area.Index, floor: e.floor, anchor: goal}
+			if !w.runResidentTrainingCandidate(e, &e.aiActor.resident.waitCap, spot, w.now()) {
+				continue
+			}
+			if e.fight == nil || e.fight.trainingApproach != area {
+				t.Errorf("first local step did not bind the encounter to area %d at %d,%d", area.Index, e.x, e.y)
+			}
+			return
+		}
+		t.Error("no reachable adjacent training tile")
 	})
 }

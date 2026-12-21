@@ -559,7 +559,8 @@ export class ItemWindow {
   private click(slot: number, it: InvItem | undefined) {
     const now = performance.now();
     const dbl = this.lastClick.slot === slot && now - this.lastClick.at < 400;
-    this.lastClick = { slot, at: now };
+    // 宠装双击切页或穿戴后，两次点击都已用完，连点不能重复发换装请求。
+    this.lastClick = { slot: dbl && it && petEquipSlot(it.type) >= 0 ? -1 : slot, at: now };
     const onPet = (s: number) => this.petPage && s < PET_ITEM_SLOTS;
     if (dbl && it) {
       // 双击：第一下已经拿起来了，第二下直接使用 / 装备 / 卸下

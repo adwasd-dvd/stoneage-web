@@ -40,8 +40,8 @@ func (w *World) cedarGap(e *entity, wood int) string {
 	if e.char.Gold+cedarPay >= maxGold(e.char.Trans) {
 		return "请先存入部分石币，领取 20000 后须低于携带上限"
 	}
-	if w.freeBagSlots(e) < 14-wood {
-		return fmt.Sprintf("还需要 %d 格收集木材，请先整理背包", 14-wood)
+	if free := w.freeBagSlots(e); free < 14-wood {
+		return fmt.Sprintf("还需收集 %d 份良质的木材，背包有 %d 格空位，还差 %d 格", 14-wood, free, 14-wood-free)
 	}
 	if w.game.Items[2481] == nil || w.game.Items[2468] == nil {
 		return "缺少木材或杉的手环资料"
@@ -49,11 +49,18 @@ func (w *World) cedarGap(e *entity, wood int) string {
 	return ""
 }
 
+func cedarProgress(wood int) string {
+	if wood >= 14 {
+		return fmt.Sprintf("现有良质的木材 %d 份，交付只需 14 份", wood)
+	}
+	return fmt.Sprintf("村外收集良质的木材（%d/14），请为剩下的 %d 份留出 %d 格", wood, 14-wood, 14-wood)
+}
+
 func (w *World) cedarEntry(e *entity) proto.AssistScript {
 	wood := w.countItem(e, 2468)
 	return proto.AssistScript{ID: cedarID, Title: "加加伐木 · 换杉的手环", Native: true, Category: "任务", Folder: "版本任务 › 1.82",
 		Purpose:   "持证后另选。单人到加加村外打木，收满 14 份回村交赛尚，得杉的手环和 20000 石币。要为英雄岛留证请勿启动。不会丢弃折断的斧头。",
-		Steps:     []string{fmt.Sprintf("村外收集良质的木材（%d/14）", wood), "回加加村向赛尚交证和木材"},
+		Steps:     []string{cedarProgress(wood), "回加加村向赛尚交证和木材"},
 		Materials: []string{"采伐许可证 1 张", "良质的木材 14 份"}, MaterialIDs: []int{2478, 2468}, Reason: w.cedarGap(e, wood)}
 }
 
@@ -64,21 +71,36 @@ func (w *World) cedarHeroNeedsPermit(e *entity) bool {
 // Only value the follow-up when the resident can fund both flights from
 // its own bag. The permit is earned first and its use is ranked again in Jaja.
 func (w *World) cedarAfterJan(e *entity) bool {
-	if e.floor != 3406 || !e.eventDone(22) || e.eventDone(18) || e.party != nil ||
+	if e.floor != 3406 || !e.eventDone(22) {
+		return false
+	}
+	_, ticket := w.residentScriptNamedItem(e, "feather:3300")
+	return ticket != nil && w.canPlanCedar(e)
+}
+
+func (w *World) canPlanCedar(e *entity) bool {
+	_, ticket := w.residentScriptNamedItem(e, "feather:3000")
+	return ticket != nil && w.cedarJobReady(e)
+}
+
+func (w *World) cedarJobReady(e *entity) bool {
+	if e.eventDone(18) || e.party != nil || residentHasFreight(e) ||
 		!w.residentIslandQuestReady(e) || w.cedarHeroNeedsPermit(e) || w.hasItem(e, 2478) || w.hasItem(e, 2467) ||
 		w.hasItem(e, 2468) || w.freeBagSlots(e) < 16 || e.char.Gold+cedarPay >= maxGold(e.char.Trans) ||
 		w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: cedarID}) {
 		return false
 	}
-	for _, name := range []string{"feather:3300", "feather:3000"} {
-		if _, item := w.residentScriptNamedItem(e, name); item == nil {
-			return false
-		}
-	}
 	return w.cedarBattleReady(e)
 }
 
+var cedarSite = activities.Route{Floor: 200, At: activities.Point{548, 372}, Action: "encounter", Encounter: 88}
+
 func (w *World) cedarBattleReady(e *entity) bool {
+	probe := *e
+	probe.floor, probe.x, probe.y = cedarSite.Floor, cedarSite.At[0], cedarSite.At[1]
+	if !w.activityEncounterEnabled(&probe, cedarSite) {
+		return false
+	}
 	pet := w.petAt(e, e.pets.Battle)
 	return pet != nil && pet.HP > 0 && !w.residentDownBlocked(e, 88) && !w.residentSharedTrainingDanger(e, 88)
 }
@@ -138,7 +160,7 @@ func (w *World) stepCedar(e *entity, t *playerAssistTask) {
 			walk(200, activities.Point{56, 118}, activities.Point{90, 94}, activities.Point{60, 115})
 			return
 		}
-		r := activities.Route{Floor: 200, At: activities.Point{548, 372}, Action: "encounter", Encounter: 88}
+		r := cedarSite
 		if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, 88) {
 			stop("请检查驱魔与遇敌设置")
 			return

@@ -121,6 +121,7 @@ func (w *World) bindSummonResponder(leader *entity, req *residentRecruitment, pe
 }
 
 func (w *World) dropSummonResponder(leader *entity, req *residentRecruitment, peer *entity, detail string) {
+	w.closeRecruitmentAid(req, peer)
 	delete(req.coming, peer)
 	peer.aiActor.resident.recruitmentLeader = nil
 	req.refused[peer.aiActor] = true
@@ -221,6 +222,7 @@ func (w *World) wakeSummonResidents(leader *entity, req *residentRecruitment, no
 func (w *World) admitSummonWake() bool {
 	pace := w.residentPace
 	var total, active int
+	pauseAt := w.now()
 	var donor *aiActorProfile
 	for _, p := range w.aiActors.profiles {
 		if p.resident == nil {
@@ -234,8 +236,12 @@ func (w *World) admitSummonWake() bool {
 		if !w.residentCanPause(p) {
 			continue
 		}
-		if donor == nil || pace.admissionPriority[p.key] < pace.admissionPriority[donor.key] ||
-			pace.admissionPriority[p.key] == pace.admissionPriority[donor.key] && p.key < donor.key {
+		if donor == nil {
+			donor = p
+			continue
+		}
+		order := w.compareResidentPause(p, donor, pace.admissionPriority[p.key], pace.admissionPriority[donor.key], pauseAt)
+		if order < 0 || order == 0 && p.key < donor.key {
 			donor = p
 		}
 	}

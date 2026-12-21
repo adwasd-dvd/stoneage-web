@@ -16,36 +16,75 @@ type captureStorageTrip struct {
 	until time.Time
 }
 
+// genout/warp_y2.create and ps_3003_12_13. The visitor keeps their
+// home circuit; only this round trip uses the local pet counter.
+var jiajiaCaptureCircuit = aiResidentCircuit{
+	villageFloor: 3000, petShopFloor: 3003,
+	enterPetShop: [2]aiWaypoint{{x: 77, y: 91, exitFloor: 3003}, {x: 77, y: 91, exitFloor: 3003}},
+	leavePetShop: [2]aiWaypoint{{x: 15, y: 21, exitFloor: 3000}, {x: 16, y: 21, exitFloor: 3000}},
+}
+
+func captureCircuit(e *entity, p *activities.Script) *aiResidentCircuit {
+	if p.ID == jiajiaMountHunt {
+		return &jiajiaCaptureCircuit
+	}
+	return e.aiActor.resident.circuit
+}
+
 func (w *World) captureStorageSlot(e *entity, p *activities.Script) int {
 	t, ok := arrivalFor(p)
 	r := e.aiActor.resident
+	c := captureCircuit(e, p)
 	if !ok || t.pet == "" || r.circuit == nil || e.pets.free() >= 0 || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil ||
 		e.party != nil || e.bus != nil || e.busy() || r.returning || r.script != nil || r.sharedAssist != nil || e.assistTask != nil ||
 		residentHasFreight(e) || w.now().Before(r.nextBackupStorage) || poolFree(e) < 0 ||
-		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor) ||
+		(e.floor != c.villageFloor && e.floor != c.petShopFloor) ||
 		w.Rules.EncounterRate <= 0 || slices.Contains(w.Rules.NoEscapeFloors, t.floor) ||
-		w.residentDiscretionaryGold(e) < petPoolCost(e) || w.residentPetStorageClerk(e) == nil {
+		w.residentDiscretionaryGold(e) < petPoolCost(e) || w.residentPetStorageClerkAt(e, c.petShopFloor) == nil {
+		return -1
+	}
+	if heroMountSource(p.ID) != "" && !w.heroMountDeparture(e, p) {
 		return -1
 	}
 	req := p.Requirements()
-	if req.Pet != nil || req.FreePetSlots > 1 || p.StartFeather != 0 {
+	if req.Pet != nil || req.FreePetSlots > 1 || p.StartFeather != 0 && (fordMountSource(p.ID) == "" || !w.fordMountDeparture(e, p)) {
 		return -1
 	}
-	best := -1
+	best, spare := -1, -1
 	for i, pet := range e.pets.Pets {
-		if w.residentPetSaleProtected(e, i) || pet.Rare > 0 || pet.Trans != 0 || pet.Level*2 >= e.char.Level || pet.Name == t.pet {
+		if w.residentPetSlotProtected(e, i) || w.residentKeepForPractice(e, pet) || pet.Rare > 0 || pet.Trans != 0 || pet.Level*2 >= e.char.Level || pet.Name == t.pet {
+			continue
+		}
+		// Owner zero does not authorize sale. Only a first mount outing
+		// can put such a pet in the same resident's personal pool.
+		if pet.Owner != e.char.ID {
+			if pet.Owner != 0 || (p.ID != jiajiaMountHunt && fordMountSource(p.ID) == "" && heroMountSource(p.ID) == "") ||
+				pet.Fused != 0 || pet.Egg != nil || pet.KatanCatch || pet.NameKey != nil ||
+				residentKeepsMarefia(pet) || katanProspect(pet) || pet.TempNo >= 901 && pet.TempNo <= 904 ||
+				!w.residentFirstMountRoute(e, t) || w.game.Ride != nil && w.mountSprite(e, w.petSprite(pet)) != 0 {
+				continue
+			}
+			if veteran := w.petAt(e, e.pets.Battle); veteran != nil && w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
+				continue
+			}
+			if spare < 0 || pet.Level < e.pets.Pets[spare].Level {
+				spare = i
+			}
 			continue
 		}
 		if best < 0 || pet.Level < e.pets.Pets[best].Level {
 			best = i
 		}
 	}
+	if best < 0 {
+		return spare
+	}
 	return best
 }
 
 func (w *World) beginCaptureStorage(e *entity, p *activities.Script) bool {
 	r := e.aiActor.resident
-	if r.captureStorage != nil || e.floor != r.circuit.villageFloor {
+	if r.captureStorage != nil || r.circuit == nil || e.floor != captureCircuit(e, p).villageFloor {
 		return false
 	}
 	slot := w.captureStorageSlot(e, p)
@@ -70,8 +109,8 @@ func (w *World) stepCaptureStorage(e *entity) bool {
 	if trip == nil {
 		return false
 	}
-	c := r.circuit
-	if c == nil || !w.aiActors.adaptiveTraining || !w.now().Before(trip.until) || w.aiActors.scripts[trip.goal.ID] != trip.goal ||
+	c := captureCircuit(e, trip.goal)
+	if r.circuit == nil || !w.aiActors.adaptiveTraining || !w.now().Before(trip.until) || w.aiActors.scripts[trip.goal.ID] != trip.goal ||
 		e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.busy() || r.script != nil || r.returning || residentHasFreight(e) ||
 		(e.floor != c.petShopFloor && e.floor != c.villageFloor) {
 		r.captureStorage = nil
@@ -99,9 +138,18 @@ func (w *World) stepCaptureStorage(e *entity) bool {
 		r.captureStorage = nil
 		return false
 	}
+	if heroMountSource(trip.goal.ID) != "" && e.floor == c.petShopFloor {
+		probe, pets := *e, *e.pets
+		probe.pets = &pets
+		pets.Pets[slot] = nil
+		if w.arrivalDeparture(&probe, trip.goal) != "" {
+			r.captureStorage = nil
+			return false
+		}
+	}
 	e.aiActor.goal = "先寄放闲置宠物 · " + trip.goal.Title
 	before := e.char.Gold
-	stored, why := w.residentPetPoolStep(e, slot)
+	stored, why := w.residentPetPoolStepAt(e, slot, c)
 	if why != "" {
 		r.captureStorage = nil
 		if retry := w.now().Add(5 * time.Minute); retry.After(r.nextBackupStorage) {
@@ -116,4 +164,13 @@ func (w *World) stepCaptureStorage(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return true
+}
+
+// Keep the current practice pair together even between battles. Allow a
+// suitable first mount to build loyalty before it can actually be ridden.
+func (w *World) residentKeepForPractice(e *entity, p *Pet) bool {
+	r := e.aiActor.resident
+	return p == r.practicePet || p == r.previousBattlePet || p == r.abuPracticePet ||
+		(e.pets.Ride < 0 && w.game.Ride != nil && w.rideRequirements(e, p, false) == "ok") ||
+		(p.Level >= 16 && p.Level < w.residentPetPracticeTarget(e, p))
 }

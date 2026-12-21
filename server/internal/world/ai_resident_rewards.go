@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -84,14 +85,25 @@ func (w *World) residentRewardGearValue(e *entity, def *data.ItemDef, state resi
 }
 
 func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) residentChoice {
+	bid, _ := w.timedQuestOpportunity(e, plan, step, state)
+	return bid
+}
+
+// Return the scoring estimate directly so the planner never parses localized text.
+func (w *World) timedQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) (residentChoice, int) {
+	if w.deferIslandForMM(e, plan.ID) {
+		return residentChoice{}, 0
+	}
 	// Dream Light is a handoff. Until the delivery route is available,
 	// picking it up alone must not attract residents or score travel.
 	if plan.ID == "dream-light" {
-		return residentChoice{}
+		return residentChoice{}, 0
 	}
 	reward := plan.Reward
+	rewardTemp := 0
 	if plan.ID == "five-brothers" && len(reward.Pets) == len(fiveBrothersRewards) {
 		choice := w.residentFiveBrothersReward(e)
+		rewardTemp = choice.petTemplate
 		reward.Item, reward.Pets = choice.item, []string{choice.pet}
 	}
 	value := 4.0
@@ -121,6 +133,11 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 			}
 		}
 	}
+	// The bracelets exchange 37 points of attack for agility or vice versa.
+	if plan.ID == lovePower && e.char.Str > e.char.Dex || plan.ID == loveHeart && e.char.Dex > e.char.Str {
+		value += 12
+		reasons = append(reasons, "手环契合自身加点")
+	}
 	if reward.Unlock != "" && (reward.Item == 0 || !w.hasItem(e, reward.Item)) {
 		reasons = append(reasons, reward.Unlock)
 		value += 9
@@ -134,7 +151,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		}
 	}
 	if len(reward.Pets) > 0 {
-		value += w.residentQuestPetValue(e, reward.Pets, state)
+		value += w.residentQuestPetValue(e, reward.Pets, rewardTemp, state)
 		reasons = append(reasons, strings.Join(reward.Pets, "／"))
 	}
 	if reward.SpendPet != 0 {
@@ -158,7 +175,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		}
 	}
 	distance := max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1]))
-	if plan.ID == foobaPlan && step.Target.Action == "feather" {
+	if (plan.ID == foobaPlan || plan.ID == "five-brothers" || plan.ID == shellFlowerPlan || plan.ID == "dark-cave-entry") && step.Target.Action == "feather" {
 		// The flight starts in place. (0,0) is not a walking destination.
 		distance = 0
 	}
@@ -176,11 +193,32 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		minutes *= 1.5
 		reasons = append(reasons, "计入挑战风险")
 	}
+	if plan.ID == "five-brothers" && step.Phase == "accept" && step.Target.Action == "feather" && step.Target.To == 5106 && e.floor == 31610 {
+		if score := w.brothersFollowUp(e); score > 0 {
+			// Estimate the two opportunities together, without committing to either reward.
+			value = (value + minutes*score) / 2
+			reasons = append(reasons, "领奖后余票可接黄金羚羊，届时重新评估")
+		}
+	}
+	if plan.ID == "goaya" && step.Phase == "accept" && (e.floor == 3110 && step.Target.To == 4000 || e.floor == 4000) && w.canPlanGoayaMail(e) {
+		value = (value + minutes*mailStartValue) / 2
+		reasons = append(reasons, "领宠后可带贝壳送信换红玉手环，届时再评估")
+		if e.floor == 4000 && preferredQuestFeather(e, 13064, 13044) >= 0 && e.pets.freeCount() >= 2 && w.freeBagSlots(e) >= 5 && w.residentRanchReady(e) {
+			value += minutes * ranchWorkValue / 2
+			reasons = append(reasons, "留票可在送信后返村打工")
+		}
+	}
 	if plan.ID == foobaPlan && step.Phase == "accept" && e.floor == 3000 {
 		if score, reason := w.foobaFollowUp(e, state); score > 0 {
 			value += minutes * score
 			reasons = append(reasons, reason)
 		}
+	}
+	// From the feather landing or beside Baal, credit only a
+	// feasible logging job and rank it again once the permit is earned.
+	if plan.ID == "forestry-permit" && step.Phase == "accept" && e.floor == 3300 && step.Target.Floor == 3300 && (distance <= 1 || southFeatherStop(e)) && w.canPlanCedar(e) {
+		value = max(value, minutes*cedarWorkValue)
+		reasons = append(reasons, "已到乌鲁力村，持加加羽毛，领证后可伐木换手环和 20000 石币")
 	}
 	if plan.ID == "forestry-permit" && step.Phase == "accept" && step.Target.To == 3300 && w.cedarAfterJan(e) {
 		// Split the value of the wood job over preparation and collection.
@@ -188,10 +226,34 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		reasons = append(reasons, "自备乌鲁力和加加羽毛，领证后可伐木换手环和 20000 石币")
 	}
 	return residentChoice{"quest", fmt.Sprintf("%s · %s · 预计还需 %.1f 分钟", plan.Title, strings.Join(reasons, "，"), minutes),
-		max(0, min(6, value/minutes))}
+		max(0, min(6, value/minutes))}, int(math.Round(minutes * 60))
 }
 
-func (w *World) residentQuestPetValue(e *entity, names []string, state residentDecisionState) float64 {
+// A selected native exchange identifies its reward by template. An imported
+// script may supply only names, which remain estimates for that script.
+func rewardPetMatch(name string, rewardTemp int, candidate string, temp int) bool {
+	if rewardTemp != 0 {
+		return rewardTemp == temp
+	}
+	return name == candidate
+}
+
+// A different template with the same name has no independent growth
+// estimate in the name-indexed guide. Do not count it as an equal substitute.
+func rewardPetAlternative(e *entity, names []string, rewardTemp int, candidate string, temp int, expected float64) (exact, comparable bool) {
+	for _, name := range names {
+		if rewardPetMatch(name, rewardTemp, candidate, temp) {
+			return true, false
+		}
+		if name == candidate {
+			return false, false
+		}
+	}
+	ref, known := residentPetReferences[candidate]
+	return false, known && expected > 0 && residentGrowthFit(e, ref.Growth) >= expected
+}
+
+func (w *World) residentQuestPetValue(e *entity, names []string, rewardTemp int, state residentDecisionState) float64 {
 	value := 3.0
 	if state.PetLevel == 0 || state.PetLevel+12 < state.Level || state.PetHP < 40 {
 		value += 6
@@ -207,7 +269,7 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 			continue
 		}
 		for _, name := range names {
-			if pet.Name == name && pet.Level >= max(5, state.PetLevel-5) {
+			if rewardPetMatch(name, rewardTemp, pet.Name, pet.TempNo) && pet.Level >= max(5, state.PetLevel-5) {
 				value -= 5
 			}
 		}
@@ -226,13 +288,12 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 			}
 		}
 	}
-	if _, wild := w.residentBabyHuntOffer(e, 2); wild != "" {
-		for _, name := range names {
-			if wild == name {
-				return max(0, value-3)
-			}
+	if _, wild := w.residentBabyHuntTarget(e, 2); wild != nil {
+		exact, comparable := rewardPetAlternative(e, names, rewardTemp, wild.Name, wild.TempNo, expected)
+		if exact {
+			return max(0, value-3)
 		}
-		if ref, ok := residentPetReferences[wild]; ok && expected > 0 && residentGrowthFit(e, ref.Growth) >= expected {
+		if comparable {
 			value -= 2
 		}
 	}
@@ -245,11 +306,9 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 		if offer == nil || !w.residentPetWorthBuying(e, offer) {
 			continue
 		}
-		ref, known := residentPetReferences[offer.pet.Name]
-		for _, name := range names {
-			if offer.pet.Name == name || known && expected > 0 && residentGrowthFit(e, ref.Growth) >= expected {
-				return max(0, value-2.5)
-			}
+		exact, comparable := rewardPetAlternative(e, names, rewardTemp, offer.pet.Name, offer.pet.TempNo, expected)
+		if exact || comparable {
+			return max(0, value-2.5)
 		}
 	}
 	return max(0, value)
@@ -258,7 +317,13 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 // A prepared resident leaving Jaja can trade the antidote in the same room.
 // Count half the potential follow-up score and rank the actual exchange anew.
 func (w *World) foobaFollowUp(e *entity, state residentDecisionState) (float64, string) {
-	if !w.hasItem(e, 2481) || w.hasItem(e, 1264) || w.residentQuestFeatherCount(e, "feather:3300") < 2 ||
+	if !w.hasItem(e, 2481) || w.residentQuestFeatherCount(e, "feather:3300") < 2 {
+		return 0, ""
+	}
+	return w.foobaRewardOpportunity(e, state)
+}
+func (w *World) foobaRewardOpportunity(e *entity, state residentDecisionState) (float64, string) {
+	if w.hasItem(e, 1264) ||
 		!w.residentIslandQuestReady(e) || state.PetLevel < 60 || w.residentDownBlocked(e, 138) || w.residentSharedTrainingDanger(e, 138) {
 		return 0, ""
 	}
@@ -275,4 +340,30 @@ func (w *World) foobaFollowUp(e *entity, state residentDecisionState) (float64, 
 		return 0, ""
 	}
 	return min(6, (4+gear)/(1+3.0/30)) / 2, prize.Name + "可另换，" + reason
+}
+
+// Quote the existing hunt on a private copy after the tower ticket.
+// One pet slot is needed for each quest. Never assign a pet or spend a
+// ticket here; actual travel and the next bid both check live state.
+func (w *World) brothersFollowUp(e *entity) float64 {
+	if e.pets.freeCount() < 2 || e.eventNow(31) || e.eventDone(31) || e.eventNow(30) || e.eventDone(30) || e.eventNow(54) || e.eventDone(54) {
+		return 0
+	}
+	slot, item := w.residentScriptNamedItem(e, "feather:5106")
+	if item == nil {
+		return 0
+	}
+	probe, bag := *e, *e.inv
+	if item.count() == 1 {
+		bag[slot] = nil
+	} else {
+		ticket := *item
+		ticket.Pile--
+		bag[slot] = &ticket
+	}
+	probe.inv = &bag
+	probe.floor = 31706
+	probe.setEventDone(31)
+	_, score := w.residentAntelope(&probe)
+	return score
 }

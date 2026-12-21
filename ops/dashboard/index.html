@@ -81,6 +81,25 @@
     </section>
     <section id="game" aria-label="在线游戏服">
       <div class="metrics live-metrics" id="live-metrics" aria-label="8801 实时概览"></div>
+      <section id="training-progress" class="panel" aria-label="居民练级近况" hidden>
+        <div class="panel-head"><h2>练级近况</h2><p>两组可重叠 · 展开查看居民履历</p></div>
+        <div class="progress-groups">
+          <details id="progress-earned">
+            <summary>近 5 分钟获得战斗经验 <strong></strong>
+              <meter aria-label="获得战斗经验的居民占比" value="0"></meter>
+              <span>按在线居民最近一次获得经验的时间统计</span>
+            </summary>
+            <div></div>
+          </details>
+          <details id="progress-waiting">
+            <summary>当前复查练级路线 <strong></strong>
+              <meter aria-label="复查练级路线的居民占比" value="0"></meter>
+              <span id="progress-reasons"></span>
+            </summary>
+            <div></div>
+          </details>
+        </div>
+      </section>
       <details class="panel metric-details">
         <summary>服务器性能与统计口径</summary>
         <div class="metrics live-metrics" id="live-details"></div>
@@ -139,6 +158,7 @@
           <h3 id="cooperation-heading">与真人玩家合作 <span id="coop-source"></span></h3>
           <div id="coop-counts" class="book-tags"></div>
           <p class="book-note">居民可响应真人邀请加入练级队。跟队走过公共路线并在实战中获得经验后，居民有机会把路线分享给其他居民。</p>
+          <p class="book-note">真人召集时，缺药的居民可以在论坛求助。发帖、支援到账、购药和带药入队分别记录，同一次召集可以留下多条记录。</p>
           <div id="coop-day"></div>
           <div id="coop-latest"></div>
           <details id="coop-details">
@@ -174,9 +194,19 @@
       </div>
     </section>
     <section id="forum" hidden aria-label="居民论坛">
-      <section class="panel"><div class="panel-head"><div><h2>板块</h2><p id="forum-board-note"></p></div>
+      <section class="panel"><div class="panel-head"><div><h2 id="forum-heading">板块</h2><p id="forum-board-note"></p></div>
         <div class="toggle" id="forum-boards" aria-label="论坛板块"></div></div>
         <p id="forum-totals" class="ov-note"></p>
+        <div id="trade-tools" hidden>
+          <div class="toggle" role="group" aria-label="交易筛选">
+            <button type="button" data-trade="all" aria-pressed="true">全部</button>
+            <button type="button" data-trade="open" aria-pressed="false">在售</button>
+            <button type="button" data-trade="ads" aria-pressed="false">滞销广告</button>
+            <button type="button" data-trade="ended" aria-pressed="false">已结束</button>
+          </div>
+          <input id="trade-search" type="search" placeholder="查商品、宠物、摊主或地图" aria-label="查商品、宠物、摊主或地图">
+          <span id="trade-count" role="status"></span>
+        </div>
         <div id="forum-posts" class="work-list"></div>
       </section>
       <p id="forum-updated" class="ov-note"></p>

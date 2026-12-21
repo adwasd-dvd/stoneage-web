@@ -19,6 +19,12 @@ type nearbyResidentConversation struct {
 
 func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entity) bool) {
 	now := w.now()
+	conversation := &player.residentConversation
+	// A changed subject also ends the guide thread while replies are on
+	// cooldown. Keep the selected speaker, pending quote and its deadline.
+	if marefiaTopic(conversation.reply) && !implicitMarefiaQuestion(text) {
+		conversation.question, conversation.reply = "", ""
+	}
 	if player.aiActor != nil || player.fight != nil || w.aiActors == nil ||
 		!w.aiActors.adaptiveTraining || strings.HasPrefix(text, "/") || now.Before(player.nextResidentReply) {
 		return
@@ -27,11 +33,12 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 		strings.Contains(text, "嗨") || strings.Contains(text, "你们好") || strings.Contains(text, "嘿")
 	orderInquiry := text == "约见" || text == "查询委托" || text == "取消委托" || text == "交货" || text == "领取委托"
 	heroQuestion := heroGuideQuestion(text)
-	question := heroQuestion || text == "有活干吗" || orderInquiry || strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
+	petAnswer := petRebirthAnswer(text)
+	travel, travelQuestion := w.publicFieldGuide(text)
+	question := travelQuestion || heroQuestion || petAnswer != "" || text == "有活干吗" || orderInquiry || strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
 		strings.Contains(text, "一起练级") || strings.Contains(text, "组队") || strings.Contains(text, "交换名片") ||
 		strings.Contains(text, "帮我") || strings.Contains(text, "石币") || strings.Contains(text, "给你的钱") ||
 		strings.HasSuffix(text, "吗") || strings.HasSuffix(text, "么")
-	conversation := &player.residentConversation
 	var reply *entity
 	bestPriority := -1
 	for _, actor := range w.floors[player.floor] {
@@ -76,9 +83,27 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	*conversation = nearbyResidentConversation{actor: reply, until: now.Add(90 * time.Second), question: text, request: request, quoteGold: quoteGold}
 	player.nextResidentReply = now.Add(3 * time.Second)
 	r.nextPublicReply = now.Add(12 * time.Second)
+	if travelQuestion {
+		if travel.Title == mmStoneTitle {
+			// chatLocked clips public messages to MaxChatRunes.
+			if short, ok := stoneGuide(text, true); ok {
+				travel = short
+			}
+		}
+		w.replyInNearbyConversation(player, reply, travel.Text)
+		return
+	}
 	if heroQuestion {
 		w.replyInNearbyConversation(player, reply, heroGuideBranches)
-		w.showHeroGuide(player, reply, colorWhite)
+		w.showHeroGuide(player, reply, colorWhite, text)
+		return
+	}
+	if petAnswer == "" && marefiaTopic(previous[1]) && implicitMarefiaQuestion(text) {
+		petAnswer = marefiaBox + marefiaRepeat
+	}
+	if petAnswer != "" {
+		w.showPetRebirthGuide(player, reply, colorWhite, petAnswer)
+		conversation.reply = petAnswer
 		return
 	}
 	if message := w.residentCommissionReply(player, reply, conversation, text); message != "" {
@@ -234,14 +259,14 @@ func (w *World) residentLootValue(e, object *entity) int {
 	}
 	if object.kind == "pet" {
 		pet := object.ground.pet
-		if pet != nil && e.pets.free() >= 0 && w.canCareForPet(e, pet) &&
+		if pet != nil && e.pets.free() >= 0 && !w.shinzoNeedsLastSlot(e) && !w.rescueNeedsLastSlot(e) && w.canCareForPet(e, pet) &&
 			w.canAdoptGroundPet(e, object.ground) &&
 			(e.pets.freeCount() >= 2 || w.residentNeedsReplacementPet(e) || w.residentPetHealPower(pet) > 0) {
 			return 100
 		}
 		return 0
 	}
-	if object.kind != "item" || object.ground.item == nil || residentFullBag(e) || w.reserveAdultRiteBag(e) {
+	if object.kind != "item" || object.ground.item == nil || residentFullBag(e) || w.reserveAdultRiteBag(e) || w.shinzoClaimPending(e) && w.freeBagSlots(e) == 1 {
 		return 0
 	}
 	item := object.ground.item

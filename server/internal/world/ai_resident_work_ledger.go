@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 // The resident work ledger (台账, #615) is each resident's to-do book: two or
@@ -154,10 +157,16 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
-	freightReported bool
-	freightFunded   bool
-	freightPaid     bool // first confirmed supply payment on this in-process resume
-	materialTrip    string
+	modelHunt                  *residentEarnGoal
+	fareEvidence               ledgerFareEvidence
+	marketFare                 *residentEarnGoal // Native market handoff only, never model credit.
+	ticketPaid, ticketWakeUsed bool              // admission hint only, never saved or used to authorize a purchase
+	paidFeatherID              int               // local purchase evidence, never a spending permission
+	ticketReturn               bool
+	freightReported            bool
+	freightFunded              bool
+	freightPaid                bool // first confirmed supply payment on this in-process resume
+	materialTrip               string
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
 	gapCooldown, gapTrial time.Time
@@ -207,6 +216,7 @@ type residentWorkLedger struct {
 	Blocked []residentWorkBlock `json:"blocked,omitempty"`
 
 	// Per-session observation state; not saved.
+	questProof   residentResumeProof
 	observed     bool
 	wasReturning bool
 	current      residentWorkItem
@@ -220,6 +230,7 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		return nil
 	}
 	c := *l
+	c.questProof = residentResumeProof{}
 	c.Wishes = slices.Clone(l.Wishes)
 	c.Entries = slices.Clone(l.Entries)
 	for i := range c.Entries {
@@ -340,6 +351,27 @@ func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int
 	w.aiActors.workLedgerStats.FreightFunding.Paid++
 }
 
+// Each missed attempt has exactly one reason. A second detour can requeue
+// the same work, so these counters describe attempts, not task outcomes.
+type residentResumeMisses struct {
+	Blocked         uint64 `json:"blocked"`
+	Deadline        uint64 `json:"deadline"`
+	ActivityChanged uint64 `json:"activity_changed"`
+	Interrupted     uint64 `json:"interrupted"`
+	Superseded      uint64 `json:"superseded"`
+	Closed          uint64 `json:"closed"`
+	QueueFull       uint64 `json:"queue_full"`
+	LifeEnded       uint64 `json:"life_ended"`
+}
+
+func (m *residentResumeMisses) stale(res *residentWorkResume, now time.Time) {
+	if !now.Before(res.Deadline) {
+		m.Deadline++
+	} else {
+		m.ActivityChanged++
+	}
+}
+
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
 type ResidentWorkLedgerStats struct {
 	FreightFunding residentFreightFundingStats `json:"freight_funding,omitzero"`
@@ -348,12 +380,14 @@ type ResidentWorkLedgerStats struct {
 	Interrupts     uint64                      `json:"interrupts"` // work pushed on the stack by a detour
 	Resumable      uint64                      `json:"resumable"`  // of those, work the ledger may pick up again
 	// Attempts, not distinct tasks: inherited + queued = resumed + failed + pending.
-	ResumeInherited uint64 `json:"resume_inherited"`
-	ResumePending   uint64 `json:"resume_pending"`
-	ResumeQueued    uint64 `json:"resume_queued"`  // detours that ended within the limit with work to resume
-	ResumeApplied   uint64 `json:"resume_applied"` // intents set by the ledger (mode on)
-	Resumed         uint64 `json:"resumed"`        // the same work seen running again within the window
-	ResumeFailed    uint64 `json:"resume_failed"`
+	ResumeInherited uint64                   `json:"resume_inherited"`
+	ResumePending   uint64                   `json:"resume_pending"`
+	ResumeQueued    uint64                   `json:"resume_queued"`  // detours that ended within the limit with work to resume
+	ResumeApplied   uint64                   `json:"resume_applied"` // intents set by the ledger (mode on)
+	ResumeQuests    residentResumeQuestStats `json:"resume_quests,omitzero"`
+	Resumed         uint64                   `json:"resumed"` // the same work seen running again within the window
+	ResumeFailed    uint64                   `json:"resume_failed"`
+	ResumeMisses    residentResumeMisses     `json:"resume_misses"`
 	// ResumeRequeued counts failed resumes put back on the stack by a new
 	// detour; each is queued again when that detour ends.
 	ResumeRequeued uint64 `json:"resume_requeued"`
@@ -670,6 +704,11 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 	selected := residentSelectedBid(r.intent)
 	intentLive := r.intent.Goal != "" && w.now().Before(r.intent.Until)
 	if run := r.sharedAssist; run != nil {
+		// The two well walks belong to the same equipment decision. Neither
+		// leg is an independent order that the ledger may re-dispatch.
+		if run.wellCraft {
+			return residentWorkItem{}
+		}
 		if quest := run.transferObjective; quest != "" {
 			// Re-score from the current location after interruption. A transport
 			// receipt must never authorize resuming the last leg in isolation.
@@ -683,7 +722,7 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 	}
 	if run := r.script; run != nil {
 		title := run.script.Title
-		quest := cmp.Or(run.activityID, run.travelQuest)
+		quest := run.ledgerQuest()
 		if quest != "" {
 			bid := residentBid{Goal: "quest", Quest: quest}
 			return residentWorkItem{Key: "quest:" + quest, Title: title, Bid: bid,
@@ -744,6 +783,9 @@ func residentLedgerQuestTitle(id string) string {
 	}
 	if id == sigQuest {
 		return "伊甸地下通道 · 拉斯基"
+	}
+	if id == petBlessingQuest {
+		return "精灵王 · 主战宠转生"
 	}
 	if id == skyQuest {
 		return "天空之岛 · 四界守护与戒指"
@@ -1005,6 +1047,95 @@ func (w *World) rebuildResidentWorkPlan(e *entity, l *residentWorkLedger, now ti
 	}
 }
 
+// Only native quest handbacks with a measurable, initially unmet condition.
+// Counts are per run, not per resident. Tracked includes unfinished runs.
+// ModelForage identifies a matching funded dispatch, not causal attribution.
+type residentResumeQuestStats struct {
+	Tracked              uint64 `json:"tracked"`
+	Completed            uint64 `json:"completed"`
+	ModelForageTracked   uint64 `json:"model_forage_tracked"`
+	ModelForageCompleted uint64 `json:"model_forage_completed"`
+}
+
+type residentResumeProof struct {
+	run          *residentScriptRun
+	plan         *activities.Plan
+	trans        int
+	modelForage  bool
+	fareEvidence ledgerFareEvidence
+	fareProgram  *activities.Script
+}
+
+func (w *World) recordResidentWorkResume(e *entity, l *residentWorkLedger, work residentWorkItem) {
+	if res := l.Resume; res != nil && res.Key == work.Key {
+		stats := &w.aiActors.workLedgerStats
+		stats.Resumed++
+		w.trackResumeQuest(e, l, res)
+		if res.modelHunt != nil {
+			stats.Model.ForageResumed++
+			w.recordAIProfile(e.aiActor, "模型筹款", res.modelHunt.For+" · 已接回原任务")
+		}
+		l.Resume = nil
+		w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
+	}
+}
+
+func (w *World) trackResumeQuest(e *entity, l *residentWorkLedger, res *residentWorkResume) {
+	r := e.aiActor.resident
+	run := r.script
+	if run == nil || r.sharedAssist != nil || run.activityID == "" || res.Bid.Goal != "quest" ||
+		run.activityID != res.Bid.Quest || res.Key != residentLedgerQuestKey+run.activityID ||
+		res.Bid.Script != "" && res.Bid.Script != run.entryID || l.questProof.run == run || l.fromPreviousLife(e) {
+		return
+	}
+	for i := range residentActivities {
+		plan := &residentActivities[i]
+		if plan.ID != run.activityID {
+			continue
+		}
+		if (plan.Event <= 0 && plan.CompletionFloor <= 0 && plan.CompletionItem <= 0) || w.nativeActivityComplete(e, *plan) {
+			return
+		}
+		model := res.modelHunt != nil && res.fundedActivity() && residentSelectedBid(r.intent).fundedDispatch == res
+		l.questProof = residentResumeProof{run: run, plan: plan, trans: e.char.Trans, modelForage: model}
+		if model && w.residentSupplySharingEnabled() && run.script != nil && run.script.ID == run.entryID && w.aiActors.activityScripts[plan.ID] == run.script && w.aiActors.scripts[run.entryID] == run.script {
+			l.questProof.fareProgram = run.script
+		}
+		stats := &w.aiActors.workLedgerStats.ResumeQuests
+		stats.Tracked++
+		if model {
+			stats.ModelForageTracked++
+			l.questProof.fareEvidence = res.fareEvidence
+			res.fareEvidence.record(&w.aiActors.workLedgerStats.Model, func(s *ledgerFareStats) { s.Resumed++ })
+		}
+		return
+	}
+}
+
+func (w *World) settleResumeQuest(e *entity, l *residentWorkLedger, run *residentScriptRun, complete bool) {
+	proof := l.questProof
+	if proof.run != run {
+		return
+	}
+	l.questProof = residentResumeProof{}
+	if !complete || run != e.aiActor.resident.script || proof.trans != e.char.Trans || l.fromPreviousLife(e) ||
+		run.activityID != proof.plan.ID || !w.nativeActivityComplete(e, *proof.plan) {
+		return
+	}
+	stats := &w.aiActors.workLedgerStats.ResumeQuests
+	stats.Completed++
+	if proof.modelForage {
+		stats.ModelForageCompleted++
+		proof.fareEvidence.record(&w.aiActors.workLedgerStats.Model, func(s *ledgerFareStats) { s.Completed++ })
+		w.recordAIProfile(e.aiActor, "模型筹款", residentLedgerQuestTitle(proof.plan.ID)+" · 原任务完成")
+		if program := proof.fareProgram; program != nil && w.residentSupplySharingEnabled() && w.aiActors.activityScripts[proof.plan.ID] == program && w.aiActors.scripts[run.entryID] == program {
+			w.aiActors.bbs.rememberFareCompletion(e.aiActor.key, proof.plan.ID, program, w.now())
+			w.postResidentBBSEvent(e, "chat", &ResidentBBSEvent{Kind: fareCompletionEvent, Target: residentLedgerQuestTitle(proof.plan.ID),
+				Fare: &residentFareReport{Quest: proof.plan.ID, Revision: residentSupplyRevision(program)}})
+		}
+	}
+}
+
 // observeResidentWorkLedger runs after every resident step. It books the work
 // in progress, detects detours by the returning flag and resumes the
 // interrupted work when the detour ends (mode on).
@@ -1018,6 +1149,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l := w.ensureResidentWorkLedger(e)
 	stats := &w.aiActors.workLedgerStats
 	work := w.residentCurrentWork(e)
+	if l.questProof.run != nil && (r.script != l.questProof.run || r.returning || r.sharedAssist != nil) {
+		l.questProof = residentResumeProof{}
+	}
 	if !l.observed {
 		w.measureResidentWishes(e, l)
 		l.observed, l.wasReturning, l.current = true, r.returning, work
@@ -1029,11 +1163,40 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		}
 		return
 	}
-	if r.returning && !l.wasReturning {
-		w.pushResidentWork(e, l, now)
-	}
 	if !r.returning && l.wasReturning {
 		w.popResidentWork(e, l, now)
+	}
+	// Settle before a new detour can requeue an expired attempt.
+	// Check the original entry before a same-key start can replace it.
+	// Evicted entries and pre-start funding frames may legitimately
+	// have no entry. A missed handback is not a failed script attempt.
+	if res := l.Resume; res != nil {
+		if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
+			stats.ResumeMisses.Closed++
+			stats.ResumeFailed++
+			l.Resume = nil
+		} else if !now.Before(res.Deadline) || w.staleFundedActivity(res, now) {
+			stats.ResumeMisses.stale(res, now)
+			w.recordStaleResume(e, res, now)
+			w.failResidentWorkResume(l, *res, "打断后没能接回")
+			l.Resume = nil
+		}
+	}
+	if res := l.Resume; res != nil && res.ticketReturn {
+		// The original attempt is still ticking. Do not revive it after a
+		// lost ticket, defeat, new intent or a longer trip than authorized.
+		if !w.canHoldPaidReturn(e, l, res) {
+			w.recordResumeInterrupted(e, res, "返村条件变化")
+			l.Resume = nil
+		} else if !r.returning {
+			res.ticketReturn = false
+		}
+	} else if r.returning && !l.wasReturning {
+		if res := l.Resume; res != nil && w.canHoldPaidReturn(e, l, res) {
+			res.ticketReturn = true
+		} else {
+			w.pushResidentWork(e, l, now)
+		}
 	}
 	if work.Key != "" && !r.returning {
 		x := l.find(residentTierShort, work.Key)
@@ -1053,29 +1216,15 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			}
 		}
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
-		if res := l.Resume; res != nil && res.Key == work.Key {
-			stats.Resumed++
-			l.Resume = nil
-			w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
-		}
+		w.recordResidentWorkResume(e, l, work)
 	}
 	l.current = work
 	w.releaseResidentWorkBlocks(e, l, work)
-	if res := l.Resume; res != nil {
-		switch {
-		case !now.Before(res.Deadline) || w.staleFundedActivity(res, now):
-			stats.ResumeFailed++
-			if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) {
-				x.Status, x.Pause = residentWorkWaiting, "打断后没能接回"
-				x.Failures++
-			}
-			l.Resume = nil
-		case mode == residentLedgerOn && !r.returning && r.script == nil && r.sharedAssist == nil &&
-			res.Tries < residentLedgerResumeTries && !now.Before(res.NextTry) &&
-			!(r.intent.Goal == res.Bid.Goal && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == res.Bid.Quest &&
-				residentSelectedBid(r.intent).Script == res.Bid.Script):
-			w.applyResidentWorkResume(e, l, now)
-		}
+	if res := l.Resume; res != nil && mode == residentLedgerOn && !r.returning && r.script == nil && r.sharedAssist == nil &&
+		res.Tries < residentLedgerResumeTries && !now.Before(res.NextTry) &&
+		!(r.intent.Goal == res.Bid.Goal && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == res.Bid.Quest &&
+			residentSelectedBid(r.intent).Script == res.Bid.Script) {
+		w.applyResidentWorkResume(e, l, now)
 	}
 	if l.Resume == nil && len(l.ResumeNext) > 0 && !r.returning && r.script == nil && r.sharedAssist == nil {
 		w.promoteResidentWorkResume(e, l, now)
@@ -1101,9 +1250,43 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l.wasReturning = r.returning
 }
 
+func (w *World) recordStaleResume(e *entity, res *residentWorkResume, now time.Time) {
+	why := "接回超时"
+	if now.Before(res.Deadline) {
+		why = "接回前任务已变更"
+	}
+	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("%s · %s（已派发 %d 次）", why, res.Title, res.Tries))
+}
+
+// Keep a paid pre-start attempt in place only while the same dispatch
+// and its ticket are live. No new frame, retries or deadline are granted.
+func (w *World) canHoldPaidReturn(e *entity, l *residentWorkLedger, res *residentWorkResume) bool {
+	r := e.aiActor.resident
+	if res.paidFeatherID <= 0 || !res.fundedActivity() || len(l.Stack) != 0 || l.current.Key != "" ||
+		r.defeats > 0 || e.char.HP == 0 || e.inv == nil || r.script != nil || r.sharedAssist != nil || e.assistTask != nil ||
+		residentSelectedBid(r.intent).fundedDispatch != res || !w.validSupplyResume(e, res) {
+		return false
+	}
+	return slices.ContainsFunc(e.inv[data.EquipSlots:], func(it *Item) bool { return it != nil && it.ID == res.paidFeatherID })
+}
+
+func (w *World) recordResumeInterrupted(e *entity, res *residentWorkResume, kind string) {
+	stats := &w.aiActors.workLedgerStats
+	stats.ResumeMisses.Interrupted++
+	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("再次打断 · %s（%s，已派发 %d 次）", res.Title, kind, res.Tries))
+	stats.ResumeFailed++
+}
+
 // pushResidentWork books the work a detour interrupted.
 func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time) {
 	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
+	kind := "补给"
+	switch {
+	case r.defeats > 0 || e.char.HP == 0:
+		kind = "倒下"
+	case residentFullBag(e):
+		kind = "背包"
+	}
 	item := l.current
 	// A funded quest is a time-limited purchase authorization. A detour
 	// frame has no deadline, so leave a fresh decision to the planner.
@@ -1113,7 +1296,7 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		// resume failed. If still eligible and idle, it goes back on the
 		// stack and is queued again when this detour ends, so the counters
 		// reconcile even if the earlier attempt was inherited.
-		stats.ResumeFailed++
+		w.recordResumeInterrupted(e, l.Resume, kind)
 		if requeue {
 			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
 		}
@@ -1125,13 +1308,6 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 	x := l.find(residentTierShort, item.Key)
 	if x == nil {
 		return
-	}
-	kind := "补给"
-	switch {
-	case r.defeats > 0 || e.char.HP == 0:
-		kind = "倒下"
-	case residentFullBag(e):
-		kind = "背包"
 	}
 	frame := residentWorkFrame{Kind: kind, Entry: x.ID, Key: item.Key, Title: item.Title, Bid: item.Bid, At: now,
 		// A defeat or a failed run is not simply resumed: the rules and the
@@ -1185,6 +1361,7 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 	}
 	// A restored detour can supersede an attempt saved alongside it.
 	if l.Resume != nil {
+		stats.ResumeMisses.Superseded++
 		stats.ResumeFailed++
 	}
 	l.Resume = &residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
@@ -1200,8 +1377,6 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 // its contract requires).
 func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now time.Time) {
 	res := l.Resume
-	res.Tries++
-	res.NextTry = now.Add(residentLedgerResumeIntent)
 	bid := res.Bid
 	if res.freightFunded {
 		bid.freightProof = res
@@ -1215,6 +1390,10 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	if !w.setResidentIntentRanking(e, bid.Goal, bid.Reason, ranking, nil) {
 		return
 	}
+	// A gap may close mid-return. A refused intent must not consume an
+	// attempt or delay the first eligible dispatch past the fare deadline.
+	res.Tries++
+	res.NextTry = now.Add(residentLedgerResumeIntent)
 	until := now.Add(residentLedgerResumeIntent)
 	if res.fundedActivity() && res.Deadline.Before(until) {
 		until = res.Deadline
@@ -1243,8 +1422,9 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	if l == nil || run == nil {
 		return
 	}
+	w.settleResumeQuest(e, l, run, complete)
 	key := "script:" + run.entryID
-	if quest := cmp.Or(run.activityID, run.travelQuest); quest != "" {
+	if quest := run.ledgerQuest(); quest != "" {
 		key = "quest:" + quest
 	}
 	x := l.find(residentTierShort, key)
@@ -1254,7 +1434,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	// A pickup cancelled before accepting cargo is not a failed delivery.
 	// Its display text must not create a route or item block.
 	// A player standing on the next tile prevents testing the route.
-	beforeAttempt := !complete && run.deaths == 0 && (run.occupiedPaused || run.freightPickupPaused || run.arrival != nil && run.huntAttempts == 0)
+	beforeAttempt := !complete && run.deaths == 0 && (run.occupiedPaused || run.gateRetryPaused || run.freightPickupPaused || run.arrival != nil && run.huntAttempts == 0)
 	if w.residentLedgerPlannerEnabled() && !run.ledgerPlanNoted {
 		run.ledgerPlanNoted = complete
 		if complete && useful {
@@ -1426,6 +1606,12 @@ func (w *World) reviewResidentWorkLedger(e *entity, l *residentWorkLedger, now t
 			x.Status = residentWorkDropped
 			stats.Dropped++
 			dropped = append(dropped, x.Title+"（"+x.Drop+"）")
+			// Expiry retires old plans without judging the wish. Only a
+			// failed short task reached the retry limit itself. Parent
+			// entries can accumulate failures from unrelated children.
+			if x.Tier != residentTierShort || x.Failures < residentLedgerFailLimit {
+				continue
+			}
 			for _, id := range x.Wishes {
 				l.adjustWish(id, -residentLedgerWeightNudge)
 			}
@@ -1574,7 +1760,7 @@ func (w *World) settleResidentWorkLife(e *entity, old *residentWorkLedger) *resi
 	}
 	next, lesson := w.reviewResidentWorkLife(old, progress, r.disposition, fmt.Sprintf("%s:career:%d", e.aiActor.key, generation))
 	next.Life, next.Trans = e.char.ID, e.char.Trans
-	w.aiActors.workLedgerStats.ResumeFailed += old.pendingResumes()
+	w.aiActors.workLedgerStats.endLifeResumes(old)
 	r.workLedger = next
 	now := w.now()
 	w.measureResidentWishes(e, next)
@@ -1726,10 +1912,25 @@ func (w *World) residentWorkLedgerBrief(e *entity) *residentWorkLedgerBrief {
 		top := l.Stack[len(l.Stack)-1]
 		b.Interrupted = top.Title + "（因" + top.Kind + "暂停）"
 	}
-	b.Blocked = w.residentWorkBlockBriefs(l)
+	b.Blocked = w.residentWorkBlockBriefs(l, e.char.Gold)
 	return b
 }
 
 // residentLedgerPromptNote is appended to the decision-point prompt when the
 // ledger is on.
 const residentLedgerPromptNote = "ledger 是居民的个人台账：wishes 是按性格选定的终极愿望和比重，lines 是长线、中线、短线目标及状态，interrupted 是被打断、待接回的事。收益接近时，优先选服务于比重高的愿望、或能接回被打断之事的选项。"
+
+func (s *ResidentWorkLedgerStats) endLifeResumes(l *residentWorkLedger) {
+	n := l.pendingResumes()
+	s.ResumeMisses.LifeEnded += n
+	s.ResumeFailed += n
+}
+
+// The checkpoint's travel objective can designate a follow-up script.
+// Credit the flight separately; only native capture can finish the hunt.
+func (run *residentScriptRun) ledgerQuest() string {
+	if run.entryID == jiajiaMountFlight && run.travelQuest == jiajiaMountHunt {
+		return run.activityID
+	}
+	return cmp.Or(run.activityID, run.travelQuest)
+}

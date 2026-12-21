@@ -129,6 +129,43 @@ func TestResidentHeroGuide(t *testing.T) {
 				}
 			}
 		}
+		for _, q := range []string{"四圣石委托怎么接，涛之圣石怎么拿？", "涛之圣石怎么拿，四圣石委托怎么接？", "四圣石委托怎么接，炎之圣石怎么拿？"} {
+			want := "米兰达"
+			if strings.Contains(q, "炎之圣石") {
+				want = "考古家"
+			}
+			for _, near := range []bool{false, true} {
+				client.take()
+				observer.take()
+				if near {
+					player.nextResidentReply = time.Time{}
+					player.chatAt = w.now().Add(-time.Minute) // Separate questions beyond the chat burst window.
+					w.chatLocked(player.id, "near", q, colorWhite, 10)
+				} else {
+					w.aiActorTell(player, resident, q, colorWhite)
+				}
+				var stage, total int
+				for _, ev := range client.take() {
+					if msg, ok := ev.(*proto.ChatMsg); ok {
+						if strings.Contains(msg.Text, want) {
+							stage++
+						}
+						if strings.Contains(msg.Text, heroCampaignTitle) {
+							total++
+						}
+					}
+				}
+				if stage != 1 || total != 1 {
+					t.Errorf("%s near=%t stage=%d campaign=%d", q, near, stage, total)
+				}
+				for _, ev := range observer.take() {
+					if msg, ok := ev.(*proto.ChatMsg); ok && (strings.Contains(msg.Text, want) || strings.Contains(msg.Text, heroCampaignTitle)) {
+						t.Error("private answer broadcast")
+					}
+				}
+			}
+		}
+
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")

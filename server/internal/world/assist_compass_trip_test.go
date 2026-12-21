@@ -31,56 +31,62 @@ func TestCompassTrip(t *testing.T) {
 		e.char.Level = 100
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		bosses := 0
-		for i, job := range []string{compassWalk, "quest:compass-guardians", "quest:compass-summit", compassPrizeID} {
-			cmd := proto.AssistTaskControl{ID: job}
-			if i == 3 {
-				for gem := 2528; gem <= 2531; gem++ {
-					if !w.singleCompassGem(e, gem) {
-						t.Error("summit did not preserve gems")
-						return
-					}
-				}
-				if declined, _ := w.startAssistTask(e, cmd); declined != nil {
-					t.Error("prize without consent")
-					return
-				}
-			}
-			if i == 1 || i == 3 {
-				cmd.ConfirmItems = []int{2528, 2529, 2530, 2531}
-			}
-			task, out := w.startAssistTask(e, cmd)
-			if task == nil {
-				t.Errorf("start %s %+v", job, out)
-				return
-			}
-			for range 5000 {
-				if task.state != "running" {
-					break
-				}
-				*now = now.Add(time.Second)
-				e.stepTokens = StepBurst
-				w.tickPlayerAssistTasks()
-				if e.fight != nil {
-					if e.fight.room.npc != nil {
-						bosses++
-						t.Log("boss", bosses, e.floor, e.x, e.y, e.char.HP)
-					}
-					rexBattle(w, e)
-				}
-			}
-			if task.state != "done" || e.floor != []int{31603, 31609, 31610, 31610}[i] {
-				t.Errorf("stop %s %s %s at %d %d %d", job, task.state, task.detail, e.floor, e.x, e.y)
-				return
-			}
-		}
-		checkCompassPrize(t, w, e)
-		if bosses != 12 {
-			t.Errorf("bosses %d", bosses)
-		}
+		replayCompassPlayer(t, w, e, now)
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func replayCompassPlayer(t *testing.T, w *World, e *entity, now *time.Time) {
+	t.Helper()
+	bosses := 0
+	for i, job := range []string{compassWalk, "quest:compass-guardians", "quest:compass-summit", compassPrizeID} {
+		checkGiiru(t, w, e, job)
+		cmd := proto.AssistTaskControl{ID: job}
+		if i == 3 {
+			for gem := 2528; gem <= 2531; gem++ {
+				if !w.singleCompassGem(e, gem) {
+					t.Error("summit did not preserve gems")
+					return
+				}
+			}
+			if declined, _ := w.startAssistTask(e, cmd); declined != nil {
+				t.Error("prize without consent")
+				return
+			}
+		}
+		if i == 1 || i == 3 {
+			cmd.ConfirmItems = []int{2528, 2529, 2530, 2531}
+		}
+		task, out := w.startAssistTask(e, cmd)
+		if task == nil {
+			t.Errorf("start %s %+v", job, out)
+			return
+		}
+		for range 5000 {
+			if task.state != "running" {
+				break
+			}
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			if e.fight != nil {
+				if e.fight.room.npc != nil {
+					bosses++
+					t.Log("boss", bosses, e.floor, e.x, e.y, e.char.HP)
+				}
+				rexBattle(w, e)
+			}
+		}
+		if task.state != "done" || e.floor != []int{31603, 31609, 31610, 31610}[i] {
+			t.Errorf("stop %s %s %s at %d %d %d", job, task.state, task.detail, e.floor, e.x, e.y)
+			return
+		}
+	}
+	checkCompassPrize(t, w, e)
+	if bosses != 12 {
+		t.Errorf("bosses %d", bosses)
 	}
 }
 
@@ -119,50 +125,55 @@ func TestCompassResidentTrip(t *testing.T) {
 		}
 		e.char.Gold = 50000
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		bosses := 0
-		last := 0
-		selected := map[string]bool{}
-		for i := range 10000 {
-			*now = now.Add(time.Second)
-			e.stepTokens = StepBurst
-			if e.assistTask != nil {
-				w.advanceAssistTask(e, e.assistTask)
-				w.stepResidentSharedAssist(e)
-			} else {
-				if w.belowEncounterHP(e, 65) && w.prepareAIResident(e) {
-					continue
-				}
-				w.chooseResidentIntent(e)
-				bid := residentSelectedBid(e.aiActor.resident.intent)
-				selected[bid.Quest] = true
-				if last != e.floor || i%1000 == 0 {
-					last = e.floor
-					t.Log(i, e.char.HP, pet.HP, w.countItem(e, 1507), e.floor, e.x, e.y, bid.Goal, bid.Quest, e.aiActor.goal)
-				}
-				w.stepResidentSelectedSkill(e)
-			}
-			if e.fight != nil {
-				if e.fight.room.npc != nil {
-					bosses++
-				}
-				rexBattle(w, e)
-			}
-			if e.floor == 31610 && !w.hasItem(e, 2528) {
-				break
-			}
-		}
-		for _, id := range []string{compassWalk, "compass-guardians", "compass-summit", compassPrizeID} {
-			if !selected[id] {
-				t.Errorf("never selected %s", id)
-			}
-		}
-		checkCompassPrize(t, w, e)
-		if e.floor != 31610 || bosses != 12 || w.hasItem(e, 2528) {
-			t.Errorf("end %d %d,%d bosses %d goal %s", e.floor, e.x, e.y, bosses, e.aiActor.goal)
-		}
+		replayCompassResident(t, w, e, now)
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func replayCompassResident(t *testing.T, w *World, e *entity, now *time.Time) {
+	t.Helper()
+	bosses := 0
+	last := 0
+	selected := map[string]bool{}
+	for i := range 10000 {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		if e.assistTask != nil {
+			w.advanceAssistTask(e, e.assistTask)
+			w.stepResidentSharedAssist(e)
+		} else {
+			if w.belowEncounterHP(e, 65) && w.prepareAIResident(e) {
+				continue
+			}
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(e.aiActor.resident.intent)
+			selected[bid.Quest] = true
+			if last != e.floor || i%1000 == 0 {
+				last = e.floor
+				t.Log(i, e.char.HP, w.petAt(e, e.pets.Battle).HP, w.countItem(e, 1507), e.floor, e.x, e.y, bid.Goal, bid.Quest, e.aiActor.goal)
+			}
+			w.stepResidentSelectedSkill(e)
+		}
+		if e.fight != nil {
+			if e.fight.room.npc != nil {
+				bosses++
+			}
+			rexBattle(w, e)
+		}
+		if e.floor == 31610 && !w.hasItem(e, 2528) {
+			break
+		}
+	}
+	for _, id := range []string{compassWalk, "compass-guardians", "compass-summit", compassPrizeID} {
+		if !selected[id] {
+			t.Errorf("never selected %s", id)
+		}
+	}
+	checkCompassPrize(t, w, e)
+	if e.floor != 31610 || bosses != 12 || w.hasItem(e, 2528) {
+		t.Errorf("end %d %d,%d bosses %d goal %s", e.floor, e.x, e.y, bosses, e.aiActor.goal)
 	}
 }
 
@@ -373,7 +384,14 @@ func TestCompassResidentReload(t *testing.T) {
 		if phase == 1 {
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(e.aiActor.resident.intent)
-			if bid.Quest != compassPrizeID || !w.runResidentScoredAction(e, bid) {
+			// Also exercise an exchange dispatched as fallback when the
+			// preferred action cannot start. Both scores predate the prize.
+			r := e.aiActor.resident
+			r.intent.Goal = "unavailable"
+			r.intent.Ranking = &[13]residentBid{{Goal: r.intent.Goal}, bid}
+			r.intent.Until = w.now().Add(time.Hour)
+			r.nextIntent = r.intent.Until
+			if bid.Quest != compassPrizeID || !w.stepResidentSelectedSkill(e) {
 				t.Fatalf("choice %s %s", bid.Goal, bid.Quest)
 			}
 			now := w.now()
@@ -394,6 +412,9 @@ func TestCompassResidentReload(t *testing.T) {
 					}
 					reward = id
 				}
+			}
+			if now.Before(r.intent.Until) || now.Before(r.nextIntent) {
+				t.Fatal("fallback exchange kept stale scores")
 			}
 			if reward == 0 {
 				t.Fatal("missing reward")

@@ -444,7 +444,7 @@ export function petTransition(pet, pets, wanted) {
 // the list; so does a script with progress (a quest taken, a campaign partly
 // done), with why it is blocked and what it needs (#660).
 export function catalogListed(entry, showUnavailable) {
-  return (entry.native && preparationLinks.has(entry.id)) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+  return (entry.native && (preparationLinks.has(entry.id) || entry.folder === "玛蕾菲雅 › 专训")) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
 function levelWarning(entry) {
@@ -455,7 +455,7 @@ function levelWarning(entry) {
 function isSupplyOrder(id) {
   return /^quest:sot-C-9-buy-(?:hotel|katan|sa)$/.test(id) ||
     /^quest:sot-D-(?:(?:[1467]|10|12|13)-buy|12-buy-sa)$/.test(id) ||
-    id === "native-village-supply" ||
+    id === "native-village-supply" || id === "quest:mm-ford-supply" ||
     id.startsWith("experience-supply-");
 }
 
@@ -531,9 +531,14 @@ const permitSource = { target: "quest:forestry-permit", label: "查看采伐许�
 const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿制作条件" };
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
-  ["quest:jan-family", [{ target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
+  ["quest:jan-family", [
+    { target: "marlon-jan", label: "查看马伦的红虎（交信后从吉德家步行出门，无需羽毛）" },
+    { target: "quest:goaya-mail", label: "查看哥亚山送信（从哥亚山一层或卡鲁它那牧场出发需交回信，已在奇喀喀村可直接开始）" },
+    { target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
+  ["quest:dragon-return", [{ target: "quest:haro-herb", label: "查看塔姆塔姆的草药（龙洞领奖返加加后可步行前往）" }]],
   ["quest:haro-herb", [{ target: "quest:goaya", label: "查看哥亚山领宠（交药后可从小姑娘家飞往卡鲁它那，保留护身符）" }]],
-  ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" }]],
+  ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" },
+    { target: "quest:jan-family", label: "查看强恩一族（交过回信，牧场领薪后无待兑证明，带介绍信和奇喀喀羽毛出发）" }]],
   ["quest:goaya-mail", [
     { target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" },
     { target: "quest:jan-family", label: "查看强恩一族（交回信后可从一层飞往奇喀喀村）" },
@@ -544,7 +549,9 @@ const preparationLinks = new Map([
   ["quest:hero-water-stone", [permitSource, heroReturn]],
   ["quest:hero-wind-stone", [poleSource, heroReturn]],
   ["quest:cedar-bracelet", [permitSource, { target: "quest:fooba-antidote", label: "查看逃走的呼拔拔（从加加出发需两张乌鲁力羽毛）" }]],
-  ["quest:fooba-father", [{ target: "quest:marlon-flight", label: "查看马伦的红虎（从乌鲁力持羽毛飞奇喀喀）" }]],
+  ["quest:fooba-father", [
+    { target: "quest:fooba-antidote", label: "查看呼拔拔制药（已有麻痹解药可直接送药，父亲只收一份）" },
+    { target: "quest:marlon-flight", label: "查看马伦的红虎（从乌鲁力持羽毛飞奇喀喀）" }]],
   ["quest:fooba-antidote", [{ target: "quest:fooba-father", label: "查看送药给小孩的父亲（会用掉一份解药）" }]],
   ["quest:forestry-permit", [
     { target: "quest:hero-water-stone", label: "留证给英雄岛 · 查看涛之圣石" },
@@ -582,6 +589,18 @@ export function relatedScriptChoices(id, catalog, sixthRescue) {
   const choices = garden ? [garden] : preparationLinks.get(id);
   if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
   const links = rebirthChoices(id, catalog);
+  const available = target => catalog.some(row => row.id === target && row.native && !referenceOnly(row));
+  // Navigation only. Even reaching the king must never confirm a handover.
+  if (available(id)) {
+    if (["fishing-training-trio-140", "fishing-training-140", "fishing-training-pets-140"].includes(id) &&
+        available("quest:adult-rite")) {
+      links.push({ target: "quest:adult-rite", label: "练级后 · 查看成人礼，领仪玉前留 15 格" });
+    }
+    if (["quest:elemental-caves", "native-dark-rebirth", "native-character-rebirth"].includes(id)) {
+      const target = ["quest:mm-bless-battle", "quest:mm-full-79", "quest:mm-claim", "shinzo-grandfather"].find(available);
+      if (target) links.push({ target, label: "先转宠 · 查看 MM 进度，人物转生会回到 1 级" });
+    }
+  }
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
       sixthRescue?.script === "quest:hero-island-rescue" && catalog.some(row => row.id === sixthRescue.script && row.native)) {
     links.push({ target: sixthRescue.script, label: sixthRescue.hint });
@@ -615,14 +634,14 @@ const compassParts = ["quest:compass-guardians", "quest:compass-summit", "quest:
 // quest or a single step, even when they share the same version folder.
 const sotLines = [
   ["C", ["sot-c1-to-c2", "s2-3bb8e4bc7e27", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "s2-3bb8e4bc7e27-p570", "s2-a9c9f7b8e829", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9", "sot-c9-via-katan", "sot-c9-via-sa", "sot-c9-to-c10", "sot-c10-to-c11", "sot-c11-to-c12", "s2-a9c9f7b8e829-p2342"]],
-  ["D", ["sot-d0-to-d1", "sot-d1-to-d2", "sot-d2-to-d3", "sot-d3-via-sa", "sot-d4-to-katan", "s2-d920df65e05f-p771", "sot-d5-to-mine", "s2-43788513dec5", "sot-d6-via-sa", "sot-d7-to-d8", "s2-d920df65e05f-p1048", "sot-d8-to-d9", "s2-43788513dec5-p1015", "sot-d9-to-d10", "sot-d10-via-marina", "s2-43788513dec5-p1437", "sot-d10-to-guard", "sot-guard-to-d11", "sot-d11-to-d12", "sot-marina-to-d12", "sot-sa-to-d12", "sot-d12-to-marina", "sot-marina-to-prize"]]
+  ["D", ["sot-d0-to-d1", "sot-d1-to-d2", "sot-d2-to-d3", "sot-d3-via-sa", "sot-d4-to-katan", "s2-d920df65e05f-p771", "sot-d5-to-mine", "s2-43788513dec5", "sot-d6-via-sa", "sot-d7-to-d8", "s2-d920df65e05f-p1048", "sot-d8-to-d9", "s2-43788513dec5-p1015", "sot-d9-to-d10", "sot-d10-via-marina", "s2-43788513dec5-p1437", "sot-d10-to-guard", "sot-d11-return-to-guard", "sot-guard-to-d11", "sot-d11-to-d12", "sot-marina-to-d12", "sot-sa-to-d12", "sot-d12-to-marina", "sot-marina-to-prize"]]
 ].map(([line, routes]) => ({
   title: "萨岛环岛 SOT-" + line, aliases: "萨伊那斯 检查石", ordered: true, routes,
   walks: line === "C" ? [
     ["quest:sot-C-9", "sot-c9-via-katan", "萨岛环岛 SOT-C · 卡坦到第九站"],
     ["quest:sot-C-9", "sot-c9-via-sa", "萨岛环岛 SOT-C · 萨村到第九站"],
     ...["sot-c1-to-c2", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9", "sot-c9-to-c10", "sot-c10-to-c11", "sot-c11-to-c12"]
-    .map((id, i) => ["quest:sot-C-" + (i + 2), id])] : [["quest:sot-D-1", "quest:sot-D-1-buy", "补购返程羽毛"], ["quest:sot-D-1", "sot-d0-to-d1"], ["quest:sot-D-2", "sot-d1-to-d2"], ["quest:sot-D-3", "sot-d2-to-d3"], ["quest:sot-D-4", "quest:sot-D-4-buy", "补购返程羽毛"], ["quest:sot-D-4", "sot-d3-via-sa"], ["quest:sot-D-5", "sot-d4-to-katan", "出井到卡坦"], ["quest:sot-D-5", "s2-d920df65e05f-p771", "卡坦村到第五站"], ["quest:sot-D-6", "quest:sot-D-6-buy", "补购返程羽毛"], ["quest:sot-D-6", "sot-d5-to-mine", "萨村到坑道"], ["quest:sot-D-6", "s2-43788513dec5", "坑道到第六站"], ["quest:sot-D-7", "quest:sot-D-7-buy", "补购返程羽毛"], ["quest:sot-D-7", "sot-d6-via-sa", "萨村到第七站"], ["quest:sot-D-8", "sot-d7-to-d8", "第七站到第八站"], ["quest:sot-D-9", "sot-d8-to-d9", "第八站到第九站"], ["quest:sot-D-10", "quest:sot-D-10-buy", "补购返程羽毛"], ["quest:sot-D-10", "sot-d9-to-d10", "第九站步行到第十站"], ["quest:sot-D-10", "sot-d10-via-marina", "渔村到第十站"], ["quest:sot-D-11", "sot-d10-to-guard", "第十站到查罕关前"], ["quest:sot-D-11", "sot-guard-to-d11", "查罕关后到第十一站"],
+    .map((id, i) => ["quest:sot-C-" + (i + 2), id])] : [["quest:sot-D-1", "quest:sot-D-1-buy", "补购返程羽毛"], ["quest:sot-D-1", "sot-d0-to-d1"], ["quest:sot-D-2", "sot-d1-to-d2"], ["quest:sot-D-3", "sot-d2-to-d3"], ["quest:sot-D-4", "quest:sot-D-4-buy", "补购返程羽毛"], ["quest:sot-D-4", "sot-d3-via-sa"], ["quest:sot-D-5", "sot-d4-to-katan", "出井到卡坦"], ["quest:sot-D-5", "s2-d920df65e05f-p771", "卡坦村到第五站"], ["quest:sot-D-6", "quest:sot-D-6-buy", "补购返程羽毛"], ["quest:sot-D-6", "sot-d5-to-mine", "萨村到坑道"], ["quest:sot-D-6", "s2-43788513dec5", "坑道到第六站"], ["quest:sot-D-7", "quest:sot-D-7-buy", "补购返程羽毛"], ["quest:sot-D-7", "sot-d6-via-sa", "萨村到第七站"], ["quest:sot-D-8", "sot-d7-to-d8", "第七站到第八站"], ["quest:sot-D-9", "sot-d8-to-d9", "第八站到第九站"], ["quest:sot-D-10", "quest:sot-D-10-buy", "补购返程羽毛"], ["quest:sot-D-10", "sot-d9-to-d10", "第九站步行到第十站"], ["quest:sot-D-10", "sot-d10-via-marina", "渔村到第十站"], ["quest:sot-D-11", "sot-d10-to-guard", "第十站到查罕关前"], ["quest:sot-D-11", "sot-d11-return-to-guard", "渔村重返查罕关前"], ["quest:sot-D-11", "sot-guard-to-d11", "查罕关后到第十一站"],
       ["quest:sot-D-12", "quest:sot-D-12-buy", "补购返程羽毛"],
       ["quest:sot-D-12", "quest:sot-D-12-buy-sa", "补购返程羽毛"],
       ["quest:sot-D-12", "sot-d11-to-d12", "第十一站步行到第十二站"],
@@ -636,7 +655,11 @@ const sotLines = [
 }));
 // Mirror the tasks that retire a pending same-ID login checkpoint only
 // after a fresh start succeeds on the server.
+const requoteCheckpoint = new Set([
+  "quest:marju-approach", "quest:marju-mail", "quest:mm-kel-stock", "quest:mm-ford-supply",
+]);
 const replacesCheckpoint = new Set([
+  ...requoteCheckpoint, "quest:yam-trip",
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
   "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"
@@ -648,6 +671,11 @@ const versionRoles = new Map([
   ...compassParts.map(id => [id, "单段"]),
   ["quest:eden-white-radish", "单段"],
   ["quest:eden-radish-trade", "单段"],
+  ["quest:kraken-rescue", "单段"],
+  ["quest:princess-escort", "单段"], ["quest:princess-training", "单段"], ["quest:princess-kidd", "单段"], ["quest:princess-ring", "单段"],
+  ["quest:love-power", "连做"], ["quest:love-heart", "连做"],
+  ["quest:kuga-journey", "目标"],
+  ["quest:salt-merchant", "目标"],
   ["quest:jiajia-mouse", "目标"],
   ["quest:haro-herb", "目标"], ["quest:jot-a", "目标"], ["quest:jot-b", "目标"],
 ]);
@@ -758,7 +786,7 @@ const taskGroups = [
     hint: "16 级起可接，至少留 4 格。对手最高 40 级且带宠，请带战宠和回复药。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，选目标会依次挑战，单选带路则停下后手动挑战。⑦ 步行回柯奥交三宝和足迹换秘药。多余的请先寄存，已穿戴的先卸下。" },
   { title: "龙洞任务", aliases: "智能解龙洞 龙的巢穴 乌鲁力 龙的魅力之笛 疾速的龙的玉 刚气的龙的玉 钢格的龙的玉 龙之衣 龙之枪 龙之盔甲", ordered: true,
     finish: ["quest:dragon-return"], rewards: ["quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"],
-    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力出发，或在奇喀喀村、马伦家使用乌鲁力单人羽毛，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。领奖后可另选单人羽毛返回加加村。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
+    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力村或医院出发，或在奇喀喀村、马伦家使用乌鲁力单人羽毛，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。领奖后可另选单人羽毛返回加加村。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
     approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
     hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
   { title: "超特级矿证书", main: "quest:mine-certificate",
@@ -767,7 +795,7 @@ const taskGroups = [
     approach: ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"],
     hint: "建议留 5 格，矿坑有小偷。① 萨村出发，在柜台自行购买超特级采石权利书，往南两格找入口（412,339）。② 单人入坑后上三层。③ 到落石，关闭逃跑，自行战斗和对话。④ 到第二处继续打矿。⑤ 集齐 5 块超特级矿石后去五层，确认数量再换采石鉴定书。" },
   { title: "黄金羚羊", main: "quest:golden-antelope",
-    mainHint: "完成成人礼，单人从福村或带福村羽毛从达那巫女处出发，留四格和一个宠位。优先使用单人羽毛，也可用同村集体羽毛。自动借镜、七层打真实之眼、领衣、还原镜换摩娜西普。分段带路需手动交互。",
+    mainHint: "完成成人礼，五兄弟任选一宠后可带达那和福村羽毛飞往达那。也可单人从福村或带福村羽毛从达那巫女处出发，留四格和一个宠位。优先使用单人羽毛，也可用同村集体羽毛。自动借镜、七层打真实之眼、领衣、还原镜换摩娜西普。分段带路需手动交互。",
     aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普 真知之间 哈恩的使者 精灵之木 守护精灵的衣服", ordered: true,
     approach: ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "antelope-hahn", "antelope-truth", "antelope-tree", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"],
     hint: "首次调查先完成成人礼。① 从达那到管理人，手动接调查拿钥匙。② 到三层找看门者，单人确认入场。③ 首次直上九层接委托，再从福村找库伊借镜。④ 借心性之镜后去七层，自行遇敌。⑤ 完成借镜并拿到真实之眼再回九层。⑥ 找哈恩的使者。⑦ 选（8,9）的使者，确认消耗真实之眼。⑧ 找精灵之木领衣服。保留原镜，补借的镜子不能换宠。" },
@@ -786,8 +814,15 @@ const taskGroups = [
     mainHint: "从卡坦村出发可选经水井直达商人。已进井可直接选洞内段。到商人旁停止，买卖由你决定。",
     hint: "分段带路到井口后请自行与看守对话，已进井可直接选洞内段。到商人旁停止，买卖由你决定。" },
   { title: "亚姆亚姆的斧头", main: "quest:yam-axe", aliases: "卡坦 霍特尔 马提 送斧 感谢信 改良斧头", ordered: true,
+    prep: ["quest:yam-trip"], progressID: "quest:yam-trip",
     approach: ["s2-1f6dc5a293e1-p147", "yam-out", "yam-back", "yam-local", "s2-1f6dc5a293e1", "s2-1f6dc5a293e1-p109"],
-    routeHint(choices, target) {
+    routeHint(choices, target, entry) {
+      if (entry?.progress && choices.has(entry.id)) {
+        const walk = this.approach.slice(0, 3).every(id => choices.has(id)) ? "在卡坦也可选分段带路，手动对话，无需羽毛。" : "";
+        if (entry.reason) return [entry.progress, entry.reason, walk].filter(Boolean).join(" · ");
+        const fare = entry.goldBudget > 0 ? "确认后补票 " + entry.goldBudget + " 石币" : "两村票已备齐";
+        return entry.progress + " · " + fare + "。" + (target ? "到卡坦后选亚姆亚姆的斧头，交斧后取信，回卡坦交信。" : "备票后需自行接任务。") + walk;
+      }
       const start = target ? "单人从卡坦出发，留 1 格。选目标自动送斧和交信，备霍特尔、卡坦羽毛各一张。" : "留 1 格。";
       if (!this.approach.slice(0, 3).every(id => choices.has(id))) {
         return start + (choices.size === 1 && target ? "" : "当前步行段不全，可按进度选已有路段，缺段自行前往。交斧后再和马提对话拿感谢信，回卡坦交信。");
@@ -796,10 +831,17 @@ const taskGroups = [
     } },
   { title: "水田家送信", main: "quest:marju-mail", aliases: "马祖 邮寄物 卡伊特 切绳石", ordered: true,
     mainHint: "50 级起，单人从霍特尔村出发，备萨村和霍特尔村羽毛各一张。选目标可接信、穿过迷宫、找卡伊特换切绳石，再回村找马祖领一件随机武器。单选带路只到站。",
-    approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
-    hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
+    approach: ["quest:marju-approach", "s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
+    progressID: "quest:marju-approach",
+    routeHint: (choices, target, entry) => entry?.progress && choices.has(entry.id)
+      ? entry.progress + " · " + (entry.reason || (entry.goldBudget > 0 ? "选马祖送信备票，确认后补票 " + entry.goldBudget + " 石币。" : "已备好羽毛，无需补票。") + (target ? "到马祖身边再选水田家送信。" : "到马祖身边后自行接信。"))
+      : choices.has("quest:marju-approach")
+      ? "50 级起单人从卡坦步行备票，带萨村羽毛。两地羽毛单人、全体均可。已有霍特尔羽毛留 1 格，缺票留 2 格，确认后花 2000 石币买一张。" +
+        (target ? "到马祖身边再选水田家送信，穿过迷宫找卡伊特交信，回霍特尔领随机武器。" : "备票只到马祖身边，需自行接信。")
+      : "",
+    hint: "霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
   { title: "逃走的呼拔拔", main: "quest:fooba-antidote", aliases: "麻痹解药 竖琴 果实鸡尾酒", ordered: true,
-    mainHint: "单人从加加出发备两张乌鲁力羽毛，或从乌鲁力、多多出发备一张。留 11 个道具空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。想换阿萨Lv3鸣子请另选送药。单选带路只到站。",
+    mainHint: "单人从加加出发备两张乌鲁力羽毛，或从乌鲁力、多多出发备一张。从零开始留 11 格，已有竖琴或骨头只需留剩余空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。想换阿萨Lv3鸣子请另选送药。单选带路只到站。",
     approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
     hint: "按需选交通。多多村找吉萨拉奇说「果实鸡尾酒」领竖琴，手动收集 10 根骨头，再到乌鲁力村找药剂师换麻痹解药。" },
   { title: "送药给小孩的父亲", main: "quest:fooba-father", aliases: "呼拔拔 麻痹解药 阿萨Lv3鸣子",
@@ -829,15 +871,15 @@ const taskGroups = [
     prep: ["quest:forestry-permit", "quest:hero-kamei-pole"],
     hint: "先选连做查看进度和缺项。需要单独备料时，选下方的准备脚本。" },
   // Keep handoffs in story order, even if a later route is closer.
-  { title: "金飞航空", handoff: "airline", ordered: true, prep: [preparedFish], routes: [
+  { title: "金飞航空", handoff: "airline", ordered: true, finish: ["quest:airline-formation"], prep: [preparedFish], routes: [
     ...airlineFish.keys(), "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
     "s2-283d64a4835a", "s2-84e84d2df025", "s2-989cc32a8c74"],
-    hint: "按进度选一段。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
+    hint: "按进度选一段。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。金刚阵可选连续挑战。打老大和交付由你操作。" },
   { title: "红暴任务", handoff: "red-rex", ordered: true, parts: ["quest:hero-island-rescue", "quest:hero-water-stone", "quest:hero-fire-stone"], routes: [
     "s2-dff4ea3ecc0e", "s2-eb5a6bc1d187", "s2-11a8c1c282ae", "s2-07e5407727dd", "s2-3e6d2af1dcb6"],
     hint: "寻找失踪的孙女可做到龙王。涛之圣石可接公文任务，炎之圣石可接换钥匙与乘机。带路段到站即停。埋好守护后自行回福村，确认票价再乘机，到米兰达机场后选取石路线。" },
   { title: "五兄弟之谜", main: "quest:five-brothers", aliases: "五兄弟人龙 5兄弟 黄人龙",
-    mainHint: "选目标可从达那村东门步行去五兄弟洞窟，无需福尔德羽毛。留一个宠物空位，交智慧晶石前可选奖励。单选带路只走所选路段。",
+    mainHint: "方位之祀十楼可确认使用一张达那羽毛，石像兑奖另选。选目标可从达那村东门步行去五兄弟洞窟，无需福尔德羽毛。留一个宠物空位，交智慧晶石前可选奖励。单选带路只走所选路段。",
     routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
   { title: "哥亚山领宠", main: "quest:goaya", approach: goayaAccess, ordered: true,
     hint: "领宠任务需 10 级，留一个宠物空位。从塔姆塔姆村小姑娘家出发时，单人使用一张卡鲁它那羽毛。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
@@ -846,45 +888,69 @@ const taskGroups = [
     hint: "带上贝壳，找乌力斯凯领信，到花店取月光花，找乌力美交花和信，再对话一次取回信，最后交给乌力斯凯。按所在楼层选带路段，换层缺口和对话需手动完成。" },
   { title: "强恩一族", main: "quest:jan-family", aliases: "阿鲁姆山", ordered: true,
     approach: ["s2-47d27aa1b764-p389", "s2-47d27aa1b764-p407", "s2-3ed755dc0919-w1621", ...banditGates.keys()],
-    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。哥亚山交回信后也可从一层出发，去程另用一张奇喀喀羽毛。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
+    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。哥亚山交回信后也可从一层出发，或在卡鲁它那牧场领薪后确认无待兑证明，携介绍信出发，去程另用一张奇喀喀羽毛。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
     hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。单人面对守卫说暗号，过关后按下一段起点补走几步。过三关后先挑战山贼三人组，再手动找强恩和妻子，给沙拉送发饰，回去向强恩转告她的决定，再找沙拉拿信，回村交给吉德。" },
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
     hint: "从吉德家起步需乌鲁力和加加羽毛各一张，分次确认。领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
   { title: "加加伐木", main: "quest:cedar-bracelet", prep: ["quest:forestry-permit"], aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
-    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
+    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证。从零收集需 14 格，已有木材只需为剩余份数留空位。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
-  { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
+  { title: "精灵王后传 · 天空岛", handoff: "sky", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
       "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"],
     routes: ["s2-67642837bffc", "sky-after-1", "s2-439915c9a12b-walk828", "sky-after-2",
       "s2-47740723ff42-walk828", "sky-after-3", "s2-96fa283747f4-walk828", "sky-after-4", "s2-864e072cc5ae-walk828"],
     hint: "首次落地找地精灵（85,66）交谈两次，接委托并领羽毛。按地、水、火、风依次带路，手动挑战，战后找同名守护领戒指再去下一界。暗之界按是否已过门选起点，脚本暂停时由你对话。最终领奖留一个宠物空位。" },
-  { title: "封印之间", aliases: "精灵王后传 福村 暗语水池 地精灵", ordered: true, routes: ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828",
+  { title: "封印之间", handoff: "seal", aliases: "精灵王后传 福村 暗语水池 地精灵", ordered: true, routes: ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828",
       "s2-2854421f3e55", "seal-water", "seal-fire", "seal-wind", "s2-e40d2567176b"],
     hints: ["从福村直接走到水池，离队面向水池（10,9），在附近频道说「地为界水为凭火为引风为信」。", "已在海底通道可从这里续走，到地图 40 水池旁离队面向水池（10,9），在附近频道说「地为界水为凭火为引风为信」。", "穿过入口迷宫后，单人找地精灵（21,15）。确认她请你帮助十年前的地震才进大厅，若提到天空之岛请先核对任务进度。",
       "从大厅下到材料区一层打材料，按地、水、火、风的顺序收集。", "二层打水原石或水之宝石。", "三层打火原石或火之宝石。", "四层打风原石或风之宝石。带四色原石才会出宝石。", "备齐材料后从一层返回大厅，换装备或挑战由你决定。"] },
-  { title: "水城水怪", parts: ["assa-06da460b2694"], routes: ["s2-28d8865ed810-walk828",
+  { title: "顽皮公主", aliases: "伊蕾丝 水魔法戒指 娜丽斯 多莉 吉德 阿葵丽雅", ordered: true,
+    parts: ["quest:princess-escort", "quest:princess-training", "quest:princess-kidd", "quest:princess-ring"],
+    routes: ["s2-01f33e83882b", "s2-01f33e83882b-p290", "s2-08b300038183", "s2-08b300038183-p110"],
+    hint: "90 级起，完成任务 4、81、112 后单人从尼克斯城领伊蕾丝，留一个宠位。在萨伊那斯（599,568）开始练到 50 级，建议装备免气回复精灵并启用人宠回复。到风城（96,51）选找吉德。吉德会收走所有符合条件的伊蕾丝，只带一只，设为休息并卸下宠装。核对窗口后自行确认。回尼克斯城找阿葵丽雅领戒指，留一格道具栏。" },
+  { title: "水城水怪", aliases: "巴克 小水怪 克拉肯", finish: ["quest:kraken-rescue"],
+    routeHint: choices => choices.has("quest:kraken-rescue") ? "从水城旅馆找邬莉叶，手动接任务。第二条路线打赢巴克后留一个宠位，在 60212 选战后领宠或直接对话。带不可思议的贝壳找克拉肯，交宠请自行确认。" : "",
+    parts: ["assa-06da460b2694"], routes: ["s2-28d8865ed810-walk828",
       "assa-ef0461910e30", "s2-44976d419fdf-walk828", "s2-a30de9367608"],
     hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
   { title: "马伦的红虎", aliases: "少女红虎 红虎任务智能版 奇喀喀 卡特利奴 加特力奴", ordered: true, prep: ["quest:marlon-flight"],
-    routes: ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
-    hint: "乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
+    routes: ["marlon-jan", "marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
+    hint: "强恩交信后可从吉德家步行到村内起点，无需羽毛。乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
   { title: "梦德洞窟", main: "quest:meng-cave",
-    mainHint: "30 级完成成人仪式，单人从渔村出发。保留五格，按需买三张羽毛（最多 11500 石币），自动挑战愿藏和悟、交还保护石并回柯尔克领奖。分段带路需手动交互。",
+    mainHint: "30 级完成成人仪式，单人从渔村或萨村出发。建议留五格，渔村路线补票最多 11500 石币，萨村路线最多 6000 石币。按路线自动挑战守卫，交还保护石并回柯尔克领奖。分段带路需手动交互。",
+    routeHint(choices, target, entry) {
+      if (!target || !entry?.progress) return "";
+      if (entry.reason) return [entry.progress, entry.reason].join(" · ");
+      const fare = entry.goldBudget > 0 ? "需补票 " + entry.goldBudget + " 石币" : "无需补购羽毛";
+      return [entry.progress, fare, "选梦德洞窟继续，分段带路需手动交互。"].join(" · ");
+    },
     aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
     routes: ["meng-marina", "s2-465b06ba6ae5-p968", "meng-bridge", "meng-hotter", "meng-katan", "s2-465b06ba6ae5", "meng-desert", "s2-465b06ba6ae5-p435", "meng-base", "meng-chief", "meng-hotter-local"],
     hint: "30 级并完成成人仪式，建议留 4 格。先后找柯尔克村姑、霍特尔村姑和卡坦年轻人接委托。愿藏桥手动过。面对盗贼说「在卡坦有梦德」，进基地后到七层挑战悟。胜后找族长拿两块保护石。自行回卡坦和霍特尔分别交还，再回柯尔克领谢礼。可备三村羽毛，脚本不自动购买。" },
-  { title: "黑蛙王 · 找新藏", aliases: "精灵王后传 渔村 愿藏的祖父 福尔德村 库伊老爷爷 护身符 卡卡金宝 金珠 里昂蛙王 黑玉 祖母 玛蕾菲雅 项链", ordered: true,
+  { title: "黑蛙王 · 找新藏", handoff: "shinzo", aliases: "精灵王后传 渔村 愿藏的祖父 福尔德村 库伊老爷爷 护身符 卡卡金宝 金珠 里昂蛙王 黑玉 祖母 玛蕾菲雅 项链", ordered: true,
     routes: ["shinzo-grandfather", "shinzo-ford-kui", "s2-14c74183f88b", "s2-14c74183f88b-p105",
       "s2-af26f6ab71d3", "s2-af26f6ab71d3-p260", "shinzo-jade-return", "shinzo-walk-ford", "shinzo-grandmother", "s2-af26f6ab71d3-p383", "s2-14c74183f88b-p131"],
     routeHint(choices) {
       if (!this.routes.slice(0, 9).every(id => choices.has(id))) return "只列当前已有的路线。自己做任务从渔村祖父处接委托，帮打者按所处地图选择返程。";
       return "自己做任务时，成人礼后在渔村接委托，先备好返程用的渔村羽毛，再选交通「渔村-福村」。②按所在地图二选一。找库伊领护身符，交给卡卡金宝。单人过门，洞内重新组队。先找新藏领金珠，再打蛙王换黑玉。交玉后再与新藏对话一次。帮打者跟持金珠的队长，返程到新藏处后选⑦出洞。自己完成委托后选⑧回渔村找祖母，预留一个宠位和一个道具格。";
     } },
+  { title: "尼克斯城手环", aliases: "力之手环 心之手环 喀尔斯 莉娜 麦特 卡蜜儿 花贝项链", ordered: true,
+    rewards: ["quest:love-power", "quest:love-heart"],
+    hint: "100 级起，完成金飞后单人找喀尔斯。千年花、草的蔓、柔软的黏土、圣兽之鳞各带一份，留两格。力加攻减敏，心加敏减攻。还花圈后向莉娜说卡蜜儿选力，向麦特说卡蜜儿选心。已选请续走原线。" },
+  { title: "古瓜委托", main: "quest:kuga-journey", aliases: "小小战士大大志向 汉斯 伊吉欧 地城 古瓜", ordered: true,
+    routes: ["s2-c05a159704b2"],
+    routeHint: (_, target, entry) => target && entry?.reason?.startsWith("带路已结束。") ? entry.reason : "",
+    mainHint: "101 级起，完成精灵王、金飞和神秘老人任务后单人从地城出发。香味浓厚的香草、新米、毛蟹、深海鱼、新鲜的贝各带一份，留一个宠位。交料后找汉斯领古瓜，向伊吉欧接取委托即停，不交宠。",
+    hint: "单段只带路到汉斯附近。" },
+  { title: "盐矿委托", main: "quest:salt-merchant", aliases: "沙尔特 比兹 地城 岩盐 采盐证", ordered: true,
+    routes: ["s2-47b1ed0eca88", "s2-300170971948", "s2-300170971948-p27", "s2-e213c7485afe", "s2-1a1ca74050d3"],
+    mainHint: "91 级并完成金飞航空后，单人从地城出发，找沙尔特再找比兹。到比兹处结束。后续寻药、交香草和采盐请自行确认，香草也用于哈罗任务。",
+    hint: "分段带路到站即停，交材料请自行确认。" },
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
-    hint: "从塔姆塔姆村单人出发。返程优先用单人羽毛，也可用同村集体羽毛。没有羽毛时可确认花 2000 石币购买。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
+    hint: "单人从塔姆塔姆村出发，或在龙洞领奖返加加后带上奖品，从加加步行前往塔姆塔姆。返程优先用单人羽毛，也可用同村集体羽毛。没有羽毛时可确认花 2000 石币购买。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
   { title: "动物园", aliases: "伊甸地下通道 席格 拉斯基 黑色的旗", parts: ["quest:eden-white-radish", "quest:eden-radish-trade"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "sig-return-for-flag", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
@@ -909,6 +975,7 @@ function referenceOnly(entry) {
 
 const materialHint = "先留好背包空位。「带路」到站后自行设置原地遇敌。「单段」请核对末步，标有自动战斗的路线到站后会继续打怪。";
 const routeFolders = new Map([
+  ["MM · 专训", ["任务", "单人选一项目标。普通培养不等满石，满石培养到 70 级先补成长。单选看风景只解当前上限，镶嵌与喂养只用已有材料、逐次确认。打石新增一颗即停。转宠前把指定宠物设为战宠，精灵王处本人确认。可暂停或停止接管。"]],
   ["庄园交通", ["交通", "按出发地点和目的地选择一条路线。请核对起点坐标，伊甸庄途中会暂停询问是否换训兽戒指。"]],
   ["尼斯大陆交通", ["交通", "按出发村和目的地选一条路线。途中若提示调整太阳神首饰，处理后点「继续」。"]],
   ["伊甸大陆交通", ["交通", "先核对出发城市和坐标，站点步行路线从站旁出发，到站后停止。"]],
@@ -952,9 +1019,17 @@ function northIslandChoices(catalog) {
   return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
 }
 
+const journeys = new Map([["marefia", "MM"], ["marefia-stones", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
+
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
-  const fixed = taskGroups.flatMap(group => {
+  // Older catalogs have no personal fish hint. Preserve their combined entry.
+  const splitFish = handoffs.some(h => h.group === "katan-fish");
+  const groups = splitFish ? taskGroups.flatMap(group => group.handoff === "airline" ? [
+    { title: "卡坦捉鱼（旧稿金飞捉鱼）", handoff: "katan-fish", ordered: true, prep: [preparedFish], routes: [...airlineFish.keys()], finish: ["quest:katan-contact", ...[223, 224, 222, 221].map(n => "quest:katan-site-" + n), "capture:223", "capture:224", "capture:222", "capture:221", "quest:katan-abu", "quest:katan-flight", ...[223, 224, 222, 221].map(n => "quest:katan-train-" + n)] },
+    { ...group, prep: [], routes: group.routes.filter(id => !airlineFish.has(id)) },
+  ] : [group]) : taskGroups;
+  const fixed = groups.flatMap(group => {
     const choices = new Map();
     const add = (ids, role) => {
       for (const id of ids || []) if (available.has(id)) choices.set(id, role);
@@ -970,10 +1045,10 @@ export function taskChoices(catalog, handoffs = []) {
     if (!choices.size) return [];
     const target = choices.has(group.main) ? group.main : group.goals?.find(id => choices.has(id) &&
       !catalog.find(e => e.id === id)?.reason) || group.goals?.find(id => choices.has(id)) || "";
-    const label = group.rewards?.some(id => choices.has(id)) ? group.title + "（三选一）" : target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
+    const label = group.rewards?.some(id => choices.has(id)) ? group.title + (group.rewards.length === 2 ? "（二选一）" : "（三选一）") : target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
-    const fishStarts = group.handoff === "airline" ? [...choices.keys()]
+    const fishStarts = ["airline", "katan-fish"].includes(group.handoff) ? [...choices.keys()]
       .map(id => id === preparedFish ? "奇喀喀" : airlineFish.get(id)).filter(Boolean) : [];
     const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
@@ -982,23 +1057,69 @@ export function taskChoices(catalog, handoffs = []) {
     const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-9" || e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2" || e.id === "quest:sot-D-4" || e.id === "quest:sot-D-5" || e.id === "quest:sot-D-6" || e.id === "quest:sot-D-7" || e.id === "quest:sot-D-8" || e.id === "quest:sot-D-9" || e.id === "quest:sot-D-10" || e.id === "quest:sot-D-11" || e.id === "quest:sot-D-12" || e.id === "quest:sot-D-13") && choices.has(e.id));
     const walkHint = prize ? prize.reason || prize.purpose : walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
-    const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
+    const handoffHint = ["airline", "seal", "sky", "shinzo"].includes(group.handoff) && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
-    const progress = group.routeHint?.(choices, target) || (group.handoff === "four-gems" && handoffHint
+    const progress = (group.handoff === "shinzo" && handoffHint) || group.routeHint?.(choices, target, (group.progressID || target) && catalog.find(e => e.id === (group.progressID || target))) || (group.handoff === "four-gems" && handoffHint
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
-      : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
+      : walkHint || (target && group.mainHint) || (group.handoff === "seal" && handoffHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
-      ? "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
+      ? (group.handoff === "katan-fish" ? advice.hint + " " : "") + "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
         (choices.has(preparedFish) ? "奇喀喀备羽毛路线缺少时可花 2000 石币补一根，已有单人或集体羽毛就跳过。" : "") +
         (fishStarts.includes("奇喀喀") ? "奇喀喀外有 15–17 级克邦凯斯和邦恩吉。" : "") +
         (fishStarts.some(v => v !== "奇喀喀") ? "洞内有 18–22 级加克拉和加格。" : "") +
-        "卡坦只收恰好 25 级的鱼。" +
-        (fishStarts.length === choices.size ? "" : "航空委托：" + progress)
+        (group.handoff === "katan-fish" ? "接委托后可从卡坦或阿布一层步行去抓鱼，去奇喀喀外缺证请在柯奥（86,107）购买 2422。到站后刷新目录核对随身宠物，选择对应抓宠单段，抓到一只即停。抓到后刷新选步行去阿布，奇喀喀外需通行证 2422，也可确认用一张渔村羽毛。到阿布一层（40,7）附近设为战宠，刷新后选练到 25 级，交宠前核对格位。"+(choices.has("quest:katan-contact") ? "在阿布一层或地图 100 选找卡坦，遇愿藏请手动挑战再继续，抵达后自行对话。" : "") : "卡坦只收恰好 25 级的鱼。") +
+        (group.handoff === "katan-fish" || fishStarts.length === choices.size ? "" : "航空委托：" + progress)
       : progress;
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");
     return [{ ...group, label, choices, target, suggested, hint }];
   });
+  for (const [key, name] of journeys) {
+    const journey = handoffs.find(h => h.group === key);
+    if (!journey) continue;
+    const title = key === "marefia-stones" ? "MM · 满石培养" : name + " · 按进度继续";
+    const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
+    const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
+    const choices = new Map(target ? [[target, "下一步"]] : []);
+    if ((key === "south-38" || key === "south-35") && !journey.script) {
+      const options = handoffs.filter(h => h.group === key + "-choice").map(h => h.script);
+      const allowed = new Set(["quest:fooba-antidote","quest:dragon-spear","quest:dragon-mail","quest:dragon-robe",
+        "quest:dragon-return","quest:marlon-flight","marlon-jan","marlon-house","marlon-return"]);
+      if (key === "south-35") {
+        for (const id of ["quest:ranch-blue","quest:jan-family","quest:haro-herb","south-jaja-tam","quest:goaya","quest:goaya-mail"]) allowed.add(id);
+      }
+      if (options.every(id => allowed.has(id))) {
+        for (const id of options) {
+          if (available.has(id) && catalog.some(e => e.native && e.id === id)) choices.set(id, "另选");
+        }
+      }
+    }
+    if (key === "giiru-39" && target) {
+      const option = handoffs.find(h => h.group === "giiru-39-optional")?.script;
+      const allowed = new Map([["quest:five-brothers", "quest:compass-prize"],
+        ["s2-163beb2c0536-walk874", "quest:five-brothers"], ["quest:garuna-bon", "quest:garuna-paru"]]);
+      if (option && allowed.get(target) === option && available.has(option) && catalog.some(e => e.id === option && e.native)) {
+        choices.set(option, "另选");
+      }
+    }
+    if (key === "north-34") {
+      const side = handoffs.find(h => h.group === "north-34-optional")?.script;
+      if (target && side && side !== target && available.has(side) && catalog.some(e => e.id === side && e.native)) choices.set(side, "可选带路");
+      // Carry over only the walks explicitly offered at this checkpoint.
+      const reason = catalog.find(e => e.id === target)?.reason || "";
+      for (const line of sotLines) {
+        for (const [step, id] of line.walks) {
+          if (step !== target || id.startsWith("quest:") || !available.has(id)) continue;
+          const entry = catalog.find(e => e.native && e.id === id);
+          const title = entry?.title?.replace(/^萨岛环岛 SOT-[CD] · /, "");
+          if (title && (reason.includes("可选「" + title + "」") || reason.includes("可选「" + entry.title + "」"))) {
+            choices.set(id, "可选带路");
+          }
+        }
+      }
+    }
+    fixed.push({ title, label: title, handoff: key, target, hint, choices });
+  }
   fixed.push(...northIslandChoices(catalog));
   // A source folder contains alternatives, never an automatic chain.
   const folders = new Map();
@@ -1010,7 +1131,8 @@ export function taskChoices(catalog, handoffs = []) {
     if (!folders.has(title)) folders.set(title, new Map());
     // Material routes may keep fighting at the destination. Only an
     // explicit stop in the server preview qualifies as travel alone.
-    const role = path[0] === "素材" && entry.steps?.at(-1) !== "到站后停止" ? "单段" : "带路";
+    const role = title === "MM · 专训" ? "目标" :
+      path[0] === "素材" && entry.steps?.at(-1) !== "到站后停止" ? "单段" : "带路";
     // The version picker must disclose the same native quest action as
     // the dedicated picker. Keep explicit single-step labels authoritative.
     const goal = title === "1.82 任务" && entry.id.startsWith("quest:") &&
@@ -1095,7 +1217,36 @@ function inFolder(entry, group) {
   return scriptFolder(entry)[0] === group;
 }
 
+// Match only the server's exact MM extensions. Keep ordinary transport
+// and the different departure from the training camp independent.
+const sceneryRoutes = new Map([
+  ["mm-katan-15", { parts: ["s2-dbbdab93d932"], guard: "愿藏", requireReady: true }],
+  ["mm-kinzo-35-jaja", { parts: ["s2-55fcabfba6d3", "mm-kinzo-35"], guard: "近藏" }],
+  ["mm-kinzo-40-jaja", { parts: ["s2-c51875862d9a", "mm-kinzo-40"], guard: "近藏" }],
+  ["mm-blue-45", { parts: ["s2-182c05b12c2c"], requireReady: true }],
+]);
+const sceneryParts = new Set([...sceneryRoutes.values()].flatMap(route => route.parts));
+
+function foldedSceneryParts(entries, keep) {
+  const folded = new Set();
+  const ready = entry => !entry.reason || entry.startAnyway;
+  for (const [id, route] of sceneryRoutes) {
+    const full = entries.find(e => e.id === id && e.native && playerScript(e));
+    // Keep the Katan approach until the village departure is available.
+    // Blue Cave also needs the adult rite, even with a level override.
+    if (!full || (route.requireReady && full.reason)) continue;
+    for (const leg of route.parts) {
+      const part = entries.find(e => e.id === leg && e.native);
+      if (!part || part.progress || keep.includes(leg) || (!ready(full) && ready(part))) continue;
+      folded.add(leg);
+    }
+  }
+  return folded;
+}
+
 function scriptLabel(entry) {
+  const guard = entry.native && sceneryRoutes.get(entry.id)?.guard;
+  if (guard) return entry.title + " · " + guard + "默认手动挑战，胜后点继续，也可开启守桥接管";
   if (pastSigGate(entry)) return "伊甸地下通道 · 席格后续进度";
   if (entry.category === "素材" && entry.steps?.at(-1) === "抵达指定遇敌区，完成 10 场野怪胜利") {
     return entry.title + "（到站自动战斗至 10 胜）";
@@ -1106,10 +1257,10 @@ function scriptLabel(entry) {
 // Index the actual picker, including version folders and shared travel legs.
 // Keep the task name and the role together: a standalone goal can also be
 // preparation for a different quest.
-function searchTasks(entries, terms, normalize) {
+function searchTasks(entries, terms, normalize, taskOptions) {
   const index = new Map();
   if (!terms.length) return index;
-  for (const group of taskChoices(entries)) {
+  for (const group of taskOptions ?? taskChoices(entries)) {
     const title = normalize([group.title, group.aliases].join(" "));
     for (const [id, kind] of group.choices) {
       if (!index.has(id)) index.set(id, []);
@@ -1145,15 +1296,57 @@ function searchedItemRoles(entry, ids) {
   return labels;
 }
 
-export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
+// A script can be the goal of one task and preparation for another.
+// Use the picker and the server's explicit stop, never the filename.
+function catalogRoles(entries, groups) {
+  const roles = new Map();
+  const add = (id, role) => {
+    if (!roles.has(id)) roles.set(id, new Set());
+    roles.get(id).add(role);
+  };
+  for (const group of groups) {
+    for (const [id, kind] of group.choices) {
+      if (kind === "下一步" || kind === "另选") continue;
+      add(id, kind === "可选带路" ? "带路" : kind);
+    }
+  }
+  for (const entry of entries) {
+    if (entry.steps?.at(-1) === "到站后停止" || entry.purpose?.startsWith("仅带路")) add(entry.id, "带路");
+    if (entry.category === "补给" || isSupplyOrder(entry.id)) add(entry.id, "准备");
+    if (entry.native && sceneryParts.has(entry.id)) add(entry.id, "单段");
+  }
+  return roles;
+}
+
+function scriptSource(id) {
+  return id.startsWith("s2-") ? "STW" : id.startsWith("assa-") ? "ASSA" : "";
+}
+
+// Missing a starting map, level or item is still useful for planning.
+// Old scripts remain searchable without changing the server's permissions.
+function playerScript(entry) {
+  return !referenceOnly(entry) && !["片段", "居民任务"].includes(entry.category) &&
+    !/暂只供居民使用|真人面板暂不运行|旧脚本依赖未映射|旧脚本.*没有对应/.test(entry.reason || "");
+}
+
+export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "", taskOptions, view) {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
   // A #number matches only an explicit item ID, never a map, price or script hash.
   const itemTerms = terms.filter(isItemTerm);
-  const memberships = searchTasks(entries, terms, normalize);
+  const memberships = searchTasks(entries, terms, normalize, taskOptions);
   const roleTerm = terms.length > 1 && terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   const score = new Map();
   return entries.filter((entry) => {
+    if (view) {
+      if (view.source && scriptSource(entry.id) !== view.source) return false;
+      // An explicit source excludes native extensions. Keep their original
+      // walks visible instead of showing neither route under STW.
+      if (!view.source && !terms.length && !["all", "单段"].includes(view.use) &&
+          view.folded.has(entry.id) && entry.id !== view.selected) return false;
+      if (view.use !== "all" && !playerScript(entry)) return false;
+      if (view.use && view.use !== "all" && !view.roles.get(entry.id)?.has(view.use)) return false;
+    }
     if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
@@ -1203,7 +1396,8 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
       itemTerms.includes(term) ? itemTermID(term) === p.id : normalize(p.name).includes(term)));
     score.set(entry, (score.get(entry) || 0) + order + (group === "旧版参考" ? 200 : 0) - (source ? 120 : 0));
     return true;
-  }).sort((a, b) => score.get(a) - score.get(b));
+  }).sort((a, b) => score.get(a) - score.get(b) ||
+    (view ? Number(scriptSource(a.id) === "ASSA") - Number(scriptSource(b.id) === "ASSA") : 0));
 }
 
 export class FieldAssist {
@@ -1252,9 +1446,31 @@ export class FieldAssist {
     this.pauseButton.onclick = () => this.toggleTaskPause();
     this.stopButton = element("button", "停止", bar, { type: "button" });
     this.stopButton.onclick = () => {
+      this.finishGuard("guard-cancel");
       if (this.serverTask) this.host.controlTask({ action: "stop" });
       else this.finish("已手动停止");
     };
+    const guard = this.guardBar = element("div", "", hud, { class: "sa-assist-guard", "aria-label": "守桥挑战", role: "group" });
+    guard.hidden = true;
+    this.guardTime = element("strong", "", guard, { role: "timer" });
+    this.guardCancel = element("button", "改为手动", guard, { type: "button" });
+    const cancelGuard = () => this.finishGuard("guard-cancel");
+    this.guardCancel.onclick = cancelGuard;
+    // Block expiry as soon as the player presses the button. Leave it
+    // under the pointer until release so the click cannot reach the map.
+    document.defaultView?.addEventListener("pointerdown", event => {
+      if (!this.guard) return;
+      if (event.target !== this.guardCancel || event.button !== 0) return cancelGuard();
+      this.guard.cancelling = true;
+    }, true);
+    for (const event of ["pointerup", "pointercancel"]) {
+      document.defaultView?.addEventListener(event, e => {
+        if (this.guard?.cancelling && (event === "pointercancel" || e.target !== this.guardCancel)) cancelGuard();
+      }, true);
+    }
+    for (const event of ["keydown", "blur", "visibilitychange", "pagehide"]) {
+      document.defaultView?.addEventListener(event, cancelGuard, event === "keydown");
+    }
     // #659: a script interrupted by going offline is offered again at login.
     const resume = this.resumeBox = element("div", "", hud, { class: "sa-assist-resume", role: "group", "aria-label": "脚本断点" });
     resume.hidden = true;
@@ -1347,12 +1563,19 @@ export class FieldAssist {
     const route = this.routeFields = this.pages.get("script").section;
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
+    const consent = element("label", "守桥接管 · 等待 30 秒后自动挑战", picker, { class: "sa-assist-check" });
+    this.guardEnabled = element("input", "", consent, { type: "checkbox", autocomplete: "off" });
+    this.guardEnabled.onchange = cancelGuard;
+    element("small", "仅本次登录。到桥前开启，遇近藏或愿藏时由助手备战，胜后续走。倒计时中按键、点击或切走页面可取消本次接管。", picker);
+    this.gameGuide = attachGameGuide(picker, this);
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
     this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
     this.taskPicker.onchange = () => {
+      this.questProgressChanged();
       const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
       this.checkingTarget = this.preparingRoute = null;
       this.catalogID = group?.target || null;
+      this.catalogUse.value = this.catalogSource.value = "";
       this.catalogSearch.value = this.catalogCategory.value = "";
       this.showUnavailable.checked = true;
       this.updateFolders();
@@ -1360,9 +1583,23 @@ export class FieldAssist {
     };
     const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
     this.catalogSearch = element("input", "", filters, {
-      type: "search", placeholder: "搜名称、地图、道具或产物，编号如 #2426", "aria-label": "搜索脚本",
+      type: "search", placeholder: "搜全库 · 名称、旧 ID、地图、道具或 #2426", "aria-label": "搜索脚本",
       autocomplete: "off", enterkeyhint: "search",
     });
+    this.catalogUse = element("select", "", filters, { "aria-label": "脚本用途" });
+    this.playerView = element("option", "玩家目录", this.catalogUse, { value: "" });
+    for (const [value, label] of [["目标", "任务目标"], ["连做", "按进度连做"], ["准备", "准备与补给"],
+      ["带路", "带路"], ["单段", "任务单段"], ["all", "全部含旧脚本"]]) {
+      element("option", label, this.catalogUse, { value });
+    }
+    this.catalogSource = element("select", "", filters, { "aria-label": "脚本来源" });
+    element("option", "全部来源", this.catalogSource, { value: "" });
+    element("option", "STW（脚本2）", this.catalogSource, { value: "STW" });
+    element("option", "ASSA", this.catalogSource, { value: "ASSA" });
+    this.catalogUse.onchange = this.catalogSource.onchange = () => {
+      this.taskPicker.value = "";
+      this.renderCatalog();
+    };
     this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
     this.catalogFolder = element("select", "", filters, { "aria-label": "脚本子分类" });
     const browse = element("div", "", picker, { class: "sa-assist-catalog-options" });
@@ -1413,6 +1650,10 @@ export class FieldAssist {
     this.routeText = element("textarea", "", edit, { rows: "5", "aria-label": "本地路线指令", spellcheck: "false" });
     this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
     this.scriptProgress = element("output", "", route);
+    const report = this.trainingReport = element("details", "", route);
+    report.hidden = true;
+    element("summary", "练级战报", report);
+    this.trainingText = element("div", "", report, { class: "sa-assist-catalog-details" });
     const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
     this.routePointsText = element("output", "", points);
     this.clearRouteButton = element("button", "清除选点", points, { type: "button" });
@@ -1478,10 +1719,16 @@ export class FieldAssist {
     panel.onchange = () => this.readProfile();
     panel.onsubmit = (event) => {
       event.preventDefault();
+      if (this.page === "script" && this.gameGuide?.panel.open) return;
       this.readProfile();
       try {
         if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
+        if (this.page === "script" && this.taskOptions.some(g => g.title === this.taskPicker.value && journeys.has(g.handoff))) {
+          if (chosen?.native) this.checkTarget(chosen);
+          else this.host.requestCatalog?.();
+          return;
+        }
         if (this.page === "script" && chosen?.native) {
           this.submitNative(chosen);
           return;
@@ -1815,6 +2062,7 @@ export class FieldAssist {
     this.cancelPoint();
     if (open) this.syncView();
     this.panel.hidden = !open;
+    if (open) this.questProgressChanged();
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 
@@ -1914,9 +2162,13 @@ export class FieldAssist {
         : chosen.id === "quest:dream-trip"
         ? `按进度向老人领光、按时段进洞并挑战卡卡金宝。确认交出${materialNames}？仙人会收走全部同类物品，持有多件时停止。本次只送一趟。先见之光登出会消失，放弃重接可能扣 1 点魅力。`
         : chosen.id === "quest:golden-antelope"
-        ? `单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
+        ? `${[13067, 13047].includes(confirmItems[0]) && [13065, 13045].includes(confirmItems[1]) ? "先使用一张达那羽毛，保留五兄弟的宠物和饰品。" : ""}单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
+        : chosen.id === "quest:yam-trip"
+        ? `确认使用一张${materialNames}？保留全队羽毛。`
         : chosen.id === "quest:meng-cave"
-        ? `单人按委托进度自动挑战愿藏和悟。确认消耗以下羽毛并交还保护石？${materialNames}`
+        ? chosen.progress
+            ? `${chosen.progress}。确认消耗以下物品？${materialNames}`
+            : `单人步行过桥时挑战愿藏，七层挑战悟。确认消耗以下羽毛并交还保护石？${materialNames}`
         : chosen.id === "quest:mine-certificate"
         ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
         : chosen.id === "quest:fooba-father"
@@ -1936,9 +2188,9 @@ export class FieldAssist {
         : chosen.id === "quest:sadon"
         ? `将挑战尚未取回传家宝的盗贼。老人会收走清单中每种物品的全部副本。确认交出${materialNames}，换取秘药？`
         : chosen.id === "quest:rex-mine"
-        ? `${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
+        ? `${confirmItems.includes(13067) ? "先消耗一张达那村单人羽毛飞往达那村，保留贝壳与卡鲁娜矿石。" : ""}${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度使用或交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
         : garuna
-        ? `${chosen.title}。将按当前进度交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
+        ? `${chosen.title}。${confirmItems.includes(13065) ? "先使用一张单人羽毛飞回福尔德村。" : ""}将按当前进度使用或交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
         : chosen.id === "quest:jan-family" && confirmItems.includes(2487)
         ? `未过七楼时会挑战山贼三人组，请先备好战宠。任务将按进度使用以下物品。${materialNames}。确认继续？`
         : dreamDelivery
@@ -1956,13 +2208,25 @@ export class FieldAssist {
       "s2-76629b01e337", "s2-d7e9a1734fec", "s2-4904dee9c8af",
       "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
     ].includes(chosen.id);
-    const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
-    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:golden-antelope"
+    const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign && chosen.id !== "quest:marju-mail";
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:mm-kel-stock"
+      ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币${chosen.ticket ? "并单人使用萨村集体羽毛" : ""}？取消将不启动任务。`
+      : chosen.id === "quest:mm-kalu-transfer"
+      ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币并使用羽毛？取消将不启动任务。`
+      : chosen.id === "quest:mm-blue-stock" || chosen.id === "quest:mm-kel-medicine" || chosen.id === "quest:mm-ford-supply"
+      ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币购买补给？取消将不启动任务。`
+      : chosen.id === "quest:golden-antelope"
       ? `按缺口购买福村或达那单人羽毛，每根 2000，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:jot-a" || chosen.id === "quest:jot-b"
       ? `加加村每根单人羽毛 2000 石币，含最后备用。确认最多花 ${chosen.goldBudget} 石币补货？`
+      : chosen.id === "quest:yam-trip"
+      ? `送斧前按缺口购买霍特尔或卡坦单人羽毛，每张 2000 石币。确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:meng-cave"
-      ? `按缺口补买羽毛（渔村和卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      ? `按缺口补买羽毛（萨村、渔村、霍特尔、卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      : chosen.id === "quest:marju-mail"
+      ? `送信飞到萨村时，花 ${chosen.goldBudget} 石币买一张单人羽毛，留给后续贝壳换花？取消只跳过购买，仍会送信。`
+      : chosen.id === "quest:marju-approach"
+      ? `到霍特尔商店买一张单人羽毛，确认支付 ${chosen.goldBudget} 石币？到马祖身边后再选送信任务。`
       : chosen.id === "quest:mine-certificate"
       ? `在矿坑柜台购买一本超特级采石权利书，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : garuna
@@ -1974,17 +2238,20 @@ export class FieldAssist {
       : purchase
       ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
       : supplyOrder
-        ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
+        ? `${chosen.id.startsWith("quest:sot-") && chosen.progress ? chosen.progress + "\n" : ""}这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
         ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "quest:hero-water-stone"
         ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
+        : chosen.id.startsWith("fishing-training-")
+        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会主动换装或购买羽毛。${chosen.id.includes("-trio-") || chosen.id.includes("-pets-") ? "带练锁定两只原宠，落马或倒宠请手动恢复阵容。" : "原有换宠设置仍生效。"}取消后仍可练级，缺少回复手段时暂停。`
         : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
     const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:mine-certificate") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mm-kel-stock" || chosen.id === "quest:mm-blue-stock" || chosen.id === "quest:mm-kel-medicine" || chosen.id === "quest:mm-ford-supply" || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    this.checkpointQuote = null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -2013,12 +2280,17 @@ export class FieldAssist {
       // The next leg may start on a map the player hasn't reached yet.
       if (id) {
         if (!this.firstPart) this.beforeChainUnavailable = this.showUnavailable.checked;
+        if (this.catalogUse) {
+          this.catalogUse.value = "all";
+          this.catalogSource.value = "";
+        }
         this.catalogSearch.value = this.catalogCategory.value = "";
         if (this.taskPicker) this.taskPicker.value = "";
         this.updateFolders();
         this.showUnavailable.checked = true;
       } else {
         this.showUnavailable.checked = this.beforeChainUnavailable;
+        if (this.catalogUse) this.catalogUse.value = "";
       }
     }
     this.firstPart = id;
@@ -2125,6 +2397,22 @@ export class FieldAssist {
   }
 
   setCatalog(entries, handoffs = [], checkSeq) {
+    // A normal catalog refresh cannot authorize a checkpoint restart.
+    const quote = this.checkpointQuote;
+    if (quote && quote.checkSeq === checkSeq) {
+      this.checkpointQuote = null;
+      if (quote.offer !== this.checkpointOffer || this.run || this.serverTask) return;
+      const entry = entries.find(item => item.id === quote.offer.id && item.native);
+      try {
+        if (!entry || performance.now() >= quote.until) throw new Error("当前报价不可用，请重新点「继续」");
+        this.resumeError = "";
+        this.startNative(entry);
+      } catch (error) {
+        this.resumeError = error.message;
+      }
+      this.render();
+      return;
+    }
     if (checkSeq && this.checkingTarget?.checkSeq !== checkSeq) return;
     // An offer can disappear after buying, moving or changing inventory.
     // Keep a way back, never infer payment or arm the station on refresh.
@@ -2135,17 +2423,18 @@ export class FieldAssist {
     }
     if (!entries.some(row => row.id === this.sotReturnID && row.native && !referenceOnly(row))) this.sotReturnID = null;
     this.catalog = entries;
+    this.gameGuide?.refresh();
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
-    if (this.catalogID === undefined && entries.length) {
-      this.catalogID = entries.find((entry) => !entry.reason && !referenceOnly(entry))?.id ?? null;
-    } else if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
+    if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
       this.catalogID = null;
     }
     const previousTask = this.taskPicker.value;
-    this.taskOptions = taskChoices(entries, handoffs);
+    this.foldedLegs = foldedSceneryParts(entries, [this.catalogID, this.serverTask?.id, this.firstPart]);
+    this.taskOptions = taskChoices(entries.filter(e => !this.foldedLegs.has(e.id)), handoffs);
+    this.catalogRoles = catalogRoles(entries, this.taskOptions);
     this.taskPicker.replaceChildren();
-    element("option", "按任务选脚本 · 全部脚本", this.taskPicker, { value: "" });
+    element("option", "按任务选脚本", this.taskPicker, { value: "" });
     for (const group of this.taskOptions) element("option", group.label, this.taskPicker, { value: group.title });
     this.taskPicker.hidden = !this.taskOptions.length;
     if (this.taskOptions.some(g => g.title === previousTask)) this.taskPicker.value = previousTask;
@@ -2157,7 +2446,7 @@ export class FieldAssist {
     for (const group of groups) element("option", group, this.catalogCategory, { value: group });
     this.catalogCategory.value = groups.includes(category) ? category : "";
     this.updateFolders();
-    this.renderCatalog();
+    this.renderCatalog(this.catalogID === undefined && entries.length > 0);
     this.expirePreparation(true);
     const checking = this.checkingTarget;
     if (!checking) return;
@@ -2176,10 +2465,15 @@ export class FieldAssist {
   selectCatalogScript(id) {
     if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
     if (id !== this.catalogID) this.cancelTargetCheck();
+    this.offerHaro = false;
     this.catalogID = id;
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
       this.catalogCategory.value = "";
+      if (this.catalogUse) {
+        this.catalogUse.value = "all";
+        this.catalogSource.value = "";
+      }
       this.taskPicker.value = "";
       this.updateFolders();
       this.showUnavailable.checked = true;
@@ -2206,11 +2500,17 @@ export class FieldAssist {
     this.catalogFolder.disabled = sections.size < 2;
   }
 
-  renderCatalog() {
+  renderCatalog(firstLoad = false) {
     const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
     this.taskHint.hidden = !group;
     this.taskHint.textContent = group ? group.hint || (group.target ? "查看准备条件后再运行。" : "按当前进度选择一段，完成后停止。") : "";
     const ids = group ? [...group.choices.keys()] : [];
+    const searchAll = !group && (this.catalogSearch.value.trim() || this.catalogCategory.value === "旧版参考");
+    if (this.playerView) this.playerView.textContent = searchAll ? "不限用途" : "玩家目录";
+    const view = this.catalogUse && {
+      use: this.catalogUse.value || (searchAll ? "all" : ""),
+      source: this.catalogSource.value, roles: this.catalogRoles, folded: this.foldedLegs, selected: this.catalogID,
+    };
     const entries = group ? this.catalog.filter(e => group.choices.has(e.id) && catalogListed(e, this.showUnavailable.checked))
       .sort((a, b) => {
         if (!group.ordered && group.choices.get(a.id) === "带路" && group.choices.get(b.id) === "带路") {
@@ -2220,7 +2520,7 @@ export class FieldAssist {
         return ids.indexOf(a.id) - ids.indexOf(b.id);
       })
       : filterScriptCatalog(this.catalog, this.catalogSearch.value,
-      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value);
+      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value, this.taskOptions, view);
     // Task groups ignore the search box. A map or price alone is never an item role.
     const itemIDs = new Set(group ? [] : this.catalogSearch.value.normalize("NFKC").split(/\s+/u)
       .filter(isItemTerm).map(itemTermID).filter(id => id > 0));
@@ -2242,10 +2542,20 @@ export class FieldAssist {
       const title = group?.rewards?.includes(entry.id) ? "连做 · " + scriptLabel(entry) :
         role === "连做" ? "按进度连做" : scriptLabel(entry);
       const status = scriptAvailability(entry).label;
-      const label = [group?.captions?.get(entry.id), ...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
+      const usage = !group && view && (playerScript(entry) ? [...(view.roles.get(entry.id) || [])].join("/") :
+        entry.category === "片段" ? "片段" : "旧版参考");
+      const label = [group?.captions?.get(entry.id), ...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, usage,
+        oldTransit.has(entry.id) ? "旧服路线" : "", title, !group && scriptSource(entry.id),
         this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
+    }
+    if (journeys.has(group?.handoff) && !["可选带路", "另选"].includes(group.choices.get(this.catalogID))) {
+      this.catalogID = entries.some(e => e.id === group.target) ? group.target : null;
+    }
+    // On first arrival use the first visible ready script, not the server's raw order.
+    if (firstLoad) {
+      this.catalogID = entries.find(entry => !entry.reason && playerScript(entry))?.id ?? null;
     }
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
@@ -2307,7 +2617,7 @@ export class FieldAssist {
       if (chosen.native && preparationHints.has(chosen.id)) lines.push(preparationHints.get(chosen.id));
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
-      if (duplicate) element("small", chosen.id, this.catalogDetails);
+      if (duplicate || scriptSource(chosen.id)) element("small", chosen.id, this.catalogDetails);
       const related = relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue);
       if (origin) {
         // Keep any warning on a curated link, e.g. trading away a permit.
@@ -2326,6 +2636,13 @@ export class FieldAssist {
     } else if (this.catalogID === "") {
       element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
     } else {
+      // The return itself disappears from the catalog after landing.
+      if (this.offerHaro && this.catalog.some(row => row.id === "quest:haro-herb" && row.native && !row.reason)) {
+        const next = element("button", "查看塔姆塔姆的草药（从加加步行前往）", this.catalogDetails, { type: "button" });
+        next.onclick = () => {
+          if (this.offerHaro && this.catalogID === null) this.selectCatalogScript("quest:haro-herb");
+        };
+      }
       const step = this.catalog.find(row => row.id === this.sotReturnID);
       if (step) {
         element("div", "返程票报价已撤下，请核对背包和本站进度。", this.catalogDetails);
@@ -2409,11 +2726,19 @@ export class FieldAssist {
   }
 
   toggleTaskPause() {
+    this.finishGuard("guard-cancel");
     if (this.waitingForTile()) {
       this.host.controlTask({ action: "pause" });
     } else if (this.serverTask?.state === "paused") {
       const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
+      if (this.serverTask.pauseKind === "confirm_mm") {
+        const { id, detail } = this.serverTask;
+        if (!routeHash || !id || !detail) return;
+        const accept = confirm(detail + "\n取消后保持暂停，可自行操作。点「继续」重新核对，或点「停止」结束专训。");
+        this.host.controlTask({ action: accept ? "mm-confirm" : "mm-decline", id, routeHash });
+        return;
+      }
       if (this.serverTask.pauseKind === "confirm_rebirth") {
         const prompt = this.serverTask.detail;
         if (!prompt || !confirm(prompt)) return;
@@ -2441,11 +2766,71 @@ export class FieldAssist {
     }
   }
 
+  // Only the server can offer a bridge encounter. A repeated status must
+  // neither reset a countdown nor rearm one the player already dismissed.
+  offerGuard(message) {
+    const { id, guardToken } = message;
+    const eligible = message.state === "paused" && message.pauseKind === "user" &&
+      id && typeof guardToken === "string" && guardToken &&
+      !message.ticket && !message.resume && !message.fillItems?.length && !message.fillGold;
+    if (eligible && guardToken === this.lastGuardToken && this.serverTask?.id === id) return;
+    this.finishGuard();
+    if (!eligible) return;
+    this.lastGuardToken = guardToken;
+    if (!this.guardEnabled?.checked || this.serverTask?.state !== "running" || this.serverTask.id !== id) return;
+    const connection = this.host.guardConnection();
+    if (!connection) return;
+    const now = performance.now();
+    const name = message.detail?.match(/近藏|愿藏/)?.[0] || "守桥人";
+    this.guard = { id, guardToken, name, connection, due: now + 30000, last: now };
+    this.tickGuard(now);
+  }
+
+  // Run on visible game frames only. Never catch up a suspended tab or
+  // transfer permission to a new connection, map, character or task.
+  tickGuard(now) {
+    const pending = this.guard;
+    if (!pending || pending.cancelling) return;
+    const { field, manual, battle, blocked } = this.host.state();
+    if (this.hud.hidden || this.settings.open || document.hidden || !document.hasFocus() || !this.guardEnabled.checked ||
+        !field?.self || field.target || manual || battle || blocked || now - pending.last > 2000 ||
+        pending.connection !== this.host.guardConnection()) return this.finishGuard("guard-cancel");
+    pending.last = now;
+    const seconds = Math.ceil((pending.due - now) / 1000);
+    if (seconds <= 0) return this.finishGuard("guard");
+    if (pending.seconds === seconds) return;
+    pending.seconds = seconds;
+    this.guardTime.textContent = `${seconds} 秒后自动挑战${pending.name}`;
+    this.guardBar.hidden = false;
+  }
+
+  finishGuard(action) {
+    if (!this.guard) return;
+    const { id, guardToken, connection } = this.guard;
+    this.guard = null;
+    this.guardBar.hidden = true;
+    if (action && connection === this.host.guardConnection()) {
+      this.host.controlTask({ action, id, guardToken });
+    }
+  }
+
   reportTask(message) {
+    if (message.id?.startsWith("fishing-training-") && message.state !== "checkpoint") {
+      if (message.id !== this.trainingID || message.state === "running" && !this.serverTask) {
+        this.trainingRecord = "";
+      }
+      this.trainingID = message.id;
+      if (message.detail?.includes("战斗入账")) this.trainingRecord = message.detail;
+      this.trainingSummary = [message.title, this.trainingRecord, message.detail !== this.trainingRecord && message.detail]
+        .filter(Boolean).join("\n");
+    }
+    if (message.guardToken || this.guard) this.offerGuard(message);
+    this.offerHaro = message.id === "quest:dragon-return" && message.state === "done";
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
       this.checkpointOffer = message;
+      this.checkpointQuote = null;
       this.render();
       return;
     }
@@ -2477,6 +2862,22 @@ export class FieldAssist {
   resumeCheckpoint(now) {
     const offer = this.checkpointOffer;
     if (!offer || this.run || this.serverTask) return null;
+    if (!offer.route && requoteCheckpoint.has(offer.id)) {
+      const checkSeq = ++this.preparationSeq;
+      this.checkpointQuote = { offer, checkSeq, until: performance.now() + 8000 };
+      this.resumeError = "正在核对票款，未收到报价可重新点「继续」";
+      this.render();
+      this.host.requestCatalog(checkSeq);
+      return null;
+    }
+    if (!offer.route && offer.id === "quest:yam-trip") {
+      const entry = this.catalog?.find(item => item.id === offer.id);
+      if (!entry) {
+        this.host.requestCatalog?.();
+        throw new Error("正在读取当前票款，请稍后再点「继续」");
+      }
+      return this.startNative(entry);
+    }
     if (!offer.route) {
       this.host.takeMovement();
       this.checkpointOffer = null;
@@ -2509,6 +2910,7 @@ export class FieldAssist {
   discardCheckpoint() {
     if (!this.checkpointOffer) return;
     this.checkpointOffer = null;
+    this.checkpointQuote = null;
     this.host.controlTask({ action: "discard_checkpoint" });
     this.render();
   }
@@ -2694,6 +3096,24 @@ export class FieldAssist {
       });
       square.disabled = locked || !next || next === status;
       const info = element("span", petStats(pet), row);
+      if (status === "ride" || status === "battleRide" || pet.rideLocked) {
+        const label = element("label", "锁定", row, {
+          class: "sa-assist-check sa-assist-ride-lock",
+          title: "本次在线，落马战后或下机后自动骑回这只宠物。手动下骑会解除锁定。",
+        });
+        const box = element("input", "", label, { type: "checkbox", "aria-label": "锁定骑宠 " + (pet.freeName || pet.name) });
+        box.checked = !!pet.rideLocked;
+        box.disabled = locked;
+        box.onchange = () => {
+          if (!this.host.state?.()?.battle) this.host.petState?.(pet.slot, box.checked ? "lockRide" : "unlockRide");
+          // Wait for the authoritative Pets update, including a rejected request.
+          box.checked = !!pet.rideLocked;
+        };
+        if (pet.rideLocked && pets.ride !== pet.slot) {
+          element("br", "", info);
+          element("small", "等待自动骑回", info);
+        }
+      }
       if (this.policy.petSwap && status === "standby") {
         element("br", "", info);
         element("small", standbyHint(pet, this.policy), info);
@@ -3030,13 +3450,41 @@ export class FieldAssist {
     this.render();
   }
 
+  // NPC exchanges can change the next step without changing maps. Coalesce
+  // quest, bag and pet updates and keep the normal confirmation flow intact.
+  questProgressChanged(message) {
+    const visible = () => this.page === "script" && !this.panel.hidden &&
+      this.taskOptions.some(g => g.title === this.taskPicker.value && (["shinzo", "sky", "seal"].includes(g.handoff) || journeys.has(g.handoff)));
+    if (!visible()) { this.progressPets = this.progressItems = null; return; }
+    if (message?.t === "Pets" || message?.t === "Inventory") {
+      const key = message.t === "Pets" ? "progressPets" : "progressItems";
+      const stamp = message.t === "Pets"
+        ? (message.pets ?? []).map(p => [p.slot, p.sprite, p.level, p.state, p.guard, p.hp > 0, p.freeName].join("/")).join(",")
+        : [message.gold, ...(message.items ?? []).map(i => [i.slot, i.id, i.pile].join("/"))].join(",");
+      if (this[key] === stamp) return;
+      this[key] = stamp;
+    }
+    if (this.progressTimer) return;
+    this.progressTimer = setTimeout(() => {
+      this.progressTimer = null;
+      if (visible() && !this.checkingTarget && !this.checkpointQuote) this.host.requestCatalog?.();
+    }, 250);
+  }
+
   character(name) {
     const key = name ? `sa.assist.${name}` : "";
     if (key === this.key) return;
+    this.finishGuard();
+    this.lastGuardToken = null;
+    if (this.guardEnabled) this.guardEnabled.checked = false;
+    clearTimeout(this.progressTimer);
+    this.progressTimer = this.progressPets = this.progressItems = null;
     this.finish("待命", true);
     this.resumeError = "";
     this.checkpointOffer = null;
     this.key = key;
+    this.gameGuide?.clear();
+    this.trainingID = this.trainingRecord = this.trainingSummary = "";
     this.serverTask = null;
     this.drops = null;
     this.dropStatus = "";
@@ -3053,6 +3501,7 @@ export class FieldAssist {
     this.catalogID = undefined;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
+      if (this.catalogUse) this.catalogUse.value = this.catalogSource.value = "";
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
       this.setCatalog([]);
@@ -3081,6 +3530,7 @@ export class FieldAssist {
     if (!this.hud) return;
     if (!show && this.settings.open) this.settings.close();
     this.hud.hidden = !show;
+    if (this.guard) this.tickGuard(performance.now());
     if (!show || blocked) this.cancelPoint();
     if (show && !this.panel.hidden) this.syncView();
   }
@@ -3196,6 +3646,7 @@ export class FieldAssist {
     }
     this.pauseButton.hidden = !mode;
     this.pauseButton.textContent = this.waitingForTile() ? "保持暂停" :
+      this.serverTask?.state === "paused" && this.serverTask.pauseKind === "confirm_mm" ? "核对" :
       this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;
@@ -3208,14 +3659,15 @@ export class FieldAssist {
     this.panelPause.hidden = this.pauseButton.hidden;
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;
-    this.startButton.hidden = !!mode || !["general", "script"].includes(this.page);
+    const readingGuide = this.page === "script" && this.gameGuide?.panel.open;
+    this.startButton.hidden = !!mode || !!readingGuide || !["general", "script"].includes(this.page);
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
     const selected = !!chosen && this.catalogSelect.value === chosen.id;
     this.startButton.disabled = this.page === "script" && this.catalogID !== "" &&
       !selected;
     this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
-    this.fillButton.hidden = !pausedFill && (!!mode || !selected || !chosen.fillItems?.length);
+    this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;
@@ -3231,6 +3683,8 @@ export class FieldAssist {
       ? `遇敌地点 · 地图 ${destination.floor} (${destination.x}, ${destination.y})` : "遇敌地点 · 原地";
     const run = this.run;
     const step = run?.steps[run.cursor];
+    this.trainingReport.hidden = !this.trainingSummary;
+    this.trainingText.textContent = this.trainingSummary || "";
     this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
     this.renderRoutePoints(!!mode);
@@ -3385,12 +3839,16 @@ export class FieldAssist {
     const flee = !!(pve && message.wild && !message.noEscape && (
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
-    const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave") && message.event && !message.watch && !message.pvp;
-    const train = working && message.assistTraining && (pve && message.wild || !!rock);
+    const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave" || task.id === "quest:yam-trip") && message.event && !message.watch && !message.pvp;
+    // Trigger intelligent play for this event only, leaving the saved
+    // manual/quick preference and wild encounter policy unchanged.
+    const guard = message.assistGuard === true && message.event && !message.watch && !message.pvp;
+    const train = guard || working && message.assistTraining && (pve && message.wild || !!rock);
     return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {
+    this.finishGuard("guard-cancel");
     this.mapSequence++;
     this.selected = null;
     this.cancelPoint();
@@ -3399,12 +3857,15 @@ export class FieldAssist {
   }
 
   battleStarted(message = {}, quick) {
+    this.finishGuard("guard-cancel");
     this.clearTarget();
     this.cancelPoint();
-    // Only these two tasks hunt adults. Follow the server-approved
+    // Some tasks hunt adults. Follow the server-approved
     // slots even when an underlevel pet of the same species appears.
     const id = this.serverTask?.id;
-    const levels = id === "quest:ranch-blue" ? [25, 27] : id === "capture:74" ? [15, 16] : null;
+    const levels = id === "quest:ranch-blue" ? [25, 27] : id === "capture:74" ? [15, 16] :
+      id === "capture:221" || id === "capture:224" ? [15, 17] :
+      id === "capture:222" || id === "capture:223" ? [18, 22] : null;
     const level = levels ? (message.fighters ?? []).find(f => !f.captureDenied &&
       f.name === message.assistCapture && f.level >= levels[0] && f.level <= levels[1])?.level ?? -1 : 1;
     this.taskCapture = message.assistCapture && this.serverTask?.state === "running" ? {
@@ -3586,8 +4047,9 @@ export class FieldAssist {
       this.move(field, [x, y]);
       return;
     }
-    if (!run.neighbor || !field.plainWalkable(...run.neighbor)) {
-      run.neighbor = this.host.directions.map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => field.plainWalkable(nx, ny));
+    const canWalk = (nx, ny) => field.plainWalkable(nx, ny) && field.canStep(x, y, nx, ny);
+    if (!run.neighbor || !canWalk(...run.neighbor)) {
+      run.neighbor = this.host.directions.map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => canWalk(nx, ny));
     }
     if (!run.neighbor) return this.finish("旁边没有可走的格子");
     this.move(field, [...run.neighbor]);

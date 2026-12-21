@@ -41,7 +41,7 @@ test("quick battle shows poison HP and MP against the afflicted fighter", () => 
 function harness() {
   const field = {
     floor: 1, self: { x: 4, y: 5, moving: () => false }, target: null,
-    plainWalkable: () => true, canEnter: () => true,
+    plainWalkable: () => true, canStep: () => true, canEnter: () => true,
   };
   const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
   return {
@@ -49,6 +49,19 @@ function harness() {
     assist: new FieldAssist(null, { state: () => state, takeMovement() {}, directions: [[1, 0]] }),
   };
 }
+
+test("training summary keeps battle totals while travelling and clears on a new session", () => {
+  const { assist } = harness();
+  const id = "fishing-training-trio-140";
+  const title = "人物与双宠同练";
+  assist.reportTask({ id, title, state: "running", detail: "10胜 · 战斗入账900 诊费20" });
+  assist.reportTask({ id, title, state: "running", detail: "回渔村医院补给" });
+  assert.match(assist.trainingSummary, /战斗入账900 诊费20\n回渔村/);
+  assist.reportTask({ id, title, state: "done", detail: "三者均已达标 · 战斗入账950 诊费20" });
+  assert.match(assist.trainingSummary, /三者均已达标/);
+  assist.reportTask({ id, title, state: "running", detail: "前往练级传送员" });
+  assert.doesNotMatch(assist.trainingSummary, /战斗入账/);
+});
 
 test("training pause, resume, manual movement, and low HP stop", () => {
   const { assist, field, state } = harness();
@@ -926,7 +939,7 @@ const AROUND = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0
 function dropHarness(items, t) {
   const actors = new Map();
   const field = { floor: 1, self: { x: 10, y: 10, moving: () => false }, target: null, actors,
-    plainWalkable: () => true, canEnter: () => true };
+    plainWalkable: () => true, canStep: () => true, canEnter: () => true };
   const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
   const inventory = { gold: 0, items, dropCounts: [] };
   const sent = [];
@@ -1631,7 +1644,7 @@ test("task picker separates preparation, handoffs and walking routes from old me
   assert.deepEqual(filterScriptCatalog([brothers], "黄人龙", "", true), [brothers]);
   const [trial] = taskChoices([brothers]);
   assert.equal(trial.target, brothers.id);
-  assert.match(trial.hint, /达那村东门.*无需福尔德羽毛.*智慧晶石/);
+  assert.match(trial.hint, /十楼.*达那羽毛.*兑奖另选.*达那村东门.*无需福尔德羽毛.*智慧晶石/);
 });
 
 test("airline and red rex keep manual handoffs visible without arming a route", () => {
@@ -2644,6 +2657,11 @@ test("Haro herb delivery is a 1.82 goal separate from the summit walk", () => {
   const groups = taskChoices([id, walk].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" })));
   const herb = groups.find(g => g.title === "塔姆塔姆的草药");
   assert.equal(herb.target, id);
+  assert.match(herb.hint, /龙洞.*加加.*步行/);
+  assert.deepEqual(relatedScriptChoices("quest:dragon-return", []), []);
+  const [link] = relatedScriptChoices("quest:dragon-return", [{ id, native: true }]);
+  assert.equal(link.target, id);
+  assert.match(link.label, /塔姆塔姆.*步行/);
   assert.match(herb.hint, /单人羽毛.*集体羽毛.*2000 石币/);
   assert.equal(herb.choices.get(walk), "带路");
   assert.equal(groups.find(g => g.title === "1.82 任务").choices.get(id), "目标");
@@ -2793,8 +2811,15 @@ test("Rex mine asks for the remaining hand-ins and keeps admission separate", t 
   assert.equal(assist.startNative(entry), null);
   assert.equal(sent.length, 0);
   assert.match(prompts.at(-1), /挑战矿工巴卡斯.*采矿证.*矿石.*参加证.*权利书.*入场证即停/);
+  const flight = { ...entry, materialIDs: [13067, ...entry.materialIDs], materials: ["达那村单人羽毛 1 张", ...entry.materials] };
+  assert.equal(assist.startNative(flight), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /先消耗一张达那村单人羽毛.*保留贝壳.*挑战矿工巴卡斯/);
   accept = true;
+  assist.startNative(flight);
+  assert.deepEqual(sent.at(-1).confirmItems, flight.materialIDs);
   assist.startNative(entry);
+  assert.doesNotMatch(prompts.at(-1), /羽毛/);
   assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
   assist.startNative({ id, native: true, materialIDs: [2533], materials: ["权利书"] });
   assert.doesNotMatch(prompts.at(-1), /挑战|参加证|采矿证/);
@@ -2857,13 +2882,16 @@ test("Marlon keeps the imported village leg and a manual catch before the walk h
   const [prep] = taskChoices([flight]);
   assert.equal(prep.choices.get(flight.id), "准备");
   assert.match(prep.hint, /确认消耗一张奇喀喀羽毛/);
-  const ids = ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"];
+  const ids = ["marlon-jan", "marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
   const group = taskChoices(rows).find(g => g.title === "马伦的红虎");
   assert.equal(group.target, "");
   assert.equal(group.suggested, "");
   assert.deepEqual([...group.choices.keys()], ids);
-  assert.match(group.hint, /至少 10 级.*驯兽戒指.*寄存.*领食物.*关闭逃跑.*15 级卡特利奴.*步行返回.*加特力奴.*核对宠物栏位/);
+  const [exit] = relatedScriptChoices("quest:jan-family", rows);
+  assert.equal(exit.target, "marlon-jan");
+  assert.match(exit.label, /吉德家步行.*无需羽毛/);
+  assert.match(group.hint, /吉德家步行.*无需羽毛.*至少 10 级.*驯兽戒指.*寄存.*领食物.*关闭逃跑.*15 级卡特利奴.*步行返回.*加特力奴.*核对宠物栏位/);
   assert.equal(filterScriptCatalog(rows, "加特力奴", "任务", true).length, ids.length);
 });
 
@@ -2889,7 +2917,11 @@ test("Meng cave separates the two villagers, keeps the old route as reference an
   const combined = taskChoices(full).find(g => g.title === "梦德洞窟");
   assert.deepEqual([...combined.choices.keys()], [main.id, ...ids]);
   assert.equal(combined.target, main.id);
-  assert.match(combined.hint, /五格.*11500.*自动挑战/);
+  assert.match(combined.hint, /渔村或萨村.*五格.*11500.*6000.*自动挑战/);
+  const resume = extra => taskChoices([...rows, { ...main, reason: "", progress: "归还霍特尔保护石", ...extra }]).find(g => g.target === main.id);
+  assert.match(resume({}).hint, /归还霍特尔保护石.*无需补购羽毛/);
+  assert.match(resume({ goldBudget: 2000 }).hint, /需补票 2000/);
+  assert.doesNotMatch(resume({ reason: "请核对保护石" }).hint, /无需补购|继续/);
   const search = query => filterScriptCatalog(full, query, "任务", true);
   assert.deepEqual(search("#1052 #2421 #1357"), [main]);
   assert.equal(search("黄色大首饰")[0], main);
@@ -3011,6 +3043,12 @@ test("Yam axe offers a walking round trip alongside the two-feather goal", () =>
   assert.deepEqual([...group.choices.keys()], ids);
   assert.match(group.hint, /霍特尔、卡坦羽毛各一张.*步行.*再和马提对话拿感谢信/);
   assert.equal(filterScriptCatalog(rows, "改良斧头", "任务", true).length, ids.length);
+  const afterMail = extra => taskChoices([...rows, { id: "quest:yam-trip", title: "去卡坦送斧", category: "任务", native: true, progress: "在霍特尔备票，步行去卡坦", ...extra }]).find(g => g.title === group.title);
+  assert.equal(afterMail({}).choices.get("quest:yam-trip"), "准备");
+  assert.match(afterMail({goldBudget: 4000}).hint, /霍特尔备票.*4000.*卡坦.*交信/);
+  assert.match(afterMail({goldBudget: 0}).hint, /两村票已备齐/);
+  assert.match(afterMail({reason: "单人票费用不足"}).hint, /费用不足.*分段带路.*无需羽毛/);
+  assert.doesNotMatch(afterMail({reason: "单人票费用不足"}).hint, /已备齐|确认后/);
   const manual = taskChoices(rows.slice(0, -1)).find(g => g.title === group.title);
   assert.equal(manual.target, "");
   assert.match(manual.hint, /手动对话，无需羽毛/);
@@ -3161,6 +3199,10 @@ test("SOT D6 purchase requires consent and does not authorize a flight", t => {
   const row = {id:"quest:sot-D-6-buy", native:true, goldBudget:2000, produces:["萨姆吉尔单人羽毛 × 1"]};
   assist.startNative(row);
   assert.equal(sent.length, 0);
+  row.progress = "已有萨姆吉尔集体羽毛，可直接用于返程，无需另买单人羽毛。";
+  assist.startNative(row);
+  assert.match(prompts.at(-1), /已有萨姆吉尔集体羽毛.*无需另买/);
+  assert.equal(sent.length, 0);
   allow = true;
   assist.startNative(row);
   assert.match(prompts.at(-1), /单人羽毛.*2000/);
@@ -3222,9 +3264,13 @@ test("SOT D10 distinguishes mine walk, confirmed flight, village restock and Abu
 });
 
 test("SOT D11 suggests separate walks and leaves the guard battle to the player", () => {
-  const rows = ["quest:sot-D-11", "sot-d10-to-guard", "sot-guard-to-d11"].map(id =>
+  const rows = ["quest:sot-D-11", "sot-d10-to-guard", "sot-guard-to-d11", "sot-d11-return-to-guard"].map(id =>
     ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
   const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[0].reason = "可选「渔村重返查罕关前」，无需羽毛。";
+  assert.equal(group().suggested, rows[3].id);
+  const resume = taskChoices(rows, [{group:"north-34", script:rows[3].id, hint:"保留检查石"}]).find(g => g.handoff === "north-34");
+  assert.equal(resume.target, rows[3].id);
   rows[0].reason = "可选「第十站到查罕关前」，无需羽毛。";
   assert.equal(group().suggested, rows[1].id);
   rows[0].reason = "请在阿布七层（29,40）向北手动挑战查罕三兄弟。";
@@ -3519,10 +3565,12 @@ test("Goaya reply offers independent destinations and counts both Jan flights", 
   const mail = { id: "quest:goaya-mail", native: true };
   assert.deepEqual(relatedScriptChoices(ranch.id, [ranch]), []);
   assert.match(relatedScriptChoices(ranch.id, [mail])[0].label, /交回信.*卡鲁它那村可直接步行/);
+  assert.match(relatedScriptChoices(ranch.id, [trip])[0].label, /领薪后.*无待兑证明.*介绍信.*奇喀喀羽毛/);
   const links = relatedScriptChoices(mail.id, [trip, ranch]);
   assert.deepEqual(links.map(link => link.target), [trip.id, ranch.id]);
   assert.match(links[1].label, /交回信后.*羽毛.*步行/);
   const permit = { id: "quest:forestry-permit", native: true };
+  assert.match(relatedScriptChoices(trip.id, [mail])[0].label, /卡鲁它那牧场.*交回信.*奇喀喀村可直接开始/);
   assert.match(relatedScriptChoices(trip.id, [permit])[0].label, /乌鲁力村.*加加羽毛/);
   const { assist } = harness();
   const sent = [];
@@ -3627,6 +3675,28 @@ test("catalog finds displayed stage names and preparation details; #IDs match on
   mail.materialIDs = [2426];
   assert.deepEqual(find("#2424"), []);
   assert.deepEqual(find("#2426"), [mail]);
+});
+
+test("Garuna confirms the single Ford feather from Kui in either direction", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, s => !s.includes("单人羽毛") || yes);
+  for (const [branch, letter, reply] of [["bon", 2500, 2501], ["paru", 2499, 2502]]) {
+    const row = { id: "quest:garuna-" + branch, title: "加鲁娜矿石", native: true, category: "任务",
+      goldBudget: 3000, materialIDs: [13065, letter, reply, 2503, 2504], materials: ["福尔德村单人羽毛", "信件", "两种矿石"] };
+    const before = sent.length;
+    yes = false;
+    assert.equal(assist.startNative(row), null);
+    assert.equal(sent.length, before);
+    assert.match(prompts.at(-1), /先使用一张单人羽毛飞回福尔德村/);
+    yes = true;
+    assist.startNative(row);
+    assert.deepEqual(sent.at(-1).confirmItems, row.materialIDs);
+    assert.equal(sent.at(-1).goldLimit, 3000);
+    assist.serverTask = null;
+  }
 });
 
 test("Garuna refreshes branch, ore and replacement shell fees before starting", t => {
@@ -3825,6 +3895,25 @@ test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
   }
 });
 
+test("Golden antelope after Five Brothers confirms both Danna flights and any replacement", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = { id: "quest:golden-antelope", title: "黄金羚羊", category: "任务", native: true,
+    materials: ["达那集体羽毛", "福村单人羽毛", "达那单人羽毛", "真实之眼", "福村单人羽毛", "心性之镜"],
+    materialIDs: [13047, 13065, 13067, 2548, 13065, 2547], goldBudget: 2000 };
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /保留五兄弟的宠物和饰品.*达那集体羽毛.*达那单人羽毛/);
+  yes = true;
+  assist.startNative(row);
+  assert.match(prompts.at(-1), /2000/);
+  assert.deepEqual(sent[0].confirmItems, row.materialIDs);
+  assert.equal(sent[0].goldLimit, 2000);
+});
+
 test("Golden antelope confirms flights, eye and mirror plus a separate purchase, retaining manual walks", t => {
   const row = { id: "quest:golden-antelope", title: "黄金羚羊", category: "任务", native: true,
     materials: ["福村单人羽毛", "达那单人羽毛", "真实之眼", "福村单人羽毛", "心性之镜"], materialIDs: [13065, 13067, 2548, 13065, 2547], goldBudget: 6000 };
@@ -3869,6 +3958,11 @@ test("Meng cave confirms feathers and stones plus a separate purchase, retaining
   assist.startNative({ ...row, goldBudget: 0 });
   assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[13052, 2419], 7500], [[13052, 2419], 0]]);
   assert.equal(prompts.length, 5);
+  remaining = 1;
+  assist.startNative({ ...row, progress: "归还霍特尔保护石 · 步行过愿藏桥返村", materialIDs: [2419], materials: ["霍特尔保护石"], goldBudget: 0 });
+  assert.match(prompts[5], /步行过愿藏桥返村.*确认.*霍特尔保护石/);
+  assert.doesNotMatch(prompts[5], /羽毛|挑战悟/);
+  assert.deepEqual(sent.at(-1).confirmItems, [2419]);
 });
 
 test("dream trip keeps handoffs and asks before one delivery", t => {
@@ -4007,7 +4101,7 @@ test("1.82 folder distinguishes the permit hand-in and native goals from walks",
 });
 
 test("Only a successful fresh start retires the same cedar, gems or dragon checkpoint", () => {
-  for (const id of ["quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
+  for (const id of ["quest:marju-approach", "quest:marju-mail", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
     const { assist } = harness();
     assist.reportTask({ id, state: "checkpoint", step: 1 });
     assist.reportTask({ id, state: "stopped", detail: "材料不足" });
@@ -4364,6 +4458,7 @@ test("Fooba keeps the father's reward separate from making the antidote", t => {
   const father = { id: "quest:fooba-father", category: "任务", native: true, title: "送药给小孩的父亲", materialIDs: [2449] };
   assert.match(relatedScriptChoices("quest:cedar-bracelet", [medicine])[0].label, /两张乌鲁力/);
   assert.equal(relatedScriptChoices(medicine.id, [father])[0].target, father.id);
+  assert.match(relatedScriptChoices(father.id, [medicine])[0].label, /已有麻痹解药.*只收一份/);
   assert.ok(taskChoices([medicine, father]).some(g => g.target === father.id));
   const { assist } = harness();
   const sent = [];
@@ -4411,4 +4506,1110 @@ test("Dragon return has a separate Jaja ticket confirmation", t => {
   accept = true;
   assist.startNative(entry);
   assert.deepEqual(sent.at(-1).confirmItems, [13063]);
+});
+
+test("Haro stays selectable after the completed Dragon return disappears", t => {
+  const { assist } = harness();
+  const flight = { id: "quest:dragon-return", title: "返回加加村", native: true };
+  const herb = { id: "quest:haro-herb", title: "塔姆塔姆的草药", native: true, ticket: "塔姆塔姆村单人羽毛",
+    goldBudget: 2000, materialIDs: [2401, 13069], materials: ["香草", "羽毛"] };
+  const checks = catalogChecks(t, assist, flight);
+  const nodes = [], sent = [];
+  Object.assign(assist, { show() {}, render() {}, setFirstPart() {}, manualRoute: { setAttribute() {} },
+    catalogDetails: { replaceChildren() { nodes.length = 0; }, append(node) { nodes.push(node); } },
+    renderCatalog() { this.describeCatalog(); } });
+  assist.catalogSelect.options = [{ value: herb.id }];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assist.reportTask({ id: flight.id, state: "done", detail: "已返回加加村" });
+  assert.equal(checks.length, 1);
+  assist.setCatalog([herb]);
+  assert.equal(assist.catalogID, null);
+  const next = nodes.find(node => node.onclick && /塔姆塔姆.*步行/.test(node.textContent));
+  assert.ok(next);
+  next.onclick();
+  assert.equal(assist.catalogID, herb.id);
+  assert.equal(sent.length, 0);
+  const prompts = withConfirm(t, text => !text.includes("2000"));
+  assist.startNative(herb);
+  assert.ok(prompts.some(text => text.includes("2000")));
+  assert.equal(sent.length, 0);
+});
+
+test("Marju approach only pays for a missing Hottar return ticket after consent", t => {
+  const row = { id: "quest:marju-approach", title: "卡坦步行到霍特尔 · 马祖送信备票", category: "任务", native: true, goldBudget: 2000 };
+  const main = { ...row, id: "quest:marju-mail", title: "水田家送信", goldBudget: 0 };
+  const group = taskChoices([main, row]).find(g => g.target === main.id);
+  const leg = extra => taskChoices([main, { ...row, progress: "已到霍特尔", ...extra }]).find(g => g.target === main.id).hint;
+  assert.match(leg({ progress: "萨顿已交件", reason: "先回记录点" }), /萨顿已交件.*先回记录点$/);
+  assert.match(leg({}), /已到霍特尔.*2000.*再选水田家送信/);
+  assert.doesNotMatch(leg({ goldBudget: 0 }), /卡坦|2000/);
+  assert.match(group.hint, /单人、全体均可.*1 格.*2 格.*2000.*再选水田家送信/);
+  assert.ok(group.choices.has(row.id));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /霍特尔.*2000/);
+  allow = true;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmGold, c.goldLimit]), [[true, 2000], [false, 0]]);
+  assert.equal(prompts.length, 2);
+});
+
+test("Marju mail can decline the optional Samugir ticket and still deliver", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  const row = { id: "quest:marju-mail", title: "水田家送信", category: "任务", native: true, goldBudget: 2000 };
+  assist.startNative(row);
+  allow = true;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmGold, c.goldLimit]), [[false, 0], [true, 2000], [false, 0]]);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /萨村.*2000.*贝壳换花.*仍会送信/);
+});
+
+test("Samugir Meng departure confirms both flights per village and the replacement budget", t => {
+  const row = { id: "quest:meng-cave", title: "梦德洞窟", category: "任务", native: true,
+    materials: ["霍特尔单人羽毛", "卡坦单人羽毛", "卡坦单人羽毛", "卡坦保护石", "霍特尔单人羽毛", "霍特尔保护石", "萨姆吉尔单人羽毛"],
+    materialIDs: [13072, 13070, 13070, 2420, 13072, 2419, 13061], goldBudget: 6000 };
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, text => !text.includes("6000") || allow);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /霍特尔单人羽毛.*霍特尔单人羽毛.*萨姆吉尔单人羽毛/);
+  assert.match(prompts[1], /萨村.*2000.*6000/);
+  allow = true;
+  assist.startNative(row);
+  assert.deepEqual(sent[0].confirmItems, row.materialIDs);
+  assert.equal(sent[0].goldLimit, 6000);
+});
+
+test("Yam approach confirms personal fare and exact replacement cost, and only trains on a signalled guard", t => {
+  const row = { id: "quest:yam-trip", title: "去卡坦送斧", category: "任务", native: true,
+    materials: ["卡坦单人羽毛"], materialIDs: [13070], goldBudget: 2000 };
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let buy = false;
+  const prompts = withConfirm(t, text => !text.includes("石币") || buy);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /卡坦单人羽毛/);
+  assert.match(prompts[1], /2000.*取消将不启动/);
+  buy = true;
+  assist.startNative(row);
+  assert.deepEqual(sent[0].confirmItems, [13070]);
+  assert.equal(sent[0].goldLimit, 2000);
+  assist.serverTask = { id: row.id, state: "running" };
+  const event = { event: true, assistTraining: true };
+  assert.equal(assist.battleOptions(event).train, true);
+  for (const change of [{ watch: true }, { pvp: true }, { assistTraining: false }]) {
+    assert.ok(!assist.battleOptions({ ...event, ...change }).train);
+  }
+});
+
+test("Yam checkpoint asks again for the remaining fare without replaying the flight", t => {
+  const { assist } = harness();
+  const row = { id: "quest:yam-trip", title: "去卡坦送斧", category: "任务", native: true, goldBudget: 2000 };
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assist.catalog = [row];
+  assist.checkpointOffer = { id: row.id, title: row.title, step: 1 };
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  assist.resumeCheckpoint(0);
+  assert.equal(sent.length, 0);
+  assert.equal(assist.checkpointOffer.id, row.id);
+  allow = true;
+  assist.resumeCheckpoint(0);
+  assert.equal(prompts.length, 2);
+  assert.equal(sent[0].action, "start");
+  assert.equal(sent[0].goldLimit, 2000);
+  assert.equal(sent[0].confirmItems?.length ?? 0, 0);
+});
+
+test("Marju checkpoint rejects a stale quote and starts once after fresh consent", t => {
+  const { assist } = harness();
+  const row = { id: "quest:marju-approach", title: "马祖备票", native: true, category: "任务", goldBudget: 2000 };
+  const sent = [];
+  let allow = false;
+  const requests = catalogChecks(t, assist, row);
+  assist.page = "general";
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => allow);
+  assist.catalog = [{ ...row, goldBudget: 0 }];
+  assist.reportTask({ id: row.id, state: "checkpoint", step: 2 });
+  assist.resumeCheckpoint(0);
+  assist.resumeCheckpoint(1);
+  assist.setCatalog([row], [], requests[0]);
+  assist.setCatalog([row]);
+  assert.equal(prompts.length, 0);
+  assist.setCatalog([{ ...row, reason: "请先腾出空位" }], [], requests[1]);
+  assert.match(assist.resumeError, /空位/);
+  assist.resumeCheckpoint(2);
+  assist.setCatalog([row], [], requests[2]);
+  assert.equal(sent.length, 0);
+  assert.equal(assist.checkpointOffer.id, row.id);
+  allow = true;
+  assist.resumeCheckpoint(3);
+  assist.setCatalog([row], [], requests[3]);
+  assist.setCatalog([row], [], requests[3]);
+  assist.resumeCheckpoint(4);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /霍特尔.*2000/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, "start");
+  assert.equal(sent[0].goldLimit, 2000);
+  assert.equal(sent[0].confirmGold, true);
+  assist.reportTask({ id: row.id, state: "running" });
+  assert.equal(assist.checkpointOffer, null);
+});
+
+test("Marju checkpoint preserves free delivery and never rebills an owned ticket", t => {
+  const prompts = withConfirm(t, () => false);
+  for (const id of ["quest:marju-mail", "quest:marju-approach"]) {
+    const { assist } = harness();
+    const checks = catalogChecks(t, assist, { id });
+    const sent = [];
+    assist.host.controlTask = cmd => sent.push(cmd);
+    assist.reportTask({ id, state: "checkpoint", step: 2 });
+    assist.resumeCheckpoint(0);
+    assist.setCatalog([{ id, title: "马祖", native: true, category: "任务", goldBudget: id === "quest:marju-mail" ? 2000 : 0 }], [], checks[0]);
+    assert.deepEqual(sent.map(c => [c.action, c.id, c.confirmGold, c.goldLimit]), [["start", id, false, 0]]);
+  }
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /萨村.*仍会送信/);
+});
+
+test("discarding the Marju checkpoint invalidates its outstanding price request", t => {
+  const { assist } = harness();
+  const row = { id: "quest:marju-approach", native: true, goldBudget: 2000 };
+  const requests = catalogChecks(t, assist, row);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => true);
+  assist.reportTask({ id: row.id, state: "checkpoint" });
+  assist.resumeCheckpoint(0);
+  assist.discardCheckpoint();
+  assist.setCatalog([row], [], requests[0]);
+  assert.equal(prompts.length, 0);
+  assert.deepEqual(sent, [{ action: "discard_checkpoint" }]);
+});
+
+test("personal Katan hint separates fish walks from the airline dragon exchange", () => {
+  const rows = ["airline-fish-prepared", "s2-9e9e6aa16234", "airline-fish-kuo", "s2-a8e86cb82e2b-walk828", "s2-a56fc31e6126"].map(id => ({ id, native: true }));
+  const hints = [{ group: "airline", script: rows[4].id, hint: "交付飞龙" }, { group: "katan-fish", hint: "第二批凭证2607" }];
+  const groups = taskChoices(rows, hints);
+  const fish = groups.find(g => g.handoff === "katan-fish");
+  const airline = groups.find(g => g.handoff === "airline");
+  assert.equal(fish.suggested, "");
+  assert.equal(fish.choices.size, 4);
+  const search = q => filterScriptCatalog(rows, q, "", true, "", groups).map(r => r.id);
+  assert.deepEqual(new Set(search("卡坦捉鱼")), new Set(fish.choices.keys()));
+  assert.deepEqual(search("金飞航空"), [rows[4].id]);
+  assert.match(fish.hint, /第二批凭证2607.*2000/);
+  assert.doesNotMatch(fish.hint, /交付飞龙/);
+  assert.deepEqual([...airline.choices.keys()], [rows[4].id]);
+  assert.equal(airline.suggested, rows[4].id);
+  assert.doesNotMatch(airline.hint, /2607/);
+  assert.ok(!taskChoices(rows.slice(-1), hints).some(g => g.handoff === "katan-fish"));
+});
+
+test("seal advice replaces the eight static segments and suggests only a listed route", () => {
+  const ids = ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828", "s2-2854421f3e55", "seal-water", "seal-fire", "seal-wind", "s2-e40d2567176b"];
+  const pick = (scripts, script, hint) => taskChoices(scripts.map(id => ({id, native:true})),
+    [{group:"seal",script,hint}]).find(g => g.title === "封印之间");
+  const water = pick(ids, "seal-water", "还缺2层水原石");
+  assert.equal(water.suggested,"seal-water");
+  assert.equal(water.hint,"还缺2层水原石");
+  const stale = pick(ids.slice(0,4), "seal-water", "还缺2层水原石");
+  assert.equal(stale.suggested,"");
+  assert.match(stale.hint,/缺少建议路线/);
+  const talk = pick(ids, "", "单人核对地震");
+  assert.equal(talk.hint,"单人核对地震");
+  assert.equal(talk.suggested,"");
+});
+
+test("sky advice waits for the ring and only locates listed exits", () => {
+  const pick = (script, hint) => taskChoices([{id:"sky-after-1", native:true}],
+    [{group:"sky",script,hint}]).find(g => g.title === "精灵王后传 · 天空岛");
+  assert.equal(pick("", "先领地魔戒").suggested, "");
+  assert.equal(pick("", "先领地魔戒").hint, "先领地魔戒");
+  assert.equal(pick("sky-after-1", "去水之界").suggested, "sky-after-1");
+  assert.match(pick("sky-after-2", "去火之界").hint, /缺少建议路线/);
+});
+
+test("shinzo progress waits for the second conversation and keeps helper routes separate", () => {
+  const rows = ["shinzo-jade-return", "shinzo-walk-ford", "s2-14c74183f88b-p131"].map(id => ({id, native:true}));
+  const pick = (script, hint) => taskChoices(rows, [{group:"shinzo", script, hint}]).find(g => g.handoff === "shinzo");
+  assert.equal(pick("", "再和新藏对话").suggested, "");
+  assert.equal(pick("", "再和新藏对话").hint, "再和新藏对话");
+  assert.equal(pick("shinzo-walk-ford", "出洞").suggested, "shinzo-walk-ford");
+  assert.match(pick("shinzo-grandmother", "领宠").hint, /缺少建议路线/);
+});
+
+test("same-map NPC exchanges refresh the visible quest once without starting an action", async () => {
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  for (const t of ["QuestLog", "Inventory", "Pets"]) {
+    assert.ok(main.includes('c.on("' + t + '", (m) => { assist.questProgressChanged(m);'));
+  }
+  let requests = 0;
+  const assist = Object.assign(Object.create(FieldAssist.prototype), {
+    host: { requestCatalog: () => requests++ }, panel: {hidden:false}, page:"script",
+    taskOptions:[{title:"找新藏", handoff:"shinzo"}], taskPicker:{value:"找新藏"}
+  });
+  const bag = {t:"Inventory", items:[{slot:8, id:19623, pile:1}]};
+  assist.questProgressChanged(bag);
+  assist.questProgressChanged({t:"QuestLog"});
+  assist.questProgressChanged({t:"Pets", pets:[]});
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(requests, 1);
+  assist.questProgressChanged(bag);
+  assert.equal(assist.progressTimer, null);
+  assist.questProgressChanged({t:"Inventory", items:[]});
+  assert.ok(assist.progressTimer);
+  assist.panel.hidden = true;
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(requests, 1);
+  Object.assign(assist, {cancelPoint() {}, syncView() {}, toggle: {setAttribute() {}}});
+  assist.togglePanel(true);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(requests, 2);
+});
+
+test("MM Kel confirms only outstanding purchases and flight", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = {id:"quest:mm-kel-stock", native:true, title:"柯尔克往返",
+    purpose:"加加单人羽毛两根。", ticket:"萨村集体羽毛", goldBudget:13500};
+  for (const order of [row, {...row, ticket:"", goldBudget:2000, purpose:"补萨村单人羽毛。"}, {...row, ticket:"", goldBudget:2000, purpose:"森林洞窟返程备票。"}, {...row, id:"quest:mm-blue-stock", ticket:"", goldBudget:2000, purpose:"奇喀喀备票。"}, {...row, id:"quest:mm-kel-medicine", ticket:"", goldBudget:600, purpose:"补药。"}]) {
+    yes = false;
+    const before = sent.length;
+    assert.equal(assist.startNative(order), null);
+    assert.equal(sent.length, before);
+    yes = true;
+    assist.startNative(order);
+    assert.equal(sent.at(-1).goldLimit, order.goldBudget);
+    assert.equal(sent.at(-1).confirmTicket, !!order.ticket);
+    if (order.ticket) assert.match(prompts.at(-1), /加加.*13500.*单人使用萨村集体/);
+    else assert.doesNotMatch(prompts.at(-1), /集体/);
+  }
+});
+
+test("MM Kalu confirms the return, purchase and use together, then only use after relog", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = {id:"quest:mm-kalu-transfer", title:"前往卡鲁它那", category:"宠物培养", native:true,
+    purpose:"先回渔村记录点，购买集体羽毛并单人使用。", ticket:"卡鲁它那集体羽毛（13044）", goldBudget:7500};
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /回渔村.*单人使用.*7500.*使用羽毛/);
+  yes = true;
+  assist.startNative(row);
+  assert.equal(sent[0].confirmTicket, true);
+  assert.equal(sent[0].goldLimit, 7500);
+  assist.startNative({...row,goldBudget:0});
+  assert.match(prompts.at(-1), /13044/);
+  assert.doesNotMatch(prompts.at(-1), /7500/);
+  assert.equal(sent[1].confirmTicket, true);
+  assert.ok(!sent[1].goldLimit);
+});
+
+test("MM Ford shopping shows the exact shortfall and cancellation sends nothing", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = {id:"quest:mm-ford-supply", materialIDs:[13065, ...Array(12).fill(1501)], title:"福村补给", category:"宠物培养", native:true,
+    purpose:"福村单人羽毛 ×1，药 ×12。另留 1000 石币机票钱。", goldBudget:2900};
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /单人羽毛 ×1.*药 ×12.*1000.*确认支付 2900/);
+  yes = true;
+  assist.startNative(row);
+  assert.equal(sent[0].confirmGold, true);
+  assert.equal(sent[0].goldLimit, 2900);
+  assert.deepEqual(sent[0].confirmItems, row.materialIDs);
+  assert.equal(prompts.length, 2);
+});
+
+test("MM journey offers only the live native step, including stops without a runnable route", () => {
+  const rows = [{id:"mm-journey-kel-practice", native:true}, {id:"mm-journey-katan-camp", native:true}, {id:"mm-journey-poru-return", native:true}, {id:"quest:mm-ford-supply", native:true}, {id:"mm-socket-grandma", native:true, reason:"需回村", gaps:[{kind:"return_hub"}]}, {id:"old", native:true}, {id:"local"}];
+  const pick = script => taskChoices(rows, [{group:"marefia", script, hint:"核对上限"}]).find(g => g.handoff === "marefia");
+  assert.deepEqual([...pick(rows[0].id).choices.keys()], [rows[0].id]);
+  assert.equal(pick("quest:mm-ford-supply").target,"quest:mm-ford-supply");
+  assert.equal(pick("mm-journey-poru-return").target,"mm-journey-poru-return");
+  assert.equal(pick("mm-journey-katan-camp").target,"mm-journey-katan-camp");
+  assert.equal(pick("mm-socket-grandma").target, "mm-socket-grandma");
+  assert.equal(pick("old").target, "old");
+  assert.match(pick("local").hint, /缺少建议路线/);
+  for (const id of ["", undefined, "local", "missing"]) {
+    assert.equal(pick(id).choices.size, 0);
+    assert.equal(pick(id).target, "");
+  }
+  assert.ok(!taskChoices(rows).some(g => g.handoff === "marefia"));
+});
+
+test("MM stone training is optional and exposes only the current native leg", () => {
+  const rows = [{id:"mm-stone-earth", native:true}, {id:"local"}];
+  const pick = script => taskChoices(rows, [{group:"marefia-stones", script, hint:"核对成长项链"}]).find(g => g.handoff === "marefia-stones");
+  assert.equal(pick("").title, "MM · 满石培养");
+  assert.deepEqual([...pick("mm-stone-earth").choices.keys()], ["mm-stone-earth"]);
+  for (const id of ["", "local", "missing"]) {
+    assert.equal(pick(id).target, "");
+    assert.equal(pick(id).choices.size, 0);
+    assert.match(pick(id).hint, /核对成长项链/);
+  }
+});
+
+test("MM refreshes on fare payment and disband even if landing preceded disband", async () => {
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  assert.ok(main.includes('c.on("PartyResult", (m) => { if (m.ok) assist.questProgressChanged(m);'));
+  const title = "MM · 按进度继续";
+  let requests = 0;
+  const assist = Object.assign(Object.create(FieldAssist.prototype), {
+    host: { requestCatalog: () => requests++ }, panel: {hidden:false}, page:"script",
+    taskOptions:[{title, handoff:"marefia"}], taskPicker:{value:title}
+  });
+  for (const message of [{t:"Inventory", gold:1500}, {t:"Inventory", gold:500}, {t:"PartyResult", request:0, ok:true}]) {
+    assist.questProgressChanged(message);
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  assert.equal(requests, 3);
+});
+
+test("Haru continues one native leg at a time and keeps manual exchanges unarmed", () => {
+  const rows = ["capture:74", "capture:191", "s2-97af12c2955a", "doctor-haru-exit",
+    "doctor-abu-10001", "doctor-abu-10005", "doctor-abu-10006"].map(id => ({id, native:true, title:id}));
+  const pick = script => taskChoices(rows, [{group:"doctor", script, hint:"核对第2栏"}]).find(g => g.handoff === "doctor");
+  for (const {id} of rows) {
+    const g = pick(id);
+    assert.equal(g.title, "恐龙博士 · 按进度继续");
+    assert.deepEqual([...g.choices.keys()], [id]);
+    assert.equal(g.target, id);
+  }
+  for (const script of ["", undefined, "missing"]) {
+    assert.equal(pick(script).target, "");
+    assert.equal(pick(script).choices.size, 0);
+    assert.match(pick(script).hint, /第2栏/);
+  }
+  assert.ok(!taskChoices(rows).some(g => g.handoff === "doctor"));
+});
+
+test("north itineraries keep independent goals, opt-in detours and the original menu", () => {
+  const rows = ["quest:marju-approach", "quest:mine-certificate", "quest:shell-flower",
+    "katan-well-merchant", "capture:74", "s2-97af12c2955a"].map(id => ({id, title:id, native:true}));
+  const menus = (six, ten, optional) => taskChoices(rows, [
+    {group:"north-37",script:six,hint:"六连"},
+    {group:"north-34",script:ten,hint:"十连"},
+    {group:"north-34-optional",script:optional}
+  ]);
+  const groups = menus(rows[0].id, rows[2].id, rows[3].id);
+  const short = groups.find(g => g.handoff === "north-37");
+  const long = groups.find(g => g.handoff === "north-34");
+  assert.equal(short.title, "北岛六连 · 按进度继续");
+  assert.deepEqual([...short.choices.keys()], [rows[0].id]);
+  assert.equal(long.target, rows[2].id);
+  assert.equal(long.choices.get(rows[3].id), "可选带路");
+  assert.ok(groups.some(g => g.title === "北岛小任务整合"));
+  for (const g of menus("", "", "").filter(g => g.handoff?.startsWith("north-"))) {
+    assert.equal(g.target, "");
+    assert.equal(g.choices.size, 0);
+  }
+  assert.ok(!taskChoices(rows).some(g => g.handoff?.startsWith("north-")));
+  rows.push({id:"quest:sot-D-1",native:true,title:"第一站",reason:"可选「第一站带路」。可选「补购返程羽毛」。"},
+    {id:"sot-d0-to-d1",native:true,title:"萨岛环岛 SOT-D · 第一站带路"},
+    {id:"sot-d1-to-d2",native:true,title:"第二站带路"},
+    {id:"quest:sot-D-1-buy",native:true,title:"补购返程羽毛"});
+  const station = menus("", "quest:sot-D-1", "").find(g => g.handoff === "north-34");
+  assert.deepEqual([...station.choices.keys()], ["quest:sot-D-1", "sot-d0-to-d1"]);
+  assert.equal(menus("", "missing", rows[3].id).find(g => g.handoff === "north-34").choices.size, 0);
+  rows.push({id:"quest:sot-C-2",native:true,title:"第二站",reason:"可选「第一站出村到第二站」，无需羽毛。"},
+    {id:"sot-c1-to-c2",native:true,title:"萨岛环岛 SOT-C · 第一站出村到第二站"});
+  assert.deepEqual([...menus("", "quest:sot-C-2", "").find(g => g.handoff === "north-34").choices.keys()],
+    ["quest:sot-C-2", "sot-c1-to-c2"]);
+});
+
+test("Giiru offers a separate exchange only beside the brothers departure", () => {
+  const rows = ["quest:five-brothers","quest:compass-prize","quest:garuna-bon","quest:garuna-paru"].map(id=>({id,title:id,native:true}));
+  const menu = (script, option) => taskChoices(rows, [{group:"giiru-39",script,hint:"提示"},
+    {group:"giiru-39-optional",script:option}]).find(g=>g.handoff==="giiru-39");
+  const g = menu(rows[0].id,rows[1].id);
+  assert.equal(g.target, rows[0].id);
+  assert.equal(g.choices.get(rows[1].id),"另选");
+  assert.equal(menu(rows[2].id,rows[1].id).choices.size,1);
+  assert.equal(menu(rows[2].id,rows[3].id).choices.size,2);
+  assert.equal(menu("",rows[1].id).choices.size,0);
+  assert.equal(menu(rows[0].id,"").choices.size,1);
+});
+
+function journeyPanel(t, defaultView) {
+  class El {
+    children = [];
+    classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+    dataset = {};
+    style = {};
+    constructor(tag) { this.tag = tag; this.value = ""; }
+    get options() { return this.children; }
+    setAttribute(k,v) { this[k] = v; }
+    removeAttribute(k) { delete this[k]; }
+    addEventListener() {}
+    focus() {}
+    append(...nodes) { for (const n of nodes) this.children.push(...(n.tag === "fragment" ? n.children : [n])); }
+    appendChild(n) { this.append(n); return n; }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    contains() { return false; }
+  }
+  const before = globalThis.document;
+  globalThis.document = {defaultView, createElement: tag => new El(tag), createDocumentFragment: () => new El("fragment")};
+  t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
+  const requests = [], commands = [], prompts = withConfirm(t, () => true);
+  const assist = new FieldAssist(new El("stage"), {requestCatalog: seq => requests.push(seq),
+    controlTask: cmd => commands.push(cmd), state: () => ({}), takeMovement(){}, directions:[]});
+  t.after(() => clearTimeout(assist.progressTimer));
+  return { assist, requests, commands, prompts };
+}
+
+test("Giiru rechecks the optional statue trade on submit and retires it after moving", t => {
+  const { assist, requests, commands, prompts } = journeyPanel(t);
+  const brothers = {id:"quest:five-brothers",native:true,title:"五兄弟之谜",category:"任务"};
+  const prize = {id:"quest:compass-prize",native:true,title:"十楼石像兑奖",category:"任务",materialIDs:[2528,2529,2530,2531]};
+  const rows = [brothers,prize], handoffs = [{group:"giiru-39",script:brothers.id,hint:"十楼"},
+    {group:"giiru-39-optional",script:prize.id}];
+  assist.panel.hidden = false;
+  assist.selectPage("script");
+  assist.setCatalog(rows, handoffs);
+  assist.taskPicker.value = "吉鲁岛五连 · 按进度继续";
+  assist.taskPicker.onchange();
+  assert.equal(assist.catalogID,brothers.id);
+  const submit = () => {
+    assist.catalogSelect.value = prize.id;
+    assist.catalogSelect.onchange();
+    assist.panel.onsubmit({preventDefault(){}});
+    return requests.at(-1);
+  };
+  const first = submit();
+  assert.ok(first > 0);
+  assert.equal(commands.length,0);
+  assist.setCatalog(rows,handoffs,first);
+  assert.equal(commands[0].id,prize.id);
+  assert.deepEqual(commands[0].confirmItems,prize.materialIDs);
+  assist.serverTask = null;
+  const second = submit();
+  assert.ok(second > first);
+  assist.setCatalog(rows,[handoffs[0]],second);
+  assert.equal(assist.catalogID,brothers.id);
+  assert.equal(commands.length,1);
+  assert.equal(prompts.length,1);
+});
+
+test("South leaves the reward unselected and rechecks the chosen exchange before spending", t => {
+  const { assist, requests, commands, prompts } = journeyPanel(t);
+  const rows = ["spear","mail","robe"].map(name => ({id:"quest:dragon-"+name, native:true,
+    title:"龙洞任务 "+name, category:"任务", materialIDs:[2457,2458,2459,2505]}));
+  rows.push({id:"marlon-jan", native:true, title:"红虎带路",category:"任务"});
+  const handoffs = [{group:"south-38",hint:"三选一"}, ...rows.map(r => ({group:"south-38-choice",script:r.id})),
+    {group:"south-35",script:"quest:forestry-permit",hint:"八连"}];
+  assist.panel.hidden = false;
+  assist.selectPage("script");
+  assist.setCatalog(rows, handoffs);
+  assist.taskPicker.value = "南岛七连 · 按进度继续";
+  assist.taskPicker.onchange();
+  assert.equal(assist.catalogID,null);
+  const submit = () => {
+    assist.catalogSelect.value = rows[2].id;
+    assist.catalogSelect.onchange();
+    assist.panel.onsubmit({preventDefault(){}});
+    return requests.at(-1);
+  };
+  const stale = submit();
+  assert.ok(stale>0);
+  assist.setCatalog(rows,[handoffs[0]],stale);
+  assert.equal(assist.catalogID,null);
+  assert.equal(commands.length,0);
+  assist.setCatalog(rows,handoffs);
+  const fresh = submit();
+  assert.ok(fresh>stale);
+  assist.setCatalog(rows,handoffs,fresh);
+  assert.equal(commands.length,1);
+  assert.equal(prompts.length,1);
+  assert.equal(commands[0].id,rows[2].id);
+  assert.deepEqual(commands[0].confirmItems,rows[2].materialIDs);
+});
+
+test("MM checkpoint requires a fresh order even at the same price", t => {
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  for (const id of ["quest:mm-kel-stock", "quest:mm-ford-supply"]) {
+    const { assist } = harness();
+    const row = { id, title: "补给", purpose: "本次仅补返程票", native: true, goldBudget: 2000 };
+    const requests = catalogChecks(t, assist, row);
+    const sent = [];
+    assist.host.controlTask = cmd => sent.push(cmd);
+    assist.reportTask({ id, state: "checkpoint", step: 2 });
+    accept = false;
+    assist.resumeCheckpoint(0);
+    assist.setCatalog([row], [], requests[0]);
+    assert.equal(sent.length, 0);
+    assert.equal(assist.checkpointOffer.id, id);
+    accept = true;
+    assist.resumeCheckpoint(1);
+    assist.setCatalog([row], [], requests[0]);
+    assert.equal(sent.length, 0);
+    assist.setCatalog([row], [], requests[1]);
+    assist.setCatalog([row], [], requests[1]);
+    assert.deepEqual(sent.map(c => [c.action,c.id,c.confirmGold,c.goldLimit]), [["start",id,true,2000]]);
+    assist.reportTask({ id, state: "running" });
+    assert.equal(assist.checkpointOffer, null);
+  }
+  assert.equal(prompts.length, 4);
+  for (const prompt of prompts) assert.match(prompt, /本次仅补返程票.*2000/);
+});
+
+for (const [id, name, low, high] of [["capture:224","邦恩吉",15,17], ["capture:223","加格",18,22],
+  ["capture:221","克邦凯斯",15,17], ["capture:222","加克拉",18,22]]) {
+test("Katan catch at destination " + name, () => {
+  const group = taskChoices([{ id, native: true }, { id: "airline-fish-kuo", native: true }],
+    [{ group: "katan-fish", hint: "凭证" }]).find(g => g.handoff === "katan-fish");
+  assert.equal(group.choices.get(id), "单段");
+  assert.doesNotMatch(group.hint, /航空委托/);
+  const { assist } = harness();
+  assist.serverTask = { id, state: "running" };
+  for (const level of [low, high]) {
+    const wild = { wild: true, assistCapture: name, fighters: [
+      fighter(15, name, 1, { level: low - 1 }), fighter(16, name, 1, { level, captureDenied: true }),
+      fighter(17, name, 1, { level }), fighter(18, name, 1, { level: high + 1 }),
+    ] };
+    assist.battleStarted(wild, true);
+    const options = assist.battleOptions(wild);
+    assert.deepEqual([...options.capture.targets], [17]);
+    const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠"), wild.fighters[2]].map(f => [f.slot, f]));
+    const result = round(options, mercy, { fighters });
+    assert.equal(result.kind, "capture");
+    assert.equal(result.target, 17);
+  }
+});
+}
+
+test("Katan fish training is a separate player choice in the fish group", () => {
+  for (const n of [221,222,223,224]) {
+    const id = "quest:katan-train-" + n;
+    const group = taskChoices([{ id, native: true }, { id: "airline-fish-kuo", native: true }],
+      [{ group: "katan-fish", hint: "凭证" }]).find(g => g.handoff === "katan-fish");
+    assert.equal(group.choices.get(id), "单段");
+    assert.match(group.hint, /阿布一层.*战宠.*25 级.*交宠/);
+  }
+});
+
+test("Katan walk ends before request or exchange", () => {
+  const id = "quest:katan-contact";
+  const group = taskChoices([{ id, native: true }, { id: "airline-fish-kuo", native: true }],
+    [{ group: "katan-fish", hint: "格位" }]).find(g => g.handoff === "katan-fish");
+  assert.equal(group.choices.get(id), "单段");
+  assert.match(group.hint, /找卡坦.*愿藏.*自行对话/);
+});
+
+test("Katan land and ticket trips remain separate", () => {
+  const ids = ["quest:katan-abu", "quest:katan-flight", "airline-fish-kuo"];
+  const group = taskChoices(ids.map(id => ({ id, native: true })),
+    [{ group: "katan-fish", hint: "卡坦" }]).find(g => g.handoff === "katan-fish");
+  assert.equal(group.choices.get(ids[0]), "单段");
+  assert.equal(group.choices.get(ids[1]), "单段");
+  assert.match(group.hint, /步行.*2422.*确认.*羽毛/);
+});
+
+test("Katan walks precede capture, return and training", () => {
+  for (const n of [223, 224, 222, 221]) {
+    const ids = ["quest:katan-site-" + n, "capture:" + n, "quest:katan-abu", "quest:katan-train-" + n];
+    const group = taskChoices([...ids, "airline-fish-kuo"].reverse().map(id => ({ id, native: true })),
+      [{ group: "katan-fish", hint: "卡坦" }]).find(g => g.handoff === "katan-fish");
+    assert.deepEqual([...group.choices.keys()].filter(id => ids.includes(id)), ids);
+  }
+});
+
+test("airline offers formation only when supplied and never auto-starts it", () => {
+  const id = "quest:airline-formation";
+  const group = taskChoices([{ id, title: "金刚阵", category: "任务" }, { id: "s2-84e84d2df025" }],
+    [{ group: "airline", script: id, hint: "金刚阵按落点接战" }]).find(g => g.title === "金飞航空");
+  assert.equal(group.target, "");
+  assert.equal(group.choices.get(id), "单段");
+  assert.match(group.hint, /金刚阵按落点接战/);
+});
+
+test("salt errand keeps the merchant goal distinct from manual material walks", () => {
+  const id = "quest:salt-merchant";
+  const routes = ["s2-47b1ed0eca88", "s2-300170971948", "s2-300170971948-p27", "s2-e213c7485afe", "s2-1a1ca74050d3"];
+  const groups = taskChoices([id, ...routes].map(id => ({ id, native: true, title: id, category: "任务", folder: "版本任务 › 3.0" })));
+  const salt = groups.find(g => g.title === "盐矿委托");
+  assert.equal(salt.target, id);
+  assert.match(salt.hint, /哈罗/);
+  assert.equal(groups.find(g => g.title === "3.0 任务").choices.get(id), "目标");
+  for (const route of routes) assert.equal(salt.choices.get(route), "带路");
+});
+
+test("Kuga distinguishes the commission from the short Hans walk", () => {
+  const id = "quest:kuga-journey", route = "s2-c05a159704b2";
+  const groups = taskChoices([id, route].map(id => ({ id, native: true, title: id, category: "任务", folder: "版本任务 › 3.0" })));
+  const group = groups.find(g => g.title === "古瓜委托");
+  assert.equal(group.target, id);
+  assert.match(group.hint, /不交宠/);
+  assert.equal(group.choices.get(route), "带路");
+});
+
+test("Kuga shows the manual step after the assisted journey ends", () => {
+  const reason = "带路已结束。找雅修购买尼斯特产，需 10 万石币。";
+  const groups = taskChoices([{ id: "quest:kuga-journey", native: true, category: "任务", title: "古瓜", reason }]);
+  assert.match(groups.find(g => g.title === "古瓜委托").hint, /10 万石币/);
+});
+
+test("水城水怪仅提供战后领宠单段，交宠由玩家决定", () => {
+  const id = "quest:kraken-rescue";
+  const group = taskChoices(["assa-06da460b2694", id].map(id => ({ id, native: true, category: "任务", title: id }))).find(g => g.title === "水城水怪");
+  assert.equal(group.target, "");
+  assert.equal(group.choices.get(id), "单段");
+  assert.match(group.hint, /不可思议的贝壳/);
+});
+
+test("尼克斯城手环让玩家自行选奖励，不默认代选", () => {
+  const ids = ["quest:love-power", "quest:love-heart"];
+  const group = taskChoices(ids.map(id => ({ id, native: true, category: "任务", title: id }))).find(g => g.title === "尼克斯城手环");
+  assert.equal(group.target, "");
+  assert.equal(group.label, "尼克斯城手环（二选一）");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /圣兽之鳞/);
+});
+
+test("顽皮公主按进度分段，保留原有带路，交付由玩家确认", () => {
+  const phases = ["escort", "training", "kidd", "ring"].map(s => "quest:princess-" + s);
+  const walk = "s2-01f33e83882b-p290";
+  const group = taskChoices([...phases, walk].map(id => ({ id, native: true, category: "任务", title: id }))).find(g => g.title === "顽皮公主");
+  assert.equal(group.target, "");
+  for (const id of phases) assert.equal(group.choices.get(id), "单段");
+  assert.equal(group.choices.get(walk), "带路");
+  assert.match(group.hint, /所有符合条件/);
+  assert.match(group.hint, /自行确认/);
+});
+
+test("the ride lock follows the server pet through a dismount and can be cancelled while waiting", t => {
+  const { assist } = journeyPanel(t);
+  const calls = [];
+  assist.host.petState = (...args) => calls.push(args);
+  const body = document.createElement("div");
+  const pets = { ride: 1, battle: 0, pets: [tiger(0), tiger(1)] };
+  function controls(battle = null) {
+    assist.renderPlayer(body, {}, pets, {}, battle, () => "", p => p.name);
+    const group = body.children.find(el => el["aria-label"] === "宠物");
+    const rows = group.children.filter(el => el.class === "sa-assist-pet");
+    return rows.flatMap(row => row.children.filter(el => el.textContent === "锁定").map(el => el.children[0]));
+  }
+  const [lock] = controls();
+  assert.equal(lock.checked, false);
+  lock.checked = true;
+  lock.onchange();
+  assert.deepEqual(calls, [[1, "lockRide"]]);
+  assert.equal(lock.checked, false, "wait for the server acknowledgement");
+  pets.pets[1].rideLocked = true;
+  pets.battle = 1;
+  assert.deepEqual(controls().map(el => el.checked), [true]);
+  assert.equal(controls({})[0].disabled, true);
+  pets.ride = -1;
+  const [pending] = controls();
+  assert.equal(pending.checked, true);
+  pending.checked = false;
+  pending.onchange();
+  assert.deepEqual(calls, [[1, "lockRide"], [1, "unlockRide"]]);
+  delete pets.pets[1].rideLocked;
+  assert.deepEqual(controls(), []);
+});
+
+test("player catalogue keeps prerequisites visible and separates fragments and legacy scripts", t => {
+  const { assist, commands } = journeyPanel(t);
+  const rows = [
+    { id: "assa-5cbf6511de10", title: "伊甸传送师", category: "交通", steps: ["waitmap 1"] },
+    { id: "s2-92b97ba9c239", title: "渔村到卡坦", category: "交通", native: true, steps: ["到站后停止"] },
+    { id: "s2-ba5c0d0b4863-1", title: "仅一段", category: "片段", native: true },
+    { id: "resident-ford-grusis", title: "渔村飞福村", category: "抓宠", reason: "该脚本的启程道具流程暂只供居民使用" },
+    { id: "assa-old", title: "旧任务", category: "任务", reason: "此脚本包含尚未开放给真人的任务或交互指令" },
+    { id: "assa-dialog", title: "居民对话", category: "任务", reason: "真人面板暂不运行（未映射），居民可以运行" },
+    { id: "assa-start", title: "天梯", category: "任务", reason: "请先到脚本的起始地图" },
+    { id: "quest:adult-rite", title: "成年任务", category: "任务", native: true, reason: "等级还不足" },
+  ];
+  assist.setCatalog(rows);
+  const ids = () => assist.catalogSelect.options.map(o => o.value);
+  assert.deepEqual(ids(), [rows[1].id, rows[0].id, rows[7].id, rows[6].id]);
+  assert.equal(assist.catalogID, rows[1].id);
+  assist.catalogSource.value = "ASSA";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids(), [rows[0].id, rows[6].id]);
+  assist.catalogSearch.value = "旧任务";
+  assist.catalogSearch.oninput();
+  assert.deepEqual(ids(), ["assa-old"]);
+  assist.catalogSearch.value = "ASSA-DIALOG";
+  assist.catalogSearch.oninput();
+  assert.deepEqual(ids(), ["assa-dialog"]);
+  assist.catalogSearch.value = "";
+  assist.catalogSearch.oninput();
+  assert.ok(!ids().includes("assa-dialog"));
+  assist.catalogSource.value = "";
+  assist.catalogUse.value = "all";
+  assist.catalogUse.onchange();
+  assert.equal(ids().length, rows.length);
+  assist.showUnavailable.checked = false;
+  assist.showUnavailable.onchange();
+  assert.equal(ids().length, 3);
+  assert.deepEqual(commands, []);
+});
+
+test("task goal, chain, step, preparation and travel stay distinct without arming a hidden selection", t => {
+  const { assist, commands } = journeyPanel(t);
+  const rows = [
+    ["quest:adult-rite", "成年任务", "目标"], ["quest:elemental-caves", "四大洞", "连做"],
+    ["quest:genou-cave", "玄黄", "单段"], ["quest:forestry-permit", "伐木证", "准备"],
+    ["s2-163beb2c0536-walk874", "福村出发", "带路"],
+  ];
+  assist.setCatalog(rows.map(([id, title]) => ({ id, title, category: "任务", native: true })));
+  for (const [id, , kind] of rows) {
+    assist.catalogUse.value = kind;
+    assist.catalogUse.onchange();
+    const options = assist.catalogSelect.options;
+    assert.ok(options.some(o => o.value === id && o.textContent.includes(kind)));
+    if (kind === "连做") {
+      assert.equal(assist.catalogID, null);
+      assert.match(options[0].textContent, /四大精灵洞窟/);
+    }
+  }
+  assist.catalogSource.value = "ASSA";
+  assist.catalogSource.onchange();
+  assert.equal(assist.catalogSelect.options.length, 0);
+  assert.ok(assist.selectCatalogScript("quest:adult-rite"));
+  assert.equal(assist.catalogSelect.value, "quest:adult-rite");
+  assist.taskPicker.value = "四大精灵洞窟";
+  assist.taskPicker.onchange();
+  assert.deepEqual(assist.catalogSelect.options.map(o => o.value), ["quest:elemental-caves", "quest:genou-cave"]);
+  assert.equal(assist.catalogSelect.value, "quest:elemental-caves");
+  assert.deepEqual(commands, []);
+});
+
+test("MM 35 and 40 prefer the Kinzo crossing while old legs and ordinary transport remain addressable", t => {
+  const { assist, commands } = journeyPanel(t);
+  const folder = "玛蕾菲雅 › 带MM看风景脚本";
+  const trips = [
+    [35, "拉多拉回廊", "s2-55fcabfba6d3", "s2-e61e5ff2e4b8-w2134"],
+    [40, "乌鲁力", "s2-c51875862d9a", "s2-b6523c8aa9d5-w1615"],
+  ];
+  const rows = trips.flatMap(([level, place, north, road]) => {
+    const mm = { native: true, category: "宠物培养", folder, reason: "请先到路线入口（地图 3000）" };
+    return [
+      { ...mm, id: north, title: "MM · " + level + "级 · 到关口" },
+      { ...mm, id: "mm-kinzo-" + level + "-jaja", title: "MM · " + level + "级（加加村经近藏桥到" + place + "）" },
+      { ...mm, id: "mm-kinzo-" + level, title: "MM · " + level + "级（近藏桥南到" + place + "） · 到景点", reason: "请先到路线入口（地图 200）" },
+      { native: true, category: "交通", folder: "8.0无毛交通 › 南岛", id: road, title: "近藏桥南到" + place },
+    ];
+  });
+  const ids = () => assist.catalogSelect.options.map(o => o.value);
+  assist.setCatalog(rows);
+  assert.deepEqual(ids().sort(), [1,3,5,7].map(i => rows[i].id).sort());
+  assist.catalogSource.value = "STW";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids().sort(), [0,3,4,7].map(i => rows[i].id).sort());
+  assist.taskPicker.value = "MM · 带MM看风景脚本";
+  assist.taskPicker.onchange();
+  assert.deepEqual(ids(), [rows[1].id, rows[5].id]);
+  for (const option of assist.catalogSelect.options) assert.match(option.textContent, /近藏默认手动挑战，胜后点继续，也可开启守桥接管/);
+  assist.catalogUse.value = "单段";
+  assist.catalogUse.onchange();
+  assert.deepEqual(ids().sort(), [0,2,4,6].map(i => rows[i].id).sort());
+  assist.catalogUse.value = "";
+  assist.catalogSearch.value = rows[0].id;
+  assist.catalogSearch.oninput();
+  assert.deepEqual(ids(), [rows[0].id]);
+  assist.selectCatalogScript(rows[0].id);
+  assist.catalogSearch.value = "";
+  assist.catalogSearch.oninput();
+  assert.equal(assist.catalogSelect.value, rows[0].id);
+  assist.serverTask = { id: rows[6].id, state: "paused" };
+  assist.setCatalog(rows);
+  assert.equal(assist.catalogSelect.value, rows[0].id);
+  assert.ok(ids().includes(rows[6].id));
+  assert.equal(assist.serverTask.state, "paused");
+  assert.deepEqual(commands, []);
+});
+
+test("MM keeps a ready south-bank continuation and never folds by title or a missing crossing", t => {
+  const { assist } = journeyPanel(t);
+  const mm = { category: "宠物培养", folder: "玛蕾菲雅 › 带MM看风景脚本", native: true };
+  const rows = [
+    { ...mm, id: "mm-kinzo-35-jaja", title: "MM · 35级", reason: "请先到路线入口（地图 3000）" },
+    { ...mm, id: "mm-kinzo-35", title: "到景点" },
+    { ...mm, id: "s2-c51875862d9a", title: "到关口" },
+    { ...mm, id: "mm-kinzo-40", title: "到景点" },
+    { ...mm, id: "other", title: "到关口" },
+  ];
+  assist.setCatalog(rows);
+  assert.equal(assist.catalogSelect.options.length, rows.length);
+  assert.equal(assist.catalogID, "mm-kinzo-35");
+  assist.setCatalog([{ ...rows[0], reason: "" }, ...rows.slice(1)]);
+  assert.equal(assist.catalogSelect.value, "mm-kinzo-35");
+});
+
+test("MM gate-only routes remain when the extension needs the adult rite, level or a different start", t => {
+  const { assist, commands } = journeyPanel(t);
+  const rows = ["s2-dbbdab93d932", "mm-katan-15", "s2-182c05b12c2c", "mm-blue-45", "mm-katan-from-camp-15"]
+    .map(id => ({ id, title: id, native: true, category: "宠物培养", folder: "玛蕾菲雅 › 带MM看风景脚本" }));
+  const ids = () => assist.catalogSelect.options.map(o => o.value);
+  assist.setCatalog(rows);
+  assert.deepEqual(ids(), ["mm-katan-15", "mm-blue-45", "mm-katan-from-camp-15"]);
+  assert.match(assist.catalogSelect.options[0].textContent, /愿藏默认手动挑战/);
+  assert.doesNotMatch(assist.catalogSelect.options[1].textContent, /挑战/);
+  assist.catalogSource.value = "STW";
+  assist.catalogSource.onchange();
+  assert.deepEqual(ids(), ["s2-dbbdab93d932", "s2-182c05b12c2c"]);
+  assist.catalogSource.value = "";
+  assist.catalogSource.onchange();
+  for (const reason of ["建议 65 级后使用", "请先完成成人礼"]) {
+    assist.setCatalog(rows.map(r => r.id === "mm-blue-45" ? { ...r, reason, startAnyway: true } :
+      r.id === "mm-katan-15" ? { ...r, reason: "请先到路线入口（地图 1000）" } : r));
+    assert.equal(ids().length, rows.length);
+  }
+  assert.deepEqual(commands, []);
+});
+
+function guardPanel(t, view) {
+  const panel = journeyPanel(t, view);
+  const { assist } = panel;
+  const { state } = harness();
+  document.hasFocus = () => true;
+  assist.host.state = () => state;
+  const connection = {};
+  assist.host.guardConnection = () => connection;
+  assist.hud.hidden = false;
+  const id = "mm-kinzo-35-jaja";
+  const pause = { id, state: "paused", pauseKind: "user", detail: "请手动挑战近藏", guardToken: "bridge-1" };
+  assist.reportTask({ id, state: "running" });
+  return { ...panel, state, id, pause };
+}
+
+test("bridge countdown needs prior consent and a server offer for the current task", t => {
+  const { assist, commands, pause, id } = guardPanel(t);
+  assert.ok(!assist.guardEnabled.checked);
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  assist.guardEnabled.checked = true;
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  for (const override of [
+    { guardToken: "" }, { guardToken: 1 }, { id: "other" }, { pauseKind: "confirm_rebirth" },
+    { resume: "满足条件后自动继续" }, { ticket: "卡坦村羽毛" }, { fillGold: 1 }, { fillItems: [1] },
+  ]) {
+    assist.reportTask({ id, state: "running" });
+    assist.reportTask({ ...pause, guardToken: "bridge-2", ...override });
+    assert.equal(assist.guardBar.hidden, true);
+  }
+  assert.deepEqual(commands, []);
+});
+
+test("one full foreground countdown sends one guard command, never a generic continue or ticket approval", t => {
+  const { assist, commands, pause, id, prompts } = guardPanel(t);
+  assist.guardEnabled.checked = true;
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, false);
+  assert.match(assist.guardTime.textContent, /30 秒后自动挑战近藏/);
+  const start = assist.guard.last;
+  assert.equal(assist.guard.due, start + 30000);
+  for (let second = 1; second <= 29; second++) {
+    assist.tickGuard(start + 1000 * second);
+    assist.reportTask(pause);
+    assert.equal(assist.guard.due, start + 30000);
+  }
+  assist.tickGuard(start + 29999);
+  assert.match(assist.guardTime.textContent, /^1 秒/);
+  assert.deepEqual(commands, []);
+  assist.tickGuard(start + 30000);
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  assist.tickGuard(start + 31000);
+  assert.deepEqual(commands, [{ action: "guard", id, guardToken: pause.guardToken }]);
+  assert.deepEqual(prompts, []);
+});
+
+test("manual takeover, focus loss, blocked input or a frozen frame revoke a bridge once", t => {
+  const { assist, commands, pause, state, id } = guardPanel(t);
+  assist.guardEnabled.checked = true;
+  // A native modal opened en route would obscure the entire countdown.
+  assist.settings.open = true;
+  assist.reportTask(pause);
+  assert.equal(assist.guardBar.hidden, true);
+  assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: pause.guardToken }]);
+  assist.settings.open = false;
+  let token = 0;
+  for (const stop of [
+    () => assist.guardCancel.onclick(), () => assist.floorEntered(),
+    () => { document.hidden = true; }, () => { document.hasFocus = () => false; },
+    () => { state.manual = true; }, () => { state.blocked = true; }, () => { state.battle = {}; },
+    () => { state.field.target = [4, 5]; }, () => assist.tickGuard(assist.guard.due),
+  ]) {
+    const offer = { ...pause, guardToken: String(++token), detail: "愿藏在场" };
+    assist.reportTask({ id, state: "running" });
+    assist.reportTask(offer);
+    assert.match(assist.guardTime.textContent, /愿藏/);
+    const start = assist.guard.last;
+    stop();
+    assist.tickGuard(start + 1000);
+    document.hidden = state.manual = state.blocked = false;
+    document.hasFocus = () => true;
+    state.battle = state.field.target = null;
+    assist.reportTask(offer);
+    assert.equal(assist.guardBar.hidden, true);
+    assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: offer.guardToken }]);
+  }
+});
+
+test("stopping, disconnecting or changing tasks cannot send a late guard command", t => {
+  const { assist, commands, pause, id } = guardPanel(t);
+  assist.guardEnabled.checked = true;
+  assist.reportTask(pause);
+  assist.stopButton.onclick();
+  assert.deepEqual(commands.splice(0).map(c => c.action), ["guard-cancel", "stop"]);
+  assist.reportTask({ id, state: "running" });
+  assist.reportTask({ ...pause, guardToken: "bridge-2" });
+  assist.reportTask({ id, state: "done" });
+  assert.equal(assist.guardBar.hidden, true);
+  assist.reportTask({ id, state: "running" });
+  assist.reportTask({ ...pause, guardToken: "bridge-3" });
+  assist.host.guardConnection = () => null;
+  assist.tickGuard(assist.guard.last + 1000);
+  assert.equal(assist.guardBar.hidden, true);
+  assist.character("another");
+  assert.equal(assist.guardEnabled.checked, false);
+  assert.deepEqual(commands, []);
+});
+
+test("only the server-marked bridge battle switches to smart play and ignores travel escape", () => {
+  const { assist } = harness();
+  assist.policy.autoFlee = true;
+  assist.serverTask = { state: "paused" };
+  const battle = { event: true, assistGuard: true, assistEscape: true, assistTravel: true, wild: true };
+  const opted = assist.battleOptions(battle);
+  assert.equal(opted.train, true);
+  assert.equal(opted.flee, false);
+  assert.notEqual(round(opted, attack, { noEscape: true }, { escape: true }).kind, "escape");
+  for (const override of [{ watch: true }, { pvp: true }, { event: false }, { assistGuard: false }]) {
+    assert.ok(!assist.battleOptions({ ...battle, ...override }).train);
+  }
+  assist.serverTask = null;
+  assert.equal(assist.battleOptions({ wild: true }).flee, true);
+});
+
+test("pressing manual blocks expiry even if release never becomes a click", t => {
+  const events = {};
+  const { assist, commands, pause, id } = guardPanel(t, {
+    addEventListener: (type, listener) => { events[type] = listener; },
+  });
+  assist.guardEnabled.checked = true;
+  const target = assist.guardCancel;
+  for (const action of ["click", "outside", "pointercancel", "middle", "right"]) {
+    assist.reportTask({ id, state: "running" });
+    assist.reportTask({ ...pause, guardToken: action });
+    const due = assist.guard.due;
+    const button = action === "middle" ? 1 : action === "right" ? 2 : 0;
+    events.pointerdown({ target, button });
+    if (!button) {
+      assert.equal(assist.guardBar.hidden, false);
+      assist.guard.last = due - 10;
+      assist.tickGuard(due);
+      assert.deepEqual(commands, []);
+      if (action === "pointercancel") events.pointercancel({ target });
+      else events.pointerup({ target: action === "outside" ? assist.hud : target });
+      if (action === "click") {
+        assert.equal(assist.guardBar.hidden, false);
+        target.onclick();
+      }
+    }
+    assert.equal(assist.guardBar.hidden, true);
+    assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: action }]);
+  }
+});
+
+test("training, adulthood and MM links only inspect available scripts", () => {
+  const catalog = ["quest:adult-rite", "fishing-training-trio-140", "native-character-rebirth", "shinzo-grandfather"].map(id => ({ id, native: true }));
+  const links = i => relatedScriptChoices(catalog[i].id, catalog);
+  assert.equal(links(1)[0].target, catalog[0].id);
+  assert.match(links(1)[0].label, /15 格/);
+  assert.equal(links(2)[0].target, catalog[3].id);
+  assert.match(links(2)[0].label, /1 级/);
+  assert.ok(relatedScriptChoices("quest:elemental-caves", [...catalog, { id: "quest:elemental-caves", native: true }]).some(link => link.target === "shinzo-grandfather"));
+  catalog[3].reason = "尚未开放给真人";
+  assert.deepEqual(links(2), []);
+  assert.deepEqual(relatedScriptChoices(catalog[1].id, catalog.slice(1)), []);
+});
+
+test("MM goals are distinct from travel and never authorize the character chain", () => {
+  const entries = ["quest:mm-claim", "quest:mm-raise-79", "quest:mm-full-79", "quest:mm-scenery", "quest:mm-feed", "quest:mm-collect-earth", "quest:mm-bless-battle"]
+    .map(id => ({ id, folder: "玛蕾菲雅 › 专训", native: true }));
+  const rows = [...entries, { id: "native-character-rebirth", native: true }];
+  const goals = taskChoices(rows).find(g => g.title === "MM · 专训");
+  assert.deepEqual([...goals.choices.keys()], entries.map(e => e.id));
+  assert.deepEqual([...new Set(goals.choices.values())], ["目标"]);
+  assert.match(goals.hint, /本人确认/);
+  assert.equal(relatedScriptChoices("native-character-rebirth", rows)[0].target, "quest:mm-bless-battle");
+});
+
+test("MM consumption prompts require an explicit answer for this specific offer", t => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = command => commands.push(command);
+  const id = "quest:mm-full-79";
+  const detail = "确认镶嵌地灵石？";
+  const old = globalThis.confirm;
+  t.after(() => { globalThis.confirm = old; });
+  globalThis.confirm = prompt => {
+    assert.ok(prompt.startsWith(detail));
+    assert.match(prompt, /保持暂停.*继续.*停止/);
+    return false;
+  };
+  assist.serverTask = { state: "paused", pauseKind: "confirm_mm", id, detail, routeHash: "one" };
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, [{ action: "mm-decline", id, routeHash: "one" }]);
+  assist.serverTask = { state: "paused", pauseKind: "user", id, detail: "可自行操作" };
+  assist.toggleTaskPause();
+  assert.deepEqual(commands[1], { action: "resume" });
+  globalThis.confirm = prompt => prompt.startsWith(detail);
+  assist.serverTask = { state: "paused", pauseKind: "confirm_mm", id, detail };
+  assist.serverTask.routeHash = "";
+  assist.toggleTaskPause();
+  assist.serverTask.routeHash = "two";
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.slice(2), [{ action: "mm-confirm", id, routeHash: "two" }]);
+});
+
+test("MM standalone scenery and feeding stay visible under MM and pet care", () => {
+  const rows = [
+    { id: "quest:mm-scenery", title: "MM · 自动看风景", reason: "请先练到上限" },
+    { id: "quest:mm-feed", title: "MM · 自动镶嵌与智能喂养" },
+  ].map(entry => ({ ...entry, category: "任务", folder: "玛蕾菲雅 › 专训", native: true }));
+  for (const group of ["MM", "养宠", "任务"]) {
+    assert.deepEqual(filterScriptCatalog(rows, "自动看风景", group, false, "专训"), rows.slice(0, 1));
+    assert.deepEqual(filterScriptCatalog(rows, "智能喂养", group, false, "专训"), rows.slice(1));
+  }
+  const hint = taskChoices(rows).find(g => g.title === "MM · 专训").hint;
+  assert.match(hint, /只解当前上限/);
+  assert.match(hint, /已有材料、逐次确认/);
 });

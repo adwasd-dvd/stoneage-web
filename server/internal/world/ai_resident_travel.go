@@ -109,6 +109,12 @@ func residentDungeonAt(floor int) *residentDungeonRoute {
 }
 
 func (w *World) travelAIResident(e *entity) bool {
+	return w.travelResidentWithPractice(e, residentAbuPractice{})
+}
+
+// Keep a verified practice offer through route selection even when the
+// resident resumed a capture after login without a current pet bid.
+func (w *World) travelResidentWithPractice(e *entity, practice residentAbuPractice) bool {
 	r := e.aiActor.resident
 	if r.supportGate != nil {
 		return w.stepResidentSupportGate(e)
@@ -129,7 +135,7 @@ func (w *World) travelAIResident(e *entity) bool {
 	followTeamRoute := originalTeam && r.supportRoute != ""
 	dungeon := residentDungeonAt(e.floor)
 	abu := &residentDungeons[1]
-	recruiting := (r.intent.Goal == "pet" || r.trainingRoute == abu || dungeon == abu) && w.residentCanRecruitBackup(e)
+	recruiting := practice.floor == 0 && (r.intent.Goal == "pet" || r.trainingRoute == abu || dungeon == abu) && w.residentCanRecruitBackup(e)
 	// Arrival does not make a risky site safe. A previous fight may have
 	// cost the resident its main pet, or a teammate may have left.
 	if !r.returning && e.floor == 31401 && !w.prepareResidentSeaTeam(e) {
@@ -246,8 +252,7 @@ func (w *World) travelAIResident(e *entity) bool {
 			return true
 		}
 	}
-	var practice residentAbuPractice
-	if r.intent.Goal == "pet" || r.abuPracticeTarget > 0 {
+	if practice.floor == 0 && (r.intent.Goal == "pet" || r.abuPracticeTarget > 0) {
 		practice = w.residentAbuPetPractice(e)
 		if (practice.nextRoute != nil || practice.recovery) && r.abuPracticeTarget == 0 {
 			w.commitResidentAbuPractice(e, practice)
@@ -594,6 +599,12 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		case script.RequiredEvent != 0 && !e.eventDone(script.RequiredEvent):
 			reject(script.Title, "尚未完成原生前置任务")
 			continue
+
+		// The outdoor training detour traverses the same seven cave
+		// floors even when the resident takes the paid sea passage.
+		case script.ID == "giiru-forde-training" && r.nativeRouteID == "" && w.quarryTrainingUnsafe(e):
+			reject(script.Title, quarrySafetyAdvice)
+			continue
 		case w.residentDownBlocked(e, script.Destination.Encounter):
 			reject(script.Title, residentDownBlockReason)
 			continue
@@ -621,7 +632,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		case seaApproach && !w.residentSeaReturnReady(e):
 			reject(script.Title, "携带限制安全返程的任务物品或货物，暂不开始海路")
 			continue
-		case r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag:
+		case r.nativeRouteID == "" && w.freeBagSlots(e) < w.residentTrainingDepartureSlots(e, d):
 			reject(script.Title, residentRouteBagRejection)
 			continue
 		}
@@ -701,6 +712,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestination) (float64, bool) {
 	r := e.aiActor.resident
 	script, now := d.script, w.now()
+	pace := w.residentIdleSpeed(now)
 	utility := 1 + float64(d.level)/60
 	if script.ID == "jaruga-namida-shallows-training" {
 		// The entry shallows are a fallback with weaker encounters and a
@@ -708,8 +720,8 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 		utility -= .45
 	}
 	sample := r.training.known[script.Destination.Encounter]
-	if residentOwnRouteSample(e, sample, now) {
-		utility = min(6, max(-5, sample.Score))
+	if w.residentOwnRouteSample(e, sample, now) {
+		utility = min(6, max(-5, sample.locationScore(pace)))
 	} else if forum, _, ok := w.residentBBSEstimate(e, script.Destination.Floor, script.Destination.Encounter); ok {
 		// Another resident's measured post is a candidate input, weighed
 		// against the untried prior; the gates above already passed.
@@ -724,18 +736,18 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 	if now.Before(r.nativeRouteFees[residentRouteFeeKey(script)]) {
 		return 0, false
 	}
-	if sample.Minutes >= 2 && now.Sub(sample.MeasuredAt) < 45*time.Minute &&
-		abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) && sample.Score <= 0 {
+	if sample.usableRouteScore(pace) && sample.Minutes >= 2 && now.Sub(sample.MeasuredAt) < 45*time.Minute &&
+		abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) && sample.locationScore(pace) <= 0 {
 		return 0, false
 	}
 	if local := w.game.Battle.AreaAt(e.floor, e.x, e.y); local != nil && w.residentTrainingSpotAllowed(e, local) {
 		known := r.training.known[local.Index]
 		if known.Minutes >= 2 && now.Before(known.Until) && known.Team == (e.party != nil) &&
-			abs(known.Level-e.char.Level) < 3 && known.Spot != nil && known.Score > 0 {
+			abs(known.Level-e.char.Level) < 3 && known.Spot != nil && known.locationScore(pace) > 0 {
 			// Fees and travel only need to be repaid when the alternative
 			// is already yielding some measured progress here.
 			feeCost := min(1, float64(script.TravelBudget)/float64(max(1, w.residentCashReserve(e))))
-			if utility <= known.Score+.3+feeCost {
+			if utility <= known.locationScore(pace)+.3+feeCost {
 				return 0, false
 			}
 		}
@@ -821,6 +833,28 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 		}
 	}
 	goal := nativeRouteWaypoint(step)
+	// The Namida approach spans the guarded bridge in one walk. Visit the
+	// north bank without advancing the route. Only normal movement after
+	// the guard clears can reach the original south-bank checkpoint.
+	bridge := kinzoBattle
+	if script.Approach == "namida-entry" && step.Action == activities.RouteWalk &&
+		step.Floor == bridge.floor && e.y < bridge.point[1] && step.At[1] > bridge.point[1] {
+		if guard := bridge.guard(w, e, bridge.point); guard != nil {
+			goal = aiWaypoint{x: bridge.approach[0], y: bridge.approach[1]}
+			if goal.reached(e.x, e.y) {
+				if w.treatNamidaBridgePet(e, guard) {
+					r.nativeKinzoPetTreated = true
+					w.recordAIProfile(e.aiActor, "补给", "在桥北给战宠用药，下一步复查战备")
+					return true
+				}
+				if bridge.challenge(w, e, guard, &r.nativeKinzoAttempted) {
+					w.recordAIProfile(e.aiActor, "赶路", "在桥北挑战"+guard.name)
+					return true
+				}
+				return w.retryResidentNativeRoute(e, script.Title, bridge.wait)
+			}
+		}
+	}
 	if r.destination != goal || len(r.path) == 0 || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y {
 		path := w.aiResidentPath(e, goal)
 		if len(path) == 0 {
@@ -842,11 +876,29 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 			r.nativeRouteStep++
 		}
 	case activities.RouteWalk:
-		if e.floor == floor && goal.reached(e.x, e.y) {
+		if e.floor == floor && nativeRouteWaypoint(step).reached(e.x, e.y) {
 			r.nativeRouteStep++
 		}
 	}
 	return true
+}
+
+// Spend at most one carried ration per trip, and only if healing the
+// current pet alone could make the challenge safe. The next route action
+// must still pass the normal challenge checks with the actual HP.
+func (w *World) treatNamidaBridgePet(e, guard *entity) bool {
+	r := e.aiActor.resident
+	if r.nativeKinzoAttempted || r.nativeKinzoPetTreated || e.aiActor.owner != nil ||
+		e.party != nil || e.busy() || e.window != nil || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return false
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	if pet.HP*10 >= w.petMaxHP(pet)*9 || !slices.Equal(enemyNo(guard.npc.Arg, 64), kinzoBattle.foes) || !kinzoBattle.validVictory(guard) {
+		return false
+	}
+	at := w.healthyKinzoTeam(e)
+	at.char.HP = e.char.HP
+	return kinzoBattle.ready(w, &at) && w.recoverSceneryTeam(e)
 }
 
 func residentRouteNeedsPet(route *activities.NativeRoute) bool {
@@ -1213,6 +1265,11 @@ func (w *World) nativeTrainingRouteStep(e *entity, d residentTrainingDestination
 		// An ordinary path to the destination proves that no gate is needed.
 		return final, len(steps), true
 	}
+	// A restart on the southern stretch must not send the party back to the bridge.
+	kinzo := e.floor == 200 && (kinzoLevel(script.ID) != 0 || kinzoCrossing(script.ID) != 0)
+	if kinzo && index >= 0 && index < len(steps) && steps[index].Floor == 200 && e.y != 507 && (e.y > 507) != (steps[index].At[1] > 507) {
+		index = -1
+	}
 	if index >= 0 {
 		for index < len(steps) && steps[index].Floor == e.floor {
 			step := steps[index]
@@ -1227,12 +1284,17 @@ func (w *World) nativeTrainingRouteStep(e *entity, d residentTrainingDestination
 	}
 	// On the far side of the first seal portal the entrance is on the
 	// same floor, but unreachable. Re-anchor on a reachable step below.
-	if steps[0].Floor == e.floor && e.floor != fishingOutskirts && e.floor != d.floor && script.ID != sealEntrance && script.ID != sealReturn && script.ID != sealDescent && !slices.Contains(sealClimbs[:], script.ID) {
+	// MM cave walks can resume well past the first checkpoint on their starting map.
+	caveWalk := script.ID == mmQuarry || script.ID == mmDoor || script.ID == mmQuarryFull || script.ID == mmDoorFull || script.ID == mmGateRoad
+	if !kinzo && !caveWalk && steps[0].Floor == e.floor && e.floor != fishingOutskirts && e.floor != d.floor && script.ID != sealEntrance && script.ID != sealReturn && script.ID != sealDescent && !slices.Contains(sealClimbs[:], script.ID) {
 		return steps[0], 0, true
 	}
 	best, distance := -1, 110
 	for i, step := range steps {
 		if step.Floor != e.floor {
+			continue
+		}
+		if kinzo && (e.y <= 507) != (step.At[1] <= 507) {
 			continue
 		}
 		goal := nativeRouteWaypoint(step)
@@ -1309,6 +1371,8 @@ func (w *World) startResidentNativeRoute(e *entity, script *activities.NativeRou
 	r := e.aiActor.resident
 	r.fordeShortcutLoadout = nil
 	r.nativeRouteCaptureStop = false
+	r.nativeKinzoAttempted = false
+	r.nativeKinzoPetTreated = false
 	r.nativeRouteID, r.nativeRouteStep = script.ID, index
 	r.assistTravel = residentAssistTravel{}
 	r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}

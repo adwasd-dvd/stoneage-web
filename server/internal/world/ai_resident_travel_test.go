@@ -927,13 +927,14 @@ func TestResidentReachesNamidaThroughKoaoPass(t *testing.T) {
 			t.Errorf("expected a route around the recently unsafe sea entrance: %+v", d)
 			return
 		}
+		prepareNamidaTeam(w, e, pet)
 		for range 1800 {
 			area := game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area != nil && area.Index == d.script.Destination.Encounter || p.resident.returning {
 				break
 			}
 			now = now.Add(2 * time.Second)
-			if !w.travelAIResident(e) {
+			if !stepNamidaTrip(w, e) {
 				break
 			}
 		}
@@ -973,10 +974,11 @@ func TestResidentUsesNamidaShallowsBeforeDeeperRoute(t *testing.T) {
 			t.Errorf("expected the accessible shallow route: %+v", d)
 			return
 		}
+		prepareNamidaTeam(w, e, pet)
 		for range 1800 {
 			now = now.Add(2 * time.Second)
 			area := game.Battle.AreaAt(e.floor, e.x, e.y)
-			if area != nil && area.Index == 921 || p.resident.returning || !w.travelAIResident(e) {
+			if area != nil && area.Index == 921 || p.resident.returning || !stepNamidaTrip(w, e) {
 				break
 			}
 		}
@@ -1068,13 +1070,14 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 			t.Error("unexpected herb before departure")
 			return
 		}
+		prepareNamidaTeam(w, e, pet)
 		for range 2400 {
 			area := game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area != nil && area.Index == 1025 || p.resident.returning {
 				break
 			}
 			now = now.Add(2 * time.Second)
-			if !w.travelAIResident(e) {
+			if !stepNamidaTrip(w, e) {
 				break
 			}
 			if e.floor == 200 && w.hasItem(e, waterBreathHerb) {

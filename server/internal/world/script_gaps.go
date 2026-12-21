@@ -166,6 +166,13 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 				src.budget -= line.good.price * line.count
 				gap.remedy = fmt.Sprintf("到%s的「%s」购买，单价 %d 石币，共 %d 石币",
 					w.assistFloorName(remedy.npc.floor), remedy.npc.name, line.good.price, line.good.price*line.count)
+				if f := line.travelQuote(); f != nil {
+					scope := "单人"
+					if f.Group {
+						scope = "全队"
+					}
+					gap.remedy += fmt.Sprintf("。%s羽毛 #%d，柜台（%d,%d），落点地图 %d（%d,%d）", scope, f.ItemID, f.ShopX, f.ShopY, f.Destination, f.LandingX, f.LandingY)
+				}
 			case ok && remedy.kind == remedyWithdraw:
 				gap.remedy = fmt.Sprintf("寄放在%s的「%s」，请先取回", w.assistFloorName(remedy.npc.floor), remedy.npc.name)
 			case ok && remedy.kind == remedyTrip:
@@ -510,6 +517,9 @@ type gapFollowUp struct {
 // The order must be the one the panel showed and the player confirmed (the
 // items, counts and total), and it never spends more than that total.
 func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing []scriptShortfall, pet *activities.ContractPet, after gapFollowUp) (*playerAssistTask, string) {
+	if !w.rebirthFillAllowed(e, after.resume) {
+		return nil, "转生出发条件已变化，请继续原任务重新检查"
+	}
 	_, order := w.playerGaps(e, missing, pet)
 	switch {
 	case len(missing) == 0:
@@ -581,6 +591,11 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 // when the resupply script can buy it, the order the pause offers.
 func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall, detail string) {
 	gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
+	if e.aiActor == nil && len(order) == 1 && s.Need == 1 && s.Have == 0 {
+		var facts assistHelpFacts
+		w.nativeTravelKnowledge(&facts, e, order[0], s.Need, s.Have)
+		gaps[0].remedy += facts.playerFeatherNote()
+	}
 	task.gap = &s
 	task.gapView = gapView{gaps: []proto.AssistGap{gaps[0].view(w)}}
 	task.gapView.gaps[0].Remedy = w.taskItemRemedy(e, task, s, gaps[0].remedy)
@@ -641,6 +656,12 @@ func (w *World) fillPausedGap(e *entity, task *playerAssistTask, command proto.A
 		return
 	}
 	if _, why := w.startGapFill(e, command, []scriptShortfall{s}, nil, gapFollowUp{resume: task}); why != "" {
+		if !w.rebirthFillAllowed(e, task) {
+			task.gap, task.gapView = nil, gapView{}
+			task.help.clearPause()
+			task.sendStatus(e, "paused", why, true)
+			return
+		}
 		w.setTaskGap(e, task, s, why)
 		task.sendStatus(e, "paused", task.detail, true)
 	}
@@ -671,6 +692,11 @@ func (w *World) fillThenStart(e *entity, command proto.AssistTaskControl) {
 // (tickets, passes) or one in keep (what an active goal needs).
 func (w *World) bagJunk(e *entity, slot int, keep []activities.ContractItem) *data.ItemDef {
 	def := w.aiTradeItem(e, slot)
+	// This path sells the entire slot. Apply the same personal reserve
+	// at quotation and checkout, including plans acquired on the way.
+	if def != nil && isResident(e) && w.residentLedgerMode() == residentLedgerOn && personalMaterial(def.ID) && !w.spareMaterialForSale(e, slot, true) {
+		return nil
+	}
 	if def == nil || e.inv[slot].QuestReward || def.Type == data.ItemWares || data.EquipSlot(def.Type) >= 0 || isBattleRecovery(def) ||
 		isEnergyRecovery(def) || def.UseFunc == "ITEM_useRecovery" || residentTravelFeather(def) ||
 		residentPetFoodLoyalty(def) > 0 || def.ID == 11881 || def.ID == 11841 || def.ID == 2414 || def.ID == 2415 || nativeRouteItem(def.ID) ||
@@ -809,6 +835,18 @@ func (w *World) bagHint(e *entity, s scriptShortfall, src remedySource, keep []a
 func (w *World) residentRouteBagNeed(e *entity) int {
 	if _, ok := w.inspectResidentNativeTraining(e, nil); ok {
 		return 0
+	}
+	// From the village use the same minimum viable sale as the ledger.
+	// Do not increase the generic fallback just because a remote route
+	// would need extra supplies.
+	if w.aiActors.goalSegments && e.floor == e.aiActor.resident.circuit.villageFloor {
+		if probe := w.residentDecisionProbe(e); probe != e {
+			var q residentTrainingQuote
+			q.fact.Free = w.freeBagSlots(e)
+			if w.quoteTrainingSale(e, probe, &q) {
+				return q.fact.Free + q.fact.Recoverable
+			}
+		}
 	}
 	need, free := 0, w.freeBagSlots(e)
 	for _, d := range residentTrainingDestinations {

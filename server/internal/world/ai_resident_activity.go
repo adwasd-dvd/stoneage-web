@@ -29,7 +29,7 @@ var residentFoobaFatherScript = activities.Script{
 
 var residentFoobaScript = activities.Script{
 	ID: "native-fooba-antidote", Title: "多多村 · 逃走的呼拔拔", Category: "任务",
-	Purpose: "从加加村备两张乌鲁力羽毛，或从乌鲁力、多多备一张。留十一格背包。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
+	Purpose: "从加加村备两张乌鲁力羽毛，或从乌鲁力、多多备一张。从零开始留十一格，已有竖琴或骨头可少留。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
 	Code:    [][]string{{"activity", foobaPlan}},
 }
 
@@ -174,19 +174,49 @@ var residentActivities = func() []activities.Plan {
 	if err != nil {
 		panic(err)
 	}
-	var fire, rescue *activities.Plan
+	var fire, rescue, salt, kuga, wind, princess *activities.Plan
 	for i := range plans {
 		switch plans[i].ID {
+		case heroWindStonePlan:
+			wind = &plans[i]
+		case princessTraining:
+			princess = &plans[i]
+		case saltPlan:
+			salt = &plans[i]
+		case kugaPlan:
+			kuga = &plans[i]
 		case heroFireStonePlan:
 			fire = &plans[i]
 		case heroIslandRescuePlan:
 			rescue = &plans[i]
 		}
 	}
+	// Share only the verified walk from the earth city to Eden.
+	if salt != nil && kuga != nil {
+		for _, stage := range salt.Stage {
+			if stage.Phase != "submit" {
+				continue
+			}
+			for _, r := range stage.Travel {
+				switch r.Floor {
+				case 7112, 7100, 708, 701, 60004, 60003, 700:
+					kuga.Travel = append(kuga.Travel, r)
+				}
+			}
+		}
+	}
 	if fire != nil && rescue != nil {
 		fire.Travel = append(fire.Travel, rescue.Travel...)
 	}
-	return plans
+	// The same Abu and undersea entrances are used to train Kamei.
+	if wind != nil && princess != nil {
+		for _, r := range wind.Travel {
+			if r.Action == "walk" && (r.Floor == 100 && (r.To == 10001 || r.To == 31401) || r.Floor == 10001 && r.To == 100 || r.Floor == 31401 && r.To == 100) {
+				princess.Travel = append(princess.Travel, r)
+			}
+		}
+	}
+	return append(plans, kugaVisitPlan)
 }()
 
 func residentCanRunActivityWithParty(e *entity, id string) bool {
@@ -359,9 +389,28 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 		r.afterSupply = nil
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
+		var pair *petBlessing
+		if residentRebirthCavePlan(id) && hasMatureMarefia(e) {
+			pair = w.residentBlessingCandidate(e, nil)
+			if pair == nil {
+				return false
+			}
+		}
 		w.startResidentScript(e, program)
+		// Keep the veteran selected between practice areas. Adaptive selection
+		// must not adopt the recruit as the new default mid-route.
+		if id == princessTraining {
+			r.script.battleChosen = true
+		}
+		if pair != nil {
+			r.script.bindCavePets(pair)
+		}
 		r.script.escapeEncounters = true
 		minutes := plan.RunMinutes
+		if pair != nil && id == "dark-cave-entry" && (e.floor != 300 || !w.canReachPetCaveEntrance(e)) {
+			// The local gate budget excludes the crossing to western Giiru.
+			minutes += residentDarkApproachMinutes
+		}
 		if minutes <= 0 {
 			minutes = min(20, max(5, plan.Reward.Minutes+5))
 		}
@@ -400,6 +449,15 @@ func (w *World) resolveResidentActivityDeadline(e *entity, run *residentScriptRu
 		}
 		step, ok := w.residentActivityStep(e, plan)
 		done := w.nativeActivityComplete(e, plan)
+		// At normal cadence the maze alone takes nearly all 45 minutes.
+		// Allow one more leg budget only after measurable forward progress.
+		if run.cavePets != nil && !run.activityGrace && ok && step.Blocked == "" && !done &&
+			e.floor > run.entryFloor && (plan.ID == "dark-cave-maze" && e.floor >= 32006 || plan.ID == "dark-cave-upper" && e.floor >= 32016) {
+			run.activityGrace = true
+			run.expires = w.now().Add(time.Duration(plan.RunMinutes) * time.Minute)
+			w.recordAIProfile(e.aiActor, "脚本续跑", plan.Title+" · 已通过前半程，继续转宠行程")
+			return true
+		}
 		freshStage := e.char.NowEvents != run.entryActive || e.char.EndEvents != run.entryEvents
 		if !run.activityGrace && ok && step.Blocked == "" && step.Target.Floor == e.floor &&
 			(done || step.Target.Action == "exchange" && (step.Phase == "submit" || step.Phase == "collect" && freshStage)) {
@@ -440,6 +498,17 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		return false
 	}
 	for _, p := range residentActivities {
+		// A full script roster cannot fall back to a walk without a pair.
+		if residentRebirthCavePlan(p.ID) && r.script == nil && hasMatureMarefia(e) {
+			// A scored missing-feather trip can shop, but may not fly
+			// until the interpreter has taken ownership of the pair.
+			if id == "dark-cave-entry" && p.ID == id && w.aiActors.activeScriptTrials < 6 &&
+				residentSelectedBid(r.intent).Quest == id && !w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[id]) &&
+				w.stepResidentQuestTravel(e, p) {
+				return true
+			}
+			continue
+		}
 		if id == "" && p.ID == "dream-light" {
 			continue
 		}
@@ -466,6 +535,19 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			}
 		}
 		step, ok := w.residentActivityStep(e, p)
+		if ok && step.BagNeed > 0 && step.Blocked != "" && w.freeBagSlots(e) < step.BagNeed &&
+			w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.eventDone(4) && e.party == nil && !residentHasFreight(e) && e.eventNow(p.Event) &&
+			(p.ID == "genou-cave" || p.ID == "hekisei-cave" || p.ID == "ruri-cave" || p.ID == "shinku-cave") {
+			if slot := w.residentSpareRiteSupply(e); slot >= 0 {
+				if _, _, possible := w.dropTile(e, false, "item", "gold"); possible {
+					before := e.inv[slot].count()
+					w.dropItem(e, slot)
+					if e.inv[slot] == nil || e.inv[slot].count() < before {
+						return true
+					}
+				}
+			}
+		}
 		prepareAzureDeparture := p.ID == "hekisei-cave" && !e.eventNow(p.Event) && e.floor == fishingVillage && step.Target.Action == "feather"
 		if (!ok || step.Blocked != "" || prepareAzureDeparture) && w.stepResidentQuestTravel(e, p) {
 			return true
@@ -487,29 +569,64 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	return false
 }
 
+const genouDeathHoldKey = "quest:genou-cave:retry"
+
 func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities.Script) bool {
 	if program == nil {
 		return false
+	}
+	if len(program.Code) == 1 && scriptArg(program.Code[0], 0) == "activity" && scriptArg(program.Code[0], 1) == "genou-cave" &&
+		w.now().Before(e.aiActor.resident.nativeRouteFees[genouDeathHoldKey]) {
+		return true
 	}
 	outcome := e.aiActor.resident.scriptExperience[program.ID]
 	return outcome.Deaths > 0 && w.now().Before(outcome.Until)
 }
 
+const petCaveHoldPrefix = "quest:pet-rebirth:retry:"
+
+// A pet trip uses three script IDs but pays before the first step.
+// Don't fund a new departure while a later required leg is on death hold.
+func (w *World) petCaveRetryHeld(e *entity, id string) bool {
+	if !residentRebirthCavePlan(id) || !isResident(e) || e.aiActor.resident.script != nil || e.pets == nil || !hasMatureMarefia(e) {
+		return false
+	}
+	held := func(leg string, program *activities.Script) bool {
+		return w.now().Before(e.aiActor.resident.nativeRouteFees[petCaveHoldPrefix+leg]) || w.residentActivityCoolingAfterDeath(e, program)
+	}
+	return id == "dark-cave-entry" && held("dark-cave-entry", &residentDarkCaveEntryScript) ||
+		id != "dark-cave-upper" && held("dark-cave-maze", &residentDarkCaveMazeScript) ||
+		held("dark-cave-upper", &residentDarkCaveUpperScript)
+}
+
 func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	// Also gate ranked scripts before they claim the resident. Once running,
 	// a script owns its steps and the resident is no longer a free trainee.
-	if w.deferRiteForKatan(e, plan.ID) {
+	if w.deferRiteForKatan(e, plan.ID) || w.petCaveRetryHeld(e, plan.ID) {
 		return activities.Step{}, false
 	}
 	step, ok := w.nativeActivityStep(e, plan)
 	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
+		var run *residentScriptRun
+		if isResident(e) {
+			run = e.aiActor.resident.script
+		}
+		if run != nil && run.cavePets != nil {
+			if live := w.residentBlessingCandidate(e, run); live == nil || *live != *run.cavePets {
+				step.Blocked = "转宠条件或同行宠物已变化，请重新核对"
+			}
+			return step, true
+		}
+		if run == nil && e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil {
+			return step, true
+		}
 		step.Blocked = w.characterRebirthQualification(e)
 		if step.Blocked == "" && plan.ID == "dark-cave-entry" && e.char.Level < residentRebirthTarget(e) {
 			step.Blocked = "尚未达到居民计划转生的等级"
 		}
 	}
 	if e.aiActor != nil && e.aiActor.resident != nil &&
-		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000 || e.floor == dannaVillageFloor || e.floor == 5106) {
+		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000 || e.floor == dannaVillageFloor || e.floor == 5106 || e.floor == 31610) {
 		// Compare the resident's readiness before it spends time on the dungeon approach.
 		step.Blocked = w.residentQuestTrialBlock(e, plan)
 	}
@@ -517,6 +634,32 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 }
 
 func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
+	if plan.ID == kugaVisitID {
+		if e.eventDone(105) {
+			return true
+		}
+		if isResident(e) {
+			if run := e.aiActor.resident.script; run != nil && run.activityID == kugaVisitID {
+				for _, id := range []int{99, 100, 101, 102, 104} {
+					if e.eventDone(id) && !hasFlag(run.entryEvents, id) || e.eventNow(id) && !hasFlag(run.entryActive, id) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if plan.ID == princessTraining {
+		_, pet := activityPracticePet(e, 1893)
+		return e.eventDone(116) || (e.eventDone(124) && e.eventNow(116) && pet != nil && pet.TempNo == 946 &&
+			pet.PrincessRecipient != 0 && pet.PrincessRecipient == e.char.ID && pet.Level >= 50)
+	}
+	if plan.ID == krakenPlan && e.eventNow(89) {
+		return true
+	}
+	if plan.ID == kugaPlan && e.eventNow(99) {
+		return true
+	}
 	if plan.CompletionFloor > 0 {
 		return e.floor == plan.CompletionFloor
 	}
@@ -527,10 +670,27 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
-	return w.nativeActivityStepWithSubplan(e, plan, true)
+	if plan.ID == kugaVisitID {
+		return w.kugaVisitStep(e)
+	}
+	step, ok := w.nativeActivityStepWithSubplan(e, plan, true)
+	if !ok && plan.ID == "dark-cave-entry" {
+		return w.petCaveTravel(e)
+	}
+	return step, ok
 }
 
-func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {
+func (w *World) checkResidentCaveDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {
+	// After acceptance, the Phoenix flight can look ready even though
+	// the hand-in flight is still missing. Check while still at the vendor,
+	// both during planning and immediately before consuming the first ticket.
+	if plan.ID == "shinku-cave" && isResident(e) && e.floor == fishingVillage && e.eventNow(plan.Event) && step.Phase == "collect" &&
+		step.Blocked == "" && step.Target.Action == "feather" && step.Target.To == 3300 &&
+		!w.automaticWarpBlocked(e) && !residentHasFreight(e) && w.residentQuestFeatherCount(e, "feather:30502") == 0 {
+		step.Lack = &activities.ContractItem{Name: "feather:30502"}
+		step.Blocked = "前往乌鲁力村前，先备好交付不死鸟羽毛所需的地图 30502 羽毛"
+		return step
+	}
 	if plan.ID != "hekisei-cave" || step.Phase != "accept" || step.Target.Action != "feather" || step.Target.To != plan.StartFeather {
 		return step
 	}
@@ -547,6 +707,22 @@ func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, s
 		step.Blocked = "碧青接任务需要两格空位，叠放的羽毛使用后仍占一格"
 	}
 	return step
+}
+
+func (w *World) foobaSpace(e *entity) int {
+	need := 10 - w.countItem(e, 2446)
+	if !w.hasItem(e, 2447) {
+		need++
+	}
+	return max(0, need)
+}
+
+func (w *World) foobaProgress(e *entity) string {
+	bones := w.countItem(e, 2446)
+	if bones >= 10 {
+		return fmt.Sprintf("已有 %d 根，药剂师会收走全部同种骨头，想留的请先寄存", bones)
+	}
+	return fmt.Sprintf("已有 %d 根，还需 %d 根，竖琴和剩余骨头需留 %d 格", bones, 10-bones, w.foobaSpace(e))
 }
 
 func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, allowSubplan bool) (activities.Step, bool) {
@@ -612,14 +788,39 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 			return w.residentScriptApproach(e, target, routes)
 		}
 	}
+	// Only the two reviewed walks. Do not start a separate journey to reach the mine.
+	if plan.ID == saltPlan || plan.ID == kugaPlan || lovePlan(plan.ID) || princessScript(plan.ID) != nil {
+		state.Approach = nil
+	}
 	if plan.ID == foobaPlan && !w.hasItem(e, 2447) && w.countItem(e, 2446) < 10 {
 		// Only the reviewed approach to Dodo, never another village's travel graph.
+		state.Approach = nil
+	}
+	if plan.ID == shellFlowerPlan && e.floor == 1300 && e.eventDone(38) && !e.eventNow(2) && !state.Complete && !w.hasItem(e, 2414) {
+		if !w.hasItem(e, 13062) || !w.hasItem(e, 13061) {
+			return activities.Step{}, false
+		}
+		plan.Travel = append(slices.Clip(plan.Travel), activities.Route{Floor: 1300, To: 2000, Action: "feather"})
 		state.Approach = nil
 	}
 	if plan.ID == marlonFlightID {
 		state.Approach = nil
 	}
 	step, ok := plan.Next(state)
+	if ok && princessScript(plan.ID) != nil && step.Blocked == "" {
+		step.Blocked = w.princessGap(e, step)
+	}
+	if ok && lovePlan(plan.ID) && step.Blocked == "" {
+		step.Blocked = w.loveGap(e, plan)
+	}
+	if ok && plan.ID == krakenPlan && step.Blocked == "" {
+		if !krakenEligible(e) || w.residentActivityNPC(step.Target) == nil {
+			step.Blocked = "请核对副园长巴克和小水怪任务进度"
+		}
+	}
+	if ok && plan.ID == kugaPlan && step.Blocked == "" {
+		step.Blocked = w.kugaGap(e, plan)
+	}
 	if ok && plan.ID == marlonFlightID && step.Blocked == "" {
 		step.Blocked = w.marlonFlightGap(e)
 	}
@@ -649,12 +850,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 			}
 			// The pharmacist accepts ten or more and takes all copies.
 			if step.Blocked == "" && step.Phase != "submit" {
-				need := 10 - w.countItem(e, 2446)
-				if !w.hasItem(e, 2447) {
-					need++
-				}
-				if w.freeBagSlots(e) < need {
-					step.Blocked = fmt.Sprintf("请为竖琴和剩余骨头留出 %d 格道具栏", need)
+				need := w.foobaSpace(e)
+				if free := w.freeBagSlots(e); free < need {
+					step.Blocked = fmt.Sprintf("%s，背包还差 %d 格", w.foobaProgress(e), need-free)
 					step.BagNeed = need
 				}
 			}
@@ -689,7 +887,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	if ok && e.aiActor != nil && step.Blocked == "" {
-		step = w.checkResidentHekiseiDeparture(e, plan, step)
+		step = w.checkResidentCaveDeparture(e, plan, step)
 	}
 	if ok && plan.ID == "compass-guardians" && step.Blocked == "" && step.Target.Action == "gate" {
 		// The native password gate removes all copies of each required gem.
@@ -762,7 +960,12 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	}
 	if ok && step.Blocked == "" && step.Target.NPC == "poru/team02" && e.eventNow(56) &&
 		!hasSingleDioToHandIn(e) {
+		step.ProtectedHandIn = true
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
+	}
+	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Phase == "submit" && step.Target.NPC == "poru/team02" && !w.singleHeroMaterial(e, 2478) {
+		step.ProtectedHandIn = true
+		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证" + w.heroMaterialAdvice(e, 2478)
 	}
 	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
 		if need := w.heroMiningOreNeeded(e); w.freeBagSlots(e) < need {
@@ -773,9 +976,11 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.DialogueEvent == 55 {
 		switch {
 		case !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
+			step.ProtectedHandIn = true
 			step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
-		case w.countItem(e, 2474) != 1:
-			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书"
+		case !w.singleHeroMaterial(e, 2474):
+			step.ProtectedHandIn = true
+			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书" + w.heroMaterialAdvice(e, 2474)
 		}
 	}
 	if ok && step.Blocked == "" && plan.ID == heroKameiPolePlan &&
@@ -784,10 +989,22 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.Blocked = "两种钓竿材料均有堆叠，交付不会腾出空格，请先留出一个道具栏空位"
 	}
 
+	if ok && step.Blocked == "" && plan.ID == heroFireStonePlan && step.Target.NPC == "poru/mary12" {
+		for _, id := range []int{18562, 18561} {
+			if w.hasItem(e, id) {
+				if !w.singleHeroMaterial(e, id) {
+					step.Blocked = "考古家会收走全部同类钥匙，请只携带一把对应钥匙"
+				}
+				break
+			}
+		}
+	}
 	if ok && step.Blocked == "" && plan.ID == heroWindStonePlan {
 		switch {
 		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !hasSingleHeroPetToHandIn(e, "PET=33-721", 1482):
 			step.Blocked = "请只携带一只符合交付条件的 33 级任务加美"
+		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !w.singleHeroMaterial(e, 2432):
+			step.Blocked = "爱丽儿部队队长会收走全部仙人钓竿，请只携带一根"
 		case step.PlanID == plan.ID && step.Target.NPC == "sainasu/event/nevent01_2":
 			step.Blocked = "请先准备曼模竿和超级姆依，并确认能到达渔村钓竿专家"
 		}
@@ -860,14 +1077,21 @@ func (w *World) residentSpareRiteSupply(e *entity) int {
 	seen := make(map[int]bool)
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		item := e.inv[i]
-		if item == nil || item.QuestReward || item.Merged || item.count() != 1 {
+		if item == nil || item.QuestReward || item.Merged || w.riteMaterialReserved(e, i) {
 			continue
+		}
+		// A full pile is still eligible for one native drop at a time.
+		// Apply the usual spare-material check to unmodified stacks.
+		if item.count() > 1 {
+			if w.aiActors == nil || !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 || e.char.Level != MaxLevel || *item != (Item{ID: item.ID, Pile: item.Pile}) || !w.hasSpareMaterial(e, i) {
+				continue
+			}
 		}
 		switch item.ID {
 		case 1568, 1573, 1575, 1579, 1585, 2006, 2007, 2010, 2011, 2012, 21670, 21702, 21729, 21738: // Ordinary materials from hunting or pet eggs.
 			slot = i
 		case 1246, 1247, 1248, 1249: // Keep one of each treatment.
-			if seen[item.ID] {
+			if seen[item.ID] && item.count() == 1 {
 				slot = i
 			}
 			seen[item.ID] = true
@@ -891,7 +1115,7 @@ func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 		if item == nil || item.QuestReward {
 			continue
 		}
-		if item.ID == 1572 && item.count() == 1 {
+		if item.ID == 1572 && item.count() == 1 && !w.riteMaterialReserved(e, i) {
 			herb = i
 		}
 		if residentMeat(w.itemDef(item)) {
@@ -925,7 +1149,7 @@ func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 			x, y := e.x+delta[0], e.y+delta[1]
 			next := *e
 			next.x, next.y = x, y
-			if !w.residentWalkable(e, x, y) {
+			if !w.residentCanStep(e, x, y) {
 				continue
 			}
 			if _, _, ok := w.dropTile(&next, false, "item", "gold"); ok {
@@ -954,12 +1178,18 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 	}
 	r := e.aiActor.resident
+	if finish := w.watchResidentQuestHelp(e, plan, step); finish != nil {
+		defer finish()
+	}
+	if finish := w.watchActivityReview(e, plan, step); finish != nil {
+		defer finish()
+	}
 	route := step.Target
 	x, y := route.At[0], route.At[1]
 	label := step.Plan + " · " + step.Task
 	e.aiActor.goal = label
 	if r.script != nil && route.PracticePet == 0 && r.script.practice.restore(w, e) {
-		r.script.battleChosen = false
+		r.script.battleChosen = plan.ID == princessTraining
 	}
 	if route.Action == "encounter" {
 		if !w.activityEncounterEnabled(e, route) {
@@ -974,7 +1204,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 		if route.PracticePet > 0 && !w.atActivityPractice(e, route.Encounter) {
 			if practice != nil && practice.restore(w, e) {
-				r.script.battleChosen = false
+				r.script.battleChosen = plan.ID == princessTraining
 			}
 		} else if route.PracticePet > 0 {
 			if ready, reason := w.prepareActivityPracticePet(e, route.PracticePet, practice); !ready {
@@ -1039,11 +1269,11 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	}
 	if route.Action == "feather" {
 		// Recheck the inventory in case a quest item arrived after planning.
-		if safe := w.protectPlayerQuestFeather(e, w.checkResidentHekiseiDeparture(e, plan, step)); safe.Blocked != "" {
+		if safe := w.protectPlayerQuestFeather(e, w.checkResidentCaveDeparture(e, plan, step)); safe.Blocked != "" {
 			w.residentActivityBlocked(e, step, safe.Blocked)
 			return false
 		}
-		name := fmt.Sprintf("feather:%d", route.To)
+		name := w.activityFeatherName(e, plan.ID, route.To)
 		slot, item := w.residentScriptNamedItem(e, name)
 		if item == nil || residentHasFreight(e) {
 			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
@@ -1056,6 +1286,17 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		if !w.residentScriptUseItem(e, []string{name}) || e.floor != route.To {
 			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
 			return false
+		}
+		if plan.ID == "hero-island-entry" && r.intent.heroFeather == item {
+			r.intent.heroFeather = nil
+			consumed := e.inv[slot] != item || item.count() < before
+			r.intent.heroGate = r.script == nil && consumed
+			if consumed && route.To == 1000 {
+				r.intent.heroRescue = &residentHeroRescue{fare: r.nativeRouteFees[heroEntryFareKey]}
+			}
+		}
+		if plan.ID == marjuPlan && contact.Floor == 1300 && route.To == 1000 && w.buyMarjuShellFare(e) {
+			w.recordResidentTravel(e, "在萨村花 2000 石币备好贝壳换花的单人羽毛")
 		}
 		if observe && (e.inv[slot] != item || item.count() < before) {
 			w.recordResidentWorkflowTravel(e, plan, step, learnedWorkflowTravel{Entrance: entrance,
@@ -1074,12 +1315,17 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			e.aiActor.nextStep = e.aiActor.pacedStep
 		}
 		warp, ok := w.game.WarpAt(route.Floor, x, y)
-		if !ok || warp.ToFloor != route.To || warp.Free != "" {
+		if !ok || !w.waypointExit(e, warp, activityWalkGoal(plan.ID, route)) {
 			w.residentActivityBlocked(e, step, "原生入口不存在、落点改变或需要另行确认")
 			return false
 		}
 		goal := w.residentActivityWaypoint(e, step)
-		w.walkResidentWorkflowEntrance(e, plan, step, goal)
+		if goal.kuga || goal.love || goal.princess {
+			// Never teach a conditional portal as a reusable fixed shortcut.
+			w.walkAIResident(e, goal)
+		} else {
+			w.walkResidentWorkflowEntrance(e, plan, step, goal)
+		}
 		if w.now().Before(e.aiActor.nextStep) && !e.aiActor.nextStep.Equal(e.aiActor.pacedStep) {
 			if len(route.Checkpoints) > 0 {
 				// A retreat can bring the resident back to the same map with
@@ -1260,7 +1506,10 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			w.recordAIProfile(e.aiActor, "补给", "守关战前耐久不足，先撤回治疗")
 			return true
 		}
-		if w.prepareResidentGuardPets(e) {
+		if w.prepareResidentGuardPets(e) || r.script != nil && r.script.cavePets != nil && !r.script.cavePets.stillTravelling(e) {
+			return true
+		}
+		if w.mmGuardRation(e) {
 			return true
 		}
 		if dreamGuard(n) {
@@ -1296,6 +1545,20 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	r.nextPetQuest = w.now().Add(2 * time.Second)
 	result := e.captureResidentNPC()
 	result.handIn = residentActivityHandIn(e, plan, step)
+	if plan.ID == princessKidd {
+		result.handIn = princessCandidate(e)
+	}
+	if plan.ID == kugaVisitID {
+		visit, ok := w.kugaVisitAt(e)
+		if !ok || w.residentActivityNPC(visit.route()) != n {
+			e.residentNPC = nil
+			return false
+		}
+		result.kuga = &visit
+		if visit.event == 99 || visit.event == 102 {
+			result.handIn = residentKugaPet(e, visit.event == 102)
+		}
+	}
 	defer func() {
 		e.residentNPC = nil
 		e.window = nil
@@ -1335,7 +1598,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			}
 		}
 	}
-	if plan.ID == foobaPlan && route.Action == "exchange" && route.Keyword != "" {
+	if (plan.ID == foobaPlan || lovePlan(plan.ID)) && route.Action == "exchange" && route.Keyword != "" {
 		w.face(e, n)
 		w.exchangeTalk(e, n, route.Keyword)
 	} else if route.Action == "gate" && route.Keyword != "" {
@@ -1362,9 +1625,20 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			helper.aiActor.resident.brudeHelpUntil = time.Time{}
 		}
 	}
+	if plan.ID == "five-brothers" && step.DialogueEvent == 31 && e.floor == 31706 && e.eventDone(31) {
+		// The old decision predates the reward. Let the next ranking include it.
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+	}
+	if receipt := r.intent.heroRescue; receipt != nil && plan.ID == "hero-island-entry" && route.Action == "gate" && floor == 1000 &&
+		e.floor == plan.CompletionFloor && result.refused == "" && gold == e.char.Gold && receipt.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) {
+		receipt.landed = true
+	}
 	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
 		r.script.expectedActivityArrival = route.To
+	}
+	if result.refused == "" && e.fight != nil && r.activityReview != nil {
+		w.watchReviewedGuard(e, n, plan, step, assistRoutePoint{floor, x, y})
 	}
 	if canLearnGuard && result.refused == "" {
 		w.observeResidentGuardWin(e, n, plan, step, guardStep, trace)
@@ -1581,7 +1855,7 @@ func activityReply(step activities.Step, event int, win *npcWindow) int {
 
 func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWaypoint {
 	r, route := e.aiActor.resident, step.Target
-	exit := aiWaypoint{x: route.At[0], y: route.At[1], exitFloor: route.To}
+	exit := activityWalkGoal(step.PlanID, route)
 	if len(route.Checkpoints) == 0 {
 		return exit
 	}
@@ -1609,4 +1883,59 @@ func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWayp
 		r.activityWaypoint++
 	}
 	return points[r.activityWaypoint]
+}
+
+// Guidance only. Storage fees and consent remain with the normal shop.
+func (w *World) heroMaterialAdvice(e *entity, id int) string {
+	for _, it := range e.inv[:data.EquipSlots] {
+		if it != nil && it.ID == id {
+			return "。装备栏也会被收走，先卸下再清点，不要丢弃"
+		}
+	}
+	if w.countItem(e, id) == 0 {
+		return "。背包缺少材料，先核对寄存或补齐再继续"
+	}
+	if !poolable(w.game.Items[id]) {
+		return "。该材料无法寄放，暂停交付并保留多余材料，不要丢弃"
+	}
+	if len(parsePool(e.char.Pool)) >= itemPoolLimit(e) {
+		return "。寄放店已满，先暂停交付，保留多余材料，不要丢弃"
+	}
+	return "。请先到道具寄放店核对费用，寄存多余材料，背包只留一份再交。不能寄存就暂停，不要丢弃"
+}
+
+// The two native pet exchanges use bare DelItem, including equipment slots.
+func (w *World) singleHeroMaterial(e *entity, id int) bool {
+	for _, item := range e.inv[:data.EquipSlots] {
+		if item != nil && item.ID == id {
+			return false
+		}
+	}
+	return w.countItem(e, id) == 1
+}
+
+// A solo trip should use its personal ticket even when a group ticket
+// occupies an earlier slot. Keep the native fallback for other routes.
+func (w *World) activityFeatherName(e *entity, plan string, to int) string {
+	if e.party == nil {
+		fare := 0
+		switch {
+		case isResident(e) && plan == "forestry-permit" && to == 3000:
+			fare = 13063
+		case plan == shellFlowerPlan && to == 2000:
+			fare = 13062
+		case (plan == marjuPlan || plan == shellFlowerPlan) && to == 1000:
+			fare = 13061
+		case plan == yamPlan && to == 1400:
+			fare = 13070
+		case (plan == marjuPlan || plan == yamPlan) && to == 1300:
+			fare = 13072
+		}
+		if fare != 0 {
+			if i := residentFreightFeatherItemSlot(e, fare); i >= 0 && playerFeatherFits(e, w.itemDef(e.inv[i]), to) {
+				return fmt.Sprint(i - data.EquipSlots + 1)
+			}
+		}
+	}
+	return fmt.Sprintf("feather:%d", to)
 }

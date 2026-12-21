@@ -361,9 +361,9 @@ func (w *World) residentAreaXPPerFight(e *entity, area *data.EncountArea) float6
 func (w *World) residentAreaGain(e *entity, area *data.EncountArea) (rate, xph float64, source string) {
 	now := w.now()
 	sample := e.aiActor.resident.training.known[area.Index]
-	if sample.Spot != nil && sample.Floor == area.Floor && !sample.Avoid && abs(sample.Level-e.char.Level) < 3 &&
+	if sample.Spot != nil && sample.Base != nil && sample.Base.Pace > 0 && sample.Base.Pace == w.residentIdleSpeed(now) && sample.Floor == area.Floor && !sample.Avoid && abs(sample.Level-e.char.Level) < 3 &&
 		!sample.MeasuredAt.IsZero() && now.Sub(sample.MeasuredAt) < 6*time.Hour {
-		return sample.Score, sample.Spot.XPPerMinute * 60, "measured"
+		return sample.Base.Score, sample.Base.XPPerMinute * 60, "measured"
 	}
 	current := w.residentPracticeConditions(e)
 	var scores, xps float64
@@ -371,8 +371,8 @@ func (w *World) residentAreaGain(e *entity, area *data.EncountArea) (rate, xph f
 	for _, report := range w.aiActors.practiceReports[[2]int{area.Floor, area.Index}] {
 		if report.Author != e.aiActor.key && report.Sample.Spot != nil && now.Before(report.Sample.Until) &&
 			comparableResidentPractice(current, report.Sample) {
-			scores += report.Sample.Score
-			xps += report.Sample.Spot.XPPerMinute * 60
+			scores += report.Sample.Base.Score
+			xps += report.Sample.Base.XPPerMinute * 60
 			count++
 		}
 	}

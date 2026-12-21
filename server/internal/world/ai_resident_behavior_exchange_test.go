@@ -977,3 +977,71 @@ func TestResidentSpendBudgetFloorCoversTheCheapestPet(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentSpendChecksBattleReserve(t *testing.T) {
+	w, p, e, _ := residentExchangeFixture(t)
+	w.Do(func() {
+		e.char.Level, e.char.Charm = 80, 100
+		trainee := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[1], 60, 10), e.char.ID)
+		reserve := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[1], 70, 10), e.char.ID)
+		reserve.VariableAI, reserve.HP = 10000, w.petMaxHP(reserve)
+		e.pets.Battle, e.pets.Pets[0], e.pets.Pets[1] = 0, trainee, reserve
+		r := p.resident
+		r.training.points = 130
+		check := func(name string, want int) {
+			t.Helper()
+			if why, got := w.residentSpendTrigger(e); got != want || e.pets.Battle != 0 {
+				t.Errorf("%s: trigger %d (%s), want %d, battle %d", name, got, why, want, e.pets.Battle)
+			}
+		}
+		trainee.LimitLevel = trainee.Level + 5
+		check("still growing", spendTriggerWeakPet)
+		trainee.LimitLevel = trainee.Level
+		check("healthy reserve at level boundary", spendTriggerNone)
+		full := reserve.HP
+		reserve.HP = (full + 1) / 2
+		check("recoverable reserve", spendTriggerNone)
+		reserve.HP = full
+		r.stall.count = residentSpendStalls
+		for _, reason := range []string{residentVillageWait, residentTrainingRouteStall} {
+			r.stall.key.Kind = reason
+			check(reason, spendTriggerNone)
+		}
+		if w.stepResidentBehaviorSpend(e) || r.ledger.Spent != 0 || e.pets.Battle != 0 {
+			t.Error("spent or switched while raising trainee")
+		}
+		r.stall.key.Kind = "other"
+		check("other stall", spendTriggerStall)
+		r.stall.key.Kind = residentVillageWait
+		r.training.points = residentSpendSurplus
+		check("surplus while waiting", spendTriggerSurplus)
+		r.stall.count = 0
+		r.training.points = residentSpendSurplus
+		check("surplus", spendTriggerSurplus)
+		r.training.points = 130
+		e.pets.Ride = 1
+		check("ridden", spendTriggerWeakPet)
+		e.pets.Ride = -1
+		e.pets.Standby = 2
+		check("standby", spendTriggerWeakPet)
+		e.pets.Standby = 0
+		good := *reserve
+		for _, tc := range []struct {
+			name   string
+			change func(*Pet)
+		}{
+			{"low level", func(p *Pet) { p.Level-- }},
+			{"low HP", func(p *Pet) { p.HP = 1 }},
+			{"low loyalty", func(p *Pet) { p.VariableAI = -10000 }},
+			{"away", func(p *Pet) { p.Away = true }},
+			{"commission", func(p *Pet) { p.CommissionID = 1 }},
+		} {
+			*reserve = good
+			tc.change(reserve)
+			check(tc.name, spendTriggerWeakPet)
+		}
+		*reserve = good
+		e.pets.Pets[0] = nil
+		check("no active pet", spendTriggerNoPet)
+	})
+}

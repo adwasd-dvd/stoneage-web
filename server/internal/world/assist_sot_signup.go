@@ -35,7 +35,7 @@ func (w *World) residentSOTDeparture(e *entity) bool {
 		return false
 	}
 	if b == 0 {
-		if w.sotFeather(e, sotFlights[[2]int{0, 13}]) < 0 || w.sotWellGate(e) == nil {
+		if w.sotWellGate(e) == nil || (w.sotFeather(e, sotFlights[[2]int{0, 13}]) < 0 && !w.northCReserve(e)) {
 			return false
 		}
 		for step := 2; step <= 12; step++ {
@@ -149,7 +149,7 @@ const sotHomeExit = sotPrefix + "D-home-exit"
 
 func (w *World) residentSOTHomeExit(e *entity, step int) (aiWaypoint, bool) {
 	r := e.aiActor.resident
-	if e.floor != fishingElderHouse || r.circuit.homeFloor != fishingElderHouse || w.aiActors.activeScriptTrials >= 6 || r.scriptCheckpoint != nil || step != 12 && step != 13 {
+	if e.floor != fishingElderHouse || r.circuit.homeFloor != fishingElderHouse || w.aiActors.activeScriptTrials >= 6 || r.scriptCheckpoint != nil || step != 11 && step != 12 && step != 13 {
 		return aiWaypoint{}, false
 	}
 	id := sotDMarinaFinal
@@ -159,7 +159,11 @@ func (w *World) residentSOTHomeExit(e *entity, step int) (aiWaypoint, bool) {
 		}
 		id = sotDPrizeVillage
 	}
-	if !w.sotFinalReady(id) || w.aiActors.scripts[id] != w.importedAssistRoutes[id].program {
+	if step == 11 {
+		if !w.sotGuardReturnReady(e) {
+			return aiWaypoint{}, false
+		}
+	} else if !w.sotFinalReady(id) || w.aiActors.scripts[id] != w.importedAssistRoutes[id].program {
 		return aiWaypoint{}, false
 	}
 	for _, door := range fishingCircuit.leaveHome {

@@ -137,7 +137,18 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			run.returnedHome = true
 			return native()
 		case "0", "2", "重登", "原地":
-			// Refresh sees the same live native state.
+			if w.requestResidentReentry(e) {
+				return true
+			}
+			// Retry in place. Backtracking could repeat a paid interaction.
+			// Temporary login restrictions must not start the checkpoint block window.
+			blocked := run.blockedAt
+			fail("当前状态不宜原地重登")
+			if e.aiActor.resident.script == run {
+				run.blockedAt = blocked
+			}
+			run.backtrack = false
+			return true
 		default:
 			return fail("客户端断线命令未映射")
 		}
@@ -153,6 +164,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				continue
 			}
 			floor, x, y := e.floor, e.x, e.y
+			if id == "five-brothers" && e.floor == 31706 && e.eventDone(31) && w.nativeActivityComplete(e, plan) && w.canDepartBrothers(e) {
+				run.advance()
+				return false
+			}
 			if w.pursueResidentActivity(e, id) {
 				if e.floor != floor || e.x != x || e.y != y || e.fight != nil {
 					run.stagnant = 0
@@ -266,6 +281,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		if b := sceneryBattleFor(run.script.ID); op == "walkpos" && b != nil {
 			point, _ := scriptPoint(a)
 			if guard := b.guard(w, e, point); guard != nil {
+				if b == kinzoBattle && !run.bridgeAttempted && run.casualtyCost == 0 && w.switchKinzoAtGuard(e, guard, run.script) {
+					return true
+				}
 				if run.casualtyCost > 0 || !b.challenge(w, e, guard, &run.bridgeAttempted) {
 					w.finishResidentScript(e, b.wait, false)
 				}
@@ -315,6 +333,12 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail("尚未映射的辅助工具设置")
 		}
 	case "w", "talk":
+		if s, ok := mmHunts[run.script.ID]; ok && !s.confirm(w, e, false) {
+			return fail("灵石猎场守人已变化")
+		}
+		if to := mmFlightFloor(run.script.ID); to != 0 && (e.floor != 5540 || e.x != 500 || e.y != 647 || w.mmFlightBlock(e, run.script.ID) != "") {
+			return fail("飞龙场入口或通行条件已变化")
+		}
 		return w.runResidentNPCAction(e, run, "当前位置没有唯一可交谈的原生 NPC", func() bool {
 			return w.residentScriptTalk(e, op, a)
 		}, native, fail)
@@ -323,7 +347,13 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return w.residentScriptKeyword(e, scriptArg(a, 0))
 		}, native, fail)
 	case "button":
+		if s, ok := mmHunts[run.script.ID]; ok && !s.confirm(w, e, true) {
+			return fail("灵石猎场守人窗口已变化")
+		}
 		label := scriptArg(a, 0)
+		if to := mmFlightFloor(run.script.ID); to != 0 && !w.mmFlightConfirm(e, w.mmFlightGate(), to) {
+			return fail("请核对飞龙场通行窗口")
+		}
 		if label == "任务日志" {
 			break // Native task conditions read the real journal directly.
 		}
@@ -348,12 +378,27 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail(reason)
 		})
 	case "useitem":
+		flight := w.takeLedgerFlight(e, run, scriptArg(a, 0))
 		itemID, before := w.residentSupplyStepItem(e, run, scriptArg(a, 0))
-		if !w.residentScriptUseItem(e, a) {
+		use := func() bool {
+			if !w.residentScriptUseItem(e, a) {
+				return false
+			}
+			w.settleResidentSupplyStep(e, run, itemID, before)
+			native()
+			w.confirmLedgerFlight(e, run, flight)
+			return true
+		}
+		if fordMountSource(run.entryID) != "" && run.script.ID == run.entryID && scriptArg(a, 0) == "feather:5000" {
+			if !w.settleMountFlight(e, use) {
+				return fail("福村羽毛无法使用")
+			}
+			return true
+		}
+		if !use() {
 			return fail("找不到道具，或其用途需要单独核对")
 		}
-		w.settleResidentSupplyStep(e, run, itemID, before)
-		return native()
+		return true
 	case "chpet":
 		if !w.residentScriptChangePet(e, run, a) {
 			return fail("宠物不存在或尚未满足出战、骑乘条件")
@@ -462,7 +507,7 @@ func (w *World) residentScriptCondition(e *entity, run *residentScriptRun, op st
 		}
 		actual, compare, want, target = a[0], a[1], a[2], a[3]
 		if op != "if" {
-			actual = w.residentScriptInventoryValue(e, op == "ifpet", actual, want)
+			return w.scriptInventoryCondition(e, run, op == "ifpet", false, actual, compare, want, target)
 		} else if strings.HasPrefix(actual, "@") {
 			return false, "", false
 		}
@@ -542,7 +587,7 @@ func (w *World) residentScriptCondition(e *entity, run *residentScriptRun, op st
 				return false, "", false
 			}
 		case "道具", "宠物":
-			actual = w.residentScriptInventoryValue(e, a[0] == "宠物", a[1], want)
+			return w.scriptInventoryCondition(e, run, a[0] == "宠物", true, a[1], compare, want, target)
 		case "对话":
 			return scriptDialogMatches(e.window, want, a[1]) == (compare != "!="), target, compare == "=" || compare == "!=" || strings.EqualFold(compare, "LIKE")
 		case "任务":

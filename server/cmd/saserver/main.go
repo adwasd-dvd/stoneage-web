@@ -162,6 +162,11 @@ func main() {
 		} else {
 			log.Info("镶宝石训练师已核对", "restored", restored)
 		}
+		if restored, err := game.RestoreSpecialTrainers(cfg.FishingAreaData); err != nil {
+			log.Warn("特殊宠技训练师未补回", "err", err)
+		} else {
+			log.Info("特殊宠技训练师已核对", "added", restored)
+		}
 		if restored, err := game.RestoreQuestChainSources(cfg.FishingAreaData); err != nil {
 			log.Warn("未能从参考包补回任务链来源", "err", err)
 		} else {
@@ -234,6 +239,8 @@ func main() {
 			}
 		}
 		actorBrain = dialogues[0].NewActorBrain()
+		actorBrain.LoadMarefiaGuide(game.PetTalk)
+		actorBrain.LoadMaterialGuide(game)
 		if enableAIPlayers {
 			for i, key := range []string{"STONEAGE_AI_RESIDENT_GUIDE", "STONEAGE_AI_RESIDENT_SCRIPT_GUIDE"} {
 				path := os.Getenv(key)
@@ -312,6 +319,21 @@ func main() {
 				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
+					if os.Getenv("STONEAGE_AI_MM_CAMPAIGN") == "1" {
+						w.EnableMMTrainingCampaign()
+						if os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") == "1" {
+							w.EnableMMBlessingResidue()
+							if os.Getenv("STONEAGE_AI_MM_TRIAL_BATCH") == "12" {
+								w.EnableMMTrialBatch()
+							}
+						}
+						if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
+							w.EnableMMSurplusCleanup()
+						}
+						if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
+							w.EnableMMRejectedNecklaceCleanup()
+						}
+					}
 				}
 				if value := os.Getenv("STONEAGE_AI_WAIT_CAP_MINUTES"); value != "" {
 					remedy, alternative, model, err := parseResidentWaitCap(value)
@@ -386,6 +408,7 @@ func main() {
 	go func() { wg.Wait(); close(worldDone) }()
 
 	mux := http.NewServeMux()
+	registerPublicGuide(mux, game)
 	// GM 账号：还没注册的名字提醒一下（注册时会保留给管理员，别人注册不走）；对外监听时再提醒一次
 	for name := range gms {
 		if ok, err := db.AccountExists(ctx, name); err == nil && !ok {

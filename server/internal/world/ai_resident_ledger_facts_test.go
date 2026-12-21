@@ -105,7 +105,7 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 					}
 					return
 				}
-				if !acted || e.char.Gold != before || w.contractItemCount(e, want) != 0 {
+				if !acted || w.aiActors.workLedgerStats.Model.DispatchByAction != (ledgerDispatchActions{Buy: 1}) || e.char.Gold != before || w.contractItemCount(e, want) != 0 {
 					t.Fatal("dispatch must only start the native supply task")
 				}
 				switch scenario {
@@ -204,6 +204,40 @@ func TestResidentLedgerPlanningGoldGap(t *testing.T) {
 			if facts.Encounters != enabled || len(facts.GoldGaps) != 1 || facts.GoldGaps[0].Forage != enabled {
 				t.Fatalf("encounters=%t, gold gap=%+v", enabled, facts.GoldGaps)
 			}
+		}
+	})
+}
+
+func TestResidentGoldGapMatchesLedgerAndPlanner(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, p := ledgerResident(t, w, "on")
+		e.char.Gold = 1000
+		w.observeResidentWorkLedger(e)
+		w.noteResidentWorkSkip(e, p, &scriptShortfall{Kind: shortfallGold, Need: 7500})
+		l := e.aiActor.resident.workLedger
+		for _, cash := range []int{1000, 7499, 7500, 7600, 0} {
+			e.char.Gold = cash
+			brief := w.residentWorkLedgerBrief(e)
+			state := w.residentDecisionState(e)
+			facts, _ := w.residentLedgerPlanFacts(e, l, w.residentLedgerPlanRanking(e, state), state)
+			if cash >= 7500 {
+				if len(brief.Blocked) != 0 || len(facts.GoldGaps) != 0 {
+					t.Fatal("already funded gap in snapshot")
+				}
+			} else {
+				if len(brief.Blocked) != 1 || len(facts.GoldGaps) != 1 {
+					t.Fatalf("missing gap at %d", cash)
+				}
+				b, g := brief.Blocked[0], facts.GoldGaps[0]
+				if b.GoldTarget != 7500 || g.Need != 7500 || b.GoldShortfall != 7500-cash || g.Shortfall != 7500-cash {
+					t.Fatalf("cash %d brief %+v facts %+v", cash, b, g)
+				}
+			}
+		}
+		l.Blocked[0].NeedGold = 0
+		if blocks := w.residentWorkLedgerBrief(e).Blocked; len(blocks) != 1 || blocks[0].GoldTarget != 0 || blocks[0].GoldShortfall != 0 {
+			t.Fatalf("unknown target: %+v", blocks)
 		}
 	})
 }

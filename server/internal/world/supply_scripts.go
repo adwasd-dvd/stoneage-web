@@ -29,10 +29,13 @@ const (
 	supplyFeather                           // the village's own return feather
 	supplyItem                              // one named item asked for by the gap-fill path
 	supplySell                              // sell bag junk at the shop until enough bag slots are free (#636, #635)
+	supplyCamp                              // resident-only field medicine for a supervised mount trip
 )
 
 func (c supplyCategory) label() string {
 	switch c {
+	case supplyCamp:
+		return "练宠回复药"
 	case supplyGear:
 		return "装备"
 	case supplyEnergy:
@@ -67,6 +70,9 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
+	campPet        *Pet
+	stockProgram   *activities.Script
+	ledgerOrder    *residentLedgerSupplyQuote
 	heroEntryFare  bool
 	freightResume  *residentWorkResume
 	freightReceipt *residentWorkResume // observation only, never authorizes a purchase
@@ -478,6 +484,16 @@ func (w *World) supplyLineCount(e *entity, c *aiResidentCircuit, line supplyLine
 	case price != line.good.price:
 		return 0, fmt.Sprintf("%s的报价从 %d 变为 %d 石币，需要重新确认", name, line.good.price, price)
 	}
+	if line.category == supplyCamp {
+		if line.campPet == nil || w.campSupplyPet(e, false) != line.campPet {
+			return 0, ""
+		}
+		o := w.campSupplyOffer(e, line.campPet)
+		if o.shop != line.shop || o.good.def.ID != line.good.def.ID {
+			return 0, ""
+		}
+		return min(left, o.count), ""
+	}
 	if line.category == supplyItem {
 		return min(left, line.need-w.contractItemCount(e, line.item)), ""
 	}
@@ -497,6 +513,11 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	care := task.care
 	s, c := care.supply, care.circuit
 	if s.next >= len(s.lines) {
+		if len(s.lines) == 1 && s.lines[0].category == supplyCamp && c != nil && e.floor == c.clinicFloor {
+			goal := c.leaveClinic[care.side]
+			w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, Action: "buy"}, goal)
+			return
+		}
 		if w.stepAssistHelpReturn(e, task) {
 			return
 		}
@@ -550,6 +571,29 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	if !counter.reached(e.x, e.y) {
 		task.sendStatus(e, "running", "走到"+line.shop.name+"的柜台", false)
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{line.shop.x, line.shop.y}, Action: "buy"}, counter)
+		return
+	}
+	// The script-help decision may precede a walk to the counter.
+	helpFill := task.after != nil && task.after.help != nil
+	if helpFill && task.after.help.plan.ForumFeatherUse != "" {
+		plan := task.after.help.plan
+		var live assistHelpFacts
+		if !w.nativeTravelKnowledge(&live, e, *line, plan.Need, plan.Have) || plan.TravelQuote == nil || *live.TravelQuote != *plan.TravelQuote || live.featherHistory != plan.featherHistory {
+			w.finishPlayerAssistTask(e, "stopped", "羽毛报价或论坛复验已变化，请重新核对")
+			return
+		}
+	}
+	// A seat can fill during the walk from the house to the shop.
+	if line.heroEntryFare && isResident(e) && w.heroEntrySlotBlocked(e) {
+		w.finishPlayerAssistTask(e, "stopped", "上次入岛后任务名额已满，等有空位再买羽毛")
+		return
+	}
+	if line.stockProgram != nil && !w.validStockPurchase(e, line.stockProgram, s.lines[s.next:]) {
+		w.finishPlayerAssistTask(e, "stopped", "原任务、空位或可用资金已变化，停止补购")
+		return
+	}
+	if line.ledgerOrder != nil && !w.validLedgerCheckout(e, *line) {
+		w.finishPlayerAssistTask(e, "stopped", "原步骤或补给条件已变化，停止购买")
 		return
 	}
 	if res := line.freightResume; res != nil {
@@ -608,7 +652,16 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	spent := gold - e.char.Gold
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {
-		e.aiActor.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
+		r := e.aiActor.resident
+		r.paidHeroFare(w.now().Add(20 * time.Minute))
+		// A script can check out through shared supply instead of the street counter.
+		bid := residentSelectedBid(r.intent)
+		if count == 1 && bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID &&
+			w.residentQuestFeatherCount(e, "feather:1000") == 1 {
+			if _, item := w.residentScriptNamedItem(e, "feather:1000"); item != nil && item.ID == line.good.def.ID && !item.QuestReward {
+				r.intent.heroFeather = item
+			}
+		}
 	}
 	line.bought += count
 	task.goldRemaining -= spent
@@ -631,7 +684,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			next = &supplyLine{category: line.category, shop: offer.shop, good: offer.good, count: offer.count}
 		}
 	}
-	if line.category != supplyItem || line.bought >= line.count {
+	// A script-help checkout settles this line even if the need shrank.
+	// Recheck any new shortage on return, without spending the difference.
+	if helpFill || line.category != supplyItem || line.bought >= line.count {
 		advance()
 	}
 	if next != nil {

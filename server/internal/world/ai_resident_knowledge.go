@@ -97,7 +97,14 @@ type residentPracticeReport struct {
 	Sample residentTrainingSample
 }
 
+func (s residentTrainingSample) shareablePractice() bool {
+	return s.Shared && s.Spot != nil && s.Base != nil && s.Base.Pace > 0 && s.Base.XPPerMinute > 0 && s.Base.Score > 0
+}
+
 func comparableResidentPractice(a, b residentTrainingSample) bool {
+	if a.Base == nil || !b.shareablePractice() || a.Base.Pace != b.Base.Pace {
+		return false
+	}
 	if a.Spot != nil && b.Spot != nil && (a.Spot.Fast != b.Spot.Fast || a.Spot.PartySize != b.Spot.PartySize) {
 		return false
 	}
@@ -125,6 +132,9 @@ func (w *World) awardResidentKnowledgeWithPeer(e *entity, key, detail, peer stri
 }
 
 func (w *World) shareResidentPractice(e *entity, area int, sample residentTrainingSample) {
+	if !sample.shareablePractice() {
+		return
+	}
 	// Key by the floor the sample was measured on: a window can settle
 	// after the resident has left it (#525).
 	floor := sample.Floor
@@ -147,7 +157,7 @@ func (w *World) shareResidentPractice(e *entity, area int, sample residentTraini
 	for _, report := range reports {
 		if report.Author == e.aiActor.key || report.Sample.Spot == nil || sample.Spot == nil ||
 			!now.Before(report.Sample.Until) || !comparableResidentPractice(sample, report.Sample) ||
-			min(sample.Score, report.Sample.Score)*2 < max(sample.Score, report.Sample.Score) {
+			min(sample.Base.Score, report.Sample.Base.Score)*2 < max(sample.Base.Score, report.Sample.Base.Score) {
 			continue
 		}
 		receipt := fmt.Sprintf("练级:%d:%d:%t", floor, area, sample.Team)
@@ -186,7 +196,7 @@ func (w *World) residentPracticeAdvice(e *entity, area int) (float64, bool) {
 	current := w.residentPracticeConditions(e)
 	for _, report := range w.aiActors.practiceReports[[2]int{e.floor, area}] {
 		if report.Author != e.aiActor.key && now.Before(report.Sample.Until) && comparableResidentPractice(current, report.Sample) {
-			total += report.Sample.Score
+			total += report.Sample.Base.Score
 			count++
 		}
 	}
@@ -199,6 +209,7 @@ func (w *World) residentPracticeConditions(e *entity) residentTrainingSample {
 	if e.isLeader() {
 		size = len(w.battleMembers(e))
 	}
-	return residentTrainingSample{Level: e.char.Level, Team: size > 1, MaxHP: hp,
-		Spot: &residentPracticeSpot{PartySize: size, Fast: w.residentIdleSpeed(w.now()) > 1}}
+	pace := w.residentIdleSpeed(w.now())
+	return residentTrainingSample{Level: e.char.Level, Team: size > 1, MaxHP: hp, Base: &residentPracticeBase{Pace: pace},
+		Spot: &residentPracticeSpot{PartySize: size, Fast: pace > 1}}
 }

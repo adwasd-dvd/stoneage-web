@@ -42,7 +42,7 @@ func (w *World) residentBBSPartySize(e *entity) int {
 // post reports for one encounter area, bounded like a resident's own sample.
 func (w *World) residentBBSEstimate(e *entity, floor, area int) (float64, int, bool) {
 	post, ok := w.residentBBSTrainingIntel(e, floor, area)
-	if !ok {
+	if !ok || post.disputedTrainingGain(e.aiActor.key) {
 		return 0, 0, false
 	}
 	return min(6, max(-5, post.Training.Score)), post.ID, true
@@ -102,7 +102,7 @@ func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
 		r.bbsCandidates[key] = c
 		return
 	}
-	if window.party == 0 || !window.unsafe && window.minutes < 1 {
+	if window.party == 0 || window.baseXP <= 0 || window.battles <= 0 || !window.unsafe && window.minutes < 1 {
 		return // no single measured spot yet, not even for a failure; wait
 	}
 	c.closed = true
@@ -113,10 +113,14 @@ func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
 	w.recordResidentBBSAdoption(e, c.post, window)
 }
 
-// residentOwnRouteSample reports whether the resident's own measurement of a
-// route destination is fresh and comparable, so a post is not needed.
-func residentOwnRouteSample(e *entity, sample residentTrainingSample, now time.Time) bool {
-	return now.Before(sample.Until) && abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil)
+// A missing or incompatible baseline is unknown, not a measured loss.
+// Actual nonpositive results still discourage paying for the same trip.
+func (s residentTrainingSample) usableRouteScore(pace int) bool {
+	return s.Score <= 0 || (s.Base != nil && s.Base.Pace > 0 && s.Base.Pace == pace)
+}
+
+func (w *World) residentOwnRouteSample(e *entity, sample residentTrainingSample, now time.Time) bool {
+	return sample.usableRouteScore(w.residentIdleSpeed(now)) && now.Before(sample.Until) && abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil)
 }
 
 // noteResidentBBSRouteChoice links an executed native route to the post that
@@ -124,7 +128,7 @@ func residentOwnRouteSample(e *entity, sample residentTrainingSample, now time.T
 func (w *World) noteResidentBBSRouteChoice(e *entity, d residentTrainingDestination) {
 	floor, area := d.script.Destination.Floor, d.script.Destination.Encounter
 	if _, post, ok := w.residentBBSEstimate(e, floor, area); ok &&
-		!residentOwnRouteSample(e, e.aiActor.resident.training.known[area], w.now()) {
+		!w.residentOwnRouteSample(e, e.aiActor.resident.training.known[area], w.now()) {
 		w.markResidentBBSCandidate(e, floor, area, post)
 	}
 }

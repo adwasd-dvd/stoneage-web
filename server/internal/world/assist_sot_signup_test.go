@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/store"
 )
 
@@ -21,13 +22,33 @@ func TestSOTTrained(t *testing.T) {
 		t.Run(strconv.Itoa(b), func(t *testing.T) { checkSOTSignupTrip(t, b, []string{"trained"}) })
 	}
 }
+
+// These native starter rolls left the solo resident without field treatment
+// after the D11 guard. Keep the independent random growth sample above.
+func TestSOTTrainedGuard(t *testing.T) {
+	for _, seed := range []uint64{6, 9, 10, 18, 36, 47} {
+		t.Run(strconv.Itoa(int(seed)), func(t *testing.T) { checkSOTSignupTripAt(t, 1, []string{"trained"}, 0, seed) })
+	}
+}
+
+func TestNorthCResident(t *testing.T) {
+	for _, home := range []int{2006, 7407, 7119, 7203, 7305} {
+		t.Run(strconv.Itoa(home), func(t *testing.T) { checkSOTSignupTripAt(t, 0, []string{"north", "northHeld"}, home) })
+	}
+}
+func TestNorthDResident(t *testing.T) { checkSOTSignupTrip(t, 1, []string{"north"}) }
+func TestSOTReturnD11(t *testing.T)   { checkSOTSignupTrip(t, 1, []string{"emergency", "home", "drift"}) }
 func TestSOTDRegistration(t *testing.T) {
-	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
+	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth", "clinic", "pet-care", "hero-care"})
 }
 func TestSOTCRegistration(t *testing.T) {
 	checkSOTSignupTrip(t, 0, []string{"flight", "walk", "wild", "growth", "reload", "katan", "sa"})
 }
 func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
+	t.Helper()
+	checkSOTSignupTripAt(t, branch, modes, 0)
+}
+func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int, seeds ...uint64) {
 	t.Helper()
 	prizeID := [...]string{sotPrefix + "C-13", sotPrefix + "D-13"}[branch]
 
@@ -66,6 +87,12 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				}
 				w.EnableAIResidentExpeditions()
 				e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 33, 57)
+				if len(seeds) > 0 {
+					bd := w.game.Battle
+					enemy := bd.Enemies[e.aiActor.starterPet]
+					spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}
+					e.pets.Pets[e.pets.Battle] = petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, rand.New(rand.NewPCG(2429, seeds[0]))), e.char.ID)
+				}
 				pet := w.petAt(e, e.pets.Battle)
 				if pet == nil {
 					t.Fatal("starter")
@@ -96,12 +123,46 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			e.char.Gold = 50000
 			e.setEventDone(4)
 			items := []int{13061, 13041, 13042}
-			if mode == "shop" {
+			if mode == "north" || mode == "northHeld" {
+				items = []int{13041, 13042, 2448, 2474, 2415, abuWater}
+				for _, n := range []int{2, 5, 9, 13, 38} {
+					e.setEventDone(n)
+				}
+			} else if mode == "shop" {
 				items = []int{13041, 13042}
 			} else if mode != "walk" {
 				items = append(items, 13070, 13070, 13072, 13062)
 			}
-			if branch == 0 {
+			dragonItem := 0
+			if branch == 0 && (mode == "north" || mode == "northHeld") {
+				e.char.Hometown, e.char.Elder, e.char.SavePoints = 1, -1, 3
+				if home != 2006 {
+					for i, h := range g.Elders {
+						if h.Floor == home {
+							e.char.Elder = i
+							break
+						}
+					}
+				}
+				if w.elderPos(e).Floor != home {
+					t.Fatal("home", w.elderPos(e))
+				}
+				northDragonHandIn(t, w, e)
+				if t.Failed() {
+					return
+				}
+				for _, d := range dragonRewards {
+					if w.hasItem(e, d.item) {
+						dragonItem = d.item
+					}
+				}
+				if dragonItem == 0 {
+					t.Fatal("no dragon reward")
+				}
+				if mode == "northHeld" {
+					items = append(items, 13061)
+				}
+			} else if branch == 0 {
 				e.setEventDone(17)
 				items = []int{13061, 13041, 13042}
 				if mode == "flight" || mode == "reload" || mode == "trained" {
@@ -115,11 +176,14 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			if mode == "wild" {
 				w.Rules.EncounterRate = 1
 			}
-			if mode == "growth" {
+			if mode == "growth" || mode == "clinic" || mode == "pet-care" || mode == "hero-care" {
 				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 140, 62, 90, 70
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
 				pet.Vital, pet.Str, pet.Dex = 9000, 13000, 7000
+				if mode == "hero-care" || mode == "pet-care" {
+					items = append(items, 1507, 1507)
+				}
 				pet.HP = w.petMaxHP(pet)
 			}
 			for _, id := range items {
@@ -132,10 +196,59 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			} else if mode == "flight" && branch == 0 {
 				checkSOTCRegistration(t, w, e)
 			}
+			if mode == "north" || mode == "northHeld" {
+				w.placeOnFloor(e, 10007, 37, 24, 0)
+				r.abuVisit = abuPurchased
+				if !walkAbu(t, w, e, abuToMarina) {
+					t.Fatal("marina")
+				}
+				now = w.now()
+				w.now = func() time.Time { return now }
+				if branch == 1 {
+					checkNorthSignupGuards(t, w, e)
+				} else if mode == "north" {
+					gold := e.char.Gold
+					e.char.Gold = w.residentProtectedGold(e) + 1999
+					if a, v := w.residentSOT(e); a.ID == sotApproachQuest || v > 0 {
+						t.Fatal("insufficient reserve", a.ID, v)
+					}
+					e.char.Gold = gold
+				}
+				if a, v := w.residentSOT(e); v <= 0 || a.ID != sotApproachQuest {
+					t.Fatal("no signup trip", a.ID, v)
+				}
+			}
+			approached := false
 			last := ""
 			stage := 0
+			if mode == "home" || mode == "drift" {
+				w.addItem(e.inv, w.newItem(g.Items[2585]))
+				if mode == "drift" {
+					w.placeOnFloor(e, 10007, 26, 35, 0)
+				} else {
+					w.placeOnFloor(e, 2006, 19, 19, 0)
+				}
+				stage = 11
+				r.defeats = 1
+				if _, v := w.residentSOT(e); v > 0 {
+					t.Fatal("after defeat")
+				}
+				r.defeats = 0
+				if mode == "home" {
+					saved := r.scriptExperience
+					r.scriptExperience = map[string]residentScriptExperience{sotDReturnGate: {Until: now.Add(time.Hour)}}
+					if _, v := w.residentSOT(e); v > 0 {
+						t.Fatal("clinic loop")
+					}
+					r.scriptExperience = saved
+				}
+				if w.sotDWalkStart(e, sotDThieves) {
+					t.Fatal("bypass")
+				}
+			}
+			wins := 0
 			wild := 0
-			clinic := false
+			clinic, fieldCare := false, false
 			freePetCare := false
 			abuSpend := 0
 			reloaded := map[int]bool{}
@@ -158,9 +271,31 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					if e.fight.room.npc == nil {
 						wild++
 					}
+					if len(seeds) > 0 && stage == 11 && sotGuardian(e.fight.room.npc) {
+						checkSOTFinisher(t, w, e)
+					}
 					resolveSOTFight(w, e, true)
 					if e.fight != nil || r.defeats > 0 {
 						t.Fatal("battle")
+					}
+					// Real damage varies with the starting pet. Seed additional
+					// injuries only after native victory, never change the fight.
+					if sotVictoryLanding(e) && stage == 11 {
+						hp, _ := w.maxHPMP(e)
+						wins++
+						switch mode {
+						case "emergency":
+							if wins == 1 {
+								e.char.HP = hp * 7 / 100
+							}
+						case "clinic":
+							e.char.HP = min(e.char.HP, hp*75/100)
+						case "hero-care":
+							e.char.HP = min(e.char.HP, hp*60/100)
+						case "pet-care":
+							pet := w.petAt(e, e.pets.Battle)
+							pet.HP = min(pet.HP, w.petMaxHP(pet)*60/100)
+						}
 					}
 				}
 				if a := e.assistTask; a != nil {
@@ -203,7 +338,14 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 								t.Fatal("spent party feather")
 							}
 						}
-						if branch == 1 && mode == "growth" && !clinic {
+						if (mode == "hero-care" || mode == "pet-care") && !fieldCare {
+							t.Fatal("no field treatment at D11 landing")
+						}
+
+						if mode == "home" && (wins != 1 || !reloaded[11] || p.entity.char.Gold != 46000) || mode == "drift" && (wins != 0 || p.entity.char.Gold != 46000) || mode == "emergency" && (!clinic || wins != 2 || p.entity.char.Gold != 39955) {
+							t.Fatal("wins", wins, clinic)
+						}
+						if branch == 1 && mode == "clinic" && !clinic {
 							t.Fatal("clinic not exercised")
 						}
 						if mode == "reload" && (!reloaded[2] || !reloaded[11] || !reloaded[10402] || !reloaded[9] || !reloaded[13]) {
@@ -214,6 +356,12 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 								t.Fatal("missed ninth detour checkpoint")
 							}
 							want, hotel, katan := 50000, 0, 0
+							if mode == "north" {
+								want -= 2000
+							}
+							if dragonItem != 0 && (!approached || !nw.hasItem(p.entity, dragonItem) || !nw.hasItem(p.entity, 2448) || !nw.hasItem(p.entity, 2415)) {
+								t.Fatal("C lost reward")
+							}
 							switch mode {
 							case "flight", "trained", "reload":
 								want, hotel = 48000-abuSpend, 1
@@ -225,6 +373,9 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 							}
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
 							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
+						}
+						if branch == 1 && mode == "north" && (!approached || p.entity.char.Gold != 40000 || !w.hasItem(p.entity, 2448) || !w.hasItem(p.entity, 2415)) {
+							t.Fatal("north award", p.entity.char.Gold)
 						}
 						t.Logf("wild=%d", wild)
 						return
@@ -242,7 +393,15 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				if audit {
 					bag = *e.inv
 				}
+				checkCare := (mode == "hero-care" || mode == "pet-care") && sotVictoryLanding(e) && w.belowEncounterHP(e, 65)
+				doses := w.countItem(e, 1507)
 				w.stepAIResident(e)
+				if checkCare && w.countItem(e, 1507) < doses {
+					if !sotVictoryLanding(e) || w.countItem(e, 1507) != doses-1 {
+						t.Fatal("moved or spent extra medicine during care")
+					}
+					fieldCare = true
+				}
 				if audit && before > e.char.Gold {
 					spent := before - e.char.Gold
 					if !checkSOTAbuSpend(w, e, bag, spent) {
@@ -270,7 +429,13 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				walk := (stage == 2 || stage == 11) && id == sotCWalks[stage] && (e.floor == 100 || landing)
 				detour := stage == 9 && e.floor == 100 && (id == sotCSa || id == sotCKatan)
 				walk = walk || detour
-				if !reloaded[key] && (mode == "reload" && (flight || walk) || detour) {
+				back := mode == "home" && id == sotDReturnGate && e.floor == 10003
+				if !reloaded[key] && (back || mode == "reload" && (flight || walk) || detour) {
+					if back {
+						if r.script == nil || w.questKnowledgeFor(e, r.script.questGuideID()) == nil {
+							t.Fatal("no resident guide")
+						}
+					}
 					if !landing && !flight {
 						w.saveAIActor(e)
 					}
@@ -289,12 +454,19 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					}
 					p := w.aiActors.profiles[aiCompanionProfiles]
 					cp := p.resident.scriptCheckpoint
-					if walk && (cp == nil || cp.Program != id || cp.Floor != e.floor) {
-						t.Fatalf("no C%d checkpoint", stage)
+					if (walk || back) && (cp == nil || cp.Program != id || cp.Floor != e.floor) {
+						t.Fatalf("no station %d checkpoint", stage)
 					}
 					w.startAIResident(p)
 					e = p.entity
 					r = p.resident
+					if back {
+						if e == nil || !w.sotDWalkAllowed(e, id) || countItem(e, 2585) != 1 {
+							t.Fatal("lost return stone")
+						}
+						reloaded[key] = true
+						continue
+					}
 					if e == nil || !sotCHolds(e, stage) {
 						t.Fatal("reload lost stone")
 					}
@@ -306,10 +478,13 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					reloaded[key] = true
 					continue
 				}
+				if id == sotApproach {
+					approached = true
+				}
 				if id != "" && id != last {
 					t.Logf("step=%d stage=%d floor=%d at=%d,%d coins=%d %s", i, n, e.floor, e.x, e.y, e.char.Gold, id)
 					last = id
-					if !slices.Contains(sotCWalks[:], id) && id != sotCSa && id != sotCKatan && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
+					if id != sotApproach && !slices.Contains(sotCWalks[:], id) && id != sotCSa && id != sotCKatan && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
 						break
 					}
 				}
@@ -535,4 +710,34 @@ func checkSOTAbuSpend(w *World, e *entity, bag inventory, spent int) bool {
 		}
 	}
 	return false
+}
+
+func checkSOTFinisher(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	guarded := false
+	for turns := 0; turns < 100 && e.fight != nil; turns++ {
+		ft := e.fight
+		w.aiBattleCommands(e)
+		if ft.cmd != nil && ft.cmd.Kind == battle.Guard && ft.petCmd != nil && ft.petCmd.Kind == battle.Attack {
+			target := ft.petCmd.Target
+			if target >= 0 && w.guardSOTFinisher(e, ft, target) {
+				guarded = true
+				slot := w.addItem(e.inv, w.newItem(w.game.Items[1507]))
+				if slot < 0 || w.guardSOTFinisher(e, ft, target) {
+					t.Fatal("has medicine")
+				}
+				e.inv[slot] = nil
+				turn := ft.b.Turn
+				ft.b.Turn = 2*len(sotBattle.foes) + 1
+				if w.guardSOTFinisher(e, ft, target) {
+					t.Fatal("unbounded guard")
+				}
+				ft.b.Turn = turn
+			}
+		}
+		w.tryResolve(ft.room)
+	}
+	if !guarded || !sotVictoryLanding(e) || w.belowEncounterHP(e, 65) {
+		t.Fatal("failed guard", guarded, e.floor, e.char.HP)
+	}
 }

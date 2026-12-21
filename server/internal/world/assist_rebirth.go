@@ -20,13 +20,9 @@ func (w *World) characterRebirthQualification(e *entity) string {
 	return w.rebirthRequirements(e, false)
 }
 
-func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
-	if e.char.Trans >= transMax {
-		return "已达到原生转生上限"
-	}
-	if e.char.Level < transMinLevel {
-		return fmt.Sprintf("人物转生需要达到 %d 级", transMinLevel)
-	}
+// The king checks event flags. Use the campaign only to explain how to
+// close the gap, including a cave already underway out of order.
+func (w *World) rebirthCaveRequirement(e *entity) string {
 	var missing []string
 	names := map[int]string{39: "琉璃洞窟", 40: "深红洞窟", 42: "玄黄洞窟", 46: "碧青洞窟"}
 	for _, event := range transNeedEvents {
@@ -34,8 +30,64 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 			missing = append(missing, names[event])
 		}
 	}
-	if len(missing) > 0 {
-		return "请先完成：" + strings.Join(missing, "、")
+	if len(missing) == 0 {
+		return ""
+	}
+	reason := "转生还缺" + strings.Join(missing, "、") + "。"
+	if !e.eventDone(4) {
+		return reason + "请先完成成人礼，再选「" + caveCampaignTitle + "」。"
+	}
+	if plan, ok := w.nextCaveCampaignPlan(e); ok {
+
+		if e.eventNow(plan.Event) || plan.RepeatTripAfter > 0 && e.eventNow(plan.RepeatTripAfter) {
+			return reason + "选「" + caveCampaignTitle + "」接续已开始的" + plan.Title + "。"
+		}
+		return reason + "选「" + caveCampaignTitle + "」从" + plan.Title + "开始。"
+	}
+	return reason
+}
+
+// A 79-level Marefia changes the native king dialogue. An over-level
+// one can be removed, even when another slot holds a valid one.
+func characterRebirthMarefiaSlot(e *entity) int {
+	if e.pets == nil {
+		return -1
+	}
+	first := -1
+	for slot, pet := range e.pets.Pets {
+		if !residentKeepsMarefia(pet) {
+			continue
+		}
+		if pet.Level > 79 {
+			return slot
+		}
+		if first == -1 {
+			first = slot
+		}
+	}
+	return first
+}
+
+func (w *World) characterRebirthMarefiaHint(e *entity, slot int) string {
+	prefix := "若先转宠，请退出人物转生脚本，核对本人 79 级 MM 和目标宠，再走宠物转生流程。"
+	if e.pets.Pets[slot].Level > 79 {
+		prefix = "有超过 79 级的 MM，与精灵王对话可能被清除，请勿对话。"
+	}
+	return prefix + w.marefiaStorageHint(e, slot)
+}
+
+func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
+	if e.char.Trans >= transMax {
+		return "已达到原生转生上限"
+	}
+	if e.char.Level < transMinLevel {
+		return fmt.Sprintf("人物转生需要达到 %d 级", transMinLevel)
+	}
+	if hint := w.rebirthCaveRequirement(e); hint != "" {
+		return hint
+	}
+	if slot := characterRebirthMarefiaSlot(e); slot >= 0 {
+		return w.characterRebirthMarefiaHint(e, slot)
 	}
 	if transVillage(e) < 0 {
 		return "请先取得原生村庄记录点"
@@ -55,13 +107,6 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 			detail = "请准备本次所需的守护兽和原生转生资格"
 		}
 		return detail
-	}
-	for _, pet := range e.pets.Pets {
-		// The native conversation can branch to pet rebirth or remove an
-		// over-levelled Marefia. Only start the character conversation.
-		if pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
-			return "请先将 79 级或以上的玛蕾菲雅寄放，再进行人物转生"
-		}
 	}
 	return ""
 }
@@ -118,6 +163,7 @@ func characterRebirthPets(e *entity) []*Pet {
 // to reach the west side of Giiru. Pick the last exit reachable on this
 // side of the floor, since several floors recur on the route.
 func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
+	// Character and pet travel both need the same-floor western keeper.
 	step := activities.Step{Task: "前往吉鲁岛西侧"}
 	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
 		step.Target = activities.Route{Floor: e.floor, To: 5000, Action: "feather"}
@@ -125,8 +171,11 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 			step.Blocked = freightFeatherAdvice
 		} else if w.questFeatherWouldDiscardItems(e) {
 			step.Blocked = "羽毛飞行会移除其他任务物品，请先手动处理后再继续人物转生"
+		} else if w.automaticWarpBlocked(e) {
+			step.Blocked = automaticWarpAdvice
 		} else if _, item := w.playerHeldFeather(e, 5000); item == nil {
 			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
+			step.Lack = &activities.ContractItem{Name: fordeFeather}
 		}
 		return step, true
 	}
@@ -150,6 +199,18 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 		goal := nativeRouteWaypoint(leg)
 		var checkpoints []activities.Point
 		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+			// The west entrance is behind a same-floor WarpMan, not a
+			// walkable continuation of the two approach checkpoints.
+			if e.floor == 300 && leg.To == 30701 {
+				gate := aiWaypoint{x: 117, y: 171}
+				if gate.reached(e.x, e.y) || len(w.aiResidentPath(e, gate)) > 0 {
+					step.Target = activities.Route{Floor: 300, At: activities.Point{118, 171}, To: 300, Action: "gate"}
+					if w.mmDoorKeeper() == nil || !w.passCheck(e, mmDoorFree) || e.party != nil {
+						step.Blocked = "人物转生和宠物转生均须前往漆黑洞窟，请单人满 80 级并完成成人礼，核对西吉鲁（118,171）守门人可免费通行。"
+					}
+					return step, true
+				}
+			}
 			for j := i - 1; j >= 0 && route.Steps[j].Floor == e.floor && route.Steps[j].Action == activities.RouteWalk; j-- {
 				checkpoints = append(checkpoints, route.Steps[j].At)
 			}
@@ -194,6 +255,7 @@ func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.St
 	}
 	if step, ok := w.playerRebirthTravel(e); ok {
 		if e.party != nil {
+			step.Lack = nil
 			step.Blocked = "请单独行动后继续人物转生"
 		}
 		return activities.Plan{ID: "rebirth-travel"}, step, step.Blocked
@@ -280,7 +342,7 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 	}
 	if e.floor != spiritKingFloor {
 		plan, step, reason := w.playerRebirthApproach(e)
-		if reason != "" {
+		if reason != "" && !(plan.ID == "rebirth-travel" && step.Lack != nil) {
 			w.pausePlayerAssistTask(e, reason)
 			return
 		}
@@ -321,4 +383,16 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 		return
 	}
 	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成人物第 %d 转 · 等级 %d", e.char.Trans, e.char.Level))
+}
+
+// A player or a delayed help reply may accept a quote after departure conditions changed.
+func (w *World) rebirthFillAllowed(e *entity, task *playerAssistTask) bool {
+	if task == nil || task.rebirth == nil || task.plan.ID != "rebirth-travel" {
+		return true
+	}
+	if e.floor != task.help.target.Floor || e.char.Trans != task.rebirth.from || w.rebirthPauseReason(e, task.rebirth.chain) != "" {
+		return false
+	}
+	_, step, _ := w.playerRebirthApproach(e)
+	return step.Lack != nil && step.Lack.Name == fordeFeather
 }

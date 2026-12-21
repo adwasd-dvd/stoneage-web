@@ -30,15 +30,15 @@ type residentSupplyExperienceKey struct {
 }
 
 type residentSupplyExperiencePost struct {
-	// Anonymous totals at load time. Witness identities stay in memory only.
-	loadedGood, loadedFailed int
-	Key                      residentSupplyExperienceKey `json:"key"`
-	FloorName                string                      `json:"floorName"`
-	ShopFloorName            string                      `json:"shopFloorName"`
-	ItemName                 string                      `json:"itemName"`
-	MinCost                  int                         `json:"minCost"`
-	MaxCost                  int                         `json:"maxCost"`
-	Reliable                 bool                        `json:"reliable"`
+	// Anonymous evidence floors. Witness identities stay in memory only.
+	goodFloor, failedFloor int
+	Key                    residentSupplyExperienceKey `json:"key"`
+	FloorName              string                      `json:"floorName"`
+	ShopFloorName          string                      `json:"shopFloorName"`
+	ItemName               string                      `json:"itemName"`
+	MinCost                int                         `json:"minCost"`
+	MaxCost                int                         `json:"maxCost"`
+	Reliable               bool                        `json:"reliable"`
 }
 
 type residentSupplyExperienceAttempt struct {
@@ -51,9 +51,13 @@ type residentSupplyExperienceAttempt struct {
 	quote  int
 	paid   int
 	bought bool
+	ticket *Item // Only for a direct, single-ticket planner flight.
+
+	promoted bool // This attempt supplied the independent witness, not merely a matching flight.
 }
 
 type residentSupplyMemory struct {
+	paid                  int
 	at                    time.Time
 	purchased, progressed bool
 }
@@ -68,12 +72,16 @@ func (w *World) residentSupplySharingEnabled() bool {
 }
 
 func (w *World) planResidentSupplyExperience(e *entity, p *activities.Script, r residentScriptRemedy) *residentSupplyExperienceAttempt {
+	return w.supplyExperienceAt(e, p, r, w.residentItemContinuation(e, p))
+}
+
+// A planner may still repair the original block after the ordinary filler expired.
+func (w *World) supplyExperienceAt(e *entity, p *activities.Script, r residentScriptRemedy, checkpoint *residentItemCheckpoint) *residentSupplyExperienceAttempt {
 	if !w.residentSupplySharingEnabled() || !e.aiActor.resident.canStartSupply(w.now()) || r.kind != remedyBuy || r.good.def == nil || r.npc == nil ||
 		r.count != 1 || r.good.price < 0 || r.good.price > residentSupplyExperienceBudget ||
 		r.good.price > w.residentDiscretionaryGold(e)/10 || w.aiActors.scripts[p.ID] != p {
 		return nil
 	}
-	checkpoint := w.residentItemContinuation(e, p)
 	if checkpoint == nil || checkpoint.run.pc < 0 || checkpoint.run.pc >= len(p.Code) ||
 		scriptArg(p.Code[checkpoint.run.pc], 0) != "useitem" {
 		return nil
@@ -88,15 +96,11 @@ func (w *World) planResidentSupplyExperience(e *entity, p *activities.Script, r 
 	if bank.supply != nil || now.Before(bank.supplyRetry) {
 		return nil
 	}
-	if !now.Before(bank.supplyWindow) {
-		bank.supplyWindow = now.Add(time.Hour)
-		bank.supplyTries = 0
-	}
-	if bank.supplyTries >= residentSupplyExperienceAttempts {
+	if now.Before(bank.supplyWindow) && bank.supplyTries >= residentSupplyExperienceAttempts {
 		return nil
 	}
 	source, postID := "exploration", 0
-	if memory, found := bank.supplyMemory[key]; found && now.Sub(memory.at) < residentBBSFresh {
+	if memory, found := bank.recentSupply(key, now); found {
 		switch {
 		case memory.progressed:
 			source = "personal"
@@ -106,7 +110,8 @@ func (w *World) planResidentSupplyExperience(e *entity, p *activities.Script, r 
 	}
 	if source != "personal" {
 		if post := w.residentSupplyExperiencePost(key, now); post != nil &&
-			post.Failed < 2 && r.good.price <= post.Experience.MaxCost && w.aiActors.bbs.experienceWitnesses[post.ID][e.aiActor.key] == "" {
+			post.Failed == 0 && post.Experience.MinCost == r.good.price && post.Experience.MaxCost == r.good.price &&
+			w.aiActors.bbs.experienceWitnesses[post.ID][e.aiActor.key] == "" {
 			source, postID = "lead", post.ID
 			if w.aiActors.bbs.experienceWitnesses[post.ID] != nil {
 				source = "shared"
@@ -126,6 +131,10 @@ func (w *World) registerResidentSupplyExperience(a *residentSupplyExperienceAtte
 	if !started {
 		w.bumpSpotDiag("experience:unverified:not_started")
 		return
+	}
+	if !a.at.Before(a.bank.supplyWindow) {
+		a.bank.supplyWindow = a.at.Add(time.Hour)
+		a.bank.supplyTries = 0
 	}
 	a.bank.supply = a
 	a.bank.supplyTries++
@@ -162,7 +171,13 @@ func (w *World) residentSupplyStepItem(e *entity, run *residentScriptRun, name s
 	}
 	_, item := w.residentScriptNamedItem(e, name)
 	if def := w.itemDef(item); def != nil {
-		return def.ID, w.countItem(e, def.ID)
+		count := w.countItem(e, def.ID)
+		// Rebuilt inventories and same-ID replacements can still fly, but
+		// their consumption cannot verify the original purchase.
+		if ticket := bank.supply.ticket; ticket != nil && (ticket != item || count != 1) {
+			return 0, 0
+		}
+		return def.ID, count
 	}
 	return 0, 0
 }
@@ -193,7 +208,7 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 		return
 	}
 	progressed := before > w.countItem(e, itemID)
-	a.bank.rememberResidentSupply(a.key, residentSupplyMemory{at: now, purchased: a.bought, progressed: progressed})
+	a.bank.rememberResidentSupply(a.key, residentSupplyMemory{at: now, paid: a.paid, purchased: a.bought, progressed: progressed})
 	result := ResidentBBSResultGood
 	if !progressed {
 		a.bank.supplyRetry = now.Add(15 * time.Minute)
@@ -201,26 +216,36 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 	}
 	w.bumpSpotDiag("experience:" + a.source + ":" + result)
 	post := w.residentBBSPost(a.post)
-	if post != nil && !now.Before(time.Unix(post.Created, 0).Add(residentBBSFresh)) {
+	if post != nil && (post.Experience == nil || post.Experience.Key != a.key ||
+		now.Unix() < post.Created || !now.Before(time.Unix(post.Created, 0).Add(residentBBSFresh))) {
 		post = nil
 	}
-	if progressed && post == nil {
+	// Attribution and evidence are separate. A personal retry can correct
+	// the existing guide without becoming a forum adoption.
+	if post == nil && (progressed || a.post == 0) {
 		post = w.residentSupplyExperiencePost(a.key, now)
-		if post == nil && !w.residentBBSLineBusy(now) {
-			payload := &residentSupplyExperiencePost{Key: a.key, FloorName: w.assistFloorName(a.key.Floor),
-				ShopFloorName: w.assistFloorName(a.key.ShopFloor), MinCost: a.paid, MaxCost: a.paid}
-			if def := w.game.Items[a.key.Item]; def != nil {
-				payload.ItemName = def.Name
-			}
-			post = &ResidentBBSPost{Board: residentExperienceBoard, AuthorName: "匿名居民", Created: now.Unix(),
-				Succeeded: 1, Experience: payload}
-			w.publishResidentBBS(post)
+	}
+	if progressed && post == nil {
+		payload := &residentSupplyExperiencePost{Key: a.key, FloorName: w.assistFloorName(a.key.Floor),
+			ShopFloorName: w.assistFloorName(a.key.ShopFloor), MinCost: a.paid, MaxCost: a.paid}
+		if def := w.game.Items[a.key.Item]; def != nil {
+			payload.ItemName = def.Name
+		}
+		post = &ResidentBBSPost{Board: residentExperienceBoard, AuthorName: "匿名居民", Created: now.Unix(),
+			Succeeded: 1, Experience: payload}
+		w.publishResidentBBS(post)
+		if post.ID == 0 {
+			return
 		}
 	}
 	if post == nil || post.Experience == nil {
 		return
 	}
+	candidate := progressed && post.ID == a.post && a.post > 0 && !post.Experience.Reliable &&
+		post.Failed == 0 && post.Succeeded > 0 && !post.supplyPriceDiffers(a.paid) &&
+		w.aiActors.bbs.experienceWitnesses[post.ID][e.aiActor.key] == ""
 	w.recordResidentSupplyWitness(e, post, result, a.paid)
+	a.promoted = candidate && post.Experience.Reliable
 }
 
 func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, result string, paid int) {
@@ -234,14 +259,32 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 		bbs.experienceWitnesses[post.ID] = witnesses
 	}
 	// Deduplicate by resident, including across rebirth in the same world.
-	if witnesses[e.aiActor.key] == result || len(witnesses) >= residentBBSRing && witnesses[e.aiActor.key] == "" {
-		return
-	}
-	witnesses[e.aiActor.key] = result
-	if result == ResidentBBSResultGood {
+	prior := witnesses[e.aiActor.key]
+	// Even a witness we cannot retain can disprove the quoted price.
+	wider := result == ResidentBBSResultGood &&
+		(paid < post.Experience.MinCost || paid > post.Experience.MaxCost)
+	if wider {
 		post.Experience.MinCost = min(post.Experience.MinCost, paid)
 		post.Experience.MaxCost = max(post.Experience.MaxCost, paid)
 	}
+	overflow := prior == "" && len(witnesses) >= residentBBSRing
+	if overflow && result == ResidentBBSResultFail {
+		// We can prove one non-consumption, but cannot distinguish
+		// independent reports from retries without retaining identities.
+		post.Experience.failedFloor = max(post.Experience.failedFloor, 1)
+		if post.Failed == 0 {
+			post.Failed = 1
+			w.saveResidentBBSPost(post)
+		}
+		return
+	}
+	if prior == result || overflow {
+		if wider {
+			w.saveResidentBBSPost(post)
+		}
+		return
+	}
+	witnesses[e.aiActor.key] = result
 	good, failed := 0, 0
 	for _, outcome := range witnesses {
 		if outcome == ResidentBBSResultGood {
@@ -252,8 +295,8 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 	}
 	// Witnesses may overlap across restarts. Keep the previous totals as
 	// floors, but require fresh independent successes before trusting a guide.
-	post.Succeeded = max(post.Experience.loadedGood, good)
-	post.Failed = max(post.Experience.loadedFailed, failed)
+	post.Succeeded = max(post.Experience.goodFloor, good)
+	post.Failed = max(post.Experience.failedFloor, failed)
 	post.Experience.Reliable = good >= 2 && post.Failed < 2
 	w.saveResidentBBSPost(post)
 }
@@ -290,6 +333,11 @@ func (w *World) failResidentSupplyRun(e *entity, run *residentScriptRun) {
 	if bank != nil && bank.supply != nil && bank.supply.run == run {
 		w.abandonResidentSupplyExperience(e, bank.supply, "interrupted")
 	}
+}
+
+func (bank *residentDecisionExperience) recentSupply(key residentSupplyExperienceKey, now time.Time) (residentSupplyMemory, bool) {
+	m, ok := bank.supplyMemory[key]
+	return m, ok && m.purchased && !now.Before(m.at) && now.Sub(m.at) < residentBBSFresh
 }
 
 func (bank *residentDecisionExperience) rememberResidentSupply(key residentSupplyExperienceKey, result residentSupplyMemory) {

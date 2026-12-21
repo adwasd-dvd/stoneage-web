@@ -8,8 +8,8 @@ import (
 // bbsTrainingPost publishes a 练级情报 by another resident for one area.
 func bbsTrainingPost(w *World, floor, area, x, y, level int, score float64) *ResidentBBSPost {
 	post := &ResidentBBSPost{Board: residentBBSBoardTrain, Author: "ai-player:v1:1:someone", AuthorName: "某居民",
-		Created: w.now().Unix(), Training: &ResidentBBSTraining{Floor: floor, Area: area, X: x, Y: y,
-			LevelMin: level - 1, LevelMax: level + 1, Party: 1, XPPerMinute: 200, Score: score, Minutes: 6, Battles: 10, Windows: 2}}
+		Created: w.now().Unix(), Training: &ResidentBBSTraining{Pace: 1, Floor: floor, Area: area, X: x, Y: y,
+			LevelMin: level - 1, LevelMax: level + 1, Party: 1, BaseXPPerMinute: 200, XPPerMinute: 200, Score: score, Minutes: 6, Battles: 10, Windows: 2}}
 	w.publishResidentBBS(post)
 	return post
 }
@@ -38,9 +38,27 @@ func TestResidentBBSRaisesUntriedRouteUtility(t *testing.T) {
 		}
 		// The resident's own fresh measurement takes precedence.
 		e.aiActor.resident.training.known = map[int]residentTrainingSample{route.Destination.Encounter: {
-			Level: 54, Score: 2, Minutes: 3, MeasuredAt: *now, Until: now.Add(10 * time.Minute)}}
+			Level: 54, Score: 2, Base: &residentPracticeBase{Score: 2, XPPerMinute: 300, Pace: 1}, Minutes: 3, MeasuredAt: *now, Until: now.Add(10 * time.Minute)}}
 		if got, _ := w.residentNativeRouteUtility(e, d); got != 2 {
 			t.Fatalf("own sample should win over a post, got %.2f", got)
+		}
+		// Personal boosts must not dominate the travel comparison.
+		own := e.aiActor.resident.training.known[route.Destination.Encounter]
+		own.Score, own.Base = 20, &residentPracticeBase{Score: 2, XPPerMinute: 300, Pace: 1}
+		e.aiActor.resident.training.known[route.Destination.Encounter] = own
+		if got, _ := w.residentNativeRouteUtility(e, d); got != 2 {
+			t.Fatalf("personal bonus in travel utility %.2f", got)
+		}
+		own.Base.Score = -1
+		if _, ok := w.residentNativeRouteUtility(e, d); ok {
+			t.Fatal("paid route allowed on personal bonus alone")
+		}
+		for _, base := range []*residentPracticeBase{nil, {Pace: 4, Score: 20, XPPerMinute: 1000}} {
+			own.Base = base
+			e.aiActor.resident.training.known[route.Destination.Encounter] = own
+			if got, ok := w.residentNativeRouteUtility(e, d); !ok || got != (prior+5)/2 {
+				t.Errorf("incomparable sample blocked forum route: %v %v", got, ok)
+			}
 		}
 		// A post most readers failed on is no longer an input.
 		e.aiActor.resident.training.known = nil
@@ -67,6 +85,8 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 		trial := &e.aiActor.resident.training
 		trial.area, trial.floor, trial.anchor = here.Index, e.floor, aiWaypoint{x: e.x, y: e.y}
 		trial.latest = &residentTrainingScore{PerMinute: 1, Elapsed: 3}
+		trial.latestLocation = trial.latest
+		trial.locationPace = 1
 		if _, _, found := w.betterResidentTrainingSpot(e, trial); found {
 			t.Fatal("without a post the measured spot should stay")
 		}
@@ -74,6 +94,7 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 			t.Fatal(err)
 		}
 		post := bbsTrainingPost(w, e.floor, there.Index, target.x, target.y, 13, 6)
+		trial.latest = &residentTrainingScore{PerMinute: 10, Elapsed: 3}
 		anchor, area, found := w.betterResidentTrainingSpot(e, trial)
 		if !found || area != there.Index || anchor != target {
 			t.Fatalf("a strong post should make its spot the candidate, got %v %d %+v", found, area, anchor)
@@ -90,13 +111,13 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 		trial.known = nil
 
 		// A mixed window at the spot does not settle the adoption yet.
-		window := residentBBSWindow{floor: e.floor, area: there.Index, level: 13, minutes: 3, xp: 450, battles: 6}
+		window := residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: there.Index, level: 13, minutes: 3, baseXP: 450, xp: 450, battles: 6}
 		w.adoptResidentBBSTraining(e, window)
 		if post.Adopted != 0 {
 			t.Fatal("a window without a measured spot is not an adoption")
 		}
 		window.party = 1
-		w.adoptResidentBBSTraining(e, residentBBSWindow{floor: e.floor, area: here.Index, level: 13, minutes: 3, xp: 450, battles: 6, party: 1})
+		w.adoptResidentBBSTraining(e, residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: here.Index, level: 13, minutes: 3, baseXP: 450, xp: 450, battles: 6, party: 1})
 		if post.Adopted != 0 {
 			t.Fatal("training elsewhere is not an adoption")
 		}
@@ -133,6 +154,8 @@ func TestResidentBBSSettledTrainingRecordsAdoption(t *testing.T) {
 		trial.begin(now.Add(-3 * time.Minute))
 		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: 1, Monsters: []string{"乌力"}}
 		trial.spotXP, trial.exp = 600, 600
+		trial.forumYield.xp = 600
+		trial.forumYield.bounds.observe(e.char.Level, w.residentIdleSpeed(*now))
 		trial.outcome = residentTrainingScore{Experience: 30, Wins: 6}
 		w.settleResidentTraining(e, trial)
 		if post.Adopted != 1 || post.Succeeded != 1 || post.Adoptions[0].Reader != e.aiActor.key ||
@@ -149,11 +172,11 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		e := residents[0]
 		post := bbsTrainingPost(w, e.floor, 7, e.x, e.y, 20, 3)
 		key := residentBBSCandidateKey{e.floor, 7, post.ID}
-		good := residentBBSWindow{floor: e.floor, area: 7, level: 20, minutes: 3, xp: 600, battles: 6, party: 1}
+		good := residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: 7, level: 20, minutes: 3, baseXP: 600, xp: 600, battles: 6, party: 1}
 
 		// A failure without a single measured spot is not written back.
 		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
-		mixed := residentBBSWindow{floor: e.floor, area: 7, level: 20, minutes: 3, unsafe: true}
+		mixed := residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: 7, level: 20, minutes: 3, unsafe: true}
 		w.adoptResidentBBSTraining(e, mixed)
 		if post.Adopted != 0 || e.aiActor.resident.bbsCandidates[key].post != post.ID {
 			t.Fatalf("a mixed failed window should neither count nor drop the choice: %+v", post)
@@ -216,7 +239,7 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		at11.area = 11
 		w.markResidentBBSCandidate(e, e.floor, 11, postA.ID)
 		*now = now.Add(residentBBSAdoptWindow) // A runs out while the route keeps going
-		w.adoptResidentBBSTraining(e, residentBBSWindow{floor: e.floor, area: 11, level: 20, minutes: 3, xp: 600, battles: 6})
+		w.adoptResidentBBSTraining(e, residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: 11, level: 20, minutes: 3, baseXP: 600, xp: 600, battles: 6})
 		w.markResidentBBSCandidate(e, e.floor, 11, postB.ID)
 		w.markResidentBBSCandidate(e, e.floor, 11, postA.ID)
 		if c := e.aiActor.resident.bbsCandidates[residentBBSCandidateKey{e.floor, 11, postA.ID}]; !c.closed {
@@ -253,4 +276,37 @@ func bbsOpenCandidates(e *entity) int {
 		}
 	}
 	return n
+}
+
+func TestResidentBBSComparablePace(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		p := bbsTrainingPost(w, e.floor, 7, 150, 620, 20, 5)
+		sample := bbsWindow(7, 20, 30)
+		sample.started = now.Add(-3 * time.Minute)
+		sample.pace = 1
+		for _, speed := range []int{4, 0} {
+			p.Training.Pace = speed
+			if _, _, ok := w.residentBBSEstimate(e, e.floor, 7); ok {
+				t.Errorf("used pace %d for normal training", speed)
+			}
+			if w.recordResidentBBSAdoption(e, p.ID, sample) {
+				t.Errorf("judged pace %d against normal training", speed)
+			}
+		}
+		p.Training.Pace = 1
+		if _, _, ok := w.residentBBSEstimate(e, e.floor, 7); !ok {
+			t.Fatal("lost comparable post")
+		}
+		sample.pace = 0
+		if w.recordResidentBBSAdoption(e, p.ID, sample) {
+			t.Error("judged mixed-speed reader")
+		}
+		sample.pace = 1
+		if !w.recordResidentBBSAdoption(e, p.ID, sample) || p.Readers[e.aiActor.key] != ResidentBBSResultPoor {
+			t.Error("lost comparable outcome")
+		}
+	})
 }

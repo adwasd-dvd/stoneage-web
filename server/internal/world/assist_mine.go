@@ -9,6 +9,8 @@ import (
 
 const mineID = playerQuestPrefix + "mine-certificate"
 
+var mineSite = activities.Route{Floor: 10603, At: activities.Point{33, 10}, Action: "encounter", Encounter: 239}
+
 type mineRun struct {
 	ore              int
 	book, challenged bool
@@ -27,11 +29,8 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 	a := proto.AssistScript{ID: mineID, Title: "超特级矿证书", Native: true, Category: "任务", Folder: "版本任务 › 1.82",
 		Purpose: "萨村单人出发，缺权利书时购买一本。进坑挑战落石，矿工只在没有矿石时赠送一块。第二矿点集齐五块，去五层换一张采石鉴定书。",
 		Steps:   []string{fmt.Sprintf("超特级矿石（%d/5）", k), "五层鉴定家换证"}, Materials: []string{"超特级矿石 5 块"}, MaterialIDs: []int{2471}}
-	slots := max(0, 5-k)
-	if k < 5 && !w.hasItem(e, 2477) {
-		a.GoldBudget = 1000
-		slots++
-	}
+	slots, budget := w.mineRequirements(e)
+	a.GoldBudget = budget
 	switch {
 	case e.party != nil:
 		a.Reason = "请单人入坑"
@@ -55,8 +54,22 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 	return a
 }
 
+func (w *World) mineRequirements(e *entity) (slots, budget int) {
+	k := w.countItem(e, 2471)
+	slots = max(0, 5-k)
+	if k < 5 && !w.hasItem(e, 2477) {
+		slots++
+		budget = 1000
+	}
+	return
+}
+
 func mineEastOfRock(e *entity) bool {
 	return e.floor == 10603 && e.x > 42 && e.x <= 46 && e.y >= 21 && e.y <= 26
+}
+
+func (w *World) mineGate() *entity {
+	return w.mineNPC(&entity{floor: 100}, 412, 339, "e0c96880d91b699a1acee3c1b02cd8e96488f148ca5e7ce8e997b540ef574265")
 }
 
 func (w *World) mineRock() *entity {
@@ -65,6 +78,9 @@ func (w *World) mineRock() *entity {
 
 func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
+	if mineAtFishingGate(e) {
+		return none, 0
+	}
 	if e.floor != 1000 && e.floor != 100 && !(e.floor == 1006 && w.hasItem(e, 2477)) && (e.floor < 10601 || e.floor > 10605) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
@@ -154,7 +170,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 		return
 	}
 	m.ore = k
-	if w.tickFieldRecovery(e) {
+	if w.tickGuardRecovery(e, t) {
 		return
 	}
 	if p, s := e.fieldRecoveryPolicy(); s.paused {
@@ -199,7 +215,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 		if !approach(411, 339, 0) {
 			return
 		}
-		n := w.mineNPC(e, 412, 339, "e0c96880d91b699a1acee3c1b02cd8e96488f148ca5e7ce8e997b540ef574265")
+		n := w.mineGate()
 		if n == nil || n.hidden() {
 			stop("请核对入口")
 			return
@@ -233,7 +249,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 					return
 				}
 				if w.npcEnemyBusy(rock) {
-					stop("另一人正在挑战落石")
+					w.waitForAssistGuard(e, rock)
 					return
 				}
 				if w.belowEncounterHP(e, 65) {
@@ -272,7 +288,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 				w.mineWalk(e, t, 10603, mineSecond)
 				return
 			}
-			r := activities.Route{Floor: 10603, At: activities.Point{33, 10}, Action: "encounter", Encounter: 239}
+			r := mineSite
 			if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, 239) {
 				stop("请检查驱魔和遇敌设置")
 				return

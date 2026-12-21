@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strconv"
 
 	"sa/server/internal/activities"
 )
@@ -46,6 +47,25 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 		plan.Failure = assistReasonAction
 	case "button", "talk", "w", "npc_keyword", "waitdlg":
 		plan.Failure = assistReasonNPC
+	case "waitmap", "wait":
+		// Match expectsArrival's canonical floor spelling. Never interpret a
+		// wait as permission to walk or send a branch label to the model.
+		arg := 1
+		if op == "wait" {
+			if scriptArg(line, 1) != "地图" {
+				return assistHelpPlan{}, false
+			}
+			arg++
+		}
+		raw := scriptArg(line, arg)
+		target := scriptNumber(raw)
+		if target <= 0 || strconv.Itoa(target) != raw || target == e.floor || w.game.Floors[target] == nil {
+			return assistHelpPlan{}, false
+		}
+		plan.Failure = assistReasonPath
+		plan.Checkpoint.Action = "waitmap"
+		plan.Checkpoint.TargetFloor = target
+		plan.PathRecheck = "脚本正在等待切图，目标地图存在，尚未到达。未确认入口或通行条件。"
 	case "walkpos", "chmap":
 		plan.Failure = assistReasonPath
 		point, ok := run.walkTarget(e.floor, op, line[1:])
@@ -76,6 +96,7 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 	default:
 		return assistHelpPlan{}, false
 	}
+	plan.noteSceneryObstacle()
 	return plan, true
 }
 
@@ -117,7 +138,7 @@ func (w *World) askInterpreterHelp(e *entity, run *residentScriptRun) bool {
 		skips.Unsupported++
 		return false
 	}
-	q := &assistHelpRequest{plan: plan, skips: skips}
+	q := &assistHelpRequest{plan: plan, skips: skips, choices: w.aiActors.scriptHelp.Choices.group(plan)}
 	if !w.requestScriptHelp(e, q, func(choice string, timeout bool) {
 		if w.players[e.id] != e || r.script != run || run.help != q || q.choice != "" {
 			return
@@ -133,7 +154,6 @@ func (w *World) askInterpreterHelp(e *entity, run *residentScriptRun) bool {
 	}) {
 		return false
 	}
-	w.aiActors.scriptHelp.Choices.group(plan).Requested++
 	run.help, run.helpUsed = q, true
 	return true
 }
@@ -153,15 +173,17 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 	if fresh, ok := w.interpreterPlan(e, run); ok && slices.Contains(q.plan.Options, q.choice) && q.plan.matches(fresh) &&
 		w.residentLedgerPlannerEnabled() && q.ledger == e.aiActor.resident.workLedger && !q.ledger.fromPreviousLife(e) &&
 		now.Before(run.expires) && now.Before(q.deadline) && run.residentScriptFrame == run.retryFrame {
-		q.stats.Valid++
-		counts := w.aiActors.scriptHelp.Choices.group(q.plan)
+		q.recordChoice(q.choice)
 		switch q.choice {
 		case "keep":
-			counts.Keep++
+			if k := q.plan.QuestKnowledge; k != nil && (heroGuidePlan(run.questGuideID()) || classicGuidePlan(run.questGuideID())) {
+				detail += "。" + k.summary()
+			}
 		case "check":
-			counts.Check++
 			detail = "核对目标格、过图入口和路线条件后再试"
-			if q.plan.Failure == assistReasonAction && q.plan.QuestKnowledge != nil {
+			if q.plan.Checkpoint.Action == "waitmap" {
+				detail = "未到达地图 " + strconv.Itoa(q.plan.Checkpoint.TargetFloor) + "，核对上一步入口和通行条件"
+			} else if q.plan.Failure == assistReasonAction && q.plan.QuestKnowledge != nil {
 				detail = q.plan.QuestKnowledge.summary()
 			} else if q.plan.plainWalk {
 				detail = q.plan.walkCheckDetail()
@@ -169,16 +191,17 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 				detail = "核对 NPC 对话、窗口按钮和任务前置后再试"
 			}
 		case "retry":
-			counts.Retry++
-			q.stats.Selected++
 			q.choice = "walking"
-			q.stats.Executed++
+			q.recordExecution()
 			w.recordAIProfile(e.aiActor, "脚本求助回执", "重新寻路，继续原坐标")
 			q.from = assistRoutePoint{e.floor, e.x, e.y}
 			run.backtrack = false
 			e.aiActor.resident.path = nil
 			run.retry = now
 			return true
+		}
+		if k := q.plan.QuestKnowledge; k != nil && k.SceneryLevel > 0 && !(q.choice == "check" && q.plan.Failure == assistReasonAction) {
+			detail += "。" + k.summary()
 		}
 	}
 	w.recordAIProfile(e.aiActor, "脚本求助回执", detail)

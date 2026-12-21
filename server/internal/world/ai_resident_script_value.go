@@ -134,7 +134,7 @@ func (w *World) residentObservedScriptAdjustment(e *entity, state residentDecisi
 		value += 25 * float64(o.XP) / float64(max(1, w.game.Battle.NextLevelExp(e.char.Level)))
 	}
 	if len(o.Pets) != 0 {
-		value += w.residentQuestPetValue(e, o.Pets, state)
+		value += w.residentQuestPetValue(e, o.Pets, 0, state)
 	}
 	for _, id := range o.ItemIDs {
 		if d := w.game.Items[id]; d != nil {

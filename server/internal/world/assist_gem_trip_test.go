@@ -29,32 +29,42 @@ func gemLibrary(t *testing.T, w *World) {
 	w.Rules.EncounterRate = 1
 }
 
+func levelTripPet(t *testing.T, w *World, e *entity, level int) {
+	t.Helper()
+	// StarterPetBag seeds a separate RNG. Generate the same starter
+	// from its native template with a reproducible roll for the long trip.
+	bd := w.game.Battle
+	enemy := bd.Enemies[e.aiActor.starterPet]
+	spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}
+	pet := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, rand.New(rand.NewPCG(1569, 3))), e.char.ID)
+	e.pets.Pets[e.pets.Battle] = pet
+	for pet.Level < level {
+		if w.petGainExp(e, pet, w.game.Battle.NextLevelExp(pet.Level)) != 1 {
+			t.Error("pet")
+			return
+		}
+	}
+	pet.HP = w.petMaxHP(pet)
+}
+
 func equipGemTraveller(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	equipGemTravellerAt(t, w, e, 125, []int{1948, 1944, 1950})
+}
+
+func equipGemTravellerAt(t *testing.T, w *World, e *entity, level int, gear []int) {
 	t.Helper()
 	w.rnd = rand.New(rand.NewPCG(1569, 2))
 	e.char.Gold = 50000
 	if isResident(e) {
-		// StarterPetBag seeds a separate RNG. Generate the same starter
-		// from its native template with a reproducible roll for the long trip.
-		bd := w.game.Battle
-		enemy := bd.Enemies[e.aiActor.starterPet]
-		spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}
-		pet := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, rand.New(rand.NewPCG(1569, 3))), e.char.ID)
-		e.pets.Pets[e.pets.Battle] = pet
-		for pet.Level < 125 {
-			if w.petGainExp(e, pet, w.game.Battle.NextLevelExp(pet.Level)) != 1 {
-				t.Error("pet")
-				return
-			}
-		}
-		pet.HP = w.petMaxHP(pet)
-		for e.char.Level < 125 {
+		levelTripPet(t, w, e, level)
+		for e.char.Level < level {
 			if w.gainExp(e, w.game.Battle.NextLevelExp(e.char.Level)) != 1 {
 				t.Error("level")
 				return
 			}
 		}
-		for _, id := range []int{1948, 1944, 1950} {
+		for _, id := range gear {
 			d := w.game.Items[id]
 			slot := data.EquipSlot(d.Type)
 			it := w.newItem(d)
@@ -65,7 +75,7 @@ func equipGemTraveller(t *testing.T, w *World, e *entity) {
 			e.inv[slot] = it
 		}
 	} else {
-		e.char.Level = 125
+		e.char.Level = level
 		e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
 	}
 	e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -342,6 +352,9 @@ func TestGemResidentReload(t *testing.T) {
 		if !startGemTest(t, w, e) {
 			return
 		}
+		if k := w.currentQuestKnowledge(e); k == nil || k.Phase != e.assistTask.gems.legs[0].route.Action || k.NeedFree != []int{5, 3, 2, 1}[i] || !strings.Contains(k.Next, "月光的手镯") {
+			t.Fatalf("resident guide %+v", k)
+		}
 		runGemTest(t, w, e, until)
 		if t.Failed() {
 			return
@@ -433,6 +446,9 @@ func TestGemDeliveryChange(t *testing.T) {
 				default:
 					n := w.gemScholarNow()
 					w.exWarpNpc(n, n.npc.Arg)
+				}
+				if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || k.Next == "" {
+					t.Errorf("changed delivery guide %+v", k)
 				}
 				for range 3 {
 					if task.state == "running" {
@@ -623,11 +639,91 @@ func TestGemMixedFeathers(t *testing.T) {
 			return
 		}
 		if startGemTest(t, w, e) {
+			for slot, it := range e.inv {
+				if it == nil || it.ID != 13045 {
+					continue
+				}
+				e.inv[slot] = w.newItem(g.Items[13065])
+				if k := w.assistQuestKnowledge(e, e.assistTask); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "已确认") {
+					t.Errorf("replaced group ticket %+v", k)
+				}
+				e.inv[slot] = it
+				break
+			}
 			runGemTest(t, w, e, 0)
 			gemEnd(t, w, e)
 		}
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestGemPreparationList(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-list", 5000, 45, 53)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		slot := -1
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			it := e.inv[i]
+			if it != nil && (it.ID == 13065 || it.ID == 13064 || it.ID == 13062) {
+				slot = i
+				e.inv[i] = nil
+			}
+			if e.inv[i] == nil {
+				e.inv[i] = w.newItem(g.Items[1507])
+			}
+		}
+		a, _ := w.gemEntry(e)
+		for _, part := range []string{"还差 5 格", w.assistFloorName(5000) + " 2 根", w.assistFloorName(4000) + " 1 根", w.assistFloorName(2000) + " 1 根"} {
+			if !strings.Contains(a.Reason, part) {
+				t.Errorf("missing %q in %q", part, a.Reason)
+			}
+		}
+		if k := w.questKnowledgeFor(e, gemsID); k == nil || k.Next != a.Reason || k.Phase != "unconfirmed" {
+			t.Errorf("prep guide %+v", k)
+		}
+		if slot < 0 {
+			return
+		}
+		e.inv[slot] = w.newItem(g.Items[13045])
+		a, _ = w.gemEntry(e)
+		if !strings.Contains(a.Reason, w.assistFloorName(5000)+" 1 根") || w.countItem(e, 13045) != 1 {
+			t.Errorf("partial ticket %s", a.Reason)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("preparation check incomplete")
+	}
+}
+
+func TestGemManualRequest(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-manual", 5000, 45, 53)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		if !startGemTest(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		before := w.assistQuestKnowledge(e, task)
+		e.setEventNow(45)
+		w.addItem(e.inv, w.newItem(g.Items[2764]))
+		after := w.assistQuestKnowledge(e, task)
+		if before == nil || before.Phase == "unconfirmed" || after == nil || after.Phase != "unconfirmed" || after.Next != "委托已变化，请核对结晶石" || w.countItem(e, 2764) != 1 {
+			t.Errorf("manual request %+v -> %+v", before, after)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("manual request check incomplete")
 	}
 }

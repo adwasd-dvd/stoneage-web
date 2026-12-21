@@ -45,6 +45,7 @@ type residentItemKeep struct {
 	scripts, activities int
 	ids                 map[int]bool
 	names               map[string]bool
+	recipeInputs        map[int]bool
 }
 
 // residentProgramItems collects, once per loaded program set, every item a
@@ -56,7 +57,7 @@ func (w *World) residentProgramItems() *residentItemKeep {
 		return k
 	}
 	k := &residentItemKeep{scripts: len(a.scripts), activities: len(a.activityScripts),
-		ids: map[int]bool{}, names: map[string]bool{}}
+		ids: map[int]bool{}, names: map[string]bool{}, recipeInputs: map[int]bool{}}
 	add := func(items []activities.ContractItem) {
 		for _, item := range items {
 			if item.ID > 0 {
@@ -85,6 +86,10 @@ func (w *World) residentProgramItems() *residentItemKeep {
 						}
 						if id := scriptNumber(arg); id > 0 {
 							k.ids[id] = true
+							if i >= 2 {
+								// prepareScriptCraft selects distinct physical slots.
+								k.recipeInputs[id] = true
+							}
 						}
 					}
 				}
@@ -134,7 +139,7 @@ func (w *World) residentProgramItems() *residentItemKeep {
 // throws away.
 func (w *World) residentJunk(e *entity, slot int) *data.ItemDef {
 	item := e.inv[slot]
-	if item == nil || item.QuestReward || item.Merged || reservedZooItem(e, item.ID) || item.ID == 2603 || antelopeReserved(e, item.ID) || mengReserved(e, item.ID) || mineReserved(item.ID) || cedarReserved(item.ID) || dragonReserved(item.ID) || gemReserved(item.ID) || compassGem(item.ID) || sadonReserved(e, item.ID) || rexReserved(item.ID) || garunaReserved(e, item) {
+	if item == nil || item.QuestReward || item.Merged || personalMaterial(item.ID) && w.residentLedgerMode() == residentLedgerOn || reservedZooItem(e, item.ID) || item.ID == 2603 || antelopeReserved(e, item.ID) || mengReserved(e, item.ID) || mineReserved(item.ID) || cedarReserved(item.ID) || dragonReserved(item.ID) || gemReserved(item.ID) || compassGem(item.ID) || sadonReserved(e, item.ID) || rexReserved(item.ID) || garunaReserved(e, item) {
 		return nil
 	}
 	def := w.itemDef(item)
@@ -200,6 +205,9 @@ func (w *World) residentJunkOffer(e *entity, floor int, nearby bool) residentSho
 	room := maxGold(e.char.Trans) - 1 - e.char.Gold
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.residentJunk(e, slot)
+		if def == nil && w.spareGatheringMaterial(e, slot) {
+			def = w.itemDef(e.inv[slot])
+		}
 		if def == nil {
 			continue
 		}
@@ -290,8 +298,22 @@ func (w *World) dropResidentItems(e *entity, slots []int) []string {
 func (w *World) residentFieldJunk(e *entity, unsold bool) []int {
 	type pile struct{ slot, value int }
 	var piles []pile
+	// Exchange drops have a personal reserve even with no catalog loaded.
+	for _, slot := range w.surplusExchangeSlots(e) {
+		piles = append(piles, pile{slot, 0})
+	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if it := e.inv[slot]; it != nil && residentExchangeDrop(it.ID) {
+			continue
+		}
 		def := w.residentJunk(e, slot)
+		if def == nil && w.spareGatheringMaterial(e, slot) {
+			d := w.itemDef(e.inv[slot])
+			if w.canReplaceMaterial(e, d.ID) && d.Cost < residentFieldKeepValue && w.residentHomeJunkPrice(e, d) == 0 && !d.BlocksWalk && len(piles) < residentFieldJunkFree-w.freeBagSlots(e) {
+				piles = append(piles, pile{slot, 0})
+			}
+			continue
+		}
 		if def == nil || def.Cost >= residentFieldKeepValue || (unsold && def.BlocksWalk && !def.VanishDrop) {
 			continue
 		}
@@ -463,19 +485,56 @@ func clonedListingTimes(e *entity, inv *inventory) map[*Item]time.Time {
 // Leave partial stacks alone unless the entire source fits. This also avoids
 // cycling between the same two slots on subsequent decisions.
 func (w *World) stackResidentMaterials(e *entity) bool {
-	if e.aiActor == nil || e.aiActor.resident == nil || e.busy() || e.party != nil ||
-		e.assistTask != nil || e.assistOffer != nil {
+	return w.stackResidentBag(e, false)
+}
+
+// The MM flower stop packs plain practice meat instead of materials.
+func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
+	meatID := 0
+	if packMeat {
+		meatID = 1238
+	}
+	return w.stackResidentPiles(e, 0, meatID)
+}
+
+// Include the plain status meats that drop in the training areas. They
+// cannot restore HP, but each unstacked one crowds out a medicine dose.
+func (w *World) packMarefiaSupplies(e *entity, target int) bool {
+	if e.aiActor.owner != nil || e.follow != nil || e.window != nil || e.bus != nil || w.freeBagSlots(e) >= target {
+		return false
+	}
+	for _, id := range []int{1234, 1238, 1246, 1247, 1248, 1249, 0} {
+		if w.stackResidentPiles(e, target, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// A non-zero meatID limits packing to that one type of plain ration.
+func (w *World) stackResidentPiles(e *entity, target, meatID int) bool {
+	return w.stackPilesDuringTask(e, target, meatID, nil)
+}
+
+func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *playerAssistTask) bool {
+	if !isResident(e) || e.busy() || e.party != nil ||
+		e.assistTask != task || e.assistOffer != nil {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
+	if task != nil && (e.soloTraining() == nil || r.sharedAssist == nil || r.sharedAssist.task != task || e.aiActor.owner != nil) {
+		return false
+	}
+	if r.script != nil || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
 		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil ||
 		r.freightAccount.ShuttleLegs > 0 || residentHasFreight(e) {
 		return false
 	}
-	target := residentFieldJunkFree
-	if residentInTown(e) {
-		target = residentTownJunkFree
+	if target == 0 {
+		target = residentFieldJunkFree
+		if residentInTown(e) {
+			target = residentTownJunkFree
+		}
 	}
 	needed := target - w.freeBagSlots(e)
 	if needed <= 0 {
@@ -485,6 +544,9 @@ func (w *World) stackResidentMaterials(e *entity) bool {
 	if limit < 2 {
 		return false
 	}
+	// A catalog mention (including a discard policy) protects against
+	// disposal. Only a recipe or this resident's plans require separate slots.
+	keepSeparate := make(map[int]bool)
 	freed := 0
 	for from := data.EquipSlots; from < data.ItemSlots && freed < needed; from++ {
 		it := e.inv[from]
@@ -492,10 +554,29 @@ func (w *World) stackResidentMaterials(e *entity) bool {
 			continue
 		}
 		def := w.itemDef(it)
-		if def == nil || !def.CanPile || def.DropAtLogout || def.UseFunc != "" ||
-			(def.Type != data.ItemDish && def.Type != data.ItemOther) ||
-			strings.HasPrefix(def.Name, "*") || w.residentProtectedItem(def) {
+		if def == nil || !def.CanPile || def.DropAtLogout || strings.HasPrefix(def.Name, "*") {
 			continue
+		}
+		if meatID != 0 {
+			statusMeat := (meatID >= 1246 && meatID <= 1249) && def.Type == data.ItemDish && def.UseFunc == "ITEM_useStatusRecovery"
+			if it.ID != meatID || !residentMeat(def) && !statusMeat {
+				continue
+			}
+		} else if def.UseFunc != "" || (def.Type != data.ItemDish && def.Type != data.ItemOther) {
+			continue
+		} else if w.residentProtectedItem(def) || eggIngredientID(it.ID) && w.residentLedgerMode() == residentLedgerOn {
+			if !personalMaterial(it.ID) || residentExchangeDrop(it.ID) || w.residentLedgerMode() != residentLedgerOn ||
+				it.Dur != 0 || def.VanishDrop || w.residentProgramItems().recipeInputs[it.ID] {
+				continue
+			}
+			if _, ok := keepSeparate[it.ID]; !ok {
+				// The surplus market can only quote single units. Preserve
+				// that option even before the next cash shortage.
+				keepSeparate[it.ID] = w.residentMaterialNeeded(e, def) || w.residentHomeJunkPrice(e, def) > 0
+			}
+			if keepSeparate[it.ID] {
+				continue
+			}
 		}
 		for to := data.EquipSlots; to < from; to++ {
 			dst := e.inv[to]

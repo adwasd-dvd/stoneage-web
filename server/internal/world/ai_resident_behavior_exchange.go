@@ -392,7 +392,7 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
 	stage := r.ledger.GiftStage
-	if stage == nil || r.spendPending || now.Before(r.nextGift) || e.pets.free() < 0 || !w.residentAtExchangeCounter(e) {
+	if stage == nil || r.spendPending || now.Before(r.nextGift) || e.pets.free() < 0 || !w.residentAtExchangeCounter(e) || w.shinzoNeedsLastSlot(e) || w.rescueNeedsLastSlot(e) || e.pets.freeCount() == 1 && w.katanSamTrip(e) != nil {
 		return false
 	}
 	catalog := w.residentPetCatalog()
@@ -449,7 +449,7 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 func (w *World) giveResidentGiftPet(e *entity, offer *residentExchangeOffer, occasion, decider, reason string) bool {
 	p := e.aiActor
 	r := p.resident
-	if p.entity != e || r.ledger.GiftStage == nil || e.busy() {
+	if p.entity != e || r.ledger.GiftStage == nil || e.busy() || w.shinzoNeedsLastSlot(e) || w.rescueNeedsLastSlot(e) || e.pets.freeCount() == 1 && w.katanSamTrip(e) != nil {
 		return false
 	}
 	pet := w.residentLevelOnePet(offer.giftEnemy, e.char.ID)
@@ -488,17 +488,37 @@ func (w *World) residentAtExchangeCounter(e *entity) bool {
 		(e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 }
 
+// Experience cannot lift a pet's level cap or open an unsafe route.
+// Count a reliable reserve at the same half-health threshold used by
+// fordVeteran. This is a spending check, not permission to travel.
+func (w *World) residentCappedWithReserve(e *entity, active *Pet) bool {
+	if active == nil || active.LimitLevel <= 0 || active.Level < active.LimitLevel {
+		return false
+	}
+	for slot, p := range e.pets.Pets {
+		if slot == e.pets.Battle || !w.residentBattlePetAvailable(e, slot) || p.Level+residentSpendWeakPetGap < e.char.Level {
+			continue
+		}
+		if w.canCareForPet(e, p) && p.HP*2 >= w.petMaxHP(p) && w.petLoyalty(e, p) >= residentReliableBackupLoyalty {
+			return true
+		}
+	}
+	return false
+}
+
 // residentSpendTrigger is the base reason to consider spending and its
 // funnel kind; the rank trigger (#608) is checked separately.
 func (w *World) residentSpendTrigger(e *entity) (string, int) {
 	r := e.aiActor.resident
 	pet := w.petAt(e, e.pets.Battle)
+	cappedWithReserve := w.residentCappedWithReserve(e, pet)
+	noRoute := r.stall.key.Kind == residentVillageWait || r.stall.key.Kind == residentTrainingRouteStall
 	switch {
 	case pet == nil:
 		return "没有战宠", spendTriggerNoPet
-	case pet.Level+residentSpendWeakPetGap < e.char.Level:
+	case pet.Level+residentSpendWeakPetGap < e.char.Level && !cappedWithReserve:
 		return fmt.Sprintf("战宠 Lv.%d 跟不上人物 Lv.%d", pet.Level, e.char.Level), spendTriggerWeakPet
-	case r.stall.count >= residentSpendStalls:
+	case r.stall.count >= residentSpendStalls && !(cappedWithReserve && noRoute):
 		return fmt.Sprintf("练级卡住（已排查 %d 次）", r.stall.count), spendTriggerStall
 	case r.netPoints() >= residentSpendSurplus:
 		return "行为分有富余", spendTriggerSurplus
@@ -665,6 +685,11 @@ func (w *World) residentSpendBlock(e *entity, offer *residentExchangeOffer, budg
 // how many checks passed before it, and its text. An open offer returns
 // spendBlockNone and "".
 func (w *World) residentSpendBlockReason(e *entity, offer *residentExchangeOffer, budget float64) (code, passed int, why string) {
+	return w.checkResidentSpendOffer(e, offer, budget, w.shinzoClaimPending(e))
+}
+
+// Check the pending reward once per catalog scan, then again before committing a reply.
+func (w *World) checkResidentSpendOffer(e *entity, offer *residentExchangeOffer, budget float64, claim bool) (code, passed int, why string) {
 	r, now := e.aiActor.resident, w.now()
 	limit, known := residentSpendLimits[offer.tier]
 	price := float64(offer.price)
@@ -688,6 +713,18 @@ func (w *World) residentSpendBlockReason(e *entity, offer *residentExchangeOffer
 		}
 	}
 	passed = len(checks)
+	if offer.item == nil && offer.box == nil && w.rescueNeedsLastSlot(e) {
+		return spendBlockPetsFull, passed, "留出最后一个宠位领取龙王奖励"
+	}
+	if claim {
+		if offer.item == nil && offer.box == nil {
+			if e.pets.freeCount() == 1 {
+				return spendBlockPetsFull, passed, "留出最后一个宠位领取玛蕾菲雅"
+			}
+		} else if w.freeBagSlots(e) == 1 {
+			return spendBlockBagFull, passed, "留出最后一个背包空位领取项链"
+		}
+	}
 	if offer.kind == "item" {
 		switch {
 		case slices.Contains(r.ledger.Items, offer.item.ID):
@@ -720,6 +757,10 @@ type residentSpendBlocked struct{ pet, item int }
 // is open now; the model sees the first residentSpendCandidates. It also
 // reports what stopped the nearest offer of each kind.
 func (w *World) residentSpendCandidates(e *entity, budget float64) ([]*residentExchangeOffer, residentSpendBlocked) {
+	return w.residentSpendCandidatesFor(e, budget, false)
+}
+
+func (w *World) residentSpendCandidatesFor(e *entity, budget float64, foodOnly bool) ([]*residentExchangeOffer, residentSpendBlocked) {
 	r := e.aiActor.resident
 	taken := map[string]bool{}
 	for _, entry := range r.ledger.Entries {
@@ -728,8 +769,12 @@ func (w *World) residentSpendCandidates(e *entity, budget float64) ([]*residentE
 	var offers []*residentExchangeOffer
 	blocked := residentSpendBlocked{spendBlockNone, spendBlockNone}
 	nearest := map[string]int{"pet": -1, "item": -1}
+	claim := w.shinzoClaimPending(e)
 	for _, offer := range w.residentPetCatalog().offers {
-		code, passed, _ := w.residentSpendBlockReason(e, offer, budget)
+		if foodOnly && (offer.item == nil || residentPetFoodLoyalty(offer.item) <= 0) {
+			continue
+		}
+		code, passed, _ := w.checkResidentSpendOffer(e, offer, budget, claim)
 		if code == spendBlockNone {
 			offers = append(offers, offer)
 			continue
@@ -787,6 +832,11 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	if r.spendPending || r.spendRoom != nil || now.Before(r.nextBehaviorSpend) {
 		return false
 	}
+	// A field check cannot buy anything. Don't start the off-site retry
+	// timer just as a capped trainee is returning to the village counter.
+	if e.floor == 30104 && cappedQuarryPet(e) != nil && r.netPoints() >= residentSpendSurplus && w.quarryGoalAllowed(e) {
+		return false
+	}
 	r.nextBehaviorSpend = now.Add(residentSpendCheckGap)
 	if !w.residentAtExchangeCounter(e) {
 		r.nextBehaviorSpend = now.Add(residentSpendRetryGap)
@@ -794,13 +844,18 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	}
 	trigger, kind := w.residentSpendTrigger(e)
 	risk := w.residentSpendRisk(e)
+	var mount *Pet
 	switch {
 	case risk.Trigger && trigger != "":
 		trigger += "；" + risk.text()
 	case risk.Trigger:
 		trigger = risk.text()
 	case trigger == "":
-		return false
+		mount = w.residentMountFoodNeed(e)
+		if mount == nil {
+			return false
+		}
+		trigger, kind = fmt.Sprintf("骑乘%s可提升战力，忠诚 %d/100，缺宠物食品", mount.displayName(), w.petLoyalty(e, mount)), spendTriggerMountFood
 	}
 	funnel := &w.aiActors.spendFunnel
 	funnel.consider(kind, risk)
@@ -809,7 +864,21 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	if base, _ := w.residentSpendBudgetBase(e, risk); budget > base {
 		funnel.FloorRaised++
 	}
-	open, blocked := w.residentSpendCandidates(e, budget)
+	open, blocked := w.residentSpendCandidatesFor(e, budget, mount != nil)
+	if mount != nil {
+		gap := 100 - w.petLoyalty(e, mount)
+		slices.SortStableFunc(open, func(a, b *residentExchangeOffer) int {
+			if d := cmp.Compare(a.price, b.price); d != 0 {
+				return d
+			}
+			boostA, boostB := residentPetFoodLoyalty(a.item), residentPetFoodLoyalty(b.item)
+			// Prefer covering the whole gap to saving a few excess points.
+			if d := cmp.Compare(min(gap, boostB), min(gap, boostA)); d != 0 {
+				return d
+			}
+			return cmp.Compare(boostA, boostB)
+		})
+	}
 	if len(open) == 0 {
 		funnel.NoCandidates++
 		funnel.NoCandidatesPet.add(blocked.pet)
@@ -819,16 +888,54 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	// The model sees the most valuable offers; an offer that directly fixes
 	// the diagnosed shortfall always stays among them.
 	fix := residentSpendFix(open, w.residentSpendShortfall(e, kind, risk))
+	if mount != nil {
+		fix = open[0]
+	}
+	var gear *residentExchangeOffer
+	var use string
+	prefer := w.marefiaFinalBow
+	if kind == spendTriggerSurplus && !risk.Trigger {
+		gear = prefer(e, open)
+		use = "为一代 MM 深红七层长练免气治疗"
+		if gear == nil {
+			prefer = w.marefiaQuarryArmour
+			gear = prefer(e, open)
+			use = "降低一代 MM 采石场途中人物被先手击倒的风险"
+		}
+		if gear != nil {
+			trigger += "；" + use
+			i := slices.Index(open, gear)
+			copy(open[1:i+1], open[:i])
+			open[0] = gear
+		}
+	}
 	offers := open[:min(len(open), residentSpendCandidates)]
 	if fix != nil && !slices.Contains(offers, fix) {
 		offers = append(slices.Clone(offers[:len(offers)-1]), fix)
 	}
 	// The rule takes the offer that fixes the shortfall. A base trigger
-	// without one keeps the old rule: the most valuable offer.
+	// without one prefers the MM equipment for surplus, otherwise the highest price.
+	commit := func(offer *residentExchangeOffer, decider, reason string) bool {
+		if mount != nil {
+			if other, _ := w.residentSpendTrigger(e); other != "" || w.residentSpendRisk(e).Trigger || !w.residentAtExchangeCounter(e) || w.residentMountFoodNeed(e) != mount {
+				return false
+			}
+		}
+		if offer == gear {
+			// A model reply can arrive after a change of pet or equipment.
+			if _, k := w.residentSpendTrigger(e); k != spendTriggerSurplus || w.residentSpendRisk(e).Trigger || prefer(e, open) != gear {
+				return false
+			}
+		}
+		return w.commitResidentExchange(e, offer, trigger, decider, reason)
+	}
 	rule := func(why string, needOnly bool) bool {
 		funnel.Fallback++
 		if fix != nil {
-			return w.commitResidentExchange(e, fix, trigger, "规则", why+"，选能直接补上短板的条目")
+			return commit(fix, "规则", why+"，选能直接补上短板的条目")
+		}
+		if gear != nil && !needOnly {
+			return commit(gear, "规则", why+"，"+use)
 		}
 		if kind != spendTriggerNone && !needOnly {
 			return w.commitResidentExchange(e, offers[0], trigger, "规则", why+"，选能换的最高价条目")
@@ -845,6 +952,12 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 			Grade: offer.grade, Price: offer.price, Name: offer.name(), Box: offer.box != nil}
 		if offer.item != nil {
 			candidates[i].Use, _ = w.residentItemUse(e, offer.item)
+			if mount != nil {
+				candidates[i].Use += fmt.Sprintf("，标称忠诚 +%d，实际有浮动，当前 %d/100", residentPetFoodLoyalty(offer.item), w.petLoyalty(e, mount))
+			}
+			if offer == gear {
+				candidates[i].Use += "，" + use
+			}
 		} else if e.pets.free() < 0 {
 			candidates[i].Use = "宠物栏满了，要先去宠物店寄放一只闲置宠物腾位置"
 		}
@@ -859,8 +972,13 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		Candidates  []residentSpendCandidate `json:"candidates"`
 	}{w.actorObservation(e), trigger, temper, net, budget, risk, candidates}
 	r.spendPending = true
+	var holdUntil time.Time
+	previousStep := p.nextStep
 	started, reserved := w.askResidentSpendModel(e, residentSpendPrompt(risk), input, func(raw string, ok bool) {
 		r.spendPending = false
+		if !holdUntil.IsZero() && p.nextStep.Equal(holdUntil) {
+			p.nextStep = previousStep
+		}
 		var choice residentSpendReply
 		if !ok || DecodeAIObject(raw, &choice) != nil || choice.Choice == nil {
 			funnel.ModelInvalid++
@@ -875,7 +993,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		for i, offer := range offers {
 			if isText && candidates[i].ID == pick {
 				funnel.ModelChose++
-				w.commitResidentExchange(e, offer, trigger, "模型", reason)
+				commit(offer, "模型", reason)
 				return
 			}
 		}
@@ -904,12 +1022,25 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	if reserved {
 		funnel.ReservedCalls++
 	}
+	// Keep the veteran and the counter for at most the model timeout.
+	// A reply still goes through the ordinary live purchase checks.
+	if gear != nil && gear.item.ID == quarryArmour {
+		holdUntil = now.Add(10 * time.Second)
+		if previousStep.Before(holdUntil) {
+			p.nextStep = holdUntil
+		}
+		return true
+	}
 	return false
 }
 
 // commitResidentExchange checks the offer again and exchanges it. A refusal
 // at this point counts as blocked in the funnel.
 func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
+	if offer.kind == "pet" && w.mmPendingStone(e) {
+		w.aiActors.spendFunnel.CommitBlocked++
+		return false
+	}
 	if offer.kind == "pet" && e.pets.free() < 0 && w.queueResidentSpendRoom(e, offer, trigger, decider, reason) {
 		return true
 	}
@@ -1095,6 +1226,9 @@ func (w *World) stepResidentSpendRoom(e *entity) bool {
 		w.saveAIActor(e)
 		return false
 	}
+	if e.floor == c.villageFloor && w.mmPendingStone(e) {
+		return drop("先处理带回的 MM 灵石")
+	}
 	if now.After(room.until) {
 		return drop("超时")
 	}
@@ -1136,4 +1270,20 @@ func (w *World) stepResidentSpendRoom(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return true
+}
+
+// Spend scarce points only for a mount that would help now. An ordinary
+// level-up can close the gap while a newborn is still being raised.
+func (w *World) residentMountFoodNeed(e *entity) *Pet {
+	r := e.aiActor.resident
+	if e.pets.Ride >= 0 || w.game.Ride == nil || e.char.Pig > 0 || r.returning || r.practicePet != nil ||
+		r.pendingSupply != nil || r.sharedAssist != nil || e.assistTask != nil || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return nil
+	}
+	pet, target := w.residentPetNeedingFood(e)
+	if pet == nil || target != 100 || doctorRecruit(e, pet) || pet.HP*10 < w.petMaxHP(pet)*3 ||
+		w.residentMountValue(e, pet) <= w.residentMountValue(e, nil) || w.residentPetFoodReady(e) {
+		return nil
+	}
+	return pet
 }

@@ -6,7 +6,6 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
-	"strings"
 )
 
 type dragonReward struct {
@@ -78,28 +77,14 @@ func (w *World) dragonFlightSlot(e *entity, id int) (int, string) {
 	if id == dragonJajaFeather {
 		dest, landing, village, alternative = 3000, "0 3000 94 97", "加加村", ""
 	}
-	route := activities.Route{Floor: e.floor, Action: "feather", To: dest}
-	if why := w.protectPlayerQuestFeather(e, activities.Step{Target: route}).Blocked; why != "" {
-		return -1, why
-	}
-	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		if it := e.inv[slot]; it != nil && it.ID == id {
-			d := w.itemDef(it)
-			if playerFeatherFits(e, d, dest) && strings.Join(strings.Fields(d.Argument), " ") == landing {
-				return slot, ""
-			}
-			return -1, "请核对" + village + "单人羽毛落点"
-		}
-	}
-	return -1, "请备一张" + village + "单人羽毛" + alternative
+	return w.singleQuestFlightSlot(e, id, dest, landing, village, alternative)
 }
-
 func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *gemTrip) {
 	a := proto.AssistScript{ID: d.id, Title: "龙洞任务 · 换" + d.name, Category: "任务", Folder: "版本任务 › 1.82", Native: true, Purpose: "乌鲁力村单人出发，持笛打三玉，过七楼守卫。三种奖励只能选一件，确认后将交出三玉和笛子换" + d.name + "。", Reason: w.dragonGap(e)}
 	if a.Reason != "" {
 		return a, nil
 	}
-	if !dragonDeparture(e.floor) && e.floor != 3300 && (e.floor != 200 || e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) && (e.floor < 20801 || e.floor > 20807) {
+	if !dragonDeparture(e.floor) && !fromUli(e.floor) && (e.floor != 200 || e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) && (e.floor < 20801 || e.floor > 20807) {
 		a.Reason = "请从乌鲁力村出发"
 		return a, nil
 	}
@@ -141,6 +126,10 @@ func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *ge
 		a.MaterialIDs = append(a.MaterialIDs, dragonUliFeather)
 		a.Materials = append(a.Materials, "乌鲁力单人羽毛 1 张")
 		trip.legs = append(trip.legs, gemLeg{title: "使用单人羽毛飞往乌鲁力村", route: activities.Route{Floor: e.floor, To: 3300, Action: "feather"}, feather: dragonUliFeather})
+	}
+	if e.floor == wuliClinicFloor {
+		a.Purpose = "从乌鲁力医院步行出村，无需羽毛。" + a.Purpose
+		trip.legs = append(trip.legs, gemLeg{title: "走出乌鲁力医院", route: activities.Route{Floor: wuliClinicFloor, At: activities.Point{11, 15}, To: wuliVillageFloor, Action: "walk"}})
 	}
 	road("dragon-flute")
 	if !trip.held[3] {
@@ -206,11 +195,24 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 		}
 		return a, 6
 	}
-	if !dragonDeparture(e.floor) && e.floor != 3300 && !(e.floor >= 20801 && e.floor <= 20807) && e.floor != 200 || e.eventDone(17) || !w.residentIslandQuestReady(e) {
+	if !dragonDeparture(e.floor) && !fromUli(e.floor) && !(e.floor >= 20801 && e.floor <= 20807) && e.floor != 200 || e.eventDone(17) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
 	if e.floor == 200 && (e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) {
 		return none, 0
+	}
+	if e.floor == wuliClinicFloor {
+		// Only extend a completed delivery. Never interrupt a Marlon trip.
+		r := e.aiActor.resident
+		if !w.hasItem(e, 1264) || !w.hasItem(e, 2447) || w.hasItem(e, 2449) || r.marlon != nil || r.marlonPrep != nil {
+			return none, 0
+		}
+		// With both Jaja and Tam Tam flights ready after logging, let
+		// the hunt compete on its merits. Keep the old tiger-first route
+		// when those onward flights or their unfinished errand are absent.
+		if q, ok := w.planMarlonDeparture(e); ok && w.marlonApproachOpen(e, q) && !w.dragonBeforeMarlon(e) {
+			return none, 0
+		}
 	}
 	if dragonDeparture(e.floor) {
 		// Do not redirect other village errands or interrupt a tiger delivery.
@@ -218,6 +220,12 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 			return none, 0
 		}
 	}
+	return w.residentDragonHunt(e)
+}
+
+// Evaluate the hunt after the caller has checked the departure and commitments.
+func (w *World) residentDragonHunt(e *entity) (proto.AssistScript, float64) {
+	none := proto.AssistScript{}
 	r := e.aiActor.resident
 	if dragonChoice(r.lastScript) != nil && w.now().Before(r.lastScriptUntil) {
 		return none, 0
@@ -268,26 +276,32 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 	return a, 5
 }
 
-func (w *World) stepDragon(e *entity, t *playerAssistTask, d *dragonReward) {
-	trip := t.gems
-	stop := func(s string) { w.finishPlayerAssistTask(e, "stopped", s) }
+func (w *World) dragonTripCheck(e *entity, trip *gemTrip) (int, string) {
 	if why := w.dragonGap(e); why != "" {
-		stop(why)
-		return
+		return 0, why
 	}
 	if len(trip.legs) == 0 || trip.legs[0].route.Floor != e.floor {
-		stop("请重新核对龙洞路线")
-		return
+		return 0, "请重新核对龙洞路线"
 	}
 	need := 0
 	for i, id := range dragonInputs {
 		if !w.hasItem(e, id) {
+			if trip.held[i] {
+				return 0, "龙之玉或笛子已移出，请重新确认"
+			}
 			need++
 		}
-		if trip.held[i] && !w.hasItem(e, id) {
-			stop("龙之玉或笛子已移出，请重新确认")
-			return
-		}
+	}
+	return need, ""
+}
+
+func (w *World) stepDragon(e *entity, t *playerAssistTask, d *dragonReward) {
+	trip := t.gems
+	stop := func(s string) { w.finishPlayerAssistTask(e, "stopped", s) }
+	need, why := w.dragonTripCheck(e, trip)
+	if why != "" {
+		stop(why)
+		return
 	}
 	l := trip.legs[0]
 	r := l.route
@@ -418,4 +432,22 @@ func (w *World) stepDragonReturn(e *entity) {
 		return
 	}
 	w.finishPlayerAssistTask(e, "done", "已返回加加村")
+}
+
+func (w *World) dragonBeforeMarlon(e *entity) bool {
+	if !e.eventDone(18) || !e.eventDone(19) || !w.hasItem(e, 2481) || e.eventNow(1) || w.haroFeather(e) < 0 ||
+		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: dragonReturnID}) {
+		return false
+	}
+	if _, why := w.dragonFlightSlot(e, dragonJajaFeather); why != "" {
+		return false
+	}
+
+	// Quote the herb job at the village reached on foot. This checks
+	// conflicting quests, dialogue, ticket, cooldown and work restrictions
+	// without granting the dragon reward or changing the real traveller.
+	probe := *e
+	probe.floor, probe.x, probe.y = 3100, 81, 70
+	_, score := w.residentHaro(&probe)
+	return score > 0
 }

@@ -618,6 +618,11 @@ func TestResidentCheckpointWaitsForAFeather(t *testing.T) {
 				break
 			}
 		}
+		w.aiActors.activeScriptTrials = 6
+		if w.resumeResidentScript(e) || r.scriptCheckpoint == nil {
+			t.Fatal("even with the feather the quest must wait for a free slot")
+		}
+		w.aiActors.activeScriptTrials = 5
 		if !w.resumeResidentScript(e) || r.script == nil || r.scriptCheckpoint != nil {
 			t.Fatalf("with the feather the quest must continue: %+v", historyKinds(e, "断点失效"))
 		}

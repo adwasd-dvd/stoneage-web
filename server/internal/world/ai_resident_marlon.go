@@ -44,6 +44,15 @@ func (w *World) walkMarlon(e *entity, goal aiWaypoint) bool {
 
 func marlonPet(p *Pet) bool { return p != nil && p.TempNo == 524 }
 
+// Suitability alone cannot identify a new catch. Residents also require
+// the exact pet captured during the active trip.
+func marlonPetAvailable(e *entity, pet *Pet, slot int) bool {
+	return marlonPet(pet) && pet.Level == 15 && pet.Owner == e.char.ID && pet.HP > 0 &&
+		e.pets.Battle != slot && e.pets.Ride != slot && !pet.Away && !pet.Guard && pet.CommissionID == 0 &&
+		!pet.EventPet && pet.MailItem == nil && len(pet.Items) == 0 && !pet.AutoSwap && pet.Trans == 0 &&
+		pet.Fused == 0 && !pet.incubating() && e.pets.Standby&(1<<slot) == 0
+}
+
 func (w *World) marlonReady(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
@@ -58,7 +67,12 @@ func (w *World) marlonReady(e *entity) bool {
 			return false
 		}
 	}
-	if e.floor != 3400 && e.floor != 3412 && e.floor != 200 {
+	if e.floor == 3406 {
+		// Only a newly completed letter delivery invites a village errand.
+		if !e.eventDone(21) || !e.eventDone(22) || !w.hasItem(e, 2489) || r.lastScript != janID || (r.marlon == nil && !w.now().Before(r.followUpUntil)) {
+			return false
+		}
+	} else if e.floor != 3400 && e.floor != 3412 && e.floor != 200 {
 		return false
 	}
 	if r.marlon == nil && (e.floor == 200 || w.now().Before(r.nextMarlon) ||
@@ -82,10 +96,7 @@ func (w *World) marlonReady(e *entity) bool {
 		if !marlonPet(pet) {
 			continue
 		}
-		if pet != caught || pet.Level != 15 || found || pet.FreeName != "" || pet.Owner != e.char.ID || pet.HP <= 0 ||
-			e.pets.Battle == slot || e.pets.Ride == slot || pet.Away || pet.Guard || pet.CommissionID != 0 ||
-			pet.EventPet || pet.MailItem != nil || len(pet.Items) != 0 || pet.AutoSwap || pet.Trans != 0 ||
-			pet.Fused != 0 || pet.incubating() || e.pets.Standby&(1<<slot) != 0 {
+		if pet != caught || found || pet.FreeName != "" || !marlonPetAvailable(e, pet, slot) {
 			return false
 		}
 		found = true
@@ -151,6 +162,8 @@ func (w *World) stepMarlon(e *entity) bool {
 	hunting := trip.caught == nil && w.hasItem(e, 2456)
 	var door aiWaypoint
 	switch e.floor {
+	case 3406:
+		door = aiWaypoint{x: 10, y: 15, exitFloor: 3400}
 	case 3400:
 		door = marlonFirstDoor(hunting)
 	case 200:
@@ -278,7 +291,7 @@ func (w *World) marlonEnemy(e *entity) int {
 	return -1
 }
 
-// Ordinary hero exchanges are restricted to unnamed NPC rewards.
+// Hero exchanges require the original recruit and recipient.
 // A quest may collect only its own tracked catch during its dialogue.
 func residentHandInIdentity(e *entity, pet *Pet, slot int) bool {
 	if t := e.assistTask; t != nil && t.ranch != nil {
@@ -292,7 +305,7 @@ func residentHandInIdentity(e *entity, pet *Pet, slot int) bool {
 	}
 	n := e.residentNPC.marlon
 	if n == nil {
-		return pet.Owner == 0 && pet.FreeName == ""
+		return residentHeroRecruit(e, pet)
 	}
 	trip := e.aiActor.resident.marlon
 	return n.floor == 3412 && e.floor == 3412 && trip != nil && trip.caught == pet && marlonPet(pet) &&

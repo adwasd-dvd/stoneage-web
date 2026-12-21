@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"sa/server/internal/activities"
@@ -116,7 +117,39 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 	}
 	src := w.residentRemedySource(e)
 	src.transport = func(to int) (residentScriptRemedy, bool) { return w.residentTransportOption(e, plan, to) }
+	// A feather one door ahead needs the same working balance as a
+	// ticket bought on the street. Held tickets and free rides stay usable.
+	if len(missing) == 1 && missing[0].Kind == shortfallItem && strings.HasPrefix(missing[0].Item.Name, "feather:") {
+		reserve := w.residentTravelWorkingGold(e, plan)
+		src.budget = max(0, src.budget-reserve)
+		if _, cheap, ok := choosePrep(w.itemOptions(e, missing[0], src), src.budget); !ok && cheap.kind != "" && cheap.gold > 0 {
+			short := w.residentProtectedGold(e) + reserve + cheap.gold - e.char.Gold
+			sale, gap := w.residentEarnRemedy(e, short, plan.Title, "备齐羽毛与旅途补给", goalItems(missing))
+			if gap != nil {
+				return nil, gap
+			}
+			return []residentScriptRemedy{sale}, nil
+		}
+	}
 	return w.residentShortfallRemedies(e, src, plan.Title, missing, nil, nil)
+}
+
+// Reuse the island shopping quote on a paid return after a successful
+// entry. Never apply it to a first visit or to human travel.
+func (w *World) heroReturnSupplies(e *entity, plan activities.Plan) int {
+	if plan.ID != "hero-island-entry" || !isResident(e) || e.eventDone(56) || e.eventDone(64) ||
+		!e.aiActor.resident.scriptExperience[residentHeroIslandEntryScript.ID].Useful {
+		return 0
+	}
+	p := w.aiActors.activityScripts[heroWaterStonePlan]
+	if p == nil || p != w.aiActors.scripts[p.ID] {
+		return 0
+	}
+	water, ok := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
+	if !ok {
+		return 0
+	}
+	return w.heroWaterStoneGoldQuote(e, water)
 }
 
 // The shell is reusable. A fresh bid after returning to the village
@@ -132,9 +165,26 @@ func (w *World) holdHeroEntryFare(e *entity, plan activities.Plan, wanted string
 	return now.Before(r.nativeRouteFees[heroEntryFareKey]) || out.InputValue > 0 && now.Before(out.Until)
 }
 
+// A failed first turn is evidence against paying again only while the
+// rescue still needs acceptance and the script roster is full. This key
+// is never a ticket, a walk authorization or an extension of the fare.
+const heroSlotRecallKey = "quest:hero-island-rescue:full-recall"
+
+func (w *World) heroEntrySlotBlocked(e *entity) bool {
+	return w.aiActors.activeScriptTrials >= 6 &&
+		w.now().Before(e.aiActor.resident.nativeRouteFees[heroSlotRecallKey]) &&
+		!e.eventNow(63) && !e.eventDone(63)
+}
+
 // This paid leg survives a free re-entry and a restart. Keep it separate
 // from the flight route so that other quests can still buy the same feather.
 const heroEntryFareKey = "quest:hero-island-entry:feather:1000"
+
+// Advancing a deadline when loading or finishing a script is not a purchase.
+func (r *aiResident) paidHeroFare(until time.Time) {
+	delete(r.nativeRouteFees, heroSlotRecallKey)
+	r.rememberHeroFare(until)
+}
 
 func (r *aiResident) rememberHeroFare(until time.Time) {
 	if !until.After(r.nativeRouteFees[heroEntryFareKey]) {
@@ -148,6 +198,7 @@ func (r *aiResident) rememberHeroFare(until time.Time) {
 
 func (r *aiResident) restoreTravelFees(state *aiActorSave, now time.Time) {
 	r.nativeRouteFees = state.NativeRouteFees
+	r.quarryPaidRoute = state.QuarryPaidRoute
 	// Older saves may have only the last paid outcome. Preserve it before
 	// the next (possibly free) visit overwrites that outcome.
 	if out := state.ScriptExperience[residentHeroIslandEntryScript.ID]; out.InputValue > 0 && now.Before(out.Until) {

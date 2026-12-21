@@ -94,14 +94,16 @@ func (w *World) SetResidentWaitCap(remedy, alternative, model time.Duration) {
 // ResidentWaitEscalations is the aggregate marker for the dashboard and the
 // #525 forum work. It holds counts only.
 type ResidentWaitEscalations struct {
-	Episodes         uint64            `json:"episodes"`
-	Remedies         uint64            `json:"remedies"`
-	Alternatives     uint64            `json:"alternatives"`
-	NoAlternative    uint64            `json:"no_alternative"`
-	ModelAsks        uint64            `json:"model_asks"`
-	ModelUnavailable uint64            `json:"model_unavailable"`
-	Resolved         uint64            `json:"resolved"`
-	ByReason         map[string]uint64 `json:"by_reason,omitempty"`
+	Episodes           uint64            `json:"episodes"`
+	Remedies           uint64            `json:"remedies"`
+	Alternatives       uint64            `json:"alternatives"`
+	NoAlternative      uint64            `json:"no_alternative"`
+	ModelAccepted      uint64            `json:"model_accepted"`
+	ProgressAfterModel uint64            `json:"progress_after_model"`
+	ModelAsks          uint64            `json:"model_asks"`
+	ModelUnavailable   uint64            `json:"model_unavailable"`
+	Resolved           uint64            `json:"resolved"`
+	ByReason           map[string]uint64 `json:"by_reason,omitempty"`
 }
 
 // residentWaitMarker is the structured part of a "等待升级" history event.
@@ -113,7 +115,21 @@ type residentWaitMarker struct {
 	Tried   []string `json:"tried,omitempty"`
 }
 
+// Pointer identity separates successive waits with identical stall keys.
+// Capture a fresh baseline at acceptance, independent of earlier small gains.
+type residentWaitReceipt struct {
+	accepted          bool
+	trans, level, exp int
+}
+
 type residentWaitCap struct {
+	// Only the exact walk chosen during this wait, never a saved authorization.
+	freightWalk    *[13]residentBid
+	freightFull    bool
+	freightChecked bool
+
+	floor              int
+	receipt            *residentWaitReceipt
 	reason             string
 	since, seen        time.Time
 	trans, level, exp  int
@@ -144,11 +160,31 @@ func (c *residentWaitCap) status(now time.Time) *residentWaitCapStatus {
 	return &residentWaitCapStatus{Reason: c.reason, Minutes: int(now.Sub(c.since) / time.Minute), Stage: int(c.stage)}
 }
 
+const residentVillageWait = "在村内多次复查仍无安全练级路线"
+
+// A gate round trip can report two diagnoses for the same training goal.
+// Keep the time and attempts, but never carry a pending choice across maps.
+func (c *residentWaitCap) crossesTrainingGate(route *aiResidentCircuit, floor int, reason string) bool {
+	if route == nil || c.floor == floor {
+		return false
+	}
+	for _, gate := range route.leaveVillage {
+		if gate.exitFloor == 0 {
+			continue
+		}
+		if c.floor == route.villageFloor && c.reason == residentVillageWait && floor == gate.exitFloor && reason == residentTrainingRouteStall ||
+			c.floor == gate.exitFloor && c.reason == residentTrainingRouteStall && floor == route.villageFloor && reason == residentVillageWait {
+			return true
+		}
+	}
+	return false
+}
+
 // residentWaitReasonAliases folds wait reasons that describe one wait. The
 // gate layover reports its default reason until its first recheck notes the
 // in-village stall, and both alternate during the same wait.
 var residentWaitReasonAliases = map[string]string{
-	"回村后从实际出口复查练级路线": "在村内多次复查仍无安全练级路线",
+	"回村后从实际出口复查练级路线": residentVillageWait,
 }
 
 func residentWaitReasonKey(reason string) string {
@@ -191,17 +227,33 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 	reason := ""
 	if status := trainingWaitStatus(e, now); status != nil {
 		reason = residentWaitReasonKey(status.Reason)
+		// seekResidentTraining clears the route stall on the first step
+		// home. The gate layover starts outside, before the actual warp.
+		if r.training.gateLayover && e.floor == fishingOutskirts && reason == residentVillageWait {
+			reason = residentTrainingRouteStall
+		}
 	}
 	_, _, lapse := w.aiActors.waitCap.thresholds()
 	if c.reason != "" {
 		switch {
 		case w.residentWaitProgressed(e, c):
+			if a := c.receipt; a != nil && a.accepted && now.Sub(c.seen) < lapse &&
+				w.residentWaitProgressed(e, &residentWaitCap{trans: a.trans, level: a.level, exp: a.exp}) {
+				w.residentWaitEscalations().ProgressAfterModel++
+			}
 			if now.Before(c.lowerTierUntil) {
 				c.lowerTierUntil = now.Add(residentWaitLowerTierHold)
 			}
 			w.endResidentWait(e, c, now, "经验有进展")
 		case now.Sub(c.seen) >= lapse:
 			w.endResidentWait(e, c, now, "已不再等待")
+		case c.crossesTrainingGate(r.circuit, e.floor, reason):
+			c.reason = reason
+			w.dropResidentDecisionQuestion(e)
+			r.decision.done = false
+			if c.receipt != nil && !c.receipt.accepted {
+				c.receipt = nil
+			}
 		case reason != "" && reason != c.reason:
 			w.endResidentWait(e, c, now, "等待原因改变")
 		}
@@ -215,11 +267,13 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 			lowerTierUntil: c.lowerTierUntil,
 		}
 	}
-	c.seen = now
+	c.floor, c.seen = e.floor, now
 	return c, true
 }
 
 func (w *World) endResidentWait(e *entity, c *residentWaitCap, now time.Time, cause string) {
+	// There may be no next decision step to retire this episode's question.
+	w.dropResidentDecisionQuestion(e)
 	if c.stage >= residentWaitRemedy {
 		w.residentWaitEscalations().Resolved++
 		w.recordResidentWaitEscalation(e, c, now, "结束", cause)
@@ -268,11 +322,19 @@ func (w *World) stepResidentWaitCap(e *entity) bool {
 		e.aiActor.owner != nil || e.busy() || e.assistTask != nil {
 		return false
 	}
+	if w.residentGateCheckpointPending(e) {
+		// Let the checkpoint handler run before any training alternative.
+		w.dropResidentDecisionQuestion(e)
+		return false
+	}
 	now := w.now()
 	w.settleResidentDecision(e, now, false)
 	c, waiting := w.observeResidentWait(e, now)
 	if !waiting {
 		return false
+	}
+	if w.reconsiderWaitFreight(e, c, now) {
+		return true
 	}
 	remedyAfter, alternativeAfter, modelAfter := w.aiActors.waitCap.thresholds()
 	elapsed := now.Sub(c.since)
@@ -433,9 +495,76 @@ func (w *World) tryResidentWaitRemedy(e *entity, c *residentWaitCap, now time.Ti
 func (w *World) commitResidentWaitIntent(e *entity, bid residentBid, now time.Time) {
 	r := e.aiActor.resident
 	ranking := &[13]residentBid{bid}
-	r.intent = residentIntent{Goal: bid.Goal, Reason: bid.Reason, Until: now.Add(residentWaitAlternativeWindow), Ranking: ranking}
+	marketReturn := bid.Goal == "market" && !bid.bagOnly && r.returning && r.intent.MarketReturn && ordinaryMarketTrip(r.intent)
+	r.intent = residentIntent{MarketReturn: marketReturn, Goal: bid.Goal, Reason: bid.Reason, Until: now.Add(residentWaitAlternativeWindow), Ranking: ranking}
 	r.nextIntent = r.intent.Until
 	r.alternateSpot = false
+	r.waitCap.freightWalk, r.waitCap.freightFull, r.waitCap.freightChecked = nil, false, false
+	if bid.Goal == "freight" && bid.Script == "" && bid.freightFiller == nil && bid.freightProof == nil && bid.fundedDispatch == nil {
+		r.waitCap.freightWalk = ranking
+	}
+}
+
+// The walk to the counter does not reserve a slot. Keep walking back through
+// the gate on rejection. At the village, let the training planner compare
+// fresh alternatives once, unless the slot has already reopened.
+func (w *World) reconsiderWaitFreight(e *entity, c *residentWaitCap, now time.Time) bool {
+	r := e.aiActor.resident
+	if !c.freightFull || c.freightChecked || !c.awaitingFreight(e) ||
+		!now.Before(r.intent.Until) || e.floor != r.circuit.villageFloor || !r.training.gateLayover ||
+		r.trainingRoute != nil || r.sharedAssist != nil || r.gateFare != nil || w.residentDecisionHasPlan(e) {
+		return false
+	}
+	// A different blocker on arrival (e.g. low HP) belongs to its usual handler.
+	if _, _, _, reason := w.residentPickupRoute(e, true); reason != residentFreightFull {
+		return false
+	}
+	c.freightChecked = true
+	train := false
+	if probe, ok := w.residentGateLanding(e); ok && w.Rules.EncounterRate > 0 && w.game.Battle != nil {
+		train = w.residentGateRouteOpen(e, probe, nil)
+		if !train {
+			_, train = w.residentNearbyTrainingAnchor(probe)
+		}
+	}
+	// Only settle this walk's decision. A different activity may already
+	// have an observation window of its own.
+	a := r.decision.active
+	until := r.intent.Until
+	if train {
+		// The ordinary gate controller still owns the actual departure.
+		r.intent = residentIntent{Goal: "train", Reason: residentFreightFull, Until: until}
+		c.freightWalk = nil
+	} else {
+		if !w.startResidentWaitAlternative(e, c, now) {
+			return false
+		}
+		c.nextAlternative = now.Add(residentWaitAlternativeGap)
+	}
+	if a != nil && a == r.decision.active && a.id == residentOptionActivity+":freight" && a.at.Add(residentWaitAlternativeWindow).Equal(until) {
+		w.settleResidentDecision(e, now, true)
+	}
+	w.recordAIProfileState(e.aiActor, "受阻", residentFreightFull+"，改做"+residentIntentName(r.intent.Goal))
+	return !train
+}
+
+func (c *residentWaitCap) awaitingFreight(e *entity) bool {
+	r := e.aiActor.resident
+	return c.freightWalk != nil && r.intent.Ranking == c.freightWalk && r.intent.Goal == "freight" &&
+		r.freightAccount == (residentFreightAccount{}) && r.credit.FreightStake == 0 && !residentHasFreight(e)
+}
+
+const residentIdleForageReason = "等待上限：在村口低风险遇敌区打猎攒肉，多余的回村卖钱"
+
+// This fallback fills idle time only. A checked training departure takes
+// its place without extending the intent or cancelling an earning job.
+func (w *World) releaseIdleForage(e *entity, now time.Time) {
+	r := e.aiActor.resident
+	if r.intent.Goal != "forage" || r.intent.Reason != residentIdleForageReason || !now.Before(r.intent.Until) ||
+		w.residentCashShortfall(e) > 0 || w.savingResidentQuestFare(e) || w.residentLedgerActiveBlock(e, residentBlockGold) || r.script != nil || r.gateFare != nil {
+		return
+	}
+	r.intent = residentIntent{Goal: "train", Reason: "已有可行练级路线，结束村口临时打猎", Until: r.intent.Until}
 }
 
 // residentWaitAlternatives lists the productive work the resident supports
@@ -456,11 +585,13 @@ func (w *World) residentWaitAlternatives(e *entity) []residentBid {
 	}
 	if !slices.ContainsFunc(bids, func(bid residentBid) bool { return bid.Goal == "forage" }) &&
 		w.residentForageAvailable(e, state.HP) && w.residentCampaignGoalAllowed(e, state, "forage", "", false) {
-		bid := residentBid{Goal: "forage", Reason: "等待上限：在村口低风险遇敌区打猎攒肉，多余的回村卖钱"}
+		bid := residentBid{Goal: "forage", Reason: residentIdleForageReason}
 		if w.residentForageScriptReady(e) {
 			bid.Script = residentForageScript.ID
 		}
-		bids = append(bids, bid)
+		if !w.residentWorkBlocked(e, bid) {
+			bids = append(bids, bid)
+		}
 	}
 	return bids
 }
@@ -470,11 +601,67 @@ func (w *World) tryResidentWaitAlternative(e *entity, c *residentWaitCap, now ti
 		return false
 	}
 	c.nextAlternative = now.Add(residentWaitAlternativeGap)
+	if w.startResidentWaitAlternative(e, c, now) {
+		return true
+	}
+	c.noAlternative = true
+	if !c.noAlternativeNoted {
+		c.noAlternativeNoted = true
+		w.residentWaitEscalations().NoAlternative++
+		w.recordResidentWaitEscalation(e, c, now, residentWaitAlternative.String(), "没有可做的替代活动")
+	}
+	return false
+}
+
+// A timeout can reselect the same walk between using the feather and
+// entering the gate. Only the one-shot, non-spending rescue check follows
+// that walk. A new ranking cannot extend the original fare deadline.
+func (i residentIntent) heroRescueForWait(bid residentBid, floor int, now, fare time.Time) *residentHeroRescue {
+	proof := i.heroRescue
+	if proof == nil || proof.landed || floor != 1000 || !proof.fare.Equal(fare) || !now.Before(fare) || !now.Before(i.Until) ||
+		i.heroFeather != nil || i.heroDeparture != nil || i.heroReload != nil || !i.paidHeroWalk(fare) {
+		return nil
+	}
+	old := residentSelectedBid(i)
+	if bid.Goal != "quest" || bid.Quest != "hero-island-entry" || bid.Script != residentHeroIslandEntryScript.ID ||
+		old.Goal != bid.Goal || old.Quest != bid.Quest || old.Script != bid.Script {
+		return nil
+	}
+	return proof
+}
+
+// A wait alternative acts before it becomes the selected intent. Only
+// a purchase made by this call can bind a ticket to the new ranking.
+func (w *World) dispatchResidentWaitActivity(e *entity, bid residentBid, now time.Time) bool {
+	r := e.aiActor.resident
+	previous := r.intent.heroFallback
+	rescue := r.intent.heroRescue
+	if !w.runResidentFallback(e, bid) {
+		return false
+	}
+	paid := r.intent
+	// A recheck at the counter must not restart the wait or issue a receipt.
+	if paid.heroSlotWait != nil && bid.Goal == "quest" && bid.Quest == "hero-island-entry" &&
+		bid.Script == residentHeroIslandEntryScript.ID && w.heroEntrySlotBlocked(e) {
+		return true
+	}
+	w.commitResidentWaitIntent(e, bid, now)
+	if receipt := paid.heroFallback; bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID &&
+		receipt != nil && receipt != previous && now.Before(receipt.until) &&
+		paid.heroFeather != nil && paid.paidHeroWalk(r.nativeRouteFees[heroEntryFareKey]) {
+		r.intent.heroFeather = paid.heroFeather
+		r.intent.heroFallback = &residentHeroFallback{ranking: r.intent.Ranking, goal: bid.Goal, until: receipt.until}
+	} else if rescue != nil && paid.heroRescue == rescue {
+		r.intent.heroRescue = paid.heroRescueForWait(bid, e.floor, now, r.nativeRouteFees[heroEntryFareKey])
+	}
+	return true
+}
+
+func (w *World) startResidentWaitAlternative(e *entity, c *residentWaitCap, now time.Time) bool {
 	for _, bid := range w.residentWaitAlternatives(e) {
-		if !w.runResidentScoredAction(e, bid) {
+		if !w.dispatchResidentWaitActivity(e, bid, now) {
 			continue
 		}
-		w.commitResidentWaitIntent(e, bid, now)
 		c.noAlternative = false
 		name := residentIntentName(bid.Goal)
 		if !slices.Contains(c.alternatives, name) {
@@ -483,12 +670,6 @@ func (w *World) tryResidentWaitAlternative(e *entity, c *residentWaitCap, now ti
 			w.recordResidentWaitEscalation(e, c, now, residentWaitAlternative.String(), name)
 		}
 		return true
-	}
-	c.noAlternative = true
-	if !c.noAlternativeNoted {
-		c.noAlternativeNoted = true
-		w.residentWaitEscalations().NoAlternative++
-		w.recordResidentWaitEscalation(e, c, now, residentWaitAlternative.String(), "没有可做的替代活动")
 	}
 	return false
 }
@@ -568,9 +749,12 @@ func (w *World) askResidentWaitModel(e *entity, c *residentWaitCap, now time.Tim
 		return
 	}
 	reason := fmt.Sprintf("等待上限｜%s · 已等 %d 分钟", c.reason, int(now.Sub(c.since)/time.Minute))
-	if !w.planAIActorWithStall(e, reason, w.residentWaitStall(e, c, now)) {
+	stall := w.residentWaitStall(e, c, now)
+	stall.waitReceipt = &residentWaitReceipt{}
+	if !w.planAIActorWithStall(e, reason, stall) {
 		return
 	}
+	c.receipt = stall.waitReceipt
 	c.modelAsked = true
 	w.residentWaitEscalations().ModelAsks++
 	w.recordResidentWaitEscalation(e, c, now, c.stage.String(), "已请模型判断")

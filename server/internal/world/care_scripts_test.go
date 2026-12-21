@@ -774,3 +774,92 @@ func TestResidentClinicRemainingFee(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentReturnSkipsUnaffordableMPTrip(t *testing.T) {
+	for _, scenario := range []string{"short", "reserved", "funded", "pet", "hp"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, game := setup(t)
+			checked := false
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				w.EnableAIResidentExpeditions()
+				now := w.now()
+				w.now = func() time.Time { return now }
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				r := p.resident
+				door := r.circuit.enterClinic[r.doorOffset]
+				e := w.placeAIActor(p, fishingVillage, door.x-2, door.y)
+				e.char.Level = 30
+				for i := range e.pets.Pets {
+					e.pets.Pets[i] = nil
+				}
+				for _, def := range game.Items {
+					if m := game.Battle.Magics[def.MagicID]; recoverySpirit(m) && data.EquipSlot(def.Type) >= 0 {
+						e.inv[data.EquipSlot(def.Type)] = w.newItem(def)
+						break
+					}
+				}
+				e.char.HP, e.char.MP = -1, 0
+				fee := healerCost(e, w.careNurse(r.circuit), false, true)
+				if !w.residentHasHealingSpirit(e) || fee <= 0 {
+					t.Fatal("need paid healing spirit recovery")
+				}
+				e.char.Gold = fee - 1
+				var pet *Pet
+				switch scenario {
+				case "reserved":
+					e.char.Gold = w.residentProtectedGold(e) + 2*fee - 1
+				case "funded":
+					e.char.Gold = w.residentProtectedGold(e) + 2*fee
+				case "pet":
+					pet = w.petFromEnemy(game.Battle.Enemies[1481])
+					pet.HP = 1
+					e.pets.Pets[0], e.pets.Battle = pet, 0
+				case "hp":
+					hp, _ := w.maxHPMP(e)
+					e.char.HP = hp / 2
+					e.char.Gold = healerCost(e, w.careNurse(r.circuit), true, false)
+				}
+				gold := e.char.Gold
+				r.returning, r.clinicVisited = true, false
+				visited := false
+				for range 400 {
+					now = now.Add(time.Second)
+					p.nextStep = now
+					w.stepAIResident(e)
+					visited = visited || e.floor == r.circuit.clinicFloor || r.sharedAssist != nil && r.sharedAssist.id == clinicCareScript.ID
+					w.tickPlayerAssistTasks()
+					if !r.returning || r.clinicVisited {
+						break
+					}
+				}
+				hp, mp := w.maxHPMP(e)
+				t.Logf("visit=%v returning=%v floor=%d fee=%d paid=%d mp=%d/%d", visited, r.returning, e.floor, fee, gold-e.char.Gold, e.char.MP, mp)
+				switch scenario {
+				case "short", "reserved":
+					if visited || r.returning || e.floor != r.circuit.homeFloor || e.char.Gold != gold || e.char.MP != 0 {
+						t.Error("must return home without an unpaid visit")
+					}
+				case "funded":
+					if !visited || e.char.MP != mp || gold-e.char.Gold != fee {
+						t.Error("pay for MP when the reserve permits")
+					}
+				case "pet":
+					if !visited || pet.HP != w.petMaxHP(pet) || gold != e.char.Gold {
+						t.Error("retain free pet treatment")
+					}
+				case "hp":
+					if !visited || e.char.HP >= 0 && e.char.HP < hp || e.char.Gold != 0 {
+						t.Error("retain HP treatment")
+					}
+				}
+				checked = true
+			})
+			if !checked {
+				t.Fatal("resident did not finish test")
+			}
+		})
+	}
+}

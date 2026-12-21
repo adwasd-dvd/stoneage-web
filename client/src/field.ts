@@ -531,6 +531,12 @@ export class Field {
     return true;
   }
 
+  /** CHAR_walk_move 斜步两侧只查地形，地面障碍只拦落点。 */
+  canStep(x: number, y: number, nx: number, ny: number): boolean {
+    return this.canEnter(nx, ny) && (x === nx || y === ny ||
+      (this.walk[y * this.width + nx] >= 2 && this.walk[ny * this.width + x] >= 2));
+  }
+
   /** 可以走、而且不是传送点（自动遇敌来回走的格子） */
   plainWalkable(x: number, y: number): boolean {
     return this.canEnter(x, y) && this.walk[y * this.width + x] === 2;
@@ -589,7 +595,7 @@ export class Field {
     }
     if (d >= 0) {
       const nx = s.x + MOVE[d][0], ny = s.y + MOVE[d][1];
-      if (!this.canEnter(nx, ny)) {
+      if (!this.canStep(s.x, s.y, nx, ny)) {
         if (s.dir !== d) { s.dir = d; this.net.send({ t: "Turn", dir: d }); }
         this.target = null;
       } else {
@@ -641,7 +647,7 @@ export class Field {
         if (k !== start && this.walk[k] === 3) continue; // 不穿过传送点
         for (let d = 0; d < 8; d++) {
           const nx = x + MOVE[d][0], ny = y + MOVE[d][1], nk = key(nx, ny);
-          if (prev.has(nk) || !this.canEnter(nx, ny)) continue;
+          if (prev.has(nk) || !this.canStep(x, y, nx, ny)) continue;
           prev.set(nk, [k, d]);
           next.push(nk);
         }

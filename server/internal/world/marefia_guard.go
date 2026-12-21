@@ -36,10 +36,13 @@ func (t *playerAssistTraining) sceneryBattle() *sceneryBattle {
 	return nil
 }
 func sceneryBattleFor(id string) *sceneryBattle {
+	if kinzoCrossing(id) != 0 {
+		return kinzoBattle
+	}
 	switch id {
 	case mineSceneryID:
 		return mineBattle
-	case katanSceneryID, sotNinthWalk, sotCSa, sotDSecond, sotDFourth:
+	case mmKatanFromCamp, katanSceneryID, sotNinthWalk, sotCSa, sotDSecond, sotDFourth:
 		return katanBattle
 	}
 	return nil
@@ -58,18 +61,33 @@ func (b *sceneryBattle) guard(w *World, e *entity, point activities.Point) *enti
 }
 
 func (b *sceneryBattle) ready(w *World, e *entity) bool {
+	if b == kinzoBattle && w.residentFreshOwnDownOnFloor(e, b.floor) {
+		return false
+	}
+	if b == katanBattle && w.bridgeResting(e) && w.blockingBridgeGuard(100, 472, 297) != nil {
+		return false
+	}
 	for _, id := range b.foes {
 		foe := w.game.Battle.Enemies[scriptNumber(id)]
 		if foe == nil || e.char.Level < foe.LvMax {
 			return false
 		}
 	}
-	return w.residentReadyForDangerRetry(e)
+	return w.residentReadyForDangerRetry(e) && (b != kinzoBattle || w.kinzoFightReady(e))
 }
 
 // Never advance the walk until native victory actually clears the tile.
 func (b *sceneryBattle) challenge(w *World, e, guard *entity, attempted *bool) bool {
-	if *attempted || e.floor != b.floor || (activities.Point{e.x, e.y}) != b.approach ||
+	return b.challengeFrom(w, e, guard, attempted, b.approach)
+}
+
+// Keep the north-only scenery contract. Imported STW walks can also
+// start at the opposite bank of this particular bridge.
+func (b *sceneryBattle) challengeFrom(w *World, e, guard *entity, attempted *bool, approach activities.Point) bool {
+	if approach != b.approach && (b != kinzoBattle || approach != (activities.Point{479, 508})) {
+		return false
+	}
+	if *attempted || e.floor != b.floor || (activities.Point{e.x, e.y}) != approach ||
 		e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil ||
 		!b.ready(w, e) || !slices.Equal(enemyNo(guard.npc.Arg, 64), b.foes) || !b.validVictory(guard) {
 		return false

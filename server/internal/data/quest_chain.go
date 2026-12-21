@@ -19,6 +19,12 @@ type questChainNPC struct {
 
 // Only restore the audited quest sources and handoffs (#542, #767).
 var questChainNPCs = []questChainNPC{
+	// 小小战士大大志向，99 和 100 的交接人不在本服 add80 的 fight.create 中。
+	// The same giver serves three halls. The normal stairs lead to 810 and 850.
+	{"eden2/fight.create", 810, 23, 14, "姆罗伊"},
+	{"eden2/fight.create", 850, 23, 14, "姆罗伊"},
+	{"eden2/fight.create", 3008, 24, 13, "欧司马"},
+	{"eden2/fight.create", 2009, 18, 45, "雅修"},
 	{"sa70/dance/dance.create", 1000, 63, 43, "莉儿"},
 	{"sa60/mouse/mouse.create", 3000, 63, 101, "帕尔多"},
 	{"sa60/mouse/mouse.create", 3000, 119, 93, "偷吃的老鼠"},
@@ -177,6 +183,7 @@ func (g *Game) RestoreQuestChainSources(dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	g.restoreKrakenKeeper(npcs)
 	for _, n := range added {
 		g.NPCs[n.Floor] = append(g.NPCs[n.Floor], n)
 	}
@@ -306,6 +313,35 @@ func keepMarinaCookingRequests(n *NPC, current []NPC) {
 		oldList, _ := ArgField(old.Arg, "ItemList")
 		if strings.HasPrefix(oldList, refList+",") {
 			n.Arg = strings.Replace(n.Arg, "ItemList:"+refList, "ItemList:"+oldList, 1)
+		}
+	}
+}
+
+// The two packs put different handlers on the same tile. Prefer the
+// reference exchange for the second route only. Leave custom sources alone.
+func (g *Game) restoreKrakenKeeper(npcs []NPC) {
+	for i, old := range g.NPCs[60212] {
+		if old.X != 7 || old.Y != 11 || old.Function != "WarpMan" || !slices.Contains(old.Args, "file:add80/eden2/kraken/kraken88_08") {
+			continue
+		}
+		for _, n := range npcs {
+			if n.Source != "eden2/kraken/kraken88.create" || n.Floor != 60212 || n.X != 7 || n.Y != 11 || n.Name != old.Name || n.Function != "ExChangeMan" || !slices.Contains(n.Args, "file:scipt_plus/new_shuiguai/yuanzhang") {
+				continue
+			}
+			// The original uses OVER instead of EventEnd before its fallback.
+			n.Arg = strings.Replace(n.Arg, "|OVER|", "|EventEnd|", 1)
+			for _, block := range strings.Split(n.Arg, "EventEnd") {
+				event, _ := ArgField(block, "EventNo")
+				kind, _ := ArgField(block, "TYPE")
+				now, _ := ArgField(block, "Event_Now")
+				cond, _ := ArgField(block, "EVENT")
+				pet, _ := ArgField(block, "GetPet")
+				warp, _ := ArgField(block, "NpcWarp")
+				if kind == "MESSAGE" && now == "89" && event == "89" && cond == "LV>90&ENDEV=81&NOWEV=88&NOWEV!=89" && pet == "1802" && warp == "60212.7.11,60212.7.11,60212.7.11,100.0.0" {
+					g.NPCs[60212][i] = n
+					return
+				}
+			}
 		}
 	}
 }

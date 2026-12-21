@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,8 +100,36 @@ func TestJOTRoute(t *testing.T) {
 								return
 							}
 						}
+						k := w.currentQuestKnowledge(e)
+						want := 2
+						if stock == "empty" {
+							want = 3
+						}
+						if k == nil || k.NeedFree != want || !strings.Contains(k.Next, "报名") || (k.Phase == "restock") != (stock == "empty") || !strings.Contains(a.Purpose, fmt.Sprintf("%d 格背包", want)) {
+							t.Errorf("start guide %+v %+v", a, k)
+							return
+						}
+						seen := [14]bool{}
+						returns := 0
 						resumed := false
 						for i := 0; i < 14000 && task.state == "running"; i++ {
+							r := task.jot
+							if !seen[r.next] || r.fly {
+								seen[r.next] = true
+								guide := w.currentQuestKnowledge(e)
+								help := w.assistHelpPlan(e, task).QuestKnowledge
+								if help == nil || help.JOT == nil || *help.JOT != jotFact(b, r.next) || guide == nil || guide.JOT == nil || *guide.JOT != *help.JOT {
+									t.Errorf("station %d help=%+v guide=%+v", r.next, help, guide)
+									return
+								}
+								if guide == nil || guide.Phase == "unconfirmed" || !strings.Contains(guide.Next, w.jotProgressText(*r)) || (guide.Phase == "flight") != r.fly {
+									t.Errorf("stage %d %+v", r.next, guide)
+									return
+								}
+								if r.fly {
+									returns++
+								}
+							}
 							now = now.Add(time.Second)
 							e.stepTokens = 2
 							w.advanceAssistTask(e, task)
@@ -118,6 +147,9 @@ func TestJOTRoute(t *testing.T) {
 								}
 								resumed = true
 							}
+						}
+						if slices.Contains(seen[:], false) || returns != flights {
+							t.Errorf("coverage %v flights %d", seen, returns)
 						}
 						if task.state != "done" || e.pets.freeCount() != before-1 || e.char.Gold != 50000-a.GoldBudget || w.countItem(e, 13063)+w.countItem(e, 13043) != 1 || w.hasItem(e, 2564) {
 							t.Errorf("%+v at %d %d,%d gold=%d %+v", task.result(), e.floor, e.x, e.y, e.char.Gold, task.jot)
@@ -347,7 +379,16 @@ func TestJOTMixedConsent(t *testing.T) {
 			t.Error(out)
 			return
 		}
+		floor := e.floor
+		e.floor = 5000
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "已离开") {
+			t.Errorf("off route %+v", k)
+		}
+		e.floor = floor
 		w.addItem(e.inv, w.newItem(g.Items[13063]))
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.JOT != nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "预算已变化") {
+			t.Errorf("changed tickets %+v", k)
+		}
 		if w.assistTaskCheckpoint(e, task) != nil {
 			t.Error("changed flight saved")
 		}
@@ -439,4 +480,158 @@ func TestJOTCurrentPendingFlight(t *testing.T) {
 			t.Error("new pending flight was refused")
 		}
 	})
+}
+
+func TestJOTPreparation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jot-prep", 3000, 85, 94)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 500
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = &Pet{}
+		}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(g.Items[1507])
+		}
+		for _, diff := range []string{"9500", "5500"} {
+			entry, _ := w.jotEntry(e)
+			for _, part := range []string{"宠栏还差 1 格", "背包需 3 格，还差 3 格", "还差 " + diff + " 石币"} {
+				if !strings.Contains(entry.Reason, part) {
+					t.Errorf("missing %q in %s", part, entry.Reason)
+				}
+			}
+			k := w.questKnowledgeFor(e, entry.ID)
+			if k == nil || k.Phase != "unconfirmed" || k.Next != entry.Reason {
+				t.Errorf("prep guide %+v", k)
+			}
+			e.setEventDone(2)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("incomplete preparation")
+	}
+}
+
+func TestJOTRemovedSpare(t *testing.T) {
+	w, db, g := setup(t)
+	stop := jotRoutes[0][12]
+	c := newChar(t, db, "jot-spare", stop.floor, stop.x, stop.y)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 5000
+		for _, id := range []int{2564, 13063} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		a, r := w.jotEntry(e)
+		if a.Reason != "" || !r.fly || a.GoldBudget != 2000 {
+			t.Errorf("offer %+v", a)
+			return
+		}
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: 2000})
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13043]))
+		w.stepJOT(e, task)
+		w.stepJOT(e, task)
+		k := w.assistQuestKnowledge(e, task)
+		slot := preferredQuestFeather(e, 13063, 13043)
+		if e.floor != 3000 || task.jot.buy || k == nil || k.Phase != "route" || slot < 0 || e.inv[slot].ID != 13043 {
+			t.Errorf("return %+v", k)
+			return
+		}
+		cp := w.assistTaskCheckpoint(e, task)
+		if task.goldRemaining != 2000 || cp == nil || cp.Assist.Command.GoldLimit != 0 || cp.Assist.Command.ConfirmGold {
+			t.Error("spare retained budget")
+			return
+		}
+		e.inv[slot] = nil
+		if w.assistTaskCheckpoint(e, task) != nil {
+			t.Error("saved stale spare")
+		}
+		k = w.assistQuestKnowledge(e, task)
+		if k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "备用羽毛") {
+			t.Errorf("missing spare %+v", k)
+		}
+		w.stepJOT(e, task)
+		if task.state != "stopped" || !w.hasItem(e, 2564) || e.char.Gold != 5000 || w.hasItem(e, 13063) {
+			t.Errorf("changed consent %+v", task.result())
+		}
+		e.assistOffer, e.assistCheckpointStored = cp, true
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || !w.hasItem(e, 2564) || e.char.Gold != 5000 {
+			t.Error("resumed spent authorization")
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("incomplete spare check")
+	}
+}
+
+func TestJOTFinalLegSpare(t *testing.T) {
+	for _, stop := range []jotPoint{{200, 563, 378, 0}, {4000, 54, 47, 0}} {
+		t.Run(fmt.Sprint(stop.floor), func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "jot-finish", stop.floor, stop.x, stop.y)
+			w.Enter(c, &fakeClient{})
+			checked := false
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Gold = 5000
+				w.addItem(e.inv, w.newItem(g.Items[2564]))
+				slot := w.addItem(e.inv, w.newItem(g.Items[13063]))
+				a, _ := w.jotEntry(e)
+				cmd := proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmItems: a.MaterialIDs}
+				task, out := w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Error(out)
+					return
+				}
+				cp := w.assistTaskCheckpoint(e, task)
+				if cp == nil {
+					t.Error("missing checkpoint")
+					return
+				}
+				e.inv[slot] = nil
+				if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || w.assistTaskCheckpoint(e, task) != nil {
+					t.Errorf("lost spare %+v", k)
+				}
+				w.stepJOT(e, task)
+				e.assistOffer, e.assistCheckpointStored = cp, true
+				w.resumeAssistCheckpoint(e)
+				if e.assistTask != nil || e.assistOffer != nil || !w.hasItem(e, 2564) || e.char.Gold != 5000 {
+					t.Error("stale consent")
+				}
+				a, r := w.jotEntry(e)
+				if a.Reason != "" || !r.withoutSpare || a.GoldBudget != 0 || !strings.Contains(a.Purpose, "没有备用") {
+					t.Errorf("fresh last leg %+v", a)
+				}
+				task, out = w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Error(out)
+					return
+				}
+				cp = w.assistTaskCheckpoint(e, task)
+				if cp == nil || cp.Assist.RouteHash != "jot:0:walk" {
+					t.Error("missing walk checkpoint")
+					return
+				}
+				w.finishPlayerAssistTask(e, "stopped", "pause")
+				e.assistOffer, e.assistCheckpointStored = cp, true
+				w.resumeAssistCheckpoint(e)
+				if e.assistTask == nil || !e.assistTask.jot.withoutSpare || e.char.Gold != 5000 {
+					t.Error("fresh walk did not resume")
+				}
+				checked = true
+			})
+			if !checked || w.Panics() != 0 {
+				t.Fatal("incomplete last leg")
+			}
+		})
+	}
 }

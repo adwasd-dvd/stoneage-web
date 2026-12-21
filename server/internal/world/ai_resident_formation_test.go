@@ -61,6 +61,7 @@ func TestResidentComparesNativeMountWithFightingOnFoot(t *testing.T) {
 			t.Fatal("a weak but compatible mount should stay in the bag when it worsens the build")
 		}
 		mount.Level, mount.Str, mount.Tgh, mount.Dex = 50, 15_000, 15_000, 15_000
+		mount.Trans = 1 // Rebirth must not exclude a qualified mount from the resident formation.
 		mount.HP = 1
 		if chosen := w.residentRecoveryPetSlots(e); chosen[1] != slot || chosen[0] != e.pets.Battle {
 			t.Fatalf("dismounted injured mount should be available for field treatment: %v", chosen)
@@ -203,6 +204,63 @@ func TestResidentTrainingPrefersNearbyMatchingTempo(t *testing.T) {
 		b.char.Dex = 160
 		if got := w.residentSocialPeer(a); got != c {
 			t.Errorf("expected a teammate with closer ordinary attack speed, got %+v", got)
+		}
+	})
+}
+
+func TestResidentMountHonorsScriptBattleChoice(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, _, _ := decisionResident(t, w, "")
+		e.char.Level, e.char.Charm = 60, 100
+		e.char.Str, e.char.Tgh, e.char.Dex = 50, 50, 50
+		e.pets.LearnRide = 50
+		e.pets.Ride, e.pets.Battle, e.pets.Standby = -1, 1, 0
+		mount := w.petFromEnemy(game.Battle.Enemies[w.aiActorMountEnemy(e)])
+		if mount == nil {
+			t.Error("missing mount")
+			return
+		}
+		mount.Owner, mount.VariableAI = e.char.ID, 10000
+		mount.Level, mount.Str, mount.Tgh, mount.Dex = 50, 15000, 15000, 15000
+		mount.HP = w.petMaxHP(mount)
+		backup := *mount
+		backup.Level = 51
+		backup.HP = w.petMaxHP(&backup)
+		e.pets.Pets = [PetSlots]*Pet{mount, &backup}
+		run := &residentScriptRun{}
+		e.aiActor.resident.script = run
+		if w.residentScriptSetting(e, run, []string{"锁定战宠", "1"}) || !run.battleChosen || run.mountChosen || e.pets.Battle != 0 {
+			t.Error("lock failed")
+			return
+		}
+		w.maintainAIActorMount(e)
+		if e.pets.Battle != 0 || e.pets.Ride != -1 {
+			t.Errorf("locked battle pet repurposed: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+			return
+		}
+		other := *mount
+		e.pets.Pets[2] = &other
+		w.maintainAIActorMount(e)
+		if e.pets.Battle != 0 || e.pets.Ride != 2 {
+			t.Error("independent mount was blocked")
+			return
+		}
+		w.dismount(e)
+		e.pets.Pets[2] = nil
+		w.residentScriptSetting(e, run, []string{"锁定战宠", "0"})
+		w.maintainAIActorMount(e)
+		if run.battleChosen || e.pets.Battle != 1 || e.pets.Ride != 0 {
+			t.Errorf("unlocked formation: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+		}
+		w.aiActors.adaptiveTraining = false
+		if !w.residentScriptChangePet(e, run, []string{"0", "战宠"}) || !run.battleChosen {
+			t.Error("script did not recall the battle pet")
+			return
+		}
+		w.maintainAIActorMount(e)
+		if e.pets.Battle != -1 {
+			t.Error("mount maintenance undid the script recall")
 		}
 	})
 }

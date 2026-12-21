@@ -125,6 +125,16 @@ type ObjInfo struct {
 	NameColor  int    `json:"nameColor,omitempty"`
 }
 
+type LandingView struct {
+	X1    int    `json:"x1,omitempty"`
+	Y1    int    `json:"y1,omitempty"`
+	X2    int    `json:"x2,omitempty"`
+	Y2    int    `json:"y2,omitempty"`
+	Tiles []int  `json:"tiles,omitempty"`
+	Objs  []int  `json:"objs,omitempty"`
+	Walk  string `json:"walk,omitempty"`
+}
+
 type NpcPos struct {
 	Name string `json:"name,omitempty"`
 	X    int    `json:"x,omitempty"`
@@ -295,34 +305,35 @@ type PetSkill struct {
 }
 
 type PetInfo struct {
-	Slot      int        `json:"slot,omitempty"`
-	Name      string     `json:"name,omitempty"`
-	FreeName  string     `json:"freeName,omitempty"`
-	Sprite    int        `json:"sprite,omitempty"`
-	Level     int        `json:"level,omitempty"`
-	Exp       int        `json:"exp,omitempty"`
-	NextExp   int        `json:"nextExp,omitempty"`
-	HP        int        `json:"hp,omitempty"`
-	MaxHp     int        `json:"maxHp,omitempty"`
-	Atk       int        `json:"atk,omitempty"`
-	Def       int        `json:"def,omitempty"`
-	Agi       int        `json:"agi,omitempty"`
-	Loyalty   int        `json:"loyalty,omitempty"`
-	Attrs     []int      `json:"attrs,omitempty"`
-	Trans     int        `json:"trans,omitempty"`
-	MaxSkill  int        `json:"maxSkill,omitempty"`
-	Skills    []PetSkill `json:"skills,omitempty"`
-	State     string     `json:"state,omitempty"`
-	CanRename bool       `json:"canRename,omitempty"`
-	Rideable  bool       `json:"rideable,omitempty"`
-	Items     []InvItem  `json:"items,omitempty"`
-	Guard     bool       `json:"guard,omitempty"`
-	Ext       PetExt     `json:"ext"`
-	RideInfo  string     `json:"rideInfo,omitempty"`
-	Fused     bool       `json:"fused,omitempty"`
-	Egg       *PetEgg    `json:"egg,omitempty"`
-	Marefia   bool       `json:"marefia,omitempty"`
-	FeedGuard string     `json:"feedGuard,omitempty"`
+	Slot       int        `json:"slot,omitempty"`
+	Name       string     `json:"name,omitempty"`
+	FreeName   string     `json:"freeName,omitempty"`
+	Sprite     int        `json:"sprite,omitempty"`
+	Level      int        `json:"level,omitempty"`
+	Exp        int        `json:"exp,omitempty"`
+	NextExp    int        `json:"nextExp,omitempty"`
+	HP         int        `json:"hp,omitempty"`
+	MaxHp      int        `json:"maxHp,omitempty"`
+	Atk        int        `json:"atk,omitempty"`
+	Def        int        `json:"def,omitempty"`
+	Agi        int        `json:"agi,omitempty"`
+	Loyalty    int        `json:"loyalty,omitempty"`
+	Attrs      []int      `json:"attrs,omitempty"`
+	Trans      int        `json:"trans,omitempty"`
+	MaxSkill   int        `json:"maxSkill,omitempty"`
+	Skills     []PetSkill `json:"skills,omitempty"`
+	State      string     `json:"state,omitempty"`
+	CanRename  bool       `json:"canRename,omitempty"`
+	Rideable   bool       `json:"rideable,omitempty"`
+	Items      []InvItem  `json:"items,omitempty"`
+	Guard      bool       `json:"guard,omitempty"`
+	Ext        PetExt     `json:"ext"`
+	RideInfo   string     `json:"rideInfo,omitempty"`
+	Fused      bool       `json:"fused,omitempty"`
+	Egg        *PetEgg    `json:"egg,omitempty"`
+	Marefia    bool       `json:"marefia,omitempty"`
+	FeedGuard  string     `json:"feedGuard,omitempty"`
+	RideLocked bool       `json:"rideLocked,omitempty"`
 }
 
 type PetEgg struct {
@@ -469,6 +480,7 @@ type AssistTaskControl struct {
 	StartAnyway    bool   `json:"startAnyway,omitempty"`
 	Step           int    `json:"step,omitempty"`
 	RouteHash      string `json:"routeHash,omitempty"`
+	GuardToken     string `json:"guardToken,omitempty"`
 }
 
 func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
@@ -545,6 +557,11 @@ type PartyKick struct {
 }
 
 func (*PartyKick) MsgType() string { return "PartyKick" }
+
+type PartyLeader struct {
+}
+
+func (*PartyLeader) MsgType() string { return "PartyLeader" }
 
 type Vendor struct {
 	Cmd    string `json:"cmd,omitempty"`
@@ -761,6 +778,11 @@ type PetRide struct {
 
 func (*PetRide) MsgType() string { return "PetRide" }
 
+type RideQuery struct {
+}
+
+func (*RideQuery) MsgType() string { return "RideQuery" }
+
 type ItemMove struct {
 	From  int    `json:"from,omitempty"`
 	To    int    `json:"to,omitempty"`
@@ -920,6 +942,7 @@ type AssistTaskStatus struct {
 	Step         int         `json:"step,omitempty"`
 	Route        bool        `json:"route,omitempty"`
 	RouteHash    string      `json:"routeHash,omitempty"`
+	GuardToken   string      `json:"guardToken,omitempty"`
 }
 
 func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }
@@ -1292,21 +1315,23 @@ type Status struct {
 	Points                int                    `json:"points,omitempty"`
 	Detail                []string               `json:"detail,omitempty"`
 	ProfessionFieldSkills []ProfessionFieldSkill `json:"professionFieldSkills,omitempty"`
+	MaterialExp           []int                  `json:"materialExp,omitempty"`
 }
 
 func (*Status) MsgType() string { return "Status" }
 
 type EnterFloor struct {
-	Floor   int    `json:"floor,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Palette int    `json:"palette,omitempty"`
-	Width   int    `json:"width,omitempty"`
-	Height  int    `json:"height,omitempty"`
-	X       int    `json:"x,omitempty"`
-	Y       int    `json:"y,omitempty"`
-	Dir     int    `json:"dir,omitempty"`
-	Step    int    `json:"step,omitempty"`
-	MapVer  string `json:"mapVer,omitempty"`
+	Floor   int          `json:"floor,omitempty"`
+	Name    string       `json:"name,omitempty"`
+	Palette int          `json:"palette,omitempty"`
+	Width   int          `json:"width,omitempty"`
+	Height  int          `json:"height,omitempty"`
+	X       int          `json:"x,omitempty"`
+	Y       int          `json:"y,omitempty"`
+	Dir     int          `json:"dir,omitempty"`
+	Step    int          `json:"step,omitempty"`
+	MapVer  string       `json:"mapVer,omitempty"`
+	Landing *LandingView `json:"landing,omitempty"`
 }
 
 func (*EnterFloor) MsgType() string { return "EnterFloor" }
@@ -1457,6 +1482,7 @@ type BattleStart struct {
 	StayEncounter    bool                    `json:"stayEncounter,omitempty"`
 	AssistTravel     bool                    `json:"assistTravel,omitempty"`
 	NoEscape         bool                    `json:"noEscape,omitempty"`
+	AssistGuard      bool                    `json:"assistGuard,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
@@ -1544,6 +1570,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &Party{}
 	case "PartyKick":
 		m = &PartyKick{}
+	case "PartyLeader":
+		m = &PartyLeader{}
 	case "Vendor":
 		m = &Vendor{}
 	case "BattleHelp":
@@ -1606,6 +1634,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &PetDrop{}
 	case "PetRide":
 		m = &PetRide{}
+	case "RideQuery":
+		m = &RideQuery{}
 	case "ItemMove":
 		m = &ItemMove{}
 	case "PetItemEquip":

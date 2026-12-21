@@ -205,6 +205,12 @@ func (w *World) residentCaptureTripReady(e *entity, anchor aiWaypoint) bool {
 }
 
 func (w *World) residentCaptureFightReady(e *entity, area *data.EncountArea, player, pet *battle.Fighter) bool {
+	return w.residentSamplePressure(e, area, player, pet, residentCaptureFightPressure)
+}
+
+type residentPressure func(*battle.Battle, *battle.Fighter, *battle.Fighter, []*battle.Fighter) (bool, bool)
+
+func (w *World) residentSamplePressure(e *entity, area *data.EncountArea, player, pet *battle.Fighter, pressure residentPressure) bool {
 	if w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[area.Index]) {
 		return false
 	}
@@ -223,7 +229,7 @@ func (w *World) residentCaptureFightReady(e *entity, area *data.EncountArea, pla
 		for i, spec := range specs {
 			enemies[i] = battle.NewEnemy(spec, battle.EnemySlot(i), w.game.Battle.Skills, rng)
 		}
-		worn, lethal := residentCaptureFightPressure(combat, player, pet, enemies)
+		worn, lethal := pressure(combat, player, pet, enemies)
 		if lethal {
 			return false
 		}
@@ -254,6 +260,10 @@ func residentCaptureFightPressure(combat *battle.Battle, player, pet *battle.Fig
 			}
 		}
 	}
+	return residentIncomingPressure(player, pet, incomingPlayer, incomingPet)
+}
+
+func residentIncomingPressure(player, pet *battle.Fighter, incomingPlayer, incomingPet int) (bool, bool) {
 	playerBudget := player.HP + residentMountAbsorption(player, player.HP)
 	// Budget for several hits on the pet when enemies split their attacks.
 	petPressure := incomingPet * 2 / 3

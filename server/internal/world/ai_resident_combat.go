@@ -250,6 +250,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 			return task.travelEncounter(room.practiceArea, training)
 		}
 	}
+	if w.skipStoneEncounter(e, ft) {
+		return true
+	}
 	// The resident is here to catch the named Lv.1, not to train.
 	if w.soloGoldHunt(e, room) && ft.b != nil {
 		return !w.goldHuntTargetPresent(e, ft.b.F[:])
@@ -267,6 +270,16 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	}
 	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
+	}
+	if ft.approachingTrainingArea(e) && ft.trainingApproach.Index != room.practiceArea.Index {
+		return true
+	}
+	// Seeking a training spot can lead to a walk back to the village.
+	// Only the active solo return leg is travel, never the field itself.
+	if ft.residentGateReturn && r.training.gateLayover && e.floor == fishingOutskirts && !r.returning &&
+		r.trainingRoute == nil && r.nativeRouteID == "" && r.script == nil && r.sharedAssist == nil && e.assistTask == nil &&
+		e.party == nil && len(room.members) == 1 && room.practiceArea != nil && !residentHasFreight(e) {
+		return true
 	}
 	if r.freightWalkHome || r.returning && (r.jiajiaCrystalRetreat != nil ||
 		w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
@@ -404,6 +417,14 @@ func (w *World) residentCombatTarget(e *entity, player *battle.Fighter, protect 
 	return slot, incoming, fastest, canFinish && count == 1 && slot >= 0 && protect < 0, petReliable
 }
 
+func (ft *fight) approachingTrainingArea(e *entity) bool {
+	r := e.aiActor.resident
+	area := ft.room.practiceArea
+	return ft.trainingApproach != nil && ft.trainingApproach.Floor == e.floor && area != nil && area.Floor == e.floor &&
+		e.party == nil && len(ft.room.members) == 1 && !r.returning && r.script == nil && r.sharedAssist == nil &&
+		e.assistTask == nil && !residentHasFreight(e) && r.intent.Goal != "quest" && r.intent.Goal != "pet"
+}
+
 func (w *World) residentTrainingNeedsWithdrawal(e *entity, player *battle.Fighter, incoming, fastest, protected, target int, canFinish bool) bool {
 	ft, r := e.fight, e.aiActor.resident
 	room := ft.room
@@ -416,11 +437,12 @@ func (w *World) residentTrainingNeedsWithdrawal(e *entity, player *battle.Fighte
 	practice := r.training.fordePractice
 	atFordePractice := practice != nil && !practice.walkingBack && e.floor == practice.door.exitFloor &&
 		area.Floor == e.floor && area.Index == practice.encounter
-	if !atFordePractice && (r.intent.Goal == "pet" || r.intent.Goal == "quest") {
+	atMountCamp := r.mountCampArea != 0 && r.mountCampArea == area.Index && area.Floor == e.floor && r.intent.Goal == "pet"
+	if !atFordePractice && !atMountCamp && (r.intent.Goal == "pet" || r.intent.Goal == "quest") {
 		return false
 	}
 	route := residentNativeRouteByID(r.nativeRouteID)
-	atTraining := atFordePractice || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
+	atTraining := ft.approachingTrainingArea(e) || atFordePractice || atMountCamp || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
 		route != nil && route.Destination.Floor == e.floor && route.Destination.Encounter == area.Index
 	if !atTraining {
 		return false
@@ -611,6 +633,21 @@ func residentPetCanAttackToRemoveThreat(ft *fight, player, pet *battle.Fighter, 
 	// Allow for the normal damage roll, and only trade guarding for an
 	// attack if removing this foe substantially reduces the remaining risk.
 	return power*4 >= foe.HP*5 && residentConcentratedPressure(ft, pet, target)*3 < pet.HP*2
+}
+
+// D11 needs a fit pair to leave the victory tile. In a solo tour without
+// field heals, avoid exposing the resident when the pet can finish alone.
+// A missed estimate must not hold the resident in guard indefinitely.
+func (w *World) guardSOTFinisher(e *entity, ft *fight, target int) bool {
+	if !sotGuardian(ft.room.npc) || len(ft.room.members) != 1 || e.party != nil ||
+		e.assistTask == nil || !e.assistTask.sotAttempted || e.assistTask.start.ID != sotPrefix+"D-11" ||
+		ft.b.Turn > 2*len(sotBattle.foes) {
+		return false
+	}
+	b, n := sotProgress(e)
+	pet, foe := ft.b.F[ft.slot+5], ft.b.F[target]
+	return b == 1 && n == 11 && ft.b.EstimateNormalHit(pet, foe) >= foe.HP &&
+		!w.residentHasHealingSpirit(e) && w.residentRecoverySlotFor(e, true, false, ft.b.F[ft.slot].MaxHP) < 0
 }
 
 // Share a committed normal-attack target with the allied fighter closest

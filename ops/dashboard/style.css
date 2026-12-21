@@ -195,6 +195,25 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
 .history-overview .empty { padding: 10px 0; }
 #interaction-list .row p { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 680px) { #interactions .panel-head { flex-wrap: wrap; } .interaction-filters { justify-content: flex-start; } }
+#forum .panel-head, #trade-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#trade-tools { margin-top: 14px; font-size: 12px; color: var(--muted); }
+#trade-search { flex: 1 1 220px; max-width: 380px; min-width: 0; background: var(--bar); color: var(--text);
+  border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font: inherit; }
+#trade-search:focus-visible { outline: 2px solid var(--mint); }
+#trade-tools:not([hidden]) + #forum-posts { grid-template-columns: repeat(auto-fit, minmax(min(355px,100%), 1fr)); align-items: start; }
+@media (max-width: 600px) {
+  body:has(#forum:not([hidden])) nav { justify-content: space-between; gap: 1px; }
+  body:has(#forum:not([hidden])) nav button { padding: 0 3px; font-size: 12px; white-space: nowrap; }
+}
+.trade-card { background: var(--bar); padding: 14px; gap: 7px; font-size: 14px; overflow-wrap: anywhere; }
+.trade-card.is-open { border-color: #36554f; }
+.trade-card .work-item-head { align-items: center; flex-wrap: wrap; gap: 5px; }
+.trade-card strong { margin-right: auto; }
+.trade-lot { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--line); }
+.trade-price { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--gold); }
+.trade-card:not(.is-open) .trade-lot, .trade-card .sold, .trade-card .ov-note { color: var(--muted); }
+.trade-card:not(.is-open) .trade-price, .trade-lot.sold .trade-price { color: inherit; }
+
 /* 角色履历：现在 + 成长 + 每日故事 */
 .story-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .story-head strong { font-size: 18px; }
@@ -300,3 +319,21 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
 @media (max-width: 600px) {
   .phase-row { grid-template-columns: repeat(2, 1fr); }
 }
+
+#training-progress { margin-bottom: 14px; }
+#training-progress .panel-head { flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+#training-progress p { margin: 0; }
+.progress-groups { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px 32px; }
+.progress-groups details { --progress: var(--mint); font-size: 14px; }
+#progress-waiting { --progress: var(--gold); }
+.progress-groups summary { cursor: pointer; line-height: 1.65; }
+.progress-groups summary::marker, .progress-groups strong { color: var(--progress); }
+.progress-groups strong { float: right; font-variant-numeric: tabular-nums; }
+.progress-groups span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.progress-groups meter { display: block; width: 100%; height: 12px; margin: 5px 0; }
+.progress-groups meter::-webkit-meter-bar { background: var(--line); border: 0; }
+.progress-groups meter::-webkit-meter-optimum-value { background: var(--progress); }
+.progress-groups meter::-moz-meter-bar { background: var(--progress); }
+.progress-groups details div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.progress-groups button { overflow-wrap: anywhere; }
+@media (max-width: 740px) { .progress-groups { grid-template-columns: minmax(0,1fr); } }

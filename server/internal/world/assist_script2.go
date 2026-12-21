@@ -190,6 +190,10 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			}
 		case "w", "talk":
 			step, arrival, used, ok := w.script2Gate(code[i:], floor, at, req.Gates)
+			if to := mmFlightFloor(p.ID); to != 0 && floor == 5540 && at == (activities.Point{500, 647}) && step.To == to && step.At == (activities.Point{501, 647}) && used == 3 && w.mmFlightGate() != nil {
+				// The two referral landings converge at the following walkpos.
+				arrival, ok = activities.Point{15, 24}, true
+			}
 			if !ok && p.Composite() && len(route.Steps) > 0 && route.Steps[len(route.Steps)-1].Action == activities.RouteWalk {
 				step, arrival, used, ok = w.script2ManualGate(p.ID, code[i:], floor, at)
 			}
@@ -277,10 +281,25 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, entry *proto.AssistScript) {
 	p := d.program
 	entry.Category = p.Category
+	if doctorWalk(p.ID) {
+		if id, hint := w.doctorJourney(e); id != p.ID {
+			entry.Reason = hint
+			entry.StartAnyway = false
+		}
+	}
 	describeManorWalk(d, entry)
 	describeClassicWalk(d, entry)
+	if hint := w.abuHint(e, p.ID); hint != "" {
+		entry.Purpose += " " + hint
+	}
+	if wellWalk(p.ID) {
+		entry.Purpose += " " + w.wellHint(e)
+	}
 	w.describeGaruna(e, entry)
 	w.describeRex(e, entry)
+	if hint := w.mmFlightBlock(e, p.ID); hint != "" {
+		entry.Reason = hint
+	}
 	w.describeAntelope(e, entry)
 	w.describeShinzo(e, entry)
 	describeSealWalk(e, entry)
@@ -298,7 +317,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	if warning := w.skyRingWarning(e, p.ID); warning != "" && entry.Reason == "" && e.aiActor == nil {
 		entry.Reason, entry.StartAnyway = warning, true
 	}
-	if hint := w.sceneryHandoff(d); hint != "" {
+	if hint := w.sceneryInstruction(e, d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.
 			entry.Title = title
@@ -321,6 +340,11 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 		}
 	}
 	w.describeScriptContract(e, p, entry)
+	if hunt, ok := mmHunts[p.ID]; ok && (!hunt.ready(w, e) || w.freeBagSlots(e) < 2 || hunt.keeper(w) == nil) {
+		entry.Reason = p.Purpose
+		entry.StartAnyway = false
+		return
+	}
 	if !w.sotDWalkStart(e, p.ID) {
 		entry.Reason = sotDStoneHint
 		entry.StartAnyway = false
@@ -369,6 +393,42 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 // player who chose to start anyway is refused only for a fatal shortfall
 // (nonFatalShortfall); the run pauses later if the rest is really needed.
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
+	if d.program != nil {
+		if hint := w.mmDoorBlock(e, d.program.ID); hint != "" {
+			return assistReasonUnavailable, hint
+		}
+	}
+	if d.program != nil && doctorWalk(d.program.ID) {
+		if id, hint := w.doctorJourney(e); e.aiActor != nil || id != d.program.ID {
+			return assistReasonUnavailable, hint
+		}
+	}
+	if d.program != nil {
+		if s, ok := mmHunts[d.program.ID]; ok && (!s.ready(w, e) || w.freeBagSlots(e) < 2 || s.keeper(w) == nil) {
+			return assistReasonUnavailable, d.program.Purpose
+		}
+	}
+	if d.program != nil && mmPracticeWalk(d.program.ID) {
+		if e.aiActor != nil {
+			if _, leg := w.residentMarefiaLeg(e); leg != d.program.ID {
+				return assistReasonUnavailable, "居民根据战力和补给自行选择练宠地点。"
+			}
+		}
+		if id, hint := w.mmJourneyChoice(e, false); id != d.program.ID {
+			// The fourth floor is an earlier stop on the seventh floor
+			// journey, never the reverse. Residents also need the exact
+			// independent practice offer above. Players can select it
+			// explicitly on the common part of the road.
+			if !w.mmFourthPrefix(e, d, id) {
+				return assistReasonUnavailable, hint
+			}
+		}
+	}
+	if d.program != nil {
+		if hint := w.mmFlightBlock(e, d.program.ID); hint != "" {
+			return assistReasonUnavailable, hint
+		}
+	}
 	if d.program != nil && (!anyway || e.aiActor != nil) {
 		if warning := w.skyRingWarning(e, d.program.ID); warning != "" {
 			return assistReasonConfirmation, warning

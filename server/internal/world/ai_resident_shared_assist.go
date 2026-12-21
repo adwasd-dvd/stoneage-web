@@ -16,6 +16,9 @@ const residentSharedAssistPatience = 3 * time.Minute
 // interaction (a window, a follower state) to end.
 const residentSharedAssistBusyPatience = 2 * time.Minute
 
+const residentFollowUpWindow = 30 * time.Second
+const residentSharedAssistCooldown = 20 * time.Minute
+
 // residentSharedAssist is the plan layer's hold on a task it started in the
 // shared assist executor (#532). The handle belongs to one entity: a resident
 // that leaves and comes back gets a new entity, and the old handle can no
@@ -26,10 +29,12 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
+	samugir sceneryTalk
 	// Attribution only. The native reservation has already been released.
 	trainingApproach  int // first cursor after leaving Forde; zero outside this approach
 	fordeLoadout      *residentTrainingLoadout
 	walkGear          walkAccessory
+	wellCraft         bool
 	abuTrip           bool // autonomous resupply, not a walk assigned by a player
 	doctorHome        *doctorTraining
 	entity            *entity
@@ -50,6 +55,7 @@ type residentSharedAssist struct {
 // residentSharedAssistHandback is what the plan layer learns when a task is
 // handed back: the pause it stopped at and when.
 type residentSharedAssistHandback struct {
+	yamReplan  bool // same-island objective only, never a stop or payment authorization
 	gate       *residentSharedAssist
 	gateLedger *residentWorkLedger
 	gateGold   int
@@ -107,6 +113,10 @@ func (w *World) holdResidentAssistGoal(e *entity, command proto.AssistTaskContro
 }
 
 func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination) (*residentSharedAssist, assistTaskResult) {
+	return w.holdResidentAssistAt(e, command, title, goal, planned, assistFreshStart)
+}
+
+func (w *World) holdResidentAssistAt(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*residentSharedAssist, assistTaskResult) {
 	r := e.aiActor.resident
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
@@ -116,7 +126,7 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if w.residentWaitingForGate(e, command.ID) {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已在等待洞口开放"}
 	}
-	task, result := w.startAssistTaskDestination(e, command, goal, planned)
+	task, result := w.startAssistDestinationAt(e, command, goal, planned, mode)
 	if task == nil {
 		return nil, result
 	}
@@ -127,7 +137,20 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if r.sharedAssistHandback.gate != nil {
 		r.sharedAssistHandback = residentSharedAssistHandback{}
 	}
+	r.sharedAssistHandback.yamReplan = false
+	r.yamRoad = nil // a newly accepted task supersedes the previous stop
 	r.sharedAssist = run
+	// Only an accepted replacement can retire a pending supply walk. In
+	// particular, a new guide must not inherit an older supply decision.
+	if cp := r.scriptCheckpoint; cp != nil && (abuVisitWalk(run.id) && abuVisitWalk(cp.Program) || wellWalk(run.id) && wellWalk(cp.Program)) {
+		r.scriptCheckpoint = nil
+		r.abuVisit = ""
+	}
+	// If travel is interrupted even before a cursor can be saved, do
+	// not turn arrival next to the seller into an unsolicited purchase.
+	if run.id == abuToShop || run.id == abuToMarina {
+		r.abuVisit = abuExit
+	}
 	if res := r.dispatchReceipt; res != nil {
 		w.observeFreightDispatch(e, res)
 	}
@@ -149,10 +172,11 @@ func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskContr
 	if r.sharedAssist != nil {
 		return false
 	}
+	r.followUpUntil = time.Time{}
 	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
 	run, result := w.holdResidentAssistGoal(e, command, title, goal)
 	if run == nil {
-		r.lastScript, r.lastScriptUntil = id, w.now().Add(20*time.Minute)
+		r.lastScript, r.lastScriptUntil = id, w.now().Add(residentSharedAssistCooldown)
 		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)
 		return false
 	}
@@ -201,7 +225,21 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return true
 	case assistTaskCompleted:
 		why := "已完成"
-		if level := sceneryLevel(run.id); level != 0 && run.task.training != nil {
+		if retryScenery(run.id) {
+			var program *activities.Script
+			if run.task.training != nil {
+				program = run.task.training.destination.program
+			}
+			detail, raised, retry := w.trySceneryTalk(e, program, &run.samugir)
+			if retry {
+				return true
+			}
+			if !raised {
+				run.lastResult = assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: detail}
+				why = "已到站"
+			}
+			why += " · " + detail
+		} else if level := sceneryLevel(run.id); level != 0 && run.task.training != nil {
 			if program := run.task.training.destination.program; program != nil && program.ID == run.id {
 				if detail, _ := w.residentSceneryArrival(e, program, level); detail != "" {
 					why += " · " + detail
@@ -210,9 +248,36 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		w.closeResidentSharedAssist(e.aiActor, run, why)
 
+		// Briefly reconsider a connecting trip after a successful arrival.
+		// Each route checks lastScript and its own location, costs and inventory.
+		switch run.id {
+		case mmKelStock:
+			// Only a completed purchase at Jaja can hand the walk back
+			// before a full bag triggers the ordinary return-to-town bid.
+			if e.floor == 3000 && w.jajaFeather(e) >= 0 && w.airportFeatherSlot(e) >= 0 && e.aiActor.commission.State != "accepted" && r.scriptCheckpoint == nil {
+				r.followUpUntil = w.now().Add(residentFollowUpWindow)
+				if m, leg := w.residentMarefiaLeg(e); m != nil && kinzoCrossing(leg) == 40 && w.takeResidentMarefiaLeg(e, residentBid{trainee: m, marefiaLeg: leg, Goal: "pet", Reason: marefiaPracticeGoal(m)}) {
+					return true
+				}
+			}
+		case janID, ranchID, dragonReturnID, mmKatanApproach:
+			now := w.now()
+			r.followUpUntil = now.Add(residentFollowUpWindow)
+			r.intent.Until, r.nextIntent = now, now
+			if run.id == ranchID || run.id == janID || run.id == dragonReturnID {
+				w.saveAIActor(e)
+			}
+		}
+
+		// The statue took all four gems. Retire the spent exchange decision
+		// before a training recall can take us away from the summit.
+		if run.id == compassPrizeID {
+			r.intent.Until, r.nextIntent = w.now(), w.now()
+		}
+
 		// Keep the stone and the landing together before a new decision
 		// (including an unrelated training recall) can move the actor.
-		if run.task.sot || run.id == sotDMine || run.id == sotEleventhWalk {
+		if run.task.sot || run.id == sotApproach || run.id == sotDMine || run.id == sotEleventhWalk {
 			if id := residentSelectedBid(r.intent).Quest; id == run.id || sotWalkForBid(id) == run.id {
 				r.intent.Until, r.nextIntent = w.now(), w.now()
 			}
@@ -228,6 +293,13 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		if sceneryLevel(run.id) != 0 {
 			w.saveAIActor(e)
+			if run.id == qinuiID && e.floor == 6000 {
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+				return true
+			}
+			if run.id == mmKatanFromCamp || run.id == mmKelFromCamp {
+				return true
+			}
 		}
 		if run.transferObjective != "" {
 			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) {
@@ -252,9 +324,27 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			return true
 		}
+		if !run.abuTrip && (run.id == abuToShop || run.id == abuToMarina) {
+			// A guided walk alone never orders water at the counter.
+			r.abuVisit = abuExit
+			if run.id == abuToMarina {
+				r.abuVisit = ""
+			}
+			w.saveAIActor(e)
+			return true
+		}
 		if run.abuTrip {
+			if run.id == abuToMarina {
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+			}
 			w.finishAbuWalk(e, run.id)
 			return true
+		}
+		if run.wellCraft && run.id == wellRouteID {
+			return w.finishWellShopping(e)
+		}
+		if run.wellCraft && run.id == wellReturnID {
+			return w.finishWellCraft(e)
 		}
 		if run.id == wellRouteID && run.trainingApproach == 0 {
 			return w.leaveWellCounter(e)
@@ -301,7 +391,15 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		w.closeResidentSharedAssist(e.aiActor, run, why+"，交回计划层："+result.Detail)
 	} else {
 		resumeStep := w.sharedApproachHandback(e, run, result.Reason)
-		if w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail) && resumeStep > 0 {
+		stop := w.expiredYamGuardStop(e, run.task)
+		if !w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail) {
+			return false
+		}
+		if stop != nil {
+			r.yamRoad = stop
+			r.sharedAssistHandback.yamReplan = true
+		}
+		if resumeStep > 0 {
 			// Resume the already paid leg. Do not reissue a dispatch or fee.
 			r.nativeRouteID, r.nativeRouteStep = run.id, resumeStep
 			r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
@@ -326,8 +424,23 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 	}
 	c := task.resume
 	switch {
+	case task.reason == assistReasonGuardBusy:
+		if c.guard != nil && c.guard.valid(w, e) {
+			return true, ""
+		}
+		return false, "挑战等候已结束"
 	case c.petRoute != nil:
 		return false, "出战宠物不符合路线条件"
+	case !c.helperUntil.IsZero():
+		// A helper may receive medicine from another player after leaving
+		// the party. Keep the cursor, but never extend the original deadline.
+		if w.now().Before(c.helperUntil) && w.shinzoHelperReturning(e, run) {
+			if !task.help.countedWait && !w.residentCanFieldRecover(e) {
+				w.recordAIProfile(e.aiActor, "辅助暂停", run.title+" · 原地等候治疗，最多三分钟。"+task.detail)
+			}
+			return true, ""
+		}
+		return false, "返程等待治疗超时"
 	case c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0:
 		return w.residentHealthPauseWait(e, paused)
 	case c.free:
@@ -381,7 +494,7 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		switch run.id {
 		case abuToShop, abuToMarina:
 			r.abuVisit = abuExit
-		case abuFromSixth:
+		case abuFromSixth, abuFromMarina:
 			r.abuVisit = abuLeaving
 		}
 	}
@@ -419,12 +532,21 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		kind = "辅助交回"
 	}
 	w.recordAIProfile(p, kind, run.title+" · "+why)
+	if run.wellCraft {
+		// Do not delay unrelated work or signal two separate script completions.
+		if l := r.workLedger; l != nil && l.planner.assist == run {
+			l.planner.assist = nil
+		}
+		r.lastScriptUntil = time.Time{}
+		return
+	}
 	now := w.now()
 	if l := r.workLedger; w.residentLedgerPlannerEnabled() && l != nil && p.entity == run.entity && !l.fromPreviousLife(run.entity) {
 		completed := run.lastResult.State == assistTaskCompleted
 		// A transfer may stop for a closed gate or a human taking over.
 		// Keep the model's failure context consistent with the quest ledger.
-		failed := !completed && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
+		waiting := run.lastResult.State == assistTaskPaused && run.lastResult.Reason == assistReasonGuardBusy
+		failed := !completed && !waiting && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
 		if completed {
 			l.planner.queue(ledgerPlanCompleted, now)
 		} else if failed {
@@ -467,15 +589,41 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 			w.noteResidentWorkScriptEnd(run.entity, &residentScriptRun{entryID: last, travelQuest: run.transferObjective, deaths: 1}, "战斗倒下", false, false)
 		}
 	}
-	r.lastScript, r.lastScriptUntil = last, now.Add(20*time.Minute)
+	r.lastScript, r.lastScriptUntil = last, now.Add(residentSharedAssistCooldown)
 	if p.entity == run.entity && p.goal == "辅助 · "+run.title {
 		p.goal = ""
 	}
 }
 
+// A roster rotation is not a failed training walk. Only a standalone,
+// cost-free walk can be re-evaluated at its normal entrance on readmission.
+// Never carry a task handle, purchase permission or cursor across actors.
+func (w *World) trainingWalkAdmissionPause(run *residentSharedAssist) bool {
+	task := run.task
+	if task.training == nil || task.after != nil || task.resumed != nil || run.transferObjective != "" || run.care != 0 || run.wellCraft || run.abuTrip || run.afterSupply != nil {
+		return false
+	}
+	t := task.training
+	if t.goal != nil || t.hub != nil || len(t.chain) > 0 || t.boughtFeather || t.confirmTicket || t.guardAttempted {
+		return false
+	}
+	d := t.destination
+	p := d.program
+	if p == nil || p.ID != run.id || p.Category != "练级" || p.Composite() || p.Goal != nil || p.StartFeather != 0 || w.aiActors.scripts[run.id] != p || d.script == nil || d.script.TravelBudget != 0 || len(d.script.Steps) == 0 || d.craft != nil {
+		return false
+	}
+	for _, s := range d.script.Steps {
+		if s.Action != activities.RouteWalk && s.Action != activities.RouteWarp && s.Action != activities.RouteEscapeWild {
+			return false
+		}
+	}
+	return true
+}
+
 // releaseResidentSharedAssist runs when the resident's entity leaves the
 // world: the task stops with it and its history is written then.
 func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
+	p.resident.sharedAssistHandback.yamReplan = false
 	p.resident.doctorFirst = nil
 	p.resident.doctorTraining = nil
 	p.resident.doctorOut = nil
@@ -491,23 +639,45 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		return
 	}
 	before := run.task.result()
-	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && run.id == antelopeID &&
-		before.State == assistTaskRunning && antelopeFirstApproach(e) {
-		run.admissionPause = true
+	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && (before.State == assistTaskRunning || run.id == yamTripID && yamRoadWait(run.task)) {
+		switch run.id {
+		case antelopeID:
+			run.admissionPause = antelopeFirstApproach(e)
+		case yamTripID:
+			p.resident.yamRoad = residentYamRoad(e)
+			run.admissionPause = true
+		case marjuApproachID:
+			p.resident.marjuRoad = residentMarjuRoad(e)
+			run.admissionPause = true
+		default:
+			run.admissionPause = before.State == assistTaskRunning && w.trainingWalkAdmissionPause(run)
+		}
 	}
 	if run.entity != nil {
-		if cp := w.residentSOTGateCheckpoint(run.entity); cp != nil {
+		if cp := w.residentSharedWalkCheckpoint(run.entity); cp != nil {
 			p.resident.scriptCheckpoint = cp
 			w.aiActors.scriptResume.Suspended++
 		}
 	}
 	if e := run.entity; e != nil {
+		// Leaving bypasses the normal supply failure callback. Release only
+		// this order's unpaid trial. A paid ticket still awaits native use.
+		if care := run.task.care; run.care == careSupply && care != nil && care.supply != nil {
+			for _, line := range care.supply.lines {
+				if q := line.ledgerOrder; q != nil && q.attempt != nil && !q.attempt.bought {
+					w.abandonResidentSupplyExperience(e, q.attempt, "supply_incomplete")
+				}
+			}
+		}
 		w.cancelResidentAssistHelpFill(e, run.task)
 		if e.assistTask == run.task {
 			w.cancelAssistTask(e, run.task)
 		}
 	}
 	run.lastResult = run.task.result()
+	if retryScenery(run.id) && run.lastResult.State == assistTaskCompleted {
+		run.lastResult.State = assistTaskFailed
+	}
 	if run.transferObjective != "" && before.Reason == assistReasonBattleLost {
 		run.lastResult = before
 	}
@@ -533,4 +703,26 @@ func (w *World) residentCanFieldRecover(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// Save only the short invitation to reconsider the next leg. The ordinary
+// planner still checks funds, tickets, party status and capture eligibility.
+type southFollowUp struct {
+	From  string
+	Until time.Time
+}
+
+func (f *southFollowUp) valid(floor, x, y int, now time.Time) bool {
+	return f != nil && now.Before(f.Until) && f.Until.Sub(now) <= residentFollowUpWindow &&
+		(f.From == ranchID && floor == 201 || f.From == janID && floor == 3406 ||
+			f.From == dragonReturnID && dragonReturnLanding(floor, x, y))
+}
+
+func (w *World) southFollowUp(e *entity, cp *scriptCheckpoint) *southFollowUp {
+	r := e.aiActor.resident
+	f := southFollowUp{From: r.lastScript, Until: r.followUpUntil}
+	if !f.valid(e.floor, e.x, e.y, w.now()) || cp != nil || r.sharedAssist != nil || r.marlon != nil || r.script != nil || e.assistTask != nil || e.aiActor.owner != nil {
+		return nil
+	}
+	return &f
 }

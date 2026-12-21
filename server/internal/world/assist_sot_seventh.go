@@ -73,7 +73,7 @@ func sotPurchaseID(next, floor int) string {
 }
 
 func isSOTPurchase(id string) bool {
-	return id == sotCKatanBuy || id == sotCHotelBuy || id == sotCSaBuy || id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase || id == sotFuturePurchase || id == sotMarinaPurchase || id == sotSaFinalBuy || id == sotMarinaFinalBuy || id == sotPrizeBuy
+	return id == sotCReserveBuy || id == sotCKatanBuy || id == sotCHotelBuy || id == sotCSaBuy || id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase || id == sotFuturePurchase || id == sotMarinaPurchase || id == sotSaFinalBuy || id == sotMarinaFinalBuy || id == sotPrizeBuy
 }
 
 type sotFeatherShop struct {
@@ -97,11 +97,42 @@ func sotShop(next, floor int) sotFeatherShop {
 	return sotFeatherShop{1000, 94, 101, 13061, "少女", "萨姆吉尔", "0 1000 92 99", aiWaypoint{x: 93, y: 101}}
 }
 
+// Reuse the flight check (including exact landing tile). Residents keep
+// party tickets for group trips, even if a solo player could use one.
+func (w *World) sotReturnGroup(e *entity, spec sotFeatherShop) bool {
+	if isResident(e) || w.hasItem(e, spec.item) {
+		return false
+	}
+	for _, f := range sotFlights {
+		if f.single == spec.item {
+			return w.sotFeather(e, f) >= 0
+		}
+	}
+	return false
+}
+
+func (w *World) sotGroupNotice(e *entity, next int) string {
+	spec := sotShop(next, e.floor)
+	if !w.sotReturnGroup(e, spec) {
+		return ""
+	}
+	return "已有" + spec.village + "集体羽毛，可直接用于返程，无需另买单人羽毛。"
+}
+
+func sotBranchBuy(b, n, floor int) string {
+	if b == 0 && n == 1 && floor == 1000 {
+		return sotCReserveBuy
+	}
+	if (n == 9) != (b == 0) {
+		return ""
+	}
+	return sotPurchaseID(n, floor)
+}
+
 func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 	b, n := sotProgress(e)
 	spec := sotShop(n, e.floor)
-	// Only C owns the ninth stop shops. All other offers belong to D.
-	if (n == 9) != (b == 0) || sotPurchaseID(n, e.floor) == "" {
+	if sotBranchBuy(b, n, e.floor) == "" {
 		return residentSupplyPurchase{}
 	}
 	if e.floor != spec.floor && !(n == 9 && e.floor == 1300) {
@@ -112,6 +143,9 @@ func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 	}
 	if w.freeBagSlots(e) < 1 || e.char.Gold < sotReturnPrice || isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice {
 		return residentSupplyPurchase{}
+	}
+	if b == 0 && n == 1 {
+		return w.sotReplacement(e, spec)
 	}
 	if n == 9 {
 		if spec.floor == 1302 {
@@ -166,19 +200,20 @@ func (w *World) sotReturnEntry(e *entity) proto.AssistScript {
 	if w.sotReturnOffer(e).shop == nil {
 		return proto.AssistScript{}
 	}
-	_, n := sotProgress(e)
+	b, n := sotProgress(e)
 	spec := sotShop(n, e.floor)
-	line := "D"
-	if n == 9 {
-		line = "C"
-	}
-	return proto.AssistScript{ID: sotPurchaseID(n, e.floor), Title: "萨岛环岛 SOT-" + line + " · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{spec.village + "单人羽毛 × 1"}, Purpose: "在" + spec.village + "向" + spec.name + "买一张后续回村用的单人羽毛，保留检查石。买完刷新再选本站带路。"}
+	line := [...]string{"C", "D"}[b]
+	return proto.AssistScript{Progress: w.sotGroupNotice(e, n), ID: sotBranchBuy(b, n, e.floor), Title: "萨岛环岛 SOT-" + line + " · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{spec.village + "单人羽毛 × 1"}, Purpose: "在" + spec.village + "向" + spec.name + "买一张后续回村用的单人羽毛，保留检查石。买完刷新再选本站带路。"}
 }
 
 func (w *World) stepSOTReturnPurchase(e *entity, t *playerAssistTask) {
 	offer := w.sotReturnOffer(e)
-	_, next := sotProgress(e)
-	if sotPurchaseID(next, e.floor) != t.start.ID || offer.shop == nil || t.goldRemaining != sotReturnPrice || e.window != nil {
+	branch, next := sotProgress(e)
+	if !t.sotHadGroup && w.sotReturnGroup(e, sotShop(next, e.floor)) {
+		w.finishPlayerAssistTask(e, "stopped", "已取得同村集体羽毛，未扣款。仍需单人羽毛请重新确认")
+		return
+	}
+	if sotBranchBuy(branch, next, e.floor) != t.start.ID || offer.shop == nil || t.goldRemaining != sotReturnPrice || e.window != nil {
 		w.finishPlayerAssistTask(e, "stopped", "请核对检查石、商店、羽毛和可用余额")
 		return
 	}

@@ -318,7 +318,7 @@ func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
 }
 
 func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
-	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity", "direct"} {
+	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity", "refilled", "direct"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -432,10 +432,12 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if b := r.workLedger.block("script:" + bid.Script); b == nil || b.NeedGold != r.earnGoal.Target {
 				t.Fatal("missing pre-start feather budget")
 			}
+			// The same journey must not gain another 500-coin requirement
+			// when the resident walks out of the house to the village shop.
+			if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
+				t.Fatalf("incomplete fare target %d protected %d", r.earnGoal.Target, w.residentProtectedGold(e))
+			}
 			if mode == "street" || mode == "streetRelog" || mode == "streetRevoked" || mode == "streetShadow" {
-				if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
-					t.Fatalf("incomplete fare target %d", r.earnGoal.Target)
-				}
 				// Keep the selected intent through the first observation.
 				w.observeResidentWorkLedger(e)
 				if w.aiActors.workLedgerStats.SwitchedAfterBlock != 0 {
@@ -589,9 +591,16 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			}
 			start = func() bool { return w.runResidentScoredAction(e, next) }
 		}
+		if mode == "refilled" {
+			w.aiActors.activeScriptTrials = 5
+			p.resident.nativeRouteFees = map[string]time.Time{heroSlotRecallKey: w.now().Add(time.Hour)}
+		}
 		if !start() || p.resident.sharedAssist == nil || p.resident.script != nil {
 			t.Errorf("expected supply before entry: %+v", p.history)
 			return
+		}
+		if mode == "refilled" {
+			w.aiActors.activeScriptTrials = 6
 		}
 		clock := w.now
 		defer func() { w.now = clock }()
@@ -600,6 +609,12 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		feathers := func() int { return w.residentQuestFeatherCount(e, "feather:1000") }
+		if mode == "refilled" {
+			if e.char.Gold != 100000 || feathers() != 0 || p.resident.afterSupply != nil || !p.resident.nativeRouteFees[heroEntryFareKey].IsZero() {
+				t.Error("full roster repurchased during supply")
+			}
+			return
+		}
 		if mode == "paymentExpired" {
 			if w.aiActors.workLedgerStats.BlockedByReason.Item != 0 || e.char.Gold != 100000 || feathers() != 0 || p.resident.afterSupply != nil {
 				t.Fatal("expired native quest spent gold or resumed after checkout")
@@ -744,7 +759,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 // Start the contract once. All subsequent choices, including the return
 // from the foreign shop, must be made by the resident controller.
 func TestResidentTripReturnsToContract(t *testing.T) {
-	for _, mode := range []string{"normal", "threeSlots", "indoor", "price", "missingFare", "bothHeld", "replaced", "expiredAtShop"} {
+	for _, mode := range []string{"normal", "gateHold", "threeSlots", "indoor", "price", "missingFare", "bothHeld", "replaced", "expiredAtShop"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -803,7 +818,7 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 					t.Error("not started")
 					return
 				}
-				visited := false
+				visited, held := false, false
 				for i := 0; i < 1800; i++ {
 					if e.floor == 1000 && !visited {
 						visited = true
@@ -845,6 +860,26 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 						funded.Deadline = now
 						continue
 					}
+					if mode == "gateHold" && !visited && !held && r.afterSupply != nil {
+						w.aiActors.adaptiveTraining = true
+						r.training.gateBounces = 1
+						r.training.gateRecheck = now.Add(2 * time.Minute)
+						r.training.gateProbe = now.Add(residentGateRecheck)
+						r.training.gateHoldState = residentGateStateOf(e)
+						held = w.residentGateHeld(e)
+						if !held {
+							t.Error("expected a village hold after buying fares")
+							return
+						}
+						now = now.Add(time.Second)
+						e.stepTokens = 2
+						w.stepAIResident(e)
+						if r.afterSupply != nil {
+							t.Error("village hold intercepted the first supply decision")
+							return
+						}
+						continue
+					}
 					if mode == "missingFare" && r.afterSupply != nil && !visited {
 						e.inv = &inventory{}
 						w.stepAIResident(e)
@@ -859,6 +894,9 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 					now = now.Add(time.Second)
 					e.stepTokens = 2
 					w.stepAIResident(e)
+				}
+				if mode == "gateHold" && !held {
+					t.Error("missed supply decision")
 				}
 				if !visited || e.floor != origin || r.prepTrip != nil || r.afterSupply != nil {
 					t.Errorf("trip not settled visited=%v floor=%d gold=%d goal=%s", visited, e.floor, e.char.Gold, p.goal)

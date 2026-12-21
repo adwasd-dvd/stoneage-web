@@ -56,6 +56,12 @@ func residentTrialInstructions(p *activities.Script, allowPause bool) bool {
 	return true
 }
 
+// A live interpreter frame alone does not grant a return trip. The
+// planner, shop and resume queue must agree on the current script.
+func (r *aiResident) canResumeScriptGap(key string, now time.Time) bool {
+	return r.lastScript != "" && key == "script:"+r.lastScript && now.Before(r.lastScriptUntil)
+}
+
 // A replenished script may retry only during its original cooldown.
 // A later failure installs a new cooldown, even for the same script.
 func (w *World) residentGapScript(e *entity) *activities.Script {
@@ -64,11 +70,11 @@ func (w *World) residentGapScript(e *entity) *activities.Script {
 	}
 	r, now := e.aiActor.resident, w.now()
 	l := r.workLedger
-	if l == nil || l.Resume == nil || l.fromPreviousLife(e) || !now.Before(r.lastScriptUntil) {
+	if l == nil || l.Resume == nil || l.fromPreviousLife(e) {
 		return nil
 	}
 	res := l.Resume
-	if res.Key != "script:"+r.lastScript || !res.gapCooldown.Equal(r.lastScriptUntil) ||
+	if !r.canResumeScriptGap(res.Key, now) || !res.gapCooldown.Equal(r.lastScriptUntil) ||
 		!res.gapTrial.Equal(r.nextScriptTrial) || !now.Before(res.Deadline) || w.residentWorkBlocked(e, res.Bid) {
 		return nil
 	}
@@ -123,11 +129,17 @@ func (w *World) freightFundedResume(e *entity, p *activities.Script) bool {
 }
 
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
+	if fordMountSource(program.ID) != "" {
+		return w.residentScriptReadyWithSpace(e, program, max(w.fordMountBagNeed(e), program.Requirements().FreeBag))
+	}
 	return w.residentScriptReadyWithSpace(e, program, 2)
 }
 func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
+	if s, ok := mmHunts[program.ID]; ok && (!s.wanted(w, e) || s.keeper(w) == nil) {
+		return false
+	}
 	// These legs require the quest bid's stone, location and battle checks.
-	if sotCDetourRoute(program.ID) || sotDWalkStep(program.ID) != 0 {
+	if doctorWalk(program.ID) || mmPracticeWalk(program.ID) || sotCDetourRoute(program.ID) || sotDWalkStep(program.ID) != 0 {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
@@ -156,7 +168,30 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 		return false
 	}
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
-	if same || now.Before(r.nextScriptTrial) {
+	// A paid flight books one specific follow-up, not another trial.
+	booked := program.ID == jiajiaMountHunt && e.floor == 3000 && r.lastScript == jiajiaMountFlight && now.Before(r.mountHuntUntil)
+	// Only the verified camp landing can offer the connecting walk immediately.
+	if program.ID == mmKatanFromCamp && r.lastScript == mmKatanApproach && now.Before(r.followUpUntil) && e.floor == fishingOutskirts && residentPetTrailAnchor.reached(e.x, e.y) {
+		booked = true
+	}
+	// The forest ticket stays in the bag. Only the checked 40-level
+	// bridge approach continues the successful purchase at Jaja.
+	if kinzoCrossing(program.ID) == 40 && e.floor == 3000 && r.lastScript == mmKelStock && now.Before(r.followUpUntil) && w.jajaFeather(e) >= 0 && w.airportFeatherSlot(e) >= 0 {
+		booked = true
+	}
+	// The transfer ended at the entrance to the free local walk.
+	if w.aiActors.petFirstCampaign && residentCampaignProfile(e) && program.ID == mmKaluWalk && r.lastScript == mmKaluTransfer && now.Before(r.lastScriptUntil) && e.floor == 4000 && e.x == 66 && e.y == 55 {
+		booked = true
+	}
+	// Keep the free walk after an already paid Miranda flight even if
+	// the bus landed before the previous walk's trial cooldown expired.
+	if program.ID == mmAirportWalk && e.floor == 5543 && r.lastScript == flightStop && now.Before(r.nativeRouteFees[mmAirportFare]) && w.marefiaRouteReady(e, mmAirportWalk, 5543, 5542) {
+		booked = true
+	}
+	if program.ID == airlineFishSam && w.katanConnectionReady(e) {
+		booked = true
+	}
+	if same || !booked && now.Before(r.nextScriptTrial) {
 		if !same {
 			if !w.freightFundedResume(e, program) && (!w.materialResume(e, program) || len(w.scriptShortfalls(e, program)) != 0) {
 				return false
@@ -184,8 +219,15 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 		free++
 	}
 	hp, mp := w.maxHPMP(e)
-	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < free) {
+	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp) {
 		return false
+	}
+	if program != &residentRebirthScript && w.freeBagSlots(e) < free {
+		if free != 2 || e.floor != fishingVillage || (program.Requirements().FreeBag == 0 && e.char.Pool == "") {
+			return false
+		}
+		_, ok := w.planResidentStock(e, program)
+		return ok
 	}
 	return true
 }
@@ -219,7 +261,7 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 }
 
 func (w *World) residentScriptStartDistance(e *entity, at aiWaypoint) int {
-	if distance := max(abs(e.x-at.x), abs(e.y-at.y)); distance <= at.radius {
+	if distance := max(abs(e.x-at.x), abs(e.y-at.y)); at.reached(e.x, e.y) {
 		return distance
 	} else if distance > 44 {
 		return -1
@@ -257,8 +299,15 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			value, _, _ = w.residentTransportOpportunity(e, p, state)
 		}
 		switch {
+		case mmHunts[p.ID].Item != 0:
+			value = 4
 		case fish != nil:
 			value = 3.5
+			if receipt, valid := w.katanReceipt(e); valid && (receipt != nil || p.ID == airlineFishSam && w.katanConnectionReady(e)) {
+				value = katanSecondValue
+			}
+		case campScenery(p.ID):
+			value = 6
 		case sceneryLevel(p.ID) != 0:
 			// A capped MM cannot gain another level until this specific stop.
 			// Prefer it to optional hunts, below a ready rebirth.
@@ -282,7 +331,9 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 				value = 1.7
 			}
 		case p.Category == "抓宠":
-			if _, verified := arrivalFor(p); (verified || e.pets.freeCount() > 1) && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
+			if target, verified := arrivalFor(p); verified && w.residentFirstMountRoute(e, target) {
+				value = residentFirstMountValue
+			} else if (verified || e.pets.freeCount() > 1) && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
 				value = 1.6
 			}
 		case p.Category == "料理":
@@ -296,8 +347,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 				value = 1.5
 			}
 		case p.Category == "宠物转生":
-			if state.PetLevel >= 80 && e.eventDone(4) && e.eventDone(69) && e.eventDone(70) &&
-				residentHasReadyMarefia(e) {
+			if hasMatureMarefia(e) && w.petBlessingAdvice(e) == "" {
 				value = 1.7
 			}
 		case p.Category == "日常" || p.Category == "跑环":
@@ -346,9 +396,36 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		}
 	}
 	if skipped != nil && (best == nil || skippedScore > score) {
-		w.noteResidentScriptSkip(e, skipped, skippedWhy)
+		if optionalTrainingDeparture(e.aiActor.resident, skipped, skippedWhy) {
+			// No trip has been selected. Leave the diagnostic, but don't
+			// evict actual work or put a newly acquired ticket on cooldown.
+			w.recordResidentScriptSkip(e, skipped, skippedWhy)
+		} else {
+			w.noteResidentScriptSkip(e, skipped, skippedWhy)
+		}
 	}
 	return best, score
+}
+
+// Only applies to an unselected training route with a named departure
+// item and no preparation option. ID-based gaps can fund a gathering trip.
+func optionalTrainingDeparture(r *aiResident, p *activities.Script, s *scriptShortfall) bool {
+	if p.Category != "练级" || p.StartItem == "" || s.Kind != shortfallItem || s.Item.ID != 0 || s.Item.Name != p.StartItem || residentSelectedBid(r.intent).Script == p.ID {
+		return false
+	}
+	l := r.workLedger
+	if l == nil {
+		return true
+	}
+	key := "script:" + p.ID
+	if l.Resume != nil && l.Resume.Key == key {
+		return false
+	}
+	if b := l.block(key); b != nil && (b.checkpoint != nil || b.Filler != nil) {
+		return false
+	}
+	x := l.find(residentTierShort, key)
+	return x == nil || residentWorkClosed(x.Status)
 }
 
 func (w *World) residentMarketValue(e *entity, state residentDecisionState) (float64, string) {
@@ -651,6 +728,26 @@ func (w *World) walkResidentForage(e *entity, spot aiWaypoint) bool {
 			w.walkResidentPracticeArea(e, spot, area.Index)
 		} else {
 			w.walkAIResident(e, spot)
+		}
+	}
+	return true
+}
+
+// A strong battle pet does not fill the riding slot. Check the exact target
+// at the destination: another species in the same group won't be caught.
+func (w *World) residentFirstMountRoute(e *entity, t arrivalTarget) bool {
+	if t.pet == "" || e.char.Level < 18 || e.pets.Ride >= 0 || w.game.Ride == nil || w.game.Battle == nil {
+		return false
+	}
+	area := w.game.Battle.AreaAt(t.floor, t.x, t.y)
+	if area == nil || w.residentMountInArea(e, w.game.Battle, *area, t.pet) == nil {
+		return false
+	}
+	for _, group := range [][]*Pet{e.pets.Pets[:], e.pets.Pool} {
+		for _, pet := range group {
+			if pet != nil && w.rideRequirements(e, pet, false) == "ok" {
+				return false
+			}
 		}
 	}
 	return true

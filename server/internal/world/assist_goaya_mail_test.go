@@ -77,6 +77,14 @@ func TestGoayaMail(t *testing.T) {
 
 				if ai {
 					runMailBid(t, w, e, mailReply)
+					// setup's first world keeps ticking after Do. Leave it before
+					// another tick can collect the reply and overwrite this save.
+					e.aiActor.suspended = true
+					w.removeAIActor(e.aiActor)
+					w.tickPlayerAssistTasks()
+					if e.aiActor.entity != nil || w.players[e.id] != nil {
+						t.Error("old world retained the mail carrier")
+					}
 					return
 				}
 				if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}); task == nil {
@@ -241,11 +249,16 @@ func TestGoayaMailLogin(t *testing.T) {
 
 func checkMailReward(t *testing.T, w *World, e *entity) {
 	t.Helper()
-	if !e.eventDone(7) || !e.eventDone(8) || e.eventNow(7) || e.eventNow(8) || w.countItem(e, 2414) != 1 || w.countItem(e, 1206) != 1 || w.hasItem(e, 2424) || w.hasItem(e, 2425) || w.hasItem(e, 2426) {
-		t.Error("wrong mail settlement")
+	// Residents can equip the ruby bracelet between the payout and the
+	// reload. Count it across equipment and bag, exactly once in total.
+	if !e.eventDone(7) || !e.eventDone(8) || e.eventNow(7) || e.eventNow(8) || w.countItem(e, 2414) != 1 || countItem(e, 1206) != 1 || w.hasItem(e, 2424) || w.hasItem(e, 2425) || w.hasItem(e, 2426) {
+		t.Errorf("mail settlement: done=%t/%t active=%t/%t shell=%d bracelet=%d", e.eventDone(7), e.eventDone(8), e.eventNow(7), e.eventNow(8), w.countItem(e, 2414), countItem(e, 1206))
 	}
-	if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2426}}); task != nil || w.countItem(e, 1206) != 1 {
+	if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2426}}); task != nil {
 		t.Error("duplicate mail accepted")
+	}
+	if got := countItem(e, 1206); got != 1 {
+		t.Errorf("bracelet count after retry = %d", got)
 	}
 }
 

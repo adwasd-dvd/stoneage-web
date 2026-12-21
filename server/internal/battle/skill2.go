@@ -22,7 +22,7 @@ import (
 //	ShowMercy       手下留情：普通攻击，打不死对方
 //	Vary            暗月变身：变成狼人 6 次行动（攻 ×1.3、防 ×0.5、敏 ×1.3），原版这些加减只改到 WORKFIX*，这里直接加在工作值上
 //	SetDuck         闪避术：3 回合 61% 自动闪避
-//	SpeedyAttack    疾速攻击：防 ×0.7，出手速度 ×1.3；DamageToHp2 浴血狂袭：攻敏 ×1.2、会心 ×1.3、出手 ×1.2、吸血 50%
+//	SpeedyAttack    疾速攻击：防按参数扣减，出手速度 ×1.3；DamageToHp2 浴血狂袭：攻敏 ×1.2、会心 ×1.3、出手 ×1.2、吸血 50%
 //	Lighttakeed     穿透术 / 破镜重圆：对方的光镜守正好是这种时，自己也得到一次
 //	Steal           偷窃：50% 偷走玩家的钱（8..12%）或随机一件道具（不会给偷的人），之后离开战场（由世界层处理）
 //	BatFly / DivideAttack  群蝠四窜 / 分身地裂：敌方每人扣 HP 的固定比例（不会闪避），群蝠的伤害回到自己身上
@@ -80,6 +80,27 @@ func scale(f *Fighter, atk, def, quick float64) {
 	}
 }
 
+func (f *Fighter) speedyDefense(option string) {
+	// PETSKILL_SpeedyAttack truncates the change before adding it.
+	// BATTLE_DexCalc applies the speed bonus only to turn order.
+	if v, ok := optNum(option, "防%"); ok {
+		base := f.modifiedDefense()
+		f.Def = base + int(float32(base)*(float32(v)/100))
+	}
+}
+
+// EstimatePhysicalStance leaves the current turn and its RNG unchanged.
+func (f *Fighter) EstimatePhysicalStance(s *data.Skill) Fighter {
+	stance := *f
+	switch s.Func {
+	case "PETSKILL_WildViolentAttack":
+		applyMods(&stance, s.Option)
+	case "PETSKILL_SpeedyAttack":
+		stance.speedyDefense(s.Option)
+	}
+	return stance
+}
+
 // setup2 是 skill2.go 这些技能下指令时的处理；handled 为 false 表示不是这里的技能。
 func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 	s := c.Skill
@@ -124,7 +145,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 		scale(f, 0.7, 0.5, 0)
 	case "PETSKILL_SpeedyAttack":
-		scale(f, 0, 0.7, 0) // 参数的 敏% 没有读
+		f.speedyDefense(s.Option)
 	case "PETSKILL_DamageToHp2":
 		scale(f, 1.2, 0, 1.2)
 	case "PETSKILL_Firekill":
@@ -792,7 +813,7 @@ func (b *Battle) setMagicPet(f *Fighter, c Command, ev *[]Event) {
 		for _, hit := range (*ev)[first:] {
 			// BATTLE_MagicEffect includes everyone. Only eligible targets get BD.
 			t := b.F[hit.Target]
-			if t.skillDuck > 0 || t.hasStatModifier() {
+			if !t.CanReceivePetModifier() {
 				continue
 			}
 			t.professionModifiers[mod] = professionModifier{nums, turns}
@@ -800,6 +821,13 @@ func (b *Battle) setMagicPet(f *Fighter, c Command, ev *[]Event) {
 		}
 	}
 }
+
+// CanReceivePetModifier mirrors the per-recipient exclusion in PETSKILL_SetMagicPet_Battle.
+func (f *Fighter) CanReceivePetModifier() bool {
+	return f.Alive() && !f.DodgeActive() && !f.hasStatModifier()
+}
+
+func (f *Fighter) DodgeActive() bool { return f.skillDuck > 0 }
 
 func (f *Fighter) hasStatModifier() bool {
 	for _, m := range f.professionModifiers {
@@ -812,12 +840,29 @@ func (f *Fighter) hasStatModifier() bool {
 
 // setDuck 是闪避术（PETSKILL_SetDuck_Battle）："回合|机率"，只能对自己；已经在闪避中时不会重来。
 func (b *Battle) setDuck(f *Fighter, c Command, ev *[]Event) {
-	r := MagicFail
-	if f.skillDuck <= 0 {
-		f.skillDuck, f.duckP = field(c.Skill.Option, 1), field(c.Skill.Option, 2)
-		r = MagicHit
+	if c.Target != f.Slot {
+		return
 	}
-	*ev = append(*ev, b.skillEffect(f, f, c.Skill, r, sprStatus))
+	// The reference plays the effect even on repeat, but never refreshes it.
+	*ev = append(*ev, b.skillEffect(f, f, c.Skill, MagicHit, sprStatus))
+	if f.skillDuck > 0 {
+		return
+	}
+	f.skillDuck, f.duckP = field(c.Skill.Option, 1), field(c.Skill.Option, 2)
+	f.showProfessionModifier(37, f.duckP, ev)
+}
+
+// WolfForm matches PETSKILL_Use (_FIXWOLF and _EXPANSION_VARY_WOLF).
+// Check the current battle image, not the saved pet or its species.
+func (f *Fighter) WolfForm() bool {
+	return f.Sprite == 101428 || f.Sprite == 104109
+}
+
+// EstimateWolfForm previews PETSKILL_Vary without changing combat state.
+func (f *Fighter) EstimateWolfForm(s *data.Skill) Fighter {
+	wolf := *f
+	applyMods(&wolf, s.Option)
+	return wolf
 }
 
 // varySprite 是暗月变身的狼人图（PETSKILL_Vary：没有 "图%" 时 101428）。

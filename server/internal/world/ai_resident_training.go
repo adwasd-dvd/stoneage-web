@@ -20,7 +20,17 @@ const (
 	residentTrainingPetLoss    = "反复出现战宠或骑宠倒下"
 )
 
+// Personal payout and advancement stay on the sample. Peer comparisons
+// require the pre-multiplier measurements used by the forum. Old samples
+// without these fields are still valid for the owner's own history.
+type residentPracticeBase struct {
+	XPPerMinute float64 `json:"xpPerMinute"`
+	Score       float64 `json:"score"`
+	Pace        int     `json:"pace"`
+}
+
 type residentTrainingSample struct {
+	Base          *residentPracticeBase    `json:"practiceBase,omitempty"`
 	Level         int                      `json:"level"`
 	Score         float64                  `json:"score"`
 	Until         time.Time                `json:"until"`
@@ -47,6 +57,15 @@ type residentTrainingSample struct {
 type residentAbuSoloProof struct {
 	Level int
 	At    time.Time
+}
+
+// No positive location advantage from mixed windows or legacy payouts.
+// Keep negative evidence so an unprofitable trip stays discouraged.
+func (s residentTrainingSample) locationScore(pace int) float64 {
+	if s.Base != nil && pace > 0 && s.Base.Pace == pace {
+		return s.Base.Score
+	}
+	return min(0, s.Score)
 }
 
 // rateOneXP converts XP measured in this sample back to expRate 1, so a
@@ -79,6 +98,7 @@ func residentIsNewcomer(e *entity) bool {
 
 func (w *World) residentLocalTrainingEstimate(e *entity) (float64, bool) {
 	now := w.now()
+	pace := w.residentIdleSpeed(now)
 	var best residentTrainingSample
 	for _, sample := range e.aiActor.resident.training.known {
 		if sample.Floor != e.floor || sample.Team != (e.party != nil) || sample.Spot == nil ||
@@ -88,14 +108,14 @@ func (w *World) residentLocalTrainingEstimate(e *entity) (float64, bool) {
 			continue
 		}
 		if sample.MeasuredAt.After(best.MeasuredAt) ||
-			sample.MeasuredAt.Equal(best.MeasuredAt) && sample.Score > best.Score {
+			sample.MeasuredAt.Equal(best.MeasuredAt) && sample.locationScore(pace) > best.locationScore(pace) {
 			best = sample
 		}
 	}
 	if best.Spot == nil {
 		return 2, false
 	}
-	return min(6, max(-5, best.Score)), best.Score > 0 && best.Spot.XPPerMinute > 0
+	return min(6, max(-5, best.locationScore(pace))), best.locationScore(pace) > 0 && best.Spot.XPPerMinute > 0
 }
 
 type residentTrainingScore struct {
@@ -185,6 +205,9 @@ func (s residentTrainingScore) cost() int {
 
 func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScore) {
 	r := e.aiActor.resident
+	if w.aiActors != nil && w.aiActors.petFirstCampaign {
+		e.aiActor.mmDeaths += outcome.Deaths
+	}
 	outcome.Stage = w.residentCareer(e).Name
 	cost := outcome.cost()
 	if cost == 0 {
@@ -210,6 +233,29 @@ func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScor
 	}
 	if r.script != nil {
 		r.script.deaths += outcome.Deaths
+		// Genou can save the return to town before the next script tick.
+		// Keep the original deadline even if there is no experience slot.
+		if outcome.Deaths > 0 && r.script.activityID == "genou-cave" && r.script.deathHoldUntil.IsZero() {
+			if r.nativeRouteFees == nil {
+				r.nativeRouteFees = make(map[string]time.Time)
+			}
+			until := w.now().Add(residentScriptDeathHold)
+			if until.After(r.nativeRouteFees[genouDeathHoldKey]) {
+				r.nativeRouteFees[genouDeathHoldKey] = until
+			}
+			r.script.deathHoldUntil = r.nativeRouteFees[genouDeathHoldKey]
+		}
+		// Save before the next decision. A defeated run cannot checkpoint,
+		// and the bounded experience table may not have room for it.
+		if outcome.Deaths > 0 && r.script.cavePets != nil && residentRebirthCavePlan(r.script.activityID) {
+			if r.nativeRouteFees == nil {
+				r.nativeRouteFees = make(map[string]time.Time)
+			}
+			key := petCaveHoldPrefix + r.script.activityID
+			if until := w.now().Add(residentScriptDeathHold); until.After(r.nativeRouteFees[key]) {
+				r.nativeRouteFees[key] = until
+			}
+		}
 		r.script.casualtyCost += cost
 	}
 	if !r.training.start.IsZero() {
@@ -272,9 +318,12 @@ type residentTrainingTrial struct {
 	known            map[int]residentTrainingSample
 	outcome          residentTrainingScore
 	latest           *residentTrainingScore
+	locationPace     int
+	latestLocation   *residentTrainingScore // paired with latest, even after begin resets the yield accumulator
 	points           float64
 	spot             *residentPracticeSpot
 	spotXP           int
+	forumYield       residentBBSYield
 	mixed            bool
 	mixedPace        bool // idle acceleration changed during the window
 	mixedParty       bool // party size changed during the window
@@ -299,12 +348,21 @@ type residentTrainingTrial struct {
 	nextAbuTrial     time.Time
 	gateRecheck      time.Time
 	gateRest         aiWaypoint
+	// Gate hysteresis (#647): the last walk back through the village gate
+	// and how many came soon after the one before.
+	gateEnteredAt time.Time
+	gateBounces   int
+	gateHoldState residentGateState
+	gateProbe     time.Time
+	// Entry script that crossed the east gate during this hold.
+	gateScriptID string
 }
 
 func (trial *residentTrainingTrial) begin(now time.Time) {
 	trial.start, trial.exp, trial.losses = now, 0, 0
 	trial.outcome = residentTrainingScore{}
 	trial.spot, trial.spotXP, trial.mixed = nil, 0, false
+	trial.forumYield = residentBBSYield{}
 	trial.mixedPace, trial.mixedParty, trial.despawned = false, false, false
 }
 
@@ -348,7 +406,9 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 	}
 	w.bumpSpotDiag("battles_in_window")
 	size := len(e.fight.room.members)
-	fast := w.residentIdleSpeed(w.now()) > 1
+	speed := w.residentIdleSpeed(w.now())
+	trial.forumYield.bounds.observe(e.char.Level, speed)
+	fast := speed > 1
 	if trial.spot == nil {
 		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: size, Fast: fast}
 	}
@@ -370,7 +430,7 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 
 func (w *World) residentPracticeMessage(sample residentTrainingSample) string {
 	f, spot := w.game.Floors[sample.Floor], sample.Spot
-	if f == nil || spot == nil || len(spot.Monsters) == 0 {
+	if f == nil || spot == nil || sample.Base == nil || len(spot.Monsters) == 0 {
 		return ""
 	}
 	mode := "单刷"
@@ -381,8 +441,8 @@ func (w *World) residentPracticeMessage(sample residentTrainingSample) string {
 	if spot.Fast {
 		pace = "空服加速"
 	}
-	return fmt.Sprintf("%s (%d,%d) 遇到%s。Lv.%d %s，约 %.0f 经验/分（%s）",
-		f.Name, spot.X, spot.Y, strings.Join(spot.Monsters, "、"), sample.Level, mode, spot.XPPerMinute, pace)
+	return fmt.Sprintf("%s (%d,%d) 遇到%s。Lv.%d %s，基础 %.1f、本人实得 %.0f 经验/分（%s）",
+		f.Name, spot.X, spot.Y, strings.Join(spot.Monsters, "、"), sample.Level, mode, sample.Base.XPPerMinute, spot.XPPerMinute, pace)
 }
 
 // Training samples include walking, waiting for encounters and battle time.
@@ -499,6 +559,21 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	bbsWindow := residentBBSTrainingWindow(e, trial, score, sample, elapsed)
 	w.adoptResidentBBSTraining(e, bbsWindow)
 	w.noteResidentBBSTraining(e, bbsWindow)
+	comparison := score.withoutPracticeProof()
+	trial.locationPace = 0
+	if bbsWindow.baseXP > 0 && elapsed > 0 {
+		pace := w.stableBBSPace(bbsWindow.started, now, bbsWindow.pace)
+		if pace > 0 {
+			trial.locationPace = pace
+			comparison = trial.forumYield.score(score, elapsed)
+		}
+		sample.Base = &residentPracticeBase{XPPerMinute: bbsWindow.baseXP / max(1, bbsWindow.minutes), Score: bbsWindow.score, Pace: pace}
+	}
+	if active := e.aiActor.resident.decision.active; active != nil {
+		active.observePractice(trial.area, trial.start, now, sample.Base)
+		active.experience.observeSample(trial.area, sample)
+	}
+	trial.latestLocation = &comparison
 	previous := trial.known[trial.area]
 	if elapsed < time.Minute && !sample.Avoid && now.Before(previous.Until) &&
 		(previous.Spot != nil || previous.Minutes >= 2 || previous.Avoid) {
@@ -520,7 +595,8 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 			sample.AbuSolo = previous.abuSoloProof()
 		}
 	}
-	sample.Shared = sample.Spot != nil && elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
+	sample.Shared = sample.Base != nil && sample.Base.Pace > 0 && sample.Base.Score > 0 &&
+		elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
 		e.aiActor.resident.disposition.Sociability >= 2
 	trial.known[trial.area] = sample
 	if sample.Shared {
@@ -819,11 +895,30 @@ var residentPracticeSpots = []struct {
 	{"萨村西南草地", 581, 540, 7},
 }
 
+// A dry window, a mixed window or a restored personal score has no
+// comparable positive yield. Retain only the dry signal and costs, never
+// character or pet advancement. A fresh observation replaces this fallback.
+func (s residentTrainingScore) withoutPracticeProof() residentTrainingScore {
+	return residentTrainingScore{Elapsed: s.Elapsed, Dry: s.Dry, PerMinute: min(0, s.PerMinute)}
+}
+
+func (trial *residentTrainingTrial) locationComparison(pace int) residentTrainingScore {
+	if trial.latestLocation != nil && pace > 0 && pace == trial.locationPace {
+		return *trial.latestLocation
+	}
+	return trial.latest.withoutPracticeProof()
+}
+
 func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTrial) (aiWaypoint, int, bool) {
 	best, bestArea, bestPost := aiWaypoint{}, 0, 0
 	found := false
 	now := w.now()
-	bestGain := 0.35 + 0.15*max(0, trial.latest.PerMinute)
+	pace := w.residentIdleSpeed(now)
+	if trial.latest == nil {
+		return aiWaypoint{}, 0, false
+	}
+	currentScore := trial.locationComparison(pace)
+	bestGain := 0.35 + 0.15*max(0, currentScore.PerMinute)
 	if e.aiActor.resident.alternateSpot {
 		bestGain *= 0.7
 	}
@@ -837,7 +932,7 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 	}
 	current := w.residentPracticeConditions(e)
 	for _, post := range w.residentBBSTrainingPosts(e, e.floor) {
-		if post.Training.Area != trial.area {
+		if post.Training.Area != trial.area && !post.disputedTrainingGain(e.aiActor.key) {
 			goals = append(goals, aiWaypoint{x: post.Training.X, y: post.Training.Y})
 		}
 	}
@@ -869,15 +964,15 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 		post := 0
 		// An untried recommendation gets a small exploration allowance;
 		// actual past results take precedence when available.
-		estimate := 0.55 + 0.7*trial.latest.Experience/max(1, trial.latest.Elapsed)
-		if trial.latest.Dry {
+		estimate := 0.55 + 0.7*currentScore.Experience/max(1, currentScore.Elapsed)
+		if currentScore.Dry {
 			estimate += 1.5 // A dry spot is worth replacing even at a neutral score.
 		}
 		if record, seen := trial.known[area.Index]; seen && now.Before(record.Until) && abs(record.Level-e.char.Level) < 3 {
 			if record.Avoid {
 				continue
 			}
-			estimate = record.Score
+			estimate = record.locationScore(pace)
 		} else {
 			shared, ok := w.residentPracticeAdvice(e, area.Index)
 			if forum, id, posted := w.residentBBSEstimate(e, e.floor, area.Index); posted {
@@ -898,7 +993,7 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 			continue
 		}
 		path := w.searchAIResidentPath(e, e.x, e.y, goal, 85)
-		gain := estimate - trial.latest.PerMinute - float64(len(path))*0.018
+		gain := estimate - currentScore.PerMinute - float64(len(path))*0.018
 		if len(path) != 0 && gain > bestGain {
 			best, bestArea, bestGain, found, bestPost = goal, area.Index, gain, true, post
 		}

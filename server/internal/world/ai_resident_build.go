@@ -41,7 +41,9 @@ func (w *World) residentPetFit(e *entity, pet *Pet) int {
 }
 
 func (w *World) residentBattlePetAvailable(e *entity, slot int) bool {
-	return w.residentPetRoleAvailable(e, slot) && !(isResident(e) && katanAtTarget(&e.char, w.petAt(e, slot)))
+	pet := w.petAt(e, slot)
+	return w.residentPetRoleAvailable(e, slot) && !(isResident(e) && katanAtTarget(&e.char, pet)) &&
+		!(petIsMarefia(pet) && pet.Level >= 70 && pet.Level < 74 && w.needsCampaignStones(e, pet))
 }
 
 // A resting quest fish must still pass the ordinary status checks for
@@ -66,6 +68,9 @@ func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
 }
 
 func (w *World) improveResidentBattlePet(e *entity) {
+	if e.trainingPets() {
+		return
+	}
 	if w.restKatanFish(e) {
 		w.publishPets(e)
 	}
@@ -81,7 +86,29 @@ func (w *World) improveResidentBattlePet(e *entity) {
 			return
 		}
 	}
+	if e.floor == 31701 && e.aiActor.owner == nil && e.inv != nil && e.pets != nil && e.eventDone(70) && w.hasItem(e, 19624) && w.freeBagSlots(e) < 3 {
+		if _, pet, block := journeyPet(e); block == "" && pet != nil && pet.TempNo == transPetRebel && pet.Level == 65 && pet.LimitLevel == 65 {
+			w.stackResidentBag(e, true)
+		}
+	}
+	if ration, _ := w.resumedMMCare(e); ration >= 0 {
+		return
+	}
+	// Keep an already valid escort through the handoff. The next
+	// scheduler step rechecks the live ticket and route before spending.
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
+		(e.floor == 20301 || e.floor == 3300) && r.petChoiceRoom == nil && !w.belowEncounterHP(e, 65) {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather || leg == mmBlueStock || leg == mmFordTicket {
+			return
+		}
+	}
+	if w.restoreFordVeteran(e) {
+		return
+	}
 	if r.practicePet != nil {
+		if w.fordCarePending(e) {
+			return
+		}
 		if w.fixedResidentLeveling(e) && !r.returning && r.intent.Goal == "pet" &&
 			r.practicePet.TempNo >= 901 && r.practicePet.TempNo <= 904 &&
 			r.practicePet == w.petAt(e, e.pets.Battle) &&
@@ -92,11 +119,20 @@ func (w *World) improveResidentBattlePet(e *entity) {
 			r.practicePet == w.petAt(e, e.pets.Battle) && w.residentPetPracticeOffer(e) == e.pets.Battle {
 			return
 		}
-		if r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
+		limit := w.residentSubstituteLimit(e, r.practicePet)
+		finished := limit > 0 && r.practicePet.Level >= limit
+		if r.mountCampArea != 0 {
+			// Clinic holds and Abu handoffs do not apply to a remote camp.
+			if !finished && r.intent.Goal == "pet" {
+				if _, ok := w.residentMountCamp(e, e.pets.Battle); ok {
+					return
+				}
+			}
+		} else if !finished && r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
 			(w.residentPetPracticeOffer(e) == e.pets.Battle || w.residentAbuPetPractice(e).target > 0) {
 			return
 		}
-		if r.practicePet == w.petAt(e, e.pets.Battle) && e.char.Level >= 43 && r.practicePet.Level >= 6 &&
+		if r.mountCampArea == 0 && !finished && r.practicePet == w.petAt(e, e.pets.Battle) && e.char.Level >= 43 && r.practicePet.Level >= 6 &&
 			(r.returning || r.intent.Goal == "pet" && w.residentNeedsTrainingPetClinic(e)) {
 			return
 		}
@@ -108,7 +144,8 @@ func (w *World) improveResidentBattlePet(e *entity) {
 				break
 			}
 		}
-		r.practicePet, r.previousBattlePet = nil, nil
+		r.campTrial = nil
+		r.practicePet, r.previousBattlePet, r.mountCampArea = nil, nil, 0
 	}
 	if route := residentNativeRouteByID(r.nativeRouteID); !r.returning && residentRouteNeedsPet(route) &&
 		w.equipResidentRoutePet(e, route) {
@@ -118,7 +155,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
 	current := e.pets.Battle
-	if w.keepKatanTrainee(e) {
+	if w.keepKatanTrainee(e) || w.keepBlueVeteran(e) {
 		return
 	}
 	// With the assist's pet swap on, this choice and the assist share one

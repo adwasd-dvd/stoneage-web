@@ -252,6 +252,30 @@
 .sa-assist-gaps li[data-buyable="true"] em { color: #9fd99a; background: rgb(159 217 154 / 0.16); }
 .sa-assist-gaps small { flex-basis: 100%; color: var(--assist-muted); font-weight: 400; overflow-wrap: anywhere; }
 .sa-assist-fill { color: #9cc7ff; margin-top: 2px; }
+.sa-assist-guard {
+  position: absolute;
+  bottom: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 94%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  color: #ffda88;
+  font-variant-numeric: tabular-nums;
+  background: var(--assist-surface);
+  border: 1px solid #d8a85c;
+  border-radius: 5px;
+  box-shadow: 0 3px 12px #0008;
+  pointer-events: auto;
+}
+.sa-assist-guard button { flex-shrink: 0; }
+
 /* #659: the checkpoint offer after login, below the bar. */
 .sa-assist-resume {
   pointer-events: auto;
@@ -306,6 +330,9 @@
 .sa-assist-item { cursor: default; user-select: none; }
 .sa-assist-item:hover { background: rgb(255 255 255 / 0.06); }
 .sa-assist .sa-assist-item input[type="checkbox"] { min-height: 0; margin: 0 2px 0 0; }
+.sa-assist-pet > span { min-width: 0; overflow-wrap: anywhere; }
+.sa-assist-pet .sa-assist-ride-lock { flex: none; margin-left: auto; white-space: nowrap; cursor: pointer; }
+.sa-assist .sa-assist-ride-lock input { min-height: 0; margin: 0; }
 .sa-assist .sa-assist-pet-state {
   flex: none; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 2px;
   color: #fff; font-size: 13px; line-height: 20px; text-align: center; cursor: pointer;
@@ -342,3 +369,11 @@
   padding-inline: 6px;
 }
 .sa-assist .sa-assist-settings .sa-assist-tabs button { padding-inline: 2px; font-size: 12px; }
+
+.sa-game-guide { min-width: 0; overflow-wrap: anywhere; }
+.sa-game-guide summary { cursor: pointer; color: var(--assist-ink); }
+.sa-game-guide input { margin: 5px 0; }
+.sa-game-guide > div { color: var(--assist-muted); }
+.sa-game-guide > div + div { max-height: 32vh; overflow-y: auto; }
+.sa-game-guide > div > div { padding: 6px 0; border-top: 1px solid var(--assist-border); }
+.sa-game-guide strong { color: var(--assist-ink); }

@@ -37,10 +37,10 @@ type battleRoom struct {
 	turn    int
 	timer   *time.Timer
 	started time.Time
-	// npc 是开这场战斗的 NPC（BattleArray.createindex，遇敌为 nil）；onEnd 在结果送出之后以队长的 "win" / "lose" / "escape" 调用
+	// npc 是开这场战斗的 NPC（BattleArray.createindex，遇敌为 nil）；onEnd 在结果送出之后以首个有效席位的 "win" / "lose" / "escape" 调用
 	// （原版 BattleArray.WinFunc 只在打赢时由 BATTLE_Finish 调用，见 startBattleWith）。
 	npc          *entity
-	onEnd        func(result string, members []*entity) // members 是打完时还在场的玩家（队长在前）
+	onEnd        func(result string, members []*entity) // members 是打完时还在场的玩家（按参战顺序）
 	no           int                                    // 战斗编号（地图上的战斗记号）
 	help         bool                                   // 我方开着求救（BSIDE_FLG_HELP_OK），别人可以加入
 	field        int                                    // 战斗背景（加入的人用同一张）
@@ -103,11 +103,15 @@ type fight struct {
 	babyCaptureAttempts     int
 	backupCaptureAttempts   int
 	residentPetThreatAttack bool
+	residentHunt            *residentEarnGoal // Set only by a step on the matching hunt or return leg.
+	trainingApproach        *data.EncountArea // destination of the step that started this encounter
+	residentGateReturn      bool              // this encounter started on a step back to the village
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
 	equipped     bool
 	itemsDirty   bool
+	brokenGear   int  // vacant equipment slots from wear in this fight
 	petsDirty    bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
 	dp           int  // PvP 这场的 DP 增减（CHAR_WORKGETEXP）
 	dead         bool // PvP 倒下时算过 DP 了（CHAR_ISDIE）
@@ -324,7 +328,7 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 	b := room.b
 	if b.OnEquip == nil {
 		b.OnEquip = func(f *battle.Fighter, c battle.Command) bool {
-			return w.equipInBattle(room.member(f.Slot), f, c.ItemSlot, c.EquipGuard)
+			return w.equipInBattle(room.member(f.Slot), f, c)
 		}
 	}
 	if b.OnProfessionPractice == nil {
@@ -365,6 +369,9 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
 		Speed: w.battleSpeedPct(), BattleMode: mode}
+	if t := m.assistTask; msg.Event && !msg.Pvp && t != nil && t.bridge != nil && t.bridge.token == "" && !t.bridge.won && t.bridge.guard == m.fight.room.npc {
+		msg.AssistGuard = true
+	}
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
 	captureTemplate := 0
 	if msg.Wild {
@@ -397,7 +404,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 				info.CaptureDenied = !w.offerCapture(m, player, f)
 				if msg.AssistCapture != "" && f.Seed != nil {
 					c := m.assistTask.capture
-					if f.Seed.TempNo != captureTemplate || c != nil && c.spot == doctorKatanSpot && !c.matchesLevel(f.Level) {
+					if f.Seed.TempNo != captureTemplate || c != nil && (c.spot == doctorKatanSpot || c.spot.fishTarget() != nil) && !c.matchesLevel(f.Level) {
 						info.CaptureDenied = true
 					}
 				}
@@ -642,8 +649,12 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			}
 		case battle.Attack, battle.Guard, battle.None:
 		case battle.Capture:
-			if task := e.assistTask; task != nil && task.state == "running" && task.capture != nil && task.capture.spot == doctorKatanSpot && doctorKatanSpot.matchesBattle(e.fight) {
-				w.lockDoctorCapture(e, &c, 46)
+			if task := e.assistTask; task != nil && task.state == "running" && task.capture != nil {
+				if k := task.capture.spot.fishTarget(); k != nil {
+					w.lockFishCapture(e, task.capture, *k, &c)
+				} else if task.capture.spot == doctorKatanSpot && doctorKatanSpot.matchesBattle(e.fight) {
+					w.lockDoctorCapture(e, &c, 46)
+				}
 			}
 
 		case battle.Profession:
@@ -727,7 +738,7 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 			// GMSV char.c ('o' status) masks both skills named 浴血狂袭
 			// above half HP. Check when accepting the order, before turn damage.
 			if s := pf.Skills[skill]; s != nil && (s.Field == 0 || s.Field == 1) &&
-				(s.Name != "浴血狂袭" || pf.HP <= pf.MaxHP/2) {
+				(s.Name != "浴血狂袭" || pf.HP <= pf.MaxHP/2) && (s.ID != 600 || !pf.WolfForm()) {
 				c = battle.Command{Kind: battle.Attack, Target: target, Skill: s}
 			}
 		}
@@ -1035,7 +1046,7 @@ func (w *World) endDepartingMember(e *entity) {
 	}
 }
 
-// endBattle 结算这场战斗的每个玩家，最后以队长的结果调用 onEnd。
+// endBattle 结算这场战斗的每个玩家，最后以首个有效席位的结果调用 onEnd。
 func (w *World) endBattle(room *battleRoom, win int) {
 	if room.timer != nil {
 		room.timer.Stop()
@@ -1043,14 +1054,23 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	result := ""
 	var warps []*heroTokenWarp
 	members := append([]*entity(nil), room.members...)
-	for i, m := range members {
-		flown := m.fight != nil && m.fight.b.F[m.fight.slot].Flown
+	// BATTLE_Exit precedes the NPCEnemy win callback even when the
+	// last enemy falls on the same turn. Keep individual settlement intact.
+	npcEnemy := room.npc != nil && room.npc.npc != nil && room.npc.npc.Function == "NPCEnemy"
+	seats := members[:0]
+	for _, m := range members {
+		f := m.fight.b.F[m.fight.slot]
+		flown := f.Flown
+		eligible := !npcEnemy || !flown && !f.Escaped
 		if !flown && m.fight.heroWarp != nil {
 			warps = append(warps, m.fight.heroWarp)
 		}
 		r := w.endMember(m, win)
-		if i == 0 {
-			result = r
+		if eligible {
+			if len(seats) == 0 {
+				result = r
+			}
+			seats = append(seats, m)
 		}
 		if flown { // 整场一起结束时被击飞的人也要传回记录点（BATTLE_UltimateExtra）
 			w.flownHome(m)
@@ -1059,7 +1079,7 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	room.members = nil
 	w.endWatchers(room)
 	if room.onEnd != nil && result != "" {
-		room.onEnd(result, members)
+		room.onEnd(result, seats)
 	}
 	for _, dest := range warps {
 		w.finishHeroWarp(dest)
@@ -1079,6 +1099,14 @@ func (w *World) endMember(e *entity, win int) string {
 		res.Result = "win"
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
+	w.noteBridgeLoss(e, ft, res.Result)
+	if t := e.assistTask; t != nil && t.bridge != nil {
+		if t.bridge.token == "" && t.bridge.guard == ft.room.npc && res.Result == "win" && p.HP > 0 {
+			t.bridge.won = true
+		} else {
+			e.cancelBridgeOffer()
+		}
+	}
 	if t := e.assistTask; t != nil && t.dream != nil && t.dream.guard != nil && t.dream.guard == ft.room.npc {
 		t.dream.guard = nil
 		t.dream.passed = res.Result == "win"
@@ -1111,7 +1139,16 @@ func (w *World) endMember(e *entity, win int) string {
 		if res.Result == "lose" {
 			reason = assistReasonBattleLost
 		}
-		w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
+		if t := e.soloTraining(); t != nil && t.retreats < 2 && !ft.room.pvp && ft.room.npc == nil &&
+			ft.room.onEnd == nil && len(ft.room.members) == 1 && ft.room.practiceArea != nil && ft.room.practiceArea.Index == t.area {
+			t.retreats++
+			t.clinic = true
+			t.avoid = t.area
+			t.avoidLevel = w.trainingLevel(e, t.destination)
+			t.avoidUntil = w.now().Add(25 * time.Minute)
+		} else {
+			w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
+		}
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
@@ -1128,8 +1165,17 @@ func (w *World) endMember(e *entity, win int) string {
 	c := &e.char
 	goldBefore := c.Gold
 	if win >= 0 && !pvp && !ft.b.DuelPointBattle && p.Alive() && w.Rules.BattleGold > 0 {
+		var hunt *residentWorkBlock
+		if ft.room.npc == nil && e.floor == fishingOutskirts && e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			if ft.residentHunt != nil && r.gateFare == ft.residentHunt && r.script == nil && !r.returning && e.party == nil {
+				hunt = w.residentFareBlock(e)
+			}
+		}
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
+		w.noteHuntFunding(e, hunt, goldBefore, true)
 	}
+	goldAfterReward := c.Gold
 	levelBeforeFight := c.Level
 	c.HP, c.MP = p.HP, p.MP
 	c.Items = e.inv.String() // 战斗中的耐久磨损
@@ -1160,6 +1206,7 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		res.Pets = w.battlePetResults(e, ft, petExp, rideExp)
 	}
+	w.noteTrainingResult(e, ft, res, goldAfterReward-goldBefore)
 	if c.Gold != goldBefore && len(res.Items) == 0 {
 		w.sendInventory(e)
 	}
@@ -1190,6 +1237,9 @@ func (w *World) endMember(e *entity, win int) string {
 		pet := ft.b.F[ft.slot+5]
 		battlePetDown := ft.pet >= 0 && pet != nil && (pet.HP <= 0 || pet.Flown)
 		mountDown := p.Ride != nil && p.Ride.Fell
+		if t := e.soloTraining(); t != nil && t.destination.petPair && (mountDown || battlePetDown) && ft.room.npc == nil && ft.room.onEnd == nil && ft.room.practiceArea != nil && ft.room.practiceArea.Index == t.area {
+			t.pairDown, t.clinic = true, true
+		}
 		if battlePetDown {
 			loss.PetDowns++
 		}
@@ -1198,6 +1248,9 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		if w.aiActors.adaptiveTraining {
 			w.chargeResidentBattleLoss(e, loss)
+			if r.campTrial != nil {
+				w.noteCampTrial(e, ft, res.Pets, res.Result == "win" && !dead && loss.PetDowns == 0)
+			}
 			if loss.PetDowns > 0 && w.RecordAIHistory {
 				switch {
 				case battlePetDown && mountDown:
@@ -1233,7 +1286,11 @@ func (w *World) endMember(e *entity, win int) string {
 		if !r.training.start.IsZero() {
 			r.training.exp += res.Exp
 			if area := ft.room.practiceArea; area != nil && area.Index == r.training.area && area.Floor == e.floor {
+				if active := r.decision.active; active != nil && ft.room.npc == nil && (dead || res.Result == "lose") {
+					active.experience.observeDefeat(area.Index, ft.room.started, w.now())
+				}
 				r.training.spotXP += res.Exp
+				r.training.forumYield.add(rawExp, res.Exp, w.game.Battle.NextLevelExp(levelBeforeFight))
 			}
 			r.training.outcome.battle(res.Exp, w.game.Battle.NextLevelExp(levelBeforeFight), res.LevelUp, res.Result, dead)
 			r.training.outcome.PetDowns += loss.PetDowns
@@ -1247,7 +1304,7 @@ func (w *World) endMember(e *entity, win int) string {
 			w.creditResidentUnmeasuredBattle(e, res, rawExp, levelBeforeFight)
 		}
 		if r.training.start.IsZero() {
-			w.noteResidentBBSFieldBattle(e, ft.room, res, levelBeforeFight, dead, loss.PetDowns)
+			w.noteResidentBBSFieldBattle(e, ft.room, res, rawExp, levelBeforeFight, dead, loss.PetDowns)
 		}
 		if w.aiActors.adaptiveTraining {
 			w.observeResidentOneXP(e, ft.room.practiceArea, rawExp, res.Result)
@@ -1345,11 +1402,25 @@ func (w *World) endMember(e *entity, win int) string {
 	if p.Escaped {
 		w.leaveParty(e, false) // 逃走：CHAR_DischargePartyNoMsg（队长逃走就解散）
 	}
+	// Rest the designated fish before the settlement save, even if the
+	// player disconnects while looking at the results.
+	if task := e.assistTask; task != nil && task.fishPractice != nil && task.fishPractice.pet.Level >= 25 && w.petAt(e, ft.pet) == task.fishPractice.pet {
+		w.finishFishPractice(e, task.fishPractice)
+	}
 	if ft.pet >= 0 || p.Ride != nil || len(res.Pets) > 0 {
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
 	}
-	w.saveProgress(e)
+	// History records the delta since the last save. Label only an isolated
+	// credit and keep the label local even when saving is deferred.
+	if p := e.aiActor; p != nil && p.resident != nil && goldAfterReward > goldBefore &&
+		p.char.Gold == goldBefore && c.Gold == goldAfterReward {
+		e.noteResidentGold("战斗奖励")
+		w.saveProgress(e)
+		e.residentGoldReason = ""
+	} else {
+		w.saveProgress(e)
+	}
 	if e.floor == ticketFloor && e.ticketEnd > 0 && e.ticketEnd < w.now().Unix() {
 		w.checkTimeTicket(e)
 	}
@@ -1462,6 +1533,7 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 		material, slots = j.item, j.need-j.received
 	}
 	skippedOrdinary := false
+	var observed map[int]bool
 	for _, id := range got {
 		if w.reserveAdultRiteBag(e) {
 			break
@@ -1482,6 +1554,13 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 			continue
 		}
 		w.arrivalDrop(e, area, id)
+		if area != nil && e.aiActor != nil && (personalMaterial(id) || fishingRation(id)) && !observed[id] {
+			if observed == nil {
+				observed = make(map[int]bool)
+			}
+			observed[id] = true
+			w.noteResidentMaterial(e, area, id)
+		}
 		if slots > 0 && id == material {
 			slots--
 		}
@@ -1518,7 +1597,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
 		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans, NameColor: transNameColor(c.Trans),
-		Points: c.Points, Detail: w.charDetail(e, s), ProfessionFieldSkills: w.professionFieldOptions(e)}
+		Points: c.Points, Detail: w.charDetail(e, s), MaterialExp: materialSnapshot(e), ProfessionFieldSkills: w.professionFieldOptions(e)}
 }
 
 // charDetail 是状态窗口旁边的详细资料（额外新功能，像宠物的扩展资料）：每行一段文字，客户端照着画。
@@ -1572,7 +1651,7 @@ func (w *World) saveProgress(e *entity) {
 	if e.residentNPC != nil && e.residentNPC.marlon != nil {
 		return
 	}
-	if e.inTransmigration {
+	if e.inTransmigration || e.savingFollowTalk {
 		return
 	}
 	if e.aiActor != nil {

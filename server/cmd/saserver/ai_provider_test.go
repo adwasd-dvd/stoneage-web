@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -247,5 +248,51 @@ func TestProviderTokenUsageRecordsCachedInput(t *testing.T) {
 		if *usage != tc.want {
 			t.Fatalf("%s usage = %+v, want %+v", tc.name, *usage, tc.want)
 		}
+	}
+}
+
+func TestLunaLedgerResponseFormat(t *testing.T) {
+	opts := []string{"keep", "action/training/sell-junk", "keep"}
+	ledger := world.WithLedgerChoices(t.Context(), opts)
+	opts[0] = "wrong"
+	world.LedgerChoices(ledger)[1] = "wrong"
+	for _, tc := range []struct {
+		name, model string
+		ctx         context.Context
+		strict      bool
+	}{
+		{"ledger", "gpt-6-luna", ledger, true},
+		{"ordinary dialogue", "gpt-6-luna", t.Context(), false},
+		{"other model", "other", ledger, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			provider := &chatGPTDialogue{model: tc.model, token: func(context.Context) (string, error) { return "test", nil }}
+			provider.client = &http.Client{Transport: providerTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if body["store"] != false || body["stream"] != true {
+					t.Fatal("response transport changed")
+				}
+				if text, present := body["text"]; present != tc.strict {
+					t.Fatalf("unexpected format: %v", text)
+				} else if present {
+					var want any
+					if err := json.Unmarshal([]byte(`{"format":{"type":"json_schema","name":"resident_ledger_choice","strict":true,"schema":{"type":"object","properties":{"goal":{"type":"string","enum":["keep","action/training/sell-junk"]}},"required":["goal"],"additionalProperties":false}}}`), &want); err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(text, want) {
+						t.Fatalf("wrong format: %v", text)
+					}
+				}
+				return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":{"param":"text.format"}}`))}, nil
+			})}
+			if _, err := provider.Reply(tc.ctx, "台账规划", `{"options":["untrusted"]}`); err == nil || calls != 1 {
+				t.Fatalf("expected one failed request, got %d, %v", calls, err)
+			}
+		})
 	}
 }

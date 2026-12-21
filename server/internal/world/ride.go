@@ -12,12 +12,12 @@ import (
 
 // 骑宠（family.c FAMILY_RidePet + ablua familyridefunction.lua，item_event.c ITEM_useLearnRideCode）。
 // 原客户端从宠物窗口的骑乘按钮送 lssproto_FM "R|P|格位"，再按一次（或 "R|P|-1"）就下来。
-// setup.cf：RIDEPETLEVEL=140（新角色能骑的宠物等级上限）、RIDELEVEL=10（宠物最多比人高 10 级）、RIDETRANS=1。
+// setup.cf：RIDEPETLEVEL=140（新角色能骑的宠物等级上限）、RIDELEVEL=10（宠物最多比人高 10 级）。
+// 本服 #2580 不按宠物转数限制骑乘，忽略原版 RIDETRANS 和 Lua 的转生禁令。
 
 const (
 	RidePetLevel = 140 // getRidePetLevel：CHAR_LEARNRIDE 的初始值
 	RideLevel    = 10  // getRideLevel
-	RideTrans    = 1   // getRideTrans：宠物转生次数上限
 )
 
 func learnRide(e *entity) int {
@@ -163,6 +163,9 @@ func (w *World) requestPetRide(e *entity, slot int) bool {
 		if e.pets.Ride >= 0 {
 			w.dismount(e)
 			w.petsChanged(e)
+		} else if e.assist.lockedRide != nil {
+			e.assist.lockedRide = nil
+			w.sendPets(e)
 		}
 		return slot < 0
 	}
@@ -184,13 +187,6 @@ func (w *World) requestPetRide(e *entity, slot int) bool {
 	}
 	if e.char.Level+RideLevel < p.Level {
 		w.sysMsg(e, fmt.Sprintf("你最高只能骑宠等级比你大%d级的宠。", RideLevel), colorYellow)
-		return false
-	}
-	if p.Trans > RideTrans {
-		return false
-	}
-	if p.Trans > 0 { // FamilyRideFunction：转生过的宠物不能骑
-		w.sysMsg(e, "【系统提示】由于["+p.displayName()+"]已经转生，所以无法骑乘。", colorRed)
 		return false
 	}
 	if w.mountSprite(e, w.petSprite(p)) == 0 {
@@ -216,6 +212,9 @@ func (w *World) setMountedPet(e *entity, slot int) {
 }
 
 func (w *World) mountPetKeepingBattle(e *entity, slot int) {
+	if e.assist.lockedRide != e.pets.Pets[slot] {
+		e.assist.lockedRide = nil
+	}
 	e.pets.Ride = slot
 	e.pets.RideInlaySprite = w.inlayMountSprite(e, w.petSprite(e.pets.Pets[slot]))
 	e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
@@ -243,9 +242,6 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 	if e.char.Level+RideLevel < p.Level {
 		need = append(need, fmt.Sprintf("宠物最多比你高 %d 级（你 %d 级）", RideLevel, e.char.Level))
 	}
-	if p.Trans > 0 {
-		need = append(need, "转生过的宠物不能骑")
-	}
 	if w.mountSprite(e, w.petSprite(p)) == 0 {
 		if mi := w.game.Ride.ManorIndex(w.petSprite(p)); mi >= 0 {
 			if !w.canRideManorPet(e, mi) {
@@ -269,9 +265,50 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 
 // dismount：下来（RIDEPET = -1，形象换回拿武器的样子）。
 func (w *World) dismount(e *entity) {
+	e.assist.lockedRide = nil
+	w.interruptRide(e)
+}
+
+// Only a fall or transport boarding leaves the rider's lock in place.
+func (w *World) interruptRide(e *entity) {
 	e.pets.Ride = -1
 	e.pets.RideInlaySprite = 0
 	w.updateSprite(e)
+}
+
+// Validate the identity on roster updates too, so storing and later
+// withdrawing a pet cannot silently restore a cancelled lock.
+func (e *entity) lockedRideSlot() int {
+	p := e.assist.lockedRide
+	if p == nil {
+		return -1
+	}
+	if !p.Away && !p.Guard && p.CommissionID == 0 {
+		for slot, pet := range e.pets.Pets {
+			if pet == p {
+				return slot
+			}
+		}
+	}
+	e.assist.lockedRide = nil
+	return -1
+}
+
+func (w *World) resumeLockedRide(e *entity) {
+	if e.assist.lockedRide == nil || e.aiActor != nil || e.pets.Ride >= 0 ||
+		e.busy() || e.isPassenger() || e.window != nil || w.battleScreenOpen(e) || e.char.Pig > 0 {
+		return
+	}
+	slot := e.lockedRideSlot()
+	if slot < 0 {
+		return
+	}
+	// Check silently while waiting, then use the normal ride request. A
+	// rejected request would otherwise repeat its chat warning every tick.
+	p := e.pets.Pets[slot]
+	if p.HP > 0 && w.rideInfo(e, p) == "ok" {
+		w.requestPetRide(e, slot)
+	}
 }
 
 // learnRideItem 是 ITEM_useLearnRideCode：道具参数 "RIDE_PETn|宠物名[|转生次数]"，把证书第 n 位打开（n 每 32 个换下一组），
@@ -349,7 +386,7 @@ func (w *World) settleRide(e *entity, ft *fight) {
 		p.HP = max(1, f.Ride.HP)
 	}
 	if f.Ride.Fell {
-		w.dismount(e)
+		w.interruptRide(e)
 	}
 	e.char.Pets = e.pets.String()
 }

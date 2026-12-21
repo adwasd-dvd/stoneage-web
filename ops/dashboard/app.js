@@ -103,7 +103,62 @@ function modelUsageCard(lines, total) {
     " · token 输入 " + number(input) + " / 输出 " + number(output) + (detail ? "。" + detail : ""));
 }
 
+// game_world flattens the live residents across lines. The two groups can overlap.
+function trainingProgress(game) {
+  const { live, residents } = game || {};
+  const at = live?.updated;
+  if (!Number.isSafeInteger(at) || at <= 0 || !live.lines?.length || !Array.isArray(residents) ||
+      !live.lines.every(line => Number.isSafeInteger(line.resident_count) && line.resident_count >= 0) ||
+      live.lines.reduce((sum, line) => sum + line.resident_count, 0) !== residents.length ||
+      residents.some(actor => !actor?.Profile || actor.Human) ||
+      new Set(residents.map(actor => actor.Profile)).size !== residents.length) return null;
+  const earned = residents.filter(({ LastBattleXPAt: time }) =>
+    Number.isSafeInteger(time) && time > 0 && time >= at - 300 && time <= at);
+  const waiting = residents.filter(actor => actor.TrainingWait);
+  const reasons = new Map();
+  for (const { TrainingWait } of waiting) {
+    const reason = TrainingWait.reason || "原因待更新";
+    reasons.set(reason, (reasons.get(reason) || 0) + 1);
+  }
+  return { earned, waiting, reasons: [...reasons].sort((a, b) => b[1] - a[1]) };
+}
+
+function renderTrainingProgress(game) {
+  const panel = el("training-progress");
+  if (!panel) return;
+  const groups = trainingProgress(game);
+  panel.hidden = !groups || !game.residents.length;
+  if (panel.hidden) return;
+  const total = game.residents.length;
+  for (const key of ["earned", "waiting"]) {
+    const card = el("progress-" + key);
+    const group = groups[key];
+    card.querySelector("strong").textContent = number(group.length) + " / " + number(total) + " 人";
+    const bar = card.querySelector("meter");
+    bar.max = total;
+    bar.value = group.length;
+    const list = card.querySelector("div");
+    const focus = list.contains(document.activeElement) ? document.activeElement.dataset.profile : null;
+    list.replaceChildren(...group.map(actor => {
+      const button = node("button", actor.Name, "outline");
+      button.type = "button";
+      button.dataset.profile = actor.Profile;
+      button.setAttribute("aria-controls", "game-history-panel");
+      button.addEventListener("click", event => openResidentHistory(actor.Profile, event.detail === 0));
+      return button;
+    }));
+    if (!group.length) list.append(node("span", "暂无符合条件的居民"));
+    if (focus) {
+      const match = [...list.children].find(button => button.dataset.profile === focus);
+      (match || card.querySelector("summary")).focus({ preventScroll: true });
+    }
+  }
+  el("progress-reasons").textContent = groups.reasons.length ?
+    groups.reasons.map(([reason, count]) => reason + " " + number(count) + " 人").join(" · ") : "当前无人复查练级路线";
+}
+
 function renderLiveMetrics() {
+  renderTrainingProgress(data.game);
   const live = data.game?.live;
   const lines = live?.lines || [];
   const sum = (key) => lines.reduce((total, item) => total + (item[key] || 0), 0);
@@ -135,8 +190,6 @@ function renderLiveMetrics() {
   }))].join(" / ");
   const maxLevel = Math.max(0, ...(data.game?.residents || []).map((actor) => actor.Level || 0));
   const fighting = (data.game?.residents || []).filter((actor) => actor.Activity === "战斗").length;
-  const since = Date.now() / 1000 - 300;
-  const earnedXP = lines.flatMap((line) => line.residents || []).filter((actor) => actor.LastBattleXPAt >= since).length;
   const hasRates = lines.some((item) => typeof item.rounds_per_second === "number");
   const rosterDetail = [
     roster ? "名册 " + number(roster) + " 人" : "",
@@ -155,15 +208,414 @@ function renderLiveMetrics() {
   detail.replaceChildren(
     ...(host ? [host] : []),
     ...(usage ? [usage] : []),
+    ...scriptHelpCards(lines),
     ...spendFunnelCards(live.spend_funnel),
     ...workBlockCards(live.work_blocks),
     ...(hasRates ? [
       metricCard("居民走步", displayRate("moves_per_second") + " 步/秒", "所有居民合计，每走一格计一步。"),
       metricCard("居民战斗回合", displayRate("rounds_per_second") + " 回合/秒", "纯居民队伍合计，一场战斗通常有多个回合。"),
-      metricCard("最近有战斗经验", number(earnedXP) + " 人", "过去 5 分钟实际打到经验的在线居民。"),
       metricCard("居民行为调度", displayRate("actions_per_second") + " 次/秒", "派发走路、补给等行动的次数，部分行动会等待或没有进展。"),
     ] : [])
   );
+}
+
+// Process totals from ScriptHelpStats. A preview can stop at selected.
+function scriptHelpCards(lines) {
+  const stages = ["requested", "valid", "selected", "executed", "advanced"];
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const complete = row => stages.every((key, i) =>
+    count(row?.[key]) && (!i || row[key] <= row[stages[i - 1]]));
+  const sum = (rows, key) => number(rows.reduce((n, row) => n + row[key], 0));
+  // Validate both the subset and its complement on the same line.
+  function subset(parent, requested, advanced) {
+    return count(requested) && count(advanced) && requested <= parent.requested &&
+      advanced <= Math.min(requested, parent.advanced) &&
+      parent.advanced - advanced <= parent.requested - requested;
+  }
+  function describe(rows, label, requests = "requested", advances = "advanced") {
+    return rows.length ? label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+      sum(rows, requests) + "，越过原步 " + sum(rows, advances) + "。" : "";
+  }
+  function returnDetails(rows, key) {
+    // A timeout cannot be a validated choice. Handback can follow execution,
+    // but advancing the original step clears the outstanding request.
+    function describeCount(field, excluded, label, verb) {
+      const reports = rows.filter(r => count(r[field]) && r[field] <= r.requested - r[excluded]);
+      if (!reports.some(r => r.requested)) return "";
+      return label + "（" + reports.length + "/" + lines.length + " 线）请求 " +
+        sum(reports, "requested") + "，" + verb + " " + sum(reports, field) + "。";
+    }
+    const timeout = describeCount("timeout", "valid", "诊断超时", "超时");
+    if (key !== "resident") return timeout;
+    const handback = describeCount("handback", "advanced", "交回台账", "交回");
+    return timeout + handback + (timeout && handback ? "超时与交回可能重叠。" : "");
+  }
+  const usageFields = ["keep", "check", "retry", "fill", "executed"];
+  const outcomeFields = ["retry_executed", "retry_advanced", "fill_executed", "fill_advanced"];
+  function usageWithin(parent, usage) {
+    const detail = {keep: 0, check: 0, retry: 0, fill: 0, executed: 0, ...usage};
+    if (!usageFields.every(k => count(detail[k]))) return;
+    detail.selected = detail.retry + detail.fill;
+    detail.valid = detail.keep + detail.check + detail.selected;
+    if (!complete(detail)) return;
+    const rest = Object.fromEntries(stages.map(k => [k, parent[k] - detail[k]]));
+    if (complete(rest)) return {...detail, remainder: rest};
+  }
+  function featherDetails(rows, detailedRows) {
+    // Each signal can overlap flight evidence. Validate against the actor's
+    // full funnel independently, including requests still awaiting a choice.
+    function group(field, label) {
+      const details = [];
+      for (const row of rows) {
+        const usage = usageWithin(row, row[field]);
+        if (usage?.requested > 0) {
+          details.push(usage);
+          detailedRows.add(row);
+        }
+      }
+      return describeUsage(details, label);
+    }
+    const text = group("travel_reference", "羽毛采购或柜台资料") +
+      group("forum_fare_warning", "论坛异价提醒") +
+      group("forum_feather_use", "论坛同价多人实耗") +
+      group("feather_price_conflict", "羽毛历史异价") +
+      group("feather_needs_recheck", "羽毛历史待复验");
+    return text && text + "同一请求可携带多种线索，各组不相加。";
+  }
+  function guideDetails(rows, detailedRows) {
+    const guides = [], exchanges = [], ordinary = [], mixed = [];
+    for (const row of rows) {
+      const guide = usageWithin(row, row.guide);
+      if (!guide) continue;
+      // Older guide reports omit all five optional counters. A separate
+      // exchange_guide object identifies the newer schema even before a choice.
+      const exchange = usageWithin(guide, row.exchange_guide);
+      const hasExchange = exchange && exchange.requested > 0 &&
+          exchange.requested === guide.exchange_requested && exchange.advanced === guide.exchange_advanced &&
+          usageFields.every(k => exchange[k] <= guide[k]);
+      // Forum and flight breakdowns shipped after guide choice counters.
+      // They establish the schema for this endpoint, not a shared request.
+      const noExchange = guide.requested > 0 && guide.exchange_requested === 0 &&
+          guide.exchange_advanced === 0 && row.exchange_guide === undefined;
+      const reported = hasFillReplies(guide) || usageFields.some(k => row.guide[k] !== undefined);
+      if (!hasExchange && !reported && !(noExchange && detailedRows.has(row))) continue;
+      guides.push(guide);
+      // Missing guide data can also mean an older build. Only compare
+      // mixed lines with verified stages for this actor and its guide group.
+      if (guide.requested && guide.remainder.requested) mixed.push(guide);
+      // Coverage differs across lines. Subtract only a validated subset
+      // of this actor's guide counters before aggregating the remainder.
+      if (noExchange) ordinary.push(guide);
+      if (hasExchange) {
+        const rest = Object.fromEntries(["requested", "advanced", ...usageFields, "fill_offered", "model_fill",
+          "retry_offered", "model_retry", "model_keep", "model_check", ...outcomeFields]
+          .map(k => [k, guide[k] - exchange[k]]));
+        // Keep legacy choice totals even if the newer breakdown is incomplete.
+        if (!hasFillReplies(guide) || !hasFillReplies(exchange) || !hasFillReplies(rest)) {
+          delete exchange.model_fill;
+          delete rest.model_fill;
+        }
+        if (!hasRetryReplies(guide) || !hasRetryReplies(exchange) || !hasRetryReplies(rest)) {
+          delete exchange.model_retry;
+          delete rest.model_retry;
+        }
+        if (![guide, exchange, rest].every(hasDiagnosticReplies)) {
+          delete exchange.model_keep;
+          delete rest.model_keep;
+          delete exchange.model_check;
+          delete rest.model_check;
+        }
+        if (!hasOutcomes(guide) || !hasOutcomes(exchange) || !hasOutcomes(rest)) {
+          for (const key of outcomeFields) {
+            delete exchange[key];
+            delete rest[key];
+          }
+        }
+        exchanges.push(exchange);
+        if (rest.requested) ordinary.push(rest);
+      }
+    }
+    function pairedStages(group, label) {
+      return label + "（" + group.length + "/" + lines.length + " 线）请求 " + sum(group, "requested") +
+        "，复核有效 " + sum(group, "valid") + "，选重试或补给 " + sum(group, "selected") +
+        "，引擎执行 " + sum(group, "executed") + "，越过原步 " + sum(group, "advanced") + "。";
+    }
+    const comparison = mixed.length ? pairedStages(mixed, "同线携任务攻略") +
+      pairedStages(mixed.map(g => g.remainder), "同线未携任务攻略") +
+      "仅统计两类请求都有明细的线路。两组都可能携带其他线索，不能据此判断攻略效果。" : "";
+    return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细") +
+      describeUsage(ordinary, "攻略不含交换记录") + comparison;
+  }
+  // Only compare offers and replies on lines reporting both. A stale
+  // reply can precede rejection, but cannot also be a validated non-fill.
+  function hasFillReplies(row) {
+    return count(row.fill_offered) && count(row.model_fill) &&
+      row.fill <= row.model_fill && row.model_fill <= row.fill_offered &&
+      row.fill_offered <= row.requested - row.retry &&
+      row.model_fill <= row.requested - row.keep - row.check - row.retry;
+  }
+  // Retry and fill offers are mutually exclusive. Neither reply can
+  // also count as a validated keep or check, even on a mixed line.
+  function hasRetryReplies(row) {
+    return hasFillReplies(row) && count(row.retry_offered) && count(row.model_retry) &&
+      row.retry <= row.model_retry && row.model_retry <= row.retry_offered &&
+      row.retry_offered <= row.requested - row.fill_offered &&
+      row.model_retry <= row.requested - row.keep - row.check - row.model_fill;
+  }
+  // Each request returns at most one offered choice, including replies
+  // rejected during revalidation. Older reports only counted accepted diagnoses.
+  function hasDiagnosticReplies(row) {
+    return hasRetryReplies(row) && validDiagnoses(row, row.model_retry + row.model_fill);
+  }
+  function validDiagnoses(row, actionReplies) {
+    return count(row.model_keep) && count(row.model_check) &&
+      row.keep <= row.model_keep && row.check <= row.model_check &&
+      row.model_keep <= row.requested - actionReplies - row.model_check;
+  }
+  // Check both actions on the same reports. A reduced purchase can resume
+  // the step without entering the full-quote execution or advance totals.
+  function hasOutcomes(row) {
+    return hasFillReplies(row) && outcomeFields.every(k => count(row[k])) &&
+      row.retry_advanced <= row.retry_executed && row.retry_executed <= row.retry &&
+      row.fill_advanced <= row.fill_executed && row.fill_executed <= row.fill &&
+      row.retry_executed + row.fill_executed === row.executed &&
+      row.retry_advanced + row.fill_advanced === row.advanced;
+  }
+  function describeDiagnoses(diagnoses, label) {
+    return diagnoses.some(r => r.model_keep || r.model_check) ?
+      label + "诊断回复（" + diagnoses.length + "/" + lines.length + " 线）请求 " + sum(diagnoses, "requested") +
+      "，模型返回维持 " + sum(diagnoses, "model_keep") + "、检查 " + sum(diagnoses, "model_check") +
+      "，复核通过维持 " + sum(diagnoses, "keep") + "、检查 " + sum(diagnoses, "check") + "。" : "";
+  }
+  function describeUsage(details, label) {
+    if (!details.length) return "";
+    const reported = details.filter(hasFillReplies);
+    const replies = reported.some(r => r.fill_offered) ?
+      label + "补给回复（" + reported.length + "/" + lines.length + " 线）可选补给 " +
+      sum(reported, "fill_offered") + "，模型返回补给 " + sum(reported, "model_fill") +
+      "，复核通过 " + sum(reported, "fill") + "。" : "";
+    const retries = reported.filter(hasRetryReplies);
+    const retryReplies = retries.some(r => r.retry_offered) ?
+      label + "重试回复（" + retries.length + "/" + lines.length + " 线）可选重试 " +
+      sum(retries, "retry_offered") + "，模型返回重试 " + sum(retries, "model_retry") +
+      "，复核通过 " + sum(retries, "retry") + "。" : "";
+    const diagnosticReplies = describeDiagnoses(retries.filter(hasDiagnosticReplies), label);
+    const split = reported.filter(hasOutcomes);
+    const actions = [];
+    if (split.some(r => r.retry)) actions.push("重试复核通过 " + sum(split, "retry") +
+      "，执行 " + sum(split, "retry_executed") + "，越过原步 " + sum(split, "retry_advanced"));
+    if (split.some(r => r.fill)) actions.push("补给复核通过 " + sum(split, "fill") +
+      "，按原报价结算 " + sum(split, "fill_executed") + "，越过原步 " + sum(split, "fill_advanced"));
+    const outcomes = actions.length ? label + "分项（" + split.length + "/" + lines.length +
+      " 线）" + actions.join("。") + "。" : "";
+    return diagnosticReplies + retryReplies + replies + outcomes + label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
+      "，复核后维持 " + sum(details, "keep") + "、检查 " + sum(details, "check") +
+      "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
+      "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";
+  }
+  function choiceDetails(key) {
+    const paths = key + "_paths";
+    const specs = [
+      [paths, "with_retry", "共享辅助路径", true],
+      [paths, "without_retry", "共享辅助路径未提供重试", false],
+    ];
+    if (key === "resident") specs.push(
+      ["interpreter_choices", "activity", "解释器活动", false],
+      ["interpreter_choices", "npc", "解释器 NPC", false],
+      ["interpreter_choices", "path_with_retry", "解释器路径", true],
+      ["interpreter_choices", "path_without_retry", "解释器路径未提供重试", false],
+    );
+    const buckets = specs.map(() => []);
+    const outcomes = specs.map(() => []);
+    const fills = [];
+    for (const {script_help: help} of lines) {
+      let row = help?.[key];
+      if (!complete(row)) continue;
+      // Priced fills, shared paths and interpreter requests are disjoint.
+      // Reserve the fill group before validating the remaining choices.
+      const fill = help[key + "_fills"];
+      if (fill !== undefined) {
+        const steps = ["model_fill", "fill", "started", "paid", "executed", "advanced"];
+        if (!["requested", "keep", "check", ...steps].every(k => count(fill?.[k])) ||
+            fill.model_fill > fill.requested - fill.keep - fill.check ||
+            steps.some((k, i) => i && fill[k] > fill[steps[i - 1]])) continue;
+        const part = {...fill, valid: fill.keep + fill.check + fill.fill, selected: fill.fill};
+        row = Object.fromEntries(stages.map(k => [k, row[k] - part[k]]));
+        if (!complete(row)) continue;
+      }
+      const groups = specs.map(([source, name]) => help[source]?.[name]);
+      if (groups.some((g, i) => g !== undefined && (
+        !["requested", "keep", "check", "retry"].every(k => count(g?.[k])) ||
+        g.keep + g.check + g.retry > g.requested || (!specs[i][3] && g.retry)))) continue;
+      const total = k => groups.reduce((n, g) => n + (g?.[k] ?? 0), 0);
+      const held = total("keep") + total("check");
+      const retry = total("retry");
+      // stepInterpreterHelp executes a validated retry immediately.
+      if (total("requested") > row.requested || retry > row.selected ||
+          (key === "resident" && help.interpreter_choices?.path_with_retry?.retry > row.executed) ||
+          held > row.valid - row.selected ||
+          total("requested") - held - retry > row.requested - row.valid) continue;
+      groups.forEach((g, i) => {
+        if (g?.requested) buckets[i].push(g);
+      });
+      // Older lines only report choices. Check the disjoint groups together
+      // and leave enough selections and executions for all other requests.
+      if (groups.some(g => g && (!count(g.executed) || !count(g.advanced) ||
+          g.advanced > g.executed || g.executed > g.retry))) continue;
+      const direct = key === "resident" && help.interpreter_choices?.path_with_retry;
+      if (direct && direct.executed !== direct.retry) continue;
+      const executed = total("executed"), advanced = total("advanced");
+      if (advanced > row.advanced || row.advanced - advanced > row.executed - executed ||
+          row.executed - executed > row.selected - retry) continue;
+      if (fill?.requested) fills.push(fill);
+      groups.forEach((g, i) => {
+        if (g?.requested && specs[i][3]) outcomes[i].push(g);
+      });
+    }
+    const purchases = fills.length ? "共享辅助可补给（" + fills.length + "/" + lines.length + " 线）请求 " +
+      sum(fills, "requested") + "，模型返回补给 " + sum(fills, "model_fill") + "，复核通过 " +
+      sum(fills, "fill") + "，启动 " + sum(fills, "started") + "，实际付款 " + sum(fills, "paid") +
+      "，按原报价结算 " + sum(fills, "executed") + "，越过原步 " + sum(fills, "advanced") +
+      "。每次请求只计首次扣款，减量购买也计付款。" : "";
+    // A smaller debit is outside the full-quote totals. Older lines cannot
+    // tell us whether the same task resumed or what happened afterwards.
+    const reduced = fills.filter(f => count(f.reduced_resumed) && count(f.reduced_advanced) &&
+      count(f.reduced_paused) && f.reduced_resumed <= f.paid - f.executed &&
+      f.reduced_advanced + f.reduced_paused <= f.reduced_resumed);
+    const returns = reduced.some(f => f.reduced_resumed) ? "减量付款后（" + reduced.length + "/" +
+      lines.length + " 线）接回原步 " + sum(reduced, "reduced_resumed") + "，越过原步 " +
+      sum(reduced, "reduced_advanced") + "，原步再暂停 " + sum(reduced, "reduced_paused") +
+      "。未观察到后续结果的接回不计为失败。" : "";
+    return purchases + returns + buckets.map((rows, i) => {
+      const [, , label, retry] = specs[i];
+      // These groups never offer fill. A diagnosis can be returned even
+      // when the request becomes stale before any choice is accepted.
+      const diagnoses = rows.filter(g => count(g.model_retry) && g.retry <= g.model_retry &&
+        (retry || !g.model_retry) && validDiagnoses(g, g.model_retry));
+      // A returned retry may still be pending or stale. Keep old lines
+      // without reply counts separate and never infer a missing zero.
+      const replies = outcomes[i].filter(g => count(g.model_retry) && g.retry <= g.model_retry &&
+        g.model_retry <= g.requested - g.keep - g.check);
+      const model = replies.length ? label + "回复（" + replies.length + "/" + lines.length + " 线）请求 " +
+        sum(replies, "requested") + "，模型返回重试 " + sum(replies, "model_retry") +
+        "，复核通过 " + sum(replies, "retry") + "，引擎执行 " + sum(replies, "executed") +
+        "，越过原步 " + sum(replies, "advanced") + "。" : "";
+      const results = outcomes[i].filter(g => g.model_retry === undefined && g.retry);
+      const progress = results.length ? label + "重试结果" +
+        "（" + results.length + "/" + lines.length + " 线）选重试 " + sum(results, "retry") +
+        "，引擎执行 " + sum(results, "executed") + "，越过原步 " + sum(results, "advanced") + "。" : "";
+      return !rows.length ? "" : label + (retry ? "可重试" : "") + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+        sum(rows, "requested") + "，复核后维持 " + sum(rows, "keep") + "、检查 " + sum(rows, "check") +
+        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。" +
+        describeDiagnoses(diagnoses, label) + model + progress;
+    }).join("");
+  }
+  function playerEntry() {
+    // An offer can receive repeated attempts, even without a model request.
+    // Both routing fields omit zero. Unrelated fields cannot prove coverage.
+    const entries = [];
+    for (const {script_help: help} of lines) {
+      const r = help?.routing;
+      if (!complete(help?.player) || !count(r?.player_offers)) continue;
+      const attempts = r.player_attempts === undefined ? 0 : r.player_attempts;
+      if (!count(attempts) || attempts < help.player.requested || (!r.player_offers && attempts)) continue;
+      entries.push({offers: r.player_offers, attempts, requested: help.player.requested});
+    }
+    return entries.length ? "可求助停点（" + entries.length + "/" + lines.length + " 线）" +
+      sum(entries, "offers") + " 次，尝试 " + sum(entries, "attempts") + " 次，发出请求 " +
+      sum(entries, "requested") + " 次。同一停点可多次尝试。" : "";
+  }
+  function residentEntry() {
+    const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
+    const parts = [];
+    const coverage = rows => "（" + rows.length + "/" + lines.length + " 线）";
+    // Each group shipped together and omits zero counters. A field from
+    // another group alone does not establish coverage.
+    function routingGroup(fields) {
+      const defaults = Object.fromEntries(fields.map(k => [k, 0]));
+      return reports.map(h => h.routing)
+        .filter(r => fields.some(k => r?.[k] !== undefined))
+        .map(r => ({...defaults, ...r}))
+        .filter(r => fields.every(k => count(r[k])));
+    }
+    const routes = routingGroup(["interpreter_retries", "interpreter_item_handbacks", "interpreter_checks"]);
+    const shared = routingGroup(["shared_gate_pauses", "shared_waits", "shared_unclassified", "shared_checks"]);
+    let routing = "";
+    if (routes.length) routing += "解释器求助前" + coverage(routes) + "自动重试 " +
+      sum(routes, "interpreter_retries") + " 次，缺物交回 " + sum(routes, "interpreter_item_handbacks") +
+      " 次，检查求助条件 " + sum(routes, "interpreter_checks") + " 次。";
+    if (shared.length) routing += "共享辅助求助前" + coverage(shared) + "等开门 " +
+      sum(shared, "shared_gate_pauses") + " 次，暂停等待 " + sum(shared, "shared_waits") +
+      " 次，未分类交回 " + sum(shared, "shared_unclassified") + " 次，检查求助条件 " +
+      sum(shared, "shared_checks") + " 次。同一暂停可先等待再检查。";
+    if (routing) routing += "以上不计为模型调用。";
+    // Routing omits individual zero counters. A reported wait establishes
+    // support for this pair, but unrelated routing fields do not.
+    const waits = reports.filter(({routing: r, resident}) =>
+      count(r?.shared_budget_waits) &&
+      (r.shared_budget_sent === undefined || (count(r.shared_budget_sent) &&
+        r.shared_budget_sent <= Math.min(r.shared_budget_waits, resident.requested)))
+    ).map(({routing: r}) => ({waits: r.shared_budget_waits, sent: r.shared_budget_sent ?? 0}));
+    if (waits.length) parts.push("共享辅助" + coverage(waits) + "等额度 " + sum(waits, "waits") +
+      " 次，等待后发出 " + sum(waits, "sent") + " 次");
+    const reasons = [
+      ["already_asked", "已求助"], ["disabled", "规划未启用"], ["ledger", "台账不可用"],
+      ["cooldown", "冷却中"], ["expired", "脚本过期"], ["unsupported", "不支持求助"],
+      ["provider", "模型服务不可用"], ["planning", "正在规划"], ["busy", "决策队列已满"],
+    ];
+    for (const [key, label] of [["shared_assist_skips", "共享辅助"], ["interpreter_skips", "解释器"]]) {
+      const skips = reports.map(h => h[key]).filter(s => count(s?.shared_budget) && count(s.actor_budget));
+      if (skips.length) parts.push(label + coverage(skips) + "额度跳过（共享 " +
+        sum(skips, "shared_budget") + "，个人 " + sum(skips, "actor_budget") + "）");
+      // The original reasons include explicit zeros. Newer call_limit
+      // omits zero, so only count lines that actually reported it.
+      const details = skips.filter(s => reasons.every(([field]) => count(s[field])) &&
+        (s.call_limit === undefined || count(s.call_limit)));
+      const active = reasons.filter(([field]) => details.some(s => s[field] > 0));
+      if (active.length) parts.push(label + coverage(details) + "其他跳过（" +
+        active.map(([field, name]) => name + " " + sum(details, field)).join("，") + "）");
+      const limited = details.filter(s => s.call_limit > 0);
+      if (limited.length) parts.push(label + coverage(limited) + "达到求助次数上限 " +
+        sum(limited, "call_limit") + " 次");
+    }
+    return routing + (parts.length ? parts.join("。") + "。等待和跳过不计为求助失败。" : "");
+  }
+  return [["player", "真人"], ["resident", "居民"]].map(([key, label]) => {
+    const rows = lines.map(line => line.script_help?.[key]).filter(complete);
+    const title = label + "脚本求助";
+    const coverage = "当前进程，完整上报 " + rows.length + "/" + lines.length + " 条线路。" +
+      (key === "resident" ? residentEntry() : playerEntry());
+    if (!rows.length) return metricCard(title, "暂无完整数据", coverage);
+    if (!rows.some(row => row.requested)) return metricCard(title, "已报线路未发起", coverage);
+
+    const guides = rows.filter(row => subset(row, row.guide?.requested, row.guide?.advanced))
+      .map(row => row.guide);
+    const exchanges = guides.filter(g => subset(g, g.exchange_requested, g.exchange_advanced));
+    // Both feather counters use omitempty. Only a reported request count
+    // makes an absent advance count interpretable as zero.
+    const feathers = rows.map(row => ({
+      parent: row, requested: row.with_feather_proof,
+      advanced: row.advanced_with_feather_proof === undefined ? 0 : row.advanced_with_feather_proof,
+    })).filter(g => subset(g.parent, g.requested, g.advanced));
+    const flights = [];
+    const detailedRows = new Set();
+    for (const {parent, requested, advanced} of feathers) {
+      const flight = usageWithin(parent, parent.feather_proof);
+      if (requested > 0 && flight?.requested === requested && flight.advanced === advanced) {
+        flights.push(flight);
+        detailedRows.add(parent);
+      }
+    }
+    const signals = featherDetails(rows, detailedRows);
+    const knowledge = (describe(guides, "携任务攻略") || "暂无完整的任务攻略统计。") +
+      describe(exchanges, "攻略含同阶段交换记录", "exchange_requested", "exchange_advanced") +
+      describe(feathers, "携同票购飞凭据") + describeUsage(flights, "同票购飞凭据明细") +
+      signals + (guides.length || feathers.length || signals ? "携带线索不代表采纳。" : "");
+    return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
+      "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
+      " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
+      "。仅预览不计执行。" + returnDetails(rows, key) + knowledge + guideDetails(rows, detailedRows) + choiceDetails(key));
+  });
 }
 
 // Behavior-point spend funnel (#608): aggregate counts summed over lines.
@@ -202,12 +654,101 @@ function spendFunnelCards(f) {
 function plannerCards(p) {
   if (!p) return [];
   const reporting = p.model_lines === p.lines ? "" : "仅 " + p.model_lines + "/" + p.lines + " 条线路上报调用。";
+  const scope = row => row.lines + "/" + p.lines + " 条线路";
+  const events = p.triggers;
+  const triggers = !events ? "缺少完整触发统计。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。" :
+    "触发统计覆盖 " + scope(events) + "，调用 " + number(events.calls) + " 次。" +
+    (events.calls ? "触发原因可重叠。首次观察 " + number(events.life) + "、状态变化 " + number(events.changed) +
+      "、工作完成 " + number(events.completed) + "、受阻 " + number(events.blocked) + "、复盘 " + number(events.reviews) + " 次。" :
+      "暂无调用样本。") + (events.budget ? "预算拦截 " + number(events.budget) + " 次，未发起调用。" : "未发生预算拦截。");
   const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
-    reporting + "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
+    reporting + "派发也包括非脚本行动。" + triggers);
+  const f = p.flights, forum = p.forum_flights;
+  const orders = row => row.paid ? "付费 " + number(row.paid) + " 次，原步骤推进 " + number(row.advanced) + " 次" : "暂无付费样本";
+  const flights = metricCard("模型直接补票 · 本次运行", f ? orders(f) : "暂无有效回执",
+    f ? "直接补票覆盖 " + scope(f) + "。" + (forum ?
+      "其中带论坛线索的回执覆盖 " + scope(forum) + "，" + orders(forum) + "，攻略升级 " + number(forum.promoted) +
+      " 次。" + (p.other_flights ? "同批线路的其余补票，" + orders(p.other_flights) + "。" : "") +
+      "无法据此判断选择原因。" : "未见有效论坛分项，可能无样本或版本未上报。") :
+      "当前线路缺少有效补票统计，无法判断原步骤是否推进。");
+  const d = p.decisions;
+  const decisions = metricCard("规划选择 · 本次运行", !d ? "暂无有效回执" : d.calls ?
+    "保留原计划 " + number(d.kept) + " 次，优先愿望 " + number(d.wishes) + " 次" : "暂无调用样本",
+    !d ? "当前线路缺少完整的选择和派发统计。" : "覆盖 " + scope(d) + "，调用 " + number(d.calls) + " 次。" +
+      (d.calls ? "无效回复 " + number(d.invalid) + " 次，超时 " + number(d.timeout) + " 次，失效 " + number(d.stale) +
+        " 次。引擎派发 " + number(d.dispatched) + " 次，派发失败 " + number(d.dispatch_failed) +
+        " 次。优先愿望可与派发重叠，无法判断原目标是否推进。" : ""));
+  const c = p.callbacks;
+  const callbacks = metricCard("规划回调 · 本次运行", !c ? "暂无有效回执" : c.received ?
+    "收到回调 " + number(c.received) + " 次" : "暂无回调样本",
+    !c ? "缺少有效分项，可能无样本或版本未上报。" : "覆盖 " + scope(c) + "，调用 " + number(c.calls) +
+      " 次，派发 " + number(c.dispatched) + " 次。" + (c.received ?
+      "请求耗时不足 2 秒 " + number(c.under_2s) + " 次，2 秒至不足 5 秒 " + number(c.from_2_to_under_5s) +
+      " 次，5 秒及以上 " + number(c.from_5s) + " 次。其中请求到期 " + number(c.request_deadline) +
+      " 次，丢弃 " + number(c.discarded) + " 次，两者可重叠。仅凭回调无法判断原目标是否推进。" : ""));
+  const expiry = p.timeout_reasons;
+  const timeout = metricCard("规划超时 · 本次运行", !expiry ? "暂无有效回执" : expiry.timeout ?
+    "超时 " + number(expiry.timeout) + " 次" : "暂无超时样本",
+    !expiry ? "缺少有效分项，可能无样本或版本未上报。" : "覆盖 " + scope(expiry) + "。" +
+      (expiry.timeout ? "请求到期 " + number(expiry.request) + " 次，回调前 " + number(expiry.before_callback) +
+        " 次，回调后 " + number(expiry.after_callback) + " 次。请求到期优先归类，超时规划未派发。" : ""));
+  const r = p.stale_reasons;
+  const stateDetail = (phase, counts) => counts ? phase + "新事件 " + number(counts.event) +
+    "、换图 " + number(counts.floor) + "、等级或转数变化 " + number(counts.life) +
+    "、目标变化 " + number(counts.goal) + "、意图期限变化 " + number(counts.intent_until) +
+    "、未就绪 " + number(counts.busy) + "。" : "";
+  const stale = metricCard("规划失效 · 本次运行", !r ? "暂无有效回执" : r.before || r.after ?
+    "回调前 " + number(r.before) + " 次，回调后 " + number(r.after) + " 次" : "暂无失效样本",
+    !r ? "当前线路缺少完整的失效分类。" : "覆盖 " + scope(r) + "。失效的规划未派发。" +
+      (r.before ? stateDetail("回调前", r.before_state) : "") +
+      (r.after ? stateDetail("回调后", r.after_state) : "") +
+      (r.after ? "回调后因状态变化 " + number(r.after - r.wish - r.action - r.supply_need - r.supply_quote - r.training_quote) +
+        " 次，选项复核未通过的次数为愿望 " + number(r.wish) + "、行动 " + number(r.action) +
+        "、补给需求 " + number(r.supply_need) + "、补给报价 " + number(r.supply_quote) +
+        "、练级方案 " + number(r.training_quote) + "。" : ""));
+  const moved = p.floor_stale, retry = p.floor_rechecks;
+  const floor = metricCard("换图作废 · 本次运行", moved ?
+    "回调前 " + number(moved.before) + " 次，回调后 " + number(moved.after) + " 次" : "暂无有效回执",
+    moved ? "作废统计覆盖 " + scope(moved) + "。" + (retry ?
+      "原卡点重查覆盖 " + scope(retry) + "，排队 " + number(retry.queued) + " 次，发出 " + number(retry.sent) +
+      " 次。发出已计入调用，无法据此判断行动派发或目标接回。" :
+      "未见重查记录，可能无样本或版本未上报。") : "当前线路缺少有效的换图作废分类。");
+  const s = p.supply;
+  const supply = metricCard("模型补给 · 本次运行", !s ? "暂无有效回执" :
+    s.bought || s.withdrawn || s.failed ? "购买 " + number(s.bought) + " 次，柜台取回 " + number(s.withdrawn) + " 次" :
+    "暂无执行结果", s ? "覆盖 " + scope(s) + "。购买支出 " + number(s.gold) + " 石币，购买流程启动后失败 " +
+      number(s.failed) + " 次。购买后流程仍可能失败。前往柜台不计取回，无法据此判断原目标是否推进。" : "当前线路缺少完整的补给统计。");
+  const t = p.training;
+  const training = metricCard("练级准备 · 本次运行", !t ? "暂无有效回执" : t.offers ?
+    "提供方案 " + number(t.offers) + " 次，派发准备动作 " + number(t.preparations) + " 次" : "暂无可选方案样本",
+    !t ? "当前线路缺少完整的练级统计。" : "覆盖 " + scope(t) + "。" + (t.preparations ?
+      "售杂物后启动原路线 " + number(t.route_starts) + " 次，原出战宠在目标区域升级 " + number(t.pet_levels) +
+      " 次。无法据此判断原目标是否接回。" : "未派发准备动作，无法判断练级成效。"));
   const o = p.outcomes;
-  if (!o) return [calls, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  const cards = [calls, decisions, callbacks, timeout, stale, floor, flights];
+  for (const [title, stages] of [["论坛补票决策", p.forum_flight_stages], ["本人经验补票决策", p.personal_flight_stages]]) {
+    if (!stages) continue;
+    cards.push(metricCard(title + " · 本次运行", stages.requests ?
+      "带线索请求 " + number(stages.requests) + " 次，模型选中 " + number(stages.replies) + " 次" : "暂无请求样本",
+      "完整分项覆盖 " + scope(stages) + "。" + (stages.requests ?
+        "引擎派发 " + number(stages.dispatched) + " 次，实付 " + number(stages.paid) +
+        " 次，原步骤推进 " + number(stages.advanced) + " 次。选中按复核前的回复计数，无法判断线索是否影响选择。" : "")));
+  }
+  cards.push(supply, training);
+  const evidence = p.forum_training;
+  if (evidence) {
+    const stages = (action, row, milestone) => !row.offers ? action + "暂无方案样本。" :
+      action + "方案 " + number(row.offers) + " 次，模型选中 " + number(row.replies) +
+      " 次，引擎派发 " + number(row.dispatched) + " 次，" + milestone + " " + number(row.progressed) + " 次。";
+    const offers = evidence.sale.offers + evidence.practice.offers;
+    cards.push(metricCard("带论坛复验的练级准备 · 本次运行", offers ? "提供方案 " + number(offers) + " 次" : "暂无方案样本",
+      stages("卖杂物", evidence.sale, "启动原路线") + stages("补练战宠", evidence.practice, "原宠在目标区域升级") +
+      "覆盖 " + scope(evidence) +
+      "。选中按复核前回复统计，无法判断复验是否影响了选择。"));
+  }
+  if (!o) return [...cards, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
-  return [calls, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+  return [...cards, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
     coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
     " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
     " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];
@@ -216,17 +757,57 @@ function plannerCards(p) {
 // Residents' blocked goals (#615 ledger phase 2): aggregate counts summed over lines.
 function workBlockCards(b) {
   if (!b) return [];
-  const r = b.by_reason || {};
+  const a = b.resume;
+  const misses = a?.misses;
+  const causes = [["blocked", "再次受阻"], ["deadline", "超过接回时限"], ["activity_changed", "活动条件变化"],
+    ["interrupted", "再次被打断"], ["superseded", "被其他接回请求替代"], ["closed", "原条目已结束"],
+    ["queue_full", "排队已满"], ["life_ended", "本世结束"]];
+  const detail = !misses ? "未接回原因缺报或计数不一致。" :
+    "原因覆盖 " + misses.lines + "/" + a.total_lines + " 条线路，" +
+    (misses.count ? "解释 " + number(misses.count) + "/" + number(a.resume_failed) + " 次未接回。" +
+      causes.filter(([key]) => misses.reasons[key] > 0)
+        .sort(([x], [y]) => misses.reasons[y] - misses.reasons[x])
+        .map(([key, name]) => name + " " + number(misses.reasons[key])).join(" · ") + "。" :
+      "覆盖线路暂无未接回记录。");
+  const resume = metricCard("台账接回 · 各线当前进程", !a ? "暂无有效回执" : a.decided ?
+    "已判定 " + number(a.decided) + " 次，接回 " + number(a.resumed) + " 次，未接回 " + number(a.resume_failed) + " 次" :
+    "暂无已判定样本", a ?
+    "覆盖 " + a.lines + "/" + a.total_lines + " 条线路。继承 " + number(a.resume_inherited) +
+    " · 新排队 " + number(a.resume_queued) + " · 待定 " + number(a.resume_pending) +
+    "。意图应用 " + number(a.resume_applied) + " 次，可重复。" + detail + "接回仅表示原任务恢复运行，越过断点需另行核实。" :
+    "缺少完整且一致的接回计数。");
+  const r = b.by_reason;
   const names = [["no_spot", "没有合适的练级点"], ["pet_weak", "宠物素质不够"], ["gold", "缺钱"], ["item", "缺道具"],
     ["quest_location", "任务接不上"], ["route", "路线走不通"]];
-  const share = b.switched_share == null ? "—" : Math.round(b.switched_share * 100) + "%";
-  const average = b.average_blocked_minutes == null ? "—" : b.average_blocked_minutes + " 分钟";
+  const coverage = lines => "（覆盖 " + lines + "/" + b.total_lines + " 条线路）";
+  const switches = b.switch_lines ? "改做别的 " + number(b.switched_after_block) + " 次" + coverage(b.switch_lines) :
+    "改做次数暂无有效回执";
+  const releases = b.release_lines ? (b.block_releases ?
+    "已结束 " + number(b.block_releases) + " 次，平均受阻 " + b.average_blocked_minutes + " 分钟" :
+    "暂无已结束样本") + coverage(b.release_lines) : "受阻时长暂无有效回执";
+  const fillers = b.filler_lines ? "新开补缺目标 " + number(b.fillers) + " 个，按时补上 " +
+    number(b.fillers_closed) + " 个" + coverage(b.filler_lines) : "补缺暂无有效回执";
+  function fundingCard(fare, label) {
+    if (!fare) return [];
+    const expiry = fare.expired_short == null ? "" : "，到期未筹足 " + number(fare.expired_short) + " 次";
+    return [metricCard("采猎筹款 · " + label + " · 各线当前进程", fare.requests ?
+      "带" + label + "的请求 " + number(fare.requests) + " 次，模型选择采猎 " + number(fare.forage_replies) + " 次" :
+      "暂无请求样本", "统计范围" + coverage(fare.lines) + "。" + (fare.requests ?
+        "引擎派出 " + number(fare.trips) + " 次，筹足 " + number(fare.funded) + " 次" + expiry +
+        "，接回原任务 " + number(fare.resumed) + " 次，完成原任务 " + number(fare.completed) +
+        " 次。选择按复核前回复计。同一请求可带两种线索，不能相加或推断选择原因。" : ""))];
+  }
   return [
-    metricCard("居民受阻目标", number(b.blocks || 0) + " 次",
-      names.map(([key, label]) => label + " " + number(r[key] || 0)).join(" · ") + "（台账 " + (b.mode || "—") + "）"),
-    metricCard("受阻后的去向", "改做别的 " + share,
-      "平均受阻 " + average + "（已结束 " + number(b.block_releases || 0) + " 次）· 补缺目标 " + number(b.fillers || 0) +
-      " 个，按时补上 " + number(b.fillers_closed || 0) + " 个"),
+    metricCard("居民受阻记账 · 各线当前进程", b.block_lines ?
+      number(b.blocks) + " 次（覆盖 " + b.block_lines + "/" + b.total_lines + " 条线路）" : "暂无有效回执",
+      (r && b.reason_lines ? "原因覆盖 " + b.reason_lines + "/" + b.total_lines + " 条线路：" +
+        names.map(([key, label]) => label + " " + number(r[key])).join(" · ") : "暂无完整一致的原因分项") +
+      "（台账 " + (b.mode || "—") + "）。同一目标重试可重复记账，不能据此推算人数、练级方案数或模型失败次数。"),
+    metricCard("受阻后的去向 · 各线当前进程", switches, releases + " · " + fillers +
+      "。改做、结束和补上可来自上个进程的目标，不能据此推算接回率。"),
+    resume,
+    ...fundingCard(b.planner?.peer_fare, "同伴完成先例"),
+    ...fundingCard(b.planner?.own_fare_gap, "本人上趟差额"),
     ...plannerCards(b.planner),
   ];
 }
@@ -1438,6 +2019,7 @@ async function refresh(force = false) {
     el("updated").textContent = "最后刷新 " + stamp(data.updated);
   } catch {
     if (request !== lastRequest) return;
+    renderTrainingProgress(null);
     refreshFailures++;
     if (refreshFailures >= 3) {
       el("connection").textContent = "暂时连不上看板";

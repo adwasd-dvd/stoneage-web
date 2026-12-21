@@ -15,12 +15,13 @@ const (
 // residentRecruitment is one party summon (#495). The requester asks for
 // count slots; tiers widen the level range over time (see ai_resident_summon.go).
 type residentRecruitment struct {
-	purpose string
-	count   int
-	joined  int
-	started time.Time
-	until   time.Time
-	tier    int
+	aidPosts map[*entity]recruitmentAidPost
+	purpose  string
+	count    int
+	joined   int
+	started  time.Time
+	until    time.Time
+	tier     int
 	// coming maps each responding resident to its arrival deadline.
 	coming map[*entity]time.Time
 	// waking reserves slots for paused residents brought online for this
@@ -131,11 +132,23 @@ func residentRecruitmentSlots(e *entity) int {
 
 func (w *World) reportResidentRecruitment(e *entity, state, detail string) {
 	if req := w.residentRecruitments[e]; req != nil {
-		aidResidentID := 0
+		// The button and its caption must name the same responder even
+		// when a different responder just reported progress.
+		var target *entity
+		gap := 0
 		for peer := range req.coming {
-			if w.recruitmentAidAllowed(e, peer) && (aidResidentID == 0 || peer.id < aidResidentID) {
-				aidResidentID = peer.id
+			if need := w.recruitmentAidGap(e, peer); need > 0 && (target == nil || peer.id < target.id) {
+				target, gap = peer, need
 			}
+		}
+		aidResidentID := 0
+		if target != nil {
+			aidResidentID = target.id
+			hint := target.name + " · " + w.recruitmentAidHint(target, gap)
+			if detail != "" {
+				hint += " · " + detail
+			}
+			detail = hint
 		}
 		low, high := summonLevelRange(e, req.tier)
 		req.status = proto.AssistPartyRecruitStatus{State: state, Purpose: req.purpose, Requested: req.count,
@@ -146,23 +159,46 @@ func (w *World) reportResidentRecruitment(e *entity, state, detail string) {
 	}
 }
 
-func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
+// A funded purchase still needs one free slot. Recheck the individual
+// arrival deadline and capacity at the request, trade lock and settlement.
+func (w *World) canRequestRecruitmentMedicine(leader, peer *entity) bool {
 	req := w.residentRecruitments[leader]
-	if req == nil {
-		return false
+	now := w.now()
+	return req != nil && leader.aiActor == nil && now.Before(req.until) &&
+		now.Before(req.coming[peer]) && w.freeBagSlots(peer) > 0
+}
+
+func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
+	return w.recruitmentAidGap(leader, peer) > 0
+}
+
+func (w *World) recruitmentAidHint(peer *entity, gap int) string {
+	hint := fmt.Sprintf("回复药还差 %d 石币，支援由你决定。", gap)
+	if w.recentRecruitmentAid(peer) {
+		hint += "同村同级的伙伴曾受助买药后入队。"
 	}
-	if _, coming := req.coming[peer]; leader.aiActor != nil || !coming || !w.now().Before(req.until) ||
+	return hint
+}
+
+func (w *World) recruitmentAidGap(leader, peer *entity) int {
+	if !w.canRequestRecruitmentMedicine(leader, peer) ||
 		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
 		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
 		activeWalkGear(peer).item != nil || !residentRecruiterPresent(leader) || w.recoveryItemSlot(peer) >= 0 {
-		return false
+		return 0
 	}
 	r := peer.aiActor.resident
-	return r.recruitmentLeader == leader && w.now().Before(r.recruitmentFundsUntil)
+	if r.recruitmentLeader != leader || !w.now().Before(r.recruitmentFundsUntil) {
+		return 0
+	}
+	return w.recruitmentMedicineGap(peer)
 }
 
 func (w *World) settleRecruitmentAid(leader, peer *entity, amount int) {
 	r := peer.aiActor.resident
+	if amount > 0 {
+		w.noteRecruitmentAid(leader, peer, aidFunded)
+	}
 	r.recruitmentFundsUntil = w.now()
 	r.recruitmentAidBudget = amount
 	w.reportResidentRecruitment(leader, "gathering", fmt.Sprintf("%s 已收到 %d 石币用于补给", peer.name, amount))
@@ -174,6 +210,7 @@ func (w *World) finishResidentRecruitment(e *entity, state, detail string) {
 		return
 	}
 	for peer := range req.coming {
+		w.closeRecruitmentAid(req, peer)
 		peer.aiActor.resident.recruitmentLeader = nil
 	}
 	clear(req.coming)
@@ -363,12 +400,20 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 	w.attachCompanion(leader, peer.aiActor)
 	r.recruitmentLearning = leader.aiActor == nil
 	r.recruitmentTrace = nil
+	w.noteRecruitmentAid(leader, peer, aidJoined)
+	w.closeRecruitmentAid(req, peer)
 	r.recruitmentLeader = nil
 	delete(req.coming, peer)
 	req.joined++
 	req.joinedBy[req.tier]++
 	w.aiActors.summons.JoinedByTier[req.tier]++
-	w.recordAIProfile(peer.aiActor, "组队", fmt.Sprintf("响应第 %d 级召集并在渔村入队", req.tier))
+	// Only a confirmed native join can identify a human summon. Keep
+	// the older ambiguous wording out of the human cooperation rollup.
+	milestone := fmt.Sprintf("响应第 %d 级召集并在渔村入队", req.tier)
+	if leader.aiActor == nil && peer.party != nil && peer.party == leader.party && peer.aiActor.owner == leader && leader.isLeader() {
+		milestone = fmt.Sprintf("响应真人第 %d 级召集并在渔村入队", req.tier)
+	}
+	w.recordAIProfile(peer.aiActor, "组队", milestone)
 	w.saveAIActor(peer)
 	if req.joined >= req.count || residentRecruitmentSlots(leader) == 0 {
 		w.finishResidentRecruitment(leader, "ready", "已完成集合")
@@ -392,15 +437,32 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 		return true
 	}
 	if peer.aiActor.medic && w.recoveryItemSlot(peer) < 0 &&
-		w.residentDiscretionaryGold(peer) == 0 && leader.aiActor == nil && chebyshev(peer, leader) <= 3 {
-		if r.recruitmentFundsUntil.IsZero() {
-			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
-			w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
-			w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
-			w.postResidentBBSEvent(peer, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventSupplies, Floor: peer.floor,
-				X: peer.x, Y: peer.y, Target: "回复药", Until: r.recruitmentFundsUntil.Unix()})
+		chebyshev(peer, leader) <= 3 && w.canRequestRecruitmentMedicine(leader, peer) {
+		if !r.recruitmentFundsUntil.IsZero() {
+			if !w.now().Before(r.recruitmentFundsUntil) {
+				return false
+			}
+			// Asking is allowed at three tiles, but the volunteer can only
+			// open a trade at one. Stay within speaking distance and never
+			// restart the aid clock or open a trade on the player's behalf.
+			if chebyshev(peer, leader) > 1 && w.recruitmentAidAllowed(leader, peer) {
+				goal := aiWaypoint{x: leader.x, y: leader.y, radius: 1}
+				nearby := func(x, y int) bool { return max(abs(x-leader.x), abs(y-leader.y)) <= 3 }
+				if path := w.findAIPathWithin(peer, peer.x, peer.y, goal, 8, true, nil, nearby); len(path) > 0 {
+					r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, peer.floor, peer.x, peer.y
+					w.walkAIResident(peer, goal)
+				}
+			}
+			return true
 		}
-		return w.now().Before(r.recruitmentFundsUntil)
+		if w.recruitmentMedicineGap(peer) == 0 {
+			return false
+		}
+		r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
+		w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
+		w.reportResidentRecruitment(leader, "gathering", "")
+		w.postRecruitmentAid(peer, leader)
+		return true
 	}
 	return false
 }
@@ -409,16 +471,7 @@ func (w *World) stepRecruitmentMedicineShop(peer *entity) bool {
 	if !peer.aiActor.medic || w.recoveryItemSlot(peer) >= 0 || w.freeBagSlots(peer) == 0 {
 		return false
 	}
-	var shops []*entity
-	for _, shop := range w.floors[peer.floor] {
-		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
-			continue
-		}
-		counter := residentCounter(shop)
-		if counter.reached(peer.x, peer.y) || len(w.searchAIResidentPath(peer, peer.x, peer.y, counter, 48)) != 0 {
-			shops = append(shops, shop)
-		}
-	}
+	shops := w.recruitmentMedicineShops(peer)
 	if shop, _ := w.aiMedicineOffer(peer, shops); shop != nil {
 		counter := residentCounter(shop)
 		if counter.reached(peer.x, peer.y) {
@@ -480,4 +533,50 @@ func (w *World) settleHumanRecruitmentPractice(e *entity, room *battleRoom, xp i
 		w.publishResidentAssistFragments(e, "跟随真人实战", trace)
 		w.recordAIProfile(e.aiActor, "学习", "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线")
 	}
+}
+
+func (w *World) recruitmentMedicineShops(peer *entity) []*entity {
+	var shops []*entity
+	for _, shop := range w.floors[peer.floor] {
+		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
+			continue
+		}
+		counter := residentCounter(shop)
+		if counter.reached(peer.x, peer.y) || len(w.searchAIResidentPath(peer, peer.x, peer.y, counter, 48)) != 0 {
+			shops = append(shops, shop)
+		}
+	}
+	return shops
+}
+
+// Quote one dose without treating a voluntary gift as paid. The actual
+// purchase still checks inventory, funds, and the seller at the counter.
+func (w *World) recruitmentMedicinePrice(peer *entity) int {
+	if !peer.aiActor.medic || peer.floor != fishingVillage || w.freeBagSlots(peer) == 0 || w.recoveryItemSlot(peer) >= 0 {
+		return 0
+	}
+	_, best := w.aiMedicineOfferWithin(peer, w.recruitmentMedicineShops(peer), residentRecruitmentAidMax)
+	door := w.fishingResidentCircuit().enterClinic[0]
+	if w.residentRecruitExitPassable(peer, door) {
+		if in, ok := w.gateArrival(peer, door, fishingClinic); ok {
+			_, clinic := w.aiMedicineOfferWithin(in, w.recruitmentMedicineShops(in), residentRecruitmentAidMax)
+			if clinic.price > 0 && (best.price == 0 || clinic.price < best.price) {
+				return clinic.price
+			}
+		}
+	}
+	return best.price
+}
+
+// Match aiMedicineOffer before a voluntary transfer. A confirmed gift is
+// already included in Gold and must never be counted a second time.
+func (w *World) recruitmentMedicineGap(peer *entity) int {
+	return max(0, w.recruitmentMedicinePrice(peer)-w.recruitmentMedicineFunds(peer))
+}
+
+func (w *World) recruitmentMedicineFunds(peer *entity) int {
+	if w.aiActors.adaptiveTraining {
+		return w.residentDiscretionaryGold(peer)
+	}
+	return peer.char.Gold
 }

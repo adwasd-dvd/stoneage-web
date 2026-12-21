@@ -29,14 +29,18 @@ const (
 type Pet struct {
 	fruitEffect addExp // Session-only. _PET_ADD_EXP is disabled, so this never boosts XP.
 
+	PrincessRecipient int64 `json:"princessRecipient,omitempty"`
+	KugaRecipient     int64 `json:"kugaRecipient,omitempty"`
+	HeroRecruit       int   `json:"heroRecruit,omitempty"` // Original hero-island training event, never inferred from species.
 	// Only a resident capture on the reviewed event 35 hunt may be surrendered automatically.
 	KatanCatch   bool   `json:"katanCatch,omitempty"`
 	CommissionID int64  `json:"commissionId,omitempty"`
 	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
 	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID
 	Name         string `json:"name"`
-	FreeName     string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
-	Owner        int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
+	FreeName     string `json:"free,omitempty"`    // CHAR_USERPETNAME：主人取的名字
+	Owner        int64  `json:"owner"`             // CHAR_OWNERCDKEY，归属和任务判定
+	NameKey      *int64 `json:"nameKey,omitempty"` // nil = legacy, 0 = unlocked
 	Sprite       int    `json:"sprite"`
 	Level        int    `json:"lv"`
 	Exp          int    `json:"exp"`
@@ -105,6 +109,8 @@ type petBag struct {
 	Battle  int            `json:"battle"`
 	Standby int            `json:"standby"`
 	Pool    []*Pet         `json:"pool,omitempty"` // 寄放在宠物店的宠物（CHAR_POOLPET，petshop.go）
+	// The ground entity is a view of this pet, not a second copy.
+	Following *Pet `json:"following,omitempty"`
 	// 骑宠（ride.go）：骑着的那一格（CHAR_RIDEPET，-1 没有）、能骑的宠物等级上限（CHAR_LEARNRIDE，0 当作预设）、
 	// 骑宠证书（CHAR_LOWRIDEPETS / 1 / 2 的位元）
 	Ride            int       `json:"ride"`
@@ -345,7 +351,7 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 	info := proto.PetInfo{Slot: i, Name: p.Name, FreeName: p.FreeName, Sprite: w.petSprite(p), Level: p.Level, Exp: p.Exp,
 		NextExp: next, HP: max(0, min(p.HP, d.HP)), MaxHp: d.HP, Atk: d.Atk, Def: d.Def, Agi: d.Quick,
 		Loyalty: w.petLoyalty(e, p), Attrs: p.Attr[:], Trans: p.Trans, MaxSkill: p.Slot, Skills: []proto.PetSkill{},
-		State: e.pets.state(i), CanRename: (p.Owner == 0 || p.Owner == e.char.ID) && !p.Guard, Items: w.petItems(p), Guard: p.Guard,
+		State: e.pets.state(i), CanRename: p.nameAllowed(e) && !p.Guard, Items: w.petItems(p), Guard: p.Guard,
 		Ext: w.petExt(p), RideInfo: w.rideInfo(e, p),
 
 		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
@@ -366,11 +372,13 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 }
 
 func (w *World) sendPets(e *entity) {
+	locked := e.lockedRideSlot()
 	msg := &proto.Pets{Battle: e.pets.Battle, Ride: e.pets.Ride, Pets: []proto.PetInfo{}}
 	for i, p := range e.pets.Pets {
 		if p != nil {
 			info := w.petInfo(e, i)
 			if e.aiActor == nil {
+				info.RideLocked = i == locked
 				info.Marefia = petIsMarefia(p)
 				info.FeedGuard = necklaceTargetGuard(i, p)
 			}
@@ -409,6 +417,18 @@ func (w *World) addPet(e *entity, p *Pet) int {
 func (w *World) PetState(charID, slot int, state string) {
 	w.Do(func() {
 		if e := w.players[charID]; e != nil {
+			if state == "lockRide" || state == "unlockRide" {
+				p := w.petAt(e, slot)
+				if e.aiActor == nil && p != nil {
+					if state == "unlockRide" && p == e.assist.lockedRide {
+						e.assist.lockedRide = nil
+					} else if state == "lockRide" && slot == e.pets.Ride && !e.busy() {
+						e.assist.lockedRide = p
+					}
+				}
+				w.sendPets(e)
+				return
+			}
 			w.requestPetState(e, slot, state)
 		}
 	})
@@ -476,11 +496,14 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 		b.Standby &^= bit
 		ok = true
 	}
+	if ok && (state == "rest" || state == "standby") && e.assist.lockedRide == b.Pets[slot] {
+		e.assist.lockedRide = nil
+	}
 	w.petsChanged(e)
 	return ok
 }
 
-// PetRename 是 lssproto_KN_recv + CHAR_inputUserPetName：只有捕获它的人能改名，最多 16 个字节；空字串回到原名。
+// PetRename 是 lssproto_KN_recv + CHAR_inputUserPetName：昵称锁按起名账号校验，最多 16 个字节。清空或恢复原名后解锁。
 func (w *World) PetRename(charID, slot int, name string) {
 	w.Do(func() {
 		w.renamePet(w.players[charID], slot, name)
@@ -491,7 +514,7 @@ func (w *World) renamePet(e *entity, slot int, name string) {
 		return
 	}
 	p := e.pets.Pets[slot]
-	if p.Owner != 0 && p.Owner != e.char.ID {
+	if !p.nameAllowed(e) {
 		w.sysMsg(e, "无法为宠物命名。", colorYellow)
 		return
 	}
@@ -503,7 +526,7 @@ func (w *World) renamePet(e *entity, slot int, name string) {
 	if gbkLen(name) > petNameMax || strings.ContainsAny(name, "|\\") {
 		return
 	}
-	p.FreeName = name
+	p.setNickname(e, name)
 	w.petsChanged(e)
 }
 

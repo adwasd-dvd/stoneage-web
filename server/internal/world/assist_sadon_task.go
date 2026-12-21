@@ -117,7 +117,10 @@ func (t *playerAssistTask) sadonMatches(p sadonPhase, items []int, fighting bool
 }
 
 func (w *World) residentSadon(e *entity) (proto.AssistScript, float64) {
-	if e.floor != 1100 && e.floor != 1112 && !e.eventNow(13) || !w.residentIslandQuestReady(e) {
+	// North 37 returns to Samugir by ticket or on foot. Only offer
+	// the onward journey to residents carrying the two preceding awards.
+	fromYam := e.floor == 1000 && e.eventDone(4) && e.eventDone(5) && e.eventDone(9) && e.eventDone(38) && w.hasItem(e, 2448) && w.hasItem(e, 2474)
+	if !fromYam && e.floor != 1100 && e.floor != 1112 && !e.eventNow(13) || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
 	a, p := w.sadonEntry(e)
@@ -126,6 +129,9 @@ func (w *World) residentSadon(e *entity) (proto.AssistScript, float64) {
 		return a, 0
 	}
 	if p == sadonBegin {
+		if fromYam && !w.sadonDepartureReady(e) {
+			return a, 0
+		}
 		return a, 4.4
 	}
 	return a, 5.5
@@ -337,4 +343,17 @@ func (w *World) stepSadon(e *entity, t *playerAssistTask) {
 		return
 	}
 	t.sadon = next
+}
+
+func (w *World) sadonDepartureReady(e *entity) bool {
+	if _, next := sotProgress(e); next != 0 || residentHasFreight(e) || !w.residentReadyForDangerRetry(e) || w.sadonNPC(0) == nil {
+		return false
+	}
+	for i := 1; i < len(sadonPeople); i++ {
+		n := w.sadonNPC(i)
+		if n == nil || !w.npcEnemyValid(n) || w.guardAttackRisk(e, n, n.name) != "" {
+			return false
+		}
+	}
+	return true
 }

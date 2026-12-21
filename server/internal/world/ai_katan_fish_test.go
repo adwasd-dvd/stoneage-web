@@ -387,7 +387,7 @@ func TestKatanFishDelivery(t *testing.T) {
 				t.Fatal("final reload")
 			}
 			for _, p := range e.pets.Pets[:2] {
-				if p != nil && (p.TempNo != 171 || p.Level != 1 || p.EnemyID != 93 || p.KatanCatch) {
+				if p != nil && (p.TempNo != 171 || p.Level != 1 || p.EnemyID != 93 || p.KatanCatch || p.Owner != e.char.ID) {
 					t.Fatal("wrong reward")
 				}
 			}
@@ -535,6 +535,12 @@ func TestKatanFishPlayerExchange(t *testing.T) {
 		for _, a := range pair {
 			givePet(t, w, id, enemyOfTemp(t, g, a), 25)
 		}
+		w.Do(func() {
+			hint := w.katanFishHint(w.players[id])
+			if !strings.Contains(hint, []string{"第一批", "第二批"}[k]) || strings.Count(hint, "25级匹配") != 2 {
+				t.Errorf("stage %d unexpected preview %q", k, hint)
+			}
+		})
 		cl.take()
 		offer, _ := exTalk(w, cl, id, n)
 		if offer == nil || !strings.Contains(offer.Text, "交出以下 2 只") {
@@ -579,11 +585,14 @@ func TestKatanFishPlayerExchange(t *testing.T) {
 	w.Enter(saved, &fakeClient{})
 	w.Do(func() {
 		p := w.players[id]
+		if !strings.Contains(w.katanFishHint(p), "捉鱼已完成") {
+			t.Error("guide regressed after reload")
+		}
 		if !p.eventDone(35) || w.hasItem(p, 2607) {
 			t.Error("flag")
 		}
 		for _, pet := range p.pets.Pets {
-			if pet != nil && pet.TempNo == 171 && pet.Level == 1 && pet.EnemyID == 93 {
+			if pet != nil && pet.TempNo == 171 && pet.Level == 1 && pet.EnemyID == 93 && pet.Owner == p.char.ID && !pet.EventPet && !pet.KatanCatch {
 				t.Log("reward", pet.Name)
 				return
 			}

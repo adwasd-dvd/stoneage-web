@@ -88,6 +88,11 @@ func (spot babyHuntSpot) huntRoute() activities.Route {
 
 func (w *World) playerCaptureDestination(id string) (babyHuntSpot, string, bool) {
 	if w.game.Battle != nil {
+		for _, k := range katanHunts {
+			if k.spot().assistID() == id && w.game.Battle.Temps[k.temp] != nil {
+				return k.spot(), k.pet, true
+			}
+		}
 		if id == doctorKatanSpot.assistID() {
 			if def := w.game.Battle.Temps[74]; def != nil {
 				return doctorKatanSpot, def.Name, true
@@ -232,6 +237,9 @@ func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 	}
 	if e.pets.freeCount() == 0 {
 		return "请留出一个宠物栏空位"
+	}
+	if k := spot.fishTarget(); k != nil {
+		return w.fishHuntBlock(e, *k)
 	}
 	if spot == doctorKatanSpot {
 		return w.doctorHuntBlock(e)

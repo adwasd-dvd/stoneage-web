@@ -278,6 +278,7 @@ func TestMineRock(t *testing.T) {
 				task := e.assistTask
 				switch mode {
 				case "busy":
+					equipGemTraveller(t, w, w.players[int(other.ID)])
 					if !w.npcEnemyBattleIn(w.players[int(other.ID)], n) {
 						t.Error("other fight")
 						return
@@ -349,6 +350,22 @@ func TestMineRock(t *testing.T) {
 					}
 					if len(w.giveDrops(e, []int{1235}, nil)) != 1 {
 						t.Error("reserved outside rock")
+					}
+				} else if mode == "busy" {
+					gold := e.char.Gold
+					w.advanceAssistTask(e, task)
+					if task.state != "paused" || task.reason != assistReasonGuardBusy || e.fight != nil || task.mine.challenged || w.hasItem(e, 2471) {
+						t.Error(task.result())
+						return
+					}
+					rexBattle(w, w.players[int(other.ID)])
+					w.advanceAssistTask(e, task)
+					if !n.hidden() || task.state != "running" || w.hasItem(e, 2471) {
+						t.Error("release", task.result())
+						return
+					}
+					if guards := runHuntTest(t, w, e, 0, 2471, 1); guards != 0 || w.countItem(e, 2471) != 1 || e.char.Gold != gold {
+						t.Error("shared cleared rock", guards, task.result())
 					}
 				} else if task.state != "stopped" || e.fight != nil || w.hasItem(e, 2471) {
 					t.Error("passed blocked rock", task.state)

@@ -3,6 +3,7 @@ package world
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -103,6 +104,17 @@ func (w *World) gemRoad(id string) []gemLeg {
 			via = nil
 			f = p.to
 		}
+	}
+	if id == "meng-samugir" {
+		// North 37 lines 2144–2292. Both roads meet at the cave warp.
+		add(id, "萨村到柯尔克村入口", 1000, []classicWalkPoint{
+			{81, 97, 0}, {70, 88, 0}, {59, 96, 0}, {54, 110, 0}, {49, 118, 100},
+			{635, 493, 0}, {622, 493, 0}, {598, 489, 0}, {570, 488, 0}, {549, 480, 0}, {529, 466, 0}, {502, 458, 0}, {474, 451, 0}, {449, 448, 0}, {434, 461, 0}, {409, 455, 0}, {389, 467, 0}, {368, 469, 0}, {350, 459, 0}, {343, 447, 0}, {335, 435, 0}, {319, 429, 0}, {318, 428, 10101}})
+		marina := w.gemRoad("meng-marina")
+		if len(legs) != 2 || len(marina) < 3 || marina[2].route.Floor != 10101 {
+			return nil
+		}
+		return append(legs, marina[2:]...)
 	}
 	if id == dragonSpear || id == gemBridge || id == mengYouth || id == mengThief || id == mengKirk {
 		d := w.importedAssistRoutes[id]
@@ -279,10 +291,12 @@ func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
 		need++
 	}
 	// The exchange itself releases the five input slots before awarding the bracelet.
-	if w.freeBagSlots(e) < need {
-		a.Reason = fmt.Sprintf("请至少留 %d 格背包空位", need)
+	if free := w.freeBagSlots(e); free < need {
+		a.Reason = fmt.Sprintf("请至少留 %d 格背包空位，还差 %d 格", need, need-free)
 	}
 	used := map[int]int{}
+	var villages []int
+	missing := map[int]int{}
 	for i := range trip.legs {
 		l := &trip.legs[i]
 		if len(a.Steps) == 0 || a.Steps[len(a.Steps)-1] != l.title {
@@ -307,9 +321,10 @@ func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
 				kind = "集体羽毛"
 			} else {
 				kind = "羽毛（单人或集体）"
-				if a.Reason == "" {
-					a.Reason = "缺少" + w.assistFloorName(l.route.To) + "羽毛，请按行程备齐单人或集体羽毛，重复到访需多根"
+				if missing[l.route.To] == 0 {
+					villages = append(villages, l.route.To)
 				}
+				missing[l.route.To]++
 			}
 		}
 		used[l.feather]++
@@ -323,6 +338,16 @@ func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
 		}
 		a.MaterialIDs = append(a.MaterialIDs, id)
 		a.Materials = append(a.Materials, w.game.Items[id].Name+" 1 件")
+	}
+	if len(villages) > 0 {
+		var gaps []string
+		for _, dest := range villages {
+			gaps = append(gaps, fmt.Sprintf("%s %d 根", w.assistFloorName(dest), missing[dest]))
+		}
+		if a.Reason != "" {
+			a.Reason += "。"
+		}
+		a.Reason += "还缺羽毛（单人或同村集体）：" + strings.Join(gaps, "、")
 	}
 	return a, trip
 }
@@ -360,39 +385,44 @@ func (w *World) residentGems(e *entity) (proto.AssistScript, float64) {
 
 func (t *gemTrip) advance() { t.legs = t.legs[1:] }
 
-func (w *World) stepGems(e *entity, t *playerAssistTask) {
-	trip := t.gems
-	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
+func (w *World) gemTripGap(e *entity, trip *gemTrip) string {
 	if why := w.gemInventoryGap(e); why != "" {
-		stop(why)
-		return
+		return why
 	}
 	if len(trip.legs) == 0 {
-		stop("请核对四宝玉进度")
-		return
+		return "请核对四宝玉进度"
 	}
 	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
 		for _, leg := range trip.legs {
 			if leg.feather != 0 {
-				stop(w.protectPlayerQuestFeather(e, activities.Step{Target: leg.route}).Blocked)
-				return
+				return w.protectPlayerQuestFeather(e, activities.Step{Target: leg.route}).Blocked
 			}
 		}
 	}
 	l := trip.legs[0]
 	r := l.route
 	if e.floor != r.Floor {
-		stop("位置改变，请重新确认四宝玉路线")
-		return
+		return "位置改变，请重新确认四宝玉路线"
 	}
 	// Do not spend another feather after a player moves a previously
 	// collected gem out of the bag. The next start replans missing sites.
 	for i, held := range trip.held {
 		if held && !w.hasItem(e, 2760+i) {
-			stop("结晶石或宝玉有变化，请重新确认")
-			return
+			return "结晶石或宝玉有变化，请重新确认"
 		}
 	}
+	return ""
+}
+
+func (w *World) stepGems(e *entity, t *playerAssistTask) {
+	trip := t.gems
+	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
+	if why := w.gemTripGap(e, trip); why != "" {
+		stop(why)
+		return
+	}
+	l := trip.legs[0]
+	r := l.route
 	t.sendStatus(e, "running", l.title, false)
 	if w.tickFieldRecovery(e) {
 		return
@@ -579,7 +609,11 @@ func (w *World) residentHuntEquipped(e *entity) bool {
 	pet := w.petAt(e, e.pets.Battle)
 	// A high level alone did not keep lightly equipped travellers
 	// alive in repeated fire encounters. Check the actual loadout.
-	if e.char.Level < 100 || pet == nil || pet.Level < 90 || pet.HP <= 0 || e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
+	return e.char.Level >= 100 && pet != nil && pet.Level >= 90 && pet.HP > 0 && w.residentHuntProtection(e)
+}
+
+func (w *World) residentHuntProtection(e *entity) bool {
+	if e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
 		return false
 	}
 	kit := w.residentTrainingLoadout(e)

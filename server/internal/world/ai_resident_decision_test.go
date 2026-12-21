@@ -266,7 +266,8 @@ func TestResidentDecisionFallsBackOnInvalidModelOutput(t *testing.T) {
 		w.Do(func() {
 			w.stepResidentTrainingDecision(e, &e.aiActor.resident.waitCap, w.now())
 			stats := w.aiActors.decisions
-			if runs[residentOptionLowerSpot] != 1 || stats.ModelInvalid != 1 || stats.Fallback != 1 || stats.Model != 0 {
+			if runs[residentOptionLowerSpot] != 1 || stats.ModelInvalid != 1 || stats.Fallback != 1 || stats.Model != 0 ||
+				stats.MeteredReplies != (residentMeteredReplies{Invalid: 1}) {
 				t.Fatalf("reply %q: an invalid choice should fall back to the rule's best: %v %+v", reply, runs, stats)
 			}
 			if events := decisionEvents(e, "练级决策"); len(events) != 1 || events[0].Decision.Fallback != "invalid" {
@@ -287,6 +288,7 @@ func TestResidentDecisionFallsBackWhenTheBudgetIsSpent(t *testing.T) {
 		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, testDiagnosis(), testOptions(100, 95, runs), -1)
 		stats := w.aiActors.decisions
 		if runs[residentOptionLowerSpot] != 1 || stats.ModelBudget != 1 || stats.ModelCalls != 0 || len(requests) != 0 ||
+			stats.ModelMetered != 0 || stats.MeteredReplies != (residentMeteredReplies{}) ||
 			e.aiActor.resident.decision.pending != nil {
 			t.Fatalf("a spent budget should fall back at once: %v %+v", runs, stats)
 		}
@@ -321,6 +323,8 @@ func TestResidentDecisionRecordsTheOutcomeAndLearns(t *testing.T) {
 		// Twenty minutes and half a level later: 150% per hour.
 		e.char.Exp = w.game.Battle.NextLevelExp(e.char.Level) / 2
 		r.training.points += 30
+		// A separate base receipt yields only 15 score points.
+		r.decision.active.observePractice(max(1, r.decision.active.area), *now, now.Add(3*time.Minute), &residentPracticeBase{Pace: w.residentIdleSpeed(*now), Score: 5, XPPerMinute: 10})
 		*now = now.Add(residentDecisionOutcomeAfter - time.Minute)
 		w.settleResidentDecision(e, *now, false)
 		if r.decision.active == nil {
@@ -340,8 +344,8 @@ func TestResidentDecisionRecordsTheOutcomeAndLearns(t *testing.T) {
 		// The next estimate of the same kind blends in what happened.
 		opt := residentDecisionOption{Kind: residentOptionLowerSpot, GainPerHour: 10}
 		w.applyResidentDecisionLearning(&opt)
-		if opt.Source != "learned" || opt.GainPerHour != 50 {
-			t.Fatalf("learning should blend the prior with the realized outcome: %+v", opt)
+		if opt.Source != "learned" || opt.GainPerHour != 27.5 || opt.XPPerHour != 90 {
+			t.Fatalf("learning should blend the prior with comparable practice: %+v", opt)
 		}
 		activity := residentDecisionOption{Kind: residentOptionActivity, GainPerHour: 10}
 		w.applyResidentDecisionLearning(&activity)
@@ -516,11 +520,12 @@ func TestResidentDecisionJudgesTheModelDeadlineWhenTheReplyArrives(t *testing.T)
 		name string
 		// replyAfter is the game time between the request and the reply;
 		// resumeAfter when the resident next runs the ladder.
-		replyAfter, resumeAfter time.Duration
-		late                    bool
+		replyAfter, resumeAfter  time.Duration
+		late, timeoutBeforeReply bool
 	}{
-		{"on time, resident busy afterwards", 5 * time.Second, 5 * time.Minute, false},
-		{"late while the resident was busy", residentDecisionModelTimeout + time.Second, 5 * time.Minute, true},
+		{"on time, resident busy afterwards", 5 * time.Second, 5 * time.Minute, false, false},
+		{"late while the resident was busy", residentDecisionModelTimeout + time.Second, 5 * time.Minute, true, false},
+		{"timeout before delivery", residentDecisionModelTimeout, 5 * time.Minute, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -539,12 +544,14 @@ func TestResidentDecisionJudgesTheModelDeadlineWhenTheReplyArrives(t *testing.T)
 				w.decideResidentTraining(e, &e.aiActor.resident.waitCap, now, testDiagnosis(), testOptions(100, 95, runs), -1)
 			})
 			<-model.requests
-			w.Do(func() { now = now.Add(tc.replyAfter) })
-			close(model.release)
-			waitActorCondition(t, w, func() bool {
-				p := e.aiActor.resident.decision.pending
-				return p != nil && p.replied
+			w.Do(func() {
+				now = now.Add(tc.replyAfter)
+				if tc.timeoutBeforeReply {
+					w.stepResidentTrainingDecision(e, &e.aiActor.resident.waitCap, now)
+				}
 			})
+			close(model.release)
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				r := e.aiActor.resident
 				now = now.Add(tc.resumeAfter)
@@ -560,7 +567,13 @@ func TestResidentDecisionJudgesTheModelDeadlineWhenTheReplyArrives(t *testing.T)
 					stats.Model != 1 || stats.ModelTimeout != 0 {
 					t.Fatalf("an on-time reply should still run after the resident was busy: %v %+v", runs, stats)
 				}
-				if r.decision.pending != nil || stats.Decisions != 1 {
+				want := residentMeteredReplies{Applied: 1}
+				if tc.timeoutBeforeReply {
+					want = residentMeteredReplies{StaleAtCallback: 1}
+				} else if tc.late {
+					want = residentMeteredReplies{Late: 1}
+				}
+				if r.decision.pending != nil || stats.Decisions != 1 || stats.ModelMetered != 1 || stats.MeteredReplies != want {
 					t.Fatalf("one decision per request: %+v", stats)
 				}
 			})
@@ -751,8 +764,12 @@ func TestResidentDecisionFallbackKeepsTheResidentFighting(t *testing.T) {
 			t.Fatalf("fallback should prefer the best combat option by XP, got %s", got)
 		}
 		// Learned outcomes count: the train spot has realized far more XP.
-		w.aiActors.decisions.Outcomes = map[string]ResidentDecisionOutcomeStat{
-			residentOptionTrainSpot: {Count: 2, XPPerHour: 9000},
+		w.aiActors.decisions.Outcomes = map[string]ResidentDecisionOutcomeStat{residentOptionTrainSpot: {Count: 2, XPPerHour: 90000}}
+		if got := opts()[w.residentFallbackChoice(opts(), d)].ID; got != residentOptionLowerSpot {
+			t.Fatal("personal payout changed fallback")
+		}
+		w.aiActors.trainingReturns = map[trainingReturnKey]trainingReturn{
+			{residentOptionTrainSpot, w.residentIdleSpeed(*now)}: {count: 2, xpPerHour: 9000},
 		}
 		e.aiActor.resident.waitCap.stage = residentWaitRetry
 		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, d, opts(), -1)
@@ -957,7 +974,7 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 		}
 		e.char.HP, e.char.Charm = -1, 100
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = e.char.Level, 10000
+		prepareRetryPair(e, pet)
 		pet.HP = w.petMaxHP(pet)
 		loadout := w.residentTrainingLoadout(e)
 		report := func(age time.Duration) {
@@ -1531,7 +1548,7 @@ func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
 		}
 		e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = e.char.Level, 10000
+		prepareRetryPair(e, pet)
 		pet.HP = w.petMaxHP(pet)
 		loadout := w.residentTrainingLoadout(e)
 		report := func() {
@@ -1545,9 +1562,14 @@ func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
 		// Built before the block, run after it: refused, report kept.
 		*now = now.Add(residentDownBlockCooldown)
 		report()
+		if _, ok := w.residentDangerRetryAt(e, west); ok {
+			t.Fatal("floor loss still fresh after the shorter area cooldown")
+		}
+		*now = now.Add(residentDangerReportLifetime - residentDownBlockCooldown)
+		report()
 		retry, ok := w.residentDangerRetryAt(e, west)
 		if !ok || !retry.local {
-			t.Skip("the west field is not a local retry for this resident")
+			t.Fatal("expected a local retry after both cooldowns")
 		}
 		block()
 		if w.runResidentDangerRetry(e, retry, *now) || r.training.known[west.Index].UnsafeLoadout == nil {
@@ -1555,6 +1577,11 @@ func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
 		}
 		// After the cooldown both are allowed again.
 		*now = now.Add(residentDownBlockCooldown)
+		report()
+		if _, ok := w.residentDangerRetryAt(e, west); ok {
+			t.Fatal("floor loss still fresh after the shorter area cooldown")
+		}
+		*now = now.Add(residentDangerReportLifetime - residentDownBlockCooldown)
 		report()
 		if _, ok := w.residentAreaAnchor(e, west, residentDecisionLocalRange); !ok {
 			t.Fatal("the candidate should be built again after the cooldown")
@@ -1867,7 +1894,7 @@ func TestResidentDecisionRetryProbeSurvivesTheTrip(t *testing.T) {
 		}
 		e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = e.char.Level, 10000
+		prepareRetryPair(e, pet)
 		pet.HP = w.petMaxHP(pet)
 		loadout := w.residentTrainingLoadout(e)
 		r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
@@ -2022,7 +2049,7 @@ func TestResidentDecisionRetryProbeNeverBlocksTheOldTargetOffTheTrip(t *testing.
 			}
 			e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 			pet := w.petAt(e, e.pets.Battle)
-			pet.Level, pet.VariableAI = e.char.Level, 10000
+			prepareRetryPair(e, pet)
 			pet.HP = w.petMaxHP(pet)
 			loadout := w.residentTrainingLoadout(e)
 			r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
@@ -2083,7 +2110,7 @@ func retryFixtureWest(t *testing.T, w *World, e *entity, now *time.Time) (*data.
 	}
 	e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
 	pet := w.petAt(e, e.pets.Battle)
-	pet.Level, pet.VariableAI = e.char.Level, 10000
+	prepareRetryPair(e, pet)
 	pet.HP = w.petMaxHP(pet)
 	loadout := w.residentTrainingLoadout(e)
 	r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
@@ -2235,4 +2262,241 @@ func TestResidentDecisionRetryKeepsAnOldAnchorFromBefore(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestResidentDecisionSeparatesPersonalPayout(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		kind := residentOptionLowerSpot
+		pace := w.residentIdleSpeed(*now)
+		run := func(mult int, verified bool) {
+			a := &residentDecisionActive{at: *now, measureAt: now.Add(residentDecisionOutcomeAfter), level: e.char.Level, exp: e.char.Exp, trans: e.char.Trans, kind: kind, area: 42, pace: pace, score: residentScoreTotal(e.aiActor.resident)}
+			e.aiActor.resident.decision.active = a
+			e.char.Exp += 30 * mult
+			e.aiActor.resident.training.points += float64(15 * mult)
+			receipt := &residentPracticeBase{Pace: pace, Score: 5, XPPerMinute: 10}
+			end := now.Add(3 * time.Minute)
+			a.observePractice(43, *now, end, receipt)
+			a.observePractice(42, now.Add(-time.Minute), end, receipt)
+			a.observePractice(42, *now, end, &residentPracticeBase{Pace: pace + 1, Score: 50, XPPerMinute: 100})
+			if verified {
+				a.observePractice(42, *now, end, receipt)
+				a.observePractice(42, *now, end, receipt)
+			}
+			*now = a.measureAt
+			w.settleResidentDecision(e, *now, false)
+		}
+		run(10, false)
+		if w.trainingReturnFor(kind).count != 0 {
+			t.Fatal("missing proof affected ranking")
+		}
+		run(1, true)
+		run(10, true)
+		stats := w.aiActors.decisions.Outcomes[kind]
+		if stats.Count != 3 || stats.XPPerHour != 630 || stats.ScorePerHour != 315 {
+			t.Fatalf("actual stats changed: %+v", stats)
+		}
+		learned := w.trainingReturnFor(kind)
+		if learned.count != 2 || learned.xpPerHour != 90 || learned.scorePerHour != 45 {
+			t.Fatalf("wrong comparable yields: %+v", learned)
+		}
+		opt := residentDecisionOption{Kind: kind, GainPerHour: 15}
+		w.applyResidentDecisionLearning(&opt)
+		if opt.GainPerHour != 35 || opt.XPPerHour != 90 || w.residentExpectedXP(opt) != 90 {
+			t.Fatalf("payout leaked into ranking: %+v", opt)
+		}
+		e.char.Exp = 0
+		r := e.aiActor.resident
+		a := &residentDecisionActive{kind: kind, at: *now, measureAt: now.Add(residentDecisionOutcomeAfter), level: e.char.Level, trans: e.char.Trans, pace: pace}
+		r.decision.active = a
+		a.observePractice(42, *now, now.Add(3*time.Minute), &residentPracticeBase{Pace: pace, Score: 5, XPPerMinute: 10})
+		e.char.Exp = w.game.Battle.NextLevelExp(e.char.Level) * 9 / 10
+		*now = a.measureAt
+		w.settleResidentDecision(e, *now, false)
+		if w.aiActors.decisions.OutlierOutcomes != 1 || w.trainingReturnFor(kind).count != 3 || w.trainingReturnFor(kind).xpPerHour != 90 {
+			t.Fatal("actual outlier changed verified training evidence")
+		}
+		// A delayed settlement must neither dilute the window nor add later XP.
+		late := &residentDecisionActive{kind: kind, at: *now, measureAt: now.Add(residentDecisionOutcomeAfter), level: e.char.Level, exp: e.char.Exp, trans: e.char.Trans, pace: pace}
+		r.decision.active = late
+		receipt := &residentPracticeBase{Pace: pace, Score: 5, XPPerMinute: 10}
+		late.observePractice(42, *now, now.Add(3*time.Minute), receipt)
+		late.observePractice(42, late.measureAt, late.measureAt.Add(5*time.Minute), receipt)
+		*now = late.measureAt.Add(residentDecisionOutcomeAfter)
+		w.settleResidentDecision(e, *now, false)
+		if got := w.trainingReturnFor(kind); got.count != 4 || got.xpPerHour != 90 || got.scorePerHour != 45 {
+			t.Fatalf("late settlement distorted the original window: %+v", got)
+		}
+		w.residentPace = &residentPacing{hostLimit: pace + 1}
+		if w.trainingReturnFor(kind).count != 0 {
+			t.Fatal("mixed idle speeds")
+		}
+	})
+}
+
+func TestResidentDecisionPendingPaceChange(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "off")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		runs := map[string]int{}
+		pace := w.residentIdleSpeed(*now)
+		for _, replied := range []bool{true, false} {
+			opts := testOptions(100, 95, runs)
+			r.decision.pending = &residentDecisionPending{pace: pace, started: now.Add(-residentDecisionModelTimeout), options: opts, diag: testDiagnosis(), asked: true, replied: replied}
+			w.residentPace = &residentPacing{hostLimit: pace + 1}
+			if w.continueResidentDecision(e, &r.waitCap, *now) || r.decision.pending != nil || len(runs) != 0 {
+				t.Fatal("ran old pace choice after speed changed")
+			}
+		}
+	})
+}
+
+// Crossing the gate preserves the episode, progress ends it. Both retire
+// its question on observation, even if there is no next decision step.
+func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		beforeCallback, progress bool
+		want                     residentMeteredReplies
+	}{
+		{"none", false, false, residentMeteredReplies{Applied: 1}},
+		{"gate_before_callback", true, false, residentMeteredReplies{StaleAtCallback: 1}},
+		{"gate_after_callback", false, false, residentMeteredReplies{DroppedAfterDelivery: 1}},
+		{"progress_before_callback", true, true, residentMeteredReplies{StaleAtCallback: 1}},
+		{"progress_after_callback", false, true, residentMeteredReplies{DroppedAfterDelivery: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, requests := decisionResident(t, w, `{"goal":"pet_train"}`)
+				r := e.aiActor.resident
+				w.stepResidentWaitCap(e)
+				start := r.waitCap.since
+				*now = now.Add(residentWaitRemedyAfter)
+				runs := map[string]int{}
+				w.decideResidentTraining(e, &r.waitCap, *now, testDiagnosis(), testOptions(100, 95, runs), -1)
+				q := r.decision.pending
+				if q == nil || !q.asked || q.replied || r.waitCap.reason != residentVillageWait {
+					t.Fatal("expected one unanswered village question")
+				}
+				// Wait for the worker to post the reply without draining the world.
+				brain := w.aiActors.brain
+				select {
+				case brain.decisions <- struct{}{}:
+					<-brain.decisions
+				case <-time.After(10 * time.Second):
+					t.Fatal("decision worker did not return")
+				}
+				select {
+				case req := <-requests:
+					for _, fact := range []string{`"diagnosis"`, `"lower_spot"`, `"pet_train"`} {
+						if !strings.Contains(req.input, fact) {
+							t.Fatalf("missing decision input %s", fact)
+						}
+					}
+				default:
+					t.Fatal("missing model request")
+				}
+				*now = now.Add(5 * time.Second)
+				retire := func() {
+					t.Helper()
+					if tc.progress {
+						e.char.Level++
+						r.training.gateLayover = false
+						c, _ := w.observeResidentWait(e, *now)
+						if c.since.Equal(start) || r.decision.pending != nil {
+							t.Fatal("progress must retire the old question immediately")
+						}
+						return
+					}
+					if !w.warpForAny(e, fishingOutskirts, 114, 663, false) {
+						t.Fatal("cannot place resident outside the gate")
+					}
+					r.training.gateLayover = false
+					w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "复查路线", Result: "无路"})
+					if r.decision.pending != q {
+						t.Fatal("question disappeared before the gate observation")
+					}
+					c, waiting := w.observeResidentWait(e, *now)
+					if !waiting || c.reason != residentTrainingRouteStall || !c.since.Equal(start) || r.decision.pending != nil {
+						t.Fatal("expected the same wait and a retired village question")
+					}
+				}
+				if tc.beforeCallback {
+					retire()
+				}
+				w.drain()
+				if q.replied == tc.beforeCallback || q.replied && q.reply.Goal != residentOptionPetTrain || e.aiActor.planning {
+					t.Fatal("reply did not match the current question")
+				}
+				if q.replied && w.residentDecisionStats().MeteredReplies != (residentMeteredReplies{}) {
+					t.Fatal("a delivered reply is still pending until it runs or is dropped")
+				}
+				if tc.name == "none" {
+					w.stepResidentTrainingDecision(e, &r.waitCap, *now)
+				} else if !tc.beforeCallback {
+					retire()
+				}
+				if r.decision.pending != nil {
+					t.Fatal("question still pending")
+				}
+				w.dropResidentDecisionQuestion(e) // cleanup must not count the same reply again
+				s := w.residentDecisionStats().clone()
+				if s.MeteredReplies != tc.want {
+					t.Fatalf("metered replies = %+v, want %+v", s.MeteredReplies, tc.want)
+				}
+				t.Logf("metered=%d delivered=%t model=%d actions=%d fallback=%d", s.ModelMetered, q.replied, s.Model, len(runs), s.Fallback)
+				if s.ModelCalls != 1 || s.ModelMetered != 1 || s.InputTokens != 240 || s.OutputTokens != 32 ||
+					s.ModelInvalid != 0 || s.ModelTimeout != 0 || s.Fallback != 0 || s.NotApplied != 0 {
+					t.Fatal("expected one metered reply and no fallback or rejected execution")
+				}
+				if tc.name == "none" {
+					if s.Decisions != 1 || s.Model != 1 || runs[residentOptionPetTrain] != 1 || len(runs) != 1 || r.decision.active == nil {
+						t.Fatal("the current choice should start once")
+					}
+				} else if s.Decisions != 0 || s.Model != 0 || len(runs) != 0 || r.decision.active != nil || len(r.decision.tried) != 0 {
+					t.Fatal("a retired question started an action or recorded a trial")
+				}
+			})
+		})
+	}
+}
+
+func TestResidentDecisionMeteredExecutionRejected(t *testing.T) {
+	w, _, _ := setup(t)
+	var e *entity
+	calls := 0
+	w.Do(func() {
+		var clock *time.Time
+		e, clock, _ = decisionResident(t, w, `{"goal":"pet_train"}`)
+		w.stepResidentWaitCap(e)
+		*clock = clock.Add(residentWaitRemedyAfter)
+		opts := testOptions(100, 95, map[string]int{})
+		opts[1].run = func(*World, *entity, *residentWaitCap, time.Time) bool {
+			calls++
+			return false
+		}
+		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *clock, testDiagnosis(), opts, -1)
+	})
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	w.Do(func() {
+		r := e.aiActor.resident
+		w.stepResidentTrainingDecision(e, &r.waitCap, w.now())
+		w.stepResidentTrainingDecision(e, &r.waitCap, w.now())
+		s := w.residentDecisionStats()
+		if calls != 1 || s.Model != 1 || s.NotApplied != 1 || s.ModelMetered != 1 ||
+			s.MeteredReplies != (residentMeteredReplies{NotApplied: 1}) || r.decision.active != nil {
+			t.Fatalf("rejected choice must not start practice: calls=%d, stats=%+v", calls, s)
+		}
+	})
+}
+
+// Retry lifecycle fixtures need actual combat stats as well as levels.
+func prepareRetryPair(e *entity, pet *Pet) {
+	e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 180, 180, 180, 100
+	pet.Level, pet.VariableAI = e.char.Level, 10000
+	pet.Vital, pet.Str, pet.Tgh, pet.Dex = 18000, 18000, 18000, 10000
 }

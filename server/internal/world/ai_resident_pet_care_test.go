@@ -56,6 +56,54 @@ func TestResidentHealsWoundedPetToResumeSeaTraining(t *testing.T) {
 	})
 }
 
+func TestResidentPetRoleUsesCautiousReferenceGrowthBeforeMeasurement(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, fishingOutskirts, 118, 663)
+		if e == nil || e.pets == nil || e.pets.Pets[0] == nil {
+			t.Fatal("expected resident starter pet")
+		}
+		base := *e.pets.Pets[0]
+		base.Level, base.GetLevel, base.Rank = 40, 40, 0
+		base.Vital, base.Str, base.Tgh, base.Dex = 10000, 10000, 10000, 10000
+		base.Born = &[4]int{base.Vital, base.Str, base.Tgh, base.Dex}
+		base.Alloc = [4]int{25, 25, 25, 25}
+		lowGrowth, highGrowth := base, base
+		lowGrowth.Alloc = [4]int{}
+		highGrowth.Alloc = [4]int{100, 0, 0, 0}
+		if measuredResidentGrowth(&highGrowth) || measuredResidentGrowth(&lowGrowth) {
+			t.Fatal("same-level captures must remain unmeasured")
+		}
+		low := w.scoreResidentPetRole(e, &lowGrowth, true)
+		high := w.scoreResidentPetRole(e, &highGrowth, true)
+		if high <= low {
+			t.Fatalf("expected a same-level candidate with substantially better reference growth to rank higher: low=%d high=%d lowExt=%+v highExt=%+v", low, high, w.petExt(&lowGrowth), w.petExt(&highGrowth))
+		}
+		baseValue := w.scoreResidentPet(e, &highGrowth, true, false)
+		if w.residentPetRoleValue(e, &highGrowth) != baseValue || w.residentPetRoleValue(e, &lowGrowth) != baseValue {
+			t.Fatal("forecast affected non-battle valuation")
+		}
+		missing := highGrowth
+		missing.GetLevel, missing.Born = 0, nil
+		if w.scoreResidentPetRole(e, &missing, true) != baseValue {
+			t.Fatal("forecast used without a capture level")
+		}
+		measured := highGrowth
+		measured.GetLevel = 35
+		if !measuredResidentGrowth(&measured) || w.scoreResidentPetRole(e, &measured, true) != baseValue {
+			t.Fatal("forecast overrode five measured levels of zero growth")
+		}
+		if high > baseValue+baseValue/6 {
+			t.Fatalf("unmeasured growth must remain a capped tie-breaker, got candidate=%d base=%d", high, baseValue)
+		}
+	})
+}
+
 func TestResidentReturnsForInjuredPetDuringProductiveFieldPractice(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -484,6 +532,7 @@ func TestResidentPracticesPetToOpenNamedTrainingRoute(t *testing.T) {
 
 func TestResidentLooksForCompatibleWildMountAndKeepsPetInBag(t *testing.T) {
 	w, _, game := setup(t)
+	var fed, capture bool
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -512,11 +561,17 @@ func TestResidentLooksForCompatibleWildMountAndKeepsPetInBag(t *testing.T) {
 			return
 		}
 		pet.VariableAI = -10000
-		food := game.Items[24154]
+		food := game.Items[1598] // 安抚之素. 24154 is the sprite, not the item ID.
+		if food == nil || residentPetFoodLoyalty(food) != 30 {
+			t.Error("missing native loyalty food 1598")
+			return
+		}
 		e.inv[data.EquipSlots] = w.newItem(food)
 		before := w.petLoyalty(e, pet)
 		if !w.stepResidentPetCare(e) || w.petLoyalty(e, pet) <= before || e.inv[data.EquipSlots] != nil {
 			t.Error("the resident did not use its own loyalty food through the ordinary item action")
+		} else {
+			fed = true
 		}
 		var enemy *data.Enemy
 		for _, candidate := range game.Battle.Enemies {
@@ -540,8 +595,13 @@ func TestResidentLooksForCompatibleWildMountAndKeepsPetInBag(t *testing.T) {
 		w.aiBattleCommands(e)
 		if cmd := e.fight.cmd; cmd == nil || cmd.Kind != battle.Capture || cmd.Target != tiger.Slot {
 			t.Errorf("resident did not try the native capture action for a compatible mount: %+v", cmd)
+		} else {
+			capture = true
 		}
 	})
+	if n := w.Panics(); n != 0 || !fed || !capture {
+		t.Fatalf("wild mount callback: panics=%d fed=%t capture=%t", n, fed, capture)
+	}
 }
 
 func TestResidentChoosesCaptureScriptAndSettlesOnlyAYieldedPet(t *testing.T) {
@@ -1097,5 +1157,94 @@ func TestResidentAbuRecruitCoversMissingBackup(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic in recruitment check")
+	}
+}
+
+func TestResidentFiveBrothersDragonBoundary(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingOutskirts, 118, 663)
+		e.pets = parsePets("")
+		e.char.Level = 30
+		for _, id := range []int{90, 91, 92, 93, 94, 95, 96, 702, 1285} {
+			want := id >= 91 && id <= 95
+			if residentHumanDragon(id) != want {
+				t.Errorf("bad dragon classification %d", id)
+			}
+			// An occupied mount slot excludes other mount candidates.
+			e.pets.Ride = 1
+			if w.residentWantsBaby(e, id, g.Battle.Temps[id].Image) != want {
+				t.Errorf("baby policy %d", id)
+			}
+			e.pets.Ride = -1
+			p := &Pet{Name: g.Battle.Temps[id].Name, TempNo: id, HP: 50, Level: 1, EventPet: true}
+			e.pets.Pets[0] = p
+			if w.residentBattlePetAvailable(e, 0) != want || strings.Contains(w.residentPetGateShortfall(e, 30, 0, 0), "保留宠") == want {
+				t.Errorf("battle/travel policy %d", id)
+			}
+			p.CommissionID = 1
+			if w.residentBattlePetAvailable(e, 0) {
+				t.Errorf("commissioned pet %d", id)
+			}
+			e.pets.Pets[0] = nil
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFiveBrothersBrutonPractice(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.rnd = rand.New(rand.NewPCG(95, 481))
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, fishingOutskirts, 118, 663)
+		e.char.Level, e.char.HP, e.char.Charm = 30, -1, 100
+		w.Rules.ShareExp = true
+		starter := w.petAt(e, e.pets.Battle)
+		starter.Level = 30
+		e.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{starter}}
+		// giiru/event/ev28_ed5 gives enemy 481. The player exchange itself
+		// is exercised by TestPlayerFiveBrothersRewardChoices.
+		if !w.exGetPet(e, "481", 1) {
+			t.Error("missing award")
+			return
+		}
+		e.pets = parsePets(e.pets.String())
+		p := w.petAt(e, 1)
+		if p == nil || p.Name != "布鲁顿" || p.TempNo != 95 || p.EventPet || !w.residentRaisedFromLevelOne(p) {
+			t.Errorf("award after reload: %+v", p)
+			return
+		}
+		p.VariableAI = 10000
+		profile.resident.intent = residentIntent{Goal: "pet", Until: w.now().Add(time.Minute)}
+		e.noenemy = 1
+		if !w.stepResidentPetPractice(e) || e.pets.Battle != 1 {
+			t.Error("could not start training")
+			return
+		}
+		area := g.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil {
+			t.Error("no encounter")
+			return
+		}
+		w.startBattle(e, area)
+		if ft := e.fight; ft == nil || ft.pet != 1 || ft.b.F[ft.slot+5] == nil || ft.b.F[ft.slot+5].Name != p.Name {
+			t.Error("award not deployed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
 	}
 }

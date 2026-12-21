@@ -48,9 +48,17 @@ func (w *World) scoreResidentPet(e *entity, p *Pet, forBattle, includeGrowth boo
 		}
 	}
 	value := attack*s.Atk + defense*s.Def + speed*s.Quick + hp*s.HP
-	if includeGrowth && measuredResidentGrowth(p) {
-		if growth := w.petExt(p).Real; len(growth) == 4 {
-			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / 25
+	// Only battle ranking can use a forecast. Non-combat choices such as
+	// stall prices and surplus selection still require measured growth.
+	if measured := measuredResidentGrowth(p); includeGrowth && (measured || forBattle && p.GetLevel > 0) {
+		ext := w.petExt(p)
+		growth, divisor := ext.Real, 25
+		if !measured {
+			// Without five observed levels (including old saves without Born), use half weight.
+			growth, divisor = ext.Grow, 50
+		}
+		if len(growth) == 4 {
+			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / divisor
 			if forBattle {
 				// Growth can break ties between usable pets, but does not
 				// make actual power and staying alive redundant today.
@@ -79,6 +87,18 @@ func (w *World) residentPetRoleUsable(e *entity, p *Pet) int {
 }
 
 func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
+	return w.residentPetSlotProtected(e, slot) || e.pets.Pets[slot].Owner != e.char.ID
+}
+
+// Active hand-ins remain unavailable to both the market and guard preparation.
+// Other sale exclusions (such as a named starter) do not forbid combat.
+func (w *World) residentPetQuestReserved(e *entity, slot int) bool {
+	if p := e.pets.Pets[slot]; isResident(e) && p != nil && p.TempNo == 946 && e.eventNow(116) && !e.eventDone(116) {
+		return true
+	}
+	if p := e.pets.Pets[slot]; isResident(e) && p != nil && p.KugaRecipient != 0 && p.KugaRecipient == e.char.ID && ((p.TempNo == 913 && !e.eventDone(99)) || (p.TempNo == 914 && !e.eventDone(102))) {
+		return true
+	}
 	// Keep both pairs through practice and until the collector's last
 	// exchange. This guard is also used for fusion and storage candidates.
 	if p := e.pets.Pets[slot]; isResident(e) && katanProspect(p) && e.eventNow(35) && !e.eventDone(35) {
@@ -93,9 +113,20 @@ func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
 	if isResident(e) && e.eventNow(16) && e.pets.Pets[slot] != nil && e.pets.Pets[slot].TempNo == 191 {
 		return true
 	}
+	return false
+}
+
+func (w *World) residentPetSlotProtected(e *entity, slot int) bool {
+	if w.residentPetQuestReserved(e, slot) {
+		return true
+	}
 	p := e.pets.Pets[slot]
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
+		(p == e.aiActor.mmTarget || e.aiActor.mmBinding.matches(p)) {
+		return true
+	}
 	return p == nil || p.incubating() || p.CommissionID != 0 || slot == 0 || slot == e.pets.Battle || slot == e.pets.Ride ||
-		e.pets.Standby&(1<<slot) != 0 || p.Owner != e.char.ID || p.HP <= 0 || p.Away || p.Guard ||
+		e.pets.Standby&(1<<slot) != 0 || p.HP <= 0 || p.Away || p.Guard ||
 		p.EventPet || p.MailItem != nil || len(p.Items) != 0 || p.FreeName != "" ||
 		strings.HasPrefix(p.Name, "*") || p.LimitLevel > 0 || p.TempNo == transPetRebel || p.TempNo == transPetRebl2 ||
 		p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) ||
@@ -122,7 +153,7 @@ func (w *World) residentPetSurplus(e *entity, slot int) bool {
 			return false
 		}
 	}
-	compatibleMount := w.game.Ride != nil && w.mountSprite(e, w.petSprite(p)) != 0 && p.Trans == 0
+	compatibleMount := w.game.Ride != nil && w.mountSprite(e, w.petSprite(p)) != 0
 	keepMount, comparable := !compatibleMount, 0
 	roleValue, usable := w.residentPetRoleValue(e, p), w.residentPetRoleUsable(e, p)
 	growth := w.petExt(p)
@@ -137,6 +168,7 @@ func (w *World) residentPetSurplus(e *entity, slot int) bool {
 			(!measuredResidentGrowth(other) || w.residentPetRoleValue(e, other) >= roleValue) {
 			comparable++
 		}
+		// Keep the sale safeguard: having a reborn mount does not authorize selling a backup.
 		if compatibleMount && other.Trans == 0 && w.mountSprite(e, w.petSprite(other)) != 0 &&
 			w.residentPetRoleValue(e, other) >= roleValue {
 			keepMount = true
@@ -327,6 +359,10 @@ func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) str
 	switch {
 	case r == nil || r.returning || r.script != nil || e.aiActor.owner != nil:
 		return "角色正在返程、执行脚本或跟队"
+	case w.rescueNeedsLastSlot(e):
+		return "留出最后一个宠位领取龙王奖励"
+	case w.shinzoNeedsLastSlot(e):
+		return "留出最后一个宠位领取玛蕾菲雅"
 	case e.pets.freeCount() < 2 && !(fusion && e.pets.freeCount() >= 1):
 		return "自动买宠需要两格空位，成交后保留一格"
 	case w.residentDiscretionaryGold(e) < offer.price:

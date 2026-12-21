@@ -45,6 +45,19 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if exact && len(programs) != len(destinations) {
 		t.Fatalf("got %d batch programs, want %d", len(programs), len(destinations))
 	}
+	if destinations[mmQuarryFull] != 0 || destinations[mmDoorFull] != 0 {
+		w, _, _ := setup(t)
+		w.Do(func() { programs = w.withMMCaveRoads(w.withGemWalks(programs)) })
+	}
+	if _, ok := destinations[mmKelFromCamp]; ok {
+		programs = (&World{game: testWorldGame(t)}).withKelFromCamp(programs)
+	}
+	if _, ok := destinations[mmSamugir]; ok {
+		programs = (&World{game: testWorldGame(t)}).withSamugirScenery(programs)
+	}
+	if _, ok := destinations[mmKakUru]; ok {
+		programs = withKakScenery(programs)
+	}
 	if _, dragon := destinations[dragonSpear]; dragon {
 		programs = (&World{game: testWorldGame(t)}).withDragonCaveWalks(programs)
 	}
@@ -108,6 +121,13 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				player := w.players[playerID]
 				playerGold, playerItems = player.char.Gold, residentScriptItemCounts(player)
 				player.noenemy = 1 << 30
+				if mmDoorRoute(p.ID) {
+					player.char.Level = 80
+					player.setEventDone(4)
+				} else if p.ID == mmQuarryFull {
+					player.char.Level = 65
+					player.setEventDone(4)
+				}
 				if p.ID == mineSceneryID {
 					for _, n := range w.floors[31204] {
 						if n.name == "走失的格鲁西斯" {
@@ -157,6 +177,13 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				w.leave(player)
 				resident := contractTestResident(t, w, p.Floor, p.Anchor[0], p.Anchor[1])
 				prepareSharedAssistResident(w, resident)
+				if mmDoorRoute(p.ID) {
+					resident.char.Level = 80
+					resident.setEventDone(4)
+				} else if p.ID == mmQuarryFull {
+					resident.char.Level = 65
+					resident.setEventDone(4)
+				}
 				if _, err := w.LoadAIResidentScripts(library); err != nil {
 					t.Error(err)
 					return
@@ -172,7 +199,23 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 						t.Error("transport offered without a follow-up objective")
 					}
 				}
+				var trainee *Pet
+				if campScenery(p.ID) || fordScenery(p.ID) {
+					// The resident's receipt requires the breakthrough, even on
+					// direct assignment. Keep the panel arm as a walk without a pet.
+					trainee = w.petFromEnemy(w.game.Battle.Enemies[1479])
+					trainee.Owner, trainee.Level, trainee.LimitLevel = resident.char.ID, sceneryLevel(p.ID), sceneryLevel(p.ID)
+					if fordScenery(p.ID) {
+						// The default Lv30 resident can reclaim a Lv50 pet, but not a Lv55 one.
+						resident.char.Level = max(resident.char.Level, trainee.Level-20)
+					}
+					trainee.HP = w.petMaxHP(trainee)
+					resident.pets.Pets[2] = trainee
+				}
 				gold, items := resident.char.Gold, residentScriptItemCounts(resident)
+				if p.ID == mmDoorFull {
+					items[19688] += 3
+				}
 				profile := resident.aiActor
 				active := w.aiActors.activeScriptTrials
 				if reply := w.assignResidentScript(resident, p.ID); profile.resident.script == nil {
@@ -204,6 +247,12 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 						}
 						resumes++
 					}
+				}
+				if trainee != nil && (resident.pets.Pets[2] != trainee || trainee.LimitLevel != min(sceneryLevel(p.ID)+5, 79)) {
+					t.Error("resident arrived without the original MM breakthrough")
+				}
+				if p.ID == mmPool && !profile.resident.scriptExperience[p.ID].Useful {
+					t.Error("pool breakthrough not recorded")
 				}
 				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
 					t.Errorf("unexpected resident cost: gold delta %d", resident.char.Gold-gold)

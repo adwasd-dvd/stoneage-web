@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -292,6 +293,17 @@ func TestResidentTrainingTransportSavesAbuTravel(t *testing.T) {
 }
 
 func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
+	checkWaitingResidentUsesSharedTrainingStop(t, false, false)
+}
+func TestResidentGateHoldUsesSharedTrainingStop(t *testing.T) {
+	checkWaitingResidentUsesSharedTrainingStop(t, true, false)
+}
+func TestResidentGateRestoresAdultRiteBeforeTrainingTransport(t *testing.T) {
+	checkWaitingResidentUsesSharedTrainingStop(t, true, true)
+}
+
+func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held, checkpoint bool) {
+	t.Helper()
 	w, _, game := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		w.rnd = rand.New(rand.NewPCG(61, 13))
@@ -332,7 +344,32 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 			t.Fatal("an under-level resident was sent to the Monda stop")
 		}
 		e.char.Level = 78
-		w.stepResidentGateLayover(e)
+		started := now
+		step := func() { w.stepResidentGateLayover(e) }
+		if held {
+			for range residentGateBounceMaxShift + 1 {
+				r.training.noteResidentGateReturn(e, now)
+			}
+			if !r.training.gateRecheck.Equal(now.Add(12 * time.Minute)) {
+				t.Error("expected maximum gate hold")
+				return
+			}
+			if checkpoint {
+				quest := &activities.Script{ID: "test-native-rite", Title: "成人礼", Code: [][]string{{"activity", "adult-rite"}}}
+				w.aiActors.scripts = map[string]*activities.Script{quest.ID: quest}
+				w.startResidentScript(e, quest)
+				e = pauseByRoster(w, e)
+				if r.scriptCheckpoint == nil || r.scriptCheckpoint.Resident.ActivityID != "adult-rite" {
+					t.Fatal("missing native rite checkpoint")
+				}
+				if reason, wait := w.residentCheckpointProblem(e, r.scriptCheckpoint); wait || reason != "" {
+					t.Fatalf("rite not resumable at the village: %s", reason)
+				}
+				w.aiActors.activeScriptTrials = 6
+			}
+			step = func() { w.stepAIResident(e) }
+		}
+		step()
 		if e.floor != fishingVillage || r.training.gateTransport.floor != 0 {
 			t.Fatal("a new wait diverted directly to the fallback transport")
 		}
@@ -340,7 +377,7 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 		e.inv[data.EquipSlots] = w.newItem(game.Items[2517])
 		for range 4 {
 			now = now.Add(45 * time.Second)
-			w.stepResidentGateLayover(e)
+			step()
 			if e.floor != fishingVillage || r.training.gateTransport.floor != 0 {
 				t.Fatal("a resident carrying return-restricted items used the training transport")
 			}
@@ -354,7 +391,15 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
-			w.stepResidentGateLayover(e)
+			step()
+		}
+		if checkpoint {
+			w.aiActors.activeScriptTrials = 5
+			step()
+			if r.script == nil || r.script.resumed == nil || r.script.activityID != "adult-rite" {
+				t.Errorf("failed to resume the actual rite when capacity returned on map %d", e.floor)
+			}
+			return
 		}
 		if e.floor != 60300 || r.training.gateLayover || e.char.Gold != 3000 {
 			t.Fatalf("waiting resident did not take the native Monda stop, floor %d, goal %q", e.floor, profile.goal)
@@ -368,6 +413,7 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 				w.aiBattleCommands(e)
 				w.tryResolve(e.fight.room)
 			} else if e.char.Exp > before || e.char.Level > 78 {
+				t.Logf("settled at floor %d after %s", e.floor, now.Sub(started))
 				return
 			} else {
 				w.travelAIResident(e)
@@ -376,6 +422,9 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 		t.Fatalf("resident did not settle experience at the shared training stop: floor=%d goal=%q assigned=%t",
 			e.floor, profile.goal, r.training.assigned)
 	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
 }
 
 func TestResidentSharedTrainingStopKeepsNativeDestinationRequirements(t *testing.T) {
@@ -760,7 +809,7 @@ func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
 	id := int(c.ID)
 	w.Do(func() {
 		e := w.players[id]
-		stop := w.trainingCampaignStop(e)
+		stop := w.trainingCampaignStop(e, residentTrainingDestination{campaign: true})
 		w.placeOnFloor(e, stop.floor, stop.x, stop.y, e.dir)
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
@@ -916,10 +965,32 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 	w.now = func() time.Time { return now }
 	defer func() { w.now = clock }()
 	var village, sale time.Duration
+	var trio *playerAssistTraining
+	var original trainingPair
+	var matchedTurns int
 	for elapsed := time.Second; elapsed <= 8*time.Minute; elapsed += time.Second {
 		now = start.Add(elapsed)
 		e.stepTokens = 2
 		gold := e.char.Gold
+		// The ride fixture suppresses wild encounters. Restore them only once
+		// the resident has independently selected a post-sale trio session.
+		run := e.soloTraining()
+		if sale > 0 && trio == nil && run != nil && run.destination.trio {
+			trio, original = run, run.pair
+			if original.ride == nil || original.battle == nil || original.ride == original.battle || w.selectedTrainingPair(e) != original {
+				t.Fatal("invalid original trio after sale")
+			}
+			e.noenemy = 0
+		}
+		ft := e.fight
+		matched := trio != nil && run == trio && trio.pair == original && w.selectedTrainingPair(e) == original &&
+			ft != nil && ft.room.practiceArea != nil && trio.area != 0 && ft.room.practiceArea.Index == trio.area &&
+			ft.b.F[ft.slot].Ride != nil && w.petAt(e, ft.pet) == original.battle && ft.b.F[ft.slot+5] != nil
+		var wins int
+		if matched {
+			matchedTurns++
+			wins = trio.wins
+		}
 		w.tickAIActors()
 		w.tickConfiguredFieldRecovery()
 		w.tickPlayerAssistTasks()
@@ -933,6 +1004,12 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 				t.Errorf("village=%v sale=%v free=%d", village, sale, free)
 			}
 			t.Logf("return=%v village to sale=%v sale at=%v free=%d", village, sale-village, sale, free)
+		}
+		// A qualifying win must settle during this tick with the original
+		// mount and battle pet. A goal label or arrival alone is insufficient.
+		if matched && e.fight == nil && trio.wins == wins+1 {
+			t.Logf("trio win after sale in %v area=%d xp=%v", elapsed-sale, trio.area, trio.session.xp)
+			return
 		}
 		// An autonomous resident can choose local pet practice after selling.
 		// Verify the assigned battle pet in the field, not just the goal label.
@@ -956,6 +1033,9 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 	if sale == 0 {
 		t.Errorf("no sale in 8m, village=%v floor=%d goal=%s", village, e.floor, p.goal)
 		return
+	}
+	if trio != nil {
+		t.Logf("trio area=%d matched ticks=%d wins=%d xp=%v escapes=%d losses=%d fighting=%v original pair=%v", trio.area, matchedTurns, trio.wins, trio.session.xp, trio.session.escapes, trio.session.losses, e.fight != nil, w.selectedTrainingPair(e) == original)
 	}
 	t.Errorf("neither reboarding nor local training within %v after sale, floor=%d goal=%s", 8*time.Minute-sale, e.floor, p.goal)
 }

@@ -34,6 +34,7 @@ type residentStallKey struct {
 }
 
 type residentStall struct {
+	waitReceipt     *residentWaitReceipt // only on the copy sent for a wait review
 	key             residentStallKey
 	x, y, level, xp int
 	attempts        [residentStallAttempts]residentStallAttempt
@@ -282,7 +283,13 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 		}
 	}
 
-	if campaign, ok := w.playerTrainingDestination(trainingCampaignID); ok {
+	id := trainingCampaignID
+	if e.char.Level >= MaxLevel {
+		id = petTrainingID
+	} else if w.residentPairPractice(e) {
+		id = trioTrainingID
+	}
+	if campaign, ok := w.playerTrainingDestination(id); ok {
 		entry := w.playerTrainingEntry(e, campaign)
 		facts.AssistChecks = append(facts.AssistChecks, proto.AssistScript{
 			ID: entry.ID, Title: entry.Title, Purpose: entry.Purpose, Reason: entry.Reason, Ticket: entry.Ticket,

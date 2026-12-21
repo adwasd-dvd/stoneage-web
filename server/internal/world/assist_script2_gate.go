@@ -64,7 +64,7 @@ func (w *World) script2Gate(code [][]string, floor int, from activities.Point, g
 // In the original data MONEY:-1 with an unpriced PayMsg is refusal only.
 // ArgField matches substrings, including in dialogue, so reject action keys
 // anywhere in the argument rather than trusting field-name prefixes.
-func script2FreeGate(arg string, gates []string) bool {
+func assistGateWithoutCostsOrActions(arg string) bool {
 	for _, key := range []string{"NEWWARPMAN", "warp_msg", "NPCPOINT", "PROFESSION", "AddGold", "DelGold", "AddItem", "DelItem", "AddPet", "DelPet", "EvEnd", "EvNow", "Event_End", "Event_Now", "EvClr", "TOXICATION"} {
 		if strings.Contains(arg, key) {
 			return false
@@ -80,6 +80,14 @@ func script2FreeGate(arg string, gates []string) bool {
 	if priced && money != "-1" || hasPay && (!priced || strings.Contains(pay, "%8d")) {
 		return false
 	}
+	return true
+}
+
+func script2FreeGate(arg string, gates []string) bool {
+	if !assistGateWithoutCostsOrActions(arg) {
+		return false
+	}
+	free, _ := data.ArgField(arg, "FREE")
 	if free == "ALLFREE" {
 		return true
 	}

@@ -72,11 +72,18 @@ func residentSupplyReserve(def *data.ItemDef) int {
 }
 
 func (w *World) residentOverflowSlot(e *entity, onlyVanishing bool) int {
+	return w.residentOverflowMatching(e, onlyVanishing, nil)
+}
+
+func (w *World) residentOverflowMatching(e *entity, onlyVanishing bool, eligible func(int) bool) int {
 	seen := map[int]int{}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
 		def := w.itemDef(item)
-		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop {
+		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop || eligible != nil && !eligible(item.ID) {
+			continue
+		}
+		if w.protectedPersonalMaterial(e, slot) {
 			continue
 		}
 		if reserve := residentSupplyReserve(def); reserve > 0 {
@@ -138,10 +145,10 @@ func (o residentShopOffer) cashValue(shortfall int) int {
 	return o.total
 }
 
-func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
+func (w *World) residentTownItemSale(e *entity, whole bool) (residentShopOffer, aiWaypoint) {
 	r := e.aiActor.resident
 	c, side := r.circuit, r.doorOffset
-	best, door := w.residentMeatOffer(e, c.marketFloor, false), c.enterMarket[side]
+	best, door := w.residentSupplyOffer(e, c.marketFloor, false, whole), c.enterMarket[side]
 	shortfall := w.residentCashShortfall(e)
 	for _, entry := range []aiWaypoint{c.enterGearShop, c.enterAccessoryShop} {
 		if offer := w.residentGearOffer(e, entry.exitFloor, false); offer.total > best.cashValue(shortfall) {
@@ -155,6 +162,14 @@ func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) 
 			best, door = offer, entry
 		}
 	}
+	return best, door
+}
+
+func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
+	best, door := w.residentTownItemSale(e, false)
+	r := e.aiActor.resident
+	c, side := r.circuit, r.doorOffset
+	shortfall := w.residentCashShortfall(e)
 	slot := w.residentSalePetSlot(e)
 	if shop := w.residentPetBuyer(e, c.petShopFloor, slot, false); shop != nil {
 		if price := w.petSellCost(e, shop, e.pets.Pets[slot]); price > best.cashValue(shortfall) {
@@ -241,7 +256,28 @@ func (w *World) stepResidentTreatmentSale(e *entity) bool {
 	return true
 }
 
+// A partial fare is not an emergency. Keep the ordinary ration reserve
+// even when the general market would allow a last-slot or cash exception.
+func (w *World) wholeSurplusRation(e *entity, offer residentShopOffer) bool {
+	if offer.shop == nil || offer.total <= 0 || offer.count != e.inv[offer.slot].count() ||
+		!residentMeat(w.itemDef(e.inv[offer.slot])) {
+		return false
+	}
+	stock := 0
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		it := e.inv[slot]
+		if it != nil && !it.QuestReward && !it.Merged && !w.protectedPersonalMaterial(e, slot) && residentMeat(w.itemDef(it)) {
+			stock += it.count()
+		}
+	}
+	return stock-offer.count >= residentMeatReserve
+}
+
 func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentShopOffer {
+	return w.residentSupplyOffer(e, floor, nearby, false)
+}
+
+func (w *World) residentSupplyOffer(e *entity, floor int, nearby, whole bool) residentShopOffer {
 	stock, supply := 0, map[int]int{}
 	shortfall := w.residentCashShortfall(e)
 	meatReserve := w.residentMarketRationReserve(e, shortfall)
@@ -257,7 +293,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
-		if item == nil || item.QuestReward || item.Merged {
+		if item == nil || item.QuestReward || item.Merged || w.protectedPersonalMaterial(e, slot) {
 			continue
 		}
 		def := w.itemDef(item)
@@ -268,8 +304,18 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 			supply[def.ID] += item.count()
 		}
 	}
+	var keep [data.ItemSlots]int
+	if stock > residentMeatReserve && shortfall <= 0 && w.freeBagSlots(e) >= 8 && floor == e.aiActor.resident.circuit.marketFloor {
+		if pet := w.campSupplyPet(e, true); pet != nil {
+			_, _, keep = w.campRationStock(e, pet)
+		}
+	}
 	var best residentShopOffer
-	if stock <= meatReserve && len(supply) == 0 {
+	spaceSlot := -1
+	if meatReserve == residentMeatReserve && floor == e.aiActor.resident.circuit.marketFloor {
+		spaceSlot = w.marketSpaceRation(e, stock)
+	}
+	if stock <= meatReserve && len(supply) == 0 && spaceSlot < 0 {
 		return best
 	}
 	for _, n := range w.floors[floor] {
@@ -286,7 +332,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 			item := e.inv[slot]
 			def := w.itemDef(item)
-			if item == nil || item.QuestReward || item.Merged || def == nil {
+			if item == nil || item.QuestReward || item.Merged || w.protectedPersonalMaterial(e, slot) || def == nil {
 				continue
 			}
 			reserve := residentSupplyReserve(def)
@@ -294,6 +340,9 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 			meat := residentMeat(def)
 			if meat {
 				excess = stock - meatReserve
+				if slot == spaceSlot {
+					excess = 1
+				}
 			}
 			emergency := excess <= 0 && treatmentShortfall > 0 && trainingMaterialBuyback(def) > 0
 			sellOneCure := emergencyDannaSale && excess == 0 && reserve >= 4 &&
@@ -319,11 +368,11 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 			if sellOneCure && price >= shortfall {
 				excess = 1
 			}
-			count := min(item.count(), excess, (maxGold(e.char.Trans)-1-e.char.Gold)/price)
+			count := min(item.count()-keep[slot], excess, (maxGold(e.char.Trans)-1-e.char.Gold)/price)
 			if meat && meatReserve < residentMeatReserve {
 				count = min(count, max(stock-residentMeatReserve, (shortfall+price-1)/price))
 			}
-			if count <= 0 {
+			if count <= 0 || whole && count != item.count() {
 				continue
 			}
 			total := count * price
@@ -374,8 +423,27 @@ func (w *World) residentMarketRationReserve(e *entity, shortfall int) int {
 	return 2
 }
 
+// Prefer a whole stack at the counter too. A partial sale can consume
+// the entire surplus and leave no free slot for the interrupted task.
+func (w *World) residentCounterSupply(e *entity, nearby bool) residentShopOffer {
+	if w.freeBagSlots(e) < 3 && e.floor == e.aiActor.resident.circuit.marketFloor && !w.residentCashSaleTrip(e) {
+		whole := w.residentSupplyOffer(e, e.floor, nearby, true)
+		if whole.shop != nil {
+			return whole
+		}
+	}
+	return w.residentMeatOffer(e, e.floor, nearby)
+}
+
 func (w *World) sellResidentMeat(e *entity) bool {
-	offer := w.residentMeatOffer(e, e.floor, true)
+	return w.sellResidentSupplyOffer(e, w.residentMeatOffer(e, e.floor, true))
+}
+
+func (w *World) sellResidentHomeSupply(e *entity) bool {
+	return w.sellResidentSupplyOffer(e, w.residentCounterSupply(e, true))
+}
+
+func (w *World) sellResidentSupplyOffer(e *entity, offer residentShopOffer) bool {
 	if offer.shop == nil {
 		return false
 	}
@@ -431,6 +499,10 @@ func (w *World) residentSupplyRecoveryPoints(e *entity, shortfallBefore, proceed
 // A resident only sells a low-level duplicate it owns and keeps its
 // starter, the stronger copy and every assigned or special pet.
 func (w *World) residentSalePetSlot(e *entity) int {
+	// A trip to retrieve a follower must never fall back to a sale.
+	if e.pets.Following != nil {
+		return -1
+	}
 	for i := 1; i < len(e.pets.Pets); i++ {
 		p := e.pets.Pets[i]
 		if p == nil || p.CommissionID != 0 || p.Owner != e.char.ID || p.FreeName != "" || p.Level > 5 || p.GetLevel > 5 ||
@@ -581,6 +653,9 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 	if w.residentCommissionCaptureTarget(e, player) == target {
 		ft.babyCaptureAttempts++
 		return &battle.Command{Kind: battle.Capture, Target: target}
+	}
+	if w.reserveMilestonePetSlot(e) {
+		return nil
 	}
 	if replacing && e.pets.freeCount() == 1 && w.now().Before(r.nextBackupStorage) &&
 		(enemy.Level < residentBackupMinLevel(e.char.Level, true) || enemy.Level > e.char.Level) {

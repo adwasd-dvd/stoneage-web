@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"testing"
 
 	"sa/server/internal/battle"
@@ -15,13 +16,15 @@ func TestBattleGoldSettlement(t *testing.T) {
 		trans      int
 		before     int
 		want       int
+		wantCapped int
 		pvp        bool
 		duelPoints bool
 		escaped    bool
 		knockedOut bool
 	}{
-		{name: "win without XP and with battle pet", reward: 35, before: 900, want: 935},
-		{name: "purse cap", reward: 35, trans: 2, before: 4_999_990, want: 5_000_000},
+		{name: "win without XP and with battle pet", reward: 100, before: 900, want: 1000},
+		{name: "purse cap", reward: 35, trans: 2, before: 4_999_990, want: 5_000_000, wantCapped: 25},
+		{name: "full purse", reward: 35, trans: 2, before: 5_000_000, want: 5_000_000, wantCapped: 35},
 		{name: "disabled", before: 900, want: 900},
 		{name: "escaped", reward: 35, before: 900, want: 900, escaped: true},
 		{name: "knocked out", reward: 35, before: 900, want: 900, knockedOut: true},
@@ -45,9 +48,12 @@ func TestBattleGoldSettlement(t *testing.T) {
 				if tc.duelPoints {
 					foe.DuelPoints = 1
 				}
-				w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+				w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 				room := e.fight.room
 				room.pvp = tc.pvp
+				room.practiceArea = &data.EncountArea{Index: 28}
+				train := &playerAssistTraining{area: room.practiceArea.Index, destination: residentTrainingDestination{campaign: true}}
+				e.assistTask = &playerAssistTask{training: train, state: "running"}
 				if f := room.b.F[0]; tc.knockedOut {
 					f.HP = 0
 				} else if tc.escaped {
@@ -57,6 +63,10 @@ func TestBattleGoldSettlement(t *testing.T) {
 					foe.HP = 0
 				}
 				w.resolveTurn(room)
+				e.assistTask = nil
+				if s := train.session; s.earned != tc.want-tc.before || s.capped != tc.wantCapped {
+					t.Errorf("training earned = %d, capped = %d, want %d, %d", s.earned, s.capped, tc.want-tc.before, tc.wantCapped)
+				}
 				if e.fight != nil || e.char.Gold != tc.want {
 					t.Errorf("battle finished = %t, stone coins = %d, want %d", e.fight == nil, e.char.Gold, tc.want)
 				}
@@ -74,4 +84,78 @@ func TestBattleGoldSettlement(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBattleGoldResidentLedger(t *testing.T) {
+	w, db, _ := setup(t)
+	var key string
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		key = e.aiActor.key
+		w.Rules.BattleGold = 100
+		e.char.Gold = maxGold(e.char.Trans) - 110
+		w.saveAIActor(e)
+		for _, gap := range []int{10, 0, 0} {
+			foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 10, MaxHP: 10}
+			w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+			foe.HP = 0
+			w.resolveTurn(e.fight.room)
+			if e.fight != nil || maxGold(e.char.Trans)-e.char.Gold != gap {
+				t.Errorf("after battle: gold = %d, want %d below cap", e.char.Gold, gap)
+				return
+			}
+		}
+	})
+	flushSaves(w)
+	raw, err := db.GetKV(t.Context(), key)
+	var saved aiActorSave
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Character.Gold != maxGold(saved.Character.Trans) {
+		t.Fatalf("saved balance = %d, err = %v", saved.Character.Gold, err)
+	}
+	var credits []int
+	for _, event := range saved.History {
+		if event.Kind == "石币流水" && event.Text == "战斗奖励" {
+			credits = append(credits, event.GoldDelta)
+		}
+	}
+	if len(credits) != 2 || credits[0] != 100 || credits[1] != 10 {
+		t.Fatalf("battle credits = %v, want [100 10]", credits)
+	}
+}
+
+func TestBattleGoldResidentMixedAndDeferred(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		w.Rules.BattleGold = 100
+		w.saveAIActor(e)
+		win := func() {
+			foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 10, MaxHP: 10}
+			w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+			foe.HP = 0
+			w.resolveTurn(e.fight.room)
+		}
+		before := e.char.Gold
+		e.char.Gold -= 5
+		win()
+		if e.aiActor.char.Gold != before+95 {
+			t.Fatal("missing mixed settlement")
+		}
+		e.savingFollowTalk = true
+		win()
+		e.savingFollowTalk = false
+		if e.residentGoldReason != "" || e.aiActor.char.Gold != before+95 {
+			t.Fatal("deferred save kept a battle label or saved early")
+		}
+		e.char.Gold -= 10
+		w.saveAIActor(e)
+		if e.aiActor.char.Gold != before+185 {
+			t.Fatal("incorrect deferred balance")
+		}
+		for _, ev := range e.aiActor.history {
+			if ev.Kind == "石币流水" && ev.Text == "战斗奖励" {
+				t.Error("mixed income counted as a pure battle reward")
+			}
+		}
+	})
 }

@@ -561,7 +561,12 @@ NET_GOLD = re.compile(r"净收益\s*([+-]?[\d,]+)\s*石币")
 # Match only game-generated milestones. Generic summons, help and companion
 # scoring can also be triggered by other residents. Never copy peer or chat text.
 HUMAN_MILESTONES = {
+    ("真人合作", "应真人召集，在论坛发帖求助回复药"): "aid_requested",
+    ("真人合作", "真人队长的购药支援已到账"): "aid_funded",
+    ("真人合作", "收到真人队长支援后买到回复药"): "aid_stocked",
+    ("真人合作", "带着回复药加入真人队长的队伍"): "aid_joined",
     ("组队", "响应玩家邀请，加入练级队"): "joined",
+    **{("组队", f"响应真人第 {tier} 级召集并在渔村入队"): "joined" for tier in range(1, 5)},
     ("学习", "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"): "learned",
     ("陪练回队", "原真人在等待期内再次召集，同一陪练回来会合"): "returned",
 }
@@ -891,15 +896,17 @@ def resident_financial_interactions(path, residents):
 # bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
 BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
-    ("experience", "任务攻略", "居民补给后在原任务中验证过的步骤。采用前请核对脚本版本、地点、身上道具、背包与商店报价。"),
-    ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
-    ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
-    ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
-    ("chat", "闲聊", "日常交流（居民暂未发帖）"),
+    ("experience", "任务攻略", "这里只记录居民在原步骤使用补给道具后的背包变化。独立确认指历史记录，重载后需重新复验。"
+     "仅凭这些记录无法判断模型是否采用攻略、任务是否推进。请先确认版本、地点和当前报价。"),
+    ("trade", "交易公告板", "整组标价，仅供查询。请在游戏内交易，库存和价格以实际摊位为准。"),
+    ("team", "组队", "成队时的地点、人数和等级。这里仅记录当时的队伍，无法确认当前是否仍在组队。"),
+    ("help", "求助", "居民遇到任务卡点、挑战首领或缺药时的求助。独立实测只说明另一位居民通过了同一步。"),
+    ("chat", "闲聊", "居民的练宠记录与任务筹款实测"),
 )
 BBS_RESULTS = {"good": ("效果相符", "mint"), "poor": ("效果偏低", "gold"), "fail": ("没有成功", "red")}
 BBS_FRESH = 6 * 3600  # residents stop reading a post after this (residentBBSFresh)
 BBS_PAGE = 60
+BBS_RING = 120  # residentBBSRing in ai_resident_bbs.go
 
 
 def bbs_number(value, digits=0):
@@ -923,16 +930,57 @@ def bbs_int(value):
         return 0
 
 
+def bbs_positive_rate(value):
+    return type(value) in (float, int) and 0 < value < 1e15
+
+
+def bbs_xp_text(row):
+    paid = bbs_number(row.get("xpPerMinute"), 1).removesuffix(".0")
+    base = row.get("baseXPPerMinute")
+    if not bbs_positive_rate(base):
+        return f"每分钟实得 {paid} 经验（缺基础记录，未验证）"
+    reference = bbs_number(base, 1).removesuffix(".0")
+    return f"每分钟基础 {reference} 经验，实得 {paid}"
+
+
 def bbs_training_post(post, training, now):
     level = (f"Lv{training.get('levelMin')}" if training.get("levelMin") == training.get("levelMax")
              else f"Lv{training.get('levelMin')}–{training.get('levelMax')}")
     party = int(training.get("party") or 1)
     facts = [
-        f"每分钟约 {bbs_number(training.get('xpPerMinute'))} 经验",
+        bbs_xp_text(training),
         f"{bbs_number(training.get('battles'))} 场战斗、{bbs_number(training.get('minutes'))} 分钟",
         "单人" if party <= 1 else f"{party} 人组队",
         f"宠物倒下 {training['petDowns']} 次" if training.get("petDowns") else "宠物没有倒下",
     ]
+    if bbs_positive_rate(training.get("baseXPPerMinute")):
+        facts.append("比较地点看基础经验，实得受服务器倍率、道具和装备影响")
+        # Only explain measured differences. Never infer a specific item or
+        # change the game's adoption result from these display thresholds.
+        base, paid = training["baseXPPerMinute"], training.get("xpPerMinute")
+        rows = post.get("adoptions")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or row.get("result") != "good":
+                continue
+            other, actual = row.get("baseXPPerMinute"), row.get("xpPerMinute")
+            if not all(bbs_positive_rate(v) for v in (other, actual, paid)):
+                continue
+            if min(base, other) >= 0.8 * max(base, other) and max(paid, actual) >= 2 * min(paid, actual):
+                facts.append("有居民复验时基础收益接近，实得却相差至少两倍。请先核对经验倍率、道具和装备。")
+                break
+    checked = 0
+    pace = training.get("pace")
+    if type(pace) is int and 0 < pace < 10000:
+        facts.append("常速练级" if pace == 1 else f"练级速度 {pace} 倍")
+        checks, readers = post.get("crossChecks"), post.get("readers")
+        if isinstance(checks, dict) and bbs_positive_rate(training.get("baseXPPerMinute")):
+            rates = [v for k, v in checks.items() if k != post.get("author")
+                     and not (isinstance(readers, dict) and k in readers)]
+            similar, lower, higher = (rates.count(k) for k in ("close", "lower", "higher"))
+            checked = similar + lower + higher
+            if checked:
+                facts.append(f"顺路复验（不计采信） · 基础经验在原帖一半到两倍之间 {similar} 人，"
+                             f"低于一半 {lower} 人，高于两倍 {higher} 人")
     monsters = [str(name) for name in training.get("monsters") or [] if name]
     if monsters:
         facts.append("遇到 " + "、".join(monsters[:3]))
@@ -940,7 +988,7 @@ def bbs_training_post(post, training, now):
         facts.append(f"其中 {bbs_int(training.get('fieldRuns'))} 段是练级窗口外的野外连续战斗")
     return {
         "title": f"{training.get('floorName') or '未知地图'} ({training.get('x')},{training.get('y')}) · {level}",
-        "facts": facts,
+        "facts": facts, "checked": checked,
         "stale": now - bbs_int(post.get("created")) >= BBS_FRESH,
     }
 
@@ -954,6 +1002,39 @@ BBS_EVENT_TITLES = {
 }
 
 
+def bbs_trade(post, event, now):
+    """Expose only public lot details. A deadline alone is no proof of availability."""
+    state, until, created = event.get("stallState"), event.get("until"), post.get("created")
+    if state not in ("open", "closed", "sold"):
+        return None  # Older announcements do not track sales.
+    lots = event.get("items")
+    if (type(post.get("v")) is not int or post["v"] != 1 or type(created) is not int or not 0 < created <= now
+            or type(until) is not int or not created < until < 1 << 40
+            or not isinstance(lots, list) or not lots
+            or not isinstance(event.get("floorName"), str)
+            or any(type(event.get(k)) is not int or not 0 <= event[k] < 1 << 31 for k in ("floor", "x", "y"))
+            or type(event.get("advertised", False)) is not bool):
+        raise ValueError("invalid stall")
+    items = []
+    for lot in lots:
+        if not isinstance(lot, dict):
+            raise ValueError("invalid lot")
+        item = bbs_tagged_fields(lot, ("name", "quantity", "price", "pet", "sold"))
+        if (not isinstance(item.get("name"), str) or not item["name"].strip()
+                or any(type(item.get(k)) is not int or not 0 < item[k] < 1 << 31 for k in ("price", "quantity"))
+                or any(type(item.get(k, False)) is not bool for k in ("pet", "sold"))
+                or (item.get("pet") and item["quantity"] != 1)):
+            raise ValueError("invalid lot details")
+        items.append(item)
+    if (state == "sold") != all(item.get("sold") for item in items):
+        raise ValueError("inconsistent sale result")
+    if state == "open" and until <= now:
+        state = "expired"
+    return {"state": state, "advertised": event.get("advertised", False), "until": until,
+            "place": event["floorName"] or f"地图 {event['floor']}", "x": event["x"], "y": event["y"],
+            "items": items}
+
+
 def bbs_event_post(post, event, now):
     """A help, team or trade post (#651): what the resident did, in Chinese."""
     kind = event.get("kind")
@@ -964,13 +1045,51 @@ def bbs_event_post(post, event, now):
     if kind in ("pair", "assembly"):
         low, high = bbs_int(event.get("levelMin")), bbs_int(event.get("levelMax"))
         facts.append(f"队员 Lv{low}" if low == high else f"队员 Lv{low}–{high}")
+    if kind == "supplies" and post.get("board") == "help":
+        stage = event.get("aid", "")
+        closed = event.get("aidClosed", False)
+        until = event.get("until")
+        # Only a valid ResidentBBSEvent deadline can invite a new transfer.
+        valid_until = type(until) is int and 0 < until < 1 << 63
+        if stage == "joined":
+            status, text = "已带药入队", "收到队长支援后，买到回复药并回到队伍。"
+        elif stage == "stocked":
+            status, text = "已买到回复药", "已收到支援并买到药，还没有带药入队的记录。"
+        elif stage == "funded":
+            status, text = "已收到支援", "队长的支援已到账，还没有购药记录。"
+        elif closed is True or (valid_until and until <= now):
+            status, text = "求助已结束", "没有确认支援结果。"
+        elif not valid_until or closed is not False or stage != "":
+            status, text = "求助状态未知", "求助记录不完整，无法确认是否仍需支援。"
+        else:
+            status, text = "等待支援", "招募队长可以从辅助的队伍页确认支援。"
+        return {"title": f"{place} · 回复药补给求助", "facts": facts,
+                "stale": status != "等待支援", "event": True,
+                "aidStatus": status, "summary": text}
+    if kind == "stall" and post.get("board") == "trade":
+        stall = bbs_trade(post, event, now)
+        if stall:
+            status = {"open": "在售", "closed": "已收摊", "sold": "已售罄", "expired": "公告已过期"}
+            return {"title": f"{place} · {what}", "facts": facts, "event": True, "summary": "",
+                    "recordStatus": status[stall["state"]], "stale": stall["state"] != "open", "stall": stall}
     items = event.get("items")
     for item in (items if isinstance(items, list) else [])[:5]:
         if isinstance(item, dict) and item.get("name"):
             facts.append(f"{'宠物 ' if item.get('pet') is True else ''}{item['name']} {bbs_number(item.get('price'))} 石币")
-    until = bbs_int(event.get("until"))
-    return {"title": f"{place} · {what}", "facts": facts, "stale": bool(until) and until < now,
-            "summary": "", "event": True}
+    until = event.get("until")
+    valid = type(until) is int and bbs_int(post.get("created")) < until < 1 << 63
+    stale = valid and until <= now
+    status = "活动记录"
+    if kind in ("pair", "assembly"):
+        status = "成队记录"
+    elif kind == "stall":
+        status = ("公告已过期" if stale else "报价公示中") if valid else "摆摊记录"
+        if post.get("board") == "trade":
+            status, stale = "历史报价", True
+    elif kind == "boss_help":
+        status = ("求助已结束" if stale else "征集援手") if valid else "求助记录"
+    return {"title": f"{place} · {what}", "facts": facts, "stale": stale,
+            "recordStatus": status, "summary": "", "event": True}
 
 
 def bbs_adoption(row):
@@ -978,7 +1097,7 @@ def bbs_adoption(row):
     return {
         "reader": str(row.get("readerName") or "某居民"), "at": bbs_int(row.get("at")),
         "result": label, "color": color,
-        "text": (f"Lv{row.get('level')} 去试，每分钟约 {bbs_number(row.get('xpPerMinute'))} 经验，"
+        "text": (f"Lv{row.get('level')} 去试，{bbs_xp_text(row)}，"
                  f"{bbs_number(row.get('battles'))} 场" + (f"，宠物倒下 {row['petDowns']} 次" if row.get("petDowns") else "")),
     }
 
@@ -991,38 +1110,243 @@ def bbs_experience_post(post, now):
     key = exp["key"]
     revision = key.get("revision")
     revision = revision[:12] if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision) else "未知"
-    good, fail = (max(0, bbs_int(post.get(field))) for field in ("succeeded", "failed"))
-    created = bbs_int(post.get("created"))
-    stale = now - created >= BBS_FRESH or created > now or key.get("version") != 1 or revision == "未知"
+    # A witness reports the inventory delta at useitem. This includes
+    # the first report and does not identify who followed a forum tip.
+    # Coercion can invent witnesses or hide counterexamples. Skip the
+    # malformed post before pagination and aggregation.
+    consumed, unchanged = post.get("succeeded", 0), post.get("failed", 0)
+    # The engine caps witnesses at residentBBSRing. Reload preserves
+    # independent floors and overflow can add one non-consumption even
+    # with a full set of successes, so never cap the sum.
+    if any(type(n) is not int or not 0 <= n <= BBS_RING for n in (consumed, unchanged)):
+        raise ValueError("invalid experience counts")
+    # ResidentBBSPost.Created is an integer Unix timestamp. A coerced
+    # timestamp could make an invalid guide look fresh and sort it first.
+    created = post.get("created")
+    if type(created) is not int or not 0 < created <= now:
+        created = 0
+    # supplyExperienceAt records a one-based step, a zero-based level band
+    # and exactly one item in v1. Keep historical observations for invalid keys.
+    def condition(field, minimum, maximum=(1 << 63) - 1):
+        value = key.get(field)
+        return value if type(value) is int and minimum <= value <= maximum else None
+
+    step = condition("step", 1)
+    count = condition("count", 1, 1)
+    band = condition("levelBand", 0)
+    # Names alone cannot distinguish maps or items with identical labels.
+    # Check the serialized Go ints here, leaving catalog lookup to the engine.
+    ids_valid = all(condition(field, -(1 << 63)) is not None for field in ("floor", "shopFloor", "item"))
+    # Never stringify nested fields from an anonymous post.
+    def guide_text(value):
+        return value if isinstance(value, str) and value.strip() else None
+
+    # Match the v1 cost range checked by game_knowledge.go before sharing a quote.
+    low, high = exp.get("minCost"), exp.get("maxCost")
+    cost_valid = type(low) is int and type(high) is int and 0 <= low <= high <= 10_000
+    program = guide_text(key.get("program"))
+    version = key.get("version")
+    stale = (not created or now - created >= BBS_FRESH or
+             type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
-    elif fail >= 2:
-        status = "多次复验失败"
-    elif exp.get("reliable") is True and good >= 2:
-        status = "两名以上居民独立验证"
-    elif good == 1 and fail == 0:
-        status = "单次实绩，待独立复验"
+    elif not ids_valid or not cost_valid or None in (program, step, count, band):
+        stale = True
+        status = "攻略适用条件不完整，暂不采信"
+    elif unchanged >= 2:
+        status = "多条记录显示数量未减少，暂不采信"
+    elif unchanged and consumed:
+        status = "有不同结果，请核对条件"
+    elif unchanged or not consumed:
+        status = "尚未确认消耗"
+    elif exp.get("reliable") is True and consumed >= 2:
+        status = "至少两名居民曾独立确认道具消耗"
+    elif consumed == 1:
+        status = "一次消耗记录，待复验"
     else:
-        status = "需要重新核对"
-    minimum = 5 * max(0, bbs_int(key.get("levelBand"))) + 1
+        status = "待独立复验"
+    step_text = f"第 {step} 步" if step is not None else "步号未知"
+    levels = f"{5 * band + 1}–{5 * band + 5}" if band is not None else "未知"
+    facts = [
+        f"脚本 {program or '未知'} {step_text} · 版本 {revision}",
+        f"{guide_text(exp.get('floorName')) or '未知地图'} · 样本等级 {levels}",
+        f"在 {guide_text(exp.get('shopFloorName')) or '对应地图'} 的原生商店补给后，用于原任务",
+    ]
+    if ids_valid:
+        facts.append(f"编号：任务地图 {key['floor']}、商店地图 {key['shopFloor']}、道具 {key['item']}")
+    if cost_valid:
+        facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
+        if low < high:
+            facts.append("历史成交价不一，购买前请核对柜台报价")
+    # addLedgerSupplyEvidence withholds PriorStep on either warning.
+    # A price range cannot match any single current quote at both ends.
+    if not stale and (unchanged or (consumed and low < high)):
+        facts.append("台账规划只把这条攻略作为提醒，不作为补给推荐")
+        if unchanged:
+            facts.append("仅凭数量未减少无法判断任务成败")
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
-        "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{bbs_int(key.get('count'))}",
-        "facts": [
-            f"脚本 {key.get('program') or '未知'} 第 {bbs_int(key.get('step'))} 步 · 版本 {revision}",
-            f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
-            f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
-            f"实测花费 {bbs_number(exp.get('minCost'))}–{bbs_number(exp.get('maxCost'))} 石币",
-        ],
-        "stale": stale, "event": False, "experienceStatus": status, "adopted": max(0, good + fail - 1),
-        "results": {"good": good, "poor": 0, "fail": fail},
-        "summary": f"原步骤推进 {good} 次，复验失败 {fail} 次", "adoptions": [],
+        "author": "匿名居民", "title": f"缺少 {guide_text(exp.get('itemName')) or '指定道具'} ×{count or '未知'}",
+        "facts": facts,
+        "stale": stale, "event": False, "experienceStatus": status, "adopted": 0,
+        "results": {"good": 0, "poor": 0, "fail": 0},
+        "supplyRecords": {"consumed": consumed, "unchanged": unchanged},
+        "summary": f"道具已消耗 {consumed} 条，使用后数量未减少 {unchanged} 条", "adoptions": [],
     }
 
 
+def bbs_event_fields(event):
+    # ResidentBBSEvent tags match regardless of case. Check every spelling
+    # before selecting a renderer, including a conflicting stall kind.
+    if not isinstance(event, dict):
+        return event
+    pairs = getattr(event, "pairs", event.items())
+    if any(k.casefold() in ("questhelp", "camp") or
+           (k.casefold() == "kind" and v in ("mountPractice", "quest_help_v1")) for k, v in pairs):
+        return bbs_tagged_fields(event, ("kind", "camp", "floorName", "target", "party", "questHelp", "until", "fare"))
+    if any(k.casefold() == "kind" and v == "supplies" for k, v in pairs):
+        return bbs_tagged_fields(event, ("kind", "aid", "aidClosed", "until", "floorName", "x", "y", "level"))
+    if any(k.casefold() == "kind" and v == "stall" for k, v in pairs):
+        return bbs_tagged_fields(event, ("kind", "stallState", "advertised", "until", "floorName",
+                                         "floor", "x", "y", "level", "items", "fare"))
+    return event
+
+
+def bbs_tagged_fields(obj, fields):
+    names = {field.casefold(): field for field in fields}
+    result = {}
+    for key, value in getattr(obj, "pairs", obj.items()):
+        name = names.get(key.casefold())
+        # Go folds one rune at a time, never a ligature into two letters.
+        if name is None or len(key) != len(name):
+            continue
+        if name in result:
+            raise ValueError("ambiguous forum field")
+        result[name] = value
+    return result
+
+
+def bbs_guide_fields(exp):
+    if not isinstance(exp, dict):
+        raise ValueError("malformed experience guide")
+    guide = bbs_tagged_fields(exp, ("key", "floorName", "shopFloorName", "itemName", "minCost", "maxCost", "reliable"))
+    if isinstance(guide.get("key"), dict):
+        guide["key"] = bbs_tagged_fields(guide["key"], (
+            "version", "revision", "program", "floor", "levelBand", "step", "item", "count", "shopFloor"))
+    return guide
+
+
+@lru_cache(maxsize=4)
+def bbs_quest_titles(path):
+    """Resolve the native title locally. Do not display the request's text."""
+    try:
+        return {r["ID"]: r["Title"] for r in json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(r, dict) and isinstance(r.get("ID"), str) and isinstance(r.get("Title"), str)}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def bbs_game_label(value, fallback):
+    # The forum protocol has no field for public free text.
+    return value if isinstance(value, str) and re.fullmatch(r"[一-鿿０-９0-9·（）]{1,24}", value) else fallback
+
+
+def bbs_observation(post, event, now):
+    kind, created = event.get("kind"), post.get("created")
+    if (type(post.get("v")) is not int or post["v"] != 1 or type(created) is not int or not 0 < created <= now
+            or post.get("training") is not None or post.get("experience") is not None or "fare" in event):
+        raise ValueError("malformed forum observation")
+    stale = now - created >= BBS_FRESH
+    if kind == "mountPractice":
+        if (post.get("board") != "chat" or not isinstance(event.get("camp"), dict) or "questHelp" in event
+                or type(event.get("party")) is not int or event["party"] != 1):
+            raise ValueError("malformed camp post")
+        camp = bbs_tagged_fields(event["camp"], ("species", "from", "to"))
+        start, end = camp.get("from"), camp.get("to")
+        if (type(camp.get("species")) is not int or camp["species"] <= 0 or type(start) is not int
+                or type(end) is not int or not 0 < start < 1000 or end != start + 1):
+            raise ValueError("malformed camp levels")
+        # Old posts have no separate pet name. Only take a short game label
+        # from the exact native format when both levels match the evidence.
+        suffix = f"从 Lv.{start} 升至 Lv.{end}，出发时可能已有经验"
+        target = event.get("target")
+        pet = bbs_game_label(target[:-len(suffix)], "宠物") if isinstance(target, str) and target.endswith(suffix) else "宠物"
+        title = bbs_game_label(event.get("floorName"), "野外") + " · 练宠见闻"
+        facts = [f"单人练宠，{pet}从 Lv.{start} 升至 Lv.{end}。"]
+        summary = "出发前可能已积累经验，本次升级无法推算练级速度。"
+        status = "历史记录" if stale else "单次实测"
+    elif kind == "quest_help_v1":
+        if post.get("board") != "help" or "camp" in event or not isinstance(event.get("questHelp"), dict):
+            raise ValueError("malformed quest request")
+        q = bbs_tagged_fields(event["questHelp"], ("quest", "reason", "need", "item", "proof", "witnessLevel", "resolved"))
+        quest, reason, need = q.get("quest"), q.get("reason"), q.get("need")
+        if (not isinstance(quest, str) or not re.fullmatch("[a-z0-9-]{1,64}", quest)
+                or type(need) is not int or not 1 <= need <= 45 or reason not in ("bag", "pet", "feather", "item")
+                or type(event.get("until")) is not int or not created < event["until"] <= created + BBS_FRESH
+                or type(q.get("resolved", False)) is not bool):
+            raise ValueError("malformed quest conditions")
+        stale = now >= event["until"]
+        titles = bbs_quest_titles(REPO / "server/internal/activities/flows.json")
+        title = titles.get(quest, "任务") + " · 卡关求助"
+        item = bbs_game_label(q.get("item"), "指定道具" if reason == "item" else "目的地")
+        requirement = {"bag": f"背包留出 {need} 格", "pet": f"随身宠物栏留出 {need} 格",
+                       "item": f"备好{item} ×{need}", "feather": f"备好飞往{item}的羽毛 ×{need}"}[reason]
+        facts = [f"卡在这一步，需要{requirement}。"]
+        level = q.get("witnessLevel")
+        witnessed = type(level) is int and 0 < level < 1000 and q.get("proof") == ("flight" if reason == "feather" else "pass")
+        summary = ""
+        if witnessed:
+            result = f"用羽毛飞往{item}并成功落地" if reason == "feather" else "满足条件后已通过同一步"
+            summary = f"Lv.{level} 居民独立实测，{result}。"
+        if q.get("resolved"):
+            status = "求助者已完成任务"
+        elif stale:
+            status = "求助已过期"
+        else:
+            status = "已有实测回复" if witnessed else "等待实测"
+    else:
+        raise ValueError("unrecognized observation")
+    return {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "author": "匿名居民",
+            "created": created, "title": title, "facts": facts, "summary": summary,
+            "experienceStatus": status, "stale": stale, "event": True, "adopted": 0, "adoptions": [],
+            "results": {"good": 0, "poor": 0, "fail": 0}, "support": 0, "oppose": 0, "points": 0, "score": ""}
+
+
 def bbs_view(post, now):
+    training, event = post.get("training"), bbs_event_fields(post.get("event"))
+    if isinstance(event, dict) and ("camp" in event or "questHelp" in event
+                                    or event.get("kind") in ("mountPractice", "quest_help_v1")):
+        return bbs_observation(post, event, now)
+    if isinstance(event, dict) and (event.get("kind") == "quest_fare_v1" or "fare" in event):
+        fare, title, created = event.get("fare"), event.get("target"), post.get("created")
+        if (post.get("board") != "chat" or post.get("v") != 1 or event.get("kind") != "quest_fare_v1"
+                or training is not None or post.get("experience") is not None or event.get("camp") is not None
+                or not isinstance(fare, dict) or not isinstance(title, str) or not title.strip()
+                or not isinstance(fare.get("quest"), str) or not fare["quest"]
+                or not isinstance(fare.get("revision"), str) or not re.fullmatch("[0-9a-f]{64}", fare["revision"])
+                or type(created) is not int or not 0 < created <= now):
+            raise ValueError("malformed fare report")
+        stale = now - created >= BBS_FRESH
+        return {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "author": "匿名居民",
+                "created": created, "title": f"{title} · 筹足路费后完成任务",
+                "facts": ["一名居民通过采猎补给流程筹足路费，接回并完成了原任务。"],
+                "summary": "出发前先核对已有羽毛和差额，留足治疗费与补给钱。可先卖多余物品，再决定是否需要打猎。",
+                "experienceStatus": "历史记录" if stale else "单次实测", "stale": stale, "event": True,
+                "adopted": 0, "results": {"good": 0, "poor": 0, "fail": 0}, "adoptions": [],
+                "support": 0, "oppose": 0, "points": 0, "score": ""}
+    # Supply requests must never fall through to training or stall rendering.
+    if isinstance(event, dict) and event.get("kind") == "supplies":
+        if post.get("board") != "help" or training is not None or not isinstance(event.get("floorName", ""), str):
+            raise ValueError("malformed supply request")
+        # postResidentBBSEvent publishes supply requests without scoring.
+        # Settlement updates the receipt, never votes or training outcomes.
+        post = dict(post, adopted=0, succeeded=0, poor=0, failed=0, adoptions=[],
+                    scored=False, support=0, oppose=0, points=0)
     if post.get("board") == "experience":
         return bbs_experience_post(post, now)
+    # A misfiled anonymous guide must never expose names or count as training.
+    if post.get("experience") is not None:
+        raise ValueError("experience payload on unrelated board")
     adopted = bbs_int(post.get("adopted"))
     counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
@@ -1044,12 +1368,41 @@ def bbs_view(post, now):
             "points": bbs_int(post.get("points")) if post.get("scored") is True else 0, "score": score,
             "adoptions": [bbs_adoption(row) for row in sorted(rows, key=lambda row: bbs_int(row.get("at")),
                                                               reverse=True)[:5]]}
-    training, event = post.get("training"), post.get("event")
     if isinstance(training, dict):
         view.update(bbs_training_post(post, training, now))
+        if view["checked"] and not adopted:
+            view["summary"] = "已有顺路复验，暂无居民专程照帖尝试。"
     elif isinstance(event, dict):
         view.update(bbs_event_post(post, event, now))
     return view
+
+
+class BBSObject(dict):
+    # A plain dict loses the last assignment order in ID, id, ID.
+    # Keep nested objects usable as ordinary maps by the existing views.
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        self.pairs = pairs
+
+
+def bbs_post_fields(raw):
+    # Go's encoding/json matches ResidentBBSPost tags case-insensitively.
+    # Fold only the envelope fields used to identify and vet guides. Do not
+    # rewrite nested maps such as reader IDs. Repeated fields are ambiguous:
+    # reserve the ID for conflict detection but never render the row.
+    fields = {"line", "id", "seq", "board", "created", "experience", "training", "event", "succeeded", "failed"}
+    post = {}
+    ambiguous = False
+    for name, value in raw.pairs:
+        folded = name.casefold()
+        if folded in fields:
+            name = folded
+            if name in post:
+                ambiguous = True
+                if value is None and name in ("line", "id"):
+                    continue  # JSON null leaves Go scalar fields unchanged.
+        post[name] = value
+    return post, ambiguous
 
 
 def resident_forum(path, now=None):
@@ -1060,26 +1413,87 @@ def resident_forum(path, now=None):
     if available:
         try:
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
-                rows = db.execute("SELECT value FROM kv WHERE key GLOB 'bbs:post:*'").fetchall()
+                rows = db.execute("SELECT key, value FROM kv WHERE key GLOB 'bbs:post:*'").fetchall()
         except sqlite3.Error:
             rows, available = [], False
-        for (raw,) in rows:
+        guides = {}
+        live_guides = {}
+        identities = {}
+        for storage_key, raw in rows:
             try:
-                post = json.loads(raw)
-                if isinstance(post, dict) and post.get("board") in posts and bbs_int(post.get("id")) > 0:
-                    posts[post["board"]].append(bbs_view(post, now))
+                post = json.loads(raw, object_pairs_hook=BBSObject)
+                if not isinstance(post, BBSObject):
+                    continue
+                post, ambiguous = bbs_post_fields(post)
+                board = post.get("board")
+                line, post_id = post.get("line"), post.get("id")
+                # EnableResidentBBS reserves IDs across all boards on a line,
+                # even for posts the dashboard cannot render.
+                valid_id = (type(post_id) is int and 0 < post_id < 1 << 63 and
+                            type(line) is int and -(1 << 63) <= line < 1 << 63 and
+                            storage_key.startswith(f"bbs:post:{line}:"))
+                seq = post.get("seq", 0)
+                valid_seq = type(seq) is int and 0 <= seq < 1 << 63
+                live_slot = (valid_id and valid_seq and isinstance(board, str) and
+                             storage_key == f"bbs:post:{line}:{board}:{seq % BBS_RING:03}")
+                if valid_id:
+                    identity = (line, post_id)
+                    identities[identity] = identities.get(identity, 0) + 1
+                    if ambiguous or board != "experience":
+                        guides[identity] = None
+                    else:
+                        if not valid_seq or post.get("training") is not None or post.get("event") is not None:
+                            guides[identity] = None
+                            continue
+                        # Check raw pairs before serialization collapses repeated
+                        # keys, including on copies outside the live slot.
+                        try:
+                            post["experience"] = bbs_guide_fields(post.get("experience"))
+                        except ValueError:
+                            guides[identity] = None
+                            continue
+                        # Keep conflicts excluded regardless of row order. An
+                        # identical copy alone cannot replace a retired slot.
+                        payload = json.dumps(post, sort_keys=True)
+                        if guides.setdefault(identity, payload) != payload:
+                            guides[identity] = None
+                        if live_slot:
+                            live_guides[identity] = bbs_view(post, now)
+                if not ambiguous and board != "experience" and board in posts and bbs_int(post_id) > 0:
+                    view = bbs_view(post, now)
+                    # Only the original slot receives settlement updates.
+                    if ("aidStatus" in view or "experienceStatus" in view or "stall" in view) and not live_slot:
+                        continue
+                    posts[board].append(view)
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
+        for board in ("chat", "help", "trade"):
+            posts[board] = [v for v in posts[board] if ("experienceStatus" not in v and "stall" not in v)
+                            or identities.get((v["line"], v["id"])) == 1]
+        posts["experience"].extend(view for identity, view in live_guides.items()
+                                   if guides[identity] is not None)
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
+    supply = {"consumed": 0, "unchanged": 0}
     for board, name, note in BBS_BOARDS:
         views = sorted(posts[board], key=lambda view: (view["created"], view["id"]), reverse=True)
         totals["posts"] += len(views)
         for view in views:
+            if board == "experience":
+                for key in supply:
+                    supply[key] += view["supplyRecords"][key]
+            if board != "train":
+                continue
             totals["adopted"] += view["adopted"]
             for key in ("good", "poor", "fail"):
                 totals[key] += view["results"][key]
-        boards.append({"id": board, "name": name, "note": note, "count": len(views), "posts": views[:BBS_PAGE]})
-    return {"updated": now, "available": available, "boards": boards, "totals": totals}
+        # Show active stalls before recent history, including when the ring is full.
+        if board == "trade":
+            views.sort(key=lambda view: view.get("stall", {}).get("state") != "open")
+        entry = {"id": board, "name": name, "note": note, "count": len(views), "posts": views[:BBS_PAGE]}
+        if board == "train":
+            entry["checked"] = sum(view.get("checked", 0) for view in views)
+        boards.append(entry)
+    return {"updated": now, "available": available, "boards": boards, "totals": totals, "supplyRecords": supply}
 
 
 # Behavior-point spend funnel (#608). Only these fixed keys are summed across
@@ -1115,7 +1529,6 @@ def spend_funnel(lines):
     return total
 
 
-WORK_BLOCK_COUNTS = ("blocks", "block_releases", "blocked_seconds", "switched_after_block", "fillers", "fillers_closed")
 WORK_BLOCK_REASONS = ("no_spot", "pet_weak", "gold", "item", "quest_location", "route")
 
 
@@ -1132,7 +1545,229 @@ def planner_totals(reported, line_count):
     if not models:
         return None
     total = {k: sum(m[k] for m in models) for k in PLANNER_COUNTS}
+    # Each event bit can be set once per call. Budget denials precede calls.
+    events = ("life", "changed", "completed", "blocked", "reviews")
+    fields = events + ("calls", "budget")
+    triggers = [m for m in models if valid(m, fields)
+                and all(m[k] <= m["calls"] for k in events + ("dispatched",))
+                and sum(m[k] for k in events) >= m["calls"]]
+    total["triggers"] = dict(lines=len(triggers), **{
+        k: sum(m[k] for m in triggers) for k in fields
+    }) if triggers else None
+    # A prioritized wish may dispatch, fail to dispatch, or have no bid.
+    # Unanswered calls need not have an outcome yet.
+    skipped = ("kept", "invalid", "timeout", "stale")
+    fields = skipped + ("calls", "wishes", "dispatched", "dispatch_failed")
+    decisions = [m for m in models if valid(m, fields)
+                 and sum(m[k] for k in skipped) + max(m["wishes"], m["dispatched"] + m["dispatch_failed"]) <= m["calls"]]
+    total["decisions"] = dict(lines=len(decisions), **{
+        k: sum(m[k] for m in decisions) for k in fields
+    }) if decisions else None
+    # Each callback has one elapsed bucket. The 8s request deadline and
+    # discard flags can overlap, but neither can lead to a dispatch.
+    buckets = ("under_2s", "from_2_to_under_5s", "from_5s")
+    fields = buckets + ("request_deadline", "discarded")
+    callbacks = []
+    for m in models:
+        timing = m.get("callbacks")
+        if not valid(timing, fields):
+            continue
+        received = sum(timing[k] for k in buckets)
+        if (timing["request_deadline"] <= timing["from_5s"]
+                and m["dispatched"] + max(timing["request_deadline"], timing["discarded"]) <= received <= m["calls"]):
+            callbacks.append(m)
+    total["callbacks"] = None
+    if callbacks:
+        counts = {k: sum(m["callbacks"][k] for m in callbacks) for k in fields}
+        total["callbacks"] = dict(lines=len(callbacks), calls=sum(m["calls"] for m in callbacks),
+                                  dispatched=sum(m["dispatched"] for m in callbacks),
+                                  received=sum(counts[k] for k in buckets), **counts)
+    # The world counts one reason per timeout, giving request deadlines
+    # precedence. An omitted all-zero breakdown also occurs on older builds.
+    phases = ("request", "before_callback", "after_callback")
+    timeouts = []
+    for m in models:
+        reasons = m.get("timeout_reasons")
+        if (valid(m, ("timeout",)) and valid(reasons, phases)
+                and sum(reasons[k] for k in phases) == m["timeout"]
+                and m["timeout"] + m["dispatched"] <= m["calls"]):
+            timeouts.append(reasons)
+    total["timeout_reasons"] = None
+    if timeouts:
+        counts = {k: sum(row[k] for row in timeouts) for k in phases}
+        total["timeout_reasons"] = dict(lines=len(timeouts), timeout=sum(counts.values()), **counts)
     outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
+    # Go omits all-zero evidence groups. Older builds also omit them.
+    flights = [m for m in models if valid(m, ("flights_paid", "flights_advanced"))
+               and m["flights_advanced"] <= m["flights_paid"]]
+    stage_keys = ("requests", "replies", "dispatched", "paid", "advanced")
+
+    def payments_fit(m, paid, advanced):
+        return (advanced <= paid <= m["flights_paid"]
+                and 0 <= m["flights_advanced"] - advanced <= m["flights_paid"] - paid)
+
+    def stages_fit(m, *groups):
+        # A request can carry several offers, but only one reply can be
+        # selected. The remaining orders must fit the remaining dispatches.
+        replies = sum(g["replies"] for g in groups)
+        dispatched = sum(g["dispatched"] for g in groups)
+        paid = sum(g["paid"] for g in groups)
+        advanced = sum(g["advanced"] for g in groups)
+        return (payments_fit(m, paid, advanced)
+                and all(g["paid"] <= g["dispatched"] <= g["replies"] <= g["requests"] <= m["calls"]
+                        for g in groups)
+                and m["flights_paid"] - paid <= m["dispatched"] - dispatched <= m["calls"] - replies)
+
+    forum, forum_stages, personal_stages = [], [], []
+    other_paid = other_advanced = 0
+    for m in flights:
+        f, p = m.get("forum_flights"), m.get("personal_flights")
+        # Older forum receipts start at payment. Preserve that coverage
+        # separately, without inferring personal evidence from the difference.
+        receipt = (valid(f, ("paid", "advanced", "promoted")) and f["promoted"] <= f["advanced"]
+                   and payments_fit(m, f["paid"], f["advanced"]))
+        if receipt:
+            forum.append(f)
+            other_paid += m["flights_paid"] - f["paid"]
+            other_advanced += m["flights_advanced"] - f["advanced"]
+        has_forum = receipt and valid(f, stage_keys) and stages_fit(m, f)
+        has_personal = valid(p, stage_keys) and stages_fit(m, p)
+        if has_personal and receipt:
+            if has_forum:
+                if not stages_fit(m, f, p):
+                    continue  # Conflicting sources cannot establish either decision chain.
+            elif not payments_fit(m, f["paid"] + p["paid"], f["advanced"] + p["advanced"]):
+                continue
+        if has_forum:
+            forum_stages.append(f)
+        if has_personal:
+            personal_stages.append(p)
+    for key, rows in (("forum_flight_stages", forum_stages), ("personal_flight_stages", personal_stages)):
+        total[key] = dict(lines=len(rows), **{
+            k: sum(row[k] for row in rows) for k in stage_keys
+        }) if rows else None
+    total["other_flights"] = dict(lines=len(forum), paid=other_paid, advanced=other_advanced) if forum else None
+    total["flights"] = dict(lines=len(flights), paid=sum(m["flights_paid"] for m in flights),
+                            advanced=sum(m["flights_advanced"] for m in flights)) if flights else None
+    total["forum_flights"] = dict(lines=len(forum), **{
+        k: sum(f[k] for f in forum) for k in ("paid", "advanced", "promoted")
+    }) if forum else None
+    # Each preparation consumes one offer and can credit at most one milestone.
+    keys = ("offers", "preparations", "route_starts", "pet_levels")
+    fields = tuple("training_" + k for k in keys)
+    training = [m for m in models if valid(m, fields)
+                and m["training_route_starts"] + m["training_pet_levels"] <= m["training_preparations"]
+                <= m["training_offers"] <= m["calls"]
+                and m["training_preparations"] <= m["dispatched"]]
+    total["training"] = dict(lines=len(training), **{
+        k: sum(m["training_" + k] for m in training) for k in keys
+    }) if training else None
+    # Each training offer has at most one remedy. Validate both the
+    # evidence-backed subset and the remainder on the same process.
+    stages = ("offers", "replies", "dispatched", "progressed")
+    actions = ("sale", "practice")
+    forum_training = []
+    for m in training:
+        group = m.get("forum_training")
+        if not isinstance(group, dict) or not all(valid(group.get(a), stages) for a in actions):
+            continue
+        sale, practice = group["sale"], group["practice"]
+        if any(g["progressed"] > g["dispatched"] or g["dispatched"] > g["replies"]
+               or g["replies"] > g["offers"] for g in (sale, practice)):
+            continue
+        routes = m["training_route_starts"] - sale["progressed"]
+        levels = m["training_pet_levels"] - practice["progressed"]
+        prepared = m["training_preparations"] - sale["dispatched"] - practice["dispatched"]
+        offered = m["training_offers"] - sale["offers"] - practice["offers"]
+        if min(routes, levels) >= 0 and routes + levels <= prepared <= offered:
+            forum_training.append(group)
+    total["forum_training"] = dict(lines=len(forum_training), **{
+        a: {k: sum(g[a][k] for g in forum_training) for k in stages} for a in actions
+    }) if forum_training else None
+    # A purchase callback can precede a timeout of the same trip.
+    # Only failed trips and actual withdrawals are disjoint dispatches.
+    fields = ("supplies_bought", "supplies_withdrawn", "supply_failed", "supply_gold")
+    supplies = [m for m in models if valid(m, fields)
+                and m["supplies_withdrawn"] + m["supply_failed"] <= m["dispatched"]
+                and (m["dispatched"] or not m["supplies_bought"])
+                and (m["supplies_bought"] or not m["supply_gold"])]
+    total["supply"] = dict(lines=len(supplies),
+                           bought=sum(m["supplies_bought"] for m in supplies),
+                           withdrawn=sum(m["supplies_withdrawn"] for m in supplies),
+                           failed=sum(m["supply_failed"] for m in supplies),
+                           gold=sum(m["supply_gold"] for m in supplies)) if supplies else None
+    # One request can carry both the last personal shortfall and a peer completion.
+    # Validate each group independently against the same line's planner totals.
+    def fare_totals(key):
+        fields = ("requests", "forage_replies", "trips", "funded", "resumed", "completed")
+        fares = []
+        for m in models:
+            fare = m.get(key)
+            if not valid(fare, fields):
+                continue
+            trips, funded, resumed = (m.get("forage_" + k, 0) for k in ("trips", "funded", "resumed"))
+            # Expiry was added later. Where reported it excludes funding on the same trip.
+            expired = m.get("forage_expired_short", 0)
+            group_expired = fare.get("expired_short", 0)
+            if not all(type(n) is int for n in (trips, funded, resumed, expired, group_expired)):
+                continue
+            if (fare["completed"] <= fare["resumed"] <= fare["funded"] <= fare["trips"]
+                    <= fare["forage_replies"] <= fare["requests"] <= m["calls"]
+                    and fare["resumed"] <= resumed <= funded <= trips <= m["dispatched"] <= m["calls"]
+                    and 0 <= group_expired <= expired and fare["funded"] + group_expired <= fare["trips"]
+                    and fare["funded"] <= funded
+                    and funded - fare["funded"] + expired - group_expired <= trips - fare["trips"]
+                    <= m["calls"] - fare["forage_replies"]):
+                fares.append(fare)
+        if not fares:
+            return None
+        result = dict(lines=len(fares), **{k: sum(f[k] for f in fares) for k in fields})
+        # Own-gap reporting always includes expiry, omitting zero. Older peer reports predate it.
+        if key == "own_fare_gap":
+            result["expired_short"] = sum(f.get("expired_short", 0) for f in fares)
+        return result
+
+    total["peer_fare"] = fare_totals("peer_fare")
+    total["own_fare_gap"] = fare_totals("own_fare_gap")
+    # The planner records exactly one reason per stale call. Only a reply
+    # can reach option revalidation, so these reasons must be zero before it.
+    state = ("event", "floor", "life", "goal", "intent_until", "busy")
+    options = ("wish", "action", "supply_need", "supply_quote", "training_quote")
+    reasons = dict.fromkeys(("lines", "before", "after") + options, 0)
+    reasons["before_state"] = dict.fromkeys(state, 0)
+    reasons["after_state"] = dict.fromkeys(state, 0)
+    floors, rechecks = [], []
+    for m in models:
+        before, after = m.get("stale_before_callback"), m.get("stale_after_callback")
+        if not (valid(m, ("stale",)) and valid(before, ("floor",)) and valid(after, ("floor",))):
+            continue
+        moved = before["floor"] + after["floor"]
+        if not moved <= m["stale"] <= m["calls"] - m["dispatched"]:
+            continue
+        if (valid(before, state + options) and valid(after, state + options)
+                and not any(before[k] for k in options)):
+            pre = sum(before[k] for k in state)
+            post = sum(after[k] for k in state + options)
+            if pre + post == m["stale"]:
+                reasons["lines"] += 1
+                reasons["before"] += pre
+                reasons["after"] += post
+                for k in state:
+                    reasons["before_state"][k] += before[k]
+                    reasons["after_state"][k] += after[k]
+                for k in options:
+                    reasons[k] += after[k]
+        floors.append((before["floor"], after["floor"]))
+        # Both counters use omitempty. Only a reported queue establishes
+        # support on this line and lets us interpret omitted sends as zero.
+        queued, sent = m.get("floor_rechecks_queued"), m.get("floor_rechecks_sent", 0)
+        if type(queued) is int and type(sent) is int and 0 <= sent <= queued <= moved:
+            rechecks.append((queued, sent))
+    total["stale_reasons"] = reasons if reasons["lines"] else None
+    total["floor_stale"] = dict(lines=len(floors), before=sum(b for b, _ in floors),
+                                after=sum(a for _, a in floors)) if floors else None
+    total["floor_rechecks"] = dict(lines=len(rechecks), queued=sum(q for q, _ in rechecks),
+                                   sent=sum(s for _, s in rechecks)) if rechecks else None
     total["lines"] = line_count
     total["model_lines"] = len(models)
     total["outcome_lines"] = len(outcomes)
@@ -1140,19 +1775,78 @@ def planner_totals(reported, line_count):
     return total
 
 
+RESUME_MISSES = ("blocked", "deadline", "activity_changed", "interrupted",
+                 "superseded", "closed", "queue_full", "life_ended")
+
+
+def resume_totals(reported, line_count):
+    """Count attempts in each line's current process, including inherited attempts."""
+    fields = ("resume_inherited", "resume_queued", "resume_pending", "resume_applied", "resumed", "resume_failed")
+    rows = []
+    for row in reported:
+        if not all(type(row.get(k)) is int and row[k] >= 0 for k in fields):
+            continue
+        # An intent can be applied repeatedly for the same attempt.
+        attempts = row["resume_inherited"] + row["resume_queued"]
+        if attempts == row["resumed"] + row["resume_failed"] + row["resume_pending"]:
+            rows.append(row)
+    if not rows:
+        return None
+    total = {k: sum(row[k] for row in rows) for k in fields}
+    # Only reconcile reasons within a process. Older lines still contribute
+    # to the attempt totals even if they do not report a breakdown.
+    details = []
+    for row in rows:
+        misses = row.get("resume_misses")
+        if (isinstance(misses, dict)
+                and all(type(misses.get(k)) is int and misses[k] >= 0 for k in RESUME_MISSES)
+                and sum(misses[k] for k in RESUME_MISSES) == row["resume_failed"]):
+            details.append(misses)
+    if details:
+        reasons = {k: sum(d[k] for d in details) for k in RESUME_MISSES}
+        total["misses"] = dict(lines=len(details), count=sum(reasons.values()), reasons=reasons)
+    return dict(total, lines=len(rows), total_lines=line_count, decided=total["resumed"] + total["resume_failed"])
+
+
 def work_blocks(lines):
     """Sums the residents' blocked-goal counters (#615); None when no line keeps a ledger."""
     reported = [line["work_ledger"] for line in lines if isinstance(line.get("work_ledger"), dict)]
     if not reported:
         return None
-    total = {key: sum(funnel_count(s.get(key)) for s in reported) for key in WORK_BLOCK_COUNTS}
-    parts = [s.get("blocked_by_reason") if isinstance(s.get("blocked_by_reason"), dict) else {} for s in reported]
-    total["by_reason"] = {key: sum(funnel_count(part.get(key)) for part in parts) for key in WORK_BLOCK_REASONS}
+    total = {"blocks": sum(funnel_count(s.get("blocks")) for s in reported)}
+    # Releases and switches can concern blocks inherited from a previous
+    # process. New blocks are not a denominator for these events.
+    for group, fields in (("release_lines", ("block_releases", "blocked_seconds")),
+                          ("switch_lines", ("switched_after_block",)),
+                          ("filler_lines", ("fillers", "fillers_closed"))):
+        rows = [row for row in reported if all(type(row.get(k)) is int and row[k] >= 0 for k in fields)]
+        if group == "release_lines":
+            rows = [row for row in rows if row["block_releases"] or not row["blocked_seconds"]]
+        total[group] = len(rows)
+        for key in fields:
+            total[key] = sum(row[key] for row in rows) if rows else None
+
+    # Every booking increments blocks and one reason together. Check each
+    # process separately so opposite errors on two lines cannot cancel.
+    parts = []
+    block_lines = 0
+    for row in reported:
+        blocks = row.get("blocks")
+        if type(blocks) is not int or blocks < 0:
+            continue
+        block_lines += 1
+        part = row.get("blocked_by_reason")
+        if (isinstance(part, dict)
+                and all(type(part.get(k)) is int and part[k] >= 0 for k in WORK_BLOCK_REASONS)
+                and sum(part[k] for k in WORK_BLOCK_REASONS) == blocks):
+            parts.append(part)
+    total.update(total_lines=len(lines), block_lines=block_lines, reason_lines=len(parts))
+    total["by_reason"] = {k: sum(part[k] for part in parts) for k in WORK_BLOCK_REASONS} if parts else None
     total["mode"] = "/".join(sorted({str(s.get("mode", "")) for s in reported}))
+    total["resume"] = resume_totals(reported, len(lines))
     total["planner"] = planner_totals(reported, len(lines))
     total["average_blocked_minutes"] = (round(total["blocked_seconds"] / 60 / total["block_releases"], 1)
                                         if total["block_releases"] else None)
-    total["switched_share"] = round(total["switched_after_block"] / total["blocks"], 3) if total["blocks"] else None
     return total
 
 

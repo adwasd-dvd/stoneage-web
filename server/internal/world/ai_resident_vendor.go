@@ -181,21 +181,27 @@ func (w *World) openResidentVendor(e *entity) bool {
 	r.vendorUntil = now.Add(90 * time.Second)
 	e.aiActor.goal = "摆摊出售闲置宠物和装备"
 	w.recordAIProfile(e.aiActor, "摆摊", fmt.Sprintf("开张，挂出 %d 项商品", len(e.stall.entries)))
-	if event := w.residentBBSStallEvent(e); event != nil {
-		event.Until = r.vendorUntil.Unix()
-		w.postResidentBBSEvent(e, residentBBSBoardTrade, event)
+	if w.residentBBSEnabled() {
+		e.stall.ad = &residentStallAd{due: now.Add(15 * time.Second)}
 	}
 	w.saveAIActor(e)
 	return true
 }
 
-func residentVendorBrowseBlock(e *entity, now time.Time) string {
+func (w *World) residentVendorBrowseBlock(e *entity, now time.Time) string {
 	r := e.aiActor.resident
 	switch {
 	case e.floor != r.circuit.villageFloor:
 		return "当前村不是常规逛摊所在村"
 	case e.busy() || e.party != nil || r.returning || r.script != nil || residentHasFreight(e):
 		return "当前正组队、返程或处理其他事务"
+	case e.aiActor.owner != nil || e.assistTask != nil || r.prepTrip != nil || r.afterSupply != nil ||
+		w.residentTripCommitment(e) != "" || activeWalkGear(e).item != nil:
+		return "正在执行行程"
+	case w.fundedQuestInVillage(e) || r.earnGoal != nil && now.Before(r.earnGoal.Until) ||
+		r.intent.Goal == "quest" && now.Before(r.intent.Until) || r.intent.heroFeather != nil ||
+		r.intent.heroReload != nil || r.intent.genou != nil || r.intent.genouReload != nil:
+		return "为任务保留行程和石币"
 	case now.Before(r.nextVendorBuy):
 		return "逛摊复查尚在冷却"
 	}
@@ -204,7 +210,7 @@ func residentVendorBrowseBlock(e *entity, now time.Time) string {
 
 func (w *World) shopResidentVendors(e *entity) bool {
 	r, now := e.aiActor.resident, w.now()
-	if residentVendorBrowseBlock(e, now) != "" {
+	if w.residentVendorBrowseBlock(e, now) != "" {
 		return false
 	}
 	r.nextVendorBuy = now.Add(15 * time.Second)
@@ -213,40 +219,64 @@ func (w *World) shopResidentVendors(e *entity) bool {
 		return false
 	}
 	var seller *entity
-	buyIndex, bestDist, bestPrice := -1, 0, 0
+	buyIndex, bestDist, bestPrice, maxSteps := -1, 0, 0, 0
 	for _, other := range w.floors[e.floor] {
-		if other == e || other.stall == nil || other.stall.who != nil || other.hidden() {
+		steps := w.residentVendorPathLimit(e, other, now)
+		if steps == 0 {
 			continue
 		}
 		distance := chebyshev(e, other)
-		if distance == 0 || distance > 5 {
-			continue
-		}
+		ad := other.stall.ad
 		for i, entry := range other.stall.entries {
 			if entry.sold || entry.price <= 0 || entry.price > budget ||
 				seller != nil && (distance > bestDist || distance == bestDist &&
 					(entry.price > bestPrice || entry.price == bestPrice && other.id >= seller.id)) {
 				continue
 			}
-			if !w.residentVendorWorthBuying(e, other, entry) {
+			if other.char.Gold+entry.price > maxGold(other.char.Trans) || !w.residentVendorWorthBuying(e, other, entry) ||
+				ad != nil && ad.post != nil && residentOwnsStallUpgrade(e, entry) {
 				continue
 			}
-			seller, buyIndex, bestDist, bestPrice = other, i, distance, entry.price
+			seller, buyIndex, bestDist, bestPrice, maxSteps = other, i, distance, entry.price, steps
 		}
 	}
 	if seller == nil {
 		return false
 	}
-	e.aiActor.goal = "逛摊补充装备或战宠"
+	ad := seller.stall.ad
+	advertised := ad != nil && ad.post != nil
+	if advertised && ad.steps == nil {
+		ad.steps = make(map[string]int)
+	}
+	key := e.aiActor.key
 	if bestDist > 1 {
 		goal := aiWaypoint{x: seller.x, y: seller.y, radius: 1}
-		if len(w.searchAIResidentPath(e, e.x, e.y, goal, 8)) == 0 {
+		if len(w.searchAIResidentPath(e, e.x, e.y, goal, maxSteps)) == 0 {
+			if advertised {
+				ad.steps[key] = residentAdSteps
+			}
 			return false
 		}
-		r.nextVendorBuy = now
+		x, y := e.x, e.y
 		w.walkAIResident(e, goal)
+		if advertised {
+			if x == e.x && y == e.y {
+				ad.steps[key] = residentAdSteps
+				return false
+			}
+			ad.steps[key]++
+		}
+		r.nextVendorBuy = now
+		e.aiActor.goal = "逛摊补充装备或战宠"
+		if advertised {
+			e.aiActor.goal = "按交易公告前往摊位"
+		}
 		return true
 	}
+	if advertised {
+		ad.steps[key] = residentAdSteps
+	}
+	e.aiActor.goal = "逛摊补充装备或战宠"
 	w.face(e, seller)
 	w.vendorOpen(e)
 	if e.buying != seller {

@@ -122,12 +122,45 @@ func TestBattleItemPages(t *testing.T) {
 	})
 }
 
+func TestClientDiagonalSteps(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, main := servedBattleClient(t, dir)
+		if !strings.Contains(main, "f.canStep(e.x, e.y, nx, ny)") {
+			t.Fatal("encounter walk missing step check")
+		}
+		cmd := exec.Command(node, "client_compat/diagonal.mjs", filepath.Join(served, "field.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("diagonal: %v\n%s", err, output)
+		}
+	})
+}
+
 func TestClientMapEffect(t *testing.T) {
 	forEachClientEntry(t, func(t *testing.T, node, dir string) {
 		served, _ := servedBattleClient(t, dir)
 		cmd := exec.Command(node, "client_compat/map_effect.mjs", filepath.Join(served, "field.js"))
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("map effect: %v\n%s", err, output)
+		}
+	})
+}
+
+func TestClientMaterialSkill(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/material_test.mjs", filepath.Join(served, "menus.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("material skill: %v\n%s", err, output)
+		}
+	})
+}
+
+func TestClientPetEquipment(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/pet_equipment.mjs", filepath.Join(served, "items.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("pet equipment: %v\n%s", err, output)
 		}
 	})
 }
@@ -158,6 +191,35 @@ func TestClientPetDrain(t *testing.T) {
 		cmd := exec.Command(node, "client_compat/pet_drain.mjs", served)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("pet drain: %v\n%s", err, output)
+		}
+	})
+}
+
+func TestClientMaterialPanelMatchesSource(t *testing.T) {
+	src, err := os.ReadFile("../../../client/src/menus.ts")
+	if os.IsNotExist(err) {
+		t.Skip("requires client sources")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(src), clientMaterialPanel) != 1 {
+		t.Fatal("client_compat/material.js must match the panel in menus.ts")
+	}
+}
+
+func TestClientRideQuery(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, main := servedBattleClient(t, dir)
+		if strings.Count(main, `t: "PartyLeader"`) != 1 {
+			t.Fatal("missing or duplicate leader sender")
+		}
+		if strings.Count(main, `t: "RideQuery"`) != 1 {
+			t.Fatal("missing or duplicate ride query sender")
+		}
+		cmd := exec.Command(node, "client_compat/ride_query_test.mjs", filepath.Join(served, "fieldpanel.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("ride query: %v\n%s", err, output)
 		}
 	})
 }

@@ -99,111 +99,14 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 				t.Error("no ticket")
 			}
 			w.addItem(e.inv, w.newItem(g.Items[13046]))
+			if k := w.questKnowledgeFor(e, marlonFlightID); k == nil || k.Phase == "unconfirmed" || !strings.Contains(k.Next, "宠物空位") {
+				t.Errorf("departure %+v", k)
+			}
 		} else if !w.marlonReady(e) {
 			t.Errorf("not ready: atk=%d loy=%d slots=%d free=%d hp=%d", w.stats(e).Atk, w.petLoyalty(e, e.pets.Pets[0]), e.pets.freeCount(), w.freeBagSlots(e), e.char.HP)
 			return
 		}
-		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
-		// Jan now shares this starting village and outranks a new Marlon
-		// request. Check that choice before replaying the next eligible errand.
-		if mode != "home" && mode != "fooba" {
-			if _, rate := w.residentJan(e); rate > 4 {
-				if ranking[0].Quest != janID {
-					t.Errorf("expected Jan before Marlon, got %s", ranking[0].Quest)
-					return
-				}
-				e.setEventDone(21)
-				ranking = w.rankResidentActions(e, w.residentDecisionState(e))
-			}
-		}
-		if ranking[0].Quest != marlonQuest {
-			t.Errorf("unexpected choice %v", ranking[:3])
-			return
-		}
-		var seen, gotBait, fought, caught bool
-		attempts := 0
-		for i := 0; i < 2390; i++ {
-			now = now.Add(300 * time.Millisecond)
-			e.stepTokens = 2
-			if e.fight != nil {
-				fought = true
-				ft := e.fight
-				w.aiBattleCommands(e)
-				if !mercy && w.marlonEnemy(e) >= 0 {
-					foe := ft.b.F[w.marlonEnemy(e)]
-					if ft.cmd.Kind == battle.Attack && (ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe)*2 >= foe.HP || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard) {
-						t.Error("unsafe weakening")
-					}
-				}
-				if ft.cmd != nil && ft.cmd.Kind == battle.Capture {
-					attempts++
-					if ft.b.F[ft.cmd.Target].Seed.TempNo != 524 {
-						t.Error("off-target capture")
-					}
-				}
-				w.resolveTurn(ft.room)
-			} else {
-				w.maintainAIActorMount(e)
-				w.improveResidentBattlePet(e)
-				w.stepAIResident(e)
-			}
-			if r.marlonPrep != nil {
-				continue
-			}
-			if !seen && r.marlon == nil {
-				if mode != "home" && i == 10 || i >= 500 {
-					t.Errorf("no selection, goal=%s intent=%s pos=%d %d,%d", a.goal, r.intent.Goal, e.floor, e.x, e.y)
-					return
-				}
-				continue
-			}
-			if r.marlon == nil {
-				if e.floor == 3412 && !r.leaveMarlonUntil.IsZero() {
-					continue
-				}
-				break
-			}
-			seen = true
-			gotBait = gotBait || w.hasItem(e, 2456)
-			caught = caught || r.marlon.caught != nil
-			if interrupt && caught && e.floor == 3412 {
-				if mode == "reject" {
-					n := w.residentActivityNPC(activities.Route{Floor: 3412, At: activities.Point{15, 15}, Action: "exchange", NPC: "jaruga/event/kikukuev"})
-					if n == nil {
-						t.Fatal("missing Marlon")
-					}
-					if chebyshev(e, n) > 1 {
-						continue
-					}
-					// Simulate a changed reward without touching shared game data.
-					def := *n.npc
-					def.Arg = strings.Replace(def.Arg, "2451,2452,2453,2454", "2454,2453,2452,2451", 1)
-					if def.Arg == n.npc.Arg {
-						t.Fatal("missing reward list")
-					}
-					n.npc = &def
-					pet := r.marlon.caught
-					w.stepMarlon(e)
-					if r.marlon != nil || a.goal != "对话未完成，暂停重试" || pet.FreeName != "" {
-						t.Errorf("rejected hand-in: %s, temporary name=%q", a.goal, pet.FreeName)
-					}
-					return // rely on the dialogue's own save
-				}
-				w.saveAIActor(e)
-				return
-			}
-		}
-		grapes := 0
-		for i := 2451; i <= 2454; i++ {
-			grapes += w.countItem(e, i)
-		}
-		if e.floor != 3400 || !seen || !gotBait || !fought || attempts == 0 || !caught || grapes != 1 || w.hasItem(e, 2455) || w.hasItem(e, 2456) || r.marlon != nil {
-			if interrupt {
-				t.Error("missing interruption point")
-			}
-			t.Errorf("seen=%t bait=%t battle=%t attempts=%d caught=%t grapes=%d floor=%d (%d,%d) goal=%s", seen, gotBait, fought, attempts, caught, grapes, e.floor, e.x, e.y, a.goal)
-		}
-		w.saveAIActor(e)
+		runMarlonTrip(t, w, e, &now, mode, mercy)
 	}()
 	if t.Failed() {
 		return
@@ -331,7 +234,7 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 		if !r.nextMarlon.After(w.now()) {
 			t.Error("missing cooldown")
 		}
-		for _, mode := range []string{"commission", "named", "standing", "battle", "ride", "away", "dead", "expired"} {
+		for _, mode := range []string{"commission", "named", "standing", "battle", "ride", "away", "dead", "equipment", "expired"} {
 			*pet = copyPet
 			e.pets.Battle, e.pets.Ride = 0, -1
 			e.pets.Standby = 0
@@ -349,10 +252,15 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 				e.pets.Ride = slot
 			case "away":
 				pet.Away = true
+			case "equipment":
+				pet.Items = []*Item{{ID: 1959}}
 			case "dead":
 				pet.HP = 0
 			case "expired":
 				r.marlon.until = w.now()
+			}
+			if k := w.residentSouthKnowledge(e); k != nil && k.Phase == "return" {
+				t.Errorf("unsafe return advice: %s", mode)
 			}
 			before := e.pets.String()
 			w.stepMarlon(e)
@@ -454,4 +362,127 @@ func checkFoobaReturn(t *testing.T, w *World, e *entity) {
 	if w.hasItem(e, 13046) || w.hasItem(e, 13066) || e.char.Gold != 68000 || len(e.pets.Pool) != 0 {
 		t.Errorf("unexpected fare or storage gold=%d", e.char.Gold)
 	}
+}
+
+func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode string, mercy bool) {
+	t.Helper()
+	a := e.aiActor
+	r := a.resident
+	interrupt := mode == "interrupt" || mode == "reject"
+	ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+	// Jan now shares this starting village and outranks a new Marlon
+	// request. Check that choice before replaying the next eligible errand.
+	if mode != "home" && mode != "fooba" {
+		if _, rate := w.residentJan(e); rate > 4 {
+			if ranking[0].Quest != janID {
+				t.Errorf("expected Jan before Marlon, got %s", ranking[0].Quest)
+				return
+			}
+			e.setEventDone(21)
+			ranking = w.rankResidentActions(e, w.residentDecisionState(e))
+		}
+	}
+	if ranking[0].Quest != marlonQuest {
+		t.Errorf("unexpected choice %v", ranking[:3])
+		return
+	}
+	checkPrep := func() {
+		if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Quest != "马伦的红虎" || k.Phase != "prepare" || k.Next == "" {
+			t.Errorf("missing tiger preparation %+v", k)
+		}
+	}
+	previous := r.intent
+	r.intent = residentIntent{Goal: "quest", Until: w.now().Add(time.Minute), Ranking: ranking}
+	checkPrep()
+	r.intent = previous
+	var seen, gotBait, fought, caught bool
+	attempts := 0
+	for i := 0; i < 2390; i++ {
+		*now = now.Add(300 * time.Millisecond)
+		e.stepTokens = 2
+		if e.fight != nil {
+			fought = true
+			ft := e.fight
+			w.aiBattleCommands(e)
+			if !mercy && w.marlonEnemy(e) >= 0 {
+				foe := ft.b.F[w.marlonEnemy(e)]
+				if ft.cmd.Kind == battle.Attack && (ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe)*2 >= foe.HP || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard) {
+					t.Error("unsafe weakening")
+				}
+			}
+			if ft.cmd != nil && ft.cmd.Kind == battle.Capture {
+				attempts++
+				if ft.b.F[ft.cmd.Target].Seed.TempNo != 524 {
+					t.Error("off-target capture")
+				}
+			}
+			w.resolveTurn(ft.room)
+		} else {
+			w.maintainAIActorMount(e)
+			w.improveResidentBattlePet(e)
+			w.stepAIResident(e)
+		}
+		if r.marlonPrep != nil {
+			checkPrep()
+			continue
+		}
+		if !seen && r.marlon == nil {
+			if mode != "home" && i == 10 || i >= 500 {
+				t.Errorf("no selection, goal=%s intent=%s pos=%d %d,%d", a.goal, r.intent.Goal, e.floor, e.x, e.y)
+				return
+			}
+			continue
+		}
+		if r.marlon == nil {
+			if e.floor == 3412 && !r.leaveMarlonUntil.IsZero() {
+				continue
+			}
+			break
+		}
+		if !seen || !caught && r.marlon.caught != nil {
+			if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Quest != "马伦的红虎" || k.Next == "" || r.marlon.caught != nil && k.Phase != "return" {
+				t.Errorf("missing tiger advice %+v", k)
+			}
+		}
+		seen = true
+		gotBait = gotBait || w.hasItem(e, 2456)
+		caught = caught || r.marlon.caught != nil
+		if interrupt && caught && e.floor == 3412 {
+			if mode == "reject" {
+				n := w.residentActivityNPC(activities.Route{Floor: 3412, At: activities.Point{15, 15}, Action: "exchange", NPC: "jaruga/event/kikukuev"})
+				if n == nil {
+					t.Fatal("missing Marlon")
+				}
+				if chebyshev(e, n) > 1 {
+					continue
+				}
+				// Simulate a changed reward without touching shared game data.
+				def := *n.npc
+				def.Arg = strings.Replace(def.Arg, "2451,2452,2453,2454", "2454,2453,2452,2451", 1)
+				if def.Arg == n.npc.Arg {
+					t.Fatal("missing reward list")
+				}
+				n.npc = &def
+				pet := r.marlon.caught
+				w.stepMarlon(e)
+				if r.marlon != nil || a.goal != "对话未完成，暂停重试" || pet.FreeName != "" {
+					t.Errorf("rejected hand-in: %s, temporary name=%q", a.goal, pet.FreeName)
+				}
+				return // rely on the dialogue's own save
+			}
+			w.saveAIActor(e)
+			return
+		}
+	}
+	grapes := 0
+	for i := 2451; i <= 2454; i++ {
+		grapes += w.countItem(e, i)
+	}
+	if e.floor != 3400 || !seen || !gotBait || !fought || attempts == 0 || !caught || grapes != 1 || w.hasItem(e, 2455) || w.hasItem(e, 2456) || r.marlon != nil {
+		if interrupt {
+			t.Error("missing interruption point")
+		}
+		t.Errorf("seen=%t bait=%t battle=%t attempts=%d caught=%t grapes=%d floor=%d (%d,%d) goal=%s", seen, gotBait, fought, attempts, caught, grapes, e.floor, e.x, e.y, a.goal)
+	}
+	w.saveAIActor(e)
 }

@@ -43,7 +43,39 @@ export class Field extends UpstreamField {
   enterFloor(message) {
     this.resetMapEffect();
     this.legacyBlockingGround?.clear();
-    return super.enterFloor(message);
+    // Apply the landing before asking for missing cells, including when
+    // returning to an already restored floor at a different entrance.
+    this.landing = message.landing;
+    try {
+      super.enterFloor(message);
+    } finally {
+      this.landing = null;
+    }
+  }
+
+  // Preserve the shipped bit order and localStorage key. Pack eight cells
+  // at a time instead of building a large string one character at a time.
+  saveSeen() {
+    if (!this.seenDirty || this.floor < 0) return;
+    const seen = this.seen;
+    const bytes = new Uint8Array(Math.ceil(seen.length / 8));
+    for (let i = 0, k = 0; i < seen.length; i += 8, k++) {
+      bytes[k] = seen[i] | seen[i+1] << 1 | seen[i+2] << 2 | seen[i+3] << 3 |
+        seen[i+4] << 4 | seen[i+5] << 5 | seen[i+6] << 6 | seen[i+7] << 7;
+    }
+    try {
+      let encoded;
+      if (bytes.toBase64) encoded = bytes.toBase64();
+      else {
+        let raw = "";
+        for (let i = 0; i < bytes.length; i += 8192) {
+          raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        }
+        encoded = btoa(raw);
+      }
+      localStorage.setItem(this.seenKey(), encoded);
+    } catch { /* Storage unavailable, as in the shipped client. */ }
+    this.seenDirty = false;
   }
 
   resetMapEffect() {
@@ -56,10 +88,10 @@ export class Field extends UpstreamField {
   // bounds so tall buildings can still draw with their anchor off screen.
   mapQuad(number, x, y) {
     const a = this.assets;
-    if (!a.lazy) return super.mapQuad(number, x, y);
+    if (!a.lazy && !a.index) return super.mapQuad(number, x, y);
     const id = a.tile(number);
     if (id === undefined) return null;
-    a.mapPriority = 1;
+    if (a.lazy) a.mapPriority = 1;
     try {
       const e = a.image(id);
       if (!e || e.page < 0) return null;
@@ -73,7 +105,7 @@ export class Field extends UpstreamField {
         }
         return null;
       }
-      if (Math.abs(x - this.screenW / 2) <= 96 && Math.abs(y - this.screenH / 2) <= 96) a.mapPriority = 0;
+      if (a.lazy && Math.abs(x - this.screenW / 2) <= 96 && Math.abs(y - this.screenH / 2) <= 96) a.mapPriority = 0;
       return super.imageQuad(id, x, y);
     } finally {
       a.mapPriority = undefined;
@@ -145,6 +177,13 @@ export class Field extends UpstreamField {
   }
 
   requestView() {
+    if (this.landing) {
+      const m = this.landing;
+      this.landing = null;
+      // Zero coordinates are omitted on the wire. Older v0.2.3 protocol
+      // tables do not know this optional field and cannot fill them in.
+      this.mapData({ ...m, x1: m.x1 ?? 0, y1: m.y1 ?? 0, floor: this.floor, ver: this.mapVer });
+    }
     super.requestView();
     if (!this.self || this.floor < 0) return;
     const { x, y } = this.self;

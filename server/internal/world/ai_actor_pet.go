@@ -122,7 +122,7 @@ func (w *World) initializeAIActorPetCare(profile *aiActorProfile, bag *petBag, w
 	if withMount && bag.Battle >= 0 && w.game.Ride != nil && w.game.Battle != nil {
 		var chosen *Pet
 		for i, p := range bag.Pets {
-			if i != bag.Battle && p != nil && !p.Away && p.Trans == 0 && w.mountSprite(e, w.petSprite(p)) != 0 {
+			if i != bag.Battle && p != nil && !p.Away && w.mountSprite(e, w.petSprite(p)) != 0 {
 				chosen = p
 				break
 			}
@@ -159,14 +159,41 @@ func (w *World) aiActorMountEnemy(e *entity) int {
 }
 
 func (w *World) maintainAIActorMount(e *entity) {
+	if e.trainingPets() {
+		return
+	}
 	if w.game.Ride == nil || e.busy() {
 		return
 	}
-	keepMarefia := e.aiActor.resident != nil
-	if !keepMarefia || !w.aiActors.adaptiveTraining {
+	r := e.aiActor.resident
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && w.stoneCampaignOnFoot(e) {
+		if e.pets.Ride >= 0 {
+			w.dismount(e)
+			w.petsChanged(e)
+		}
+		return
+	}
+	// Keep the on-foot hunt selected by approachResidentRebirth between rolls.
+	if e.aiActor.goal == guardianHuntGoal && e.char.Trans == 0 && e.pets.Ride < 0 &&
+		w.residentSeeksRebirthGuardian(e) && w.guardianAvailableHere(e) {
+		return
+	}
+	keepMarefia := r != nil
+	// The script can pin a battle pet (or no pet) while leaving the mount free.
+	battleLocked := r != nil && r.script != nil && r.script.battleChosen
+	chooseBattle := !battleLocked && (!keepMarefia || !w.aiActors.adaptiveTraining)
+	if chooseBattle {
 		chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 	}
 	canRide := func(p *Pet) bool {
+		if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && p == e.aiActor.mmTarget {
+			return false
+		}
+		// Mount selection runs before battle-pet restoration. Reserve both
+		// members of the supervised pair until the veteran can return.
+		if r := e.aiActor.resident; r != nil && r.practicePet != nil && r.previousBattlePet != nil && (p == r.previousBattlePet || p == r.practicePet) {
+			return false
+		}
 		return p != nil && p.CommissionID == 0 && !p.Away && (!keepMarefia || !residentKeepsMarefia(p) && !katanAtTarget(&e.char, p)) &&
 			p.HP*10 >= w.petMaxHP(p)*3 && e.char.Pig <= 0 && w.rideInfo(e, p) == "ok"
 	}
@@ -186,7 +213,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 			w.dismount(e)
 			dismounted = true
 			current = -1
-			if !keepMarefia || !w.aiActors.adaptiveTraining {
+			if chooseBattle {
 				chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 			}
 		}
@@ -234,7 +261,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 		if keepMarefia {
 			w.recordResidentMountBuild(e)
 		}
-	} else if keepMarefia && w.tryResidentMountWithBackup(e, canRide) {
+	} else if keepMarefia && !battleLocked && w.tryResidentMountWithBackup(e, canRide) {
 		return
 	} else if dismounted {
 		w.petsChanged(e)

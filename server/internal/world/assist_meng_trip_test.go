@@ -66,6 +66,11 @@ func TestMengTrip(t *testing.T) {
 }
 
 func mengEnd(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	mengEndGold(t, w, e, 38500)
+}
+
+func mengEndGold(t *testing.T, w *World, e *entity, gold int) {
 	for i := 9; i <= 12; i++ {
 		if !e.eventDone(i) || e.eventNow(i) {
 			t.Error("event", i)
@@ -81,7 +86,7 @@ func mengEnd(t *testing.T, w *World, e *entity) {
 			t.Error("retained", id)
 		}
 	}
-	if e.char.Gold != 38500 || w.mengEntry(e).Reason == "" {
+	if e.char.Gold != gold || w.mengEntry(e).Reason == "" {
 		t.Error("gold or duplicate", e.char.Gold)
 	}
 }
@@ -285,8 +290,14 @@ func TestMengBusy(t *testing.T) {
 		task := e.assistTask
 		w.stepMeng(e, task)
 		w.stepMeng(e, task)
-		if task.state != "stopped" || e.eventNow(10) || e.fight != nil || e.char.Gold != 50000 || !w.hasItem(e, 13052) {
-			t.Error("busy guard", task.state, task.detail)
+		if task.state != "paused" || task.reason != assistReasonGuardBusy || e.eventNow(10) || e.fight != nil || e.char.Gold != 50000 || !w.hasItem(e, 13052) {
+			t.Error("busy guard", task.result())
+			return
+		}
+		rexBattle(w, w.players[int(first.ID)])
+		w.advanceAssistTask(e, task)
+		if e.eventNow(10) || e.fight == nil || e.fight.room.npc != n || e.char.Gold != 50000 {
+			t.Error("missing own fight", task.result())
 		}
 	})
 	if w.Panics() != 0 {

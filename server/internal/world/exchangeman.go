@@ -76,7 +76,11 @@ type exchangeOffer struct {
 	block, group int
 	pets         [PetSlots]*Pet
 	freeNames    [PetSlots]string
-	preview      string
+	// Replacing gear in the same slot must invalidate an old confirmation
+	// even when the number of attached items (and the text) stays the same.
+	gear    [PetSlots][data.PetItemSlots]*Item
+	mail    [PetSlots]*Item
+	preview string
 }
 
 func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
@@ -89,6 +93,7 @@ func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 		if len(slots) > 0 {
 			offer.preview = fmt.Sprintf("确定将交出以下 %d 只宠物：", len(slots))
 		}
+		attached := false
 		for _, i := range slots {
 			pet := p.pets.Pets[i]
 			offer.pets[i] = pet
@@ -97,13 +102,41 @@ func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 			// pointers in the same slots and still invalidate confirmation.
 			name := strings.Join(strings.Fields(pet.displayName()), " ")
 			offer.preview += fmt.Sprintf("\n第%d栏  %s  Lv%d", i+1, name, pet.Level)
+			if p.pets.Battle == i {
+				offer.preview += " 战斗"
+			}
+			if p.pets.Ride == i {
+				offer.preview += " 骑乘"
+			}
+			if p.pets.Standby&(1<<i) != 0 {
+				offer.preview += " 待机"
+			}
+			count := 0
+			for slot := range offer.gear[i] {
+				if it := pet.item(slot); it != nil {
+					offer.gear[i][slot] = it
+					count++
+				}
+			}
+			if count > 0 {
+				offer.preview += fmt.Sprintf(" 装备%d件", count)
+				attached = true
+			}
+			if pet.MailItem != nil {
+				offer.mail[i] = pet.MailItem
+				offer.preview += " 有邮件"
+				attached = true
+			}
+		}
+		if attached {
+			offer.preview += "\n随身装备和邮件会随宠物一起交出。请先取回要保留的物品。"
 		}
 	}
 	return offer
 }
 
 // Compare the real DelPet selection with the task's intended recruit.
-// NPC rewards have Owner 0. Do not sacrifice another pet or its equipment.
+// Do not sacrifice another pet or its equipment.
 func (o exchangeOffer) safeResidentHandIn(p *entity) bool {
 	if !isResident(p) || o.preview == "" {
 		return true
@@ -142,6 +175,9 @@ func (w *World) exchangeTalk(p, n *entity, talk string) {
 // exTypeCheck 是 NPC_TypeCheck：依序看每一段，跳过没有 EventNo 的、事件做完了的、KeyWord 不是这句话的，
 // 条件成立且有 TYPE 的就照 TYPE 处理；一段都不成立时随机说一句 NomalMainMsg（以 "," 分开）。
 func (w *World) exTypeCheck(p, n *entity, talk string) {
+	if n.floor != 60212 && krakenKeeper(n) {
+		return
+	}
 	arg := n.npc.Arg
 	for k, b := range strings.Split(arg, "EventEnd") {
 		st := exState{}
@@ -394,6 +430,11 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 			}
 			p.setEventNow(evNo)
 			w.exEndFlags(p, b, evNo)
+			// The letter REQUEST has EventNo:-1, so EndSetFlg:81 alone
+			// does not retire the active commission.
+			if airlineClerk(n) && airlineLetter(b) {
+				p.clearEventNow(81)
+			}
 			w.saveProgress(p)
 		}
 		st.page = first
@@ -441,7 +482,13 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 			if !w.exAcceptDel(p, n, st, b, group) {
 				return
 			}
-			w.exEndFlags(p, b, evNo)
+			// eden81_2 says EndSetFlg:0, but the three guard rows and
+			// the letter all require NOWEV=81. Start it only after payment.
+			if evNo == 81 && airlineClerk(n) && airlineDragonDelivery(b) {
+				p.setEventNow(81)
+			} else {
+				w.exEndFlags(p, b, evNo)
+			}
 			// The Miranda deputy closes the recruiting event and hands
 			// over Dio. The captain's next dialog requires NOWEV=56.
 			if evNo == 56 && p.eventNow(67) && p.eventDone(67) &&
@@ -601,10 +648,41 @@ func (w *World) exSelect(p, n *entity, key int) (k int, b string, evNo, group in
 	return 0, "", 0, 0, false
 }
 
+func airlineClerk(n *entity) bool {
+	return n != nil && n.npc != nil && slices.Contains(n.npc.Args, "file:add80/eden1/init/eden81_2")
+}
+
+func airlineLetter(b string) bool {
+	end, _ := data.ArgField(b, "EndSetFlg")
+	report, _ := data.ArgField(b, "GetItem")
+	return strings.TrimSpace(end) == "81" && strings.TrimSpace(report) == "19699"
+}
+
+func airlineDragonDelivery(b string) bool {
+	manual, _ := data.ArgField(b, "DelItem")
+	end, _ := data.ArgField(b, "EndSetFlg")
+	if strings.TrimSpace(manual) != "19697*1" || strings.TrimSpace(end) != "0" {
+		return false
+	}
+	pet, _ := data.ArgField(b, "DelPet")
+	switch strings.TrimSpace(pet) {
+	case "PET>0-271*1", "PET>0-272*1", "PET>0-273*1", "PET>0-274*1":
+		return true
+	}
+	return false
+}
+
 // exEventCheck 是 NPC_ExChangeManEventCheck：EVENT 以 "," 分成几组（任一组成立即可），组内以 "&" 连接（全部成立），
 // 回传成立的第几组（从 1 起），都不成立（或没写 EVENT）为 -1。n 是说话的 NPC（宠物条件的 Pet_Name 要用，可为 nil）。
 func (w *World) exEventCheck(p *entity, b string, n *entity) int {
 	ev, _ := data.ArgField(b, "EVENT")
+	// Apply to both the preview and the final re-selection. A second
+	// manual must not cost another dragon, nor a stale NOWEV pay twice.
+	if airlineClerk(n) {
+		if (p.eventNow(81) && airlineDragonDelivery(b)) || (p.eventDone(81) && airlineLetter(b)) {
+			return -1
+		}
+	}
 	name, need := "", false
 	if n != nil {
 		name, need = exPetName(n, b)
@@ -1022,7 +1100,7 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState, b string, g int) 
 			w.itemsChanged(p)
 		}
 	}()
-	if spec, ok := data.ArgField(b, "GetPet"); ok && mode == 0 && !w.exGetPet(p, spec, 0) {
+	if spec, ok := data.ArgField(b, "GetPet"); ok && mode == 0 && !w.exGetPetFrom(p, n, b, spec, 0) {
 		w.exMsgDisp(p, n, exPetFull, st) // 接下委托时给的是任务宠物
 		return false
 	}
@@ -1147,4 +1225,12 @@ func (w *World) exMoveNpc(n *entity, floor, x, y int) {
 	n.floor, n.x, n.y = floor, x, y
 	w.addToFloor(n)
 	w.announce(n)
+	if floor == 100 && x == 0 && y == 0 && krakenKeeper(n) {
+		for _, p := range w.floors[60212] {
+			if krakenEligible(p) {
+				w.returnKrakenKeeper()
+				break
+			}
+		}
+	}
 }

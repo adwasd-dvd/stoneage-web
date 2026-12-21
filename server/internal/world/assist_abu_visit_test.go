@@ -3,6 +3,7 @@ package world
 import (
 	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,12 +25,25 @@ func walkAbu(t *testing.T, w *World, e *entity, id string) bool {
 		t.Errorf("wanted %s at %d (%d,%d) MP %d, window=%v", id, e.floor, e.x, e.y, e.char.MP, e.window)
 		return false
 	}
+	if id == abuToShop {
+		checkAbuKnowledge(t, w, e)
+		if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || !strings.Contains(k.Next, abuPassword) || !strings.Contains(k.Next, "100 石币") {
+			t.Error("missing help", k)
+		}
+	}
 	now := w.now()
 	w.now = func() time.Time { return now }
 	for i := 0; i < 3000 && task.state == "running"; i++ {
 		now = now.Add(300 * time.Millisecond)
 		e.stepTokens = StepBurst
 		w.advanceAssistTask(e, task)
+		if e.fight != nil {
+			if e.fight.room.npc != nil {
+				t.Error("unexpected NPC challenge")
+				return false
+			}
+			rexBattle(w, e)
+		}
 		if isResident(e) {
 			w.stepResidentSharedAssist(e)
 		}
@@ -59,7 +73,7 @@ func checkAbuRetreat(t *testing.T, w *World, e *entity) {
 	}
 }
 func TestAbuVisitResident(t *testing.T) {
-	for _, mode := range []string{"win", "reload", "loss", "unready", "hurt", "petHurt", "interrupted"} {
+	for _, mode := range []string{"flower", "win", "reload", "loss", "unready", "hurt", "petHurt", "interrupted"} {
 		t.Run(mode, func(t *testing.T) { testAbuVisitResident(t, mode) })
 	}
 }
@@ -109,6 +123,67 @@ func testAbuVisitResident(t *testing.T, mode string) {
 			return
 		}
 		e.pets.Battle = slot
+		if mode == "flower" {
+			e.char.Level, e.char.Hometown, e.char.Elder, e.char.SavePoints = 70, 1, -1, 3
+			e.char.HP, _ = w.maxHPMP(e)
+			for _, n := range []int{5, 9, 13, 38} {
+				e.setEventDone(n)
+			}
+			e.setEventNow(2)
+			for _, n := range []int{2414, 2448, 2474} {
+				w.addItem(e.inv, w.newItem(g.Items[n]))
+			}
+			w.placeOnFloor(e, 1000, 56, 124, 0)
+			if !w.startResidentActivityScript(e, &residentShellFlowerScript, shellFlowerPlan) {
+				t.Error("exchange", w.shellFlowerBlock(e))
+				return
+			}
+			now := w.now()
+			w.now = func() time.Time { return now }
+			r := e.aiActor.resident
+			for i := 0; i < 100 && r.script != nil; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepResidentScript(e)
+			}
+			if r.abuVisit != abuFromMarina {
+				t.Error("offer", e.eventDone(2), w.hasItem(e, 2415), w.elderPos(e), w.residentSupplyWalkReady(e), w.needsAbuWater(e, mp), sotBattle.ready(w, e), r.lastScript)
+				return
+			}
+			_, maxMP := w.maxHPMP(e)
+			e.char.MP = maxMP
+			if w.stepNorthAbu(e, maxMP) || e.floor != 1000 {
+				t.Error("full MP detour")
+				return
+			}
+			e.char.MP = 0
+			for i, h := range g.Elders {
+				if h.Floor == 7407 {
+					e.char.Elder = i
+					break
+				}
+			}
+			ticket := w.addItem(e.inv, w.newItem(g.Items[13062]))
+			if ticket < 0 || w.elderPos(e).Floor != 7407 || w.stepNorthAbu(e, maxMP) || !w.hasItem(e, 13062) || e.floor != 1000 {
+				t.Error("paid detour")
+				return
+			}
+			e.char.Elder = -1
+			e.inv[ticket] = nil
+			for i := 0; i < 100 && !(e.floor == 2000 && e.x == 65 && e.y == 58); i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepAIResident(e)
+				if r.abuVisit == "" {
+					break
+				}
+			}
+			if !walkAbu(t, w, e, abuFromMarina) || e.floor != 10007 || !w.hasItem(e, 2415) || e.char.Gold != 5000 {
+				t.Error("flower approach", e.floor, e.x, e.y, r.abuVisit)
+				return
+			}
+			return
+		}
 		if mode == "win" {
 			w.placeOnFloor(e, 10006, 25, 48, 0)
 			for i := 0; i < 10 && !residentAbuSixthHunt.reached(e.x, e.y); i++ {
@@ -304,6 +379,11 @@ func TestAbuVisitPlayer(t *testing.T) {
 			t.Error("approach")
 		}
 	})
+	finishAbuPlayer(t, w, cl, id, reload, 2414)
+}
+
+func finishAbuPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload func(), keep int) {
+	t.Helper()
 	reload()
 	w.Do(func() {
 		e := w.players[id]
@@ -364,7 +444,7 @@ func TestAbuVisitPlayer(t *testing.T) {
 	reload()
 	w.Do(func() {
 		e := w.players[id]
-		if !walkAbu(t, w, e, abuToMarina) || e.floor != 2000 || e.x != 65 || e.y != 58 || w.countItem(e, abuWater) != 1 || w.countItem(e, 2414) != 1 || e.char.Gold != gold-100 {
+		if !walkAbu(t, w, e, abuToMarina) || e.floor != 2000 || e.x != 65 || e.y != 58 || w.countItem(e, abuWater) != 1 || w.countItem(e, keep) != 1 || e.char.Gold != gold-100 {
 			t.Error("return or purchase")
 		}
 	})

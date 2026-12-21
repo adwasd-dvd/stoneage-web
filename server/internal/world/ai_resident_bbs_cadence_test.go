@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -87,12 +88,12 @@ func TestResidentBBSKeepsBoundedTallies(t *testing.T) {
 // fieldBattle simulates one finished field battle of e that began at start
 // and lasted 20 seconds in area 7 of the fishing outskirts.
 func fieldBattle(w *World, e *entity, now *time.Time, room int, exp int, result string) {
-	e.aiActor.resident.bbsFieldStart = residentBBSFieldStart{room: room, floor: fishingOutskirts, area: 7, x: 150, y: 620,
+	e.aiActor.resident.bbsFieldStart = residentBBSFieldStart{speed: 1, room: room, floor: fishingOutskirts, area: 7, x: 150, y: 620,
 		party: 1, monsters: []string{"乌力"}}
 	started := *now
 	*now = now.Add(20 * time.Second)
 	w.noteResidentBBSFieldBattle(e, &battleRoom{no: room, started: started}, &proto.BattleEnd{Result: result, Exp: exp},
-		e.char.Level, false, 0)
+		exp, e.char.Level, false, 0)
 }
 
 func TestResidentBBSFieldBattlesCountTowardTheSpot(t *testing.T) {
@@ -138,7 +139,7 @@ func TestResidentBBSFieldRunsSplitAndReset(t *testing.T) {
 		// A battle whose start was not observed as a field battle (another
 		// room) is ignored.
 		r.bbsFieldStart = residentBBSFieldStart{room: 99, floor: fishingOutskirts, area: 7, party: 1}
-		w.noteResidentBBSFieldBattle(e, &battleRoom{no: 3, started: *now}, &proto.BattleEnd{Result: "win", Exp: 100}, 20, false, 0)
+		w.noteResidentBBSFieldBattle(e, &battleRoom{no: 3, started: *now}, &proto.BattleEnd{Result: "win", Exp: 100}, 100, 20, false, 0)
 		if r.bbsField.score.Wins != 1 {
 			t.Fatal("an unobserved battle must not join the run")
 		}
@@ -286,18 +287,18 @@ func TestResidentBBSEventPostsAreLimited(t *testing.T) {
 			t.Fatalf("another kind posts after the gap, got %+v", team)
 		}
 		*now = now.Add(residentBBSDedupe)
-		// Event posts use at most half the line's hourly cap.
-		for i := range residentBBSLineHourly / 2 {
+		// A burst of offers cannot block fresh requests for help.
+		for i := range 12 {
 			w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardTrade, Author: "other", Created: now.Unix(),
 				Event: &ResidentBBSEvent{Kind: ResidentBBSEventStall, Floor: 100 + i}})
 		}
-		if w.postResidentBBSEvent(c, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp, Floor: c.floor}) {
-			t.Fatal("event posts are capped at half the hourly line cap")
+		if !w.postResidentBBSEvent(c, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp, Floor: c.floor}) {
+			t.Fatal("trade posts suppressed unrelated help")
 		}
 		w.noteResidentBBSTraining(c, bbsWindow(9, 20, 100))
 		w.noteResidentBBSTraining(c, bbsWindow(9, 20, 100))
 		if len(bbsTrainingPosts(w)) != 2 {
-			t.Fatal("training intel still has room under the line cap")
+			t.Fatal("other events blocked training intel")
 		}
 	})
 }
@@ -309,7 +310,7 @@ func TestResidentBBSEventsOffWithoutForum(t *testing.T) {
 		if w.postResidentBBSEvent(residents[0], residentBBSBoardTrade, stallEvent(residents[0])) {
 			t.Fatal("no event posts while the forum is off")
 		}
-		w.noteResidentBBSFieldBattle(residents[0], &battleRoom{no: 1}, &proto.BattleEnd{Result: "win", Exp: 100}, 20, false, 0)
+		w.noteResidentBBSFieldBattle(residents[0], &battleRoom{no: 1}, &proto.BattleEnd{Result: "win", Exp: 100}, 100, 20, false, 0)
 		if residents[0].aiActor.resident.bbsField != nil {
 			t.Fatal("no field runs while the forum is off")
 		}
@@ -337,6 +338,188 @@ func TestResidentBBSStallEventListsStallEntries(t *testing.T) {
 		if event == nil || len(event.Items) != 2 || event.Items[0].Name != w.game.Items[id].Name || event.Items[0].Price != 88 ||
 			!event.Items[1].Pet || event.Items[1].Name != "乌力" {
 			t.Fatalf("unexpected stall event %+v", event)
+		}
+	})
+}
+
+// Use the native payout function, not a guessed multiplier from the post.
+func TestResidentBBSComparableXP(t *testing.T) {
+	for _, path := range []string{"formal", "field"} {
+		t.Run(path, func(t *testing.T) {
+			var reference float64
+			for _, power := range []int{0, 400} {
+				w, _, _ := setup(t)
+				w.Do(func() {
+					residents, now := bbsResidents(t, w, 2, true)
+					e, reader := residents[0], residents[1]
+					e.char.Level, reader.char.Level = 20, 20
+					w.Rules.ExpRate = 1
+					w.Rules.EquipmentExpRate = 0
+					e.addExp = addExp{power: power, secs: 3600}
+					paid := w.battleExperience(e, 100, 20, MaxLevel, expCharacter)
+					if paid != 100+power {
+						t.Errorf("native payout %d", paid)
+						return
+					}
+					for i := 0; i < 2; i++ {
+						trial := residentTrainingTrial{area: 7, floor: e.floor, start: now.Add(-6 * time.Minute)}
+						for j := 1; j <= 6; j++ {
+							if path == "field" {
+								id := 6*i + j
+								e.aiActor.resident.bbsFieldStart = residentBBSFieldStart{speed: w.residentIdleSpeed(*now), room: id, floor: e.floor, area: 7, party: 1, x: e.x, y: e.y}
+								start := *now
+								*now = now.Add(20 * time.Second)
+								w.noteResidentBBSFieldBattle(e, &battleRoom{no: id, started: start}, &proto.BattleEnd{Result: "win", Exp: paid}, 100, 20, false, 0)
+								*now = now.Add(40 * time.Second)
+							} else {
+								trial.spotXP += paid
+								trial.forumYield.bounds.observe(e.char.Level, w.residentIdleSpeed(*now))
+								trial.forumYield.add(100, paid, w.game.Battle.NextLevelExp(20))
+								trial.outcome.battle(paid, w.game.Battle.NextLevelExp(20), 0, "win", false)
+							}
+						}
+						if path == "formal" {
+							span := 6 * time.Minute
+							sample := residentTrainingSample{Spot: &residentPracticeSpot{PartySize: 1}}
+							w.noteResidentBBSTraining(e, residentBBSTrainingWindow(e, &trial, trial.outcome.settle(span), sample, span))
+							*now = now.Add(span)
+						}
+					}
+					posts := bbsTrainingPosts(w)
+					if len(posts) != 1 {
+						t.Errorf("posts %d", len(posts))
+						return
+					}
+					post := posts[0]
+					info := post.Training
+					if power == 0 {
+						reference = info.Score
+					}
+					if info.BaseXPPerMinute < 99 || math.Abs(info.XPPerMinute-info.BaseXPPerMinute*float64(paid)/100) > 0.3 || info.Score != reference {
+						t.Errorf("incomparable %+v", info)
+					}
+					window := bbsWindow(7, 20, 100)
+					if !w.recordResidentBBSAdoption(reader, post.ID, window) || post.Succeeded != 1 || post.Poor != 0 {
+						t.Error("unboosted reader penalized")
+					}
+					t.Logf("per battle raw=100 paid=%d per minute base=%.1f paid=%.1f score=%.1f good=%d", paid, info.BaseXPPerMinute, info.XPPerMinute, info.Score, post.Succeeded)
+					window.baseXP = 0
+					if w.recordResidentBBSAdoption(reader, post.ID, window) || post.Succeeded != 1 {
+						t.Error("missing evidence replaced success")
+					}
+					info.BaseXPPerMinute = 0
+					if _, ok := w.residentBBSTrainingIntel(reader, e.floor, 7); ok || w.recordResidentBBSAdoption(reader, post.ID, bbsWindow(7, 20, 10)) {
+						t.Error("legacy post compared")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestResidentBBSIncompleteAndPersonalYield(t *testing.T) {
+	var y residentBBSYield
+	y.add(100, 500, 1000)
+	trial := residentTrainingTrial{floor: 100, spotXP: 500, forumYield: y}
+	sample := residentTrainingSample{Spot: &residentPracticeSpot{PartySize: 1}, Avoid: true}
+	score := residentTrainingScore{Experience: 50, Levels: 1, PetLevels: 2, Wins: 1, LowYieldCost: residentLowYieldScoreCost}
+	window := residentBBSTrainingWindow(&entity{}, &trial, score, sample, time.Minute)
+	plain := residentTrainingScore{Experience: 10, Wins: 1}.settle(time.Minute)
+	if window.unsafe || window.score != plain.PerMinute {
+		t.Errorf("personal score leaked: %+v", window)
+	}
+	trial.losses = 1
+	if !residentBBSTrainingWindow(&entity{}, &trial, score, sample, time.Minute).unsafe {
+		t.Error("actual defeat lost")
+	}
+	y.add(0, 100, 1000)
+	if y.base() != 0 {
+		t.Error("partial raw data must not produce a rate")
+	}
+	window.battles = 0
+	if residentBBSResult(&ResidentBBSTraining{BaseXPPerMinute: 100}, window) != "" {
+		t.Error("unattempted trial classified")
+	}
+}
+
+func TestResidentBBSDelayedFieldPace(t *testing.T) {
+	for _, mode := range []string{"after", "during", "between", "pooled"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				residents, now := bbsResidents(t, w, 2, true)
+				e, reader := residents[0], residents[1]
+				e.char.Level, reader.char.Level = 20, 20
+				w.EnableResidentPacing()
+				w.residentPace.resumeAt = now.Add(time.Hour)
+				// Six 40s fragments make three pooled windows. The other
+				// cases use two continuous windows of six battles each.
+				for i := 1; i <= 12; i++ {
+					if mode == "during" && i == 4 {
+						w.residentPace.forumChanged = now.Add(10 * time.Second)
+					}
+					fieldBattle(w, e, now, i, 100, "win")
+					if mode == "between" && i == 4 {
+						*now = now.Add(time.Second)
+						w.residentPace.forumChanged = *now
+					}
+					if mode == "pooled" && i%2 == 0 {
+						w.foldResidentBBSFieldRun(e)
+						if i == 2 {
+							*now = now.Add(time.Second)
+							w.residentPace.forumChanged = *now
+						}
+					} else if i%6 == 0 {
+						*now = now.Add(time.Second)
+						if mode == "after" {
+							w.residentPace.forumChanged = *now
+						}
+						w.foldResidentBBSFieldRun(e)
+					}
+					*now = now.Add(time.Second)
+				}
+				posts := bbsTrainingPosts(w)
+				if len(posts) != 1 {
+					t.Errorf("expected one publication, got %d", len(posts))
+					return
+				}
+				_, _, ok := w.residentBBSEstimate(reader, fishingOutskirts, 7)
+				if ok != (mode == "after") {
+					t.Errorf("mode %s published pace %d, ranked %t", mode, posts[0].Training.Pace, ok)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentBBSHelpSurvivesRingPressure(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		ask := func() bool {
+			return w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp, Floor: e.floor})
+		}
+		if !ask() {
+			t.Error("first appeal blocked")
+			return
+		}
+		old := w.aiActors.bbs.posts[0]
+		for range residentBBSRing {
+			w.publishResidentBBS(&ResidentBBSPost{Author: "other", Board: residentBBSBoardHelp, Created: now.Unix(), Event: &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp}})
+		}
+		if w.residentBBSPost(old.ID) != nil || len(w.aiActors.bbs.posts) != residentBBSRing {
+			t.Error("old ID survived ring replacement")
+		}
+		if ask() {
+			t.Error("a burst allowed a repeated request")
+		}
+		if !w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventSupplies, Floor: e.floor}) {
+			t.Error("unrelated shortage blocked")
+		}
+		*now = now.Add(residentBBSDedupe)
+		if !ask() {
+			t.Error("suppression persisted after the dedupe window")
 		}
 	})
 }

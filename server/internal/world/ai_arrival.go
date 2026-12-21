@@ -12,7 +12,8 @@ import (
 // Arrival is an in-memory continuation of a solo resident run. Never infer a
 // destination from a translated title, or repeat a hunt after a reconnect.
 type arrivalJob struct {
-	fish *katanCatch
+	firstMount bool
+	fish       *katanCatch
 	arrivalTarget
 	before, beforeSecond int
 	need, received       int
@@ -20,7 +21,16 @@ type arrivalJob struct {
 }
 
 func arrivalFor(p *activities.Script) (arrivalTarget, bool) {
+	if s, ok := mmHunts[p.ID]; ok && p.Category == "素材" {
+		return arrivalTarget{floor: s.Floor, x: s.X, y: s.Y, item: s.Item}, true
+	}
 	t, ok := arrivalTargets[p.ID]
+	if source := heroMountSource(p.ID); source != "" {
+		t, ok = arrivalTargets[source]
+	}
+	if source := fordMountSource(p.ID); source != "" {
+		t, ok = arrivalTargets[source]
+	}
 	return t, ok && (p.Category == "抓宠" && t.pet != "" || p.Category == "素材" && t.item > 0)
 }
 
@@ -65,6 +75,11 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	}
 	run.assistNext = time.Time{}
 	run.expires = w.now().Add(4 * time.Minute)
+	// Give rare level-one first mounts a longer window, retaining every stop rule.
+	if (run.entryID == jiajiaMountHunt || fordMountSource(run.entryID) != "" || heroMountSource(run.entryID) != "") && w.residentFirstMountRoute(e, t) {
+		j.firstMount = true
+		run.expires = w.now().Add(16 * time.Minute)
+	}
 	w.recordAIProfile(e.aiActor, "到站采猎", run.script.Title+" · "+j.goal(w))
 	return w.stepArrival(e, run)
 }
@@ -91,6 +106,10 @@ func (w *World) setArrivalMaterials(e *entity, run *residentScriptRun) {
 		}
 	}
 	j.before = w.countItem(e, j.item)
+	if _, ok := mmHunts[run.entryID]; ok {
+		// Reserve the last stone. A booked shortage can require more.
+		j.need = max(j.need, 2-j.before)
+	}
 	if j.secondItem != 0 {
 		j.beforeSecond = w.countItem(e, j.secondItem)
 	}
@@ -102,7 +121,7 @@ func (w *World) setArrivalMaterials(e *entity, run *residentScriptRun) {
 func (w *World) arrivalLoadout(e *entity, run *residentScriptRun) bool {
 	at := aiWaypoint{x: e.x, y: e.y}
 	run.battleChosen = true
-	if w.residentCaptureTripReady(e, at) || w.readyResidentCaptureReserve(e, at) {
+	if w.residentCaptureTripReady(e, at) || w.mmHarvestReady(e, run.arrival.arrivalTarget) || w.readyResidentCaptureReserve(e, at) {
 		return true
 	}
 	if e.pets.Battle < 0 {
@@ -190,6 +209,10 @@ func (w *World) canContinueArrival(e *entity, j *arrivalJob) bool {
 }
 
 func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
+	if s, ok := mmHunts[run.entryID]; ok && e.fight == nil && (!s.ready(w, e) || !s.needsGrowth(e)) {
+		w.finishResidentScript(e, "灵石狩猎条件已变化", false)
+		return true
+	}
 	j := run.arrival
 	if e.fight != nil {
 		return true
@@ -198,9 +221,13 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.finishResidentScript(e, "到站目标达成 · "+j.goal(w), true)
 		return true
 	}
+	limit := 12
+	if j.firstMount {
+		limit = 96
+	}
 	hp, _ := w.maxHPMP(e)
 	switch {
-	case !w.now().Before(run.expires) || run.huntBattles >= 12:
+	case !w.now().Before(run.expires) || run.huntBattles >= limit:
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
 		w.rememberPartialArrival(e, run)
 	case !w.katanHuntValid(e, run) || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
@@ -208,7 +235,15 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.canContinueArrival(e, j):
 		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
 	default:
-		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/12", j.goal(w), run.huntBattles)
+		if h, ok := mmHunts[run.entryID]; ok && h.Item == 19627 && w.stoneCampaignPet(e) != nil && e.aiActor.mmTarget != nil && w.belowEncounterHP(e, 90) {
+			care := basicResidentFieldRecovery()
+			care.healHP, care.petHP = 90, 90
+			if !w.recoverWithAssist(e, care) {
+				w.finishResidentScript(e, "火灵石猎场需要补给", false)
+			}
+			return true
+		}
+		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/%d", j.goal(w), run.huntBattles, limit)
 		w.assistStationary(e, &run.assistNext)
 	}
 	return true
@@ -253,6 +288,9 @@ func (w *World) residentUsesSharedExecutor(e *entity, p *activities.Script) bool
 // on every planning tick. Probe a copy so declining never moves the actor.
 func (w *World) arrivalDeparture(e *entity, p *activities.Script) string {
 	t, ok := arrivalFor(p)
+	if s, hunt := mmHunts[p.ID]; hunt && (!s.wanted(w, e) || s.keeper(w) == nil) {
+		return "请核对灵石需求、守人和祖母镶嵌条件"
+	}
 	if !ok || w.Rules.EncounterRate <= 0 {
 		return ""
 	}
@@ -281,6 +319,9 @@ func (w *World) arrivalTargetDeparture(e *entity, t arrivalTarget) string {
 		if w.residentCaptureTripReady(&probe, at) {
 			return ""
 		}
+	}
+	if w.mmHarvestReady(e, t) {
+		return ""
 	}
 	return "当前战力不适合目标区"
 }

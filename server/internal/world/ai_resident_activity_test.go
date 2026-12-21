@@ -98,11 +98,13 @@ func TestResidentChoosesAndCompletesAdultRiteScriptFromVillage(t *testing.T) {
 	for _, start := range []struct {
 		name        string
 		floor, x, y int
+		held        bool
 	}{
-		{"Fishing outskirts", fishingOutskirts, 114, 662},
-		{"Fishing village", fishingVillage, 101, 81},
-		{"Fishing elder house", fishingElderHouse, 20, 16},
-		{"Samugir village", samugirCircuit.villageFloor, 63, 116},
+		{"Fishing outskirts", fishingOutskirts, 114, 662, false},
+		{"Fishing village", fishingVillage, 101, 81, false},
+		{"Fishing village after repeated returns", fishingVillage, 101, 81, true},
+		{"Fishing elder house", fishingElderHouse, 20, 16, false},
+		{"Samugir village", samugirCircuit.villageFloor, 63, 116, false},
 	} {
 		t.Run(start.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -140,6 +142,18 @@ func TestResidentChoosesAndCompletesAdultRiteScriptFromVillage(t *testing.T) {
 					t.Errorf("a resident with no local training should choose the native adult rite script, got %+v", bid)
 					return
 				}
+				// An already selected quest must still leave during a gate hold.
+				var deadline time.Time
+				if start.held {
+					r.training.gateLayover = true
+					r.training.noteResidentGateReturn(e, now.Add(-5*time.Second))
+					r.training.noteResidentGateReturn(e, now)
+					if r.training.gateBounces == 0 {
+						t.Error("second unchanged return did not trigger a gate hold")
+						return
+					}
+					deadline = r.training.gateRecheck
+				}
 				for range 4800 {
 					if r.script == nil {
 						break
@@ -147,7 +161,17 @@ func TestResidentChoosesAndCompletesAdultRiteScriptFromVillage(t *testing.T) {
 					now = now.Add(200 * time.Millisecond)
 					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 					e.stepTokens = 2
+					if start.held && w.stepResidentGateHold(e) {
+						t.Error("gate hold took precedence over the active rite")
+						return
+					}
 					w.stepResidentScript(e)
+					if e.floor == fishingOutskirts && now.Before(deadline) {
+						deadline = time.Time{}
+					}
+				}
+				if !deadline.IsZero() {
+					t.Error("rite did not leave the village before the first recheck")
 				}
 				if !e.eventDone(4) || w.exBagEntries(e, 2418) != 1 || !r.scriptExperience[bid.Script].QuestChanged {
 					t.Errorf("native script failed to finish the rite from the village: floor %d at (%d,%d), goal %q, review %q",
@@ -781,6 +805,9 @@ func TestResidentBrudeTrialWaitsForNearbyHelpThenUsesNativeRescue(t *testing.T) 
 			w.aiBattleCommands(e)
 			w.aiBattleCommands(helper)
 			w.tryResolve(room)
+		}
+		if helper.fight != nil || helper.floor != 31706 || helper.x != 15 || helper.y != 16 || helper.party != nil || helper.eventNow(31) {
+			t.Error("rescuer must reach the exit without inheriting the caller's quest")
 		}
 		if e.fight != nil || e.x != 15 || e.y != 16 || e.char.HP == 0 {
 			t.Errorf("native assisted victory did not open the guardian's exit: map %d (%d,%d) hp=%d", e.floor, e.x, e.y, e.char.HP)

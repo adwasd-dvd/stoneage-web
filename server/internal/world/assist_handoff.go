@@ -47,7 +47,7 @@ func (w *World) airlineStep(e *entity) (string, string) {
 		case e.floor == 5582:
 			return "s2-84e84d2df025", "已过金刚阵，找到老大后手动挑战。"
 		case e.floor == 5576:
-			return "", "手动通过金刚阵，切图后刷新脚本列表。"
+			return formationID, "可选金刚阵连续挑战，战后按落点继续。过阵后另选带路去找老大。"
 		case e.floor == 5577:
 			return "s2-283d64a4835a", "已接委托，先走到金刚阵。"
 		}
@@ -139,6 +139,30 @@ func (w *World) assistHandoffs(e *entity) []proto.AssistHandoff {
 	a, ah := w.airlineStep(e)
 	r, rh := w.redRexStep(e)
 	out := []proto.AssistHandoff{{Group: "airline", Script: a, Hint: ah}, {Group: "red-rex", Script: r, Hint: rh}}
+	if id, hint := w.doctorJourney(e); hint != "" {
+		out = append(out, proto.AssistHandoff{Group: "doctor", Script: id, Hint: hint})
+	}
+	if id, hint := w.mmStoneHandoff(e); hint != "" {
+		out = append(out, proto.AssistHandoff{Group: "marefia-stones", Script: id, Hint: hint})
+	}
+	if id, hint := w.marefiaJourney(e); hint != "" {
+		out = append(out, proto.AssistHandoff{Group: "marefia", Script: id, Hint: hint})
+	}
+	if id, hint := w.shinzoHandoff(e); hint != "" {
+		out = append(out, proto.AssistHandoff{Group: "shinzo", Script: id, Hint: hint})
+	}
+	if id, k := w.skyGuide(e); k != nil {
+		out = append(out, proto.AssistHandoff{Group: "sky", Script: id, Hint: k.Next})
+	}
+	if w.importedAssistRoutes[sealEntrance].script != nil {
+		id, k := w.sealGuide(e)
+		if k != nil {
+			out = append(out, proto.AssistHandoff{Group: "seal", Script: id, Hint: k.Next})
+		}
+	}
+	if len(w.katanWalks) > 0 || e.aiActor == nil && !e.eventDone(35) {
+		out = append(out, proto.AssistHandoff{Group: "katan-fish", Hint: w.katanFishHint(e)})
+	}
 	if e.char.Trans == transMax-1 && !e.eventDone(63) {
 		out = append(out, proto.AssistHandoff{Group: "sixth-rescue", Script: "quest:hero-island-rescue", Hint: "六转前置 · 查看寻找失踪的孙女"})
 	}

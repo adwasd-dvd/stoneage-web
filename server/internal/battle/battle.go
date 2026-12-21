@@ -188,10 +188,12 @@ type Fighter struct {
 	guard   bool // 本回合防御中
 	com     Kind // 本回合的行动（反击只在攻击或不防守时发生）
 	status  [stCount]int
-	duckMod int // 本回合被攻击时的闪避加成（不防守战法）
-	ctrMod  int // 本回合的反击加成（不防守战法）
-	charge  int // 蓄力剩余回合；-1 表示没在蓄力
-	chargeP int // 蓄力完成后的攻击力加成 %
+	duckMod int    // 本回合被攻击时的闪避加成（不防守战法）
+	ctrMod  int    // 本回合的反击加成（不防守战法）
+	charge  int    // 蓄力剩余回合；-1 表示没在蓄力
+	chargeP int    // 蓄力完成后的攻击力加成 %
+	chargeT int    // 原选目标，失效后按普通攻击另选
+	chargeN string // 跨回合保留技能名
 	hidden  bool
 	earthP  int    // 地球一周：下回合的伤害加成 %
 	earthT  int    // 地球一周：钻地时选的目标（原版 CHAR_WORKBATTLECOM2，下回合 BATTLE_TargetAdjust 打它，倒了才另选）
@@ -334,6 +336,7 @@ type Command struct {
 	ItemFunc, ItemArg, ItemName string
 	ItemSlot, ItemID            int
 	EquipGuard                  string `json:"-"` // selected equipment instance, including binding
+	EquipVacancy                int    `json:"-"` // resident replacement requires this empty slot bit
 	ItemMagic                   *data.Magic
 	FromItem                    bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
 
@@ -848,7 +851,7 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	// BATTLE_StatusSeq 最后：闪避术、技能加减的回合数
 	if f.skillDuck > 0 {
 		f.skillDuck--
-		if f.skillDuck == 0 && f.professionDuck {
+		if f.skillDuck == 0 {
 			f.professionDuck = false
 			f.showProfessionModifier(37, -f.duckP, ev)
 		}
@@ -945,13 +948,13 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 	case f.charge > 0:
 		f.charge--
 		e := base
-		e.Kind = Charge
+		e.Kind, e.Skill = Charge, f.chargeN
 		*ev = append(*ev, e)
 		return
 	case f.charge == 0:
 		f.charge = -1
-		f.Atk = f.modifiedAttack() + int(float64(f.modifiedAttack())*float64(f.chargeP)*0.01)
-		b.attackSeq(f, c.Target, attackOpts{name: "突击", encloseHit: true}, ev)
+		f.Atk = f.modifiedAttack() + int(float64(f.FixAtk)*float64(f.chargeP)*0.01)
+		b.attackSeq(f, f.chargeT, attackOpts{name: f.chargeN, encloseHit: true}, ev)
 		return
 	case f.hidden:
 		f.hidden = false
@@ -1571,6 +1574,11 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 	if d.Status() != StNone || d.professionWard.turns > 0 {
 		return false
 	}
+	threshold := b.statusThreshold(a, d, st, offset, rng, bai)
+	return b.randi(1, 100) < threshold
+}
+
+func (b *Battle) statusThreshold(a, d *Fighter, st, offset, rng int, bai float64) int {
 	var per float64
 	if st == StParalysis {
 		per = math.Max(0, float64(20-d.Resist[st]))
@@ -1607,7 +1615,7 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		}
 		per = math.Min(80, per)
 	}
-	return b.randi(1, 100) < int(per)
+	return int(per)
 }
 
 // duck 是 BATTLE_DuckCheck：防御中、不能动时不会闪避；敌人打玩家时攻方敏捷 × 0.6，玩家打敌人时守方敏捷 × 0.6。
@@ -1791,6 +1799,17 @@ func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg, extra, offenseElement i
 		dmg = dmg * (200 - max(0, a.Attr[element-1])) / 200
 	}
 	return max(0, dmg+extra) * DamageCalcRate / 100
+}
+
+// EstimatePropertyForm previews the physical affinity callback without
+// installing it on the live pet. Recasting an active callback has no benefit.
+func (f *Fighter) EstimatePropertyForm() (Fighter, bool) {
+	if f.battleProperty {
+		return Fighter{}, false
+	}
+	adapted := *f
+	adapted.battleProperty = true
+	return adapted, true
 }
 
 // EstimateNormalHit uses the midpoint of the native physical damage roll.

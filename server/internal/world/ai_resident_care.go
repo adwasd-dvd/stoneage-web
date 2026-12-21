@@ -215,7 +215,7 @@ func (w *World) noteResidentSupplyBought(e *entity, line supplyLine, spent int) 
 	switch line.category {
 	case supplyPetFood:
 		w.recordAIProfile(e.aiActor, "养宠", "购买"+name)
-	case supplyGear, supplyEnergy:
+	case supplyGear, supplyEnergy, supplyCamp:
 		w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s买%s ×%d，花 %d 石币", line.shop.name, name, line.count, spent))
 	}
 	switch line.category {
@@ -236,6 +236,10 @@ func (w *World) noteResidentSupplyBought(e *entity, line supplyLine, spent int) 
 // recovery spirit to use it (residentSupplyAt). The trip itself is the
 // shared script.
 func (w *World) startResidentSupplyScript(e *entity) bool {
+	return w.startResidentSupply(e, false, false)
+}
+
+func (w *World) startResidentSupply(e *entity, gearSelected, deferGear bool) bool {
 	r, p, now := e.aiActor.resident, e.aiActor, w.now()
 	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
 		return false
@@ -262,7 +266,67 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 		}
 	}
 	c := r.circuit
-	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	gearDue, energyDue := !deferGear && !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	// Let an accepted Phoenix trip compete before optional shopping eats its fare.
+	if gearDue && !gearSelected && e.floor == fishingVillage && e.eventNow(40) && !now.Before(r.intent.Until) && !now.Before(r.nextIntent) {
+		b := residentBid{Goal: "quest", Quest: "shinku-cave"}
+		_, storage := w.shinkuStock(e)
+		if !w.residentWorkBlocked(e, b) && (storage || w.shinkuDepartureReady(e, b) || w.shinkuSaleWindow(e, b) > 0) {
+			gearDue = false
+		}
+	}
+	// Keep the selected Phoenix trip's ticket budget out of optional gear.
+	if gearDue && !gearSelected && now.Before(r.intent.Until) && w.shinkuDepartureReady(e, residentSelectedBid(r.intent)) {
+		gearDue = false
+	}
+	// Give a ready resident a chance to compare the trip before optional
+	// equipment shopping takes it away from the village ticket counter.
+	if gearDue && !gearSelected && e.floor == fishingVillage && e.eventDone(4) && !e.eventDone(31) &&
+		r.compareBrothersBeforeGear(now) {
+		if plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers"); ok {
+			if _, ready := w.residentQuestTravelQuote(e, plan); ready {
+				gearDue = false
+			}
+		}
+	}
+	if gearDue && w.quarryAtHome(e) {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmQuarryTicket {
+			gearDue = false
+		}
+	}
+	if e.floor == fishingVillage && (w.savingResidentQuestFare(e) || w.fundedQuestInVillage(e)) {
+		gearDue = false
+	}
+	// Let a prepared resident rank the trip or claim on rejoin before
+	// an optional gear purchase. Keep energy care.
+	if gearDue && e.floor == fishingVillage && w.rescueNeedsLastSlot(e) {
+		gearDue = false
+	}
+	if gearDue && (w.shinzoDepartureReady(e) || w.shinzoClaimPending(e) && e.pets.freeCount() == 1 && w.shinzoLeg(e) == shinzoGrandma) {
+		gearDue = false
+	}
+	// A free return to the registrar can compete with other goals before
+	// optional gear shopping moves the resident away. Keep energy care.
+	if gearDue && e.floor == fishingVillage && r.lastScript == abuToMarina {
+		if a, v := w.residentSOT(e); v > 0 && a.ID == sotApproachQuest {
+			gearDue = false
+		}
+	}
+	// Let a ready pair compete for a departure before an optional
+	// gear shop takes the resident off the village map.
+	if gearDue && e.floor == c.villageFloor && e.pets != nil && hasMatureMarefia(e) && !w.petCaveRetryHeld(e, "dark-cave-entry") && w.residentBlessingCandidate(e, nil) != nil {
+		if trip, ok := w.petCaveTravel(e); ok && trip.Target.Action == "feather" {
+			entry, _ := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
+			if _, canBuy := w.residentQuestTravelQuote(e, entry); trip.Blocked == "" || canBuy {
+				gearDue = false
+			}
+		}
+	}
+	// Do not divert a selected flower transfer to the gear shop between
+	// the village entrance and the counter. Energy and clinic care still run.
+	if gearDue && e.floor == fishingVillage && residentSelectedBid(r.intent).Quest == flowerDeparture && w.northFlowerReady(e) && w.residentIslandQuestReady(e) && w.shellFlowerEligibility(e) == "" && (w.hasItem(e, 13061) || w.planFlowerDeparture(e).value > 0) {
+		gearDue = false
+	}
 	var categories []supplyCategory
 	goal := ""
 	switch e.floor {
@@ -356,7 +420,9 @@ func (w *World) residentOutskirtsGearTrip(e *entity) string {
 			}
 		}
 	}
-	if e.inv[data.SlotArm] != nil && e.inv[data.SlotBody] != nil {
+	// The settlement can precede the next ledger observation. Protect
+	// the ticket on the field step as well as after the resume is queued.
+	if w.savingResidentQuestFare(e) || w.fundedHuntReturn(e) || e.inv[data.SlotArm] != nil && e.inv[data.SlotBody] != nil {
 		return ""
 	}
 	if _, ready := w.residentNativeTrainingDestination(e); !ready {
@@ -366,4 +432,64 @@ func (w *World) residentOutskirtsGearTrip(e *entity) string {
 		return "远行前回村补齐武器或护甲"
 	}
 	return ""
+}
+
+// Protect the selected quest's budget on both sides of the gate.
+// Clinic care and gear needed after a failed fight still take priority.
+func (w *World) savingResidentQuestFare(e *entity) bool {
+	return w.residentFareBlock(e) != nil
+}
+
+func (w *World) residentFareBlock(e *entity) *residentWorkBlock {
+	r, now := e.aiActor.resident, w.now()
+	g := r.earnGoal
+	if g == nil || !now.Before(g.Until) || e.char.Gold >= g.Target || r.circuit == nil || r.circuit.villageFloor != fishingVillage ||
+		w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || r.workLedger.fromPreviousLife(e) {
+		return nil
+	}
+	for i := range r.workLedger.Blocked {
+		b := &r.workLedger.Blocked[i]
+		if b.Reason == residentBlockGold && b.earnQuest != "" && b.NeedGold == g.Target && b.earnStartUntil.Equal(g.Until) && g.For == residentLedgerQuestTitle(b.earnQuest) {
+			program := w.aiActors.activityScripts[b.earnQuest]
+			if program != nil && program.ID == b.Bid.Script && program == w.aiActors.scripts[b.Bid.Script] {
+				return b
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+func (w *World) fundedQuestInVillage(e *entity) bool {
+	l := e.aiActor.resident.workLedger
+	return e.floor == fishingVillage && l != nil && l.Resume != nil && l.Resume.fundedActivity() && w.residentLedgerMode() == residentLedgerOn && !l.fromPreviousLife(e) && !w.staleFundedActivity(l.Resume, w.now())
+}
+
+func (w *World) fundedHuntReturn(e *entity) bool {
+	r := e.aiActor.resident
+	g, l, now := r.gateFare, r.workLedger, w.now()
+	if e.floor != fishingOutskirts || g == nil || e.char.Gold < g.Target || !now.Before(r.gateForageUntil) || !now.Before(g.Until) || w.residentLedgerMode() != residentLedgerOn || l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	if res := l.Resume; res != nil {
+		return res.modelHunt == g && res.fundedActivity() && !w.staleFundedActivity(res, now)
+	}
+	for i := range l.Blocked {
+		if b := &l.Blocked[i]; b.modelFare == g && b.modelFunded && b.earnStartUntil.Equal(g.Until) {
+			return true
+		}
+	}
+	return false
+}
+
+// Match chooseResidentIntent's two deadlines. An expired goal still has
+// its old name until the next decision replaces it.
+func (r *aiResident) compareBrothersBeforeGear(now time.Time) bool {
+	if now.Before(r.nextPetQuest) {
+		return false
+	}
+	if now.Before(r.intent.Until) {
+		return residentSelectedBid(r.intent).Quest == "five-brothers"
+	}
+	return !now.Before(r.nextIntent)
 }

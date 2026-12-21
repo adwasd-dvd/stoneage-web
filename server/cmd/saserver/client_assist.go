@@ -6,7 +6,12 @@ import (
 )
 
 //go:embed client_compat/assist.js
-var clientAssistJS []byte
+var clientAssistCoreJS []byte
+
+//go:embed client_compat/guide.js
+var clientGuideJS []byte
+
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte
@@ -39,6 +44,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   requestCatalog: (checkSeq) => app.net?.send({ t: "AssistCatalogReq", checkSeq }),
   planScripts: (command) => app.net?.send({ t: "AssistPlanReq", ...command }),
   scriptHelp: (command) => app.net?.send({ t: "AssistHelp", ...command }),
+  guardConnection: () => screen instanceof FieldScreen && app.net?.ws?.readyState === WebSocket.OPEN ? app.net : null,
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
   recruitParty: (command) => app.net?.send({ t: "AssistPartyRecruit", ...command }),
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
@@ -68,6 +74,10 @@ const assist = new FieldAssist(canvas.parentElement, {
 });
 let screen         = { frame() {} };`,
 		`    c.on("Status", (m) => { selfStatus = m; });`, `    c.on("Status", (m) => { selfStatus = m; assist.character(m.name); });`,
+		`    c.on("QuestLog", (m) => {`, `    c.on("QuestLog", (m) => { assist.questProgressChanged(m);`,
+		`    c.on("Inventory", (m) => {`, `    c.on("Inventory", (m) => { assist.questProgressChanged(m);`,
+		`    c.on("Pets", (m) => {`, `    c.on("Pets", (m) => { assist.questProgressChanged(m);`,
+		`    c.on("PartyResult", (m) => {`, `    c.on("PartyResult", (m) => { if (m.ok) assist.questProgressChanged(m);`,
 		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? [], m.handoffs ?? [], m.checkSeq));
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistPlanResult", (m) => assist.reportPlan(m));

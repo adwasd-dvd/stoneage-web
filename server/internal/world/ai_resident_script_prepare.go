@@ -18,7 +18,8 @@ import (
 type residentScriptRemedyKind string
 
 const (
-	remedyBuy       residentScriptRemedyKind = "buy"       // the cheapest shop on this map, else in the home village
+	remedyBuy       residentScriptRemedyKind = "buy" // the cheapest shop on this map, else in the home village
+	remedyStock     residentScriptRemedyKind = "stock"
 	remedyWithdraw  residentScriptRemedyKind = "withdraw"  // the item storage counter on this map
 	remedySwapPet   residentScriptRemedyKind = "swap_pet"  // a carried pet that meets the requirement
 	remedyClinic    residentScriptRemedyKind = "clinic"    // return to town for treatment and supplies
@@ -29,13 +30,14 @@ const (
 )
 
 type residentScriptRemedy struct {
-	kind      residentScriptRemedyKind
-	shortfall scriptShortfall
-	npc       *entity
-	good      shopGood
-	count     int
-	petSlot   int
-	practice  residentAbuPractice
+	stockProgram *activities.Script // only for the balance after a verified storage trip
+	kind         residentScriptRemedyKind
+	shortfall    scriptShortfall
+	npc          *entity
+	good         shopGood
+	count        int
+	petSlot      int
+	practice     residentAbuPractice
 	// remedySell: the piles planned for sale and what the goal keeps.
 	sell []*Item
 	keep []activities.ContractItem
@@ -51,6 +53,8 @@ type residentScriptRemedy struct {
 
 func (r residentScriptRemedy) describe() string {
 	switch r.kind {
+	case remedyStock:
+		return "到渔村道具寄放店整理背包并取回任务物资"
 	case remedyBuy:
 		return fmt.Sprintf("到「%s」买「%s」×%d（%d 石币）", r.npc.name, r.good.def.Name, r.count, r.count*r.good.price)
 	case remedyWithdraw:
@@ -77,6 +81,15 @@ func (r residentScriptRemedy) describe() string {
 // residentScriptPreparation lists the remedies for a program's shortfalls in
 // order, or the first shortfall that has none.
 func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]residentScriptRemedy, *scriptShortfall) {
+	if e.floor == fishingVillage && (e.char.Pool != "" || p.Requirements().FreeBag > 0 && w.freeBagSlots(e) < max(2, p.Requirements().FreeBag)) {
+		if plan, ok := w.planResidentStock(e, p); ok {
+			cost := plan.fee
+			for _, line := range plan.purchases {
+				cost += line.gold
+			}
+			return []residentScriptRemedy{{kind: remedyStock, npc: plan.clerk, gold: cost}}, nil
+		}
+	}
 	req := p.Requirements()
 	return w.residentShortfallRemedies(e, w.residentRemedySource(e), p.Title, w.scriptShortfalls(e, p), req.Items, req.Pet)
 }
@@ -330,6 +343,7 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 	texts := make([]string, 0, len(batch))
 	for _, remedy := range batch {
 		line := remedy.supplyLine()
+		line.stockProgram = remedy.stockProgram
 		line.heroEntryFare = p.ID == residentHeroIslandEntryScript.ID && line.item.Name == "feather:1000"
 		lines = append(lines, line)
 		texts = append(texts, remedy.describe())
@@ -370,6 +384,8 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy residentScriptRemedy) bool {
 	r := e.aiActor.resident
 	switch remedy.kind {
+	case remedyStock:
+		return w.startResidentStock(e, p)
 	case remedyBuy, remedySell:
 		return w.prepareResidentSupply(e, p, []residentScriptRemedy{remedy}, true)
 	case remedyTrip:
@@ -466,11 +482,15 @@ func (w *World) withdrawResidentPoolItem(e *entity, s scriptShortfall) bool {
 // noteResidentScriptSkip keeps why a program was skipped in the resident's
 // history, once per program and reason every half hour.
 func (w *World) noteResidentScriptSkip(e *entity, p *activities.Script, s *scriptShortfall) {
-	r := e.aiActor.resident
 	if s == nil || s.Kind == shortfallStart {
 		return
 	}
 	w.noteResidentWorkSkip(e, p, s) // #615: gold, item and pet gaps block the program
+	w.recordResidentScriptSkip(e, p, s)
+}
+
+func (w *World) recordResidentScriptSkip(e *entity, p *activities.Script, s *scriptShortfall) {
+	r := e.aiActor.resident
 	key := p.ID + "|" + s.key()
 	now := w.now()
 	if until, ok := r.scriptSkipNotes[key]; ok && now.Before(until) {

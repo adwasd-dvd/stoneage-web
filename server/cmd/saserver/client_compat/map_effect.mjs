@@ -46,3 +46,27 @@ effect(101883);
 for (let now=500; now<100000; now+=100) assert.ok(draw(now).length<=26);
 emit("MapEffect",{floor:1000});
 assert.equal(draw(100100).length,0);
+
+// Cold landings include the zero-origin rectangle even with omitted x1/y1.
+const requests = [];
+net.send = m => { if (m.t === "MapReq") requests.push(m); };
+const dest = {...floor, floor:2000, mapVer:"a"};
+const landing = {x2:8,y2:8,tiles:Array(64).fill(4),objs:Array(64).fill(0),walk:"1".repeat(64)};
+emit("EnterFloor",{...dest,landing});
+assert.equal(field.walk[27],2);
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.equal(requests.length,0);
+emit("EnterFloor",floor);
+emit("EnterFloor",dest);
+assert.equal(field.cacheWait,0);
+assert.equal(field.walk[27],2);
+emit("EnterFloor",{...dest,mapVer:"b"});
+assert.equal(field.walk[27],0);
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.ok(requests.some(r => r.floor === dest.floor));
+const saved = new Map();
+globalThis.localStorage = {getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
+field.seen = Uint8Array.from({length:960003},(_,i)=>Number(i%3===0));
+field.seenDirty = true;
+field.saveSeen();
+assert.deepEqual(field.loadSeen(field.seen.length),field.seen);

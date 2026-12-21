@@ -30,6 +30,11 @@ func TestResidentVersionHandoffNeedsTravelObjective(t *testing.T) {
 			t.Error("handoff selected without a goal")
 			return
 		}
+		route.Folder = "尼斯大陆任务 › 北岛任务 › 找里奥系列"
+		route.Purpose = "从地图2000（61,58）出发。到地图100（117,640）后自行找里奥。仅带路，不自动交换。"
+		if best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); best != nil {
+			t.Error("walking to Leo was valued as a completed exchange")
+		}
 		route.Purpose = "完成任务并领取奖励"
 		if best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); best != route {
 			t.Error("ordinary quest was hidden")
@@ -38,5 +43,16 @@ func TestResidentVersionHandoffNeedsTravelObjective(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world recovered panic during script selection")
+	}
+}
+
+func TestResidentSceneryHandoffHasArrival(t *testing.T) {
+	route := &activities.Script{ID: mmSamugir, Category: "任务", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: "仅带路，到站后停止，手动对话或遇敌。"}
+	if residentScriptIsTransport(route) {
+		t.Fatal("lost resident scenery action")
+	}
+	route.ID = "ordinary-walk"
+	if !residentScriptIsTransport(route) {
+		t.Fatal("folder alone cannot supply an arrival action")
 	}
 }

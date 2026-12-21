@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+//go:embed client_compat/material.js
+var clientMaterialPanel string
+
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
@@ -27,6 +30,15 @@ var clientModuleURL = regexp.MustCompile(`(main\.js|assets\.js|renderer\.js|pets
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
 	// On the metered tunnel use the shipped client's on-demand image and
 	// animation chunks. Leave custom asset roots and other hosts on the bulk index.
+	fieldBase := patchClientScript(client, "dist/field.js",
+		`this.cacheWait = performance.now() + 800;`, `if (c?.walk === this.walk && c.ver === ver && ver && this.restoredWalk?.has(this.walk)) {
+      this.cacheWait = 0;
+      this.requestView();
+      return;
+    }
+    this.cacheWait = performance.now() + 800;`,
+		`if (r && this.mergeRecord(r, this.tiles, this.objs, this.walk, this.width, this.height))`, `(this.restoredWalk ??= new WeakSet()).add(this.walk);
+      if (r && this.mergeRecord(r, this.tiles, this.objs, this.walk, this.width, this.height))`)
 	assets := patchClientScript(client, "dist/assets.js",
 		`this.manifest = await (await fetch(this.root + "manifest.json")).json();`,
 		`const local = this.root === "/assets/";
@@ -128,6 +140,35 @@ function saProgress(now) {
     } else {
       ui.image(CG.RIGHT_BACK, RX + 68, 32);
     }`)
+	// Generated clients already include both halves. Patch the shipped pair together.
+	if !bytes.Contains(panel, []byte("fp-ride-query")) && !bytes.Contains(main, []byte("rideQuery:")) {
+		withButton := replaceClientScript(panel, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");`, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");
+    rects.push([207, 5, 283, 37]);
+    ui.box(207, 5, 283, 37, "#162539", true);
+    ui.text(217, 13, "骑宠查询", FONT.AQUA, undefined, 14);
+    if (ui.hitBox(207, 5, 283, 37, "fp-ride-query")) ui.bottomLine = "按人物、骑乘书、庄园和装备查看骑宠资格。";
+    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();`)
+		withSend := replaceClientScript(main, `    vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),`, `    vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),
+    rideQuery: () => app.net?.send({ t: "RideQuery" }),`)
+		if withButton != nil && withSend != nil {
+			panel, main = withButton, withSend
+		}
+	}
+	if !bytes.Contains(panel, []byte("fp-leader")) && !bytes.Contains(main, []byte("partyLeader:")) {
+		withButton := replaceClientScript(panel, `    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();`, `    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();
+    if (h.inParty()) {
+      rects.push([286, 5, 350, 37]);
+      ui.box(286, 5, 350, 37, "#162539", true);
+      ui.text(297, 13, "换队长", FONT.AQUA, undefined, 14);
+      if (ui.hitBox(286, 5, 350, 37, "fp-leader")) ui.bottomLine = "队长可交接并开启原地遇敌。委托居民后再点可收回。";
+      if (ui.clicked("fp-leader") && !h.walking() && this.canSend()) h.partyLeader();
+    }`)
+		withSend := replaceClientScript(main, `    rideQuery: () => app.net?.send({ t: "RideQuery" }),`, `    rideQuery: () => app.net?.send({ t: "RideQuery" }),
+    partyLeader: () => app.net?.send({ t: "PartyLeader" }),`)
+		if withButton != nil && withSend != nil {
+			panel, main = withButton, withSend
+		}
+	}
 	battle := patchClientScript(client, "dist/battle.js",
 		`    this.menuAt = 0; this.selecting = false; this.turns++;`,
 		`    this.menuAt = 0; this.petMenuAt = 0; this.selecting = false; this.turns++;`,
@@ -149,9 +190,11 @@ function saProgress(now) {
     this.petMenuAt = now;
     const s = pet.info.skills.find((x) => x.slot === this.petSkill);`)
 	// Backport BattleScreen.myPet to the shipped client. Leave the pet roster intact.
-	if !bytes.Contains(battle, []byte(`info.skills.some(s => s.name === "浴血狂袭")`)) {
-		battle = replaceClientScript(battle, `    return { a, info };`, `    if (a.hp > a.f.maxHp / 2 && info.skills.some(s => s.name === "浴血狂袭")) {
-      const skills = info.skills.map(s => s.name === "浴血狂袭" ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
+	if !bytes.Contains(battle, []byte(`info.skills.some(blocked)`)) {
+		battle = replaceClientScript(battle, `    return { a, info };`, `    const wolf = a.f.sprite === 101428 || a.f.sprite === 104109;
+    const blocked = (s) => (wolf && s.id === 600) || (a.hp > a.f.maxHp / 2 && s.name === "浴血狂袭");
+    if (info.skills.some(blocked)) {
+      const skills = info.skills.map(s => blocked(s) ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
       return { a, info: { ...info, skills } };
     }
     return { a, info };`)
@@ -180,6 +223,10 @@ function saProgress(now) {
 
 	// v0.2.3 predates the manual item level gates in menu.cpp and battlemenu.cpp.
 	items, _ := fs.ReadFile(client, "dist/items.js")
+	// Consume pet gear double-clicks in the shipped client as in items.ts.
+	if patched := replaceClientScript(items, `this.lastClick = { slot, at: now };`, `this.lastClick = { slot: dbl && it && petEquipSlot(it.type) >= 0 ? -1 : slot, at: now };`); patched != nil {
+		items = patched
+	}
 	if bytes.Contains(items, []byte(`if (it.field === 1) return;`)) {
 		items = replaceClientScript(items, `if (it.field === 1) return;`, `if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;`)
 	}
@@ -255,6 +302,21 @@ const ITEM_FLAG`,
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	// v0.2.3 predates Field.canStep. Generated clients already check the
+	// same edge during input, fallback pathfinding and encounter selection.
+	if patched := replaceClientScript(fieldBase,
+		`export class Field {`, `export class Field {
+  canStep(x, y, nx, ny) {
+    return this.canEnter(nx, ny) && (x === nx || y === ny ||
+      (this.walk[y * this.width + nx] >= 2 && this.walk[ny * this.width + x] >= 2));
+  }`,
+		`if (!this.canEnter(nx, ny)) {`, `if (!this.canStep(s.x, s.y, nx, ny)) {`,
+		`if (prev.has(nk) || !this.canEnter(nx, ny)) continue;`, `if (prev.has(nk) || !this.canStep(x, y, nx, ny)) continue;`); patched != nil {
+		fieldBase = patched
+		if encounter := replaceClientScript(main, `if (f.plainWalkable(nx, ny))`, `if (f.plainWalkable(nx, ny) && f.canStep(e.x, e.y, nx, ny))`); encounter != nil {
+			main = encounter
+		}
+	}
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
@@ -305,6 +367,16 @@ export function setBattleMode(mode) {
 export function saveSettings() {`,
 		`settings.autoBattle = !settings.autoBattle;`, `setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
 		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
+	// Patch v0.2.3 only. New builds already contain the panel.
+	if !bytes.Contains(menus, []byte(`"st-material"`)) {
+		if patched := replaceClientScript(menus, `      const dx = wx + 276, dy = wy, th = Math.ceil((st.detail.length * 21 + 50) / 48);
+      ui.window(dx, dy, 5, th, "st-detail-wnd");
+      this.rects.push([dx, dy, dx + 320, dy + th * 48]);
+      ui.text(dx + 18, dy + 16, `+"`"+`${st.name}　LV${st.level}`+"`"+`, FONT.YELLOW);
+      st.detail.forEach((l, i) => ui.text(dx + 18, dy + 40 + i * 21, l, i < 4 ? FONT.WHITE : FONT.AQUA));`, clientMaterialPanel); patched != nil {
+			menus = patched
+		}
+	}
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
 	battle = patchNeedleRecoil(battle)
@@ -335,7 +407,7 @@ export function saveSettings() {`,
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, assets, renderer, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, fieldBase, assets, renderer, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -345,6 +417,7 @@ export function saveSettings() {`,
 	scripts := map[string][]byte{
 		"/dist/renderer.js":          renderer,
 		"/dist/assets.js":            assets,
+		"/dist/field-upstream.js":    fieldBase,
 		"/dist/field.js":             stamp(clientFieldFix),
 		"/dist/main.js":              stamp(main),
 		"/dist/items.js":             stamp(items),
