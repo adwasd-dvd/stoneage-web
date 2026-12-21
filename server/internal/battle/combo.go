@@ -143,7 +143,9 @@ func (b *Battle) strikeTogether(participants []*Fighter, target int, ev *[]Event
 		}
 		// attackOnce is called directly: a combo has no counter phase.
 		e, _ := b.attackOnce(f, defender, attackOpts{name: "合击", combined: &impact}, false)
-		if i == len(participants)-1 && (e.Result != Trapped || impact.player > 0) {
+		// BATTLE_DamageSub2 still settles accumulated damage when the
+		// final needle hit has already defeated the target.
+		if i == len(participants)-1 && (impact.player > 0 || (!e.Dead && e.Result != Trapped)) {
 			impact.apply(f, defender, &e)
 		}
 		e.Joint = b.jointSeq
@@ -178,8 +180,8 @@ func (c *comboImpact) apply(attacker, defender *Fighter, ev *Event) {
 	if defender.riding() && c.pet > 0 {
 		defender.Ride.HP = max(0, defender.Ride.HP-c.pet)
 		defender.Ride.Sync()
-		ev.Fall = defender.Ride.HP == 0
-		defender.Ride.Fell = ev.Fall
+		defender.Ride.Fell = defender.Ride.HP == 0
+		ev.Fall = ev.Fall || defender.Ride.Fell
 	} else if c.player > 0 && defender.unseatDeadMount() {
 		ev.Fall = true
 	}
@@ -189,9 +191,11 @@ func (c *comboImpact) apply(attacker, defender *Fighter, ev *Event) {
 	if defender.HP > 0 {
 		return
 	}
-	ev.Dead = true
-	defender.KilledBy, defender.KilledRide = attacker.Slot, attacker.riding()
-	if defender.Sprite != 101813 && defender.Sprite != 101814 {
+	if !ev.Dead {
+		ev.Dead = true
+		defender.KilledBy, defender.KilledRide = attacker.Slot, attacker.riding()
+	}
+	if !defender.Flown && defender.Sprite != 101813 && defender.Sprite != 101814 {
 		threshold := ultimateThreshold(defender.MaxHP)
 		defender.ultimate += overkill
 		switch {
