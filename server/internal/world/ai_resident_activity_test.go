@@ -1089,7 +1089,16 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 			}
 		}
 		visited, guards := map[int]bool{}, map[int]bool{}
+		var cameViaFork, correctPeak bool
+		previous := e.floor
 		for range 4300 {
+			if previous == 20303 && e.floor == 20305 && e.x == 33 && e.y == 4 {
+				cameViaFork = true
+			}
+			if previous == 20305 && e.floor == 20309 && e.x == 24 && e.y == 38 {
+				correctPeak = true
+			}
+			previous = e.floor
 			if relocate && e.floor == 20309 {
 				w.exMoveNpc(npc, 20309, 55, 49)
 				relocate = false
@@ -1113,6 +1122,9 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 			if !w.prepareAIResident(e) {
 				w.stepResidentScript(e)
 			}
+		}
+		if spawn == (activities.Point{32, 28}) && (!cameViaFork || !correctPeak || visited[20304]) {
+			t.Errorf("wrong Phoenix entrance: fork=%t peak=%t floors=%v", cameViaFork, correctPeak, visited)
 		}
 		if !e.eventDone(40) || !visited[20309] || !guards[30007] || !guards[30016] || w.exBagEntries(e, 2707) != 1 ||
 			w.exBagEntries(e, 2706) != 0 || w.hasItem(e, 13071) || w.hasItem(e, 13092) {
