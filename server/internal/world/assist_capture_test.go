@@ -821,6 +821,7 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _, game := setup(t)
+	guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -881,7 +882,6 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 			}
 			// This geometry probe walks a cleared bridge. The reef test
 			// below exercises the actual guard before crossing.
-			guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
 			guard.sprite = timeManHidden
 			approach, shore, exit := 0, 0, 0
 			for _, step := range route.Steps {
@@ -984,6 +984,7 @@ func prepareTigerTraining(w *World, e *entity) {
 // opportunity cooldown. Suppress random battles to isolate the route itself.
 func TestResidentTigerReefWalk(t *testing.T) {
 	w, _, game := setup(t)
+	guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
 	w.Do(func() {
 		p, e := readyCaptureResident(t, w, true)
 		spot, _, ok := w.playerCaptureDestination("capture:192")
@@ -1007,7 +1008,6 @@ func TestResidentTigerReefWalk(t *testing.T) {
 		}
 		w.warpTo(e, spot.floor, warp.ToX, warp.ToY)
 		prepareTigerTraining(w, e)
-		guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
 		pet := w.petAt(e, e.pets.Battle)
 		if pet == nil {
 			t.Error("missing bridge escort")
