@@ -12,6 +12,11 @@ import (
 
 func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
+		"island-funded:gate-normal", "island-funded:gate-early", "island-funded:gate-exact",
+		"island-funded:gate-cancel", "island-funded:gate-redirect", "island-funded:gate-reload",
+		"island-funded:gate-stale", "island-funded:gate-unpaid", "island-funded:gate-cooldown",
+		"island-funded:gate-script", "island-funded:gate-ranking", "island-funded:gate-injured",
+		"island-funded:gate-deadline", "island-funded:gate-delay",
 		"island-funded:inside", "island-funded:closed", "island-funded:superseded", "island-funded:reload-before",
 		"island-funded:cross", "island-funded:exact", "island-funded:late", "island-funded:cancel",
 		"island-funded:reward", "island-funded:replace", "island-funded:redirect", "island-funded:reload",
@@ -965,7 +970,8 @@ func checkFundedHeroTakeoff(t *testing.T, w *World, e *entity, now *time.Time, g
 	before := e.char.Gold
 	w.stepAIResident(e)
 	w.observeResidentWorkLedger(e)
-	want := guard == "exact" || guard == "cross" || guard == "inside"
+	gateCase, gate := strings.CutPrefix(guard, "gate-")
+	want := gate || guard == "exact" || guard == "cross" || guard == "inside"
 	if r.intent.heroTakeoff != nil {
 		t.Error("kept the one-turn takeoff after a decision")
 		return
@@ -987,6 +993,81 @@ func checkFundedHeroTakeoff(t *testing.T, w *World, e *entity, now *time.Time, g
 	if e.floor != 1000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || !r.intent.heroGate || !r.intent.Until.Equal(until) || !res.Deadline.Equal(until) || r.workLedger.Resume != nil {
 		t.Errorf("flight failed floor=%d gate=%t ledger=%t", e.floor, r.intent.heroGate, r.workLedger.Resume != nil)
 		return
+	}
+	if gate {
+		for i := 0; i < 100 && e.floor == 1000; i++ {
+			*now = now.Add(2 * time.Second)
+			e.stepTokens = 2
+			w.stepAIActors(*now, true, false, false)
+		}
+		proof, run := r.intent.heroRescue, r.script
+		if e.floor != 500 || proof == nil || !proof.landed || run == nil || run.activityID != plan.ID || now.Before(until) || !r.nextPetQuest.Equal(now.Add(2*time.Second)) {
+			t.Error("missing expired funded gate landing")
+			return
+		}
+		gap := 1800 * time.Millisecond
+		if gateCase == "early" {
+			gap = 1999 * time.Millisecond
+		}
+		if gateCase == "exact" {
+			gap = 2 * time.Second
+		}
+		step := func() {
+			*now = now.Add(gap)
+			e.stepTokens = 2
+			w.stepAIActors(*now, true, false, false)
+		}
+		step()
+		if gateCase != "exact" {
+			if r.script != run || r.intent.heroRescue != proof || !r.intent.Until.Equal(until) || !res.Deadline.Equal(until) || r.workLedger.Resume != nil || e.char.Gold != before {
+				t.Error("gate delay lost the receipt or renewed the funding window")
+				return
+			}
+			switch gateCase {
+			case "cancel":
+				r.intent = residentIntent{}
+			case "redirect":
+				w.setResidentIntentRanking(e, "train", "redirect", &[13]residentBid{{Goal: "train"}}, nil)
+			case "reload":
+				e = restore(now.Add(gap))
+				if e == nil {
+					return
+				}
+				r = e.aiActor.resident
+				if r.intent.heroRescue != nil || r.intent.heroFeather != nil || r.intent.heroTakeoff != nil || r.intent.heroDeparture != nil || r.workLedger != nil && r.workLedger.Resume != nil || e.char.Gold != before || !originalPet() || !w.hasItem(e, 2414) {
+					t.Error("restored a paid handoff or lost assets")
+				}
+				return
+			case "stale":
+				gap = r.nextPetQuest.Add(2 * residentStepGap).Sub(*now)
+			case "unpaid":
+				res.ticketPaid = false
+			case "cooldown":
+				r.nativeRouteFees[heroEntryFareKey] = fare.Add(time.Second)
+			case "script":
+				other := *run
+				r.script = &other
+			case "ranking":
+				other := *r.intent.Ranking
+				r.intent.Ranking = &other
+			case "injured":
+				e.char.HP = 1
+			case "deadline":
+				r.intent.Until = until.Add(-time.Second)
+			case "delay":
+				r.nextPetQuest = r.nextPetQuest.Add(time.Millisecond)
+			}
+			step()
+		}
+		started := r.script != nil && r.script.activityID == heroIslandRescuePlan
+		wantStart := gateCase == "normal" || gateCase == "early" || gateCase == "exact"
+		if started != wantStart || r.intent.heroRescue != nil || r.workLedger.Resume != nil || !res.Deadline.Equal(until) || e.char.Gold != before || w.residentQuestFeatherCount(e, "feather:1000") != 0 || !originalPet() || !w.hasItem(e, 2414) {
+			t.Errorf("handoff started=%t kept=%t cashDelta=%d", started, r.intent.heroRescue != nil, e.char.Gold-before)
+			return
+		}
+		if !wantStart {
+			return
+		}
 	}
 	for i := 0; i < 450 && !e.eventNow(63); i++ {
 		*now = now.Add(2 * time.Second)
