@@ -29,7 +29,7 @@ func TestResidentOptionalIntake(t *testing.T) {
 		check := func(label string, obj *entity, want bool) {
 			t.Helper()
 			inv, pets, gold := *e.inv, e.pets.Pets, e.char.Gold
-			if got := w.residentLootValue(e, obj) > 0; got != want {
+			if got := w.residentLootOffer(e, obj, w.residentIntakeRoom(e)).score > 0; got != want {
 				t.Errorf("%s admitted=%v want=%v", label, got, want)
 			}
 			if inv != *e.inv || pets != e.pets.Pets || gold != e.char.Gold {
@@ -73,6 +73,17 @@ func TestResidentOptionalIntake(t *testing.T) {
 		check("box needs two inventories", box, false)
 		r.script = nil
 		check("spare capacity for box", box, true)
+		e.pets.Following = &Pet{Level: 1}
+		check("leave room for follower", box, false)
+		e.pets.Following = nil
+		r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: "capacity"}}}
+		w.aiActors.activityScripts = map[string]*activities.Script{"capacity": program}
+		e.inv[data.ItemSlots-1] = box.ground.item
+		if w.stepResidentUsefulItems(e) || e.inv[data.ItemSlots-1] != box.ground.item {
+			t.Error("opened held box using a newly committed slot")
+		}
+		e.inv[data.ItemSlots-1] = nil
+		r.intent = residentIntent{}
 		pet := *e.pets.Pets[0]
 		pet.Owner = 999
 		obj := &entity{kind: "pet", ground: &ground{pet: &pet, owner: 999, putTime: now.Add(-6 * time.Second)}}
@@ -89,12 +100,67 @@ func TestResidentOptionalIntake(t *testing.T) {
 		if w.residentWantsOrdinaryBaby(e, 983) {
 			t.Error("second ordinary prospect of the same species")
 		}
+		if !w.residentOrdinaryProspect(e, 983, true) {
+			t.Error("directed hunt lost its second candidate")
+		}
 		if !w.residentWantsOrdinaryBaby(e, 984) {
 			t.Error("no room for a new prospect")
 		}
 		e.pets.Pets[1] = &Pet{TempNo: 985, Level: 1, GetLevel: 1, Born: &[4]int{}}
 		if w.residentWantsOrdinaryBaby(e, 984) {
 			t.Error("second unmeasured prospect")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+// Exercise the actual pickup and the next poll, not just the offer.
+func TestResidentOptionalIntakeOnGround(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		e.inv = &inventory{}
+		_, valuable := residentTestJunk(t, w, e)
+		const first = data.EquipSlots
+		for i := first; i < data.ItemSlots-3; i++ {
+			e.inv[i] = w.newItem(g.Items[2414])
+			e.inv[i].QuestReward = true
+		}
+		before, pets, gold := *e.inv, e.pets.Pets, e.char.Gold
+		r.intent = residentIntent{Goal: "forage", Until: now.Add(time.Minute)}
+		drop := func(d *data.ItemDef) *entity {
+			return w.putGround(e.floor, e.x, e.y, "item", d.Name, d.Image, &ground{owner: 999, item: w.newItem(d)})
+		}
+		spare := drop(valuable)
+		food := drop(g.Items[1612])
+		if !w.collectResidentLoot(e) || w.floors[e.floor][food.id] != nil || w.freeBagSlots(e) != residentForageSlots {
+			t.Error("failed to restock with one discretionary slot")
+		}
+		more := drop(g.Items[1612])
+		for range 3 {
+			*now = now.Add(4 * time.Second)
+			if w.collectResidentLoot(e) {
+				t.Error("consumed a committed slot")
+			}
+		}
+		if w.floors[e.floor][spare.id] != spare || w.floors[e.floor][more.id] != more || w.freeBagSlots(e) != residentForageSlots || r.intent.Goal != "forage" {
+			t.Error("lost forage capacity or goal")
+		}
+		for i, it := range before {
+			if it != nil && e.inv[i] != it {
+				t.Error("lost protected item")
+			}
+		}
+		if pets != e.pets.Pets || gold != e.char.Gold {
+			t.Error("changed pet or cash")
+		}
+		r.intent = residentIntent{}
+		*now = now.Add(4 * time.Second)
+		if !w.collectResidentLoot(e) || w.floors[e.floor][more.id] != nil {
+			t.Error("cancelled reservation blocked food")
 		}
 	})
 	if w.Panics() != 0 {
