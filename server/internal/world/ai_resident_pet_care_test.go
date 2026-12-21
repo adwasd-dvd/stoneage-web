@@ -89,7 +89,7 @@ func TestResidentPetRoleUsesCautiousReferenceGrowthBeforeMeasurement(t *testing.
 			t.Fatal("forecast affected non-battle valuation")
 		}
 		missing := highGrowth
-		missing.GetLevel = 0
+		missing.GetLevel, missing.Born = 0, nil
 		if w.scoreResidentPetRole(e, &missing, true) != baseValue {
 			t.Fatal("forecast used without a capture level")
 		}
