@@ -516,6 +516,7 @@ func testKaluReload(t *testing.T, checkpoint int) {
 func TestResidentMarefiaPoruFieldCare(t *testing.T) {
 	t.Run("airport packing", testResidentMarefiaAirportPacking)
 	t.Run("reentry", testResidentMarefiaReentry)
+	t.Run("field meat", testResidentMarefiaPracticeMeat)
 }
 
 // Recover only an active island trainee. Carrying an MM through the
@@ -548,6 +549,71 @@ func testResidentMarefiaReentry(t *testing.T) {
 		w.placeOnFloor(e, 5540, 410, 622, 0)
 		if slot, _ := w.resumedMMCare(e); slot >= 0 || w.countItem(e, 1506) != 1 {
 			t.Error("treated a pet outside the practice site")
+		}
+	})
+}
+
+func testResidentMarefiaPracticeMeat(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		e.pets.Battle = 0
+		m.Level = 26
+		e.aiActor.resident.practicePet = m
+		meat := w.addItem(e.inv, w.newItem(g.Items[1732]))
+		if meat < 0 || !w.residentMarefiaTrainee(e, m) {
+			t.Error("invalid field ration fixture")
+			return
+		}
+		m.HP = w.petMaxHP(m) - 10
+		for range campDoses {
+			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
+				t.Error("missing camp medicines")
+				return
+			}
+		}
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("spent ration with ample space")
+			return
+		}
+		for w.freeBagSlots(e) >= campDoses+2 {
+			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
+				t.Error("missing bag pressure")
+				return
+			}
+		}
+		doses := w.countItem(e, 1506)
+		e.inv[meat].QuestReward = true
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("spent a protected ration")
+			return
+		}
+		e.inv[meat].QuestReward = false
+		m.HP = w.petMaxHP(m) - 1
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("wasted a ration")
+			return
+		}
+		m.HP = w.petMaxHP(m) - 10
+		before := m.HP
+		if !w.useMarefiaPracticeMeat(e, m) || m.HP <= before || e.inv[meat] != nil || w.countItem(e, 1506) != doses || w.freeBagSlots(e) != campDoses+2 {
+			t.Error("field meat recovery", m.HP, before, w.freeBagSlots(e))
+			return
+		}
+		hp, _ := w.maxHPMP(e)
+		e.char.HP, m.HP = hp-10, w.petMaxHP(m)
+		w.addItem(e.inv, w.newItem(g.Items[1732]))
+		e.toxicated = true
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("spent ration while poisoned")
+			return
+		}
+		e.toxicated = false
+		if !w.useMarefiaPracticeMeat(e, m) || (e.char.HP >= 0 && e.char.HP <= hp-10) || w.countItem(e, 1506) != doses {
+			t.Error("trainer did not recover from field meat")
 		}
 	})
 }
