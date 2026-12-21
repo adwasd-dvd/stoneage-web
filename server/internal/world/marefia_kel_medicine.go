@@ -48,7 +48,7 @@ func (w *World) kelDoses(e *entity) int {
 // and the clinic's three free slots. Consolidate safe piles before quoting
 // a smaller purchase, without authorizing a single extra coin.
 func (w *World) packKelClinicSupplies(e *entity) bool {
-	if e.floor != 4000 || !w.aiActors.adaptiveTraining || !w.aiActors.expeditions ||
+	if e.floor != 4000 || !isResident(e) || e.aiActor.entity != e || w.aiActors == nil || !w.aiActors.adaptiveTraining || !w.aiActors.expeditions ||
 		e.aiActor.owner != nil || e.party != nil || e.aiActor.resident.returning || e.assistTask != nil ||
 		e.inv == nil || e.pets == nil || !e.eventDone(70) || w.residentTripCommitment(e) != "" {
 		return false

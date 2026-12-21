@@ -710,6 +710,11 @@ func testResidentMarefiaKaluPacking(t *testing.T) {
 			return
 		}
 		e.char.Gold = 50000
+		probe := *e
+		if w.packKelClinicSupplies(&probe) || w.freeBagSlots(e) != 17 || w.countItem(e, 1247) != meat {
+			t.Error("preview changed clinic packing")
+			return
+		}
 		if !w.packKelClinicSupplies(e) || w.freeBagSlots(e) != 18 || w.countItem(e, 1247) != meat || e.char.Gold != 50000 || w.packKelClinicSupplies(e) {
 			t.Error("expected only one slot before the clinic", w.freeBagSlots(e))
 			return

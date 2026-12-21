@@ -1990,7 +1990,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	// Keep the normal recovery margin at MM practice sites outside
 	// the usual dungeon circuits.
 	poruCare := e.floor == 5540 && (w.aiActors.petFirstCampaign && residentCampaignProfile(e) || w.supervisedPoruPractice(e))
-	mmTraining := (mmPracticeFloor(e) || e.floor == 10103 || poruCare) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelPracticeStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	mmTraining := (mmPracticeFloor(e) || e.floor == 10103 || poruCare) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet) || e.floor == 10103 && kelPracticeStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
 	// A relog loses the practice pointer. Keep the nursery's admission
 	// margin while the same resident is still escorting the island trainee.
 	if poruCare && !mmTraining && e.aiActor.owner == nil && e.party == nil && !residentHasFreight(e) {

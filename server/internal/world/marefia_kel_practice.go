@@ -152,7 +152,7 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 // is restored at login. Require the actual fighter at the practice point,
 // including the normal checks for its owner and MM stage.
 func (w *World) supervisedPoruPractice(e *entity) bool {
-	if e.floor != 5540 || !isResident(e) || e.aiActor.entity != e || e.pets == nil || e.inv == nil ||
+	if e.floor != 5540 || w.aiActors == nil || !isResident(e) || e.aiActor.entity != e || e.pets == nil || e.inv == nil ||
 		!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || !w.aiActors.expeditions || e.aiActor.owner != nil ||
 		e.party != nil || e.aiActor.resident.returning || e.aiActor.resident.script != nil || residentHasFreight(e) ||
 		max(abs(e.x-poruPracticeAnchor.x), abs(e.y-poruPracticeAnchor.y)) > 10 {
