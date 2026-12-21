@@ -189,11 +189,12 @@ func TestPetTemplatesDoNotUseRiderAnims(t *testing.T) {
 		}
 		return false
 	}
-	for _, first := range []int{104101, 104119, 104131} {
-		for id := first; id < first+12; id++ {
-			if _, err := os.Stat(filepath.Join(realData, "..", "assets", "anim", fmt.Sprintf("%d.json", id))); err == nil {
-				t.Errorf("旧宠物形象 %d 不能再导入骑手动画", id)
-			}
+	// These five base templates lacked standalone art before this import
+	// (#687). Do not enable them via a rider image or remap combat IDs.
+	r := LoadRide(realData)
+	for temp, id := range map[int]int{1583: 104109, 1426: 104112, 1429: 104121, 1431: 104132, 1432: 104135} {
+		if pet := b.Temps[temp]; pet == nil || pet.Image != id || r.Rideable(id) {
+			t.Errorf("待认宠物 %d 的原形象 %d 不应被替换或开放骑乘", temp, id)
 		}
 	}
 	for _, tp := range b.Temps {
