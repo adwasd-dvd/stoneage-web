@@ -522,6 +522,9 @@ func (w *World) stepAIResident(e *entity) {
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) || w.prepareAIResident(e) {
 		return
 	}
+	if w.stepResidentAngelClinic(e) || w.stepResidentAngelHandoff(e) || w.stepResidentAngelJourney(e) {
+		return
+	}
 	if r.packedForage != nil && w.resumePackedForage(e) {
 		return
 	}
@@ -532,9 +535,6 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if r.script != nil && r.script.recruitment != nil && w.stepResidentScript(e) {
-		return
-	}
-	if w.stepResidentAngelClinic(e) || w.stepResidentAngelHandoff(e) || w.stepResidentAngelJourney(e) {
 		return
 	}
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
