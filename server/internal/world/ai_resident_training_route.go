@@ -1178,7 +1178,7 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 		}
 	}
 	fare := w.residentFareBlock(e)
-	batch := r.gateBatch != nil || w.partialFareStop(e, fare)
+	batch := r.gateBatch != nil && !r.gateBatch.makeRoom || w.partialFareStop(e, fare)
 	for batch || w.gateSaleDue(&probe) {
 		offer, _ := w.gateForageOffer(&probe, c.marketFloor, false)
 		if batch && !w.wholeSurplusRation(&probe, offer) {
@@ -1299,9 +1299,15 @@ func (w *World) stepGateSale(e *entity) bool {
 		}
 		r.gateSaleStopped = true
 	}
-	w.finishFareBatch(e)
+	trip := r.gateBatch
+	if trip == nil || !trip.makeRoom {
+		w.finishFareBatch(e)
+	}
 	e.aiActor.goal = "结束市场行程，返回村内"
 	w.walkAIResident(e, r.circuit.leaveMarket[r.doorOffset])
+	if trip != nil && trip.makeRoom {
+		w.finishFreightSpaceSale(e, trip)
+	}
 	// Expiry cancels sales, not the walk out. Keep ordinary selling
 	// suppressed until the resident has actually left the shop.
 	if e.floor != r.circuit.marketFloor && (!w.now().Before(r.gateForageUntil) || r.gateSaleStopped) {
