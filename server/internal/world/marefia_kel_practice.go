@@ -168,16 +168,48 @@ func (w *World) resumedMMCare(e *entity) (int, *Pet) {
 
 // A supervised campaign can also use carried field medicine on the final
 // stretch. Recheck care and the return ticket each time practice is offered.
+// A fight can temporarily release practicePet while the same MM stays
+// at the anchor. A route quote also projects a copy onto that tile.
+// Require the real actor to have arrived before using the field reserve.
+func (w *World) mmFinalOnSite(e *entity) bool {
+	if e.aiActor == nil || !mmFinalPracticeFloor(e) {
+		return false
+	}
+	live := e.aiActor.entity
+	if live == nil || live.aiActor != e.aiActor || live.floor != e.floor || live.x != e.x || live.y != e.y || live.aiActor.mmPracticeOnly {
+		return false
+	}
+	m := w.mmBetweenTrips(live)
+	if m == nil || m.LimitLevel != 79 || !fordTraining(live, m) || m.Alloc != [4]int{50, 50, 50, 50} {
+		return false
+	}
+	anchor := mmFinalAnchor
+	if mmFourthFloor(live) {
+		anchor = mmFourthSite().anchor
+	}
+	return max(abs(live.x-anchor.x), abs(live.y-anchor.y)) <= 10
+}
+
 func (w *World) mmFinalSupplied(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || e.aiActor.owner != nil ||
+		w.campaignFordSlot(e) < 0 || w.residentRecoverySlotFor(e, true, false, 1) < 0 {
+		return false
+	}
 	doses := 4
-	// The departure reserve is for use at the training site. Only an
-	// active, already supervised MM may use the last three doses there.
-	if mmFinalPracticeFloor(e) && residentCampaignProfile(e) && e.pets != nil {
+	energy := w.residentRecoverySlot(e, false, false) >= 0
+	if mmFinalPracticeFloor(e) && e.pets != nil {
 		if m := e.aiActor.resident.practicePet; m != nil && w.petAt(e, e.pets.Battle) == m && m.LimitLevel == 79 && fordTraining(e, m) {
 			doses = 1
 		}
+		if w.mmFinalOnSite(e) {
+			doses = 1
+			// The last bottle has already restored MP. Use the charge
+			// above half before returning for another one.
+			_, mp := w.maxHPMP(e)
+			energy = energy || mp > 0 && e.char.MP*2 >= mp
+		}
 	}
-	return w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.aiActor.owner == nil && w.campaignFordSlot(e) >= 0 && w.kelDoses(e) >= doses && w.residentRecoverySlotFor(e, true, false, 1) >= 0 && w.residentRecoverySlot(e, false, false) >= 0
+	return energy && w.kelDoses(e) >= doses
 }
 
 // Use field recovery on the actual trainee while still at Kel. The

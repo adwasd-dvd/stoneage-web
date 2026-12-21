@@ -96,9 +96,15 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	// A shortage after real field progress can require a second outing.
 	// Use the free recorded return, keep the scenery feather and verify the
 	// next purchase against the new level. No progress means no ticket retry.
-	if !capVisit && (e.floor == trip.site().floor || trip.cap == 79 && mmFourthFloor(e)) && m.LimitLevel >= 65 && (w.kelDoses(e) == 0 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 || m.LimitLevel == 79 && !w.finalMarefiaReady(e) && !w.mmFinalSupplied(e)) {
-		if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
-			return w.returnHome(e)
+	if !capVisit && (e.floor == trip.site().floor || trip.cap == 79 && mmFourthFloor(e)) && m.LimitLevel >= 65 {
+		short := m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0
+		if final && (short || !w.finalMarefiaReady(e)) {
+			short = !w.mmFinalSupplied(e)
+		}
+		if short || w.kelDoses(e) == 0 {
+			if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
+				return w.returnHome(e)
+			}
 		}
 	}
 	var supply residentSupplyPurchase

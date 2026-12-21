@@ -466,3 +466,49 @@ func TestMMTravelBottles(t *testing.T) {
 		})
 	})
 }
+
+func TestMMFinalFieldReserve(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 30007, 15, 5, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			e.aiActor.mmCareOnly = true
+			m.Level, m.LimitLevel, m.Alloc = 78, 79, [4]int{50, 50, 50, 50}
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			m.HP = w.petMaxHP(m)
+			e.inv[10], e.inv[11] = w.newItem(g.Items[13045]), w.newItem(g.Items[1501])
+			if !w.mmFinalSupplied(e) || w.prepareMMIsland(e, m) {
+				t.Fatal("recalled despite a usable charge and a ration")
+			}
+			e.char.MP = 1
+			if w.mmFinalSupplied(e) {
+				t.Fatal("ignored exhausted reserve")
+			}
+			e.inv[12] = w.newItem(g.Items[1512])
+			if !w.mmFinalSupplied(e) {
+				t.Fatal("rejected refill")
+			}
+			e.inv[10] = nil
+			if w.mmFinalSupplied(e) {
+				t.Fatal("no return ticket")
+			}
+			e.inv[10] = w.newItem(g.Items[13045])
+			m.Alloc[2]--
+			if w.mmFinalSupplied(e) {
+				t.Fatal("unfinished MM")
+			}
+			m.Alloc[2]++
+			at := *e
+			at.floor = 30004
+			at.x, at.y = 48, 4
+			if w.mmFinalSupplied(&at) {
+				t.Fatal("relaxed preflight via copied position")
+			}
+			e.inv[11] = nil
+			if w.mmFinalSupplied(e) {
+				t.Fatal("no rations")
+			}
+		})
+	})
+}
