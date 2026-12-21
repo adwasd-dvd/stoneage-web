@@ -633,3 +633,60 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		t.Error("free rescue did not reach acceptance exactly once")
 	}
 }
+
+func TestHeroWaitReceipt(t *testing.T) {
+	now := time.Unix(saEra+3700, 0)
+	fare := now.Add(15 * time.Minute)
+	entry := residentBid{Goal: "quest", Quest: "hero-island-entry", Script: residentHeroIslandEntryScript.ID}
+	for _, mode := range []string{"primary", "fallback", "cancel", "oldQuest", "oldScript", "changedGoal", "changedQuest", "changedScript", "expiredIntent", "expiredFare", "stale", "landed", "offRoute", "cooldownOnly", "reload", "departure", "unspent", "staleRanking"} {
+		t.Run(mode, func(t *testing.T) {
+			proof := &residentHeroRescue{fare: fare}
+			bid, floor, deadline := entry, 1000, fare
+			i := residentIntent{Goal: entry.Goal, Ranking: &[13]residentBid{entry}, Until: now.Add(20 * time.Minute), heroRescue: proof}
+			switch mode {
+			case "fallback", "staleRanking":
+				i.heroFallback = &residentHeroFallback{goal: i.Goal, ranking: i.Ranking, until: fare}
+				if mode == "staleRanking" {
+					i.Ranking = &[13]residentBid{entry}
+				}
+			case "cancel":
+				i.Ranking = nil
+			case "oldQuest":
+				i.Ranking[0].Quest = heroIslandRescuePlan
+			case "oldScript":
+				i.Ranking[0].Script = ""
+			case "changedGoal":
+				bid.Goal = "train"
+			case "changedQuest":
+				bid.Quest = heroIslandRescuePlan
+			case "changedScript":
+				bid.Script = ""
+			case "expiredIntent":
+				i.Until = now
+			case "expiredFare":
+				proof.fare, deadline = now, now
+			case "stale":
+				deadline = fare.Add(time.Second)
+			case "landed":
+				proof.landed = true
+			case "offRoute":
+				floor = 500
+			case "cooldownOnly":
+				i.heroRescue = nil
+			case "reload":
+				i.heroReload = &fare
+			case "departure":
+				i.heroDeparture = &residentHeroDeparture{}
+			case "unspent":
+				i.heroFeather = &Item{}
+			}
+			var want *residentHeroRescue
+			if mode == "primary" || mode == "fallback" {
+				want = proof
+			}
+			if got := i.heroRescueForWait(bid, floor, now, deadline); got != want {
+				t.Errorf("carried=%t want=%t", got != nil, want != nil)
+			}
+		})
+	}
+}
