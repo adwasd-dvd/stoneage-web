@@ -1037,6 +1037,10 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 // commitResidentExchange checks the offer again and exchanges it. A refusal
 // at this point counts as blocked in the funnel.
 func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
+	if offer.kind == "pet" && w.mmPendingStone(e) {
+		w.aiActors.spendFunnel.CommitBlocked++
+		return false
+	}
 	if offer.kind == "pet" && e.pets.free() < 0 && w.queueResidentSpendRoom(e, offer, trigger, decider, reason) {
 		return true
 	}
@@ -1221,6 +1225,9 @@ func (w *World) stepResidentSpendRoom(e *entity) bool {
 		w.recordAIProfile(e.aiActor, "行为分兑换", "放弃腾位置兑换："+why)
 		w.saveAIActor(e)
 		return false
+	}
+	if e.floor == c.villageFloor && w.mmPendingStone(e) {
+		return drop("先处理带回的 MM 灵石")
 	}
 	if now.After(room.until) {
 		return drop("超时")

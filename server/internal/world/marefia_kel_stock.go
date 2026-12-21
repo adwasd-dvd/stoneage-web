@@ -112,11 +112,24 @@ func (w *World) kelOrderForTrip(e *entity) (kelOrder, bool) {
 		}
 		return kelOrder{pet: m, forest: true, jaja: 1}, cash >= 2000
 	}
-	if block != "" || !kelReturnStage(e, m) || m.LimitLevel != 35 || m.EnemyID != 1479 || w.kelFlightBlocked(e) || w.groundMarefia(e) || w.kaluHealthBlock(e) != "" || w.hasItem(e, 13061) || w.importedAssistRoutes[mmKelReturn].script == nil {
+	if block != "" || !kelReturnStage(e, m) || m.LimitLevel != 35 || m.EnemyID != 1479 || w.kelFlightBlocked(e) || w.groundMarefia(e) || w.kaluHealthBlock(e) != "" || w.importedAssistRoutes[mmKelReturn].script == nil {
 		return q, false
 	}
 	if isResident(e) && (e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle)) {
 		return q, false
+	}
+	// A solo outbound ticket is not a return ticket. The dedicated
+	// resident must still visit Jaja to cover both scenery crossings.
+	if w.hasItem(e, 13061) {
+		i := w.samugirPracticeTicket(e)
+		if i < 0 || e.floor == 1000 || !isResident(e) || !w.mmKelCampaign(e, m) ||
+			w.countItem(e, 13061) != 1 || w.hasItem(e, 13041) || residentReservesQuestItem(e, 13061) {
+			return q, false
+		}
+		if _, listed := e.aiActor.resident.listedSince[e.inv[i]]; listed {
+			return q, false
+		}
+		q.flight = e.inv[i]
 	}
 	q.pet, q.landed, q.jaja = m, e.floor == 1000, 2
 	for _, it := range e.inv[data.EquipSlots:] {
@@ -204,11 +217,14 @@ func (w *World) kelEntry(e *entity) (proto.AssistScript, kelOrder) {
 	msg, ticket := "在萨村补一根下一轮的萨村单人羽毛（13061）。", ""
 	if !q.landed {
 		ticket = "萨村集体羽毛（13041）"
+		if q.flight != nil && q.flight.ID == 13061 {
+			ticket = "萨村单人羽毛（13061）"
+		}
 		how := "买一根"
 		if q.flight != nil {
 			how = "使用已有的"
 		}
-		msg = how + "萨村集体羽毛（13041）单人飞，再" + msg
+		msg = how + ticket + "单人飞，再" + msg
 		if q.jaja > 0 {
 			msg = fmt.Sprintf("到加加村补 %d 根加加单人羽毛（13063），", q.jaja) + msg
 		} else if q.flight == nil {
@@ -244,6 +260,13 @@ func (w *World) stepKelStock(e *entity, t *playerAssistTask) {
 			id = 13041
 		default:
 			i := w.exactMarefiaFeather(e, 13041, "1 1000 92 99")
+			if q.flight.ID == 13061 {
+				i = w.samugirPracticeTicket(e)
+			}
+			if i < 0 || e.inv[i] != q.flight {
+				stop()
+				return
+			}
 			w.itemUse(e, i, 0)
 			if e.floor != 1000 {
 				stop()
@@ -367,4 +390,10 @@ func (w *World) stepSupplyWalk(e *entity, t *playerAssistTask, id string, cursor
 	*cursor = i
 	w.walkPlayerAssistRoute(e, t, activities.Route{Floor: s.Floor, At: s.At, To: s.To, Action: "walk"}, nativeRouteWaypoint(s))
 	return true
+}
+
+func (w *World) mmKelCampaign(e *entity, m *Pet) bool {
+	return kelStockLeg(e, m) && w.aiActors != nil && w.aiActors.petFirstCampaign && w.aiActors.adaptiveTraining &&
+		residentCampaignProfile(e) && e.char.Level == MaxLevel && e.char.Trans == 0 && e.aiActor.owner == nil &&
+		(e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget)
 }

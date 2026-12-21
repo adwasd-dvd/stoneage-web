@@ -72,7 +72,7 @@ func (w *World) residentKaluLeg(e *entity, m *Pet) (*Pet, string) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.petAt(e, e.pets.Battle) == m {
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP >= 0 && e.char.MP*2 < mp || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.petAt(e, e.pets.Battle) == m {
 		return nil, ""
 	}
 	leg, _ := w.kaluFeather(e)

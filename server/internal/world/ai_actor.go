@@ -21,7 +21,13 @@ const (
 )
 
 type aiActorProfile struct {
-	inSceneryTalk bool
+	mmCareOnly       bool // isolated acquisition/training trials, never a blessing authorization
+	mmTarget         *Pet
+	mmBinding        *mmVeteranBinding
+	mmBattleFallback bool
+	mmPracticeOnly   bool
+	mmDeaths         int
+	inSceneryTalk    bool
 
 	settlingMountFlight bool
 
@@ -85,6 +91,11 @@ type aiActorRoster struct {
 	expeditions                                           bool
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
+	petFirstCampaign                                      bool
+	mmRecoverBlocked                                      bool // explicit isolated recovery opt-in, never loaded from a save
+	mmReplayBatch                                         bool // explicit opt-in for trials and synthetic replays only
+	mmUseResidualStones                                   bool
+	mmDiscardRejected, mmDiscardSurplus                   bool
 	goalSegments                                          bool
 	petSwap                                               bool // residents use the assist's automatic pet swap (#623)
 	residentRescue                                        bool
@@ -135,8 +146,22 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 	}
 }
 
+// EnableMMTrainingCampaign opts the existing pair of experimental profiles
+// into the MM-first route. Normal resident worlds leave both switches off.
+func (w *World) EnableMMTrainingCampaign() {
+	if w.aiActors != nil && w.aiActors.fixedLevelingCampaign {
+		w.aiActors.petFirstCampaign = true
+		for _, p := range w.aiActors.profiles {
+			if e := p.entity; e != nil && w.startMMTarget(e) {
+				w.saveAIActor(e)
+			}
+		}
+	}
+}
+
 type aiActorSave struct {
-	Trio *trioResume `json:"trioTraining,omitempty"`
+	Trio      *trioResume       `json:"trioTraining,omitempty"`
+	MMBinding *mmVeteranBinding `json:"aiMMBinding,omitempty"`
 	store.Character
 	SouthFollowUp      *southFollowUp                      `json:"aiSouthFollowUp,omitempty"`
 	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
@@ -369,6 +394,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			}
 			p.petCareInitialized = state.PetCareInitialized
 			if p.resident != nil {
+				p.mmBinding = state.MMBinding
 				restorePetHealth = state.RestorePetHealth
 				if state.Disposition != nil && state.Disposition.Style != "" {
 					state.Disposition.Personality = state.Disposition.Personality.fillMissing(p.resident.disposition.Personality)
@@ -517,6 +543,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			}
 		}
 		bag := w.loginPets(p.char.Pets)
+		storedBattle := bag.Battle
 		if w.RecordAIHistory && len(p.history) == 0 {
 			if saved == "" {
 				w.recordAIProfile(p, "创建", fmt.Sprintf("以 Lv.%d 开始冒险", p.char.Level))
@@ -566,6 +593,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			}
 		}
 		chooseAIActorBattlePet(bag, p.resident != nil, &p.char)
+		p.mmBattleFallback = p.char.Level == MaxLevel && storedBattle != bag.Battle
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
 	}
@@ -589,6 +617,10 @@ func (w *World) saveAIActor(e *entity) {
 	e.residentGoldReason = ""
 	p.char = c
 	state := w.aiActorSnapshot(e, c)
+	p.mmBinding = state.MMBinding
+	if p.mmBinding == nil || p.mmBinding.Revoked {
+		p.mmTarget = nil
+	}
 	state.settleBehaviorScore(w.now())
 	if p.resident != nil {
 		p.resident.behaviorScore = state.BehaviorScore
@@ -649,7 +681,7 @@ func (w *World) saveAIActor(e *entity) {
 func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 	p := e.aiActor
 	state := aiActorSave{Character: c, Goal: p.goal, PetCareInitialized: p.petCareInitialized,
-		History: slices.Clone(p.history)}
+		History: slices.Clone(p.history), MMBinding: p.savedMMBinding(e)}
 	mount := ""
 	if w.rideSprite(e) != 0 {
 		mount = e.pets.Pets[e.pets.Ride].displayName()
@@ -828,6 +860,8 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		_, e.char.MP = w.maxHPMP(e)
 	}
 	p.entity, w.players[id] = e, e
+	p.mmTarget = p.mmBinding.resolve(e)
+	w.startMMTarget(e)
 	w.setLuck(e)
 	w.loginAttach(e)
 	w.placeOnFloor(e, floor, x, y, e.dir)
@@ -1130,6 +1164,9 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 			w.reviewResidentLivelihood(e)
 		}
 		ready := !now.Before(p.nextStep) || (fast && p.nextStep.Equal(p.pacedStep))
+		if ready && roster.petFirstCampaign && e.party != nil && w.releaseShinzoParty(e) {
+			continue
+		}
 		if p.resident != nil && p.owner == nil && !e.busy() && ready && (e.party == nil || residentOwnTeam(e)) {
 			if e.party != nil {
 				w.expireResidentTrainingTeam(e, now)
@@ -1305,6 +1342,17 @@ func (w *World) aiBattleCommands(e *entity) {
 			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
 		}
 	}
+	if e.floor == 30605 && adaptivePvE && target >= 0 && protected < 0 && enemies > 1 {
+		target = w.shinzoThreat(e, player, target)
+	}
+	mmGuard := adaptivePvE && protected < 0 && target >= 0 && w.mmBlessingFight(e, ft)
+	// Only support the designated escort at its active stone site. Escape,
+	// capture and the normal finish decision have priority over extra aid.
+	mmHunt := adaptivePvE && protected < 0 && target >= 0 && enemies >= 2 &&
+		p.mmTarget != nil && p.mmBinding.resolve(e) == p.mmTarget && w.petAt(e, ft.pet) == p.mmTarget && w.mmHunterGuard(e, ft)
+	if mmGuard {
+		target = mmGuardFocus(ft.b, target)
+	}
 	if p.owner != nil && p.tactic == "focus" && p.owner.fight != nil && p.owner.fight.room == ft.room {
 		if cmd := p.owner.fight.cmd; cmd != nil && cmd.Kind == battle.Attack &&
 			cmd.Target >= 0 && cmd.Target < len(ft.b.F) && ft.b.F[cmd.Target].Alive() &&
@@ -1403,12 +1451,20 @@ func (w *World) aiBattleCommands(e *entity) {
 				if protectGoldBaby || guardian >= 0 {
 					command = battle.Command{Kind: battle.Guard, Target: -1}
 				}
+			} else if mmGuard && !canFinish && e.floor == 32020 && mmGuardBurst(player, pet, enemies, incoming) {
+				command = battle.Command{Kind: battle.Guard, Target: -1}
+			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || (mmHunt || (adaptivePvE && enemies >= 2 && protected < 0 && target >= 0 && w.mmFinalPracticeAid(e, ft))) && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
+				command = *recovery
+			} else if aid := w.mmStoneAid(e, ft, player, adaptivePvE && target >= 0 && protected < 0 && enemies == 1 && p.mmTarget != nil && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); aid != nil {
+				command = *aid
 			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
 				command = *recovery
 			} else if protectGoldBaby && baby < 0 {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if w.aiActors.adaptiveTraining && w.residentShouldRetreat(e, player, incoming, canFinish) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if aid := w.shinzoPairAid(e, player); aid != nil && adaptivePvE && protected < 0 && !canFinish && !protectGoldBaby && guardian < 0 {
+				command = *aid
 			} else if aid := w.residentBattleAssist(e); aid != nil {
 				command = *aid
 			} else if w.aiActors.adaptiveTraining && !p.resident.returning && !canFinish &&
@@ -1516,7 +1572,10 @@ func (w *World) aiBattleCommands(e *entity) {
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
 			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
 			(p.resident.marlon != nil || p.resident.doctorFirst != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
-		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardRanch || guardBaby || guardian >= 0 || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		// While harvesting, let a healthy bow user clear groups. The
+		// escort can guard or heal rather than taking unnecessary hits.
+		guardHunter := adaptivePvE && ft.cmd != nil && ft.cmd.Kind == battle.Attack && w.mmHunterGuard(e, ft)
+		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardRanch || guardBaby || guardian >= 0 || guardHunter || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

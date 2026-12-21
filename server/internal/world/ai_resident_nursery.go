@@ -495,6 +495,11 @@ const firstMarefiaPracticeGoal = "带玛蕾菲雅练到 10 级，准备去萨姆
 // A box can award the same enemy. Check the owner's quest and necklace,
 // not the pet template alone. Provenance isn't persisted.
 func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
+	// Stop at the previous five-level checkpoint. A single battle can
+	// otherwise carry the spirit past the last usable necklace level.
+	if pet != nil && pet.Level >= 70 && w.needsCampaignStones(e, pet) {
+		return false
+	}
 	if pet == nil || pet.TempNo != transPetRebel || pet.EnemyID != 1479 || pet.Level >= pet.LimitLevel || pet.Owner != e.char.ID {
 		return false
 	}
@@ -516,7 +521,7 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 			return false
 		}
 	case 15, 20:
-		if pet.Level < pet.LimitLevel-5 || (e.floor != 1000 && e.floor != fishingOutskirts) {
+		if pet.Level < pet.LimitLevel-5 || (e.floor != 1000 && e.floor != fishingOutskirts && !(w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && e.floor == fishingVillage)) {
 			return false
 		}
 	default:
@@ -730,6 +735,9 @@ var residentPetSamugirTrail = []aiWaypoint{
 // nearby nursery until the two trails meet, without changing home.
 func (w *World) practiceCircuit(e *entity, pet *Pet) *aiResidentCircuit {
 	home := e.aiActor.resident.circuit
+	if pet != nil && pet.LimitLevel >= 15 && pet.LimitLevel <= 20 && w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && (e.floor == fishingVillage || e.floor == fishingOutskirts && e.x < residentPetTrailAnchor.x) && w.residentMarefiaTrainee(e, pet) {
+		return &fishingCircuit
+	}
 	if pet != nil && pet.LimitLevel >= 15 && w.residentMarefiaTrainee(e, pet) {
 		return &samugirCircuit
 	}
@@ -794,13 +802,27 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
+	// Do not consume the MM departure rations on another baby at the
+	// village gate. A supervised trip already in progress can finish.
+	if e.floor == fishingVillage && r.practicePet == nil && w.deferTrainingForMM(e) {
+		if _, m, _ := journeyPet(e); m != nil && m.Level < 79 {
+			return -1
+		}
+	}
+	// Do not start a new nursery trip while the dedicated pair is
+	// eligible for a cave departure. This does not authorize any fare.
+	if e.floor == fishingVillage && r.practicePet == nil && w.aiActors != nil && w.aiActors.petFirstCampaign &&
+		residentCampaignProfile(e) && !e.aiActor.mmCareOnly && e.aiActor.mmTarget != nil &&
+		w.residentOnPetCaveTrip(e) {
+		return -1
+	}
 	circuit := r.circuit
 	if r.practicePet != nil && e.floor != fishingVillage {
 		if _, ok := w.residentMountCamp(e, e.pets.Battle); ok {
 			return e.pets.Battle
 		}
 	}
-	field := mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
+	field := mmPracticeFloor(e) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
 	if (!field && e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
 		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) ||
@@ -915,6 +937,9 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 			return true
 		}
 		label = marefiaPracticeGoal(pet)
+		if mmFourthFloor(e) && pet.LimitLevel == 79 {
+			label = mmFourthAdvice
+		}
 	} else if trainee != nil {
 		return false
 	} else if stop, ok := w.residentMountCamp(e, slot); ok {

@@ -44,6 +44,11 @@ func (w *World) rememberFordeLoadout(e *entity, loadout *residentTrainingLoadout
 func (w *World) takeResidentFordeFeather(e *entity) bool {
 	p, r := e.aiActor, e.aiActor.resident
 	c, now := r.circuit, w.now()
+	// The MM itinerary needs Ford tickets through the quarry transfer. Do not
+	// divert it to ordinary training between two scenery legs.
+	if w.reservedMarefiaFordTrip(e) {
+		return false
+	}
 	if e.char.Level < 42 || e.party != nil || e.bus != nil || r.script != nil ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || now.Before(r.nextTravel) ||
 		w.Rules.EncounterRate <= 0 || noWarpFloors[e.floor] ||

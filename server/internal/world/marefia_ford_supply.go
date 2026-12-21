@@ -113,7 +113,10 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 	if block == "" && fordStage(e, m) && fordStockCap(m.LimitLevel) && m.EnemyID == 1479 && w.fordStockTicket(e, m.LimitLevel) && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
 		q.pet, q.cap, q.level = m, m.LimitLevel, m.Level
 		room := max(0, w.freeBagSlots(e)-3)
-		if q.cap == 60 {
+		if (q.cap == 50 || q.cap == 60) && w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) {
+			// Reserve room for the next crossing even when optional doses would not fit.
+			room = max(0, w.freeBagSlots(e)-1)
+		} else if q.cap == 60 {
 			room = max(0, w.freeBagSlots(e)-5)
 		}
 		cash := e.char.Gold
@@ -134,6 +137,14 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		if q.cap == 60 && q.feather == 0 && w.exactMarefiaFeather(e, 13065, "0 5000 45 53") < 0 {
 			return q, false
 		}
+		// The next two paid legs both leave from a village without a
+		// Ford vendor. Reserve the two single tickets before optional doses.
+		reserve := q.cap == 50 && !q.stored && w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e)
+		if reserve && need > 0 && room >= need && cash >= 2000*need+450 {
+			q.feather = need
+			room -= need
+			cash -= 2000 * need
+		}
 		if room > 0 && w.residentRecoverySlot(e, false, false) < 0 && cash >= 375 {
 			q.energy = 1
 			if q.cap == 60 {
@@ -145,7 +156,7 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 		q.doses = max(0, min(room, fordDoseTarget(m)-w.kelDoses(e), cash/75))
 		// The Qinui round trip needs two Ford tickets. Only reserve the second
 		// when the forest medicine order already fits and storage has none.
-		if q.cap == 50 && !q.stored {
+		if q.cap == 50 && !q.stored && !reserve {
 			q.feather = min(need, room-q.doses, (cash-q.doses*75)/2000)
 		}
 		if q.feather > 0 && w.mmFordGoods(13065).shop == nil || q.energy > 0 && w.mmFordGoods(1512).shop == nil || q.doses > 0 && w.mmFordGoods(1501).shop == nil {
@@ -270,7 +281,7 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 		return nil
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp {
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP >= 0 && e.char.MP*2 < mp {
 		return nil
 	}
 	if fordStockCap(q.cap) {
@@ -327,3 +338,44 @@ const fordDosesPerLevel = 4
 func fordDoseTarget(m *Pet) int { return fordDosesPerLevel * (m.LimitLevel - m.Level) }
 
 const qinuiStockAdvice = "森林洞窟之后去奇努伊需两枚福村单人羽毛（13065），先留足本程药费和空格再备票。"
+
+// The next trip needs two Ford tickets in addition to the forest rations.
+// Merge plain drops before quoting. The live shop order retains its own
+// slot, cash and storage checks and still prioritizes medicine.
+func (w *World) packForestTickets(e *entity) bool {
+	if e.floor != 5000 || w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || !w.aiActors.adaptiveTraining || !isResident(e) || e.pets == nil || e.inv == nil ||
+		e.aiActor.owner != nil || e.party != nil || e.busy() || e.assistTask != nil ||
+		!e.eventDone(70) || !w.hasItem(e, 19624) || w.residentTripCommitment(e) != "" {
+		return false
+	}
+	_, m, why := journeyPet(e)
+	if why != "" || !fordStage(e, m) || m.LimitLevel != 50 || w.jajaFeather(e) < 0 {
+		return false
+	}
+	q, ok := w.mmFordQuote(e)
+	gap := w.fordTicketGap(e)
+	if !ok || q.stored || q.feather == gap {
+		return false
+	}
+	doses := max(0, fordDoseTarget(m)-w.kelDoses(e))
+	if cost := 2000*gap + 375*q.energy + 75*doses; cost > w.residentDiscretionaryGold(e) {
+		return false
+	}
+	return w.packMarefiaSupplies(e, 3+doses+q.energy+gap)
+}
+
+// Only for the private inventory produced by afterPracticeFlight. No
+// purchase, location change or credit is ever applied to the traveller.
+func (w *World) projectFordRestock(landing *entity, q mmFordOrder, m *Pet) bool {
+	if landing.floor != 5000 || q.pet != m || m == nil || m.LimitLevel != 60 || q.cap != 60 || q.level != m.Level ||
+		q.feather != 1 || q.stored || q.total() > w.residentDiscretionaryGold(landing) || w.campaignFordSlot(landing) >= 0 || w.storedFordFeather(landing) || residentReservesQuestItem(landing, 13065) || w.freeBagSlots(landing) <= len(q.items()) {
+		return false
+	}
+	for _, id := range q.items() {
+		if w.addItem(landing.inv, &Item{ID: id, Pile: 1}) < 0 {
+			return false
+		}
+	}
+	landing.char.Gold -= q.total()
+	return w.campaignFordSlot(landing) >= 0
+}

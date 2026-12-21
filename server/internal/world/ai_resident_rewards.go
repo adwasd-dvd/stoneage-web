@@ -91,6 +91,9 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 
 // Return the scoring estimate directly so the planner never parses localized text.
 func (w *World) timedQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) (residentChoice, int) {
+	if w.deferIslandForMM(e, plan.ID) {
+		return residentChoice{}, 0
+	}
 	// Dream Light is a handoff. Until the delivery route is available,
 	// picking it up alone must not attract residents or score travel.
 	if plan.ID == "dream-light" {

@@ -119,7 +119,9 @@ func (w *World) shinzoLeg(e *entity) string {
 	}
 	switch e.floor {
 	case 2000:
-		if bead || jade || w.belowEncounterHP(e, 65) {
+		retry := w.shinzoReentry(e)
+		if (bead || jade) && (retry == "" || amulet || w.shinzoNeedsClinic(e) || w.freeBagSlots(e) < 6) ||
+			w.belowEncounterHP(e, 65) {
 			return ""
 		}
 		d := w.importedAssistRoutes[shinzoFlight]
@@ -140,7 +142,11 @@ func (w *World) shinzoLeg(e *entity) string {
 			if _, held := w.playerHeldFeather(e, target); held != nil {
 				continue
 			}
-			if active {
+			if active && retry != "" && target == 5000 {
+				if _, paid := r.milestones[retry+":ticket"]; paid || slots <= 6 {
+					return ""
+				}
+			} else if active {
 				// Older saves may contain only the paid outbound ticket.
 				// Resume that flight without authorizing either purchase.
 				if target == fishingVillage && !prepared {
@@ -162,12 +168,18 @@ func (w *World) shinzoLeg(e *entity) string {
 			}
 		}
 		for floor := range shinzoContacts {
+			if retry == shinzoJadeCare && floor == 30605 {
+				continue
+			}
 			if w.shinzoNPC(floor) == nil {
 				return ""
 			}
 		}
+		if retry == shinzoJadeCare {
+			return shinzoFlight
+		}
 		boss := w.shinzoNPC(30605)
-		if boss == nil || !w.npcEnemyValid(boss) || w.guardAttackRisk(e, boss, boss.name) != "" {
+		if boss == nil || !w.npcEnemyValid(boss) || !w.shinzoFormationReady(e, boss) {
 			return ""
 		}
 		if active {
@@ -175,7 +187,7 @@ func (w *World) shinzoLeg(e *entity) string {
 		}
 		return shinzoStart
 	case 5000, 300, 30600, 30606, 30601:
-		if !bead && !jade {
+		if !bead && !jade || w.shinzoReentry(e) != "" {
 			return w.shinzoApproach(e, amulet)
 		}
 	case 30602, 30603, 30604:
@@ -308,6 +320,23 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 		if w.shinzoLeg(e) != id {
 			return false
 		}
+		if _, held := w.playerHeldFeather(e, 5000); held == nil {
+			key := w.shinzoReentry(e)
+			offer := w.playerFeatherOffer(e, 5000)
+			if key == "" || offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
+				return false
+			}
+			if goal := residentCounter(offer.shop); !goal.reached(e.x, e.y) {
+				w.walkAIResident(e, goal)
+				return true
+			}
+			if !w.buyActivityShopItem(e, offer) {
+				return false
+			}
+			w.awardResidentMilestone(e, key+":ticket", 0)
+			w.saveAIActor(e)
+			return true
+		}
 		r := e.aiActor.resident
 		if !w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil) {
 			return false
@@ -330,6 +359,9 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 			x, y := e.x, e.y
 			w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
 			return e.x != x || e.y != y
+		}
+		if e.floor == 30605 && w.assembleShinzo(e, n) {
+			return true
 		}
 		return w.talkShinzo(e, n)
 	}
@@ -374,34 +406,13 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		if w.belowEncounterHP(e, 65) || !w.npcEnemyValid(n) || w.npcEnemyBusy(n) {
 			return false
 		}
-		if why := w.guardAttackRisk(e, n, n.name); why != "" {
+		if why := w.guardAttackRisk(e, n, n.name); why != "" && !w.shinzoFormationReady(e, n) {
 			w.recordAIProfile(e.aiActor, "暂缓挑战", why)
 			return false
 		}
 		step.Target.Action = "battle"
 	}
-	result := e.captureResidentNPC()
-	defer func() { e.window = nil; e.residentNPC = nil }()
-	w.face(e, n)
-	w.talkNPC(e, n)
-	for range 10 {
-		win := e.window
-		if win == nil || win.npc != n.id || result.refused != "" {
-			break
-		}
-		button := 0
-		if floor == 30606 {
-			if win.seq == seqWarpMan && win.cost == -1 && win.buttons == BtnYesNo {
-				button = BtnYes
-			}
-		} else {
-			button = activityReply(step, 69, win)
-		}
-		if button == 0 {
-			break
-		}
-		w.npcWindowReply(e.id, n.id, win.seq, button, "")
-	}
+	w.runShinzoDialogue(e, n, step)
 	if floor == 30605 {
 		return e.fight != nil
 	}
@@ -427,6 +438,33 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		return true
 	}
 	return false
+}
+
+// The caller verifies the native contact and current quest phase first.
+func (w *World) runShinzoDialogue(e, n *entity, step activities.Step) {
+	floor := e.floor
+	result := e.captureResidentNPC()
+	defer func() { w.dismissWindow(e); e.residentNPC = nil }()
+	w.face(e, n)
+	w.talkNPC(e, n)
+	for range 10 {
+		win := e.window
+		if win == nil || win.npc != n.id || result.refused != "" {
+			break
+		}
+		button := 0
+		if floor == 30606 {
+			if win.seq == seqWarpMan && win.cost == -1 && win.buttons == BtnYesNo {
+				button = BtnYes
+			}
+		} else {
+			button = activityReply(step, 69, win)
+		}
+		if button == 0 {
+			break
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, button, "")
+	}
 }
 
 func hasShinzoMarefia(e *entity) bool {

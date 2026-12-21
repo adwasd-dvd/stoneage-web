@@ -11,7 +11,7 @@ const mmKatanApproachHint = "先从渔村步行到萨伊那斯练宠地（365,44
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmPoruReturn || id == mmKatanApproach || id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmPoruReturn || id == mmKatanApproach || id == mmFourthWalk || id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"

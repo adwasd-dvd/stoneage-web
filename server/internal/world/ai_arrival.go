@@ -121,7 +121,7 @@ func (w *World) setArrivalMaterials(e *entity, run *residentScriptRun) {
 func (w *World) arrivalLoadout(e *entity, run *residentScriptRun) bool {
 	at := aiWaypoint{x: e.x, y: e.y}
 	run.battleChosen = true
-	if w.residentCaptureTripReady(e, at) || w.readyResidentCaptureReserve(e, at) {
+	if w.residentCaptureTripReady(e, at) || w.mmHarvestReady(e, run.arrival.arrivalTarget) || w.readyResidentCaptureReserve(e, at) {
 		return true
 	}
 	if e.pets.Battle < 0 {
@@ -235,6 +235,14 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.canContinueArrival(e, j):
 		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
 	default:
+		if h, ok := mmHunts[run.entryID]; ok && h.Item == 19627 && w.stoneCampaignPet(e) != nil && e.aiActor.mmTarget != nil && w.belowEncounterHP(e, 90) {
+			care := basicResidentFieldRecovery()
+			care.healHP, care.petHP = 90, 90
+			if !w.recoverWithAssist(e, care) {
+				w.finishResidentScript(e, "火灵石猎场需要补给", false)
+			}
+			return true
+		}
 		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/%d", j.goal(w), run.huntBattles, limit)
 		w.assistStationary(e, &run.assistNext)
 	}
@@ -311,6 +319,9 @@ func (w *World) arrivalTargetDeparture(e *entity, t arrivalTarget) string {
 		if w.residentCaptureTripReady(&probe, at) {
 			return ""
 		}
+	}
+	if w.mmHarvestReady(e, t) {
+		return ""
 	}
 	return "当前战力不适合目标区"
 }

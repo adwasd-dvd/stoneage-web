@@ -166,6 +166,13 @@ func (w *World) maintainAIActorMount(e *entity) {
 		return
 	}
 	r := e.aiActor.resident
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && w.stoneCampaignOnFoot(e) {
+		if e.pets.Ride >= 0 {
+			w.dismount(e)
+			w.petsChanged(e)
+		}
+		return
+	}
 	// Keep the on-foot hunt selected by approachResidentRebirth between rolls.
 	if e.aiActor.goal == guardianHuntGoal && e.char.Trans == 0 && e.pets.Ride < 0 &&
 		w.residentSeeksRebirthGuardian(e) && w.guardianAvailableHere(e) {
@@ -179,6 +186,9 @@ func (w *World) maintainAIActorMount(e *entity) {
 		chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 	}
 	canRide := func(p *Pet) bool {
+		if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && p == e.aiActor.mmTarget {
+			return false
+		}
 		// Mount selection runs before battle-pet restoration. Reserve both
 		// members of the supervised pair until the veteran can return.
 		if r := e.aiActor.resident; r != nil && r.practicePet != nil && r.previousBattlePet != nil && (p == r.previousBattlePet || p == r.practicePet) {

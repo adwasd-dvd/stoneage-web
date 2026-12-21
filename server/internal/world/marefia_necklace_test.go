@@ -231,3 +231,50 @@ func TestResidentMarefiaCollectsUsefulNecklace(t *testing.T) {
 		}
 	})
 }
+
+func TestMilestoneStoneStop(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		a := w.aiActors.profiles[aiCompanionProfiles]
+		a.char.Level = 140
+		e := w.placeAIActor(a, fishingVillage, 48, 50)
+		e.inv = &inventory{}
+		e.inv[9] = w.newItem(g.Items[19624])
+		e.setEventDone(70)
+		m := w.petFromEnemy(g.Battle.Enemies[1479])
+		m.Owner = e.char.ID
+		m.Level, m.LimitLevel = 70, 75
+		m.Alloc = [4]int{50, 48, 50, 50}
+		e.pets.Pets[1] = m
+		if w.needsCampaignStones(e, m) {
+			t.Error("ordinary profile opted into full-stone trial")
+		}
+		w.aiActors.petFirstCampaign = true
+		for _, level := range []int{20, 25, 30, 35, 40, 44, 45, 55, 59, 60, 70} {
+			m.Level = level
+			if w.reservedMarefiaFordTrip(e) != (level >= 25 && level < 60) {
+				t.Error("wrong Ford reservation", level)
+			}
+		}
+		if !w.needsCampaignStones(e, m) || w.residentMarefiaTrainee(e, m) {
+			t.Error("practice with missing growth")
+		}
+		m.Level = 73
+		e.inv[10] = w.newItem(g.Items[19631])
+		if !w.feedResidentMarefia(e) || w.needsCampaignStones(e, m) || m.Alloc != [4]int{50, 50, 50, 50} || e.inv[10] != nil {
+			t.Error("last safe feed", m.Alloc)
+		}
+		m.Level = 74
+		m.Alloc[1] = 48
+		e.inv[10] = w.newItem(g.Items[19631])
+		if w.feedResidentMarefia(e) || e.inv[10] == nil || m.Alloc[1] != 48 {
+			t.Error("wasted necklace")
+		}
+	})
+}

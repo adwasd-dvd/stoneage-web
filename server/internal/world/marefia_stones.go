@@ -13,7 +13,7 @@ import (
 
 // ITEM_useOtherEditBase updates the four packed CHAR_ALLOCPOINT fields only
 // below level 74. The current values cannot reconstruct a feeding history.
-const mmStoneRule = "一、二代 MM 的体力、攻击、防御、敏捷成长点各到 50 才算满石。最晚在 73 级用成长项链，74 级起使用仍会消耗，但不再增加成长点。混合项链可能降低其他项。"
+const mmStoneRule = "一、二代 MM 的体力、攻击、防御、敏捷成长点各到 50 才算满石。建议在 70 级暂停练级，最晚在 73 级用成长项链，74 级起使用仍会消耗，但不再增加成长点。混合项链可能降低其他项。"
 
 var mmStoneQuestion = regexp.MustCompile(`^(一代|二代)?(?i:MM|玛[蕾雷]菲[雅亚])(满石|吃石|怎么吃石|怎么满石|几级前吃石|成长项链|满石条件|灵石|灵石哪里打|打灵石)$`)
 
@@ -63,7 +63,7 @@ func MarefiaStoneReferences() []MarefiaStoneFact {
 	}
 }
 
-const MarefiaSocketAdvice = "出发前可在渔村（67,62）向巫女购买单人羽毛 #13062（2000 石币）。打到石后，在辅助的「按进度继续」里确认用票回村，再去祖母旁手动镶嵌。守人要求先离队。带任务项链 #19624 才能遇到对应精灵王人龙。每只基础携石率 15%，受掉率倍率影响。完成成人礼、新藏和祖母领宠任务后，到渔村 2000（49,47）附近找祖母，转宠后的任务进度可能影响对话。留一个空位，已有灵项链时先处理。祖母按地、水、火、风顺序取第一种灵石一颗，随机镶嵌，纯项链占 1/9。使用前核对实际增减，最迟 73 级使用。"
+const MarefiaSocketAdvice = "出发前可在渔村（67,62）向巫女购买单人羽毛 #13062（2000 石币）。打到石后，在辅助的「按进度继续」里确认用票回村，再去祖母旁手动镶嵌。已有材料可选「自动镶嵌与智能喂养」，逐次确认，不代打石。选择「MM · 专训」的满石目标，70 级起未满石先停练，逐次确认单人票、镶嵌和不减项的喂养。守人要求先离队。带任务项链 #19624 才能遇到对应精灵王人龙。每只基础携石率 15%，受掉率倍率影响。完成成人礼、新藏和祖母领宠任务后，到渔村 2000（49,47）附近找祖母，转宠后的任务进度可能影响对话。留一个空位，已有灵项链时先处理。祖母按地、水、火、风顺序取第一种灵石一颗，随机镶嵌，纯项链占 1/9。使用前核对实际增减，最迟 73 级使用。"
 
 const mmStoneTitle = "玛蕾菲雅满石"
 
@@ -182,4 +182,61 @@ func (w *World) mmStoneNext(e *entity, m *Pet) string {
 		}
 	}
 	return "当前未确认祖母能补项链或镶嵌，先核对转宠任务进度和对话。"
+}
+
+// Keep the optional stone itinerary separate from the ordinary journey.
+// A suggestion never uses a necklace, reserves a pet or purchases a ticket.
+func (w *World) mmStoneHandoff(e *entity) (string, string) {
+	if e.aiActor != nil || e.pets == nil || e.inv == nil {
+		return "", ""
+	}
+	_, m, why := journeyPet(e)
+	if why != "" || m == nil || m.Level < 65 || m.incubating() || w.groundMarefia(e) {
+		return "", ""
+	}
+	info := mmStoneProgress(m)
+	if m.Alloc == [4]int{50, 50, 50, 50} || m.Level >= 74 {
+		return "", info
+	}
+	info += "建议在 70 级暂停练级。"
+	if e.party != nil {
+		return "", info + "请先离队，再核对灵石路线。"
+	}
+	if !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+		return "", info + w.mmStoneNext(e, m)
+	}
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it == nil {
+			continue
+		}
+		if it.ID >= 19625 && it.ID <= 19632 || it.ID >= 19672 && it.ID <= 19687 {
+			if w.freeBagSlots(e) > 0 && w.mmPlayerStone(e) != 0 && (w.mmPlayerReturn(e) || e.floor == fishingVillage) {
+				return w.mmJourneyChoice(e, true)
+			}
+			return "", info + w.mmStoneNext(e, m)
+		}
+	}
+	if w.freeBagSlots(e) < 2 {
+		return "", info + "先整理出两个背包空位。"
+	}
+	var best stoneHunt
+	for _, f := range MarefiaStoneReferences() {
+		h := mmHunts[f.Script]
+		if m.Alloc[h.stat] >= 50 || !h.ready(w, e) {
+			continue
+		}
+		if e.floor == h.Floor {
+			return "", info + "已在猎场，手动遇敌找" + h.Carrier + "打" + h.Name + "。"
+		}
+		if e.floor == h.start && w.importedAssistRoutes[h.Script].script != nil {
+			return h.Script, info + "从" + h.Gate.Village + "前往" + h.Name + "猎场。到站后手动遇敌，拿到灵石后刷新。"
+		}
+		if best.Item == 0 || m.Alloc[h.stat] < m.Alloc[best.stat] {
+			best = h
+		}
+	}
+	if best.Item == 0 {
+		return "", info + "核对人物等级，风灵石路线要求人物 70 级，其他三条要求 65 级。"
+	}
+	return "", info + "建议补" + best.Stat + "，先到" + best.Gate.Village + "刷新" + best.Name + "路线。"
 }

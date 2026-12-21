@@ -415,7 +415,13 @@ func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyw
 			}
 		}
 		if id, hint := w.mmJourneyChoice(e, false); id != d.program.ID {
-			return assistReasonUnavailable, hint
+			// The fourth floor is an earlier stop on the seventh floor
+			// journey, never the reverse. Residents also need the exact
+			// independent practice offer above. Players can select it
+			// explicitly on the common part of the road.
+			if !w.mmFourthPrefix(e, d, id) {
+				return assistReasonUnavailable, hint
+			}
 		}
 	}
 	if d.program != nil {

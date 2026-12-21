@@ -41,7 +41,9 @@ func (w *World) residentPetFit(e *entity, pet *Pet) int {
 }
 
 func (w *World) residentBattlePetAvailable(e *entity, slot int) bool {
-	return w.residentPetRoleAvailable(e, slot) && !(isResident(e) && katanAtTarget(&e.char, w.petAt(e, slot)))
+	pet := w.petAt(e, slot)
+	return w.residentPetRoleAvailable(e, slot) && !(isResident(e) && katanAtTarget(&e.char, pet)) &&
+		!(petIsMarefia(pet) && pet.Level >= 70 && pet.Level < 74 && w.needsCampaignStones(e, pet))
 }
 
 // A resting quest fish must still pass the ordinary status checks for
@@ -87,6 +89,17 @@ func (w *World) improveResidentBattlePet(e *entity) {
 	if e.floor == 31701 && e.aiActor.owner == nil && e.inv != nil && e.pets != nil && e.eventDone(70) && w.hasItem(e, 19624) && w.freeBagSlots(e) < 3 {
 		if _, pet, block := journeyPet(e); block == "" && pet != nil && pet.TempNo == transPetRebel && pet.Level == 65 && pet.LimitLevel == 65 {
 			w.stackResidentBag(e, true)
+		}
+	}
+	if ration, _ := w.resumedMMCare(e); ration >= 0 {
+		return
+	}
+	// Keep an already valid escort through the handoff. The next
+	// scheduler step rechecks the live ticket and route before spending.
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
+		(e.floor == 20301 || e.floor == 3300) && r.petChoiceRoom == nil && !w.belowEncounterHP(e, 65) {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather || leg == mmBlueStock || leg == mmFordTicket {
+			return
 		}
 	}
 	if w.restoreFordVeteran(e) {

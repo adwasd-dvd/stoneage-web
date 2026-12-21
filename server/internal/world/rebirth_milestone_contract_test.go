@@ -45,7 +45,7 @@ func TestRebirthMilestoneWestGate(t *testing.T) {
 		e.char.Level, e.char.Gold = 80, 10000
 		check := func(block bool) activities.Step {
 			t.Helper()
-			step, ok := w.rebirthTravel(e, true)
+			step, ok := w.playerRebirthTravel(e)
 			if !ok || step.Target.Action != "gate" || step.Target.At != (activities.Point{118, 171}) || step.Target.To != 300 ||
 				(block && !strings.Contains(step.Blocked, "人物转生")) || (!block && step.Blocked != "") {
 				t.Errorf("west gate expected block=%t, got %+v", block, step)
@@ -82,7 +82,7 @@ func TestRebirthMilestoneWestGate(t *testing.T) {
 			t.Error("failed free native gate")
 			return
 		}
-		next, ok := w.rebirthTravel(e, true)
+		next, ok := w.playerRebirthTravel(e)
 		if !ok || next.Target.Action != "walk" || next.Target.To != 30701 || next.Blocked != "" {
 			t.Errorf("did not resume after crossing: %+v", next)
 		}

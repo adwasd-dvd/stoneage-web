@@ -47,6 +47,35 @@ func (w *World) rebirthCaveRequirement(e *entity) string {
 	return reason
 }
 
+// A 79-level Marefia changes the native king dialogue. An over-level
+// one can be removed, even when another slot holds a valid one.
+func characterRebirthMarefiaSlot(e *entity) int {
+	if e.pets == nil {
+		return -1
+	}
+	first := -1
+	for slot, pet := range e.pets.Pets {
+		if !residentKeepsMarefia(pet) {
+			continue
+		}
+		if pet.Level > 79 {
+			return slot
+		}
+		if first == -1 {
+			first = slot
+		}
+	}
+	return first
+}
+
+func (w *World) characterRebirthMarefiaHint(e *entity, slot int) string {
+	prefix := "若先转宠，请退出人物转生脚本，核对本人 79 级 MM 和目标宠，再走宠物转生流程。"
+	if e.pets.Pets[slot].Level > 79 {
+		prefix = "有超过 79 级的 MM，与精灵王对话可能被清除，请勿对话。"
+	}
+	return prefix + w.marefiaStorageHint(e, slot)
+}
+
 func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 	if e.char.Trans >= transMax {
 		return "已达到原生转生上限"
@@ -56,6 +85,9 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 	}
 	if hint := w.rebirthCaveRequirement(e); hint != "" {
 		return hint
+	}
+	if slot := characterRebirthMarefiaSlot(e); slot >= 0 {
+		return w.characterRebirthMarefiaHint(e, slot)
 	}
 	if transVillage(e) < 0 {
 		return "请先取得原生村庄记录点"
@@ -75,13 +107,6 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 			detail = "请准备本次所需的守护兽和原生转生资格"
 		}
 		return detail
-	}
-	for slot, pet := range e.pets.Pets {
-		// The native conversation can branch to pet rebirth or remove an
-		// over-levelled Marefia. Only start the character conversation.
-		if pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
-			return w.marefiaStorageHint(e, slot)
-		}
 	}
 	return ""
 }
@@ -138,12 +163,7 @@ func characterRebirthPets(e *entity) []*Pet {
 // to reach the west side of Giiru. Pick the last exit reachable on this
 // side of the floor, since several floors recur on the route.
 func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
-	return w.rebirthTravel(e, false)
-}
-
-// Pet-cave travel borrows the original route. Only the character
-// approach adds the same-floor gate to the west entrance.
-func (w *World) rebirthTravel(e *entity, character bool) (activities.Step, bool) {
+	// Character and pet travel both need the same-floor western keeper.
 	step := activities.Step{Task: "前往吉鲁岛西侧"}
 	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
 		step.Target = activities.Route{Floor: e.floor, To: 5000, Action: "feather"}
@@ -181,12 +201,12 @@ func (w *World) rebirthTravel(e *entity, character bool) (activities.Step, bool)
 		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
 			// The west entrance is behind a same-floor WarpMan, not a
 			// walkable continuation of the two approach checkpoints.
-			if character && e.floor == 300 && leg.To == 30701 {
+			if e.floor == 300 && leg.To == 30701 {
 				gate := aiWaypoint{x: 117, y: 171}
 				if gate.reached(e.x, e.y) || len(w.aiResidentPath(e, gate)) > 0 {
 					step.Target = activities.Route{Floor: 300, At: activities.Point{118, 171}, To: 300, Action: "gate"}
 					if w.mmDoorKeeper() == nil || !w.passCheck(e, mmDoorFree) || e.party != nil {
-						step.Blocked = "人物转生前往漆黑洞窟，请单人满 80 级并完成成人礼，核对西吉鲁（118,171）守门人可免费通行。"
+						step.Blocked = "人物转生和宠物转生均须前往漆黑洞窟，请单人满 80 级并完成成人礼，核对西吉鲁（118,171）守门人可免费通行。"
 					}
 					return step, true
 				}
@@ -233,7 +253,7 @@ func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.St
 			return plan, step, step.Blocked
 		}
 	}
-	if step, ok := w.rebirthTravel(e, true); ok {
+	if step, ok := w.playerRebirthTravel(e); ok {
 		if e.party != nil {
 			step.Lack = nil
 			step.Blocked = "请单独行动后继续人物转生"

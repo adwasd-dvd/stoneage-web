@@ -497,6 +497,20 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 	return w.stackResidentPiles(e, 0, meatID)
 }
 
+// Include the plain status meats that drop in the training areas. They
+// cannot restore HP, but each unstacked one crowds out a medicine dose.
+func (w *World) packMarefiaSupplies(e *entity, target int) bool {
+	if e.aiActor.owner != nil || e.follow != nil || e.window != nil || e.bus != nil || w.freeBagSlots(e) >= target {
+		return false
+	}
+	for _, id := range []int{1234, 1238, 1246, 1247, 1248, 1249, 0} {
+		if w.stackResidentPiles(e, target, id) {
+			return true
+		}
+	}
+	return false
+}
+
 // A non-zero meatID limits packing to that one type of plain ration.
 func (w *World) stackResidentPiles(e *entity, target, meatID int) bool {
 	return w.stackPilesDuringTask(e, target, meatID, nil)
@@ -544,7 +558,8 @@ func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *player
 			continue
 		}
 		if meatID != 0 {
-			if it.ID != meatID || !residentMeat(def) {
+			statusMeat := (meatID >= 1246 && meatID <= 1249) && def.Type == data.ItemDish && def.UseFunc == "ITEM_useStatusRecovery"
+			if it.ID != meatID || !residentMeat(def) && !statusMeat {
 				continue
 			}
 		} else if def.UseFunc != "" || (def.Type != data.ItemDish && def.Type != data.ItemOther) {

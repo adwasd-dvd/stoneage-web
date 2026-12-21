@@ -39,10 +39,13 @@ func poruPracticeStage(e *entity, pet *Pet) bool {
 func (w *World) fieldPracticeReady(e *entity, slot int) bool {
 	exit, anchor, index, reach := kelPracticeExit, kelPracticeAnchor, 81, 10
 	if fordTraining(e, e.pets.Pets[slot]) {
-		if e.pets.Pets[slot].LimitLevel == 79 && !w.finalMarefiaReady(e) {
+		if e.pets.Pets[slot].LimitLevel == 79 && !w.finalMarefiaReady(e) && !w.mmFinalSupplied(e) {
 			return false
 		}
 		site := practiceTripFor(e.pets.Pets[slot].LimitLevel).site()
+		if mmFourthFloor(e) && e.pets.Pets[slot].LimitLevel == 79 {
+			site = mmFourthSite()
+		}
 		exit, anchor, index = aiWaypoint{exitFloor: site.floor}, site.anchor, site.area
 	}
 	if poruPracticeStage(e, e.pets.Pets[slot]) {
@@ -72,7 +75,7 @@ func (w *World) fieldPracticeReady(e *entity, slot int) bool {
 	}
 	// Sample actual groups with the trainee before switching. Reuse the
 	// native combat risk check without advancing the world's RNG.
-	if (r.practicePet != pet || e.pets.Battle != slot) && !w.residentCaptureTripReady(&probe, anchor) {
+	if (r.practicePet != pet || e.pets.Battle != slot) && !w.residentCaptureTripReady(&probe, anchor) && !w.mmBowPracticeReady(&probe, area, slot) {
 		return false
 	}
 	probe.char.Level = pet.Level
@@ -98,7 +101,7 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, mmKelReturn, 1000, 10103) {
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP >= 0 && e.char.MP*2 < mp || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, mmKelReturn, 1000, 10103) {
 		return nil, ""
 	}
 	at := *e
@@ -129,6 +132,9 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 			return nil, ""
 		}
 	}
+	if e.floor == 4000 && w.mmKelCampaign(e, m) && w.kelMissingReturns(e, m) > 0 {
+		return nil, ""
+	}
 	if e.floor == 4000 || e.floor == 20301 {
 		if w.kelFlightBlocked(e) || w.samugirPracticeTicket(e) < 0 || !w.aiWalkable(1000, 92, 99) {
 			return nil, ""
@@ -140,4 +146,110 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	return m, mmKelReturn
+}
+
+// A reload drops practicePet before the scheduler selects an escort.
+// Reserve one actual field ration only for the resident's current trainee.
+func (w *World) resumedMMCare(e *entity) (int, *Pet) {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || !w.aiActors.adaptiveTraining || !(e.floor == 5540 || e.floor == 10103 || mmPracticeFloor(e)) ||
+		e.pets == nil || e.inv == nil || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.busy() || e.assistTask != nil || residentHasFreight(e) {
+		return -1, nil
+	}
+	r := e.aiActor.resident
+	if r.returning || r.script != nil || r.sharedAssist != nil || r.practicePet != nil || r.petChoiceRoom != nil || r.defeats > 0 {
+		return -1, nil
+	}
+	slot, m, why := journeyPet(e)
+	if why != "" || m == nil || slot != e.pets.Battle || !w.residentMarefiaTrainee(e, m) || !w.residentBattlePetAvailable(e, slot) || m.HP*4 >= w.petMaxHP(m)*3 {
+		return -1, nil
+	}
+	return w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP), m
+}
+
+// A supervised campaign can also use carried field medicine on the final
+// stretch. Recheck care and the return ticket each time practice is offered.
+// A fight can temporarily release practicePet while the same MM stays
+// at the anchor. A route quote also projects a copy onto that tile.
+// Require the real actor to have arrived before using the field reserve.
+func (w *World) mmFinalOnSite(e *entity) bool {
+	if e.aiActor == nil || !mmFinalPracticeFloor(e) {
+		return false
+	}
+	live := e.aiActor.entity
+	if live == nil || live.aiActor != e.aiActor || live.floor != e.floor || live.x != e.x || live.y != e.y || live.aiActor.mmPracticeOnly {
+		return false
+	}
+	m := w.mmBetweenTrips(live)
+	if m == nil || m.LimitLevel != 79 || !fordTraining(live, m) || m.Alloc != [4]int{50, 50, 50, 50} {
+		return false
+	}
+	anchor := mmFinalAnchor
+	if mmFourthFloor(live) {
+		anchor = mmFourthSite().anchor
+	}
+	return max(abs(live.x-anchor.x), abs(live.y-anchor.y)) <= 10
+}
+
+func (w *World) mmFinalSupplied(e *entity) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || e.aiActor.owner != nil ||
+		w.campaignFordSlot(e) < 0 || w.residentRecoverySlotFor(e, true, false, 1) < 0 {
+		return false
+	}
+	doses := 4
+	energy := w.residentRecoverySlot(e, false, false) >= 0
+	if mmFinalPracticeFloor(e) && e.pets != nil {
+		if m := e.aiActor.resident.practicePet; m != nil && w.petAt(e, e.pets.Battle) == m && m.LimitLevel == 79 && fordTraining(e, m) {
+			doses = 1
+		}
+		if w.mmFinalOnSite(e) {
+			doses = 1
+			// The last bottle has already restored MP. Use the charge
+			// above half before returning for another one.
+			_, mp := w.maxHPMP(e)
+			energy = energy || mp > 0 && e.char.MP*2 >= mp
+		}
+	}
+	return energy && w.kelDoses(e) >= doses
+}
+
+// Use field recovery on the actual trainee while still at Kel. The
+// combat-only group spirit cannot be cast here. Preserve half the MP
+// for the continuing trip and never use a protected item as a fallback.
+func (w *World) prepareMMKelPractice(e *entity, m *Pet) bool {
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || !residentCampaignProfile(e) ||
+		e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.char.Trans != 0 || e.eventNow(71) || e.pets == nil || e.inv == nil || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || e.assistTask != nil || e.assistOffer != nil || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+		return false
+	}
+	if !e.aiActor.mmCareOnly && (e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget) {
+		return false
+	}
+	slot, pet, why := journeyPet(e)
+	if why != "" || pet == nil || pet != m || m.LimitLevel != 25 || !kelPracticeStage(e, m) || !w.residentBattlePetAvailable(e, slot) || m.HP <= 0 || m.MailItem != nil || m.Guard || m.Fused != 0 || m.CommissionID != 0 || e.toxicated {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.returning || r.defeats != 0 || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.petChoiceRoom != nil || w.residentTripCommitment(e) != "" || w.residentWorkResumePending(e) {
+		return false
+	}
+	before, hp := m.HP, w.petMaxHP(m)
+	if before*4 < hp*3 {
+		_, mp := w.maxHPMP(e)
+		if arm, cost, magic := w.residentHealingSpirit(e, hp-before, e.char.MP, false, true); arm >= 0 && magic != nil && cost >= 0 && (e.char.MP-cost)*2 >= mp {
+			w.magicUseField(e, arm, slot+1)
+			if m.HP > before {
+				w.recordResidentSpiritUse(e, magic, cost, "柯尔克练宠前")
+				return true
+			}
+			return false
+		}
+		if i := w.residentRecoverySlotFor(e, true, false, hp-before); i >= 0 {
+			it := e.inv[i]
+			if it != nil && !it.QuestReward && !it.Merged && !residentReservesQuestItem(e, it.ID) {
+				w.useRecoveryField(e, e, i, w.itemDef(it), m)
+				return m.HP > before
+			}
+		}
+		return false
+	}
+	return w.freeBagSlots(e) < 4 && (w.packMarefiaSupplies(e, 4) || w.mmSupplyRoom(e))
 }

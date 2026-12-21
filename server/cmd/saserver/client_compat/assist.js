@@ -444,7 +444,7 @@ export function petTransition(pet, pets, wanted) {
 // the list; so does a script with progress (a quest taken, a campaign partly
 // done), with why it is blocked and what it needs (#660).
 export function catalogListed(entry, showUnavailable) {
-  return (entry.native && preparationLinks.has(entry.id)) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+  return (entry.native && (preparationLinks.has(entry.id) || entry.folder === "玛蕾菲雅 › 专训")) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
 function levelWarning(entry) {
@@ -589,6 +589,18 @@ export function relatedScriptChoices(id, catalog, sixthRescue) {
   const choices = garden ? [garden] : preparationLinks.get(id);
   if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
   const links = rebirthChoices(id, catalog);
+  const available = target => catalog.some(row => row.id === target && row.native && !referenceOnly(row));
+  // Navigation only. Even reaching the king must never confirm a handover.
+  if (available(id)) {
+    if (["fishing-training-trio-140", "fishing-training-140", "fishing-training-pets-140"].includes(id) &&
+        available("quest:adult-rite")) {
+      links.push({ target: "quest:adult-rite", label: "练级后 · 查看成人礼，领仪玉前留 15 格" });
+    }
+    if (["quest:elemental-caves", "native-dark-rebirth", "native-character-rebirth"].includes(id)) {
+      const target = ["quest:mm-bless-battle", "quest:mm-full-79", "quest:mm-claim", "shinzo-grandfather"].find(available);
+      if (target) links.push({ target, label: "先转宠 · 查看 MM 进度，人物转生会回到 1 级" });
+    }
+  }
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
       sixthRescue?.script === "quest:hero-island-rescue" && catalog.some(row => row.id === sixthRescue.script && row.native)) {
     links.push({ target: sixthRescue.script, label: sixthRescue.hint });
@@ -963,6 +975,7 @@ function referenceOnly(entry) {
 
 const materialHint = "先留好背包空位。「带路」到站后自行设置原地遇敌。「单段」请核对末步，标有自动战斗的路线到站后会继续打怪。";
 const routeFolders = new Map([
+  ["MM · 专训", ["任务", "单人选一项目标。普通培养不等满石，满石培养到 70 级先补成长。单选看风景只解当前上限，镶嵌与喂养只用已有材料、逐次确认。打石新增一颗即停。转宠前把指定宠物设为战宠，精灵王处本人确认。可暂停或停止接管。"]],
   ["庄园交通", ["交通", "按出发地点和目的地选择一条路线。请核对起点坐标，伊甸庄途中会暂停询问是否换训兽戒指。"]],
   ["尼斯大陆交通", ["交通", "按出发村和目的地选一条路线。途中若提示调整太阳神首饰，处理后点「继续」。"]],
   ["伊甸大陆交通", ["交通", "先核对出发城市和坐标，站点步行路线从站旁出发，到站后停止。"]],
@@ -1006,7 +1019,7 @@ function northIslandChoices(catalog) {
   return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
 }
 
-const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
+const journeys = new Map([["marefia", "MM"], ["marefia-stones", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"], ["south-38", "南岛七连"], ["south-35", "南岛八连"]]);
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
@@ -1064,7 +1077,7 @@ export function taskChoices(catalog, handoffs = []) {
   for (const [key, name] of journeys) {
     const journey = handoffs.find(h => h.group === key);
     if (!journey) continue;
-    const title = name + " · 按进度继续";
+    const title = key === "marefia-stones" ? "MM · 满石培养" : name + " · 按进度继续";
     const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
     const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
     const choices = new Map(target ? [[target, "下一步"]] : []);
@@ -1118,7 +1131,8 @@ export function taskChoices(catalog, handoffs = []) {
     if (!folders.has(title)) folders.set(title, new Map());
     // Material routes may keep fighting at the destination. Only an
     // explicit stop in the server preview qualifies as travel alone.
-    const role = path[0] === "素材" && entry.steps?.at(-1) !== "到站后停止" ? "单段" : "带路";
+    const role = title === "MM · 专训" ? "目标" :
+      path[0] === "素材" && entry.steps?.at(-1) !== "到站后停止" ? "单段" : "带路";
     // The version picker must disclose the same native quest action as
     // the dedicated picker. Keep explicit single-step labels authoritative.
     const goal = title === "1.82 任务" && entry.id.startsWith("quest:") &&
@@ -2718,6 +2732,13 @@ export class FieldAssist {
     } else if (this.serverTask?.state === "paused") {
       const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
+      if (this.serverTask.pauseKind === "confirm_mm") {
+        const { id, detail } = this.serverTask;
+        if (!routeHash || !id || !detail) return;
+        const accept = confirm(detail + "\n取消后保持暂停，可自行操作。点「继续」重新核对，或点「停止」结束专训。");
+        this.host.controlTask({ action: accept ? "mm-confirm" : "mm-decline", id, routeHash });
+        return;
+      }
       if (this.serverTask.pauseKind === "confirm_rebirth") {
         const prompt = this.serverTask.detail;
         if (!prompt || !confirm(prompt)) return;
@@ -3625,6 +3646,7 @@ export class FieldAssist {
     }
     this.pauseButton.hidden = !mode;
     this.pauseButton.textContent = this.waitingForTile() ? "保持暂停" :
+      this.serverTask?.state === "paused" && this.serverTask.pauseKind === "confirm_mm" ? "核对" :
       this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;

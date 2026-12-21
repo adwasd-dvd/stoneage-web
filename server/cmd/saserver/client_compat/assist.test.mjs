@@ -4868,6 +4868,18 @@ test("MM journey offers only the live native step, including stops without a run
   assert.ok(!taskChoices(rows).some(g => g.handoff === "marefia"));
 });
 
+test("MM stone training is optional and exposes only the current native leg", () => {
+  const rows = [{id:"mm-stone-earth", native:true}, {id:"local"}];
+  const pick = script => taskChoices(rows, [{group:"marefia-stones", script, hint:"核对成长项链"}]).find(g => g.handoff === "marefia-stones");
+  assert.equal(pick("").title, "MM · 满石培养");
+  assert.deepEqual([...pick("mm-stone-earth").choices.keys()], ["mm-stone-earth"]);
+  for (const id of ["", "local", "missing"]) {
+    assert.equal(pick(id).target, "");
+    assert.equal(pick(id).choices.size, 0);
+    assert.match(pick(id).hint, /核对成长项链/);
+  }
+});
+
 test("MM refreshes on fare payment and disband even if landing preceded disband", async () => {
   const main = readFileSync(join(modules, "main.js"), "utf8");
   assert.ok(main.includes('c.on("PartyResult", (m) => { if (m.ok) assist.questProgressChanged(m);'));
@@ -5534,4 +5546,70 @@ test("pressing manual blocks expiry even if release never becomes a click", t =>
     assert.equal(assist.guardBar.hidden, true);
     assert.deepEqual(commands.splice(0), [{ action: "guard-cancel", id, guardToken: action }]);
   }
+});
+
+test("training, adulthood and MM links only inspect available scripts", () => {
+  const catalog = ["quest:adult-rite", "fishing-training-trio-140", "native-character-rebirth", "shinzo-grandfather"].map(id => ({ id, native: true }));
+  const links = i => relatedScriptChoices(catalog[i].id, catalog);
+  assert.equal(links(1)[0].target, catalog[0].id);
+  assert.match(links(1)[0].label, /15 格/);
+  assert.equal(links(2)[0].target, catalog[3].id);
+  assert.match(links(2)[0].label, /1 级/);
+  assert.ok(relatedScriptChoices("quest:elemental-caves", [...catalog, { id: "quest:elemental-caves", native: true }]).some(link => link.target === "shinzo-grandfather"));
+  catalog[3].reason = "尚未开放给真人";
+  assert.deepEqual(links(2), []);
+  assert.deepEqual(relatedScriptChoices(catalog[1].id, catalog.slice(1)), []);
+});
+
+test("MM goals are distinct from travel and never authorize the character chain", () => {
+  const entries = ["quest:mm-claim", "quest:mm-raise-79", "quest:mm-full-79", "quest:mm-scenery", "quest:mm-feed", "quest:mm-collect-earth", "quest:mm-bless-battle"]
+    .map(id => ({ id, folder: "玛蕾菲雅 › 专训", native: true }));
+  const rows = [...entries, { id: "native-character-rebirth", native: true }];
+  const goals = taskChoices(rows).find(g => g.title === "MM · 专训");
+  assert.deepEqual([...goals.choices.keys()], entries.map(e => e.id));
+  assert.deepEqual([...new Set(goals.choices.values())], ["目标"]);
+  assert.match(goals.hint, /本人确认/);
+  assert.equal(relatedScriptChoices("native-character-rebirth", rows)[0].target, "quest:mm-bless-battle");
+});
+
+test("MM consumption prompts require an explicit answer for this specific offer", t => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = command => commands.push(command);
+  const id = "quest:mm-full-79";
+  const detail = "确认镶嵌地灵石？";
+  const old = globalThis.confirm;
+  t.after(() => { globalThis.confirm = old; });
+  globalThis.confirm = prompt => {
+    assert.ok(prompt.startsWith(detail));
+    assert.match(prompt, /保持暂停.*继续.*停止/);
+    return false;
+  };
+  assist.serverTask = { state: "paused", pauseKind: "confirm_mm", id, detail, routeHash: "one" };
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, [{ action: "mm-decline", id, routeHash: "one" }]);
+  assist.serverTask = { state: "paused", pauseKind: "user", id, detail: "可自行操作" };
+  assist.toggleTaskPause();
+  assert.deepEqual(commands[1], { action: "resume" });
+  globalThis.confirm = prompt => prompt.startsWith(detail);
+  assist.serverTask = { state: "paused", pauseKind: "confirm_mm", id, detail };
+  assist.serverTask.routeHash = "";
+  assist.toggleTaskPause();
+  assist.serverTask.routeHash = "two";
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.slice(2), [{ action: "mm-confirm", id, routeHash: "two" }]);
+});
+
+test("MM standalone scenery and feeding stay visible under MM and pet care", () => {
+  const rows = [
+    { id: "quest:mm-scenery", title: "MM · 自动看风景", reason: "请先练到上限" },
+    { id: "quest:mm-feed", title: "MM · 自动镶嵌与智能喂养" },
+  ].map(entry => ({ ...entry, category: "任务", folder: "玛蕾菲雅 › 专训", native: true }));
+  for (const group of ["MM", "养宠", "任务"]) {
+    assert.deepEqual(filterScriptCatalog(rows, "自动看风景", group, false, "专训"), rows.slice(0, 1));
+    assert.deepEqual(filterScriptCatalog(rows, "智能喂养", group, false, "专训"), rows.slice(1));
+  }
+  const hint = taskChoices(rows).find(g => g.title === "MM · 专训").hint;
+  assert.match(hint, /只解当前上限/);
+  assert.match(hint, /已有材料、逐次确认/);
 });

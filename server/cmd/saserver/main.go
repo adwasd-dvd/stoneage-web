@@ -319,6 +319,21 @@ func main() {
 				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
+					if os.Getenv("STONEAGE_AI_MM_CAMPAIGN") == "1" {
+						w.EnableMMTrainingCampaign()
+						if os.Getenv("STONEAGE_AI_MM_BLESSING_RESIDUE") == "1" {
+							w.EnableMMBlessingResidue()
+							if os.Getenv("STONEAGE_AI_MM_TRIAL_BATCH") == "12" {
+								w.EnableMMTrialBatch()
+							}
+						}
+						if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
+							w.EnableMMSurplusCleanup()
+						}
+						if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
+							w.EnableMMRejectedNecklaceCleanup()
+						}
+					}
 				}
 				if value := os.Getenv("STONEAGE_AI_WAIT_CAP_MINUTES"); value != "" {
 					remedy, alternative, model, err := parseResidentWaitCap(value)

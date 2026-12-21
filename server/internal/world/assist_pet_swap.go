@@ -231,7 +231,7 @@ func (w *World) tickAssistPetSwap(e *entity) bool {
 	if e.trainingPets() {
 		return false
 	}
-	if t := e.assistTask; t != nil && t.state == "running" && t.fishPractice != nil {
+	if t := e.assistTask; t != nil && t.state == "running" && (t.fishPractice != nil || t.mm != nil || t.mmParent != nil) {
 		return false
 	}
 	if e.kind != "player" || e.pets == nil || e.busy() || e.window != nil {

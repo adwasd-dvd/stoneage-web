@@ -113,6 +113,10 @@ func (w *World) residentPetSlotProtected(e *entity, slot int) bool {
 		return true
 	}
 	p := e.pets.Pets[slot]
+	if w.aiActors != nil && w.aiActors.petFirstCampaign && residentCampaignProfile(e) &&
+		(p == e.aiActor.mmTarget || e.aiActor.mmBinding.matches(p)) {
+		return true
+	}
 	return p == nil || p.incubating() || p.CommissionID != 0 || slot == 0 || slot == e.pets.Battle || slot == e.pets.Ride ||
 		e.pets.Standby&(1<<slot) != 0 || p.HP <= 0 || p.Away || p.Guard ||
 		p.EventPet || p.MailItem != nil || len(p.Items) != 0 || p.FreeName != "" ||

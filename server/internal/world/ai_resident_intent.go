@@ -254,6 +254,10 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
+	// A clinic or shop decision could not price the next MM leg.
+	if (r.intent.Goal == "train" || r.intent.Goal == "explore") && w.deferTrainingForMM(e) {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	if e.floor == fishingOutskirts && (r.intent.Goal == "" || r.intent.Goal == "pet") && r.script == nil && r.sharedAssist == nil && w.prepareKatanCrossing(e, residentSelectedBid(r.intent).trainee) {
 		return true
 	}
@@ -320,9 +324,9 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 		}
 	}
 	// After a reload the saved trip can outlive the cap increase.
-	if (mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
+	if (mmPracticeFloor(e) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.marefiaLeg == mmPoruReturn || bid.marefiaLeg == mmFinalWalk || bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.marefiaLeg == mmPoruReturn || bid.marefiaLeg == mmFourthWalk || bid.marefiaLeg == mmFinalWalk || bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -500,9 +504,13 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = petBlessingQuest
 		bestQuest = residentChoice{"quest", "精灵王 · 用本人 79 级 MM 为主战宠转生", 5}
 	}
+	finishMM := w.deferTrainingForMM(e)
 	if !now.Before(r.nextPetQuest) {
 		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
+			if w.deferIslandForMM(e, plan.ID) || finishMM && !residentRebirthCavePlan(plan.ID) && residentSelectedBid(r.intent).Quest != plan.ID {
+				continue
+			}
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
 				continue
 			}
@@ -567,6 +575,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}
 				// Give a funded, already accepted rebirth leg the normal quest
 				// ceiling. Other needs, ledger blocks and campaign rules still apply.
+				if ok && plan.ID == "dark-cave-entry" && quote.cost > 0 && bid.value > 0 && w.mmCavePriority(e) {
+					bid.value = 6
+					bid.reason += "，原战宠与满石 MM 已就绪"
+				}
 				if ok && plan.ID == "shinku-cave" && e.floor == fishingVillage && e.eventNow(40) && !w.hasItem(e, 2706) && w.residentQuestFeatherCount(e, "feather:3300") > 0 && w.residentQuestFeatherCount(e, "feather:30502") == 0 {
 					bid.value = 6
 					bid.reason += "，优先接回已接的转生任务"
@@ -802,6 +814,17 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = katanFishQuest
 		bestQuest = residentChoice{"quest", "向附近的卡坦接取收集四种鱼的委托", 3.5}
 	}
+	// Specialist offers (including the mine permit) are evaluated
+	// after native activities. Retain the actual eligible cave bid,
+	// never fabricate a quote or a ticket after a defeat.
+	if finishMM && !residentRebirthCavePlan(bestQuestID) && bestQuestID != residentSelectedBid(r.intent).Quest {
+		if timedID == "dark-cave-entry" && timedChoice.value > 0 && w.mmCavePriority(e) {
+			bestQuestID, bestQuest = timedID, timedChoice
+		} else {
+			bestQuest = residentChoice{}
+			bestQuestID = ""
+		}
+	}
 	if bestQuest.value > 0 {
 		choices = append(choices, bestQuest)
 	}
@@ -1000,6 +1023,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				if trainee.LimitLevel >= 65 {
 					reason = "使用达那单人羽毛，带 MM 入洞练级"
 				}
+			case mmFourthWalk:
+				reason = "七层未通过带练检查，沿原路去深红四层练宠"
 			case mmFinalWalk, mmRedWalk, mmDeepWalk, mmDanaWalk, mmFordWalk:
 				reason = practiceTripFor(trainee.LimitLevel).training()
 			case mmForestTicket, mmQinuiTicket, mmQuarryTicket, mmDoorTicket, mmMineTicket, mmPoolTicket:
@@ -1022,7 +1047,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				_, q := w.mmFordSupplyEntry(e)
 				reason = q.description()
 			case mmAirportFeather:
-				reason = "使用已有福尔德单人羽毛，带一代 MM 前往乘机点"
+				reason = "使用已有福尔德羽毛，带一代 MM 前往乘机点"
 			case flightStop:
 				reason = "带一代 MM 从福村前往奇努伊乘机点"
 			case mmAirportFare:
@@ -1144,57 +1169,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		} else if choice.goal == "pet" && trainee != nil {
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
-				bid.marefiaLeg = leg
-				if leg == mmBlueStock {
-					a, q := w.blueEntry(e)
-					bid.marefiaCost = a.GoldBudget
-					bid.practiceFeather = q.ford
-				}
-				if leg == mmKelMedicine {
-					a, _ := w.kelMedicine(e)
-					bid.marefiaCost = a.GoldBudget
-				}
-				if leg == mmKelStock {
-					a, q := w.kelEntry(e)
-					bid.practiceFeather, bid.marefiaCost = q.flight, a.GoldBudget
-				}
-				if leg == mmKaluTransfer {
-					q, _ := w.kaluOrder(e)
-					bid.practiceFeather, bid.marefiaCost = q.ticket, q.price
-				}
-				if leg == mmFordSupply {
-					_, q := w.mmFordSupplyEntry(e)
-					bid.marefiaCost = q.total()
-				}
-				if leg == mmKinzoFeather {
-					if i := w.jajaFeather(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if leg == mmKelFeather {
-					if i := w.samugirPracticeTicket(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if leg == mmKaluDirect || leg == mmKaluViaJaja {
-					if _, i := w.kaluFeather(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if trip := fordTicketLeg(leg); trip != nil {
-					if i := trip.ticket(w, e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
-				if leg == mmFordTicket {
-					if i := practiceTripFor(trainee.LimitLevel).site().ticket(w, e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				} else if leg == mmAirportFeather {
-					if i := w.airportFeatherSlot(e); i >= 0 {
-						bid.practiceFeather = e.inv[i]
-					}
-				}
+				w.quoteMarefiaLeg(e, &bid, trainee, leg)
 			}
 			if ticket >= 0 && trainee == returnPet {
 				bid.practiceFeather = e.inv[ticket]
@@ -1243,6 +1218,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
 	w.deferBlockedResidentBids(e, ranking) // #615
+	if finishMM {
+		_ = slices.DeleteFunc(ranking[:], func(b residentBid) bool {
+			return b.Goal == "train" || b.Goal == "explore" || b.Goal == "script"
+		})
+	}
 	if w.fixedResidentLeveling(e) {
 		needsSupport := w.residentTrainingSupportNeed(e) != nil
 		count := 0
@@ -1456,4 +1436,60 @@ func residentOwnTeam(e *entity) bool {
 		}
 	}
 	return true
+}
+
+// Quote against the current inventory. Both the ordinary auction and
+// focused training recheck the quote at dispatch, including ticket identity.
+func (w *World) quoteMarefiaLeg(e *entity, bid *residentBid, trainee *Pet, leg string) {
+	bid.marefiaLeg = leg
+	if leg == mmBlueStock {
+		a, q := w.blueEntry(e)
+		bid.marefiaCost = a.GoldBudget
+		bid.practiceFeather = q.ford
+	}
+	if leg == mmKelMedicine {
+		a, _ := w.kelMedicine(e)
+		bid.marefiaCost = a.GoldBudget
+	}
+	if leg == mmKelStock {
+		a, q := w.kelEntry(e)
+		bid.practiceFeather, bid.marefiaCost = q.flight, a.GoldBudget
+	}
+	if leg == mmKaluTransfer {
+		q, _ := w.kaluOrder(e)
+		bid.practiceFeather, bid.marefiaCost = q.ticket, q.price
+	}
+	if leg == mmFordSupply {
+		_, q := w.mmFordSupplyEntry(e)
+		bid.marefiaCost = q.total()
+	}
+	if leg == mmKinzoFeather {
+		if i := w.jajaFeather(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if leg == mmKelFeather {
+		if i := w.samugirPracticeTicket(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if leg == mmKaluDirect || leg == mmKaluViaJaja {
+		if _, i := w.kaluFeather(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if trip := fordTicketLeg(leg); trip != nil {
+		if i := trip.ticket(w, e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
+	if leg == mmFordTicket {
+		if i := practiceTripFor(trainee.LimitLevel).site().ticket(w, e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	} else if leg == mmAirportFeather {
+		if i := w.mirandaDepartureSlot(e); i >= 0 {
+			bid.practiceFeather = e.inv[i]
+		}
+	}
 }

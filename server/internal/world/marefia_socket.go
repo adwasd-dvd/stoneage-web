@@ -8,13 +8,26 @@ import (
 
 const mmSocketWalk = "mm-socket-grandma"
 
-// Check the first native exchange, including all preceding quest branches.
+// The old return walk is suggested only in the late training stages.
 func (w *World) mmPlayerStone(e *entity) int {
+	if e.pets == nil {
+		return 0
+	}
+	_, m, _ := journeyPet(e)
+	if m == nil || m.Level < 65 {
+		return 0
+	}
+	return w.mmSocketMaterial(e)
+}
+
+// Check the current owner's first native exchange, including preceding
+// quest branches. event69_7 does not require the pet to reach level 65.
+func (w *World) mmSocketMaterial(e *entity) int {
 	if e.aiActor != nil || e.party != nil || e.inv == nil || e.pets == nil || !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || !w.hasItem(e, 19624) {
 		return 0
 	}
 	_, m, block := journeyPet(e)
-	if block != "" || m == nil || m.incubating() || m.Level < 65 || m.Level >= 74 || m.Alloc == [4]int{50, 50, 50, 50} {
+	if block != "" || m == nil || m.incubating() || m.Level >= 74 || m.Alloc == [4]int{50, 50, 50, 50} {
 		return 0
 	}
 	n := w.shinzoContactAt(fishingVillage, shinzoGrandmaContact)
@@ -64,6 +77,9 @@ func (w *World) stepMMSocketTrip(e *entity) bool {
 		return false
 	}
 	s := trip.hunt
+	if w.stoneCampaignPet(e) != nil {
+		return false // Continue the batch before using the recorded return.
+	}
 	if !s.ready(w, e) || !s.needsGrowth(e) || !e.eventDone(69) || !e.eventDone(70) {
 		return false
 	}
