@@ -1510,7 +1510,7 @@ func (w *World) residentMountCamp(e *entity, slot int) (trainingTransportStop, b
 		// Evaluate XP at the pupil's level but keep the owner's real level
 		// and the proposed battle pet for personal and shared loss records.
 		if !w.residentTrainingAreaFitsStandard(&probe, area) || !w.practiceEnemiesWithin(team, area, pet.Level) ||
-			!w.residentTrainingSpotSafe(team, area) || depart && w.residentTrainingRideBlocked(e, landing) {
+			!w.residentTrainingSpotSafe(team, area) || depart && w.residentTrainingTransportBlocked(e, landing) {
 			continue
 		}
 		return landing, true
