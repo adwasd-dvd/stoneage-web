@@ -53,6 +53,9 @@ func (w *World) mmFly(e *entity, t *playerAssistTask, to int) {
 	case 1000:
 		id, landing, village = 13061, "0 1000 92 99", "萨姆吉尔村"
 	case fishingVillage:
+		if e.floor == fishingVillage || w.mmLeaveElderHouse(e, t) {
+			return
+		}
 		id, landing, village = 13062, "0 2000 65 58", "渔村"
 	case 3000:
 		id, landing, village = 13063, "0 3000 94 97", "加加村"
@@ -228,6 +231,9 @@ func (w *World) stepMMClaim(e *entity, t *playerAssistTask) {
 	k := w.shinzoKnowledge(e, shinzoQuest)
 	if k.Phase == "done" || k.Phase == "unconfirmed" || k.Phase == "adult" || k.FreeBag < k.NeedFree {
 		w.pausePlayerAssistTask(e, k.summary())
+		return
+	}
+	if (k.Phase == "accept" || k.Phase == "grandma" || k.Phase == "amulet" || k.Phase == "gate") && w.mmLeaveElderHouse(e, t) {
 		return
 	}
 	step := activities.Step{DialogueType: "exchange", Target: activities.Route{Action: "exchange"}}

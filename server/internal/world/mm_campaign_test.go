@@ -348,6 +348,25 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 		}
 	}
 	defer func() {
+		// Count occupied slots, not piles. Only these isolated fixtures
+		// expose aggregate item types and progress at a failed handoff.
+		if t.Failed() && e.inv != nil {
+			bag, pool := map[int]int{}, map[int]int{}
+			for _, it := range e.inv[data.EquipSlots:] {
+				if it != nil {
+					bag[it.ID]++
+				}
+			}
+			for _, it := range parsePool(e.char.Pool) {
+				if it != nil {
+					pool[it.ID]++
+				}
+			}
+			if _, m, _ := journeyPet(e); m != nil {
+				fmt.Printf("STALL level=%d exp=%d free=%d hpDoses=%d bag=%v pool=%v\n",
+					m.Level, m.Exp, w.freeBagSlots(e), w.kelDoses(e), bag, pool)
+			}
+		}
 		fmt.Printf("SAMPLE battles=%v carriers=%v rolled=%v escaped=%v assigned=%v\n", observed, carriers, rolls, escaped, assigned)
 		fmt.Printf("OUTCOME net=%d featherOut=%d deaths=%d stonesIn=%v alloc=%v\n", e.char.Gold-originGold, used, p.mmDeaths, mined, lastAlloc)
 	}()

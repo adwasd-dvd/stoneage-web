@@ -169,7 +169,7 @@ func (w *World) mmFinalSupplied(e *entity) bool {
 	doses := 4
 	// The departure reserve is for use at the training site. Only an
 	// active, already supervised MM may use the last three doses there.
-	if (e.floor == 30007 || mmFourthFloor(e)) && residentCampaignProfile(e) && e.pets != nil {
+	if mmFinalPracticeFloor(e) && residentCampaignProfile(e) && e.pets != nil {
 		if m := e.aiActor.resident.practicePet; m != nil && w.petAt(e, e.pets.Battle) == m && m.LimitLevel == 79 && fordTraining(e, m) {
 			doses = 1
 		}

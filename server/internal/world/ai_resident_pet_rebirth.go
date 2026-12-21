@@ -402,10 +402,10 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 		!w.residentReturnNeedsClinic(e) && w.deferTrainingForMM(e) &&
 		w.petLoyalty(e, a.mmTarget) < residentReliableBackupLoyalty {
 		if have, protected := w.mmEscortFood(e); !protected {
-			if have {
-				return w.feedResidentPet(e, a.mmTarget, residentReliableBackupLoyalty)
+			if have && w.feedResidentPet(e, a.mmTarget, residentReliableBackupLoyalty) {
+				return true
 			}
-			if pet, _ := w.residentPetNeedingFood(e); pet == a.mmTarget && w.stepResidentPetCare(e) {
+			if pet, _ := w.residentPetNeedingFood(e); !have && pet == a.mmTarget && w.stepResidentPetCare(e) {
 				return true
 			}
 		}
@@ -418,7 +418,7 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 		a.goal = "MM 专训 · 漆黑战败冷却，保留原战宠与 MM，暂不购票"
 		return true
 	}
-	if e.floor == 30007 {
+	if mmFinalPracticeFloor(e) {
 		if home, why := w.checkReturnHome(e); why == returnHomeAllowed &&
 			(home.Floor == fishingVillage || home.Floor == fishingElderHouse) {
 			return w.returnHome(e)

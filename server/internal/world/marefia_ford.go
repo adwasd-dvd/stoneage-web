@@ -80,6 +80,10 @@ func mmFourthFloor(e *entity) bool {
 		residentCampaignProfile(e) && (e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil)
 }
 
+func mmFinalPracticeFloor(e *entity) bool {
+	return e.floor == 30007 || mmFourthFloor(e)
+}
+
 func mmPracticeFloor(e *entity) bool {
 	return mmTrainingFloor(e.floor) || mmFourthFloor(e)
 }

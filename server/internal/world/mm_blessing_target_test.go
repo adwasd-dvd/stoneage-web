@@ -9,7 +9,7 @@ import (
 )
 
 func TestMMCampaignBlessingTarget(t *testing.T) {
-	for _, mode := range []string{"original", "walk", "legacy", "ambiguous", "replaced", "owner"} {
+	for _, mode := range []string{"original", "fourth", "walk", "legacy", "ambiguous", "replaced", "owner"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, true)
@@ -78,7 +78,7 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			if m == nil || target == nil || other == nil || e.pets.Battle != 2 || n.residentPetBlessing(e) != nil {
 				t.Fatal("lost pets or accepted current battle pet")
 			}
-			if mode != "original" && mode != "walk" {
+			if mode != "original" && mode != "fourth" && mode != "walk" {
 				if !n.pauseUnboundMM(e) {
 					t.Fatal("uncertain target must pause before attempting a paid leg")
 				}
@@ -117,9 +117,26 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 					t.Fatal("missing fourth floor practice")
 				}
 				at.aiActor = nil
-				if mmPracticeFloor(&at) {
+				if mmPracticeFloor(&at) || mmFinalPracticeFloor(&at) {
 					t.Fatal("automatic fallback for human")
 				}
+			}
+			if mode == "fourth" {
+				site := mmFourthSite()
+				// The backup stop must return the same pair through the
+				// recorded village, never an unrelated home or a paid leg.
+				cash := e.char.Gold
+				n.placeOnFloor(e, site.floor, site.anchor.x, site.anchor.y, 0)
+				e.char.Elder, e.char.Hometown = -1, 0
+				if n.resumeMMBlessing(e) || e.floor != site.floor {
+					t.Fatal("returned to unrelated record point")
+				}
+				e.char.Hometown = 1
+				if !n.resumeMMBlessing(e) || e.floor != fishingElderHouse || e.char.Gold != cash ||
+					e.pets.Battle != 3 || n.marefia(e, 0) != m || target.Trans != 0 || e.char.Trans != 0 {
+					t.Fatal("failed fourth-floor handoff", e.floor, p.goal)
+				}
+				return
 			}
 			if mode == "walk" {
 				r := p.resident

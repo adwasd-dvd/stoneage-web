@@ -4,6 +4,21 @@ import (
 	"sa/server/internal/activities"
 )
 
+// A village errand from the record point is a short walk, even when
+// carrying a feather. Let the normal assist walker handle the real warp
+// and re-evaluate the task on the other side before using any item.
+func (w *World) mmLeaveElderHouse(e *entity, t *playerAssistTask) bool {
+	if e.floor != fishingElderHouse {
+		return false
+	}
+	exit := w.fishingResidentCircuit().leaveHome[0]
+	t.sendStatus(e, "running", "从渔村村长家步行出门，接续 MM 行程", false)
+	w.walkPlayerAssistRoute(e, t, activities.Route{
+		Floor: e.floor, At: activities.Point{exit.x, exit.y}, To: fishingVillage, Action: "walk",
+	}, exit)
+	return true
+}
+
 // Use the same village exits, nursery points and trails as resident MM
 // practice. Elsewhere leave the player's chosen encounter area alone.
 func (w *World) mmNursery(e *entity, t *playerAssistTask) bool {
@@ -19,6 +34,8 @@ func (w *World) mmNursery(e *entity, t *playerAssistTask) bool {
 	// we started until actually entering the next village.
 	circuit := t.mm.nursery
 	switch {
+	case e.floor == fishingElderHouse:
+		return w.mmLeaveElderHouse(e, t)
 	case e.floor == fishingVillage:
 		circuit = &fishingCircuit
 	case e.floor == 1000:
@@ -72,6 +89,9 @@ func (w *World) mmTransfer(e *entity, t *playerAssistTask) bool {
 	}
 	to := 0
 	if m.Level == m.LimitLevel {
+		if m.Level == 70 && w.mmLeaveElderHouse(e, t) {
+			return true
+		}
 		switch {
 		case m.Level == 25 && e.floor == 10103:
 			to = 5000

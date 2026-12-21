@@ -265,44 +265,60 @@ func TestPlayerMMBlessingNeedsNativeConfirmation(t *testing.T) {
 }
 
 func TestPlayerMMNursery(t *testing.T) {
-	w, db, g := setup(t)
-	c := newChar(t, db, "mm-nursery", fishingVillage, 48, 48)
-	w.Enter(c, &fakeClient{})
-	w.Do(func() {
-		e := w.players[int(c.ID)]
-		e.char.Level, e.char.HP = 100, -1
-		e.char.Str, e.char.Dex = 100, 100
-		m := w.petFromEnemy(g.Battle.Enemies[1479])
-		m.Owner, m.Level, m.LimitLevel = c.ID, 1, 10
-		m.HP = w.petMaxHP(m)
-		e.pets.Pets[0], e.pets.Battle = m, 0
-		w.Rules.ShareExp = true
-		now := w.now()
-		w.now = func() time.Time { return now }
-		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmRaise})
-		if task == nil {
-			t.Error(result)
-			return
-		}
-		w.Rules.EncounterRate = 0
-		for i := 0; i < 500 && task.state == "running"; i++ {
-			now = now.Add(time.Second)
-			e.stepTokens = StepBurst
-			if e.floor == fishingOutskirts && fishingCircuit.training[0].reached(e.x, e.y) {
-				w.Rules.EncounterRate = 1
+	for _, start := range []struct {
+		name               string
+		floor, x, y, level int
+	}{
+		{"village", fishingVillage, 48, 48, 100},
+		{"elder", fishingElderHouse, 20, 16, 20},
+		{"market", fishingVillage, 92, 77, 20},
+	} {
+		t.Run(start.name, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "mm-nursery", start.floor, start.x, start.y)
+			w.Enter(c, &fakeClient{})
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				e.char.Level, e.char.HP = start.level, -1
+				e.inv[10] = w.newItem(g.Items[13062])
+				cash := e.char.Gold
+				e.char.Str, e.char.Dex = 100, 100
+				m := w.petFromEnemy(g.Battle.Enemies[1479])
+				m.Owner, m.Level, m.LimitLevel = c.ID, 1, 10
+				m.HP = w.petMaxHP(m)
+				e.pets.Pets[0], e.pets.Battle = m, 0
+				w.Rules.ShareExp = true
+				now := w.now()
+				w.now = func() time.Time { return now }
+				task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: mmRaise})
+				if task == nil {
+					t.Error(result)
+					return
+				}
+				w.Rules.EncounterRate = 0
+				for i := 0; i < 500 && task.state == "running"; i++ {
+					now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if e.floor == fishingOutskirts && fishingCircuit.training[0].reached(e.x, e.y) {
+						w.Rules.EncounterRate = 1
+					}
+					w.advanceAssistTask(e, task)
+					if !task.nextEncounter.IsZero() {
+						break
+					}
+				}
+				if w.countItem(e, 13062) != 1 || e.char.Gold != cash {
+					t.Error("paid to leave home")
+				}
+				if task.nextEncounter.IsZero() || e.floor != fishingOutskirts || task.mm.encounter == nil {
+					t.Errorf("nursery at %d (%d,%d): %s", e.floor, e.x, e.y, task.detail)
+				}
+				w.cancelAssistTask(e, task)
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
 			}
-			w.advanceAssistTask(e, task)
-			if !task.nextEncounter.IsZero() {
-				break
-			}
-		}
-		if task.nextEncounter.IsZero() || e.floor != fishingOutskirts || task.mm.encounter == nil {
-			t.Errorf("nursery at %d (%d,%d): %s", e.floor, e.x, e.y, task.detail)
-		}
-		w.cancelAssistTask(e, task)
-	})
-	if w.Panics() != 0 {
-		t.Fatal("world panic")
+		})
 	}
 }
 
@@ -316,6 +332,9 @@ func TestPlayerMMGoalJourneys(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, false)
 			c := newChar(t, db, "mm-journey", fishingVillage, 64, 58)
+			if goal == mmClaim {
+				c.Floor, c.X, c.Y = fishingElderHouse, 20, 16
+			}
 			cl := &fakeClient{}
 			w.Enter(c, cl)
 			id := int(c.ID)
