@@ -88,6 +88,8 @@ func (w *World) trainingPairBlock(e *entity, until int, trio bool) string {
 	return ""
 }
 
+// The original trainee also owns the pause and the short supply detour.
+// Keep opportunistic captures and nursery trials out of those battles.
 func (e *entity) trainingPets() bool {
 	t := e.assistTask
 	if t != nil && t.after != nil && t.after.resume != nil {

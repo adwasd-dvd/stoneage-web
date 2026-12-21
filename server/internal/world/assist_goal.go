@@ -142,7 +142,7 @@ func (w *World) assistGoalStartBlock(e *entity, d residentTrainingDestination, g
 			return assistReasonAction, "宠物栏已满，请先空出一格再抓宠"
 		}
 	}
-	if g.PetTarget(e.char.Level) > 0 && w.petAt(e, e.pets.Battle) == nil {
+	if (g.PetLevel > 0 || g.PetBelowChar != 0) && w.petAt(e, e.pets.Battle) == nil {
 		return assistReasonPetRequired, "练宠目标需要一只出战宠物"
 	}
 	return "", ""

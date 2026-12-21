@@ -511,7 +511,6 @@ func (w *World) fillOrderText(order []supplyLine) []string {
 // gapFollowUp is what a fill order hands back to when it ends: a paused
 // task to continue, or a start to make.
 type gapFollowUp struct {
-	lineup   trainingPair
 	help     *assistHelpRequest
 	resume   *playerAssistTask
 	start    *proto.AssistTaskControl
@@ -551,7 +550,6 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,
 		care: &playerAssistCare{kind: careSupply, circuit: c, side: side, started: w.now(), supply: &playerAssistSupply{lines: order}}}
 	if after.resume != nil {
-		after.lineup = w.selectedTrainingPair(e)
 		after.resume.help.clearPause()
 	}
 	e.assist.stopStationary()
@@ -580,7 +578,7 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 			}
 			// An item arriving while the child is cancelled is not permission
 			// to restart its parent. Never infer consent from inventory alone.
-			if state != "done" || after.lineup != w.selectedTrainingPair(e) || e.busy() || e.window != nil || e.isFollower() || w.battleScreenOpen(e) {
+			if state != "done" || w.gapLineupChanged(e, task) || e.busy() || e.window != nil || e.isFollower() || w.battleScreenOpen(e) {
 				task.reason = assistReasonAction
 				task.sendStatus(e, "paused", "物品已齐，补给中断或阵容、交互状态有变化，请核对后手动继续", true)
 				return

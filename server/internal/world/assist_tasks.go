@@ -1215,12 +1215,12 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 		}
 		delete(w.assistWalks, e)
 		task.path = nil
-		if task.gap != nil {
+		if task.gap != nil && e.assistOwnsLineup() {
 			pair := w.selectedTrainingPair(e)
 			task.gapLineup = &pair
 		}
 		task.resume = pause.resume
-		if task.resume.auto() && (e.assistOwnsLineup() || task.resume.bag > 0 || task.resume.petRoute != nil && task.resume.petHP > 0) {
+		if task.resume.auto() && (e.assistOwnsLineup() || task.resume.petRoute != nil && task.resume.petHP > 0) {
 			pair := w.selectedTrainingPair(e)
 			task.resume.lineup = &pair
 		}

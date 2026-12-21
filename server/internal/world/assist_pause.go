@@ -114,7 +114,7 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 		occupied, eligible := w.assistWalkOccupancy(e, wait.goal)
 		return eligible && !occupied && len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) > 0
 	}
-	if (c.free || c.lineup != nil) && (e.busy() || e.isFollower() || e.window != nil || w.battleScreenOpen(e)) {
+	if (c.free || c.bag > 0 || c.lineup != nil) && (e.busy() || e.isFollower() || e.window != nil || w.battleScreenOpen(e)) {
 		return false
 	}
 	if w.heldPetChanged(e, c) {
@@ -252,7 +252,7 @@ func (e *entity) assistOwnsLineup() bool {
 		return false
 	}
 	return e.trainingPets() || t.practice.selected != nil || t.fishPractice != nil || t.mm != nil || t.mmParent != nil ||
-		t.resume.lineup != nil || t.after != nil && t.after.resume != nil
+		t.resume.lineup != nil || t.after != nil && t.after.resume != nil && t.after.resume.gapLineup != nil
 }
 
 func (w *World) routePetCanRecover(e *entity, route *activities.NativeRoute) bool {
@@ -273,7 +273,7 @@ func (w *World) pauseForRoutePet(e *entity, route *activities.NativeRoute, reaso
 // Check before the next route action too, including a paid crossing or a
 // paced walk between actor ticks. A stronger substitute cannot finish a goal.
 func (w *World) interruptChangedLineup(e *entity, task *playerAssistTask) bool {
-	if after := task.after; after != nil && after.resume != nil && after.lineup != w.selectedTrainingPair(e) {
+	if after := task.after; after != nil && after.resume != nil && w.gapLineupChanged(e, after.resume) {
 		w.finishPlayerAssistTask(e, "stopped", "补给期间阵容已变化，停止补给并交回原任务")
 		return true
 	}
