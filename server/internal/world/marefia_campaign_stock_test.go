@@ -347,3 +347,47 @@ func TestMMLandingRoom(t *testing.T) {
 		})
 	})
 }
+
+func TestMMReturnSocketFirst(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			w.EnableMMSurplusCleanup()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			e.aiActor.mmCareOnly = true
+			for i := 10; i < data.ItemSlots; i++ {
+				e.inv[i] = w.newItem(g.Items[19628])
+			}
+			for i := 10; i < 17; i++ {
+				e.inv[i] = w.newItem(g.Items[1512])
+			}
+			e.inv[10].QuestReward = true
+			e.aiActor.resident.listedSince = map[*Item]time.Time{e.inv[11]: w.now()}
+			if !w.mmPendingStone(e) || w.mmSurplusSupply(e, m, nil) != 12 {
+				t.Fatal("no necklace room")
+			}
+			r := e.aiActor.resident
+			r.spendRoom = &residentSpendRoom{until: w.now().Add(time.Minute)}
+			if w.stepResidentSpendRoom(e) || r.spendRoom != nil || w.commitResidentExchange(e, &residentExchangeOffer{kind: "pet"}, "", "", "") {
+				t.Fatal("optional exchange displaced socketing")
+			}
+			e.inv[12] = nil
+			if w.mmSurplusSupply(e, m, nil) >= 0 {
+				t.Fatal("stored more than one bottle")
+			}
+			e.aiActor.mmCareOnly = false
+			if w.mmPendingStone(e) {
+				t.Fatal("no active training")
+			}
+			e.aiActor.mmCareOnly = true
+			m.Alloc[3] = 50
+			if w.mmPendingStone(e) {
+				t.Fatal("surplus wind stone")
+			}
+		})
+	})
+}

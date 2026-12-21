@@ -247,7 +247,9 @@ func (w *World) mmSurplusSupply(e *entity, m *Pet, pool []*Item) int {
 			return i
 		}
 	}
-	if m.Alloc[3] != 50 || trainingBottles(w, e) <= 4 {
+	// Even before the wind hunt ends, a full bag with unprocessed
+	// stones must be able to free one slot for the necklace.
+	if trainingBottles(w, e) <= 4 || m.Alloc[3] != 50 && (w.freeBagSlots(e) != 0 || !w.mmPendingStone(e)) {
 		return -1
 	}
 	return w.mmBankableSupply(e, pool, 1512, 3)

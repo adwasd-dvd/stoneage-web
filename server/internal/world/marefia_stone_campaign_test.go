@@ -244,6 +244,16 @@ func TestMarefiaStoneHuntHold(t *testing.T) {
 			}
 			delete(r.scriptExperience, h.Script)
 			area := g.Battle.AreaAt(h.Floor, h.X, h.Y)
+			unmounted := w.residentTrainingLoadout(e)
+			r.training.known = map[int]residentTrainingSample{area.Index: {UnsafeUntil: w.now(), UnsafeLoadout: &unmounted}}
+			mount := w.petFromEnemy(g.Battle.Enemies[1])
+			mount.Owner, mount.Level = e.char.ID, MaxLevel
+			mount.HP = w.petMaxHP(mount)
+			e.pets.Pets[2], e.pets.Ride = mount, 2
+			if !w.mmHuntHeld(e, h) || e.pets.Ride != 2 || e.pets.Pets[2] != mount {
+				t.Error("mounted travel changed stationary hunt safety")
+			}
+			e.pets.Pets[2], e.pets.Ride = nil, -1
 			r.training.known = map[int]residentTrainingSample{area.Index: {PetDownAt: w.now()}}
 			if !w.stepMarefiaStoneCampaign(e, m) || w.countItem(e, 13070) != 1 || e.floor != fishingVillage {
 				t.Error("repeated a hunt immediately after a pet went down")

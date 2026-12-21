@@ -41,6 +41,23 @@ func (w *World) stoneCampaignTrainee(e *entity) *Pet {
 	return m
 }
 
+// A stone already carried for an unfinished attribute is work in
+// progress. An optional pet exchange must not interrupt socketing or
+// take the escort's slot when the resident returns with a full bag.
+func (w *World) mmPendingStone(e *entity) bool {
+	m := w.stoneCampaignTrainee(e)
+	if m == nil || (!e.aiActor.mmCareOnly && (e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget)) {
+		return false
+	}
+	for _, f := range MarefiaStoneReferences() {
+		h := mmHunts[f.Script]
+		if m.Alloc[h.stat] < 50 && w.hasItem(e, h.Item) && !residentReservesQuestItem(e, h.Item) {
+			return true
+		}
+	}
+	return false
+}
+
 // Keep the mount out of stationary hunts. A fallen mount counts as
 // a pet casualty even when the active escort and rider remain healthy.
 func (w *World) stoneCampaignOnFoot(e *entity) bool {
@@ -260,12 +277,17 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 		w.recoverWithAssist(e, fieldRecovery{medicine: true, healHP: 95, petHP: 95}) {
 		return true
 	}
-	if w.freeBagSlots(e) < 3 {
+	// Up to three natural drops can arrive in one battle. Once there
+	// is a stone to socket keep one more slot for the necklace at home.
+	room := 3
+	if w.hasItem(e, h.Item) {
+		room++
+	}
+	if w.freeBagSlots(e) < room {
 		if w.packMarefiaSupplies(e, 5) || w.mmSupplyRoom(e) || w.aiActors.mmDiscardSurplus && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {
 			return true
 		}
-		// Native combat assigns up to three loot items to a player.
-		if w.freeBagSlots(e) < 3 {
+		if w.freeBagSlots(e) < room {
 			return w.stoneCampaignRecall(e, "预留掉落位置不足")
 		}
 	}
@@ -340,6 +362,16 @@ func (w *World) mmHuntHeld(e *entity, h stoneHunt) bool {
 	r, now := e.aiActor.resident, w.now()
 	last := r.scriptExperience[h.Script]
 	area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y)
+	// The stationary hunt dismounts on arrival. A fresh mounted
+	// loadout in town must not clear the danger of fighting on foot.
+	if e.pets != nil && e.pets.Ride >= 0 {
+		onFoot, pets := *e, *e.pets
+		pets.Ride, pets.RideInlaySprite = -1, 0
+		onFoot.pets = &pets
+		if !w.residentTrainingSpotSafe(&onFoot, area) {
+			return true
+		}
+	}
 	return now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) ||
 		!last.Useful && now.Before(last.Until) || w.residentScriptOnHold(h.Script, h.start) ||
 		w.stonePetRest(e, area) || !w.residentTrainingSpotSafe(e, area)
