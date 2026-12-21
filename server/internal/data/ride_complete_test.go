@@ -15,7 +15,7 @@ var importedRiders = map[int]int{
 	100871: 104168, // 蓝虎 普鲁夏，第 15 位
 	104052: 104053, // 蓝狗 拉鲁拉哥（蓝色迅猛龙），第 22 位与精工宝石 Cd
 	104115: 104077, // 拉鲁鲁（蓝鸟），第 31 位
-	104118: 104131, // 阿尼朵（白豹），第 72 位（本服延伸的第三组证书位，#687）
+	104118: 104204, // 阿尼朵（白豹），第 72 位（本服延伸的第三组证书位，#687）
 }
 
 // 骑乘表里每一条能用上的骑乘（宠物在骑乘按钮名单、庄园或精工名单里），都必须是“完整”的一行：
@@ -53,7 +53,7 @@ func TestRideTablesOnlyWireCompleteMounts(t *testing.T) {
 			}
 		}
 	}
-	inImported := func(id int) bool { return id >= 104026 && id < 104180 }
+	inImported := func(id int) bool { return id >= 104026 && id < 104216 }
 	check := func(what string, pet int, rides []int, bit int) {
 		if !hasAnim(pet) {
 			t.Errorf("%s：宠物 %d 没有宠物图", what, pet)
@@ -171,11 +171,8 @@ func TestRideTablesOnlyWireCompleteMounts(t *testing.T) {
 	}
 }
 
-// pendingPetSprites 是宠物模板形象还指着导入的骑乘图、宠物图尚未确定的宠物（占位，见 #668 的后续工单）。修好一个就删掉。
-var pendingPetSprites = map[int]string{
-	104109: "闪光人龙", 104112: "朵尼迪特", 104121: "普格夏", 104132: "米夏贝卡", 104135: "普夏贝卡",
-}
-
+// 本服保留原宠物模板和旧蓝狗形象号，将三套冲突的新增骑乘动画
+// 从 104101、104119、104131 分别移到空段 104180、104192、104204。
 // 宠物模板（enemybase1.txt）的形象不能是 #668 导入的骑乘图，否则宠物会画成人骑在坐骑上。
 // 原版资料里有些敌人本来就用骑乘形象（勇士团员、家族守护神等用 1010xx–1013xx），不在此列。
 func TestPetTemplatesDoNotUseRiderAnims(t *testing.T) {
@@ -183,7 +180,7 @@ func TestPetTemplatesDoNotUseRiderAnims(t *testing.T) {
 	if err != nil || len(b.Temps) == 0 {
 		t.Skip("repository gamedata is not checked out")
 	}
-	riderFirst := []int{104026, 104039, 104053, 104065, 104077, 104089, 104101, 104119, 104131, 104143, 104156, 104168}
+	riderFirst := []int{104026, 104039, 104053, 104065, 104077, 104089, 104180, 104192, 104204, 104143, 104156, 104168}
 	isRider := func(id int) bool {
 		for _, f := range riderFirst {
 			if id >= f && id < f+12 {
@@ -192,21 +189,18 @@ func TestPetTemplatesDoNotUseRiderAnims(t *testing.T) {
 		}
 		return false
 	}
-	still := map[int]bool{}
+	for _, first := range []int{104101, 104119, 104131} {
+		for id := first; id < first+12; id++ {
+			if _, err := os.Stat(filepath.Join(realData, "..", "assets", "anim", fmt.Sprintf("%d.json", id))); err == nil {
+				t.Errorf("旧宠物形象 %d 不能再导入骑手动画", id)
+			}
+		}
+	}
 	for _, tp := range b.Temps {
 		if !isRider(tp.Image) {
 			continue
 		}
-		if name, ok := pendingPetSprites[tp.Image]; ok && name == tp.Name {
-			still[tp.Image] = true
-			continue
-		}
 		t.Errorf("宠物模板 %d %s 的形象 %d 是骑乘图", tp.TempNo, tp.Name, tp.Image)
-	}
-	for id, name := range pendingPetSprites {
-		if !still[id] {
-			t.Errorf("%s（%d）已不再指着骑乘图，从 pendingPetSprites 删掉", name, id)
-		}
 	}
 }
 

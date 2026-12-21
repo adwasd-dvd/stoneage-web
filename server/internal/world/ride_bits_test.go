@@ -95,8 +95,27 @@ func TestRideLicenceAniduoIndependent(t *testing.T) {
 	slot := givePet(t, w, id, pet, 1)
 	w.Do(func() {
 		e := w.players[id]
-		e.pets.Licence = [3]uint32{1 << 12, 1, 0} // 旧白虎和黄人龙位不得解锁阿尼朵
+		e.pets.Licence = [3]uint32{1 << 12, 0, 0}
 		e.pets.Pets[slot].VariableAI = 100 * 100
+	})
+	giveItem(w, id, 24904)
+	yellow := -1
+	w.Do(func() {
+		for i, it := range w.players[id].inv {
+			if it != nil && it.ID == 24904 {
+				yellow = i
+			}
+		}
+	})
+	if yellow < data.EquipSlots {
+		t.Fatal("黄人龙书未进背包")
+	}
+	w.ItemUse(id, yellow, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[yellow] != nil || e.pets.Licence != [3]uint32{1 << 12, 1, 0} {
+			t.Errorf("黄人龙书应只打开第 32 位，得到 %v", e.pets.Licence)
+		}
 	})
 	cl.take()
 
@@ -132,8 +151,8 @@ func TestRideLicenceAniduoIndependent(t *testing.T) {
 
 	w.PetRide(id, slot)
 	sp, _ := find[*proto.ObjSprite](cl.take())
-	if sp == nil || sp.Sprite != 104131 {
-		t.Fatalf("1 号造型骑阿尼朵应是 104131：%+v", sp)
+	if sp == nil || sp.Sprite != 104204 {
+		t.Fatalf("1 号造型骑阿尼朵应是 104204：%+v", sp)
 	}
 	w.PetRide(id, -1)
 	w.Do(func() {
@@ -161,7 +180,7 @@ func TestRideLicenceAniduoIndependent(t *testing.T) {
 	re.take()
 	w.PetRide(id, slot)
 	sp, _ = find[*proto.ObjSprite](re.take())
-	if sp == nil || sp.Sprite != 104131 {
+	if sp == nil || sp.Sprite != 104204 {
 		t.Fatalf("reloaded mount: %+v", sp)
 	}
 }
