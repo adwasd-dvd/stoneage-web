@@ -48,9 +48,17 @@ func (w *World) scoreResidentPet(e *entity, p *Pet, forBattle, includeGrowth boo
 		}
 	}
 	value := attack*s.Atk + defense*s.Def + speed*s.Quick + hp*s.HP
-	if includeGrowth && measuredResidentGrowth(p) {
-		if growth := w.petExt(p).Real; len(growth) == 4 {
-			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / 25
+	// Only battle ranking can use a forecast. Non-combat choices such as
+	// stall prices and surplus selection still require measured growth.
+	if measured := measuredResidentGrowth(p); includeGrowth && (measured || forBattle && p.GetLevel > 0) {
+		ext := w.petExt(p)
+		growth, divisor := ext.Real, 25
+		if !measured {
+			// Without five observed levels (including old saves without Born), use half weight.
+			growth, divisor = ext.Grow, 50
+		}
+		if len(growth) == 4 {
+			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / divisor
 			if forBattle {
 				// Growth can break ties between usable pets, but does not
 				// make actual power and staying alive redundant today.
