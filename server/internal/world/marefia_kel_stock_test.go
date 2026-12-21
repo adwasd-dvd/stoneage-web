@@ -98,11 +98,18 @@ func TestMarefiaKelStock(t *testing.T) {
 			if e.char.Gold != s.cash {
 				t.Error("cash", s, e.char.Gold)
 			}
+			// Disconnect on this exact purchase boundary. Queuing a
+			// second world command allows a real-time tick to buy the
+			// next ticket before the logout checkpoint is written.
+			if e.client != cl {
+				t.Error("unexpected client at checkpoint")
+				return
+			}
+			w.leave(e)
 		})
 		if t.Failed() {
 			return
 		}
-		<-w.Leave(id, cl)
 		flushSaves(w)
 		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
 		if err != nil {
@@ -153,7 +160,8 @@ func TestMMKelExistingTicket(t *testing.T) {
 			if w.mmTravelRation(e) {
 				t.Error("healed without need")
 			}
-			e.char.HP = e.char.HP * 80 / 100
+			hp, _ := w.maxHPMP(e)
+			e.char.HP = hp * 80 / 100
 			if !w.mmTravelRation(e) || w.kelDoses(e) != 1 || w.freeBagSlots(e) != 3 {
 				t.Errorf("dose reserve %d, room %d", w.kelDoses(e), w.freeBagSlots(e))
 			}
