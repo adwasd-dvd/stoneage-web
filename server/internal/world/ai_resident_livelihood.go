@@ -222,6 +222,9 @@ func (w *World) stepResidentCashReturn(e *entity) bool {
 			return false
 		}
 	}
+	if w.residentAwaitingFirstEncounter(e) {
+		return false
+	}
 	r.nextCashReturn = now.Add(30 * time.Second)
 	w.resetResidentAtRecordPoint(e, "生计观察：附近缺少可做的生意，按原生规则回记录点找活")
 	if e.floor == before {
