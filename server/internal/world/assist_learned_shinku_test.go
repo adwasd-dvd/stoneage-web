@@ -92,14 +92,21 @@ func checkResidentLearnsCompleteNativeShinku(t *testing.T, phoenix activities.Po
 		return
 	}
 	feathers, corridor := 0, false
-	for _, leg := range learned.Workflow {
-		for _, travel := range leg.Travel {
-			if travel.Feather != 0 {
-				feathers++
+	w.Do(func() {
+		for _, leg := range learned.Workflow {
+			// With native corner collision the corridor may require an actual
+			// same-floor gate. Count only its verified approach and landing.
+			if leg.GateArrival != nil && leg.Action.Floor == 20301 && w.validLearnedGateLeg(plan, leg) {
+				corridor = true
 			}
-			corridor = corridor || travel.GateApproach
+			for _, travel := range leg.Travel {
+				if travel.Feather != 0 {
+					feathers++
+				}
+				corridor = corridor || travel.GateApproach && travel.Entrance.Floor == 20301
+			}
 		}
-	}
+	})
 	if feathers != 2 || !corridor {
 		t.Fatalf("expected two consumed feathers and the witnessed corridor approach, got %d and %t", feathers, corridor)
 	}
