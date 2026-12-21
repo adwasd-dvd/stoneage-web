@@ -185,7 +185,13 @@ func TestPrincessJourney(t *testing.T) {
 					return
 				}
 				// Pre-position the long transfers. Exercise normal battle XP and all local legs.
-				w.placeOnFloor(e, 100, 599, 568, 0)
+				// (599,568) is a three-tile pocket. Stay in encounter area 65
+				// on the side connected to the Abu approach.
+				w.placeOnFloor(e, 100, 598, 567, 0)
+				if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area == nil || area.Index != 65 {
+					t.Error("wrong starting encounter area")
+					return
+				}
 				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 240, 350, 240
 				e.char.Charm, e.char.Luck = 100, 5
 				e.char.HP, e.char.MP = w.maxHPMP(e)

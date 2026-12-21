@@ -16,7 +16,7 @@ const (
 )
 
 var (
-	trainingPrincessScript = activities.Script{ID: "native-princess-training", Title: "顽皮公主 · 练伊蕾丝到 50 级", Category: "任务", Purpose: "只带一只本人领到的伊蕾丝。从萨伊那斯（599,568）起，经阿布洞窟到奇努伊海底通路，40 级后也可在福村练宠点续练。长程建议装备免气回复精灵并启用人宠回复。体力不足时先补给，再按等级续练。", Code: [][]string{{"activity", princessTraining}}}
+	trainingPrincessScript = activities.Script{ID: "native-princess-training", Title: "顽皮公主 · 练伊蕾丝到 50 级", Category: "任务", Purpose: "只带一只本人领到的伊蕾丝。从萨伊那斯（598,567）起，经阿布洞窟到奇努伊海底通路，40 级后也可在福村练宠点续练。长程建议装备免气回复精灵并启用人宠回复。体力不足时先补给，再按等级续练。", Code: [][]string{{"activity", princessTraining}}}
 	escortScript           = activities.Script{ID: "native-princess-escort", Title: "顽皮公主 · 领伊蕾丝", Category: "任务", Purpose: "90 级起，完成任务 4、81、112 后单人从尼克斯城出发。留一个宠位，领到伊蕾丝后停下，需练到 50 级。", Code: [][]string{{"activity", princessEscort}}}
 	kiddScript             = activities.Script{ID: "native-princess-kidd", Title: "顽皮公主 · 找吉德交付", Category: "任务", Purpose: "带本人领取的伊蕾丝练到 50 级，从风城（96,51）或吉德所在房间启动。只带一只伊蕾丝，休息并卸下宠装，核对窗口后自行确认。", Code: [][]string{{"activity", princessKidd}}}
 	ringScript             = activities.Script{ID: "native-princess-ring", Title: "顽皮公主 · 领取水魔法戒指", Category: "任务", Purpose: "向吉德交付后回尼克斯城，留一格道具栏，去找阿葵丽雅领取水魔法戒指。", Code: [][]string{{"activity", princessRing}}}
