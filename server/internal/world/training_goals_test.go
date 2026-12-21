@@ -2,9 +2,11 @@ package world
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -152,4 +154,157 @@ func TestCustomTrainingDeparture(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestCustomTrainingClinic(t *testing.T) {
+	for _, home := range []int{0, 1} {
+		t.Run(strconv.Itoa(home), func(t *testing.T) {
+			w, db, _ := trainingCampaignTestWorld(t)
+			h := data.Hometowns[1]
+			c := newChar(t, db, "custom-clinic", h.Floor, h.X, h.Y)
+			c.Hometown, c.Elder, c.Level, c.Gold = home, -1, 34, 20000
+			c.Vital, c.Str, c.Tgh, c.Dex = 100, 100, 100, 100
+			w.Enter(c, &fakeClient{})
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				e.noenemy = 10000
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				record := w.elderPos(e)
+				cmd := proto.AssistTaskControl{ID: trainingCampaignID, Action: "start", ConfirmGold: true, GoldLimit: trainingClinicLimit}
+				if home == 0 {
+					// The legacy campaign preflights on its first step.
+					old, result := w.startAssistTask(e, cmd)
+					if old == nil {
+						t.Error(result.Detail)
+						return
+					}
+					w.tickPlayerAssistTasks()
+					if old.state != "paused" || !strings.Contains(old.detail, "记录点") || e.floor != h.Floor || !w.cancelAssistTask(e, old) {
+						t.Error("legacy record check", old.state, old.detail, e.floor)
+						return
+					}
+				}
+				cmd.TrainGoals = []int{38, 0, 0, 0, 0, 0}
+				task, res := w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Error(res.Detail)
+					return
+				}
+				g := task.training.destination.goals
+				now, clock := w.now(), w.now
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				hurt := false
+				for range 1300 {
+					now = now.Add(time.Second)
+					w.tickPlayerAssistTasks()
+					if task.state != "running" {
+						break
+					}
+					if e.floor == 31401 && task.training.area == 337 {
+						if !hurt {
+							e.char.HP /= 2
+							hurt = true
+						} else if task.training.visits > 0 {
+							break
+						}
+					}
+				}
+				if !hurt || e.char.Hometown != home || e.char.Elder != -1 || w.elderPos(e).Floor != record.Floor || g == nil || task.training.destination.goals != g {
+					t.Error("lost goal or changed record", home, e.floor, task.detail)
+					return
+				}
+				if home == 0 {
+					if task.state != "paused" || e.floor != 31401 || !strings.Contains(task.detail, "记录点") || e.char.Gold != 20000 {
+						t.Error("unsafe recall", e.floor, task.state, task.detail, e.char.Gold)
+					}
+				} else if task.state != "running" || e.floor != 31401 || task.training.visits != 1 || task.training.budget != trainingClinicLimit-(20000-e.char.Gold) || e.char.Gold >= 20000 {
+					t.Error("did not resume after clinic", e.floor, task.state, task.detail, task.training.visits, e.char.Gold, task.training.budget)
+				}
+			})
+		})
+	}
+}
+
+func TestCustomTrainingResidentDispatch(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, fishingVillage, 65, 58)
+		prepareSharedAssistResident(w, e)
+		e.char.Hometown, e.char.Elder, e.char.Charm, e.char.Gold = 1, -1, 100, 20000
+		e.pets = &petBag{Ride: -1, Battle: -1}
+		p := w.residentLevelOnePet(w.game.Battle.Enemies[1479], e.char.ID)
+		e.pets.Pets[1] = p
+		pets, _ := w.residentPracticeGoals(e)
+		if pets[1] != p {
+			t.Error("missing practice candidate", p.GetLevel, w.petLoyalty(e, p))
+			return
+		}
+		bid := residentBid{Goal: "pet", Script: trainingCampaignID, practiceGoals: pets}
+		other := *p
+		e.pets.Pets[1] = &other
+		if w.runResidentScoredAction(e, bid) {
+			t.Error("stale bid accepted")
+			return
+		}
+		e.pets.Pets[1] = p
+		if !w.runResidentScoredAction(e, bid) || e.assistTask == nil || !e.trainingPets() || !e.assistTask.training.pairPractice {
+			t.Error("resident dispatch failed")
+		}
+	})
+}
+
+// Seed both pets one point before their first level. Real encounter settlement
+// must advance each pet and the next non-combat tick must choose the other.
+func TestCustomTrainingBattleRotation(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	c := newChar(t, db, "custom-rotation", 100, 145, 632)
+	c.Hometown, c.Elder, c.Level, c.Charm = 1, -1, 1, 100
+	c.Vital, c.Str, c.Tgh, c.Dex = 100, 100, 100, 100
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.pets = &petBag{Ride: -1, Battle: -1}
+		for i := range 2 {
+			p := w.residentLevelOnePet(game.Battle.Enemies[1479], e.char.ID)
+			p.Exp = game.Battle.NextLevelExp(1) - 1
+			e.pets.Pets[i] = p
+		}
+		e.noenemy = 0
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{Action: "start", ID: trainingCampaignID, TrainGoals: []int{0, 2, 2, 0, 0, 0}})
+		if task == nil {
+			t.Error(result.Detail)
+			return
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		var fought [2]bool
+		for range 400 {
+			if task.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+			if ft := e.fight; ft != nil {
+				w.tickPlayerAssistTasks()
+				if task.state != "running" || ft.pet < 0 || ft.pet > 1 || ft.pet != e.pets.Battle {
+					t.Error("unexpected combat lineup", ft.pet, task.detail)
+					return
+				}
+				fought[ft.pet] = true
+				for _, enemy := range ft.b.F {
+					if enemy != nil && enemy.Enemy() && enemy.Alive() {
+						ft.cmd = &battle.Command{Kind: battle.Attack, Target: enemy.Slot}
+						ft.petCmd = &battle.Command{Kind: battle.Attack, Target: enemy.Slot}
+						w.tryResolve(ft.room)
+						break
+					}
+				}
+			}
+		}
+		if !fought[0] || !fought[1] || task.state != "done" || e.pets.Pets[0].Level < 2 || e.pets.Pets[1].Level < 2 {
+			t.Error("rotation incomplete", task.state, task.detail, fought, e.pets.Pets[0].Level, e.pets.Pets[1].Level)
+		}
+	})
 }
