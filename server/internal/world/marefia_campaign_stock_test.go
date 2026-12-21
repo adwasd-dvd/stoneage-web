@@ -123,6 +123,27 @@ func TestMMStorePastHuntTickets(t *testing.T) {
 			if w.mmPastHuntTicket(e, m, []*Item{{ID: 13071, Pile: 1}}) >= 0 {
 				t.Fatal("duplicate or current route")
 			}
+			for i := 16; i < 20; i++ {
+				e.inv[i] = w.newItem(g.Items[1511])
+			}
+			if got := w.mmSpareBottle(e, m, nil); got != 17 {
+				t.Errorf("spare %d", got)
+			}
+			e.inv[17].QuestReward = true
+			e.inv[18].QuestReward = true
+			e.aiActor.resident.listedSince[e.inv[19]] = w.now()
+			if w.mmSpareBottle(e, m, nil) >= 0 {
+				t.Error("protected or listed bottle")
+			}
+			e.inv[18].QuestReward = false
+			if w.mmSpareBottle(e, m, []*Item{{ID: 1511, Pile: 3}}) >= 0 {
+				t.Error("duplicate deposit")
+			}
+			e.inv[22], e.inv[23], e.inv[24] = nil, nil, nil
+			if w.mmSpareBottle(e, m, nil) >= 0 {
+				t.Error("unneeded deposit")
+			}
+
 		})
 	})
 }

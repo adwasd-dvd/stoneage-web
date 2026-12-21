@@ -400,8 +400,15 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 	// travel threshold or a replacement for the bound pet.
 	if e.floor == fishingVillage && !a.mmCareOnly && r.defeats == 0 &&
 		!w.residentReturnNeedsClinic(e) && w.deferTrainingForMM(e) &&
-		w.petLoyalty(e, a.mmTarget) < residentReliableBackupLoyalty && w.stepResidentPetCare(e) {
-		return true
+		w.petLoyalty(e, a.mmTarget) < residentReliableBackupLoyalty {
+		if have, protected := w.mmEscortFood(e); !protected {
+			if have {
+				return w.feedResidentPet(e, a.mmTarget, residentReliableBackupLoyalty)
+			}
+			if pet, _ := w.residentPetNeedingFood(e); pet == a.mmTarget && w.stepResidentPetCare(e) {
+				return true
+			}
+		}
 	}
 	// Do not lose a paid cave run to an unrelated expedition during
 	// the existing defeat cooldown. Remain available for treatment.
@@ -476,8 +483,22 @@ func (w *World) mmBlessingRemainder(e *entity, m *Pet) bool {
 // handoff or an accepted trip is never cancelled to make room for MM.
 func (w *World) deferIslandForMM(e *entity, id string) bool {
 	switch id {
-	case heroFireStonePlan, heroWaterStonePlan, "hero-shell":
-		return w.mmFinishingAtHome(e) && residentSelectedBid(e.aiActor.resident.intent).Quest != id
+	case heroFireStonePlan, heroWaterStonePlan, "hero-shell", "hero-island-entry":
+		m := w.mmBetweenTrips(e)
+		if m == nil || e.aiActor.mmPracticeOnly || w.residentWorkResumePending(e) ||
+			residentSelectedBid(e.aiActor.resident.intent).Quest == id {
+			return false
+		}
+		// A funded trainee with an unlocked next level already has a
+		// destination. Do not open an unrelated island expedition.
+		if m.Level < 75 {
+			switch e.floor {
+			case fishingVillage, fishingElderHouse, fishingClinic, 2001, 2009, 1000, 1005:
+				return m.Level < m.LimitLevel && w.residentDiscretionaryGold(e) > 19000
+			}
+			return false
+		}
+		return e.floor == fishingVillage && !e.aiActor.resident.returning && m.LimitLevel == 79 && !w.needsCampaignStones(e, m) && !(m.Level == 79 && e.aiActor.mmCareOnly)
 	default:
 		return false
 	}
@@ -485,35 +506,42 @@ func (w *World) deferIslandForMM(e *entity, id string) bool {
 
 // The last training leg and the cave share the same departure village.
 // Never cancel a paid trip, a signed contract, or a player's control.
-func (w *World) mmFinishingAtHome(e *entity) bool {
+func (w *World) mmBetweenTrips(e *entity) *Pet {
 	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
-		e.floor != fishingVillage || e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || e.eventDone(71) ||
+		e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || e.eventDone(71) ||
 		e.party != nil || e.pets == nil || e.inv == nil || e.assistTask != nil || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" {
-		return false
+		return nil
 	}
 	a, r := e.aiActor, e.aiActor.resident
 	if !a.mmCareOnly && (a.mmTarget == nil || a.mmBinding.resolve(e) != a.mmTarget) {
-		return false
+		return nil
 	}
 	_, m, why := journeyPet(e)
-	if why != "" || m == nil || m.Level < 75 || m.LimitLevel != 79 || m.Owner != e.char.ID || m.Away || w.needsCampaignStones(e, m) {
-		return false
+	if why != "" || m == nil || m.TempNo != transPetRebel || m.Owner != e.char.ID || m.Away {
+		return nil
 	}
-	if r.intent.heroGate || r.intent.heroReload != nil || r.intent.heroFallback != nil || r.intent.heroFeather != nil || w.now().Before(r.nativeRouteFees[heroEntryFareKey]) ||
-		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.stockTrip != nil || residentHasFreight(e) || w.residentTripCommitment(e) != "" || w.blessingResumeConflict(e) {
-		return false
+	if r.intent.heroDeparture != nil || r.intent.heroGate || r.intent.heroReload != nil || r.intent.heroFallback != nil || r.intent.heroFeather != nil || w.now().Before(r.nativeRouteFees[heroEntryFareKey]) ||
+		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.prepTrip != nil || r.stockTrip != nil || residentHasFreight(e) || w.residentTripCommitment(e) != "" || w.blessingResumeConflict(e) {
+		return nil
 	}
-	return true
+	return m
 }
 
 // Do not spend a new training fare on a max-level character when the
 // designated pair is already funded. A poor resident can still earn fares.
 func (w *World) deferTrainingForMM(e *entity) bool {
-	if !w.mmFinishingAtHome(e) || e.aiActor.mmPracticeOnly {
+	if e.floor != fishingVillage {
+		return false
+	}
+	m := w.mmBetweenTrips(e)
+	// 75–78 use prepareMMIsland before ordinary ranking, including
+	// care-only campaigns. At 79 only a designated exchange remains.
+	if m == nil || m.Level < 75 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} ||
+		e.aiActor.mmPracticeOnly || m.Level == 79 && e.aiActor.mmCareOnly || w.residentWorkResumePending(e) {
 		return false
 	}
 	r := e.aiActor.resident
-	return r.nativeRouteID == "" && r.trainingRoute == nil && r.supportRoute == "" &&
+	return !r.returning && r.nativeRouteID == "" && r.trainingRoute == nil && r.supportRoute == "" &&
 		r.afterSupply == nil && r.pendingSupply == nil && e.assistOffer == nil &&
 		!e.busy() && e.window == nil && e.bus == nil && e.follow == nil &&
 		w.residentDiscretionaryGold(e) > 19000
@@ -550,8 +578,17 @@ func (w *World) resumeMMCaveOnFoot(e *entity) bool {
 	if prior := r.scriptExperience[program.ID]; !prior.Useful && w.now().Before(prior.Until) {
 		return false
 	}
-	step, ok := w.petCaveTravel(e)
-	if !ok || step.Blocked != "" || step.Target.Action != "walk" || step.Target.To != 300 ||
+	hp, _ := w.maxHPMP(e)
+	plan, ok := playerAssistPlan(playerQuestPrefix + id)
+	if !ok || decisionHP(e.char.HP, hp) < 80 || a.mmTarget.HP*4 < w.petMaxHP(a.mmTarget)*3 {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Target.Action != "walk" || step.Target.To != 300 {
+		return false
+	}
+	// A refused handoff must not post a new earning goal or failure.
+	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) != 0 ||
 		!w.tryResidentActivityScript(e, program, id, false) {
 		return false
 	}

@@ -105,6 +105,10 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	i := w.mmPastHuntTicket(e, m, pool)
 	ticket := i >= 0
 	if !ticket {
+		i = w.mmSpareBottle(e, m, pool)
+	}
+	bottle := !ticket && i >= 0
+	if !ticket && !bottle {
 		i = w.mmOreSlot(e)
 		if rows >= 4 || i < 0 {
 			return leave()
@@ -119,6 +123,9 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 		return leave()
 	}
 	e.aiActor.goal = "MM 专训 · 寄存富余黄宝石矿，预留补给位置"
+	if bottle {
+		e.aiActor.goal = "MM 专训 · 寄存富余气瓶，为回复药和往返票留位"
+	}
 	if ticket {
 		e.aiActor.goal = "MM 专训 · 寄存已结束猎场的单人羽毛，预留补给位置"
 	}
@@ -141,4 +148,49 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	w.recordAIProfile(e.aiActor, "道具寄放店", e.aiActor.goal)
 	w.saveAIActor(e)
 	return true
+}
+
+// Keep at least one energy bottle for the final practice leg. When the bag
+// cannot fit both fares, four healing doses and a spare slot, bank
+// at most three plain spare bottles through the same paid counter.
+func (w *World) mmSpareBottle(e *entity, m *Pet, pool []*Item) int {
+	if m.Level < 75 || m.Level >= 79 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} ||
+		w.kelDoses(e) >= 4 || residentReservesQuestItem(e, 1511) {
+		return -1
+	}
+	need := 1 + 4 - w.kelDoses(e)
+	if w.campaignFordSlot(e) < 0 {
+		need++
+	}
+	if w.campaignDanaSlot(e) < 0 {
+		need++
+	}
+	if w.freeBagSlots(e) >= need {
+		return -1
+	}
+	stored := 0
+	for _, it := range pool {
+		if it != nil && it.ID == 1511 {
+			stored += it.count()
+		}
+	}
+	if stored >= 3 {
+		return -1
+	}
+	plain := 0
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		it := e.inv[i]
+		if it == nil || it.ID != 1511 || it.count() != 1 || *it != (Item{ID: 1511, Pile: it.Pile}) ||
+			!isEnergyRecovery(w.itemDef(it)) || !plainPoolItem(it, w.itemDef(it)) {
+			continue
+		}
+		if _, listed := e.aiActor.resident.listedSince[it]; listed {
+			continue
+		}
+		plain++
+		if plain > 1 {
+			return i
+		}
+	}
+	return -1
 }

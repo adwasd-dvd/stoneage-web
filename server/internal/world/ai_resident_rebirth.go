@@ -582,6 +582,9 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		if m.Level >= 25 && m.Level < 79 && e.window == nil && e.bus == nil && e.follow == nil && e.aiActor.owner == nil && w.residentTripCommitment(e) == "" {
 			if other, leg := w.residentMarefiaLeg(e); other == m && leg != "" {
 				bid := residentBid{Goal: "pet", trainee: m, Reason: marefiaPracticeGoal(m)}
+				if leg == mmFourthWalk {
+					bid.Reason = mmFourthAdvice
+				}
 				w.quoteMarefiaLeg(e, &bid, m, leg)
 				return w.takeResidentMarefiaLeg(e, bid)
 			}

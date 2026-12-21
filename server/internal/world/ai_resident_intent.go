@@ -317,9 +317,9 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 		}
 	}
 	// After a reload the saved trip can outlive the cap increase.
-	if (mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
+	if (mmPracticeFloor(e) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.marefiaLeg == mmPoruReturn || bid.marefiaLeg == mmFinalWalk || bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.marefiaLeg == mmPoruReturn || bid.marefiaLeg == mmFourthWalk || bid.marefiaLeg == mmFinalWalk || bid.marefiaLeg == mmRedWalk || bid.marefiaLeg == mmDeepWalk || bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -501,7 +501,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if !now.Before(r.nextPetQuest) {
 		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
-			if finishMM && !residentRebirthCavePlan(plan.ID) && residentSelectedBid(r.intent).Quest != plan.ID {
+			if w.deferIslandForMM(e, plan.ID) || finishMM && !residentRebirthCavePlan(plan.ID) && residentSelectedBid(r.intent).Quest != plan.ID {
 				continue
 			}
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
@@ -1016,6 +1016,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				if trainee.LimitLevel >= 65 {
 					reason = "使用达那单人羽毛，带 MM 入洞练级"
 				}
+			case mmFourthWalk:
+				reason = "七层未通过带练检查，沿原路去深红四层练宠"
 			case mmFinalWalk, mmRedWalk, mmDeepWalk, mmDanaWalk, mmFordWalk:
 				reason = practiceTripFor(trainee.LimitLevel).training()
 			case mmForestTicket, mmQinuiTicket, mmQuarryTicket, mmDoorTicket, mmMineTicket, mmPoolTicket:

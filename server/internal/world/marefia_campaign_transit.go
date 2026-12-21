@@ -61,10 +61,18 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	r := e.aiActor.resident
 	_, mp := w.maxHPMP(e)
 	needCare := w.belowEncounterHP(e, 75) || e.char.MP >= 0 && e.char.MP*2 < mp
+	// The final departure quotes the actual combatants at current HP.
+	// Restore even small losses before quoting a new paid leg, without
+	// changing the encounter risk test or the cost of treatment.
+	if m.LimitLevel == 79 && m.Level >= 75 && m.Level < 79 &&
+		(e.floor == fishingVillage || e.floor == fishingClinic) && w.residentDiscretionaryGold(e) > 19000 {
+		hp, _ := w.maxHPMP(e)
+		needCare = needCare || m.HP < w.petMaxHP(m) || e.char.HP >= 0 && e.char.HP < hp
+	}
 	// A shortage after real field progress can require a second outing.
 	// Use the free recorded return, keep the scenery feather and verify the
 	// next purchase against the new level. No progress means no ticket retry.
-	if !capVisit && e.floor == trip.site().floor && m.LimitLevel >= 65 && (w.kelDoses(e) == 0 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 || m.LimitLevel == 79 && !w.finalMarefiaReady(e) && !w.mmFinalSupplied(e)) {
+	if !capVisit && (e.floor == trip.site().floor || trip.cap == 79 && mmFourthFloor(e)) && m.LimitLevel >= 65 && (w.kelDoses(e) == 0 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0 || m.LimitLevel == 79 && !w.finalMarefiaReady(e) && !w.mmFinalSupplied(e)) {
 		if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingElderHouse || home.Floor == fishingVillage) {
 			return w.returnHome(e)
 		}
@@ -73,8 +81,13 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	if (e.floor == fishingVillage || e.floor == fishingClinic) && !capVisit && m.LimitLevel >= 65 && w.residentDiscretionaryGold(e) > 19000 {
 		// Keep space for both tickets and a spare. Prefer the missing type.
 		reserve := 3
-		if m.LimitLevel == 79 && w.campaignFordSlot(e) >= 0 {
-			reserve--
+		if m.LimitLevel == 79 {
+			if w.campaignFordSlot(e) >= 0 {
+				reserve--
+			}
+			if w.campaignDanaSlot(e) >= 0 {
+				reserve--
+			}
 		}
 		// Keep the return ticket and four actual healing doses before
 		// topping off optional MP bottles for the last leg.

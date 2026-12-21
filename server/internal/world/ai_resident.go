@@ -882,6 +882,16 @@ func (w *World) stepResidentRuleAction(e *entity) {
 			return
 		}
 	}
+	// A failed practice quote is not permission to spend on an
+	// unrelated training route. Keep clinic and already-paid travel
+	// ahead of the fallback, and leave the cave approach open at 79.
+	if w.aiActors.adaptiveTraining && w.deferTrainingForMM(e) {
+		if _, m, _ := journeyPet(e); m != nil && m.Level < 79 {
+			p.goal = "MM 专训 · 等待安全带练条件"
+			p.nextStep = w.now().Add(3 * time.Second)
+			return
+		}
+	}
 	if w.aiActors.adaptiveTraining && w.travelAIResident(e) {
 		return
 	}
@@ -1863,13 +1873,13 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
 		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, false, true)
 	}
-	if (mmTrainingFloor(e.floor) || w.quarryAtHome(e)) && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
+	if (mmPracticeFloor(e) || w.quarryAtHome(e)) && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
 		return true
 	}
 	// Keep the normal recovery margin at MM practice sites outside
 	// the usual dungeon circuits.
 	poruCampaign := e.floor == 5540 && w.aiActors.petFirstCampaign && residentCampaignProfile(e)
-	mmTraining := (mmTrainingFloor(e.floor) || e.floor == 10103 || poruCampaign) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	mmTraining := (mmPracticeFloor(e) || e.floor == 10103 || poruCampaign) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet) || poruPracticeStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
 	// A relog loses the practice pointer. Keep the nursery's admission
 	// margin while the same resident is still escorting the island trainee.
 	if poruCampaign && !mmTraining && e.aiActor.owner == nil && e.party == nil && !residentHasFreight(e) {

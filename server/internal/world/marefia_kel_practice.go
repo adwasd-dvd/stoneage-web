@@ -43,6 +43,9 @@ func (w *World) fieldPracticeReady(e *entity, slot int) bool {
 			return false
 		}
 		site := practiceTripFor(e.pets.Pets[slot].LimitLevel).site()
+		if mmFourthFloor(e) && e.pets.Pets[slot].LimitLevel == 79 {
+			site = mmFourthSite()
+		}
 		exit, anchor, index = aiWaypoint{exitFloor: site.floor}, site.anchor, site.area
 	}
 	if poruPracticeStage(e, e.pets.Pets[slot]) {
@@ -145,7 +148,7 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 // A reload drops practicePet before the scheduler selects an escort.
 // Reserve one actual field ration only for the resident's current trainee.
 func (w *World) resumedMMCare(e *entity) (int, *Pet) {
-	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || !w.aiActors.adaptiveTraining || !(e.floor == 5540 || e.floor == 10103 || mmTrainingFloor(e.floor)) ||
+	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || !w.aiActors.adaptiveTraining || !(e.floor == 5540 || e.floor == 10103 || mmPracticeFloor(e)) ||
 		e.pets == nil || e.inv == nil || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.busy() || e.assistTask != nil || residentHasFreight(e) {
 		return -1, nil
 	}
@@ -166,7 +169,7 @@ func (w *World) mmFinalSupplied(e *entity) bool {
 	doses := 4
 	// The departure reserve is for use at the training site. Only an
 	// active, already supervised MM may use the last three doses there.
-	if e.floor == 30007 && residentCampaignProfile(e) && e.pets != nil {
+	if (e.floor == 30007 || mmFourthFloor(e)) && residentCampaignProfile(e) && e.pets != nil {
 		if m := e.aiActor.resident.practicePet; m != nil && w.petAt(e, e.pets.Battle) == m && m.LimitLevel == 79 && fordTraining(e, m) {
 			doses = 1
 		}

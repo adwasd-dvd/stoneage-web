@@ -276,7 +276,7 @@ func (w *World) prepareKinzoCrossing(e *entity, m *Pet) bool {
 // Match the two points for limited bag space in residentMarketValue.
 // Only a funded, supplied practice trip can compete with selling the loot.
 func (w *World) kinzoContinuity(e *entity, bid residentBid, state residentDecisionState) (residentScoreFactor, bool) {
-	if (e.floor != 10103 && !mmTrainingFloor(e.floor)) || bid.trainee == nil || state.FreeBag >= 5 || state.Spendable < state.Reserve || state.ReviewShortfall > 0 || w.residentCashShortfall(e) > 0 {
+	if (e.floor != 10103 && !mmPracticeFloor(e)) || bid.trainee == nil || state.FreeBag >= 5 || state.Spendable < state.Reserve || state.ReviewShortfall > 0 || w.residentCashShortfall(e) > 0 {
 		return residentScoreFactor{}, false
 	}
 	if (bid.marefiaLeg == mmKinzoFeather || fordTicketLeg(bid.marefiaLeg) != nil) && bid.practiceFeather != nil && bid.practiceFeather.count() == 1 {

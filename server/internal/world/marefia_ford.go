@@ -71,8 +71,21 @@ func fordStage(e *entity, m *Pet) bool {
 	return m != nil && !m.Away && m.Owner == e.char.ID && m.TempNo == transPetRebel && practiceTripFor(m.LimitLevel) != nil && m.Level >= practiceTripFor(m.LimitLevel).firstLevel() && m.Level < m.LimitLevel
 }
 
+func mmFourthSite() mmTrainingSite {
+	return mmTrainingSite{30004, 483, aiWaypoint{x: 48, y: 4}, 5106, 20, 36, 13067, mmFourthWalk, (*World).campaignDanaSlot}
+}
+
+func mmFourthFloor(e *entity) bool {
+	return e.floor == 30004 && e.aiActor != nil && e.aiActor.resident != nil && e.aiActor.owner == nil &&
+		residentCampaignProfile(e) && (e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil)
+}
+
+func mmPracticeFloor(e *entity) bool {
+	return mmTrainingFloor(e.floor) || mmFourthFloor(e)
+}
+
 func fordTraining(e *entity, m *Pet) bool {
-	return fordStage(e, m) && e.floor == practiceTripFor(m.LimitLevel).site().floor
+	return fordStage(e, m) && (e.floor == practiceTripFor(m.LimitLevel).site().floor || m.LimitLevel == 79 && mmFourthFloor(e))
 }
 
 func (w *World) blueTicket(e *entity) int { return w.marefiaSoloFeather(e, 13066, "0 3400 63 48") }
@@ -248,6 +261,12 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		}
 		return nil, ""
 	}
+	// The trainee now being in battle would skip the new-trip risk
+	// sample for floor seven. Keep the verified fourth-floor stop
+	// through the session, including after a reload at the anchor.
+	if trip.cap == 79 && mmFourthFloor(e) && w.aiActors.petFirstCampaign && m.Alloc == [4]int{50, 50, 50, 50} {
+		site = mmFourthSite()
+	}
 	if e.floor == site.floor && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 10 {
 		return nil, ""
 	}
@@ -267,7 +286,21 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	at := *e
 	at.floor, at.x, at.y = site.floor, site.anchor.x, site.anchor.y
 	if w.residentPetPracticeOffer(&at) != slot {
-		return nil, ""
+		// On the very same road, try an earlier stop with the same
+		// supplies, ownership, encounter safety and yield checks.
+		if site.walk == mmFourthWalk || trip.cap != 79 || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
+			m.Alloc != [4]int{50, 50, 50, 50} || e.aiActor.mmPracticeOnly ||
+			!e.aiActor.mmCareOnly && (e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget) {
+			return nil, ""
+		}
+		site = mmFourthSite()
+		at.floor, at.x, at.y = site.floor, site.anchor.x, site.anchor.y
+		if !w.marefiaRouteReady(e, site.walk, site.village, site.floor) || w.residentPetPracticeOffer(&at) != slot {
+			return nil, ""
+		}
+		if e.floor == site.floor && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 10 {
+			return nil, ""
+		}
 	}
 	d := w.importedAssistRoutes[site.walk]
 	switch e.floor {
@@ -327,6 +360,12 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		if trip.cap == 60 && e.floor == 5000 && w.exactMarefiaFeather(e, 13065, "0 5000 45 53") < 0 {
 			return nil, ""
 		}
+		if site.walk == mmFourthWalk {
+			if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); ok {
+				return m, site.walk
+			}
+			return nil, ""
+		}
 		if id, _ := w.fordHint(e, m); id == site.walk {
 			return m, id
 		}
@@ -358,7 +397,7 @@ func (w *World) fordReturnReady(landing *entity, trip *fordTrip, m *Pet) bool {
 // invalidate the practice bid itself. Preserve the trainee for one recovery
 // action while training if the resident has appropriate supplies.
 func (w *World) fordCarePending(e *entity) bool {
-	if !mmTrainingFloor(e.floor) || e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
+	if !mmPracticeFloor(e) || e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
 		return false
 	}
 	r := e.aiActor.resident
@@ -442,8 +481,8 @@ func (w *World) keepBlueVeteran(e *entity) bool {
 	if room := e.aiActor.resident.petChoiceRoom; room != nil && (!mine || room.pvp || room.npc != nil || room.onEnd != nil || !w.mineReady(e)) {
 		return false
 	}
-	if !mine && !mmTrainingFloor(e.floor) && e.floor != 3400 && e.floor != 3000 && e.floor != 5000 || e.party != nil || e.aiActor.owner != nil ||
-		e.aiActor.resident.returning || e.inv == nil || e.pets == nil || (e.aiActor.resident.intent.Goal != "pet" && !(mmTrainingFloor(e.floor) && e.aiActor.resident.intent.Goal == "")) {
+	if !mine && !mmPracticeFloor(e) && e.floor != 3400 && e.floor != 3000 && e.floor != 5000 || e.party != nil || e.aiActor.owner != nil ||
+		e.aiActor.resident.returning || e.inv == nil || e.pets == nil || (e.aiActor.resident.intent.Goal != "pet" && !(mmPracticeFloor(e) && e.aiActor.resident.intent.Goal == "")) {
 		return false
 	}
 	slot, m, block := journeyPet(e)
@@ -613,7 +652,7 @@ func fordDepartureFloor(floor int) bool {
 // restoring spending authority or relying on the old battle slot number.
 func (w *World) restoreFordVeteran(e *entity) bool {
 	home := w.quarryAtHome(e)
-	if !mmTrainingFloor(e.floor) && !home || e.aiActor.owner != nil || e.pets == nil || e.inv == nil {
+	if !mmPracticeFloor(e) && !home || e.aiActor.owner != nil || e.pets == nil || e.inv == nil {
 		return false
 	}
 	r := e.aiActor.resident

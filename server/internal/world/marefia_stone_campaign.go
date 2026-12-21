@@ -201,6 +201,19 @@ func (w *World) stoneCampaignTarget(e *entity, m *Pet) stoneHunt {
 		}
 		next = h
 	}
+	// Only schedule a fresh trip at home. Stones to socket and trips in
+	// progress take precedence above. A long fire-area hold need not
+	// prevent gathering a different missing color on its own safe route.
+	if next.Item == 19627 && e.floor == fishingVillage && w.game.Battle != nil &&
+		!w.hasItem(e, 13067) && !w.hasItem(e, 13047) && w.mmHuntHeld(e, next) &&
+		w.residentTripCommitment(e) == "" && !w.residentWorkResumePending(e) {
+		for i := len(facts) - 1; i >= 0; i-- {
+			h := mmHunts[facts[i].Script]
+			if h.Item != next.Item && m.Alloc[h.stat] < 50 && !w.mmHuntHeld(e, h) {
+				return h
+			}
+		}
+	}
 	return next
 }
 
@@ -295,20 +308,22 @@ func (w *World) refillFireEscort(e *entity, care fieldRecovery, maxMP int) bool 
 	return e.char.MP > before
 }
 
+func (w *World) mmHuntHeld(e *entity, h stoneHunt) bool {
+	r, now := e.aiActor.resident, w.now()
+	last := r.scriptExperience[h.Script]
+	area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y)
+	return now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) ||
+		!last.Useful && now.Before(last.Until) || w.residentScriptOnHold(h.Script, h.start) ||
+		w.stonePetRest(e, area) || area != nil && (w.residentDownBlocked(e, area.Index) || w.residentTrainingAreaDanger(e, area, r.training.known[area.Index]))
+}
+
 func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
 	p := w.aiActors.scripts[h.Script]
 	if p == nil || p.Floor != h.start || w.importedAssistRoutes[h.Script].script == nil || w.kelFlightBlocked(e) {
 		return false
 	}
-	r, now := e.aiActor.resident, w.now()
-	// A fruitless first dozen encounters can leave a hold longer than
-	// the ordinary repeat delay, even if the later batch earned stones.
-	// Keep the current objective without buying a ticket during the hold.
-	last := r.scriptExperience[h.Script]
-	area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y)
-	if now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) ||
-		!last.Useful && now.Before(last.Until) || w.residentScriptOnHold(h.Script, h.start) ||
-		w.stonePetRest(e, area) || area != nil && (w.residentDownBlocked(e, area.Index) || w.residentTrainingAreaDanger(e, area, r.training.known[area.Index])) {
+	r := e.aiActor.resident
+	if w.mmHuntHeld(e, h) {
 		e.aiActor.goal = "满石专训 · 等待猎场路线冷却"
 		return true
 	}
@@ -466,21 +481,21 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 	}
 	budget := w.residentDiscretionaryGold(e) - 7500
 	bottles := 2
-	reserve = 10
+	offerReserve := 10
 	if m := w.stoneCampaignPet(e); m != nil && w.stoneCampaignTarget(e, m).Item == 19627 && e.aiActor.mmTarget != nil {
 		bottles = 6
 		// A paid field healer converts one bottle into several heals.
 		// Retain room for travel, three drops and the exchange.
 		_, mp := w.maxHPMP(e)
 		if _, cost, heal := w.residentHealingSpirit(e, 150, mp, false, true); heal != nil && cost > 0 {
-			reserve = 6
+			reserve, offerReserve = 6, 6
 		}
 	}
 	need := min(bottles-trainingBottles(w, e), w.freeBagSlots(e)-reserve)
 	if need <= 0 || budget <= 0 {
 		return residentSupplyPurchase{}
 	}
-	o := w.energySupplyOffer(e, fishingClinic, budget, 80, reserve)
+	o := w.energySupplyOffer(e, fishingClinic, budget, 80, offerReserve)
 	if o.shop != nil {
 		o.count = min(need, budget/o.good.price)
 	}
@@ -732,15 +747,9 @@ func (w *World) mmFeedEscort(e *entity) bool {
 			if p != pet || !w.residentBattlePetAvailable(e, i) {
 				continue
 			}
-			haveFood := false
-			for _, it := range e.inv[data.EquipSlots:] {
-				if it == nil || residentPetFoodLoyalty(w.itemDef(it)) <= 0 {
-					continue
-				}
-				if it.Merged || it.QuestReward || residentReservesQuestItem(e, it.ID) {
-					return false
-				}
-				haveFood = true
+			haveFood, protected := w.mmEscortFood(e)
+			if protected {
+				return false
 			}
 			if haveFood {
 				return w.feedResidentPet(e, p, residentReliableBackupLoyalty)
@@ -790,4 +799,19 @@ func (w *World) mmFeedEscort(e *entity) bool {
 		return true
 	}
 	return false
+}
+
+// feedResidentPet scores the entire bag. Keep protected food out of
+// that choice even when a second, ordinary portion is available.
+func (w *World) mmEscortFood(e *entity) (available, protected bool) {
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it == nil || residentPetFoodLoyalty(w.itemDef(it)) <= 0 {
+			continue
+		}
+		if it.Merged || it.QuestReward || residentReservesQuestItem(e, it.ID) {
+			return false, true
+		}
+		available = true
+	}
+	return available, false
 }

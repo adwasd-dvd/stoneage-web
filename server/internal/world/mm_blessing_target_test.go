@@ -94,6 +94,33 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			if !n.resumeMMBlessing(e) || e.pets.Battle != 3 {
 				t.Fatal("did not select original veteran")
 			}
+			if mode == "original" {
+				site := mmFourthSite()
+				d := n.importedAssistRoutes[site.walk]
+				if d.script == nil || !n.marefiaRouteReady(e, site.walk, 5106, 30004) || d.script.Destination.At[0] != site.anchor.x || d.script.Destination.At[1] != site.anchor.y || d.script.IncludesFloor(30005) {
+					t.Fatal("unsafe fourth floor route")
+				}
+				at := *e
+				at.floor, at.x, at.y = site.floor, site.anchor.x, site.anchor.y
+				landing := *e
+				landing.floor, landing.x, landing.y = site.village, site.x, site.y
+				if !n.mmFourthPrefix(&landing, d, mmFinalWalk) || n.mmFourthPrefix(&landing, d, mmRedWalk) ||
+					n.mmFourthPrefix(&landing, n.importedAssistRoutes[mmFinalWalk], mmFourthWalk) {
+					t.Fatal("fourth floor is only a stop on the final leg")
+				}
+				landing.floor = 30006
+				if n.mmFourthPrefix(&landing, d, mmFinalWalk) {
+					t.Fatal("past the stop")
+				}
+				area := g.Battle.AreaAt(at.floor, at.x, at.y)
+				if area == nil || area.Index != site.area || !mmPracticeFloor(&at) || !mmPracticeWalk(site.walk) {
+					t.Fatal("missing fourth floor practice")
+				}
+				at.aiActor = nil
+				if mmPracticeFloor(&at) {
+					t.Fatal("automatic fallback for human")
+				}
+			}
 			if mode == "walk" {
 				r := p.resident
 				n.placeOnFloor(e, 5000, 57, 24, 0)
@@ -104,6 +131,11 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				}
 				const route = "giiru-forde-training"
 				r.nativeRouteID = route
+				e.char.HP = 1
+				if n.resumeMMBlessing(e) {
+					t.Fatal("critically injured traveller")
+				}
+				e.char.HP = -1
 				n.aiActors.activeScriptTrials = 6
 				if n.resumeMMBlessing(e) {
 					t.Fatal("full roster")
@@ -166,11 +198,35 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			}
 			delete(p.resident.nativeRouteFees, heroEntryFareKey)
 			e.char.Gold = 50000
+			for _, level := range []int{35, 55} {
+				m.Level, m.LimitLevel = level, level+5
+				for _, floor := range []int{fishingElderHouse, fishingClinic, 1000} {
+					at := *e
+					at.floor = floor
+					if !n.deferIslandForMM(&at, "hero-shell") || n.deferTrainingForMM(&at) {
+						t.Fatal("lost MM at village door", floor)
+					}
+				}
+				if !n.deferIslandForMM(e, "hero-island-entry") || !n.deferIslandForMM(e, heroWaterStonePlan) || n.deferTrainingForMM(e) {
+					t.Fatal("fresh island trip while still training MM", level)
+				}
+				p.resident.nativeRouteFees[heroEntryFareKey] = n.now().Add(time.Hour)
+				if n.deferIslandForMM(e, "hero-island-entry") {
+					t.Fatal("lost existing island trip")
+				}
+				delete(p.resident.nativeRouteFees, heroEntryFareKey)
+			}
+			m.LimitLevel = 79
 			for _, level := range []int{76, 79} {
 				m.Level = level
 				if !n.deferTrainingForMM(e) || n.residentTrainingTransportReady(e) {
 					t.Fatal("unrelated training departure while funded", level)
 				}
+				p.mmCareOnly = true
+				if n.deferTrainingForMM(e) != (level < 79) {
+					t.Fatal("care-only stopped at wrong level", level)
+				}
+				p.mmCareOnly = false
 				p.mmPracticeOnly = true
 				if n.deferTrainingForMM(e) {
 					t.Fatal("practice only")

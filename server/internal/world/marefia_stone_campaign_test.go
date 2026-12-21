@@ -402,3 +402,42 @@ func TestMMProgressFare(t *testing.T) {
 		t.Fatal("unbounded top ups")
 	}
 }
+
+func TestMMFireHold(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			m.Level, m.LimitLevel, m.Alloc = 70, 70, [4]int{50, 32, 24, 50}
+			r := e.aiActor.resident
+			fire := mmHunts[MarefiaStoneReferences()[2].Script]
+			for i, it := range e.inv {
+				if it != nil && (it.ID >= 19625 && it.ID <= 19628 || it.ID == 13067 || it.ID == 13047) {
+					e.inv[i] = nil
+				}
+			}
+			r.lastScript, r.lastScriptUntil = fire.Script, w.now().Add(time.Hour)
+			want := func(item int) {
+				t.Helper()
+				if got := w.stoneCampaignTarget(e, m); got.Item != item {
+					t.Errorf("target %d, want %d", got.Item, item)
+				}
+			}
+			want(19625)
+			r.nextScriptTrial = w.now().Add(time.Minute)
+			want(19627)
+			r.nextScriptTrial = time.Time{}
+			e.inv[10] = w.newItem(g.Items[13067])
+			want(19627)
+			e.inv[10] = w.newItem(g.Items[19627])
+			want(19627)
+			e.inv[10] = nil
+			m.Alloc[2] = 50
+			want(19627)
+			m.Alloc[2] = 24
+			r.lastScriptUntil = w.now()
+			want(19627)
+		})
+	})
+}

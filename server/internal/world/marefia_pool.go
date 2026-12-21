@@ -9,11 +9,13 @@ import (
 )
 
 const (
-	mmPool       = "s2-43befbcd4f6b"
-	mmPoolTicket = "mm-pool-ticket"
-	mmFinalWalk  = "mm-practice-red-seven"
-	mmRedWalk    = "mm-practice-red"
-	mmRedGate    = "人物须满 65 级且完成成人礼，单人通过深红洞窟守人。"
+	mmPool         = "s2-43befbcd4f6b"
+	mmPoolTicket   = "mm-pool-ticket"
+	mmFourthAdvice = "深红四层备用练宠点（48,4），逐级核对经验和人宠状态，停止向首领前进。"
+	mmFourthWalk   = "mm-practice-red-four"
+	mmFinalWalk    = "mm-practice-red-seven"
+	mmRedWalk      = "mm-practice-red"
+	mmRedGate      = "人物须满 65 级且完成成人礼，单人通过深红洞窟守人。"
 )
 
 var mmFinalAnchor = aiWaypoint{x: 15, y: 5}
@@ -23,10 +25,14 @@ var mmRedAnchor = aiWaypoint{x: 6, y: 42}
 // permitted dialogue is the verified free crossing into the first floor.
 func (w *World) withRedPractice(programs []*activities.Script) []*activities.Script {
 	programs = w.redPractice(programs, mmRedWalk, 75)
-	return w.redPractice(programs, mmFinalWalk, 79)
+	programs = w.redPractice(programs, mmFinalWalk, 79)
+	return w.redPractice(programs, mmFourthWalk, 79)
 }
 func (w *World) redPractice(programs []*activities.Script, id string, cap int) []*activities.Script {
 	site := practiceTripFor(cap).site()
+	if id == mmFourthWalk {
+		site = mmFourthSite()
+	}
 	floor := strconv.Itoa(site.floor)
 	var road, inside *activities.Script
 	for _, p := range programs {
@@ -50,6 +56,11 @@ func (w *World) redPractice(programs []*activities.Script, id string, cap int) [
 	p.Contract = &activities.ScriptContract{Status: activities.ContractPending, Evidence: "原版达那公共道路与免费守人，练宠止于三层。",
 		Requires: activities.ContractRequires{At: &activities.ContractPlace{Floor: 5106, Anchor: p.Anchor}, Events: []int{4}, CharLevel: 65, Gates: []string{"守人：LV>64&ENDEV=4"}},
 		Produces: activities.ContractProduces{At: &activities.ContractPlace{Floor: site.floor, Anchor: activities.Point{site.anchor.x, site.anchor.y}}}}
+	if id == mmFourthWalk {
+		p.Title = "MM · 75–78 级 · 达那到四层备用练宠点"
+		p.Purpose = mmRedGate + "在深红洞窟四层（48,4）检查带练收益和战斗风险。不前往首领。"
+		p.Contract.Evidence = "沿用深红洞窟公共道路，止于四层。"
+	}
 	if id == mmFinalWalk {
 		p.Title = "MM · 75–78 级 · 达那到七层练宠点"
 		p.Purpose = mmFinalAdvice
@@ -155,4 +166,13 @@ func (w *World) marefiaFinalBow(e *entity, open []*residentExchangeOffer) *resid
 		}
 	}
 	return nil
+}
+
+func (w *World) mmFourthPrefix(e *entity, d residentTrainingDestination, choice string) bool {
+	if choice != mmFinalWalk || d.program == nil || d.program.ID != mmFourthWalk || d.script == nil ||
+		d.script.TravelBudget != 0 || d.floor != 30004 || !d.script.IncludesFloor(e.floor) {
+		return false
+	}
+	_, _, ok := w.nativeTrainingRouteStep(e, d, -1)
+	return ok
 }
