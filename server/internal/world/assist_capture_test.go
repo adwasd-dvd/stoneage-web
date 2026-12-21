@@ -879,6 +879,10 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 				}
 				nearest = min(nearest, max(abs(e.x-anchor.x), abs(e.y-anchor.y)))
 			}
+			// This geometry probe walks a cleared bridge. The reef test
+			// below exercises the actual guard before crossing.
+			guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
+			guard.sprite = timeManHidden
 			approach, shore, exit := 0, 0, 0
 			for _, step := range route.Steps {
 				if step.Action == activities.RouteWarp && step.To == spot.floor {
@@ -1003,6 +1007,15 @@ func TestResidentTigerReefWalk(t *testing.T) {
 		}
 		w.warpTo(e, spot.floor, warp.ToX, warp.ToY)
 		prepareTigerTraining(w, e)
+		guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
+		pet := w.petAt(e, e.pets.Battle)
+		if pet == nil {
+			t.Error("missing bridge escort")
+			return
+		}
+		pet.Level, pet.VariableAI = 45, 10000
+		prepareNamidaTeam(w, e, pet)
+		challenged := false
 		w.Rules.EncounterRate, e.noenemy = 1, 1
 		clock, now := w.now, w.now()
 		defer func() { w.now = clock }()
@@ -1026,6 +1039,20 @@ func TestResidentTigerReefWalk(t *testing.T) {
 			now = now.Add(300 * time.Millisecond)
 			e.stepTokens = StepBurst
 			w.stepAIResident(e)
+			if e.fight != nil {
+				if challenged || e.fight.room.npc != guard {
+					t.Error("unexpected fight on way to reef")
+					return
+				}
+				challenged = true
+				for n := 0; n < 60 && e.fight != nil; n++ {
+					stepNamidaTrip(w, e)
+				}
+				if e.fight != nil || !guard.hidden() {
+					t.Error("bridge guard not defeated")
+					return
+				}
+			}
 			if r.nextCaptureOpportunity.After(prev) {
 				checks++
 			}
@@ -1038,7 +1065,7 @@ func TestResidentTigerReefWalk(t *testing.T) {
 		if nearest <= 24 {
 			t.Error("entered the 24-tile detour range of the tiger area")
 		}
-		if e.floor != 817 || checks < 2 {
+		if e.floor != 817 || checks < 2 || !challenged {
 			t.Error("incomplete reef approach")
 		}
 	})
