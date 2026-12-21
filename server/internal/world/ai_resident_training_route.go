@@ -175,7 +175,7 @@ func (w *World) takeResidentTrainingTransport(e *entity, route *residentDungeonR
 		}
 		stop, available := w.trainingTransportLanding(stop)
 		if !available || w.trainingTransportTeamBlock(e, stop) != "" || !w.residentTrainingSpotAllowed(e, w.trainingTransportArea(stop)) ||
-			w.residentTrainingRideBlocked(e, stop) {
+			w.residentTrainingTransportBlocked(e, stop) {
 			continue
 		}
 		return w.stepResidentTrainingTransport(e, npc, stop)
@@ -183,7 +183,15 @@ func (w *World) takeResidentTrainingTransport(e *entity, route *residentDungeonR
 	return false
 }
 
+func (w *World) residentTrainingTransportBlocked(e *entity, stop trainingTransportStop) bool {
+	return w.residentWaterTransportBlocked(e, stop) || w.residentTrainingRideBlocked(e, stop)
+}
+
 func (w *World) stepResidentTrainingTransport(e, npc *entity, stop trainingTransportStop) bool {
+	if w.residentWaterTransportBlocked(e, stop) {
+		w.bumpSpotDiag("water_hold:transport")
+		return false
+	}
 	if w.residentTrainingRideBlocked(e, stop) {
 		return false
 	}
@@ -238,7 +246,7 @@ func (w *World) takeResidentNativeTrainingTransport(e *entity) bool {
 				}
 				landing, available := w.trainingTransportLanding(stop)
 				if available && w.trainingTransportTeamBlock(e, landing) == "" &&
-					w.residentTrainingSpotAllowed(e, w.trainingTransportArea(landing)) && !w.residentTrainingRideBlocked(e, landing) {
+					w.residentTrainingSpotAllowed(e, w.trainingTransportArea(landing)) && !w.residentTrainingTransportBlocked(e, landing) {
 					best, destination, direct, bestUtility = nil, landing, true, utility
 					break
 				}
@@ -260,7 +268,7 @@ func (w *World) takeResidentNativeTrainingTransport(e *entity) bool {
 			}
 			landing, available := w.trainingTransportLanding(stop)
 			if available && w.trainingTransportTeamBlock(e, landing) == "" &&
-				w.residentTrainingSpotAllowed(e, w.trainingTransportArea(landing)) && !w.residentTrainingRideBlocked(e, landing) {
+				w.residentTrainingSpotAllowed(e, w.trainingTransportArea(landing)) && !w.residentTrainingTransportBlocked(e, landing) {
 				best, destination, direct, bestUtility = route, landing, false, utility
 				break
 			}
@@ -330,7 +338,7 @@ func (w *World) residentBestTransportLanding(e *entity) (trainingTransportStop, 
 
 func (w *World) residentTrainingFallbackLanding(e *entity, stop trainingTransportStop) (trainingTransportStop, bool) {
 	landing, ok := w.residentEligibleTrainingLanding(e, stop)
-	if !ok || w.residentTrainingRideBlocked(e, landing) {
+	if !ok || w.residentTrainingTransportBlocked(e, landing) {
 		return trainingTransportStop{}, false
 	}
 	area := w.trainingTransportArea(landing)
