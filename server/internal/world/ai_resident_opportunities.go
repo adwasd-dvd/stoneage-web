@@ -11,6 +11,7 @@ import (
 )
 
 const residentForageMinHP = 55
+const residentForageSlots = 2
 const residentScriptStartRadius = 12
 
 // Automatic trials need self-contained instructions. Keep scripts with
@@ -575,7 +576,7 @@ func (s residentDecisionState) livelihoodAdjustment(goal string, readyToTrain bo
 func (w *World) residentForageAvailable(e *entity, hp int) bool {
 	r := e.aiActor.resident
 	if w.game.Battle == nil || w.Rules.EncounterRate <= 0 || r.returning || e.party != nil ||
-		w.freeBagSlots(e) < 2 || hp < residentForageMinHP || r.defeats > 0 || residentHasFreight(e) {
+		w.freeBagSlots(e) < residentForageSlots || hp < residentForageMinHP || r.defeats > 0 || residentHasFreight(e) {
 		return false
 	}
 	c := r.circuit
@@ -713,7 +714,7 @@ func (w *World) stepResidentEmergencyForage(e *entity) bool {
 	c := r.circuit
 	if !w.aiActors.adaptiveTraining || w.game.Battle == nil || w.Rules.EncounterRate <= 0 ||
 		e.char.Level < 30 || e.char.HP < 60 || r.defeats >= 2 || e.party != nil ||
-		r.script != nil || residentHasFreight(e) || !w.strandedResident(e) || w.freeBagSlots(e) < 2 {
+		r.script != nil || residentHasFreight(e) || !w.strandedResident(e) || w.freeBagSlots(e) < residentForageSlots {
 		return false
 	}
 	if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor && e.floor != fishingOutskirts {

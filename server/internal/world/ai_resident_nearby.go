@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"sa/server/internal/data"
 )
 
 type nearbyResidentConversation struct {
@@ -202,7 +200,10 @@ func (w *World) collectResidentLoot(e *entity) bool {
 	}
 	r.nextLootCheck = now.Add(3 * time.Second)
 	var target *entity
-	bestDist, bestValue := 0, 0
+	bestDist := 0
+	var best residentIntakeOffer
+	var room residentIntake
+	checked := false
 	for _, object := range w.floors[e.floor] {
 		if object.ground == nil || object.ground.owner == e.char.ID {
 			continue
@@ -211,12 +212,17 @@ func (w *World) collectResidentLoot(e *entity) bool {
 		if dist > 4 {
 			continue
 		}
-		value := w.residentLootValue(e, object)
+		if !checked {
+			room = w.residentIntakeRoom(e)
+			checked = true
+		}
+		offer := w.residentLootOffer(e, object, room)
+		value := offer.score
 		if value == 0 || target != nil && (dist > bestDist || dist == bestDist &&
-			(value < bestValue || value == bestValue && object.id > target.id)) {
+			(value < best.score || value == best.score && object.id > target.id)) {
 			continue
 		}
-		target, bestDist, bestValue = object, dist, value
+		target, bestDist, best = object, dist, offer
 	}
 	if target == nil {
 		return false
@@ -248,66 +254,26 @@ func (w *World) collectResidentLoot(e *entity) bool {
 		}
 	}
 	e.aiActor.goal = "拾取"
-	w.recordAIProfile(e.aiActor, "拾取", "捡起"+name)
+	w.recordAIProfile(e.aiActor, "拾取", "捡起"+name+" · "+best.use)
 	w.saveAIActor(e)
 	return true
 }
 
-func (w *World) residentLootValue(e, object *entity) int {
-	if object.kind == "gold" && e.char.Gold < maxGold(e.char.Trans) {
-		return 100 + min(object.ground.gold, 100)
-	}
-	if object.kind == "pet" {
+func (w *World) residentLootOffer(e, object *entity, room residentIntake) residentIntakeOffer {
+	switch object.kind {
+	case "gold":
+		if e.char.Gold < maxGold(e.char.Trans) {
+			return residentIntakeOffer{100 + min(object.ground.gold, 100), "补充现金"}
+		}
+	case "pet":
 		pet := object.ground.pet
-		if pet != nil && e.pets.free() >= 0 && !w.shinzoNeedsLastSlot(e) && !w.rescueNeedsLastSlot(e) && w.canCareForPet(e, pet) &&
-			w.canAdoptGroundPet(e, object.ground) &&
-			(e.pets.freeCount() >= 2 || w.residentNeedsReplacementPet(e) || w.residentPetHealPower(pet) > 0) {
-			return 100
+		if pet != nil && w.canCareForPet(e, pet) && w.canAdoptGroundPet(e, object.ground) {
+			return w.residentAdoptionOffer(e, pet, room)
 		}
-		return 0
+	case "item":
+		return w.residentItemIntake(e, object.ground.item, room)
 	}
-	if object.kind != "item" || object.ground.item == nil || residentFullBag(e) || w.reserveAdultRiteBag(e) || w.shinzoClaimPending(e) && w.freeBagSlots(e) == 1 {
-		return 0
-	}
-	item := object.ground.item
-	def := w.itemDef(item)
-	if def == nil || def.DropAtLogout || def.VanishDrop || strings.HasPrefix(def.Name, "*") ||
-		def.Type == data.ItemWares {
-		return 0
-	}
-	if w.residentPetBoxUsable(def) || w.residentPetHealingManual(def) > 0 || residentRedeemableItem(def) ||
-		def.UseFunc == "ITEM_useLearnRideCode" {
-		if w.countItem(e, def.ID) < 2 {
-			return 110
-		}
-		return 0
-	}
-	if isBattleRecovery(def) || isEnergyRecovery(def) {
-		return 90
-	}
-	if reserve := residentSupplyReserve(def); reserve > 0 && w.countItem(e, def.ID) >= reserve {
-		// Leave room for meat, gear and quest rewards when ordinary supplies
-		// are already stocked. A native buyer can justify extra stock.
-		if w.freeBagSlots(e) <= 8 {
-			return 0
-		}
-		for _, shop := range w.floors[e.aiActor.resident.circuit.marketFloor] {
-			if shop.npc != nil && !shop.hidden() && ordinaryAIShop(shop) {
-				if quote, ok := w.npcSellPrice(shop, def); ok && quote > 0 {
-					return 10
-				}
-			}
-		}
-		return 0
-	}
-	if slot := residentGearSlot(e, def, w.residentItemValue); slot >= 0 &&
-		w.residentItemValue(item) > w.residentItemValue(e.inv[slot]) && w.canEquip(e, item, slot) == nil {
-		return 70
-	}
-	if def.Cost > 0 {
-		return 10
-	}
-	return 0
+	return residentIntakeOffer{}
 }
 
 func (w *World) offerResidentCard(player, actor *entity) string {

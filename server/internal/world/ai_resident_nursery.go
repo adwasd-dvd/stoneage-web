@@ -46,8 +46,20 @@ func (w *World) residentWantsBaby(e *entity, temp, sprite int) bool {
 }
 
 func (w *World) residentWantsOrdinaryBaby(e *entity, temp int) bool {
+	return w.residentOrdinaryProspect(e, temp, false)
+}
+
+// Directed hunts can still select a second candidate for a specific job.
+// A casual trial must leave a spare slot and cannot duplicate a species.
+func (w *World) residentOrdinaryProspect(e *entity, temp int, directed bool) bool {
 	if residentHumanDragon(temp) || e.char.Level < 12 {
 		return false
+	}
+	if !directed {
+		room := w.residentIntakeRoom(e)
+		if room.pets < 2 || !w.residentOptionalPetRoom(e, room) {
+			return false
+		}
 	}
 	owned := 0
 	for _, pet := range e.pets.Pets {
@@ -61,7 +73,7 @@ func (w *World) residentWantsOrdinaryBaby(e *entity, temp int) bool {
 			owned++
 		}
 	}
-	return owned == 0 || owned == 1 && e.char.Level >= 25 && e.pets.freeCount() >= 3
+	return owned == 0 || directed && owned == 1 && e.char.Level >= 25 && e.pets.freeCount() >= 3
 }
 
 func (w *World) residentBabyHuntOffer(e *entity, freeSlots int) (aiWaypoint, string) {
@@ -93,7 +105,7 @@ func (w *World) residentBabyHuntTarget(e *entity, freeSlots int) (aiWaypoint, *d
 		area := w.game.Battle.AreaAt(e.floor, spot.x, spot.y)
 		if template == nil || area == nil ||
 			spot.area != 0 && spot.area != area.Index ||
-			!(w.residentWantsBaby(e, spot.temp, template.Image) || w.residentWantsOrdinaryBaby(e, spot.temp)) ||
+			!(w.residentWantsBaby(e, spot.temp, template.Image) || w.residentOrdinaryProspect(e, spot.temp, freeSlots == 1)) ||
 			!w.residentCaptureAreaReady(e, *area) || !w.residentAreaOffersBaby(e, *area, spot.temp) {
 			continue
 		}
