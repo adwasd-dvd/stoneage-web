@@ -6,6 +6,19 @@ import (
 	"sa/server/internal/activities"
 )
 
+// The local rescue cannot start with a full roster. Reserve the storage
+// fee in the quote but never treat that reserve as a free reward slot.
+func needsHeroStorage(e *entity) bool {
+	return isResident(e) && !e.eventDone(63) && e.pets != nil && e.pets.freeCount() == 0
+}
+
+func heroStorageReserve(e *entity, plan activities.Plan) int {
+	if plan.ID == "hero-island-entry" && e.floor == fishingVillage && needsHeroStorage(e) {
+		return petPoolCost(e)
+	}
+	return 0
+}
+
 // The rescue accepts the quest in 5500 but requires a free reward slot
 // on the next leg. Prepare at home only for a selected island departure.
 type rescueStorageTrip struct {

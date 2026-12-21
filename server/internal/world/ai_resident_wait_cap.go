@@ -634,6 +634,19 @@ func (i residentIntent) heroRescueForWait(bid residentBid, floor int, now, fare 
 // a purchase made by this call can bind a ticket to the new ranking.
 func (w *World) dispatchResidentWaitActivity(e *entity, bid residentBid, now time.Time) bool {
 	r := e.aiActor.resident
+	// Wait alternatives normally commit after the first action. Storage
+	// needs the selected quest before its first walk starts. Probe only
+	// from the village, where this step cannot deposit a pet or spend.
+	if bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID && e.floor == fishingVillage && needsHeroStorage(e) {
+		original := r.intent
+		r.intent = residentIntent{Goal: bid.Goal, Ranking: &[13]residentBid{bid}, Until: now.Add(residentWaitAlternativeWindow)}
+		started := w.beginRescueStorage(e, bid)
+		r.intent = original
+		if started {
+			w.commitResidentWaitIntent(e, bid, now)
+			return true
+		}
+	}
 	previous := r.intent.heroFallback
 	rescue := r.intent.heroRescue
 	if !w.runResidentFallback(e, bid) {
