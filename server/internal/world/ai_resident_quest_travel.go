@@ -783,7 +783,8 @@ func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture
 // The gate can finish in the same step that a failed training search would
 // recall the resident. Offer the free local rescue walk before ranking
 // or retrying the completed entry. Only a full roster allows one recheck.
-func (w *World) startPaidIslandRescue(e *entity, fare time.Time) (started, full bool) {
+func (w *World) startPaidIslandRescue(e *entity, rescue *residentHeroRescue) (started, full bool) {
+	fare := rescue.fare
 	r, now := e.aiActor.resident, w.now()
 	program := w.aiActors.activityScripts[heroIslandRescuePlan]
 	if program == nil || program.ID != residentHeroIslandRescueScript.ID || w.aiActors.scripts[program.ID] != program ||
@@ -811,6 +812,11 @@ func (w *World) startPaidIslandRescue(e *entity, fare time.Time) (started, full 
 	}
 	if w.aiActors.activeScriptTrials >= 6 {
 		return false, !e.eventNow(63)
+	}
+	// A late decision can still explain a full-roster recall above,
+	// but a newly open slot must not revive the expired walk.
+	if !rescue.recheckUntil.IsZero() && !now.Before(rescue.recheckUntil) {
+		return false, false
 	}
 	if !w.tryResidentActivityScript(e, program, plan.ID, false) {
 		return false, false

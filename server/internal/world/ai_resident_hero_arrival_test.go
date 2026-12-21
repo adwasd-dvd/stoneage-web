@@ -15,6 +15,7 @@ func TestPaidHeroGate(t *testing.T) {
 		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
 		"island-wait-full:recheck-cancel", "island-wait-full:recheck-hurt", "island-wait-full:recheck-expire",
 		"island-wait-full:recheck-late", "island-wait-full:recheck-reload", "island-wait-full:recheck-fare",
+		"island-wait-full:retry-overdue-held", "island-wait-full:retry-overdue", "island-wait-full:recheck-overdue-free",
 		"island-wait-full:retry-race-free", "island-wait-full:retry-race-full",
 		"island-wait-full:retry", "island-wait-full:retry-held", "island-wait-full:retry-late",
 		"island-wait-full:slot-reload", "island-wait-full:slot-cancel", "island-wait-full:slot-sick",
@@ -172,9 +173,21 @@ func TestPaidHeroGate(t *testing.T) {
 					if onward {
 						limit = 900
 					}
+					overdue := strings.Contains(guard, "overdue")
 					for sec := 0; sec <= limit; sec++ {
 						if sec > 0 {
 							*now = now.Add(time.Second)
+						}
+						// Skip a scheduler turn so the decision arrives 4s after
+						// the occupied first step, beyond the 3.2s recheck.
+						if overdue && gate >= 0 && sec > gate+2 {
+							if sec < gate+6 {
+								continue
+							}
+							if proof := r.intent.heroRescue; proof == nil || !now.After(proof.recheckUntil) {
+								t.Error("expected an overdue recheck")
+								return
+							}
 						}
 						if sec == 28 && mode == "before" || sec == 30 && mode == "boundary" || sec == 60 && mode == "late" {
 							w.aiActors.activeScriptTrials = 5
@@ -509,7 +522,7 @@ func TestPaidHeroGate(t *testing.T) {
 							if mode == "full" && sec-gate == 3 {
 								continue
 							}
-							if sec-gate == 4 && strings.HasPrefix(guard, "recheck-") {
+							if sec-gate >= 4 && strings.HasPrefix(guard, "recheck-") {
 								if r.intent.heroRescue != nil || activity == heroIslandRescuePlan || e.eventNow(63) || !r.nativeRouteFees[heroSlotRecallKey].IsZero() || r.intent.heroFeather != nil {
 									t.Errorf("invalid recheck resumed or recorded a slot failure: %s", guard)
 								}
@@ -660,7 +673,11 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 	t.Helper()
 	r := e.aiActor.resident
 	held := strings.HasSuffix(mode, "held")
-	if sec != 128 || e.floor != w.elderPos(e).Floor {
+	wantRecall := 128
+	if strings.HasPrefix(mode, "retry-overdue") {
+		wantRecall += 2
+	}
+	if sec != wantRecall || e.floor != w.elderPos(e).Floor {
 		t.Error("expected the first full-roster recall")
 		return
 	}
@@ -765,6 +782,9 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		}
 	}
 	t.Logf("retry t=%d cash=%d reserve=%d purchases=%d transfers=%d gates=%d starts=%d accepted=%t", sec, e.char.Gold, reserve, purchases, transfers, gates, starts, e.eventNow(63))
+	if held && now.Before(deadline) {
+		t.Error("observation stopped before the fare cooldown expired")
+	}
 	if held && !low && e.char.Gold != initial-7500 {
 		t.Error("full-roster retry spent money on an alternate route")
 	}

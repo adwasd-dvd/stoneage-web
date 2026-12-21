@@ -371,8 +371,7 @@ func (w *World) stepAIResident(e *entity) {
 	// extend its cooldown. Consume the receipt before any other controller.
 	rescue := r.intent.heroRescue
 	if rescue != nil && (!rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) ||
-		!rescue.recheckUntil.IsZero() && (e.floor != 500 || !w.now().Before(rescue.recheckUntil) ||
-			!w.now().Before(r.intent.Until) || e.eventNow(63))) {
+		!rescue.recheckUntil.IsZero() && (e.floor != 500 || !w.now().Before(r.intent.Until) || e.eventNow(63))) {
 		rescue = nil
 		r.intent.heroRescue = nil
 	}
@@ -823,7 +822,7 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if e.floor == 500 && rescue != nil && rescue.landed && r.intent.Ranking == original {
-			if started, full := w.startPaidIslandRescue(e, rescue.fare); started {
+			if started, full := w.startPaidIslandRescue(e, rescue); started {
 				return
 			} else if full {
 				// Only an otherwise eligible paid arrival may wait. Recheck on
