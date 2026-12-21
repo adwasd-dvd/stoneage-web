@@ -231,6 +231,9 @@ func TestCustomTrainingResidentDispatch(t *testing.T) {
 	w.Do(func() {
 		e := contractTestResident(t, w, fishingVillage, 65, 58)
 		prepareSharedAssistResident(w, e)
+		// Below the backup recruitment and doctor quest thresholds.
+		e.char.Level = 9
+		e.char.HP, e.char.MP = w.maxHPMP(e)
 		e.char.Hometown, e.char.Elder, e.char.Charm, e.char.Gold = 1, -1, 100, 20000
 		e.pets = &petBag{Ride: -1, Battle: -1}
 		p := w.residentLevelOnePet(w.game.Battle.Enemies[1479], e.char.ID)
@@ -240,7 +243,18 @@ func TestCustomTrainingResidentDispatch(t *testing.T) {
 			t.Error("missing practice candidate", p.GetLevel, w.petLoyalty(e, p))
 			return
 		}
-		bid := residentBid{Goal: "pet", Script: trainingCampaignID, practiceGoals: pets}
+		ranked := w.rankResidentActions(e, w.residentDecisionState(e))
+		var bid residentBid
+		for _, option := range ranked {
+			if option.Goal == "pet" && option.Script == trainingCampaignID {
+				bid = option
+				break
+			}
+		}
+		if bid.practiceGoals != pets {
+			t.Error("missing practice bid", ranked[0].Goal, ranked[0].Quest, ranked[0].Rate, ranked[0].Reason)
+			return
+		}
 		other := *p
 		e.pets.Pets[1] = &other
 		if w.runResidentScoredAction(e, bid) {

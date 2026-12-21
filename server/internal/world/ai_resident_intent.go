@@ -1099,11 +1099,15 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	freePractice := trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0
 	var practiceGoals [PetSlots]*Pet
 	fixedPair := freePractice && w.residentPairPractice(e)
-	if freePractice && !fixedPair {
+	// Self-selected practice fills idle time. Do not let personality or
+	// camp bonuses displace a committed or higher-priority quest.
+	const practiceRate = 3.5
+	keepQuest := bestQuest.value >= practiceRate || bestQuestID != "" && bestQuestID == residentSelectedBid(r.intent).Quest
+	if freePractice && !fixedPair && !keepQuest {
 		practiceGoals, _ = w.residentPracticeGoals(e)
 	}
 	if fixedPair || practiceGoals != [PetSlots]*Pet{} {
-		offer := residentChoice{"pet", "到渔村传送点带练当前骑宠和战宠，十胜后再评估", 3.5}
+		offer := residentChoice{"pet", "到渔村传送点带练当前骑宠和战宠，十胜后再评估", practiceRate}
 		if !fixedPair {
 			offer.reason = "从当前等级带练未达标的自养宠物，十胜后再评估"
 		} else if e.char.Level < MaxLevel {
