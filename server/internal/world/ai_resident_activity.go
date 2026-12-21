@@ -1505,6 +1505,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		if w.prepareResidentGuardPets(e) || r.script != nil && r.script.cavePets != nil && !r.script.cavePets.stillTravelling(e) {
 			return true
 		}
+		if w.mmGuardRation(e) {
+			return true
+		}
 		if dreamGuard(n) {
 			if reason := w.dreamGuardRisk(e, n); reason != "" {
 				if w.equipResidentLoot(e) {

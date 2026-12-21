@@ -1351,12 +1351,7 @@ func (w *World) aiBattleCommands(e *entity) {
 	mmHunt := adaptivePvE && protected < 0 && target >= 0 && enemies >= 2 &&
 		p.mmTarget != nil && p.mmBinding.resolve(e) == p.mmTarget && w.petAt(e, ft.pet) == p.mmTarget && w.mmHunterGuard(e, ft)
 	if mmGuard {
-		// Focus a dangerous front-row opponent while the veteran is exposed.
-		for _, foe := range ft.b.F {
-			if foe.Alive() && foe.Enemy() && foe.Slot%battle.SideOffset >= battle.SideOffset/2 && foe.Atk*foe.Atk*ft.b.F[target].HP > ft.b.F[target].Atk*ft.b.F[target].Atk*foe.HP {
-				target = foe.Slot
-			}
-		}
+		target = mmGuardFocus(ft.b, target)
 	}
 	if p.owner != nil && p.tactic == "focus" && p.owner.fight != nil && p.owner.fight.room == ft.room {
 		if cmd := p.owner.fight.cmd; cmd != nil && cmd.Kind == battle.Attack &&

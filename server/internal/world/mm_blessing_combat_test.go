@@ -22,6 +22,18 @@ func TestMMBlessingRecovery(t *testing.T) {
 			if !w.mmBlessingFight(e, ft) {
 				t.Fatal("cave guard not recognized")
 			}
+			e.char.HP, _ = w.maxHPMP(e)
+			e.char.HP = e.char.HP * 84 / 100
+			before := e.char.HP
+			e.inv[11] = w.newItem(g.Items[1501])
+			e.inv[11].QuestReward = true
+			if w.mmGuardRation(e) {
+				t.Error("protected dose")
+			}
+			e.inv[11].QuestReward = false
+			if !w.mmGuardRation(e) || e.inv[11] != nil || e.char.HP >= 0 && e.char.HP <= before {
+				t.Error("did not heal before challenge")
+			}
 			ft.room.pvp = true
 			if w.mmBlessingFight(e, ft) {
 				t.Error("PvP")
@@ -399,4 +411,18 @@ func TestMMFinalPracticeAid(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestMMGuardFocus(t *testing.T) {
+	b := &battle.Battle{}
+	b.F[15] = &battle.Fighter{Slot: 15, HP: 1110, Atk: 536}
+	b.F[16] = &battle.Fighter{Slot: 16, HP: 384, Atk: 224}
+	b.F[11] = &battle.Fighter{Slot: 11, HP: 10, Atk: 700}
+	if mmGuardFocus(b, 15) != 16 {
+		t.Error("switched away from wounded opponent")
+	}
+	b.F[16].HP = 0
+	if mmGuardFocus(b, 15) != 15 {
+		t.Error("retargeted fallen opponent")
+	}
 }

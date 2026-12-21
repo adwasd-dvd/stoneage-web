@@ -61,6 +61,23 @@ func (w *World) mmTravelBottles(e *entity, offer residentSupplyPurchase, budget,
 	return offer
 }
 
+// The general camp order sizes medicine to the pet. One 100 HP
+// ration can fill the last available slot without meeting the 200 HP
+// travel unit. Only quote one complete unit from that same counter.
+func (w *World) mmFourthDose(e *entity, offer residentSupplyPurchase) residentSupplyPurchase {
+	if offer.shop != nil && offer.count == 1 && !residentReservesQuestItem(e, 1501) && w.residentDiscretionaryGold(e)/8 >= 50 {
+		for _, good := range w.npcShopGoods(offer.shop) {
+			d := good.def
+			if d != nil && d.ID == 1501 && good.price == 50 && good.fame <= 0 && !d.DropAtLogout &&
+				d.Field != 1 && isBattleRecovery(d) && argNum(d.Argument, "体", 0) == 200 && (e.char.Trans > 0 || e.char.Level >= d.Level) {
+				offer.good = good
+				return offer
+			}
+		}
+	}
+	return residentSupplyPurchase{}
+}
+
 // After the mining route, each new training site is reached from Dana,
 // whereas every scenery walk still starts in Ford. Price both before
 // spending either. The final qualification uses the live departure logic.
@@ -125,10 +142,11 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		// One open slot is enough for Dana when Ford is already
 		// aboard. The flight frees its slot and mmLandingRoom checks
 		// both supplies again before allowing the actual ticket.
-		if final && needHP && w.kelDoses(e) == 3 && w.freeBagSlots(e) == 2 &&
+		lastDose := final && needHP && w.kelDoses(e) == 3 && w.freeBagSlots(e) == 2 &&
 			w.campaignFordSlot(e) >= 0 && w.campaignDanaSlot(e) < 0 &&
 			m.Alloc == [4]int{50, 50, 50, 50} && !e.aiActor.mmPracticeOnly &&
-			(e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget) {
+			(e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget)
+		if lastDose {
 			reserve = 1
 		}
 		bottles := 4
@@ -154,6 +172,9 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		if supply.shop == nil && w.kelDoses(e) < 6 {
 			supply = w.campSupplyReserve(e, m, reserve)
 			supply.count = min(supply.count, 6-w.kelDoses(e))
+			if lastDose {
+				supply = w.mmFourthDose(e, supply)
+			}
 		}
 	}
 	switch e.floor {

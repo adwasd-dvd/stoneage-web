@@ -535,9 +535,14 @@ func TestMMFourthDose(t *testing.T) {
 				t.Error("missing fourth-dose offer", o.count, w.kelDoses(e), w.freeBagSlots(e))
 				return
 			}
+			dose := w.mmFourthDose(e, o)
+			if dose.shop != o.shop || dose.good.def.ID != 1501 || dose.good.price != 50 || dose.count != 1 {
+				t.Error("short dose at the last slot")
+				return
+			}
 			goal := residentCounter(o.shop)
 			w.placeOnFloor(e, fishingClinic, goal.x, goal.y, 0)
-			if !w.prepareMMIsland(e, m) || w.kelDoses(e) != 4 || w.freeBagSlots(e) != 1 || e.char.Gold != 80000-o.good.price || w.campaignFordSlot(e) < 0 {
+			if !w.prepareMMIsland(e, m) || w.kelDoses(e) != 4 || w.freeBagSlots(e) != 1 || e.char.Gold != 80000-50 || w.campaignFordSlot(e) < 0 {
 				t.Error("failed to preserve the paid leg", w.kelDoses(e), w.freeBagSlots(e), e.char.Gold)
 			}
 		})

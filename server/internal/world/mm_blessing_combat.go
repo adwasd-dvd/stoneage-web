@@ -5,6 +5,38 @@ import (
 	"sa/server/internal/data"
 )
 
+// Charging changes attack from turn to turn. Weight it once, so that
+// a wounded front-row opponent is not repeatedly abandoned mid-fight.
+func mmGuardFocus(b *battle.Battle, target int) int {
+	best := b.F[target]
+	for _, foe := range b.F {
+		if foe.Alive() && foe.Enemy() && foe.Slot%battle.SideOffset >= battle.SideOffset/2 &&
+			foe.Atk*best.HP > best.Atk*foe.HP {
+			best = foe
+		}
+	}
+	return best.Slot
+}
+
+// Use an actual unreserved ration at the guard, after the normal
+// preparation checks. No new purchases or changes to the cave pair.
+func (w *World) mmGuardRation(e *entity) bool {
+	if e.floor != 32010 && e.floor != 32020 || w.aiActors == nil || !w.aiActors.petFirstCampaign ||
+		!residentCampaignProfile(e) || e.aiActor.owner != nil || e.party != nil || e.pets == nil || e.inv == nil ||
+		e.busy() || e.window != nil || e.assistTask != nil || e.aiActor.commission.State == "accepted" {
+		return false
+	}
+	r := e.aiActor.resident
+	p := e.aiActor.mmTarget
+	if r.script == nil || r.script.cavePets == nil || p == nil || p != w.petAt(e, e.pets.Battle) || !r.script.cavePets.stillTravelling(e) {
+		return false
+	}
+	if hp, _ := w.maxHPMP(e); e.char.HP > 0 && e.char.HP*100 < hp*96 {
+		return w.useMMRation(e, nil)
+	}
+	return p.HP > 0 && p.HP*100 < w.petMaxHP(p)*94 && w.useMMRation(e, p)
+}
+
 func (w *World) mmBlessingFight(e *entity, ft *fight) bool {
 	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) || ft.room.npc == nil || ft.room.pvp || len(ft.room.members) != 1 || e.floor != 32010 && e.floor != 32020 {
 		return false
