@@ -613,12 +613,31 @@ func (w *World) tryResidentWaitAlternative(e *entity, c *residentWaitCap, now ti
 	return false
 }
 
+// A wait alternative acts before it becomes the selected intent. Carry only
+// the receipt minted by this call into its new ranking. The old intent, a
+// walk to the counter and a held ticket cannot authorize a free gate retry.
+func (w *World) dispatchResidentWaitActivity(e *entity, bid residentBid, now time.Time) bool {
+	r := e.aiActor.resident
+	previous := r.intent.heroFallback
+	if !w.runResidentFallback(e, bid) {
+		return false
+	}
+	paid := r.intent
+	w.commitResidentWaitIntent(e, bid, now)
+	if receipt := paid.heroFallback; bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID &&
+		receipt != nil && receipt != previous && now.Before(receipt.until) &&
+		paid.heroFeather != nil && paid.paidHeroWalk(r.nativeRouteFees[heroEntryFareKey]) {
+		r.intent.heroFeather = paid.heroFeather
+		r.intent.heroFallback = &residentHeroFallback{ranking: r.intent.Ranking, goal: bid.Goal, until: receipt.until}
+	}
+	return true
+}
+
 func (w *World) startResidentWaitAlternative(e *entity, c *residentWaitCap, now time.Time) bool {
 	for _, bid := range w.residentWaitAlternatives(e) {
-		if !w.runResidentScoredAction(e, bid) {
+		if !w.dispatchResidentWaitActivity(e, bid, now) {
 			continue
 		}
-		w.commitResidentWaitIntent(e, bid, now)
 		c.noAlternative = false
 		name := residentIntentName(bid.Goal)
 		if !slices.Contains(c.alternatives, name) {

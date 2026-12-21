@@ -20,14 +20,20 @@ type residentHeroFallback struct {
 	until   time.Time
 }
 
+type residentHeroRescue struct {
+	fare   time.Time
+	landed bool
+}
+
 type residentIntent struct {
 	// The current selection alone can carry this purchase into a free gate walk.
 	heroFeather   *Item
 	heroFallback  *residentHeroFallback
 	heroDeparture *residentHeroDeparture
 	heroGate      bool
-	heroReload    *time.Time // original fare deadline, free walk only
-	MarketReturn  bool       `json:"marketReturn,omitempty"`
+	heroRescue    *residentHeroRescue // Consumed ticket, one local walk check only. Never saved.
+	heroReload    *time.Time          // original fare deadline, free walk only
+	MarketReturn  bool                `json:"marketReturn,omitempty"`
 	// Retain only a non-spending activity, never old bids or authorizations.
 	AfterCraft string                 `json:"afterCraft,omitempty"`
 	Goal       string                 `json:"goal"`
