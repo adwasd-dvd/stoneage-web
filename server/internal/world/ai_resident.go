@@ -2262,23 +2262,11 @@ func (w *World) residentCanStep(e *entity, x, y int) bool {
 }
 
 func (w *World) residentWalkable(e *entity, x, y int) bool {
-	if !w.aiActors.adaptiveTraining && !residentShopInterior(e) {
-		return w.aiWalkable(e.floor, x, y)
-	}
-	floor := w.game.Floors[e.floor]
-	if floor == nil || !w.game.Tiles.Walkable(floor, x, y) || w.blockedByGround(e.floor, x, y) {
-		return false
-	}
-	if _, warp := w.game.WarpAt(e.floor, x, y); warp {
-		return false
-	}
-	for _, other := range w.floors[e.floor] {
-		if other.x == x && other.y == y && other.kind != "item" && other.kind != "gold" && !other.hidden() && !other.isAIActorPet() &&
-			(other.aiActor == nil || other.aiActor.resident == nil) {
-			return false
-		}
-	}
-	return true
+	return w.residentWalkTile(e, x, y, false)
+}
+
+func (w *World) residentWalkTile(e *entity, x, y int, transit bool) bool {
+	return w.aiWalkTile(e.floor, x, y, transit, w.aiActors.adaptiveTraining || residentShopInterior(e))
 }
 
 func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
@@ -2322,7 +2310,7 @@ func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave fu
 	x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 	wp, warp := w.game.WarpAt(e.floor, x, y)
 	if !w.game.Tiles.ClearStepSides(w.game.Floors[e.floor], e.x, e.y, x, y) ||
-		w.blockedByGround(e.floor, x, y) || (!warp && !w.residentWalkable(e, x, y)) ||
+		w.blockedByGround(e.floor, x, y) || (!warp && !w.residentWalkTile(e, x, y, len(r.path) > 1)) ||
 		(warp && (!goal.reached(x, y) || !w.waypointExit(e, wp, goal))) {
 		r.path = nil
 		return
@@ -2460,7 +2448,8 @@ func (w *World) findAIPathWithin(e *entity, startX, startY int, goal aiWaypoint,
 				continue
 			}
 			if o != e && f.In(o.x, o.y) && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
-				!(sharedResidentPath && o.aiActor != nil && o.aiActor.resident != nil) {
+				!(sharedResidentPath && isResident(o)) &&
+				!(o.passableVillager() && match == nil && !goal.reached(o.x, o.y)) {
 				seen[o.y*f.W+o.x] = mark
 			}
 		}

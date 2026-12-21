@@ -279,7 +279,7 @@ func (w *World) learnedAssistPath(e *entity, goal aiWaypoint) []int {
 				if !arrived || goal.exitFloor == 0 || warp.ToFloor != goal.exitFloor || warp.Free != "" {
 					break
 				}
-			} else if !w.aiWalkable(at.Floor, at.X, at.Y) || arrived && goal.exitFloor != 0 {
+			} else if !w.aiWalkTile(at.Floor, at.X, at.Y, !arrived, false) || arrived && goal.exitFloor != 0 {
 				break
 			}
 			dir, valid := w.assistMoveDirection(step)

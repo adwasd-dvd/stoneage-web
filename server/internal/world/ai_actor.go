@@ -882,7 +882,18 @@ func (w *World) aiCanStep(floor, x, y, nx, ny int) bool {
 	return w.aiWalkable(floor, nx, ny) && w.game.Tiles.ClearStepSides(w.game.Floors[floor], x, y, nx, ny)
 }
 
+// NPC_generateNPC uses the default CHAR_ISOVERED flag. NPC_TownPeopleInit
+// leaves it set for dialogue-only villagers. They can be crossed en route
+// (some mine passages are one tile wide), but keep destinations clear.
+func (e *entity) passableVillager() bool {
+	return e.npc != nil && e.npc.Type == "npcgen_man" && e.npc.Function == "TownPeople"
+}
+
 func (w *World) aiWalkable(floor, x, y int) bool {
+	return w.aiWalkTile(floor, x, y, false, false)
+}
+
+func (w *World) aiWalkTile(floor, x, y int, transit, shareResidents bool) bool {
 	f := w.game.Floors[floor]
 	if f == nil || !w.game.Tiles.Walkable(f, x, y) || w.blockedByGround(floor, x, y) {
 		return false
@@ -891,7 +902,8 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 		return false
 	}
 	for _, o := range w.floors[floor] {
-		if o.x == x && o.y == y && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() {
+		if o.x == x && o.y == y && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
+			!(transit && o.passableVillager()) && !(shareResidents && isResident(o)) {
 			return false
 		}
 	}
