@@ -362,7 +362,13 @@ func (w *World) startAIResident(p *aiActorProfile) {
 	}
 	circuit := p.resident.circuit
 	home := circuit.home
-	w.spawnAIActor(p, &entity{floor: circuit.homeFloor, x: home.x + 2*p.resident.doorOffset, y: home.y}, 2+p.resident.index/4)
+	// A walkable tile can be cut off by furniture and NPCs. For new
+	// residents require a route to their assigned exit before spawning.
+	origin := &entity{floor: circuit.homeFloor, x: home.x + 2*p.resident.doorOffset, y: home.y, aiActor: p}
+	exit := circuit.leaveHome[p.resident.doorOffset]
+	w.spawnAIActorWhere(p, origin, 2+p.resident.index/4, func(x, y int) bool {
+		return len(w.searchAIResidentPath(origin, x, y, exit, 0)) != 0
+	})
 }
 
 func (w *World) stepAIResident(e *entity) {

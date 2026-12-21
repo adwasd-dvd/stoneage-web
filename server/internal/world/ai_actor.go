@@ -804,6 +804,10 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 }
 
 func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *entity {
+	return w.spawnAIActorWhere(p, near, maxRadius, nil)
+}
+
+func (w *World) spawnAIActorWhere(p *aiActorProfile, near *entity, maxRadius int, allowed func(int, int) bool) *entity {
 	id := int(p.char.ID)
 	if p.entity != nil || w.players[id] != nil {
 		return nil
@@ -813,7 +817,8 @@ func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *en
 	for radius := maxRadius; radius >= 1 && !found; radius-- {
 		for dy := -radius; dy <= radius && !found; dy++ {
 			for dx := -radius; dx <= radius; dx++ {
-				if max(abs(dx), abs(dy)) != radius || !w.aiWalkable(near.floor, near.x+dx, near.y+dy) {
+				if max(abs(dx), abs(dy)) != radius || !w.aiWalkable(near.floor, near.x+dx, near.y+dy) ||
+					allowed != nil && !allowed(near.x+dx, near.y+dy) {
 					continue
 				}
 				x, y, found = near.x+dx, near.y+dy, true

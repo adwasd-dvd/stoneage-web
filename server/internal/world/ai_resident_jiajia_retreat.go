@@ -6,9 +6,10 @@ const jiajiaCavernApproachSource = "jiajia-public-cavern-approach"
 
 var residentJiajiaCrystalDoor = aiWaypoint{x: 56, y: 118, exitFloor: 200}
 
-// The last point joins the reviewed Namida return road.
+// Stay on the public exit road west of Jiajia. The northern bend at
+// (540,362) is separated by cliffs. The last point joins the Namida road.
 var residentJiajiaCrystalRoad = [...]aiWaypoint{
-	{x: 540, y: 362}, {x: 510, y: 369}, {x: 480, y: 395}, {x: 450, y: 423}, {x: 431, y: 441},
+	{x: 540, y: 377}, {x: 510, y: 369}, {x: 480, y: 395}, {x: 450, y: 423}, {x: 431, y: 441},
 }
 
 type residentJiajiaCrystalRetreat struct {
