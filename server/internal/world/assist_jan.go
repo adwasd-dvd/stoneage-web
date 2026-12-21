@@ -329,7 +329,19 @@ func (w *World) janExit(e *entity, t *playerAssistTask, x, y, to int) {
 	w.janWalk(e, t, x, y, to, 0)
 }
 
+// A resident may equip the reward on its next trip. Preserve the
+// bag-only delivery check independently of total ownership.
 func (w *World) janPrizes(e *entity) int {
+	total := w.janBagPrizes(e)
+	for _, it := range e.inv[:data.EquipSlots] {
+		if it != nil && it.ID >= 2490 && it.ID <= 2494 {
+			total += it.count()
+		}
+	}
+	return total
+}
+
+func (w *World) janBagPrizes(e *entity) int {
 	total := 0
 	for i := 2490; i <= 2494; i++ {
 		total += w.countItem(e, i)
@@ -529,7 +541,7 @@ func (w *World) stepJan(e *entity, t *playerAssistTask) {
 	if i == janLeader {
 		step.Target.Action = "battle"
 	}
-	prize, flute := w.janPrizes(e), w.countItem(e, 2489)
+	prize, bagPrize, flute := w.janPrizes(e), w.janBagPrizes(e), w.countItem(e, 2489)
 	t.answering = true
 	result := e.captureResidentNPC()
 	defer func() { t.answering = false; e.residentNPC = nil }()
@@ -566,7 +578,7 @@ func (w *World) stepJan(e *entity, t *playerAssistTask) {
 		return
 	}
 	next, _ := w.janProgress(e)
-	if next != p+1 || p == janReward && w.janPrizes(e) != prize+1 {
+	if next != p+1 || p == janReward && (w.janPrizes(e) != prize+1 || w.janBagPrizes(e) != bagPrize+1) {
 		stop("任务未按预期推进，请核对物品和进度")
 		return
 	}
