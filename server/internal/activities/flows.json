@@ -11858,7 +11858,7 @@
       {
         "Phase": "submit", "Title": "回卡坦村交信领取改良斧头",
         "Require": {"Finished": 3, "Active": 5, "Item": 2423},
-        "Target": {"Action": "exchange", "Floor": 1400, "At": [69, 89], "NPC": "sainasu/event/event03_2"}
+        "Target": {"Action": "exchange", "Floor": 1400, "At": [69, 89], "Checkpoints": [[68, 90]], "ExactCheckpoints": true, "NPC": "sainasu/event/event03_2"}
       }
     ]
   },
