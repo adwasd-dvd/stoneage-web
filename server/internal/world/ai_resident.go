@@ -375,6 +375,7 @@ func (w *World) stepAIResident(e *entity) {
 	// extend its cooldown. Consume the receipt before any other controller.
 	rescue := r.intent.heroRescue
 	if rescue != nil && (!rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) ||
+		rescue.gateWait != nil && !rescue.gateWait.valid(e, w.now()) ||
 		!rescue.recheckUntil.IsZero() && (e.floor != 500 || !w.now().Before(r.intent.Until) || e.eventNow(63))) {
 		rescue = nil
 		r.intent.heroRescue = nil
@@ -851,9 +852,16 @@ func (w *World) stepAIResident(e *entity) {
 			now := w.now()
 			if rescue != nil && rescue.landed && rescue.recheckUntil.IsZero() && floor == 500 && e.floor == floor &&
 				r.script == run && run.activityID == "hero-island-entry" && r.intent.Ranking == original &&
-				now.Before(r.nextPetQuest) && now.Before(r.intent.Until) && now.Before(rescue.fare) &&
+				now.Before(r.nextPetQuest) && now.Before(rescue.fare) &&
 				r.intent.heroRescue == nil && r.intent.paidHeroWalk(rescue.fare) && rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) {
-				r.intent.heroRescue = rescue
+				if now.Before(r.intent.Until) {
+					r.intent.heroRescue = rescue
+				} else if r.fundedHeroGate() {
+					if rescue.gateWait == nil {
+						rescue.gateWait = &residentHeroGateWait{run: run, ranking: original, ready: r.nextPetQuest}
+					}
+					r.intent.heroRescue = rescue
+				}
 			}
 			return
 		}
