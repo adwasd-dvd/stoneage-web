@@ -332,7 +332,10 @@ func TestResidentBuysAffordableLv3RecoveryUpgradeOverLv1(t *testing.T) {
 		charMaxHP, _ := w.maxHPMP(e)
 		e.char.HP, e.char.MP = charMaxHP, max(oldMP, mp)
 		oldMP = e.char.MP
-		if !w.residentFieldSpirit(e, charMaxHP, false) || pet.HP-oldPetHP != min(heal, petMaxHP-oldPetHP) || e.char.MP != oldMP-mp {
+		// Field healing varies from 90% to just under 110%, capped at max HP.
+		minHP := min(oldPetHP+heal*9/10, petMaxHP)
+		maxHP := min(oldPetHP+(heal*11-1)/10, petMaxHP)
+		if !w.residentFieldSpirit(e, charMaxHP, false) || pet.HP < minHP || pet.HP > maxHP || e.char.MP != oldMP-mp {
 			t.Fatalf("purchased Lv3 must use its native heal and MP values: magic=%+v heal=%d mp=%d pet=%d->%d MP=%d->%d",
 				magic, heal, mp, oldPetHP, pet.HP, oldMP, e.char.MP)
 		}
