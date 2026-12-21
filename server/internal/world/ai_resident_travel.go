@@ -842,6 +842,11 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 		if guard := bridge.guard(w, e, bridge.point); guard != nil {
 			goal = aiWaypoint{x: bridge.approach[0], y: bridge.approach[1]}
 			if goal.reached(e.x, e.y) {
+				if w.treatNamidaBridgePet(e, guard) {
+					r.nativeKinzoPetTreated = true
+					w.recordAIProfile(e.aiActor, "补给", "在桥北给战宠用药，下一步复查战备")
+					return true
+				}
 				if bridge.challenge(w, e, guard, &r.nativeKinzoAttempted) {
 					w.recordAIProfile(e.aiActor, "赶路", "在桥北挑战"+guard.name)
 					return true
@@ -876,6 +881,24 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 		}
 	}
 	return true
+}
+
+// Spend at most one carried ration per trip, and only if healing the
+// current pet alone could make the challenge safe. The next route action
+// must still pass the normal challenge checks with the actual HP.
+func (w *World) treatNamidaBridgePet(e, guard *entity) bool {
+	r := e.aiActor.resident
+	if r.nativeKinzoAttempted || r.nativeKinzoPetTreated || e.aiActor.owner != nil ||
+		e.party != nil || e.busy() || e.window != nil || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return false
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	if pet.HP*10 >= w.petMaxHP(pet)*9 || !slices.Equal(enemyNo(guard.npc.Arg, 64), kinzoBattle.foes) || !kinzoBattle.validVictory(guard) {
+		return false
+	}
+	at := w.healthyKinzoTeam(e)
+	at.char.HP = e.char.HP
+	return kinzoBattle.ready(w, &at) && w.recoverSceneryTeam(e)
 }
 
 func residentRouteNeedsPet(route *activities.NativeRoute) bool {
@@ -1349,6 +1372,7 @@ func (w *World) startResidentNativeRoute(e *entity, script *activities.NativeRou
 	r.fordeShortcutLoadout = nil
 	r.nativeRouteCaptureStop = false
 	r.nativeKinzoAttempted = false
+	r.nativeKinzoPetTreated = false
 	r.nativeRouteID, r.nativeRouteStep = script.ID, index
 	r.assistTravel = residentAssistTravel{}
 	r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}

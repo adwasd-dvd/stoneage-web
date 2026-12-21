@@ -115,6 +115,7 @@ type aiResident struct {
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
 	nativeKinzoAttempted                         bool
+	nativeKinzoPetTreated                        bool
 	nativeRouteStep, nativeRouteFailures         int
 	nativeRouteRetry                             time.Time
 	airportWaitUntil                             time.Time
