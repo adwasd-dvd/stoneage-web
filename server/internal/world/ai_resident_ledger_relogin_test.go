@@ -53,30 +53,16 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string, fromLanding bool)
 	if len(path) != 8 {
 		t.Fatalf("unexpected route from the original landing: %v", path)
 	}
-	// Enumerate every former two-step shortcut, including villager transit.
+	// Replay the two steps recorded on ba304b533 before #2523. The
+	// first diagonal cannot clear both sides. The detour must obey
+	// the same corner and occupancy checks as any ordinary trip.
 	floor := w.game.Floors[e.floor]
-	shortcuts := 0
-	for _, first := range MOVE {
-		x, y := e.x+first[0], e.y+first[1]
-		if !w.residentWalkTile(e, x, y, true) {
-			continue
-		}
-		for _, second := range MOVE {
-			u, v := x+second[0], y+second[1]
-			if !counter.reached(u, v) || !w.residentWalkable(e, u, v) {
-				continue
-			}
-			a := w.game.Tiles.ClearStepSides(floor, e.x, e.y, x, y)
-			b := w.game.Tiles.ClearStepSides(floor, x, y, u, v)
-			t.Logf("shortcut (%d,%d)->(%d,%d)->(%d,%d) clear sides %t/%t", e.x, e.y, x, y, u, v, a, b)
-			if a && b {
-				t.Fatal("a legal two-step route exists")
-			}
-			shortcuts++
-		}
+	t.Logf("landing %d,%d shop %d,%d path %v old step sides %t/%t target open %t/%t", e.x, e.y, shop.x, shop.y, path, w.game.Tiles.Walkable(floor, 66, 59), w.game.Tiles.Walkable(floor, 65, 60), w.residentWalkTile(e, 66, 60, true), w.residentWalkable(e, 67, 60))
+	if e.x != 65 || e.y != 59 || shop.x != 67 || shop.y != 62 || !counter.reached(67, 60) || w.game.Tiles.ClearStepSides(floor, 65, 59, 66, 60) || w.residentCanStep(e, 66, 60) {
+		t.Error("unexpected historical shortcut")
 	}
-	if shortcuts == 0 {
-		t.Fatal("original shortcut missing")
+	if short := w.searchAIResidentPath(e, e.x, e.y, counter, 7); len(short) != 0 {
+		t.Fatalf("faster legal route %v", short)
 	}
 	x, y := e.x, e.y
 	for i, dir := range path {
