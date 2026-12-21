@@ -44,6 +44,27 @@ func TestResidentOptionalIntake(t *testing.T) {
 		check("confirmed shop", goods, true)
 		fill(8)
 		check("protect working room", goods, false)
+		weapon := item(g.Items[100])
+		check("usable upgrade", weapon, true)
+		held := *weapon.ground.item
+		e.inv[data.ItemSlots-1] = &held
+		check("pending upgrade in bag", weapon, false)
+		fill(8)
+		var medicine *data.ItemDef
+		for id, d := range g.Items {
+			if isBattleRecovery(d) && !residentMeat(d) && !d.DropAtLogout && !d.VanishDrop &&
+				d.Type != data.ItemWares && d.Name != "" && d.Name[0] != '*' && (medicine == nil || id < medicine.ID) {
+				medicine = d
+			}
+		}
+		if medicine == nil {
+			t.Fatal("missing ordinary recovery item")
+		}
+		check("missing medicine", item(medicine), true)
+		for i := range residentRecoveryStockLimit {
+			e.inv[data.ItemSlots-1-i] = w.newItem(medicine)
+		}
+		check("stocked medicine", item(medicine), false)
 		fill(2)
 		r.intent = residentIntent{Goal: "forage", Until: now.Add(time.Minute)}
 		check("two forage slots", meat, false)
@@ -82,6 +103,12 @@ func TestResidentOptionalIntake(t *testing.T) {
 		if w.stepResidentUsefulItems(e) || e.inv[data.ItemSlots-1] != box.ground.item {
 			t.Error("opened held box using a newly committed slot")
 		}
+		*now = now.Add(5 * time.Second)
+		program.Contract.Requires = activities.ContractRequires{Items: []activities.ContractItem{{ID: box.ground.item.ID, Count: 1}}}
+		if w.stepResidentUsefulItems(e) || e.inv[data.ItemSlots-1] != box.ground.item {
+			t.Error("opened a required box before the quest started")
+		}
+		program.Contract.Requires.FreePetSlots = 2
 		e.inv[data.ItemSlots-1] = nil
 		r.intent = residentIntent{}
 		pet := *e.pets.Pets[0]

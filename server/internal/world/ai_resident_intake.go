@@ -57,6 +57,17 @@ func (w *World) residentIntakeRoom(e *entity) residentIntake {
 	return room
 }
 
+// A selected contract can be waiting for its script to start. A pickup
+// made for that contract must not be opened or consumed in the meantime.
+func (room residentIntake) reserves(def *data.ItemDef) bool {
+	for _, need := range room.inputs {
+		if contractItemMatches(def, need) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) residentOptionalPetRoom(e *entity, room residentIntake) bool {
 	return room.pets > 0 && !w.reserveMilestonePetSlot(e) && !w.shinzoNeedsLastSlot(e) && !w.rescueNeedsLastSlot(e)
 }
@@ -134,10 +145,19 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 		return residentIntakeOffer{}
 	}
 	if slot := residentGearSlot(e, def, w.residentItemValue); slot >= 0 {
-		if w.residentItemValue(item) > w.residentItemValue(e.inv[slot]) && w.canEquip(e, item, slot) == nil {
-			return residentIntakeOffer{70, "装备提升"}
+		value := w.residentItemValue(item)
+		if value <= w.residentItemValue(e.inv[slot]) || w.canEquip(e, item, slot) != nil {
+			return residentIntakeOffer{}
 		}
-		return residentIntakeOffer{}
+		// A pending upgrade already in the bag also fills this need.
+		for _, held := range e.inv[data.EquipSlots:] {
+			d := w.itemDef(held)
+			if d != nil && residentGearSlot(e, d, w.residentItemValue) == slot &&
+				!room.reserves(d) && w.residentItemValue(held) >= value && w.canEquip(e, held, slot) == nil {
+				return residentIntakeOffer{}
+			}
+		}
+		return residentIntakeOffer{70, "装备提升"}
 	}
 	// A price in the catalog alone is not a reason to occupy a slot.
 	// Apply the existing eight-slot supply buffer to all resale pickups.
