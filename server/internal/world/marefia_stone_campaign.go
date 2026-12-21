@@ -541,10 +541,12 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 	}
 	budget := w.residentDiscretionaryGold(e) - 7500
 	bottles := 2
+	fire := false
 	offerReserve := 10
 	if m := w.stoneCampaignPet(e); m != nil && e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget {
 		if w.stoneCampaignTarget(e, m).Item == 19627 {
 			bottles = 6
+			fire = true
 		}
 		// A paid field healer converts one bottle into several heals.
 		// Retain room for travel, three drops and the exchange.
@@ -563,16 +565,8 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 	}
 	o := w.energySupplyOffer(e, fishingClinic, budget, 80, offerReserve)
 	if o.shop != nil {
-		// For remote hunts, the next 2000 fare dominates the small premium
-		// for a denser bottle. Leave the quoted fare and ordinary reserves.
-		if bottles > 6 && o.good.def.ID == 1511 && !residentReservesQuestItem(e, 1512) {
-			_, maxMP := w.maxHPMP(e)
-			for _, good := range w.npcShopGoods(o.shop) {
-				if good.def != nil && good.def.ID == 1512 && good.price > 0 && good.price <= 375 && good.fame <= 0 && budget/good.price >= need && maxMP >= 80 && isEnergyRecovery(good.def) && !good.def.DropAtLogout && argNum(good.def.Argument, "气", 0) == 60 && argNum(good.def.Argument, "体", 0) == 0 {
-					o.good = good
-					break
-				}
-			}
+		if bottles > 6 || fire {
+			o = w.mmTravelBottles(e, o, budget, need)
 		}
 		o.count = min(need, budget/o.good.price)
 	}

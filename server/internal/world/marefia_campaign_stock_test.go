@@ -443,3 +443,26 @@ func TestMMDoorRation(t *testing.T) {
 		})
 	})
 }
+
+func TestMMTravelBottles(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			o := w.energySupplyOffer(e, fishingClinic, 1500, 100, 3)
+			if o.shop == nil || o.good.def.ID != 1511 || o.count != 2 {
+				t.Fatal("ordinary two-bottle quote")
+			}
+			gold, free := e.char.Gold, w.freeBagSlots(e)
+			big := w.mmTravelBottles(e, o, 1500, o.count)
+			if big.shop != o.shop || big.count != o.count || big.good.def.ID != 1512 || big.good.price*big.count > 1500 || w.freeBagSlots(e) != free || e.char.Gold != gold {
+				t.Fatal("wrong quote or side effect", big.good.def.ID, big.good.price)
+			}
+			if limited := w.mmTravelBottles(e, o, big.good.price*2-1, o.count); limited.good.def.ID != 1511 {
+				t.Error("short on last bottle")
+			}
+			if empty := w.mmTravelBottles(e, residentSupplyPurchase{}, 1500, 2); empty.shop != nil {
+				t.Error("no quote")
+			}
+		})
+	})
+}

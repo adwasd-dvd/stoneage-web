@@ -39,6 +39,28 @@ func (w *World) campaignDanaSlot(e *entity) int {
 	return w.mmGroupTicket(e, 13047, "1 5106 20 36")
 }
 
+// A larger bottle can prevent an extra paid trip when the hunter cannot
+// carry more doses. Keep the original shop, slot count and entire order
+// within the original budget. Never substitute a reserved or mixed item.
+func (w *World) mmTravelBottles(e *entity, offer residentSupplyPurchase, budget, count int) residentSupplyPurchase {
+	if offer.shop == nil || offer.good.def == nil || offer.good.def.ID != 1511 || count <= 0 || residentReservesQuestItem(e, 1512) {
+		return offer
+	}
+	if _, mp := w.maxHPMP(e); mp < 80 {
+		return offer
+	}
+	for _, good := range w.npcShopGoods(offer.shop) {
+		def := good.def
+		if def != nil && def.ID == 1512 && good.price > 0 && good.price <= 375 &&
+			good.fame <= 0 && budget/good.price >= count && isEnergyRecovery(def) &&
+			!def.DropAtLogout && argNum(def.Argument, "气", 0) == 60 && argNum(def.Argument, "体", 0) == 0 {
+			offer.good = good
+			break
+		}
+	}
+	return offer
+}
+
 // After the mining route, each new training site is reached from Dana,
 // whereas every scenery walk still starts in Ford. Price both before
 // spending either. The final qualification uses the live departure logic.
@@ -108,6 +130,10 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 			supply = w.energySupplyOffer(e, fishingClinic, 1500, mp, keep)
 			if final {
 				supply.count = min(supply.count, bottles-trainingBottles(w, e))
+				if m.Alloc == [4]int{50, 50, 50, 50} && !e.aiActor.mmPracticeOnly &&
+					(e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget) {
+					supply = w.mmTravelBottles(e, supply, 1500, supply.count)
+				}
 			}
 		}
 		if supply.shop == nil && w.kelDoses(e) < 6 {
