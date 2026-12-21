@@ -125,6 +125,12 @@ type residentScriptExperience struct {
 	FailStreak int    `json:",omitempty"`
 }
 
+type residentActivityBlockStreak struct {
+	frame  residentScriptFrame
+	reason string
+	count  int
+}
+
 type residentScriptRun struct {
 	samugir         sceneryTalk
 	cavePets        *petBlessing // live pair only, never a saved exchange authorization
@@ -146,6 +152,9 @@ type residentScriptRun struct {
 	travelQuest                string
 	walkGear                   walkAccessory
 	activityID                 string
+	activityBlock              string
+	heroEntryBlock             residentActivityBlockStreak
+	heroEntryResupplying       bool
 	activityGrace              bool
 	entryFloor                 int
 	observedFloor              int
@@ -382,6 +391,50 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run.arrival != nil && e.fight == nil && run.arrival.done(w, e, run) {
 		return w.stepArrival(e, run)
 	}
+	if run.activityID == "hero-island-entry" && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) {
+		onPublicRoute := e.floor == fishingVillage || e.floor == fishingOutskirts
+		if r.returning && onPublicRoute && !run.heroEntryResupplying {
+			if plan, ok := playerAssistPlan("quest:" + run.activityID); ok {
+				step, _ := w.nativeActivityStep(e, plan)
+				_, run.heroEntryResupplying = w.residentHeroEntryWalk(e, plan, step, false)
+			}
+		}
+		if run.heroEntryResupplying && !now.Before(run.expires) {
+			return w.expireResidentScript(e, run)
+		}
+		if r.returning && run.heroEntryResupplying {
+			run.heroEntryBlock = residentActivityBlockStreak{}
+			// The shared clinic script cannot claim a resident whose entry
+			// script is paused here. Visit the same nurse in this script,
+			// then let the normal return scheduler finish resting at home.
+			c := r.circuit
+			if !r.clinicVisited && w.residentReturnNeedsClinic(e) {
+				switch e.floor {
+				case c.villageFloor:
+					w.walkAIResident(e, c.enterClinic[r.doorOffset])
+					return true
+				case c.clinicFloor:
+					if !c.nurse.reached(e.x, e.y) {
+						w.walkAIResident(e, c.nurse)
+						return true
+					}
+					w.residentClinic(e)
+					r.clinicVisited = true // one attempt per trip
+					return true
+				}
+			}
+			return false
+		}
+		if run.heroEntryResupplying {
+			if e.floor == r.circuit.homeFloor || e.floor == r.circuit.clinicFloor || e.floor == r.circuit.marketFloor {
+				return false
+			}
+			run.heroEntryResupplying = false
+			if onPublicRoute {
+				run.observedFloor = e.floor
+			}
+		}
+	}
 	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
 		if run.pendingFreightPickup(e) {
 			why := "组队中，暂不揽货"
@@ -441,41 +494,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		return true
 	}
 	if !now.Before(run.expires) {
-		if w.resolveResidentActivityDeadline(e, run) {
-			return r.script != nil
-		}
-		if w.suspendExpiredTransport(e, run) {
-			return true // yield this turn without starting another activity
-		}
-		if !run.occupiedSince.IsZero() {
-			run.occupiedPaused = true
-			w.finishResidentScript(e, "途经点有玩家停留，本次带路时段结束", false)
-			return true
-		}
-		outcome := w.observeResidentScriptOutcome(e)
-		useful := outcome.QuestChanged
-		if run.activityID == "" {
-			useful = useful || len(outcome.Pets) > 0 || len(outcome.ItemIDs) > 0 ||
-				outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
-		}
-		if run.entryID == residentHeroIslandEntryScript.ID {
-			useful = w.residentReachedHeroIsland(e, run)
-		}
-		if run.entryID == residentForageScript.ID {
-			useful = outcome.Gold > 0
-		}
-		if residentFreightProgram(run.entryID) {
-			useful = run.freightResult != nil && *run.freightResult > 0
-		}
-		if run.entryID == residentCaptureScript.ID {
-			useful = run.huntCaught
-		}
-		w.rememberResidentScriptOutcome(e, useful)
-		if useful {
-			w.publishResidentAssistRoute(e, run, false)
-		}
-		w.finishResidentScript(e, "本次脚本时段结束 · "+w.residentScriptOutcomeText(outcome), false)
-		return false
+		return w.expireResidentScript(e, run)
 	}
 	p.goal = fmt.Sprintf("%s · 脚本第 %d 行", run.script.Title, run.script.Line(run.pc))
 	if now.Before(run.retry) {
@@ -774,6 +793,44 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 func (w *World) residentReachedHeroIsland(e *entity, run *residentScriptRun) bool {
 	plan, ok := playerAssistPlan("quest:hero-island-entry")
 	return ok && e.floor != run.entryFloor && plan.CompletionFloor > 0 && w.nativeActivityComplete(e, plan)
+}
+
+func (w *World) expireResidentScript(e *entity, run *residentScriptRun) bool {
+	if w.resolveResidentActivityDeadline(e, run) {
+		return e.aiActor.resident.script != nil
+	}
+	if w.suspendExpiredTransport(e, run) {
+		return true // yield this turn without starting another activity
+	}
+	if !run.occupiedSince.IsZero() {
+		run.occupiedPaused = true
+		w.finishResidentScript(e, "途经点有玩家停留，本次带路时段结束", false)
+		return true
+	}
+	outcome := w.observeResidentScriptOutcome(e)
+	useful := outcome.QuestChanged
+	if run.activityID == "" {
+		useful = useful || len(outcome.Pets) > 0 || len(outcome.ItemIDs) > 0 ||
+			outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
+	}
+	if run.entryID == residentHeroIslandEntryScript.ID {
+		useful = w.residentReachedHeroIsland(e, run)
+	}
+	if run.entryID == residentForageScript.ID {
+		useful = outcome.Gold > 0
+	}
+	if residentFreightProgram(run.entryID) {
+		useful = run.freightResult != nil && *run.freightResult > 0
+	}
+	if run.entryID == residentCaptureScript.ID {
+		useful = run.huntCaught
+	}
+	w.rememberResidentScriptOutcome(e, useful)
+	if useful {
+		w.publishResidentAssistRoute(e, run, false)
+	}
+	w.finishResidentScript(e, "本次脚本时段结束 · "+w.residentScriptOutcomeText(outcome), false)
+	return false
 }
 
 func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
