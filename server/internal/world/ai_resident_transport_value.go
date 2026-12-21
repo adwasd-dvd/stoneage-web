@@ -82,6 +82,13 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 		if plan.ID == foobaPlan && step.Phase == "accept" && p.StartFeather == 3300 && w.residentQuestFeatherCount(e, "feather:3300") < 2 {
 			continue
 		}
+		// The flight and its destination have different ledger keys. A
+		// reachable landing must not bypass a hold on the actual quest.
+		// Use the real resident for the holds, not the projected position.
+		if p.StartFeather > 0 && (w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[plan.ID]) ||
+			w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID})) {
+			continue
+		}
 		if p.StartFeather == 0 && !w.walkQuestReady(&after, plan, step) {
 			continue
 		}
