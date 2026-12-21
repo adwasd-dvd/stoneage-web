@@ -36,7 +36,7 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 	if dir == "" {
 		t.Skip("set the shipped client directory")
 	}
-	testClientTransportAndDayPhase(t, dir)
+	testClientTransportAndDayPhase(t, dir, false)
 }
 
 func TestClientOnDemandAssets(t *testing.T) {
@@ -130,7 +130,7 @@ assert.equal(assets.pending, 0);
 	}
 }
 
-func testClientTransportAndDayPhase(t *testing.T, dir string) {
+func testClientTransportAndDayPhase(t *testing.T, dir string, generated bool) {
 	t.Helper()
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
@@ -154,11 +154,44 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		}
 		version = revision[1]
 	}
+	// Source builds already have the overlay and retain their build stamp.
+	overlayVersion := version
+	if generated {
+		overlayVersion = string(original[1])
+	}
+	// Follow all UI importers, including otherwise unpatched screens.
+	paths, err := filepath.Glob(filepath.Join(dir, "dist", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "./ui.js?") {
+			continue
+		}
+		r := httptest.NewRecorder()
+		module := filepath.Base(path)
+		if module == "field.js" {
+			module = "field-upstream.js" // field.js serves the compatibility wrapper.
+		}
+		handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+module, nil))
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "./ui.js?v="+overlayVersion+`"`) {
+			t.Errorf("%s does not share main's UI module", filepath.Base(path))
+		}
+	}
 	for path, want := range map[string][]string{
 		"/dist/petshop.js":    {`if (esc) { if (this.canned) send("-1"); this.close(); return; }`},
-		"/dist/main.js":       {"petshop.js?v=" + version, `app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
-		"/dist/menus.js":      {"pets.js?v=" + version, "host.petState(s, st)", "host.petRide(s)"},
+		"/dist/main.js":       {"petshop.js?v=" + version, `app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version, "ui.js?v=" + overlayVersion, "assets.js?v=" + version, "renderer.js?v=" + version, "ui.drawModalLayer(drawModal)", "map.rects = this.menus.rects", "map.boxes.push("},
+		"/dist/menus.js":      {"pets.js?v=" + version, "host.petState(s, st)", "host.petRide(s)", "trade.js?v=" + overlayVersion, "items.js?v=" + version},
 		"/dist/pets.js":       {"this.open = true; this.page = 0;", "this.host.setState(", "x: 280"},
+		"/dist/items.js":      {"ui.dragImage(h.image)"},
+		"/dist/renderer.js":   {"this.dragCache = { quad:"},
+		"/dist/assets.js":     {"this.renderer.dragIcon(q)"},
+		"/dist/ui.js":         {"clipOutside(ctx, map.rects)", "this.assets.dragIcon(q)"},
+		"/dist/trade.js":      {"const bg = ui.quads[first]"},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,
@@ -175,6 +208,9 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 				t.Errorf("GET %s: obsolete pet panel code %q", path, obsolete)
 			}
 		}
+		if path == "/dist/ui.js" && !regexp.MustCompile(`drawModalLayer\(draw\s*\)`).Match(res.Body.Bytes()) {
+			t.Error("missing modal layer method")
+		}
 		for _, snippet := range want {
 			if !strings.Contains(res.Body.String(), snippet) {
 				t.Errorf("GET %s: missing %q", path, snippet)
@@ -182,6 +218,55 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		}
 	}
 }
+
+func TestClientOverlayFallsBackTogether(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	files := fstest.MapFS{}
+	for _, name := range []string{"main", "items", "assets", "ui", "renderer", "trade", "screens"} {
+		path := "dist/" + name + ".js"
+		data, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[path] = &fstest.MapFile{Data: data}
+	}
+	// A changed trade window must not leave main or items calling new UI methods.
+	files["dist/trade.js"].Data = []byte("export class TradeWindow {}")
+	h := clientFieldCompatibility(http.FileServerFS(files), files)
+	for name, want := range map[string]string{
+		"main": "\n  drawModal();", "items": "ui.image(h.image, ui.mouse.x, ui.mouse.y);",
+		"trade": "export class TradeWindow {}",
+	} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
+		if name == "main" && !strings.Contains(r.Body.String(), "./ui.js?v=mw9rd6qz") {
+			t.Error("fallback split UI module")
+		}
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), want) {
+			t.Errorf("%s: missing original %q", name, want)
+		}
+	}
+	// Even if the overlay fails, existing on-demand asset patches must survive.
+	for name, want := range map[string]string{"assets": "this.lazy = ", "renderer": "fetch(url, {signal})"} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), want) || strings.Contains(r.Body.String(), "dragIcon(") {
+			t.Errorf("%s: fallback lost asset compatibility or retained drag code", name)
+		}
+	}
+	for _, name := range []string{"ui", "screens"} {
+		path := "dist/" + name + ".js"
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/"+path, nil))
+		if r.Code != http.StatusOK || r.Body.String() != string(files[path].Data) {
+			t.Errorf("%s: partially applied overlay", name)
+		}
+	}
+}
+
 func TestClientAssistControllerAndBattlePolicy(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_CLIENT")
 	if dir == "" {
@@ -199,7 +284,7 @@ func testClientAssistBattlePolicy(t *testing.T, dir string) {
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
 	temporary := t.TempDir()
-	for _, name := range []string{"assist", "assist_help", "aismart", "main", "battle", "battle_recovery"} {
+	for _, name := range []string{"assist", "assist_help", "aismart", "main", "battle", "battle_recovery", "ui", "assets", "renderer", "trade", "items"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
 		if res.Code != http.StatusOK {

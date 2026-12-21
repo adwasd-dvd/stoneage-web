@@ -57,7 +57,7 @@ func TestClientProfessionNewBuildSeams(t *testing.T) {
 	}
 	t.Run("generated", func(t *testing.T) { testClientProfessionBattleSeams(t, dir) })
 	t.Run("generated battle assist", func(t *testing.T) {
-		testClientTransportAndDayPhase(t, dir)
+		testClientTransportAndDayPhase(t, dir, true)
 		testClientAssistBattlePolicy(t, dir)
 	})
 	t.Run("mixed-party battle handoff", func(t *testing.T) {

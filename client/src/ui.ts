@@ -57,7 +57,17 @@ export class Mouse {
   }
 }
 
+class OverlayLayer {
+  pics: Pic[] = [];
+  texts: Text[] = [];
+  boxes: Box[] = [];
+  rects: [number, number, number, number][] = [];
+}
+
 export class Ui {
+  drag: Pic | null = null;
+  mapLayer = new OverlayLayer();
+  modalLayer = new OverlayLayer();
   quads: Quad[] = [];
   texts: Text[] = [];
   boxes: Box[] = [];
@@ -81,10 +91,28 @@ export class Ui {
     this.mouse = mouse;
   }
 
+  // 模态窗口在菜单之后才画。只取本次新增的底图和按钮，不用挡点击的全屏热区。
+  drawModalLayer(draw: () => void) {
+    const first = this.quads.length;
+    const texts = this.texts.length, boxes = this.boxes.length, pics = this.pics.length;
+    draw();
+    const modal = this.modalLayer;
+    if (texts < this.texts.length) modal.texts = this.texts.splice(texts);
+    if (boxes < this.boxes.length) modal.boxes = this.boxes.splice(boxes);
+    if (pics < this.pics.length) modal.pics = this.pics.splice(pics);
+    for (let i = first; i < this.quads.length; i++) {
+      const { x, y, w, h } = this.quads[i];
+      modal.rects.push([x, y, x + w, y + h]);
+    }
+  }
+
   begin() {
     // 点击按按下那一刻的鼠标位置、对照上一帧的热区判定（鼠标移过去立刻按下，也不能漏掉）
     if (this.mouse.clicked) this.hot = this.hitAt(this.mouse.x, this.mouse.y);
     this.clickHot = this.mouse.clicked ? this.hot : "";
+    this.drag = null;
+    this.mapLayer = new OverlayLayer();
+    this.modalLayer = new OverlayLayer();
     this.quads = []; this.texts = []; this.boxes = []; this.hits = []; this.pics = [];
     this.bottomLine = "";
     this.bottomTint = null;
@@ -140,6 +168,15 @@ export class Ui {
       return on;
     }
     return false;
+  }
+
+  // DISP_PRIO_DRAG：不登记热区，单独留到模态文字之后、CSS 光标之前。
+  dragImage(num: number) {
+    const start = this.quads.length;
+    this.image(num, this.mouse.x, this.mouse.y);
+    if (this.quads.length === start) return;
+    const q = this.quads.pop()!;
+    this.drag = { canvas: this.assets.dragIcon(q), x: q.x, y: q.y };
   }
 
   /** 原版的按钮：图本身就是热区，按下时可换一张"按下"图 */
@@ -261,6 +298,35 @@ export function fitOverlay(canvas: HTMLCanvasElement, ctx: CanvasRenderingContex
  * 这里改成一圈贴着字的深色描边（四周一样粗），字形不偏、浅色地面上也清楚 */
 export function drawOverlay(ctx: CanvasRenderingContext2D, ui: Ui) {
   ctx.imageSmoothingEnabled = false;
+  const map = ui.mapLayer, modal = ui.modalLayer;
+  // WebGL 已经画好所有底图。模态遮挡地图与面板，普通窗口只遮挡地图。
+  if (modal.rects.length) {
+    ctx.save();
+    clipOutside(ctx, modal.rects);
+  }
+  if (map.texts.length || map.boxes.length) {
+    ctx.save();
+    clipOutside(ctx, map.rects);
+    drawLayer(ctx, map);
+    ctx.restore();
+  }
+  drawLayer(ctx, ui);
+  if (modal.rects.length) ctx.restore();
+  drawLayer(ctx, modal);
+  if (ui.drag) ctx.drawImage(ui.drag.canvas, ui.drag.x, ui.drag.y);
+}
+
+function clipOutside(ctx: CanvasRenderingContext2D, rects: OverlayLayer["rects"]) {
+  // 逐个取交集，避免重叠窗口在同一条奇偶路径中抵消。
+  for (const [x1, y1, x2, y2] of rects) {
+    const path = new Path2D();
+    path.rect(0, 0, 800, 600);
+    path.rect(x1, y1, x2 - x1, y2 - y1);
+    ctx.clip(path, "evenodd");
+  }
+}
+
+function drawLayer(ctx: CanvasRenderingContext2D, ui: Pick<Ui, "pics" | "boxes" | "texts">) {
   for (const p of ui.pics) ctx.drawImage(p.canvas, p.x, p.y);
   for (const b of ui.boxes) {
     if (b.fill) { ctx.fillStyle = b.color; ctx.fillRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); }
