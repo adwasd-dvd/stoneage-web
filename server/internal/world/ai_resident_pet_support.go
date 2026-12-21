@@ -100,9 +100,10 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 	if w.feedResidentMarefia(e) {
 		return true
 	}
+	room := w.residentIntakeRoom(e)
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.itemDef(e.inv[slot])
-		if def == nil || e.inv[slot].QuestReward {
+		if def == nil || e.inv[slot].QuestReward || room.reserves(def) {
 			continue
 		}
 		if residentRedeemableItem(def) {
@@ -117,7 +118,7 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 				return true
 			}
 		}
-		if e.pets.free() >= 0 && !w.reserveMilestonePetSlot(e) && w.residentPetBoxUsable(def) && !w.shinzoNeedsLastSlot(e) && !w.rescueNeedsLastSlot(e) {
+		if w.residentPetBoxUsable(def) && w.residentOptionalPetRoom(e, room) {
 			w.mysteriousGift(e, slot, def)
 			e.aiActor.goal = "打开宠物盒"
 			return true
