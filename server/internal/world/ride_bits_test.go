@@ -121,7 +121,7 @@ func TestRideLicenceAniduoIndependent(t *testing.T) {
 	if bag < 0 {
 		t.Fatal("骑乘书没进背包")
 	}
-	w.ItemUse(id, bag, -1)
+	w.ItemUse(id, bag, 0)
 	w.Do(func() {
 		e := w.players[id]
 		if e.pets.Licence != [3]uint32{1 << 12, 1, 1 << (bit % 32)} {
