@@ -1274,6 +1274,8 @@ func (w *World) stepGateSale(e *entity) bool {
 						t.proceeds += e.char.Gold - before
 						if e.char.Gold <= before {
 							r.gateSaleStopped = true
+						} else if t.direct != nil && b != nil && e.char.Gold >= b.NeedGold && e.char.Gold > t.balance {
+							b.Filler.Frame.Resumable = true
 						}
 					} else {
 						w.noteHuntFunding(e, b, before, false)
@@ -1443,6 +1445,11 @@ func (w *World) resumeGateForage(e *entity) bool {
 		}
 		if w.returnGateCatch(e) {
 			return true
+		}
+		if t := r.gateBatch; t != nil && t.direct != nil {
+			r.gateForageUntil = time.Time{}
+			r.gateFare, r.gateBatch = nil, nil
+			return false
 		}
 		fromHome := e.floor == fishingCircuit.homeFloor && r.gateFare != nil
 		if (fromHome || e.floor == fishingVillage || e.floor == fishingOutskirts) && (!w.fixedResidentLeveling(e) || w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false)) && w.forageResidentMeat(e) {

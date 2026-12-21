@@ -49,6 +49,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	fareSale        bool // One selected market walk, never a general or persisted sale order.
 	marefiaCost     int
 	bagOnly         bool         // A training bag remedy never authorizes selling pets or opening a stall.
 	questSeconds    int          // World-only estimate for the selected native quest.

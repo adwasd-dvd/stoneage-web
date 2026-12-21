@@ -179,6 +179,7 @@ type aiActorSave struct {
 	QuarryPaidRoute    string                              `json:"aiQuarryPaidRoute,omitempty"`
 	GenouTrip          *residentGenouTrip                  `json:"aiGenouTrip,omitempty"`
 	HeroDeparture      *residentHeroDeparture              `json:"aiHeroDeparture,omitempty"`
+	HeroSaleExit       bool                                `json:"aiHeroSaleExit,omitempty"`
 	HeroGateUntil      *time.Time                          `json:"aiHeroGateUntil,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
@@ -489,6 +490,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.defeats = state.Defeats
 				p.resident.clinicVisited, p.resident.alternateSpot = state.ClinicVisited, state.AlternateSpot
 				p.resident.workLedger = state.WorkLedger
+				p.resident.heroSaleExit = state.HeroSaleExit
 			}
 		} else if imported {
 			return fmt.Errorf("merged resident has no save: %s", key)
@@ -733,7 +735,10 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// retain the order but lose that pointer. Save the ledger (including
 		// its deadline) and let it revalidate before issuing another order.
 		// Pet exchanges likewise require live pet identities after a warp.
-		// Bag-only sales must be replanned after login, never restored as open market orders.
+		// Restricted sales must not become open market orders on login.
+		// Inside the shop remember only the walk out, including a second reload.
+		r := p.resident
+		state.HeroSaleExit = r.circuit != nil && c.Floor == r.circuit.marketFloor && (r.heroSaleExit || r.gateBatch != nil && r.gateBatch.direct != nil)
 		intent := p.resident.intent
 		// A cold load cannot restore the wait that owns a rejected walk.
 		// Replan instead of replaying its single bid until the old deadline.
@@ -759,7 +764,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 				w.now().Before(a.Until) && !w.now().Before(p.resident.nextPetQuest) && !w.now().Before(p.resident.nativeRouteFees[genouDeathHoldKey]) {
 				state.GenouTrip = a
 			}
-		} else if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
+		} else if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && !selected.fareSale && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
 		} else if p.resident.returning && intent.MarketReturn && ordinaryMarketTrip(intent) {
 			// Preserve only the purpose of the trip. Never replay an expired bid.
