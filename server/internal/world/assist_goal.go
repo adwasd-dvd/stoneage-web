@@ -28,6 +28,7 @@ const assistReasonGoalLimit assistTaskReason = "goal_limit"
 // withdrawal or a captured pet levelling up does not change capture progress.
 type assistGoalRun struct {
 	cond       activities.GoalCondition
+	trainee    *Pet      // This run trains an individual, not whoever occupies the slot.
 	armed      bool      // reached the encounter area; the gold limit runs
 	startedAt  time.Time // when the current round of the time limit began
 	pausedAt   time.Time // set while the task is paused, to leave the pause out
@@ -38,7 +39,11 @@ type assistGoalRun struct {
 }
 
 func (w *World) newAssistGoal(e *entity, cond activities.GoalCondition) *assistGoalRun {
-	return &assistGoalRun{cond: cond, startedAt: w.now(), startLevel: e.char.Level}
+	g := &assistGoalRun{cond: cond, startedAt: w.now(), startLevel: e.char.Level}
+	if cond.PetLevel > 0 || cond.PetBelowChar != 0 {
+		g.trainee = w.petAt(e, e.pets.Battle)
+	}
+	return g
 }
 
 // assistGoalBudget is the gold the running goal segment may still spend, and
@@ -137,7 +142,7 @@ func (w *World) assistGoalStartBlock(e *entity, d residentTrainingDestination, g
 			return assistReasonAction, "宠物栏已满，请先空出一格再抓宠"
 		}
 	}
-	if g.PetTarget(e.char.Level) > 0 && w.petAt(e, e.pets.Battle) == nil {
+	if (g.PetLevel > 0 || g.PetBelowChar != 0) && w.petAt(e, e.pets.Battle) == nil {
 		return assistReasonPetRequired, "练宠目标需要一只出战宠物"
 	}
 	return "", ""
@@ -176,7 +181,7 @@ func (w *World) assistGoalMet(e *entity, g *assistGoalRun) bool {
 		return false
 	}
 	if target := c.PetTarget(e.char.Level); target > 0 {
-		if pet := w.petAt(e, e.pets.Battle); pet == nil || pet.Level < target {
+		if pet := w.petAt(e, e.pets.Battle); pet == nil || pet != g.trainee || pet.Level < target {
 			return false
 		}
 	}
@@ -198,7 +203,7 @@ func (w *World) assistGoalProgress(e *entity, g *assistGoalRun) string {
 		text += fmt.Sprintf("已捕获 Lv.1 %s %d/%d", c.Catch.Name, g.caught, c.Catch.Need())
 	case c.PetTarget(e.char.Level) > 0:
 		level := 0
-		if pet := w.petAt(e, e.pets.Battle); pet != nil {
+		if pet := g.trainee; pet != nil {
 			level = pet.Level
 		}
 		text += fmt.Sprintf("出战宠物 %d/%d 级", level, c.PetTarget(e.char.Level))

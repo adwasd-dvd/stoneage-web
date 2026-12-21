@@ -522,7 +522,11 @@ func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *player
 		return false
 	}
 	r := e.aiActor.resident
-	if task != nil && (e.soloTraining() == nil || r.sharedAssist == nil || r.sharedAssist.task != task || e.aiActor.owner != nil) {
+	// A paused native training step may use the same non-destructive
+	// consolidation as a campaign. Never apply it to a crafting order.
+	bagPause := task != nil && task.state == "paused" && task.reason == assistReasonBagFull &&
+		task.resume.bag == target && target > 0 && meatID == 0 && task.training != nil && task.training.destination.craft == nil
+	if task != nil && (!bagPause && e.soloTraining() == nil || r.sharedAssist == nil || r.sharedAssist.task != task || e.aiActor.owner != nil) {
 		return false
 	}
 	if r.script != nil || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||

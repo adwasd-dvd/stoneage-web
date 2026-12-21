@@ -521,6 +521,9 @@ type gapFollowUp struct {
 // The order must be the one the panel showed and the player confirmed (the
 // items, counts and total), and it never spends more than that total.
 func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing []scriptShortfall, pet *activities.ContractPet, after gapFollowUp) (*playerAssistTask, string) {
+	if t := after.resume; t != nil && (e.assistTask != t || t.state != "paused" || t.gap == nil || w.gapLineupChanged(e, t)) {
+		return nil, "原任务或阵容已变化，请核对后再补给"
+	}
 	if !w.rebirthFillAllowed(e, after.resume) {
 		return nil, "转生出发条件已变化，请继续原任务重新检查"
 	}
@@ -567,9 +570,17 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 		s := *task.gap
 		if have := w.contractItemCount(e, s.Item); have >= s.Need {
 			task.gap, task.gapView = nil, gapView{}
+			task.resume = assistResumeCondition{}
 			if to := after.returnTo; to != nil && *to != (assistRoutePoint{e.floor, e.x, e.y}) {
 				task.reason = assistReasonPath
 				task.sendStatus(e, "paused", "补给已齐，请回到原步骤的位置后继续："+reason, true)
+				return
+			}
+			// An item arriving while the child is cancelled is not permission
+			// to restart its parent. Never infer consent from inventory alone.
+			if state != "done" || w.gapLineupChanged(e, task) || e.busy() || e.window != nil || e.isFollower() || w.battleScreenOpen(e) {
+				task.reason = assistReasonAction
+				task.sendStatus(e, "paused", "物品已齐，补给中断或阵容、交互状态有变化，请核对后手动继续", true)
 				return
 			}
 			w.resumePlayerAssistTask(e, task, "已补齐「"+w.contractItemName(s.Item)+"」，继续")
@@ -649,9 +660,17 @@ func (w *World) pausePlayerAssistForItem(e *entity, item activities.ContractItem
 	w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, task.detail)
 }
 
+func (w *World) gapLineupChanged(e *entity, t *playerAssistTask) bool {
+	return t.gapLineup != nil && *t.gapLineup != w.selectedTrainingPair(e)
+}
+
 // fillPausedGap answers the pause's fill offer: the confirmed order runs,
 // and the task continues after it.
 func (w *World) fillPausedGap(e *entity, task *playerAssistTask, command proto.AssistTaskControl) {
+	if w.gapLineupChanged(e, task) {
+		task.sendStatus(e, "paused", "补给前阵容已变化，请恢复原战宠和骑宠后再补齐", true)
+		return
+	}
 	s := *task.gap
 	s.Have = w.contractItemCount(e, s.Item)
 	if s.Have >= s.Need {
