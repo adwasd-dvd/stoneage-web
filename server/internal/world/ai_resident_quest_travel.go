@@ -494,6 +494,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 					r.intent.heroFeather = ticket
 					if fallback != nil {
 						fallback.until = until
+					} else if res := selected.fundedDispatch; res != nil && res.ticketPaid && res.paidFeatherID == ticket.ID &&
+						res.Deadline.Equal(r.intent.Until) && !w.now().Add(2*residentStepGap).Before(res.Deadline) && w.validSupplyResume(e, res) {
+						r.intent.heroTakeoff = &residentHeroTakeoff{
+							res: res, ticket: ticket, program: w.aiActors.activityScripts[plan.ID],
+							deadline: res.Deadline, fare: until,
+						}
 					}
 				}
 			}
@@ -806,6 +812,36 @@ func (intent residentIntent) paidHeroWalk(until time.Time) bool {
 	return selected.Goal == "quest" && selected.Quest == "hero-island-entry" && selected.Script == residentHeroIslandEntryScript.ID
 }
 
+// A purchase uses up the decision that made it. If the very next turn
+// crosses the funding deadline, use only the free flight, never the old bid.
+func (w *World) takePaidHeroFlight(e *entity, proof *residentHeroTakeoff) bool {
+	r, now := e.aiActor.resident, w.now()
+	l, res, bid := r.workLedger, proof.res, residentSelectedBid(r.intent)
+	if now.Before(proof.deadline) || !now.Before(proof.deadline.Add(residentStepGap)) ||
+		!r.intent.Until.Equal(proof.deadline) || !res.Deadline.Equal(proof.deadline) ||
+		l == nil || w.residentLedgerMode() != residentLedgerOn || l.fromPreviousLife(e) || l.Resume != res ||
+		!res.fundedActivity() || !res.ticketPaid || res.paidFeatherID != proof.ticket.ID ||
+		bid.fundedDispatch != res || bid.Quest != res.Bid.Quest || bid.Script != res.Bid.Script ||
+		w.aiActors.activityScripts[bid.Quest] != proof.program || !r.intent.paidHeroWalk(proof.fare) ||
+		r.intent.heroFallback != nil || r.intent.heroReload != nil || r.intent.heroFeather != proof.ticket ||
+		r.defeats > 0 || r.circuit == nil || needsHeroStorage(e) || residentHasFreight(e) {
+		return false
+	}
+	if entry := l.entry(res.Entry); entry != nil && residentWorkClosed(entry.Status) {
+		return false
+	}
+	d := &residentHeroDeparture{Item: proof.ticket.ID, Until: proof.deadline.Add(residentStepGap), FareUntil: proof.fare}
+	if w.heroDepartureTicket(e, d) != proof.ticket || !w.continuePaidHeroTrip(e, d) {
+		return false
+	}
+	if r.intent.heroGate && e.floor == 1000 && l.Resume == res {
+		// Consumption resumed the live quest. Settle it before the ledger
+		// expires the funding frame at the end of this turn.
+		w.recordResidentWorkResume(e, l, residentWorkItem{Key: res.Key, Title: res.Title})
+	}
+	return true
+}
+
 // Neither a fare cooldown nor a saved ranking alone can start a trip.
 func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture) bool {
 	const id = "hero-island-entry"
@@ -846,10 +882,12 @@ func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture
 			return false
 		}
 		// Use the ordinary flight's identity and actual consumption checks.
+		// A restored flight has no live ticket pointer or rescue dispatch.
+		reloaded := r.intent.heroFeather == nil
 		r.intent.heroFeather = ticket
 		acted := w.executeResidentActivity(e, plan, step)
 		r.intent.heroFeather = nil
-		if r.intent.heroGate {
+		if reloaded && r.intent.heroGate {
 			r.intent.heroReload = &departure.FareUntil
 		}
 		return acted

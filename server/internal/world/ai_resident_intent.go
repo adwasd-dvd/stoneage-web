@@ -26,7 +26,17 @@ type residentHeroRescue struct {
 	recheckUntil time.Time // Nonzero only while waiting one turn for a rescue slot.
 }
 
+// Only the next decision can redeem the exact ticket bought by this dispatch.
+// Never persist a spending bid or move its deadline to make the flight.
+type residentHeroTakeoff struct {
+	res            *residentWorkResume
+	ticket         *Item
+	program        *activities.Script
+	deadline, fare time.Time
+}
+
 type residentIntent struct {
+	heroTakeoff *residentHeroTakeoff
 	// The current selection alone can carry this purchase into a free gate walk.
 	heroFeather   *Item
 	heroSlotWait  *time.Time // One counter wait per selection. Never saved.

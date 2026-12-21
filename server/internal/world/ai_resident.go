@@ -382,6 +382,8 @@ func (w *World) stepAIResident(e *entity) {
 	if e.floor != 1000 {
 		r.intent.heroRescue = nil
 	}
+	takeoff := r.intent.heroTakeoff
+	r.intent.heroTakeoff = nil
 	departure := r.intent.heroDeparture
 	r.intent.heroDeparture = nil
 	genou := r.intent.genouReload
@@ -795,6 +797,11 @@ func (w *World) stepAIResident(e *entity) {
 				}
 			}
 		}
+	}
+	// Check before optional village purchases. The flight still requires
+	// healthy travelers, a free quote and the working balance.
+	if takeoff != nil && w.aiActors.adaptiveTraining && r.intent.Ranking == original && w.takePaidHeroFlight(e, takeoff) {
+		return
 	}
 	if w.aiActors.adaptiveTraining && (e.floor == r.circuit.homeFloor || e.floor == r.circuit.villageFloor) &&
 		w.clearResidentFishingOverflow(e) {

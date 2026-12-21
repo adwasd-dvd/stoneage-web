@@ -12,6 +12,10 @@ import (
 
 func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
+		"island-funded:inside", "island-funded:closed", "island-funded:superseded", "island-funded:reload-before",
+		"island-funded:cross", "island-funded:exact", "island-funded:late", "island-funded:cancel",
+		"island-funded:reward", "island-funded:replace", "island-funded:redirect", "island-funded:reload",
+		"island-funded:injured", "island-funded:script", "island-funded:lost", "island-funded:cooldown", "island-funded:low", "island-funded:unpaid",
 		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
 		"island-wait-full:recheck-cancel", "island-wait-full:recheck-hurt", "island-wait-full:recheck-expire",
 		"island-wait-full:recheck-late", "island-wait-full:recheck-reload", "island-wait-full:recheck-fare",
@@ -158,6 +162,20 @@ func TestPaidHeroGate(t *testing.T) {
 							}
 						}
 						return false
+					}
+					if mode == "funded" {
+						for _, dir := range w.aiResidentPath(e, goal) {
+							x += MOVE[dir][0]
+							y += MOVE[dir][1]
+						}
+						w.placeOnFloor(e, fishingVillage, x, y, 0)
+						checkFundedHeroTakeoff(t, w, e, now, guard, originalPet, func(at time.Time) *entity {
+							if !restore(at) {
+								return nil
+							}
+							return e
+						})
+						return
 					}
 					reload := strings.HasPrefix(mode, "reload")
 					reloadAt := 29
@@ -865,5 +883,117 @@ func TestHeroWaitReceipt(t *testing.T) {
 				t.Errorf("carried=%t want=%t", got != nil, want != nil)
 			}
 		})
+	}
+}
+
+// Control the time between a real checkout and the next decision. The
+// resident must use the same ticket and reach rescue acceptance unaided.
+func checkFundedHeroTakeoff(t *testing.T, w *World, e *entity, now *time.Time, guard string, originalPet func() bool, restore func(time.Time) *entity) {
+	t.Helper()
+	plan := activityPlanByID(t, "hero-island-entry")
+	r, initial := e.aiActor.resident, e.char.Gold
+	bid := residentSelectedBid(r.intent)
+	w.aiActors.activeScriptTrials = 5
+	until := now.Add(time.Second)
+	res := &residentWorkResume{Bid: bid, Key: residentBidWorkKey(bid), Deadline: until, Title: plan.Title, Since: *now}
+	r.workLedger.Resume = res
+	w.applyResidentWorkResume(e, r.workLedger, *now)
+	if !w.stepResidentQuestTravel(e, plan) || e.char.Gold != initial-7500 || !res.ticketPaid {
+		t.Error("missing real counter payment")
+		return
+	}
+	fare := r.nativeRouteFees[heroEntryFareKey]
+	slot, ticket := w.residentScriptNamedItem(e, "feather:1000")
+	if ticket == nil || ticket != r.intent.heroFeather {
+		t.Error("missing original ticket")
+		return
+	}
+	at := until.Add(time.Second)
+	switch guard {
+	case "inside":
+		at = until.Add(residentStepGap - time.Nanosecond)
+	case "superseded":
+		replacement := *res
+		r.workLedger.Resume = &replacement
+	case "closed":
+		r.workLedger.Entries = append(r.workLedger.Entries, residentWorkEntry{ID: 1001, Key: res.Key, Status: residentWorkDone})
+		res.Entry = 1001
+	case "injured":
+		e.char.HP = 1
+	case "script":
+		p := w.aiActors.scripts[bid.Script]
+		changed := *p
+		w.aiActors.scripts[p.ID] = &changed
+		w.aiActors.activityScripts[plan.ID] = &changed
+	case "exact":
+		at = until
+	case "late":
+		at = until.Add(residentStepGap)
+	case "cancel":
+		r.workLedger.Resume = nil
+	case "reward":
+		ticket.QuestReward = true
+	case "replace":
+		e.inv[slot] = w.newItem(w.itemDef(ticket))
+	case "redirect":
+		r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+	case "lost":
+		e.inv[slot] = nil
+	case "unpaid":
+		res.ticketPaid = false
+	case "cooldown":
+		fare = fare.Add(time.Second)
+		r.nativeRouteFees[heroEntryFareKey] = fare
+	case "low":
+		e.char.Gold = w.residentProtectedGold(e) + w.residentTravelWorkingGold(e, plan) - 1
+	case "reload", "reload-before":
+		if guard == "reload-before" {
+			at = *now
+		}
+		e = restore(at)
+		if e == nil {
+			return
+		}
+		r = e.aiActor.resident
+		at = until.Add(time.Second)
+		if e.char.Gold != initial-7500 || r.intent.heroDeparture != nil || r.intent.Ranking != nil || r.intent.heroFeather != nil {
+			t.Error("restored checkout")
+			return
+		}
+	}
+	*now = at
+	before := e.char.Gold
+	w.stepAIResident(e)
+	w.observeResidentWorkLedger(e)
+	want := guard == "exact" || guard == "cross" || guard == "inside"
+	if r.intent.heroTakeoff != nil {
+		t.Error("kept the one-turn takeoff after a decision")
+		return
+	}
+	if e.char.Gold != before || !r.nativeRouteFees[heroEntryFareKey].Equal(fare) || !originalPet() || !w.hasItem(e, 2414) {
+		t.Errorf("unexpected debit=%d cooldown=%t pet=%t shell=%t", before-e.char.Gold, r.nativeRouteFees[heroEntryFareKey].Equal(fare), originalPet(), w.hasItem(e, 2414))
+		return
+	}
+	if !want {
+		held := 1
+		if guard == "lost" {
+			held = 0
+		}
+		if e.floor == 1000 || e.floor == 500 || r.intent.heroGate || r.intent.heroRescue != nil || w.aiActors.workLedgerStats.Resumed != 0 || w.residentQuestFeatherCount(e, "feather:1000") != held {
+			t.Errorf("unintended takeoff floor=%d resumed=%d tickets=%d", e.floor, w.aiActors.workLedgerStats.Resumed, w.residentQuestFeatherCount(e, "feather:1000"))
+		}
+		return
+	}
+	if e.floor != 1000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || !r.intent.heroGate || !r.intent.Until.Equal(until) || !res.Deadline.Equal(until) || r.workLedger.Resume != nil {
+		t.Errorf("flight failed floor=%d gate=%t ledger=%t", e.floor, r.intent.heroGate, r.workLedger.Resume != nil)
+		return
+	}
+	for i := 0; i < 450 && !e.eventNow(63); i++ {
+		*now = now.Add(2 * time.Second)
+		e.stepTokens = 2
+		w.stepAIActors(*now, true, false, false)
+	}
+	if !e.eventNow(63) || e.char.Gold != before || w.aiActors.workLedgerStats.Resumed != 1 || !originalPet() || !w.hasItem(e, 2414) {
+		t.Errorf("accepted=%t cash=%d resumed=%d", e.eventNow(63), e.char.Gold, w.aiActors.workLedgerStats.Resumed)
 	}
 }
