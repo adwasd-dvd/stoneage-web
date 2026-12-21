@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
 
@@ -22,6 +23,11 @@ func TestHeroFareSale2178(t *testing.T) {
 		{"freight-short", 7964, 1, 5}, {"freight-exact", 7980, 1, 8}, {"freight-hurt", 7964, 1, 8}, {"freight-other", 7964, 1, 8},
 		{"freight-loss", 7964, 1, 8}, {"freight-slot-lost", 7964, 1, 8},
 		{"freight-cancel", 7964, 1, 8}, {"freight-expired", 7964, 1, 8}, {"freight-reassign", 7964, 1, 8}, {"freight-reload", 7964, 1, 8},
+		{"freight-hunt-funded", 7939, 1, 8}, {"freight-hunt-no-drop", 7939, 1, 8},
+		{"freight-hunt-before", 7939, 1, 8}, {"freight-hunt-expiry", 7939, 1, 8}, {"freight-hunt-late", 7939, 1, 8},
+		{"freight-hunt-cancel", 7939, 1, 8}, {"freight-hunt-reassign", 7939, 1, 8}, {"freight-hunt-expired", 7939, 1, 8},
+		{"freight-hunt-loss", 7939, 1, 8}, {"freight-hunt-reload", 7939, 1, 8}, {"freight-hunt-slot-lost", 7939, 1, 8},
+		{"freight-hunt-injured", 7939, 1, 8}, {"freight-covered", 7940, 1, 8}, {"freight-spare", 7939, 1, 9},
 		{"seven", 8076, 7, 9}, {"eight", 8076, 8, 9}, {"room", 8076, 0, 9}, {"exact", 8074, 7, 9}, {"small", 8123, 7, 9},
 		{"short", 8076, 7, 8}, {"reward", 8076, 7, 9}, {"full", 8076, 7, 9},
 		{"cancel", 8076, 7, 9}, {"reassign", 8076, 7, 9}, {"expired", 8076, 7, 9}, {"reload", 8076, 7, 9}, {"loss", 8076, 7, 9}, {"reload-village", 8076, 7, 9}, {"slot-lost", 8076, 7, 9},
@@ -29,6 +35,11 @@ func TestHeroFareSale2178(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
+				mode, freight := strings.CutPrefix(tc.name, "freight-")
+				scenario, hunt := strings.CutPrefix(mode, "hunt-")
+				if hunt {
+					w.rnd = rand.New(rand.NewPCG(801, 2178))
+				}
 				e, now, _ := ledgerResident(t, w, "on")
 				start := time.Unix(saEra+3700, 0)
 				*now = start
@@ -52,7 +63,7 @@ func TestHeroFareSale2178(t *testing.T) {
 				// The ordinary padding item expires at logout. Use permanent
 				// marked rewards for cold-load checks.
 				padding := 2507
-				if tc.name == "reload" || tc.name == "reload-village" || tc.name == "freight-reload" || tc.name == "freight-permanent" {
+				if tc.name == "reload" || tc.name == "reload-village" || strings.HasSuffix(tc.name, "-reload") || tc.name == "freight-permanent" {
 					padding = 2414
 					if g.Items[padding].DropAtLogout {
 						t.Error("temporary reward in reload fixture")
@@ -78,7 +89,10 @@ func TestHeroFareSale2178(t *testing.T) {
 				e.char.Hometown = 1
 				e.char.Level, e.char.Gold, e.noenemy = 125, tc.cash, 1
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				if roster == "" {
+				if hunt {
+					growHeroHunter(w, e)
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+				} else if roster == "" {
 					roster = e.pets.String()
 				} else {
 					e.pets = parsePets(roster)
@@ -135,10 +149,21 @@ func TestHeroFareSale2178(t *testing.T) {
 				}
 				opening := tc.cash
 				var deadline time.Time
-				if mode, freight := strings.CutPrefix(tc.name, "freight-"); freight {
+				if freight {
 					deadline = b.earnStartUntil
 					if !heroFreightReturn(t, w, e, now, b, mode) {
 						return
+					}
+					if hunt {
+						if !r.gateBatch.makeRoom || w.freeBagSlots(e) != 1 || e.char.Gold != 8083 {
+							t.Error("expected a one-slot sale on backhaul")
+							return
+						}
+						switch scenario {
+						case "funded", "no-drop", "before", "expiry", "late":
+							checkHeroHunt(t, w, e, now, deadline, scenario, pet, protected)
+							return
+						}
 					}
 					opening += 144
 					gap -= 144
@@ -181,7 +206,10 @@ func TestHeroFareSale2178(t *testing.T) {
 						return
 					}
 					if income == 10 && !interrupted {
-						switch strings.TrimPrefix(tc.name, "freight-") {
+						switch scenario {
+						case "injured":
+							e.char.HP = 1
+							interrupted = true
 						case "loss":
 							for _, n := range w.floors[r.circuit.clinicFloor] {
 								if n.npc != nil && n.npc.Function == "WindowHealer" {
@@ -245,7 +273,7 @@ func TestHeroFareSale2178(t *testing.T) {
 					t.Error("asset drift")
 				}
 				if interrupted {
-					if e.floor != fishingVillage || income != 10 || spent != 0 || paid != 0 || stats.ResumeQueued != 0 || r.gateBatch != nil || r.workLedger.Resume != nil {
+					if e.floor != fishingVillage || r.gateFare != nil || income != 10 || spent != 0 || paid != 0 || stats.ResumeQueued != 0 || r.gateBatch != nil || r.workLedger.Resume != nil {
 						t.Error("interrupted trip continued")
 					}
 					if b := r.workLedger.block("script:" + entry.Script); b != nil {
@@ -425,4 +453,146 @@ func heroFreightReturn(t *testing.T, w *World, e *entity, now *time.Time, b *res
 	}
 	t.Error("missed freight return")
 	return false
+}
+
+// Use the ordinary level grants and a reproducible starter. StarterPetBag
+// normally rolls separately from the world's random source.
+func growHeroHunter(w *World, e *entity) {
+	for level := 2; level <= 125; level++ {
+		e.char.Level = level
+		e.char.Points += w.Rules.LevelUpPoints
+		w.distributeResidentPoints(e, w.Rules.LevelUpPoints, level)
+	}
+	source := w.petAt(e, e.pets.Battle)
+	d := w.game.Battle
+	spec := battle.EnemySpec{Enemy: d.Enemies[source.EnemyID], Temp: d.Temps[source.TempNo], Level: 1}
+	p := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), d.Skills, rand.New(rand.NewPCG(3, 2178))), source.Owner)
+	old := w.rnd
+	w.rnd = rand.New(rand.NewPCG(2178, 125))
+	for p.Level < 125 {
+		w.petLevelUp(p)
+		p.Level++
+	}
+	w.rnd = old
+	e.pets.Pets[e.pets.Battle] = p
+}
+
+// Only the boundary probes add cash. The funded case must earn the
+// shortfall, resume the original request once and reach the rescue event.
+func checkHeroHunt(t *testing.T, w *World, e *entity, now *time.Time, deadline time.Time, scenario string, pet *Pet, protected int) {
+	t.Helper()
+	r := e.aiActor.resident
+	seed := uint64(2)
+	if scenario == "funded" {
+		seed = 1
+	}
+	w.rnd = rand.New(rand.NewPCG(seed, 99))
+	e.noenemy, w.Rules.EncounterRate = 0, 1
+	var limit time.Time
+	var income, paid, used, landed, fights int
+	var foraged, entered, accepted bool
+	end := deadline
+	if scenario == "funded" {
+		end = deadline.Add(10 * time.Minute)
+	}
+	for now.Before(end) {
+		*now = now.Add(time.Second)
+		e.stepTokens = 2
+		gold, floor, fighting := e.char.Gold, e.floor, e.fight != nil
+		ticket := w.residentQuestFeatherCount(e, "feather:1000")
+		fee := r.nativeRouteFees[heroEntryFareKey]
+		w.stepAIActors(*now, true, false, false)
+		if floor == r.circuit.marketFloor && e.floor == fishingVillage && limit.IsZero() {
+			limit = r.gateForageUntil
+			if income != 10 || w.freeBagSlots(e) != 2 || w.countItem(e, 1612) != 7 || r.gateFare == nil || limit.After(deadline) || !limit.Equal(now.Add(residentForagePartialWait)) {
+				t.Error("missing one-ration handoff")
+				return
+			}
+		}
+		if paid == 0 {
+			foraged = foraged || residentActivityOf(e) == activityForage
+			if !entered && floor == fishingVillage && e.floor == fishingOutskirts {
+				if income != 10 || w.freeBagSlots(e) != 2 {
+					t.Error("wrong field load")
+					return
+				}
+				entered = true
+			}
+			if entered && !fighting && e.fight != nil {
+				fights++
+			}
+		}
+		delta := e.char.Gold - gold
+		if delta > 0 {
+			if e.floor != r.circuit.marketFloor || w.countItem(e, 1612) < residentMeatReserve {
+				t.Error("non-market income or rations sold")
+				return
+			}
+			income += delta
+		}
+		if delta < 0 {
+			if delta != -7500 || !now.Before(deadline) || !r.nativeRouteFees[heroEntryFareKey].After(fee) || w.residentQuestFeatherCount(e, "feather:1000") != ticket+1 || e.char.Gold < 624 {
+				t.Error("unexpected charge")
+				return
+			}
+			paid++
+		}
+		if floor != 1000 && e.floor == 1000 && ticket == w.residentQuestFeatherCount(e, "feather:1000")+1 {
+			used++
+		}
+		if floor == 1000 && e.floor == 500 {
+			landed++
+		}
+		if e.eventNow(63) || e.eventDone(63) {
+			accepted = true
+			break
+		}
+		if scenario != "funded" && now.Equal(limit) && (r.gateFare != nil || w.residentFareBlock(e) == nil || !now.Before(deadline)) {
+			t.Error("hunt and savings expired together")
+			return
+		}
+		if scenario != "funded" && now.Equal(deadline.Add(-time.Second)) {
+			break
+		}
+	}
+	rewards := 0
+	for _, item := range e.inv {
+		if item != nil && item.QuestReward && item.ID == 2507 {
+			rewards++
+		}
+	}
+	if rewards != protected || !w.hasItem(e, 2414) || w.petAt(e, e.pets.Battle) != pet || e.char.Gold != 8083+income-7500*paid || limit.IsZero() || !foraged || !entered || fights == 0 {
+		t.Error("asset drift or missing hunt")
+		return
+	}
+	stats := w.aiActors.workLedgerStats
+	t.Logf("market=%d fights=%d paid=%d rescue=%t balance=%d", income, fights, paid, accepted, e.char.Gold)
+	if scenario == "funded" {
+		if !accepted || income != 50 || paid != 1 || used != 1 || landed != 1 || stats.ResumeQueued != 1 || stats.ResumeApplied != 1 || stats.Resumed != 1 {
+			t.Error("expected one funded rescue")
+		}
+		return
+	}
+	if !now.Equal(deadline.Add(-time.Second)) || !now.After(limit) || w.residentFareBlock(e) == nil || income != 10 || w.countItem(e, 1612) != 7 || paid != 0 || used != 0 || landed != 0 || stats.ResumeQueued != 0 || accepted || e.char.Gold != 8093 {
+		t.Error("no-drop hunt incorrectly funded")
+		return
+	}
+	switch scenario {
+	case "no-drop":
+		return
+	case "expiry":
+		*now = deadline
+	case "late":
+		*now = deadline.Add(time.Second)
+	}
+	e.char.Gold += 31
+	w.observeResidentWorkLedger(e)
+	res := r.workLedger.Resume
+	if scenario == "before" {
+		if res == nil || res.Bid.Quest != "hero-island-entry" || w.aiActors.workLedgerStats.ResumeQueued != 1 {
+			t.Error("lost timely credit")
+		}
+	} else if res != nil || w.aiActors.workLedgerStats.ResumeQueued != 0 || r.intent.heroGate || r.intent.heroFeather != nil || e.char.Gold != 8124 {
+		t.Error("late credit restored the trip")
+	}
 }
