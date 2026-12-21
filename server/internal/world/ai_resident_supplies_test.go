@@ -307,14 +307,27 @@ func TestResidentBuysAffordableLv3RecoveryUpgradeOverLv1(t *testing.T) {
 			w.itemSpiritValue(next.good.def, nil) <= w.itemSpiritValue(lv3, e.inv[slot]) {
 			t.Fatalf("resident should not rebuy or downgrade its stronger recovery spirit: %+v", next)
 		}
-		if w.equipResidentLoot(e) && e.inv[slot].ID != lv3.ID {
+		for range data.ItemSlots {
+			if !w.equipResidentLoot(e) {
+				break
+			}
+			if e.inv[slot].ID != lv3.ID {
+				t.Fatal("swapped back while equipping loot")
+			}
+		}
+		if e.inv[slot].ID != lv3.ID {
 			t.Fatal("immediate swap back to obsolete armour")
 		}
 		magic, mp := w.equipMagic(e, slot)
 		heal := argNum(" "+magic.Option, " ", 0)
 		pet := w.petAt(e, e.pets.Battle)
+		// A hatchling missing 16 HP does not meet the field threshold.
+		for pet.Level < 80 {
+			pet.Level++
+			w.petLevelUp(pet)
+		}
 		petMaxHP := w.petMaxHP(pet)
-		pet.HP = petMaxHP - min(petMaxHP/2, heal+40)
+		pet.HP = max(1, petMaxHP/3)
 		oldPetHP, oldMP := pet.HP, e.char.MP
 		charMaxHP, _ := w.maxHPMP(e)
 		e.char.HP, e.char.MP = charMaxHP, max(oldMP, mp)
