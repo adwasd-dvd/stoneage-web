@@ -95,3 +95,27 @@ func noteResidentTrainingRideBattle(members []*entity) {
 		}
 	}
 }
+
+// Only defer the optional "return home to look for work" decision. A ride
+// does not authorize fighting or suspend ordinary healing and safety checks.
+func (w *World) residentAwaitingFirstEncounter(e *entity) bool {
+	ride := &e.aiActor.resident.trainingRide
+	last := ride.stops[ride.last]
+	if last == nil || last.fought || last.floor != e.floor || w.game.Battle == nil || w.Rules.EncounterRate <= 0 {
+		return false
+	}
+	age := w.now().Sub(last.at)
+	if age < 0 || age >= 30*time.Second {
+		return false
+	}
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	if area == nil || area.ProbMax <= 0 {
+		return false
+	}
+	for _, stop := range trainingTransportStops {
+		if stop.name == ride.last && stop.floor == e.floor && stop.encounter == area.Index {
+			return true
+		}
+	}
+	return false
+}
