@@ -233,12 +233,14 @@ func (w *World) stoneCampaignTarget(e *entity, m *Pet) stoneHunt {
 	return next
 }
 
-func (w *World) stoneCampaignRecall(e *entity) bool {
+const mmRecallLabel = "满石专训 · 回渔村 · "
+
+func (w *World) stoneCampaignRecall(e *entity, reason string) bool {
 	home, why := w.checkReturnHome(e)
 	if why != returnHomeAllowed || home.Floor != fishingVillage && home.Floor != fishingElderHouse || w.kelFlightBlocked(e) {
 		return false
 	}
-	e.aiActor.goal = "满石专训 · 回渔村补给和镶嵌"
+	e.aiActor.goal = mmRecallLabel + reason
 	return w.returnHome(e)
 }
 
@@ -250,7 +252,7 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 	// for the next real drop and the grandmother's reward.
 	want := min(12, max(2, 2*(50-m.Alloc[h.stat])))
 	if w.countItem(e, h.Item) >= want {
-		return w.stoneCampaignRecall(e)
+		return w.stoneCampaignRecall(e, "本批采集完成")
 	}
 	// Prioritize field rations when drops fill the bag. A hunter with a
 	// healing spirit would otherwise carry meals home and stop early.
@@ -264,7 +266,7 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 		}
 		// Native combat assigns up to three loot items to a player.
 		if w.freeBagSlots(e) < 3 {
-			return w.stoneCampaignRecall(e)
+			return w.stoneCampaignRecall(e, "预留掉落位置不足")
 		}
 	}
 	_, maxMP := w.maxHPMP(e)
@@ -273,11 +275,11 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 		care.healHP, care.petHP = 85, 85
 		return w.recoverWithAssist(e, care) ||
 			w.refillFireEscort(e, care, maxMP) ||
-			w.stoneCampaignRecall(e)
+			w.stoneCampaignRecall(e, "当前补给无法恢复")
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 	if w.stonePetRest(e, area) {
-		return w.stoneCampaignRecall(e)
+		return w.stoneCampaignRecall(e, "护航宠休整")
 	}
 	if area == nil || area.ProbMax <= 0 || w.residentDownBlocked(e, area.Index) {
 		return false
@@ -286,10 +288,10 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 	// For stationary combat use the same danger reports as a training
 	// site. Recheck after every fight and keep the trainee out of battle.
 	if !w.residentTrainingSpotSafe(e, area) {
-		return w.stoneCampaignRecall(e)
+		return w.stoneCampaignRecall(e, "猎场有风险")
 	}
 	if !w.now().Before(e.assist.nextEncounter) && !w.residentCaptureTripReady(e, aiWaypoint{x: e.x, y: e.y}) && !w.mmHuntEscortReady(e, m) {
-		return w.stoneCampaignRecall(e)
+		return w.stoneCampaignRecall(e, "护航战力或补给不足")
 	}
 	e.aiActor.goal = fmt.Sprintf("满石专训 · %s %d/%d", h.Name, w.countItem(e, h.Item), want)
 	w.assistStationary(e, &e.assist.nextEncounter)
@@ -656,7 +658,7 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 		}
 		return false
 	case 31705, 31201, 30003:
-		return w.stoneCampaignRecall(e)
+		return w.stoneCampaignRecall(e, "切换猎场")
 	}
 	return false
 }

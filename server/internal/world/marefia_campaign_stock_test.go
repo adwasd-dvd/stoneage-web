@@ -147,3 +147,132 @@ func TestMMStorePastHuntTickets(t *testing.T) {
 		})
 	})
 }
+
+func TestMMStoreIntermediate(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			w.EnableMMSurplusCleanup()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			e.aiActor.mmCareOnly = true
+			e.char.Gold = 70000
+			m.Level, m.LimitLevel = 65, 70
+			for j := 10; j < data.ItemSlots; j++ {
+				e.inv[j] = &Item{ID: 19626, Pile: 1}
+			}
+			for j := 10; j < 18; j++ {
+				e.inv[j] = &Item{ID: 1501, Pile: 1}
+			}
+			if !w.deferTrainingForMM(e) || w.mmSurplusSupply(e, m, nil) != 10 {
+				t.Fatal("full bag handed the duty to another trainee")
+			}
+			e.inv[10].QuestReward = true
+			e.aiActor.resident.listedSince = map[*Item]time.Time{e.inv[11]: w.now()}
+			if i := w.mmSurplusSupply(e, m, nil); i != 12 {
+				t.Fatal("selected protected ration", i)
+			}
+			for j := 10; j < 18; j++ {
+				e.inv[j] = &Item{ID: 1512, Pile: 1}
+			}
+			e.inv[18] = w.newItem(g.Items[13070])
+			m.Level, m.Alloc = 70, [4]int{27, 25, 24, 49}
+			if w.mmPastHuntTicket(e, m, nil) >= 0 || w.mmSurplusSupply(e, m, nil) >= 0 {
+				t.Fatal("stored supplies before wind finished")
+			}
+			m.Alloc[3]++
+			if w.mmPastHuntTicket(e, m, nil) != 18 || w.mmSurplusSupply(e, m, nil) != 10 {
+				t.Fatal("could not make room for fire")
+			}
+			if w.mmSurplusSupply(e, m, []*Item{{ID: 1511, Pile: 2}, {ID: 1512, Pile: 1}}) >= 0 {
+				t.Fatal("exceeded shared storage cap")
+			}
+			for i := 10; i < 14; i++ {
+				e.inv[i] = nil
+			}
+			if w.mmSurplusSupply(e, m, nil) >= 0 {
+				t.Fatal("did not retain four bottles")
+			}
+		})
+	})
+}
+
+func TestMMDeepPracticeClinic(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			e.aiActor.mmCareOnly = true
+			m.Level, m.LimitLevel = 65, 70
+			c := w.fishingResidentCircuit()
+			n := w.careNurse(c)
+			if n == nil {
+				t.Error("missing nurse")
+				return
+			}
+			w.placeOnFloor(e, c.clinicFloor, c.nurse.x, c.nurse.y, 0)
+			hp, mp := w.maxHPMP(e)
+			e.char.HP, e.char.MP, e.char.Gold = hp*86/100, mp, 70000
+			m.HP = w.petMaxHP(m) * 88 / 100
+			fee := healerCost(e, n, true, true)
+			if !w.prepareMMIsland(e, m) || e.char.HP >= 0 && e.char.HP < hp || m.HP != w.petMaxHP(m) || e.char.Gold != 70000-fee {
+				t.Errorf("preflight treatment: hp=%d/%d pet=%d/%d paid=%d want=%d", e.char.HP, hp, m.HP, w.petMaxHP(m), 70000-e.char.Gold, fee)
+			}
+		})
+	})
+}
+
+func TestMMFinalStockExchange(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			w.EnableMMSurplusCleanup()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			e.aiActor.mmCareOnly = true
+			e.char.Gold = 70000
+			m.Level, m.LimitLevel, m.Alloc = 75, 79, [4]int{50, 50, 50, 50}
+			for j := 10; j < data.ItemSlots-3; j++ {
+				e.inv[j] = &Item{ID: 19626, Pile: 1}
+			}
+			for j, id := range []int{13066, 13071, 1501, 1501, 1511} {
+				e.inv[10+j] = w.newItem(g.Items[id])
+			}
+			pool := make([]*Item, itemPoolLimit(e)-1)
+			for j := range pool {
+				pool[j] = w.newItem(g.Items[1512])
+			}
+			if w.mmStoredDose(e, m, pool) >= 0 {
+				t.Error("unrelated supply")
+			}
+			pool[0], pool[1] = w.newItem(g.Items[1501]), w.newItem(g.Items[1501])
+			pool[0].QuestReward = true
+			if got := w.mmStoredDose(e, m, pool); got != 1 {
+				t.Error("protected dose", got)
+			}
+			pool[0].QuestReward = false
+			e.char.Pool = poolString(pool)
+			n, _ := w.stockCounter(e)
+			if n == nil {
+				t.Error("missing clerk")
+				return
+			}
+			for j := 0; j < 240; j++ {
+				e.stepTokens = StepBurst
+				if !w.mmStoreOre(e, m) {
+					break
+				}
+			}
+			if w.freeBagSlots(e) != 3 || w.kelDoses(e) != 4 || w.hasItem(e, 13066) || w.hasItem(e, 13071) || len(parsePool(e.char.Pool)) != len(pool) || e.char.Gold != 70000-2*poolCost(n.npc.Arg) {
+				t.Errorf("room=%d stock=%d tickets=%d pool=%d paid=%d", w.freeBagSlots(e), w.kelDoses(e), w.countItem(e, 13066)+w.countItem(e, 13071), len(parsePool(e.char.Pool)), 70000-e.char.Gold)
+			}
+		})
+	})
+}

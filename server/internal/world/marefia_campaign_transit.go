@@ -61,13 +61,15 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	r := e.aiActor.resident
 	_, mp := w.maxHPMP(e)
 	needCare := w.belowEncounterHP(e, 75) || e.char.MP >= 0 && e.char.MP*2 < mp
-	// The final departure quotes the actual combatants at current HP.
-	// Restore even small losses before quoting a new paid leg, without
-	// changing the encounter risk test or the cost of treatment.
-	if m.LimitLevel == 79 && m.Level >= 75 && m.Level < 79 &&
+	// The deep practice quote uses the trainee's current HP. The later
+	// mine crossing also checks the escort before allowing either ticket.
+	// Recover at home rather than waiting for an unrelated training trip.
+	deep := m.LimitLevel == 70 && m.Level >= 65 && m.Level < 70 && w.aiActors.adaptiveTraining
+	final := m.LimitLevel == 79 && m.Level >= 75 && m.Level < 79
+	if (deep || final) &&
 		(e.floor == fishingVillage || e.floor == fishingClinic) && w.residentDiscretionaryGold(e) > 19000 {
 		hp, _ := w.maxHPMP(e)
-		needCare = needCare || m.HP < w.petMaxHP(m) || e.char.HP >= 0 && e.char.HP < hp
+		needCare = needCare || m.HP < w.petMaxHP(m) || e.char.HP >= 0 && e.char.HP < hp || deep && w.petsHurt(e)
 	}
 	// A shortage after real field progress can require a second outing.
 	// Use the free recorded return, keep the scenery feather and verify the

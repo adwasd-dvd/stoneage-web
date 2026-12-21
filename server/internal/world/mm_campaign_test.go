@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -282,7 +283,12 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			break
 		}
 	}
+	// Count only observed returns, grouped by hunting floor and decision.
+	recalls := map[string]int{}
 	sample := func() {
+		if lastFloor != e.floor && (e.floor == fishingVillage || e.floor == fishingElderHouse) && strings.HasPrefix(p.goal, mmRecallLabel) {
+			recalls[fmt.Sprintf("%d-%s", lastFloor, strings.TrimPrefix(p.goal, mmRecallLabel))]++
+		}
 		var counts [44]int
 		for _, it := range e.inv {
 			if it == nil {
@@ -384,6 +390,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			}
 		}
 		fmt.Printf("SAMPLE battles=%v carriers=%v rolled=%v escaped=%v assigned=%v\n", observed, carriers, rolls, escaped, assigned)
+		fmt.Printf("RECALL %v\n", recalls)
 		fmt.Printf("TRAVEL flights=%d other=%d byID=%v otherByID=%v\n", flights, other, flown, nonFlight)
 		fmt.Printf("OUTCOME net=%d featherOut=%d deaths=%d stonesIn=%v alloc=%v\n", e.char.Gold-originGold, used, p.mmDeaths, mined, lastAlloc)
 	}()

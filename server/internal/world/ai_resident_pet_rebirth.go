@@ -549,7 +549,7 @@ func (w *World) deferTrainingForMM(e *entity) bool {
 		}
 	case e.floor != fishingVillage:
 		return false
-	case m.LimitLevel == 60 && fordStage(e, m):
+	case (m.LimitLevel == 60 || m.LimitLevel == 70) && fordStage(e, m):
 		if !w.aiActors.adaptiveTraining || !e.eventDone(70) || !w.hasItem(e, 19624) {
 			return false
 		}

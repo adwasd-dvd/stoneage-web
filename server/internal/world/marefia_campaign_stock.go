@@ -36,13 +36,17 @@ func (w *World) mmOreSlot(e *entity) int {
 // village. Keep those tickets intact at the counter instead of losing
 // the last healing slots. Dana, Ford and home travel stay on the owner.
 func (w *World) mmPastHuntTicket(e *entity, m *Pet, pool []*Item) int {
-	if m.Level < 75 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} || w.freeBagSlots(e) >= 6 {
+	hunt := m.Level == 70 && m.LimitLevel == 70 && w.freeBagSlots(e) < 5
+	if !hunt && (m.Level < 75 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} || w.freeBagSlots(e) >= 6) {
 		return -1
 	}
 	for _, t := range [...]struct {
 		id  int
 		arg string
 	}{{13066, "0 3400 63 48"}, {13070, "0 1400 74 104"}, {13071, "0 3300 69 51"}} {
+		if hunt && (t.id != 13070 || m.Alloc[3] != 50) {
+			continue
+		}
 		i := w.exactMarefiaFeather(e, t.id, t.arg)
 		if i < 0 || residentReservesQuestItem(e, t.id) || w.countItem(e, t.id) != 1 {
 			continue
@@ -70,7 +74,7 @@ func (w *World) mmPastHuntTicket(e *entity, m *Pet, pool []*Item) int {
 
 func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	a := w.aiActors
-	if a == nil || !a.fixedLevelingCampaign || !a.petFirstCampaign || !a.mmDiscardSurplus || !residentCampaignProfile(e) || e.floor != fishingVillage && e.floor != 2009 || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.pets == nil || e.inv == nil || e.assistTask != nil || e.assistOffer != nil || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || residentHasFreight(e) || e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || !e.eventDone(70) || m == nil || m.Level < 70 || m.Level >= 79 || m.Owner != e.char.ID || m.TempNo != transPetRebel || !w.hasItem(e, 19624) {
+	if a == nil || !a.fixedLevelingCampaign || !a.petFirstCampaign || !a.mmDiscardSurplus || !residentCampaignProfile(e) || e.floor != fishingVillage && e.floor != 2009 || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.pets == nil || e.inv == nil || e.assistTask != nil || e.assistOffer != nil || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || residentHasFreight(e) || e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || !e.eventDone(70) || m == nil || (m.Level < 70 && !(m.Level >= 65 && m.LimitLevel == 70)) || m.Level >= 79 || m.Owner != e.char.ID || m.TempNo != transPetRebel || !w.hasItem(e, 19624) {
 		return false
 	}
 	r := e.aiActor.resident
@@ -87,11 +91,11 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 		w.walkAIResident(e, stockExit)
 		return true
 	}
-	if w.freeBagSlots(e) >= 10 || w.now().Before(r.stockRetry) {
+	if w.freeBagSlots(e) >= 10 || m.Level < 70 && w.freeBagSlots(e) >= 5 || w.now().Before(r.stockRetry) {
 		return leave()
 	}
 	pool := parsePool(e.char.Pool)
-	if poolString(pool) != e.char.Pool || len(pool)+1 >= itemPoolLimit(e) {
+	if poolString(pool) != e.char.Pool || len(pool) >= itemPoolLimit(e) {
 		return leave()
 	}
 	// A repeat visit or a reloaded campaign must not gradually occupy
@@ -104,11 +108,31 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	}
 	i := w.mmPastHuntTicket(e, m, pool)
 	ticket := i >= 0
+	// Keep the last counter slot free. When the shelf is tight, first
+	// take back an ordinary dose we actually need, then replan. Each
+	// exchange frees a carried ticket and increases healing stock.
+	draw := -1
+	if len(pool)+1 == itemPoolLimit(e) {
+		if ticket {
+			draw = w.mmStoredDose(e, m, pool)
+		}
+		if draw < 0 {
+			return leave()
+		}
+	}
 	if !ticket {
 		i = w.mmSpareBottle(e, m, pool)
 	}
 	bottle := !ticket && i >= 0
+	ration := false
 	if !ticket && !bottle {
+		i = w.mmSurplusSupply(e, m, pool)
+		if i >= 0 {
+			ration = e.inv[i].ID == 1501
+			bottle = !ration
+		}
+	}
+	if !ticket && !bottle && !ration {
 		i = w.mmOreSlot(e)
 		if rows >= 4 || i < 0 {
 			return leave()
@@ -123,11 +147,17 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 		return leave()
 	}
 	e.aiActor.goal = "MM 专训 · 寄存富余黄宝石矿，预留补给位置"
+	if ration {
+		e.aiActor.goal = "MM 专训 · 寄存多余的普通体力药，保留六份治疗量"
+	}
 	if bottle {
 		e.aiActor.goal = "MM 专训 · 寄存富余气瓶，为回复药和往返票留位"
 	}
 	if ticket {
 		e.aiActor.goal = "MM 专训 · 寄存已结束猎场的单人羽毛，预留补给位置"
+	}
+	if draw >= 0 {
+		e.aiActor.goal = "MM 专训 · 取回普通体力药，再寄存已用完路线的余票"
 	}
 	if e.floor == fishingVillage {
 		w.walkAIResident(e, stockEntrance)
@@ -141,7 +171,12 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 		return true
 	}
 	w.face(e, n)
-	if w.poolItem(e, n, i, pool) != "" {
+	if draw >= 0 {
+		if !w.drawItem(e, draw, pool) {
+			r.stockRetry = w.now().Add(time.Minute)
+			return leave()
+		}
+	} else if w.poolItem(e, n, i, pool) != "" {
 		r.stockRetry = w.now().Add(time.Minute)
 		return leave()
 	}
@@ -170,7 +205,7 @@ func (w *World) mmSpareBottle(e *entity, m *Pet, pool []*Item) int {
 	}
 	stored := 0
 	for _, it := range pool {
-		if it != nil && it.ID == 1511 {
+		if it != nil && (it.ID == 1511 || it.ID == 1512) {
 			stored += it.count()
 		}
 	}
@@ -180,7 +215,7 @@ func (w *World) mmSpareBottle(e *entity, m *Pet, pool []*Item) int {
 	plain := 0
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		it := e.inv[i]
-		if it == nil || it.ID != 1511 || it.count() != 1 || *it != (Item{ID: 1511, Pile: it.Pile}) ||
+		if it == nil || (it.ID != 1511 && it.ID != 1512) || residentReservesQuestItem(e, it.ID) || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) ||
 			!isEnergyRecovery(w.itemDef(it)) || !plainPoolItem(it, w.itemDef(it)) {
 			continue
 		}
@@ -189,6 +224,61 @@ func (w *World) mmSpareBottle(e *entity, m *Pet, pool []*Item) int {
 		}
 		plain++
 		if plain > 1 {
+			return i
+		}
+	}
+	return -1
+}
+
+// Keep room for fare and drops after unlocking the next cave or
+// finishing a color. Never bank active stones or a listed supply.
+func (w *World) mmSurplusSupply(e *entity, m *Pet, pool []*Item) int {
+	if m.LimitLevel != 70 || w.freeBagSlots(e) >= 5 || m.Level < 65 || m.Level > 70 {
+		return -1
+	}
+	id := 1501
+	if m.Level == 70 {
+		if m.Alloc[3] != 50 || trainingBottles(w, e) <= 4 {
+			return -1
+		}
+		id = 1512
+	} else if w.kelDoses(e) <= 6 {
+		return -1
+	}
+	if residentReservesQuestItem(e, id) {
+		return -1
+	}
+	stored := 0
+	for _, it := range pool {
+		if it != nil && (it.ID == id || id == 1512 && it.ID == 1511) {
+			stored += it.count()
+		}
+	}
+	if stored >= 3 {
+		return -1
+	}
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		it := e.inv[i]
+		if it == nil || it.ID != id || it.count() != 1 || *it != (Item{ID: id, Pile: it.Pile}) || !plainPoolItem(it, w.itemDef(it)) {
+			continue
+		}
+		if _, listed := e.aiActor.resident.listedSince[it]; !listed {
+			return i
+		}
+	}
+	return -1
+}
+
+func (w *World) mmStoredDose(e *entity, m *Pet, pool []*Item) int {
+	if m.Level < 75 || m.Level >= 79 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} ||
+		w.freeBagSlots(e) == 0 || w.kelDoses(e) >= 4 || residentReservesQuestItem(e, 1501) {
+		return -1
+	}
+	for i, it := range pool {
+		if it == nil || it.ID != 1501 || it.count() != 1 || *it != (Item{ID: 1501, Pile: it.Pile}) {
+			continue
+		}
+		if d := w.itemDef(it); d != nil && plainPoolItem(it, d) && isBattleRecovery(d) && argNum(d.Argument, "体", 0) == 200 {
 			return i
 		}
 	}
