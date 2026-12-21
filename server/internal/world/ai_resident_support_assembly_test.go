@@ -185,6 +185,9 @@ func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
 			p.aiActor.resident.intent = residentIntent{}
 			pet := w.petAt(p, p.pets.Battle)
 			pet.Level, pet.VariableAI = 45, 10000
+			// Protect the helpers during the bridge fight without boosting
+			// their attack. Neither may qualify as the sole helper.
+			pet.Vital, pet.Tgh = 7500, 5200
 			pet.HP = w.petMaxHP(pet)
 			p.pets.Ride = -1
 		}
@@ -260,7 +263,42 @@ func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
 			w.walkAIResident(e, exit)
 		}
 		found, foughtOnApproach := false, false
+		checkedBridge, foughtKinzo := false, false
 		for range 1800 {
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc == nil || room.npc.name != kinzoBattle.name || len(room.members) != 3 {
+					t.Error("expected all three residents to face Kinzo")
+					return
+				}
+				foughtKinzo = true
+				now = now.Add(3 * time.Second)
+				for _, member := range room.members {
+					w.aiBattleCommands(member)
+				}
+				w.tryResolve(room)
+				continue
+			}
+			if !checkedBridge && e.floor == 200 && e.x == 479 && e.y == 506 {
+				guard := kinzoBattle.guard(w, e, kinzoBattle.point)
+				if guard == nil || !kinzoBattle.ready(w, e) {
+					t.Error("expected a guard and ready leader on the north bank")
+					return
+				}
+				hp := next[1].char.HP
+				next[1].char.HP = 1
+				unsafe := w.challengeNamidaBridge(e, guard)
+				next[1].char.HP = hp
+				peers := r.supportPeers
+				r.supportPeers[1] = nil
+				changed := w.challengeNamidaBridge(e, guard)
+				r.supportPeers = peers
+				if unsafe || changed || r.nativeKinzoAttempted || e.fight != nil || guard.hidden() {
+					t.Error("an injured helper or changed roster must block the challenge")
+					return
+				}
+				checkedBridge = true
+			}
 			area := game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area != nil && area.Index == 996 {
 				found = true
@@ -298,6 +336,9 @@ func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
 			if r.returning || !w.travelAIResident(e) {
 				break
 			}
+		}
+		if !checkedBridge || !foughtKinzo {
+			t.Error("the assembled team did not challenge Kinzo")
 		}
 		if !foughtOnApproach || !found || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party {
 			t.Errorf("real party failed to reunite and reach the Namida encounter: floor=%d position=(%d,%d) goal=%q",

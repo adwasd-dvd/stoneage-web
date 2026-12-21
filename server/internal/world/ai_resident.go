@@ -109,6 +109,7 @@ type aiResident struct {
 	trainingWaypoints                            []aiWaypoint
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
+	namidaKinzoAttempted                         bool
 	gemRestock                                   *residentGemRestock
 	marjuRoad, yamRoad                           *assistRoutePoint
 	drownSince                                   time.Time // 水下没有呼吸也没有鱼鳃草的开始时间（#633）

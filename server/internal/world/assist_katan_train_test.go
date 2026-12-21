@@ -361,6 +361,9 @@ func walkKatanSite(t *testing.T, w *World, e *entity, k katanCatch, now *time.Ti
 			break
 		}
 		w.tickPlayerAssistTasks()
+		if task.state == "paused" && task.detail == kinzoBridgePrompt {
+			confirmFishBridge(t, w, e, task)
+		}
 		crossed = crossed || e.floor == 10202 && e.x == 21 && e.y == 33
 		village = village || e.floor == 1100
 	}

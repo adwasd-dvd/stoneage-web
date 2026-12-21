@@ -19,6 +19,11 @@ func scriptPoint(args []string) (activities.Point, bool) {
 
 func (run *residentScriptRun) walkTarget(floor int, op string, a []string) (activities.Point, bool) {
 	point, ok := scriptPoint(a)
+	if floor == 60055 && op == "walkpos" && point == (activities.Point{25, 49}) {
+		if detour, use := goldCaveWaypoint(run.script.ID, run.script.Code, run.pc); use {
+			point = detour
+		}
+	}
 	if run.pc == 7 && floor == 5106 && op == "walkpos" && point == (activities.Point{18, 17}) && danaChildDetour(run.script) {
 		point = activities.Point{19, 17}
 	}

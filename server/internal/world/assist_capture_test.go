@@ -337,6 +337,12 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 				now, clock := w.now(), w.now
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
+				// Start the journey with a reproducible native encounter stream.
+				// Even at a very low rate, rollEncounter can draw zero.
+				if fromFlight {
+					w.rnd = rand.New(rand.NewPCG(812, 17))
+				}
+				fled := false
 				for range 1500 {
 					task := e.assistTask
 					if task == nil || task.state != "running" || !task.capture.startedAt.IsZero() {
@@ -351,6 +357,7 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 							t.Errorf("unexpected battle while traveling to the trap: map=%d area=%v npc=%t", e.floor, area != nil, ft.room.npc != nil)
 							return
 						}
+						fled = true
 						ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
 						if ft.pet >= 0 && ft.b.F[ft.slot+5].Alive() {
 							ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
@@ -366,6 +373,9 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 					area == nil || area.Index != task.capture.spot.area {
 					t.Errorf("failed to reach the native area from the verified departure: floor=%d x=%d y=%d task=%+v", e.floor, e.x, e.y, task)
 					return
+				}
+				if fromFlight && !fled {
+					t.Error("expected a wild encounter on the way to the capture area")
 				}
 				if fromFlight && (task != captureTask || task.training != nil || w.countItem(e, goldFlightTicket) != 1) {
 					t.Error("the capture must leave the flight stage and use exactly one native ticket")

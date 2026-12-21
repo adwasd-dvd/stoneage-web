@@ -233,6 +233,19 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 				}
 				road, _ = w.residentFieldRouteTo(100, e.x, e.y, []aiWaypoint{{x: 472, y: 296}}, 0)
 			}
+			// Both sea-cave directions pass Kinzo. Stop on the near
+			// bank for a manual challenge, then plan again after victory.
+			if len(road) == 0 && e.floor == kinzoBattle.floor && kinzoBattle.guard(w, e, kinzoBattle.point) != nil {
+				bank := aiWaypoint{x: 479, y: 506}
+				if exit.y < kinzoBattle.point[1] {
+					bank.y = 508
+				}
+				if bank.reached(e.x, e.y) {
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, kinzoBridgePrompt)
+					return
+				}
+				road, _ = w.residentFieldRouteTo(e.floor, e.x, e.y, []aiWaypoint{bank}, 0)
+			}
 			if len(road) == 0 {
 				w.pausePlayerAssistTask(e, "请先回到任务沿线或手动过桥")
 				return

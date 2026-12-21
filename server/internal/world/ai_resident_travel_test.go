@@ -482,6 +482,9 @@ func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, tearSeaFloor, 151, 77)
 		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 52, -1, 12, 1
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 45, 10000
+		prepareNamidaTeam(w, e, pet)
 		e.setEventNow(31)
 		clear(e.inv[:])
 		crystal := w.newItem(game.Items[2517])
@@ -497,8 +500,8 @@ func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			p.pacedStep = now.Add(residentStepGap)
-			if !w.stepResidentCashReturn(e) {
-				w.travelAIResident(e)
+			if e.fight != nil || !w.stepResidentCashReturn(e) {
+				stepNamidaTrip(w, e)
 			}
 			visited[e.floor] = true
 			if e.floor == fishingVillage {
@@ -1789,6 +1792,9 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 		e.char.Level, e.char.HP, e.char.Gold, e.char.Charm = 58, -1, 1000, 0
 		original := e.pets.Battle
 		pet := w.petAt(e, original)
+		// Both pets can survive Kinzo. The veteran remains stronger,
+		// while only the reserve meets the reef's level requirement.
+		prepareNamidaTeam(w, e, pet)
 		backup := *pet
 		slot := e.pets.free()
 		e.pets.Pets[slot] = &backup
@@ -1835,7 +1841,7 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 			e.stepTokens = 2
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.improveResidentBattlePet(e)
-			if r.returning || !w.travelAIResident(e) {
+			if r.returning || !stepNamidaTrip(w, e) {
 				break
 			}
 			if e.pets.Battle != slot {

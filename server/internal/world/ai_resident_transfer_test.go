@@ -36,6 +36,9 @@ func testResidentTransfer(t *testing.T, pause assistTaskReason) {
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3000, 90, 95)
 		e.char.Level, e.char.MP, e.char.Gold = 42, 100, 15000
 		e.noenemy = 1 << 30
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 42, 10000
+		prepareNamidaTeam(w, e, pet)
 		item := w.newItem(w.game.Items[18546])
 		e.inv[data.EquipSlots] = item
 		if g, _ := w.residentTransferOffer(e, w.residentDecisionState(e)); g != nil {
@@ -138,6 +141,10 @@ func testResidentTransfer(t *testing.T, pause assistTaskReason) {
 			}
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
+			if e.fight != nil {
+				stepNamidaTrip(w, e)
+				continue
+			}
 			w.tickPlayerAssistTasks()
 			w.stepResidentSharedAssist(e)
 		}

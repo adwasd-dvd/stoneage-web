@@ -53,6 +53,9 @@ func (r *residentScriptRun) status(now time.Time) residentScriptBrief {
 			switch line[0] {
 			case "walkpos", "chmap":
 				brief.Step = "走向 (" + scriptArg(line, 1) + "," + scriptArg(line, 2) + ")"
+				if detour, use := goldCaveWaypoint(r.script.ID, r.script.Code, r.pc); use {
+					brief.Step = fmt.Sprintf("走向 (%d,%d)", detour[0], detour[1])
+				}
 			case "waitdlg":
 				brief.Step = "等待 NPC 窗口"
 			case "waitmap":

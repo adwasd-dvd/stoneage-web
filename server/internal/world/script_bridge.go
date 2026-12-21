@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
@@ -136,12 +137,26 @@ func (w *World) pauseAtScriptBridge(e *entity, task *playerAssistTask, pause int
 	if e.floor == 200 && e.x == 479 && e.y == 506 && next.Action == activities.RouteWalk && next.Floor == 200 && next.At == (activities.Point{479, 506}) && pause+2 < len(script.Steps) {
 		next = script.Steps[pause+2]
 	}
-	if next.Action != activities.RouteWalk || next.Floor != e.floor || w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At) == nil {
+	if next.Action != activities.RouteWalk || next.Floor != e.floor {
+		return false
+	}
+	guard := w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At)
+	if guard == nil {
 		return false
 	}
 	prompt, b := bridgePrompt, katanBattle
 	if e.floor == 200 {
 		prompt, b = kinzoBridgePrompt, kinzoBattle
+	}
+	// Only the verified resident transfer can act on an equipped
+	// accessory pause. Keep both the cursor and the guard checks.
+	if b == kinzoBattle && isResident(e) && task.training.step == pause && w.assistPauseSatisfied(e, step.SkipPauseIfEquipped) {
+		run := e.aiActor.resident.sharedAssist
+		if run != nil && run.task == task && run.transferObjective != "" {
+			if b.challengeFrom(w, e, guard, &task.training.guardAttempted, activities.Point{e.x, e.y}) {
+				return true
+			}
+		}
 	}
 	w.offerBridge(e, task, b, step.SkipPauseIfEquipped)
 	w.pausePlayerAssistTaskFor(e, assistReasonUser, prompt)
@@ -193,6 +208,29 @@ func (w *World) residentKinzoBridge(e *entity, run *residentScriptRun, pc int) b
 	// Commit only ifitem/pause/label. The walk must still clear the bridge.
 	for range 3 {
 		run.advance()
+	}
+	return true
+}
+
+// This capture script walks from the north bank to the south bank
+// without the equipment branch used by transport scripts. Only challenge
+// the real guard on this reviewed crossing and leave the walk pending.
+func (w *World) jiajiaMountBridge(e *entity, run *residentScriptRun) bool {
+	p, pc := run.script, run.pc
+	if p.ID != jiajiaMountHunt || p.Category != "抓宠" || run.entryID != p.ID ||
+		e.floor != kinzoBattle.floor || (activities.Point{e.x, e.y}) != kinzoBattle.approach ||
+		pc < 3 || pc >= len(p.Code) || !slices.Equal(p.Code[pc], []string{"walkpos", "479", "508"}) ||
+		!slices.Equal(p.Code[pc-1], []string{"walkpos", "479", "506"}) ||
+		!slices.Equal(p.Code[pc-2], []string{"delay", "500"}) ||
+		!slices.Equal(p.Code[pc-3], []string{"walkpos", "479", "506"}) {
+		return false
+	}
+	guard := kinzoBattle.guard(w, e, kinzoBattle.point)
+	if guard == nil {
+		return false
+	}
+	if run.casualtyCost > 0 || !kinzoBattle.challenge(w, e, guard, &run.bridgeAttempted) {
+		w.finishResidentScript(e, kinzoBattle.wait, false)
 	}
 	return true
 }

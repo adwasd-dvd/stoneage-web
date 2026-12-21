@@ -866,7 +866,7 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 					w.recordAIProfile(e.aiActor, "补给", "在桥北给战宠用药，下一步复查战备")
 					return true
 				}
-				if bridge.challenge(w, e, guard, &r.nativeKinzoAttempted) {
+				if w.challengeNamidaBridge(e, guard) {
 					w.recordAIProfile(e.aiActor, "赶路", "在桥北挑战"+guard.name)
 					return true
 				}
@@ -1861,4 +1861,36 @@ func namidaBridgeWalk(e *entity, script *activities.NativeRoute, step activities
 	b := kinzoBattle
 	return script != nil && script.Approach == "namida-entry" && step.Action == activities.RouteWalk &&
 		e.floor == b.floor && step.Floor == b.floor && e.y < b.point[1] && step.At[1] > b.point[1]
+}
+
+// NPC_NPCEnemy_Encount permits the party leader to accept on the
+// party's behalf. A support trip may only commit its own resident team.
+func (w *World) challengeNamidaBridge(e, guard *entity) bool {
+	r := e.aiActor.resident
+	if e.party == nil {
+		return kinzoBattle.challenge(w, e, guard, &r.nativeKinzoAttempted)
+	}
+	if r.supportRoute == "" || r.supportRoute != r.nativeRouteID {
+		return false
+	}
+	members, team := residentSupportTrainingMembers(e)
+	helpers := members[1:]
+	if !team {
+		if residentSupportTrainingPeer(e) == nil {
+			return false
+		}
+		helpers = helpers[:1]
+	}
+	for _, member := range helpers {
+		if !isResident(member) || member.party != e.party || member.busy() || member.window != nil ||
+			member.hasAngelEncounterProtection() || !kinzoBattle.ready(w, member) {
+			return false
+		}
+	}
+	// As for the leader, joinEncounter must use the evaluated lineup.
+	for _, member := range helpers {
+		member.aiActor.inSceneryBattle = true
+		defer func() { member.aiActor.inSceneryBattle = false }()
+	}
+	return kinzoBattle.beginChallenge(w, e, guard, &r.nativeKinzoAttempted, kinzoBattle.approach)
 }
