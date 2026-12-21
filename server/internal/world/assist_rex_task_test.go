@@ -160,6 +160,10 @@ func rexAdvance(t *testing.T, w *World, e *entity, until rexPhase, floor int) {
 		}
 		if e.fight != nil {
 			rexBattle(w, e)
+			// Let the simulated client acknowledge the matching settlement.
+			if !isResident(e) && e.fight == nil {
+				w.battleDone(e, e.battleScreenSeq)
+			}
 		}
 	}
 	if until != 0 || task.state != "done" {

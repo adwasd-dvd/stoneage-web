@@ -181,6 +181,11 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int, se
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
 				pet.Vital, pet.Str, pet.Dex = 9000, 13000, 7000
+				if branch == 0 && mode == "growth" {
+					// Carry a single dose for the character after the sixth guard.
+					// The wounded pet must still receive free care at station nine.
+					items = append(items, 1507)
+				}
 				if mode == "hero-care" || mode == "pet-care" {
 					items = append(items, 1507, 1507)
 				}

@@ -84,12 +84,14 @@ func TestRanchBlueTrip(t *testing.T) {
 					}
 				}
 				w.Rules.EncounterRate = 1
+				w.rnd = rand.New(rand.NewPCG(2610, 1))
 				e.char.Level, e.char.Charm = 120, 100
 				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 250
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := petFromFighter(enemyFighter(w, enemy, 100, 15), e.char.ID)
 				e.pets.Battle = w.addPet(e, pet)
 				pet.Skills[0], pet.VariableAI = mercy.ID, 10000
+				rexSupplies(w, e)
 				w.petsChanged(e)
 				if floor != 201 {
 					e.setEventDone(6)

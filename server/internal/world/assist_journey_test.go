@@ -284,7 +284,7 @@ func learnedRouteTestNeighbor(w *World, start assistRoutePoint, trace []assistRo
 	for _, offset := range MOVE {
 		x, y := start.X+offset[0], start.Y+offset[1]
 		e := &entity{floor: start.Floor, x: x, y: y}
-		if w.aiWalkable(start.Floor, x, y) && assistTracePosition(e, trace) < 0 {
+		if w.aiWalkable(start.Floor, x, y) && w.aiCanStep(start.Floor, x, y, start.X, start.Y) && assistTracePosition(e, trace) < 0 {
 			return assistRoutePoint{start.Floor, x, y}
 		}
 	}

@@ -851,6 +851,7 @@ func (w *World) stepAIResident(e *entity) {
 		if w.resumeResidentScript(e) && e.assistTask != nil {
 			return
 		}
+		entry := r.script
 		if run := r.script; run != nil && w.stepResidentScript(e) {
 			// A decision may land inside the gate NPC's two-second delay.
 			// Only that same entry script can retain the free onward walk.
@@ -911,6 +912,11 @@ func (w *World) stepAIResident(e *entity) {
 				r.heroSlotMiss = true
 				defer func() { r.heroSlotMiss = false }()
 			}
+		}
+		// A completed paid entry must not immediately start unrelated
+		// training on the same decision. A bound rescue still goes first.
+		if entry != nil && entry.activityID == "hero-island-entry" && floor == 500 && e.floor == 500 && r.script == nil && !r.heroSlotMiss {
+			return
 		}
 		if w.resumeReloadedShinku(e, arrival) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
 			return
@@ -1904,8 +1910,19 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	// Keep the exact post-guard landing until the resident can rank
 	// the walk to D11. Ordinary pet care only starts below half HP.
-	if sotVictoryLanding(e) && w.residentIslandQuestAvailable(e) && !residentHasFreight(e) &&
-		w.belowEncounterHP(e, 65) && w.sotDWalkAllowed(e, sotDThieves) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+	if sotVictoryLanding(e) && w.residentIslandQuestAvailable(e) && !residentHasFreight(e) && w.belowEncounterHP(e, 65) {
+		if w.sotDWalkAllowed(e, sotDThieves) {
+			if w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+				return true
+			}
+			if e.party == nil && e.bus == nil && w.encounterHPReason(e, 65) == assistReasonPlayerHP {
+				r.returning, r.clinicVisited = true, false
+				w.recordAIProfile(e.aiActor, "补给", "过关后无法恢复体力，回诊后重新挑战")
+				return true
+			}
+		}
+	}
+	if nearSOT(e, sotStops[0][6], 4) && sotCHolds(e, 7) && w.residentIslandQuestAvailable(e) && w.belowEncounterHP(e, 65) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
 		return true
 	}
 	if w.prepareYamBridge(e) {
@@ -2133,6 +2150,15 @@ func (w *World) residentReturnNeedsClinic(e *entity) bool {
 func (w *World) residentClinicNeeds(e *entity) (health, energy bool) {
 	hp, mp := w.maxHPMP(e)
 	health, energy = e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp
+	// On a fare-bound final-sale detour, request only the free pet
+	// treatment while the character is already fit to travel.
+	if isResident(e) && e.floor == fishingClinic && w.aiActors.adaptiveTraining && decisionHP(e.char.HP, hp) >= 80 && w.petsHurt(e) {
+		r := e.aiActor.resident
+		if w.now().Before(r.gateForageUntil) && w.gateFareMatches(e, r.gateFare) &&
+			w.residentQuestTravelPet(e) < 0 && w.surplusCoveringFare(e, r.gateFare.Target) > 0 {
+			health = false
+		}
+	}
 	if w.aiActors.adaptiveTraining {
 		energy = energy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e)
 		if w.reservedMarefiaFordTrip(e) && e.char.MP >= 0 && e.char.MP*2 < mp {
