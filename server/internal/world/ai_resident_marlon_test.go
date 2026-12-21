@@ -439,6 +439,23 @@ func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode strin
 			}
 			break
 		}
+		if !caught && r.marlon.caught != nil {
+			if r.marlon.until.Sub(*now) != marlonTravelTime {
+				t.Error("missing independent return window")
+			}
+		}
+		if !caught && r.marlon.caught != nil && mode == "home" {
+			trip := r.marlon
+			deadline := trip.until
+			maxHP, _ := w.maxHPMP(e)
+			e.char.HP = maxHP * 62 / 100
+			w.addItem(e.inv, w.newItem(w.game.Items[1500]))
+			w.stepMarlon(e)
+			if r.marlon != trip || e.char.HP <= maxHP*62/100 || trip.until != deadline {
+				t.Error("lost catch during field care")
+				return
+			}
+		}
 		if !seen || !caught && r.marlon.caught != nil {
 			if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Quest != "马伦的红虎" || k.Next == "" || r.marlon.caught != nil && k.Phase != "return" {
 				t.Errorf("missing tiger advice %+v", k)
@@ -485,4 +502,30 @@ func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode strin
 		t.Errorf("seen=%t bait=%t battle=%t attempts=%d caught=%t grapes=%d floor=%d (%d,%d) goal=%s", seen, gotBait, fought, attempts, caught, grapes, e.floor, e.x, e.y, a.goal)
 	}
 	w.saveAIActor(e)
+}
+
+func TestMarlonBoundedHunt(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	trip := &marlonTrip{until: now.Add(time.Second)}
+	trip.enterHabitat(now)
+	trip.enterHabitat(now.Add(time.Minute))
+	if !trip.hunting || !trip.until.Equal(now.Add(marlonHuntTime)) {
+		t.Fatal("hunt deadline must start once")
+	}
+	expired := &marlonTrip{until: now}
+	expired.enterHabitat(now)
+	if expired.hunting || expired.until.After(now) {
+		t.Fatal("revived expired trip")
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, fishingVillage, 106, 79)
+		now = trip.until
+		w.now = func() time.Time { return now }
+		p.resident.marlon = trip
+		w.stepMarlon(e)
+		if p.resident.marlon != nil || p.resident.nextMarlon.Before(now.Add(2*time.Hour)) {
+			t.Error("missing backoff")
+		}
+	})
 }

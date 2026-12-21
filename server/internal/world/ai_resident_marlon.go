@@ -14,6 +14,7 @@ const marlonPetName = "加特力奴"
 // A pointer binds consent to this expedition's catch, not to a template,
 // a pet slot or a name. After a reload an existing pet is never eligible.
 type marlonTrip struct {
+	hunting bool
 	until   time.Time
 	caught  *Pet
 	leg     int
@@ -25,6 +26,19 @@ type marlonTrip struct {
 var marlonTrail = [...]aiWaypoint{
 	{x: 157, y: 987, radius: 2}, {x: 183, y: 981, radius: 2}, {x: 204, y: 964, radius: 2},
 	{x: 226, y: 948, radius: 2}, {x: 251, y: 938, radius: 2}, {x: 285, y: 928, radius: 2},
+}
+
+// Travelling to the habitat, rolling a wild spawn and returning with
+// this trip's catch have different costs. Only real phase transitions
+// start a new window; walking and repeated encounters never refresh it.
+const marlonTravelTime = 12 * time.Minute
+const marlonHuntTime = 30 * time.Minute
+
+func (trip *marlonTrip) enterHabitat(now time.Time) {
+	if !trip.hunting && trip.caught == nil && now.Before(trip.until) {
+		trip.hunting = true
+		trip.until = now.Add(marlonHuntTime)
+	}
 }
 
 func (w *World) walkMarlon(e *entity, goal aiWaypoint) bool {
@@ -54,12 +68,16 @@ func marlonPetAvailable(e *entity, pet *Pet, slot int) bool {
 }
 
 func (w *World) marlonReady(e *entity) bool {
+	return !w.belowEncounterHP(e, 65) && w.marlonEligible(e)
+}
+
+func (w *World) marlonEligible(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
 	if w.Rules.EncounterRate <= 0 || r.prepTrip != nil || r.afterSupply != nil || !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" ||
 		r.returning || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || e.party != nil ||
 		e.busy() || e.window != nil || e.char.Level < 30 || e.char.Charm < 50 || w.freeBagSlots(e) < 1 ||
-		w.belowEncounterHP(e, 65) || w.fixedResidentReadyForRebirth(e) {
+		w.fixedResidentReadyForRebirth(e) {
 		return false
 	}
 	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
@@ -127,7 +145,7 @@ func (w *World) startMarlon(e *entity) bool {
 	if r.marlon != nil || !w.marlonReady(e) {
 		return false
 	}
-	r.marlon = &marlonTrip{until: w.now().Add(12 * time.Minute)}
+	r.marlon = &marlonTrip{until: w.now().Add(marlonTravelTime)}
 	return w.stepMarlon(e)
 }
 
@@ -136,8 +154,15 @@ func (w *World) endMarlon(e *entity, reason string) bool {
 	if e.floor == 3412 {
 		r.leaveMarlonUntil = w.now().Add(time.Minute)
 	}
+	now := w.now()
+	r.nextMarlon = now.Add(30 * time.Minute)
+	if trip := r.marlon; trip != nil && trip.hunting && trip.caught == nil && !now.Before(trip.until) {
+		// A fruitless full hunt should not trigger another expensive trip
+		// while the resident still has the same bait.
+		r.nextMarlon = now.Add(2 * time.Hour)
+		reason = "本轮寻虎超时，保留诱饵，暂缓再次出发"
+	}
 	r.marlon = nil
-	r.nextMarlon = w.now().Add(30 * time.Minute)
 	r.path = nil
 	e.aiActor.goal = reason
 	w.recordAIProfile(e.aiActor, "马伦的红虎", reason)
@@ -156,6 +181,11 @@ func (w *World) stepMarlon(e *entity) bool {
 	if trip == nil {
 		return false
 	}
+	// Restore the active team before dropping the only identity proof of
+	// this catch. Keep the original deadline, payment and health checks.
+	if w.belowEncounterHP(e, 65) && w.marlonEligible(e) && w.recoverWithAssist(e, fieldRecovery{healHP: 65, petHP: 65, medicine: true, spirits: true}) {
+		return true
+	}
 	if !w.marlonReady(e) {
 		return w.endMarlon(e, "条件变化，保留现有宠物与物品")
 	}
@@ -171,6 +201,7 @@ func (w *World) stepMarlon(e *entity) bool {
 			e.aiActor.goal = "寻找马伦的卡特利奴"
 			area := w.game.Battle.AreaAt(200, e.x, e.y)
 			if area != nil && area.Index == 143 && w.residentAreaOffersCapture(e, *area, 524, false) {
+				trip.enterHabitat(w.now())
 				w.walkResidentPracticeArea(e, aiWaypoint{x: e.x, y: e.y}, 143)
 			} else {
 				for trip.leg < len(marlonTrail) && marlonTrail[trip.leg].reached(e.x, e.y) {
