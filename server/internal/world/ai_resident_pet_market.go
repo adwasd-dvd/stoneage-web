@@ -48,11 +48,13 @@ func (w *World) scoreResidentPet(e *entity, p *Pet, forBattle, includeGrowth boo
 		}
 	}
 	value := attack*s.Atk + defense*s.Def + speed*s.Quick + hp*s.HP
-	if measured := measuredResidentGrowth(p); includeGrowth && p != nil && (measured || p.GetLevel > 0) {
+	// Only battle ranking can use a forecast. Non-combat choices such as
+	// stall prices and surplus selection still require measured growth.
+	if measured := measuredResidentGrowth(p); includeGrowth && (measured || forBattle && p.GetLevel > 0) {
 		ext := w.petExt(p)
 		growth, divisor := ext.Real, 25
 		if !measured {
-			// Before five measured levels, give the capture forecast half weight.
+			// Without five observed levels (including old saves without Born), use half weight.
 			growth, divisor = ext.Grow, 50
 		}
 		if len(growth) == 4 {

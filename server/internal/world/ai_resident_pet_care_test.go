@@ -74,8 +74,8 @@ func TestResidentPetRoleUsesCautiousReferenceGrowthBeforeMeasurement(t *testing.
 		base.Born = &[4]int{base.Vital, base.Str, base.Tgh, base.Dex}
 		base.Alloc = [4]int{25, 25, 25, 25}
 		lowGrowth, highGrowth := base, base
-		lowGrowth.Alloc = [4]int{0, 0, 0, 100}
-		highGrowth.Alloc, highGrowth.Rank = [4]int{100, 0, 0, 0}, 5
+		lowGrowth.Alloc = [4]int{}
+		highGrowth.Alloc = [4]int{100, 0, 0, 0}
 		if measuredResidentGrowth(&highGrowth) || measuredResidentGrowth(&lowGrowth) {
 			t.Fatal("same-level captures must remain unmeasured")
 		}
@@ -84,9 +84,20 @@ func TestResidentPetRoleUsesCautiousReferenceGrowthBeforeMeasurement(t *testing.
 		if high <= low {
 			t.Fatalf("expected a same-level candidate with substantially better reference growth to rank higher: low=%d high=%d lowExt=%+v highExt=%+v", low, high, w.petExt(&lowGrowth), w.petExt(&highGrowth))
 		}
-		measuredBase := base
-		measuredBase.GetLevel = 1
-		baseValue := w.scoreResidentPetRole(e, &measuredBase, true)
+		baseValue := w.scoreResidentPet(e, &highGrowth, true, false)
+		if w.residentPetRoleValue(e, &highGrowth) != baseValue || w.residentPetRoleValue(e, &lowGrowth) != baseValue {
+			t.Fatal("forecast affected non-battle valuation")
+		}
+		missing := highGrowth
+		missing.GetLevel = 0
+		if w.scoreResidentPetRole(e, &missing, true) != baseValue {
+			t.Fatal("forecast used without a capture level")
+		}
+		measured := highGrowth
+		measured.GetLevel = 35
+		if !measuredResidentGrowth(&measured) || w.scoreResidentPetRole(e, &measured, true) != baseValue {
+			t.Fatal("forecast overrode five measured levels of zero growth")
+		}
 		if high > baseValue+baseValue/6 {
 			t.Fatalf("unmeasured growth must remain a capped tie-breaker, got candidate=%d base=%d", high, baseValue)
 		}
