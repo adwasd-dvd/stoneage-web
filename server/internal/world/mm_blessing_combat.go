@@ -91,7 +91,7 @@ func mmGuardBurst(player, pet *battle.Fighter, enemies, incoming int) bool {
 
 // In the final supervised practice fight only, use the weapon's free
 // side heal before the next field ration. Keep ordinary finish, retreat
-// and capture priorities. Do not prolong a fight with repeated casts.
+// and capture priorities. Limit this to the opening two orders (Turn starts at zero).
 func (w *World) mmFinalPracticeAid(e *entity, ft *fight) bool {
 	if !mmFinalPracticeFloor(e) || w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
 		ft.b.Turn > 1 || ft != e.fight || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||

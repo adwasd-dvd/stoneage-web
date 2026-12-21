@@ -147,7 +147,7 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	}
 	e.aiActor.goal = "MM 专训 · 寄存富余黄宝石矿，预留补给位置"
 	if ration {
-		e.aiActor.goal = "MM 专训 · 寄存多余的普通体力药，保留六份治疗量"
+		e.aiActor.goal = "MM 专训 · 寄存多余的普通体力药，保留本段治疗量"
 	}
 	if bottle {
 		e.aiActor.goal = "MM 专训 · 寄存富余气瓶，为回复药和往返票留位"
@@ -232,15 +232,28 @@ func (w *World) mmSurplusSupply(e *entity, m *Pet, pool []*Item) int {
 	if m.LimitLevel != 70 || w.freeBagSlots(e) >= 5 || m.Level < 65 || m.Level > 70 {
 		return -1
 	}
-	id := 1501
-	if m.Level == 70 {
-		if m.Alloc[3] != 50 || trainingBottles(w, e) <= 4 {
+	// Drops on the way from 65 to 70 can fill the slots that were
+	// free when leaving the village. Bank only the surplus above four
+	// treatments for hunting, even if the previous leg stored three.
+	// A spare shelf is reserved by mmStoreOre. Never bank raw stones.
+	if m.Level < 70 {
+		if w.kelDoses(e) <= 6 {
 			return -1
 		}
-		id = 1512
-	} else if w.kelDoses(e) <= 6 {
+		return w.mmBankableSupply(e, pool, 1501, 3)
+	}
+	if w.kelDoses(e) > 4 {
+		if i := w.mmBankableSupply(e, pool, 1501, 6); i >= 0 {
+			return i
+		}
+	}
+	if m.Alloc[3] != 50 || trainingBottles(w, e) <= 4 {
 		return -1
 	}
+	return w.mmBankableSupply(e, pool, 1512, 3)
+}
+
+func (w *World) mmBankableSupply(e *entity, pool []*Item, id, limit int) int {
 	if residentReservesQuestItem(e, id) {
 		return -1
 	}
@@ -250,7 +263,7 @@ func (w *World) mmSurplusSupply(e *entity, m *Pet, pool []*Item) int {
 			stored += it.count()
 		}
 	}
-	if stored >= 3 {
+	if stored >= limit {
 		return -1
 	}
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {

@@ -384,6 +384,10 @@ func TestMMFinalPracticeAid(t *testing.T) {
 			if cmd := w.mmBlessingHeal(e, ft, ft.b.F[0], 2, w.mmFinalPracticeAid(e, ft)); cmd == nil || cmd.MP != 0 || cmd.Target != 20 {
 				t.Error("no free team heal")
 			}
+			ft.b.Turn = 1
+			if !w.mmFinalPracticeAid(e, ft) {
+				t.Error("missing opening follow-up")
+			}
 			ft.b.Turn = 2
 			if w.mmFinalPracticeAid(e, ft) {
 				t.Error("repeated heal")

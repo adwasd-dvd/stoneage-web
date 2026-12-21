@@ -148,6 +148,44 @@ func TestMMStorePastHuntTickets(t *testing.T) {
 	})
 }
 
+func TestMMHuntRationRoom(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			m.Level, m.LimitLevel, m.Alloc = 70, 70, [4]int{24, 26, 27, 24}
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				e.inv[i] = &Item{ID: 19626, Pile: 1}
+			}
+			for i := 10; i < 17; i++ {
+				e.inv[i] = w.newItem(g.Items[1501])
+			}
+			e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
+			e.inv[10].QuestReward = true
+			e.aiActor.resident.listedSince = map[*Item]time.Time{e.inv[11]: w.now()}
+			pool := []*Item{w.newItem(g.Items[1501]), w.newItem(g.Items[1501]), w.newItem(g.Items[1501])}
+			for i := 12; i < 15; i++ {
+				if slot := w.mmSurplusSupply(e, m, pool); slot != i {
+					t.Fatalf("slot %d want %d", slot, i)
+				}
+				pool = append(pool, e.inv[i])
+				e.inv[i] = nil
+			}
+			if w.freeBagSlots(e) != 5 || w.kelDoses(e) != 4 || w.mmSurplusSupply(e, m, nil) >= 0 {
+				t.Fatal("hunt reserve")
+			}
+			e.inv[12] = w.newItem(g.Items[1501])
+			if w.mmSurplusSupply(e, m, pool) >= 0 {
+				t.Fatal("exceeded total bank limit")
+			}
+			e.inv[12] = nil
+			e.inv[13] = &Item{ID: 19626, Pile: 1}
+			if w.mmSurplusSupply(e, m, nil) >= 0 {
+				t.Fatal("stored a required dose")
+			}
+		})
+	})
+}
+
 func TestMMStoreIntermediate(t *testing.T) {
 	g := testWorldGame(t)
 	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
