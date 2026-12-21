@@ -94,6 +94,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if isResident(e) && marlonPet(p) && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 143 {
 				if trip := e.aiActor.resident.marlon; trip != nil && trip.caught == nil && e.floor == 200 && w.now().Before(trip.until) && p.Level == 15 && w.hasItem(e, 2456) {
 					trip.caught = p
+					trip.until = w.now().Add(marlonTravelTime)
 				}
 			}
 			if isResident(e) && ft.room.practiceArea != nil && e.floor == 100 && e.eventNow(15) && p.TempNo == 74 && p.Level >= 15 && p.CommissionID == 0 && e.party == nil && ft.room.npc == nil && !ft.room.pvp && ft.room.onEnd == nil && len(ft.room.members) == 1 {
