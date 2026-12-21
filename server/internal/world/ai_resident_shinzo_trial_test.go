@@ -188,10 +188,6 @@ func TestResidentMMShinzoRetry(t *testing.T) {
 			return
 		}
 		o.inv = &inventory{}
-		for _, m := range []*entity{e, o} {
-			m.setEventNow(69)
-			w.addItem(m.inv, w.newItem(g.Items[19622]))
-		}
 		for _, def := range g.Items {
 			m := g.Battle.Magics[def.MagicID]
 			if m != nil && m.Func == "MAGIC_OtherRecovery" && m.Target == data.MagicTargetOther && m.Field == 0 && def.MagicMP > 0 &&
@@ -199,6 +195,23 @@ func TestResidentMMShinzoRetry(t *testing.T) {
 				o.inv[data.EquipSlot(def.Type)] = w.newItem(def)
 				break
 			}
+		}
+		// energyShortfall is signed. With two 60-point bottles, only
+		// one more belongs in a two-course stock. A third ends the quote.
+		for i := 10; i <= 11; i++ {
+			o.inv[i] = w.newItem(g.Items[1512])
+		}
+		if next := w.shinzoRecoveryStock(o); w.energyShortfall(o, 80) != -40 || next.shop == nil || next.count != 1 || !isEnergyRecovery(next.good.def) {
+			t.Error("incorrect second-course quote")
+		}
+		o.inv[12] = w.newItem(g.Items[1512])
+		if next := w.shinzoRecoveryStock(o); w.energyShortfall(o, 80) != -100 || next.shop != nil && isEnergyRecovery(next.good.def) {
+			t.Error("purchasing beyond two courses")
+		}
+		o.inv[10], o.inv[11], o.inv[12] = nil, nil, nil
+		for _, m := range []*entity{e, o} {
+			m.setEventNow(69)
+			w.addItem(m.inv, w.newItem(g.Items[19622]))
 		}
 		o.char.HP, o.char.MP = w.maxHPMP(o)
 		_, cost, _ := w.healingSpirit(o, 100, o.char.MP, false, true, false)
