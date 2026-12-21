@@ -468,13 +468,13 @@ func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bo
 		t.Fatal("incorrect receipt or roster after delivery")
 	}
 	if lib != "" {
-		checkKatanSecondHunt(t, after, e, lib)
+		checkKatanSecondHunt(t, after, e, lib, true, checkKatanCrossing)
 	}
 }
 
 // Follow the field-care resident after reloading the first receipt. Leave
 // travel, script selection and the two newly free slots to the resident.
-func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
+func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, pending bool, follow func(*testing.T, *World, *entity, *Pet)) {
 	t.Helper()
 	if _, err := w.LoadAIResidentScripts(lib); err != nil {
 		t.Fatal(err)
@@ -491,7 +491,7 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	r := e.aiActor.resident
 	gold := e.char.Gold
 	slot := w.katanDepartureSlot(e, katanDeparture)
-	if slot < 0 || r.ledger.GiftStage == nil || w.countItem(e, 13066) != 1 {
+	if slot < 0 || (r.ledger.GiftStage != nil) != pending || w.countItem(e, 13066) != 1 {
 		t.Fatal("missing departure prerequisites")
 	}
 	if w.takeKatanFlight(e, katanFirstDeparture) || w.countItem(e, 13066) != 1 {
@@ -555,7 +555,7 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 		}
 	}
 	got := w.petAt(e, 0)
-	if w.Panics() != 0 || !landed || !purchased || hunt == nil || !hunt.huntCaught || hunt.huntAttempts == 0 || got == nil || got.TempNo != 221 || !got.KatanCatch || got.Owner != e.char.ID || r.ledger.GiftStage == nil || w.countItem(e, 2607) != 1 || e.pets.freeCount() != 1 {
+	if w.Panics() != 0 || !landed || !purchased || hunt == nil || !hunt.huntCaught || hunt.huntAttempts == 0 || got == nil || got.TempNo != 221 || !got.KatanCatch || got.Owner != e.char.ID || (r.ledger.GiftStage != nil) != pending || w.countItem(e, 2607) != 1 || e.pets.freeCount() != 1 {
 		t.Fatalf("hunt failed landed=%t bought=%t floor=%d free=%d", landed, purchased, e.floor, e.pets.freeCount())
 	}
 	w.saveAIActor(e)
@@ -574,10 +574,12 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	after.Rules.EncounterRate = 1
 	other := after.katanTarget(back, after.aiActors.scripts[airlineFishSam])
 	fish := after.petAt(back, 0)
-	if fish == nil || fish.TempNo != 221 || !fish.KatanCatch || fish.Owner != back.char.ID || back.pets.freeCount() != 1 || after.countItem(back, 2607) != 1 || back.aiActor.resident.ledger.GiftStage == nil || other == nil || other.temp != 222 || after.katanTarget(back, after.aiActors.scripts[airlineFishPrepared]) != nil {
+	if fish == nil || fish.TempNo != 221 || !fish.KatanCatch || fish.Owner != back.char.ID || back.pets.freeCount() != 1 || after.countItem(back, 2607) != 1 || (back.aiActor.resident.ledger.GiftStage != nil) != pending || other == nil || other.temp != 222 || after.katanTarget(back, after.aiActors.scripts[airlineFishPrepared]) != nil {
 		t.Fatal("second hunt state lost on reload")
 	}
-	checkKatanCrossing(t, after, back, fish)
+	if follow != nil {
+		follow(t, after, back, fish)
+	}
 }
 
 func checkKatanCrossing(t *testing.T, after *World, back *entity, fish *Pet) {
@@ -804,6 +806,94 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 		t.Fatal("unexpected receipt or roster after reload")
 	}
 	t.Logf("first receipt reloaded with gift and both slots free, gold=%d", back.char.Gold)
+}
+
+// Test slot reservation up to catching 221 and unlocking 222. The natural
+// field-care test additionally exercises transfer and capture of 222.
+// This synthetic post-delivery checkpoint changes only the pending gift.
+func TestKatanSecondHuntGiftSlots(t *testing.T) {
+	t.Run("pending", func(t *testing.T) { testKatanSecondGift(t, true) })
+	t.Run("noGift", func(t *testing.T) { testKatanSecondGift(t, false) })
+}
+
+func testKatanSecondGift(t *testing.T, pending bool) {
+	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if lib == "" {
+		t.Skip("requires imported scripts")
+	}
+	g := testWorldGame(t)
+	synctest.Test(t, func(t *testing.T) {
+		db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "start.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		w := New(g, db, slog.Default(), 1)
+		defer close(w.fam.saves)
+		defer close(w.saves)
+		defer w.Flush(8 * time.Second)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.LoadAIResidentScripts(lib); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+
+		w.Rules.EncounterRate = 1
+		w.rnd = rand.New(rand.NewPCG(88, 224))
+		a := w.aiActors.profiles[aiCompanionProfiles]
+		n := w.katanCollector()
+		if n == nil {
+			t.Fatal("missing npc")
+		}
+		e := w.placeAIActor(a, 100, n.x+1, n.y)
+		if e == nil {
+			t.Fatal("missing resident")
+		}
+		prepareSharedAssistResident(w, e)
+		e.noenemy = 0 // Allow native encounters throughout the walk.
+		e.char.Level, e.char.Charm, e.char.Gold = 80, 90, 100000
+		e.char.Str, e.char.Vital, e.char.Dex, e.char.Tgh = 25, 70, 90, 60
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.pets.Pets[0] = nil
+		e.pets.Pets[1] = nil
+		for i, temp := range []int{51, 51, 52} {
+			enemy := w.residentTemplateEnemy(temp)
+			if enemy == nil {
+				t.Fatal("missing companion template", temp)
+			}
+			e.pets.Pets[i+2] = w.residentLevelOnePet(enemy, e.char.ID)
+		}
+		stage := 0
+		e.aiActor.resident.ledger.GiftStage = &stage
+		// Otherwise the higher-ranked Jan errand also buys this feather.
+		for _, bit := range []int{20, 21, 22} {
+			e.setEventDone(bit)
+		}
+		e.setEventDone(4)
+		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		e.setEventNow(35)
+		receipt := w.newItem(g.Items[2607])
+		receipt.QuestReward = true
+		w.addItem(e.inv, receipt)
+		if e.pets.freeCount() != 2 || e.aiActor.resident.ledger.GiftStage == nil {
+			t.Fatal("missing post-delivery slots or pending gift")
+		}
+		if !pending {
+			e.aiActor.resident.ledger.GiftStage = nil
+		}
+		w.saveAIActor(e)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("save before second trip")
+		}
+		after := New(g, db, slog.Default(), 1)
+		defer close(after.fam.saves)
+		defer close(after.saves)
+		defer after.Flush(8 * time.Second)
+		back := reloadKatanResident(t, w, e, false, after)
+		checkKatanSecondHunt(t, after, back, lib, pending, nil)
+	})
 }
 
 func TestKatanNatural(t *testing.T) {
