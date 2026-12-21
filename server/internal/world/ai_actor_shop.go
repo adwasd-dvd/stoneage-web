@@ -57,14 +57,33 @@ func (w *World) residentEquipmentOfferValue(def *data.ItemDef) int {
 		def.Mods[data.ModHP][0], def.MagicID >= 0) + w.itemSpiritValue(def, nil)
 }
 
+// A self-only heal cannot replace the last field spell usable on pets.
+func residentFieldPetHeal(m *data.Magic) bool {
+	return m != nil && m.Func == "MAGIC_OtherRecovery" && m.Field != 1
+}
+
 func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemDef, item *Item) bool {
 	oldMagic, _ := w.equipMagic(e, slot)
-	if !recoverySpirit(oldMagic) || w.itemSpiritValue(def, item) > 0 {
+	if !recoverySpirit(oldMagic) {
+		return false
+	}
+	id := def.MagicID
+	if item != nil && item.Magic != nil {
+		id = item.Magic[0]
+	}
+	needsPetHeal := residentFieldPetHeal(oldMagic)
+	replaces := func(m *data.Magic) bool {
+		if needsPetHeal {
+			return residentFieldPetHeal(m)
+		}
+		return recoverySpirit(m)
+	}
+	if !offhandWeapon(slot, def) && replaces(w.game.Battle.Magics[id]) {
 		return false
 	}
 	for other := range data.EquipSlots {
 		if other != slot {
-			if magic, _ := w.equipMagic(e, other); recoverySpirit(magic) {
+			if m, _ := w.equipMagic(e, other); replaces(m) {
 				return false
 			}
 		}
@@ -73,13 +92,21 @@ func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemD
 }
 
 func (w *World) residentRecoveryUpgrade(e *entity, slot int, def *data.ItemDef) bool {
-	if def == nil || w.game.Battle == nil {
+	if def == nil || w.game.Battle == nil || offhandWeapon(slot, def) {
 		return false
 	}
-	oldMagic, oldCost := w.equipMagic(e, slot)
-	newMagic := w.game.Battle.Magics[def.MagicID]
-	return residentRecoveryValue(newMagic, w.magicMP(e, newMagic, def.MagicMP)) >
-		residentRecoveryValue(oldMagic, oldCost)
+	m := w.game.Battle.Magics[def.MagicID]
+	if !recoverySpirit(m) {
+		return false
+	}
+	value := residentRecoveryValue(m, w.magicMP(e, m, def.MagicMP))
+	for i := range data.EquipSlots {
+		old, cost := w.equipMagic(e, i)
+		if residentRecoveryValue(old, cost) >= value {
+			return false
+		}
+	}
+	return true
 }
 
 func residentReservesQuestItem(e *entity, item int) bool {
@@ -230,7 +257,7 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 			gain := w.residentEquipmentOfferValue(def) - w.residentItemValue(e.inv[to])
 			firstWeapon := e.inv[to] == nil && to == data.SlotArm && def.Mods[data.ModAtk][0] > 0
 			firstSpirit := needsSpirit && w.itemSpiritValue(def, nil) > 0
-			recoveryUpgrade := !needsSpirit && w.residentRecoveryUpgrade(e, to, def)
+			recoveryUpgrade := gain >= 5 && !needsSpirit && w.residentRecoveryUpgrade(e, to, def)
 			fundedRecoveryUpgrade := recoveryUpgrade && good.price <= available/4
 			fillsBasic := fillsResidentBasicGear(e, def)
 			investment := need != nil && good.price <= available/4 && w.residentGearBuildInvestment(e, def, to, *need)

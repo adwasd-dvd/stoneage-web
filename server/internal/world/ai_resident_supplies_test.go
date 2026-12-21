@@ -272,6 +272,17 @@ func TestResidentBuysAffordableLv3RecoveryUpgradeOverLv1(t *testing.T) {
 		if w.itemSpiritValue(lv3, nil) <= w.itemSpiritValue(lv1, e.inv[slot]) {
 			t.Fatal("Lv3 healing value should exceed Lv1 instead of tying at a score cap")
 		}
+		// The cheaper self-only Lv3 armour must not displace the only pet heal.
+		self := game.Items[1057]
+		if self == nil || !w.residentKeepsRecoverySpirit(e, slot, self, nil) {
+			t.Fatal("self-only replacement would strand the battle pet")
+		}
+		other := data.SlotHead
+		e.inv[other] = w.newItem(lv3)
+		if w.residentRecoveryUpgrade(e, slot, lv3) || w.residentKeepsRecoverySpirit(e, slot, self, nil) {
+			t.Fatal("an equivalent field heal is already equipped")
+		}
+		e.inv[other] = nil
 		var shops []*entity
 		for _, shop := range w.floors[e.floor] {
 			if shop.npc != nil && !shop.hidden() && ordinaryAIShop(shop) {
@@ -295,6 +306,9 @@ func TestResidentBuysAffordableLv3RecoveryUpgradeOverLv1(t *testing.T) {
 			data.EquipSlot(next.good.def.Type) == slot &&
 			w.itemSpiritValue(next.good.def, nil) <= w.itemSpiritValue(lv3, e.inv[slot]) {
 			t.Fatalf("resident should not rebuy or downgrade its stronger recovery spirit: %+v", next)
+		}
+		if w.equipResidentLoot(e) && e.inv[slot].ID != lv3.ID {
+			t.Fatal("immediate swap back to obsolete armour")
 		}
 		magic, mp := w.equipMagic(e, slot)
 		heal := argNum(" "+magic.Option, " ", 0)
