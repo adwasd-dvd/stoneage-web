@@ -21,8 +21,9 @@ type residentHeroFallback struct {
 }
 
 type residentHeroRescue struct {
-	fare   time.Time
-	landed bool
+	fare         time.Time
+	landed       bool
+	recheckUntil time.Time // Nonzero only while waiting one turn for a rescue slot.
 }
 
 type residentIntent struct {
@@ -32,7 +33,7 @@ type residentIntent struct {
 	heroFallback  *residentHeroFallback
 	heroDeparture *residentHeroDeparture
 	heroGate      bool
-	heroRescue    *residentHeroRescue // Consumed ticket, one local walk check only. Never saved.
+	heroRescue    *residentHeroRescue // Consumed ticket for a free local walk only. Never saved.
 	heroReload    *time.Time          // original fare deadline, free walk only
 	MarketReturn  bool                `json:"marketReturn,omitempty"`
 	// Retain only a non-spending activity, never old bids or authorizations.
