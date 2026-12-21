@@ -225,6 +225,9 @@ func TestResidentMMShinzoRetry(t *testing.T) {
 			return
 		}
 		caster, ally := o.fight.b.F[o.fight.slot], e.fight.b.F[e.fight.slot]
+		if target := w.shinzoThreat(o, caster, 16); target != 15 {
+			t.Error("missed the dangerous front row", target)
+		}
 		caster.MP = cost
 		ally.HP = ally.MaxHP / 2
 		cmd := w.shinzoPairAid(o, caster)
@@ -244,6 +247,9 @@ func TestResidentMMShinzoRetry(t *testing.T) {
 		o.fight.room.pvp = true
 		if w.shinzoPairAid(o, caster) != nil {
 			t.Error("duel")
+		}
+		if w.shinzoThreat(o, caster, 16) != 16 {
+			t.Error("changed duel target")
 		}
 		o.fight.room.pvp = false
 	})

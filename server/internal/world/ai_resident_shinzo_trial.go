@@ -5,13 +5,11 @@ import (
 	"sa/server/internal/data"
 )
 
-// A pair can exhaust the wounded resident's MP while the other still
-// has several casts. Check the partner's queued recovery first. This
-// never issues an order to the partner or spends their supplies.
-func (w *World) shinzoPairAid(e *entity, player *battle.Fighter) *battle.Command {
+// Restrict the pair tactics to the two actual independent bead holders.
+func (w *World) shinzoFightPartner(e *entity, player *battle.Fighter) *battle.Fighter {
 	ft := e.fight
 	if e.floor != 30605 || w.aiActors == nil || !w.aiActors.petFirstCampaign || ft == nil || ft.room.pvp || len(ft.room.members) != 2 || ft.room.npc == nil || ft.room.npc != w.shinzoNPC(30605) ||
-		!player.Alive() || player.HP*3 < player.MaxHP*2 || player.Status() == battle.StNocast {
+		!player.Alive() {
 		return nil
 	}
 	leader, peer := ft.room.members[0], ft.room.members[1]
@@ -28,7 +26,41 @@ func (w *World) shinzoPairAid(e *entity, player *battle.Fighter) *battle.Command
 		return nil
 	}
 	ally := ft.b.F[other.slot]
-	if !ally.Alive() || ally.Side() != player.Side() || ally.HP*5 >= ally.MaxHP*3 {
+	if !ally.Alive() || ally.Side() != player.Side() {
+		return nil
+	}
+	return ally
+}
+
+// Both pets and players can reach a dangerous front-row foe right
+// away. Do not leave it attacking through an entire wave of helpers.
+func (w *World) shinzoThreat(e *entity, player *battle.Fighter, target int) int {
+	if w.shinzoFightPartner(e, player) == nil {
+		return target
+	}
+	var best *battle.Fighter
+	for _, foe := range e.fight.b.F {
+		if foe.Alive() && foe.Enemy() && foe.Slot%battle.SideOffset >= battle.SideOffset/2 &&
+			(best == nil || foe.Atk > best.Atk) {
+			best = foe
+		}
+	}
+	if best != nil && best.Atk*4 > e.fight.b.F[target].Atk*5 {
+		return best.Slot
+	}
+	return target
+}
+
+// A pair can exhaust the wounded resident's MP while the other still
+// has several casts. Check the partner's queued recovery first. This
+// never issues an order to the partner or spends their supplies.
+func (w *World) shinzoPairAid(e *entity, player *battle.Fighter) *battle.Command {
+	ft := e.fight
+	if player.HP*3 < player.MaxHP*2 || player.Status() == battle.StNocast {
+		return nil
+	}
+	ally := w.shinzoFightPartner(e, player)
+	if ally == nil || ally.HP*5 >= ally.MaxHP*3 {
 		return nil
 	}
 	hp, _, missing := residentBattleHealthAfterAid(ft.room, ally)
@@ -300,7 +332,13 @@ func (w *World) shinzoRecoveryStock(e *entity) residentSupplyPurchase {
 		}
 	}
 	if w.residentHasHealingSpirit(e) {
-		if o := w.energySupplyOffer(e, fishingClinic, cash/8, w.energyShortfall(e, 80), keepFree); o.shop != nil {
+		short := w.energyShortfall(e, 80)
+		// In a drawn-out paired fight, a second course can cover a
+		// partner's depleted MP. Reprice after each actual bottle.
+		if !w.hasItem(e, 19623) && w.shinzoPartner(e) != nil && cash > 19000 {
+			short += 80
+		}
+		if o := w.energySupplyOffer(e, fishingClinic, cash/8, short, keepFree); o.shop != nil {
 			return w.mmTravelBottles(e, o, cash/8, o.count)
 		}
 	}

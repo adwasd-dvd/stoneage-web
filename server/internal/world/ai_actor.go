@@ -1342,6 +1342,9 @@ func (w *World) aiBattleCommands(e *entity) {
 			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
 		}
 	}
+	if e.floor == 30605 && adaptivePvE && target >= 0 && protected < 0 && enemies > 1 {
+		target = w.shinzoThreat(e, player, target)
+	}
 	mmGuard := adaptivePvE && protected < 0 && target >= 0 && w.mmBlessingFight(e, ft)
 	// Only support the designated escort at its active stone site. Escape,
 	// capture and the normal finish decision have priority over extra aid.
