@@ -1876,10 +1876,11 @@ func (w *World) challengeNamidaBridge(e, guard *entity) bool {
 	members, team := residentSupportTrainingMembers(e)
 	helpers := members[1:]
 	if !team {
-		if residentSupportTrainingPeer(e) == nil {
+		peer := residentSupportTrainingPeer(e)
+		if peer == nil {
 			return false
 		}
-		helpers = helpers[:1]
+		helpers = []*entity{peer}
 	}
 	for _, member := range helpers {
 		if !isResident(member) || member.party != e.party || member.busy() || member.window != nil ||

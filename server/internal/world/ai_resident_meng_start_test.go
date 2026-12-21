@@ -304,7 +304,10 @@ func north34Journey(t *testing.T, onward, mail bool, line string, level int, hom
 					if supply && !depleted && e.floor == 1000 && e.eventNow(2) && !e.eventDone(2) {
 						// This leg exercises the MP-only supply trip. Treat injuries
 						// from the preceding journey with carried medicine first.
-						for w.recoverSceneryTeam(e) {
+						for range data.ItemSlots {
+							if !w.recoverSceneryTeam(e) {
+								break
+							}
 						}
 						if !sotBattle.ready(w, e) {
 							pet := w.petAt(e, e.pets.Battle)

@@ -14,9 +14,6 @@ func TestResidentLedgerReloginTiming(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() { checkLedgerRelogin(t, w, timing, false) })
 		})
-		if timing != "after" && timing != "delivered" {
-			continue
-		}
 		t.Run(timing+" from landing", func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() { checkLedgerRelogin(t, w, timing, true) })
@@ -53,14 +50,46 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string, fromLanding bool)
 	}
 	counter := residentCounter(shop)
 	path := w.aiResidentPath(e, counter)
-	if len(path) < 2 {
-		t.Fatal("missing two-step counter approach")
+	if len(path) != 8 {
+		t.Fatalf("unexpected route from the original landing: %v", path)
 	}
-	if fromLanding {
-		if len(path) != 8 {
-			t.Fatal("unexpected route from the original landing")
+	// Enumerate every former two-step shortcut, including villager transit.
+	floor := w.game.Floors[e.floor]
+	shortcuts := 0
+	for _, first := range MOVE {
+		x, y := e.x+first[0], e.y+first[1]
+		if !w.residentWalkTile(e, x, y, true) {
+			continue
 		}
-	} else {
+		for _, second := range MOVE {
+			u, v := x+second[0], y+second[1]
+			if !counter.reached(u, v) || !w.residentWalkable(e, u, v) {
+				continue
+			}
+			a := w.game.Tiles.ClearStepSides(floor, e.x, e.y, x, y)
+			b := w.game.Tiles.ClearStepSides(floor, x, y, u, v)
+			t.Logf("shortcut (%d,%d)->(%d,%d)->(%d,%d) clear sides %t/%t", e.x, e.y, x, y, u, v, a, b)
+			if a && b {
+				t.Fatal("a legal two-step route exists")
+			}
+			shortcuts++
+		}
+	}
+	if shortcuts == 0 {
+		t.Fatal("original shortcut missing")
+	}
+	x, y := e.x, e.y
+	for i, dir := range path {
+		u, v := x+MOVE[dir][0], y+MOVE[dir][1]
+		if !w.game.Tiles.ClearStepSides(floor, x, y, u, v) || !w.residentWalkTile(e, u, v, i+1 < len(path)) {
+			t.Fatalf("illegal step %d", i)
+		}
+		x, y = u, v
+	}
+	if !counter.reached(x, y) {
+		t.Fatal("route misses counter")
+	}
+	if !fromLanding {
 		for _, dir := range path[:len(path)-2] {
 			*now = now.Add(time.Second)
 			w.movePlayer(e, e.x, e.y, dir)

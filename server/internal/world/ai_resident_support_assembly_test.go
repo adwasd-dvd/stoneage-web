@@ -293,7 +293,10 @@ func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
 				r.supportPeers[1] = nil
 				changed := w.challengeNamidaBridge(e, guard)
 				r.supportPeers = peers
-				if unsafe || changed || r.nativeKinzoAttempted || e.fight != nil || guard.hidden() {
+				e.party.slots[3] = &entity{party: e.party}
+				human := w.challengeNamidaBridge(e, guard)
+				e.party.slots[3] = nil
+				if human || unsafe || changed || r.nativeKinzoAttempted || e.fight != nil || guard.hidden() {
 					t.Error("an injured helper or changed roster must block the challenge")
 					return
 				}

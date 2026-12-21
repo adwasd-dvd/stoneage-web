@@ -326,8 +326,6 @@ func finishTrainingPet(t *testing.T, w *World, e *entity, pet *Pet) {
 			break
 		}
 		now = now.Add(gap)
-		p.pacedStep, p.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
-		e.stepTokens = 2
 		if e.fight != nil {
 			room := e.fight.room
 			w.aiBattleCommands(e)

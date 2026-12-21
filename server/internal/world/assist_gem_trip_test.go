@@ -306,7 +306,12 @@ func gemLogin(t *testing.T, hazard string) {
 		return
 	}
 	// The reconnected client reapplies its original field-care profile.
-	exChar(w, id, func(e *entity) { e.assist.fieldRecovery = basicResidentFieldRecovery() })
+	w.ConfigureAssist(id, proto.AssistConfig{HealHP: 65, PetHP: 70, KeepMP: 25, Medicine: true, Spirits: true})
+	exChar(w, id, func(e *entity) {
+		if e.assist.fieldRecovery != basicResidentFieldRecovery() {
+			t.Error("failed to restore original field care")
+		}
+	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	exChar(w, id, func(e *entity) {
 		if e.assistTask == nil || e.assistTask.resumed == nil || w.countItem(e, 13065) != 1 || w.countItem(e, 2763) != 1 {
