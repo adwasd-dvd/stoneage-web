@@ -807,8 +807,18 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		if w.pauseAtScriptBridge(e, task, index-1) || w.stepDragonCaveStairs(e, task, step) {
 			return
 		}
-		if b := t.sceneryBattle(); b != nil {
-			if guard := b.guard(w, e, step.At); guard != nil {
+		b, point := t.sceneryBattle(), step.At
+		// Keep the south-bank cursor until the native guard has cleared.
+		if namidaBridgeWalk(e, d.script, step) {
+			b, point = kinzoBattle, kinzoBattle.point
+			if b.guard(w, e, point) != nil && (activities.Point{e.x, e.y}) != b.approach {
+				route.At = b.approach
+				w.walkPlayerAssistRoute(e, task, route, aiWaypoint{x: b.approach[0], y: b.approach[1]})
+				return
+			}
+		}
+		if b != nil {
+			if guard := b.guard(w, e, point); guard != nil {
 				if e.aiActor == nil {
 					w.offerBridge(e, task, b, nil)
 					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)

@@ -841,8 +841,7 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	// north bank without advancing the route. Only normal movement after
 	// the guard clears can reach the original south-bank checkpoint.
 	bridge := kinzoBattle
-	if script.Approach == "namida-entry" && step.Action == activities.RouteWalk &&
-		step.Floor == bridge.floor && e.y < bridge.point[1] && step.At[1] > bridge.point[1] {
+	if namidaBridgeWalk(e, script, step) {
 		if guard := bridge.guard(w, e, bridge.point); guard != nil {
 			goal = aiWaypoint{x: bridge.approach[0], y: bridge.approach[1]}
 			if goal.reached(e.x, e.y) {
@@ -1840,4 +1839,10 @@ func (w *World) sharedApproachHandback(e *entity, run *residentSharedAssist, rea
 		return 0
 	}
 	return index
+}
+
+func namidaBridgeWalk(e *entity, script *activities.NativeRoute, step activities.NativeRouteStep) bool {
+	b := kinzoBattle
+	return script != nil && script.Approach == "namida-entry" && step.Action == activities.RouteWalk &&
+		e.floor == b.floor && step.Floor == b.floor && e.y < b.point[1] && step.At[1] > b.point[1]
 }

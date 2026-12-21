@@ -30,10 +30,13 @@ func (w *World) offerBridge(e *entity, task *playerAssistTask, b *sceneryBattle,
 	if !humanAssistWalk(e, task) || t == nil || t.guardAttempted || task.resumed != nil || (b != kinzoBattle && b != katanBattle) || t.destination.script == nil || e.pets == nil {
 		return
 	}
-	// Only the reviewed scenery legs and the matched STW equipment branch
-	// can offer a fight. Never infer one from an ordinary blocked walk.
+	// Only specific native crossings can offer a fight. Never infer
+	// one from an ordinary blocked walk.
 	if check == nil && t.sceneryBattle() != b {
-		return
+		s := t.destination.script
+		if b != kinzoBattle || t.step < 0 || t.step >= len(s.Steps) || !namidaBridgeWalk(e, s, s.Steps[t.step]) {
+			return
+		}
 	}
 	o := &assistBridgeOffer{
 		battle: b, guard: b.guard(w, e, b.point), step: t.step, bank: activities.Point{e.x, e.y}, arrival: e.tileArrival, check: check,

@@ -621,9 +621,30 @@ func (w *World) residentForageSpot(e *entity) (aiWaypoint, bool) {
 		spot.radius = 0
 		if e.floor == fishingOutskirts {
 			distance := max(abs(e.x-spot.x), abs(e.y-spot.y))
-			if distance > 38 && (distance > 64 || w.residentCashShortfall(e) <= 0 ||
-				len(w.searchAIResidentPath(e, e.x, e.y, spot, 80)) == 0) {
-				continue
+			if distance > 38 {
+				if distance > 64 || w.residentCashShortfall(e) <= 0 {
+					continue
+				}
+				if len(w.searchAIResidentPath(e, e.x, e.y, spot, 80)) == 0 {
+					// A shore can split a single encounter area. Stay on this
+					// bank and hunt the same safe groups, without crossing a warp.
+					area := w.residentForageArea(e, spot.x, spot.y)
+					if area == nil {
+						continue
+					}
+					var bank aiWaypoint
+					match := func(x, y int) bool {
+						if max(abs(x-spot.x), abs(y-spot.y)) > 10 || w.game.Battle.AreaAt(e.floor, x, y) != area {
+							return false
+						}
+						bank = aiWaypoint{x: x, y: y}
+						return true
+					}
+					if len(w.findAIPath(e, e.x, e.y, spot, 80, true, match)) == 0 {
+						continue
+					}
+					spot = bank
+				}
 			}
 		}
 		// Evaluate the terrain like the resident movement planner. Other
