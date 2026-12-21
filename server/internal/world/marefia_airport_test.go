@@ -512,3 +512,72 @@ func testKaluReload(t *testing.T, checkpoint int) {
 		}
 	}
 }
+
+func TestResidentMarefiaPoruFieldCare(t *testing.T) {
+	t.Run("airport packing", testResidentMarefiaAirportPacking)
+	t.Run("reentry", testResidentMarefiaReentry)
+}
+
+// Recover only an active island trainee. Carrying an MM through the
+// airport or previewing a route on a copy cannot spend a field dose.
+func testResidentMarefiaReentry(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		m.Level = 26
+		m.HP = w.petMaxHP(m) * 60 / 100
+		item := w.addItem(e.inv, w.newItem(g.Items[1506]))
+		if item < 0 || w.aiActors.petFirstCampaign {
+			t.Error("ordinary field care setup")
+			return
+		}
+		if slot, _ := w.resumedMMCare(e); slot >= 0 {
+			t.Error("treated a reserve")
+		}
+		e.pets.Battle = 0
+		if slot, pet := w.resumedMMCare(e); slot != item || pet != m {
+			t.Error("missing island field dose", slot)
+		}
+		probe := *e
+		if slot, _ := w.resumedMMCare(&probe); slot >= 0 {
+			t.Error("treated a route preview")
+		}
+		w.placeOnFloor(e, 5540, 410, 622, 0)
+		if slot, _ := w.resumedMMCare(e); slot >= 0 || w.countItem(e, 1506) != 1 {
+			t.Error("treated a pet outside the practice site")
+		}
+	})
+}
+
+func testResidentMarefiaAirportPacking(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.placeOnFloor(e, fishingElderHouse, 20, 16, 0)
+		e.char.Gold = 50000
+		m.Level, m.LimitLevel = 25, 25
+		m.HP = w.petMaxHP(m)
+		feather := w.addItem(e.inv, w.newItem(g.Items[13065]))
+		for w.freeBagSlots(e) > 1 {
+			if w.addItem(e.inv, w.newItem(g.Items[1234])) < 0 {
+				t.Error("cannot fill bag")
+				return
+			}
+		}
+		meat := w.countItem(e, 1234)
+		if feather < 0 || w.freeBagSlots(e) != 1 || w.aiActors.petFirstCampaign {
+			t.Error("invalid packing fixture")
+			return
+		}
+		ticket := e.inv[feather]
+		w.stepAIResident(e)
+		if w.freeBagSlots(e) != 2 || w.countItem(e, 1234) != meat || e.inv[feather] != ticket || e.char.Gold != 50000 || e.floor != fishingElderHouse {
+			t.Error("expected only one slot from packing before buying", w.freeBagSlots(e), e.aiActor.goal)
+		}
+	})
+}
