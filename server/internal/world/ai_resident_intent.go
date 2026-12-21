@@ -28,6 +28,7 @@ type residentHeroRescue struct {
 type residentIntent struct {
 	// The current selection alone can carry this purchase into a free gate walk.
 	heroFeather   *Item
+	heroSlotWait  *time.Time // One counter wait per selection. Never saved.
 	heroFallback  *residentHeroFallback
 	heroDeparture *residentHeroDeparture
 	heroGate      bool

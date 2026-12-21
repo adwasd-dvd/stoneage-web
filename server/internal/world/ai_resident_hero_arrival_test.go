@@ -13,7 +13,7 @@ import (
 func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
 		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
-		"island-wait-full:retry", "island-wait-full:retry-held",
+		"island-wait-full:retry", "island-wait-full:retry-held", "island-wait-full:retry-late",
 		"island-wait-full:slot-reload", "island-wait-full:slot-cancel", "island-wait-full:slot-sick",
 		"island-wait-full:retry-paired", "island-wait-full:retry-paired-held",
 		"island-wait-boundary:redirect", "island-wait-boundary:expired", "island-wait-boundary:stale",
@@ -602,14 +602,18 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		t.Error("paid recall did not retain only the full-roster evidence")
 		return
 	}
-	if !held {
+	late := mode == "retry-late"
+	if !held && !late {
 		w.aiActors.activeScriptTrials--
 	}
 	deadline := r.nativeRouteFees[heroEntryFareKey]
 	low := initial-7500 < 7500
 	reserve := w.residentProtectedGold(e)
 	purchases, transfers, gates, starts := 0, 0, 0, 0
-	for sec++; sec <= 2000; sec++ {
+	for sec++; sec <= 2200; sec++ {
+		if late && sec == 1675 {
+			w.aiActors.activeScriptTrials--
+		}
 		*now = now.Add(time.Second)
 		old, run, cash, floor := r.intent, r.script, e.char.Gold, e.floor
 		n := w.residentQuestFeatherCount(e, "feather:1000")
@@ -618,7 +622,7 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 			// Only change which dispatcher handles the second checkout.
 			e.aiActor.nextStep = now.Add(residentStepGap)
 			e.aiActor.pacedStep = e.aiActor.nextStep
-			if acted := w.dispatchResidentWaitActivity(e, bid, *now); acted == held {
+			if acted := w.dispatchResidentWaitActivity(e, bid, *now); !acted || held && (cash != e.char.Gold || old.Ranking != r.intent.Ranking || !old.Until.Equal(r.intent.Until) || r.intent.heroFeather != nil || r.intent.heroFallback != nil) {
 				t.Errorf("paired dispatch accepted=%t held=%t", acted, held)
 				return
 			}
@@ -633,7 +637,7 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		fare := r.nativeRouteFees[heroEntryFareKey]
 		if w.residentQuestFeatherCount(e, "feather:1000") > n {
 			purchases++
-			if now.Before(deadline) || cash-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) {
+			if late && sec < 1675 || now.Before(deadline) || cash-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) {
 				t.Error("premature or mispriced purchase")
 				return
 			}
@@ -670,7 +674,7 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		}
 		return
 	}
-	if purchases != 1 || transfers != 1 || gates != 1 || e.char.Gold != initial-15000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.heroRescue != nil {
+	if purchases != 1 || !late && transfers != 1 || gates != 1 || e.char.Gold != initial-15000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.heroRescue != nil {
 		t.Error("expected exactly one new paid trip and a spent receipt")
 	}
 	if starts != 1 || !e.eventNow(63) {

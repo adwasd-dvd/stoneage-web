@@ -384,6 +384,16 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		// the actual repeat charge if the lost trip still has no slot.
 		if plan.ID == "hero-island-entry" && good.price > 0 && w.heroEntrySlotBlocked(e) {
 			p.goal = "上次入岛后任务名额已满，等有空位再买羽毛"
+			// Give the current bid one alternative interval at the counter.
+			// Requote normally on every step. This does not reserve a seat.
+			now, bid := w.now(), residentSelectedBid(r.intent)
+			if bid.Goal == "quest" && bid.Quest == plan.ID && bid.Script == residentHeroIslandEntryScript.ID && now.Before(r.intent.Until) {
+				if r.intent.heroSlotWait == nil {
+					until := now.Add(residentWaitAlternativeGap)
+					r.intent.heroSlotWait = &until
+				}
+				return now.Before(*r.intent.heroSlotWait)
+			}
 			return false
 		}
 		w.face(e, shop)

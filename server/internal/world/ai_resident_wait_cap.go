@@ -640,6 +640,11 @@ func (w *World) dispatchResidentWaitActivity(e *entity, bid residentBid, now tim
 		return false
 	}
 	paid := r.intent
+	// A recheck at the counter must not restart the wait or issue a receipt.
+	if paid.heroSlotWait != nil && bid.Goal == "quest" && bid.Quest == "hero-island-entry" &&
+		bid.Script == residentHeroIslandEntryScript.ID && w.heroEntrySlotBlocked(e) {
+		return true
+	}
 	w.commitResidentWaitIntent(e, bid, now)
 	if receipt := paid.heroFallback; bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID &&
 		receipt != nil && receipt != previous && now.Before(receipt.until) &&
