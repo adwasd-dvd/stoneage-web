@@ -41,6 +41,25 @@ func TestRanchBlueTrip(t *testing.T) {
 			ai := strings.HasPrefix(role, "resident")
 			cl := &fakeClient{}
 			paid := 0
+			reward := 0
+			verifyReward := func(phase string, e *entity) {
+				found := 0
+				for slot, it := range e.inv {
+					if it != nil && it.ID >= 2490 && it.ID <= 2494 {
+						if reward == 0 {
+							reward = it.ID
+						}
+						t.Logf("%s Jan reward %d in slot %d", phase, it.ID, slot)
+						if it.ID != reward {
+							t.Errorf("reward changed %d -> %d", reward, it.ID)
+						}
+						found += it.count()
+					}
+				}
+				if found != 1 {
+					t.Errorf("%s: got %d Jan rewards", phase, found)
+				}
+			}
 			var roster [PetSlots]int
 			var slot int
 			if !ai {
@@ -257,6 +276,7 @@ func TestRanchBlueTrip(t *testing.T) {
 					now = janAdvance(t, w, e, 0, 0)
 					janCheckTickets(t, w, e, paid, 0)
 					if marlon && !t.Failed() {
+						verifyReward("handoff", e)
 						if full {
 							checkSouthNext(t, w, e, southEight, "marlon-jan")
 						}
@@ -304,6 +324,7 @@ func TestRanchBlueTrip(t *testing.T) {
 							}
 							w.rnd = rand.New(rand.NewPCG(1283, 1))
 							runMarlonTrip(t, w, e, &now, "jan", true)
+							verifyReward("after capture", e)
 						} else {
 							// Keep the next player walk on the same simulated timeline.
 							base := clock
@@ -357,6 +378,7 @@ func TestRanchBlueTrip(t *testing.T) {
 						}
 					}
 					if marlon {
+						verifyReward("reloaded", e)
 						grapes := 0
 						for i := 2451; i <= 2454; i++ {
 							grapes += w.countItem(e, i)
