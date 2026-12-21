@@ -314,3 +314,36 @@ func TestMMFinalStockExchange(t *testing.T) {
 		})
 	})
 }
+
+func TestMMLandingRoom(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			e.aiActor.mmCareOnly = true
+			m.Level, m.LimitLevel, m.Alloc = 75, 79, [4]int{50, 50, 50, 50}
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				e.inv[i] = &Item{ID: 19626, Pile: 1}
+			}
+			for i, id := range []int{13045, 13047, 1501, 1501, 1501, 1501, 1511} {
+				e.inv[10+i] = w.newItem(g.Items[id])
+			}
+			if w.freeBagSlots(e) != 0 || !w.mmLandingRoom(e) || e.inv[11] == nil || w.freeBagSlots(e) != 0 {
+				t.Fatal("landing preview")
+			}
+			for _, j := range []int{10, 11, 12, 16} {
+				old := e.inv[j]
+				e.inv[j] = &Item{ID: 19626, Pile: 1}
+				if w.mmLandingRoom(e) {
+					t.Fatal("unsafe landing", j)
+				}
+				e.inv[j] = old
+			}
+			e.inv[11].Pile = 2
+			if w.mmLandingRoom(e) {
+				t.Fatal("still full on arrival")
+			}
+		})
+	})
+}

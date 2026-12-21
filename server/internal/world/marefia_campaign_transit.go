@@ -95,7 +95,7 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		// topping off optional MP bottles for the last leg.
 		needHP := m.LimitLevel == 79 && w.kelDoses(e) < 4 && trainingBottles(w, e) > 0
 		bottles := 4
-		if final && w.freeBagSlots(e) < 9 {
+		if (final || m.LimitLevel == 75) && w.freeBagSlots(e) < 9 {
 			// A second bottle still covers a field refill. Do not spend
 			// both drop slots on MP before the next paid practice trip.
 			bottles = 2
@@ -181,7 +181,9 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 			return w.returnHome(e)
 		}
 	}
-	if e.floor != fishingVillage || w.freeBagSlots(e) < 2 {
+	tight := final && m.Alloc == [4]int{50, 50, 50, 50} && !e.aiActor.mmPracticeOnly &&
+		(e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget)
+	if e.floor != fishingVillage || w.freeBagSlots(e) < 2 && (!tight || w.freeBagSlots(e) == 0) {
 		return false
 	}
 	at, bag := *e, *e.inv
@@ -216,8 +218,15 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 				break
 			}
 		}
-		if target.slot(&at) < 0 || w.freeBagSlots(&at) < 1 {
+		if target.slot(&at) < 0 || w.freeBagSlots(&at) < 1 && (!tight || !w.mmLandingRoom(&at)) {
 			return false
+		}
+		// Check the onward fare before paying for the first ticket too.
+		if tight && target.floor == 5106 {
+			key := fmt.Sprintf("travel:mm-%d-%d-%d", m.Level, m.LimitLevel, o.good.def.ID)
+			if mmProgressFare(r.milestones, key, m.Exp) == "" {
+				return false
+			}
 		}
 		cost += o.good.price
 		if first.shop == nil {
@@ -264,6 +273,18 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		w.awardResidentMilestone(e, key, 0)
 	}
 	return true
+}
+
+// The outbound ticket can occupy the last slot only if its actual
+// consumption frees a slot and leaves the return ticket and both kinds
+// of treatment. residentMarefiaLeg still checks the route before payment.
+func (w *World) mmLandingRoom(at *entity) bool {
+	ticket := w.campaignDanaSlot(at)
+	if ticket < 0 || at.inv[ticket].count() != 1 || residentReservesQuestItem(at, at.inv[ticket].ID) {
+		return false
+	}
+	landing := afterPracticeFlight(at, ticket, 5106, 20, 36)
+	return w.freeBagSlots(&landing) > 0 && w.mmFinalSupplied(&landing)
 }
 
 // Keep one whole pile of each kind. Only plain duplicate hunting materials
