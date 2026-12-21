@@ -525,7 +525,8 @@ func TestPaidHeroGate(t *testing.T) {
 										}
 									}
 									debit := initial - 7500 - e.char.Gold
-									if !ok || e.char.HP <= 1 || debit != cost || !originalPet() || !w.hasItem(e, 2414) {
+									hp, _ := w.maxHPMP(e)
+									if !ok || decisionHP(e.char.HP, hp) != 100 || debit != cost || e.floor != r.circuit.clinicFloor || !originalPet() || !w.hasItem(e, 2414) {
 										t.Errorf("care hp=%d fee=%d expected=%d", e.char.HP, debit, cost)
 									}
 									t.Logf("clinic fee=%d balance=%d", debit, e.char.Gold)
