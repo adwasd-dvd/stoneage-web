@@ -404,7 +404,26 @@ func (w *World) stepResidentScript(e *entity) bool {
 		}
 		if r.returning && run.heroEntryResupplying {
 			run.heroEntryBlock = residentActivityBlockStreak{}
-			return false // Let the normal resident scheduler handle the return.
+			// The shared clinic script cannot claim a resident whose entry
+			// script is paused here. Visit the same nurse in this script,
+			// then let the normal return scheduler finish resting at home.
+			c := r.circuit
+			if !r.clinicVisited && w.residentReturnNeedsClinic(e) {
+				switch e.floor {
+				case c.villageFloor:
+					w.walkAIResident(e, c.enterClinic[r.doorOffset])
+					return true
+				case c.clinicFloor:
+					if !c.nurse.reached(e.x, e.y) {
+						w.walkAIResident(e, c.nurse)
+						return true
+					}
+					w.residentClinic(e)
+					r.clinicVisited = true // one attempt per trip
+					return true
+				}
+			}
+			return false
 		}
 		if run.heroEntryResupplying {
 			if e.floor == r.circuit.homeFloor || e.floor == r.circuit.clinicFloor || e.floor == r.circuit.marketFloor {
