@@ -165,9 +165,26 @@ func (w *World) holdHeroEntryFare(e *entity, plan activities.Plan, wanted string
 	return now.Before(r.nativeRouteFees[heroEntryFareKey]) || out.InputValue > 0 && now.Before(out.Until)
 }
 
+// A failed first turn is evidence against paying again only while the
+// rescue still needs acceptance and the script roster is full. This key
+// is never a ticket, a walk authorization or an extension of the fare.
+const heroSlotRecallKey = "quest:hero-island-rescue:full-recall"
+
+func (w *World) heroEntrySlotBlocked(e *entity) bool {
+	return w.aiActors.activeScriptTrials >= 6 &&
+		w.now().Before(e.aiActor.resident.nativeRouteFees[heroSlotRecallKey]) &&
+		!e.eventNow(63) && !e.eventDone(63)
+}
+
 // This paid leg survives a free re-entry and a restart. Keep it separate
 // from the flight route so that other quests can still buy the same feather.
 const heroEntryFareKey = "quest:hero-island-entry:feather:1000"
+
+// Advancing a deadline when loading or finishing a script is not a purchase.
+func (r *aiResident) paidHeroFare(until time.Time) {
+	delete(r.nativeRouteFees, heroSlotRecallKey)
+	r.rememberHeroFare(until)
+}
 
 func (r *aiResident) rememberHeroFare(until time.Time) {
 	if !until.After(r.nativeRouteFees[heroEntryFareKey]) {

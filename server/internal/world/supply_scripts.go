@@ -583,6 +583,11 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
+	// A seat can fill during the walk from the house to the shop.
+	if line.heroEntryFare && isResident(e) && w.heroEntrySlotBlocked(e) {
+		w.finishPlayerAssistTask(e, "stopped", "上次入岛后任务名额已满，等有空位再买羽毛")
+		return
+	}
 	if line.stockProgram != nil && !w.validStockPurchase(e, line.stockProgram, s.lines[s.next:]) {
 		w.finishPlayerAssistTask(e, "stopped", "原任务、空位或可用资金已变化，停止补购")
 		return
@@ -648,7 +653,7 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {
 		r := e.aiActor.resident
-		r.rememberHeroFare(w.now().Add(20 * time.Minute))
+		r.paidHeroFare(w.now().Add(20 * time.Minute))
 		// A script can check out through shared supply instead of the street counter.
 		bid := residentSelectedBid(r.intent)
 		if count == 1 && bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID &&

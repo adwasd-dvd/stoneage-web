@@ -13,7 +13,8 @@ import (
 func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
 		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
-		"island-wait-full:retry", "island-wait-full:retry-held",
+		"island-wait-full:retry", "island-wait-full:retry-held", "island-wait-full:retry-late",
+		"island-wait-full:slot-reload", "island-wait-full:slot-cancel", "island-wait-full:slot-sick",
 		"island-wait-full:retry-paired", "island-wait-full:retry-paired-held",
 		"island-wait-boundary:redirect", "island-wait-boundary:expired", "island-wait-boundary:stale",
 		"island-wait-boundary:cooldown", "island-wait-boundary:pets", "island-wait-boundary:complete",
@@ -430,7 +431,10 @@ func TestPaidHeroGate(t *testing.T) {
 									return
 								}
 								switch guard {
-								case "redirect":
+								case "slot-sick":
+									hp, _ := w.maxHPMP(e)
+									e.char.HP = max(1, hp/5)
+								case "redirect", "slot-cancel":
 									w.setResidentIntentRanking(e, "train", "redirect", &[13]residentBid{{Goal: "train"}}, nil)
 								case "expired":
 									r.nativeRouteFees[heroEntryFareKey] = *now
@@ -469,7 +473,41 @@ func TestPaidHeroGate(t *testing.T) {
 									t.Error("bypassed rescue guard")
 									return
 								}
-								if strings.HasPrefix(guard, "retry") {
+								if guard == "slot-reload" {
+									fare, miss := r.nativeRouteFees[heroEntryFareKey], r.nativeRouteFees[heroSlotRecallKey]
+									if !now.Before(fare) || !miss.After(fare) || !restore(now.Add(time.Second)) {
+										t.Error("missing full-roster return")
+										return
+									}
+									if !r.nativeRouteFees[heroEntryFareKey].Equal(fare) || !r.nativeRouteFees[heroSlotRecallKey].Equal(miss) ||
+										!w.heroEntrySlotBlocked(e) || r.heroSlotMiss || r.intent.heroRescue != nil || r.intent.heroFeather != nil || r.intent.heroDeparture != nil || r.intent.heroReload != nil ||
+										!originalPet() || !w.hasItem(e, 2414) || e.char.Gold != initial-7500 {
+										t.Error("reload changed the return evidence, authority or assets")
+										return
+									}
+									blocked := func() bool { return w.holdHeroEntryFare(e, plan, "feather:1000") }
+									w.aiActors.activeScriptTrials = 5
+									*now = fare.Add(-time.Second)
+									if !blocked() {
+										t.Error("slot overrode payment cooldown")
+									}
+									*now = fare
+									if blocked() {
+										t.Error("vacancy at expiry was ignored")
+									}
+									w.aiActors.activeScriptTrials = 6
+									if !w.heroEntrySlotBlocked(e) || blocked() {
+										t.Error("roster check should affect checkout, not the original quote")
+									}
+									*now = miss
+									if w.heroEntrySlotBlocked(e) {
+										t.Error("expired slot evidence blocked entry")
+									}
+								} else if strings.HasPrefix(guard, "slot-") {
+									if !r.nativeRouteFees[heroSlotRecallKey].IsZero() {
+										t.Error("unrelated interruption created a roster hold")
+									}
+								} else if strings.HasPrefix(guard, "retry") {
 									checkHeroWaitRetry(t, w, e, now, sec, bid, guard, initial, originalPet)
 								}
 								return
@@ -560,14 +598,22 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		t.Error("expected the first full-roster recall")
 		return
 	}
-	if !held {
+	if r.heroSlotMiss || !w.heroEntrySlotBlocked(e) {
+		t.Error("paid recall did not retain only the full-roster evidence")
+		return
+	}
+	late := mode == "retry-late"
+	if !held && !late {
 		w.aiActors.activeScriptTrials--
 	}
 	deadline := r.nativeRouteFees[heroEntryFareKey]
 	low := initial-7500 < 7500
 	reserve := w.residentProtectedGold(e)
 	purchases, transfers, gates, starts := 0, 0, 0, 0
-	for sec++; sec <= 2000; sec++ {
+	for sec++; sec <= 2200; sec++ {
+		if late && sec == 1675 {
+			w.aiActors.activeScriptTrials--
+		}
 		*now = now.Add(time.Second)
 		old, run, cash, floor := r.intent, r.script, e.char.Gold, e.floor
 		n := w.residentQuestFeatherCount(e, "feather:1000")
@@ -576,8 +622,8 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 			// Only change which dispatcher handles the second checkout.
 			e.aiActor.nextStep = now.Add(residentStepGap)
 			e.aiActor.pacedStep = e.aiActor.nextStep
-			if !w.dispatchResidentWaitActivity(e, bid, *now) {
-				t.Error("paired dispatch failed")
+			if acted := w.dispatchResidentWaitActivity(e, bid, *now); !acted || held && (cash != e.char.Gold || old.Ranking != r.intent.Ranking || !old.Until.Equal(r.intent.Until) || r.intent.heroFeather != nil || r.intent.heroFallback != nil) {
+				t.Errorf("paired dispatch accepted=%t held=%t", acted, held)
 				return
 			}
 			w.observeResidentWorkLedger(e)
@@ -591,7 +637,7 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		fare := r.nativeRouteFees[heroEntryFareKey]
 		if w.residentQuestFeatherCount(e, "feather:1000") > n {
 			purchases++
-			if now.Before(deadline) || cash-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) {
+			if late && sec < 1675 || now.Before(deadline) || cash-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) {
 				t.Error("premature or mispriced purchase")
 				return
 			}
@@ -616,20 +662,22 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		}
 	}
 	t.Logf("retry t=%d cash=%d reserve=%d purchases=%d transfers=%d gates=%d starts=%d accepted=%t", sec, e.char.Gold, reserve, purchases, transfers, gates, starts, e.eventNow(63))
-	if low {
+	if held && !low && e.char.Gold != initial-7500 {
+		t.Error("full-roster retry spent money on an alternate route")
+	}
+	if held && (starts != 0 || e.eventNow(63) || !w.heroEntrySlotBlocked(e)) {
+		t.Error("full roster bypassed")
+	}
+	if low || held {
 		if purchases != 0 || gates != 0 || starts != 0 || !deadline.Equal(r.nativeRouteFees[heroEntryFareKey]) {
-			t.Error("short wallet retried paid entry")
+			t.Error("blocked wallet or roster retried paid entry")
 		}
 		return
 	}
-	if purchases != 1 || transfers != 1 || gates != 1 || e.char.Gold != initial-15000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.heroRescue != nil {
+	if purchases != 1 || !late && transfers != 1 || gates != 1 || e.char.Gold != initial-15000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.heroRescue != nil {
 		t.Error("expected exactly one new paid trip and a spent receipt")
 	}
-	if held {
-		if starts != 0 || e.eventNow(63) || e.floor != w.elderPos(e).Floor {
-			t.Error("full roster bypassed")
-		}
-	} else if starts != 1 || !e.eventNow(63) {
+	if starts != 1 || !e.eventNow(63) {
 		t.Error("free rescue did not reach acceptance exactly once")
 	}
 }

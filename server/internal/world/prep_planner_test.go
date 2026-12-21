@@ -318,7 +318,7 @@ func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
 }
 
 func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
-	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity", "direct"} {
+	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity", "refilled", "direct"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -591,9 +591,16 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			}
 			start = func() bool { return w.runResidentScoredAction(e, next) }
 		}
+		if mode == "refilled" {
+			w.aiActors.activeScriptTrials = 5
+			p.resident.nativeRouteFees = map[string]time.Time{heroSlotRecallKey: w.now().Add(time.Hour)}
+		}
 		if !start() || p.resident.sharedAssist == nil || p.resident.script != nil {
 			t.Errorf("expected supply before entry: %+v", p.history)
 			return
+		}
+		if mode == "refilled" {
+			w.aiActors.activeScriptTrials = 6
 		}
 		clock := w.now
 		defer func() { w.now = clock }()
@@ -602,6 +609,12 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		feathers := func() int { return w.residentQuestFeatherCount(e, "feather:1000") }
+		if mode == "refilled" {
+			if e.char.Gold != 100000 || feathers() != 0 || p.resident.afterSupply != nil || !p.resident.nativeRouteFees[heroEntryFareKey].IsZero() {
+				t.Error("full roster repurchased during supply")
+			}
+			return
+		}
 		if mode == "paymentExpired" {
 			if w.aiActors.workLedgerStats.BlockedByReason.Item != 0 || e.char.Gold != 100000 || feathers() != 0 || p.resident.afterSupply != nil {
 				t.Fatal("expired native quest spent gold or resumed after checkout")
