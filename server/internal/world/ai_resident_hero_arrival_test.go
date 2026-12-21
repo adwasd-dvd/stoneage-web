@@ -497,6 +497,8 @@ func TestPaidHeroGate(t *testing.T) {
 									case "recheck-fare":
 										r.nativeRouteFees[heroEntryFareKey] = now.Add(2 * time.Second)
 									case "recheck-late":
+										// Suppress the earlier decision, then run exactly at expiry.
+										e.aiActor.nextStep = proof.recheckUntil
 										*now = proof.recheckUntil.Add(-2 * time.Second)
 									case "recheck-hurt":
 										e.char.HP = 1
@@ -511,8 +513,22 @@ func TestPaidHeroGate(t *testing.T) {
 								if r.intent.heroRescue != nil || activity == heroIslandRescuePlan || e.eventNow(63) || !r.nativeRouteFees[heroSlotRecallKey].IsZero() || r.intent.heroFeather != nil {
 									t.Errorf("invalid recheck resumed or recorded a slot failure: %s", guard)
 								}
-								if guard == "recheck-hurt" && !r.returning && e.floor == 500 && e.char.HP == 1 && e.assistTask == nil {
-									t.Error("health did not preempt slot wait")
+								if guard == "recheck-hurt" {
+									cost, ok := w.residentHPTreatmentCost(e)
+									for elapsed := 0; elapsed < 300 && e.char.HP == 1; elapsed++ {
+										*now = now.Add(time.Second)
+										e.stepTokens = 2
+										w.stepAIActors(*now, true, false, false)
+										if e.eventNow(63) || r.intent.heroRescue != nil || r.script != nil && r.script.activityID == heroIslandRescuePlan || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+											t.Error("rescue displaced emergency care")
+											return
+										}
+									}
+									debit := initial - 7500 - e.char.Gold
+									if !ok || e.char.HP <= 1 || debit != cost || !originalPet() || !w.hasItem(e, 2414) {
+										t.Errorf("care hp=%d fee=%d expected=%d", e.char.HP, debit, cost)
+									}
+									t.Logf("clinic fee=%d balance=%d", debit, e.char.Gold)
 								}
 								t.Logf("interrupt %s returning=%t floor=%d hp=%d", guard, r.returning, e.floor, e.char.HP)
 								return
