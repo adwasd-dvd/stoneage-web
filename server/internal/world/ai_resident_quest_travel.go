@@ -781,8 +781,8 @@ func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture
 }
 
 // The gate can finish in the same step that a failed training search would
-// recall the resident. Offer the free local rescue walk once, before ranking
-// or retrying the completed entry. No shopping, ticket or roster fallback.
+// recall the resident. Offer the free local rescue walk before ranking
+// or retrying the completed entry. Only a full roster allows one recheck.
 func (w *World) startPaidIslandRescue(e *entity, fare time.Time) (started, full bool) {
 	r, now := e.aiActor.resident, w.now()
 	program := w.aiActors.activityScripts[heroIslandRescuePlan]

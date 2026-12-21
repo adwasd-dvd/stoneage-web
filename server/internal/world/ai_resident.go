@@ -120,7 +120,7 @@ type aiResident struct {
 	airportWaitUntil                             time.Time
 	quarryPaidRoute                              string // Paid walking suffix, independent of the short gate cooldown.
 	nativeRouteFees                              map[string]time.Time
-	heroSlotMiss                                 bool // Only during the first paid island turn, never saved.
+	heroSlotMiss                                 bool // Only on the final failed island check, never saved.
 	fordeShortcutLoadout                         *residentTrainingLoadout
 	intent                                       residentIntent
 	disposition                                  residentDisposition
@@ -368,9 +368,11 @@ func (w *World) stepAIResident(e *entity) {
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
 	r.intent.heroGate = false
 	// Check the purchase deadline before finishing the entry script can
-	// extend its cooldown. Only the first island turn gets this receipt.
+	// extend its cooldown. Consume the receipt before any other controller.
 	rescue := r.intent.heroRescue
-	if rescue != nil && !rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) {
+	if rescue != nil && (!rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) ||
+		!rescue.recheckUntil.IsZero() && (e.floor != 500 || !w.now().Before(rescue.recheckUntil) ||
+			!w.now().Before(r.intent.Until) || e.eventNow(63))) {
 		rescue = nil
 		r.intent.heroRescue = nil
 	}
@@ -824,6 +826,16 @@ func (w *World) stepAIResident(e *entity) {
 			if started, full := w.startPaidIslandRescue(e, rescue.fare); started {
 				return
 			} else if full {
+				// Only an otherwise eligible paid arrival may wait. Recheck on
+				// the next decision, with one step of scheduling slack. Never
+				// reserve a slot, renew the intent or retry a second time.
+				now := w.now()
+				if rescue.recheckUntil.IsZero() && now.Before(r.intent.Until) && rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) {
+					rescue.recheckUntil = now.Add(2 * residentStepGap)
+					r.intent.heroRescue = rescue
+					p.goal = "已付费入岛，下一步再查委托名额"
+					return
+				}
 				// A full roster alone does not prove the paid trip was lost.
 				r.heroSlotMiss = true
 				defer func() { r.heroSlotMiss = false }()
