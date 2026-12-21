@@ -439,7 +439,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		}
 		good := quote.offer.good
 		if plan.ID == "hero-island-entry" && good.price > 0 && needsHeroStorage(e) {
-			p.goal = "先为英雄岛救援腾出宠物位，暂不购票"
+			p.goal = heroStorageBlocked
+			// Do not keep bidding for a paid trip at a blocked counter.
+			until := w.now().Add(2 * time.Minute)
+			if r.nextPetQuest.Before(until) {
+				r.nextPetQuest = until
+			}
 			return false
 		}
 		// Keep the quote available during selection and travel. Reject only

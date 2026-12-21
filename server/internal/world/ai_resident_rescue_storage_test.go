@@ -71,8 +71,15 @@ func TestResidentRescueStorage(t *testing.T) {
 					counter := residentCounter(offer.shop)
 					w.placeOnFloor(e, fishingVillage, counter.x, counter.y, 0)
 					before := e.char.Gold
-					if w.stepResidentQuestTravel(e, plan) || e.char.Gold != before || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
-						t.Error("paid with no safe storage")
+					if w.stepResidentQuestTravel(e, plan) || e.aiActor.goal != heroStorageBlocked || !r.nextPetQuest.After(*now) || e.char.Gold != before || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+						t.Errorf("expected blocked checkout, goal=%s", e.aiActor.goal)
+					}
+					line := supplyLine{category: supplyItem, shop: offer.shop, good: offer.good, count: 1, need: 1, heroEntryFare: true, item: activities.ContractItem{Name: "feather:1000"}}
+					task := &playerAssistTask{state: "running", goldRemaining: 7500, care: &playerAssistCare{supply: &playerAssistSupply{lines: []supplyLine{line}}}}
+					e.assistTask = task
+					w.stepCareSupply(e, task)
+					if task.detail != heroStorageBlocked || task.state != "stopped" || before != e.char.Gold || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+						t.Errorf("expected blocked supply, state=%s detail=%s", task.state, task.detail)
 					}
 					return
 				}
@@ -144,6 +151,17 @@ func TestResidentRescueStorage(t *testing.T) {
 					if mode == "wait" {
 						w.stepAIResident(e)
 						w.observeResidentWorkLedger(e)
+						if tick == 1 && (r.script == nil || r.script.activityID != heroIslandRescuePlan) {
+							t.Errorf("paid handoff lost on second tick, floor=%d goal=%s", e.floor, e.aiActor.goal)
+							return
+						}
+						if e.eventNow(63) {
+							if (e.floor != 5500 && e.floor != 500) || e.pets.freeCount() != 1 || len(e.pets.Pool) != 1 || e.pets.Pool[0] != spare || w.petAt(e, e.pets.Battle) != escort || e.char.Gold != 100000-fee-7500 {
+								t.Error("unexpected rescue acceptance state")
+							}
+							t.Logf("accepted after %d ticks, floor=%d", tick, e.floor)
+							return
+						}
 						continue
 					}
 					if r.script == nil {
@@ -154,8 +172,8 @@ func TestResidentRescueStorage(t *testing.T) {
 					}
 					w.stepResidentScript(e)
 				}
-				if !e.eventNow(63) || e.floor != 500 || e.pets.freeCount() != 1 {
-					t.Errorf("did not leave the elder with a reward slot: floor=%d goal=%s", e.floor, e.aiActor.goal)
+				if mode == "wait" || !e.eventNow(63) || e.floor != 500 || e.pets.freeCount() != 1 {
+					t.Errorf("did not reach rescue milestone: floor=%d x=%d y=%d goal=%s accepted=%v", e.floor, e.x, e.y, e.aiActor.goal, e.eventNow(63))
 
 				}
 			})

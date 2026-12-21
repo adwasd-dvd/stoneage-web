@@ -837,7 +837,17 @@ func (w *World) stepAIResident(e *entity) {
 		if w.resumeResidentScript(e) && e.assistTask != nil {
 			return
 		}
-		if r.script != nil && w.stepResidentScript(e) {
+		if run := r.script; run != nil && w.stepResidentScript(e) {
+			// A decision may land inside the gate NPC's two-second delay.
+			// Only that same entry script can retain the free onward walk.
+			// A takeover, a full-roster retry or a new fare cannot inherit it.
+			now := w.now()
+			if rescue != nil && rescue.landed && rescue.recheckUntil.IsZero() && floor == 500 && e.floor == floor &&
+				r.script == run && run.activityID == "hero-island-entry" && r.intent.Ranking == original &&
+				now.Before(r.nextPetQuest) && now.Before(r.intent.Until) && now.Before(rescue.fare) &&
+				r.intent.heroRescue == nil && r.intent.paidHeroWalk(rescue.fare) && rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) {
+				r.intent.heroRescue = rescue
+			}
 			return
 		}
 		// The approach can finish on this tick, after ordinary field care.

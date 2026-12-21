@@ -6,6 +6,8 @@ import (
 	"sa/server/internal/activities"
 )
 
+const heroStorageBlocked = "先为英雄岛救援腾出宠物位，暂不购票"
+
 // The local rescue cannot start with a full roster. Reserve the storage
 // fee in the quote but never treat that reserve as a free reward slot.
 func needsHeroStorage(e *entity) bool {
