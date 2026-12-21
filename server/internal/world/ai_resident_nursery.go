@@ -454,7 +454,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 
 // Before a long scenery walk, small meat drops can occupy most of the
 // space needed for the next camp's medicines and tickets. On an active
-// practice trip use an ordinary field ration only when the whole serving
+// practice trip use an ordinary field ration only when the nominal amount
 // fits the resident or the active trainee after ordinary emergency care.
 func (w *World) useMarefiaPracticeMeat(e *entity, m *Pet) bool {
 	if m == nil || e.aiActor.resident.practicePet != m || w.petAt(e, e.pets.Battle) != m || m.HP <= 0 ||
@@ -483,7 +483,7 @@ func (w *World) useMarefiaPracticeMeat(e *entity, m *Pet) bool {
 			residentReservesQuestItem(e, it.ID) || w.reserveHaroHerb(e, it.ID) {
 			continue
 		}
-		if n := argNum(d.Argument, "体", 0); n <= max(gap, petGap) && n > amount {
+		if n := argNum(d.Argument, "体", 0); n < 100 && n <= max(gap, petGap) && n > amount {
 			best, amount = slot, n
 		}
 	}
