@@ -2,6 +2,7 @@ package world
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,10 @@ func TestHeroFareSale2178(t *testing.T) {
 		name              string
 		cash, space, meat int
 	}{
+		{"freight-six", 7964, 1, 6}, {"freight-seven", 7964, 1, 7}, {"freight-eight", 7964, 1, 8}, {"freight-permanent", 7964, 1, 8},
+		{"freight-short", 7964, 1, 5}, {"freight-exact", 7980, 1, 8}, {"freight-hurt", 7964, 1, 8}, {"freight-other", 7964, 1, 8},
+		{"freight-loss", 7964, 1, 8}, {"freight-slot-lost", 7964, 1, 8},
+		{"freight-cancel", 7964, 1, 8}, {"freight-expired", 7964, 1, 8}, {"freight-reassign", 7964, 1, 8}, {"freight-reload", 7964, 1, 8},
 		{"seven", 8076, 7, 9}, {"eight", 8076, 8, 9}, {"room", 8076, 0, 9}, {"exact", 8074, 7, 9}, {"small", 8123, 7, 9},
 		{"short", 8076, 7, 8}, {"reward", 8076, 7, 9}, {"full", 8076, 7, 9},
 		{"cancel", 8076, 7, 9}, {"reassign", 8076, 7, 9}, {"expired", 8076, 7, 9}, {"reload", 8076, 7, 9}, {"loss", 8076, 7, 9}, {"reload-village", 8076, 7, 9}, {"slot-lost", 8076, 7, 9},
@@ -45,9 +50,9 @@ func TestHeroFareSale2178(t *testing.T) {
 				}
 				protected := 0
 				// The ordinary padding item expires at logout. Use permanent
-				// marked rewards for both cold-load checks.
+				// marked rewards for cold-load checks.
 				padding := 2507
-				if tc.name == "reload" || tc.name == "reload-village" {
+				if tc.name == "reload" || tc.name == "reload-village" || tc.name == "freight-reload" || tc.name == "freight-permanent" {
 					padding = 2414
 					if g.Items[padding].DropAtLogout {
 						t.Error("temporary reward in reload fixture")
@@ -128,7 +133,16 @@ func TestHeroFareSale2178(t *testing.T) {
 					}
 					return
 				}
-				if !b.Filler.Bid.fareSale || r.gateBatch == nil {
+				opening := tc.cash
+				var deadline time.Time
+				if mode, freight := strings.CutPrefix(tc.name, "freight-"); freight {
+					deadline = b.earnStartUntil
+					if !heroFreightReturn(t, w, e, now, b, mode) {
+						return
+					}
+					opening += 144
+					gap -= 144
+				} else if !b.Filler.Bid.fareSale || r.gateBatch == nil {
 					t.Errorf("unexpected filler=%s selected=%s gate=%t available=%t stock=%t hold=%t", b.Filler.Bid.Goal, r.intent.Goal, r.gateFare != nil, w.heroFareSaleSafe(e), w.wholeRationsCover(e, 8124), r.workLedger.find(residentTierShort, b.Key) != nil)
 					return
 				}
@@ -162,12 +176,12 @@ func TestHeroFareSale2178(t *testing.T) {
 						landed++
 					}
 					stats := w.aiActors.workLedgerStats
-					if tc.cash+income-clinic < 8124 && (stats.ResumeQueued != 0 || spent != 0) {
+					if opening+income-clinic < 8124 && (stats.ResumeQueued != 0 || spent != 0) {
 						t.Error("premature handoff")
 						return
 					}
 					if income == 10 && !interrupted {
-						switch tc.name {
+						switch strings.TrimPrefix(tc.name, "freight-") {
 						case "loss":
 							for _, n := range w.floors[r.circuit.clinicFloor] {
 								if n.npc != nil && n.npc.Function == "WindowHealer" {
@@ -176,7 +190,7 @@ func TestHeroFareSale2178(t *testing.T) {
 									break
 								}
 							}
-							if e.char.Gold >= tc.cash {
+							if e.char.Gold >= opening {
 								t.Error("missing debit")
 								return
 							}
@@ -185,7 +199,7 @@ func TestHeroFareSale2178(t *testing.T) {
 								return
 							}
 							interrupted = true
-							clinic = tc.cash + income - e.char.Gold
+							clinic = opening + income - e.char.Gold
 						case "slot-lost":
 							w.aiActors.activeScriptTrials = 6
 							interrupted = true
@@ -227,7 +241,7 @@ func TestHeroFareSale2178(t *testing.T) {
 					}
 				}
 
-				if !original || !w.hasItem(e, 2414) || rewards != protected || stock < 4 || stock*10+income != tc.meat*10 || e.char.Gold != tc.cash+income-spent-clinic {
+				if !original || !w.hasItem(e, 2414) || rewards != protected || stock < 4 || stock*10+income != tc.meat*10 || e.char.Gold != opening+income-spent-clinic {
 					t.Error("asset drift")
 				}
 				if interrupted {
@@ -235,13 +249,18 @@ func TestHeroFareSale2178(t *testing.T) {
 						t.Error("interrupted trip continued")
 					}
 					if b := r.workLedger.block("script:" + entry.Script); b != nil {
-						*now = b.RetryAfter
+						if now.Before(b.RetryAfter) {
+							*now = b.RetryAfter
+						}
 						w.observeResidentWorkLedger(e)
 						if b := r.workLedger.block("script:" + entry.Script); b != nil && !b.earnStartUntil.IsZero() {
 							t.Error("late funding still armed")
 						}
 					}
 					return
+				}
+				if !deadline.IsZero() && !now.Before(deadline) {
+					t.Error("late rescue")
 				}
 				if !accepted || income != 10*((gap+9)/10) || paid != 1 || spent != 7500 || e.char.Gold < 624 || landed != 1 || stats.ResumeQueued != 1 || stats.ResumeApplied != 1 || stats.Resumed != 1 {
 					t.Error("expected one funded handoff, flight and rescue acceptance")
@@ -325,4 +344,85 @@ func checkHeroSaleReload(t *testing.T, old *World, before *entity, plan activiti
 	if r.workLedger.Resume != nil || r.intent.Goal == "market" || e.char.Gold != gold || w.residentFareBlock(e) != nil {
 		t.Error("replayed sale or inherited fare")
 	}
+}
+
+// Exercise both real loads through the closed depot window. The settlement
+// must leave exactly the observed gap before any native market receipt.
+func heroFreightReturn(t *testing.T, w *World, e *entity, now *time.Time, b *residentWorkBlock, mode string) bool {
+	t.Helper()
+	r := e.aiActor.resident
+	until := b.earnStartUntil
+	if b.Filler.Bid.Goal != "freight" {
+		t.Error("expected freight first")
+		return false
+	}
+	changes := []int{-8, 80, -8, 80}
+	start, stock := e.char.Gold, w.countItem(e, 1612)
+	step := func() {
+		*now = now.Add(time.Second)
+		e.stepTokens = 2
+		if mode != "hurt" || len(changes) != 0 {
+			w.stepAIActors(*now, true, false, false)
+			return
+		}
+		// Recovery may begin inside the depot. Match each consumed
+		// ration to an HP gain on that step, without a sale or debit.
+		hp, meat := e.char.HP, w.countItem(e, 1612)
+		w.stepAIActors(*now, true, false, false)
+		used := meat - w.countItem(e, 1612)
+		if used < 0 || used > 1 || (used == 1) != (e.char.HP > hp) || r.gateBatch != nil || r.workLedger.Resume != nil || e.char.Gold != start+144 {
+			t.Errorf("unexpected care step hpDelta=%d used=%d", e.char.HP-hp, used)
+		}
+	}
+	for now.Before(until) {
+		before := e.char.Gold
+		step()
+		if delta := e.char.Gold - before; delta != 0 {
+			if len(changes) == 0 || changes[0] != delta {
+				t.Errorf("unexpected freight delta %d", delta)
+				return false
+			}
+			changes = changes[1:]
+			if len(changes) == 0 {
+				if mode == "other" {
+					r.intent = residentIntent{Goal: "freight", Ranking: &[13]residentBid{{Goal: "freight"}}, Until: now.Add(time.Minute)}
+				}
+				if mode == "hurt" {
+					e.char.HP = 1
+				}
+			}
+		}
+		if len(changes) > 0 || e.floor != fishingVillage {
+			continue
+		}
+		if residentHasFreight(e) || e.char.Gold != start+144 {
+			t.Error("unsettled cargo")
+			return false
+		}
+		if mode == "short" || mode == "hurt" || mode == "exact" || mode == "other" {
+			if r.gateBatch != nil || (mode != "exact" && r.workLedger.Resume != nil) {
+				t.Error("unexpected freight sale or resume")
+			}
+			if mode == "hurt" {
+				hp, _ := w.maxHPMP(e)
+				for sec := 0; sec < 180 && e.char.HP*2 < hp; sec++ {
+					step()
+				}
+				eaten := stock - w.countItem(e, 1612)
+				if e.char.HP*2 < hp || eaten != 3 || stock-eaten < residentMeatReserve || e.char.Gold != start+144 {
+					t.Errorf("recovery hp=%d max=%d eaten=%d cost=%d", e.char.HP, hp, eaten, start+144-e.char.Gold)
+				} else {
+					t.Logf("recovery hp=%d max=%d eaten=%d cost=0", e.char.HP, hp, eaten)
+				}
+			}
+			return mode == "exact"
+		}
+		if r.gateBatch == nil || !residentSelectedBid(r.intent).fareSale || r.gateForageUntil.After(until) {
+			t.Errorf("missing sale on depot exit goal=%s safe=%t block=%t", r.intent.Goal, w.heroFareSaleSafe(e), w.residentFareBlock(e) != nil)
+			return false
+		}
+		return true
+	}
+	t.Error("missed freight return")
+	return false
 }

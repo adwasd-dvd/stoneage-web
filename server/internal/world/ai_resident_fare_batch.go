@@ -9,6 +9,7 @@ import (
 // stop. Only this trip may bring subsequent loads back from the field.
 // The ledger, not the trip, owns the savings deadline and the single resume.
 type residentFareBatch struct {
+	freight    *[13]residentBid // Paid return load, only until the first depot exit.
 	direct     *[13]residentBid // Only the selected full-fare sale; never authorizes a field leg.
 	fare, goal *residentEarnGoal
 	key        string
@@ -25,7 +26,6 @@ func (w *World) heroFareSaleReady(e *entity, b *residentWorkBlock) bool {
 		r.gateFare != nil || !r.gateForageUntil.IsZero() || r.gateBatch != nil || r.stockTrip != nil || r.packedForage != nil ||
 		r.trainingRoute != nil || r.nativeRouteID != "" || r.freightAccount.ReturnClerk != 0 || r.workLedger.Resume != nil ||
 		w.residentClinicBeforeMarket(e) || w.residentWorkBlocked(e, residentBid{Goal: "market"}) ||
-		!w.now().Before(r.intent.Until) || residentSelectedBid(r.intent).Quest != b.earnQuest ||
 		r.workLedger.find(residentTierShort, b.Key) != nil || !w.heroFareSaleSafe(e) ||
 		!w.wholeRationsCover(e, b.NeedGold) {
 		return false
@@ -38,6 +38,53 @@ func (w *World) heroFareSaleReady(e *entity, b *residentWorkBlock) bool {
 	return ok
 }
 
+// A profitable backhaul may outlast the original filler. Consume the
+// receipt on the first exit even when other work precludes a market visit.
+// Once dispatched, only the final native sale may unlock late funding.
+func (w *World) freightSaleExit(e *entity, b *residentWorkBlock) bool {
+	r, t := e.aiActor.resident, b.freightSale
+	if t.direct != nil {
+		if r.gateBatch != t || !w.fareBatchCurrent(e, w.residentFareBlock(e)) {
+			b.freightSale, b.earnStartUntil, b.earnQuest = nil, time.Time{}, ""
+		}
+		return false
+	}
+	same := r.intent.Goal == "freight" && r.intent.Ranking == t.freight && r.earnGoal == t.goal &&
+		e.char.Gold == t.balance && !r.returning && w.now().Before(b.earnStartUntil)
+	if same && e.floor == fishingFreight.floor {
+		return false
+	}
+	b.freightSale = nil
+	return same && e.floor == fishingVillage
+}
+
+func (w *World) startFreightFareSale(e *entity, b *residentWorkBlock) bool {
+	hp, _ := w.maxHPMP(e)
+	if b == nil || e.char.HP*2 < hp || !w.heroFareSaleReady(e, b) {
+		return false
+	}
+	bid := residentBid{Goal: "market", Rate: 1, fareSale: true, Reason: "回程货运已结清，出售多余口粮补齐英雄岛路费"}
+	ranking := &[13]residentBid{bid}
+	if !w.setResidentIntentRanking(e, bid.Goal, bid.Reason, ranking, nil) {
+		return false
+	}
+	b.freightSale = w.beginHeroFareSale(e, b, ranking, w.now().Add(residentLedgerResumeIntent))
+	return true
+}
+
+func (w *World) beginHeroFareSale(e *entity, b *residentWorkBlock, ranking *[13]residentBid, until time.Time) *residentFareBatch {
+	r := e.aiActor.resident
+	if b.earnStartUntil.Before(until) {
+		until = b.earnStartUntil
+	}
+	r.intent.Until = until
+	r.gateFare = w.gateFareSnapshot(e)
+	r.gateForageUntil = until
+	r.gateSaleStopped = false
+	r.gateBatch = &residentFareBatch{fare: r.gateFare, goal: r.earnGoal, key: b.Key, at: b.At, balance: e.char.Gold, direct: ranking}
+	return r.gateBatch
+}
+
 func (w *World) heroFareSaleSafe(e *entity) bool {
 	return w.aiActors.activeScriptTrials < 6 && e.aiActor.owner == nil && e.assistTask == nil && e.assistOffer == nil && w.residentTripCommitment(e) == "" &&
 		!w.now().Before(e.aiActor.resident.nativeRouteFees[heroEntryFareKey])
@@ -46,8 +93,12 @@ func (w *World) heroFareSaleSafe(e *entity) bool {
 func (w *World) fareBatchCurrent(e *entity, b *residentWorkBlock) bool {
 	r := e.aiActor.resident
 	if t := r.gateBatch; t != nil && t.direct != nil {
-		return b != nil && b.earnQuest == "hero-island-entry" && b.Key == t.key && b.At.Equal(t.at) && b.blocked(w.now()) &&
-			b.filling(w.now()) && b.Filler.Bid.fareSale && b.modelFare == nil && r.workLedger.Resume == nil && len(r.workLedger.ResumeNext) == 0 &&
+		if b == nil || b.earnQuest != "hero-island-entry" || b.Key != t.key || !b.At.Equal(t.at) {
+			return false
+		}
+		filler := b.blocked(w.now()) && b.filling(w.now()) && b.Filler.Bid.fareSale
+		returnTrip := !b.Released.IsZero() && b.Filler == nil && b.freightSale == t
+		return (filler || returnTrip) && b.modelFare == nil && r.workLedger.Resume == nil && len(r.workLedger.ResumeNext) == 0 &&
 			r.intent.Goal == "market" && r.intent.Ranking == t.direct && w.now().Before(r.intent.Until) && w.heroFareSaleSafe(e) &&
 			r.gateFare == t.fare && r.earnGoal == t.goal && w.gateFareMatches(e, t.fare) && w.now().Before(r.gateForageUntil)
 	}
