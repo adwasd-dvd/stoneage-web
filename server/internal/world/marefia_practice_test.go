@@ -810,7 +810,10 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	t.Log("island supplies", saved.freeBagSlots(re), saved.countItem(re, 1506), saved.residentPetPracticeOffer(re), saved.fieldPracticeReady(re, mmSlot), saved.residentTripCommitment(re))
 	fights = 0
 	resumed := false
-	for i := 0; i < 16000 && mm.Level < 30; i++ {
+	// A whole-second poll rounds every 1.6 s decision up to 2 s.
+	// Keep the island deadline and tick budget, using the resident clock.
+	deadline := now.Add(16000 * time.Second)
+	for i := 0; i < 16000 && mm.Level < 30 && !now.Add(residentStepGap).After(deadline); i++ {
 		if re.fight != nil {
 			fights++
 			room := re.fight.room
@@ -856,8 +859,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			}
 			resumed = true
 		}
-		now = now.Add(time.Second)
-		re.stepTokens = StepBurst
+		now = now.Add(residentStepGap)
 		saved.tickPlayerAssistTasks()
 		saved.stepAIActors(now, true, false, false)
 		if re.floor != 5540 && re.floor != 5542 {
