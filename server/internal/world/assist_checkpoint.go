@@ -249,7 +249,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.training != nil:
 		if t := task.training; t.destination.petPair {
-			resume.Pair = t.pair.checkpoint(e.pets)
+			resume.boundPair = t.pair
 		}
 		step, resume.TrainingStep = task.training.step+1, task.training.step
 		// Recheck the gate landing after reconnect. The encounter itself is
@@ -314,6 +314,12 @@ func (w *World) routeCheckpoint(e *entity, id string, step int, hash string) *sc
 // or route in progress, keeps an offer the player has not answered yet, and
 // clears a checkpoint that was offered at login and is now answered.
 func (w *World) keepAssistCheckpoint(e *entity) {
+	w.persistLogoutCheckpoint(e, w.captureLogoutCheckpoint(e))
+}
+
+// Capture the cursor and original pet objects before battle or party teardown
+// can end the task. Do not snapshot a fighter's pre-settlement HP.
+func (w *World) captureLogoutCheckpoint(e *entity) *scriptCheckpoint {
 	cp := w.assistTaskCheckpoint(e, e.assistTask)
 	if cp == nil && e.assistRoute != nil {
 		cp = e.assistRoute
@@ -321,10 +327,15 @@ func (w *World) keepAssistCheckpoint(e *entity) {
 	}
 	if cp == nil {
 		cp = e.assistOffer
-		if cp != nil && cp.Assist != nil && cp.Assist.Pair != nil {
-			// Preserve the original objects through another unanswered login.
-			cp.Assist.Pair = cp.Assist.boundPair.checkpoint(e.pets)
-		}
+	}
+	return cp
+}
+
+func (w *World) persistLogoutCheckpoint(e *entity, cp *scriptCheckpoint) {
+	if cp != nil && cp.Assist != nil {
+		// Match the original objects against the final roster, including an
+		// unanswered offer. Never adopt a substitute from the active formation.
+		cp.Assist.Pair = cp.Assist.boundPair.checkpoint(e.pets)
 	}
 	if cp == nil && !e.assistCheckpointStored {
 		// A replacement may have started, stopped and logged out before the

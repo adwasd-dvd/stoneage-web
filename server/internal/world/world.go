@@ -635,14 +635,18 @@ func (w *World) Leave(charID int, cl Client) <-chan struct{} {
 }
 
 func (w *World) leave(e *entity) {
+	var cp *scriptCheckpoint
 	if e.aiActor == nil {
-		w.keepAssistCheckpoint(e) // before leaving the battle or party can end the task (#659)
+		cp = w.captureLogoutCheckpoint(e)
 	}
 	if e.aiPending != nil {
 		e.aiPending.cancel()
 		e.aiPending = nil
 	}
 	w.abandonBattle(e)
+	if e.aiActor == nil {
+		w.persistLogoutCheckpoint(e, cp) // both pets' HP and any dismount are now settled
+	}
 	w.removeAIActorPet(e)
 	w.cancelTrade(e)
 	w.vendorClear(e)

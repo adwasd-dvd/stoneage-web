@@ -307,3 +307,127 @@ func TestTrainingPairCheckpointInvalid(t *testing.T) {
 		}
 	})
 }
+
+// The formation is selected before leaving battle. The saved HP and the
+// checkpoint must agree even when logging out settles a fall or knockout.
+func TestTrioBattleLogout(t *testing.T) {
+	for _, mode := range []string{"battle_hit", "ride_hit", "knockout", "fall", "pending_offer"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, _ := trainingCampaignTestWorld(t)
+			a, err := db.CreateAccount(t.Context(), "pair-logout", "pw", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := db.CreateCharacter(t.Context(), store.Character{
+				AccountID: a.ID, Name: "pair-logout", Floor: 100, X: 145, Y: 632, Hometown: 1, Level: 1, Charm: 100, Sprite: 100080, Vital: 100, Str: 100, Tgh: 100, Dex: 80,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := int(c.ID)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.aiActors.nextTick = w.now().Add(time.Hour)
+				e := w.players[id]
+				e.noenemy = 80
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.pets = &petBag{Ride: -1, Battle: -1}
+				pair := drawTrainingPair(t, w, e)
+				if pair.battle == nil {
+					return
+				}
+				pair.battle.FreeName = "original"
+				alt := *pair.battle
+				alt.FreeName = "other"
+				e.pets.Pets[2] = &alt
+				e.char.Pets = e.pets.String()
+			})
+			if t.Failed() {
+				return
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: trioTrainingID, ConfirmGold: true, GoldLimit: 170})
+			reconnect := func() {
+				t.Helper()
+				<-w.Leave(id, cl)
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cl = &fakeClient{}
+				w.Enter(saved, cl)
+				if offer := waitAssistCheckpointOffer(t, w, cl); offer == nil || offer.ID != trioTrainingID || offer.State != "checkpoint" {
+					t.Fatal("no offer")
+				}
+			}
+			if mode == "pending_offer" {
+				reconnect()
+			}
+			var rideHP, battleHP int
+			w.Do(func() {
+				e := w.players[id]
+				w.startBattleWith(e, []*battle.Fighter{{Slot: battle.EnemySlot(0), HP: 1000, MaxHP: 1000}}, nil, nil)
+				ft := e.fight
+				if ft == nil || ft.pet != 1 || ft.b.F[ft.slot].Ride == nil || ft.b.F[ft.slot+5] == nil {
+					t.Error("missing original formation")
+					return
+				}
+				m, p := ft.b.F[ft.slot].Ride, ft.b.F[ft.slot+5]
+				switch mode {
+				case "ride_hit":
+					m.HP--
+				case "knockout":
+					p.HP = 0
+				case "fall":
+					m.HP, m.Fell = 0, true
+				default:
+					p.HP--
+				}
+				rideHP, battleHP = max(1, m.HP), max(1, p.HP)
+			})
+			if t.Failed() {
+				return
+			}
+			reconnect()
+			w.Do(func() {
+				e := w.players[id]
+				if e.pets.Pets[0].HP != rideHP || e.pets.Pets[1].HP != battleHP {
+					t.Error("incorrect HP settlement")
+				}
+				original := trainingPair{e.pets.Pets[0], e.pets.Pets[1]}
+				if e.assistOffer.Assist.boundPair != original || original.battle.FreeName != "original" {
+					t.Error("lost original pair after settlement")
+					return
+				}
+				if mode == "fall" {
+					if e.pets.Ride != -1 {
+						t.Error("mount fall did not persist")
+					}
+				} else if !w.requestPetState(e, 2, "battle") {
+					t.Error("cannot select replacement")
+					return
+				}
+				w.resumeAssistCheckpoint(e)
+				if e.assistTask != nil || e.assistOffer == nil || e.assistOffer.Assist.boundPair != original {
+					t.Error("accepted missing or substitute pet, or lost offer")
+					return
+				}
+				if mode == "fall" || mode == "knockout" {
+					return
+				}
+				if !w.requestPetState(e, 1, "battle") {
+					t.Error("cannot restore original")
+					return
+				}
+				w.resumeAssistCheckpoint(e)
+				if e.assistTask == nil || e.assistTask.training == nil || e.assistTask.training.pair != original || e.assistTask.training.budget != 170 {
+					t.Error("cannot resume original pair or budget")
+				}
+			})
+		})
+	}
+}
