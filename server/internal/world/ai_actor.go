@@ -1340,13 +1340,13 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			}
 		}
-		if adaptivePvE && (ft.cmd == nil || ft.pet >= 0 && ft.petCmd == nil) {
-			candidate, pressure, fastest, finish, reliable := w.residentCombatTarget(e, player, protected)
-			incoming, canFinish, petReliable = pressure, finish, reliable
-			withdrawFromTraining = w.residentTrainingNeedsWithdrawal(e, player, incoming, fastest, protected, candidate, canFinish)
-			if candidate >= 0 {
-				target = candidate
-			}
+	}
+	if adaptivePvE && (ft.cmd == nil || ft.pet >= 0 && ft.petCmd == nil) {
+		candidate, pressure, fastest, finish, reliable := w.residentCombatTarget(e, player, protected)
+		incoming, canFinish, petReliable = pressure, finish, reliable
+		withdrawFromTraining = w.residentTrainingNeedsWithdrawal(e, player, incoming, fastest, protected, candidate, canFinish)
+		if candidate >= 0 {
+			target = candidate
 		}
 	}
 	sharedAttack := false

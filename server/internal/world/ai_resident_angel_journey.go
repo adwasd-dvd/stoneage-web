@@ -490,6 +490,9 @@ func (w *World) residentAngelWalkExit(e *entity, next int) (aiWaypoint, bool) {
 func (w *World) enterResidentEarthKitchen(e *entity, title string) bool {
 	// These steps use the original FREEMORE map event. Choose only the two
 	// kitchen entrances, then let normal movement evaluate the conditions.
+	f := w.game.Floors[e.floor]
+	var via aiWaypoint
+	best := 0
 	for _, x := range []int{32, 33} {
 		const y = 29
 		warp, ok := w.game.WarpAt(earthWarriors, x, y)
@@ -498,17 +501,26 @@ func (w *World) enterResidentEarthKitchen(e *entity, title string) bool {
 			continue
 		}
 		e.aiActor.goal = "精灵召唤 · " + title
+		if !w.game.Tiles.Walkable(f, x, y) || w.blockedByGround(e.floor, x, y) {
+			continue
+		}
+		// A diagonal approach can be adjacent but still blocked at the corner.
+		// Choose a reachable final step; movement still evaluates FREEMORE.
 		for dir, offset := range MOVE {
-			if e.x+offset[0] == x && e.y+offset[1] == y {
+			from := aiWaypoint{x: x - offset[0], y: y - offset[1]}
+			if !f.In(from.x, from.y) || !w.game.Tiles.ClearStepSides(f, from.x, from.y, x, y) {
+				continue
+			}
+			if from.reached(e.x, e.y) {
 				w.movePlayer(e, e.x, e.y, dir)
 				return e.floor == earthKitchen
 			}
-		}
-		if e.x != x || e.y != y {
-			return w.walkResidentAngel(e, aiWaypoint{x: x, y: y, radius: 1})
+			if length := len(w.aiResidentPath(e, from)); length > 0 && (best == 0 || length < best) {
+				via, best = from, length
+			}
 		}
 	}
-	return false
+	return best > 0 && w.walkResidentAngel(e, via)
 }
 
 func (w *World) travelResidentAngelFeather(e *entity, target int, title string) bool {
@@ -598,7 +610,7 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 	e.aiActor.goal = "精灵召唤 · 走动遇敌收集地龙蜥的牙"
 	for dir, step := range MOVE {
 		x, y := e.x+step[0], e.y+step[1]
-		if area := w.game.Battle.AreaAt(e.floor, x, y); area != nil && area.Index == earthFangArea && w.residentWalkable(e, x, y) {
+		if area := w.game.Battle.AreaAt(e.floor, x, y); area != nil && area.Index == earthFangArea && w.residentCanStep(e, x, y) {
 			w.movePlayer(e, e.x, e.y, dir)
 			return e.x == x && e.y == y
 		}
