@@ -603,7 +603,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		}
 		return 16
 	}
-	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.Trans == 0 {
+	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 {
 		return 16
 	}
 	growth := w.petExt(pet)

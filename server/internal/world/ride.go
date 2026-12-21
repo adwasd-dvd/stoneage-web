@@ -12,12 +12,12 @@ import (
 
 // 骑宠（family.c FAMILY_RidePet + ablua familyridefunction.lua，item_event.c ITEM_useLearnRideCode）。
 // 原客户端从宠物窗口的骑乘按钮送 lssproto_FM "R|P|格位"，再按一次（或 "R|P|-1"）就下来。
-// setup.cf：RIDEPETLEVEL=140（新角色能骑的宠物等级上限）、RIDELEVEL=10（宠物最多比人高 10 级）、RIDETRANS=1。
+// setup.cf：RIDEPETLEVEL=140（新角色能骑的宠物等级上限）、RIDELEVEL=10（宠物最多比人高 10 级）。
+// 本服 #2580 不按宠物转数限制骑乘，忽略原版 RIDETRANS 和 Lua 的转生禁令。
 
 const (
 	RidePetLevel = 140 // getRidePetLevel：CHAR_LEARNRIDE 的初始值
 	RideLevel    = 10  // getRideLevel
-	RideTrans    = 1   // getRideTrans：宠物转生次数上限
 )
 
 func learnRide(e *entity) int {
@@ -189,13 +189,6 @@ func (w *World) requestPetRide(e *entity, slot int) bool {
 		w.sysMsg(e, fmt.Sprintf("你最高只能骑宠等级比你大%d级的宠。", RideLevel), colorYellow)
 		return false
 	}
-	if p.Trans > RideTrans {
-		return false
-	}
-	if p.Trans > 0 { // FamilyRideFunction：转生过的宠物不能骑
-		w.sysMsg(e, "【系统提示】由于["+p.displayName()+"]已经转生，所以无法骑乘。", colorRed)
-		return false
-	}
 	if w.mountSprite(e, w.petSprite(p)) == 0 {
 		if w.game.Ride.ManorIndex(w.petSprite(p)) >= 0 {
 			w.sysMsg(e, "需要加入符合条件的庄园家族，或学习这只宠物的骑乘书。", colorYellow)
@@ -248,9 +241,6 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 	}
 	if e.char.Level+RideLevel < p.Level {
 		need = append(need, fmt.Sprintf("宠物最多比你高 %d 级（你 %d 级）", RideLevel, e.char.Level))
-	}
-	if p.Trans > 0 {
-		need = append(need, "转生过的宠物不能骑")
 	}
 	if w.mountSprite(e, w.petSprite(p)) == 0 {
 		if mi := w.game.Ride.ManorIndex(w.petSprite(p)); mi >= 0 {

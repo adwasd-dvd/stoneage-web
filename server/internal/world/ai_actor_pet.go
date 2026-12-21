@@ -122,7 +122,7 @@ func (w *World) initializeAIActorPetCare(profile *aiActorProfile, bag *petBag, w
 	if withMount && bag.Battle >= 0 && w.game.Ride != nil && w.game.Battle != nil {
 		var chosen *Pet
 		for i, p := range bag.Pets {
-			if i != bag.Battle && p != nil && !p.Away && p.Trans == 0 && w.mountSprite(e, w.petSprite(p)) != 0 {
+			if i != bag.Battle && p != nil && !p.Away && w.mountSprite(e, w.petSprite(p)) != 0 {
 				chosen = p
 				break
 			}
