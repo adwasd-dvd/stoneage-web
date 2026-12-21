@@ -108,31 +108,30 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	}
 	i := w.mmPastHuntTicket(e, m, pool)
 	ticket := i >= 0
-	// Keep the last counter slot free. When the shelf is tight, first
-	// take back an ordinary dose we actually need, then replan. Each
-	// exchange frees a carried ticket and increases healing stock.
-	draw := -1
-	if len(pool)+1 == itemPoolLimit(e) {
-		if ticket {
-			draw = w.mmStoredDose(e, m, pool)
-		}
-		if draw < 0 {
-			return leave()
-		}
-	}
 	if !ticket {
 		i = w.mmSpareBottle(e, m, pool)
 	}
 	bottle := !ticket && i >= 0
+	// Re-use ordinary medicine before buying more. At the last shelf
+	// slot, draw only to make room for a verified exchange. Replan
+	// each operation so a second request cannot use stale indices.
+	draw := -1
+	last := len(pool)+1 == itemPoolLimit(e)
+	if last && (ticket || bottle) || !last && w.freeBagSlots(e) >= 4 {
+		draw = w.mmStoredDose(e, m, pool)
+	}
+	if last && draw < 0 {
+		return leave()
+	}
 	ration := false
-	if !ticket && !bottle {
+	if !ticket && !bottle && draw < 0 {
 		i = w.mmSurplusSupply(e, m, pool)
 		if i >= 0 {
 			ration = e.inv[i].ID == 1501
 			bottle = !ration
 		}
 	}
-	if !ticket && !bottle && !ration {
+	if !ticket && !bottle && !ration && draw < 0 {
 		i = w.mmOreSlot(e)
 		if rows >= 4 || i < 0 {
 			return leave()
@@ -157,7 +156,7 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 		e.aiActor.goal = "MM 专训 · 寄存已结束猎场的单人羽毛，预留补给位置"
 	}
 	if draw >= 0 {
-		e.aiActor.goal = "MM 专训 · 取回普通体力药，再寄存已用完路线的余票"
+		e.aiActor.goal = "MM 专训 · 取回专训所需的普通体力药"
 	}
 	if e.floor == fishingVillage {
 		w.walkAIResident(e, stockEntrance)
@@ -187,13 +186,13 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 
 // Keep at least one energy bottle for the final practice leg. When the bag
 // cannot fit both fares, four healing doses and a spare slot, bank
-// at most three plain spare bottles through the same paid counter.
+// at most three plain spare bottles of each strength at the paid counter.
 func (w *World) mmSpareBottle(e *entity, m *Pet, pool []*Item) int {
 	if m.Level < 75 || m.Level >= 79 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} ||
-		w.kelDoses(e) >= 4 || residentReservesQuestItem(e, 1511) {
+		residentReservesQuestItem(e, 1511) {
 		return -1
 	}
-	need := 1 + 4 - w.kelDoses(e)
+	need := 1 + max(0, 4-w.kelDoses(e))
 	if w.campaignFordSlot(e) < 0 {
 		need++
 	}
@@ -203,14 +202,11 @@ func (w *World) mmSpareBottle(e *entity, m *Pet, pool []*Item) int {
 	if w.freeBagSlots(e) >= need {
 		return -1
 	}
-	stored := 0
+	stored := map[int]int{}
 	for _, it := range pool {
 		if it != nil && (it.ID == 1511 || it.ID == 1512) {
-			stored += it.count()
+			stored[it.ID] += it.count()
 		}
-	}
-	if stored >= 3 {
-		return -1
 	}
 	plain := 0
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
@@ -223,7 +219,7 @@ func (w *World) mmSpareBottle(e *entity, m *Pet, pool []*Item) int {
 			continue
 		}
 		plain++
-		if plain > 1 {
+		if plain > 1 && stored[it.ID] < 3 {
 			return i
 		}
 	}

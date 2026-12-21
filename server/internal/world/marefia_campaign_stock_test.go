@@ -218,7 +218,7 @@ func TestMMDeepPracticeClinic(t *testing.T) {
 			hp, mp := w.maxHPMP(e)
 			e.char.HP, e.char.MP, e.char.Gold = hp*86/100, mp, 70000
 			m.HP = w.petMaxHP(m) * 88 / 100
-			fee := healerCost(e, n, true, true)
+			fee := healerCost(e, n, true, false) // Full MP and pet care are free.
 			if !w.prepareMMIsland(e, m) || e.char.HP >= 0 && e.char.HP < hp || m.HP != w.petMaxHP(m) || e.char.Gold != 70000-fee {
 				t.Errorf("preflight treatment: hp=%d/%d pet=%d/%d paid=%d want=%d", e.char.HP, hp, m.HP, w.petMaxHP(m), 70000-e.char.Gold, fee)
 			}

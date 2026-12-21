@@ -94,12 +94,21 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		// Keep the return ticket and four actual healing doses before
 		// topping off optional MP bottles for the last leg.
 		needHP := m.LimitLevel == 79 && w.kelDoses(e) < 4 && trainingBottles(w, e) > 0
-		if !needHP && m.LimitLevel >= 75 && trainingBottles(w, e) < 4 && w.freeBagSlots(e) > reserve {
+		bottles := 4
+		if final && w.freeBagSlots(e) < 9 {
+			// A second bottle still covers a field refill. Do not spend
+			// both drop slots on MP before the next paid practice trip.
+			bottles = 2
+		}
+		if !needHP && m.LimitLevel >= 75 && trainingBottles(w, e) < bottles && w.freeBagSlots(e) > reserve {
 			keep := reserve
 			if w.kelDoses(e) < 4 {
 				keep += min(4-w.kelDoses(e), max(0, w.freeBagSlots(e)-reserve-1))
 			}
 			supply = w.energySupplyOffer(e, fishingClinic, 1500, mp, keep)
+			if final {
+				supply.count = min(supply.count, bottles-trainingBottles(w, e))
+			}
 		}
 		if supply.shop == nil && w.kelDoses(e) < 6 {
 			supply = w.campSupplyReserve(e, m, reserve)
@@ -420,7 +429,15 @@ func (w *World) mmTravelRation(e *entity) bool {
 		return false
 	}
 	hp, _ := w.maxHPMP(e)
-	if e.char.HP <= 0 || e.char.HP*100 >= hp*95 || w.kelDoses(e) < 3 {
+	reserve := 2
+	// With a single missing ticket slot in Kalu, a real heal can
+	// unlock both legs. Retain a field dose and check the clinic on arrival.
+	if e.floor == 4000 && w.freeBagSlots(e) == 2 && w.kelDoses(e) == 2 {
+		if q, ok := w.kelOrderForTrip(e); !ok && q.pet != nil && w.mmKelCampaign(e, q.pet) && q.slots() == 3 && w.residentDiscretionaryGold(e) >= q.cost()+1000 {
+			reserve = 1
+		}
+	}
+	if e.char.HP <= 0 || e.char.HP*100 >= hp*95 || w.kelDoses(e) <= reserve {
 		return false
 	}
 	return w.useMMRation(e, nil)

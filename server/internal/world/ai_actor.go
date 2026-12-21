@@ -1455,7 +1455,7 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			} else if mmGuard && !canFinish && e.floor == 32020 && mmGuardBurst(player, pet, enemies, incoming) {
 				command = battle.Command{Kind: battle.Guard, Target: -1}
-			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || mmHunt && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
+			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || (mmHunt || (adaptivePvE && enemies >= 2 && protected < 0 && target >= 0 && w.mmFinalPracticeAid(e, ft))) && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
 				command = *recovery
 			} else if aid := w.mmStoneAid(e, ft, player, adaptivePvE && target >= 0 && protected < 0 && enemies == 1 && p.mmTarget != nil && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); aid != nil {
 				command = *aid

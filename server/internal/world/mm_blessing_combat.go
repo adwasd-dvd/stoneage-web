@@ -88,3 +88,19 @@ func mmGuardBurst(player, pet *battle.Fighter, enemies, incoming int) bool {
 	// escort alone gives charging enemies many more volleys.
 	return !(player.Weapon == data.ItemBow && player.AttackMin >= 5) && enemies >= 7 && player.HP*10 >= player.MaxHP*9 && pet.HP*4 >= pet.MaxHP*3
 }
+
+// In the final supervised practice fight only, use the weapon's free
+// side heal before the next field ration. Keep ordinary finish, retreat
+// and capture priorities. Do not prolong a fight with repeated casts.
+func (w *World) mmFinalPracticeAid(e *entity, ft *fight) bool {
+	if !mmFinalPracticeFloor(e) || w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
+		ft.b.Turn > 1 || ft != e.fight || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||
+		ft.room.practiceArea == nil || len(ft.room.members) != 1 || e.party != nil || e.aiActor.owner != nil ||
+		e.pets == nil || e.inv == nil || e.pets.Battle != ft.pet || ft.pet < 0 {
+		return false
+	}
+	a := e.aiActor
+	m := a.resident.practicePet
+	return m != nil && m == w.petAt(e, ft.pet) && m.LimitLevel == 79 && m.Alloc == [4]int{50, 50, 50, 50} &&
+		fordTraining(e, m) && !a.mmPracticeOnly && (a.mmCareOnly || a.mmTarget != nil && a.mmBinding.resolve(e) == a.mmTarget)
+}

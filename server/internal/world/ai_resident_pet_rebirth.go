@@ -544,7 +544,7 @@ func (w *World) deferTrainingForMM(e *entity) bool {
 	}
 	switch {
 	case kelStockLeg(e, m):
-		if !w.aiActors.adaptiveTraining || w.hasItem(e, 13061) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+		if !w.aiActors.adaptiveTraining || w.hasItem(e, 13061) && w.kelMissingReturns(e, m) == 0 || !e.eventDone(70) || !w.hasItem(e, 19624) {
 			return false
 		}
 	case e.floor != fishingVillage:

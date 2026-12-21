@@ -132,6 +132,9 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 			return nil, ""
 		}
 	}
+	if e.floor == 4000 && w.mmKelCampaign(e, m) && w.kelMissingReturns(e, m) > 0 {
+		return nil, ""
+	}
 	if e.floor == 4000 || e.floor == 20301 {
 		if w.kelFlightBlocked(e) || w.samugirPracticeTicket(e) < 0 || !w.aiWalkable(1000, 92, 99) {
 			return nil, ""

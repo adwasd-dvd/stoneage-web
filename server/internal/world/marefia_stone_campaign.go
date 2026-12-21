@@ -308,12 +308,22 @@ func (w *World) refillFireEscort(e *entity, care fieldRecovery, maxMP int) bool 
 		e.char.HP == 0 || e.char.MP < 0 || e.char.MP >= maxMP || e.busy() || e.window != nil {
 		return false
 	}
-	hp := w.petMaxHP(p)
-	if p.HP*100 >= hp*care.petHP || e.char.MP*100 < care.mp*maxMP {
+	if e.char.MP*100 < care.mp*maxMP {
 		return false
 	}
+	hp := w.petMaxHP(p)
+	forPet := p.HP*100 < hp*care.petHP
+	missing := hp - p.HP
+	if !forPet {
+		// The same reserve gap affects the character after a heavy hit.
+		top, _ := w.maxHPMP(e)
+		if e.char.HP <= 0 || e.char.HP*100 >= top*care.healHP {
+			return false
+		}
+		missing = top - e.char.HP
+	}
 	reserve := care.mp * maxMP / 100
-	_, cost, spirit := w.healingSpiritChoice(e, hp-p.HP, maxMP-reserve, false, true, false, "")
+	_, cost, spirit := w.healingSpiritChoice(e, missing, maxMP-reserve, false, forPet, false, "")
 	if spirit == nil || cost <= e.char.MP-reserve {
 		return false
 	}
@@ -332,7 +342,7 @@ func (w *World) mmHuntHeld(e *entity, h stoneHunt) bool {
 	area := w.game.Battle.AreaAt(h.Floor, h.X, h.Y)
 	return now.Before(r.nextScriptTrial) || r.lastScript == h.Script && now.Before(r.lastScriptUntil) ||
 		!last.Useful && now.Before(last.Until) || w.residentScriptOnHold(h.Script, h.start) ||
-		w.stonePetRest(e, area) || area != nil && (w.residentDownBlocked(e, area.Index) || w.residentTrainingAreaDanger(e, area, r.training.known[area.Index]))
+		w.stonePetRest(e, area) || !w.residentTrainingSpotSafe(e, area)
 }
 
 func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {

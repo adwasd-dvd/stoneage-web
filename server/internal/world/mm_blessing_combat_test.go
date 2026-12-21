@@ -360,3 +360,39 @@ func TestMMGuardSpike(t *testing.T) {
 		t.Fatal("withheld critical escort care")
 	}
 }
+
+func TestMMFinalPracticeAid(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 30007, 15, 5, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			a := e.aiActor
+			a.mmCareOnly = true
+			m.Level, m.LimitLevel, m.Alloc = 77, 79, [4]int{50, 50, 50, 50}
+			e.pets.Battle = 0
+			e.inv[data.SlotArm] = w.newItem(g.Items[24139])
+			ft := &fight{b: battle.New(w.rnd), room: &battleRoom{members: []*entity{e}, practiceArea: g.Battle.AreaAt(e.floor, e.x, e.y)}, pet: 0}
+			e.fight = ft
+			defer func() { e.fight = nil }()
+			ft.b.Add(&battle.Fighter{Slot: 0, Player: true, HP: 490, MaxHP: 600})
+			ft.b.Add(&battle.Fighter{Slot: 5, Pet: true, HP: 700, MaxHP: 700})
+			if w.mmFinalPracticeAid(e, ft) {
+				t.Error("not supervised")
+			}
+			a.resident.practicePet = m
+			if cmd := w.mmBlessingHeal(e, ft, ft.b.F[0], 2, w.mmFinalPracticeAid(e, ft)); cmd == nil || cmd.MP != 0 || cmd.Target != 20 {
+				t.Error("no free team heal")
+			}
+			ft.b.Turn = 2
+			if w.mmFinalPracticeAid(e, ft) {
+				t.Error("repeated heal")
+			}
+			ft.b.Turn = 1
+			m.Alloc[3] = 49
+			if w.mmFinalPracticeAid(e, ft) {
+				t.Error("not full")
+			}
+		})
+	})
+}

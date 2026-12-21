@@ -117,3 +117,49 @@ func TestMarefiaKelStock(t *testing.T) {
 		}
 	})
 }
+
+func TestMMKelExistingTicket(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 4000, 66, 55, func(t *testing.T, w *World, e *entity, m *Pet) {
+		loadSealLibrary(t, w, false)
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			w.EnableMMSurplusCleanup()
+			e.aiActor.mmCareOnly = true
+			m.Level, m.LimitLevel = 30, 35
+			v := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
+			v.Level, v.HP = MaxLevel, w.petMaxHP(v)
+			e.pets.Pets[2], e.pets.Battle = v, 2
+			e.char.Charm, e.char.Gold = 100, 70000
+			w.healPets(e)
+			ticket := w.newItem(g.Items[13061])
+			e.inv[10] = ticket
+			e.inv[11], e.inv[12] = w.newItem(g.Items[1501]), w.newItem(g.Items[1501])
+			if q, ok := w.kelOrder(e); !ok || q.flight != ticket || q.slots() != 2 || q.cost() != 6000 || !q.needsJaja() {
+				t.Errorf("solo outbound: ok=%v slots=%d cost=%d", ok, q.slots(), q.cost())
+			}
+			ticket.QuestReward = true
+			if _, ok := w.kelOrder(e); ok {
+				t.Error("selected reward")
+			}
+			e.inv[10] = nil
+			for w.freeBagSlots(e) > 2 {
+				if w.addItem(e.inv, w.newItem(g.Items[13064])) < 0 {
+					t.Error("fill")
+					return
+				}
+			}
+			if w.mmTravelRation(e) {
+				t.Error("healed without need")
+			}
+			e.char.HP = e.char.HP * 80 / 100
+			if !w.mmTravelRation(e) || w.kelDoses(e) != 1 || w.freeBagSlots(e) != 3 {
+				t.Errorf("dose reserve %d, room %d", w.kelDoses(e), w.freeBagSlots(e))
+			}
+			if q, ok := w.kelOrder(e); !ok || q.slots() != 3 || q.cost() != 13500 {
+				t.Errorf("full order %v slots=%d cost=%d", ok, q.slots(), q.cost())
+			}
+		})
+	})
+}

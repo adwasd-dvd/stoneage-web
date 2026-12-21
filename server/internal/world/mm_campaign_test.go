@@ -287,7 +287,12 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	recalls := map[string]int{}
 	sample := func() {
 		if lastFloor != e.floor && (e.floor == fishingVillage || e.floor == fishingElderHouse) && strings.HasPrefix(p.goal, mmRecallLabel) {
-			recalls[fmt.Sprintf("%d-%s", lastFloor, strings.TrimPrefix(p.goal, mmRecallLabel))]++
+			for _, h := range MarefiaStoneReferences() {
+				if h.Floor == lastFloor {
+					recalls[fmt.Sprintf("%d-%s", lastFloor, strings.TrimPrefix(p.goal, mmRecallLabel))]++
+					break
+				}
+			}
 		}
 		var counts [44]int
 		for _, it := range e.inv {
