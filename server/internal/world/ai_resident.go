@@ -607,6 +607,9 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
+	if w.packKelClinicSupplies(e) {
+		return
+	}
 	// Kel drops can fill the two bag slots needed to start the airport
 	// leg even outside the pet campaign. Only consolidate safe stacks.
 	airportSlots := 2

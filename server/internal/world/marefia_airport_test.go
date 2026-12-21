@@ -517,6 +517,7 @@ func TestResidentMarefiaPoruFieldCare(t *testing.T) {
 	t.Run("airport packing", testResidentMarefiaAirportPacking)
 	t.Run("reentry", testResidentMarefiaReentry)
 	t.Run("initial Kel care", testResidentMarefiaKelCare)
+	t.Run("Kalu clinic packing", testResidentMarefiaKaluPacking)
 	t.Run("field meat", testResidentMarefiaPracticeMeat)
 }
 
@@ -675,6 +676,42 @@ func testResidentMarefiaKelCare(t *testing.T) {
 		w.improveResidentBattlePet(e)
 		if e.pets.Battle != 0 || !w.prepareAIResident(e) || m.HP <= before || e.inv[slot] != nil || w.mmPracticeCarePending(e) {
 			t.Error("failed to treat the active trainee once", m.HP, before, e.pets.Battle)
+		}
+	})
+}
+
+func testResidentMarefiaKaluPacking(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.placeOnFloor(e, 4000, 94, 60, 0)
+		m.Level, m.LimitLevel = 30, 35
+		e.char.Gold = 50000
+		for w.freeBagSlots(e) > 17 {
+			if w.addItem(e.inv, w.newItem(g.Items[1247])) < 0 {
+				t.Error("cannot fill bag")
+				return
+			}
+		}
+		meat := w.countItem(e, 1247)
+		if a, q := w.kelMedicine(e); q.doses != 11 || a.GoldBudget != 550 {
+			t.Error("missing initial space pressure", q.doses, a.GoldBudget)
+			return
+		}
+		e.char.Gold = 14099
+		if w.packKelClinicSupplies(e) {
+			t.Error("packed an unfunded order")
+			return
+		}
+		e.char.Gold = 50000
+		if !w.packKelClinicSupplies(e) || w.freeBagSlots(e) != 18 || w.countItem(e, 1247) != meat || e.char.Gold != 50000 || w.packKelClinicSupplies(e) {
+			t.Error("expected only one slot before the clinic", w.freeBagSlots(e))
+			return
+		}
+		if a, q := w.kelMedicine(e); q.doses != 12 || a.GoldBudget != 600 || w.countItem(e, 1501) != 0 {
+			t.Error("bad clinic quote after packing", q.doses, a.GoldBudget)
 		}
 	})
 }
