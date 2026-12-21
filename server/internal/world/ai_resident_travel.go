@@ -602,6 +602,9 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 
 		// The outdoor training detour traverses the same seven cave
 		// floors even when the resident takes the paid sea passage.
+		case w.fordeWestBlocked(e, script):
+			reject(script.Title, mmDoorAdvice)
+			continue
 		case script.ID == "giiru-forde-training" && r.nativeRouteID == "" && w.quarryTrainingUnsafe(e):
 			reject(script.Title, quarrySafetyAdvice)
 			continue
@@ -837,6 +840,19 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 		}
 	}
 	goal := nativeRouteWaypoint(step)
+	if fordeWestEntrance(script, step) && !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+		if w.fordeWestBlocked(e, script) {
+			return w.failResidentNativeRoute(e, script.Title, mmDoorAdvice)
+		}
+		goal = fordeWestApproach
+		if goal.reached(e.x, e.y) {
+			if !w.passMMDoor(e) {
+				return w.failResidentNativeRoute(e, script.Title, mmDoorAdvice)
+			}
+			r.path = nil
+			return true
+		}
+	}
 	// The Namida approach spans the guarded bridge in one walk. Visit the
 	// north bank without advancing the route. Only normal movement after
 	// the guard clears can reach the original south-bank checkpoint.
