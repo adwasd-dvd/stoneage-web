@@ -11,6 +11,60 @@ import (
 	"sa/server/internal/proto"
 )
 
+// A11 crosses Kinzo's bridge even with random encounters disabled.
+func prepareJOTBridge(w *World, e *entity) {
+	if isResident(e) {
+		e.char.Charm = 100
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 45, 10000
+		prepareNamidaTeam(w, e, pet)
+	} else {
+		e.char.Vital, e.char.Str, e.char.Tgh = 90, 100, 80
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+	}
+}
+
+func fightJOTBridge(t *testing.T, w *World, e *entity, task *playerAssistTask) bool {
+	t.Helper()
+	if task.state != "paused" && e.fight == nil {
+		return false
+	}
+	b := kinzoBattle
+	n := b.guard(w, e, b.point)
+	if n == nil || e.x != 479 || e.y != 506 || task.jot.next != 11 {
+		t.Errorf("unexpected stop %d %d,%d %+v", e.floor, e.x, e.y, task.result())
+		return false
+	}
+	if !isResident(e) {
+		if task.state != "paused" || task.reason != assistReasonUser || task.detail != b.prompt || e.fight != nil {
+			t.Error("expected a manual challenge on the north bank")
+			return false
+		}
+		w.face(e, n)
+		w.npcEnemyTalk(e, n)
+		win := e.window
+		if win == nil || win.npc != n.id || win.seq != seqNpcEnemyStart || win.buttons != BtnYesNo {
+			t.Error("missing Kinzo challenge")
+			return false
+		}
+		e.window = nil
+		w.npcEnemyReply(e, n, win, BtnYes, "")
+	}
+	if e.fight == nil || e.fight.room.npc != n {
+		t.Error("did not challenge Kinzo")
+		return false
+	}
+	rexBattle(w, e)
+	if e.fight != nil || !n.hidden() {
+		t.Error("bridge still guarded after challenge")
+		return false
+	}
+	if !isResident(e) {
+		w.resumePlayerAssistTask(e, task, "过桥")
+	}
+	return true
+}
+
 func TestJOTRoute(t *testing.T) {
 	for _, b := range []int{0, 1} {
 		for _, ai := range []bool{false, true} {
@@ -36,6 +90,8 @@ func TestJOTRoute(t *testing.T) {
 						e.char.HP, e.char.MP = w.maxHPMP(e)
 						if b == 1 {
 							e.setEventDone(2)
+						} else {
+							prepareJOTBridge(w, e)
 						}
 						flights := 4 - 2*b
 						count := 0
@@ -110,7 +166,7 @@ func TestJOTRoute(t *testing.T) {
 							return
 						}
 						seen := [14]bool{}
-						returns := 0
+						returns, fights := 0, 0
 						resumed := false
 						for i := 0; i < 14000 && task.state == "running"; i++ {
 							r := task.jot
@@ -133,6 +189,9 @@ func TestJOTRoute(t *testing.T) {
 							now = now.Add(time.Second)
 							e.stepTokens = 2
 							w.advanceAssistTask(e, task)
+							if fightJOTBridge(t, w, e, task) {
+								fights++
+							}
 							if ai {
 								w.stepResidentSharedAssist(e)
 							} else if !resumed && task.jot.buy {
@@ -147,6 +206,9 @@ func TestJOTRoute(t *testing.T) {
 								}
 								resumed = true
 							}
+						}
+						if fights != 1-b {
+							t.Errorf("branch %d Kinzo fights %d", b, fights)
 						}
 						if slices.Contains(seen[:], false) || returns != flights {
 							t.Errorf("coverage %v flights %d", seen, returns)
@@ -279,7 +341,7 @@ func jotReconnect(t *testing.T, mixed bool) {
 	w.Do(func() {
 		e := w.players[id]
 		e.char.Level, e.char.Gold = 95, 50000
-		e.char.HP, e.char.MP = w.maxHPMP(e)
+		prepareJOTBridge(w, e)
 		w.Rules.EncounterRate = 0
 		w.addItem(e.inv, w.newItem(g.Items[13063]))
 		if mixed {
@@ -300,6 +362,7 @@ func jotReconnect(t *testing.T, mixed bool) {
 	if mixed {
 		checks = []checkpoint{{4, 50000, false}, {5, 50000, true}, {5, 48000, false}, {13, 44000, false}}
 	}
+	fights := 0
 	for _, test := range checks {
 		w.Do(func() {
 			e := w.players[id]
@@ -319,6 +382,9 @@ func jotReconnect(t *testing.T, mixed bool) {
 				now = now.Add(time.Second)
 				e.stepTokens = 2
 				w.tickPlayerAssistTasks()
+				if fightJOTBridge(t, w, e, task) {
+					fights++
+				}
 			}
 			t.Errorf("missed checkpoint %+v at %d %d,%d", test, e.floor, e.x, e.y)
 		})
@@ -352,6 +418,9 @@ func jotReconnect(t *testing.T, mixed bool) {
 		if t.Failed() {
 			return
 		}
+	}
+	if fights != 1 {
+		t.Errorf("Kinzo fights %d", fights)
 	}
 }
 
