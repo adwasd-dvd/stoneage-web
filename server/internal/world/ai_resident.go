@@ -366,7 +366,13 @@ func (w *World) stepAIResident(e *entity) {
 	// An intervening controller also consumes the chance to resume on arrival.
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
 	r.intent.heroGate = false
+	// Check the purchase deadline before finishing the entry script can
+	// extend its cooldown. Only the first island turn gets this receipt.
 	rescue := r.intent.heroRescue
+	if rescue != nil && !rescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) {
+		rescue = nil
+		r.intent.heroRescue = nil
+	}
 	if e.floor != 1000 {
 		r.intent.heroRescue = nil
 	}

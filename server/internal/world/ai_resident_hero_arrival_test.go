@@ -13,6 +13,8 @@ import (
 func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
 		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
+		"island-wait-boundary:redirect", "island-wait-boundary:expired", "island-wait-boundary:stale",
+		"island-wait-boundary:cooldown", "island-wait-boundary:pets", "island-wait-boundary:complete",
 		"open", "full", "before", "boundary", "late", "cancel", "redirect", "injured",
 		"expired", "short", "blocked", "complete", "otherFloor", "noTicketProof",
 		"otherIntent", "returning", "missingShell", "cooldown",
@@ -30,6 +32,7 @@ func TestPaidHeroGate(t *testing.T) {
 		"fallback-depart-missing", "fallback-depart-stale", "fallback-depart-redirect",
 	} {
 		journey, onward := strings.CutPrefix(scenario, "island-")
+		journey, guard, _ := strings.Cut(journey, ":")
 		source, wait := strings.CutPrefix(journey, "wait-")
 		mode, fallback := strings.CutPrefix(source, "fallback-")
 		for _, money := range []int{0, 110000} {
@@ -416,7 +419,31 @@ func TestPaidHeroGate(t *testing.T) {
 						if onward && (gate >= 0 || e.floor == plan.CompletionFloor) {
 							if gate < 0 {
 								gate = sec
-								t.Logf("proof=%t landed=%t fareMatch=%t", r.intent.heroRescue != nil, r.intent.heroRescue != nil && r.intent.heroRescue.landed, r.intent.heroRescue != nil && r.intent.heroRescue.fare.Equal(r.nativeRouteFees[heroEntryFareKey]))
+								receipt := r.intent.heroRescue
+								if receipt == nil || !receipt.landed || !receipt.fare.Equal(r.nativeRouteFees[heroEntryFareKey]) || e.eventNow(63) {
+									t.Error("missing proof of paid gate or rescue already active")
+									return
+								}
+								switch guard {
+								case "redirect":
+									w.setResidentIntentRanking(e, "train", "redirect", &[13]residentBid{{Goal: "train"}}, nil)
+								case "expired":
+									r.nativeRouteFees[heroEntryFareKey] = *now
+								case "stale":
+									r.nativeRouteFees[heroEntryFareKey] = now.Add(time.Hour)
+								case "cooldown":
+									r.scriptExperience = map[string]residentScriptExperience{residentHeroIslandRescueScript.ID: {Deaths: 1, Until: now.Add(time.Minute)}}
+								case "complete":
+									e.setEventDone(63)
+								case "pets":
+									for i, q := range e.pets.Pets {
+										if q == nil {
+											q = w.petFromEnemy(g.Battle.Enemies[95])
+											q.Owner, q.Level, q.HP = e.char.ID, 1, 20
+											e.pets.Pets[i] = q
+										}
+									}
+								}
 								t.Logf("GATE t=%d script=%t goal=%s quest=%s until=%s cash=%d reserve=%d", sec, r.script != nil, r.intent.Goal, residentSelectedBid(r.intent).Quest, r.intent.Until.Sub(*now), e.char.Gold, w.residentProtectedGold(e))
 								continue
 							}
@@ -432,10 +459,14 @@ func TestPaidHeroGate(t *testing.T) {
 								t.Error("onward trip changed assets")
 								return
 							}
-							if mode == "full" && sec-gate >= 2 {
-								if activity != "" || w.aiActors.activeScriptTrials != 6 || e.eventNow(63) {
-									t.Error("bypassed full roster")
+							if (guard != "" || mode == "full") && sec-gate >= 2 {
+								if activity != "" || mode == "full" && w.aiActors.activeScriptTrials != 6 || e.eventNow(63) || r.intent.heroRescue != nil || guard == "pets" && e.pets.freeCount() != 0 {
+									t.Error("bypassed rescue guard")
 								}
+								return
+							}
+							if sec-gate == 2 && (!moved || activity != heroIslandRescuePlan || r.intent.heroRescue != nil || w.aiActors.activeScriptTrials != 6) {
+								t.Error("first step did not start a single rescue walk")
 								return
 							}
 							if e.floor != plan.CompletionFloor && e.floor != 5500 {
@@ -462,7 +493,7 @@ func TestPaidHeroGate(t *testing.T) {
 						}
 					}
 					if onward {
-						t.Error("no first step on island")
+						t.Error("no rescue acceptance after paid entry")
 						return
 					}
 					if mode == "reload-after-gate" {

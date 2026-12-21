@@ -782,11 +782,11 @@ func (w *World) startPaidIslandRescue(e *entity, fare time.Time) bool {
 	hp, _ := w.maxHPMP(e)
 	bid := residentBid{Goal: "quest", Quest: heroIslandRescuePlan, Script: program.ID}
 	outcome := r.scriptExperience[program.ID]
-	if decisionHP(e.char.HP, hp) < 80 || w.residentDiscretionaryGold(e) < 500 || w.residentWorkBlocked(e, bid) || !outcome.Useful && now.Before(outcome.Until) {
+	if decisionHP(e.char.HP, hp) < 80 || w.residentWorkBlocked(e, bid) || !outcome.Useful && now.Before(outcome.Until) {
 		return false
 	}
 	plan, ok := playerAssistPlan(playerQuestPrefix + heroIslandRescuePlan)
-	if !ok {
+	if !ok || w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
 		return false
 	}
 	step, ok := w.residentActivityStep(e, plan)
