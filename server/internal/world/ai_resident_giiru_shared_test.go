@@ -24,6 +24,10 @@ func testResidentGiiruSharedArrival(t *testing.T, level, areaIndex, lastCave int
 		pet.HP = w.petMaxHP(pet)
 		e.pets.Battle = 0
 		if areaIndex == 607 {
+			// genout/wpm_300_118_171 requires LV>79 and ENDEV=4.
+			if level < 80 {
+				t.Fatal("invalid Forde owner level")
+			}
 			if _, ok := w.residentNativeTrainingDestination(e); ok {
 				t.Error("Forde itinerary should wait for the native adult rite")
 			}
@@ -35,8 +39,9 @@ func testResidentGiiruSharedArrival(t *testing.T, level, areaIndex, lastCave int
 		visited := make(map[int]bool)
 		resumed := false
 		var task *playerAssistTask
-		for range 1800 {
-			now = now.Add(2 * time.Second)
+		// Keep the one-hour deadline and drive one native step per resident tick.
+		for deadline := now.Add(time.Hour); !now.Add(residentStepGap).After(deadline); {
+			now = now.Add(residentStepGap)
 			visited[e.floor] = true
 			if e.fight != nil {
 				w.aiBattleCommands(e)
@@ -97,5 +102,5 @@ func TestResidentGiiruSharedArrival(t *testing.T) {
 	testResidentGiiruSharedArrival(t, 45, 306, 0, false)
 	testResidentGiiruSharedArrival(t, 53, 478, 30108, false)
 	testResidentGiiruSharedArrival(t, 53, 478, 30108, true)
-	testResidentGiiruSharedArrival(t, 68, 607, 30703, false)
+	testResidentGiiruSharedArrival(t, 80, 607, 30703, false)
 }

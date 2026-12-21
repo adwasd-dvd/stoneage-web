@@ -2406,6 +2406,8 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("repeat Kalu", step, hint)
 		}
 	})
+	// Keep all the practice drops and make room for four tickets and 14 doses.
+	stackPracticeMeat(w, id, 18)
 	w.Do(func() {
 		e := w.players[id]
 		w.Rules.EncounterRate = 0
@@ -2694,32 +2696,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Log("stock", level, e.floor, w.countItem(e, 1506), w.freeBagSlots(e))
 		})
 		if level == 65 {
-			// A player can stack ordinary meat through the inventory UI.
-			for range 3 {
-				from, to := -1, -1
-				w.Do(func() {
-					e := w.players[id]
-					if w.freeBagSlots(e) >= 3 {
-						return
-					}
-					for i := data.EquipSlots; i < data.ItemSlots; i++ {
-						a := e.inv[i]
-						if a == nil || !w.itemDef(a).CanPile || !residentMeat(w.itemDef(a)) {
-							continue
-						}
-						for j := data.EquipSlots; j < i; j++ {
-							if b := e.inv[j]; b != nil && a.ID == b.ID && a.count()+b.count() <= w.inventoryPileLimit(e) {
-								from, to = i, j
-								return
-							}
-						}
-					}
-				})
-				if from < 0 {
-					break
-				}
-				w.ItemMove(id, from, to)
-			}
+			stackPracticeMeat(w, id, 3)
 		}
 		use(13065)
 		if entry, ok := g.WarpAt(300, 444, 494); route == mineSceneryID && ok && entry.ToFloor == 31205 {
@@ -2887,6 +2864,35 @@ func walkGuardAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *e
 	}
 
 }
+func stackPracticeMeat(w *World, id, target int) {
+	// A player can stack ordinary meat through the inventory UI.
+	for range target {
+		from, to := -1, -1
+		w.Do(func() {
+			e := w.players[id]
+			if w.freeBagSlots(e) >= target {
+				return
+			}
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				a := e.inv[i]
+				if a == nil || !w.itemDef(a).CanPile || !residentMeat(w.itemDef(a)) && (a.ID < 1246 || a.ID > 1249) {
+					continue
+				}
+				for j := data.EquipSlots; j < i; j++ {
+					if b := e.inv[j]; b != nil && a.ID == b.ID && a.count()+b.count() <= w.inventoryPileLimit(e) {
+						from, to = i, j
+						return
+					}
+				}
+			}
+		})
+		if from < 0 {
+			break
+		}
+		w.ItemMove(id, from, to)
+	}
+}
+
 func checkKelFlightHazard(t *testing.T, w *World, e *entity, id int) {
 	t.Helper()
 	// Training loot may fill the pack. Restore the slot before continuing.

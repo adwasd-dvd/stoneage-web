@@ -1101,7 +1101,7 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 func TestResidentGiiruTrainingAndNativeReturn(t *testing.T) {
 	t.Run("FordeSouth", func(t *testing.T) { testResidentGiiruJourney(t, 45, 306, 0) })
 	t.Run("Danna", func(t *testing.T) { testResidentGiiruJourney(t, 53, 478, 30108) })
-	t.Run("Forde", func(t *testing.T) { testResidentGiiruJourney(t, 68, 607, 30703) })
+	t.Run("Forde", func(t *testing.T) { testResidentGiiruJourney(t, 80, 607, 30703) })
 }
 
 func TestNativeTrainingRouteCatalogMatchesGame(t *testing.T) {
@@ -1213,6 +1213,10 @@ func testResidentGiiruJourney(t *testing.T, level, areaIndex, lastCave int) {
 		pet.HP = w.petMaxHP(pet)
 		e.pets.Battle = 0
 		if areaIndex == 607 {
+			// genout/wpm_300_118_171 requires LV>79 and ENDEV=4.
+			if level < 80 {
+				t.Fatal("invalid Forde owner level")
+			}
 			if _, ok := w.residentNativeTrainingDestination(e); ok {
 				t.Error("Forde itinerary should wait for the native adult rite")
 			}
@@ -1223,8 +1227,9 @@ func testResidentGiiruJourney(t *testing.T, level, areaIndex, lastCave int) {
 		w.now = func() time.Time { return now }
 		visited := make(map[int]bool)
 		reportedScript := false
-		for range 1800 {
-			now = now.Add(2 * time.Second)
+		// Keep the one-hour deadline and drive one native step per resident tick.
+		for deadline := now.Add(time.Hour); !now.Add(residentStepGap).After(deadline); {
+			now = now.Add(residentStepGap)
 			visited[e.floor] = true
 			if e.fight != nil {
 				w.aiBattleCommands(e)

@@ -28,6 +28,10 @@ func TestResidentTrainingPassSpace(t *testing.T) {
 				e.char.Level, e.char.HP, e.char.Gold, e.char.Charm = 53, -1, 1000, 0
 				pet := w.petAt(e, e.pets.Battle)
 				pet.Level, pet.VariableAI = 45, 10000
+				// This route crosses Kinzo's guarded bridge. Supply a team
+				// capable of winning while keeping the bag and fare unchanged.
+				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
+				pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 8500, 8500, 6000
 				pet.HP = w.petMaxHP(pet)
 				e.noenemy = 1 << 30
 				now := w.now()
@@ -75,6 +79,14 @@ func TestResidentTrainingPassSpace(t *testing.T) {
 					}
 					now = now.Add(time.Second)
 					e.stepTokens = StepBurst
+					if e.fight != nil {
+						room := e.fight.room
+						w.aiBattleCommands(e)
+						if e.fight != nil {
+							w.tryResolve(room)
+						}
+						continue
+					}
 					w.advanceAssistTask(e, run.task)
 				}
 				t.Logf("floor=%d gold=%d pass=%t free=%d state=%+v", e.floor, e.char.Gold, w.hasItem(e, 2422), w.freeBagSlots(e), run.task.result())

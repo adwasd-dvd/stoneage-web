@@ -315,8 +315,17 @@ func finishTrainingPet(t *testing.T, w *World, e *entity, pet *Pet) {
 	w.now = func() time.Time { return now }
 	e.noenemy = 1
 	start := now
-	for range 600 {
-		now = now.Add(time.Second)
+	// Keep the whole trip within ten minutes. Match the shared resident
+	// scheduler's native walking and battle ticks, including the climb.
+	for deadline := start.Add(10 * time.Minute); now.Before(deadline); {
+		gap := baseWalkStep
+		if e.fight != nil {
+			gap = w.residentBattleInterval(true)
+		}
+		if now.Add(gap).After(deadline) {
+			break
+		}
+		now = now.Add(gap)
 		p.pacedStep, p.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
 		e.stepTokens = 2
 		if e.fight != nil {

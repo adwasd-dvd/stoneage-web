@@ -866,7 +866,8 @@ func testResidentAbuCaptureInvestment(t *testing.T, investing bool) {
 			old.HP = w.petMaxHP(old)
 			e.pets.Pets[0], e.pets.Battle = old, 0
 			newSlot = 1
-			w.placeOnFloor(e, fishingOutskirts, 111, 660, 0)
+			// Start on the public village exit's actual outdoor landing.
+			w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
 			if w.residentNeedsReplacementPet(e) || w.residentCanRecruitBackup(e) {
 				t.Error("a healthy established pet should wait for evidence of a weak build")
 				return

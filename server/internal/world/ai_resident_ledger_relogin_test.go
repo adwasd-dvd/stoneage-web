@@ -12,12 +12,19 @@ func TestResidentLedgerReloginTiming(t *testing.T) {
 	for _, timing := range []string{"rules", "before", "after", "delivered", "replaced", "replenished"} {
 		t.Run(timing, func(t *testing.T) {
 			w, _, _ := setup(t)
-			w.Do(func() { checkLedgerRelogin(t, w, timing) })
+			w.Do(func() { checkLedgerRelogin(t, w, timing, false) })
+		})
+		if timing != "after" && timing != "delivered" {
+			continue
+		}
+		t.Run(timing+" from landing", func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() { checkLedgerRelogin(t, w, timing, true) })
 		})
 	}
 }
 
-func checkLedgerRelogin(t *testing.T, w *World, timing string) {
+func checkLedgerRelogin(t *testing.T, w *World, timing string, fromLanding bool) {
 	t.Helper()
 	e, now, program := ledgerResident(t, w, "on")
 	step := func() {
@@ -38,6 +45,30 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 	e.char.Points = 0
 	stats := &w.aiActors.workLedgerStats
 	m := &stats.Model
+	// Stage the same two-step approach to the counter before timing
+	// the login. Walk around the obstructions by the feather landing.
+	shop := w.residentFeatherOffer(e, e.floor, f.missing.Name, e.char.Gold).shop
+	if shop == nil {
+		t.Fatal("missing departure shop")
+	}
+	counter := residentCounter(shop)
+	path := w.aiResidentPath(e, counter)
+	if len(path) < 2 {
+		t.Fatal("missing two-step counter approach")
+	}
+	if fromLanding {
+		if len(path) != 8 {
+			t.Fatal("unexpected route from the original landing")
+		}
+	} else {
+		for _, dir := range path[:len(path)-2] {
+			*now = now.Add(time.Second)
+			w.movePlayer(e, e.x, e.y, dir)
+		}
+		if len(w.aiResidentPath(e, counter)) != 2 {
+			t.Fatal("unexpected walk to checkout")
+		}
+	}
 	start := *now
 	option := "action/supply/" + key
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
@@ -227,6 +258,11 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 	}
 	if completed != 0 {
 		wantQueue, wantResume := 9*time.Second, 11*time.Second
+		if fromLanding {
+			// Walk all eight tiles. The ledger still must settle at the same
+			// cadence once the resident reaches the counter.
+			wantQueue, wantResume = 15*time.Second, 17*time.Second
+		}
 		if timing == "replenished" {
 			// No shopping trip. The first tick queues the gap and the next uses the feather.
 			wantQueue, wantResume = 7*time.Second, 8*time.Second
