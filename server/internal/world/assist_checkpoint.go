@@ -31,7 +31,34 @@ type assistTaskResume struct {
 	RouteHash string `json:"routeHash,omitempty"`
 	// Planned routes have no catalog entry of their own. Recompile the original
 	// order and match its steps before interpreting the saved cursor.
-	Parts []string `json:"parts,omitempty"`
+	Parts []string                `json:"parts,omitempty"`
+	Pair  *trainingPairCheckpoint `json:"pair,omitempty"`
+	// Resolve once at login. A later change of formation must never bind
+	// another object, even an identical pet placed in the same slot.
+	boundPair trainingPair
+}
+
+type trainingPairCheckpoint struct {
+	Ride   int    `json:"ride"`
+	Battle int    `json:"battle"`
+	Digest string `json:"digest"`
+}
+
+// Pets have no persistent unique ID. Match the two occupied slots and
+// their saved records in role order, independent of the active formation.
+func (p trainingPair) checkpoint(b *petBag) *trainingPairCheckpoint {
+	if b == nil || p.ride == nil || p.battle == nil || p.ride == p.battle {
+		return nil
+	}
+	ride, battle := slices.Index(b.Pets[:], p.ride), slices.Index(b.Pets[:], p.battle)
+	if ride < 0 || battle < 0 {
+		return nil
+	}
+	raw, err := json.Marshal([2]*Pet{p.ride, p.battle})
+	if err != nil {
+		return nil
+	}
+	return &trainingPairCheckpoint{Ride: ride, Battle: battle, Digest: fmt.Sprintf("%x", sha256.Sum256(raw))}
 }
 
 func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpoint:v1:%d", charID) }
@@ -221,6 +248,9 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		}
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.training != nil:
+		if t := task.training; t.destination.petPair {
+			resume.boundPair = t.pair
+		}
 		step, resume.TrainingStep = task.training.step+1, task.training.step
 		// Recheck the gate landing after reconnect. The encounter itself is
 		// opt-in and must never be restarted by a checkpoint.
@@ -284,6 +314,12 @@ func (w *World) routeCheckpoint(e *entity, id string, step int, hash string) *sc
 // or route in progress, keeps an offer the player has not answered yet, and
 // clears a checkpoint that was offered at login and is now answered.
 func (w *World) keepAssistCheckpoint(e *entity) {
+	w.persistLogoutCheckpoint(e, w.captureLogoutCheckpoint(e))
+}
+
+// Capture the cursor and original pet objects before battle or party teardown
+// can end the task. Do not snapshot a fighter's pre-settlement HP.
+func (w *World) captureLogoutCheckpoint(e *entity) *scriptCheckpoint {
 	cp := w.assistTaskCheckpoint(e, e.assistTask)
 	if cp == nil && e.assistRoute != nil {
 		cp = e.assistRoute
@@ -291,6 +327,15 @@ func (w *World) keepAssistCheckpoint(e *entity) {
 	}
 	if cp == nil {
 		cp = e.assistOffer
+	}
+	return cp
+}
+
+func (w *World) persistLogoutCheckpoint(e *entity, cp *scriptCheckpoint) {
+	if cp != nil && cp.Assist != nil {
+		// Match the original objects against the final roster, including an
+		// unanswered offer. Never adopt a substitute from the active formation.
+		cp.Assist.Pair = cp.Assist.boundPair.checkpoint(e.pets)
 	}
 	if cp == nil && !e.assistCheckpointStored {
 		// A replacement may have started, stopped and logged out before the
@@ -367,6 +412,12 @@ func (w *World) presentLoginCheckpoint(e *entity, cp *scriptCheckpoint) {
 		// Let logout persist the current task or clear the abandoned offer.
 		e.assistCheckpointStored = true
 		return
+	}
+	if a := cp.Assist; a.Pair != nil && e.pets != nil {
+		pair := trainingPair{w.petAt(e, a.Pair.Ride), w.petAt(e, a.Pair.Battle)}
+		if saved := pair.checkpoint(e.pets); saved != nil && *saved == *a.Pair {
+			a.boundPair = pair
+		}
 	}
 	w.presentAssistCheckpoint(e, cp)
 }
@@ -614,6 +665,18 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		// to skip a newly inserted pause. Old unordered cursors may be -1.
 		a := cp.Assist
 		d, _ := w.playerTrainingDestination(a.Command.ID)
+		if d.petPair {
+			if a.boundPair.ride == nil || a.boundPair.battle == nil {
+				clear()
+				e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "无法确认原骑宠和战宠，请重新选择后再开始同练"})
+				return
+			}
+			if a.boundPair != w.selectedTrainingPair(e) {
+				e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "checkpoint", Step: cp.Step,
+					Detail: "同练已暂停，请恢复原骑宠和战宠后再继续，或放弃断点重新选择"})
+				return
+			}
+		}
 		if a.RouteHash != "" || routeNeedsPlayer(d.script) {
 			if !routeNeedsPlayer(d.script) || cp.Program != a.Command.ID || a.RouteHash != assistPlanRouteHash(d) ||
 				a.TrainingStep < 0 || a.TrainingStep > len(d.script.Steps) || cp.Step != a.TrainingStep+1 {
