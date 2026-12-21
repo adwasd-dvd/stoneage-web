@@ -149,6 +149,10 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 }
 
 func (w *World) residentQuestTravelPet(e *entity) int {
+	return w.pickQuestTravelPet(e, false)
+}
+
+func (w *World) pickQuestTravelPet(e *entity, escort bool) int {
 	best, bestValue := -1, -1
 	for slot, pet := range e.pets.Pets {
 		if !w.residentBattlePetAvailable(e, slot) || pet.Level+12 < e.char.Level ||
@@ -158,11 +162,47 @@ func (w *World) residentQuestTravelPet(e *entity) int {
 		if slot == e.pets.Battle {
 			return slot
 		}
+		if escort && (w.kinzoPetReserved(e, slot) || w.residentLevelsPet(e, pet) || w.residentSeaReadinessBlocks(e, slot)) {
+			continue
+		}
 		if value := w.residentBattlePetValue(e, pet); value > bestValue {
 			best, bestValue = slot, value
 		}
 	}
 	return best
+}
+
+// The Hero Island ticket is consumed by a route step, not useResidentStartFeather.
+// Recheck the actual roster on landing. Quoting a fare must never switch pets.
+func (w *World) equipHeroEscort(e *entity) {
+	if !isResident(e) || e.aiActor.owner != nil || e.assistTask != nil || e.pets == nil ||
+		e.party != nil || e.fight != nil || w.pendingCavePair(e) {
+		return
+	}
+	r := e.aiActor.resident
+	current := w.petAt(e, e.pets.Battle)
+	if r.intent.Goal == "pet" || r.script != nil && r.script.battleChosen ||
+		w.residentLevelsPet(e, current) || w.assistPetSwapHolds(e) || w.residentPetSwapHolds(e) ||
+		current != nil && w.kinzoPetReserved(e, e.pets.Battle) {
+		return
+	}
+	slot := w.pickQuestTravelPet(e, true)
+	if slot < 0 || slot == e.pets.Battle {
+		return
+	}
+	pet := w.petAt(e, slot)
+	// A nominally higher level is not evidence of a stronger escort.
+	// Apply the same upgrade margin as improveResidentBattlePet.
+	before := 0
+	if current != nil && current.HP > 0 {
+		before = w.residentBattlePetValue(e, current)
+	}
+	if value := w.residentBattlePetValue(e, pet); value <= before || value*100 < before*115 {
+		return
+	}
+	if w.requestPetState(e, slot, "battle") {
+		w.recordAIProfile(e.aiActor, "战宠", "换上"+pet.displayName()+"护送英雄岛行程")
+	}
 }
 
 func (w *World) residentQuestRecordInVillage(e *entity) bool {
