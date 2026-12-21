@@ -9,7 +9,7 @@ import (
 )
 
 func TestMMCampaignBlessingTarget(t *testing.T) {
-	for _, mode := range []string{"original", "legacy", "ambiguous", "replaced", "owner"} {
+	for _, mode := range []string{"original", "walk", "legacy", "ambiguous", "replaced", "owner"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, true)
@@ -78,7 +78,7 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			if m == nil || target == nil || other == nil || e.pets.Battle != 2 || n.residentPetBlessing(e) != nil {
 				t.Fatal("lost pets or accepted current battle pet")
 			}
-			if mode != "original" {
+			if mode != "original" && mode != "walk" {
 				if !n.pauseUnboundMM(e) {
 					t.Fatal("uncertain target must pause before attempting a paid leg")
 				}
@@ -93,6 +93,40 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			}
 			if !n.resumeMMBlessing(e) || e.pets.Battle != 3 {
 				t.Fatal("did not select original veteran")
+			}
+			if mode == "walk" {
+				r := p.resident
+				n.placeOnFloor(e, 5000, 57, 24, 0)
+				n.healPets(e)
+				cash := e.char.Gold
+				if n.resumeMMBlessing(e) {
+					t.Fatal("hijacked unrelated arrival")
+				}
+				const route = "giiru-forde-training"
+				r.nativeRouteID = route
+				n.aiActors.activeScriptTrials = 6
+				if n.resumeMMBlessing(e) {
+					t.Fatal("full roster")
+				}
+				n.aiActors.activeScriptTrials = 0
+				r.nativeRouteFees = map[string]time.Time{petCaveHoldPrefix + "dark-cave-upper": n.now().Add(time.Minute)}
+				if n.resumeMMBlessing(e) {
+					t.Fatal("ignored defeat cooldown")
+				}
+				r.nativeRouteFees = nil
+				p.mmCareOnly = true
+				if n.resumeMMBlessing(e) {
+					t.Fatal("care-only route")
+				}
+				p.mmCareOnly = false
+				if e.char.Gold != cash || r.nativeRouteID != route || r.script != nil {
+					t.Fatal("refusal changed route or cash")
+				}
+				if !n.resumeMMBlessing(e) || r.script == nil || r.script.cavePets == nil || r.nativeRouteID != "" ||
+					e.char.Gold != cash || target.Trans != 0 || e.char.Trans != 0 || e.pets.Battle != 3 || n.marefia(e, 0) != m {
+					t.Fatal("failed to hand off original pair on foot", p.goal)
+				}
+				return
 			}
 			// Re-evaluate the village after treatment with the same original pair.
 			key := petCaveHoldPrefix + "dark-cave-upper"
@@ -131,6 +165,33 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				t.Fatal("interrupted paid island handoff")
 			}
 			delete(p.resident.nativeRouteFees, heroEntryFareKey)
+			e.char.Gold = 50000
+			for _, level := range []int{76, 79} {
+				m.Level = level
+				if !n.deferTrainingForMM(e) || n.residentTrainingTransportReady(e) {
+					t.Fatal("unrelated training departure while funded", level)
+				}
+				p.mmPracticeOnly = true
+				if n.deferTrainingForMM(e) {
+					t.Fatal("practice only")
+				}
+				p.mmPracticeOnly = false
+				m.Alloc[1]--
+				if n.deferTrainingForMM(e) {
+					t.Fatal("premature priority")
+				}
+				m.Alloc[1]++
+				p.resident.nativeRouteFees[heroEntryFareKey] = n.now().Add(time.Minute)
+				if n.deferTrainingForMM(e) {
+					t.Fatal("paid island departure")
+				}
+				delete(p.resident.nativeRouteFees, heroEntryFareKey)
+			}
+			e.char.Gold = 0
+			if n.deferTrainingForMM(e) {
+				t.Fatal("missing travel budget")
+			}
+			e.char.Gold = cash
 			e.char.HP = prevHP
 			n.placeOnFloor(e, floor, x, y, dir)
 			m.Alloc[3]--

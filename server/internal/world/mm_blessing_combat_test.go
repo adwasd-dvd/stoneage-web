@@ -53,6 +53,15 @@ func TestMMBlessingRecovery(t *testing.T) {
 					t.Fatalf("actual recovery side %d hp %d/%d mana %d foe %d", slot, player.HP, pet.HP, player.MP, ft.b.F[foe].HP)
 				}
 				pet.HP = pet.MaxHP
+				if !mmGuardBurst(player, pet, 7, 1) || !mmGuardBurst(player, pet, 3, player.HP) ||
+					mmGuardBurst(player, pet, 6, 1) || mmGuardBurst(player, pet, 2, player.HP) {
+					t.Fatal("boss volley estimate")
+				}
+				pet.HP = 0
+				if mmGuardBurst(player, pet, 10, player.HP) {
+					t.Fatal("guard with no attacking pet")
+				}
+				pet.HP = pet.MaxHP
 				if w.mmBlessingHeal(e, ft, player, 10, true) != nil {
 					t.Error("wasted attack")
 				}
@@ -176,6 +185,113 @@ func TestMMFinalRation(t *testing.T) {
 			e.char.HP = before
 			if w.mmFinalRation(e, m) || w.kelDoses(e) != 4 || e.char.HP != before {
 				t.Error("reserve")
+			}
+		})
+	})
+}
+
+func TestMMFirePair(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 30001, 10, 10, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			a := e.aiActor
+			v := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
+			v.Level, v.HP = MaxLevel, 1000
+			e.char.Level = MaxLevel
+			e.pets.Pets[2], e.pets.Battle = v, 2
+			a.mmTarget, a.mmBinding = v, &mmVeteranBinding{Profile: a.key, Pet: mmVeteran(v)}
+			e.inv[data.SlotArm] = w.newItem(g.Items[24139])
+			ft := &fight{b: battle.New(w.rnd), room: &battleRoom{members: []*entity{e}, practiceArea: g.Battle.AreaAt(30001, 10, 10)}, pet: 2}
+			e.fight = ft
+			defer func() { e.fight = nil }()
+			ft.b.Add(&battle.Fighter{Slot: 0, Player: true, HP: 600, MaxHP: 600})
+			ft.b.Add(&battle.Fighter{Slot: 5, Pet: true, HP: 1000, MaxHP: 1000})
+			for i := 10; i <= 12; i++ {
+				ft.b.Add(&battle.Fighter{Slot: i, HP: 100, MaxHP: 100})
+				if w.mmFirePair(e, ft) != (i == 11) {
+					t.Errorf("wrong group size %d", i-9)
+				}
+				if i != 11 {
+					continue
+				}
+				a.mmBinding.Revoked = true
+				if w.mmFirePair(e, ft) {
+					t.Error("revoked escort")
+				}
+				a.mmBinding.Revoked = false
+				arm := e.inv[data.SlotArm]
+				e.inv[data.SlotArm] = nil
+				if w.mmFirePair(e, ft) {
+					t.Error("missing free group heal")
+				}
+				e.inv[data.SlotArm] = arm
+				ft.b.F[5].HP = 0
+				if w.mmFirePair(e, ft) {
+					t.Error("lost escort")
+				}
+				ft.b.F[5].HP = 1000
+			}
+		})
+	})
+}
+
+func TestMMFireRefill(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 30001, 10, 10, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			a := e.aiActor
+			v := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
+			v.Level = MaxLevel
+			v.HP = w.petMaxHP(v) / 2
+			e.pets.Pets[2], e.pets.Battle = v, 2
+			a.mmTarget, a.mmBinding = v, &mmVeteranBinding{Profile: a.key, Pet: mmVeteran(v)}
+			var def *data.ItemDef
+			for _, d := range g.Items {
+				if d == nil {
+					continue
+				}
+				magic := g.Battle.Magics[d.MagicID]
+				if magic != nil && magic.Func == "MAGIC_OtherRecovery" && magic.Field == 0 && d.MagicMP >= 2 && d.MagicMP <= 10 && data.EquipSlot(d.Type) >= 0 && (def == nil || d.ID < def.ID) {
+					def = d
+				}
+			}
+			if def == nil {
+				t.Fatal("missing pet heal")
+			}
+			e.inv[data.EquipSlot(def.Type)] = w.newItem(def)
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			top := e.char.MP
+			e.char.MP = (top + 3) / 4
+			care := basicResidentFieldRecovery()
+			care.healHP, care.petHP = 85, 85
+			hp, mp := v.HP, e.char.MP
+			e.inv[10] = w.newItem(g.Items[1513])
+			e.inv[10].QuestReward = true
+			if w.refillFireEscort(e, care, top) || e.inv[10] == nil {
+				t.Fatal("quest bottle consumed")
+			}
+			e.inv[10].QuestReward = false
+			a.mmBinding.Revoked = true
+			if w.refillFireEscort(e, care, top) {
+				t.Fatal("unbound refill")
+			}
+			a.mmBinding.Revoked = false
+			if w.recoverWithAssist(e, care) || !w.refillFireEscort(e, care, top) || e.char.MP <= mp || v.HP != hp || e.inv[10] != nil {
+				t.Fatalf("gap not closed mp=%d/%d before=%d hp=%d/%d", e.char.MP, top, mp, v.HP, hp)
+			}
+			e.inv[11] = w.newItem(g.Items[1513])
+			if w.refillFireEscort(e, care, top) || !w.recoverWithAssist(e, care) || v.HP <= hp || e.inv[11] == nil {
+				t.Fatal("expected one cast and no more bottles")
 			}
 		})
 	})

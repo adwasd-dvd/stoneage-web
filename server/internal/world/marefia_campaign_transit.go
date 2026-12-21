@@ -76,7 +76,10 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		if m.LimitLevel == 79 && w.campaignFordSlot(e) >= 0 {
 			reserve--
 		}
-		if m.LimitLevel >= 75 && trainingBottles(w, e) < 4 && w.freeBagSlots(e) > reserve {
+		// Keep the return ticket and four actual healing doses before
+		// topping off optional MP bottles for the last leg.
+		needHP := m.LimitLevel == 79 && w.kelDoses(e) < 4 && trainingBottles(w, e) > 0
+		if !needHP && m.LimitLevel >= 75 && trainingBottles(w, e) < 4 && w.freeBagSlots(e) > reserve {
 			keep := reserve
 			if w.kelDoses(e) < 4 {
 				keep += min(4-w.kelDoses(e), max(0, w.freeBagSlots(e)-reserve-1))

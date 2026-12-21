@@ -288,6 +288,9 @@ func (w *World) takeResidentNativeTrainingTransport(e *entity) bool {
 }
 
 func (w *World) residentTrainingTransportReady(e *entity) bool {
+	if w.deferTrainingForMM(e) {
+		return false
+	}
 	hp, _ := w.maxHPMP(e)
 	return (e.char.HP < 0 || e.char.HP*5 >= hp*4) && !residentHasFreight(e) &&
 		!w.hasItemWhere(e, func(item *data.ItemDef) bool { return item.DropAtLogout || item.Type == data.ItemWares })

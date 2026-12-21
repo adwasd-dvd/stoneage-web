@@ -23,6 +23,14 @@ func (w *World) mmBlessingHeal(e *entity, ft *fight, player *battle.Fighter, ene
 	if !pet.Alive() || player.Status() == battle.StNocast || enemies < 2 || player.MaxHP-player.HP < 60 && pet.MaxHP-pet.HP < 180 {
 		return nil
 	}
+	m := w.mmFreeGroupSpirit(e, player)
+	if m == nil {
+		return nil
+	}
+	return &battle.Command{Kind: battle.Magic, Target: 20 + player.Side(), Magic: m}
+}
+
+func (w *World) mmFreeGroupSpirit(e *entity, player *battle.Fighter) *data.Magic {
 	// The free weapon spirit (#23) selects either whole side. Always
 	// choose our own. A stronger paid single-target spell on another
 	// slot must not mask it or inherit this group command.
@@ -31,5 +39,13 @@ func (w *World) mmBlessingHeal(e *entity, ft *fight, player *battle.Fighter, ene
 		(m.Target != data.MagicTargetAllMySide && m.Target != data.MagicTargetWholeOtherSide) || !magicTargetValid(m, 20+player.Side(), player.Slot) {
 		return nil
 	}
-	return &battle.Command{Kind: battle.Magic, Target: 20 + player.Side(), Magic: m}
+	return m
+}
+
+// A healthy character can fall in one volley even when the estimate
+// for ordinary hits is low. While outnumbered, let the veteran attack
+// and guard the player. Healing and finishing blows retain priority.
+func mmGuardBurst(player, pet *battle.Fighter, enemies, incoming int) bool {
+	return enemies >= 3 && player.Alive() && pet.Alive() && player.HP*10 >= player.MaxHP*9 &&
+		pet.HP*4 >= pet.MaxHP*3 && (enemies >= 7 || incoming*3 >= player.HP*2)
 }

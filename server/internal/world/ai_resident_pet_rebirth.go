@@ -390,6 +390,19 @@ func (w *World) resumeMMBlessing(e *entity) bool {
 		w.petsChanged(e)
 		return true
 	}
+	// The free walk and the native approach share Forde. Recheck the
+	// original pair on arrival, before ordinary training takes the exit.
+	if e.floor == 5000 && w.resumeMMCaveOnFoot(e) {
+		return true
+	}
+	// The quote requires a reliable escort, even after the clinic fully
+	// restores HP. Use the ordinary pet shop and food, not a weaker
+	// travel threshold or a replacement for the bound pet.
+	if e.floor == fishingVillage && !a.mmCareOnly && r.defeats == 0 &&
+		!w.residentReturnNeedsClinic(e) && w.deferTrainingForMM(e) &&
+		w.petLoyalty(e, a.mmTarget) < residentReliableBackupLoyalty && w.stepResidentPetCare(e) {
+		return true
+	}
 	// Do not lose a paid cave run to an unrelated expedition during
 	// the existing defeat cooldown. Remain available for treatment.
 	// At expiry the regular planner must quote and qualify a new run.
@@ -464,9 +477,15 @@ func (w *World) mmBlessingRemainder(e *entity, m *Pet) bool {
 func (w *World) deferIslandForMM(e *entity, id string) bool {
 	switch id {
 	case heroFireStonePlan, heroWaterStonePlan, "hero-shell":
+		return w.mmFinishingAtHome(e) && residentSelectedBid(e.aiActor.resident.intent).Quest != id
 	default:
 		return false
 	}
+}
+
+// The last training leg and the cave share the same departure village.
+// Never cancel a paid trip, a signed contract, or a player's control.
+func (w *World) mmFinishingAtHome(e *entity) bool {
 	if w.aiActors == nil || !w.aiActors.petFirstCampaign || !residentCampaignProfile(e) ||
 		e.floor != fishingVillage || e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || e.eventDone(71) ||
 		e.party != nil || e.pets == nil || e.inv == nil || e.assistTask != nil || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" {
@@ -484,7 +503,20 @@ func (w *World) deferIslandForMM(e *entity, id string) bool {
 		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.stockTrip != nil || residentHasFreight(e) || w.residentTripCommitment(e) != "" || w.blessingResumeConflict(e) {
 		return false
 	}
-	return residentSelectedBid(r.intent).Quest != id
+	return true
+}
+
+// Do not spend a new training fare on a max-level character when the
+// designated pair is already funded. A poor resident can still earn fares.
+func (w *World) deferTrainingForMM(e *entity) bool {
+	if !w.mmFinishingAtHome(e) || e.aiActor.mmPracticeOnly {
+		return false
+	}
+	r := e.aiActor.resident
+	return r.nativeRouteID == "" && r.trainingRoute == nil && r.supportRoute == "" &&
+		r.afterSupply == nil && r.pendingSupply == nil && e.assistOffer == nil &&
+		!e.busy() && e.window == nil && e.bus == nil && e.follow == nil &&
+		w.residentDiscretionaryGold(e) > 19000
 }
 
 // Reserve the next fresh departure for the original pair after the clinic.
@@ -494,4 +526,36 @@ func (w *World) mmCavePriority(e *entity) bool {
 		e.pets != nil && e.inv != nil && e.floor == fishingVillage && !e.aiActor.mmCareOnly && e.aiActor.mmTarget != nil &&
 		e.char.Trans == 0 && !e.eventNow(71) && !e.eventDone(71) &&
 		!w.petCaveRetryHeld(e, "dark-cave-entry") && w.residentOnPetCaveTrip(e)
+}
+
+// Never buy a ticket through this handoff. A rejected quote may have
+// left the pair on the public overland route. The arrival grants neither
+// a new payment nor authorization for the king's exchange.
+func (w *World) resumeMMCaveOnFoot(e *entity) bool {
+	const id = "dark-cave-entry"
+	a, r := e.aiActor, e.aiActor.resident
+	if e.floor != 5000 || a.mmCareOnly || a.mmPracticeOnly || e.char.Level != MaxLevel ||
+		r.nativeRouteID != "giiru-forde-training" || r.supportRoute != "" || r.trainingRoute != nil ||
+		r.stockTrip != nil || r.defeats != 0 || e.assistOffer != nil ||
+		w.petCaveRetryHeld(e, id) || w.residentWorkResumePending(e) || w.aiActors.activeScriptTrials >= 6 ||
+		a.mmTarget == nil || w.petLoyalty(e, a.mmTarget) < residentSafeBattleLoyalty || w.residentBlessingCandidate(e, nil) == nil {
+		return false
+	}
+	program := w.aiActors.activityScripts[id]
+	if program == nil || program.ID != residentDarkCaveEntryScript.ID ||
+		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: id, Script: program.ID}) ||
+		w.residentWorkBlocked(e, residentBid{Goal: "script", Script: program.ID}) {
+		return false
+	}
+	if prior := r.scriptExperience[program.ID]; !prior.Useful && w.now().Before(prior.Until) {
+		return false
+	}
+	step, ok := w.petCaveTravel(e)
+	if !ok || step.Blocked != "" || step.Target.Action != "walk" || step.Target.To != 300 ||
+		!w.tryResidentActivityScript(e, program, id, false) {
+		return false
+	}
+	r.nativeRouteID, r.nativeRouteStep = "", 0
+	r.fordeShortcutLoadout = nil
+	return true
 }

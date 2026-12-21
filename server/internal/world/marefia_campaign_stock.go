@@ -32,6 +32,42 @@ func (w *World) mmOreSlot(e *entity) int {
 	return -1
 }
 
+// A completed hunt can leave one prepaid single for each earlier
+// village. Keep those tickets intact at the counter instead of losing
+// the last healing slots. Dana, Ford and home travel stay on the owner.
+func (w *World) mmPastHuntTicket(e *entity, m *Pet, pool []*Item) int {
+	if m.Level < 75 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} || w.freeBagSlots(e) >= 6 {
+		return -1
+	}
+	for _, t := range [...]struct {
+		id  int
+		arg string
+	}{{13066, "0 3400 63 48"}, {13070, "0 1400 74 104"}, {13071, "0 3300 69 51"}} {
+		i := w.exactMarefiaFeather(e, t.id, t.arg)
+		if i < 0 || residentReservesQuestItem(e, t.id) || w.countItem(e, t.id) != 1 {
+			continue
+		}
+		it := e.inv[i]
+		if *it != (Item{ID: t.id, Pile: it.Pile}) || !plainPoolItem(it, w.itemDef(it)) {
+			continue
+		}
+		if _, listed := e.aiActor.resident.listedSince[it]; listed {
+			continue
+		}
+		stored := false
+		for _, v := range pool {
+			if v != nil && v.ID == t.id {
+				stored = true
+				break
+			}
+		}
+		if !stored {
+			return i
+		}
+	}
+	return -1
+}
+
 func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	a := w.aiActors
 	if a == nil || !a.fixedLevelingCampaign || !a.petFirstCampaign || !a.mmDiscardSurplus || !residentCampaignProfile(e) || e.floor != fishingVillage && e.floor != 2009 || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.pets == nil || e.inv == nil || e.assistTask != nil || e.assistOffer != nil || e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || residentHasFreight(e) || e.char.Level != MaxLevel || e.char.Trans != 0 || e.eventNow(71) || !e.eventDone(70) || m == nil || m.Level < 70 || m.Level >= 79 || m.Owner != e.char.ID || m.TempNo != transPetRebel || !w.hasItem(e, 19624) {
@@ -54,10 +90,6 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 	if w.freeBagSlots(e) >= 10 || w.now().Before(r.stockRetry) {
 		return leave()
 	}
-	i := w.mmOreSlot(e)
-	if i < 0 {
-		return leave()
-	}
 	pool := parsePool(e.char.Pool)
 	if poolString(pool) != e.char.Pool || len(pool)+1 >= itemPoolLimit(e) {
 		return leave()
@@ -70,8 +102,13 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 			rows++
 		}
 	}
-	if rows >= 4 {
-		return leave()
+	i := w.mmPastHuntTicket(e, m, pool)
+	ticket := i >= 0
+	if !ticket {
+		i = w.mmOreSlot(e)
+		if rows >= 4 || i < 0 {
+			return leave()
+		}
 	}
 	n, _ := w.stockCounter(e)
 	if n == nil {
@@ -82,6 +119,9 @@ func (w *World) mmStoreOre(e *entity, m *Pet) bool {
 		return leave()
 	}
 	e.aiActor.goal = "MM 专训 · 寄存富余黄宝石矿，预留补给位置"
+	if ticket {
+		e.aiActor.goal = "MM 专训 · 寄存已结束猎场的单人羽毛，预留补给位置"
+	}
 	if e.floor == fishingVillage {
 		w.walkAIResident(e, stockEntrance)
 		if e.floor == 2009 {

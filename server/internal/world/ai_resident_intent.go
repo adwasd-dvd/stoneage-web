@@ -247,6 +247,10 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
+	// A clinic or shop decision could not price the next MM leg.
+	if (r.intent.Goal == "train" || r.intent.Goal == "explore") && w.deferTrainingForMM(e) {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	if e.floor == fishingOutskirts && (r.intent.Goal == "" || r.intent.Goal == "pet") && r.script == nil && r.sharedAssist == nil && w.prepareKatanCrossing(e, residentSelectedBid(r.intent).trainee) {
 		return true
 	}
@@ -493,9 +497,13 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = petBlessingQuest
 		bestQuest = residentChoice{"quest", "精灵王 · 用本人 79 级 MM 为主战宠转生", 5}
 	}
+	finishMM := w.deferTrainingForMM(e)
 	if !now.Before(r.nextPetQuest) {
 		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
+			if finishMM && !residentRebirthCavePlan(plan.ID) && residentSelectedBid(r.intent).Quest != plan.ID {
+				continue
+			}
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
 				continue
 			}
@@ -798,6 +806,17 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if bestQuest.value < 3.5 && w.katanRequest(e) != nil {
 		bestQuestID = katanFishQuest
 		bestQuest = residentChoice{"quest", "向附近的卡坦接取收集四种鱼的委托", 3.5}
+	}
+	// Specialist offers (including the mine permit) are evaluated
+	// after native activities. Retain the actual eligible cave bid,
+	// never fabricate a quote or a ticket after a defeat.
+	if finishMM && !residentRebirthCavePlan(bestQuestID) && bestQuestID != residentSelectedBid(r.intent).Quest {
+		if timedID == "dark-cave-entry" && timedChoice.value > 0 && w.mmCavePriority(e) {
+			bestQuestID, bestQuest = timedID, timedChoice
+		} else {
+			bestQuest = residentChoice{}
+			bestQuestID = ""
+		}
 	}
 	if bestQuest.value > 0 {
 		choices = append(choices, bestQuest)
@@ -1190,6 +1209,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
 	w.deferBlockedResidentBids(e, ranking) // #615
+	if finishMM {
+		_ = slices.DeleteFunc(ranking[:], func(b residentBid) bool {
+			return b.Goal == "train" || b.Goal == "explore" || b.Goal == "script"
+		})
+	}
 	if w.fixedResidentLeveling(e) {
 		needsSupport := w.residentTrainingSupportNeed(e) != nil
 		count := 0

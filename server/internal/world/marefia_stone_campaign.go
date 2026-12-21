@@ -114,7 +114,12 @@ func (w *World) skipStoneEncounter(e *entity, ft *fight) bool {
 			escort := ft.b.F[ft.slot+5]
 			player := ft.b.F[ft.slot]
 			if player != nil && e.char.Level == MaxLevel && e.aiActor.mmTarget != nil {
-				return count > 1 || !escort.Alive() || player.HP*2 < player.MaxHP || escort.HP*3 < escort.MaxHP
+				if !escort.Alive() || player.HP*2 < player.MaxHP || escort.HP*3 < escort.MaxHP {
+					return true
+				}
+				// A pair is worthwhile only with the designated escort and
+				// free party recovery. Larger groups still cost too much.
+				return count > 1 && (count != 2 || !w.mmHunterGuard(e, ft))
 			}
 		}
 		return count > 3 && w.mmHunterGuard(e, ft)
@@ -237,7 +242,9 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 	if w.belowEncounterHP(e, 85) || e.char.MP >= 0 && e.char.MP*4 < maxMP && trainingBottles(w, e) > 0 {
 		care := basicResidentFieldRecovery()
 		care.healHP, care.petHP = 85, 85
-		return w.recoverWithAssist(e, care) || w.stoneCampaignRecall(e)
+		return w.recoverWithAssist(e, care) ||
+			h.Item == 19627 && w.refillFireEscort(e, care, maxMP) ||
+			w.stoneCampaignRecall(e)
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 	if w.stonePetRest(e, area) {
@@ -258,6 +265,34 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 	e.aiActor.goal = fmt.Sprintf("满石专训 · %s %d/%d", h.Name, w.countItem(e, h.Item), want)
 	w.assistStationary(e, &e.assist.nextEncounter)
 	return true
+}
+
+// A field cast needs its MP cost *above* the assist reserve. In the
+// narrow gap just above the reserve the usual low-MP trigger is false.
+// Buy no travel here. Use one ordinary bottle and recheck next tick.
+func (w *World) refillFireEscort(e *entity, care fieldRecovery, maxMP int) bool {
+	a := e.aiActor
+	p := w.petAt(e, e.pets.Battle)
+	if p == nil || a.mmTarget != p || a.mmBinding.resolve(e) != p || p.HP <= 0 || p.Away ||
+		e.char.HP == 0 || e.char.MP < 0 || e.char.MP >= maxMP || e.busy() || e.window != nil {
+		return false
+	}
+	hp := w.petMaxHP(p)
+	if p.HP*100 >= hp*care.petHP || e.char.MP*100 < care.mp*maxMP {
+		return false
+	}
+	reserve := care.mp * maxMP / 100
+	_, cost, spirit := w.healingSpiritChoice(e, hp-p.HP, maxMP-reserve, false, true, false, "")
+	if spirit == nil || cost <= e.char.MP-reserve {
+		return false
+	}
+	slot := w.recoverySlotForChoice(e, false, false, maxMP-e.char.MP, "", true)
+	if slot < 0 || residentReservesQuestItem(e, e.inv[slot].ID) {
+		return false
+	}
+	before := e.char.MP
+	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+	return e.char.MP > before
 }
 
 func (w *World) stoneCampaignDeparture(e *entity, h stoneHunt) bool {
@@ -431,14 +466,21 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 	}
 	budget := w.residentDiscretionaryGold(e) - 7500
 	bottles := 2
+	reserve = 10
 	if m := w.stoneCampaignPet(e); m != nil && w.stoneCampaignTarget(e, m).Item == 19627 && e.aiActor.mmTarget != nil {
 		bottles = 6
+		// A paid field healer converts one bottle into several heals.
+		// Retain room for travel, three drops and the exchange.
+		_, mp := w.maxHPMP(e)
+		if _, cost, heal := w.residentHealingSpirit(e, 150, mp, false, true); heal != nil && cost > 0 {
+			reserve = 6
+		}
 	}
 	need := min(bottles-trainingBottles(w, e), w.freeBagSlots(e)-reserve)
 	if need <= 0 || budget <= 0 {
 		return residentSupplyPurchase{}
 	}
-	o := w.energySupplyOffer(e, fishingClinic, budget, 80, 10)
+	o := w.energySupplyOffer(e, fishingClinic, budget, 80, reserve)
 	if o.shop != nil {
 		o.count = min(need, budget/o.good.price)
 	}
@@ -591,7 +633,31 @@ func (w *World) mmHunterGuard(e *entity, ft *fight) bool {
 		return false
 	}
 	h := w.stoneCampaignTarget(e, m)
-	return h.Item != 19627 && h.Floor == e.floor && h.X == e.x && h.Y == e.y
+	if h.Floor != e.floor || h.X != e.x || h.Y != e.y {
+		return false
+	}
+	if h.Item != 19627 {
+		return true
+	}
+	return w.mmFirePair(e, ft)
+}
+
+// For a single dragon keep both attackers. Against a pair the bow
+// covers both targets and the escort guards between recovery turns.
+func (w *World) mmFirePair(e *entity, ft *fight) bool {
+	a := e.aiActor
+	if ft.b == nil || ft != e.fight || e.char.Level != MaxLevel || a.mmTarget == nil ||
+		a.mmBinding.resolve(e) != a.mmTarget || w.petAt(e, ft.pet) != a.mmTarget ||
+		!ft.b.F[ft.slot+5].Alive() || !ft.b.F[ft.slot].Alive() {
+		return false
+	}
+	count := 0
+	for _, foe := range ft.b.F {
+		if foe != nil && foe.Enemy() {
+			count++
+		}
+	}
+	return count == 2 && w.mmFreeGroupSpirit(e, ft.b.F[ft.slot]) != nil
 }
 
 // Only buy the local single for a likely repeat trip. Carry at most one,
