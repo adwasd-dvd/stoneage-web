@@ -214,6 +214,9 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 	if !playerAssistTransport(d) && (w.game.Battle == nil || w.Rules.EncounterRate <= 0) {
 		return assistReasonUnavailable, "此线路未开启野怪遇敌"
 	}
+	if w.fordeWestBlocked(e, d.script) {
+		return assistReasonUnavailable, mmDoorAdvice
+	}
 	if e.char.Level < d.level {
 		// Requirements also folds in a suggested level. Only describe the
 		// explicit material gate as mandatory, never the merged suggestion.
@@ -772,6 +775,25 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		}
 	case activities.RouteWarp:
+		if fordeWestEntrance(d.script, step) && !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+			if w.fordeWestBlocked(e, d.script) {
+				w.pausePlayerAssistTaskFor(e, assistReasonNPC, mmDoorAdvice)
+				return
+			}
+			if !fordeWestApproach.reached(e.x, e.y) {
+				route.At = activities.Point{117, 171}
+				route.Action, route.To = activities.RouteWalk, 0
+				w.walkPlayerAssistRoute(e, task, route, fordeWestApproach)
+				return
+			}
+			task.answering = true
+			passed := w.passMMDoor(e)
+			task.answering = false
+			if !passed {
+				w.pausePlayerAssistTaskFor(e, assistReasonNPC, mmDoorAdvice)
+			}
+			return
+		}
 		warp, ok := w.game.WarpAt(step.Floor, goal.x, goal.y)
 		if ok && warp.Free != "" && d.program != nil {
 			goal.office = true

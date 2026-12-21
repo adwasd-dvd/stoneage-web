@@ -197,8 +197,8 @@
     {
       "id": "giiru-forde-training",
       "title": "吉鲁岛福尔德外野",
-      "purpose": "从奇努伊海底通路出发，经福尔德村、山岭和洞窟到 80–84 级练级区。",
-      "level": 65,
+      "purpose": "从奇努伊海底通路出发，经福尔德村、山岭和洞窟，人物需满 80 级并完成成人礼，通过第二处守门人后到 80–84 级练级区。",
+      "level": 80,
       "approach": "giiru-sea",
       "travelBudget": 300,
       "minFreeBag": 2,
