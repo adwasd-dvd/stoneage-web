@@ -447,6 +447,11 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 		}
 	}
 	if !closed {
+		// This single counter visit cannot be funded by unrelated income
+		// after a timeout. Do not rebuild a resume from the released block.
+		if f.Bid.fareSale {
+			b.earnStartUntil, b.earnQuest = time.Time{}, ""
+		}
 		return
 	}
 	stats.FillersClosed++
@@ -857,7 +862,11 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 		if b.NeedGold <= 0 {
 			return false
 		}
-		pick("forage", "freight", "market")
+		if w.heroFareSaleReady(e, b) {
+			bid = residentBid{Goal: "market", fareSale: true}
+		} else {
+			pick("forage", "freight", "market")
+		}
 		if bid.Goal == "" && w.residentForageAvailable(e, w.residentDecisionState(e).HP) {
 			bid = residentBid{Goal: "forage"}
 			if w.residentForageScriptReady(e) {
@@ -910,6 +919,15 @@ func (w *World) bookWorkFiller(e *entity, l *residentWorkLedger, b *residentWork
 	b.Filler = &residentWorkFiller{startGold: e.char.Gold, Entry: y.ID, Key: key, Bid: bid, Frame: frame, Until: now.Add(residentBlockFillerWindow)}
 	stats.Fillers++
 	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
+	if bid.fareSale {
+		// Neither a retry nor a reload may turn this into an ordinary market
+		// order. Only the final native receipt can arm the original frame.
+		b.Filler.Until = now.Add(residentLedgerResumeIntent)
+		if b.earnStartUntil.Before(b.Filler.Until) {
+			b.Filler.Until = b.earnStartUntil
+		}
+		b.Filler.Frame.Resumable = false
+	}
 	w.applyResidentWorkFiller(e, b, now)
 }
 
@@ -1031,12 +1049,23 @@ func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now tim
 	f := b.Filler
 	f.Tries++
 	f.NextTry = now.Add(residentBlockFillerGap)
+	if f.Bid.fareSale {
+		f.NextTry = f.Until
+	}
 	ranking := &[13]residentBid{f.Bid}
 	if f.Bid.Goal == "freight" && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) {
 		ranking[0].freightFiller = f
 	}
 	if w.setResidentIntentRanking(e, f.Bid.Goal, f.Bid.Reason, ranking, nil) {
-		e.aiActor.resident.intent.Until = now.Add(residentLedgerResumeIntent)
+		r := e.aiActor.resident
+		r.intent.Until = now.Add(residentLedgerResumeIntent)
+		if f.Bid.fareSale {
+			r.intent.Until = f.Until
+			r.gateFare = w.gateFareSnapshot(e)
+			r.gateForageUntil = f.Until
+			r.gateSaleStopped = false
+			r.gateBatch = &residentFareBatch{fare: r.gateFare, goal: r.earnGoal, key: b.Key, at: b.At, balance: e.char.Gold, direct: ranking}
+		}
 	}
 }
 

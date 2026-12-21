@@ -461,7 +461,8 @@ func residentSaleFreesSlot(e *entity, offer residentShopOffer) bool {
 }
 
 func ordinaryMarketTrip(i residentIntent) bool {
-	return i.Goal == "market" && !residentSelectedBid(i).bagOnly && !legacyBagSale(i)
+	bid := residentSelectedBid(i)
+	return i.Goal == "market" && !bid.bagOnly && !bid.fareSale && !legacyBagSale(i)
 }
 
 // Never set returning for an item-only errand: that flag survives logout

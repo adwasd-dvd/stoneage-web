@@ -145,6 +145,7 @@ type aiResident struct {
 	residentTeamTravelUntil                      time.Time
 	gateFare                                     *residentEarnGoal
 	gateBatch                                    *residentFareBatch
+	heroSaleExit                                 bool
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
 	shinkuSale                                   *shinkuSaleTrip
@@ -474,6 +475,14 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	if w.stepResidentStock(e) {
 		return
+	}
+	if r.heroSaleExit {
+		if e.floor == r.circuit.marketFloor {
+			w.walkAIResident(e, r.circuit.leaveMarket[r.doorOffset])
+			r.heroSaleExit = e.floor == r.circuit.marketFloor
+			return
+		}
+		r.heroSaleExit = false
 	}
 	if !r.gateForageUntil.IsZero() && e.floor == r.circuit.marketFloor && w.stepGateSale(e) {
 		return
@@ -1431,6 +1440,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "help":
 		return w.helpNearbyResident(e)
 	case "market":
+		if bid.fareSale {
+			return false
+		} // Only the guarded counter walk may execute this bid.
 		if bid.bagOnly {
 			door, ok := w.residentBagSaleDoor(e)
 			if !ok {
