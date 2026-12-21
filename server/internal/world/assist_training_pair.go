@@ -90,7 +90,11 @@ func (w *World) trainingPairBlock(e *entity, until int, trio bool) string {
 
 func (e *entity) trainingPets() bool {
 	t := e.assistTask
-	return t != nil && t.state == "running" && t.training != nil && t.training.destination.petPair
+	if t != nil && t.after != nil && t.after.resume != nil {
+		t = t.after.resume
+	}
+	return t != nil && (t.state == "running" || t.state == "paused") && t.training != nil &&
+		(t.training.destination.petPair || t.training.goal != nil && t.training.goal.trainee != nil)
 }
 
 func (w *World) startResidentPetTraining(e *entity) bool {

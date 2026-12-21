@@ -295,7 +295,7 @@ func (e *entity) lockedRideSlot() int {
 }
 
 func (w *World) resumeLockedRide(e *entity) {
-	if e.assist.lockedRide == nil || e.aiActor != nil || e.pets.Ride >= 0 ||
+	if e.assist.lockedRide == nil || e.aiActor != nil || e.pets.Ride >= 0 || e.assistOwnsLineup() ||
 		e.busy() || e.isPassenger() || e.window != nil || w.battleScreenOpen(e) || e.char.Pig > 0 {
 		return
 	}

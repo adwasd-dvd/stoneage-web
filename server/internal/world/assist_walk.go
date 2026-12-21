@@ -36,7 +36,9 @@ func (w *World) queueAssistWalk(e *entity, task *playerAssistTask, at time.Time,
 			w.now().Before(task.retryAt) || from != (assistRoutePoint{e.floor, e.x, e.y}) {
 			return
 		}
-		step()
+		if !w.interruptChangedLineup(e, task) {
+			step()
+		}
 	}}
 }
 

@@ -429,7 +429,29 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 			return true, ""
 		}
 		return false, "挑战等候已结束"
+	case c.lineup != nil && *c.lineup != w.selectedTrainingPair(e):
+		return false, "战宠或骑宠已变化"
+	case c.bag > 0:
+		if paused >= residentSharedAssistBusyPatience {
+			return false, "整理背包超时"
+		}
+		if e.busy() || e.window != nil || w.battleScreenOpen(e) {
+			return true, ""
+		}
+		if w.freeBagSlots(e) < c.bag {
+			w.stackPilesDuringTask(e, c.bag, 0, task)
+		}
+		if w.freeBagSlots(e) >= c.bag {
+			return true, ""
+		}
+		return false, "背包空位不足"
 	case c.petRoute != nil:
+		if c.petHP > 0 && paused < residentSharedAssistPatience && w.routePetCanRecover(e, c.petRoute) {
+			if w.residentRoutePetReady(e, c.petRoute, e.pets.Battle) {
+				return true, "" // Last medicine used before the executor tick.
+			}
+			return w.residentHealthPauseWait(e, paused)
+		}
 		return false, "出战宠物不符合路线条件"
 	case !c.helperUntil.IsZero():
 		// A helper may receive medicine from another player after leaving

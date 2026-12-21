@@ -85,6 +85,7 @@ type playerAssistTask struct {
 	marlonTicketID          int
 	releasedGuard           *assistGuardWait      // only during the tick that releases this pause
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
+	gapLineup               *trainingPair         // lineup when the original step reported a shortage
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
 	after                   *gapFollowUp            // a fill order: what continues when it ends
@@ -245,7 +246,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		task.bridge = nil
 		task.ticket, task.ticketPrompt = "", ""
 		task.resume = assistResumeCondition{}
-		task.gap, task.gapView = nil, gapView{}
+		task.gap, task.gapView, task.gapLineup = nil, gapView{}, nil
 	}
 	id, title := task.identity()
 	status := &proto.AssistTaskStatus{ProtectPoint: protect, ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
@@ -1214,7 +1215,15 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 		}
 		delete(w.assistWalks, e)
 		task.path = nil
+		if task.gap != nil {
+			pair := w.selectedTrainingPair(e)
+			task.gapLineup = &pair
+		}
 		task.resume = pause.resume
+		if task.resume.auto() && (e.assistOwnsLineup() || task.resume.bag > 0 || task.resume.petRoute != nil && task.resume.petHP > 0) {
+			pair := w.selectedTrainingPair(e)
+			task.resume.lineup = &pair
+		}
 		if code == assistReasonPlayerHP && (pause.resume.charHP > 0 || pause.resume.encounterHP > 0) && isResident(e) {
 			if run := e.aiActor.resident.sharedAssist; run != nil && run.task == task && w.shinzoHelperReturning(e, run) {
 				task.resume.helperUntil = w.now().Add(residentSharedAssistPatience)
@@ -1388,6 +1397,11 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 		task.sendStatus(e, "paused", "等候已结束，请核对位置后手动继续", true)
 		return
 	}
+	if task.state == "paused" && task.resume.lineup != nil && *task.resume.lineup != w.selectedTrainingPair(e) {
+		task.resume = assistResumeCondition{}
+		task.sendStatus(e, "paused", "战宠或骑宠已变化，请核对阵容后手动继续", true)
+		return
+	}
 	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
 		// Recheck the original battle step under this same world tick.
 		// A competing challenger must not restart the 30-second wait.
@@ -1422,6 +1436,9 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	if e.fight != nil || w.battleScreenOpen(e) {
 		task.sendStatus(e, "running", "等待战斗结束", false)
+		return
+	}
+	if w.interruptChangedLineup(e, task) {
 		return
 	}
 	if task.mm != nil {

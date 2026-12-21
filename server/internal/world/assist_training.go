@@ -440,6 +440,14 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	} else {
 		code, detail = w.playerTrainingObstruction(e, d)
 	}
+	if code == assistReasonBagFull {
+		need := 1 // a feather purchase
+		if d.script != nil && e.floor != d.floor {
+			need = max(need, d.script.MinFreeBag)
+		}
+		w.pausePlayerAssistUntil(e, code, detail, assistResumeCondition{bag: need})
+		return
+	}
 	if code != "" {
 		if d.campaign && detail == noTrainingSpot && isResident(e) && d.stage == 0 && t.wins > 0 && w.restTraining(e, task) {
 			return
@@ -559,8 +567,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				code = assistReasonPetLoyalty
 			}
 		}
-		w.pausePlayerAssistUntil(e, code, "请准备符合这条路线等级、忠诚和体力要求的出战宠物",
-			assistResumeCondition{petRoute: route})
+		w.pauseForRoutePet(e, route, code)
 		return
 	}
 	t.area, t.next = 0, time.Time{}

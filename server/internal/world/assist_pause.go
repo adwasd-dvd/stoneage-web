@@ -30,12 +30,14 @@ type assistResumeCondition struct {
 	charHP, petHP, rideHP int // minimum percent of max HP
 	encounterHP           int // minimum HP percent for the character and active pets
 	free                  bool
+	bag                   int                     // actual free slots, not a pending sale or pickup
+	lineup                *trainingPair           // role identities at a temporary handoff
 	heldPet               *Pet                    // A replacement gets a fresh threshold check on the next training step.
 	petRoute              *activities.NativeRoute // battle pet must meet this route again
 }
 
 func (c assistResumeCondition) auto() bool {
-	return c.guard != nil || c.tile != nil || c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
+	return c.bag > 0 || c.guard != nil || c.tile != nil || c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
 }
 
 func (c assistResumeCondition) describe() string {
@@ -60,6 +62,12 @@ func (c assistResumeCondition) describe() string {
 	}
 	if c.petRoute != nil {
 		parts = append(parts, "出战宠物符合路线要求")
+	}
+	if c.bag > 0 {
+		parts = append(parts, fmt.Sprintf("背包空位 ≥ %d", c.bag))
+	}
+	if c.lineup != nil {
+		parts = append(parts, "保持原战宠和骑宠")
 	}
 	if c.free {
 		parts = append(parts, "结束当前交互")
@@ -90,6 +98,12 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 	if !c.auto() || !c.helperUntil.IsZero() && !w.now().Before(c.helperUntil) {
 		return false
 	}
+	if c.lineup != nil && *c.lineup != w.selectedTrainingPair(e) {
+		return false
+	}
+	if c.bag > 0 && w.freeBagSlots(e) < c.bag {
+		return false
+	}
 	if g := c.guard; g != nil {
 		return g.valid(w, e) && !e.busy() && e.window == nil && e.fight == nil && !w.battleScreenOpen(e) && !w.npcEnemyBusy(g.npc)
 	}
@@ -99,6 +113,9 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 		}
 		occupied, eligible := w.assistWalkOccupancy(e, wait.goal)
 		return eligible && !occupied && len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) > 0
+	}
+	if (c.free || c.lineup != nil) && (e.busy() || e.isFollower() || e.window != nil || w.battleScreenOpen(e)) {
+		return false
 	}
 	if w.heldPetChanged(e, c) {
 		return true
@@ -123,9 +140,6 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 		}
 	}
 	if c.petRoute != nil && !w.residentRoutePetReady(e, c.petRoute, e.pets.Battle) {
-		return false
-	}
-	if c.free && (e.busy() || e.isFollower() || e.window != nil || e.fight != nil) {
 		return false
 	}
 	return true
@@ -227,5 +241,46 @@ func (w *World) tickGuardRecovery(e *entity, task *playerAssistTask) bool {
 	if g := task.releasedGuard; g != nil {
 		w.pausePlayerAssistUntil(e, assistReasonGuardBusy, "补给后继续检查挑战，保留原等候期限", assistResumeCondition{guard: g})
 	}
+	return true
+}
+
+// Field assistance may heal the selected pets but may not choose a new
+// roster for a suspended script, including while its supply order is active.
+func (e *entity) assistOwnsLineup() bool {
+	t := e.assistTask
+	if t == nil {
+		return false
+	}
+	return e.trainingPets() || t.practice.selected != nil || t.fishPractice != nil || t.mm != nil || t.mmParent != nil ||
+		t.resume.lineup != nil || t.after != nil && t.after.resume != nil
+}
+
+func (w *World) routePetCanRecover(e *entity, route *activities.NativeRoute) bool {
+	return w.residentBattlePetAvailable(e, e.pets.Battle) &&
+		w.residentRoutePetQualified(e, route, w.petAt(e, e.pets.Battle))
+}
+
+// Only HP is repairable in place. The normal care tick uses the higher
+// threshold for this pause alone and respects each role's saved settings.
+func (w *World) pauseForRoutePet(e *entity, route *activities.NativeRoute, reason assistTaskReason) {
+	c := assistResumeCondition{petRoute: route}
+	if reason == assistReasonPetHP && w.routePetCanRecover(e, route) {
+		c.petHP = 75
+	}
+	w.pausePlayerAssistUntil(e, reason, "请准备符合这条路线等级、忠诚和体力要求的出战宠物", c)
+}
+
+// Check before the next route action too, including a paid crossing or a
+// paced walk between actor ticks. A stronger substitute cannot finish a goal.
+func (w *World) interruptChangedLineup(e *entity, task *playerAssistTask) bool {
+	if after := task.after; after != nil && after.resume != nil && after.lineup != w.selectedTrainingPair(e) {
+		w.finishPlayerAssistTask(e, "stopped", "补给期间阵容已变化，停止补给并交回原任务")
+		return true
+	}
+	t := task.training
+	if t == nil || t.goal == nil || t.goal.trainee == nil || w.petAt(e, e.pets.Battle) == t.goal.trainee {
+		return false
+	}
+	w.pausePlayerAssistTaskFor(e, assistReasonPetRequired, "练宠目标已变化，请恢复原战宠后继续")
 	return true
 }
