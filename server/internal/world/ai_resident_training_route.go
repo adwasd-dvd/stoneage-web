@@ -1275,7 +1275,11 @@ func (w *World) stepGateSale(e *entity) bool {
 						if e.char.Gold <= before {
 							r.gateSaleStopped = true
 						} else if t.direct != nil && b != nil && e.char.Gold >= b.NeedGold && e.char.Gold > t.balance {
-							b.Filler.Frame.Resumable = true
+							if b.freightSale == t {
+								b.freightSale = nil // allow the existing late-funding resume
+							} else {
+								b.Filler.Frame.Resumable = true
+							}
 						}
 					} else {
 						w.noteHuntFunding(e, b, before, false)

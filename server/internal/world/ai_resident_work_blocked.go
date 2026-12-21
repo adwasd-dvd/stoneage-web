@@ -78,7 +78,8 @@ type residentWorkBlock struct {
 	fundSearches   int
 	nextFundSearch time.Time
 	freightFunded  bool
-	earnStartUntil time.Time // selected script awaiting its first purchase
+	freightSale    *residentFareBatch // One village stop after a profitable return load.
+	earnStartUntil time.Time          // selected script awaiting its first purchase
 	huntRechecked  bool
 	lastHuntGap    int               // Unfunded at expiry, only for this block in this life.
 	modelFare      *residentEarnGoal // Identifies one model-selected trip, never saved.
@@ -375,7 +376,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	b.modelFare, b.modelFunded, b.modelEarned, b.fareEvidence = nil, false, false, ledgerFareEvidence{}
 	b.earnStartUntil, b.earnQuest = time.Time{}, ""
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
-	b.freightFunded = false
+	b.freightFunded, b.freightSale = false, nil
 	b.checkpoint, b.materialRetry = nil, nil
 	b.forumRefresh = nil
 	b.Failures++
@@ -674,6 +675,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 		return
 	}
 	r, now, stats := e.aiActor.resident, w.now(), &w.aiActors.workLedgerStats
+	var returnKey string
 	// First settle every block whose time came or whose gap closed, so a
 	// resume queued here is known before any filler is considered.
 	for i := 0; i < len(l.Blocked); {
@@ -685,6 +687,10 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			continue
 		}
 		if !b.Released.IsZero() {
+			if b.freightSale != nil && w.freightSaleExit(e, b) {
+				// Resolve by key after all deletions in this pass.
+				returnKey = b.Key
+			}
 			// A ten-minute retry releases the block, not the longer savings
 			// goal. Observe late funding without extending the block or
 			// settling its filler and statistics a second time.
@@ -786,6 +792,9 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 	if active != nil {
 		return
 	}
+	if returnKey != "" && w.startFreightFareSale(e, l.block(returnKey)) {
+		return
+	}
 	// A long block can outlive its ten-minute earning action. Only a new
 	// selected dispatch can replace that expired hunt, never a reload.
 	if b := reselected; b != nil {
@@ -862,7 +871,7 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 		if b.NeedGold <= 0 {
 			return false
 		}
-		if w.heroFareSaleReady(e, b) {
+		if r := e.aiActor.resident; now.Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == b.earnQuest && w.heroFareSaleReady(e, b) {
 			bid = residentBid{Goal: "market", fareSale: true}
 		} else {
 			pick("forage", "freight", "market")
@@ -1060,11 +1069,7 @@ func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now tim
 		r := e.aiActor.resident
 		r.intent.Until = now.Add(residentLedgerResumeIntent)
 		if f.Bid.fareSale {
-			r.intent.Until = f.Until
-			r.gateFare = w.gateFareSnapshot(e)
-			r.gateForageUntil = f.Until
-			r.gateSaleStopped = false
-			r.gateBatch = &residentFareBatch{fare: r.gateFare, goal: r.earnGoal, key: b.Key, at: b.At, balance: e.char.Gold, direct: ranking}
+			w.beginHeroFareSale(e, b, ranking, f.Until)
 		}
 	}
 }

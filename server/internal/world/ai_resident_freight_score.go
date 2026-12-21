@@ -67,6 +67,16 @@ func (w *World) settleResidentFreightAccount(e *entity) {
 		}
 		run.freightResult = &result
 	}
+	// A return load can settle long after the freight script timed out.
+	// Carry only this paid delivery across the depot exit, in memory.
+	if net > 0 && !account.LongRoute && account.Cargo == fishingFreight.cargo && e.floor == fishingFreight.floor &&
+		account.ReturnClerk == 0 && account.ShuttleLegs == 0 && r.intent.Goal == "freight" {
+		if b := w.residentFareBlock(e); b != nil && b.earnQuest == "hero-island-entry" && b.modelFare == nil &&
+			b.Filler != nil && b.Filler == residentSelectedBid(r.intent).freightFiller && b.Filler.Frame.Resumable &&
+			e.char.Gold > b.Filler.startGold && !w.now().Before(b.RetryAfter) {
+			b.freightSale = &residentFareBatch{freight: r.intent.Ranking, goal: r.earnGoal, balance: e.char.Gold}
+		}
+	}
 	points := residentFreightPoints(net, w.residentCashReserve(e))
 	now := w.now()
 	elapsed := 0
