@@ -50,6 +50,9 @@ type Rules struct {
 	// ResidentPetFusion 让 AI 居民也走融合的整条链路（挑父母、换蛋、买营养剂、按时喂、孵化，#584）；
 	// 预设关闭，而且要 PetFusion 也开着才有作用
 	ResidentPetFusion bool
+	// CancelAngelTrans is the native CANCELANGLETRANS setting. Values at least 1
+	// waive the hero mission requirement for the sixth rebirth.
+	CancelAngelTrans int
 }
 
 // DefaultRules 是原版的规则，另外经验共享预设开着。
