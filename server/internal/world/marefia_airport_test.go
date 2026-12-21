@@ -673,6 +673,10 @@ func testResidentMarefiaKelCare(t *testing.T) {
 			t.Error("initial Kel practice omitted field care")
 			return
 		}
+		probe := *e
+		if w.mmPracticeCarePending(&probe) || w.prepareAIResident(&probe) || m.HP != before || e.inv[slot] == nil || e.pets.Battle != 0 {
+			t.Error("preview changed island inventory or pet")
+		}
 		w.improveResidentBattlePet(e)
 		if e.pets.Battle != 0 || !w.prepareAIResident(e) || m.HP <= before || e.inv[slot] != nil || w.mmPracticeCarePending(e) {
 			t.Error("failed to treat the active trainee once", m.HP, before, e.pets.Battle)
@@ -714,4 +718,28 @@ func testResidentMarefiaKaluPacking(t *testing.T) {
 			t.Error("bad clinic quote after packing", q.doses, a.GoldBudget)
 		}
 	})
+}
+
+func TestMarefiaKelPracticeAdmission(t *testing.T) {
+	e := &entity{floor: 10103}
+	e.char.ID = 1
+	for _, cap := range []int{25, 30, 35, 40, 45} {
+		for lv := 19; lv <= 45; lv++ {
+			p := &Pet{TempNo: transPetRebel, Owner: e.char.ID, Level: lv, LimitLevel: cap}
+			returning := (cap == 35 || cap == 40) && lv >= cap-5 && lv < cap
+			first := cap == 25 && lv >= 20 && lv < 25
+			if kelReturnStage(e, p) != returning || kelPracticeStage(e, p) != (returning || first) {
+				t.Fatalf("Kel admission at %d/%d", lv, cap)
+			}
+			p.Away = true
+			if kelPracticeStage(e, p) {
+				t.Fatal("away pet allowed")
+			}
+			p.Away = false
+			p.Owner++
+			if kelPracticeStage(e, p) {
+				t.Fatal("foreign pet allowed")
+			}
+		}
+	}
 }

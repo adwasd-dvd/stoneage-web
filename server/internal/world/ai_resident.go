@@ -1906,6 +1906,10 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 }
 
 func (w *World) prepareAIResident(e *entity) bool {
+	// Route previews may share inventory and pets with the live resident.
+	if (e.floor == 10103 || e.floor == 5540) && e.aiActor.entity != e {
+		return false
+	}
 	r := e.aiActor.resident
 	now := w.now()
 	if w.reviewResidentStall(e, now) {

@@ -10,7 +10,7 @@ import (
 	"sa/server/internal/data"
 )
 
-func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, now time.Time) {
+func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, now time.Time) *rand.PCG {
 	t.Helper()
 	if _, err := w.LoadAIResidentScripts(lib); err != nil {
 		t.Fatal(err)
@@ -19,7 +19,8 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 	w.aiActors.adaptiveTraining = true
 	w.Rules.EncounterRate = 1
 	w.Rules.ShareExp = true
-	w.rnd = rand.New(rand.NewPCG(234, uint64(p.TempNo)))
+	source := rand.NewPCG(234, uint64(p.TempNo))
+	w.rnd = rand.New(source)
 	w.now = func() time.Time { return now }
 	camp := 10001
 	if p.Level == 15 {
@@ -154,6 +155,7 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 	if got == nil || !got.KatanCatch || got.TempNo != p.TempNo || got.Level != p.Level || got.Exp != p.Exp || got.Level == 25 && bag.Battle == slot {
 		t.Fatal("practice not saved")
 	}
+	return source
 }
 
 // Check the rite boundary on a copy of the actual post-capture roster.

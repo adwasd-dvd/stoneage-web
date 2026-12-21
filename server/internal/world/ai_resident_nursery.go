@@ -457,7 +457,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 // practice trip use an ordinary field ration only when the nominal amount
 // fits the resident or the active trainee after ordinary emergency care.
 func (w *World) useMarefiaPracticeMeat(e *entity, m *Pet) bool {
-	if m == nil || e.aiActor.resident.practicePet != m || w.petAt(e, e.pets.Battle) != m || m.HP <= 0 ||
+	if m == nil || e.aiActor.entity != e || e.aiActor.resident.practicePet != m || w.petAt(e, e.pets.Battle) != m || m.HP <= 0 ||
 		e.aiActor.owner != nil || e.party != nil || e.assistTask != nil || e.window != nil || e.busy() ||
 		residentHasFreight(e) {
 		return false

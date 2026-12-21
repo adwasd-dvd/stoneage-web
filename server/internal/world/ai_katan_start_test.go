@@ -279,7 +279,7 @@ func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, c
 			// Move to Abu and supply medicine as in the single-catch cases.
 			// Keep the actual roster, health, loyalty and earned experience.
 			level, xp := second.Level, second.Exp
-			checkKatanPractice(t, next, e, first, lib, next.now())
+			source := checkKatanPractice(t, next, e, first, lib, next.now())
 			if next.petAt(e, 1) != second || second.Level != level || second.Exp != xp || !second.KatanCatch || second.Owner != e.char.ID {
 				t.Fatal("reserve fish changed during first practice")
 			}
@@ -390,7 +390,7 @@ func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, c
 						t.Fatal("delivery pair or receipt changed before resident interaction")
 					}
 					if care.woundedDeparture && settled && !switched && e.floor == fishingOutskirts && e.eventDone(4) {
-						next, e = katanWoundedDeparture(t, next, e, careRoster, lib)
+						next, e = katanWoundedDeparture(t, next, e, careRoster, lib, *source)
 						p = e.aiActor
 						first, second, other = next.petAt(e, 0), next.petAt(e, 1), next.petAt(e, 2)
 					}
@@ -469,7 +469,7 @@ func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, c
 // quest catches and the three companions as they were after field care.
 // Keep the actual wounds, loadout, clock and random stream. Only this
 // departure starts with the injured trainee still assigned to battle.
-func katanWoundedDeparture(t *testing.T, src *World, actor *entity, careRoster, lib string) (*World, *entity) {
+func katanWoundedDeparture(t *testing.T, src *World, actor *entity, careRoster, lib string, stream rand.PCG) (*World, *entity) {
 	t.Helper()
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "departure.db"))
 	if err != nil {
@@ -504,7 +504,8 @@ func katanWoundedDeparture(t *testing.T, src *World, actor *entity, careRoster, 
 		w.petAt(e, 1).HP != src.petAt(actor, 1).HP || !katanAtTarget(&e.char, w.petAt(e, 0)) {
 		t.Fatal("invalid wounded departure fixture")
 	}
-	w.rnd = src.rnd
+	// Continue the same sequence on a private copy. Neither world shares a source.
+	w.rnd = rand.New(&stream)
 	return w, e
 }
 

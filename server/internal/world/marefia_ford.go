@@ -410,7 +410,7 @@ func (w *World) fordReturnReady(landing *entity, trip *fordTrip, m *Pet) bool {
 // action while training if the resident has appropriate supplies.
 func (w *World) mmPracticeCarePending(e *entity) bool {
 	if !mmPracticeFloor(e) {
-		if e.floor != 10103 && e.floor != 5540 {
+		if (e.floor != 10103 && e.floor != 5540) || e.aiActor == nil || e.aiActor.entity != e {
 			return false
 		}
 		// Apply the same one-action hold to the earlier practice sites
