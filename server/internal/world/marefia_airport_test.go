@@ -726,24 +726,26 @@ func testResidentMarefiaKaluPacking(t *testing.T) {
 }
 
 func TestMarefiaKelPracticeAdmission(t *testing.T) {
-	e := &entity{floor: 10103}
-	e.char.ID = 1
-	for _, cap := range []int{25, 30, 35, 40, 45} {
-		for lv := 19; lv <= 45; lv++ {
-			p := &Pet{TempNo: transPetRebel, Owner: e.char.ID, Level: lv, LimitLevel: cap}
-			returning := (cap == 35 || cap == 40) && lv >= cap-5 && lv < cap
-			first := cap == 25 && lv >= 20 && lv < 25
-			if kelReturnStage(e, p) != returning || kelPracticeStage(e, p) != (returning || first) {
-				t.Fatalf("Kel admission at %d/%d", lv, cap)
-			}
-			p.Away = true
-			if kelPracticeStage(e, p) {
-				t.Fatal("away pet allowed")
-			}
-			p.Away = false
-			p.Owner++
-			if kelPracticeStage(e, p) {
-				t.Fatal("foreign pet allowed")
+	for _, floor := range []int{10103, 1200, 4000} {
+		e := &entity{floor: floor}
+		e.char.ID = 1
+		for _, cap := range []int{25, 30, 35, 40, 45} {
+			for lv := 19; lv <= 45; lv++ {
+				p := &Pet{TempNo: transPetRebel, Owner: e.char.ID, Level: lv, LimitLevel: cap}
+				returning := (cap == 35 || cap == 40) && lv >= cap-5 && lv < cap
+				first := cap == 25 && lv >= 20 && lv < 25
+				if kelReturnStage(e, p) != returning || kelPracticeStage(e, p) != (floor == 10103 && returning || (floor == 1200 || floor == 10103) && first) {
+					t.Fatalf("Kel admission at %d/%d on %d", lv, cap, floor)
+				}
+				p.Away = true
+				if kelPracticeStage(e, p) {
+					t.Fatal("away pet allowed")
+				}
+				p.Away = false
+				p.Owner++
+				if kelPracticeStage(e, p) {
+					t.Fatal("foreign pet allowed")
+				}
 			}
 		}
 	}
