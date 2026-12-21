@@ -120,6 +120,7 @@ type aiResident struct {
 	airportWaitUntil                             time.Time
 	quarryPaidRoute                              string // Paid walking suffix, independent of the short gate cooldown.
 	nativeRouteFees                              map[string]time.Time
+	heroSlotMiss                                 bool // Only during the first paid island turn, never saved.
 	fordeShortcutLoadout                         *residentTrainingLoadout
 	intent                                       residentIntent
 	disposition                                  residentDisposition
@@ -819,8 +820,14 @@ func (w *World) stepAIResident(e *entity) {
 		if genou != nil && r.intent == (residentIntent{}) && w.resumeReloadedGenou(e, genou) {
 			return
 		}
-		if e.floor == 500 && rescue != nil && rescue.landed && r.intent.Ranking == original && w.startPaidIslandRescue(e, rescue.fare) {
-			return
+		if e.floor == 500 && rescue != nil && rescue.landed && r.intent.Ranking == original {
+			if started, full := w.startPaidIslandRescue(e, rescue.fare); started {
+				return
+			} else if full {
+				// A full roster alone does not prove the paid trip was lost.
+				r.heroSlotMiss = true
+				defer func() { r.heroSlotMiss = false }()
+			}
 		}
 		if w.resumeReloadedShinku(e, arrival) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
 			return
@@ -2235,6 +2242,7 @@ func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave fu
 }
 
 func (w *World) resetResidentAtRecordPoint(e *entity, reason string) {
+	island := e.floor == 500
 	h := w.elderPos(e)
 	f := w.game.Floors[h.Floor]
 	if f == nil || e.floor == h.Floor && e.x == h.X && e.y == h.Y ||
@@ -2243,6 +2251,10 @@ func (w *World) resetResidentAtRecordPoint(e *entity, reason string) {
 	}
 	r := e.aiActor.resident
 	r.path, r.destination, r.blockedWalk = nil, aiWaypoint{}, 0
+	if island && r.heroSlotMiss && e.floor != 500 {
+		// Use the existing failure memory, separate from the fee cooldown.
+		r.nativeRouteFees[heroSlotRecallKey] = w.now().Add(residentScriptFailMemory)
+	}
 	w.recordAIProfile(e.aiActor, "路线恢复", reason)
 	w.saveAIActor(e)
 }

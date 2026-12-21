@@ -583,6 +583,11 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
+	// A seat can fill during the walk from the house to the shop.
+	if line.heroEntryFare && isResident(e) && w.heroEntrySlotBlocked(e) {
+		w.finishPlayerAssistTask(e, "stopped", "上次入岛后任务名额已满，等有空位再买羽毛")
+		return
+	}
 	if line.stockProgram != nil && !w.validStockPurchase(e, line.stockProgram, s.lines[s.next:]) {
 		w.finishPlayerAssistTask(e, "stopped", "原任务、空位或可用资金已变化，停止补购")
 		return

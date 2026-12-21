@@ -767,35 +767,38 @@ func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture
 // The gate can finish in the same step that a failed training search would
 // recall the resident. Offer the free local rescue walk once, before ranking
 // or retrying the completed entry. No shopping, ticket or roster fallback.
-func (w *World) startPaidIslandRescue(e *entity, fare time.Time) bool {
+func (w *World) startPaidIslandRescue(e *entity, fare time.Time) (started, full bool) {
 	r, now := e.aiActor.resident, w.now()
 	program := w.aiActors.activityScripts[heroIslandRescuePlan]
 	if program == nil || program.ID != residentHeroIslandRescueScript.ID || w.aiActors.scripts[program.ID] != program ||
 		!now.Before(fare) || !now.Before(r.nativeRouteFees[heroEntryFareKey]) || !r.intent.paidHeroWalk(fare) ||
 		r.intent.heroReload != nil || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil ||
-		w.aiActors.activeScriptTrials >= 6 || e.aiActor.owner != nil || e.aiActor.retiring || e.assistTask != nil ||
+		e.aiActor.owner != nil || e.aiActor.retiring || e.assistTask != nil ||
 		e.busy() || e.bus != nil || e.party != nil || e.window != nil || r.returning || !r.livelihoodDue().IsZero() ||
 		w.residentTripCommitment(e) != "" || w.fixedResidentReadyForRebirth(e) || e.eventDone(63) ||
 		e.pets == nil || e.pets.freeCount() == 0 || !w.hasItem(e, 2414) || w.residentQuestTravelPet(e) < 0 {
-		return false
+		return false, false
 	}
 	hp, _ := w.maxHPMP(e)
 	bid := residentBid{Goal: "quest", Quest: heroIslandRescuePlan, Script: program.ID}
 	outcome := r.scriptExperience[program.ID]
 	if decisionHP(e.char.HP, hp) < 80 || w.residentWorkBlocked(e, bid) || !outcome.Useful && now.Before(outcome.Until) {
-		return false
+		return false, false
 	}
 	plan, ok := playerAssistPlan(playerQuestPrefix + heroIslandRescuePlan)
 	if !ok || w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
-		return false
+		return false, false
 	}
 	step, ok := w.residentActivityStep(e, plan)
 	if !ok || step.Blocked != "" || step.Target.Floor != e.floor || step.Target.Action != "walk" {
-		return false
+		return false, false
+	}
+	if w.aiActors.activeScriptTrials >= 6 {
+		return false, !e.eventNow(63)
 	}
 	if !w.tryResidentActivityScript(e, program, plan.ID, false) {
-		return false
+		return false, false
 	}
 	w.setResidentIntentRanking(e, bid.Goal, plan.Title, &[13]residentBid{bid}, nil)
-	return true
+	return true, false
 }

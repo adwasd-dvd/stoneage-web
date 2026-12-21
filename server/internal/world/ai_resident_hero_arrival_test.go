@@ -560,6 +560,10 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		t.Error("expected the first full-roster recall")
 		return
 	}
+	if r.heroSlotMiss || !w.heroEntrySlotBlocked(e) {
+		t.Error("paid recall did not retain only the full-roster evidence")
+		return
+	}
 	if !held {
 		w.aiActors.activeScriptTrials--
 	}
@@ -576,8 +580,8 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 			// Only change which dispatcher handles the second checkout.
 			e.aiActor.nextStep = now.Add(residentStepGap)
 			e.aiActor.pacedStep = e.aiActor.nextStep
-			if !w.dispatchResidentWaitActivity(e, bid, *now) {
-				t.Error("paired dispatch failed")
+			if acted := w.dispatchResidentWaitActivity(e, bid, *now); acted == held {
+				t.Errorf("paired dispatch accepted=%t held=%t", acted, held)
 				return
 			}
 			w.observeResidentWorkLedger(e)
@@ -616,20 +620,19 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		}
 	}
 	t.Logf("retry t=%d cash=%d reserve=%d purchases=%d transfers=%d gates=%d starts=%d accepted=%t", sec, e.char.Gold, reserve, purchases, transfers, gates, starts, e.eventNow(63))
-	if low {
+	if held && (starts != 0 || e.eventNow(63) || !w.heroEntrySlotBlocked(e)) {
+		t.Error("full roster bypassed")
+	}
+	if low || held {
 		if purchases != 0 || gates != 0 || starts != 0 || !deadline.Equal(r.nativeRouteFees[heroEntryFareKey]) {
-			t.Error("short wallet retried paid entry")
+			t.Error("blocked wallet or roster retried paid entry")
 		}
 		return
 	}
 	if purchases != 1 || transfers != 1 || gates != 1 || e.char.Gold != initial-15000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.heroRescue != nil {
 		t.Error("expected exactly one new paid trip and a spent receipt")
 	}
-	if held {
-		if starts != 0 || e.eventNow(63) || e.floor != w.elderPos(e).Floor {
-			t.Error("full roster bypassed")
-		}
-	} else if starts != 1 || !e.eventNow(63) {
+	if starts != 1 || !e.eventNow(63) {
 		t.Error("free rescue did not reach acceptance exactly once")
 	}
 }
