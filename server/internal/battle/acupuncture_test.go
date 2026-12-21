@@ -259,3 +259,29 @@ func TestFinalAcupunctureHitDropsDeferredDamageToFallenMount(t *testing.T) {
 		t.Fatalf("defender HP = %d (event %d), want %d and alive", defender.HP, final.HP, want)
 	}
 }
+
+func TestComboFliesDefenderOnEitherSide(t *testing.T) {
+	for _, side := range []int{0, SideOffset} {
+		for _, needle := range []bool{false, true} {
+			b := New(rnd(17))
+			first := &Fighter{Slot: side, HP: 2000, MaxHP: 2000, Atk: 400, Level: 50, Player: side == 0}
+			last := &Fighter{Slot: side + 1, HP: 2000, MaxHP: 2000, Atk: 400, Level: 50, Player: side == 0}
+			defender := &Fighter{Slot: SideOffset - side, HP: 40, MaxHP: 40, Level: 50, Player: side != 0}
+			for _, f := range []*Fighter{first, last, defender} {
+				b.Add(f)
+			}
+			defender.acupuncture = needle
+			var events []Event
+			b.strikeTogether([]*Fighter{first, last}, defender.Slot, &events)
+			strikes := 2
+			killer := last
+			if needle {
+				strikes = 1
+				killer = first
+			}
+			if len(events) != strikes || events[strikes-1].Fly == 0 || !events[strikes-1].Dead || !defender.Flown || defender.KilledBy != killer.Slot || first.Flown || last.Flown {
+				t.Fatalf("attacking side %d needle %t: victim flown=%t killer=%d attackers flown=%t/%t strikes=%+v", side, needle, defender.Flown, defender.KilledBy, first.Flown, last.Flown, events)
+			}
+		}
+	}
+}
