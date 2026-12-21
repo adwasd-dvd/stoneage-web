@@ -22,7 +22,7 @@ type residentFareBatch struct {
 // An active village dispatch may already have enough surplus to pay the
 // fare. Reuse the market's exit and departure checks without booking a hunt.
 func (w *World) heroFareSaleReady(e *entity, b *residentWorkBlock) bool {
-	return w.heroMarketReady(e, b) && w.wholeRationsCover(e, b.NeedGold)
+	return w.heroMarketReady(e, b) && w.wholeRationsCover(e, b.NeedGold) && w.heroMarketReachable(e, b)
 }
 
 func (w *World) heroMarketReady(e *entity, b *residentWorkBlock) bool {
@@ -34,6 +34,11 @@ func (w *World) heroMarketReady(e *entity, b *residentWorkBlock) bool {
 		r.workLedger.find(residentTierShort, b.Key) != nil || !w.heroFareSaleSafe(e) {
 		return false
 	}
+	return true
+}
+
+func (w *World) heroMarketReachable(e *entity, b *residentWorkBlock) bool {
+	r := e.aiActor.resident
 	probe, actor, copyResident := *e, *e.aiActor, *r
 	probe.aiActor, actor.resident = &actor, &copyResident
 	copyResident.gateFare = w.gateFareSnapshot(e)
@@ -44,7 +49,7 @@ func (w *World) heroMarketReady(e *entity, b *residentWorkBlock) bool {
 
 // A profitable backhaul may outlast the original filler. Consume the
 // receipt on the first exit even when other work precludes a market visit.
-// Once dispatched, only the final native sale may unlock late funding.
+// Keep the receipt pinned until the fare is covered or a paid sale frees a hunt slot.
 func (w *World) freightSaleExit(e *entity, b *residentWorkBlock) bool {
 	r, t := e.aiActor.resident, b.freightSale
 	if t.direct != nil {
@@ -75,6 +80,9 @@ func (w *World) startFreightFareSale(e *entity, b *residentWorkBlock) bool {
 		}
 		bid.Reason = "回程货运已结清，卖一份余肉腾格采猎，补筹英雄岛路费"
 	}
+	if !w.heroMarketReachable(e, b) {
+		return false
+	}
 	ranking := &[13]residentBid{bid}
 	if !w.setResidentIntentRanking(e, bid.Goal, bid.Reason, ranking, nil) {
 		return false
@@ -103,7 +111,8 @@ func (w *World) finishFreightSpaceSale(e *entity, t *residentFareBatch) {
 	r := e.aiActor.resident
 	b := w.residentFareBlock(e)
 	hp, _ := w.maxHPMP(e)
-	if !w.fareBatchCurrent(e, b) || b.freightSale != t || t.proceeds <= 0 || e.char.Gold != t.balance+t.proceeds || w.freeBagSlots(e) < 2 || e.char.HP*2 < hp {
+	if r.gateBatch != t || !w.fareBatchCurrent(e, b) || b.freightSale != t ||
+		t.proceeds <= 0 || e.char.Gold != t.balance+t.proceeds || w.freeBagSlots(e) < 2 || e.char.HP*2 < hp {
 		r.gateSaleStopped = true
 	}
 	if e.floor == fishingVillage && !r.gateSaleStopped {

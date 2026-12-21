@@ -35,7 +35,8 @@ func TestHeroFareSale2178(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
-				scenario, hunt := strings.CutPrefix(tc.name, "freight-hunt-")
+				mode, freight := strings.CutPrefix(tc.name, "freight-")
+				scenario, hunt := strings.CutPrefix(mode, "hunt-")
 				if hunt {
 					w.rnd = rand.New(rand.NewPCG(801, 2178))
 				}
@@ -89,7 +90,7 @@ func TestHeroFareSale2178(t *testing.T) {
 				e.char.Level, e.char.Gold, e.noenemy = 125, tc.cash, 1
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				if hunt {
-					growHeroHunter(t, w, e)
+					growHeroHunter(w, e)
 					e.char.HP, e.char.MP = w.maxHPMP(e)
 				} else if roster == "" {
 					roster = e.pets.String()
@@ -148,7 +149,7 @@ func TestHeroFareSale2178(t *testing.T) {
 				}
 				opening := tc.cash
 				var deadline time.Time
-				if mode, freight := strings.CutPrefix(tc.name, "freight-"); freight {
+				if freight {
 					deadline = b.earnStartUntil
 					if !heroFreightReturn(t, w, e, now, b, mode) {
 						return
@@ -205,7 +206,7 @@ func TestHeroFareSale2178(t *testing.T) {
 						return
 					}
 					if income == 10 && !interrupted {
-						switch strings.TrimPrefix(strings.TrimPrefix(tc.name, "freight-"), "hunt-") {
+						switch scenario {
 						case "injured":
 							e.char.HP = 1
 							interrupted = true
@@ -456,8 +457,7 @@ func heroFreightReturn(t *testing.T, w *World, e *entity, now *time.Time, b *res
 
 // Use the ordinary level grants and a reproducible starter. StarterPetBag
 // normally rolls separately from the world's random source.
-func growHeroHunter(t *testing.T, w *World, e *entity) {
-	t.Helper()
+func growHeroHunter(w *World, e *entity) {
 	for level := 2; level <= 125; level++ {
 		e.char.Level = level
 		e.char.Points += w.Rules.LevelUpPoints
@@ -466,28 +466,15 @@ func growHeroHunter(t *testing.T, w *World, e *entity) {
 	source := w.petAt(e, e.pets.Battle)
 	d := w.game.Battle
 	spec := battle.EnemySpec{Enemy: d.Enemies[source.EnemyID], Temp: d.Temps[source.TempNo], Level: 1}
-	k := 0
-	for j := 1; j <= 4096; j++ {
-		p := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), d.Skills, rand.New(rand.NewPCG(uint64(j), 2178))), source.Owner)
-		if w.petMaxHP(p) != 31 {
-			continue
-		}
-		k++
-		if k < 2 {
-			continue
-		}
-		t.Logf("starter roll=%d", j)
-		old := w.rnd
-		w.rnd = rand.New(rand.NewPCG(2178, 125))
-		for p.Level < 125 {
-			w.petLevelUp(p)
-			p.Level++
-		}
-		w.rnd = old
-		e.pets.Pets[e.pets.Battle] = p
-		return
+	p := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), d.Skills, rand.New(rand.NewPCG(3, 2178))), source.Owner)
+	old := w.rnd
+	w.rnd = rand.New(rand.NewPCG(2178, 125))
+	for p.Level < 125 {
+		w.petLevelUp(p)
+		p.Level++
 	}
-	t.Error("starter not found")
+	w.rnd = old
+	e.pets.Pets[e.pets.Battle] = p
 }
 
 // Only the boundary probes add cash. The funded case must earn the
@@ -581,12 +568,12 @@ func checkHeroHunt(t *testing.T, w *World, e *entity, now *time.Time, deadline t
 	stats := w.aiActors.workLedgerStats
 	t.Logf("market=%d fights=%d paid=%d rescue=%t balance=%d", income, fights, paid, accepted, e.char.Gold)
 	if scenario == "funded" {
-		if !accepted || paid != 1 || used != 1 || landed != 1 || stats.ResumeQueued != 1 || stats.ResumeApplied != 1 || stats.Resumed != 1 {
+		if !accepted || income != 50 || paid != 1 || used != 1 || landed != 1 || stats.ResumeQueued != 1 || stats.ResumeApplied != 1 || stats.Resumed != 1 {
 			t.Error("expected one funded rescue")
 		}
 		return
 	}
-	if !now.After(limit) || income != 10 || w.countItem(e, 1612) != 7 || paid != 0 || used != 0 || landed != 0 || stats.ResumeQueued != 0 || accepted || e.char.Gold != 8093 {
+	if !now.Equal(deadline.Add(-time.Second)) || !now.After(limit) || w.residentFareBlock(e) == nil || income != 10 || w.countItem(e, 1612) != 7 || paid != 0 || used != 0 || landed != 0 || stats.ResumeQueued != 0 || accepted || e.char.Gold != 8093 {
 		t.Error("no-drop hunt incorrectly funded")
 		return
 	}
