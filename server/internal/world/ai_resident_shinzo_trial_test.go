@@ -194,7 +194,7 @@ func TestResidentMMShinzoRetry(t *testing.T) {
 		}
 		for _, def := range g.Items {
 			m := g.Battle.Magics[def.MagicID]
-			if m != nil && m.Func == "MAGIC_OtherRecovery" && m.Field == 0 && def.MagicMP > 0 &&
+			if m != nil && m.Func == "MAGIC_OtherRecovery" && m.Target == data.MagicTargetOther && m.Field == 0 && def.MagicMP > 0 &&
 				def.MagicMP <= 50 && data.EquipSlot(def.Type) >= 0 && argNum(" "+m.Option, " ", 0) >= 20 {
 				o.inv[data.EquipSlot(def.Type)] = w.newItem(def)
 				break
@@ -222,7 +222,30 @@ func TestResidentMMShinzoRetry(t *testing.T) {
 		if !w.assembleShinzo(e, boss) || e.fight == nil || o.fight == nil || e.fight.room != o.fight.room ||
 			e.fight.room.npc != boss || !shinzoPairAvailable(e, o) {
 			t.Error("healthy pair did not start the native frog king battle")
+			return
 		}
+		caster, ally := o.fight.b.F[o.fight.slot], e.fight.b.F[e.fight.slot]
+		caster.MP = cost
+		ally.HP = ally.MaxHP / 2
+		cmd := w.shinzoPairAid(o, caster)
+		if cmd == nil || cmd.Target != ally.Slot || cmd.MP != cost || cmd.Magic == nil {
+			t.Error("missing paired rescue")
+		}
+		caster.MP = cost - 1
+		if w.shinzoPairAid(o, caster) != nil {
+			t.Error("unfunded cast")
+		}
+		caster.MP = cost
+		ally.HP = ally.MaxHP
+		if w.shinzoPairAid(o, caster) != nil {
+			t.Error("healthy partner")
+		}
+		ally.HP = ally.MaxHP / 2
+		o.fight.room.pvp = true
+		if w.shinzoPairAid(o, caster) != nil {
+			t.Error("duel")
+		}
+		o.fight.room.pvp = false
 	})
 	if w.Panics() != 0 {
 		t.Fatal("retry panic")

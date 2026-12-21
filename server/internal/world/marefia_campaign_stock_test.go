@@ -512,3 +512,34 @@ func TestMMFinalFieldReserve(t *testing.T) {
 		})
 	})
 }
+
+func TestMMFourthDose(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 65, 58, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			e.aiActor.mmCareOnly = true
+			m.Level, m.LimitLevel, m.Alloc = 76, 79, [4]int{50, 50, 50, 50}
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			m.HP = w.petMaxHP(m)
+			e.char.Gold = 80000
+			for i := 10; i < data.ItemSlots-2; i++ {
+				e.inv[i] = w.newItem(g.Items[19628])
+			}
+			for i, id := range []int{13045, 1501, 1501, 1501, 1512, 1512} {
+				e.inv[10+i] = w.newItem(g.Items[id])
+			}
+			o := w.campSupplyReserve(e, m, 1)
+			if o.shop == nil || o.count != 1 || w.kelDoses(e) != 3 || w.freeBagSlots(e) != 2 {
+				t.Error("missing fourth-dose offer", o.count, w.kelDoses(e), w.freeBagSlots(e))
+				return
+			}
+			goal := residentCounter(o.shop)
+			w.placeOnFloor(e, fishingClinic, goal.x, goal.y, 0)
+			if !w.prepareMMIsland(e, m) || w.kelDoses(e) != 4 || w.freeBagSlots(e) != 1 || e.char.Gold != 80000-o.good.price || w.campaignFordSlot(e) < 0 {
+				t.Error("failed to preserve the paid leg", w.kelDoses(e), w.freeBagSlots(e), e.char.Gold)
+			}
+		})
+	})
+}

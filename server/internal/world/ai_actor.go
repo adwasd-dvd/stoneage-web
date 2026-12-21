@@ -1465,6 +1465,8 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if w.aiActors.adaptiveTraining && w.residentShouldRetreat(e, player, incoming, canFinish) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if aid := w.shinzoPairAid(e, player); aid != nil && adaptivePvE && protected < 0 && !canFinish && !protectGoldBaby && guardian < 0 {
+				command = *aid
 			} else if aid := w.residentBattleAssist(e); aid != nil {
 				command = *aid
 			} else if w.aiActors.adaptiveTraining && !p.resident.returning && !canFinish &&

@@ -122,6 +122,15 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		// Keep the return ticket and four actual healing doses before
 		// topping off optional MP bottles for the last leg.
 		needHP := m.LimitLevel == 79 && w.kelDoses(e) < 4 && trainingBottles(w, e) > 0
+		// One open slot is enough for Dana when Ford is already
+		// aboard. The flight frees its slot and mmLandingRoom checks
+		// both supplies again before allowing the actual ticket.
+		if final && needHP && w.kelDoses(e) == 3 && w.freeBagSlots(e) == 2 &&
+			w.campaignFordSlot(e) >= 0 && w.campaignDanaSlot(e) < 0 &&
+			m.Alloc == [4]int{50, 50, 50, 50} && !e.aiActor.mmPracticeOnly &&
+			(e.aiActor.mmCareOnly || e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget) {
+			reserve = 1
+		}
 		bottles := 4
 		if (final || m.LimitLevel == 75) && w.freeBagSlots(e) < 9 {
 			// A second bottle still covers a field refill. Do not spend

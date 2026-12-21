@@ -1,5 +1,47 @@
 package world
 
+import (
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+// A pair can exhaust the wounded resident's MP while the other still
+// has several casts. Check the partner's queued recovery first. This
+// never issues an order to the partner or spends their supplies.
+func (w *World) shinzoPairAid(e *entity, player *battle.Fighter) *battle.Command {
+	ft := e.fight
+	if e.floor != 30605 || w.aiActors == nil || !w.aiActors.petFirstCampaign || ft == nil || ft.room.pvp || len(ft.room.members) != 2 || ft.room.npc == nil || ft.room.npc != w.shinzoNPC(30605) ||
+		!player.Alive() || player.HP*3 < player.MaxHP*2 || player.Status() == battle.StNocast {
+		return nil
+	}
+	leader, peer := ft.room.members[0], ft.room.members[1]
+	if e != leader && e != peer || !w.shinzoParticipant(leader) || !w.shinzoParticipant(peer) ||
+		leader.party == nil || !shinzoPairAvailable(leader, peer) || !leader.eventNow(69) || !peer.eventNow(69) ||
+		!w.hasItem(leader, 19622) || !w.hasItem(peer, 19622) {
+		return nil
+	}
+	if e == peer {
+		peer = leader
+	}
+	other := peer.fight
+	if other == nil || other.room != ft.room || other.b != ft.b || other.rescuePending {
+		return nil
+	}
+	ally := ft.b.F[other.slot]
+	if !ally.Alive() || ally.Side() != player.Side() || ally.HP*5 >= ally.MaxHP*3 {
+		return nil
+	}
+	hp, _, missing := residentBattleHealthAfterAid(ft.room, ally)
+	if missing <= 0 || hp*5 >= ally.MaxHP*3 {
+		return nil
+	}
+	_, cost, spell := w.residentHealingSpirit(e, missing, player.MP, true, true)
+	if spell == nil || spell.Target != data.MagicTargetOther || cost < 0 || cost > player.MP {
+		return nil
+	}
+	return &battle.Command{Kind: battle.Magic, Target: ally.Slot, Magic: spell, MP: cost}
+}
+
 // Plan the walk only if another participant can make the same trip.
 // Both must still arrive independently with their own beads. Never ask a
 // player or an unrelated helper to join an experimental run.
@@ -259,7 +301,7 @@ func (w *World) shinzoRecoveryStock(e *entity) residentSupplyPurchase {
 	}
 	if w.residentHasHealingSpirit(e) {
 		if o := w.energySupplyOffer(e, fishingClinic, cash/8, w.energyShortfall(e, 80), keepFree); o.shop != nil {
-			return o
+			return w.mmTravelBottles(e, o, cash/8, o.count)
 		}
 	}
 	// Carry a second round of field rations for a retry after a loss.
