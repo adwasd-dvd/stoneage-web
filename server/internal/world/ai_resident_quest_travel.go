@@ -98,6 +98,11 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		quote.cost += offer.good.price
 		missing++
 	}
+	if missing > 0 && quote.cost > 0 {
+		fee := heroStorageReserve(e, plan)
+		working += fee
+		budget -= fee
+	}
 	if missing > 0 && quote.cost > budget {
 		// The spendable amount is clamped to zero. Include the protected
 		// balance only once, and never offer a partial purchase.
@@ -433,6 +438,15 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 			return true
 		}
 		good := quote.offer.good
+		if plan.ID == "hero-island-entry" && good.price > 0 && needsHeroStorage(e) {
+			p.goal = heroStorageBlocked
+			// Do not keep bidding for a paid trip at a blocked counter.
+			until := w.now().Add(2 * time.Minute)
+			if r.nextPetQuest.Before(until) {
+				r.nextPetQuest = until
+			}
+			return false
+		}
 		// Keep the quote available during selection and travel. Reject only
 		// the actual repeat charge if the lost trip still has no slot.
 		if plan.ID == "hero-island-entry" && good.price > 0 && w.heroEntrySlotBlocked(e) {

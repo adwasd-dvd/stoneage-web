@@ -127,7 +127,7 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 	// A feather one door ahead needs the same working balance as a
 	// ticket bought on the street. Held tickets and free rides stay usable.
 	if len(missing) == 1 && missing[0].Kind == shortfallItem && strings.HasPrefix(missing[0].Item.Name, "feather:") {
-		reserve := w.residentTravelWorkingGold(e, plan)
+		reserve := w.residentTravelWorkingGold(e, plan) + heroStorageReserve(e, plan)
 		src.budget = max(0, src.budget-reserve)
 		if _, cheap, ok := choosePrep(w.itemOptions(e, missing[0], src), src.budget); !ok && cheap.kind != "" && cheap.gold > 0 {
 			short := w.residentProtectedGold(e) + reserve + cheap.gold - e.char.Gold

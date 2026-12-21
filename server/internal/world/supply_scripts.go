@@ -583,6 +583,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
+	if line.heroEntryFare && line.good.price > 0 && needsHeroStorage(e) {
+		w.finishPlayerAssistTask(e, "stopped", heroStorageBlocked)
+		return
+	}
 	// A seat can fill during the walk from the house to the shop.
 	if line.heroEntryFare && isResident(e) && w.heroEntrySlotBlocked(e) {
 		w.finishPlayerAssistTask(e, "stopped", "上次入岛后任务名额已满，等有空位再买羽毛")
