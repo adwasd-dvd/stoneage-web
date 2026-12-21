@@ -61,6 +61,7 @@ func TestResidentComparesNativeMountWithFightingOnFoot(t *testing.T) {
 			t.Fatal("a weak but compatible mount should stay in the bag when it worsens the build")
 		}
 		mount.Level, mount.Str, mount.Tgh, mount.Dex = 50, 15_000, 15_000, 15_000
+		mount.Trans = 1 // Rebirth must not exclude a qualified mount from the resident formation.
 		mount.HP = 1
 		if chosen := w.residentRecoveryPetSlots(e); chosen[1] != slot || chosen[0] != e.pets.Battle {
 			t.Fatalf("dismounted injured mount should be available for field treatment: %v", chosen)

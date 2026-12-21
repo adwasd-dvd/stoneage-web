@@ -141,7 +141,7 @@ func (w *World) residentPetSurplus(e *entity, slot int) bool {
 			return false
 		}
 	}
-	compatibleMount := w.game.Ride != nil && w.mountSprite(e, w.petSprite(p)) != 0 && p.Trans == 0
+	compatibleMount := w.game.Ride != nil && w.mountSprite(e, w.petSprite(p)) != 0
 	keepMount, comparable := !compatibleMount, 0
 	roleValue, usable := w.residentPetRoleValue(e, p), w.residentPetRoleUsable(e, p)
 	growth := w.petExt(p)
@@ -156,6 +156,7 @@ func (w *World) residentPetSurplus(e *entity, slot int) bool {
 			(!measuredResidentGrowth(other) || w.residentPetRoleValue(e, other) >= roleValue) {
 			comparable++
 		}
+		// Keep the sale safeguard: having a reborn mount does not authorize selling a backup.
 		if compatibleMount && other.Trans == 0 && w.mountSprite(e, w.petSprite(other)) != 0 &&
 			w.residentPetRoleValue(e, other) >= roleValue {
 			keepMount = true
