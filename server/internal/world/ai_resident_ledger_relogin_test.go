@@ -54,12 +54,15 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string, fromLanding bool)
 		t.Fatalf("unexpected route from the original landing: %v", path)
 	}
 	// Replay the two steps recorded on ba304b533 before #2523. The
-	// first diagonal cannot clear both sides. The detour must obey
+	// old starting point was (65,59), one tile east of the current
+	// position. Neither side of its first diagonal is open. The detour must obey
 	// the same corner and occupancy checks as any ordinary trip.
 	floor := w.game.Floors[e.floor]
-	t.Logf("landing %d,%d shop %d,%d path %v old step sides %t/%t target open %t/%t", e.x, e.y, shop.x, shop.y, path, w.game.Tiles.Walkable(floor, 66, 59), w.game.Tiles.Walkable(floor, 65, 60), w.residentWalkTile(e, 66, 60, true), w.residentWalkable(e, 67, 60))
-	if e.x != 65 || e.y != 59 || shop.x != 67 || shop.y != 62 || !counter.reached(67, 60) || w.game.Tiles.ClearStepSides(floor, 65, 59, 66, 60) || w.residentCanStep(e, 66, 60) {
-		t.Error("unexpected historical shortcut")
+	if e.x != 64 || e.y != 59 || shop.x != 67 || shop.y != 62 ||
+		!counter.reached(67, 60) || !w.residentWalkTile(e, 66, 60, true) || !w.residentWalkable(e, 67, 60) ||
+		w.game.Tiles.Walkable(floor, 66, 59) || w.game.Tiles.Walkable(floor, 65, 60) ||
+		w.game.Tiles.ClearStepSides(floor, 65, 59, 66, 60) {
+		t.Fatal("unexpected landing or historical shortcut")
 	}
 	if short := w.searchAIResidentPath(e, e.x, e.y, counter, 7); len(short) != 0 {
 		t.Fatalf("faster legal route %v", short)
