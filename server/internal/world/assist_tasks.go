@@ -954,6 +954,19 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 	}
 	if training {
+		if command.TrainGoals != nil || command.TrainStats != nil || command.TrainSaved != 0 {
+			if command.ID != trainingCampaignID || !destination.campaign || planned != nil || goal != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, "请从自选练级入口配置目标")
+			}
+			g, why := w.bindTrainingGoals(e, command)
+			if why != "" {
+				return nil, task.rejectStart(e, assistReasonUnavailable, why)
+			}
+			destination.goals = g
+			if _, why := w.trainingCampaignPlan(e, destination); why != "" {
+				return nil, task.rejectStart(e, assistReasonUnavailable, why)
+			}
+		}
 		// A native campaign has no imported script preflight. Validate the
 		// entire trio before taking control, including on roster readmission.
 		if destination.trio {

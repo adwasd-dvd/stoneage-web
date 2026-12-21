@@ -36,7 +36,7 @@ func trainingStage(i int) TrainingFact {
 }
 
 func fullTraining() TrainingFact {
-	return TrainingFact{trainingCampaignID, "渔村传送练级 1–140", "单人在渔村村长家设记录点，按等级自动换区，未完成成人礼可跳过受限地点，140 级结束。可用记录点免费回村，羽毛备用。玩家可授权回诊，自选宠物和装备。", 1, 140}
+	return TrainingFact{trainingCampaignID, "渔村自选练级", "单人可在渔村或村长家从当前等级开始。勾选练人、单宠、多宠或人宠同练，分别设目标，按未达标者的最低等级选区。所选宠物轮换出战，无须满级带队或骑乘。等级和成人礼仍限制传送。按需授权回诊，记录点不在渔村时请自行回村。可按体腕耐敏比例分配人物升级点，默认关闭，使用已有点数须另行确认。", 1, MaxLevel}
 }
 
 func TrainingReferences() []TrainingFact {
@@ -117,12 +117,15 @@ func trainingHint(q string) (residentGuideExcerpt, bool) {
 		return residentGuideExcerpt{Title: "MM · 自动看风景", Text: "带一只本人已练到上限的 MM，选「MM · 专训」中的「自动看风景」。" + mmSceneryHint}, true
 	case "MM自动镶嵌", "MM智能喂养", "自动镶嵌与智能喂养", "MM自动镶嵌与智能喂养", "MM自动喂养", "玛蕾菲雅智能喂养":
 		return residentGuideExcerpt{Title: "MM · 自动镶嵌与智能喂养", Text: "选「MM · 专训」中的「自动镶嵌与智能喂养」。" + mmFeedHint}, true
+	case "人物练级", "练人", "练宠", "单宠", "单宠练级", "多宠", "多宠练级", "自动练宠", "人宠同练", "自动人宠同练", "自动加点", "自选练级":
+		r := fullTraining()
+		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
 	}
-	if q == "人宠同练" || q == "三者同练" || q == "自动人宠同练" {
+	if q == "三者同练" {
 		r := residentTrainingDestination{trio: true}.campaignFact()
 		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
 	}
-	if q == "练宠" || q == "双宠练级" || q == "自动练宠" {
+	if q == "双宠练级" {
 		r := residentTrainingDestination{petPair: true}.campaignFact()
 		return residentGuideExcerpt{Title: r.Title, Text: r.Text}, true
 	}

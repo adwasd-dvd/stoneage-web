@@ -37,6 +37,9 @@ func (w *World) trainingStatus(e *entity, t *playerAssistTraining, stop training
 	} else if pet := w.petAt(e, e.pets.Battle); pet != nil && !pet.Away {
 		msg += fmt.Sprintf(" · 战宠体力 %d/%d，忠诚 %d", pet.HP, w.petMaxHP(pet), w.petLoyalty(e, pet))
 	}
+	if g := t.destination.goals; g != nil {
+		msg = stop.name + " · " + g.progress(e)
+	}
 	if !isResident(e) && t.budget > 0 {
 		msg += fmt.Sprintf(" · 剩余诊费额度 %d", t.budget)
 	}
@@ -307,6 +310,10 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 // Keep the spare for a failed native recall with a protected item. No
 // consuming player items, freight, quest tickets or a different village.
 func (w *World) returnFromTraining(e *entity) {
+	if !isResident(e) && w.elderPos(e).Floor != fishingElderHouse {
+		w.pausePlayerAssistTask(e, "记录点不在渔村，请自行回渔村或村长家后继续")
+		return
+	}
 	_, block := w.checkReturnHome(e)
 	visitor := w.trainingOrigin(e) != 0
 	if (visitor || block == returnHomeProtectedItem) && isResident(e) && e.party == nil && !w.automaticWarpBlocked(e) && !w.residentTrainingFeatherHazard(e) {

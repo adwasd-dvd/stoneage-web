@@ -73,6 +73,17 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 		folder := "按等级和地点"
 		if d.stage == 0 {
 			folder = "全自动"
+			if !d.petPair && !isResident(e) {
+				reason := ""
+				if e.party != nil {
+					reason = "请先离队"
+				} else if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
+					reason = "请从渔村、村长家或练级点开始"
+				}
+				return proto.AssistScript{ID: r.ID, Title: r.Title, Category: "练级", Folder: folder, Native: true,
+					GoldBudget: trainingClinicLimit, Purpose: r.Text, Reason: reason,
+					Steps: []string{"选择人物和宠物目标", "按未达标对象当前等级选区", "回诊续练，全部达标后停止"}}
+			}
 		}
 		if d.petPair {
 			if d.trio {
@@ -401,6 +412,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", detail)
 		return
 	}
+	if d.goals != nil && w.stepTrainingGoals(e, d.goals) {
+		return
+	}
 	if d.petPair && w.recoverTrainingPair(e, task) {
 		return
 	}
@@ -419,7 +433,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	if t.pairPractice && t.wins >= assistTrainingWins {
-		w.finishPlayerAssistTask(e, "done", "双宠已练十胜，重新评估培养计划")
+		w.finishPlayerAssistTask(e, "done", "宠物已练十胜，重新评估培养计划")
 		return
 	}
 	if routeDone && t.goal != nil && w.stepAssistGoal(e, task) {

@@ -5,8 +5,54 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { manualGateHint, rebirthChoices, relatedScriptChoices, materialSourceChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { trainingEditor, manualGateHint, rebirthChoices, relatedScriptChoices, materialSourceChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
+
+test("custom training binds goals by slot and asks separately for saved points", () => {
+  const before = { document: globalThis.document, confirm: globalThis.confirm };
+  const nodes = [];
+  globalThis.document = { createElement(tag) {
+    const n = { tag, style: {}, setAttribute(k, v) { this[k] = String(v); }, append() {} };
+    nodes.push(n);
+    return n;
+  } };
+  try {
+    const details = { status: { level: 48, points: 7 }, pets: { pets: [
+      { slot: 3, name: "甲", level: 9 }, { slot: 1, name: "乙", level: 7 },
+    ] } };
+    const editor = trainingEditor(details);
+    const [human, a, b, saved] = nodes.filter(n => n.type === "checkbox");
+    const [level, pa, pb, vit, str, tgh, dex] = nodes.filter(n => n.type === "number");
+    const mode = nodes.find(n => n.tag === "select");
+    const toggle = (n, checked) => { n.checked = checked; n.onchange?.(); };
+    level.value = "55";
+    assert.deepEqual(editor.read(details), { trainGoals: [55, 0, 0, 0, 0, 0] });
+    toggle(human, false);
+    assert.throws(() => editor.read(details), /勾选/);
+    toggle(a, true);
+    pa.value = "20";
+    assert.deepEqual(editor.read(details).trainGoals, [0, 0, 0, 0, 20, 0]);
+    toggle(b, true);
+    pb.value = "15";
+    assert.deepEqual(editor.read(details).trainGoals, [0, 0, 15, 0, 20, 0]);
+    toggle(human, true);
+    mode.value = "custom";
+    mode.onchange();
+    [vit.value, str.value, tgh.value, dex.value] = ["2", "3", "0", "1"];
+    assert.deepEqual(editor.read(details), { trainGoals: [55, 0, 15, 0, 20, 0], trainStats: [2, 3, 0, 1] });
+    saved.checked = true;
+    globalThis.confirm = () => false;
+    assert.equal(editor.read(details), null);
+    globalThis.confirm = () => true;
+    assert.equal(editor.read(details).trainSaved, 7);
+    pa.value = "9";
+    assert.throws(() => editor.read(details), /目标等级/);
+    details.pets.pets[0].name = "丙";
+    assert.throws(() => editor.read(details), /已变化/);
+  } finally {
+    Object.assign(globalThis, before);
+  }
+});
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
   const actor = { slot: 0, name: "队长", hp: 45 };

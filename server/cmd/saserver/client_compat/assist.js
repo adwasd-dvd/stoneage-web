@@ -312,6 +312,81 @@ function element(tag, text, parent, attributes = {}) {
   return node;
 }
 
+// Keep the form across catalog refreshes. Recheck its roster before sending.
+function rosterKey({ status, pets }) {
+  return JSON.stringify([status?.name, status?.level, pets?.ride,
+    (pets?.pets ?? []).map(p => [p.slot, p.sprite, p.name, p.freeName, p.level, p.trans])]);
+}
+
+export function trainingEditor(details) {
+  const root = document.createElement("fieldset");
+  element("legend", "自选练级目标", root);
+  element("div", "勾选任意组合，按当前等级开始。宠物按等级从低到高轮换出战。", root);
+  const subjects = [];
+  const add = (index, name, level) => {
+    const row = element("div", "", root);
+    const label = element("label", "", row);
+    const box = element("input", "", label, { type: "checkbox" });
+    element("span", name + " Lv." + level + " → ", label);
+    const target = element("input", "", row, { type: "number", min: 1, max: 140, step: 1, "aria-label": name + "目标等级" });
+    target.style.width = "5em";
+    box.disabled = level >= 140;
+    box.checked = index === 0 && !box.disabled;
+    target.value = index ? Math.min(140, level + 10) : 140;
+    target.disabled = !box.checked;
+    box.onchange = () => { target.disabled = !box.checked; refresh(); };
+    subjects.push({ index, level, box, target });
+  };
+  add(0, "人物", details.status?.level ?? 0);
+  for (const p of details.pets?.pets ?? []) add(p.slot + 1, "宠物 " + (p.slot + 1) + " · " + (p.freeName || p.name), p.level);
+  const stats = element("div", "", root);
+  const mode = element("select", "", stats, { "aria-label": "人物升级加点" });
+  for (const [value, title] of [["", "手动加点"], ["0,1,0,1", "攻敏"], ["1,1,0,0", "体攻"], ["1,1,1,1", "均衡"], ["custom", "自定比例"]]) {
+    element("option", title, mode, { value });
+  }
+  const ratios = element("div", "", stats);
+  const fields = ["体", "腕", "耐", "敏"].map(name => {
+    const field = element("input", "", element("label", name, ratios), { type: "number", min: 0, max: 100, step: 1, value: 1 });
+    field.style.width = "4em";
+    return field;
+  });
+  const label = element("label", "", stats);
+  const saved = element("input", "", label, { type: "checkbox" });
+  element("span", "同时分配已有点数（另行确认）", label);
+  const refresh = () => {
+    stats.hidden = !subjects[0].box.checked;
+    ratios.hidden = mode.value !== "custom";
+    label.hidden = !mode.value;
+    if (stats.hidden || label.hidden) saved.checked = false;
+  };
+  mode.onchange = refresh;
+  refresh();
+  const key = rosterKey(details);
+  return { key, root, read(current) {
+    if (rosterKey(current) !== key) throw new Error("等级或宠物已变化，请重新选择目标");
+    const trainGoals = Array(6).fill(0);
+    for (const { index, level, box, target } of subjects) {
+      if (!box.checked) continue;
+      const n = Number(target.value);
+      if (!Number.isInteger(n) || n <= level || n > 140) throw new Error("目标等级须高于当前等级且不超过 140");
+      trainGoals[index] = n;
+    }
+    if (!trainGoals.some(Boolean)) throw new Error("请勾选人物或至少一只宠物");
+    const cmd = { trainGoals };
+    if (trainGoals[0] && mode.value) {
+      const weights = mode.value === "custom" ? fields.map(f => Number(f.value)) : mode.value.split(",").map(Number);
+      if (weights.some(n => !Number.isInteger(n) || n < 0 || n > 100) || !weights.some(Boolean)) throw new Error("请输入至少一个正权重，范围 0 至 100");
+      cmd.trainStats = weights;
+      const points = current.status?.points ?? 0;
+      if (saved.checked && points > 0) {
+        if (!confirm("确认同时分配现有 " + points + " 点？体腕耐敏比例为 " + weights.join("∶") + "，不能撤销。")) return null;
+        cmd.trainSaved = points;
+      }
+    }
+    return cmd;
+  }};
+}
+
 // The inventory starts after nine equipment slots. Use one-based labels
 // for players and keep the original protocol slots for every request.
 export function itemDisplayName(item, items) {
@@ -1339,6 +1414,8 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
   const score = new Map();
   return entries.filter((entry) => {
     if (view) {
+      if (!terms.length && !folder && view.use !== "all" && entry.id !== view.selected &&
+          /^fishing-training-(?:pets-|trio-)?(?:140|zone-\d+)$/.test(entry.id) && entry.id !== "fishing-training-140") return false;
       if (view.source && scriptSource(entry.id) !== view.source) return false;
       // An explicit source excludes native extensions. Keep their original
       // walks visible instead of showing neither route under STW.
@@ -2141,6 +2218,10 @@ export class FieldAssist {
   // may start anyway after the player confirms. Returns the command sent.
   startNative(chosen, fill = false) {
     if (!chosen) return null;
+    const custom = chosen.id === "fishing-training-140";
+    if (custom && !this.trainingForm) throw new Error("请打开自选练级并确认目标");
+    const training = custom ? this.trainingForm.read(this.host.details()) : {};
+    if (!training) return null;
     const gaps = scriptGapView(chosen);
     const order = fill ? gaps.fill : null;
     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
@@ -2244,7 +2325,7 @@ export class FieldAssist {
       : chosen.id === "quest:hero-water-stone"
         ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
         : chosen.id.startsWith("fishing-training-")
-        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会主动换装或购买羽毛。${chosen.id.includes("-trio-") || chosen.id.includes("-pets-") ? "带练锁定两只原宠，落马或倒宠请手动恢复阵容。" : "原有换宠设置仍生效。"}取消后仍可练级，缺少回复手段时暂停。`
+        ? `允许本次练级自动回渔村医院治疗？累计最多 ${chosen.goldBudget} 石币。不会主动换装或购买羽毛。${chosen.id.includes("-trio-") || chosen.id.includes("-pets-") ? "带练锁定两只原宠，落马或倒宠请手动恢复阵容。" : training.trainGoals?.slice(1).some(Boolean) ? "按选择轮换出战，宠物被替换时暂停。" : "原有换宠设置仍生效。"}取消后仍可练级，缺少回复手段时暂停。`
         : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
     const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
@@ -2256,6 +2337,7 @@ export class FieldAssist {
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
+    Object.assign(command, training);
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
     else if (chosen.reason) command.startAnyway = true;
     this.host.controlTask(command);
@@ -2604,6 +2686,13 @@ export class FieldAssist {
     const origin = this.sourceOrigin();
     if (chosen) {
       element("strong", scriptLabel(chosen), this.catalogDetails);
+      if (chosen.id === "fishing-training-140") {
+        const details = this.host.details();
+        if (this.trainingForm?.key !== rosterKey(details)) this.trainingForm = trainingEditor(details);
+        this.catalogDetails.append(this.trainingForm.root);
+      } else {
+        this.trainingForm = null;
+      }
       if (chosen.products?.length) {
         const products = chosen.products.map(p => p.name + "（#" + p.id + "）").join("、");
         element("div", "目标产物：" + products, this.catalogDetails);
