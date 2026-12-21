@@ -445,6 +445,30 @@ func (w *World) mmFinalRation(e *entity, m *Pet) bool {
 	return w.useMMRation(e, m)
 }
 
+// Door Cave requires three slots after the Ford flight. At the
+// practice cap, heal a real wound with a spare before casting a spell
+// or going back to generic training. Never spend the ticket here.
+func (w *World) mmDoorRation(e *entity, m *Pet) bool {
+	if e.floor != 31701 || m == nil || m.Level != 65 || m.LimitLevel != 65 || w.mmBetweenTrips(e) != m ||
+		!w.aiActors.mmDiscardSurplus || !w.aiActors.adaptiveTraining || e.aiActor.mmPracticeOnly || e.busy() ||
+		e.window != nil || e.follow != nil || e.bus != nil || e.assistOffer != nil || !e.eventDone(70) ||
+		!w.hasItem(e, 19624) || w.kelFlightBlocked(e) || w.kelDoses(e) <= 6 || w.freeBagSlots(e) >= 3 {
+		return false
+	}
+	ticket := w.campaignFordSlot(e)
+	if ticket < 0 || residentReservesQuestItem(e, e.inv[ticket].ID) {
+		return false
+	}
+	at := afterPracticeFlight(e, ticket, 5000, 45, 53)
+	if w.freeBagSlots(&at) >= 3 {
+		return false
+	}
+	if hp, _ := w.maxHPMP(e); e.char.HP > 0 && e.char.HP*100 < hp*95 {
+		return w.mmTravelRation(e)
+	}
+	return m.HP > 0 && m.HP*100 < w.petMaxHP(m)*95 && w.useMMRation(e, m)
+}
+
 func (w *World) mmTravelRation(e *entity) bool {
 	if w.aiActors == nil || !w.aiActors.mmDiscardSurplus {
 		return false

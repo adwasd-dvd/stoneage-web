@@ -218,9 +218,22 @@ func TestMMStoreIntermediate(t *testing.T) {
 			}
 			e.inv[18] = w.newItem(g.Items[13070])
 			m.Level, m.Alloc = 70, [4]int{27, 25, 24, 49}
-			if w.mmPastHuntTicket(e, m, nil) >= 0 || w.mmSurplusSupply(e, m, nil) >= 0 {
-				t.Fatal("stored supplies before wind finished")
+			// The filler here is unprocessed water stone, not inert
+			// baggage. The full-bag exception may store a bottle for
+			// socketing, but never the still-needed wind ticket.
+			if w.mmPastHuntTicket(e, m, nil) >= 0 || w.mmSurplusSupply(e, m, nil) != 10 {
+				t.Fatal("full bag did not protect the wind ticket or make room for water")
 			}
+			m.Alloc[0] = 50
+			if w.mmSurplusSupply(e, m, nil) >= 0 {
+				t.Fatal("stored for completed water")
+			}
+			m.Alloc[0] = 27
+			e.inv[19] = nil
+			if w.mmPastHuntTicket(e, m, nil) >= 0 || w.mmSurplusSupply(e, m, nil) >= 0 {
+				t.Fatal("stored supplies despite available socket space")
+			}
+			e.inv[19] = &Item{ID: 19626, Pile: 1}
 			m.Alloc[3]++
 			if w.mmPastHuntTicket(e, m, nil) != 18 || w.mmSurplusSupply(e, m, nil) != 10 {
 				t.Fatal("could not make room for fire")
@@ -387,6 +400,45 @@ func TestMMReturnSocketFirst(t *testing.T) {
 			m.Alloc[3] = 50
 			if w.mmPendingStone(e) {
 				t.Fatal("surplus wind stone")
+			}
+		})
+	})
+}
+
+func TestMMDoorRation(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, 31701, 29, 45, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			w.EnableMMSurplusCleanup()
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			e.aiActor.mmCareOnly = true
+			m.Level, m.LimitLevel = 65, 65
+			m.HP = w.petMaxHP(m)
+			for i := 10; i < data.ItemSlots-1; i++ {
+				e.inv[i] = w.newItem(g.Items[1501])
+			}
+			e.inv[10] = w.newItem(g.Items[13045])
+			e.inv[11].QuestReward = true
+			if w.mmDoorRation(e, m) {
+				t.Fatal("unneeded heal")
+			}
+			hp, _ := w.maxHPMP(e)
+			e.char.HP = hp * 80 / 100
+			if !w.mmDoorRation(e, m) || e.char.HP <= hp*80/100 || w.freeBagSlots(e) != 2 || e.inv[10] == nil || e.inv[11] == nil {
+				t.Fatal("did not open the missing landing slot")
+			}
+			e.char.HP = hp * 80 / 100
+			if w.mmDoorRation(e, m) {
+				t.Fatal("second unnecessary ration")
+			}
+			e.inv[data.ItemSlots-1] = w.newItem(g.Items[1501])
+			e.aiActor.mmCareOnly = false
+			if w.mmDoorRation(e, m) {
+				t.Fatal("unbound trainee")
 			}
 		})
 	})
