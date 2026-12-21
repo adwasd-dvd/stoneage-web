@@ -331,6 +331,14 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 				if !ok || w.residentRecoverySlotFor(e, true, false, 1) < 0 && (q.doses == 0 || q.energy == 0 && w.residentRecoverySlot(e, false, false) < 0) {
 					return nil, ""
 				}
+				// After forced recall from Qinui the only home ticket is
+				// spent reaching Ford. Project the local shop order on the
+				// disposable landing copy before checking the quarry leg.
+				if trip.cap == 60 && e.floor == fishingVillage && w.aiActors.petFirstCampaign && residentCampaignProfile(e) && q.feather == 1 {
+					if !w.projectFordRestock(&landing, q, m) {
+						return nil, ""
+					}
+				}
 				if trip.cap >= 50 && !w.fordReturnReady(&landing, trip, m) || len(d.script.Steps) == 0 || !w.residentPathReaches(&landing, nativeRouteWaypoint(d.script.Steps[0]), 50) {
 					return nil, ""
 				}

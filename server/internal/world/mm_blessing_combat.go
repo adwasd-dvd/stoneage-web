@@ -81,8 +81,10 @@ func mmGuardBurst(player, pet *battle.Fighter, enemies, incoming int) bool {
 	}
 	// A charged attack can take the rider down even after an ordinary
 	// group heal. Guard through the spike, then heal on the next lull.
-	if incoming*2 >= player.HP && pet.HP*3 >= pet.MaxHP {
+	if player.HP*2 >= player.MaxHP && incoming*2 >= player.HP && pet.HP*3 >= pet.MaxHP {
 		return true
 	}
-	return enemies >= 7 && player.HP*10 >= player.MaxHP*9 && pet.HP*4 >= pet.MaxHP*3
+	// A bow can thin a large group on a quiet round. Waiting for the
+	// escort alone gives charging enemies many more volleys.
+	return !(player.Weapon == data.ItemBow && player.AttackMin >= 5) && enemies >= 7 && player.HP*10 >= player.MaxHP*9 && pet.HP*4 >= pet.MaxHP*3
 }

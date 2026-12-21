@@ -363,3 +363,19 @@ func (w *World) packForestTickets(e *entity) bool {
 	}
 	return w.packMarefiaSupplies(e, 3+doses+q.energy+gap)
 }
+
+// Only for the private inventory produced by afterPracticeFlight. No
+// purchase, location change or credit is ever applied to the traveller.
+func (w *World) projectFordRestock(landing *entity, q mmFordOrder, m *Pet) bool {
+	if landing.floor != 5000 || q.pet != m || m == nil || m.LimitLevel != 60 || q.cap != 60 || q.level != m.Level ||
+		q.feather != 1 || q.stored || q.total() > w.residentDiscretionaryGold(landing) || w.campaignFordSlot(landing) >= 0 || w.storedFordFeather(landing) || residentReservesQuestItem(landing, 13065) || w.freeBagSlots(landing) <= len(q.items()) {
+		return false
+	}
+	for _, id := range q.items() {
+		if w.addItem(landing.inv, &Item{ID: id, Pile: 1}) < 0 {
+			return false
+		}
+	}
+	landing.char.Gold -= q.total()
+	return w.campaignFordSlot(landing) >= 0
+}

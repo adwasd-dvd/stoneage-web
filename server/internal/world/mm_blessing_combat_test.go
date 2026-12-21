@@ -347,6 +347,14 @@ func TestMMGuardSpike(t *testing.T) {
 	if !mmGuardBurst(p, pet, 5, 539) || mmGuardBurst(p, pet, 5, 80) {
 		t.Fatal("guard a burst, heal in a lull")
 	}
+	p.HP = 69
+	if mmGuardBurst(p, pet, 10, 872) {
+		t.Fatal("must allow recovery with a critically injured player")
+	}
+	p.Weapon, p.AttackMin, p.HP = data.ItemBow, 5, p.MaxHP
+	if mmGuardBurst(p, pet, 10, 100) || !mmGuardBurst(p, pet, 10, 500) {
+		t.Fatal("use a safe volley only between bursts")
+	}
 	pet.HP = 120
 	if mmGuardBurst(p, pet, 5, 539) {
 		t.Fatal("withheld critical escort care")

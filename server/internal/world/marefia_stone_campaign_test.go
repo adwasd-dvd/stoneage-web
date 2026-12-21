@@ -481,6 +481,32 @@ func TestMMTransitGuards(t *testing.T) {
 			if !w.deferTrainingForMM(e) {
 				t.Error("lost Qinui cap after returning home")
 			}
+			// Only the outbound ticket is bought at home. Quote the
+			// second one at Ford, without touching the source inventory.
+			ticket := w.addItem(e.inv, &Item{ID: 13045, Pile: 1})
+			if ticket < 0 {
+				t.Fatal("no outbound slot")
+			}
+			before, gold := *e.inv, e.char.Gold
+			landing := afterPracticeFlight(e, ticket, 5000, 45, 53)
+			q := mmFordOrder{cap: 60, level: 55, pet: m, feather: 1, energy: 1, doses: 1}
+			if !w.projectFordRestock(&landing, q, m) || w.countItem(&landing, 13065) != 1 || landing.char.Gold != gold-q.total() || *e.inv != before || e.char.Gold != gold {
+				t.Fatal("unsafe Ford projection")
+			}
+			if w.projectFordRestock(&landing, q, m) {
+				t.Fatal("second order for held fare")
+			}
+			landing = afterPracticeFlight(e, ticket, 5000, 45, 53)
+			landing.char.Gold = q.total() - 1
+			if w.projectFordRestock(&landing, q, m) {
+				t.Fatal("unfunded return fare")
+			}
+			landing.char.Gold = gold
+			q.stored = true
+			if w.projectFordRestock(&landing, q, m) {
+				t.Fatal("duplicate stored fare")
+			}
+			e.inv[ticket] = nil
 			m.Level, m.LimitLevel = 75, 79
 			for i := 10; i < len(e.inv); i++ {
 				e.inv[i] = w.newItem(g.Items[13064])

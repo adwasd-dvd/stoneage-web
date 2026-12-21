@@ -54,7 +54,6 @@ func enableMMReplayRemainder(w *World) {
 	}
 	w.EnableMMBlessingResidue()
 	w.aiActors.mmReplayBatch = os.Getenv("STONEAGE_MM_TEST_RESIDUE") == "batch"
-	w.aiActors.mmRecoverBlocked = os.Getenv("STONEAGE_MM_RECOVER_BLOCKED") == "1"
 }
 func TestOriginalMMTarget(t *testing.T) {
 	origin := Pet{Owner: 1, Level: MaxLevel, TempNo: 1, Born: &[4]int{1, 2, 3, 4}}
@@ -150,7 +149,7 @@ func TestMMBlessingReplay(t *testing.T) {
 		if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
 			w.EnableMMSurplusCleanup()
 		}
-		fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t batch=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones, w.aiActors.mmReplayBatch)
+		fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t batch=%t recover=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones, w.aiActors.mmReplayBatch, w.aiActors.mmRecoverBlocked)
 		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 			t.Fatal(err)
 		}

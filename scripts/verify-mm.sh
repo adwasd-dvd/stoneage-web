@@ -2,6 +2,8 @@
 # Run under the shared suite lock, only with synthetic inputs.
 set -euo pipefail
 umask 077
+# Legacy synthetic recovery is never a campaign acceptance mode.
+unset STONEAGE_MM_RECOVER_BLOCKED
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 mode=${1:-quick}
 for key in STONEAGE_TEST_DATA STONEAGE_FISHING_AREA_TEST_DATA STONEAGE_SCRIPT_TEST_DATA; do
@@ -35,7 +37,7 @@ check_consent() {
   if [[ ${STONEAGE_AI_MM_BLESSING_RESIDUE:-0} == 1 ]]; then r=true; fi
   if [[ $r == true && ${STONEAGE_MM_TEST_RESIDUE:-0} == batch ]]; then batch=true; fi
   [[ $(grep -c '^CONSENT ' "$out/test.log") == 1 ]]
-  grep -Fx "CONSENT necklaces=$n surplus=$s residue=$r batch=$batch" "$out/test.log"
+  grep -Fx "CONSENT necklaces=$n surplus=$s residue=$r batch=$batch recover=false" "$out/test.log"
 }
 
 case $mode in

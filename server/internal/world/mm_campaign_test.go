@@ -175,8 +175,11 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	w.EnableAIResidentExpeditions()
 	w.EnableFixedResidentLevelingCampaign()
 	w.EnableMMTrainingCampaign()
-	if stage == 4 || stage == 5 && os.Getenv("STONEAGE_MM_RECOVER_BLOCKED") == "1" {
+	if stage == 4 {
 		enableMMReplayRemainder(w)
+	} else if stage == 5 && os.Getenv("STONEAGE_MM_CHECKPOINT") != "" && os.Getenv("STONEAGE_MM_RECOVER_BLOCKED") == "1" {
+		enableMMReplayRemainder(w)
+		w.aiActors.mmRecoverBlocked = w.aiActors.mmReplayBatch
 	}
 	if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
 		w.EnableMMRejectedNecklaceCleanup()
@@ -184,7 +187,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	if os.Getenv("STONEAGE_AI_MM_SURPLUS_CLEANUP") == "1" {
 		w.EnableMMSurplusCleanup()
 	}
-	fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t batch=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones, w.aiActors.mmReplayBatch)
+	fmt.Printf("CONSENT necklaces=%t surplus=%t residue=%t batch=%t recover=%t\n", w.aiActors.mmDiscardRejected, w.aiActors.mmDiscardSurplus, w.aiActors.mmUseResidualStones, w.aiActors.mmReplayBatch, w.aiActors.mmRecoverBlocked)
 	if _, err = w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}

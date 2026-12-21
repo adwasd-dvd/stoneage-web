@@ -216,6 +216,9 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	if first.shop == nil || cost+1000 > w.residentDiscretionaryGold(e) {
 		return false
 	}
+	if m.LimitLevel == 60 {
+		at.char.Gold -= cost
+	}
 	expected := mmFordTicket
 	if capVisit {
 		expected = trip.leg
