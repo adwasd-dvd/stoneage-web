@@ -156,6 +156,17 @@ func (w *World) prepareShinzoParty(e *entity) bool {
 		return false
 	}
 	key := w.shinzoReentry(e)
+	// A knockout can send just one bead holder home before the pair
+	// issues its usual clinical recall. Require an actual waiting partner,
+	// the original preparation receipt and the untouched return fare.
+	if key == "" && (e.floor == fishingElderHouse || e.floor == fishingVillage || e.floor == fishingClinic) && w.shinzoCareKey(e) == shinzoBeadCare && !w.hasItem(e, 19621) {
+		if o := w.shinzoPartner(e); o != nil && o.floor == 30605 && w.shinzoCareKey(o) == shinzoBeadCare && w.shinzoReentryFunded(e) {
+			if w.awardResidentMilestone(e, shinzoBeadCare, 0) {
+				w.saveAIActor(e)
+			}
+			key = w.shinzoReentry(e)
+		}
+	}
 	if e.eventNow(69) && key == "" {
 		return false
 	}

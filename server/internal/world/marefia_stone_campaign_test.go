@@ -425,6 +425,13 @@ func TestMMFireHold(t *testing.T) {
 				}
 			}
 			want(19625)
+			// The dedicated itinerary must not let an earlier raw stone
+			// block the final fire point even through a long hold.
+			e.aiActor.mmCareOnly = true
+			m.Alloc = [4]int{49, 49, 24, 50}
+			want(19627)
+			m.Alloc = [4]int{50, 32, 24, 50}
+			e.aiActor.mmCareOnly = false
 			r.nextScriptTrial = w.now().Add(time.Minute)
 			want(19627)
 			r.nextScriptTrial = time.Time{}
@@ -438,6 +445,54 @@ func TestMMFireHold(t *testing.T) {
 			m.Alloc[2] = 24
 			r.lastScriptUntil = w.now()
 			want(19627)
+		})
+	})
+}
+
+func TestMMTransitGuards(t *testing.T) {
+	g := testWorldGame(t)
+	runStoneTrial(t, g, 2, fishingVillage, 48, 47, func(t *testing.T, w *World, e *entity, m *Pet) {
+		w.Do(func() {
+			for _, id := range transNeedEvents {
+				e.setEventDone(id)
+			}
+			w.EnableFixedResidentLevelingCampaign()
+			w.EnableMMTrainingCampaign()
+			e.aiActor.mmCareOnly = true
+			e.char.Gold = 70000
+			m.Level, m.LimitLevel = 30, 35
+			at := *e
+			for _, f := range []int{4000, 200, 3000} {
+				at.floor = f
+				if !kelStockLeg(&at, m) || !w.deferTrainingForMM(&at) {
+					t.Errorf("unrelated paid route at %d", f)
+				}
+			}
+			at.floor = 100
+			if w.deferTrainingForMM(&at) {
+				t.Error("blocked unrelated map")
+			}
+			at.floor = 200
+			at.char.Gold = 200
+			if w.deferTrainingForMM(&at) {
+				t.Error("blocked earning fares")
+			}
+			m.Level, m.LimitLevel = 55, 60
+			if !w.deferTrainingForMM(e) {
+				t.Error("lost Qinui cap after returning home")
+			}
+			m.Level, m.LimitLevel = 75, 79
+			for i := 10; i < len(e.inv); i++ {
+				e.inv[i] = w.newItem(g.Items[13064])
+			}
+			for i := 10; i < 14; i++ {
+				e.inv[i] = w.newItem(g.Items[1246])
+			}
+			e.inv[13].QuestReward = true
+			held := e.inv[13]
+			if !w.packMarefiaSupplies(e, 4) || w.freeBagSlots(e) != 2 || w.kelDoses(e) != 0 || w.countItem(e, 1246) != 4 || e.inv[13] != held {
+				t.Errorf("stacking changed medicine, quantity or reservation free=%d doses=%d", w.freeBagSlots(e), w.kelDoses(e))
+			}
 		})
 	})
 }

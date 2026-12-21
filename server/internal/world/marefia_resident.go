@@ -75,6 +75,7 @@ func (w *World) socketResidentMarefia(e *entity) bool {
 	}
 	before := w.countItem(e, stone)
 	trainee, bag := w.stoneCampaignPet(e), *e.inv
+	recoverBlock := w.mmBlockingStone(e, trainee, stone)
 	w.face(e, n)
 	w.talkNPC(e, n)
 	if win := e.window; win != nil && win.npc == n.id && win.seq == seqExAccMain && win.buttons&BtnYes != 0 {
@@ -90,7 +91,7 @@ func (w *World) socketResidentMarefia(e *entity) bool {
 	e.aiActor.goal = "用多余的灵石镶嵌项链"
 	if trainee != nil {
 		e.aiActor.goal = "满石专训 · 镶嵌成长项链"
-		w.rejectStoneRoll(e, trainee, stone, bag)
+		w.finishStoneRoll(e, trainee, stone, bag, recoverBlock)
 	}
 	w.recordAIProfile(e.aiActor, "宠物成长", e.aiActor.goal)
 	w.saveAIActor(e)
@@ -144,8 +145,29 @@ func (w *World) marefiaSocketStone(e, n *entity) int {
 			useful = true
 		}
 	}
-	if !useful {
+	if !useful && !w.mmBlockingStone(e, w.stoneCampaignPet(e), stone) {
 		return 0
 	}
 	return stone
+}
+
+// Older interrupted experiments can have one remaining capped stone
+// ahead of the next color in the NPC's exchange order. Only an explicit
+// recovery replay may spend it, through the same grandmother exchange.
+func (w *World) mmBlockingStone(e *entity, m *Pet, stone int) bool {
+	a := w.aiActors
+	if a == nil || !a.mmRecoverBlocked || !a.mmReplayBatch || !a.mmUseResidualStones || !a.mmDiscardRejected || !a.fixedLevelingCampaign || m == nil || e.floor != fishingVillage || e.aiActor.mmPracticeOnly || e.aiActor.mmTarget == nil || e.aiActor.mmBinding.resolve(e) != e.aiActor.mmTarget || w.petAt(e, e.pets.Battle) != e.aiActor.mmTarget || stone < 19625 || stone >= 19628 || holdsGrowthNecklace(e.inv) || m.HP <= 0 || m.Away || m.Guard || m.CommissionID != 0 || m.MailItem != nil {
+		return false
+	}
+	h := mmHunts[MarefiaStoneReferences()[stone-19625].Script]
+	if m.Alloc[h.stat] != 50 || w.stoneCampaignTarget(e, m).Item <= stone || w.countItem(e, stone) != 1 || residentReservesQuestItem(e, stone) {
+		return false
+	}
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it != nil && it.ID == stone {
+			_, listed := e.aiActor.resident.listedSince[it]
+			return !listed && !poolable(w.itemDef(it)) && *it == (Item{ID: stone, Pile: 1})
+		}
+	}
+	return false
 }

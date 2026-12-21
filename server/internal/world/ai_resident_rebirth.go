@@ -426,7 +426,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			}
 			// Use one ordinary ration for real wounds when the next
 			// independent ticket order would otherwise be impossible.
-			if w.aiActors.adaptiveTraining && (e.floor == 4000 && m.Level == 30 && m.LimitLevel == 35 && w.freeBagSlots(e) < 3 || e.floor == 3300 && m.Level == 40 && m.LimitLevel == 45 && w.freeBagSlots(e) < 1) && w.mmTravelRation(e) {
+			if w.aiActors.adaptiveTraining && (kelStockLeg(e, m) && w.freeBagSlots(e) < 3 || e.floor == 3300 && m.Level == 40 && m.LimitLevel == 45 && w.freeBagSlots(e) < 1) && w.mmTravelRation(e) {
 				return true
 			}
 			// A sightseeing escort may be healthy while the parked trainee
@@ -538,7 +538,7 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 			// immediately after the cap increase before a town recall.
 			if w.aiActors.mmDiscardSurplus && w.aiActors.adaptiveTraining && w.freeBagSlots(e) < residentFieldJunkFree &&
 				(e.floor == 5540 && m.LimitLevel == 30 && m.Level >= 25 && m.Level <= 30 ||
-					e.floor == 4000 && m.LimitLevel == 35 && m.Level == 30) &&
+					kelStockLeg(e, m)) &&
 				(w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {
 				return true
 			}

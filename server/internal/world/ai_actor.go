@@ -92,6 +92,7 @@ type aiActorRoster struct {
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
 	petFirstCampaign                                      bool
+	mmRecoverBlocked                                      bool // explicit isolated recovery opt-in, never loaded from a save
 	mmReplayBatch                                         bool // explicit opt-in for trials and synthetic replays only
 	mmUseResidualStones                                   bool
 	mmDiscardRejected, mmDiscardSurplus                   bool
@@ -1452,10 +1453,12 @@ func (w *World) aiBattleCommands(e *entity) {
 				if protectGoldBaby || guardian >= 0 {
 					command = battle.Command{Kind: battle.Guard, Target: -1}
 				}
-			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || mmHunt && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
-				command = *recovery
 			} else if mmGuard && !canFinish && e.floor == 32020 && mmGuardBurst(player, pet, enemies, incoming) {
 				command = battle.Command{Kind: battle.Guard, Target: -1}
+			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || mmHunt && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
+				command = *recovery
+			} else if aid := w.mmStoneAid(e, ft, player, adaptivePvE && target >= 0 && protected < 0 && enemies == 1 && p.mmTarget != nil && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); aid != nil {
+				command = *aid
 			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
 				command = *recovery
 			} else if protectGoldBaby && baby < 0 {

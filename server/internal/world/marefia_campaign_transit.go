@@ -43,7 +43,7 @@ func (w *World) campaignDanaSlot(e *entity) int {
 // whereas every scenery walk still starts in Ford. Price both before
 // spending either. The final qualification uses the live departure logic.
 func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
-	if m.LimitLevel != 55 && m.LimitLevel < 65 || !residentCampaignProfile(e) || !w.aiActors.petFirstCampaign || w.kelFlightBlocked(e) || !e.eventDone(4) || !e.eventDone(69) || e.char.Level < 65 || w.needsCampaignStones(e, m) && m.Level >= 70 {
+	if m.LimitLevel != 55 && m.LimitLevel != 60 && m.LimitLevel < 65 || !residentCampaignProfile(e) || !w.aiActors.petFirstCampaign || w.kelFlightBlocked(e) || !e.eventDone(4) || !e.eventDone(69) || e.char.Level < 65 || w.needsCampaignStones(e, m) && m.Level >= 70 {
 		return false
 	}
 	trip := practiceTripFor(m.LimitLevel)
@@ -148,6 +148,21 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		w.walkAIResident(e, c.leaveHome[r.doorOffset])
 		return true
 	}
+	// After Qinui the normal route is a walk and a paid boat. Never
+	// substitute a new flight for a viable crossing. At low MP try
+	// supplies first. If forced home, quote only Ford, not Dana.
+	if m.LimitLevel == 60 && e.floor == 6000 {
+		if !needCare {
+			return false
+		}
+		if w.recoverWithAssist(e, fieldRecovery{medicine: true, mp: 50, limitMedicineHP: true}) {
+			return true
+		}
+		if home, why := w.checkReturnHome(e); why == returnHomeAllowed && (home.Floor == fishingVillage || home.Floor == fishingElderHouse) {
+			return w.returnHome(e)
+		}
+		return false
+	}
 	twice := m.LimitLevel == 55
 	if !capVisit && e.floor == trip.previous() && (trip.site().ticket(w, e) < 0 || w.campaignFordSlot(e) < 0 || twice && w.countItem(e, 13065) < 2 || m.LimitLevel >= 75 && w.residentRecoverySlot(e, false, false) < 0) {
 		home, why := w.checkReturnHome(e)
@@ -166,6 +181,9 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 		floor, item int
 		slot        func(*entity) int
 	}{{5000, 13065, w.campaignFordSlot}, {5106, 13067, w.campaignDanaSlot}} {
+		if m.LimitLevel == 60 && target.floor == 5106 {
+			continue
+		}
 		if twice && target.floor == 5106 {
 			target.floor, target.item, target.slot = 5000, 13065, w.campaignFordSlot
 		}
@@ -205,7 +223,7 @@ func (w *World) prepareMMIsland(e *entity, m *Pet) bool {
 	if pet, leg := w.residentMarefiaLeg(&at); pet != m || leg != expected {
 		// Do not switch to a different trainee on the way out of the
 		// clinic just because the projected route is still cooling down.
-		if w.now().Before(r.lastScriptUntil) && m.LimitLevel >= 65 {
+		if w.now().Before(r.lastScriptUntil) && m.LimitLevel >= 60 {
 			e.aiActor.goal = "MM 专训 · 等待核验下一段行程"
 			e.aiActor.nextStep = w.now().Add(3 * time.Second)
 			return true

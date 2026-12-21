@@ -14,7 +14,7 @@ func TestResidentMMShinzoClinic(t *testing.T) {
 	if path == "" {
 		t.Skip("requires the Shinzo walks")
 	}
-	for _, mode := range []string{"defeat", "victory"} {
+	for _, mode := range []string{"defeat", "victory", "separated"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, g := trainingCampaignTestWorld(t)
 			w.Do(func() {
@@ -55,7 +55,7 @@ func TestResidentMMShinzoClinic(t *testing.T) {
 					return e
 				}
 				e := place(0)
-				if mode == "defeat" {
+				if mode != "victory" {
 					place(2)
 				} else if !w.prepareShinzoParty(e) || e.floor != 30607 ||
 					w.hasItem(e, 19622) || w.countItem(e, 19623) != 1 {
@@ -79,7 +79,19 @@ func TestResidentMMShinzoClinic(t *testing.T) {
 					return
 				}
 				e.char.Gold = 50000
-				if !w.prepareShinzoParty(e) || e.floor != fishingElderHouse || e.char.HP != 1 ||
+				if mode == "separated" {
+					// The server returned one holder after defeat, before the
+					// ordinary emergency return could issue a receipt.
+					w.placeOnFloor(e, fishingElderHouse, 7, 7, 0)
+					if w.shinzoReentry(e) != "" {
+						t.Error("unexpected return receipt")
+					}
+					if !w.prepareShinzoParty(e) || w.shinzoReentry(e) != key || e.char.Gold != 50000 {
+						t.Error("lost separated holder", e.floor)
+						return
+					}
+					w.placeOnFloor(e, fishingVillage, 66, 82, 0)
+				} else if !w.prepareShinzoParty(e) || e.floor != fishingElderHouse || e.char.HP != 1 ||
 					w.countItem(e, item) != 1 || w.shinzoReentry(e) != key {
 					t.Error("did not preserve the quest and damage through native recall", e.floor, e.aiActor.goal)
 					return

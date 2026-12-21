@@ -216,6 +216,22 @@ func TestMMFirePair(t *testing.T) {
 				if w.mmFirePair(e, ft) != (i == 11) {
 					t.Errorf("wrong group size %d", i-9)
 				}
+				if i == 10 {
+					m.Alloc = [4]int{25, 35, 25, 50}
+					if w.mmStoneAid(e, ft, ft.b.F[0], true) != nil {
+						t.Fatal("healed a healthy hunter")
+					}
+					ft.b.F[5].HP = 860
+					if cmd := w.mmStoneAid(e, ft, ft.b.F[0], true); cmd == nil || cmd.Target != 20 || cmd.MP != 0 || cmd.Magic.ID != 23 {
+						t.Fatal("missing free hunt heal", cmd)
+					}
+					a.mmBinding.Revoked = true
+					if w.mmStoneAid(e, ft, ft.b.F[0], true) != nil {
+						t.Fatal("unbound cast")
+					}
+					a.mmBinding.Revoked = false
+					ft.b.F[5].HP = 1000
+				}
 				if i != 11 {
 					continue
 				}
@@ -295,4 +311,44 @@ func TestMMFireRefill(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestMMBowPressure(t *testing.T) {
+	b := battle.New(nil)
+	p := &battle.Fighter{Slot: 0, Player: true, HP: 1000, MaxHP: 1000, Atk: 500, Weapon: data.ItemBow, AttackMin: 5, AttackMax: 5}
+	pet := &battle.Fighter{Slot: 5, Pet: true, HP: 1000, MaxHP: 1000}
+	var group []*battle.Fighter
+	for i := 0; i < 5; i++ {
+		group = append(group, &battle.Fighter{Slot: 10 + i, Atk: 40, HP: 100, MaxHP: 100})
+	}
+	// Five simultaneous shots. A serial plan instead counts 15 enemy actions.
+	if worn, lethal := mmBowPracticePressure(b, p, pet, group); worn || lethal {
+		t.Fatal("unnecessary serial fire")
+	}
+	p.AttackMin = 4
+	if worn, _ := mmBowPracticePressure(b, p, pet, group); !worn {
+		t.Fatal("counted a fifth shot that is not guaranteed")
+	}
+	p.AttackMin = 5
+	pet.HP = 20
+	if _, lethal := mmBowPracticePressure(b, p, pet, group); !lethal {
+		t.Fatal("ignored risk to trainee")
+	}
+	pet.HP = 1000
+	p.HP = 20
+	if _, lethal := mmBowPracticePressure(b, p, pet, group); !lethal {
+		t.Fatal("ignored opening volley")
+	}
+}
+
+func TestMMGuardSpike(t *testing.T) {
+	p := &battle.Fighter{HP: 430, MaxHP: 679}
+	pet := &battle.Fighter{HP: 1100, MaxHP: 1431}
+	if !mmGuardBurst(p, pet, 5, 539) || mmGuardBurst(p, pet, 5, 80) {
+		t.Fatal("guard a burst, heal in a lull")
+	}
+	pet.HP = 120
+	if mmGuardBurst(p, pet, 5, 539) {
+		t.Fatal("withheld critical escort care")
+	}
 }

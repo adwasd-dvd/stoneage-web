@@ -75,7 +75,7 @@ func (w *World) fieldPracticeReady(e *entity, slot int) bool {
 	}
 	// Sample actual groups with the trainee before switching. Reuse the
 	// native combat risk check without advancing the world's RNG.
-	if (r.practicePet != pet || e.pets.Battle != slot) && !w.residentCaptureTripReady(&probe, anchor) {
+	if (r.practicePet != pet || e.pets.Battle != slot) && !w.residentCaptureTripReady(&probe, anchor) && !w.mmBowPracticeReady(&probe, area, slot) {
 		return false
 	}
 	probe.char.Level = pet.Level

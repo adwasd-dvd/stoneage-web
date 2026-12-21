@@ -54,6 +54,7 @@ func enableMMReplayRemainder(w *World) {
 	}
 	w.EnableMMBlessingResidue()
 	w.aiActors.mmReplayBatch = os.Getenv("STONEAGE_MM_TEST_RESIDUE") == "batch"
+	w.aiActors.mmRecoverBlocked = os.Getenv("STONEAGE_MM_RECOVER_BLOCKED") == "1"
 }
 func TestOriginalMMTarget(t *testing.T) {
 	origin := Pet{Owner: 1, Level: MaxLevel, TempNo: 1, Born: &[4]int{1, 2, 3, 4}}

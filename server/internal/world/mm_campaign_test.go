@@ -175,7 +175,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	w.EnableAIResidentExpeditions()
 	w.EnableFixedResidentLevelingCampaign()
 	w.EnableMMTrainingCampaign()
-	if stage == 4 {
+	if stage == 4 || stage == 5 && os.Getenv("STONEAGE_MM_RECOVER_BLOCKED") == "1" {
 		enableMMReplayRemainder(w)
 	}
 	if os.Getenv("STONEAGE_AI_MM_REJECTED_NECKLACE_CLEANUP") == "1" {
@@ -228,6 +228,9 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 	markers := map[string]bool{}
 	originGold := e.char.Gold
 	var used int
+	var flown, nonFlight [40]int
+	var flights, other int
+	lastFloor := e.floor
 	var mined [4]int
 	var prev [44]int
 	var observed, carriers, rolls, escaped, assigned [4]int
@@ -290,11 +293,21 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			}
 		}
 		for i := 0; i < 40; i++ {
-			used += max(0, prev[i]-counts[i])
+			if n := prev[i] - counts[i]; n > 0 {
+				used += n
+				if e.floor != lastFloor {
+					flown[i] += n
+					flights += n
+				} else {
+					nonFlight[i] += n
+					other += n
+				}
+			}
 		}
 		for i := 0; i < 4; i++ {
 			mined[i] += max(0, counts[40+i]-prev[40+i])
 		}
+		lastFloor = e.floor
 		prev = counts
 	}
 	sample()
@@ -368,6 +381,7 @@ func runMMCampaign(t *testing.T, g *data.Game, source string, stage int, raw []b
 			}
 		}
 		fmt.Printf("SAMPLE battles=%v carriers=%v rolled=%v escaped=%v assigned=%v\n", observed, carriers, rolls, escaped, assigned)
+		fmt.Printf("TRAVEL flights=%d other=%d byID=%v otherByID=%v\n", flights, other, flown, nonFlight)
 		fmt.Printf("OUTCOME net=%d featherOut=%d deaths=%d stonesIn=%v alloc=%v\n", e.char.Gold-originGold, used, p.mmDeaths, mined, lastAlloc)
 	}()
 	for sec := 0; sec <= limit; sec++ {

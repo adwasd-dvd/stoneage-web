@@ -527,18 +527,36 @@ func (w *World) mmBetweenTrips(e *entity) *Pet {
 	return m
 }
 
+// Remain on the Kalutana to Jaja supply corridor after a field drop.
+func kelStockLeg(e *entity, m *Pet) bool {
+	return (e.floor == 4000 || e.floor == 200 || e.floor == 3000) && m != nil && m.Level == 30 && m.LimitLevel == 35 && m.EnemyID == 1479
+}
+
 // Do not spend a new training fare on a max-level character when the
 // designated pair is already funded. A poor resident can still earn fares.
 func (w *World) deferTrainingForMM(e *entity) bool {
-	if e.floor != fishingVillage {
+	if e.floor != fishingVillage && e.floor != 4000 && e.floor != 200 && e.floor != 3000 {
 		return false
 	}
 	m := w.mmBetweenTrips(e)
-	// 75–78 use prepareMMIsland before ordinary ranking, including
-	// care-only campaigns. At 79 only a designated exchange remains.
-	if m == nil || m.Level < 75 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} ||
-		e.aiActor.mmPracticeOnly || m.Level == 79 && e.aiActor.mmCareOnly || w.residentWorkResumePending(e) {
+	if m == nil || e.aiActor.mmPracticeOnly || w.residentWorkResumePending(e) {
 		return false
+	}
+	switch {
+	case kelStockLeg(e, m):
+		if !w.aiActors.adaptiveTraining || w.hasItem(e, 13061) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+			return false
+		}
+	case e.floor != fishingVillage:
+		return false
+	case m.LimitLevel == 60 && fordStage(e, m):
+		if !w.aiActors.adaptiveTraining || !e.eventDone(70) || !w.hasItem(e, 19624) {
+			return false
+		}
+	default:
+		if m.Level < 75 || m.LimitLevel != 79 || m.Alloc != [4]int{50, 50, 50, 50} || m.Level == 79 && e.aiActor.mmCareOnly {
+			return false
+		}
 	}
 	r := e.aiActor.resident
 	return !r.returning && r.nativeRouteID == "" && r.trainingRoute == nil && r.supportRoute == "" &&

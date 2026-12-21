@@ -9,7 +9,7 @@ import (
 )
 
 func TestMMCampaignBlessingTarget(t *testing.T) {
-	for _, mode := range []string{"original", "fourth", "walk", "legacy", "ambiguous", "replaced", "owner"} {
+	for _, mode := range []string{"original", "fourth", "walk", "remainder", "legacy", "ambiguous", "replaced", "owner"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, true)
@@ -78,7 +78,7 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 			if m == nil || target == nil || other == nil || e.pets.Battle != 2 || n.residentPetBlessing(e) != nil {
 				t.Fatal("lost pets or accepted current battle pet")
 			}
-			if mode != "original" && mode != "fourth" && mode != "walk" {
+			if mode != "original" && mode != "fourth" && mode != "walk" && mode != "remainder" {
 				if !n.pauseUnboundMM(e) {
 					t.Fatal("uncertain target must pause before attempting a paid leg")
 				}
@@ -120,6 +120,37 @@ func TestMMCampaignBlessingTarget(t *testing.T) {
 				if mmPracticeFloor(&at) || mmFinalPracticeFloor(&at) {
 					t.Fatal("automatic fallback for human")
 				}
+			}
+			if mode == "remainder" {
+				n.placeOnFloor(e, fishingVillage, 65, 58, 0)
+				n.EnableMMRejectedNecklaceCleanup()
+				n.EnableMMBlessingResidue()
+				n.aiActors.mmReplayBatch = true
+				m.Level, m.LimitLevel, m.HP, m.Alloc = 70, 70, 100, [4]int{50, 49, 26, 50}
+				it := &Item{ID: 19626, Pile: 1}
+				e.inv[data.EquipSlots] = it
+				if n.mmBlockingStone(e, m, 19626) {
+					t.Fatal("ordinary run authorized capped water")
+				}
+				n.aiActors.mmRecoverBlocked = true
+				if !n.mmBlockingStone(e, m, 19626) {
+					t.Fatal("explicit replay cannot reach fire")
+				}
+				it.QuestReward = true
+				if n.mmBlockingStone(e, m, 19626) {
+					t.Fatal("used a reward")
+				}
+				it.QuestReward = false
+				p.resident.listedSince = map[*Item]time.Time{it: n.now()}
+				if n.mmBlockingStone(e, m, 19626) {
+					t.Fatal("used a listing")
+				}
+				delete(p.resident.listedSince, it)
+				e.pets.Battle = 2
+				if n.mmBlockingStone(e, m, 19626) {
+					t.Fatal("wrong escort")
+				}
+				return
 			}
 			if mode == "fourth" {
 				site := mmFourthSite()

@@ -503,7 +503,7 @@ func (w *World) packMarefiaSupplies(e *entity, target int) bool {
 	if e.aiActor.owner != nil || e.follow != nil || e.window != nil || e.bus != nil || w.freeBagSlots(e) >= target {
 		return false
 	}
-	for _, id := range []int{1234, 1238, 1247, 1248, 0} {
+	for _, id := range []int{1234, 1238, 1246, 1247, 1248, 1249, 0} {
 		if w.stackResidentPiles(e, target, id) {
 			return true
 		}
@@ -558,7 +558,7 @@ func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *player
 			continue
 		}
 		if meatID != 0 {
-			statusMeat := (meatID == 1247 || meatID == 1248) && def.Type == data.ItemDish && def.UseFunc == "ITEM_useStatusRecovery"
+			statusMeat := (meatID >= 1246 && meatID <= 1249) && def.Type == data.ItemDish && def.UseFunc == "ITEM_useStatusRecovery"
 			if it.ID != meatID || !residentMeat(def) && !statusMeat {
 				continue
 			}

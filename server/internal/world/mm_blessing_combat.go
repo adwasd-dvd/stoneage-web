@@ -42,10 +42,47 @@ func (w *World) mmFreeGroupSpirit(e *entity, player *battle.Fighter) *data.Magic
 	return m
 }
 
+// With a single wild opponent the bound escort still attacks while the
+// hunter casts. Recover before the last target disappears, instead of
+// spending MP on a wounded escort after every fight. Do not delay a finish.
+func (w *World) mmStoneAid(e *entity, ft *fight, player *battle.Fighter, enabled bool) *battle.Command {
+	if !enabled || player.Status() == battle.StNocast || !player.Alive() || !ft.b.F[ft.slot+5].Alive() || ft.room.practiceArea == nil || ft.room.npc != nil || ft.room.pvp || len(ft.room.members) != 1 || e.fight != ft {
+		return nil
+	}
+	pet := ft.b.F[ft.slot+5]
+	if player.MaxHP-player.HP < 65 && pet.MaxHP-pet.HP < 90 {
+		return nil
+	}
+	a := e.aiActor
+	if a.mmTarget == nil || a.mmBinding.resolve(e) != a.mmTarget || w.petAt(e, ft.pet) != a.mmTarget {
+		return nil
+	}
+	m := w.stoneCampaignTrainee(e)
+	if m == nil {
+		return nil
+	}
+	h := w.stoneCampaignTarget(e, m)
+	if h.Floor != e.floor || h.X != e.x || h.Y != e.y || ft.room.practiceArea != w.game.Battle.AreaAt(e.floor, e.x, e.y) {
+		return nil
+	}
+	magic := w.mmFreeGroupSpirit(e, player)
+	if magic == nil {
+		return nil
+	}
+	return &battle.Command{Kind: battle.Magic, Target: 20 + player.Side(), Magic: magic}
+}
+
 // A healthy character can fall in one volley even when the estimate
 // for ordinary hits is low. While outnumbered, let the veteran attack
-// and guard the player. Healing and finishing blows retain priority.
+// and guard the player. Finish when possible. Heal once either ally needs more than a top-up.
 func mmGuardBurst(player, pet *battle.Fighter, enemies, incoming int) bool {
-	return enemies >= 3 && player.Alive() && pet.Alive() && player.HP*10 >= player.MaxHP*9 &&
-		pet.HP*4 >= pet.MaxHP*3 && (enemies >= 7 || incoming*3 >= player.HP*2)
+	if enemies < 3 || !player.Alive() || !pet.Alive() {
+		return false
+	}
+	// A charged attack can take the rider down even after an ordinary
+	// group heal. Guard through the spike, then heal on the next lull.
+	if incoming*2 >= player.HP && pet.HP*3 >= pet.MaxHP {
+		return true
+	}
+	return enemies >= 7 && player.HP*10 >= player.MaxHP*9 && pet.HP*4 >= pet.MaxHP*3
 }

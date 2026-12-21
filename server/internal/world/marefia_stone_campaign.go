@@ -142,6 +142,10 @@ func holdsGrowthNecklace(inv *inventory) bool {
 // that exactly one stone left and one new mixed necklace took its place
 // (possibly in a different free slot). Reject any ambiguous inventory delta.
 func (w *World) rejectStoneRoll(e *entity, m *Pet, stone int, before inventory) {
+	w.finishStoneRoll(e, m, stone, before, false)
+}
+
+func (w *World) finishStoneRoll(e *entity, m *Pet, stone int, before inventory, unblock bool) {
 	a := w.aiActors
 	if a == nil || !a.mmDiscardRejected || !a.fixedLevelingCampaign || m == nil || w.stoneCampaignPet(e) != m ||
 		stone < 19625 || stone > 19628 || holdsGrowthNecklace(&before) {
@@ -164,7 +168,7 @@ func (w *World) rejectStoneRoll(e *entity, m *Pet, stone int, before inventory) 
 			spent = true
 		}
 		if it != nil {
-			if slot >= 0 || it.ID < first || it.ID >= first+4 {
+			if slot >= 0 || (it.ID < first || it.ID >= first+4) && !(unblock && it.ID == stone+4) {
 				return
 			}
 			slot = i
@@ -178,6 +182,16 @@ func (w *World) rejectStoneRoll(e *entity, m *Pet, stone int, before inventory) 
 	if d == nil || d.Type != data.ItemOther || d.UseFunc != "ITEM_useOtherEditBase" || !d.VanishDrop ||
 		d.CanPetMail || d.CanMergeFrom || w.residentProtectedItem(d) || residentReservesQuestItem(e, it.ID) ||
 		*it != (Item{ID: it.ID, Mods: it.Mods, Pile: 1, Dur: durStart(d)}) || necklaceChange(m, it).safeGain() > 0 {
+		return
+	}
+	if it.ID == stone+4 {
+		// A synthetic recovery may use only its own new, exactly neutral
+		// pure roll. Never throw it away, feed a negative roll or touch an
+		// older necklace. The native item handler decides whether it is used.
+		target, pet, why := journeyPet(e)
+		if unblock && a.mmRecoverBlocked && pet == m && why == "" && necklaceChange(m, it) == (necklaceEffect{}) && m.HP > 0 && !m.Guard && !m.Away && m.CommissionID == 0 && m.MailItem == nil {
+			w.itemUse(e, slot, target+1)
+		}
 		return
 	}
 	w.dropItem(e, slot)
@@ -204,7 +218,9 @@ func (w *World) stoneCampaignTarget(e *entity, m *Pet) stoneHunt {
 	// Only schedule a fresh trip at home. Stones to socket and trips in
 	// progress take precedence above. A long fire-area hold need not
 	// prevent gathering a different missing color on its own safe route.
-	if next.Item == 19627 && e.floor == fishingVillage && w.game.Battle != nil &&
+	// For a bound pet or a care-only run, finish fire first. Water
+	// reaching 50 with one raw left would mask fire at the grandmother.
+	if !e.aiActor.mmCareOnly && e.aiActor.mmTarget == nil && next.Item == 19627 && e.floor == fishingVillage && w.game.Battle != nil &&
 		!w.hasItem(e, 13067) && !w.hasItem(e, 13047) && w.mmHuntHeld(e, next) &&
 		w.residentTripCommitment(e) == "" && !w.residentWorkResumePending(e) {
 		for i := len(facts) - 1; i >= 0; i-- {
@@ -256,7 +272,7 @@ func (w *World) stoneCampaignField(e *entity, m *Pet, h stoneHunt) bool {
 		care := basicResidentFieldRecovery()
 		care.healHP, care.petHP = 85, 85
 		return w.recoverWithAssist(e, care) ||
-			h.Item == 19627 && w.refillFireEscort(e, care, maxMP) ||
+			w.refillFireEscort(e, care, maxMP) ||
 			w.stoneCampaignRecall(e)
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
@@ -482,13 +498,19 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 	budget := w.residentDiscretionaryGold(e) - 7500
 	bottles := 2
 	offerReserve := 10
-	if m := w.stoneCampaignPet(e); m != nil && w.stoneCampaignTarget(e, m).Item == 19627 && e.aiActor.mmTarget != nil {
-		bottles = 6
+	if m := w.stoneCampaignPet(e); m != nil && e.aiActor.mmTarget != nil && e.aiActor.mmBinding.resolve(e) == e.aiActor.mmTarget {
+		if w.stoneCampaignTarget(e, m).Item == 19627 {
+			bottles = 6
+		}
 		// A paid field healer converts one bottle into several heals.
 		// Retain room for travel, three drops and the exchange.
 		_, mp := w.maxHPMP(e)
 		if _, cost, heal := w.residentHealingSpirit(e, 150, mp, false, true); heal != nil && cost > 0 {
 			reserve, offerReserve = 6, 6
+			h := w.stoneCampaignTarget(e, m)
+			if h.Item >= 19627 && m.Alloc[h.stat] < 49 || h.Item == 19625 && m.Alloc[h.stat] < 44 {
+				bottles = 14
+			}
 		}
 	}
 	need := min(bottles-trainingBottles(w, e), w.freeBagSlots(e)-reserve)
@@ -497,6 +519,17 @@ func (w *World) stoneCampaignSupply(e *entity) residentSupplyPurchase {
 	}
 	o := w.energySupplyOffer(e, fishingClinic, budget, 80, offerReserve)
 	if o.shop != nil {
+		// For remote hunts, the next 2000 fare dominates the small premium
+		// for a denser bottle. Leave the quoted fare and ordinary reserves.
+		if bottles > 6 && o.good.def.ID == 1511 && !residentReservesQuestItem(e, 1512) {
+			_, maxMP := w.maxHPMP(e)
+			for _, good := range w.npcShopGoods(o.shop) {
+				if good.def != nil && good.def.ID == 1512 && good.price > 0 && good.price <= 375 && good.fame <= 0 && budget/good.price >= need && maxMP >= 80 && isEnergyRecovery(good.def) && !good.def.DropAtLogout && argNum(good.def.Argument, "气", 0) == 60 && argNum(good.def.Argument, "体", 0) == 0 {
+					o.good = good
+					break
+				}
+			}
+		}
 		o.count = min(need, budget/o.good.price)
 	}
 	return o
@@ -593,15 +626,16 @@ func (w *World) stepMarefiaStoneCampaign(e *entity, m *Pet) bool {
 		if w.packMarefiaSupplies(e, 12) || w.mmSupplyRoom(e) || w.stoneCampaignBow(e) {
 			return true
 		}
-		if w.hasItem(e, h.Item) {
-			n := w.shinzoContactAt(fishingVillage, shinzoGrandmaContact)
-			if w.marefiaSocketStone(e, n) != h.Item || w.freeBagSlots(e) < 1 {
+		n := w.shinzoContactAt(fishingVillage, shinzoGrandmaContact)
+		if w.hasItem(e, h.Item) || w.aiActors.mmRecoverBlocked && w.marefiaSocketStone(e, n) != 0 {
+			stone := w.marefiaSocketStone(e, n)
+			if stone == 0 || stone != h.Item && !w.mmBlockingStone(e, m, stone) || w.freeBagSlots(e) < 1 {
 				return false
 			}
 			if chebyshev(e, n) <= 1 {
 				return w.socketResidentMarefia(e)
 			}
-			e.aiActor.goal = "满石专训 · 找祖母镶嵌" + h.Name
+			e.aiActor.goal = "满石专训 · 找祖母镶嵌" + MarefiaStoneReferences()[stone-19625].Name
 			w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
 			return true
 		}
