@@ -28,6 +28,10 @@ func (p trainingPair) level() int {
 }
 
 func (w *World) trainingLevel(e *entity, d residentTrainingDestination) int {
+	if d.goals != nil {
+		level, _ := d.goals.next(e)
+		return level
+	}
 	if d.petPair {
 		lv := w.selectedTrainingPair(e).level()
 		if d.trio {
@@ -96,7 +100,7 @@ func (e *entity) trainingPets() bool {
 		t = t.after.resume
 	}
 	return t != nil && (t.state == "running" || t.state == "paused") && t.training != nil &&
-		(t.training.destination.petPair || t.training.goal != nil && t.training.goal.trainee != nil)
+		(t.training.destination.petPair || t.training.destination.goals.hasPets() || t.training.goal != nil && t.training.goal.trainee != nil)
 }
 
 func (w *World) startResidentPetTraining(e *entity) bool {

@@ -115,6 +115,10 @@ export function gameGuideRows(doc) {
 export function filterGameGuide(rows, query) {
   const normalized = query.normalize("NFKC").trim().toLowerCase();
   const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
+  if (/^(?:练级|自动练级|自选练级|人物练级|练人|自动加点|单宠|多宠|单宠练级|多宠练级|练宠|自动练宠|人宠同练|自动人宠同练)$/u.test(compact)) {
+    const entry = rows.find(r => r.script === "fishing-training-140");
+    if (entry) return [entry];
+  }
   if (/^(?:人宠同练|三者同练|自动人宠同练)$/u.test(compact)) return rows.filter(r => r.trioTraining);
   const trio = /^(\d{1,3})级(?:人宠同练|去哪人宠同练|三者同练)$/u.exec(compact);
   if (trio) {

@@ -72,6 +72,9 @@ func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (
 			return trainingTransportStop{}, "两只宠物已满级"
 		}
 	}
+	if d.goals != nil && level >= MaxLevel {
+		return trainingTransportStop{}, "所选对象均已达到目标等级"
+	}
 	if level >= 140 {
 		return trainingTransportStop{}, "角色已经达到 140 级"
 	}
@@ -82,7 +85,7 @@ func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (
 		return trainingTransportStop{}, "此世界没有渔村练级传送员。"
 	}
 	visitor := d.stage == 0 && w.trainingOrigin(e) != 0
-	if !visitor && w.elderPos(e).Floor != fishingElderHouse {
+	if !visitor && (d.goals == nil || isResident(e)) && w.elderPos(e).Floor != fishingElderHouse {
 		return trainingTransportStop{}, "请在渔村村长家设置记录点，供升级后自动换区。"
 	}
 	if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {

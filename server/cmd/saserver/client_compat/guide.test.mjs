@@ -239,7 +239,10 @@ test("training guide links transport stages and excludes the finished tier", () 
 test("joint training has a separate full course and a stage for the lowest level", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q).map(r => r.script);
-  assert.equal(find("人宠同练").length, 18);
+  assert.equal(find("三者同练").length, 18);
+  for (const q of ["人宠同练", "练人", "自动加点", "单宠练级", "多宠练级"]) {
+    assert.deepEqual(find(q), ["fishing-training-140"]);
+  }
   assert.deepEqual(find("1级三者同练"), ["fishing-training-trio-140", "fishing-training-trio-zone-28"]);
   assert.deepEqual(find("125级人宠同练"), ["fishing-training-trio-140", "fishing-training-trio-zone-878"]);
   assert.match(filterGameGuide(rows, "70级人宠同练")[1].text, /成人礼/);
@@ -250,7 +253,8 @@ test("joint training has a separate full course and a stage for the lowest level
 test("pet routes follow the lower pet level separately from character training", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q).map(r => r.script);
-  assert.equal(find("练宠").length, 18);
+  assert.deepEqual(find("练宠"), ["fishing-training-140"]);
+  assert.equal(find("双宠练级").length, 18);
   assert.deepEqual(find("1级练宠"), ["fishing-training-pets-140", "fishing-training-pets-zone-28"]);
   assert.deepEqual(find("139级去哪练宠"), ["fishing-training-pets-140", "fishing-training-pets-zone-880"]);
   assert.deepEqual(find("140级练宠"), []);

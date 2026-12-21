@@ -1480,6 +1480,10 @@ func (w *World) gainExp(e *entity, exp int) int {
 		c.Points += w.Rules.LevelUpPoints
 		if e.aiActor != nil && e.aiActor.resident != nil {
 			w.distributeResidentPoints(e, w.Rules.LevelUpPoints, c.Level)
+		} else if task := e.assistTask; task != nil && task.state == "running" && task.training != nil {
+			if g := task.training.destination.goals; g != nil && g.weights != [4]int{} && c.Level <= g.target[0] {
+				g.pending += w.Rules.LevelUpPoints
+			}
 		}
 	}
 	c.Charm = min(100, c.Charm+ups*CharmPerLevel)

@@ -481,6 +481,9 @@ type AssistTaskControl struct {
 	Step           int    `json:"step,omitempty"`
 	RouteHash      string `json:"routeHash,omitempty"`
 	GuardToken     string `json:"guardToken,omitempty"`
+	TrainGoals     []int  `json:"trainGoals,omitempty"`
+	TrainStats     []int  `json:"trainStats,omitempty"`
+	TrainSaved     int    `json:"trainSaved,omitempty"`
 }
 
 func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }

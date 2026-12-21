@@ -61,10 +61,11 @@ type residentIntent struct {
 type residentBid struct {
 	fareSale        bool // One selected market walk, never a general or persisted sale order.
 	marefiaCost     int
-	bagOnly         bool         // A training bag remedy never authorizes selling pets or opening a stall.
-	questSeconds    int          // World-only estimate for the selected native quest.
-	marefiaLeg      string       // Live departure only.
-	practiceFeather *Item        // Only the carried ticket selected by this live bid.
+	bagOnly         bool   // A training bag remedy never authorizes selling pets or opening a stall.
+	questSeconds    int    // World-only estimate for the selected native quest.
+	marefiaLeg      string // Live departure only.
+	practiceFeather *Item  // Only the carried ticket selected by this live bid.
+	practiceGoals   [PetSlots]*Pet
 	trainingPets    trainingPair // Live offer only. Re-evaluate the pair after reload.
 	trainee         *Pet         // Live MM bid only. Re-evaluate after reload or pet replacement.
 	blessing        *petBlessing
@@ -1095,9 +1096,17 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		choices = append(choices, residentChoice{"pet", reason, rate})
 	}
 	pairBid := false
-	if trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0 && w.residentPairPractice(e) {
+	freePractice := trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0
+	var practiceGoals [PetSlots]*Pet
+	fixedPair := freePractice && w.residentPairPractice(e)
+	if freePractice && !fixedPair {
+		practiceGoals, _ = w.residentPracticeGoals(e)
+	}
+	if fixedPair || practiceGoals != [PetSlots]*Pet{} {
 		offer := residentChoice{"pet", "到渔村传送点带练当前骑宠和战宠，十胜后再评估", 3.5}
-		if e.char.Level < MaxLevel {
+		if !fixedPair {
+			offer.reason = "从当前等级带练未达标的自养宠物，十胜后再评估"
+		} else if e.char.Level < MaxLevel {
 			offer.reason = "按人物和双宠的最低等级共同练级，达标后再评估"
 		}
 		i := slices.IndexFunc(choices, func(c residentChoice) bool { return c.goal == "pet" })
@@ -1172,6 +1181,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "pet" && fusionBid {
 			bid.Script = residentFusionScript.ID
+		} else if choice.goal == "pet" && pairBid && !fixedPair {
+			bid.Script, bid.practiceGoals = trainingCampaignID, practiceGoals
 		} else if choice.goal == "pet" && pairBid {
 			bid.Script = petTrainingID
 			if e.char.Level < MaxLevel {

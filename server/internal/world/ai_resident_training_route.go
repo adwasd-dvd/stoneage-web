@@ -157,6 +157,7 @@ type residentTrainingDestination struct {
 	script       *activities.NativeRoute
 	craft        *assistCraftRecipe
 	campaign     bool
+	goals        *trainingGoals
 	petPair      bool
 	trio         bool
 	stage        int

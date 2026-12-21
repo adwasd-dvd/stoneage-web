@@ -37,7 +37,7 @@ export interface C2SAssistPlanReq { t: "AssistPlanReq"; parts: string[]; action:
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; checkSeq: number; }
 export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
 export interface C2SAssistHelp { t: "AssistHelp"; pauseId: string; previewId: string; }
-export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; }
+export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; trainGoals?: number[]; trainStats?: number[]; trainSaved?: number; }
 export interface C2SSetFlags { t: "SetFlags"; flags: number; }
 export interface C2SCardExchange { t: "CardExchange"; }
 export interface C2SCardDelete { t: "CardDelete"; index: number; }

@@ -64,7 +64,7 @@
     "AssistCatalogReq": [["checkSeq", "int"]],
     "AssistPartyRecruit": [["action", "string"], ["count", "int"], ["purpose", "string"], ["residentId", "int"]],
     "AssistHelp": [["pauseId", "string"], ["previewId", "string"]],
-    "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"], ["step", "int"], ["routeHash", "string"], ["guardToken", "string?"]],
+    "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"], ["step", "int"], ["routeHash", "string"], ["guardToken", "string?"], ["trainGoals", "int[]?"], ["trainStats", "int[]?"], ["trainSaved", "int?"]],
     "SetFlags": [["flags", "int"]],
     "CardExchange": [],
     "CardDelete": [["index", "int"]],

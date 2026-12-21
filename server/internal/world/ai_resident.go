@@ -1696,6 +1696,14 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepResidentScript(e)
 		}
 	case "pet":
+		if bid.Script == trainingCampaignID {
+			pets, cmd := w.residentPracticeGoals(e)
+			if pets == [PetSlots]*Pet{} || pets != bid.practiceGoals || !w.startResidentSharedGoal(e, cmd, "渔村自选练级", nil) {
+				return false
+			}
+			e.assistTask.training.pairPractice = true
+			return true
+		}
 		if bid.Script == trioTrainingID {
 			return e.char.Level < MaxLevel && bid.trainingPets == w.selectedTrainingPair(e) && w.residentPairPractice(e) && w.startResidentSharedAssist(e, trioTrainingID, "人物与双宠同练")
 		}
