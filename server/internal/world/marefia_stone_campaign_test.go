@@ -483,6 +483,12 @@ func TestMMTransitGuards(t *testing.T) {
 			}
 			// Only the outbound ticket is bought at home. Quote the
 			// second one at Ford, without touching the source inventory.
+			stack := &Item{ID: 1501, Pile: 3}
+			storedValue := *stack
+			existing := w.addItem(e.inv, stack)
+			if existing < 0 {
+				t.Fatal("no slot for pre-existing supplies")
+			}
 			ticket := w.addItem(e.inv, &Item{ID: 13045, Pile: 1})
 			if ticket < 0 {
 				t.Fatal("no outbound slot")
@@ -492,6 +498,9 @@ func TestMMTransitGuards(t *testing.T) {
 			q := mmFordOrder{cap: 60, level: 55, pet: m, feather: 1, energy: 1, doses: 1}
 			if !w.projectFordRestock(&landing, q, m) || w.countItem(&landing, 13065) != 1 || landing.char.Gold != gold-q.total() || *e.inv != before || e.char.Gold != gold {
 				t.Fatal("unsafe Ford projection")
+			}
+			if *stack != storedValue || w.countItem(&landing, 1501) != w.countItem(e, 1501)+1 {
+				t.Fatal("quote mutated an existing stack")
 			}
 			if w.projectFordRestock(&landing, q, m) {
 				t.Fatal("second order for held fare")
@@ -506,7 +515,7 @@ func TestMMTransitGuards(t *testing.T) {
 			if w.projectFordRestock(&landing, q, m) {
 				t.Fatal("duplicate stored fare")
 			}
-			e.inv[ticket] = nil
+			e.inv[ticket], e.inv[existing] = nil, nil
 			m.Level, m.LimitLevel = 75, 79
 			for i := 10; i < len(e.inv); i++ {
 				e.inv[i] = w.newItem(g.Items[13064])
