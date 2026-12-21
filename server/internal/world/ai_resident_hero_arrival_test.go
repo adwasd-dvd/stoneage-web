@@ -13,6 +13,8 @@ import (
 func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
 		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
+		"island-wait-full:retry", "island-wait-full:retry-held",
+		"island-wait-full:retry-paired", "island-wait-full:retry-paired-held",
 		"island-wait-boundary:redirect", "island-wait-boundary:expired", "island-wait-boundary:stale",
 		"island-wait-boundary:cooldown", "island-wait-boundary:pets", "island-wait-boundary:complete",
 		"open", "full", "before", "boundary", "late", "cancel", "redirect", "injured",
@@ -36,6 +38,9 @@ func TestPaidHeroGate(t *testing.T) {
 		source, wait := strings.CutPrefix(journey, "wait-")
 		mode, fallback := strings.CutPrefix(source, "fallback-")
 		for _, money := range []int{0, 110000} {
+			if money == 0 && strings.Contains(guard, "paired") {
+				continue
+			}
 			t.Run(fmt.Sprintf("%s/%d", scenario, money), func(t *testing.T) {
 				w, _, g := setup(t)
 				w.Do(func() {
@@ -462,6 +467,10 @@ func TestPaidHeroGate(t *testing.T) {
 							if (guard != "" || mode == "full") && sec-gate >= 2 {
 								if activity != "" || mode == "full" && w.aiActors.activeScriptTrials != 6 || e.eventNow(63) || r.intent.heroRescue != nil || guard == "pets" && e.pets.freeCount() != 0 {
 									t.Error("bypassed rescue guard")
+									return
+								}
+								if strings.HasPrefix(guard, "retry") {
+									checkHeroWaitRetry(t, w, e, now, sec, bid, guard, initial, originalPet)
 								}
 								return
 							}
@@ -538,5 +547,146 @@ func TestPaidHeroGate(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Continue from a paid gate followed by a full-roster recall. Do not reset
+// the wallet, selection, location or fare deadline between the two trips.
+func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec int, bid residentBid, mode string, initial int, originalPet func() bool) {
+	t.Helper()
+	r := e.aiActor.resident
+	held := strings.HasSuffix(mode, "held")
+	if sec != 126 || e.floor != w.elderPos(e).Floor {
+		t.Error("expected the first full-roster recall")
+		return
+	}
+	if !held {
+		w.aiActors.activeScriptTrials--
+	}
+	deadline := r.nativeRouteFees[heroEntryFareKey]
+	low := initial-7500 < 7500
+	reserve := w.residentProtectedGold(e)
+	purchases, transfers, gates, starts := 0, 0, 0, 0
+	for sec++; sec <= 2000; sec++ {
+		*now = now.Add(time.Second)
+		old, run, cash, floor := r.intent, r.script, e.char.Gold, e.floor
+		n := w.residentQuestFeatherCount(e, "feather:1000")
+		e.stepTokens = 2
+		if sec == 1560 && strings.Contains(mode, "paired") {
+			// Only change which dispatcher handles the second checkout.
+			e.aiActor.nextStep = now.Add(residentStepGap)
+			e.aiActor.pacedStep = e.aiActor.nextStep
+			if !w.dispatchResidentWaitActivity(e, bid, *now) {
+				t.Error("paired dispatch failed")
+				return
+			}
+			w.observeResidentWorkLedger(e)
+		} else {
+			w.stepAIActors(*now, true, false, false)
+		}
+		if !originalPet() || !w.hasItem(e, 2414) || e.char.Gold < reserve || w.aiActors.activeScriptTrials > 6 {
+			t.Error("protected asset or slot limit violated")
+			return
+		}
+		fare := r.nativeRouteFees[heroEntryFareKey]
+		if w.residentQuestFeatherCount(e, "feather:1000") > n {
+			purchases++
+			if now.Before(deadline) || cash-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) {
+				t.Error("premature or mispriced purchase")
+				return
+			}
+			deadline = fare
+		}
+		if proof := old.heroRescue; proof != nil && !proof.landed && e.floor == 1000 && old.Ranking != r.intent.Ranking {
+			transfers++
+			t.Logf("reselection t=%d remaining=%s same=%t receipt=%t", sec, old.Until.Sub(*now), residentSelectedBid(old).Quest == bid.Quest, r.intent.heroRescue == proof)
+			i := r.intent
+			if i.heroRescue != proof || !proof.fare.Equal(deadline) || !fare.Equal(deadline) || i.heroFeather != nil || i.heroFallback != nil || i.heroDeparture != nil || i.heroReload != nil || i.heroGate || w.heroDepartureCheckpoint(e, i, fare) != nil {
+				t.Error("reselection must carry only the consumed ticket proof")
+			}
+		}
+		if floor == 1000 && e.floor == 500 {
+			gates++
+		}
+		if r.script != nil && r.script != run && r.script.activityID == heroIslandRescuePlan {
+			starts++
+		}
+		if e.eventNow(63) || (floor == 500 && e.floor == w.elderPos(e).Floor) || low && sec >= 1812 {
+			break
+		}
+	}
+	t.Logf("retry t=%d cash=%d reserve=%d purchases=%d transfers=%d gates=%d starts=%d accepted=%t", sec, e.char.Gold, reserve, purchases, transfers, gates, starts, e.eventNow(63))
+	if low {
+		if purchases != 0 || gates != 0 || starts != 0 || !deadline.Equal(r.nativeRouteFees[heroEntryFareKey]) {
+			t.Error("short wallet retried paid entry")
+		}
+		return
+	}
+	if purchases != 1 || transfers != 1 || gates != 1 || e.char.Gold != initial-15000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.heroRescue != nil {
+		t.Error("expected exactly one new paid trip and a spent receipt")
+	}
+	if held {
+		if starts != 0 || e.eventNow(63) || e.floor != w.elderPos(e).Floor {
+			t.Error("full roster bypassed")
+		}
+	} else if starts != 1 || !e.eventNow(63) {
+		t.Error("free rescue did not reach acceptance exactly once")
+	}
+}
+
+func TestHeroWaitReceipt(t *testing.T) {
+	now := time.Unix(saEra+3700, 0)
+	fare := now.Add(15 * time.Minute)
+	entry := residentBid{Goal: "quest", Quest: "hero-island-entry", Script: residentHeroIslandEntryScript.ID}
+	for _, mode := range []string{"primary", "fallback", "cancel", "oldQuest", "oldScript", "changedGoal", "changedQuest", "changedScript", "expiredIntent", "expiredFare", "stale", "landed", "offRoute", "cooldownOnly", "reload", "departure", "unspent", "staleRanking"} {
+		t.Run(mode, func(t *testing.T) {
+			proof := &residentHeroRescue{fare: fare}
+			bid, floor, deadline := entry, 1000, fare
+			i := residentIntent{Goal: entry.Goal, Ranking: &[13]residentBid{entry}, Until: now.Add(20 * time.Minute), heroRescue: proof}
+			switch mode {
+			case "fallback", "staleRanking":
+				i.heroFallback = &residentHeroFallback{goal: i.Goal, ranking: i.Ranking, until: fare}
+				if mode == "staleRanking" {
+					i.Ranking = &[13]residentBid{entry}
+				}
+			case "cancel":
+				i.Ranking = nil
+			case "oldQuest":
+				i.Ranking[0].Quest = heroIslandRescuePlan
+			case "oldScript":
+				i.Ranking[0].Script = ""
+			case "changedGoal":
+				bid.Goal = "train"
+			case "changedQuest":
+				bid.Quest = heroIslandRescuePlan
+			case "changedScript":
+				bid.Script = ""
+			case "expiredIntent":
+				i.Until = now
+			case "expiredFare":
+				proof.fare, deadline = now, now
+			case "stale":
+				deadline = fare.Add(time.Second)
+			case "landed":
+				proof.landed = true
+			case "offRoute":
+				floor = 500
+			case "cooldownOnly":
+				i.heroRescue = nil
+			case "reload":
+				i.heroReload = &fare
+			case "departure":
+				i.heroDeparture = &residentHeroDeparture{}
+			case "unspent":
+				i.heroFeather = &Item{}
+			}
+			var want *residentHeroRescue
+			if mode == "primary" || mode == "fallback" {
+				want = proof
+			}
+			if got := i.heroRescueForWait(bid, floor, now, deadline); got != want {
+				t.Errorf("carried=%t want=%t", got != nil, want != nil)
+			}
+		})
 	}
 }

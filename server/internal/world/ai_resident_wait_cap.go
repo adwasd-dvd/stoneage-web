@@ -613,12 +613,29 @@ func (w *World) tryResidentWaitAlternative(e *entity, c *residentWaitCap, now ti
 	return false
 }
 
-// A wait alternative acts before it becomes the selected intent. Carry only
-// the receipt minted by this call into its new ranking. The old intent, a
-// walk to the counter and a held ticket cannot authorize a free gate retry.
+// A timeout can reselect the same walk between using the feather and
+// entering the gate. Only the one-shot, non-spending rescue check follows
+// that walk. A new ranking cannot extend the original fare deadline.
+func (i residentIntent) heroRescueForWait(bid residentBid, floor int, now, fare time.Time) *residentHeroRescue {
+	proof := i.heroRescue
+	if proof == nil || proof.landed || floor != 1000 || !proof.fare.Equal(fare) || !now.Before(fare) || !now.Before(i.Until) ||
+		i.heroFeather != nil || i.heroDeparture != nil || i.heroReload != nil || !i.paidHeroWalk(fare) {
+		return nil
+	}
+	old := residentSelectedBid(i)
+	if bid.Goal != "quest" || bid.Quest != "hero-island-entry" || bid.Script != residentHeroIslandEntryScript.ID ||
+		old.Goal != bid.Goal || old.Quest != bid.Quest || old.Script != bid.Script {
+		return nil
+	}
+	return proof
+}
+
+// A wait alternative acts before it becomes the selected intent. Only
+// a purchase made by this call can bind a ticket to the new ranking.
 func (w *World) dispatchResidentWaitActivity(e *entity, bid residentBid, now time.Time) bool {
 	r := e.aiActor.resident
 	previous := r.intent.heroFallback
+	rescue := r.intent.heroRescue
 	if !w.runResidentFallback(e, bid) {
 		return false
 	}
@@ -629,6 +646,8 @@ func (w *World) dispatchResidentWaitActivity(e *entity, bid residentBid, now tim
 		paid.heroFeather != nil && paid.paidHeroWalk(r.nativeRouteFees[heroEntryFareKey]) {
 		r.intent.heroFeather = paid.heroFeather
 		r.intent.heroFallback = &residentHeroFallback{ranking: r.intent.Ranking, goal: bid.Goal, until: receipt.until}
+	} else if rescue != nil && paid.heroRescue == rescue {
+		r.intent.heroRescue = paid.heroRescueForWait(bid, e.floor, now, r.nativeRouteFees[heroEntryFareKey])
 	}
 	return true
 }
