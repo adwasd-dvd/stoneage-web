@@ -20,6 +20,10 @@ var clientAssistHelpJS []byte
 var clientAssistCSS []byte
 
 func patchFieldAssist(main, battle, smart []byte) ([]byte, []byte, []byte) {
+	modal := "  drawModal();"
+	if bytes.Contains(main, []byte("  ui.drawModalLayer(drawModal);")) {
+		modal = "  ui.drawModalLayer(drawModal);"
+	}
 	updatedMain := replaceClientScript(main,
 		`const params = new URLSearchParams(location.search);`, `import { FieldAssist } from "./assist.js";
 import { AiWindow } from "./aisetting.js";
@@ -142,8 +146,7 @@ let screen         = { frame() {} };`,
 		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!protectPoint && !assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
 		`    // 地上的东西：滑鼠停着`, `    assist.tick(now);
     // 地上的东西：滑鼠停着`,
-		`  drawModal();
-  // 开关窗口`, `  drawModal();
+		modal+"\n  // 开关窗口", modal+`
   assist.tickBattleLog(now);
   assist.visible(!!field?.self && !!selfStatus && (screen instanceof FieldScreen || !!battle), !!modal);
   // 开关窗口`)

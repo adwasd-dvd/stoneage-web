@@ -168,6 +168,35 @@ export class Renderer {
     this.present();
   }
 
+  private dragCache?: { quad: Quad; palette: string; canvas: HTMLCanvasElement };
+
+  // 组帧时借用即将清空的场景缓冲，按当前调色板取出手持图标。移动鼠标不重复读回。
+  dragIcon(q: Quad): HTMLCanvasElement {
+    const { tex, u, v, w, h } = q;
+    const palette = tex.indexed ? `${this.paletteA}/${this.paletteB}/${this.paletteMix}` : "";
+    const cache = this.dragCache, prev = cache?.quad;
+    if (cache && prev && prev.tex === tex && prev.u === u && prev.v === v &&
+        prev.w === w && prev.h === h && cache.palette === palette) return cache.canvas;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d")!, pixels = ctx.createImageData(w, h);
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND); // 保留直通 alpha，交给 2D 画布混合
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    // readPixels 从底行开始读，反转纵轴让图标顶行落在缓冲底行。
+    this.drawScene([{ ...q, x: 0, y: -h }], w, -h);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pixels.data.buffer));
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    ctx.putImageData(pixels, 0, 0);
+    this.dragCache = { quad: q, palette, canvas };
+    return canvas;
+  }
+
   /** 离屏场景放大到画布（画布大小由 main.ts 的 fitView 跟着显示大小设定） */
   private present() {
     const gl = this.gl;

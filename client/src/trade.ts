@@ -96,8 +96,12 @@ export class TradeWindow {
     if (!this.open) return;
     const ui = this.host.ui, x = this.x, y = this.y, mx = x + W / 2, my = y + H / 2;
     ui.hitBox(x, y, x + W, y + H, "trade-wnd", false);
-    rects.push([x, y, x + W, y + H]);
+    // 456 是布局和点击范围。图集 26328 的底图更短，下方仍能看见聊天。
+    const first = ui.quads.length;
     ui.image(CG.WND, mx, my - 20);
+    const bg = ui.quads[first];
+    if (bg) rects.push([bg.x, bg.y, bg.x + bg.w, bg.y + bg.h]);
+    else rects.push([x, y, x + W, y + H]); // 底图未载入时先保护窗口内的文字
     ui.text(x + 5, y + 6, this.partner, FONT.PURPLE);
     ui.text(x + 5, y + 193, "我", FONT.PURPLE);
     this.list(this.theirs, 0, y + 40);
