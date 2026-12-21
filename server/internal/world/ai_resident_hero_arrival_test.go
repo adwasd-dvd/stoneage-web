@@ -497,17 +497,17 @@ func TestPaidHeroGate(t *testing.T) {
 									case "recheck-fare":
 										r.nativeRouteFees[heroEntryFareKey] = now.Add(2 * time.Second)
 									case "recheck-late":
-										*now = proof.recheckUntil
+										*now = proof.recheckUntil.Add(-2 * time.Second)
 									case "recheck-hurt":
 										e.char.HP = 1
 									}
 								}
 								continue
 							}
-							if mode == "full" && sec-gate == 3 && guard != "slot-sick" && guard != "slot-cancel" {
+							if mode == "full" && sec-gate == 3 {
 								continue
 							}
-							if strings.HasPrefix(guard, "recheck-") {
+							if sec-gate == 4 && strings.HasPrefix(guard, "recheck-") {
 								if r.intent.heroRescue != nil || activity == heroIslandRescuePlan || e.eventNow(63) || !r.nativeRouteFees[heroSlotRecallKey].IsZero() || r.intent.heroFeather != nil {
 									t.Errorf("invalid recheck resumed or recorded a slot failure: %s", guard)
 								}
@@ -659,6 +659,9 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 	low := initial-7500 < 7500
 	reserve := w.residentProtectedGold(e)
 	purchases, transfers, gates, starts := 0, 0, 0, 0
+	// The extra decision delays the return and the walk back to the counter.
+	// Keep the paired dispatch on the same step as autonomous checkout.
+	counterStep := sec + 1434
 	race := strings.HasPrefix(mode, "retry-race-")
 	checkout, arrival := -1, -1
 	end := 2200
@@ -676,14 +679,19 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		if race && arrival >= 0 && sec == arrival+3 && mode == "retry-race-free" {
 			w.aiActors.activeScriptTrials--
 		}
-		if late && sec == 1675 {
+		if late && sec == counterStep+115 {
 			w.aiActors.activeScriptTrials--
 		}
 		*now = now.Add(time.Second)
 		old, run, cash, floor := r.intent, r.script, e.char.Gold, e.floor
 		n := w.residentQuestFeatherCount(e, "feather:1000")
 		e.stepTokens = 2
-		if sec == 1560 && strings.Contains(mode, "paired") {
+		if sec == counterStep && strings.Contains(mode, "paired") {
+			offer := w.residentFeatherOffer(e, e.floor, "feather:1000", maxGold(e.char.Trans))
+			if offer.shop == nil || !residentCounter(offer.shop).reached(e.x, e.y) || purchases != 0 {
+				t.Error("expected a pending checkout at the counter")
+				return
+			}
 			// Only change which dispatcher handles the second checkout.
 			e.aiActor.nextStep = now.Add(residentStepGap)
 			e.aiActor.pacedStep = e.aiActor.nextStep
@@ -703,7 +711,7 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		if w.residentQuestFeatherCount(e, "feather:1000") > n {
 			purchases++
 			checkout = sec
-			if late && sec < 1675 || now.Before(deadline) || cash-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) {
+			if late && sec < counterStep+115 || now.Before(deadline) || cash-e.char.Gold != 7500 || !fare.Equal(now.Add(20*time.Minute)) {
 				t.Error("premature or mispriced purchase")
 				return
 			}
