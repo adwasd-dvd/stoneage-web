@@ -14,12 +14,15 @@ window.startDrop = () => {
   const bag = new FieldScreen().menus.items;
   bag.open = true;
   bag.inv.items = [{ slot: 9, image: 25151, name: "拼图", memo: "" }];
-  screen = { frame() { bag.frame(ui.mapLayer.rects); } };
+  app.go({ frame() { bag.frame(ui.mapLayer.rects); } });
   window.drop = { sent, bag, get modal() { return modal?.text; } };
 };`;
 
 (async () => {
   const assets = process.argv[2];
+  // Optional capture of the compatibility handler's / and /dist/* responses.
+  // Keep the real versioned imports, so a split Ui singleton breaks this test.
+  const capture = process.env.STONEAGE_OVERLAY_CAPTURE;
   const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
@@ -32,6 +35,11 @@ window.startDrop = () => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
       const file = url.pathname.slice(1);
+      if (capture && !file) return route.fulfill({ contentType: "text/html",
+        path: join(capture, "index.html") });
+      if (capture && /^dist\/[\w.-]+\.(js|css)$/.test(file)) return route.fulfill({
+        contentType: file.endsWith(".js") ? "text/javascript" : "text/css",
+        body: readFileSync(join(capture, file), "utf8") + (file === "dist/main.js" ? fixture : "") });
       if (!file) return route.fulfill({ contentType: "text/html", body:
         readFileSync(join(__dirname, "../index.html"), "utf8").replace(/dist\/main\.js[^"]*/, "main.ts") });
       if (/^[\w.-]+\.ts$/.test(file)) return route.fulfill({ contentType: "text/javascript",
@@ -53,6 +61,8 @@ window.startDrop = () => {
     await page.evaluate(() => window.startDrop());
     for (const choice of ["no", "yes"]) {
       await page.waitForFunction(() => sa.ui.hits.some(h => h.id === "inv-9") && !sa.assets.pending);
+      // The second pick must not count as a double-click (use/equip).
+      if (choice === "yes") await page.waitForFunction(() => performance.now() - drop.bag.lastClick.at >= 400);
       await page.mouse.click(...await page.evaluate(() => drop.bag.slotPos(9)));
       await page.waitForFunction(() => drop.bag.held === 9);
       await page.mouse.move(380, 290);
@@ -72,6 +82,7 @@ window.startDrop = () => {
       }, id);
       await page.mouse.click(...center);
       await page.waitForFunction(() => !drop.modal && !sa.ui.hits.some(h => h.id === "modal-block"));
+      assert.ok(await page.evaluate(() => !sa.ui.drag && drop.bag.held === -1));
       assert.deepEqual(await page.evaluate(() => drop.sent), choice === "yes" ? [{ t: "ItemDrop", slot: 9 }] : []);
     }
     assert.deepEqual(errors, []);
