@@ -968,13 +968,131 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 	}
 }
 
-// Start off the ordinary Namida path, at the tiger anchor. Exercise the
+func prepareTigerTraining(w *World, e *entity) {
+	e.char.Sprite, e.char.Level, e.char.Gold = 100015, 60, 1000
+	e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[2422])
+	spare := w.petAt(e, 1)
+	spare.Level = 50
+	spare.HP = w.petMaxHP(spare)
+}
+
+// Follow the reef training cursor from the cave landing, keeping the normal
+// opportunity cooldown. Suppress random battles to isolate the route itself.
+func TestResidentTigerReefWalk(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		p, e := readyCaptureResident(t, w, true)
+		spot, _, ok := w.playerCaptureDestination("capture:192")
+		route := residentNativeRouteByID("jaruga-namida-reef-training")
+		if !ok || spot.area != 147 || route == nil {
+			t.Error("missing tiger or reef route")
+			return
+		}
+		i := slices.IndexFunc(route.Steps, func(s activities.NativeRouteStep) bool {
+			return s.Action == activities.RouteWarp && s.To == spot.floor
+		})
+		if i < 0 {
+			t.Error("no cave exit")
+			return
+		}
+		exit := route.Steps[i]
+		warp, ok := game.WarpAt(exit.Floor, exit.At[0], exit.At[1])
+		if !ok || warp.ToFloor != spot.floor {
+			t.Error("incorrect cave exit")
+			return
+		}
+		w.warpTo(e, spot.floor, warp.ToX, warp.ToY)
+		prepareTigerTraining(w, e)
+		w.Rules.EncounterRate, e.noenemy = 1, 1
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		r := p.resident
+		r.intent = residentIntent{Goal: "train", Until: now.Add(4 * time.Minute)}
+		w.startResidentNativeRoute(e, route, i+1)
+		area := game.Battle.AreaAt(spot.floor, spot.x, spot.y)
+		if area == nil || area.Index != spot.area || e.x != warp.ToX || e.y != warp.ToY {
+			t.Error("missing tiger area or incorrect landing")
+			return
+		}
+		nearest, checks := 10000, 0
+		for tick := 0; tick < 2000 && e.floor == spot.floor; tick++ {
+			// Dynamic offers can target the near edge, not just the fixed
+			// destination. Bound the distance to every tile in the rectangle.
+			dx := abs(e.x - clamp(e.x, area.X1, area.X2))
+			dy := abs(e.y - clamp(e.y, area.Y1, area.Y2))
+			nearest = min(nearest, max(dx, dy))
+			prev := r.nextCaptureOpportunity
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+			if r.nextCaptureOpportunity.After(prev) {
+				checks++
+			}
+			if r.nativeRouteID != route.ID || r.nativeRouteFailures != 0 || r.nativeRouteCaptureStop || r.script != nil || e.fight != nil {
+				t.Errorf("diverted step=%d at (%d,%d) checks=%d nearest=%d goal=%s", r.nativeRouteStep, e.x, e.y, checks, nearest, p.goal)
+				return
+			}
+		}
+		t.Logf("reef floor=%d step=%d checks=%d nearest=%d goal=%s", e.floor, r.nativeRouteStep, checks, nearest, p.goal)
+		if nearest <= 24 {
+			t.Error("entered the 24-tile detour range of the tiger area")
+		}
+		if e.floor != 817 || checks < 2 {
+			t.Error("incomplete reef approach")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during reef walk")
+	}
+}
+
+// Start off the ordinary Namida path, at or near the tiger anchor. Exercise the
 // opportunity and handback separately from reaching this area naturally.
 func TestResidentTigerRouteStop(t *testing.T) {
 	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false, "forced") })
 	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true, "forced") })
 	t.Run("timed", func(t *testing.T) { checkTigerRouteStop(t, true, "timed") })
 	t.Run("caught", func(t *testing.T) { checkTigerRouteStop(t, true, "caught") })
+	t.Run("edge", func(t *testing.T) { checkTigerRouteStop(t, true, "edge") })
+	t.Run("native", func(t *testing.T) { checkTigerRouteStop(t, true, "native") })
+}
+
+// Select a reproducible encounter without charging search time to the stop.
+func startTigerEncounter(t *testing.T, w *World, e *entity, area *data.EncountArea, native bool) *battle.Fighter {
+	t.Helper()
+	src := rand.NewPCG(192, 147)
+	rng := rand.New(src)
+	for draw := 1; draw <= 1000; draw++ {
+		before := *src
+		group := battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e))
+		for i, spec := range group {
+			if spec.Temp.TempNo != 192 || spec.Level != 1 {
+				continue
+			}
+			if !native {
+				// Isolate handback from damage rolls in the one-HP control.
+				tiger := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+				tiger.HP = 1
+				w.startBattleEncounter(e, []*battle.Fighter{tiger}, nil, nil, area)
+				return tiger
+			}
+			// Replay the same draw through normal encounter creation.
+			w.rnd = rand.New(&before)
+			w.startBattle(e, area)
+			if e.fight == nil {
+				return nil
+			}
+			tiger := e.fight.room.b.F[battle.EnemySlot(i)]
+			if tiger == nil || tiger.Seed == nil || tiger.Seed.TempNo != 192 || tiger.Level != 1 || tiger.HP != tiger.MaxHP || tiger.HP <= 1 {
+				t.Errorf("unexpected native target at draw %d slot %d", draw, i)
+				return nil
+			}
+			t.Logf("draw=%d group=%d hp=%d", draw, len(group), tiger.HP)
+			return tiger
+		}
+	}
+	return nil
 }
 
 func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
@@ -987,14 +1105,34 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 			t.Error("missing tiger or training route")
 			return
 		}
-		w.warpTo(e, spot.floor, spot.x, spot.y)
-		e.char.Sprite, e.char.Level = 100015, 60
-		e.char.Gold = 1000
-		e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[2422])
-		spare := w.petAt(e, 1)
-		spare.Level = 50
-		spare.HP = w.petMaxHP(spare)
-		e.noenemy = 1
+		x0, y0 := spot.x, spot.y
+		window := 75 * time.Second
+		if finish == "edge" {
+			// Start on walkable ground just east of area 147. The resident
+			// chooses its own anchor and walks with ordinary encounters enabled.
+			x0 = 361
+			for y0 >= 667 && !w.aiWalkable(spot.floor, x0, y0) {
+				y0--
+			}
+			area := w.game.Battle.AreaAt(spot.floor, x0, y0)
+			if y0 < 667 || area == nil || area.Index != 148 {
+				t.Error("missing walkable approach in area 148")
+				return
+			}
+			window = 2 * time.Minute
+		}
+		w.warpTo(e, spot.floor, x0, y0)
+		prepareTigerTraining(w, e)
+		if finish == "edge" {
+			w.Rules.EncounterRate = 1
+			e.noenemy = 0
+			if e.x != x0 || e.y != y0 || e.fight != nil {
+				t.Error("unexpected edge placement")
+				return
+			}
+		} else {
+			e.noenemy = 1
+		}
 		r := p.resident
 		r.intent = residentIntent{Goal: "train", Until: w.now().Add(4 * time.Minute)}
 		i := slices.IndexFunc(route.Steps, func(s activities.NativeRouteStep) bool {
@@ -1010,12 +1148,13 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 		w.now = func() time.Time { return now }
 		w.startResidentNativeRoute(e, route, i)
 		at, name := w.residentBabyHuntOffer(e, 1)
-		if name != target || at.x != spot.x || at.y != spot.y || !w.tryResidentCaptureOpportunity(e) || r.script == nil || !r.nativeRouteCaptureStop {
+		area := w.game.Battle.AreaAt(e.floor, at.x, at.y)
+		if name != target || area == nil || area.Index != spot.area || (finish != "edge" && (at.x != spot.x || at.y != spot.y)) || !w.tryResidentCaptureOpportunity(e) || r.script == nil || !r.nativeRouteCaptureStop {
 			t.Errorf("missing tiger stop: offer=%q at=%v ready=%v goal=%q", name, at, w.residentCaptureTripReady(e, at), p.goal)
 			return
 		}
 		run := r.script
-		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining != 75*time.Second {
+		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining != window {
 			t.Errorf("unexpected hunt %q at %v for %v", run.catchNames, run.huntAnchor, remaining)
 			return
 		}
@@ -1023,30 +1162,39 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 		var captured *Pet
 		slot := e.pets.free()
 		switch finish {
-		case "caught":
-			// Isolate the handback from search time and damage rolls. Use the
-			// first native level-one tiger from the area, alone at one HP.
+		case "edge":
+			entered := false
+			for now.Before(deadline) && r.script == run && r.nativeRouteID == route.ID && r.nativeRouteStep == i {
+				local := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+				inside := e.floor == spot.floor && local != nil && local.Index == spot.area
+				if inside && !entered {
+					entered = true
+					t.Logf("edge (%d,%d) entered 147 at (%d,%d) remaining=%v", x0, y0, e.x, e.y, deadline.Sub(now))
+				}
+				if ft := e.fight; ft != nil {
+					if !inside || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil {
+						t.Errorf("unexpected battle at (%d,%d)", e.x, e.y)
+					}
+					t.Logf("edge battle (%d,%d) remaining=%v", e.x, e.y, deadline.Sub(now))
+					return
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+			}
+			t.Errorf("no wild battle during detour entered=%t goal=%s", entered, p.goal)
+			return
+		case "caught", "native":
 			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area == nil || area.Index != 147 {
 				t.Error("missing native tiger area")
 				return
 			}
-			rng := rand.New(rand.NewPCG(192, 147))
-			var tiger *battle.Fighter
-			for draw := 0; draw < 1000 && tiger == nil; draw++ {
-				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
-					if spec.Temp.TempNo == 192 && spec.Level == 1 {
-						tiger = battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
-						break
-					}
-				}
-			}
+			tiger := startTigerEncounter(t, w, e, area, finish == "native")
 			if tiger == nil {
-				t.Error("no level-one tiger")
+				t.Error("missing level-one tiger encounter")
 				return
 			}
-			tiger.HP = 1
-			w.startBattleEncounter(e, []*battle.Fighter{tiger}, nil, nil, area)
 			for turn := 0; turn < 5 && e.fight != nil; turn++ {
 				now = now.Add(time.Second)
 				w.aiBattleCommands(e)
@@ -1133,5 +1281,87 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
+	}
+}
+
+// Start inside the earth cave at the guard's arrival tile. This checks the
+// ordinary return warp, independently of choosing or entering the cave.
+func TestResidentTigerEarthExit(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		p, e := readyCaptureResident(t, w, true)
+		prepareTigerTraining(w, e)
+		e.char.Level = 65
+		e.setEventDone(4)
+		e.noenemy = 1
+		w.Rules.EncounterRate = 1
+		w.warpTo(e, 21001, 4, 3)
+		plan, ok := playerAssistPlan(playerQuestPrefix + "ruri-cave")
+		if !ok {
+			t.Error("missing Ruri plan")
+			return
+		}
+		e.setEventNow(39)
+		w.addItem(e.inv, w.newItem(game.Items[2698]))
+		w.addItem(e.inv, w.newItem(game.Items[2699]))
+		step, ok := w.nativeActivityStep(e, plan)
+		if !ok || step.Blocked != "" || step.Target.Action != "walk" || step.Target.To != 21002 {
+			t.Errorf("unexpected Ruri step ok=%v blocked=%q target=%+v", ok, step.Blocked, step.Target)
+			return
+		}
+
+		// The quest goes deeper. Take the reverse warp as a control only.
+		exit := aiWaypoint{x: 4, y: 3, exitFloor: 200}
+		for i := 0; i < 4 && e.floor == 21001; i++ {
+			e.stepTokens = StepBurst
+			w.walkAIResidentWithWarp(e, exit, nil)
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if e.floor != 200 || e.x != 359 || e.y != 671 || area == nil || area.Index != 147 {
+			t.Errorf("unexpected landing %d (%d,%d)", e.floor, e.x, e.y)
+			return
+		}
+		at, name := w.residentBabyHuntOffer(e, 1)
+		stay := w.residentCaptureStopDuration(e, at)
+		if name != "贝鲁伊卡" || stay != 75*time.Second {
+			t.Errorf("exit offer %q at %v for %v", name, at, stay)
+			return
+		}
+		r := p.resident
+		r.intent = residentIntent{Goal: "quest", Until: w.now().Add(4 * time.Minute)}
+		// A quest bypasses the opportunity check before consuming its cooldown.
+		before := r.nextCaptureOpportunity
+		if w.tryResidentCaptureOpportunity(e) || r.script != nil || r.sharedAssist != nil ||
+			r.nativeRouteCaptureStop || !r.nextCaptureOpportunity.Equal(before) {
+			t.Error("capture interrupted quest intent or consumed its cooldown")
+			return
+		}
+
+		// Change only the intent. The unfinished quest still competes with
+		// capture even when training allows an opportunity check.
+		r.intent.Goal = "train"
+		if r.nativeRouteID != "" || !w.residentCaptureScriptReady(e) {
+			t.Error("expected an off-route resident ready to consider capture")
+			return
+		}
+		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+		if ranking[0].Quest != "ruri-cave" || ranking[1].Script != residentCaptureScript.ID {
+			t.Errorf("unexpected top bids: %s/%s then %s/%s", ranking[0].Quest, ranking[0].Script, ranking[1].Quest, ranking[1].Script)
+			return
+		}
+		// Check the current lineup separately. Ranking should stop the
+		// attempt before it can try reserves or defer the hunt.
+		if w.residentCaptureTripReady(e, at) || r.deferredHunt != nil {
+			t.Error("expected an underpowered lineup with no deferred hunt")
+			return
+		}
+		now := w.now()
+		if w.tryResidentCaptureOpportunity(e) || !r.nextCaptureOpportunity.After(now) ||
+			r.script != nil || r.sharedAssist != nil || r.nativeRouteCaptureStop || r.deferredHunt != nil {
+			t.Error("expected only a capture opportunity cooldown while Ruri ranks first")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during earth cave exit")
 	}
 }
