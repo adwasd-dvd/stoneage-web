@@ -966,6 +966,10 @@ func checkFundedHeroTakeoff(t *testing.T, w *World, e *entity, now *time.Time, g
 	w.stepAIResident(e)
 	w.observeResidentWorkLedger(e)
 	want := guard == "exact" || guard == "cross" || guard == "inside"
+	if r.intent.heroTakeoff != nil {
+		t.Error("kept the one-turn takeoff after a decision")
+		return
+	}
 	if e.char.Gold != before || !r.nativeRouteFees[heroEntryFareKey].Equal(fare) || !originalPet() || !w.hasItem(e, 2414) {
 		t.Errorf("unexpected debit=%d cooldown=%t pet=%t shell=%t", before-e.char.Gold, r.nativeRouteFees[heroEntryFareKey].Equal(fare), originalPet(), w.hasItem(e, 2414))
 		return
@@ -992,5 +996,4 @@ func checkFundedHeroTakeoff(t *testing.T, w *World, e *entity, now *time.Time, g
 	if !e.eventNow(63) || e.char.Gold != before || w.aiActors.workLedgerStats.Resumed != 1 || !originalPet() || !w.hasItem(e, 2414) {
 		t.Errorf("accepted=%t cash=%d resumed=%d", e.eventNow(63), e.char.Gold, w.aiActors.workLedgerStats.Resumed)
 	}
-
 }
