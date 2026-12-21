@@ -55,6 +55,10 @@ type aiActorProfile struct {
 	lingerUntil        time.Time // a released sparring resident waits for its human until then
 	modelCalls         [3]time.Time
 	resident           *aiResident
+	angelHandoff       bool
+	angelJourney       bool
+	angelCombat        residentAngelCombat
+	nextAngelHandoff   time.Time
 	history            []aiActorMilestone
 	lastStateLine      aiStateLine // transient, never copied into the save
 }
@@ -874,6 +878,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	if !w.resumeTrio(e) {
 		w.maintainAIActorMount(e)
 	}
+	w.resumeResidentAngelMission(e)
 	w.saveAIActor(e)
 	return e
 }
@@ -1289,6 +1294,10 @@ func (w *World) aiBattleCommands(e *entity) {
 	incoming, canFinish, petReliable := 0, false, false
 	withdrawFromTraining := false
 	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
+	var fangHunter *entity
+	if adaptivePvE {
+		fangHunter = residentEarthFangHunter(ft.room)
+	}
 	supportingResidentPair := p.owner != nil && w.aiActors.adaptiveTraining && !ft.room.pvp &&
 		residentSupportTrainingPeer(p.owner) == e && p.owner.fight != nil && p.owner.fight.room == ft.room
 	pairWithdraws := supportingResidentPair && w.residentSupportPairNeedsWithdrawal(p.owner, p.owner.fight) ||
@@ -1310,7 +1319,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		if e.assistTask != nil && e.assistTask.ranch != nil {
 			baby = w.ranchEnemy(e)
-		} else if !deferOptionalCapture && (run == nil || run.arrival == nil) {
+		} else if !deferOptionalCapture && fangHunter == nil && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 && p.resident.marlon == nil && p.resident.doctorFirst == nil {
 				backup = guardian
@@ -1341,7 +1350,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	sharedAttack := false
-	if !ft.room.pvp && protected < 0 {
+	if fangHunter != nil {
+		focus := residentEarthFangTarget(ft, fangHunter)
+		canFinish = canFinish && target == focus
+		target = focus
+	} else if !ft.room.pvp && protected < 0 {
 		if focus := ft.b.AutoAttackTarget(player.Side()); focus >= 0 {
 			target = focus
 			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
@@ -1369,6 +1382,12 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			}
 		}
+	}
+	if adaptivePvE && p.angelCombat == angelFangHunt && ft.b.Turn == 0 && !ft.room.help &&
+		incoming*3 >= player.HP*2 && !canFinish && !w.residentEscapesWildEncounter(e, ft) &&
+		slices.ContainsFunc(ft.b.F[:], earthFangEnemyInBattle) &&
+		w.setBattleHelp(e, true) {
+		w.recordAIProfile(p, "战斗求援", "地龙蜥遭遇的攻势太强，已开启原生求援")
 	}
 	defend := p.owner != nil && p.tactic == "defend"
 	tiger := -1
@@ -1470,14 +1489,14 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if aid := w.shinzoPairAid(e, player); aid != nil && adaptivePvE && protected < 0 && !canFinish && !protectGoldBaby && guardian < 0 {
 				command = *aid
-			} else if aid := w.residentBattleAssist(e); aid != nil {
+			} else if aid := w.residentBattleAssist(e, fangHunter); aid != nil {
 				command = *aid
 			} else if w.aiActors.adaptiveTraining && !p.resident.returning && !canFinish &&
 				player.HP*3 < player.MaxHP && petReliable && incoming >= player.HP/2 {
 				command = battle.Command{Kind: battle.Guard, Target: -1}
 			} else if !w.aiActors.adaptiveTraining && p.resident.returning && w.residentShouldRetreat(e, player, 0, false) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if target >= 0 && !p.resident.returning {
+			} else if target >= 0 && !p.resident.returning && fangHunter == nil {
 				if guardian >= 0 && enemies > 1 {
 					command = battle.Command{Kind: battle.Capture, Target: guardian}
 				} else if guardian >= 0 && e.char.Trans == 0 {

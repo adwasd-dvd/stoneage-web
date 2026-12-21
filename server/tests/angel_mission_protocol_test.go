@@ -145,7 +145,7 @@ func TestAngelMissionThroughWebSocket(t *testing.T) {
 			t.Fatalf("incorrect reward dialogue: %v", window)
 		}
 	}
-	m, err := db.FindAngelMission(ctx, hc.ID)
+	m, err := db.FindAngelMission(ctx, store.AngelMissionActor{ID: hc.ID})
 	if err != nil || m.State != store.AngelMissionHeroComplete || !m.AngelClaimed || !m.HeroClaimed {
 		t.Fatalf("WebSocket settlement did not persist both claims: %+v, %v", m, err)
 	}

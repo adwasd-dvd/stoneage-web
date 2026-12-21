@@ -188,6 +188,9 @@ type World struct {
 	katanWalks           map[*activities.Script]bool
 	RecordAIHistory      bool // Record milestones for the running game server.
 
+	residentAngelReady bool
+	residentAngelNext  time.Time
+
 	experienceScripts        map[string]*experienceScript
 	experienceScriptsEnabled bool
 	experienceUsage          experienceScriptUsage

@@ -7,6 +7,7 @@ import (
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 // 交易（char/trade.c lssproto_TD_recv，_TRADESYSTEM2 + _ITEM_PILEFORTRADE）：
@@ -41,6 +42,7 @@ type trade struct {
 	aiPet            *residentPetOffer
 	aiGear           bool
 	aiRecruitmentAid bool
+	angelMission     *store.AngelMission
 }
 
 // side 回传 e 的那一边与对方。
@@ -370,6 +372,7 @@ func (w *World) tradeSwap(t *trade) bool {
 			switch {
 			case t.aiGear && w.persistResidentGearTrade(a, b, invA, invB):
 			case t.aiPet != nil && w.persistResidentPetTrade(t, a, b, invA, invB, &bagA, &bagB):
+			case t.angelMission != nil && w.persistResidentAngelTrade(*t.angelMission, a, b, invA, invB):
 			default:
 				return false
 			}
