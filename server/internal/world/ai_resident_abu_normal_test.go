@@ -98,7 +98,7 @@ func runAbuNormalLeg(t *testing.T, w *World, space int, backup bool, seed int) {
 		return
 	}
 	initial := e.char.Gold
-	var entered, home, back, depart, tries, still, longest, firstFight, swap, firstXP, caveXP, outsideXP, caveBattles, outsideBattles, losses, seq, sales, fees, other, travel, care, unload, full int
+	var entered, home, back, depart, tries, still, longest, firstFight, swap, firstXP, caveXP, outsideXP, caveBattles, outsideBattles, losses, seq, sales, fees, gear, other, travel, care, unload, full int
 	minMeat, minReserve := 4, initial-w.residentProtectedGold(e)
 	if h := e.aiActor.history; len(h) > 0 {
 		seq = h[len(h)-1].Seq
@@ -152,6 +152,8 @@ func runAbuNormalLeg(t *testing.T, w *World, space int, backup bool, seed int) {
 				sales += m.GoldDelta
 			case strings.Contains(m.Text, "治疗"):
 				fees -= m.GoldDelta
+			case floor == r.circuit.gearShopFloor && strings.Contains(m.Text, "购买"):
+				gear -= m.GoldDelta
 			case strings.Contains(m.Text, "羽毛"):
 				travel -= m.GoldDelta
 			default:
@@ -227,8 +229,11 @@ func runAbuNormalLeg(t *testing.T, w *World, space int, backup bool, seed int) {
 			}
 		}
 	}
-	t.Logf("LEG space=%d trial=%t seed=%d fight=%d swap=%d first=%d entered=%d outer=%d inner=%d outerBattles=%d innerBattles=%d retry=%d still=%d full=%d back=%d home=%d saleAt=%d careAt=%d depart=%d lost=%d sales=%d fees=%d other=%d tickets=%d net=%d meat=%d margin=%d", space, backup, seed, firstFight, swap, firstXP, entered, outsideXP, caveXP, outsideBattles, caveBattles, tries, longest, full, back, home, unload, care, depart, losses, sales, fees, other, travel, e.char.Gold-initial, minMeat, minReserve)
-	if initial+sales-fees+other-travel != e.char.Gold || minReserve < 0 || travel != 0 {
+	t.Logf("LEG space=%d trial=%t seed=%d fight=%d swap=%d first=%d entered=%d outer=%d inner=%d outerBattles=%d innerBattles=%d retry=%d still=%d full=%d back=%d home=%d saleAt=%d careAt=%d depart=%d lost=%d sales=%d fees=%d gear=%d other=%d tickets=%d net=%d meat=%d margin=%d", space, backup, seed, firstFight, swap, firstXP, entered, outsideXP, caveXP, outsideBattles, caveBattles, tries, longest, full, back, home, unload, care, depart, losses, sales, fees, gear, other, travel, e.char.Gold-initial, minMeat, minReserve)
+	if swap != 0 || losses != 0 || tries != 0 || entered == 0 || caveBattles == 0 || caveXP <= 0 || home <= entered || unload <= home || care <= home || sales <= 0 {
+		t.Error("did not complete original practice and settlement")
+	}
+	if initial+sales-fees-gear+other-travel != e.char.Gold || minReserve < 0 || travel != 0 {
 		t.Error("funds not protected")
 	}
 }

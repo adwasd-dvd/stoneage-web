@@ -397,6 +397,16 @@ func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *bat
 	if slot < 0 || slot == ft.pet {
 		return nil
 	}
+	// A first-turn baby trial would replace the very pet that qualifies
+	// this outdoor approach to Abu. Keep it only while the offer is valid.
+	if e.floor == fishingOutskirts && r.trainingRoute == &residentDungeons[1] &&
+		r.intent.Goal == "pet" && r.practicePet != nil &&
+		ft.pet == e.pets.Battle && w.petAt(e, ft.pet) == r.practicePet {
+		if active := ft.b.F[ft.slot+5]; active.Alive() && active.HP*4 >= active.MaxHP*3 &&
+			w.residentAbuPetPractice(e).target > 0 {
+			return nil
+		}
+	}
 	ft.swapTo = slot
 	return &battle.Command{Kind: battle.PetSwap, Target: -1, Swap: w.petFighter(e, slot, ft.slot+5)}
 }
