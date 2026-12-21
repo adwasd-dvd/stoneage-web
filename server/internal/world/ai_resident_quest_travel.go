@@ -380,6 +380,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 			return true
 		}
 		good := quote.offer.good
+		// Keep the quote available during selection and travel. Reject only
+		// the actual repeat charge if the lost trip still has no slot.
+		if plan.ID == "hero-island-entry" && good.price > 0 && w.heroEntrySlotBlocked(e) {
+			p.goal = "上次入岛后任务名额已满，等有空位再买羽毛"
+			return false
+		}
 		w.face(e, shop)
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
@@ -401,7 +407,7 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		}
 		if plan.ID == "hero-island-entry" {
 			until := w.now().Add(20 * time.Minute)
-			r.rememberHeroFare(until)
+			r.paidHeroFare(until)
 			selected := residentSelectedBid(r.intent)
 			primary := selected.Goal == "quest" && selected.Quest == plan.ID && selected.Script == residentHeroIslandEntryScript.ID
 			fallback := r.intent.heroFallback

@@ -14,6 +14,7 @@ func TestPaidHeroGate(t *testing.T) {
 	for _, scenario := range []string{
 		"island-open", "island-boundary", "island-wait-boundary", "island-fallback-boundary", "island-wait-full",
 		"island-wait-full:retry", "island-wait-full:retry-held",
+		"island-wait-full:slot-reload", "island-wait-full:slot-cancel", "island-wait-full:slot-sick",
 		"island-wait-full:retry-paired", "island-wait-full:retry-paired-held",
 		"island-wait-boundary:redirect", "island-wait-boundary:expired", "island-wait-boundary:stale",
 		"island-wait-boundary:cooldown", "island-wait-boundary:pets", "island-wait-boundary:complete",
@@ -430,7 +431,10 @@ func TestPaidHeroGate(t *testing.T) {
 									return
 								}
 								switch guard {
-								case "redirect":
+								case "slot-sick":
+									hp, _ := w.maxHPMP(e)
+									e.char.HP = max(1, hp/5)
+								case "redirect", "slot-cancel":
 									w.setResidentIntentRanking(e, "train", "redirect", &[13]residentBid{{Goal: "train"}}, nil)
 								case "expired":
 									r.nativeRouteFees[heroEntryFareKey] = *now
@@ -469,7 +473,41 @@ func TestPaidHeroGate(t *testing.T) {
 									t.Error("bypassed rescue guard")
 									return
 								}
-								if strings.HasPrefix(guard, "retry") {
+								if guard == "slot-reload" {
+									fare, miss := r.nativeRouteFees[heroEntryFareKey], r.nativeRouteFees[heroSlotRecallKey]
+									if !now.Before(fare) || !miss.After(fare) || !restore(now.Add(time.Second)) {
+										t.Error("missing full-roster return")
+										return
+									}
+									if !r.nativeRouteFees[heroEntryFareKey].Equal(fare) || !r.nativeRouteFees[heroSlotRecallKey].Equal(miss) ||
+										!w.heroEntrySlotBlocked(e) || r.heroSlotMiss || r.intent.heroRescue != nil || r.intent.heroFeather != nil || r.intent.heroDeparture != nil || r.intent.heroReload != nil ||
+										!originalPet() || !w.hasItem(e, 2414) || e.char.Gold != initial-7500 {
+										t.Error("reload changed the return evidence, authority or assets")
+										return
+									}
+									blocked := func() bool { return w.holdHeroEntryFare(e, plan, "feather:1000") }
+									w.aiActors.activeScriptTrials = 5
+									*now = fare.Add(-time.Second)
+									if !blocked() {
+										t.Error("slot overrode payment cooldown")
+									}
+									*now = fare
+									if blocked() {
+										t.Error("vacancy at expiry was ignored")
+									}
+									w.aiActors.activeScriptTrials = 6
+									if !w.heroEntrySlotBlocked(e) || blocked() {
+										t.Error("roster check should affect checkout, not the original quote")
+									}
+									*now = miss
+									if w.heroEntrySlotBlocked(e) {
+										t.Error("expired slot evidence blocked entry")
+									}
+								} else if strings.HasPrefix(guard, "slot-") {
+									if !r.nativeRouteFees[heroSlotRecallKey].IsZero() {
+										t.Error("unrelated interruption created a roster hold")
+									}
+								} else if strings.HasPrefix(guard, "retry") {
 									checkHeroWaitRetry(t, w, e, now, sec, bid, guard, initial, originalPet)
 								}
 								return
@@ -620,6 +658,9 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 		}
 	}
 	t.Logf("retry t=%d cash=%d reserve=%d purchases=%d transfers=%d gates=%d starts=%d accepted=%t", sec, e.char.Gold, reserve, purchases, transfers, gates, starts, e.eventNow(63))
+	if held && !low && e.char.Gold != initial-7500 {
+		t.Error("full-roster retry spent money on an alternate route")
+	}
 	if held && (starts != 0 || e.eventNow(63) || !w.heroEntrySlotBlocked(e)) {
 		t.Error("full roster bypassed")
 	}
