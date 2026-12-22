@@ -5775,7 +5775,11 @@ test("STW two panes keep their editors, inactive scripts cannot start and chat s
 test("STW left pane refreshes without reactivating a script after focus moves right", t => {
   const narrow = { matches: false };
   const { assist: a, requests, commands, prompts } = journeyPanel(t, {
-    addEventListener() {}, matchMedia: query => query === "(max-width: 439px), (orientation: landscape) and (max-width: 1199px)" ? narrow : null,
+    addEventListener() {},
+    matchMedia(query) {
+      assert.equal(query, "(max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px)");
+      return narrow;
+    },
   });
   a.togglePanel(true);
   a.selectPage("script");

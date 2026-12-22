@@ -16,9 +16,11 @@
    logical 800×600 coordinates and the stage's input origin stay unchanged. */
 .sa-assist-stage {
   --assist-gap: 6px;
-  --assist-dock-width: 448px;
+  /* STW #102 is about 366 wide at 600 high. Fit 800 + 366 and the gap
+     together; if height limits the canvas, fit 366/600 of that height. */
+  --assist-dock-width: min(48vw, max(190px, min(61dvh, (100vw - var(--assist-gap)) * 366 / 1166)));
   --assist-game-width: min(100dvh * 4 / 3, 100vw - var(--assist-gap) - var(--assist-dock-width));
-  --assist-dock-height: min(100dvh, max(360px, var(--assist-game-width) * .75));
+  --assist-dock-height: calc(var(--assist-game-width) * .75);
   --assist-left: calc((100vw + var(--assist-game-width) + var(--assist-gap) - var(--assist-dock-width)) / 2);
   --assist-top: calc((100dvh - var(--assist-dock-height)) / 2);
 }
@@ -33,9 +35,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   width: var(--assist-dock-width);
   height: var(--assist-dock-height);
   box-sizing: border-box;
-}
-@media (orientation: landscape) and (max-width: 1199px) {
-  .sa-assist-stage { --assist-dock-width: min(48vw, clamp(250px, 35vw, 400px)); }
 }
 @media (orientation: landscape) {
   .sa-assist-stage:not(:has(.sa-assist-panel:not([hidden]), .sa-assist-resume:not([hidden]), .sa-assist-guard:not([hidden]), .sa-assist-settings[open])) {
@@ -254,7 +253,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist { font-size: 14px; }
   .sa-assist :is(button, input, select, textarea) { min-height: 38px; }
 }
-@media (max-width: 439px), (orientation: landscape) and (max-width: 1199px) {
+@media (max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
   .sa-stw-columns { grid-template-columns: minmax(0, 1fr); }
   .sa-stw-columns > [data-side="right"] { border-left: none; }
   .sa-assist-panel[data-side="right"] .sa-stw-body [data-side="left"],
@@ -430,7 +429,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   border-radius: 0;
   box-shadow: inset 1px 1px #dfdfdf, inset -1px -1px #808080, 2px 3px 8px #0005;
   padding: 2px;
-  font: 14px/1.3 "SimSun", "Songti SC", "Noto Serif CJK SC", serif;
+  font: var(--stw-font, 14px)/1.3 "SimSun", "Songti SC", "Noto Serif CJK SC", serif;
   color-scheme: light;
 }
 .sa-assist-panel > .sa-assist-heading, .sa-assist-settings > .sa-assist-heading {
@@ -439,7 +438,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   background: linear-gradient(90deg, #000080, #1084d0);
   font: bold 13px/1.3 Tahoma, sans-serif;
 }
-.sa-assist-heading strong { font-size: 14px; }
+.sa-assist-heading strong { font-size: var(--stw-font, 14px); }
 .sa-assist-heading strong::before {
   content: ""; display: inline-block; vertical-align: -2px;
   width: 14px; height: 14px; margin-right: 5px; border: 1px solid #080942;
@@ -504,6 +503,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-stw-bookmarks option { text-overflow: ellipsis; overflow: hidden; }
 .sa-stw-map-buttons, .sa-stw-shortcuts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; }
 .sa-stw-shortcuts { padding: 3px 2px 2px; border-top: 2px groove #eee; }
+.sa-stw-shortcuts .sa-stw-short { display: none; }
 .sa-stw-body .sa-assist-checks > button { flex: auto; }
 #sa-assist-map > .sa-stw-grid button { padding-inline: 1px; font-size: 13px; }
 .sa-assist-panel > .sa-assist-actions { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 3px; border: 2px groove #eee; align-items: center; }
@@ -514,12 +514,19 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-panel .sa-assist-history li:first-child, .sa-assist-panel .sa-assist-fill, .sa-assist-panel .sa-assist-pending { color: #000080; }
 .sa-assist-panel .sa-assist-contract[data-status=confirmed] summary, .sa-assist-panel .sa-assist-gaps li[data-buyable=true] em { color: #07551d; }
 .sa-assist-panel .sa-assist-contract[data-status=pending] summary { color: #753602; }
-@media (max-width: 439px), (orientation: landscape) and (max-width: 1199px) {
+@media (max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
   .sa-stw-columns > [data-side=right] { border: none; }
   .sa-stw-nav { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .sa-stw-nav [data-side=right] { border-left: 2px groove #eee; }
-  .sa-assist-panel[data-side=left] .sa-stw-nav [data-side=left],
-  .sa-assist-panel[data-side=right] .sa-stw-nav [data-side=right] { background: #eceae6; }
+  /* A single visible page has one active tab. Reserve all six labels' width
+     for text instead of showing the two desktop radio groups. */
+  .sa-assist .sa-stw-nav .sa-assist-tabs { padding-inline: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { white-space: nowrap; min-width: 0; font-size: 13px; }
+  .sa-stw-nav button::before { display: none; }
+  .sa-assist-panel[data-side=left] .sa-stw-nav [data-side=left] button[aria-pressed=true],
+  .sa-assist-panel[data-side=right] .sa-stw-nav [data-side=right] button[aria-pressed=true] {
+    background: #000080; color: white; box-shadow: inset 1px 1px #333;
+  }
 }
 @media (pointer: coarse) {
   .sa-assist .sa-assist-panel button:not(.sa-assist-pet-state), .sa-stw-body .sa-assist-check { min-height: 32px; }
@@ -530,7 +537,55 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-stw-tactic select { width: 100%; }
 .sa-stw-tactic output { grid-column: 1; align-self: center; }
 .sa-stw-tactic .sa-assist-checks { grid-column: 2; justify-content: end; gap: 3px; }
-@media (max-width: 400px), (orientation: landscape) and (max-width: 1199px) {
+@media (max-width: 400px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
   .sa-assist-settings .sa-stw-tactic { grid-template-columns: minmax(0, 1fr); }
   .sa-stw-tactic .sa-assist-checks { grid-column: 1; }
+}
+
+/* Match ui.ts FONT_SIZE against the actual 800×600 canvas zoom. Keep
+   labels legible and inputs usable on short touch viewports. */
+@media (orientation: landscape) {
+  .sa-assist-stage {
+    --stw-font: max(10px, var(--assist-dock-height) * 14 / 600);
+    --stw-caption: max(10px, var(--assist-dock-height) * 12 / 600);
+  }
+  .sa-assist :is(.sa-assist-panel, .sa-assist-settings) {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  .sa-assist .sa-assist-heading, .sa-assist .sa-stw-mode,
+  .sa-assist-panel .sa-assist-actions output, #sa-assist-map > .sa-stw-grid button,
+  .sa-assist .sa-assist-settings .sa-assist-tabs button,
+  .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { font-size: var(--stw-caption); }
+  .sa-assist .sa-assist-settings .sa-assist-tabs { grid-template-columns: repeat(auto-fit, minmax(5em, 1fr)); }
+  .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: max(22px, 1.55em); }
+  .sa-assist :is(.sa-assist-panel, .sa-assist-settings) input:is([type=checkbox], [type=radio]) {
+    width: max(12px, 1em); height: max(12px, 1em);
+  }
+  .sa-assist-panel .sa-stw-body .sa-assist-page { gap: .28em; }
+  .sa-assist .sa-assist-panel .sa-assist-heading button { width: max(24px, 1.4em); }
+}
+
+/* Keep the game and STW frame aligned when the landscape browser toolbar
+   takes up part of the screen. The middle pane owns the vertical scroll. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .sa-assist .sa-assist-panel {
+    line-height: 1.2;
+  }
+  .sa-assist .sa-assist-panel > .sa-assist-heading { flex-wrap: nowrap; padding: 1px 2px; gap: 3px; }
+  .sa-assist-panel .sa-assist-heading strong { white-space: nowrap; }
+  .sa-assist-panel small { font-size: var(--stw-caption); }
+  .sa-assist-panel .sa-stw-mode { padding-inline: 1px; white-space: nowrap; }
+  .sa-assist .sa-assist-panel .sa-assist-heading button { width: 27px; min-height: 26px; }
+  .sa-stw-shortcuts { grid-template-columns: repeat(6, minmax(0,1fr)); padding: 2px 0; }
+  .sa-stw-shortcuts .sa-stw-long { display: none; }
+  .sa-stw-shortcuts .sa-stw-short { display: inline; }
+  .sa-assist .sa-assist-panel :is(.sa-stw-nav, .sa-stw-shortcuts, .sa-assist-actions) button:not(.sa-assist-pet-state) {
+    min-height: 28px; min-width: 0; padding-inline: 1px;
+  }
+  .sa-stw-shortcuts button { white-space: nowrap; }
+  .sa-assist-panel > .sa-assist-actions { padding: 1px 2px; }
+  .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: 24px; }
+  .sa-stw-body .sa-stw-encounter > label { justify-content: space-between; }
+  .sa-stw-body .sa-stw-encounter > label input { max-width: 6em; }
 }
