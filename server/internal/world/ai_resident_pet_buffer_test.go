@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -213,5 +214,62 @@ func petBufferDiagnostics(t *testing.T, w *World, e *entity) {
 			continue
 		}
 		t.Logf("slot=%d temp=%d grade=%d spare=%t protected=%t dragon=%t training=%t heal=%d score=%d main=%d growth=%t", i, p.TempNo, p.Rare, w.residentPetBufferSpare(e, i), w.residentPetSlotProtected(e, i), residentHumanDragon(p.TempNo), w.residentKeepForPractice(e, p), w.residentPetHealPower(p), w.residentPetRoleValue(e, p), w.residentPetRoleValue(e, main), w.residentPetInvestmentUpgrade(p, []*Pet{main}))
+	}
+}
+
+// Recreate only the aggregate roster shape: a starter, an experienced escort
+// and three young prospects. Leave the prospect already selected for training.
+func TestResidentPetBufferVillage(t *testing.T) {
+	for _, ids := range [][3]int{{55, 56, 108}, {1116, 1117, 1118}, {1119, 725, 910}} {
+		t.Run(fmt.Sprint(ids[0]), func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				w.aiActors.adaptiveTraining = true
+				r := e.aiActor.resident
+				e.pets = petBufferRoster(w, e)
+				bag := e.pets
+				bag.Pets[0], bag.Pets[1] = bag.Pets[1], bag.Pets[0]
+				bag.Battle, bag.Ride, bag.Standby = 1, -1, 0
+				escort := bag.Pets[1]
+				escort.Level, escort.Vital, escort.Str, escort.Tgh, escort.Dex = 125, 21500, 19200, 17200, 16800
+				escort.HP = w.petMaxHP(escort)
+				for i, id := range ids {
+					def := w.game.Battle.Temps[id]
+					p := bag.Pets[i+2]
+					p.TempNo, p.Name, p.Rare, p.Sprite, p.Skills = id, def.Name, def.Rare, def.Image, def.Skills
+					if p.Rare != 2 || p.Level != 6 || p.Owner != 0 {
+						t.Error("unexpected young prospect")
+						return
+					}
+				}
+				original := bag.Pets
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.char.Gold = w.residentProtectedGold(e) + 2*petPoolCost(e)
+				program.Floor = e.floor
+				program.Contract = &activities.ScriptContract{Requires: activities.ContractRequires{FreePetSlots: 2}}
+				ranking := &[13]residentBid{{Goal: "quest", Script: program.ID}}
+				ranking[0].practiceGoals[3] = original[3]
+				r.intent = residentIntent{Until: now.Add(time.Hour), Goal: "quest", Ranking: ranking}
+				if len(w.scriptShortfalls(e, program)) == 0 {
+					t.Error("expected missing slots")
+					return
+				}
+				for step := 0; step < 185; step++ {
+					e.stepTokens = StepBurst
+					if !w.stepResidentPetBuffer(e) {
+						break
+					}
+					*now = now.Add(time.Second)
+				}
+				if r.petBuffer != nil || e.floor != fishingVillage || e.pets.freeCount() != 2 || len(e.pets.Pool) != 2 ||
+					!slices.Contains(e.pets.Pool, original[2]) || !slices.Contains(e.pets.Pool, original[4]) ||
+					e.pets.Pets[0] != original[0] || w.petAt(e, e.pets.Battle) != escort || e.pets.Pets[3] != original[3] ||
+					r.intent.Ranking != ranking || len(w.scriptShortfalls(e, program)) != 0 || e.char.Gold != w.residentProtectedGold(e) {
+					petBufferDiagnostics(t, w, e)
+					t.Error("two-slot contract must preserve the starter, escort, planned trainee and clinic budget")
+				}
+			})
+		})
 	}
 }
