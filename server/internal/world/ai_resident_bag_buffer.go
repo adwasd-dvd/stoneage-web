@@ -151,17 +151,8 @@ func (w *World) tidyResidentGateInPlace(e *entity) bool {
 	if w.stackResidentMaterials(e) {
 		return true
 	}
-	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		it := e.inv[i]
-		if it == nil || it.ID != 1585 || *it != (Item{ID: it.ID, Pile: it.Pile}) || w.countItem(e, it.ID)-it.count() < 4 {
-			continue
-		}
-		d := w.itemDef(it)
-		if d == nil || w.residentProtectedItem(d) || d.Cost >= residentFieldKeepValue || eggIngredientUse(d) == "" || w.residentHomeJunkPrice(e, d) > 0 ||
-			w.residentMaterialNeeded(e, d) || residentReservesQuestItem(e, it.ID) {
-			return false
-		}
-		return w.recordResidentJunkDrop(e, []int{i}, "腾出出发空位，丢弃卖不掉的多余%s")
+	if step, ok := w.planResidentDisposition(e, residentTownJunkFree); ok && step.offer.shop == nil && step.peer == nil && !step.sidestep {
+		return w.recordResidentJunkDrop(e, []int{step.offer.slot}, "腾出出发空位，丢弃卖不掉的多余%s")
 	}
 	return false
 }
@@ -191,7 +182,7 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 		trip.leaving = true
 	}
 	if !trip.leaving && free < trip.target {
-		if w.stackResidentPiles(e, trip.target, 0) || w.stepResidentDisposition(e, trip.target) || w.storeResidentBuffer(e) {
+		if w.stackResidentPiles(e, trip.target, 0) || w.stepResidentDisposition(e, trip.target) || w.storeResidentBuffer(e) || w.discardBlockedMaterial(e) {
 			return true
 		}
 	}
@@ -213,6 +204,19 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 			return true
 		}
 	}
+	// Keep the approach bound while returning to a script entrance.
+	// prepareAIResident may otherwise replace that walk with routine supplies.
+	if trip.script != "" && !trip.leaving && e.floor == c.villageFloor && free >= trip.target {
+		b := residentSelectedBid(r.intent)
+		p := w.aiActors.scripts[trip.script]
+		if b.Script == trip.script && p != nil && len(w.scriptShortfalls(e, p)) == 0 && !w.residentWorkBlocked(e, b) {
+			if start, ok := w.residentScriptStart(e, p); ok && !start.reached(e.x, e.y) {
+				e.aiActor.goal = "整理完背包，返回原脚本入口"
+				w.walkAIResident(e, start)
+				return true
+			}
+		}
+	}
 	r.bagBuffer = nil
 	r.bagRetry = now.Add(3 * time.Minute)
 	if e.floor != c.villageFloor || free <= trip.free {
@@ -231,6 +235,37 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 	if r.training.gateLayover && r.intent == trip.intent {
 		r.training.gateProbe, r.training.gateRecheck = now, now
 		return w.stepResidentGateLayover(e)
+	}
+	return false
+}
+
+// The adult rite and MM routes already treat these ordinary hunting drops
+// as replaceable. Only fall back to discarding an unmarketable duplicate
+// after personal storage is unavailable; retain a whole plain stack.
+func (w *World) discardBlockedMaterial(e *entity) bool {
+	if e.floor != e.aiActor.resident.circuit.villageFloor {
+		return false
+	}
+	seen := map[int]bool{}
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		it := e.inv[i]
+		if it == nil || *it != (Item{ID: it.ID, Pile: it.Pile}) {
+			continue
+		}
+		switch it.ID {
+		case 21670, 21702, 21729, 21738:
+		default:
+			continue
+		}
+		d := w.itemDef(it)
+		if d == nil || d.UseFunc != "" || d.Type != data.ItemOther || d.DropAtLogout || d.BlocksWalk || d.VanishDrop || w.residentProtectedItem(d) || residentReservesQuestItem(e, it.ID) || w.residentMaterialNeeded(e, d) || w.residentHomeJunkPrice(e, d) > 0 {
+			continue
+		}
+		if !seen[it.ID] {
+			seen[it.ID] = true
+			continue
+		}
+		return w.recordResidentJunkDrop(e, []int{i}, "保留同种材料，丢弃无法卖店或寄放的多余%s")
 	}
 	return false
 }
