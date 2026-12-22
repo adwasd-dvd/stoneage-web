@@ -685,6 +685,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		// A swap takes both actions. The outgoing pet must not enter
 		// the action order, even if faster, charging or already ordered.
 		if f.Pet && all[i-5].Kind == PetSwap {
+			f.com = None
 			continue
 		}
 		var c Command

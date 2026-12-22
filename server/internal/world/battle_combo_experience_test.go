@@ -44,7 +44,7 @@ func testNonsharedExperience(t *testing.T, combo, recall, returnOriginal bool) {
 	w.Do(func() {
 		a, b := w.players[riderID], w.players[allyID]
 		b.pets.Battle = active
-		if recall {
+		if replacement >= 0 {
 			b.pets.Standby = 1<<replacement | 1<<active
 		}
 		b.pets.Pets[active].VariableAI = 9990

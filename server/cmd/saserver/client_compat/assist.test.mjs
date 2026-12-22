@@ -6108,5 +6108,7 @@ test("STW 189-1017 queues one exact standby, cancels it and clears it on battle 
   assert.ok(a.swapRequest);
   a.character("乙");
   assert.equal(a.swapRequest, null);
+  assert.equal(a.swapSelect.value, "");
+  assert.equal(a.swapStatus, "");
   assert.deepEqual(commands, []);
 });

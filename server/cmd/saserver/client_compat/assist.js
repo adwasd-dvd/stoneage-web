@@ -3974,6 +3974,9 @@ export class FieldAssist {
     if (this.settings?.open) this.settings.close();
     this.tactics = null;
     this.key = key;
+    this.endBattleSwap();
+    this.swapListKey = this.swapStatus = "";
+    if (this.swapSelect) this.swapSelect.value = "";
     this.timedItems = { exp: {}, water: {} };
     this.pendingTimed = null;
     this.timedStatus = null;

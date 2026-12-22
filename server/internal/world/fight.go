@@ -754,10 +754,8 @@ func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
 					break
 				}
 				c.SwapGuard = msg.SwapGuard
-			}
-			// Match the manual pet window as well. An unavailable slot
-			// must not silently recall the old pet. -1 is explicit recall.
-			if item != -1 && (item < 0 || item >= PetSlots || e.pets.Pets[item] == nil || e.pets.state(item) != "standby" || e.pets.Pets[item].Egg != nil) {
+			} else if item != -1 && e.standbyBattlePet(item) == nil {
+				// Only -1 is an explicit recall.
 				c = battle.Command{Kind: battle.None}
 				break
 			}

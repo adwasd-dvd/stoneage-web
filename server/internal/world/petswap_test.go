@@ -251,6 +251,13 @@ func TestAssistBattleSwapOnce(t *testing.T) {
 		cl.take()
 	}
 	turn("stale", nil, false)
+	turn(guard, func(e *entity) { e.pets.Standby = 0 }, false)
+	w.Do(func() {
+		if w.players[id].pets.Standby != 0 {
+			t.Error("swap silently promoted a resting pet")
+		}
+		w.players[id].pets.Standby = 1 << next
+	})
 	turn(guard, func(e *entity) {
 		clone := *e.pets.Pets[next]
 		e.pets.Pets[next] = &clone
