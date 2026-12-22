@@ -1541,6 +1541,10 @@ export class FieldAssist {
 
   constructor(stage, host) {
     this.host = host;
+    // The shipped client waits for both the player sprite and the character
+    // status. Embedded controllers without a login screen start in the field.
+    this.entered = !host.waitForPlayer;
+    this.requested = true;
     if (stage) this.mount(stage);
   }
 
@@ -1548,6 +1552,20 @@ export class FieldAssist {
     stage.classList.add("sa-assist-stage");
     this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50)");
     this.singleColumn?.addEventListener?.("change", () => this.syncPaneTabs());
+    const login = this.loginPower = element("aside", "", stage, {class:"sa-stw-login", "aria-label":"STW 辅助"});
+    login.hidden = this.entered;
+    const copy = element("div", "", login, {"aria-live":"polite"});
+    const title = element("strong", "STW 辅助", copy);
+    const note = this.loginNote = element("span", "人物登场后自动开启", copy);
+    const off = this.loginOff = element("button", "关闭 STW", login, {type:"button"});
+    off.onclick = () => {
+      if (this.entered || !this.requested || login.hidden || off.hidden) return;
+      if (!confirm("关闭 STW？进入游戏后只能手动操作。重新加载页面可恢复默认开启。")) return;
+      this.requested = false;
+      off.hidden = true;
+      title.textContent = "STW 已关闭";
+      note.textContent = "仅手动操作 · 刷新页面可恢复";
+    };
     const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
     hud.hidden = true;
     // The game listens for shortcuts on window. Keep editor keystrokes in the panel.
@@ -2200,15 +2218,7 @@ export class FieldAssist {
       pages.get(id).button.hidden = true;
       element("option", label, this.settingsMore, {value:id});
     }
-    element("option", "全部转手动", this.settingsMore, {value:"manual"});
-    this.settingsMore.onchange = () => {
-      if (this.settingsMore.value !== "manual") return this.selectSettingsPage(this.settingsMore.value || "stw");
-      this.settingsMore.value = this.settingsPages.get(this.settingsPage).button.hidden ? this.settingsPage : "";
-      if (this.host.state().battle || this.host.guardConnection && !this.host.guardConnection())
-        return alert("请在战斗结束、回到地图且连接正常时切换。");
-      if (confirm("全部转手动？停止任务、招募、遇敌与自动战斗，关闭自动恢复、换宠、骑宠锁定和本次自动操作。关闭减少野怪，恢复正常遇敌，暂停遇敌线归零。保留出招方案和补血线。已发出的操作无法撤回。"))
-        this.allManual();
-    };
+    this.settingsMore.onchange = () => this.selectSettingsPage(this.settingsMore.value || "stw");
     this.settingsPages = pages;
     this.settingsTitle = heading.querySelector?.("strong");
     this.mountRecoveryChoices(pages.get("supplies").section);
@@ -2348,6 +2358,7 @@ export class FieldAssist {
   }
 
   openSettings() {
+    if (!this.powered) return;
     this.updateSwapHint();
     this.cancelPoint();
     this.tactics = this.host.loadTactics();
@@ -2481,44 +2492,25 @@ export class FieldAssist {
     this.syncView();
   }
 
-  // One-way stop, not an engine selector. Reopening a window grants nothing.
-  allManual() {
-    if (!this.key || this.host.state().battle || this.host.guardConnection && !this.host.guardConnection()) return;
-    if (this.settings?.open) this.settings.close();
-    if (this.guardEnabled) this.guardEnabled.checked = false;
-    this.cancelTargetCheck();
-    this.pendingParts = this.planPreview = this.returningFor = this.checkpointQuote = null;
-    this.nativePatrol = false;
-    this.drops = this.useChooser = this.pendingTimed = this.stwScene = this.stwActivePlan = null;
-    this.pendingEquip = [];
-    this.batchDrop = this.careHold = false;
-    this.timedItems = { exp:{}, water:{} };
-    this.stwHunt = this.stwHuntDraft = null;
-    this.endBattleSwap();
-    stwCareReset(this);
-    stwTeamReset(this);
-    stwWatchReset(this);
-    clearStwAdvice(this);
-    if (this.policy.watch) this.policy.watch.enabled = false;
-    Object.assign(this.policy, {recovery:false, autoFlee:false, autoChallenge:false,
-      petSwap:false, protectPoint:false, reduce:false, pauseEncounterHP:0});
-    try {
-      this.host.setBattleMode("manual");
-      this.host.takeMovement();
-      this.finishGuard("guard-cancel");
-      if (this.serverTask) this.host.controlTask({action:"stop"});
-      if (this.recruitCancel && !this.recruitCancel.hidden) this.host.recruitParty?.({action:"cancel"});
-      this.host.stopStay?.();
-      for (const pet of this.host.details?.()?.pets?.pets ?? [])
-        if (pet.rideLocked) this.host.petState?.(pet.slot ?? 0, "unlockRide");
-      this.finish(this.serverTask ? "已转手动，等待任务停止回执" : "已转手动");
-    } catch {
-      this.clearTarget();
-      this.run = null;
-      this.show("操作未全部确认，请核对战斗和脚本状态");
-    } finally {
-      this.savePolicy();
+  get powered() { return this.entered && this.requested; }
+
+  enterWorld(name) {
+    if (this.entered || !name) return;
+    this.entered = true;
+    if (this.loginPower) {
+      this.loginPower.hidden = true;
+      this.loginOff.hidden = true;
+      if (this.requested) this.loginNote.textContent = "已选择开启 · 刷新页面可重新选择";
     }
+    this.character(name);
+    this.syncPolicy();
+  }
+
+  leaveWorld() {
+    this.character("");
+    this.visible(false, true);
+    this.entered = false;
+    if (this.loginPower) this.loginPower.hidden = false;
   }
 
   nativeHunt(enabled) {
@@ -2537,6 +2529,16 @@ export class FieldAssist {
 
   syncPolicy() {
     if (!this.key) return;
+    if (!this.entered) return;
+    if (!this.powered) {
+      if (this.sentPolicy !== "off") {
+        this.host.configure?.({regularEncounters:true, hunt:"", healHP:0, petHP:0, keepMP:0,
+          medicine:false, spirits:false, waterBreath:false, pauseEncounterHP:0, petSwap:false});
+        this.sentPolicy = "off";
+        this.lastHunt = "";
+      }
+      return;
+    }
     const p = stwEffectiveRecovery(this), run = this.run;
     const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
     const screening = run?.mode === "train" && (stwScreening(this) ||
@@ -2579,6 +2581,7 @@ export class FieldAssist {
   }
 
   togglePanel(open) {
+    if (open && !this.powered) return;
     if (!open) this.cancelTargetCheck();
     this.cancelPoint();
     this.panel.hidden = !open;
@@ -2897,6 +2900,7 @@ export class FieldAssist {
   }
 
   reportPlan({ parts, gap, preview, started, checkSeq }) {
+    if (!this.powered) return;
     this.expirePreparation();
     if (checkSeq && this.preparingRoute?.checkSeq !== checkSeq) return;
     const trip = this.returningFor;
@@ -3391,6 +3395,7 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    if (this.requested === false) return;
     if (message.id?.startsWith("fishing-training-") && message.state !== "checkpoint") {
       if (message.id !== this.trainingID || message.state === "running" && !this.serverTask) {
         this.trainingRecord = "";
@@ -4110,7 +4115,7 @@ export class FieldAssist {
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
       this.setCatalog([]);
-      if (leftVisible(this, "script")) this.host.requestCatalog?.();
+      if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
     }
     this.selected = null;
     this.profile = { ...initial };
@@ -4147,6 +4152,7 @@ export class FieldAssist {
   }
 
   visible(show, blocked) {
+    show = show && this.powered;
     if (!this.hud) return;
     if (!show && this.settings.open) this.settings.close();
     this.hud.hidden = !show;
@@ -4545,6 +4551,7 @@ export class FieldAssist {
   }
 
   battleOptions(message) {
+    if (!this.powered) return {};
     const pve = !message.watch && !message.pvp && !message.event;
     const run = this.run;
     const task = this.serverTask;
@@ -4597,11 +4604,12 @@ export class FieldAssist {
     this.selected = null;
     this.cancelPoint();
     this.render();
-    if (leftVisible(this, "script")) this.host.requestCatalog?.();
+    if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
   }
 
 
   battleStarted(message = {}, quick) {
+    if (!this.powered) return;
     stwCaptureStart(this, message);
     if (this.swapBattle) this.endBattleSwap();
     this.swapBattle = message;
@@ -4879,6 +4887,7 @@ export class FieldAssist {
   }
 
   tickBattleLog(now) {
+    if (!this.powered) return;
     const c = this.combat;
     if (!c) return;
     if (!this.policy.combatLog || now >= c.next) this.flushQuickReceipt();
@@ -4976,6 +4985,7 @@ export class FieldAssist {
   }
 
   battleEnded(result) {
+    if (!this.powered) return;
     this.finishTimedItem();
     this.stwEncounter = null;
     this.taskCapture = null;
@@ -5029,6 +5039,7 @@ export class FieldAssist {
   }
 
   tick(now) {
+    if (!this.powered) return;
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.

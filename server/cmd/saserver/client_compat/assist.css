@@ -817,3 +817,42 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-settings [aria-label="异常处理"] > fieldset:first-child { grid-column:2; }
   .sa-assist-settings [aria-label="异常处理"] > fieldset:nth-child(2) { grid-row:1; }
 }
+
+/* Stay above the native credential, character and confirmation targets. */
+.sa-stw-login {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: min(2%, 10px);
+  transform: translateX(-50%);
+  width: min(376px, 94%);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 2px outset #f7f5ee;
+  background: #d4d0c8;
+  color: #141414;
+  font: 14px/1.35 SimSun, "Songti SC", serif;
+  box-shadow: 2px 3px 0 #0008;
+}
+.sa-stw-login[hidden], .sa-stw-login button[hidden] { display:none; }
+.sa-stw-login strong { display:block; color:#000080; font-size:16px; }
+.sa-stw-login span { font-size:13px; }
+.sa-stw-login button {
+  flex:none;
+  min-height:44px;
+  padding: 4px 14px;
+  background:linear-gradient(100deg,#000080,#1084d0);
+  color:white;
+  border:2px outset #fff;
+  font:bold 16px/1.25 system-ui,sans-serif;
+  cursor:pointer;
+}
+.sa-stw-login button:active { border-style:inset; }
+@media (max-width:360px), (max-height:360px) {
+  .sa-stw-login { padding:3px 6px; top:1px; }
+  .sa-stw-login button { padding: 2px 8px; }
+}

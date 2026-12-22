@@ -52,7 +52,7 @@ assert.ok(callback, "served battle finish callback");
 for (const combatLog of [true, false]) {
   const events = [];
   const assist = Object.assign(Object.create(FieldAssist.prototype), {
-    policy: { combatLog }, battleLog: {}, battleLogTitle: {}, battleRosters: {},
+    entered:true, requested:true, policy: { combatLog }, battleLog: {}, battleLogTitle: {}, battleRosters: {},
     battleLogDetail: { set textContent(value) { events.push(value); } },
     renderBattleRosters: noop, battleEnded: noop,
   });

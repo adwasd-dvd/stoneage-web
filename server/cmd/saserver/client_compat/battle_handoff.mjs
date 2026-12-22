@@ -8,7 +8,7 @@ const subscribe = main.indexOf('c.on("BattleStart"');
 const nextSubscription = main.indexOf('c.on("BattleTurn"', subscribe);
 assert.ok(subscribe >= 0 && nextSubscription > subscribe, "built main must have the battle listener");
 
-for (const quick of [false, true]) {
+for (const powered of [true, false]) for (const quick of [false, true]) {
   let startBattle;
   const c = { on(type, fn) { assert.equal(type, "BattleStart"); startBattle = fn; } };
   class FieldScreen {}
@@ -24,7 +24,7 @@ for (const quick of [false, true]) {
     audio: { se() {}, ambientFrame() {}, playBgm() {} },
     battleBgm() {},
     app: { go(screen) { env.screen = screen; } },
-    assist: { battleStarted() {} },
+    assist: { powered, battleStarted() {} },
     ui: {}, assets: {}, ASSETS: "", chat() {},
     closeServerWindow() {}, // #660: a fight closes any open server window
   };
@@ -53,8 +53,8 @@ for (const quick of [false, true]) {
   startBattle(packet);
   assert.equal(finishes, 1);
   assert.equal(env.battle.packet, packet, "the whole party must receive the next fight before its first turn");
-  assert.equal(env.battle.host.quick(), quick);
-  assert.equal(env.battle.host.auto(), true);
+  assert.equal(env.battle.host.quick(), powered && quick);
+  assert.equal(env.battle.host.auto(), powered);
 }
 
 // The old positions may still be visible to participants who haven't played
