@@ -176,6 +176,7 @@ type BattleFighter struct {
 type InvItem struct {
 	Slot                 int    `json:"slot,omitempty"`
 	Guard                string `json:"guard,omitempty"`
+	Instance             string `json:"instance,omitempty"`
 	ID                   int    `json:"id,omitempty"`
 	Name                 string `json:"name,omitempty"`
 	Image                int    `json:"image,omitempty"`
@@ -305,35 +306,36 @@ type PetSkill struct {
 }
 
 type PetInfo struct {
-	Slot       int        `json:"slot,omitempty"`
-	Name       string     `json:"name,omitempty"`
-	FreeName   string     `json:"freeName,omitempty"`
-	Sprite     int        `json:"sprite,omitempty"`
-	Level      int        `json:"level,omitempty"`
-	Exp        int        `json:"exp,omitempty"`
-	NextExp    int        `json:"nextExp,omitempty"`
-	HP         int        `json:"hp,omitempty"`
-	MaxHp      int        `json:"maxHp,omitempty"`
-	Atk        int        `json:"atk,omitempty"`
-	Def        int        `json:"def,omitempty"`
-	Agi        int        `json:"agi,omitempty"`
-	Loyalty    int        `json:"loyalty,omitempty"`
-	Attrs      []int      `json:"attrs,omitempty"`
-	Trans      int        `json:"trans,omitempty"`
-	MaxSkill   int        `json:"maxSkill,omitempty"`
-	Skills     []PetSkill `json:"skills,omitempty"`
-	State      string     `json:"state,omitempty"`
-	CanRename  bool       `json:"canRename,omitempty"`
-	Rideable   bool       `json:"rideable,omitempty"`
-	Items      []InvItem  `json:"items,omitempty"`
-	Guard      bool       `json:"guard,omitempty"`
-	Ext        PetExt     `json:"ext"`
-	RideInfo   string     `json:"rideInfo,omitempty"`
-	Fused      bool       `json:"fused,omitempty"`
-	Egg        *PetEgg    `json:"egg,omitempty"`
-	Marefia    bool       `json:"marefia,omitempty"`
-	FeedGuard  string     `json:"feedGuard,omitempty"`
-	RideLocked bool       `json:"rideLocked,omitempty"`
+	Slot         int        `json:"slot,omitempty"`
+	Name         string     `json:"name,omitempty"`
+	FreeName     string     `json:"freeName,omitempty"`
+	Sprite       int        `json:"sprite,omitempty"`
+	Level        int        `json:"level,omitempty"`
+	Exp          int        `json:"exp,omitempty"`
+	NextExp      int        `json:"nextExp,omitempty"`
+	HP           int        `json:"hp,omitempty"`
+	MaxHp        int        `json:"maxHp,omitempty"`
+	Atk          int        `json:"atk,omitempty"`
+	Def          int        `json:"def,omitempty"`
+	Agi          int        `json:"agi,omitempty"`
+	Loyalty      int        `json:"loyalty,omitempty"`
+	Attrs        []int      `json:"attrs,omitempty"`
+	Trans        int        `json:"trans,omitempty"`
+	MaxSkill     int        `json:"maxSkill,omitempty"`
+	Skills       []PetSkill `json:"skills,omitempty"`
+	State        string     `json:"state,omitempty"`
+	CanRename    bool       `json:"canRename,omitempty"`
+	Rideable     bool       `json:"rideable,omitempty"`
+	Items        []InvItem  `json:"items,omitempty"`
+	Guard        bool       `json:"guard,omitempty"`
+	Ext          PetExt     `json:"ext"`
+	RideInfo     string     `json:"rideInfo,omitempty"`
+	Fused        bool       `json:"fused,omitempty"`
+	Egg          *PetEgg    `json:"egg,omitempty"`
+	Marefia      bool       `json:"marefia,omitempty"`
+	FeedGuard    string     `json:"feedGuard,omitempty"`
+	RideLocked   bool       `json:"rideLocked,omitempty"`
+	ReleaseGuard string     `json:"releaseGuard,omitempty"`
 }
 
 type PetEgg struct {
@@ -392,6 +394,7 @@ type AddressEntry struct {
 	Online int    `json:"online,omitempty"`
 	Face   int    `json:"face,omitempty"`
 	Trans  int    `json:"trans,omitempty"`
+	Guard  string `json:"guard,omitempty"`
 }
 
 type PetResult struct {
@@ -519,6 +522,7 @@ type PetMail struct {
 	Pet   int    `json:"pet,omitempty"`
 	Item  int    `json:"item,omitempty"`
 	Text  string `json:"text,omitempty"`
+	Guard string `json:"guard,omitempty"`
 }
 
 func (*PetMail) MsgType() string { return "PetMail" }
@@ -748,6 +752,7 @@ type BattleCommand struct {
 	Item       int    `json:"item,omitempty"`
 	TimedGuard string `json:"timedGuard,omitempty"`
 	SwapGuard  string `json:"swapGuard,omitempty"`
+	StwCapture bool   `json:"stwCapture,omitempty"`
 }
 
 func (*BattleCommand) MsgType() string { return "BattleCommand" }
@@ -774,7 +779,8 @@ type PetRename struct {
 func (*PetRename) MsgType() string { return "PetRename" }
 
 type PetDrop struct {
-	Slot int `json:"slot,omitempty"`
+	Slot  int    `json:"slot,omitempty"`
+	Guard string `json:"guard,omitempty"`
 }
 
 func (*PetDrop) MsgType() string { return "PetDrop" }

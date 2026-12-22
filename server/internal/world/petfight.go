@@ -118,8 +118,14 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 					p.KatanCatch = true
 				}
 			}
-			if w.addPet(e, p) < 0 {
+			slot := w.addPet(e, p)
+			if slot < 0 {
 				continue
+			}
+			if ft.stwCatch != nil && ft.stwCatch == ft.cmd && ft.stwCatch.Target == x.Target &&
+				e.aiActor == nil && e.assistTask == nil && ft.room != nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil {
+				p.stwCatch = stwCatchSerial.Add(1)
+				p.stwSlot = stwSlotKey(e, slot, p)
 			}
 			if isResident(e) && marlonPet(p) && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 143 {
 				if trip := e.aiActor.resident.marlon; trip != nil && trip.caught == nil && e.floor == 200 && w.now().Before(trip.until) && p.Level == 15 && w.hasItem(e, 2456) {

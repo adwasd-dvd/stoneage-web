@@ -93,6 +93,8 @@ type fight struct {
 	b    *battle.Battle // = room.b
 	slot int            // 玩家在战斗中的位置
 	cmd  *battle.Command
+	// Only the exact accepted auto-capture command can mark a fresh catch.
+	stwCatch *battle.Command
 	// pet 是出战的宠物在宠物栏的格位（-1 没带），站在 slot+5；petCmd 是它这回合的指令
 	pet                     int
 	petCmd                  *battle.Command
@@ -782,6 +784,9 @@ func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
 			c = battle.Command{Kind: battle.None}
 		}
 		e.fight.cmd = &c
+		if msg.StwCapture && kind == "capture" && c.Kind == battle.Capture && e.assistTask == nil && c.Target == target {
+			e.fight.stwCatch = &c
+		}
 		w.observeHumanBattleCommand(e, string(c.Kind))
 		w.tryResolve(e.fight.room)
 	})
@@ -1108,7 +1113,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 			}
 		}
 	}
-	ft.cmd, ft.petCmd = nil, nil
+	ft.cmd, ft.petCmd, ft.stwCatch = nil, nil, nil
 }
 
 // An individual departure has no room completion callback.

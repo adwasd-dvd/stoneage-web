@@ -53,6 +53,7 @@ export function matchesSupply(choice, query) {
 // for them and restore their opt-in only on clients that enforce filters.
 export function storedRecoveryPolicy(policy) {
   const saved = { ...policy };
+  if (policy.stw) saved.stwVersion = 2;
   saved.cappedMedicine = !!(policy.medicine && policy.limitMedicineHP);
   saved.limitedMedicine = !!(policy.medicine && !saved.cappedMedicine && (policy.fieldHPKey || policy.fieldMPKey));
   saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
@@ -2178,6 +2179,7 @@ export class FieldAssist {
       const row = element("label", label, parent, { class: type === "checkbox" ? "sa-assist-check" : "" });
       const input = element("input", "", row, type === "number" ? { type, min: "0", max } : { type });
       input.onchange = () => {
+        if (stwTaskPlan(this)?.field) this.bypassStwPlan();
         this.policy[key] = type === "checkbox" ? input.checked : Math.max(0, Math.min(max, Math.trunc(Number(input.value) || 0)));
         if (type === "number") input.value = this.policy[key];
         if (key === "pauseEncounterHP" || key === "resumeEncounterHP") {
@@ -2349,6 +2351,7 @@ export class FieldAssist {
     const hp = element("input", "", element("label", "战斗中补血阈值 (%)", page), { type: "number", min: "0", max: "100", step: "5" });
     hp.value = this.tactics.healAt;
     hp.disabled = !!stw;
+    if (hp.parentElement) hp.parentElement.hidden = !!stw;
     hp.onchange = () => {
       this.tactics.healAt = Math.max(0, Math.min(100, Math.round((Number(hp.value) || 0) / 5) * 5));
       hp.value = this.tactics.healAt;
@@ -2486,9 +2489,9 @@ export class FieldAssist {
 
   syncPolicy() {
     if (!this.key) return;
-    const p = this.policy, run = this.run;
+    const p = stwEffectiveRecovery(this), run = this.run;
     const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
-    const hunt = run && !run.paused && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
+    const hunt = run && !run.paused && !this.careHold && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
     // A server predating restricted supplies must not interpret a
     // restricted selection as permission to use any medicine or spirit.
@@ -3343,6 +3346,7 @@ export class FieldAssist {
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
       if (this.page === "script" || leftVisible(this, "script")) this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
     }
+    if (this.policy?.stwPlans?.length) this.syncPolicy();
     this.render();
   }
 
@@ -3980,6 +3984,7 @@ export class FieldAssist {
     this.tactics = null;
     this.key = key;
     stwCareReset(this);
+    this.careHold = false;
     stwTeamReset(this);
     stwWatchReset(this);
     this.stwHunt = null;
@@ -4024,7 +4029,7 @@ export class FieldAssist {
     }
     this.selected = null;
     this.profile = { ...initial };
-    this.policy = { ...defaultPolicy };
+    this.policy = { ...defaultPolicy, stwField: true };
     if (this.supplySearch) this.supplySearch.value = "";
     this.nativePatrol = false;
     this.reportTacticFallback([]);
@@ -4040,7 +4045,16 @@ export class FieldAssist {
         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
       } catch { /* keep the route and policy independently readable */ }
       try {
-        Object.assign(this.policy, restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`))));
+        const saved = restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`)));
+        Object.assign(this.policy, saved);
+        // Preserve explicit opt-outs and never replace a damaged plan with
+        // implicit spending. Ordinary and quick auto use the same entry point.
+        const initial = !Object.hasOwn(saved, "stw") || (!saved.stwVersion && stwLegacyDefault(saved.stw));
+        if (initial) this.policy.stw = stwInitialRules(this.host.loadTactics?.());
+        // Active field recovery may spend medicine. Keep its old order,
+        // even for pre-STW saves with no explicit stwField preference.
+        if (saved.recovery && !Object.hasOwn(saved, "stwField")) this.policy.stwField = false;
+        if (!saved.stwVersion && !saved.recovery && initial) this.policy.stwField = true;
         restoreStwPlans(this.policy);
       } catch { /* fall back to defaults */ }
     }
@@ -4457,7 +4471,10 @@ export class FieldAssist {
     if (leftVisible(this, "script")) this.host.requestCatalog?.();
   }
 
+  afterBattleMeat(inventory) { return stwCareMeat(this, inventory); }
+
   battleStarted(message = {}, quick) {
+    stwCaptureStart(this, message);
     if (this.swapBattle) this.endBattleSwap();
     this.swapBattle = message;
     this.stwActivePlan = stwMatchScene(this, message);
@@ -4702,6 +4719,7 @@ export class FieldAssist {
   }
 
   reportBattleEnd(result) {
+    stwCaptureEnd(this, result);
     this.stwActivePlan = null;
     this.endBattleSwap();
     const c = this.combat;
@@ -4793,6 +4811,7 @@ export class FieldAssist {
       this.swapStatus = out ? name + " 已出战" : "未能换上 " + name + "，不会重试";
       this.swapPending = null;
     }
+    stwCaptureTurn(this, events, slot);
     stwStatsTurn(this, events, slot, self);
     this.finishTimedItem(events, slot);
     if (this.taskCapture) {
@@ -4871,8 +4890,20 @@ export class FieldAssist {
     this.expirePreparation();
     if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();
+    if (this.key && this.serverTask && this.policy.stwPlans?.length) {
+      const floor = this.host.state()?.field?.floor;
+      if (floor !== this.stwTaskFloor) {
+        this.stwTaskFloor = floor;
+        this.syncPolicy();
+      }
+    }
     if (this.key && (this.teamSession || this.careSession)) {
       const acting = stwCareTick(this, now, !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
+      const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending));
+      if (this.careHold !== hold) {
+        this.careHold = hold;
+        this.syncPolicy();
+      }
       if (!acting && !this.careSession?.pending) stwTeamTick(this, now);
     }
     const run = this.run;
@@ -4890,6 +4921,7 @@ export class FieldAssist {
       this.clearTarget();
       return;
     }
+    if (this.careHold && !battle) return this.show("等待背包或宠物回执");
     if (battle) return this.show(run.caught ? "已捕获，等待战斗结束" : "战斗中");
     if (status?.maxHp > 0 && status.hp * 100 < status.maxHp * run.hp) return this.finish("体力低于停止阈值");
     if (blocked || field.locked || field.follower) {

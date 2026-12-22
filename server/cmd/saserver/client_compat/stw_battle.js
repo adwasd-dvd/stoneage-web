@@ -60,7 +60,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!canPay(i)) {
       if (i) reasons.push(i.magic + "气力不足");
       else if (revive || p.spirit) reasons.push(revive ? "未装备复活精灵" : "未装备指定补血精灵");
-      return revive && i && mp(i.magicMp);
+      // STW #130-1095 re-enters #1569, then #1097 with a temporary
+      // absolute MP threshold. Never rewrite the stored threshold.
+      return revive && i && replenish(i.magicMp);
     }
     const type = i.magicTarget;
     if (type === 0 && t !== me || type === 6 && t === me || type === 7 && (t === me || t === pet)) return false;
@@ -78,30 +80,49 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const hunting = capture || simple || hunt;
   const enemies = [...c.fighters.values()].filter(x => !x.gone && x.hp > 0 && (x.slot < 10) !== (me < 10));
   const caught = c.assist?.caught;
-  let quarry;
+  let quarry, otherEnemy;
   if (hunt) {
     if (c.captureSpace && c.capturePlace && (c.assist.huntAttempts ?? 0) < 8) {
-      for (const name of hunt.names) {
-        quarry = enemies.find(x => !x.captureDenied && x.name === name && (!hunt.level || x.level === hunt.level));
-        if (quarry) break;
+      // #133-1371/1103/1102. An injured pet is judged by its maximum
+      // HP. Never exempt an ineligible first entry by falling back to
+      // the legacy level-one catch preference.
+      const locked = hunt.lockNames !== false;
+      const matches = x => (!hunt.level || x.level === hunt.level) &&
+        (!hunt.minHP || x.maxHp > hunt.minHP) && (!locked || hunt.names.includes(x.name));
+      const candidates = enemies.filter(x => !x.captureDenied && matches(x));
+      const rank = x => locked ? hunt.names.indexOf(x.name) : 0;
+      quarry = candidates.sort((a, b) => rank(a) - rank(b) || a.slot - b.slot)[0];
+      if (quarry && hunt.clearOthers) {
+        // A ranged weapon can hit a whole row. A second attack or a
+        // teammate killing our target can trigger BATTLE_TargetAdjust.
+        const allies = [...c.fighters.values()].some(x => x.hp > 0 && !x.gone &&
+          (x.slot < 10) === (me < 10) && x.slot !== me && x.slot !== pet);
+        const safe = enemies.filter(x => !matches(x));
+        if (safe.length && (allies || human.ranged || human.status === 6)) {
+          reasons.push("组队、远程或混乱时跳过清怪");
+        } else if (safe.length) {
+          const foes = new Map(safe.map(x => [x.slot, x]));
+          otherEnemy = foes.get(stwEnemy({ me, fighters: foes }, p.order, p.names));
+        }
       }
     }
   } else if (capture || simple) {
     quarry = enemies.find(x => !x.captureDenied && (capture ?
       capture.attempts < 8 && x.name === capture.name && x.level === capture.level : x.level === 1));
+    if (capture?.taskID && quarry) otherEnemy = enemies.find(x => x !== quarry);
   }
   const leaveHunt = hunt && !quarry && (c.captureSpace ? hunt.miss : hunt.full);
-  const otherEnemy = capture?.taskID && quarry && enemies.find(x => x !== quarry);
   const mercy = (!hunt || hunt.pet === "mercy") && livePet && canCastInBattle(active) &&
     (!(capture?.taskID || hunt) || c.pet.loyalty >= 80) &&
     skills.find(i => i.func === "PETSKILL_ShowMercy");
-  const soften = (capture || hunt && hunt.player === "soften") && quarry && mercy &&
-    quarry.hp > 1 && quarry.hp * 100 > quarry.maxHp * (capture || hunt).hp;
+  const soften = quarry && mercy && quarry.hp > 1 && quarry.maxHp > 0 &&
+    (hunt ? hunt.player === "soften" && Math.floor(quarry.hp * 100 / quarry.maxHp) > hunt.hp :
+      capture && quarry.hp * 100 > quarry.maxHp * capture.hp);
   const profession = name => c.professionSkills?.find(i => i.name === name);
   const gate = key => stwGate(c, p[key + "Count"], p[key + "Level"]);
   // Blood conversion, then absolute MP, then the selected skill(s). Do not
   // copy the original client's inconsistent table offsets into web data.
-  function replenish() {
+  function replenish(absolute = p.mp) {
     if (hasRoom && Number.isInteger(p.bloodMP) && p.bloodMP > human.mp && human.hp > 40) {
       const blood = profession("嗜血成性");
       if (blood?.selfTarget && !blood.mp && canCastInBattle(human)) {
@@ -109,7 +130,8 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       }
       reasons.push("嗜血成性不可用");
     }
-    let limit = p.mp;
+    if (mp(absolute)) return true;
+    let limit = absolute;
     if (p.reserveMP === true && p.mpItem && canCastInBattle(human)) {
       for (const key of c.first ? ["first", "then"] : ["then"]) {
         if (!gate(key)) continue;
@@ -123,7 +145,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
         limit = Math.max(limit, healer?.magicMp ?? 0);
       }
     }
-    return mp(limit, human.mp >= p.mp);
+    return limit > absolute && mp(limit, true);
   }
 
   function special(key, name) {
@@ -184,6 +206,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     let t = magicTargetSlot(i.magicTarget, action.target, me, pet, !!livePet, side, other, attack);
     if (table && [1, 6, 7, 9].includes(i.magicTarget)) t = selected;
     if (table && i.magicTarget === 8) t = selected < 10 ? 20 : 21;
+    if (table && i.magicTarget === 10 && selected >= 0) {
+      t = (selected < 10) === (me < 10) ? -1 : [26, 25, 23, 24][Math.floor(selected / 5)];
+    }
     if (selected === -1 || t < 0 || i.magicTarget === 9 && (t < 10) === (me < 10) ||
         i.magicTarget === 6 && t === me || i.magicTarget === 7 && (t === me || t === pet)) {
       reasons.push("人物指定的目标已失效");
@@ -274,7 +299,12 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     const a = s[key];
     if (!a || a.kind === "auto" || !stwGate(c, p[key + "Count"])) return false;
     const sk = a.kind === "attack" ? skill(1) : a.kind === "guard" ? skill(2) : skills.find(i => i.name === a.name);
-    if (sk && use(sk, petTargetSlot(sk.target, a.target, me, pet, side, other, attack))) return true;
+    const target = sk ? petTargetSlot(sk.target, a.target, me, pet, side, other, attack) : -1;
+    if (target === me && human.hp <= 0) {
+      reasons.push("战宠指定的主人已倒地");
+      return false;
+    }
+    if (sk && use(sk, target)) return true;
     reasons.push(sk ? "战宠指定的目标已失效" : "战宠技能不可用");
     return false;
   }
@@ -293,7 +323,8 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (leaveHunt) return use(skill(2), pet);
     if (quarry) {
       if (hunt && hunt.pet === "skip") return;
-      if (otherEnemy && capture.taskID !== "quest:ranch-blue" && out.kind === "attack" && use(skill(1), otherEnemy.slot)) return;
+      if (otherEnemy && capture?.taskID && capture.taskID !== "quest:ranch-blue" &&
+          out.kind === "attack" && use(skill(1), otherEnemy.slot)) return;
       if (mercy && (out.kind === "capture" || soften && out.kind === "guard")) return use(mercy, quarry.slot);
       return use(skill(2), pet);
     }

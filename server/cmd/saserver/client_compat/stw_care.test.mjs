@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareMeat, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -131,4 +131,80 @@ test("STW care waits for a stationary player with no warp, locks or menus", t =>
   a.host.teamReady = () => true;
   stwCareTick(a, 4000);
   assert.equal(calls.length, 1);
+});
+
+test("STW #133 requires an actual own capture and never releases a pre-existing or replaced pet", t => {
+  const { a, d, arm, calls } = fixture(t);
+  a.policy.stw = { enabled: true };
+  a.stwHunt = { names: ["乌力"] };
+  a.policy.care.atk = 50;
+  a.host.petDrop = (...args) => calls.push(args);
+  const pet = { slot: 3, state: "rest", releaseGuard: "seed:one", level: 1, name: "乌力", atk: 49 };
+  d.pets.pets.push({ ...pet, slot: 4, releaseGuard: "old:four" });
+  arm("133-1106");
+  d.pets.pets.push({slot: 1, state: "ride"});
+  const capture = (actor, automatic = true) => {
+    stwCaptureStart(a, { wild: true, fighters: [{slot: 15, name: "乌力"}] });
+    if (automatic) a.careSession.fight.sent = 15;
+    d.pets.pets.push(pet);
+    stwCaptureTurn(a, [{actor, target: 15, kind: "capture", ok: true}], 0);
+    stwCaptureEnd(a, { result: "win" });
+  };
+  capture(0, false);
+  stwCareTick(a, -500);
+  assert.equal(a.careSession.catches.size, 0);
+  d.pets.pets.pop();
+  capture(1);
+  stwCareTick(a, 0);
+  d.pets.pets.pop();
+  capture(0);
+  pet.releaseGuard = "new:one";
+  stwCareTick(a, 500);
+  assert.deepEqual(calls, []);
+  d.pets.pets.pop();
+  capture(0);
+  stwCareTick(a, 1000);
+  stwCareTick(a, 1600);
+  assert.deepEqual(calls, [[3, "new:one"]]);
+  assert.equal(stwReleaseReason({atk:50,level:2,ext:{real:[100,100,100,400]}}, {atk:50,actual:3}), "");
+  assert.equal(stwReleaseReason({level:1,ext:{real:[100,100,100,400]}}, {actual:4}), "");
+  assert.match(stwReleaseReason({level:2,ext:{real:[100,100,100,400]}}, {actual:4}), /实测成长/);
+});
+
+test("STW #131 first excludes, second can reselect by memo, each drop requires a receipt", t => {
+  const { a, d, page, arm, calls } = fixture(t);
+  a.host.dropItem = (...args) => calls.push(args);
+  const candidate = { slot: 9, pile: 2, name: "肉", memo: "保留|普通", image: 24001,
+    guard: "guard", flags: 256, instance: "one" };
+  d.inventory.items = [candidate, {...candidate, slot:10, flags:0}, {...candidate, slot:53, instance:"last"}];
+  for (const [code, words] of [["131-1366", "石头|保留"], ["131-1368", "普通"]]) {
+    page.get(code+"-slots").value = "1,2,45";
+    page.get(code+"-words").value = words;
+    arm(code);
+  }
+  arm("131-auto");
+  assert.deepEqual(stwCareMeat(a, d.inventory), []);
+  a.teamSession = { permit: {} };
+  stwCareTick(a, 0);
+  a.teamSession = null;
+  stwCareTick(a, 500);
+  stwCareTick(a, 1000);
+  assert.deepEqual(calls, [[9,"guard:stw:one",2]]);
+  candidate.pile = 1;
+  d.inventory.dropCounts = {9:1};
+  stwCareTick(a, 1500);
+  assert.deepEqual(calls[1], [9,"guard:stw:one",1]);
+  d.inventory.items.shift();
+  d.inventory.dropCounts[9]++;
+  stwCareTick(a, 2000);
+  assert.deepEqual(calls[2], [53,"guard:stw:last",2]);
+  stwCareTick(a, 11000);
+  assert.equal(a.careSession.enabled.discard, false);
+});
+
+test("the separate legacy meat opt-in still covers 24000 through 24044 only", () => {
+  const inv = {items:[23999,24000,24044,24045].map((image,i)=>({image,slot:9+i}))};
+  assert.deepEqual(stwCareMeat({},inv),[10,11]);
+  assert.deepEqual(stwCareMeat({teamSession:{permit:{}}},inv),[]);
+  assert.deepEqual(stwCareMeat({careSession:{enabled:{discard:true}}},inv),[]);
 });

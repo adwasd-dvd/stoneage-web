@@ -25,7 +25,7 @@ test("STW supplied client host uses native party controls and shares the mail co
     screen: { panel, menus: { mail, windowOpen: () => false } }, assistFieldReady: () => true,
     performance: { now: () => at }, addressBook: [card], inventory: { items: [item] }, pets: { pets: [pet] },
     party, partyActive: () => party.length > 1, field: { self: { id: 10 } },
-    app: { net: { send: m => sent.push([m.t, m.slot]) } },
+    app: { net: { send: m => sent.push(m.t === "PetMail" ? [m.t, m.index, m.pet, m.item, m.text, m.guard] : [m.t, m.slot]) } },
   });
   assert.equal(h.teamPost(card, "普通"), false);
   at = 5000;
@@ -36,11 +36,19 @@ test("STW supplied client host uses native party controls and shares the mail co
   assert.equal(chosen, 2);
   assert.equal(h.teamPost(card, "附件", pet, item), true);
   assert.equal(chosen, -1);
+  at = 15000;
+  assert.equal(h.teamPost(card, "批量", pet, item, "token"), false);
+  card.guard = "card";
+  pet.feedGuard = "pet";
+  item.instance = "stack";
+  assert.equal(h.teamPost(card, "批量", pet, item, "token"), true);
+  assert.equal(h.teamPost(card, "普通"), false);
   assert.equal(h.teamJoin(), true);
   party.push({ id: 10 }, { id: 11 });
   assert.equal(h.teamKick(1, 20), false);
   assert.equal(h.teamKick(1, 11), true);
-  assert.deepEqual(sent, [["mail", 0, "普通"], ["pet", 0, 2, 11, "附件"], ["join", true], ["PartyKick", 1]]);
+  assert.deepEqual(sent, [["mail", 0, "普通"], ["pet", 0, 2, 11, "附件"],
+    ["PetMail", 0, 2, 11, "批量", "token"], ["join", true], ["PartyKick", 1]]);
 });
 
 function fixture(t) {
@@ -69,9 +77,9 @@ function fixture(t) {
   const self = { id: 1, name: "甲", x: 10, y: 20, dir: 0 };
   const leader = { id: 2, name: "乙", kind: "player", x: 11, y: 20, leader: true };
   const state = { field: { self, actors: new Map([[2, leader]]) } };
-  const card = { name: "乙", used: true, online: 1, slot: 0 }, cards = [card];
+  const card = { name: "乙", used: true, online: 1, slot: 0, guard:"card" }, cards = [card];
   const pet = { slot: 0, hp: 1, name: "乌力", feedGuard: "pet", state: "rest" };
-  const item = { slot: 9, flags: 1, guard: "item", name: "气瓶", fieldMPKey: "mp" };
+  const item = { slot: 9, flags: 1, guard: "item", name: "气瓶", fieldMPKey: "mp", id:123, pile:2, instance:"stack" };
   const details = { party: [], inventory: { items: [item] }, pets: { pets: [pet], ride: -1, battle: -1 } };
   const send = (...args) => { calls.push(args); return true; };
   const a = { key: "甲", settings: { open: true }, policy: {}, savePolicy() {}, host: {
@@ -203,4 +211,104 @@ test("STW chat: explicit session view only, private buffer clears on logout", t 
   stale.onclick();
   assert.equal(a.teamSession, null);
   assert.deepEqual(calls, []);
+});
+
+function prepareParcels(t) {
+  const f = fixture(t);
+  const { details, item, set, click } = f;
+  const next = { ...item, slot: 10, instance: "stack2" };
+  details.inventory.items.push(next, { ...item, slot: 24, instance: "page2" });
+  click("刷新名片和背包");
+  set("在线收件人", "0");
+  set("休息中的信使", "0");
+  set("寄送范围", "1");
+  set("最多寄出格数", "2");
+  globalThis.confirm = () => { throw Error("no repeated confirmation"); };
+  return { ...f, next };
+}
+
+test("STW 107 parcels are explicit and sequential, using actual return receipts and send cooldown", t => {
+  const { a, card, calls, click, details, pet, item, next } = prepareParcels(t);
+  stwTeamMail(a, { text: "请支援气瓶。", index: 0, petSprite: -1 });
+  assert.equal(stwTeamTick(a, 0), false);
+  click("开始自动寄送");
+  assert.equal(a.teamSession.permit.queue.length, 2);
+  assert.equal(stwTeamTick(a, 500), true);
+  assert.deepEqual(calls[0], [card, "补给", pet, item, "card:pet:stack:item:2/0"]);
+  details.inventory.items.shift();
+  details.pets.pets = [{ ...pet, state: "mail" }];
+  assert.equal(stwTeamTick(a, 1000), false);
+  details.pets.pets = [pet];
+  assert.equal(stwTeamTick(a, 5000), false);
+  assert.equal(stwTeamTick(a, 5500), false);
+  assert.equal(stwTeamTick(a, 6000), true);
+  assert.deepEqual(calls[1], [card, "补给", pet, next, "card:pet:stack2:item:2/0"]);
+  click("停止后续寄送");
+  assert.equal(stwTeamTick(a, 11000), false);
+  assert.equal(calls.length, 2);
+});
+
+test("STW 107 parcels reject changed identities and preserve the threshold for the first page", t => {
+  const { a, calls, cards, card, click, item, state, pet, set } = prepareParcels(t);
+  let now = 0;
+  const reject = (obj, key, value) => {
+    const old = obj[key];
+    click("开始自动寄送");
+    assert.ok(a.teamSession.permit);
+    obj[key] = value;
+    assert.equal(stwTeamTick(a, now += 500), false);
+    assert.equal(a.teamSession.permit, null);
+    obj[key] = old;
+  };
+  reject(item, "instance", "swap");
+  reject(item, "pile", 3);
+  reject(pet, "feedGuard", "another");
+  reject(pet, "state", "standby");
+  reject(cards, 0, { ...card });
+  reject(state, "battle", true);
+  reject(a, "stwBattleAt", 1000);
+  reject(a, "mapSequence", 1);
+  set("每种保留件数", "3");
+  click("开始自动寄送");
+  assert.equal(stwTeamTick(a, now += 500), false);
+  assert.equal(calls.length, 0);
+  set("每种保留件数", "2");
+  a.run = { mode:"train", paused:true };
+  a.stwWatch = {blocked:true};
+  click("开始自动寄送");
+  assert.equal(stwTeamTick(a, now += 500), true);
+  a.run.paused = false;
+  assert.equal(stwTeamTick(a, now += 500), false);
+  assert.equal(a.teamSession.permit, null);
+});
+
+test("STW 107 never retries rejected sends or silently continues a returned parcel", t => {
+  const { a, click, calls, details, pet } = prepareParcels(t);
+  click("开始自动寄送");
+  assert.equal(stwTeamTick(a, 0), true);
+  assert.equal(stwTeamTick(a, 8000), false);
+  assert.equal(a.teamSession.permit, null);
+  click("开始自动寄送");
+  assert.equal(stwTeamTick(a, 9000), true);
+  details.pets.pets = [{...pet,state:"mail"}];
+  stwTeamTick(a, 9500);
+  details.pets.pets = [pet];
+  assert.equal(stwTeamTick(a, 15000), false);
+  assert.equal(a.teamSession.permit, null);
+  assert.equal(calls.length, 2);
+});
+
+test("STW changing a live parcel selection cancels it; a paused trainer can request missing supplies", t => {
+  const { a, click, set, calls, details, card } = prepareParcels(t);
+  click("开始自动寄送");
+  assert.ok(a.teamSession.permit);
+  set("每种保留件数", "2");
+  assert.equal(a.teamSession.permit, null);
+  a.run = { mode:"train", paused:true };
+  a.stwWatch = {blocked:true};
+  details.inventory.items = [];
+  globalThis.confirm = () => true;
+  click("缺货时求助一次");
+  assert.equal(stwTeamTick(a, 500), true);
+  assert.deepEqual(calls, [[card, "请支援气瓶。"]]);
 });

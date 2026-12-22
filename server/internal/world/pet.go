@@ -2,9 +2,12 @@ package world
 
 import (
 	"encoding/json"
+	"hash/maphash"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
@@ -27,6 +30,9 @@ const (
 
 // Pet 是宠物栏里的一只宠物。Vital/Str/Tgh/Dex 是原版内部值（不像角色的点数，宠物的是成长次数 × 成长率，不一定是 100 的倍数）。
 type Pet struct {
+	stwCatch uint64 // session-only capture serial, never restored from saves
+	stwSlot  uint64 // original owner, pet and slot
+
 	fruitEffect addExp // Session-only. _PET_ADD_EXP is disabled, so this never boosts XP.
 
 	PrincessRecipient int64 `json:"princessRecipient,omitempty"`
@@ -381,6 +387,12 @@ func (w *World) sendPets(e *entity) {
 				info.RideLocked = i == locked
 				info.Marefia = petIsMarefia(p)
 				info.FeedGuard = necklaceTargetGuard(i, p)
+				if p.stwCatch != 0 {
+					info.ReleaseGuard = stwReleaseGuard(e, i, p)
+					if info.ReleaseGuard == "" {
+						p.stwCatch = 0 // changing state, ownership or slot revokes the permit
+					}
+				}
 			}
 			msg.Pets = append(msg.Pets, info)
 		}
@@ -539,18 +551,57 @@ func (w *World) renamePet(e *entity, slot int, name string) {
 	w.petsChanged(e)
 }
 
+// Only a new wild catch can be submitted by STW #133. The nonce also
+// distinguishes a later catch at the same heap address, even in the same slot.
+var stwCatchSerial atomic.Uint64
+
+func stwSlotKey(e *entity, slot int, p *Pet) uint64 {
+	return maphash.Comparable(necklaceSeed, struct {
+		Owner *entity
+		Slot  int
+		Pet   *Pet
+	}{e, slot, p})
+}
+
+func stwReleaseGuard(e *entity, slot int, p *Pet) string {
+	if p.stwCatch == 0 || p.stwSlot != stwSlotKey(e, slot, p) || p.Owner != e.char.ID ||
+		e.aiActor != nil || e.assistTask != nil || e.pets.state(slot) != "rest" || e.assist.lockedRide == p ||
+		p.Guard || p.Away || p.MailItem != nil || p.FreeName != "" || strings.HasPrefix(p.Name, "*") ||
+		p.KatanCatch || p.EventPet || p.PrincessRecipient != 0 || p.KugaRecipient != 0 || p.CommissionID != 0 ||
+		p.HeroRecruit != 0 || p.Trans != 0 || p.Egg != nil || p.Fused != 0 || petIsMarefia(p) || len(captureNeeds[p.TempNo]) != 0 {
+		return ""
+	}
+	for _, it := range p.Items {
+		if it != nil {
+			return ""
+		}
+	}
+	return strconv.FormatUint(p.stwCatch, 16) + ":" + necklaceTargetGuard(slot, p)
+}
+
 // PetDrop 是 lssproto_DP（丢出宠物）：放到地上（dropPet），30 秒内丢的人可以捡回来，之后就消失。
 func (w *World) PetDrop(charID, slot int) {
+	w.CheckedPetDrop(charID, slot, "")
+}
+
+func (w *World) CheckedPetDrop(charID, slot int, guard string) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil || e.busy() || slot < 0 || slot >= PetSlots || e.pets.Pets[slot] == nil || e.pets.Pets[slot].Away {
+			return
+		}
+		if guard != "" && stwReleaseGuard(e, slot, e.pets.Pets[slot]) != guard {
 			return
 		}
 		if e.pets.Pets[slot].Guard {
 			w.sysMsg(e, "家族守护兽无法丢出！", colorYellow)
 			return
 		}
+		p := e.pets.Pets[slot]
 		w.dropPet(e, slot) // 放到地上（ground.go）
+		if e.pets.Pets[slot] != p {
+			p.stwCatch = 0
+		}
 	})
 }
 

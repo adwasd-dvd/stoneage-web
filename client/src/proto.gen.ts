@@ -14,7 +14,7 @@ export interface LandingView { x1: number; y1: number; x2: number; y2: number; t
 export interface NpcPos { name: string; x: number; y: number; }
 export interface VendorEntry { index: number; kind: number; slot: number; price: number; name: string; pile: number; image: number; level: number; sprite: number; }
 export interface BattleFighter { slot: number; name: string; sprite: number; level: number; hp: number; maxHp: number; mp: number; maxMp: number; rideName: string; rideLevel: number; rideHp: number; rideMaxHp: number; fallSprite: number; boundary: number; pet?: boolean; captureDenied: boolean; ranged: boolean; }
-export interface InvItem { slot: number; guard?: string; id: number; name: string; image: number; memo: string; level: number; pile: number; type: number; field: number; target: number; usable: boolean; equip: number; params: string; damage: string; magic: string; magicMemo: string; magicMp: number; magicField: number; magicTarget: number; magicDead: boolean; magicFunc: string; magicOption: string; flags: number; alch: string; merged: boolean; jigsaw: string; battleRecovery: string; battleRecoveryAmount: number; fieldHPKey?: string; fieldMPKey?: string; fieldSpiritKey?: string; necklace?: number[]; necklaceId?: string; }
+export interface InvItem { slot: number; guard?: string; instance?: string; id: number; name: string; image: number; memo: string; level: number; pile: number; type: number; field: number; target: number; usable: boolean; equip: number; params: string; damage: string; magic: string; magicMemo: string; magicMp: number; magicField: number; magicTarget: number; magicDead: boolean; magicFunc: string; magicOption: string; flags: number; alch: string; merged: boolean; jigsaw: string; battleRecovery: string; battleRecoveryAmount: number; fieldHPKey?: string; fieldMPKey?: string; fieldSpiritKey?: string; necklace?: number[]; necklaceId?: string; }
 export interface NeedleRecoil { damage: number; petDamage: number; rideHp: number; status: number; fall: boolean; dead: boolean; fly: number; }
 export interface BattleEquipment { maxMp: number; fallSprite: number; ranged: boolean; }
 export interface BattleEvent { actor: number; kind: string; target: number; result: string; damage: number; hp: number; dead: boolean; ok: boolean; skill: string; status: number; guardian: number; combo: boolean; joint: number; actorHp: number; mpDamage: number; guarded: boolean; petDamage: number; rideHp: number; fall: boolean; effect: number; actorMp: number; shoot: number; fly: number; name: string; sprite: number; level: number; maxHp: number; att: string; stat: number; statVal: number; recoil?: NeedleRecoil; equipment?: BattleEquipment; }
@@ -23,13 +23,13 @@ export interface ProfessionBattleSkill { slot: number; name: string; mp: number;
 export interface BattleSelfState { mp: number; professionCharging?: boolean; petForgotten?: number; }
 export interface ShopItem { name: string; level: number; price: number; image: number; info: string; sealed: boolean; slot: number; pile: number; fame: number; }
 export interface PetSkill { slot: number; id: number; name: string; memo: string; field: number; target: number; func: string; option: string; }
-export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; fused?: boolean; egg?: PetEgg; marefia?: boolean; feedGuard?: string; rideLocked?: boolean; }
+export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; fused?: boolean; egg?: PetEgg; marefia?: boolean; feedGuard?: string; rideLocked?: boolean; releaseGuard?: string; }
 export interface PetEgg { feeds: number; wait: number; nutrient: number[]; }
 export interface PetExt { rank: number; getLevel: number; enemyId: number; alloc: number[]; std: number[]; grow: number[]; real: number[]; init: number[]; resist: number[]; critical: number; counter: number; rare: number; vai: number; magic: number[]; }
 export interface GmItem { cmd: string; name: string; group: string; args: string[]; kinds: string[]; defaults: string[]; hint: string; }
 export interface GmEntry { id: number; name: string; info: string; image: number; }
 export interface QuestEntry { id: number; name: string; state: string; hint: string; }
-export interface AddressEntry { slot: number; used: boolean; name: string; level: number; dp: number; online: number; face: number; trans: number; }
+export interface AddressEntry { slot: number; used: boolean; name: string; level: number; dp: number; online: number; face: number; trans: number; guard?: string; }
 export interface PetResult { slot: number; name: string; exp: number; levelUp: number; level: number; }
 
 export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; pauseEncounterHP: number; resumeEncounterHP: number; petSwap?: boolean; petSwapHP?: number; petSwapLoyalty?: number; petSwapDown?: boolean; petSwapQuality?: boolean; petSwapRide?: boolean; petSwapOrder?: number[]; separateRideHP?: boolean; rideHP?: number; limitMedicineHP?: boolean; medicineHP?: number; petMedicineHP?: number; limitedHPKey?: string; limitedMPKey?: string; fieldHPKey?: string; fieldMPKey?: string; fieldSpiritKey?: string; stwField?: boolean; stwMP?: number; }
@@ -42,7 +42,7 @@ export interface C2SSetFlags { t: "SetFlags"; flags: number; }
 export interface C2SCardExchange { t: "CardExchange"; }
 export interface C2SCardDelete { t: "CardDelete"; index: number; }
 export interface C2SMailSend { t: "MailSend"; index: number; text: string; }
-export interface C2SPetMail { t: "PetMail"; index: number; pet: number; item: number; text: string; }
+export interface C2SPetMail { t: "PetMail"; index: number; pet: number; item: number; text: string; guard?: string; }
 export interface C2SFamily { t: "Family"; text: string; }
 export interface C2SAction { t: "Action"; x: number; y: number; action: number; }
 export interface C2SMind { t: "Mind"; icon: number; }
@@ -75,11 +75,11 @@ export interface C2STurn { t: "Turn"; dir: number; }
 export interface C2STalk { t: "Talk"; id: number; }
 export interface C2SChat { t: "Chat"; channel: string; text: string; color: number; area: number; }
 export interface C2SReturnHome { t: "ReturnHome"; }
-export interface C2SBattleCommand { t: "BattleCommand"; kind: string; target: number; item: number; timedGuard?: string; swapGuard?: string; }
+export interface C2SBattleCommand { t: "BattleCommand"; kind: string; target: number; item: number; timedGuard?: string; swapGuard?: string; stwCapture?: boolean; }
 export interface C2SBattlePetCommand { t: "BattlePetCommand"; skill: number; target: number; }
 export interface C2SPetState { t: "PetState"; slot: number; state: string; }
 export interface C2SPetRename { t: "PetRename"; slot: number; name: string; }
-export interface C2SPetDrop { t: "PetDrop"; slot: number; }
+export interface C2SPetDrop { t: "PetDrop"; slot: number; guard?: string; }
 export interface C2SPetRide { t: "PetRide"; slot: number; }
 export interface C2SRideQuery { t: "RideQuery"; }
 export interface C2SItemMove { t: "ItemMove"; from: number; to: number; guard?: string; }
