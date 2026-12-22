@@ -18,7 +18,7 @@
   --assist-gap: 6px;
   --assist-dock-width: 448px;
   --assist-game-width: min(100dvh * 4 / 3, 100vw - var(--assist-gap) - var(--assist-dock-width));
-  --assist-dock-height: min(100dvh, max(360px, var(--assist-game-width) * .75));
+  --assist-dock-height: calc(var(--assist-game-width) * .75);
   --assist-left: calc((100vw + var(--assist-game-width) + var(--assist-gap) - var(--assist-dock-width)) / 2);
   --assist-top: calc((100dvh - var(--assist-dock-height)) / 2);
 }
@@ -35,7 +35,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   box-sizing: border-box;
 }
 @media (orientation: landscape) and (max-width: 1199px) {
-  .sa-assist-stage { --assist-dock-width: min(48vw, clamp(250px, 35vw, 400px)); }
+  .sa-assist-stage { --assist-dock-width: min(48vw, clamp(228px, 31vw, 368px)); }
 }
 @media (orientation: landscape) {
   .sa-assist-stage:not(:has(.sa-assist-panel:not([hidden]), .sa-assist-resume:not([hidden]), .sa-assist-guard:not([hidden]), .sa-assist-settings[open])) {
@@ -504,6 +504,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-stw-bookmarks option { text-overflow: ellipsis; overflow: hidden; }
 .sa-stw-map-buttons, .sa-stw-shortcuts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; }
 .sa-stw-shortcuts { padding: 3px 2px 2px; border-top: 2px groove #eee; }
+.sa-stw-shortcuts .sa-stw-short { display: none; }
 .sa-stw-body .sa-assist-checks > button { flex: auto; }
 #sa-assist-map > .sa-stw-grid button { padding-inline: 1px; font-size: 13px; }
 .sa-assist-panel > .sa-assist-actions { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 3px; border: 2px groove #eee; align-items: center; }
@@ -518,8 +519,15 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-stw-columns > [data-side=right] { border: none; }
   .sa-stw-nav { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .sa-stw-nav [data-side=right] { border-left: 2px groove #eee; }
-  .sa-assist-panel[data-side=left] .sa-stw-nav [data-side=left],
-  .sa-assist-panel[data-side=right] .sa-stw-nav [data-side=right] { background: #eceae6; }
+  /* A single visible page has one active tab. Reserve all six labels' width
+     for text instead of showing the two desktop radio groups. */
+  .sa-assist .sa-stw-nav .sa-assist-tabs { padding-inline: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { white-space: nowrap; min-width: 0; font-size: 13px; }
+  .sa-stw-nav button::before { display: none; }
+  .sa-assist-panel[data-side=left] .sa-stw-nav [data-side=left] button[aria-pressed=true],
+  .sa-assist-panel[data-side=right] .sa-stw-nav [data-side=right] button[aria-pressed=true] {
+    background: #000080; color: white; box-shadow: inset 1px 1px #333;
+  }
 }
 @media (pointer: coarse) {
   .sa-assist .sa-assist-panel button:not(.sa-assist-pet-state), .sa-stw-body .sa-assist-check { min-height: 32px; }
@@ -533,4 +541,30 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 @media (max-width: 400px), (orientation: landscape) and (max-width: 1199px) {
   .sa-assist-settings .sa-stw-tactic { grid-template-columns: minmax(0, 1fr); }
   .sa-stw-tactic .sa-assist-checks { grid-column: 1; }
+}
+
+/* Keep the game and STW frame aligned when the landscape browser toolbar
+   takes up part of the screen. The middle pane owns the vertical scroll. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .sa-assist .sa-assist-panel {
+    font-size: 13px;
+    line-height: 1.2;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  .sa-assist .sa-assist-panel > .sa-assist-heading { flex-wrap: nowrap; padding: 1px 2px; gap: 3px; }
+  .sa-assist-panel .sa-assist-heading strong { font-size: 12px; white-space: nowrap; }
+  .sa-assist-panel .sa-stw-mode { padding-inline: 1px; white-space: nowrap; }
+  .sa-assist .sa-assist-panel .sa-assist-heading button { width: 27px; min-height: 26px; }
+  .sa-stw-shortcuts { grid-template-columns: repeat(6, minmax(0,1fr)); padding: 2px 0; }
+  .sa-stw-shortcuts .sa-stw-long { display: none; }
+  .sa-stw-shortcuts .sa-stw-short { display: inline; }
+  .sa-assist .sa-assist-panel :is(.sa-stw-nav, .sa-stw-shortcuts, .sa-assist-actions) button:not(.sa-assist-pet-state) {
+    min-height: 28px; min-width: 0; padding-inline: 1px;
+  }
+  .sa-stw-shortcuts button { white-space: nowrap; }
+  .sa-assist-panel > .sa-assist-actions { padding: 1px 2px; }
+  .sa-stw-body .sa-assist-check { min-height: 26px; }
+  .sa-stw-body .sa-stw-encounter > label { justify-content: space-between; }
+  .sa-stw-body .sa-stw-encounter > label input { max-width: 6em; }
 }

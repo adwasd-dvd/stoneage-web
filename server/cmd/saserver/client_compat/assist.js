@@ -1599,6 +1599,13 @@ export class FieldAssist {
     const tabs = element("div", "", panel, { class: "sa-stw-columns sa-stw-nav" });
     const body = element("div", "", panel, { class: "sa-stw-columns sa-stw-body" });
     const shortcuts = element("nav", "", panel, { class: "sa-stw-shortcuts", "aria-label": "资料与设置" });
+    // Both captions use the same button and retain its full accessible name.
+    const shortcut = (title, short, attrs) => {
+      const button = element("button", "", shortcuts, { type: "button", title, "aria-label": title, ...attrs });
+      element("span", title, button, { class: "sa-stw-long" });
+      element("span", short, button, { class: "sa-stw-short" });
+      return button;
+    };
     this.pages = new Map();
     for (const [side, label, entries] of [
       ["left", "地图与资料", [["map", "地图", 1441], ["talk", "说话", 1442], ["script", "脚本", 1443], ["player", "人物"], ["party", "队伍"]]],
@@ -1608,8 +1615,8 @@ export class FieldAssist {
       const pane = element("div", "", body, { class: "sa-assist-body", "data-side": side });
       for (const [id, title, code] of entries) {
         const section = element("section", "", pane, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
-        const button = element("button", code ? title : id === "player" ? "资料显示" : "队伍管理",
-          code ? nav : shortcuts, { type: "button", "aria-controls": section.id });
+        const button = code ? element("button", title, nav, { type: "button", "aria-controls": section.id })
+          : shortcut(id === "player" ? "资料显示" : "队伍管理", id === "player" ? "资料" : "队伍", { "aria-controls": section.id });
         if (code) button.dataset.stw = "102-" + code;
         button.onclick = () => this.selectPage(id);
         // The pane being edited owns the shared submit button.
@@ -1624,14 +1631,14 @@ export class FieldAssist {
     element("legend", "战斗设定", battle);
     const checks = element("div", "", battle, { class: "sa-stw-grid" });
     this.syncStwBattle = mountStwBattle(checks, this.host);
-    const battleSettings = element("button", "战斗设置", shortcuts, { type: "button", "data-stw": "189-1035", "aria-label": "辅助设置", title: "辅助设置" });
+    const battleSettings = shortcut("战斗设置", "设置", { "data-stw": "189-1035", "aria-label": "辅助设置", title: "辅助设置" });
     battleSettings.onclick = () => {
       battleSettings.blur();
       this.openSettings();
     };
-    element("button", "任务带路", shortcuts, { type: "button", "data-stw": "189-1036" }).onclick = () => this.selectPage("script");
-    element("button", "地图显示", shortcuts, { type: "button", "data-stw": "189-1297" }).onclick = () => this.host.openMap();
-    element("button", "战况记录", shortcuts, { type: "button" }).onclick = () => this.selectPage("report");
+    shortcut("任务带路", "带路", { "data-stw": "189-1036" }).onclick = () => this.selectPage("script");
+    shortcut("地图显示", "地图", { "data-stw": "189-1297" }).onclick = () => this.host.openMap();
+    shortcut("战况记录", "记录").onclick = () => this.selectPage("report");
     this.reduce = this.policyToggle(checks, "减少野怪", "reduce");
     this.recovery = this.policyToggle(checks, "自动恢复", "recovery");
     this.autoFlee = this.policyToggle(checks, "自动逃跑", "autoFlee");
