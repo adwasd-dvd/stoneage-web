@@ -171,7 +171,8 @@ const assist = new FieldAssist(canvas.parentElement, {
           (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
           assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture,
         assistOptions: () => assist.battleOptions(m),`,
-		`        pets: () => pets,`, `        quickAction: (turn, event, fighters, target) => assist.reportBattleAction(turn, event, fighters, target),
+		`        pets: () => pets,`, `        tacticFallback: (reasons) => assist.reportTacticFallback(reasons),
+        quickAction: (turn, event, fighters, target) => assist.reportBattleAction(turn, event, fighters, target),
         quickRoster: (fighters) => assist.reportBattleRoster(fighters),
         showQuickReport: () => assist.policy.combatLog,
         quickReplaying: () => assist.quickReplaying(),
@@ -257,7 +258,8 @@ const assist = new FieldAssist(canvas.parentElement, {
   applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
 		`    const s = this.host.aiSettings(), capturePlace`, `    const s = this.host.aiSettings(), assist = this.host.assistOptions?.(), capturePlace`,
-		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");`,
+		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
+    if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,
 		`        case T_ALLMYSIDE: return slot < 10;
         case T_ALLOTHERSIDE: return slot >= 10;`, `        case T_ALLMYSIDE: return (slot < 10) === (me < 10);
         case T_ALLOTHERSIDE: return (slot < 10) !== (me < 10);`,
@@ -269,6 +271,12 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;
     if (cmd.heldForPetHeal) this.heldForPetHeal = true;`)
 	updatedSmart := replaceClientScript(patchBattleRecovery(smart),
+		`      if (m && t >= 0) send("magic", t, m.slot,`, `      if (!m || t < 0) (out.tacticFallback ??= []).push(!m
+        ? "人物精灵不可用" : "人物指定的目标已失效");
+      if (m && t >= 0) send("magic", t, m.slot,`,
+		`      if (sk && t >= 0) { out.pet = [sk.slot, t];`, `      if (!sk || t < 0) (out.tacticFallback ??= []).push(!sk
+        ? "战宠技能不可用" : "战宠指定的目标已失效");
+      if (sk && t >= 0) { out.pet = [sk.slot, t];`,
 		`    out.kind = kind; out.target = target; out.item = item; out.label = label; out.key = key; done = true;
   };`, `    out.kind = kind; out.target = target; out.item = item; out.label = label; out.key = key; done = true;
   };

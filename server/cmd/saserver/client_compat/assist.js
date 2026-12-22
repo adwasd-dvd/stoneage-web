@@ -2337,7 +2337,7 @@ export class FieldAssist {
     const choices = this.host.actionChoices(pet);
     const character = this.key;
     const who = pet ? "战宠" : "人物";
-    element("small", "每回合分别确认。紧急恢复等优先，招式不可用时由游戏智能判断。", page);
+    element("small", "每项单独确认。优先处理紧急恢复，招式不可用时改用智能判断。", page);
     if (pet && choices.length === 1) element("small", "设定出战宠物后可选它的技能。", page);
     for (const [key, label] of [[pet ? "petFirst" : "first", "首回合"], [pet ? "petThen" : "then", "后续回合"]]) {
       const group = element("fieldset", "", page, { class: "sa-stw-tactic", "data-action": key });
@@ -3947,6 +3947,7 @@ export class FieldAssist {
     this.policy = { ...defaultPolicy };
     if (this.supplySearch) this.supplySearch.value = "";
     this.nativePatrol = false;
+    this.reportTacticFallback([]);
     this.quickHistory = [];
     this.renderQuickHistory();
     this.combat = null;
@@ -4304,6 +4305,7 @@ export class FieldAssist {
 
   battleStarted(message = {}, quick) {
     this.flushQuickReceipt();
+    this.reportTacticFallback([]);
     this.finishGuard("guard-cancel");
     this.clearTarget();
     this.cancelPoint();
@@ -4383,6 +4385,7 @@ export class FieldAssist {
       }
       ride.checked = !!p?.rideLocked;
     };
+    this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次智能替代" });
     const live = element("fieldset", "", page);
     element("legend", "快速战况", live);
     this.reportLog = this.policyToggle(live, "回放快速战报", "combatLog");
@@ -4394,6 +4397,14 @@ export class FieldAssist {
     element("small", "仅记录本次登录的快速战斗，关闭回放仍保留结算。", records);
     this.reportHistory = element("ol", "", records, { class: "sa-assist-history", "aria-label": "快速战斗结算" });
     this.renderQuickHistory();
+  }
+
+  // Normal and quick battles share the same planner. Keep the latest
+  // reason local and out of the playback queue, even with replay off.
+  reportTacticFallback(reasons) {
+    const reason = reasons.length ? reasons.join("、") + "，已改用智能判断" : "";
+    if (this.tacticNotice) this.tacticNotice.textContent = reason;
+    if (this.combat && reason) this.combat.fallback = reason;
   }
 
   syncQuickReport() {
@@ -4419,9 +4430,10 @@ export class FieldAssist {
   renderQuickHistory() {
     if (!this.reportHistory) return;
     this.reportHistory.replaceChildren();
-    for (const { summary, pets } of this.quickHistory) {
+    for (const { summary, pets, fallback } of this.quickHistory) {
       const row = element("li", summary, this.reportHistory);
       if (pets) element("small", pets, row);
+      if (fallback) element("small", fallback, row);
     }
   }
 
@@ -4446,6 +4458,7 @@ export class FieldAssist {
     const outcome = { win: "胜利", lose: "战败", escape: "撤退" }[result.result] ?? "结束";
     c.settlement = [outcome, result.exp && `经验 +${result.exp}`, ...(result.items ?? []).slice(0, 2)].filter(Boolean).join(" · ");
     c.receipt = {
+      ...(c.fallback ? { fallback: c.fallback } : {}),
       seq: result.seq, summary: `人物经验 +${result.exp ?? 0} · ${outcome}`,
       pets: (result.pets ?? []).map(p => `${p.name || "宠物"} +${p.exp ?? 0}`).join(" · "),
     };

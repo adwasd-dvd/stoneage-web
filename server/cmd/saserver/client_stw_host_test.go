@@ -22,6 +22,12 @@ func TestClientStwHost(t *testing.T) {
 			!strings.Contains(src, "assistFlagsReady = false;\n    etcFlag = 0;") {
 			t.Fatal("missing shared menu callback or character reset")
 		}
+		battle := httptest.NewRecorder()
+		handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
+		if !strings.Contains(src, "assist.reportTacticFallback(reasons)") ||
+			!strings.Contains(battle.Body.String(), "this.host.tacticFallback?.(cmd.tacticFallback)") {
+			t.Fatal("missing automatic action fallback in the battle report")
+		}
 		fragment := func(start, end string) string {
 			t.Helper()
 			i := strings.Index(src, start)

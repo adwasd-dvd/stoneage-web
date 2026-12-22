@@ -5992,3 +5992,31 @@ test("STW confirms one action at a time, rejects stale skills and resolves both 
   old.apply.onclick();
   assert.equal(writes, 4);
 });
+
+test("STW invalid fixed actions use smart commands and report the reason without delaying settlement", t => {
+  const { assist: a } = journeyPanel(t);
+  const inv = [{ slot: 2, magic: "守护", magicField: 0, magicMp: 5, magicTarget: 1 }];
+  const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠", 0, { gone: true }), fighter(15, "敌人")].map(f => [f.slot, f]));
+  const ctx = { inv, fighters, pet: null };
+  const cmd = round(null, attack, ctx, { first: { kind: "magic", name: "守护", target: "pet" } });
+  const fallback = round(null, attack, ctx);
+  assert.deepEqual([cmd.kind, cmd.target, cmd.item], [fallback.kind, fallback.target, fallback.item]);
+  assert.deepEqual(cmd.tacticFallback, ["人物指定的目标已失效"]);
+  const pet = round(null, attack, {}, { petFirst: { kind: "skill", name: "旧技能", target: "owner" } });
+  assert.deepEqual(pet.pet, round(null, attack).pet);
+  assert.deepEqual(pet.tacticFallback, ["战宠技能不可用"]);
+  a.battleStarted({}, false);
+  a.reportTacticFallback(cmd.tacticFallback);
+  assert.match(a.tacticNotice.textContent, /目标已失效.*智能判断/);
+  a.battleStarted({}, true);
+  assert.equal(a.tacticNotice.textContent, "");
+  a.policy.combatLog = false;
+  a.reportTacticFallback(pet.tacticFallback);
+  a.reportBattleEnd({ result: "win", seq: 18 });
+  assert.equal(a.quickReplaying(), false);
+  a.tickBattleLog(100);
+  assert.match(a.quickHistory[0].fallback, /战宠技能不可用.*智能判断/);
+  a.character("乙");
+  assert.equal(a.tacticNotice.textContent, "");
+  assert.deepEqual(a.quickHistory, []);
+});
