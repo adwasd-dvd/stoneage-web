@@ -106,3 +106,17 @@ test("a corrupt local record cannot take over a battle, and neither spectator no
   a.serverTask = { id: "quest:a", state: "running" };
   assert.equal(a.battleOptions({ wild: true }).stw, undefined);
 });
+
+test("retreat plans preview the opt-ins, restore separate lists and never save a battle match", t => {
+  const { a, page } = setup(t);
+  Object.assign(a.policy.stw, { lockEnabled: true, lockNames: ["甲"], fleeEnabled: true, fleeNames: ["乙"], fleeUnmounted: true });
+  a.stwEncounter = { found: true };
+  page.get("保存当前出招和 STW 规则").onclick();
+  assert.match(page.get("output").textContent, /锁定目标.*甲.*遇敌撤退.*乙.*未乘骑/);
+  assert.equal(JSON.stringify(a.policy.stwPlans).includes("found"), false);
+  a.policy.stw.lockNames.push("丙");
+  a.policy.stw.fleeUnmounted = false;
+  page.get("载入").onclick();
+  assert.deepEqual(a.policy.stw.lockNames, ["甲"]);
+  assert.equal(a.policy.stw.fleeUnmounted, true);
+});

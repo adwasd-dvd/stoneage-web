@@ -151,3 +151,21 @@ test("STW action gates store actual levels and healing uses only the chosen equi
   assert.equal(rules.petHeal, 573);
   assert.equal(rules.enabled, false);
 });
+
+test("STW 189: retreat filters are opt-in, separate from attack order, and cannot write through a stale editor", t => {
+  const { rules, find, change, assist } = setup(t);
+  assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [false, false, false]);
+  change("锁定宠物名单", "  甲\r\n乙\n\n甲 ");
+  change("指定逃跑名单", "丙");
+  change("189-1462", true);
+  change("189-1466", true);
+  change("189-1463", true);
+  assert.deepEqual([rules.lockNames, rules.fleeNames, rules.names], [["甲", "乙"], ["丙"], []]);
+  assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [true, true, true]);
+  assert.equal(find("锁定宠物名单").value, "甲\n乙");
+  change("189-1462", false);
+  assert.deepEqual(rules.lockNames, ["甲", "乙"]);
+  assist.key = "乙";
+  change("指定逃跑名单", "丁");
+  assert.deepEqual(rules.fleeNames, ["丙"]);
+});

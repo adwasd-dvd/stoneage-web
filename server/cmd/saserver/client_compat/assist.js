@@ -3985,6 +3985,7 @@ export class FieldAssist {
     this.quickHistory = [];
     this.renderQuickHistory();
     this.combat = null;
+    this.stwEncounter = null;
     this.updateBattleLog();
     this.sentPolicy = "";
     if (key) {
@@ -4331,7 +4332,16 @@ export class FieldAssist {
     const stw = message.pvp || message.watch ? null : plan?.rules ?? this.policy.stw;
     const pets = stw?.enabled && this.host.details?.()?.pets;
     const stwRide = pets?.pets?.find(x => (x.slot ?? 0) === (pets.ride ?? 0));
-    return { ...(stw?.enabled ? { stw, stwRide } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
+    // These predicates may only choose a command in an existing auto turn.
+    // They must never trigger auto play or interrupt a required encounter.
+    const stwRetreat = stw?.enabled && this.stwEncounter && pve && message.wild && travel && !message.noEscape &&
+      !message.assistTraining && !message.assistGuard && !message.assistCapture && !capture && !train ? {
+        state: this.stwEncounter,
+        lock: stw.lockEnabled === true ? stwRoster(stw.lockNames) : [],
+        avoid: stw.fleeEnabled === true ? stwRoster(stw.fleeNames) : [],
+        unmounted: stw.fleeUnmounted === true,
+      } : null;
+    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {
@@ -4347,6 +4357,8 @@ export class FieldAssist {
 
   battleStarted(message = {}, quick) {
     this.flushQuickReceipt();
+    // Shared by normal and quick turns, never by two battles or saved plans.
+    this.stwEncounter = {};
     startStwStats(this, message, quick);
     this.reportTacticFallback([]);
     this.finishGuard("guard-cancel");
@@ -4598,6 +4610,7 @@ export class FieldAssist {
   }
 
   battleEnded(result) {
+    this.stwEncounter = null;
     this.taskCapture = null;
     this.battleSequence++;
     if (this.run?.caught) this.finish(`已捕获 ${this.run.name}`);

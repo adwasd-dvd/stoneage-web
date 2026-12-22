@@ -97,9 +97,35 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return send("magic", t, i.magic, i.slot);
   }
 
+  // STW 189-1462 / 1466 / 1463. Only a live enemy can satisfy a list.
+  // Survivor checks use this turn's snapshot, the lock alone lasts all fight.
+  function retreat() {
+    if (c.noEscape) return false;
+    const rule = !hunting && c.assist?.stwRetreat;
+    const leave = reason => {
+      if (reason) reasons.push(reason);
+      return send("escape", -1, "撤退");
+    };
+    if (rule) {
+      const { state, lock } = rule;
+      const key = JSON.stringify(lock);
+      if (c.first || state.lock !== key) {
+        state.lock = key;
+        state.found = false;
+      }
+      if (lock.length && !state.found) {
+        state.found = enemies.some(x => lock.includes(x.name));
+        if (!state.found) return leave("未遇到锁定目标");
+      }
+    }
+    if (c.assist?.flee || caught) return leave();
+    if (!rule) return false;
+    if (enemies.some(x => rule.avoid.includes(x.name))) return leave("遇到指定敌人");
+    if (rule.unmounted && human.rideHp === 0) return leave("当前未乘骑");
+    return false;
+  }
   function chooseHuman() {
-    if (human.hp <= 0) return;
-    if (!c.noEscape && (c.assist?.flee || caught)) return send("escape", -1, "撤退");
+    if (human.hp <= 0 || retreat()) return;
     // Keep an existing capture task's target safe even if a preset opens with an attack.
     if (!capture && !quarry && c.first && fixed("first")) return;
     if (mp(p.mp) || remedy(true) || restore(true) || remedy(false) || restore(false)) return;

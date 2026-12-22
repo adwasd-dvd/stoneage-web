@@ -108,3 +108,89 @@ test("STW rule tables and absolute MP survive the stored policy and missing moun
   assist.policy = saved;
   assert.equal(assist.battleOptions({}).stwRide, mount);
 });
+
+test("STW 189-1462 remembers live matches for one battle only, on either side, normal and quick", async () => {
+  const { FieldAssist } = await load("assist");
+  for (const quick of [false, true]) for (const me of [0, 10]) {
+    const a = new FieldAssist(null, { state: () => ({}) });
+    const rules = a.policy.stw = { ...stwDefaults(), enabled: true, lockEnabled: true, lockNames: ["甲", "乙"] };
+    const wild = { wild: true };
+    const other = 10 - me;
+    const foe = f(other, 100, { name: "乙" });
+    const fighters = new Map([f(me, 25, { name: "甲" }), f(me + 5), foe, f(other + 1, 100, { name: "乙甲" })].map(x => [x.slot, x]));
+    const choose = first => fight({ me, fighters, first, rules, assist: a.battleOptions(wild),
+      settings: { first: { kind: "guard" } }, inv: [item(9, "hp")] });
+    a.battleStarted(wild, quick);
+    assert.equal(choose(true).kind, "guard");
+    foe.hp = 0;
+    assert.equal(choose(false).kind, "item");
+    a.battleEnded("win");
+    a.battleStarted(wild, quick);
+    const out = choose(true);
+    assert.equal(out.kind, "escape");
+    assert.deepEqual(out.pet, [-1, -1]);
+    assert.match(out.tacticFallback[0], /未遇到锁定目标 → 撤退/);
+    a.reportTacticFallback(out.tacticFallback);
+    if (quick) assert.match(a.combat.fallback, /锁定目标/);
+    foe.hp = 100;
+    foe.gone = true;
+    assert.equal(choose(false).kind, "escape");
+    foe.gone = false;
+    assert.equal(choose(false).kind, "item");
+    rules.lockNames = ["丙"];
+    assert.equal(choose(false).kind, "escape");
+    for (const list of [[], null, "甲", [42], [" "], ["甲", null]]) {
+      rules.lockNames = list;
+      assert.equal(choose(false).kind, "item");
+    }
+  }
+});
+
+test("STW 189-1466 and 1463 recheck live enemies and current ride before spending or opening", async () => {
+  const { FieldAssist } = await load("assist");
+  const a = new FieldAssist(null, { state: () => ({}) });
+  const rules = a.policy.stw = { ...stwDefaults(), enabled: true, fleeEnabled: true, fleeNames: ["丙"], fleeUnmounted: true };
+  const wild = { wild: true };
+  a.battleStarted(wild, false);
+  const me = f(0, 10, { rideHp: 0, mp: 1 }), foe = f(12, 100, { name: "丙" });
+  const choose = () => fight({ rules, assist: a.battleOptions(wild), inv: [item(9, "mp")], party: [me, foe] });
+  assert.match(choose().tacticFallback[0], /遇到指定敌人/);
+  foe.hp = 0;
+  assert.match(choose().tacticFallback[0], /未乘骑/);
+  me.rideHp = 1;
+  assert.equal(choose().kind, "item");
+  foe.hp = 1;
+  assert.equal(choose().kind, "escape");
+  foe.gone = true;
+  assert.equal(choose().kind, "item");
+  me.rideHp = 0;
+  assert.equal(choose().kind, "escape");
+  delete me.rideHp;
+  assert.equal(choose().kind, "item");
+});
+
+test("STW retreat never enables autoplay, overrides protected encounters or abandons a capture", async () => {
+  const { FieldAssist } = await load("assist");
+  const a = new FieldAssist(null, { state: () => ({}) });
+  const rules = a.policy.stw = { ...stwDefaults(), enabled: true, lockEnabled: true, lockNames: ["不在场"] };
+  const wild = { wild: true };
+  a.battleStarted(wild, true);
+  const choose = (opts = {}, extra = {}) => {
+    const assist = a.battleOptions({ ...wild, ...opts });
+    assert.equal(assist.flee, false);
+    return fight({ rules, assist, ...extra }).kind;
+  };
+  assert.equal(choose(), "escape");
+  assert.notEqual(choose({ wild: false }), "escape");
+  for (const flag of ["watch", "pvp", "event", "noEscape", "assistCapture", "assistTraining", "assistGuard"]) {
+    assert.notEqual(choose({ [flag]: true }), "escape", flag);
+  }
+  assert.notEqual(choose({}, { noEscape: true }), "escape");
+  assert.equal(choose({}, { settings: { capture: true }, captureSpace: true, capturePlace: true,
+    party: [f(0), f(12, 100, { level: 1 })] }), "capture");
+  a.serverTask = { id: "training", state: "running" };
+  assert.notEqual(choose(), "escape");
+  assert.equal(choose({ assistTravel: true }), "escape");
+  a.serverTask.state = "paused";
+  assert.notEqual(choose({ assistTravel: true }), "escape");
+});

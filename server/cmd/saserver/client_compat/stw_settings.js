@@ -8,6 +8,7 @@ export function stwDefaults() {
   return {
     enabled: false, mp: 20, mpItem: true, reviveItem: true, reviveSpirit: true,
     hpItem: true, hpSpirit: true, spirit: "", petHeal: 0, order: "default", names: [],
+    lockEnabled: false, lockNames: [], fleeEnabled: false, fleeNames: [], fleeUnmounted: false,
     nearLevel: 2000, nearBattle: false, nearRide: false,
     firstCount: 0, firstLevel: 0, thenCount: 0, thenLevel: 0, petFirstCount: 0, petThenCount: 0,
     targets: {
@@ -26,7 +27,7 @@ function stwGroup(parent, title) {
 function stwBox(parent, title, checked, id) {
   const row = element("label", title, parent, { class: "sa-assist-check" });
   const input = element("input", "", row, { type: "checkbox", autocomplete: "off", "data-stw": id });
-  input.checked = checked;
+  input.checked = checked === true;
   return input;
 }
 
@@ -42,6 +43,11 @@ function stwNumber(parent, title, value, max) {
     { type: "number", min: "0", max, step: "1", "aria-label": title });
   input.value = String(value);
   return input;
+}
+
+// A damaged list must not cause a retreat on every encounter.
+function stwRoster(value) {
+  return Array.isArray(value) && value.every(n => typeof n === "string" && n.trim() && n.trim() === n) ? value : [];
 }
 
 function stwSummary(t) {
@@ -96,6 +102,27 @@ export function renderStwSettings(page, assist) {
   select(grid, "petFirstCount", "战宠首次 · 活敌数", counts.slice(0, 11), 1028);
   select(grid, "petThenCount", "战宠通常 · 活敌数", counts.slice(0, 11), 1029);
   element("small", "最高等级包括倒地敌人。首次条件未满足，之后不补做。", gate);
+
+  const retreat = stwGroup(root, "野外撤退");
+  element("small", "普通自动和快速战斗在首动前检查。任务战、指定遇敌、抓宠和禁逃时不生效。组队撤退可能离队。", retreat);
+  const lists = element("div", "", retreat, { class: "sa-stw-grid" });
+  for (const [flag, key, title, id] of [
+    ["lockEnabled", "lockNames", "锁定宠物", "189-1462"],
+    ["fleeEnabled", "fleeNames", "指定逃跑", "189-1466"],
+  ]) {
+    const group = element("div", "", lists);
+    toggle(group, flag, title, id);
+    const label = title + "名单";
+    const field = element("textarea", "", group, { rows: 3, "aria-label": label, placeholder: "每行一个完整名字" });
+    field.value = stwRoster(rules[key]).join("\n");
+    field.onchange = () => {
+      const names = [...new Set(field.value.split("\n").map(s => s.trim()).filter(Boolean))];
+      set(key, names);
+      field.value = names.join("\n");
+    };
+  }
+  element("small", "空名单无效。锁定名单中没有存活目标就撤退，本场找到过就算命中。指定逃跑每回合检查，遇到名单中的活敌就撤退。", retreat);
+  toggle(retreat, "fleeUnmounted", "落马逃跑（开战时没骑也会撤退）", "189-1463");
 
   const recovery = stwGroup(root, "战斗补给");
   const items = element("div", "", recovery, { class: "sa-stw-grid" });
