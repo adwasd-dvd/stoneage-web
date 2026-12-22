@@ -160,7 +160,13 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 		return residentIntakeOffer{70, "装备提升"}
 	}
 	// A price in the catalog alone is not a reason to occupy a slot.
-	// Apply the existing eight-slot supply buffer to all resale pickups.
+	// A resident keeping the work ledger must not refill freshly cleared
+	// space with optional merchandise. Required inputs and supplies above
+	// still take precedence. Keep the legacy resale floor for simple actors.
+	resaleRoom := residentResaleRoom
+	if w.residentLedgerMode() == residentLedgerOn {
+		resaleRoom = residentTownJunkFree
+	}
 	switch {
 	case residentMeat(def):
 		if w.residentRationsOnHand(e) < residentMeatReserve {
@@ -176,7 +182,7 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 			return residentIntakeOffer{10, "补常用物资"}
 		}
 	default:
-		if room.bag <= residentResaleRoom || def.Cost <= 0 {
+		if room.bag <= resaleRoom || def.Cost <= 0 {
 			return residentIntakeOffer{}
 		}
 		// Quote the actual item as it would land in the first free slot.
@@ -193,7 +199,7 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 			}
 		}
 	}
-	if room.bag <= residentResaleRoom || item.QuestReward || item.Merged || e.aiActor.resident.circuit == nil {
+	if room.bag <= resaleRoom || item.QuestReward || item.Merged || e.aiActor.resident.circuit == nil {
 		return residentIntakeOffer{}
 	}
 	if price := w.residentBuybackQuote(e, def); price > 0 && item.count() <= (maxGold(e.char.Trans)-e.char.Gold-1)/price {

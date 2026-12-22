@@ -18,6 +18,8 @@ const (
 )
 
 type aiResident struct {
+	bagBuffer                                                       *residentBagTrip
+	bagRetry                                                        time.Time
 	trio                                                            *trioResume
 	mmSocket                                                        *mmSocketTrip
 	katanTalk                                                       sceneryTalk
@@ -530,6 +532,9 @@ func (w *World) stepAIResident(e *entity) {
 	if e.follow != nil && w.stepFollowStorage(e) {
 		return
 	}
+	if r.bagBuffer != nil && w.stepResidentBagBuffer(e) {
+		return
+	}
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) || w.prepareAIResident(e) {
 		return
 	}
@@ -566,6 +571,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.waitForTransferredFare(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && r.bagBuffer == nil && w.stepResidentBagBuffer(e) {
 		return
 	}
 	// A resident that bounced through the village gate waits inside until
