@@ -95,13 +95,17 @@ func (w *World) stwSupplies(e *entity, r fieldRecovery) string {
 func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecovery) {
 	// Only whole, solo runs beginning with this instruction are comparable.
 	if !isResident(e) || e.aiActor.key == "" || run.script == nil || run.pc != 0 || run.script.ID != run.entryID || len(run.stack) != 0 ||
-		run.recovery != nil || run.battlesCompleted != 0 || run.earnedXP != 0 || e.party != nil || e.assistTask != nil || e.inv == nil || e.char.HP <= 0 || run.encounterRecovery.paused {
+		run.recovery != nil || run.battlesCompleted != 0 || run.earnedXP != 0 || e.party != nil || e.assistTask != nil || e.inv == nil || e.char.HP == 0 || run.encounterRecovery.paused {
 		return
 	}
 	now := w.now()
 	hp, mp := w.maxHPMP(e)
 	key := stwContext{program: run.script, base: *r, floor: e.floor, level: e.char.Level, rebirth: e.char.Trans, maxHP: hp, maxMP: mp, hp: e.char.HP, mp: e.char.MP,
 		pace: w.residentIdleSpeed(now), supplies: w.stwSupplies(e, *r)}
+	// The native item handler stores full HP as -1, magic stores maxHP.
+	if key.hp < 0 {
+		key.hp = hp
+	}
 	if key.supplies == "" {
 		return
 	}
@@ -132,6 +136,7 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 				t.mode = "本人试调"
 				report.tried = true // interruption cannot keep authorizing retries
 			} else {
+				t.mode = "冷却"
 				return
 			}
 			ref := *report
@@ -157,10 +162,12 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 	}
 }
 
-func (run *residentScriptRun) cancelSTWTrial() {
+func (w *World) cancelSTWTrial(e *entity, reason string) {
+	run := e.aiActor.resident.script
 	if t := run.stwTrial; t != nil {
 		run.recovery.healHP = t.key.base.healHP
 		run.stwTrial = nil
+		w.recordAIProfile(e.aiActor, "STW 复验取消", fmt.Sprintf("%s，恢复人物线 %d%%", reason, run.recovery.healHP))
 	}
 }
 
@@ -171,13 +178,13 @@ func (w *World) checkSTWTrial(e *entity) {
 	}
 	for i, p := range []*Pet{t.pair.battle, t.pair.ride} {
 		if p != nil && (p.Away || p.HP <= 0 || p.Level != t.key.pets[i].level || p.Skills != t.key.pets[i].skills) {
-			e.aiActor.resident.script.cancelSTWTrial()
+			w.cancelSTWTrial(e, "宠物状态变化")
 			return
 		}
 	}
 	if e.floor != t.key.floor || e.party != nil || e.assistTask != nil || w.selectedTrainingPair(e) != t.pair ||
-		e.char.Level != t.key.level || e.char.Trans != t.key.rebirth || e.char.HP <= 0 || w.residentIdleSpeed(w.now()) != t.key.pace {
-		e.aiActor.resident.script.cancelSTWTrial()
+		e.char.Level != t.key.level || e.char.Trans != t.key.rebirth || e.char.HP == 0 || w.residentIdleSpeed(w.now()) != t.key.pace {
+		w.cancelSTWTrial(e, "场景或阵容变化")
 	}
 }
 
@@ -196,7 +203,9 @@ func (w *World) finishSTWTrial(e *entity, run *residentScriptRun, useful bool) s
 	s.elapsed, s.battles, s.xp = now.Sub(t.start), run.battlesCompleted, run.earnedXP
 	valid := useful && run.deaths == 0 && !run.encounterRecovery.paused && s.battles > 0 && s.xp > 0 && s.elapsed > 0
 	verdict := "未采纳"
-	if valid && t.reference == nil {
+	if valid && t.mode == "冷却" {
+		verdict = "不计入复验"
+	} else if valid && t.reference == nil {
 		// Repeated baseline runs never clear a failed experiment's cooldown.
 		w.aiActors.saveSTWBaseline(stwReport{key: t.key, author: e.aiActor.key, baseline: s, until: now.Add(30 * time.Minute)}, now)
 		verdict = "原设置"

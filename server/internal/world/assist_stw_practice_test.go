@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,12 @@ import (
 )
 
 func TestResidentScriptSTWPractice(t *testing.T) {
-	w, _, game := setup(t)
+	game := *testWorldGame(t)
+	game.Items = maps.Clone(game.Items)
+	potion := *game.Items[1234]
+	potion.Argument = "体100000"
+	game.Items[potion.ID] = &potion
+	w, _, _ := setupWithGame(t, &game)
 	path := filepath.Join(t.TempDir(), "practice.json")
 	program := `{"version":2,"programs":[{"id":"stw-practice","steps":[
  ["policy.set","自动恢复","1","65","70","25","1","1","40","80","60","*","*","*","stwField=1","stwMP=30","stwTune=1"],
@@ -41,7 +47,10 @@ func TestResidentScriptSTWPractice(t *testing.T) {
 			e.inv[9].Pile = 2
 			e.inv[0] = w.newItem(game.Items[2997])
 			e.inv[0].Magic = &[2]int{10, 8}
-			e.char.HP, _ = w.maxHPMP(e)
+			e.char.HP = -1
+			if want > 65 {
+				e.char.HP, _ = w.maxHPMP(e)
+			}
 			e.char.MP = 100
 			w.startResidentScript(e, p)
 			run := r.script
@@ -67,11 +76,18 @@ func TestResidentScriptSTWPractice(t *testing.T) {
 				e.char.HP = 1
 			}
 			if !w.tickFieldRecovery(e) || run.stwTrial.result.items != 1 || e.inv[9].Pile != 1 || run.stwTrial.earlyHeal != (line > 65) {
-				t.Errorf("expected one native debit, maxHP %d, got %+v", hp, run.stwTrial)
+				t.Errorf("expected one native debit and accurate early recovery for %s", mode)
 				return false
 			}
-			e.char.HP = hp
+			if e.char.HP != -1 {
+				t.Error("native recovery did not store full HP")
+				return false
+			}
 			w.tickFieldRecovery(e)
+			if run.stwTrial == nil || run.encounterRecovery.paused {
+				t.Error("full HP cancelled comparison or kept pause")
+				return false
+			}
 			// Synthetic battle outcome counters. Recovery itself runs natively.
 			run.battlesCompleted, run.earnedXP = 2, xp
 			*now = now.Add(2 * time.Second)
@@ -83,16 +99,27 @@ func TestResidentScriptSTWPractice(t *testing.T) {
 			return true
 		}
 		if !complete("one", "基线", 65, 20) || !complete("one", "本人试调", 70, 20) || !complete("one", "本人复用", 70, 22) ||
-			!complete("bad", "基线", 65, 20) || !complete("bad", "本人试调", 70, 19) || !complete("bad", "基线", 65, 21) ||
+			!complete("bad", "基线", 65, 20) || !complete("bad", "本人试调", 70, 19) || !complete("bad", "冷却", 65, 21) ||
 			!complete("two", "基线", 65, 20) || !complete("two", "本人试调", 70, 20) || !complete("three", "同伴复验", 70, 20) {
 			return
 		}
 		if len(w.aiActors.stwReports) != 4 || w.aiActors.stwReports[3].verified || w.aiActors.stwReports[1].verified {
 			t.Error("borrower, regression or repeat counted as another vote")
 		}
-		if !complete("three", "基线", 65, 20) {
+		if !complete("three", "冷却", 65, 20) {
 			return
 		}
+		// Replacing the loaded program under the same ID cannot reuse votes.
+		originalProgram := p
+		revised := *p
+		p = &revised
+		w.aiActors.scripts[p.ID] = p
+		if start("revision", "基线", 65) == nil {
+			return
+		}
+		w.finishResidentScript(e, "版本变化", false)
+		p = originalProgram
+		w.aiActors.scripts[p.ID] = p
 		// The trial must revert before recovery selects a replacement's action.
 		run := start("four", "同伴复验", 70)
 		if run == nil {

@@ -385,7 +385,7 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 	} else {
 		w.useAssistMedicine(e, slot, pet)
 	}
-	if t := e.activeSTWTrial(); t != nil && pet == nil && hp*100 > t.key.base.healHP*maxHP && e.char.HP > hp && !e.aiActor.resident.script.encounterRecovery.paused {
+	if t := e.activeSTWTrial(); t != nil && pet == nil && hp*100 > t.key.base.healHP*maxHP && (e.char.HP < 0 || e.char.HP > hp) && !e.aiActor.resident.script.encounterRecovery.paused {
 		t.earlyHeal = true
 	}
 	return true
