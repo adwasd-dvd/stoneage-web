@@ -628,7 +628,34 @@ func basicResidentFieldRecovery() fieldRecovery {
 	return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}
 }
 
+func hasSTWRecoveryOptions(args []string) bool {
+	return len(args) >= 3 && strings.HasPrefix(args[len(args)-2], "stwField=")
+}
+
+// An enabled policy.set 自动恢复 may end with stwField=1 stwMP=30.
+// Both fields are required together so a legacy MP percentage or pair of
+// encounter thresholds can never be interpreted as an absolute MP level.
 func residentScriptRecovery(args []string) (fieldRecovery, bool) {
+	n := len(args)
+	if !hasSTWRecoveryOptions(args) {
+		return residentBaseRecovery(args)
+	}
+	mode := strings.TrimPrefix(args[n-2], "stwField=")
+	points, ok := strings.CutPrefix(args[n-1], "stwMP=")
+	mp, err := strconv.Atoi(points)
+	if args[0] != "1" || (mode != "0" && mode != "1") || !ok || err != nil ||
+		mp < 0 || mp > 100 || strconv.Itoa(mp) != points {
+		return fieldRecovery{}, false
+	}
+	recovery, ok := residentBaseRecovery(args[:n-2])
+	if !ok {
+		return fieldRecovery{}, false
+	}
+	recovery.stwField, recovery.stwMP = mode == "1", mp
+	return recovery, true
+}
+
+func residentBaseRecovery(args []string) (fieldRecovery, bool) {
 	switch scriptArg(args, 0) {
 	case "0":
 		return fieldRecovery{}, len(args) == 1
@@ -669,6 +696,14 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 		recovery.separateRideHP, recovery.rideHP = true, rideHP
 	}
 	return recovery, true
+}
+
+func (run *residentScriptRun) releaseTemporaryRecovery() {
+	if run.temporaryRecovery {
+		run.recovery, run.temporaryRecovery = nil, false
+		run.encounterRecovery = encounterRecoveryState{}
+		run.encounterPausedAt = time.Time{}
+	}
 }
 
 func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []string) bool {
@@ -714,14 +749,19 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		return false
 	case "自动恢复", "自动补血":
 		settings := args[1:]
-		if len(args) == 13 {
-			settings = args[1:10]
+		var choices []string
+		if len(args) == 13 || len(args) == 15 {
+			// The three optional supply selectors still follow the ride
+			// threshold. Keep the original program intact for later runs.
+			choices = args[10:13]
+			settings = append(args[1:10:10], args[13:]...)
 		}
 		recovery, ok := residentScriptRecovery(settings)
-		if !ok || len(args) == 13 && !w.bindRecoveryChoices(e, &recovery, args[10:]) {
+		if !ok || choices != nil && !w.bindRecoveryChoices(e, &recovery, choices) {
 			return true
 		}
 		run.recovery = &recovery
+		run.temporaryRecovery = hasSTWRecoveryOptions(settings)
 		if recovery.pauseBelow == 0 {
 			run.encounterRecovery = encounterRecoveryState{}
 		}

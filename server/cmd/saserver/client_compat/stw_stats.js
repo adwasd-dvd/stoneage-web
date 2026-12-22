@@ -8,6 +8,7 @@ export function clearStwStats(assist) {
 export function startStwStats(assist, message, quick, now = performance.now()) {
   if (!assist.stwStats || assist.stwStats.key !== assist.key) clearStwStats(assist);
   assist.stwStats.pending = assist.key && !message.watch && !message.pvp ? { now, quick: !!quick } : null;
+  if (typeof startStwAdvice === "function") startStwAdvice(assist);
 }
 
 export function settleStwStats(assist, end, now = performance.now()) {
@@ -31,6 +32,7 @@ export function settleStwStats(assist, end, now = performance.now()) {
   // battlePetResults can include recalled pets, or one combined rider/fighter.
   if (Array.isArray(end.pets)) for (const pet of end.pets) row.petExp += xp(pet?.exp);
   s.dirty = true;
+  if (typeof settleStwAdvice === "function") settleStwAdvice(assist, end);
 }
 
 export function resetStwStats(assist, compare = false) {

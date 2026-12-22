@@ -62,6 +62,7 @@ export function renderStwSettings(page, assist) {
     !page.hidden && page.contains(root);
   const set = (name, value) => {
     if (!current() || root.hidden) return;
+    assist.bypassStwPlan?.();
     rules[name] = value;
     assist.savePolicy();
   };
@@ -144,6 +145,7 @@ export function renderStwSettings(page, assist) {
       stwEditTarget(editor, name, rules.targets[name], assist, value => {
         if (!current() || !page.contains(editor)) return;
         if (value !== undefined) {
+          assist.bypassStwPlan?.();
           rules.targets[name] = value;
           assist.savePolicy();
           refresh();
