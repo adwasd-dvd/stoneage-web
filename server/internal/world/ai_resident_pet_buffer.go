@@ -55,16 +55,16 @@ func (w *World) residentPetBufferSpare(e *entity, slot int) bool {
 		return false
 	}
 	p, r := e.pets.Pets[slot], e.aiActor.resident
-	// The native table assigns Rare=1 to ordinary templates as well.
-	// Accept that grade for personal storage only, never a gift.
+	// The native table assigns Rare=1 and Rare=2 to ordinary templates too.
+	// Accept matching grades for reversible personal storage only, never a gift.
 	if w.game.Battle == nil {
 		return false
 	}
 	template := w.game.Battle.Temps[p.TempNo]
-	if template == nil || template.Rare > 1 || p.Rare == 1 && template.Rare != 1 {
+	if template == nil || p.Rare != template.Rare || p.Rare < 0 || p.Rare > 2 {
 		return false
 	}
-	if p.Owner != 0 && p.Owner != e.char.ID || p.NameKey != nil && *p.NameKey != 0 || p.Trans != 0 || p.Rare < 0 || p.Rare > 1 || p.Fused != 0 || p.AutoSwap ||
+	if p.Owner != 0 && p.Owner != e.char.ID || p.NameKey != nil && *p.NameKey != 0 || p.Trans != 0 || p.Fused != 0 || p.AutoSwap ||
 		p.KatanCatch || katanProspect(p) || p.PrincessRecipient != 0 || p.KugaRecipient != 0 || p.HeroRecruit != 0 || p == e.assist.lockedRide ||
 		p == r.doctorPet || p == r.katanClinicTrainee || p == e.aiActor.mmTarget || petIsMarefia(p) || residentHumanDragon(p.TempNo) ||
 		len(captureNeeds[p.TempNo]) > 0 || p.TempNo >= 901 && p.TempNo <= 904 || w.residentKeepForPractice(e, p) || w.residentPetHealPower(p) > 0 {

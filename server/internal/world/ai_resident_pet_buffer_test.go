@@ -11,7 +11,7 @@ import (
 func petBufferRoster(w *World, e *entity) *petBag {
 	bag := marketPets(e.char.ID)
 	main := bag.Pets[0]
-	main.Born, main.GetLevel, main.TempNo, main.Name = bag.Pets[1].Born, 1, 95, "布鲁顿"
+	main.Born, main.GetLevel, main.TempNo, main.Name = bag.Pets[1].Born, 1, 1, "乌力"
 	main.HP = w.petMaxHP(main)
 	bag.Pets[1].TempNo, bag.Pets[1].Name = main.TempNo, main.Name
 	bag.Pets[1].HP = w.petMaxHP(bag.Pets[1])
@@ -26,7 +26,7 @@ func petBufferRoster(w *World, e *entity) *petBag {
 }
 
 func TestResidentPetBufferStorage(t *testing.T) {
-	for _, mode := range []string{"walk", "contract", "changed", "reserved", "script", "poor", "pool", "funded", "expired", "bag", "medical", "rare", "ordinary"} {
+	for _, mode := range []string{"walk", "contract", "changed", "reserved", "script", "poor", "pool", "funded", "expired", "bag", "medical", "rare", "ordinary", "brothers", "rare2"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -53,6 +53,11 @@ func TestResidentPetBufferStorage(t *testing.T) {
 					}
 				case "ordinary":
 					original[4].TempNo, original[4].Rare = 20, 1
+				case "brothers":
+					original[1].TempNo, original[4].TempNo = 95, 95
+				case "rare2":
+					original[1].TempNo, original[1].Rare = 55, 2
+					original[4].TempNo, original[4].Rare = 1119, 2
 				case "rare":
 					original[1].Rare = 2
 					original[4].Rare = 2
@@ -73,14 +78,15 @@ func TestResidentPetBufferStorage(t *testing.T) {
 				before, ranking := e.char.Gold, r.intent.Ranking
 				started := w.stepResidentPetBuffer(e)
 				switch mode {
-				case "reserved", "script", "poor", "pool", "funded", "bag", "medical", "rare":
+				case "reserved", "script", "poor", "pool", "funded", "bag", "medical", "rare", "brothers":
 					if started || r.petBuffer != nil || e.char.Gold != before || e.pets.Pets != original {
 						t.Error("unsafe operation")
 					}
 					return
 				}
 				if !started || r.petBuffer == nil {
-					t.Errorf("no trip, spare=%t %t", w.residentPetBufferSpare(e, 1), w.residentPetBufferSpare(e, 4))
+					petBufferDiagnostics(t, w, e)
+					t.Error("no trip")
 					return
 				}
 				if mode == "changed" {
@@ -122,13 +128,14 @@ func TestResidentPetBufferStorage(t *testing.T) {
 					e.pets.Battle != 0 || e.pets.Ride != 2 || e.pets.Pets[0] != original[0] || e.pets.Pets[2] != original[2] || e.pets.Pets[3] != original[3] ||
 					len(e.pets.Pool) != want || !slices.Contains(e.pets.Pool, original[1]) || want == 2 && !slices.Contains(e.pets.Pool, original[4]) ||
 					r.intent.Ranking != ranking || w.stepResidentPetBuffer(e) {
+					petBufferDiagnostics(t, w, e)
 					t.Errorf("trip floor=%d gold=%d pool=%d free=%d goal=%s", e.floor, e.char.Gold, len(e.pets.Pool), e.pets.freeCount(), e.aiActor.goal)
 				}
 				if mode == "contract" && len(w.scriptShortfalls(e, program)) != 0 {
 					t.Error("contract still blocked")
 				}
 				if b := w.loginPets(e.pets.String()); len(b.Pool) != want || b.freeCount() != want {
-					t.Error("reload lost stored pets")
+					t.Errorf("reload pool=%d free=%d want=%d", len(b.Pool), b.freeCount(), want)
 				}
 			})
 		})
@@ -150,7 +157,7 @@ func TestResidentPetBufferGift(t *testing.T) {
 		a.aiActor.resident.disposition.Sociability = 4
 		a.char.Gold, a.char.Level, a.pets = 0, 35, petBufferRoster(w, a)
 		b.char.Gold, b.char.Level = 0, 20
-		b.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{{Name: "乌力", TempNo: 1, Owner: b.char.ID, Level: 1, GetLevel: 1, HP: 10, Vital: 100, Str: 100, Tgh: 100, Dex: 100}}}
+		b.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{{Name: "乌力斯坦", TempNo: 3, Owner: b.char.ID, Level: 1, GetLevel: 1, HP: 10, Vital: 100, Str: 100, Tgh: 100, Dex: 100}}}
 		a.char.HP, a.char.MP = w.maxHPMP(a)
 		b.char.HP, b.char.MP = w.maxHPMP(b)
 		b.pets.Pets[0].HP = w.petMaxHP(b.pets.Pets[0])
@@ -178,9 +185,33 @@ func TestResidentPetBufferGift(t *testing.T) {
 			t.Error("gift interrupted quest")
 		}
 		b.aiActor.resident.intent = residentIntent{}
+		spare.TempNo, spare.Rare = 55, 2
+		a.pets.Pets[0].TempNo, a.pets.Pets[0].Rare = 55, 2
+		if w.stepResidentPetBuffer(a) {
+			t.Error("storage-only pet gifted")
+		}
+		spare.TempNo, spare.Rare = 1, 0
+		a.pets.Pets[0].TempNo, a.pets.Pets[0].Rare = 1, 0
 		if !w.residentPetBufferAllows(b) || !w.stepResidentPetBuffer(a) || a.pets.Pets[1] != nil || b.pets.freeCount() != 2 ||
-			!hasPetOwnedBy(b.pets, "布鲁顿", b.char.ID) || a.char.Gold != 0 || b.char.Gold != 0 {
+			!hasPetOwnedBy(b.pets, "乌力", b.char.ID) || a.char.Gold != 0 || b.char.Gold != 0 {
+			petBufferDiagnostics(t, w, a)
+			t.Logf("recipient idle=%t free=%d trade=%t partners=%t price0=%q donor surplus=%t market=%t", w.residentPetBufferIdle(b), b.pets.freeCount(), b.fs&fsTrade != 0, aiTradePartners(b, a), w.residentPetPurchaseBlock(b, &residentPetOffer{pet: spare, slot: 1}), w.residentPetSurplus(a, 1), w.residentPetMarketOffer(a) != nil)
 			t.Error("surplus pet did not reach a suitable resident")
 		}
 	})
+}
+
+func petBufferDiagnostics(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	main := w.petAt(e, e.pets.Battle)
+	t.Logf("idle=%t floor=%d free=%d clerk=%t budget=%d fee=%d poolFree=%d battle=%d ready=%t ride=%d busy=%t care=%t", w.residentPetBufferIdle(e), e.floor, e.pets.freeCount(), w.residentPetStorageClerk(e) != nil, w.residentDiscretionaryGold(e), petPoolCost(e), poolFree(e), e.pets.Battle, w.residentBattlePetAvailable(e, e.pets.Battle), e.pets.Ride, e.busy(), w.belowEncounterHP(e, 50))
+	if main == nil {
+		return
+	}
+	for i, p := range e.pets.Pets {
+		if p == nil {
+			continue
+		}
+		t.Logf("slot=%d temp=%d grade=%d spare=%t protected=%t dragon=%t training=%t heal=%d score=%d main=%d growth=%t", i, p.TempNo, p.Rare, w.residentPetBufferSpare(e, i), w.residentPetSlotProtected(e, i), residentHumanDragon(p.TempNo), w.residentKeepForPractice(e, p), w.residentPetHealPower(p), w.residentPetRoleValue(e, p), w.residentPetRoleValue(e, main), w.residentPetInvestmentUpgrade(p, []*Pet{main}))
+	}
 }
