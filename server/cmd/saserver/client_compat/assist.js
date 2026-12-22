@@ -1533,7 +1533,7 @@ export class FieldAssist {
 
   mount(stage) {
     stage.classList.add("sa-assist-stage");
-    this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 439px), (orientation: landscape) and (max-width: 1199px)");
+    this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px)");
     const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
     hud.hidden = true;
     // The game listens for shortcuts on window. Keep editor keystrokes in the panel.
