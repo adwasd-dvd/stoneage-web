@@ -596,11 +596,13 @@ func TestResidentGoldCaptureRetriesAfterCounter(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retry: true})
 }
 
+const goldCaptureAreaSeed = 11230
+
 func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountArea, target string) (*battle.Fighter, *battle.Fighter) {
 	t.Helper()
 	// Only group 1097 can supply 1645 here. Replay the same draw
 	// without the ring first, without changing the actor's inventory.
-	const seed = 11230
+	const seed = goldCaptureAreaSeed
 	group := w.game.Battle.Groups[1097]
 	if group == nil || group.AppearItem != 20259 || !slices.Contains(area.Groups, 1097) || !slices.Contains(group.Enemies, 1645) {
 		t.Error("expected the ring-gated group in area 877")
@@ -892,7 +894,19 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			pet.HP = w.petMaxHP(pet)
 		}
 		var baby *battle.Fighter
-		if !scenario.rolled || scenario.fillOnArrival {
+		if scenario.fillOnArrival && scenario.mercy {
+			// This full-roster control requires an uninjured target ABOVE
+			// the script limit. Use the same native group draw as the later
+			// encounter, independent of draws spent on travel and escape.
+			// Keep only the baby for this single-enemy refusal check.
+			draw := rand.New(rand.NewPCG(goldCaptureAreaSeed, 1))
+			specs := battle.PickEnemies(game.Battle, area, draw, w.encounterCharacter(e))
+			if len(specs) != 2 || specs[0].Enemy.ID != 1645 || specs[0].Level != 1 || specs[1].Enemy.ID != 1953 {
+				t.Error("missing native group 1097 for full-roster control")
+				return
+			}
+			baby = battle.NewEnemy(specs[0], battle.EnemySlot(0), game.Battle.Skills, draw)
+		} else if !scenario.rolled || scenario.fillOnArrival {
 			baby = enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
 		}
 		if scenario.fillOnArrival {
@@ -922,9 +936,15 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				t.Error("could not start the full roster encounter")
 				return
 			}
-			if scenario.mercy && (baby.HP <= run.catchHP || w.residentCaptureMercy(e, baby.Slot) == nil) {
-				t.Error("expected an above-threshold target and mercy available with a full roster")
-				return
+			if scenario.mercy {
+				if baby.HP != baby.MaxHP || baby.HP <= run.catchHP {
+					t.Errorf("full-roster target HP %d/%d must exceed %d", baby.HP, baby.MaxHP, run.catchHP)
+					return
+				}
+				if w.residentCaptureMercy(e, baby.Slot) == nil {
+					t.Error("expected mercy available with a full roster")
+					return
+				}
 			}
 			for range 4 {
 				w.aiBattleCommands(e)
