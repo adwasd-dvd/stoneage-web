@@ -46,6 +46,7 @@ type residentHeroTakeoff struct {
 
 type residentIntent struct {
 	heroTakeoff *residentHeroTakeoff
+	heroStorage *rescueStorageTrip // Live deposit for this selection only.
 	// The current selection alone can carry this purchase into a free gate walk.
 	heroFeather   *Item
 	heroSlotWait  *time.Time // One counter wait per selection. Never saved.
@@ -188,6 +189,14 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 		}
 	}
 	r.intent = residentIntent{MarketReturn: goal == "market" && r.returning, AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
+	// A normal, already accepted rescue can follow its own deposit. Never
+	// lengthen a work-ledger dispatch or an alternative from another bid.
+	if goal == "quest" && ranking != nil && e.eventNow(63) && needsHeroStorage(e) {
+		bid := residentSelectedBid(r.intent)
+		if bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID && bid.fundedDispatch == nil && bid.freightProof == nil {
+			r.intent.heroStorage = &rescueStorageTrip{ranking: ranking, initial: r.intent.Until}
+		}
+	}
 	if changed {
 		w.recordAIProfile(e.aiActor, "打算", fmt.Sprintf("%s · %s", residentIntentName(goal), reason))
 	}

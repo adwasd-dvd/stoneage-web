@@ -24,6 +24,8 @@ func heroStorageReserve(e *entity, plan activities.Plan) int {
 // The rescue accepts the quest in 5500 but requires a free reward slot
 // on the next leg. Prepare at home only for a selected island departure.
 type rescueStorageTrip struct {
+	ranking  *[13]residentBid
+	initial  time.Time
 	program  *activities.Script
 	dispatch *residentWorkResume
 	pet      *Pet
@@ -41,8 +43,42 @@ func (w *World) beginRescueStorage(e *entity, bid residentBid) bool {
 	if slot < 0 {
 		return false
 	}
-	r.rescueStorage = &rescueStorageTrip{w.aiActors.activityScripts[bid.Quest], bid.fundedDispatch, e.pets.Pets[slot], petPoolCost(e), w.now().Add(2 * time.Minute)}
-	return w.stepRescueStorage(e)
+	t := &rescueStorageTrip{}
+	if pending := r.intent.heroStorage; pending != nil {
+		if !pending.until.IsZero() || !pending.initial.Equal(r.intent.Until) || !w.selectedRescueStorage(e, pending) {
+			return false
+		}
+		t = pending
+	}
+	t.program, t.dispatch = w.aiActors.activityScripts[bid.Quest], bid.fundedDispatch
+	t.pet, t.fee, t.until = e.pets.Pets[slot], petPoolCost(e), w.now().Add(2*time.Minute)
+	r.rescueStorage = t
+	if !w.stepRescueStorage(e) {
+		return false
+	}
+	// Only a started trip may replace the ordinary 30-second selection.
+	// Its original two-minute limit never slides on later steps.
+	if t.ranking != nil && r.intent.heroStorage == t {
+		r.intent.Until = t.until
+	}
+	return true
+}
+
+func (w *World) selectedRescueStorage(e *entity, t *rescueStorageTrip) bool {
+	intent := e.aiActor.resident.intent
+	bid := residentSelectedBid(intent)
+	return intent.heroStorage == t && t.ranking == intent.Ranking && e.eventNow(63) && !e.eventDone(63) &&
+		bid.Goal == "quest" && bid.Quest == "hero-island-entry" && bid.Script == residentHeroIslandEntryScript.ID &&
+		bid.fundedDispatch == nil && bid.freightProof == nil
+}
+
+// Allow a late decision as well as the normal takeoff step. A deposit
+// has no funded takeoff receipt to carry a ticket past the deadline.
+func (w *World) rescueStorageCheckout(e *entity, t *rescueStorageTrip) bool {
+	next := w.now().Add(2 * residentStepGap)
+	return w.selectedRescueStorage(e, t) && t.pet == nil && e.pets != nil && e.pets.freeCount() > 0 &&
+		t.program != nil && w.aiActors.activityScripts["hero-island-entry"] == t.program && w.aiActors.scripts[t.program.ID] == t.program &&
+		next.Before(t.until) && next.Before(e.aiActor.resident.intent.Until)
 }
 
 func (w *World) stepRescueStorage(e *entity) bool {
@@ -52,7 +88,7 @@ func (w *World) stepRescueStorage(e *entity) bool {
 	bid := residentSelectedBid(r.intent)
 	c := &fishingCircuit
 	now := w.now()
-	if t == nil || t.program == nil || !now.Before(t.until) || !now.Before(r.intent.Until) ||
+	if t == nil || t.program == nil || t.ranking != nil && !w.selectedRescueStorage(e, t) || !now.Before(t.until) || !now.Before(r.intent.Until) ||
 		bid.Goal != "quest" || bid.Quest != "hero-island-entry" || bid.Script != residentHeroIslandEntryScript.ID ||
 		bid.fundedDispatch != t.dispatch || t.dispatch != nil && !w.validSupplyResume(e, t.dispatch) ||
 		w.aiActors.activityScripts[bid.Quest] != t.program || w.aiActors.scripts[bid.Script] != t.program ||
