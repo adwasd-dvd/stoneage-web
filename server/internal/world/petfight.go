@@ -41,6 +41,23 @@ func (w *World) canCapture(e *entity, d *battle.Fighter) bool {
 	return true
 }
 
+// STW #189-1017 is a one-shot request in a wild battle. The original
+// manual switch can also recall a pet and has its own rules.
+func (e *entity) canRequestBattleSwap() bool {
+	return e.aiActor == nil && e.pets != nil && e.fight != nil && e.fight.room.practiceArea != nil &&
+		!e.fight.room.pvp && e.fight.room.npc == nil && !e.assistOwnsLineup() &&
+		(e.assistTask == nil || e.assistTask.state == "running" && e.assistTask.capture == nil)
+}
+
+func (e *entity) validBattleSwap(slot int, guard string) bool {
+	if !e.canRequestBattleSwap() || slot < 0 || slot >= PetSlots || slot == e.fight.pet || e.pets.state(slot) != "standby" {
+		return false
+	}
+	p := e.pets.Pets[slot]
+	// sendPets already supplies an owner-only identity for this exact slot.
+	return p != nil && p.HP > 0 && !p.Guard && p.Egg == nil && necklaceTargetGuard(slot, p) == guard
+}
+
 // afterTurn 处理一回合里影响宠物栏的事：
 // 捕获成功（BATTLE_Capture）：敌人变成宠物放进宠物栏，忠诚度最多 CHAR_DEFAULTMAXAI，收走必要道具（BATTLE_CaptureItemDelAll）；
 // 宠物逃走（BATTLE_LostEscape）：改为休息，主人魅力 −1；

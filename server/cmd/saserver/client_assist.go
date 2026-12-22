@@ -183,6 +183,11 @@ const assist = new FieldAssist(canvas.parentElement, {
           (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
           assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture,
         assistOptions: () => assist.battleOptions(m),
+        skipSwap: ({request, reason}) => assist.skipBattleSwap(request, reason),
+        swapOnce: request => {
+          app.net?.send({ t: "BattleCommand", kind: "pet", target: -1, item: request.slot, swapGuard: request.guard });
+          assist.sentBattleSwap(request);
+        },
         timedItem: (item, target, timed) => {
           app.net?.send({ t: "BattleCommand", kind: "item", target, item, timedGuard: timed.guard });
           assist.sentTimedItem(timed);
@@ -275,11 +280,16 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
 		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings();
     const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
+		`submitPet(slot        ) {`, `submitPet(slot, swap) {`,
+		`    this.host.send("pet", -1, slot);`, `    if (swap) this.host.swapOnce(swap);
+    else this.host.send("pet", -1, slot);`,
 		`submitItem(slot        , target        ) {`, `submitItem(slot, target, timed) {`,
 		`    this.host.send("item", target, slot);`, `    if (timed) this.host.timedItem(slot, target, timed);
     else this.host.send("item", target, slot);`,
-		`case "item": this.submitItem(cmd.item, cmd.target); break;`, `case "item": this.submitItem(cmd.item, cmd.target, cmd.timed); break;`,
+		`case "item": this.submitItem(cmd.item, cmd.target); break;`, `case "pet": this.submitPet(cmd.item, cmd.swap); break;
+      case "item": this.submitItem(cmd.item, cmd.target, cmd.timed); break;`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
+    if (cmd.skippedSwap) this.host.skipSwap(cmd.skippedSwap);
     if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,
 		`        case T_ALLMYSIDE: return slot < 10;
         case T_ALLOTHERSIDE: return slot >= 10;`, `        case T_ALLMYSIDE: return (slot < 10) === (me < 10);

@@ -566,7 +566,7 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.AssistPartyRecruit:
 		w.AssistPartyRecruit(id, *m)
 	case *proto.BattleCommand:
-		w.CheckedBattleCommand(id, m.Kind, m.Target, m.Item, m.TimedGuard)
+		w.CheckedBattleCommand(id, *m)
 	case *proto.BattlePetCommand:
 		w.BattlePetCommand(id, m.Skill, m.Target)
 	case *proto.PetState:

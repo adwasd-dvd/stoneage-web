@@ -244,3 +244,37 @@ test("STW #131 timed items precede retreat, use independent clocks and require a
     assert.equal(choose().kind, "escape");
   }
 });
+
+test("STW 189-1017 follows timed use and retreat, preserves the pet command and falls back on stale targets", async () => {
+  const { FieldAssist } = await load("assist");
+  const standby = { slot: 2, state: "standby", name: "乌力", hp: 40, feedGuard: "selected" };
+  const pets = { battle: 0, ride: 1, pets: [standby] };
+  const a = new FieldAssist(null, { state: () => ({}), details: () => ({ pets }) });
+  a.key = "甲";
+  a.policy.stw = { ...stwDefaults(), enabled: true };
+  const m = { wild: true, assistSwap: true };
+  a.battleStarted(m, false);
+  const request = a.swapRequest = { name: "乌力", slot: 2, guard: "selected" };
+  const choose = (more = {}) => fight({ settings: { first: { kind: "guard" } }, inv: [{ ...item(9, "mp"), guard: "fruit" }],
+    assist: { ...a.battleOptions(m), ...more } });
+  assert.equal(choose({ timed: { exp: "fruit" }, flee: true }).kind, "item");
+  assert.equal(choose({ flee: true }).kind, "escape");
+  const cmd = choose();
+  assert.deepEqual([cmd.kind, cmd.item, cmd.pet, cmd.swap], ["pet", 2, [0, 19], request]);
+  assert.equal(a.swapRequest, request, "previews must not consume the request");
+  for (const change of [{ hp: 0 }, { feedGuard: "another" }, { state: "mail" }, { state: "rest" }, { guard: true }]) {
+    pets.pets = [{ ...standby, ...change }];
+    const invalid = choose();
+    assert.equal(invalid.kind, "guard");
+    assert.equal(invalid.skippedSwap.request, request);
+    assert.match(invalid.tacticFallback[0], /所选宠物.*防御/);
+  }
+  pets.pets = [standby];
+  pets.ride = 2;
+  assert.match(choose().skippedSwap.reason, /乘骑/);
+  a.sentBattleSwap(request);
+  assert.equal(a.swapRequest, null);
+  a.battleTurn([{ kind: "petout", actor: 1, target: 6 }], 0);
+  assert.match(a.swapStatus, /不会重试/);
+  assert.equal(choose().kind, "guard");
+});

@@ -346,7 +346,8 @@ type Command struct {
 	MP    int
 
 	// 换宠物（Kind 为 PetSwap）：叫出的宠物（世界层准备好，nil 为只收回）
-	Swap *Fighter
+	Swap      *Fighter
+	SwapGuard string `json:"-"` // standby selected for a one-shot assisted swap
 }
 
 // Result 是一次攻击的结果。
