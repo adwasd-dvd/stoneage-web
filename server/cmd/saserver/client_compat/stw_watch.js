@@ -44,6 +44,11 @@ export function stwWatchReasons(cfg, state, time) {
     limit("gold", inventory.gold);
     limit("poor", inventory.gold, true);
   }
+  if (status) {
+    limit("level", status.level);
+    limit("lowMP", status.mp, true);
+    limit("charm", status.charm, true);
+  }
   if (Array.isArray(pets?.pets)) {
     check("full", pets.pets.length >= 5);
     for (const [kind, slot] of [["pet", pets.battle], ["ride", pets.ride]]) {
@@ -52,11 +57,6 @@ export function stwWatchReasons(cfg, state, time) {
       limit(kind + "Level", p?.level);
       limit(kind + "Loyalty", p?.loyalty, true);
     }
-  }
-  if (status) {
-    limit("level", status.level);
-    limit("lowMP", status.mp, true);
-    limit("charm", status.charm, true);
   }
   if (Array.isArray(party)) {
     const count = Math.max(1, party.filter(Boolean).length);

@@ -30,6 +30,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const hasRoom = !(human.maxMp > 0 && human.mp >= human.maxMp);
   const mp = (limit, forSpell = false) => {
     if (!p.mpItem || !hasRoom || !(human.mp < limit)) return false;
+    // STW #1097 cost-only second pass (40D4D9–40D545) matches two exact names.
     const i = items.find(i => i.battleRecovery === "mp" && [0, 1, 2].includes(i.target % 100) &&
       (!forSpell || i.name === "气力回复药" || i.name === "阿布的水"));
     if (i) return send("item", i.target % 100 === 2 ? side : me, "补气 · " + i.name, i.slot);
@@ -89,6 +90,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     quarry = enemies.find(x => !x.captureDenied && (capture ?
       capture.attempts < 8 && x.name === capture.name && x.level === capture.level : x.level === 1));
   }
+  const leaveHunt = hunt && !quarry && (c.captureSpace ? hunt.miss : hunt.full);
   const otherEnemy = capture?.taskID && quarry && enemies.find(x => x !== quarry);
   const mercy = (!hunt || hunt.pet === "mercy") && livePet && canCastInBattle(active) &&
     (!(capture?.taskID || hunt) || c.pet.loyalty >= 80) &&
@@ -244,14 +246,15 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       out.skippedSwap = { request: swap.request, reason };
       reasons.push(reason);
     }
+    // Keep a target safe from an offensive opener, including the turn
+    // on which the user has asked to leave. Recovery still precedes #133.
+    if (!capture && !quarry && !leaveHunt && c.first && fixed("first")) return;
+    if (replenish() || remedy(true) || restore(true) || remedy(false) || restore(false)) return;
     if (hunt && !quarry) {
       const reason = !c.captureSpace ? "宠物栏已满" : c.assist.huntAttempts >= 8 ? "本场捕捉已达 8 次" : "没有可抓的名单目标";
       reasons.push(reason);
-      if (c.captureSpace ? hunt.miss : hunt.full) return send("escape", -1, "撤退");
+      if (leaveHunt) return send("escape", -1, "撤退");
     }
-    // Keep an existing capture task's target safe even if a preset opens with an attack.
-    if (!capture && !quarry && c.first && fixed("first")) return;
-    if (replenish() || remedy(true) || restore(true) || remedy(false) || restore(false)) return;
     if (otherEnemy) return send("attack", otherEnemy.slot, "先清理其他野怪");
     if (soften) return send("guard", -1, "等待战宠削弱目标");
     if (quarry) {
@@ -287,6 +290,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
         else return use(sk, sk.id === 602 ? side : target);
       }
     }
+    if (leaveHunt) return use(skill(2), pet);
     if (quarry) {
       if (hunt && hunt.pet === "skip") return;
       if (otherEnemy && capture.taskID !== "quest:ranch-blue" && out.kind === "attack" && use(skill(1), otherEnemy.slot)) return;

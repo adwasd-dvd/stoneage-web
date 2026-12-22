@@ -148,6 +148,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     if (pet) {
       if (!card.online || !pets?.pets?.includes(pet) || !inventory?.items?.includes(item)) return false;
       window.host.petSend(card.slot, pet.slot, item.slot, text);
+      if (window.host.mailPet() === pet.slot) window.host.clearMailPet();
     } else window.host.send(card.slot, text);
     window.sentAt = now;
     return true;

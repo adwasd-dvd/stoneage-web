@@ -390,10 +390,21 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist .sa-assist-supplies :is(input, select) { min-width: 0; width: 100%; }
 .sa-assist-supplies small:empty { display: none; }
 .sa-assist-settings .sa-assist-tabs {
-  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
-  padding-inline: 6px;
+  /* Five short tabs, then two rows of four full action names. */
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 2px 0;
+  padding-inline: 2px;
 }
-.sa-assist .sa-assist-settings .sa-assist-tabs button { padding-inline: 2px; font-size: 12px; }
+.sa-assist .sa-assist-settings .sa-assist-tabs button:not(.sa-assist-pet-state) {
+  grid-column: span 5;
+  padding-inline: 1px;
+  font-size: var(--stw-caption, 12px);
+  white-space: nowrap;
+}
+.sa-assist .sa-assist-settings .sa-assist-tabs button:nth-child(-n+5):not(.sa-assist-pet-state) { grid-column: span 4; }
+.sa-assist .sa-assist-settings .sa-assist-tabs button:first-child:not(.sa-assist-pet-state) { grid-column: span 3; }
+.sa-assist .sa-assist-settings .sa-assist-tabs button:nth-child(2):not(.sa-assist-pet-state) { grid-column: span 5; }
+.sa-assist-settings .sa-assist-page[aria-label="显示"] { min-height: 44px; }
 
 .sa-game-guide { min-width: 0; overflow-wrap: anywhere; }
 .sa-game-guide summary { cursor: pointer; color: var(--assist-ink); }
@@ -559,7 +570,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-panel .sa-assist-actions output, #sa-assist-map > .sa-stw-grid button,
   .sa-assist .sa-assist-settings .sa-assist-tabs button,
   .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { font-size: var(--stw-caption); }
-  .sa-assist .sa-assist-settings .sa-assist-tabs { grid-template-columns: repeat(auto-fit, minmax(5em, 1fr)); }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: max(22px, 1.55em); }
   .sa-assist :is(.sa-assist-panel, .sa-assist-settings) input:is([type=checkbox], [type=radio]) {
     width: max(12px, 1em); height: max(12px, 1em);

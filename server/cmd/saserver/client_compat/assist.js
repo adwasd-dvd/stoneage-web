@@ -2164,7 +2164,7 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["profiles", "方案"], ["advice", "调参"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["watch", "异常处理"], ["care", "背包宠物"], ["team", "队伍邮件"], ["display", "显示"]]) {
+    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["watch", "异常处理"], ["care", "背包宠物"], ["team", "队伍邮件"]]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });

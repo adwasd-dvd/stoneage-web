@@ -341,6 +341,14 @@ test("STW hunt matches by list priority, checks authority and never hits a prote
   assert.equal(decide().target, 12);
   assert.equal(decide({ level: 2 }).kind, "escape");
   assert.equal(decide({ level: 2, miss: false }).kind, "attack");
+  const urgent = { party: [f(0, 40, { mp: 19 }), f(5)], inv: [item(9, "hp"), item(10, "mp")] };
+  assert.equal(decide({ level: 2 }, urgent).item, 10);
+  urgent.party[0].mp = 50;
+  assert.equal(decide({}, { ...urgent, captureSpace: false }).item, 9);
+  assert.deepEqual(decide({ level: 2 }, urgent).pet, [-1, -1]);
+  urgent.party[1].hp = 0;
+  urgent.inv.push(item(11, "revive"));
+  assert.equal(decide({ level: 2 }, urgent).item, 11);
   assert.equal(decide({}, { captureSpace: false }).kind, "escape");
   assert.equal(decide({ full: false }, { captureSpace: false }).kind, "attack");
   assert.equal(decide({}, { noEscape: true }).kind, "attack");

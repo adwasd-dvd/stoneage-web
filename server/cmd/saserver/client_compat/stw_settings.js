@@ -24,6 +24,7 @@ export function stwDefaults() {
 // No timers or extra network calls. The menu timestamp is the ready point for
 // this command, not the accelerated animation clock. Leave time to send.
 export function stwQuickReady(screen, now, rules) {
+  if (!screen.quick) return true;
   screen.stwStarted ??= now;
   if (!rules?.enabled || screen.watch || screen.pvp || screen.event || screen.professionCharging) return true;
   const ticks = (n, unit) => Number.isInteger(n) && n > 0 ? Math.min(10000, n * unit) : 0;

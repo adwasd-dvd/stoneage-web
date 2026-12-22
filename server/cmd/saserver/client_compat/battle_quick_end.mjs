@@ -184,6 +184,9 @@ for (const quick of [true, false]) {
     screen.quickFrame(1500);
   } else {
     screen.sent = false;
+    screen.menuAt = 1000;
+    assert.equal(screen.host.assistReady(screen, 1000), true);
+    assert.equal(screen.stwStarted, undefined);
     screen.autoCommand();
   }
   assert.deepEqual(sent, [["profession", 0, 4]]);

@@ -17,7 +17,7 @@ export function stwCareAssess(p, cfg) {
   const low = [["攻", p.atk, cfg.atk], ["防", p.def, cfg.def], ["敏", p.agi, cfg.agi],
     ["预计成长", estimate, cfg.growth]].filter(([, n, limit]) => limit > 0 && (n == null || n < limit));
   const result = low.map(([k,n]) => k + (n == null ? "未知" : "不足")).join("、");
-  return [p.freeName || p.name, "Lv." + p.level, "攻" + p.atk, "防" + p.def, "敏" + p.agi,
+  return [p.freeName || p.name, "Lv." + (p.level ?? "—"), "攻" + (p.atk ?? "—"), "防" + (p.def ?? "—"), "敏" + (p.agi ?? "—"),
     "预计" + (estimate?.toFixed(2) ?? "—"), "实际" + (real?.toFixed(2) ?? "—"),
     result || ([cfg.atk, cfg.def, cfg.agi, cfg.growth].some(n => n > 0) ? "达标" : ""),
     p.freeName ? "改名保护" : ""].filter(Boolean).join(" ");
@@ -132,6 +132,7 @@ export function renderStwCare(page, a) {
     const live = details();
     if (!current() || !stwCareIdle(a, live) || s.pending) return;
     const names = list.value.split("\n").map(n => n.trim()).filter(Boolean);
+    // Same meat image range as client/src/main.ts, excluding recovery items.
     const slots = live.inventory.items.filter(i => i.slot >= 9 && i.guard &&
       (names.includes(i.name) || meat.checked && i.image >= 24000 && i.image <= 24044 &&
        !i.fieldHPKey && !i.battleRecovery)).map(i => i.slot);

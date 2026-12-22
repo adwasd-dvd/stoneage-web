@@ -12,7 +12,9 @@ test("STW supplied client host uses native party controls and shares the mail co
   const bindings = main.match(/  teamCards: [\s\S]*?(?=\n  petState:)/)?.[0];
   assert.ok(bindings, "served team callbacks");
   const sent = [], card = { slot: 0, used: true, online: 1 }, pet = { slot: 2 }, item = { slot: 11 };
+  let chosen = 2;
   const mail = { sentAt: 0, host: {
+    mailPet: () => chosen, clearMailPet: () => { chosen = -1; },
     send: (...args) => sent.push(["mail", ...args]), petSend: (...args) => sent.push(["pet", ...args]),
   } };
   let at = 4999;
@@ -31,7 +33,9 @@ test("STW supplied client host uses native party controls and shares the mail co
   assert.equal(h.teamPost(card, "附件", pet, item), false);
   at = 10000;
   assert.equal(h.teamPost(card, "附件", pet, { ...item }), false);
+  assert.equal(chosen, 2);
   assert.equal(h.teamPost(card, "附件", pet, item), true);
+  assert.equal(chosen, -1);
   assert.equal(h.teamJoin(), true);
   party.push({ id: 10 }, { id: 11 });
   assert.equal(h.teamKick(1, 20), false);

@@ -282,7 +282,7 @@ export function renderStwTeam(page, a) {
       return tell("填入不同的来信和回复正文。自动回复不带附件，不触发约见。");
     arm({ type: "reply", card, text, trigger: match }, "收到 " + card.name + " 的普通来信「" + match + "」时回复「" + text + "」", 300);
   });
-  element("small", "授权只在当前登录的空闲地图有效。切换任务或名片状态变化会取消。自动邮件只发送预览的文字，不寄送财物。", mail);
+  element("small", "授权只在当前登录的空闲地图有效。切换任务或名片状态变化会取消。战斗中收到的信件不触发回复。自动邮件只发送预览的文字，不寄送财物。", mail);
 
   const chat = stwGroup(root, "对话分类");
   const record = stwBox(chat, "本次登录显示最近 20 条", s.record, "team-chat");
