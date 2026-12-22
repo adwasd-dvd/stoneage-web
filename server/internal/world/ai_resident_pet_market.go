@@ -364,7 +364,7 @@ func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) str
 	case w.shinzoNeedsLastSlot(e):
 		return "留出最后一个宠位领取玛蕾菲雅"
 	case !w.residentPetBufferAllows(e) && !(fusion && e.pets.freeCount() >= 1 && e.pets.Following == nil):
-		return "自动买宠后须保留两个空位"
+		return "自动买宠后须保留两格空位"
 	case w.residentDiscretionaryGold(e) < offer.price:
 		return "预留补给与债务后石币不足"
 	case !w.canCareForPet(e, offer.pet):
