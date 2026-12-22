@@ -149,7 +149,7 @@ func (w *World) shinzoNeedsLastSlot(e *entity) bool {
 func (w *World) residentRewardStorageSlot(e *entity) int {
 	best := -1
 	for i, p := range e.pets.Pets {
-		if w.residentPetSaleProtected(e, i) || w.residentKeepForPractice(e, p) || p.AutoSwap || p.Fused != 0 || p.Trans != 0 || p.Rare > 0 || p.Level*2 >= e.char.Level || p.KatanCatch || p.NameKey != nil {
+		if w.residentPetReservedForUse(e, i) || p.Rare > 0 || p.Level*2 >= e.char.Level || p.NameKey != nil {
 			continue
 		}
 		if best < 0 || p.Level < e.pets.Pets[best].Level {
