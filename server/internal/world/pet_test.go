@@ -853,6 +853,11 @@ func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 }
 
 func TestCapture(t *testing.T) {
+	t.Run("manual", func(t *testing.T) { checkWildCatchReceipt(t, false) })
+	t.Run("STW", func(t *testing.T) { checkWildCatchReceipt(t, true) })
+}
+
+func checkWildCatchReceipt(t *testing.T, automatic bool) {
 	w, db, g := setup(t)
 	ene := petEnemy(t, g, 1)
 	c, cl := petOwner(t, w, db, "catcher", 20, 100)
@@ -872,7 +877,7 @@ func TestCapture(t *testing.T) {
 			// 敌人不动、不会被打死，只看捕获
 			w.players[id].fight.b.F[target.Slot].Tactics = "gu:1"
 		})
-		w.BattleCommand(id, "capture", target.Slot, -1)
+		w.CheckedBattleCommand(id, proto.BattleCommand{Kind: "capture", Target: target.Slot, Item: -1, StwCapture: automatic})
 		msgs := cl.take()
 		tu, ok := find[*proto.BattleTurn](msgs)
 		if !ok {
@@ -893,6 +898,9 @@ func TestCapture(t *testing.T) {
 		t.Fatalf("应抓到一只宠物：%+v", got)
 	}
 	pi := got.Pets[0]
+	if pi.State != "rest" || (pi.ReleaseGuard != "") != automatic {
+		t.Error("unexpected release eligibility for wild capture")
+	}
 	if pi.Name != target.Name || pi.Level != 1 || pi.HP != 1 || pi.Loyalty > battle.DefaultMaxAI || !pi.CanRename {
 		t.Errorf("宠物应照抄敌人当时的数值、忠诚度最多 60：%+v", pi)
 	}

@@ -6,7 +6,7 @@ function stwSelection(hp = 50, petHP = 50) {
 
 export function stwDefaults() {
   return {
-    enabled: false, mp: 20, mpItem: true, reviveItem: true, reviveSpirit: true,
+    enabled: true, mp: 20, mpItem: true, reviveItem: true, reviveSpirit: true,
     bloodMP: 0, reserveMP: false, firstProfession: "", thenProfession: "",
     firstDelay: 0, attackDelay: 0, minBattle: 0,
     hpItem: true, hpSpirit: true, spirit: "", petHeal: 0, order: "default", names: [],
@@ -276,12 +276,18 @@ export function renderStwSettings(page, assist) {
 function stwHuntSettings(root, assist, current) {
   const box = stwGroup(root, "野外抓宠 · 仅本次登录");
   const saved = assist.stwHunt;
+  const lock = stwBox(box, "只抓名单中的宠物", saved?.lockNames ?? true, "133-1102");
   const names = element("textarea", "", element("label", "目标名单（从上到下优先）", box),
     { rows: 3, "aria-label": "抓宠名单", maxlength: 820, placeholder: "每行一个完整宠名，最多 20 个" });
   names.value = saved?.names.join("\n") ?? "";
+  names.disabled = !lock.checked;
   const grid = element("div", "", box, { class: "sa-stw-grid" });
   const level = stwNumber(grid, "指定等级（0 不限）", saved?.level ?? 1, 999);
+  level.setAttribute("data-stw", "133-1371");
+  const minHP = stwNumber(grid, "最大耐力高于（0 不限）", saved?.minHP ?? 0, 999999);
+  minHP.setAttribute("data-stw", "133-1103");
   const hp = stwNumber(grid, "削弱至（%）", saved?.hp ?? 45, 100);
+  hp.setAttribute("data-stw", "133-1372");
   hp.min = 1;
   const player = stwSelect(grid, "人物捕捉动作", saved?.player ?? "soften",
     [["soften", "先防御等削弱"], ["direct", "直接捕捉"]], "stw-huntPlayer");
@@ -289,19 +295,24 @@ function stwHuntSettings(root, assist, current) {
     [["mercy", "手下留情"], ["guard", "防御"], ["skip", "待机"]], "133-1104");
   const miss = stwBox(grid, "没有目标就撤退", saved?.miss ?? true, "stw-huntMiss");
   const full = stwBox(grid, "宠物栏满就撤退", saved?.full ?? true, "stw-huntFull");
-  element("small", "仅自由野战及主控练级，禁逃时不启用。撤退可能离队，未勾选则按普通战斗。捕获可能消耗专用道具，缺手下留情时直接尝试，每场最多 8 次。不会放宠。", box);
+  const clearOthers = stwBox(box, "先清理不符合条件的野怪", saved?.clearOthers ?? false, "stw-clearOthers");
+  element("small", "仅自由野战及主控练级，禁逃时不启用。先按等级和最大耐力筛选，再按名单全名匹配。关闭名单可抓任意符合条件的宠物。", box);
+  element("small", "清怪限单人近战，由人物普攻，战宠不跟打。撤退可能离队，未勾选则按普通战斗。捕捉可能消耗专用道具，缺手下留情时直接尝试，每场最多 8 次。放宠另在背包宠物设置。", box);
   const buttons = element("div", "", box, { class: "sa-stw-grid" });
   const apply = element("button", "应用抓宠名单", buttons, { type: "button", "data-stw": "189-1016" });
   const stop = element("button", "停用名单", buttons, { type: "button" });
+  const clear = element("button", "清空并停用", buttons, { type: "button", "data-stw": "133-1121" });
   const state = element("output", "", box, { role: "status" });
   const report = () => {
     const h = assist.stwHunt;
-    state.textContent = h ? "已启用 · " + h.names.join("、") + (h.level ? " Lv." + h.level : " 等级不限") :
+    state.textContent = h ? "已启用 · " + (h.lockNames === false ? "不限名称" : h.names.join("、")) +
+      (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
       "未启用，原有一级宠捕捉开关仍按战斗设置执行。";
   };
   report();
-  for (const el of [names, level, hp, player, pet, miss, full]) el.onchange = () => {
+  for (const el of [lock, names, level, minHP, hp, player, pet, miss, full, clearOthers]) el.onchange = () => {
     if (!current()) return;
+    names.disabled = !lock.checked;
     report();
     state.textContent += " · 修改尚未应用";
   };
@@ -310,19 +321,27 @@ function stwHuntSettings(root, assist, current) {
     assist.stwHunt = null;
     report();
   };
+  clear.onclick = () => {
+    if (!current()) return;
+    names.value = "";
+    lock.checked = true;
+    names.disabled = false;
+    stop.onclick();
+  };
   apply.onclick = () => {
     if (!current()) return;
     const list = [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))];
-    if (!list.length || list.length > 20 || list.some(s => s.length > 40) ||
-        !level.value || !level.checkValidity() || !hp.value || !hp.checkValidity()) {
-      state.textContent = "未应用。请填 1–20 个宠名、0–999 级、1–100% 血线。";
+    if (lock.checked && !list.length || list.length > 20 || list.some(s => s.length > 40) ||
+        [level, minHP, hp].some(input => !input.value || !input.checkValidity())) {
+      state.textContent = "未应用。锁名时请填 1–20 个宠名，等级 0–999，最大耐力门槛 0–999999，血线 1–100%。";
       return;
     }
     if (!assist.policy.stw.enabled) {
       state.textContent = "未应用，请先启用 STW 回合规则。";
       return;
     }
-    assist.stwHunt = { names: list, level: Number(level.value), hp: Number(hp.value),
+    assist.stwHunt = { names: list, lockNames: lock.checked, clearOthers: clearOthers.checked,
+      level: Number(level.value), minHP: Number(minHP.value), hp: Number(hp.value),
       player: player.value, pet: pet.value, miss: miss.checked, full: full.checked };
     names.value = list.join("\n");
     report();

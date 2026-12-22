@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +87,18 @@ func cardOf(e *entity) *addressEntry {
 	return &addressEntry{ID: c.ID, Name: c.Name, Level: c.Level, DP: c.DP, Face: c.Face, Trans: c.Trans}
 }
 
+// A refreshed or replaced card invalidates a queued STW mailing. Do not
+// expose the character's persistent ID in the public address book format.
+func mailCardGuard(slot int, card *addressEntry) string {
+	key := struct {
+		Slot int
+		Card *addressEntry
+		ID   int64
+		Name string
+	}{slot, card, card.ID, card.Name}
+	return strconv.FormatUint(maphash.Comparable(necklaceSeed, key), 16)
+}
+
 // addressInfo 是一格在协议里的样子（AB / ABI 字串）。
 func (w *World) addressInfo(b *addressBook, i int) proto.AddressEntry {
 	x := b[i]
@@ -94,6 +108,7 @@ func (w *World) addressInfo(b *addressBook, i int) proto.AddressEntry {
 	out := proto.AddressEntry{Slot: i, Used: true, Name: x.Name, Level: x.Level, DP: x.DP, Face: x.Face, Trans: x.Trans}
 	if w.players[int(x.ID)] != nil {
 		out.Online = serverNumber
+		out.Guard = mailCardGuard(i, x)
 	}
 	return out
 }
@@ -363,6 +378,12 @@ func cutBytes(s string, n int) string {
 
 // PetMail 是 lssproto_PMSG_recv → PETMAIL_sendPetMail（检查的顺序照原版）。
 func (w *World) PetMail(charID, index, petSlot, itemSlot int, text string) {
+	w.CheckedPetMail(charID, index, petSlot, itemSlot, text, "")
+}
+
+// Only the opted-in STW queue supplies a guard. Validate the snapshot in
+// the same World operation as the ordinary PETMAIL_sendPetMail checks.
+func (w *World) CheckedPetMail(charID, index, petSlot, itemSlot int, text, guard string) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil {
@@ -372,10 +393,43 @@ func (w *World) PetMail(charID, index, petSlot, itemSlot int, text string) {
 		case !valid:
 		case reason != "":
 			w.sysMsg(e, reason, color)
+		case guard != "" && !w.validMailGuard(e, index, petSlot, itemSlot, guard):
+			w.sysMsg(e, "寄送条件已变化，请重新核对名片、信使和附件。", colorYellow)
 		default:
 			w.sendPetMail(e, petSlot, itemSlot, e.book[index], cutBytes(text, 140))
 		}
 	})
+}
+
+// petMailBlock already checked the indexes and native eligibility.
+// The batch only sees the first bag page and never splits a stack.
+func (w *World) validMailGuard(e *entity, index, petSlot, itemSlot int, guard string) bool {
+	if itemSlot < data.EquipSlots || itemSlot >= data.EquipSlots+15 || e.busy() || e.assistTask != nil ||
+		e.pets.state(petSlot) != "rest" {
+		return false
+	}
+	card, p, it := e.book[index], e.pets.Pets[petSlot], e.inv[itemSlot]
+	other := w.players[int(card.ID)]
+	if other == nil || other == e || other.busy() || other.book.find(e.char.ID) < 0 || w.freeBagSlots(other) == 0 ||
+		p == e.assist.lockedRide || p.HP <= 0 || p.CommissionID != 0 || petIsMarefia(p) {
+		return false
+	}
+	prefix, raw, ok := strings.Cut(guard, "/")
+	reserve, err := strconv.Atoi(raw)
+	if !ok || err != nil || reserve < 0 || reserve > 9999 {
+		return false
+	}
+	if prefix != fmt.Sprintf("%s:%s:%s:%s:%d", mailCardGuard(index, card), necklaceTargetGuard(petSlot, p),
+		necklaceID(it), it.dropGuard(), it.count()) {
+		return false
+	}
+	left := 0
+	for _, x := range e.inv[data.EquipSlots : data.EquipSlots+15] {
+		if x != nil && x != it && x.ID == it.ID {
+			left += x.count()
+		}
+	}
+	return left >= reserve
 }
 
 // petMailBlock 是 PETMAIL_sendPetMail 的检查：valid 为 false 是不合法的请求（原版不回话），

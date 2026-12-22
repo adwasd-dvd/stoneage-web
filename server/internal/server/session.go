@@ -574,7 +574,7 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.PetRename:
 		w.PetRename(id, m.Slot, m.Name)
 	case *proto.PetDrop:
-		w.PetDrop(id, m.Slot)
+		w.CheckedPetDrop(id, m.Slot, m.Guard)
 	case *proto.RideQuery:
 		w.RideQuery(id)
 	case *proto.PetRide:
@@ -594,7 +594,7 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.MailSend:
 		w.MailSend(id, m.Index, m.Text)
 	case *proto.PetMail:
-		w.PetMail(id, m.Index, m.Pet, m.Item, m.Text)
+		w.CheckedPetMail(id, m.Index, m.Pet, m.Item, m.Text, m.Guard)
 	case *proto.Duel:
 		w.Duel(id)
 	case *proto.Family:

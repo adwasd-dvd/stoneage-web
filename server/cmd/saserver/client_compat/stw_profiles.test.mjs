@@ -151,3 +151,128 @@ test("scene overlays check the opening opponent, map and battle pet, never enter
   a.bypassStwPlan();
   assert.equal(a.stwScene,null);
 });
+
+test("fresh human roles use STW for both auto modes, retaining the old HP choice and explicit opt-outs", t => {
+  const { a } = setup(t);
+  a.host.loadTactics = () => ({ healAt:35 });
+  a.character("丙");
+  const rules = a.battleOptions({wild:true}).stw;
+  assert.equal(rules.enabled, true);
+  assert.equal(rules.targets.hpItem.hp, 35);
+  assert.equal(a.policy.stwField, true);
+  assert.equal(a.policy.recovery, false);
+  assert.equal(a.battleOptions({pvp:true}).stw, undefined);
+  a.policy.stw.enabled = false;
+  a.policy.stwField = false;
+  a.savePolicy();
+  a.character("丁");
+  a.character("丙");
+  assert.equal(a.battleOptions({wild:true}).stw, undefined);
+  assert.equal(a.policy.stwField, false);
+});
+
+test("route map overrides are scoped to the running task, honor recovery limits and roll back on pause", t => {
+  const { a, page } = setup(t);
+  const field = { floor:22 };
+  a.host.state = () => ({field});
+  const sends = [];
+  a.host.configure = m => sends.push(m);
+  Object.assign(a.policy, { recovery:true, stwField:true, healHP:42, fieldHPKey:"kept" });
+  const plan = a.policy.stwPlans[0];
+  plan.field = { healHP:77, petHP:79, rideHP:81, stwMP:30, keepMP:15 };
+  page.get("任务中套用当前战外补血和气力数值").children[0].checked = false;
+  page.get("地图编号").children[0].value = "22";
+  page.get("绑定任务地图").onclick();
+  assert.deepEqual(plan.maps, [{id:"quest:a",floor:22}]);
+  plan.tasks = [];
+  a.serverTask = {id:"quest:a",state:"running"};
+  a.syncPolicy();
+  assert.equal(sends.at(-1).healHP,77);
+  assert.equal(sends.at(-1).fieldHPKey,"kept");
+  assert.equal(a.policy.healHP,42);
+  assert.ok(a.battleOptions({wild:true}).stwActions);
+  a.serverTask.state = "paused";
+  a.syncPolicy();
+  assert.equal(sends.at(-1).healHP,42);
+  a.serverTask.state = "running";
+  field.floor = 23;
+  a.syncPolicy();
+  assert.equal(sends.at(-1).healHP,42);
+  assert.equal(a.battleOptions({wild:true}).stwActions,undefined);
+  field.floor = 22;
+  a.bypassStwPlan();
+  a.syncPolicy();
+  assert.equal(sends.at(-1).healHP,42);
+});
+
+test("sharing carries a strict set of combat controls, no names, task bindings or disposal permissions", async t => {
+  const {a} = setup(t);
+  const {stwPortablePlan} = await import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES,"assist.js")));
+  const p = a.policy.stwPlans[0];
+  p.rules.targets.hpItem.team = [{name:"队友甲",player:true,pet:false}];
+  p.rules.release = p.autoMail = p.actions.meat = true;
+  const copy = stwPortablePlan(p);
+  assert.deepEqual(copy.tasks,[]);
+  assert.deepEqual(copy.rules.targets.hpItem.team,[]);
+  assert.equal(copy.autoMail,undefined);
+  assert.equal(copy.rules.release,undefined);
+  assert.equal(copy.actions.meat,undefined);
+  assert.deepEqual(stwPortablePlan(JSON.parse(JSON.stringify(copy))),copy);
+  p.rules.targets.hpItem.slots = [20];
+  assert.throws(()=>stwPortablePlan(p));
+  p.rules.targets.hpItem.slots = [];
+  p.actions.first.kind = "drop";
+  assert.throws(()=>stwPortablePlan(p));
+});
+
+test("untouched legacy defaults migrate but customized disabled rules and current opt-outs remain off", t => {
+  const {a} = setup(t);
+  const old = {...stwDefaults(),enabled:false};
+  localStorage.setItem("sa.assist.旧默认.policy", JSON.stringify({stw:old}));
+  localStorage.setItem("sa.assist.已定制.policy", JSON.stringify({stw:{...old,mp:41}}));
+  a.character("旧默认");
+  assert.equal(a.policy.stw.enabled,true);
+  a.policy.stw.enabled = false;
+  a.savePolicy();
+  a.character("已定制");
+  assert.equal(a.policy.stw.enabled,false);
+  assert.equal(a.policy.stw.mp,41);
+  a.character("旧默认");
+  assert.equal(a.policy.stw.enabled,false);
+});
+
+test("5bd25f951 defaults migrate regardless of key order without switching active field supplies", t => {
+  const { a } = setup(t);
+  const target = (hp = 50, petHP = 50) =>
+    ({ hp, petHP, self:true, pet:true, any:false, enemy:false, slots:[], team:[] });
+  const old = {
+    targets:{ first:null, then:null, hpItem:target(60,70), hpSpirit:target(), petHeal:target(),
+      reviveItem:target(), reviveSpirit:target() },
+    enabled:false, mp:20, mpItem:true, reviveItem:true, reviveSpirit:true,
+    hpItem:true, hpSpirit:true, spirit:"", petHeal:0, order:"default", names:[],
+    nearLevel:2000, nearBattle:false, nearRide:false, firstCount:0, firstLevel:0, thenCount:0, thenLevel:0,
+    petFirstCount:0, petThenCount:0,
+  };
+  const set = (key, saved) => {
+    localStorage.setItem("sa.assist." + key + ".policy", JSON.stringify(saved));
+    a.character(key);
+  };
+  set("旧试玩", {stw:old, stwField:false, recovery:false});
+  assert.equal(a.policy.stw.enabled,true);
+  assert.equal(a.policy.stwField,true);
+  assert.equal(a.policy.recovery,false);
+  set("已在恢复", {stw:old, stwField:false, recovery:true});
+  assert.equal(a.policy.stw.enabled,true);
+  assert.equal(a.policy.stwField,false);
+  assert.equal(a.policy.recovery,true);
+  set("更早版本", {recovery:true});
+  assert.equal(a.policy.stwField,false);
+  set("旧名单", {stw:{...old,lockEnabled:false,lockNames:[],fleeEnabled:false,fleeNames:[],fleeUnmounted:false}});
+  assert.equal(a.policy.stw.enabled,true);
+  set("未知字段", {stw:{...old, extra:true}});
+  assert.equal(a.policy.stw.enabled,false);
+  set("旧目标", {stw:{...old,targets:{...old.targets,hpItem:target(35,70)}}});
+  assert.equal(a.policy.stw.enabled,false);
+  set("缺字段", {stw:{...old,mp:undefined}});
+  assert.equal(a.policy.stw.enabled,false);
+});
