@@ -18,6 +18,8 @@ func TestPetSwap(t *testing.T) {
 	b := givePet(t, w, id, ene, 12)
 	dead := givePet(t, w, id, ene, 5)
 	w.PetState(id, a, "battle")
+	w.PetState(id, b, "standby")
+	w.PetState(id, dead, "standby")
 	w.Do(func() {
 		e := w.players[id]
 		for _, p := range e.pets.Pets {
@@ -178,6 +180,11 @@ func TestAssistBattleSwapOnce(t *testing.T) {
 			e.validBattleSwap(old, necklaceTargetGuard(old, e.pets.Pets[old])) {
 			t.Error("mounted or active pet offered")
 		}
+		e.pets.Standby = 0
+		if e.validBattleSwap(next, guard) {
+			t.Error("resting pet offered")
+		}
+		e.pets.Standby = 1 << next
 		e.assistTask = &playerAssistTask{state: "running", training: &playerAssistTraining{}}
 		e.assistTask.training.destination.petPair = true
 		if e.canRequestBattleSwap() {
@@ -191,13 +198,25 @@ func TestAssistBattleSwapOnce(t *testing.T) {
 		if change != nil {
 			w.Do(func() { change(w.players[id]) })
 		}
-		w.BattlePetCommand(id, -1, -1)
+		if want {
+			w.Do(func() {
+				ft := w.players[id].fight
+				ft.b.F[5].FixQuick = 10000
+				ft.petCmd = &battle.Command{Kind: battle.Attack, Target: battle.EnemySlot(0)}
+				w.tryResolve(ft.room)
+			})
+		} else {
+			w.BattlePetCommand(id, -1, -1)
+		}
 		msg, ok := find[*proto.BattleTurn](cl.take())
 		if !ok {
 			t.Fatal("missing turn")
 		}
 		in, out := false, false
 		for _, ev := range msg.Events {
+			if want && (ev.Actor == 5 || ev.Actor == 0 && ev.Kind != "petin" && ev.Kind != "petout") {
+				t.Errorf("extra action while changing pets: %s", ev.Kind)
+			}
 			if ev.Actor != 0 {
 				continue
 			}
@@ -217,6 +236,19 @@ func TestAssistBattleSwapOnce(t *testing.T) {
 				t.Error("wrong actual battle pet or ride")
 			}
 		})
+	}
+	for _, slot := range []int{next, ride} {
+		w.Do(func() { w.players[id].pets.Standby = 0 })
+		w.BattleCommand(id, "pet", -1, slot)
+		w.BattlePetCommand(id, -1, -1)
+		w.Do(func() {
+			e := w.players[id]
+			if e.pets.Battle != old || e.pets.Ride != ride {
+				t.Error("manual swap to resting or mounted pet changed the lineup")
+			}
+			e.pets.Standby = 1 << next
+		})
+		cl.take()
 	}
 	turn("stale", nil, false)
 	turn(guard, func(e *entity) {

@@ -245,7 +245,7 @@ test("STW #131 timed items precede retreat, use independent clocks and require a
   }
 });
 
-test("STW 189-1017 follows timed use and retreat, preserves the pet command and falls back on stale targets", async () => {
+test("STW 189-1017 follows timed use and retreat, skips both actions and falls back on stale targets", async () => {
   const { FieldAssist } = await load("assist");
   const standby = { slot: 2, state: "standby", name: "乌力", hp: 40, feedGuard: "selected" };
   const pets = { battle: 0, ride: 1, pets: [standby] };
@@ -260,7 +260,8 @@ test("STW 189-1017 follows timed use and retreat, preserves the pet command and 
   assert.equal(choose({ timed: { exp: "fruit" }, flee: true }).kind, "item");
   assert.equal(choose({ flee: true }).kind, "escape");
   const cmd = choose();
-  assert.deepEqual([cmd.kind, cmd.item, cmd.pet, cmd.swap], ["pet", 2, [0, 19], request]);
+  assert.deepEqual([cmd.kind, cmd.item, cmd.pet, cmd.swap], ["pet", 2, [-1, -1], request]);
+  assert.equal(cmd.petLabel, undefined);
   assert.equal(a.swapRequest, request, "previews must not consume the request");
   for (const change of [{ hp: 0 }, { feedGuard: "another" }, { state: "mail" }, { state: "rest" }, { guard: true }]) {
     pets.pets = [{ ...standby, ...change }];
@@ -277,4 +278,16 @@ test("STW 189-1017 follows timed use and retreat, preserves the pet command and 
   a.battleTurn([{ kind: "petout", actor: 1, target: 6 }], 0);
   assert.match(a.swapStatus, /不会重试/);
   assert.equal(choose().kind, "guard");
+});
+
+test("STW pet steps 3–5 re-read skills after a swap, falling back to slot zero, not the old skill number", () => {
+  const settings = { petThen: { kind: "skill", name: "连击" } };
+  const combo = { ...base, slot: 1, id: 10, name: "连击" };
+  const next = skills => fight({ first: false, skills, settings });
+  assert.deepEqual(next([base, combo]).pet, [1, 19]);
+  const fallback = next([base, { ...combo, name: "背水之战" }]);
+  assert.deepEqual(fallback.pet, [0, 19]);
+  assert.match(fallback.tacticFallback[0], /战宠技能不可用.*普攻/);
+  assert.equal(next([{ ...combo, slot: 0, name: "撕咬" }, { ...base, slot: 1 }]).petLabel, "撕咬");
+  assert.deepEqual(next([{ ...rescue, slot: 0 }]).pet, [-1, -1]);
 });

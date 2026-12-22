@@ -134,14 +134,24 @@ for (const quick of [true, false]) {
   });
   screen.sent = false;
   screen.petCount = () => 0;
-  screen.afterPlayer = () => {};
+  const petCommands = [];
+  screen.host.sendPet = (...args) => petCommands.push(args);
+  screen.petSent = false;
+  screen.myPet = () => ({ info: { name: "旧宠", atk: 20, loyalty: 100, skills: [{ id: 1, slot: 0, name: "普攻", target: 1 }] } });
+  screen.fighters.set(5, { ...screen.fighters.get(0), f: fighter(5) });
   screen.autoCommand();
+  assert.deepEqual(petCommands, [[-1, -1]]);
   assert.deepEqual(sent, [{ t: "BattleCommand", kind: "pet", target: -1, item: 0, swapGuard: "first" }]);
   assert.equal(assist.swapRequest, null);
   assert.match(assist.swapStatus, /等待回合/);
+  pets.battle = 0;
+  pets.pets[0].state = "battle";
   assist.battleTurn([{ kind: "petout", target: 5 }], 0);
   assert.match(assist.swapStatus, /已出战/);
   screen.sent = false;
+  screen.petSent = false;
+  screen.host.auto = () => false;
   screen.submitPet(-1);
+  assert.deepEqual(petCommands, [[-1, -1], [-1, -1]]);
   assert.deepEqual(sent[1], ["pet", -1, -1], "manual recall still uses the original command");
 }

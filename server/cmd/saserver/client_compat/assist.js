@@ -4525,7 +4525,7 @@ export class FieldAssist {
   sentBattleSwap(request) {
     this.swapRequest = null;
     this.swapPending = request;
-    this.swapStatus = "已请求换出 " + request.name + "，等待回合结果";
+    this.swapStatus = "已请求换上 " + request.name + "，等待回合结果";
   }
 
   endBattleSwap() {
@@ -4575,7 +4575,7 @@ export class FieldAssist {
     const caption = queued ? "取消换宠" : "换宠一次";
     if (button.textContent !== caption) button.textContent = caption;
     const status = queued ? queued.name + (this.swapBattle ? " · 等待本场行动" : " · 等待下一场") :
-      this.swapStatus || reason || "仅野外自动或快速战斗，占人物行动，战后不保留请求。";
+      this.swapStatus || reason || "仅野外自动或快速战斗。换宠当回合人宠均不出招，战后清除。";
     if (this.swapNotice.textContent !== status) this.swapNotice.textContent = status;
   }
 
@@ -4752,9 +4752,12 @@ export class FieldAssist {
 
   battleTurn(events, slot) {
     if (this.swapPending) {
-      const { name } = this.swapPending;
-      const out = events.some(e => e.kind === "petout" && (e.actor ?? 0) === slot && e.target === slot + 5);
-      this.swapStatus = out ? name + " 已出战" : "未换出 " + name + "，不会重试";
+      const { name, slot: selected, guard } = this.swapPending;
+      const pets = this.host.details?.()?.pets;
+      const out = (pets?.battle ?? 0) === selected &&
+        pets?.pets?.some(p => (p.slot ?? 0) === selected && p.feedGuard === guard) &&
+        events.some(e => e.kind === "petout" && (e.actor ?? 0) === slot && e.target === slot + 5);
+      this.swapStatus = out ? name + " 已出战" : "未能换上 " + name + "，不会重试";
       this.swapPending = null;
     }
     this.finishTimedItem(events, slot);

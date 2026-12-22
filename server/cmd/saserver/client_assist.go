@@ -280,6 +280,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
 		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings();
     const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
+		`if (kind === "escape") { this.sendPet(-1, -1); return; }`, `if (kind === "escape" || kind === "pet") { this.sendPet(-1, -1); return; }`,
 		`submitPet(slot        ) {`, `submitPet(slot, swap) {`,
 		`    this.host.send("pet", -1, slot);`, `    if (swap) this.host.swapOnce(swap);
     else this.host.send("pet", -1, slot);`,

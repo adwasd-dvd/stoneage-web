@@ -82,6 +82,7 @@ func TestPetExperienceStonePetDoesNotEarnBattleExperience(t *testing.T) {
 		e.pets.Pets[spirit].VariableAI = 10000
 		e.pets.Pets[ordinary].VariableAI = 10000
 		e.pets.Battle = spirit
+		e.pets.Standby = 1 << ordinary
 		e.addExp = addExp{power: 50, secs: 60}
 		e.inv[data.SlotDeco1] = &Item{ID: 2849}
 		w.Rules.EquipmentExpRate = 1

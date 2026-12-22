@@ -173,7 +173,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return false;
   }
   function choosePet() {
-    if (!livePet || out.kind === "escape") return;
+    if (!livePet || out.kind === "escape" || out.kind === "pet") return;
     if ([602, 573].includes(p.petHeal)) {
       const sk = skill(p.petHeal);
       const target = healing("petHeal");

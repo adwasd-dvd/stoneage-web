@@ -682,6 +682,11 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 		f.refreshWorkingStats()
 		f.guard, f.duckMod, f.ctrMod = false, 0, 0
+		// A swap takes both actions. The outgoing pet must not enter
+		// the action order, even if faster, charging or already ordered.
+		if f.Pet && all[i-5].Kind == PetSwap {
+			continue
+		}
 		var c Command
 		switch {
 		case b.Turn == 1 && f.Side() == b.Surprised:

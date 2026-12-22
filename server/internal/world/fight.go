@@ -755,10 +755,15 @@ func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
 				}
 				c.SwapGuard = msg.SwapGuard
 			}
-			// lssproto_B 的 "S|n"：-1 收回，其余叫出第 n 格（骑着的不行，原版改为收回）；倒下的叫不出来（BATTLE_PetDefaultEntry）
+			// Match the manual pet window as well. An unavailable slot
+			// must not silently recall the old pet. -1 is explicit recall.
+			if item != -1 && (item < 0 || item >= PetSlots || e.pets.Pets[item] == nil || e.pets.state(item) != "standby" || e.pets.Pets[item].Egg != nil) {
+				c = battle.Command{Kind: battle.None}
+				break
+			}
 			c.Target = -1
 			e.fight.swapTo = -1
-			if item >= 0 && item < PetSlots && item != e.pets.Ride && e.pets.Pets[item] != nil && e.pets.Pets[item].Egg == nil {
+			if item >= 0 {
 				e.fight.swapTo = item
 				if e.pets.Pets[item].HP > 0 {
 					c.Swap = w.petFighter(e, item, e.fight.slot+5)
