@@ -61,6 +61,10 @@ func TestResidentGuardFare(t *testing.T) {
 					t.Error("missing guardian")
 					return
 				}
+				if mode == "small" && !w.requestPetState(e, 2, "battle") {
+					t.Error("missing initial escort")
+					return
+				}
 				build := w.residentTrainingLoadout(e)
 				ft := &fight{room: &battleRoom{npc: guard, members: []*entity{e}}, initialTrainingLoadout: &build}
 				if mode == "otherGuard" {
@@ -110,18 +114,15 @@ func TestResidentGuardFare(t *testing.T) {
 					}
 					return
 				case "gate":
-					w.placeOnFloor(e, 1000, 71, 48, 0)
-					for i := 0; i < 20 && e.floor == 1000; i++ {
-						*now = now.Add(time.Second)
-						e.stepTokens = 2
-						w.pursueResidentActivity(e, plan.ID)
-					}
-					if e.floor != 500 || e.char.Gold != 100000 || !w.hasItem(e, 2414) {
+					w.placeOnFloor(e, 1000, 70, 48, 0)
+					started := w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID)
+					if !started || e.floor != 500 || e.char.Gold != 100000 || !w.hasItem(e, 2414) {
 						t.Errorf("free gate blocked: %s", e.aiActor.goal)
 					}
 					return
 				case "other":
-					plan = activityPlanByID(t, shellFlowerPlan)
+					// Same route and prerequisites, change only the task identity.
+					plan.ID = "test-other-feather-quest"
 				case "cancel":
 					e.clearEventNow(63)
 				case "complete":
