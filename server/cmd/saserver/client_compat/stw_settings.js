@@ -78,7 +78,7 @@ export function renderStwSettings(page, assist) {
     };
   };
   toggle(root, "enabled", "启用 STW 回合规则", "stw-enabled");
-  element("small", "开启后可按规则消耗药品与气力。人物、战宠的具体行动在各自出招页设置。", root);
+  element("small", "战内只查背包前 15 格，可按规则消耗药品与气力。人物、战宠的具体行动在各自出招页设置。", root);
 
   const gate = stwGroup(root, "出招条件");
   const counts = Array.from({ length: 21 }, (_, n) =>

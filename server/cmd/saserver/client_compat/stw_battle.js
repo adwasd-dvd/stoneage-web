@@ -75,6 +75,10 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!action || action.kind === "auto" || !stwGate(c, p[key + "Count"], p[key + "Level"])) return false;
     if (action.kind === "guard") return send("guard", -1, "防御");
     if (action.kind === "attack") return send("attack", attack(), "普通攻击");
+    if (action.kind !== "magic") {
+      reasons.push("不支持的人物行动");
+      return false;
+    }
     const i = spells.find(i => i.magic === action.name);
     if (!canPay(i)) {
       reasons.push("人物精灵不可用或气力不足");
@@ -97,17 +101,17 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (human.hp <= 0) return;
     if (!c.noEscape && (c.assist?.flee || caught)) return send("escape", -1, "撤退");
     // Keep an existing capture task's target safe even if a preset opens with an attack.
-    if (!hunting && c.first && fixed("first")) return;
+    if (!capture && !quarry && c.first && fixed("first")) return;
     if (mp(p.mp) || remedy(true) || restore(true) || remedy(false) || restore(false)) return;
     if (otherEnemy) return send("attack", otherEnemy.slot, "先清理其他野怪");
     if (soften) return send("guard", -1, "等待战宠削弱目标");
     if (quarry) return send("capture", quarry.slot, "抓宠 · " + quarry.name);
-    if (hunting && !c.noEscape) return send("escape", -1, "没有符合条件的目标，撤退");
+    if (capture && !c.noEscape) return send("escape", -1, "没有符合条件的目标，撤退");
     if (!fixed("then")) send("attack", attack(), "普通攻击");
   }
   function use(sk, t) {
     if (!sk || t < 0) return false;
-    out.pet = [sk.slot, t];
+    out.pet = [sk.slot ?? 0, t];
     out.petLabel = sk.name || "战宠技能";
     return true;
   }
@@ -137,7 +141,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       return use(skill(2), pet);
     }
     if (c.first && petFixed("petFirst") || petFixed("petThen")) return;
-    const base = skills.find(i => i.slot === 0);
+    const base = skills.find(i => (i.slot ?? 0) === 0);
     // A missing heal must never implicitly sacrifice HP through slot zero.
     if (base && base.id !== 573) use(base, petTargetSlot(base.target, "auto", me, pet, side, other, attack));
   }

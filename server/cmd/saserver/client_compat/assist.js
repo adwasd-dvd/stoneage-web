@@ -4327,7 +4327,7 @@ export class FieldAssist {
     const plan = stwTaskPlan(this);
     const stw = plan?.rules ?? this.policy.stw;
     const pets = stw?.enabled && this.host.details?.()?.pets;
-    const stwRide = pets?.pets?.find(x => x.slot === pets.ride);
+    const stwRide = pets?.pets?.find(x => (x.slot ?? 0) === (pets.ride ?? 0));
     return { ...(stw?.enabled ? { stw, stwRide } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
