@@ -1502,6 +1502,13 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     (view ? Number(scriptSource(a.id) === "ASSA") - Number(scriptSource(b.id) === "ASSA") : 0));
 }
 
+// Refresh a visible left pane even while the right pane owns submit.
+// Command and confirmation checks still use the focused page alone.
+function leftVisible(view, id) {
+  if (!view.panel || view.panel.hidden) return false;
+  return view.page === id || (view.leftPage === id && !view.singleColumn?.matches);
+}
+
 export class FieldAssist {
   profile = { ...initial };
   policy = { ...defaultPolicy };
@@ -2423,14 +2430,6 @@ export class FieldAssist {
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 
-  // The visible left pane receives updates even while the right pane owns
-  // submit. Keep all command and confirmation checks tied to this.page.
-  leftVisible(id) {
-    if (!this.panel || this.panel.hidden) return false;
-    if (this.page === id) return true;
-    return this.leftPage === id && !this.singleColumn?.matches;
-  }
-
   activatePage(id) {
     if (id === this.page) return;
     this.cancelTargetCheck();
@@ -3241,7 +3240,7 @@ export class FieldAssist {
         }
       }
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
-      if (this.page === "script" || this.leftVisible("script")) this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
+      if (this.page === "script" || leftVisible(this, "script")) this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
     }
     this.render();
   }
@@ -3565,7 +3564,7 @@ export class FieldAssist {
   }
 
   redraw() {
-    if (this.leftVisible("player")) this.renderDetails();
+    if (leftVisible(this, "player")) this.renderDetails();
   }
 
   // cyclePet moves the pet one step along the owner's status cycle
@@ -3846,7 +3845,7 @@ export class FieldAssist {
   // NPC exchanges can change the next step without changing maps. Coalesce
   // quest, bag and pet updates and keep the normal confirmation flow intact.
   questProgressChanged(message) {
-    const visible = () => this.leftVisible("script") &&
+    const visible = () => leftVisible(this, "script") &&
       this.taskOptions.some(g => g.title === this.taskPicker.value && (["shinzo", "sky", "seal"].includes(g.handoff) || journeys.has(g.handoff)));
     if (!visible()) { this.progressPets = this.progressItems = null; return; }
     if (message?.t === "Pets" || message?.t === "Inventory") {
@@ -3903,7 +3902,7 @@ export class FieldAssist {
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
       this.setCatalog([]);
-      if (this.leftVisible("script")) this.host.requestCatalog?.();
+      if (leftVisible(this, "script")) this.host.requestCatalog?.();
     }
     this.selected = null;
     this.profile = { ...initial };
@@ -4263,7 +4262,7 @@ export class FieldAssist {
     this.selected = null;
     this.cancelPoint();
     this.render();
-    if (this.leftVisible("script")) this.host.requestCatalog?.();
+    if (leftVisible(this, "script")) this.host.requestCatalog?.();
   }
 
   battleStarted(message = {}, quick) {
