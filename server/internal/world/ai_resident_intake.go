@@ -165,7 +165,7 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 	// still take precedence. Keep the legacy resale floor for simple actors.
 	resaleRoom := residentResaleRoom
 	if w.residentLedgerMode() == residentLedgerOn {
-		resaleRoom = residentTownJunkFree
+		resaleRoom = residentBagBufferSlots
 	}
 	switch {
 	case residentMeat(def):

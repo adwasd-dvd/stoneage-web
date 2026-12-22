@@ -7,6 +7,9 @@ import (
 	"sa/server/internal/data"
 )
 
+// Leave legacy helpers and unsupervised town drops on their original limits.
+const residentBagBufferSlots = 16
+
 // A detour belongs to the current selection. Never restore a copy of an
 // expired bid, a payment permission or a pointer to a pre-login script.
 type residentBufferSelection struct {
@@ -69,7 +72,7 @@ func (w *World) residentBufferDeposit(e *entity) int {
 		}
 		keep := 1
 		switch it.ID {
-		case 21729, 21701, 21702, 21699, 20240, 1740, 2422:
+		case 21670, 21738, 21729, 21701, 21702, 21699, 20240, 1740, 2422:
 		case waterBreathHerb:
 			keep = 2
 		default:
@@ -81,6 +84,13 @@ func (w *World) residentBufferDeposit(e *entity) int {
 		}
 		if worth := d.Cost * it.count(); worth > value {
 			best, value = i, worth
+		}
+	}
+	if best < 0 {
+		// Reuse the departure planner's duplicate whitelist and its higher
+		// reserve for common field supplies.
+		if slot := w.stockSpare(e, nil, nil); slot >= 0 && !residentReservesQuestItem(e, e.inv[slot].ID) && !w.residentMaterialNeeded(e, w.itemDef(e.inv[slot])) {
+			return slot
 		}
 	}
 	return best
@@ -114,7 +124,8 @@ func (w *World) storeResidentBuffer(e *entity) bool {
 	}
 	w.face(e, clerk)
 	if w.poolItem(e, clerk, slot, pool) != "" {
-		return false
+		e.aiActor.resident.bagBuffer.leaving = true
+		return true
 	}
 	w.recordAIProfile(e.aiActor, "道具寄放店", e.aiActor.goal)
 	w.saveAIActor(e)
@@ -125,9 +136,9 @@ func (w *World) storeResidentBuffer(e *entity) bool {
 // space. The original bid stays in place and goes through ordinary dispatch.
 func (w *World) newResidentBagTrip(e *entity, free int) *residentBagTrip {
 	r, now := e.aiActor.resident, w.now()
-	t := &residentBagTrip{intent: r.intent, selection: bufferSelection(r.intent), until: now.Add(3 * time.Minute), free: free, target: residentTownJunkFree}
+	t := &residentBagTrip{intent: r.intent, selection: bufferSelection(r.intent), until: now.Add(3 * time.Minute), free: free, target: residentBagBufferSlots}
 	if now.Before(r.intent.Until) && r.intent.Goal != "" {
-		if r.intent.Goal != "train" && r.intent.Until.Before(t.until) {
+		if r.intent.Until.Before(t.until) {
 			t.until = r.intent.Until
 		}
 		b := residentSelectedBid(r.intent)
@@ -160,19 +171,21 @@ func (w *World) newResidentBagTrip(e *entity, free int) *residentBagTrip {
 // moving to another map, disposing of contract items or resetting the goal.
 func (w *World) tidyResidentGateInPlace(e *entity) bool {
 	r := e.aiActor.resident
-	if !r.training.gateLayover || w.freeBagSlots(e) >= residentTownJunkFree || w.residentLedgerMode() != residentLedgerOn ||
+	if !r.training.gateLayover || w.freeBagSlots(e) >= residentBagBufferSlots || w.residentLedgerMode() != residentLedgerOn ||
 		e.floor != r.circuit.villageFloor || !dispositionReady(e) || e.aiActor.entity != e || r.intent.Goal != "train" ||
 		r.returning || r.practicePet != nil || r.abuPracticePet != nil || r.trainingRoute != nil || r.trio != nil || w.belowEncounterHP(e, 50) ||
 		r.training.gateTransport.floor != 0 || r.decision.pending != nil || w.residentBufferCommitted(e) {
 		return false
 	}
-	if w.residentTripCommitment(e) != "freight" && len(r.assistWorkflow.legs) == 0 {
+	// Actual cargo and a walk home stay entirely with the carrier. A
+	// retained stake alone must not prevent a non-spending consolidation.
+	if r.freightWalkHome || r.credit.FreightStake <= 0 && len(r.assistWorkflow.legs) == 0 {
 		return false
 	}
-	if w.stackResidentMaterials(e) {
+	if w.stackResidentPiles(e, residentBagBufferSlots, 0) {
 		return true
 	}
-	if step, ok := w.planResidentDisposition(e, residentTownJunkFree); ok && step.offer.shop == nil && step.peer == nil && !step.sidestep {
+	if step, ok := w.planResidentDisposition(e, residentBagBufferSlots); ok && step.offer.shop == nil && step.peer == nil && !step.sidestep {
 		return w.recordResidentJunkDrop(e, []int{step.offer.slot}, "腾出出发空位，丢弃卖不掉的多余%s")
 	}
 	return false
@@ -308,6 +321,14 @@ func (w *World) discardBlockedMaterial(e *entity) bool {
 		if !seen[it.ID] {
 			seen[it.ID] = true
 			continue
+		}
+		step, ok := w.residentDropPosition(e, i)
+		if !ok {
+			return false
+		}
+		if step.sidestep {
+			w.walkAIResident(e, step.door)
+			return true
 		}
 		return w.recordResidentJunkDrop(e, []int{i}, "保留同种材料，丢弃无法卖店或寄放的多余%s")
 	}

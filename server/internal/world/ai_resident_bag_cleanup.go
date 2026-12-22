@@ -355,7 +355,7 @@ func (w *World) dropResidentFieldJunk(e *entity) bool {
 
 // residentTownJunkFree is the free space a resident in town keeps by
 // throwing away the junk no home shop buys.
-const residentTownJunkFree = 16
+const residentTownJunkFree = 10
 
 // dropResidentTownJunk throws away, while the resident is in town anyway,
 // the cheap junk no home shop buys, a few at a time, until the bag has

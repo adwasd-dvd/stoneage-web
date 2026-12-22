@@ -185,6 +185,10 @@ func (w *World) planResidentDisposition(e *entity, target int) (residentDisposit
 	if step.offer.shop != nil || drop < 0 {
 		return step, step.offer.shop != nil
 	}
+	return w.residentDropPosition(e, drop)
+}
+func (w *World) residentDropPosition(e *entity, drop int) (residentDispositionStep, bool) {
+	var step residentDispositionStep
 	step.offer.slot = drop
 	if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
 		return step, true
@@ -231,7 +235,7 @@ func (w *World) residentDispositionPeer(e *entity, slot, target int) *entity {
 			continue
 		}
 		room := w.residentIntakeRoom(p)
-		if room.bag <= max(residentTownJunkFree, target) || room.reserves(w.itemDef(e.inv[slot])) ||
+		if room.bag <= max(residentBagBufferSlots, target) || room.reserves(w.itemDef(e.inv[slot])) ||
 			w.residentItemIntake(p, e.inv[slot], room).score == 0 {
 			continue
 		}

@@ -127,3 +127,91 @@ func TestResidentBagBufferBothCounters(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestResidentBagBufferTownLimits(t *testing.T) {
+	for _, kind := range []string{"stock", "stake", "discard", "off", "expires", "arrival"} {
+		t.Run(kind, func(t *testing.T) {
+			w, _, g := setup(t)
+			w.Do(func() {
+				e, now, _ := ledgerResident(t, w, "on")
+				r := e.aiActor.resident
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.char.Gold = 2000
+				r.training.gateLayover = true
+				r.intent = residentIntent{Goal: "train", Until: now.Add(10 * time.Minute)}
+				fillDispositionBag(e, 15)
+				const a = data.EquipSlots
+				for i := range 2 {
+					e.inv[a+i] = &Item{ID: 21729}
+				}
+				before := e.inv.String()
+				switch kind {
+				case "off":
+					w.aiActors.workLedger = residentLedgerOff
+					if w.stepResidentBagBuffer(e) || e.inv.String() != before || r.bagBuffer != nil {
+						t.Error("legacy detour")
+					}
+					return
+				case "stake":
+					r.credit.FreightStake = 100
+					e.inv[a], e.inv[a+1] = &Item{ID: 1585, Pile: 4}, &Item{ID: 1585}
+					x, y := e.x, e.y
+					if !w.stepResidentBagBuffer(e) || e.x != x || e.y != y || e.char.Gold != 2000 || r.bagBuffer != nil || w.countItem(e, 1585) != 4 || r.credit.FreightStake != 100 {
+						t.Error("stake blocked safe in-place cleanup or funded a trip")
+					}
+					return
+				case "discard":
+					e.char.Gold = 0
+					d := g.Items[1585]
+					for _, m := range MOVE {
+						w.putGround(e.floor, e.x+m[0], e.y+m[1], "item", d.Name, d.Image, &ground{item: &Item{ID: 1585}})
+					}
+					x, y := e.x, e.y
+					if !w.stepResidentBagBuffer(e) || e.inv.String() != before || max(abs(e.x-x), abs(e.y-y)) != 1 {
+						t.Error("failed to step aside")
+						return
+					}
+					*now = now.Add(time.Second)
+					if !w.stepResidentBagBuffer(e) || w.countItem(e, 21729) != 1 || e.char.Gold != 0 || w.freeBagSlots(e) != 16 {
+						t.Error("did not keep one plain spare on discard")
+					}
+					return
+				case "expires":
+					r.intent.Until = now.Add(time.Second)
+				}
+				clerk, _ := w.stockCounter(e)
+				if clerk == nil || !w.stepResidentBagBuffer(e) || r.bagBuffer == nil {
+					t.Error("no trip to clerk")
+					return
+				}
+				if kind == "arrival" {
+					r.intent.heroGate = true
+					*now = now.Add(time.Second)
+					w.stepAIResident(e)
+					if r.bagBuffer != nil || r.petBuffer != nil || len(parsePool(e.char.Pool)) != 0 || w.countItem(e, 21729) != 2 {
+						t.Error("storage trip stole arrival")
+					}
+					return
+				}
+				for n := 0; n < 240 && r.bagBuffer != nil; n++ {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.stepResidentBagBuffer(e)
+				}
+				if kind == "expires" {
+					if r.bagBuffer != nil || e.char.Gold != 2000 || e.inv.String() != before {
+						t.Error("spent after training expired")
+					}
+					return
+				}
+				pool := parsePool(e.char.Pool)
+				if len(pool) != 1 || pool[0].ID != 21729 || w.freeBagSlots(e) != 16 || w.countItem(e, 21729) != 1 || e.char.Gold != 2000-poolCost(clerk.npc.Arg) || r.bagBuffer != nil || e.floor != fishingVillage {
+					t.Errorf("deposit mismatch pool=%d gold=%d free=%d floor=%d", len(pool), e.char.Gold, w.freeBagSlots(e), e.floor)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
+}
