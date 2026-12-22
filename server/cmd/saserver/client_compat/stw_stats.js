@@ -8,7 +8,47 @@ export function clearStwStats(assist) {
 export function startStwStats(assist, message, quick, now = performance.now()) {
   if (!assist.stwStats || assist.stwStats.key !== assist.key) clearStwStats(assist);
   assist.stwStats.pending = assist.key && !message.watch && !message.pvp ? { now, quick: !!quick } : null;
+  const f = assist.stwStats.pending;
+  if (f) {
+    const items = assist.host?.details?.()?.inventory;
+    f.balance = stwBalance(items);
+    f.mp = message.fighters?.find(x => (x.slot ?? 0) === (message.mySlot ?? 0))?.mp;
+  }
   if (typeof startStwAdvice === "function") startStwAdvice(assist);
+}
+
+// Use snapshots that precede the turn receipt. An action proposal is
+// never proof of an expenditure. Aggregate by item ID to ignore bag moves.
+function stwBalance(inv) {
+  if (!Array.isArray(inv?.items)) return null;
+  const meds = new Map();
+  for (const it of inv.items) {
+    if (it.slot < 9 || !it.id || !(it.battleRecovery || it.fieldHPKey || it.fieldMPKey)) continue;
+    meds.set(it.id, (meds.get(it.id) || 0) + (it.pile || 1));
+  }
+  return { meds, gold: inv.gold };
+}
+
+export function stwStatsTurn(a, events, slot, self) {
+  const f = a.stwStats?.pending;
+  if (!f) return;
+  const count = f.count ??= { meds: 0, spent: 0, gold: 0, attempts: 0, captures: 0 };
+  for (const e of events) {
+    if ((e.actor ?? 0) !== slot || e.kind !== "capture") continue;
+    count.attempts++;
+    if (e.ok) count.captures++;
+  }
+  if (self && Number.isFinite(f.mp)) {
+    count.spent += Math.max(0, f.mp - (self.mp ?? 0));
+  }
+  f.mp = self ? self.mp ?? 0 : null;
+  const next = stwBalance(a.host?.details?.()?.inventory);
+  if (f.balance && next) {
+    for (const [id, qty] of f.balance.meds) count.meds += Math.max(0, qty - (next.meds.get(id) || 0));
+  }
+  if (!f.turns) f.gold = f.balance?.gold;
+  f.turns = true;
+  f.balance = next;
 }
 
 export function settleStwStats(assist, end, now = performance.now()) {
@@ -24,6 +64,11 @@ export function settleStwStats(assist, end, now = performance.now()) {
   const row = s.current ??= {
     start: fight.now, elapsed: 0, win: 0, lose: 0, escape: 0, quick: 0, exp: 0, petExp: 0,
   };
+  if (fight.count) {
+    const after = assist.host?.details?.()?.inventory?.gold;
+    if (Number.isFinite(after) && Number.isFinite(fight.gold)) fight.count.gold = after - fight.gold;
+    for (const [key, n] of Object.entries(fight.count)) row[key] = (row[key] ?? 0) + n;
+  }
   row.elapsed = Math.max(row.elapsed, now - row.start);
   row[end.result]++;
   if (fight.quick) row.quick++;
@@ -56,6 +101,11 @@ export function formatStwStats(row) {
     duration + " · " + count + " 场（快速 " + row.quick + "）",
     "胜 " + row.win + " · 败 " + row.lose + " · 逃跑 " + row.escape,
     "经验　人物 " + row.exp + " · 宠物 " + row.petExp,
+    ...(row.attempts === undefined ? [] : [
+      "回合净减少　药品 " + row.meds + " · 气力 " + row.spent,
+      "战斗石币净变动 " + (row.gold > 0 ? "+" : "") + row.gold + " · 抓宠 " + row.captures + " / " + row.attempts + " 次",
+      ...(sec < 60 ? [] : ["每小时　用药 " + rate(row.meds) + " · 石币净变动 " + rate(row.gold)]),
+    ]),
     sec < 60 ? "满 1 分钟后估算每小时经验" :
       "每小时　人物 " + rate(row.exp) + " · 宠物 " + rate(row.petExp),
   ].join("\n");
@@ -82,7 +132,7 @@ export function renderStwStats(parent, assist) {
   const reset = element("button", "清空统计", buttons, { type: "button" });
   compare.onclick = () => resetStwStats(assist, true);
   reset.onclick = () => resetStwStats(assist);
-  element("small", "普通与快速合计，不含观战、对战。首场开始至最近结算，含场间等待。宠物经验为所有宠物合计。换设置前可留作对照，从下一场重计。", box);
+  element("small", "普通与快速合计，不含观战、对战。首场开始至最近结算，含场间等待。宠物经验为所有宠物合计。药量按回合背包内回复品净减少，气力只计有本人回执的相邻数据，缺报不推算。换设置前可留作对照，从下一场重计。", box);
   assist.stwStatsView = { current, previous, compare, reset };
   if (!assist.stwStats) clearStwStats(assist);
   else {

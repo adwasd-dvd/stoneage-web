@@ -35,6 +35,9 @@ function stwPlanSummary(plan) {
   const label = a => a?.name || ({ guard: "防御", attack: "攻击" })[a?.kind] || "跳过";
   return [
     r.enabled ? "STW 已开" : "STW 未开",
+    r.bloodMP > 0 && "低气时嗜血回气，会消耗体力",
+    r.reserveMP && "按出招耗气补气",
+    ...[r.firstProfession, r.thenProfession].filter(Boolean).map(v => v === "#escape" ? "尝试逃跑" : "职业技能 " + v),
     r.lockEnabled === true && stwRoster(r.lockNames).length > 0 && "未遇锁定目标就撤退（" + r.lockNames.join("、") + "）",
     r.fleeEnabled === true && stwRoster(r.fleeNames).length > 0 && "遇敌撤退（" + r.fleeNames.join("、") + "）",
     r.fleeUnmounted === true && "未乘骑就撤退",

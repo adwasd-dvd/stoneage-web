@@ -23,7 +23,16 @@ var clientStwProfiles []byte
 //go:embed client_compat/stw_advice.js
 var clientStwAdvice []byte
 
-var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice}, []byte("\n"))
+//go:embed client_compat/stw_watch.js
+var clientStwWatch []byte
+
+//go:embed client_compat/stw_care.js
+var clientStwCare []byte
+
+//go:embed client_compat/stw_team.js
+var clientStwTeam []byte
+
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice, clientStwWatch, clientStwCare, clientStwTeam}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte
@@ -117,6 +126,32 @@ const assist = new FieldAssist(canvas.parentElement, {
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
   recruitParty: (command) => app.net?.send({ t: "AssistPartyRecruit", ...command }),
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
+  alertSound: () => audio.se(101),
+  teamCards: () => addressBook,
+  teamReady: () => assistFieldReady() && !screen.menus.windowOpen() && !screen.input && !screen.panel.etcOpen,
+  teamJoin() {
+    if (!this.teamReady() || partyActive() || screen.panel.host.walking() ||
+        screen.panel.host.front()?.battle !== false || !screen.panel.canSend()) return false;
+    screen.panel.host.party(true);
+    return true;
+  },
+  teamKick(slot, id) {
+    if (!this.teamReady() || !partyActive() || party[0]?.id !== field.self.id ||
+        slot < 1 || slot > 4 || party[slot]?.id !== id) return false;
+    app.net.send({ t: "PartyKick", slot });
+    return true;
+  },
+  teamPost(card, text, pet, item) {
+    if (!this.teamReady() || !card.used || addressBook[card.slot] !== card) return false;
+    const window = screen.menus.mail, now = performance.now();
+    if (!text || now - window.sentAt < 5000) return false;
+    if (pet) {
+      if (!card.online || !pets?.pets?.includes(pet) || !inventory?.items?.includes(item)) return false;
+      window.host.petSend(card.slot, pet.slot, item.slot, text);
+    } else window.host.send(card.slot, text);
+    window.sentAt = now;
+    return true;
+  },
   petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
   petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
   itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),
@@ -141,6 +176,10 @@ const assist = new FieldAssist(canvas.parentElement, {
     field.pathGoal = "";
   },
 });`,
+		`    c.on("AddressBook", (m) => {`, `    c.on("AddressBook", (m) => { if (app.net !== c) return;`,
+		`    c.on("AddressUpdate", (m) => {`, `    c.on("AddressUpdate", (m) => { if (app.net !== c) return;`,
+		`    c.on("ChatMsg", (m) => {`, `    c.on("ChatMsg", (m) => { if (app.net === c) assist.teamChat(m);`,
+		`    c.on("MailRecv", (m) => { audio.se(101);`, `    c.on("MailRecv", (m) => { if (app.net === c) assist.teamMail(m); audio.se(101);`,
 		`    c.on("Flags", (m) => { etcFlag = m.flags; });`, `    c.on("Flags", (m) => {
       if (app.net !== c) return;
       etcFlag = m.flags;
@@ -172,6 +211,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     assistFlagsReady = false;
     etcFlag = 0;
     pets = null;
+    addressBook = [];
     selfStatus = null;
     battle = null;`,
 		`    screen.leave?.(); screen = s; s.enter?.();`, `    screen.leave?.(); screen = s; s.enter?.();
@@ -183,6 +223,7 @@ const assist = new FieldAssist(canvas.parentElement, {
           (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
           assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture,
         assistOptions: () => assist.battleOptions(m),
+        assistReady: (screen, now) => assist.quickReady(screen, now, m),
         skipSwap: ({request, reason}) => assist.skipBattleSwap(request, reason),
         swapOnce: request => {
           app.net?.send({ t: "BattleCommand", kind: "pet", target: -1, item: request.slot, swapGuard: request.guard });
@@ -208,14 +249,18 @@ const assist = new FieldAssist(canvas.parentElement, {
           assist.reportBattleEnd(end);
           if (end && !m.watch && !m.pvp && !m.event) assist.battleEnded(end.result);`,
 		`    c.on("BattleTurn", (m) => battle?.onTurn(m));`, `    c.on("BattleTurn", (m) => {
-      if (battle && !battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me);
+      if (battle && !battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me, m.self);
       battle?.onTurn(m);
     });`,
 		`      const s = field?.self;
       this.enc = on && s`, `      if (on && assist.run) assist.finish("已切换到原有遇敌模式");
       const s = field?.self;
       this.enc = on && s`,
-		`    this.encountFrame(f, now);`, `    if (!assist.run && !assist.serverTask) this.encountFrame(f, now);
+		`    this.encountFrame(f, now);`, `    if (this.enc && assist.stwWatch?.blocked) {
+      if (f.target && f.target === this.enc.target) { f.target = null; f.path = []; f.pathGoal = ""; }
+      this.enc = null;
+    }
+    if (!assist.run && !assist.serverTask) this.encountFrame(f, now);
     assist.nativeHunt(!!this.enc);`,
 		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
 		`f.wantDir = this.input || battle ? -1 : keyDir();`, `const protectPoint = assist.protectsPoint();
@@ -242,6 +287,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		hitSignature = currentHit
 	}
 	updatedBattle := replaceClientScript(battle,
+		`if (this.menuAt > 0 && !this.sent) this.autoCommand();`, `if (this.menuAt > 0 && !this.sent && (this.host.assistReady?.(this, now) ?? true)) this.autoCommand();`,
 		`    const ev = m.events;`, `    const ev = m.events;
     if (this.quick) this.queue.push(() => {
       this.quickReportTurn = m.turn || this.turns;
@@ -287,7 +333,14 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`submitItem(slot        , target        ) {`, `submitItem(slot, target, timed) {`,
 		`    this.host.send("item", target, slot);`, `    if (timed) this.host.timedItem(slot, target, timed);
     else this.host.send("item", target, slot);`,
-		`case "item": this.submitItem(cmd.item, cmd.target); break;`, `case "pet": this.submitPet(cmd.item, cmd.swap); break;
+		`case "item": this.submitItem(cmd.item, cmd.target); break;`, `case "profession":
+        this.sent = true;
+        this.offButtons();
+        this.lastButton = "profession";
+        this.host.send("profession", cmd.target, cmd.item);
+        this.afterPlayer("profession");
+        break;
+      case "pet": this.submitPet(cmd.item, cmd.swap); break;
       case "item": this.submitItem(cmd.item, cmd.target, cmd.timed); break;`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
     if (cmd.skippedSwap) this.host.skipSwap(cmd.skippedSwap);
@@ -295,10 +348,11 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`        case T_ALLMYSIDE: return slot < 10;
         case T_ALLOTHERSIDE: return slot >= 10;`, `        case T_ALLMYSIDE: return (slot < 10) === (me < 10);
         case T_ALLOTHERSIDE: return (slot < 10) !== (me < 10);`,
-		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
+		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, maxMp: a.f.maxMp, pet: !!a.f.pet, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
 		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, exp: pet.info.exp, nextExp: pet.info.nextExp, loyalty: pet.info.loyalty, skills: pet.info.skills`,
 		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
       captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp,
+      professionSkills: this.professionSkills, professionCharging: this.professionCharging,
       stw: this.pvp ? null : assist?.stw, stwRide: assist?.stwRide,
       assist: this.pvp || this.event ? null : assist,`,
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;

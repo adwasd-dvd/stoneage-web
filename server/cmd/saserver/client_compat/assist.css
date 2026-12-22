@@ -638,3 +638,19 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-stw-body { font-size: 13px; }
   #sa-assist-map > .sa-stw-grid button { font-size: 3.1vw; }
 }
+
+/* Keep the long STW forms in the settings window, including short landscape. */
+.sa-assist-settings .sa-assist-settings-body { min-width: 0; }
+.sa-assist-settings .sa-assist-settings-body :is(.sa-stw-watch, [aria-label="背包宠物"], [aria-label="队伍邮件"]) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sa-assist-settings .sa-stw-watch label:not(.sa-assist-check) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.sa-assist-settings .sa-stw-watch input:not([type=checkbox]) { min-width: 0; width: 7em; max-width: 48%; }
+.sa-assist-settings .sa-assist-page :is(select, textarea) { min-width: 0; max-width: 100%; }
+.sa-assist-settings .sa-assist-page output { white-space: pre-line; overflow-wrap: anywhere; }

@@ -155,3 +155,36 @@ for (const quick of [true, false]) {
   assert.deepEqual(petCommands, [[-1, -1], [-1, -1]]);
   assert.deepEqual(sent[1], ["pet", -1, -1], "manual recall still uses the original command");
 }
+
+// Delay gates use real frame timestamps and do not run a polling timer.
+for (const quick of [true, false]) {
+  const assist = new FieldAssist(null, { state: () => ({}) });
+  assist.key = "甲";
+  const { stwDefaults } = await import(new URL("./assist.js", battleURL));
+  assist.policy.stw = { ...stwDefaults(), enabled: true, bloodMP: 30, firstDelay: 3, attackDelay: 20, minBattle: 4 };
+  const start = { wild: true };
+  assist.battleStarted(start, quick);
+  const sent = [];
+  const screen = quickScreen(noop, noop);
+  screen.quick = quick;
+  screen.professionSkills = [{ name: "嗜血成性", slot: 4, mp: 0, selfTarget: true }];
+  screen.turnMs = 30000;
+  screen.fighters.get(0).f.maxMp = 50;
+  Object.assign(screen.host, {
+    place: () => [1000, 2, 3], assistOptions: () => assist.battleOptions(start),
+    assistReady: (s, now) => assist.quickReady(s, now, start),
+    send: (...args) => sent.push(args),
+  });
+  screen.petCount = () => 0;
+  if (quick) {
+    screen.quickFrame(1000);
+    screen.quickFrame(1399);
+    assert.equal(sent.length, 0);
+    screen.quickFrame(1400);
+    screen.quickFrame(1500);
+  } else {
+    screen.sent = false;
+    screen.autoCommand();
+  }
+  assert.deepEqual(sent, [["profession", 0, 4]]);
+}

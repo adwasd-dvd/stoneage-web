@@ -365,6 +365,7 @@ func (w *World) checkMicrophone(e *entity) {
 func (w *World) sendInventory(e *entity) {
 	w.checkMicrophone(e)
 	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}, DropCounts: append([]int(nil), e.dropCounts...)}
+	pileLimit := -1
 	for i, it := range e.inv {
 		if it == nil {
 			continue
@@ -376,6 +377,19 @@ func (w *World) sendInventory(e *entity) {
 		x := invItem(i, it, def)
 		if e.aiActor == nil {
 			x.Guard = it.dropGuard()
+			// Owner-only hints on the existing inventory message. ItemMove
+			// and ItemUse still recheck the live items before acting.
+			if i >= data.EquipSlots && def.CanPile {
+				if pileLimit < 0 {
+					pileLimit = w.inventoryPileLimit(e)
+				}
+				if it.count() < pileLimit {
+					x.Flags |= 64
+				}
+			}
+			if i >= data.EquipSlots && w.Rules.PetFusion && residentFusionNutrient(def) {
+				x.Flags |= 128
+			}
 			if def.UseFunc == "ITEM_useOtherEditBase" && i >= data.EquipSlots {
 				mods := necklaceMods(it)
 				x.Necklace = mods[:]
@@ -664,7 +678,24 @@ func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 		}
 		inv := e.inv
 		it := inv[from]
-		if it == nil || (guard != "" && it.dropGuard() != guard) {
+		base, extra, checked := strings.Cut(guard, ":")
+		if it == nil || (guard != "" && it.dropGuard() != base) {
+			return
+		}
+		if checked {
+			// Automatic stacking must never fall through to a swap. Both
+			// items must still be identical apart from the two known counts.
+			if from < data.EquipSlots || to < data.EquipSlots || e.assistTask != nil {
+				return
+			}
+			other, def := inv[to], w.itemDef(it)
+			if other == nil || def == nil || !def.CanPile || other.dropGuard() != base ||
+				extra != fmt.Sprintf("stack:%d:%d", it.count(), other.count()) {
+				return
+			}
+			if inv.mergePile(from, to, w.inventoryPileLimit(e)) {
+				w.itemsChanged(e)
+			}
 			return
 		}
 		if to == -1 {

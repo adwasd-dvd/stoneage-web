@@ -2164,7 +2164,7 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["profiles", "方案"], ["advice", "调参"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["display", "显示"]]) {
+    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["profiles", "方案"], ["advice", "调参"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["watch", "异常处理"], ["care", "背包宠物"], ["team", "队伍邮件"], ["display", "显示"]]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
@@ -2329,6 +2329,9 @@ export class FieldAssist {
     }
     if (id === "supplies") this.refreshRecoveryChoices();
     if (id === "battle") this.renderBattleSettings();
+    if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
+    if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
+    if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
     if (id === "advice") renderStwAdvice(this.settingsPages.get(id).section, this);
     if (id === "stw") renderStwSettings(this.settingsPages.get("stw").section, this);
@@ -3209,6 +3212,7 @@ export class FieldAssist {
   }
 
   toggleTaskPause() {
+    if (this.serverTask?.state === "paused" && stwWatchTick(this, performance.now(), true)) return;
     this.finishGuard("guard-cancel");
     if (this.waitingForTile()) {
       this.host.controlTask({ action: "pause" });
@@ -3974,6 +3978,10 @@ export class FieldAssist {
     if (this.settings?.open) this.settings.close();
     this.tactics = null;
     this.key = key;
+    stwCareReset(this);
+    stwTeamReset(this);
+    stwWatchReset(this);
+    this.stwHunt = null;
     this.endBattleSwap();
     this.swapListKey = this.swapStatus = "";
     if (this.swapSelect) this.swapSelect.value = "";
@@ -4044,6 +4052,7 @@ export class FieldAssist {
     this.hud.hidden = !show;
     if (this.guard) this.tickGuard(performance.now());
     if (!show || blocked) this.cancelPoint();
+    if (show) stwWatchTick(this, performance.now());
     if (show && !this.panel.hidden) this.syncView();
   }
 
@@ -4166,6 +4175,7 @@ export class FieldAssist {
       this.serverTask?.state === "paused" && this.serverTask.pauseKind === "confirm_mm" ? "核对" :
       this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
+    if (this.stwWatchText) this.summary.textContent += " · " + this.stwWatchText;
     this.panelStatus.textContent = this.summary.textContent;
     this.scriptHelp?.show(this.serverTask?.helpId);
     if (this.sigButton) {
@@ -4307,6 +4317,7 @@ export class FieldAssist {
     this.checkpointOffer = null; // starting something else answers the offer
     this.reportRoute(this.run);
     this.show(cursor ? `从第 ${cursor + 1} 步继续` : "准备出发");
+    stwWatchTick(this, now, true);
     this.render();
     this.tick(now);
   }
@@ -4321,6 +4332,7 @@ export class FieldAssist {
 
   resume(now) {
     if (!this.run?.paused) return;
+    if (stwWatchTick(this, now, true)) return;
     this.run.paused = false;
     this.reenterRouteStep(this.run);
     this.syncPolicy();
@@ -4338,6 +4350,7 @@ export class FieldAssist {
       this.host.controlTask?.({ action: "checkpoint", step: 0 });
     }
     this.run = null;
+    if (this.stwWatch?.owner && typeof this.stwWatch.owner === "object") this.stwWatch = null;
     this.syncPolicy();
     this.show(reason);
     this.render();
@@ -4380,6 +4393,13 @@ export class FieldAssist {
     this.showTimedItem(timed, applied ? "已生效" : "未确认生效，本小时不重试");
   }
 
+  teamChat(m) { stwTeamChat(this, m); }
+  teamMail(m) { stwTeamMail(this, m); }
+
+  quickReady(screen, now, message) {
+    return stwQuickReady(screen, now, this.battleOptions(message).stw);
+  }
+
   battleOptions(message) {
     const pve = !message.watch && !message.pvp && !message.event;
     const run = this.run;
@@ -4418,7 +4438,10 @@ export class FieldAssist {
     const swap = stw?.enabled && this.swapRequest && {
       request: this.swapRequest, reason: this.swapReason(message, pets, this.swapRequest),
     };
-    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat, timed, swap } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
+    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat, timed, swap,
+      wild: !!message.wild && !message.assistGuard && !message.assistCapture && !message.assistTraining,
+      hunt: !task && (!run || run.mode === "train" && !run.paused) ? this.stwHunt : null,
+      huntAttempts: this.stwHuntAttempts ?? 0 } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {
@@ -4435,6 +4458,8 @@ export class FieldAssist {
   battleStarted(message = {}, quick) {
     if (this.swapBattle) this.endBattleSwap();
     this.swapBattle = message;
+    this.stwHuntAttempts = 0;
+    this.stwBattleAt = performance.now();
     if (this.swapRequest) {
       const reason = this.swapReason(message, this.host.details?.()?.pets, this.swapRequest);
       if (reason) this.skipBattleSwap(this.swapRequest, reason);
@@ -4753,7 +4778,8 @@ export class FieldAssist {
     });
   }
 
-  battleTurn(events, slot) {
+  battleTurn(events, slot, self) {
+    if (events.some(e => (e.actor ?? 0) === slot && e.kind === "capture")) this.stwHuntAttempts++;
     if (this.swapPending) {
       const { name, slot: selected, guard } = this.swapPending;
       const pets = this.host.details?.()?.pets;
@@ -4763,6 +4789,7 @@ export class FieldAssist {
       this.swapStatus = out ? name + " 已出战" : "未能换上 " + name + "，不会重试";
       this.swapPending = null;
     }
+    stwStatsTurn(this, events, slot, self);
     this.finishTimedItem(events, slot);
     if (this.taskCapture) {
       for (const event of events) {
@@ -4840,6 +4867,10 @@ export class FieldAssist {
     this.expirePreparation();
     if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();
+    if (this.key && (this.teamSession || this.careSession)) {
+      const acting = stwCareTick(this, now, !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
+      if (!acting && !this.careSession?.pending) stwTeamTick(this, now);
+    }
     const run = this.run;
     if (!run) return;
     this.syncPolicy();
