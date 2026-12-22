@@ -194,8 +194,10 @@ export function renderStwCare(page, a) {
   number(scores, "预计成长至少", "growth", 100, 0.01);
   element("small", "预计成长仅作显示，含四分之一血量。自动放宠按攻、防、敏任一低于下限，或实际三项成长之和低于下限。一级与缺样本时不判成长。", scores);
   number(scores, "实测三项成长至少", "actual", 100, 0.01);
-  toggle(scores, "release", "自动放掉不达标的新抓宠物", "133-1106", () => {
-    if (!a.stwHunt || !a.policy.stw?.enabled || !a.host.petDrop || a.teamSession?.permit ||
+  if (s.screen && s.enabled.release) {
+    element("small", "野外抓宠正在按一级四维筛宠，请在抓宠页停用后再切换。", scores);
+  } else toggle(scores, "release", "自动放掉不达标的新抓宠物", "133-1106", () => {
+    if (s.pending || !a.stwHunt || !a.policy.stw?.enabled || !a.host.petDrop || a.teamSession?.permit ||
         !["atk","def","agi","actual"].some(k => Number.isFinite(cfg[k]) && cfg[k] > 0)) {
       alert("请先开启 STW、应用野外抓宠名单并设置三围或实测成长下限，结束寄送授权。");
       return false;
@@ -210,9 +212,21 @@ export function renderStwCare(page, a) {
 }
 
 function stwCareDisable(s, name, reason) {
+  if (name === "release") {
+    s.catches?.clear();
+    s.hunt = s.fight = s.screen = null;
+    if (s.filterBox) s.filterBox.checked = false;
+  }
   s.enabled[name] = false;
   if (s.box?.[name]) s.box[name].checked = false;
   s.note = reason;
+}
+export function stwScreening(a) {
+  const s = a.careSession;
+  return !!(s?.pending?.name === "release" || s?.enabled.release && s.catches?.size);
+}
+export function stwFullStop(a, slots) {
+  return !!(a.run?.mode === "train" && a.stwHunt?.stopFull && slots === false);
 }
 export function stwCareTick(a, now, allow = true) {
   const s = a.careSession;
@@ -256,9 +270,10 @@ export function stwCareTick(a, now, allow = true) {
         s.catches.delete(slot);
         continue;
       }
-      const reason = stwReleaseReason(p, cfg);
+      const reason = s.screen ? stwLevelOneReason(p, s.hunt, s.screen) : stwReleaseReason(p, cfg);
+      // Never re-evaluate a kept Lv.1 pet on later ticks or after levelling.
+      if (s.screen || reason) s.catches.delete(slot);
       if (!reason) continue;
-      s.catches.delete(slot);
       return send("release", "放宠 " + p.name + " · " + reason,
         roster => !roster.pets.some(v => (v.slot ?? 0) === slot), () => a.host.petDrop(slot, p.releaseGuard));
     }
@@ -375,6 +390,15 @@ export function stwCaptureEnd(a, result) {
     s.catches.set(slot, p.releaseGuard.split(":")[0]);
   }
 }
+// Four visible base values, never remaining HP or projected growth. The
+// older growth filter below is intentionally independent of Lv.1 screening.
+export function stwLevelOneReason(p, h, limits) {
+  if (p.level !== 1 || h.level !== 1 || !h.lockNames || !h.names.includes(p.name) ||
+      ![p.maxHp, p.atk, p.def, p.agi].every(n => Number.isSafeInteger(n) && n > 0)) return "";
+  if (p.maxHp < limits.hp) return "耐力不足";
+  return stwReleaseReason(p, limits);
+}
+
 export function stwReleaseReason(p, cfg) {
   for (const [field, title] of [["atk", "攻"], ["def", "防"], ["agi", "敏"]]) {
     if (Number.isFinite(p[field]) && cfg[field] > 0 && p[field] < cfg[field]) return title + "不足";

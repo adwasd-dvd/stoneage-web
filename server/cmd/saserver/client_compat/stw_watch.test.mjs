@@ -94,3 +94,39 @@ test("only signed-off round deltas and captures by self enter the receipt, only 
   for(let i=0;i<2;i++) settleStwStats(a,{seq:1,result:"win"},60000);
   assert.match(formatStwStats(a.stwStats.current), /药品 1 · 气力 3[\s\S]*石币净变动 \+30 · 抓宠 1 \/ 1/);
 });
+
+test("STW #135 keeps 45-slot inventory conditions distinct from #130 battle stock", () => {
+  const cfg = { mp: true, hp: true, revive: true, battleMP: true, battleCostMP: true, battleHP: true, battleRevive: true };
+  const missing = ["battleMP", "battleCostMP", "battleHP", "battleRevive"];
+  const check = items => stwWatchReasons(cfg, { inventory: { items } }, {});
+  assert.deepEqual(check(undefined), []);
+  assert.deepEqual(check([]), ["mp", "hp", "revive", ...missing]);
+  const hp = { slot: 23, battleRecovery: "hp", target: 1, memo: "耐久力回复" };
+  const mp = { slot: 9, battleRecovery: "mp", target: 0, name: "气力回复药", memo: "气力回复" };
+  const revive = { slot: 10, battleRecovery: "revive", name: "复活药（小）", target: 101 };
+  assert.deepEqual(check([{ slot: 9, fieldHPKey: "hp" }, { slot: 11, fieldMPKey: "mp" }, { ...revive, slot: 53 }]), missing);
+  assert.deepEqual(check([hp, mp, revive]), []);
+  for (const diff of [{ slot: 24 }, { field: 2 }, { pile: 0 }, { usable: false }, { target: 3 }, { name: "阿布的水" }, { memo: "" }]) {
+    assert.deepEqual(check([{ ...hp, ...diff }, mp, revive]), ["battleHP"]);
+  }
+  assert.deepEqual(check([hp, mp, { ...revive, target: 1 }]), ["battleRevive"]);
+  assert.deepEqual(check([hp, mp, { ...revive, name: "纪念品" }]), ["battleRevive"]);
+  assert.deepEqual(check([hp, { ...mp, name: "气力回复药（小）" }, revive]), ["battleCostMP"]);
+  assert.deepEqual(check([hp, { ...mp, memo: "" }, revive]), ["battleMP"]);
+  assert.deepEqual(check([hp, { ...mp, name: "阿布的水", memo: "" }, revive]), []);
+});
+
+test("STW #135 an opted-in battle supply pause clears only after restocking the first page", () => {
+  const { a, details } = example();
+  const stock = details.inventory.items[0];
+  Object.assign(stock, { slot: 24, memo: "耐久力回复", target: 1 });
+  Object.assign(a.policy.watch, { hp: true });
+  assert.equal(stwWatchTick(a, 0), false);
+  a.policy.watch.battleHP = true;
+  assert.equal(stwWatchTick(a, 300), true);
+  assert.match(a.stwWatchText, /战内缺补血药/);
+  assert.equal(a.run.paused, true);
+  stock.slot = 23;
+  assert.equal(stwWatchTick(a, 600), false);
+  assert.equal(a.run.paused, false);
+});

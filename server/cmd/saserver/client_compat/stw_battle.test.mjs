@@ -60,7 +60,7 @@ test("STW-17..19: scan 9..23 in order, skip water and use the selected spell onl
   assert.equal(fight({ rules, inv }).item, 10);
   assert.equal(fight({ rules, inv: [spell, inv[1]] }).item, 23);
   assert.equal(fight({ rules, inv: [spell, inv[4]] }).item, 1);
-  const revive = { ...spell, magicFunc: "MAGIC_Ressurect", magicMp: 55 };
+  const revive = { ...spell, magic: "复活", magicFunc: "MAGIC_Ressurect", magicMp: 55 };
   const party = [f(0), f(5, 0)];
   assert.equal(fight({ party, inv: [revive, item(11, "mp")] }).item, 11);
   revive.magicMp = 50;
@@ -585,7 +585,9 @@ test("STW #130 description and actual effect must agree, ordinary and cost passe
   const low = {party:[f(0,100,{mp:10})]};
   assert.equal(pick([mp],low).kind,"attack");
   assert.equal(pick([mp,spell],{...low,rules:{reserveMP:true,spirit:spell.magic}}).item,12);
-  assert.equal(pick([{...mp,name:"气力回复药（活动）"},spell],{...low,rules:{reserveMP:true,spirit:spell.magic}}).kind,"attack");
+  const miss = pick([{...mp,name:"气力回复药（活动）"},spell],{...low,rules:{reserveMP:true,spirit:spell.magic}});
+  assert.equal(miss.kind, "attack");
+  assert.match(miss.tacticFallback[0], /施法需要 20 气.*气力回复药或阿布的水/);
   assert.equal(pick([{...mp,name:"阿布的水"}],low).item,12);
   const fallen = {party:[f(0),f(5,0)]};
   assert.equal(pick([item(9,"revive","纪念物"),item(15,"revive","复活药(300)")],fallen).item,15);
@@ -617,4 +619,37 @@ test("STW #189 and #131 run before STW catch and preserve legacy capture, and ne
   assert.equal(fight({...opts,inv:[]}).kind,"escape");
   delete assist.hunt;
   assert.equal(fight(opts).kind,"capture");
+});
+
+test("STW #1095 requires revival in the name or comment and a real revival effect", () => {
+  const party = [f(0), f(5, 0)];
+  const wrong = { ...spell, slot: 0, magic: "复活纪念" };
+  const hidden = { ...spell, slot: 1, magicFunc: "MAGIC_Ressurect" };
+  const described = { ...spell, slot: 3, magicFunc: "MAGIC_ResAndDef", magicMemo: "使倒地者复活" };
+  const later = { ...hidden, slot: 4, magic: "复活精灵" };
+  const pick = (...inv) => fight({ party, inv });
+  assert.equal(pick(wrong, hidden).kind, "attack");
+  const cmd = pick(later, wrong, hidden, described);
+  assert.deepEqual([cmd.kind, cmd.item, cmd.target], ["magic", 3, 5]);
+  const costly = { ...described, magicMp: 51 };
+  assert.equal(pick(later, costly).kind, "attack");
+  assert.equal(pick(later, costly, item(9, "mp")).item, 9);
+});
+
+test("STW #1102 uses the first available matching skill slot, never the snapshot order", () => {
+  const skills = Object.freeze([{ ...water, slot: 5 }, rescue, { ...water, slot: 1, field: 2 }, water, base]);
+  const result = fight({ skills, rules: { petHeal: 602 } });
+  assert.deepEqual(result.pet, [3, 20]);
+  assert.equal(skills[0].slot, 5);
+});
+
+test("STW #1092 a self-only medicine cannot heal a pet and does not mask a later usable dose", () => {
+  const own = { ...item(9, "hp"), target: 0 };
+  assert.equal(fight({ inv: [own] }).item, 9);
+  delete own.target;
+  assert.equal(fight({ inv: [own] }).item, 9);
+  const party = [f(0), f(5, 20)];
+  assert.equal(fight({ party, inv: [own] }).kind, "attack");
+  const result = fight({ party, inv: [own, item(23, "hp")] });
+  assert.deepEqual([result.item, result.target], [23, 5]);
 });

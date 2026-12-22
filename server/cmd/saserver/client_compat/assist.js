@@ -1708,8 +1708,10 @@ export class FieldAssist {
     this.mountStwTools();
     general.append(shortcuts);
     const route = this.routeFields = this.pages.get("script").section;
+    this.execution = element("output", "", route, { class: "sa-assist-catalog-details", role: "status" });
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
+
     const consent = element("label", "守桥接管 · 等待 30 秒后自动挑战", picker, { class: "sa-assist-check" });
     this.guardEnabled = element("input", "", consent, { type: "checkbox", autocomplete: "off" });
     this.guardEnabled.onchange = cancelGuard;
@@ -1754,10 +1756,16 @@ export class FieldAssist {
     this.showUnavailable = element("input", "", filter, { type: "checkbox" });
     this.catalogCount = element("span", "", browse, { role: "status" });
     this.catalogSelect = element("select", "", picker, { size: "4", "aria-label": "脚本搜索结果" });
+    const inspect = element("div", "", picker, { class: "sa-assist-catalog-details" });
+    this.inspectButton = element("button", "只检查条件", inspect, { type: "button" });
+    this.inspectButton.onclick = () => this.inspectSelection();
+    this.inspection = element("output", "", inspect, { role: "status" });
     this.showUnavailable.checked = true;
     this.showUnavailable.onchange = () => this.renderCatalog();
     this.catalogSearch.oninput = () => {
       this.taskPicker.value = "";
+      if (this.catalogSearch.value.trim()) this.catalogID = null;
+      this.cancelTargetCheck();
       this.renderCatalog();
     };
     this.catalogFolder.onchange = () => {
@@ -2494,7 +2502,9 @@ export class FieldAssist {
     if (!this.key) return;
     const p = stwEffectiveRecovery(this), run = this.run;
     const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
-    const hunt = run && !run.readyAt && !run.paused && !this.careHold && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
+    const screening = run?.mode === "train" && (stwScreening(this) ||
+      this.stwHunt?.stopFull && this.host.state().slots === false);
+    const hunt = run && !run.readyAt && !run.paused && !this.careHold && !screening && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
     // A server predating restricted supplies must not interpret a
     // restricted selection as permission to use any medicine or spirit.
@@ -2598,6 +2608,18 @@ export class FieldAssist {
   submitNative(chosen) {
     if (chosen.reason || chosen.fillItems?.length || confirmsMaterials(chosen) || gardenLinks.has(chosen.id)) return this.checkTarget(chosen);
     return this.startNative(chosen);
+  }
+
+  inspectSelection() {
+    const chosen = this.catalog?.find(e => e.id === this.catalogID);
+    if (!chosen || this.run || this.serverTask || this.page !== "script" || this.panel.hidden ||
+        this.catalogSelect.value !== chosen.id || this.gameGuide?.panel.open || !this.host.requestCatalog) return;
+    // Replace even a pending launch check with a fresh read-only request.
+    this.cancelTargetCheck();
+    this.inspection.textContent = "";
+    this.beginPreparation(chosen.id, "只检查条件，未启动…");
+    this.checkingTarget.inspect = true;
+    this.host.requestCatalog(this.checkingTarget.checkSeq);
   }
 
   checkTarget(chosen) {
@@ -2767,9 +2789,13 @@ export class FieldAssist {
   // order runs, then the task continues.
   fillPausedTask() {
     const task = this.serverTask;
-    const order = task?.state === "paused" ? scriptGapView(task).fill : null;
+    if (!task || this.run || task === this.fillPending) return null;
+    const order = task.state === "paused" ? scriptGapView(task).fill : null;
     if (!order || !confirm(preparationText(task) + "\n\n" + fillPrompt(order, `继续「${task.title}」`))) return null;
+    if (task !== this.serverTask || this.run || task.state !== "paused") return null;
     const command = { action: "fill", fillItems: order.items, fillGold: order.gold };
+    this.fillPending = task;
+    if (this.fillButton) this.render();
     this.host.controlTask(command);
     return command;
   }
@@ -2946,7 +2972,7 @@ export class FieldAssist {
     for (const group of groups) element("option", group, this.catalogCategory, { value: group });
     this.catalogCategory.value = groups.includes(category) ? category : "";
     this.updateFolders();
-    this.renderCatalog(this.catalogID === undefined && entries.length > 0);
+    this.renderCatalog();
     this.expirePreparation(true);
     const checking = this.checkingTarget;
     if (!checking) return;
@@ -2957,6 +2983,12 @@ export class FieldAssist {
     this.checkingTarget = null;
     if (this.message.textContent === checking.message) this.message.textContent = "";
     const target = entries.find((e) => e.id === checking.id);
+    if (checkSeq && selected && target && checking.inspect) {
+      const bill = target.fillItems?.length ? target.fillGold : target.goldBudget;
+      this.inspection.textContent = [preparationText(target), scriptAvailability(target).label,
+        bill > 0 && "上限 " + bill + " 石币", "未启动"].filter(Boolean).join(" · ");
+      return;
+    }
     if (checkSeq && selected && target?.native) this.prepareTarget(target);
   }
 
@@ -3000,7 +3032,7 @@ export class FieldAssist {
     this.catalogFolder.disabled = sections.size < 2;
   }
 
-  renderCatalog(firstLoad = false) {
+  renderCatalog() {
     const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
     this.taskHint.hidden = !group;
     this.taskHint.textContent = group ? group.hint || (group.target ? "查看准备条件后再运行。" : "按当前进度选择一段，完成后停止。") : "";
@@ -3053,10 +3085,8 @@ export class FieldAssist {
     if (journeys.has(group?.handoff) && !["可选带路", "另选"].includes(group.choices.get(this.catalogID))) {
       this.catalogID = entries.some(e => e.id === group.target) ? group.target : null;
     }
-    // On first arrival use the first visible ready script, not the server's raw order.
-    if (firstLoad) {
-      this.catalogID = entries.find(entry => !entry.reason && playerScript(entry))?.id ?? null;
-    }
+    // A refreshed or filtered catalog never arms the first available script.
+    if (this.catalogID === undefined && entries.length) this.catalogID = null;
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
     const pending = this.checkingTarget || this.preparingRoute;
@@ -3099,6 +3129,9 @@ export class FieldAssist {
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
+    if (this.inspection) this.inspection.textContent = "";
+    if (this.inspectButton) this.inspectButton.disabled = !chosen || !this.host.requestCatalog ||
+      this.catalogSelect.value !== chosen.id;
     if (this.catalogID !== null) this.sotReturnID = null;
     const origin = this.sourceOrigin();
     if (chosen) {
@@ -3116,14 +3149,13 @@ export class FieldAssist {
       }
       const maps = chosen.maps?.length ? `地图：${chosen.maps.join("、")}` : "";
       const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
-      const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
       const handoff = manualGateHint(chosen);
       if (handoff) lines.push(handoff);
       if (chosen.native && preparationHints.has(chosen.id)) lines.push(preparationHints.get(chosen.id));
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
-      if (duplicate || scriptSource(chosen.id)) element("small", chosen.id, this.catalogDetails);
+      element("small", chosen.id, this.catalogDetails);
       const related = relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue);
       if (origin) {
         // Keep any warning on a curated link, e.g. trading away a permit.
@@ -3340,6 +3372,7 @@ export class FieldAssist {
       this.render();
       return;
     }
+    this.fillPending = null;
     if (message.state === "running" && replacesCheckpoint.has(message.id) && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
@@ -4020,7 +4053,7 @@ export class FieldAssist {
     }
     this.gameGuide?.clear();
     this.trainingID = this.trainingRecord = this.trainingSummary = "";
-    this.serverTask = null;
+    this.serverTask = this.fillPending = null;
     this.drops = null;
     this.dropStatus = "";
     this.dropSelection.clear();
@@ -4228,7 +4261,18 @@ export class FieldAssist {
     this.startButton.textContent = chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
     this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
-    this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
+    const filling = pausedFill && this.fillPending === this.serverTask;
+    this.fillButton.disabled = !!filling;
+    this.fillButton.textContent = filling ? "等待补给回执" : pausedFill ? "补齐后继续" : "先补齐再开始";
+    if (this.execution) {
+      const task = this.serverTask, local = this.run;
+      const state = filling ? "等待补给回执" : task?.requested ? "等待启动回执" :
+        task?.state === "paused" || local?.paused ? "暂停" : "执行中";
+      this.execution.textContent = task ? [state, task.title, task.id, task.detail].filter(Boolean).join(" · ") :
+        local ? [state, local.id || labels[local.mode], this.status].filter(Boolean).join(" · ") :
+        selected ? "待启动 · " + scriptLabel(chosen) : "先选任务或搜索，再选一条脚本。只检查条件不会启动。";
+      this.execution.hidden = !!readingGuide;
+    }
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     if (this.goBookmark) {
       this.bookmarkSave.setAttribute("aria-label", this.selected ? "收藏当前选点" : "收藏当前位置");
@@ -4784,6 +4828,7 @@ export class FieldAssist {
 
   reportBattleEnd(result) {
     stwCaptureEnd(this, result);
+    if (this.run?.mode === "train" && (stwScreening(this) || this.stwHunt?.stopFull)) this.syncPolicy();
     this.stwActivePlan = null;
     this.endBattleSwap();
     const c = this.combat;
@@ -4963,7 +5008,7 @@ export class FieldAssist {
     }
     if (this.key && (this.teamSession || this.careSession)) {
       const acting = stwCareTick(this, now, !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
-      const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending));
+      const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending || stwScreening(this)));
       if (this.careHold !== hold) {
         this.careHold = hold;
         this.syncPolicy();
@@ -4977,6 +5022,7 @@ export class FieldAssist {
     const { field, battle, blocked, slots, status, manual } = this.host.state();
     if (!field?.self) return this.finish("已离开地图");
     if (manual || field.target && field.target !== this.target?.point) return this.finish("已由玩家接管");
+    if (!battle && stwFullStop(this, slots) && !stwScreening(this)) return this.finish("宠物栏已满，停止遇敌");
     if (run.mode === "capture" && run.caught && !battle) return this.finish(`已捕获 ${run.name}`);
     if (run.mode === "capture" && slots === false && !battle) return this.finish("宠物栏已满");
     if (run.mode !== "route" && (field.floor !== run.floor || run.mapSequence !== this.mapSequence)) {

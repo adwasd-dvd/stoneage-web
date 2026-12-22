@@ -119,7 +119,8 @@ export function stwSetHunt(a, on) {
   if (s?.enabled?.release) {
     s.enabled.release = false;
     if (s.box?.release) s.box.release.checked = false;
-    s.hunt = s.fight = null;
+    s.hunt = s.fight = s.screen = null;
+    if (s.filterBox) s.filterBox.checked = false;
     s.catches?.clear();
     s.note = "抓宠设置已变，自动放宠结束";
   }
@@ -431,23 +432,60 @@ function stwHuntSettings(root, assist, current) {
   const clearOthers = stwBox(box, "先清理不符合条件的野怪", saved?.clearOthers ?? false, "stw-clearOthers");
   element("small", "仅自由野战及主控练级，禁逃时不启用。先按等级和最大耐力筛选，再按名单全名匹配。关闭名单可抓任意符合条件的宠物。", box);
   element("small", "高于血线才削弱，达到或低于就抓。想让战宠用指定技能，人物选防御。普攻和单体精灵可打死目标，组队、混乱或武器波及多人时跳过危险攻击。", box);
-  element("small", "清怪限单人近战，由人物普攻，战宠不跟打。撤退可能离队，未勾选则按普通战斗。捕捉可能消耗专用道具，缺手下留情时直接尝试，每场最多 8 次。放宠另在背包宠物设置。", box);
+  element("small", "清怪限单人近战，由人物普攻，战宠不跟打。撤退可能离队，未勾选则按普通战斗。捕捉可能消耗专用道具，缺手下留情时直接尝试，每场最多 8 次。", box);
+  const filter = stwGroup(box, "一级筛宠 · 抓到后按实际数值判断");
+  const minima = element("div", "", filter, { class: "sa-stw-grid" });
+  const limits = {};
+  for (const [k, label] of [["hp","耐力"], ["atk","攻击"], ["def","防御"], ["agi","敏捷"]]) {
+    const input = limits[k] = stwNumber(minima, "一级" + label + "至少", saved?.limits?.[k] ?? 0, 9999);
+    input.setAttribute("data-stw", "133-" + k);
+  }
+  const stopFull = stwBox(filter, "满宠停止遇敌", saved?.stopFull ?? true, "133-stop");
+  element("small", "0 不限制。耐力看最大值，刚好达标就留。只筛本人自动抓到的名单一级宠，缺数据保留。先应用名单，再单独开启放宠。", filter);
   const buttons = element("div", "", box, { class: "sa-stw-grid" });
   const apply = element("button", "应用抓宠名单", buttons, { type: "button", "data-stw": "189-1016" });
   const stop = element("button", "停用名单", buttons, { type: "button" });
   const clear = element("button", "清空并停用", buttons, { type: "button", "data-stw": "133-1121" });
+  const release = stwBox(box, "一级自动筛宠，任一不足立即放掉", false, "133-release");
+  element("small", "放到地面 30 秒后消失。仅本次登录有效，修改条件即关闭。与背包放宠二选一。", box);
   const state = element("output", "", box, { role: "status" });
+  let dirty = false;
   const report = () => {
-    const h = assist.stwHunt;
+    const h = assist.stwHunt, s = assist.careSession;
+    const active = !!(s?.enabled.release && s.screen && s.hunt === h);
+    release.checked = active;
+    release.disabled = !active && (dirty || !h?.lockNames || h.level !== 1 ||
+      !Object.values(h.limits ?? {}).some(v => v > 0) || !!s?.enabled.release);
     state.textContent = h ? "已启用 · " + (h.lockNames === false ? "不限名称" : h.names.join("、")) +
       (h.bySlot || h.lockNames === false ? " · 站位优先" : " · 名单优先") + (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
       "未启用名单。应用或停用名单会关闭旧版一级宠捕捉及自动放宠。";
   };
   report();
-  for (const el of [lock, names, bySlot, level, minHP, hp, player, pet, miss, full, clearOthers]) el.onchange = () => {
+  release.onchange = () => {
+    if (!current()) return;
+    const h = assist.stwHunt, s = stwCareState(assist);
+    if (release.checked && !release.disabled && !dirty && h?.lockNames && h.names.length &&
+        h.level === 1 && Object.values(h.limits ?? {}).some(v => v > 0) && !s.enabled.release &&
+        !s.pending && !assist.teamSession?.permit && assist.host.petDrop && assist.policy.stw.enabled) {
+      s.enabled.release = true;
+      s.screen = { ...h.limits };
+      s.filterBox = release;
+      s.hunt = h;
+      s.fight = null;
+      s.catches = new Map();
+      s.note = "一级筛宠已开启";
+    } else if (!release.checked && s.screen) stwCareDisable(s, "release", "一级筛宠已关闭");
+    report();
+    if (!release.checked && !s.screen && (s.pending || assist.teamSession?.permit))
+      state.textContent += " · 请先结束寄送或等待回执";
+  };
+  for (const el of [lock, names, bySlot, level, minHP, hp, player, pet, miss, full, clearOthers, stopFull, ...Object.values(limits)]) el.onchange = () => {
     if (!current()) return;
     names.disabled = !lock.checked;
     bySlot.disabled = !lock.checked;
+    dirty = true;
+    const s = assist.careSession;
+    if (s?.enabled.release) stwCareDisable(s, "release", "抓宠条件已改，放宠关闭");
     report();
     state.textContent += " · 修改尚未应用";
   };
@@ -463,6 +501,8 @@ function stwHuntSettings(root, assist, current) {
     names.disabled = bySlot.disabled = false;
     stop.onclick();
     assist.stwHuntDraft = null;
+    for (const input of Object.values(limits)) input.value = "0";
+    stopFull.checked = true;
   };
   apply.onclick = () => {
     if (!current()) return;
@@ -474,6 +514,10 @@ function stwHuntSettings(root, assist, current) {
     }
     if (!assist.policy.stw.enabled) {
       state.textContent = "未应用，请先启用 STW 回合规则。";
+      return;
+    }
+    if (Object.values(limits).some(input => !input.value || !input.checkValidity())) {
+      state.textContent = "未应用。一级筛宠下限请填写 0–9999 的整数。";
       return;
     }
     const spell = magic.find(i => player.value === "magic:" + i.slot);
@@ -489,7 +533,10 @@ function stwHuntSettings(root, assist, current) {
       state.textContent = "未应用。指定战宠削弱时，人物请选择防御，避免同时攻击。";
       return;
     }
-    assist.stwHuntDraft = { names: list, bySlot: bySlot.value === "slot", lockNames: lock.checked, clearOthers: clearOthers.checked,
+    dirty = false;
+    assist.stwHuntDraft = { stopFull: stopFull.checked,
+      limits: Object.fromEntries(Object.entries(limits).map(([k, input]) => [k, Number(input.value)])),
+      names: list, bySlot: bySlot.value === "slot", lockNames: lock.checked, clearOthers: clearOthers.checked,
       level: Number(level.value), minHP: Number(minHP.value), hp: Number(hp.value),
       player: spell ? "spirit" : player.value, pet: skill ? "skill" : pet.value,
       ...(spell ? { spell: { name: spell.magic, slot: spell.slot } } : {}),
