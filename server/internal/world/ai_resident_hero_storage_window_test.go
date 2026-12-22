@@ -15,7 +15,7 @@ import (
 // a fresh gate crossing are not progress toward the mountain.
 func TestResidentHeroStorageWindow(t *testing.T) {
 	for _, mode := range []string{"full-store", "full-store-busy", "full-store-cooling"} {
-		for _, probe := range []string{"no-gift", "gift", "cancel", "redirect", "rerank", "reload", "refill", "short", "exact", "late", "boundary", "just-in-time", "expired", "completed", "cooldown"} {
+		for _, probe := range []string{"no-gift", "gift", "cancel", "redirect", "rerank", "reload", "refill", "short", "exact", "late", "boundary", "just-in-time", "delayed", "paced-late", "paced-boundary", "expired", "completed", "cooldown"} {
 			scenario := fmt.Sprintf("%s/%s", mode, probe)
 			t.Run(scenario, func(t *testing.T) {
 				w, _, g := setup(t)
@@ -137,6 +137,11 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 					expected := probe == "gift" || probe == "no-gift" || probe == "exact" || probe == "just-in-time"
 					for sec := 1; sec <= 1150; sec++ {
 						*now = now.Add(time.Second)
+						// Exercise the ordinary decision path when the first decision after
+						// checkout arrives one second later than in the one-second control.
+						if sec == 55 && probe == "delayed" {
+							*now = now.Add(time.Second)
+						}
 						e.stepTokens = 2
 						if sec == 28 {
 							switch probe {
@@ -191,11 +196,11 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 								}
 								prev = e.char.Gold
 								original = prev + fee
-							case "late":
+							case "late", "paced-late":
 								*now = deadline.Add(-time.Second)
-							case "boundary":
+							case "boundary", "paced-boundary":
 								*now = deadline.Add(-2 * time.Second)
-							case "just-in-time":
+							case "just-in-time", "delayed":
 								*now = deadline.Add(-3 * time.Second)
 							case "expired":
 								*now = deadline
@@ -204,7 +209,7 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 							case "cooldown":
 								r.rememberHeroFare(now.Add(time.Minute))
 							}
-							if !expected {
+							if !expected && probe != "delayed" && probe != "paced-late" && probe != "paced-boundary" {
 								if w.stepResidentQuestTravel(e, plan) {
 									t.Errorf("unexpected checkout %s", probe)
 								}
@@ -243,6 +248,9 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 							mountain = sec
 							break
 						}
+						if sec == 56 && (probe == "paced-late" || probe == "paced-boundary") {
+							break
+						}
 						if sec >= 180 && flight < 0 {
 							break
 						}
@@ -252,7 +260,7 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 						t.Error("rescue did not reach mountain once")
 					}
 					if !expected && (count != 0 || w.residentQuestFeatherCount(e, "feather:1000") != 0) {
-						t.Error("unwanted payment")
+						t.Errorf("unwanted payment: held=%d", w.residentQuestFeatherCount(e, "feather:1000"))
 					}
 					if stored != 27 || len(e.pets.Pool) != 5 || e.pets.Pool[4] != pets[4] || original-e.char.Gold != fee+7500*count || w.petAt(e, e.pets.Battle) != escort {
 						t.Error("deposit, money or escort mismatch")
