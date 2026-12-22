@@ -2467,6 +2467,9 @@ export class FieldAssist {
         const current = { kind, name, target: target.value };
         this.bypassStwPlan();
         this.tactics = { ...this.host.loadTactics(), [key]: current };
+        // The legacy action record also writes a synthetic healAt=30.
+        // Keep the independent STW thresholds across an action-only edit.
+        this.savePolicy();
         this.host.saveTactics(this.tactics);
         apply.disabled = cancel.disabled = true;
         note.textContent = "已确认";
@@ -4136,8 +4139,13 @@ export class FieldAssist {
         const saved = JSON.parse(localStorage.getItem(key));
         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
       } catch { /* keep the route and policy independently readable */ }
+      let fresh = false;
       try {
-        const saved = restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`)));
+        const raw = localStorage.getItem(`${key}.policy`);
+        // v0.2.3 loadAi() returns healAt=30 even when no settings exist.
+        // A stored 30 (or zero) is still an explicit legacy choice.
+        fresh = raw === null && localStorage.getItem(`sa.ai.${name}`) === null;
+        const saved = restoreRecoveryPolicy(JSON.parse(raw));
         Object.assign(this.policy, saved);
         // Keep thresholds, actions and explicit resource restrictions. The
         // previous selector is no longer an alternate PvE execution path.
@@ -4145,7 +4153,7 @@ export class FieldAssist {
         restoreStwPlans(this.policy);
       } catch { /* unavailable browser storage still uses the same engine */ }
       this.policy.stwField = true;
-      this.policy.stw ??= stwInitialRules(this.host.loadTactics?.());
+      this.policy.stw ??= stwInitialRules(this.host.loadTactics?.(), fresh);
     }
     this.syncPolicy();
     this.syncForm();

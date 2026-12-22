@@ -256,10 +256,15 @@ function stwLegacyDefault(rules) {
   return equal(rules, expected);
 }
 
-// Fresh characters inherit the existing human threshold. Never arm a field
-// action, grant a mail permit, or enable auto battle by creating a rule set.
-export function stwInitialRules(tactics) {
+// STW 1.13 #130, 4229F7–422A57. Only seed a new role. Keep the neutral
+// defaults used for plan import and legacy-default detection unchanged.
+export function stwInitialRules(tactics, fresh = false) {
   const r = stwDefaults();
+  if (fresh) {
+    r.firstDelay = 10; // #1098, 100 ms units, quick battles only
+    r.bloodMP = 30;    // #1569, still requires the skill and HP > 40
+    return r;
+  }
   const hp = tactics?.healAt;
   if (Number.isInteger(hp) && hp >= 0 && hp <= 100) {
     for (const t of [r.targets.hpItem, r.targets.hpSpirit]) t.hp = t.petHP = hp;
