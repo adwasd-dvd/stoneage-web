@@ -701,7 +701,9 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		r.nextCapture = w.now().Add(15 * time.Second)
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
-	if w.aiActors.adaptiveTraining && !w.residentPetBufferAllows(e) {
+	// The two-slot organizer runs with the active work ledger. Off and
+	// shadow worlds retain their existing incidental captures and battle order.
+	if w.aiActors.adaptiveTraining && w.residentLedgerMode() == residentLedgerOn && !w.residentPetBufferAllows(e) {
 		return nil
 	}
 	useful := false

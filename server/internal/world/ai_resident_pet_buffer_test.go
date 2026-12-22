@@ -273,3 +273,34 @@ func TestResidentPetBufferVillage(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentPetBufferCaptureModes(t *testing.T) {
+	for _, mode := range []string{"off", "shadow", "on"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, _, _ := ledgerResident(t, w, mode)
+				w.EnableAIResidentExpeditions()
+				e.char.Level = 40
+				e.pets = petBufferRoster(w, e)
+				for i := range e.pets.Pets {
+					e.pets.Pets[i].Level = 20
+				}
+				e.pets.Pets[3], e.pets.Pets[4] = nil, nil
+				if w.residentIntakeRoom(e).pets != 2 {
+					t.Fatal("expected two uncommitted slots")
+				}
+				if w.residentOrdinaryProspect(e, 984, false) != (mode != "on") {
+					t.Error("ordinary capture did not respect the ledger mode")
+				}
+				if !w.residentOrdinaryProspect(e, 984, true) {
+					t.Error("blocked a directed capture")
+				}
+				e.pets.Pets[2] = nil
+				if !w.residentOrdinaryProspect(e, 984, false) {
+					t.Error("blocked an ordinary capture with three free slots")
+				}
+			})
+		})
+	}
+}
