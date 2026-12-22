@@ -51,7 +51,7 @@ function stwPlanSummary(plan) {
     r.mpItem ? "用药补气 < " + r.mp : "不用补气药",
     r.hpItem ? "用药补血 < " + r.targets.hpItem.hp + "% / " + r.targets.hpItem.petHP + "%" : "不用补血药",
     r.reviveItem && "可用复活药", r.reviveSpirit && "可用复活精灵",
-    r.hpSpirit && r.spirit && "精灵 " + r.spirit,
+    r.hpSpirit && r.spirit && "精灵 " + r.spirit + (r.spiritSlot ? " · 装备格 " + r.spiritSlot : ""),
     r.petHeal === 573 ? "救援会消耗约一半战宠体力" : r.petHeal === 602 && "水灵滋润",
   ].filter(Boolean).join(" · ");
 }
@@ -237,6 +237,7 @@ function stwSceneEditor(page, a, current, selected) {
 function stwLegacyDefault(rules) {
   if (rules?.enabled !== false) return false;
   const expected = { ...stwDefaults(), enabled: false };
+  if (!Object.hasOwn(rules, "spiritSlot")) delete expected.spiritSlot;
   if (!Object.hasOwn(rules, "bloodMP")) {
     for (const k of ["bloodMP", "reserveMP", "firstProfession", "thenProfession",
       "firstDelay", "attackDelay", "minBattle"]) delete expected[k];
@@ -302,7 +303,7 @@ export function stwPortablePlan(source) {
       if (!Array.isArray(value) || value.length > 20) invalid();
       rules[key] = value.map(s => str(s));
     } else {
-      const max = { nearLevel:9999999, mp:9999, bloodMP:9999, attackDelay:1000, minBattle:100,
+      const max = { spiritSlot:9, nearLevel:9999999, mp:9999, bloodMP:9999, attackDelay:1000, minBattle:100,
         firstDelay:100, firstCount:20, thenCount:20, petFirstCount:10, petThenCount:10 }[key] ?? 200;
       rules[key] = num(value, max);
     }

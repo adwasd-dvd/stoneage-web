@@ -7,7 +7,10 @@ const load = name => import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODUL
 const { smartChoose } = await load("aismart");
 const { stwDefaults } = await load("assist");
 const f = (slot, hp = 100, more = {}) => ({ name: String(slot), slot, hp, maxHp: 100, level: 10, mp: 50, ...more });
-const item = (slot, kind, name = kind) => ({ slot, name, battleRecovery: kind, target: kind === "revive" ? 101 : 1, field: 1 });
+const item = (slot, kind, name = kind === "revive" ? "复活药(100)" : kind) => ({
+  slot, name, battleRecovery: kind, target: kind === "revive" ? 101 : 1, field: 1,
+  memo: kind === "hp" ? "耐久力40前后回复" : kind === "mp" ? "气力20前后回复" : "",
+});
 const base = { id: 1, slot: 0, target: 1, name: "普攻" };
 const rescue = { id: 573, slot: 2, target: 1, name: "救援" };
 const water = { id: 602, slot: 3, target: 2, name: "水灵滋润" };
@@ -413,7 +416,7 @@ test("STW hunt matches by list priority, checks authority and never hits a prote
   assert.equal(decide({}, { assist: { wild: true, hunt, capture: { name: "19", level: 10, attempts: 0 } } }).target, 19);
 });
 
-test("STW #133-1103 requires strictly higher maximum HP, #1372 compares whole percentages, level and name are independent", () => {
+test("STW #133-1103 requires strictly higher maximum HP, #1372 compares fractional percentages, level and name are independent", () => {
   const hunt = { names: ["红虎"], level: 2, minHP: 80, player: "soften", pet: "mercy", hp: 45, miss: true, full: true };
   const prey = f(12, 1, { level: 2, name: "红虎", maxHp: 80 });
   const mercy = { slot: 2, func: "PETSKILL_ShowMercy", name: "手下留情" };
@@ -430,8 +433,10 @@ test("STW #133-1103 requires strictly higher maximum HP, #1372 compares whole pe
   assert.equal(decide().kind, "escape");
   prey.level = 2;
   prey.maxHp = 200;
-  prey.hp = 91;
+  prey.hp = 90;
   assert.equal(decide().kind, "capture");
+  prey.hp = 91;
+  assert.equal(decide().kind, "guard");
   prey.hp++;
   assert.equal(decide().kind, "guard");
   prey.captureDenied = true;
@@ -495,4 +500,121 @@ test("hunt permission stays in this character's local training and expires when 
   a.serverTask = null;
   a.character("乙");
   assert.equal(a.stwHunt, null);
+});
+
+test("STW #133 list and field order are independent of attack order and rendering order", () => {
+  for (const me of [0,10]) {
+    const offset = 10-me;
+    const units = [f(me), f(offset+7,70,{name:"红虎"}), f(offset+8,50,{name:"乌力"}),
+      f(offset+1,40,{name:"乌力"}), f(offset,30,{name:"红虎",captureDenied:true})];
+    const hunt = {names:["红虎","乌力"],player:"direct",pet:"skip"};
+    const opts = {me, fighters:new Map(units.map(u=>[u.slot,u])), captureSpace:true, capturePlace:true,
+      rules:{names:["乌力"]}, assist:{wild:true,hunt}};
+    assert.equal(fight(opts).target,offset+7);
+    hunt.bySlot = true;
+    assert.equal(fight(opts).target,offset+1);
+    delete opts.assist.hunt;
+    assert.equal(fight(opts).target,offset+8);
+  }
+});
+
+test("STW #133 player attacks or casts only the selected single spell above the exact threshold", () => {
+  const hunt = {names:["虎"],player:"attack",pet:"guard",hp:45};
+  const hit = {...spell, slot:0, magic:"落石", magicFunc:"MAGIC_AttMagic", magicTarget:9};
+  const prey = f(12,91,{name:"虎",maxHp:200});
+  const hero = f(0,100,{mp:20});
+  const opts = {party:[hero,f(5),prey],capturePlace:true,captureSpace:true,assist:{wild:true,hunt},
+    settings:{first:{kind:"attack"}},inv:[hit],skills:[base,{slot:1,id:2,target:0}]};
+  const action = () => { const x=fight(opts); return [x.kind,x.target,x.item,...x.pet]; };
+  assert.deepEqual(action(),["attack",12,-1,1,5]);
+  hunt.player="spirit";
+  hunt.spell={name:"落石",slot:0};
+  assert.deepEqual(action(),["magic",12,0,1,5]);
+  for (const mod of [{magic:"火球"},{slot:3},{magicTarget:10},{magicDead:true},{magicMp:21},{magicField:2}]) {
+    opts.inv=[{...hit,...mod}];
+    assert.deepEqual(action(),["capture",12,-1,1,5]);
+  }
+  opts.inv=[hit];
+  prey.hp=90;
+  assert.equal(action()[0],"capture");
+  prey.hp=91;
+  hero.ranged=true;
+  assert.equal(action()[0],"capture");
+  hero.ranged=false;
+  opts.party.push(f(1));
+  assert.equal(action()[0],"capture");
+  hero.hp=30;
+  opts.inv.push(item(9,"hp"));
+  assert.deepEqual(action(),["item",0,9,1,5]);
+});
+
+test("STW #133 chosen pet skill is re-read, heal wins and the hunter never hits after capture", () => {
+  const hunt={names:["虎"],player:"soften",pet:"skill",skill:60,skillFunc:"PETSKILL_StatusChange",hp:45};
+  const chosen={id:60,func:"PETSKILL_StatusChange",target:1,name:"毒攻击",slot:2};
+  const prey=f(12,65,{name:"虎"});
+  const hero=f(0);
+  const opts={party:[hero,f(5),prey],skills:[chosen,base,water],rules:{petHeal:602},
+    capturePlace:true,captureSpace:true,assist:{wild:true,hunt}};
+  const action=()=>{const x=fight(opts);return [x.kind,...x.pet]};
+  assert.deepEqual(action(),["guard",2,12]);
+  hero.hp=21;
+  assert.deepEqual(action(),["guard",3,20]);
+  assert.match(fight(opts).label,/战宠优先补血/);
+  hero.hp=100;
+  chosen.slot=4;
+  assert.deepEqual(action(),["guard",4,12]);
+  prey.hp=45;
+  assert.deepEqual(action(),["capture",-1,-1]);
+  prey.hp=90;
+  for (const diff of [{id:61},{target:3},{func:"PETSKILL_Sacrifice"},{field:2}]) {
+    opts.skills=[base,{...chosen,...diff}];
+    assert.deepEqual(action(),["capture",-1,-1]);
+  }
+});
+
+test("STW #130 description and actual effect must agree, ordinary and cost passes differ", () => {
+  const pick=(inv,opts={})=>fight({inv, ...opts});
+  const hp = item(23,"hp","普通的肉");
+  const invalid = [{...hp,slot:9,memo:"仅收藏"}, {...hp,slot:10,battleRecovery:""},
+    {...hp,slot:11,pile:0}, {...hp,slot:12,usable:false}, {...hp,slot:13,field:2},
+    {...hp,slot:14,name:"阿布的水"}, {...hp,slot:24}];
+  assert.equal(pick(invalid).kind,"attack");
+  assert.equal(pick([...invalid,hp]).item,23);
+  assert.match(pick([hp]).label,/第 15 格.*自己/);
+  const mp = {...item(12,"mp","气力回复药"),memo:"药品"};
+  const low = {party:[f(0,100,{mp:10})]};
+  assert.equal(pick([mp],low).kind,"attack");
+  assert.equal(pick([mp,spell],{...low,rules:{reserveMP:true,spirit:spell.magic}}).item,12);
+  assert.equal(pick([{...mp,name:"气力回复药（活动）"},spell],{...low,rules:{reserveMP:true,spirit:spell.magic}}).kind,"attack");
+  assert.equal(pick([{...mp,name:"阿布的水"}],low).item,12);
+  const fallen = {party:[f(0),f(5,0)]};
+  assert.equal(pick([item(9,"revive","纪念物"),item(15,"revive","复活药(300)")],fallen).item,15);
+});
+
+test("STW #130 pinned spirit, reselect treatment targets and search equipment slots 0–4 for revival, including gaps", () => {
+  const spells = [spell,{...spell,slot:3}];
+  const rules = {spirit:spell.magic, spiritSlot:4};
+  assert.equal(fight({inv:spells,rules}).item,3);
+  assert.equal(fight({inv:[spell],rules}).kind,"attack");
+  const targets = stwDefaults().targets;
+  targets.hpSpirit.self=false;
+  assert.deepEqual(fight({inv:spells,party:[f(0,20),f(5,20)],rules:{...rules,targets}}).target,5);
+  const party=[f(0),f(5,0)];
+  const revive={...spell,slot:4,magicFunc:"MAGIC_Ressurect",magic:"复活"};
+  const fieldOnly={...revive,slot:1,magicField:2};
+  assert.equal(fight({inv:[fieldOnly,{...revive,slot:5}],party}).kind,"attack");
+  assert.equal(fight({inv:[fieldOnly,revive],party}).item,4);
+  const costly = {...revive,slot:0,magicMp:60};
+  assert.equal(fight({inv:[revive,costly,item(13,"mp")],party}).item,13);
+});
+
+test("STW #189 and #131 run before STW catch and preserve legacy capture, and never consume on preview", () => {
+  const assist={wild:true,hunt:{names:["12"],level:1},timed:{exp:"ok"},stwRetreat:{state:{},lock:["甲"],avoid:[]}};
+  const opts={settings:{capture:true},assist,party:[f(0),f(5),f(12,10,{level:1})],
+    capturePlace:true,captureSpace:true,inv:[{...item(9,"fruit"),guard:"ok"}]};
+  assert.equal(fight(opts).kind,"item");
+  assert.equal(fight(opts).kind,"item");
+  assert.equal(fight({...opts,inv:[]}).kind,"escape");
+  delete assist.hunt;
+  assert.equal(fight(opts).kind,"capture");
 });

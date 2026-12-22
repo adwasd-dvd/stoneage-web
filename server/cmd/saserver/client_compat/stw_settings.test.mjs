@@ -308,3 +308,67 @@ test("STW #133 catch filters are session-only, including name opt-out, HP limit 
   assert.equal(rules.hunt, undefined);
   assert.equal(assist.writes, 0);
 });
+
+test("STW #1030 duplicate spirits keep the selected equipment slot and reject stale selection", t => {
+  const {assist,details,page,rules,find,change}=setup(t);
+  details.inventory.items.push({...details.inventory.items[0],slot:0,magicMp:17});
+  renderStwSettings(page,assist);
+  change("130-1030","@slot:0");
+  assert.deepEqual([rules.spirit,rules.spiritSlot],["滋润",1]);
+  const writes=assist.writes;
+  change("130-1030","@slot:3");
+  assert.equal(rules.spiritSlot,4);
+  assert.equal(assist.writes,writes+1);
+  change("130-1030","@slot:0");
+  details.inventory.items[0].magic="另一精灵";
+  change("130-1030","@slot:3");
+  assert.equal(rules.spiritSlot,1);
+  assert.equal(find("130-1030").value,"@slot:0");
+  change("130-1030","滋润");
+  assert.equal(rules.spiritSlot,0);
+});
+
+test("STW #133 combat sheet checks chosen slot and current pet at apply, no silent skill substitution", t => {
+  const {assist,details,page,find,change}=setup(t);
+  const selected={slot:0,magic:"岩石撞击",magicField:1,magicFunc:"MAGIC_AttMagic",magicTarget:1,magicMp:12};
+  details.inventory.items.push(selected,{...selected,slot:1,magicTarget:10});
+  const skills=[{id:60,name:"毒攻击",target:1,func:"PETSKILL_StatusChange"},
+    {id:573,name:"救援",target:1,func:"PETSKILL_Sacrifice"}];
+  details.pets={battle:0,pets:[{slot:0,skills}]};
+  renderStwSettings(page,assist);
+  const apply=()=>find("189-1016").onclick();
+  change("抓宠名单","虎");
+  change("stw-huntOrder","slot");
+  change("stw-huntPlayer","magic:0");
+  assert.ok(!find("stw-huntPlayer").children.some(x=>x.value==="magic:1"));
+  assert.ok(!find("133-1104").children.some(x=>x.value==="skill:573"));
+  apply();
+  const h=assist.stwHunt;
+  assert.deepEqual([h.player,h.spell,h.bySlot],["spirit",{name:"岩石撞击",slot:0},true]);
+  selected.magic="替换";
+  apply();
+  assert.equal(assist.stwHunt,h);
+  change("stw-huntPlayer","attack");
+  change("133-1104","skill:60");
+  apply();
+  assert.equal(assist.stwHunt,h);
+  change("stw-huntPlayer","soften");
+  apply();
+  const next=assist.stwHunt;
+  assert.equal(next.skill,60);
+  details.pets.battle=2;
+  apply();
+  assert.equal(assist.stwHunt,next);
+});
+
+test("STW quick clock includes time before the first available menu, even after an ambush", async () => {
+  const {stwQuickReady}=await import(modules ? pathToFileURL(join(modules,"assist.js")) : "./stw_settings.js");
+  const rules={enabled:true,firstDelay:2,attackDelay:15,minBattle:10};
+  const screen={quick:true,quickAt:500,menuAt:1350,aiFirst:true,me:0,fighters:new Map([[19,{hp:1}]])};
+  assert.equal(stwQuickReady(screen,1549,rules),false);
+  assert.equal(stwQuickReady(screen,1550,rules),true);
+  assert.equal(screen.stwStarted,500);
+  screen.menuAt=1600;
+  screen.aiFirst=false;
+  assert.equal(stwQuickReady(screen,1750,rules),true);
+});

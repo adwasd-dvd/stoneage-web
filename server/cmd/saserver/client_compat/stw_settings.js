@@ -9,7 +9,7 @@ export function stwDefaults() {
     enabled: true, mp: 20, mpItem: true, reviveItem: true, reviveSpirit: true,
     bloodMP: 0, reserveMP: false, firstProfession: "", thenProfession: "",
     firstDelay: 0, attackDelay: 0, minBattle: 0,
-    hpItem: true, hpSpirit: true, spirit: "", petHeal: 0, order: "default", names: [],
+    hpItem: true, hpSpirit: true, spirit: "", spiritSlot: 0, petHeal: 0, order: "default", names: [],
     lockEnabled: false, lockNames: [], fleeEnabled: false, fleeNames: [], fleeUnmounted: false,
     nearLevel: 2000, nearBattle: false, nearRide: false,
     firstCount: 0, firstLevel: 0, thenCount: 0, thenLevel: 0, petFirstCount: 0, petThenCount: 0,
@@ -25,7 +25,7 @@ export function stwDefaults() {
 // this command, not the accelerated animation clock. Leave time to send.
 export function stwQuickReady(screen, now, rules) {
   if (!screen.quick) return true;
-  screen.stwStarted ??= now;
+  screen.stwStarted ??= screen.quickAt || now;
   if (!rules?.enabled || screen.watch || screen.pvp || screen.event || screen.professionCharging) return true;
   const ticks = (n, unit) => Number.isInteger(n) && n > 0 ? Math.min(10000, n * unit) : 0;
   let at = screen.menuAt + Math.max(screen.aiFirst ? ticks(rules.firstDelay, 100) : 0, ticks(rules.attackDelay, 10));
@@ -283,24 +283,46 @@ export function renderStwSettings(page, assist) {
   number(items, "mp", "气力低于（点）", 9999);
   number(items, "bloodMP", "嗜血成性 · 气低于（点）", 9999, "130-1569");
   toggle(items, "reserveMP", "按选定动作耗气补药", "stw-reserveMP");
-  element("small", "嗜血成性会消耗自身耐力换气，0 为关闭。耐力须超过 40 点，先于用药。按耗气补药只查本阶段选定技能及补血精灵，需开启物品补气，额外只用气力回复药或阿布的水。", recovery);
-  const spirits = () => [...new Set((assist.host.details?.()?.inventory?.items ?? [])
+  element("small", "嗜血成性会消耗自身耐力换气，0 为关闭。耐力须超过 40 点，先于用药。按耗气补药只查本阶段选定技能及补血精灵，不为抓宠削弱额外用药，需开启物品补气，额外只用气力回复药或阿布的水。", recovery);
+  // Preserve by-name selection for existing plans. When the same spirit
+  // occurs twice, also offer the exact equipment slot and display its cost.
+  const spirits = () => (assist.host.details?.()?.inventory?.items ?? [])
     .filter(i => i.slot >= 0 && i.slot < 9 && i.magic && i.magicField !== 2 &&
-      ["MAGIC_Recovery", "MAGIC_OtherRecovery"].includes(i.magicFunc)).map(i => i.magic))];
+      ["MAGIC_Recovery", "MAGIC_OtherRecovery"].includes(i.magicFunc)).sort((a,b)=>a.slot-b.slot);
   const available = spirits();
-  const options = [["", "未指定，不施放"], ...available.map(s => [s, s])];
-  if (rules.spirit && !available.includes(rules.spirit)) options.push([rules.spirit, rules.spirit + "（未装备）"]);
-  const spell = stwSelect(items, "补血精灵", rules.spirit, options, "130-1030");
+  const options = [["", "未指定，不施放"]];
+  const pinned = new Map();
+  for (const name of new Set(available.map(i=>i.magic))) {
+    const group = available.filter(i=>i.magic === name);
+    options.push([name, name + (group.length > 1 ? " · 按装备顺序" : "")]);
+    for (const i of group) {
+      if (group.length < 2 && rules.spiritSlot !== i.slot + 1) continue;
+      const value = "@slot:" + i.slot;
+      options.push([value, name + " · 装备格 " + (i.slot+1) + " · 气 " + i.magicMp]);
+      pinned.set(value, {slot:i.slot, magic:i.magic});
+    }
+  }
+  const savedSpell = rules.spiritSlot ? "@slot:" + (rules.spiritSlot-1) : rules.spirit;
+  if (rules.spirit && !available.some(i=>i.magic === rules.spirit && (!rules.spiritSlot || i.slot+1 === rules.spiritSlot))) {
+    options.push(["@missing", rules.spirit + "（未装备）"]);
+  }
+  const selectedSpell = options.some(([key])=>key==="@missing") ? "@missing" : savedSpell;
+  const spell = stwSelect(items, "补血精灵", selectedSpell, options, "130-1030");
   const note = element("output", "", recovery, { role: "status" });
   spell.onchange = () => {
-    if (spell.value && !spirits().includes(spell.value)) {
+    if (!current() || root.hidden) return;
+    const exact = pinned.get(spell.value);
+    const name = exact?.magic ?? spell.value;
+    if (name && !spirits().some(i => i.magic === name && (!exact || exact.slot === i.slot))) {
       note.textContent = "装备已变化，未保存。请重新打开规则页。";
-      spell.value = rules.spirit;
+      spell.value = rules.spiritSlot ? "@slot:" + (rules.spiritSlot-1) : rules.spirit;
       return;
     }
-    set("spirit", spell.value);
+    rules.spiritSlot = exact ? exact.slot + 1 : 0;
+    set("spirit", name);
     note.textContent = "";
   };
+  element("small", "按背包前 15 格顺序选药。补血查耐久力，复活先查复活药，再查装备格 1–5 的复活精灵，普通补气查气力回复或阿布的水。还会核对实际药效。", recovery);
   select(items, "petHeal", "战宠补血", [[0, "关闭"], [602, "水之滋润（群体）"], [573, "救援（单体）"]], 1590);
   element("small", "水之滋润回复我方全体。救援要求战宠体力高于 20%，会消耗战宠当前约一半体力补给单体。人宠可能同时补同一目标。", recovery);
   const near = element("div", "", recovery, { class: "sa-stw-grid" });
@@ -359,15 +381,31 @@ export function renderStwSettings(page, assist) {
 
 // #133: explicit, session-only permission. Never include a live capture
 // request in a saved or borrowed plan.
+function stwHuntMagic(a) {
+  return (a.host.details?.()?.inventory?.items ?? []).filter(i =>
+    i.slot >= 0 && i.slot < 9 && i.magicField !== 2 && i.magic && !i.magicDead &&
+    i.magicFunc === "MAGIC_AttMagic" && [1,9].includes(i.magicTarget));
+}
+function stwHuntSkills(a) {
+  const pets = a.host.details?.()?.pets;
+  const pet = pets?.pets?.find(x => (x.slot ?? 0) === (pets.battle ?? 0));
+  return (pet?.skills ?? []).filter(i => i.field !== 2 && i.id > 0 && [1,6,7].includes(i.target) &&
+    ["PETSKILL_NormalAttack","PETSKILL_StatusChange","PETSKILL_Weaken","PETSKILL_Nocast",
+      "PETSKILL_Barrier","PETSKILL_AttackMagic"].includes(i.func));
+}
+
 function stwHuntSettings(root, assist, current) {
   const box = stwGroup(root, "野外抓宠 · 仅本次登录");
   const saved = assist.stwHunt ?? assist.stwHuntDraft;
   const lock = stwBox(box, "只抓名单中的宠物", saved?.lockNames ?? true, "133-1102");
-  const names = element("textarea", "", element("label", "目标名单（从上到下优先）", box),
+  const names = element("textarea", "", element("label", "目标名单（每行一个全名）", box),
     { rows: 3, "aria-label": "抓宠名单", maxlength: 820, placeholder: "每行一个完整宠名，最多 20 个" });
   names.value = saved?.names.join("\n") ?? "";
   names.disabled = !lock.checked;
   const grid = element("div", "", box, { class: "sa-stw-grid" });
+  const bySlot = stwSelect(grid, "捕捉顺序", saved?.bySlot ? "slot" : "list",
+    [["list","名单优先，同名按站位"],["slot","战场站位优先"]], "stw-huntOrder");
+  bySlot.disabled = !lock.checked;
   const level = stwNumber(grid, "指定等级（0 不限）", saved?.level ?? 1, 999);
   level.setAttribute("data-stw", "133-1371");
   const minHP = stwNumber(grid, "最大耐力高于（0 不限）", saved?.minHP ?? 0, 999999);
@@ -375,14 +413,24 @@ function stwHuntSettings(root, assist, current) {
   const hp = stwNumber(grid, "削弱至（%）", saved?.hp ?? 45, 100);
   hp.setAttribute("data-stw", "133-1372");
   hp.min = 1;
-  const player = stwSelect(grid, "人物捕捉动作", saved?.player ?? "soften",
-    [["soften", "先防御等削弱"], ["direct", "直接捕捉"]], "stw-huntPlayer");
-  const pet = stwSelect(grid, "战宠捕捉动作", saved?.pet ?? "mercy",
-    [["mercy", "手下留情"], ["guard", "防御"], ["skip", "待机"]], "133-1104");
+  const magic = stwHuntMagic(assist).map(i=>({...i}));
+  const skills = stwHuntSkills(assist).map(i=>({...i}));
+  const selected = saved?.player === "spirit" ? "magic:" + saved.spell.slot : saved?.player ?? "soften";
+  const selectedPet = saved?.pet === "skill" ? "skill:" + saved.skill : saved?.pet ?? "mercy";
+  const choices = [["soften", "防御，等战宠削弱"], ["direct", "直接捕捉"], ["attack", "普攻削弱（可能击杀）"],
+    ...magic.map(i=>["magic:"+i.slot, i.magic + " · 气 " + i.magicMp + "（可能击杀）"])];
+  const petChoices = [["mercy", "手下留情"], ["guard", "防御"], ["skip", "待机"],
+    ...skills.map(i=>["skill:"+i.id, i.name + "（可能击杀）"])];
+  const missing = saved?.player === "spirit" && !magic.some(i => i.slot === saved.spell.slot && i.magic === saved.spell.name);
+  if (missing) choices.push(["missing", saved.spell.name + "（未装备）"]);
+  if (!petChoices.some(([key])=>key===selectedPet)) petChoices.push([selectedPet, "当前战宠没有此技能"]);
+  const player = stwSelect(grid, "人物捕捉动作", missing ? "missing" : selected, choices, "stw-huntPlayer");
+  const pet = stwSelect(grid, "战宠捕捉动作", selectedPet, petChoices, "133-1104");
   const miss = stwBox(grid, "没有目标就撤退", saved?.miss ?? true, "stw-huntMiss");
   const full = stwBox(grid, "宠物栏满就撤退", saved?.full ?? true, "stw-huntFull");
   const clearOthers = stwBox(box, "先清理不符合条件的野怪", saved?.clearOthers ?? false, "stw-clearOthers");
   element("small", "仅自由野战及主控练级，禁逃时不启用。先按等级和最大耐力筛选，再按名单全名匹配。关闭名单可抓任意符合条件的宠物。", box);
+  element("small", "高于血线才削弱，达到或低于就抓。想让战宠用指定技能，人物选防御。普攻和单体精灵可打死目标，组队、混乱或武器波及多人时跳过危险攻击。", box);
   element("small", "清怪限单人近战，由人物普攻，战宠不跟打。撤退可能离队，未勾选则按普通战斗。捕捉可能消耗专用道具，缺手下留情时直接尝试，每场最多 8 次。放宠另在背包宠物设置。", box);
   const buttons = element("div", "", box, { class: "sa-stw-grid" });
   const apply = element("button", "应用抓宠名单", buttons, { type: "button", "data-stw": "189-1016" });
@@ -392,13 +440,14 @@ function stwHuntSettings(root, assist, current) {
   const report = () => {
     const h = assist.stwHunt;
     state.textContent = h ? "已启用 · " + (h.lockNames === false ? "不限名称" : h.names.join("、")) +
-      (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
+      (h.bySlot || h.lockNames === false ? " · 站位优先" : " · 名单优先") + (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
       "未启用名单。应用或停用名单会关闭旧版一级宠捕捉及自动放宠。";
   };
   report();
-  for (const el of [lock, names, level, minHP, hp, player, pet, miss, full, clearOthers]) el.onchange = () => {
+  for (const el of [lock, names, bySlot, level, minHP, hp, player, pet, miss, full, clearOthers]) el.onchange = () => {
     if (!current()) return;
     names.disabled = !lock.checked;
+    bySlot.disabled = !lock.checked;
     report();
     state.textContent += " · 修改尚未应用";
   };
@@ -411,7 +460,7 @@ function stwHuntSettings(root, assist, current) {
     if (!current()) return;
     names.value = "";
     lock.checked = true;
-    names.disabled = false;
+    names.disabled = bySlot.disabled = false;
     stop.onclick();
     assist.stwHuntDraft = null;
   };
@@ -427,9 +476,24 @@ function stwHuntSettings(root, assist, current) {
       state.textContent = "未应用，请先启用 STW 回合规则。";
       return;
     }
-    assist.stwHuntDraft = { names: list, lockNames: lock.checked, clearOthers: clearOthers.checked,
+    const spell = magic.find(i => player.value === "magic:" + i.slot);
+    const skill = skills.find(i => pet.value === "skill:" + i.id);
+    if ((!["attack","soften","direct"].includes(player.value) && (!spell ||
+        !stwHuntMagic(assist).some(i => i.slot === spell.slot && i.magic === spell.magic))) ||
+        (!["guard","skip","mercy"].includes(pet.value) && (!skill ||
+        !stwHuntSkills(assist).some(i => i.id === skill.id && i.func === skill.func)))) {
+      state.textContent = "未应用。精灵或战宠技能已变，请重新打开设置。";
+      return;
+    }
+    if (skill && player.value !== "soften") {
+      state.textContent = "未应用。指定战宠削弱时，人物请选择防御，避免同时攻击。";
+      return;
+    }
+    assist.stwHuntDraft = { names: list, bySlot: bySlot.value === "slot", lockNames: lock.checked, clearOthers: clearOthers.checked,
       level: Number(level.value), minHP: Number(minHP.value), hp: Number(hp.value),
-      player: player.value, pet: pet.value, miss: miss.checked, full: full.checked };
+      player: spell ? "spirit" : player.value, pet: skill ? "skill" : pet.value,
+      ...(spell ? { spell: { name: spell.magic, slot: spell.slot } } : {}),
+      ...(skill ? { skill: skill.id, skillFunc: skill.func } : {}), miss: miss.checked, full: full.checked };
     stwSetHunt(assist, true);
     names.value = list.join("\n");
     report();
