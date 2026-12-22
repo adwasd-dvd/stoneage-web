@@ -135,6 +135,7 @@ type residentActivityBlockStreak struct {
 }
 
 type residentScriptRun struct {
+	stwTrial        *stwTrial
 	samugir         sceneryTalk
 	cavePets        *petBlessing // live pair only, never a saved exchange authorization
 	flight          *ledgerFlightReceipt
@@ -918,6 +919,7 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 		reason += fmt.Sprintf(" · 赶路遇敌 %d 场、目标区遇敌 %d 场、出现目标 %d 场、执行捕捉 %d 次",
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}
+	reason += w.finishSTWTrial(e, run, complete && useful)
 	w.recordAIProfile(e.aiActor, kind, run.script.Title+" · "+reason+note)
 	if !complete {
 		// A paused quest or script is not offered again by the decision

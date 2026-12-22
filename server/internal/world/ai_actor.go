@@ -81,6 +81,7 @@ type aiActorRoster struct {
 	line                                                  int
 	evidenceKey                                           string
 	scriptEvidence                                        map[string]residentScriptEvidence
+	stwReports                                            []stwReport
 	practiceReports                                       map[[2]int][]residentPracticeReport
 	verifiedPractice                                      map[string]bool
 	bbs                                                   *residentBBS // resident forum (#525); nil when off

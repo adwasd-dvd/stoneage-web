@@ -193,6 +193,7 @@ func (w *World) tickAssistRecovery(e *entity) bool {
 }
 
 func (w *World) tickFieldRecovery(e *entity) bool {
+	w.checkSTWTrial(e)
 	policy, state := e.fieldRecoveryPolicy()
 	switch {
 	case policy.pauseBelow <= 0:
@@ -202,6 +203,11 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 	default:
 		state.pauseTrigger = w.encounterHPReason(e, policy.pauseBelow)
 		state.paused = state.pauseTrigger != ""
+		if state.pauseTrigger == assistReasonPlayerHP {
+			if t := e.activeSTWTrial(); t != nil {
+				t.result.pauses++
+			}
+		}
 	}
 	if !state.paused {
 		state.pauseTrigger = ""
@@ -329,7 +335,7 @@ func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
 	if slot < 0 || a.stwField && !w.allowStwRecovery(e, nil, PetSlots+1, e.char.MP) {
 		return false
 	}
-	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+	w.useAssistMedicine(e, slot, nil)
 	return true
 }
 
@@ -370,10 +376,17 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 	if slot < 0 || a.stwField && !w.allowStwRecovery(e, pet, target, hp) {
 		return false
 	}
+	before := e.char.MP
 	if slot < data.EquipSlots {
 		w.magicUseField(e, slot, target)
+		if t := e.activeSTWTrial(); t != nil {
+			t.result.mp += max(0, before-e.char.MP)
+		}
 	} else {
-		w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
+		w.useAssistMedicine(e, slot, pet)
+	}
+	if t := e.activeSTWTrial(); t != nil && pet == nil && hp*100 > t.key.base.healHP*maxHP && e.char.HP > hp && !e.aiActor.resident.script.encounterRecovery.paused {
+		t.earlyHeal = true
 	}
 	return true
 }

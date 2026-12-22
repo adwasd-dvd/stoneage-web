@@ -700,6 +700,7 @@ func residentBaseRecovery(args []string) (fieldRecovery, bool) {
 
 func (run *residentScriptRun) releaseTemporaryRecovery() {
 	if run.temporaryRecovery {
+		run.stwTrial = nil
 		run.recovery, run.temporaryRecovery = nil, false
 		run.encounterRecovery = encounterRecoveryState{}
 		run.encounterPausedAt = time.Time{}
@@ -748,6 +749,10 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		}
 		return false
 	case "自动恢复", "自动补血":
+		tune := len(args) >= 4 && args[len(args)-1] == "stwTune=1" && strings.HasPrefix(args[len(args)-2], "stwMP=")
+		if tune {
+			args = args[:len(args)-1]
+		}
 		settings := args[1:]
 		var choices []string
 		if len(args) == 13 || len(args) == 15 {
@@ -757,8 +762,12 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 			settings = append(args[1:10:10], args[13:]...)
 		}
 		recovery, ok := residentScriptRecovery(settings)
-		if !ok || choices != nil && !w.bindRecoveryChoices(e, &recovery, choices) {
+		if !ok || tune && !recovery.canTuneSTW() || choices != nil && !w.bindRecoveryChoices(e, &recovery, choices) {
 			return true
+		}
+		run.stwTrial = nil
+		if tune {
+			w.startSTWTrial(e, run, &recovery)
 		}
 		run.recovery = &recovery
 		run.temporaryRecovery = hasSTWRecoveryOptions(settings)
