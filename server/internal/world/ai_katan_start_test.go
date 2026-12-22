@@ -91,11 +91,9 @@ func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, c
 		if w.countItem(e, 13066) != 0 {
 			t.Fatal("unexpected feather")
 		}
-		if care != nil {
-			// The bus timer starts in New, the AI ticker in Run. Avoid a
-			// simultaneous select on the two users of the world RNG.
-			time.Sleep(time.Nanosecond)
-		}
+		// Separate the bus timer created in New from Run's actor ticker in
+		// every variant, including a stored personal fish. Both consume RNG.
+		time.Sleep(time.Nanosecond)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { defer close(done); w.Run(ctx) }()
@@ -103,9 +101,7 @@ func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, c
 		purchased, finished := false, false
 		for range 4000 {
 			time.Sleep(300 * time.Millisecond)
-			if care != nil {
-				synctest.Wait()
-			}
+			synctest.Wait()
 			w.Do(func() {
 				if run := a.resident.script; hunt == nil && run != nil && run.entryID == airlineFishPrepared {
 					hunt = run
@@ -128,6 +124,7 @@ func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, c
 			bought, healed, landed := false, false, false
 			for i := 0; i < 4800; i++ {
 				time.Sleep(300 * time.Millisecond)
+				synctest.Wait()
 				stop := false
 				w.Do(func() {
 					r := a.resident
@@ -194,9 +191,7 @@ func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, c
 			})
 			for i := 0; sam != nil && i < 4000; i++ {
 				time.Sleep(300 * time.Millisecond)
-				if care != nil {
-					synctest.Wait()
-				}
+				synctest.Wait()
 				stop := false
 				w.Do(func() { stop = e.fight == nil && (sam.huntCaught || a.resident.script != sam) })
 				if stop {
@@ -536,12 +531,16 @@ func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib 
 		t.Fatalf("no offer after reload: contact=%t battle=%d eligible=%t,%t commitment=%q", n != nil, e.pets.Battle, w.katanQuestPet(e, 0), w.katanQuestPet(e, 1), w.residentTripCommitment(e))
 	}
 	t.Logf("companions %d %d %d free bag slots %d", e.pets.Pets[2].TempNo, e.pets.Pets[3].TempNo, e.pets.Pets[4].TempNo, w.freeBagSlots(e))
+	// Reload starts a new fleet. Apply the same phase separation here,
+	// then observe each 300ms tick only once its work is settled.
+	time.Sleep(time.Nanosecond)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	outside, near, delivered := false, false, false
 	for range 5000 {
 		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
 		w.Do(func() {
 			if e.floor == 100 {
 				if !outside && (e.x != 191 || e.y != 365) {
