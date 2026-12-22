@@ -765,7 +765,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 				w.now().Before(a.Until) && !w.now().Before(p.resident.nextPetQuest) && !w.now().Before(p.resident.nativeRouteFees[genouDeathHoldKey]) {
 				state.GenouTrip = a
 			}
-		} else if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && !selected.fareSale && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
+		} else if intent.heroStorage == nil && intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && !selected.fareSale && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
 		} else if p.resident.returning && intent.MarketReturn && ordinaryMarketTrip(intent) {
 			// Preserve only the purpose of the trip. Never replay an expired bid.

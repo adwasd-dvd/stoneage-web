@@ -447,6 +447,10 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 			}
 			return false
 		}
+		if t := r.intent.heroStorage; t != nil && plan.ID == "hero-island-entry" && good.price > 0 && !w.rescueStorageCheckout(e, t) {
+			p.goal = "寄放后救援条件已变或来不及出发，暂不购票"
+			return false
+		}
 		// Keep the quote available during selection and travel. Reject only
 		// the actual repeat charge if the lost trip still has no slot.
 		if plan.ID == "hero-island-entry" && good.price > 0 && w.heroEntrySlotBlocked(e) {
