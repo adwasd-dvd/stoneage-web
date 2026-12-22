@@ -18,6 +18,7 @@ const (
 )
 
 type aiResident struct {
+	petBuffer                                                       *residentPetBufferTrip
 	bagBuffer                                                       *residentBagTrip
 	bagRetry                                                        time.Time
 	trio                                                            *trioResume
@@ -532,7 +533,7 @@ func (w *World) stepAIResident(e *entity) {
 	if e.follow != nil && w.stepFollowStorage(e) {
 		return
 	}
-	if r.bagBuffer != nil && w.stepResidentBagBuffer(e) {
+	if r.petBuffer != nil && w.stepResidentPetBuffer(e) || r.bagBuffer != nil && w.stepResidentBagBuffer(e) {
 		return
 	}
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) || w.prepareAIResident(e) {
@@ -573,7 +574,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.waitForTransferredFare(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && r.bagBuffer == nil && w.stepResidentBagBuffer(e) {
+	if w.aiActors.adaptiveTraining && r.bagBuffer == nil && r.petBuffer == nil && (w.stepResidentBagBuffer(e) || w.stepResidentPetBuffer(e)) {
 		return
 	}
 	// A resident that bounced through the village gate waits inside until

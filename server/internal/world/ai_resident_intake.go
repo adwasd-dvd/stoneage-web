@@ -100,7 +100,7 @@ func (w *World) residentAdoptionOffer(e *entity, p *Pet, room residentIntake) re
 		if w.residentPetRoleUsable(e, p) >= residentPetImprovementThreshold(best) {
 			return residentIntakeOffer{100, "提升战力"}
 		}
-		if fighters < 2 && w.residentReserveWorthy(e, p) {
+		if fighters < 2 && w.residentPetBufferAllows(e) && w.residentReserveWorthy(e, p) {
 			return residentIntakeOffer{100, "补充候补宠"}
 		}
 	}

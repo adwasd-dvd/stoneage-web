@@ -701,6 +701,9 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		r.nextCapture = w.now().Add(15 * time.Second)
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
+	if w.aiActors.adaptiveTraining && !w.residentPetBufferAllows(e) {
+		return nil
+	}
 	useful := false
 	if w.aiActors.adaptiveTraining {
 		// Before a capture, residents know the displayed name and level,
