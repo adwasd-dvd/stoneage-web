@@ -235,7 +235,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinEncounter(room, m, i, departing && m == e)
 	}
-	if dreamGuard(npc) && len(room.members) == 1 && e.aiActor != nil && e.aiActor.resident != nil {
+	if (dreamGuard(npc) || heroRescueGuard(npc)) && len(room.members) == 1 && isResident(e) {
 		build := w.residentTrainingLoadout(e)
 		e.fight.initialTrainingLoadout = &build
 	}
@@ -1179,6 +1179,7 @@ func (w *World) endMember(e *entity, win int) string {
 		res.Result = "win"
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
+	w.noteHeroGuardOutcome(e, ft, res.Result)
 	w.noteBridgeLoss(e, ft, res.Result)
 	if t := e.assistTask; t != nil && t.bridge != nil {
 		if t.bridge.token == "" && t.bridge.guard == ft.room.npc && res.Result == "win" && p.HP > 0 {
