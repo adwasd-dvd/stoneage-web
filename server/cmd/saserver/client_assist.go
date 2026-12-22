@@ -76,9 +76,6 @@ const assist = new FieldAssist(canvas.parentElement, {
   waitForPlayer: true,
   directions: MOVE,
   getBattleMode, setBattleMode,
-  stopStay: () => {
-    if (typeof stayEncounterActive !== "undefined" && stayEncounterActive) stopStayEncounter();
-  },
   getStwOptions() {
     return {
       mute: settings.mute, hideOthers: settings.hideOthers, showExp: settings.showExp, minimap: settings.minimap,

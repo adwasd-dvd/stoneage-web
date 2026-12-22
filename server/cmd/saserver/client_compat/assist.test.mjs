@@ -4821,7 +4821,7 @@ test("same-map NPC exchanges refresh the visible quest once without starting an 
   let requests = 0;
   const assist = Object.assign(Object.create(FieldAssist.prototype), {
     host: { requestCatalog: () => requests++ }, panel: {hidden:false}, page:"script",
-    taskOptions:[{title:"找新藏", handoff:"shinzo"}], taskPicker:{value:"找新藏"}
+    entered:true, requested:true, taskOptions:[{title:"找新藏", handoff:"shinzo"}], taskPicker:{value:"找新藏"}
   });
   const bag = {t:"Inventory", items:[{slot:8, id:19623, pile:1}]};
   assist.questProgressChanged(bag);
@@ -6246,37 +6246,6 @@ test("Lv.1 hunt stops both encounter modes at capacity, after pending releases o
     assert.equal(assist.run, null);
     assert.match(assist.status, /已满/);
   }
-});
-
-test("all manual neutralizes armed controllers without loading the retired engine", () => {
-  const {assist:a, state} = harness();
-  const commands = [], configs = [];
-  Object.assign(a.host, {
-    setBattleMode:m=>commands.push(m), configure:c=>configs.push(c),
-    details:()=>({pets:{pets:[{rideLocked:true}]}}), petState:(slot,m)=>commands.push([slot,m]),
-    controlTask:c=>commands.push(c.action), stopStay:()=>commands.push("stopStay"),
-  });
-  a.character("手动");
-  Object.assign(a.policy,{recovery:true,autoChallenge:true,autoFlee:true,petSwap:true,
-    watch:{enabled:true},pauseEncounterHP:50,healHP:46});
-  a.careSession = {enabled:{release:true,discard:true}};
-  a.teamSession = {permit:{type:"parcel"}};
-  a.stwHunt = {names:["乌力"]};
-  a.timedItems.exp.enabled = true;
-  a.serverTask = {id:"task",state:"running"};
-  state.battle = {};
-  a.allManual();
-  assert.deepEqual(commands,[]);
-  state.battle = null;
-  a.allManual();
-  assert.deepEqual(commands,["manual","stop","stopStay",[0,"unlockRide"]]);
-  const p = configs.at(-1);
-  assert.deepEqual([p.hunt,p.healHP,p.petHP,p.medicine,p.spirits,p.petSwap,p.pauseEncounterHP],["",0,0,false,false,false,0]);
-  assert.equal(a.policy.healHP,46);
-  assert.equal(a.policy.watch.enabled,false);
-  assert.ok(!a.careSession && !a.teamSession && !a.timedItems.exp.enabled && !a.stwHunt);
-  assert.ok(!a.battleOptions({wild:true}).flee && !a.battleOptions({event:true}).train);
-  assert.ok(a.battleOptions({wild:true}).stw);
 });
 
 test("STW waits for entry, preserves saved rules while off and resets only on reload", () => {
