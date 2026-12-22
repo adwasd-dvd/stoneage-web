@@ -5805,6 +5805,12 @@ test("STW minimized portrait moves the same quick log below the game through rot
   assert.equal(log.parentNode, a.hud);
   assert.ok(!stage.children.includes(log));
   assert.equal(a.battleLog, log);
+  a.visible(false, false);
+  assert.equal(a.hud.hidden, true);
+  a.visible(true, false);
+  assert.equal(a.hud.hidden, false);
+  assert.equal(log.parentNode, a.hud);
+  assert.equal(a.quickReplaying(), true);
   const now = performance.now();
   a.tickBattleLog(now);
   assert.equal(a.battleLogDetail.textContent, "最后一击");

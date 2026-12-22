@@ -1538,6 +1538,8 @@ export class FieldAssist {
     hud.hidden = true;
     // The game listens for shortcuts on window. Keep editor keystrokes in the panel.
     hud.addEventListener("keydown", (event) => {
+      // Focus on a read-only roster must still allow the game's shortcuts.
+      if (this.battleLog?.contains(event.target)) return;
       if (event.key === "Escape" && this.panel.hidden) return;
       event.stopPropagation();
       if (event.key === "Escape" && !this.panel.hidden) {
@@ -1840,7 +1842,8 @@ export class FieldAssist {
       this.toggle.textContent = portrait?.matches ? "展开辅助" : "辅助";
       close.textContent = portrait?.matches ? "−" : "×";
     };
-    portrait?.addEventListener("change", this.placeBattleLog);
+    if (portrait?.addEventListener) portrait.addEventListener("change", this.placeBattleLog);
+    else portrait?.addListener?.(this.placeBattleLog);
     this.placeBattleLog();
     this.mountQuickReport();
     this.mountSettings(hud);

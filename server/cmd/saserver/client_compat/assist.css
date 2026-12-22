@@ -568,6 +568,13 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: max(24px, 1.4em); }
 }
 
+@media (orientation: landscape) and (max-height: 520px), (orientation: portrait) and (max-height: 700px) {
+  .sa-stw-shortcuts { grid-template-columns: repeat(6, minmax(0,1fr)); padding: 2px 0; }
+  .sa-stw-shortcuts .sa-stw-long { display: none; }
+  .sa-stw-shortcuts .sa-stw-short { display: inline; }
+  .sa-stw-shortcuts button { white-space: nowrap; }
+}
+
 /* Keep the game and STW frame aligned when the landscape browser toolbar
    takes up part of the screen. The middle pane owns the vertical scroll. */
 @media (orientation: landscape) and (max-height: 520px) {
@@ -579,13 +586,9 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-panel small { font-size: var(--stw-caption); }
   .sa-assist-panel .sa-stw-mode { padding-inline: 1px; white-space: nowrap; }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: 27px; min-height: 26px; }
-  .sa-stw-shortcuts { grid-template-columns: repeat(6, minmax(0,1fr)); padding: 2px 0; }
-  .sa-stw-shortcuts .sa-stw-long { display: none; }
-  .sa-stw-shortcuts .sa-stw-short { display: inline; }
   .sa-assist .sa-assist-panel :is(.sa-stw-nav, .sa-stw-shortcuts, .sa-assist-actions) button:not(.sa-assist-pet-state) {
     min-height: 28px; min-width: 0; padding-inline: 1px;
   }
-  .sa-stw-shortcuts button { white-space: nowrap; }
   .sa-assist-panel > .sa-assist-actions { padding: 1px 2px; }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: 24px; }
   .sa-stw-body .sa-stw-encounter > label { justify-content: space-between; }
@@ -633,4 +636,5 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 }
 @media (orientation: portrait) and (min-width: 360px) and (max-width: 399px) {
   .sa-stw-body { font-size: 13px; }
+  #sa-assist-map > .sa-stw-grid button { font-size: 3.1vw; }
 }
