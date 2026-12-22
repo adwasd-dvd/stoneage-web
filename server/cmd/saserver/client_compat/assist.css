@@ -593,6 +593,8 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 }
 
 @media (orientation: portrait) {
+  /* Size the list for the space below the game, leaving room for map actions. */
+  .sa-stw-bookmarks select[size] { height: clamp(60px, var(--assist-dock-height) - 420px, 250px); }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: 36px; min-height: 32px; }
   .sa-assist-bar {
     flex: none;
