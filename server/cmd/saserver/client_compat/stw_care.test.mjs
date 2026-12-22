@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareMeat, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareMeat, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -250,4 +250,28 @@ test("one mercy pet, release first failure once, keep four exact passes and neve
   capture(4,39,"four");
   assert.equal(d.pets.pets.length,5);
   assert.equal(calls.length,1);
+});
+
+test("legacy growth observation does not hold encounters, blocked Lv.1 screening times out safely", t => {
+  const {a,d,calls,arm} = fixture(t);
+  a.policy.stw = {enabled:true};
+  a.stwHunt = {names:["乌力"], level:1, lockNames:true};
+  a.policy.care.actual = 5;
+  a.host.petDrop = (...args) => calls.push(args);
+  arm("133-1106");
+  const s = a.careSession;
+  d.pets.pets.push({slot:3,level:1,state:"rest",name:"乌力",releaseGuard:"id:exact"});
+  s.catches.set(3,"id");
+  a.run = {mode:"train"};
+  assert.equal(stwCareTick(a,0),false);
+  assert.equal(s.catches.size,1);
+  assert.equal(stwScreening(a),false);
+  s.screen = {hp:39};
+  s.screenAt = 100;
+  a.finish = reason => { a.run = null; assert.match(reason,/保留/); };
+  assert.equal(stwScreening(a),true);
+  stwCareTick(a,8100,false);
+  assert.equal(stwScreening(a),false);
+  assert.equal(a.run,null);
+  assert.deepEqual(calls,[]);
 });

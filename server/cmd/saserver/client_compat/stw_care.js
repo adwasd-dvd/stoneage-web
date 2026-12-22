@@ -223,7 +223,7 @@ function stwCareDisable(s, name, reason) {
 }
 export function stwScreening(a) {
   const s = a.careSession;
-  return !!(s?.pending?.name === "release" || s?.enabled.release && s.catches?.size);
+  return !!(s?.pending?.name === "release" || s?.enabled.release && s.screen && s.catches?.size);
 }
 export function stwFullStop(a, slots) {
   return !!(a.run?.mode === "train" && a.stwHunt?.stopFull && slots === false);
@@ -252,7 +252,13 @@ export function stwCareTick(a, now, allow = true) {
   }
   stwCareReport(a, s, d, now);
   if (s.pending) return true;
-  if (!allow || a.teamSession?.permit || !stwCareIdle(a, d, true)) return false;
+  if (!allow || a.teamSession?.permit || !stwCareIdle(a, d, true)) {
+    if (s.screen && s.catches?.size && now - s.screenAt >= 8000) {
+      stwCareDisable(s, "release", "未能安全筛宠，已保留并停止放宠");
+      if (a.run?.mode === "train") a.finish(s.note);
+    }
+    return false;
+  }
   function send(name, label, observed, act) {
     s.pending = { name, label, observed, at: now };
     s.note = "等待回执 · " + label;
@@ -387,6 +393,7 @@ export function stwCaptureEnd(a, result) {
   for (const p of a.host.details()?.pets?.pets ?? []) {
     const slot = p.slot ?? 0;
     if (!f.captured.has(slot) || f.captured.get(slot) !== p.name || !p.releaseGuard || p.state !== "rest") continue;
+    if (s.screen && !s.catches.size) s.screenAt = performance.now();
     s.catches.set(slot, p.releaseGuard.split(":")[0]);
   }
 }

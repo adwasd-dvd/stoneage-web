@@ -62,7 +62,7 @@ function stwMainWindow(a, general, secondary) {
   let legacyCapture = false;
   a.syncCapture = () => { legacyCapture = !!a.host.loadTactics?.()?.capture; };
   box("自动捉宠",1016,()=>a.stwHunt || legacyCapture,on=>{
-    if (!stwSetHunt(a,on)) open("stw","抓宠名单");
+    if (!stwSetHunt(a,on)) open("hunt","抓宠名单");
     a.syncCapture();
   });
   box("落马逃跑",1463,()=>rules()?.enabled && rules().fleeUnmounted,on=>{
@@ -78,7 +78,7 @@ function stwMainWindow(a, general, secondary) {
   a.autoFlee.title = "同时开启快速战斗。仅可撤退的野战，任务保护优先。";
   for (const [name,id,key] of [["锁定宠物",1462,"lockEnabled"],["指定攻击",1018,"attackEnabled"],["指定逃跑",1466,"fleeEnabled"]]) {
     box(name,id,()=>rules()?.enabled && (key==="attackEnabled" ? stwAttackEnabled(rules()) : rules()[key]),on=>{
-      if (!stwSetRoster(a,key,on)) open("stw", name+"名单");
+      if (!stwSetRoster(a,key,on)) open("detail", name+"名单");
     });
   }
   const swap = element("div", "", checks, {class:"sa-stw-switch"});

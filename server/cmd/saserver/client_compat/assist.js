@@ -2172,12 +2172,22 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["watch", "异常处理"], ["care", "背包宠物"], ["team", "队伍邮件"]]) {
+    const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"], ["watch","异常处理"],
+      ["team","队伍邮件"], ["care","背包宠物"]];
+    const extra = [["detail","详细规则"], ["battle", "战斗"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"]];
+    for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
       button.onclick = () => this.selectSettingsPage(id);
     }
+    this.settingsMore = element("select", "", tabs, {"aria-label":"更多设置"});
+    element("option", "更多", this.settingsMore, {value:""});
+    for (const [id,label] of extra) {
+      pages.get(id).button.hidden = true;
+      element("option", label, this.settingsMore, {value:id});
+    }
+    this.settingsMore.onchange = () => this.selectSettingsPage(this.settingsMore.value || "stw");
     this.settingsPages = pages;
     this.settingsTitle = heading.querySelector?.("strong");
     this.mountRecoveryChoices(pages.get("supplies").section);
@@ -2330,15 +2340,22 @@ export class FieldAssist {
     this.updateRecoveryHint();
     this.selectSettingsPage(this.settingsPage ?? "battle");
     if (!this.settings.open) this.settings.showModal();
+    // While the dialog was closed, the scroll container had no layout box.
+    const body = this.settings.querySelector?.(".sa-assist-settings-body");
+    if (body) body.scrollTop = 0;
   }
 
   selectSettingsPage(id) {
     this.settingsPage = id;
     this.settings.dataset.category = id;
-    if (this.settingsTitle) this.settingsTitle.textContent = id === "stw" ? "战斗设置" : "辅助设置";
+    if (this.settingsTitle) this.settingsTitle.textContent = "战斗设置";
+    this.settingsMore.value = this.settingsPages.get(id).button.hidden ? id : "";
+    const body = this.settings.querySelector?.(".sa-assist-settings-body");
+    if (body) body.scrollTop = 0;
     for (const [key, { button, section }] of this.settingsPages) {
       button.setAttribute("aria-pressed", String(key === id));
       section.hidden = key !== id;
+      if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
     }
     if (id === "supplies") this.refreshRecoveryChoices();
     if (id === "battle") this.renderBattleSettings();
@@ -2347,7 +2364,13 @@ export class FieldAssist {
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
     if (id === "advice") renderStwAdvice(this.settingsPages.get(id).section, this);
-    if (id === "stw") renderStwSettings(this.settingsPages.get("stw").section, this);
+    if (id === "stw" || id === "detail") renderStwSettings(this.settingsPages.get(id).section, this);
+    if (id === "hunt") {
+      const page = this.settingsPages.get(id).section, key = this.key;
+      page.replaceChildren();
+      const marker = element("div", "", page);
+      stwHuntSettings(marker, this, () => this.settings.open && !page.hidden && page.contains(marker) && this.key === key);
+    }
     if (id === "player" || id === "pet") this.renderTactics(id === "pet");
   }
 
@@ -2795,6 +2818,7 @@ export class FieldAssist {
     if (task !== this.serverTask || this.run || task.state !== "paused") return null;
     const command = { action: "fill", fillItems: order.items, fillGold: order.gold };
     this.fillPending = task;
+    this.fillDeadline = performance.now() + 8000;
     if (this.fillButton) this.render();
     this.host.controlTask(command);
     return command;
@@ -4263,13 +4287,13 @@ export class FieldAssist {
     this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
     const filling = pausedFill && this.fillPending === this.serverTask;
     this.fillButton.disabled = !!filling;
-    this.fillButton.textContent = filling ? "等待补给回执" : pausedFill ? "补齐后继续" : "先补齐再开始";
+    this.fillButton.textContent = filling ? (this.fillDeadline ? "等待补给回执" : "未收到回执，请重登核对") : pausedFill ? "补齐后继续" : "先补齐再开始";
     if (this.execution) {
       const task = this.serverTask, local = this.run;
       const state = filling ? "等待补给回执" : task?.requested ? "等待启动回执" :
         task?.state === "paused" || local?.paused ? "暂停" : "执行中";
       this.execution.textContent = task ? [state, task.title, task.id, task.detail].filter(Boolean).join(" · ") :
-        local ? [state, local.id || labels[local.mode], this.status].filter(Boolean).join(" · ") :
+        local ? [state, local.routeID || labels[local.mode], this.status].filter(Boolean).join(" · ") :
         selected ? "待启动 · " + scriptLabel(chosen) : "先选任务或搜索，再选一条脚本。只检查条件不会启动。";
       this.execution.hidden = !!readingGuide;
     }
@@ -4996,6 +5020,10 @@ export class FieldAssist {
   }
 
   tick(now) {
+    if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
+      this.fillDeadline = 0;
+      this.render(); // Never infer failure or auto-resubmit a paid action.
+    }
     this.expirePreparation();
     if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();

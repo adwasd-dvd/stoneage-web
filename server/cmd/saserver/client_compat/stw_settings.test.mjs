@@ -271,6 +271,7 @@ test("STW profession overrides and delays keep independent fields, hunting has s
   change("133-1104", "skip");
   find("189-1016").onclick();
   const active = assist.stwHunt;
+  assert.equal(active.stopFull, true);
   assert.deepEqual(active.names, ["甲", "乙"]);
   assert.equal(active.pet, "skip");
   assert.equal(rules.hunt, undefined);
@@ -371,4 +372,17 @@ test("STW quick clock includes time before the first available menu, even after 
   screen.menuAt=1600;
   screen.aiFirst=false;
   assert.equal(stwQuickReady(screen,1750,rules),true);
+});
+
+test("application snapshots all four Lv.1 floors and leaves release disarmed", t => {
+  const {assist,find,change} = setup(t);
+  change("抓宠名单","乌力");
+  const limits = {hp:39,atk:8,def:6,agi:5};
+  for (const [key,n] of Object.entries(limits)) change("133-"+key,n);
+  change("133-stop",false);
+  find("189-1016").onclick();
+  assert.deepEqual(assist.stwHunt.limits, limits);
+  assert.equal(assist.stwHunt.stopFull,false);
+  assert.equal(find("133-release").checked,false);
+  assert.equal(find("133-release").disabled,false);
 });
