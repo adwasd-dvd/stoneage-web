@@ -400,6 +400,12 @@ func (w *World) stepAIResident(e *entity) {
 	genou := r.intent.genouReload
 	r.intent.genouReload = nil
 	arrival := r.shinkuArrival
+	// A one-shot arrival receipt lives in locals during this tick. Neither
+	// storage walk may displace its only opportunity to run.
+	bufferAllowed := !heroGate && reload == nil && rescue == nil && takeoff == nil && departure == nil && genou == nil && arrival == nil
+	if !bufferAllowed {
+		r.petBuffer, r.bagBuffer = nil, nil
+	}
 	r.shinkuArrival = nil
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
@@ -574,7 +580,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.waitForTransferredFare(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && r.bagBuffer == nil && r.petBuffer == nil && (w.stepResidentBagBuffer(e) || w.stepResidentPetBuffer(e)) {
+	if bufferAllowed && w.aiActors.adaptiveTraining && r.bagBuffer == nil && r.petBuffer == nil && (w.stepResidentBagBuffer(e) || w.stepResidentPetBuffer(e)) {
 		return
 	}
 	// A resident that bounced through the village gate waits inside until

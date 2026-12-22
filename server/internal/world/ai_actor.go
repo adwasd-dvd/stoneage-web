@@ -845,6 +845,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		fmc: parseFmChar(c.Family), stepTokens: StepBurst}
 	if r := p.resident; r != nil {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
+		r.petBuffer, r.bagBuffer = nil, nil
 		r.katanTalk = sceneryTalk{}
 		r.kelTalk = sceneryTalk{}
 		r.blueTalk = sceneryTalk{}
