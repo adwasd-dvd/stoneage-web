@@ -12,7 +12,7 @@
   font: 13px/1.4 system-ui, sans-serif;
 }
 .sa-assist-stage {
-  --assist-dock-width: 310px;
+  --assist-dock-width: 448px;
   --assist-dock-gap: 12px;
 }
 .sa-assist [hidden], .sa-assist[hidden] { display: none !important; }
@@ -67,9 +67,10 @@
   right: 1.5%;
   box-sizing: border-box;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  width: min(var(--assist-dock-width), 92vw);
-  max-height: min(465px, 68dvh, calc(50dvh + min(36dvh, 27vw) - 58px));
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  width: min(var(--assist-dock-width), 96vw);
+  max-height: min(610px, 80dvh, calc(50dvh + min(36dvh, 27vw) - 58px));
+  grid-template-columns: minmax(0, 1fr);
   background: linear-gradient(125deg, #33261c, var(--assist-surface) 50%);
 }
 .sa-assist-heading, .sa-assist-tabs, .sa-assist-actions {
@@ -83,6 +84,18 @@
 }
 .sa-assist-heading { justify-content: space-between; }
 .sa-assist-heading strong { font-size: 15px; }
+.sa-stw-mode { margin-right: auto; padding-inline: 8px; color: white; font: 12px/1.3 Tahoma, sans-serif; }
+.sa-stw-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sa-stw-body { min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.sa-stw-columns > [data-side="right"] { border-left: 1px solid #97734d77; }
+.sa-stw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; }
+.sa-stw-body :is(input, textarea, select, fieldset) { min-width: 0; max-width: 100%; }
+.sa-stw-body :is(input, select):not([type="checkbox"], [type="radio"]) { width: 100%; }
+.sa-stw-body .sa-assist-check { cursor: pointer; }
+.sa-stw-body .sa-assist-page { min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.sa-stw-body .sa-assist-check:has(input:disabled) { opacity: .65; cursor: default; }
+.sa-stw-body .sa-assist-body { scrollbar-width: thin; scrollbar-color: #aaa8a0 #e8e7df; }
+.sa-assist-panel > .sa-assist-actions { max-height: 26dvh; overflow: auto; overflow-wrap: anywhere; }
 .sa-assist-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(42px, 1fr)); gap: 4px; padding-top: 0; }
 .sa-assist-tabs button[aria-pressed="true"] {
   color: #27180e;
@@ -210,7 +223,7 @@
     max-height: clamp(44px, calc((100dvh - 75vw) / 2 - 78px), 214px);
   }
 }
-@media (width >= calc(100dvh * 4 / 3 + 332px)) {
+@media (width >= calc(100dvh * 4 / 3 + 472px)) {
   .sa-assist-stage:has(.sa-assist:not([hidden]) .sa-assist-panel:not([hidden])) {
     left: calc((var(--assist-dock-width) + var(--assist-dock-gap)) / -2);
   }
@@ -222,12 +235,22 @@
     max-height: min(100dvh, 100%);
   }
 }
-@media (width < calc(100dvh * 4 / 3 + 332px)) {
+@media (width < calc(100dvh * 4 / 3 + 472px)) {
   .sa-assist[data-picking] .sa-assist-panel { display: none; }
 }
 @media (pointer: coarse) {
   .sa-assist { font-size: 14px; }
   .sa-assist :is(button, input, select, textarea) { min-height: 38px; }
+}
+@media (max-width: 439px) {
+  .sa-stw-columns { grid-template-columns: minmax(0, 1fr); }
+  .sa-stw-columns > [data-side="right"] { border-left: none; }
+  .sa-assist-panel[data-side="right"] .sa-stw-body [data-side="left"],
+  .sa-assist-panel[data-side="left"] .sa-stw-body [data-side="right"] { display: none; }
+}
+@media (max-height: 440px) {
+  .sa-assist-panel { top: 1%; max-height: 98dvh; overflow: auto; }
+  .sa-assist-panel > .sa-assist-heading { padding-block: 2px; }
 }
 
 /* Script contract and stitched chain (#540). */
@@ -377,3 +400,125 @@
 .sa-game-guide > div + div { max-height: 32vh; overflow-y: auto; }
 .sa-game-guide > div > div { padding: 6px 0; border-top: 1px solid var(--assist-border); }
 .sa-game-guide strong { color: var(--assist-ink); }
+
+.sa-assist-history {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sa-assist-history:empty::before { content: "暂无结算"; color: var(--assist-muted); }
+.sa-assist-history li { border-top: 1px solid var(--assist-border); padding-top: 4px; }
+.sa-assist-history li:first-child { color: #ffdc88; }
+.sa-assist-history small { display: block; }
+
+/* STW #102. Scope system colours to the tool windows, leaving the native HUD alone. */
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) {
+  --assist-ink: #080808;
+  --assist-muted: #383833;
+  --assist-border: #88867d;
+  --assist-surface: #d4d0c8;
+  --assist-action: #d4d0c8;
+  color: var(--assist-ink);
+  background: var(--assist-surface);
+  border: 2px solid;
+  border-color: #fff #333 #333 #fff;
+  border-radius: 0;
+  box-shadow: inset 1px 1px #dfdfdf, inset -1px -1px #808080, 2px 3px 8px #0005;
+  padding: 2px;
+  font: 14px/1.3 "SimSun", "Songti SC", "Noto Serif CJK SC", serif;
+  color-scheme: light;
+}
+.sa-assist-panel > .sa-assist-heading, .sa-assist-settings > .sa-assist-heading {
+  padding: 2px 3px;
+  color: #fff;
+  background: linear-gradient(90deg, #000080, #1084d0);
+  font: bold 13px/1.3 Tahoma, sans-serif;
+}
+.sa-assist-heading strong { font-size: 14px; }
+.sa-assist-heading strong::before {
+  content: ""; display: inline-block; vertical-align: -2px;
+  width: 14px; height: 14px; margin-right: 5px; border: 1px solid #080942;
+  background: linear-gradient(135deg, #78fbf7 0 28%, #063175 29% 45%, #fff 46% 56%, #039c8f 57% 78%, #00062c 79%);
+}
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) :is(button, input, select, textarea):not(.sa-assist-pet-state) {
+  padding: 1px 4px;
+  min-height: 23px;
+  min-width: 0;
+  border-radius: 0;
+  font: inherit;
+  color: #000;
+  border: 1px solid;
+  border-color: #808080 #fff #fff #808080;
+  box-shadow: inset 1px 1px #404040, inset -1px -1px #dfdfdf;
+  background: #fff;
+}
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) button:not(.sa-assist-pet-state) {
+  border-color: #fff #252525 #252525 #fff;
+  background: var(--assist-surface);
+  box-shadow: inset -1px -1px #888, inset 1px 1px #eee;
+}
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) button:not(.sa-assist-pet-state):is(:active, [aria-pressed=true]) {
+  border-color: #333 #fff #fff #333; box-shadow: inset 1px 1px #808080; background: #e8e6de;
+}
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) button:not(.sa-assist-pet-state):disabled {
+  color: #747474; opacity: 1; text-shadow: 1px 1px #fff;
+}
+.sa-assist .sa-assist-panel .sa-assist-heading button {
+  font: 700 16px/15px Arial, sans-serif; width: 19px; min-height: 18px; padding: 0;
+}
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) :is(input[type=checkbox],input[type=radio]) {
+  min-height: 0; width: 14px; height: 14px; margin: 1px 3px 1px 0; padding: 0; flex: none;
+  accent-color: #000080; box-shadow: none;
+}
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) :focus-visible { outline: 1px dotted #000080; outline-offset: -3px; }
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) input:focus-visible,
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) textarea:focus-visible { outline: 1px solid #000080; outline-offset: 0; }
+.sa-assist .sa-stw-nav .sa-assist-tabs { padding: 1px 2px; gap: 0; grid-template-columns: repeat(3,1fr); }
+.sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  padding: 1px; border: 0; background: none; box-shadow: none;
+}
+.sa-stw-nav button::before {
+  content: ""; width: 12px; height: 12px; border-radius: 50%;
+  background: #fff; box-shadow: -1px -1px #666, 1px 1px #fff, inset 1px 1px #555;
+}
+.sa-stw-nav button[aria-pressed=true]::before { background: radial-gradient(circle, #000 0 30%, white 34%); }
+.sa-stw-columns > [data-side=right] { border-left: 2px groove #eee; }
+.sa-stw-body { border-top: 2px groove #eee; }
+.sa-stw-body > .sa-assist-body { padding: 3px; }
+.sa-stw-body .sa-assist-page { gap: 4px; }
+.sa-stw-body :is(.sa-assist-checks, .sa-stw-grid) { gap: 1px 4px; }
+.sa-stw-body .sa-assist-check { min-height: 20px; gap: 1px; }
+.sa-assist :is(.sa-assist-panel, .sa-assist-settings) fieldset { padding: 1px 5px 5px; gap: 3px; border: 2px groove #f6f5ef; }
+.sa-assist-panel fieldset legend { padding-inline: 3px; }
+.sa-stw-encounter > label, .sa-stw-bookmarks label { display: flex; align-items: center; white-space: nowrap; }
+.sa-stw-encounter > label :is(input,select), .sa-stw-bookmarks input { flex: 1; }
+.sa-stw-location { white-space: pre-line; font-variant-numeric: tabular-nums; line-height: 1.55; }
+.sa-stw-body .sa-stw-bookmarks { display: grid; gap: 3px; grid-template-columns: minmax(0,1fr); }
+.sa-stw-bookmarks select[size] { height: clamp(115px, 31dvh, 284px); }
+.sa-stw-bookmarks option { text-overflow: ellipsis; overflow: hidden; }
+.sa-stw-map-buttons, .sa-stw-shortcuts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; }
+.sa-stw-shortcuts { padding: 3px 2px 2px; border-top: 2px groove #eee; }
+.sa-stw-body .sa-assist-checks > button { flex: auto; }
+#sa-assist-map > .sa-stw-grid button { padding-inline: 1px; font-size: 13px; }
+.sa-assist-panel > .sa-assist-actions { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 3px; border: 2px groove #eee; align-items: center; }
+.sa-assist-panel .sa-assist-actions output { font-size: 13px; }
+.sa-assist-panel .sa-assist-actions [role=status], .sa-assist-panel .sa-assist-details output[role=status],
+.sa-assist-panel .sa-assist-missing li, .sa-assist-panel .sa-assist-dropping { color: #8c1604; }
+.sa-assist-panel .sa-assist-history li:first-child, .sa-assist-panel .sa-assist-fill, .sa-assist-panel .sa-assist-pending { color: #000080; }
+.sa-assist-panel .sa-assist-contract[data-status=confirmed] summary, .sa-assist-panel .sa-assist-gaps li[data-buyable=true] em { color: #07551d; }
+.sa-assist-panel .sa-assist-contract[data-status=pending] summary { color: #753602; }
+@media (max-width: 439px) {
+  .sa-stw-columns > [data-side=right] { border: none; }
+  .sa-stw-nav { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .sa-stw-nav [data-side=right] { border-left: 2px groove #eee; }
+  .sa-assist-panel[data-side=left] .sa-stw-nav [data-side=left],
+  .sa-assist-panel[data-side=right] .sa-stw-nav [data-side=right] { background: #eceae6; }
+}
+@media (pointer: coarse) {
+  .sa-assist .sa-assist-panel button:not(.sa-assist-pet-state), .sa-stw-body .sa-assist-check { min-height: 32px; }
+}

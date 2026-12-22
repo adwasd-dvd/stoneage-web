@@ -5659,3 +5659,195 @@ test("MM standalone scenery and feeding stay visible under MM and pet care", () 
   assert.match(hint, /只解当前上限/);
   assert.match(hint, /已有材料、逐次确认/);
 });
+
+test("STW battle controls share one preference and sync without writes", async () => {
+  const { mountStwBattle } = await import(pathToFileURL(join(modules, "assist.js")));
+  const previous = globalThis.document;
+  const inputs = [];
+  globalThis.document = { createElement(tag) {
+    const node = { setAttribute() {}, append() {} };
+    if (tag === "input") inputs.push(node);
+    return node;
+  }};
+  try {
+    let mode = "auto";
+    const writes = [];
+    const sync = mountStwBattle({ append() {} }, {
+      getBattleMode: () => mode,
+      setBattleMode: value => { mode = value; writes.push(value); },
+    });
+    const state = () => inputs.map(box => box.checked);
+    assert.deepEqual(state(), [true, false]);
+    inputs[1].checked = true;
+    inputs[1].onchange();
+    assert.deepEqual(state(), [false, true]);
+    inputs[1].checked = false;
+    inputs[1].onchange();
+    assert.deepEqual(state(), [false, false]);
+    mode = "quick";
+    sync();
+    assert.deepEqual(state(), [false, true]);
+    inputs[0].checked = true;
+    inputs[0].onchange();
+    assert.deepEqual(state(), [true, false]);
+    assert.deepEqual(writes, ["quick", "manual", "auto"]);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test("STW quick history waits for playback, keeps one receipt per fight and clears on switch", () => {
+  const { assist } = harness();
+  assist.battleStarted({}, true);
+  assist.combat.pending.push({ roster: new Map(), turn: 1, action: { text: "最后一击" } });
+  const result = { seq: 1, result: "win", exp: 0, pets: [{ name: "小灰", exp: 7 }] };
+  assist.reportBattleEnd(result);
+  assist.tickBattleLog(100);
+  assert.deepEqual(assist.quickHistory, [], "still showing the last hit");
+  assist.tickBattleLog(150);
+  assist.reportBattleEnd(result);
+  assist.tickBattleLog(160);
+  assert.deepEqual(assist.quickHistory, [{ seq: 1, summary: "人物经验 +0 · 胜利", pets: "小灰 +7" }]);
+  assist.policy.combatLog = false;
+  for (let seq = 1; seq <= 21; seq++) {
+    assist.battleStarted({}, true);
+    assist.reportBattleEnd({ seq, result: "win", exp: seq });
+    if (seq === 1) {
+      assist.tickBattleLog(200);
+      assert.equal(assist.quickHistory.length, 1, "repeated sequence");
+    }
+  }
+  assist.battleStarted({}, false); // no frame between the final quick fight and a normal one
+  assist.reportBattleEnd({ seq: 22, result: "win", exp: 99 });
+  assist.battleStarted({}, true);
+  assist.reportBattleEnd(null);
+  assist.tickBattleLog(500);
+  assert.deepEqual(assist.quickHistory.map(row => row.seq), Array.from({ length: 20 }, (_, n) => 21 - n));
+  assist.character("乙");
+  assert.deepEqual(assist.quickHistory, []);
+});
+
+test("STW two panes keep their editors, inactive scripts cannot start and chat stays a draft", t => {
+  const { assist: a, commands, requests } = journeyPanel(t);
+  const writes = [], chat = [];
+  let ready = true, flags = false;
+  Object.assign(a.host, {
+    getStwOptions: () => ({ chatReady: true, flagsReady: ready, party: flags }),
+    setStwOption: (key, checked) => { writes.push([key, checked]); ready = false; return true; },
+    fillChatDraft: text => { chat.push(text); return ""; },
+  });
+  a.togglePanel(true);
+  const page = id => a.pages.get(id);
+  a.selectPage("script");
+  a.routeText.value = "wait 2";
+  a.selectPage("secondary");
+  assert.equal(page("script").section.hidden, false);
+  assert.equal(page("general").section.hidden, true);
+  assert.equal(a.startButton.hidden, true);
+  a.panel.onsubmit({ preventDefault() {} });
+  assert.deepEqual(commands, []);
+  a.selectPage("talk");
+  assert.equal(page("secondary").section.hidden, false);
+  a.chatDraft.value = "请稍候";
+  a.selectPage("general");
+  a.togglePanel(false);
+  a.togglePanel(true);
+  assert.equal(a.chatDraft.value, "请稍候");
+  assert.equal(a.routeText.value, "wait 2");
+  const find = node => node["data-stw"] === "189-1454" || node.dataset.stw === "189-1454" ? node
+    : node.children.map(find).find(Boolean);
+  const party = find(page("general").section);
+  party.checked = true;
+  party.onchange();
+  assert.equal(party.disabled, true);
+  assert.equal(party.checked, false, "wait for server acceptance");
+  ready = flags = true;
+  a.syncView();
+  assert.equal(party.checked, true);
+  assert.deepEqual(writes, [["party", true]]);
+  assert.deepEqual(chat, []);
+  assert.equal(requests.length, 1);
+  a.character("乙");
+  assert.equal(a.chatDraft.value, "");
+});
+
+test("STW bookmarks stay with the character and recheck floor, control and path before walking", t => {
+  const { assist: a } = journeyPanel(t);
+  const before = globalThis.localStorage;
+  const saved = new Map();
+  globalThis.localStorage = { getItem: key => saved.get(key), setItem: (key, v) => saved.set(key, v) };
+  t.after(() => { if (before === undefined) delete globalThis.localStorage; else globalThis.localStorage = before; });
+  const field = { floor: 10, self: {x: 1, y: 2}, plainWalkable: () => true, findPath: () => [0] };
+  const state = { field };
+  a.host.state = () => state;
+  a.host.directions = [[1, 0]];
+  a.character("甲");
+  a.bookmarkTitle.value = "集合地点";
+  a.bookmarkSave.onclick();
+  const id = a.bookmarks[0].id;
+  a.character("乙");
+  assert.deepEqual(a.bookmarks, []);
+  a.character("甲");
+  assert.equal(a.bookmarks[0].id, id);
+  a.bookmarkList.value = id;
+  field.self.x = 0;
+  field.floor = 12;
+  a.goBookmark.onclick();
+  assert.equal(field.target, undefined);
+  field.floor = 10;
+  state.battle = {};
+  a.goBookmark.onclick();
+  assert.equal(field.target, undefined);
+  state.battle = null;
+  field.self.x = 3;
+  a.goBookmark.onclick();
+  assert.equal(field.target, undefined);
+  field.self.x = 0;
+  a.goBookmark.onclick();
+  assert.deepEqual(field.target, [1, 2]);
+  a.bookmarkSave.onclick();
+  a.bookmarkList.value = id;
+  a.deleteBookmark.onclick();
+  assert.equal(a.bookmarks.length, 1);
+  assert.notEqual(a.bookmarks[0].id, id);
+});
+
+test("STW combat page follows the reported mount, never a replacement in its old slot", t => {
+  const { assist: a } = journeyPanel(t);
+  const states = [];
+  const p = { name: "骑宠", slot: 0, level: 10, hp: 10, maxHp: 20 };
+  const pets = { ride: 0, battle: -1, pets: [p] };
+  Object.assign(a.host, { details: () => ({ pets }), petState: (...args) => states.push(args) });
+  a.selectPage("report");
+  const lock = a.reportRide;
+  lock.checked = true;
+  lock.onchange();
+  assert.equal(lock.checked, false);
+  assert.deepEqual(states, [[0, "lockRide"]]);
+  p.rideLocked = true;
+  pets.ride = -1;
+  a.syncQuickReport();
+  assert.equal(lock.checked, true);
+  assert.match(a.reportStats[2].textContent, /骑宠/);
+  lock.checked = false;
+  lock.onchange();
+  assert.deepEqual(states.at(-1), [0, "unlockRide"]);
+  pets.pets[0] = { ...p, name:"替补" };
+  lock.checked = false;
+  lock.onchange();
+  assert.equal(states.length, 2);
+});
+
+test("STW coordinate entry checks both axes and never goes to an old mark on partial input", t => {
+  const { assist: a } = journeyPanel(t);
+  const field = { floor: 1, self: {x: 0, y: 0}, plainWalkable: () => true, findPath: () => [0, 1] };
+  a.host.state = () => ({ field });
+  a.host.directions = [[1, 0], [0, 1]];
+  a.bookmarkCoords[0].value = "1";
+  a.goBookmark.onclick();
+  assert.equal(field.target, undefined);
+  a.bookmarkCoords[1].value = "1";
+  a.goBookmark.onclick();
+  assert.deepEqual(field.target, [1, 1]);
+});
