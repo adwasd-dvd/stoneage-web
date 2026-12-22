@@ -240,3 +240,39 @@ test("untouched legacy defaults migrate but customized disabled rules and curren
   a.character("旧默认");
   assert.equal(a.policy.stw.enabled,false);
 });
+
+test("5bd25f951 defaults migrate regardless of key order without switching active field supplies", t => {
+  const { a } = setup(t);
+  const target = (hp = 50, petHP = 50) =>
+    ({ hp, petHP, self:true, pet:true, any:false, enemy:false, slots:[], team:[] });
+  const old = {
+    targets:{ first:null, then:null, hpItem:target(60,70), hpSpirit:target(), petHeal:target(),
+      reviveItem:target(), reviveSpirit:target() },
+    enabled:false, mp:20, mpItem:true, reviveItem:true, reviveSpirit:true,
+    hpItem:true, hpSpirit:true, spirit:"", petHeal:0, order:"default", names:[],
+    nearLevel:2000, nearBattle:false, nearRide:false, firstCount:0, firstLevel:0, thenCount:0, thenLevel:0,
+    petFirstCount:0, petThenCount:0,
+  };
+  const set = (key, saved) => {
+    localStorage.setItem("sa.assist." + key + ".policy", JSON.stringify(saved));
+    a.character(key);
+  };
+  set("旧试玩", {stw:old, stwField:false, recovery:false});
+  assert.equal(a.policy.stw.enabled,true);
+  assert.equal(a.policy.stwField,true);
+  assert.equal(a.policy.recovery,false);
+  set("已在恢复", {stw:old, stwField:false, recovery:true});
+  assert.equal(a.policy.stw.enabled,true);
+  assert.equal(a.policy.stwField,false);
+  assert.equal(a.policy.recovery,true);
+  set("更早版本", {recovery:true});
+  assert.equal(a.policy.stwField,false);
+  set("旧名单", {stw:{...old,lockEnabled:false,lockNames:[],fleeEnabled:false,fleeNames:[],fleeUnmounted:false}});
+  assert.equal(a.policy.stw.enabled,true);
+  set("未知字段", {stw:{...old, extra:true}});
+  assert.equal(a.policy.stw.enabled,false);
+  set("旧目标", {stw:{...old,targets:{...old.targets,hpItem:target(35,70)}}});
+  assert.equal(a.policy.stw.enabled,false);
+  set("缺字段", {stw:{...old,mp:undefined}});
+  assert.equal(a.policy.stw.enabled,false);
+});

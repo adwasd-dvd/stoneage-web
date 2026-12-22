@@ -231,6 +231,29 @@ function stwSceneEditor(page, a, current, selected) {
   return show;
 }
 
+// 5bd25f951 predates both retreat lists and profession/delay controls.
+// Accept only complete historical shapes. Never treat a partial write, an
+// unknown setting or a changed target as permission to enable auto spending.
+function stwLegacyDefault(rules) {
+  if (rules?.enabled !== false) return false;
+  const expected = { ...stwDefaults(), enabled: false };
+  if (!Object.hasOwn(rules, "bloodMP")) {
+    for (const k of ["bloodMP", "reserveMP", "firstProfession", "thenProfession",
+      "firstDelay", "attackDelay", "minBattle"]) delete expected[k];
+    if (!Object.hasOwn(rules, "lockEnabled")) {
+      for (const k of ["lockEnabled", "lockNames", "fleeEnabled", "fleeNames", "fleeUnmounted"]) delete expected[k];
+    }
+  }
+  function equal(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+        Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(b);
+    return Object.keys(a).length === keys.length && keys.every(k => Object.hasOwn(a, k) && equal(a[k], b[k]));
+  }
+  return equal(rules, expected);
+}
+
 // Fresh characters inherit the existing human threshold. Never arm a field
 // action, grant a mail permit, or enable auto battle by creating a rule set.
 export function stwInitialRules(tactics) {

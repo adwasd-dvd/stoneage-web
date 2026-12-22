@@ -4049,10 +4049,12 @@ export class FieldAssist {
         Object.assign(this.policy, saved);
         // Preserve explicit opt-outs and never replace a damaged plan with
         // implicit spending. Ordinary and quick auto use the same entry point.
-        const oldDefault = !saved.stwVersion && saved.stw?.enabled === false &&
-          JSON.stringify(saved.stw) === JSON.stringify({ ...stwDefaults(), enabled:false });
-        if (!Object.hasOwn(saved, "stw") || oldDefault) this.policy.stw = stwInitialRules(this.host.loadTactics?.());
-        if (!saved.stwVersion && !saved.recovery && !Object.hasOwn(saved, "stw")) this.policy.stwField = true;
+        const initial = !Object.hasOwn(saved, "stw") || (!saved.stwVersion && stwLegacyDefault(saved.stw));
+        if (initial) this.policy.stw = stwInitialRules(this.host.loadTactics?.());
+        // Active field recovery may spend medicine. Keep its old order,
+        // even for pre-STW saves with no explicit stwField preference.
+        if (saved.recovery && !Object.hasOwn(saved, "stwField")) this.policy.stwField = false;
+        if (!saved.stwVersion && !saved.recovery && initial) this.policy.stwField = true;
         restoreStwPlans(this.policy);
       } catch { /* fall back to defaults */ }
     }
