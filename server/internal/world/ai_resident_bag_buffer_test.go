@@ -24,6 +24,7 @@ func TestResidentBagBufferResumesSelectedScript(t *testing.T) {
 				battle := e.pets.Battle
 				pet := e.pets.Pets[battle]
 				program.Floor = e.floor
+				program.Code = [][]string{{"delay", "500"}, {"end"}}
 				program.Contract = &activities.ScriptContract{Requires: activities.ContractRequires{FreeBag: 16}}
 				w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}}}
 				bid := residentBid{Goal: "script", Script: program.ID}
@@ -75,8 +76,11 @@ func TestResidentBagBufferResumesSelectedScript(t *testing.T) {
 					*now = now.Add(time.Second)
 					w.stepAIResident(e)
 				}
-				if w.freeBagSlots(e) != 16 || w.countItem(e, 1572) != 4 || e.char.Gold != 600 || r.script == nil || r.script.script != program || w.aiActors.activeScriptTrials != 1 {
+				if w.freeBagSlots(e) != 16 || w.countItem(e, 1572) != 4 || e.char.Gold != 600 || r.script == nil || r.script.script != program || r.script.waitPC != 0 || w.aiActors.activeScriptTrials != 1 {
 					t.Errorf("expected single sale and original script, free=%d count=%d gold=%d script=%t shared=%t trials=%d floor=%d", w.freeBagSlots(e), w.countItem(e, 1572), e.char.Gold, r.script != nil, r.sharedAssist != nil, w.aiActors.activeScriptTrials, e.floor)
+					if r.sharedAssist != nil {
+						t.Errorf("unexpected action %s", r.sharedAssist.id)
+					}
 				}
 			})
 			if w.Panics() != 0 {

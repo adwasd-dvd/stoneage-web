@@ -103,7 +103,7 @@ func (w *World) newResidentBagTrip(e *entity, free int) *residentBagTrip {
 	r, now := e.aiActor.resident, w.now()
 	t := &residentBagTrip{intent: r.intent, until: now.Add(3 * time.Minute), free: free, target: residentTownJunkFree}
 	if now.Before(r.intent.Until) && r.intent.Goal != "" {
-		if r.intent.Until.Before(t.until) {
+		if r.intent.Goal != "train" && r.intent.Until.Before(t.until) {
 			t.until = r.intent.Until
 		}
 		b := residentSelectedBid(r.intent)
@@ -134,6 +134,38 @@ func (w *World) newResidentBagTrip(e *entity, free int) *residentBagTrip {
 	return t
 }
 
+// A pending freight stake or a recorded workflow cannot fund an errand.
+// At a blocked gate we may still free space in place, without spending,
+// moving to another map, disposing of contract items or resetting the goal.
+func (w *World) tidyResidentGateInPlace(e *entity) bool {
+	r := e.aiActor.resident
+	if !r.training.gateLayover || w.freeBagSlots(e) >= residentTownJunkFree || w.residentLedgerMode() != residentLedgerOn ||
+		e.floor != r.circuit.villageFloor || !dispositionReady(e) || e.aiActor.entity != e || r.intent.Goal != "train" ||
+		r.returning || r.practicePet != nil || r.abuPracticePet != nil || r.trainingRoute != nil || r.trio != nil || w.belowEncounterHP(e, 50) ||
+		r.training.gateTransport.floor != 0 || r.decision.pending != nil {
+		return false
+	}
+	if w.residentTripCommitment(e) != "freight" && len(r.assistWorkflow.legs) == 0 {
+		return false
+	}
+	if w.stackResidentMaterials(e) {
+		return true
+	}
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		it := e.inv[i]
+		if it == nil || it.ID != 1585 || *it != (Item{ID: it.ID, Pile: it.Pile}) || w.countItem(e, it.ID)-it.count() < 4 {
+			continue
+		}
+		d := w.itemDef(it)
+		if d == nil || w.residentProtectedItem(d) || d.Cost >= residentFieldKeepValue || eggIngredientUse(d) == "" || w.residentHomeJunkPrice(e, d) > 0 ||
+			w.residentMaterialNeeded(e, d) || residentReservesQuestItem(e, it.ID) {
+			return false
+		}
+		return w.recordResidentJunkDrop(e, []int{i}, "腾出出发空位，丢弃卖不掉的多余%s")
+	}
+	return false
+}
+
 func (w *World) stepResidentBagBuffer(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
@@ -143,7 +175,7 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 	}
 	if !w.canSortResidentBag(e) {
 		r.bagBuffer = nil
-		return false
+		return trip == nil && w.tidyResidentGateInPlace(e)
 	}
 	c := r.circuit
 	free := w.freeBagSlots(e)
