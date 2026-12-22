@@ -19,6 +19,7 @@ func TestResidentPetBufferBoxTrade(t *testing.T) {
 				e.pets = petBufferRoster(w, e)
 				main := e.pets.Pets[0]
 				main.Level = 125
+				main.Vital, main.Str, main.Tgh, main.Dex = 21500, 19200, 17200, 16800
 				main.HP = w.petMaxHP(main)
 				for i, id := range map[int]int{1: 2260, 4: 2261} {
 					q := w.petFromEnemy(g.Battle.Enemies[id])

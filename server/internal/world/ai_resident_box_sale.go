@@ -37,7 +37,7 @@ func (w *World) ordinaryBoxProspect(p *Pet) bool {
 // one, any standout grower, and never use the last compatible mount.
 func (w *World) quoteResidentBoxSale(e *entity) *residentBoxSale {
 	r := e.aiActor.resident
-	if e.aiActor.commission.ID != 0 || r.disposition.Style == "养宠" || !r.training.gateLayover || e.pets.freeCount() != 0 || w.residentDiscretionaryGold(e) >= petPoolCost(e) || poolFree(e) < 0 {
+	if e.aiActor.commission.ID != 0 || r.disposition.Style == "养宠" || (!r.training.gateLayover && r.intent.Goal != "train") || e.pets.freeCount() != 0 || w.residentDiscretionaryGold(e) >= petPoolCost(e) || poolFree(e) < 0 {
 		return nil
 	}
 	lo, hi := -1, 0

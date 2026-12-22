@@ -14,7 +14,7 @@ type residentBagTrip struct {
 	until                 time.Time
 	free, target, reserve int
 	script                string
-	leaving               bool
+	leaving, afterPets    bool
 }
 
 func (w *World) canSortResidentBag(e *entity) bool {
@@ -169,7 +169,7 @@ func (w *World) resumeAfterPetStorage(e *entity, t *residentPetBufferTrip) bool 
 	if p == nil || p.Requirements().FreePetSlots == 0 || len(w.scriptShortfalls(e, p)) != 0 || w.residentWorkBlocked(e, b) {
 		return false
 	}
-	r.bagBuffer = &residentBagTrip{intent: r.intent, until: t.until, free: -1, target: max(2, p.Requirements().FreeBag), script: b.Script}
+	r.bagBuffer = &residentBagTrip{intent: r.intent, until: t.until, afterPets: true, target: max(2, p.Requirements().FreeBag), script: b.Script}
 	return w.stepResidentBagBuffer(e)
 }
 
@@ -197,7 +197,7 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 	if !now.Before(trip.until) || r.intent != trip.intent {
 		trip.leaving = true
 	}
-	if !trip.leaving && free < trip.target {
+	if !trip.afterPets && !trip.leaving && free < trip.target {
 		if w.stackResidentPiles(e, trip.target, 0) || w.stepResidentDisposition(e, trip.target) || w.storeResidentBuffer(e) || w.discardBlockedMaterial(e) {
 			return true
 		}
@@ -235,10 +235,10 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 	}
 	r.bagBuffer = nil
 	r.bagRetry = now.Add(3 * time.Minute)
-	if e.floor != c.villageFloor || free <= trip.free {
+	if e.floor != c.villageFloor || !trip.afterPets && free <= trip.free {
 		return false
 	}
-	if trip.free >= 0 {
+	if !trip.afterPets {
 		w.recordAIProfile(e.aiActor, "整理背包", fmt.Sprintf("空位 %d → %d，重新核对出发条件", trip.free, free))
 	}
 	if trip.script != "" {
@@ -256,7 +256,8 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 	}
 	if r.training.gateLayover && r.intent == trip.intent {
 		r.training.gateProbe, r.training.gateRecheck = now, now
-		return w.stepResidentGateLayover(e)
+		// Offer the second buffer before the gate chooses a filler.
+		return w.stepResidentPetBuffer(e) || w.stepResidentGateLayover(e)
 	}
 	return false
 }
