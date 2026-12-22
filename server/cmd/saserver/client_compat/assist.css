@@ -508,6 +508,7 @@
 .sa-assist-panel > .sa-assist-actions { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 3px; border: 2px groove #eee; align-items: center; }
 .sa-assist-panel .sa-assist-actions output { font-size: 13px; }
 .sa-assist-panel .sa-assist-actions [role=status], .sa-assist-panel .sa-assist-details output[role=status],
+.sa-assist-panel .sa-assist-chain li[data-state=missing] small:last-child,
 .sa-assist-panel .sa-assist-missing li, .sa-assist-panel .sa-assist-dropping { color: #8c1604; }
 .sa-assist-panel .sa-assist-history li:first-child, .sa-assist-panel .sa-assist-fill, .sa-assist-panel .sa-assist-pending { color: #000080; }
 .sa-assist-panel .sa-assist-contract[data-status=confirmed] summary, .sa-assist-panel .sa-assist-gaps li[data-buyable=true] em { color: #07551d; }
