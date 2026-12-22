@@ -1,0 +1,247 @@
+package world
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+// stwTune=1 after stwField=1 stwMP=N allows one +5 experiment on the
+// character's existing HP line. No extra action or permission to spend.
+func (r fieldRecovery) canTuneSTW() bool {
+	return r.stwField && r.healHP > 0 && r.healHP <= 90 && r.pauseBelow > 0 && (r.medicine || r.spirits)
+}
+
+// Loaded programs are immutable. Replacing a program, even under the same
+// ID, starts a different comparison. Never serialize this session cache.
+type stwContext struct {
+	program                                           *activities.Script
+	base                                              fieldRecovery
+	floor, level, rebirth, maxHP, maxMP, hp, mp, pace int
+	pets                                              [2]stwPet
+	supplies                                          string
+}
+type stwPet struct {
+	species, level, hp int
+	skills             [7]int
+}
+type stwResult struct {
+	battles, xp, pauses, items, mp int
+	elapsed                        time.Duration
+}
+type stwReport struct {
+	key             stwContext
+	author          string
+	baseline        stwResult
+	until           time.Time
+	tried, verified bool
+}
+type stwTrial struct {
+	key       stwContext
+	pair      trainingPair
+	start     time.Time
+	result    stwResult
+	reference *stwReport
+	mode      string
+	earlyHeal bool
+}
+
+func (e *entity) activeSTWTrial() *stwTrial {
+	if isResident(e) && e.aiActor.resident.script != nil {
+		return e.aiActor.resident.script.stwTrial
+	}
+	return nil
+}
+
+// Observe actual debits. The native handler can reject a selected item.
+func (w *World) useAssistMedicine(e *entity, slot int, pet *Pet) {
+	it := e.inv[slot]
+	n := it.count()
+	w.useRecoveryField(e, e, slot, w.itemDef(it), pet)
+	if t := e.activeSTWTrial(); t != nil && (e.inv[slot] == nil || it.count() < n) {
+		t.result.items++
+	}
+}
+
+// Preserve the order and kind of supplies available at the start. Wildcard
+// selectors alone don't tell us which medicines and spells can be used.
+func (w *World) stwSupplies(e *entity, r fieldRecovery) string {
+	var b strings.Builder
+	for slot, it := range e.inv {
+		if it == nil {
+			continue
+		}
+		if slot < data.EquipSlots {
+			if r.spirits {
+				m, mp := w.equipMagic(e, slot)
+				if key := w.fieldSpiritKey(it, m); key != "" {
+					fmt.Fprintf(&b, "s%s/%d;", key, mp)
+				}
+			}
+		} else if r.medicine && !it.QuestReward {
+			def := w.itemDef(it)
+			hp, mp := fieldMedicineKey(it, def, true), fieldMedicineKey(it, def, false)
+			if hp != "" || mp != "" {
+				fmt.Fprintf(&b, "i%s/%s/%d;", hp, mp, it.count())
+			}
+		}
+	}
+	return b.String()
+}
+
+func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecovery) {
+	// Only whole, solo runs beginning with this instruction are comparable.
+	if !isResident(e) || e.aiActor.key == "" || run.script == nil || run.pc != 0 || run.script.ID != run.entryID || len(run.stack) != 0 ||
+		run.recovery != nil || run.battlesCompleted != 0 || run.earnedXP != 0 || e.party != nil || e.assistTask != nil || e.inv == nil || e.char.HP == 0 || run.encounterRecovery.paused {
+		return
+	}
+	now := w.now()
+	hp, mp := w.maxHPMP(e)
+	key := stwContext{program: run.script, base: *r, floor: e.floor, level: e.char.Level, rebirth: e.char.Trans, maxHP: hp, maxMP: mp, hp: e.char.HP, mp: e.char.MP,
+		pace: w.residentIdleSpeed(now), supplies: w.stwSupplies(e, *r)}
+	// The native item handler stores full HP as -1, magic stores maxHP.
+	if key.hp < 0 {
+		key.hp = hp
+	}
+	if key.supplies == "" {
+		return
+	}
+	pair := w.selectedTrainingPair(e)
+	for i, p := range []*Pet{pair.battle, pair.ride} {
+		if p != nil {
+			if p.Away || p.HP <= 0 {
+				return
+			}
+			key.pets[i] = stwPet{p.TempNo, p.Level, p.HP, p.Skills}
+		}
+	}
+	t := &stwTrial{key: key, pair: pair, start: now, mode: "基线"}
+	run.stwTrial = t
+	// At most one current report per author/context. A borrowed result never
+	// counts as another independent comparison.
+	var peer *stwReport
+	count := 0
+	for i := range w.aiActors.stwReports {
+		report := &w.aiActors.stwReports[i]
+		if report.key != key || !now.Before(report.until) {
+			continue
+		}
+		if report.author == e.aiActor.key {
+			if report.verified {
+				t.mode = "本人复用"
+			} else if !report.tried && report.baseline.pauses > 0 {
+				t.mode = "本人试调"
+				report.tried = true // interruption cannot keep authorizing retries
+			} else {
+				t.mode = "冷却"
+				return
+			}
+			ref := *report
+			t.reference = &ref
+			break
+		}
+		if report.verified {
+			count++
+			peer = report
+		}
+	}
+	if t.reference == nil && count >= 2 {
+		ref := *peer
+		t.reference, t.mode = &ref, "同伴复验"
+	}
+	if t.reference != nil {
+		r.healHP += 5
+		// Limit borrowing to once per cooldown, even on interruption.
+		// Never allow borrowed performance to promote or erase a peer's vote.
+		if t.reference.author != e.aiActor.key {
+			w.aiActors.saveSTWBaseline(stwReport{key: key, author: e.aiActor.key, tried: true, until: now.Add(30 * time.Minute)}, now)
+		}
+	}
+}
+
+func (w *World) cancelSTWTrial(e *entity, reason string) {
+	run := e.aiActor.resident.script
+	if t := run.stwTrial; t != nil {
+		run.recovery.healHP = t.key.base.healHP
+		run.stwTrial = nil
+		w.recordAIProfile(e.aiActor, "STW 复验取消", fmt.Sprintf("%s，恢复人物线 %d%%", reason, run.recovery.healHP))
+	}
+}
+
+func (w *World) checkSTWTrial(e *entity) {
+	t := e.activeSTWTrial()
+	if t == nil {
+		return
+	}
+	for i, p := range []*Pet{t.pair.battle, t.pair.ride} {
+		if p != nil && (p.Away || p.HP <= 0 || p.Level != t.key.pets[i].level || p.Skills != t.key.pets[i].skills) {
+			w.cancelSTWTrial(e, "宠物状态变化")
+			return
+		}
+	}
+	if e.floor != t.key.floor || e.party != nil || e.assistTask != nil || w.selectedTrainingPair(e) != t.pair ||
+		e.char.Level != t.key.level || e.char.Trans != t.key.rebirth || e.char.HP == 0 || w.residentIdleSpeed(w.now()) != t.key.pace {
+		w.cancelSTWTrial(e, "场景或阵容变化")
+	}
+}
+
+func (s stwResult) improves(base stwResult) bool {
+	return s.battles == base.battles && s.xp >= base.xp && s.elapsed <= base.elapsed && s.pauses < base.pauses && s.items <= base.items && s.mp <= base.mp
+}
+
+func (w *World) finishSTWTrial(e *entity, run *residentScriptRun, useful bool) string {
+	w.checkSTWTrial(e)
+	t := run.stwTrial
+	if t == nil {
+		return ""
+	}
+	now := w.now()
+	s := t.result
+	s.elapsed, s.battles, s.xp = now.Sub(t.start), run.battlesCompleted, run.earnedXP
+	valid := useful && run.deaths == 0 && !run.encounterRecovery.paused && s.battles > 0 && s.xp > 0 && s.elapsed > 0
+	verdict := "未采纳"
+	if valid && t.mode == "冷却" {
+		verdict = "不计入复验"
+	} else if valid && t.reference == nil {
+		// Repeated baseline runs never clear a failed experiment's cooldown.
+		w.aiActors.saveSTWBaseline(stwReport{key: t.key, author: e.aiActor.key, baseline: s, until: now.Add(30 * time.Minute)}, now)
+		verdict = "原设置"
+	} else if ref := t.reference; ref != nil && now.Before(ref.until) {
+		better := valid && t.earlyHeal && s.improves(ref.baseline)
+		for i := range w.aiActors.stwReports {
+			report := &w.aiActors.stwReports[i]
+			if report.key != t.key || report.author != ref.author || !report.until.Equal(ref.until) {
+				continue
+			}
+			if report.author == e.aiActor.key {
+				report.verified = better
+				if better {
+					verdict = "本人复验通过"
+				}
+			} else if better {
+				verdict = "借用有效"
+			}
+			break
+		}
+	}
+	return fmt.Sprintf(" · STW %s 人物线 %d%%，%d 战经验 %d，人物暂停 %d 次，战外用药 %d、耗气 %d，%s", t.mode, run.recovery.healHP, s.battles, s.xp, s.pauses, s.items, s.mp, verdict)
+}
+
+func (a *aiActorRoster) saveSTWBaseline(next stwReport, now time.Time) {
+	for i, r := range a.stwReports {
+		if next.key == r.key && next.author == r.author {
+			if !now.Before(r.until) {
+				a.stwReports[i] = next
+			}
+			return
+		}
+	}
+	const limit = 128
+	if len(a.stwReports) == limit {
+		a.stwReports = a.stwReports[1:]
+	}
+	a.stwReports = append(a.stwReports, next)
+}
