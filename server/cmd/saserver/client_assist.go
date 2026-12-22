@@ -520,6 +520,9 @@ const assist = new FieldAssist(canvas.parentElement, {
             for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });
           }`, ``); clean != nil {
 		updatedMain = clean
+	} else {
+		// A rearranged loop must not re-enable the retired preference.
+		updatedMain = bytes.ReplaceAll(updatedMain, []byte(`loadAi(selfStatus?.name ?? "").meat`), []byte("false"))
 	}
 	return updatedMain, updatedBattle, updatedSmart
 }

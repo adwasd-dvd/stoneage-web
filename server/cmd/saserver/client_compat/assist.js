@@ -1628,6 +1628,15 @@ export class FieldAssist {
       ["right", "战斗与控制", [["report", "战况", 1444], ["secondary", "副控", 1445], ["general", "主控", 1446]]],
     ]) {
       const nav = element("nav", "", tabs, { class: "sa-assist-tabs", "aria-label": label, "data-side": side });
+      // Short landscape: touch adjustment can land on the navigation
+      // strip's padding instead of the tab directly above/below it.
+      nav.onclick = event => {
+        if (event.target !== nav) return;
+        for (const button of nav.children) {
+          const rect = button.getBoundingClientRect();
+          if (event.clientX >= rect.left && event.clientX < rect.right) return button.click();
+        }
+      };
       const pane = element("div", "", body, { class: "sa-assist-body", "data-side": side });
       for (const [id, title, code] of entries) {
         const section = element("section", "", pane, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
@@ -2197,7 +2206,7 @@ export class FieldAssist {
       this.settingsMore.value = this.settingsPages.get(this.settingsPage).button.hidden ? this.settingsPage : "";
       if (this.host.state().battle || this.host.guardConnection && !this.host.guardConnection())
         return alert("请在战斗结束、回到地图且连接正常时切换。");
-      if (confirm("全部转手动？停止任务、招募、遇敌与自动战斗，关闭自动恢复、换宠、骑宠锁定和本次自动操作。保留出招方案与数值。已发出的操作无法撤回。"))
+      if (confirm("全部转手动？停止任务、招募、遇敌与自动战斗，关闭自动恢复、换宠、骑宠锁定和本次自动操作。关闭减少野怪，恢复正常遇敌，暂停遇敌线归零。保留出招方案和补血线。已发出的操作无法撤回。"))
         this.allManual();
     };
     this.settingsPages = pages;
@@ -2475,19 +2484,11 @@ export class FieldAssist {
   // One-way stop, not an engine selector. Reopening a window grants nothing.
   allManual() {
     if (!this.key || this.host.state().battle || this.host.guardConnection && !this.host.guardConnection()) return;
-    this.host.setBattleMode("manual");
     if (this.settings?.open) this.settings.close();
     if (this.guardEnabled) this.guardEnabled.checked = false;
-    this.finishGuard("guard-cancel");
     this.cancelTargetCheck();
     this.pendingParts = this.planPreview = this.returningFor = this.checkpointQuote = null;
-    if (this.serverTask) this.host.controlTask({action:"stop"});
-    if (this.recruitCancel && !this.recruitCancel.hidden) this.host.recruitParty?.({action:"cancel"});
     this.nativePatrol = false;
-    this.host.takeMovement();
-    this.host.stopStay?.();
-    for (const pet of this.host.details?.()?.pets?.pets ?? [])
-      if (pet.rideLocked) this.host.petState?.(pet.slot ?? 0, "unlockRide");
     this.drops = this.useChooser = this.pendingTimed = this.stwScene = this.stwActivePlan = null;
     this.pendingEquip = [];
     this.batchDrop = this.careHold = false;
@@ -2501,8 +2502,23 @@ export class FieldAssist {
     if (this.policy.watch) this.policy.watch.enabled = false;
     Object.assign(this.policy, {recovery:false, autoFlee:false, autoChallenge:false,
       petSwap:false, protectPoint:false, reduce:false, pauseEncounterHP:0});
-    this.finish(this.serverTask ? "已转手动，等待任务停止回执" : "已转手动");
-    this.savePolicy();
+    try {
+      this.host.setBattleMode("manual");
+      this.host.takeMovement();
+      this.finishGuard("guard-cancel");
+      if (this.serverTask) this.host.controlTask({action:"stop"});
+      if (this.recruitCancel && !this.recruitCancel.hidden) this.host.recruitParty?.({action:"cancel"});
+      this.host.stopStay?.();
+      for (const pet of this.host.details?.()?.pets?.pets ?? [])
+        if (pet.rideLocked) this.host.petState?.(pet.slot ?? 0, "unlockRide");
+      this.finish(this.serverTask ? "已转手动，等待任务停止回执" : "已转手动");
+    } catch {
+      this.clearTarget();
+      this.run = null;
+      this.show("操作未全部确认，请核对战斗和脚本状态");
+    } finally {
+      this.savePolicy();
+    }
   }
 
   nativeHunt(enabled) {

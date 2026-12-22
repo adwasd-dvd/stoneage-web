@@ -6058,7 +6058,7 @@ test("STW confirms one action at a time, rejects stale skills and resolves both 
   assert.equal(writes, 4);
 });
 
-test("STW invalid fixed actions use smart commands and report the reason without delaying settlement", t => {
+test("legacy fallback notices report skipped actions without delaying settlement", t => {
   const { assist: a } = journeyPanel(t);
   const inv = [{ slot: 2, magic: "守护", magicField: 0, magicMp: 5, magicTarget: 1 }];
   const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠", 0, { gone: true }), fighter(15, "敌人")].map(f => [f.slot, f]));

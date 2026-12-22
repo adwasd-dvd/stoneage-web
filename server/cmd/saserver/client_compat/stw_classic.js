@@ -122,7 +122,7 @@ function stwMainWindow(a, general, secondary) {
     if (a.rightPage !== "general") return;
     const d = a.host.details?.();
     a.syncBattleSwap(d?.pets);
-    conflict.hidden = !(a.policy.autoFlee && (a.stwHunt));
+    conflict.hidden = !(a.policy.autoFlee && a.stwHunt);
     extra.hidden = !a.policy.moreInfo || !!a.host.state().battle || !d?.status;
     if (!extra.hidden) {
       const ride = d.pets?.pets?.find(p=>(p.slot??0)===(d.pets?.ride??0));
