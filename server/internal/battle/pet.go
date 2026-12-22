@@ -141,6 +141,11 @@ func (b *Battle) loyalCheck(f *Fighter, c Command, ev *[]Event) (Command, bool) 
 			mode = petEscape
 		}
 	}
+	// Check loyalty in ordinary turn order, but never turn a pending
+	// swap into an extra attack, random skill, escape or disobey event.
+	if c.swapWait {
+		return c, false
+	}
 	if mode == petNormal {
 		return c, true
 	}

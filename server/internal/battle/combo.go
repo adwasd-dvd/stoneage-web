@@ -49,10 +49,17 @@ func (b *Battle) prepareTurnAction(action turnAction, command Command, ev *[]Eve
 		return Command{}, false
 	}
 	c, ok := b.statusSeq(f, command, ev)
+	if command.swapWait {
+		// Instigation may set Attack during status processing. Until
+		// recall the pet can still be hit, but must not counterattack.
+		f.com, f.guard = None, false
+	}
 	if !ok || !f.Alive() {
 		return c, false
 	}
 	if f.Pet && !(b.Turn == 1 && b.Surprised == 1-f.Side()) {
+		// A status override (e.g. confusion) can replace the command.
+		c.swapWait = command.swapWait
 		return b.loyalCheck(f, c, ev)
 	}
 	return c, true
