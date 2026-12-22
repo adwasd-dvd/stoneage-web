@@ -430,6 +430,8 @@ type AssistConfig struct {
 	FieldHPKey        string `json:"fieldHPKey,omitempty"`
 	FieldMPKey        string `json:"fieldMPKey,omitempty"`
 	FieldSpiritKey    string `json:"fieldSpiritKey,omitempty"`
+	StwField          bool   `json:"stwField,omitempty"`
+	StwMP             int    `json:"stwMP,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }

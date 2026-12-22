@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modules = process.env.STONEAGE_ASSIST_MODULES;
+const { stwDefaults, renderStwSettings } = await import(modules
+  ? pathToFileURL(join(modules, "assist.js")) : "./stw_settings.js");
+
+function setup(t) {
+  class El {
+    children = [];
+    constructor(tag) { this.tag = tag; }
+    setAttribute(k, v) { this[k] = String(v); }
+    append(child) { child.parent = this; this.children.push(child); }
+    replaceChildren() { this.children = []; }
+    contains(child) { return child === this || this.children.some(n => n.contains(child)); }
+    remove() { this.parent.children = this.parent.children.filter(n => n !== this); }
+    focus() {}
+    checkValidity() { return Number.isInteger(+this.value) && +this.value >= +this.min && +this.value <= +this.max; }
+    find(test) {
+      if (test(this)) return this;
+      for (const el of this.children) {
+        const match = el.find(test);
+        if (match) return match;
+      }
+    }
+  }
+  const saved = { document: globalThis.document, element: globalThis.element };
+  globalThis.document = { createElement: tag => new El(tag) };
+  if (!modules) globalThis.element = (tag, text, parent, attrs = {}) => {
+    const el = new El(tag);
+    el.textContent = text;
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    parent.append(el);
+    return el;
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  const details = { party: [{ name: "甲" }, { name: "乙" }], inventory: { items: [
+    { slot: 3, magic: "滋润", magicField: 0, magicFunc: "MAGIC_Recovery" },
+    { slot: 9, magic: "未装备", magicField: 0, magicFunc: "MAGIC_Recovery" },
+    { slot: 1, magic: "场外", magicField: 2, magicFunc: "MAGIC_Recovery" },
+  ] } };
+  const page = new El("section");
+  const rules = stwDefaults();
+  const assist = { key: "甲", host: { details: () => details }, policy: { stw: rules },
+    settings: { open: true }, writes: 0, savePolicy() { this.writes++; } };
+  renderStwSettings(page, assist);
+  const find = id => page.find(e => e["data-stw"] === id || e["aria-label"] === id);
+  const change = (id, v) => {
+    const el = find(id);
+    if (typeof v === "boolean") el.checked = v;
+    else el.value = String(v);
+    el.onchange?.();
+  };
+  return { page, assist, rules, find, change, details };
+}
+
+test("STW defaults isolate new profiles and seven target groups", () => {
+  const a = stwDefaults();
+  assert.equal(a.enabled, false);
+  assert.equal(a.targets.first, null);
+  assert.equal(a.targets.then, null);
+  assert.equal(a.petHeal, 0);
+  for (const key of ["hpItem", "hpSpirit", "reviveItem", "reviveSpirit", "petHeal"]) {
+    const t = a.targets[key];
+    assert.deepEqual([t.self, t.pet, t.any, t.enemy, t.slots, t.team], [true, true, false, false, [], []]);
+    assert.deepEqual([t.hp, t.petHP], key === "hpItem" ? [60, 70] : [50, 50]);
+    t.slots.push(7);
+  }
+  assert.deepEqual(stwDefaults().targets.hpItem.slots, []);
+});
+
+test("STW-13: cancel never writes, confirm changes just the originating target group", t => {
+  const { assist, rules, find, change } = setup(t);
+  for (const [id, key] of [[1044, "first"], [1045, "then"], [1054, "hpItem"], [1053, "hpSpirit"],
+    [1055, "petHeal"], [1062, "reviveItem"], [1060, "reviveSpirit"]]) {
+    const before = structuredClone(rules.targets);
+    const writes = assist.writes;
+    const edit = () => {
+      find("130-" + id).onclick();
+      change("151-1245", "slots");
+      change("151-1246", true);
+      change("151-1265", true);
+    };
+    edit();
+    find("151-2").onclick();
+    assert.deepEqual(rules.targets, before);
+    assert.equal(assist.writes, writes);
+    edit();
+    find("151-1").onclick();
+    const changed = rules.targets[key];
+    assert.equal(assist.writes, writes + 1);
+    assert.deepEqual([changed.slots, changed.self, changed.pet], [[0, 19], false, false]);
+    assert.deepEqual(rules.targets, { ...before, [key]: changed });
+  }
+  find("130-1044").onclick();
+  change("151-1245", "inherit");
+  find("151-1").onclick();
+  assert.equal(rules.targets.first, null);
+});
+
+test("STW invalid drafts and stale controls cannot write across a character switch or re-open", t => {
+  const { page, assist, rules, find, change } = setup(t);
+  find("130-1054").onclick();
+  change("人物低于 (%)", 101);
+  const confirm = find("151-1");
+  confirm.onclick();
+  assert.equal(assist.writes, 0);
+  change("人物低于 (%)", 30);
+  assist.key = "乙";
+  confirm.onclick();
+  assist.key = "甲";
+  renderStwSettings(page, assist);
+  confirm.onclick();
+  assert.equal(rules.targets.hpItem.hp, 60);
+  find("130-1054").onclick();
+  change("151-1245", "slots");
+  find("151-1").onclick();
+  assert.equal(assist.writes, 0);
+});
+
+test("STW teammate refresh drops departed entries and never transfers consent by row", t => {
+  const { rules, find, change, details } = setup(t);
+  find("130-1055").onclick();
+  change("151-1320", true);
+  find("151-1321").onclick();
+  change("151-1310", true);
+  change("151-1313", true);
+  details.party = [{ name: "乙" }, { name: "丙" }];
+  find("151-1321").onclick();
+  find("151-1").onclick();
+  assert.deepEqual(rules.targets.petHeal.team, [{ name: "乙", player: false, pet: true }]);
+});
+
+test("STW action gates store actual levels and healing uses only the chosen equipped spell or pet skill", t => {
+  const { rules, find, change, details } = setup(t);
+  change("130-1087", 13);
+  change("130-1099", 20);
+  assert.deepEqual([rules.firstCount, rules.firstLevel, rules.thenCount], [13, 20, 0]);
+  assert.deepEqual(find("130-1030").children.map(c => c.value), ["", "滋润"]);
+  details.inventory.items = [];
+  change("130-1030", "滋润");
+  assert.equal(rules.spirit, "");
+  change("130-1590", 573);
+  assert.equal(rules.petHeal, 573);
+  assert.equal(rules.enabled, false);
+});

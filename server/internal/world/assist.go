@@ -3,6 +3,7 @@ package world
 import (
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -14,18 +15,50 @@ type fieldAssist struct {
 	fieldRecovery
 	encounterRecovery encounterRecoveryState
 	petSwap           petSwapState
+	stwAttempts       *[PetSlots + 2]stwRecoveryAttempt
 	lockedRide        *Pet // Session only. A replacement in the same slot must not inherit it.
 }
 
 type fieldRecovery struct {
 	hpKey, mpKey, spiritKey   string
 	healHP, petHP, mp         int
+	stwField                  bool
+	stwMP                     int
 	separateRideHP            bool
 	rideHP                    int
 	medicine, spirits         bool
 	limitMedicineHP           bool
 	medicineHP, petMedicineHP int
 	pauseBelow, resumeAt      int
+}
+
+// STW 1.13 scans legal supplies in slot order. Other policies still score
+// the same candidates by amount, waste and cost.
+type recoverySelection struct {
+	key   string
+	first bool
+}
+
+type stwRecoveryAttempt struct {
+	pet   *Pet
+	value int
+	until time.Time
+}
+
+// Target 0 is owner HP, 1..PetSlots are pet HP, the final entry is owner
+// MP. Changing medicine or casting a spirit does not reset the target's
+// delay. A different pre-action reading or replacement pet does.
+func (w *World) allowStwRecovery(e *entity, pet *Pet, target, value int) bool {
+	now := w.now()
+	if e.assist.stwAttempts == nil {
+		e.assist.stwAttempts = new([PetSlots + 2]stwRecoveryAttempt)
+	}
+	last := &e.assist.stwAttempts[target]
+	if last.pet == pet && last.value == value && now.Before(last.until) {
+		return false
+	}
+	*last = stwRecoveryAttempt{pet, value, now.Add(2 * time.Second)}
+	return true
 }
 
 func (a *fieldAssist) stopStationary() {
@@ -48,9 +81,13 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		oldRecovery := a.fieldRecovery
 		a.fieldRecovery = fieldRecovery{
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
+			stwField: config.StwField, stwMP: max(0, min(100, config.StwMP)),
 			separateRideHP: config.SeparateRideHP, rideHP: max(0, min(95, config.RideHP)),
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine || config.FieldHPKey != "" || config.FieldMPKey != "", spirits: config.Spirits || config.FieldSpiritKey != "",
 			hpKey: config.FieldHPKey, mpKey: config.FieldMPKey, spiritKey: config.FieldSpiritKey,
+		}
+		if !a.stwField {
+			a.stwAttempts = nil
 		}
 		// Limited use has its own opt-in and keys. Older servers ignore all
 		// five fields instead of consuming supplies without a medicine limit.
@@ -230,13 +267,27 @@ func (a fieldRecovery) mountThreshold() int {
 	return a.petHP
 }
 
+func (a fieldRecovery) needsHP(hp, maxHP, threshold int) bool {
+	if hp <= 0 || hp >= maxHP {
+		return false
+	}
+	return hp*100 < threshold*maxHP || a.stwField && hp*100 == threshold*maxHP
+}
+
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	if (!a.medicine && !a.spirits) || e.busy() || e.window != nil {
 		return false
 	}
 	maxHP, maxMP := w.maxHPMP(e)
-	// Heal the battle pet first: losing it also costs loyalty and removes most
-	// of the team's damage. The mount is next, then the character.
+	healOwner := func() bool {
+		return a.needsHP(e.char.HP, maxHP, a.healHP) &&
+			w.assistHealTarget(e, a, nil, 0, maxHP, e.char.HP)
+	}
+	// STW checks absolute MP, owner, battle pet, mount. The default still
+	// checks both pets before the owner and percentage MP last.
+	if a.stwField && (w.assistRecoverMP(e, a, maxMP) || healOwner()) {
+		return true
+	}
 	rideHP := a.mountThreshold()
 	battle, ride := e.pets.Battle, e.pets.Ride
 	if battle == ride {
@@ -253,52 +304,78 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 			continue
 		}
 		maxHP := w.petMaxHP(p)
-		if p.HP*100 < role.threshold*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP, p.HP) {
+		if a.needsHP(p.HP, maxHP, role.threshold) && w.assistHealTarget(e, a, p, slot+1, maxHP, p.HP) {
 			return true
 		}
 	}
-	if e.char.HP > 0 && e.char.HP*100 < a.healHP*maxHP &&
-		w.assistHealTarget(e, a, nil, 0, maxHP, e.char.HP) {
-		return true
-	}
+	return !a.stwField && (healOwner() || w.assistRecoverMP(e, a, maxMP))
+}
+
+func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
 	// Even a pure MP item clamps zero HP to one in useRecoveryField.
 	// With limits enabled, mixed items must pass the HP selection above,
 	// including the recovery threshold and the player's exact HP choice.
-	if a.medicine && (!a.limitMedicineHP || e.char.HP != 0) && e.char.MP*100 < a.mp*maxMP {
-		if slot := w.recoverySlotForChoice(e, false, false, maxMP-e.char.MP, a.mpKey, a.limitMedicineHP); slot >= 0 {
-			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
-			return true
-		}
+	if !a.medicine || a.limitMedicineHP && e.char.HP == 0 {
+		return false
 	}
-	return false
+	if a.stwField {
+		if e.char.MP >= min(a.stwMP, maxMP) || e.char.HP == 0 {
+			return false
+		}
+	} else if e.char.MP*100 >= a.mp*maxMP {
+		return false
+	}
+	slot := w.pickRecoverySlot(e, false, false, maxMP-e.char.MP, recoverySelection{a.mpKey, a.stwField}, a.limitMedicineHP)
+	if slot < 0 || a.stwField && !w.allowStwRecovery(e, nil, PetSlots+1, e.char.MP) {
+		return false
+	}
+	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+	return true
 }
 
 func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, maxHP, hp int) bool {
 	missing := maxHP - hp
-	if a.spirits {
+	spirit := func() int {
+		if !a.spirits {
+			return -1
+		}
 		reserve := 0
 		if a.mp > 0 {
 			_, maxMP := w.maxHPMP(e)
 			reserve = a.mp * maxMP / 100
 		}
-		if slot, _, _ := w.healingSpiritChoice(e, missing, max(0, e.char.MP-reserve), false, pet != nil, false, a.spiritKey); slot >= 0 {
-			w.magicUseField(e, slot, target)
-			return true
-		}
+		slot, _, _ := w.pickHealingSpirit(e, missing, max(0, e.char.MP-reserve), false, pet != nil, false, recoverySelection{a.spiritKey, a.stwField})
+		return slot
 	}
 	// Encounter and training holds may raise recovery goals but cannot
 	// authorize using a potion above the player's explicit limit.
-	limit := a.medicineHP
-	if pet != nil {
-		limit = a.petMedicineHP
-	}
-	if a.medicine && (!a.limitMedicineHP || hp*100 < limit*maxHP) {
-		if slot := w.recoverySlotForChoice(e, true, false, missing, a.hpKey, false); slot >= 0 {
-			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
-			return true
+	medicine := func() int {
+		limit := a.medicineHP
+		if pet != nil {
+			limit = a.petMedicineHP
 		}
+		if !a.medicine || a.limitMedicineHP && hp*100 >= limit*maxHP {
+			return -1
+		}
+		return w.pickRecoverySlot(e, true, false, missing, recoverySelection{a.hpKey, a.stwField}, false)
 	}
-	return false
+	first, second := spirit, medicine
+	if a.stwField {
+		first, second = medicine, spirit
+	}
+	slot := first()
+	if slot < 0 {
+		slot = second()
+	}
+	if slot < 0 || a.stwField && !w.allowStwRecovery(e, pet, target, hp) {
+		return false
+	}
+	if slot < data.EquipSlots {
+		w.magicUseField(e, slot, target)
+	} else {
+		w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
+	}
+	return true
 }
 
 func (w *World) assistPetVitals(e *entity, slot int) *proto.AssistPetVitals {

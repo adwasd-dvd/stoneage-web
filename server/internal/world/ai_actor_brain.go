@@ -556,6 +556,10 @@ func (w *World) residentRecoverySlotFor(e *entity, health, combat bool, missing 
 }
 
 func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing int, key string, excludeHP bool) int {
+	return w.pickRecoverySlot(e, health, combat, missing, recoverySelection{key: key}, excludeHP)
+}
+
+func (w *World) pickRecoverySlot(e *entity, health, combat bool, missing int, choice recoverySelection, excludeHP bool) int {
 	best, bestPriority := -1, -1
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		d := w.itemDef(e.inv[slot])
@@ -572,10 +576,10 @@ func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing in
 		if d.ID == 2456 && isResident(e) && e.aiActor.resident.marlon != nil {
 			continue
 		}
-		if key == "" && w.reserveHaroHerb(e, d.ID) {
+		if choice.key == "" && w.reserveHaroHerb(e, d.ID) {
 			continue
 		}
-		if key != "" && fieldMedicineKey(e.inv[slot], d, health) != key {
+		if choice.key != "" && fieldMedicineKey(e.inv[slot], d, health) != choice.key {
 			continue
 		}
 		body := strings.Contains(d.Argument, "体")
@@ -599,6 +603,9 @@ func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing in
 			} else if amount <= 0 {
 				continue
 			}
+		}
+		if choice.first {
+			return slot
 		}
 		// Value restored health more than preserving a large ration for later.
 		priority := min(amount, missing)*4 - min(100, max(0, amount-missing))
