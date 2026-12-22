@@ -211,6 +211,12 @@ test("STW #131 timed items precede retreat, use independent clocks and require a
     for (const block of [{ wild: false }, { pvp: true }, { watch: true }, { event: true }, { assistCapture: "抓宠" }]) {
       assert.equal(choose({ ...wild, ...block }).kind, "escape");
     }
+    a.serverTask = { state: "paused" };
+    assert.equal(choose().kind, "escape");
+    a.serverTask = null;
+    a.run = { mode: "train", paused: true };
+    assert.equal(choose().kind, "escape");
+    a.run = null;
     assert.equal(choose({ wild: true }).kind, "escape");
     assert.equal(choose(wild, [{ ...inv[0], slot: 24 }, { ...inv[1], pile: 2 }]).kind, "escape");
     const cmd = choose();
@@ -221,6 +227,7 @@ test("STW #131 timed items precede retreat, use independent clocks and require a
     assert.match(a.timedSummary(), /等待回合/);
     a.battleTurn([{ kind: "item", skill: "豆子", result: "hit" }], 0);
     assert.match(a.timedSummary(), /豆子 · 已生效/);
+    assert.equal(choose().item, 9, "second action in the same fight can use the herb");
     a.battleStarted(wild, !quick);
     const water = choose();
     assert.equal(water.item, 9);

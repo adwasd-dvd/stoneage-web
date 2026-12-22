@@ -97,7 +97,7 @@ export function renderStwSettings(page, assist) {
       if (current() && !root.hidden && session === assist.timedItems) session[name].enabled = box.checked;
     };
   }
-  element("small", "启用 STW 回合规则后，野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", timed);
+  element("small", "启用 STW 回合规则后，野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", timed);
   assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
 
   const gate = stwGroup(root, "出招条件");

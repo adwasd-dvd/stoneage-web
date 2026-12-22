@@ -163,15 +163,24 @@ func TestTimedBattleItems(t *testing.T) {
 		e.fight.room.practiceArea = &data.EncountArea{}
 		fruit, herb = e.inv[11].dropGuard(), e.inv[10].dropGuard()
 		e.water = 0
+		w.sendInventory(e)
 		w.sendBattleStart(e, 0, 0, 0)
 	})
-	var offered bool
+	var offered, bag bool
 	for _, m := range cl.take() {
+		if inv, ok := m.(*proto.Inventory); ok {
+			var gotFruit, gotHerb bool
+			for _, it := range inv.Items {
+				gotFruit = gotFruit || it.Slot == 11 && it.Guard == fruit && it.Pile == 2
+				gotHerb = gotHerb || it.Slot == 10 && it.Guard == herb && it.Pile == 1
+			}
+			bag = gotFruit && gotHerb
+		}
 		if start, ok := m.(*proto.BattleStart); ok && start.Wild {
 			offered = start.TimedExpGuard == fruit && start.TimedWaterGuard == herb
 		}
 	}
-	if !offered || fruit == "" || herb == "" {
+	if !bag || !offered || fruit == "" || herb == "" {
 		t.Fatal("missing or wrong native choices")
 	}
 	w.Do(func() {
@@ -184,6 +193,14 @@ func TestTimedBattleItems(t *testing.T) {
 			t.Error("unrelated item or second page matched")
 		}
 		e.inv[11], e.inv[24] = e.inv[24], nil
+		it := e.inv[11]
+		for _, changed := range []Item{{ID: it.ID, Name: "自定义"}, {ID: it.ID, Merged: true}, {ID: it.ID, QuestReward: true}} {
+			e.inv[11] = &changed
+			if x, _ := w.timedBattleItems(e); x != "" {
+				t.Error("special item selected")
+			}
+		}
+		e.inv[11] = it
 		e.floor = 1000
 		if _, y := w.timedBattleItems(e); y != "" {
 			t.Error("breathing on land")
@@ -219,6 +236,14 @@ func TestTimedBattleItems(t *testing.T) {
 			t.Error("spent replacement or stale item")
 		}
 		e.inv[9], e.inv[11] = e.inv[11], e.inv[9]
+	})
+	use(11, fruit, func(e *entity) { e.addExp = addExp{100, 1800} }, false)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[11].count() != 2 || e.addExp.power != 100 || e.addExp.secs != 1800 {
+			t.Error("overwrote an effect granted while waiting for pet")
+		}
+		e.addExp = addExp{}
 	})
 	use(11, fruit, nil, true)
 	use(10, herb, func(e *entity) { e.inv[10].Pile = 2 }, false)
