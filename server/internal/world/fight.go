@@ -1151,6 +1151,12 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
+	if e.activeSTWTrial() != nil {
+		w.checkSTWTrial(e)
+		if ft.room.pvp || ft.room.npc != nil || ft.b.DuelPointBattle || res.Result != "win" {
+			w.cancelSTWTrial(e, "非野外胜利")
+		}
+	}
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
 		w.finishPlayerAssistTask(e, "done", "通过原生捕获收下 "+task.capture.targetName())
 	}
