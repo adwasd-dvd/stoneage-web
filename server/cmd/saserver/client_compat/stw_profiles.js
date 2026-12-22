@@ -1,6 +1,29 @@
 // #2540. A saved plan contains the STW panel plus the four fixed actions.
 // It never carries permissions, capture requests, auto-drop, chat or route data.
 const stwActionKeys = ["first", "then", "petFirst", "petThen"];
+// A stale or partially written browser entry must not stop autoCommand.
+function stwValidRules(r) {
+  if (!r || typeof r.enabled !== "boolean" || !Array.isArray(r.names)) return false;
+  const keys = Object.keys(stwDefaults().targets);
+  return keys.every(k => {
+    const t = r.targets?.[k];
+    if (t === null && (k === "first" || k === "then")) return true;
+    return Array.isArray(t?.slots) && Array.isArray(t.team) && t.team.every(m => typeof m?.name === "string") &&
+      Number.isInteger(t.hp) && Number.isInteger(t.petHP);
+  });
+}
+
+function restoreStwPlans(policy) {
+  if (!stwValidRules(policy.stw)) delete policy.stw;
+  if (!Array.isArray(policy.stwPlans)) {
+    delete policy.stwPlans;
+    return;
+  }
+  policy.stwPlans = policy.stwPlans.filter(p => typeof p?.name === "string" && Array.isArray(p.tasks) &&
+    p.tasks.every(id => typeof id === "string") && stwValidRules(p.rules) &&
+    stwActionKeys.every(k => typeof p.actions?.[k]?.kind === "string"));
+}
+
 function stwPlan(assist) {
   const raw = assist.host.loadTactics();
   const actions = Object.fromEntries(stwActionKeys.map(k => [k, raw[k]]));

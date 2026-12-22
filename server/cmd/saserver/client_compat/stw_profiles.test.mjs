@@ -88,3 +88,21 @@ test("load does not restore spend preferences, grants or stale controls, overwri
   a.character("甲");
   assert.equal(a.policy.stwPlans[0].name, "练级");
 });
+
+test("a corrupt local record cannot take over a battle, and neither spectator nor PvP uses the bound plan", t => {
+  const { a } = setup(t);
+  a.serverTask = { id: "quest:a", state: "running" };
+  assert.ok(a.battleOptions({ wild: true }).stwActions);
+  for (const message of [{ pvp: true }, { watch: true }]) {
+    assert.equal(a.battleOptions(message).stwActions, undefined);
+    assert.equal(a.battleOptions(message).stw, undefined);
+  }
+  const policy = a.policy;
+  policy.stwPlans[0].tasks = null;
+  policy.stw.targets.hpItem.team = [null];
+  localStorage.setItem(a.key + ".policy", JSON.stringify(policy));
+  a.character("乙");
+  a.character("甲");
+  a.serverTask = { id: "quest:a", state: "running" };
+  assert.equal(a.battleOptions({ wild: true }).stw, undefined);
+});

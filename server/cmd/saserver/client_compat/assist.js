@@ -3991,7 +3991,10 @@ export class FieldAssist {
       try {
         const saved = JSON.parse(localStorage.getItem(key));
         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
+      } catch { /* keep the route and policy independently readable */ }
+      try {
         Object.assign(this.policy, restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`))));
+        restoreStwPlans(this.policy);
       } catch { /* fall back to defaults */ }
     }
     this.syncPolicy();
@@ -4324,8 +4327,8 @@ export class FieldAssist {
     // manual/quick preference and wild encounter policy unchanged.
     const guard = message.assistGuard === true && message.event && !message.watch && !message.pvp;
     const train = guard || working && message.assistTraining && (pve && message.wild || !!rock);
-    const plan = stwTaskPlan(this);
-    const stw = plan?.rules ?? this.policy.stw;
+    const plan = message.pvp || message.watch ? null : stwTaskPlan(this);
+    const stw = message.pvp || message.watch ? null : plan?.rules ?? this.policy.stw;
     const pets = stw?.enabled && this.host.details?.()?.pets;
     const stwRide = pets?.pets?.find(x => (x.slot ?? 0) === (pets.ride ?? 0));
     return { ...(stw?.enabled ? { stw, stwRide } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };

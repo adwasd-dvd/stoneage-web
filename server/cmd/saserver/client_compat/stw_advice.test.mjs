@@ -194,3 +194,18 @@ test("STW advice errors leave the battle receipt intact and never throw from fin
   assert.doesNotThrow(() => fight(3));
   assert.equal(a.stwStats.current.lose, 3);
 });
+
+test("C only saves after the host leaves the battle and never writes during finish", async t => {
+  const { a, v, target, fight } = fixture(t, "C");
+  let battle = null;
+  a.host = { state: () => ({ battle }) };
+  v.grant.onclick();
+  fight(1);
+  battle = {};
+  fight(2);
+  assert.equal(a.writes, 0);
+  battle = null;
+  await Promise.resolve();
+  assert.equal(target.hp, 65);
+  assert.equal(a.writes, 1);
+});
