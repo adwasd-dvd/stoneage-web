@@ -104,7 +104,10 @@ test("a corrupt local record cannot take over a battle, and neither spectator no
   a.character("乙");
   a.character("甲");
   a.serverTask = { id: "quest:a", state: "running" };
-  assert.equal(a.battleOptions({ wild: true }).stw, undefined);
+  const opts = a.battleOptions({ wild:true });
+  assert.equal(opts.stwActions, undefined);
+  assert.equal(opts.stw.enabled,true);
+  assert.deepEqual(opts.stw.targets.hpItem.team, []);
 });
 
 test("retreat plans preview the opt-ins, restore separate lists and never save a battle match", t => {

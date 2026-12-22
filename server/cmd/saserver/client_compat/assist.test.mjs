@@ -6072,7 +6072,7 @@ test("STW invalid fixed actions use smart commands and report the reason without
   assert.deepEqual(pet.tacticFallback, ["战宠技能不可用"]);
   a.battleStarted({}, false);
   a.reportTacticFallback(cmd.tacticFallback);
-  assert.match(a.tacticNotice.textContent, /目标已失效.*智能判断/);
+  assert.match(a.tacticNotice.textContent, /目标已失效.*跳过指定动作/);
   a.battleStarted({}, true);
   assert.equal(a.tacticNotice.textContent, "");
   a.policy.combatLog = false;
@@ -6080,7 +6080,7 @@ test("STW invalid fixed actions use smart commands and report the reason without
   a.reportBattleEnd({ result: "win", seq: 18 });
   assert.equal(a.quickReplaying(), false);
   a.tickBattleLog(100);
-  assert.match(a.quickHistory[0].fallback, /战宠技能不可用.*智能判断/);
+  assert.match(a.quickHistory[0].fallback, /战宠技能不可用.*跳过指定动作/);
   a.character("乙");
   assert.equal(a.tacticNotice.textContent, "");
   assert.deepEqual(a.quickHistory, []);
@@ -6246,4 +6246,35 @@ test("Lv.1 hunt stops both encounter modes at capacity, after pending releases o
     assert.equal(assist.run, null);
     assert.match(assist.status, /已满/);
   }
+});
+
+test("all manual neutralizes armed controllers without loading the retired engine", () => {
+  const {assist:a, state} = harness();
+  const commands = [], configs = [];
+  Object.assign(a.host, {
+    setBattleMode:m=>commands.push(m), configure:c=>configs.push(c),
+    details:()=>({pets:{pets:[{rideLocked:true}]}}), petState:(slot,m)=>commands.push([slot,m]),
+    controlTask:c=>commands.push(c.action), stopStay:()=>commands.push("stopStay"),
+  });
+  a.character("手动");
+  Object.assign(a.policy,{recovery:true,autoChallenge:true,autoFlee:true,petSwap:true,
+    watch:{enabled:true},pauseEncounterHP:50,healHP:46});
+  a.careSession = {enabled:{release:true,discard:true}};
+  a.teamSession = {permit:{type:"parcel"}};
+  a.stwHunt = {names:["乌力"]};
+  a.timedItems.exp.enabled = true;
+  a.serverTask = {id:"task",state:"running"};
+  state.battle = {};
+  a.allManual();
+  assert.deepEqual(commands,[]);
+  state.battle = null;
+  a.allManual();
+  assert.deepEqual(commands,["manual","stop","stopStay",[0,"unlockRide"]]);
+  const p = configs.at(-1);
+  assert.deepEqual([p.hunt,p.healHP,p.petHP,p.medicine,p.spirits,p.petSwap,p.pauseEncounterHP],["",0,0,false,false,false,0]);
+  assert.equal(a.policy.healHP,46);
+  assert.equal(a.policy.watch.enabled,false);
+  assert.ok(!a.careSession && !a.teamSession && !a.timedItems.exp.enabled && !a.stwHunt);
+  assert.ok(!a.battleOptions({wild:true}).flee && !a.battleOptions({event:true}).train);
+  assert.ok(a.battleOptions({wild:true}).stw);
 });

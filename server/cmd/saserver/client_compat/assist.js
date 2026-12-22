@@ -52,7 +52,8 @@ export function matchesSupply(choice, query) {
 // Older clients read this same record. Leave restricted channels off
 // for them and restore their opt-in only on clients that enforce filters.
 export function storedRecoveryPolicy(policy) {
-  const saved = { ...policy, stwField: true };
+  const saved = { ...policy };
+  if (Object.hasOwn(policy, "stwField")) saved.stwField = true;
   if (policy.stw) {
     saved.stw = {...policy.stw, enabled:true};
     saved.stwVersion = 3;
@@ -2190,7 +2191,15 @@ export class FieldAssist {
       pages.get(id).button.hidden = true;
       element("option", label, this.settingsMore, {value:id});
     }
-    this.settingsMore.onchange = () => this.selectSettingsPage(this.settingsMore.value || "stw");
+    element("option", "全部转手动", this.settingsMore, {value:"manual"});
+    this.settingsMore.onchange = () => {
+      if (this.settingsMore.value !== "manual") return this.selectSettingsPage(this.settingsMore.value || "stw");
+      this.settingsMore.value = this.settingsPages.get(this.settingsPage).button.hidden ? this.settingsPage : "";
+      if (this.host.state().battle || this.host.guardConnection && !this.host.guardConnection())
+        return alert("请在战斗结束、回到地图且连接正常时切换。");
+      if (confirm("全部转手动？停止任务、招募、遇敌与自动战斗，关闭自动恢复、换宠、骑宠锁定和本次自动操作。保留出招方案与数值。已发出的操作无法撤回。"))
+        this.allManual();
+    };
     this.settingsPages = pages;
     this.settingsTitle = heading.querySelector?.("strong");
     this.mountRecoveryChoices(pages.get("supplies").section);
@@ -2461,6 +2470,39 @@ export class FieldAssist {
     if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(storedRecoveryPolicy(this.policy))); } catch { /* optional persistence */ }
     this.syncPolicy();
     this.syncView();
+  }
+
+  // One-way stop, not an engine selector. Reopening a window grants nothing.
+  allManual() {
+    if (!this.key || this.host.state().battle || this.host.guardConnection && !this.host.guardConnection()) return;
+    this.host.setBattleMode("manual");
+    if (this.settings?.open) this.settings.close();
+    if (this.guardEnabled) this.guardEnabled.checked = false;
+    this.finishGuard("guard-cancel");
+    this.cancelTargetCheck();
+    this.pendingParts = this.planPreview = this.returningFor = this.checkpointQuote = null;
+    if (this.serverTask) this.host.controlTask({action:"stop"});
+    if (this.recruitCancel && !this.recruitCancel.hidden) this.host.recruitParty?.({action:"cancel"});
+    this.nativePatrol = false;
+    this.host.takeMovement();
+    this.host.stopStay?.();
+    for (const pet of this.host.details?.()?.pets?.pets ?? [])
+      if (pet.rideLocked) this.host.petState?.(pet.slot ?? 0, "unlockRide");
+    this.drops = this.useChooser = this.pendingTimed = this.stwScene = this.stwActivePlan = null;
+    this.pendingEquip = [];
+    this.batchDrop = this.careHold = false;
+    this.timedItems = { exp:{}, water:{} };
+    this.stwHunt = this.stwHuntDraft = null;
+    this.endBattleSwap();
+    stwCareReset(this);
+    stwTeamReset(this);
+    stwWatchReset(this);
+    clearStwAdvice(this);
+    if (this.policy.watch) this.policy.watch.enabled = false;
+    Object.assign(this.policy, {recovery:false, autoFlee:false, autoChallenge:false,
+      petSwap:false, protectPoint:false, reduce:false, pauseEncounterHP:0});
+    this.finish(this.serverTask ? "已转手动，等待任务停止回执" : "已转手动");
+    this.savePolicy();
   }
 
   nativeHunt(enabled) {
@@ -4748,7 +4790,7 @@ export class FieldAssist {
   // Normal and quick battles share the same planner. Keep the latest
   // reason local and out of the playback queue, even with replay off.
   reportTacticFallback(reasons) {
-    const reason = reasons.length ? reasons.join("、") + (reasons.some(r => r.includes(" → ")) ? "" : "，已改用智能判断") : "";
+    const reason = reasons.length ? reasons.join("、") + (reasons.some(r => r.includes(" → ")) ? "" : "，已跳过指定动作") : "";
     if (this.tacticNotice) this.tacticNotice.textContent = reason;
     if (this.combat && reason) this.combat.fallback = reason;
   }

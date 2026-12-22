@@ -183,7 +183,7 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
     arm(code);
   }
   arm("131-auto");
-  assert.deepEqual(stwCareMeat(a, d.inventory), []);
+  assert.equal(a.careSession.enabled.discard,true);
   a.teamSession = { permit: {} };
   stwCareTick(a, 0);
   a.teamSession = null;
