@@ -145,7 +145,7 @@ export function syncStwAdvice(assist) {
   v.apply.textContent = offer ? "确认调整到 " + offer.to + "%" : "确认调整";
   v.undo.disabled = !s.undo || !!assist.stwTemporary;
   v.summary.textContent = [s.notice, assist.stwTemporary ? "任务临时方案期间不调参。" :
-    !eligible ? "仅适用于已开启 STW 和物品补血、人物血线 1–75%、勾选自己且未选队友、我方任意或固定位置的配置。" :
+    !eligible ? "仅适用于已开启物品补血、人物血线 1–75%、勾选自己且未选队友、我方任意或固定位置的配置。" :
     offer ? "最近两场均战败，建议人物物品补血线从 " + offer.from + "% 提至 " + offer.to + "%。" :
     s.loss ? "上场战败，等待下一场结算。" : "等待同一配置连续两场战败。",
     s.armed ? "已授权一次，仅统计授权后新开的战斗。" : ""].filter(Boolean).join("\n");

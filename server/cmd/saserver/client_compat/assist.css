@@ -397,21 +397,27 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist .sa-assist-supplies { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .sa-assist .sa-assist-supplies :is(input, select) { min-width: 0; width: 100%; }
 .sa-assist-supplies small:empty { display: none; }
+/* #129, 426 x 144 DLU at 9pt. Tabs sit along the top of the sheet. */
 .sa-assist-settings .sa-assist-tabs {
-  /* Five short tabs, then two rows of four full action names. */
-  grid-template-columns: repeat(20, minmax(0, 1fr));
-  gap: 2px 0;
-  padding-inline: 2px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:0;
+  padding:3px 1px 0;
+  border-bottom:1px solid white;
 }
 .sa-assist .sa-assist-settings .sa-assist-tabs button:not(.sa-assist-pet-state) {
-  grid-column: span 5;
-  padding-inline: 1px;
-  font-size: var(--stw-caption, 12px);
-  white-space: nowrap;
+  flex:none;
+  padding-inline:7px;
+  font-size:inherit;
+  white-space:nowrap;
 }
-.sa-assist .sa-assist-settings .sa-assist-tabs button:nth-child(-n+5):not(.sa-assist-pet-state) { grid-column: span 4; }
-.sa-assist .sa-assist-settings .sa-assist-tabs button:first-child:not(.sa-assist-pet-state) { grid-column: span 3; }
-.sa-assist .sa-assist-settings .sa-assist-tabs button:nth-child(2):not(.sa-assist-pet-state) { grid-column: span 5; }
+.sa-assist .sa-assist-settings .sa-assist-tabs button[aria-pressed=true]:not(.sa-assist-pet-state) {
+  background:var(--assist-surface);
+  border-color:white #444 var(--assist-surface) white;
+  box-shadow:inset -1px 0 #888;
+  transform:translateY(-1px);
+}
+.sa-assist-settings .sa-assist-tabs select { margin-left:auto; }
 .sa-assist-settings .sa-assist-page[aria-label="显示"] { min-height: 44px; }
 
 .sa-game-guide { min-width: 0; overflow-wrap: anywhere; }
@@ -710,13 +716,104 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-stw-shortcuts button:not(.sa-assist-pet-state) {
     min-height:24px;
   }
-  .sa-assist .sa-assist-settings[data-category=stw] {
-    width:min(96vw,860px); left:max(2vw, var(--assist-left) + var(--assist-dock-width) - min(96vw,860px));
-    font-size:13px;
+  .sa-assist .sa-assist-settings {
+    --settings-width:min(100vw,690px);
+    --stw-font:12px;
+    height:auto;
+    max-height:var(--assist-dock-height);
   }
 }
 @media (orientation:landscape) and (min-width:730px) {
   .sa-assist-settings .sa-stw-actions-pair { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sa-assist-settings .sa-stw-actions-pair .sa-stw-tactic { grid-template-columns: minmax(0,3fr) minmax(0,2fr); }
   .sa-assist-settings .sa-stw-actions-pair .sa-stw-tactic .sa-assist-checks { grid-column:2; }
+}
+
+/* STW 1.13 #130 uses a full-width player strip, two pet actions side by
+   side, then HP / resurrection / timing. Hidden labels remain on inputs. */
+.sa-assist .sa-assist-settings .sa-assist-settings-body { padding:1px 3px 3px; }
+.sa-assist .sa-assist-settings .stw-sheet { min-width:0; line-height:1.2; }
+.sa-assist .sa-assist-settings .stw-sheet :is(input:not([type=checkbox]),select,button):not(.sa-assist-pet-state) {
+  min-height:20px; height:20px; padding:0 2px;
+}
+.sa-assist .sa-assist-settings .stw-sheet :is(select,input:not([type=checkbox])) { width:100%; }
+.sa-assist .sa-assist-settings .stw-sheet fieldset { padding:0 4px 3px; gap:2px; min-width:0; }
+.stw-sheet :is(label:not(.sa-assist-check), .stw-inline, .stw-mp) {
+  display:flex; align-items:center; gap:3px; min-width:0; white-space:nowrap;
+}
+.stw-sheet .stw-inline { justify-content:space-between; }
+.stw-sheet label:not(.sa-assist-check) { display:flex; }
+.stw-sheet .stw-inline label:not(.sa-assist-check) { flex:1; }
+.sa-assist .sa-assist-settings .stw-sheet .sa-stw-actions-pair {
+  grid-template-columns:minmax(0,1fr); gap:0;
+}
+.stw-sheet .sa-assist-page { gap:2px; }
+.stw-sheet .stw-pet-rows > div { grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px 10px; }
+.stw-sheet .sa-assist-page > small { grid-column:1/-1; }
+.stw-sheet .sa-assist-page > small:only-of-type { display:none; }
+.sa-assist .sa-assist-settings .stw-sheet fieldset.sa-stw-tactic {
+  grid-template-columns:1.4fr 1fr 40px 1fr 1fr;
+  border:0; padding:0; gap:2px 5px; align-items:center;
+}
+.sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows fieldset.sa-stw-tactic {
+  grid-template-columns:1.45fr 1fr 1.25fr;
+}
+.stw-sheet .sa-stw-tactic legend { display:none; }
+.stw-sheet .sa-stw-tactic output { grid-column:1/3; order:1; }
+.sa-assist-settings .stw-sheet .sa-stw-tactic .sa-assist-checks { grid-column:3/-1; order:2; }
+.stw-sheet .sa-assist-checks:not(:has(button:enabled)) { display:none; }
+.stw-lower {
+  display:grid; gap:1px; min-width:0;
+  grid-template-columns:minmax(0,54fr) minmax(0,24fr) minmax(0,22fr);
+}
+.stw-lower > fieldset:first-child { grid-row:span 2; }
+.stw-lower > fieldset { align-content:start; }
+.stw-health-row { display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr) 38px 63px 63px; gap:3px; }
+.stw-mp { grid-column:2/4; padding:1px 4px; }
+.stw-sheet-footer { margin:2px 4px 0; }
+@media (max-width:630px) {
+  .sa-assist .sa-assist-settings .sa-assist-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr));gap:1px; }
+  .sa-assist .sa-assist-settings .sa-assist-tabs select { grid-column:span 2; margin:0; }
+  .sa-assist .sa-assist-settings .sa-assist-tabs button:not(.sa-assist-pet-state) { padding-inline:0; }
+  .sa-assist .sa-assist-settings .stw-sheet fieldset.sa-stw-tactic { grid-template-columns:1fr 1fr 42px; }
+  .stw-sheet .stw-pet-rows > div { grid-template-columns:minmax(0,1fr); }
+  .stw-lower { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stw-lower > fieldset:first-child, .stw-mp { grid-column:1/-1; }
+  .stw-health-row { grid-template-columns:auto minmax(0,1fr) 38px minmax(0,61px) minmax(0,61px); }
+  .sa-assist .sa-assist-settings .stw-sheet :is(input:not([type=checkbox]),select,button):not(.sa-assist-pet-state) { min-height:27px; }
+  .sa-assist .sa-assist-settings { --stw-font:12px; }
+}
+
+.sa-assist .sa-assist-settings[open] { display:flex; flex-direction:column; overflow:hidden; }
+.sa-assist-settings > :is(.sa-assist-heading,nav) { flex:none; }
+.sa-assist-settings > .sa-assist-settings-body { overflow:auto; overscroll-behavior:contain; }
+.stw-catch, .stw-catch-options, .stw-catch-list, .stw-hunt-buttons {
+  display:grid; gap:3px; align-content:start; min-width:0;
+}
+.stw-hunt-buttons { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.stw-catch-options label:not(.sa-assist-check), .stw-catch-list .sa-stw-grid label {
+  display:flex; align-items:center; gap:4px; white-space:nowrap;
+}
+.stw-catch-options :is(input:not([type=checkbox]),select), .stw-catch-list input[type=number] { width:100%; }
+.stw-catch-list textarea { resize:vertical; }
+.sa-assist-settings [aria-label="捕捉宠物"] details small { display:block; }
+.sa-assist-settings [aria-label="捕捉宠物"] summary { cursor:pointer; }
+.sa-assist .sa-assist-settings input[type=checkbox]:not(.sa-assist-pet-state) {
+  appearance:none; border-radius:0; margin-right:2px;
+}
+.sa-assist .sa-assist-settings input[type=checkbox]:checked::after {
+  content:""; display:block; width:4px; height:8px; margin:0 0 0 4px;
+  border:solid #101010; border-width:0 2px 2px 0; transform:rotate(43deg);
+}
+@media (forced-colors:active) {
+  .sa-assist .sa-assist-settings input[type=checkbox]:not(.sa-assist-pet-state) { appearance:auto; }
+}
+@media (min-width:631px) {
+  .stw-catch { grid-template-columns:minmax(0,44fr) minmax(0,56fr); gap:10px; }
+  .sa-assist-settings :is(.sa-assist-recovery,[aria-label="异常处理"]) {
+    grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:3px 8px;
+  }
+  .sa-assist-settings .sa-assist-recovery > small { grid-column:1/-1; }
+  .sa-assist-settings [aria-label="异常处理"] > fieldset:first-child { grid-column:2; }
+  .sa-assist-settings [aria-label="异常处理"] > fieldset:nth-child(2) { grid-row:1; }
 }

@@ -53,7 +53,11 @@ export function matchesSupply(choice, query) {
 // for them and restore their opt-in only on clients that enforce filters.
 export function storedRecoveryPolicy(policy) {
   const saved = { ...policy };
-  if (policy.stw) saved.stwVersion = 2;
+  if (Object.hasOwn(policy, "stwField")) saved.stwField = true;
+  if (policy.stw) {
+    saved.stw = {...policy.stw, enabled:true};
+    saved.stwVersion = 3;
+  }
   saved.cappedMedicine = !!(policy.medicine && policy.limitMedicineHP);
   saved.limitedMedicine = !!(policy.medicine && !saved.cappedMedicine && (policy.fieldHPKey || policy.fieldMPKey));
   saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
@@ -73,7 +77,7 @@ export function restoreRecoveryPolicy(saved) {
   return saved;
 }
 
-const defaultPolicy = { stwField: false, stwMP: 30, reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
+const defaultPolicy = { stwField: true, stwMP: 30, reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
   limitMedicineHP: false, medicineHP: 40, petMedicineHP: 40, healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
@@ -1624,6 +1628,15 @@ export class FieldAssist {
       ["right", "战斗与控制", [["report", "战况", 1444], ["secondary", "副控", 1445], ["general", "主控", 1446]]],
     ]) {
       const nav = element("nav", "", tabs, { class: "sa-assist-tabs", "aria-label": label, "data-side": side });
+      // Short landscape: touch adjustment can land on the navigation
+      // strip's padding instead of the tab directly above/below it.
+      nav.onclick = event => {
+        if (event.target !== nav) return;
+        for (const button of nav.children) {
+          const rect = button.getBoundingClientRect();
+          if (event.clientX >= rect.left && event.clientX < rect.right) return button.click();
+        }
+      };
       const pane = element("div", "", body, { class: "sa-assist-body", "data-side": side });
       for (const [id, title, code] of entries) {
         const section = element("section", "", pane, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
@@ -1708,8 +1721,10 @@ export class FieldAssist {
     this.mountStwTools();
     general.append(shortcuts);
     const route = this.routeFields = this.pages.get("script").section;
+    this.execution = element("output", "", route, { class: "sa-assist-catalog-details", role: "status" });
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
+
     const consent = element("label", "守桥接管 · 等待 30 秒后自动挑战", picker, { class: "sa-assist-check" });
     this.guardEnabled = element("input", "", consent, { type: "checkbox", autocomplete: "off" });
     this.guardEnabled.onchange = cancelGuard;
@@ -1754,10 +1769,16 @@ export class FieldAssist {
     this.showUnavailable = element("input", "", filter, { type: "checkbox" });
     this.catalogCount = element("span", "", browse, { role: "status" });
     this.catalogSelect = element("select", "", picker, { size: "4", "aria-label": "脚本搜索结果" });
+    const inspect = element("div", "", picker, { class: "sa-assist-catalog-details" });
+    this.inspectButton = element("button", "只检查条件", inspect, { type: "button" });
+    this.inspectButton.onclick = () => this.inspectSelection();
+    this.inspection = element("output", "", inspect, { role: "status" });
     this.showUnavailable.checked = true;
     this.showUnavailable.onchange = () => this.renderCatalog();
     this.catalogSearch.oninput = () => {
       this.taskPicker.value = "";
+      if (this.catalogSearch.value.trim()) this.catalogID = null;
+      this.cancelTargetCheck();
       this.renderCatalog();
     };
     this.catalogFolder.onchange = () => {
@@ -2164,12 +2185,30 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["watch", "异常处理"], ["care", "背包宠物"], ["team", "队伍邮件"]]) {
+    const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"], ["watch","异常处理"],
+      ["team","队伍邮件"], ["care","背包宠物"]];
+    const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"]];
+    for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
       button.onclick = () => this.selectSettingsPage(id);
     }
+    this.settingsMore = element("select", "", tabs, {"aria-label":"更多设置"});
+    element("option", "更多", this.settingsMore, {value:""});
+    for (const [id,label] of extra) {
+      pages.get(id).button.hidden = true;
+      element("option", label, this.settingsMore, {value:id});
+    }
+    element("option", "全部转手动", this.settingsMore, {value:"manual"});
+    this.settingsMore.onchange = () => {
+      if (this.settingsMore.value !== "manual") return this.selectSettingsPage(this.settingsMore.value || "stw");
+      this.settingsMore.value = this.settingsPages.get(this.settingsPage).button.hidden ? this.settingsPage : "";
+      if (this.host.state().battle || this.host.guardConnection && !this.host.guardConnection())
+        return alert("请在战斗结束、回到地图且连接正常时切换。");
+      if (confirm("全部转手动？停止任务、招募、遇敌与自动战斗，关闭自动恢复、换宠、骑宠锁定和本次自动操作。关闭减少野怪，恢复正常遇敌，暂停遇敌线归零。保留出招方案和补血线。已发出的操作无法撤回。"))
+        this.allManual();
+    };
     this.settingsPages = pages;
     this.settingsTitle = heading.querySelector?.("strong");
     this.mountRecoveryChoices(pages.get("supplies").section);
@@ -2193,13 +2232,13 @@ export class FieldAssist {
       policyFields.set(input, key);
     };
     for (const [id, fields] of [
-      ["recovery", [["stwField", "STW 战外恢复 · 先药后精灵"], ["stwMP", "气力低于此点数时用药", "number", 100],
+      ["recovery", [["stwMP", "气力低于此点数时用药", "number", 100],
         ["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
         ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠体力低于 (%)", "number"],
         ["separateRideHP", "骑宠单独设置（关时跟随战宠）"], ["rideHP", "骑宠体力低于 (%)", "number"],
         ["limitMedicineHP", "补血药只在重伤时用（不限制精灵和纯回气药）"],
         ["medicineHP", "人物用药须低于 (%)", "number"], ["petMedicineHP", "战宠和骑宠用药须低于 (%)", "number"],
-        ["keepMP", "保留气力及用药回气线 (%)", "number"],
+        ["keepMP", "施法保留气力 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
       ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
@@ -2218,7 +2257,7 @@ export class FieldAssist {
         dialog.close();
       }
     });
-    dialog.addEventListener("close", () => { this.syncCapture?.(); this.syncClassic?.(); });
+    dialog.addEventListener("close", () => { this.syncClassic?.(); });
     this.policyFields = policyFields;
   }
 
@@ -2283,22 +2322,19 @@ export class FieldAssist {
     if (!this.recoveryHint) return;
     const p = this.policy;
     for (const [input, key] of this.policyFields) {
-      if (key === "stwMP") input.disabled = !p.stwField;
-      if (key === "keepMP") input.parentElement?.firstChild && (input.parentElement.firstChild.textContent = p.stwField ? "施法保留气力 (%)" : "保留气力及用药回气线 (%)");
       if (key === "medicineHP" || key === "petMedicineHP") input.disabled = !p.limitMedicineHP;
       if (key !== "rideHP") continue;
       input.disabled = !p.separateRideHP;
       if (input.disabled || input !== document.activeElement) input.value = p.separateRideHP ? p.rideHP : p.petHP;
     }
-    const order = p.spirits && p.medicine ? (p.stwField ? "先用药，再尝试精灵" : "先用合适的精灵，再尝试用药") :
+    const order = p.spirits && p.medicine ? "先用药，再尝试精灵" :
       p.spirits ? "只用精灵" : p.medicine ? "只用道具" : "未启用精灵或道具";
     const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「常用」开启",
-      p.stwField ? `人物 → 战宠 → 骑宠，达到或低于血线时${order}` : `战宠 → 骑宠 → 人物，${order}`];
+      `人物 → 战宠 → 骑宠，达到或低于血线时${order}`];
     if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补仅按补血设置使用，暂停练级也不越线`);
     if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
     if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
-    if (p.stwField && p.medicine && p.stwMP > 0) notes.push(`优先补气，低于 ${p.stwMP} 点时用药`);
-    if (!p.stwField && p.medicine && p.keepMP > 0) notes.push(`气力低于 ${p.keepMP}% 时尝试用药回气`);
+    if (p.medicine && p.stwMP > 0) notes.push(`优先补气，低于 ${p.stwMP} 点时用药`);
     if (p.pauseEncounterHP > 0) notes.push(`练级按遇敌暂停和恢复线停走，暂停时补血线至少为 ${p.resumeEncounterHP}%`);
     const text = notes.join("。") + "。";
     if (this.recoveryHint.textContent !== text) this.recoveryHint.textContent = text;
@@ -2320,67 +2356,39 @@ export class FieldAssist {
       else input.value = this.policy[key];
     }
     this.updateRecoveryHint();
-    this.selectSettingsPage(this.settingsPage ?? "battle");
+    this.selectSettingsPage(this.settingsPage ?? "stw");
     if (!this.settings.open) this.settings.showModal();
+    // While the dialog was closed, the scroll container had no layout box.
+    const body = this.settings.querySelector?.(".sa-assist-settings-body");
+    if (body) body.scrollTop = 0;
   }
 
   selectSettingsPage(id) {
     this.settingsPage = id;
     this.settings.dataset.category = id;
-    if (this.settingsTitle) this.settingsTitle.textContent = id === "stw" ? "战斗设置" : "辅助设置";
+    if (this.settingsTitle) this.settingsTitle.textContent = "战斗设置";
+    this.settingsMore.value = this.settingsPages.get(id).button.hidden ? id : "";
+    const body = this.settings.querySelector?.(".sa-assist-settings-body");
+    if (body) body.scrollTop = 0;
     for (const [key, { button, section }] of this.settingsPages) {
       button.setAttribute("aria-pressed", String(key === id));
       section.hidden = key !== id;
+      if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
     }
     if (id === "supplies") this.refreshRecoveryChoices();
-    if (id === "battle") this.renderBattleSettings();
     if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
     if (id === "advice") renderStwAdvice(this.settingsPages.get(id).section, this);
-    if (id === "stw") renderStwSettings(this.settingsPages.get("stw").section, this);
-    if (id === "player" || id === "pet") this.renderTactics(id === "pet");
-  }
-
-  renderBattleSettings() {
-    const page = this.settingsPages.get("battle").section;
-    page.replaceChildren();
-    const stw = this.policy.stw?.enabled;
-    const plan = stwTaskPlan(this);
-    if (plan) element("small", "任务临时使用「" + plan.name + "」。此处为个人设置，修改出招后改用个人设置。", page);
-    element("small", stw ? "STW 已开启，普通与快速战斗用同一套规则。补血、补气和目标请在「STW 规则」设置。" :
-      "当前使用原有自动战斗。可在「STW 规则」切换为按固定顺序出招。", page);
-    const hp = element("input", "", element("label", "战斗中补血阈值 (%)", page), { type: "number", min: "0", max: "100", step: "5" });
-    hp.value = this.tactics.healAt;
-    hp.disabled = !!stw;
-    if (hp.parentElement) hp.parentElement.hidden = !!stw;
-    hp.onchange = () => {
-      this.tactics.healAt = Math.max(0, Math.min(100, Math.round((Number(hp.value) || 0) / 5) * 5));
-      hp.value = this.tactics.healAt;
-      this.host.saveTactics(this.tactics);
-    };
-    for (const [key, label] of [["escape", "打不过就撤退"], ["capture", "自动捕捉 1 级野怪"], ["meat", "战斗结束自动丢肉"]]) {
-      if (!stw || key !== "escape") this.tacticToggle(page, label, key);
+    if (id === "stw" || id === "detail") renderStwSettings(this.settingsPages.get(id).section, this);
+    if (id === "hunt") {
+      const page = this.settingsPages.get(id).section, key = this.key;
+      page.replaceChildren();
+      const marker = element("div", "", page);
+      stwHuntSettings(marker, this, () => this.settings.open && !page.hidden && page.contains(marker) && this.key === key);
     }
-    const reset = element("button", "恢复战斗预设", page, { type: "button" });
-    reset.onclick = () => {
-      this.bypassStwPlan();
-      this.tactics = this.host.defaultTactics();
-      this.host.saveTactics(this.tactics);
-      this.renderBattleSettings();
-      page.querySelector("button").focus();
-    };
-  }
-
-  tacticToggle(page, label, key) {
-    const row = element("label", label, page, { class: "sa-assist-check" });
-    const input = element("input", "", row, { type: "checkbox" });
-    input.checked = this.tactics[key];
-    input.onchange = () => {
-      this.tactics[key] = input.checked;
-      this.host.saveTactics(this.tactics);
-    };
+    if (id === "player" || id === "pet") this.renderTactics(id === "pet");
   }
 
   renderTactics(pet, page = this.settingsPages.get(pet ? "pet" : "player").section) {
@@ -2388,12 +2396,10 @@ export class FieldAssist {
     const choices = this.host.actionChoices(pet);
     const character = this.key;
     const who = pet ? "战宠" : "人物";
-    const stw = this.policy.stw?.enabled;
     const plan = stwTaskPlan(this);
     if (plan) element("small", "任务临时使用「" + plan.name + "」。此处为个人设置，修改出招后改用个人设置。", page);
-    element("small", stw ? pet ? "先检查指定补血技和抓宠，未命中再检查首动、一般行动和技能槽 0。" :
-      "首动未命中，继续检查补气、复活、补血、抓宠和一般行动。次轮不补做首动。" :
-      "每项单独确认。招式不可用时改用原有智能判断。", page);
+    element("small", pet ? "先检查指定补血技和抓宠，未命中再检查首动、一般行动和技能槽 0。" :
+      "首动未命中，继续检查补气、复活、补血、抓宠和一般行动。次轮不补做首动。", page);
     if (pet && choices.length === 1) element("small", "设定出战宠物后可选它的技能。", page);
     for (const [key, label] of [[pet ? "petFirst" : "first", "首回合"], [pet ? "petThen" : "then", "后续回合"]]) {
       const group = element("fieldset", "", page, { class: "sa-stw-tactic", "data-action": key });
@@ -2405,7 +2411,7 @@ export class FieldAssist {
       const apply = element("button", "确定", buttons, { type: "button", "data-stw": "151-1" });
       const cancel = element("button", "取消", buttons, { type: "button", "data-stw": "151-2" });
       const same = (a, b) => a.kind === b.kind && a.name === b.name;
-      choices.forEach(({ label }, i) => element("option", stw && choices[i].kind === "auto" ? "跳过此项" : label, action, { value: String(i) }));
+      choices.forEach(({ label }, i) => element("option", choices[i].kind === "auto" ? "跳过此项" : label, action, { value: String(i) }));
       // Each action owns its draft. A missing spell or pet skill is never
       // silently replaced by the first entry in a new list.
       const saved = this.tactics[key];
@@ -2456,7 +2462,6 @@ export class FieldAssist {
         action.focus();
       };
     }
-    if (!pet && !stw) this.tacticToggle(page, "允许用精灵进攻", "magic");
   }
 
   get stwTemporary() { return !!stwTaskPlan(this); }
@@ -2474,6 +2479,46 @@ export class FieldAssist {
     if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(storedRecoveryPolicy(this.policy))); } catch { /* optional persistence */ }
     this.syncPolicy();
     this.syncView();
+  }
+
+  // One-way stop, not an engine selector. Reopening a window grants nothing.
+  allManual() {
+    if (!this.key || this.host.state().battle || this.host.guardConnection && !this.host.guardConnection()) return;
+    if (this.settings?.open) this.settings.close();
+    if (this.guardEnabled) this.guardEnabled.checked = false;
+    this.cancelTargetCheck();
+    this.pendingParts = this.planPreview = this.returningFor = this.checkpointQuote = null;
+    this.nativePatrol = false;
+    this.drops = this.useChooser = this.pendingTimed = this.stwScene = this.stwActivePlan = null;
+    this.pendingEquip = [];
+    this.batchDrop = this.careHold = false;
+    this.timedItems = { exp:{}, water:{} };
+    this.stwHunt = this.stwHuntDraft = null;
+    this.endBattleSwap();
+    stwCareReset(this);
+    stwTeamReset(this);
+    stwWatchReset(this);
+    clearStwAdvice(this);
+    if (this.policy.watch) this.policy.watch.enabled = false;
+    Object.assign(this.policy, {recovery:false, autoFlee:false, autoChallenge:false,
+      petSwap:false, protectPoint:false, reduce:false, pauseEncounterHP:0});
+    try {
+      this.host.setBattleMode("manual");
+      this.host.takeMovement();
+      this.finishGuard("guard-cancel");
+      if (this.serverTask) this.host.controlTask({action:"stop"});
+      if (this.recruitCancel && !this.recruitCancel.hidden) this.host.recruitParty?.({action:"cancel"});
+      this.host.stopStay?.();
+      for (const pet of this.host.details?.()?.pets?.pets ?? [])
+        if (pet.rideLocked) this.host.petState?.(pet.slot ?? 0, "unlockRide");
+      this.finish(this.serverTask ? "已转手动，等待任务停止回执" : "已转手动");
+    } catch {
+      this.clearTarget();
+      this.run = null;
+      this.show("操作未全部确认，请核对战斗和脚本状态");
+    } finally {
+      this.savePolicy();
+    }
   }
 
   nativeHunt(enabled) {
@@ -2494,7 +2539,9 @@ export class FieldAssist {
     if (!this.key) return;
     const p = stwEffectiveRecovery(this), run = this.run;
     const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
-    const hunt = run && !run.readyAt && !run.paused && !this.careHold && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
+    const screening = run?.mode === "train" && (stwScreening(this) ||
+      this.stwHunt?.stopFull && this.host.state().slots === false);
+    const hunt = run && !run.readyAt && !run.paused && !this.careHold && !screening && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
     // A server predating restricted supplies must not interpret a
     // restricted selection as permission to use any medicine or spirit.
@@ -2503,7 +2550,7 @@ export class FieldAssist {
     const restrictSpirit = p.recovery && p.spirits && p.fieldSpiritKey;
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
       ...(p.recovery && p.separateRideHP ? { separateRideHP: true, rideHP: p.rideHP } : {}),
-      ...(p.recovery && p.stwField ? { stwField: true, stwMP: p.stwMP } : {}),
+      ...(p.recovery ? { stwField: true, stwMP: p.stwMP } : {}),
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
       medicine: p.recovery && p.medicine && !restrictMedicine && !capped, spirits: p.recovery && p.spirits && !restrictSpirit,
       ...(capped ? { limitMedicineHP: true, medicineHP: p.medicineHP, petMedicineHP: p.petMedicineHP,
@@ -2536,7 +2583,7 @@ export class FieldAssist {
     this.cancelPoint();
     this.panel.hidden = !open;
     this.placeBattleLog?.();
-    if (open) { this.syncCapture?.(); this.syncView(); this.questProgressChanged(); }
+    if (open) { this.syncView(); this.questProgressChanged(); }
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 
@@ -2598,6 +2645,18 @@ export class FieldAssist {
   submitNative(chosen) {
     if (chosen.reason || chosen.fillItems?.length || confirmsMaterials(chosen) || gardenLinks.has(chosen.id)) return this.checkTarget(chosen);
     return this.startNative(chosen);
+  }
+
+  inspectSelection() {
+    const chosen = this.catalog?.find(e => e.id === this.catalogID);
+    if (!chosen || this.run || this.serverTask || this.page !== "script" || this.panel.hidden ||
+        this.catalogSelect.value !== chosen.id || this.gameGuide?.panel.open || !this.host.requestCatalog) return;
+    // Replace even a pending launch check with a fresh read-only request.
+    this.cancelTargetCheck();
+    this.inspection.textContent = "";
+    this.beginPreparation(chosen.id, "只检查条件，未启动…");
+    this.checkingTarget.inspect = true;
+    this.host.requestCatalog(this.checkingTarget.checkSeq);
   }
 
   checkTarget(chosen) {
@@ -2767,9 +2826,14 @@ export class FieldAssist {
   // order runs, then the task continues.
   fillPausedTask() {
     const task = this.serverTask;
-    const order = task?.state === "paused" ? scriptGapView(task).fill : null;
+    if (!task || this.run || task === this.fillPending) return null;
+    const order = task.state === "paused" ? scriptGapView(task).fill : null;
     if (!order || !confirm(preparationText(task) + "\n\n" + fillPrompt(order, `继续「${task.title}」`))) return null;
+    if (task !== this.serverTask || this.run || task.state !== "paused") return null;
     const command = { action: "fill", fillItems: order.items, fillGold: order.gold };
+    this.fillPending = task;
+    this.fillDeadline = performance.now() + 8000;
+    if (this.fillButton) this.render();
     this.host.controlTask(command);
     return command;
   }
@@ -2946,7 +3010,7 @@ export class FieldAssist {
     for (const group of groups) element("option", group, this.catalogCategory, { value: group });
     this.catalogCategory.value = groups.includes(category) ? category : "";
     this.updateFolders();
-    this.renderCatalog(this.catalogID === undefined && entries.length > 0);
+    this.renderCatalog();
     this.expirePreparation(true);
     const checking = this.checkingTarget;
     if (!checking) return;
@@ -2957,6 +3021,12 @@ export class FieldAssist {
     this.checkingTarget = null;
     if (this.message.textContent === checking.message) this.message.textContent = "";
     const target = entries.find((e) => e.id === checking.id);
+    if (checkSeq && selected && target && checking.inspect) {
+      const bill = target.fillItems?.length ? target.fillGold : target.goldBudget;
+      this.inspection.textContent = [preparationText(target), scriptAvailability(target).label,
+        bill > 0 && "上限 " + bill + " 石币", "未启动"].filter(Boolean).join(" · ");
+      return;
+    }
     if (checkSeq && selected && target?.native) this.prepareTarget(target);
   }
 
@@ -3000,7 +3070,7 @@ export class FieldAssist {
     this.catalogFolder.disabled = sections.size < 2;
   }
 
-  renderCatalog(firstLoad = false) {
+  renderCatalog() {
     const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
     this.taskHint.hidden = !group;
     this.taskHint.textContent = group ? group.hint || (group.target ? "查看准备条件后再运行。" : "按当前进度选择一段，完成后停止。") : "";
@@ -3053,10 +3123,8 @@ export class FieldAssist {
     if (journeys.has(group?.handoff) && !["可选带路", "另选"].includes(group.choices.get(this.catalogID))) {
       this.catalogID = entries.some(e => e.id === group.target) ? group.target : null;
     }
-    // On first arrival use the first visible ready script, not the server's raw order.
-    if (firstLoad) {
-      this.catalogID = entries.find(entry => !entry.reason && playerScript(entry))?.id ?? null;
-    }
+    // A refreshed or filtered catalog never arms the first available script.
+    if (this.catalogID === undefined && entries.length) this.catalogID = null;
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
     const pending = this.checkingTarget || this.preparingRoute;
@@ -3099,6 +3167,9 @@ export class FieldAssist {
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
+    if (this.inspection) this.inspection.textContent = "";
+    if (this.inspectButton) this.inspectButton.disabled = !chosen || !this.host.requestCatalog ||
+      this.catalogSelect.value !== chosen.id;
     if (this.catalogID !== null) this.sotReturnID = null;
     const origin = this.sourceOrigin();
     if (chosen) {
@@ -3116,14 +3187,13 @@ export class FieldAssist {
       }
       const maps = chosen.maps?.length ? `地图：${chosen.maps.join("、")}` : "";
       const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
-      const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
       const handoff = manualGateHint(chosen);
       if (handoff) lines.push(handoff);
       if (chosen.native && preparationHints.has(chosen.id)) lines.push(preparationHints.get(chosen.id));
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
-      if (duplicate || scriptSource(chosen.id)) element("small", chosen.id, this.catalogDetails);
+      element("small", chosen.id, this.catalogDetails);
       const related = relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue);
       if (origin) {
         // Keep any warning on a curated link, e.g. trading away a permit.
@@ -3340,6 +3410,7 @@ export class FieldAssist {
       this.render();
       return;
     }
+    this.fillPending = null;
     if (message.state === "running" && replacesCheckpoint.has(message.id) && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
@@ -4002,7 +4073,6 @@ export class FieldAssist {
     stwTeamReset(this);
     stwWatchReset(this);
     this.stwHunt = this.stwHuntDraft = null;
-    this.syncCapture?.();
     this.stwScene = this.stwActivePlan = null;
     this.endBattleSwap();
     this.swapListKey = this.swapStatus = "";
@@ -4020,7 +4090,7 @@ export class FieldAssist {
     }
     this.gameGuide?.clear();
     this.trainingID = this.trainingRecord = this.trainingSummary = "";
-    this.serverTask = null;
+    this.serverTask = this.fillPending = null;
     this.drops = null;
     this.dropStatus = "";
     this.dropSelection.clear();
@@ -4044,7 +4114,7 @@ export class FieldAssist {
     }
     this.selected = null;
     this.profile = { ...initial };
-    this.policy = { ...defaultPolicy, stwField: true };
+    this.policy = { ...defaultPolicy };
     if (this.supplySearch) this.supplySearch.value = "";
     this.nativePatrol = false;
     this.reportTacticFallback([]);
@@ -4064,16 +4134,13 @@ export class FieldAssist {
       try {
         const saved = restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`)));
         Object.assign(this.policy, saved);
-        // Preserve explicit opt-outs and never replace a damaged plan with
-        // implicit spending. Ordinary and quick auto use the same entry point.
-        const initial = !Object.hasOwn(saved, "stw") || (!saved.stwVersion && stwLegacyDefault(saved.stw));
-        if (initial) this.policy.stw = stwInitialRules(this.host.loadTactics?.());
-        // Active field recovery may spend medicine. Keep its old order,
-        // even for pre-STW saves with no explicit stwField preference.
-        if (saved.recovery && !Object.hasOwn(saved, "stwField")) this.policy.stwField = false;
-        if (!saved.stwVersion && !saved.recovery && initial) this.policy.stwField = true;
+        // Keep thresholds, actions and explicit resource restrictions. The
+        // previous selector is no longer an alternate PvE execution path.
+        if (!saved.stwVersion && stwLegacyDefault(saved.stw)) delete this.policy.stw;
         restoreStwPlans(this.policy);
-      } catch { /* fall back to defaults */ }
+      } catch { /* unavailable browser storage still uses the same engine */ }
+      this.policy.stwField = true;
+      this.policy.stw ??= stwInitialRules(this.host.loadTactics?.());
     }
     this.syncPolicy();
     this.syncForm();
@@ -4228,7 +4295,18 @@ export class FieldAssist {
     this.startButton.textContent = chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
     this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
-    this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
+    const filling = pausedFill && this.fillPending === this.serverTask;
+    this.fillButton.disabled = !!filling;
+    this.fillButton.textContent = filling ? (this.fillDeadline ? "等待补给回执" : "未收到回执，请重登核对") : pausedFill ? "补齐后继续" : "先补齐再开始";
+    if (this.execution) {
+      const task = this.serverTask, local = this.run;
+      const state = filling ? "等待补给回执" : task?.requested ? "等待启动回执" :
+        task?.state === "paused" || local?.paused ? "暂停" : "执行中";
+      this.execution.textContent = task ? [state, task.title, task.id, task.detail].filter(Boolean).join(" · ") :
+        local ? [state, local.routeID || labels[local.mode], this.status].filter(Boolean).join(" · ") :
+        selected ? "待启动 · " + scriptLabel(chosen) : "先选任务或搜索，再选一条脚本。只检查条件不会启动。";
+      this.execution.hidden = !!readingGuide;
+    }
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     if (this.goBookmark) {
       this.bookmarkSave.setAttribute("aria-label", this.selected ? "收藏当前选点" : "收藏当前位置");
@@ -4484,28 +4562,28 @@ export class FieldAssist {
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || roam && this.policy.autoFlee))));
     const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave" || task.id === "quest:yam-trip") && message.event && !message.watch && !message.pvp;
-    // Trigger intelligent play for this event only, leaving the saved
+    // Automate this required event only, leaving the saved
     // manual/quick preference and wild encounter policy unchanged.
     const guard = message.assistGuard === true && message.event && !message.watch && !message.pvp;
     const train = guard || stwChallenge(this, message) || working && message.assistTraining && (pve && message.wild || !!rock);
     const plan = message.pvp || message.watch ? null : stwTaskPlan(this);
     const stw = message.pvp || message.watch ? null : plan?.rules ?? this.policy.stw;
-    const pets = stw?.enabled && this.host.details?.()?.pets;
+    const pets = stw && this.host.details?.()?.pets;
     const stwRide = pets?.pets?.find(x => (x.slot ?? 0) === (pets.ride ?? 0));
     // These predicates may only choose a command in an existing auto turn.
     // They must never trigger auto play or interrupt a required encounter.
-    const stwRetreat = stw?.enabled && this.stwEncounter && pve && message.wild && roam && !message.noEscape &&
+    const stwRetreat = stw && this.stwEncounter && pve && message.wild && roam && !message.noEscape &&
       !message.assistTraining && !message.assistGuard && !message.assistCapture && !capture && !train ? {
         state: this.stwEncounter,
         lock: stw.lockEnabled === true ? stwRoster(stw.lockNames) : [],
         avoid: stw.fleeEnabled === true ? stwRoster(stw.fleeNames) : [],
         unmounted: stw.fleeUnmounted === true,
       } : null;
-    const timed = stw?.enabled && this.timedOptions(message);
-    const swap = stw?.enabled && this.swapRequest && {
+    const timed = stw && this.timedOptions(message);
+    const swap = stw && this.swapRequest && {
       request: this.swapRequest, reason: this.swapReason(message, pets, this.swapRequest),
     };
-    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat, timed, swap,
+    return { ...(stw ? { stw, stwRide, stwRetreat, timed, swap,
       wild: !!message.wild && !message.assistGuard && !message.assistCapture && !message.assistTraining,
       hunt: !task && (!run || run.mode === "train" && !run.paused) ? this.stwHunt : null,
       huntAttempts: this.stwHuntAttempts ?? 0 } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
@@ -4522,7 +4600,6 @@ export class FieldAssist {
     if (leftVisible(this, "script")) this.host.requestCatalog?.();
   }
 
-  afterBattleMeat(inventory) { return stwCareMeat(this, inventory); }
 
   battleStarted(message = {}, quick) {
     stwCaptureStart(this, message);
@@ -4602,7 +4679,7 @@ export class FieldAssist {
   quickHistory = [];
 
   swapReason(message, pets, request) {
-    if (!this.key || !(stwTaskPlan(this)?.rules ?? this.policy.stw)?.enabled) return "请先启用 STW 回合规则";
+    if (!this.key) return "请先进入游戏";
     if (message && (!message.wild || message.event || message.watch || message.pvp || !message.assistSwap))
       return "本场不支持换宠或任务已锁定阵容";
     if (this.run?.paused || this.serverTask && this.serverTask.state !== "running") return "任务已暂停";
@@ -4729,7 +4806,7 @@ export class FieldAssist {
   // Normal and quick battles share the same planner. Keep the latest
   // reason local and out of the playback queue, even with replay off.
   reportTacticFallback(reasons) {
-    const reason = reasons.length ? reasons.join("、") + (reasons.some(r => r.includes(" → ")) ? "" : "，已改用智能判断") : "";
+    const reason = reasons.length ? reasons.join("、") + (reasons.some(r => r.includes(" → ")) ? "" : "，已跳过指定动作") : "";
     if (this.tacticNotice) this.tacticNotice.textContent = reason;
     if (this.combat && reason) this.combat.fallback = reason;
   }
@@ -4784,6 +4861,7 @@ export class FieldAssist {
 
   reportBattleEnd(result) {
     stwCaptureEnd(this, result);
+    if (this.run?.mode === "train" && (stwScreening(this) || this.stwHunt?.stopFull)) this.syncPolicy();
     this.stwActivePlan = null;
     this.endBattleSwap();
     const c = this.combat;
@@ -4951,6 +5029,10 @@ export class FieldAssist {
   }
 
   tick(now) {
+    if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
+      this.fillDeadline = 0;
+      this.render(); // Never infer failure or auto-resubmit a paid action.
+    }
     this.expirePreparation();
     if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();
@@ -4963,7 +5045,7 @@ export class FieldAssist {
     }
     if (this.key && (this.teamSession || this.careSession)) {
       const acting = stwCareTick(this, now, !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
-      const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending));
+      const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending || stwScreening(this)));
       if (this.careHold !== hold) {
         this.careHold = hold;
         this.syncPolicy();
@@ -4977,6 +5059,7 @@ export class FieldAssist {
     const { field, battle, blocked, slots, status, manual } = this.host.state();
     if (!field?.self) return this.finish("已离开地图");
     if (manual || field.target && field.target !== this.target?.point) return this.finish("已由玩家接管");
+    if (!battle && stwFullStop(this, slots) && !stwScreening(this)) return this.finish("宠物栏已满，停止遇敌");
     if (run.mode === "capture" && run.caught && !battle) return this.finish(`已捕获 ${run.name}`);
     if (run.mode === "capture" && slots === false && !battle) return this.finish("宠物栏已满");
     if (run.mode !== "route" && (field.floor !== run.floor || run.mapSequence !== this.mapSequence)) {

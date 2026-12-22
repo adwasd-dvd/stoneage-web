@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { FieldAssist, stwDefaults, renderStwProfiles } = await import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
+const { FieldAssist, stwDefaults, stwPortablePlan, renderStwProfiles } = await import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function setup(t) {
   class El {
@@ -104,7 +104,10 @@ test("a corrupt local record cannot take over a battle, and neither spectator no
   a.character("乙");
   a.character("甲");
   a.serverTask = { id: "quest:a", state: "running" };
-  assert.equal(a.battleOptions({ wild: true }).stw, undefined);
+  const opts = a.battleOptions({ wild:true });
+  assert.equal(opts.stwActions, undefined);
+  assert.equal(opts.stw.enabled,true);
+  assert.deepEqual(opts.stw.targets.hpItem.team, []);
 });
 
 test("retreat plans preview the opt-ins, restore separate lists and never save a battle match", t => {
@@ -152,7 +155,7 @@ test("scene overlays check the opening opponent, map and battle pet, never enter
   assert.equal(a.stwScene,null);
 });
 
-test("fresh human roles use STW for both auto modes, retaining the old HP choice and explicit opt-outs", t => {
+test("fresh human roles use STW for both auto modes, retaining the old HP choice without an engine switch", t => {
   const { a } = setup(t);
   a.host.loadTactics = () => ({ healAt:35 });
   a.character("丙");
@@ -167,8 +170,8 @@ test("fresh human roles use STW for both auto modes, retaining the old HP choice
   a.savePolicy();
   a.character("丁");
   a.character("丙");
-  assert.equal(a.battleOptions({wild:true}).stw, undefined);
-  assert.equal(a.policy.stwField, false);
+  assert.equal(a.battleOptions({wild:true}).stw.targets.hpItem.hp,35);
+  assert.equal(a.policy.stwField, true);
 });
 
 test("route map overrides are scoped to the running task, honor recovery limits and roll back on pause", t => {
@@ -207,7 +210,6 @@ test("route map overrides are scoped to the running task, honor recovery limits 
 
 test("sharing carries a strict set of combat controls, no names, task bindings or disposal permissions", async t => {
   const {a} = setup(t);
-  const {stwPortablePlan} = await import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES,"assist.js")));
   const p = a.policy.stwPlans[0];
   p.rules.targets.hpItem.team = [{name:"队友甲",player:true,pet:false}];
   p.rules.release = p.autoMail = p.actions.meat = true;
@@ -225,7 +227,7 @@ test("sharing carries a strict set of combat controls, no names, task bindings o
   assert.throws(()=>stwPortablePlan(p));
 });
 
-test("untouched legacy defaults migrate but customized disabled rules and current opt-outs remain off", t => {
+test("legacy engine flags cannot bypass STW, customized thresholds survive", t => {
   const {a} = setup(t);
   const old = {...stwDefaults(),enabled:false};
   localStorage.setItem("sa.assist.旧默认.policy", JSON.stringify({stw:old}));
@@ -235,13 +237,13 @@ test("untouched legacy defaults migrate but customized disabled rules and curren
   a.policy.stw.enabled = false;
   a.savePolicy();
   a.character("已定制");
-  assert.equal(a.policy.stw.enabled,false);
+  assert.equal(a.policy.stw.enabled,true);
   assert.equal(a.policy.stw.mp,41);
   a.character("旧默认");
-  assert.equal(a.policy.stw.enabled,false);
+  assert.equal(a.policy.stw.enabled,true);
 });
 
-test("5bd25f951 defaults migrate regardless of key order without switching active field supplies", t => {
+test("5bd25f951 always gets STW field ordering without granting recovery", t => {
   const { a } = setup(t);
   const target = (hp = 50, petHP = 50) =>
     ({ hp, petHP, self:true, pet:true, any:false, enemy:false, slots:[], team:[] });
@@ -263,16 +265,37 @@ test("5bd25f951 defaults migrate regardless of key order without switching activ
   assert.equal(a.policy.recovery,false);
   set("已在恢复", {stw:old, stwField:false, recovery:true});
   assert.equal(a.policy.stw.enabled,true);
-  assert.equal(a.policy.stwField,false);
+  assert.equal(a.policy.stwField,true);
   assert.equal(a.policy.recovery,true);
   set("更早版本", {recovery:true});
-  assert.equal(a.policy.stwField,false);
+  assert.equal(a.policy.stwField,true);
   set("旧名单", {stw:{...old,lockEnabled:false,lockNames:[],fleeEnabled:false,fleeNames:[],fleeUnmounted:false}});
   assert.equal(a.policy.stw.enabled,true);
   set("未知字段", {stw:{...old, extra:true}});
-  assert.equal(a.policy.stw.enabled,false);
+  assert.equal(a.policy.stw.enabled,true);
   set("旧目标", {stw:{...old,targets:{...old.targets,hpItem:target(35,70)}}});
-  assert.equal(a.policy.stw.enabled,false);
+  assert.equal(a.policy.stw.enabled,true);
+  assert.equal(a.policy.stw.targets.hpItem.hp,35);
   set("缺字段", {stw:{...old,mp:undefined}});
-  assert.equal(a.policy.stw.enabled,false);
+  assert.equal(a.policy.stw.enabled,true);
+});
+
+test("legacy task and shared plans use the same rules and never restore spending permissions", t => {
+  const {a} = setup(t);
+  const rules = {...stwDefaults(),enabled:false,mp:43};
+  const actions = Object.fromEntries(["first","then","petFirst","petThen"].map(k=>
+    [k,{kind:"auto",name:"",target:"auto"}]));
+  const plan = {name:"旧方案",rules,actions,tasks:["t"]};
+  localStorage.setItem("sa.assist.旧版.policy",JSON.stringify({stw:rules,stwPlans:[plan],stwField:false}));
+  a.character("旧版");
+  a.serverTask = {id:"t", state:"running"};
+  assert.equal(a.battleOptions({wild:true}).stw.enabled,true);
+  assert.equal(a.battleOptions({wild:true}).stw.mp,43);
+  assert.equal(stwPortablePlan(plan).rules.enabled,true);
+  assert.equal(a.policy.recovery,false);
+  assert.ok(!a.careSession?.enabled?.discard && !a.careSession?.enabled?.release);
+  assert.equal(a.battleOptions({watch:true}).stw,undefined);
+  localStorage.setItem("sa.assist.坏数据.policy","{bad");
+  a.character("坏数据");
+  assert.equal(a.battleOptions({wild:true}).stw.enabled,true);
 });

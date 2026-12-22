@@ -1,3 +1,27 @@
+function stwBattleSlot(i) {
+  return Number.isInteger(i.slot) && i.slot >= 9 && i.slot <= 23 && i.field !== 2 &&
+    (i.pile == null || i.pile > 0);
+}
+
+// Shared by the #135 inventory watch and the #130 command picker. An item
+// needs both the STW text match and a compatible server effect / target.
+// The watch asks about stock for any valid recipient, before choosing one.
+export function stwBattleMedicine(i, kind, self = true) {
+  const target = i.target === undefined ? 0 : i.target; // proto omits self (0)
+  if (!stwBattleSlot(i) || i.usable === false || !Number.isInteger(target) || target < 0 ||
+      i.battleRecovery !== (kind === "costMP" ? "mp" : kind)) return false;
+  const name = i.name ?? "", text = i.memo ?? "";
+  if (kind === "revive") return i.target === 101 && name.includes("复活药");
+  const type = target % 100;
+  if (![0, 1, 2].includes(type)) return false;
+  if (kind === "hp") {
+    return (type !== 0 || self) && text.includes("耐久力") && !name.includes("阿布的水");
+  }
+  // #1097 40D4D9–40D545 uses exact names only for the cost-based second pass.
+  if (kind === "costMP") return name === "气力回复药" || name === "阿布的水";
+  return kind === "mp" && (name.includes("阿布的水") || text.includes("气力") && text.includes("回复"));
+}
+
 // STW 1.13, #2540. One snapshot, two independent candidates. Only battle.js
 // submits them. No weighting, retries or optimistic inventory changes here.
 export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
@@ -16,17 +40,6 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return true;
   };
   const inv = [...c.inv].sort((a, b) => a.slot - b.slot);
-  const items = inv.filter(i => Number.isInteger(i.slot) && i.slot >= 9 && i.slot <= 23 &&
-    i.field !== 2 && i.pile !== 0);
-  // STW #130 reads the displayed description, in bag order. Require the
-  // corresponding server effect as well (renamed items, event souvenirs).
-  const medicine = (i, kind) => {
-    if (i.battleRecovery !== kind || i.usable === false) return false;
-    const text = i.memo ?? "", name = i.name ?? "";
-    if (kind === "revive") return name.includes("复活药");
-    if (kind === "hp") return text.includes("耐久力") && !name.includes("阿布的水");
-    return name.includes("阿布的水") || text.includes("气力") && text.includes("回复");
-  };
   const spells = inv.filter(i => i.slot >= 0 && i.slot < 9 && i.magic && i.magicField !== 2);
   const canPay = i => i && canCastInBattle(human) && i.magicMp <= human.mp;
   const healer = spells.find(i => i.magic === p.spirit && recoverySpells.has(i.magicFunc) &&
@@ -45,11 +58,10 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const hasRoom = !(human.maxMp > 0 && human.mp >= human.maxMp);
   const mp = (limit, forSpell = false) => {
     if (!p.mpItem || !hasRoom || !(human.mp < limit)) return false;
-    // STW #1097 cost-only second pass (40D4D9–40D545) matches two exact names.
-    const i = items.find(i => i.usable !== false && i.battleRecovery === "mp" && [0, 1, 2].includes(i.target % 100) &&
-      (forSpell ? i.name === "气力回复药" || i.name === "阿布的水" : medicine(i, "mp")));
+    const i = inv.find(i => stwBattleMedicine(i, forSpell ? "costMP" : "mp"));
     if (i) return supplies(i, i.target % 100 === 2 ? side : me, forSpell ? "按耗气补药" : "补气");
-    reasons.push("气力低于 " + limit + "，前 15 格没有可用补气药");
+    reasons.push(forSpell ? "施法需要 " + limit + " 气，前 15 格没有可用的气力回复药或阿布的水" :
+      "气力低于 " + limit + "，前 15 格没有可用补气药");
     return false;
   };
   const remedy = revive => {
@@ -57,10 +69,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!p[key]) return false;
     const t = revive ? stwTarget(c, p.targets[key], -1) : healing(key);
     if (t < 0) return false;
-    // Use the server's effect type to avoid spending non-recovery / quest items.
-    const i = items.find(i => revive ? medicine(i, "revive") && i.target === 101 :
-      medicine(i, "hp") &&
-        (i.target % 100 === 1 || i.target % 100 === 2 || i.target % 100 === 0 && t === me));
+    const i = inv.find(i => stwBattleMedicine(i, revive ? "revive" : "hp", t === me));
     if (i) return supplies(i, i.target % 100 === 2 ? side : t, revive ? "复活" : "补血");
     reasons.push(revive ? "倒地目标无可用复活药" : "已到血线，无可用补血药");
     return false;
@@ -70,10 +79,11 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!p[key] || !canCastInBattle(human)) return false;
     const t = revive ? stwTarget(c, p.targets[key], -1) : healing(key);
     if (t < 0) return false;
-    // J0..J4 are equipment positions, including gaps. A costly first match
+    // #1095 40E491 checks the name and description in J0..J4. A costly first match
     // re-enters MP recovery once, without skipping to a cheaper spell.
     const i = revive ? spells.find(i => i.slot < 5 &&
-      ["MAGIC_Ressurect", "MAGIC_ResAndDef"].includes(i.magicFunc)) : healer;
+      ["MAGIC_Ressurect", "MAGIC_ResAndDef"].includes(i.magicFunc) &&
+      (i.magic.includes("复活") || i.magicMemo?.includes("复活"))) : healer;
     if (!canPay(i)) {
       if (i) reasons.push(i.magic + "气力不足");
       else if (revive || p.spirit) reasons.push(revive ? "未装备复活精灵" : "未装备指定补血精灵");
@@ -89,15 +99,17 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return send("magic", type === 2 ? side : type === 8 ? (t < 10 ? 20 : 21) : t, i.magic, i.slot);
   };
 
-  const skills = c.pet?.skills?.filter(i => i.field !== 2) ?? [];
+  // #1102 40E910 checks the deployed pet record, then the first matching
+  // skill in slot order. Sorting the filtered copy leaves the snapshot intact.
+  const skills = c.pet?.skills?.filter(i => i.field !== 2)
+    .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0)) ?? [];
   const skill = id => skills.find(i => i.id === id);
   const livePet = active?.hp > 0 && c.pet;
   const capture = c.assist?.capture;
   // The host only supplies a list for free encounters and manual training.
   // A task, a travel step and the dedicated single-pet run own their commands.
   const hunt = !capture && c.assist?.wild && !c.noEscape && c.assist.hunt;
-  const simple = !hunt && !c.assist?.managed && !c.noEscape && s.capture && c.capturePlace && c.captureSpace;
-  const hunting = capture || simple || hunt;
+  const hunting = capture || hunt;
   const enemies = [...c.fighters.values()].filter(x => !x.gone && x.hp > 0 && (x.slot < 10) !== (me < 10));
   const caught = c.assist?.caught;
   let quarry, otherEnemy;
@@ -126,9 +138,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
         }
       }
     }
-  } else if (capture || simple) {
-    quarry = enemies.find(x => !x.captureDenied && (capture ?
-      capture.attempts < 8 && x.name === capture.name && x.level === capture.level : x.level === 1));
+  } else if (capture) {
+    quarry = enemies.find(x => !x.captureDenied && capture.attempts < 8 &&
+      x.name === capture.name && x.level === capture.level);
     if (capture?.taskID && quarry) otherEnemy = enemies.find(x => x !== quarry);
   }
   const leaveHunt = hunt && !quarry && (c.captureSpace ? hunt.miss : hunt.full);
@@ -273,7 +285,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (c.noEscape) return false;
     // #189 filters precede free #133 catches. Dedicated capture jobs and
     // the client's old single-level catch setting retain their own policy.
-    const rule = !capture && !simple && c.assist?.stwRetreat;
+    const rule = !capture && c.assist?.stwRetreat;
     const leave = reason => {
       if (reason) reasons.push(reason);
       return send("escape", -1, "撤退");
@@ -297,11 +309,11 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return false;
   }
   function timedItem() {
-    if (capture || simple || !c.assist?.timed) return false;
+    if (capture || !c.assist?.timed) return false;
     for (const key of ["exp", "water"]) {
       const guard = c.assist.timed[key];
       if (!guard) continue;
-      const it = items.find(i => i.guard === guard && (key !== "water" || i.pile === 1));
+      const it = inv.find(i => stwBattleSlot(i) && i.guard === guard && (key !== "water" || i.pile === 1));
       if (!it) continue;
       out.timed = { key, guard, name: it.name };
       return send("item", me, "定时 · " + it.name, it.slot);

@@ -1,12 +1,18 @@
+import { stwBattleMedicine } from "./battle_recovery.js";
+
 // STW #135. Observe the client's existing snapshots. A local pause belongs to
 // one particular run. A server pause always goes through the original controls.
 const stwWatchGroups = [
-  ["补给与空位", [
+  ["补给与空位 · 全部 45 格", [
     ["mp", "没有回气药"], ["hp", "没有补血药"], ["revive", "没有复活药"],
     ["fruit", "没有智慧果或豆子"], ["full", "宠物栏已满"], ["broken", "装备耐久为零且无空位"],
     ["free", "背包空位少于", 45], ["need", "缺少指定道具", "text"], ["until", "取得指定道具", "text"],
     ["lowMP", "气力低于", 99999],
   ]],
+  ["战内可用药品 · 前 15 格", [
+    ["battleMP", "战内缺低气补药"], ["battleCostMP", "战内缺耗气补药"],
+    ["battleHP", "战内缺补血药"], ["battleRevive", "战内缺复活药"],
+  ], "低气补药要求说明含「气力」和「回复」，或名称含「阿布的水」。按耗气补药只认全名「气力回复药」和「阿布的水」。这里只检查库存，不判断本回合目标。"],
   ["队伍与时间", [
     ["left", "脱离原队伍"], ["members", "队伍不足（含自己）", 5],
     ["battle", "单场战斗满（分钟）", 1440], ["runtime", "连续运行满（分钟）", 1440],
@@ -35,6 +41,9 @@ export function stwWatchReasons(cfg, state, time) {
     const free = 45 - bag.length;
     for (const key of ["mp", "hp", "revive"]) {
       check(key, !bag.some(it => it.battleRecovery === key || key === "mp" && it.fieldMPKey || key === "hp" && it.fieldHPKey));
+    }
+    for (const [id, kind] of [["battleMP", "mp"], ["battleCostMP", "costMP"], ["battleHP", "hp"], ["battleRevive", "revive"]]) {
+      if (cfg[id] === true && !bag.some(it => stwBattleMedicine(it, kind))) found.push(id);
     }
     check("fruit", !bag.some(it => /智慧之果|聪明的豆子/.test(it.name)));
     check("broken", !free && inventory.items.some(it => it.slot < 9 && it.damage === "0%"));
@@ -195,9 +204,10 @@ function renderStwWatch(page, a) {
   toggle(box, "resume", "恢复后继续本次辅助练级");
   a.stwWatchView = element("output", "", box, { role: "status", class: "sa-stw-location" });
   element("small", "数值 0 或空白表示关闭。只检查现有资料，战斗照常结算。仅恢复由这里暂停的练级。脚本、抓宠和原生遇敌需手动继续。超时后请先取消对应条件。", box);
-  for (const [title, rows] of stwWatchGroups) {
+  for (const [title, rows, note] of stwWatchGroups) {
     const section = stwGroup(page, title);
     section.classList.add("sa-stw-watch");
+    if (note) element("small", note, section);
     for (const [id, label, type] of rows) {
       if (typeof type === "number") number(section, id, label, type);
       else if (!type) toggle(section, id, label);

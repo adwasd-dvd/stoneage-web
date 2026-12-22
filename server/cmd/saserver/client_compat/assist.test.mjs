@@ -980,6 +980,8 @@ test("a pause on a missing item offers to fill it and continue", (t) => {
   answer = true;
   assert.deepEqual(assist.fillPausedTask(), { action: "fill", fillItems: [13062], fillGold: 100 });
   assert.deepEqual(commands.pop(), { action: "fill", fillItems: [13062], fillGold: 100 });
+  assert.equal(assist.fillPausedTask(), null);
+  assert.equal(commands.length, 0);
   assist.reportTask({ id: "quest:x", title: "洞窟", state: "paused", detail: "已暂停", pauseKind: "user" });
   assert.equal(assist.fillPausedTask(), null, "a pause without a fill order offers none");
 });
@@ -5313,7 +5315,7 @@ test("player catalogue keeps prerequisites visible and separates fragments and l
   assist.setCatalog(rows);
   const ids = () => assist.catalogSelect.options.map(o => o.value);
   assert.deepEqual(ids(), [rows[1].id, rows[0].id, rows[7].id, rows[6].id]);
-  assert.equal(assist.catalogID, rows[1].id);
+  assert.equal(assist.catalogID, null, "wait for an explicit selection");
   assist.catalogSource.value = "ASSA";
   assist.catalogSource.onchange();
   assert.deepEqual(ids(), [rows[0].id, rows[6].id]);
@@ -5423,7 +5425,8 @@ test("MM keeps a ready south-bank continuation and never folds by title or a mis
   ];
   assist.setCatalog(rows);
   assert.equal(assist.catalogSelect.options.length, rows.length);
-  assert.equal(assist.catalogID, "mm-kinzo-35");
+  assert.equal(assist.catalogID, null);
+  assist.selectCatalogScript("mm-kinzo-35");
   assist.setCatalog([{ ...rows[0], reason: "" }, ...rows.slice(1)]);
   assert.equal(assist.catalogSelect.value, "mm-kinzo-35");
 });
@@ -6055,7 +6058,7 @@ test("STW confirms one action at a time, rejects stale skills and resolves both 
   assert.equal(writes, 4);
 });
 
-test("STW invalid fixed actions use smart commands and report the reason without delaying settlement", t => {
+test("legacy fallback notices report skipped actions without delaying settlement", t => {
   const { assist: a } = journeyPanel(t);
   const inv = [{ slot: 2, magic: "守护", magicField: 0, magicMp: 5, magicTarget: 1 }];
   const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠", 0, { gone: true }), fighter(15, "敌人")].map(f => [f.slot, f]));
@@ -6069,7 +6072,7 @@ test("STW invalid fixed actions use smart commands and report the reason without
   assert.deepEqual(pet.tacticFallback, ["战宠技能不可用"]);
   a.battleStarted({}, false);
   a.reportTacticFallback(cmd.tacticFallback);
-  assert.match(a.tacticNotice.textContent, /目标已失效.*智能判断/);
+  assert.match(a.tacticNotice.textContent, /目标已失效.*跳过指定动作/);
   a.battleStarted({}, true);
   assert.equal(a.tacticNotice.textContent, "");
   a.policy.combatLog = false;
@@ -6077,7 +6080,7 @@ test("STW invalid fixed actions use smart commands and report the reason without
   a.reportBattleEnd({ result: "win", seq: 18 });
   assert.equal(a.quickReplaying(), false);
   a.tickBattleLog(100);
-  assert.match(a.quickHistory[0].fallback, /战宠技能不可用.*智能判断/);
+  assert.match(a.quickHistory[0].fallback, /战宠技能不可用.*跳过指定动作/);
   a.character("乙");
   assert.equal(a.tacticNotice.textContent, "");
   assert.deepEqual(a.quickHistory, []);
@@ -6186,4 +6189,92 @@ test("STW #102 changes from two selected tabs to the active tab on a single pane
   assert.deepEqual(selected(),["talk"]);
   query.matches=false;query.update();
   assert.deepEqual(selected(),["talk","general"]);
+});
+
+test("a catalog inspection cannot launch, pay or revive a superseded start request", t => {
+  const {assist, commands, prompts, requests} = journeyPanel(t);
+  const row = {id:"quest:shinku-cave", category:"任务", title:"深红洞窟", native:true, reason:"缺票", fillItems:[13062], fillGold:100};
+  assist.panel.hidden = false;
+  assist.selectPage("script");
+  assist.setCatalog([row]);
+  assert.equal(assist.catalogID, null);
+  assert.equal(assist.startButton.disabled, true);
+  assist.selectCatalogScript(row.id);
+  assist.checkTarget(row);
+  const launch = requests.at(-1);
+  assist.inspectButton.onclick();
+  const seq = requests.at(-1);
+  assert.ok(seq > launch);
+  assist.setCatalog([row], [], launch);
+  assist.setCatalog([row], [], seq);
+  assert.match(assist.inspection.textContent, /缺票.*100 石币.*未启动/);
+  assist.inspectButton.onclick();
+  const stale = requests.at(-1);
+  assist.catalogSearch.value = "深红";
+  assist.catalogSearch.oninput();
+  assist.setCatalog([row], [], stale);
+  assert.equal(assist.catalogID, null);
+  assert.equal(assist.inspection.textContent, "");
+  assert.deepEqual(commands, []);
+  assert.deepEqual(prompts, []);
+});
+
+test("Lv.1 hunt stops both encounter modes at capacity, after pending releases only", () => {
+  for (const stationary of [false, true]) {
+    const {assist, state} = harness();
+    assist.policy.stationary = stationary;
+    assist.stwHunt = {stopFull:true};
+    assist.start(0, "train");
+    state.slots = false;
+    assist.key = "test";
+    const sent = [];
+    assist.host.configure = config => sent.push(config);
+    assist.careSession = {enabled:{release:true}, screen:{hp:39}, catches:new Map([[4,"id"]]), next:10000};
+    assist.tick(100);
+    assert.ok(assist.run);
+    assert.ok(sent.every(c => !c.hunt));
+    assist.careSession.catches.clear();
+    assist.careSession.pending = {name:"release"};
+    assist.tick(200);
+    assert.ok(assist.run);
+    assist.careSession.pending = null;
+    state.slots = true;
+    assist.tick(300);
+    assert.ok(assist.run);
+    state.slots = false;
+    assist.tick(400);
+    assert.equal(assist.run, null);
+    assert.match(assist.status, /已满/);
+  }
+});
+
+test("all manual neutralizes armed controllers without loading the retired engine", () => {
+  const {assist:a, state} = harness();
+  const commands = [], configs = [];
+  Object.assign(a.host, {
+    setBattleMode:m=>commands.push(m), configure:c=>configs.push(c),
+    details:()=>({pets:{pets:[{rideLocked:true}]}}), petState:(slot,m)=>commands.push([slot,m]),
+    controlTask:c=>commands.push(c.action), stopStay:()=>commands.push("stopStay"),
+  });
+  a.character("手动");
+  Object.assign(a.policy,{recovery:true,autoChallenge:true,autoFlee:true,petSwap:true,
+    watch:{enabled:true},pauseEncounterHP:50,healHP:46});
+  a.careSession = {enabled:{release:true,discard:true}};
+  a.teamSession = {permit:{type:"parcel"}};
+  a.stwHunt = {names:["乌力"]};
+  a.timedItems.exp.enabled = true;
+  a.serverTask = {id:"task",state:"running"};
+  state.battle = {};
+  a.allManual();
+  assert.deepEqual(commands,[]);
+  state.battle = null;
+  a.allManual();
+  assert.deepEqual(commands,["manual","stop","stopStay",[0,"unlockRide"]]);
+  const p = configs.at(-1);
+  assert.deepEqual([p.hunt,p.healHP,p.petHP,p.medicine,p.spirits,p.petSwap,p.pauseEncounterHP],["",0,0,false,false,false,0]);
+  assert.equal(a.policy.healHP,46);
+  assert.equal(a.policy.watch.enabled,false);
+  assert.ok(!a.careSession && !a.teamSession && !a.timedItems.exp.enabled && !a.stwHunt);
+  assert.ok(!a.battleOptions({wild:true}).flee && !a.battleOptions({event:true}).train);
+  assert.ok(a.battleOptions({wild:true}).stw);
 });

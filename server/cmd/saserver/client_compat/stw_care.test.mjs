@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareMeat, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -183,7 +183,7 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
     arm(code);
   }
   arm("131-auto");
-  assert.deepEqual(stwCareMeat(a, d.inventory), []);
+  assert.equal(a.careSession.enabled.discard,true);
   a.teamSession = { permit: {} };
   stwCareTick(a, 0);
   a.teamSession = null;
@@ -202,9 +202,69 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   assert.equal(a.careSession.enabled.discard, false);
 });
 
-test("the separate legacy meat opt-in still covers 24000 through 24044 only", () => {
-  const inv = {items:[23999,24000,24044,24045].map((image,i)=>({image,slot:9+i}))};
-  assert.deepEqual(stwCareMeat({},inv),[10,11]);
-  assert.deepEqual(stwCareMeat({teamSession:{permit:{}}},inv),[]);
-  assert.deepEqual(stwCareMeat({careSession:{enabled:{discard:true}}},inv),[]);
+test("Lv.1 limits apply independently to actual max HP, attack, defence and agility", () => {
+  const p = { level:1, name:"乌力", maxHp:39, hp:1, atk:8, def:6, agi:5 };
+  const h = {names:[p.name], lockNames:true, level:1}, limits = {hp:39, atk:8, def:6, agi:5};
+  const why = change => stwLevelOneReason({...p, ...change}, h, limits);
+  assert.equal(why({}), "");
+  for (const k of ["maxHp","atk","def","agi"]) assert.match(why({[k]:p[k]-1}), /不足/);
+  for (const diff of [{maxHp:undefined},{def:NaN},{agi:0},{level:2},{name:"别的宠"}])
+    assert.equal(why({atk:1,...diff}), "");
+});
+
+test("one mercy pet, release first failure once, keep four exact passes and never rescore", t => {
+  const {a,d,calls} = fixture(t);
+  d.pets.pets.length = 1;
+  d.pets.ride = -1;
+  a.policy.stw = {enabled:true};
+  a.host.petDrop = (...args) => calls.push(args);
+  a.stwHunt = {names:["乌力"], level:1, lockNames:true};
+  const s = a.careSession;
+  Object.assign(s, {enabled:{release:true}, hunt:a.stwHunt, screen:{hp:39,atk:8,def:6,agi:5}, catches:new Map()});
+  let now = 0;
+  function capture(slot, hp, id) {
+    stwCaptureStart(a, {wild:true, fighters:[{slot:12,name:"乌力",level:1}]});
+    s.fight.sent = 12;
+    stwCaptureTurn(a, [{actor:0,target:12,kind:"capture",ok:true}], 0);
+    d.pets.pets.push({slot,state:"rest",level:1,releaseGuard:id+":exact",name:"乌力",maxHp:hp,hp:1,atk:8,def:6,agi:5});
+    stwCaptureEnd(a, {result:"win"});
+    assert.equal(s.catches.get(slot),id);
+    stwCareTick(a, now+=500);
+    assert.equal(s.catches.size,0);
+  }
+  for(let i=1;i<=3;i++) capture(i,39,String(i));
+  d.pets.pets[1].atk = 1;
+  capture(4,38,"bad");
+  assert.equal(stwCareTick(a, now+=500),true);
+  assert.deepEqual(calls,[[4,"bad:exact"]]);
+  d.pets.pets.pop();
+  stwCareTick(a, now+=500);
+  assert.equal(s.pending,null);
+  capture(4,39,"four");
+  assert.equal(d.pets.pets.length,5);
+  assert.equal(calls.length,1);
+});
+
+test("legacy growth observation does not hold encounters, blocked Lv.1 screening times out safely", t => {
+  const {a,d,calls,arm} = fixture(t);
+  a.policy.stw = {enabled:true};
+  a.stwHunt = {names:["乌力"], level:1, lockNames:true};
+  a.policy.care.actual = 5;
+  a.host.petDrop = (...args) => calls.push(args);
+  arm("133-1106");
+  const s = a.careSession;
+  d.pets.pets.push({slot:3,level:1,state:"rest",name:"乌力",releaseGuard:"id:exact"});
+  s.catches.set(3,"id");
+  a.run = {mode:"train"};
+  assert.equal(stwCareTick(a,0),false);
+  assert.equal(s.catches.size,1);
+  assert.equal(stwScreening(a),false);
+  s.screen = {hp:39};
+  s.screenAt = 100;
+  a.finish = reason => { a.run = null; assert.match(reason,/保留/); };
+  assert.equal(stwScreening(a),true);
+  stwCareTick(a,8100,false);
+  assert.equal(stwScreening(a),false);
+  assert.equal(a.run,null);
+  assert.deepEqual(calls,[]);
 });

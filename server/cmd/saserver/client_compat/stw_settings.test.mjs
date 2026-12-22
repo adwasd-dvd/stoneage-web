@@ -140,7 +140,7 @@ test("STW teammate refresh drops departed entries and never transfers consent by
 
 test("STW action gates store actual levels and healing uses only the chosen equipped spell or pet skill", t => {
   const { rules, find, change, details } = setup(t);
-  change("stw-enabled", false);
+  assert.equal(find("stw-enabled"), undefined);
   change("130-1087", 13);
   change("130-1099", 20);
   assert.deepEqual([rules.firstCount, rules.firstLevel, rules.thenCount], [13, 20, 0]);
@@ -150,7 +150,7 @@ test("STW action gates store actual levels and healing uses only the chosen equi
   assert.equal(rules.spirit, "");
   change("130-1590", 573);
   assert.equal(rules.petHeal, 573);
-  assert.equal(rules.enabled, false);
+  assert.equal(rules.enabled, true);
 });
 
 test("STW 189: retreat filters are opt-in, separate from attack order, and cannot write through a stale editor", t => {
@@ -242,19 +242,14 @@ test("STW #1016 stop clears legacy capture and release permission, resuming only
   assert.deepEqual(assist.stwHunt, active);
   assert.notEqual(assist.stwHunt, active);
   assert.deepEqual(s.enabled, {release:false, stack:true});
-  change("stw-enabled", false);
-  assert.equal(assist.stwHunt, null);
-  assert.equal(stwSetHunt(assist, true), false);
-  change("stw-enabled", true);
-  assert.equal(assist.stwHunt, null);
-  assert.ok(stwSetHunt(assist, true));
+  assert.equal(find("stw-enabled"), undefined);
   find("133-1121").onclick();
   assert.equal(stwSetHunt(assist, true), false);
 });
 
 test("STW profession overrides and delays keep independent fields, hunting has session-only consent", t => {
   const { assist, change, find, rules } = setup(t);
-  change("stw-enabled", false);
+  assert.equal(find("stw-enabled"), undefined);
   change("130-1569", 30);
   change("130-1098", 10);
   change("130-1064", 120);
@@ -266,11 +261,11 @@ test("STW profession overrides and delays keep independent fields, hunting has s
   assert.deepEqual([rules.firstProfession, rules.thenProfession], ["火焰", "#escape"]);
   change("抓宠名单", "甲\n  乙\n甲");
   find("189-1016").onclick();
-  assert.ok(!assist.stwHunt);
-  change("stw-enabled", true);
+  assert.deepEqual(assist.stwHunt.names, ["甲","乙"]);
   change("133-1104", "skip");
   find("189-1016").onclick();
   const active = assist.stwHunt;
+  assert.equal(active.stopFull, true);
   assert.deepEqual(active.names, ["甲", "乙"]);
   assert.equal(active.pet, "skip");
   assert.equal(rules.hunt, undefined);
@@ -371,4 +366,17 @@ test("STW quick clock includes time before the first available menu, even after 
   screen.menuAt=1600;
   screen.aiFirst=false;
   assert.equal(stwQuickReady(screen,1750,rules),true);
+});
+
+test("application snapshots all four Lv.1 floors and leaves release disarmed", t => {
+  const {assist,find,change} = setup(t);
+  change("抓宠名单","乌力");
+  const limits = {hp:39,atk:8,def:6,agi:5};
+  for (const [key,n] of Object.entries(limits)) change("133-"+key,n);
+  change("133-stop",false);
+  find("189-1016").onclick();
+  assert.deepEqual(assist.stwHunt.limits, limits);
+  assert.equal(assist.stwHunt.stopFull,false);
+  assert.equal(find("133-release").checked,false);
+  assert.equal(find("133-release").disabled,false);
 });
