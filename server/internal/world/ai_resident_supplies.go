@@ -134,6 +134,9 @@ func (w *World) residentFieldSpirit(e *entity, hp int, traveling bool) bool {
 	if slot < 0 {
 		return false
 	}
+	if w.useDanaRation(e, target, missing, cost) {
+		return true
+	}
 	w.recordResidentSpiritUse(e, magic, cost, "野外续航")
 	w.magicUseField(e, slot, target)
 	return true
@@ -177,6 +180,19 @@ func (w *World) recoverResidentFieldPet(e *entity) bool {
 	}
 	if target == nil {
 		return false
+	}
+	// At the final MM camp we carry an other-target spirit. Use it
+	// at the trainee's 15% injury threshold instead of exhausting the
+	// return supplies before the normal spirit trigger (25%).
+	if target == r.practicePet && e.aiActor.owner == nil && e.aiActor.entity == e && e.party == nil && !e.busy() && e.assistTask == nil && e.window == nil && mmFinalPracticeFloor(e) && target.LimitLevel == 79 && fordTraining(e, target) && target == w.petAt(e, e.pets.Battle) {
+		if slot, cost, magic := w.residentHealingSpirit(e, missing, e.char.MP, false, true); slot >= 0 && cost == 0 {
+			before := target.HP
+			w.magicUseField(e, slot, e.pets.Battle+1)
+			if target.HP > before {
+				w.recordResidentSpiritUse(e, magic, cost, "野外续航")
+				return true
+			}
+		}
 	}
 	slot := w.residentRecoverySlotFor(e, true, false, missing)
 	if slot < 0 {

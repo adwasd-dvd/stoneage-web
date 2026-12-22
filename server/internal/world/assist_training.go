@@ -512,6 +512,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					return
 				}
 				if task.residentFieldRecovery.pauseBelow > 0 && state.reason == "no_recovery" {
+					if reason == assistReasonPlayerHP && w.rechargeSceneryEscort(e, task, policy) {
+						return
+					}
 					w.pausePlayerAssistUntil(e, reason, fmt.Sprintf("当前没有可用的野外回复手段，请补充回复药或治疗，继续所需耐久为%d%%", policy.resumeAt),
 						assistResumeCondition{encounterHP: policy.resumeAt})
 				} else {
@@ -1126,4 +1129,33 @@ func assistWalkTarget(step activities.NativeRouteStep) activities.NativeRouteSte
 		step.At = step.WalkOverride
 	}
 	return step
+}
+
+// On a resident scenery walk, use an available MP-only supply before
+// handing a paid trip back to the planner. The native recovery tick still
+// has to cast and reach the configured threshold before the next step.
+func (w *World) rechargeSceneryEscort(e *entity, task *playerAssistTask, policy fieldRecovery) bool {
+	if !isResident(e) || e.aiActor.owner != nil || e.aiActor.entity != e || !w.aiActors.adaptiveTraining || e.busy() || e.window != nil || e.party != nil || e.char.HP <= 0 || e.inv == nil {
+		return false
+	}
+	run := e.aiActor.resident.sharedAssist
+	if run == nil || run.closed || run.entity != e || task == nil || run.task != task || e.assistTask != task || !fordScenery(run.id) || !policy.spirits || !policy.medicine || policy.spiritKey != "" || policy.mpKey != "" {
+		return false
+	}
+	hp, mp := w.maxHPMP(e)
+	if e.char.HP*100 >= hp*policy.resumeAt {
+		return false
+	}
+	reserve := policy.mp * mp / 100
+	spell, cost, _ := w.residentHealingSpirit(e, hp-e.char.HP, mp-reserve, false, false)
+	if spell < 0 || cost+reserve <= e.char.MP {
+		return false
+	}
+	slot := w.recoverySlotForChoice(e, false, false, mp-e.char.MP, "", true)
+	if slot < 0 || residentReservesQuestItem(e, e.inv[slot].ID) {
+		return false
+	}
+	before := e.char.MP
+	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+	return e.char.MP > before
 }

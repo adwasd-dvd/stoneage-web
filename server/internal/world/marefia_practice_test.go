@@ -1452,7 +1452,15 @@ func testResidentForestLeg(t *testing.T, w *World, e *entity, slot int, scenario
 			steps = 60000
 		}
 		var localTraining bool
-		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
+		// Match the native resident cadence for the Dana legs. Keep both
+		// original limits. A one-second poll rounds each 1.6s action to
+		// two seconds and incorrectly discards one fifth of the decisions.
+		gap := time.Second
+		if trip.cap >= 65 {
+			gap = residentStepGap
+		}
+		deadline := now.Add(time.Duration(steps) * time.Second)
+		for i := 0; i < steps && m.LimitLevel == trip.cap && !now.Add(gap).After(deadline); i++ {
 			if scenario.unfunded() && trip.cap == 60 && woke {
 				if w.airportFeatherSlot(e) < 0 || w.hasItem(e, quarryArmour) || e.floor >= 30301 && e.floor <= 30307 {
 					t.Fatal("unfunded departure or lost ticket", i, e.floor)
@@ -1672,8 +1680,10 @@ func testResidentForestLeg(t *testing.T, w *World, e *entity, slot int, scenario
 					t.Fatal("repeated approach during practice")
 				}
 			}
-			now = now.Add(time.Second)
-			e.stepTokens = StepBurst
+			now = now.Add(gap)
+			if trip.cap < 65 {
+				e.stepTokens = StepBurst
+			}
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 			if e.fight != nil {

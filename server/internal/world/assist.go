@@ -123,6 +123,13 @@ func (w *World) assistReducesWild(e *entity) bool {
 	}
 	if a := e.aiActor; a != nil && a.resident != nil {
 		r := a.resident
+		// The supervised Dana trainee is at its practice site. Do not
+		// apply the travel-only encounter reduction to the training walk.
+		if r.activity == activityPetPractice && r.script == nil && e.assistTask == nil && !r.returning && a.owner == nil && e.party == nil && e.pets != nil {
+			if m := r.practicePet; m != nil && m.LimitLevel >= 65 && w.petAt(e, e.pets.Battle) == m && fordTraining(e, m) {
+				return false
+			}
+		}
 		return a.goal != "train" && (r.script == nil || !r.script.walk && !r.script.fast && !r.script.catch && !r.script.regularEncounters)
 	}
 	return true
