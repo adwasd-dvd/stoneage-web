@@ -525,7 +525,7 @@ function stwHuntSettings(root, assist, current) {
   const miss = stwBox(grid, "没有目标就撤退", saved?.miss ?? true, "stw-huntMiss");
   const full = stwBox(grid, "宠物栏满就撤退", saved?.full ?? true, "stw-huntFull");
   const clearOthers = stwBox(left, "先清理不符合条件的野怪", saved?.clearOthers ?? false, "stw-clearOthers");
-  const filter = stwGroup(right, "一级筛宠 · 抓到后按实际数值判断");
+  const filter = stwGroup(right, "一级初筛 · 只看四维，不预测成长");
   const minima = element("div", "", filter, { class: "sa-stw-grid" });
   const limits = {};
   for (const [k, label] of [["hp","耐力"], ["atk","攻击"], ["def","防御"], ["agi","敏捷"]]) {

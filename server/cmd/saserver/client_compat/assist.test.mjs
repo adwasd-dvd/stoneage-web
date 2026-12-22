@@ -6229,7 +6229,7 @@ test("Lv.1 hunt stops both encounter modes at capacity, after pending releases o
     assist.key = "test";
     const sent = [];
     assist.host.configure = config => sent.push(config);
-    assist.careSession = {enabled:{release:true}, catches:new Map([[4,"id"]]), next:10000};
+    assist.careSession = {enabled:{release:true}, screen:{hp:39}, catches:new Map([[4,"id"]]), next:10000};
     assist.tick(100);
     assert.ok(assist.run);
     assert.ok(sent.every(c => !c.hunt));

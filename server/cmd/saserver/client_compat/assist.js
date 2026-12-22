@@ -2380,8 +2380,8 @@ export class FieldAssist {
     const stw = this.policy.stw?.enabled;
     const plan = stwTaskPlan(this);
     if (plan) element("small", "任务临时使用「" + plan.name + "」。此处为个人设置，修改出招后改用个人设置。", page);
-    element("small", stw ? "STW 已开启，普通与快速战斗用同一套规则。补血、补气和目标请在「STW 规则」设置。" :
-      "当前使用原有自动战斗。可在「STW 规则」切换为按固定顺序出招。", page);
+    element("small", stw ? "STW 已开启，普通与快速战斗用同一套规则。补血、补气和目标请在「战斗动作」设置。" :
+      "当前使用原有自动战斗。可在「战斗动作」切换为按固定顺序出招。", page);
     const hp = element("input", "", element("label", "战斗中补血阈值 (%)", page), { type: "number", min: "0", max: "100", step: "5" });
     hp.value = this.tactics.healAt;
     hp.disabled = !!stw;
