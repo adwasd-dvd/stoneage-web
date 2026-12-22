@@ -72,11 +72,10 @@ func (w *World) selectedRescueStorage(e *entity, t *rescueStorageTrip) bool {
 		bid.fundedDispatch == nil && bid.freightProof == nil
 }
 
-// Leave a full paced decision (rounded up to the next whole second)
-// for consuming the ticket. Do not charge at the expiry boundary.
+// Allow a late decision as well as the normal takeoff step. A deposit
+// has no funded takeoff receipt to carry a ticket past the deadline.
 func (w *World) rescueStorageCheckout(e *entity, t *rescueStorageTrip) bool {
-	const gap = (residentStepGap + time.Second - 1) / time.Second * time.Second
-	next := w.now().Add(gap)
+	next := w.now().Add(2 * residentStepGap)
 	return w.selectedRescueStorage(e, t) && t.pet == nil && e.pets != nil && e.pets.freeCount() > 0 &&
 		t.program != nil && w.aiActors.activityScripts["hero-island-entry"] == t.program && w.aiActors.scripts[t.program.ID] == t.program &&
 		next.Before(t.until) && next.Before(e.aiActor.resident.intent.Until)

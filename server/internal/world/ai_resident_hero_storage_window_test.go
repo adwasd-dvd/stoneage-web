@@ -15,7 +15,7 @@ import (
 // a fresh gate crossing are not progress toward the mountain.
 func TestResidentHeroStorageWindow(t *testing.T) {
 	for _, mode := range []string{"full-store", "full-store-busy", "full-store-cooling"} {
-		for _, probe := range []string{"no-gift", "gift", "cancel", "redirect", "rerank", "reload", "refill", "short", "exact", "late", "boundary", "just-in-time", "delayed", "paced-late", "paced-boundary", "expired", "completed", "cooldown"} {
+		for _, probe := range []string{"no-gift", "gift", "cancel", "redirect", "rerank", "reload", "refill", "short", "exact", "late", "boundary", "margin", "margin-delayed", "delayed", "three-seconds", "paced-late", "paced-boundary", "expired", "completed", "cooldown"} {
 			scenario := fmt.Sprintf("%s/%s", mode, probe)
 			t.Run(scenario, func(t *testing.T) {
 				w, _, g := setup(t)
@@ -134,12 +134,12 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 					stored, paid, flight, gate, mountain, count := -1, -1, -1, -1, -1, 0
 					original := e.char.Gold
 					prev := original
-					expected := probe == "gift" || probe == "no-gift" || probe == "exact" || probe == "just-in-time"
+					expected := probe == "gift" || probe == "no-gift" || probe == "exact" || (probe == "margin" || probe == "margin-delayed")
 					for sec := 1; sec <= 1150; sec++ {
 						*now = now.Add(time.Second)
 						// Exercise the ordinary decision path when the first decision after
 						// checkout arrives one second later than in the one-second control.
-						if sec == 55 && probe == "delayed" {
+						if sec == 55 && (probe == "delayed" || probe == "margin-delayed") {
 							*now = now.Add(time.Second)
 						}
 						e.stepTokens = 2
@@ -200,7 +200,9 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 								*now = deadline.Add(-time.Second)
 							case "boundary", "paced-boundary":
 								*now = deadline.Add(-2 * time.Second)
-							case "just-in-time", "delayed":
+							case "margin", "margin-delayed":
+								*now = deadline.Add(-4 * time.Second)
+							case "three-seconds", "delayed":
 								*now = deadline.Add(-3 * time.Second)
 							case "expired":
 								*now = deadline
@@ -209,7 +211,7 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 							case "cooldown":
 								r.rememberHeroFare(now.Add(time.Minute))
 							}
-							if !expected && probe != "delayed" && probe != "paced-late" && probe != "paced-boundary" {
+							if !expected && probe != "delayed" && probe != "three-seconds" && probe != "paced-late" && probe != "paced-boundary" {
 								if w.stepResidentQuestTravel(e, plan) {
 									t.Errorf("unexpected checkout %s", probe)
 								}
@@ -255,7 +257,7 @@ func TestResidentHeroStorageWindow(t *testing.T) {
 							break
 						}
 					}
-					t.Logf("stored=%d debit=%d flight=%d island=%d mountain=%d cost=%d balance=%d", stored, paid, flight, gate, mountain, original-e.char.Gold, e.char.Gold)
+					t.Logf("tick stored=%d debit=%d flight=%d island=%d mountain=%d cost=%d balance=%d", stored, paid, flight, gate, mountain, original-e.char.Gold, e.char.Gold)
 					if expected && (count != 1 || paid != 53 || flight != 55 || gate <= flight || mountain <= gate || e.pets.freeCount() != 1 || !e.eventNow(63)) {
 						t.Error("rescue did not reach mountain once")
 					}
