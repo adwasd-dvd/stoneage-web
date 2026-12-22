@@ -827,6 +827,8 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 
 	ctx, end := context.WithCancel(t.Context())
 	done := make(chan struct{})
+	// Keep the bus timer and the actor ticker off the same RNG tick.
+	time.Sleep(time.Nanosecond)
 	go func() { defer close(done); w.Run(ctx) }()
 	var route []int
 	var trainee *Pet
@@ -834,6 +836,7 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 	settled := false
 	for i := 0; i < 5000 && !settled; i++ {
 		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
 		w.Do(func() {
 			if len(route) == 0 || route[len(route)-1] != e.floor {
 				route = append(route, e.floor)
@@ -878,6 +881,7 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 	receipt, resumed := false, false
 	for i := 0; i < 210000 && !receipt && !t.Failed(); i++ {
 		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
 		w.Do(func() {
 			if e.floor == fishingOutskirts && e.aiActor.resident.katanClinicTrainee != nil {
 				resumed = true
@@ -1056,6 +1060,8 @@ func TestKatanNatural(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
+		// Keep the bus timer and the actor ticker off the same RNG tick.
+		time.Sleep(time.Nanosecond)
 		go func() { defer close(done); w.Run(ctx) }()
 
 		// Only the resident may bid, approach the collector, use its feather,
@@ -1064,6 +1070,7 @@ func TestKatanNatural(t *testing.T) {
 		var first, second *Pet
 		for i := 0; i < 10000 && second == nil; i++ {
 			time.Sleep(300 * time.Millisecond)
+			synctest.Wait()
 			w.Do(func() {
 				if e.floor == 100 && e.eventNow(35) && !accepted {
 					accepted = true

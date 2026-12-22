@@ -134,6 +134,8 @@ func TestKatanFishReturn(t *testing.T) {
 				}
 				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan struct{})
+				// Keep the bus timer and the actor ticker off the same RNG tick.
+				time.Sleep(time.Nanosecond)
 				go func() { defer close(done); w.Run(ctx) }()
 				outside, near, returned, home, delivered := false, false, false, false, false
 				wild, trained := false, false
@@ -151,6 +153,7 @@ func TestKatanFishReturn(t *testing.T) {
 				tick := 1
 				for ; tick <= steps; tick++ {
 					time.Sleep(300 * time.Millisecond)
+					synctest.Wait()
 					w.Do(func() {
 						if relay && e.floor == 10001 && e.fight != nil && e.fight.pet == 1 {
 							trained = true
