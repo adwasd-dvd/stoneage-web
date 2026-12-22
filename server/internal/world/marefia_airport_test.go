@@ -600,6 +600,11 @@ func testResidentMarefiaPracticeMeat(t *testing.T) {
 			return
 		}
 		m.HP = w.petMaxHP(m) - 10
+		m.Level, m.LimitLevel = 40, 45
+		if !fordStage(e, m) || w.useMarefiaPracticeMeat(e, m) || e.inv[meat] == nil {
+			t.Error("spent a Ford ration outside ordinary care")
+		}
+		m.Level, m.LimitLevel = 26, 30
 		before := m.HP
 		if !w.useMarefiaPracticeMeat(e, m) || m.HP <= before || e.inv[meat] != nil || w.countItem(e, 1506) != doses || w.freeBagSlots(e) != campDoses+2 {
 			t.Error("field meat recovery", m.HP, before, w.freeBagSlots(e))
