@@ -118,7 +118,7 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 				return true
 			}
 		}
-		if w.residentPetBoxUsable(def) && w.residentOptionalPetRoom(e, room) {
+		if w.residentPetBoxUsable(def) && room.pets > residentPetBufferSlots && w.residentOptionalPetRoom(e, room) {
 			w.mysteriousGift(e, slot, def)
 			e.aiActor.goal = "打开宠物盒"
 			return true
