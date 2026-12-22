@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { stwDefaults, renderStwSettings } = await import(modules
+const { stwDefaults, renderStwSettings, stwSetHunt, stwSetRoster, stwAttackEnabled, stwChallenge } = await import(modules
   ? pathToFileURL(join(modules, "assist.js")) : "./stw_settings.js");
 
 function setup(t) {
@@ -182,6 +182,74 @@ test("STW timed spending is opt-in for this character session and never stored w
   assist.key = "乙";
   change("131-1515", true);
   assert.equal(assist.timedItems.water.enabled, undefined);
+});
+
+test("STW #109 only arms populated lists, disabling leaves an editable copy and no active attack target", t => {
+  const { assist, rules, find, change } = setup(t);
+  for (const flag of ["lockEnabled", "fleeEnabled", "attackEnabled", "autoFlee"]) {
+    assert.equal(stwSetRoster(assist, flag, true), false);
+  }
+  change("189-1462", true);
+  assert.equal(find("189-1462").checked, false);
+  change("锁定宠物名单", "甲");
+  assert.equal(stwSetRoster(assist, "lockEnabled", true), true);
+  assert.equal(rules.lockEnabled, true);
+  change("锁定宠物名单", " ");
+  assert.equal(rules.lockEnabled, false);
+  change("189-1018", "reverse");
+  change("指定攻击名单", " 甲\n乙\n甲 ");
+  assert.deepEqual(rules.names, ["甲", "乙"]);
+  assert.ok(stwAttackEnabled(rules));
+  assert.equal(stwSetRoster(assist, "attackEnabled", false), true);
+  assert.deepEqual(rules.names, []);
+  assert.equal(stwAttackEnabled(rules), false);
+  assert.equal(stwSetRoster(assist, "attackEnabled", true), true);
+  assert.deepEqual(rules.names, ["甲", "乙"]);
+  change("指定攻击名单", "");
+  assert.equal(stwSetRoster(assist, "attackEnabled", true), false);
+});
+
+test("STW #1374 only opts in for an existing NPC encounter outside tasks", () => {
+  const a = { policy: {} };
+  const m = { event:true };
+  assert.equal(stwChallenge(a, m), false);
+  a.policy.autoChallenge = true;
+  assert.equal(stwChallenge(a, m), true);
+  assert.equal(stwChallenge(a, {}), false);
+  for (const k of ["wild","watch","pvp","assistCapture","assistTraining","assistGuard"])
+    assert.equal(stwChallenge(a, {...m,[k]:true}), false);
+  for (const k of ["serverTask","run"])
+    assert.equal(stwChallenge({...a,[k]:{state:"paused"}}, m), false);
+});
+
+test("STW #1016 stop clears legacy capture and release permission, resuming only restores capture", t => {
+  const { assist, find, change } = setup(t);
+  let old = {capture:true, meat:true};
+  assist.host.loadTactics = () => old;
+  assist.host.saveTactics = v => old = v;
+  assert.equal(stwSetHunt(assist, true), false);
+  change("抓宠名单", "甲");
+  find("189-1016").onclick();
+  assert.deepEqual(old, {capture:false, meat:true});
+  const active = assist.stwHunt;
+  const s = assist.careSession = {enabled:{release:true, stack:true}, hunt:active, catches:new Map([[0,"serial"]])};
+  old.capture = true;
+  assert.ok(stwSetHunt(assist, false));
+  assert.equal(assist.stwHunt, null);
+  assert.equal(old.capture, false);
+  assert.equal(s.catches.size, 0);
+  assert.ok(stwSetHunt(assist, true));
+  assert.deepEqual(assist.stwHunt, active);
+  assert.notEqual(assist.stwHunt, active);
+  assert.deepEqual(s.enabled, {release:false, stack:true});
+  change("stw-enabled", false);
+  assert.equal(assist.stwHunt, null);
+  assert.equal(stwSetHunt(assist, true), false);
+  change("stw-enabled", true);
+  assert.equal(assist.stwHunt, null);
+  assert.ok(stwSetHunt(assist, true));
+  find("133-1121").onclick();
+  assert.equal(stwSetHunt(assist, true), false);
 });
 
 test("STW profession overrides and delays keep independent fields, hunting has session-only consent", t => {

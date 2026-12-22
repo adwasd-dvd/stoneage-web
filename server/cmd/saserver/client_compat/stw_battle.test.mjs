@@ -247,6 +247,60 @@ test("STW #131 timed items precede retreat, use independent clocks and require a
   }
 });
 
+test("STW #189 a challenge skips #133 and retreat only for the NPC battle, without touching the wild switches", async () => {
+  const { FieldAssist } = await load("assist");
+  const a = new FieldAssist(null, { state: () => ({}) });
+  a.policy.stw = stwDefaults();
+  a.policy.autoFlee = true;
+  a.policy.autoChallenge = true;
+  a.stwHunt = { names:["15"], level:10, player:"direct" };
+  const npc = {event:true};
+  const opt = a.battleOptions(npc);
+  assert.ok(opt.train);
+  assert.equal(opt.flee, false);
+  const result = fight({rules:opt.stw, noEscape:true, assist:null,
+    settings:{capture:true, escape:true}, captureSpace:true, capturePlace:true,
+    party:[f(0), f(5), f(14,100,{level:1})]});
+  assert.equal(result.kind,"attack");
+  assert.equal(result.pet[0],0);
+  const wild = a.battleOptions({wild:true});
+  assert.equal(wild.flee,true);
+  assert.equal(fight({assist:wild,captureSpace:true,capturePlace:true}).kind,"escape");
+  // STW 1.13 40E280 precedes 40D740, including free training.
+  a.run = {mode:"train"};
+  const next = () => fight({assist:a.battleOptions({wild:true}),captureSpace:true,capturePlace:true});
+  assert.equal(next().kind,"escape");
+  a.policy.autoFlee = false;
+  assert.equal(next().kind,"capture");
+  a.run = null;
+  a.policy.autoChallenge = false;
+  assert.ok(!a.battleOptions(npc).train);
+});
+
+test("STW #131 then #189 retreat filters then #133 free catch, independently of #109 ordinary attack", () => {
+  const rule = {state:{}, lock:["15"], avoid:["19"], unmounted:true};
+  const hunt = { names:["15"], level:10, player:"direct" };
+  const assist = { wild:true, stwRetreat:rule, hunt, timed:{exp:"x"} };
+  const opts = {party:[f(0,100,{rideHp:0}), f(5)], assist, captureSpace:true, capturePlace:true,
+    rules:{names:["19"]} };
+  const timed = fight({...opts,inv:[{...item(9,"豆子"),guard:"x"}]});
+  assert.equal(timed.kind,"item");
+  assert.match(fight(opts).tacticFallback[0], /遇到指定敌人/);
+  rule.avoid = [];
+  assert.match(fight(opts).tacticFallback[0], /当前未乘骑/);
+  rule.unmounted = false;
+  const c = fight(opts);
+  assert.deepEqual([c.kind,c.target],["capture",15]);
+  rule.lock = ["不存在"];
+  assert.match(fight(opts).tacticFallback[0], /未遇到锁定目标/);
+  assist.capture = {name:"15",level:10,attempts:0,hp:45};
+  assert.equal(fight(opts).kind,"capture");
+  const enemy = {rules:{names:["15"]}};
+  const named = fight(enemy);
+  assert.deepEqual([named.target,named.pet[1]],[15,15]);
+  assert.equal(fight({rules:{names:[]}}).target,19);
+});
+
 test("STW 189-1017 follows timed use and retreat, skips both actions and falls back on stale targets", async () => {
   const { FieldAssist } = await load("assist");
   const standby = { slot: 2, state: "standby", name: "乌力", hp: 40, feedGuard: "selected" };

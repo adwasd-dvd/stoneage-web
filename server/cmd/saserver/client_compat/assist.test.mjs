@@ -670,6 +670,12 @@ test("collective targeting respects explicit guard choices and ignores expired t
   assert.equal(fallback.target, 10);
 });
 
+test("legacy level-one catch distinguishes a wild no-escape map from NPC battles", () => {
+  const choose = event => round(null, attack, {event, noEscape:true}, {capture:true});
+  assert.equal(choose(false).kind,"capture");
+  assert.notEqual(choose(true).kind,"capture");
+});
+
 test("targeted capture softens safely and avoids impossible or unrelated catches", () => {
   const capture = { name: "目标宠", level: 1, hp: 45, attempts: 0 };
   let result = round({ capture }, mercy);
@@ -5829,7 +5835,7 @@ test("STW left pane refreshes without reactivating a script after focus moves ri
     addEventListener() {},
     matchMedia(query) {
       if (query === "(orientation: portrait)") return { matches: false, addEventListener() {} };
-      assert.equal(query, "(max-width: 359px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px)");
+      assert.equal(query, "(max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50)");
       return narrow;
     },
   });
@@ -6111,4 +6117,73 @@ test("STW 189-1017 queues one exact standby, cancels it and clears it on battle 
   assert.equal(a.swapSelect.value, "");
   assert.equal(a.swapStatus, "");
   assert.deepEqual(commands, []);
+});
+
+test("STW #189 defaults to walking by hand, radio changes own one local hunt only", t => {
+  const {assist:a,commands} = journeyPanel(t);
+  const configs=[];
+  const field={self:{id:1,x:1,y:1,moving:()=>false},floor:1,plainWalkable:()=>true,canStep:()=>true};
+  Object.assign(a.host,{state:()=>({field,status:{hp:50,maxHp:50}}),directions:[[1,0]],
+    configure:c=>configs.push(c.hunt),details:()=>({pets:{pets:[]}})});
+  a.character("甲");
+  a.togglePanel(true);
+  assert.deepEqual(a.huntStyle.map(x=>x.checked),[true,false,false]);
+  assert.equal(a.run,null);
+  a.chooseEncounter(1);
+  assert.equal(configs.at(-1),"stationary");
+  const first = a.lastQuickRequest;
+  a.chooseEncounter(2,first+1);
+  assert.equal(configs.at(-1),"patrol");
+  a.chooseEncounter(1,first+2);
+  assert.equal(configs.at(-1),"");
+  a.tick(first+1999);
+  assert.equal(configs.at(-1),"");
+  a.tick(first+2000);
+  assert.equal(configs.at(-1),"stationary");
+  const again = a.lastQuickRequest;
+  a.chooseEncounter(0);
+  assert.equal(configs.at(-1),"");
+  assert.equal(a.run,null);
+  a.host.details=()=>({party:[{id:1},{id:2}],pets:{pets:[]}});
+  a.chooseEncounter(1,again+300);
+  a.tick(again+999);
+  assert.equal(configs.at(-1),"");
+  a.tick(again+1000);
+  assert.equal(configs.at(-1),"stationary");
+  a.chooseEncounter(0);
+  a.policy.protectPoint=true;
+  a.chooseEncounter(1);
+  assert.equal(a.run,null);
+  a.serverTask={state:"running",id:"quest:a"};
+  a.chooseEncounter(2);
+  assert.equal(a.run,null);
+  assert.deepEqual(commands,[]);
+});
+
+test("STW #189 secondary button does not depend on a preceding focusin", t => {
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("secondary");
+  a.selectPage("map");
+  const begin = a.encounterFields.children.find(x=>x.textContent==="开始遇敌");
+  const starts=[];
+  a.start=()=>starts.push(a.page);
+  begin.onclick();
+  assert.deepEqual(starts,["secondary"]);
+  a.selectPage("general");
+  begin.onclick();
+  assert.equal(starts.length,1);
+});
+
+test("STW #102 changes from two selected tabs to the active tab on a single pane", t => {
+  const query = {matches:false,addEventListener(_,fn){this.update=fn;}};
+  const {assist:a}=journeyPanel(t,{addEventListener(){},matchMedia:q=>q==="(orientation: portrait)"?{}:query});
+  const selected=()=>[...a.pages.keys()].filter(k=>a.pages.get(k).button["aria-pressed"]==="true");
+  assert.deepEqual(selected(),["map","general"]);
+  query.matches=true;query.update();
+  assert.deepEqual(selected(),["general"]);
+  a.selectPage("talk");
+  assert.deepEqual(selected(),["talk"]);
+  query.matches=false;query.update();
+  assert.deepEqual(selected(),["talk","general"]);
 });

@@ -24,7 +24,7 @@ var clientNecklace []byte
 //go:embed client_compat/lazy_assets.js
 var lazyAssets []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|assets\.js|renderer\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|aisetting\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|assets\.js|renderer\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|mail\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|aisetting\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the original module URLs on fallback. When overlay is enabled,
 // stamp the entire set of UI importers, including those without code fixes.
@@ -147,13 +147,14 @@ function saProgress(now) {
       ui.image(CG.RIGHT_BACK, RX + 68, 32);
     }`)
 	// Generated clients already include both halves. Patch the shipped pair together.
-	if !bytes.Contains(panel, []byte("fp-ride-query")) && !bytes.Contains(main, []byte("rideQuery:")) {
-		withButton := replaceClientScript(panel, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");`, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");
+	const rideButton = `
     rects.push([207, 5, 283, 37]);
     ui.box(207, 5, 283, 37, "#162539", true);
     ui.text(217, 13, "骑宠查询", FONT.AQUA, undefined, 14);
     if (ui.hitBox(207, 5, 283, 37, "fp-ride-query")) ui.bottomLine = "按人物、骑乘书、庄园和装备查看骑宠资格。";
-    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();`)
+    if (ui.clicked("fp-ride-query") && !h.walking() && this.canSend()) h.rideQuery();`
+	if !bytes.Contains(panel, []byte("fp-ride-query")) && !bytes.Contains(main, []byte("rideQuery:")) {
+		withButton := replaceClientScript(panel, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");`, `    tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");`+rideButton)
 		withSend := replaceClientScript(main, `    vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),`, `    vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),
     rideQuery: () => app.net?.send({ t: "RideQuery" }),`)
 		if withButton != nil && withSend != nil {
@@ -326,6 +327,21 @@ const ITEM_FLAG`,
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
+	// Only retire the old button and its hit box if the assist was installed.
+	// Keep the native sender, send throttle, and the separate party leader control.
+	if bytes.Contains(main, []byte("    panel.host.rideQuery();")) {
+		panel = bytes.Replace(panel, []byte(rideButton), nil, 1)
+	}
+	// Suppress only the arrival banner. The mail module still stores the
+	// original text and attachment, updates unread state and handles replies.
+	mail, _ := fs.ReadFile(client, "dist/mail.js")
+	if patched := replaceClientScript(mail,
+		`, item        ) {
+    const list = this.history.get(index) ?? [];`, `, item, notify = true) {
+    const list = this.history.get(index) ?? [];`,
+		`    this.host.chat(pet ?`, `    if (notify) this.host.chat(pet ?`); patched != nil {
+		mail = patched
+	}
 	battle = patchQuickReplay(battle)
 	// v0.2.3 sends one fighter instead of the row for pet targets 8 and 11.
 	aiSetting, _ := fs.ReadFile(client, "dist/aisetting.js")
@@ -414,7 +430,7 @@ export function saveSettings() {`,
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, fieldBase, overlay.ui, overlay.assets, overlay.renderer, overlay.trade, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, fieldBase, overlay.ui, overlay.assets, overlay.renderer, overlay.trade, panel, menus, mail, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	var importers map[string][]byte
@@ -422,7 +438,7 @@ export function saveSettings() {`,
 		// Only include modules not already patched below. Reloading original
 		// importers would discard pet, family, AI and field compatibility fixes.
 		importers = make(map[string][]byte)
-		for _, name := range []string{"actions", "album", "gm", "mail", "quests", "screens", "shop", "vendor", "worldmap"} {
+		for _, name := range []string{"actions", "album", "gm", "quests", "screens", "shop", "vendor", "worldmap"} {
 			path := "dist/" + name + ".js"
 			body, err := fs.ReadFile(client, path)
 			if err != nil {
@@ -455,6 +471,7 @@ export function saveSettings() {`,
 		"/dist/petshop.js":           stamp(petshop),
 		"/dist/pets.js":              stamp(pets),
 		"/dist/menus.js":             stamp(menus),
+		"/dist/mail.js":              stamp(mail),
 		"/dist/family.js":            stamp(family),
 		"/dist/fieldpanel.js":        stamp(panel),
 		"/dist/battle.js":            stamp(battle),

@@ -20,11 +20,11 @@ assert.equal(requests, 0);
 walking = false;
 const rects = [];
 panel.frame(rects);
-assert.ok(rects.some(([x,y,r,b]) => x===207 && y===5 && r===283 && b===37));
-assert.equal(requests, 1);
+assert.ok(!rects.some(([x,y,r,b]) => x===207 && y===5 && r===283 && b===37));
+assert.equal(requests, 0);
 panel.frame([]);
-assert.equal(requests, 1);
-assert.deepEqual(labels, Array(3).fill("骑宠查询"));
+assert.equal(requests, 0);
+assert.deepEqual(labels, []);
 
 let handoffs = 0;
 ui.clicked = id => id === "fp-leader";

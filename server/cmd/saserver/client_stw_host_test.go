@@ -36,10 +36,17 @@ func TestClientStwHost(t *testing.T) {
 			}
 			return src[i : i+strings.Index(src[i:], end)]
 		}
+		mainJS := src
+		grid := httptest.NewRecorder()
+		handler.ServeHTTP(grid, httptest.NewRequest(http.MethodGet, "/dist/field-upstream.js", nil))
+		src = grid.Body.String()
+		gridMethod := fragment("  screenToGrid(sx", "\n  }") + "\n  }"
+		src = mainJS
 		program := `
 const assert = require("node:assert/strict");
 const ETC = {PARTY: 1, DUEL: 2, CARD: 8, TRADE: 16}, WebSocket = { OPEN: 1 };
 const field = {self: {}}, selfStatus = {}, settings = {mute: false, hideOthers: false, showExp: true};
+const pets = null, mouse = {x: 400, y: 324}, ui = {overUi: () => false};
 let battle = null, modal = null, etcFlag = 0, saves = 0, applies = 0, receive;
 const saveSettings = () => saves++, applyCursor = () => {}, audio = {apply: () => applies++};
 const sent = [], c = {ws: {readyState: 1}, send: m => sent.push(m), on: (_, fn) => receive = fn};
@@ -50,11 +57,21 @@ class FieldScreen {
 ` + fragment("let screen         =", "const assistChoices") + `
 const host = {
 ` + fragment("  getStwOptions() {", "  loadTactics:") + `
+` + fragment("  state: () => ({", "  takeMovement:") + `
 };
 assert.equal(host.getStwOptions().chatReady, false);
+assert.equal(host.rideQuery(), false);
+assert.equal(host.stwStatus(), "");
+assert.equal(host.state().cursor, null);
+assert.equal(host.state().gameTime, "");
 screen = new FieldScreen();
+screen.menus = {trade:{}, vendor:{}, windowOpen: () => false};
 screen.panel = { canSend: () => true, host: {
 ` + fragment("    setEtc: (flags) =>", "    setEtcLocal:") + `
+` + fragment("    rideQuery: () =>", "\n") + `
+  walking: () => false,
+  hidden: () => screen.menus.windowOpen() || !!modal,
+  dayClock: () => ({phase: 2, seconds: 125}),
 }};
 ` + fragment(`    c.on("Flags",`, "\n    });") + `
     });
@@ -66,6 +83,47 @@ for (const k of ["mute", "hideOthers", "showExp"]) {
 }
 assert.equal(saves, 3);
 assert.equal(applies, 3);
+assert.equal(host.setStwOption("minimap", true), true);
+assert.equal(host.getStwOptions().minimap, true);
+assert.equal(host.setStwOption("minimap", true), true);
+assert.equal(saves, 4);
+assert.equal(applies, 3);
+settings.minimap = false;
+assert.equal(host.getStwOptions().minimap, false);
+assert.equal(host.setStwOption("minimap", "false"), false);
+assert.equal(settings.minimap, false);
+selfStatus.detail = ["攻击 30", "声望 123　DP 4"];
+assert.equal(host.stwStatus(), "声望 123　DP 4");
+assert.equal(host.state().gameTime, "夜晚 02:05");
+Object.assign(field, {width:100, height:80, self:{pos:()=>[63,21]},
+` + gridMethod + `
+});
+assert.deepEqual(host.state().cursor, {x:63, y:21});
+mouse.x += 64;
+assert.deepEqual(host.state().cursor, {x:64, y:22});
+mouse.x -= 64;
+field.width = 63;
+assert.equal(host.state().cursor, null);
+field.width = 100;
+ui.overUi = () => true;
+assert.equal(host.state().cursor, null);
+ui.overUi = () => false;
+screen.panel.host.walking = () => true;
+assert.equal(host.rideQuery(), false);
+screen.panel.host.walking = () => false;
+screen.menus.windowOpen = () => true;
+assert.equal(host.state().cursor, null);
+assert.equal(host.rideQuery(), false);
+screen.menus.windowOpen = () => false;
+screen.panel.etcOpen = true;
+assert.equal(host.rideQuery(), false);
+screen.panel.etcOpen = false;
+let ready = true;
+screen.panel.canSend = () => { const accepted = ready; ready = false; return accepted; };
+assert.equal(host.rideQuery(), true);
+assert.equal(host.rideQuery(), false);
+assert.deepEqual(sent.splice(0), [{t:"RideQuery"}]);
+screen.panel.canSend = () => true;
 assert.equal(field.hideOthers, true);
 settings.mute = false;
 assert.equal(host.getStwOptions().mute, false);
@@ -96,10 +154,14 @@ screen.input.el.value = "";
 assert.equal(host.fillChatDraft("改用原输入框"), "");
 assert.equal(screen.input.el.value, "改用原输入框");
 battle = {};
+screen.input = null;
+assert.equal(host.rideQuery(), false);
+assert.equal(host.state().cursor, null);
 assert.equal(host.getStwOptions().chatReady, false);
 assert.equal(host.setStwOption("party", true), false);
 battle = null;
 app.net = null;
+assert.equal(host.rideQuery(), false);
 receive({flags:1});
 assert.equal(etcFlag, 1024);
 assert.equal(host.getStwOptions().flagsReady, false);
@@ -107,6 +169,67 @@ assert.deepEqual(sent, []);
 `
 		if out, err := exec.Command(node, "-e", program).CombinedOutput(); err != nil {
 			t.Fatalf("STW host callbacks: %v\n%s", err, out)
+		}
+
+		// Run the actual socket callback with MailWindow.receive. Disabling
+		// notifications must leave history, unread lamp and the reply hook intact.
+		onMail := fragment(`    c.on("MailRecv",`, "\n    });") + "\n    });"
+		mail := httptest.NewRecorder()
+		handler.ServeHTTP(mail, httptest.NewRequest(http.MethodGet, "/dist/mail.js", nil))
+		src = mail.Body.String()
+		ui := func(module string) string {
+			for _, match := range overlayModuleURL.FindAllString(module, -1) {
+				if strings.HasPrefix(match, "ui.js") {
+					return strings.TrimRight(match, "\"'")
+				}
+			}
+			t.Fatal("missing ui.js import")
+			return ""
+		}
+		if ui(src) != ui(mainJS) {
+			t.Fatal("mail and main must share the same UI module")
+		}
+		mailCheck := `
+const assert = require("node:assert/strict");
+const HISTORY_MAX = 20, FONT = {WHITE:1}, audio = { se: n => tones.push(n) };
+const tones = [], banners = [], unread = [], replies = [];
+let received, saves = 0;
+const c = {on: (_, fn) => received = fn}, app = { net: c };
+const assist = {policy:{}, teamMail: m => replies.push(m)};
+const window = {
+  book:[{name:"同伴"}], history:new Map(), save() {saves++},
+  host:{chat: t => banners.push(t), lamp: on => unread.push(on)},
+` + fragment("  receive(index", "\n  }") + `
+  }
+};
+const mailWnd = () => window;
+` + onMail + `
+const note = {index:0, date:"1/1", text:"来信", petSprite:-1, itemImage:-1};
+received(note);
+assist.policy.mailDisplay = false;
+const parcel = {...note, text:"附件", petName:"信使", petLevel:3, petSprite:12, itemImage:77};
+received(parcel);
+received(note);
+assert.deepEqual(banners, ["收到同伴送来的邮件！"]);
+assert.deepEqual(tones, [101]);
+assert.deepEqual(replies, [note, parcel, note]);
+assert.deepEqual(unread, [true, true, true]);
+assert.equal(saves, 3);
+assert.deepEqual(window.history.get(0)[1], {
+  date:"1/1", text:"附件", unread:true, pet:{sprite:12, level:3, name:"信使"}, item:77,
+});
+assist.policy.mailDisplay = true;
+received(parcel);
+assert.deepEqual(banners, ["收到同伴送来的邮件！", "收到同伴送来的宠物邮件！"]);
+assert.deepEqual(tones, [101, 101]);
+app.net = null;
+received(note);
+assert.equal(saves, 4);
+assert.equal(replies.length, 4);
+assert.equal(tones.length, 2);
+`
+		if out, err := exec.Command(node, "-e", mailCheck).CombinedOutput(); err != nil {
+			t.Fatalf("STW mail notifications: %v\n%s", err, out)
 		}
 
 		// Exercise the settings module supplied by the compatibility layer,

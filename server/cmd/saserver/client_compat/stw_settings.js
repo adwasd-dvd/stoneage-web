@@ -71,6 +71,67 @@ function stwRoster(value) {
   return Array.isArray(value) && value.every(n => typeof n === "string" && n.trim() && n.trim() === n) ? value : [];
 }
 
+// #189-1374 only responds to an already started NPC battle. The server
+// supplies BattleStart.event (room.npc), not the Windows event tuple.
+// Scripted battles have separate guard/training consent in battleOptions.
+export function stwChallenge(a, m) {
+  return a.policy.autoChallenge === true && m.event === true && !m.wild && !m.pvp && !m.watch &&
+    !a.serverTask && !a.run && !m.assistGuard && !m.assistTraining && !m.assistCapture;
+}
+
+export function stwAttackEnabled(r) {
+  return r?.order === "default" && stwRoster(r.names).length > 0;
+}
+
+// #109 modes 1/2/3. Keep disabled attack names outside the active list,
+// including on export to a client that does not know the new switch.
+export function stwSetRoster(a, flag, on) {
+  const r = a.policy.stw;
+  if (!r || (on && !r.enabled)) return false;
+  if (flag === "attackEnabled") {
+    const names = stwRoster(r.names).length ? r.names : stwRoster(r.inactiveNames);
+    if (on && !names.length) return false;
+    if (on) {
+      r.order = "default";
+      r.names = names;
+      delete r.inactiveNames;
+    } else {
+      r.inactiveNames = names;
+      r.names = [];
+    }
+  } else {
+    const key = flag === "lockEnabled" ? "lockNames" : flag === "fleeEnabled" ? "fleeNames" : null;
+    if (!key || (on && !stwRoster(r[key]).length)) return false;
+    r[flag] = !!on;
+  }
+  a.bypassStwPlan?.();
+  a.savePolicy();
+  return true;
+}
+
+// #133 capture settings are session-only. A disabled list can be resumed
+// in this character session, but never carry an automatic release permit.
+export function stwSetHunt(a, on) {
+  if (on && (!a.policy.stw?.enabled || !a.stwHuntDraft)) return false;
+  if (a.stwHunt && !on) a.stwHuntDraft = a.stwHunt;
+  a.stwHunt = on ? { ...a.stwHuntDraft } : null;
+  const s = a.careSession;
+  if (s?.enabled?.release) {
+    s.enabled.release = false;
+    if (s.box?.release) s.box.release.checked = false;
+    s.hunt = s.fight = null;
+    s.catches?.clear();
+    s.note = "抓宠设置已变，自动放宠结束";
+  }
+  // Do not fall back to unrestricted level-one catches when the user
+  // switches off the master control or replaces the old catch mode.
+  const tactics = a.host.loadTactics?.();
+  if (tactics?.capture) a.host.saveTactics?.({ ...tactics, capture: false });
+  if (a.tactics) a.tactics.capture = false;
+  a.syncClassic?.();
+  return true;
+}
+
 function stwSummary(t) {
   if (!t) return "沿用行动页";
   if (t.enemy) return "敌人";
@@ -91,6 +152,10 @@ export function renderStwSettings(page, assist) {
     if (!current() || root.hidden) return;
     assist.bypassStwPlan?.();
     rules[name] = value;
+    if (name === "enabled" && !value && assist.stwHunt) {
+      stwSetHunt(assist, false);
+      reportHunt();
+    }
     assist.savePolicy();
   };
   const toggle = (parent, name, label, code) => {
@@ -106,8 +171,17 @@ export function renderStwSettings(page, assist) {
     };
   };
   toggle(root, "enabled", "启用 STW 回合规则", "stw-enabled");
-  element("small", "战内只查背包前 15 格，可按规则消耗药品与气力。人物、战宠的具体行动在各自出招页设置。", root);
+  element("small", "战内只查背包前 15 格。行动与目标修改后点确定，补给和条件即时保存。", root);
 
+  // #130: keep first and regular actions beside their target selectors.
+  // Reuse the original editors, including the confirmation and validation.
+  if (assist.renderTactics && assist.tactics) {
+    const actions = element("div", "", root, {class:"sa-stw-actions-pair"});
+    for (const pet of [false, true]) {
+      const col = element("div", "", actions, {class:"sa-assist-page"});
+      assist.renderTactics(pet, col);
+    }
+  }
   const timed = stwGroup(root, "定时道具 · 仅本次登录");
   const session = assist.timedItems ??= { exp: {}, water: {} };
   for (const [name, label, code] of [
@@ -170,24 +244,34 @@ export function renderStwSettings(page, assist) {
   element("small", "0 为关闭。重叠等待取最晚时间，预留至少 1 秒发送。普通模式沿用游戏节奏。", pace);
 
   const retreat = stwGroup(root, "野外撤退");
-  element("small", "普通自动和快速战斗在首动前检查。任务战、指定遇敌、抓宠和禁逃时不生效。组队撤退可能离队。", retreat);
+  element("small", "普通和快速战斗在首动与野外抓宠前检查。任务战、专门抓宠任务、挑战和禁逃时不生效。组队撤退可能离队。", retreat);
   const lists = element("div", "", retreat, { class: "sa-stw-grid" });
   for (const [flag, key, title, id] of [
     ["lockEnabled", "lockNames", "锁定宠物", "189-1462"],
     ["fleeEnabled", "fleeNames", "指定逃跑", "189-1466"],
   ]) {
     const group = element("div", "", lists);
-    toggle(group, flag, title, id);
+    const check = stwBox(group, title, !!rules[flag] && !!stwRoster(rules[key]).length, id);
     const label = title + "名单";
     const field = element("textarea", "", group, { rows: 3, "aria-label": label, placeholder: "每行一个完整名字" });
     field.value = stwRoster(rules[key]).join("\n");
+    check.onchange = () => {
+      if (!current() || root.hidden) return;
+      if (!stwSetRoster(assist, flag, check.checked)) {
+        check.checked = false;
+        field.focus();
+      }
+    };
     field.onchange = () => {
+      if (!current() || root.hidden) return;
       const names = [...new Set(field.value.split("\n").map(s => s.trim()).filter(Boolean))];
+      if (!names.length) check.checked = false;
+      rules[flag] = check.checked;
       set(key, names);
       field.value = names.join("\n");
     };
   }
-  element("small", "空名单无效。锁定名单中没有存活目标就撤退，本场找到过就算命中。指定逃跑每回合检查，遇到名单中的活敌就撤退。", retreat);
+  element("small", "先填写名单，再勾选。锁定名单中没有存活目标就撤退，本场找到过就算命中。指定逃跑每回合检查，遇到名单中的活敌就撤退。", retreat);
   toggle(retreat, "fleeUnmounted", "落马逃跑（开战时没骑也会撤退）", "189-1463");
 
   const recovery = stwGroup(root, "战斗补给");
@@ -225,7 +309,7 @@ export function renderStwSettings(page, assist) {
   number(recovery, "nearLevel", "距升级经验少于（点）", 9999999);
   element("small", "临升级优先照料受伤的战宠、骑宠，可越过下面的对象和血线。", recovery);
 
-  stwHuntSettings(root, assist, () => current() && !root.hidden);
+  const reportHunt = stwHuntSettings(root, assist, () => current() && !root.hidden);
 
   const targets = stwGroup(root, "选择对象");
   const buttons = element("div", "", targets, { class: "sa-stw-grid" });
@@ -258,15 +342,17 @@ export function renderStwSettings(page, assist) {
   const attack = stwGroup(root, "普通攻击");
   const order = stwSelect(attack, "选敌顺序", rules.order,
     [["default", "先按名单，再按默认位置"], ["reverse", "位置从下往上"], ["high", "等级从高到低"], ["low", "等级从低到高"]], "189-1018");
-  const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack), { rows: 3 });
-  names.value = rules.names.join("\n");
-  names.disabled = rules.order !== "default";
-  order.onchange = () => {
-    set("order", order.value);
-    names.disabled = order.value !== "default";
-  };
+  const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
+    { rows: 3, "aria-label": "指定攻击名单" });
+  names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
+  element("small", "修改名单即启用指定攻击并改用默认顺序。名单为空或没遇到目标时按位置选择。", attack);
+  order.onchange = () => set("order", order.value);
   names.onchange = () => {
-    set("names", [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))].slice(0, 20));
+    if (!current() || root.hidden) return;
+    const list = [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))].slice(0, 20);
+    if (list.length) order.value = rules.order = "default";
+    delete rules.inactiveNames;
+    set("names", list);
     names.value = rules.names.join("\n");
   };
 }
@@ -275,7 +361,7 @@ export function renderStwSettings(page, assist) {
 // request in a saved or borrowed plan.
 function stwHuntSettings(root, assist, current) {
   const box = stwGroup(root, "野外抓宠 · 仅本次登录");
-  const saved = assist.stwHunt;
+  const saved = assist.stwHunt ?? assist.stwHuntDraft;
   const lock = stwBox(box, "只抓名单中的宠物", saved?.lockNames ?? true, "133-1102");
   const names = element("textarea", "", element("label", "目标名单（从上到下优先）", box),
     { rows: 3, "aria-label": "抓宠名单", maxlength: 820, placeholder: "每行一个完整宠名，最多 20 个" });
@@ -307,7 +393,7 @@ function stwHuntSettings(root, assist, current) {
     const h = assist.stwHunt;
     state.textContent = h ? "已启用 · " + (h.lockNames === false ? "不限名称" : h.names.join("、")) +
       (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
-      "未启用，原有一级宠捕捉开关仍按战斗设置执行。";
+      "未启用名单。应用或停用名单会关闭旧版一级宠捕捉及自动放宠。";
   };
   report();
   for (const el of [lock, names, level, minHP, hp, player, pet, miss, full, clearOthers]) el.onchange = () => {
@@ -318,7 +404,7 @@ function stwHuntSettings(root, assist, current) {
   };
   stop.onclick = () => {
     if (!current()) return;
-    assist.stwHunt = null;
+    stwSetHunt(assist, false);
     report();
   };
   clear.onclick = () => {
@@ -327,6 +413,7 @@ function stwHuntSettings(root, assist, current) {
     lock.checked = true;
     names.disabled = false;
     stop.onclick();
+    assist.stwHuntDraft = null;
   };
   apply.onclick = () => {
     if (!current()) return;
@@ -340,12 +427,14 @@ function stwHuntSettings(root, assist, current) {
       state.textContent = "未应用，请先启用 STW 回合规则。";
       return;
     }
-    assist.stwHunt = { names: list, lockNames: lock.checked, clearOthers: clearOthers.checked,
+    assist.stwHuntDraft = { names: list, lockNames: lock.checked, clearOthers: clearOthers.checked,
       level: Number(level.value), minHP: Number(minHP.value), hp: Number(hp.value),
       player: player.value, pet: pet.value, miss: miss.checked, full: full.checked };
+    stwSetHunt(assist, true);
     names.value = list.join("\n");
     report();
   };
+  return report;
 }
 
 // Inputs hold the draft until 确定. Read only controls in the chosen mode.

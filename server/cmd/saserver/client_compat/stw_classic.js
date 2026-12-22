@@ -1,0 +1,187 @@
+// STW 1.13 #102 / #189. The main window edits the same live state as
+// the detailed pages. No independent combat or movement loop.
+// #1607 (1..99). STW 1.13 4335E9 -> 40D1BA -> 414AE0: the
+// first request is immediate. Our server owns the actual encounter
+// cycle, so throttle only repeat starts. Never synthesize walk packets.
+function stwDelayTicks(value) {
+  return Math.min(99, Math.max(1, Math.trunc(Number(value) || 20)));
+}
+
+function stwQuickDelay(a, now) {
+  if (a.lastQuickRequest == null) return 0;
+  const party = a.host.details?.()?.party?.some(Boolean);
+  const interval = stwDelayTicks(a.policy.encounterDelay) * 50 + (party ? 0 : 1000);
+  return Math.max(0, a.lastQuickRequest + interval - now);
+}
+
+function stwMainWindow(a, general, secondary) {
+  const box = (title, id, read, change, parent = checks) => {
+    const input = stwBox(parent, title, false, "189-" + id);
+    input.onchange = () => {
+      change(input.checked);
+      a.syncClassic();
+    };
+    controls.push([input, read]);
+    return input;
+  };
+  const controls = [];
+  const open = (id, label) => {
+    a.settingsPage = id;
+    a.openSettings();
+    if (label) a.settingsPages.get(id).section.querySelector?.('[aria-label="' + label + '"]')?.focus();
+  };
+  const rules = () => a.policy.stw;
+  const flag = (key, on) => {
+    a.policy[key] = on;
+    a.savePolicy();
+  };
+  const encounter = stwGroup(general, "一般设定");
+  const modes = element("div", "", encounter, {class:"sa-stw-grid sa-stw-modes"});
+  a.huntStyle = ["随机遇敌", "快速遇敌", "自走遇敌"].map((text, i) => {
+    const row = element("label", "", modes, {class:"sa-assist-check"});
+    const input = element("input", "", row, {type:"radio", name:"sa-stw-hunt", "data-stw":"189-" + (1008+i)});
+    element("span", text, row);
+    input.onchange = () => { if (input.checked) a.chooseEncounter(i); };
+    return input;
+  });
+  const reply = box("自动回信", 1011, () => a.teamSession?.permit?.type === "reply", on => {
+    if (on) open("team", "默认回信");
+    else if (a.teamSession?.permit?.type === "reply") stwTeamCancel(a.teamSession, "已取消自动回信");
+  }, modes);
+  reply.title = "先在队伍邮件核对名片和回信正文，取消勾选即停止";
+  const delay = element("label", "延迟", modes, {title:"快速遇敌重复请求间隔，每格 50 毫秒，单人另加 1 秒。实际遇敌由游戏决定。"});
+  const wait = element("input", "", delay, {type:"number",min:"1",max:"99","aria-label":"快速遇敌延迟（每格 50 毫秒）","data-stw":"189-1607"});
+  wait.onchange = () => { wait.value = String(stwDelayTicks(wait.value)); flag("encounterDelay", Number(wait.value)); };
+  box("来信显示", 1012, () => a.policy.mailDisplay !== false, on => flag("mailDisplay",on), modes);
+  const battle = stwGroup(general, "战斗设定");
+  const checks = element("div", "", battle, { class:"sa-stw-grid sa-stw-fight" });
+  a.syncStwBattle = mountStwBattle(checks, a.host);
+  box("自动挑战",1374,()=>a.policy.autoChallenge,on=>flag("autoChallenge",on)).title =
+    "已进入 NPC 战时自动应战。不会主动找人挑战。";
+  box("详细资料",1019,()=>a.policy.moreInfo,on=>flag("moreInfo",on));
+  let legacyCapture = false;
+  a.syncCapture = () => { legacyCapture = !!a.host.loadTactics?.()?.capture; };
+  box("自动捉宠",1016,()=>a.stwHunt || legacyCapture,on=>{
+    if (!stwSetHunt(a,on)) open("stw","抓宠名单");
+    a.syncCapture();
+  });
+  box("落马逃跑",1463,()=>rules()?.enabled && rules().fleeUnmounted,on=>{
+    if (!rules()?.enabled) return open("stw");
+    a.bypassStwPlan();
+    rules().fleeUnmounted = on;
+    a.savePolicy();
+  }).title = "普通野战未骑乘时尝试撤退，包括开战时就未骑乘";
+  a.autoFlee = box("自动逃跑",1453,()=>a.policy.autoFlee,on=>{
+    if (on) a.host.setBattleMode?.("quick");
+    flag("autoFlee",on);
+  });
+  a.autoFlee.title = "同时开启快速战斗。仅可撤退的野战，任务保护优先。";
+  for (const [name,id,key] of [["锁定宠物",1462,"lockEnabled"],["指定攻击",1018,"attackEnabled"],["指定逃跑",1466,"fleeEnabled"]]) {
+    box(name,id,()=>rules()?.enabled && (key==="attackEnabled" ? stwAttackEnabled(rules()) : rules()[key]),on=>{
+      if (!stwSetRoster(a,key,on)) open("stw", name+"名单");
+    });
+  }
+  const swap = element("div", "", checks, {class:"sa-stw-switch"});
+  a.classicSwap = box("换战宠",1017,()=>a.swapRequest,()=>{
+    a.swapButton.onclick();
+  },swap);
+  a.classicPet = element("select","",swap,{"aria-label":"换战宠目标"});
+  a.classicPet.onchange = () => {
+    a.swapSelect.value = a.classicPet.value;
+    a.syncBattleSwap(a.host.details?.()?.pets);
+  };
+  a.pointLock = a.policyToggle(checks,"原地锁定","protectPoint");
+  a.pointLock.dataset.stw = "189-1373";
+  a.pointLock.title = "辅助运行时阻止手动移动，暂停或停止后解锁";
+  const exp = box("显示经验",1467,()=>a.host.getStwOptions?.()?.showExp,on=>{
+    if (!a.host.setStwOption?.("showExp",on)) a.message.textContent = "暂时无法更新显示设置";
+  });
+  exp.title = "聊天栏显示经验。最近 20 场快速战斗记录在战况页";
+  const conflict = element("output","野战先逃跑，捉宠请关逃跑",battle,{class:"sa-stw-location"});
+  const extra = element("output","",battle,{class:"sa-stw-location"});
+  const tools = stwGroup(secondary,"遇敌与恢复");
+  a.encounterFields = tools;
+  tools.classList.add("sa-stw-encounter");
+  const toggles = element("div","",secondary,{class:"sa-stw-grid"});
+  a.reduce = a.policyToggle(toggles,"减少野怪","reduce");
+  a.recovery = a.policyToggle(toggles,"自动恢复","recovery");
+  a.quickLogToggle = a.policyToggle(toggles,"回放战报","combatLog");
+  const row = element("label","任务",tools);
+  a.mode = element("select","",row);
+  for (const value of ["train","capture"]) element("option",labels[value],a.mode,{value});
+  a.huntNote = element("small","",tools);
+  a.syncClassic = () => {
+    if (!a.panel || a.panel.hidden) return;
+    const local = a.run && a.run.mode !== "route";
+    const index = local ? (a.policy.stationary ? 1 : 2) : a.nativePatrol ? 2 : 0;
+    a.huntStyle.forEach((node,i)=>{
+      node.checked = i === index;
+      node.disabled = !!(a.serverTask || a.run?.mode === "route" || a.nativePatrol ||
+        local && i && (a.run.paused || a.run.mode === "capture"));
+    });
+    const value = String(stwDelayTicks(a.policy.encounterDelay));
+    if (document.activeElement !== wait && wait.value !== value) wait.value = value;
+    for (const [node,read] of controls) node.checked = !!read();
+    if (a.rightPage !== "general") return;
+    const d = a.host.details?.();
+    a.syncBattleSwap(d?.pets);
+    conflict.hidden = !(a.policy.autoFlee && (a.stwHunt || legacyCapture));
+    extra.hidden = !a.policy.moreInfo || !!a.host.state().battle || !d?.status;
+    if (!extra.hidden) {
+      const ride = d.pets?.pets?.find(p=>(p.slot??0)===(d.pets?.ride??0));
+      const line = x => (x.freeName || x.name) + " " + x.hp + "/" + x.maxHp;
+      const text = [d.status,ride].filter(Boolean).map(line).join("\n");
+      if (text !== extra.textContent) extra.textContent = text;
+    }
+  };
+  return tools;
+}
+
+// #189-1076/1088. Only transfer a validated, portable set of battle
+// controls. File selection never grants permission to run anything.
+function stwFiles(a, parent) {
+  const button = (title, code, description, action) => {
+    const b = element("button",title,parent,{type:"button",title:description,"data-stw":"189-"+code});
+    b.onclick = action;
+  };
+  button("存",1076,"保存出招设置到文件",()=>{
+    try {
+      const plan = stwPortablePlan({...stwPlan(a),name:"战斗方案"});
+      const file = new Blob([JSON.stringify({stw:1,plan})], {type:"application/json"});
+      const link = document.createElement("a");
+      link.download = "STW.json";
+      link.href = URL.createObjectURL(file);
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+    } catch { a.message.textContent = "保存失败，请检查出招设置。"; }
+  });
+  const file = element("input","",parent,{type:"file",accept:".json,application/json","aria-label":"读取出招文件"});
+  file.hidden = true;
+  button("取",1088,"读取网页出招文件，核对后另存为方案",()=>{
+    const key = a.key;
+    file.value = "";
+    file.onchange = async () => {
+      const pick = file.files?.[0];
+      if (!pick) return;
+      try {
+        if (pick.size > 65536) throw new Error();
+        const raw = JSON.parse(await pick.text());
+        if (key !== a.key || a.panel.hidden) return;
+        if (raw.stw !== 1) throw new Error();
+        const plan = stwPortablePlan(raw.plan);
+        const names = new Set((a.policy.stwPlans ?? []).map(p=>p.name));
+        const base = plan.name.slice(0,18);
+        for (let i=2; names.has(plan.name); i++) plan.name = base + " " + i;
+        a.settingsPage = "profiles";
+        a.openSettings();
+        const data = a.settingsPages.get("profiles").section.querySelector('[aria-label="出招方案文本"]');
+        data.value = JSON.stringify({stw:1,plan});
+        data.focus();
+      } catch { if (key===a.key) a.message.textContent = "请选用本网页保存的 STW 方案文件"; }
+    };
+    file.click();
+  });
+  button("声",1087,"查询人物声望与 DP",()=>{
+    a.message.textContent = a.host.stwStatus?.() || "人物资料尚未同步";
+  });
+}
