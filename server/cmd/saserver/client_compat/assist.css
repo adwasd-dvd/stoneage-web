@@ -560,7 +560,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-assist-settings .sa-assist-tabs { grid-template-columns: repeat(auto-fit, minmax(5em, 1fr)); }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: max(22px, 1.55em); }
   .sa-assist :is(.sa-assist-panel, .sa-assist-settings) input:is([type=checkbox], [type=radio]) {
-    width: 1em; height: 1em;
+    width: max(12px, 1em); height: max(12px, 1em);
   }
   .sa-assist-panel .sa-stw-body .sa-assist-page { gap: .28em; }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: max(24px, 1.4em); }
