@@ -752,6 +752,7 @@ type BattleCommand struct {
 	Item       int    `json:"item,omitempty"`
 	TimedGuard string `json:"timedGuard,omitempty"`
 	SwapGuard  string `json:"swapGuard,omitempty"`
+	StwCapture bool   `json:"stwCapture,omitempty"`
 }
 
 func (*BattleCommand) MsgType() string { return "BattleCommand" }

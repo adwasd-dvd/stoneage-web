@@ -122,7 +122,8 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if slot < 0 {
 				continue
 			}
-			if e.aiActor == nil && e.assistTask == nil && ft.room != nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil {
+			if ft.stwCatch != nil && ft.stwCatch == ft.cmd && ft.stwCatch.Target == x.Target &&
+				e.aiActor == nil && e.assistTask == nil && ft.room != nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil {
 				p.stwCatch = stwCatchSerial.Add(1)
 				p.stwSlot = stwSlotKey(e, slot, p)
 			}

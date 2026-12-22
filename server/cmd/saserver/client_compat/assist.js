@@ -53,6 +53,7 @@ export function matchesSupply(choice, query) {
 // for them and restore their opt-in only on clients that enforce filters.
 export function storedRecoveryPolicy(policy) {
   const saved = { ...policy };
+  if (policy.stw) saved.stwVersion = 2;
   saved.cappedMedicine = !!(policy.medicine && policy.limitMedicineHP);
   saved.limitedMedicine = !!(policy.medicine && !saved.cappedMedicine && (policy.fieldHPKey || policy.fieldMPKey));
   saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
@@ -4048,7 +4049,10 @@ export class FieldAssist {
         Object.assign(this.policy, saved);
         // Preserve explicit opt-outs and never replace a damaged plan with
         // implicit spending. Ordinary and quick auto use the same entry point.
-        if (!Object.hasOwn(saved, "stw")) this.policy.stw = stwInitialRules(this.host.loadTactics?.());
+        const oldDefault = !saved.stwVersion && saved.stw?.enabled === false &&
+          JSON.stringify(saved.stw) === JSON.stringify({ ...stwDefaults(), enabled:false });
+        if (!Object.hasOwn(saved, "stw") || oldDefault) this.policy.stw = stwInitialRules(this.host.loadTactics?.());
+        if (!saved.stwVersion && !saved.recovery && !Object.hasOwn(saved, "stw")) this.policy.stwField = true;
         restoreStwPlans(this.policy);
       } catch { /* fall back to defaults */ }
     }

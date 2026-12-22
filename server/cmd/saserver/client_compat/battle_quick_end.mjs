@@ -194,19 +194,30 @@ for (const quick of [true, false]) {
 
 // Only the automated hunt submission may opt a successful catch into the
 // quality filter. A manual submission and an existing task never mark it.
+const catchSender = main.match(/stwCatch: (\(slot\) => \{[\s\S]*?\n        \}),/);
+assert.ok(catchSender, "guarded catch host binding");
 for (const ordinary of [true, false]) {
-  const sent = [], selected = [], screen = quickScreen(noop, noop);
+  const sent = [], screen = quickScreen(noop, noop);
   const { stwDefaults } = await import(new URL("./assist.js", battleURL));
   const stw = stwDefaults();
   const hunt = { names: ["f10"], level: 1, player:"direct", pet:"guard", full:true, miss:true };
+  const start = {wild:true, fighters:[fighter(0),fighter(10)]};
+  const assist = new FieldAssist(null, {state:()=>({}), details:()=>({pets:{pets:[]}})});
+  assist.key = "甲";
+  assist.policy.stw = stw;
+  assist.stwHunt = hunt;
+  assist.careSession = {hunt, enabled:{release:true}};
+  assist.battleStarted(start, true);
   const opts = { wild:true, stw, hunt, huntAttempts:0 };
   if (!ordinary) opts.capture = {name:"f10",level:1,attempts:0};
   Object.assign(screen.host, {
     place: () => [1000, 2, 3], assistOptions: () => opts,
-    stwCatch: t => selected.push(t), send: (...v) => sent.push(v),
+    assistReady: (s, now) => assist.quickReady(s, now, start),
+    stwCatch: runInNewContext(catchSender[1], { app: {net:{send:m=>sent.push([m.kind, m.target, m.stwCapture])}}, assist }),
+    send: (kind,target) => sent.push([kind,target,false]),
   });
   screen.petCount = () => 0;
   screen.quickFrame(1000);
-  assert.equal(sent[0]?.[0], "capture");
-  assert.deepEqual(selected, ordinary ? [10] : []);
+  assert.deepEqual(sent, [["capture",10,ordinary]]);
+  assert.equal(assist.careSession.fight.sent, ordinary ? 10 : undefined);
 }

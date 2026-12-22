@@ -224,3 +224,19 @@ test("sharing carries a strict set of combat controls, no names, task bindings o
   p.actions.first.kind = "drop";
   assert.throws(()=>stwPortablePlan(p));
 });
+
+test("untouched legacy defaults migrate but customized disabled rules and current opt-outs remain off", t => {
+  const {a} = setup(t);
+  const old = {...stwDefaults(),enabled:false};
+  localStorage.setItem("sa.assist.旧默认.policy", JSON.stringify({stw:old}));
+  localStorage.setItem("sa.assist.已定制.policy", JSON.stringify({stw:{...old,mp:41}}));
+  a.character("旧默认");
+  assert.equal(a.policy.stw.enabled,true);
+  a.policy.stw.enabled = false;
+  a.savePolicy();
+  a.character("已定制");
+  assert.equal(a.policy.stw.enabled,false);
+  assert.equal(a.policy.stw.mp,41);
+  a.character("旧默认");
+  assert.equal(a.policy.stw.enabled,false);
+});

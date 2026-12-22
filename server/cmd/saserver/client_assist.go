@@ -235,7 +235,10 @@ const assist = new FieldAssist(canvas.parentElement, {
         assistReady: (screen, now) => assist.quickReady(screen, now, m),
         stwCatch: (slot) => {
           const fight = assist.careSession?.fight;
-          if (fight && assist.careSession.hunt === assist.stwHunt) fight.sent = slot;
+          if (!fight || !assist.careSession.enabled.release || assist.careSession.hunt !== assist.stwHunt) return false;
+          fight.sent = slot;
+          app.net?.send({ t: "BattleCommand", kind: "capture", target: slot, item: -1, stwCapture: true });
+          return true;
         },
         skipSwap: ({request, reason}) => assist.skipBattleSwap(request, reason),
         swapOnce: request => {
@@ -353,10 +356,16 @@ const assist = new FieldAssist(canvas.parentElement, {
         this.host.send("profession", cmd.target, cmd.item);
         this.afterPlayer("profession");
         break;
+      case "capture":
+        if (!this.sent && assist?.stw?.enabled && assist.hunt && !assist.capture && this.host.stwCatch?.(cmd.target)) {
+          this.sent = true;
+          this.offButtons();
+          this.afterPlayer("capture");
+        } else this.submit("capture", cmd.target);
+        break;
       case "pet": this.submitPet(cmd.item, cmd.swap); break;
       case "item": this.submitItem(cmd.item, cmd.target, cmd.timed); break;`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
-    if (cmd.kind === "capture" && assist?.stw?.enabled && assist.hunt && !assist.capture) this.host.stwCatch?.(cmd.target);
     if (cmd.skippedSwap) this.host.skipSwap(cmd.skippedSwap);
     if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,
 		`        case T_ALLMYSIDE: return slot < 10;

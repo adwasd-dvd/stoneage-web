@@ -141,7 +141,7 @@ export function renderStwCare(page, a) {
     else a.dropItems(slots);
   };
   const auto = stwGroup(root, "自动丢弃 · 本次登录");
-  element("small", "勾选后立即执行，无需逐件确认。背包格号 1 至 45，以逗号分开。名称或说明按 | 分隔的任一关键词匹配。先排除、再包含，包含组可再次选中排除组保留的物品。", auto);
+  element("small", "勾选后立即执行，无需逐件确认。背包格号 1 至 45，以逗号分开。名称或说明按 | 分隔的任一关键词匹配。先排除、再包含，包含组可再次选中排除组保留的物品。两组都可能丢弃能补血的肉。", auto);
   const edited = () => {
     if (current() && s.enabled.discard) stwCareDisable(s, "discard", "条件已修改，重新开启自动丢弃");
   };
@@ -407,6 +407,7 @@ function stwDiscardMatch(i, rules) {
 }
 export function stwCareMeat(a, inventory) {
   if (a.teamSession?.permit || a.careSession?.enabled?.discard || a.careSession?.pending) return [];
-  return inventory.items.filter(i => i.slot >= 9 && i.image >= 24000 && i.image <= 24044 &&
-    (i.flags & 256)).map(i => i.slot);
+  // #613's older opt-in retains the native image range. The independent
+  // STW list takes over while armed so that two queues never consume a slot.
+  return inventory.items.filter(i => i.slot >= 9 && i.image >= 24000 && i.image <= 24044).map(i => i.slot);
 }
