@@ -20,6 +20,7 @@ func (w *World) residentPetBufferAllows(e *entity) bool {
 
 // A short walk, never a persisted authority to pay for a different roster.
 type residentPetBufferTrip struct {
+	sale    *residentBoxSale
 	spare   [PetSlots]*Pet
 	roster  [PetSlots]*Pet
 	fee     int
@@ -101,7 +102,7 @@ func (w *World) residentPetBufferPlan(e *entity) (trip residentPetBufferTrip, id
 			if need <= 0 || need > residentPetBufferSlots {
 				return trip, false
 			}
-		} else if bid.Goal != "" && bid.Goal != "train" && bid.Goal != "explore" {
+		} else if bid.Goal != "" && bid.Goal != "train" && bid.Goal != "explore" && !(bid.Goal == "forage" && r.training.gateLayover) {
 			return trip, false
 		}
 	} else {
@@ -109,6 +110,13 @@ func (w *World) residentPetBufferPlan(e *entity) (trip residentPetBufferTrip, id
 	}
 	fee := petPoolCost(e)
 	n := min(need, poolLimit(e)-len(e.pets.Pool), w.residentDiscretionaryGold(e)/fee)
+	if program == nil && need == 2 && poolFree(e) >= 0 && w.residentDiscretionaryGold(e) < fee && w.residentLedgerMode() == residentLedgerOn {
+		if sale := w.quoteResidentBoxSale(e); sale != nil {
+			trip.sale = sale
+			trip.spare[sale.slot] = e.pets.Pets[sale.slot]
+			return trip, true
+		}
+	}
 	if n <= 0 || w.residentPetStorageClerk(e) == nil {
 		return trip, program == nil
 	}
@@ -160,7 +168,7 @@ func (w *World) stepResidentPetBuffer(e *entity) bool {
 		}
 		r.petBuffer = t
 	}
-	if !t.leaving && (!now.Before(t.until) || t.intent != r.intent || t.fee != petPoolCost(e) || t.roster != e.pets.Pets || t.spare != plan.spare) {
+	if !t.leaving && (!now.Before(t.until) || t.intent != r.intent || t.fee != petPoolCost(e) || t.roster != e.pets.Pets || t.spare != plan.spare || !sameBoxSale(t.sale, plan.sale)) {
 		t.leaving = true
 		r.nextBackupStorage = now.Add(5 * time.Minute)
 	}
@@ -171,6 +179,9 @@ func (w *World) stepResidentPetBuffer(e *entity) bool {
 		}
 		r.petBuffer = nil
 		return w.resumeAfterPetStorage(e, t)
+	}
+	if t.sale != nil {
+		return w.stepResidentBoxSale(e, t)
 	}
 	for i, p := range t.spare {
 		if p == nil {
