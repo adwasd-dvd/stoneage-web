@@ -3,6 +3,7 @@ package world
 import (
 	"log/slog"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -41,6 +42,7 @@ func testOriginalBlueJourney(t *testing.T, scenario quarryScenario, level int) {
 	var legacy, v2 float64
 	switch level {
 	case 40:
+		v2 = 206.5
 		floor, x, y = 3300, 45, 67
 		now = time.Date(2026, time.December, 19, 1, 54, 15, 0, time.UTC)
 	case 45:
@@ -150,7 +152,7 @@ func testOriginalBlueJourney(t *testing.T, scenario quarryScenario, level int) {
 	// Slot zero already carries this life's level-one gift, now level five.
 	r.ledger.GiftStage = nil
 	if scenario == liveLedger {
-		r.ledger.Score.Points, r.ledger.Score.Earned = v2, v2
+		restoreOriginalPracticeScore(e, level)
 	} else if level > 40 {
 		// On login the adult rite (event 4) is credited once.
 		r.training.points = legacy - 25
@@ -189,4 +191,43 @@ func testOriginalBlueJourney(t *testing.T, scenario quarryScenario, level int) {
 		meat1247: 24, meat1248: 8, hp: 0, sold: 22, free: 25,
 		keep1247: 5, keep1248: 5, price: 3875, balance: 19165, remainingHP: 8,
 	})
+}
+
+// Reuse the progress recorded by the original synthetic journey, including
+// the repeat counters for the local scoring day. Restoring only the balance
+// would award the current village and the already raised MM a second time.
+func restoreOriginalPracticeScore(e *entity, level int) {
+	b := e.aiActor.resident.ledger.Score
+	b.Since = time.Date(2026, time.December, 18, 2, 0, 0, 0, time.UTC)
+	b.Maps = []int{40, 100, 1000, 1200, 1400, 2000, 2001, 2006, 3000, 3300, 4000, 5000, 5001, 5540, 5542, 5543, 6000, 10103, 20301, 31301}
+	if level >= 45 {
+		b.Maps = append(b.Maps, 3400, 21201, 30104)
+	}
+	if level == 50 {
+		b.Maps = append(b.Maps, 20105)
+	}
+	slices.Sort(b.Maps)
+	b.Raised = []string{"718/&[600 560 500 480]"}
+	for _, slot := range []int{2, 0, 1, 3} {
+		p := e.pets.Pets[slot]
+		b.PetLevels = append(b.PetLevels, residentPetLevel{Pet: residentPetKey(p), Level: p.Level})
+	}
+	b.Day = "2026-12-18"
+	b.ByKind = map[string]float64{scorePet: 15, scoreChallenge: 60}
+	switch level {
+	case 40:
+		b.ByKind[scorePetLevel], b.ByKind[scoreExplore] = 44, 87.5
+		b.Kinds = map[string]int{scorePetLevel: 24, scorePet: 1, scoreExplore: 15}
+	case 45:
+		b.ByKind[scorePetLevel], b.ByKind[scoreExplore] = 51.5, 95
+		b.Kinds = map[string]int{scorePetLevel: 29, scorePet: 1, scoreExplore: 18}
+	case 50:
+		b.Day = "2026-12-19"
+		b.ByKind[scorePetLevel], b.ByKind[scoreExplore] = 59, 100
+		b.Kinds = map[string]int{scorePetLevel: 2, scoreExplore: 1}
+	}
+	for _, points := range b.ByKind {
+		b.Points += points
+	}
+	b.Earned = b.Points
 }

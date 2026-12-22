@@ -1814,8 +1814,11 @@ func checkQuarryLedger(t *testing.T, e *entity, scenario quarryScenario, weakPet
 		t.Fatal("incorrect exchange debit", entry)
 	}
 	if scenario == liveLedger {
-		if l.Spent != 50 || entry.Kind != "pet" || l.ItemSpent != 0 || len(l.Items) != 0 {
+		if l.Spent != 50 || entry.Kind != "pet" || entry.Before != 734 || entry.After != 684 || l.ItemSpent != 0 || len(l.Items) != 0 {
 			t.Fatal("missing pet exchange", l.Spent, entry)
+		}
+		if l.Score.ByKind[scorePetLevel] != 88.5 || l.Score.ByKind[scoreExplore] != 100 || r.netPoints() != 713.5 {
+			t.Fatal("incorrect score after resumed practice", l.Score.ByKind, r.netPoints())
 		}
 	} else if l.Spent != 10 || l.ItemSpent != 10 || !slices.Equal(l.Items, []int{1222}) || entry.Kind != "item" || entry.ID != 1222 {
 		t.Fatal("missing item exchange", l.Spent, l.Items, entry)
