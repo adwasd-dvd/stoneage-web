@@ -170,7 +170,7 @@ func (w *World) stepResidentPetBuffer(e *entity) bool {
 			return true
 		}
 		r.petBuffer = nil
-		return false
+		return w.resumeAfterPetStorage(e, t)
 	}
 	for i, p := range t.spare {
 		if p == nil {

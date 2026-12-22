@@ -40,7 +40,7 @@ func (w *World) residentBufferDeposit(e *entity) int {
 			continue
 		}
 		d := w.itemDef(it)
-		if !plainPoolItem(it, d) || residentReservesQuestItem(e, it.ID) {
+		if d == nil || !plainPoolItem(it, d) || residentReservesQuestItem(e, it.ID) {
 			continue
 		}
 		keep := 1
@@ -116,7 +116,7 @@ func (w *World) newResidentBagTrip(e *entity, free int) *residentBagTrip {
 				return nil
 			}
 			req := departureRequirements(e, p)
-			t.target, t.script, t.reserve = max(2, req.FreeBag), p.ID, req.Gold
+			t.target, t.script, t.reserve = max(2, req.FreeBag), p.ID, req.Gold+max(0, req.FreePetSlots-e.pets.freeCount())*petPoolCost(e)
 			for _, sf := range w.scriptShortfalls(e, p) {
 				if sf.Kind != shortfallBag && sf.Kind != shortfallPetSlot {
 					return nil
@@ -155,6 +155,22 @@ func (w *World) tidyResidentGateInPlace(e *entity) bool {
 		return w.recordResidentJunkDrop(e, []int{step.offer.slot}, "腾出出发空位，丢弃卖不掉的多余%s")
 	}
 	return false
+}
+
+// The counter may have opened the last two pet slots instead. Let the
+// same route revalidate and walk back before incidental town purchases.
+func (w *World) resumeAfterPetStorage(e *entity, t *residentPetBufferTrip) bool {
+	r := e.aiActor.resident
+	if t.leaving || !w.now().Before(t.until) || r.intent != t.intent || r.intent.Goal != "script" || e.floor != r.circuit.villageFloor {
+		return false
+	}
+	b := residentSelectedBid(r.intent)
+	p := w.aiActors.scripts[b.Script]
+	if p == nil || p.Requirements().FreePetSlots == 0 || len(w.scriptShortfalls(e, p)) != 0 || w.residentWorkBlocked(e, b) {
+		return false
+	}
+	r.bagBuffer = &residentBagTrip{intent: r.intent, until: t.until, free: -1, target: max(2, p.Requirements().FreeBag), script: b.Script}
+	return w.stepResidentBagBuffer(e)
 }
 
 func (w *World) stepResidentBagBuffer(e *entity) bool {
@@ -222,13 +238,19 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 	if e.floor != c.villageFloor || free <= trip.free {
 		return false
 	}
-	w.recordAIProfile(e.aiActor, "整理背包", fmt.Sprintf("空位 %d → %d，重新核对出发条件", trip.free, free))
+	if trip.free >= 0 {
+		w.recordAIProfile(e.aiActor, "整理背包", fmt.Sprintf("空位 %d → %d，重新核对出发条件", trip.free, free))
+	}
 	if trip.script != "" {
 		b := residentSelectedBid(r.intent)
 		p := w.aiActors.scripts[trip.script]
-		if !trip.leaving && now.Before(trip.until) && r.intent == trip.intent && b.Script == trip.script && p != nil && free >= trip.target &&
-			len(w.scriptShortfalls(e, p)) == 0 && !w.residentWorkBlocked(e, b) {
-			return w.runResidentScoredAction(e, b)
+		if !trip.leaving && now.Before(trip.until) && r.intent == trip.intent && b.Script == trip.script && p != nil && free >= trip.target && !w.residentWorkBlocked(e, b) {
+			if len(w.scriptShortfalls(e, p)) == 0 {
+				return w.runResidentScoredAction(e, b)
+			}
+			if p.Requirements().FreePetSlots > e.pets.freeCount() {
+				return w.stepResidentPetBuffer(e)
+			}
 		}
 		return false
 	}
