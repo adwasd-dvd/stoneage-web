@@ -20,13 +20,14 @@ func (w *World) residentPetBufferAllows(e *entity) bool {
 
 // A short walk, never a persisted authority to pay for a different roster.
 type residentPetBufferTrip struct {
-	sale    *residentBoxSale
-	spare   [PetSlots]*Pet
-	roster  [PetSlots]*Pet
-	fee     int
-	until   time.Time
-	intent  residentIntent
-	leaving bool
+	selection residentBufferSelection
+	sale      *residentBoxSale
+	spare     [PetSlots]*Pet
+	roster    [PetSlots]*Pet
+	fee       int
+	until     time.Time
+	intent    residentIntent
+	leaving   bool
 }
 
 func (w *World) residentPetBufferIdle(e *entity) bool {
@@ -35,7 +36,7 @@ func (w *World) residentPetBufferIdle(e *entity) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	return r.circuit != nil && r.bagBuffer == nil && !w.belowEncounterHP(e, 50) && e.char.HP >= -1 &&
+	return r.circuit != nil && !w.residentBufferCommitted(e) && r.bagBuffer == nil && !w.belowEncounterHP(e, 50) && e.char.HP >= -1 &&
 		r.startingTransfer == nil && r.freightAccount.ShuttleLegs == 0 && r.training.gateTransport.floor == 0 &&
 		r.gateForageUntil.IsZero() && r.packedForage == nil && r.abuPracticePet == nil && r.shinkuSale == nil && !r.heroSaleExit &&
 		len(r.assistWorkflow.legs) == 0 && r.decision.pending == nil && r.doctorOut == nil && r.doctorTraining == nil &&
@@ -94,9 +95,6 @@ func (w *World) residentPetBufferPlan(e *entity) (trip residentPetBufferTrip, id
 		program = w.aiActors.activityScripts[bid.Quest]
 	}
 	if w.now().Before(r.intent.Until) {
-		if bid.fundedDispatch != nil || bid.shinzoStorage != nil || bid.practiceFeather != nil || bid.transfer != nil || bid.freightFiller != nil || bid.marefiaLeg != "" {
-			return trip, false
-		}
 		if program != nil {
 			need = program.Requirements().FreePetSlots - e.pets.freeCount()
 			if need <= 0 || need > residentPetBufferSlots {
@@ -162,13 +160,14 @@ func (w *World) stepResidentPetBuffer(e *entity) bool {
 		}
 		t = &plan
 		t.roster = e.pets.Pets
+		t.selection = bufferSelection(r.intent)
 		t.fee, t.until, t.intent = petPoolCost(e), now.Add(3*time.Minute), r.intent
 		if now.Before(r.intent.Until) && r.intent.Until.Before(t.until) {
 			t.until = r.intent.Until
 		}
 		r.petBuffer = t
 	}
-	if !t.leaving && (!now.Before(t.until) || t.intent != r.intent || t.fee != petPoolCost(e) || t.roster != e.pets.Pets || t.spare != plan.spare || !sameBoxSale(t.sale, plan.sale)) {
+	if !t.leaving && (!now.Before(t.until) || t.intent != r.intent || bufferSelection(r.intent) != t.selection || t.fee != petPoolCost(e) || t.roster != e.pets.Pets || t.spare != plan.spare || !sameBoxSale(t.sale, plan.sale)) {
 		t.leaving = true
 		r.nextBackupStorage = now.Add(5 * time.Minute)
 	}

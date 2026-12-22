@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentBagBufferResumesSelectedScript(t *testing.T) {
-	for _, tc := range []string{"resume", "expired", "changed", "medical", "takeover", "held", "funded", "enough"} {
+	for _, tc := range []string{"resume", "expired", "changed", "reranked", "new-payment", "resume-pending", "medical", "takeover", "held", "funded", "enough"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -52,6 +52,12 @@ func TestResidentBagBufferResumesSelectedScript(t *testing.T) {
 				switch tc {
 				case "expired":
 					*now = original.Until
+				case "reranked":
+					r.intent.Ranking[0].Script = "different-script"
+				case "new-payment":
+					r.intent.Ranking[0].fundedDispatch = &residentWorkResume{}
+				case "resume-pending":
+					w.ensureResidentWorkLedger(e).Resume = &residentWorkResume{Deadline: now.Add(2 * time.Minute)}
 				case "changed":
 					r.intent = residentIntent{Goal: "rest"}
 				case "medical":

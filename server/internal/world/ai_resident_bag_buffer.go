@@ -9,7 +9,31 @@ import (
 
 // A detour belongs to the current selection. Never restore a copy of an
 // expired bid, a payment permission or a pointer to a pre-login script.
+type residentBufferSelection struct {
+	script, quest string
+	trainee       *Pet
+	pair          trainingPair
+	practice      [PetSlots]*Pet
+}
+
+// The ranking array is shared, so comparing just its address cannot detect
+// an in-place reselection by the assistant between two counter steps.
+func bufferSelection(intent residentIntent) residentBufferSelection {
+	b := residentSelectedBid(intent)
+	return residentBufferSelection{b.Script, b.Quest, b.trainee, b.trainingPets, b.practiceGoals}
+}
+
+func (w *World) residentBufferCommitted(e *entity) bool {
+	r := e.aiActor.resident
+	b := residentSelectedBid(r.intent)
+	return w.residentWorkResumePending(e) || r.earnGoal != nil && w.now().Before(r.earnGoal.Until) ||
+		r.intent.heroFallback != nil || r.intent.heroSlotWait != nil || r.gateFare != nil ||
+		b.fundedDispatch != nil || b.freightProof != nil || b.transfer != nil || b.practiceFeather != nil ||
+		b.fareSale || b.freightFiller != nil || b.shinzoStorage != nil || b.marefiaLeg != ""
+}
+
 type residentBagTrip struct {
+	selection             residentBufferSelection
 	intent                residentIntent
 	until                 time.Time
 	free, target, reserve int
@@ -23,7 +47,7 @@ func (w *World) canSortResidentBag(e *entity) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	return r.petBuffer == nil && r.trio == nil && r.intent.heroDeparture == nil && r.intent.heroFeather == nil && r.intent.genou == nil && !r.returning && r.trainingRoute == nil && r.training.gateTransport.floor == 0 &&
+	return !w.residentBufferCommitted(e) && r.petBuffer == nil && r.trio == nil && r.intent.heroDeparture == nil && r.intent.heroFeather == nil && r.intent.genou == nil && !r.returning && r.trainingRoute == nil && r.training.gateTransport.floor == 0 &&
 		r.gateForageUntil.IsZero() && r.packedForage == nil && r.practicePet == nil && r.abuPracticePet == nil &&
 		r.shinkuSale == nil && !r.heroSaleExit && r.rescueStorage == nil && r.shinzoStorage == nil &&
 		len(r.assistWorkflow.legs) == 0 && r.decision.pending == nil && !w.belowEncounterHP(e, 50)
@@ -101,15 +125,12 @@ func (w *World) storeResidentBuffer(e *entity) bool {
 // space. The original bid stays in place and goes through ordinary dispatch.
 func (w *World) newResidentBagTrip(e *entity, free int) *residentBagTrip {
 	r, now := e.aiActor.resident, w.now()
-	t := &residentBagTrip{intent: r.intent, until: now.Add(3 * time.Minute), free: free, target: residentTownJunkFree}
+	t := &residentBagTrip{intent: r.intent, selection: bufferSelection(r.intent), until: now.Add(3 * time.Minute), free: free, target: residentTownJunkFree}
 	if now.Before(r.intent.Until) && r.intent.Goal != "" {
 		if r.intent.Goal != "train" && r.intent.Until.Before(t.until) {
 			t.until = r.intent.Until
 		}
 		b := residentSelectedBid(r.intent)
-		if b.fundedDispatch != nil || b.freightProof != nil || b.transfer != nil || b.practiceFeather != nil {
-			return nil
-		}
 		if b.Goal == "script" {
 			p := w.aiActors.scripts[b.Script]
 			if p == nil || !p.Starts(e.floor) || w.residentWorkBlocked(e, b) {
@@ -142,7 +163,7 @@ func (w *World) tidyResidentGateInPlace(e *entity) bool {
 	if !r.training.gateLayover || w.freeBagSlots(e) >= residentTownJunkFree || w.residentLedgerMode() != residentLedgerOn ||
 		e.floor != r.circuit.villageFloor || !dispositionReady(e) || e.aiActor.entity != e || r.intent.Goal != "train" ||
 		r.returning || r.practicePet != nil || r.abuPracticePet != nil || r.trainingRoute != nil || r.trio != nil || w.belowEncounterHP(e, 50) ||
-		r.training.gateTransport.floor != 0 || r.decision.pending != nil {
+		r.training.gateTransport.floor != 0 || r.decision.pending != nil || w.residentBufferCommitted(e) {
 		return false
 	}
 	if w.residentTripCommitment(e) != "freight" && len(r.assistWorkflow.legs) == 0 {
@@ -161,7 +182,7 @@ func (w *World) tidyResidentGateInPlace(e *entity) bool {
 // same route revalidate and walk back before incidental town purchases.
 func (w *World) resumeAfterPetStorage(e *entity, t *residentPetBufferTrip) bool {
 	r := e.aiActor.resident
-	if t.leaving || !w.now().Before(t.until) || r.intent != t.intent || r.intent.Goal != "script" || e.floor != r.circuit.villageFloor {
+	if t.leaving || !w.now().Before(t.until) || r.intent != t.intent || bufferSelection(r.intent) != t.selection || r.intent.Goal != "script" || e.floor != r.circuit.villageFloor {
 		return false
 	}
 	b := residentSelectedBid(r.intent)
@@ -169,7 +190,7 @@ func (w *World) resumeAfterPetStorage(e *entity, t *residentPetBufferTrip) bool 
 	if p == nil || p.Requirements().FreePetSlots == 0 || len(w.scriptShortfalls(e, p)) != 0 || w.residentWorkBlocked(e, b) {
 		return false
 	}
-	r.bagBuffer = &residentBagTrip{intent: r.intent, until: t.until, afterPets: true, target: max(2, p.Requirements().FreeBag), script: b.Script}
+	r.bagBuffer = &residentBagTrip{intent: r.intent, selection: bufferSelection(r.intent), until: t.until, afterPets: true, target: max(2, p.Requirements().FreeBag), script: b.Script}
 	return w.stepResidentBagBuffer(e)
 }
 
@@ -194,7 +215,7 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 
 		r.bagBuffer = trip
 	}
-	if !now.Before(trip.until) || r.intent != trip.intent {
+	if !now.Before(trip.until) || r.intent != trip.intent || bufferSelection(r.intent) != trip.selection {
 		trip.leaving = true
 	}
 	if !trip.afterPets && !trip.leaving && free < trip.target {
@@ -254,7 +275,7 @@ func (w *World) stepResidentBagBuffer(e *entity) bool {
 		}
 		return false
 	}
-	if r.training.gateLayover && r.intent == trip.intent {
+	if !trip.leaving && r.training.gateLayover && r.intent == trip.intent {
 		r.training.gateProbe, r.training.gateRecheck = now, now
 		// Offer the second buffer before the gate chooses a filler.
 		return w.stepResidentPetBuffer(e) || w.stepResidentGateLayover(e)
