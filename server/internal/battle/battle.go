@@ -348,6 +348,7 @@ type Command struct {
 	// 换宠物（Kind 为 PetSwap）：叫出的宠物（世界层准备好，nil 为只收回）
 	Swap      *Fighter
 	SwapGuard string `json:"-"` // standby selected for a one-shot assisted swap
+	swapWait  bool   // internal only, the outgoing pet has no action
 }
 
 // Result 是一次攻击的结果。
@@ -682,10 +683,12 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 		f.refreshWorkingStats()
 		f.guard, f.duckMod, f.ctrMod = false, 0, 0
-		// A swap takes both actions. The outgoing pet must not enter
-		// the action order, even if faster, charging or already ordered.
+		// BATTLE_Battling orders occupied slots before the owner swaps.
+		// Keep the slot for status and loyalty, but discard the pet's
+		// submitted command before setup can apply any skill or guard.
 		if f.Pet && all[i-5].Kind == PetSwap {
 			f.com = None
+			all[i] = Command{Kind: None, swapWait: true}
 			continue
 		}
 		var c Command
@@ -769,13 +772,14 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			a := order[i]
 			actor = a.f
 			tickBoundary := b.F[a.slot] == actor && actor.Alive()
-			c, ok := b.prepareTurnAction(a, all[a.slot], &ev)
+			cmd := all[a.slot]
+			c, ok := b.prepareTurnAction(a, cmd, &ev)
 			f := a.f
 			f.chargeQueued = false
-			if f.ProfessionCharging() && f.Alive() {
+			if !cmd.swapWait && f.ProfessionCharging() && f.Alive() {
 				b.advanceProfessionCharge(f, &ev)
 				b.afterAct(f, &ev)
-			} else if ok {
+			} else if ok && !cmd.swapWait {
 				b.act(f, c, &ev)
 				b.afterAct(f, &ev)
 			}

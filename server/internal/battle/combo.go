@@ -53,6 +53,8 @@ func (b *Battle) prepareTurnAction(action turnAction, command Command, ev *[]Eve
 		return c, false
 	}
 	if f.Pet && !(b.Turn == 1 && b.Surprised == 1-f.Side()) {
+		// A status override (e.g. confusion) can replace the command.
+		c.swapWait = command.swapWait
 		return b.loyalCheck(f, c, ev)
 	}
 	return c, true
