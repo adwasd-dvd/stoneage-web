@@ -468,7 +468,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 // space needed for the next camp's medicines and tickets. On an active
 // practice trip use an ordinary field ration only when the nominal amount
 // fits the resident or the active trainee after ordinary emergency care.
-// Ford legs have their own dose budget and reserve for the crossing.
+// Above the level-40 cap, Blue and Ford legs have their own dose budgets.
 func (w *World) useMarefiaPracticeMeat(e *entity, m *Pet) bool {
 	if m == nil || m.LimitLevel > 40 || e.aiActor.entity != e || e.aiActor.resident.practicePet != m || w.petAt(e, e.pets.Battle) != m || m.HP <= 0 ||
 		e.aiActor.owner != nil || e.party != nil || e.assistTask != nil || e.window != nil || e.busy() ||

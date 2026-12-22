@@ -731,7 +731,15 @@ func testResidentMarefiaKaluPacking(t *testing.T) {
 }
 
 func TestMarefiaKelPracticeAdmission(t *testing.T) {
-	for _, floor := range []int{10103, 1200, 4000} {
+	for _, tc := range []struct {
+		floor         int
+		first, repeat bool
+	}{
+		{10103, true, true},
+		{1200, true, false},
+		{4000, false, false},
+	} {
+		floor := tc.floor
 		e := &entity{floor: floor}
 		e.char.ID = 1
 		for _, cap := range []int{25, 30, 35, 40, 45} {
@@ -739,7 +747,7 @@ func TestMarefiaKelPracticeAdmission(t *testing.T) {
 				p := &Pet{TempNo: transPetRebel, Owner: e.char.ID, Level: lv, LimitLevel: cap}
 				returning := (cap == 35 || cap == 40) && lv >= cap-5 && lv < cap
 				first := cap == 25 && lv >= 20 && lv < 25
-				if kelReturnStage(e, p) != returning || kelPracticeStage(e, p) != (floor == 10103 && returning || (floor == 1200 || floor == 10103) && first) {
+				if kelReturnStage(e, p) != returning || kelPracticeStage(e, p) != (tc.repeat && returning || tc.first && first) {
 					t.Fatalf("Kel admission at %d/%d on %d", lv, cap, floor)
 				}
 				p.Away = true

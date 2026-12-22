@@ -42,7 +42,7 @@ func testOriginalBlueJourney(t *testing.T, scenario quarryScenario, level int) {
 	var legacy, v2 float64
 	switch level {
 	case 40:
-		v2 = 206.5
+		legacy, v2 = 25, 206.5 // Only the adult rite is credited at this synthetic start.
 		floor, x, y = 3300, 45, 67
 		now = time.Date(2026, time.December, 19, 1, 54, 15, 0, time.UTC)
 	case 45:
@@ -164,7 +164,7 @@ func testOriginalBlueJourney(t *testing.T, scenario quarryScenario, level int) {
 	}
 	if r := e.aiActor.resident; r.ledger.GiftStage != nil || e.pets.free() != 4 || r.ledger.Spent != 0 || len(r.ledger.Entries) != 0 {
 		t.Fatal("newcomer gift or prior purchase on resumed trip")
-	} else if scenario == liveLedger && r.netPoints() != residentScoreStart+v2 || scenario != liveLedger && level > 40 && r.netPoints() != legacy {
+	} else if scenario == liveLedger && r.netPoints() != residentScoreStart+v2 || scenario != liveLedger && r.netPoints() != legacy {
 		t.Fatal("lost opening points", level, r.netPoints())
 	}
 	if m := e.pets.Pets[1]; m == nil || m.Owner != e.char.ID || m.Level != level || m.LimitLevel != level+5 {
