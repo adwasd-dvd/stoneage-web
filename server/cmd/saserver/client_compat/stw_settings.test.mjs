@@ -315,6 +315,11 @@ test("STW #1030 duplicate spirits keep the selected equipment slot and reject st
   renderStwSettings(page,assist);
   change("130-1030","@slot:0");
   assert.deepEqual([rules.spirit,rules.spiritSlot],["滋润",1]);
+  const writes=assist.writes;
+  change("130-1030","@slot:3");
+  assert.equal(rules.spiritSlot,4);
+  assert.equal(assist.writes,writes+1);
+  change("130-1030","@slot:0");
   details.inventory.items[0].magic="另一精灵";
   change("130-1030","@slot:3");
   assert.equal(rules.spiritSlot,1);

@@ -261,3 +261,33 @@ for (const quick of [true, false]) {
     assert.deepEqual(sent,[expected[scenario]],scenario + " quick=" + quick);
   }
 }
+
+// Ambush: quickFrame is already painting while no menu is available. The
+// first command waits until start + minBattle, not first menu + minBattle.
+{
+  const {stwDefaults}=await import(new URL("./assist.js",battleURL));
+  const assist=new FieldAssist(null,{state:()=>({})});
+  const start={wild:true};
+  assist.key="甲";
+  assist.policy.stw={...stwDefaults(),minBattle:10};
+  assist.battleStarted(start,true);
+  const screen=quickScreen(noop,noop);
+  const sent=[];
+  screen.surprise=2;
+  screen.turnMs=30000;
+  screen.petCount=()=>0;
+  Object.assign(screen.host,{
+    place:()=>[1000,1,2],assistOptions:()=>assist.battleOptions(start),
+    assistReady:(s,now)=>assist.quickReady(s,now,start), send:(...args)=>sent.push(args),
+  });
+  screen.quickFrame(1000);
+  assert.equal(screen.menuAt,0);
+  assert.equal(screen.quickAt,1000);
+  screen.turns=1;
+  screen.quickFrame(1880);
+  screen.quickFrame(1999);
+  assert.equal(sent.length,0);
+  assert.equal(screen.quickAt,1000);
+  screen.quickFrame(2000);
+  assert.deepEqual(sent,[["attack",10]]);
+}

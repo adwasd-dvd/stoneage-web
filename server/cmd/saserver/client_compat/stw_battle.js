@@ -70,9 +70,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!p[key] || !canCastInBattle(human)) return false;
     const t = revive ? stwTarget(c, p.targets[key], -1) : healing(key);
     if (t < 0) return false;
-    // 40E491 visits the first five spirit records. A costly first match
+    // J0..J4 are equipment positions, including gaps. A costly first match
     // re-enters MP recovery once, without skipping to a cheaper spell.
-    const i = revive ? spells.slice(0, 5).find(i =>
+    const i = revive ? spells.find(i => i.slot < 5 &&
       ["MAGIC_Ressurect", "MAGIC_ResAndDef"].includes(i.magicFunc)) : healer;
     if (!canPay(i)) {
       if (i) reasons.push(i.magic + "气力不足");
@@ -377,7 +377,12 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
         if (!sk) reasons.push("当前战宠没有指定的补血技能");
         else if (!canCastInBattle(active)) reasons.push("战宠当前不能施放补血技能");
         else if (sk.id === 573 && active.hp * 5 <= active.maxHp) reasons.push("救援需要战宠体力高于 20%");
-        else return use(sk, sk.id === 602 ? side : target);
+        else {
+          if (out.kind === "guard" && (petWeakening || soften)) {
+            out.label = "人物防御，战宠优先补血";
+          }
+          return use(sk, sk.id === 602 ? side : target);
+        }
       }
     }
     if (leaveHunt) return use(skill(2), pet);

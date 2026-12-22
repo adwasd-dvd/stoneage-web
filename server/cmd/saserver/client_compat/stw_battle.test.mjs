@@ -559,6 +559,7 @@ test("STW #133 chosen pet skill is re-read, heal wins and the hunter never hits 
   assert.deepEqual(action(),["guard",2,12]);
   hero.hp=21;
   assert.deepEqual(action(),["guard",3,20]);
+  assert.match(fight(opts).label,/战宠优先补血/);
   hero.hp=100;
   chosen.slot=4;
   assert.deepEqual(action(),["guard",4,12]);
@@ -590,7 +591,7 @@ test("STW #130 description and actual effect must agree, ordinary and cost passe
   assert.equal(pick([item(9,"revive","纪念物"),item(15,"revive","复活药(300)")],fallen).item,15);
 });
 
-test("STW #130 pinned spirit, reselect treatment targets and only search the first five revival records", () => {
+test("STW #130 pinned spirit, reselect treatment targets and search equipment slots 0–4 for revival, including gaps", () => {
   const spells = [spell,{...spell,slot:3}];
   const rules = {spirit:spell.magic, spiritSlot:4};
   assert.equal(fight({inv:spells,rules}).item,3);
@@ -599,11 +600,10 @@ test("STW #130 pinned spirit, reselect treatment targets and only search the fir
   targets.hpSpirit.self=false;
   assert.deepEqual(fight({inv:spells,party:[f(0,20),f(5,20)],rules:{...rules,targets}}).target,5);
   const party=[f(0),f(5,0)];
-  const revive={...spell,slot:7,magicFunc:"MAGIC_Ressurect",magic:"复活"};
-  const other=Array.from({length:5},(_,slot)=>({...spell,slot}));
-  assert.equal(fight({inv:[revive,...other],party}).kind,"attack");
-  other.shift();
-  assert.equal(fight({inv:[revive,...other],party}).item,7);
+  const revive={...spell,slot:4,magicFunc:"MAGIC_Ressurect",magic:"复活"};
+  const fieldOnly={...revive,slot:1,magicField:2};
+  assert.equal(fight({inv:[fieldOnly,{...revive,slot:5}],party}).kind,"attack");
+  assert.equal(fight({inv:[fieldOnly,revive],party}).item,4);
   const costly = {...revive,slot:0,magicMp:60};
   assert.equal(fight({inv:[revive,costly,item(13,"mp")],party}).item,13);
 });

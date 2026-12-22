@@ -283,7 +283,7 @@ export function renderStwSettings(page, assist) {
   number(items, "mp", "气力低于（点）", 9999);
   number(items, "bloodMP", "嗜血成性 · 气低于（点）", 9999, "130-1569");
   toggle(items, "reserveMP", "按选定动作耗气补药", "stw-reserveMP");
-  element("small", "嗜血成性会消耗自身耐力换气，0 为关闭。耐力须超过 40 点，先于用药。按耗气补药只查本阶段选定技能及补血精灵，需开启物品补气，额外只用气力回复药或阿布的水。", recovery);
+  element("small", "嗜血成性会消耗自身耐力换气，0 为关闭。耐力须超过 40 点，先于用药。按耗气补药只查本阶段选定技能及补血精灵，不为抓宠削弱额外用药，需开启物品补气，额外只用气力回复药或阿布的水。", recovery);
   // Preserve by-name selection for existing plans. When the same spirit
   // occurs twice, also offer the exact equipment slot and display its cost.
   const spirits = () => (assist.host.details?.()?.inventory?.items ?? [])
@@ -322,7 +322,7 @@ export function renderStwSettings(page, assist) {
     set("spirit", name);
     note.textContent = "";
   };
-  element("small", "按背包前 15 格顺序选药。补血查耐久力，复活查复活药，普通补气查气力回复或阿布的水。还会核对实际药效。", recovery);
+  element("small", "按背包前 15 格顺序选药。补血查耐久力，复活先查复活药，再查装备格 1–5 的复活精灵，普通补气查气力回复或阿布的水。还会核对实际药效。", recovery);
   select(items, "petHeal", "战宠补血", [[0, "关闭"], [602, "水之滋润（群体）"], [573, "救援（单体）"]], 1590);
   element("small", "水之滋润回复我方全体。救援要求战宠体力高于 20%，会消耗战宠当前约一半体力补给单体。人宠可能同时补同一目标。", recovery);
   const near = element("div", "", recovery, { class: "sa-stw-grid" });
