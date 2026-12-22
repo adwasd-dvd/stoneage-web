@@ -5772,8 +5772,44 @@ test("STW two panes keep their editors, inactive scripts cannot start and chat s
   assert.equal(a.chatDraft.value, "");
 });
 
+test("STW left pane refreshes without reactivating a script after focus moves right", t => {
+  const narrow = { matches: false };
+  const { assist: a, requests, commands, prompts } = journeyPanel(t, {
+    addEventListener() {}, matchMedia: query => query === "(max-width: 439px)" ? narrow : null,
+  });
+  a.togglePanel(true);
+  a.selectPage("script");
+  a.beginPreparation("quest:test", "检查中");
+  a.selectPage("secondary");
+  assert.equal(a.checkingTarget, null);
+  a.floorEntered();
+  assert.deepEqual(requests, [undefined, undefined]);
+  assert.equal(a.page, "secondary");
+  assert.equal(a.startButton.hidden, true);
+  narrow.matches = true;
+  a.floorEntered();
+  assert.equal(requests.length, 2);
+  narrow.matches = false;
+  a.togglePanel(false);
+  a.floorEntered();
+  assert.equal(requests.length, 2);
+  a.togglePanel(true);
+  let draws = 0;
+  a.renderDetails = () => draws++;
+  a.selectPage("player");
+  a.selectPage("general");
+  draws = 0;
+  a.stopDrops("已停止");
+  assert.equal(draws, 1);
+  a.selectPage("talk");
+  a.redraw();
+  assert.equal(draws, 1);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(prompts, []);
+});
+
 test("STW bookmarks stay with the character and recheck floor, control and path before walking", t => {
-  const { assist: a } = journeyPanel(t);
+  const { assist: a, prompts } = journeyPanel(t);
   const before = globalThis.localStorage;
   const saved = new Map();
   globalThis.localStorage = { getItem: key => saved.get(key), setItem: (key, v) => saved.set(key, v) };
@@ -5799,7 +5835,14 @@ test("STW bookmarks stay with the character and recheck floor, control and path 
   state.battle = {};
   a.goBookmark.onclick();
   assert.equal(field.target, undefined);
+  a.deleteBookmark.onclick();
+  assert.deepEqual(prompts, []);
+  assert.equal(a.bookmarks[0].id, id);
+  a.syncStwTools();
+  assert.equal(a.deleteBookmark.disabled, true);
   state.battle = null;
+  a.syncStwTools();
+  assert.equal(a.deleteBookmark.disabled, false);
   field.self.x = 3;
   a.goBookmark.onclick();
   assert.equal(field.target, undefined);

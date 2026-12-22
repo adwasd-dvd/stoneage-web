@@ -1526,6 +1526,7 @@ export class FieldAssist {
 
   mount(stage) {
     stage.classList.add("sa-assist-stage");
+    this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 439px)");
     const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
     hud.hidden = true;
     // The game listens for shortcuts on window. Keep editor keystrokes in the panel.
@@ -1926,6 +1927,8 @@ export class FieldAssist {
       this.saveBookmarks("已收藏 " + label);
     };
     this.deleteBookmark.onclick = () => {
+      // Battle can start between the last UI refresh and the click.
+      if (this.host.state().battle) return;
       const mark = selected();
       if (!mark || !confirm(`删除书签「${mark.label}」？已写入脚本的坐标会保留。`)) return;
       this.bookmarks.splice(this.bookmarks.indexOf(mark), 1);
@@ -1980,7 +1983,7 @@ export class FieldAssist {
       element("option", `${p.label} · ${p.floor} (${p.x}, ${p.y})`, list, { value: p.id });
     }
     list.value = id ?? this.bookmarks[0]?.id ?? "";
-    this.deleteBookmark.disabled = !this.bookmarks.length;
+    this.deleteBookmark.disabled = !this.bookmarks.length || !!this.host.state().battle;
     this.goBookmark.disabled = !!this.run || !!this.serverTask;
   }
 
@@ -2084,6 +2087,7 @@ export class FieldAssist {
       const mode = battleModes[this.syncStwBattle()] || battleModes.manual;
       if (this.stwMode.textContent !== mode) this.stwMode.textContent = mode;
       const { field, battle } = this.host.state();
+      this.deleteBookmark.disabled = !this.bookmarks.length || !!battle;
       const details = this.host.details?.();
       const text = [
         "游戏状态　" + (battle ? "战斗中" : field?.self ? this.status : "未登录"),
@@ -2417,6 +2421,14 @@ export class FieldAssist {
     this.panel.hidden = !open;
     if (open) { this.syncView(); this.questProgressChanged(); }
     this.toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  // The visible left pane receives updates even while the right pane owns
+  // submit. Keep all command and confirmation checks tied to this.page.
+  leftVisible(id) {
+    if (!this.panel || this.panel.hidden) return false;
+    if (this.page === id) return true;
+    return this.leftPage === id && !this.singleColumn?.matches;
   }
 
   activatePage(id) {
@@ -3229,7 +3241,7 @@ export class FieldAssist {
         }
       }
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
-      if (this.page === "script") this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
+      if (this.page === "script" || this.leftVisible("script")) this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
     }
     this.render();
   }
@@ -3553,7 +3565,7 @@ export class FieldAssist {
   }
 
   redraw() {
-    if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+    if (this.leftVisible("player")) this.renderDetails();
   }
 
   // cyclePet moves the pet one step along the owner's status cycle
@@ -3715,7 +3727,7 @@ export class FieldAssist {
     if (this.drops) this.drops.outcome = outcome;
     this.drops = null;
     this.dropStatus = status;
-    if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+    this.redraw();
   }
 
   // freeDropTiles counts the tiles around the character where the server's
@@ -3768,7 +3780,7 @@ export class FieldAssist {
     const show = (status) => {
       if (this.dropStatus === status) return;
       this.dropStatus = status;
-      if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+      this.redraw();
     };
     if (!left) return this.stopDrops(progress, "done");
     const { field, battle, blocked } = this.host.state();
@@ -3834,7 +3846,7 @@ export class FieldAssist {
   // NPC exchanges can change the next step without changing maps. Coalesce
   // quest, bag and pet updates and keep the normal confirmation flow intact.
   questProgressChanged(message) {
-    const visible = () => this.page === "script" && !this.panel.hidden &&
+    const visible = () => this.leftVisible("script") &&
       this.taskOptions.some(g => g.title === this.taskPicker.value && (["shinzo", "sky", "seal"].includes(g.handoff) || journeys.has(g.handoff)));
     if (!visible()) { this.progressPets = this.progressItems = null; return; }
     if (message?.t === "Pets" || message?.t === "Inventory") {
@@ -3891,7 +3903,7 @@ export class FieldAssist {
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
       this.setCatalog([]);
-      if (this.page === "script" && !this.panel.hidden) this.host.requestCatalog?.();
+      if (this.leftVisible("script")) this.host.requestCatalog?.();
     }
     this.selected = null;
     this.profile = { ...initial };
@@ -4251,7 +4263,7 @@ export class FieldAssist {
     this.selected = null;
     this.cancelPoint();
     this.render();
-    if (this.page === "script" && !this.panel?.hidden) this.host.requestCatalog?.();
+    if (this.leftVisible("script")) this.host.requestCatalog?.();
   }
 
   battleStarted(message = {}, quick) {
