@@ -100,7 +100,7 @@ func (w *World) residentAdoptionOffer(e *entity, p *Pet, room residentIntake) re
 		if w.residentPetRoleUsable(e, p) >= residentPetImprovementThreshold(best) {
 			return residentIntakeOffer{100, "提升战力"}
 		}
-		if fighters < 2 && w.residentReserveWorthy(e, p) {
+		if fighters < 2 && w.residentPetBufferAllows(e) && w.residentReserveWorthy(e, p) {
 			return residentIntakeOffer{100, "补充候补宠"}
 		}
 	}
@@ -133,6 +133,11 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 		}
 	}
 	if w.residentPetBoxUsable(def) {
+		// Do not pick up a box that cannot be opened without using a
+		// reserved pet slot. Contract inputs were handled above.
+		if w.residentLedgerMode() == residentLedgerOn && (room.bag <= residentBagBufferSlots || room.pets <= residentPetBufferSlots) {
+			return residentIntakeOffer{}
+		}
 		if room.pets >= 2 && w.residentOptionalPetRoom(e, room) && w.countItem(e, def.ID) == 0 {
 			return residentIntakeOffer{110, "可开宠物盒"}
 		}
@@ -160,7 +165,13 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 		return residentIntakeOffer{70, "装备提升"}
 	}
 	// A price in the catalog alone is not a reason to occupy a slot.
-	// Apply the existing eight-slot supply buffer to all resale pickups.
+	// A resident keeping the work ledger must not refill freshly cleared
+	// space with optional merchandise. Required inputs and supplies above
+	// still take precedence. Keep the legacy resale floor for simple actors.
+	resaleRoom := residentResaleRoom
+	if w.residentLedgerMode() == residentLedgerOn {
+		resaleRoom = residentBagBufferSlots
+	}
 	switch {
 	case residentMeat(def):
 		if w.residentRationsOnHand(e) < residentMeatReserve {
@@ -176,7 +187,7 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 			return residentIntakeOffer{10, "补常用物资"}
 		}
 	default:
-		if room.bag <= residentResaleRoom || def.Cost <= 0 {
+		if room.bag <= resaleRoom || def.Cost <= 0 {
 			return residentIntakeOffer{}
 		}
 		// Quote the actual item as it would land in the first free slot.
@@ -193,7 +204,7 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 			}
 		}
 	}
-	if room.bag <= residentResaleRoom || item.QuestReward || item.Merged || e.aiActor.resident.circuit == nil {
+	if room.bag <= resaleRoom || item.QuestReward || item.Merged || e.aiActor.resident.circuit == nil {
 		return residentIntakeOffer{}
 	}
 	if price := w.residentBuybackQuote(e, def); price > 0 && item.count() <= (maxGold(e.char.Trans)-e.char.Gold-1)/price {

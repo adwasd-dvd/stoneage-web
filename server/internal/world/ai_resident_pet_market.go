@@ -363,8 +363,8 @@ func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) str
 		return "留出最后一个宠位领取龙王奖励"
 	case w.shinzoNeedsLastSlot(e):
 		return "留出最后一个宠位领取玛蕾菲雅"
-	case e.pets.freeCount() < 2 && !(fusion && e.pets.freeCount() >= 1):
-		return "自动买宠需要两格空位，成交后保留一格"
+	case !w.residentPetBufferAllows(e) && !(fusion && e.pets.freeCount() >= 1 && e.pets.Following == nil):
+		return "自动买宠后须保留两格空位"
 	case w.residentDiscretionaryGold(e) < offer.price:
 		return "预留补给与债务后石币不足"
 	case !w.canCareForPet(e, offer.pet):
@@ -442,22 +442,33 @@ func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buye
 		c.Gold, c.Items, c.Pets = c.Gold+other.gold-side.gold, inventories[i].String(), bags[i].String()
 		c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
 		s := w.aiActorSnapshot(e, c)
-		action := "买入"
-		if i == 1 {
-			action = "售出"
-		}
 		points := 0
-		s.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreTrade, Points: 3, Peer: other.e.aiActor.key,
-			Item: fmt.Sprintf("pet:%d/%v", quote.pet.TempNo, quote.pet.Born)})
-		if s.TradeMerit != nil {
-			receipt := fmt.Sprintf("pet:%d/%v", quote.pet.TempNo, quote.pet.Born)
-			points = s.settleContribution("经济", receipt, 3, w.now())
-			s.TradeMerit.Points += points
-			s.rememberResidentExchange(other.e.aiActor.key, w.now())
-		}
-		if w.RecordAIHistory {
-			s.History = appendAIMilestone(s.History, aiActorMilestone{At: w.now().Unix(), Kind: "交易", Peer: other.e.name, Points: points,
-				Text: fmt.Sprintf("%s闲置宠物「%s」Lv.%d，成交 %d 石币", action, quote.pet.displayName(), quote.pet.Level, quote.price)})
+		if quote.price == 0 {
+			if w.RecordAIHistory {
+				action := "收到"
+				if i == 1 {
+					action = "赠出"
+				}
+				s.History = appendAIMilestone(s.History, aiActorMilestone{At: w.now().Unix(), Kind: "赠送", Peer: other.e.name,
+					Text: fmt.Sprintf("%s闲置幼宠「%s」Lv.%d", action, quote.pet.displayName(), quote.pet.Level)})
+			}
+		} else {
+			action := "买入"
+			if i == 1 {
+				action = "售出"
+			}
+			s.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreTrade, Points: 3, Peer: other.e.aiActor.key,
+				Item: fmt.Sprintf("pet:%d/%v", quote.pet.TempNo, quote.pet.Born)})
+			if s.TradeMerit != nil {
+				receipt := fmt.Sprintf("pet:%d/%v", quote.pet.TempNo, quote.pet.Born)
+				points = s.settleContribution("经济", receipt, 3, w.now())
+				s.TradeMerit.Points += points
+				s.rememberResidentExchange(other.e.aiActor.key, w.now())
+			}
+			if w.RecordAIHistory {
+				s.History = appendAIMilestone(s.History, aiActorMilestone{At: w.now().Unix(), Kind: "交易", Peer: other.e.name, Points: points,
+					Text: fmt.Sprintf("%s闲置宠物「%s」Lv.%d，成交 %d 石币", action, quote.pet.displayName(), quote.pet.Level, quote.price)})
+			}
 		}
 		s.settleBehaviorScore(w.now())
 		data, err := json.Marshal(s)

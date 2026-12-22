@@ -18,6 +18,9 @@ const (
 )
 
 type aiResident struct {
+	petBuffer                                                       *residentPetBufferTrip
+	bagBuffer                                                       *residentBagTrip
+	bagRetry                                                        time.Time
 	trio                                                            *trioResume
 	mmSocket                                                        *mmSocketTrip
 	katanTalk                                                       sceneryTalk
@@ -397,6 +400,12 @@ func (w *World) stepAIResident(e *entity) {
 	genou := r.intent.genouReload
 	r.intent.genouReload = nil
 	arrival := r.shinkuArrival
+	// A one-shot arrival receipt lives in locals during this tick. Neither
+	// storage walk may displace its only opportunity to run.
+	bufferAllowed := !heroGate && reload == nil && rescue == nil && takeoff == nil && departure == nil && genou == nil && arrival == nil
+	if !bufferAllowed {
+		r.petBuffer, r.bagBuffer = nil, nil
+	}
 	r.shinkuArrival = nil
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
@@ -530,6 +539,9 @@ func (w *World) stepAIResident(e *entity) {
 	if e.follow != nil && w.stepFollowStorage(e) {
 		return
 	}
+	if r.petBuffer != nil && w.stepResidentPetBuffer(e) || r.bagBuffer != nil && w.stepResidentBagBuffer(e) {
+		return
+	}
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) || w.prepareAIResident(e) {
 		return
 	}
@@ -566,6 +578,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.waitForTransferredFare(e) {
+		return
+	}
+	if bufferAllowed && w.aiActors.adaptiveTraining && r.bagBuffer == nil && r.petBuffer == nil && (w.stepResidentBagBuffer(e) || w.stepResidentPetBuffer(e)) {
 		return
 	}
 	// A resident that bounced through the village gate waits inside until
