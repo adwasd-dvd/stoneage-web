@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -109,7 +110,18 @@ func TestResidentBagBufferBothCounters(t *testing.T) {
 			e.inv[data.EquipSlots+i] = &Item{ID: 1572, Pile: 4}
 		}
 		p.Floor = e.floor
-		p.Code = [][]string{{"delay", "1000"}, {"end"}}
+		x, y := e.x, e.y
+		for _, d := range MOVE {
+			if w.residentCanStep(e, e.x+d[0], e.y+d[1]) {
+				x, y = e.x+d[0], e.y+d[1]
+				break
+			}
+		}
+		if e.x == x && e.y == y {
+			t.Error("no walk target")
+			return
+		}
+		p.Code = [][]string{{"delay", "1000"}, {"walkpos", strconv.Itoa(x), strconv.Itoa(y)}, {"delay", "500"}, {"end"}}
 		p.Contract = &activities.ScriptContract{Requires: activities.ContractRequires{FreeBag: 16, FreePetSlots: 2, Gold: 80}}
 		w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: activities.Point{e.x, e.y}, trial: true}}}
 		e.char.Gold = w.residentProtectedGold(e) + 80 + 2*petPoolCost(e) - 100
@@ -121,6 +133,19 @@ func TestResidentBagBufferBothCounters(t *testing.T) {
 		}
 		if r.script == nil || r.script.script != p || r.script.waitPC != 0 || e.pets.freeCount() != 2 || len(e.pets.Pool) != 2 || w.freeBagSlots(e) != 16 || e.char.Gold != w.residentProtectedGold(e)+80 || e.pets.Pets[0] != original[0] || e.pets.Pets[2] != original[2] || e.pets.Pets[3] != original[3] {
 			t.Errorf("two counters: floor=%d free=%d pets=%d stored=%d gold=%d script=%t supply=%t", e.floor, w.freeBagSlots(e), e.pets.freeCount(), len(e.pets.Pool), e.char.Gold, r.script != nil, r.sharedAssist != nil)
+			return
+		}
+		run := r.script
+		for range 20 {
+			*now = now.Add(500 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+			if r.script != run || run.waitPC == 2 {
+				break
+			}
+		}
+		if r.script != run || run.waitPC != 2 || e.x != x || e.y != y || e.char.Gold != w.residentProtectedGold(e)+80 || len(e.pets.Pool) != 2 || e.pets.Pets[0] != original[0] {
+			t.Errorf("original walk not completed exactly once, pc=%d wait=%d floor=%d", run.pc, run.waitPC, e.floor)
 		}
 	})
 	if w.Panics() != 0 {
