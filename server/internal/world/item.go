@@ -362,6 +362,22 @@ func (w *World) checkMicrophone(e *entity) {
 	}
 }
 
+// #131 automated disposal is narrower than a manual drop. Keep gear,
+// custom goods, consumables other than meat, and quest/program stock.
+func (w *World) stwDiscardable(it *Item, d *data.ItemDef) bool {
+	if d == nil || it.QuestReward || it.AngelMissionID != 0 || it.Name != "" || it.Inlay != "" ||
+		it.Merged || it.Magic != nil || d.DropAtLogout || d.VanishDrop || d.BlocksWalk ||
+		strings.HasPrefix(d.Name, "*") || !d.CanPetMail {
+		return false
+	}
+	meat := d.Image >= 24000 && d.Image <= 24044 && strings.Contains(d.Name, "肉")
+	if !(meat && (d.UseFunc == "" || d.UseFunc == "ITEM_useRecovery") || d.Type == data.ItemOther && d.UseFunc == "") {
+		return false
+	}
+	return !ranchItem(d.ID) && !radishQuestItem(d.ID) && !deliveryQuestItem(d.ID) && !mouseQuestItem(d.ID) &&
+		(w.aiActors == nil || !w.residentProtectedItem(d))
+}
+
 func (w *World) sendInventory(e *entity) {
 	w.checkMicrophone(e)
 	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}, DropCounts: append([]int(nil), e.dropCounts...)}
@@ -377,6 +393,12 @@ func (w *World) sendInventory(e *entity) {
 		x := invItem(i, it, def)
 		if e.aiActor == nil {
 			x.Guard = it.dropGuard()
+			if i >= data.EquipSlots {
+				x.Instance = necklaceID(it)
+				if w.stwDiscardable(it, def) {
+					x.Flags |= 256
+				}
+			}
 			// Owner-only hints on the existing inventory message. ItemMove
 			// and ItemUse still recheck the live items before acting.
 			if i >= data.EquipSlots && def.CanPile {

@@ -107,6 +107,8 @@ test("STW rule tables and absolute MP survive the stored policy and missing moun
   const assist = new FieldAssist(null, { details: () => ({ pets: { pets: [mount] } }) });
   assist.policy = saved;
   assert.equal(assist.battleOptions({}).stwRide, mount);
+  stw.enabled = false;
+  assert.equal(restoreRecoveryPolicy(JSON.parse(JSON.stringify(storedRecoveryPolicy({ stw })))).stw.enabled, false);
 });
 
 test("STW 189-1462 remembers live matches for one battle only, on either side, normal and quick", async () => {
@@ -355,6 +357,67 @@ test("STW hunt matches by list priority, checks authority and never hits a prote
   assert.equal(decide({}, { assist: { wild: true, hunt, huntAttempts: 8 } }).kind, "escape");
   assert.deepEqual(decide({ pet: "skip" }).pet, [-1, -1]);
   assert.equal(decide({}, { assist: { wild: true, hunt, capture: { name: "19", level: 10, attempts: 0 } } }).target, 19);
+});
+
+test("STW #133-1103 requires strictly higher maximum HP, #1372 compares whole percentages, level and name are independent", () => {
+  const hunt = { names: ["红虎"], level: 2, minHP: 80, player: "soften", pet: "mercy", hp: 45, miss: true, full: true };
+  const prey = f(12, 1, { level: 2, name: "红虎", maxHp: 80 });
+  const mercy = { slot: 2, func: "PETSKILL_ShowMercy", name: "手下留情" };
+  const decide = () => fight({ party: [f(0), f(5), prey], capturePlace: true, captureSpace: true,
+    skills: [base, mercy], assist: { wild: true, hunt } });
+  assert.equal(decide().kind, "escape");
+  prey.maxHp++;
+  assert.equal(decide().kind, "capture");
+  prey.name = "红虎王";
+  assert.equal(decide().kind, "escape");
+  hunt.lockNames = false;
+  assert.equal(decide().kind, "capture");
+  prey.level = 3;
+  assert.equal(decide().kind, "escape");
+  prey.level = 2;
+  prey.maxHp = 200;
+  prey.hp = 91;
+  assert.equal(decide().kind, "capture");
+  prey.hp++;
+  assert.equal(decide().kind, "guard");
+  prey.captureDenied = true;
+  assert.equal(decide().kind, "escape");
+});
+
+test("hunt clearing excludes all qualifying slots and keeps the pet from retargeting on both sides", () => {
+  for (const me of [0, 10]) {
+    const enemy = 10 - me;
+    const hunt = { names: ["甲", "乙"], level: 1, player: "direct", pet: "guard", clearOthers: true };
+    const hero = f(me);
+    const units = [hero, f(me + 5), f(enemy + 9, 1, { name: "乙", level: 1 }),
+      f(enemy + 1, 100, { name: "甲", level: 1 }), f(enemy + 5, 100, { name: "丙" })];
+    const fighters = new Map(units.map(u => [u.slot, u]));
+    const decide = () => fight({ me, fighters, capturePlace: true, captureSpace: true,
+      assist: { wild: true, hunt }, skills: [base, { id: 2, slot: 1, target: 0 }] });
+    const clean = decide();
+    assert.deepEqual([clean.kind, clean.target, clean.pet], ["attack", enemy + 5, [1, me + 5]]);
+    hero.ranged = true;
+    assert.deepEqual([decide().kind, decide().target], ["capture", enemy + 1]);
+    hero.ranged = false;
+    fighters.set(me + 1, f(me + 1));
+    assert.equal(decide().kind, "capture");
+    fighters.delete(me + 1);
+    fighters.delete(enemy + 5);
+    assert.deepEqual([decide().kind, decide().target], ["capture", enemy + 1]);
+    fighters.get(enemy + 1).gone = true;
+    assert.equal(decide().target, enemy + 9);
+  }
+});
+
+test("row magic uses the configured enemy slot and never switches to a different row on loss", () => {
+  const targets = { ...stwDefaults().targets, then: { slots: [12] } };
+  const row = { ...spell, magic: "火焰", magicTarget: 10, magicFunc: "MAGIC_Attack" };
+  const opts = { party: [f(0), f(12)], inv: [row], rules: { targets },
+    settings: { then: { kind: "magic", name: row.magic, target: "enemy" } } };
+  assert.deepEqual([fight(opts).kind, fight(opts).target], ["magic", 23]);
+  opts.party[1].gone = true;
+  assert.equal(fight(opts).kind, "attack");
+  assert.match(fight(opts).tacticFallback[0], /指定的目标已失效/);
 });
 
 test("hunt permission stays in this character's local training and expires when switching", async () => {

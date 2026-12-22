@@ -22,13 +22,13 @@ export function stwCareAssess(p, cfg) {
     result || ([cfg.atk, cfg.def, cfg.agi, cfg.growth].some(n => n > 0) ? "达标" : ""),
     p.freeName ? "改名保护" : ""].filter(Boolean).join(" ");
 }
-function stwCareIdle(a, d) {
+function stwCareIdle(a, d, betweenFights = false) {
   const s = a.host.state?.();
   return !!(a.key && s?.field?.self && d.inventory && d.pets && d.status?.hp > 0 &&
     !d.battle && !s.battle && !s.blocked && !s.manual && !s.field.target &&
     !s.field.locked && !s.field.waitingWarp && !s.field.self.moving?.(performance.now()) &&
     a.host.teamReady?.() !== false &&
-    !a.run && !a.serverTask && !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser);
+    (!a.run || betweenFights && a.run.mode === "train" && !a.run.paused) && !a.serverTask && !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser);
 }
 function stwCareLeft(s, egg, now) {
   if (!s.eggs.has(egg)) s.eggs.set(egg, now);
@@ -70,6 +70,7 @@ export function renderStwCare(page, a) {
     n.onchange = () => {
       if (!current()) return;
       if (n.value && n.checkValidity()) {
+        if (s.enabled.release) stwCareDisable(s, "release", "条件已修改，重新开启放宠");
         cfg[name] = Number(n.value);
         a.savePolicy();
       }
@@ -139,6 +140,40 @@ export function renderStwCare(page, a) {
     if (!slots.length) s.note = "没有符合名单的道具";
     else a.dropItems(slots);
   };
+  const auto = stwGroup(root, "自动丢弃 · 本次登录");
+  element("small", "勾选后立即执行，无需逐件确认。背包格号 1 至 45，以逗号分开。名称或说明按 | 分隔的任一关键词匹配。先排除、再包含，包含组可再次选中排除组保留的物品。", auto);
+  const edited = () => {
+    if (current() && s.enabled.discard) stwCareDisable(s, "discard", "条件已修改，重新开启自动丢弃");
+  };
+  for (const [mode, label, code] of [["except", "丢弃不匹配项", "131-1366"], ["include", "丢弃匹配项", "131-1368"]]) {
+    const enabled = stwBox(auto, label, !!s[mode]?.on, code);
+    const edit = (field, title) => {
+      const input = element("input", "", element("label", label + title, auto), {
+        "data-stw": code + "-" + field, type: "text", maxlength: 240, autocomplete: "off",
+      });
+      input.value = s[mode]?.[field] ?? "";
+      return input;
+    };
+    const slots = edit("slots", " · 格号"), words = edit("words", " · 关键词");
+    const save = () => {
+      if (!current()) return;
+      edited();
+      s[mode] = { on: enabled.checked, slots: slots.value, words: words.value };
+    };
+    enabled.onchange = slots.oninput = words.oninput = save;
+  }
+  const plain = stwBox(auto, "丢弃无补血功能的肉 · 全背包", !!s.plain, "131-1065");
+  plain.onchange = () => { if (current()) { edited(); s.plain = plain.checked; } };
+  toggle(auto, "discard", "自动丢弃以上匹配物品（含当前背包）", "131-auto", () => {
+    const rules = stwDiscardRules(s);
+    if (!rules || !a.host.dropItem || a.teamSession?.permit) {
+      alert("请先结束寄送授权，并完整填写已勾选组的格号和关键词，或选择无补血功能的肉。");
+      return false;
+    }
+    s.rules = rules;
+    return true;
+  });
+  element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。开启后接替战后自动丢肉。", auto);
   const pets = stwGroup(root, "战宠与孵蛋");
   toggle(pets, "lock", "锁定当前战宠", "187-lock", d => {
     const p = d.pets?.pets?.find(x => x.slot === d.pets.battle);
@@ -157,7 +192,20 @@ export function renderStwCare(page, a) {
   const scores = stwGroup(root, "筛选标准 · 0 关闭");
   for (const [label, field] of [["攻", "atk"], ["防", "def"], ["敏", "agi"]]) number(scores, label + "至少", field, 9999);
   number(scores, "预计成长至少", "growth", 100, 0.01);
-  element("small", "按游戏宠物面板计算每级攻、防、敏与血量的四分之一之和。只标记，不放宠。", scores);
+  element("small", "预计成长仅作显示，含四分之一血量。自动放宠按攻、防、敏任一低于下限，或实际三项成长之和低于下限。一级与缺样本时不判成长。", scores);
+  number(scores, "实测三项成长至少", "actual", 100, 0.01);
+  toggle(scores, "release", "自动放掉不达标的新抓宠物", "133-1106", () => {
+    if (!a.stwHunt || !a.policy.stw?.enabled || !a.host.petDrop || a.teamSession?.permit ||
+        !["atk","def","agi","actual"].some(k => Number.isFinite(cfg[k]) && cfg[k] > 0)) {
+      alert("请先开启 STW、应用野外抓宠名单并设置三围或实测成长下限，结束寄送授权。");
+      return false;
+    }
+    s.hunt = a.stwHunt;
+    s.catches = new Map();
+    s.fight = null;
+    return true;
+  });
+  element("small", "仅本次启用后亲自捉到的休息宠。战后直接放到地面，30 秒后消失。不丢改名、携物、守护、骑乘、出战及原有宠。", scores);
   stwCareReport(a, s, details(), performance.now());
 }
 
@@ -168,7 +216,8 @@ function stwCareDisable(s, name, reason) {
 }
 export function stwCareTick(a, now, allow = true) {
   const s = a.careSession;
-  if (!s || !a.key || s.next > now) return false;
+  if (!s || !a.key) return false;
+  if (s.next > now) return !!s.pending;
   s.next = now + 500;
   const d = a.host.details?.() ?? {};
   if (!d.pets?.pets || !d.inventory?.items) return false;
@@ -189,7 +238,7 @@ export function stwCareTick(a, now, allow = true) {
   }
   stwCareReport(a, s, d, now);
   if (s.pending) return true;
-  if (!allow || !stwCareIdle(a, d)) return false;
+  if (!allow || a.teamSession?.permit || !stwCareIdle(a, d, true)) return false;
   function send(name, label, observed, act) {
     s.pending = { name, label, observed, at: now };
     s.note = "等待回执 · " + label;
@@ -197,6 +246,35 @@ export function stwCareTick(a, now, allow = true) {
     return true;
   }
   const bag = items.filter(i => i.slot >= 9), free = 45 - bag.length;
+  if (s.enabled.release) {
+    if (!a.policy.stw?.enabled || s.hunt !== a.stwHunt) stwCareDisable(s, "release", "抓宠设置已变，自动放宠结束");
+    else for (const [slot, id] of s.catches) {
+      const p = pets.pets.find(v => (v.slot ?? 0) === slot);
+      if (!p || p.releaseGuard?.split(":")[0] !== id || p.freeName || p.rideLocked || p.guard ||
+          p.state !== "rest" || p.egg || p.marefia || p.fused || p.items?.length || slot === (pets.ride ?? 0) ||
+          slot === (pets.battle ?? 0) || slot === a.swapRequest?.slot || (s.enabled.lock && p.feedGuard === s.lock)) {
+        s.catches.delete(slot);
+        continue;
+      }
+      const reason = stwReleaseReason(p, cfg);
+      if (!reason) continue;
+      s.catches.delete(slot);
+      return send("release", "放宠 " + p.name + " · " + reason,
+        roster => !roster.pets.some(v => (v.slot ?? 0) === slot), () => a.host.petDrop(slot, p.releaseGuard));
+    }
+  }
+  if (s.enabled.discard) {
+    const item = bag.find(i => stwDiscardMatch(i, s.rules));
+    if (item) {
+      const count = d.inventory.dropCounts?.[item.slot] ?? 0;
+      return send("discard", "丢弃 " + item.name, (_, find) => {
+        const left = find(item.slot);
+        return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
+          (!left || left.instance === item.instance) && stwCareConsumed(item, left);
+      }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile));
+    }
+  }
+  if (a.run) return false;
   if (s.enabled.lock) {
     const p = pets.pets.find(x => x.feedGuard === s.lock);
     if (!p || p.egg || p.guard || p.slot === pets.ride || a.policy.petSwap ||
@@ -253,4 +331,81 @@ export function stwCareTick(a, now, allow = true) {
 }
 function stwCareConsumed(item, remaining) {
   return item.pile === 1 ? !remaining : remaining?.guard === item.guard && remaining.pile === item.pile - 1;
+}
+
+// #133. A free slot alone is not evidence of capture. Require a matching
+// successful action by this player AND a fresh server-issued wild catch ID.
+export function stwCaptureStart(a, m) {
+  const s = a.careSession;
+  if (!s?.enabled.release) return;
+  s.fight = null;
+  if (s.hunt !== a.stwHunt || !a.policy.stw?.enabled || !m.wild || m.watch || m.pvp ||
+      m.event || m.noEscape || m.assistGuard || m.assistTraining || m.assistCapture || a.serverTask ||
+      a.run && (a.run.mode !== "train" || a.run.paused)) return;
+  const pets = a.host.details()?.pets?.pets;
+  if (pets) s.fight = { before: new Set(pets.map(p => p.slot ?? 0)), targets: m.fighters ?? [], captured: new Map() };
+}
+export function stwCaptureTurn(a, events, slot) {
+  const f = a.careSession?.fight;
+  if (!f) return;
+  const sent = f.sent;
+  f.sent = null;
+  for (const e of events) {
+    if (e.kind !== "capture" || !e.ok || (e.actor ?? 0) !== slot) continue;
+    // World.addPet fills the first free slot, including manual catches.
+    const next = [0,1,2,3,4].find(i => !f.before.has(i));
+    if (next == null) return;
+    f.before.add(next);
+    if (!Number.isInteger(sent) || sent !== e.target) continue;
+    const foe = f.targets.find(x => (x.slot ?? 0) === e.target), h = a.stwHunt;
+    if (!foe?.name || !h || h !== a.careSession.hunt || h.level && foe.level !== h.level ||
+        h.minHP && !(foe.maxHp > h.minHP) || h.lockNames !== false && !h.names.includes(foe.name)) continue;
+    f.captured.set(next, foe.name);
+  }
+}
+export function stwCaptureEnd(a, result) {
+  const s = a.careSession, f = s?.fight;
+  if (!f) return;
+  s.fight = null;
+  if (!result || !s.enabled.release || s.hunt !== a.stwHunt || !f.captured.size) return;
+  for (const p of a.host.details()?.pets?.pets ?? []) {
+    const slot = p.slot ?? 0;
+    if (!f.captured.has(slot) || f.captured.get(slot) !== p.name || !p.releaseGuard || p.state !== "rest") continue;
+    s.catches.set(slot, p.releaseGuard.split(":")[0]);
+  }
+}
+export function stwReleaseReason(p, cfg) {
+  for (const [field, title] of [["atk", "攻"], ["def", "防"], ["agi", "敏"]]) {
+    if (Number.isFinite(p[field]) && cfg[field] > 0 && p[field] < cfg[field]) return title + "不足";
+  }
+  // #133-1569 uses the sum of three actual stat gains, never HP or an estimate.
+  const r = p.ext?.real;
+  if (cfg.actual > 0 && p.level > 1 && r?.length === 4 && r.every(Number.isFinite) &&
+      (r[0] + r[1] + r[2]) / 100 < cfg.actual) return "实测成长不足";
+  return "";
+}
+
+function stwDiscardRules(s) {
+  const rules = { plain: s.plain };
+  for (const key of ["except", "include"]) {
+    const row = s[key];
+    if (!row?.on) continue;
+    const slots = row.slots.split(/[,，]/).map(v => v.trim());
+    const words = row.words.split("|").map(v => v.trim()).filter(Boolean);
+    if (!words.length || !slots.every(v => /^[1-9]\d?$/.test(v) && Number(v) <= 45)) return null;
+    rules[key] = { words, slots: new Set(slots.map(v => Number(v) + 8)) };
+  }
+  return rules.except || rules.include || rules.plain ? rules : null;
+}
+function stwDiscardMatch(i, rules) {
+  if (!i.guard || !i.instance || !i.pile || !(i.flags & 256) || i.slot < 9 || i.slot > 53) return false;
+  const matches = row => row.words.some(word => i.name.includes(word) || i.memo?.includes(word));
+  if (rules.except?.slots.has(i.slot) && !matches(rules.except)) return true;
+  if (rules.include?.slots.has(i.slot) && matches(rules.include)) return true;
+  return rules.plain && i.name.includes("肉") && !i.memo?.includes("耐久力") && !i.fieldHPKey && !i.battleRecovery;
+}
+export function stwCareMeat(a, inventory) {
+  if (a.teamSession?.permit || a.careSession?.enabled.discard || a.careSession?.pending) return [];
+  return inventory.items.filter(i => i.slot >= 9 && i.image >= 24000 && i.image <= 24044 &&
+    (i.flags & 256)).map(i => i.slot);
 }

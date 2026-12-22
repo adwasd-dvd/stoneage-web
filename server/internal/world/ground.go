@@ -128,7 +128,11 @@ func (w *World) CheckedItemDrop(charID, slot int, guard string, expected int) {
 					return
 				}
 				it := e.inv[slot]
-				if it == nil || it.count() != expected || it.dropGuard() != guard {
+				base, identity, auto := strings.Cut(guard, ":stw:")
+				if it == nil || it.count() != expected || it.dropGuard() != base {
+					return
+				}
+				if auto && (e.assistTask != nil || e.aiActor != nil || identity != necklaceID(it) || !w.stwDiscardable(it, w.itemDef(it))) {
 					return
 				}
 			}

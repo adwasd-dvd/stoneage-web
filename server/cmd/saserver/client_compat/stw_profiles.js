@@ -22,6 +22,10 @@ function restoreStwPlans(policy) {
   policy.stwPlans = policy.stwPlans.filter(p => typeof p?.name === "string" && Array.isArray(p.tasks) &&
     p.tasks.every(id => typeof id === "string") && stwValidRules(p.rules) &&
     stwActionKeys.every(k => typeof p.actions?.[k]?.kind === "string"));
+  for (const p of policy.stwPlans) {
+    if (p.maps) p.maps = Array.isArray(p.maps) ? p.maps.filter(m => typeof m?.id === "string" && Number.isInteger(m.floor)) : [];
+    if (p.field && !stwFieldValues(p.field)) delete p.field;
+  }
 }
 
 function stwPlan(assist) {
@@ -34,6 +38,7 @@ function stwPlanSummary(plan) {
   const r = plan.rules;
   const label = a => a?.name || ({ guard: "防御", attack: "攻击" })[a?.kind] || "跳过";
   return [
+    plan.field && "任务战外线 · 人物 " + plan.field.healHP + "% · 战宠 " + plan.field.petHP + "% · 骑宠 " + plan.field.rideHP + "% · 补气 " + plan.field.stwMP + " · 保留 " + plan.field.keepMP + "%",
     r.enabled ? "STW 已开" : "STW 未开",
     r.bloodMP > 0 && "低气时嗜血回气，会消耗体力",
     r.reserveMP && "按出招耗气补气",
@@ -59,7 +64,9 @@ export function stwTaskPlan(assist) {
       assist.stwScene?.plan === assist.stwActivePlan && assist.policy.stwPlans?.includes(assist.stwActivePlan)) return assist.stwActivePlan;
   const id = task?.id || run?.routeID;
   if (!id || (task ? task.requested || task.state !== "running" : run.paused) || assist.stwBypass === id) return null;
-  return assist.policy.stwPlans?.find(plan => plan.tasks.includes(id) && plan.rules.enabled) ?? null;
+  const floor = assist.host.state?.()?.field?.floor, list = assist.policy.stwPlans;
+  return list?.find(p => p.rules.enabled && p.maps?.some(m => m.id === id && m.floor === floor)) ??
+    list?.find(plan => plan.tasks.includes(id) && plan.rules.enabled) ?? null;
 }
 
 export function renderStwProfiles(page, assist) {
@@ -67,6 +74,7 @@ export function renderStwProfiles(page, assist) {
   const key = assist.key;
   const list = assist.policy.stwPlans ??= [];
   const name = element("input", "", element("label", "方案名", page), { maxlength: 24, placeholder: "抓宠、练级、养 MM…" });
+  const includeField = stwBox(page, "任务中套用当前战外补血和气力数值", false, "plan-field");
   const save = element("button", "保存当前出招和 STW 规则", page, { type: "button" });
   const pick = element("select", "", element("label", "本角色方案", page));
   const preview = element("output", "", page);
@@ -77,7 +85,7 @@ export function renderStwProfiles(page, assist) {
   const bind = element("button", "", page, { type: "button" });
   const cancel = element("button", "本次任务改用手动设置", page, { type: "button" });
   const note = element("output", "", page, { role: "status" });
-  element("small", "仅在本设备保存。先从任务或带路页选中一项，再来绑定。运行时临时使用，暂停、结束、出错即恢复。手动修改出招或规则会停用本次套用。方案不改变自动战斗、抓宠、丢肉、战外补给或调参授权。", page);
+  element("small", "仅在本设备保存。先从任务或带路页选中一项，再来绑定。运行时临时使用，暂停、结束、出错即恢复。手动修改出招或规则会停用本次套用。方案不改变自动战斗、抓宠、丢肉、战外补给开关或调参授权。", page);
   const current = () => key && assist.key === key && assist.policy.stwPlans === list &&
     !page.hidden && assist.settings.open && page.contains(pick);
   const taskID = assist.catalogID;
@@ -108,13 +116,16 @@ export function renderStwProfiles(page, assist) {
     }
     assist.savePolicy();
     refresh(i);
+    mapSummary();
     try {
       const saved = JSON.parse(localStorage.getItem(key + ".policy"));
       note.textContent = JSON.stringify(saved?.stwPlans) === JSON.stringify(list) ? text : "仅本次登录生效，本地保存失败。";
     } catch { note.textContent = "仅本次登录生效，本地保存失败。"; }
   };
+  const mapSummary = stwPlanTools(page, assist, current, selected, entry, list, persist, note);
   pick.onchange = show;
   refresh(0);
+  mapSummary();
   save.onclick = () => {
     if (!current()) return;
     const title = name.value.trim();
@@ -122,6 +133,7 @@ export function renderStwProfiles(page, assist) {
     const i = list.findIndex(p => p.name === title);
     if (i >= 0 && !confirm("覆盖「" + title + "」并解除它已有的任务绑定？")) return;
     const plan = { ...stwPlan(assist), name: title, tasks: [] };
+    if (includeField.checked) plan.field = stwFieldValues(assist.policy);
     if (i < 0) list.push(plan);
     else list[i] = plan;
     persist(list.indexOf(plan), "已保存");
@@ -157,6 +169,7 @@ export function renderStwProfiles(page, assist) {
   cancel.onclick = () => {
     if (!current()) return;
     assist.bypassStwPlan();
+    assist.syncPolicy();
     show();
     note.textContent = "已恢复手动设置";
   };
@@ -216,4 +229,130 @@ function stwSceneEditor(page, a, current, selected) {
   element("small", "只在普通野外自动与快速战斗开场匹配。任务、观战和对战不套用。战宠身份变化、手动更改出招或重登后重新绑定。", box);
   show();
   return show;
+}
+
+// Fresh characters inherit the existing human threshold. Never arm a field
+// action, grant a mail permit, or enable auto battle by creating a rule set.
+export function stwInitialRules(tactics) {
+  const r = stwDefaults();
+  const hp = tactics?.healAt;
+  if (Number.isInteger(hp) && hp >= 0 && hp <= 100) {
+    for (const t of [r.targets.hpItem, r.targets.hpSpirit]) t.hp = t.petHP = hp;
+    if (hp === 0) r.hpItem = r.hpSpirit = false;
+  }
+  return r;
+}
+
+// A route may cross multiple hunting grounds. The active task and floor
+// select a temporary policy. There is no extra movement or battle command.
+const stwFieldKeys = ["healHP", "petHP", "rideHP", "stwMP", "keepMP"];
+function stwFieldValues(p) {
+  if (!p || !stwFieldKeys.every(k => Number.isInteger(p[k]) && p[k] >= 0 && p[k] <= 100)) return null;
+  return Object.fromEntries(stwFieldKeys.map(k => [k, p[k]]));
+}
+
+export function stwEffectiveRecovery(a) {
+  const p = a.policy;
+  if (!p.recovery || !p.stwField || !(a.serverTask || a.run?.routeID)) return p;
+  const field = stwFieldValues(stwTaskPlan(a)?.field);
+  return field ? { ...p, ...field } : p;
+}
+
+// Only transfer the visible combat controls. Omit team names, local bindings,
+// care permissions, AI history and the role's inventory. Import is inert.
+export function stwPortablePlan(source) {
+  const invalid = () => { throw new Error("方案格式有误或超出设置范围"); };
+  const str = (s, max = 40) => typeof s === "string" && s.length <= max && !/[\x00-\x1f]/.test(s) ? s : invalid();
+  const num = (n, max) => Number.isInteger(n) && n >= 0 && n <= max ? n : invalid();
+  const bool = v => typeof v === "boolean" ? v : invalid();
+  const pick = (v, allowed) => allowed.includes(v) ? v : invalid();
+  const r = source?.rules, rules = stwDefaults(), actions = {};
+  if (!stwValidRules(r) || !source.name?.trim?.()) invalid();
+  for (const [key, def] of Object.entries(rules)) {
+    const value = r[key] ?? def;
+    if (key === "targets") continue;
+    if (typeof def === "boolean") rules[key] = bool(value);
+    else if (key === "petHeal") rules[key] = pick(value, [0, 573, 602]);
+    else if (key === "order") rules[key] = pick(value, ["default", "high", "low", "reverse"]);
+    else if (typeof def === "string") rules[key] = str(value);
+    else if (Array.isArray(def)) {
+      if (!Array.isArray(value) || value.length > 20) invalid();
+      rules[key] = value.map(s => str(s));
+    } else {
+      const max = { nearLevel:9999999, mp:9999, bloodMP:9999, attackDelay:1000, minBattle:100,
+        firstDelay:100, firstCount:20, thenCount:20, petFirstCount:10, petThenCount:10 }[key] ?? 200;
+      rules[key] = num(value, max);
+    }
+  }
+  for (const key of Object.keys(rules.targets)) {
+    const t = r.targets[key];
+    if (t === null) continue;
+    if (t.slots.length > 20) invalid();
+    rules.targets[key] = { self:bool(t.self), pet:bool(t.pet), any:bool(t.any), enemy:bool(t.enemy),
+      hp:num(t.hp, 100), petHP:num(t.petHP, 100), slots:t.slots.map(v => num(v, 19)), team:[] };
+  }
+  for (const key of stwActionKeys) {
+    const v = source.actions?.[key];
+    if (!v) invalid();
+    actions[key] = { kind:pick(v.kind, ["auto", "attack", "guard", key.startsWith("pet") ? "skill" : "magic"]),
+      name:str(v.name), target:pick(v.target, ["auto","self","pet","owner","enemy","allies","enemies","all"]) };
+  }
+  return { name:str(source.name.trim(), 24), rules, actions, tasks:[] };
+}
+
+function stwPlanTools(page, a, current, selected, entry, list, persist, note) {
+  const box = stwGroup(page, "分段方案 · 仅所选任务");
+  const floor = element("input", "", element("label", "地图编号", box), {
+    type:"number", min:1, max:99999999, "aria-label":"任务地图编号",
+  });
+  floor.value = String(a.host.state?.()?.field?.floor ?? "");
+  const rows = element("output", "", box);
+  const refresh = () => {
+    rows.textContent = !entry ? "先在任务页选择任务" : list.flatMap(p => (p.maps ?? [])
+      .filter(m => m.id === entry.id).map(m => "地图 " + m.floor + " → " + p.name)).join("\n") || "其他地图沿用任务方案或个人设置";
+  };
+  const buttons = element("div", "", box, {class:"sa-assist-checks"});
+  const change = (remove) => {
+    const plan = selected(), n = Number(floor.value);
+    if (!current() || !entry || a.catalogID !== entry.id || !plan?.rules.enabled || a.run || a.serverTask ||
+        !Number.isSafeInteger(n) || n < 1 || n > 99999999) {
+      note.textContent = "请在任务开始前选定任务和已启用方案，填写有效的地图编号。";
+      return;
+    }
+    if (!confirm((remove ? "解除" : "指定") + "「" + entry.title + "」地图 " + n +
+        (remove ? " 的方案？" : " → " + plan.name + "？\n" + stwPlanSummary(plan)))) return;
+    for (const p of list) p.maps = (p.maps ?? []).filter(m => m.id !== entry.id || m.floor !== n);
+    if (!remove) plan.maps.push({id:entry.id, floor:n});
+    persist(list.indexOf(plan), remove ? "已解除地图方案" : "到达指定地图时自动套用");
+  };
+  element("button", "绑定任务地图", buttons, {type:"button"}).onclick = () => change(false);
+  element("button", "解除该地图", buttons, {type:"button"}).onclick = () => change(true);
+  element("small", "指定地图优先。切图、暂停或结束后回到原方案。战外阈值只在原有自动恢复及 STW 战外恢复均已启用时生效，不覆盖药品限制。", box);
+
+  const sharing = stwGroup(page, "分享出招方案");
+  const data = element("textarea", "", sharing, {rows:3, maxlength:16384, "aria-label":"出招方案文本", placeholder:"粘贴其他玩家的 STW 方案"});
+  const feedback = element("output", "", sharing);
+  element("button", "导出并选中", sharing, {type:"button"}).onclick = () => {
+    if (!current() || !selected()) return;
+    try {
+      data.value = JSON.stringify({stw:1, plan:stwPortablePlan(selected())});
+      data.select();
+      feedback.textContent = "可复制分享。队友姓名、任务绑定、战外阈值和操作授权均不包含。";
+    } catch { feedback.textContent = "请检查方案的名称、动作和目标。"; }
+  };
+  element("button", "导入为新方案", sharing, {type:"button"}).onclick = () => {
+    if (!current()) return;
+    try {
+      if (data.value.length > 16384) throw new Error();
+      const payload = JSON.parse(data.value);
+      if (payload.stw !== 1) throw new Error();
+      const plan = stwPortablePlan(payload.plan);
+      if (list.some(x => x.name === plan.name)) return void (feedback.textContent = "已存在同名方案，未覆盖。");
+      if (!confirm("仅保存「" + plan.name + "」，不立即启用？\n" + stwPlanSummary(plan))) return;
+      list.push(plan);
+      persist(list.length - 1, "已导入");
+      feedback.textContent = "已保存，请检查出招、目标及消耗后再载入。";
+    } catch { feedback.textContent = "无法识别该方案，请检查版本和内容。"; }
+  };
+  return refresh;
 }

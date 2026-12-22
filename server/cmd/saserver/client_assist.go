@@ -141,19 +141,27 @@ const assist = new FieldAssist(canvas.parentElement, {
     app.net.send({ t: "PartyKick", slot });
     return true;
   },
-  teamPost(card, text, pet, item) {
+  teamPost(card, text, pet, item, guard) {
     if (!this.teamReady() || !card.used || addressBook[card.slot] !== card) return false;
     const window = screen.menus.mail, now = performance.now();
     if (!text || now - window.sentAt < 5000) return false;
     if (pet) {
       if (!card.online || !pets?.pets?.includes(pet) || !inventory?.items?.includes(item)) return false;
-      window.host.petSend(card.slot, pet.slot, item.slot, text);
+      if (guard) {
+        if (!card.guard || !pet.feedGuard || !item.instance) return false;
+        app.net.send({ t: "PetMail", index: card.slot, pet: pet.slot, item: item.slot, text, guard });
+      } else window.host.petSend(card.slot, pet.slot, item.slot, text);
       if (window.host.mailPet() === pet.slot) window.host.clearMailPet();
     } else window.host.send(card.slot, text);
     window.sentAt = now;
     return true;
   },
   petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
+  petDrop: (slot, guard) => {
+    if (!guard || !pets?.pets?.some(p => (p.slot ?? 0) === slot && p.releaseGuard === guard)) return false;
+    app.net?.send({ t: "PetDrop", slot, guard });
+    return true;
+  },
   petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
   itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),
   itemMove: (from, to, guard) => app.net?.send({ t: "ItemMove", from, to, guard }),
@@ -225,6 +233,10 @@ const assist = new FieldAssist(canvas.parentElement, {
           assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture,
         assistOptions: () => assist.battleOptions(m),
         assistReady: (screen, now) => assist.quickReady(screen, now, m),
+        stwCatch: (slot) => {
+          const fight = assist.careSession?.fight;
+          if (fight && assist.careSession.hunt === assist.stwHunt) fight.sent = slot;
+        },
         skipSwap: ({request, reason}) => assist.skipBattleSwap(request, reason),
         swapOnce: request => {
           app.net?.send({ t: "BattleCommand", kind: "pet", target: -1, item: request.slot, swapGuard: request.guard });
@@ -344,6 +356,7 @@ const assist = new FieldAssist(canvas.parentElement, {
       case "pet": this.submitPet(cmd.item, cmd.swap); break;
       case "item": this.submitItem(cmd.item, cmd.target, cmd.timed); break;`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
+    if (cmd.kind === "capture" && assist?.stw?.enabled && assist.hunt && !assist.capture) this.host.stwCatch?.(cmd.target);
     if (cmd.skippedSwap) this.host.skipSwap(cmd.skippedSwap);
     if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,
 		`        case T_ALLMYSIDE: return slot < 10;
@@ -467,7 +480,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 func patchMeatDrop(main []byte) []byte {
 	patched := replaceClientScript(main,
 		`for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });`,
-		`assist.dropItems(inventory.items.filter((it) => it.slot >= 9 && it.image >= 24000 && it.image <= 24044).map((it) => it.slot), { confirm: false });`)
+		`assist.dropItems(assist.afterBattleMeat(inventory), { confirm: false });`)
 	if patched == nil {
 		return main
 	}

@@ -63,7 +63,7 @@ function setup(t) {
 
 test("STW defaults isolate new profiles and seven target groups", () => {
   const a = stwDefaults();
-  assert.equal(a.enabled, false);
+  assert.equal(a.enabled, true);
   assert.equal(a.targets.first, null);
   assert.equal(a.targets.then, null);
   assert.equal(a.petHeal, 0);
@@ -140,6 +140,7 @@ test("STW teammate refresh drops departed entries and never transfers consent by
 
 test("STW action gates store actual levels and healing uses only the chosen equipped spell or pet skill", t => {
   const { rules, find, change, details } = setup(t);
+  change("stw-enabled", false);
   change("130-1087", 13);
   change("130-1099", 20);
   assert.deepEqual([rules.firstCount, rules.firstLevel, rules.thenCount], [13, 20, 0]);
@@ -185,6 +186,7 @@ test("STW timed spending is opt-in for this character session and never stored w
 
 test("STW profession overrides and delays keep independent fields, hunting has session-only consent", t => {
   const { assist, change, find, rules } = setup(t);
+  change("stw-enabled", false);
   change("130-1569", 30);
   change("130-1098", 10);
   change("130-1064", 120);
@@ -211,4 +213,30 @@ test("STW profession overrides and delays keep independent fields, hunting has s
   change("抓宠名单", "丙");
   find("189-1016").onclick();
   assert.equal(assist.stwHunt, active);
+});
+
+test("STW #133 catch filters are session-only, including name opt-out, HP limit and reversible clearing", t => {
+  const { assist, change, find, rules } = setup(t);
+  assert.ok(find("133-1102").checked);
+  assert.equal(find("stw-clearOthers").checked, false);
+  change("133-1102", false);
+  assert.ok(find("抓宠名单").disabled);
+  change("133-1103", 80);
+  change("133-1371", 2);
+  change("133-1372", 45);
+  change("stw-clearOthers", true);
+  find("189-1016").onclick();
+  const h = assist.stwHunt;
+  assert.deepEqual([h.names, h.lockNames, h.minHP, h.level, h.hp, h.clearOthers], [[], false, 80, 2, 45, true]);
+  change("133-1103", -1);
+  find("189-1016").onclick();
+  assert.equal(assist.stwHunt, h);
+  change("133-1102", true);
+  change("抓宠名单", "甲");
+  find("133-1121").onclick();
+  find("133-1121").onclick();
+  assert.equal(assist.stwHunt, null);
+  assert.equal(find("抓宠名单").value, "");
+  assert.equal(rules.hunt, undefined);
+  assert.equal(assist.writes, 0);
 });

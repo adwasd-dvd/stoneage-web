@@ -11,12 +11,17 @@ export function stwTeamReset(a) {
   a.teamSession = null;
 }
 
-function stwTeamIdle(a) {
+function stwSupplyPause(a, type) {
+  return (type === "parcel" || type === "request") && a.run?.mode === "train" && a.run.paused;
+}
+
+function stwTeamIdle(a, type) {
+  const paused = stwSupplyPause(a, type);
   const s = a.host.state?.(), f = s?.field, me = f?.self;
   return !!a.key && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
-    !s.battle && !s.blocked && !s.manual && !a.run && !a.serverTask && !a.nativePatrol &&
+    !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask && !a.nativePatrol &&
     !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser && !a.careSession?.pending &&
-    !a.guard && !a.selectingPoint && !a.stwWatch?.blocked && a.host.teamReady?.();
+    !a.guard && !a.selectingPoint && (paused || !a.stwWatch?.blocked) && a.host.teamReady?.();
 }
 
 function stwTeamNames(s) {
@@ -116,11 +121,63 @@ const stwTeamSupply = [
   ["fruit", "智慧果", i => /^(智慧之果|聪明的豆子)/.test(i.name)],
 ];
 
+// STW #107 modes 0/1/2 all dispatch a single attachment by the normal
+// PetMail command. A parcel batch snapshots exact slots, never future loot.
+function stwParcelItem(i) {
+  return stwTeamItem(i) && i.instance && i.id > 0 && i.pile > 0;
+}
+
+function stwParcelTick(a, s, p, now) {
+  const stop = reason => { stwTeamCancel(s, reason); return false; };
+  if (!stwTeamIdle(a, p.type) || p.card.guard !== p.cardGuard || p.card.name !== p.name)
+    return stop("场景或收件人变化，已停止后续寄送。");
+  const { inventory, pets } = a.host.details();
+  if (!inventory?.items || !pets?.pets) return stop("缺少背包或宠物资料，已停止。");
+  const pet = pets.pets.find(x => x.slot === p.pet && x.feedGuard === p.token);
+  if (!pet || pet.marefia) return stop("信使变化，已停止。");
+  const cur = p.queue[0];
+  if (p.pending) {
+    if (now - p.pending.at > 75000) return stop("未确认回返，已停止，不会重寄。");
+    if (pet.state === "mail") {
+      p.pending.away = true;
+      return false;
+    }
+    if (!stwTeamPet(pet, pets)) return stop("信使状态变化，已停止。");
+    // A very fast courier may already be back between frames. Require
+    // fresh pet and inventory receipts, even when no flight was visible.
+    if (inventory.items.some(i => i.instance === cur.instance)) {
+      if (p.pending.away || now - p.pending.at >= 8000) return stop("附件仍在背包，已停止，不会重寄。");
+      return false;
+    }
+    if (!p.pending.away && (pet === p.pending.pet || inventory === p.pending.inventory)) return false;
+    if (now - p.pending.at < 5000) return false;
+    p.pending = null;
+    p.queue.shift();
+    if (!p.queue.length) return stop("信使已回返，请核实收件结果。");
+    stwTeamNote(s, "信使已回返，剩余 " + p.queue.length + " 格。");
+    return false;
+  }
+  const item = inventory.items.find(i => i.slot === cur.slot);
+  if (!stwTeamPet(pet, pets) || !item || !stwParcelItem(item) || item.instance !== cur.instance ||
+      item.guard !== cur.guard || item.pile !== cur.pile || item.id !== cur.id)
+    return stop("信使、附件或数量变化，已停止。");
+  const left = inventory.items.reduce((n,i) => n + (i.slot >= 9 && i.slot <= 23 && i.slot !== cur.slot &&
+    i.id === cur.id ? i.pile : 0), 0);
+  if (!(left >= p.reserve)) return stop("不足保留数量，已停止。");
+  const guard = [p.cardGuard, p.token, cur.instance, cur.guard, cur.pile].join(":") + "/" + p.reserve;
+  if (!a.host.teamPost(p.card, p.text, pet, item, guard)) return stop("寄送冷却中或资料变化，已停止。");
+  p.pending = { at: now, pet, inventory };
+  stwTeamNote(s, "已提交 " + item.name + " ×" + item.pile + " 给 " + p.name + "，等待信使回返。");
+  return true;
+}
+
 export function stwTeamTick(a, now) {
   const s = a.teamSession;
   if (!s || s.key !== a.key) return false;
   const p = s.permit;
-  if (p && (now >= p.until || a.run || a.serverTask || a.nativePatrol || a.stwWatch?.blocked ||
+  if (p && (now >= p.until || a.serverTask || a.nativePatrol ||
+      (a.run || a.stwWatch?.blocked) && !stwSupplyPause(a, p.type) || p.run !== a.run ||
+      p.type === "parcel" && (a.host.state()?.battle || p.battleAt !== a.stwBattleAt || p.map !== a.mapSequence) ||
       p.self !== a.host.state()?.field?.self || p.card && !stwTeamCard(a, p.card))) {
     stwTeamCancel(s, "授权已到期、任务已开始或名片状态变化，请重新确认。");
     return false;
@@ -133,7 +190,8 @@ export function stwTeamTick(a, now) {
       members.some(Boolean) ? "当前队长 · " + (members[0]?.name || "—") + "，暂无可移除的名单成员" : "当前未组队";
     if (s.view.roster.textContent !== summary) s.view.roster.textContent = summary;
   }
-  if (!p || !stwTeamIdle(a)) return false;
+  if (p?.type === "parcel") return stwParcelTick(a, s, p, now);
+  if (!p || !stwTeamIdle(a, p.type)) return false;
   if (p.type === "join") {
     if (a.policy.team?.leader !== p.name || stwTeamParty(a).members.some(Boolean)) {
       stwTeamCancel(s, "组队条件已变，取消等待。");
@@ -175,15 +233,15 @@ export function renderStwTeam(page, a) {
     el.value = value;
     return el;
   };
-  const ask = text => {
-    if (!stwTeamIdle(a)) { tell("请在空闲地图操作，先结束任务、巡逻和交易。"); return false; }
-    return confirm(text) && current() && stwTeamIdle(a);
+  const ask = (text, type) => {
+    if (!stwTeamIdle(a, type)) { tell("请在空闲地图操作，先结束任务、巡逻和交易。"); return false; }
+    return confirm(text) && current() && stwTeamIdle(a, type);
   };
   function arm(p, message, seconds) {
     if (s.permit) return tell("另有一次授权，请先取消。");
-    if (!ask(message + "\n有效期 " + seconds + " 秒，只执行一次。")) return;
+    if (!ask(message + "\n有效期 " + seconds + " 秒，只执行一次。", p.type)) return;
     if (p.card && !stwTeamCard(a, p.card)) return tell("请重新选择在线名片。");
-    s.permit = { ...p, self, until: performance.now() + seconds * 1000 };
+    s.permit = { ...p, self, run: a.run, until: performance.now() + seconds * 1000 };
     tell("等待中 · " + message);
   }
   button(root, "取消本次授权", () => stwTeamCancel(s, "已取消"));
@@ -239,10 +297,11 @@ export function renderStwTeam(page, a) {
     choices(attachment, "无附件", items, i => (i.slot - 8) + " · " + i.name + " ×" + (i.pile || 1));
   }
   refresh();
-  element("small", "寄送物资须选择休息宠和一格可寄物品，整格寄出。每次重新确认。", mail);
+  element("small", "寄送物资须选择休息宠和一格可寄物品，整格寄出。单封寄送需要确认，批量寄送请在下方选择。", mail);
   const send = row(mail);
-  button(send, "刷新名片和背包", refresh);
+  button(send, "刷新名片和背包", () => { edit(); refresh(); updateSlots(); });
   button(send, "预览并寄送", () => {
+    if (s.permit) return tell("已有授权，请先取消。");
     const card = cardList[cards.value], pet = petList[courier.value], item = items[attachment.value];
     const text = body.value.trim();
     if (!stwTeamText(text)) return tell("请填写 1 至 70 字的单行正文。");
@@ -263,7 +322,52 @@ export function renderStwTeam(page, a) {
     if (!a.host.teamPost(card, text, pet, item)) return tell("寄送冷却中或资料已变化，未发送。");
     body.value = "";
     refresh();
+    updateSlots();
     tell("已向 " + card.name + " 提交寄送，请查看游戏回执。");
+  });
+  const parcel = stwGroup(root, "批量寄送 · 本次登录");
+  const mode = stwSelect(parcel, "寄送范围", "0", [["0", "送选定道具"], ["1", "送水送气"], ["2", "送智慧果"]], "107-1433");
+  const reserve = stwNumber(parcel, "每种保留件数", 0, 9999);
+  const cap = stwNumber(parcel, "最多寄出格数", 1, 15);
+  const slots = element("div", "", parcel, { class: "sa-assist-checks" });
+  let marked = [];
+  function updateSlots() {
+    slots.replaceChildren();
+    marked = items.filter(stwParcelItem).sort((a,b) => a.slot - b.slot).map(i => {
+      const checked = mode.value === "1" && (stwTeamSupply[0][2](i) || stwTeamSupply[1][2](i)) ||
+        mode.value === "2" && stwTeamSupply[2][2](i);
+      return [i, stwBox(slots, (i.slot - 8) + " · " + i.name + " ×" + i.pile, !!checked, "107-" + (1444 + i.slot))];
+    });
+  }
+  // Authorization covers one immutable selection, not edits made later.
+  const edit = () => {
+    if (current() && s.permit?.type === "parcel") stwTeamCancel(s, "选择已变化，已停止后续寄送。");
+  };
+  for (const el of [cards, courier, body, reserve, cap, slots]) el.onchange = edit;
+  mode.onchange = () => { edit(); updateSlots(); };
+  updateSlots();
+  element("small", "先选上方在线收件人和休息中的信使，再勾选前 15 格附件。按格号整格寄出，点开始后不再确认。停止只取消未寄部分。到达时若对方已满包，附件可能落地。", parcel);
+  button(parcel, "开始自动寄送", () => {
+    if (s.permit) return tell("已有授权，请先取消或等信使回返。");
+    const card = cardList[cards.value], pet = petList[courier.value], d = a.host.details();
+    const keep = Number(reserve.value), max = Number(cap.value);
+    const text = body.value.trim() || "补给";
+    if (!stwTeamIdle(a, "parcel") || !stwTeamCard(a, card) || !card.guard || !pet || pet.marefia ||
+        !d.pets?.pets?.includes(pet) || !stwTeamPet(pet, d.pets))
+      return tell("请在空闲地图或暂停练级后选择在线名片和休息信使。");
+    if (!stwTeamText(text) || !reserve.value || !Number.isInteger(keep) || keep < 0 || keep > 9999 ||
+        !Number.isInteger(max) || max < 1 || max > 15) return tell("请核对正文、保留件数和寄送上限。");
+    const queue = marked.filter(([,el]) => el.checked).slice(0,max).map(([it]) => it);
+    if (!queue.length || queue.some(i => !d.inventory?.items?.includes(i) || !stwParcelItem(i)))
+      return tell("请刷新并勾选当前可寄的附件。");
+    s.permit = { type:"parcel", card, self, run:a.run, cardGuard:card.guard, name:card.name,
+      battleAt:a.stwBattleAt, map:a.mapSequence,
+      text, token:pet.feedGuard, pet:pet.slot, reserve:keep, queue:queue.map(i => ({...i})),
+      until:performance.now() + queue.length * 80000 };
+    tell("待寄 " + queue.length + " 格给 " + card.name + "，关闭设置后仍会寄送。");
+  });
+  button(parcel, "停止后续寄送", () => {
+    if (s.permit?.type === "parcel") stwTeamCancel(s, "已停止后续寄送，已发出的邮件无法撤销。");
   });
   const supply = stwSelect(mail, "缺少时求助", "mp", stwTeamSupply.map(([k, title]) => [k, title]), "team-supply");
   const trigger = input(mail, "来信完全匹配", "补给吗");
@@ -282,7 +386,7 @@ export function renderStwTeam(page, a) {
       return tell("填入不同的来信和回复正文。自动回复不带附件，不触发约见。");
     arm({ type: "reply", card, text, trigger: match }, "收到 " + card.name + " 的普通来信「" + match + "」时回复「" + text + "」", 300);
   });
-  element("small", "授权只在当前登录的空闲地图有效。切换任务或名片状态变化会取消。战斗中收到的信件不触发回复。自动邮件只发送预览的文字，不寄送财物。", mail);
+  element("small", "授权仅限本次登录。暂停本地练级时也能求助和寄物，恢复练级或名片变化会取消。战斗中收到的信件不触发回复。自动回信和求助只发文字，来信不会触发寄物。", mail);
 
   const chat = stwGroup(root, "对话分类");
   const record = stwBox(chat, "本次登录显示最近 20 条", s.record, "team-chat");
