@@ -20,7 +20,7 @@ function setup(t) {
   globalThis.document = { createElement: tag => new El(tag) };
   globalThis.confirm = () => true;
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
-  storage.getItem = k => storage.get(k);
+  storage.getItem = k => storage.get(k) ?? null;
   storage.setItem = (k,v) => storage.set(k,v);
   t.after(() => {
     for (const [k, v] of Object.entries(saved)) {

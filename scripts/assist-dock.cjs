@@ -39,6 +39,7 @@ async function check(browser, out, mobile) {
       state: () => ({ field: { floor: 100, self: { x: 145, y: 632 } } }),
       getBattleMode: () => "manual", loadTactics: () => ({ healAt: 50 }),
     });
+    assist.character("验收");
     assist.visible(true, false);
   });
   async function measure(selector) {
@@ -77,6 +78,19 @@ async function check(browser, out, mobile) {
     if (out) await page.screenshot({ path: join(out, "dock-" + width + "x" + height + ".png") });
     await page.locator('[data-stw="189-1035"]').click();
     await measure(".sa-assist-settings");
+    const dialog = page.locator(".sa-assist-settings");
+    await dialog.getByRole("button", { name: "STW 规则", exact: true }).click();
+    await dialog.locator('[data-stw="stw-enabled"]').check();
+    await dialog.locator('[data-stw="130-1054"]').click();
+    await dialog.getByLabel("人物低于 (%)", { exact: true }).fill("55");
+    await dialog.locator('[data-stw="151-1"]').click();
+    await dialog.getByRole("button", { name: "方案", exact: true }).click();
+    await dialog.getByPlaceholder("抓宠、练级、养 MM…").fill("方案" + width);
+    await dialog.getByRole("button", { name: "保存当前出招和 STW 规则" }).click();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem(assist.key + ".policy")).stwPlans.at(-1).rules.targets.hpItem.hp), 55);
+    await dialog.getByRole("button", { name: "调参", exact: true }).click();
+    assert.equal(await dialog.getByLabel("调参方式").inputValue(), "A");
+    await dialog.getByRole("button", { name: "战斗", exact: true }).click();
     await page.locator(".sa-assist-settings .sa-assist-heading button").click();
     await page.evaluate(() => {
       assist.battleLog.hidden = false;
