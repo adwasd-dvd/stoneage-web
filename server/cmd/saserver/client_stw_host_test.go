@@ -36,6 +36,12 @@ func TestClientStwHost(t *testing.T) {
 			}
 			return src[i : i+strings.Index(src[i:], end)]
 		}
+		mainJS := src
+		grid := httptest.NewRecorder()
+		handler.ServeHTTP(grid, httptest.NewRequest(http.MethodGet, "/dist/field-upstream.js", nil))
+		src = grid.Body.String()
+		gridMethod := fragment("  screenToGrid(sx", "\n  }") + "\n  }"
+		src = mainJS
 		program := `
 const assert = require("node:assert/strict");
 const ETC = {PARTY: 1, DUEL: 2, CARD: 8, TRADE: 16}, WebSocket = { OPEN: 1 };
@@ -89,11 +95,13 @@ assert.equal(settings.minimap, false);
 selfStatus.detail = ["攻击 30", "声望 123　DP 4"];
 assert.equal(host.stwStatus(), "声望 123　DP 4");
 assert.equal(host.state().gameTime, "夜晚 02:05");
-Object.assign(field, {width:100, height:80, screenToGrid: (...args) => {
-  assert.deepEqual(args, [400, 324, 400, 324]);
-  return [63, 21];
-}});
+Object.assign(field, {width:100, height:80, self:{pos:()=>[63,21]},
+` + gridMethod + `
+});
 assert.deepEqual(host.state().cursor, {x:63, y:21});
+mouse.x += 64;
+assert.deepEqual(host.state().cursor, {x:64, y:22});
+mouse.x -= 64;
 field.width = 63;
 assert.equal(host.state().cursor, null);
 field.width = 100;
@@ -169,6 +177,18 @@ assert.deepEqual(sent, []);
 		mail := httptest.NewRecorder()
 		handler.ServeHTTP(mail, httptest.NewRequest(http.MethodGet, "/dist/mail.js", nil))
 		src = mail.Body.String()
+		ui := func(module string) string {
+			for _, match := range overlayModuleURL.FindAllString(module, -1) {
+				if strings.HasPrefix(match, "ui.js") {
+					return strings.TrimRight(match, "\"'")
+				}
+			}
+			t.Fatal("missing ui.js import")
+			return ""
+		}
+		if ui(src) != ui(mainJS) {
+			t.Fatal("mail and main must share the same UI module")
+		}
 		mailCheck := `
 const assert = require("node:assert/strict");
 const HISTORY_MAX = 20, FONT = {WHITE:1}, audio = { se: n => tones.push(n) };

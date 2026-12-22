@@ -266,6 +266,13 @@ test("STW #189 a challenge skips #133 and retreat only for the NPC battle, witho
   const wild = a.battleOptions({wild:true});
   assert.equal(wild.flee,true);
   assert.equal(fight({assist:wild,captureSpace:true,capturePlace:true}).kind,"escape");
+  // STW 1.13 40E280 precedes 40D740, including free training.
+  a.run = {mode:"train"};
+  const next = () => fight({assist:a.battleOptions({wild:true}),captureSpace:true,capturePlace:true});
+  assert.equal(next().kind,"escape");
+  a.policy.autoFlee = false;
+  assert.equal(next().kind,"capture");
+  a.run = null;
   a.policy.autoChallenge = false;
   assert.ok(!a.battleOptions(npc).train);
 });

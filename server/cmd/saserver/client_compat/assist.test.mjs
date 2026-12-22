@@ -670,6 +670,12 @@ test("collective targeting respects explicit guard choices and ignores expired t
   assert.equal(fallback.target, 10);
 });
 
+test("legacy level-one catch distinguishes a wild no-escape map from NPC battles", () => {
+  const choose = event => round(null, attack, {event, noEscape:true}, {capture:true});
+  assert.equal(choose(false).kind,"capture");
+  assert.notEqual(choose(true).kind,"capture");
+});
+
 test("targeted capture softens safely and avoids impossible or unrelated catches", () => {
   const capture = { name: "目标宠", level: 1, hp: 45, attempts: 0 };
   let result = round({ capture }, mercy);
@@ -6152,6 +6158,21 @@ test("STW #189 defaults to walking by hand, radio changes own one local hunt onl
   a.chooseEncounter(2);
   assert.equal(a.run,null);
   assert.deepEqual(commands,[]);
+});
+
+test("STW #189 secondary button does not depend on a preceding focusin", t => {
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("secondary");
+  a.selectPage("map");
+  const begin = a.encounterFields.children.find(x=>x.textContent==="开始遇敌");
+  const starts=[];
+  a.start=()=>starts.push(a.page);
+  begin.onclick();
+  assert.deepEqual(starts,["secondary"]);
+  a.selectPage("general");
+  begin.onclick();
+  assert.equal(starts.length,1);
 });
 
 test("STW #102 changes from two selected tabs to the active tab on a single pane", t => {

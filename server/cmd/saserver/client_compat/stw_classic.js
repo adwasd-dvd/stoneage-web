@@ -97,6 +97,7 @@ function stwMainWindow(a, general, secondary) {
     if (!a.host.setStwOption?.("showExp",on)) a.message.textContent = "暂时无法更新显示设置";
   });
   exp.title = "聊天栏显示经验。最近 20 场快速战斗记录在战况页";
+  const conflict = element("output","野战先逃跑，捉宠请关逃跑",battle,{class:"sa-stw-location"});
   const extra = element("output","",battle,{class:"sa-stw-location"});
   const tools = stwGroup(secondary,"遇敌与恢复");
   a.encounterFields = tools;
@@ -124,6 +125,7 @@ function stwMainWindow(a, general, secondary) {
     if (a.rightPage !== "general") return;
     const d = a.host.details?.();
     a.syncBattleSwap(d?.pets);
+    conflict.hidden = !(a.policy.autoFlee && (a.stwHunt || legacyCapture));
     extra.hidden = !a.policy.moreInfo || !!a.host.state().battle || !d?.status;
     if (!extra.hidden) {
       const ride = d.pets?.pets?.find(p=>(p.slot??0)===(d.pets?.ride??0));

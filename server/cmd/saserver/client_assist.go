@@ -406,7 +406,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, maxMp: a.f.maxMp, pet: !!a.f.pet, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
 		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, exp: pet.info.exp, nextExp: pet.info.nextExp, loyalty: pet.info.loyalty, skills: pet.info.skills`,
 		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
-      captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp,
+      captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp, event: this.event,
       professionSkills: this.professionSkills, professionCharging: this.professionCharging,
       stw: this.pvp ? null : assist?.stw, stwRide: assist?.stwRide,
       assist: this.pvp || this.event ? null : assist,`,
@@ -431,7 +431,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   }`,
 		`const captureTarget = !onlyPet && s.capture && c.capturePlace ? enemies.find((e) => e.level === 1) : undefined;`,
 		`const capture = !onlyPet && c.assist?.capture;
-  const legacyCapture = !onlyPet && !c.noEscape && !c.assist?.managed && s.capture && c.capturePlace && c.captureSpace;
+  const legacyCapture = !onlyPet && !c.pvp && !c.event && !c.assist?.managed && s.capture && c.capturePlace && c.captureSpace;
   const captureTarget = capture && capture.attempts < 8
     ? enemies.find((e) => e.name === capture.name && e.level === capture.level && !e.captureDenied)
     : legacyCapture ? enemies.find((e) => e.level === 1 && !e.captureDenied) : undefined;

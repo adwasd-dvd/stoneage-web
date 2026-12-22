@@ -1669,7 +1669,10 @@ export class FieldAssist {
     this.encounterPoint = element("output", "", encounter);
     const begin = element("button","开始遇敌", encounter, {type:"button"});
     begin.onclick = () => {
-      if (this.run || this.serverTask || this.page !== "secondary") return;
+      if (this.run || this.serverTask || this.rightPage !== "secondary" ||
+          this.singleColumn?.matches && this.page !== "secondary") return;
+      // Touch Safari can dispatch click without focusin on the visible pane.
+      this.activatePage("secondary");
       this.readProfile();
       try { this.start(performance.now(), this.mode.value); }
       catch (e) { this.message.textContent = e.message; }
