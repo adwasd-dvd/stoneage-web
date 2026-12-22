@@ -372,7 +372,7 @@ export function renderStwTeam(page, a) {
   const supply = stwSelect(mail, "缺少时求助", "mp", stwTeamSupply.map(([k, title]) => [k, title]), "team-supply");
   // #153: choose a default reply without treating incoming text as a
   // command. Reuse the same card identity, expiry and one-shot permit.
-  const replies = stwGroup(mail, "默认回信");
+  const replies = stwGroup(mail, "来信自动回复");
   const templates = input(replies, "回信模板（每行一条）", (s.templates ?? []).join("\n"), true);
   const pick = stwSelect(replies, "默认回信", "", [], "153-reply");
   const listReplies = () => {
@@ -385,7 +385,7 @@ export function renderStwTeam(page, a) {
   listReplies();
   templates.oninput = () => { if (current()) listReplies(); };
   button(replies, "下一封普通信回复一次", () => {
-    const card = cardList[cards.value], rows = listReplies(), text = rows[pick.value];
+    const card = cardList[cards.value], index = pick.value, rows = listReplies(), text = rows[index];
     if (!stwTeamCard(a, card)) return tell("先选择在线收件人。");
     if (!stwTeamText(text) || text === "约见" || courier.value || attachment.value)
       return tell("请选择 1 至 70 字的普通文字回复，不能附带物品或约见。");

@@ -104,7 +104,8 @@ function stwMainWindow(a, general, secondary) {
       node.disabled = !!(a.serverTask || a.run?.mode === "route" || a.nativePatrol ||
         local && i && (a.run.paused || a.run.mode === "capture"));
     });
-    if (document.activeElement !== wait) wait.value = String(a.policy.encounterDelay ?? 20);
+    const value = String(a.policy.encounterDelay ?? 20);
+    if (document.activeElement !== wait && wait.value !== value) wait.value = value;
     for (const [node,read] of controls) node.checked = !!read();
     if (a.rightPage !== "general") return;
     const d = a.host.details?.();
@@ -152,6 +153,9 @@ function stwFiles(a, parent) {
         if (key !== a.key || a.panel.hidden) return;
         if (raw.stw !== 1) throw new Error();
         const plan = stwPortablePlan(raw.plan);
+        const names = new Set((a.policy.stwPlans ?? []).map(p=>p.name));
+        const base = plan.name.slice(0,18);
+        for (let i=2; names.has(plan.name); i++) plan.name = base + " " + i;
         a.settingsPage = "profiles";
         a.openSettings();
         const data = a.settingsPages.get("profiles").section.querySelector('[aria-label="出招方案文本"]');

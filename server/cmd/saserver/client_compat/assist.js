@@ -1667,6 +1667,13 @@ export class FieldAssist {
     this.captureHp = element("input", "", element("label", "有手下留情时，削弱至 (%) 再抓", capture),
       { type: "number", min: "1", max: "100" });
     this.encounterPoint = element("output", "", encounter);
+    const begin = element("button","开始遇敌", encounter, {type:"button"});
+    begin.onclick = () => {
+      if (this.run || this.serverTask || this.page !== "secondary") return;
+      this.readProfile();
+      try { this.start(performance.now(), this.mode.value); }
+      catch (e) { this.message.textContent = e.message; }
+    };
     const map = this.pages.get("map").section;
     this.mapLocation = element("output", "", map, { class: "sa-stw-location" });
     this.mountBookmarks(map);
@@ -1846,7 +1853,7 @@ export class FieldAssist {
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions, {class:"sa-panel-summary"});
     this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
-    this.startButton = element("button", "开始遇敌", controls, { type: "submit" });
+    this.startButton = element("button", "运行脚本", controls, { type: "submit" });
     this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
     this.fillButton.hidden = true;
     this.fillButton.onclick = () => {
@@ -1874,7 +1881,7 @@ export class FieldAssist {
       if (this.page === "script" && this.gameGuide?.panel.open) return;
       this.readProfile();
       try {
-        if (this.run || this.serverTask || this.startButton.disabled || !["secondary", "script"].includes(this.page)) return;
+        if (this.run || this.serverTask || this.startButton.disabled || this.page !== "script") return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
         // The public panel runs catalog entries only. Never fall through to
         // a saved personal route when the catalog selection disappears.
@@ -1892,8 +1899,7 @@ export class FieldAssist {
           if (!chosen.startAnyway) return alert(preparationText(chosen));
           if (!confirmAttempt(chosen)) return;
         }
-        this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
-          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined, this.page === "script" ? chosen?.id ?? "" : "");
+        this.start(performance.now(), "route", chosen.steps.join("\n"), chosen.id);
       } catch (error) {
         this.message.textContent = error.message;
       }
@@ -3430,7 +3436,7 @@ export class FieldAssist {
     this.pointLock.checked = this.policy.protectPoint;
     this.syncClassic?.();
     this.quickLogToggle.checked = this.policy.combatLog;
-    const hint = this.policy.stationary ? "原地等怪，按游戏节奏遇敌。" : "在附近可走的格子之间移动引怪。";
+    const hint = this.policy.stationary ? "开始后快速遇敌，按游戏节奏等怪。" : "开始后在附近可走的格子之间移动引怪。";
     if (this.huntNote.textContent !== hint) this.huntNote.textContent = hint;
     const { field } = this.host.state();
     if (field?.self) {
@@ -4206,11 +4212,11 @@ export class FieldAssist {
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;
     const readingGuide = this.page === "script" && this.gameGuide?.panel.open;
-    this.startButton.hidden = !!mode || !!readingGuide || !["secondary", "script"].includes(this.page);
+    this.startButton.hidden = !!mode || !!readingGuide || this.page !== "script";
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
     const selected = !!chosen && this.catalogSelect.value === chosen.id;
     this.startButton.disabled = this.page === "script" && (!selected || !chosen.native && !chosen.steps?.length);
-    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
+    this.startButton.textContent = chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
     this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
@@ -4616,7 +4622,7 @@ export class FieldAssist {
     const box = element("fieldset", "", page);
     element("legend", "换战宠一次", box);
     const select = this.swapSelect = element("select", "", box, { "aria-label": "待命战宠" });
-    const button = this.swapButton = element("button", "换宠一次", box, { type: "button", "data-stw": "189-1017" });
+    const button = this.swapButton = element("button", "换宠一次", box, { type: "button" });
     this.swapNotice = element("output", "", box, { role: "status" });
     select.onchange = () => this.syncQuickReport();
     button.onclick = () => {
