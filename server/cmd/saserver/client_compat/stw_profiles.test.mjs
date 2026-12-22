@@ -155,8 +155,42 @@ test("scene overlays check the opening opponent, map and battle pet, never enter
   assert.equal(a.stwScene,null);
 });
 
-test("fresh human roles use STW for both auto modes, retaining the old HP choice without an engine switch", t => {
+test("new STW profiles keep separate medicine and spirit lines despite the legacy fallback", t => {
   const { a } = setup(t);
+  a.host.loadTactics = () => ({healAt:30});
+  const lines = () => {
+    const {hpItem, hpSpirit, petHeal} = a.policy.stw.targets;
+    return [hpItem.hp, hpItem.petHP, hpSpirit.hp, hpSpirit.petHP, petHeal.hp, petHeal.petHP];
+  };
+  a.character("新");
+  assert.deepEqual(lines(),[60,70,50,50,50,50]);
+  const r = a.battleOptions({wild:true}).stw;
+  assert.deepEqual([r.firstDelay,r.attackDelay,r.minBattle,r.mp,r.bloodMP],[10,0,0,20,30]);
+  assert.equal(a.policy.recovery,false);
+  assert.equal(localStorage.getItem("sa.assist.新.policy"),null);
+  r.firstDelay = r.bloodMP = 0;
+  a.savePolicy();
+  localStorage.setItem("sa.ai.旧",JSON.stringify({v:2,healAt:30}));
+  a.character("旧");
+  assert.deepEqual(lines(),[30,30,30,30,50,50]);
+  assert.equal(a.policy.stw.bloodMP,0);
+  a.character("新");
+  assert.deepEqual(lines(),[60,70,50,50,50,50]);
+  assert.equal(a.policy.stw.firstDelay,0);
+  assert.equal(a.policy.stw.bloodMP,0);
+  localStorage.setItem("sa.ai.关",JSON.stringify({limit:[0],other:[]}));
+  a.host.loadTactics = () => ({healAt:0});
+  a.character("关");
+  assert.equal(a.policy.stw.hpItem,false);
+  assert.equal(a.policy.stw.hpSpirit,false);
+  localStorage.setItem("sa.assist.仅旧策略.policy","{}");
+  a.character("仅旧策略");
+  assert.equal(a.policy.stw.bloodMP,0);
+});
+
+test("legacy human roles retain the old HP choice without an engine switch", t => {
+  const { a } = setup(t);
+  localStorage.setItem("sa.ai.丙",JSON.stringify({v:2,healAt:35}));
   a.host.loadTactics = () => ({ healAt:35 });
   a.character("丙");
   const rules = a.battleOptions({wild:true}).stw;
