@@ -154,7 +154,7 @@ func TestResidentBagBufferBothCounters(t *testing.T) {
 }
 
 func TestResidentBagBufferTownLimits(t *testing.T) {
-	for _, kind := range []string{"stock", "stake", "discard", "off", "expires", "arrival"} {
+	for _, kind := range []string{"merge", "stock", "stake", "discard", "off", "expires", "arrival"} {
 		t.Run(kind, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -169,6 +169,16 @@ func TestResidentBagBufferTownLimits(t *testing.T) {
 				for i := range 2 {
 					e.inv[a+i] = &Item{ID: 21729}
 				}
+				// Two loose units should consolidate without leaving town. Other
+				// cases start with a full pile so the clerk is actually needed.
+				if kind == "merge" {
+					if !w.stepResidentBagBuffer(e) || w.countItem(e, 21729) != 2 || w.freeBagSlots(e) != 16 || e.char.Gold != 2000 || e.floor != fishingVillage || e.inv[a+1] != nil {
+						t.Error("free consolidation failed")
+					}
+					return
+				}
+				reserve := w.inventoryPileLimit(e)
+				e.inv[a].Pile = reserve
 				before := e.inv.String()
 				switch kind {
 				case "off":
@@ -197,7 +207,7 @@ func TestResidentBagBufferTownLimits(t *testing.T) {
 						return
 					}
 					*now = now.Add(time.Second)
-					if !w.stepResidentBagBuffer(e) || w.countItem(e, 21729) != 1 || e.char.Gold != 0 || w.freeBagSlots(e) != 16 {
+					if !w.stepResidentBagBuffer(e) || w.countItem(e, 21729) != reserve || e.char.Gold != 0 || w.freeBagSlots(e) != 16 {
 						t.Error("did not keep one plain spare on discard")
 					}
 					return
@@ -213,7 +223,7 @@ func TestResidentBagBufferTownLimits(t *testing.T) {
 					r.intent.heroGate = true
 					*now = now.Add(time.Second)
 					w.stepAIResident(e)
-					if r.bagBuffer != nil || r.petBuffer != nil || len(parsePool(e.char.Pool)) != 0 || w.countItem(e, 21729) != 2 {
+					if r.bagBuffer != nil || r.petBuffer != nil || len(parsePool(e.char.Pool)) != 0 || w.countItem(e, 21729) != reserve+1 {
 						t.Error("storage trip stole arrival")
 					}
 					return
@@ -230,7 +240,7 @@ func TestResidentBagBufferTownLimits(t *testing.T) {
 					return
 				}
 				pool := parsePool(e.char.Pool)
-				if len(pool) != 1 || pool[0].ID != 21729 || w.freeBagSlots(e) != 16 || w.countItem(e, 21729) != 1 || e.char.Gold != 2000-poolCost(clerk.npc.Arg) || r.bagBuffer != nil || e.floor != fishingVillage {
+				if len(pool) != 1 || pool[0].ID != 21729 || pool[0].count() != 1 || w.freeBagSlots(e) != 16 || w.countItem(e, 21729) != reserve || e.char.Gold != 2000-poolCost(clerk.npc.Arg) || r.bagBuffer != nil || e.floor != fishingVillage {
 					t.Errorf("deposit mismatch pool=%d gold=%d free=%d floor=%d", len(pool), e.char.Gold, w.freeBagSlots(e), e.floor)
 				}
 			})
