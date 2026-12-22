@@ -32,7 +32,10 @@ var clientStwCare []byte
 //go:embed client_compat/stw_team.js
 var clientStwTeam []byte
 
-var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice, clientStwWatch, clientStwCare, clientStwTeam}, []byte("\n"))
+//go:embed client_compat/stw_classic.js
+var clientStwClassic []byte
+
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice, clientStwWatch, clientStwCare, clientStwTeam, clientStwClassic}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte
@@ -74,7 +77,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   getBattleMode, setBattleMode,
   getStwOptions() {
     return {
-      mute: settings.mute, hideOthers: settings.hideOthers, showExp: settings.showExp,
+      mute: settings.mute, hideOthers: settings.hideOthers, showExp: settings.showExp, minimap: settings.minimap,
       party: !!(etcFlag & ETC.PARTY), duel: !!(etcFlag & ETC.DUEL),
       trade: !!(etcFlag & ETC.TRADE), card: !!(etcFlag & ETC.CARD),
       flagsReady: assistCanSetFlags(), chatReady: assistFieldReady(),
@@ -82,11 +85,11 @@ const assist = new FieldAssist(canvas.parentElement, {
   },
   setStwOption(key, checked) {
     if (typeof checked !== "boolean" || typeof key !== "string") return false;
-    if (key === "mute" || key === "hideOthers" || key === "showExp") {
+    if (key === "mute" || key === "hideOthers" || key === "showExp" || key === "minimap") {
       if (settings[key] !== checked) {
         settings[key] = checked;
         saveSettings();
-        applyMenuSettings();
+        if (key !== "minimap") applyMenuSettings();
       }
       return true;
     }
@@ -98,6 +101,16 @@ const assist = new FieldAssist(canvas.parentElement, {
     screen.panel.host.setEtc(flags);
     return true;
   },
+  rideQuery() {
+    if (!assistFieldReady() || screen.input || screen.panel.etcOpen) return false;
+    const panel = screen.panel;
+    if (panel.host.hidden() || panel.host.walking() || !panel.host.rideQuery || !panel.canSend()) return false;
+    panel.host.rideQuery();
+    return true;
+  },
+  // STW #189-1087 requests the character's P status. Our client already
+  // receives Status.detail with the server's formatted fame and DP.
+  stwStatus: () => selfStatus?.detail?.find(line => line.startsWith("声望 ")) ?? "",
   fillChatDraft(text) {
     if (!assistFieldReady()) return "请回到地图后再填入。";
     if (typeof text !== "string" || !text.trim() || text.length > 120 || /[\r\n]/.test(text)) return "请输入不超过 120 个字符的单行文字。";
@@ -171,6 +184,19 @@ const assist = new FieldAssist(canvas.parentElement, {
   },
   state: () => ({
     field, battle, status: selfStatus, slots: pets ? (pets.pets?.length ?? 0) < 5 : null,
+    get gameTime() {
+      const clock = screen instanceof FieldScreen && screen.panel.host.dayClock?.();
+      if (!clock) return "";
+      const { phase, seconds } = clock;
+      const label = ["白昼", "日落", "夜晚", "日出"][phase];
+      return label + " " + String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+    },
+    get cursor() {
+      if (!(screen instanceof FieldScreen) || !field?.self || battle || modal || mouse.x < 0 ||
+          mouse.y < 0 || ui.overUi() || screen.menus.windowOpen()) return null;
+      const [x, y] = field.screenToGrid(mouse.x, mouse.y, 400, 324);
+      return x >= 0 && y >= 0 && x < field.width && y < field.height ? {x, y} : null;
+    },
     blocked: !!(modal || (screen instanceof FieldScreen &&
       (screen.input || screen.menus.trade.open || screen.menus.vendor.open))),
     manual: !!field && (field.wantDir >= 0 || (screen instanceof FieldScreen && screen.moveMode)),
@@ -188,7 +214,13 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    c.on("AddressBook", (m) => {`, `    c.on("AddressBook", (m) => { if (app.net !== c) return;`,
 		`    c.on("AddressUpdate", (m) => {`, `    c.on("AddressUpdate", (m) => { if (app.net !== c) return;`,
 		`    c.on("ChatMsg", (m) => {`, `    c.on("ChatMsg", (m) => { if (app.net === c) assist.teamChat(m);`,
-		`    c.on("MailRecv", (m) => { audio.se(101);`, `    c.on("MailRecv", (m) => { if (app.net === c) assist.teamMail(m); audio.se(101);`,
+		`    c.on("MailRecv", (m) => { audio.se(101); mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage); });`, `    c.on("MailRecv", (m) => {
+      if (app.net !== c) return;
+      assist.teamMail(m);
+      const notify = assist.policy?.mailDisplay !== false;
+      if (notify) audio.se(101);
+      mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage, notify);
+    });`,
 		`    c.on("Flags", (m) => { etcFlag = m.flags; });`, `    c.on("Flags", (m) => {
       if (app.net !== c) return;
       etcFlag = m.flags;
@@ -399,7 +431,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   }`,
 		`const captureTarget = !onlyPet && s.capture && c.capturePlace ? enemies.find((e) => e.level === 1) : undefined;`,
 		`const capture = !onlyPet && c.assist?.capture;
-  const legacyCapture = !onlyPet && !c.assist?.managed && s.capture && c.capturePlace && c.captureSpace;
+  const legacyCapture = !onlyPet && !c.noEscape && !c.assist?.managed && s.capture && c.capturePlace && c.captureSpace;
   const captureTarget = capture && capture.attempts < 8
     ? enemies.find((e) => e.name === capture.name && e.level === capture.level && !e.captureDenied)
     : legacyCapture ? enemies.find((e) => e.level === 1 && !e.captureDenied) : undefined;

@@ -312,3 +312,19 @@ test("STW changing a live parcel selection cancels it; a paused trainer can requ
   assert.equal(stwTeamTick(a, 500), true);
   assert.deepEqual(calls, [[card, "请支援气瓶。"]]);
 });
+
+test("STW #153 default reply chooses a single local template, never an incoming command or pet mail", t => {
+  const { a, calls, card, set, click } = fixture(t);
+  set("在线收件人", "0");
+  set("回信模板（每行一条）", "稍后再聊\n正在练级");
+  set("默认回信", "1");
+  click("下一封普通信回复一次");
+  const msg = {text:"约见",index:0,petSprite:9};
+  stwTeamMail(a,msg);
+  assert.equal(stwTeamTick(a,0),false);
+  stwTeamMail(a,{...msg,petSprite:-1});
+  assert.equal(stwTeamTick(a,500),true);
+  stwTeamMail(a,{...msg,petSprite:-1});
+  assert.equal(stwTeamTick(a,1000),false);
+  assert.deepEqual(calls,[[card,"正在练级"]]);
+});

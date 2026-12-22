@@ -221,7 +221,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   // Survivor checks use this turn's snapshot, the lock alone lasts all fight.
   function retreat() {
     if (c.noEscape) return false;
-    const rule = !hunting && c.assist?.stwRetreat;
+    // #189 filters precede free #133 catches. Dedicated capture jobs and
+    // the client's old single-level catch setting retain their own policy.
+    const rule = !capture && !simple && c.assist?.stwRetreat;
     const leave = reason => {
       if (reason) reasons.push(reason);
       return send("escape", -1, "撤退");
@@ -245,7 +247,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return false;
   }
   function timedItem() {
-    if (hunting || !c.assist?.timed) return false;
+    if (capture || simple || !c.assist?.timed) return false;
     for (const key of ["exp", "water"]) {
       const guard = c.assist.timed[key];
       if (!guard) continue;

@@ -16,13 +16,21 @@
    logical 800×600 coordinates and the stage's input origin stay unchanged. */
 .sa-assist-stage {
   --assist-gap: 6px;
-  /* STW #102 is about 366 wide at 600 high. Fit 800 + 366 and the gap
-     together; if height limits the canvas, fit 366/600 of that height. */
-  --assist-dock-width: min(48vw, max(190px, min(61dvh, (100vw - var(--assist-gap)) * 366 / 1166)));
+  /* #102 scales from 327×540 to 364×600 beside the 800×600 game.
+     Solve for the common scale before reserving the dock's margin. */
+  --stw-width: 364;
+  --assist-dock-width: min(100dvh * var(--stw-width) / 600,
+    (100vw - var(--assist-gap)) * var(--stw-width) / (800 + var(--stw-width)));
   --assist-game-width: min(100dvh * 4 / 3, 100vw - var(--assist-gap) - var(--assist-dock-width));
   --assist-dock-height: calc(var(--assist-game-width) * .75);
   --assist-left: calc((100vw + var(--assist-game-width) + var(--assist-gap) - var(--assist-dock-width)) / 2);
   --assist-top: calc((100dvh - var(--assist-dock-height)) / 2);
+}
+/* Keep in sync with FieldAssist.singleColumn. At 1170px the full game
+   and both panes fit at 1×. Smaller, wide phones can still fit both
+   beside a height-limited game (1164 / 600 = 97 / 50). */
+@media (max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50) {
+  .sa-assist-stage { --stw-width: 182; }
 }
 body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-stage:has(> .sa-assist:not([hidden])) {
@@ -255,7 +263,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist { font-size: 14px; }
   .sa-assist :is(button, input, select, textarea) { min-height: 38px; }
 }
-@media (max-width: 359px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
+@media (max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50) {
   .sa-stw-columns { grid-template-columns: minmax(0, 1fr); }
   .sa-stw-columns > [data-side="right"] { border-left: none; }
   .sa-assist-panel[data-side="right"] .sa-stw-body [data-side="left"],
@@ -527,21 +535,13 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-panel .sa-assist-history li:first-child, .sa-assist-panel .sa-assist-fill, .sa-assist-panel .sa-assist-pending { color: #000080; }
 .sa-assist-panel .sa-assist-contract[data-status=confirmed] summary, .sa-assist-panel .sa-assist-gaps li[data-buyable=true] em { color: #07551d; }
 .sa-assist-panel .sa-assist-contract[data-status=pending] summary { color: #753602; }
-@media (max-width: 359px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
+@media (max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50) {
   .sa-stw-columns > [data-side=right] { border: none; }
-  .sa-stw-nav { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .sa-stw-nav [data-side=right] { border-left: 2px groove #eee; }
-  /* A single visible page has one active tab. Reserve all six labels' width
-     for text instead of showing the two desktop radio groups. */
-  .sa-assist .sa-stw-nav .sa-assist-tabs { padding-inline: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { white-space: nowrap; min-width: 0; font-size: 13px; }
-  .sa-stw-nav button::before { display: none; }
-  .sa-assist-panel[data-side=left] .sa-stw-nav [data-side=left] button[aria-pressed=true],
-  .sa-assist-panel[data-side=right] .sa-stw-nav [data-side=right] button[aria-pressed=true] {
-    background: #000080; color: white; box-shadow: inset 1px 1px #333;
-  }
+  .sa-stw-nav [data-side=right] { border-top: 1px solid #aaa; }
+  .sa-assist .sa-stw-nav .sa-assist-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { white-space: nowrap; min-width: 0; }
 }
-@media (pointer: coarse) {
+@media (pointer: coarse) and (orientation: portrait) {
   .sa-assist .sa-assist-panel button:not(.sa-assist-pet-state), .sa-stw-body .sa-assist-check { min-height: 32px; }
 }
 
@@ -555,54 +555,33 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-stw-tactic .sa-assist-checks { grid-column: 1; }
 }
 
-/* Match ui.ts FONT_SIZE against the actual 800×600 canvas zoom. Keep
-   labels legible and inputs usable on short touch viewports. */
+/* Scale the whole #102 form, including fixed-size controls. The HUD itself
+   stays in viewport pixels so the game, popups and collapsed bar are not
+   transformed. tan(atan2(h, 600px)) gives h/600 as a dimensionless number
+   on browsers which predate CSS division of two lengths. */
 @media (orientation: landscape) {
-  .sa-assist-stage {
-    --stw-font: max(10px, var(--assist-dock-height) * 14 / 600);
-    --stw-caption: max(10px, var(--assist-dock-height) * 12 / 600);
+  .sa-assist-panel {
+    --stw-font: 13px;
+    --stw-caption: 12px;
+    zoom: tan(atan2(var(--assist-dock-height), 600px));
+    min-width: 0;
+  }
+  /* Keep the modal forms readable even when the main window only has
+     one pane. Extend to the left without moving the canvas underneath. */
+  .sa-assist-settings {
+    --settings-width: min(100vw, max(364px, var(--assist-dock-width)));
+    width: var(--settings-width);
+    left: max(0px, var(--assist-left) + var(--assist-dock-width) - var(--settings-width));
   }
   .sa-assist :is(.sa-assist-panel, .sa-assist-settings) {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
-  .sa-assist .sa-assist-heading, .sa-assist .sa-stw-mode,
-  .sa-assist-panel .sa-assist-actions output, #sa-assist-map > .sa-stw-grid button,
-  .sa-assist .sa-assist-settings .sa-assist-tabs button,
-  .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { font-size: var(--stw-caption); }
-  .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: max(22px, 1.55em); }
-  .sa-assist :is(.sa-assist-panel, .sa-assist-settings) input:is([type=checkbox], [type=radio]) {
-    width: max(12px, 1em); height: max(12px, 1em);
-  }
-  .sa-assist-panel .sa-stw-body .sa-assist-page { gap: .28em; }
-  .sa-assist .sa-assist-panel .sa-assist-heading button { width: max(24px, 1.4em); }
-}
-
-@media (orientation: landscape) and (max-height: 520px), (orientation: portrait) and (max-height: 700px) {
-  .sa-stw-shortcuts { grid-template-columns: repeat(6, minmax(0,1fr)); padding: 2px 0; }
-  .sa-stw-shortcuts .sa-stw-long { display: none; }
-  .sa-stw-shortcuts .sa-stw-short { display: inline; }
-  .sa-stw-shortcuts button { white-space: nowrap; }
-}
-
-/* Keep the game and STW frame aligned when the landscape browser toolbar
-   takes up part of the screen. The middle pane owns the vertical scroll. */
-@media (orientation: landscape) and (max-height: 520px) {
-  .sa-assist .sa-assist-panel {
-    line-height: 1.2;
-  }
-  .sa-assist .sa-assist-panel > .sa-assist-heading { flex-wrap: nowrap; padding: 1px 2px; gap: 3px; }
+  .sa-assist .sa-assist-panel > .sa-assist-heading { flex-wrap: nowrap; gap: 3px; }
   .sa-assist-panel .sa-assist-heading strong { white-space: nowrap; }
   .sa-assist-panel small { font-size: var(--stw-caption); }
-  .sa-assist-panel .sa-stw-mode { padding-inline: 1px; white-space: nowrap; }
-  .sa-assist .sa-assist-panel .sa-assist-heading button { width: 27px; min-height: 26px; }
-  .sa-assist .sa-assist-panel :is(.sa-stw-nav, .sa-stw-shortcuts, .sa-assist-actions) button:not(.sa-assist-pet-state) {
-    min-height: 28px; min-width: 0; padding-inline: 1px;
-  }
-  .sa-assist-panel > .sa-assist-actions { padding: 1px 2px; }
-  .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: 24px; }
-  .sa-stw-body .sa-stw-encounter > label { justify-content: space-between; }
-  .sa-stw-body .sa-stw-encounter > label input { max-width: 6em; }
+  .sa-assist-panel .sa-stw-mode { min-width: 0; padding-inline: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sa-assist-panel .sa-assist-heading button { flex: none; }
 }
 
 @media (orientation: portrait) {
@@ -664,3 +643,80 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-settings .sa-stw-watch input:not([type=checkbox]) { min-width: 0; width: 7em; max-width: 48%; }
 .sa-assist-settings .sa-assist-page :is(select, textarea) { min-width: 0; max-width: 100%; }
 .sa-assist-settings .sa-assist-page output { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* #102 / #184 / #189. At game height 600 the face is a 9pt Song
+   bitmap-style font, with two 182px panes. The dock scales as a unit. */
+.sa-assist .sa-assist-panel {
+  --stw-font: 13px;
+  --stw-row: 19px;
+  grid-template-rows: auto auto minmax(75px, 1fr) auto;
+  line-height: 1.24;
+  font-family: SimSun, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+}
+.sa-assist .sa-stw-body > .sa-assist-body { padding: 2px; min-width: 0; scrollbar-width: thin; }
+.sa-stw-body .sa-assist-page { gap: 3px; }
+.sa-assist .sa-assist-panel .sa-stw-body fieldset { gap: 1px; padding: 1px 3px 3px; }
+.sa-assist .sa-assist-panel .sa-stw-body :is(label,legend,output) { color: #101010; }
+.sa-assist .sa-stw-body .sa-assist-check { min-height: var(--stw-row); white-space: nowrap; gap: 0; }
+.sa-assist .sa-assist-panel .sa-stw-body .sa-stw-grid { gap: 0 2px; }
+.sa-stw-modes { grid-template-rows: repeat(3,auto); grid-auto-flow: column; }
+.sa-stw-modes > label:nth-child(5) { grid-template-columns: auto minmax(0,1fr); align-items: center; }
+.sa-stw-fight > label:nth-child(2) { grid-row: 2; grid-column: 1; }
+.sa-stw-switch { grid-column: 1/-1; display: grid; grid-template-columns: 45% 55%; }
+.sa-assist .sa-assist-panel .sa-stw-permissions { grid-template-columns: minmax(0,2fr) minmax(0,1fr); }
+.sa-stw-permissions legend { position: absolute; clip-path: inset(50%); }
+.sa-stw-permissions small { grid-column: 1/-1; grid-row: 2; }
+.sa-stw-files { grid-row: 1; grid-column: 2; display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.sa-stw-files button:last-child { grid-column: 1/-1; }
+.sa-stw-body .sa-stw-shortcuts { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 0; border: 0; gap: 1px; }
+.sa-assist .sa-assist-panel .sa-stw-body .sa-stw-shortcuts button[aria-pressed=true] { border-style: inset; background:#e5e4df; }
+.sa-assist .sa-assist-panel .sa-stw-body :is(button,select,input[type=number],input:not([type])):not(.sa-assist-pet-state) {
+  min-height: var(--stw-row); padding: 1px 2px;
+}
+.sa-assist .sa-assist-panel .sa-stw-shortcuts button:not(.sa-assist-pet-state) { min-height: 24px; }
+.sa-assist .sa-assist-panel .sa-stw-body input:is([type=checkbox],[type=radio]) {
+  appearance: none; -webkit-appearance: none; background: white; width: 13px; height: 13px;
+  border: 2px inset #eee; margin: 1px 3px 1px 0;
+}
+.sa-assist .sa-assist-panel .sa-stw-body input[type=radio] { border-radius:50%; }
+.sa-assist .sa-assist-panel .sa-stw-body input[type=radio]:checked { background:radial-gradient(circle,black 0 38%,white 42%); }
+.sa-assist .sa-assist-panel .sa-stw-body input[type=checkbox]:checked {
+  background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 4L4 8L9 1' stroke='black' fill='none' stroke-width='2'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.sa-assist .sa-assist-panel .sa-stw-body input:disabled { opacity: .62; }
+.sa-assist .sa-assist-panel .sa-stw-nav .sa-assist-tabs button:not(.sa-assist-pet-state) { min-height: 21px; padding:0; }
+.sa-stw-location { line-height:1.62; }
+.sa-stw-body #sa-assist-general { grid-template-rows: auto auto auto auto auto; }
+.sa-assist .sa-assist-panel .sa-stw-body #sa-assist-map > .sa-stw-grid button { font-size: 11px; }
+@media (orientation: landscape) {
+  .sa-stw-bookmarks select[size] { height:300px; }
+  .sa-assist .sa-assist-panel .sa-stw-body .sa-stw-bookmarks { gap:3px; }
+}
+@media (orientation: portrait) {
+  .sa-assist .sa-assist-panel { --stw-row:26px; }
+  .sa-assist .sa-assist-panel .sa-stw-nav .sa-assist-tabs button:not(.sa-assist-pet-state) { min-height:30px; }
+  .sa-assist .sa-assist-panel .sa-stw-body .sa-stw-shortcuts button:not(.sa-assist-pet-state) { min-height:30px; }
+}
+.sa-stw-body .sa-assist-check input { order: -1; }
+.sa-assist-panel[data-idle=true] > .sa-assist-actions:not(:has([role=status]:not(:empty))) { display:none; }
+.sa-assist-settings .sa-stw-actions-pair { display:grid; gap:5px; min-width:0; }
+.sa-assist-settings .sa-stw-actions-pair > div { min-width:0; align-content:start; }
+.sa-assist-settings .sa-stw-actions-pair fieldset { min-width:0; }
+.sa-assist-settings .sa-assist-check > input { order:-1; }
+@media (orientation: landscape) {
+  .sa-assist .sa-stw-body #sa-assist-general {
+    min-height:100%; align-content: space-between;
+  }
+  .sa-assist .sa-assist-panel .sa-stw-body .sa-stw-shortcuts button:not(.sa-assist-pet-state) {
+    min-height:24px;
+  }
+  .sa-assist .sa-assist-settings[data-category=stw] {
+    width:min(96vw,860px); left:max(2vw, var(--assist-left) + var(--assist-dock-width) - min(96vw,860px));
+    font-size:13px;
+  }
+}
+@media (orientation:landscape) and (min-width:730px) {
+  .sa-assist-settings .sa-stw-actions-pair { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist-settings .sa-stw-actions-pair .sa-stw-tactic { grid-template-columns: minmax(0,3fr) minmax(0,2fr); }
+  .sa-assist-settings .sa-stw-actions-pair .sa-stw-tactic .sa-assist-checks { grid-column:2; }
+}

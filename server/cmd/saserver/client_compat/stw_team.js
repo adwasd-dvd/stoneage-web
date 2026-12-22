@@ -111,7 +111,7 @@ export function stwTeamChat(a, m) {
 export function stwTeamMail(a, m) {
   const s = a.teamSession, p = s?.permit;
   if (!p || s.key !== a.key || p.type !== "reply" || p.card.slot !== m.index ||
-      m.petSprite !== -1 || m.text !== p.trigger || !stwTeamCard(a, p.card) || !stwTeamIdle(a)) return;
+      m.petSprite !== -1 || (p.trigger != null && m.text !== p.trigger) || !stwTeamCard(a, p.card) || !stwTeamIdle(a)) return;
   p.received = true;
 }
 
@@ -370,6 +370,28 @@ export function renderStwTeam(page, a) {
     if (s.permit?.type === "parcel") stwTeamCancel(s, "已停止后续寄送，已发出的邮件无法撤销。");
   });
   const supply = stwSelect(mail, "缺少时求助", "mp", stwTeamSupply.map(([k, title]) => [k, title]), "team-supply");
+  // #153: choose a default reply without treating incoming text as a
+  // command. Reuse the same card identity, expiry and one-shot permit.
+  const replies = stwGroup(mail, "默认回信");
+  const templates = input(replies, "回信模板（每行一条）", (s.templates ?? []).join("\n"), true);
+  const pick = stwSelect(replies, "默认回信", "", [], "153-reply");
+  const listReplies = () => {
+    const last = pick.value;
+    const rows = [...new Set(templates.value.split("\n").map(x => x.trim()).filter(Boolean))].slice(0, 10);
+    choices(pick, "选择回复", rows, x => x);
+    pick.value = rows[last] ? last : rows.length ? "0" : "";
+    return rows;
+  };
+  listReplies();
+  templates.oninput = () => { if (current()) listReplies(); };
+  button(replies, "下一封普通信回复一次", () => {
+    const card = cardList[cards.value], rows = listReplies(), text = rows[pick.value];
+    if (!stwTeamCard(a, card)) return tell("先选择在线收件人。");
+    if (!stwTeamText(text) || text === "约见" || courier.value || attachment.value)
+      return tell("请选择 1 至 70 字的普通文字回复，不能附带物品或约见。");
+    s.templates = rows;
+    arm({type:"reply",card,text}, "收到 " + card.name + " 的下一封普通信时回复「" + text + "」", 300);
+  });
   const trigger = input(mail, "来信完全匹配", "补给吗");
   const auto = row(mail);
   button(auto, "缺货时求助一次", () => {
