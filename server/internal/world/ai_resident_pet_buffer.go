@@ -24,8 +24,8 @@ type residentPetBufferTrip struct {
 	roster  [PetSlots]*Pet
 	fee     int
 	until   time.Time
-	goal    string
-	ranking *[13]residentBid
+	intent  residentIntent
+	leaving bool
 }
 
 func (w *World) residentPetBufferIdle(e *entity) bool {
@@ -34,7 +34,11 @@ func (w *World) residentPetBufferIdle(e *entity) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	return r.circuit != nil && !r.returning && r.script == nil && r.sharedAssist == nil && r.scriptCheckpoint == nil &&
+	return r.circuit != nil && r.bagBuffer == nil && !w.belowEncounterHP(e, 50) && e.char.HP >= -1 &&
+		r.startingTransfer == nil && r.freightAccount.ShuttleLegs == 0 && r.training.gateTransport.floor == 0 &&
+		r.gateForageUntil.IsZero() && r.packedForage == nil && r.abuPracticePet == nil && r.shinkuSale == nil && !r.heroSaleExit &&
+		len(r.assistWorkflow.legs) == 0 && r.decision.pending == nil && r.doctorOut == nil && r.doctorTraining == nil &&
+		!r.intent.heroGate && r.intent.heroFallback == nil && r.intent.heroReload == nil && !r.returning && r.script == nil && r.sharedAssist == nil && r.scriptCheckpoint == nil &&
 		r.trio == nil && r.followStorage == nil && r.captureStorage == nil && r.shinzoStorage == nil && r.rescueStorage == nil &&
 		r.marlon == nil && r.marlonPrep == nil && r.stockTrip == nil && r.pendingSupply == nil && r.afterSupply == nil &&
 		r.prepTrip == nil && r.spendRoom == nil && r.fusionTrip == nil && r.nativeRouteID == "" && r.doctorFirst == nil &&
@@ -51,7 +55,16 @@ func (w *World) residentPetBufferSpare(e *entity, slot int) bool {
 		return false
 	}
 	p, r := e.pets.Pets[slot], e.aiActor.resident
-	if p.Owner != 0 && p.Owner != e.char.ID || p.NameKey != nil && *p.NameKey != 0 || p.Trans != 0 || p.Rare != 0 || p.Fused != 0 || p.AutoSwap ||
+	// The native table assigns Rare=1 to ordinary templates as well.
+	// Accept that grade for personal storage only, never a gift.
+	if w.game.Battle == nil {
+		return false
+	}
+	template := w.game.Battle.Temps[p.TempNo]
+	if template == nil || template.Rare > 1 || p.Rare == 1 && template.Rare != 1 {
+		return false
+	}
+	if p.Owner != 0 && p.Owner != e.char.ID || p.NameKey != nil && *p.NameKey != 0 || p.Trans != 0 || p.Rare < 0 || p.Rare > 1 || p.Fused != 0 || p.AutoSwap ||
 		p.KatanCatch || katanProspect(p) || p.PrincessRecipient != 0 || p.KugaRecipient != 0 || p.HeroRecruit != 0 || p == e.assist.lockedRide ||
 		p == r.doctorPet || p == r.katanClinicTrainee || p == e.aiActor.mmTarget || petIsMarefia(p) || residentHumanDragon(p.TempNo) ||
 		len(captureNeeds[p.TempNo]) > 0 || p.TempNo >= 901 && p.TempNo <= 904 || w.residentKeepForPractice(e, p) || w.residentPetHealPower(p) > 0 {
@@ -80,7 +93,7 @@ func (w *World) residentPetBufferPlan(e *entity) (trip residentPetBufferTrip, id
 		program = w.aiActors.activityScripts[bid.Quest]
 	}
 	if w.now().Before(r.intent.Until) {
-		if bid.fundedDispatch != nil || bid.shinzoStorage != nil || bid.practiceFeather != nil {
+		if bid.fundedDispatch != nil || bid.shinzoStorage != nil || bid.practiceFeather != nil || bid.transfer != nil || bid.freightFiller != nil || bid.marefiaLeg != "" {
 			return trip, false
 		}
 		if program != nil {
@@ -141,15 +154,22 @@ func (w *World) stepResidentPetBuffer(e *entity) bool {
 		}
 		t = &plan
 		t.roster = e.pets.Pets
-		t.fee, t.until, t.goal, t.ranking = petPoolCost(e), now.Add(3*time.Minute), r.intent.Goal, r.intent.Ranking
+		t.fee, t.until, t.intent = petPoolCost(e), now.Add(3*time.Minute), r.intent
 		if now.Before(r.intent.Until) && r.intent.Until.Before(t.until) {
 			t.until = r.intent.Until
 		}
 		r.petBuffer = t
 	}
-	if !now.Before(t.until) || t.goal != r.intent.Goal || t.ranking != r.intent.Ranking || t.fee != petPoolCost(e) || t.roster != e.pets.Pets || t.spare != plan.spare {
-		r.petBuffer = nil
+	if !t.leaving && (!now.Before(t.until) || t.intent != r.intent || t.fee != petPoolCost(e) || t.roster != e.pets.Pets || t.spare != plan.spare) {
+		t.leaving = true
 		r.nextBackupStorage = now.Add(5 * time.Minute)
+	}
+	if t.leaving || t.spare == [PetSlots]*Pet{} {
+		if e.floor == c.petShopFloor && now.Before(t.until.Add(time.Minute)) {
+			w.walkAIResident(e, c.leavePetShop[r.doorOffset])
+			return true
+		}
+		r.petBuffer = nil
 		return false
 	}
 	for i, p := range t.spare {
@@ -160,9 +180,9 @@ func (w *World) stepResidentPetBuffer(e *entity) bool {
 		before := e.char.Gold
 		stored, why := w.residentPetPoolStep(e, i)
 		if why != "" {
-			r.petBuffer = nil
+			t.leaving = true
 			r.nextBackupStorage = now.Add(5 * time.Minute)
-			return false
+			return true
 		}
 		if stored {
 			if r.freshCapture == p {
@@ -174,11 +194,6 @@ func (w *World) stepResidentPetBuffer(e *entity) bool {
 		}
 		return true
 	}
-	if e.floor == c.petShopFloor {
-		w.walkAIResident(e, c.leavePetShop[r.doorOffset])
-		return true
-	}
-	r.petBuffer = nil
 	return false
 }
 
@@ -191,7 +206,7 @@ func (w *World) giveResidentSparePet(e *entity) bool {
 		return false
 	}
 	offer := w.residentPetMarketOffer(e)
-	if offer == nil || offer.pet.Level >= 10 || !w.residentPetBufferSpare(e, offer.slot) {
+	if offer == nil || offer.pet.Level >= 10 || offer.pet.Rare != 0 || !w.residentPetBufferSpare(e, offer.slot) || w.game.Battle.Temps[offer.pet.TempNo].Rare != 0 {
 		return false
 	}
 	p := offer.pet
@@ -222,6 +237,7 @@ func (w *World) giveResidentSparePet(e *entity) bool {
 		if other == e || !isResident(other) || other.hidden() || other.fs&fsTrade == 0 || chebyshev(other, e) > 1 ||
 			!w.residentPetBufferIdle(other) || !aiTradePartners(other, e) || other.aiActor.resident.petBuffer != nil ||
 			w.residentIntakeRoom(other).pets <= residentPetBufferSlots || w.residentFusionWantsParent(other, p) ||
+			now.Before(other.aiActor.resident.intent.Until) && other.aiActor.resident.intent.Goal != "" ||
 			!w.residentPetWorthBuying(other, &gift) {
 			continue
 		}

@@ -8,10 +8,13 @@ import (
 	"sa/server/internal/activities"
 )
 
-func petBufferRoster(e *entity) *petBag {
+func petBufferRoster(w *World, e *entity) *petBag {
 	bag := marketPets(e.char.ID)
 	main := bag.Pets[0]
-	main.Born, main.GetLevel, main.TempNo, main.Name = bag.Pets[1].Born, 1, 20, "凯比"
+	main.Born, main.GetLevel, main.TempNo, main.Name = bag.Pets[1].Born, 1, 95, "布鲁顿"
+	main.HP = w.petMaxHP(main)
+	bag.Pets[1].TempNo, bag.Pets[1].Name = main.TempNo, main.Name
+	bag.Pets[1].HP = w.petMaxHP(bag.Pets[1])
 	bag.Ride = 2
 	bag.Standby = 1 << 3
 	for i := 2; i < PetSlots; i++ {
@@ -23,7 +26,7 @@ func petBufferRoster(e *entity) *petBag {
 }
 
 func TestResidentPetBufferStorage(t *testing.T) {
-	for _, mode := range []string{"walk", "contract", "changed", "reserved", "script", "poor", "pool", "funded"} {
+	for _, mode := range []string{"walk", "contract", "changed", "reserved", "script", "poor", "pool", "funded", "expired", "bag", "medical", "rare", "ordinary"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -32,19 +35,31 @@ func TestResidentPetBufferStorage(t *testing.T) {
 				w.aiActors.adaptiveTraining = true
 				e.char.Gold = 100000
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				e.pets = petBufferRoster(e)
+				e.pets = petBufferRoster(w, e)
 				original := e.pets.Pets
 				fee := petPoolCost(e)
 				want := 2
 				switch mode {
-				case "contract", "funded":
+				case "contract", "funded", "expired":
 					program.Floor = e.floor
 					program.Contract = &activities.ScriptContract{Requires: activities.ContractRequires{FreePetSlots: 1, Gold: 500}}
 					r.intent = residentIntent{Until: now.Add(time.Hour), Goal: "quest", Ranking: &[13]residentBid{{Goal: "quest", Script: program.ID}}}
 					want = 1
+					if mode == "expired" {
+						r.intent.Until = now.Add(175 * time.Second)
+					}
 					if mode == "funded" {
 						e.char.Gold = w.residentProtectedGold(e) + fee + 499
 					}
+				case "ordinary":
+					original[4].TempNo, original[4].Rare = 20, 1
+				case "rare":
+					original[1].Rare = 2
+					original[4].Rare = 2
+				case "medical":
+					original[0].HP = 1
+				case "bag":
+					r.bagBuffer = &residentBagTrip{}
 				case "reserved":
 					original[1].AutoSwap = true
 					r.previousBattlePet = original[4]
@@ -58,7 +73,7 @@ func TestResidentPetBufferStorage(t *testing.T) {
 				before, ranking := e.char.Gold, r.intent.Ranking
 				started := w.stepResidentPetBuffer(e)
 				switch mode {
-				case "reserved", "script", "poor", "pool", "funded":
+				case "reserved", "script", "poor", "pool", "funded", "bag", "medical", "rare":
 					if started || r.petBuffer != nil || e.char.Gold != before || e.pets.Pets != original {
 						t.Error("unsafe operation")
 					}
@@ -73,6 +88,28 @@ func TestResidentPetBufferStorage(t *testing.T) {
 					e.pets.Pets[1] = &replaced
 					if w.stepResidentPetBuffer(e) || len(e.pets.Pool) != 0 || e.char.Gold != before {
 						t.Error("reused a stale slot")
+					}
+					return
+				}
+				if mode == "expired" {
+					clerk := w.residentPetStorageClerk(e)
+					for tick := 0; tick < 170 && r.petBuffer != nil && (e.floor != r.circuit.petShopFloor || !residentCounter(clerk).reached(e.x, e.y)); tick++ {
+						*now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						w.stepResidentPetBuffer(e)
+					}
+					if e.floor != r.circuit.petShopFloor || !residentCounter(clerk).reached(e.x, e.y) || r.petBuffer == nil || len(e.pets.Pool) != 0 || e.char.Gold != before || e.pets.freeCount() != 0 {
+						t.Error("expired fixture did not reach prepayment counter")
+						return
+					}
+					*now = r.intent.Until
+					for tick := 0; tick < 65 && r.petBuffer != nil; tick++ {
+						e.stepTokens = StepBurst
+						w.stepResidentPetBuffer(e)
+						*now = now.Add(time.Second)
+					}
+					if e.floor != fishingVillage || len(e.pets.Pool) != 0 || e.char.Gold != before || e.pets.Pets != original || r.petBuffer != nil || r.intent.Ranking != ranking {
+						t.Error("expired contract charged")
 					}
 					return
 				}
@@ -111,9 +148,12 @@ func TestResidentPetBufferGift(t *testing.T) {
 		a := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 68, 61)
 		b := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], fishingVillage, 67, 61)
 		a.aiActor.resident.disposition.Sociability = 4
-		a.char.Gold, a.char.Level, a.pets = 0, 35, petBufferRoster(a)
+		a.char.Gold, a.char.Level, a.pets = 0, 35, petBufferRoster(w, a)
 		b.char.Gold, b.char.Level = 0, 20
 		b.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{{Name: "乌力", TempNo: 1, Owner: b.char.ID, Level: 1, GetLevel: 1, HP: 10, Vital: 100, Str: 100, Tgh: 100, Dex: 100}}}
+		a.char.HP, a.char.MP = w.maxHPMP(a)
+		b.char.HP, b.char.MP = w.maxHPMP(b)
+		b.pets.Pets[0].HP = w.petMaxHP(b.pets.Pets[0])
 		spare := a.pets.Pets[1]
 		spare.Owner = 0
 		if w.stepResidentPetBuffer(a) {
@@ -133,8 +173,13 @@ func TestResidentPetBufferGift(t *testing.T) {
 			t.Error("follower needs a slot")
 		}
 		b.pets.Following = nil
+		b.aiActor.resident.intent = residentIntent{Goal: "quest", Until: w.now().Add(time.Minute)}
+		if w.stepResidentPetBuffer(a) {
+			t.Error("gift interrupted quest")
+		}
+		b.aiActor.resident.intent = residentIntent{}
 		if !w.residentPetBufferAllows(b) || !w.stepResidentPetBuffer(a) || a.pets.Pets[1] != nil || b.pets.freeCount() != 2 ||
-			!hasPetOwnedBy(b.pets, "凯比", b.char.ID) || a.char.Gold != 0 || b.char.Gold != 0 {
+			!hasPetOwnedBy(b.pets, "布鲁顿", b.char.ID) || a.char.Gold != 0 || b.char.Gold != 0 {
 			t.Error("surplus pet did not reach a suitable resident")
 		}
 	})
