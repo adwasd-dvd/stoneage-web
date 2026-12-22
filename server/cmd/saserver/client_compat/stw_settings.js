@@ -26,7 +26,7 @@ export function stwDefaults() {
 export function stwQuickReady(screen, now, rules) {
   if (!screen.quick) return true;
   screen.stwStarted ??= screen.quickAt || now;
-  if (!rules?.enabled || screen.watch || screen.pvp || screen.event || screen.professionCharging) return true;
+  if (!rules || screen.watch || screen.pvp || screen.event || screen.professionCharging) return true;
   const ticks = (n, unit) => Number.isInteger(n) && n > 0 ? Math.min(10000, n * unit) : 0;
   let at = screen.menuAt + Math.max(screen.aiFirst ? ticks(rules.firstDelay, 100) : 0, ticks(rules.attackDelay, 10));
   if (rules.minBattle) {
@@ -87,7 +87,7 @@ export function stwAttackEnabled(r) {
 // including on export to a client that does not know the new switch.
 export function stwSetRoster(a, flag, on) {
   const r = a.policy.stw;
-  if (!r || (on && !r.enabled)) return false;
+  if (!r) return false;
   if (flag === "attackEnabled") {
     const names = stwRoster(r.names).length ? r.names : stwRoster(r.inactiveNames);
     if (on && !names.length) return false;
@@ -185,7 +185,7 @@ function stwBattleSheet(root, assist, rules, set, note) {
   field(mp,"stw-mp","低于");
   field(mp,1569,"嗜血低于");
   const footer = element("div","",sheet,{class:"stw-inline stw-sheet-footer"});
-  field(footer,"stw-enabled","启用 STW 规则");
+  element("span", "改动行动和目标后点确定", footer);
   field(footer,"stw-reserveMP","按耗气补药");
   const more = element("button","详细规则",footer,{type:"button"});
   more.onclick = () => assist.selectSettingsPage("detail");
@@ -196,7 +196,7 @@ function stwBattleSheet(root, assist, rules, set, note) {
 // #133 capture settings are session-only. A disabled list can be resumed
 // in this character session, but never carry an automatic release permit.
 export function stwSetHunt(a, on) {
-  if (on && (!a.policy.stw?.enabled || !a.stwHuntDraft)) return false;
+  if (on && !a.stwHuntDraft) return false;
   if (a.stwHunt && !on) a.stwHuntDraft = a.stwHunt;
   a.stwHunt = on ? { ...a.stwHuntDraft } : null;
   const s = a.careSession;
@@ -237,10 +237,6 @@ export function renderStwSettings(page, assist) {
     if (!current() || root.hidden) return;
     assist.bypassStwPlan?.();
     rules[name] = value;
-    if (name === "enabled" && !value && assist.stwHunt) {
-      stwSetHunt(assist, false);
-      reportHunt();
-    }
     assist.savePolicy();
   };
   const toggle = (parent, name, label, code) => {
@@ -255,7 +251,6 @@ export function renderStwSettings(page, assist) {
       input.value = String(rules[name] ?? 0);
     };
   };
-  toggle(root, "enabled", "启用 STW 回合规则", "stw-enabled");
   element("small", "战内只查背包前 15 格。行动与目标修改后点确定，补给和条件即时保存。", root);
 
   // #130: keep first and regular actions beside their target selectors.
@@ -278,7 +273,7 @@ export function renderStwSettings(page, assist) {
       if (current() && !root.hidden && session === assist.timedItems) session[name].enabled = box.checked;
     };
   }
-  element("small", "启用 STW 回合规则后，野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", timed);
+  element("small", "野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", timed);
   assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
 
   const gate = stwGroup(root, "出招条件");
@@ -416,7 +411,7 @@ export function renderStwSettings(page, assist) {
   number(recovery, "nearLevel", "距升级经验少于（点）", 9999999, "stw-nearLevel");
   element("small", "临升级优先照料受伤的战宠、骑宠，可越过下面的对象和血线。", recovery);
 
-  const reportHunt = assist.settingsPages ? () => {} : stwHuntSettings(root, assist, () => current() && !root.hidden);
+  if (!assist.settingsPages) stwHuntSettings(root, assist, () => current() && !root.hidden);
 
   const targets = stwGroup(root, "选择对象");
   const buttons = element("div", "", targets, { class: "sa-stw-grid" });
@@ -556,7 +551,7 @@ function stwHuntSettings(root, assist, current) {
       !Object.values(h.limits ?? {}).some(v => v > 0) || !!s?.enabled.release);
     state.textContent = h ? "已启用 · " + (h.lockNames === false ? "不限名称" : h.names.join("、")) +
       (h.bySlot || h.lockNames === false ? " · 站位优先" : " · 名单优先") + (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
-      "未启用名单。应用或停用名单会关闭旧版一级宠捕捉及自动放宠。";
+      "未启用名单。应用或停用名单会关闭自动放宠。";
   };
   report();
   release.onchange = () => {
@@ -564,7 +559,7 @@ function stwHuntSettings(root, assist, current) {
     const h = assist.stwHunt, s = stwCareState(assist);
     if (release.checked && !release.disabled && !dirty && h?.lockNames && h.names.length &&
         h.level === 1 && Object.values(h.limits ?? {}).some(v => v > 0) && !s.enabled.release &&
-        !s.pending && !assist.teamSession?.permit && assist.host.petDrop && assist.policy.stw.enabled) {
+        !s.pending && !assist.teamSession?.permit && assist.host.petDrop) {
       s.enabled.release = true;
       s.screen = { ...h.limits };
       s.filterBox = release;
@@ -608,10 +603,6 @@ function stwHuntSettings(root, assist, current) {
     if (lock.checked && !list.length || list.length > 20 || list.some(s => s.length > 40) ||
         [level, minHP, hp].some(input => !input.value || !input.checkValidity())) {
       state.textContent = "未应用。锁名时请填 1–20 个宠名，等级 0–999，最大耐力门槛 0–999999，血线 1–100%。";
-      return;
-    }
-    if (!assist.policy.stw.enabled) {
-      state.textContent = "未应用，请先启用 STW 回合规则。";
       return;
     }
     if (Object.values(limits).some(input => !input.value || !input.checkValidity())) {

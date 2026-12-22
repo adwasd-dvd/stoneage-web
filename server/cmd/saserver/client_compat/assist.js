@@ -52,8 +52,11 @@ export function matchesSupply(choice, query) {
 // Older clients read this same record. Leave restricted channels off
 // for them and restore their opt-in only on clients that enforce filters.
 export function storedRecoveryPolicy(policy) {
-  const saved = { ...policy };
-  if (policy.stw) saved.stwVersion = 2;
+  const saved = { ...policy, stwField: true };
+  if (policy.stw) {
+    saved.stw = {...policy.stw, enabled:true};
+    saved.stwVersion = 3;
+  }
   saved.cappedMedicine = !!(policy.medicine && policy.limitMedicineHP);
   saved.limitedMedicine = !!(policy.medicine && !saved.cappedMedicine && (policy.fieldHPKey || policy.fieldMPKey));
   saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
@@ -73,7 +76,7 @@ export function restoreRecoveryPolicy(saved) {
   return saved;
 }
 
-const defaultPolicy = { stwField: false, stwMP: 30, reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
+const defaultPolicy = { stwField: true, stwMP: 30, reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
   limitMedicineHP: false, medicineHP: 40, petMedicineHP: 40, healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
@@ -2174,7 +2177,7 @@ export class FieldAssist {
     const pages = new Map();
     const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"], ["watch","异常处理"],
       ["team","队伍邮件"], ["care","背包宠物"]];
-    const extra = [["detail","详细规则"], ["battle", "战斗"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"]];
+    const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"]];
     for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
@@ -2211,13 +2214,13 @@ export class FieldAssist {
       policyFields.set(input, key);
     };
     for (const [id, fields] of [
-      ["recovery", [["stwField", "STW 战外恢复 · 先药后精灵"], ["stwMP", "气力低于此点数时用药", "number", 100],
+      ["recovery", [["stwMP", "气力低于此点数时用药", "number", 100],
         ["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
         ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠体力低于 (%)", "number"],
         ["separateRideHP", "骑宠单独设置（关时跟随战宠）"], ["rideHP", "骑宠体力低于 (%)", "number"],
         ["limitMedicineHP", "补血药只在重伤时用（不限制精灵和纯回气药）"],
         ["medicineHP", "人物用药须低于 (%)", "number"], ["petMedicineHP", "战宠和骑宠用药须低于 (%)", "number"],
-        ["keepMP", "保留气力及用药回气线 (%)", "number"],
+        ["keepMP", "施法保留气力 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
       ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
@@ -2236,7 +2239,7 @@ export class FieldAssist {
         dialog.close();
       }
     });
-    dialog.addEventListener("close", () => { this.syncCapture?.(); this.syncClassic?.(); });
+    dialog.addEventListener("close", () => { this.syncClassic?.(); });
     this.policyFields = policyFields;
   }
 
@@ -2301,22 +2304,19 @@ export class FieldAssist {
     if (!this.recoveryHint) return;
     const p = this.policy;
     for (const [input, key] of this.policyFields) {
-      if (key === "stwMP") input.disabled = !p.stwField;
-      if (key === "keepMP") input.parentElement?.firstChild && (input.parentElement.firstChild.textContent = p.stwField ? "施法保留气力 (%)" : "保留气力及用药回气线 (%)");
       if (key === "medicineHP" || key === "petMedicineHP") input.disabled = !p.limitMedicineHP;
       if (key !== "rideHP") continue;
       input.disabled = !p.separateRideHP;
       if (input.disabled || input !== document.activeElement) input.value = p.separateRideHP ? p.rideHP : p.petHP;
     }
-    const order = p.spirits && p.medicine ? (p.stwField ? "先用药，再尝试精灵" : "先用合适的精灵，再尝试用药") :
+    const order = p.spirits && p.medicine ? "先用药，再尝试精灵" :
       p.spirits ? "只用精灵" : p.medicine ? "只用道具" : "未启用精灵或道具";
     const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「常用」开启",
-      p.stwField ? `人物 → 战宠 → 骑宠，达到或低于血线时${order}` : `战宠 → 骑宠 → 人物，${order}`];
+      `人物 → 战宠 → 骑宠，达到或低于血线时${order}`];
     if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补仅按补血设置使用，暂停练级也不越线`);
     if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
     if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
-    if (p.stwField && p.medicine && p.stwMP > 0) notes.push(`优先补气，低于 ${p.stwMP} 点时用药`);
-    if (!p.stwField && p.medicine && p.keepMP > 0) notes.push(`气力低于 ${p.keepMP}% 时尝试用药回气`);
+    if (p.medicine && p.stwMP > 0) notes.push(`优先补气，低于 ${p.stwMP} 点时用药`);
     if (p.pauseEncounterHP > 0) notes.push(`练级按遇敌暂停和恢复线停走，暂停时补血线至少为 ${p.resumeEncounterHP}%`);
     const text = notes.join("。") + "。";
     if (this.recoveryHint.textContent !== text) this.recoveryHint.textContent = text;
@@ -2338,7 +2338,7 @@ export class FieldAssist {
       else input.value = this.policy[key];
     }
     this.updateRecoveryHint();
-    this.selectSettingsPage(this.settingsPage ?? "battle");
+    this.selectSettingsPage(this.settingsPage ?? "stw");
     if (!this.settings.open) this.settings.showModal();
     // While the dialog was closed, the scroll container had no layout box.
     const body = this.settings.querySelector?.(".sa-assist-settings-body");
@@ -2358,7 +2358,6 @@ export class FieldAssist {
       if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
     }
     if (id === "supplies") this.refreshRecoveryChoices();
-    if (id === "battle") this.renderBattleSettings();
     if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
@@ -2374,57 +2373,15 @@ export class FieldAssist {
     if (id === "player" || id === "pet") this.renderTactics(id === "pet");
   }
 
-  renderBattleSettings() {
-    const page = this.settingsPages.get("battle").section;
-    page.replaceChildren();
-    const stw = this.policy.stw?.enabled;
-    const plan = stwTaskPlan(this);
-    if (plan) element("small", "任务临时使用「" + plan.name + "」。此处为个人设置，修改出招后改用个人设置。", page);
-    element("small", stw ? "STW 已开启，普通与快速战斗用同一套规则。补血、补气和目标请在「战斗动作」设置。" :
-      "当前使用原有自动战斗。可在「战斗动作」切换为按固定顺序出招。", page);
-    const hp = element("input", "", element("label", "战斗中补血阈值 (%)", page), { type: "number", min: "0", max: "100", step: "5" });
-    hp.value = this.tactics.healAt;
-    hp.disabled = !!stw;
-    if (hp.parentElement) hp.parentElement.hidden = !!stw;
-    hp.onchange = () => {
-      this.tactics.healAt = Math.max(0, Math.min(100, Math.round((Number(hp.value) || 0) / 5) * 5));
-      hp.value = this.tactics.healAt;
-      this.host.saveTactics(this.tactics);
-    };
-    for (const [key, label] of [["escape", "打不过就撤退"], ["capture", "自动捕捉 1 级野怪"], ["meat", "战斗结束自动丢肉"]]) {
-      if (!stw || key !== "escape") this.tacticToggle(page, label, key);
-    }
-    const reset = element("button", "恢复战斗预设", page, { type: "button" });
-    reset.onclick = () => {
-      this.bypassStwPlan();
-      this.tactics = this.host.defaultTactics();
-      this.host.saveTactics(this.tactics);
-      this.renderBattleSettings();
-      page.querySelector("button").focus();
-    };
-  }
-
-  tacticToggle(page, label, key) {
-    const row = element("label", label, page, { class: "sa-assist-check" });
-    const input = element("input", "", row, { type: "checkbox" });
-    input.checked = this.tactics[key];
-    input.onchange = () => {
-      this.tactics[key] = input.checked;
-      this.host.saveTactics(this.tactics);
-    };
-  }
-
   renderTactics(pet, page = this.settingsPages.get(pet ? "pet" : "player").section) {
     page.replaceChildren();
     const choices = this.host.actionChoices(pet);
     const character = this.key;
     const who = pet ? "战宠" : "人物";
-    const stw = this.policy.stw?.enabled;
     const plan = stwTaskPlan(this);
     if (plan) element("small", "任务临时使用「" + plan.name + "」。此处为个人设置，修改出招后改用个人设置。", page);
-    element("small", stw ? pet ? "先检查指定补血技和抓宠，未命中再检查首动、一般行动和技能槽 0。" :
-      "首动未命中，继续检查补气、复活、补血、抓宠和一般行动。次轮不补做首动。" :
-      "每项单独确认。招式不可用时改用原有智能判断。", page);
+    element("small", pet ? "先检查指定补血技和抓宠，未命中再检查首动、一般行动和技能槽 0。" :
+      "首动未命中，继续检查补气、复活、补血、抓宠和一般行动。次轮不补做首动。", page);
     if (pet && choices.length === 1) element("small", "设定出战宠物后可选它的技能。", page);
     for (const [key, label] of [[pet ? "petFirst" : "first", "首回合"], [pet ? "petThen" : "then", "后续回合"]]) {
       const group = element("fieldset", "", page, { class: "sa-stw-tactic", "data-action": key });
@@ -2436,7 +2393,7 @@ export class FieldAssist {
       const apply = element("button", "确定", buttons, { type: "button", "data-stw": "151-1" });
       const cancel = element("button", "取消", buttons, { type: "button", "data-stw": "151-2" });
       const same = (a, b) => a.kind === b.kind && a.name === b.name;
-      choices.forEach(({ label }, i) => element("option", stw && choices[i].kind === "auto" ? "跳过此项" : label, action, { value: String(i) }));
+      choices.forEach(({ label }, i) => element("option", choices[i].kind === "auto" ? "跳过此项" : label, action, { value: String(i) }));
       // Each action owns its draft. A missing spell or pet skill is never
       // silently replaced by the first entry in a new list.
       const saved = this.tactics[key];
@@ -2487,7 +2444,6 @@ export class FieldAssist {
         action.focus();
       };
     }
-    if (!pet && !stw) this.tacticToggle(page, "允许用精灵进攻", "magic");
   }
 
   get stwTemporary() { return !!stwTaskPlan(this); }
@@ -2536,7 +2492,7 @@ export class FieldAssist {
     const restrictSpirit = p.recovery && p.spirits && p.fieldSpiritKey;
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
       ...(p.recovery && p.separateRideHP ? { separateRideHP: true, rideHP: p.rideHP } : {}),
-      ...(p.recovery && p.stwField ? { stwField: true, stwMP: p.stwMP } : {}),
+      ...(p.recovery ? { stwField: true, stwMP: p.stwMP } : {}),
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
       medicine: p.recovery && p.medicine && !restrictMedicine && !capped, spirits: p.recovery && p.spirits && !restrictSpirit,
       ...(capped ? { limitMedicineHP: true, medicineHP: p.medicineHP, petMedicineHP: p.petMedicineHP,
@@ -2569,7 +2525,7 @@ export class FieldAssist {
     this.cancelPoint();
     this.panel.hidden = !open;
     this.placeBattleLog?.();
-    if (open) { this.syncCapture?.(); this.syncView(); this.questProgressChanged(); }
+    if (open) { this.syncView(); this.questProgressChanged(); }
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 
@@ -4059,7 +4015,6 @@ export class FieldAssist {
     stwTeamReset(this);
     stwWatchReset(this);
     this.stwHunt = this.stwHuntDraft = null;
-    this.syncCapture?.();
     this.stwScene = this.stwActivePlan = null;
     this.endBattleSwap();
     this.swapListKey = this.swapStatus = "";
@@ -4101,7 +4056,7 @@ export class FieldAssist {
     }
     this.selected = null;
     this.profile = { ...initial };
-    this.policy = { ...defaultPolicy, stwField: true };
+    this.policy = { ...defaultPolicy };
     if (this.supplySearch) this.supplySearch.value = "";
     this.nativePatrol = false;
     this.reportTacticFallback([]);
@@ -4121,16 +4076,13 @@ export class FieldAssist {
       try {
         const saved = restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`)));
         Object.assign(this.policy, saved);
-        // Preserve explicit opt-outs and never replace a damaged plan with
-        // implicit spending. Ordinary and quick auto use the same entry point.
-        const initial = !Object.hasOwn(saved, "stw") || (!saved.stwVersion && stwLegacyDefault(saved.stw));
-        if (initial) this.policy.stw = stwInitialRules(this.host.loadTactics?.());
-        // Active field recovery may spend medicine. Keep its old order,
-        // even for pre-STW saves with no explicit stwField preference.
-        if (saved.recovery && !Object.hasOwn(saved, "stwField")) this.policy.stwField = false;
-        if (!saved.stwVersion && !saved.recovery && initial) this.policy.stwField = true;
+        // Keep thresholds, actions and explicit resource restrictions. The
+        // previous selector is no longer an alternate PvE execution path.
+        if (!saved.stwVersion && stwLegacyDefault(saved.stw)) delete this.policy.stw;
         restoreStwPlans(this.policy);
-      } catch { /* fall back to defaults */ }
+      } catch { /* unavailable browser storage still uses the same engine */ }
+      this.policy.stwField = true;
+      this.policy.stw ??= stwInitialRules(this.host.loadTactics?.());
     }
     this.syncPolicy();
     this.syncForm();
@@ -4552,28 +4504,28 @@ export class FieldAssist {
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || roam && this.policy.autoFlee))));
     const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave" || task.id === "quest:yam-trip") && message.event && !message.watch && !message.pvp;
-    // Trigger intelligent play for this event only, leaving the saved
+    // Automate this required event only, leaving the saved
     // manual/quick preference and wild encounter policy unchanged.
     const guard = message.assistGuard === true && message.event && !message.watch && !message.pvp;
     const train = guard || stwChallenge(this, message) || working && message.assistTraining && (pve && message.wild || !!rock);
     const plan = message.pvp || message.watch ? null : stwTaskPlan(this);
     const stw = message.pvp || message.watch ? null : plan?.rules ?? this.policy.stw;
-    const pets = stw?.enabled && this.host.details?.()?.pets;
+    const pets = stw && this.host.details?.()?.pets;
     const stwRide = pets?.pets?.find(x => (x.slot ?? 0) === (pets.ride ?? 0));
     // These predicates may only choose a command in an existing auto turn.
     // They must never trigger auto play or interrupt a required encounter.
-    const stwRetreat = stw?.enabled && this.stwEncounter && pve && message.wild && roam && !message.noEscape &&
+    const stwRetreat = stw && this.stwEncounter && pve && message.wild && roam && !message.noEscape &&
       !message.assistTraining && !message.assistGuard && !message.assistCapture && !capture && !train ? {
         state: this.stwEncounter,
         lock: stw.lockEnabled === true ? stwRoster(stw.lockNames) : [],
         avoid: stw.fleeEnabled === true ? stwRoster(stw.fleeNames) : [],
         unmounted: stw.fleeUnmounted === true,
       } : null;
-    const timed = stw?.enabled && this.timedOptions(message);
-    const swap = stw?.enabled && this.swapRequest && {
+    const timed = stw && this.timedOptions(message);
+    const swap = stw && this.swapRequest && {
       request: this.swapRequest, reason: this.swapReason(message, pets, this.swapRequest),
     };
-    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat, timed, swap,
+    return { ...(stw ? { stw, stwRide, stwRetreat, timed, swap,
       wild: !!message.wild && !message.assistGuard && !message.assistCapture && !message.assistTraining,
       hunt: !task && (!run || run.mode === "train" && !run.paused) ? this.stwHunt : null,
       huntAttempts: this.stwHuntAttempts ?? 0 } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
@@ -4590,7 +4542,6 @@ export class FieldAssist {
     if (leftVisible(this, "script")) this.host.requestCatalog?.();
   }
 
-  afterBattleMeat(inventory) { return stwCareMeat(this, inventory); }
 
   battleStarted(message = {}, quick) {
     stwCaptureStart(this, message);
@@ -4670,7 +4621,7 @@ export class FieldAssist {
   quickHistory = [];
 
   swapReason(message, pets, request) {
-    if (!this.key || !(stwTaskPlan(this)?.rules ?? this.policy.stw)?.enabled) return "请先启用 STW 回合规则";
+    if (!this.key) return "请先进入游戏";
     if (message && (!message.wild || message.event || message.watch || message.pvp || !message.assistSwap))
       return "本场不支持换宠或任务已锁定阵容";
     if (this.run?.paused || this.serverTask && this.serverTask.state !== "running") return "任务已暂停";

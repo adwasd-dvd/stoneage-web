@@ -48,10 +48,10 @@ func assertBattleEndOrder(t *testing.T, main string) {
 	at := func(s string) int { return strings.Index(body, s) }
 	order := []string{`t: "ItemDrop"`, `t: "BattleDone", seq: end?.seq ?? 0`, "back.showResult(end)", "得到经验：[自己："}
 	if strings.Contains(main, "import { FieldAssist }") {
-		// The meat drop goes through the assist's drop queue (#619, #623);
-		// its first chunk is still sent before BattleDone.
-		order[0] = "assist.dropItems("
-		order = append([]string{"assist.reportBattleEnd(end);"}, order...)
+		if at("assist.dropItems(") >= 0 || at(order[0]) >= 0 || at(".meat)") >= 0 {
+			t.Fatal("a legacy setting may not discard items outside STW care")
+		}
+		order[0] = "assist.reportBattleEnd(end);"
 	}
 	for i := 1; i < len(order); i++ {
 		if at(order[i-1]) < 0 || at(order[i]) <= at(order[i-1]) {

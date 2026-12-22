@@ -15,6 +15,7 @@ function stwValidRules(r) {
 
 function restoreStwPlans(policy) {
   if (!stwValidRules(policy.stw)) delete policy.stw;
+  else policy.stw.enabled = true; // compatibility field for older clients
   if (!Array.isArray(policy.stwPlans)) {
     delete policy.stwPlans;
     return;
@@ -23,6 +24,7 @@ function restoreStwPlans(policy) {
     p.tasks.every(id => typeof id === "string") && stwValidRules(p.rules) &&
     stwActionKeys.every(k => typeof p.actions?.[k]?.kind === "string"));
   for (const p of policy.stwPlans) {
+    p.rules.enabled = true;
     if (p.maps) p.maps = Array.isArray(p.maps) ? p.maps.filter(m => typeof m?.id === "string" && Number.isInteger(m.floor)) : [];
     if (p.field && !stwFieldValues(p.field)) delete p.field;
   }
@@ -39,7 +41,6 @@ function stwPlanSummary(plan) {
   const label = a => a?.name || ({ guard: "防御", attack: "攻击" })[a?.kind] || "跳过";
   return [
     plan.field && "任务战外线 · 人物 " + plan.field.healHP + "% · 战宠 " + plan.field.petHP + "% · 骑宠 " + plan.field.rideHP + "% · 补气 " + plan.field.stwMP + " · 保留 " + plan.field.keepMP + "%",
-    r.enabled ? "STW 已开" : "STW 未开",
     r.bloodMP > 0 && "低气时嗜血回气，会消耗体力",
     r.reserveMP && "按出招耗气补气",
     ...[r.firstProfession, r.thenProfession].filter(Boolean).map(v => v === "#escape" ? "尝试逃跑" : "职业技能 " + v),
@@ -65,8 +66,8 @@ export function stwTaskPlan(assist) {
   const id = task?.id || run?.routeID;
   if (!id || (task ? task.requested || task.state !== "running" : run.paused) || assist.stwBypass === id) return null;
   const floor = assist.host.state?.()?.field?.floor, list = assist.policy.stwPlans;
-  return list?.find(p => p.rules.enabled && p.maps?.some(m => m.id === id && m.floor === floor)) ??
-    list?.find(plan => plan.tasks.includes(id) && plan.rules.enabled) ?? null;
+  return list?.find(p => p.maps?.some(m => m.id === id && m.floor === floor)) ??
+    list?.find(plan => plan.tasks.includes(id)) ?? null;
 }
 
 export function renderStwProfiles(page, assist) {
@@ -99,7 +100,7 @@ export function renderStwProfiles(page, assist) {
     const linked = entry && list.find(p => p.tasks.includes(taskID));
     task.textContent = entry ? (entry.title || taskID) + " · " + (linked?.name ?? "未绑定") : "未选任务";
     bind.textContent = plan && linked === plan ? "解除任务绑定" : "绑定到所选任务";
-    bind.disabled = !entry || !plan?.rules.enabled || !!assist.run || !!assist.serverTask;
+    bind.disabled = !entry || !plan || !!assist.run || !!assist.serverTask;
     cancel.hidden = !stwTaskPlan(assist);
   };
   const refresh = i => {
@@ -143,7 +144,7 @@ export function renderStwProfiles(page, assist) {
     if (!current() || !plan || !confirm("载入「" + plan.name + "」？\n" + stwPlanSummary(plan))) return;
     const { rules, actions } = structuredClone(plan);
     assist.bypassStwPlan();
-    assist.policy.stw = rules;
+    assist.policy.stw = { ...rules, enabled:true };
     assist.tactics = { ...assist.host.loadTactics(), ...Object.fromEntries(stwActionKeys.map(k => [k, actions[k]])) };
     assist.host.saveTactics(assist.tactics);
     assist.savePolicy();
@@ -159,7 +160,7 @@ export function renderStwProfiles(page, assist) {
   };
   bind.onclick = () => {
     const plan = selected();
-    if (!current() || !entry || assist.catalogID !== taskID || !plan?.rules.enabled || assist.run || assist.serverTask) return;
+    if (!current() || !entry || assist.catalogID !== taskID || !plan || assist.run || assist.serverTask) return;
     const removing = plan.tasks.includes(taskID);
     if (!removing && !confirm("运行「" + entry.title + "」期间套用「" + plan.name + "」并替换原绑定？\n" + stwPlanSummary(plan))) return;
     for (const p of list) p.tasks = p.tasks.filter(id => id !== taskID);
@@ -181,7 +182,7 @@ export function stwMatchScene(a, m) {
   const b = a.stwScene;
   if (!b || b.key !== a.key || a.serverTask || a.run && (a.run.paused || a.run.mode !== "train") ||
       !m.wild || m.pvp || m.event || m.watch || m.assistGuard || m.assistTraining || m.assistCapture ||
-      !a.policy.stwPlans?.includes(b.plan) || !b.plan.rules.enabled || a.host.state()?.field?.floor !== b.floor) return null;
+      !a.policy.stwPlans?.includes(b.plan) || a.host.state()?.field?.floor !== b.floor) return null;
   if (b.pet) {
     const bag = a.host.details?.()?.pets;
     if (!bag?.pets?.some(p => (p.slot ?? 0) === bag.battle && p.feedGuard === b.pet && p.hp > 0)) return null;
@@ -208,8 +209,8 @@ function stwSceneEditor(page, a, current, selected) {
   arm.onclick = () => {
     if (!current()) return;
     const plan = selected(), state = a.host.state?.(), floor = state?.field?.floor;
-    if (!plan?.rules.enabled || !Number.isInteger(floor) || state.battle || a.run || a.serverTask) {
-      note.textContent = "请在空闲地图上选择已启用 STW 的方案。";
+    if (!plan || !Number.isInteger(floor) || state.battle || a.run || a.serverTask) {
+      note.textContent = "请在空闲地图上选择方案。";
       return;
     }
     const bag = a.host.details?.()?.pets;
@@ -277,7 +278,7 @@ function stwFieldValues(p) {
 
 export function stwEffectiveRecovery(a) {
   const p = a.policy;
-  if (!p.recovery || !p.stwField || !(a.serverTask || a.run?.routeID)) return p;
+  if (!p.recovery || !(a.serverTask || a.run?.routeID)) return p;
   const field = stwFieldValues(stwTaskPlan(a)?.field);
   return field ? { ...p, ...field } : p;
 }
@@ -294,7 +295,7 @@ export function stwPortablePlan(source) {
   if (!stwValidRules(r) || !source.name?.trim?.()) invalid();
   for (const [key, def] of Object.entries(rules)) {
     const value = r[key] ?? def;
-    if (key === "targets") continue;
+    if (key === "targets" || key === "enabled") continue;
     if (typeof def === "boolean") rules[key] = bool(value);
     else if (key === "petHeal") rules[key] = pick(value, [0, 573, 602]);
     else if (key === "order") rules[key] = pick(value, ["default", "high", "low", "reverse"]);
@@ -338,7 +339,7 @@ function stwPlanTools(page, a, current, selected, entry, list, persist, note) {
   const buttons = element("div", "", box, {class:"sa-assist-checks"});
   const change = (remove) => {
     const plan = selected(), n = Number(floor.value);
-    if (!current() || !entry || a.catalogID !== entry.id || !plan?.rules.enabled || a.run || a.serverTask ||
+    if (!current() || !entry || a.catalogID !== entry.id || !plan || a.run || a.serverTask ||
         !Number.isSafeInteger(n) || n < 1 || n > 99999999) {
       note.textContent = "请在任务开始前选定任务和已启用方案，填写有效的地图编号。";
       return;
@@ -351,7 +352,7 @@ function stwPlanTools(page, a, current, selected, entry, list, persist, note) {
   };
   element("button", "绑定任务地图", buttons, {type:"button"}).onclick = () => change(false);
   element("button", "解除该地图", buttons, {type:"button"}).onclick = () => change(true);
-  element("small", "指定地图优先。切图、暂停或结束后回到原方案。战外阈值只在原有自动恢复及 STW 战外恢复均已启用时生效，不覆盖药品限制。", box);
+  element("small", "指定地图优先。切图、暂停或结束后回到原方案。战外阈值只在自动恢复开启时生效，不覆盖药品限制。", box);
 
   const sharing = stwGroup(page, "分享出招方案");
   const data = element("textarea", "", sharing, {rows:3, maxlength:16384, "aria-label":"出招方案文本", placeholder:"粘贴其他玩家的 STW 方案"});

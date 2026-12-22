@@ -197,9 +197,9 @@ export function renderStwCare(page, a) {
   if (s.screen && s.enabled.release) {
     element("small", "野外抓宠正在按一级四维筛宠，请在抓宠页停用后再切换。", scores);
   } else toggle(scores, "release", "自动放掉不达标的新抓宠物", "133-1106", () => {
-    if (s.pending || !a.stwHunt || !a.policy.stw?.enabled || !a.host.petDrop || a.teamSession?.permit ||
+    if (s.pending || !a.stwHunt || !a.host.petDrop || a.teamSession?.permit ||
         !["atk","def","agi","actual"].some(k => Number.isFinite(cfg[k]) && cfg[k] > 0)) {
-      alert("请先开启 STW、应用野外抓宠名单并设置三围或实测成长下限，结束寄送授权。");
+      alert("请先应用野外抓宠名单并设置三围或实测成长下限，结束寄送授权。");
       return false;
     }
     s.hunt = a.stwHunt;
@@ -267,7 +267,7 @@ export function stwCareTick(a, now, allow = true) {
   }
   const bag = items.filter(i => i.slot >= 9), free = 45 - bag.length;
   if (s.enabled.release) {
-    if (!a.policy.stw?.enabled || s.hunt !== a.stwHunt) stwCareDisable(s, "release", "抓宠设置已变，自动放宠结束");
+    if (s.hunt !== a.stwHunt) stwCareDisable(s, "release", "抓宠设置已变，自动放宠结束");
     else for (const [slot, id] of s.catches) {
       const p = pets.pets.find(v => (v.slot ?? 0) === slot);
       if (!p || p.releaseGuard?.split(":")[0] !== id || p.freeName || p.rideLocked || p.guard ||
@@ -361,7 +361,7 @@ export function stwCaptureStart(a, m) {
   const s = a.careSession;
   if (!s?.enabled?.release) return;
   s.fight = null;
-  if (s.hunt !== a.stwHunt || !a.policy.stw?.enabled || !m.wild || m.watch || m.pvp ||
+  if (s.hunt !== a.stwHunt || !m.wild || m.watch || m.pvp ||
       m.event || m.noEscape || m.assistGuard || m.assistTraining || m.assistCapture || a.serverTask ||
       a.run && (a.run.mode !== "train" || a.run.paused)) return;
   const pets = a.host.details()?.pets?.pets;
@@ -435,10 +435,4 @@ function stwDiscardMatch(i, rules) {
   if (rules.except?.slots.has(i.slot) && !matches(rules.except)) return true;
   if (rules.include?.slots.has(i.slot) && matches(rules.include)) return true;
   return rules.plain && i.name.includes("肉") && !i.memo?.includes("耐久力") && !i.fieldHPKey && !i.battleRecovery;
-}
-export function stwCareMeat(a, inventory) {
-  if (a.teamSession?.permit || a.careSession?.enabled?.discard || a.careSession?.pending) return [];
-  // #613's older opt-in retains the native image range. The independent
-  // STW list takes over while armed so that two queues never consume a slot.
-  return inventory.items.filter(i => i.slot >= 9 && i.image >= 24000 && i.image <= 24044).map(i => i.slot);
 }

@@ -109,8 +109,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   // The host only supplies a list for free encounters and manual training.
   // A task, a travel step and the dedicated single-pet run own their commands.
   const hunt = !capture && c.assist?.wild && !c.noEscape && c.assist.hunt;
-  const simple = !hunt && !c.assist?.managed && !c.noEscape && s.capture && c.capturePlace && c.captureSpace;
-  const hunting = capture || simple || hunt;
+  const hunting = capture || hunt;
   const enemies = [...c.fighters.values()].filter(x => !x.gone && x.hp > 0 && (x.slot < 10) !== (me < 10));
   const caught = c.assist?.caught;
   let quarry, otherEnemy;
@@ -139,9 +138,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
         }
       }
     }
-  } else if (capture || simple) {
-    quarry = enemies.find(x => !x.captureDenied && (capture ?
-      capture.attempts < 8 && x.name === capture.name && x.level === capture.level : x.level === 1));
+  } else if (capture) {
+    quarry = enemies.find(x => !x.captureDenied && capture.attempts < 8 &&
+      x.name === capture.name && x.level === capture.level);
     if (capture?.taskID && quarry) otherEnemy = enemies.find(x => x !== quarry);
   }
   const leaveHunt = hunt && !quarry && (c.captureSpace ? hunt.miss : hunt.full);
@@ -286,7 +285,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (c.noEscape) return false;
     // #189 filters precede free #133 catches. Dedicated capture jobs and
     // the client's old single-level catch setting retain their own policy.
-    const rule = !capture && !simple && c.assist?.stwRetreat;
+    const rule = !capture && c.assist?.stwRetreat;
     const leave = reason => {
       if (reason) reasons.push(reason);
       return send("escape", -1, "撤退");
@@ -310,7 +309,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return false;
   }
   function timedItem() {
-    if (capture || simple || !c.assist?.timed) return false;
+    if (capture || !c.assist?.timed) return false;
     for (const key of ["exp", "water"]) {
       const guard = c.assist.timed[key];
       if (!guard) continue;

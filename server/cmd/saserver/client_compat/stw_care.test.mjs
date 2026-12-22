@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareMeat, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -200,13 +200,6 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   assert.deepEqual(calls[2], [53,"guard:stw:last",2]);
   stwCareTick(a, 11000);
   assert.equal(a.careSession.enabled.discard, false);
-});
-
-test("the separate legacy meat opt-in still covers 24000 through 24044 only", () => {
-  const inv = {items:[23999,24000,24044,24045].map((image,i)=>({image,slot:9+i}))};
-  assert.deepEqual(stwCareMeat({},inv),[10,11]);
-  assert.deepEqual(stwCareMeat({teamSession:{permit:{}}},inv),[]);
-  assert.deepEqual(stwCareMeat({careSession:{enabled:{discard:true}}},inv),[]);
 });
 
 test("Lv.1 limits apply independently to actual max HP, attack, defence and agility", () => {

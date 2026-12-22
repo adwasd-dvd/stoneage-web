@@ -59,14 +59,11 @@ function stwMainWindow(a, general, secondary) {
   box("自动挑战",1374,()=>a.policy.autoChallenge,on=>flag("autoChallenge",on)).title =
     "已进入 NPC 战时自动应战。不会主动找人挑战。";
   box("详细资料",1019,()=>a.policy.moreInfo,on=>flag("moreInfo",on));
-  let legacyCapture = false;
-  a.syncCapture = () => { legacyCapture = !!a.host.loadTactics?.()?.capture; };
-  box("自动捉宠",1016,()=>a.stwHunt || legacyCapture,on=>{
+  box("自动捉宠",1016,()=>a.stwHunt,on=>{
     if (!stwSetHunt(a,on)) open("hunt","抓宠名单");
-    a.syncCapture();
   });
-  box("落马逃跑",1463,()=>rules()?.enabled && rules().fleeUnmounted,on=>{
-    if (!rules()?.enabled) return open("stw");
+  box("落马逃跑",1463,()=>rules()?.fleeUnmounted,on=>{
+    if (!rules()) return;
     a.bypassStwPlan();
     rules().fleeUnmounted = on;
     a.savePolicy();
@@ -77,7 +74,7 @@ function stwMainWindow(a, general, secondary) {
   });
   a.autoFlee.title = "同时开启快速战斗。仅可撤退的野战，任务保护优先。";
   for (const [name,id,key] of [["锁定宠物",1462,"lockEnabled"],["指定攻击",1018,"attackEnabled"],["指定逃跑",1466,"fleeEnabled"]]) {
-    box(name,id,()=>rules()?.enabled && (key==="attackEnabled" ? stwAttackEnabled(rules()) : rules()[key]),on=>{
+    box(name,id,()=>rules() && (key==="attackEnabled" ? stwAttackEnabled(rules()) : rules()[key]),on=>{
       if (!stwSetRoster(a,key,on)) open("detail", name+"名单");
     });
   }
@@ -125,7 +122,7 @@ function stwMainWindow(a, general, secondary) {
     if (a.rightPage !== "general") return;
     const d = a.host.details?.();
     a.syncBattleSwap(d?.pets);
-    conflict.hidden = !(a.policy.autoFlee && (a.stwHunt || legacyCapture));
+    conflict.hidden = !(a.policy.autoFlee && (a.stwHunt));
     extra.hidden = !a.policy.moreInfo || !!a.host.state().battle || !d?.status;
     if (!extra.hidden) {
       const ride = d.pets?.pets?.find(p=>(p.slot??0)===(d.pets?.ride??0));

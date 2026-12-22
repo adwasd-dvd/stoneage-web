@@ -88,12 +88,12 @@ test("STW keeps the scripted capture safe and does not send an attack on a missi
   assert.equal(fight(ctx).kind, "escape");
 });
 
-test("a saved level-one catch preference leaves normal training alone when no eligible catch is present", () => {
+test("obsolete level-one capture cannot bypass the STW hunt controls", () => {
   const options = { settings: { capture: true, first: { kind: "guard" } }, capturePlace: true, captureSpace: true };
   assert.equal(fight(options).kind, "guard");
   assert.equal(fight({ ...options, first: false }).kind, "attack");
   const party = [f(0), f(5), f(12, 100, { level: 1 })];
-  assert.equal(fight({ ...options, party }).kind, "capture");
+  assert.equal(fight({ ...options, party }).kind, "guard");
   party[2].captureDenied = true;
   assert.equal(fight({ ...options, party }).kind, "guard");
   assert.deepEqual(fight({ ...options, skills: [{ id: 1, target: 1 }] }).pet, [0, 19]);
@@ -111,7 +111,7 @@ test("STW rule tables and absolute MP survive the stored policy and missing moun
   assist.policy = saved;
   assert.equal(assist.battleOptions({}).stwRide, mount);
   stw.enabled = false;
-  assert.equal(restoreRecoveryPolicy(JSON.parse(JSON.stringify(storedRecoveryPolicy({ stw })))).stw.enabled, false);
+  assert.equal(restoreRecoveryPolicy(JSON.parse(JSON.stringify(storedRecoveryPolicy({ stw })))).stw.enabled, true);
 });
 
 test("STW 189-1462 remembers live matches for one battle only, on either side, normal and quick", async () => {
@@ -192,7 +192,7 @@ test("STW retreat never enables autoplay, overrides protected encounters or aban
   }
   assert.notEqual(choose({}, { noEscape: true }), "escape");
   assert.equal(choose({}, { settings: { capture: true }, captureSpace: true, capturePlace: true,
-    party: [f(0), f(12, 100, { level: 1 })] }), "capture");
+    party: [f(0), f(12, 100, { level: 1 })] }), "escape");
   a.serverTask = { id: "training", state: "running" };
   assert.notEqual(choose(), "escape");
   assert.equal(choose({ assistTravel: true }), "escape");
@@ -610,7 +610,7 @@ test("STW #130 pinned spirit, reselect treatment targets and search equipment sl
   assert.equal(fight({inv:[revive,costly,item(13,"mp")],party}).item,13);
 });
 
-test("STW #189 and #131 run before STW catch and preserve legacy capture, and never consume on preview", () => {
+test("STW #189 and #131 run before STW catch and ignore legacy capture, and never consume on preview", () => {
   const assist={wild:true,hunt:{names:["12"],level:1},timed:{exp:"ok"},stwRetreat:{state:{},lock:["甲"],avoid:[]}};
   const opts={settings:{capture:true},assist,party:[f(0),f(5),f(12,10,{level:1})],
     capturePlace:true,captureSpace:true,inv:[{...item(9,"fruit"),guard:"ok"}]};
@@ -618,7 +618,7 @@ test("STW #189 and #131 run before STW catch and preserve legacy capture, and ne
   assert.equal(fight(opts).kind,"item");
   assert.equal(fight({...opts,inv:[]}).kind,"escape");
   delete assist.hunt;
-  assert.equal(fight(opts).kind,"capture");
+  assert.equal(fight(opts).kind,"item");
 });
 
 test("STW #1095 requires revival in the name or comment and a real revival effect", () => {

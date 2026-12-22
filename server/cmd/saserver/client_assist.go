@@ -389,7 +389,7 @@ const assist = new FieldAssist(canvas.parentElement, {
         this.afterPlayer("profession");
         break;
       case "capture":
-        if (!this.sent && assist?.stw?.enabled && assist.hunt && !assist.capture && this.host.stwCatch?.(cmd.target)) {
+        if (!this.sent && assist?.stw && assist.hunt && !assist.capture && this.host.stwCatch?.(cmd.target)) {
           this.sent = true;
           this.offButtons();
           this.afterPlayer("capture");
@@ -413,7 +413,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;
     if (cmd.heldForPetHeal) this.heldForPetHeal = true;`)
 	updatedSmart := replaceClientScript(patchBattleRecovery(smart),
-		`  const onlyPet = meF.hp <= 0;`, `  if (c.stw?.enabled && !c.pvp) return stwChoose(s, c, magicTargetSlot, petTargetSlot);
+		`  const onlyPet = meF.hp <= 0;`, `  if (c.stw && !c.pvp) return stwChoose(s, c, magicTargetSlot, petTargetSlot);
   const onlyPet = meF.hp <= 0;`,
 		`      if (m && t >= 0) send("magic", t, m.slot,`, `      if (!m || t < 0) (out.tacticFallback ??= []).push(!m
         ? "人物精灵不可用" : "人物指定的目标已失效");
@@ -510,20 +510,13 @@ const assist = new FieldAssist(canvas.parentElement, {
 	if len(updatedMain) == 0 || len(updatedBattle) == 0 || len(updatedSmart) == 0 {
 		return main, battle, smart
 	}
-	return patchMeatDrop(updatedMain), updatedBattle, updatedSmart
-}
-
-// patchMeatDrop routes the assist's after-battle meat drop through the
-// assist's drop queue (#619, #623) instead of one ItemDrop per meat at once:
-// it sends at most one request per free tile around the character, then
-// continues as the ground clears. The first chunk still goes out here,
-// before BattleDone (#613). Left alone if the shipped client changed.
-func patchMeatDrop(main []byte) []byte {
-	patched := replaceClientScript(main,
-		`for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });`,
-		`assist.dropItems(assist.afterBattleMeat(inventory), { confirm: false });`)
-	if patched == nil {
-		return main
+	// #2540. Only STW's session-approved, receipt-driven discard list may
+	// discard meat. A saved AI checkbox must not issue independent drops.
+	if clean := replaceClientScript(updatedMain,
+		`          if ((settings.autoBattle || quick) && loadAi(selfStatus?.name ?? "").meat) {
+            for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });
+          }`, ``); clean != nil {
+		updatedMain = clean
 	}
-	return patched
+	return updatedMain, updatedBattle, updatedSmart
 }
