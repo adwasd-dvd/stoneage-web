@@ -81,3 +81,33 @@ for (const combatLog of [true, false]) {
   }
 }
 console.log("quick battle end ok");
+
+// Run the real auto-command and item submission code, including the battle host
+// adapter. Only the transport and field inputs are synthetic.
+const timedSender = main.match(/timedItem: (\(item, target, timed\) => \{[\s\S]*?\n        \}),/);
+assert.ok(timedSender, "timed battle item host binding");
+for (const quick of [true, false]) {
+  const assist = new FieldAssist(null, { state: () => ({}) });
+  assist.key = "甲";
+  const { stwDefaults } = await import(new URL("./assist.js", battleURL));
+  assist.policy.stw = { ...stwDefaults(), enabled: true };
+  assist.timedItems.exp.enabled = true;
+  const start = { wild: true, timedExpGuard: "fruit" };
+  assist.battleStarted(start, quick);
+  const sent = [];
+  const app = { net: { send: msg => sent.push({ ...msg }) } };
+  const screen = quickScreen(noop, noop);
+  screen.quick = quick;
+  Object.assign(screen.host, {
+    place: () => [1000, 2, 3], assistOptions: () => assist.battleOptions(start),
+    inventory: () => ({ items: [{ slot: 9, guard: "fruit", name: "智慧之果1", pile: 1 }] }),
+    timedItem: runInNewContext(timedSender[1], { app, assist }),
+    send: () => assert.fail("must not send an unguarded item"),
+  });
+  screen.sent = false;
+  screen.petCount = () => 0;
+  screen.afterPlayer = () => {};
+  screen.autoCommand();
+  assert.deepEqual(sent, [{ t: "BattleCommand", kind: "item", item: 9, target: 0, timedGuard: "fruit" }]);
+  assert.match(assist.timedSummary(), /等待回合/);
+}

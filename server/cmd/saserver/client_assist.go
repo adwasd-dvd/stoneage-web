@@ -182,7 +182,11 @@ const assist = new FieldAssist(canvas.parentElement, {
           (getBattleMode() === "quick" && !m.watch && !m.pvp) ||
           (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
           assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture,
-        assistOptions: () => assist.battleOptions(m),`,
+        assistOptions: () => assist.battleOptions(m),
+        timedItem: (item, target, timed) => {
+          app.net?.send({ t: "BattleCommand", kind: "item", target, item, timedGuard: timed.guard });
+          assist.sentTimedItem(timed);
+        },`,
 		`        pets: () => pets,`, `        tacticFallback: (reasons) => assist.reportTacticFallback(reasons),
         quickAction: (turn, event, fighters, target) => assist.reportBattleAction(turn, event, fighters, target),
         quickRoster: (fighters) => assist.reportBattleRoster(fighters),
@@ -271,6 +275,10 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
 		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings();
     const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
+		`submitItem(slot        , target        ) {`, `submitItem(slot, target, timed) {`,
+		`    this.host.send("item", target, slot);`, `    if (timed) this.host.timedItem(slot, target, timed);
+    else this.host.send("item", target, slot);`,
+		`case "item": this.submitItem(cmd.item, cmd.target); break;`, `case "item": this.submitItem(cmd.item, cmd.target, cmd.timed); break;`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
     if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,
 		`        case T_ALLMYSIDE: return slot < 10;

@@ -124,8 +124,20 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (rule.unmounted && human.rideHp === 0) return leave("当前未乘骑");
     return false;
   }
+  function timedItem() {
+    if (hunting || !c.assist?.timed) return false;
+    for (const key of ["exp", "water"]) {
+      const guard = c.assist.timed[key];
+      if (!guard) continue;
+      const it = items.find(i => i.guard === guard && (key !== "water" || i.pile === 1));
+      if (!it) continue;
+      out.timed = { key, guard, name: it.name };
+      return send("item", me, "定时 · " + it.name, it.slot);
+    }
+    return false;
+  }
   function chooseHuman() {
-    if (human.hp <= 0 || retreat()) return;
+    if (human.hp <= 0 || timedItem() || retreat()) return;
     // Keep an existing capture task's target safe even if a preset opens with an attack.
     if (!capture && !quarry && c.first && fixed("first")) return;
     if (mp(p.mp) || remedy(true) || restore(true) || remedy(false) || restore(false)) return;

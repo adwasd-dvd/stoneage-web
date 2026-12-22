@@ -1510,6 +1510,7 @@ function leftVisible(view, id) {
 }
 
 export class FieldAssist {
+  timedItems = { exp: {}, water: {} };
   profile = { ...initial };
   policy = { ...defaultPolicy };
   key = "";
@@ -3966,6 +3967,9 @@ export class FieldAssist {
     if (this.settings?.open) this.settings.close();
     this.tactics = null;
     this.key = key;
+    this.timedItems = { exp: {}, water: {} };
+    this.pendingTimed = null;
+    this.timedStatus = null;
     this.stwBypass = null;
     clearStwAdvice(this);
     clearStwStats(this);
@@ -4329,6 +4333,43 @@ export class FieldAssist {
     this.render();
   }
 
+  // STW #131 records the local attempt, not proof of consumption. Keep
+  // both clocks outside saved/shareable plans and across consecutive fights.
+  timedOptions(message, now = performance.now()) {
+    if (!this.key || !message.wild || message.pvp || message.watch || message.event ||
+        message.assistCapture || this.run?.paused || this.run?.mode === "capture" ||
+        this.serverTask && this.serverTask.state !== "running") return;
+    const ready = (rule, guard) => rule.enabled && !(now < rule.until) && guard || "";
+    return {
+      exp: ready(this.timedItems.exp, message.timedExpGuard),
+      water: ready(this.timedItems.water, message.timedWaterGuard),
+    };
+  }
+
+  sentTimedItem(timed, now = performance.now()) {
+    this.timedItems[timed.key].until = now + 3600000;
+    this.pendingTimed = timed;
+    this.showTimedItem(timed, "已提交，等待回合结果");
+  }
+
+  showTimedItem(timed, text) {
+    this.timedItems[timed.key].status = timed.name + " · " + text;
+    if (this.timedStatus) this.timedStatus.textContent = this.timedSummary();
+  }
+
+  timedSummary() {
+    return [this.timedItems.exp.status, this.timedItems.water.status].filter(Boolean).join(" / ");
+  }
+
+  finishTimedItem(events = [], slot) {
+    const timed = this.pendingTimed;
+    if (!timed) return;
+    this.pendingTimed = null;
+    const applied = events.some(e => (e.actor ?? 0) === slot && e.kind === "item" && e.skill === timed.name &&
+      (e.target ?? 0) === slot && e.result === "hit");
+    this.showTimedItem(timed, applied ? "已生效" : "未确认生效，本小时不重试");
+  }
+
   battleOptions(message) {
     const pve = !message.watch && !message.pvp && !message.event;
     const run = this.run;
@@ -4363,7 +4404,8 @@ export class FieldAssist {
         avoid: stw.fleeEnabled === true ? stwRoster(stw.fleeNames) : [],
         unmounted: stw.fleeUnmounted === true,
       } : null;
-    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
+    const timed = stw?.enabled && this.timedOptions(message);
+    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat, timed } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {
@@ -4378,6 +4420,7 @@ export class FieldAssist {
   }
 
   battleStarted(message = {}, quick) {
+    this.finishTimedItem();
     this.flushQuickReceipt();
     // Shared by normal and quick turns, never by two battles or saved plans.
     this.stwEncounter = {};
@@ -4612,6 +4655,7 @@ export class FieldAssist {
   }
 
   battleTurn(events, slot) {
+    this.finishTimedItem(events, slot);
     if (this.taskCapture) {
       for (const event of events) {
         if (event.kind !== "capture" || (event.actor ?? 0) !== slot || !this.taskCapture.targets.has(event.target)) continue;
@@ -4632,6 +4676,7 @@ export class FieldAssist {
   }
 
   battleEnded(result) {
+    this.finishTimedItem();
     this.stwEncounter = null;
     this.taskCapture = null;
     this.battleSequence++;

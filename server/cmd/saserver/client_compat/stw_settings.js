@@ -86,6 +86,20 @@ export function renderStwSettings(page, assist) {
   toggle(root, "enabled", "启用 STW 回合规则", "stw-enabled");
   element("small", "战内只查背包前 15 格，可按规则消耗药品与气力。人物、战宠的具体行动在各自出招页设置。", root);
 
+  const timed = stwGroup(root, "定时道具 · 仅本次登录");
+  const session = assist.timedItems ??= { exp: {}, water: {} };
+  for (const [name, label, code] of [
+    ["exp", "智慧之果或聪明的豆子（自己）", "131-1432"],
+    ["water", "鱼鳃草、氧气草或水肺草（仅水下单件）", "131-1515"],
+  ]) {
+    const box = stwBox(timed, label, session[name].enabled, code);
+    box.onchange = () => {
+      if (current() && !root.hidden && session === assist.timedItems) session[name].enabled = box.checked;
+    };
+  }
+  element("small", "启用 STW 回合规则后，野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", timed);
+  assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
+
   const gate = stwGroup(root, "出招条件");
   const counts = Array.from({ length: 21 }, (_, n) =>
     [n, !n ? "不限" : n <= 10 ? "至少 " + n + " 个" : "少于 " + (n - 10) + " 个"]);
