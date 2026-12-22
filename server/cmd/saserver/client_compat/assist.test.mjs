@@ -5019,7 +5019,13 @@ function journeyPanel(t, defaultView) {
     removeAttribute(k) { delete this[k]; }
     addEventListener() {}
     focus() {}
-    append(...nodes) { for (const n of nodes) this.children.push(...(n.tag === "fragment" ? n.children : [n])); }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n.parentNode) n.parentNode.children = n.parentNode.children.filter(child => child !== n);
+        n.parentNode = this;
+        this.children.push(...(n.tag === "fragment" ? n.children : [n]));
+      }
+    }
     appendChild(n) { this.append(n); return n; }
     replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
     contains() { return false; }
@@ -5772,12 +5778,58 @@ test("STW two panes keep their editors, inactive scripts cannot start and chat s
   assert.equal(a.chatDraft.value, "");
 });
 
+test("STW minimized portrait moves the same quick log below the game through rotation and settlement", t => {
+  const portrait = { matches: true, addEventListener(type, fn) {
+    assert.equal(type, "change");
+    this.rotate = fn;
+  } };
+  const { assist: a, commands } = journeyPanel(t, {
+    addEventListener() {},
+    matchMedia: query => query === "(orientation: portrait)" ? portrait : { matches: false },
+  });
+  const log = a.battleLog, stage = a.hud.parentNode;
+  assert.equal(log.parentNode, a.hud);
+  a.policy.combatLog = true;
+  a.battleStarted({}, true);
+  a.combat.pending.push({ roster: new Map(), turn: 2, action: { text: "最后一击" } });
+  a.togglePanel(true);
+  assert.equal(log.parentNode, stage);
+  a.togglePanel(false);
+  assert.equal(log.parentNode, a.hud);
+  portrait.matches = false;
+  portrait.rotate();
+  assert.equal(log.parentNode, stage);
+  assert.ok(!a.hud.children.includes(log));
+  portrait.matches = true;
+  portrait.rotate();
+  assert.equal(log.parentNode, a.hud);
+  assert.ok(!stage.children.includes(log));
+  assert.equal(a.battleLog, log);
+  a.visible(false, false);
+  assert.equal(a.hud.hidden, true);
+  a.visible(true, false);
+  assert.equal(a.hud.hidden, false);
+  assert.equal(log.parentNode, a.hud);
+  assert.equal(a.quickReplaying(), true);
+  const now = performance.now();
+  a.tickBattleLog(now);
+  assert.equal(a.battleLogDetail.textContent, "最后一击");
+  a.reportBattleEnd({ seq: 1, result: "win", exp: 8 });
+  a.tickBattleLog(now + 300);
+  assert.equal(a.battleLogTitle.textContent, "战斗结算");
+  assert.deepEqual(a.quickHistory.map(row => row.seq), [1]);
+  a.tickBattleLog(now + 6000);
+  assert.equal(log.hidden, true);
+  assert.deepEqual(commands, []);
+});
+
 test("STW left pane refreshes without reactivating a script after focus moves right", t => {
   const narrow = { matches: false };
   const { assist: a, requests, commands, prompts } = journeyPanel(t, {
     addEventListener() {},
     matchMedia(query) {
-      assert.equal(query, "(max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px)");
+      if (query === "(orientation: portrait)") return { matches: false, addEventListener() {} };
+      assert.equal(query, "(max-width: 359px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px)");
       return narrow;
     },
   });

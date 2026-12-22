@@ -1533,11 +1533,13 @@ export class FieldAssist {
 
   mount(stage) {
     stage.classList.add("sa-assist-stage");
-    this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px)");
+    this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 359px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px)");
     const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
     hud.hidden = true;
     // The game listens for shortcuts on window. Keep editor keystrokes in the panel.
     hud.addEventListener("keydown", (event) => {
+      // Focus on a read-only roster must still allow the game's shortcuts.
+      if (this.battleLog?.contains(event.target)) return;
       if (event.key === "Escape" && this.panel.hidden) return;
       event.stopPropagation();
       if (event.key === "Escape" && !this.panel.hidden) {
@@ -1831,6 +1833,18 @@ export class FieldAssist {
       list.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
       return list;
     });
+    // Keep the same replay, including queued actions and settlement, across
+    // rotation and minimization. Only the collapsed portrait dock has room.
+    const portrait = document.defaultView?.matchMedia?.("(orientation: portrait)");
+    this.placeBattleLog = () => {
+      const parent = portrait?.matches && panel.hidden ? hud : stage;
+      if (this.battleLog.parentNode !== parent) parent.append(this.battleLog);
+      this.toggle.textContent = portrait?.matches ? "展开辅助" : "辅助";
+      close.textContent = portrait?.matches ? "−" : "×";
+    };
+    if (portrait?.addEventListener) portrait.addEventListener("change", this.placeBattleLog);
+    else portrait?.addListener?.(this.placeBattleLog);
+    this.placeBattleLog();
     this.mountQuickReport();
     this.mountSettings(hud);
     const actions = element("div", "", panel, { class: "sa-assist-actions" });
@@ -2499,6 +2513,7 @@ export class FieldAssist {
     if (!open) this.cancelTargetCheck();
     this.cancelPoint();
     this.panel.hidden = !open;
+    this.placeBattleLog?.();
     if (open) { this.syncView(); this.questProgressChanged(); }
     this.toggle.setAttribute("aria-expanded", String(open));
   }

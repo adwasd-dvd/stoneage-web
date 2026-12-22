@@ -48,9 +48,9 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
     --assist-dock-width: min(100vw, 560px);
     --assist-min-height: min(42dvh, 260px);
     --assist-game-width: min(100vw, (100dvh - var(--assist-min-height) - var(--assist-gap)) * 4 / 3);
-    --assist-dock-height: min(610px, 100dvh - var(--assist-game-width) * .75 - var(--assist-gap));
+    --assist-dock-height: calc(100dvh - var(--assist-game-width) * .75 - var(--assist-gap));
     --assist-left: calc((100vw - var(--assist-dock-width)) / 2);
-    --assist-top: calc((100dvh + var(--assist-game-width) * .75 + var(--assist-gap) - var(--assist-dock-height)) / 2);
+    --assist-top: calc(var(--assist-game-width) * .75 + var(--assist-gap));
     margin-right: 0;
     margin-bottom: calc(var(--assist-dock-height) + var(--assist-gap));
   }
@@ -75,13 +75,15 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   padding: 4px;
 }
 .sa-assist-bar output { padding-inline: 4px; overflow-wrap: anywhere; }
-.sa-assist-bar:has(button[hidden]):not(:has(button:not(.sa-assist-launch):not([hidden]))) {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  padding: 0;
+@media (orientation: landscape) {
+  .sa-assist-bar:has(button[hidden]):not(:has(button:not(.sa-assist-launch):not([hidden]))) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    padding: 0;
+  }
+  .sa-assist-bar:not(:has(button:not(.sa-assist-launch):not([hidden]))) output { display: none; }
 }
-.sa-assist-bar:not(:has(button:not(.sa-assist-launch):not([hidden]))) output { display: none; }
 .sa-assist:has(.sa-assist-panel:not([hidden])) .sa-assist-bar { display: none; }
 .sa-assist .sa-assist-launch {
   background: linear-gradient(#c6c8c1, #6b7068 48%, #414941 49%, #a0aa9d);
@@ -253,7 +255,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist { font-size: 14px; }
   .sa-assist :is(button, input, select, textarea) { min-height: 38px; }
 }
-@media (max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
+@media (max-width: 359px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
   .sa-stw-columns { grid-template-columns: minmax(0, 1fr); }
   .sa-stw-columns > [data-side="right"] { border-left: none; }
   .sa-assist-panel[data-side="right"] .sa-stw-body [data-side="left"],
@@ -514,7 +516,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-panel .sa-assist-history li:first-child, .sa-assist-panel .sa-assist-fill, .sa-assist-panel .sa-assist-pending { color: #000080; }
 .sa-assist-panel .sa-assist-contract[data-status=confirmed] summary, .sa-assist-panel .sa-assist-gaps li[data-buyable=true] em { color: #07551d; }
 .sa-assist-panel .sa-assist-contract[data-status=pending] summary { color: #753602; }
-@media (max-width: 439px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
+@media (max-width: 359px), (orientation: landscape) and (max-width: 1199px), (orientation: landscape) and (max-height: 589px) {
   .sa-stw-columns > [data-side=right] { border: none; }
   .sa-stw-nav { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .sa-stw-nav [data-side=right] { border-left: 2px groove #eee; }
@@ -566,6 +568,13 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: max(24px, 1.4em); }
 }
 
+@media (orientation: landscape) and (max-height: 520px), (orientation: portrait) and (max-height: 700px) {
+  .sa-stw-shortcuts { grid-template-columns: repeat(6, minmax(0,1fr)); padding: 2px 0; }
+  .sa-stw-shortcuts .sa-stw-long { display: none; }
+  .sa-stw-shortcuts .sa-stw-short { display: inline; }
+  .sa-stw-shortcuts button { white-space: nowrap; }
+}
+
 /* Keep the game and STW frame aligned when the landscape browser toolbar
    takes up part of the screen. The middle pane owns the vertical scroll. */
 @media (orientation: landscape) and (max-height: 520px) {
@@ -577,15 +586,55 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-panel small { font-size: var(--stw-caption); }
   .sa-assist-panel .sa-stw-mode { padding-inline: 1px; white-space: nowrap; }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: 27px; min-height: 26px; }
-  .sa-stw-shortcuts { grid-template-columns: repeat(6, minmax(0,1fr)); padding: 2px 0; }
-  .sa-stw-shortcuts .sa-stw-long { display: none; }
-  .sa-stw-shortcuts .sa-stw-short { display: inline; }
   .sa-assist .sa-assist-panel :is(.sa-stw-nav, .sa-stw-shortcuts, .sa-assist-actions) button:not(.sa-assist-pet-state) {
     min-height: 28px; min-width: 0; padding-inline: 1px;
   }
-  .sa-stw-shortcuts button { white-space: nowrap; }
   .sa-assist-panel > .sa-assist-actions { padding: 1px 2px; }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-assist-check { min-height: 24px; }
   .sa-stw-body .sa-stw-encounter > label { justify-content: space-between; }
   .sa-stw-body .sa-stw-encounter > label input { max-width: 6em; }
+}
+
+@media (orientation: portrait) {
+  /* Size the list for the space below the game, leaving room for map actions. */
+  .sa-stw-bookmarks select[size] { height: clamp(60px, var(--assist-dock-height) - 420px, 250px); }
+  .sa-assist .sa-assist-panel .sa-assist-heading button { width: 36px; min-height: 32px; }
+  .sa-assist-bar {
+    flex: none;
+    flex-wrap: nowrap;
+    border: 2px outset #eee;
+    border-radius: 0;
+    background: linear-gradient(90deg, #000080, #1084d0);
+    color: white;
+  }
+  .sa-assist .sa-assist-bar button {
+    min-height: 36px;
+    min-width: 48px;
+    border: 2px outset #eee;
+    border-radius: 0;
+    box-shadow: none;
+    background: #d4d0c8;
+    color: #080808;
+    text-shadow: none;
+  }
+  .sa-assist .sa-assist-bar button:active { border-style: inset; }
+  /* The dock's flex layout leaves checkpoint and guard prompts above the log. */
+  .sa-assist > .sa-assist-combat-log {
+    position: static;
+    transform: none;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+    font-size: 14px;
+  }
+  .sa-assist > .sa-assist-combat-log .sa-assist-rosters { min-width: 0; }
+  .sa-assist > .sa-assist-combat-log ul { max-height: none; }
+}
+@media (orientation: portrait) and (min-width: 360px) and (max-width: 399px) {
+  .sa-stw-body { font-size: 13px; }
+  #sa-assist-map > .sa-stw-grid button { font-size: 3.1vw; }
 }
