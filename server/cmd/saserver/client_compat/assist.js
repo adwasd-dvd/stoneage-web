@@ -2135,7 +2135,7 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["display", "显示"]]) {
+    for (const [id, label] of [["battle", "战斗"], ["stw", "STW 规则"], ["profiles", "方案"], ["advice", "调参"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["display", "显示"]]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
@@ -2300,6 +2300,8 @@ export class FieldAssist {
     }
     if (id === "supplies") this.refreshRecoveryChoices();
     if (id === "battle") this.renderBattleSettings();
+    if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
+    if (id === "advice") renderStwAdvice(this.settingsPages.get(id).section, this);
     if (id === "stw") renderStwSettings(this.settingsPages.get("stw").section, this);
     if (id === "player" || id === "pet") this.renderTactics(id === "pet");
   }
@@ -2308,6 +2310,8 @@ export class FieldAssist {
     const page = this.settingsPages.get("battle").section;
     page.replaceChildren();
     const stw = this.policy.stw?.enabled;
+    const plan = stwTaskPlan(this);
+    if (plan) element("small", "任务临时使用「" + plan.name + "」。此处为个人设置，修改出招后改用个人设置。", page);
     element("small", stw ? "STW 已开启，普通与快速战斗用同一套规则。补血、补气和目标请在「STW 规则」设置。" :
       "当前使用原有自动战斗。可在「STW 规则」切换为按固定顺序出招。", page);
     const hp = element("input", "", element("label", "战斗中补血阈值 (%)", page), { type: "number", min: "0", max: "100", step: "5" });
@@ -2323,6 +2327,7 @@ export class FieldAssist {
     }
     const reset = element("button", "恢复战斗预设", page, { type: "button" });
     reset.onclick = () => {
+      this.bypassStwPlan();
       this.tactics = this.host.defaultTactics();
       this.host.saveTactics(this.tactics);
       this.renderBattleSettings();
@@ -2347,6 +2352,8 @@ export class FieldAssist {
     const character = this.key;
     const who = pet ? "战宠" : "人物";
     const stw = this.policy.stw?.enabled;
+    const plan = stwTaskPlan(this);
+    if (plan) element("small", "任务临时使用「" + plan.name + "」。此处为个人设置，修改出招后改用个人设置。", page);
     element("small", stw ? pet ? "先检查指定补血技和抓宠，未命中再检查首动、一般行动和技能槽 0。" :
       "首动未命中，继续检查补气、复活、补血、抓宠和一般行动。次轮不补做首动。" :
       "每项单独确认。招式不可用时改用原有智能判断。", page);
@@ -2403,6 +2410,7 @@ export class FieldAssist {
         }
         const { kind, name } = live;
         const current = { kind, name, target: target.value };
+        this.bypassStwPlan();
         this.tactics = { ...this.host.loadTactics(), [key]: current };
         this.host.saveTactics(this.tactics);
         apply.disabled = cancel.disabled = true;
@@ -2413,7 +2421,15 @@ export class FieldAssist {
     if (!pet && !stw) this.tacticToggle(page, "允许用精灵进攻", "magic");
   }
 
+  get stwTemporary() { return !!stwTaskPlan(this); }
+
+  bypassStwPlan() {
+    const id = this.serverTask?.id || this.run?.routeID;
+    if (id) this.stwBypass = id;
+  }
+
   savePolicy() {
+    invalidateStwAdvice(this);
     this.updateRecoveryHint();
     this.updateSwapHint();
     if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(storedRecoveryPolicy(this.policy))); } catch { /* optional persistence */ }
@@ -2684,7 +2700,8 @@ export class FieldAssist {
     this.checkpointQuote = null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
-    this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
+    this.stwBypass = null;
+    this.serverTask = { id: chosen.id, title: chosen.title, requested: true, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     Object.assign(command, training);
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
@@ -3279,6 +3296,7 @@ export class FieldAssist {
         ? { ...message, detail: `${message.detail} · ${message.resume}` }
         : message;
     } else {
+      this.stwBypass = null;
       this.serverTask = null;
       const trip = this.returningFor;
       if (trip && message.id === trip.route) {
@@ -3360,6 +3378,7 @@ export class FieldAssist {
   }
 
   syncView() {
+    if (this.settings?.open && this.settingsPage === "advice") syncStwAdvice(this);
     if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
     this.syncStwTools?.();
@@ -3925,6 +3944,8 @@ export class FieldAssist {
     if (this.settings?.open) this.settings.close();
     this.tactics = null;
     this.key = key;
+    this.stwBypass = null;
+    clearStwAdvice(this);
     clearStwStats(this);
     if (this.bookmarkList) this.loadBookmarks();
     if (this.chatDraft) {
@@ -4233,6 +4254,7 @@ export class FieldAssist {
       throw new Error("已取消运行，未丢弃道具");
     }
     this.host.takeMovement();
+    this.stwBypass = null;
     this.run = {
       mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
       routeHash: mode === "route" ? routeFingerprint(steps) : "",
@@ -4302,10 +4324,11 @@ export class FieldAssist {
     // manual/quick preference and wild encounter policy unchanged.
     const guard = message.assistGuard === true && message.event && !message.watch && !message.pvp;
     const train = guard || working && message.assistTraining && (pve && message.wild || !!rock);
-    const stw = this.policy.stw;
+    const plan = stwTaskPlan(this);
+    const stw = plan?.rules ?? this.policy.stw;
     const pets = stw?.enabled && this.host.details?.()?.pets;
     const stwRide = pets?.pets?.find(x => x.slot === pets.ride);
-    return { ...(stw?.enabled ? { stw, stwRide } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
+    return { ...(stw?.enabled ? { stw, stwRide } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {

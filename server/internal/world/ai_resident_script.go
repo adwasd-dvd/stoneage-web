@@ -218,6 +218,7 @@ type residentScriptRun struct {
 	regularEncounters          bool
 	suppressWaterBreath        bool
 	recovery                   *fieldRecovery
+	temporaryRecovery          bool
 	encounterRecovery          encounterRecoveryState
 	encounterPausedAt          time.Time
 	catchNames                 string
@@ -937,6 +938,8 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 		a.run = nil
 		a.deadline = time.Time{}
 	}
+	// A missing-supply checkpoint can retain this exact run for a later retry.
+	run.releaseTemporaryRecovery()
 	r.script = nil
 	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""

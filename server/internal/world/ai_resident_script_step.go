@@ -122,6 +122,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			}
 		}
 		if run.acted {
+			// A manual pause retains the frame for retries. Stop using the
+			// temporary supplies policy while waiting for the intervention.
+			run.releaseTemporaryRecovery()
 			return fail("脚本要求在中途暂停并等待额外准备")
 		}
 	case "input":

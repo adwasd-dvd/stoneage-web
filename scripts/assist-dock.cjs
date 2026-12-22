@@ -13,7 +13,7 @@ const files = new Map([
   ["", read("client/index.html").replace(/<script [^>]*src="dist\/main\.js[^"]*"><\/script>/,
     '<link rel="stylesheet" href="assist.css">')],
   ["ui.js", stripTypeScriptTypes(read("client/src/ui.ts"))],
-  ["assist.js", ["assist.js", "guide.js", "stw_settings.js", "stw_stats.js"].map(compat).join("\n")],
+  ["assist.js", ["assist.js", "guide.js", "stw_settings.js", "stw_stats.js", "stw_profiles.js", "stw_advice.js"].map(compat).join("\n")],
   ["assist_help.js", compat("assist_help.js")],
   ["assist.css", compat("assist.css")],
 ]);
