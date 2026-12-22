@@ -20,7 +20,16 @@ type residentHeroFallback struct {
 	until   time.Time
 }
 
+// The gate can still be finishing after the funding deadline. Only the
+// same live script may carry the consumed ticket through that short wait.
+type residentHeroGateWait struct {
+	run     *residentScriptRun
+	ranking *[13]residentBid
+	ready   time.Time
+}
+
 type residentHeroRescue struct {
+	gateWait     *residentHeroGateWait
 	fare         time.Time
 	landed       bool
 	recheckUntil time.Time // Nonzero only while waiting one turn for a rescue slot.
