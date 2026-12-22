@@ -120,3 +120,34 @@ test("retreat plans preview the opt-ins, restore separate lists and never save a
   assert.deepEqual(a.policy.stw.lockNames, ["甲"]);
   assert.equal(a.policy.stw.fleeUnmounted, true);
 });
+
+test("scene overlays check the opening opponent, map and battle pet, never enter tasks or saved policy", t => {
+  const { a, page } = setup(t);
+  const field = {floor: 200}, pet = {slot:0, feedGuard:"one", hp:25, name:"乌力"};
+  a.host.state = () => ({ field });
+  a.host.details = () => ({ pets: {battle:0,pets:[pet]} });
+  a.policy.stw.mp = 3;
+  page.get("在场敌人").children[0].value = "红虎";
+  page.get("只限当前战宠").children[0].checked = true;
+  page.get("绑定当前地图").onclick();
+  assert.ok(a.stwScene);
+  const m = {wild:true, fighters:[{name:"红虎",hp:25,slot:10}]};
+  function check(want, extra={}) {
+    const start = {...m,...extra};
+    a.battleStarted(start,false);
+    assert.equal(a.battleOptions(start).stw?.mp, want);
+    a.reportBattleEnd(null);
+    assert.equal(a.battleOptions(m).stw.mp,3);
+  }
+  check(20);
+  check(3,{fighters:[{name:"红虎",hp:12,slot:2}]});
+  check(3,{event:true});
+  check(3,{assistTraining:true});
+  field.floor=201;
+  check(3);
+  field.floor=200;
+  pet.feedGuard="new";
+  check(3);
+  a.bypassStwPlan();
+  assert.equal(a.stwScene,null);
+});

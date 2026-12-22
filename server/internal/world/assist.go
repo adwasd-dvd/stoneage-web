@@ -203,9 +203,18 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 	default:
 		state.pauseTrigger = w.encounterHPReason(e, policy.pauseBelow)
 		state.paused = state.pauseTrigger != ""
-		if state.pauseTrigger == assistReasonPlayerHP {
-			if t := e.activeSTWTrial(); t != nil {
+		if t := e.activeSTWTrial(); t != nil && state.paused {
+			reason := stwOwner
+			if state.pauseTrigger == assistReasonPetHP {
+				reason = stwRidePet
+				if pet := t.pair.battle; pet != nil && pet.HP*100 < policy.pauseBelow*w.petMaxHP(pet) {
+					reason = stwBattlePet
+				}
+			}
+			if t.key.role == reason {
 				t.result.pauses++
+			} else {
+				t.result.otherPauses++
 			}
 		}
 	}
@@ -385,8 +394,10 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 	} else {
 		w.useAssistMedicine(e, slot, pet)
 	}
-	if t := e.activeSTWTrial(); t != nil && pet == nil && hp*100 > t.key.base.healHP*maxHP && (e.char.HP < 0 || e.char.HP > hp) && !e.aiActor.resident.script.encounterRecovery.paused {
-		t.earlyHeal = true
+	if t := e.activeSTWTrial(); t != nil && pet == t.subject() && hp*100 > *t.key.role.threshold(&t.key.base)*maxHP && !e.aiActor.resident.script.encounterRecovery.paused {
+		if pet == nil && (e.char.HP < 0 || e.char.HP > hp) || pet != nil && pet.HP > hp {
+			t.earlyHeal = true
+		}
 	}
 	return true
 }

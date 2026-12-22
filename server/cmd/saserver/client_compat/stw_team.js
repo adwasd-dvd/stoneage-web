@@ -13,7 +13,7 @@ export function stwTeamReset(a) {
 
 function stwTeamIdle(a) {
   const s = a.host.state?.(), f = s?.field, me = f?.self;
-  return !!a.key && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target &&
+  return !!a.key && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
     !s.battle && !s.blocked && !s.manual && !a.run && !a.serverTask && !a.nativePatrol &&
     !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser && !a.careSession?.pending &&
     !a.guard && !a.selectingPoint && !a.stwWatch?.blocked && a.host.teamReady?.();

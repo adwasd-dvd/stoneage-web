@@ -2456,6 +2456,7 @@ export class FieldAssist {
   get stwTemporary() { return !!stwTaskPlan(this); }
 
   bypassStwPlan() {
+    this.stwScene = this.stwActivePlan = null;
     const id = this.serverTask?.id || this.run?.routeID;
     if (id) this.stwBypass = id;
   }
@@ -3982,6 +3983,7 @@ export class FieldAssist {
     stwTeamReset(this);
     stwWatchReset(this);
     this.stwHunt = null;
+    this.stwScene = this.stwActivePlan = null;
     this.endBattleSwap();
     this.swapListKey = this.swapStatus = "";
     if (this.swapSelect) this.swapSelect.value = "";
@@ -4458,6 +4460,7 @@ export class FieldAssist {
   battleStarted(message = {}, quick) {
     if (this.swapBattle) this.endBattleSwap();
     this.swapBattle = message;
+    this.stwActivePlan = stwMatchScene(this, message);
     this.stwHuntAttempts = 0;
     this.stwBattleAt = performance.now();
     if (this.swapRequest) {
@@ -4469,7 +4472,7 @@ export class FieldAssist {
     // Shared by normal and quick turns, never by two battles or saved plans.
     this.stwEncounter = {};
     startStwStats(this, message, quick);
-    this.reportTacticFallback([]);
+    this.reportTacticFallback(this.stwActivePlan ? ["场景方案 · " + this.stwActivePlan.name] : []);
     this.finishGuard("guard-cancel");
     this.clearTarget();
     this.cancelPoint();
@@ -4699,6 +4702,7 @@ export class FieldAssist {
   }
 
   reportBattleEnd(result) {
+    this.stwActivePlan = null;
     this.endBattleSwap();
     const c = this.combat;
     if (!c) return settleStwStats(this, result);

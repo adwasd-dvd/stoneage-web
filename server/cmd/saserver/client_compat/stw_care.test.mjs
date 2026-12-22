@@ -110,3 +110,25 @@ test("STW egg feeding waits, sends one exact pair and detects a replacement", t 
   assert.equal(input.checked, false);
   assert.equal(calls.length, 1);
 });
+
+test("STW care waits for a stationary player with no warp, locks or menus", t => {
+  const { a, calls, arm } = fixture(t);
+  const state = a.host.state();
+  a.host.state = () => state;
+  arm("131-stack");
+  state.field.locked = true;
+  stwCareTick(a, 0);
+  state.field.locked = false;
+  state.field.waitingWarp = true;
+  stwCareTick(a, 1000);
+  state.field.waitingWarp = false;
+  state.field.self.moving = () => true;
+  stwCareTick(a, 2000);
+  state.field.self.moving = () => false;
+  a.host.teamReady = () => false;
+  stwCareTick(a, 3000);
+  assert.deepEqual(calls, []);
+  a.host.teamReady = () => true;
+  stwCareTick(a, 4000);
+  assert.equal(calls.length, 1);
+});

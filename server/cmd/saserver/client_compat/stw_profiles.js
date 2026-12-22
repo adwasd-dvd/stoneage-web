@@ -55,6 +55,8 @@ function stwPlanSummary(plan) {
 // Never write temporary values into sa.ai or the character's saved policy.
 export function stwTaskPlan(assist) {
   const run = assist.run, task = assist.serverTask;
+  if (!task && (!run || run.mode === "train" && !run.paused) && assist.stwActivePlan &&
+      assist.stwScene?.plan === assist.stwActivePlan && assist.policy.stwPlans?.includes(assist.stwActivePlan)) return assist.stwActivePlan;
   const id = task?.id || run?.routeID;
   if (!id || (task ? task.requested || task.state !== "running" : run.paused) || assist.stwBypass === id) return null;
   return assist.policy.stwPlans?.find(plan => plan.tasks.includes(id) && plan.rules.enabled) ?? null;
@@ -98,7 +100,12 @@ export function renderStwProfiles(page, assist) {
     pick.value = String(i);
     show();
   };
+  const scene = stwSceneEditor(page, assist, current, selected);
   const persist = (i, text) => {
+    if (assist.stwScene && !list.includes(assist.stwScene.plan)) {
+      assist.stwScene = assist.stwActivePlan = null;
+      scene();
+    }
     assist.savePolicy();
     refresh(i);
     try {
@@ -129,6 +136,7 @@ export function renderStwProfiles(page, assist) {
     assist.host.saveTactics(assist.tactics);
     assist.savePolicy();
     show();
+    scene();
     note.textContent = "已载入，当前没有的技能会按规则跳过。";
   };
   drop.onclick = () => {
@@ -152,4 +160,60 @@ export function renderStwProfiles(page, assist) {
     show();
     note.textContent = "已恢复手动设置";
   };
+}
+
+// Single-login overlay for ordinary wild encounters. Match once, on the
+// opening snapshot only. A changing roster never activates a second plan.
+export function stwMatchScene(a, m) {
+  const b = a.stwScene;
+  if (!b || b.key !== a.key || a.serverTask || a.run && (a.run.paused || a.run.mode !== "train") ||
+      !m.wild || m.pvp || m.event || m.watch || m.assistGuard || m.assistTraining || m.assistCapture ||
+      !a.policy.stwPlans?.includes(b.plan) || !b.plan.rules.enabled || a.host.state()?.field?.floor !== b.floor) return null;
+  if (b.pet) {
+    const bag = a.host.details?.()?.pets;
+    if (!bag?.pets?.some(p => (p.slot ?? 0) === bag.battle && p.feedGuard === b.pet && p.hp > 0)) return null;
+  }
+  if (b.enemy && !m.fighters?.some(x => x.name === b.enemy && x.hp > 0 &&
+      ((x.slot ?? 0) < 10) !== ((m.mySlot ?? 0) < 10))) return null;
+  return b.plan;
+}
+
+function stwSceneEditor(page, a, current, selected) {
+  const box = stwGroup(page, "按场景套用 · 仅本次登录");
+  const enemy = element("input", "", element("label", "在场敌人", box), {
+    placeholder: "完整名字，留空不限", maxlength: 32, "aria-label": "场景敌人",
+  });
+  const pet = stwBox(box, "只限当前战宠", false, "scene-pet");
+  const buttons = element("div", "", box, { class: "sa-assist-checks" });
+  const arm = element("button", "绑定当前地图", buttons, { type: "button" });
+  const clear = element("button", "解除场景", buttons, { type: "button" });
+  const note = element("output", "", box, { role:"status" });
+  const show = () => {
+    note.textContent = a.stwScene ? a.stwScene.label : "未绑定场景";
+    clear.disabled = !a.stwScene;
+  };
+  arm.onclick = () => {
+    if (!current()) return;
+    const plan = selected(), state = a.host.state?.(), floor = state?.field?.floor;
+    if (!plan?.rules.enabled || !Number.isInteger(floor) || state.battle || a.run || a.serverTask) {
+      note.textContent = "请在空闲地图上选择已启用 STW 的方案。";
+      return;
+    }
+    const bag = a.host.details?.()?.pets;
+    const p = pet.checked && bag?.pets?.find(x => (x.slot ?? 0) === bag.battle && x.hp > 0);
+    if (pet.checked && !p?.feedGuard) { note.textContent = "请先设置出战宠物。"; return; }
+    const name = enemy.value.trim();
+    const label = [plan.name, "地图 " + floor, name && "敌人 " + name, p && "战宠 " + (p.freeName || p.name)].filter(Boolean).join(" · ");
+    if (!confirm("替换临时场景绑定？\n" + label + "\n" + stwPlanSummary(plan))) return;
+    a.stwScene = { key: a.key, plan, floor, enemy: name, pet: p?.feedGuard, label };
+    show();
+  };
+  clear.onclick = () => {
+    if (!current()) return;
+    a.stwScene = a.stwActivePlan = null;
+    show();
+  };
+  element("small", "只在普通野外自动与快速战斗开场匹配。任务、观战和对战不套用。战宠身份变化、手动更改出招或重登后重新绑定。", box);
+  show();
+  return show;
 }

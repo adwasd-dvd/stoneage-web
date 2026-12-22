@@ -205,3 +205,78 @@ func TestResidentScriptSTWComparison(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentScriptSTWPetPractice(t *testing.T) {
+	for _, tt := range []struct {
+		tag  string
+		role stwRole
+	}{
+		{"stwTune=pet", stwBattlePet}, {"stwTune=ride", stwRidePet},
+	} {
+		t.Run(tt.tag, func(t *testing.T) {
+			game := *testWorldGame(t)
+			game.Items = maps.Clone(game.Items)
+			potion := *game.Items[1234]
+			potion.Argument = "体100000"
+			game.Items[1234] = &potion
+			w, _, _ := setupWithGame(t, &game)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				program := &activities.Script{ID: "stw-role"}
+				e.pets.Battle, e.pets.Ride = 1, 0
+				for i := range 2 {
+					e.pets.Pets[i] = w.petFromEnemy(game.Battle.Enemies[1481])
+				}
+				start := func() *residentScriptRun {
+					*now = now.Add(4 * time.Second)
+					for i := range 2 {
+						setPetHP(w, e.pets.Pets[i], 100)
+					}
+					e.char.HP, e.char.MP = -1, 0
+					e.inv = &inventory{}
+					e.inv[9] = w.newItem(game.Items[1234])
+					run := &residentScriptRun{script: program, entryID: program.ID}
+					e.aiActor.resident.script = run
+					args := []string{"自动恢复", "1", "60", "70", "25", "1", "0", "40", "80", "70", "stwField=1", "stwMP=0", tt.tag}
+					if w.residentScriptSetting(e, run, args) || run.stwTrial == nil {
+						t.Error("missing role trial")
+						return nil
+					}
+					return run
+				}
+				first := start()
+				if first == nil {
+					return
+				}
+				low := first.stwTrial.subject()
+				setPetHP(w, low, 20)
+				if !w.tickFieldRecovery(e) || first.stwTrial.result.pauses != 1 || first.stwTrial.result.items != 1 {
+					t.Error("missing baseline recovery")
+					return
+				}
+				w.tickFieldRecovery(e)
+				first.battlesCompleted, first.earnedXP = 1, 20
+				*now = now.Add(time.Second)
+				w.finishSTWTrial(e, first, true)
+				second := start()
+				if second == nil {
+					return
+				}
+				tuned := second.recovery
+				if *tt.role.threshold(tuned) != 75 || tuned.petHP+tuned.rideHP != 145 || tuned.healHP != 60 || second.stwTrial.subject() != low {
+					t.Error("wrong slider or trial subject")
+					return
+				}
+				setPetHP(w, low, 74)
+				if !w.tickFieldRecovery(e) || !second.stwTrial.earlyHeal || second.stwTrial.result.pauses != 0 {
+					t.Error("real early heal not observed")
+				}
+				e.pets.Pets[0] = w.petFromEnemy(game.Battle.Enemies[1481])
+				w.checkSTWTrial(e)
+				if second.stwTrial != nil || tuned.petHP != 70 || tuned.rideHP != 70 {
+					t.Error("replacement kept the trial")
+				}
+			})
+		})
+	}
+}

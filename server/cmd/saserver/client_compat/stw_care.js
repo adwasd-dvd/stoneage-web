@@ -26,6 +26,8 @@ function stwCareIdle(a, d) {
   const s = a.host.state?.();
   return !!(a.key && s?.field?.self && d.inventory && d.pets && d.status?.hp > 0 &&
     !d.battle && !s.battle && !s.blocked && !s.manual && !s.field.target &&
+    !s.field.locked && !s.field.waitingWarp && !s.field.self.moving?.(performance.now()) &&
+    a.host.teamReady?.() !== false &&
     !a.run && !a.serverTask && !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser);
 }
 function stwCareLeft(s, egg, now) {
