@@ -299,7 +299,7 @@ export function renderStwSettings(page, assist) {
       if (group.length < 2 && rules.spiritSlot !== i.slot + 1) continue;
       const value = "@slot:" + i.slot;
       options.push([value, name + " · 装备格 " + (i.slot+1) + " · 气 " + i.magicMp]);
-      pinned.set(value, i);
+      pinned.set(value, {slot:i.slot, magic:i.magic});
     }
   }
   const savedSpell = rules.spiritSlot ? "@slot:" + (rules.spiritSlot-1) : rules.spirit;
@@ -405,6 +405,7 @@ function stwHuntSettings(root, assist, current) {
   const grid = element("div", "", box, { class: "sa-stw-grid" });
   const bySlot = stwSelect(grid, "捕捉顺序", saved?.bySlot ? "slot" : "list",
     [["list","名单优先，同名按站位"],["slot","战场站位优先"]], "stw-huntOrder");
+  bySlot.disabled = !lock.checked;
   const level = stwNumber(grid, "指定等级（0 不限）", saved?.level ?? 1, 999);
   level.setAttribute("data-stw", "133-1371");
   const minHP = stwNumber(grid, "最大耐力高于（0 不限）", saved?.minHP ?? 0, 999999);
@@ -412,8 +413,8 @@ function stwHuntSettings(root, assist, current) {
   const hp = stwNumber(grid, "削弱至（%）", saved?.hp ?? 45, 100);
   hp.setAttribute("data-stw", "133-1372");
   hp.min = 1;
-  const magic = stwHuntMagic(assist);
-  const skills = stwHuntSkills(assist);
+  const magic = stwHuntMagic(assist).map(i=>({...i}));
+  const skills = stwHuntSkills(assist).map(i=>({...i}));
   const selected = saved?.player === "spirit" ? "magic:" + saved.spell.slot : saved?.player ?? "soften";
   const selectedPet = saved?.pet === "skill" ? "skill:" + saved.skill : saved?.pet ?? "mercy";
   const choices = [["soften", "防御，等战宠削弱"], ["direct", "直接捕捉"], ["attack", "普攻削弱（可能击杀）"],
@@ -439,13 +440,14 @@ function stwHuntSettings(root, assist, current) {
   const report = () => {
     const h = assist.stwHunt;
     state.textContent = h ? "已启用 · " + (h.lockNames === false ? "不限名称" : h.names.join("、")) +
-      (h.bySlot ? " · 站位优先" : " · 名单优先") + (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
+      (h.bySlot || h.lockNames === false ? " · 站位优先" : " · 名单优先") + (h.level ? " Lv." + h.level : " 等级不限") + (h.minHP ? " 最大耐力 > " + h.minHP : "") :
       "未启用名单。应用或停用名单会关闭旧版一级宠捕捉及自动放宠。";
   };
   report();
   for (const el of [lock, names, bySlot, level, minHP, hp, player, pet, miss, full, clearOthers]) el.onchange = () => {
     if (!current()) return;
     names.disabled = !lock.checked;
+    bySlot.disabled = !lock.checked;
     report();
     state.textContent += " · 修改尚未应用";
   };
@@ -458,7 +460,7 @@ function stwHuntSettings(root, assist, current) {
     if (!current()) return;
     names.value = "";
     lock.checked = true;
-    names.disabled = false;
+    names.disabled = bySlot.disabled = false;
     stop.onclick();
     assist.stwHuntDraft = null;
   };
@@ -479,7 +481,7 @@ function stwHuntSettings(root, assist, current) {
     if ((!["attack","soften","direct"].includes(player.value) && (!spell ||
         !stwHuntMagic(assist).some(i => i.slot === spell.slot && i.magic === spell.magic))) ||
         (!["guard","skip","mercy"].includes(pet.value) && (!skill ||
-        !stwHuntSkills(assist).some(i => i.id === skill.id)))) {
+        !stwHuntSkills(assist).some(i => i.id === skill.id && i.func === skill.func)))) {
       state.textContent = "未应用。精灵或战宠技能已变，请重新打开设置。";
       return;
     }
@@ -491,7 +493,7 @@ function stwHuntSettings(root, assist, current) {
       level: Number(level.value), minHP: Number(minHP.value), hp: Number(hp.value),
       player: spell ? "spirit" : player.value, pet: skill ? "skill" : pet.value,
       ...(spell ? { spell: { name: spell.magic, slot: spell.slot } } : {}),
-      ...(skill ? { skill: skill.id } : {}), miss: miss.checked, full: full.checked };
+      ...(skill ? { skill: skill.id, skillFunc: skill.func } : {}), miss: miss.checked, full: full.checked };
     stwSetHunt(assist, true);
     names.value = list.join("\n");
     report();

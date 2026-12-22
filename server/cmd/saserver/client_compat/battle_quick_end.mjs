@@ -221,3 +221,43 @@ for (const ordinary of [true, false]) {
   assert.deepEqual(sent, [["capture",10,ordinary]]);
   assert.equal(assist.careSession.fight.sent, ordinary ? 10 : undefined);
 }
+
+// Exercise the real submission paths, including slot zero and the second
+// frame of the same turn. No simulated result implies an inventory change.
+for (const quick of [true, false]) {
+  const { stwDefaults } = await import(new URL("./assist.js", battleURL));
+  for (const scenario of ["magic", "attack", "capture", "medicine", "spirit"]) {
+    const assist = new FieldAssist(null, {state:()=>({})});
+    const screen = quickScreen(noop,noop);
+    const sent = [];
+    const start = {wild:true};
+    const healing = scenario === "medicine" || scenario === "spirit";
+    const items = [{slot:0,magic:"岩石撞击",magicField:1,magicTarget:1,magicFunc:"MAGIC_AttMagic",magicMp:10},
+      {slot:3,magic:"滋润",magicField:1,magicTarget:1,magicFunc:"MAGIC_OtherRecovery",magicMp:10}];
+    if (scenario === "medicine") items.push({slot:14,name:"肉",field:1,target:1,memo:"耐久力20前后回复",battleRecovery:"hp"});
+    assist.key="甲";
+    assist.policy.stw={...stwDefaults(),spirit:"滋润"};
+    assist.stwHunt={names:["f10"],level:1,player:scenario==="attack"?"attack":"spirit",
+      spell:{slot:0,name:"岩石撞击"},pet:"guard",hp:45};
+    assist.battleStarted(start,quick);
+    screen.quick=quick;
+    screen.petCount=()=>0;
+    screen.fighters.get(0).mp=40;
+    screen.fighters.get(0).hp=healing?25:100;
+    screen.fighters.get(10).hp=scenario==="capture"?45:46;
+    Object.assign(screen.host, {
+      assistReady:(s,now)=>assist.quickReady(s,now,start), assistOptions:()=>assist.battleOptions(start),place:()=>[1000,1,2], inventory:()=>({items}),
+      send:(...args)=>sent.push(args),stwCatch:()=>false,
+    });
+    if (quick) {
+      screen.quickFrame(1000);
+      screen.quickFrame(1050);
+    } else {
+      screen.sent=false;
+      screen.autoCommand();
+    }
+    const expected={magic:["magic",10,0],attack:["attack",10],capture:["capture",10],
+      medicine:["item",0,14],spirit:["magic",0,3]};
+    assert.deepEqual(sent,[expected[scenario]],scenario + " quick=" + quick);
+  }
+}

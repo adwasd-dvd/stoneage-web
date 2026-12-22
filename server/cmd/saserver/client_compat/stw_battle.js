@@ -140,7 +140,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const above = quarry && quarry.hp > 1 && quarry.maxHp > 0 &&
     quarry.hp * 100 > quarry.maxHp * (hunt?.hp ?? capture?.hp);
   const soften = above && mercy && (!hunt || hunt.player === "soften");
-  const huntSkill = hunt?.pet === "skill" && skills.find(i => i.id === hunt.skill &&
+  const huntSkill = hunt?.pet === "skill" && skills.find(i => i.id === hunt.skill && i.func === hunt.skillFunc &&
     [1,6,7].includes(i.target) && ["PETSKILL_NormalAttack","PETSKILL_StatusChange",
       "PETSKILL_Weaken","PETSKILL_Nocast","PETSKILL_Barrier","PETSKILL_AttackMagic"].includes(i.func));
   let petWeakening = false;
@@ -271,8 +271,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   // Survivor checks use this turn's snapshot, the lock alone lasts all fight.
   function retreat() {
     if (c.noEscape) return false;
-    // #189 filters precede both free catch modes. Dedicated jobs own their commands.
-    const rule = !capture && c.assist?.stwRetreat;
+    // #189 filters precede free #133 catches. Dedicated capture jobs and
+    // the client's old single-level catch setting retain their own policy.
+    const rule = !capture && !simple && c.assist?.stwRetreat;
     const leave = reason => {
       if (reason) reasons.push(reason);
       return send("escape", -1, "撤退");
@@ -296,7 +297,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return false;
   }
   function timedItem() {
-    if (capture || !c.assist?.timed) return false;
+    if (capture || simple || !c.assist?.timed) return false;
     for (const key of ["exp", "water"]) {
       const guard = c.assist.timed[key];
       if (!guard) continue;

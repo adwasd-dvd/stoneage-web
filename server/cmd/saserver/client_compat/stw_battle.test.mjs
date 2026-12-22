@@ -549,7 +549,7 @@ test("STW #133 player attacks or casts only the selected single spell above the 
 });
 
 test("STW #133 chosen pet skill is re-read, heal wins and the hunter never hits after capture", () => {
-  const hunt={names:["虎"],player:"soften",pet:"skill",skill:60,hp:45};
+  const hunt={names:["虎"],player:"soften",pet:"skill",skill:60,skillFunc:"PETSKILL_StatusChange",hp:45};
   const chosen={id:60,func:"PETSKILL_StatusChange",target:1,name:"毒攻击",slot:2};
   const prey=f(12,65,{name:"虎"});
   const hero=f(0);
@@ -608,12 +608,13 @@ test("STW #130 pinned spirit, reselect treatment targets and only search the fir
   assert.equal(fight({inv:[revive,costly,item(13,"mp")],party}).item,13);
 });
 
-test("STW #189 and #131 still run before legacy level-one capture, and never consume on preview", () => {
-  const assist={timed:{exp:"ok"},stwRetreat:{state:{},lock:["甲"],avoid:[]}};
+test("STW #189 and #131 run before STW catch and preserve legacy capture, and never consume on preview", () => {
+  const assist={wild:true,hunt:{names:["12"],level:1},timed:{exp:"ok"},stwRetreat:{state:{},lock:["甲"],avoid:[]}};
   const opts={settings:{capture:true},assist,party:[f(0),f(5),f(12,10,{level:1})],
     capturePlace:true,captureSpace:true,inv:[{...item(9,"fruit"),guard:"ok"}]};
   assert.equal(fight(opts).kind,"item");
   assert.equal(fight(opts).kind,"item");
   assert.equal(fight({...opts,inv:[]}).kind,"escape");
-  assert.equal(fight({...opts,inv:[],assist:{}}).kind,"capture");
+  delete assist.hunt;
+  assert.equal(fight(opts).kind,"capture");
 });
