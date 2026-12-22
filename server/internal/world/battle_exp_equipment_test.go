@@ -29,6 +29,7 @@ func TestEquipmentExperienceSettlesOriginalItems(t *testing.T) {
 		e := w.players[id]
 		e.char.HP = -1
 		e.pets.Battle = recalled
+		e.pets.Standby = 1 << pet
 		for _, slot := range []int{pet, mount, recalled} {
 			e.pets.Pets[slot].VariableAI = 10000
 		}

@@ -1509,6 +1509,13 @@ function leftVisible(view, id) {
   return view.page === id || (view.leftPage === id && !view.singleColumn?.matches);
 }
 
+// The owner-only feedGuard identifies the pet and its slot even when
+// several pets have the same display name and level.
+function swapCandidate(p, pets) {
+  return p?.state === "standby" && !!p.feedGuard && p.hp > 0 && !p.egg && !p.guard &&
+    (p.slot ?? 0) !== (pets.battle ?? 0) && (p.slot ?? 0) !== (pets.ride ?? 0);
+}
+
 export class FieldAssist {
   timedItems = { exp: {}, water: {} };
   profile = { ...initial };
@@ -3967,6 +3974,9 @@ export class FieldAssist {
     if (this.settings?.open) this.settings.close();
     this.tactics = null;
     this.key = key;
+    this.endBattleSwap();
+    this.swapListKey = this.swapStatus = "";
+    if (this.swapSelect) this.swapSelect.value = "";
     this.timedItems = { exp: {}, water: {} };
     this.pendingTimed = null;
     this.timedStatus = null;
@@ -4405,7 +4415,10 @@ export class FieldAssist {
         unmounted: stw.fleeUnmounted === true,
       } : null;
     const timed = stw?.enabled && this.timedOptions(message);
-    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat, timed } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
+    const swap = stw?.enabled && this.swapRequest && {
+      request: this.swapRequest, reason: this.swapReason(message, pets, this.swapRequest),
+    };
+    return { ...(stw?.enabled ? { stw, stwRide, stwRetreat, timed, swap } : {}), ...(plan ? { stwActions: Object.fromEntries(stwActionKeys.map(k => [k, plan.actions[k]])) } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {
@@ -4420,6 +4433,12 @@ export class FieldAssist {
   }
 
   battleStarted(message = {}, quick) {
+    if (this.swapBattle) this.endBattleSwap();
+    this.swapBattle = message;
+    if (this.swapRequest) {
+      const reason = this.swapReason(message, this.host.details?.()?.pets, this.swapRequest);
+      if (reason) this.skipBattleSwap(this.swapRequest, reason);
+    }
     this.finishTimedItem();
     this.flushQuickReceipt();
     // Shared by normal and quick turns, never by two battles or saved plans.
@@ -4486,6 +4505,83 @@ export class FieldAssist {
   // #187 and #189-1467. History belongs to this character session only.
   quickHistory = [];
 
+  swapReason(message, pets, request) {
+    if (!this.key || !(stwTaskPlan(this)?.rules ?? this.policy.stw)?.enabled) return "请先启用 STW 回合规则";
+    if (message && (!message.wild || message.event || message.watch || message.pvp || !message.assistSwap))
+      return "本场不支持换宠或任务已锁定阵容";
+    if (this.run?.paused || this.serverTask && this.serverTask.state !== "running") return "任务已暂停";
+    if (this.run?.mode === "capture" || message?.assistCapture) return "抓宠中保留原战宠";
+    if (!request) return "";
+    const p = pets?.pets?.find(p => (p.slot ?? 0) === request.slot);
+    if (!p || p.feedGuard !== request.guard) return "所选宠物已变更";
+    if (!(p.hp > 0)) return "所选宠物已倒下";
+    if ((pets.ride ?? 0) === request.slot) return "所选宠物正在乘骑";
+    return swapCandidate(p, pets) ? "" : "所选宠物不在待命";
+  }
+
+  skipBattleSwap(request, reason) {
+    if (this.swapRequest !== request) return;
+    this.swapRequest = null;
+    this.swapStatus = "取消换宠 · " + reason;
+  }
+
+  sentBattleSwap(request) {
+    this.swapRequest = null;
+    this.swapPending = request;
+    this.swapStatus = "已请求换上 " + request.name + "，等待回合结果";
+  }
+
+  endBattleSwap() {
+    if (this.swapRequest || this.swapPending) this.swapStatus = "战斗结束，换宠未完成";
+    this.swapBattle = this.swapRequest = this.swapPending = null;
+  }
+
+  mountBattleSwap(page) {
+    const box = element("fieldset", "", page);
+    element("legend", "换战宠一次", box);
+    const select = this.swapSelect = element("select", "", box, { "aria-label": "待命战宠" });
+    const button = this.swapButton = element("button", "换宠一次", box, { type: "button", "data-stw": "189-1017" });
+    this.swapNotice = element("output", "", box, { role: "status" });
+    select.onchange = () => this.syncQuickReport();
+    button.onclick = () => {
+      if (this.swapRequest) this.skipBattleSwap(this.swapRequest, "已手动取消");
+      else if (!this.swapPending) {
+        const pets = this.host.details?.()?.pets;
+        const p = pets?.pets?.find(p => p.feedGuard === select.value && swapCandidate(p, pets));
+        if (p && !this.swapReason(this.swapBattle, pets)) {
+          this.swapRequest = { guard: p.feedGuard, slot: p.slot ?? 0, name: p.freeName || p.name };
+          this.swapStatus = "";
+        }
+      }
+      this.syncQuickReport();
+    };
+  }
+
+  syncBattleSwap(pets) {
+    const select = this.swapSelect, button = this.swapButton;
+    const choices = (pets?.pets ?? []).filter(p => swapCandidate(p, pets));
+    const key = JSON.stringify(choices.map(p => [p.feedGuard, p.hp]));
+    if (this.swapListKey !== key) {
+      const before = select.value;
+      this.swapListKey = key;
+      select.replaceChildren();
+      element("option", choices.length ? "选择待命宠" : "暂无可用待命宠", select, { value: "" });
+      for (const p of choices) {
+        element("option", ((p.slot ?? 0) + 1) + " · " + (p.freeName || p.name) + " Lv." + p.level + " HP " + p.hp,
+          select, { value: p.feedGuard });
+      }
+      select.value = choices.some(p => p.feedGuard === before) ? before : "";
+    }
+    const queued = this.swapRequest, reason = this.swapReason(this.swapBattle, pets);
+    select.disabled = !!(queued || this.swapPending || reason || !choices.length);
+    button.disabled = !queued && (select.disabled || !select.value);
+    const caption = queued ? "取消换宠" : "换宠一次";
+    if (button.textContent !== caption) button.textContent = caption;
+    const status = queued ? queued.name + (this.swapBattle ? " · 等待本场行动" : " · 等待下一场") :
+      this.swapStatus || reason || "仅野外自动或快速战斗。换宠当回合人宠均不出招，战后清除。";
+    if (this.swapNotice.textContent !== status) this.swapNotice.textContent = status;
+  }
+
   mountQuickReport() {
     const page = this.pages.get("report").section;
     this.reportStats = ["人物资料", "战宠资料", "骑宠资料"].map(title => {
@@ -4505,6 +4601,7 @@ export class FieldAssist {
       }
       ride.checked = !!p?.rideLocked;
     };
+    this.mountBattleSwap(page);
     this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次行动调整" });
     const live = element("fieldset", "", page);
     element("legend", "快速战况", live);
@@ -4533,6 +4630,7 @@ export class FieldAssist {
     syncStwStats(this);
     const { status, pets, battle } = this.host.details?.() ?? {};
     const at = slot => pets?.pets?.find(p => (p.slot ?? 0) === (slot ?? 0));
+    this.syncBattleSwap(pets);
     const mount = this.reportMount = pets?.pets?.find(p => p.rideLocked) ?? at(pets?.ride);
     for (const [i, unit] of [status, at(pets?.battle), mount].entries()) {
       const stats = !unit ? "—" : [
@@ -4576,6 +4674,7 @@ export class FieldAssist {
   }
 
   reportBattleEnd(result) {
+    this.endBattleSwap();
     const c = this.combat;
     if (!c) return settleStwStats(this, result);
     if (c.settlement) return;
@@ -4655,6 +4754,15 @@ export class FieldAssist {
   }
 
   battleTurn(events, slot) {
+    if (this.swapPending) {
+      const { name, slot: selected, guard } = this.swapPending;
+      const pets = this.host.details?.()?.pets;
+      const out = (pets?.battle ?? 0) === selected &&
+        pets?.pets?.some(p => (p.slot ?? 0) === selected && p.feedGuard === guard) &&
+        events.some(e => e.kind === "petout" && (e.actor ?? 0) === slot && e.target === slot + 5);
+      this.swapStatus = out ? name + " 已出战" : "未能换上 " + name + "，不会重试";
+      this.swapPending = null;
+    }
     this.finishTimedItem(events, slot);
     if (this.taskCapture) {
       for (const event of events) {

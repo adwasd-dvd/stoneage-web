@@ -75,7 +75,7 @@ export interface C2STurn { t: "Turn"; dir: number; }
 export interface C2STalk { t: "Talk"; id: number; }
 export interface C2SChat { t: "Chat"; channel: string; text: string; color: number; area: number; }
 export interface C2SReturnHome { t: "ReturnHome"; }
-export interface C2SBattleCommand { t: "BattleCommand"; kind: string; target: number; item: number; timedGuard?: string; }
+export interface C2SBattleCommand { t: "BattleCommand"; kind: string; target: number; item: number; timedGuard?: string; swapGuard?: string; }
 export interface C2SBattlePetCommand { t: "BattlePetCommand"; skill: number; target: number; }
 export interface C2SPetState { t: "PetState"; slot: number; state: string; }
 export interface C2SPetRename { t: "PetRename"; slot: number; name: string; }
@@ -167,7 +167,7 @@ export interface S2CShopWindow { t: "ShopWindow"; id: number; seq: number; mode:
 export interface S2CChatMsg { t: "ChatMsg"; channel: string; fromId: number; from: string; text: string; color: number; }
 export interface S2CPong { t: "Pong"; seq: number; serverTime: number; }
 export interface S2CStayEncounterState { t: "StayEncounterState"; active: boolean; }
-export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; battleMode: number; professionSkills?: ProfessionBattleSkill[]; wild: boolean; assistEscape: boolean; assistTraining: boolean; assistCapture: string; stayEncounter?: boolean; assistTravel?: boolean; noEscape?: boolean; assistGuard?: boolean; timedExpGuard?: string; timedWaterGuard?: string; }
+export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; battleMode: number; professionSkills?: ProfessionBattleSkill[]; wild: boolean; assistEscape: boolean; assistTraining: boolean; assistCapture: string; stayEncounter?: boolean; assistTravel?: boolean; noEscape?: boolean; assistGuard?: boolean; timedExpGuard?: string; timedWaterGuard?: string; assistSwap?: boolean; }
 export interface S2CBattleTurn { t: "BattleTurn"; turn: number; events: BattleEvent[]; self?: BattleSelfState; }
 export interface S2CBattleEnd { t: "BattleEnd"; result: string; exp: number; levelUp: number; level: number; items: string[]; pets: PetResult[]; seq: number; }
 export interface S2CPets { t: "Pets"; battle: number; ride: number; pets: PetInfo[]; }

@@ -209,7 +209,7 @@ func TestTimedBattleItems(t *testing.T) {
 	})
 	use := func(slot int, guard string, change func(*entity), ok bool) {
 		t.Helper()
-		w.CheckedBattleCommand(id, "item", 0, slot, guard)
+		w.CheckedBattleCommand(id, proto.BattleCommand{Kind: "item", Item: slot, TimedGuard: guard})
 		if change != nil {
 			w.Do(func() { change(w.players[id]) })
 		}

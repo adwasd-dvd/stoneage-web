@@ -376,6 +376,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	captureTemplate := 0
 	if msg.Wild {
 		msg.TimedExpGuard, msg.TimedWaterGuard = w.timedBattleItems(m)
+		msg.AssistSwap = m.canRequestBattleSwap()
 		msg.NoEscape = slices.Contains(w.Rules.NoEscapeFloors, m.floor)
 		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
@@ -663,10 +664,11 @@ func (w *World) timedBattleItemValid(e *entity, slot, target int, guard string) 
 // BattleCommand 收下玩家这回合的指令，人和宠物的指令都到了（或宠物不在场）就结算。kind 为 item 时 item 是道具栏的格位。
 // 玩家倒下时只等宠物的指令（原客户端倒下后直接跳到宠物的指令选单）。
 func (w *World) BattleCommand(charID int, kind string, target, item int) {
-	w.CheckedBattleCommand(charID, kind, target, item, "")
+	w.CheckedBattleCommand(charID, proto.BattleCommand{Kind: kind, Target: target, Item: item})
 }
 
-func (w *World) CheckedBattleCommand(charID int, kind string, target, item int, timedGuard string) {
+func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
+	kind, target, item, timedGuard := msg.Kind, msg.Target, msg.Item, msg.TimedGuard
 	w.Do(func() {
 		e := w.players[charID]
 		if e != nil && e.watch != nil { // 观战者只有"离开"
@@ -745,10 +747,21 @@ func (w *World) CheckedBattleCommand(charID int, kind string, target, item int, 
 				}
 			}
 		case battle.PetSwap:
-			// lssproto_B 的 "S|n"：-1 收回，其余叫出第 n 格（骑着的不行，原版改为收回）；倒下的叫不出来（BATTLE_PetDefaultEntry）
+			// A stale STW selection must never become a plain recall.
+			if msg.SwapGuard != "" {
+				if !e.validBattleSwap(item, msg.SwapGuard) {
+					c = battle.Command{Kind: battle.None}
+					break
+				}
+				c.SwapGuard = msg.SwapGuard
+			} else if item != -1 && e.standbyBattlePet(item) == nil {
+				// Only -1 is an explicit recall.
+				c = battle.Command{Kind: battle.None}
+				break
+			}
 			c.Target = -1
 			e.fight.swapTo = -1
-			if item >= 0 && item < PetSlots && item != e.pets.Ride && e.pets.Pets[item] != nil && e.pets.Pets[item].Egg == nil {
+			if item >= 0 {
 				e.fight.swapTo = item
 				if e.pets.Pets[item].HP > 0 {
 					c.Swap = w.petFighter(e, item, e.fight.slot+5)
@@ -881,6 +894,9 @@ func (w *World) resolveTurn(room *battleRoom) {
 		}
 		if ft.cmd != nil {
 			cmds[ft.slot] = *ft.cmd
+			if ft.cmd.SwapGuard != "" && !m.validBattleSwap(ft.swapTo, ft.cmd.SwapGuard) {
+				cmds[ft.slot] = battle.Command{Kind: battle.None}
+			}
 		}
 		if ft.petCmd != nil {
 			cmds[ft.slot+5] = *ft.petCmd

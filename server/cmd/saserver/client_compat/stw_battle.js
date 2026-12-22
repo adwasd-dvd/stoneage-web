@@ -138,6 +138,17 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   }
   function chooseHuman() {
     if (human.hp <= 0 || timedItem() || retreat()) return;
+    // #189-1017. Only the submitter consumes the request, never a preview.
+    const swap = c.assist?.swap;
+    if (swap) {
+      const reason = swap.reason || (hunting ? "抓宠中保留原战宠" : "");
+      if (!reason) {
+        out.swap = swap.request;
+        return send("pet", -1, "换战宠 · " + out.swap.name, out.swap.slot);
+      }
+      out.skippedSwap = { request: swap.request, reason };
+      reasons.push(reason);
+    }
     // Keep an existing capture task's target safe even if a preset opens with an attack.
     if (!capture && !quarry && c.first && fixed("first")) return;
     if (mp(p.mp) || remedy(true) || restore(true) || remedy(false) || restore(false)) return;
@@ -162,7 +173,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return false;
   }
   function choosePet() {
-    if (!livePet || out.kind === "escape") return;
+    if (!livePet || out.kind === "escape" || out.kind === "pet") return;
     if ([602, 573].includes(p.petHeal)) {
       const sk = skill(p.petHeal);
       const target = healing("petHeal");

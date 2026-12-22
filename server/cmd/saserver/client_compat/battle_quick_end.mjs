@@ -111,3 +111,47 @@ for (const quick of [true, false]) {
   assert.deepEqual(sent, [{ t: "BattleCommand", kind: "item", item: 9, target: 0, timedGuard: "fruit" }]);
   assert.match(assist.timedSummary(), /等待回合/);
 }
+
+const swapSender = main.match(/swapOnce: (request => \{[\s\S]*?\n        \}),/);
+assert.ok(swapSender, "guarded swap host binding");
+for (const quick of [true, false]) {
+  const pets = { battle: 1, ride: 2, pets: [{ slot: 0, state: "standby", name: "乌力", hp: 40, feedGuard: "first" }] };
+  const assist = new FieldAssist(null, { state: () => ({}), details: () => ({ pets }) });
+  assist.key = "甲";
+  const { stwDefaults } = await import(new URL("./assist.js", battleURL));
+  assist.policy.stw = { ...stwDefaults(), enabled: true };
+  const start = { wild: true, assistSwap: true };
+  assist.battleStarted(start, quick);
+  assist.swapRequest = { slot: 0, name: "乌力", guard: "first" };
+  const sent = [];
+  const app = { net: { send: msg => sent.push({ ...msg }) } };
+  const screen = quickScreen(noop, noop);
+  screen.quick = quick;
+  Object.assign(screen.host, {
+    place: () => [1000, 2, 3], assistOptions: () => assist.battleOptions(start),
+    swapOnce: runInNewContext(swapSender[1], { app, assist }),
+    send: (...args) => sent.push(args),
+  });
+  screen.sent = false;
+  screen.petCount = () => 0;
+  const petCommands = [];
+  screen.host.sendPet = (...args) => petCommands.push(args);
+  screen.petSent = false;
+  screen.myPet = () => ({ info: { name: "旧宠", atk: 20, loyalty: 100, skills: [{ id: 1, slot: 0, name: "普攻", target: 1 }] } });
+  screen.fighters.set(5, { ...screen.fighters.get(0), f: fighter(5) });
+  screen.autoCommand();
+  assert.deepEqual(petCommands, [[-1, -1]]);
+  assert.deepEqual(sent, [{ t: "BattleCommand", kind: "pet", target: -1, item: 0, swapGuard: "first" }]);
+  assert.equal(assist.swapRequest, null);
+  assert.match(assist.swapStatus, /等待回合/);
+  pets.battle = 0;
+  pets.pets[0].state = "battle";
+  assist.battleTurn([{ kind: "petout", target: 5 }], 0);
+  assert.match(assist.swapStatus, /已出战/);
+  screen.sent = false;
+  screen.petSent = false;
+  screen.host.auto = () => false;
+  screen.submitPet(-1);
+  assert.deepEqual(petCommands, [[-1, -1], [-1, -1]]);
+  assert.deepEqual(sent[1], ["pet", -1, -1], "manual recall still uses the original command");
+}

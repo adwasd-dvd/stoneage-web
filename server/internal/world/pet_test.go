@@ -153,6 +153,7 @@ func TestPlayerPetAntBurialBattleCommand(t *testing.T) {
 	w.Do(func() {
 		a, d := w.players[casterID], w.players[targetID]
 		a.pets.Battle, d.pets.Battle = casterPet, targetPet
+		d.pets.Standby = 1<<spare | 1<<targetPet
 		a.pets.Pets[casterPet].Skills[0] = 639
 		a.pets.Pets[casterPet].VariableAI, d.pets.Pets[targetPet].VariableAI = 10000, 10000
 		a.pets.Pets[casterPet].setItem(data.PetSlotClaw, &Item{ID: claw.ID, Dur: 1})

@@ -6076,3 +6076,39 @@ test("STW invalid fixed actions use smart commands and report the reason without
   assert.equal(a.tacticNotice.textContent, "");
   assert.deepEqual(a.quickHistory, []);
 });
+
+test("STW 189-1017 queues one exact standby, cancels it and clears it on battle end or logout", t => {
+  const { assist: a, commands } = journeyPanel(t);
+  const pet = { slot: 0, state: "standby", name: "乌力", hp: 40, level: 5, feedGuard: "first" };
+  const pets = { ride: 2, battle: 1, pets: [pet, { ...pet, slot: 1 }, { ...pet, slot: 2 },
+    { ...pet, slot: 3, hp: 0 }, { ...pet, slot: 4, egg: {} }] };
+  a.key = "甲";
+  a.host.details = () => ({ pets });
+  a.policy.stw = { enabled: true };
+  a.togglePanel(true);
+  a.selectPage("report");
+  assert.equal(a.swapSelect.children.length, 2);
+  assert.equal(a.swapButton.disabled, true);
+  a.swapSelect.value = "first";
+  a.swapSelect.onchange();
+  a.swapButton.onclick();
+  assert.deepEqual(a.swapRequest, { name: "乌力", guard: "first", slot: 0 });
+  a.swapButton.onclick();
+  assert.equal(a.swapRequest, null);
+  a.swapButton.onclick();
+  a.battleStarted({ wild: true, assistSwap: true }, false);
+  a.reportBattleEnd(null);
+  assert.equal(a.swapRequest, null);
+  a.swapButton.onclick();
+  a.battleStarted({ wild: true, assistSwap: false }, false);
+  assert.match(a.swapStatus, /锁定阵容/);
+  assert.equal(a.swapRequest, null);
+  a.reportBattleEnd(null);
+  a.swapButton.onclick();
+  assert.ok(a.swapRequest);
+  a.character("乙");
+  assert.equal(a.swapRequest, null);
+  assert.equal(a.swapSelect.value, "");
+  assert.equal(a.swapStatus, "");
+  assert.deepEqual(commands, []);
+});
