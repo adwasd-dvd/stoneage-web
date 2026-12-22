@@ -523,3 +523,13 @@
 @media (pointer: coarse) {
   .sa-assist .sa-assist-panel button:not(.sa-assist-pet-state), .sa-stw-body .sa-assist-check { min-height: 32px; }
 }
+
+.sa-assist-settings .sa-stw-tactic { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); min-width: 0; }
+.sa-stw-tactic label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 3px; }
+.sa-stw-tactic select { width: 100%; }
+.sa-stw-tactic output { grid-column: 1; align-self: center; }
+.sa-stw-tactic .sa-assist-checks { grid-column: 2; justify-content: end; gap: 3px; }
+@media (max-width: 400px) {
+  .sa-assist-settings .sa-stw-tactic { grid-template-columns: minmax(0, 1fr); }
+  .sa-stw-tactic .sa-assist-checks { grid-column: 1; }
+}
