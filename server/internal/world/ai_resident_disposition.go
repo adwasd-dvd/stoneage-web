@@ -9,9 +9,10 @@ import (
 // A quote lives only for the current decision. In particular, neither a
 // walk to a counter nor an old stall listing reserves an inventory slot.
 type residentDispositionStep struct {
-	offer residentShopOffer
-	door  aiWaypoint
-	peer  *entity
+	offer    residentShopOffer
+	door     aiWaypoint
+	peer     *entity
+	sidestep bool
 }
 
 func (w *World) residentDispositionAvailable(e *entity, target int) bool {
@@ -27,6 +28,11 @@ func (w *World) stepResidentDisposition(e *entity, target int) bool {
 	offer := step.offer
 	if step.peer != nil {
 		return w.giveResidentSpare(e, step.peer, offer.slot)
+	}
+	if step.sidestep {
+		x, y := e.x, e.y
+		w.walkAIResident(e, step.door)
+		return e.x != x || e.y != y
 	}
 	if offer.shop == nil {
 		return w.recordResidentJunkDrop(e, []int{offer.slot}, "丢掉商店不收的多余%s，腾空背包")
@@ -44,7 +50,7 @@ func (w *World) stepResidentDisposition(e *entity, target int) bool {
 }
 
 func dispositionReady(e *entity) bool {
-	if !isResident(e) || e.aiActor.owner != nil || e.busy() || e.party != nil || e.follow != nil ||
+	if e == nil || !isResident(e) || e.aiActor.owner != nil || e.busy() || e.party != nil || e.follow != nil ||
 		e.window != nil || e.bus != nil || e.assistOffer != nil || e.assistTask != nil || e.char.HP == 0 || e.char.HP < -1 {
 		return false
 	}
@@ -79,6 +85,7 @@ func (w *World) planResidentDisposition(e *entity, target int) (residentDisposit
 		}
 	}
 	drop := -1
+	reachable := make(map[*entity]bool)
 	doors := [...]aiWaypoint{c.enterMarket[r.doorOffset], c.enterGearShop, c.enterAccessoryShop}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		it := e.inv[slot]
@@ -145,6 +152,20 @@ func (w *World) planResidentDisposition(e *entity, target int) (residentDisposit
 				price*it.count() <= step.offer.total {
 				continue
 			}
+			canReach, checked := reachable[shop]
+			if !checked {
+				inside, ok := e, true
+				if village {
+					inside, ok = w.gateArrival(e, door, shop.floor)
+					walking := door == r.destination && len(r.path) > 0 && e.floor == r.pathFloor && e.x == r.pathX && e.y == r.pathY
+					ok = ok && (walking || door.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, door, 0)) > 0)
+				}
+				canReach = ok && w.residentScriptStartDistance(inside, residentCounter(shop)) >= 0
+				reachable[shop] = canReach
+			}
+			if !canReach {
+				continue
+			}
 			step = residentDispositionStep{offer: residentShopOffer{shop: shop, slot: slot, count: it.count(), total: price * it.count()}, door: door}
 		}
 		if village && !quoted && !gear && d.Cost < residentFieldKeepValue && d.UseFunc == "" &&
@@ -153,22 +174,33 @@ func (w *World) planResidentDisposition(e *entity, target int) (residentDisposit
 			drop = slot
 		}
 	}
-	if step.offer.shop != nil {
-		inside := e
-		if village {
-			var ok bool
-			inside, ok = w.gateArrival(e, step.door, step.offer.shop.floor)
-			if !ok || !step.door.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, step.door, 0)) == 0 {
-				return residentDispositionStep{}, false
+	if step.offer.shop != nil || drop < 0 {
+		return step, step.offer.shop != nil
+	}
+	step.offer.slot = drop
+	if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+		return step, true
+	}
+
+	// Native drops release one unit at a time. Move one legal step to
+	// the most open side, then check both the inventory and ground anew.
+	best := 0
+	for _, delta := range MOVE {
+		x, y := e.x+delta[0], e.y+delta[1]
+		if !w.residentCanStep(e, x, y) {
+			continue
+		}
+		free := 0
+		for _, side := range MOVE {
+			if w.tileFree(e.floor, x+side[0], y+side[1], "item", "gold") {
+				free++
 			}
 		}
-		return step, w.residentScriptStartDistance(inside, residentCounter(step.offer.shop)) >= 0
+		if free > best {
+			step.sidestep, step.door, best = true, aiWaypoint{x: x, y: y}, free
+		}
 	}
-	if drop >= 0 {
-		_, _, ok := w.dropTile(e, false, "item", "gold")
-		return residentDispositionStep{offer: residentShopOffer{slot: drop}}, ok
-	}
-	return step, false
+	return step, step.sidestep
 }
 
 // The existing gift settlement persists both inventories together. Unlike
