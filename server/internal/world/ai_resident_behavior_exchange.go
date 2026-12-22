@@ -739,6 +739,15 @@ func (w *World) checkResidentSpendOffer(e *entity, offer *residentExchangeOffer,
 		}
 		return spendBlockNone, passed + 4, ""
 	}
+	if w.residentLedgerMode() == residentLedgerOn {
+		room := w.residentIntakeRoom(e)
+		if room.pets <= residentPetBufferSlots {
+			return spendBlockPetsFull, passed, "行为分换宠后须预留两个宠位"
+		}
+		if offer.box != nil && room.bag <= residentBagBufferSlots {
+			return spendBlockBagFull, passed + 1, "兑换宠物盒后须预留十六格背包"
+		}
+	}
 	switch {
 	case e.pets.free() < 0 && w.residentSpendRoomSlot(e) < 0:
 		return spendBlockPetsFull, passed, "宠物栏已满"
@@ -1037,7 +1046,9 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 // commitResidentExchange checks the offer again and exchanges it. A refusal
 // at this point counts as blocked in the funnel.
 func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
-	if offer.kind == "pet" && w.mmPendingStone(e) {
+	// Recheck before queueing a paid storage walk, including asynchronous
+	// choices made when the roster still had room.
+	if offer.kind == "pet" && (w.mmPendingStone(e) || w.residentLedgerMode() == residentLedgerOn && w.residentIntakeRoom(e).pets <= residentPetBufferSlots) {
 		w.aiActors.spendFunnel.CommitBlocked++
 		return false
 	}
@@ -1225,6 +1236,9 @@ func (w *World) stepResidentSpendRoom(e *entity) bool {
 		w.recordAIProfile(e.aiActor, "行为分兑换", "放弃腾位置兑换："+why)
 		w.saveAIActor(e)
 		return false
+	}
+	if w.residentLedgerMode() == residentLedgerOn && e.pets.free() < 0 {
+		return drop("保留两个宠位，不为可选兑换额外寄放")
 	}
 	if e.floor == c.villageFloor && w.mmPendingStone(e) {
 		return drop("先处理带回的 MM 灵石")

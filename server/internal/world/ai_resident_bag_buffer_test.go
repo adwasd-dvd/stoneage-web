@@ -274,3 +274,77 @@ func TestResidentBagBufferOptionalBox(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestResidentPetBufferExchange(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		free, bag int
+		box, want bool
+	}{
+		{"full", 0, 17, false, false}, {"two", 2, 17, false, false}, {"direct", 3, 17, false, true}, {"box", 3, 17, true, true}, {"no bag", 3, 16, true, false}, {"box pet", 2, 17, true, false}, {"queued", 0, 17, false, false}, {"late", 2, 17, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, p, e, now := residentExchangeFixture(t)
+			w.Do(func() {
+				w.aiActors.workLedger = residentLedgerOn
+				r := p.resident
+				r.training.points = 2000
+				e.char.Gold = 5000
+				e.pets = petBufferRoster(w, e)
+				fillDispositionBag(e, tc.bag)
+				id := 55
+				if tc.box {
+					id = 933
+				}
+				offer := residentOffer(w, "pet", id)
+				if offer == nil {
+					t.Error("missing exchange")
+					return
+				}
+				if tc.name == "late" {
+					old := e.pets.Pets
+					for i := 2; i < PetSlots; i++ {
+						e.pets.Pets[i] = nil
+					}
+					if why := w.residentSpendBlock(e, offer, 2000); why != "" {
+						t.Error(why)
+					}
+					e.pets.Pets = old
+				}
+				for i := PetSlots - tc.free; i < PetSlots; i++ {
+					e.pets.Pets[i] = nil
+				}
+				before := r.netPoints()
+				if tc.name == "queued" {
+					r.spendRoom = &residentSpendRoom{offer: offer, until: now.Add(time.Minute)}
+					if w.stepResidentSpendRoom(e) || r.spendRoom != nil || e.char.Gold != 5000 || len(e.pets.Pool) != 0 || r.netPoints() != before {
+						t.Error("optional exchange paid for storage")
+					}
+					return
+				}
+				if (w.residentSpendBlock(e, offer, 2000) == "") != tc.want {
+					t.Error("selection ignores reserve")
+				}
+				got := w.commitResidentExchange(e, offer, "test", "test", "")
+				if got != tc.want || r.spendRoom != nil || e.char.Gold != 5000 || len(e.pets.Pool) != 0 {
+					t.Error("exchange evicted a pet or violated reserve")
+				}
+				cost, bag, free := 0, tc.bag, tc.free
+				if tc.want {
+					cost = offer.price
+					if tc.box {
+						bag--
+					} else {
+						free--
+					}
+				}
+				if r.netPoints() != before-float64(cost) || w.freeBagSlots(e) != bag || e.pets.freeCount() != free {
+					t.Errorf("bad settlement points=%v bag=%d free=%d", r.netPoints(), w.freeBagSlots(e), e.pets.freeCount())
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
+}
