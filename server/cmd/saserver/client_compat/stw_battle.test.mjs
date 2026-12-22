@@ -194,3 +194,53 @@ test("STW retreat never enables autoplay, overrides protected encounters or aban
   a.serverTask.state = "paused";
   assert.notEqual(choose({ assistTravel: true }), "escape");
 });
+
+test("STW #131 timed items precede retreat, use independent clocks and require a confirmed turn", async () => {
+  const { FieldAssist } = await load("assist");
+  const wild = { wild: true, timedExpGuard: "bean", timedWaterGuard: "herb" };
+  const inv = [{ ...item(12, "豆子"), guard: "bean" }, { ...item(9, "鱼鳃草"), guard: "herb", pile: 1 },
+    { ...item(10, "豆子"), guard: "bean" }];
+  for (const quick of [true, false]) {
+    const a = new FieldAssist(null, { state: () => ({}) });
+    a.key = "甲";
+    a.policy.stw = { ...stwDefaults(), enabled: true };
+    a.battleStarted(wild, quick);
+    const choose = (m = wild, bag = inv) => fight({ inv: bag, assist: { ...a.battleOptions(m), flee: true } });
+    assert.equal(choose().kind, "escape");
+    a.timedItems.exp.enabled = a.timedItems.water.enabled = true;
+    for (const block of [{ wild: false }, { pvp: true }, { watch: true }, { event: true }, { assistCapture: "抓宠" }]) {
+      assert.equal(choose({ ...wild, ...block }).kind, "escape");
+    }
+    a.serverTask = { state: "paused" };
+    assert.equal(choose().kind, "escape");
+    a.serverTask = null;
+    a.run = { mode: "train", paused: true };
+    assert.equal(choose().kind, "escape");
+    a.run = null;
+    assert.equal(choose({ wild: true }).kind, "escape");
+    assert.equal(choose(wild, [{ ...inv[0], slot: 24 }, { ...inv[1], pile: 2 }]).kind, "escape");
+    const cmd = choose();
+    assert.deepEqual([cmd.kind, cmd.target, cmd.item, cmd.pet[0]], ["item", 0, 10, 0]);
+    assert.equal(choose().item, 10, "preview does not start a timer");
+    const now = performance.now();
+    a.sentTimedItem(cmd.timed, now);
+    assert.match(a.timedSummary(), /等待回合/);
+    a.battleTurn([{ kind: "item", skill: "豆子", result: "hit" }], 0);
+    assert.match(a.timedSummary(), /豆子 · 已生效/);
+    assert.equal(choose().item, 9, "second action in the same fight can use the herb");
+    a.battleStarted(wild, !quick);
+    const water = choose();
+    assert.equal(water.item, 9);
+    a.sentTimedItem(water.timed, now + 100);
+    a.battleTurn([{ actor: 1, kind: "item", skill: "鱼鳃草", target: 1, result: "hit" },
+      { kind: "item", target: -1, skill: "鱼鳃草" }], 0);
+    assert.match(a.timedSummary(), /鱼鳃草 · 未确认/);
+    assert.equal(choose().kind, "escape");
+    assert.equal(a.timedOptions(wild, now + 3599999).exp, "");
+    assert.deepEqual(a.timedOptions(wild, now + 3600000), { exp: "bean", water: "" });
+    assert.equal(a.timedOptions(wild, now + 3600100).water, "herb");
+    a.character("乙");
+    assert.equal(a.timedSummary(), "");
+    assert.equal(choose().kind, "escape");
+  }
+});

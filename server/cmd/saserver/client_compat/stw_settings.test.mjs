@@ -169,3 +169,16 @@ test("STW 189: retreat filters are opt-in, separate from attack order, and canno
   change("指定逃跑名单", "丁");
   assert.deepEqual(rules.fleeNames, ["丙"]);
 });
+
+test("STW timed spending is opt-in for this character session and never stored with plans", t => {
+  const { assist, change, find } = setup(t);
+  assert.equal(find("131-1432").checked, false);
+  assert.equal(find("131-1515").checked, false);
+  change("131-1432", true);
+  assert.equal(assist.timedItems.exp.enabled, true);
+  assert.equal(assist.writes, 0);
+  assert.equal(assist.policy.stw.timedItems, undefined);
+  assist.key = "乙";
+  change("131-1515", true);
+  assert.equal(assist.timedItems.water.enabled, undefined);
+});

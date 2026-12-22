@@ -743,9 +743,10 @@ type ReturnHome struct {
 func (*ReturnHome) MsgType() string { return "ReturnHome" }
 
 type BattleCommand struct {
-	Kind   string `json:"kind,omitempty"`
-	Target int    `json:"target,omitempty"`
-	Item   int    `json:"item,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Target     int    `json:"target,omitempty"`
+	Item       int    `json:"item,omitempty"`
+	TimedGuard string `json:"timedGuard,omitempty"`
 }
 
 func (*BattleCommand) MsgType() string { return "BattleCommand" }
@@ -1488,6 +1489,8 @@ type BattleStart struct {
 	AssistTravel     bool                    `json:"assistTravel,omitempty"`
 	NoEscape         bool                    `json:"noEscape,omitempty"`
 	AssistGuard      bool                    `json:"assistGuard,omitempty"`
+	TimedExpGuard    string                  `json:"timedExpGuard,omitempty"`
+	TimedWaterGuard  string                  `json:"timedWaterGuard,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }

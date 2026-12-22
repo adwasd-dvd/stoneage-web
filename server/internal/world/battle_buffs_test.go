@@ -134,3 +134,138 @@ func TestBattleItemBuffs(t *testing.T) {
 		}
 	})
 }
+
+// Exercise the normal turn resolver, including changes between the two commands.
+func TestTimedBattleItems(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "timed", 60, 100)
+	id := int(c.ID)
+	enemy := petEnemy(t, g, 1)
+	ps := givePet(t, w, id, enemy, 30)
+	var fruit, herb string
+	var floor int
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Battle = ps
+		en := enemyFighter(w, enemy, 10, battle.EnemySlot(0))
+		en.HP, en.MaxHP, en.Tactics = 9999, 9999, "gu:1"
+		w.startBattleWith(e, []*battle.Fighter{en}, nil, func(string, []*entity) {})
+		floor = e.floor
+		e.floor = 8015
+		e.inv[9] = w.newItem(g.Items[1221]) // same use function, different family
+		e.inv[10] = w.newItem(g.Items[1721])
+		e.inv[11] = w.newItem(g.Items[20576])
+		e.inv[11].Pile = 2
+		e.inv[12] = w.newItem(g.Items[20577])
+		if x, y := w.timedBattleItems(e); x != "" || y != "" {
+			t.Error("non-wild encounter")
+		}
+		e.fight.room.practiceArea = &data.EncountArea{}
+		fruit, herb = e.inv[11].dropGuard(), e.inv[10].dropGuard()
+		e.water = 0
+		w.sendInventory(e)
+		w.sendBattleStart(e, 0, 0, 0)
+	})
+	var offered, bag bool
+	for _, m := range cl.take() {
+		if inv, ok := m.(*proto.Inventory); ok {
+			var gotFruit, gotHerb bool
+			for _, it := range inv.Items {
+				gotFruit = gotFruit || it.Slot == 11 && it.Guard == fruit && it.Pile == 2
+				gotHerb = gotHerb || it.Slot == 10 && it.Guard == herb && it.Pile == 1
+			}
+			bag = gotFruit && gotHerb
+		}
+		if start, ok := m.(*proto.BattleStart); ok && start.Wild {
+			offered = start.TimedExpGuard == fruit && start.TimedWaterGuard == herb
+		}
+	}
+	if !bag || !offered || fruit == "" || herb == "" {
+		t.Fatal("missing or wrong native choices")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if w.timedBattleItemValid(e, 11, 5, fruit) || w.timedBattleItemValid(e, 12, 0, fruit) {
+			t.Error("wrong target or replacement")
+		}
+		e.inv[24], e.inv[11], e.inv[12] = e.inv[11], nil, nil
+		if x, _ := w.timedBattleItems(e); x != "" {
+			t.Error("unrelated item or second page matched")
+		}
+		e.inv[11], e.inv[24] = e.inv[24], nil
+		it := e.inv[11]
+		for _, changed := range []Item{{ID: it.ID, Name: "自定义"}, {ID: it.ID, Merged: true}, {ID: it.ID, QuestReward: true}} {
+			e.inv[11] = &changed
+			if x, _ := w.timedBattleItems(e); x != "" {
+				t.Error("special item selected")
+			}
+		}
+		e.inv[11] = it
+		e.floor = 1000
+		if _, y := w.timedBattleItems(e); y != "" {
+			t.Error("breathing on land")
+		}
+		e.floor = 8015
+	})
+	use := func(slot int, guard string, change func(*entity), ok bool) {
+		t.Helper()
+		w.CheckedBattleCommand(id, "item", 0, slot, guard)
+		if change != nil {
+			w.Do(func() { change(w.players[id]) })
+		}
+		w.BattlePetCommand(id, -1, 0)
+		turn, found := find[*proto.BattleTurn](cl.take())
+		if !found {
+			t.Fatal("missing resolved turn")
+		}
+		hit := false
+		for _, ev := range turn.Events {
+			if ev.Actor == 0 && ev.Kind == "item" && ev.Target == 0 && ev.Result == "hit" {
+				hit = true
+			}
+		}
+		if hit != ok {
+			t.Errorf("slot %d hit %v want %v", slot, hit, ok)
+		}
+	}
+	use(11, "stale", nil, false)
+	use(11, fruit, func(e *entity) { e.inv[9], e.inv[11] = e.inv[11], e.inv[9] }, false)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[11] == nil || e.inv[9].count() != 2 || e.addExp.secs != 0 {
+			t.Error("spent replacement or stale item")
+		}
+		e.inv[9], e.inv[11] = e.inv[11], e.inv[9]
+	})
+	use(11, fruit, func(e *entity) { e.addExp = addExp{100, 1800} }, false)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[11].count() != 2 || e.addExp.power != 100 || e.addExp.secs != 1800 {
+			t.Error("overwrote an effect granted while waiting for pet")
+		}
+		e.addExp = addExp{}
+	})
+	use(11, fruit, nil, true)
+	use(10, herb, func(e *entity) { e.inv[10].Pile = 2 }, false)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[11].count() != 1 || e.addExp.secs <= 0 || e.water != 0 || e.inv[10].count() != 2 {
+			t.Error("wrong quantity or buff")
+		}
+		e.inv[10].Pile = 1
+	})
+	use(10, herb, nil, true)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[10] != nil || e.water != 60 {
+			t.Error("single herb not applied")
+		}
+		e.inv[10] = w.newItem(g.Items[1721])
+		if x, y := w.timedBattleItems(e); x != "" || y != "" {
+			t.Error("active effects must suppress both groups")
+		}
+		e.floor = floor
+		e.fight.room.practiceArea = nil
+		w.endBattle(e.fight.room, 0)
+	})
+}

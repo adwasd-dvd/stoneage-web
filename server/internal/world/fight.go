@@ -375,6 +375,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
 	captureTemplate := 0
 	if msg.Wild {
+		msg.TimedExpGuard, msg.TimedWaterGuard = w.timedBattleItems(m)
 		msg.NoEscape = slices.Contains(w.Rules.NoEscapeFloors, m.floor)
 		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
@@ -617,9 +618,55 @@ func (w *World) flownHome(e *entity) {
 	w.save(e)
 }
 
+// STW 1.13 #131-1432/1515. Offer the first eligible slot in each group
+// to its owner only. A guard is a snapshot, never permission to skip checks.
+func (w *World) timedBattleItems(e *entity) (exp, water string) {
+	if e.aiActor != nil || e.inv == nil || e.fight == nil || e.fight.room.practiceArea == nil ||
+		e.fight.room.pvp || e.fight.room.npc != nil {
+		return "", ""
+	}
+	for slot := data.EquipSlots; slot < data.EquipSlots+15; slot++ {
+		it := e.inv[slot]
+		if it == nil || it.QuestReward || it.Name != "" || it.Merged {
+			continue
+		}
+		def := w.itemDef(it)
+		if def == nil || def.Field == 2 || (e.char.Trans == 0 && e.char.Level < def.Level) {
+			continue
+		}
+		switch def.UseFunc {
+		case "ITEM_Addexp":
+			if exp == "" && e.addExp.secs <= 0 && (strings.Contains(def.Name, "智慧之果") ||
+				strings.Contains(def.Name, "聪明的豆子")) && argNum(def.Argument, "增", 0) > 0 && argNum(def.Argument, "分", 0) > 0 {
+				exp = it.dropGuard()
+			}
+		case "ITEM_WaterWordStatus":
+			// useWaterBreath removes the entire slot, and dropGuard omits pile.
+			if water == "" && e.water == 0 && waterFloors[e.floor] && it.count() == 1 &&
+				(def.Name == "鱼鳃草" || def.Name == "氧气草" || def.Name == "水肺草") && waterBreathMinutes(def) > 0 {
+				water = it.dropGuard()
+			}
+		}
+	}
+	return
+}
+
+func (w *World) timedBattleItemValid(e *entity, slot, target int, guard string) bool {
+	if guard == "" || slot < data.EquipSlots || slot >= data.EquipSlots+15 || e.inv == nil ||
+		e.inv[slot] == nil || target != e.fight.slot || e.inv[slot].dropGuard() != guard {
+		return false
+	}
+	exp, water := w.timedBattleItems(e)
+	return guard == exp || guard == water && e.inv[slot].count() == 1
+}
+
 // BattleCommand 收下玩家这回合的指令，人和宠物的指令都到了（或宠物不在场）就结算。kind 为 item 时 item 是道具栏的格位。
 // 玩家倒下时只等宠物的指令（原客户端倒下后直接跳到宠物的指令选单）。
 func (w *World) BattleCommand(charID int, kind string, target, item int) {
+	w.CheckedBattleCommand(charID, kind, target, item, "")
+}
+
+func (w *World) CheckedBattleCommand(charID int, kind string, target, item int, timedGuard string) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e != nil && e.watch != nil { // 观战者只有"离开"
@@ -660,6 +707,13 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 		case battle.Profession:
 			c = w.prepareProfessionCommand(e, item, target)
 		case battle.UseItem:
+			if timedGuard != "" {
+				if !w.timedBattleItemValid(e, item, target, timedGuard) {
+					c = battle.Command{Kind: battle.None}
+					break
+				}
+				c.TimedGuard = timedGuard
+			}
 			// lssproto_B 的 "I|格位|目标"：目标要合道具的种类（ITEM_isTargetValid）；地图专用的道具由客户端挡（原版服务端不查）
 			var def *data.ItemDef
 			if item >= data.EquipSlots && item < data.ItemSlots && e.inv[item] != nil {
@@ -989,6 +1043,11 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 			}
 			if x.Actor == ft.slot && x.Consume {
 				it := e.inv[ft.cmd.ItemSlot]
+				if ft.cmd.TimedGuard != "" && !w.timedBattleItemValid(e, ft.cmd.ItemSlot, x.Target, ft.cmd.TimedGuard) {
+					ev[i].Target, ev[i].Effect, ev[i].Result, ev[i].Consume = -1, 0, "", false
+					ev[i].HP, ev[i].Status = x.ActorHP, ft.b.F[ft.slot].Status()
+					break
+				}
 				if ft.cmd.ItemFunc == "ITEM_useEffectTohelos" {
 					// Recheck the actual slot when resolving the turn before removing an entire pile.
 					if it == nil || it.ID != ft.cmd.ItemID || x.Target != ft.slot || !w.useTohelos(e, ft.cmd.ItemSlot, w.game.Items[it.ID]) {
