@@ -136,6 +136,16 @@ func TestResidentLearnsCompleteNativeHekisei(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the Hekisei workflow was not saved")
 	}
+	// Find a reversible step before login. Once the player is on
+	// the start tile, the AI occupancy check would reject the player
+	// itself as an obstacle on every possible return step.
+	var nearby assistRoutePoint
+	w.Do(func() {
+		nearby = learnedRouteTestNeighbor(w, learned.Workflow[0].start(), learned.Workflow[0].Trace)
+	})
+	if nearby.Floor == 0 {
+		t.Fatal("the cave fixture needs an open square outside the first leg")
+	}
 	c := newChar(t, db, "learned-hekisei", start.Floor, start.X, start.Y)
 	client := &fakeClient{}
 	w.Enter(c, client)
@@ -215,9 +225,8 @@ func TestResidentLearnsCompleteNativeHekisei(t *testing.T) {
 			}
 			if !rejoined && (assistRoutePoint{e.floor, e.x, e.y}) == learned.Workflow[0].start() {
 				at := learned.Workflow[0].start()
-				nearby := learnedRouteTestNeighbor(w, at, learned.Workflow[0].Trace)
-				if nearby.Floor == 0 {
-					t.Error("the cave fixture needs an open square outside the first leg")
+				if !w.aiCanStep(at.Floor, at.X, at.Y, nearby.X, nearby.Y) {
+					t.Error("cannot leave the witnessed start for the alternate square")
 					break
 				}
 				for dir, offset := range MOVE {
@@ -228,6 +237,10 @@ func TestResidentLearnsCompleteNativeHekisei(t *testing.T) {
 				}
 				if (assistRoutePoint{e.floor, e.x, e.y}) != nearby {
 					t.Error("could not move aside from the witnessed start")
+					break
+				}
+				if !w.aiCanStep(at.Floor, nearby.X, nearby.Y, at.X, at.Y) {
+					t.Error("cannot walk back after vacating the start")
 					break
 				}
 				_, position, _, reason := w.currentLearnedWorkflowLeg(e, plan, learned.Workflow)

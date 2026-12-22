@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strings"
 
 	"sa/server/internal/activities"
 )
@@ -780,7 +781,7 @@ func (w *World) useDanaRation(e *entity, target, missing, cost int) bool {
 		return false
 	}
 	slot := w.residentRecoverySlotFor(e, true, false, missing)
-	if slot < 0 || slot == energy || residentReservesQuestItem(e, e.inv[slot].ID) || isEnergyRecovery(w.itemDef(e.inv[slot])) {
+	if slot < 0 || slot == energy || residentReservesQuestItem(e, e.inv[slot].ID) || strings.ContainsAny(w.itemDef(e.inv[slot]).Argument, "气全") {
 		return false
 	}
 	var pet *Pet

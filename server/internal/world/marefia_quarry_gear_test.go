@@ -253,7 +253,8 @@ func TestResidentDanaRation(t *testing.T) {
 		reject("spare dose")
 		e.inv[spare] = nil
 		before := e.char.MP
-		if !w.useDanaRation(e, 0, hp-e.char.HP, 10) || e.char.MP != before || e.char.HP != -1 && e.char.HP <= hp/2 || e.inv[dose] != nil || e.inv[energy] == nil {
+		// useRecoveryField stores a full health bar as -1.
+		if !w.useDanaRation(e, 0, hp-e.char.HP, 10) || e.char.MP != before || decisionHP(e.char.HP, hp) <= 50 || e.inv[dose] != nil || e.inv[energy] == nil {
 			t.Fatal("failed to preserve last energy dose", e.char.HP, hp, e.char.MP, before, e.inv[dose] != nil, e.inv[energy] != nil)
 		}
 		reject("no health dose")
