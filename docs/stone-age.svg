@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 400 96" width="1600" height="384" role="img" aria-labelledby="title desc" shape-rendering="crispEdges">
+  <title id="title">Stone Age</title>
+  <desc id="desc">落日下的海湾，两只长颈恐龙站在岸边，远处是岛屿与火山。</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#293457"/><stop offset=".36" stop-color="#a55774"/>
+      <stop offset=".68" stop-color="#ff8060"/><stop offset="1" stop-color="#ffd382"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#ffaa72"/><stop offset=".33" stop-color="#ba6570"/><stop offset="1" stop-color="#473d62"/>
+    </linearGradient>
+    <linearGradient id="ivory" x2="0" y2="1">
+      <stop stop-color="#fffce1"/><stop offset=".53" stop-color="#ffe6a4"/>
+      <stop offset=".53" stop-color="#ffcf79"/><stop offset="1" stop-color="#ffaf57"/>
+    </linearGradient>
+    <path id="star" d="M0 0h1v2h2v1H1v2H0V3h-2V2h2z"/>
+    <path id="bird" d="M0 0h3v1h2v1h1V1h2V0h3v1H9v1H7v2H4V2H2V1H0z"/>
+    <path id="palm" d="M0 0h6v-12H5v-10H3v-8H1v-6h-2v-5h-2v-3h5v2h4v2h3v2h2v3h2v4h1v-8h-2v-3h-2v-2H7v-2H2v-1h7v1h4v2h3v2h2v-4h-2v-2h-3v-2H9v-1H4v1H0v1h-2v-2h3v-2h4v-2h5v-1h-1v-1H2v1h-4v2h-2v3h-2v-3h-2v-2h-3v-2h-7v2h4v2h3v2h2v3h-4v-1h-8v2h-3v2h-2v3h3v-1h5v-2h7v1h-3v2h-3v2h-2v3h-1v7h2v-4h2v-2h2v-3h3v-2h2v5h-1v7h2v-4h2v-4h1v-3h1v5h2v6h2v8h1v10H0z"/>
+    <path id="sauropod" d="M0 0v-2h2v-10H0v-4h-2v-7h-1v-5h-2v-7h-3v1h-6v-1h-2v-4h2v-2h4v-2h7v1h3v3h1v6h1v4h2v4h2v2h3v-1h11v1h4v2h4v3h4v3h5v2h5v1h7v-1h7v-2h4v2h-2v2h-4v2H43v-1h-7v-1h-6v-1h-4v7h2v3h2v2h-7v-3h-2v-6h-2v7h2v2h-6v-2h1v-6H9v5h1v3H6v-3H5v-6H4v7h1v2z"/>
+    <path id="word" fill-rule="evenodd" d="
+      M1 0h6v2H2v2h4v1h1v4H6v1H0V8h5V6H1V5H0V1h1z
+      M8 0h7v2h-2.5v8h-2V2H8z
+      M17 0h5v1h1v8h-1v1h-5V9h-1V1h1z M18 2v6h3V2z
+      M24 0h2v2h1v2h1v1h1V0h2v10h-2V8h-1V7h-1V5h-1v5h-2z
+      M32 0h7v2h-5v2h4v2h-4v2h5v2h-7z
+      M45 0h5v1h1v9h-2V7h-3v3h-2V1h1z M46 2v3h3V2z
+      M53 0h6v2h-5v6h3V6h-1V4h3v5h-1v1h-5V9h-1V1h1z
+      M60 0h7v2h-5v2h4v2h-4v2h5v2h-7z"/>
+  </defs>
+
+  <path fill="url(#sky)" d="M0 0h400v72H0z"/>
+  <g fill="#ffe7ad">
+    <use xlink:href="#star" x="79" y="18"/><use xlink:href="#star" x="324" y="11"/>
+    <use xlink:href="#star" x="229" y="8"/><use xlink:href="#star" x="18" y="6"/>
+    <path d="M61 8h1v1h-1zM108 16h2v1h-2zM151 9h1v1h-1zM187 19h1v1h-1zM254 18h2v1h-2zM284 7h1v1h-1zM358 18h1v1h-1zM94 33h1v1h-1zM313 29h2v1h-2zM133 20h1v1h-1z"/>
+  </g>
+  <path fill="#ffb081" opacity=".43" d="M0 34h33v-3h14v-2h13v2h5v2h9v2H0zM58 38h30v1H58zM263 24h14v-2h16v2h7v1h-37zM330 27h24v-2h9v-2h24v3h13v3h-70zM214 60h22v-3h19v2h14v2h-55z"/>
+  <circle fill="#ffaf62" opacity=".38" cx="77" cy="58" r="22"/>
+  <circle fill="#ffec9f" cx="77" cy="58" r="17"/>
+  <path fill="#ffb064" d="M51 54h26v1H51zM80 59h20v1H80zM53 63h43v1H53zM56 67h41v2H56z"/>
+  <g fill="#543658"><use xlink:href="#bird" x="311" y="42"/><use xlink:href="#bird" x="324" y="36"/><use xlink:href="#bird" x="60" y="44"/></g>
+
+  <path fill="#b75862" d="M0 66h43v-4h12v3h8v2h11v2h16v-3h8v-3h6v-3h8v-2h5v2h6v4h10v3h13v-3h9v-2h5v-2h8v3h8v2h6v2h13v2h40v-3h12v-2h10v-2h11v2h21v-3h8v-3h6v-3h7v-3h5v-3h4v-2h8v2h3v3h3v2h5v4h6v2h6v3h14v2h46v10H0z"/>
+  <path fill="#694261" d="M0 55h23v-4h10v3h8v3h5v3h5v2h5v3h5v2h4v2h11v3H0zM93 72v-2h13v-2h11v-2h10v-2h10v1h5v2h8v2h12v2h15v2zM247 73v-2h14v-2h9v-2h14v-2h13v-3h9v-2h8v-3h6v-2h13v3h6v2h11v2h50v11z"/>
+  <path fill="url(#sea)" d="M0 72h400v24H0z"/>
+  <path fill="#ffdd95" d="M54 72h47v1H54zM63 74h31v1H63zM70 76h14v1H70zM55 78h18v1H55zM78 78h16v1H78zM68 81h18v1H68zM61 84h14v1H61zM78 86h5v1h-5zM143 76h26v1h-26zM188 74h31v1h-31zM227 78h17v1h-17zM272 74h12v1h-12z"/>
+  <path fill="#653657" d="M90 81h29v1H90zM118 84h20v1h-20zM156 80h41v1h-41zM203 84h23v1h-23zM231 82h27v1h-27zM255 76h34v1h-34zM142 89h22v1h-22zM55 89h47v1H55zM213 91h32v1h-32z"/>
+
+  <g fill="#32294c">
+    <use xlink:href="#palm" transform="translate(47 75) scale(-.52 .52)"/>
+    <use xlink:href="#palm" transform="translate(368 68) scale(.67)"/>
+    <path d="M0 62h26v4h12v3h12v4h9v2h6v1H0zM254 80v-2h10v-2h10v-3h17v-2h15v-2h7v-2h13v-1h23v-3h11v-3h15v-1h25v21z"/>
+  </g>
+  <g fill="#161d36">
+    <use xlink:href="#palm" transform="translate(17 83) scale(-1.32 1.32)"/>
+    <use xlink:href="#palm" transform="translate(395 74) scale(1.37)"/>
+    <use xlink:href="#sauropod" x="337" y="78"/>
+    <use xlink:href="#sauropod" transform="translate(306 82) scale(.49)"/>
+    <path d="M0 64h8v6h8v4h8v-2h4v3h7v2h5v3h7v2h8v2h9v3h8v2h14v2h19v2h27v2h59v1H0zM193 96v-2h22v-2h19v-2h12v-2h19v-3h14v-2h15v-2h18v-2h10v-2h34v-2h16v-3h11v-4h17v28z"/>
+    <path d="M20 79v-7h6v-6h2v6h2v-9h2v6h4v-3h4v2h-2v5h-4v7zM373 74v-7h-3v-5h3v2h3v3h2v-7h2v-3h2v10h4v-3h4v5h-4v6z"/>
+  </g>
+  <path fill="#ffb264" d="M331 37h2v1h-2zM302 62h1v1h-1zM323 41h7v1h-7zM338 52h2v3h-2zM340 55h3v1h-3z"/>
+  <g transform="translate(99.5 27) scale(3)">
+    <use xlink:href="#word" y="1.5" stroke="#1d1c39" stroke-width="2" fill="#1d1c39"/>
+    <use xlink:href="#word" stroke="#28203a" stroke-width="2" fill="#28203a"/>
+    <use xlink:href="#word" y=".85" fill="#a54a34"/>
+    <use xlink:href="#word" fill="url(#ivory)"/>
+  </g>
+</svg>

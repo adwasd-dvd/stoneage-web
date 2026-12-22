@@ -1,50 +1,118 @@
-# 石器时代 8.0 失落的世界 网页版
+![Stone Age · 落日海湾与长颈龙](docs/stone-age.svg)
 
-在浏览器里组队、抓宠、做任务。这个分支还加入了 **AI 居民**。他们有自己的角色、宠物和石币，会在村外遇敌、回村补给，也会把战斗进度存下来。基础行动由游戏规则驱动，无需接入模型。
+<a name="石器时代-80-失落的世界-网页版"></a>
+<h1 align="center">石器时代 8.0</h1>
 
-[试玩 AI 居民](#快速开始) · [使用任务辅助](#任务辅助) · [查看截图](#截图) · [阅读手册](docs/手册.md) · [参与开发](#开发流程)
+<p align="center">
+  <strong>失落的世界网页版 · STW 辅助 · AI 居民</strong>
+</p>
+<p align="center">
+  <strong><a href="https://stoneage.hpyio.com/">进入游戏</a></strong> ·
+  <a href="https://stoneage.hpyio.com/8802/">居民看板</a> ·
+  <a href="#快速开始">本地开服</a> ·
+  <a href="docs/手册.md">玩家手册</a>
+</p>
 
-| 萨姆吉尔村 | 组队战斗 |
-| --- | --- |
-| ![萨姆吉尔村的地图、人物和任务栏](docs/screenshots/field-hud.jpg) | ![队伍与宠物参加回合制战斗](docs/screenshots/battle-party.jpg) |
+还记得在萨姆吉尔村的金色图腾前集合吗？叫上队友，去野外抓一只心仪的一级宠。回合制战斗可以自己指挥，也能用内置的 [STW 风格辅助](#stw-风格辅助)安排人宠出招。回村逛摊时，摊主也许是刚跑完货运的 [AI 居民](#ai-居民)。
+
+[![萨姆吉尔村与右侧的 STW 回合规则面板](docs/screenshots/field-stw.png)](docs/screenshots/field-stw.png)
+
+*萨姆吉尔村与 STW 辅助同屏。场景取自游戏截图，辅助窗口由主线客户端离线渲染。*
 
 ## 快速开始
 
-**想体验居民，请从本仓库的 `ai-game` 分支启动。** 上游 v0.2.3 发布包可单独体验基础游戏，不含本分支的 AI 功能。这里介绍本地开发版，线上功能以实际部署的版本为准。
+**在线游玩**　打开[网页版](https://stoneage.hpyio.com/)，注册、选线、创建角色。也可以先去[居民看板](https://stoneage.hpyio.com/8802/)看谁在练级、谁在摆摊，或翻阅[游戏截图](#截图)。
 
-1. 完整检出 `ai-game`，准备 Go 1.27.1 或以上版本和 Node.js 22.13 或以上版本。
-2. 在仓库根目录用 Bash 运行 `bash run-ai-dev.sh`。首次启动会在 `.local/` 创建独立配置和存档。
-3. 打开 [本地游戏](http://127.0.0.1:8801/)，注册账号、选线、创建角色。默认开启 AI 玩家，初始常驻冒险者数量为 8。
+**本地开服**　`ai-game` 是[默认开发主线](#开发流程)，直接克隆即可。准备好 [Go 1.27.1+](https://go.dev/dl/)、[Node.js 22.13+](https://nodejs.org/) 和 Bash，无需 `npm install` 或模型密钥。
 
-已有 v0.2.3 资源或想使用当前检出的客户端时，请看[资源选择与启动说明](AI-DEVELOPMENT.md#启动开发服)。想了解居民如何选任务，可读[居民调用](AI-DEVELOPMENT.md#居民调用)。
+```bash
+git clone --depth 1 https://github.com/adwasd-dvd/stoneage-web.git
+cd stoneage-web
+STONEAGE_RELEASE_DIR=. bash run-ai-dev.sh
+```
+
+启动后打开 **[本地游戏](http://127.0.0.1:8801/)**，创建本地账号和角色。第一次进村，可以先按 `Ctrl+M` 看地图，再打开「辅助」找一条带路任务。
+
+开发服默认有 8 名常驻冒险者，配置与存档保存在 `.local/`。已有 v0.2.3 资源可参考[启动说明](AI-DEVELOPMENT.md#启动开发服)。
+
+以下介绍以主线源码为准，线上版本见[本仓库发布记录](https://github.com/adwasd-dvd/stoneage-web/releases)。上游 v0.2.3 发布包不含这里的 AI 居民和 STW 辅助。
+
+## STW 风格辅助
+
+网页版内置了仿照经典 STW 设计的辅助面板。在 **辅助设置 → 战斗** 中，选自动或快速战斗，再到 **STW 规则** 启用回合规则。喜欢手动出招时，切回手动战斗即可。
+
+| 玩法 | 可以这样设置 |
+| --- | --- |
+| **人宠配合** | 在「人物出招」和「战宠出招」分别设首回合与后续行动。打完看战况，核对这回合为什么用了这招。 |
+| **定向抓宠** | 在「STW 规则 → 野外抓宠」填入宠物全名，按优先级排列，设好等级、削弱比例和战宠动作，点「应用抓宠名单」。 |
+| **按地图换打法** | 在「方案」里保存配置，绑定当前地图，还可以限定敌人和战宠。普通野战开场匹配，战后恢复原设置。 |
+| **缺药就停** | 在「异常处理」里选择提醒或暂停，在「战外恢复」里分别设置人物、战宠和骑宠的补血线。 |
+
+[查看 STW 操作指南](docs/stw-suite.md) · [查看战斗操作](docs/手册.md#9-战斗)
+
+### 快速战斗
+
+切到「快速战斗」，在「显示」里勾选「快速战斗时显示战况」。地图留在屏幕上，回合、出招和双方体力随战斗更新。打开「战况」还能翻看本次登录的结算记录。
+
+[![快速战斗第二回合，地图上显示双方体力与战宠攻击，右侧为战况页](docs/screenshots/field-quick.png)](docs/screenshots/field-quick.png)
+
+*快速战况示例使用模拟的战斗数据。*
+
+<details>
+<summary>展开查看 STW 规则、抓宠和地图方案</summary>
+
+| STW 规则 | 野外抓宠 | 地图方案 |
+| :---: | :---: | :---: |
+| [![启用 STW 回合规则，设置出招条件](docs/screenshots/stw-rules.png)](docs/screenshots/stw-rules.png) | [![按宠物全名和等级配置抓宠名单](docs/screenshots/stw-capture.png)](docs/screenshots/stw-capture.png) | [![保存出招与规则，把方案绑定到当前地图](docs/screenshots/stw-profiles.png)](docs/screenshots/stw-profiles.png) |
+
+点击图片可查看大图。抓宠名单与地图绑定需在重新登录后确认。
+
+</details>
+
+## AI 居民
+
+村里的居民也会为下一趟冒险做准备。他们带着自己的宠物出门练级，回村治伤，缺路费时会想办法筹钱，背包满了会整理余货。等级、宠物和石币都会随角色保存。
+
+**想观察他们的一天？** 先到村里看看谁在摆摊，再去野外看他们带哪只宠物出战。走路、战斗和交易由游戏规则驱动。想让 NPC 自由交谈或让陪玩听懂队长的战术，可以另接模型。
+
+[居民如何选任务](AI-DEVELOPMENT.md#居民调用) · [AI 玩家与陪玩](AI-DEVELOPMENT.md#ai-玩家与陪玩) · [研究记录](#研究报告)
 
 ## 任务辅助
 
-在支持辅助面板的客户端中，打开右上角的 **辅助 → 脚本 → 选择现成脚本**。可以搜名称、地图、道具或产物。选中任务后，先看执行范围和所需物品。
+打开 **辅助 → 脚本 → 选择现成脚本**，按地图、道具或任务名搜索。勾选「显示未满足条件的脚本」可以查看还缺什么。
 
-| 想做什么 | 启动前看什么 |
-| --- | --- |
-| 走到 NPC 身边 | 选「带路」时，到站后按提示自行交谈或挑战。 |
-| 连做多段任务 | 核对当前阶段、队伍、背包和宠物空位，再确认羽毛、机票或石币的使用上限。 |
-| 从中断处继续 | 先查任务进度和已有道具。重新选择同一脚本时，服务端会根据当前任务阶段判断下一步。 |
+- **想自己过剧情**，选「带路」，到站后亲自交谈或挑战。
+- **想练一队新宠**，单人到渔村或村长家，在「练级」里为人物和每只目标宠物分别设定等级。想带骑宠和战宠一起练，可看[人宠同练](AI-DEVELOPMENT.md#人宠同练)。
+- **想接着做任务**，重新选择原脚本，按当前阶段继续。出发前核对背包与宠物空位，以及羽毛、机票和石币的使用上限。
 
 [真人操作与常用任务](AI-DEVELOPMENT.md#真人操作) · [脚本需要什么、消耗什么、得到什么](docs/脚本契约.md)
 
 ## 截图
 
-<details>
-<summary>展开查看登录、地图、战斗、捕宠、摆摊等游戏画面</summary>
+| 萨姆吉尔村 | 组队战斗 | 尼克斯水城 |
+| :---: | :---: | :---: |
+| [![萨姆吉尔村的图腾、储存点和小地图](docs/screenshots/field-hud.jpg)](docs/screenshots/field-hud.jpg) | [![两位冒险者带着玛恩摩洛斯迎战海盗队长](docs/screenshots/battle-party.jpg)](docs/screenshots/battle-party.jpg) | [![尼克斯水城的巨型荷叶和贝壳屋](docs/screenshots/field-nyx.jpg)](docs/screenshots/field-nyx.jpg) |
 
-| | |
-|---|---|
-| ![登录](docs/screenshots/login.jpg) 原版风格的登录画面 | ![萨姆吉尔](docs/screenshots/field-hud.jpg) 萨姆吉尔村：画面上方按钮、右上角楼层名与小地图、底部任务栏 |
-| ![尼克斯](docs/screenshots/field-nyx.jpg) 尼克斯水城 | ![加鲁卡](docs/screenshots/field-bridge.jpg) 加鲁卡的木桥（贴地物件画在角色下面） |
-| ![战斗](docs/screenshots/battle.jpg) 回合制战斗，敌人头上常显名字与等级 | ![攻击](docs/screenshots/battle-attack.jpg) 攻击演出：伤害数字、打中的星星 |
-| ![捕捉](docs/screenshots/battle-capture.jpg) 捕捉宠物 | ![组队战斗](docs/screenshots/battle-party.jpg) 组队战斗 |
-| ![宠物](docs/screenshots/pet-window.jpg) 宠物详细资料与扩展资料（含能不能骑） | ![任务](docs/screenshots/quest-window.jpg) 任务查询：可接任务与要找谁 |
-| ![战斗设定](docs/screenshots/battle-settings.jpg) 战斗设定（智能战斗、自动遇敌、补血时机） | ![巴士](docs/screenshots/bus.jpg) 萨伊那斯的长毛象巴士站 |
-| ![世界地图](docs/screenshots/world-map.jpg) 世界地图：看过的区域、去过的楼层、缩放与拖动 | ![聊天](docs/screenshots/chat.jpg) 头顶聊天气泡与聊天栏 |
-| ![摆摊](docs/screenshots/vendor-sign.jpg) 摆摊：头上的招牌与地上的货摊 | ![看摊位](docs/screenshots/vendor-stall.jpg) 面向店家看清单、勾选购买 |
+| 弗烈顿火城 · 花海与喷泉 | 萨伊那斯 · 长毛象巴士站 |
+| :---: | :---: |
+| ![弗烈顿火城的金色花田与喷泉](docs/screenshots/field-fredon.jpg) | ![长毛象巴士站](docs/screenshots/bus.jpg) |
+| **抓宠成功 · 玛恩摩洛斯** | **宠物资料 · 成长与骑乘条件** |
+| ![野外捕捉到玛恩摩洛斯](docs/screenshots/battle-capture.jpg) | ![玛恩摩洛斯的成长、忠诚和骑乘要求](docs/screenshots/pet-window.jpg) |
+
+<details>
+<summary>更多实机画面 · 登录、地图、战斗与集市</summary>
+
+| 登录画面 | 加鲁卡木桥 |
+| :---: | :---: |
+| ![登录画面](docs/screenshots/login.jpg) | ![加鲁卡木桥](docs/screenshots/field-bridge.jpg) |
+| **回合制战斗** | **攻击命中** |
+| ![敌人的名称和等级](docs/screenshots/battle.jpg) | ![攻击命中时的伤害数字](docs/screenshots/battle-attack.jpg) |
+| **任务查询** | **基础战斗设定** |
+| ![查询任务和目标 NPC](docs/screenshots/quest-window.jpg) | ![游戏原有战斗设定](docs/screenshots/battle-settings.jpg) |
+| **世界地图** | **村里聊天** |
+| ![缩放和浏览去过的楼层](docs/screenshots/world-map.jpg) | ![聊天气泡和聊天栏](docs/screenshots/chat.jpg) |
+| **挂招牌摆摊** | **挑选摊位商品** |
+| ![村长家里的摊位](docs/screenshots/vendor-sign.jpg) | ![选购摊位上的商品](docs/screenshots/vendor-stall.jpg) |
 
 </details>
 
@@ -52,10 +120,11 @@
 
 | 文档 | 内容 |
 |---|---|
-| [docs/手册.md](docs/手册.md) | 架设、`config.yaml` 设定、玩法、GM 指令 |
-| [AI-DEVELOPMENT.md](AI-DEVELOPMENT.md) | AI 开发服的启动、AI 玩家与陪玩、居民脚本、接入模型与自由交谈 |
-| [ops/dashboard/README.md](ops/dashboard/README.md) | 研究看板的运行、数据访问与测试 |
-| [AGENTS.md](AGENTS.md) | 开发与研究的协作规则（工单、分支、发布与重启、研究报告） |
+| [游戏手册](docs/手册.md) | 架设、`config.yaml` 设定、玩法、GM 指令 |
+| [STW 辅助指南](docs/stw-suite.md) | 出招顺序、抓宠名单、恢复与地图方案 |
+| [居民开发指南](AI-DEVELOPMENT.md) | AI 开发服的启动、AI 玩家与陪玩、居民脚本、接入模型与自由交谈 |
+| [看板指南](ops/dashboard/README.md) | 研究看板的运行、数据访问与测试 |
+| [协作规则](AGENTS.md) | 开发与研究的协作规则（工单、分支、发布与重启、研究报告） |
 
 <details>
 <summary>其他启动方式与配置说明</summary>
@@ -110,6 +179,7 @@ bin/saserver                                              # 设定在 config.yam
 
 ## 项目介绍
 
+- **STW 风格辅助** 内置在网页客户端里，可以设置人宠出招、战外恢复和抓宠名单，也可以为不同地图保存方案。见 [STW 辅助指南](docs/stw-suite.md)。
 - **客户端**：TypeScript + WebGL2，不依赖 npm 与任何框架。8 位图用调色板纹理查色，所以昼夜调色板切换和原版一样平滑；
   画面是 800×600（4:3），按浏览器窗口等比缩放，按屏幕的实际像素渲染（放大、缩小、高分屏都不糊）。
 - **服务端**：Go，单进程。每条线路是一个单协程的世界，WebSocket + JSON 协议（`proto/messages.json` 是唯一的定义，两端代码都由它生成）。
@@ -132,7 +202,7 @@ bin/saserver                                              # 设定在 config.yam
 
 1. **先有工单**：在 [Issues](https://github.com/adwasd-dvd/stoneage-web/issues) 找到或新开一个，写清证据、范围和验收条件，开发与测试过程中持续更新。
 2. **主题分支**：从最新的 `origin/ai-game` 开独立的 worktree，分支名 `issue-<编号>/<主题>`。
-3. **PR 指向 `ai-game`**，在说明里链接工单；叠在别的 PR 上时写明父 PR。改 `main` 要单独说明。
+3. **PR 指向默认主线 `ai-game`**，在说明里链接工单。叠在其他 PR 上时写明父 PR。`main` 仅保留为 [OpenGameSys/stoneage-web](https://github.com/OpenGameSys/stoneage-web) 的上游镜像。
 4. **标签**：`agent:claude` / `agent:codex` 表示谁认领；`needs-review:codex` / `needs-review:claude` 请另一方交叉评审；`needs-owner` 等所有者决定。
 5. **写明验证层级**：本地测试、隔离回放、候选二进制、已部署、实服验证要分开写。实服有真人在线时不重启。
 6. 提交前在 `server/` 下跑 `go vet ./...` 与 `go test ./...`，并运行 `bash scripts/check-secrets.sh`。
@@ -143,7 +213,7 @@ CI：指向 `ai-game` / `main` 的 PR 会跑密钥检查（`.github/workflows/ch
 
 ## 研究报告
 
-AI 居民的研究记录在工单里，只公开聚合数据：
+以下工单记录了 AI 居民的研究进展，仅公开汇总数据。
 
 | 工单 | 内容 |
 |---|---|
@@ -265,7 +335,7 @@ config.yaml      服务端设定（config.local.yaml 是本机覆盖，不进 gi
 - **自动遇敌**（战斗设定 → 基本）：在原地两格之间来回走引来敌人，配合自动战斗 / 快速战斗就能挂机练级；手动移动、换地图或耐久力太低时自动停止。
 - **旧存档自动换算**：v0.2.1 起经验改回原版的按级累计（以前错当成累计值），第一次开机会把人物与宠物的经验换算过来。
 - **角色位可调**：`config.yaml` 的 `maxChars` 超过 2 时，选人物画面可以翻页。
-- **快速战斗**（战斗设定 → 基本）：遇敌后不切到战斗画面，每回合照"战斗设定"马上下指令、不播动画，整场一瞬间打完，经验与战利品写在聊天栏。
+- **[快速战斗](#快速战斗)**（战斗设定 → 基本）遇敌时保留地图画面，按设置自动出招，可在辅助面板查看战况与结算。
 - **设定存在浏览器**：聊天 / 音效 / 滑鼠设定、自动战斗设定、战斗中记住的按钮、看过的地图格子与去过的楼层、邮件历史、宠物图鉴。
 - **一个进程跑多条线路**，账号和角色共用；家族资料所有线路共用（原版要另一台帐号服务器）。
 - **丢出的道具放在地上**：原版这台服务端缺了对应的 Lua 脚本，丢道具会直接消失，这里照它本来的设计放到地上可以捡回。
@@ -297,6 +367,8 @@ config.yaml      服务端设定（config.local.yaml 是本机覆盖，不进 gi
 - **其他**：合成经验（私服的评定能力用）；角色与建筑的遮挡是近似判断；战斗背景只有 20×20 的版本（原版 800×600 用 33×33）。
 
 ## Credits
+
+本项目基于 [OpenGameSys/stoneage-web](https://github.com/OpenGameSys/stoneage-web) 独立开发。感谢上游作者和参与复原的贡献者。
 
 - 《石器时代》（Stone Age）的美术、音乐、游戏数据与原始程序的版权属于原权利人。本仓库里的 `assets/` 与 `gamedata/` 取自原版客户端与服务端，
   只用于学习与研究，请勿用于商业用途。
