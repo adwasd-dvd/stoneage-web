@@ -268,12 +268,8 @@ func (w *World) startResidentSupply(e *entity, gearSelected, deferGear bool) boo
 	c := r.circuit
 	gearDue, energyDue := !deferGear && !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
 	// Let an accepted Phoenix trip compete before optional shopping eats its fare.
-	if gearDue && !gearSelected && e.floor == fishingVillage && e.eventNow(40) && !now.Before(r.intent.Until) && !now.Before(r.nextIntent) {
-		b := residentBid{Goal: "quest", Quest: "shinku-cave"}
-		_, storage := w.shinkuStock(e)
-		if !w.residentWorkBlocked(e, b) && (storage || w.shinkuDepartureReady(e, b) || w.shinkuSaleWindow(e, b) > 0) {
-			gearDue = false
-		}
+	if gearDue && !gearSelected && w.shinkuBeforeOptionalSpending(e) {
+		gearDue = false
 	}
 	// Keep the selected Phoenix trip's ticket budget out of optional gear.
 	if gearDue && !gearSelected && now.Before(r.intent.Until) && w.shinkuDepartureReady(e, residentSelectedBid(r.intent)) {
@@ -492,4 +488,16 @@ func (r *aiResident) compareBrothersBeforeGear(now time.Time) bool {
 		return residentSelectedBid(r.intent).Quest == "five-brothers"
 	}
 	return !now.Before(r.nextIntent)
+}
+
+// Give the existing ticket plan one normal scoring opportunity before
+// an optional errand can spend its fare or occupy its storage space.
+func (w *World) shinkuBeforeOptionalSpending(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	if e.floor != fishingVillage || !e.eventNow(40) || now.Before(r.intent.Until) || now.Before(r.nextIntent) {
+		return false
+	}
+	b := residentBid{Goal: "quest", Quest: "shinku-cave"}
+	_, storage := w.shinkuStock(e)
+	return !w.residentWorkBlocked(e, b) && (storage || w.shinkuDepartureReady(e, b) || w.shinkuSaleWindow(e, b) > 0)
 }

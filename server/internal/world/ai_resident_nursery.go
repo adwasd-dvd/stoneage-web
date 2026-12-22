@@ -50,14 +50,18 @@ func (w *World) residentWantsOrdinaryBaby(e *entity, temp int) bool {
 }
 
 // Directed hunts can still select a second candidate for a specific job.
-// A casual trial must leave two spare slots and cannot duplicate a species.
+// A casual trial reserves a slot, or two with active inventory management.
 func (w *World) residentOrdinaryProspect(e *entity, temp int, directed bool) bool {
 	if residentHumanDragon(temp) || e.char.Level < 12 {
 		return false
 	}
 	if !directed {
 		room := w.residentIntakeRoom(e)
-		if room.pets <= residentPetBufferSlots || !w.residentOptionalPetRoom(e, room) {
+		spare := 1
+		if w.residentLedgerMode() == residentLedgerOn {
+			spare = residentPetBufferSlots
+		}
+		if room.pets <= spare || !w.residentOptionalPetRoom(e, room) {
 			return false
 		}
 	}
