@@ -16,9 +16,24 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return true;
   };
   const inv = [...c.inv].sort((a, b) => a.slot - b.slot);
-  const items = inv.filter(i => i.slot >= 9 && i.slot <= 23 && i.field !== 2);
+  const items = inv.filter(i => Number.isInteger(i.slot) && i.slot >= 9 && i.slot <= 23 &&
+    i.field !== 2 && i.pile !== 0);
+  // STW #130 reads the displayed description, in bag order. Require the
+  // corresponding server effect as well (renamed items, event souvenirs).
+  const medicine = (i, kind) => {
+    if (i.battleRecovery !== kind || i.usable === false) return false;
+    const text = i.memo ?? "", name = i.name ?? "";
+    if (kind === "revive") return name.includes("复活药");
+    if (kind === "hp") return text.includes("耐久力") && !name.includes("阿布的水");
+    return name.includes("阿布的水") || text.includes("气力") && text.includes("回复");
+  };
   const spells = inv.filter(i => i.slot >= 0 && i.slot < 9 && i.magic && i.magicField !== 2);
   const canPay = i => i && canCastInBattle(human) && i.magicMp <= human.mp;
+  const healer = spells.find(i => i.magic === p.spirit && recoverySpells.has(i.magicFunc) &&
+    (!p.spiritSlot || i.slot + 1 === p.spiritSlot));
+  const unit = slot => slot === me ? "自己" : slot === pet ? "战宠" : fighter(slot)?.name || "位置 " + slot;
+  const supplies = (i, target, label) => send("item", target,
+    label + " · " + i.name + "（第 " + (i.slot - 8) + " 格）→ " + (target === side ? "我方全体" : unit(target)), i.slot);
   const healing = key => {
     const cfg = p.targets[key];
     const near = (info, hp, max) => info?.nextExp > 0 && info.nextExp >= info.exp &&
@@ -31,9 +46,9 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const mp = (limit, forSpell = false) => {
     if (!p.mpItem || !hasRoom || !(human.mp < limit)) return false;
     // STW #1097 cost-only second pass (40D4D9–40D545) matches two exact names.
-    const i = items.find(i => i.battleRecovery === "mp" && [0, 1, 2].includes(i.target % 100) &&
-      (!forSpell || i.name === "气力回复药" || i.name === "阿布的水"));
-    if (i) return send("item", i.target % 100 === 2 ? side : me, "补气 · " + i.name, i.slot);
+    const i = items.find(i => i.usable !== false && i.battleRecovery === "mp" && [0, 1, 2].includes(i.target % 100) &&
+      (forSpell ? i.name === "气力回复药" || i.name === "阿布的水" : medicine(i, "mp")));
+    if (i) return supplies(i, i.target % 100 === 2 ? side : me, forSpell ? "按耗气补药" : "补气");
     reasons.push("气力低于 " + limit + "，前 15 格没有可用补气药");
     return false;
   };
@@ -43,10 +58,10 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     const t = revive ? stwTarget(c, p.targets[key], -1) : healing(key);
     if (t < 0) return false;
     // Use the server's effect type to avoid spending non-recovery / quest items.
-    const i = items.find(i => revive ? i.battleRecovery === "revive" && i.target === 101 :
-      i.battleRecovery === "hp" && !i.name.includes("阿布的水") &&
+    const i = items.find(i => revive ? medicine(i, "revive") && i.target === 101 :
+      medicine(i, "hp") &&
         (i.target % 100 === 1 || i.target % 100 === 2 || i.target % 100 === 0 && t === me));
-    if (i) return send("item", i.target % 100 === 2 ? side : t, (revive ? "复活 · " : "补血 · ") + i.name, i.slot);
+    if (i) return supplies(i, i.target % 100 === 2 ? side : t, revive ? "复活" : "补血");
     reasons.push(revive ? "倒地目标无可用复活药" : "已到血线，无可用补血药");
     return false;
   };
@@ -55,8 +70,10 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!p[key] || !canCastInBattle(human)) return false;
     const t = revive ? stwTarget(c, p.targets[key], -1) : healing(key);
     if (t < 0) return false;
-    const i = revive ? spells.find(i => ["MAGIC_Ressurect", "MAGIC_ResAndDef"].includes(i.magicFunc)) :
-      spells.find(i => i.magic === p.spirit && recoverySpells.has(i.magicFunc));
+    // 40E491 visits the first five spirit records. A costly first match
+    // re-enters MP recovery once, without skipping to a cheaper spell.
+    const i = revive ? spells.slice(0, 5).find(i =>
+      ["MAGIC_Ressurect", "MAGIC_ResAndDef"].includes(i.magicFunc)) : healer;
     if (!canPay(i)) {
       if (i) reasons.push(i.magic + "气力不足");
       else if (revive || p.spirit) reasons.push(revive ? "未装备复活精灵" : "未装备指定补血精灵");
@@ -65,7 +82,10 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       return revive && i && replenish(i.magicMp);
     }
     const type = i.magicTarget;
-    if (type === 0 && t !== me || type === 6 && t === me || type === 7 && (t === me || t === pet)) return false;
+    if (type === 0 && t !== me || type === 6 && t === me || type === 7 && (t === me || t === pet)) {
+      reasons.push(i.magic + "不能用于" + unit(t));
+      return false;
+    }
     return send("magic", type === 2 ? side : type === 8 ? (t < 10 ? 20 : 21) : t, i.magic, i.slot);
   };
 
@@ -81,6 +101,8 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const enemies = [...c.fighters.values()].filter(x => !x.gone && x.hp > 0 && (x.slot < 10) !== (me < 10));
   const caught = c.assist?.caught;
   let quarry, otherEnemy;
+  const allies = () => [...c.fighters.values()].some(x => x.hp > 0 && !x.gone &&
+    (x.slot < 10) === (me < 10) && x.slot !== me && x.slot !== pet);
   if (hunt) {
     if (c.captureSpace && c.capturePlace && (c.assist.huntAttempts ?? 0) < 8) {
       // #133-1371/1103/1102. An injured pet is judged by its maximum
@@ -90,15 +112,13 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       const matches = x => (!hunt.level || x.level === hunt.level) &&
         (!hunt.minHP || x.maxHp > hunt.minHP) && (!locked || hunt.names.includes(x.name));
       const candidates = enemies.filter(x => !x.captureDenied && matches(x));
-      const rank = x => locked ? hunt.names.indexOf(x.name) : 0;
+      const rank = x => locked && !hunt.bySlot ? hunt.names.indexOf(x.name) : 0;
       quarry = candidates.sort((a, b) => rank(a) - rank(b) || a.slot - b.slot)[0];
       if (quarry && hunt.clearOthers) {
         // A ranged weapon can hit a whole row. A second attack or a
         // teammate killing our target can trigger BATTLE_TargetAdjust.
-        const allies = [...c.fighters.values()].some(x => x.hp > 0 && !x.gone &&
-          (x.slot < 10) === (me < 10) && x.slot !== me && x.slot !== pet);
         const safe = enemies.filter(x => !matches(x));
-        if (safe.length && (allies || human.ranged || human.status === 6)) {
+        if (safe.length && (allies() || human.ranged || human.status === 6)) {
           reasons.push("组队、远程或混乱时跳过清怪");
         } else if (safe.length) {
           const foes = new Map(safe.map(x => [x.slot, x]));
@@ -115,9 +135,40 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const mercy = (!hunt || hunt.pet === "mercy") && livePet && canCastInBattle(active) &&
     (!(capture?.taskID || hunt) || c.pet.loyalty >= 80) &&
     skills.find(i => i.func === "PETSKILL_ShowMercy");
-  const soften = quarry && mercy && quarry.hp > 1 && quarry.maxHp > 0 &&
-    (hunt ? hunt.player === "soften" && Math.floor(quarry.hp * 100 / quarry.maxHp) > hunt.hp :
-      capture && quarry.hp * 100 > quarry.maxHp * capture.hp);
+  // STW #133-1372 compares the actual HP ratio. 91/200 is above
+  // 45%, even though a whole-number progress display would say 45.
+  const above = quarry && quarry.hp > 1 && quarry.maxHp > 0 &&
+    quarry.hp * 100 > quarry.maxHp * (hunt?.hp ?? capture?.hp);
+  const soften = above && mercy && (!hunt || hunt.player === "soften");
+  const huntSkill = hunt?.pet === "skill" && skills.find(i => i.id === hunt.skill &&
+    [1,6,7].includes(i.target) && ["PETSKILL_NormalAttack","PETSKILL_StatusChange",
+      "PETSKILL_Weaken","PETSKILL_Nocast","PETSKILL_Barrier","PETSKILL_AttackMagic"].includes(i.func));
+  let petWeakening = false;
+  function weaken() {
+    if (!above || !hunt || hunt.player === "direct") return false;
+    if (soften) return send("guard", -1, "等待战宠削弱目标");
+    if (hunt.player === "soften" && hunt.pet !== "skill") return false;
+    // Extra attacks are explicit. Do not replace lost spells/skills with
+    // an unrequested hit, nor hit an adjacent quarry after retargeting.
+    if (allies() || human.ranged || human.status === 6 || active?.status === 6) {
+      reasons.push("组队、远程或混乱，跳过攻击削弱");
+      return false;
+    }
+    if (hunt.player === "attack") return send("attack", quarry.slot, "普攻削弱 · " + quarry.name);
+    if (hunt.player === "spirit") {
+      const i = spells.find(i => i.slot === hunt.spell?.slot && i.magic === hunt.spell.name &&
+        i.magicFunc === "MAGIC_AttMagic" && !i.magicDead && [1,9].includes(i.magicTarget));
+      if (canPay(i)) return send("magic", quarry.slot, i.magic + "削弱 · " + quarry.name, i.slot);
+      reasons.push("削弱精灵不可用或气力不足");
+    } else if (hunt.player === "soften" && hunt.pet === "skill") {
+      if (huntSkill && livePet && c.pet.loyalty >= 80 && !active.ranged && canCastInBattle(active)) {
+        petWeakening = true;
+        return send("guard", -1, "等待战宠使用" + huntSkill.name);
+      }
+      reasons.push("战宠无法执行指定削弱动作");
+    }
+    return false;
+  }
   const profession = name => c.professionSkills?.find(i => i.name === name);
   const gate = key => stwGate(c, p[key + "Count"], p[key + "Level"]);
   // Blood conversion, then absolute MP, then the selected skill(s). Do not
@@ -131,7 +182,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       reasons.push("嗜血成性不可用");
     }
     if (mp(absolute)) return true;
-    let limit = absolute;
+    let limit = 0;
     if (p.reserveMP === true && p.mpItem && canCastInBattle(human)) {
       for (const key of c.first ? ["first", "then"] : ["then"]) {
         if (!gate(key)) continue;
@@ -141,11 +192,10 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
         limit = Math.max(limit, cost ?? 0);
       }
       if (p.hpSpirit && p.spirit) {
-        const healer = spells.find(i => i.magic === p.spirit && recoverySpells.has(i.magicFunc));
         limit = Math.max(limit, healer?.magicMp ?? 0);
       }
     }
-    return limit > absolute && mp(limit, true);
+    return limit > 0 && mp(limit, true);
   }
 
   function special(key, name) {
@@ -221,9 +271,8 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   // Survivor checks use this turn's snapshot, the lock alone lasts all fight.
   function retreat() {
     if (c.noEscape) return false;
-    // #189 filters precede free #133 catches. Dedicated capture jobs and
-    // the client's old single-level catch setting retain their own policy.
-    const rule = !capture && !simple && c.assist?.stwRetreat;
+    // #189 filters precede both free catch modes. Dedicated jobs own their commands.
+    const rule = !capture && c.assist?.stwRetreat;
     const leave = reason => {
       if (reason) reasons.push(reason);
       return send("escape", -1, "撤退");
@@ -247,7 +296,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     return false;
   }
   function timedItem() {
-    if (capture || simple || !c.assist?.timed) return false;
+    if (capture || !c.assist?.timed) return false;
     for (const key of ["exp", "water"]) {
       const guard = c.assist.timed[key];
       if (!guard) continue;
@@ -283,7 +332,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       if (leaveHunt) return send("escape", -1, "撤退");
     }
     if (otherEnemy) return send("attack", otherEnemy.slot, "先清理其他野怪");
-    if (soften) return send("guard", -1, "等待战宠削弱目标");
+    if (weaken()) return;
     if (quarry) {
       if (hunt && hunt.pet === "mercy" && !mercy) reasons.push("手下留情不可用或战宠忠诚低于 80");
       return send("capture", quarry.slot, "抓宠 · " + quarry.name);
@@ -299,11 +348,19 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   }
   function petFixed(key) {
     const a = s[key];
-    if (!a || a.kind === "auto" || !stwGate(c, p[key + "Count"])) return false;
+    if (!a || a.kind === "auto") return false;
+    if (!stwGate(c, p[key + "Count"])) {
+      reasons.push((key === "petFirst" ? "战宠首动" : "战宠通常行动") + "活敌数不足");
+      return false;
+    }
     const sk = a.kind === "attack" ? skill(1) : a.kind === "guard" ? skill(2) : skills.find(i => i.name === a.name);
     const target = sk ? petTargetSlot(sk.target, a.target, me, pet, side, other, attack) : -1;
     if (target === me && human.hp <= 0) {
       reasons.push("战宠指定的主人已倒地");
+      return false;
+    }
+    if (sk && ![1, 2].includes(sk.id) && !canCastInBattle(active)) {
+      reasons.push("战宠当前无法使用" + sk.name);
       return false;
     }
     if (sk && use(sk, target)) return true;
@@ -325,6 +382,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (leaveHunt) return use(skill(2), pet);
     if (quarry) {
       if (hunt && hunt.pet === "skip") return;
+      if (petWeakening) return use(huntSkill, quarry.slot);
       if (otherEnemy && capture?.taskID && capture.taskID !== "quest:ranch-blue" &&
           out.kind === "attack" && use(skill(1), otherEnemy.slot)) return;
       if (mercy && (out.kind === "capture" || soften && out.kind === "guard")) return use(mercy, quarry.slot);
@@ -333,7 +391,8 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (c.first && petFixed("petFirst") || petFixed("petThen")) return;
     const base = skills.find(i => (i.slot ?? 0) === 0);
     // A missing heal must never implicitly sacrifice HP through slot zero.
-    if (base && base.id !== 573) use(base, petTargetSlot(base.target, "auto", me, pet, side, other, attack));
+    const fallback = canCastInBattle(active) ? base : skill(1);
+    if (fallback && fallback.id !== 573) use(fallback, petTargetSlot(fallback.target, "auto", me, pet, side, other, attack));
   }
   chooseHuman();
   choosePet();
