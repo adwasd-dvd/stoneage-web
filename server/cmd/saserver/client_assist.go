@@ -17,7 +17,13 @@ var clientStwSettings []byte
 //go:embed client_compat/stw_stats.js
 var clientStwStats []byte
 
-var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats}, []byte("\n"))
+//go:embed client_compat/stw_profiles.js
+var clientStwProfiles []byte
+
+//go:embed client_compat/stw_advice.js
+var clientStwAdvice []byte
+
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte
@@ -263,7 +269,8 @@ const assist = new FieldAssist(canvas.parentElement, {
 
   applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
-		`    const s = this.host.aiSettings(), capturePlace`, `    const s = this.host.aiSettings(), assist = this.host.assistOptions?.(), capturePlace`,
+		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings();
+    const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
     if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,
 		`        case T_ALLMYSIDE: return slot < 10;
