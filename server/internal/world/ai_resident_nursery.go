@@ -758,6 +758,12 @@ func (w *World) residentSubstituteLimit(e *entity, pet *Pet) int {
 		doctorRecruit(e, pet) || pet.TempNo >= 901 && pet.TempNo <= 904 || katanProspect(pet) || !w.residentRaisedFromLevelOne(pet) {
 		return 0
 	}
+	// Lineup selection precedes clearing the completed Abu commitment.
+	// Finish the first floor before considering another leg from the village.
+	if e.floor == 10001 && r.abuPracticeInvestment && r.abuPracticeRoute == "" &&
+		r.abuPracticePet == pet && r.abuPracticeTarget == 25 && pet.Level >= r.abuPracticeTarget {
+		return r.abuPracticeTarget
+	}
 	return w.residentPetPracticeTarget(e, pet)
 }
 
@@ -949,12 +955,27 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 func (w *World) residentMountAbuReady(e *entity, slot int) bool {
 	r := e.aiActor.resident
 	pet := w.petAt(e, slot)
-	if pet == nil || pet.Level < 25 || r.circuit == nil || e.floor != r.circuit.villageFloor || e.aiActor.owner != nil ||
+	if pet == nil || pet.Level < 24 || r.circuit == nil || e.floor != r.circuit.villageFloor || e.aiActor.owner != nil ||
 		e.busy() || e.bus != nil || e.assistTask != nil || r.sharedAssist != nil || r.practicePet != nil ||
 		r.abuPracticePet != nil || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) ||
 		!w.residentBattlePetAvailable(e, slot) || pet.TempNo >= 901 && pet.TempNo <= 904 || doctorRecruit(e, pet) || katanProspect(pet) ||
-		pet.LimitLevel > 0 || !w.residentRaisedFromLevelOne(pet) || w.residentPetPracticeTarget(e, pet) <= pet.Level {
+		pet.LimitLevel > 0 || !w.residentRaisedFromLevelOne(pet) {
 		return false
+	}
+	target := w.residentPetPracticeTarget(e, pet)
+	if target <= pet.Level {
+		return false
+	}
+	// At 24 the village trail can already be below the XP threshold.
+	// Only bridge that final level on a supervised, unpaid first-floor plan.
+	if pet.Level == 24 {
+		if target != 25 || e.floor != fishingVillage || w.residentCashShortfall(e) > 0 ||
+			w.game.Ride != nil && w.mountSprite(e, w.petSprite(pet)) != 0 || w.residentTrainee(e, true) != slot {
+			return false
+		}
+		if _, area := w.practiceAnchorForCircuit(e, pet.Level, w.practiceCircuit(e, pet)); area != nil {
+			return false
+		}
 	}
 	// Restoration requires a healthy veteran, so require it at departure too.
 	veteran := w.petAt(e, e.pets.Battle)
@@ -965,7 +986,11 @@ func (w *World) residentMountAbuReady(e *entity, slot int) bool {
 	probe.aiActor, profile.resident, probe.pets = &profile, &resident, &bag
 	resident.practicePet, resident.previousBattlePet = pet, veteran
 	bag.Battle = slot
-	return w.residentAbuPetPractice(&probe).target > pet.Level
+	plan := w.residentAbuPetPractice(&probe)
+	if pet.Level == 24 {
+		return plan.floor == 10001 && plan.target == 25 && plan.nextRoute == nil && !plan.recovery && !plan.forSeaLoyalty
+	}
+	return plan.target > pet.Level
 }
 
 func (w *World) stepResidentPetPractice(e *entity) bool {
