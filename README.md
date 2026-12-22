@@ -15,9 +15,9 @@
 
 还记得在萨姆吉尔村的金色图腾前集合吗？叫上队友，去野外抓一只心仪的一级宠。回合制战斗可以自己指挥，也能用内置的 [STW 风格辅助](#stw-风格辅助)安排人宠出招。回村逛摊时，摊主也许是刚跑完货运的 [AI 居民](#ai-居民)。
 
-[![萨姆吉尔村与右侧的 STW 回合规则面板](docs/screenshots/field-stw.png)](docs/screenshots/field-stw.png)
+[![渔村里的 AI 居民和摊位，右侧是 STW 网页版的脚本和主控面板](docs/screenshots/field-stw.png)](docs/screenshots/field-stw.png)
 
-*萨姆吉尔村与 STW 辅助同屏。场景取自游戏截图，辅助窗口由主线客户端离线渲染。*
+*实机截图 · 回到渔村补给，路边有 AI 居民在摆摊。右侧的 STW 面板提示下一站要用哪种精灵羽毛、去哪买、要花多少石币。*
 
 ## 快速开始
 
@@ -56,12 +56,12 @@ STONEAGE_RELEASE_DIR=. bash run-ai-dev.sh
 
 切到「快速战斗」，在「显示」里勾选「快速战斗时显示战况」。地图留在屏幕上，回合、出招和双方体力随战斗更新。打开「战况」还能翻看本次登录的结算记录。
 
-[![快速战斗第二回合，地图上显示双方体力与战宠攻击，右侧为战况页](docs/screenshots/field-quick.png)](docs/screenshots/field-quick.png)
+[![玄黄洞窟快速战斗第 6 回合，左侧显示双方体力和攻击结果，右侧显示 STW 脚本进度](docs/screenshots/field-quick.png)](docs/screenshots/field-quick.png)
 
-*快速战况示例使用模拟的战斗数据。*
+*实机截图 · 玄黄洞窟地下 15 楼，快速战斗第 6 回合。葛雷吉鲁击中龟之盾，造成 275 点伤害。*
 
 <details>
-<summary>展开查看 STW 规则、抓宠和地图方案</summary>
+<summary>展开查看开发版 STW 设置示例（规则、抓宠和地图方案，离线渲染）</summary>
 
 | STW 规则 | 野外抓宠 | 地图方案 |
 | :---: | :---: | :---: |
