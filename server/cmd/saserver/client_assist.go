@@ -73,6 +73,7 @@ function applyMenuSettings() {
 const assistChoices = new AiWindow({ inv: () => inventory.items });
 const activePetSkills = () => pets?.pets?.find((p) => p.slot === pets.battle)?.skills ?? [];
 const assist = new FieldAssist(canvas.parentElement, {
+  waitForPlayer: true,
   directions: MOVE,
   getBattleMode, setBattleMode,
   stopStay: () => {
@@ -220,7 +221,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    c.on("MailRecv", (m) => { audio.se(101); mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage); });`, `    c.on("MailRecv", (m) => {
       if (app.net !== c) return;
       assist.teamMail(m);
-      const notify = assist.policy?.mailDisplay !== false;
+      const notify = assist.powered === false || assist.policy?.mailDisplay !== false;
       if (notify) audio.se(101);
       mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage, notify);
     });`,
@@ -247,11 +248,12 @@ const assist = new FieldAssist(canvas.parentElement, {
     c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));
     c.on("PartyMember", (m) => {`,
 		`    settingsChanged: () => { if (field) { field.hideOthers = settings.hideOthers; field.showNames = settings.names; } applyCursor(); audio.apply(); },`, `    assistSettings: () => assist.openSettings(),
+    stwPowered: () => assist.powered,
     settingsChanged: applyMenuSettings,`,
 		`    c.on("EnterFloor", (m) => {`, `    c.on("EnterFloor", (m) => {
       assist.floorEntered();`,
 		`    selfStatus = null;
-    battle = null;`, `    assist.character("");
+    battle = null;`, `    assist.leaveWorld();
     assistFlagsReady = false;
     etcFlag = 0;
     pets = null;
@@ -259,13 +261,14 @@ const assist = new FieldAssist(canvas.parentElement, {
     selfStatus = null;
     battle = null;`,
 		`    screen.leave?.(); screen = s; s.enter?.();`, `    screen.leave?.(); screen = s; s.enter?.();
-    if (!field) assist.character("");`,
-		`      const quick = settings.quickBattle && !m.watch && !m.pvp;`, `      const quick = settings.quickBattle && !m.watch && !m.pvp;
+    if (!field) assist.leaveWorld();`,
+		`      const quick = settings.quickBattle && !m.watch && !m.pvp;`, `      if (field?.self && selfStatus) assist.enterWorld(selfStatus.name);
+      const quick = assist.powered && settings.quickBattle && !m.watch && !m.pvp;
       assist.battleStarted(m, quick);`,
-		`        auto: () => settings.autoBattle || quick,`, `        auto: () => settings.autoBattle || quick ||
+		`        auto: () => settings.autoBattle || quick,`, `        auto: () => assist.powered && (settings.autoBattle || quick ||
           (getBattleMode() === "quick" && !m.watch && !m.pvp) ||
           (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
-          assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture,
+          assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture),
         assistOptions: () => assist.battleOptions(m),
         assistReady: (screen, now) => assist.quickReady(screen, now, m),
         stwCatch: (slot) => {
@@ -304,14 +307,15 @@ const assist = new FieldAssist(canvas.parentElement, {
       battle?.onTurn(m);
     });`,
 		`      const s = field?.self;
-      this.enc = on && s`, `      if (on && assist.run) assist.finish("已切换到原有遇敌模式");
+      this.enc = on && s`, `      if (on && !assist.powered) return;
+      if (on && assist.run) assist.finish("已切换到原有遇敌模式");
       const s = field?.self;
       this.enc = on && s`,
-		`    this.encountFrame(f, now);`, `    if (this.enc && assist.stwWatch?.blocked) {
+		`    this.encountFrame(f, now);`, `    if (this.enc && (!assist.powered || assist.stwWatch?.blocked)) {
       if (f.target && f.target === this.enc.target) { f.target = null; f.path = []; f.pathGoal = ""; }
       this.enc = null;
     }
-    if (!assist.run && !assist.serverTask) this.encountFrame(f, now);
+    if (assist.powered && !assist.run && !assist.serverTask) this.encountFrame(f, now);
     assist.nativeHunt(!!this.enc);`,
 		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
 		`f.wantDir = this.input || battle ? -1 : keyDir();`, `const protectPoint = assist.protectsPoint();
@@ -328,6 +332,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    // 地上的东西：滑鼠停着`, `    assist.tick(now);
     // 地上的东西：滑鼠停着`,
 		modal+"\n  // 开关窗口", modal+`
+  if (field?.self && selfStatus && (screen instanceof FieldScreen || battle)) assist.enterWorld(selfStatus.name);
   assist.tickBattleLog(now);
   assist.visible(!!field?.self && !!selfStatus && (screen instanceof FieldScreen || !!battle), !!modal);
   // 开关窗口`)

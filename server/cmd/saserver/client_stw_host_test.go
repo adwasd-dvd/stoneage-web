@@ -36,6 +36,20 @@ func TestClientStwHost(t *testing.T) {
 			}
 			return src[i : i+strings.Index(src[i:], end)]
 		}
+		for _, marker := range []string{"waitForPlayer: true", "assist.enterWorld(selfStatus.name)", "assist.leaveWorld()", "stwPowered: () => assist.powered", "if (on && !assist.powered) return;"} {
+			if !strings.Contains(src, marker) {
+				t.Fatalf("missing STW login guard %q", marker)
+			}
+		}
+		battleGate := fragment("const quick = assist.powered", "assist.battleStarted") + "\nconst host = {\n" +
+			fragment("auto: () => assist.powered", "assistOptions:") + "\n};"
+		for _, enabled := range []string{"false", "true"} {
+			check := "const settings = {quickBattle:true,autoBattle:true}, m = {}, assist = {powered:" + enabled + "};\n" +
+				battleGate + "\nif (quick !== assist.powered || host.auto() !== assist.powered) throw Error('STW gate');"
+			if out, err := exec.Command(node, "-e", check).CombinedOutput(); err != nil {
+				t.Fatalf("STW battle gate: %v\n%s", err, out)
+			}
+		}
 		mainJS := src
 		grid := httptest.NewRecorder()
 		handler.ServeHTTP(grid, httptest.NewRequest(http.MethodGet, "/dist/field-upstream.js", nil))
@@ -237,6 +251,10 @@ assert.equal(tones.length, 2);
 		menu := httptest.NewRecorder()
 		handler.ServeHTTP(menu, httptest.NewRequest(http.MethodGet, "/dist/menus.js", nil))
 		src = menu.Body.String()
+		if !strings.Contains(src, "STW 已关闭") || !strings.Contains(src, "this.host.stwPowered()) { this.systemOpen = false; this.host.assistSettings();") ||
+			strings.Count(src, "if (!this.host.stwPowered()) return;") != 2 {
+			t.Fatal("missing STW lock on menu or shortcuts")
+		}
 		modes := fragment("if (settings.quickBattle && settings.autoBattle)", "export function saveSettings()")
 		check := `
 const assert = require("node:assert/strict");

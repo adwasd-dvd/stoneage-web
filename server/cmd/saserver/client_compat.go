@@ -376,7 +376,8 @@ const ITEM_FLAG`,
 	}
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
-		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
+		`this.host.stwPowered() ? "  STW 设置  " : "  STW 已关闭  ", "sys-ai") && this.host.stwPowered()) { this.systemOpen = false; this.host.assistSettings(); }`,
+		`自动战斗、快速战斗、自动遇敌，以及人物与宠物每回合的行动。`, `本次登场的 STW 状态已锁定。重新加载页面可重新选择。`,
 		`export function saveSettings() {`, `if (settings.quickBattle && settings.autoBattle) setBattleMode("quick");
 export function getBattleMode() {
   return settings.quickBattle ? "quick" : settings.autoBattle ? "auto" : "manual";
@@ -387,8 +388,10 @@ export function setBattleMode(mode) {
   saveSettings();
 }
 export function saveSettings() {`,
-		`settings.autoBattle = !settings.autoBattle;`, `setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
-		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
+		`settings.autoBattle = !settings.autoBattle;`, `if (!this.host.stwPowered()) return;
+    setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
+		`settings.quickBattle = !settings.quickBattle;`, `if (!this.host.stwPowered()) return;
+    setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
 	// Patch v0.2.3 only. New builds already contain the panel.
 	if !bytes.Contains(menus, []byte(`"st-material"`)) {
 		if patched := replaceClientScript(menus, `      const dx = wx + 276, dy = wy, th = Math.ceil((st.detail.length * 21 + 50) / 48);

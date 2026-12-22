@@ -1541,13 +1541,29 @@ export class FieldAssist {
 
   constructor(stage, host) {
     this.host = host;
+    // The shipped client waits for both the player sprite and the character
+    // status. Embedded controllers without a login screen start in the field.
+    this.entered = !host.waitForPlayer;
+    this.requested = true;
     if (stage) this.mount(stage);
   }
 
   mount(stage) {
     stage.classList.add("sa-assist-stage");
-    this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50)");
-    this.singleColumn?.addEventListener?.("change", () => this.syncPaneTabs());
+    const login = this.loginPower = element("aside", "", stage, {class:"sa-stw-login", "aria-label":"STW 辅助"});
+    login.hidden = this.entered;
+    const copy = element("div", "", login, {"aria-live":"polite"});
+    const title = element("strong", "STW 辅助", copy);
+    const note = element("span", "人物登场后自动开启", copy);
+    const off = element("button", "关闭 STW", login, {type:"button"});
+    off.onclick = () => {
+      if (this.entered || !this.requested || login.hidden) return;
+      if (!confirm("关闭 STW？进入游戏后只能手动操作。重新加载页面可恢复默认开启。")) return;
+      this.requested = false;
+      off.hidden = true;
+      title.textContent = "STW 已关闭";
+      note.textContent = "仅手动操作 · 刷新页面可恢复";
+    };
     const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
     hud.hidden = true;
     // The game listens for shortcuts on window. Keep editor keystrokes in the panel.
@@ -2348,6 +2364,7 @@ export class FieldAssist {
   }
 
   openSettings() {
+    if (!this.powered) return;
     this.updateSwapHint();
     this.cancelPoint();
     this.tactics = this.host.loadTactics();
@@ -2481,6 +2498,23 @@ export class FieldAssist {
     this.syncView();
   }
 
+  get powered() { return this.entered && this.requested; }
+
+  enterWorld(name) {
+    if (this.entered || !name) return;
+    this.entered = true;
+    if (this.loginPower) this.loginPower.hidden = true;
+    this.character(name);
+    this.syncPolicy();
+  }
+
+  leaveWorld() {
+    this.character("");
+    this.visible(false, true);
+    this.entered = false;
+    if (this.loginPower) this.loginPower.hidden = false;
+  }
+
   // One-way stop, not an engine selector. Reopening a window grants nothing.
   allManual() {
     if (!this.key || this.host.state().battle || this.host.guardConnection && !this.host.guardConnection()) return;
@@ -2537,6 +2571,16 @@ export class FieldAssist {
 
   syncPolicy() {
     if (!this.key) return;
+    if (!this.entered) return;
+    if (!this.powered) {
+      if (this.sentPolicy !== "off") {
+        this.host.configure?.({regularEncounters:true, hunt:"", healHP:0, petHP:0, keepMP:0,
+          medicine:false, spirits:false, waterBreath:false, pauseEncounterHP:0, petSwap:false});
+        this.sentPolicy = "off";
+        this.lastHunt = "";
+      }
+      return;
+    }
     const p = stwEffectiveRecovery(this), run = this.run;
     const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
     const screening = run?.mode === "train" && (stwScreening(this) ||
@@ -2579,6 +2623,7 @@ export class FieldAssist {
   }
 
   togglePanel(open) {
+    if (open && !this.powered) return;
     if (!open) this.cancelTargetCheck();
     this.cancelPoint();
     this.panel.hidden = !open;
@@ -2897,6 +2942,7 @@ export class FieldAssist {
   }
 
   reportPlan({ parts, gap, preview, started, checkSeq }) {
+    if (!this.powered) return;
     this.expirePreparation();
     if (checkSeq && this.preparingRoute?.checkSeq !== checkSeq) return;
     const trip = this.returningFor;
@@ -3391,6 +3437,7 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    if (!this.requested) return;
     if (message.id?.startsWith("fishing-training-") && message.state !== "checkpoint") {
       if (message.id !== this.trainingID || message.state === "running" && !this.serverTask) {
         this.trainingRecord = "";
@@ -4110,7 +4157,7 @@ export class FieldAssist {
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
       this.setCatalog([]);
-      if (leftVisible(this, "script")) this.host.requestCatalog?.();
+      if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
     }
     this.selected = null;
     this.profile = { ...initial };
@@ -4147,6 +4194,7 @@ export class FieldAssist {
   }
 
   visible(show, blocked) {
+    show = show && this.powered;
     if (!this.hud) return;
     if (!show && this.settings.open) this.settings.close();
     this.hud.hidden = !show;
@@ -4545,6 +4593,7 @@ export class FieldAssist {
   }
 
   battleOptions(message) {
+    if (!this.powered) return {};
     const pve = !message.watch && !message.pvp && !message.event;
     const run = this.run;
     const task = this.serverTask;
@@ -4597,11 +4646,12 @@ export class FieldAssist {
     this.selected = null;
     this.cancelPoint();
     this.render();
-    if (leftVisible(this, "script")) this.host.requestCatalog?.();
+    if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
   }
 
 
   battleStarted(message = {}, quick) {
+    if (!this.powered) return;
     stwCaptureStart(this, message);
     if (this.swapBattle) this.endBattleSwap();
     this.swapBattle = message;
@@ -4879,6 +4929,7 @@ export class FieldAssist {
   }
 
   tickBattleLog(now) {
+    if (!this.powered) return;
     const c = this.combat;
     if (!c) return;
     if (!this.policy.combatLog || now >= c.next) this.flushQuickReceipt();
@@ -4976,6 +5027,7 @@ export class FieldAssist {
   }
 
   battleEnded(result) {
+    if (!this.powered) return;
     this.finishTimedItem();
     this.stwEncounter = null;
     this.taskCapture = null;
@@ -5029,6 +5081,7 @@ export class FieldAssist {
   }
 
   tick(now) {
+    if (!this.powered) return;
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.
