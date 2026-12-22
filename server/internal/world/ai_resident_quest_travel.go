@@ -929,6 +929,23 @@ func (w *World) continuePaidHeroTrip(e *entity, departure *residentHeroDeparture
 	return true
 }
 
+// A paid dispatch may finish the free walk even after its bid expires.
+// Bind the wait to the existing gate delay. Do not renew the bid, the
+// receipt, or the full-roster retry window.
+func (r *aiResident) fundedHeroGate() bool {
+	bid := residentSelectedBid(r.intent)
+	res := bid.fundedDispatch
+	return r.intent.heroReload == nil && r.intent.heroFallback == nil &&
+		res != nil && res.fundedActivity() && res.ticketPaid && res.paidFeatherID > 0 &&
+		bid.Quest == res.Bid.Quest && bid.Script == res.Bid.Script && r.intent.Until.Equal(res.Deadline)
+}
+
+func (wait *residentHeroGateWait) valid(e *entity, now time.Time) bool {
+	r := e.aiActor.resident
+	return e.floor == 500 && r.script == wait.run && r.intent.Ranking == wait.ranking &&
+		r.nextPetQuest.Equal(wait.ready) && now.Before(wait.ready.Add(2*residentStepGap)) && r.fundedHeroGate()
+}
+
 // The gate can finish in the same step that a failed training search would
 // recall the resident. Offer the free local rescue walk before ranking
 // or retrying the completed entry. Only a full roster allows one recheck.
