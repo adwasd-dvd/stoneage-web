@@ -48,6 +48,9 @@ func checkKatanAbu(t *testing.T, w *World, e *entity, k katanCatch, now *time.Ti
 			continue
 		}
 		w.tickPlayerAssistTasks()
+		if task.state == "paused" && task.detail == kinzoBridgePrompt {
+			confirmFishBridge(t, w, e, task)
+		}
 	}
 	t.Log("trip", k.pet, steps, seen, e.floor, e.x, e.y, task.state, task.detail)
 	if task.state != "done" || e.floor != 10001 || e.x != 40 || e.y != 7 || !seen[100] || e.char.Gold != gold {

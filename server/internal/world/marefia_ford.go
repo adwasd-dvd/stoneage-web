@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strings"
 
 	"sa/server/internal/activities"
 )
@@ -408,8 +409,21 @@ func (w *World) fordReturnReady(landing *entity, trip *fordTrip, m *Pet) bool {
 // The scheduler chooses a battle pet before field care. A hard hit can
 // invalidate the practice bid itself. Preserve the trainee for one recovery
 // action while training if the resident has appropriate supplies.
-func (w *World) fordCarePending(e *entity) bool {
-	if !mmPracticeFloor(e) || e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
+func (w *World) mmPracticeCarePending(e *entity) bool {
+	if !mmPracticeFloor(e) {
+		if (e.floor != 10103 && e.floor != 5540) || e.aiActor == nil || e.aiActor.entity != e {
+			return false
+		}
+		// Apply the same one-action hold to the earlier practice sites
+		// only while the resident is actually training there.
+		kel := e.floor == 10103 && max(abs(e.x-kelPracticeAnchor.x), abs(e.y-kelPracticeAnchor.y)) <= 10
+		if w.aiActors == nil || !w.aiActors.adaptiveTraining || !w.aiActors.expeditions ||
+			!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || residentHasFreight(e) ||
+			!kel && !w.supervisedPoruPractice(e) {
+			return false
+		}
+	}
+	if e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
 		return false
 	}
 	r := e.aiActor.resident
@@ -487,13 +501,14 @@ func (w *World) fordRecoveryReady(e *entity, trip *fordTrip, hp, mp int) bool {
 // well-grown MM back in battle. Keep a fit veteran for this handoff only.
 func (w *World) keepBlueVeteran(e *entity) bool {
 	// Ordinary pet ranking can replace the veteran as soon as we leave Ford.
-	// Only retain it for the current live mine walk, never a saved intent.
+	// Only retain it for the current live walk, never a saved intent.
 	run := e.aiActor.resident.sharedAssist
 	mine := run != nil && !run.closed && run.id == mineSceneryID && run.entity == e && e.assistTask != nil && run.task == e.assistTask && fordResume(mineSceneryID, e.floor)
-	if room := e.aiActor.resident.petChoiceRoom; room != nil && (!mine || room.pvp || room.npc != nil || room.onEnd != nil || !w.mineReady(e)) {
+	quarry := run != nil && !run.closed && run.id == mmQuarryFull && run.entity == e && e.assistTask != nil && run.task == e.assistTask && fordResume(mmQuarryFull, e.floor)
+	if room := e.aiActor.resident.petChoiceRoom; room != nil && (room.pvp || room.npc != nil || room.onEnd != nil || !quarry && (!mine || !w.mineReady(e))) {
 		return false
 	}
-	if !mine && !mmPracticeFloor(e) && e.floor != 3400 && e.floor != 3000 && e.floor != 5000 || e.party != nil || e.aiActor.owner != nil ||
+	if !mine && !quarry && !mmPracticeFloor(e) && e.floor != 3400 && e.floor != 3000 && e.floor != 5000 || e.party != nil || e.aiActor.owner != nil ||
 		e.aiActor.resident.returning || e.inv == nil || e.pets == nil || (e.aiActor.resident.intent.Goal != "pet" && !(mmPracticeFloor(e) && e.aiActor.resident.intent.Goal == "")) {
 		return false
 	}
@@ -503,7 +518,7 @@ func (w *World) keepBlueVeteran(e *entity) bool {
 		return false
 	}
 	trip := fordTripFor(m.Level)
-	if trip == nil || !trip.allowed(e) || e.floor != trip.site().floor && e.floor != trip.start && !(mine && trip.walk == mineSceneryID) {
+	if trip == nil || !trip.allowed(e) || e.floor != trip.site().floor && e.floor != trip.start && !(mine && trip.walk == mineSceneryID) && !(quarry && trip.walk == mmQuarryFull) {
 		return false
 	}
 	d := w.importedAssistRoutes[trip.walk]
@@ -744,4 +759,36 @@ func (w *World) prepareQuarryPractice(e *entity, m *Pet) bool {
 	before := m.HP
 	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), m)
 	return m.HP > before
+}
+
+// Dana's long practice legs need at least half MP to leave. If a field
+// heal and one emergency cast would dip below that with at most one dose left,
+// prefer an available HP ration. Never prevent an emergency cast.
+func (w *World) useDanaRation(e *entity, target, missing, cost int) bool {
+	if !isResident(e) || target == 0 && e.toxicated || e.aiActor.owner != nil || e.aiActor.entity != e || e.inv == nil || e.party != nil || e.assistTask != nil || e.busy() || e.window != nil || residentHasFreight(e) {
+		return false
+	}
+	m := e.aiActor.resident.practicePet
+	if m == nil || m.LimitLevel < 65 || m != w.petAt(e, e.pets.Battle) || !fordTraining(e, m) || target != 0 && target != e.pets.Battle+1 {
+		return false
+	}
+	_, mp := w.maxHPMP(e)
+	if cost <= 0 || (e.char.MP-2*cost)*2 >= mp {
+		return false
+	}
+	energy := w.residentRecoverySlot(e, false, false)
+	if energy >= 0 && w.countItem(e, e.inv[energy].ID) > 1 {
+		return false
+	}
+	slot := w.residentRecoverySlotFor(e, true, false, missing)
+	if slot < 0 || slot == energy || residentReservesQuestItem(e, e.inv[slot].ID) || strings.ContainsAny(w.itemDef(e.inv[slot]).Argument, "气全") {
+		return false
+	}
+	var pet *Pet
+	if target != 0 {
+		pet = m
+	}
+	before := e.inv[slot].count()
+	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
+	return e.inv[slot] == nil || e.inv[slot].count() < before
 }

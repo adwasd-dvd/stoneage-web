@@ -93,8 +93,9 @@ func north34Journey(t *testing.T, onward, mail bool, line string, level int, hom
 					if line == "C" {
 						e.setEventDone(17)
 					}
-					// Start with two fewer medicines to keep eight slots free after the exchange.
-					for range 2 {
+					// Reserve space for the additional incidental drop on the
+					// legal mine path and eight free slots after the exchange.
+					for range 3 {
 						slot := residentFreightFeatherItemSlot(e, 1507)
 						if slot < 0 {
 							t.Fatal("missing initial medicine")
@@ -301,6 +302,18 @@ func north34Journey(t *testing.T, onward, mail bool, line string, level int, hom
 					}
 					// Simulate MP depletion only once, after accepting the job and flying to Sa.
 					if supply && !depleted && e.floor == 1000 && e.eventNow(2) && !e.eventDone(2) {
+						// This leg exercises the MP-only supply trip. Treat injuries
+						// from the preceding journey with carried medicine first.
+						for range data.ItemSlots {
+							if !w.recoverSceneryTeam(e) {
+								break
+							}
+						}
+						if !sotBattle.ready(w, e) {
+							pet := w.petAt(e, e.pets.Battle)
+							hp, _ := w.maxHPMP(e)
+							t.Fatal("unready for Abu", e.char.HP, hp, pet.HP, w.petMaxHP(pet), w.petLoyalty(e, pet))
+						}
 						depleted = true
 						e.char.MP = 0
 					}

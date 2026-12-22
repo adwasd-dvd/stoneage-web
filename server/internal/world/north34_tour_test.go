@@ -7,8 +7,9 @@ import (
 
 func north34SpringAndTour(t *testing.T, w *World, e *entity, line string, reload func() (*World, *entity)) {
 	t.Helper()
-	if e.aiActor.resident.abuVisit != abuFromMarina {
-		t.Fatal("no offer", e.floor, e.x, e.y)
+	if e.aiActor.resident.abuVisit != abuFromMarina || w.freeBagSlots(e) < 8 {
+		_, mp := w.maxHPMP(e)
+		t.Fatal("no offer", e.floor, e.x, e.y, "free", w.freeBagSlots(e), "mp", e.char.MP, mp, "need", w.needsAbuWater(e, mp), "ready", w.residentSupplyWalkReady(e), sotBattle.ready(w, e), "returning", e.aiActor.resident.returning, "doses", w.countItem(e, 1507))
 	}
 	now := w.now()
 	w.now = func() time.Time { return now }

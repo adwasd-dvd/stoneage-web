@@ -15,24 +15,33 @@ import (
 )
 
 func TestKatanFishStart(t *testing.T) {
-	testKatanFishStart(t, false, false, false, false)
+	testKatanFishStart(t, false, false, nil, false)
 }
 
 func TestKatanSamAfterFirstCatch(t *testing.T) {
-	testKatanFishStart(t, true, false, false, false)
+	testKatanFishStart(t, true, false, nil, false)
 }
 
 func TestKatanSamWithStoredCompanion(t *testing.T) {
-	testKatanFishStart(t, true, true, false, false)
+	testKatanFishStart(t, true, true, nil, false)
+}
+
+type katanFieldCare struct {
+	keepDrop, woundedDeparture bool
 }
 
 func TestKatanSamFirstFieldCare(t *testing.T) {
-	testKatanFishStart(t, true, false, true, false)
+	t.Run("medicine", func(t *testing.T) { testKatanFishStart(t, true, false, &katanFieldCare{}, false) })
+	t.Run("practice drop", func(t *testing.T) { testKatanFishStart(t, true, false, &katanFieldCare{keepDrop: true}, false) })
+	t.Run("wounded departure", func(t *testing.T) { testKatanFishStart(t, true, false, &katanFieldCare{woundedDeparture: true}, false) })
+	t.Run("wounded drop", func(t *testing.T) {
+		testKatanFishStart(t, true, false, &katanFieldCare{keepDrop: true, woundedDeparture: true}, false)
+	})
 }
 
-func TestKatanSamContinuous(t *testing.T) { testKatanFishStart(t, true, false, false, true) }
+func TestKatanSamContinuous(t *testing.T) { testKatanFishStart(t, true, false, nil, true) }
 
-func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool) {
+func testKatanFishStart(t *testing.T, pair, stored bool, care *katanFieldCare, continuous bool) {
 	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if lib == "" {
 		t.Skip("requires imported scripts")
@@ -82,6 +91,9 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 		if w.countItem(e, 13066) != 0 {
 			t.Fatal("unexpected feather")
 		}
+		// Separate the bus timer created in New from Run's actor ticker in
+		// every variant, including a stored personal fish. Both consume RNG.
+		time.Sleep(time.Nanosecond)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { defer close(done); w.Run(ctx) }()
@@ -89,6 +101,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 		purchased, finished := false, false
 		for range 4000 {
 			time.Sleep(300 * time.Millisecond)
+			synctest.Wait()
 			w.Do(func() {
 				if run := a.resident.script; hunt == nil && run != nil && run.entryID == airlineFishPrepared {
 					hunt = run
@@ -111,6 +124,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 			bought, healed, landed := false, false, false
 			for i := 0; i < 4800; i++ {
 				time.Sleep(300 * time.Millisecond)
+				synctest.Wait()
 				stop := false
 				w.Do(func() {
 					r := a.resident
@@ -177,6 +191,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 			})
 			for i := 0; sam != nil && i < 4000; i++ {
 				time.Sleep(300 * time.Millisecond)
+				synctest.Wait()
 				stop := false
 				w.Do(func() { stop = e.fight == nil && (sam.huntCaught || a.resident.script != sam) })
 				if stop {
@@ -259,7 +274,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 			// Move to Abu and supply medicine as in the single-catch cases.
 			// Keep the actual roster, health, loyalty and earned experience.
 			level, xp := second.Level, second.Exp
-			checkKatanPractice(t, next, e, first, lib, next.now())
+			source := checkKatanPractice(t, next, e, first, lib, next.now())
 			if next.petAt(e, 1) != second || second.Level != level || second.Exp != xp || !second.KatanCatch || second.Owner != e.char.ID {
 				t.Fatal("reserve fish changed during first practice")
 			}
@@ -270,14 +285,26 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 			if slot, _ := next.katanRelay(e); slot != -1 {
 				t.Fatal("injured reserve was ready for practice")
 			}
-			if observeCare {
+			if care != nil {
 				// Follow the same post-battle tick as checkKatanPractice, without
 				// healing the reserve or requesting a change of fighter.
 				other := next.petAt(e, 2)
 				if other == nil || next.petLoyalty(e, second) != 60 || second.HP*4 >= 3*next.petMaxHP(second) {
 					t.Fatal("missing injured relay fixture")
 				}
+				// With the ordinary practice drops, 1236 fits the deficit
+				// better than a full dose. Also exercise the medicine-only
+				// case by leaving that meat on the ground.
+				for i, it := range e.inv {
+					if !care.keepDrop && it != nil && it.ID == 1236 {
+						next.dropItem(e, i)
+					}
+				}
 				hp, reserveHP, meds := other.HP, second.HP, next.countItem(e, 1501)
+				meat := next.countItem(e, 1236)
+				if meds == 0 || (meat > 0) != care.keepDrop {
+					t.Fatal("missing first care supplies")
+				}
 				now := next.now().Add(time.Second)
 				next.now = func() time.Time { return now }
 				e.stepTokens = StepBurst
@@ -286,21 +313,37 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 				slots := next.residentRecoveryPetSlots(e)
 				next.stepAIResident(e)
 				left := next.countItem(e, 1501)
-				t.Logf("care: candidates=%v battle=%d slot2=%d->%d reserve=%d->%d medicine=%d->%d", slots, e.pets.Battle, hp, other.HP, reserveHP, second.HP, meds, left)
+				t.Logf("care: candidates=%v battle=%d slot2=%d->%d reserve=%d->%d medicine=%d->%d meat=%d->%d", slots, e.pets.Battle, hp, other.HP, reserveHP, second.HP, meds, left, meat, next.countItem(e, 1236))
 				if slots[0] != 2 || slots[1] == 1 || e.pets.Battle != 2 || next.petAt(e, 2) != other ||
-					other.HP <= hp || next.petAt(e, 1) != second || second.HP != reserveHP || left != meds-1 {
+					other.HP <= hp || next.petAt(e, 1) != second || second.HP != reserveHP ||
+					!care.keepDrop && (left != meds-1 || next.countItem(e, 1236) != meat) ||
+					care.keepDrop && (left != meds || next.countItem(e, 1236) != meat-1) {
 					t.Fatal("first field care no longer reproduces the injured relay gap")
 				}
 				// Continue the resident loop without moving, treating or
 				// switching the reserve. Its first fight need not be at Abu.
 				healed, settled := false, false
 				switched, practiced, outside := false, false, false
+				escort := next.petAt(e, 4)
+				careRoster := e.pets.String()
+				atSea := false
 				for step := 0; step < 8500; step++ {
+					if !outside && (next.petAt(e, 0) != first || next.petAt(e, 1) != second || next.petAt(e, 2) != other ||
+						!first.KatanCatch || !second.KatanCatch || first.Owner != e.char.ID || second.Owner != e.char.ID) {
+						t.Fatal("changed a marked fish or companion before delivery")
+					}
+					if switched && !atSea && e.floor == 31401 {
+						if next.petAt(e, e.pets.Battle) != escort || !next.residentSeaPetReady(e, escort) || second.HP*4 >= 3*next.petMaxHP(second) {
+							t.Fatal("injured trainee or unfit escort on sea passage")
+						}
+						t.Logf("entered sea passage step=%d battle=%d", step, e.pets.Battle)
+						atSea = true
+					}
 					now = now.Add(time.Second)
 					if ft := e.fight; ft != nil {
 						if switched && !practiced && e.floor == 10001 && ft.room.practiceArea != nil &&
 							ft.room.practiceArea.Index == 72 && ft.pet == 1 {
-							if next.petAt(e, 1) != second || !second.KatanCatch || second.Owner != e.char.ID ||
+							if !atSea || next.petAt(e, 1) != second || !second.KatanCatch || second.Owner != e.char.ID ||
 								second.Level >= 25 || !ft.b.F[ft.slot+5].Alive() || p.resident.nativeRouteID != "" {
 								t.Fatal("unexpected trainee or unfinished route at Abu")
 							}
@@ -341,6 +384,11 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 					if outside && (next.petAt(e, 0) != first || next.petAt(e, 1) != second || next.hasItem(e, 2607)) {
 						t.Fatal("delivery pair or receipt changed before resident interaction")
 					}
+					if care.woundedDeparture && settled && !switched && e.floor == fishingOutskirts && e.eventDone(4) {
+						next, e = katanWoundedDeparture(t, next, e, careRoster, lib, *source)
+						p = e.aiActor
+						first, second, other = next.petAt(e, 0), next.petAt(e, 1), next.petAt(e, 2)
+					}
 					active, prep := e.pets.Battle, p.resident.seaPetPrepUntil
 					next.stepAIResident(e)
 					if !outside && practiced && floor == 10001 && e.floor == fishingOutskirts &&
@@ -359,16 +407,28 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 						checkKatanReceipt(t, next, e, false, lib)
 						return
 					}
-					if !switched && settled && active == 1 && e.pets.Battle == 2 {
-						if floor != fishingOutskirts || e.floor != floor || e.fight != nil ||
+					if !switched && settled && floor == fishingOutskirts && e.eventDone(4) {
+						// The rite may have already brought out a fit escort.
+						// When the injured fish is still out, the sea departure
+						// itself must replace it with the field-care companion.
+						if care.woundedDeparture {
+							if active != 1 || e.pets.Battle != 2 {
+								t.Fatal("missing sea replacement of the injured catch")
+							}
+							escort = other
+						} else if active != 4 || e.pets.Battle != 4 || next.petAt(e, 4) != escort {
+							t.Fatal("unexpected change of the rite escort")
+						}
+						if e.floor != floor || e.fight != nil ||
 							next.petAt(e, 2) != other || next.petAt(e, 1) != second ||
 							!second.KatanCatch || second.Owner != e.char.ID || second.HP <= 0 ||
 							next.petLoyalty(e, second) < residentSeaMinPetLoyalty ||
-							second.HP*4 >= 3*next.petMaxHP(second) || !next.residentSeaPetReady(e, other) ||
-							!p.resident.seaPetPrepUntil.After(prep) || !p.resident.seaPetPrepUntil.After(now) {
+							second.HP*4 >= 3*next.petMaxHP(second) || !next.residentSeaPetReady(e, escort) ||
+							!p.resident.seaPetPrepUntil.After(prep) || !p.resident.seaPetPrepUntil.After(now) ||
+							p.resident.nativeRouteID != "giiru-forde-training" {
 							t.Fatal("unexpected switch away from the marked catch")
 						}
-						t.Logf("sea departure step=%d floor=%d reserve=%d/%d loyalty=%d route=%s", step, floor, second.HP, next.petMaxHP(second), next.petLoyalty(e, second), p.resident.nativeRouteID)
+						t.Logf("sea departure step=%d battle=%d->%d reserve=%d/%d loyalty=%d route=%s", step, active, e.pets.Battle, second.HP, next.petMaxHP(second), next.petLoyalty(e, second), p.resident.nativeRouteID)
 						switched = true
 					}
 					if !healed && second.HP != reserveHP {
@@ -400,6 +460,50 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 	})
 }
 
+// Replay the sea decision in a separate world with the two current
+// quest catches and the three companions as they were after field care.
+// Keep the actual wounds, loadout, clock and random stream. Only this
+// departure starts with the injured trainee still assigned to battle.
+func katanWoundedDeparture(t *testing.T, src *World, actor *entity, careRoster, lib string, stream rand.PCG) (*World, *entity) {
+	t.Helper()
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "departure.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(src.game, db, slog.Default(), 1)
+	t.Cleanup(func() {
+		w.Flush(8 * time.Second)
+		close(w.fam.saves)
+		close(w.saves)
+		db.Close()
+	})
+	w.now = src.now
+	w.Rules = src.Rules
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.LoadAIResidentScripts(lib); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	w.aiActors.adaptiveTraining = true
+	p := w.aiActors.profiles[aiCompanionProfiles]
+	p.char = actor.char
+	p.char.Items = actor.inv.String()
+	bag := parsePets(careRoster)
+	bag.Pets[0], bag.Pets[1] = src.petAt(actor, 0), src.petAt(actor, 1)
+	p.char.Pets = bag.String()
+	e := w.placeAIActor(p, actor.floor, actor.x, actor.y)
+	if e == nil || e.floor != actor.floor || e.x != actor.x || e.y != actor.y ||
+		!w.requestPetState(e, 1, "battle") || e.pets.Battle != 1 || !w.katanTrainee(e, 1) ||
+		w.petAt(e, 1).HP != src.petAt(actor, 1).HP || !katanAtTarget(&e.char, w.petAt(e, 0)) {
+		t.Fatal("invalid wounded departure fixture")
+	}
+	// Continue the same sequence on a private copy. Neither world shares a source.
+	w.rnd = rand.New(&stream)
+	return w, e
+}
+
 func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib string, stored bool) {
 	t.Helper()
 	w := New(practice.game, practice.db, slog.Default(), 1)
@@ -427,12 +531,16 @@ func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib 
 		t.Fatalf("no offer after reload: contact=%t battle=%d eligible=%t,%t commitment=%q", n != nil, e.pets.Battle, w.katanQuestPet(e, 0), w.katanQuestPet(e, 1), w.residentTripCommitment(e))
 	}
 	t.Logf("companions %d %d %d free bag slots %d", e.pets.Pets[2].TempNo, e.pets.Pets[3].TempNo, e.pets.Pets[4].TempNo, w.freeBagSlots(e))
+	// Reload starts a new fleet. Apply the same phase separation here,
+	// then observe each 300ms tick only once its work is settled.
+	time.Sleep(time.Nanosecond)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	outside, near, delivered := false, false, false
 	for range 5000 {
 		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
 		w.Do(func() {
 			if e.floor == 100 {
 				if !outside && (e.x != 191 || e.y != 365) {
@@ -719,6 +827,8 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 
 	ctx, end := context.WithCancel(t.Context())
 	done := make(chan struct{})
+	// Keep the bus timer and the actor ticker off the same RNG tick.
+	time.Sleep(time.Nanosecond)
 	go func() { defer close(done); w.Run(ctx) }()
 	var route []int
 	var trainee *Pet
@@ -726,6 +836,7 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 	settled := false
 	for i := 0; i < 5000 && !settled; i++ {
 		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
 		w.Do(func() {
 			if len(route) == 0 || route[len(route)-1] != e.floor {
 				route = append(route, e.floor)
@@ -770,6 +881,7 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 	receipt, resumed := false, false
 	for i := 0; i < 210000 && !receipt && !t.Failed(); i++ {
 		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
 		w.Do(func() {
 			if e.floor == fishingOutskirts && e.aiActor.resident.katanClinicTrainee != nil {
 				resumed = true
@@ -948,6 +1060,8 @@ func TestKatanNatural(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
+		// Keep the bus timer and the actor ticker off the same RNG tick.
+		time.Sleep(time.Nanosecond)
 		go func() { defer close(done); w.Run(ctx) }()
 
 		// Only the resident may bid, approach the collector, use its feather,
@@ -956,6 +1070,7 @@ func TestKatanNatural(t *testing.T) {
 		var first, second *Pet
 		for i := 0; i < 10000 && second == nil; i++ {
 			time.Sleep(300 * time.Millisecond)
+			synctest.Wait()
 			w.Do(func() {
 				if e.floor == 100 && e.eventNow(35) && !accepted {
 					accepted = true

@@ -553,7 +553,7 @@ func TestAIActorTrainsThroughNativeEncountersWithoutModel(t *testing.T) {
 				}
 				for _, step := range MOVE {
 					nx, ny := x+step[0], y+step[1]
-					if game.Battle.AreaAt(floor, nx, ny) == area && w.aiWalkable(floor, nx, ny) {
+					if game.Battle.AreaAt(floor, nx, ny) == area && w.aiCanStep(floor, x, y, nx, ny) {
 						outside, inside, found = [2]int{x, y}, [2]int{nx, ny}, true
 						break
 					}

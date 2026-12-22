@@ -166,6 +166,7 @@ func (w *World) walkResidentNamidaRetreat(e *entity) bool {
 			return false
 		}
 		r.namidaRetreatStep, r.returning = index+1, true
+		r.namidaKinzoAttempted = false
 		w.recordResidentTravel(e, "奇喀喀没有可卖货物，沿海底洞窟通行路线步行返回柯奥")
 	}
 	goal := road[r.namidaRetreatStep-1]
@@ -185,6 +186,20 @@ func (w *World) walkResidentNamidaRetreat(e *entity) bool {
 	if goal.reached(e.x, e.y) {
 		r.namidaRetreatStep++
 		goal = road[r.namidaRetreatStep-1]
+	}
+	// The reverse walk reaches Kinzo from the south. The north-bank
+	// waypoint has a two-tile radius, so intercept it before the guard.
+	if goal.y < kinzoBattle.point[1] && e.y >= kinzoBattle.point[1] {
+		if guard := kinzoBattle.guard(w, e, kinzoBattle.point); guard != nil {
+			goal = aiWaypoint{x: 479, y: 508}
+			if goal.reached(e.x, e.y) {
+				if !kinzoBattle.challengeFrom(w, e, guard, &r.namidaKinzoAttempted, activities.Point{479, 508}) {
+					e.aiActor.goal = kinzoBattle.wait
+					return false
+				}
+				return true
+			}
+		}
 	}
 	e.aiActor.goal = "沿加鲁卡原生道路返回柯奥"
 	w.walkResidentAssistTravel(e, goal, namidaReturnAssistSource, assistTraceLimit)

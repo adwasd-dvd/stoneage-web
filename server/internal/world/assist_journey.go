@@ -248,7 +248,7 @@ func (w *World) stepPlayerLearnedJoin(e *entity, task *playerAssistTask, start a
 	}
 	from := assistRoutePoint{e.floor, e.x, e.y}
 	next := assistRoutePoint{e.floor, e.x + MOVE[dir][0], e.y + MOVE[dir][1]}
-	w.stepPlayerLearnedMove(e, task, assistRouteMove{From: from, Through: next, To: next}, "步行接入居民路线")
+	w.stepPlayerLearnedMove(e, task, assistRouteMove{From: from, Through: next, To: next}, "步行接入居民路线", next != start)
 }
 
 func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.AssistScript {
@@ -380,20 +380,20 @@ func (w *World) stepPlayerLearnedTrace(e *entity, task *playerAssistTask, trace 
 			return
 		}
 	}
-	w.stepPlayerLearnedMove(e, task, move, detail)
+	w.stepPlayerLearnedMove(e, task, move, detail, len(trace) > 1)
 	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
 	if len(trace) > 1 && !portal && e.fight == nil && move.To == (assistRoutePoint{e.floor, e.x, e.y}) {
 		w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), func() {
 			next := trace[1].Through
 			_, portal := w.game.WarpAt(next.Floor, next.X, next.Y)
-			if portal || w.aiWalkable(next.Floor, next.X, next.Y) {
+			if portal || w.aiWalkTile(next.Floor, next.X, next.Y, len(trace) > 2, false) {
 				w.stepPlayerLearnedTrace(e, task, trace[1:], detail)
 			}
 		})
 	}
 }
 
-func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move assistRouteMove, detail string) {
+func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move assistRouteMove, detail string, transit bool) {
 	dir, valid := w.assistMoveDirection(move)
 	if !valid {
 		w.pausePlayerAssistTask(e, "原生地图或入口已变更，请等待路线重新验证")
@@ -404,7 +404,7 @@ func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move as
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, reason+"，开放后可继续")
 		return
 	}
-	if !portal && !w.aiWalkable(e.floor, move.Through.X, move.Through.Y) {
+	if !portal && !w.aiWalkTile(e.floor, move.Through.X, move.Through.Y, transit, false) {
 		w.pausePlayerAssist(e, assistPause{kind: assistReasonPath, reason: "前方暂时走不过去，障碍移开后可继续"})
 		return
 	}

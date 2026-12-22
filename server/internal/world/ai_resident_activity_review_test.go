@@ -31,7 +31,8 @@ func TestActivityReviewProgress(t *testing.T) {
 				e.setEventNow(64)
 				e.setEventDone(63)
 				pet := w.petFromEnemy(game.Battle.Enemies[1483])
-				pet.Level = 30
+				// The task recruit from poru/mary04 carries its recipient and event.
+				pet.Level, pet.Owner, pet.HeroRecruit = 30, e.char.ID, 55
 				w.addPet(e, pet)
 				for range 2 {
 					w.addItem(e.inv, w.newItem(game.Items[2474]))

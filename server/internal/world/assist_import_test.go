@@ -214,3 +214,32 @@ func TestLegacyFlightRejectsChangedSource(t *testing.T) {
 		})
 	}
 }
+
+func TestGoldCaveWaypoint(t *testing.T) {
+	for _, id := range []string{goldCaptureScriptID, goldCaveAssistImportID, "other"} {
+		p := &activities.Script{ID: id, Code: [][]string{
+			{"waitmap", "60055"}, {"walkpos", "27", "74"}, {"walkpos", "25", "49"},
+			{"walkpos", "35", "34"}, {"waitmap", "60056"},
+		}}
+		before := experienceSourceVersion(p)
+		run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p, pc: 2}}
+		check := func(floor int, want activities.Point) {
+			t.Helper()
+			if got, ok := run.walkTarget(floor, "walkpos", p.Code[2][1:]); !ok || got != want {
+				t.Errorf("%s on %d got %v, want %v", id, floor, got, want)
+			}
+		}
+		original := activities.Point{25, 49}
+		if id == "other" {
+			check(60055, original)
+			continue
+		}
+		check(60055, activities.Point{48, 49})
+		check(60056, original)
+		if run.status(time.Time{}).Step != "走向 (48,49)" || experienceSourceVersion(p) != before {
+			t.Errorf("%s should report the actual waypoint without changing the checkpoint version", id)
+		}
+		p.Code[3] = []string{"walkpos", "31", "58"}
+		check(60055, original)
+	}
+}

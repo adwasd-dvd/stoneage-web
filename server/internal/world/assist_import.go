@@ -20,6 +20,21 @@ type reviewedAssistImport struct {
 
 const goldCaveAssistImportID = "assa-7d3e5e02c968"
 
+// The old (25,49) waypoint is cut off from the stairs on 60055 when
+// CHAR_walk_move checks both sides of diagonal steps. Follow the eastern
+// corridor to the same exit. Keep the source and checkpoint offsets intact.
+func goldCaveWaypoint(id string, code [][]string, pc int) (activities.Point, bool) {
+	if (id != goldCaveAssistImportID && id != goldCaptureScriptID) || pc < 2 || pc+2 >= len(code) ||
+		!slices.Equal(code[pc], []string{"walkpos", "25", "49"}) ||
+		!slices.Equal(code[pc-2], []string{"waitmap", "60055"}) ||
+		!slices.Equal(code[pc-1], []string{"walkpos", "27", "74"}) ||
+		!slices.Equal(code[pc+1], []string{"walkpos", "35", "34"}) ||
+		!slices.Equal(code[pc+2], []string{"waitmap", "60056"}) {
+		return activities.Point{}, false
+	}
+	return activities.Point{48, 49}, true
+}
+
 const northChinuiID = "assa-77996c3b5f30"
 
 // This transport ends at Chinui (42,75). The legacy client faces southwest
@@ -139,6 +154,9 @@ func (w *World) compileImportedAssistWalks(route *activities.NativeRoute, spec r
 			}
 		case "walkpos":
 			point, ok := scriptPoint(line[1:])
+			if detour, use := goldCaveWaypoint(route.ID, code, i); use && floor == 60055 {
+				point = detour
+			}
 			f := w.game.Floors[floor]
 			if ended || len(line) != 3 || !ok || f == nil || !w.game.Tiles.Walkable(f, point[0], point[1]) {
 				return nil, fmt.Errorf("地图 %d 坐标 %v 无法用于路线", floor, point)

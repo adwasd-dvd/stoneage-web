@@ -305,6 +305,13 @@ func gemLogin(t *testing.T, hazard string) {
 		}
 		return
 	}
+	// The reconnected client reapplies its original field-care profile.
+	w.ConfigureAssist(id, proto.AssistConfig{HealHP: 65, PetHP: 70, KeepMP: 25, Medicine: true, Spirits: true})
+	exChar(w, id, func(e *entity) {
+		if e.assist.fieldRecovery != basicResidentFieldRecovery() {
+			t.Error("failed to restore original field care")
+		}
+	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	exChar(w, id, func(e *entity) {
 		if e.assistTask == nil || e.assistTask.resumed == nil || w.countItem(e, 13065) != 1 || w.countItem(e, 2763) != 1 {
@@ -337,7 +344,20 @@ func TestGemResidentReload(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		if i == 0 {
-			equipGemTraveller(t, w, w.placeAIActor(p, 5000, 45, 53))
+			e := w.placeAIActor(p, 5000, 45, 53)
+			equipGemTravellerAt(t, w, e, 125, []int{1948, 1944, 1950, 2518})
+			// Several legs have no shop. Carry field healing and MP rations
+			// from first departure; reloading cannot replenish the bag.
+			for w.freeBagSlots(e) > 5 {
+				food := w.newItem(g.Items[1245])
+				if !g.Items[1245].CanPile {
+					t.Fatal("unstackable rations")
+				}
+				food.Pile = w.inventoryPileLimit(e)
+				if w.addItem(e.inv, food) < 0 {
+					t.Fatal("medicine capacity")
+				}
+			}
 		} else {
 			w.startAIResident(p)
 		}

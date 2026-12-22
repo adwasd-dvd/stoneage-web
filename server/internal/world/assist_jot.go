@@ -20,6 +20,7 @@ type jotRun struct {
 	branch, next, point int
 	flights             []int
 	fly, buy            bool
+	guardAttempted      bool
 	withoutSpare        bool // explicit last-leg start outside the village, no remaining flight
 }
 
@@ -83,6 +84,9 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 		Category: "任务", Folder: "版本任务 › 1.82", Native: true,
 		Purpose: "从加加村报名，答完十二站，交石领奖。单人出发。优先使用单人羽毛，也可用已有加加村集体羽毛。按缺口补买，最后留一根备用。",
 		Steps:   []string{"ＪＯＴ询问台报名", "按任务石继续答题，飞回加加村后缺羽毛才补买", "交最后一颗任务石领取宠物和物品"},
+	}
+	if b == 0 && next <= 11 {
+		a.Purpose += "第十一站途中若近藏守桥，需先打赢再继续。"
 	}
 	if next < 0 {
 		a.Reason = "请先整理重复的环岛任务石"
@@ -285,6 +289,14 @@ func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 			stop("已离开环岛路线，请按任务石重新开始")
 			return
 		}
+		if p == jotSouthBank {
+			// Keep the south bank pending until we really cross. A two-tile
+			// tolerance here would count the north bank as the destination.
+			goal.radius = 0
+			if e.y < kinzoBattle.point[1] && w.jotBridgeGuard(e, t) {
+				return
+			}
+		}
 		if p.to == 0 && goal.reached(e.x, e.y) {
 			r.point++
 			continue
@@ -319,6 +331,24 @@ func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 		return
 	}
 	r.next, r.point, r.fly = after, 0, jotFlight(b, after)
+}
+
+func (w *World) jotBridgeGuard(e *entity, t *playerAssistTask) bool {
+	b := kinzoBattle
+	guard := b.guard(w, e, b.point)
+	if guard == nil {
+		return false
+	}
+	if (activities.Point{e.x, e.y}) != b.approach {
+		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: b.floor, At: b.approach}, aiWaypoint{x: b.approach[0], y: b.approach[1]})
+	} else if !isResident(e) {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)
+	} else if w.npcEnemyBusy(guard) {
+		w.waitForAssistGuard(e, guard)
+	} else if !b.challenge(w, e, guard, &t.jot.guardAttempted) {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, b.wait)
+	}
+	return true
 }
 
 func (w *World) buyJOTFeather(e *entity, t *playerAssistTask) bool {

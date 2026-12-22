@@ -69,8 +69,19 @@ func TestKatanFishReturn(t *testing.T) {
 					receipt.QuestReward = true
 					w.addItem(e.inv, receipt)
 				}
+				// Use the quest's native fishing grounds (areas 163 and 203).
+				// An arbitrary enemy with the same template can be a dojo
+				// or level-one variant with different rolls and abilities.
+				fishIDs := [2]int{425, 447}
+				if second {
+					fishIDs = [2]int{422, 443}
+				}
 				for i, temp := range pair {
-					p := w.petFromEnemy(enemyOfTemp(t, g, temp))
+					fish := g.Battle.Enemies[fishIDs[i]]
+					if fish == nil || fish.TempNo != temp || fish.LvMin != [2]int{15, 18}[i] || fish.LvMax != [2]int{17, 22}[i] {
+						t.Fatalf("missing native fish %d for slot %d", fishIDs[i], i)
+					}
+					p := w.petFromEnemy(fish)
 					p.KatanCatch, p.Level, p.GetLevel, p.Owner = true, 25, 17+2*i, e.char.ID
 					e.pets.Pets[i] = p
 				}
@@ -88,7 +99,7 @@ func TestKatanFishReturn(t *testing.T) {
 				var trainee *Pet
 				if relay {
 					w.EnableResidentPetSwap()
-					trainee = petFromFighter(enemyFighter(w, enemyOfTemp(t, g, pair[1]), 20, 15), e.char.ID)
+					trainee = petFromFighter(enemyFighter(w, g.Battle.Enemies[fishIDs[1]], 20, 15), e.char.ID)
 					trainee.KatanCatch, trainee.GetLevel = true, 20
 					e.pets.Pets[1] = trainee
 					// Keep room for native drops. A full bag triggers a trip to sell them.
@@ -134,6 +145,8 @@ func TestKatanFishReturn(t *testing.T) {
 				}
 				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan struct{})
+				// Keep the bus timer and the actor ticker off the same RNG tick.
+				time.Sleep(time.Nanosecond)
 				go func() { defer close(done); w.Run(ctx) }()
 				outside, near, returned, home, delivered := false, false, false, false, false
 				wild, trained := false, false
@@ -151,6 +164,7 @@ func TestKatanFishReturn(t *testing.T) {
 				tick := 1
 				for ; tick <= steps; tick++ {
 					time.Sleep(300 * time.Millisecond)
+					synctest.Wait()
 					w.Do(func() {
 						if relay && e.floor == 10001 && e.fight != nil && e.fight.pet == 1 {
 							trained = true

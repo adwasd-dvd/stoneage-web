@@ -284,6 +284,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 	case "encounter", "waitbattle":
 		return w.residentScriptBattleWait(e, run, op, a)
 	case "walkpos", "chmap":
+		if op == "walkpos" && w.jiajiaMountBridge(e, run) {
+			return true
+		}
 		if op == "walkpos" && toothHandoff(run.script, run.pc) {
 			guard := toothBattle.guard(w, e, toothBattle.point)
 			if !run.toothAssigned || run.casualtyCost > 0 || !toothGuardian(guard) || !toothBattle.challenge(w, e, guard, &run.bridgeAttempted) {

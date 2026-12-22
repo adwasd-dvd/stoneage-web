@@ -11858,7 +11858,7 @@
       {
         "Phase": "submit", "Title": "回卡坦村交信领取改良斧头",
         "Require": {"Finished": 3, "Active": 5, "Item": 2423},
-        "Target": {"Action": "exchange", "Floor": 1400, "At": [69, 89], "NPC": "sainasu/event/event03_2"}
+        "Target": {"Action": "exchange", "Floor": 1400, "At": [69, 89], "Checkpoints": [[68, 90]], "ExactCheckpoints": true, "NPC": "sainasu/event/event03_2"}
       }
     ]
   },
@@ -12140,7 +12140,7 @@
     "Stage":[
       {"Phase":"collect","Title":"在萨伊那斯练伊蕾丝到 13 级",
        "Require":{"Active":116,"FinishedEvents":[4,81,112,124],"PetEnemy":1893,"PetBelow":13},
-       "Target":{"Floor":100,"At":[599,568],"Action":"encounter","Encounter":65,"PracticePet":1893}},
+       "Target":{"Floor":100,"At":[598,567],"Action":"encounter","Encounter":65,"PracticePet":1893}},
       {"Phase":"collect","Title":"在阿布洞窟练伊蕾丝到 21 级",
        "Require":{"Active":116,"FinishedEvents":[4,81,112,124],"PetEnemy":1893,"PetAtLeast":13,"PetBelow":21},
        "Target":{"Floor":10001,"At":[34,17],"Action":"encounter","Encounter":72,"PracticePet":1893}},

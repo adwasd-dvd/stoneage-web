@@ -810,7 +810,10 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	t.Log("island supplies", saved.freeBagSlots(re), saved.countItem(re, 1506), saved.residentPetPracticeOffer(re), saved.fieldPracticeReady(re, mmSlot), saved.residentTripCommitment(re))
 	fights = 0
 	resumed := false
-	for i := 0; i < 16000 && mm.Level < 30; i++ {
+	// A whole-second poll rounds every 1.6 s decision up to 2 s.
+	// Keep the island deadline and tick budget, using the resident clock.
+	deadline := now.Add(16000 * time.Second)
+	for i := 0; i < 16000 && mm.Level < 30 && !now.Add(residentStepGap).After(deadline); i++ {
 		if re.fight != nil {
 			fights++
 			room := re.fight.room
@@ -856,8 +859,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			}
 			resumed = true
 		}
-		now = now.Add(time.Second)
-		re.stepTokens = StepBurst
+		now = now.Add(residentStepGap)
 		saved.tickPlayerAssistTasks()
 		saved.stepAIActors(now, true, false, false)
 		if re.floor != 5540 && re.floor != 5542 {
@@ -1076,6 +1078,35 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			t.Fatal("lost MM", k.level)
 		}
 	}
+	// Keep the entire journey continuous. Checking the starting stock and
+	// both balances fixes the receipt independently of observed consumption.
+	w, e, now = testResidentBlueLeg(t, w, e, slot, now, blueReceipt{
+		meat1247: 29, meat1248: 4, hp: 1, sold: 21, free: 24,
+		keep1247: 8, keep1248: 4, price: 3800, balance: 19240, remainingHP: 9,
+	})
+	testResidentForestLeg(t, w, e, slot, scenario, now, fordTrips[1:], forestReceipt{
+		balance: 19240, doses: 9, forestBalance: 14040, forestDoses: 9,
+		escortHP: 534, mmHP: 415,
+		qinui: 9, qinuiBalance: 12840, crossingBalance: 12540,
+	})
+}
+
+type blueReceipt struct {
+	meat1247, meat1248, hp         int
+	sold, free, keep1247, keep1248 int
+	price, balance, remainingHP    int
+}
+
+type forestReceipt struct {
+	balance, doses, forestBalance, forestDoses, qinui int
+	escortHP, mmHP                                    int
+	qinuiBalance, crossingBalance                     int
+	weakPetExchange                                   bool
+}
+
+func testResidentBlueLeg(t *testing.T, w *World, e *entity, slot int, now time.Time, want blueReceipt) (*World, *entity, time.Time) {
+	t.Helper()
+	w.now = func() time.Time { return now }
 	if w.countItem(e, 13065) != 1 {
 		t.Fatal("lost Ford spare")
 	}
@@ -1088,19 +1119,24 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	if startGold != 24520-2000 {
 		t.Fatal("forest ticket charge", startGold)
 	}
+	if w.countItem(e, 1247) != want.meat1247 || w.countItem(e, 1248) != want.meat1248 ||
+		w.countItem(e, 1501) != want.hp || w.freeBagSlots(e) != 3 {
+		t.Fatal("unexpected arrival inventory", w.countItem(e, 1247), w.countItem(e, 1248), w.countItem(e, 1501), w.freeBagSlots(e))
+	}
 	startMeat := w.countItem(e, 1247) + w.countItem(e, 1248)
 	sold, bought, stocked := false, false, false
-	m = e.pets.Pets[slot]
+	m := e.pets.Pets[slot]
 	trained, visited, departed := false, false, false
 	injured, healed, low := false, false, false
 	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
-		if e.floor == 3400 && m.Level == 40 && w.freeBagSlots(e) == 25 && e.char.Gold == startGold+2520 {
-			sold = startMeat-w.countItem(e, 1247)-w.countItem(e, 1248) == 22 && w.countItem(e, 1247) >= 4 && w.countItem(e, 1248) >= 4
+		if e.floor == 3400 && m.Level == 40 && w.freeBagSlots(e) == want.free && e.char.Gold == startGold+2520 {
+			sold = startMeat-w.countItem(e, 1247)-w.countItem(e, 1248) == want.sold && w.countItem(e, 1247) >= 4 && w.countItem(e, 1248) >= 4 &&
+				w.countItem(e, 1247) == want.keep1247 && w.countItem(e, 1248) == want.keep1248
 		}
 		if e.floor == 5000 && w.blueTicket(e) >= 0 && !w.hasItem(e, 13065) && e.char.Gold == startGold+2520-2000 {
 			bought = true
 		}
-		if e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == startGold+2520-2000-3875 {
+		if e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == startGold+2520-2000-want.price {
 			stocked = true
 		}
 		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
@@ -1173,16 +1209,45 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {
 		t.Fatal("lost 45/50")
 	}
-	if w.countItem(e, 13063) != 1 || w.countItem(e, 1501) != 5 || e.char.Gold != 19165 {
+	if w.countItem(e, 13063) != 1 || w.countItem(e, 1501) != want.remainingHP || e.char.Gold != want.balance {
 		t.Fatal("lost forest supplies", w.countItem(e, 13063), w.countItem(e, 1501), e.char.Gold)
 	}
-	for _, trip := range fordTrips[1:] {
+	return w, e, now
+}
+
+func checkQinuiDeparture(t *testing.T, w *World, e *entity, slot int, want forestReceipt) {
+	t.Helper()
+	escort, mm := e.pets.Pets[2], e.pets.Pets[slot]
+	if e.floor != 2006 || escort == nil || mm == nil || escort.Level != 80 || mm.Level != 50 || escort.HP != want.escortHP || mm.HP != want.mmHP || e.aiActor.resident.ledger.Spent != 0 {
+		t.Fatal("unexpected team before Qinui exchange", e.pets.Battle, e.aiActor.resident.ledger.Spent)
+	}
+	_, trigger := w.residentSpendTrigger(e)
+	if want.weakPetExchange {
+		if e.pets.Battle != slot || trigger != spendTriggerWeakPet {
+			t.Fatal("missing weak pet at departure", e.pets.Battle, trigger)
+		}
+	} else if e.pets.Battle != 2 || trigger != spendTriggerNone {
+		t.Fatal("healthy escort should not trigger a purchase", e.pets.Battle, trigger)
+	}
+	if w.countItem(e, 13065) != 2 || w.countItem(e, 1501) != want.forestDoses || w.hasItem(e, 1512) || e.char.Gold != want.forestBalance {
+		t.Fatal("lost Qinui supplies", e.char.Gold, w.countItem(e, 1501), w.countItem(e, 13065))
+	}
+}
+
+func testResidentForestLeg(t *testing.T, w *World, e *entity, slot int, scenario quarryScenario, now time.Time, trips []fordTrip, want forestReceipt) {
+	t.Helper()
+	w.now = func() time.Time { return now }
+	var m *Pet
+	if trips[0].cap == 50 && (w.countItem(e, 13063) != 1 || w.countItem(e, 1501) != want.doses || e.char.Gold != want.balance) {
+		t.Fatal("forest supplies", w.countItem(e, 13063), w.countItem(e, 1501), e.char.Gold)
+	}
+	for _, trip := range trips {
 		site := trip.site()
 		spare := 0
-		// With the v2 balance the resident can exchange for a pet at level 50.
-		// It reaches Qinui with three fewer potions and buys the difference in Ford.
-		qinuiHP := 14
-		if scenario == liveLedger {
+		// The historic weak-pet departure with a v2 exchange reaches
+		// Qinui with three fewer doses and pays for the difference in Ford.
+		qinuiHP := want.qinui
+		if scenario == liveLedger && want.weakPetExchange {
 			qinuiHP = 11
 		}
 		if trip.cap == 50 {
@@ -1199,12 +1264,10 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			r.lastScript, r.lastScriptUntil = old, until
 			spare = 2 // Reserve both uses of the Ford ticket before the forest.
 		} else if trip.cap == 55 {
-			if w.countItem(e, 13065) != 2 || w.countItem(e, 1501) != 13 || w.hasItem(e, 1512) || e.char.Gold != 13665 {
-				t.Fatal("lost Qinui supplies", e.char.Gold)
-			}
+			checkQinuiDeparture(t, w, e, slot, want)
 		} else if trip.cap == 60 {
-			if e.floor != 6000 || w.countItem(e, 13065) != 0 || w.countItem(e, 1501) != qinuiHP || w.hasItem(e, 1512) || e.char.Gold != 12765 {
-				t.Fatal("lost Qinui landing", e.floor, e.char.Gold)
+			if e.floor != 6000 || w.countItem(e, 13065) != 0 || w.countItem(e, 1501) != qinuiHP || w.hasItem(e, 1512) || e.char.Gold != want.qinuiBalance {
+				t.Fatal("lost Qinui landing", e.floor, e.char.Gold, w.countItem(e, 1501), w.countItem(e, 13065))
 			}
 		} else if trip.cap >= 65 {
 			stageFord(w, e, 13067)
@@ -1253,7 +1316,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			delete(w.importedAssistRoutes, trip.walk)
 			used := w.takeResidentMarefiaLeg(e, residentBid{trainee: m, marefiaLeg: mmQuarryReturn})
 			w.importedAssistRoutes[trip.walk] = route
-			if used || e.char.Gold != 12765 || e.assistTask != nil {
+			if used || e.char.Gold != want.qinuiBalance || e.assistTask != nil {
 				t.Fatal("stale crossing")
 			}
 			poor := *e
@@ -1383,13 +1446,21 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 		forestStocked, qinuiStocked := false, false
 		var crossed, stocked, reloaded, resumed bool
 
-		visited, trained, departed = false, false, false
+		var visited, trained, departed bool
 		steps := 40000
 		if trip.walk == mmPool {
 			steps = 60000
 		}
 		var localTraining bool
-		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
+		// Match the native resident cadence for the Dana legs. Keep both
+		// original limits. A one-second poll rounds each 1.6s action to
+		// two seconds and incorrectly discards one fifth of the decisions.
+		gap := time.Second
+		if trip.cap >= 65 {
+			gap = residentStepGap
+		}
+		deadline := now.Add(time.Duration(steps) * time.Second)
+		for i := 0; i < steps && m.LimitLevel == trip.cap && !now.Add(gap).After(deadline); i++ {
 			if scenario.unfunded() && trip.cap == 60 && woke {
 				if w.airportFeatherSlot(e) < 0 || w.hasItem(e, quarryArmour) || e.floor >= 30301 && e.floor <= 30307 {
 					t.Fatal("unfunded departure or lost ticket", i, e.floor)
@@ -1398,17 +1469,17 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 					localTraining = true
 				}
 			}
-			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-4000-375-15*75 {
+			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == want.balance-4000-375-(20-want.doses)*75 {
 				forestStocked = true
 			}
-			if trip.cap == 55 && e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 13665-7*75-375 {
+			if trip.cap == 55 && e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == want.forestBalance-(20-want.forestDoses)*75-375 {
 				qinuiStocked = true
 			}
 			if trip.cap == 60 && e.floor == 5000 {
-				if e.char.Gold == 12765-seaPassFare && !w.hasItem(e, 13065) {
+				if e.char.Gold == want.qinuiBalance-seaPassFare && !w.hasItem(e, 13065) {
 					crossed = true
 				}
-				if crossed && e.char.Gold == 12765-seaPassFare-3425-(14-qinuiHP)*75 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 18 && w.countItem(e, 1512) == 3 {
+				if crossed && e.char.Gold == want.qinuiBalance-seaPassFare-3425-(14-qinuiHP)*75 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 18 && w.countItem(e, 1512) == 3 {
 					stocked = true
 				}
 			}
@@ -1416,7 +1487,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 				if e.floor == 31301 && !reloaded {
 					now = now.Add(time.Hour)
 					w, e = reloadPracticeResident(t, w, e, &now)
-					if e == nil || e.floor != 31301 || e.char.Gold != 12465 || w.quarrySuffix(e) < 0 {
+					if e == nil || e.floor != 31301 || e.char.Gold != want.crossingBalance || w.quarrySuffix(e) < 0 {
 						t.Fatal("lost paid crossing")
 					}
 					hp, _ := w.maxHPMP(e)
@@ -1437,7 +1508,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 					resumed = true
 				}
 				if e.floor == 5000 {
-					if !reloaded || !resumed || !crossed || e.char.Gold != 12465 || e.aiActor.resident.quarryPaidRoute != "" {
+					if !reloaded || !resumed || !crossed || e.char.Gold != want.crossingBalance || e.aiActor.resident.quarryPaidRoute != "" {
 						t.Fatal("paid continuation", reloaded, resumed, e.char.Gold)
 					}
 					return
@@ -1609,8 +1680,10 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 					t.Fatal("repeated approach during practice")
 				}
 			}
-			now = now.Add(time.Second)
-			e.stepTokens = StepBurst
+			now = now.Add(gap)
+			if trip.cap < 65 {
+				e.stepTokens = StepBurst
+			}
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 			if e.fight != nil {
@@ -1632,18 +1705,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			}
 		}
 		if scenario.unfunded() && trip.cap == 60 {
-			if scenario == liveLedger {
-				r := e.aiActor.resident
-				b := r.ledger.Score
-				if b == nil || b.ByKind[scorePetLevel] <= 0 || b.ByKind[scoreExplore] <= 0 ||
-					r.ledger.Spent != 50 || len(r.ledger.Entries) != 1 || r.ledger.Entries[0].Kind != "pet" ||
-					r.netPoints() != residentScoreStart+b.Points-r.ledger.Spent {
-					t.Fatal("missing score or exchange", r.netPoints(), r.ledger.Spent)
-				}
-				t.Log("quarry balance", r.netPoints(), r.ledger.Spent, b.ByKind, e.char.Gold)
-			} else if r := e.aiActor.resident; r.ledger.ItemSpent != itemSpendBefore || r.ledger.Spent != 10 || !slices.Equal(r.ledger.Items, []int{1222}) {
-				t.Fatal("unexpected spend during capped practice", r.ledger.Spent, r.ledger.Items)
-			}
+			checkQuarryLedger(t, e, scenario, want.weakPetExchange, itemSpendBefore)
 			if !localTraining || m.LimitLevel != 60 || w.airportFeatherSlot(e) < 0 {
 				t.Fatal("lost local fallback", e.floor, m.LimitLevel)
 			}
@@ -1653,7 +1715,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			t.Fatal("missed mine guard approach")
 		}
 		if trip.cap == 50 && (!forestStocked || w.hasItem(e, 1512) || !w.hasItem(e, 13064)) {
-			t.Fatal("forest stock or recovery", forestStocked, e.char.Gold)
+			t.Fatal("forest stock or recovery", forestStocked, e.char.Gold, w.countItem(e, 1501), w.countItem(e, 1512), w.countItem(e, 13065), e.floor, m.Level)
 		}
 		if trip.cap == 55 && (!qinuiStocked || w.hasItem(e, 1512) || !w.hasItem(e, 13064)) {
 			t.Fatal("Qinui stock or recovery", qinuiStocked, e.char.Gold)
@@ -1678,6 +1740,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || pet.Owner != e.char.ID || pet.Alloc != alloc {
 			t.Fatal("lost raise", trip.cap)
 		}
+	}
+	// The independent 45/50 checkpoint ends on the saved forest arrival.
+	if trips[len(trips)-1].cap == 50 {
+		checkQinuiDeparture(t, w, e, slot, want)
+		return
 	}
 	stageFinalPractice(t, w, e)
 	m = e.pets.Pets[slot]
@@ -1725,6 +1792,47 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 	}
 	w, e = reloadPracticeResident(t, w, e, &now)
 	checkFinalPractice(t, w, e, slot, [4]int{50, 50, 50, 50})
+}
+
+// Both journeys earn points and retain the return ticket. Only the
+// historical level-50 departure needs help for a weak active pet.
+func checkQuarryLedger(t *testing.T, e *entity, scenario quarryScenario, weakPetExchange bool, itemSpendBefore float64) {
+	t.Helper()
+	r := e.aiActor.resident
+	l := r.ledger
+	if l.ItemSpent != itemSpendBefore {
+		t.Fatal("unexpected spend during capped practice", l.ItemSpent, itemSpendBefore)
+	}
+	if scenario == liveLedger {
+		b := l.Score
+		if b == nil || b.ByKind[scorePetLevel] <= 0 || b.ByKind[scoreExplore] <= 0 || r.netPoints() != residentScoreStart+b.Points-l.Spent {
+			t.Fatal("missing score or incorrect balance", r.netPoints(), l.Spent, b)
+		}
+		t.Log("quarry balance", r.netPoints(), l.Spent, b.ByKind, e.char.Gold)
+	}
+	if !weakPetExchange {
+		if l.Spent != 0 || l.ItemSpent != 0 || len(l.Items) != 0 || len(l.Entries) != 0 {
+			t.Fatal("unexpected exchange with a healthy escort", l.Spent, l.Items, l.Entries)
+		}
+		return
+	}
+	if len(l.Entries) != 1 {
+		t.Fatal("expected one exchange", l.Entries)
+	}
+	entry := l.Entries[0]
+	if entry.Before-entry.After != entry.Price || entry.Price != l.Spent {
+		t.Fatal("incorrect exchange debit", entry)
+	}
+	if scenario == liveLedger {
+		if l.Spent != 50 || entry.Kind != "pet" || entry.Before != 734 || entry.After != 684 || l.ItemSpent != 0 || len(l.Items) != 0 {
+			t.Fatal("missing pet exchange", l.Spent, entry)
+		}
+		if l.Score.ByKind[scorePetLevel] != 88.5 || l.Score.ByKind[scoreExplore] != 100 || r.netPoints() != 713.5 {
+			t.Fatal("incorrect score after resumed practice", l.Score.ByKind, r.netPoints())
+		}
+	} else if l.Spent != 10 || l.ItemSpent != 10 || !slices.Equal(l.Items, []int{1222}) || entry.Kind != "item" || entry.ID != 1222 {
+		t.Fatal("missing item exchange", l.Spent, l.Items, entry)
+	}
 }
 
 func checkFinalPractice(t *testing.T, w *World, e *entity, slot int, alloc [4]int) {
@@ -2406,6 +2514,8 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("repeat Kalu", step, hint)
 		}
 	})
+	// Keep all the practice drops and make room for four tickets and 14 doses.
+	stackPracticeMeat(w, id, 18)
 	w.Do(func() {
 		e := w.players[id]
 		w.Rules.EncounterRate = 0
@@ -2694,32 +2804,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Log("stock", level, e.floor, w.countItem(e, 1506), w.freeBagSlots(e))
 		})
 		if level == 65 {
-			// A player can stack ordinary meat through the inventory UI.
-			for range 3 {
-				from, to := -1, -1
-				w.Do(func() {
-					e := w.players[id]
-					if w.freeBagSlots(e) >= 3 {
-						return
-					}
-					for i := data.EquipSlots; i < data.ItemSlots; i++ {
-						a := e.inv[i]
-						if a == nil || !w.itemDef(a).CanPile || !residentMeat(w.itemDef(a)) {
-							continue
-						}
-						for j := data.EquipSlots; j < i; j++ {
-							if b := e.inv[j]; b != nil && a.ID == b.ID && a.count()+b.count() <= w.inventoryPileLimit(e) {
-								from, to = i, j
-								return
-							}
-						}
-					}
-				})
-				if from < 0 {
-					break
-				}
-				w.ItemMove(id, from, to)
-			}
+			stackPracticeMeat(w, id, 3)
 		}
 		use(13065)
 		if entry, ok := g.WarpAt(300, 444, 494); route == mineSceneryID && ok && entry.ToFloor == 31205 {
@@ -2887,6 +2972,35 @@ func walkGuardAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *e
 	}
 
 }
+func stackPracticeMeat(w *World, id, target int) {
+	// A player can stack ordinary meat through the inventory UI.
+	for range target {
+		from, to := -1, -1
+		w.Do(func() {
+			e := w.players[id]
+			if w.freeBagSlots(e) >= target {
+				return
+			}
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				a := e.inv[i]
+				if a == nil || !w.itemDef(a).CanPile || !residentMeat(w.itemDef(a)) && (a.ID < 1246 || a.ID > 1249) {
+					continue
+				}
+				for j := data.EquipSlots; j < i; j++ {
+					if b := e.inv[j]; b != nil && a.ID == b.ID && a.count()+b.count() <= w.inventoryPileLimit(e) {
+						from, to = i, j
+						return
+					}
+				}
+			}
+		})
+		if from < 0 {
+			break
+		}
+		w.ItemMove(id, from, to)
+	}
+}
+
 func checkKelFlightHazard(t *testing.T, w *World, e *entity, id int) {
 	t.Helper()
 	// Training loot may fill the pack. Restore the slot before continuing.

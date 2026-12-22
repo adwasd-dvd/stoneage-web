@@ -2020,7 +2020,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	// A resident's plain walk retry can outlive the path check at diagnosis.
 	q := task.help.progress
 	blockedRetryStep := q != nil && q.plan.plainWalk && q.goal == goal &&
-		isResident(e) && !w.residentWalkable(e, nx, ny)
+		isResident(e) && !w.residentWalkTile(e, nx, ny, len(path) > 1)
 	// A player can move onto the last cell after the path was cached.
 	if goal.x == nx && goal.y == ny {
 		if w.waitForAssistTile(e, task, route, goal) {

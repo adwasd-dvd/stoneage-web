@@ -420,6 +420,13 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 	task := run.task
 	if task.state != "paused" {
 		// The encounter recovery hold reports paused while the task runs.
+		// A last dose may already have restored everyone. Let the native
+		// executor verify its resume threshold before looking for another.
+		if task == e.assistTask && task.state == "running" && task.recoveryHold != "" && task.encounterRecovery.reason == "recovering" && paused < residentSharedAssistPatience {
+			if threshold := task.residentFieldRecovery.resumeAt; threshold > 0 && !w.belowEncounterHP(e, threshold) {
+				return true, ""
+			}
+		}
 		return w.residentHealthPauseWait(e, paused)
 	}
 	c := task.resume

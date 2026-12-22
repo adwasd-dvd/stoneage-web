@@ -464,6 +464,53 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 	return starter
 }
 
+// Before a long scenery walk, small meat drops can occupy most of the
+// space needed for the next camp's medicines and tickets. On an active
+// practice trip use an ordinary field ration only when the nominal amount
+// fits the resident or the active trainee after ordinary emergency care.
+// Above the level-40 cap, Blue and Ford legs have their own dose budgets.
+func (w *World) useMarefiaPracticeMeat(e *entity, m *Pet) bool {
+	if m == nil || m.LimitLevel > 40 || e.aiActor.entity != e || e.aiActor.resident.practicePet != m || w.petAt(e, e.pets.Battle) != m || m.HP <= 0 ||
+		e.aiActor.owner != nil || e.party != nil || e.assistTask != nil || e.window != nil || e.busy() ||
+		residentHasFreight(e) {
+		return false
+	}
+	petGap := w.petMaxHP(m) - m.HP
+	hp, _ := w.maxHPMP(e)
+	gap := 0
+	if e.char.HP > 0 && !e.toxicated {
+		gap = hp - e.char.HP
+	}
+	// Conserve large doses when the next camp load is short. Leave
+	// small drops alone when medicine and space are both plentiful.
+	if max(gap, petGap) <= 0 || w.freeBagSlots(e) >= campDoses+2 && w.gemDoses(e) >= campDoses {
+		return false
+	}
+	// Prefer a single unstackable serving over opening another stack.
+	// Medicines and reserved supplies are never substitutes here.
+	best, amount := -1, 0
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		it := e.inv[slot]
+		d := w.itemDef(it)
+		if !residentMeat(d) || d.CanPile || it.QuestReward || it.Merged ||
+			residentReservesQuestItem(e, it.ID) || w.reserveHaroHerb(e, it.ID) {
+			continue
+		}
+		if n := argNum(d.Argument, "体", 0); n < 100 && n <= max(gap, petGap) && n > amount {
+			best, amount = slot, n
+		}
+	}
+	if best < 0 {
+		return false
+	}
+	if petGap >= amount {
+		w.useRecoveryField(e, e, best, w.itemDef(e.inv[best]), m)
+	} else {
+		w.useRecoveryField(e, e, best, w.itemDef(e.inv[best]), nil)
+	}
+	return e.inv[best] == nil
+}
+
 func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 	if e.floor != 1000 || pet == nil || pet.HP <= 0 || pet.LimitLevel < 15 || !w.residentMarefiaTrainee(e, pet) || pet.HP*4 >= w.petMaxHP(pet)*3 {
 		return -1
@@ -945,7 +992,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
 			return pet.HP > before
 		}
-		if w.recoverResidentFieldPet(e) {
+		if w.recoverResidentFieldPet(e) || w.useMarefiaPracticeMeat(e, pet) {
 			return true
 		}
 		label = marefiaPracticeGoal(pet)

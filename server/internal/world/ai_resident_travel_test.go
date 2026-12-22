@@ -482,6 +482,9 @@ func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, tearSeaFloor, 151, 77)
 		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 52, -1, 12, 1
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 45, 10000
+		prepareNamidaTeam(w, e, pet)
 		e.setEventNow(31)
 		clear(e.inv[:])
 		crystal := w.newItem(game.Items[2517])
@@ -497,8 +500,8 @@ func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			p.pacedStep = now.Add(residentStepGap)
-			if !w.stepResidentCashReturn(e) {
-				w.travelAIResident(e)
+			if e.fight != nil || !w.stepResidentCashReturn(e) {
+				stepNamidaTrip(w, e)
 			}
 			visited[e.floor] = true
 			if e.floor == fishingVillage {
@@ -1098,7 +1101,7 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 func TestResidentGiiruTrainingAndNativeReturn(t *testing.T) {
 	t.Run("FordeSouth", func(t *testing.T) { testResidentGiiruJourney(t, 45, 306, 0) })
 	t.Run("Danna", func(t *testing.T) { testResidentGiiruJourney(t, 53, 478, 30108) })
-	t.Run("Forde", func(t *testing.T) { testResidentGiiruJourney(t, 68, 607, 30703) })
+	t.Run("Forde", func(t *testing.T) { testResidentGiiruJourney(t, 80, 607, 30703) })
 }
 
 func TestNativeTrainingRouteCatalogMatchesGame(t *testing.T) {
@@ -1210,6 +1213,10 @@ func testResidentGiiruJourney(t *testing.T, level, areaIndex, lastCave int) {
 		pet.HP = w.petMaxHP(pet)
 		e.pets.Battle = 0
 		if areaIndex == 607 {
+			// genout/wpm_300_118_171 requires LV>79 and ENDEV=4.
+			if level < 80 {
+				t.Fatal("invalid Forde owner level")
+			}
 			if _, ok := w.residentNativeTrainingDestination(e); ok {
 				t.Error("Forde itinerary should wait for the native adult rite")
 			}
@@ -1220,8 +1227,9 @@ func testResidentGiiruJourney(t *testing.T, level, areaIndex, lastCave int) {
 		w.now = func() time.Time { return now }
 		visited := make(map[int]bool)
 		reportedScript := false
-		for range 1800 {
-			now = now.Add(2 * time.Second)
+		// Keep the one-hour deadline and drive one native step per resident tick.
+		for deadline := now.Add(time.Hour); !now.Add(residentStepGap).After(deadline); {
+			now = now.Add(residentStepGap)
 			visited[e.floor] = true
 			if e.fight != nil {
 				w.aiBattleCommands(e)
@@ -1789,6 +1797,9 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 		e.char.Level, e.char.HP, e.char.Gold, e.char.Charm = 58, -1, 1000, 0
 		original := e.pets.Battle
 		pet := w.petAt(e, original)
+		// Both pets can survive Kinzo. The veteran remains stronger,
+		// while only the reserve meets the reef's level requirement.
+		prepareNamidaTeam(w, e, pet)
 		backup := *pet
 		slot := e.pets.free()
 		e.pets.Pets[slot] = &backup
@@ -1835,7 +1846,7 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 			e.stepTokens = 2
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.improveResidentBattlePet(e)
-			if r.returning || !w.travelAIResident(e) {
+			if r.returning || !stepNamidaTrip(w, e) {
 				break
 			}
 			if e.pets.Battle != slot {

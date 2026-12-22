@@ -227,6 +227,9 @@ func checkFishCrossing(t *testing.T, w *World, e *entity, cl *fakeClient, k kata
 			continue
 		}
 		w.tickPlayerAssistTasks()
+		if task.state == "paused" && task.detail == kinzoBridgePrompt {
+			confirmFishBridge(t, w, e, task)
+		}
 	}
 	if task.state != "done" || !dest.at(e) || !seen[10203] || !seen[10202] || gold != e.char.Gold || e.inv[slot] != pass || e.pets.freeCount() != free || e.fight != nil {
 		t.Error("cross", task.state, task.detail, seen, e.floor, e.x, e.y)
@@ -236,4 +239,31 @@ func checkFishCrossing(t *testing.T, w *World, e *entity, cl *fakeClient, k kata
 	if e.pets.freeCount() != free-1 || w.fishCandidateBlock(e, k) == "" || w.fishCandidateBlock(e, dest) == "" {
 		t.Error("pair")
 	}
+}
+
+// Act as the player only after a manual handoff. The trip may resume
+// once the actual NPC dialogue and battle have opened the bridge.
+func confirmFishBridge(t *testing.T, w *World, e *entity, task *playerAssistTask) {
+	t.Helper()
+	guard := kinzoBattle.guard(w, e, kinzoBattle.point)
+	if task.reason != assistReasonUser || guard == nil || e.x != guard.x || abs(e.y-guard.y) != 1 || e.window != nil || e.fight != nil {
+		t.Error("expected manual handoff at Kinzo", e.floor, e.x, e.y)
+		return
+	}
+	w.face(e, guard)
+	w.talkNPC(e, guard)
+	if win := e.window; win != nil && win.seq == seqNpcEnemyStart && win.npc == guard.id && win.buttons == BtnYesNo {
+		w.npcWindowReply(e.id, guard.id, win.seq, BtnYes, "")
+	}
+	if e.fight == nil || e.fight.room.npc != guard {
+		t.Error("Kinzo challenge did not start")
+		return
+	}
+	doctorTransitBattle(t, w, e)
+	w.battleDone(e, e.battleScreenSeq)
+	if !guard.hidden() || task.state != "paused" {
+		t.Error("expected victory and explicit resume at Kinzo")
+		return
+	}
+	w.resumePlayerAssistTask(e, task, "手动过桥")
 }

@@ -512,3 +512,254 @@ func testKaluReload(t *testing.T, checkpoint int) {
 		}
 	}
 }
+
+func TestResidentMarefiaPoruFieldCare(t *testing.T) {
+	t.Run("airport packing", testResidentMarefiaAirportPacking)
+	t.Run("reentry", testResidentMarefiaReentry)
+	t.Run("initial Kel care", testResidentMarefiaKelCare)
+	t.Run("Kalu clinic packing", testResidentMarefiaKaluPacking)
+	t.Run("field meat", testResidentMarefiaPracticeMeat)
+}
+
+// Recover only an active island trainee. Carrying an MM through the
+// airport or previewing a route on a copy cannot spend a field dose.
+func testResidentMarefiaReentry(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		m.Level = 26
+		m.HP = w.petMaxHP(m) * 60 / 100
+		item := w.addItem(e.inv, w.newItem(g.Items[1506]))
+		if item < 0 || w.aiActors.petFirstCampaign {
+			t.Error("ordinary field care setup")
+			return
+		}
+		if slot, _ := w.resumedMMCare(e); slot >= 0 {
+			t.Error("treated a reserve")
+		}
+		e.pets.Battle = 0
+		if slot, pet := w.resumedMMCare(e); slot != item || pet != m {
+			t.Error("missing island field dose", slot)
+		}
+		probe := *e
+		if slot, _ := w.resumedMMCare(&probe); slot >= 0 {
+			t.Error("treated a route preview")
+		}
+		w.placeOnFloor(e, 5540, 410, 622, 0)
+		if slot, _ := w.resumedMMCare(e); slot >= 0 || w.countItem(e, 1506) != 1 {
+			t.Error("treated a pet outside the practice site")
+		}
+	})
+}
+
+func testResidentMarefiaPracticeMeat(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		e.pets.Battle = 0
+		m.Level = 26
+		e.aiActor.resident.practicePet = m
+		meat := w.addItem(e.inv, w.newItem(g.Items[1732]))
+		if meat < 0 || !w.residentMarefiaTrainee(e, m) {
+			t.Error("invalid field ration fixture")
+			return
+		}
+		m.HP = w.petMaxHP(m) - 10
+		for range campDoses {
+			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
+				t.Error("missing camp medicines")
+				return
+			}
+		}
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("spent ration with ample space")
+			return
+		}
+		for w.freeBagSlots(e) >= campDoses+2 {
+			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
+				t.Error("missing bag pressure")
+				return
+			}
+		}
+		doses := w.countItem(e, 1506)
+		e.inv[meat].QuestReward = true
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("spent a protected ration")
+			return
+		}
+		e.inv[meat].QuestReward = false
+		m.HP = w.petMaxHP(m) - 1
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("wasted a ration")
+			return
+		}
+		m.HP = w.petMaxHP(m) - 10
+		m.Level, m.LimitLevel = 40, 45
+		if !fordStage(e, m) || w.useMarefiaPracticeMeat(e, m) || e.inv[meat] == nil {
+			t.Error("spent a Ford ration outside ordinary care")
+		}
+		m.Level, m.LimitLevel = 26, 30
+		before := m.HP
+		if !w.useMarefiaPracticeMeat(e, m) || m.HP <= before || e.inv[meat] != nil || w.countItem(e, 1506) != doses || w.freeBagSlots(e) != campDoses+2 {
+			t.Error("field meat recovery", m.HP, before, w.freeBagSlots(e))
+			return
+		}
+		hp, _ := w.maxHPMP(e)
+		e.char.HP, m.HP = hp-10, w.petMaxHP(m)
+		w.addItem(e.inv, w.newItem(g.Items[1732]))
+		e.toxicated = true
+		if w.useMarefiaPracticeMeat(e, m) {
+			t.Error("spent ration while poisoned")
+			return
+		}
+		e.toxicated = false
+		if !w.useMarefiaPracticeMeat(e, m) || (e.char.HP >= 0 && e.char.HP <= hp-10) || w.countItem(e, 1506) != doses {
+			t.Error("trainer did not recover from field meat")
+		}
+	})
+}
+
+func testResidentMarefiaAirportPacking(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.placeOnFloor(e, fishingElderHouse, 20, 16, 0)
+		e.char.Gold = 50000
+		m.Level, m.LimitLevel = 25, 25
+		m.HP = w.petMaxHP(m)
+		feather := w.addItem(e.inv, w.newItem(g.Items[13065]))
+		for w.freeBagSlots(e) > 1 {
+			if w.addItem(e.inv, w.newItem(g.Items[1234])) < 0 {
+				t.Error("cannot fill bag")
+				return
+			}
+		}
+		meat := w.countItem(e, 1234)
+		if feather < 0 || w.freeBagSlots(e) != 1 || w.aiActors.petFirstCampaign {
+			t.Error("invalid packing fixture")
+			return
+		}
+		ticket := e.inv[feather]
+		w.stepAIResident(e)
+		if w.freeBagSlots(e) != 2 || w.countItem(e, 1234) != meat || e.inv[feather] != ticket || e.char.Gold != 50000 || e.floor != fishingElderHouse {
+			t.Error("expected only one slot from packing before buying", w.freeBagSlots(e), e.aiActor.goal)
+		}
+	})
+}
+
+func testResidentMarefiaKelCare(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		w.placeOnFloor(e, 10103, kelPracticeAnchor.x, kelPracticeAnchor.y, 0)
+		m.Level, m.LimitLevel = 21, 25
+		e.pets.Battle = 0
+		r := e.aiActor.resident
+		r.practicePet, r.previousBattlePet = m, e.pets.Pets[2]
+		r.intent.Goal = "pet"
+		m.HP = w.petMaxHP(m) / 3
+		before := m.HP
+		if w.mmPracticeCarePending(e) {
+			t.Error("held an injured fighter without a dose")
+		}
+		slot := w.addItem(e.inv, w.newItem(g.Items[1506]))
+		if slot < 0 || !w.mmPracticeCarePending(e) {
+			t.Error("initial Kel practice omitted field care")
+			return
+		}
+		probe := *e
+		if w.mmPracticeCarePending(&probe) || w.prepareAIResident(&probe) || m.HP != before || e.inv[slot] == nil || e.pets.Battle != 0 {
+			t.Error("preview changed island inventory or pet")
+		}
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != 0 || !w.prepareAIResident(e) || m.HP <= before || e.inv[slot] != nil || w.mmPracticeCarePending(e) {
+			t.Error("failed to treat the active trainee once", m.HP, before, e.pets.Battle)
+		}
+	})
+}
+
+func testResidentMarefiaKaluPacking(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		w.EnableAIResidentExpeditions()
+		w.placeOnFloor(e, 4000, 94, 60, 0)
+		m.Level, m.LimitLevel = 30, 35
+		e.char.Gold = 50000
+		for w.freeBagSlots(e) > 17 {
+			if w.addItem(e.inv, w.newItem(g.Items[1247])) < 0 {
+				t.Error("cannot fill bag")
+				return
+			}
+		}
+		meat := w.countItem(e, 1247)
+		if a, q := w.kelMedicine(e); q.doses != 11 || a.GoldBudget != 550 {
+			t.Error("missing initial space pressure", q.doses, a.GoldBudget)
+			return
+		}
+		e.char.Gold = 14099
+		if w.packKelClinicSupplies(e) {
+			t.Error("packed an unfunded order")
+			return
+		}
+		e.char.Gold = 50000
+		probe := *e
+		if w.packKelClinicSupplies(&probe) || w.freeBagSlots(e) != 17 || w.countItem(e, 1247) != meat {
+			t.Error("preview changed clinic packing")
+			return
+		}
+		if !w.packKelClinicSupplies(e) || w.freeBagSlots(e) != 18 || w.countItem(e, 1247) != meat || e.char.Gold != 50000 || w.packKelClinicSupplies(e) {
+			t.Error("expected only one slot before the clinic", w.freeBagSlots(e))
+			return
+		}
+		if a, q := w.kelMedicine(e); q.doses != 12 || a.GoldBudget != 600 || w.countItem(e, 1501) != 0 {
+			t.Error("bad clinic quote after packing", q.doses, a.GoldBudget)
+		}
+	})
+}
+
+func TestMarefiaKelPracticeAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		floor         int
+		first, repeat bool
+	}{
+		{10103, true, true},
+		{1200, true, false},
+		{4000, false, false},
+	} {
+		floor := tc.floor
+		e := &entity{floor: floor}
+		e.char.ID = 1
+		for _, cap := range []int{25, 30, 35, 40, 45} {
+			for lv := 19; lv <= 45; lv++ {
+				p := &Pet{TempNo: transPetRebel, Owner: e.char.ID, Level: lv, LimitLevel: cap}
+				returning := (cap == 35 || cap == 40) && lv >= cap-5 && lv < cap
+				first := cap == 25 && lv >= 20 && lv < 25
+				if kelReturnStage(e, p) != returning || kelPracticeStage(e, p) != (tc.repeat && returning || tc.first && first) {
+					t.Fatalf("Kel admission at %d/%d on %d", lv, cap, floor)
+				}
+				p.Away = true
+				if kelPracticeStage(e, p) {
+					t.Fatal("away pet allowed")
+				}
+				p.Away = false
+				p.Owner++
+				if kelPracticeStage(e, p) {
+					t.Fatal("foreign pet allowed")
+				}
+			}
+		}
+	}
+}

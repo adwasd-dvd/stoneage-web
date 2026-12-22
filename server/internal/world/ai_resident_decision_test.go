@@ -68,21 +68,23 @@ func testDiagnosis() residentTrainingDiagnosis {
 
 func equipBasicGear(t *testing.T, w *World, e *entity) {
 	t.Helper()
-	arm, body := 0, 0
+	// Item 0 is a real starter axe, not a missing slot.
+	arm, body := -1, -1
 	for id, def := range w.game.Items {
 		switch data.EquipSlot(def.Type) {
 		case data.SlotArm:
-			if (arm == 0 || id < arm) && w.canEquip(e, &Item{ID: id}, data.SlotArm) == nil {
+			if (arm < 0 || id < arm) && w.canEquip(e, &Item{ID: id}, data.SlotArm) == nil {
 				arm = id
 			}
 		case data.SlotBody:
-			if (body == 0 || id < body) && w.canEquip(e, &Item{ID: id}, data.SlotBody) == nil {
+			if (body < 0 || id < body) && w.canEquip(e, &Item{ID: id}, data.SlotBody) == nil {
 				body = id
 			}
 		}
 	}
-	if arm == 0 || body == 0 {
-		t.Skip("no basic gear in the test data")
+	if arm < 0 || body < 0 {
+		t.Errorf("missing basic gear in test data: arm=%d body=%d", arm, body)
+		return
 	}
 	e.inv[data.SlotArm], e.inv[data.SlotBody] = w.newItem(w.game.Items[arm]), w.newItem(w.game.Items[body])
 }

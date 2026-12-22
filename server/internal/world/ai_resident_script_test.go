@@ -524,6 +524,13 @@ func TestResidentChoosesGoldCaptureWithMercyAfterFullRoster(t *testing.T) {
 	})
 }
 
+func TestResidentGoldCaptureRestsOutmatchedPetWithFullRoster(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{
+		autonomous: true, fillOnArrival: true, restoreRoom: true,
+		rolled: true, trainedPet: true, mercy: true, restOnFull: true,
+	})
+}
+
 func TestResidentChoosesGoldCaptureRetriesAfterFullRosterAndCounter(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{
 		autonomous: true, fillOnArrival: true, restoreRoom: true,
@@ -646,6 +653,7 @@ type goldCaptureCase struct {
 	targetHP      int
 	trainedPet    bool
 	mercy         bool
+	restOnFull    bool
 	recovery      string
 	atCaptureLine bool
 	restoreRoom   bool
@@ -889,6 +897,20 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				pet.Skills[0] = 626
 			}
 			pet.Level, pet.Vital, pet.Str, pet.Dex = 80, 18000, 26000, 20000
+			if scenario.fillOnArrival && scenario.mercy {
+				// Full slots turn this into an escape. The starter's random
+				// defenses and elements can make the escort rest for that
+				// battle. Capture both sides of the area quality gate.
+				pet.Tgh = 18000
+				if scenario.restOnFull {
+					pet.Tgh, pet.Attr = 460, game.Battle.Temps[192].Attr
+				}
+				q := w.residentPetQualityAgainst(e, pet, area)
+				if !q.known || q.fits() == scenario.restOnFull {
+					t.Errorf("unexpected escort fit in area %d: %d%%, want rest=%t", area.Index, q.winPercent, scenario.restOnFull)
+					return
+				}
+			}
 			pet.HP = w.petMaxHP(pet)
 		}
 		var baby *battle.Fighter
@@ -922,8 +944,17 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				t.Error("could not start the full roster encounter")
 				return
 			}
-			if scenario.mercy && (baby.HP <= run.catchHP || w.residentCaptureMercy(e, baby.Slot) == nil) {
-				t.Error("expected an above-threshold target and mercy available with a full roster")
+			if scenario.mercy && baby.HP <= run.catchHP {
+				t.Errorf("full-roster target HP %d must exceed %d", baby.HP, run.catchHP)
+				return
+			}
+			if scenario.restOnFull {
+				if ft.pet != -1 || e.pets.Battle < 0 || w.residentCaptureMercy(e, baby.Slot) != nil {
+					t.Error("outmatched escort should rest only for the full-roster escape")
+					return
+				}
+			} else if scenario.mercy && w.residentCaptureMercy(e, baby.Slot) == nil {
+				t.Error("expected mercy available with a full roster")
 				return
 			}
 			for range 4 {

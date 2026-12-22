@@ -44,6 +44,26 @@ func (w *World) kelDoses(e *entity) int {
 	return hp / 200
 }
 
+// At Kalu the resident must fit the first camp load, the onward tickets
+// and the clinic's three free slots. Consolidate safe piles before quoting
+// a smaller purchase, without authorizing a single extra coin.
+func (w *World) packKelClinicSupplies(e *entity) bool {
+	if e.floor != 4000 || !isResident(e) || e.aiActor.entity != e || w.aiActors == nil || !w.aiActors.adaptiveTraining || !w.aiActors.expeditions ||
+		e.aiActor.owner != nil || e.party != nil || e.aiActor.resident.returning || e.assistTask != nil ||
+		e.inv == nil || e.pets == nil || !e.eventDone(70) || w.residentTripCommitment(e) != "" {
+		return false
+	}
+	q, ok := w.kelOrderForTrip(e)
+	if !ok || q.flight != nil || w.samugirPracticeTicket(e) >= 0 {
+		return false
+	}
+	doses := campDoses - w.kelDoses(e)
+	if doses <= 0 || w.residentDiscretionaryGold(e) < q.cost()+doses*50 {
+		return false
+	}
+	return w.packMarefiaSupplies(e, 3+q.slots()+doses)
+}
+
 func (w *World) kelMedicine(e *entity) (proto.AssistScript, kelPrescription) {
 	var none proto.AssistScript
 	var q kelPrescription

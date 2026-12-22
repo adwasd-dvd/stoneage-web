@@ -259,8 +259,8 @@ func (w *World) startResidentSupply(e *entity, gearSelected, deferGear bool) boo
 				return false
 			}
 		}
-		if b == 1 && (next == 10 || next >= 12) {
-			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest || next >= 12) {
+		if b == 1 && next >= 10 {
+			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest || a.ID == sotReturnGateQuest || next >= 12) {
 				return false
 			}
 		}

@@ -41,6 +41,37 @@ func TestRanchBlueTrip(t *testing.T) {
 			ai := strings.HasPrefix(role, "resident")
 			cl := &fakeClient{}
 			paid := 0
+			reward, savedSlot := 0, -1
+			verifyReward := func(phase string, e *entity) {
+				found := 0
+				for slot, it := range e.inv {
+					if it != nil && it.ID >= 2490 && it.ID <= 2494 {
+						if reward == 0 {
+							reward = it.ID
+						}
+						switch phase {
+						case "handoff":
+							if slot < data.EquipSlots || w.janBagPrizes(e) != 1 {
+								t.Error("Jan reward not delivered to bag")
+							}
+						case "after capture":
+							savedSlot = slot
+						case "reloaded":
+							if ai && savedSlot != slot {
+								t.Errorf("reward moved across login: %d -> %d", savedSlot, slot)
+							}
+						}
+						t.Logf("%s Jan reward %d in slot %d", phase, it.ID, slot)
+						if it.ID != reward {
+							t.Errorf("reward changed %d -> %d", reward, it.ID)
+						}
+						found += it.count()
+					}
+				}
+				if found != 1 {
+					t.Errorf("%s: got %d Jan rewards", phase, found)
+				}
+			}
 			var roster [PetSlots]int
 			var slot int
 			if !ai {
@@ -84,12 +115,14 @@ func TestRanchBlueTrip(t *testing.T) {
 					}
 				}
 				w.Rules.EncounterRate = 1
+				w.rnd = rand.New(rand.NewPCG(2610, 1))
 				e.char.Level, e.char.Charm = 120, 100
 				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 250
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := petFromFighter(enemyFighter(w, enemy, 100, 15), e.char.ID)
 				e.pets.Battle = w.addPet(e, pet)
 				pet.Skills[0], pet.VariableAI = mercy.ID, 10000
+				rexSupplies(w, e)
 				w.petsChanged(e)
 				if floor != 201 {
 					e.setEventDone(6)
@@ -255,6 +288,7 @@ func TestRanchBlueTrip(t *testing.T) {
 					now = janAdvance(t, w, e, 0, 0)
 					janCheckTickets(t, w, e, paid, 0)
 					if marlon && !t.Failed() {
+						verifyReward("handoff", e)
 						if full {
 							checkSouthNext(t, w, e, southEight, "marlon-jan")
 						}
@@ -302,6 +336,7 @@ func TestRanchBlueTrip(t *testing.T) {
 							}
 							w.rnd = rand.New(rand.NewPCG(1283, 1))
 							runMarlonTrip(t, w, e, &now, "jan", true)
+							verifyReward("after capture", e)
 						} else {
 							// Keep the next player walk on the same simulated timeline.
 							base := clock
@@ -355,6 +390,7 @@ func TestRanchBlueTrip(t *testing.T) {
 						}
 					}
 					if marlon {
+						verifyReward("reloaded", e)
 						grapes := 0
 						for i := 2451; i <= 2454; i++ {
 							grapes += w.countItem(e, i)
@@ -801,4 +837,22 @@ func TestSouthFollowUpBoundaries(t *testing.T) {
 	if f.valid(201, 0, 0, now) || f.valid(3406, 0, 0, now) {
 		t.Fatal("unrelated journey")
 	}
+}
+
+func TestJanPrizeOwnership(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e := &entity{inv: &inventory{}}
+		if w.janPrizes(e) != 0 {
+			t.Error("reward on empty character")
+		}
+		e.inv[2] = w.newItem(w.game.Items[2494])
+		if w.janBagPrizes(e) != 0 || w.janPrizes(e) != 1 {
+			t.Error("equipped club counted as delivery or lost")
+		}
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[2491])
+		if w.janBagPrizes(e) != 1 || w.janPrizes(e) != 2 {
+			t.Error("duplicate reward hidden by equipment")
+		}
+	})
 }

@@ -442,6 +442,11 @@ func testPlayerPetCave(t *testing.T, start petCaveStart) {
 			now, clock := w.now(), w.now
 			defer func() { w.now = clock }()
 			w.now = func() time.Time { return now }
+			// The previous leg advanced the same character's walk clock.
+			// Resume from its last native step instead of rewinding time.
+			if now.Before(e.lastStep) {
+				now = e.lastStep
+			}
 			for range 3600 {
 				if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
 					break

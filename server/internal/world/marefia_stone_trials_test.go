@@ -31,6 +31,15 @@ func runStoneTrial(t *testing.T, g *data.Game, seed uint64, floor, x, y int, run
 		start := time.Now()
 		w.now = func() time.Time { return time.Unix(1800000000, 0).UTC().Add(time.Since(start)) }
 		w.started = w.now()
+		// New built the buses on synctest's epoch. Rebase their clocks too:
+		// otherwise the whole fleet is overdue at t=0. Phase transport one
+		// nanosecond after actors to break select ties on the shared RNG
+		// (route selection vs. combat). Keep all native loop intervals.
+		for _, n := range w.buses {
+			b := n.bus
+			b.at = w.started.Add(time.Nanosecond)
+			b.lastLoop, b.nextLoop = b.at, b.at.Add(w.busInterval(b))
+		}
 		w.Rules.ExpRate, w.Rules.BattleGold = 3, 100
 		if w.Rules.EncounterRate != 1 || w.Rules.DropRate != 1 {
 			t.Fatal("unexpected encounter or drop rate")

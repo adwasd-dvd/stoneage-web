@@ -12,12 +12,16 @@ func TestResidentLedgerReloginTiming(t *testing.T) {
 	for _, timing := range []string{"rules", "before", "after", "delivered", "replaced", "replenished"} {
 		t.Run(timing, func(t *testing.T) {
 			w, _, _ := setup(t)
-			w.Do(func() { checkLedgerRelogin(t, w, timing) })
+			w.Do(func() { checkLedgerRelogin(t, w, timing, false) })
+		})
+		t.Run(timing+" from landing", func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() { checkLedgerRelogin(t, w, timing, true) })
 		})
 	}
 }
 
-func checkLedgerRelogin(t *testing.T, w *World, timing string) {
+func checkLedgerRelogin(t *testing.T, w *World, timing string, fromLanding bool) {
 	t.Helper()
 	e, now, program := ledgerResident(t, w, "on")
 	step := func() {
@@ -38,6 +42,51 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 	e.char.Points = 0
 	stats := &w.aiActors.workLedgerStats
 	m := &stats.Model
+	// Stage the same two-step approach to the counter before timing
+	// the login. Walk around the obstructions by the feather landing.
+	shop := w.residentFeatherOffer(e, e.floor, f.missing.Name, e.char.Gold).shop
+	if shop == nil {
+		t.Fatal("missing departure shop")
+	}
+	counter := residentCounter(shop)
+	path := w.aiResidentPath(e, counter)
+	if len(path) != 8 {
+		t.Fatalf("unexpected route from the original landing: %v", path)
+	}
+	// Replay the two steps recorded on ba304b533 before #2523. The
+	// old starting point was (65,59), one tile east of the current
+	// position. Neither side of its first diagonal is open. The detour must obey
+	// the same corner and occupancy checks as any ordinary trip.
+	floor := w.game.Floors[e.floor]
+	if e.x != 64 || e.y != 59 || shop.x != 67 || shop.y != 62 ||
+		!counter.reached(67, 60) || !w.residentWalkTile(e, 66, 60, true) || !w.residentWalkable(e, 67, 60) ||
+		w.game.Tiles.Walkable(floor, 66, 59) || w.game.Tiles.Walkable(floor, 65, 60) ||
+		w.game.Tiles.ClearStepSides(floor, 65, 59, 66, 60) {
+		t.Fatal("unexpected landing or historical shortcut")
+	}
+	if short := w.searchAIResidentPath(e, e.x, e.y, counter, 7); len(short) != 0 {
+		t.Fatalf("faster legal route %v", short)
+	}
+	x, y := e.x, e.y
+	for i, dir := range path {
+		u, v := x+MOVE[dir][0], y+MOVE[dir][1]
+		if !w.game.Tiles.ClearStepSides(floor, x, y, u, v) || !w.residentWalkTile(e, u, v, i+1 < len(path)) {
+			t.Fatalf("illegal step %d", i)
+		}
+		x, y = u, v
+	}
+	if !counter.reached(x, y) {
+		t.Fatal("route misses counter")
+	}
+	if !fromLanding {
+		for _, dir := range path[:len(path)-2] {
+			*now = now.Add(time.Second)
+			w.movePlayer(e, e.x, e.y, dir)
+		}
+		if len(w.aiResidentPath(e, counter)) != 2 {
+			t.Fatal("unexpected walk to checkout")
+		}
+	}
 	start := *now
 	option := "action/supply/" + key
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
@@ -227,6 +276,11 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 	}
 	if completed != 0 {
 		wantQueue, wantResume := 9*time.Second, 11*time.Second
+		if fromLanding {
+			// Walk all eight tiles. The ledger still must settle at the same
+			// cadence once the resident reaches the counter.
+			wantQueue, wantResume = 15*time.Second, 17*time.Second
+		}
 		if timing == "replenished" {
 			// No shopping trip. The first tick queues the gap and the next uses the feather.
 			wantQueue, wantResume = 7*time.Second, 8*time.Second

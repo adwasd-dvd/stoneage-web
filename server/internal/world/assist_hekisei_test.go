@@ -7,6 +7,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
 
 func TestHekiseiUsesNativeEntrancesAndDrop(t *testing.T) {
@@ -156,7 +157,22 @@ func testHekiseiWalk(t *testing.T, resident bool) {
 			w.RecordAIHistory = true
 			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3400, 62, 73)
 		}
+		// A surprise turn resolves before the client can issue any command.
+		// Distribute the rest of the level-80 build into defense.
 		e.char.Level, e.char.Vital, e.char.Str = 80, 100, 150
+		if !resident {
+			e.char.Tgh = 85
+			for _, id := range []int{1691, 1692} {
+				it := w.newItem(game.Items[id])
+				slot := data.EquipSlot(game.Items[id].Type)
+				if err := w.canEquip(e, it, slot); err != nil {
+					t.Error(err)
+					return
+				}
+				e.inv[slot] = it
+			}
+			rexSupplies(w, e)
+		}
 		e.char.HP, _ = w.maxHPMP(e)
 		w.Rules.DropRate = 2
 		e.setEventDone(4)

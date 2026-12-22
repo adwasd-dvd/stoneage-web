@@ -646,7 +646,12 @@ func (w *World) guardSOTFinisher(e *entity, ft *fight, target int) bool {
 	}
 	b, n := sotProgress(e)
 	pet, foe := ft.b.F[ft.slot+5], ft.b.F[target]
-	return b == 1 && n == 11 && ft.b.EstimateNormalHit(pet, foe) >= foe.HP &&
+	hero := ft.b.F[ft.slot]
+	// With several guards still attacking, shield a vulnerable character
+	// who cannot finish the target alone. A reliable pet keeps attacking.
+	protect := ft.b.Turn < 3 && hero.HP < residentConcentratedPressure(ft, hero, target)*5 &&
+		ft.b.EstimateNormalHit(hero, foe) < foe.HP
+	return b == 1 && n == 11 && (ft.b.EstimateNormalHit(pet, foe) >= foe.HP || protect) &&
 		!w.residentHasHealingSpirit(e) && w.residentRecoverySlotFor(e, true, false, ft.b.F[ft.slot].MaxHP) < 0
 }
 

@@ -628,11 +628,19 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 		run := r.script
 		w.Rules.EncounterRate = 1
 		w.rnd = rand.New(rand.NewPCG(836, 1))
+		guard := kinzoBattle.guard(w, &entity{floor: kinzoBattle.floor}, kinzoBattle.point)
+		if guard == nil {
+			t.Fatal("missing bridge guard")
+		}
+		challenged := false
 		for range 3000 {
 			now = now.Add(200 * time.Millisecond)
 			e.stepTokens = 2
 			e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			if e.fight != nil {
+				if e.fight.room.npc == guard {
+					challenged = true
+				}
 				w.aiBattleCommands(e)
 				w.tryResolve(e.fight.room)
 				continue
@@ -641,6 +649,9 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 			if r.script != run || run.arrival != nil {
 				break
 			}
+		}
+		if !challenged || !guard.hidden() {
+			t.Errorf("expected native Kinzo victory, pc=%d attempted=%v review=%s", run.pc, run.bridgeAttempted, r.review)
 		}
 		if r.script != run || run.arrival == nil || !run.arrival.at(e) {
 			t.Fatalf("travel ended %d/%d/%d pc=%d reason=%v %s", e.floor, e.x, e.y, run.pc, run.retryReason, e.aiActor.goal)

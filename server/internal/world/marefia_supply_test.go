@@ -63,7 +63,12 @@ func TestResidentMarefiaFinalBow(t *testing.T) {
 		if !w.finalMarefiaReady(e) {
 			t.Fatal("fixture has no healing")
 		}
-		e.inv[main] = w.newItem(w.game.Items[190])
+		// Even the inlaid spirit counts toward the weapon's score. Use
+		// a level-75 club that actually outranks it before buying the bow.
+		e.inv[main] = w.newItem(w.game.Items[20456])
+		if w.canEquip(e, e.inv[main], main) != nil || w.residentItemValue(weak) >= w.residentItemValue(e.inv[main]) {
+			t.Fatal("expected a legal weapon stronger than the inlaid club")
+		}
 		if w.canEquip(e, weak, main) != nil || w.addItem(e.inv, weak) < 0 || w.equipResidentLoot(e) || w.marefiaFinalBow(e, open) != bow {
 			t.Fatal("unwanted downgrade")
 		}

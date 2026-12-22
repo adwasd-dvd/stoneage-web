@@ -804,6 +804,10 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 }
 
 func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *entity {
+	return w.spawnAIActorWhere(p, near, maxRadius, nil)
+}
+
+func (w *World) spawnAIActorWhere(p *aiActorProfile, near *entity, maxRadius int, allowed func(int, int) bool) *entity {
 	id := int(p.char.ID)
 	if p.entity != nil || w.players[id] != nil {
 		return nil
@@ -813,7 +817,8 @@ func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *en
 	for radius := maxRadius; radius >= 1 && !found; radius-- {
 		for dy := -radius; dy <= radius && !found; dy++ {
 			for dx := -radius; dx <= radius; dx++ {
-				if max(abs(dx), abs(dy)) != radius || !w.aiWalkable(near.floor, near.x+dx, near.y+dy) {
+				if max(abs(dx), abs(dy)) != radius || !w.aiWalkable(near.floor, near.x+dx, near.y+dy) ||
+					allowed != nil && !allowed(near.x+dx, near.y+dy) {
 					continue
 				}
 				x, y, found = near.x+dx, near.y+dy, true
@@ -882,7 +887,18 @@ func (w *World) aiCanStep(floor, x, y, nx, ny int) bool {
 	return w.aiWalkable(floor, nx, ny) && w.game.Tiles.ClearStepSides(w.game.Floors[floor], x, y, nx, ny)
 }
 
+// NPC_generateNPC uses the default CHAR_ISOVERED flag. NPC_TownPeopleInit
+// leaves it set for dialogue-only villagers. They can be crossed en route
+// (some mine passages are one tile wide), but keep destinations clear.
+func (e *entity) passableVillager() bool {
+	return e.npc != nil && e.npc.Type == "npcgen_man" && e.npc.Function == "TownPeople"
+}
+
 func (w *World) aiWalkable(floor, x, y int) bool {
+	return w.aiWalkTile(floor, x, y, false, false)
+}
+
+func (w *World) aiWalkTile(floor, x, y int, transit, shareResidents bool) bool {
 	f := w.game.Floors[floor]
 	if f == nil || !w.game.Tiles.Walkable(f, x, y) || w.blockedByGround(floor, x, y) {
 		return false
@@ -891,7 +907,8 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 		return false
 	}
 	for _, o := range w.floors[floor] {
-		if o.x == x && o.y == y && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() {
+		if o.x == x && o.y == y && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
+			!(transit && o.passableVillager()) && !(shareResidents && isResident(o)) {
 			return false
 		}
 	}

@@ -87,8 +87,15 @@ func (b *sceneryBattle) challengeFrom(w *World, e, guard *entity, attempted *boo
 	if approach != b.approach && (b != kinzoBattle || approach != (activities.Point{479, 508})) {
 		return false
 	}
-	if *attempted || e.floor != b.floor || (activities.Point{e.x, e.y}) != approach ||
-		e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil ||
+	if e.party != nil {
+		return false
+	}
+	return b.beginChallenge(w, e, guard, attempted, approach)
+}
+
+func (b *sceneryBattle) beginChallenge(w *World, e, guard *entity, attempted *bool, approach activities.Point) bool {
+	if *attempted || guard == nil || e.floor != b.floor || (activities.Point{e.x, e.y}) != approach ||
+		e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.busy() || e.window != nil ||
 		!b.ready(w, e) || !slices.Equal(enemyNo(guard.npc.Arg, 64), b.foes) || !b.validVictory(guard) {
 		return false
 	}
