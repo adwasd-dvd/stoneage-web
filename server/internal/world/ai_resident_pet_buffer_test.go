@@ -304,3 +304,28 @@ func TestResidentPetBufferCaptureModes(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentPetBufferSealedReward(t *testing.T) {
+	testCaptureStorageAt(t, arrivalTarget{floor: fishingVillage, x: 64, y: 58}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+		e.setEventDone(4)
+		e.setEventDone(69)
+		e.setEventNow(70)
+		e.inv = &inventory{}
+		e.pets.Pets[4] = nil
+		box := residentOffer(w, "pet", 933)
+		if !w.shinzoClaimPending(e) || box == nil || box.box == nil || e.pets.freeCount() != 1 {
+			t.Fatal("missing pending reward or box")
+		}
+		if blockResidentExchangePet(residentIntake{pets: 1}, box, true) ||
+			!blockResidentExchangePet(residentIntake{pets: 1}, box, false) ||
+			!blockResidentExchangePet(residentIntake{}, box, true) {
+			t.Fatal("box exception crossed the claim or contract boundary")
+		}
+		if w.addItem(e.inv, w.newItem(box.box)) < 0 {
+			t.Fatal("missing bag space")
+		}
+		if w.stepResidentUsefulItems(e) || w.countItem(e, box.box.ID) != 1 || e.pets.freeCount() != 1 {
+			t.Fatal("opened a sealed box into the pending reward slot")
+		}
+	})
+}

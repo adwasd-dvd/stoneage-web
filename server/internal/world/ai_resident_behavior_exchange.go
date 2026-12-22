@@ -688,6 +688,13 @@ func (w *World) residentSpendBlockReason(e *entity, offer *residentExchangeOffer
 	return w.checkResidentSpendOffer(e, offer, budget, w.shinzoClaimPending(e))
 }
 
+// A sealed box can coexist with an outstanding Shinzo reward. It uses
+// bag space only. Opening it later still requires two spare pet slots.
+// Never pay to move a pet or use a slot promised to another contract.
+func blockResidentExchangePet(room residentIntake, offer *residentExchangeOffer, claim bool) bool {
+	return room.pets <= residentPetBufferSlots && !(claim && offer.box != nil && room.pets > 0)
+}
+
 // Check the pending reward once per catalog scan, then again before committing a reply.
 func (w *World) checkResidentSpendOffer(e *entity, offer *residentExchangeOffer, budget float64, claim bool) (code, passed int, why string) {
 	r, now := e.aiActor.resident, w.now()
@@ -741,7 +748,7 @@ func (w *World) checkResidentSpendOffer(e *entity, offer *residentExchangeOffer,
 	}
 	if w.residentLedgerMode() == residentLedgerOn {
 		room := w.residentIntakeRoom(e)
-		if room.pets <= residentPetBufferSlots {
+		if blockResidentExchangePet(room, offer, claim) {
 			return spendBlockPetsFull, passed, "行为分换宠后须预留两个宠位"
 		}
 		if offer.box != nil && room.bag <= residentBagBufferSlots {
@@ -1048,7 +1055,8 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
 	// Recheck before queueing a paid storage walk, including asynchronous
 	// choices made when the roster still had room.
-	if offer.kind == "pet" && (w.mmPendingStone(e) || w.residentLedgerMode() == residentLedgerOn && w.residentIntakeRoom(e).pets <= residentPetBufferSlots) {
+	if offer.kind == "pet" && (w.mmPendingStone(e) || w.residentLedgerMode() == residentLedgerOn &&
+		blockResidentExchangePet(w.residentIntakeRoom(e), offer, w.shinzoClaimPending(e))) {
 		w.aiActors.spendFunnel.CommitBlocked++
 		return false
 	}

@@ -580,7 +580,8 @@ func (w *World) stepAIResident(e *entity) {
 	if w.waitForTransferredFare(e) {
 		return
 	}
-	if bufferAllowed && w.aiActors.adaptiveTraining && r.bagBuffer == nil && r.petBuffer == nil && (w.stepResidentBagBuffer(e) || w.stepResidentPetBuffer(e)) {
+	if bufferAllowed && w.aiActors.adaptiveTraining && r.bagBuffer == nil && r.petBuffer == nil &&
+		!w.shinkuBeforeOptionalSpending(e) && (w.stepResidentBagBuffer(e) || w.stepResidentPetBuffer(e)) {
 		return
 	}
 	// A resident that bounced through the village gate waits inside until
