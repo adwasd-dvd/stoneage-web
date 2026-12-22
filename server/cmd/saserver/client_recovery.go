@@ -6,13 +6,18 @@ import (
 )
 
 //go:embed client_compat/battle_recovery.js
-var clientBattleRecovery []byte
+var clientBaseRecovery []byte
+
+//go:embed client_compat/stw_battle.js
+var clientStwBattle []byte
+
+var clientBattleRecovery = bytes.Join([][]byte{clientBaseRecovery, clientStwBattle}, []byte("\n"))
 
 func patchBattleRecovery(smart []byte) []byte {
 	updated := replaceClientScript(smart,
 		`items.find((x) => x.memo.includes("气绝回复"))`,
 		`items.find((x) => x.battleRecovery === "revive" && x.field !== 2 && x.target === 101)`,
-		`const DISABLED = new Set`, `import { canCastInBattle, mpRecovery, petRecovery, playerRecovery, usableRecoverySpells } from "./battle_recovery.js";
+		`const DISABLED = new Set`, `import { stwChoose, canCastInBattle, mpRecovery, petRecovery, playerRecovery, usableRecoverySpells } from "./battle_recovery.js";
 
 const DISABLED = new Set`,
 		`  const spells = c.inv.filter((it) => it.magic && it.magicField !== 2 && Math.floor(it.magicMp * 80 / 100) <= meF.mp); // 光精 MP 八折（同原版的 AI）`,

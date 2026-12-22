@@ -5775,7 +5775,7 @@ test("STW two panes keep their editors, inactive scripts cannot start and chat s
 test("STW left pane refreshes without reactivating a script after focus moves right", t => {
   const narrow = { matches: false };
   const { assist: a, requests, commands, prompts } = journeyPanel(t, {
-    addEventListener() {}, matchMedia: query => query === "(max-width: 439px)" ? narrow : null,
+    addEventListener() {}, matchMedia: query => query === "(max-width: 439px), (orientation: landscape) and (max-width: 1199px)" ? narrow : null,
   });
   a.togglePanel(true);
   a.selectPage("script");
@@ -5893,4 +5893,130 @@ test("STW coordinate entry checks both axes and never goes to an old mark on par
   a.bookmarkCoords[1].value = "1";
   a.goBookmark.onclick();
   assert.deepEqual(field.target, [1, 1]);
+});
+
+test("STW catalog keeps task and guide entries without exposing or overwriting the route editor", t => {
+  const { assist: a } = journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const route = "walkpos 3 4\nend";
+  a.profile.route = route;
+  a.profile.points = ["kept"];
+  const rows = [{ id: "quest:check", title: "现成任务", native: true, category: "任务" },
+    { id: "walk", title: "带路", steps: ["walkpos 2 3", "end"], category: "带路" }];
+  a.setCatalog(rows);
+  assert.equal(a.selectCatalogScript(rows[0].id), true);
+  assert.equal(a.selectCatalogScript(rows[1].id), true);
+  for (const entry of [a.appendPoint, a.manualRoute, a.routeEditor]) assert.equal(entry.hidden, true);
+  assert.equal(a.routeText.disabled, true);
+  a.selectCatalogScript("");
+  const runs = [];
+  a.start = (...args) => runs.push(args);
+  a.panel.onsubmit({ preventDefault() {} });
+  assert.deepEqual(runs, []);
+  assert.equal(a.profile.route, route);
+  assert.deepEqual(a.profile.points, ["kept"]);
+  a.selectCatalogScript("walk");
+  a.panel.onsubmit({ preventDefault() {} });
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].slice(1), ["route", rows[1].steps.join("\n"), "walk"]);
+});
+
+test("STW confirms one action at a time, rejects stale skills and resolves both rounds on either side", t => {
+  const { assist: a } = journeyPanel(t);
+  const auto = { kind: "auto", name: "", target: "auto", label: "智能判断" };
+  const spell = { kind: "magic", name: "守护", target: "self", label: "守护" };
+  const skill = { kind: "skill", name: "护卫", target: "owner", label: "护卫" };
+  let saved = { ...settings, first: auto, then: auto, petFirst: auto, petThen: auto };
+  let writes = 0, available = true;
+  Object.assign(a.host, {
+    loadTactics: () => structuredClone(saved),
+    saveTactics: data => { writes++; saved = structuredClone(data); },
+    actionChoices: pet => pet ? (available ? [auto, skill] : [auto]) : [auto, spell],
+    actionTargets: (c, pet) => c.kind === "auto" ? [["auto", "自动"]] :
+      pet ? [["owner", "主人"], ["self", "自己"]] : [["self", "自己"], ["pet", "宠物"]],
+  });
+  a.settings.open = true;
+  a.settings.close = () => { a.settings.open = false; };
+  a.tactics = a.host.loadTactics();
+  const controls = (id, key) => {
+    const page = a.settingsPages.get(id).section;
+    const group = page.children.find(n => n["data-action"] === key);
+    const [, action, target, note, buttons] = group.children;
+    const [apply, cancel] = buttons.children;
+    return { action: action.children[0], target: target.children[0], note, apply, cancel };
+  };
+  function draft(id, key, value) {
+    const row = controls(id, key);
+    row.action.value = "1";
+    row.action.onchange();
+    row.target.value = value;
+    row.target.onchange();
+    return row;
+  }
+  a.selectSettingsPage("player");
+  draft("player", "first", "pet").cancel.onclick();
+  assert.equal(writes, 0);
+  assert.equal(controls("player", "first").action.value, "0");
+  const later = draft("player", "then", "self");
+  draft("player", "first", "pet").apply.onclick();
+  assert.equal(saved.then.kind, "auto");
+  later.apply.onclick();
+  a.selectSettingsPage("pet");
+  const stale = draft("pet", "petFirst", "owner");
+  available = false;
+  stale.apply.onclick();
+  assert.equal(writes, 2);
+  available = true;
+  a.selectSettingsPage("pet");
+  draft("pet", "petFirst", "owner").apply.onclick();
+  draft("pet", "petThen", "self").apply.onclick();
+  assert.equal(writes, 4);
+  a.tactics = a.host.loadTactics();
+  a.selectSettingsPage("player");
+  assert.equal(controls("player", "first").target.value, "pet");
+  assert.equal(controls("player", "then").target.value, "self");
+  const inv = [{ slot: 2, magic: spell.name, magicField: 0, magicMp: 5, magicTarget: 1 }];
+  const guard = { id: 8, name: skill.name, field: 0, slot: 4, target: 1 };
+  for (const me of [1, 11]) {
+    const fighters = new Map([fighter(me, "人物"), fighter(me + 5, "战宠"), fighter(me < 10 ? 15 : 5, "敌人")]
+      .map(f => [f.slot, f]));
+    for (const first of [true, false]) {
+      const cmd = round(null, guard, { me, fighters, first, inv }, saved);
+      assert.deepEqual([cmd.kind, cmd.item, cmd.target], ["magic", 2, first ? me + 5 : me]);
+      assert.deepEqual(cmd.pet, [4, first ? me : me + 5]);
+    }
+  }
+  const old = draft("player", "first", "self");
+  a.character("另一人物");
+  old.apply.onclick();
+  assert.equal(writes, 4);
+});
+
+test("STW invalid fixed actions use smart commands and report the reason without delaying settlement", t => {
+  const { assist: a } = journeyPanel(t);
+  const inv = [{ slot: 2, magic: "守护", magicField: 0, magicMp: 5, magicTarget: 1 }];
+  const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠", 0, { gone: true }), fighter(15, "敌人")].map(f => [f.slot, f]));
+  const ctx = { inv, fighters, pet: null };
+  const cmd = round(null, attack, ctx, { first: { kind: "magic", name: "守护", target: "pet" } });
+  const fallback = round(null, attack, ctx);
+  assert.deepEqual([cmd.kind, cmd.target, cmd.item], [fallback.kind, fallback.target, fallback.item]);
+  assert.deepEqual(cmd.tacticFallback, ["人物指定的目标已失效"]);
+  const pet = round(null, attack, {}, { petFirst: { kind: "skill", name: "旧技能", target: "owner" } });
+  assert.deepEqual(pet.pet, round(null, attack).pet);
+  assert.deepEqual(pet.tacticFallback, ["战宠技能不可用"]);
+  a.battleStarted({}, false);
+  a.reportTacticFallback(cmd.tacticFallback);
+  assert.match(a.tacticNotice.textContent, /目标已失效.*智能判断/);
+  a.battleStarted({}, true);
+  assert.equal(a.tacticNotice.textContent, "");
+  a.policy.combatLog = false;
+  a.reportTacticFallback(pet.tacticFallback);
+  a.reportBattleEnd({ result: "win", seq: 18 });
+  assert.equal(a.quickReplaying(), false);
+  a.tickBattleLog(100);
+  assert.match(a.quickHistory[0].fallback, /战宠技能不可用.*智能判断/);
+  a.character("乙");
+  assert.equal(a.tacticNotice.textContent, "");
+  assert.deepEqual(a.quickHistory, []);
 });
