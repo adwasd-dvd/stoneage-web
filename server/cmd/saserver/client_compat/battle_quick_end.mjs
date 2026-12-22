@@ -191,3 +191,22 @@ for (const quick of [true, false]) {
   }
   assert.deepEqual(sent, [["profession", 0, 4]]);
 }
+
+// Only the automated hunt submission may opt a successful catch into the
+// quality filter. A manual submission and an existing task never mark it.
+for (const ordinary of [true, false]) {
+  const sent = [], selected = [], screen = quickScreen(noop, noop);
+  const { stwDefaults } = await import(new URL("./assist.js", battleURL));
+  const stw = stwDefaults();
+  const hunt = { names: ["f10"], level: 1, player:"direct", pet:"guard", full:true, miss:true };
+  const opts = { wild:true, stw, hunt, huntAttempts:0 };
+  if (!ordinary) opts.capture = {name:"f10",level:1,attempts:0};
+  Object.assign(screen.host, {
+    place: () => [1000, 2, 3], assistOptions: () => opts,
+    stwCatch: t => selected.push(t), send: (...v) => sent.push(v),
+  });
+  screen.petCount = () => 0;
+  screen.quickFrame(1000);
+  assert.equal(sent[0]?.[0], "capture");
+  assert.deepEqual(selected, ordinary ? [10] : []);
+}

@@ -893,6 +893,9 @@ func TestCapture(t *testing.T) {
 		t.Fatalf("应抓到一只宠物：%+v", got)
 	}
 	pi := got.Pets[0]
+	if pi.State != "rest" || pi.ReleaseGuard == "" {
+		t.Error("ordinary wild capture missing the guarded rest-slot receipt")
+	}
 	if pi.Name != target.Name || pi.Level != 1 || pi.HP != 1 || pi.Loyalty > battle.DefaultMaxAI || !pi.CanRename {
 		t.Errorf("宠物应照抄敌人当时的数值、忠诚度最多 60：%+v", pi)
 	}

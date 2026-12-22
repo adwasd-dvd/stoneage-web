@@ -264,8 +264,9 @@ export function stwCareTick(a, now, allow = true) {
     }
   }
   if (s.enabled.discard) {
-    const item = bag.find(i => stwDiscardMatch(i, s.rules));
-    if (item) {
+    const candidate = bag.find(i => stwDiscardMatch(i, s.rules));
+    if (candidate) {
+      const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
       const count = d.inventory.dropCounts?.[item.slot] ?? 0;
       return send("discard", "丢弃 " + item.name, (_, find) => {
         const left = find(item.slot);
@@ -337,7 +338,7 @@ function stwCareConsumed(item, remaining) {
 // successful action by this player AND a fresh server-issued wild catch ID.
 export function stwCaptureStart(a, m) {
   const s = a.careSession;
-  if (!s?.enabled.release) return;
+  if (!s?.enabled?.release) return;
   s.fight = null;
   if (s.hunt !== a.stwHunt || !a.policy.stw?.enabled || !m.wild || m.watch || m.pvp ||
       m.event || m.noEscape || m.assistGuard || m.assistTraining || m.assistCapture || a.serverTask ||
@@ -405,7 +406,7 @@ function stwDiscardMatch(i, rules) {
   return rules.plain && i.name.includes("肉") && !i.memo?.includes("耐久力") && !i.fieldHPKey && !i.battleRecovery;
 }
 export function stwCareMeat(a, inventory) {
-  if (a.teamSession?.permit || a.careSession?.enabled.discard || a.careSession?.pending) return [];
+  if (a.teamSession?.permit || a.careSession?.enabled?.discard || a.careSession?.pending) return [];
   return inventory.items.filter(i => i.slot >= 9 && i.image >= 24000 && i.image <= 24044 &&
     (i.flags & 256)).map(i => i.slot);
 }

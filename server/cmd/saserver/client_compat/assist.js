@@ -3345,7 +3345,7 @@ export class FieldAssist {
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
       if (this.page === "script" || leftVisible(this, "script")) this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
     }
-    this.syncPolicy();
+    if (this.policy?.stwPlans?.length) this.syncPolicy();
     this.render();
   }
 
