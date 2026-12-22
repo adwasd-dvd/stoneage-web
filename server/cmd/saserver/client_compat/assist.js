@@ -312,6 +312,31 @@ function element(tag, text, parent, attributes = {}) {
   return node;
 }
 
+// STW 189-1014 / 189-1020. The host owns the preference for the next fight.
+export function mountStwBattle(parent, host) {
+  const boxes = new Map();
+  function sync() {
+    const current = host.getBattleMode?.() ?? "manual";
+    for (const [mode, box] of boxes) {
+      box.checked = current === mode;
+      box.disabled = !host.setBattleMode;
+    }
+    return current;
+  }
+  for (const mode of ["auto", "quick"]) {
+    const row = element("label", "", parent, { class: "sa-assist-check" });
+    const box = element("input", "", row, { type: "checkbox", autocomplete: "off", "data-stw": mode === "auto" ? "189-1014" : "189-1020" });
+    element("span", battleModes[mode], row);
+    boxes.set(mode, box);
+    box.onchange = () => {
+      host.setBattleMode(box.checked ? mode : "manual");
+      sync();
+    };
+  }
+  sync();
+  return sync;
+}
+
 // Keep the form across catalog refreshes. Recheck its roster before sending.
 function rosterKey({ status, pets }) {
   return JSON.stringify([status?.name, status?.level, pets?.ride,
@@ -1559,51 +1584,72 @@ export class FieldAssist {
     const panel = this.panel = element("form", "", hud, { id: "sa-assist-panel", class: "sa-assist-panel", novalidate: "" });
     panel.hidden = true;
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
-    element("strong", "冒险助手", heading);
-    const close = element("button", "收起", heading, { type: "button" });
+    element("strong", "STW 1.13 · 网页版", heading);
+    this.stwMode = element("output", "", heading, { class: "sa-stw-mode" });
+    const close = element("button", "×", heading, { type: "button", "aria-label": "收起", title: "收起" });
     close.onclick = () => { this.togglePanel(false); this.toggle.focus(); };
-    const nav = element("nav", "", panel, { class: "sa-assist-tabs", "aria-label": "辅助功能" });
-    const body = element("div", "", panel, { class: "sa-assist-body" });
+    const tabs = element("div", "", panel, { class: "sa-stw-columns sa-stw-nav" });
+    const body = element("div", "", panel, { class: "sa-stw-columns sa-stw-body" });
+    const shortcuts = element("nav", "", panel, { class: "sa-stw-shortcuts", "aria-label": "资料与设置" });
     this.pages = new Map();
-    for (const [id, title] of [["general", "常用"], ["map", "地图"], ["script", "脚本"], ["party", "队伍"], ["player", "人物"]]) {
-      const section = element("section", "", body, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
-      const button = element("button", title, nav, { type: "button", "aria-controls": section.id });
-      button.onclick = () => this.selectPage(id);
-      this.pages.set(id, { section, button });
+    for (const [side, label, entries] of [
+      ["left", "地图与资料", [["map", "地图", 1441], ["talk", "说话", 1442], ["script", "脚本", 1443], ["player", "人物"], ["party", "队伍"]]],
+      ["right", "战斗与控制", [["report", "战况", 1444], ["secondary", "副控", 1445], ["general", "主控", 1446]]],
+    ]) {
+      const nav = element("nav", "", tabs, { class: "sa-assist-tabs", "aria-label": label, "data-side": side });
+      const pane = element("div", "", body, { class: "sa-assist-body", "data-side": side });
+      for (const [id, title, code] of entries) {
+        const section = element("section", "", pane, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
+        const button = element("button", code ? title : id === "player" ? "资料显示" : "队伍管理",
+          code ? nav : shortcuts, { type: "button", "aria-controls": section.id });
+        if (code) button.dataset.stw = "102-" + code;
+        button.onclick = () => this.selectPage(id);
+        // The pane being edited owns the shared submit button.
+        section.addEventListener("focusin", () => this.activatePage(id));
+        this.pages.set(id, { section, button, side, pane });
+      }
     }
     const general = this.pages.get("general").section;
+    const encounter = this.encounterFields = element("fieldset", "", general, { class: "sa-stw-encounter" });
+    element("legend", "一般设定", encounter);
     const battle = element("fieldset", "", general);
-    element("legend", "战斗", battle);
-    this.battleMode = element("select", "", element("label", "战斗方式", battle));
-    for (const [mode, label] of Object.entries(battleModes)) element("option", label, this.battleMode, { value: mode });
-    this.battleMode.onchange = () => this.host.setBattleMode(this.battleMode.value);
-    element("small", "自动和快速都用智能出招。切换战斗画面从下一场生效。", battle);
-    const battleSettings = element("button", "辅助设置", battle, { type: "button" });
+    element("legend", "战斗设定", battle);
+    const checks = element("div", "", battle, { class: "sa-stw-grid" });
+    this.syncStwBattle = mountStwBattle(checks, this.host);
+    const battleSettings = element("button", "战斗设置", shortcuts, { type: "button", "data-stw": "189-1035", "aria-label": "辅助设置", title: "辅助设置" });
     battleSettings.onclick = () => {
       battleSettings.blur();
       this.openSettings();
     };
-    const checks = element("div", "", general, { class: "sa-assist-checks" });
+    element("button", "脚本制作", shortcuts, { type: "button", "data-stw": "189-1036" }).onclick = () => this.selectPage("script");
+    element("button", "地图显示", shortcuts, { type: "button", "data-stw": "189-1297" }).onclick = () => this.host.openMap();
+    element("button", "战况记录", shortcuts, { type: "button" }).onclick = () => this.selectPage("report");
     this.reduce = this.policyToggle(checks, "减少野怪", "reduce");
     this.recovery = this.policyToggle(checks, "自动恢复", "recovery");
     this.autoFlee = this.policyToggle(checks, "自动逃跑", "autoFlee");
     this.autoFlee.title = "平时和脚本赶路遇到野怪时尝试逃跑。任务战、指定遇敌、抓宠和禁逃地图除外。组队逃跑可能离队。";
-    const encounter = this.encounterFields = element("fieldset", "", general);
-    element("legend", "遇敌", encounter);
     const row = element("label", "任务", encounter);
     this.mode = element("select", "", row);
     for (const value of ["train", "capture"]) element("option", labels[value], this.mode, { value });
-    this.huntStyle = element("select", "", element("label", "遇敌方式", encounter));
-    element("option", "原地等怪", this.huntStyle, { value: "stationary" });
-    element("option", "附近走动", this.huntStyle, { value: "patrol" });
-    this.huntStyle.onchange = () => {
-      this.policy.stationary = this.huntStyle.value === "stationary";
-      this.savePolicy();
-    };
-    this.pointLock = this.policyToggle(encounter, "原地保护（防误走）", "protectPoint");
+    const hunt = element("div", "", encounter, { class: "sa-stw-grid" });
+    this.huntStyle = ["快速遇敌", "自走遇敌"].map((name, i) => {
+      const label = element("label", "", hunt, { class: "sa-assist-check" });
+      const choice = element("input", "", label, { type: "radio", name: "sa-stw-hunt", "data-stw": "189-" + (1009 + i) });
+      element("span", name, label);
+      choice.onchange = () => {
+        if (!choice.checked) return;
+        this.policy.stationary = i === 0;
+        this.savePolicy();
+      };
+      return choice;
+    });
+    this.pointLock = this.policyToggle(checks, "原地锁定", "protectPoint");
+    this.pointLock.dataset.stw = "189-1373";
+    this.quickLogToggle = this.policyToggle(checks, "回放战报", "combatLog");
+    element("small", "自动和快速全关为手动，画面下场切换。运行中的辅助仍可能出招。", battle);
     this.pointLock.title = "辅助运行时忽略点地、长按和方向键。菜单仍可用，暂停或停止后可手动移动。";
     this.huntNote = element("small", "", encounter);
-    this.hp = element("input", "", element("label", "体力低于 (%) 时停止", encounter), { type: "number", min: "1", max: "100" });
+    this.hp = element("input", "", element("label", "停止体力 (%)", encounter), { type: "number", min: "1", max: "100" });
     const capture = this.captureFields = element("fieldset", "", encounter);
     element("legend", "捕捉目标", capture);
     this.name = element("input", "", element("label", "宠物名称", capture), { maxlength: "40", placeholder: "输入完整名称" });
@@ -1612,14 +1658,16 @@ export class FieldAssist {
       { type: "number", min: "1", max: "100" });
     this.encounterPoint = element("output", "", encounter);
     const map = this.pages.get("map").section;
-    this.mapLocation = element("output", "", map);
-    const nativeMap = element("button", "打开游戏地图", map, { type: "button" });
+    this.mapLocation = element("output", "", map, { class: "sa-stw-location" });
+    this.mountBookmarks(map);
+    const mapTools = element("div", "", map, { class: "sa-stw-grid" });
+    const nativeMap = element("button", "打开游戏地图", mapTools, { type: "button" });
     nativeMap.onclick = () => {
       nativeMap.blur();
       this.host.openMap();
     };
     this.mapPreview = element("output", "在游戏画面选一个可通行的格子。", map);
-    this.pickPoint = element("button", "在游戏画面选点", map, { type: "button" });
+    this.pickPoint = element("button", "在游戏画面选点", mapTools, { type: "button" });
     this.pickPoint.onclick = () => {
       this.selectingPoint = true;
       this.hud.dataset.picking = "";
@@ -1637,6 +1685,7 @@ export class FieldAssist {
     this.clearPoint.onclick = () => { this.profile.destination = null; this.readProfile(); };
     this.appendPoint = element("button", "添加到脚本", mapActions, { type: "button" });
     this.appendPoint.onclick = () => this.appendSelectedPoint();
+    this.mountStwTools();
     const route = this.routeFields = this.pages.get("script").section;
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
@@ -1765,6 +1814,7 @@ export class FieldAssist {
       list.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
       return list;
     });
+    this.mountQuickReport();
     this.mountSettings(hud);
     const actions = element("div", "", panel, { class: "sa-assist-actions" });
     this.message = element("output", "", actions, { role: "status" });
@@ -1821,14 +1871,241 @@ export class FieldAssist {
       }
     };
     this.setCatalog([]);
+    this.selectPage("map");
     this.selectPage("general");
     this.syncForm();
     this.render();
   }
 
+  // #184. Bookmarks and typed coordinates use the same walkability and
+  // path checks as a point selected on the field.
+  mountBookmarks(map) {
+    const box = element("div", "", map, { class: "sa-stw-bookmarks" });
+    this.bookmarks = [];
+    this.bookmarkList = element("select", "", box, { "aria-label": "已收藏的地点", size: "12" });
+    const coords = element("div", "", box, { class: "sa-stw-grid" });
+    const [east, south] = this.bookmarkCoords = ["东", "南"].map(name =>
+      element("input", "", element("label", name, coords), { type: "number", min: "0", step: "1", placeholder: "当前" }));
+    const title = this.bookmarkTitle = element("input", "", element("label", "名称", box), {
+      placeholder: "地点名称", "aria-label": "地点名称", maxlength: "24", autocomplete: "off",
+    });
+    const actions = element("div", "", box, { class: "sa-stw-map-buttons" });
+    this.goBookmark = element("button", "前往", actions, { type: "button", "aria-label": "步行前往", "data-stw": "184-1037" });
+    this.deleteBookmark = element("button", "删除", actions, { type: "button", "aria-label": "删除书签", "data-stw": "184-1038" });
+    const save = this.bookmarkSave = element("button", "新增", actions, { type: "button", title: "将坐标加入书签", "data-stw": "184-1039" });
+    const note = this.bookmarkNote = element("output", "", box, { role: "status" });
+
+    const selected = () => this.bookmarks.find(mark => mark.id === this.bookmarkList.value);
+    this.bookmarkList.onchange = () => {
+      const p = selected();
+      if (!p) return;
+      east.value = south.value = "";
+      title.value = p.label;
+      note.textContent = "地图 " + p.floor;
+      if (p.floor === this.host.state().field?.floor) {
+        east.value = p.x;
+        south.value = p.y;
+      }
+    };
+    save.onclick = () => {
+      const { field } = this.host.state();
+      const point = this.selected ?? field?.self;
+      if (!this.key || !field?.self || !point || this.selected && point.floor !== field.floor) return;
+      const x = east.value === "" ? point.x : Number(east.value);
+      const y = south.value === "" ? point.y : Number(south.value);
+      if ((east.value === "") !== (south.value === "") || east.validity?.badInput || south.validity?.badInput ||
+          ![x, y].every(v => Number.isSafeInteger(v) && v >= 0) || !field.plainWalkable(x, y)) {
+        note.textContent = "请填写当前地图上可以停留的坐标。";
+        return;
+      }
+      const label = title.value.trim() || floorLabel(field, field.floor);
+      const id = newPointID(this.bookmarks.map(p => p.id));
+      this.bookmarks.push({ id, floor: field.floor, x, y, label });
+      this.refreshBookmarks(id);
+      title.value = east.value = south.value = "";
+      this.saveBookmarks("已收藏 " + label);
+    };
+    this.deleteBookmark.onclick = () => {
+      const mark = selected();
+      if (!mark || !confirm(`删除书签「${mark.label}」？已写入脚本的坐标会保留。`)) return;
+      this.bookmarks.splice(this.bookmarks.indexOf(mark), 1);
+      title.value = east.value = south.value = "";
+      this.refreshBookmarks();
+      this.saveBookmarks("已删除书签，脚本未改动。");
+    };
+    this.goBookmark.onclick = () => {
+      const { field, battle, blocked, manual } = this.host.state();
+      let mark = selected();
+      if (east.value !== "" || south.value !== "" || east.validity?.badInput || south.validity?.badInput) {
+        if (![east, south].every(el => el.value !== "" && Number.isSafeInteger(+el.value) && +el.value >= 0)) {
+          note.textContent = "请填写完整的东、南坐标。";
+          return;
+        }
+        mark = { x: +east.value, y: +south.value, floor: field?.floor, label: east.value + ", " + south.value };
+      }
+      if (!mark) { note.textContent = "请选书签或输入坐标。"; return; }
+      if (!field?.self || this.run || this.serverTask || battle || blocked || manual ||
+          this.selectingPoint || field.locked || field.follower || field.waitingWarp || field.target || field.self.moving?.(performance.now())) {
+        note.textContent = "请先停止任务并在地图上站定。";
+        return;
+      }
+      if (mark.floor !== field.floor) {
+        note.textContent = `书签位于地图 ${mark.floor}，请先到达该地图。`;
+        return;
+      }
+      const steps = this.checkMapPoint(field, [mark.x, mark.y]);
+      if (typeof steps === "string") { note.textContent = steps; return; }
+      if (!steps) { note.textContent = "已在书签位置。"; return; }
+      this.host.takeMovement();
+      field.target = [mark.x, mark.y];
+      note.textContent = `已选择步行目标「${mark.label}」，可手动接管。`;
+    };
+    this.refreshBookmarks();
+  }
+
+  saveBookmarks(message) {
+    try {
+      localStorage.setItem(this.key + ".stw.map", JSON.stringify({ version: 1, marks: this.bookmarks }));
+      this.bookmarkNote.textContent = message;
+    } catch {
+      this.bookmarkNote.textContent = "浏览器无法保存，本次更改仅在本页生效。";
+    }
+  }
+
+  refreshBookmarks(id) {
+    const list = this.bookmarkList;
+    list.replaceChildren();
+    if (!this.bookmarks.length) element("option", "暂无书签", list, { value: "" });
+    for (const p of this.bookmarks) {
+      element("option", `${p.label} · ${p.floor} (${p.x}, ${p.y})`, list, { value: p.id });
+    }
+    list.value = id ?? this.bookmarks[0]?.id ?? "";
+    this.deleteBookmark.disabled = !this.bookmarks.length;
+    this.goBookmark.disabled = !!this.run || !!this.serverTask;
+  }
+
+  loadBookmarks() {
+    this.bookmarks = [];
+    this.bookmarkTitle.value = this.bookmarkNote.textContent = "";
+    for (const input of this.bookmarkCoords) input.value = "";
+    if (this.key) try {
+      const data = JSON.parse(localStorage.getItem(this.key + ".stw.map"));
+      if (data?.version === 1 && Array.isArray(data.marks)) {
+        const ids = new Set();
+        for (const p of data.marks) {
+          if (!p || typeof p.id !== "string" || !p.id || ids.has(p.id) || typeof p.label !== "string" ||
+              ![p.floor, p.x, p.y].every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+          ids.add(p.id);
+          this.bookmarks.push(p);
+        }
+      }
+    } catch { /* Ignore unreadable local preferences. */ }
+    this.refreshBookmarks();
+  }
+
+  mountStwTools() {
+    const secondary = this.pages.get("secondary").section;
+    const options = new Map();
+    const group = (parent, title, rows, flags = false) => {
+      const box = element("fieldset", "", parent);
+      element("legend", title, box);
+      const grid = element("div", "", box, { class: "sa-stw-grid" });
+      for (const [key, text, code] of rows) {
+        const label = element("label", "", grid, { class: "sa-assist-check" });
+        const input = element("input", "", label, { type: "checkbox", autocomplete: "off" });
+        if (code) input.dataset.stw = code;
+        element("span", text, label);
+        options.set(key, { input, flags });
+        input.onchange = () => {
+          const ok = this.host.setStwOption?.(key, input.checked);
+          this.syncStwTools();
+          if (!ok) this.message.textContent = "设置未更改，请稍后重试。";
+        };
+      }
+      return box;
+    };
+    const settings = group(secondary, "画面与声音", [
+      ["mute", "屏蔽声音", "188-1513"], ["hideOthers", "屏蔽人物", "131-1571"], ["showExp", "聊天栏显示经验"],
+    ]);
+    element("small", "与游戏系统菜单同步。", settings);
+    const general = this.pages.get("general").section;
+    const info = element("fieldset", "", general);
+    element("legend", "状态", info);
+    const status = element("output", "", info, { class: "sa-stw-location" });
+    const permissions = group(general, "允许接收邀请", [
+      ["party", "组队", "189-1454"], ["duel", "决斗", "189-1498"], ["trade", "交易", "189-1497"], ["card", "名片", "189-1499"],
+    ], true);
+    const pending = element("small", "回到地图并等待游戏确认后可更改。", permissions);
+    const links = element("fieldset", "", secondary);
+    element("legend", "常用操作", links);
+    const grid = element("div", "", links, { class: "sa-stw-grid" });
+    for (const [name, action] of [
+      ["人物与宠物", () => this.selectPage("player")], ["队伍管理", () => this.selectPage("party")],
+      ["游戏地图", () => this.host.openMap()], ["脚本制作", () => this.selectPage("script")],
+      ["辅助设置", () => this.openSettings()], ["快速战况", () => this.selectPage("report")],
+    ]) element("button", name, grid, { type: "button" }).onclick = action;
+
+    const talk = this.pages.get("talk").section;
+    const phrases = element("fieldset", "", talk);
+    element("legend", "常用短语", phrases);
+    const suggestions = element("div", "", phrases, { class: "sa-assist-checks" });
+    const draft = this.chatDraft = element("textarea", "", element("label", "聊天草稿", talk),
+      { maxlength: "120", rows: "3", placeholder: "输入一句话，或从上方添加短语" });
+    const hint = this.chatHint = element("output", "", talk, { role: "status" });
+    for (const phrase of ["你好！", "组队吗？", "稍等一下", "准备好了", "出发吧！", "谢谢！"]) {
+      element("button", phrase, suggestions, { type: "button" }).onclick = () => {
+        if (draft.value.length + phrase.length > 120) {
+          hint.textContent = "草稿最多 120 个字符。";
+          return;
+        }
+        draft.value += phrase;
+        hint.textContent = "";
+        draft.focus();
+      };
+    }
+    draft.oninput = () => { hint.textContent = ""; };
+    const fill = element("button", "填入聊天栏", talk, { type: "button" });
+    element("small", "只填入草稿。请在游戏聊天栏核对频道并按回车发送。", talk);
+    fill.onclick = () => {
+      const text = draft.value.trim();
+      if (!text || /[\r\n]/.test(text)) {
+        hint.textContent = "请填写单行文字。";
+        return;
+      }
+      const error = this.host.fillChatDraft?.(text);
+      if (error !== "") {
+        hint.textContent = error || "聊天栏暂不可用。";
+        return;
+      }
+      draft.value = hint.textContent = "";
+      this.togglePanel(false);
+    };
+    this.syncStwTools = () => {
+      const mode = battleModes[this.syncStwBattle()] || battleModes.manual;
+      if (this.stwMode.textContent !== mode) this.stwMode.textContent = mode;
+      const { field, battle } = this.host.state();
+      const details = this.host.details?.();
+      const text = [
+        "游戏状态　" + (battle ? "战斗中" : field?.self ? this.status : "未登录"),
+        "当前坐标　" + (field?.self ? field.self.x + ", " + field.self.y : "—"),
+        "身上现金　" + (details?.inventory?.gold ?? "—"),
+        "人物等级　" + (details?.status?.level ?? "—"),
+      ].join("\n");
+      if (status.textContent !== text) status.textContent = text;
+      const state = this.host.getStwOptions?.();
+      for (const [key, { input, flags }] of options) {
+        input.checked = !!state?.[key];
+        input.disabled = !this.host.setStwOption || !state || flags && !state.flagsReady;
+      }
+      pending.hidden = !!state?.flagsReady;
+      fill.disabled = !state?.chatReady || !this.host.fillChatDraft;
+    };
+  }
+
   policyToggle(parent, label, key) {
-    const row = element("label", label, parent, { class: "sa-assist-check" });
+    const row = element("label", "", parent, { class: "sa-assist-check" });
     const input = element("input", "", row, { type: "checkbox" });
+    element("span", label, row);
     input.onchange = () => { this.policy[key] = input.checked; this.savePolicy(); };
     return input;
   }
@@ -2137,23 +2414,34 @@ export class FieldAssist {
   togglePanel(open) {
     if (!open) this.cancelTargetCheck();
     this.cancelPoint();
-    if (open) this.syncView();
     this.panel.hidden = !open;
-    if (open) this.questProgressChanged();
+    if (open) { this.syncView(); this.questProgressChanged(); }
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 
-  selectPage(id) {
-    if (id !== this.page) this.cancelTargetCheck();
+  activatePage(id) {
+    if (id === this.page) return;
+    this.cancelTargetCheck();
     this.cancelPoint();
     this.page = id;
-    for (const [key, { section, button }] of this.pages) {
-      section.hidden = key !== id;
-      button.setAttribute("aria-pressed", String(key === id));
-    }
+    this.panel.dataset.side = this.pages.get(id).side;
     this.message.textContent = "";
     this.render();
     if (id === "script") this.host.requestCatalog?.();
+  }
+
+  selectPage(id) {
+    const side = this.pages.get(id).side;
+    if (side === "left") this.leftPage = id;
+    else this.rightPage = id;
+    for (const [key, page] of this.pages) {
+      if (page.side !== side) continue;
+      page.section.hidden = key !== id;
+      page.button.setAttribute("aria-pressed", String(key === id));
+    }
+    this.pages.get(id).pane.scrollTop = 0;
+    this.activatePage(id);
+    if (id === "report") this.syncQuickReport();
     if (id === "party" || id === "player") this.renderDetails();
   }
 
@@ -3015,20 +3303,23 @@ export class FieldAssist {
   syncView() {
     if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
-    this.battleMode.value = this.host.getBattleMode();
+    this.syncStwTools?.();
+    this.syncQuickReport();
     this.reduce.checked = this.policy.reduce;
     this.recovery.checked = this.policy.recovery;
     this.autoFlee.checked = this.policy.autoFlee;
     this.pointLock.checked = this.policy.protectPoint;
-    this.huntStyle.value = this.policy.stationary ? "stationary" : "patrol";
-    const hint = this.policy.stationary ? "到遇敌区后站着等怪，无需道具。" : "在附近可走的格子之间移动引怪。";
+    this.huntStyle[0].checked = this.policy.stationary;
+    this.huntStyle[1].checked = !this.policy.stationary;
+    this.quickLogToggle.checked = this.policy.combatLog;
+    const hint = this.policy.stationary ? "原地等怪，按游戏节奏遇敌。" : "在附近可走的格子之间移动引怪。";
     if (this.huntNote.textContent !== hint) this.huntNote.textContent = hint;
     const { field } = this.host.state();
     if (field?.self) {
-      const location = `地图 ${field.floor} · 坐标 (${field.self.x}, ${field.self.y})`;
+      const location = `地图　${field.floorName || ""} ${field.floor}\n坐标　${field.self.x}, ${field.self.y}`;
       if (this.mapLocation.textContent !== location) this.mapLocation.textContent = location;
     }
-    if (this.page === "party" || this.page === "player") this.renderDetails();
+    if (this.leftPage === "party" || this.leftPage === "player") this.renderDetails();
   }
 
   renderDetails() {
@@ -3037,9 +3328,10 @@ export class FieldAssist {
     const petStats = (pet) => pet && `${pet.freeName || pet.name} Lv.${pet.level} · HP ${fmt(pet.hp, pet.maxHp)}`;
     const petAt = (slot) => pets?.pets?.find((pet) => pet.slot === slot);
     const own = status && { ...status, battlePet: petAt(pets?.battle), mount: petAt(pets?.ride) };
-    const body = this.page === "party" ? this.partyDetails : this.pages.get(this.page).section;
+    const page = this.leftPage ?? this.page;
+    const body = page === "party" ? this.partyDetails : this.pages.get(page).section;
     let details;
-    if (this.page === "party") {
+    if (page === "party") {
       const members = party.filter(Boolean);
       if (!members.length && own) members.push(own);
       details = members.map((member, i) => {
@@ -3572,6 +3864,11 @@ export class FieldAssist {
     this.resumeError = "";
     this.checkpointOffer = null;
     this.key = key;
+    if (this.bookmarkList) this.loadBookmarks();
+    if (this.chatDraft) {
+      this.chatDraft.value = "";
+      this.chatHint.textContent = "";
+    }
     this.gameGuide?.clear();
     this.trainingID = this.trainingRecord = this.trainingSummary = "";
     this.serverTask = null;
@@ -3601,6 +3898,8 @@ export class FieldAssist {
     this.policy = { ...defaultPolicy };
     if (this.supplySearch) this.supplySearch.value = "";
     this.nativePatrol = false;
+    this.quickHistory = [];
+    this.renderQuickHistory();
     this.combat = null;
     this.updateBattleLog();
     this.sentPolicy = "";
@@ -3631,12 +3930,8 @@ export class FieldAssist {
     this.render();
   }
 
-  addPoint(point) {
-    const { field } = this.host.state();
-    if (!field?.plainWalkable(...point)) {
-      this.mapPreview.textContent = "请选一个可以停留的格子。";
-      return;
-    }
+  checkMapPoint(field, point) {
+    if (!field?.self || !field.plainWalkable(...point)) return "请选一个可以停留的格子。";
     const [x, y] = point;
     const path = field.findPath(field.self.x, field.self.y, x, y);
     let nx = field.self.x, ny = field.self.y;
@@ -3645,11 +3940,19 @@ export class FieldAssist {
       nx += dx;
       ny += dy;
     }
-    if (nx !== x || ny !== y) {
-      this.mapPreview.textContent = "当前已探索区域内没有到这个格子的路线。";
-      return;
+    return nx === x && ny === y ? path.length : "当前已探索区域内没有到这个格子的路线。";
+  }
+
+  addPoint(point) {
+    const { field } = this.host.state();
+    const steps = this.checkMapPoint(field, point);
+    if (typeof steps === "string") { this.mapPreview.textContent = steps; return; }
+    const [x, y] = point;
+    this.selected = { floor: field.floor, name: field.floorName ?? "", x, y, steps };
+    if (this.bookmarkCoords) {
+      this.bookmarkCoords[0].value = x;
+      this.bookmarkCoords[1].value = y;
     }
-    this.selected = { floor: field.floor, name: field.floorName ?? "", x, y, steps: path.length };
     this.cancelPoint();
     this.setPoint.focus();
   }
@@ -3759,6 +4062,10 @@ export class FieldAssist {
     this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
     this.pickPoint.disabled = !!mode || this.selectingPoint;
+    if (this.goBookmark) {
+      this.bookmarkSave.setAttribute("aria-label", this.selected ? "收藏当前选点" : "收藏当前位置");
+      this.goBookmark.disabled = !!mode || this.selectingPoint;
+    }
     this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;
     this.clearPoint.disabled = !this.profile.destination || !!mode;
     this.encounterFields.disabled = !!mode;
@@ -3939,6 +4246,8 @@ export class FieldAssist {
   floorEntered() {
     this.finishGuard("guard-cancel");
     this.mapSequence++;
+    if (this.bookmarkNote) this.bookmarkNote.textContent = "";
+    for (const input of this.bookmarkCoords ?? []) input.value = "";
     this.selected = null;
     this.cancelPoint();
     this.render();
@@ -3946,6 +4255,7 @@ export class FieldAssist {
   }
 
   battleStarted(message = {}, quick) {
+    this.flushQuickReceipt();
     this.finishGuard("guard-cancel");
     this.clearTarget();
     this.cancelPoint();
@@ -4003,16 +4313,100 @@ export class FieldAssist {
     return !!(this.combat && this.policy.combatLog && this.combat.pending.length);
   }
 
+  // #187 and #189-1467. History belongs to this character session only.
+  quickHistory = [];
+
+  mountQuickReport() {
+    const page = this.pages.get("report").section;
+    this.reportStats = ["人物资料", "战宠资料", "骑宠资料"].map(title => {
+      const box = element("fieldset", "", page);
+      element("legend", title, box);
+      return element("output", "", box, { class: "sa-stw-location" });
+    });
+    const lock = element("label", "", page, { class: "sa-assist-check", title: "本次在线落马战后或下机后自动骑回，手动下骑解除。" });
+    const ride = this.reportRide = element("input", "", lock, { type: "checkbox", "data-stw": "187-1504" });
+    element("span", "锁骑宠", lock);
+    ride.onchange = () => {
+      const p = this.reportMount;
+      const current = this.host.details?.();
+      if (p && !current?.battle && !this.host.state().battle && current?.pets?.pets?.includes(p) &&
+          (p.rideLocked || (p.slot ?? 0) === (current.pets.ride ?? 0))) {
+        this.host.petState?.(p.slot ?? 0, ride.checked ? "lockRide" : "unlockRide");
+      }
+      ride.checked = !!p?.rideLocked;
+    };
+    const live = element("fieldset", "", page);
+    element("legend", "快速战况", live);
+    this.reportLog = this.policyToggle(live, "回放快速战报", "combatLog");
+    this.reportAction = element("output", "等待快速战斗", live);
+    const pets = element("button", "查看宠物资料", live, { type: "button" });
+    pets.onclick = () => this.selectPage("player");
+    const records = element("fieldset", "", page);
+    element("legend", "最近 20 场", records);
+    element("small", "仅记录本次登录的快速战斗，关闭回放仍保留结算。", records);
+    this.reportHistory = element("ol", "", records, { class: "sa-assist-history", "aria-label": "快速战斗结算" });
+    this.renderQuickHistory();
+  }
+
+  syncQuickReport() {
+    if (!this.reportLog || this.rightPage !== "report") return;
+    const { status, pets, battle } = this.host.details?.() ?? {};
+    const at = slot => pets?.pets?.find(p => (p.slot ?? 0) === (slot ?? 0));
+    const mount = this.reportMount = pets?.pets?.find(p => p.rideLocked) ?? at(pets?.ride);
+    for (const [i, unit] of [status, at(pets?.battle), mount].entries()) {
+      const stats = !unit ? "—" : [
+        (unit.freeName || unit.name || "—") + "  Lv." + (unit.level ?? 1),
+        "体力 " + (unit.hp ?? 0) + "/" + (unit.maxHp ?? "—") + (i ? "" : "  气力 " + (unit.mp ?? 0) + "/" + (unit.maxMp ?? "—")),
+      ].join("\n");
+      if (this.reportStats[i].textContent !== stats) this.reportStats[i].textContent = stats;
+    }
+    this.reportRide.checked = !!mount?.rideLocked;
+    this.reportRide.disabled = !mount || !!battle || !this.host.petState;
+    this.reportLog.checked = this.policy.combatLog;
+    const text = !this.combat ? "等待快速战斗" : !this.policy.combatLog ? "回放已关闭"
+      : this.battleLogTitle.textContent + " · " + this.battleLogDetail.textContent;
+    if (this.reportAction.textContent !== text) this.reportAction.textContent = text;
+  }
+
+  renderQuickHistory() {
+    if (!this.reportHistory) return;
+    this.reportHistory.replaceChildren();
+    for (const { summary, pets } of this.quickHistory) {
+      const row = element("li", summary, this.reportHistory);
+      if (pets) element("small", pets, row);
+    }
+  }
+
+  // The host calls reportBattleEnd from finish, never directly on BattleEnd.
+  // Publish outside finish so drawing history cannot delay BattleDone. Also
+  // flush on a back-to-back fight that starts before the next animation frame.
+  flushQuickReceipt() {
+    const receipt = this.combat?.receipt;
+    if (!receipt || this.quickReplaying()) return;
+    this.combat.receipt = null;
+    const history = this.quickHistory;
+    if (receipt.seq > 0 && history.some(row => row.seq === receipt.seq)) return;
+    history.unshift(receipt);
+    if (history.length > 20) history.pop();
+    this.renderQuickHistory();
+  }
+
   reportBattleEnd(result) {
-    if (!this.combat || !this.battleLog) return;
+    const c = this.combat;
+    if (!c || c.settlement) return;
     if (!result) { this.combat = null; this.updateBattleLog(); return; }
     const outcome = { win: "胜利", lose: "战败", escape: "撤退" }[result.result] ?? "结束";
-    this.combat.settlement = [outcome, result.exp && `经验 +${result.exp}`, ...(result.items ?? []).slice(0, 2)].filter(Boolean).join(" · ");
+    c.settlement = [outcome, result.exp && `经验 +${result.exp}`, ...(result.items ?? []).slice(0, 2)].filter(Boolean).join(" · ");
+    c.receipt = {
+      seq: result.seq, summary: `人物经验 +${result.exp ?? 0} · ${outcome}`,
+      pets: (result.pets ?? []).map(p => `${p.name || "宠物"} +${p.exp ?? 0}`).join(" · "),
+    };
   }
 
   tickBattleLog(now) {
     const c = this.combat;
     if (!c) return;
+    if (!this.policy.combatLog || now >= c.next) this.flushQuickReceipt();
     if (c.expires && now >= c.expires) {
       this.combat = null;
       this.updateBattleLog();

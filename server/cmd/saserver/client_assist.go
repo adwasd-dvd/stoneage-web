@@ -31,11 +31,64 @@ import { AiWindow } from "./aisetting.js";
 const params = new URLSearchParams(location.search);`,
 		`{ FONT_PAL, Menus, saveSettings, settings }`, `{ FONT_PAL, Menus, getBattleMode, setBattleMode, saveSettings, settings }`,
 		`{ loadAi } from "./ai.js`, `{ defaultAi, loadAi, saveAi, TARGET_LABEL } from "./ai.js`,
-		`let screen         = { frame() {} };`, `const assistChoices = new AiWindow({ inv: () => inventory.items });
+		`let screen         = { frame() {} };`, `let screen         = { frame() {} };
+let assistFlagsReady = false;
+const assistFlagBits = { party: ETC.PARTY, duel: ETC.DUEL, trade: ETC.TRADE, card: ETC.CARD };
+function assistFieldReady() {
+  return screen instanceof FieldScreen && !!field?.self && !!selfStatus && !battle && !modal &&
+    app.net?.ws?.readyState === WebSocket.OPEN;
+}
+function assistCanSetFlags() {
+  return assistFlagsReady && assistFieldReady() && !screen.panel.etcOpen && !screen.panel.pendingFs;
+}
+function applyMenuSettings() {
+  if (field) { field.hideOthers = settings.hideOthers; field.showNames = settings.names; }
+  applyCursor();
+  audio.apply();
+}
+const assistChoices = new AiWindow({ inv: () => inventory.items });
 const activePetSkills = () => pets?.pets?.find((p) => p.slot === pets.battle)?.skills ?? [];
 const assist = new FieldAssist(canvas.parentElement, {
   directions: MOVE,
   getBattleMode, setBattleMode,
+  getStwOptions() {
+    return {
+      mute: settings.mute, hideOthers: settings.hideOthers, showExp: settings.showExp,
+      party: !!(etcFlag & ETC.PARTY), duel: !!(etcFlag & ETC.DUEL),
+      trade: !!(etcFlag & ETC.TRADE), card: !!(etcFlag & ETC.CARD),
+      flagsReady: assistCanSetFlags(), chatReady: assistFieldReady(),
+    };
+  },
+  setStwOption(key, checked) {
+    if (typeof checked !== "boolean" || typeof key !== "string") return false;
+    if (key === "mute" || key === "hideOthers" || key === "showExp") {
+      if (settings[key] !== checked) {
+        settings[key] = checked;
+        saveSettings();
+        applyMenuSettings();
+      }
+      return true;
+    }
+    if (!Object.hasOwn(assistFlagBits, key) || !assistCanSetFlags()) return false;
+    const bit = assistFlagBits[key];
+    const flags = checked ? etcFlag | bit : etcFlag & ~bit;
+    if (flags === etcFlag) return true;
+    if (!screen.panel.canSend()) return false;
+    screen.panel.host.setEtc(flags);
+    return true;
+  },
+  fillChatDraft(text) {
+    if (!assistFieldReady()) return "请回到地图后再填入。";
+    if (typeof text !== "string" || !text.trim() || text.length > 120 || /[\r\n]/.test(text)) return "请输入不超过 120 个字符的单行文字。";
+    if (screen.input) {
+      if (screen.input.el.value) return "游戏输入框已有草稿，请先处理。";
+      screen.input.el.value = text;
+      screen.input.focus();
+    } else {
+      screen.openChatInput(text);
+    }
+    return "";
+  },
   loadTactics: () => loadAi(selfStatus?.name ?? ""),
   saveTactics: (tactics) => saveAi(selfStatus?.name ?? "", tactics),
   defaultTactics: defaultAi,
@@ -75,8 +128,16 @@ const assist = new FieldAssist(canvas.parentElement, {
     field.path = [];
     field.pathGoal = "";
   },
-});
-let screen         = { frame() {} };`,
+});`,
+		`    c.on("Flags", (m) => { etcFlag = m.flags; });`, `    c.on("Flags", (m) => {
+      if (app.net !== c) return;
+      etcFlag = m.flags;
+      assistFlagsReady = true;
+    });`,
+		`    setEtc: (flags) => app.net?.send({ t: "SetFlags", flags }),`, `    setEtc: (flags) => {
+      assistFlagsReady = false;
+      app.net?.send({ t: "SetFlags", flags });
+    },`,
 		`    c.on("Status", (m) => { selfStatus = m; });`, `    c.on("Status", (m) => { selfStatus = m; assist.character(m.name); });`,
 		`    c.on("QuestLog", (m) => {`, `    c.on("QuestLog", (m) => { assist.questProgressChanged(m);`,
 		`    c.on("Inventory", (m) => {`, `    c.on("Inventory", (m) => { assist.questProgressChanged(m);`,
@@ -90,12 +151,14 @@ let screen         = { frame() {} };`,
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
     c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));
     c.on("PartyMember", (m) => {`,
-		`    settingsChanged: () => {`, `    assistSettings: () => assist.openSettings(),
-    settingsChanged: () => {`,
+		`    settingsChanged: () => { if (field) { field.hideOthers = settings.hideOthers; field.showNames = settings.names; } applyCursor(); audio.apply(); },`, `    assistSettings: () => assist.openSettings(),
+    settingsChanged: applyMenuSettings,`,
 		`    c.on("EnterFloor", (m) => {`, `    c.on("EnterFloor", (m) => {
       assist.floorEntered();`,
 		`    selfStatus = null;
     battle = null;`, `    assist.character("");
+    assistFlagsReady = false;
+    etcFlag = 0;
     pets = null;
     selfStatus = null;
     battle = null;`,
