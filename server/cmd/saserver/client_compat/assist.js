@@ -4304,7 +4304,7 @@ export class FieldAssist {
     const train = guard || working && message.assistTraining && (pve && message.wild || !!rock);
     const stw = this.policy.stw;
     const pets = stw?.enabled && this.host.details?.()?.pets;
-    const stwRide = pets?.pets?.find(x => x.slot === pets.ride);
+    const stwRide = pets?.pets?.find(x => (x.slot ?? 0) === (pets.ride ?? 0));
     return { ...(stw?.enabled ? { stw, stwRide } : {}), capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 

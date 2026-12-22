@@ -84,3 +84,27 @@ test("STW keeps the scripted capture safe and does not send an attack on a missi
   capture.attempts = 8;
   assert.equal(fight(ctx).kind, "escape");
 });
+
+test("a saved level-one catch preference leaves normal training alone when no eligible catch is present", () => {
+  const options = { settings: { capture: true, first: { kind: "guard" } }, capturePlace: true, captureSpace: true };
+  assert.equal(fight(options).kind, "guard");
+  assert.equal(fight({ ...options, first: false }).kind, "attack");
+  const party = [f(0), f(5), f(12, 100, { level: 1 })];
+  assert.equal(fight({ ...options, party }).kind, "capture");
+  party[2].captureDenied = true;
+  assert.equal(fight({ ...options, party }).kind, "guard");
+  assert.deepEqual(fight({ ...options, skills: [{ id: 1, target: 1 }] }).pet, [0, 19]);
+});
+
+test("STW rule tables and absolute MP survive the stored policy and missing mount slot zero", async () => {
+  const { FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy } = await load("assist");
+  const stw = { ...stwDefaults(), enabled: true, nearRide: true };
+  stw.targets.hpItem = { ...stw.targets.hpItem, self: false, slots: [3, 7] };
+  const stored = JSON.stringify(storedRecoveryPolicy({ stw, stwField: true, stwMP: 17 }));
+  const saved = restoreRecoveryPolicy(JSON.parse(stored));
+  assert.deepEqual([saved.stw, saved.stwField, saved.stwMP], [stw, true, 17]);
+  const mount = { exp: 30, nextExp: 400 };
+  const assist = new FieldAssist(null, { details: () => ({ pets: { pets: [mount] } }) });
+  assist.policy = saved;
+  assert.equal(assist.battleOptions({}).stwRide, mount);
+});
