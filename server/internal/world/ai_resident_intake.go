@@ -133,6 +133,11 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 		}
 	}
 	if w.residentPetBoxUsable(def) {
+		// Do not pick up a box that cannot be opened without using a
+		// reserved pet slot. Contract inputs were handled above.
+		if w.residentLedgerMode() == residentLedgerOn && (room.bag <= residentBagBufferSlots || room.pets <= residentPetBufferSlots) {
+			return residentIntakeOffer{}
+		}
 		if room.pets >= 2 && w.residentOptionalPetRoom(e, room) && w.countItem(e, def.ID) == 0 {
 			return residentIntakeOffer{110, "可开宠物盒"}
 		}

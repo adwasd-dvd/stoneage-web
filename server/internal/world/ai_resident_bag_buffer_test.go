@@ -240,3 +240,27 @@ func TestResidentBagBufferTownLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentBagBufferOptionalBox(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, _, _ := ledgerResident(t, w, "on")
+		e.inv = &inventory{}
+		box := w.newItem(g.Items[25833])
+		for _, tc := range []struct {
+			bag, pets int
+			want      bool
+		}{{16, 3, false}, {17, 2, false}, {17, 3, true}} {
+			offer := w.residentItemIntake(e, box, residentIntake{bag: tc.bag, pets: tc.pets})
+			if (offer.score > 0) != tc.want {
+				t.Errorf("unexpected box intake bag=%d pets=%d score=%d", tc.bag, tc.pets, offer.score)
+			}
+		}
+		if w.residentItemIntake(e, box, residentIntake{bag: 1, inputs: []activities.ContractItem{{ID: box.ID, Count: 1}}}).score == 0 {
+			t.Error("contract box blocked by optional reserve")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
