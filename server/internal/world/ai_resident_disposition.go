@@ -50,7 +50,7 @@ func (w *World) stepResidentDisposition(e *entity, target int) bool {
 }
 
 func dispositionReady(e *entity) bool {
-	if e == nil || !isResident(e) || e.aiActor.owner != nil || e.busy() || e.party != nil || e.follow != nil ||
+	if e == nil || !isResident(e) || e.aiActor.owner != nil || e.inv == nil || e.pets == nil || e.busy() || e.party != nil || e.follow != nil ||
 		e.window != nil || e.bus != nil || e.assistOffer != nil || e.assistTask != nil || e.char.HP == 0 || e.char.HP < -1 {
 		return false
 	}
@@ -82,6 +82,14 @@ func (w *World) planResidentDisposition(e *entity, target int) (residentDisposit
 			if residentMeat(w.itemDef(it)) {
 				meat += it.count()
 			}
+		}
+	}
+	// A mount-camp departure may already rely on particular high-power
+	// cuts. Keep every promised stack in addition to the general minimum.
+	var keep [data.ItemSlots]int
+	if meat > residentMeatReserve {
+		if pet := w.campSupplyPet(e, true); pet != nil {
+			_, _, keep = w.campRationStock(e, pet)
 		}
 	}
 	drop := -1
@@ -116,7 +124,7 @@ func (w *World) planResidentDisposition(e *entity, target int) (residentDisposit
 				continue
 			}
 		case residentMeat(d):
-			if meat-it.count() < residentMeatReserve || w.stoneCampaignPet(e) != nil {
+			if keep[slot] > 0 || meat-it.count() < residentMeatReserve || w.stoneCampaignPet(e) != nil {
 				continue
 			}
 		case residentSupplyReserve(d) > 0:
@@ -217,6 +225,9 @@ func (w *World) residentDispositionPeer(e *entity, slot, target int) *entity {
 		if p == e || !dispositionReady(p) || p.hidden() || p.fs&fsTrade == 0 || chebyshev(e, p) > 1 ||
 			best != nil && p.id >= best.id || now.Before(p.aiActor.resident.nextGearExchange) ||
 			r.disposition.Sociability < 3 && r.familiarity(p.aiActor.key) < 2 || w.residentDiscretionaryGold(p) >= 60 {
+			continue
+		}
+		if w.residentTripCommitment(p) != "" || p.aiActor.resident.practicePet != nil || p.aiActor.resident.trainingRoute != nil {
 			continue
 		}
 		room := w.residentIntakeRoom(p)

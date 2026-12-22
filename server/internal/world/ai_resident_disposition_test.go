@@ -138,14 +138,46 @@ func TestResidentDispositionUnsoldGearRespectsStyleAndRecipient(t *testing.T) {
 		if w.residentDispositionAvailable(e, 16) {
 			t.Error("trader did not keep its listing window")
 		}
-		p.resident.disposition.Style = "社交"
+		p.resident.disposition.Style = "结伴"
 		if step, ok := w.planResidentDisposition(e, 16); !ok || step.offer.shop == nil || step.peer != nil {
 			t.Error("must offer to shop when recipient cannot spare room")
 		}
 		b.inv = &inventory{}
+		e.char.Gold = 0
+		if step, ok := w.planResidentDisposition(e, 16); !ok || step.offer.shop == nil || step.peer != nil {
+			t.Error("resident below cash reserve must prefer a paid offer")
+		}
+		e.char.Gold = 5000
 		if step, ok := w.planResidentDisposition(e, 16); !ok || step.peer != b || !w.stepResidentDisposition(e, 16) || e.inv[bag] != nil || e.char.Gold != 5000 || b.char.Gold != 0 ||
 			b.inv[data.SlotDeco1] == nil && b.inv[data.SlotDeco2] == nil {
 			t.Error("unsold spare did not reach a nearby poor resident who can use it")
+		}
+	})
+}
+
+func TestResidentDispositionRationReserveAndPendingWork(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		w.aiActors.workLedger = residentLedgerOn
+		e.char.Gold = 0
+		fillDispositionBag(e, 14)
+		const bag = data.EquipSlots
+		for i := 0; i < residentMeatReserve+1; i++ {
+			e.inv[bag+i] = w.newItem(g.Items[1234])
+		}
+		e.inv[bag+residentMeatReserve].QuestReward = true
+		if w.residentDispositionAvailable(e, 16) {
+			t.Error("quest meat counted towards the ration reserve")
+		}
+		e.inv[bag+residentMeatReserve].QuestReward = false
+		if step, ok := w.planResidentDisposition(e, 16); !ok || step.offer.shop == nil || step.offer.count != 1 {
+			t.Error("uncommitted fifth ration should be offered to a buyer")
+		}
+		r := e.aiActor.resident
+		r.workLedger = &residentWorkLedger{Blocked: []residentWorkBlock{{NeedItem: activities.ContractItem{ID: 1234}}}}
+		if w.stepResidentDisposition(e, 16) || w.countItem(e, 1234) != residentMeatReserve+1 {
+			t.Error("committed rations must remain available to original job")
 		}
 	})
 }
