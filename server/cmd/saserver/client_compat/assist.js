@@ -2514,6 +2514,10 @@ export class FieldAssist {
     const fingerprint = JSON.stringify(config);
     if (fingerprint === this.sentPolicy) return;
     this.sentPolicy = fingerprint;
+    if (hunt !== this.lastHunt) {
+      if (hunt === "stationary" && run?.mode === "train") this.lastQuickRequest = performance.now();
+      this.lastHunt = hunt;
+    }
     this.host.configure?.(config);
   }
 
@@ -4047,6 +4051,8 @@ export class FieldAssist {
     this.stwEncounter = null;
     this.updateBattleLog();
     this.sentPolicy = "";
+    this.lastHunt = "";
+    this.lastQuickRequest = null;
     if (key) {
       try {
         const saved = JSON.parse(localStorage.getItem(key));
@@ -4215,7 +4221,7 @@ export class FieldAssist {
     this.startButton.hidden = !!mode || !!readingGuide || this.page !== "script";
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
     const selected = !!chosen && this.catalogSelect.value === chosen.id;
-    this.startButton.disabled = this.page === "script" && (!selected || !chosen.native && !chosen.steps?.length);
+    this.startButton.disabled = this.page !== "script" || !selected || !chosen.native && !chosen.steps?.length;
     this.startButton.textContent = chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
     this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
@@ -4315,15 +4321,20 @@ export class FieldAssist {
       return this.syncClassic?.();
     }
     if (this.run && (this.run.paused || this.run.mode !== "train")) return this.syncClassic?.();
+    if (index === 1 && this.policy.protectPoint) {
+      this.message.textContent = "请先关闭原地锁定再切换快速遇敌";
+      return this.syncClassic?.();
+    }
+    const delay = index === 1 ? stwQuickDelay(this, now) : 0;
     const before = this.policy.stationary;
     this.policy.stationary = index === 1;
     try {
       if (this.run) {
         this.clearTarget();
         this.run.anchor = null;
-        this.run.readyAt = 0;
+        this.run.readyAt = delay ? now + delay : 0;
       } else {
-        this.start(now, "train", "", "", 0, index === 1 ? Math.min(9999, Math.max(0, Number(this.policy.encounterDelay ?? 20) || 0)) : 0);
+        this.start(now, "train", "", "", 0, delay);
       }
       this.savePolicy();
     } catch (e) {

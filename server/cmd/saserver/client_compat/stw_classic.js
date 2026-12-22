@@ -1,5 +1,19 @@
 // STW 1.13 #102 / #189. The main window edits the same live state as
 // the detailed pages. No independent combat or movement loop.
+// #1607 (1..99). STW 1.13 4335E9 -> 40D1BA -> 414AE0: the
+// first request is immediate. Our server owns the actual encounter
+// cycle, so throttle only repeat starts. Never synthesize walk packets.
+function stwDelayTicks(value) {
+  return Math.min(99, Math.max(1, Math.trunc(Number(value) || 20)));
+}
+
+function stwQuickDelay(a, now) {
+  if (a.lastQuickRequest == null) return 0;
+  const party = a.host.details?.()?.party?.some(Boolean);
+  const interval = stwDelayTicks(a.policy.encounterDelay) * 50 + (party ? 0 : 1000);
+  return Math.max(0, a.lastQuickRequest + interval - now);
+}
+
 function stwMainWindow(a, general, secondary) {
   const box = (title, id, read, change, parent = checks) => {
     const input = stwBox(parent, title, false, "189-" + id);
@@ -35,9 +49,9 @@ function stwMainWindow(a, general, secondary) {
     else if (a.teamSession?.permit?.type === "reply") stwTeamCancel(a.teamSession, "已取消自动回信");
   }, modes);
   reply.title = "先在队伍邮件核对名片和回信正文，取消勾选即停止";
-  const delay = element("label", "延迟", modes, {title:"快速遇敌启动等待（毫秒），不加快游戏节奏"});
-  const wait = element("input", "", delay, {type:"number",min:"0",max:"9999","aria-label":"快速遇敌启动延迟（毫秒）","data-stw":"189-1607"});
-  wait.onchange = () => { wait.value = String(Math.min(9999,Math.max(0,Math.trunc(Number(wait.value)||0)))); flag("encounterDelay", Number(wait.value)); };
+  const delay = element("label", "延迟", modes, {title:"快速遇敌重复请求间隔，每格 50 毫秒，单人另加 1 秒。实际遇敌由游戏决定。"});
+  const wait = element("input", "", delay, {type:"number",min:"1",max:"99","aria-label":"快速遇敌延迟（每格 50 毫秒）","data-stw":"189-1607"});
+  wait.onchange = () => { wait.value = String(stwDelayTicks(wait.value)); flag("encounterDelay", Number(wait.value)); };
   box("来信显示", 1012, () => a.policy.mailDisplay !== false, on => flag("mailDisplay",on), modes);
   const battle = stwGroup(general, "战斗设定");
   const checks = element("div", "", battle, { class:"sa-stw-grid sa-stw-fight" });
@@ -104,7 +118,7 @@ function stwMainWindow(a, general, secondary) {
       node.disabled = !!(a.serverTask || a.run?.mode === "route" || a.nativePatrol ||
         local && i && (a.run.paused || a.run.mode === "capture"));
     });
-    const value = String(a.policy.encounterDelay ?? 20);
+    const value = String(stwDelayTicks(a.policy.encounterDelay));
     if (document.activeElement !== wait && wait.value !== value) wait.value = value;
     for (const [node,read] of controls) node.checked = !!read();
     if (a.rightPage !== "general") return;
