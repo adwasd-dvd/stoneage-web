@@ -11,7 +11,13 @@ var clientAssistCoreJS []byte
 //go:embed client_compat/guide.js
 var clientGuideJS []byte
 
-var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS}, []byte("\n"))
+//go:embed client_compat/stw_settings.js
+var clientStwSettings []byte
+
+//go:embed client_compat/stw_stats.js
+var clientStwStats []byte
+
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte
@@ -264,13 +270,16 @@ const assist = new FieldAssist(canvas.parentElement, {
         case T_ALLOTHERSIDE: return slot >= 10;`, `        case T_ALLMYSIDE: return (slot < 10) === (me < 10);
         case T_ALLOTHERSIDE: return (slot < 10) !== (me < 10);`,
 		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
-		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, loyalty: pet.info.loyalty, skills: pet.info.skills`,
+		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, exp: pet.info.exp, nextExp: pet.info.nextExp, loyalty: pet.info.loyalty, skills: pet.info.skills`,
 		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
       captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp,
+      stw: this.pvp ? null : assist?.stw, stwRide: assist?.stwRide,
       assist: this.pvp || this.event ? null : assist,`,
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;
     if (cmd.heldForPetHeal) this.heldForPetHeal = true;`)
 	updatedSmart := replaceClientScript(patchBattleRecovery(smart),
+		`  const onlyPet = meF.hp <= 0;`, `  if (c.stw?.enabled && !c.pvp) return stwChoose(s, c, magicTargetSlot, petTargetSlot);
+  const onlyPet = meF.hp <= 0;`,
 		`      if (m && t >= 0) send("magic", t, m.slot,`, `      if (!m || t < 0) (out.tacticFallback ??= []).push(!m
         ? "人物精灵不可用" : "人物指定的目标已失效");
       if (m && t >= 0) send("magic", t, m.slot,`,
