@@ -429,6 +429,15 @@ func (w *World) PetState(charID, slot int, state string) {
 				w.sendPets(e)
 				return
 			}
+			if token, checked := strings.CutPrefix(state, "battle:"); checked {
+				p := w.petAt(e, slot)
+				if e.busy() || e.assistTask != nil || e.assist.petSwap.enabled || e.pets.Battle >= 0 ||
+					p == nil || p.Guard || p.Egg != nil || e.pets.state(slot) != "standby" ||
+					necklaceTargetGuard(slot, p) != token {
+					return
+				}
+				state = "battle"
+			}
 			w.requestPetState(e, slot, state)
 		}
 	})

@@ -182,3 +182,33 @@ test("STW timed spending is opt-in for this character session and never stored w
   change("131-1515", true);
   assert.equal(assist.timedItems.water.enabled, undefined);
 });
+
+test("STW profession overrides and delays keep independent fields, hunting has session-only consent", t => {
+  const { assist, change, find, rules } = setup(t);
+  change("130-1569", 30);
+  change("130-1098", 10);
+  change("130-1064", 120);
+  change("130-1101", 200);
+  change("stw-firstProfession", "skill");
+  change("首次职业技能", "  火焰 ");
+  change("stw-thenProfession", "escape");
+  assert.deepEqual([rules.bloodMP, rules.firstDelay, rules.attackDelay, rules.minBattle], [30, 10, 120, 0]);
+  assert.deepEqual([rules.firstProfession, rules.thenProfession], ["火焰", "#escape"]);
+  change("抓宠名单", "甲\n  乙\n甲");
+  find("189-1016").onclick();
+  assert.ok(!assist.stwHunt);
+  change("stw-enabled", true);
+  change("133-1104", "skip");
+  find("189-1016").onclick();
+  const active = assist.stwHunt;
+  assert.deepEqual(active.names, ["甲", "乙"]);
+  assert.equal(active.pet, "skip");
+  assert.equal(rules.hunt, undefined);
+  change("抓宠名单", "");
+  find("189-1016").onclick();
+  assert.equal(assist.stwHunt, active);
+  assist.key = "乙";
+  change("抓宠名单", "丙");
+  find("189-1016").onclick();
+  assert.equal(assist.stwHunt, active);
+});

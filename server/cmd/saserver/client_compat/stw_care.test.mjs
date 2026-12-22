@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const { stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
+  pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
+
+function fixture(t) {
+  class El {
+    children = [];
+    setAttribute(k, v) { this[k] = v; }
+    append(n) { this.children.push(n); }
+    replaceChildren() { this.children = []; }
+    contains(n) { return n === this || this.children.some(x => x.contains(n)); }
+    get(code) { return this["data-stw"] === code ? this : this.children.map(x => x.get(code)).find(Boolean); }
+  }
+  const previous = { document: globalThis.document, confirm: globalThis.confirm };
+  globalThis.document = { createElement: () => new El() };
+  globalThis.confirm = () => true;
+  t.after(() => Object.assign(globalThis, previous));
+  const calls = [], page = new El();
+  const d = { status: { level: 20, mp: 20, maxMp: 100, hp: 50 }, pets: { battle: 0, ride: 1,
+    pets: [{ slot: 0, feedGuard: "fighter", hp: 20, state: "battle", name: "战宠" },
+      { slot: 2, feedGuard: "egg", egg: { feeds: 2, wait: 10 }, name: "宠物蛋" }] },
+    inventory: { items: [
+      { slot: 0, guard: "armor", damage: "10%", name: "铠甲" },
+      ...[9, 10].map(slot => ({ id: 1, slot, guard: "same", name: "肉", flags: 64, pile: 1 })),
+      ...["feed", "medicine"].map((guard,i) => ({ id: 2+i, slot: 11+i, guard, name: guard,
+        pile: 1, flags: i ? 0 : 128, fieldMPKey: i ? "mp" : "", target: 1, equip: -1, usable: true })),
+    ] } };
+  const a = { settings: { open: true }, policy: { care: { free: 45 } }, key: "owner", savePolicy: () => {},
+    host: { details: () => d, state: () => ({ field: { self: {} } }),
+      itemMove: (...args) => calls.push(["move", ...args]), petState: (...args) => calls.push(["pet", ...args]),
+      itemUse: (...args) => calls.push(["use", ...args]) } };
+  renderStwCare(page, a);
+  function arm(code, value) {
+    if (value) {
+      const list = page.get(code + "-list");
+      list.value = value;
+      list.onchange();
+    }
+    const input = page.get(code);
+    input.checked = true;
+    input.onchange();
+    return input;
+  }
+  return { a, calls, arm, d, page };
+}
+test("STW #169 evaluates visible growth, protects names and treats missing samples as unknown", () => {
+  const p = { name: "乌力", freeName: "小白", atk: 8, def: 6, agi: 5, level: 1, ext: { grow: [100, 100, 100, 400] } };
+  assert.match(stwCareAssess(p, { agi: 6, growth: 4 }), /预计4\.00 实际— 敏不足 改名保护/);
+  delete p.ext;
+  assert.match(stwCareAssess(p, { growth: 1 }), /预计成长未知/);
+});
+test("STW bag care sends one guarded request, pauses for tasks and never retries unacknowledged actions", t => {
+  const { a, d, calls, arm } = fixture(t);
+  stwCareTick(a, 0);
+  assert.deepEqual(calls, []);
+  const stack = arm("131-stack");
+  a.serverTask = { state: "paused" };
+  stwCareTick(a, 500);
+  a.serverTask = null;
+  stwCareTick(a, 1000);
+  stwCareTick(a, 1800);
+  assert.deepEqual(calls, [["move", 10, 9, "same:stack:1:1"]]);
+  stwCareTick(a, 9200);
+  assert.equal(stack.checked, false);
+  arm("131-wear");
+  stwCareTick(a, 10000);
+  assert.deepEqual(calls[1], ["move", 0, -1, "armor"]);
+  d.inventory.items.shift();
+  arm("131-1532", "medicine");
+  stwCareTick(a, 10600);
+  assert.deepEqual(calls[2], ["use", 12, 0, "medicine:mp:45"]);
+  stwCareReset(a);
+  arm("131-stack");
+  stwCareTick(a, 12000);
+  assert.equal(calls.length, 3);
+});
+test("STW #187 restores only a vacant battle slot from standby, not ride or rest", t => {
+  const { a, d, calls, arm } = fixture(t);
+  arm("187-lock");
+  d.pets.battle = -1;
+  d.pets.pets[0].state = "rest";
+  stwCareTick(a, 0);
+  assert.equal(calls.length, 0);
+  d.pets.battle = 0;
+  arm("187-lock");
+  d.pets.battle = -1;
+  d.pets.pets[0].state = "standby";
+  stwCareTick(a, 501);
+  assert.deepEqual(calls, [["pet", 0, "battle:fighter"]]);
+  d.pets.battle = 0;
+  stwCareTick(a, 1001);
+  d.pets.battle = -1;
+  d.pets.ride = 0;
+  stwCareTick(a, 1501);
+  assert.equal(calls.length, 1);
+});
+test("STW egg feeding waits, sends one exact pair and detects a replacement", t => {
+  const { a, d, calls, arm } = fixture(t);
+  const input = arm("169-feed", "egg:feed");
+  const now = performance.now();
+  stwCareTick(a, now);
+  assert.equal(calls.length, 0);
+  stwCareTick(a, now + 10000);
+  assert.deepEqual(calls, [["use", 11, 3, "feed:egg:1:2:egg"]]);
+  d.pets.pets[1].feedGuard = "replacement";
+  stwCareTick(a, now + 19000);
+  assert.equal(input.checked, false);
+  assert.equal(calls.length, 1);
+});
+
+test("STW care waits for a stationary player with no warp, locks or menus", t => {
+  const { a, calls, arm } = fixture(t);
+  const state = a.host.state();
+  a.host.state = () => state;
+  arm("131-stack");
+  state.field.locked = true;
+  stwCareTick(a, 0);
+  state.field.locked = false;
+  state.field.waitingWarp = true;
+  stwCareTick(a, 1000);
+  state.field.waitingWarp = false;
+  state.field.self.moving = () => true;
+  stwCareTick(a, 2000);
+  state.field.self.moving = () => false;
+  a.host.teamReady = () => false;
+  stwCareTick(a, 3000);
+  assert.deepEqual(calls, []);
+  a.host.teamReady = () => true;
+  stwCareTick(a, 4000);
+  assert.equal(calls.length, 1);
+});

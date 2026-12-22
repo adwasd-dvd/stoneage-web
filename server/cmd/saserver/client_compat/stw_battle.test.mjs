@@ -291,3 +291,91 @@ test("STW pet steps 3–5 re-read skills after a swap, falling back to slot zero
   assert.equal(next([{ ...combo, slot: 0, name: "撕咬" }, { ...base, slot: 1 }]).petLabel, "撕咬");
   assert.deepEqual(next([{ ...rescue, slot: 0 }]).pet, [-1, -1]);
 });
+
+test("STW 1569 converts blood only through a live free self-cast before medicine", () => {
+  const blood = { name: "嗜血成性", selfTarget: true, slot: 0, mp: 0 };
+  const choose = (hp, mp, opts = {}) => fight({ party: [f(0, hp, { mp })], rules: { bloodMP: 30 },
+    inv: [item(9, "mp")], professionSkills: [blood], ...opts });
+  const converted = choose(41, 0);
+  assert.deepEqual([converted.kind, converted.target, converted.item], ["profession", 0, 0]);
+  assert.equal(choose(40, 0).kind, "item");
+  assert.equal(choose(41, 30).kind, "attack");
+  assert.equal(choose(41, 0, { professionSkills: [{ ...blood, selfTarget: false }] }).kind, "item");
+  assert.equal(choose(41, 0, { professionCharging: true }).kind, "none");
+  assert.equal(choose(41, 0, { settings: { first: { kind: "guard" } } }).kind, "guard");
+  assert.equal(choose(41, 0, { party: [f(0, 60, { mp: 10, maxMp: 10 })] }).kind, "attack");
+});
+
+test("STW profession action targets and optional cost pass respect sides, eligible gate and inventory order", () => {
+  const skill = { slot: 3, name: "火焰", mp: 30, targetMode: 10 };
+  const opts = { party: [f(0, 80, { mp: 25 })], professionSkills: [skill],
+    rules: { thenProfession: "火焰", reserveMP: true },
+    inv: [item(9, "mp", "肉"), item(24, "mp", "气力回复药"), item(11, "mp", "阿布的水")] };
+  assert.deepEqual([fight(opts).kind, fight(opts).item], ["item", 11]);
+  assert.equal(fight({ ...opts, rules: { ...opts.rules, thenCount: 3 } }).kind, "attack");
+  assert.equal(fight({ ...opts, rules: { ...opts.rules, reserveMP: false } }).kind, "attack");
+  const pick = targetMode => fight({ ...opts, party: [f(0, 80, { mp: 30 })], professionSkills: [{ ...skill, targetMode }] });
+  assert.deepEqual([pick(10).kind, pick(10).target, pick(10).item], ["profession", 24, 3]);
+  assert.equal(pick(2).target, 20);
+  assert.equal(pick(3).target, 21);
+  assert.equal(pick(12).kind, "attack");
+  const table = { ...stwDefaults().targets, then: { slots: [4] } };
+  assert.match(fight({ ...opts, party: [f(0)], rules: { ...opts.rules, targets: table } }).tacticFallback[0], /职业技能目标/);
+  const retreat = assist => fight({ rules: { firstProfession: "#escape" }, assist });
+  assert.equal(retreat({ wild: true }).kind, "escape");
+  assert.equal(retreat({ wild: true, managed: true }).kind, "attack");
+});
+
+test("STW hunt matches by list priority, checks authority and never hits a protected target", () => {
+  const hunt = { names: ["乙", "甲"], level: 1, player: "soften", pet: "mercy", hp: 40, miss: true, full: true };
+  const mercy = { slot: 2, func: "PETSKILL_ShowMercy", name: "手下留情" };
+  const enemy = f(14, 41, { name: "乙", level: 1 });
+  const opts = { settings: { first: { kind: "attack" }, capture: true }, capturePlace: true, captureSpace: true,
+    skills: [base, mercy], party: [f(0), f(5), f(12, 40, { name: "甲", level: 1 }), enemy] };
+  const decide = (settings = {}, extra = {}) => fight({ ...opts, assist: { wild: true, hunt: { ...hunt, ...settings } }, ...extra });
+  assert.deepEqual([decide().kind, decide().pet], ["guard", [2, 14]]);
+  assert.equal(decide({ player: "direct" }).kind, "capture");
+  enemy.hp = 40;
+  assert.deepEqual([decide().kind, decide().target], ["capture", 14]);
+  enemy.captureDenied = true;
+  assert.equal(decide().target, 12);
+  assert.equal(decide({ level: 2 }).kind, "escape");
+  assert.equal(decide({ level: 2, miss: false }).kind, "attack");
+  const urgent = { party: [f(0, 40, { mp: 19 }), f(5)], inv: [item(9, "hp"), item(10, "mp")] };
+  assert.equal(decide({ level: 2 }, urgent).item, 10);
+  urgent.party[0].mp = 50;
+  assert.equal(decide({}, { ...urgent, captureSpace: false }).item, 9);
+  assert.deepEqual(decide({ level: 2 }, urgent).pet, [-1, -1]);
+  urgent.party[1].hp = 0;
+  urgent.inv.push(item(11, "revive"));
+  assert.equal(decide({ level: 2 }, urgent).item, 11);
+  assert.equal(decide({}, { captureSpace: false }).kind, "escape");
+  assert.equal(decide({ full: false }, { captureSpace: false }).kind, "attack");
+  assert.equal(decide({}, { noEscape: true }).kind, "attack");
+  assert.equal(decide({}, { assist: { wild: true, hunt, huntAttempts: 8 } }).kind, "escape");
+  assert.deepEqual(decide({ pet: "skip" }).pet, [-1, -1]);
+  assert.equal(decide({}, { assist: { wild: true, hunt, capture: { name: "19", level: 10, attempts: 0 } } }).target, 19);
+});
+
+test("hunt permission stays in this character's local training and expires when switching", async () => {
+  const { FieldAssist } = await load("assist");
+  const a = new FieldAssist(null, { state: () => ({}) });
+  a.key = "甲";
+  a.policy.stw = { ...stwDefaults(), enabled: true };
+  const hunt = a.stwHunt = { names: ["甲"] };
+  const wild = { wild: true };
+  a.battleStarted(wild, true);
+  a.battleTurn([{ kind: "capture", actor: 1 }], 0);
+  a.battleTurn([{ kind: "capture" }], 0);
+  assert.equal(a.battleOptions(wild).huntAttempts, 1);
+  for (const run of [null, { mode: "train" }, { mode: "train", paused: true }, { mode: "capture" }, { mode: "walk" }]) {
+    a.run = run;
+    assert.equal(a.battleOptions(wild).hunt, !run || run.mode === "train" && !run.paused ? hunt : null);
+  }
+  a.run = null;
+  a.serverTask = { id: "training", state: "running" };
+  assert.equal(a.battleOptions(wild).hunt, null);
+  a.serverTask = null;
+  a.character("乙");
+  assert.equal(a.stwHunt, null);
+});

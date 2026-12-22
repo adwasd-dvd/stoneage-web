@@ -7,6 +7,8 @@ function stwSelection(hp = 50, petHP = 50) {
 export function stwDefaults() {
   return {
     enabled: false, mp: 20, mpItem: true, reviveItem: true, reviveSpirit: true,
+    bloodMP: 0, reserveMP: false, firstProfession: "", thenProfession: "",
+    firstDelay: 0, attackDelay: 0, minBattle: 0,
     hpItem: true, hpSpirit: true, spirit: "", petHeal: 0, order: "default", names: [],
     lockEnabled: false, lockNames: [], fleeEnabled: false, fleeNames: [], fleeUnmounted: false,
     nearLevel: 2000, nearBattle: false, nearRide: false,
@@ -16,6 +18,25 @@ export function stwDefaults() {
       petHeal: stwSelection(), reviveItem: stwSelection(), reviveSpirit: stwSelection(),
     },
   };
+}
+
+// STW 40FB9B / 40FBC9 / 40FBF7. Quick play alone observes all three clocks.
+// No timers or extra network calls. The menu timestamp is the ready point for
+// this command, not the accelerated animation clock. Leave time to send.
+export function stwQuickReady(screen, now, rules) {
+  if (!screen.quick) return true;
+  screen.stwStarted ??= now;
+  if (!rules?.enabled || screen.watch || screen.pvp || screen.event || screen.professionCharging) return true;
+  const ticks = (n, unit) => Number.isInteger(n) && n > 0 ? Math.min(10000, n * unit) : 0;
+  let at = screen.menuAt + Math.max(screen.aiFirst ? ticks(rules.firstDelay, 100) : 0, ticks(rules.attackDelay, 10));
+  if (rules.minBattle) {
+    let live = 0;
+    for (const [slot, a] of screen.fighters) {
+      if ((slot < 10) !== (screen.me < 10) && !a.dead && !a.gone && !a.hidden && a.hp > 0) live++;
+    }
+    if (live === 1) at = Math.max(at, screen.stwStarted + ticks(rules.minBattle, 100));
+  }
+  return now >= Math.min(at, Number.isFinite(screen.deadline) ? screen.deadline - 1000 : Infinity);
 }
 
 function stwGroup(parent, title) {
@@ -76,11 +97,12 @@ export function renderStwSettings(page, assist) {
     const box = stwBox(parent, label, rules[name], code);
     box.onchange = () => set(name, box.checked);
   };
-  const number = (parent, name, label, max) => {
-    const input = stwNumber(parent, label, rules[name], max);
+  const number = (parent, name, label, max, id) => {
+    const input = stwNumber(parent, label, rules[name] ?? 0, max);
+    if (id) input.setAttribute("data-stw", id);
     input.onchange = () => {
       if (input.value && input.checkValidity()) set(name, Number(input.value));
-      input.value = String(rules[name]);
+      input.value = String(rules[name] ?? 0);
     };
   };
   toggle(root, "enabled", "启用 STW 回合规则", "stw-enabled");
@@ -117,6 +139,36 @@ export function renderStwSettings(page, assist) {
   select(grid, "petThenCount", "战宠通常 · 活敌数", counts.slice(0, 11), 1029);
   element("small", "最高等级包括倒地敌人。首次条件未满足，之后不补做。", gate);
 
+  const special = stwGroup(root, "人物特殊行动");
+  const specials = element("div", "", special, { class: "sa-stw-grid" });
+  for (const [key, title] of [["firstProfession", "首次"], ["thenProfession", "通常"]]) {
+    const col = element("div", "", specials);
+    const value = typeof rules[key] === "string" ? rules[key] : "";
+    const mode = stwSelect(col, title + "行动", value === "#escape" ? "escape" : value ? "skill" : "inherit",
+      [["inherit", "按人物出招页"], ["skill", "职业技能"], ["escape", "野外撤退"]], "stw-" + key);
+    const skill = element("input", "", element("label", title + "职业技能", col),
+      { type: "text", maxlength: 40, "aria-label": title + "职业技能", placeholder: "输入完整技能名" });
+    skill.value = mode.value === "skill" ? value : "";
+    skill.disabled = mode.value !== "skill";
+    const save = () => {
+      const name = skill.value.trim();
+      set(key, mode.value === "escape" ? "#escape" : mode.value === "skill" && name !== "#escape" ? name : "");
+    };
+    mode.onchange = () => {
+      skill.disabled = mode.value !== "skill";
+      save();
+      if (!skill.disabled) skill.focus();
+    };
+    skill.onchange = save;
+  }
+  element("small", "填写后替代人物出招页对应动作，沿用人数、等级及施法对象。技能按本场可用名称匹配，无效则跳过。撤退仅限自由野战。", special);
+  const pace = stwGroup(root, "快速战斗等待");
+  const clocks = element("div", "", pace, { class: "sa-stw-grid" });
+  number(clocks, "firstDelay", "首次（×0.1 秒）", 100, "130-1098");
+  number(clocks, "attackDelay", "每回合（×0.01 秒）", 1000, "130-1064");
+  number(clocks, "minBattle", "单敌最短（×0.1 秒）", 100, "130-1101");
+  element("small", "0 为关闭。重叠等待取最晚时间，预留至少 1 秒发送。普通模式沿用游戏节奏。", pace);
+
   const retreat = stwGroup(root, "野外撤退");
   element("small", "普通自动和快速战斗在首动前检查。任务战、指定遇敌、抓宠和禁逃时不生效。组队撤退可能离队。", retreat);
   const lists = element("div", "", retreat, { class: "sa-stw-grid" });
@@ -145,6 +197,9 @@ export function renderStwSettings(page, assist) {
     toggle(items, name, label, "130-" + id);
   }
   number(items, "mp", "气力低于（点）", 9999);
+  number(items, "bloodMP", "嗜血成性 · 气低于（点）", 9999, "130-1569");
+  toggle(items, "reserveMP", "按选定动作耗气补药", "stw-reserveMP");
+  element("small", "嗜血成性会消耗自身耐力换气，0 为关闭。耐力须超过 40 点，先于用药。按耗气补药只查本阶段选定技能及补血精灵，需开启物品补气，额外只用气力回复药或阿布的水。", recovery);
   const spirits = () => [...new Set((assist.host.details?.()?.inventory?.items ?? [])
     .filter(i => i.slot >= 0 && i.slot < 9 && i.magic && i.magicField !== 2 &&
       ["MAGIC_Recovery", "MAGIC_OtherRecovery"].includes(i.magicFunc)).map(i => i.magic))];
@@ -169,6 +224,8 @@ export function renderStwSettings(page, assist) {
   toggle(near, "nearRide", "临升级先补骑宠", "130-1368");
   number(recovery, "nearLevel", "距升级经验少于（点）", 9999999);
   element("small", "临升级优先照料受伤的战宠、骑宠，可越过下面的对象和血线。", recovery);
+
+  stwHuntSettings(root, assist, () => current() && !root.hidden);
 
   const targets = stwGroup(root, "选择对象");
   const buttons = element("div", "", targets, { class: "sa-stw-grid" });
@@ -211,6 +268,64 @@ export function renderStwSettings(page, assist) {
   names.onchange = () => {
     set("names", [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))].slice(0, 20));
     names.value = rules.names.join("\n");
+  };
+}
+
+// #133: explicit, session-only permission. Never include a live capture
+// request in a saved or borrowed plan.
+function stwHuntSettings(root, assist, current) {
+  const box = stwGroup(root, "野外抓宠 · 仅本次登录");
+  const saved = assist.stwHunt;
+  const names = element("textarea", "", element("label", "目标名单（从上到下优先）", box),
+    { rows: 3, "aria-label": "抓宠名单", maxlength: 820, placeholder: "每行一个完整宠名，最多 20 个" });
+  names.value = saved?.names.join("\n") ?? "";
+  const grid = element("div", "", box, { class: "sa-stw-grid" });
+  const level = stwNumber(grid, "指定等级（0 不限）", saved?.level ?? 1, 999);
+  const hp = stwNumber(grid, "削弱至（%）", saved?.hp ?? 45, 100);
+  hp.min = 1;
+  const player = stwSelect(grid, "人物捕捉动作", saved?.player ?? "soften",
+    [["soften", "先防御等削弱"], ["direct", "直接捕捉"]], "stw-huntPlayer");
+  const pet = stwSelect(grid, "战宠捕捉动作", saved?.pet ?? "mercy",
+    [["mercy", "手下留情"], ["guard", "防御"], ["skip", "待机"]], "133-1104");
+  const miss = stwBox(grid, "没有目标就撤退", saved?.miss ?? true, "stw-huntMiss");
+  const full = stwBox(grid, "宠物栏满就撤退", saved?.full ?? true, "stw-huntFull");
+  element("small", "仅自由野战及主控练级，禁逃时不启用。撤退可能离队，未勾选则按普通战斗。捕获可能消耗专用道具，缺手下留情时直接尝试，每场最多 8 次。不会放宠。", box);
+  const buttons = element("div", "", box, { class: "sa-stw-grid" });
+  const apply = element("button", "应用抓宠名单", buttons, { type: "button", "data-stw": "189-1016" });
+  const stop = element("button", "停用名单", buttons, { type: "button" });
+  const state = element("output", "", box, { role: "status" });
+  const report = () => {
+    const h = assist.stwHunt;
+    state.textContent = h ? "已启用 · " + h.names.join("、") + (h.level ? " Lv." + h.level : " 等级不限") :
+      "未启用，原有一级宠捕捉开关仍按战斗设置执行。";
+  };
+  report();
+  for (const el of [names, level, hp, player, pet, miss, full]) el.onchange = () => {
+    if (!current()) return;
+    report();
+    state.textContent += " · 修改尚未应用";
+  };
+  stop.onclick = () => {
+    if (!current()) return;
+    assist.stwHunt = null;
+    report();
+  };
+  apply.onclick = () => {
+    if (!current()) return;
+    const list = [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))];
+    if (!list.length || list.length > 20 || list.some(s => s.length > 40) ||
+        !level.value || !level.checkValidity() || !hp.value || !hp.checkValidity()) {
+      state.textContent = "未应用。请填 1–20 个宠名、0–999 级、1–100% 血线。";
+      return;
+    }
+    if (!assist.policy.stw.enabled) {
+      state.textContent = "未应用，请先启用 STW 回合规则。";
+      return;
+    }
+    assist.stwHunt = { names: list, level: Number(level.value), hp: Number(hp.value),
+      player: player.value, pet: pet.value, miss: miss.checked, full: full.checked };
+    names.value = list.join("\n");
+    report();
   };
 }
 

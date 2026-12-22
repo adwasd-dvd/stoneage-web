@@ -9,15 +9,47 @@ import (
 	"sa/server/internal/data"
 )
 
-// stwTune=1 after stwField=1 stwMP=N allows one +5 experiment on the
-// character's existing HP line. No extra action or permission to spend.
-func (r fieldRecovery) canTuneSTW() bool {
-	return r.stwField && r.healHP > 0 && r.healHP <= 90 && r.pauseBelow > 0 && (r.medicine || r.spirits)
+// One explicit visible recovery slider per trial. The original stwTune=1
+// selects the owner. The two pet options require independent thresholds.
+type stwRole string
+
+const (
+	stwOwner     stwRole = "人物"
+	stwBattlePet stwRole = "战宠"
+	stwRidePet   stwRole = "骑宠"
+)
+
+func (role stwRole) threshold(r *fieldRecovery) *int {
+	switch role {
+	case stwBattlePet:
+		return &r.petHP
+	case stwRidePet:
+		return &r.rideHP
+	default:
+		return &r.healHP
+	}
+}
+
+func (r fieldRecovery) canTuneSTW(role stwRole) bool {
+	n := *role.threshold(&r)
+	return r.stwField && n > 0 && n <= 90 && (role == stwOwner || r.separateRideHP) &&
+		r.pauseBelow > 0 && (r.medicine || r.spirits)
+}
+
+func (t *stwTrial) subject() *Pet {
+	switch t.key.role {
+	case stwBattlePet:
+		return t.pair.battle
+	case stwRidePet:
+		return t.pair.ride
+	}
+	return nil
 }
 
 // Loaded programs are immutable. Replacing a program, even under the same
 // ID, starts a different comparison. Never serialize this session cache.
 type stwContext struct {
+	role                                              stwRole
 	program                                           *activities.Script
 	base                                              fieldRecovery
 	floor, level, rebirth, maxHP, maxMP, hp, mp, pace int
@@ -29,8 +61,8 @@ type stwPet struct {
 	skills             [7]int
 }
 type stwResult struct {
-	battles, xp, pauses, items, mp int
-	elapsed                        time.Duration
+	battles, xp, pauses, items, mp, otherPauses int
+	elapsed                                     time.Duration
 }
 type stwReport struct {
 	key             stwContext
@@ -92,7 +124,7 @@ func (w *World) stwSupplies(e *entity, r fieldRecovery) string {
 	return b.String()
 }
 
-func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecovery) {
+func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecovery, role stwRole) {
 	// Only whole, solo runs beginning with this instruction are comparable.
 	if !isResident(e) || e.aiActor.key == "" || run.script == nil || run.pc != 0 || run.script.ID != run.entryID || len(run.stack) != 0 ||
 		run.recovery != nil || run.battlesCompleted != 0 || run.earnedXP != 0 || e.party != nil || e.assistTask != nil || e.inv == nil || e.char.HP == 0 || run.encounterRecovery.paused {
@@ -100,7 +132,7 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 	}
 	now := w.now()
 	hp, mp := w.maxHPMP(e)
-	key := stwContext{program: run.script, base: *r, floor: e.floor, level: e.char.Level, rebirth: e.char.Trans, maxHP: hp, maxMP: mp, hp: e.char.HP, mp: e.char.MP,
+	key := stwContext{role: role, program: run.script, base: *r, floor: e.floor, level: e.char.Level, rebirth: e.char.Trans, maxHP: hp, maxMP: mp, hp: e.char.HP, mp: e.char.MP,
 		pace: w.residentIdleSpeed(now), supplies: w.stwSupplies(e, *r)}
 	// The native item handler stores full HP as -1, magic stores maxHP.
 	if key.hp < 0 {
@@ -119,6 +151,9 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 		}
 	}
 	t := &stwTrial{key: key, pair: pair, start: now, mode: "基线"}
+	if role != stwOwner && (t.subject() == nil || pair.ride == pair.battle || t.subject().incubating()) {
+		return
+	}
 	run.stwTrial = t
 	// At most one current report per author/context. A borrowed result never
 	// counts as another independent comparison.
@@ -153,7 +188,7 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 		t.reference, t.mode = &ref, "同伴复验"
 	}
 	if t.reference != nil {
-		r.healHP += 5
+		*role.threshold(r) += 5
 		// Limit borrowing to once per cooldown, even on interruption.
 		// Never allow borrowed performance to promote or erase a peer's vote.
 		if t.reference.author != e.aiActor.key {
@@ -165,9 +200,9 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 func (w *World) cancelSTWTrial(e *entity, reason string) {
 	run := e.aiActor.resident.script
 	if t := run.stwTrial; t != nil {
-		run.recovery.healHP = t.key.base.healHP
+		*t.key.role.threshold(run.recovery) = *t.key.role.threshold(&t.key.base)
 		run.stwTrial = nil
-		w.recordAIProfile(e.aiActor, "STW 复验取消", fmt.Sprintf("%s，恢复人物线 %d%%", reason, run.recovery.healHP))
+		w.recordAIProfile(e.aiActor, "STW 复验取消", fmt.Sprintf("%s，恢复%s线 %d%%", reason, t.key.role, *t.key.role.threshold(run.recovery)))
 	}
 }
 
@@ -189,7 +224,7 @@ func (w *World) checkSTWTrial(e *entity) {
 }
 
 func (s stwResult) improves(base stwResult) bool {
-	return s.battles == base.battles && s.xp >= base.xp && s.elapsed <= base.elapsed && s.pauses < base.pauses && s.items <= base.items && s.mp <= base.mp
+	return s.battles == base.battles && s.xp >= base.xp && s.elapsed <= base.elapsed && s.pauses < base.pauses && s.otherPauses <= base.otherPauses && s.items <= base.items && s.mp <= base.mp
 }
 
 func (w *World) finishSTWTrial(e *entity, run *residentScriptRun, useful bool) string {
@@ -227,7 +262,7 @@ func (w *World) finishSTWTrial(e *entity, run *residentScriptRun, useful bool) s
 			break
 		}
 	}
-	return fmt.Sprintf(" · STW %s 人物线 %d%%，%d 战经验 %d，人物暂停 %d 次，战外用药 %d、耗气 %d，%s", t.mode, run.recovery.healHP, s.battles, s.xp, s.pauses, s.items, s.mp, verdict)
+	return fmt.Sprintf(" · STW %s %s线 %d%%，%d 战经验 %d，目标暂停 %d 次，战外用药 %d、耗气 %d，%s", t.mode, t.key.role, *t.key.role.threshold(run.recovery), s.battles, s.xp, s.pauses, s.items, s.mp, verdict)
 }
 
 func (a *aiActorRoster) saveSTWBaseline(next stwReport, now time.Time) {

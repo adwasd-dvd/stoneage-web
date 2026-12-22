@@ -110,7 +110,30 @@ func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
 			if base != it.dropGuard() {
 				return
 			}
-			if checked && !w.validNecklaceTarget(e, it, target, extra) {
+			if checked && strings.HasPrefix(extra, "egg:") {
+				p := w.petAt(e, target-1)
+				if e.assistTask != nil || !p.incubating() || !residentFusionNutrient(w.itemDef(it)) ||
+					extra != fmt.Sprintf("egg:%d:%d:%s", it.count(), p.Egg.Feeds, necklaceTargetGuard(target-1, p)) {
+					return
+				}
+			} else if checked && strings.HasPrefix(extra, "mp:") {
+				threshold, err := strconv.Atoi(strings.TrimPrefix(extra, "mp:"))
+				_, maxMP := w.maxHPMP(e)
+				if err != nil || threshold < 1 || threshold > data.BagSlots || target != 0 ||
+					e.assistTask != nil || it.count() != 1 || e.char.MP >= maxMP || e.char.HP == 0 ||
+					fieldMedicineKey(it, w.itemDef(it), false) == "" {
+					return
+				}
+				free := 0
+				for _, item := range e.inv[data.EquipSlots:] {
+					if item == nil {
+						free++
+					}
+				}
+				if free >= threshold {
+					return
+				}
+			} else if checked && !w.validNecklaceTarget(e, it, target, extra) {
 				w.sysMsg(e, "项链或目标已变化，请重新选择。", colorYellow)
 				return
 			}
