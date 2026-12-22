@@ -35,6 +35,9 @@ function stwPlanSummary(plan) {
   const label = a => a?.name || ({ guard: "防御", attack: "攻击" })[a?.kind] || "跳过";
   return [
     r.enabled ? "STW 已开" : "STW 未开",
+    r.lockEnabled === true && stwRoster(r.lockNames).length > 0 && "未遇锁定目标就撤退（" + r.lockNames.join("、") + "）",
+    r.fleeEnabled === true && stwRoster(r.fleeNames).length > 0 && "遇敌撤退（" + r.fleeNames.join("、") + "）",
+    r.fleeUnmounted === true && "未乘骑就撤退",
     "人物 " + [plan.actions.first, plan.actions.then].map(label).join(" / "),
     "战宠 " + [plan.actions.petFirst, plan.actions.petThen].map(label).join(" / "),
     r.mpItem ? "用药补气 < " + r.mp : "不用补气药",
