@@ -496,6 +496,17 @@ func (w *World) residentSupplyRecoveryPoints(e *entity, shortfallBefore, proceed
 	return points
 }
 
+// NPC sales and deposits for a quest reward must agree on which pets
+// are still in use. Re-evaluate live assignments at the counter too.
+func (w *World) residentPetReservedForUse(e *entity, slot int) bool {
+	if w.residentPetSaleProtected(e, slot) {
+		return true
+	}
+	p := e.pets.Pets[slot]
+	return p.AutoSwap || p.Fused != 0 || p.KatanCatch || p.Trans != 0 ||
+		p.NameKey != nil && *p.NameKey != 0 || w.residentKeepForPractice(e, p)
+}
+
 // A resident only sells a low-level duplicate it owns and keeps its
 // starter, the stronger copy and every assigned or special pet.
 func (w *World) residentSalePetSlot(e *entity) int {
@@ -505,17 +516,11 @@ func (w *World) residentSalePetSlot(e *entity) int {
 	}
 	for i := 1; i < len(e.pets.Pets); i++ {
 		p := e.pets.Pets[i]
-		if p == nil || p.CommissionID != 0 || p.Owner != e.char.ID || p.FreeName != "" || p.Level > 5 || p.GetLevel > 5 ||
-			p.Rare != 0 || p.LimitLevel != 0 || p.Trans != 0 || p.EventPet || p.Guard || p.Away ||
-			p.MailItem != nil || len(p.Items) != 0 || strings.HasPrefix(p.Name, "*") ||
-			i == e.pets.Battle || i == e.pets.Ride || e.pets.Standby&(1<<i) != 0 {
+		if p == nil || p.Level > 5 || p.GetLevel > 5 || p.Rare != 0 || p.LimitLevel != 0 ||
+			w.residentPetReservedForUse(e, i) {
 			continue
 		}
 		if p.GetLevel == 1 && p.Born != nil && w.aiActors.adaptiveTraining {
-			continue
-		}
-		if slices.Contains(transGuardians[:], p.TempNo) || slices.Contains(transElderPets, p.TempNo) ||
-			p.TempNo == transPetRebel || p.TempNo == transPetRebl2 || p.TempNo == transSixPet {
 			continue
 		}
 		for j, keep := range e.pets.Pets {
