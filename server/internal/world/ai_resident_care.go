@@ -158,6 +158,55 @@ func (r *aiResident) canStartSupply(now time.Time) bool {
 	return r.sharedAssist == nil && !now.Before(r.nextSupplyRetry)
 }
 
+// Only the last failed outdoor approach is cached, never a purchase.
+// A position change or an opening at either door invalidates it early.
+type residentSupplyGateMiss struct {
+	x, y, village int
+	blocked       [2]bool
+	until         time.Time
+}
+
+func (w *World) supplyGateBlockers(e *entity, c *aiResidentCircuit) (blocked [2]bool) {
+	for i, door := range c.returnVillage {
+		occupied, eligible := w.assistWalkOccupancy(e, door)
+		blocked[i] = occupied || !eligible
+	}
+	return blocked
+}
+
+// Check the actual outdoor walk before reserving the executor. A failed
+// probe leaves no task or purchase to retry. The next attempt sees any
+// change of location or blockage, even at the same quoted shop.
+func (w *World) residentSupplyGate(e *entity, lines []supplyLine) (int, bool) {
+	c, side := w.supplyCircuit(e)
+	for _, line := range lines {
+		if line.shop.floor != e.floor && !onCircuit(c, line.shop.floor) {
+			return 0, false
+		}
+	}
+	r, now := e.aiActor.resident, w.now()
+	if miss := r.supplyGateMiss; miss != nil && now.Before(miss.until) && miss.x == e.x && miss.y == e.y &&
+		miss.village == c.villageFloor && miss.blocked == w.supplyGateBlockers(e, c) {
+		return 0, false
+	}
+	for _, entrance := range []int{side, 1 - side} {
+		door := c.returnVillage[entrance]
+		wp, ok := w.game.WarpAt(e.floor, door.x, door.y)
+		if !ok || wp.Free != "" || wp.Period != "" || wp.ToFloor != c.villageFloor || door.exitFloor != c.villageFloor {
+			continue
+		}
+		if door.reached(e.x, e.y) || len(w.aiResidentPath(e, door)) > 0 {
+			r.supplyGateMiss = nil
+			return entrance, true
+		}
+	}
+	// Match walkAIResidentWithWarp's no-path interval without delaying
+	// a different supply task or counting a failed script.
+	r.supplyGateMiss = &residentSupplyGateMiss{x: e.x, y: e.y, village: c.villageFloor,
+		blocked: w.supplyGateBlockers(e, c), until: now.Add(5 * time.Second)}
+	return 0, false
+}
+
 // holdResidentSupply runs the shared resupply script (supply_scripts.go) for
 // an order the resident's planner decided. onBought follows each purchase
 // and onFail a run that did not finish, after the resident's own notes.
@@ -166,6 +215,14 @@ func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
 	r, now := e.aiActor.resident, w.now()
 	if len(lines) == 0 || !r.canStartSupply(now) {
 		return false
+	}
+	outside := e.floor == fishingOutskirts && lines[0].shop.floor != e.floor
+	var entrance int
+	if outside {
+		var ok bool
+		if entrance, ok = w.residentSupplyGate(e, lines); !ok {
+			return false
+		}
 	}
 	var program *activities.Script
 	if w.experienceLearningEnabled() && len(lines) == 1 && lines[0].category == supplyItem {
@@ -201,6 +258,9 @@ func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
 		}
 		w.saveAIActor(e)
 		return false
+	}
+	if outside {
+		run.task.care.side = entrance
 	}
 	e.aiActor.goal = goal
 	return true

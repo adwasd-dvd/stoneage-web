@@ -87,6 +87,7 @@ type aiResident struct {
 	// starts; nextSupplyRetry spaces out runs after one that did not finish.
 	pendingSupply                                *playerAssistSupply
 	nextSupplyRetry                              time.Time
+	supplyGateMiss                               *residentSupplyGateMiss
 	nextGearExchange                             time.Time
 	nextCraftCredit                              time.Time
 	nextFreightCredit                            time.Time
