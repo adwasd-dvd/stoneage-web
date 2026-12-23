@@ -800,9 +800,9 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 			return !w.residentScriptChangePet(e, run, []string{scriptArg(args, 1), strings.TrimPrefix(args[0], "锁定")})
 		}
 		if args[0] == "锁定战宠" {
-			run.battleChosen = false
+			run.battleChosen, run.battleOrder = false, nil
 		} else {
-			run.mountChosen = false
+			run.mountChosen, run.rideOrder = false, nil
 		}
 	case "走路步伐", "走动步数", "加速", "脚本延时", "快速延迟", "等待时间", "断线重登", "自动登陆", "缩短等待",
 		"关闭特效", "隐藏石器", "屏蔽人物", "自动战斗", "快速战斗", "快速行走", "队伍频道", "对话储存",
@@ -839,10 +839,10 @@ func (w *World) residentScriptChangePet(e *entity, run *residentScriptRun, a []s
 	if name == "0" {
 		if ride {
 			w.dismount(e)
-			run.mountChosen = true
+			run.mountChosen, run.rideOrder = true, &scriptPetOrder{Slot: -1}
 		} else {
 			e.pets.Battle = -1
-			run.battleChosen = true
+			run.battleChosen, run.battleOrder = true, &scriptPetOrder{Slot: -1}
 		}
 		w.petsChanged(e)
 		return true
@@ -855,16 +855,19 @@ func (w *World) residentScriptChangePet(e *entity, run *residentScriptRun, a []s
 		if e.char.Pig > 0 || w.rideInfo(e, p) != "ok" {
 			return false
 		}
+		run.mountChosen, run.rideOrder = true, &scriptPetOrder{Slot: slot, pet: p}
+		if e.pets.Battle == slot && run.battleOrder != nil {
+			run.battleOrder = &scriptPetOrder{Slot: -1}
+		}
 		w.setMountedPet(e, slot)
-		run.mountChosen = true
 	} else {
 		if slot == e.pets.Ride {
 			return false
 		}
 		e.pets.Battle = slot
 		e.pets.Standby &^= 1 << slot
+		run.battleChosen, run.battleOrder = true, &scriptPetOrder{Slot: slot, pet: p}
 		w.petsChanged(e)
-		run.battleChosen = true
 	}
 	return true
 }

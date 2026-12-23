@@ -596,7 +596,11 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				}
 			}
 		}
-		chooseAIActorBattlePet(bag, p.resident != nil, &p.char)
+		// Preserve an explicit recall until the interpreter validates the
+		// checkpoint. Auto-selecting on load would consume the empty slot.
+		if p.resident == nil || !p.resident.scriptCheckpoint.recalledBattlePet(bag, w.now()) {
+			chooseAIActorBattlePet(bag, p.resident != nil, &p.char)
+		}
 		p.mmBattleFallback = p.char.Level == MaxLevel && storedBattle != bag.Battle
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
@@ -851,6 +855,10 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	if r := p.resident; r != nil {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
 		r.petBuffer, r.bagBuffer = nil, nil
+		if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil {
+			cp.Resident.BattleOrder.bind(e.pets)
+			cp.Resident.RideOrder.bind(e.pets)
+		}
 		r.katanTalk = sceneryTalk{}
 		r.kelTalk = sceneryTalk{}
 		r.blueTalk = sceneryTalk{}
