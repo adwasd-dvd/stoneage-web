@@ -34,12 +34,37 @@ function stwCareLeft(s, egg, now) {
   if (!s.eggs.has(egg)) s.eggs.set(egg, now);
   return Math.max(0, (egg.wait ?? 0) - Math.floor((now - s.eggs.get(egg)) / 1000));
 }
+// #131-1453 checks the nine selected equipment positions, strictly below the line.
+function stwWorn(i, cfg) {
+  const slot = i.slot ?? 0; // InvItem omits slot zero on the wire.
+  return Number.isInteger(slot) && slot >= 0 && slot < 9 &&
+    !!((cfg.wearMask ?? 511) & (1 << slot)) &&
+    /^\d+%$/.test(i.damage) && parseInt(i.damage, 10) < cfg.wear;
+}
+function stwCareBag(items) {
+  return items.filter(i => i.slot >= 9 && i.slot <= 53).sort((a,b) => a.slot - b.slot);
+}
+// Names alone never authorize use. Require a field recovery effect and an
+// exact selected variant, then check the current slot again at execution.
+function stwCareBottle(i, status) {
+  return i.fieldMPKey && i.pile === 1 && (i.name === "气力回复药" || i.name === "阿布的水" ||
+    i.name?.includes("气力肉")) && itemActionKind(i, status).startsWith("use");
+}
+function stwCareMeat(i, status) {
+  return i.instance && (i.flags & 256) && i.fieldHPKey && i.pile > 0 &&
+    i.image >= 24000 && i.image <= 24044 && i.name?.includes("肉") &&
+    i.memo?.includes("耐久力") && itemActionKind(i, status).startsWith("use");
+}
+function stwSameMeat(i, pick, status) {
+  return !!i && i.instance === pick.instance && i.guard === pick.guard &&
+    i.pile === pick.pile && stwCareMeat(i, status);
+}
 function stwCareReport(a, s, d, now) {
   const report = s.report;
   if (!report || !a.settings?.open || s.page.hidden) return;
   const cfg = a.policy.care, items = d.inventory?.items ?? [];
   const lines = ["空位 " + (45 - items.filter(i => i.slot >= 9).length) + " / 45",
-    ...items.filter(i => i.slot < 9 && i.damage?.endsWith("%") && parseInt(i.damage) <= cfg.wear)
+    ...items.filter(i => stwWorn(i, cfg))
       .map(i => i.name + " 耐久 " + i.damage)];
   for (const p of d.pets?.pets ?? []) {
     const prefix = (p.slot + 1) + " · ";
@@ -71,6 +96,8 @@ export function renderStwCare(page, a) {
       if (!current()) return;
       if (n.value && n.checkValidity()) {
         if (s.enabled.release) stwCareDisable(s, "release", "条件已修改，重新开启放宠");
+        if (name === "wear" && s.enabled.wear) stwCareDisable(s, "wear", "耐久下限已修改，请重新开启卸装");
+        if (name === "free" && s.enabled.mp) stwCareDisable(s, "mp", "空位下限已修改，请重新选择气瓶");
         cfg[name] = Number(n.value);
         a.savePolicy();
       }
@@ -84,6 +111,7 @@ export function renderStwCare(page, a) {
       s.enabled[name] = input.checked && (!arm || arm(details())) && current();
       input.checked = !!s.enabled[name];
       s.note = title + (input.checked ? "已开启" : "已关闭");
+      if (name === "lock") s.lockReason = s.note;
     };
   }
   const info = stwGroup(root, "宠物评估与背包");
@@ -92,20 +120,55 @@ export function renderStwCare(page, a) {
   element("small", "仅在本次登录的空闲地图执行，战斗、移动和任务中暂停。操作超时会关闭对应开关，请核对结果。", info);
   const bag = stwGroup(root, "背包整理");
   toggle(bag, "stack", "自动叠加相同道具", "131-stack");
-  number(bag, "耐久预警 ≤ %", "wear", 99);
-  toggle(bag, "wear", "低耐久时有空位就卸下", "131-wear",
-    () => confirm("耐久达到预警线时自动卸装，可能失去装备附带的能力和精灵。确定开启？"));
+  number(bag, "耐久低于（%）", "wear", 100);
+  const parts = element("details", "", bag);
+  element("summary", "预警与卸装部位", parts);
+  const grid = element("div", "", parts, { class: "sa-stw-grid" });
+  ["头", "身体", "武器", "饰品一", "饰品二", "腰带", "盾", "鞋", "手套"].forEach((title, slot) => {
+    const bit = 1 << slot;
+    const input = stwBox(grid, title, !!((cfg.wearMask ?? 511) & bit), "131-1453-" + slot);
+    input.onchange = () => {
+      if (!current()) return;
+      if (s.enabled.wear) stwCareDisable(s, "wear", "部位已修改，请重新开启卸装");
+      const mask = cfg.wearMask ?? 511;
+      cfg.wearMask = input.checked ? mask | bit : mask & ~bit;
+      a.savePolicy();
+    };
+  });
+  toggle(bag, "wear", "低耐久时有空位就卸下", "131-wear", () => {
+    if (!((cfg.wearMask ?? 511) & 511) || !cfg.wear) {
+      alert("请先选中卸装部位并设置耐久下限。");
+      return false;
+    }
+    return confirm("所选部位耐久低于预警线时自动卸装，可能失去装备附带的能力和精灵。确定开启？");
+  });
   number(bag, "空位少于", "free", 45);
-  // Nutrient and MP choices capture an exact guarded variant, never a name.
+  // Nutrient and MP choices capture an exact guarded variant. For meat
+  // also bind the slot, stack and instance visible at confirmation.
   const items = details().inventory?.items ?? [];
   function choice(box, title, name, options, code, ask, field) {
     const list = stwSelect(box, title, s[field] ?? "", [["", "请选择"], ...options], code + "-list");
     const input = s.box[field] = stwBox(box, name, !!s.enabled[field], code);
     input.onchange = () => {
       if (!current()) return;
+      if (field === "eatMeat" && input.checked && s.enabled.discard && (s.rules.except || s.rules.include)) {
+        input.checked = false;
+        alert("关键词丢弃也可能命中补血肉，请先关闭自动丢弃。");
+        return;
+      }
       const selected = options.find(([id]) => id === list.value);
       if (input.checked && (!selected || !confirm(ask + selected[1] + "？"))) input.checked = false;
       if (!current()) return;
+      if (field === "eatMeat" && input.checked) {
+        const shown = selected[2];
+        const live = details().inventory?.items?.find(i => i.slot === shown.slot);
+        if (!stwSameMeat(live, shown, details().status)) {
+          input.checked = false;
+          s.note = "补血肉已变化，请重新打开设置核对";
+          return;
+        }
+        s.meatPick = shown;
+      }
       s.enabled[field] = input.checked;
       s[field] = list.value;
       s.note = name + (input.checked ? "已开启" : "已关闭");
@@ -116,11 +179,16 @@ export function renderStwCare(page, a) {
       s.enabled[field] = input.checked = false;
     };
   }
-  const choices = accept => [...new Map(items.filter(i => i.slot >= 9 && i.guard && accept(i))
+  const choices = accept => [...new Map(stwCareBag(items).filter(i => i.guard && accept(i))
     .map(i => [i.guard, i.name + " · " + (i.params || i.memo || "同种道具")])).entries()];
   choice(bag, "指定气瓶", "空位不足且缺气时用气瓶",
-    choices(i => i.fieldMPKey && i.pile === 1 && itemActionKind(i, details().status).startsWith("use")),
+    choices(i => stwCareBottle(i, details().status)),
     "131-1532", "仅缺气且空位不足时消耗选定的最后一瓶，每次确认只用一次。使用 ", "mp");
+  const meats = stwCareBag(items).filter(i => i.guard && stwCareMeat(i, details().status))
+    .map(i => [i.instance, "第" + (i.slot - 8) + "格 · " + i.name + " × " + i.pile, { ...i }]);
+  choice(bag, "指定补血肉", "人物缺血时吃一份", meats,
+    "131-1375", "仅在人物缺血时吃一份，不会丢弃其他肉。使用 ", "eatMeat");
+  element("small", "气瓶按格号从小到大找已选种类，补血肉只用所选格。每次勾选只用一次。丢弃无补血功能的肉需另行开启。", bag);
   const list = element("textarea", "", bag, { rows: 3, "aria-label": "丢弃名单", placeholder: "丢弃名单，每行一个完整名称" });
   list.value = cfg.names ?? "";
   list.onchange = () => {
@@ -170,21 +238,21 @@ export function renderStwCare(page, a) {
       alert("请先结束寄送授权，并完整填写已勾选组的格号和关键词，或选择无补血功能的肉。");
       return false;
     }
+    if (s.enabled.eatMeat && (rules.except || rules.include)) {
+      alert("关键词丢弃也可能命中补血肉，请先关闭自动吃肉。");
+      return false;
+    }
     s.rules = rules;
     return true;
   });
   element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。开启后接替战后自动丢肉。", auto);
   const pets = stwGroup(root, "战宠与孵蛋");
   toggle(pets, "lock", "锁定当前战宠", "187-lock", d => {
-    const p = d.pets?.pets?.find(x => x.slot === d.pets.battle);
-    if (!p?.feedGuard || p.egg || p.guard || p.slot === d.pets.ride || a.policy.petSwap) {
-      alert("请先关闭自动换宠，选定一只独立出战的宠物。");
-      return false;
-    }
-    s.lock = p.feedGuard;
-    return true;
+    if (stwArmBattleLock(a,s,d)) return true;
+    alert("请先关闭自动换宠，选定一只独立出战的宠物。");
+    return false;
   });
-  element("small", "出战位空缺且原宠仍待命才会补位。休息、骑乘、更换战宠或身份变化会解除。", pets);
+  element("small", "出战位空缺且原宠仍待命才会补位。体力为零时等恢复。休息、骑乘、更换战宠或身份变化会解除。", pets);
   const nutrients = choices(i => (i.flags & 128) && itemActionKind(i, details().status) === "useOn");
   const feeds = (details().pets?.pets ?? []).filter(p => p.egg && p.feedGuard && p.state !== "mail")
     .flatMap(p => nutrients.map(([id, label]) => [p.feedGuard + ":" + id, (p.slot + 1) + " · " + p.name + " ← " + label]));
@@ -211,12 +279,26 @@ export function renderStwCare(page, a) {
   stwCareReport(a, s, details(), performance.now());
 }
 
+// Both #187 and the care page arm this same per-login job. The server
+// rechecks the guard, empty battle slot and standby state on receipt.
+function stwArmBattleLock(a, s, d, displayed) {
+  const pets = d?.pets, p = pets?.pets?.find(x => (x.slot ?? 0) === (pets.battle ?? 0));
+  if (!p?.feedGuard || displayed && p !== displayed || p.egg || p.guard || !(p.hp > 0) ||
+      (p.slot ?? 0) === (pets.ride ?? 0) || a.policy.petSwap || a.swapRequest || a.serverTask ||
+      d.battle || a.host.state().battle || s.pending?.name === "lock") return false;
+  s.lock = p.feedGuard;
+  s.enabled.lock = true;
+  if (s.box?.lock) s.box.lock.checked = true;
+  return true;
+}
+
 function stwCareDisable(s, name, reason) {
   if (name === "release") {
     s.catches?.clear();
     s.hunt = s.fight = s.screen = null;
     if (s.filterBox) s.filterBox.checked = false;
   }
+  if (name === "lock") s.lockReason = reason;
   s.enabled[name] = false;
   if (s.box?.[name]) s.box[name].checked = false;
   s.note = reason;
@@ -231,13 +313,15 @@ export function stwFullStop(a, slots) {
 export function stwCareTick(a, now, allow = true) {
   const s = a.careSession;
   if (!s || !a.key) return false;
+  if (s.enabled.lock && (a.serverTask || a.policy.petSwap || a.swapRequest))
+    stwCareDisable(s, "lock", "任务或换宠已接管，锁定解除");
   if (s.next > now) return !!s.pending;
   s.next = now + 500;
   const d = a.host.details?.() ?? {};
   if (!d.pets?.pets || !d.inventory?.items) return false;
   const pets = d.pets, items = d.inventory.items;
   const cfg = a.policy.care ?? {};
-  const at = slot => items.find(i => i.slot === slot);
+  const at = slot => items.find(i => (i.slot ?? 0) === slot);
   if (s.pending) {
     const job = s.pending;
     if (job.observed(pets, at)) {
@@ -265,7 +349,7 @@ export function stwCareTick(a, now, allow = true) {
     act();
     return true;
   }
-  const bag = items.filter(i => i.slot >= 9), free = 45 - bag.length;
+  const bag = stwCareBag(items), free = 45 - bag.length;
   if (s.enabled.release) {
     if (s.hunt !== a.stwHunt) stwCareDisable(s, "release", "抓宠设置已变，自动放宠结束");
     else for (const [slot, id] of s.catches) {
@@ -296,22 +380,27 @@ export function stwCareTick(a, now, allow = true) {
       }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile));
     }
   }
-  if (a.run) return false;
   if (s.enabled.lock) {
     const p = pets.pets.find(x => x.feedGuard === s.lock);
-    if (!p || p.egg || p.guard || p.slot === pets.ride || a.policy.petSwap ||
-        (pets.battle !== p.slot && (pets.battle >= 0 || p.state !== "standby"))) {
+    const slot = p?.slot ?? 0, current = pets.battle ?? 0;
+    if (!p || p.egg || p.guard || slot === (pets.ride ?? 0) || a.policy.petSwap || a.swapRequest ||
+        (current !== slot && (current >= 0 || p.state !== "standby"))) {
       stwCareDisable(s, "lock", "阵容或宠物已变化，锁定解除");
-    } else if (pets.battle === -1 && p.hp > 0) {
+    } else if (current === -1 && p.hp > 0 && now >= (s.lockNext ?? 0)) {
+      // 414629..4146B3: five seconds between recovery requests.
+      s.lockNext = now + 5000;
       return send("lock", "恢复 " + p.name + " 出战", roster =>
-        roster.battle === p.slot && roster.pets.some(x => x.slot === p.slot && x.feedGuard === p.feedGuard),
-        () => a.host.petState(p.slot, "battle:" + p.feedGuard));
+        (roster.battle ?? 0) === slot && roster.pets.some(x => (x.slot ?? 0) === slot && x.feedGuard === p.feedGuard),
+        () => a.host.petState(slot, "battle:" + p.feedGuard));
     }
   }
+  if (a.run) return false;
   if (s.enabled.wear && free > 0) {
-    const item = items.find(i => i.slot < 9 && i.guard && i.damage?.endsWith("%") && parseInt(i.damage) <= cfg.wear);
-    if (item) return send("wear", "卸下 " + item.name,
-      (_, find) => !find(item.slot), () => a.host.itemMove(item.slot, -1, item.guard));
+    for (let slot = 0; slot < 9; slot++) {
+      const item = at(slot);
+      if (item?.guard && stwWorn(item, cfg)) return send("wear", "卸下 " + item.name,
+        (_, find) => !find(slot), () => a.host.itemMove(slot, -1, item.guard));
+    }
   }
   if (s.enabled.stack) {
     const seen = new Map();
@@ -342,12 +431,21 @@ export function stwCareTick(a, now, allow = true) {
       }, () => a.host.itemUse(item.slot, p.slot + 1, guard));
     }
   }
-  if (s.enabled.mp && free < cfg.free && d.status.mp < d.status.maxMp) {
-    const item = bag.find(i => i.guard === s.mp && i.pile === 1 && i.fieldMPKey &&
-      itemActionKind(i, d.status).startsWith("use"));
+  if (s.enabled.mp && free < cfg.free && (d.status.mp ?? 0) < d.status.maxMp) {
+    const item = bag.find(i => i.guard === s.mp && stwCareBottle(i, d.status));
     stwCareDisable(s, "mp", "选定的气瓶已变化");
     if (item) return send("mp", "使用 " + item.name, (_, find) => stwCareConsumed(item, find(item.slot)),
       () => a.host.itemUse(item.slot, 0, item.guard + ":mp:" + cfg.free));
+  }
+  if (s.enabled.eatMeat && d.status.hp < d.status.maxHp) {
+    const item = s.meatPick;
+    stwCareDisable(s, "eatMeat", "选定的补血肉已变化");
+    if (item && stwSameMeat(at(item.slot), item, d.status)) {
+      return send("eatMeat", "使用 " + item.name, (_, find) => {
+        const left = find(item.slot);
+        return (!left || left.instance === item.instance) && stwCareConsumed(item, left);
+      }, () => a.host.itemUse(item.slot, 0, item.guard));
+    }
   }
   return false;
 }

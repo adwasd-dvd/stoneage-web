@@ -42,6 +42,9 @@ func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowl
 	if id := t.shinzoGuide(); id != "" {
 		return w.questKnowledgeFor(e, id)
 	}
+	if t.mine != nil {
+		return w.questKnowledgeFor(e, mineID)
+	}
 	if t.start.ID == cedarID && e.inv != nil {
 		return w.cedarKnowledge(e, t)
 	}
@@ -96,6 +99,10 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 	}
 	k.Phase = "prepare"
 	c.Blocked = true
+	if reason := w.genouDepartureBlock(e, p); reason != "" {
+		k.Next = reason
+		return k
+	}
 	switch {
 	case !e.eventDone(4):
 		k.Next = "先完成成人礼"
@@ -127,6 +134,20 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			step.Phase = "travel"
 		}
 		if step.Task == "" {
+			// The resident's first flight is priced by residentQuestTravelQuote
+			// before the native route starts. Report supplies only, without
+			// advertising a runnable step or authorizing a purchase.
+			if !campaign && isResident(e) && p.ID == "genou-cave" && e.floor == fishingVillage &&
+				w.playerCaveCanDepart(e, p) && !e.eventNow(p.RepeatTripAfter) {
+				k.Next = "首程备 2 枚卡坦羽毛，出发前核对记录点和路费"
+				if residentHasFreight(e) || w.automaticWarpBlocked(e) || w.questFeatherWouldDiscardItems(e) {
+					k.Next = "飞行受限，先核对货物和任务物品，勿重复补票"
+					return k
+				}
+				want := caveEntryFeather(p, step, p.StartFeather)
+				c.Feathers = []caveFeatherFact{{p.StartFeather, w.assistFloorName(p.StartFeather), w.residentQuestFeatherCount(e, want.Name), 2}}
+				return k
+			}
 			k.Next = "核对当前地图和任务入口"
 			return k
 		}

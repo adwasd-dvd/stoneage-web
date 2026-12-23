@@ -36,6 +36,23 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if playerQuestPrefix+name == mineID {
+		a := w.mineEntry(e)
+		k := &questKnowledge{Quest: a.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+		if w.hasItem(e, 2474) {
+			k.Phase, k.Next = "done", "已持有采石鉴定书"
+			return k
+		}
+		k.NeedFree, _ = w.mineRequirements(e)
+		k.Phase, k.Next = "collect", a.Steps[0]+"。"+miningSpaceGuide
+		if k.NeedFree == 0 {
+			k.Phase, k.Next = "submit", a.Steps[1]
+		}
+		if a.Reason != "" {
+			k.Phase, k.Next = "unconfirmed", a.Reason+"。"+k.Next
+		}
+		return k
+	}
 	if name == kugaVisitID {
 		name = kugaPlan
 	}
@@ -291,7 +308,7 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 	if t := e.assistTask; t != nil && (t.start.ID == compassWalk || t.start.ID == giiruFirst || t.start.ID == giiruSecond) {
 		return w.giiruRunningKnowledge(e, t)
 	}
-	if t := e.assistTask; t != nil && (skyWalk(t.start.ID) || sealWalk(t.start.ID) || t.start.ID == sotApproach || abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
+	if t := e.assistTask; t != nil && (skyWalk(t.start.ID) || sealWalk(t.start.ID) || t.start.ID == sotApproach || abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.mine != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident

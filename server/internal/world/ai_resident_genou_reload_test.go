@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,6 +27,31 @@ func TestGenouReload(t *testing.T) {
 	}
 	for _, mode := range []string{"expired", "reward", "reserve", "death", "full", "cancel", "redirect", "wrongProgram", "onwardReward"} {
 		t.Run(mode, func(t *testing.T) { runGenouReload(t, 8, 30733, mode) })
+	}
+}
+
+// Keep serial. Set the catalogue recommendation below the native gate
+// to distinguish the guard from an ordinary quest-level check.
+func TestGenouPaidGuardReload(t *testing.T) {
+	if os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+		t.Skip("requires resident scripts")
+	}
+	saved := residentActivities
+	defer func() { residentActivities = saved }()
+	residentActivities = slices.Clone(saved)
+	for i := range residentActivities {
+		if residentActivities[i].ID == "genou-cave" {
+			residentActivities[i].Level = 69
+		}
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + "genou-cave")
+	if !ok || plan.Level != 69 || plan.EntryEvent != 4 || plan.StartFeather != 1400 {
+		t.Fatal("unexpected Genou plan")
+	}
+	for _, mode := range []string{"eligible", "lostLevel", "lostRite"} {
+		for _, cash := range []int{733, 30733} {
+			t.Run(fmt.Sprintf("%s_%d", mode, cash), func(t *testing.T) { runGenouReload(t, 8, cash, mode) })
+		}
 	}
 }
 
@@ -61,10 +87,14 @@ func runGenouReload(t *testing.T, steps, finalCash int, mode string) {
 		w.addItem(e.inv, reward)
 		e.setEventDone(4)
 		e.char.Hometown, e.char.Elder = 1, -1
+		checkGuard := mode == "eligible" || mode == "lostLevel" || mode == "lostRite"
 		e.char.Level, e.noenemy = 104, 1
+		if checkGuard {
+			e.char.Level = 70
+		}
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = 104, 10000
+		pet.Level, pet.VariableAI = e.char.Level, 10000
 		pet.HP = w.petMaxHP(pet)
 		pet.FreeName = "genou-test"
 		offer := w.residentFeatherOffer(e, e.floor, ticket, maxGold(e.char.Trans))
@@ -177,7 +207,21 @@ func runGenouReload(t *testing.T, steps, finalCash int, mode string) {
 					return
 				}
 				purchase = sec
+				if checkGuard {
+					// Persist the changed eligibility along with the original paid trip.
+					if mode == "lostLevel" {
+						e.char.Level = 69
+					}
+					if mode == "lostRite" {
+						e.clearEvent(4)
+					}
+					w.saveAIActor(e)
+				}
 				if mode != "after" && !reload("paid") {
+					return
+				}
+				if checkGuard {
+					checkGenouPaidLogin(t, w, e, now, mode, bid, plan, finalCash)
 					return
 				}
 				if guard {
@@ -263,4 +307,67 @@ func runGenouReload(t *testing.T, steps, finalCash int, mode string) {
 	if w.Panics() != 0 {
 		t.Error("world panic")
 	}
+}
+
+// Let the ordinary login tick consume or reject the saved trip. Only a
+// fresh quest selection is allowed for the recovery probe after rejection.
+func checkGenouPaidLogin(t *testing.T, w *World, e *entity, now *time.Time, mode string, bid residentBid, plan activities.Plan, cash int) {
+	t.Helper()
+	r := e.aiActor.resident
+	trip := r.intent.genouReload
+	count := func() int { return w.residentQuestFeatherCount(e, genouPreflightTicket) }
+	untouched := func() bool {
+		return e.char.Gold == cash && !e.eventNow(41) && !e.eventDone(41) && !e.eventNow(42) && !e.eventDone(42)
+	}
+	level := 70
+	if mode == "lostLevel" {
+		level = 69
+	}
+	if e.floor != fishingVillage || count() != 2 || !untouched() || e.char.Level != level || e.eventDone(4) != (mode != "lostRite") || trip == nil || trip.DepartureItem == 0 || !e.aiActor.nextStep.Before(trip.Until) {
+		t.Error("incorrect paid checkpoint, eligibility or deadline")
+		return
+	}
+	eligible := mode == "eligible"
+	reason := w.genouDepartureBlock(e, plan)
+	quote, ready := w.residentQuestTravelQuote(e, plan)
+	if ready != eligible || quote.cost != 0 || quote.offer.shop != nil || eligible && reason != "" || !eligible && !genouGuardExplained(reason) {
+		t.Errorf("reload quote ready=%t cost=%d", ready, quote.cost)
+		return
+	}
+	bag := e.inv.String()
+	*now = e.aiActor.nextStep
+	e.stepTokens = 2
+	w.stepAIActors(*now, true, false, false)
+	if eligible {
+		arrival := r.intent.genouReload
+		if arrival == nil || arrival.DepartureItem != 0 || !arrival.Until.Equal(trip.Until) || e.floor != plan.StartFeather || count() != 1 || !untouched() {
+			t.Error("eligible login failed to use the paid trip")
+			return
+		}
+		t.Logf("paid login reached Katan, balance=%d tickets=%d", cash, count())
+		return
+	}
+	if e.floor != fishingVillage || e.inv.String() != bag || count() != 2 || !untouched() || r.intent.genouReload != nil || r.intent.genou != nil || r.script != nil && r.script.activityID == plan.ID {
+		t.Errorf("blocked login village=%t tickets=%d balance=%d savedTrip=%t", e.floor == fishingVillage, count(), e.char.Gold, r.intent.genouReload != nil)
+		return
+	}
+	t.Logf("blocked login cleared old trip, balance=%d tickets=%d", cash, count())
+	if mode == "lostLevel" {
+		e.char.Level = 70
+	} else {
+		e.setEventDone(4)
+	}
+	*now = now.Add(residentStepGap)
+	q, ok := w.residentQuestTravelQuote(e, plan)
+	if !ok || q.cost != 0 || q.offer.shop != nil || !w.setResidentIntentRanking(e, bid.Goal, "test", &[13]residentBid{bid}, nil) {
+		t.Errorf("restored eligibility ready=%t cost=%d returning=%t", ok, q.cost, r.returning)
+		return
+	}
+	e.stepTokens = 2
+	acted := w.stepResidentSelectedSkill(e)
+	if !acted || e.floor != plan.StartFeather || !untouched() || count() != 1 {
+		t.Errorf("fresh selection acted=%t landed=%t tickets=%d balance=%d", acted, e.floor == plan.StartFeather, count(), e.char.Gold)
+		return
+	}
+	t.Logf("fresh selection reached Katan, balance=%d tickets=%d", cash, count())
 }

@@ -1091,6 +1091,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 	}
 	if quest && !w.nativeActivityComplete(e, plan) {
+		if reason := w.genouDepartureBlock(e, plan); reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
+		}
 		if questApproachOnly(e, plan) {
 			p := w.questWalkPreview(e, plan)
 			if !command.StartAnyway || !p.ready {
@@ -1694,6 +1697,10 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 	}
 	task.help.target = step.Target
 	if step.Blocked != "" {
+		if miningBagShortage(step) {
+			w.pausePlayerAssistUntil(e, assistReasonBagFull, step.Blocked, assistResumeCondition{bag: step.BagNeed})
+			return
+		}
 		if step.Blocked == activities.WaitForDaylightReason {
 			task.retryAt = w.now().Add(10 * time.Second)
 			task.sendStatus(e, "running", step.Task+" · "+step.Blocked, false)

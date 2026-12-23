@@ -72,7 +72,24 @@ function applyMenuSettings() {
 }
 const assistChoices = new AiWindow({ inv: () => inventory.items });
 const activePetSkills = () => pets?.pets?.find((p) => p.slot === pets.battle)?.skills ?? [];
+let clearedThrough = null;
 const assist = new FieldAssist(canvas.parentElement, {
+  clearChatDisplay() {
+    clearedThrough = chatLog.at(-1) ?? null;
+    chatScroll = 0;
+  },
+  spendPoint(stat) {
+    if (!assistFieldReady() || screen.input || screen.menus.windowOpen() ||
+        !screen.menus.host.statUp || !(selfStatus.points > 0)) return false;
+    screen.menus.host.statUp(stat);
+    return true;
+  },
+  useFieldSkill(slot) {
+    if (!assistFieldReady() || screen.input || screen.menus.windowOpen() ||
+        !screen.menus.host.professionFieldUse) return false;
+    screen.menus.host.professionFieldUse(slot);
+    return true;
+  },
   waitForPlayer: true,
   directions: MOVE,
   getBattleMode, setBattleMode,
@@ -243,7 +260,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
     c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));
-    c.on("PartyMember", (m) => {`,
+    c.on("PartyMember", (m) => { if (app.net !== c) return; assist.teamChanged(m);`,
 		`    settingsChanged: () => { if (field) { field.hideOthers = settings.hideOthers; field.showNames = settings.names; } applyCursor(); audio.apply(); },`, `    assistSettings: () => assist.openSettings(),
     stwPowered: () => assist.powered,
     settingsChanged: applyMenuSettings,`,
@@ -251,6 +268,7 @@ const assist = new FieldAssist(canvas.parentElement, {
       assist.floorEntered();`,
 		`    selfStatus = null;
     battle = null;`, `    assist.leaveWorld();
+    clearedThrough = null;
     assistFlagsReady = false;
     etcFlag = 0;
     pets = null;
@@ -326,6 +344,9 @@ const assist = new FieldAssist(canvas.parentElement, {
     } else if (this.moveMode) {
       if (mouse.clicked)`,
 		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!protectPoint && !assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
+		`chatLog.slice(Math.max(0, end - settings.chatLines), end)`,
+		`chatLog.slice(Math.max(chatScroll || !clearedThrough ? 0 : chatLog.lastIndexOf(clearedThrough) + 1, end - settings.chatLines), end)`,
+		`function clearParty() { party.fill(null);`, `function clearParty() { assist.teamChanged({used:false}); party.fill(null);`,
 		`    // 地上的东西：滑鼠停着`, `    assist.tick(now);
     // 地上的东西：滑鼠停着`,
 		modal+"\n  // 开关窗口", modal+`
@@ -377,7 +398,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 
   applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
-		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings();
+		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings(), freePetSlots = 5 - this.petCount();
     const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
 		`if (kind === "escape") { this.sendPet(-1, -1); return; }`, `if (kind === "escape" || kind === "pet") { this.sendPet(-1, -1); return; }`,
 		`submitPet(slot        ) {`, `submitPet(slot, swap) {`,
@@ -411,12 +432,17 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, maxMp: a.f.maxMp, pet: !!a.f.pet, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
 		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, exp: pet.info.exp, nextExp: pet.info.nextExp, loyalty: pet.info.loyalty, skills: pet.info.skills`,
 		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
-      captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp, event: this.event,
+      captureSpace: freePetSlots > 0, freePetSlots, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp, event: this.event,
       professionSkills: this.professionSkills, professionCharging: this.professionCharging,
       stw: this.pvp ? null : assist?.stw, stwRide: assist?.stwRide,
       assist: this.pvp || this.event ? null : assist,`,
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;
-    if (cmd.heldForPetHeal) this.heldForPetHeal = true;`)
+    if (cmd.heldForPetHeal) this.heldForPetHeal = true;
+    const submittedHunt = !this.sent && cmd.huntIndex && assist?.hunt;`,
+		`default: this.submit(cmd.kind, cmd.target);
+    }`, `default: this.submit(cmd.kind, cmd.target);
+    }
+    if (submittedHunt && this.sent) submittedHunt.spellIndex = cmd.huntIndex;`)
 	updatedSmart := replaceClientScript(patchBattleRecovery(smart),
 		`  const onlyPet = meF.hp <= 0;`, `  if (c.stw && !c.pvp) return stwChoose(s, c, magicTargetSlot, petTargetSlot);
   const onlyPet = meF.hp <= 0;`,

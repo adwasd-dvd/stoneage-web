@@ -356,6 +356,12 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 	return g
 }
 
+func (w *World) miningSpaceGap(e *entity, need int) entryGaps {
+	free := w.freeBagSlots(e)
+	return entryGaps{missing: []scriptShortfall{{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: need,
+		Detail: fmt.Sprintf("采矿需留 %d 格，现有 %d 格。%s", need, free, miningSpaceGuide)}}}
+}
+
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	return w.entryGapsWithRequirements(e, id, playerScriptRequirements)
 }
@@ -392,10 +398,18 @@ func (w *World) entryGapsWithRequirements(e *entity, id string, requirements fun
 		}
 		return g
 	}
+	if id == mineID && !w.hasItem(e, 2474) {
+		if need, _ := w.mineRequirements(e); need > w.freeBagSlots(e) {
+			return w.miningSpaceGap(e, need)
+		}
+	}
 	if plan, ok := playerAssistPlan(id); ok {
 		step, ok := w.playerActivityStep(e, plan)
 		if !ok || w.nativeActivityComplete(e, plan) {
 			return entryGaps{}
+		}
+		if miningBagShortage(step) {
+			return w.miningSpaceGap(e, step.BagNeed)
 		}
 		if step.Lack != nil {
 			return w.questEntryGaps(e, plan, step)
@@ -413,6 +427,9 @@ func (w *World) entryGapsWithRequirements(e *entity, id string, requirements fun
 		var g entryGaps
 		if plan, found := w.nextHeroCampaignPlan(e); found {
 			step := w.playerHeroCampaignStep(e, plan)
+			if miningBagShortage(step) {
+				return w.miningSpaceGap(e, step.BagNeed)
+			}
 			if step.Lack != nil {
 				s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
 				g = entryGaps{missing: []scriptShortfall{s}, fillable: true}
@@ -511,10 +528,24 @@ func (w *World) fillOrderText(order []supplyLine) []string {
 // gapFollowUp is what a fill order hands back to when it ends: a paused
 // task to continue, or a start to make.
 type gapFollowUp struct {
-	help     *assistHelpRequest
-	resume   *playerAssistTask
-	start    *proto.AssistTaskControl
-	returnTo *assistRoutePoint
+	genouFirst bool
+	help       *assistHelpRequest
+	resume     *playerAssistTask
+	start      *proto.AssistTaskControl
+	returnTo   *assistRoutePoint
+}
+
+// Bind the two-ticket order to its original leg. Single tickets for the
+// onward trip and purchases by unrelated scripts do not cross this gate.
+func (a *gapFollowUp) genouCheckoutBlock(w *World, e *entity) string {
+	if !a.genouFirst {
+		return ""
+	}
+	p, ok := playerAssistPlan(playerQuestPrefix + "genou-cave")
+	if !ok || e.eventNow(p.RepeatTripAfter) || !w.playerCaveCanDepart(e, p) {
+		return "玄黄任务进度已变化，请重新核对卡坦羽毛"
+	}
+	return w.genouGateBlock(e)
 }
 
 // startGapFill runs the resupply script on the order that fills the gaps.
@@ -547,6 +578,15 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 			after.returnTo = &assistRoutePoint{Floor: e.floor}
 		}
 	}
+	if (after.resume != nil && after.resume.plan.ID == "genou-cave") ||
+		(after.start != nil && (after.start.ID == playerQuestPrefix+"genou-cave" || after.start.ID == caveCampaignID)) {
+		after.genouFirst = slices.ContainsFunc(missing, func(s scriptShortfall) bool {
+			return s.Item.Name == "feather:1400" && s.Need == 2
+		})
+		if why := after.genouCheckoutBlock(w, e); why != "" {
+			return nil, why
+		}
+	}
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,
 		care: &playerAssistCare{kind: careSupply, circuit: c, side: side, started: w.now(), supply: &playerAssistSupply{lines: order}}}
 	if after.resume != nil {
@@ -567,6 +607,12 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 			return
 		}
 		e.assistTask = task
+		if why := after.genouCheckoutBlock(w, e); why != "" {
+			task.gap, task.gapView = nil, gapView{}
+			task.help.clearPause()
+			task.sendStatus(e, "paused", why, true)
+			return
+		}
 		s := *task.gap
 		if have := w.contractItemCount(e, s.Item); have >= s.Need {
 			task.gap, task.gapView = nil, gapView{}
@@ -669,6 +715,12 @@ func (w *World) gapLineupChanged(e *entity, t *playerAssistTask) bool {
 func (w *World) fillPausedGap(e *entity, task *playerAssistTask, command proto.AssistTaskControl) {
 	if w.gapLineupChanged(e, task) {
 		task.sendStatus(e, "paused", "补给前阵容已变化，请恢复原战宠和骑宠后再补齐", true)
+		return
+	}
+	if reason := w.genouDepartureBlock(e, task.plan); reason != "" {
+		task.gap, task.gapView = nil, gapView{}
+		task.help.clearPause()
+		task.sendStatus(e, "paused", reason, true)
 		return
 	}
 	s := *task.gap

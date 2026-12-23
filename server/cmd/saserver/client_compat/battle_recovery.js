@@ -95,6 +95,13 @@ const stwReverse = [8, 6, 5, 7, 9, 3, 1, 0, 2, 4];
 // STW 40EB20. Keep the position order for level ties. Only the ordinary
 // attack selector falls back to the first live enemy on a name miss.
 export function stwEnemy(c, order = "default", names = []) {
+  // 40EB98, 40EC7D, 40EDFF: the first line can replace the entire
+  // attack list with an ordering rule. An explicit web order still wins.
+  if (order === "default") {
+    if (names[0] === "位置从下往上") order = "reverse";
+    else if (names[0] === "等级从高到低") order = "high";
+    else if (names[0] === "等级从低到高") order = "low";
+  }
   const base = c.me < 10 ? 10 : 0;
   const slots = (order === "reverse" ? stwReverse : stwForward)
     .map(i => base + i).filter(i => {
@@ -119,9 +126,12 @@ export function stwEnemy(c, order = "default", names = []) {
 export function stwTarget(c, config, hp, petHP = hp) {
   if (!config) return -1;
   const base = c.me < 10 ? 0 : 10;
-  const match = (x, limit) => x && !x.gone && (limit === -1 ? x.hp === 0 :
+  // 40D9E2, 40DB20, 40DC3C: the first threshold selects revival
+  // for the entire table. The second is only a living pet's HP line.
+  const revive = hp === -1;
+  const match = (x, limit) => x && !x.gone && (revive ? x.hp === 0 :
     x.hp > 0 && (limit === 101 || x.hp * 100 < x.maxHp * limit));
-  const mount = x => x && !x.gone && x.hp > 0 && x.rideHp > 0 &&
+  const mount = x => !revive && x && !x.gone && x.hp > 0 && x.rideHp > 0 &&
     x.rideHp * 100 < x.rideMaxHp * petHP;
   const own = c.fighters.get(c.me);
   if (config.self && match(own, hp)) return c.me;
@@ -138,7 +148,9 @@ export function stwTarget(c, config, hp, petHP = hp) {
   if (config.enemy) {
     for (const i of stwForward) {
       const slot = 10 - base + i;
-      if (match(c.fighters.get(slot), hp)) return slot;
+      // 40DD76–40DDAE checks the attached mount before the next slot.
+      const x = c.fighters.get(slot);
+      if (match(x, hp) || mount(x)) return slot;
     }
   }
   if (config.slots?.length) {

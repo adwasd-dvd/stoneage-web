@@ -68,7 +68,7 @@ func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
 }
 
 func (w *World) improveResidentBattlePet(e *entity) {
-	if e.assistOwnsLineup() {
+	if e.assistOwnsLineup() || w.pendingScriptFormation(e) {
 		return
 	}
 	if w.restKatanFish(e) {

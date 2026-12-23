@@ -210,7 +210,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entry.GoldBudget = sotReturnPrice
 			}
 			if plan.ID == heroWaterStonePlan {
-				entry.Purpose = "按原生任务进度执行。采矿时优先留出背包空间收集任务矿石。"
+				entry.Purpose = "按原生任务进度执行。采矿时优先留出背包空间收集任务矿石。" + miningSpaceGuide
 			}
 			entry.Steps = playerAssistPlanDisplaySteps(plan)
 			if lovePlan(plan.ID) {
@@ -310,8 +310,6 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			switch entry.ID {
 			case "quest:adult-rite":
 				entry.Purpose = rebirthGuide[0].Text
-			case caveCampaignID:
-				entry.Purpose += "。" + rebirthGuide[1].Text
 			case darkChainID:
 				entry.Reason = w.darkDepartureReason(e)
 				entry.StartAnyway = entry.Reason != "" && e.char.Trans < transMax

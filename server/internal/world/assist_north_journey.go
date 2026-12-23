@@ -144,7 +144,7 @@ func (w *World) northNext(e *entity, group string, stored map[int]int) (string, 
 			if e.floor == 2009 || e.floor == 2006 || e.floor == 7407 || e.floor == 7119 || e.floor == 7203 || e.floor == 7305 {
 				return stop("先从寄放店核对萨村单人羽毛 13061，抵达萨村后继续采矿。")
 			}
-			return next(mineID, "从萨村采矿换鉴定书，已有权利书请保留。")
+			return next(mineID, "从萨村采矿换鉴定书，已有权利书请保留。"+miningSpaceGuide)
 		case mengID:
 			if !e.eventDone(9) {
 				return next(mengID, "梦德三村，按保护石和各村领奖记录续做。")

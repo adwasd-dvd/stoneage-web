@@ -19,6 +19,10 @@ const (
 	heroMiningOreTarget     = 5
 )
 
+func miningBagShortage(step activities.Step) bool {
+	return step.PlanID == heroWaterStonePlan && step.ReserveItem == heroMiningOre && step.BagNeed > 0 && step.Blocked != ""
+}
+
 func (w *World) heroMiningOreNeeded(e *entity) int {
 	return max(0, heroMiningOreTarget-w.countItem(e, heroMiningOre))
 }

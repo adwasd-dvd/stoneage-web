@@ -497,6 +497,32 @@ func (w *World) leaveResidentAdultRite(e *entity) bool {
 	return false
 }
 
+// A full bag can trigger a market return before the interpreter gets a
+// turn. Give the live mining step one local packing attempt first. An
+// unfillable shortage still takes the normal return path.
+func (w *World) prepareMiningBeforeUnload(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	run := r.script
+	if run == nil || run.activityID != heroWaterStonePlan || !now.Before(run.expires) ||
+		run.deaths > 0 || e.party != nil || e.aiActor.owner != nil || e.busy() ||
+		e.assistTask != nil || run.help != nil || !w.aiActors.adaptiveTraining {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
+	if !ok {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || !miningBagShortage(step) {
+		return false
+	}
+	if !now.Before(r.nextActivityReview) {
+		w.residentActivityBlocked(e, step, step.Blocked)
+		return true
+	}
+	return now.Before(r.nextPetQuest) || w.packMiningSupplies(e, step.BagNeed)
+}
+
 func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	r := e.aiActor.resident
 	if r.returning || e.busy() || w.now().Before(r.nextPetQuest) {
@@ -540,6 +566,17 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			}
 		}
 		step, ok := w.residentActivityStep(e, p)
+		if ok && miningBagShortage(step) {
+			// Report the first obstruction through the normal scheduler. On
+			// retry, pack locally even if no planner was available. Re-read
+			// the native step next tick before travelling or spending.
+			if w.now().Before(r.nextActivityReview) && w.packMiningSupplies(e, step.BagNeed) {
+				r.script.stagnant = 0
+				return true
+			}
+			w.residentActivityBlocked(e, step, step.Blocked)
+			return true
+		}
 		if ok && step.BagNeed > 0 && step.Blocked != "" && w.freeBagSlots(e) < step.BagNeed &&
 			w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.eventDone(4) && e.party == nil && !residentHasFreight(e) && e.eventNow(p.Event) &&
 			(p.ID == "genou-cave" || p.ID == "hekisei-cave" || p.ID == "ruri-cave" || p.ID == "shinku-cave") {
@@ -827,7 +864,21 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	if plan.ID == marlonFlightID {
 		state.Approach = nil
 	}
+	if plan.ID == heroWaterStonePlan && e.eventNow(64) && e.eventNow(55) && !w.hasItem(e, 2474) {
+		switch e.floor {
+		case fishingVillage, fishingElderHouse, fishingClinic, 2009:
+			state.Approach = func(target int, _ []activities.Route) (activities.Route, bool) {
+				return w.heroMineDeparture(e, target)
+			}
+		}
+	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == heroWaterStonePlan && step.Target.Floor == fishingOutskirts &&
+		(step.Target.Action == "buy" && step.Target.Item == 2477 || step.Target.Action == "gate" && step.Target.To == 10601) {
+		if !w.heroMineRoad(e, plan, &step.Target) {
+			return activities.Step{}, false
+		}
+	}
 	if ok && princessScript(plan.ID) != nil && step.Blocked == "" {
 		step.Blocked = w.princessGap(e, step)
 	}
@@ -988,10 +1039,8 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.ProtectedHandIn = true
 		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证" + w.heroMaterialAdvice(e, 2478)
 	}
-	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
-		if need := w.heroMiningOreNeeded(e); w.freeBagSlots(e) < need {
-			step.Blocked = fmt.Sprintf("请留出 %d 格收集剩余的超特级矿石", need)
-		}
+	if ok && miningBagShortage(step) {
+		step.Blocked = fmt.Sprintf("%s。%s", step.Blocked, miningSpaceGuide)
 	}
 	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team01" &&
 		step.DialogueEvent == 55 {
