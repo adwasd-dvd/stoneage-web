@@ -69,7 +69,7 @@ func (w *World) residentSTWMedicine(e *entity, player *battle.Fighter) *battle.C
 // Restrict autonomous use to ordinary meat and stock recovery medicines
 // (itemset6). Never spend an event item just because its text also matches.
 func (w *World) residentSTWDose(e *entity, target int, kind string) *battle.Command {
-	for slot := data.EquipSlots; slot < data.EquipSlots+15; slot++ {
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		it := e.inv[slot]
 		d := w.itemDef(it)
 		if d == nil || it.QuestReward || !plainPoolItem(it, d) || d.Field == 2 || d.UseFunc != "ITEM_useRecovery" ||

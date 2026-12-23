@@ -1,5 +1,11 @@
+// Web inventory uses absolute slots: equipment 0..8, then three pages of 15.
+export const stwBagSize = 45;
+export function stwBagSlot(slot) {
+  return Number.isInteger(slot) && slot >= 9 && slot < 9 + stwBagSize;
+}
+
 function stwBattleSlot(i) {
-  return Number.isInteger(i.slot) && i.slot >= 9 && i.slot <= 23 && i.field !== 2 &&
+  return stwBagSlot(i.slot) && i.field !== 2 &&
     (i.pile == null || i.pile > 0);
 }
 
@@ -68,8 +74,8 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!p.mpItem || !hasRoom || !(human.mp < limit)) return false;
     const i = inv.find(i => stwBattleMedicine(i, forSpell ? "costMP" : "mp"));
     if (i) return supplies(i, i.target % 100 === 2 ? side : me, forSpell ? "按耗气补药" : "补气");
-    reasons.push(forSpell ? "施法需要 " + limit + " 气，前 15 格没有可用的气力回复药或阿布的水" :
-      "气力低于 " + limit + "，前 15 格没有可用补气药");
+    reasons.push(forSpell ? "施法需要 " + limit + " 气，背包 45 格没有可用的气力回复药或阿布的水" :
+      "气力低于 " + limit + "，背包 45 格没有可用补气药");
     return false;
   };
   const remedy = revive => {

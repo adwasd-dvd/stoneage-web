@@ -105,9 +105,11 @@ test("STW #135 keeps 45-slot inventory conditions distinct from #130 battle stoc
   const hp = { slot: 23, battleRecovery: "hp", target: 1, memo: "耐久力回复" };
   const mp = { slot: 9, battleRecovery: "mp", target: 0, name: "气力回复药", memo: "气力回复" };
   const revive = { slot: 10, battleRecovery: "revive", name: "复活药（小）", target: 101 };
-  assert.deepEqual(check([{ slot: 9, fieldHPKey: "hp" }, { slot: 11, fieldMPKey: "mp" }, { ...revive, slot: 53 }]), missing);
+  assert.deepEqual(check([{ slot: 9, fieldHPKey: "hp" }, { slot: 11, fieldMPKey: "mp" }, { ...revive, slot: 53 }]), ["battleMP","battleCostMP","battleHP"]);
   assert.deepEqual(check([hp, mp, revive]), []);
-  for (const diff of [{ slot: 24 }, { field: 2 }, { pile: 0 }, { usable: false }, { target: 3 }, { name: "阿布的水" }, { memo: "" }]) {
+  for (const slot of [24,38,39,53]) assert.deepEqual(check([{ ...hp, slot }, mp, revive]), []);
+  assert.deepEqual(check([{ ...hp, slot:54 }, mp, revive]), ["hp","battleHP"]);
+  for (const diff of [{ field: 2 }, { pile: 0 }, { usable: false }, { target: 3 }, { name: "阿布的水" }, { memo: "" }]) {
     assert.deepEqual(check([{ ...hp, ...diff }, mp, revive]), ["battleHP"]);
   }
   assert.deepEqual(check([hp, mp, { ...revive, target: 1 }]), ["battleRevive"]);
@@ -117,34 +119,36 @@ test("STW #135 keeps 45-slot inventory conditions distinct from #130 battle stoc
   assert.deepEqual(check([hp, { ...mp, name: "阿布的水", memo: "" }, revive]), []);
 });
 
-test("STW #135 an opted-in battle supply pause clears only after restocking the first page", () => {
+test("STW #135 an opted-in battle supply pause clears when the last slot gains a usable dose", () => {
   const { a, details } = example();
   const stock = details.inventory.items[0];
-  Object.assign(stock, { slot: 24, memo: "耐久力回复", target: 1 });
+  Object.assign(stock, { slot: 24, field: 2, memo: "耐久力回复", target: 1 });
   Object.assign(a.policy.watch, { hp: true });
   assert.equal(stwWatchTick(a, 0), false);
   a.policy.watch.battleHP = true;
   assert.equal(stwWatchTick(a, 300), true);
   assert.match(a.stwWatchText, /战内缺补血药/);
   assert.equal(a.run.paused, true);
-  stock.slot = 23;
+  Object.assign(stock, {slot:53, field:1});
   assert.equal(stwWatchTick(a, 600), false);
   assert.equal(a.run.paused, false);
 });
 
-test("STW #135 counts slots by name or memo on page one and gates fruit by timed use", () => {
+test("STW #135 counts slots by name or memo on all three pages and gates fruit by timed use", () => {
   const cfg = { stockMP:true, stockHP:true, stockRevive:true, stockFruit:true, keyword:"蓝", matches:2 };
   const items = [
     { slot:9, pile:50, name:"蓝色阿布的水", memo:"耐久力 蓝" },
     { slot:10, name:"蓝色复活药", pile:0 },
     { slot:11, name:"陈年智慧之果" },
-    { slot:24, name:"复活药（小）", memo:"耐久力 蓝" },
+    { slot:54, name:"复活药（小）", memo:"耐久力 蓝" },
   ];
   const check = useFruit => stwWatchReasons(cfg,{inventory:{items}},{useFruit});
   assert.deepEqual(check(false), ["stockHP","stockRevive"]);
   assert.deepEqual(check(true), ["stockHP","stockRevive","stockFruit"]);
   items[2].name = "聪明的豆子（小）";
-  items[3].slot = 23;
+  items[3].slot = 53;
+  assert.deepEqual(check(true), ["matches"]);
+  items[3].slot = 24;
   assert.deepEqual(check(true), ["matches"]);
   items[0] = { slot:9, memo:"气力部分回复", usable:false };
   assert.deepEqual(check(true), []);

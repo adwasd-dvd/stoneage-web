@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { stwDefaults, renderStwSettings, stwSetHunt, stwSetRoster, stwAttackEnabled, stwChallenge } = await import(modules
+const { stwDefaults, renderStwSettings, renderStwRosters, stwTimedSettings, stwSetHunt, stwSetRoster, stwAttackEnabled, stwChallenge } = await import(modules
   ? pathToFileURL(join(modules, "assist.js")) : "./stw_settings.js");
 
 function setup(t) {
@@ -54,6 +54,9 @@ function setup(t) {
   const assist = { key: "甲", host: { details: () => details }, policy: { stw: rules },
     settings: { open: true }, writes: 0, savePolicy() { this.writes++; } };
   renderStwSettings(page, assist);
+  renderStwRosters(page, assist);
+  const session = assist.key;
+  stwTimedSettings(page, assist, () => assist.key === session && assist.settings.open);
   const find = id => page.find(e => e["data-stw"] === id || e["aria-label"] === id);
   const change = (id, v) => {
     const el = find(id);
@@ -161,13 +164,13 @@ test("STW 189: retreat filters are opt-in, separate from attack order, and canno
   assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [false, false, false]);
   change("锁定宠物名单", "  甲\r\n乙\n\n甲 ");
   change("指定逃跑名单", "丙");
-  change("189-1462", true);
-  change("189-1466", true);
-  change("189-1463", true);
+  assert.ok(stwSetRoster(assist, "lockEnabled", true));
+  assert.ok(stwSetRoster(assist, "fleeEnabled", true));
+  assert.equal(find("189-1463"), undefined, "unmounted escape is only toggled in #189");
   assert.deepEqual([rules.lockNames, rules.fleeNames, rules.names], [["甲", "乙"], ["丙"], []]);
-  assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [true, true, true]);
+  assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [true, true, false]);
   assert.equal(find("锁定宠物名单").value, "甲\n乙");
-  change("189-1462", false);
+  assert.ok(stwSetRoster(assist, "lockEnabled", false));
   assert.deepEqual(rules.lockNames, ["甲", "乙"]);
   assist.key = "乙";
   change("指定逃跑名单", "丁");
@@ -192,8 +195,9 @@ test("STW #109 only arms populated lists, disabling leaves an editable copy and 
   for (const flag of ["lockEnabled", "fleeEnabled", "attackEnabled", "autoFlee"]) {
     assert.equal(stwSetRoster(assist, flag, true), false);
   }
-  change("189-1462", true);
-  assert.equal(find("189-1462").checked, false);
+  assert.equal(find("189-1462"), undefined);
+  assert.equal(find("189-1466"), undefined);
+  assert.equal(rules.lockEnabled, false);
   change("锁定宠物名单", "甲");
   assert.equal(stwSetRoster(assist, "lockEnabled", true), true);
   assert.equal(rules.lockEnabled, true);
@@ -225,21 +229,19 @@ test("STW #1374 only opts in for an existing NPC encounter outside tasks", () =>
     assert.equal(stwChallenge({...a,[k]:{state:"paused"}}, m), false);
 });
 
-test("STW #1016 stop clears legacy capture and release permission, resuming only restores capture", t => {
+test("STW #1016 never touches legacy capture or meat, switching drops release permission", t => {
   const { assist, find, change } = setup(t);
-  let old = {capture:true, meat:true};
-  assist.host.loadTactics = () => old;
-  assist.host.saveTactics = v => old = v;
+  assist.host.loadTactics = () => assert.fail("must not read the old AI record");
+  assist.host.saveTactics = () => assert.fail("must not write the old AI record");
   assert.equal(stwSetHunt(assist, true), false);
   change("抓宠名单", "甲");
   find("189-1016").onclick();
-  assert.deepEqual(old, {capture:false, meat:true});
+  assert.equal(assist.stwHunt.names[0], "甲");
   const active = assist.stwHunt;
   const s = assist.careSession = {enabled:{release:true, stack:true}, hunt:active, catches:new Map([[0,"serial"]])};
-  old.capture = true;
   assert.ok(stwSetHunt(assist, false));
   assert.equal(assist.stwHunt, null);
-  assert.equal(old.capture, false);
+  assert.equal(assist.stwHuntDraft.names[0], "甲");
   assert.equal(s.catches.size, 0);
   assert.ok(stwSetHunt(assist, true));
   assert.deepEqual(assist.stwHunt, active);
@@ -250,18 +252,16 @@ test("STW #1016 stop clears legacy capture and release permission, resuming only
   assert.equal(stwSetHunt(assist, true), false);
 });
 
-test("STW profession overrides and delays keep independent fields, hunting has session-only consent", t => {
+test("STW #130 seconds preserve stored delay units and hunting has session-only consent", t => {
   const { assist, change, find, rules } = setup(t);
   assert.equal(find("stw-enabled"), undefined);
   change("130-1569", 30);
-  change("130-1098", 10);
-  change("130-1064", 120);
-  change("130-1101", 200);
-  change("stw-firstProfession", "skill");
-  change("首次职业技能", "  火焰 ");
-  change("stw-thenProfession", "escape");
+  change("130-1098", 1);
+  change("130-1064", 1.2);
+  change("130-1101", 20);
+  assert.equal(find("stw-firstProfession"), undefined, "no second profession override editor");
   assert.deepEqual([rules.bloodMP, rules.firstDelay, rules.attackDelay, rules.minBattle], [30, 10, 120, 0]);
-  assert.deepEqual([rules.firstProfession, rules.thenProfession], ["火焰", "#escape"]);
+  assert.deepEqual([rules.firstProfession, rules.thenProfession], ["", ""]);
   change("抓宠名单", "甲\n  乙\n甲");
   find("189-1016").onclick();
   assert.deepEqual(assist.stwHunt.names, ["甲","乙"]);
@@ -384,7 +384,7 @@ test("application snapshots all four Lv.1 floors and leaves release disarmed", t
   assert.equal(find("133-release").disabled,false);
 });
 
-test("STW #130 shows seconds and round-trips the original delay units across both editors", t => {
+test("STW #130 keeps seconds on reopen and stores the original delay units", t => {
   const { page, assist, rules, find, change } = setup(t);
   Object.assign(rules, {firstDelay:10, attackDelay:125, minBattle:0});
   assist.settingsPage = "stw";
@@ -400,10 +400,10 @@ test("STW #130 shows seconds and round-trips the original delay units across bot
   change("130-1064",10.01);
   assert.equal(find("130-1098").value, "1.2");
   assert.equal(find("130-1064").value, "0.29");
-  assist.settingsPage = "detail";
   renderStwSettings(page, assist);
-  assert.equal(find("130-1098").value, "12");
-  assert.equal(find("130-1064").value, "29");
+  assert.equal(find("130-1098").value, "1.2");
+  assert.equal(find("130-1064").value, "0.29");
+  assert.deepEqual([rules.firstDelay, rules.attackDelay], [12,29]);
   change("130-1101",0);
   assert.equal(rules.minBattle,0);
 });

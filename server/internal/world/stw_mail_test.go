@@ -51,6 +51,13 @@ func TestSTWMailGuards(t *testing.T) {
 		if !w.validMailGuard(e, 0, slot, 9, guard) {
 			t.Error("valid guard refused")
 		}
+		e.inv[53], e.inv[9] = e.inv[9], nil
+		e.inv[24], e.inv[10] = e.inv[10], nil
+		if !w.validMailGuard(e, 0, slot, 53, guard) || w.validMailGuard(e, 0, slot, 54, guard) {
+			t.Error("third-page attachment or second-page reserve")
+		}
+		e.inv[10], e.inv[24] = e.inv[24], nil
+		e.inv[9], e.inv[53] = e.inv[53], nil
 		mustStop := func(what string) {
 			if w.validMailGuard(e, 0, slot, 9, guard) {
 				t.Error("failed to detect change in", what)

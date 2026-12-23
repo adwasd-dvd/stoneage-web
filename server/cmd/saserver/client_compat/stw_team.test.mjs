@@ -248,7 +248,7 @@ test("STW 107 parcels are explicit and sequential, using actual return receipts 
   assert.equal(calls.length, 2);
 });
 
-test("STW 107 parcels reject changed identities and preserve the threshold for the first page", t => {
+test("STW 107 parcels reject changed identities and preserve the threshold across pages", t => {
   const { a, calls, cards, card, click, item, state, pet, set } = prepareParcels(t);
   let now = 0;
   const reject = (obj, key, value) => {
@@ -268,11 +268,11 @@ test("STW 107 parcels reject changed identities and preserve the threshold for t
   reject(state, "battle", true);
   reject(a, "stwBattleAt", 1000);
   reject(a, "mapSequence", 1);
-  set("每种保留件数", "3");
+  set("每种保留件数", "5");
   click("开始自动寄送");
   assert.equal(stwTeamTick(a, now += 500), false);
   assert.equal(calls.length, 0);
-  set("每种保留件数", "2");
+  set("每种保留件数", "4");
   a.run = { mode:"train", paused:true };
   a.stwWatch = {blocked:true};
   click("开始自动寄送");
@@ -280,6 +280,19 @@ test("STW 107 parcels reject changed identities and preserve the threshold for t
   a.run.paused = false;
   assert.equal(stwTeamTick(a, now += 500), false);
   assert.equal(a.teamSession.permit, null);
+});
+
+test("STW 107 parcel selection includes all 45 slots in order, never gear or overflow", t => {
+  const {a, item, details, click, set} = prepareParcels(t);
+  details.inventory.items = Array.from({length:47}, (_,i) =>
+    ({...item,slot:54-i,instance:"id"+i}));
+  click("刷新名片和背包");
+  set("在线收件人", "0");
+  set("休息中的信使", "0");
+  set("寄送范围", "1");
+  set("最多寄出格数", "45");
+  click("开始自动寄送");
+  assert.deepEqual(a.teamSession.permit.queue.map(i=>i.slot), Array.from({length:45},(_,i)=>i+9));
 });
 
 test("STW 107 never retries rejected sends or silently continues a returned parcel", t => {

@@ -28,7 +28,11 @@ function stwMainWindow(a, general, secondary) {
   const open = (id, label) => {
     a.settingsPage = id;
     a.openSettings();
-    if (label) a.settingsPages.get(id).section.querySelector?.('[aria-label="' + label + '"]')?.focus();
+    if (!label) return;
+    const field = a.settingsPages.get(id).section.querySelector?.('[aria-label="' + label + '"]');
+    const list = field?.closest?.("details");
+    if (list) list.open = true;
+    field?.focus();
   };
   const rules = () => a.policy.stw;
   const flag = (key, on) => {
@@ -75,18 +79,13 @@ function stwMainWindow(a, general, secondary) {
   a.autoFlee.title = "同时开启快速战斗。仅可撤退的野战，任务保护优先。";
   for (const [name,id,key] of [["锁定宠物",1462,"lockEnabled"],["指定攻击",1018,"attackEnabled"],["指定逃跑",1466,"fleeEnabled"]]) {
     box(name,id,()=>rules() && (key==="attackEnabled" ? stwAttackEnabled(rules()) : rules()[key]),on=>{
-      if (!stwSetRoster(a,key,on)) open("detail", name+"名单");
+      if (!stwSetRoster(a,key,on)) open("watch", name+"名单");
     });
   }
   const swap = element("div", "", checks, {class:"sa-stw-switch"});
-  a.classicSwap = box("换战宠",1017,()=>a.swapRequest,()=>{
-    a.swapButton.onclick();
-  },swap);
-  a.classicPet = element("select","",swap,{"aria-label":"换战宠目标"});
-  a.classicPet.onchange = () => {
-    a.swapSelect.value = a.classicPet.value;
-    a.syncBattleSwap(a.host.details?.()?.pets);
-  };
+  a.classicSwap = box("换战宠",1017,()=>a.swapRequest,()=>a.toggleBattleSwap(),swap);
+  a.swapSelect = element("select","",swap,{"aria-label":"换战宠目标"});
+  a.swapSelect.onchange = () => a.syncBattleSwap(a.host.details?.()?.pets);
   a.pointLock = a.policyToggle(checks,"原地锁定","protectPoint");
   a.pointLock.dataset.stw = "189-1373";
   a.pointLock.title = "辅助运行时阻止手动移动，暂停或停止后解锁";
@@ -111,10 +110,10 @@ function stwMainWindow(a, general, secondary) {
   a.syncClassic = () => {
     if (!a.panel || a.panel.hidden) return;
     const local = a.run && a.run.mode !== "route";
-    const index = local ? (a.policy.stationary ? 1 : 2) : a.nativePatrol ? 2 : 0;
+    const index = local ? (a.policy.stationary ? 1 : 2) : 0;
     a.huntStyle.forEach((node,i)=>{
       node.checked = i === index;
-      node.disabled = !!(a.serverTask || a.run?.mode === "route" || a.nativePatrol ||
+      node.disabled = !!(a.serverTask || a.run?.mode === "route" ||
         local && i && (a.run.paused || a.run.mode === "capture"));
     });
     const value = String(stwDelayTicks(a.policy.encounterDelay));

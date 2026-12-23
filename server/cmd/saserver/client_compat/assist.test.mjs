@@ -5015,7 +5015,7 @@ test("Giiru offers a separate exchange only beside the brothers departure", () =
   assert.equal(menu(rows[0].id,"").choices.size,1);
 });
 
-function journeyPanel(t, defaultView) {
+function journeyPanel(t, defaultView, waitForPlayer = false) {
   class El {
     children = [];
     classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
@@ -5042,7 +5042,7 @@ function journeyPanel(t, defaultView) {
   globalThis.document = {defaultView, createElement: tag => new El(tag), createDocumentFragment: () => new El("fragment")};
   t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
   const requests = [], commands = [], prompts = withConfirm(t, () => true);
-  const assist = new FieldAssist(new El("stage"), {requestCatalog: seq => requests.push(seq),
+  const assist = new FieldAssist(new El("stage"), {waitForPlayer, requestCatalog: seq => requests.push(seq),
     controlTask: cmd => commands.push(cmd), state: () => ({}), takeMovement(){}, directions:[]});
   t.after(() => clearTimeout(assist.progressTimer));
   return { assist, requests, commands, prompts };
@@ -5995,27 +5995,33 @@ test("STW #130 immediately saves one action at a time, rejects stale skills and 
   let saved = { ...settings, first: auto, then: auto, petFirst: auto, petThen: auto };
   let writes = 0, available = true;
   Object.assign(a.host, {
-    loadTactics: () => structuredClone(saved),
-    saveTactics: data => { writes++; saved = structuredClone(data); },
+    loadTactics: () => { throw Error("editing must not re-read the old AI record"); },
     actionChoices: pet => pet ? (available ? [auto, skill] : [auto]) : [auto, spell],
     actionTargets: (c, pet) => c.kind === "auto" ? [["auto", "自动"]] :
       pet ? [["owner", "主人"], ["self", "自己"]] : [["self", "自己"], ["pet", "宠物"]],
   });
   a.settings.open = true;
   a.settings.close = () => { a.settings.open = false; };
-  a.tactics = a.host.loadTactics();
+  a.tactics = a.policy.stwActions = structuredClone(saved);
+  a.savePolicy = () => { writes++; saved = structuredClone(a.policy.stwActions); };
+  for (const id of ["detail", "player", "pet", "supplies", "display"]) {
+    assert.equal(a.settingsPages.has(id), false);
+    assert.ok(!a.settingsMore.options.some(o => o.value === id));
+  }
   const controls = (id, key) => {
-    const page = a.settingsPages.get(id).section;
-    const group = page.children.find(n => n["data-action"] === key);
+    const page = a.settingsPages.get("stw").section;
+    const find = node => node["data-action"] === key ? node : node.children.map(find).find(Boolean);
+    const group = find(page);
+    assert.ok(group, id + " action missing from #130");
     const [, action, target, note] = group.children;
     assert.equal(group.children.length, 4, "no inline #151 buttons");
-    return { action: action.children[0], target: target.children[0], note };
+    return { action: action.children[0], target: target.children[0], skill: target.children[1], note };
   };
   const change = (input,value) => {
     input.value = value;
     input.onchange();
   };
-  a.selectSettingsPage("player");
+  a.selectSettingsPage("stw");
   const first = controls("player","first");
   assert.equal(writes,0);
   change(first.action,"1");
@@ -6025,9 +6031,10 @@ test("STW #130 immediately saves one action at a time, rejects stale skills and 
   assert.equal(saved.first.target,"pet");
   change(controls("player","then").action,"1");
   assert.equal(writes,3);
-  a.selectSettingsPage("pet");
+  a.selectSettingsPage("petswap");
   change(first.target,"self");
   assert.equal(saved.first.target,"pet","hidden page cannot write");
+  a.selectSettingsPage("stw");
   const stale = controls("pet","petFirst");
   available = false;
   change(stale.action,"1");
@@ -6035,14 +6042,14 @@ test("STW #130 immediately saves one action at a time, rejects stale skills and 
   assert.match(stale.note.textContent,/未保存/);
   assert.equal(stale.action.value,"0");
   available = true;
-  a.selectSettingsPage("pet");
+  a.selectSettingsPage("stw");
   change(controls("pet","petFirst").action,"1");
   const regular = controls("pet","petThen");
   change(regular.action,"1");
   change(regular.target,"self");
   assert.equal(writes,6);
-  a.tactics = a.host.loadTactics();
-  a.selectSettingsPage("player");
+  a.tactics = structuredClone(a.policy.stwActions);
+  a.selectSettingsPage("stw");
   assert.equal(controls("player", "first").target.value, "pet");
   assert.equal(controls("player", "then").target.value, "self");
   const inv = [{ slot: 2, magic: spell.name, magicField: 0, magicMp: 5, magicTarget: 1 }];
@@ -6056,10 +6063,34 @@ test("STW #130 immediately saves one action at a time, rejects stale skills and 
       assert.deepEqual(cmd.pet, [4, first ? me : me + 5]);
     }
   }
+  const r = a.policy.stw;
+  Object.assign(r, { firstProfession:"火焰", thenProfession:"#escape" });
+  a.selectSettingsPage("stw");
+  const special = controls("player","first");
+  assert.equal(special.action.value, "profession");
+  assert.equal(special.skill.value, "火焰");
+  assert.equal(special.target.hidden, true);
+  const later = controls("player","then");
+  assert.equal(later.action.value, "escape");
+  assert.equal(writes, 6, "opening an old plan does not modify it");
+  change(special.skill,"  守护术  ");
+  assert.equal(r.firstProfession,"守护术");
+  change(special.action,"1");
+  assert.equal(r.firstProfession,"");
+  assert.equal(r.thenProfession,"#escape");
+  assert.equal(special.target.hidden,false);
+  assert.equal(saved.first.name,spell.name);
+  change(later.action,"0");
+  assert.equal(r.thenProfession,"");
+  assert.equal(saved.then.kind,"auto");
+  assert.equal(writes,9);
+  change(later.action,"escape");
+  assert.equal(r.thenProfession,"#escape");
+  assert.equal(saved.petFirst.name,skill.name);
   const old = controls("player", "first");
   a.character("另一人物");
   change(old.target,"self");
-  assert.equal(writes,6);
+  assert.equal(writes,10);
 });
 
 test("legacy fallback notices report skipped actions without delaying settlement", t => {
@@ -6099,25 +6130,25 @@ test("STW 189-1017 queues one exact standby, cancels it and clears it on battle 
   a.host.details = () => ({ pets });
   a.policy.stw = { enabled: true };
   a.togglePanel(true);
-  a.selectPage("report");
+  a.selectPage("general");
   assert.equal(a.swapSelect.children.length, 2);
-  assert.equal(a.swapButton.disabled, true);
+  assert.equal(a.classicSwap.disabled, true);
   a.swapSelect.value = "first";
   a.swapSelect.onchange();
-  a.swapButton.onclick();
+  a.classicSwap.onchange();
   assert.deepEqual(a.swapRequest, { name: "乌力", guard: "first", slot: 0 });
-  a.swapButton.onclick();
+  a.classicSwap.onchange();
   assert.equal(a.swapRequest, null);
-  a.swapButton.onclick();
+  a.classicSwap.onchange();
   a.battleStarted({ wild: true, assistSwap: true }, false);
   a.reportBattleEnd(null);
   assert.equal(a.swapRequest, null);
-  a.swapButton.onclick();
+  a.classicSwap.onchange();
   a.battleStarted({ wild: true, assistSwap: false }, false);
   assert.match(a.swapStatus, /锁定阵容/);
   assert.equal(a.swapRequest, null);
   a.reportBattleEnd(null);
-  a.swapButton.onclick();
+  a.classicSwap.onchange();
   assert.ok(a.swapRequest);
   a.character("乙");
   assert.equal(a.swapRequest, null);
@@ -6309,6 +6340,36 @@ test("Lv.1 hunt stops both encounter modes at capacity, after pending releases o
     assert.equal(assist.run, null);
     assert.match(assist.status, /已满/);
   }
+});
+
+test("STW login choice disappears after entry or opting out and stays hidden on return", t => {
+  const {assist: a} = journeyPanel(t, undefined, true);
+  assert.equal(a.loginPower.hidden, false);
+  assert.equal(a.powered, false);
+  assert.equal(a.requested, true);
+  a.enterWorld("甲");
+  assert.equal(a.powered, true);
+  assert.equal(a.loginPower.hidden, true);
+  a.leaveWorld();
+  assert.equal(a.loginPower.hidden, true);
+  a.loginOff.onclick();
+  assert.equal(a.requested, true);
+});
+
+test("STW login keeps the choice after cancel and hides it after manual-only confirmation", t => {
+  const {assist: b} = journeyPanel(t, undefined, true);
+  assert.equal(b.loginPower.hidden, false);
+  globalThis.confirm = () => false;
+  b.loginOff.onclick();
+  assert.equal(b.loginPower.hidden, false);
+  globalThis.confirm = () => true;
+  b.loginOff.onclick();
+  assert.equal(b.loginPower.hidden, true);
+  assert.equal(b.requested, false);
+  b.enterWorld("乙");
+  assert.equal(b.powered, false);
+  b.leaveWorld();
+  assert.equal(b.loginPower.hidden, true);
 });
 
 test("STW waits for entry, preserves saved rules while off and resets only on reload", () => {

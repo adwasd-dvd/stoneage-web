@@ -31,6 +31,7 @@ function setup(t) {
   const guard = { kind: "guard", target: "auto", name: "" };
   let tactics = { first: guard, then: guard, petFirst: guard, petThen: guard, meat: true, capture: true };
   const a = new FieldAssist(null, { loadTactics: () => structuredClone(tactics), saveTactics: v => { tactics = v; } });
+  storage.setItem("sa.ai.甲", JSON.stringify({v:2, ...tactics}));
   a.character("甲");
   a.settings = { open: true, close() { this.open = false; } };
   a.catalogID = "quest:a";
@@ -78,8 +79,9 @@ test("load does not restore spend preferences, grants or stale controls, overwri
   old.onclick();
   assert.equal(a.policy.stw.mp, 20);
   assert.equal(a.policy.stwAdviceMode, "A");
-  assert.equal(a.tactics.meat, false);
-  assert.equal(a.tactics.capture, false);
+  assert.deepEqual(Object.keys(a.tactics), ["first","then","petFirst","petThen"]);
+  assert.equal(a.tactics.meat, undefined);
+  assert.equal(a.tactics.capture, undefined);
   page.get("保存当前出招和 STW 规则").onclick();
   assert.deepEqual(a.policy.stwPlans[0].tasks, []);
   a.character("乙");
@@ -155,6 +157,87 @@ test("scene overlays check the opening opponent, map and battle pet, never enter
   assert.equal(a.stwScene,null);
 });
 
+test("early Status migrates once at entry, never on opt-out or under a different name", t => {
+  setup(t);
+  const original = {v:2, first:{kind:"guard"}, healAt:45, meat:true};
+  const writes = [];
+  const save = localStorage.setItem;
+  localStorage.setItem = (k,v) => { writes.push(k); save(k,v); };
+  const host = {waitForPlayer:true, loadTactics: name => JSON.parse(localStorage.getItem("sa.ai." + name))};
+  for (const name of ["待选","手动","已登"]) save("sa.ai." + name, JSON.stringify(original));
+  const a = new FieldAssist(null,host);
+  a.character("待选");
+  a.character("已登");
+  assert.deepEqual(writes,[]);
+  a.enterWorld("已登");
+  a.enterWorld("已登");
+  assert.deepEqual(writes,["sa.assist.已登.policy"]);
+  const first = JSON.parse(localStorage.getItem(writes[0]));
+  assert.equal(first.stwActions.first.kind,"guard");
+  assert.equal(first.stw.targets.hpItem.hp,45);
+  assert.equal(first.stwActions.meat,undefined);
+  save("sa.ai.已登", JSON.stringify({v:2, first:{kind:"attack"}, healAt:80}));
+  const b = new FieldAssist(null,host);
+  b.character("已登");
+  b.enterWorld("已登");
+  assert.equal(b.policy.stwActions.first.kind,"guard");
+  assert.equal(b.policy.stw.targets.hpItem.hp,45);
+  const c = new FieldAssist(null,host);
+  c.character("手动");
+  c.requested = false;
+  c.enterWorld("手动");
+  assert.deepEqual(c.battleOptions({wild:true}),{});
+  assert.deepEqual(writes,["sa.assist.已登.policy"]);
+});
+
+test("a restored binding cannot recover hidden duplicate actions or item authorizations", t => {
+  const {a} = setup(t);
+  const plan = structuredClone(a.policy.stwPlans[0]);
+  plan.rules.firstProfession = "#escape";
+  plan.actions.first = {kind:"magic",name:"old",target:"enemy"};
+  plan.actions.petFirst = {kind:"skill",name:"",target:"owner"};
+  plan.actions.meat = true;
+  plan.actions.capture = true;
+  localStorage.setItem("sa.assist.绑定.policy",JSON.stringify({stwPlans:[plan]}));
+  a.character("绑定");
+  a.serverTask = {id:"quest:a",state:"running"};
+  const active = a.battleOptions({wild:true});
+  assert.equal(active.stw.firstProfession,"#escape");
+  assert.equal(active.stwActions.first.kind,"auto");
+  assert.equal(active.stwActions.petFirst.kind,"auto");
+  assert.deepEqual(Object.keys(a.policy.stwPlans[0].actions),["first","then","petFirst","petThen"]);
+});
+
+test("only four actions migrate and an edited old record cannot regain control", t => {
+  const {a} = setup(t);
+  const old = {v:2, capture:true, escape:true, meat:true, healAt:35,
+    first:{kind:"guard",name:"",target:"auto"}, petFirst:{kind:"attack",name:"",target:"auto"}};
+  localStorage.setItem("sa.ai.丙", JSON.stringify(old));
+  let reads = 0;
+  a.host.loadTactics = name => {
+    reads++;
+    assert.equal(name,"丙");
+    return structuredClone(old);
+  };
+  a.character("丙");
+  const record = JSON.parse(localStorage.getItem("sa.assist.丙.policy"));
+  assert.deepEqual(Object.keys(record.stwActions), ["first","then","petFirst","petThen"]);
+  assert.equal(record.stwActions.first.kind,"guard");
+  assert.equal(record.stwActions.petFirst.kind,"attack");
+  assert.equal(record.stw.targets.hpItem.hp,35);
+  assert.equal(a.policy.autoFlee,false);
+  assert.equal(a.stwHunt,null);
+  assert.deepEqual(JSON.parse(localStorage.getItem("sa.ai.丙")),old);
+  a.character("丁");
+  old.first.kind = "attack";
+  old.healAt = 90;
+  localStorage.setItem("sa.ai.丙",JSON.stringify(old));
+  a.character("丙");
+  assert.equal(reads,1);
+  assert.equal(a.policy.stwActions.first.kind,"guard");
+  assert.equal(a.policy.stw.targets.hpItem.hp,35);
+});
+
 test("new STW profiles keep separate medicine and spirit lines despite the legacy fallback", t => {
   const { a } = setup(t);
   a.host.loadTactics = () => ({healAt:30});
@@ -170,6 +253,12 @@ test("new STW profiles keep separate medicine and spirit lines despite the legac
   assert.equal(localStorage.getItem("sa.assist.新.policy"),null);
   r.firstDelay = r.bloodMP = 0;
   a.savePolicy();
+  for (const [i,legacy] of ['{"v":2,"capture":true}', '{"v":2,"healAt":101}', '{"v":2,"healAt":null}', '{'].entries()) {
+    localStorage.setItem("sa.ai.残缺"+i,legacy);
+    a.character("残缺"+i);
+    assert.deepEqual(lines(),[60,70,50,50,50,50]);
+    a.character("新");
+  }
   localStorage.setItem("sa.ai.旧",JSON.stringify({v:2,healAt:30}));
   a.character("旧");
   assert.deepEqual(lines(),[30,30,30,30,50,50]);

@@ -19,7 +19,7 @@ function stwTeamIdle(a, type) {
   const paused = stwSupplyPause(a, type);
   const s = a.host.state?.(), f = s?.field, me = f?.self;
   return !!a.key && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
-    !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask && !a.nativePatrol &&
+    !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask &&
     !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser && !a.careSession?.pending &&
     !a.guard && !a.selectingPoint && (paused || !a.stwWatch?.blocked) && a.host.teamReady?.();
 }
@@ -83,7 +83,7 @@ function stwTeamPet(p, bag) {
 }
 
 function stwTeamItem(i) {
-  return i.slot >= 9 && i.slot <= 23 && i.guard && (i.flags & 1) && !i.name.startsWith("*");
+  return stwBagSlot(i.slot) && i.guard && (i.flags & 1) && !i.name.startsWith("*");
 }
 
 function stwTeamLines(s) {
@@ -109,7 +109,7 @@ function stwControlReady(a, s) {
   const state = a.host.state(), {members, flagged} = stwTeamParty(a);
   const peer = members[p.slot];
   if (a.powered === false || a.key !== s.key || !a.key || a.run !== p.run || a.run?.mode !== "train" ||
-      a.serverTask || a.nativePatrol || p.map !== a.mapSequence || state.field?.self !== p.self ||
+      a.serverTask || p.map !== a.mapSequence || state.field?.self !== p.self ||
       members[0]?.id !== p.self.id || peer?.id !== p.id || peer.name !== p.name ||
       flagged.some(x=>x.id === p.id)) {
     stwEndControl(s);
@@ -204,7 +204,7 @@ function stwParcelTick(a, s, p, now) {
   if (!stwTeamPet(pet, pets) || !item || !stwParcelItem(item) || item.instance !== cur.instance ||
       item.guard !== cur.guard || item.pile !== cur.pile || item.id !== cur.id)
     return stop("信使、附件或数量变化，已停止。");
-  const left = inventory.items.reduce((n,i) => n + (i.slot >= 9 && i.slot <= 23 && i.slot !== cur.slot &&
+  const left = inventory.items.reduce((n,i) => n + (stwBagSlot(i.slot) && i.slot !== cur.slot &&
     i.id === cur.id ? i.pile : 0), 0);
   if (!(left >= p.reserve)) return stop("不足保留数量，已停止。");
   const guard = [p.cardGuard, p.token, cur.instance, cur.guard, cur.pile].join(":") + "/" + p.reserve;
@@ -219,7 +219,7 @@ export function stwTeamTick(a, now) {
   if (!s || s.key !== a.key) return false;
   if (s.control) stwControlReady(a,s);
   const p = s.permit;
-  if (p && (now >= p.until || a.serverTask || a.nativePatrol ||
+  if (p && (now >= p.until || a.serverTask ||
       (a.run || a.stwWatch?.blocked) && !stwSupplyPause(a, p.type) || p.run !== a.run ||
       p.type === "parcel" && (a.host.state()?.battle || p.battleAt !== a.stwBattleAt || p.map !== a.mapSequence) ||
       p.self !== a.host.state()?.field?.self || p.card && !stwTeamCard(a, p.card))) {
@@ -250,7 +250,7 @@ export function stwTeamTick(a, now) {
   }
   if (p.type === "request") {
     const inv = a.host.details()?.inventory?.items;
-    if (!inv || inv.some(i => i.slot >= 9 && p.has(i))) return false;
+    if (!inv || inv.some(i => stwBagSlot(i.slot) && p.has(i))) return false;
   } else if (!p.received) return false;
   s.permit = null;
   const sent = a.host.teamPost(p.card, p.text);
@@ -321,7 +321,7 @@ export function renderStwTeam(page, a, tab = "") {
     const {members,flagged} = stwTeamParty(a);
     if (!peer || !(self?.id > 0) || members[0]?.id !== self.id || members[peer.slot]?.id !== peer.id ||
         members[peer.slot]?.name !== peer.name || flagged.some(x=>x.id===peer.id) || s.permit ||
-        a.run?.mode !== "train" || a.run.paused || a.serverTask || a.nativePatrol) {
+        a.run?.mode !== "train" || a.run.paused || a.serverTask) {
       control.checked = false;
       return tell("请在队长练级期间选择当前队内允许的成员。");
     }
@@ -404,7 +404,7 @@ export function renderStwTeam(page, a, tab = "") {
   const parcel = stwGroup(root, "批量寄送 · 本次登录");
   const mode = stwSelect(parcel, "寄送范围", "0", [["0", "送选定道具"], ["1", "送水送气"], ["2", "送智慧果"]], "107-1433");
   const reserve = stwNumber(parcel, "每种保留件数", 0, 9999);
-  const cap = stwNumber(parcel, "最多寄出格数", 1, 15);
+  const cap = stwNumber(parcel, "最多寄出格数", 1, stwBagSize);
   const slots = element("div", "", parcel, { class: "sa-assist-checks" });
   let marked = [];
   function updateSlots() {
@@ -422,7 +422,7 @@ export function renderStwTeam(page, a, tab = "") {
   for (const el of [cards, courier, body, reserve, cap, slots]) el.onchange = edit;
   mode.onchange = () => { edit(); updateSlots(); };
   updateSlots();
-  element("small", "先选上方在线收件人和休息中的信使，再勾选前 15 格附件。按格号整格寄出，点开始后不再确认。停止只取消未寄部分。到达时若对方已满包，附件可能落地。", parcel);
+  element("small", "先选上方在线收件人和休息中的信使，再从背包全部 45 格中勾选附件。按格号整格寄出，点开始后不再确认。停止只取消未寄部分。到达时若对方已满包，附件可能落地。", parcel);
   button(parcel, "开始自动寄送", () => {
     if (s.permit) return tell("已有授权，请先取消或等信使回返。");
     const card = cardList[cards.value], pet = petList[courier.value], d = a.host.details();
@@ -432,7 +432,7 @@ export function renderStwTeam(page, a, tab = "") {
         !d.pets?.pets?.includes(pet) || !stwTeamPet(pet, d.pets))
       return tell("请在空闲地图或暂停练级后选择在线名片和休息信使。");
     if (!stwTeamText(text) || !reserve.value || !Number.isInteger(keep) || keep < 0 || keep > 9999 ||
-        !Number.isInteger(max) || max < 1 || max > 15) return tell("请核对正文、保留件数和寄送上限。");
+        !Number.isInteger(max) || max < 1 || max > stwBagSize) return tell("请核对正文、保留件数和寄送上限。");
     const queue = marked.filter(([,el]) => el.checked).slice(0,max).map(([it]) => it);
     if (!queue.length || queue.some(i => !d.inventory?.items?.includes(i) || !stwParcelItem(i)))
       return tell("请刷新并勾选当前可寄的附件。");

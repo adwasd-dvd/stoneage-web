@@ -392,6 +392,11 @@ export function saveSettings() {`,
     setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
 		`settings.quickBattle = !settings.quickBattle;`, `if (!this.host.stwPowered()) return;
     setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
+	// The legacy editor also registered frame, modal and Escape handlers.
+	// Retire them together only on a client with the STW host installed.
+	if bytes.Contains(main, []byte("import { FieldAssist }")) && bytes.Contains(menus, []byte("this.host.assistSettings();")) {
+		main, menus = retireClientAIEditor(main, menus)
+	}
 	// Patch v0.2.3 only. New builds already contain the panel.
 	if !bytes.Contains(menus, []byte(`"st-material"`)) {
 		if patched := replaceClientScript(menus, `      const dx = wx + 276, dy = wy, th = Math.ceil((st.detail.length * 21 + 50) / 48);
@@ -530,6 +535,28 @@ export function saveSettings() {`,
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+func retireClientAIEditor(main, menus []byte) ([]byte, []byte) {
+	start := []byte("    this.ai = new AiWindow({")
+	_, rest, ok := bytes.Cut(menus, start)
+	if !ok {
+		return main, menus
+	}
+	body, _, ok := bytes.Cut(rest, []byte("\n    });"))
+	if !ok || !bytes.Contains(body, []byte("host.setAutoEncount(on)")) {
+		return main, menus
+	}
+	newMenus := replaceClientScript(menus,
+		string(start)+string(body)+"\n    });", "",
+		" || this.ai.open || ", " || ",
+		", this.ai.open, ", ", ",
+		"    this.ai.frame(this.rects, false);", "")
+	newMain := replaceClientScript(main, "else if (this.menus.ai.open) this.menus.ai.close(); ", "")
+	if newMenus == nil || newMain == nil {
+		return main, menus
+	}
+	return newMain, newMenus
 }
 
 func patchClientScript(client fs.FS, name string, changes ...string) []byte {

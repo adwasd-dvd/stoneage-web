@@ -402,9 +402,9 @@ func (w *World) CheckedPetMail(charID, index, petSlot, itemSlot int, text, guard
 }
 
 // petMailBlock already checked the indexes and native eligibility.
-// The batch only sees the first bag page and never splits a stack.
+// Count the reserve across all bag pages and never split a stack.
 func (w *World) validMailGuard(e *entity, index, petSlot, itemSlot int, guard string) bool {
-	if itemSlot < data.EquipSlots || itemSlot >= data.EquipSlots+15 || e.busy() || e.assistTask != nil ||
+	if itemSlot < data.EquipSlots || itemSlot >= data.ItemSlots || e.busy() || e.assistTask != nil ||
 		e.pets.state(petSlot) != "rest" {
 		return false
 	}
@@ -424,7 +424,7 @@ func (w *World) validMailGuard(e *entity, index, petSlot, itemSlot int, guard st
 		return false
 	}
 	left := 0
-	for _, x := range e.inv[data.EquipSlots : data.EquipSlots+15] {
+	for _, x := range e.inv[data.EquipSlots:] {
 		if x != nil && x != it && x.ID == it.ID {
 			left += x.count()
 		}

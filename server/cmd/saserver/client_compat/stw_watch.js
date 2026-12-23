@@ -1,13 +1,13 @@
-import { stwBattleMedicine } from "./battle_recovery.js";
+import { stwBattleMedicine, stwBagSize, stwBagSlot } from "./battle_recovery.js";
 
 // STW #135. Observe the client's existing snapshots. A local pause belongs to
 // one particular run. A server pause always goes through the original controls.
 const stwWatchGear = ["头部","身体","武器","饰品一","饰品二","腰带","盾","鞋","手套"];
 const stwWatchGroups = [
-  ["原版库存 · 前 15 格", [
+  ["库存关键词 · 全部 45 格", [
     ["stockMP", "无气瓶"], ["stockBelow", "无气瓶且气力低于", 99999],
     ["stockHP", "无补血用品"], ["stockRevive", "无复活用品"], ["stockFruit", "定时用果时无智慧果或豆子"],
-    ["keyword", "指定道具关键词", "text"], ["matches", "匹配格数达到", 15],
+    ["keyword", "指定道具关键词", "text"], ["matches", "匹配格数达到", stwBagSize],
   ], "无气瓶可附加气力条件，填 0 时只看库存。指定道具按名称或说明包含关键词计格，同一格只计一次。"],
   ["装备耐久 · 只提醒或暂停", [
     ["wearFull", "自动卸装时背包 45 格已满"],
@@ -20,7 +20,7 @@ const stwWatchGroups = [
     ["free", "背包空位少于", 45], ["need", "缺少指定道具", "text"], ["until", "取得指定道具", "text"],
     ["lowMP", "气力低于", 99999],
   ]],
-  ["战内可用药品 · 前 15 格", [
+  ["战内可用药品 · 全部 45 格", [
     ["battleMP", "战内缺低气补药"], ["battleCostMP", "战内缺耗气补药"],
     ["battleHP", "战内缺补血药"], ["battleRevive", "战内缺复活药"],
   ], "低气补药要求说明含「气力」和「回复」，或名称含「阿布的水」。按耗气补药只认全名「气力回复药」和「阿布的水」。这里只检查库存，不判断本回合目标。"],
@@ -51,23 +51,23 @@ export function stwWatchReasons(cfg, state, time) {
         (low ? value < cfg[id] : value >= cfg[id])) found.push(id);
   };
   if (Array.isArray(inventory?.items)) {
-    const bag = inventory.items.filter(it => it.slot >= 9 && it.slot < 54);
-    const free = 45 - bag.length;
-    // #135 413BC7..413DE8 scans 15 occupied records. Unlike #130 the
-    // alarm cares about labels, not whether a battle command can use them.
-    const page = bag.filter(i => i.slot <= 23 && (i.pile == null || i.pile > 0));
+    // #135 checks labels across the same bag as #130. Usability is
+    // checked separately below; a field-only item still counts as stock.
+    const bag = inventory.items.filter(i => stwBagSlot(i.slot));
+    const stock = bag.filter(i => i.pile == null || i.pile > 0);
+    const free = stwBagSize - bag.length;
     const water = i => i.name?.includes("阿布的水");
-    const missingMP = !page.some(i => water(i) || i.memo?.includes("气力") && i.memo.includes("回复"));
+    const missingMP = !stock.some(i => water(i) || i.memo?.includes("气力") && i.memo.includes("回复"));
     // #1517 gates the initial warning only. 411C2F rechecks the bottle,
     // so restoring MP alone must not release a pause that we own.
     check("stockMP", missingMP && (waiting("stockMP") || !cfg.stockBelow ||
       Number.isFinite(status?.mp) && status.mp < cfg.stockBelow));
-    check("stockHP", !page.some(i => !water(i) && i.memo?.includes("耐久力")));
-    check("stockRevive", !page.some(i => i.name?.includes("复活药")));
+    check("stockHP", !stock.some(i => !water(i) && i.memo?.includes("耐久力")));
+    check("stockRevive", !stock.some(i => i.name?.includes("复活药")));
     check("stockFruit", (time.useFruit || waiting("stockFruit")) &&
-      !page.some(i => /^(智慧之果|聪明的豆子)/.test(i.name)));
+      !stock.some(i => /^(智慧之果|聪明的豆子)/.test(i.name)));
     const keyword = typeof cfg.keyword === "string" && cfg.keyword.trim();
-    if (keyword) limit("matches", page.filter(i =>
+    if (keyword) limit("matches", stock.filter(i =>
       i.name?.includes(keyword) || i.memo?.includes(keyword)).length);
     // 413ABC..413B07: no destination for #131. Match the web unequip bag (45 slots).
     check("wearFull", time.wear && !free && inventory.items.some(i => stwWorn(i, time.wear)));
@@ -148,7 +148,7 @@ export function stwWatchTick(a, now, immediate = false, wall = new Date()) {
     return false;
   }
   const run = a.run, task = a.serverTask;
-  const owner = run || task?.id || (a.nativePatrol ? "patrol" : "");
+  const owner = run || task?.id || "";
   let s = a.stwWatch;
   if (!s || s.owner !== owner || s.key !== a.key) {
     s = a.stwWatch = { owner, key: a.key, started: now, next: 0 };

@@ -1557,17 +1557,14 @@ export class FieldAssist {
     narrow?.addEventListener?.("change", () => this.setColumnMode(stage, narrow.matches, false));
     const login = this.loginPower = element("aside", "", stage, {class:"sa-stw-login", "aria-label":"STW 辅助"});
     login.hidden = this.entered;
-    const copy = element("div", "", login, {"aria-live":"polite"});
-    const title = element("strong", "STW 辅助", copy);
-    const note = this.loginNote = element("span", "人物登场后自动开启", copy);
+    element("strong", "STW 默认开启", login);
     const off = this.loginOff = element("button", "关闭 STW", login, {type:"button"});
     off.onclick = () => {
       if (this.entered || !this.requested || login.hidden || off.hidden) return;
       if (!confirm("关闭 STW？进入游戏后只能手动操作。重新加载页面可恢复默认开启。")) return;
       this.requested = false;
       off.hidden = true;
-      title.textContent = "STW 已关闭";
-      note.textContent = "仅手动操作 · 刷新页面可恢复";
+      login.hidden = true;
     };
     const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
     hud.hidden = true;
@@ -2458,7 +2455,8 @@ export class FieldAssist {
     // #129, original tab insertion order. Web extensions remain accessible in 更多.
     const primary = [["stw","人物设置"], ["recovery","其他设置"], ["hunt","捕捉宠物设置"],
       ["watch","一般设置"], ["speech","说话设置"]];
-    const extra = [["team","队伍邮件"], ["care","背包宠物"], ["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["points", "自动加点"]];
+    const extra = [["team","队伍邮件"], ["care","背包宠物"], ["profiles", "方案"], ["advice", "调参"],
+      ["petswap", "自动换宠"], ["points", "自动加点"]];
     for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label.slice(0, 2), tabs, { type: "button", "aria-label": label, title:label });
       element("span", label.slice(2), button, { class:"stw-tab-suffix" });
@@ -2476,7 +2474,6 @@ export class FieldAssist {
     this.settingsMore.onchange = () => this.selectSettingsPage(this.settingsMore.value || "stw");
     this.settingsPages = pages;
     this.settingsTitle = heading.querySelector?.("strong");
-    this.mountRecoveryChoices(pages.get("supplies").section);
     pages.get("recovery").section.classList.add("sa-assist-recovery");
     const recovery = pages.get("recovery").section;
     const field = stwGroup(recovery, "其它设定");
@@ -2515,15 +2512,18 @@ export class FieldAssist {
         ["keepMP", "施法保留气力", "number"],
         ["pauseEncounterHP", "暂停遇敌（0 关）", "number", 99],
         ["resumeEncounterHP", "恢复遇敌", "number", 100]]],
-      ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
+      ["petswap", [["petSwap", "等待状态智能上战"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
         ["petSwapLoyalty", "战宠忠诚度低于此值时换宠（0 关闭）", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
         ["petSwapRide", "允许换掉同时乘骑的出战宠物（它仍然是骑宠）"]]],
-      ["display", [["combatLog", "快速战斗时显示战况"]]],
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     this.fieldTools = element("fieldset", "", recovery, {class:"sa-stw-field-tools"});
     this.fieldItems = element("div", "", recovery, {class:"stw-timed"});
+    // Preserve saved restrictions. Opening the sheet never grants permission to use a different item.
+    const supplies = element("details", "", recovery);
+    this.supplySummary = element("summary", "战外用药", supplies);
+    this.mountRecoveryChoices(element("div", "", supplies));
     const help = element("details", "", recovery);
     element("summary", "恢复顺序与用药条件", help);
     this.recoveryHint = element("small", "", help);
@@ -2604,7 +2604,7 @@ export class FieldAssist {
       }
       return;
     }
-    const ready = !this.settings?.open && !this.guard && !this.selectingPoint && !this.nativePatrol &&
+    const ready = !this.settings?.open && !this.guard && !this.selectingPoint &&
       !this.teamSession?.permit && !this.stwWatch?.blocked && !this.fieldSpell?.pending &&
       !this.careSession?.pending && stwCareIdle(this,d,true);
     if (!ready) return;
@@ -2691,7 +2691,7 @@ export class FieldAssist {
       return;
     }
     if (now < job.next || !field?.self || manual || field.target || field.self.moving?.(now) || field.locked || field.waitingWarp || battle || blocked ||
-        this.settings?.open || this.guard || this.serverTask || this.nativePatrol || this.run && (this.run.mode !== "train" || this.run.paused) ||
+        this.settings?.open || this.guard || this.serverTask || this.run && (this.run.mode !== "train" || this.run.paused) ||
         this.stwWatch?.blocked || this.careSession?.pending || this.teamSession?.permit || this.drops ||
         this.pendingEquip?.length || this.selectingPoint || !Number.isFinite(status.mp) || status.mp < job.mp) return;
     const before = status.mp;
@@ -2703,7 +2703,7 @@ export class FieldAssist {
   }
 
   mountRecoveryChoices(page) {
-    page.classList.add("sa-assist-supplies");
+    page.classList.add("sa-assist-supplies", "sa-assist-page");
     const search = this.supplySearch = element("input", "", page, {
       type: "search", "aria-label": "搜索补给", placeholder: "搜名称、说明或装备名，如 回复药 大",
     });
@@ -2715,6 +2715,7 @@ export class FieldAssist {
       const note = element("small", "", row);
       this.supplyFields.set(key, { select, note });
       select.onchange = () => {
+        if (!this.settings.open || this.settingsPage !== "recovery" || !this.key || !select.selectedOptions[0]) return;
         this.policy[key] = select.value;
         this.policy[key + "Label"] = select.selectedOptions[0].textContent;
         this.savePolicy();
@@ -2722,7 +2723,7 @@ export class FieldAssist {
       };
     }
     this.supplyStatus = element("small", "", page);
-    element("small", "空格同时匹配，| 表示任选。名称#备注精确查找，?药#大 查名称含“药”、备注含“大”的道具，?#恢复 只查备注。精灵按精灵名查。搜索不会更改选择。仅用于战外自动恢复。指定补给用完后同类不替换，精灵无法施放时仍可按设置用药。", page);
+    element("small", "只限战外恢复。选定的药品用完后不换同类药。名称#备注精确查找，空格同时匹配，| 表示任选。", page);
   }
 
   refreshRecoveryChoices() {
@@ -2754,6 +2755,8 @@ export class FieldAssist {
         query ? `找到 ${matches} 种` : current ? "" : `可选 ${choices.length} 种`;
       select.title = selected?.label || select.selectedOptions[0].textContent;
     }
+    const count = recoveryKinds.filter(([key]) => p[key]).length;
+    this.supplySummary.textContent = count ? "战外用药 · 已限定 " + count + " 项" : "战外用药";
     this.supplyStatus.textContent = p.recovery
       ? `战外恢复已开 · 精灵${p.spirits ? "开" : "关"} · 道具${p.medicine ? "开" : "关"}`
       : "自动恢复已关，可在「副控」开启。";
@@ -2795,7 +2798,7 @@ export class FieldAssist {
     this.info?.close();
     this.updateSwapHint();
     this.cancelPoint();
-    this.tactics = this.host.loadTactics();
+    this.tactics = stwActionsOnly(this.policy.stwActions, this.policy.stw);
     for (const [input, key] of this.policyFields) {
       if (input.type === "checkbox") input.checked = this.policy[key];
       else input.value = this.policy[key];
@@ -2809,6 +2812,7 @@ export class FieldAssist {
   }
 
   selectSettingsPage(id) {
+    if (!this.settingsPages.has(id)) id = "stw";
     this.settingsPage = id;
     this.settings.dataset.category = id;
     if (this.settingsTitle) this.settingsTitle.textContent = "战斗设置";
@@ -2818,35 +2822,39 @@ export class FieldAssist {
     for (const [key, { button, section }] of this.settingsPages) {
       button.setAttribute("aria-pressed", String(key === id));
       section.hidden = key !== id;
-      if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
+      if (section.hidden && ["stw", "hunt", "watch"].includes(key)) section.replaceChildren();
     }
-    if (id === "supplies") this.refreshRecoveryChoices();
     if (id === "recovery") {
+      this.refreshRecoveryChoices();
       this.renderFieldTools();
       this.fieldItems.replaceChildren();
       const key = this.key;
       stwTimedSettings(this.fieldItems, this, () => this.settings.open && this.key === key && this.settingsPage === id);
     }
     if (id === "points") this.renderStatPlan(this.settingsPages.get(id).section);
-    if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
+    if (id === "watch") {
+      const page = this.settingsPages.get(id).section;
+      renderStwWatch(page, this);
+      renderStwRosters(page, this);
+    }
     if (id === "speech") renderStwSpeech(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
     if (id === "advice") renderStwAdvice(this.settingsPages.get(id).section, this);
-    if (id === "stw" || id === "detail") renderStwSettings(this.settingsPages.get(id).section, this);
+    if (id === "stw") renderStwSettings(this.settingsPages.get(id).section, this);
     if (id === "hunt") {
       const page = this.settingsPages.get(id).section, key = this.key;
       page.replaceChildren();
       const marker = element("div", "", page);
       stwHuntSettings(marker, this, () => this.settings.open && !page.hidden && page.contains(marker) && this.key === key);
     }
-    if (id === "player" || id === "pet") this.renderTactics(id === "pet");
   }
 
-  renderTactics(pet, page = this.settingsPages.get(pet ? "pet" : "player").section) {
+  renderTactics(pet, page) {
     page.replaceChildren();
     const choices = this.host.actionChoices(pet);
+    const rules = this.policy.stw;
     const character = this.key;
     const who = pet ? "战宠" : "人物";
     const plan = stwTaskPlan(this);
@@ -2858,13 +2866,24 @@ export class FieldAssist {
       const group = element("fieldset", "", page, { class: "sa-stw-tactic", "data-action": key });
       element("legend", who + " · " + label, group);
       const action = element("select", "", element("label", "行动", group), { "aria-label": who + label + "行动" });
-      const target = element("select", "", element("label", "目标", group), { "aria-label": who + label + "目标" });
+      const destination = element("label", "目标", group);
+      const target = element("select", "", destination, { "aria-label": who + label + "目标" });
+      // The STW sheet edits one effective action. Old plans may store a profession
+      // or wild escape alongside the ordinary action for the same turn.
+      const special = key + "Profession";
+      const skill = pet ? null : element("input", "", destination, {
+        type:"text", maxlength:40, "aria-label":label + "职业技能", placeholder:"职业技能名"
+      });
       const note = element("output", "", group, { role: "status" });
       const same = (a, b) => a.kind === b.kind && a.name === b.name;
       choices.forEach(({ label, kind }, i) => {
         const option = element("option", kind === "auto" ? "跳过此项" : label, action, { value: String(i) });
         if (kind === "auto") option.setAttribute("data-skip", "");
       });
+      if (skill) {
+        element("option", "职业技能", action, { value:"profession" });
+        element("option", "野外撤退", action, { value:"escape" });
+      }
       // A missing spell or pet skill is never
       // silently replaced by the first entry in a new list.
       const saved = this.tactics[key];
@@ -2872,6 +2891,16 @@ export class FieldAssist {
       if (index < 0) element("option", (saved.name || ({ attack: "普通攻击", guard: "防御" })[saved.kind] || "原行动") + "（当前不可用）", action, { value: "-1", disabled: "" });
       const refresh = (i, wanted) => {
         action.value = String(i);
+        if (skill) {
+          skill.hidden = i !== "profession";
+          target.hidden = !skill.hidden;
+          if (!skill.hidden || i === "escape") {
+            target.replaceChildren();
+            target.disabled = true;
+            note.textContent = "";
+            return;
+          }
+        }
         const choice = choices[i];
         const targets = choice ? this.host.actionTargets(choice, pet) : [];
         target.replaceChildren();
@@ -2882,29 +2911,63 @@ export class FieldAssist {
         note.textContent = !targets.length ? "当前不可用，保留原设置" :
           !valid ? "原目标不可用，请重新选择" : "";
       };
-      refresh(index, saved.target);
+      const restore = () => {
+        const kept = this.tactics[key];
+        const value = !pet && rules[special];
+        if (skill) skill.value = value && value !== "#escape" ? value : "";
+        refresh(value ? value === "#escape" ? "escape" : "profession" :
+          choices.findIndex(c => same(c, kept)), kept.target);
+      };
+      restore();
       const save = () => {
-        if (character !== this.key || !this.settings.open || page.hidden ||
-            page.closest?.("[hidden]") || page.isConnected === false) return;
+        if (character !== this.key || rules !== this.policy.stw || !this.settings.open ||
+            this.settingsPage !== "stw" || page.hidden || page.closest?.("[hidden]") || page.isConnected === false) return;
+        if (skill && (action.value === "escape" || action.value === "profession")) {
+          const name = skill.value.trim();
+          if (action.value === "profession" && (!name || name === "#escape")) {
+            restore();
+            note.textContent = "未填写职业技能，保留原动作。";
+            return;
+          }
+          this.bypassStwPlan();
+          rules[special] = action.value === "escape" ? "#escape" : name;
+          this.tactics = this.policy.stwActions = stwActionsOnly(this.tactics, rules);
+          this.savePolicy();
+          note.textContent = "";
+          return;
+        }
         const choice = choices[Number(action.value)];
         const live = choice && this.host.actionChoices(pet).find(c => same(c, choice));
         if (!live || !this.host.actionTargets(live, pet).some(([id]) => id === target.value)) {
-          const kept = this.tactics[key];
-          refresh(choices.findIndex(c => same(c, kept)), kept.target);
+          restore();
           note.textContent = "技能或目标已变化，未保存。请重新选择。";
           return;
         }
         const { kind, name } = live;
         const current = { kind, name, target: target.value };
         this.bypassStwPlan();
-        this.tactics = { ...this.host.loadTactics(), [key]: current };
-        // The legacy action record also writes a synthetic healAt=30.
-        // Keep the independent STW thresholds across an action-only edit.
+        if (!pet) rules[special] = "";
+        this.tactics = this.policy.stwActions = stwActionsOnly({ ...this.tactics, [key]: current }, rules);
         this.savePolicy();
-        this.host.saveTactics(this.tactics);
         note.textContent = "";
       };
+      if (skill) {
+        skill.onchange = save;
+        skill.onblur = () => {
+          if (action.value === "profession" && !skill.value.trim()) restore();
+        };
+      }
       action.onchange = () => {
+        if (skill && (action.value === "profession" || action.value === "escape")) {
+          refresh(action.value);
+          if (action.value === "profession" && !skill.value.trim()) {
+            note.textContent = "填写技能名后生效。";
+            skill.focus();
+            return;
+          }
+          save();
+          return;
+        }
         const i = Number(action.value);
         refresh(i, choices[i]?.target);
         save();
@@ -2938,23 +3001,26 @@ export class FieldAssist {
     if (this.loginPower) {
       this.loginPower.hidden = true;
       this.loginOff.hidden = true;
-      if (this.requested) this.loginNote.textContent = "已选择开启 · 刷新页面可重新选择";
     }
     this.character(name);
+    // Status can arrive before the field. character() then sees the same key.
+    this.commitStwMigration();
     this.syncPolicy();
+  }
+
+  commitStwMigration() {
+    if (!this.powered || !this.key || this.pendingStwMigration !== this.key) return;
+    this.pendingStwMigration = "";
+    try { localStorage.setItem(this.key + ".policy", JSON.stringify(storedRecoveryPolicy(this.policy))); }
+    catch { /* storage may be unavailable; keep the projection for this session */ }
   }
 
   leaveWorld() {
     this.character("");
     this.visible(false, true);
     this.entered = false;
-    if (this.loginPower) this.loginPower.hidden = false;
-  }
-
-  nativeHunt(enabled) {
-    if (this.nativePatrol === enabled) return;
-    this.nativePatrol = enabled;
-    this.syncPolicy();
+    // Returning to character selection does not grant another power choice.
+    if (this.loginPower) this.loginPower.hidden = this.loginOff.hidden;
   }
 
   // Only gate player movement input. Route walking and encounter mode
@@ -2982,7 +3048,7 @@ export class FieldAssist {
     const screening = run?.mode === "train" && (stwScreening(this) ||
       this.stwHunt?.stopFull && this.host.state().slots === false);
     const hunt = run && !run.readyAt && !run.paused && !this.careHold && !screening && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
-      ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
+      ? p.stationary ? "stationary" : "patrol" : "";
     // A server predating restricted supplies must not interpret a
     // restricted selection as permission to use any medicine or spirit.
     const capped = p.recovery && p.medicine && p.limitMedicineHP;
@@ -3955,7 +4021,7 @@ export class FieldAssist {
 
   syncView() {
     if (this.settings?.open && this.settingsPage === "advice") syncStwAdvice(this);
-    if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
+    if (this.settings?.open && this.settingsPage === "recovery") this.refreshRecoveryChoices();
     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
     this.syncStwTools?.();
     this.info?.sync?.(this.host.details?.() ?? {});
@@ -4081,14 +4147,8 @@ export class FieldAssist {
     }
 
     const [petGroup, petTools] = titled("宠物");
-    const smart = element("label", "等待状态智能上战", petTools, { class: "sa-assist-check" });
-    const smartBox = element("input", "", smart, { type: "checkbox" });
-    smart.append(smartBox);
-    smartBox.checked = !!this.policy.petSwap;
-    smartBox.onchange = () => {
-      this.policy.petSwap = smartBox.checked;
-      this.savePolicy();
-    };
+    const swapSettings = element("button", "自动换宠", petTools, {type:"button"});
+    swapSettings.onclick = () => { this.settingsPage = "petswap"; this.openSettings(); };
     if (!petList.length) element("div", "没有携带宠物", petGroup);
     if (this.policy.petSwap && petList.length) {
       if (!this.policy.petSwapRide && petList.some(pet => petStatus(pet, pets) === "battleRide")) {
@@ -4524,6 +4584,7 @@ export class FieldAssist {
     this.infoTab = null;
     this.tactics = null;
     this.key = key;
+    this.pendingStwMigration = "";
     this.stopFieldSpell("");
     this.stopStatPlan("");
     if (this.lockNote) this.lockNote.textContent = "";
@@ -4582,7 +4643,6 @@ export class FieldAssist {
     this.profile = { ...initial };
     this.policy = { ...defaultPolicy };
     if (this.supplySearch) this.supplySearch.value = "";
-    this.nativePatrol = false;
     this.reportTacticFallback([]);
     this.quickHistory = [];
     this.renderQuickHistory();
@@ -4597,12 +4657,10 @@ export class FieldAssist {
         const saved = JSON.parse(localStorage.getItem(key));
         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
       } catch { /* keep the route and policy independently readable */ }
-      let fresh = false;
+      let fresh = false, hasLegacy = false, hasThreshold = false;
       try {
         const raw = localStorage.getItem(`${key}.policy`);
-        // v0.2.3 loadAi() returns healAt=30 even when no settings exist.
-        // A stored 30 (or zero) is still an explicit legacy choice.
-        fresh = raw === null && localStorage.getItem(`sa.ai.${name}`) === null;
+        fresh = raw === null;
         const saved = restoreRecoveryPolicy(JSON.parse(raw));
         Object.assign(this.policy, saved);
         // Keep thresholds, actions and explicit resource restrictions. The
@@ -4611,7 +4669,24 @@ export class FieldAssist {
         restoreStwPlans(this.policy);
       } catch { /* unavailable browser storage still uses the same engine */ }
       this.policy.stwField = true;
-      this.policy.stw ??= stwInitialRules(this.host.loadTactics?.(), fresh);
+      const migrated = Object.hasOwn(this.policy, "stwActions");
+      if (this.requested && !migrated) try {
+        // loadAi() supplies 30 even when only an action was saved. Require
+        // an explicit, valid source threshold before overriding STW lines.
+        const source = JSON.parse(localStorage.getItem(`sa.ai.${name}`));
+        const v1 = Array.isArray(source?.limit) && Array.isArray(source?.other);
+        hasLegacy = source?.v === 2 || v1;
+        const value = source?.v === 2 ? source.healAt : v1 ? source.limit[0] : undefined;
+        const hp = v1 && source?.v !== 2 && typeof value === "string" && value.trim() ? Number(value) : value;
+        hasThreshold = Number.isFinite(hp) && hp >= 0 && hp <= 100;
+      } catch { /* a damaged legacy record cannot override saved STW settings */ }
+      const old = hasLegacy ? this.host.loadTactics?.(name) : null;
+      this.policy.stw ??= stwInitialRules(hasThreshold ? old : null, fresh && !hasLegacy);
+      this.tactics = this.policy.stwActions = stwActionsOnly(migrated ? this.policy.stwActions : old, this.policy.stw);
+      if (!migrated && hasLegacy) {
+        this.pendingStwMigration = this.key;
+        this.commitStwMigration();
+      }
     }
     this.syncPolicy();
     this.syncForm();
@@ -4871,7 +4946,7 @@ export class FieldAssist {
   // #189-1008/1009/1010. Random means no assistant movement. Only
   // deliberate radio changes take control, never a saved preference.
   chooseEncounter(index, now = performance.now()) {
-    if (this.serverTask || this.nativePatrol || this.run?.mode === "route") return this.syncClassic?.();
+    if (this.serverTask || this.run?.mode === "route") return this.syncClassic?.();
     if (!index) {
       if (this.run) this.finish("随机遇敌 · 自行走动");
       return this.syncClassic?.();
@@ -5210,30 +5285,21 @@ export class FieldAssist {
     this.swapBattle = this.swapRequest = this.swapPending = null;
   }
 
-  mountBattleSwap(page) {
-    const box = element("fieldset", "", page);
-    element("legend", "换战宠一次", box);
-    const select = this.swapSelect = element("select", "", box, { "aria-label": "待命战宠" });
-    const button = this.swapButton = element("button", "换宠一次", box, { type: "button" });
-    this.swapNotice = element("output", "", box, { role: "status" });
-    select.onchange = () => this.syncQuickReport();
-    button.onclick = () => {
-      if (this.swapRequest) this.skipBattleSwap(this.swapRequest, "已手动取消");
-      else if (!this.swapPending) {
-        const pets = this.host.details?.()?.pets;
-        const p = pets?.pets?.find(p => p.feedGuard === select.value && swapCandidate(p, pets));
-        if (p && !this.swapReason(this.swapBattle, pets)) {
-          this.swapRequest = { guard: p.feedGuard, slot: p.slot ?? 0, name: p.freeName || p.name };
-          this.swapStatus = "";
-        }
+  toggleBattleSwap() {
+    if (this.swapRequest) this.skipBattleSwap(this.swapRequest, "已手动取消");
+    else if (!this.swapPending) {
+      const pets = this.host.details?.()?.pets;
+      const p = pets?.pets?.find(p => p.feedGuard === this.swapSelect.value && swapCandidate(p, pets));
+      if (p && !this.swapReason(this.swapBattle, pets)) {
+        this.swapRequest = { guard: p.feedGuard, slot: p.slot ?? 0, name: p.freeName || p.name };
+        this.swapStatus = "";
       }
-      this.syncQuickReport();
-      this.syncClassic?.();
-    };
+    }
+    this.syncBattleSwap(this.host.details?.()?.pets);
   }
 
   syncBattleSwap(pets) {
-    const select = this.swapSelect, button = this.swapButton;
+    const select = this.swapSelect;
     const choices = (pets?.pets ?? []).filter(p => swapCandidate(p, pets));
     const key = JSON.stringify(choices.map(p => [p.feedGuard, p.hp, p.freeName, p.level]));
     if (this.swapListKey !== key) {
@@ -5242,31 +5308,19 @@ export class FieldAssist {
       select.replaceChildren();
       element("option", choices.length ? "选择待命宠" : "暂无可用待命宠", select, { value: "" });
       for (const p of choices) {
-        element("option", ((p.slot ?? 0) + 1) + " · " + (p.freeName || p.name) + " Lv." + p.level + " HP " + p.hp,
-          select, { value: p.feedGuard });
+        const opt = element("option", p.freeName || p.name, select, {value:p.feedGuard});
+        opt.title = ((p.slot ?? 0) + 1) + " · Lv." + p.level + " HP " + p.hp;
       }
       select.value = choices.some(p => p.feedGuard === before) ? before : "";
-      if (this.classicPet) {
-        this.classicPet.replaceChildren();
-        element("option",choices.length ? "待命宠" : "无待命宠",this.classicPet,{value:""});
-        for (const p of choices) element("option",p.freeName || p.name,this.classicPet,{value:p.feedGuard});
-      }
     }
     const queued = this.swapRequest, reason = this.swapReason(this.swapBattle, pets);
     select.disabled = !!(queued || this.swapPending || reason || !choices.length);
-    button.disabled = !queued && (select.disabled || !select.value);
-    if (this.classicPet) {
-      this.classicPet.value = select.value;
-      this.classicPet.disabled = select.disabled;
-      this.classicSwap.checked = !!queued;
-      this.classicSwap.disabled = button.disabled;
-      this.classicSwap.title = reason || "仅下一次野战，换宠占用人宠双方回合";
-    }
-    const caption = queued ? "取消换宠" : "换宠一次";
-    if (button.textContent !== caption) button.textContent = caption;
+    this.classicSwap.checked = !!queued;
+    this.classicSwap.disabled = !queued && (select.disabled || !select.value);
+    this.classicSwap.title = reason || "仅下一次野战，换宠占用人宠双方回合";
     const status = queued ? queued.name + (this.swapBattle ? " · 等待本场行动" : " · 等待下一场") :
       this.swapStatus || reason || "仅野外自动或快速战斗。换宠当回合人宠均不出招，战后清除。";
-    if (this.swapNotice.textContent !== status) this.swapNotice.textContent = status;
+    if (this.swapNotice && this.swapNotice.textContent !== status) this.swapNotice.textContent = status;
   }
 
   mountQuickReport() {
@@ -5302,11 +5356,10 @@ export class FieldAssist {
       this.lockNote.textContent = session.lockReason = session.note;
     };
     this.lockNote = element("output", "", page, {role:"status"});
-    this.mountBattleSwap(page);
+    this.swapNotice = element("output", "", page, {role:"status"});
     this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次行动调整" });
     const live = element("fieldset", "", page);
     element("legend", "快速战况", live);
-    this.reportLog = this.policyToggle(live, "回放快速战报", "combatLog");
     this.reportAction = element("output", "等待快速战斗", live);
     const pets = element("button", "查看宠物资料", live, { type: "button" });
     pets.onclick = () => this.selectPage("player");
@@ -5327,7 +5380,7 @@ export class FieldAssist {
   }
 
   syncQuickReport() {
-    if (!this.reportLog || this.rightPage !== "report") return;
+    if (!this.reportAction || this.rightPage !== "report") return;
     syncStwStats(this);
     const { status, pets, battle } = this.host.details?.() ?? {};
     const at = slot => pets?.pets?.find(p => (p.slot ?? 0) === (slot ?? 0));
@@ -5349,7 +5402,6 @@ export class FieldAssist {
       !this.host.petState || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);
     this.reportRide.checked = !!mount?.rideLocked;
     this.reportRide.disabled = !mount || !!battle || !this.host.petState;
-    this.reportLog.checked = this.policy.combatLog;
     const text = !this.combat ? "等待快速战斗" : !this.policy.combatLog ? "回放已关闭"
       : this.battleLogTitle.textContent + " · " + this.battleLogDetail.textContent;
     if (this.reportAction.textContent !== text) this.reportAction.textContent = text;
@@ -5572,7 +5624,7 @@ export class FieldAssist {
       }
     }
     if (this.key && (this.teamSession || this.careSession)) {
-      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
+      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.selectingPoint && !this.guard);
       const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending || stwScreening(this)));
       if (this.careHold !== hold) {
         this.careHold = hold;
