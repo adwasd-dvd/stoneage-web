@@ -350,11 +350,55 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 	w.runResidentScoredAction(e, bid)
 }
 
+// A stale fallback can arrive during supply or before the interpreter
+// validates a saved activity. Reserve both the scripted and direct paths.
+func (r *aiResident) deferActivityDispatch(id string) bool {
+	switch id {
+	case "adult-rite":
+		return r.returning || r.scriptCheckpoint.riteWalk()
+	case "genou-cave", "hekisei-cave", heroIslandRescuePlan:
+		cp := r.scriptCheckpoint
+		return r.returning || cp != nil && cp.Resident != nil && cp.Resident.ActivityID == id
+	}
+	return false
+}
+
+// A pre-fix activity can have exhausted its retries while polling the
+// stone encounter. Recover only the same native step after its cooldown,
+// with no new shopping, flight, or direct fallback outside the interpreter.
+func (w *World) recoverResidentStoneHunt(e *entity) bool {
+	const id = "hekisei-cave"
+	r := e.aiActor.resident
+	p := w.aiActors.activityScripts[id]
+	if p != &residentHekiseiScript || w.aiActors.scripts[p.ID] != p || r.script != nil || r.scriptCheckpoint != nil ||
+		e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || r.sharedAssist != nil ||
+		!e.eventNow(46) || e.eventDone(46) || !w.hasItem(e, 2768) || w.hasItem(e, 2767) || w.hasItem(e, 2769) || residentHasFreight(e) {
+		return false
+	}
+	last := r.scriptExperience[p.ID]
+	if last.FailLine != p.ID+":1|"+residentBranchLoop || last.FailStreak < 1 || last.Deaths > 0 ||
+		!w.now().Before(last.Until.Add(residentScriptFailMemory)) || !w.residentScriptReadyWithSpace(e, p, 1) ||
+		w.residentWorkResumePending(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: id}) ||
+		w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + id)
+	if !ok {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Target.Action != "encounter" || step.Target.At != (activities.Point{e.x, e.y}) ||
+		!w.activityEncounterEnabled(e, step.Target) {
+		return false
+	}
+	return w.tryResidentActivityScript(e, p, id, false)
+}
+
 func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
 	// Check ownership before planning supplies or committing a paid trip.
 	// An earlier market bid may have started the return on this same turn.
 	r := e.aiActor.resident
-	if r.script != nil || id == "adult-rite" && (r.returning || r.scriptCheckpoint.riteWalk()) {
+	if r.script != nil || r.deferActivityDispatch(id) {
 		return false
 	}
 	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
@@ -544,7 +588,7 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		}
 		// The direct walk (including the level-60 shortcut) cannot run
 		// ahead of the interpreter's checkpoint validation.
-		if p.ID == "adult-rite" && r.script == nil && r.scriptCheckpoint.riteWalk() {
+		if r.script == nil && r.deferActivityDispatch(p.ID) {
 			continue
 		}
 		if id != "" && p.ID != id || w.deferRiteForKatan(e, p.ID) || !residentCanRunActivityWithParty(e, p.ID) {
@@ -1329,9 +1373,10 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			}
 			return true
 		}
-		previousEncounter := *next
 		w.assistStationary(e, next)
-		if r.script != nil && next.After(previousEncounter) {
+		// Accelerated slots can poll the same real-time encounter deadline
+		// hundreds of times. Only a pending native wait breaks the loop count.
+		if r.script != nil && (w.now().Before(*next) || w.battleScreenOpen(e)) {
 			r.script.stagnant = 0
 		}
 		if tracksPractice {
