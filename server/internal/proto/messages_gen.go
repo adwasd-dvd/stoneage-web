@@ -713,9 +713,10 @@ type NpcListReq struct {
 func (*NpcListReq) MsgType() string { return "NpcListReq" }
 
 type Move struct {
-	X   int `json:"x,omitempty"`
-	Y   int `json:"y,omitempty"`
-	Dir int `json:"dir,omitempty"`
+	X         int `json:"x,omitempty"`
+	Y         int `json:"y,omitempty"`
+	Dir       int `json:"dir,omitempty"`
+	MoveEpoch int `json:"moveEpoch,omitempty"`
 }
 
 func (*Move) MsgType() string { return "Move" }
@@ -1335,17 +1336,18 @@ type Status struct {
 func (*Status) MsgType() string { return "Status" }
 
 type EnterFloor struct {
-	Floor   int          `json:"floor,omitempty"`
-	Name    string       `json:"name,omitempty"`
-	Palette int          `json:"palette,omitempty"`
-	Width   int          `json:"width,omitempty"`
-	Height  int          `json:"height,omitempty"`
-	X       int          `json:"x,omitempty"`
-	Y       int          `json:"y,omitempty"`
-	Dir     int          `json:"dir,omitempty"`
-	Step    int          `json:"step,omitempty"`
-	MapVer  string       `json:"mapVer,omitempty"`
-	Landing *LandingView `json:"landing,omitempty"`
+	Floor     int          `json:"floor,omitempty"`
+	Name      string       `json:"name,omitempty"`
+	Palette   int          `json:"palette,omitempty"`
+	Width     int          `json:"width,omitempty"`
+	Height    int          `json:"height,omitempty"`
+	X         int          `json:"x,omitempty"`
+	Y         int          `json:"y,omitempty"`
+	Dir       int          `json:"dir,omitempty"`
+	Step      int          `json:"step,omitempty"`
+	MapVer    string       `json:"mapVer,omitempty"`
+	Landing   *LandingView `json:"landing,omitempty"`
+	MoveEpoch int          `json:"moveEpoch,omitempty"`
 }
 
 func (*EnterFloor) MsgType() string { return "EnterFloor" }

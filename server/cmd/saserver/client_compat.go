@@ -309,6 +309,14 @@ const ITEM_FLAG`,
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	// Echo the server's entry on every predicted step. Patch both sites
+	// together on v0.2.3 only. Generated clients already do this.
+	if patched := replaceClientScript(fieldBase,
+		`this.floor = m.floor; this.floorName = m.name;`, `this.moveEpoch = m.moveEpoch;
+    this.floor = m.floor; this.floorName = m.name;`,
+		`this.net.send({ t: "Move", x: s.x, y: s.y, dir: d });`, `this.net.send({ t: "Move", x: s.x, y: s.y, dir: d, moveEpoch: this.moveEpoch });`); patched != nil {
+		fieldBase = patched
+	}
 	// v0.2.3 predates Field.canStep. Generated clients already check the
 	// same edge during input, fallback pathfinding and encounter selection.
 	if patched := replaceClientScript(fieldBase,

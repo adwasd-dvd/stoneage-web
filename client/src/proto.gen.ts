@@ -70,7 +70,7 @@ export interface C2SCharDelete { t: "CharDelete"; id: number; }
 export interface C2SCharEnter { t: "CharEnter"; id: number; }
 export interface C2SMapReq { t: "MapReq"; floor: number; x1: number; y1: number; x2: number; y2: number; }
 export interface C2SNpcListReq { t: "NpcListReq"; floor: number; }
-export interface C2SMove { t: "Move"; x: number; y: number; dir: number; }
+export interface C2SMove { t: "Move"; x: number; y: number; dir: number; moveEpoch?: number; }
 export interface C2STurn { t: "Turn"; dir: number; }
 export interface C2STalk { t: "Talk"; id: number; }
 export interface C2SChat { t: "Chat"; channel: string; text: string; color: number; area: number; }
@@ -152,7 +152,7 @@ export interface S2CCharListResult { t: "CharListResult"; chars: CharSummary[]; 
 export interface S2CCharCreateResult { t: "CharCreateResult"; ok: boolean; message: string; id: number; }
 export interface S2CSelf { t: "Self"; id: number; name: string; sprite: number; }
 export interface S2CStatus { t: "Status"; name: string; face: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; mp: number; maxMp: number; atk: number; def: number; agi: number; charm: number; dp: number; vital: number; str: number; tgh: number; dex: number; attrs: number[]; hometown: number; trans: number; nameColor: number; points: number; detail: string[]; professionFieldSkills?: ProfessionFieldSkill[]; materialExp?: number[]; }
-export interface S2CEnterFloor { t: "EnterFloor"; floor: number; name: string; palette: number; width: number; height: number; x: number; y: number; dir: number; step: number; mapVer: string; landing?: LandingView; }
+export interface S2CEnterFloor { t: "EnterFloor"; floor: number; name: string; palette: number; width: number; height: number; x: number; y: number; dir: number; step: number; mapVer: string; landing?: LandingView; moveEpoch?: number; }
 export interface S2CMapData { t: "MapData"; floor: number; x1: number; y1: number; x2: number; y2: number; tiles: number[]; objs: number[]; walk: string; ver: string; }
 export interface S2CNpcList { t: "NpcList"; floor: number; npcs: NpcPos[]; }
 export interface S2CPosCorrect { t: "PosCorrect"; x: number; y: number; dir: number; }

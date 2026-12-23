@@ -532,7 +532,7 @@ func (s *session) handleWorld(m proto.Message) {
 	w, id := s.line.World, int(s.char.ID)
 	switch m := m.(type) {
 	case *proto.Move:
-		w.Move(id, m.X, m.Y, m.Dir)
+		w.MoveFromEntry(id, m.X, m.Y, m.Dir, m.MoveEpoch)
 	case *proto.Turn:
 		w.Turn(id, m.Dir)
 	case *proto.MapReq:
