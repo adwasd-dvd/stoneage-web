@@ -60,6 +60,10 @@ type aiActorProfile struct {
 }
 
 type aiActorRoster struct {
+	// Optional exclusive step for isolated game-tool drivers. Never run
+	// the autonomous planner or change its loadout under an active driver.
+	pilot                                                 func(*entity)
+	nativeSteps                                           uint64
 	stallModelDecisions, stallProposals                   uint64
 	stallModelMetered, stallModelInput, stallModelOutput  uint64
 	modelUsage                                            aiModelUsage
@@ -1215,15 +1219,19 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 				// still checks collisions, battle state, warps and encounters.
 				e.stepTokens = max(1, e.stepTokens)
 			}
-			script := p.resident.script
-			pendingPair := w.pendingCavePair(e)
-			if !pendingPair && (script == nil || !script.mountChosen) {
-				w.maintainAIActorMount(e)
+			if roster.pilot != nil {
+				roster.pilot(e)
+			} else {
+				script := p.resident.script
+				pendingPair := w.pendingCavePair(e)
+				if !pendingPair && (script == nil || !script.mountChosen) {
+					w.maintainAIActorMount(e)
+				}
+				if !pendingPair && roster.adaptiveTraining && (script == nil || !script.battleChosen) {
+					w.improveResidentBattlePet(e)
+				}
+				w.stepAIResident(e)
 			}
-			if !pendingPair && roster.adaptiveTraining && (script == nil || !script.battleChosen) {
-				w.improveResidentBattlePet(e)
-			}
-			w.stepAIResident(e)
 			if p.resident.escape.pending != nil && w.finishResidentReentry(e) {
 				continue
 			}
