@@ -36,7 +36,8 @@ function harness() {
     },
   };
   let on;
-  env.c = { on(type, fn) { assert.equal(type, "NpcWindow"); on = fn; } };
+  env.c = { ...env.app.net, on(type, fn) { assert.equal(type, "NpcWindow"); on = fn; } };
+  env.app.net = env.c;
   const body = `${listener}; ${drawNpcWindow.replace("function drawNpcWindow(", "env.drawNpcWindow = function (")}
     ${drawModal.replace("function drawModal() {", "env.drawModal = function () {")}`;
   new Function("env", `with (env) { ${body} }`)(env);
@@ -47,6 +48,15 @@ function harness() {
   };
 }
 
+{ // A stale connection cannot replace a current window.
+  const h = harness();
+  h.receive(join);
+  h.env.app.net = {};
+  h.receive(watch);
+  assert.equal(h.env.modal.win.seq, 21);
+  assert.ok(!h.env.modal.alt);
+  assert.deepEqual(h.sent, []);
+}
 { // Both menus stay available; the join menu is shown first.
   const h = harness();
   h.receive(join);

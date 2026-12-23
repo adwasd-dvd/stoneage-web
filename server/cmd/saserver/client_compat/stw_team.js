@@ -87,6 +87,7 @@ function stwTeamItem(i) {
 }
 
 function stwTeamLines(s) {
+  stwSpeechLog(s);
   if (!s.view) return;
   const { filter, log } = s.view;
   log.replaceChildren();
@@ -143,7 +144,7 @@ export function stwTeamChat(a, m) {
   if (!self) return;
   const source = !m.from ? "系统" : m.fromId === self.id ? "自己" :
     a.host.details?.()?.party?.some(x => x?.id === m.fromId && m.fromId > 0) ? "队友" : "其他";
-  s.lines.unshift({ source, text: "【" + source + "】" + (m.from ? m.from + " · " : "") + m.text });
+  s.lines.unshift({ source, color:m.color, text: "【" + source + "】" + (m.from ? m.from + " · " : "") + m.text });
   s.lines.length = Math.min(20, s.lines.length);
   stwTeamLines(s);
 }
@@ -493,27 +494,22 @@ export function renderStwTeam(page, a, tab = "") {
   // #136 and #129 share the same card checks, one-shot permit and receipts.
   if (tab) {
     team.remove();
-    if (tab === "聊天专页") {
-      mail.remove();
+    chat.remove();
+    if (tab === "一般邮件") {
+      courier.parentElement.remove();
+      attachment.parentElement.remove();
       parcel.remove();
     } else {
-      chat.remove();
-      if (tab === "一般邮件") {
-        courier.parentElement.remove();
+      replies.remove();
+      auto.remove();
+      trigger.parentElement.remove();
+      supply.parentElement.remove();
+      if (tab === "自动寄气") {
+        parcel.firstElementChild.textContent = "自动寄气 · 本次登录";
+        mode.value = "1";
+        mode.disabled = true;
+        updateSlots();
         attachment.parentElement.remove();
-        parcel.remove();
-      } else {
-        replies.remove();
-        auto.remove();
-        trigger.parentElement.remove();
-        supply.parentElement.remove();
-        if (tab === "自动寄气") {
-          parcel.firstElementChild.textContent = "自动寄气 · 本次登录";
-          mode.value = "1";
-          mode.disabled = true;
-          updateSlots();
-          attachment.parentElement.remove();
-        }
       }
     }
   }

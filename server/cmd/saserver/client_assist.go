@@ -38,13 +38,19 @@ var clientStwClassic []byte
 //go:embed client_compat/stw_info.js
 var clientStwInfo []byte
 
+//go:embed client_compat/stw_chat.js
+var clientStwChat []byte
+
+//go:embed client_compat/stw_quiz.js
+var clientStwQuiz []byte
+
 //go:embed client_compat/stw_places.json
 var clientStwPlaces []byte
 
 //go:embed client_compat/stw_lore.json
 var clientStwLore []byte
 
-var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice, clientStwWatch, clientStwCare, clientStwTeam, clientStwClassic, clientStwInfo}, []byte("\n"))
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice, clientStwWatch, clientStwCare, clientStwTeam, clientStwClassic, clientStwInfo, clientStwChat, clientStwQuiz}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte
@@ -141,6 +147,14 @@ const assist = new FieldAssist(canvas.parentElement, {
   // STW #189-1087 requests the character's P status. Our client already
   // receives Status.detail with the server's formatted fame and DP.
   stwStatus: () => selfStatus?.detail?.find(line => line.startsWith("声望 ")) ?? "",
+  sendNearby(text, color = settings.chatColor) {
+    // Explicit near channel, independent of the player's draft or paid channel.
+    if (!assistFieldReady() || screen.input || screen.menus.windowOpen() || screen.panel.etcOpen ||
+        typeof text !== "string" || !text.trim() || text.length > 120 || text.trim().startsWith("/") ||
+        /[\u0000-\u001f\u007f]/.test(text) || !Number.isInteger(color) || color < 0 || color >= FONT_PAL.length) return false;
+    app.net.send({ t: "Chat", channel: "near", text: text.trim(), color, area: settings.voice });
+    return true;
+  },
   fillChatDraft(text, color) {
     if (!assistFieldReady()) return "请回到地图后再填入。";
     if (typeof text !== "string" || !text.trim() || text.length > 120 || /[\r\n]/.test(text)) return "请输入不超过 120 个字符的单行文字。";
@@ -251,6 +265,19 @@ const assist = new FieldAssist(canvas.parentElement, {
 });`,
 		`    c.on("AddressBook", (m) => {`, `    c.on("AddressBook", (m) => { if (app.net !== c) return;`,
 		`    c.on("AddressUpdate", (m) => {`, `    c.on("AddressUpdate", (m) => { if (app.net !== c) return;`,
+		`    c.on("NpcWindow", (m) => {`, `    c.on("NpcWindow", (m) => {
+      if (app.net !== c) return;`,
+		`      npcInput?.remove(); npcInput = null; // 传言板`, `      if (m.seq === 284) {
+        // New round. Clear the last question, never send an entry reply.
+        assist.quizReply(m);
+      } else if (m.seq === 285 && assistFieldReady() && !screen.input && !npcInput && !screen.menus.windowOpen()) {
+        const reply = assist.quizReply(m);
+        if (reply) {
+          c.send({ t: "NpcWindowReply", id: m.id, seq: m.seq, button: reply.button, data: reply.selection });
+          return;
+        }
+      }
+      npcInput?.remove(); npcInput = null; // 传言板`,
 		`    c.on("ChatMsg", (m) => {`, `    c.on("ChatMsg", (m) => { if (app.net === c) assist.teamChat(m);`,
 		`    c.on("MailRecv", (m) => { audio.se(101); mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage); });`, `    c.on("MailRecv", (m) => {
       if (app.net !== c) return;

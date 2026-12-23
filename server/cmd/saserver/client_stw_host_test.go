@@ -178,7 +178,39 @@ assert.equal(host.fillChatDraft("检查颜色", 3), "");
 assert.equal(screen.input.el.style.color, "color3");
 assert.equal(settings.chatColor, 3);
 assert.equal(sent.length, 0);
+assert.equal(host.sendNearby("保留草稿"),false);
+screen.input = null;
+screen.channel = "world";
+settings.voice = 2;
+for (const invalid of [" ", " /npc 测试", "/tell 私信", "行一\n行二", "字".repeat(121)]) assert.equal(host.sendNearby(invalid),false);
+assert.equal(host.sendNearby("越界颜色",10),false);
+assert.equal(host.sendNearby("招募",4),true);
+assert.deepEqual(sent.splice(0),[{t:"Chat",channel:"near",text:"招募",color:4,area:2}]);
+assert.equal(screen.channel,"world");
+assert.equal(settings.chatColor,3);
+const quizWindows = [];
+const assist = {quizReply(m) {
+  quizWindows.push(m.seq);
+  // Even a faulty resolver must not let a registration response escape.
+  return {button:0,selection:"2"};
+}};
+let npcInput=null;
+const handle = m => {
+` + fragment("      if (m.seq === 284) {", "      npcInput?.remove();") + `
+};
+handle({id:7,seq:284});
+assert.deepEqual(quizWindows,[284]);
+assert.deepEqual(sent,[]);
+handle({id:7,seq:285});
+assert.deepEqual(sent.splice(0),[{t:"NpcWindowReply",id:7,seq:285,button:0,data:"2"}]);
+npcInput = {};
+handle({id:7,seq:285});
+npcInput = null;
 battle = {};
+handle({id:7,seq:285});
+assert.deepEqual(quizWindows,[284,285]);
+assert.deepEqual(sent,[]);
+assert.equal(host.sendNearby("战斗中"),false);
 screen.input = null;
 assert.equal(host.rideQuery(), false);
 assert.equal(host.state().cursor, null);
