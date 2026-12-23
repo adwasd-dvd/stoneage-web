@@ -80,6 +80,9 @@ func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool
 			w.addItem(e.inv, w.newItem(g.Items[2477]))
 			cost = 0
 		}
+		// Starting the resident script executes its first step synchronously.
+		// Record the spawn before that step and check each subsequent landing.
+		visited := []int{e.floor}
 		if resident {
 			if !w.startResidentActivityScript(e, &residentHeroWaterStoneScript, heroWaterStonePlan) {
 				t.Error("resident could not start")
@@ -95,11 +98,10 @@ func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool
 				return
 			}
 		}
-		var visited []int
 		fromFishing := start.floor >= 2000 || start.x == 114
 		road, samugir := false, false
 		for range 1500 {
-			if len(visited) == 0 || visited[len(visited)-1] != e.floor {
+			if visited[len(visited)-1] != e.floor {
 				visited = append(visited, e.floor)
 				if e.floor == 100 {
 					if fromFishing && (e.x != 114 || e.y != 662) || !fromFishing && (e.x != 637 || e.y != 492) {
