@@ -128,6 +128,7 @@ type aiResident struct {
 	airportWaitUntil                             time.Time
 	quarryPaidRoute                              string // Paid walking suffix, independent of the short gate cooldown.
 	nativeRouteFees                              map[string]time.Time
+	samugirVisit                                 *samugirRescueVisit
 	heroSlotMiss                                 bool // Only on the final failed island check, never saved.
 	fordeShortcutLoadout                         *residentTrainingLoadout
 	intent                                       residentIntent
@@ -1536,6 +1537,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return false
 		}
 		if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(bid.Quest) {
+			return false
+		}
+		// A previously scored alternative can outlive a failed island visit.
+		if bid.Quest == "hero-island-entry" && bid.fundedDispatch == nil && bid.freightProof == nil && w.deferSamugirRescue(e) {
 			return false
 		}
 		if bid.Quest == "hero-island-entry" && w.beginRescueStorage(e, bid) {
