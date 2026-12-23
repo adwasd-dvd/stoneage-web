@@ -351,9 +351,10 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 }
 
 func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
-	// Only a completed or explicitly suspended interpreter may hand off its slot.
-	// Check before planning supplies or committing a paid trip.
-	if e.aiActor.resident.script != nil {
+	// Check ownership before planning supplies or committing a paid trip.
+	// An earlier market bid may have started the return on this same turn.
+	r := e.aiActor.resident
+	if r.script != nil || id == "adult-rite" && (r.returning || r.scriptCheckpoint.riteWalk()) {
 		return false
 	}
 	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
@@ -378,7 +379,6 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			if !prepare {
 				return false
 			}
-			r := e.aiActor.resident
 			previous := r.sharedAssist
 			if remedies[0].kind == remedyTrip {
 				return w.startQuestTrip(e, program, id, remedies[0])
@@ -390,7 +390,6 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			}
 			return started
 		}
-		r := e.aiActor.resident
 		r.afterSupply = nil
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
@@ -541,6 +540,11 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			continue
 		}
 		if id == "" && p.ID == "dream-light" {
+			continue
+		}
+		// The direct walk (including the level-60 shortcut) cannot run
+		// ahead of the interpreter's checkpoint validation.
+		if p.ID == "adult-rite" && r.script == nil && r.scriptCheckpoint.riteWalk() {
 			continue
 		}
 		if id != "" && p.ID != id || w.deferRiteForKatan(e, p.ID) || !residentCanRunActivityWithParty(e, p.ID) {

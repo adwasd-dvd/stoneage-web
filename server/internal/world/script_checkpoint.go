@@ -285,6 +285,26 @@ func (w *World) suspendExpiredTransport(e *entity, run *residentScriptRun) bool 
 	return w.suspendResidentScript(e, "本次脚本时段结束")
 }
 
+// A native rite walk is driven by event 4 and the current map. A trip
+// home for supplies can interrupt the approach without invalidating it.
+func (cp *scriptCheckpoint) riteWalk() bool {
+	return cp != nil && cp.Floor == fishingOutskirts && cp.Resident != nil &&
+		cp.Resident.ActivityID == "adult-rite" && len(cp.Resident.Frames) == 1 &&
+		cp.Resident.Frames[0].Script == cp.Program && cp.Resident.Frames[0].PC == 0
+}
+
+func (w *World) suspendResidentRiteWalk(e *entity, run *residentScriptRun) bool {
+	r := e.aiActor.resident
+	if run.activityID != "adult-rite" || e.floor != fishingOutskirts || r.activityFloor != e.floor || run.observedFloor != e.floor ||
+		run.assistEntry == (assistRoutePoint{e.floor, e.x, e.y}) || run.pc != 0 || len(run.stack) != 0 ||
+		run.script == nil || w.aiActors.activityScripts[run.activityID] != run.script || w.aiActors.scripts[run.entryID] != run.script || run.entryID != run.script.ID ||
+		r.scriptCheckpoint != nil || run.help != nil || run.retries != 0 || !w.now().Before(run.expires) ||
+		e.party != nil || e.aiActor.owner != nil || e.busy() || e.char.HP == 0 || r.defeats != 0 || run.casualtyCost != 0 || e.eventDone(4) {
+		return false
+	}
+	return w.suspendResidentScript(e, "成人礼途中回村补给")
+}
+
 // suspendResidentScript keeps a running script's checkpoint when the roster
 // pauses the resident (#657). It reports false when the run cannot be kept;
 // the caller then ends it as before.
@@ -328,6 +348,11 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		return "断点已超过两小时", false
 	case !resume.validScriptPets(e.pets):
 		return "脚本指定的战宠或骑宠已变化", false
+	case cp.riteWalk() && (e.char.HP == 0 || r.defeats != 0 || resume.CasualtyCost != 0 || resume.EntryRebirth != e.char.Trans ||
+		w.residentActivityCoolingAfterDeath(e, w.aiActors.scripts[cp.Program])):
+		return "成人礼途中战损或转生，重新评估", false
+	case r.returning && cp.riteWalk():
+		return "", true
 	case r.returning:
 		return "需要先撤回补给", false
 	case e.busy() || e.party != nil || e.assistTask != nil || r.sharedAssist != nil:
@@ -380,6 +405,14 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 				return "", true
 			case !ok || step.Blocked != "":
 				return "原生任务当前无法接续", false
+			}
+			if cp.riteWalk() {
+				if e.aiActor.owner != nil || residentFullBag(e) || w.belowEncounterHP(e, 50) {
+					return "成人礼补给条件未满足", false
+				}
+				if remedies, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil || len(remedies) != 0 {
+					return "成人礼路线需重新准备", false
+				}
 			}
 			return "", false
 		}
