@@ -1,15 +1,24 @@
 package world
 
 import (
+	"maps"
 	"math/rand/v2"
 	"testing"
 	"time"
 )
 
 func TestMiningAtCapacity(t *testing.T) {
-	for _, mode := range []string{"ordinary", "reward", "different argument"} {
+	for _, mode := range []string{"ordinary", "reward", "different argument", "assigned", "nonstackable", "expires at logout"} {
 		t.Run(mode, func(t *testing.T) {
-			w, _, game := setup(t)
+			game := *testWorldGame(t)
+			if mode == "nonstackable" || mode == "expires at logout" {
+				game.Items = maps.Clone(game.Items)
+				meat := *game.Items[1238]
+				meat.CanPile = mode != "nonstackable"
+				meat.DropAtLogout = mode == "expires at logout"
+				game.Items[meat.ID] = &meat
+			}
+			w, _, _ := setupWithGame(t, &game)
 			w.Do(func() {
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 					t.Error(err)
@@ -45,6 +54,8 @@ func TestMiningAtCapacity(t *testing.T) {
 				switch mode {
 				case "reward":
 					piles[1].QuestReward = true
+				case "assigned":
+					piles[0].AngelMissionID = 1
 				case "different argument":
 					piles[2].Arg = "体1"
 				}
@@ -56,6 +67,10 @@ func TestMiningAtCapacity(t *testing.T) {
 					return
 				}
 				filler, pool := w.countItem(e, 2469), e.char.Pool
+				if before := e.inv.String(); w.stackResidentPiles(e, 5, 1238) || e.inv.String() != before {
+					t.Error("unrelated bag cleanup divided a partial stack")
+					return
+				}
 				w.startResidentScript(e, &residentHeroWaterStoneScript)
 				run := p.resident.script
 				w.stepAIResident(e)
@@ -64,12 +79,20 @@ func TestMiningAtCapacity(t *testing.T) {
 					t.Error("expected a mining block without access to village storage")
 					return
 				}
+				started := false
 				for range 180 {
 					now = now.Add(time.Second)
 					if fight := e.fight; fight != nil {
 						if mode != "ordinary" || fight.room.practiceArea == nil || fight.room.practiceArea.Index != heroMiningEncounter {
 							t.Error("unexpected fight")
 							return
+						}
+						if !started {
+							if e.char.Gold != 10000 || w.freeBagSlots(e) != 5 || e.char.Items != e.inv.String() {
+								t.Error("first fight did not begin with five saved empty slots at zero cost")
+								return
+							}
+							started = true
 						}
 						w.aiBattleCommands(e)
 						w.tryResolve(fight.room)
@@ -87,7 +110,7 @@ func TestMiningAtCapacity(t *testing.T) {
 					t.Error("changed the original run or lost inventory")
 				}
 				if mode == "ordinary" {
-					if ore == 0 || free+ore != 5 || piles[0].Pile != 3 || piles[1].Pile != 3 {
+					if !started || ore == 0 || free+ore != 5 || piles[0].Pile != 3 || piles[1].Pile != 3 {
 						t.Error("did not resume mining with five slots")
 					}
 				} else if free != 4 || ore != 0 || e.char.Gold != 10000 || piles[0].Pile != 2 || piles[1].Pile != 2 || piles[2].Pile != 2 {
