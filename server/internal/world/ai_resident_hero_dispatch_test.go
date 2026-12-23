@@ -2,7 +2,6 @@ package world
 
 import (
 	"testing"
-	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
