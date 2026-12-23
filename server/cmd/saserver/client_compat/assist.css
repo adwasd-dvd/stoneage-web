@@ -601,7 +601,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 
 @media (orientation: portrait) {
   /* Size the list for the space below the game, leaving room for map actions. */
-  .sa-stw-bookmarks select[size] { height: clamp(60px, var(--assist-dock-height) - 420px, 250px); }
+  .sa-stw-bookmarks select[size] { height: clamp(114px, var(--assist-dock-height) - 300px, 250px); }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: 36px; min-height: 32px; }
   .sa-assist-bar {
     flex: none;
@@ -704,7 +704,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-stw-body #sa-assist-general { grid-template-rows: auto auto auto auto auto; }
 .sa-assist .sa-assist-panel .sa-stw-body #sa-assist-map > .sa-stw-grid button { font-size: 11px; }
 @media (orientation: landscape) {
-  .sa-stw-bookmarks select[size] { height:300px; }
+  .sa-stw-bookmarks select[size] { height:252px; }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-stw-bookmarks { gap:3px; }
 }
 @media (orientation: portrait) {
@@ -957,11 +957,9 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-settings .sa-stw-point-row input[type=number] { width:4em; min-width:0; }
 
 /* Classic #184/185 lists. Keep the remaining map controls within #102. */
-@media (orientation:landscape) {
-  .sa-stw-bookmarks select[size] { height:252px; }
-}
 .sa-assist .sa-stw-body .stw-phrases { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; }
 .sa-assist .sa-stw-body .stw-phrases :is(select,input) { width:100%; min-width:0; }
+.sa-assist .sa-stw-body .stw-phrases select[size] { height:136px; }
 .stw-phrases label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; }
 .stw-phrase-preview { overflow-wrap:anywhere; }
 .sa-assist .sa-stw-body optgroup { font: bold 1em var(--stw-face); }
@@ -1001,5 +999,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 @media (orientation:portrait) {
   .sa-assist .stw-info .stw-info-tabs button { padding:1px; }
   .stw-board fieldset > div { margin-bottom:3px; }
+  .stw-find output { flex-basis:100%; }
+  .sa-assist .stw-info .stw-find input { min-width:120px; }
   .stw-library { grid-template-columns:minmax(0,1fr); grid-template-rows:30px minmax(0,1fr); }
 }

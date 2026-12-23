@@ -300,11 +300,12 @@ func TestClientSTWReferenceData(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := map[string]bool{}
+	external := regexp.MustCompile(`(?i)https?://|www[.]|[<>@]|[QＱ]{2}|联络|联系我|电话|邮箱|手机号码`)
 	for _, row := range lore {
 		var path []string
 		var text string
 		if len(row) != 2 || json.Unmarshal(row[0], &path) != nil || len(path) < 2 ||
-			json.Unmarshal(row[1], &text) != nil || text == "" || strings.ContainsAny(text, "<>@") {
+			json.Unmarshal(row[1], &text) != nil || text == "" || external.MatchString(text+strings.Join(path, "/")) {
 			t.Fatal("invalid STW reference entry")
 		}
 		groups[path[0]] = true

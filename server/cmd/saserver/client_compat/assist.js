@@ -2084,7 +2084,7 @@ export class FieldAssist {
     const own = this.bookmarks.filter(p=>(p.floor + " " + p.label).toLowerCase().includes(query));
     element("option",own.length ? "我的书签" : "请选择地点",list,{value:""});
     for (const p of own) element("option",p.label + " · " + p.floor + " (" + p.x + ", " + p.y + ")",list,{value:p.id});
-    this.placeFloor = this.key ? this.host.state().field?.floor : undefined;
+    this.placeFloor = this.host.state().field?.floor;
     stwPlaceOptions(this,this.placeFloor,list);
     list.value = id ?? own[0]?.id ?? "";
     this.deleteBookmark.disabled = !own.some(p=>p.id===list.value) || !!this.host.state().battle;
