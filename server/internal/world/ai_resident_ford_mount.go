@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 )
 
 const fordMountFlight = "assa-58506317abd9"
+const fordBrachios = "resident-ford-brachios"
 
 type fordMountLeg struct {
 	id, source, digest string
@@ -20,7 +23,7 @@ type fordMountLeg struct {
 // so retain its escape policy and join at the first exterior map check.
 var fordMountLegs = []fordMountLeg{
 	{"resident-ford-grusis", "s2-b484c4c7bdcc", "82d4540f4d3c0a3b63238f06160bed40d0ea9616632ff3c0fec2299cf0f8a01c", 6},
-	{"resident-ford-brachios", "s2-068f1451313b-walk", "523e4b018de6d17a3507cfdb58a1661c3e5f697a6bffd1317490478b5e8e4469", 0},
+	{fordBrachios, "s2-068f1451313b-walk", "523e4b018de6d17a3507cfdb58a1661c3e5f697a6bffd1317490478b5e8e4469", 0},
 }
 
 func fordMountSource(id string) string {
@@ -138,5 +141,58 @@ func (w *World) settleMountFlight(e *entity, apply func() bool) bool {
 	}
 	p.settlingMountFlight = false
 	w.saveAIActor(e)
+	return true
+}
+
+// Keep only the inputs needed to replay the native rate against a real,
+// full-health Lv.1 sighting. No fighter or encounter outlives the battle.
+type fordCaptureMiss struct {
+	hp, quick, get int
+	until          time.Time
+}
+
+func (run *residentScriptRun) noteFordCapture(e *entity, baby *battle.Fighter, canTry bool) {
+	j := run.arrival
+	if run.entryID != fordBrachios || j == nil || !j.firstMount || e.aiActor.owner != nil {
+		return
+	}
+	if canTry {
+		// A mercy or capture command is evidence even if the target fled
+		// before resolution and the attempt counter stayed at zero.
+		j.fordCanTry = true
+		e.aiActor.resident.fordMiss = nil
+	} else if !j.fordCanTry && baby.HP == baby.MaxHP {
+		j.fordMiss = &fordCaptureMiss{hp: baby.MaxHP, quick: baby.Quick, get: baby.Seed.Get}
+	}
+}
+
+// Limit autonomous spending only. Manual assignments use the ordinary
+// departure checks. A held or free ticket needs no new fare.
+func (w *World) holdFordMountFare(e *entity, p *activities.Script) bool {
+	miss := e.aiActor.resident.fordMiss
+	if p.ID != fordBrachios || miss == nil || !w.now().Before(miss.until) || e.aiActor.owner != nil {
+		return false
+	}
+	probe := *e
+	probe.floor = fishingVillage
+	_, price := w.residentScriptFeatherQuote(&probe, 5000)
+	if price <= 0 {
+		return false
+	}
+	// Battle.Add initializes FixQuick from Quick on entry.
+	s := w.stats(e)
+	player := battle.Fighter{Level: e.char.Level, FixQuick: s.Quick, Luck: s.Luck, Charm: s.Charm}
+	baby := battle.Fighter{Level: 1, HP: miss.hp, MaxHP: miss.hp, FixQuick: miss.quick, Seed: &battle.PetSeed{Capture: true, Get: miss.get}}
+	if battle.CaptureRate(&player, &baby) > 1 {
+		return false
+	}
+	slot := e.pets.Battle
+	if pet := w.petAt(e, slot); pet != nil && w.residentBattlePetAvailable(e, slot) && w.petLoyalty(e, pet) >= 80 {
+		for _, id := range pet.Skills {
+			if skill := w.game.Battle.Skills[id]; skill != nil && skill.Func == "PETSKILL_ShowMercy" && skill.Field != 2 {
+				return false
+			}
+		}
+	}
 	return true
 }
