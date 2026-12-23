@@ -295,11 +295,11 @@ func (cp *scriptCheckpoint) riteWalk() bool {
 
 func (w *World) suspendResidentRiteWalk(e *entity, run *residentScriptRun) bool {
 	r := e.aiActor.resident
-	if run.activityID != "adult-rite" || e.floor != fishingOutskirts || r.activityFloor != e.floor ||
+	if run.activityID != "adult-rite" || e.floor != fishingOutskirts || r.activityFloor != e.floor || run.observedFloor != e.floor ||
 		run.assistEntry == (assistRoutePoint{e.floor, e.x, e.y}) || run.pc != 0 || len(run.stack) != 0 ||
-		run.script == nil || w.aiActors.activityScripts[run.activityID] != run.script || run.entryID != run.script.ID ||
+		run.script == nil || w.aiActors.activityScripts[run.activityID] != run.script || w.aiActors.scripts[run.entryID] != run.script || run.entryID != run.script.ID ||
 		r.scriptCheckpoint != nil || run.help != nil || run.retries != 0 || !w.now().Before(run.expires) ||
-		e.party != nil || e.aiActor.owner != nil || e.busy() || r.defeats != 0 || run.casualtyCost != 0 || e.eventDone(4) {
+		e.party != nil || e.aiActor.owner != nil || e.busy() || e.char.HP == 0 || r.defeats != 0 || run.casualtyCost != 0 || e.eventDone(4) {
 		return false
 	}
 	return w.suspendResidentScript(e, "成人礼途中回村补给")
@@ -348,7 +348,7 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		return "断点已超过两小时", false
 	case !resume.validScriptPets(e.pets):
 		return "脚本指定的战宠或骑宠已变化", false
-	case cp.riteWalk() && (r.defeats != 0 || resume.CasualtyCost != 0 || resume.EntryRebirth != e.char.Trans ||
+	case cp.riteWalk() && (e.char.HP == 0 || r.defeats != 0 || resume.CasualtyCost != 0 || resume.EntryRebirth != e.char.Trans ||
 		w.residentActivityCoolingAfterDeath(e, w.aiActors.scripts[cp.Program])):
 		return "成人礼途中战损或转生，重新评估", false
 	case r.returning && cp.riteWalk():

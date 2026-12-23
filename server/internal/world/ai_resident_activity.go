@@ -351,12 +351,9 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 }
 
 func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
-	// Only a completed or explicitly suspended interpreter may hand off its slot.
-	// Check before planning supplies or committing a paid trip.
+	// Check ownership before planning supplies or committing a paid trip.
+	// An earlier market bid may have started the return on this same turn.
 	r := e.aiActor.resident
-	// An earlier market bid can have committed the return during the
-	// same decision. Don't start and immediately pause the rite, or
-	// replace its saved walk while waiting for a slot.
 	if r.script != nil || id == "adult-rite" && (r.returning || r.scriptCheckpoint.riteWalk()) {
 		return false
 	}
@@ -382,7 +379,6 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			if !prepare {
 				return false
 			}
-			r := e.aiActor.resident
 			previous := r.sharedAssist
 			if remedies[0].kind == remedyTrip {
 				return w.startQuestTrip(e, program, id, remedies[0])
@@ -394,7 +390,6 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			}
 			return started
 		}
-		r := e.aiActor.resident
 		r.afterSupply = nil
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}

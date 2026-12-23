@@ -452,10 +452,14 @@ func (w *World) stepResidentScript(e *entity) bool {
 			w.pauseResidentPickup(e, run, why)
 			return false
 		}
+		const reason = "先处理补给或队伍活动"
 		if r.returning && w.suspendResidentRiteWalk(e, run) {
+			// Settle any planner receipt against this instance. Resuming
+			// the native quest later must not re-use that dispatch.
+			w.noteResidentWorkScriptEnd(e, run, reason, false, false)
 			return false
 		}
-		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		w.finishResidentScript(e, reason, false)
 		return false
 	}
 
