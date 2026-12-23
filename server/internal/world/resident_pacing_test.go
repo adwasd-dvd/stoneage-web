@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math/rand/v2"
 	"slices"
 	"testing"
 	"time"
@@ -228,9 +229,19 @@ func TestResidentTrainingWaitReportsChecksAndDeadline(t *testing.T) {
 	}
 }
 
+// Admission uses synthetic profiles and no live entities. Run on the test
+// goroutine so World.safe cannot hide a panic or intercept a failed check.
+func withAdmissionRoster(check func(*World)) {
+	check(&World{
+		aiActors: &aiActorRoster{},
+		now:      time.Now,
+		rnd:      rand.New(rand.NewPCG(1, 1)),
+		Rules:    DefaultRules(),
+	})
+}
+
 func TestPriorityResidentsKeepAdmissionUnderHostLimit(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
+	withAdmissionRoster(func(w *World) {
 		for range 19 {
 			w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{resident: &aiResident{}})
 		}
@@ -267,8 +278,7 @@ func TestPriorityResidentsKeepAdmissionUnderHostLimit(t *testing.T) {
 // A host limit that flickers around a load threshold must not log residents
 // out and back in every few seconds (#635).
 func TestResidentAdmissionIgnoresFlickeringHostLimit(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
+	withAdmissionRoster(func(w *World) {
 		now, restore := freezeClock(w)
 		defer restore()
 		for range 64 {
@@ -329,8 +339,7 @@ func TestResidentAdmissionIgnoresFlickeringHostLimit(t *testing.T) {
 
 // Real emergencies still shrink the roster fast (#635 review).
 func TestResidentAdmissionShrinksFastInEmergencies(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
+	withAdmissionRoster(func(w *World) {
 		now, restore := freezeClock(w)
 		defer restore()
 		for range 64 {
