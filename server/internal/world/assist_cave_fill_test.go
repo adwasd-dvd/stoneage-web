@@ -62,6 +62,9 @@ func checkCaveFillInterruption(t *testing.T, mode string, paid int) {
 		other := *pair.battle
 		other.FreeName = "alternate"
 		e.pets.Pets[2] = &other
+		// As with a real roster change, publish the third slot to the
+		// character snapshot. Item purchases only serialize the bag.
+		w.petsChanged(e)
 	})
 	if t.Failed() {
 		return
@@ -126,6 +129,10 @@ func checkCaveFillInterruption(t *testing.T, mode string, paid int) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	roster := parsePets(saved.Pets)
+	if roster.Ride != 0 || roster.Battle != 1 || roster.Pets[2] == nil || roster.Pets[2].FreeName != "alternate" {
+		t.Fatal("saved roster missing original pair or substitute")
+	}
 	cl = &fakeClient{}
 	w.Enter(saved, cl)
 	offer := waitAssistCheckpointOffer(t, w, cl)
@@ -150,10 +157,19 @@ func checkCaveFillInterruption(t *testing.T, mode string, paid int) {
 	}
 	resume := proto.AssistTaskControl{ID: caveCampaignID, Action: "resume_checkpoint"}
 	w.PetState(id, 2, "battle")
+	w.Do(func() {
+		e := w.players[id]
+		if e.pets.Ride != 0 || e.pets.Battle != 2 || e.assistOffer.Assist.boundPair != (trainingPair{e.pets.Pets[0], e.pets.Pets[1]}) {
+			t.Error("substitute must be active and checkpoint must still bind the original pair before resume")
+		}
+	})
+	if t.Failed() {
+		return
+	}
 	w.AssistTaskControl(id, resume)
 	checkIdle()
 	w.Do(func() {
-		if w.players[id].pets.Battle != 2 {
+		if w.players[id].pets.Battle != 2 || w.players[id].pets.Ride != 0 {
 			t.Error("substitute was not active")
 		}
 	})
