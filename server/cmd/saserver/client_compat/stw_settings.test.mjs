@@ -17,7 +17,10 @@ function setup(t) {
     contains(child) { return child === this || this.children.some(n => n.contains(child)); }
     remove() { this.parent.children = this.parent.children.filter(n => n !== this); }
     focus() {}
-    checkValidity() { return Number.isInteger(+this.value) && +this.value >= +this.min && +this.value <= +this.max; }
+    checkValidity() {
+      const steps = +this.value / Number(this.step || 1);
+      return Math.abs(steps - Math.round(steps)) < 1e-9 && +this.value >= +this.min && +this.value <= +this.max;
+    }
     find(test) {
       if (test(this)) return this;
       for (const el of this.children) {
@@ -379,4 +382,28 @@ test("application snapshots all four Lv.1 floors and leaves release disarmed", t
   assert.equal(assist.stwHunt.stopFull,false);
   assert.equal(find("133-release").checked,false);
   assert.equal(find("133-release").disabled,false);
+});
+
+test("STW #130 shows seconds and round-trips the original delay units across both editors", t => {
+  const { page, assist, rules, find, change } = setup(t);
+  Object.assign(rules, {firstDelay:10, attackDelay:125, minBattle:0});
+  assist.settingsPage = "stw";
+  renderStwSettings(page, assist);
+  assert.equal(assist.writes, 0);
+  assert.equal(find("130-1098").value, "1");
+  assert.equal(find("130-1064").value, "1.25");
+  change("130-1098",1.2);
+  change("130-1064",0.29);
+  change("130-1101",10);
+  assert.deepEqual([rules.firstDelay, rules.attackDelay, rules.minBattle], [12,29,100]);
+  change("130-1098",1.25);
+  change("130-1064",10.01);
+  assert.equal(find("130-1098").value, "1.2");
+  assert.equal(find("130-1064").value, "0.29");
+  assist.settingsPage = "detail";
+  renderStwSettings(page, assist);
+  assert.equal(find("130-1098").value, "12");
+  assert.equal(find("130-1064").value, "29");
+  change("130-1101",0);
+  assert.equal(rules.minBattle,0);
 });

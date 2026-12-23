@@ -43,6 +43,9 @@ var clientAssistHelpJS []byte
 //go:embed client_compat/assist.css
 var clientAssistCSS []byte
 
+//go:embed client_compat/stw-song.woff2
+var clientAssistSong []byte
+
 func patchFieldAssist(main, battle, smart []byte) ([]byte, []byte, []byte) {
 	modal := "  drawModal();"
 	if bytes.Contains(main, []byte("  ui.drawModalLayer(drawModal);")) {

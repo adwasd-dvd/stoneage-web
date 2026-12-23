@@ -502,6 +502,12 @@ export function saveSettings() {`,
 			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(script))
 			return
 		}
+		if r.URL.Path == "/dist/stw-song.woff2" {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			w.Header().Set("Content-Type", "font/woff2")
+			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(clientAssistSong))
+			return
+		}
 		if r.URL.Path == "/dist/assist.css" {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")

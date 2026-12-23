@@ -1630,6 +1630,7 @@ export class FieldAssist {
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
     element("strong", "STW 1.13", heading);
     this.stwMode = element("output", "", heading, { class: "sa-stw-mode" });
+    const quickSettings = element("button", "设置", heading, { type:"button", class:"stw-open-settings", "aria-label":"战斗设置" });
     const close = element("button", "×", heading, { type: "button", "aria-label": "收起", title: "收起" });
     close.onclick = () => { this.togglePanel(false); this.toggle.focus(); };
     const tabs = element("div", "", panel, { class: "sa-stw-columns sa-stw-nav" });
@@ -1672,10 +1673,12 @@ export class FieldAssist {
     const general = this.pages.get("general").section;
     const encounter = stwMainWindow(this, general, this.pages.get("secondary").section);
     shortcut("资料显示","资料",{"data-stw":"189-1033"}).onclick = () => this.selectPage("report");
-    shortcut("战斗设置","设置",{"data-stw":"189-1035","aria-label":"辅助设置"}).onclick = () => {
+    const openBattle = () => {
       this.settingsPage = "stw";
       this.openSettings();
     };
+    quickSettings.onclick = openBattle;
+    shortcut("战斗设置","设置",{"data-stw":"189-1035","aria-label":"辅助设置"}).onclick = openBattle;
     shortcut("情报显示","情报",{"data-stw":"189-1296",title:"游戏知识库"}).onclick = () => {
       this.selectPage("script");
       this.gameGuide.panel.open = true;
@@ -2200,7 +2203,7 @@ export class FieldAssist {
     const dialog = this.settings = element("dialog", "", parent, { class: "sa-assist-settings", "aria-label": "辅助设置" });
     const heading = element("div", "", dialog, { class: "sa-assist-heading" });
     element("strong", "辅助设置", heading);
-    const close = element("button", "关闭", heading, { type: "button" });
+    const close = element("button", "×", heading, { type: "button", "aria-label":"关闭", title:"关闭" });
     close.onclick = () => dialog.close();
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
@@ -2209,7 +2212,8 @@ export class FieldAssist {
       ["team","队伍邮件"], ["care","背包宠物"]];
     const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["points", "自动加点"]];
     for (const [id, label] of [...primary, ...extra]) {
-      const button = element("button", label, tabs, { type: "button" });
+      const button = element("button", label.slice(0, 2), tabs, { type: "button", "aria-label": label, title:label });
+      element("span", label.slice(2), button, { class:"stw-tab-suffix" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
       button.onclick = () => this.selectSettingsPage(id);
@@ -2591,7 +2595,10 @@ export class FieldAssist {
       const apply = element("button", "确定", buttons, { type: "button", "data-stw": "151-1" });
       const cancel = element("button", "取消", buttons, { type: "button", "data-stw": "151-2" });
       const same = (a, b) => a.kind === b.kind && a.name === b.name;
-      choices.forEach(({ label }, i) => element("option", choices[i].kind === "auto" ? "跳过此项" : label, action, { value: String(i) }));
+      choices.forEach(({ label, kind }, i) => {
+        const option = element("option", kind === "auto" ? "跳过此项" : label, action, { value: String(i) });
+        if (kind === "auto") option.setAttribute("data-skip", "");
+      });
       // Each action owns its draft. A missing spell or pet skill is never
       // silently replaced by the first entry in a new list.
       const saved = this.tactics[key];
