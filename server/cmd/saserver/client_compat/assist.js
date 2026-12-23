@@ -2322,23 +2322,13 @@ export class FieldAssist {
     if (this.pointsNote) this.pointsNote.textContent = reason;
   }
 
-  stopBattleLock(reason) {
-    this.battleLock = null;
-    if (this.reportFighter) this.reportFighter.checked = false;
-    if (this.lockNote) this.lockNote.textContent = reason;
-  }
-
-  tickTrainingTools(now) {
-    const plan = this.statPlan, lock = this.battleLock;
-    if (!this.powered || !this.key) return;
-    if (this.serverTask) {
-      if (plan) this.stopStatPlan("任务已接管，停止自动加点。");
-      if (lock) this.stopBattleLock("任务已接管，解除锁战宠。");
-      return;
-    }
-    const d = this.host.details?.() ?? {}, {status:st, pets} = d;
-    if (plan && st && (plan.trans !== st.trans || st.level < plan.level)) return this.stopStatPlan("角色阶段变化，停止自动加点。");
-    if (plan?.pending) {
+  tickStatPlan(now) {
+    const plan = this.statPlan;
+    if (!plan || !this.powered || !this.key) return;
+    if (this.serverTask) return this.stopStatPlan("任务已接管，停止自动加点。");
+    const d = this.host.details?.() ?? {}, st = d.status;
+    if (st && (plan.trans !== st.trans || st.level < plan.level)) return this.stopStatPlan("角色阶段变化，停止自动加点。");
+    if (plan.pending) {
       const {key, before, left} = plan.pending;
       if (now >= this.pointsWait) return this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
       if (st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1) {
@@ -2352,29 +2342,7 @@ export class FieldAssist {
     const ready = !this.settings?.open && !this.guard && !this.selectingPoint && !this.nativePatrol &&
       !this.teamSession?.permit && !this.stwWatch?.blocked && !this.fieldSpell?.pending &&
       !this.careSession?.pending && stwCareIdle(this,d,true);
-    // #187-1503, 414629. Keep the original five-second gate. A changed
-    // identity or an occupied role is never permission to replace a pet.
-    if (lock && pets?.pets) {
-      const pet = pets.pets.find(p => (p.slot ?? 0) === lock.slot);
-      if (!pet || pet.feedGuard !== lock.guard || this.policy.petSwap || this.swapRequest ||
-          (pets.ride ?? 0) === lock.slot || ((pets.battle ?? 0) >= 0 && (pets.battle ?? 0) !== lock.slot))
-        return this.stopBattleLock("宠物身份、阵容或换宠设置变化，解除锁战宠。");
-      if ((pets.battle ?? 0) === lock.slot) {
-        if (lock.pending && this.lockNote) this.lockNote.textContent = "原战宠已回到战位。";
-        lock.pending = false;
-      } else if (lock.pending) {
-        if (now >= lock.next) this.stopBattleLock("战位未确认，停止恢复。");
-        return;
-      } else if (!swapCandidate(pet,pets)) {
-        return this.stopBattleLock("原战宠未处于可出战的待命状态，解除锁定。");
-      } else if (ready && now >= lock.next) {
-        lock.pending = true;
-        lock.next = now + 5000;
-        this.host.petState(lock.slot,"battle");
-        return;
-      }
-    }
-    if (!plan || !ready) return;
+    if (!ready) return;
     let best = -1;
     for (const [i,key] of stwStatKeys.entries()) {
       if ((st[key] ?? 0) < plan.goals[i] && (best < 0 || plan.ranks[i] < plan.ranks[best])) best = i;
@@ -4278,7 +4246,7 @@ export class FieldAssist {
     this.key = key;
     this.stopFieldSpell("");
     this.stopStatPlan("");
-    this.stopBattleLock("");
+    if (this.lockNote) this.lockNote.textContent = "";
     this.clearCount = 0;
     this.lastCounted = null;
     stwCareReset(this);
@@ -5033,15 +5001,14 @@ export class FieldAssist {
     };
     const restore = this.reportFighter = stwBox(page, "锁战宠", false, "187-1503");
     restore.onchange = () => {
-      if (!restore.checked) return this.stopBattleLock("已解除锁战宠。");
-      const pets = this.host.details?.()?.pets;
+      const session = stwCareState(this);
       const p = this.reportBattlePet;
-      if (!this.powered || !this.key || !p?.feedGuard || !pets?.pets?.includes(p) ||
-          this.host.state().battle || this.policy.petSwap || this.swapRequest || this.serverTask ||
-          (p.slot ?? 0) !== (pets.battle ?? 0) || (p.slot ?? 0) === (pets.ride ?? 0) || !(p.hp > 0))
-        return this.stopBattleLock("请先选独立战宠，并关闭自动换宠。");
-      this.battleLock = {slot:p.slot ?? 0, guard:p.feedGuard, next:performance.now() + 5000};
-      this.lockNote.textContent = "锁定 " + (p.freeName || p.name) + "。仅战外待命、空战位可恢复。";
+      if (!restore.checked) stwCareDisable(session,"lock","已解除锁战宠。");
+      else if (!this.powered || !this.key || !p || !stwArmBattleLock(this,session,this.host.details?.(),p))
+        stwCareDisable(session,"lock","请先选独立战宠，并关闭自动换宠。");
+      else session.note = "锁定 " + (p.freeName || p.name) + "。仅战外待命、空战位可恢复。";
+      restore.checked = !!session.enabled.lock;
+      this.lockNote.textContent = session.note;
     };
     this.lockNote = element("output", "", page, {role:"status"});
     this.mountBattleSwap(page);
@@ -5083,8 +5050,11 @@ export class FieldAssist {
       if (this.reportStats[i].textContent !== stats) this.reportStats[i].textContent = stats;
     }
     this.reportBattlePet = at(pets?.battle);
-    this.reportFighter.checked = !!this.battleLock;
-    this.reportFighter.disabled = !this.battleLock && (!this.reportBattlePet?.feedGuard || !!battle ||
+    const locked = !!this.careSession?.enabled.lock;
+    if (this.reportFighter.checked !== locked)
+      this.lockNote.textContent = locked ? "与背包宠物共用锁定。" : "锁战宠已解除。";
+    this.reportFighter.checked = locked;
+    this.reportFighter.disabled = !this.reportFighter.checked && (!this.reportBattlePet?.feedGuard || !!battle ||
       !this.host.petState || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);
     this.reportRide.checked = !!mount?.rideLocked;
     this.reportRide.disabled = !mount || !!battle || !this.host.petState;
@@ -5293,8 +5263,8 @@ export class FieldAssist {
 
   tick(now) {
     if (!this.powered) return;
-    if (this.statPlan || this.battleLock) this.tickTrainingTools(now);
-    if (this.fieldSpell && !this.statPlan?.pending && !this.battleLock?.pending) this.tickFieldSpell(now);
+    if (this.statPlan) this.tickStatPlan(now);
+    if (this.fieldSpell && !this.statPlan?.pending) this.tickFieldSpell(now);
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.
@@ -5310,7 +5280,7 @@ export class FieldAssist {
       }
     }
     if (this.key && (this.teamSession || this.careSession)) {
-      const acting = stwCareTick(this, now, !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
+      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
       const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending || stwScreening(this)));
       if (this.careHold !== hold) {
         this.careHold = hold;

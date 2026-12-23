@@ -247,13 +247,9 @@ export function renderStwCare(page, a) {
   element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。开启后接替战后自动丢肉。", auto);
   const pets = stwGroup(root, "战宠与孵蛋");
   toggle(pets, "lock", "锁定当前战宠", "187-lock", d => {
-    const p = d.pets?.pets?.find(x => x.slot === d.pets.battle);
-    if (!p?.feedGuard || p.egg || p.guard || p.slot === d.pets.ride || a.policy.petSwap) {
-      alert("请先关闭自动换宠，选定一只独立出战的宠物。");
-      return false;
-    }
-    s.lock = p.feedGuard;
-    return true;
+    if (stwArmBattleLock(a,s,d)) return true;
+    alert("请先关闭自动换宠，选定一只独立出战的宠物。");
+    return false;
   });
   element("small", "出战位空缺且原宠仍待命才会补位。休息、骑乘、更换战宠或身份变化会解除。", pets);
   const nutrients = choices(i => (i.flags & 128) && itemActionKind(i, details().status) === "useOn");
@@ -282,6 +278,19 @@ export function renderStwCare(page, a) {
   stwCareReport(a, s, details(), performance.now());
 }
 
+// Both #187 and the care page arm this same per-login job. The server
+// rechecks the guard, empty battle slot and standby state on receipt.
+function stwArmBattleLock(a, s, d, displayed) {
+  const pets = d?.pets, p = pets?.pets?.find(x => (x.slot ?? 0) === (pets.battle ?? 0));
+  if (!p?.feedGuard || displayed && p !== displayed || p.egg || p.guard || !(p.hp > 0) ||
+      (p.slot ?? 0) === (pets.ride ?? 0) || a.policy.petSwap || a.swapRequest || a.serverTask ||
+      d.battle || a.host.state().battle || s.pending?.name === "lock") return false;
+  s.lock = p.feedGuard;
+  s.enabled.lock = true;
+  if (s.box?.lock) s.box.lock.checked = true;
+  return true;
+}
+
 function stwCareDisable(s, name, reason) {
   if (name === "release") {
     s.catches?.clear();
@@ -302,6 +311,8 @@ export function stwFullStop(a, slots) {
 export function stwCareTick(a, now, allow = true) {
   const s = a.careSession;
   if (!s || !a.key) return false;
+  if (s.enabled.lock && (a.serverTask || a.policy.petSwap || a.swapRequest))
+    stwCareDisable(s, "lock", "任务或换宠已接管，锁定解除");
   if (s.next > now) return !!s.pending;
   s.next = now + 500;
   const d = a.host.details?.() ?? {};
@@ -367,18 +378,21 @@ export function stwCareTick(a, now, allow = true) {
       }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile));
     }
   }
-  if (a.run) return false;
   if (s.enabled.lock) {
     const p = pets.pets.find(x => x.feedGuard === s.lock);
-    if (!p || p.egg || p.guard || p.slot === pets.ride || a.policy.petSwap ||
-        (pets.battle !== p.slot && (pets.battle >= 0 || p.state !== "standby"))) {
+    const slot = p?.slot ?? 0, current = pets.battle ?? 0;
+    if (!p || p.egg || p.guard || slot === (pets.ride ?? 0) || a.policy.petSwap || a.swapRequest ||
+        (current !== slot && (current >= 0 || p.state !== "standby" || !(p.hp > 0)))) {
       stwCareDisable(s, "lock", "阵容或宠物已变化，锁定解除");
-    } else if (pets.battle === -1 && p.hp > 0) {
+    } else if (current === -1 && now >= (s.lockNext ?? 0)) {
+      // 414629..4146B3: five seconds between recovery requests.
+      s.lockNext = now + 5000;
       return send("lock", "恢复 " + p.name + " 出战", roster =>
-        roster.battle === p.slot && roster.pets.some(x => x.slot === p.slot && x.feedGuard === p.feedGuard),
-        () => a.host.petState(p.slot, "battle:" + p.feedGuard));
+        (roster.battle ?? 0) === slot && roster.pets.some(x => (x.slot ?? 0) === slot && x.feedGuard === p.feedGuard),
+        () => a.host.petState(slot, "battle:" + p.feedGuard));
     }
   }
+  if (a.run) return false;
   if (s.enabled.wear && free > 0) {
     for (let slot = 0; slot < 9; slot++) {
       const item = at(slot);

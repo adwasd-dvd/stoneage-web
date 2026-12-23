@@ -222,3 +222,16 @@ test("STW #1054 continuous field timeout resets after quick battles and never au
   stwWatchTick(a,91000);
   assert.equal(a.run.paused,true);
 });
+
+test("STW field timeout does not inherit idle time from before a training run", () => {
+  const {a} = example(), run = a.run;
+  a.run = null;
+  a.policy.watch.field = 1;
+  stwWatchTick(a,0);
+  stwWatchTick(a,60000);
+  a.run = run;
+  assert.equal(stwWatchTick(a,61000,true),false);
+  assert.equal(stwWatchTick(a,120999),false);
+  assert.equal(run.paused,false);
+  assert.equal(stwWatchTick(a,121000,true),true);
+});
