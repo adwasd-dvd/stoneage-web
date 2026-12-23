@@ -654,6 +654,7 @@ func TestShinzoHandoff(t *testing.T) {
 		check(30605, shinzoReturn, "帮打")
 		check(30602, shinzoExit, "帮打")
 		e.setEventDone(4)
+		check(fishingElderHouse, "", "步行出门")
 		check(2000, shinzoStart, "祖父")
 		e.setEventNow(69)
 		check(2000, "", "渔村-福村")
@@ -686,6 +687,7 @@ func TestShinzoHandoff(t *testing.T) {
 		check(30602, "", "再和新藏")
 		e.setEventDone(69)
 		check(30602, shinzoExit, "出洞")
+		check(fishingElderHouse, "", "步行出门")
 		check(2000, shinzoGrandma, "玛蕾菲雅")
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
 			e.inv[i] = w.newItem(w.game.Items[1507])
@@ -739,4 +741,171 @@ func TestShinzoDepartureAdvice(t *testing.T) {
 			t.Error("finished")
 		}
 	})
+}
+
+// A player returning to the elder's house still has to walk outside. The
+// street guide ends beside the grandmother; only the player may claim MM.
+func TestPlayerShinzoElderHandoffAfterRelog(t *testing.T) {
+	for side, door := range fishingCircuit.leaveHome {
+		for tickets := 0; tickets <= 1; tickets++ {
+			t.Run(fmt.Sprintf("door-%d/tickets-%d", side, tickets), func(t *testing.T) {
+				testPlayerShinzoElderHandoff(t, door, tickets)
+			})
+		}
+	}
+}
+
+func testPlayerShinzoElderHandoff(t *testing.T, door aiWaypoint, tickets int) {
+	w, db, game := setup(t)
+	loadSealLibrary(t, w, false)
+	exit, ok := game.WarpAt(fishingElderHouse, door.x, door.y)
+	if !ok || exit.ToFloor != fishingVillage {
+		t.Fatal("missing village exit")
+	}
+	const gold = 15000
+	c := newChar(t, db, "elderwalk", fishingElderHouse, door.x, door.y-5)
+	c.Level, c.Gold = 100, gold
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, id, func(e *entity) {
+		e.setEventDone(4)
+		e.setEventDone(69)
+		e.setEventNow(70)
+		e.inv = &inventory{}
+		if tickets == 1 {
+			w.addItem(e.inv, w.newItem(game.Items[13062]))
+		}
+		// Persist the prepared bag through the same path as an item change.
+		w.itemsChanged(e)
+	})
+	relog := func() {
+		t.Helper()
+		<-w.Leave(id, cl)
+		if !w.Flush(5 * time.Second) {
+			t.Fatal("save timeout")
+		}
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl = &fakeClient{}
+		w.Enter(saved, cl)
+	}
+	checkFare := func(e *entity) {
+		t.Helper()
+		if e.char.Gold != gold || w.countItem(e, 13062) != tickets || w.residentQuestFeatherCount(e, "feather:2000") != tickets {
+			t.Errorf("return fare changed: gold delta %d, tickets %d", e.char.Gold-gold, w.countItem(e, 13062))
+		}
+	}
+	pending := func(e *entity) {
+		t.Helper()
+		checkFare(e)
+		if !e.eventDone(69) || !e.eventNow(70) || e.eventDone(70) || hasShinzoMarefia(e) || w.hasItem(e, 19624) || e.window != nil || e.assistTask != nil {
+			t.Error("expected an unclaimed reward without an automatic dialogue or trip")
+		}
+	}
+	handoff := func(script, hint string) {
+		t.Helper()
+		cl.take()
+		w.AssistCatalog(id)
+		cat, ok := find[*proto.AssistCatalog](cl.take())
+		if !ok {
+			t.Fatal("missing catalog")
+		}
+		for _, entry := range cat.Scripts {
+			if entry.ID == shinzoGrandma && slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool { return g.Kind == "return_hub" }) {
+				t.Fatal("quoted a second return trip")
+			}
+		}
+		for _, h := range cat.Handoffs {
+			if h.Group == "shinzo" && h.Script == script && strings.Contains(h.Hint, hint) {
+				return
+			}
+		}
+		t.Fatalf("missing Shinzo handoff for %q (%s)", script, hint)
+	}
+	exChar(w, id, pending)
+	relog()
+	exChar(w, id, pending)
+	if t.Failed() {
+		return
+	}
+	handoff("", "步行出门")
+	for y := door.y - 5; y < door.y; y++ {
+		exChar(w, id, func(e *entity) {
+			if e.floor != fishingElderHouse || e.x != door.x || e.y != y {
+				t.Errorf("unexpected position before door step %d", y)
+			}
+			checkFare(e)
+			e.stepTokens = StepBurst
+		})
+		w.Move(id, door.x, y, 7)
+	}
+	exChar(w, id, func(e *entity) {
+		pending(e)
+		if e.floor != exit.ToFloor || e.x != exit.ToX || e.y != exit.ToY {
+			t.Error("not at the native exit destination")
+		}
+	})
+	handoff(shinzoGrandma, "祖母")
+	cl.take()
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: shinzoGrandma})
+	var grandma *entity
+	exChar(w, id, func(e *entity) {
+		clock, now := w.now, w.now()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for range 250 {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			checkFare(e)
+			if e.floor != fishingVillage {
+				t.Error("guide left the village")
+				return
+			}
+			if e.assistTask == nil {
+				break
+			}
+		}
+		grandma = w.shinzoContactAt(fishingVillage, shinzoGrandmaContact)
+		if grandma == nil || chebyshev(e, grandma) > 1 {
+			t.Error("guide missed grandmother")
+		}
+		pending(e)
+	})
+	status, ok := findLast[*proto.AssistTaskStatus](cl.take())
+	if !ok || status.ID != shinzoGrandma || status.State != "done" {
+		t.Fatal("street walk did not finish")
+	}
+	if t.Failed() {
+		return
+	}
+
+	// Simulate the player's own NPC interaction only after the guide stops.
+	win, _ := exTalk(w, cl, id, grandma)
+	if win == nil {
+		t.Fatal("missing manual claim dialogue")
+	}
+	exFinish(w, cl, id, grandma, win)
+	claimed := func(e *entity) {
+		checkFare(e)
+		owned := 0
+		for _, pet := range e.pets.Pets {
+			if pet != nil && pet.TempNo == 718 && pet.Owner == e.char.ID {
+				owned++
+			}
+		}
+		if !e.eventDone(70) || owned != 1 || w.countItem(e, 19624) != 1 {
+			t.Error("expected one owned MM and one necklace")
+		}
+	}
+	exChar(w, id, claimed)
+	relog()
+	exChar(w, id, claimed)
+	handoff("", "已完成")
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
 }

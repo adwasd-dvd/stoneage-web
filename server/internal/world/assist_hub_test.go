@@ -419,3 +419,64 @@ func TestGenouRuriHub(t *testing.T) {
 		})
 	}
 }
+
+// A confirmed return can be overtaken by another arrival before the next
+// assist tick. It must end without charging or starting the next quest.
+func TestFishingHubArrivalBeforeTravel(t *testing.T) {
+	w, db, _ := setup(t)
+	loadSealLibrary(t, w, false)
+	c := newChar(t, db, "hubarrival", 5000, 45, 41)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.Gold, e.char.HP = 100, 7500, -1
+		e.setEventDone(4)
+		e.setEventDone(69)
+		e.setEventNow(70)
+		for _, p := range caveCampaignPlans[:3] {
+			e.setEventDone(p.Event)
+		}
+		for _, arrival := range []struct{ floor, x, y int }{
+			{fishingVillage, 64, 58}, {fishingVillage, 50, 49}, {fishingElderHouse, 20, 16},
+		} {
+			for _, target := range []string{caveCampaignID, shinzoGrandma} {
+				e.inv = &inventory{}
+				if target == shinzoGrandma {
+					w.placeOnFloor(e, 5000, 45, 41, e.dir)
+					w.addItem(e.inv, w.newItem(w.playerFeatherOfferAt(e, fishingVillage, fishingVillage).good.def))
+				} else {
+					shop := w.playerFeatherOfferAt(e, 1000, fishingVillage).shop
+					w.placeOnFloor(e, 1000, shop.x-1, shop.y, e.dir)
+				}
+				req := proto.AssistPlanReq{Action: "hub", Parts: []string{target}}
+				var quote, start proto.AssistPlanResult
+				w.assistHubRequest(e, req, nil, &quote)
+				if quote.Gap != "" || quote.Preview.ID == "" || target == caveCampaignID && quote.Preview.GoldBudget != 7500 || target == shinzoGrandma && quote.Preview.Ticket == "" {
+					t.Errorf("%s missing return quote: %s", target, quote.Gap)
+					return
+				}
+				req.Action, req.PlanID = "confirm-hub", quote.Preview.ID
+				w.assistHubRequest(e, req, e.pendingPlan, &start)
+				if !start.Started || e.assistTask == nil {
+					t.Errorf("%s start: %s", target, start.Gap)
+					return
+				}
+				task := e.assistTask
+				w.placeOnFloor(e, arrival.floor, arrival.x, arrival.y, e.dir)
+				w.stepPlayerAssistTraining(e, task)
+				_, ticket := w.playerHeldFeather(e, fishingVillage)
+				if task.state != "done" || e.assistTask != nil || e.floor != arrival.floor || e.x != arrival.x || e.y != arrival.y ||
+					e.char.Gold != 7500 || (ticket != nil) != (target == shinzoGrandma) || !e.eventNow(70) || e.eventDone(70) {
+					t.Errorf("%s arrival %+v state=%s gold=%d ticket=%t", target, arrival, task.state, e.char.Gold, ticket != nil)
+				}
+				if !w.playerAtCaveDeparture(e) || w.needsAssistHub(e, target) || w.caveHubEligible(e, caveCampaignID, hekiseiQuestID) {
+					t.Errorf("%s did not recognize hub at %+v", target, arrival)
+				}
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}

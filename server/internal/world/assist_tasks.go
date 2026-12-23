@@ -1091,6 +1091,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 	}
 	if quest && !w.nativeActivityComplete(e, plan) {
+		if reason := w.genouDepartureBlock(e, plan); reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
+		}
 		if questApproachOnly(e, plan) {
 			p := w.questWalkPreview(e, plan)
 			if !command.StartAnyway || !p.ready {

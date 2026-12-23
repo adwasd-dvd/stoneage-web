@@ -574,6 +574,12 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	// The script-help decision may precede a walk to the counter.
+	if task.after != nil {
+		if why := task.after.genouCheckoutBlock(w, e); why != "" {
+			w.finishPlayerAssistTask(e, "stopped", why)
+			return
+		}
+	}
 	helpFill := task.after != nil && task.after.help != nil
 	if helpFill && task.after.help.plan.ForumFeatherUse != "" {
 		plan := task.after.help.plan
