@@ -6755,6 +6755,34 @@ test("187: combat shows equipment and all three bag pages, history survives clos
   assert.equal(a.reportHistory.firstElementChild.textContent,"乙胜");
 });
 
+test("187: quick receipts settle before the first statistics view and while it is closed", t => {
+  const {assist:a} = journeyPanel(t);
+  a.key = "session";
+  a.host.details = () => ({});
+  const launch = stwFindNode(a.pages.get("secondary").section,"战斗统计");
+  const settle = seq => {
+    assert.ok(!a.reportHistory && !a.stwStatsView);
+    a.battleStarted({},true);
+    a.reportBattleEnd({seq,result:"win",exp:23*seq,pets:[{name:"战宠",exp:7}]});
+    a.tickBattleLog(performance.now()+800);
+  };
+  settle(1);
+  launch.onclick();
+  assert.equal(a.reportHistory.firstElementChild.textContent,"人物经验 +23 · 胜利");
+  a.info.close();
+  settle(2);
+  const row = a.stwStats.current;
+  assert.deepEqual([row.win,row.exp,row.petExp],[2,69,14]);
+  launch.onclick();
+  assert.equal(a.reportHistory.children.length,2);
+  assert.equal(a.reportHistory.firstElementChild.textContent,"人物经验 +46 · 胜利");
+  assert.match(a.stwStatsView.current.textContent,/69/);
+  a.info.close();
+  a.character("新角色");
+  assert.equal(a.quickHistory.length,0);
+  assert.equal(a.stwStats.current,null);
+});
+
 test("recruitment from team data and secondary controls shares one dialog and never submits on open", t => {
   const {assist:a} = journeyPanel(t);
   a.key = "session";
