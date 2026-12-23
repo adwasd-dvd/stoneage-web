@@ -80,8 +80,14 @@ func TestMiningAtCapacity(t *testing.T) {
 					return
 				}
 				started := false
-				for range 180 {
+				for tick := range 180 {
 					now = now.Add(time.Second)
+					if mode == "ordinary" && (tick%10 == 0 || p.resident.script != run) {
+						t.Logf("tick=%d script=%t floor=%d fight=%t goal=%s hp=%d food=%d/%d book=%d filler=%d death=%d", tick, p.resident.script == run, e.floor, e.fight != nil, p.goal, e.char.HP, w.countItem(e, 1234), w.countItem(e, 1238), w.countItem(e, 2477), w.countItem(e, 2469), run.deaths)
+						if p.resident.script != run {
+							break
+						}
+					}
 					if fight := e.fight; fight != nil {
 						if mode != "ordinary" || fight.room.practiceArea == nil || fight.room.practiceArea.Index != heroMiningEncounter {
 							t.Error("unexpected fight")
