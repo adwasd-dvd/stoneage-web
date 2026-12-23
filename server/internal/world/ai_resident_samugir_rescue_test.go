@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/proto"
 )
 
 const samugirEntry = "hero-island-entry"
@@ -106,7 +108,6 @@ func TestSamugirRescueReselection(t *testing.T) {
 				}
 				before := samugirEntryBid(w, e)
 				if before.Goal != "quest" {
-
 					t.Errorf("first discovery unavailable")
 					return
 				}
@@ -142,18 +143,61 @@ func TestSamugirRescueReselection(t *testing.T) {
 	}
 }
 
-// Restore capacity through the native clerk after the only spare stops
-// being reserved for auto-switch. Use a deliberately overpowered escort control
-// so the summit fight does not need to spend the four protected rations.
+// Observe the same resolved turn as the client. A queued command does not
+// prove that an item was consumed or that the intended pet was healed.
+type samugirHealingClient struct {
+	Client
+	heals []proto.BattleEvent
+}
+
+func (c *samugirHealingClient) Send(msg proto.Message) {
+	if turn, ok := msg.(*proto.BattleTurn); ok {
+		for _, ev := range turn.Events {
+			if ev.Result == string(battle.MagicHeal) && ev.Target == ev.Actor+5 && ev.Damage > 0 {
+				c.heals = append(c.heals, ev)
+			}
+		}
+	}
+	c.Client.Send(msg)
+}
+
 func TestSamugirRescueRestored(t *testing.T) {
+	t.Run("reserve", func(t *testing.T) { checkSamugirDelivery(t, true) })
+	t.Run("ration-treatment", func(t *testing.T) { checkSamugirDelivery(t, false) })
+}
+
+// Restore capacity through the native clerk after the only spare stops
+// being reserved for auto-switch. Both residents take the same guard fight.
+func checkSamugirDelivery(t *testing.T, spirit bool) {
+	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now := samugirRescueResident(t, w, false)
 		r := e.aiActor.resident
 		w.residentPace.hostLimit = ResidentMaxIdleSpeed
-		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 5000, 5000, 5000, 5000
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 950, 500, 400
+		if spirit {
+			// Native Lv3 other-target recovery. The MP cost and the actual
+			// restoration must be visible, even with all four rations intact.
+			armor := w.game.Items[1058]
+			slot := residentGearSlot(e, armor, w.residentItemValue)
+			if slot < 0 || e.inv[slot] != nil {
+				t.Error("no recovery armor slot")
+				return
+			}
+			e.inv[slot] = w.newItem(armor)
+		}
+		receipt := &samugirHealingClient{Client: e.client}
+		e.client = receipt
+		defer func() { e.client = receipt.Client }()
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		original, bag, roster := e.char.Gold, *e.inv, e.pets.Pets
+		mp := e.char.MP
+		escort := w.petAt(e, e.pets.Battle)
+		if w.countItem(e, 1612) != 4 || escort.HP != w.petMaxHP(escort) {
+			t.Error("expected four rations and a healthy escort before departure")
+			return
+		}
 		if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
 			t.Error("first gate")
 			return
@@ -183,6 +227,10 @@ func TestSamugirRescueRestored(t *testing.T) {
 		}
 		w.placeOnFloor(e, 1006, 15, 22, 0)
 
+		if *e.inv != bag || w.countItem(e, 1612) != 4 {
+			t.Error("gate, recall or storage spent the rations")
+			return
+		}
 		if samugirEntryBid(w, e).Goal != "quest" {
 			t.Error("reselection did not recover")
 			return
@@ -220,6 +268,34 @@ func TestSamugirRescueRestored(t *testing.T) {
 			if e.pets.Pets[i] != p {
 				t.Error("lost protected pet")
 			}
+		}
+		var recovered int
+		for _, ev := range receipt.heals {
+			if ev.Actor != 0 || ev.HP > w.petMaxHP(escort) || ev.HP <= ev.Damage {
+				t.Error("unexpected recovery target or HP")
+			}
+			recovered += ev.Damage
+		}
+		t.Logf("escort heals=%d restored=%d MP spent=%d food=%d", len(receipt.heals), recovered, mp-e.char.MP, w.countItem(e, 1612))
+		if !spirit {
+			for _, ev := range receipt.heals {
+				if ev.Kind != string(battle.UseItem) || ev.Skill != w.game.Items[1612].Name || ev.Damage < 9 || ev.Damage > 11 {
+					t.Error("expected effective native meat recovery")
+				}
+			}
+			expected := bag
+			for slot, it := range expected {
+				if it != nil && it.ID == 1612 {
+					expected[slot] = nil
+				}
+			}
+			if len(receipt.heals) != 4 || *e.inv != expected || e.char.MP != mp || !slices.Contains(e.pets.Pool, roster[4]) || e.char.Gold != original-fee {
+				t.Error("expected four effective pet heals and only the storage fee")
+			}
+			return
+		}
+		if len(receipt.heals) != 1 || receipt.heals[0].Kind != string(battle.Magic) || escort.HP <= receipt.heals[0].HP || mp-e.char.MP != 2*w.game.Items[1058].MagicMP {
+			t.Error("expected one guard heal and one follow-up field heal")
 		}
 		if !slices.Contains(e.pets.Pool, roster[4]) || e.char.Gold != original-fee || *e.inv != bag || w.countItem(e, 1612) != 4 {
 			t.Errorf("unexpected fee, consumption or asset change stored=%v fee=%d food=%d", slices.Contains(e.pets.Pool, roster[4]), fee, w.countItem(e, 1612))
@@ -288,11 +364,9 @@ func TestSamugirRescueIndependentTrip(t *testing.T) {
 				}
 				if scenario == "other-task" {
 					if b := w.rankResidentActions(e, w.residentDecisionState(e))[0]; b.Quest != heroWaterStonePlan {
-
 						t.Error("independent water stone bid displaced")
 					}
 				} else if got := samugirEntryBid(w, e).Goal == "quest"; got != want {
-
 					t.Errorf("ranked=%v want=%v", got, want)
 				}
 				// An independent route can use the native gate even when the
