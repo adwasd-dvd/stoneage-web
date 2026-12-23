@@ -109,6 +109,39 @@ export function stwSetRoster(a, flag, on) {
   return true;
 }
 
+// Windows #130 uses a switch beside a picker. The stored web action
+// already has an off value. Go through its normal change/confirm handlers,
+// including Cancel. Never invent a skill when no previous choice exists.
+function stwPickerSwitch(input, caption, off, id) {
+  const label = input.parentElement;
+  const wrap = element("div", "", label.parentElement, {class:"stw-pick-switch"});
+  label.before(wrap);
+  const check = stwBox(wrap, caption, false, id);
+  check.title = "未指定时请先选择" + caption;
+  if (caption === "首次动作") check.setAttribute("aria-label", (id === "130-1103" ? "战宠" : "人物") + caption);
+  wrap.append(label);
+  let last;
+  const sync = () => {
+    check.checked = input.value !== off;
+    if (check.checked && !input.selectedOptions[0]?.disabled) last = input.value;
+  };
+  sync();
+  input.addEventListener("change", sync);
+  const cancel = input.closest("[data-action]")?.querySelector('[data-stw="151-2"]');
+  cancel?.addEventListener("click", sync);
+  check.onchange = () => {
+    if (check.checked && last == null) {
+      sync();
+      input.focus();
+      // iOS opens native selects on a direct tap only.
+      try { input.showPicker?.(); } catch { /* leave focus on the select */ }
+      return;
+    }
+    input.value = check.checked ? last : off;
+    input.dispatchEvent(new Event("change", {bubbles:true}));
+  };
+}
+
 // #129/#130. Reuse the controls and their validation from the detailed
 // editors. There is one set of live inputs and one combat configuration.
 function stwBattleSheet(root, assist, rules, set, note) {
@@ -137,25 +170,42 @@ function stwBattleSheet(root, assist, rules, set, note) {
     for (const row of col.querySelectorAll("[data-action]")) {
       const first = row.dataset.action === "first" || row.dataset.action === "petFirst";
       const labels = row.querySelectorAll("label");
-      labels[0].firstChild.textContent = first ? "首次动作" : "一般动作";
-      labels[1].firstChild.textContent = "目标";
+      const action = labels[0].querySelector("select");
+      labels[0].firstChild.textContent = first ? "" : "一般动作";
+      labels[1].firstChild.textContent = pet ? "目标" : "";
+      labels[1].classList.add("stw-action-target");
+      if (first) {
+        const off = action.querySelector("[data-skip]");
+        if (off) stwPickerSwitch(action, "首次动作", off.value, pet ? "130-1103" : "130-1082");
+        else labels[0].firstChild.textContent = "首次动作";
+      }
       if (!pet) target(row, first ? 1044 : 1045);
       field(row, pet ? first ? 1028 : 1029 : first ? 1087 : 1026, "敌人数量");
       if (!pet) field(row, first ? 1099 : 1100, "等级");
     }
   }
   const lower = element("div", "", sheet, {class:"stw-lower"});
-  const heal = stwGroup(lower, "贫血设定 · 体力低于 (%)");
+  const heal = stwGroup(lower, "贫血设定");
   for (const [name, id, title, pick, edit] of [
     ["hpSpirit",1091,"贫血精灵",1030,1053], ["hpItem",1092,"使用肉和物品补血",0,1054],
     ["petHeal",0,"宠物技",1590,1055]]) {
     const row = element("div", "", heal, {class:"stw-health-row"});
     if (id) field(row, id, title);
-    if (pick) field(row, pick, id ? "" : title);
+    if (pick) {
+      const select = field(row, pick, "");
+      if (!id) stwPickerSwitch(select, title, "0", "130-1102");
+      if (id) {
+        // Keep the full equipment name, cost and index in the option menu.
+        const describe = () => { select.title = select.selectedOptions[0]?.textContent ?? ""; };
+        describe();
+        select.addEventListener("change", describe);
+      }
+    }
     if (!pick || !id) row.firstElementChild.style.gridColumn = "span 2";
     target(row,edit);
     for (const [stat,caption] of [["hp","人"],["petHP","宠"]]) {
       const input = stwNumber(row, caption, rules.targets[name]?.[stat] ?? 50, 100);
+      element("span", "%", input.parentElement, { "aria-hidden":"true" });
       input.dataset.limit = name;
       input.dataset.stat = stat;
       input.setAttribute("aria-label", title + " · " + (stat === "hp" ? "人物" : "宠物") + "体力低于百分比");
@@ -170,7 +220,7 @@ function stwBattleSheet(root, assist, rules, set, note) {
   field(near,1368,"骑宠");
   field(near,1093,"战宠");
   field(near,"stw-nearLevel","升级经验少于");
-  element("span","加满血",near);
+  element("span","自动加满血",near);
   const revive = stwGroup(lower, "自动复活设定");
   for (const [id, caption, edit] of [[1095,"自动精灵复活",1060],[1096,"自动物品复活",1062]]) {
     const row = element("div", "", revive, {class:"stw-inline"});
@@ -178,14 +228,33 @@ function stwBattleSheet(root, assist, rules, set, note) {
     target(row,edit);
   }
   const delay = stwGroup(lower, "战斗延时设定");
-  for (const [id,caption] of [[1098,"首次 ×0.1秒"], [1064,"攻击 ×0.01秒"], [1101,"最少 ×0.1秒"]])
-    field(delay,id,caption);
+  for (const [id,caption] of [[1098,"首次延迟"], [1064,"攻击延迟"], [1101,"最少时间"]]) {
+    const row = element("div", "", delay, {class:"stw-inline"});
+    const box = stwBox(row, caption, false, "130-delay-" + id);
+    const input = field(row, id, "");
+    element("span", "秒", input.parentElement);
+    // Zero is off. Retain the last interval only while this editor is open.
+    let last = input.step;
+    const sync = () => {
+      box.checked = Number(input.value) > 0;
+      if (box.checked) last = input.value;
+      box.title = box.checked ? "关闭" + caption : "启用" + caption + " " + last + " 秒";
+    };
+    sync();
+    input.addEventListener("change", sync);
+    box.onchange = () => {
+      input.value = box.checked ? last : "0";
+      input.dispatchEvent(new Event("change", {bubbles:true}));
+    };
+  }
   const mp = element("div","",lower,{class:"stw-mp"});
-  field(mp,1097,"智能补气");
-  field(mp,"stw-mp","低于");
-  field(mp,1569,"嗜血低于");
+  const energy = element("div","",mp,{class:"stw-inline"});
+  field(energy,1097,"智能补气");
+  field(energy,"stw-mp","气低于");
+  const blood = field(mp,1569,"气低于");
+  element("span","时，使用嗜血成性",blood.parentElement);
   const footer = element("div","",sheet,{class:"stw-inline stw-sheet-footer"});
-  element("span", "改动行动和目标后点确定", footer);
+  element("span", "行动和目标需确定", footer);
   field(footer,"stw-reserveMP","按耗气补药");
   const more = element("button","详细规则",footer,{type:"button"});
   more.onclick = () => assist.selectSettingsPage("detail");
@@ -243,12 +312,16 @@ export function renderStwSettings(page, assist) {
     const box = stwBox(parent, label, rules[name], code);
     box.onchange = () => set(name, box.checked);
   };
-  const number = (parent, name, label, max, id) => {
-    const input = stwNumber(parent, label, rules[name] ?? 0, max);
+  const number = (parent, name, label, max, id, units = 1) => {
+    const input = stwNumber(parent, label, (rules[name] ?? 0) / units, max / units);
     if (id) input.setAttribute("data-stw", id);
+    if (units !== 1) {
+      input.step = String(1 / units);
+      input.inputMode = "decimal";
+    }
     input.onchange = () => {
-      if (input.value && input.checkValidity()) set(name, Number(input.value));
-      input.value = String(rules[name] ?? 0);
+      if (input.value && input.checkValidity()) set(name, Math.round(Number(input.value) * units));
+      input.value = String((rules[name] ?? 0) / units);
     };
   };
   element("small", "战内只查背包前 15 格。行动与目标修改后点确定，补给和条件即时保存。", root);
@@ -318,9 +391,11 @@ export function renderStwSettings(page, assist) {
   element("small", "填写后替代人物出招页对应动作，沿用人数、等级及施法对象。技能按本场可用名称匹配，无效则跳过。撤退仅限自由野战。", special);
   const pace = stwGroup(root, "快速战斗等待");
   const clocks = element("div", "", pace, { class: "sa-stw-grid" });
-  number(clocks, "firstDelay", "首次（×0.1 秒）", 100, "130-1098");
-  number(clocks, "attackDelay", "每回合（×0.01 秒）", 1000, "130-1064");
-  number(clocks, "minBattle", "单敌最短（×0.1 秒）", 100, "130-1101");
+  // Show seconds on the original sheet. Detailed rules retain integer ticks.
+  const seconds = assist.settingsPage === "stw";
+  number(clocks, "firstDelay", seconds ? "首次延迟（秒）" : "首次（×0.1 秒）", 100, "130-1098", seconds ? 10 : 1);
+  number(clocks, "attackDelay", seconds ? "攻击延迟（秒）" : "每回合（×0.01 秒）", 1000, "130-1064", seconds ? 100 : 1);
+  number(clocks, "minBattle", seconds ? "单敌最少时间（秒）" : "单敌最短（×0.1 秒）", 100, "130-1101", seconds ? 10 : 1);
   element("small", "0 为关闭。重叠等待取最晚时间，预留至少 1 秒发送。普通模式沿用游戏节奏。", pace);
 
   const retreat = stwGroup(root, "野外撤退");

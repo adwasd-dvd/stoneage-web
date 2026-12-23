@@ -267,6 +267,26 @@ func TestClientOverlayFallsBackTogether(t *testing.T) {
 	}
 }
 
+func TestClientSTWFont(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	for _, f := range []struct{ name, mime, marker string }{
+		{"assist.css", "text/css", "url(./stw-song.woff2)"},
+		{"stw-song.woff2", "font/woff2", "wOF2"},
+	} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+f.name, nil))
+		if res.Code != http.StatusOK || !strings.HasPrefix(res.Header().Get("Content-Type"), f.mime) ||
+			!strings.Contains(res.Body.String(), f.marker) {
+			t.Errorf("missing STW resource %s, status %d", f.name, res.Code)
+		}
+	}
+}
+
 func TestClientAssistControllerAndBattlePolicy(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_CLIENT")
 	if dir == "" {
