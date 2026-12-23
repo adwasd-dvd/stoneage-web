@@ -88,7 +88,7 @@ func TestClientPublicGuide(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	tmp := t.TempDir()
-	for _, name := range []string{"assist", "assist_help"} {
+	for _, name := range []string{"assist", "assist_help", "battle_recovery"} {
 		res, err := http.Get(srv.URL + "/dist/" + name + ".js")
 		if err != nil {
 			t.Fatal(err)
