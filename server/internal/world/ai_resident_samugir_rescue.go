@@ -28,10 +28,16 @@ func samugirPetProgress(e *entity) (levels, xp int) {
 	return
 }
 
+// The standalone gate and the accepted rescue have different work keys.
+// Even with space for the reward, the ledger may defer the rescue itself.
+func (w *World) samugirRescueHeld(e *entity) bool {
+	return w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: heroIslandRescuePlan})
+}
+
 func (w *World) noteSamugirArrival(e *entity) {
 	r := e.aiActor.resident
 	r.samugirVisit = nil
-	if e.eventNow(63) && needsHeroStorage(e) {
+	if e.eventNow(63) && e.pets != nil && (needsHeroStorage(e) || w.samugirRescueHeld(e)) {
 		r.samugirVisit = &samugirRescueVisit{
 			landed: w.now(), x: e.x, y: e.y,
 			active: e.char.NowEvents, done: e.char.EndEvents,
@@ -40,13 +46,20 @@ func (w *World) noteSamugirArrival(e *entity) {
 	}
 }
 
-func (w *World) noteSamugirRecall(e *entity) {
+// Both the training fallback and the decision point can recall a resident.
+// A failed return, a supply trip or a reset from another map is not evidence.
+func (w *World) recallResidentForTraining(e *entity, reason string) {
+	island := e.floor == 500
+	w.resetResidentAtRecordPoint(e, reason)
+	if !island || e.floor == 500 {
+		return
+	}
 	r := e.aiActor.resident
 	v := r.samugirVisit
 	if v == nil || v.recalled {
 		return
 	}
-	if !needsHeroStorage(e) || !r.lastXPAt.Before(v.landed) ||
+	if e.pets == nil || !needsHeroStorage(e) && !w.samugirRescueHeld(e) || !r.lastXPAt.Before(v.landed) ||
 		e.char.NowEvents != v.active || e.char.EndEvents != v.done {
 		r.samugirVisit = nil
 		return
@@ -66,10 +79,12 @@ func (w *World) deferSamugirRescue(e *entity) bool {
 	}
 	v := e.aiActor.resident.samugirVisit
 	if v == nil || !v.recalled || !w.now().Before(v.landed.Add(residentScriptFailMemory)) ||
-		!e.eventNow(63) || !needsHeroStorage(e) || e.char.NowEvents != v.active || e.char.EndEvents != v.done {
+		!e.eventNow(63) || e.eventDone(63) || e.char.NowEvents != v.active || e.char.EndEvents != v.done {
 		return false
 	}
-	if poolFree(e) >= 0 && w.residentRewardStorageSlot(e) >= 0 && w.residentDiscretionaryGold(e) >= petPoolCost(e) {
+	storageBlocked := needsHeroStorage(e) && (poolFree(e) < 0 || w.residentRewardStorageSlot(e) < 0 ||
+		w.residentDiscretionaryGold(e) < petPoolCost(e))
+	if !storageBlocked && !w.samugirRescueHeld(e) {
 		return false
 	}
 	// The village's own XP estimate says nothing about training on the island.
