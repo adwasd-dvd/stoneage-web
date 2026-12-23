@@ -452,7 +452,7 @@ export function renderStwSettings(page, assist) {
   const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
     { rows: 3, "aria-label": "指定攻击名单" });
   names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
-  element("small", "修改名单即启用指定攻击并改用默认顺序。名单为空或没遇到目标时按位置选择。", attack);
+  element("small", "首行可填「位置从下往上」「等级从高到低」「等级从低到高」。普通名单未命中时按默认站位。", attack);
   order.onchange = () => set("order", order.value);
   names.onchange = () => {
     if (!current() || root.hidden) return;

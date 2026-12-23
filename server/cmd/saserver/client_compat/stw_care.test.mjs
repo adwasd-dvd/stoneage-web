@@ -23,9 +23,9 @@ function fixture(t) {
     pets: [{ slot: 0, feedGuard: "fighter", hp: 20, state: "battle", name: "战宠" },
       { slot: 2, feedGuard: "egg", egg: { feeds: 2, wait: 10 }, name: "宠物蛋" }] },
     inventory: { items: [
-      { slot: 0, guard: "armor", damage: "10%", name: "铠甲" },
+      { slot: 0, guard: "armor", damage: "9%", name: "铠甲" },
       ...[9, 10].map(slot => ({ id: 1, slot, guard: "same", name: "肉", flags: 64, pile: 1 })),
-      ...["feed", "medicine"].map((guard,i) => ({ id: 2+i, slot: 11+i, guard, name: guard,
+      ...["feed", "medicine"].map((guard,i) => ({ id: 2+i, slot: 11+i, guard, name: i ? "气力回复药" : guard,
         pile: 1, flags: i ? 0 : 128, fieldMPKey: i ? "mp" : "", target: 1, equip: -1, usable: true })),
     ] } };
   const a = { settings: { open: true }, policy: { care: { free: 45 } }, key: "owner", savePolicy: () => {},
@@ -76,6 +76,86 @@ test("STW bag care sends one guarded request, pauses for tasks and never retries
   arm("131-stack");
   stwCareTick(a, 12000);
   assert.equal(calls.length, 3);
+});
+test("STW #131-1453 checks the selected slots in order, strictly below the wear limit", t => {
+  const { a, d, page, calls, arm } = fixture(t);
+  const head = d.inventory.items[0];
+  delete head.slot; // omitted wire zero
+  head.damage = "10%";
+  const shoe = {slot: 7, guard: "shoe", damage: "不会损坏", name: "鞋"};
+  d.inventory.items.unshift(shoe);
+  const wear = arm("131-wear");
+  stwCareTick(a, 0);
+  assert.deepEqual(calls, []);
+  const box = page.get("131-1453-0");
+  box.checked = false;
+  box.onchange();
+  assert.equal(wear.checked, false);
+  head.damage = "9%";
+  renderStwCare(page, a);
+  assert.equal(page.get("131-1453-0").checked, false);
+  arm("131-wear");
+  stwCareTick(a, 500);
+  assert.deepEqual(calls, []);
+  arm("131-1453-0");
+  arm("131-wear");
+  shoe.damage = "1%";
+  for (let slot = 13; slot <= 53; slot++) d.inventory.items.push({slot});
+  stwCareTick(a, 1000);
+  assert.deepEqual(calls, []);
+  d.inventory.items.pop();
+  stwCareTick(a, 1500);
+  assert.deepEqual(calls, [["move", 0, -1, "armor"]]);
+});
+test("STW #131-1532 checks bottle names, available space, MP and the earliest matching slot", t => {
+  const { a, d, page, calls, arm } = fixture(t);
+  const bottle = d.inventory.items.at(-1);
+  d.inventory.items.unshift({ ...bottle, slot: 14, name: "其他药", guard: "other" },
+    { ...bottle, slot: 15 }, { ...bottle, slot: 16, name: "阿布的水", guard: "water" },
+    { ...bottle, slot: 17, name: "大气力肉", guard: "meat" });
+  a.policy.care.free = 37;
+  renderStwCare(page, a);
+  assert.deepEqual(page.get("131-1532-list").children.map(el => el.value), ["", "medicine", "water", "meat"]);
+  arm("131-1532", "medicine");
+  stwCareTick(a, 0);
+  assert.deepEqual(calls, []);
+  d.inventory.items.push({slot: 18});
+  d.status.mp = d.status.maxMp;
+  stwCareTick(a, 500);
+  assert.deepEqual(calls, []);
+  d.status.mp--;
+  stwCareTick(a, 1000);
+  assert.deepEqual(calls, [["use", 12, 0, "medicine:mp:37"]]);
+});
+test("STW #131-1375 uses a selected recovery meat once, never grants discard or retries", t => {
+  const { a, d, page, calls, arm } = fixture(t);
+  const meat = { slot: 13, name: "补血肉", memo: "回复耐久力", guard: "food", instance: "one",
+    fieldHPKey: "hp", target: 1, equip: -1, usable: true, image: 24001, flags: 256, pile: 2 };
+  d.inventory.items.push(meat, { ...meat, slot: 14, memo: "无", guard: "plain" },
+    { ...meat, slot: 15, flags: 0, guard: "protected" }, { ...meat, slot: 16, fieldHPKey: "", guard: "fake" });
+  d.status.maxHp = d.status.hp;
+  renderStwCare(page, a);
+  assert.deepEqual(page.get("131-1375-list").children.map(el => el.value), ["", "one"]);
+  const eat = arm("131-1375", "one");
+  stwCareTick(a, 0);
+  d.status.hp--;
+  a.teamSession = { permit: {} };
+  stwCareTick(a, 500);
+  assert.deepEqual(calls, []);
+  a.teamSession = null;
+  stwCareTick(a, 1000);
+  assert.equal(eat.checked, false);
+  assert.ok(!a.careSession.enabled.discard);
+  meat.pile--;
+  stwCareTick(a, 1500);
+  assert.equal(a.careSession.pending, null);
+  stwCareTick(a, 2000);
+  renderStwCare(page, a);
+  const second = arm("131-1375", "one");
+  meat.instance = "other";
+  stwCareTick(a, 2500);
+  assert.equal(second.checked, false);
+  assert.deepEqual(calls, [["use", 13, 0, "food"]]);
 });
 test("STW #187 restores only a vacant battle slot from standby, not ride or rest", t => {
   const { a, d, calls, arm } = fixture(t);

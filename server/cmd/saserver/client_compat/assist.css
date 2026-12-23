@@ -856,3 +856,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-stw-login { padding:3px 6px; top:1px; }
   .sa-stw-login button { padding: 2px 8px; }
 }
+.sa-assist-settings .sa-stw-field-tools { grid-column:1/-1; min-width:0; }
+.sa-assist-settings .sa-stw-field-tools select { min-width:0; max-width:65%; }
+.sa-assist-settings .sa-stw-field-tools :is(small,output) { display:block; }

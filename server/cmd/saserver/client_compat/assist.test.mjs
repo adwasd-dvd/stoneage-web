@@ -6283,3 +6283,62 @@ test("STW waits for entry, preserves saved rules while off and resets only on re
   b.leaveWorld();
   assert.equal(b.powered,false);
 });
+
+test("STW field spell binds slot zero, waits for MP observation and stops on a late receipt", () => {
+  const {assist:a, state} = harness();
+  a.character("平时技能");
+  const sent = [];
+  a.host.useFieldSkill = slot => { sent.push(slot); return true; };
+  state.status = {mp:25, professionFieldSkills:[{name:"追踪",mp:25}]};
+  a.fieldSpell = {slot:0, name:"追踪", mp:25, seconds:2, next:0};
+  for (const k of ["manual", "battle", "blocked"]) {
+    state[k] = true;
+    a.tickFieldSpell(0);
+    state[k] = false;
+  }
+  a.run = {mode:"train",paused:true};
+  a.tickFieldSpell(0);
+  a.run = null;
+  assert.deepEqual(sent, []);
+  a.tickFieldSpell(0);
+  a.tickFieldSpell(20);
+  state.status = {...state.status,mp:0};
+  a.tickFieldSpell(1000);
+  state.status = {...state.status,mp:25};
+  a.tickFieldSpell(1999);
+  assert.deepEqual(sent,[0]);
+  a.tickFieldSpell(2000);
+  a.tickFieldSpell(4000);
+  state.status = {...state.status,mp:0};
+  a.tickFieldSpell(10000);
+  assert.equal(a.fieldSpell,null);
+  assert.deepEqual(sent,[0,0]);
+  a.fieldSpell = {slot:0,name:"旧技能",mp:25,seconds:2,next:0};
+  a.tickFieldSpell(11000);
+  assert.equal(a.fieldSpell,null);
+  a.fieldSpell = {slot:0,name:"追踪",mp:25,seconds:2,next:0};
+  a.character("下一位");
+  assert.equal(a.fieldSpell,null);
+});
+
+test("STW clear counts quick and challenge entries only once and preserves battle records", () => {
+  const {assist:a} = harness();
+  a.character("清屏");
+  let cleared = 0;
+  a.host.clearChatDisplay = () => cleared++;
+  a.policy.clearBattles = 2;
+  const msg = {wild:true};
+  a.battleStarted({},false);
+  a.battleStarted({watch:true},true);
+  a.battleStarted({pvp:true},true);
+  a.battleStarted(msg,true);
+  a.battleStarted(msg,true);
+  assert.equal(cleared,0);
+  a.policy.autoChallenge = true;
+  a.battleStarted({event:true},false);
+  assert.equal(cleared,1);
+  a.policy.clearBattles = 0;
+  a.battleStarted({},true);
+  a.battleStarted({},true);
+  assert.equal(cleared,1);
+});

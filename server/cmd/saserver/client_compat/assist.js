@@ -2259,6 +2259,7 @@ export class FieldAssist {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     this.recoveryHint = element("small", "", pages.get("recovery").section);
+    this.fieldTools = element("fieldset", "", pages.get("recovery").section, {class:"sa-stw-field-tools"});
     this.swapHint = element("small", "", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
@@ -2269,6 +2270,88 @@ export class FieldAssist {
     });
     dialog.addEventListener("close", () => { this.syncClassic?.(); });
     this.policyFields = policyFields;
+  }
+
+  // STW #131-1570. Only the character menu's server-provided field
+  // skills are eligible. The interval and authorization last one login.
+  renderFieldTools() {
+    const root = this.fieldTools;
+    root.replaceChildren();
+    element("legend", "平时魔法与清屏", root);
+    const key = this.key;
+    const current = () => this.powered && key && key === this.key && this.settings.open &&
+      this.settingsPage === "recovery" && root.contains(clear);
+    const clear = stwNumber(root, "快速或挑战每几场清屏（0 关）", this.policy.clearBattles ?? 0, 999);
+    clear.setAttribute("data-stw","131-1482");
+    clear.onchange = () => {
+      if (!current()) return;
+      this.policy.clearBattles = Math.min(999, Math.max(0, Math.trunc(Number(clear.value) || 0)));
+      clear.value = this.policy.clearBattles;
+      this.clearCount = 0;
+      this.savePolicy();
+    };
+    const choices = this.host.state().status?.professionFieldSkills ?? [];
+    const spell = this.fieldSpell;
+    const pick = stwSelect(root, "平时魔法", spell?.slot ?? "", [["","请选择职业技能"],
+      ...choices.map(x=>[x.slot ?? 0, x.name + " · " + x.mp + " 气"])], "131-1570");
+    const interval = stwNumber(root, "间隔（秒）", spell?.seconds ?? 180, 3600);
+    interval.min = 1;
+    const active = this.fieldToggle = stwBox(root, "本次登录定时施放", !!spell, "131-field-enable");
+    const note = this.fieldNote = element("output", this.fieldResult || "", root, {role:"status"});
+    element("small", choices.length ? "只使用人物菜单可用的平时技能，开启后首次立即尝试。耗气以游戏结算为准。" :
+      "当前角色没有可用的平时职业技能。", root);
+    pick.disabled = !choices.length;
+    active.disabled = !spell && !choices.length;
+    pick.onchange = interval.onchange = () => {
+      if (current()) this.stopFieldSpell("设置已改，请重新开启。");
+    };
+    active.onchange = () => {
+      if (!current()) return;
+      if (!active.checked) return this.stopFieldSpell("已停止定时施放。");
+      const skill = choices.find(x=>String(x.slot ?? 0) === pick.value);
+      const seconds = Number(interval.value);
+      if (!skill || !(skill.mp > 0) || !Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
+        return this.stopFieldSpell("请选择可用技能，间隔为 1 至 3600 秒。");
+      if (!confirm("本次登录每 " + seconds + " 秒使用「" + skill.name + "」，每次消耗 " + skill.mp + " 气。现在开启？"))
+        return this.stopFieldSpell("已取消。");
+      this.fieldSpell = {slot:skill.slot ?? 0, name:skill.name, mp:skill.mp, seconds, next:0};
+      note.textContent = this.fieldResult = "关闭设置后，在地图上施放。";
+    };
+  }
+
+  stopFieldSpell(reason) {
+    this.fieldSpell = null;
+    this.fieldResult = reason;
+    if (this.fieldToggle) this.fieldToggle.checked = false;
+    if (this.fieldNote) this.fieldNote.textContent = reason;
+  }
+
+  tickFieldSpell(now) {
+    const job = this.fieldSpell;
+    if (!job || !this.powered || !this.key) return;
+    const { field, status, battle, blocked, manual } = this.host.state();
+    const skill = status?.professionFieldSkills?.find(s => (s.slot ?? 0) === job.slot);
+    if (!skill || skill.name !== job.name || skill.mp !== job.mp)
+      return this.stopFieldSpell("职业技能已变化，已停止。");
+    if (job.pending) {
+      if (battle || now >= job.pending.until) return this.stopFieldSpell("未确认耗气，已停用。请核对人物状态。");
+      if (status !== job.pending.status && (status.mp ?? 0) === job.pending.before - job.mp) {
+        job.pending = null;
+        this.fieldResult = "已观察到对应耗气，等待下次施放。";
+        if (this.fieldNote) this.fieldNote.textContent = this.fieldResult;
+      }
+      return;
+    }
+    if (now < job.next || !field?.self || manual || field.target || field.self.moving?.(now) || field.locked || field.waitingWarp || battle || blocked ||
+        this.settings?.open || this.guard || this.serverTask || this.nativePatrol || this.run && (this.run.mode !== "train" || this.run.paused) ||
+        this.stwWatch?.blocked || this.careSession?.pending || this.teamSession?.permit || this.drops ||
+        this.pendingEquip?.length || this.selectingPoint || !Number.isFinite(status.mp) || status.mp < job.mp) return;
+    const before = status.mp;
+    if (!this.host.useFieldSkill?.(job.slot)) { job.next = now + 500; return; }
+    job.pending = {status, before, until:now + 8000};
+    job.next = now + job.seconds * 1000;
+    this.fieldResult = "已申请「" + job.name + "」，等待耗气。";
+    if (this.fieldNote) this.fieldNote.textContent = this.fieldResult;
   }
 
   mountRecoveryChoices(page) {
@@ -2387,6 +2470,7 @@ export class FieldAssist {
       if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
     }
     if (id === "supplies") this.refreshRecoveryChoices();
+    if (id === "recovery") this.renderFieldTools();
     if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
@@ -4076,6 +4160,9 @@ export class FieldAssist {
     if (this.settings?.open) this.settings.close();
     this.tactics = null;
     this.key = key;
+    this.stopFieldSpell("");
+    this.clearCount = 0;
+    this.lastCounted = null;
     stwCareReset(this);
     this.careHold = false;
     stwTeamReset(this);
@@ -4490,6 +4577,7 @@ export class FieldAssist {
 
   resume(now) {
     if (!this.run?.paused) return;
+    if (this.teamSession?.control) this.teamSession.control.paused = false;
     if (stwWatchTick(this, now, true)) return;
     this.run.paused = false;
     this.reenterRouteStep(this.run);
@@ -4500,6 +4588,7 @@ export class FieldAssist {
   }
 
   finish(reason, keepCheckpoint = false) {
+    if (this.teamSession?.control) stwEndControl(this.teamSession);
     if (this.drops && this.run?.dropQueue === this.drops) this.stopDrops("路线结束，已停止丢弃");
     this.clearTarget();
     // A finished or stopped route clears the server's copy; changing
@@ -4552,6 +4641,14 @@ export class FieldAssist {
   }
 
   teamChat(m) { stwTeamChat(this, m); }
+  teamChanged(m) {
+    const link = this.teamSession?.control;
+    if (link && ((m.slot ?? 0) === 0 || (m.slot ?? 0) === link.slot)) {
+      const leader = (m.slot ?? 0) === 0;
+      if (!m.used || m.id !== (leader ? link.self.id : link.id) || !leader && m.name !== link.name)
+        stwEndControl(this.teamSession);
+    }
+  }
   teamMail(m) { stwTeamMail(this, m); }
 
   quickReady(screen, now, message) {
@@ -4618,6 +4715,19 @@ export class FieldAssist {
 
   battleStarted(message = {}, quick) {
     if (!this.powered) return;
+    if (this.fieldSpell?.pending) this.stopFieldSpell("施放尚未确认，进入战斗后已停止。");
+    // 406F55..406FE0: count only quick or challenge entries. The
+    // history remains available when the player scrolls or opens chat.
+    const every = this.policy.clearBattles;
+    if (message !== this.lastCounted && !message.watch && !message.pvp &&
+        (quick || stwChallenge(this, message)) && Number.isInteger(every) && every > 0) {
+      this.lastCounted = message;
+      this.clearCount = (this.clearCount || 0) + 1;
+      if (this.clearCount >= every) {
+        this.clearCount = 0;
+        this.host.clearChatDisplay?.();
+      }
+    }
     stwCaptureStart(this, message);
     if (this.swapBattle) this.endBattleSwap();
     this.swapBattle = message;
@@ -5048,6 +5158,7 @@ export class FieldAssist {
 
   tick(now) {
     if (!this.powered) return;
+    this.tickFieldSpell(now);
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.

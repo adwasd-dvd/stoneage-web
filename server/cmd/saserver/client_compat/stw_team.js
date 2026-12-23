@@ -94,7 +94,49 @@ function stwTeamLines(s) {
     if (!filter.value || filter.value === line.source) element("div", line.text, log);
 }
 
+// #131-1016, 408096..40823B. Translate only the two complete party
+// commands. This can pause or resume the already running local hunt only.
+function stwEndControl(s) {
+  s.control = null;
+  if (s.view?.control) s.view.control.checked = false;
+  stwTeamNote(s, "队友遇敌指令已关闭。");
+}
+
+function stwControlReady(a, s) {
+  const p = s.control;
+  if (!p) return false;
+  const state = a.host.state(), {members, flagged} = stwTeamParty(a);
+  const peer = members[p.slot];
+  if (a.powered === false || a.key !== s.key || !a.key || a.run !== p.run || a.run?.mode !== "train" ||
+      a.serverTask || a.nativePatrol || p.map !== a.mapSequence || state.field?.self !== p.self ||
+      members[0]?.id !== p.self.id || peer?.id !== p.id || peer.name !== p.name ||
+      flagged.some(x=>x.id === p.id)) {
+    stwEndControl(s);
+    return false;
+  }
+  return true;
+}
+
+function stwControlMessage(a, s, m) {
+  const p = s.control;
+  if (!p || m.channel !== "party" || m.fromId !== p.id || m.from !== p.name || !stwControlReady(a,s)) return;
+  if (m.text === "[队]FIGHTSTOP" && !a.run.paused) {
+    a.pause();
+    p.paused = true;
+    stwTeamNote(s, p.name + " 请求暂停遇敌");
+  } else if (m.text === "[队]FIGHTRUN" && p.paused && a.run.paused) {
+    const state = a.host.state();
+    if (s.permit || a.settings?.open || a.stwWatch?.blocked || a.careSession?.pending || a.guard || a.selectingPoint ||
+        state.battle || state.manual || state.blocked || state.field.locked || state.field.waitingWarp ||
+        state.field.follower || state.field.target || !a.host.teamReady?.()) return;
+    p.paused = false;
+    a.resume(performance.now());
+    if (s.control === p) stwTeamNote(s, a.run?.paused ? "仍处于暂停保护。" : p.name + " 请求继续遇敌");
+  }
+}
+
 export function stwTeamChat(a, m) {
+  if (a.teamSession?.control) stwControlMessage(a, a.teamSession, m);
   const s = a.teamSession;
   if (!a.key || s?.key !== a.key || !s.record || !m.text) return;
   const self = a.host.state?.()?.field?.self;
@@ -174,6 +216,7 @@ function stwParcelTick(a, s, p, now) {
 export function stwTeamTick(a, now) {
   const s = a.teamSession;
   if (!s || s.key !== a.key) return false;
+  if (s.control) stwControlReady(a,s);
   const p = s.permit;
   if (p && (now >= p.until || a.serverTask || a.nativePatrol ||
       (a.run || a.stwWatch?.blocked) && !stwSupplyPause(a, p.type) || p.run !== a.run ||
@@ -238,13 +281,16 @@ export function renderStwTeam(page, a) {
     return confirm(text) && current() && stwTeamIdle(a, type);
   };
   function arm(p, message, seconds) {
-    if (s.permit) return tell("另有一次授权，请先取消。");
+    if (s.permit || s.control) return tell("另有一次授权，请先取消。");
     if (!ask(message + "\n有效期 " + seconds + " 秒，只执行一次。", p.type)) return;
     if (p.card && !stwTeamCard(a, p.card)) return tell("请重新选择在线名片。");
     s.permit = { ...p, self, run: a.run, until: performance.now() + seconds * 1000 };
     tell("等待中 · " + message);
   }
-  button(root, "取消本次授权", () => stwTeamCancel(s, "已取消"));
+  button(root, "取消本次授权", () => {
+    if (s.control) stwEndControl(s);
+    stwTeamCancel(s, "已取消");
+  });
   const team = stwGroup(root, "队伍名单");
   const preferences = a.policy.team;
   for (const [key, title] of [["allow", "允许加入"], ["deny", "拒绝加入"], ["leader", "指定队长"]]) {
@@ -259,6 +305,31 @@ export function renderStwTeam(page, a) {
   }
   element("small", "名单每行一个全名，最多 40 人。拒绝优先，允许名单为空时不限制。只标出本队成员，由队长逐人确认移除。", team);
   const roster = element("output", "", team);
+  const peers = stwTeamParty(a).members.flatMap((m,slot) =>
+    slot && m?.id > 0 && m.id !== self?.id ? [{slot,id:m.id,name:m.name}] : []);
+  const source = stwSelect(team, "遇敌指令来源", s.control?.slot ?? "",
+    [["","选择本队成员"], ...peers.map(m=>[m.slot,m.name])], "team-source");
+  const control = stwBox(team, "启用队友战斗控制命令", !!s.control, "131-1016");
+  element("small", "仅队长本次练级。指定成员在队伍频道发送 FIGHTSTOP 暂停，FIGHTRUN 继续。不能启动任务或解除手动暂停。", team);
+  source.onchange = () => { if (current() && s.control) stwEndControl(s); };
+  control.onchange = () => {
+    if (!current()) return;
+    if (!control.checked) return stwEndControl(s);
+    const peer = peers.find(x=>String(x.slot)===source.value);
+    const {members,flagged} = stwTeamParty(a);
+    if (!peer || !(self?.id > 0) || members[0]?.id !== self.id || members[peer.slot]?.id !== peer.id ||
+        members[peer.slot]?.name !== peer.name || flagged.some(x=>x.id===peer.id) || s.permit ||
+        a.run?.mode !== "train" || a.run.paused || a.serverTask || a.nativePatrol) {
+      control.checked = false;
+      return tell("请在队长练级期间选择当前队内允许的成员。");
+    }
+    if (!confirm("允许「" + peer.name + "」暂停并恢复本次练级遇敌？离队、换图或结束练级后失效。")) {
+      control.checked = false;
+      return;
+    }
+    s.control = {...peer,self,run:a.run,map:a.mapSequence,paused:false};
+    tell("本次练级听取「" + peer.name + "」的遇敌指令。");
+  };
   const actions = row(team);
   button(actions, "移除首位标记者", () => {
     const member = stwTeamParty(a).flagged[0];
@@ -414,7 +485,7 @@ export function renderStwTeam(page, a) {
   const record = stwBox(chat, "本次登录显示最近 20 条", s.record, "team-chat");
   const filter = stwSelect(chat, "显示来源", "", [["", "全部"], ...["系统", "自己", "队友", "其他"].map(v => [v, v])], "team-filter");
   const log = element("div", "", chat, { class: "sa-assist-page" });
-  s.view = { page, root, note, roster, log, filter };
+  s.view = { page, root, note, roster, log, filter, control };
   record.onchange = () => {
     if (!current()) return;
     s.record = record.checked;

@@ -72,7 +72,18 @@ function applyMenuSettings() {
 }
 const assistChoices = new AiWindow({ inv: () => inventory.items });
 const activePetSkills = () => pets?.pets?.find((p) => p.slot === pets.battle)?.skills ?? [];
+let clearedThrough = null;
 const assist = new FieldAssist(canvas.parentElement, {
+  clearChatDisplay() {
+    clearedThrough = chatLog.at(-1) ?? null;
+    chatScroll = 0;
+  },
+  useFieldSkill(slot) {
+    if (!assistFieldReady() || screen.input || screen.menus.windowOpen() ||
+        !screen.menus.host.professionFieldUse) return false;
+    screen.menus.host.professionFieldUse(slot);
+    return true;
+  },
   waitForPlayer: true,
   directions: MOVE,
   getBattleMode, setBattleMode,
@@ -243,7 +254,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
     c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));
-    c.on("PartyMember", (m) => {`,
+    c.on("PartyMember", (m) => { if (app.net !== c) return; assist.teamChanged(m);`,
 		`    settingsChanged: () => { if (field) { field.hideOthers = settings.hideOthers; field.showNames = settings.names; } applyCursor(); audio.apply(); },`, `    assistSettings: () => assist.openSettings(),
     stwPowered: () => assist.powered,
     settingsChanged: applyMenuSettings,`,
@@ -251,6 +262,7 @@ const assist = new FieldAssist(canvas.parentElement, {
       assist.floorEntered();`,
 		`    selfStatus = null;
     battle = null;`, `    assist.leaveWorld();
+    clearedThrough = null;
     assistFlagsReady = false;
     etcFlag = 0;
     pets = null;
@@ -326,6 +338,9 @@ const assist = new FieldAssist(canvas.parentElement, {
     } else if (this.moveMode) {
       if (mouse.clicked)`,
 		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!protectPoint && !assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
+		`chatLog.slice(Math.max(0, end - settings.chatLines), end)`,
+		`chatLog.slice(Math.max(chatScroll || !clearedThrough ? 0 : chatLog.lastIndexOf(clearedThrough) + 1, end - settings.chatLines), end)`,
+		`function clearParty() { party.fill(null);`, `function clearParty() { assist.teamChanged({used:false}); party.fill(null);`,
 		`    // 地上的东西：滑鼠停着`, `    assist.tick(now);
     // 地上的东西：滑鼠停着`,
 		modal+"\n  // 开关窗口", modal+`
