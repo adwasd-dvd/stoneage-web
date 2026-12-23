@@ -92,7 +92,8 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		// Price the whole itinerary even when the first ticket is beyond
 		// today's budget. A later leg may be unsold or already in the bag.
 		offer := w.residentFeatherOffer(e, e.floor, wanted, maxGold(e.char.Trans))
-		if offer.shop == nil {
+		if offer.shop == nil || offer.good.price > 0 && plan.ID == "shinku-cave" && floor == 3300 &&
+			step.Phase == "collect" && w.holdShinkuFare(e) {
 			return residentQuestFare{}, false
 		}
 		if quote.offer.shop == nil {
@@ -153,6 +154,19 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		return residentQuestFare{}, false
 	}
 	return quote, true
+}
+
+// The Shinku hand-in and initial acceptance have their own fares. Only the
+// missing Uru flight after acceptance can repeat this paid, fatal journey.
+func (w *World) holdShinkuFare(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	loss := r.shinkuLoss
+	if loss == nil || !now.Before(loss.at.Add(residentScriptFailMemory)) ||
+		e.aiActor.owner != nil || e.assistTask != nil || e.floor != fishingVillage ||
+		!e.eventNow(40) || e.eventDone(40) || w.hasItem(e, 2706) {
+		return false
+	}
+	return now.Before(loss.at.Add(residentScriptDeathHold)) || !w.residentTrainingLoadout(e).saferForPaidRetry(loss.loadout)
 }
 
 func (w *World) residentQuestDepartureBlock(e *entity) string {
@@ -473,6 +487,14 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.face(e, shop)
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
+		}
+		if plan.ID == "shinku-cave" && good.price > 0 && e.floor == fishingVillage &&
+			e.eventNow(40) && !e.eventDone(40) && !w.hasItem(e, 2706) && e.aiActor.owner == nil &&
+			scriptItemMatches(good.def, good.def.Name, "feather:3300") {
+			_, ticket := w.residentScriptNamedItem(e, "feather:3300")
+			if ticket != nil && ticket.ID == good.def.ID && !ticket.QuestReward {
+				r.shinkuTicket = ticket
+			}
 		}
 		if plan.ID == "genou-cave" && good.price > 0 && !e.eventNow(plan.Event) && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) {
 			bid := residentSelectedBid(r.intent)
