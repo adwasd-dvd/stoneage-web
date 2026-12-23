@@ -7,6 +7,7 @@ import os
 import secrets
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 
@@ -122,6 +123,7 @@ def agent(stack, args):
 
 
 def run(args, stack):
+    start_time = time.monotonic()
     brain = agent(stack, args) if args.mode == "hermes" else None
     allowed = (
         "PATH",
@@ -177,6 +179,15 @@ def run(args, stack):
                     if int(span) > deadline - state["minute"]:
                         raise ValueError("window exceeded")
                     state = play(action, int(span))
+                    emit(
+                        "ACTION",
+                        action,
+                        state["minute"],
+                        state["starts"],
+                        state["refused"],
+                        state["scriptSamples"],
+                        state["assistSamples"],
+                    )
                     send(brain, state)
                 elif line.startswith(("TRACE ", "PROFILE ", "REVIEW ")):
                     emit(line.strip())
@@ -206,12 +217,16 @@ def run(args, stack):
         )
     send(world, "end")
     receive(world, "PASS")
+    for line in world.stdout:
+        if line.startswith("RESOURCE "):
+            emit("RESOURCE", *(float(x) for x in line.split()[1:]))
     if world.wait(timeout=20):
         raise RuntimeError("world failed")
     if brain:
         send(brain, {"end": True})
         if brain.wait(timeout=30):
             raise RuntimeError("resident failed")
+    emit("SECONDS", round(time.monotonic() - start_time, 2))
     emit("SUCCESS")
 
 

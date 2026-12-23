@@ -45,14 +45,38 @@ func (c *careerRun) step(e *entity) {
 	}
 	if r.script != nil {
 		w.stepResidentScript(e)
+		if r.script == nil {
+			c.active = ""
+			c.receipt = "脚本已停止，查看是否有断点"
+		}
 		return
 	}
-	if e.assistTask != nil {
+	if e.assistTask != nil || e.busy() || e.party != nil || c.p.owner != nil || residentHasFreight(e) {
 		return
 	}
 	switch c.active {
+	case "forage":
+		if !w.forageResidentMeat(e) && !w.stepResidentEmergencyForage(e) {
+			c.active, c.receipt = "", "不符合采猎条件"
+		}
 	case "market":
+		if e.floor == r.circuit.clinicFloor {
+			w.walkAIResident(e, r.circuit.leaveClinic[r.doorOffset])
+			return
+		}
+		if e.floor == fishingOutskirts {
+			w.returnResidentForTraining(e)
+			return
+		}
 		if e.floor == r.circuit.marketFloor {
+			if w.residentClinicBeforeMarket(e) {
+				c.active, c.receipt = "", "售货前须先治疗"
+				return
+			}
+			if w.sellResidentHomeSupply(e) || w.sellResidentJunk(e) {
+				c.receipt = "售货成交"
+				return
+			}
 			shop := w.residentCounterSupply(e, false).shop
 			if shop == nil {
 				shop = w.residentJunkOffer(e, e.floor, false).shop
@@ -61,10 +85,18 @@ func (c *careerRun) step(e *entity) {
 				w.walkAIResident(e, residentCounter(shop))
 				return
 			}
-			w.walkAIResident(e, r.circuit.leaveMarket[r.doorOffset])
+			c.active = ""
+			if c.receipt != "售货成交" {
+				c.receipt = "没有可出售的余货"
+			}
 			return
 		}
-		if !w.walkResidentHomeMarket(e) {
+		door := r.circuit.enterMarket[r.doorOffset]
+		offer := w.residentMeatOffer(e, r.circuit.marketFloor, false)
+		if offer.shop == nil {
+			offer = w.residentJunkOffer(e, r.circuit.marketFloor, false)
+		}
+		if e.floor != r.circuit.villageFloor || door.exitFloor != r.circuit.marketFloor || w.residentClinicBeforeMarket(e) || !w.walkResidentSale(e, offer, door, 0) {
 			c.active = ""
 			c.receipt = "没有可成交的货物或当前不在本村"
 		}
@@ -103,6 +135,14 @@ func (c *careerRun) order(cmd string) string {
 		c.receipt = "已停止本次练级"
 		return c.receipt
 	}
+	if cmd == "resume" && e != nil && !e.busy() && e.party == nil && c.p.owner == nil && !residentHasFreight(e) && r.script == nil && r.sharedAssist == nil && e.assistTask == nil {
+		if !w.resumeResidentScript(e) {
+			return "未恢复，断点无效或条件不足"
+		}
+		c.active, c.receipt = cmd, "已恢复"
+		c.starts++
+		return c.receipt
+	}
 	if e != nil && !e.busy() && e.party == nil && c.p.owner == nil && r.script == nil && r.scriptCheckpoint == nil && (cmd == "points" || cmd == "equip") {
 		if cmd == "points" {
 			if e.char.Points == 0 {
@@ -137,7 +177,9 @@ func (c *careerRun) order(cmd string) string {
 	case "clinic":
 		ok = w.startResidentClinicScript(e)
 	case "market":
-		ok = e.floor == r.circuit.marketFloor || e.floor == r.circuit.villageFloor
+		ok = e.floor == r.circuit.marketFloor || e.floor == r.circuit.villageFloor || e.floor == r.circuit.clinicFloor || e.floor == fishingOutskirts
+	case "forage":
+		ok = w.forageResidentMeat(e) || w.stepResidentEmergencyForage(e)
 	case "return":
 		ok = e.floor != fishingVillage && e.floor != fishingElderHouse
 	case "route":
@@ -196,6 +238,9 @@ func (c *careerRun) snapshot(minute int, answer string) string {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"petLevelHpMaxLoyalty": pet,
+		"cashReserve":          c.w.residentCashReserve(e),
+		"inClinic":             e.floor == c.p.resident.circuit.clinicFloor,
+		"inMarket":             e.floor == c.p.resident.circuit.marketFloor,
 		"statPoints":           e.char.Points,
 		"xp":                   e.char.Exp,
 		"hasCheckpoint":        c.p.resident.scriptCheckpoint != nil,
