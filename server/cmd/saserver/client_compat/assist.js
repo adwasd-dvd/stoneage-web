@@ -1589,6 +1589,9 @@ export class FieldAssist {
     this.toggle.className = "sa-assist-launch";
     this.toggle.onclick = () => this.togglePanel(this.panel.hidden);
     this.summary = element("output", "", bar, { "aria-live": "polite" });
+    this.chatStopMini = element("button","停止说话",bar,{type:"button"});
+    this.chatStopMini.hidden = true;
+    this.chatStopMini.onclick = () => stwSpeechStop(this);
     this.pauseButton = element("button", "暂停", bar, { type: "button" });
     this.pauseButton.onclick = () => this.toggleTaskPause();
     this.stopButton = element("button", "停止", bar, { type: "button" });
@@ -1752,16 +1755,17 @@ export class FieldAssist {
     this.mountStwTools();
     general.append(shortcuts);
     const route = this.routeFields = this.pages.get("script").section;
+    this.mountScriptRunner(route);
     this.execution = element("output", "", route, { class: "sa-assist-catalog-details", role: "status" });
-    const choose = element("button", "任务设置", route, {type:"button",class:"stw-open-tasks"});
-    choose.onclick = () => this.openTasks();
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
 
-    const consent = element("label", "守桥接管 · 等待 30 秒后自动挑战", picker, { class: "sa-assist-check" });
+    const guardConfig = this.taskGuard = element("details", "", picker, {class:"stw-task-guard"});
+    element("summary", "守桥设置", guardConfig);
+    const consent = element("label", "守桥接管 · 等待 30 秒后自动挑战", guardConfig, { class: "sa-assist-check" });
     this.guardEnabled = element("input", "", consent, { type: "checkbox", autocomplete: "off" });
     this.guardEnabled.onchange = cancelGuard;
-    element("small", "仅本次登录。到桥前开启，遇近藏或愿藏时由助手备战，胜后续走。倒计时中按键、点击或切走页面可取消本次接管。", picker);
+    element("small", "仅本次登录。到桥前开启，遇近藏或愿藏时由助手备战，胜后续走。倒计时中按键、点击或切走页面可取消本次接管。", guardConfig);
     this.gameGuide = attachGameGuide(picker, this);
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
     this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
@@ -1835,6 +1839,7 @@ export class FieldAssist {
     this.catalogSelect.onkeydown = (event) => {
       if (event.key === "Enter") event.preventDefault();
     };
+    picker.append(guardConfig);
     const chain = element("div", "", picker, { class: "sa-assist-checks" });
     this.planFirst = element("button", "手动指定前置", chain, { type: "button" });
     this.planNext = element("button", "预览连做", chain, { type: "button" });
@@ -1851,7 +1856,7 @@ export class FieldAssist {
     element("small", "每行一步。丢弃道具按完整名称匹配，运行前会确认。", edit);
     this.routeText = element("textarea", "", edit, { rows: "5", "aria-label": "本地路线指令", spellcheck: "false" });
     this.routeText.disabled = true;
-    this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
+    this.catalogDetails = element("fieldset", "", route, { class: "sa-assist-catalog-details stw-task-info" });
     this.scriptProgress = element("output", "", route);
     const report = this.trainingReport = element("details", "", route);
     report.hidden = true;
@@ -1931,6 +1936,7 @@ export class FieldAssist {
     this.panelPause.onclick = this.pauseButton.onclick;
     this.panelStop = element("button", "停止", controls, { type: "button" });
     this.panelStop.onclick = this.stopButton.onclick;
+    for (const b of [this.startButton,this.panelPause,this.panelStop]) b.classList.add("stw-shared-control");
     panel.oninput = () => { this.message.textContent = ""; this.readProfile(); };
     panel.onchange = () => this.readProfile();
     panel.onsubmit = (event) => {
@@ -2174,6 +2180,11 @@ export class FieldAssist {
 
     const talk = this.pages.get("talk").section;
     for (const type of ["input","change"]) talk.addEventListener(type,e=>e.stopPropagation());
+    const launch = this.chatShortcut = element("button","聊天专页",talk,{type:"button"});
+    launch.onclick = () => stwInfoWindow(this,false,"聊天专页");
+    const stop = this.chatStop = element("button","停止自动说话",talk,{type:"button"});
+    stop.hidden = true;
+    stop.onclick = () => stwSpeechStop(this);
     const picker = element("div","",talk,{class:"stw-phrases"});
     const phrases = element("fieldset", "", talk);
     element("legend", "常用短语", phrases);
@@ -2186,6 +2197,7 @@ export class FieldAssist {
         hint.textContent = "草稿最多 120 个字符。";
         return;
       }
+      stwSpeechStop(this);
       draft.value += phrase;
       hint.textContent = "";
       draft.focus();
@@ -2195,7 +2207,7 @@ export class FieldAssist {
     }
 
     stwPhrasePicker(this,picker,insert);
-    draft.oninput = () => { hint.textContent = ""; };
+    draft.oninput = () => { hint.textContent = ""; stwSpeechStop(this); };
     const fill = element("button", "填入聊天栏", talk, { type: "button" });
     element("small", "只填入草稿。请在游戏聊天栏核对频道并按回车发送。", talk);
     fill.onclick = () => {
@@ -2210,6 +2222,7 @@ export class FieldAssist {
         hint.textContent = error || "聊天栏暂不可用。";
         return;
       }
+      stwSpeechStop(this);
       draft.value = hint.textContent = "";
       this.togglePanel(false);
     };
@@ -2264,6 +2277,126 @@ export class FieldAssist {
       this.selectPage("general");
     }
     if (this.pages) this.syncPaneTabs();
+  }
+
+  // #186 uses a SysTreeView32, not the #150 script editor. The tree
+  // selects catalog IDs; the same form owns validation and all commands.
+  mountScriptRunner(route) {
+    const runner = element("div", "", route, {class:"stw-runner"});
+    const row = (tag, id, text, parent = runner, attrs = {}) =>
+      element(tag, text, parent, {"data-stw":"186-" + id, ...attrs});
+    const map = row("div", 1042, "地图：");
+    const pos = row("div", 1045, "坐标：");
+    const tree = row("div", 1516, "", runner, {class:"stw-script-tree",role:"group","aria-label":"脚本目录"});
+    const status = row("div", 1539, "");
+    const command = row("div", 1203, "");
+    const buttons = element("div", "", runner, {class:"stw-script-buttons"});
+    const run = row("button", 1043, "运行", buttons, {type:"button"});
+    const pause = row("button", 1044, "暂停", buttons, {type:"button"});
+    const stop = row("button", 1047, "停止", buttons, {type:"button"});
+    const choose = element("button", "任务设置", runner, {type:"button",class:"stw-open-tasks"});
+    choose.onclick = () => this.openTasks();
+    const available = () => this.powered && !this.tasks && !this.settings?.open && leftVisible(this,"script");
+    run.onclick = () => {
+      if (!available() || run.disabled || this.run || this.serverTask) return;
+      this.activatePage("script");
+      const choice = this.catalog?.find(e => e.id === this.catalogID);
+      if (!choice || this.catalogSelect.value !== choice.id || this.startButton.disabled) return;
+      // A missing prerequisite or per-task config must be visible first.
+      if (choice.reason || choice.fillItems?.length || choice.id === "fishing-training-140" ||
+          !playerScript(choice) || this.gameGuide?.panel.open) return this.openTasks();
+      this.startButton.click();
+    };
+    pause.onclick = () => { if (available() && !pause.disabled) this.pauseButton.onclick(); };
+    stop.onclick = () => { if (available() && !stop.disabled) this.stopButton.onclick(); };
+    this.syncScriptLocation = field => {
+      const title = "地图：" + (field?.floor != null ? [field.floorName,field.floor].filter(x=>x!=null).join(" ") : "—");
+      const xy = "坐标：" + (field?.self ? field.self.x + ", " + field.self.y : "—");
+      if (map.textContent !== title) map.title = map.textContent = title;
+      if (pos.textContent !== xy) pos.textContent = xy;
+    };
+
+    // Defer the many leaf controls until a folder is expanded. A catalog
+    // update invalidates old handlers even if a different entry has the same title.
+    let folders = new Map(), branches = new Map(), leaves = new Map(), active;
+    this.rebuildScriptTree = entries => {
+      const previous = folders;
+      folders = new Map();
+      leaves = new Map();
+      branches = new Map();
+      active = undefined;
+      tree.replaceChildren();
+      const names = new Map();
+      for (const e of entries) if (playerScript(e)) names.set(e.title, (names.get(e.title) || 0)+1);
+      for (const entry of entries) {
+        if (!playerScript(entry)) continue;
+        const [category, path] = scriptFolder(entry);
+        let parent = tree;
+        const ancestors = [];
+        for (const name of [category,path].filter(Boolean)) {
+          const key = JSON.stringify([category, ancestors.length, name]);
+          if (!folders.has(key)) {
+            const box = element("details", "", parent);
+            element("summary", name, box);
+            const branch = {box, entries:[], ready:false};
+            folders.set(key, branch);
+            box.ontoggle = () => {
+              if (folders.get(key) !== branch || !box.open || branch.ready) return;
+              branch.ready = true;
+              for (const e of branch.entries) {
+                const label = names.get(e.title) > 1 ? e.title + " · " + e.id : e.title;
+                const option = element("button", label, box, {type:"button", "data-script-id":e.id,
+                  title:scriptLabel(e) + " · " + e.id, "aria-pressed":String(active===e.id)});
+                leaves.set(e.id, option);
+                option.onclick = () => {
+                  if (!available() || this.run || this.serverTask || leaves.get(e.id)!==option) return;
+                  this.activatePage("script");
+                  if (leaves.get(e.id) === option) this.selectCatalogScript(e.id);
+                };
+              }
+            };
+            box.open = !!previous.get(key)?.box.open;
+          }
+          const branch = folders.get(key);
+          ancestors.push(branch);
+          parent = branch.box;
+        }
+        ancestors.at(-1).entries.push(entry);
+        branches.set(entry.id, ancestors);
+      }
+      if (!branches.size) element("span","暂无可选脚本",tree);
+    };
+    this.syncScriptRunner = () => {
+      const task = this.serverTask, local = this.run;
+      const busy = !!(task || local);
+      const id = task?.id || local?.routeID || (!busy && this.catalogID);
+      const choice = id && this.catalog?.find(e => e.id === id);
+      if (active !== id) {
+        leaves.get(active)?.setAttribute("aria-pressed","false");
+        active = id;
+        for (const branch of branches.get(id) ?? []) {
+          branch.box.open = true;
+          branch.box.ontoggle();
+        }
+        leaves.get(id)?.setAttribute("aria-pressed","true");
+      }
+      this.syncScriptLocation(this.host.state().field);
+      const title = task?.title || choice?.title || (local && labels[local.mode]) || "未选择脚本";
+      status.textContent = status.title = title;
+      const line = this.scriptProgress.textContent || (busy ? this.status : choice ? scriptAvailability(choice).label : "—");
+      command.textContent = command.title = "当前指令：" + line;
+      run.disabled = busy || !choice || this.catalogSelect.value !== id || !choice.native && !choice.steps?.length;
+      pause.disabled = stop.disabled = !busy;
+      pause.textContent = this.pauseButton.textContent;
+      tree.inert = busy;
+      const relevant = this.guardEnabled.checked || sceneryRoutes.get(id)?.guard || id === "capture:74" ||
+        /近藏|愿藏|守桥/.test([choice?.title,choice?.purpose,choice?.reason,task?.detail].join(" "));
+      this.taskGuard.hidden = !relevant;
+      if (this.guardFor !== id) {
+        this.guardFor = id;
+        this.taskGuard.open = !!relevant;
+      }
+    };
   }
 
   // Reparent the live form controls. A second picker would have its own
@@ -3301,6 +3434,7 @@ export class FieldAssist {
     }
     if (!entries.some(row => row.id === this.sotReturnID && row.native && !referenceOnly(row))) this.sotReturnID = null;
     this.catalog = entries;
+    this.rebuildScriptTree?.(entries);
     this.gameGuide?.refresh();
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
@@ -3481,6 +3615,7 @@ export class FieldAssist {
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
+    element("legend", "相关信息", this.catalogDetails);
     if (this.inspection) this.inspection.textContent = "";
     if (this.inspectButton) this.inspectButton.disabled = !chosen || !this.host.requestCatalog ||
       this.catalogSelect.value !== chosen.id;
@@ -3589,9 +3724,10 @@ export class FieldAssist {
         for (const item of section.items) element("li", item, list);
       }
     }
-    if (chosen?.native && chosen.steps?.length) {
-      const details = element("details", "", this.catalogDetails);
-      element("summary", "查看完整任务流程", details);
+    if (chosen?.steps?.length) {
+      const details = element("details", "", this.catalogDetails, {class:"stw-task-lines"});
+      element("summary", chosen.native ? "查看完整任务流程" : "脚本内容 · 只读", details);
+      details.open = !chosen.native && chosen.steps.length <= 10;
       const phases = element("ol", "", details);
       for (const phase of chosen.steps) element("li", phase, phases);
     }
@@ -3837,6 +3973,7 @@ export class FieldAssist {
       const location = `地图　${field.floorName || ""} ${field.floor}\n坐标　${field.self.x}, ${field.self.y}`;
       if (this.mapLocation.textContent !== location) this.mapLocation.textContent = location;
     }
+    if (this.leftPage === "script") this.syncScriptLocation?.(field);
     if (this.leftPage === "party" || this.leftPage === "player") this.renderDetails();
   }
 
@@ -4394,7 +4531,11 @@ export class FieldAssist {
     this.lastCounted = null;
     stwCareReset(this);
     this.careHold = false;
+    stwSpeechStop(this);
     stwTeamReset(this);
+    if (this.quizEnabled) this.quizEnabled.checked = false;
+    if (this.quizNote) this.quizNote.textContent = "";
+    this.quizLast = null;
     this.phrasePicker?.reset();
     stwWatchReset(this);
     this.stwHunt = this.stwHuntDraft = null;
@@ -4661,6 +4802,7 @@ export class FieldAssist {
     this.trainingText.textContent = this.trainingSummary || "";
     this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
+    this.syncScriptRunner?.();
     this.renderRoutePoints(!!mode);
   }
 
@@ -4873,6 +5015,7 @@ export class FieldAssist {
   }
 
   teamChat(m) { stwTeamChat(this, m); }
+  quizReply(m) { return stwQuizReply(this,m); }
   teamChanged(m) {
     const link = this.teamSession?.control;
     if (link && ((m.slot ?? 0) === 0 || (m.slot ?? 0) === link.slot)) {
@@ -5411,6 +5554,7 @@ export class FieldAssist {
 
   tick(now) {
     if (!this.powered) return;
+    if (this.teamSession?.speech?.job) stwSpeechSend(this,now,true);
     if (this.statPlan) this.tickStatPlan(now);
     if (this.fieldSpell && !this.statPlan?.pending) this.tickFieldSpell(now);
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {

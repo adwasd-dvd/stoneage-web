@@ -373,7 +373,8 @@ func testClientAssistBattlePolicy(t *testing.T, dir string) {
 		"client_compat/stw_training.test.mjs",
 		"client_compat/stw_targets.test.mjs", "client_compat/stw_stats.test.mjs",
 		"client_compat/stw_profiles.test.mjs", "client_compat/stw_advice.test.mjs",
-		"client_compat/stw_watch.test.mjs", "client_compat/stw_care.test.mjs", "client_compat/stw_team.test.mjs")
+		"client_compat/stw_watch.test.mjs", "client_compat/stw_care.test.mjs", "client_compat/stw_team.test.mjs",
+		"client_compat/stw_quiz.test.mjs", "client_compat/stw_chat.test.mjs")
 	cmd.Env = append(os.Environ(), "STONEAGE_ASSIST_MODULES="+temporary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("client assist: %v\n%s", err, output)

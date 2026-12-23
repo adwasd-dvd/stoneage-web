@@ -1024,6 +1024,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 }
 .sa-stw-body #sa-assist-script > .sa-assist-picker,
 .stw-tasks .stw-open-tasks { display:none; }
+.sa-assist .stw-tasks > .sa-assist-settings-body { flex:1; min-height:0; }
 .stw-tasks .sa-assist-page { min-width:0; overflow-wrap:anywhere; gap:3px; }
 .stw-tasks > .sa-assist-actions { flex:none; max-height:28%; overflow:auto; padding:3px; }
 .stw-tasks .sa-assist-actions [role=status], .stw-tasks .sa-assist-missing li { color:#8c1604; }
@@ -1083,4 +1084,89 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .stw-info .stw-info-tabs:has(> :last-child:nth-child(2)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:0; min-height:28px; }
   .sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows .sa-stw-tactic { grid-template-columns:1.35fr 1fr; }
+}
+
+/* #186 97 × 303. Leave only the tree, readouts and controls in the dock.
+   #150's read-only content and related information live in the task window. */
+.sa-stw-body #sa-assist-script > :not(.stw-runner),
+.stw-tasks #sa-assist-script > .stw-runner { display:none; }
+.sa-stw-body #sa-assist-script { height:100%; grid-template-rows:minmax(0,1fr); }
+.stw-runner {
+  min-width:0; display:grid; grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto auto minmax(74px,1fr) auto auto auto auto;
+  gap:2px; font-variant-numeric:tabular-nums;
+}
+.stw-runner > [data-stw="186-1042"] { line-height:1.7; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stw-runner > :is([data-stw="186-1539"],[data-stw="186-1203"]) {
+  max-height:3.1em; overflow:auto; line-height:1.45; overflow-wrap:anywhere;
+}
+.stw-runner > [data-stw="186-1203"] { min-height:2.9em; }
+.stw-script-tree {
+  background:#fff; color:#000; border:2px inset #eee; padding:2px;
+  min-width:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+}
+.stw-script-tree details { padding:0 0 0 10px; }
+.stw-script-tree details > details { border-left:1px dotted #888; margin-left:1px; }
+.stw-script-tree summary {
+  min-height:var(--stw-row); display:flex; align-items:center; gap:3px;
+  cursor:pointer; margin-left:-10px; background:#fff; list-style:none;
+}
+.stw-script-tree summary::-webkit-details-marker { display:none; }
+.stw-script-tree summary::before {
+  content:"+"; border:1px solid #777; display:block; text-align:center;
+  flex:0 0 10px; font:11px/10px Arial; color:#000; background:#fff;
+}
+.stw-script-tree details[open] > summary::before { content:"−"; }
+.sa-assist .sa-assist-panel .sa-stw-body .stw-script-tree button[data-script-id] {
+  display:block; width:100%; padding:1px 3px; text-align:left;
+  background:#fff; box-shadow:none; border:none; white-space:normal;
+  overflow-wrap:anywhere; line-height:1.3;
+}
+.sa-assist .sa-assist-panel .sa-stw-body .stw-script-tree button[data-script-id][aria-pressed=true] {
+  background:#000080; color:white; outline-offset:-1px;
+}
+.stw-script-buttons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; }
+[data-stw-layout=double] .sa-assist-panel:has(#sa-assist-script:not([hidden])) > .sa-assist-actions .stw-shared-control,
+.sa-assist-panel[data-side=left]:has(#sa-assist-script:not([hidden])) > .sa-assist-actions .stw-shared-control { display:none; }
+.stw-tasks .stw-task-info { min-width:0; align-content:start; }
+.stw-tasks .stw-task-info > * { min-width:0; }
+.stw-tasks .stw-task-guard summary, .stw-tasks .stw-task-lines summary { cursor:pointer; }
+.stw-tasks .stw-task-lines ol {
+  background:white; border:2px inset #eee; max-height:11em; overflow:auto;
+  padding:2px 2px 2px 3em; margin:2px 0; white-space:pre-wrap; font-variant-numeric:tabular-nums;
+}
+.stw-tasks .sa-assist-picker :is(input[type=search],select) { max-width:100%; }
+.stw-tasks .sa-assist-picker select[size] { height:7.5em; }
+.stw-tasks .sa-assist-actions { display:flex; flex-wrap:wrap; align-items:center; gap:3px; }
+.stw-tasks .sa-assist-actions > * { min-width:0; overflow-wrap:anywhere; }
+.stw-tasks .sa-assist-actions > .sa-assist-checks { order:-1; }
+.stw-tasks .sa-assist-catalog-options { flex-wrap:wrap; }
+.stw-tasks .sa-assist-page > .sa-assist-picker > .sa-assist-checks { flex-wrap:wrap; }
+@media (orientation:landscape) and (min-width:631px) {
+  .stw-tasks .sa-assist-settings-body #sa-assist-script { grid-template-rows:repeat(8,auto) 1fr; align-items:start; }
+}
+
+/* STW 146: 349:69 log and command column, fixed input under the log. */
+.sa-assist .stw-info[data-tab="聊天专页"] .sa-assist-settings-body { display:flex; flex:1; min-height:0; }
+.stw-room { display:grid; flex:1; min-width:0; grid-template-columns:minmax(0,1fr) 116px; gap:5px; }
+.stw-room-main { display:grid; min-width:0; grid-template-rows:minmax(122px,1fr) auto auto; gap:3px; }
+.stw-room-log { min-width:0; padding:3px; background:#101d3b; color:white; border:2px inset white;
+  white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; min-height:0; height:100%; user-select:text; line-height:1.45; }
+.stw-room-line { display:flex; gap:2px; min-width:0; margin:0; }
+.sa-assist .stw-room-line input { flex:1; min-width:0; width:0; }
+.sa-assist .stw-room-line button { min-width:58px; }
+.stw-room-side { min-width:0; display:grid; align-content:start; gap:2px; }
+.stw-room-display { display:grid; }
+.sa-assist .stw-room-side fieldset { min-width:0; margin:0; padding:0 3px 3px; display:grid; gap:2px; }
+.sa-assist .stw-room-side fieldset:first-of-type { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.sa-assist .stw-room-side label { display:flex; min-width:0; align-items:center; justify-content:flex-start; gap:2px; white-space:nowrap; }
+.sa-assist .stw-room-side label :is(input[type=number],select) { min-width:0; flex:1; width:45px; }
+.sa-assist .stw-room-main output { font-size:12px; color:#17285c; }
+@media (orientation:portrait), (max-width:630px) {
+  .stw-room { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(114px,1fr) auto; }
+  .stw-room-main { grid-template-rows:minmax(62px,1fr) auto auto; }
+  .stw-room-side { grid-template-columns:1fr 1fr; gap:5px; }
+  .stw-room-display { grid-column:1/-1; grid-template-columns:1fr 1fr; }
+  .sa-assist .stw-room-side label { min-height:26px; }
+  .sa-assist .stw-room-side fieldset:first-of-type { align-content:start; }
 }

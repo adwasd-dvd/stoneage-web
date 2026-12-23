@@ -103,6 +103,7 @@ function stwMainWindow(a, general, secondary) {
   a.reduce = a.policyToggle(toggles,"减少野怪","reduce");
   a.recovery = a.policyToggle(toggles,"自动恢复","recovery");
   a.quickLogToggle = a.policyToggle(toggles,"回放战报","combatLog");
+  stwQuizControls(a,secondary);
   const row = element("label","任务",tools);
   a.mode = element("select","",row);
   for (const value of ["train","capture"]) element("option",labels[value],a.mode,{value});

@@ -19,7 +19,7 @@ function stwPhrasePicker(assist, parent, insert) {
     "data-stw":"185-1194", title:"填入游戏聊天栏时同步游戏的说话颜色",
   });
   element("option","沿用游戏",color,{value:""});
-  ["白","水蓝","紫","蓝","黄","绿","红","灰","深蓝","深绿"].forEach((name,i) => element("option",name,color,{value:i}));
+  stwColors.forEach((name,i) => element("option",name,color,{value:i}));
   let phrases = [];
   const current = () => select.value ? phrases[Number(select.value)] : null;
   select.onchange = () => {
@@ -249,6 +249,7 @@ function stwInfoWindow(a,library,initial) {
   const tabs = element("nav","",win,{class:"sa-assist-tabs stw-info-tabs"});
   const body = element("div","",win,{class:"sa-assist-settings-body"});
   const detach = () => {
+    if (a.teamSession?.speech) a.teamSession.speech.view = null;
     if (a.teamSession?.view?.page === body) a.teamSession.view = null;
   };
   const info = a.info = { body, close() {
@@ -280,7 +281,8 @@ function stwInfoWindow(a,library,initial) {
       stwLibrary(body,tab,a);
     } else {
       a.infoTab = tab;
-      if (["一般邮件","聊天专页","宠物邮件","自动寄气"].includes(tab)) {
+      if (tab === "聊天专页") return stwChatWindow(body,a);
+      if (["一般邮件","宠物邮件","自动寄气"].includes(tab)) {
         renderStwTeam(body,a,tab);
         return;
       }
