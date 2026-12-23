@@ -568,8 +568,11 @@ func (w *World) prepareMiningBeforeUnload(e *entity) bool {
 
 func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	r := e.aiActor.resident
-	if r.returning || e.busy() || w.now().Before(r.nextPetQuest) {
+	if r.returning || e.busy() {
 		return false
+	}
+	if w.now().Before(r.nextPetQuest) {
+		return id == "genou-cave" && w.waitForFundedGenou(e)
 	}
 	for _, p := range residentActivities {
 		// A full script roster cannot fall back to a walk without a pair.
