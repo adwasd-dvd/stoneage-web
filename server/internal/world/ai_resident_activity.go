@@ -1358,6 +1358,14 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			return false
 		}
 		consumed := e.inv[slot] != item || item.count() < before
+		if plan.ID == "shinku-cave" && route.To == 3300 && consumed {
+			if r.shinkuTicket == item && contact.Floor == fishingVillage && step.Phase == "collect" &&
+				r.script != nil && r.script.activityID == plan.ID && e.aiActor.owner == nil {
+				build := w.residentTrainingLoadout(e)
+				r.script.shinkuFlight = &build
+			}
+			r.shinkuTicket = nil
+		}
 		if plan.ID == "hero-island-entry" && route.To == 1000 && consumed {
 			w.equipHeroEscort(e)
 		}

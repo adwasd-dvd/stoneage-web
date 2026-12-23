@@ -45,6 +45,9 @@ func (w *World) holdHeroGuardFare(e *entity) bool {
 	if now.Before(loss.At.Add(residentScriptDeathHold)) {
 		return true
 	}
-	current := w.residentTrainingLoadout(e)
-	return !current.improvesOn(loss.Build) || !current.clearlyStrongerThan(loss.Build)
+	return !w.residentTrainingLoadout(e).saferForPaidRetry(loss.Build)
+}
+
+func (current residentTrainingLoadout) saferForPaidRetry(previous residentTrainingLoadout) bool {
+	return current.improvesOn(previous) && current.clearlyStrongerThan(previous)
 }

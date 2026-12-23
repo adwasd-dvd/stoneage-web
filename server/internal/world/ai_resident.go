@@ -48,6 +48,8 @@ type aiResident struct {
 	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
 	heroGuard                    *heroGuardLoss
+	shinkuTicket                 *Item             // only the paid Uru feather, never travel authorization
+	shinkuLoss                   *residentAreaLoss // session-local, never shared with other residents
 	dreamGuard                   dreamGuardLoss
 	petSwap                      *residentPetSwapHold // #610: a pet_swap the normal pet choice keeps
 	assistTravel                 residentAssistTravel

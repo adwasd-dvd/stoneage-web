@@ -139,6 +139,7 @@ type residentScriptRun struct {
 	samugir         sceneryTalk
 	cavePets        *petBlessing // live pair only, never a saved exchange authorization
 	flight          *ledgerFlightReceipt
+	shinkuFlight    *residentTrainingLoadout // actual paid departure on this run
 	occupiedPaused  bool
 	gateRetryPaused bool      // Same trip prevented from leaving before a new attempt.
 	occupiedSince   time.Time // temporary player occupancy at an ordinary walk target
@@ -1148,6 +1149,14 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 		duration, useful = residentScriptDeathHold, false
 	}
 	outcome.Until, outcome.Useful = now.Add(duration), useful
+	if r.script.activityID == "shinku-cave" && e.aiActor.owner == nil {
+		if useful || outcome.QuestChanged || outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 ||
+			!e.eventNow(40) || e.eventDone(40) || w.hasItem(e, 2706) {
+			r.shinkuLoss = nil
+		} else if build := r.script.shinkuFlight; build != nil && outcome.Deaths > 0 {
+			r.shinkuLoss = &residentAreaLoss{at: now, loadout: *build, party: 1}
+		}
+	}
 	if outcome.Deaths > 0 && !r.script.deathHoldUntil.IsZero() {
 		outcome.Until = r.script.deathHoldUntil
 	}
