@@ -377,7 +377,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 
   applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
-		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings();
+		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings(), freePetSlots = 5 - this.petCount();
     const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
 		`if (kind === "escape") { this.sendPet(-1, -1); return; }`, `if (kind === "escape" || kind === "pet") { this.sendPet(-1, -1); return; }`,
 		`submitPet(slot        ) {`, `submitPet(slot, swap) {`,
@@ -411,12 +411,17 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, maxMp: a.f.maxMp, pet: !!a.f.pet, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
 		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, exp: pet.info.exp, nextExp: pet.info.nextExp, loyalty: pet.info.loyalty, skills: pet.info.skills`,
 		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
-      captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp, event: this.event,
+      captureSpace: freePetSlots > 0, freePetSlots, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp, event: this.event,
       professionSkills: this.professionSkills, professionCharging: this.professionCharging,
       stw: this.pvp ? null : assist?.stw, stwRide: assist?.stwRide,
       assist: this.pvp || this.event ? null : assist,`,
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;
-    if (cmd.heldForPetHeal) this.heldForPetHeal = true;`)
+    if (cmd.heldForPetHeal) this.heldForPetHeal = true;
+    const submittedHunt = !this.sent && cmd.huntIndex && assist?.hunt;`,
+		`default: this.submit(cmd.kind, cmd.target);
+    }`, `default: this.submit(cmd.kind, cmd.target);
+    }
+    if (submittedHunt && this.sent) submittedHunt.spellIndex = cmd.huntIndex;`)
 	updatedSmart := replaceClientScript(patchBattleRecovery(smart),
 		`  const onlyPet = meF.hp <= 0;`, `  if (c.stw && !c.pvp) return stwChoose(s, c, magicTargetSlot, petTargetSlot);
   const onlyPet = meF.hp <= 0;`,

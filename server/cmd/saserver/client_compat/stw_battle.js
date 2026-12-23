@@ -112,7 +112,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const hunting = capture || hunt;
   const enemies = [...c.fighters.values()].filter(x => !x.gone && x.hp > 0 && (x.slot < 10) !== (me < 10));
   const caught = c.assist?.caught;
-  let quarry, otherEnemy;
+  let quarry, otherEnemy, spellCandidates;
   const allies = () => [...c.fighters.values()].some(x => x.hp > 0 && !x.gone &&
     (x.slot < 10) === (me < 10) && x.slot !== me && x.slot !== pet);
   if (hunt) {
@@ -126,6 +126,11 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       const candidates = enemies.filter(x => !x.captureDenied && matches(x));
       const rank = x => locked && !hunt.bySlot ? hunt.names.indexOf(x.name) : 0;
       quarry = candidates.sort((a, b) => rank(a) - rank(b) || a.slot - b.slot)[0];
+      // #133 has one name in STW. With web list priority, exhaust the
+      // highest-priority species first. Slot order treats all names equally.
+      if (quarry && hunt.player === "spirit") {
+        spellCandidates = candidates.filter(x => rank(x) === rank(quarry));
+      }
       if (quarry && hunt.clearOthers) {
         // A ranged weapon can hit a whole row. A second attack or a
         // teammate killing our target can trigger BATTLE_TargetAdjust.
@@ -149,8 +154,8 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     skills.find(i => i.func === "PETSKILL_ShowMercy");
   // STW #133-1372 compares the actual HP ratio. 91/200 is above
   // 45%, even though a whole-number progress display would say 45.
-  const above = quarry && quarry.hp > 1 && quarry.maxHp > 0 &&
-    quarry.hp * 100 > quarry.maxHp * (hunt?.hp ?? capture?.hp);
+  const aboveLine = x => x.hp > 1 && x.maxHp > 0 && x.hp * 100 > x.maxHp * (hunt?.hp ?? capture?.hp);
+  const above = quarry && aboveLine(quarry);
   const soften = above && mercy && (!hunt || hunt.player === "soften");
   const huntSkill = hunt?.pet === "skill" && skills.find(i => i.id === hunt.skill && i.func === hunt.skillFunc &&
     [1,6,7].includes(i.target) && ["PETSKILL_NormalAttack","PETSKILL_StatusChange",
@@ -170,7 +175,20 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (hunt.player === "spirit") {
       const i = spells.find(i => i.slot === hunt.spell?.slot && i.magic === hunt.spell.name &&
         i.magicFunc === "MAGIC_AttMagic" && !i.magicDead && [1,9].includes(i.magicTarget));
-      if (canPay(i)) return send("magic", quarry.slot, i.magic + "削弱 · " + quarry.name, i.slot);
+      if (canPay(i)) {
+        // 40D80E..40D8CE: only the spell path rotates, and only when
+        // the first match is above the line. 40D670 returns the last
+        // match if the requested ordinal exceeds the candidate count.
+        const free = c.freePetSlots;
+        if (Number.isInteger(free) && free > 0 && free <= 5) {
+          const previous = hunt.spellIndex ?? 0;
+          out.huntIndex = previous >= free ? 1 : previous + 1;
+          quarry = spellCandidates[Math.min(out.huntIndex, spellCandidates.length) - 1];
+          // The common capture branch will use this same slot and guard.
+          if (!aboveLine(quarry)) return false;
+        }
+        return send("magic", quarry.slot, i.magic + "削弱 · " + quarry.name, i.slot);
+      }
       reasons.push("削弱精灵不可用或气力不足");
     } else if (hunt.player === "soften" && hunt.pet === "skill") {
       if (huntSkill && livePet && c.pet.loyalty >= 80 && !active.ranged && canCastInBattle(active)) {
