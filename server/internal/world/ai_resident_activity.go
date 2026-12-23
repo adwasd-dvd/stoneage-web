@@ -606,11 +606,22 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			continue
 		}
 		prepareAzureDeparture := p.ID == "hekisei-cave" && !e.eventNow(p.Event) && e.floor == fishingVillage && step.Target.Action == "feather"
+		before := r.earnGoal
 		if (!ok || step.Blocked != "" || prepareAzureDeparture) && w.stepResidentQuestTravel(e, p) {
 			return true
 		}
 		if !ok {
 			continue
+		}
+		// A selected entry that just started saving is making progress.
+		// Keep the usual departure pause without opening a stuck-step review.
+		if p.ID == "hero-island-entry" && r.script == nil && r.intent.heroStorage == nil && step.Lack != nil && step.Lack.Name == "feather:1000" &&
+			r.earnGoal != nil && r.earnGoal != before && r.earnGoal.For == p.Title && w.now().Before(r.intent.Until) {
+			if bid := residentSelectedBid(r.intent); bid.Goal == "quest" && bid.Quest == p.ID && bid.Script == residentHeroIslandEntryScript.ID {
+				r.nextPetQuest = w.now().Add(time.Minute)
+				e.aiActor.goal = p.Title + " · 羽毛与路费不足"
+				return true
+			}
 		}
 		if step.Blocked != "" && p.ID == "adult-rite" && e.floor == adultRiteHall {
 			return w.makeAdultRiteBagSpace(e, step)

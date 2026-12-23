@@ -1384,6 +1384,9 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	if res.fundedActivity() {
 		bid.fundedDispatch = res
 	}
+	if w.deferHeroFeatherDispatch(e, bid) {
+		return
+	}
 	bid.Reason = "接回：" + res.Title
 	bid.Rate = 1
 	ranking := &[13]residentBid{bid}

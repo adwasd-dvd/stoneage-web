@@ -156,6 +156,25 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	return quote, true
 }
 
+// A ledger handback may outlive its quote. Only check a missing ticket
+// on the current leg. Held tickets, the public road and the free gate
+// have their own checks. A fresh bid can still start saving for the fare.
+func (w *World) deferHeroFeatherDispatch(e *entity, bid residentBid) bool {
+	if bid.Goal != "quest" || bid.Quest != "hero-island-entry" {
+		return false
+	}
+	plan, found := playerAssistPlan(playerQuestPrefix + bid.Quest)
+	if !found {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Lack == nil || step.Lack.Name != "feather:1000" {
+		return false
+	}
+	q, ready := w.residentQuestTravelQuote(e, plan)
+	return !ready && !q.needsBagSpace
+}
+
 // The Shinku hand-in and initial acceptance have their own fares. Only the
 // missing Uru flight after acceptance can repeat this paid, fatal journey.
 func (w *World) holdShinkuFare(e *entity) bool {
