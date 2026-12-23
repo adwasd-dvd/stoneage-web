@@ -318,7 +318,14 @@ const assist = new FieldAssist(canvas.parentElement, {
           assist.reportBattleEnd(end);
           if (end && !m.watch && !m.pvp && !m.event) assist.battleEnded(end.result);`,
 		`    c.on("BattleTurn", (m) => battle?.onTurn(m));`, `    c.on("BattleTurn", (m) => {
-      if (battle && !battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me, m.self);
+      if (app.net !== c || !battle || battle.end) return;
+      // Each BattleScreen owns its own turn sequence. Ignore a replay before
+      // updating either the hunt counter or the command state.
+      if (Number.isInteger(m.turn) && m.turn > 0) {
+        if (m.turn <= (battle.stwLastTurn ?? 0)) return;
+        battle.stwLastTurn = m.turn;
+      }
+      if (!battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me, m.self);
       battle?.onTurn(m);
     });`,
 		`      const s = field?.self;
@@ -408,6 +415,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    this.host.send("item", target, slot);`, `    if (timed) this.host.timedItem(slot, target, timed);
     else this.host.send("item", target, slot);`,
 		`case "item": this.submitItem(cmd.item, cmd.target); break;`, `case "profession":
+        if (this.sent) return;
         this.sent = true;
         this.offButtons();
         this.lastButton = "profession";

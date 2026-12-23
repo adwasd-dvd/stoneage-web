@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strings"
 	"time"
 
 	"sa/server/internal/data"
@@ -289,6 +290,21 @@ func (a fieldRecovery) needsHP(hp, maxHP, threshold int) bool {
 	return hp*100 < threshold*maxHP || a.stwField && hp*100 == threshold*maxHP
 }
 
+// STW #131 checks the displayed label in addition to the game's field
+// usability and effect checks. Explicit supply choices bypass this filter.
+func (w *World) stwFieldMedicine(it *Item, def *data.ItemDef, health bool) bool {
+	name := w.itemName(it)
+	if !health { // 40FE15..40FE76
+		return name == "气力回复药" || name == "阿布的水" || strings.Contains(name, "气力肉")
+	}
+	// 40FC89..40FCD2 and 41004C..410095 use the same test for owner and pets.
+	memo := it.Memo
+	if memo == "" {
+		memo = def.Memo
+	}
+	return strings.Contains(memo, "耐久力") && !strings.Contains(name, "阿布的水")
+}
+
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	if (!a.medicine && !a.spirits) || e.busy() || e.window != nil {
 		return false
@@ -300,8 +316,14 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	}
 	// STW checks absolute MP, owner, battle pet, mount. The default still
 	// checks both pets before the owner and percentage MP last.
-	if a.stwField && (w.assistRecoverMP(e, a, maxMP) || healOwner()) {
-		return true
+	if a.stwField {
+		if e.aiActor == nil && e.toxicated {
+			// useRecoveryField rejects owner doses but permits pet doses.
+			// magicUseField would spend the poisoned caster's MP without healing.
+			a.spirits = false
+		} else if w.assistRecoverMP(e, a, maxMP) || healOwner() {
+			return true
+		}
 	}
 	rideHP := a.mountThreshold()
 	battle, ride := e.pets.Battle, e.pets.Ride

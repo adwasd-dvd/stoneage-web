@@ -317,3 +317,115 @@ for (const quick of [true,false]) {
     assert.equal(hunt.spellIndex,index);
   }
 }
+
+// Run the delivered BattleTurn listener as well as the two real command
+// paths. Only transport, clock samples and authoritative snapshots are input.
+const onBattleTurn = main.match(/c\.on\("BattleTurn", (\(m\) => \{[\s\S]*?\n    \})\);/);
+assert.ok(onBattleTurn, "served BattleTurn listener");
+const { stwDefaults } = await import(new URL("./assist.js", battleURL));
+
+function pairedBattle(quick, rules, hunt, items = []) {
+  const inventory = { items };
+  const pets = { battle: 1, ride: -1, pets: [{ slot: 1, name: "战宠", loyalty: 100, skills: [
+    { id: 1, slot: 0, name: "普攻", target: 1 },
+    { id: 2, slot: 1, name: "防御", target: 0 },
+    { id: 573, slot: 2, name: "救援", target: 1 },
+  ] }] };
+  const start = { wild: true, mySlot: 0, watch: false, field: 0, speed: 100, turnTime: 30000,
+    fighters: [{ ...fighter(0), maxMp: 50 }, { ...fighter(5), pet: true }, fighter(10)] };
+  const assist = new FieldAssist(null, { state: () => ({}), details: () => ({ pets, inventory }) });
+  assist.key = "甲";
+  assist.policy.stw = { ...stwDefaults(), ...rules };
+  assist.stwHunt = hunt;
+  assist.battleStarted(start, quick);
+  const commands = [];
+  const host = stub({
+    // Skip the map download and entry animation, then drive the selected mode.
+    quick: () => true, auto: () => true, root: "", ui: stub({ texts: [] }),
+    assets: stub({ anim: () => null, tile: () => undefined }), aiMemory: () => stub({}),
+    pets: () => pets, inventory: () => inventory, place: () => [1000, 1, 2],
+    aiSettings: () => ({ first: {kind:"attack"}, petFirst: {kind:"attack"} }),
+    assistReady: (screen, now) => assist.quickReady(screen, now, start),
+    assistOptions: () => assist.battleOptions(start),
+    send: (...args) => commands.push(["human", ...args]),
+    sendPet: (...args) => commands.push(["pet", ...args]),
+  });
+  const battle = new BattleScreen(host, start);
+  battle.quick = quick;
+  const c = {}, app = { net: c };
+  const receive = runInNewContext(onBattleTurn[1], { battle, assist, app, c });
+  function frame(now) {
+    if (quick) return battle.quickFrame(now);
+    if (!battle.menuAt) battle.openMenu(now);
+    battle.menu(now + 2000);
+  }
+  return { battle, assist, commands, receive, frame, app, c, me: battle.fighters.get(0) };
+}
+
+for (const quick of [true, false]) {
+  // The two openers must not hit the selected prey. MP takes the human
+  // action first. The pet can independently choose to rescue the owner.
+  const hunt = { names: ["f10"], level: 1, player: "direct", pet: "guard", hp: 45 };
+  const mp = { slot: 10, id: 31, pile: 1, name: "气力回复药", target: 1, memo: "气力回复", battleRecovery: "mp" };
+  const hp = { slot: 13, id: 32, pile: 2, name: "肉", target: 1, memo: "耐久力回复", battleRecovery: "hp" };
+  const { battle, assist, commands, receive, frame, app, c, me } =
+    pairedBattle(quick, { petHeal: 573 }, hunt, [{ ...hp, slot: 23, id: 33 }, hp, mp]);
+  me.hp = 40;
+  me.mp = 19;
+  frame(1000);
+  frame(1016);
+  assert.deepEqual(commands.splice(0), [["human","item",0,10],["pet",2,0]]);
+  assert.equal(mp.pile, 1, "submission alone does not consume the item");
+
+  // Reject a stale connection before it can reserve the same turn number.
+  const miss = { kind: "capture", actor: 0, target: 10, ok: false };
+  app.net = {};
+  receive({ turn: 1, events: [miss] });
+  assert.equal(battle.turns, 0);
+  assert.equal(assist.stwHuntAttempts, 0);
+  app.net = c;
+  me.mp = 20;
+  receive({ turn: 1, events: [] });
+  frame(4000);
+  assert.deepEqual(commands.splice(0), [["human","item",0,13],["pet",2,0]]);
+  assert.equal(assist.stwStats.pending.count.meds, 0);
+  receive({ turn: 1, events: [] });
+  frame(4016);
+  assert.deepEqual(commands, [], "a duplicate receipt cannot open a second item turn");
+  assert.equal(battle.turns, 1);
+
+  hp.pile--;
+  me.hp = 60;
+  receive({ turn: 2, events: [] });
+  frame(7000);
+  assert.deepEqual(commands.splice(0), [["human","capture",10],["pet",1,5]]);
+  assert.equal(assist.stwStats.pending.count.meds, 1, "count only the observed change");
+  receive({ turn: 1, events: [miss] });
+  frame(7016);
+  assert.deepEqual(commands, [], "a late receipt cannot open a second capture turn");
+  assert.equal(assist.stwHuntAttempts, 0);
+  receive({ turn: 3, events: [miss] });
+  receive({ turn: 3, events: [miss] });
+  battle.onEnd({result:"win"});
+  receive({ turn: 4, events: [miss] });
+  assert.equal(assist.stwHuntAttempts, 1);
+  assert.equal(assist.stwStats.pending.count.attempts, 1);
+  assert.equal(battle.turns, 3);
+}
+
+for (const quick of [true, false]) {
+  const cast = pairedBattle(quick, { firstCount: 2, bloodMP: 30 });
+  cast.battle.professionSkills = [{ name: "嗜血成性", slot: 4, mp: 0, selfTarget: true }];
+  cast.frame(1000);
+  cast.battle.autoCommand();
+  assert.deepEqual(cast.commands, [["human","profession",0,4],["pet",0,10]]);
+
+  // openMenu marks the dead owner as sent before entering autoCommand.
+  // The pet must still get exactly one legal action.
+  const down = pairedBattle(quick, {});
+  down.me.dead = true;
+  down.me.hp = 0;
+  down.frame(1000);
+  down.frame(1016);
+  assert.deepEqual(down.commands, [["pet",0,10]]);
+}

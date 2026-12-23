@@ -25,7 +25,7 @@ function fixture(t) {
     inventory: { items: [
       { slot: 0, guard: "armor", damage: "9%", name: "铠甲" },
       ...[9, 10].map(slot => ({ id: 1, slot, guard: "same", name: "肉", flags: 64, pile: 1 })),
-      ...["feed", "medicine"].map((guard,i) => ({ id: 2+i, slot: 11+i, guard, name: i ? "气力回复药" : guard,
+      ...["feed", "medicine"].map((guard,i) => ({ id: 2+i, slot: 11+i, guard, instance: "stack"+i, name: i ? "气力回复药" : guard,
         pile: 1, flags: i ? 0 : 128, fieldMPKey: i ? "mp" : "", target: 1, equip: -1, usable: true })),
     ] } };
   const a = { settings: { open: true }, policy: { care: { free: 45 } }, key: "owner", savePolicy: () => {},
@@ -71,7 +71,7 @@ test("STW bag care sends one guarded request, pauses for tasks and never retries
   d.inventory.items.shift();
   arm("131-1532", "medicine");
   stwCareTick(a, 10600);
-  assert.deepEqual(calls[2], ["use", 12, 0, "medicine:mp:45"]);
+  assert.deepEqual(calls[2], ["use", 12, 0, "medicine:mp:45:stack1"]);
   stwCareReset(a);
   arm("131-stack");
   stwCareTick(a, 12000);
@@ -125,7 +125,7 @@ test("STW #131-1532 checks bottle names, available space, MP and the earliest ma
   assert.deepEqual(calls, []);
   d.status.mp--;
   stwCareTick(a, 1000);
-  assert.deepEqual(calls, [["use", 12, 0, "medicine:mp:37"]]);
+  assert.deepEqual(calls, [["use", 12, 0, "medicine:mp:37:stack1"]]);
 });
 test("STW #131-1375 uses a selected recovery meat once, never grants discard or retries", t => {
   const { a, d, page, calls, arm } = fixture(t);
@@ -148,14 +148,16 @@ test("STW #131-1375 uses a selected recovery meat once, never grants discard or 
   assert.ok(!a.careSession.enabled.discard);
   meat.pile--;
   stwCareTick(a, 1500);
-  assert.equal(a.careSession.pending, null);
+  assert.equal(a.careSession.pending.name, "eatMeat");
+  d.status.hp++;
   stwCareTick(a, 2000);
+  assert.equal(a.careSession.pending, null);
   renderStwCare(page, a);
   const second = arm("131-1375", "one");
   meat.instance = "other";
   stwCareTick(a, 2500);
   assert.equal(second.checked, false);
-  assert.deepEqual(calls, [["use", 13, 0, "food"]]);
+  assert.deepEqual(calls, [["use", 13, 0, "food:meat:one:2"]]);
 });
 test("STW #187 restores only a vacant battle slot from standby, not ride or rest", t => {
   const { a, d, calls, arm } = fixture(t);
@@ -369,4 +371,88 @@ test("STW #187 yields to riding, another fighter, swap requests, automatic swap 
     assert.match(a.careSession.lockReason,/解除/);
   }
   assert.deepEqual(calls,[]);
+});
+
+test("STW #131-1532 waits for both inventory and MP, never re-arms a pending dose", t => {
+  const {a,d,arm,page,calls} = fixture(t);
+  const bottle = d.inventory.items.at(-1);
+  delete bottle.target; // self (wire zero)
+  delete d.status.mp;
+  renderStwCare(page,a);
+  assert.equal(arm("131-1532","medicine").checked,true);
+  stwCareTick(a,0);
+  assert.equal(arm("131-1532","medicine").checked,false);
+  d.status.mp = 18;
+  stwCareTick(a,500);
+  stwCareTick(a,1000);
+  assert.equal(a.careSession.pending.name,"mp");
+  d.inventory.items.pop();
+  stwCareTick(a,1500);
+  assert.equal(a.careSession.pending,null);
+  assert.equal(a.careSession.history.length,1);
+  d.inventory.items.push({...bottle,instance:"next"});
+  stwCareTick(a,2000);
+  assert.deepEqual(calls,[["use",12,0,"medicine:mp:45:stack1"]]);
+});
+
+test("STW #131-1532 moving a bottle and a late status do not acknowledge a dose", t => {
+  const {a,d,arm,calls} = fixture(t);
+  arm("131-1532","medicine");
+  stwCareTick(a,0);
+  const bottle = d.inventory.items.pop();
+  d.inventory.items.push({...bottle, slot:33});
+  d.status.mp++;
+  stwCareTick(a,500);
+  assert.equal(a.careSession.pending.name,"mp");
+  d.inventory.items.pop();
+  stwCareTick(a,8000);
+  assert.equal(a.careSession.pending,null);
+  assert.equal(a.careSession.history.length,0);
+  assert.match(a.careSession.note,/未确认/);
+  stwCareTick(a,8500);
+  assert.equal(calls.length,1);
+});
+
+test("STW #131-1532 runs out before the threshold and does not spend restocked bottles", t => {
+  const {a,d,arm,calls} = fixture(t);
+  d.status.mp = d.status.maxMp;
+  const enabled = arm("131-1532","medicine");
+  const bottle = d.inventory.items.pop();
+  stwCareTick(a,0);
+  assert.equal(enabled.checked,false);
+  assert.equal(arm("131-1532","medicine").checked,false);
+  d.inventory.items.push({...bottle,instance:"new"});
+  d.status.mp--;
+  stwCareTick(a,500);
+  assert.deepEqual(calls,[]);
+});
+
+test("STW #131-1375 preserves a selected full-health meat slot and rejects a different stack receipt", t => {
+  const {a,d,arm,page,calls} = fixture(t);
+  const meat = {slot:13, name:"补血肉", memo:"回复耐久力", guard:"food", instance:"one",
+    fieldHPKey:"hp", equip:-1, usable:true, image:24001, flags:256, pile:2};
+  d.inventory.items.push(meat);
+  d.status.maxHp = d.status.hp;
+  renderStwCare(page,a);
+  const enabled = arm("131-1375","one");
+  assert.equal(enabled.checked,true);
+  meat.slot = 16;
+  stwCareTick(a,0);
+  assert.equal(enabled.checked,false);
+  meat.slot = 13;
+  d.status.hp--;
+  stwCareTick(a,500);
+  assert.equal(calls.length,0);
+  arm("131-1375","one");
+  stwCareTick(a,1000);
+  assert.equal(arm("131-1532","medicine").checked,false);
+  d.inventory.items[d.inventory.items.length-1] = {...meat, instance:"other", pile:1};
+  d.status.hp++;
+  stwCareTick(a,1500);
+  assert.equal(a.careSession.pending.name,"eatMeat");
+  delete d.inventory;
+  stwCareTick(a,9000);
+  assert.equal(a.careSession.pending,null);
+  assert.equal(a.careSession.history.length,0);
+  assert.deepEqual(calls,[["use",13,0,"food:meat:one:2"]]);
 });

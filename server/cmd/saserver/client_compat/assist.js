@@ -2510,6 +2510,7 @@ export class FieldAssist {
     if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补仅按补血设置使用，暂停练级也不越线`);
     if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
     if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
+    if (p.medicine) notes.push("未指定药时，补血看说明中的「耐久力」并排除阿布的水，补气用气力回复药、阿布的水或气力肉");
     if (p.medicine && p.stwMP > 0) notes.push(`优先补气，低于 ${p.stwMP} 点时用药`);
     if (p.pauseEncounterHP > 0) notes.push(`练级按遇敌暂停和恢复线停走，暂停时补血线至少为 ${p.resumeEncounterHP}%`);
     const text = notes.join("。") + "。";

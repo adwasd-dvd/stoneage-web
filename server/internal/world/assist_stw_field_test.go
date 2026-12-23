@@ -156,3 +156,113 @@ func TestSTWFieldRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestSTWFieldMedicineLabels(t *testing.T) {
+	w, db, game := setup(t)
+	c, _ := petOwner(t, w, db, "stw-label", 30, 100)
+	id := int(c.ID)
+	w.ConfigureAssist(id, proto.AssistConfig{
+		StwField: true, StwMP: 50, Medicine: true, HealHP: 70, PetHP: 70,
+	})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.ProfessionBaseMP, e.char.MP, e.char.HP = 150, 49, 1
+		battle, mount := w.petFromEnemy(game.Battle.Enemies[1481]), w.petFromEnemy(game.Battle.Enemies[1481])
+		battle.HP, mount.HP = 1, 1
+		e.pets.Battle, e.pets.Ride = 1, 0
+		e.pets.Pets[1], e.pets.Pets[0] = battle, mount
+		e.inv = &inventory{}
+		// Chocolate and wine restore energy too, but neither is a default STW dose.
+		for slot, itemID := range map[int]int{9: 1230, 10: 1840, 11: 1510, 12: 1500, 13: 1234, 14: 1240, 15: 2400, 24: 1234} {
+			e.inv[slot] = w.newItem(game.Items[itemID])
+		}
+		e.inv[11].Name = "气力回复药（留用）"
+		e.inv[12].Name = "阿布的水（试制）"
+		e.inv[13].Memo = "备用口粮"
+		e.inv[24].Pile = 3
+		if !w.tickFieldRecovery(e) || e.inv[14] != nil || e.inv[15] == nil || e.char.MP <= 49 || e.char.HP != 1 {
+			t.Error("expected only the first energy meat")
+			return
+		}
+		mp := e.char.MP
+		if !w.tickFieldRecovery(e) || e.inv[24] == nil || e.inv[24].count() != 2 || e.char.HP <= 1 ||
+			battle.HP != 1 || mount.HP != 1 || e.char.MP != mp {
+			t.Error("owner did not take one dose from the eligible stack")
+			return
+		}
+		e.char.HP = -1
+		if !w.tickFieldRecovery(e) || e.inv[24] == nil || e.inv[24].count() != 1 ||
+			battle.HP <= 1 || mount.HP != 1 || e.char.MP != mp {
+			t.Error("battle pet did not take the second dose")
+			return
+		}
+		battle.HP = w.petMaxHP(battle)
+		if !w.tickFieldRecovery(e) || e.inv[24] != nil || mount.HP <= 1 || e.char.MP != mp {
+			t.Error("mount did not finish the eligible stack")
+			return
+		}
+		e.char.HP, e.char.MP = 2, 48
+		if !w.tickFieldRecovery(e) || e.inv[15] != nil || e.char.MP <= 48 || e.char.HP != 2 {
+			t.Error("expected exact-name 阿布的水 for energy")
+			return
+		}
+		for slot := 9; slot <= 13; slot++ {
+			if e.inv[slot] == nil {
+				t.Errorf("auto selection consumed reserved slot %d", slot)
+				return
+			}
+		}
+		a := e.assist.fieldRecovery
+		a.hpKey = fieldMedicineKey(e.inv[10], game.Items[1840], true)
+		e.char.MP = 50
+		if a.hpKey == "" || !w.recoverWithAssist(e, a) || e.inv[10] != nil || e.char.HP == 2 || e.char.MP <= 50 {
+			t.Error("explicit mixed medicine should still apply both effects")
+		}
+	})
+}
+
+func TestSTWFieldToxication(t *testing.T) {
+	w, db, game := setup(t)
+	c, _ := petOwner(t, w, db, "stw-toxin", 30, 100)
+	id := int(c.ID)
+	w.ConfigureAssist(id, proto.AssistConfig{
+		StwField: true, StwMP: 50, Medicine: true, Spirits: true, HealHP: 70, PetHP: 70,
+		PauseEncounterHP: 40, ResumeEncounterHP: 80,
+	})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.ProfessionBaseMP, e.char.MP, e.char.HP = 150, 49, 1
+		e.pets.Battle, e.pets.Ride = -1, -1
+		e.inv = &inventory{}
+		e.inv[0] = w.newItem(game.Items[2997])
+		e.inv[0].Magic = &[2]int{10, 8}
+		e.inv[9], e.inv[10] = w.newItem(game.Items[1510]), w.newItem(game.Items[1234])
+		w.runEventAction(e, "TOXICATION:TRUE")
+		if !e.toxicated || w.tickFieldRecovery(e) || e.assist.encounterRecovery.reason != "no_recovery" ||
+			e.char.HP != 1 || e.char.MP != 49 || e.inv[9] == nil || e.inv[10] == nil {
+			t.Error("blocked owner doses should leave supplies intact and report no recovery")
+			return
+		}
+		pet := w.petFromEnemy(game.Battle.Enemies[1481])
+		pet.HP = 1
+		e.pets.Battle, e.pets.Pets[0] = 0, pet
+		if !w.tickFieldRecovery(e) || pet.HP <= 1 || e.char.HP != 1 || e.char.MP != 49 || e.inv[9] == nil || e.inv[10] != nil {
+			t.Error("owner poison should not block an allowed pet dose")
+			return
+		}
+		pet.HP = 2 // Different HP avoids the earlier pet dose retry guard.
+		if w.tickFieldRecovery(e) || pet.HP != 2 || e.char.HP != 1 || e.char.MP != 49 {
+			t.Error("poisoned caster should not spend MP on ineffective spells")
+			return
+		}
+		w.runEventAction(e, "TOXICATION:FALSE")
+		if e.toxicated || !w.tickFieldRecovery(e) || e.inv[9] != nil || e.char.MP <= 49 || e.char.HP != 1 {
+			t.Error("energy recovery did not resume after detoxification")
+			return
+		}
+		mp := e.char.MP
+		if !w.tickFieldRecovery(e) || e.char.HP == 1 || e.char.MP != mp-8 || pet.HP != 2 {
+			t.Error("owner spirit recovery did not resume after detoxification")
+		}
+	})
+}

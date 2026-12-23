@@ -71,3 +71,67 @@ func TestSTWCareGuards(t *testing.T) {
 		}
 	})
 }
+
+func TestSTWCareDose(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "stw-dose", 50, 80)
+	id := int(c.ID)
+	cl.take()
+	w.Do(func() {
+		e := w.players[id]
+		e.char.ProfessionBaseMP, e.char.MP, e.char.HP = 150, 25, 1
+		e.inv = &inventory{}
+		e.inv[9], e.inv[10] = w.newItem(g.Items[stackTestMeat]), w.newItem(g.Items[1510])
+		e.inv[9].Pile = 2
+		w.sendInventory(e)
+	})
+	inv, ok := find[*proto.Inventory](cl.take())
+	if !ok || len(inv.Items) != 2 || inv.Items[0].Instance == "" || inv.Items[1].Instance == "" {
+		t.Fatal("missing inventory identities")
+	}
+	meat, bottle := inv.Items[0], inv.Items[1]
+	hp := meat.Guard + ":meat:" + meat.Instance + ":2"
+	mp := bottle.Guard + ":mp:45:" + bottle.Instance
+	var first, second *Item
+	w.Do(func() {
+		e := w.players[id]
+		first, second = e.inv[9], e.inv[10]
+		a, b := *first, *second
+		e.inv[9], e.inv[10] = &a, &b
+	})
+	w.CheckedItemUse(id, 9, 0, hp)
+	w.CheckedItemUse(id, 10, 0, mp)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[9] == nil || e.inv[9].count() != 2 || e.inv[10] == nil || e.char.HP != 1 || e.char.MP != 25 {
+			t.Error("same-slot replacement consumed")
+		}
+		e.inv[9], e.inv[10] = first, second
+		e.char.HP, _ = w.maxHPMP(e)
+	})
+	w.CheckedItemUse(id, 9, 0, hp)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[9] != first || first.count() != 2 {
+			t.Error("full HP should cancel a pending dose")
+		}
+		e.char.HP = 1
+		first.Pile = 3
+	})
+	w.CheckedItemUse(id, 9, 0, hp)
+	w.Do(func() {
+		if first.count() != 3 || w.players[id].char.HP != 1 {
+			t.Error("changed pile consumed")
+		}
+		first.Pile = 2
+	})
+	w.CheckedItemUse(id, 9, 0, hp)
+	w.CheckedItemUse(id, 9, 0, hp)
+	w.CheckedItemUse(id, 10, 0, mp)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[9] != first || first.count() != 1 || e.inv[10] != nil || e.char.HP <= 1 || e.char.MP <= 25 {
+			t.Errorf("expected one dose each, remaining meat %d hp %d mp %d", first.count(), e.char.HP, e.char.MP)
+		}
+	})
+}

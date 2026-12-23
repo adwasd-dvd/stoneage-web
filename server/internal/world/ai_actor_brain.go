@@ -579,6 +579,9 @@ func (w *World) pickRecoverySlot(e *entity, health, combat bool, missing int, ch
 		if choice.key == "" && w.reserveHaroHerb(e, d.ID) {
 			continue
 		}
+		if !combat && e.aiActor == nil && choice.first && choice.key == "" && !w.stwFieldMedicine(e.inv[slot], d, health) {
+			continue
+		}
 		if choice.key != "" && fieldMedicineKey(e.inv[slot], d, health) != choice.key {
 			continue
 		}
