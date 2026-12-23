@@ -303,6 +303,7 @@ func (i residentIntent) genouTrip() *residentGenouTrip {
 }
 
 type residentGenouEntry struct {
+	landed  time.Time // Live flight only. Never restored or extended by a retry.
 	program *activities.Script
 	ticket  *Item
 	until   time.Time
@@ -335,23 +336,63 @@ func (w *World) resumeReloadedGenou(e *entity, a *residentGenouTrip) bool {
 	return w.stepPaidGenouTrip(e, program, residentBid{Goal: "quest", Quest: id, Script: program.ID}, a)
 }
 
-func (w *World) stepPaidGenouTrip(e *entity, program *activities.Script, bid residentBid, arrival *residentGenouTrip) bool {
+// A short interaction cooldown must not hand a paid landing to the
+// training fallback. Only wait for this dispatch, within two resident
+// steps of the flight. The normal selector still owns the next action.
+func (w *World) waitForFundedGenou(e *entity) bool {
+	r := e.aiActor.resident
+	proof, bid := r.intent.genou, residentSelectedBid(r.intent)
+	res := bid.fundedDispatch
+	if proof == nil || proof.ticket != nil || proof.landed.IsZero() || !proof.until.Equal(r.intent.Until) ||
+		!w.now().Before(r.nextPetQuest) || r.nextPetQuest.After(proof.landed.Add(2*residentStepGap)) ||
+		!r.nextPetQuest.Before(proof.until) || res == nil || !res.ticketPaid || !res.fundedActivity() ||
+		!r.nextPetQuest.Before(res.Deadline) || bid.Quest != "genou-cave" || !w.validSupplyResume(e, res) ||
+		proof.program != w.aiActors.activityScripts[bid.Quest] || w.residentActivityCoolingAfterDeath(e, proof.program) {
+		return false
+	}
+	plan, onward := w.paidGenouLeg(e, proof.program, bid)
+	return onward != nil && onward.ID == res.paidFeatherID && w.genouGateBlock(e) == "" && w.genouArrivalReady(e, plan)
+}
+
+func (w *World) paidGenouLeg(e *entity, program *activities.Script, bid residentBid) (activities.Plan, *Item) {
 	const id = "genou-cave"
 	r := e.aiActor.resident
 	if r.returning || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || r.afterSupply != nil || r.dispatchReceipt != nil || e.assistTask != nil ||
 		e.aiActor.owner != nil || e.aiActor.retiring || e.busy() || e.party != nil || e.window != nil || e.bus != nil || w.residentTripCommitment(e) != "" ||
 		!r.livelihoodDue().IsZero() || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, bid) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: program.ID}) {
-		return false
+		return activities.Plan{}, nil
 	}
 	plan, ok := playerAssistPlan(playerQuestPrefix + id)
 	hp, _ := w.maxHPMP(e)
 	if !ok || !plan.EntryReady(e.eventDone) || e.eventNow(plan.Event) || e.eventNow(plan.RepeatTripAfter) || e.eventDone(plan.RepeatTripAfter) ||
 		!w.residentQuestRecordInVillage(e) || decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 || w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
-		return false
+		return activities.Plan{}, nil
 	}
 	name := fmt.Sprintf("feather:%d", plan.StartFeather)
 	_, onward := w.residentScriptNamedItem(e, name)
 	if onward == nil || onward.QuestReward {
+		return activities.Plan{}, nil
+	}
+	return plan, onward
+}
+
+func (w *World) genouArrivalReady(e *entity, plan activities.Plan) bool {
+	if e.floor != plan.StartFeather {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Blocked != "" || step.Phase != "accept" || step.Target.Action != "walk" || step.Target.Floor != e.floor {
+		return false
+	}
+	prep, gap := w.residentActivityStartCheck(e, plan, step)
+	return gap == nil && len(prep) == 0
+}
+
+func (w *World) stepPaidGenouTrip(e *entity, program *activities.Script, bid residentBid, arrival *residentGenouTrip) bool {
+	const id = "genou-cave"
+	r := e.aiActor.resident
+	plan, onward := w.paidGenouLeg(e, program, bid)
+	if onward == nil {
 		return false
 	}
 	if arrival != nil && arrival.DepartureItem != 0 {
@@ -372,14 +413,7 @@ func (w *World) stepPaidGenouTrip(e *entity, program *activities.Script, bid res
 		}
 		return available >= 2 && w.useResidentStartFeather(e, plan, arrival)
 	}
-	if e.floor != plan.StartFeather {
-		return false
-	}
-	step, ok := w.residentActivityStep(e, plan)
-	if !ok || step.Blocked != "" || step.Phase != "accept" || step.Target.Action != "walk" || step.Target.Floor != e.floor {
-		return false
-	}
-	if prep, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(prep) > 0 {
+	if !w.genouArrivalReady(e, plan) {
 		return false
 	}
 	if w.aiActors.activeScriptTrials >= 6 {
@@ -587,6 +621,7 @@ func (w *World) useResidentStartFeather(e *entity, plan activities.Plan, trip *r
 	if plan.ID == "genou-cave" && feather != nil && !feather.QuestReward && (e.inv[slot] != feather || feather.count() < before) {
 		if proof := p.resident.intent.genou; proof != nil && proof.ticket == feather && w.now().Before(proof.until) {
 			proof.ticket = nil
+			proof.landed = w.now()
 		} else if trip != nil && feather.ID == trip.DepartureItem && w.now().Before(trip.Until) {
 			p.resident.intent.genouReload = &residentGenouTrip{Script: trip.Script, Until: trip.Until}
 		}

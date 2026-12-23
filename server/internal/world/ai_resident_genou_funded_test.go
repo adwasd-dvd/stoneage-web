@@ -12,7 +12,10 @@ import (
 // A funding resume, unlike a fresh village bid, stays selected for three
 // minutes. Start with no tickets and make the real counter close both legs.
 func TestGenouFundedArrival(t *testing.T) {
-	for _, mode := range []string{"ready", "slot-opens", "cooldown"} {
+	for _, mode := range []string{
+		"ready", "slot-opens", "cooldown", "long", "expired", "deadline", "cancel", "other-script",
+		"unpaid", "lost-level", "lost-rite", "reward", "reserve", "defeat", "checkpoint",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -88,11 +91,49 @@ func TestGenouFundedArrival(t *testing.T) {
 				}
 				// Model a short interaction delay only after landing.
 				// The live history does not record the cooldown clock.
-				if mode == "cooldown" {
-					r.nextPetQuest = now.Add(3 * time.Second)
-				}
-				if mode == "slot-opens" {
+				x, y := e.x, e.y
+				until, deadline, tries := r.intent.Until, res.Deadline, res.Tries
+				switch mode {
+				case "ready":
+				case "slot-opens":
 					w.aiActors.activeScriptTrials = 6
+				case "cooldown":
+					r.nextPetQuest = now.Add(3 * time.Second)
+				default:
+					r.nextPetQuest = now.Add(3 * time.Second)
+					switch mode {
+					case "long":
+						r.nextPetQuest = now.Add(2*residentStepGap + time.Nanosecond)
+					case "expired":
+						r.intent.Until = *now
+						r.intent.genou.until = *now
+					case "deadline":
+						res.Deadline = r.nextPetQuest
+					case "cancel":
+						r.workLedger.Resume = nil
+					case "other-script":
+						r.intent.genou.program = &residentFreightScript
+					case "unpaid":
+						res.ticketPaid = false
+					case "lost-level":
+						e.char.Level = 69
+					case "lost-rite":
+						e.clearEvent(4)
+					case "reward":
+						spare.QuestReward = true
+					case "reserve":
+						e.char.Gold--
+					case "defeat":
+						r.nativeRouteFees = map[string]time.Time{genouDeathHoldKey: now.Add(time.Minute)}
+					case "checkpoint":
+						r.scriptCheckpoint = &scriptCheckpoint{}
+					}
+					gold, bag := e.char.Gold, e.inv.String()
+					if w.pursueResidentActivity(e, id) || r.script != nil || e.x != x || e.y != y ||
+						e.floor != plan.StartFeather || e.char.Gold != gold || e.inv.String() != bag || res.Tries != tries {
+						t.Error("invalid arrival retained control or changed trip state")
+					}
+					return
 				}
 				for sec := 1; sec <= 30; sec++ {
 					if mode == "slot-opens" && sec == 5 {
@@ -109,7 +150,15 @@ func TestGenouFundedArrival(t *testing.T) {
 						}
 						return
 					}
+					if mode == "cooldown" && sec < 3 && (r.script != nil || r.workLedger.Resume != res ||
+						res.Tries != tries || r.intent.Until != until || res.Deadline != deadline || e.x != x || e.y != y) {
+						t.Error("cooldown advanced, replaced or extended the paid dispatch")
+						return
+					}
 					if run := r.script; run != nil {
+						if mode == "cooldown" && (sec != 3 || e.x == x && e.y == y) {
+							t.Errorf("expected first native walk at cooldown expiry, got second %d moved=%t", sec, e.x != x || e.y != y)
+						}
 						if now.Before(r.nextPetQuest) || mode == "slot-opens" && sec < 5 {
 							t.Error("started while admission was blocked")
 						}
