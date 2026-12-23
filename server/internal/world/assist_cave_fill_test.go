@@ -18,6 +18,7 @@ func TestCaveFillInterruption(t *testing.T) {
 	}{
 		{"lost-rite", 1}, {"lost-level", 2}, {"changed-leg", 1}, {"changed-pet", 2},
 		{"reload-one", 1}, {"reload-two", 2}, {"reload-all", 3},
+		{"reload-release-battle", 1}, {"reload-release-ride", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkCaveFillInterruption(t, tc.name, tc.paid)
@@ -186,6 +187,54 @@ func checkCaveFillInterruption(t *testing.T, mode string, paid int) {
 		fill := proto.AssistTaskControl{ID: caveCampaignID, Action: "fill", FillItems: fresh.FillItems, FillGold: fresh.FillGold}
 		w.AssistTaskControl(id, fill)
 		checkIdle()
+		// A temporary substitution can be undone. Losing a bound pet instead
+		// must clear the stored offer, even across another unanswered login.
+		if mode == "reload-release-battle" || mode == "reload-release-ride" {
+			slot, ride := 1, 0
+			if mode == "reload-release-ride" {
+				slot, ride = 0, -1
+				w.PetState(id, slot, "rest")
+			}
+			w.PetDrop(id, slot)
+			w.Do(func() {
+				e := w.players[id]
+				if e.pets.Pets[slot] != nil || e.pets.Battle != 2 || e.pets.Ride != ride {
+					t.Error("original pet did not leave the roster with the substitute still active")
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			w.AssistTaskControl(id, resume)
+			w.AssistTaskControl(id, fill)
+			checkIdle()
+			<-w.Leave(id, cl)
+			raw, err := db.GetKV(t.Context(), assistCheckpointKey(id))
+			if err != nil || raw != "" {
+				t.Fatal("lost original pet left a stored checkpoint")
+			}
+			again, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal("missing second login character")
+			}
+			cl = &fakeClient{}
+			w.Enter(again, cl)
+			flushSaves(w)
+			w.AssistTaskControl(id, resume)
+			w.Do(func() {
+				e := w.players[id]
+				tick(e)
+				if e.assistOffer != nil || e.assistTask != nil || e.floor != fishingVillage ||
+					e.char.Gold != gold || !slices.Equal(held(e), items) ||
+					e.pets.Pets[slot] != nil || e.pets.Battle != 2 || e.pets.Ride != ride {
+					t.Error("second login revived a stale order or changed the fares or lineup")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("world panic")
+			}
+			return
+		}
 		w.PetState(id, 1, "battle")
 		w.AssistTaskControl(id, resume)
 		w.AssistTaskControl(id, cmd)
