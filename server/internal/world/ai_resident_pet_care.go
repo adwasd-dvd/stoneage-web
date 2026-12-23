@@ -120,6 +120,38 @@ func (w *World) residentRideLicencePet(e *entity, def *data.ItemDef) *Pet {
 	return nil
 }
 
+// After the rescue, a hungry escort can still fight at 40% HP but cannot
+// qualify for the next quest. Only take the normal clinic detour if healing
+// that pet alone would restore eligibility. Never start the next quest here.
+func (w *World) samugirEscortNeedsClinic(e *entity, active *Pet) bool {
+	r := e.aiActor.resident
+	if active == nil || r.lastScript != residentHeroIslandRescueScript.ID || !w.now().Before(r.lastScriptUntil) ||
+		r.circuit != &samugirCircuit || e.floor != r.circuit.homeFloor && e.floor != r.circuit.villageFloor ||
+		!e.eventDone(63) || e.eventNow(64) || e.eventDone(64) || e.aiActor.owner != nil || e.assistTask != nil ||
+		r.sharedAssist != nil || r.scriptCheckpoint != nil || r.practicePet != nil || r.clinicVisited ||
+		w.residentTripCommitment(e) != "" || e.inv == nil || !w.hasItem(e, 2414) || w.residentQuestTravelPet(e) >= 0 {
+		return false
+	}
+	if r.intent.Goal != "" && w.now().Before(r.intent.Until) && residentSelectedBid(r.intent).Quest != heroWaterStonePlan {
+		return false
+	}
+	full := w.petMaxHP(active)
+	if w.residentRecoverySlotFor(e, true, false, full-active.HP) >= 0 {
+		return false
+	}
+	if slot, _, _ := w.residentHealingSpirit(e, full-active.HP, e.char.MP, false, true); slot >= 0 {
+		return false
+	}
+	cost, found := w.residentHPTreatmentCost(e)
+	if !found || w.residentDiscretionaryGold(e) < cost {
+		return false
+	}
+	probe, bag, healed := *e, *e.pets, *active
+	healed.HP = full
+	probe.pets, bag.Pets[bag.Battle] = &bag, &healed
+	return w.residentQuestTravelPet(&probe) == bag.Battle
+}
+
 // A weak temporary substitute should not keep a resident hunting trivial
 // encounters when the village clinic can restore its trained partner.
 func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
@@ -147,7 +179,7 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 			return found
 		}
 	}
-	if w.residentPetTreatmentOpensTraining(e) || w.residentAbuTrialNeedsPetTreatment(e, active) {
+	if w.residentPetTreatmentOpensTraining(e) || w.residentAbuTrialNeedsPetTreatment(e, active) || w.samugirEscortNeedsClinic(e, active) {
 		return true
 	}
 	// A productive field session can pause before a trained pet falls
