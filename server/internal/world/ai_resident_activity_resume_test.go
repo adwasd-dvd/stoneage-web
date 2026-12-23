@@ -102,3 +102,63 @@ func TestResidentActivityRecoverStoneHunt(t *testing.T) {
 		}
 	})
 }
+
+// A fallback selected before the supply trip must neither start and pause
+// a fresh instance nor replace the saved frame while all slots are taken.
+func TestResidentActivitySupplyDispatch(t *testing.T) {
+	for _, id := range []string{"genou-cave", heroIslandRescuePlan, "hekisei-cave"} {
+		t.Run(id, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now := residentStoneHunt(t, w)
+				r := e.aiActor.resident
+				switch id {
+				case "genou-cave":
+					w.placeOnFloor(e, 100, 343, 356, 0)
+					e.setEventNow(41)
+				case heroIslandRescuePlan:
+					w.placeOnFloor(e, 5509, 36, 35, 0)
+					e.setEventNow(63)
+					w.addItem(e.inv, w.newItem(w.game.Items[2414]))
+				}
+				plan := activityPlanByID(t, id)
+				program := &activities.Script{ID: "test-" + id, Title: plan.Title, Category: "任务", Code: [][]string{{"activity", id}}}
+				w.aiActors.scripts[program.ID], w.aiActors.activityScripts[id] = program, program
+				bid := residentBid{Goal: "quest", Quest: id, Script: program.ID}
+				r.returning = true
+				for range 3 {
+					if w.runResidentFallback(e, bid) || r.script != nil || len(historyKinds(e, "脚本开始")) != 0 {
+						t.Errorf("returning resident dispatched a zero-step activity")
+						break
+					}
+				}
+				r.returning = false
+				*now = now.Add(2 * time.Minute)
+				w.startResidentScript(e, program)
+				original := r.script
+				if !w.suspendResidentScript(e, "测试补给") {
+					t.Fatal("failed to save original script frame")
+				}
+				cp := r.scriptCheckpoint
+				battle, ride, gold := e.pets.Battle, e.pets.Ride, e.char.Gold
+				pos := assistRoutePoint{e.floor, e.x, e.y}
+				w.aiActors.activeScriptTrials = 6
+				e.stepTokens = 2
+				if w.runResidentScoredAction(e, bid) || r.scriptCheckpoint != cp || pos != (assistRoutePoint{e.floor, e.x, e.y}) {
+					t.Error("full roster bypassed checkpoint via direct action")
+				}
+				w.aiActors.activeScriptTrials = 0
+				if w.runResidentScoredAction(e, bid) || r.scriptCheckpoint != cp || r.script != nil {
+					t.Fatal("fresh dispatch displaced the saved activity")
+				}
+				*now = now.Add(time.Second)
+				if !w.resumeResidentScript(e) || r.script.resumed != cp || r.script.entryAt != original.entryAt || r.script.pc != original.pc || e.pets.Battle != battle || e.pets.Ride != ride || e.char.Gold != gold {
+					t.Fatal("original activity, pets or payment not preserved")
+				}
+				if !w.stepResidentScript(e) || r.script == nil || r.script.retries != 0 || (pos == (assistRoutePoint{e.floor, e.x, e.y}) && r.script.assistNext.IsZero()) {
+					t.Fatalf("resumed frame did not act: %q", e.aiActor.goal)
+				}
+			})
+		})
+	}
+}
