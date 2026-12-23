@@ -1029,8 +1029,8 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .stw-info .sa-assist-settings-body .sa-assist-page label:not(.sa-assist-check) > * { min-width:0; flex:1; }
 @media (orientation:landscape) and (min-width:631px) {
   /* #129 426×144, #136 426×143. Keep their chrome and tab line fixed. */
-  .sa-assist .sa-assist-settings:is([data-category=stw],[data-category=recovery],[data-category=hunt],
-      [data-category=watch],[data-category=speech],.stw-info:not([data-tab="游戏知识库"],[data-tab="STW 原版"])) {
+  .sa-assist .sa-assist-settings:is([data-category=stw],[data-category=recovery],
+      [data-category=speech],.stw-info:not([data-tab="游戏知识库"],[data-tab="STW 原版"])) {
     height:min(272px,var(--assist-dock-height));
   }
   .sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows fieldset.sa-stw-tactic:has(.stw-action-target select:enabled) {
