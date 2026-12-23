@@ -655,7 +655,7 @@ func samugirEscortHome(t *testing.T, w *World, value int) (*entity, *time.Time, 
 }
 
 func TestSamugirEscortClinicBoundaries(t *testing.T) {
-	for _, scenario := range []string{"selected", "expired", "unrelated", "training", "practice", "checkpoint", "started", "unaccepted", "backup", "ready", "reserve", "food", "loan"} {
+	for _, scenario := range []string{"selected", "expired", "unrelated", "training", "practice", "checkpoint", "started", "unaccepted", "backup", "ready", "reserve", "food", "loan", "spirit", "other", "reward"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -682,6 +682,28 @@ func TestSamugirEscortClinicBoundaries(t *testing.T) {
 					p := e.pets.Pets[1]
 					p.Level, p.VariableAI = pet.Level, pet.VariableAI
 					p.HP = w.petMaxHP(p)
+					t.Logf("bench available=%v ride=%v standby=%v hp=%d loyalty=%d travel=%d", w.residentBattlePetAvailable(e, 1), e.pets.Ride == 1, e.pets.Standby&2 != 0, p.HP, w.petLoyalty(e, p), w.residentQuestTravelPet(e))
+					// Use a second trained fighter, not the level-one spare's stats.
+					backup := *pet
+					backup.HP = w.petMaxHP(&backup)
+					e.pets.Pets[2] = &backup
+					if w.residentQuestTravelPet(e) < 0 {
+						t.Error("no eligible reserve escort")
+					}
+				case "spirit":
+					armor := w.game.Items[1058]
+					slot := residentGearSlot(e, armor, w.residentItemValue)
+					if slot < 0 || e.inv[slot] != nil {
+						t.Error("no healing spirit slot")
+						return
+					}
+					e.inv[slot] = w.newItem(armor)
+				case "other":
+					r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: heroFireStonePlan}}}
+				case "reward":
+					reward := w.newItem(w.game.Items[1612])
+					reward.QuestReward = true
+					w.addItem(e.inv, reward)
 				case "ready":
 					pet.HP = (w.petMaxHP(pet)*3 + 3) / 4
 				case "reserve":
@@ -692,7 +714,7 @@ func TestSamugirEscortClinicBoundaries(t *testing.T) {
 					r.credit.Principal = e.char.Gold - w.residentCashReserve(e)
 				}
 				party, pool, bag, gold := e.pets.Pets, slices.Clone(e.pets.Pool), *e.inv, e.char.Gold
-				if w.residentNeedsTrainingPetClinic(e) != (scenario == "selected") {
+				if w.residentNeedsTrainingPetClinic(e) != (scenario == "selected" || scenario == "reward") {
 					t.Error("unexpected clinic decision")
 				}
 				if party != e.pets.Pets || !slices.Equal(pool, e.pets.Pool) || bag != *e.inv || gold != e.char.Gold {
