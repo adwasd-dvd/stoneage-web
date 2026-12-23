@@ -944,13 +944,8 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 /* Classic #184/185 lists. Keep the remaining map controls within #102. */
 .sa-assist .sa-stw-body .stw-phrases { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; }
 .sa-assist .sa-stw-body .stw-phrases :is(select,input) { width:100%; min-width:0; }
-.sa-assist .sa-stw-body .stw-phrases select[size] { height:136px; }
-.stw-phrases label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; }
-.stw-phrase-preview { overflow-wrap:anywhere; }
 .sa-assist .sa-stw-body optgroup { font: bold 1em var(--stw-face); }
 .sa-assist .sa-stw-body option { font-weight:400; }
-.sa-assist .sa-stw-body #sa-assist-talk textarea { width:100%; min-width:0; resize:vertical; }
-.sa-assist .sa-stw-body #sa-assist-talk fieldset { min-width:0; }
 
 /* #136 and #154 use the same 9pt window frame as the battle settings.
    The roster refreshes in place while the game remains operable. */
@@ -979,7 +974,6 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist .stw-info .stw-info-tabs button, .sa-assist .stw-info .stw-find :is(select,input) { min-height:29px; }
   .sa-assist .stw-info .stw-library { height:max(145px, var(--assist-dock-height) - 137px); }
   .sa-assist .stw-info .stw-library article { font-size:14px; }
-  .sa-assist .sa-stw-body .stw-phrases select[size] { height:112px; }
 }
 @media (orientation:portrait) {
 
@@ -1076,7 +1070,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .stw-tasks .sa-assist-page > .sa-assist-picker { grid-column:1; grid-row:1/span 9; align-content:start; }
 }
 @media (orientation:portrait), (max-width:630px) {
-  .sa-assist .stw-info .stw-info-tabs { grid-template-columns:repeat(5,minmax(0,1fr)); }
+  .sa-assist .stw-info .stw-info-tabs { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .sa-assist .stw-info .stw-info-tabs:has(> :last-child:nth-child(2)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:0; min-height:28px; }
   .sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows .sa-stw-tactic { grid-template-columns:1.35fr 1fr; }
@@ -1165,4 +1159,135 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .stw-room-display { grid-column:1/-1; grid-template-columns:1fr 1fr; }
   .sa-assist .stw-room-side label { min-height:26px; }
   .sa-assist .stw-room-side fieldset:first-of-type { align-content:start; }
+}
+
+/* STW #185: tree above the single line editor and colour selector. */
+.sa-assist .sa-stw-body #sa-assist-talk {
+  height:100%; grid-template-rows:minmax(134px,1fr); align-content:start;
+}
+.sa-assist .sa-stw-body .stw-phrases { grid-template-rows:auto minmax(0,1fr); min-height:0; }
+.sa-assist #sa-assist-talk > label { display:flex; align-items:center; gap:3px; white-space:nowrap; }
+.sa-assist #sa-assist-talk > label select { flex:1; min-width:0; }
+.sa-assist #sa-assist-talk > input { width:100%; min-width:0; }
+.sa-assist .stw-tree {
+  min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain;
+  border:2px inset #eee; background:#fff; color:#000; padding:2px;
+}
+.stw-tree details { padding:0; margin:0; }
+.stw-tree details details { margin-left:10px; border-left:1px dotted #999; }
+.stw-tree summary { cursor:pointer; list-style:none; padding-block:2px; overflow-wrap:anywhere; }
+.stw-tree summary::-webkit-details-marker { display:none; }
+.stw-tree summary::before {
+  content:"+"; display:inline-block; width:11px; margin:0 3px 0 1px;
+  text-align:center; font:11px/11px Arial; border:1px solid #777;
+}
+.stw-tree details[open] > summary::before { content:"−"; }
+.sa-assist :is(.sa-assist-panel,.sa-assist-settings) .stw-tree button:not(.sa-assist-pet-state) {
+  display:block; width:100%; min-width:0; min-height:19px; padding:2px 2px 2px 15px;
+  text-align:left; border:0; background:white; color:black; box-shadow:none;
+  white-space:normal; overflow-wrap:anywhere; line-height:1.22;
+}
+.sa-assist :is(.sa-assist-panel,.sa-assist-settings) .stw-tree button[aria-pressed=true]:not(.sa-assist-pet-state) {
+  background:#000080; color:#fff;
+}
+.sa-assist .stw-info[data-tab="STW 原版"] .stw-library { grid-template-columns:minmax(0,31fr) minmax(0,69fr); }
+.stw-info[data-tab="STW 原版"] .stw-library article { line-height:1.4; }
+.stw-info[data-tab="STW 原版"] .stw-library strong { padding-bottom:3px; border-bottom:1px solid #aaa; }
+.sa-assist .stw-info .stw-find { min-width:0; flex-wrap:wrap; }
+.sa-assist .stw-info .stw-find :is(input,select) { min-width:0; max-width:100%; }
+.sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { flex:1 1 auto; padding-inline:2px; }
+.sa-assist .stw-info[data-tab="战斗统计"] .sa-assist-settings-body {
+  display:grid; gap:4px; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start;
+}
+.stw-info[data-tab="战斗统计"] fieldset { min-width:0; }
+.stw-info .sa-assist-history { list-style:none; }
+.stw-info .sa-assist-history li:first-child { color:navy; }
+.sa-assist .stw-recruit[open] {
+  inset:var(--assist-top) auto auto calc(var(--assist-left) + var(--assist-dock-width) / 2);
+  width:min(275px,var(--assist-dock-width)); height:auto; max-height:var(--assist-dock-height);
+  transform:translateX(-50%); margin:0;
+}
+.stw-recruit fieldset { display:grid; gap:5px; min-width:0; }
+.stw-recruit label { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; }
+.stw-recruit output { white-space:pre-line; overflow-wrap:anywhere; }
+.stw-recruit output:empty { display:none; }
+
+/* Secondary sheets stay inside the dock. Only the body scrolls. */
+.sa-assist .sa-assist-settings > .sa-assist-settings-body { min-height:0; max-width:100%; box-sizing:border-box; }
+.sa-assist .sa-assist-settings :is([data-stw-page],.sa-assist-page) { min-width:0; overflow-wrap:anywhere; }
+.sa-assist .sa-assist-settings :is([data-stw-page=care],[data-stw-page=team]) > .sa-assist-page {
+  grid-template-columns:minmax(0,1fr); min-width:0; align-items:start; gap:4px;
+}
+.sa-assist .sa-assist-settings :is([data-stw-page=team],[data-stw-page=care],[data-stw-page=profiles],[data-stw-page=watch]) fieldset {
+  display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:3px; align-content:start; padding:1px 4px 4px;
+}
+.sa-assist .sa-assist-settings :is([data-stw-page=team],[data-stw-page=care],[data-stw-page=profiles],[data-stw-page=watch]) label:not(.sa-assist-check) {
+  display:flex; align-items:center; gap:4px; min-width:0; flex-wrap:wrap;
+}
+.sa-assist .sa-assist-settings :is([data-stw-page=team],[data-stw-page=care],[data-stw-page=profiles],[data-stw-page=watch]) label :is(input:not([type=checkbox]),textarea,select) {
+  min-width:0; max-width:100%; flex:1 1 6em; width:8em;
+}
+.sa-assist .sa-assist-settings .stw-sections {
+  display:flex; grid-column:1/-1; gap:1px; flex-wrap:wrap; padding-bottom:2px;
+}
+.sa-assist .sa-assist-settings .stw-sections button:not(.sa-assist-pet-state) { flex:1 0 auto; min-height:21px; padding-inline:3px; }
+.sa-assist .sa-assist-settings .stw-sections button[aria-pressed=true] { color:#000080; }
+.sa-assist .sa-assist-settings .stw-conditions { grid-template-columns:minmax(0,1fr); }
+.sa-assist .sa-assist-settings .stw-rosters { grid-column:1/-1; }
+.stw-plan-tools,.stw-plan-setup,.stw-catch-options label,.stw-catch-list label { min-width:0; }
+.sa-assist .sa-assist-settings [data-stw-page=points] fieldset {
+  margin:auto; width:min(100%,308px); box-sizing:border-box; padding:3px 7px 6px; gap:3px;
+}
+.sa-assist .sa-assist-settings .sa-stw-point-row {
+  grid-template-columns:3em 1fr 1.35fr 1fr; gap:5px; text-align:center; align-items:center;
+}
+.sa-assist .sa-assist-settings .sa-stw-point-row label { font-size:0; min-width:0; }
+.sa-assist .sa-assist-settings .sa-stw-point-row input[type=number] { width:100%; min-width:0; font:13px var(--stw-face); }
+.stw-point-head { border-bottom:1px solid gray; padding-bottom:2px; }
+.sa-assist .sa-assist-settings .stw-room-side legend { padding:0; max-width:100%; }
+.sa-assist .stw-room-main { min-height:0; }
+.sa-assist .stw-info .stw-room-side legend label { margin:0; }
+.sa-assist .sa-assist-settings .stw-catch-options :is(input,select),
+.sa-assist .sa-assist-settings .stw-catch-list input[type=number] { min-width:0; }
+.sa-assist .sa-assist-settings [data-stw-page=hunt] textarea { box-sizing:border-box; }
+.sa-assist .stw-room-line > input { min-width:0; }
+.sa-assist .stw-room-side legend label { display:flex; }
+.sa-assist .stw-room-log { background:#000; }
+@media (orientation:landscape) and (min-width:631px) {
+  .sa-assist .sa-assist-settings:is([data-category=hunt],[data-category=watch],[data-category=team],[data-category=care],[data-category=profiles]) {
+    height:auto; max-height:min(440px,var(--assist-dock-height),100dvh);
+  }
+  .sa-assist .sa-assist-settings[data-category=points] { --settings-width:min(100vw,494px); height:auto; }
+  .sa-assist .sa-assist-settings [data-stw-page=profiles] { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:4px; }
+  .sa-assist .sa-assist-settings [data-stw-page=watch] { grid-template-columns:minmax(0,3fr) minmax(0,2fr); }
+  .sa-assist .sa-assist-settings .stw-conditions .sa-stw-watch { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .stw-conditions .sa-stw-watch > :is(details,label:not(.sa-assist-check)) { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings .stw-rosters[open] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .stw-rosters summary { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings [data-stw-page=team] > .sa-assist-page {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .sa-assist .sa-assist-settings [data-stw-page=team] > .sa-assist-page:not(:has(> fieldset:not([hidden]) ~ fieldset:not([hidden]))) > fieldset { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings [data-stw-page=team] > .sa-assist-page > output { min-width:0; }
+  .sa-assist .sa-assist-settings [data-stw-page=care] > .sa-assist-page > fieldset { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .sa-assist-settings [data-stw-page=care] fieldset > :is(small,output,details,.sa-assist-checks) { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings .stw-catch-list textarea { height:3.4em; }
+  .sa-assist .sa-assist-settings .stw-catch-options { gap:2px; }
+  .sa-assist .sa-assist-settings .stw-catch :is(input:not([type=checkbox]),select) { min-height:20px; height:20px; }
+  .sa-assist .sa-assist-settings .stw-catch-list .sa-stw-grid { gap:2px 5px; }
+  .sa-assist .sa-assist-settings .stw-catch-list .sa-stw-grid label { min-width:0; }
+  .sa-assist .sa-assist-settings .stw-catch-list .sa-stw-grid input[type=number] { width:4em; flex:1; }
+  .sa-assist .stw-room { grid-template-columns:minmax(0,1fr) 119px; gap:3px; }
+  .sa-assist .stw-room-side fieldset { gap:1px; padding-bottom:1px; }
+}
+@media (orientation:portrait), (max-width:630px) {
+  .sa-assist .stw-info[data-tab="STW 原版"] .stw-library {
+    grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(72px,32%) minmax(100px,1fr);
+  }
+  .sa-assist .stw-info[data-tab="战斗统计"] .sa-assist-settings-body { grid-template-columns:minmax(0,1fr); }
+  .sa-assist .sa-assist-settings .stw-sections button:not(.sa-assist-pet-state) { min-height:28px; }
+  .sa-assist .sa-assist-settings .stw-catch-options label:not(.sa-assist-check) { white-space:normal; flex-wrap:wrap; }
+  .sa-assist .sa-assist-settings .stw-catch-options label :is(input:not([type=checkbox]),select) { flex:1 1 7em; min-width:0; }
+  .sa-assist :is(.sa-assist-settings,.sa-assist-panel) .stw-tree button:not(.sa-assist-pet-state) { min-height:28px; }
+  .sa-assist .sa-assist-settings[data-category=points] { height:auto; max-height:var(--assist-dock-height); }
 }

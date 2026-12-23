@@ -39,6 +39,26 @@ export function stwQuickReady(screen, now, rules) {
   return now >= Math.min(at, Number.isFinite(screen.deadline) ? screen.deadline - 1000 : Infinity);
 }
 
+// Keep the controls mounted so changing sections never resets a draft,
+// a selected recipient, or a one-shot authorization awaiting a receipt.
+function stwSections(parent, groups) {
+  const nav = element("div","",parent,{class:"stw-sections",role:"group","aria-label":"设置分组"});
+  const buttons = groups.map(([title]) => element("button",title,nav,{type:"button"}));
+  const show = index => {
+    groups.forEach(([, ...panels],i) => {
+      buttons[i].setAttribute("aria-pressed",String(i === index));
+      for (const panel of panels) panel.hidden = !groups[index].includes(panel);
+    });
+    const scroller = parent.closest?.(".sa-assist-settings-body");
+    if (scroller) scroller.scrollTop = 0;
+  };
+  buttons.forEach((button,i) => button.onclick = () => show(i));
+  // Keep DOM and visual tab order identical on keyboard and touch.
+  parent.prepend?.(nav);
+  show(0);
+  return show;
+}
+
 function stwGroup(parent, title) {
   const group = element("fieldset", "", parent);
   element("legend", title, group);
@@ -359,6 +379,7 @@ export function renderStwRosters(page, assist) {
     set("names", list);
     names.value = rules.names.join("\n");
   };
+  return root;
 }
 
 export function renderStwSettings(page, assist) {

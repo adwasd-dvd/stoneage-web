@@ -1674,10 +1674,11 @@ export class FieldAssist {
       const pane = element("div", "", body, { class: "sa-assist-body", "data-side": side });
       for (const [id, title, code] of entries) {
         const section = element("section", "", pane, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
-        const button = code ? element("button", title, nav, { type: "button", "aria-controls": section.id })
-          : element("button", id === "player" ? "人物资料" : "队伍管理", this.pages.get("talk").section, {type:"button","aria-controls":section.id});
-        if (code) button.dataset.stw = "102-" + code;
-        button.onclick = () => this.selectPage(id);
+        const button = code ? element("button", title, nav, { type: "button", "aria-controls": section.id }) : null;
+        if (button) {
+          button.dataset.stw = "102-" + code;
+          button.onclick = () => this.selectPage(id);
+        }
         // The pane being edited owns the shared submit button.
         section.addEventListener("focusin", () => this.activatePage(id));
         this.pages.set(id, { section, button, side, pane });
@@ -1865,7 +1866,12 @@ export class FieldAssist {
     this.clearRouteButton.onclick = () => this.clearRoute();
     this.resetRouteButton = element("button", "重置路线", points, { type: "button" });
     this.resetRouteButton.onclick = () => this.clearRoute(true);
-    const partyRecruit = element("fieldset", "", this.pages.get("party").section);
+    const recruit = this.recruitWindow = element("dialog", "", hud, {class:"sa-assist-settings stw-recruit", "aria-label":"召集组队"});
+    const cap = element("div", "", recruit, {class:"sa-assist-heading"});
+    element("strong","召集组队",cap);
+    element("button","×",cap,{type:"button","aria-label":"关闭召集窗口"}).onclick = () => recruit.close();
+    recruit.onkeydown = event => event.stopPropagation();
+    const partyRecruit = element("fieldset", "", element("div","",recruit,{class:"sa-assist-settings-body"}));
     element("legend", "召集居民", partyRecruit);
     const purpose = element("select", "", element("label", "目标", partyRecruit));
     element("option", "一起练级", purpose, { value: "train" });
@@ -1880,6 +1886,7 @@ export class FieldAssist {
     this.recruitAid = element("button", "资助补给", partyRecruit, { type: "button" });
     this.recruitAid.hidden = true;
     this.recruitStatus = element("output", "", partyRecruit, { role: "status" });
+    element("button","召集组队",this.pages.get("party").section,{type:"button"}).onclick = () => this.openRecruit();
     this.partyDetails = element("div", "", this.pages.get("party").section);
     this.battleLog = element("section", "", stage, { class: "sa-assist-combat-log", "aria-label": "快速战况" });
     this.battleLog.hidden = true;
@@ -2169,25 +2176,29 @@ export class FieldAssist {
     const links = element("fieldset", "", secondary);
     element("legend", "常用操作", links);
     const grid = element("div", "", links, { class: "sa-stw-grid" });
-    for (const [name, action] of [
-      ["人物与宠物", () => this.selectPage("player")], ["队伍管理", () => this.selectPage("party")],
+    for (const [name, action, target] of [
+      ["人物与宠物", () => this.selectPage("player"), "player"], ["队伍管理", () => this.selectPage("party"), "party"],
       ["游戏地图", () => this.host.openMap()], ["任务设置", () => this.openTasks()],
       ["辅助设置", () => this.openSettings()], ["快速战况", () => this.selectPage("report")],
-    ]) element("button", name, grid, { type: "button" }).onclick = action;
+      ["召集组队", () => this.openRecruit()], ["战斗统计", () => stwInfoWindow(this,false,"战斗统计")],
+      ["聊天专页", () => stwInfoWindow(this,false,"聊天专页")], ["一般邮件", () => stwInfoWindow(this,false,"一般邮件")],
+      ["背包宠物", () => { this.settingsPage = "care"; this.openSettings(); }],
+      ["自动加点", () => { this.settingsPage = "points"; this.openSettings(); }],
+    ]) {
+      const button = element("button", name, grid, { type: "button" });
+      button.onclick = action;
+      if (target) {
+        const page = this.pages.get(target);
+        page.button = button;
+        button.setAttribute("aria-controls", page.section.id);
+      }
+    }
 
     const talk = this.pages.get("talk").section;
     for (const type of ["input","change"]) talk.addEventListener(type,e=>e.stopPropagation());
-    const launch = this.chatShortcut = element("button","聊天专页",talk,{type:"button"});
-    launch.onclick = () => stwInfoWindow(this,false,"聊天专页");
-    const stop = this.chatStop = element("button","停止自动说话",talk,{type:"button"});
-    stop.hidden = true;
-    stop.onclick = () => stwSpeechStop(this);
     const picker = element("div","",talk,{class:"stw-phrases"});
-    const phrases = element("fieldset", "", talk);
-    element("legend", "常用短语", phrases);
-    const suggestions = element("div", "", phrases, { class: "sa-assist-checks" });
-    const draft = this.chatDraft = element("textarea", "", element("label", "聊天草稿", talk),
-      { maxlength: "120", rows: "3", "data-stw":"185-1197", placeholder: "输入一句话，或从上方添加短语" });
+    const draft = this.chatDraft = element("input", "", talk, {type:"text", maxlength:120,
+      "data-stw":"185-1197", "aria-label":"聊天草稿", placeholder:"选择短语或输入一句话", autocomplete:"off"});
     const hint = this.chatHint = element("output", "", talk, { role: "status" });
     const insert = phrase => {
       if (draft.value.length + phrase.length > 120) {
@@ -2196,17 +2207,29 @@ export class FieldAssist {
       }
       stwSpeechStop(this);
       draft.value += phrase;
+      this.teamSession?.speech?.view?.sync();
       hint.textContent = "";
       draft.focus();
     };
-    for (const phrase of ["你好！", "组队吗？", "稍等一下", "准备好了", "出发吧！", "谢谢！"]) {
-      element("button", phrase, suggestions, {type:"button"}).onclick = () => insert(phrase);
-    }
-
-    stwPhrasePicker(this,picker,insert);
-    draft.oninput = () => { hint.textContent = ""; stwSpeechStop(this); };
-    const fill = element("button", "填入聊天栏", talk, { type: "button" });
-    element("small", "只填入草稿。请在游戏聊天栏核对频道并按回车发送。", talk);
+    stwPhrasePicker(this,picker,insert,talk);
+    draft.oninput = () => {
+      hint.textContent = "";
+      stwSpeechStop(this);
+      this.teamSession?.speech?.view?.sync();
+    };
+    const line = element("div","",talk,{class:"sa-stw-grid"});
+    const fill = element("button", "填入聊天栏", line, {type:"button",title:"送到游戏输入框，核对频道后按回车发送"});
+    const launch = this.chatShortcut = element("button","聊天专页",line,{type:"button"});
+    launch.onclick = () => stwInfoWindow(this,false,"聊天专页");
+    const stop = this.chatStop = element("button","停止自动说话",talk,{type:"button"});
+    stop.hidden = true;
+    stop.onclick = () => stwSpeechStop(this);
+    draft.onkeydown = event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        fill.click();
+      }
+    };
     fill.onclick = () => {
       const text = draft.value.trim();
       if (!text || /[\r\n]/.test(text)) {
@@ -2549,11 +2572,16 @@ export class FieldAssist {
       this.settings.open && !page.hidden;
     const names = ["体力", "腕力", "耐力", "速度"];
     element("small", "目标为基础属性。顺序小的先加，同序按体、腕、耐、速。目标 0 跳过。", root);
+    const columns = element("div","",root,{class:"sa-stw-point-row stw-point-head"});
+    for (const title of ["属性","当前","目标","顺序"]) element("span",title,columns);
     const rows = stwStatKeys.map((k,i) => {
       const row = element("div", "", root, {class:"sa-stw-point-row"});
-      element("span", names[i] + " " + (status?.[k] ?? 0), row);
+      element("span", names[i], row);
+      element("output", String(status?.[k] ?? 0), row);
       const goal = stwNumber(row,"目标",this.statPlan?.goals[i] ?? 0,999);
       const rank = stwNumber(row,"顺序",this.statPlan?.ranks[i] ?? i+1,4);
+      goal.setAttribute("aria-label",names[i]+"目标");
+      rank.setAttribute("aria-label",names[i]+"顺序");
       rank.min = 1;
       goal.onchange = rank.onchange = () => { if (current()) this.stopStatPlan("设置已改，请重新开启。"); };
       return [goal,rank];
@@ -2814,6 +2842,7 @@ export class FieldAssist {
   selectSettingsPage(id) {
     if (!this.settingsPages.has(id)) id = "stw";
     this.settingsPage = id;
+    this.showRosters = null;
     this.settings.dataset.category = id;
     if (this.settingsTitle) this.settingsTitle.textContent = "战斗设置";
     this.settingsMore.value = this.settingsPages.get(id).button.hidden ? id : "";
@@ -2834,8 +2863,13 @@ export class FieldAssist {
     if (id === "points") this.renderStatPlan(this.settingsPages.get(id).section);
     if (id === "watch") {
       const page = this.settingsPages.get(id).section;
-      renderStwWatch(page, this);
-      renderStwRosters(page, this);
+      const {conditions,box,panels} = renderStwWatch(page, this);
+      const rosters = renderStwRosters(page, this);
+      const show = stwSections(page, [["条件监测",conditions,box], ["战斗名单",rosters]]);
+      rosters.open = true;
+      this.showRosters = () => show(1);
+      stwSections(conditions, [["库存",panels[0],panels[3]], ["装备",panels[1]], ["补给",panels[2]],
+        ["队伍",panels[4]], ["人宠",panels[5]]]);
     }
     if (id === "speech") renderStwSpeech(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
@@ -3101,7 +3135,7 @@ export class FieldAssist {
   syncPaneTabs() {
     for (const [id, page] of this.pages) {
       const selected = this.singleColumn?.matches ? id === this.page : !page.section.hidden;
-      page.button.setAttribute("aria-pressed", String(selected));
+      page.button?.setAttribute("aria-pressed", String(selected));
     }
   }
 
@@ -4580,6 +4614,7 @@ export class FieldAssist {
     this.checkpointOffer = null;
     this.closeTasks?.();
     if (this.settings?.open) this.settings.close();
+    if (this.recruitWindow?.open) this.recruitWindow.close();
     this.info?.close();
     this.infoTab = null;
     this.tactics = null;
@@ -4697,6 +4732,7 @@ export class FieldAssist {
     if (!this.hud) return;
     if (!show) this.closeTasks?.();
     if (!show && this.settings.open) this.settings.close();
+    if (!show && this.recruitWindow?.open) this.recruitWindow.close();
     if (!show) this.info?.close();
     this.hud.hidden = !show;
     if (this.guard) this.tickGuard(performance.now());
@@ -4765,6 +4801,11 @@ export class FieldAssist {
   reportEncounterRecovery(state) {
     this.encounterRecovery = state.paused ? state.reason : null;
     this.render();
+  }
+
+  openRecruit() {
+    if (!this.powered || !this.key || this.hud.hidden || this.settings.open || this.tasks || this.recruitWindow.open) return;
+    this.recruitWindow.showModal();
   }
 
   reportPartyRecruitment(status) {
@@ -5325,8 +5366,6 @@ export class FieldAssist {
 
   mountQuickReport() {
     const page = this.pages.get("report").section;
-    element("button","战斗提示",page,{type:"button",title:"查看双方阵位和本回合选择"}).onclick = () =>
-      stwInfoWindow(this,false,"战斗队伍");
     this.reportStats = ["人物资料", "战宠资料", "骑宠资料"].map(title => {
       const box = element("fieldset", "", page);
       element("legend", title, box);
@@ -5361,8 +5400,10 @@ export class FieldAssist {
     const live = element("fieldset", "", page);
     element("legend", "快速战况", live);
     this.reportAction = element("output", "等待快速战斗", live);
-    const pets = element("button", "查看宠物资料", live, { type: "button" });
-    pets.onclick = () => this.selectPage("player");
+    element("button", "装备、宠物与道具", live, {type:"button"}).onclick = () => this.selectPage("player");
+  }
+
+  mountBattleStats(page) {
     const records = element("fieldset", "", page);
     element("legend", "最近 20 场", records);
     element("small", "仅记录本次登录的快速战斗，关闭回放仍保留结算。", records);
@@ -5381,8 +5422,8 @@ export class FieldAssist {
 
   syncQuickReport() {
     if (!this.reportAction || this.rightPage !== "report") return;
-    syncStwStats(this);
-    const { status, pets, battle } = this.host.details?.() ?? {};
+    const { status, pets, battle, inventory } = this.host.details?.() ?? {};
+    const items = inventory?.items ?? [];
     const at = slot => pets?.pets?.find(p => (p.slot ?? 0) === (slot ?? 0));
     this.syncBattleSwap(pets);
     const mount = this.reportMount = pets?.pets?.find(p => p.rideLocked) ?? at(pets?.ride);
@@ -5390,6 +5431,14 @@ export class FieldAssist {
       const stats = !unit ? "—" : [
         (unit.freeName || unit.name || "—") + "  Lv." + (unit.level ?? 1),
         "体力 " + (unit.hp ?? 0) + "/" + (unit.maxHp ?? "—") + (i ? "" : "  气力 " + (unit.mp ?? 0) + "/" + (unit.maxMp ?? "—")),
+        ...(!i ? [
+          "攻 " + (unit.atk ?? "—") + "　防 " + (unit.def ?? "—") + "　敏 " + (unit.agi ?? "—"),
+          "石币 " + (inventory?.gold?.toLocaleString() ?? "—") + "　背包 " + items.filter(it=>stwBagSlot(it.slot)).length + "/" + stwBagSize,
+          "装备 " + (items.filter(it=>it.slot >= 0 && it.slot < 9).map(it=>it.name).join("、") || "无"),
+        ] : [
+          "攻 " + (unit.atk ?? "—") + "　防 " + (unit.def ?? "—") + "　敏 " + (unit.agi ?? "—"),
+          "忠诚 " + (unit.loyalty ?? "—") + "　经验 " + (unit.exp ?? "—"),
+        ]),
       ].join("\n");
       if (this.reportStats[i].textContent !== stats) this.reportStats[i].textContent = stats;
     }

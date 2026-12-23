@@ -348,10 +348,11 @@ export function renderStwTeam(page, a, tab = "") {
     arm({ type: "join", name }, "面前仅有队长 " + name + " 时按一次组队键", 30);
   });
 
-  const mail = stwGroup(root, "名片与补给");
-  const cards = stwSelect(mail, "在线收件人", "", [], "team-recipient");
-  const body = input(mail, "信件正文");
-  const courier = stwSelect(mail, "休息中的信使", "", [], "team-courier");
+  const address = stwGroup(root,tab ? "名片与补给" : "收件人和信使");
+  const mail = tab ? address : stwGroup(root, "名片与补给");
+  const cards = stwSelect(address, "在线收件人", "", [], "team-recipient");
+  const body = input(address, "信件正文");
+  const courier = stwSelect(address, "休息中的信使", "", [], "team-courier");
   const attachment = stwSelect(mail, "随信道具", "", [], "team-item");
   let cardList, petList, items;
   function choices(el, hint, data, label) {
@@ -373,10 +374,10 @@ export function renderStwTeam(page, a, tab = "") {
   refresh();
   element("small", tab === "一般邮件" ? "普通信件不带附件。选择名片，预览后寄送。" :
     tab === "自动寄气" ? "只列可寄气瓶。选择休息宠和收件人，核对勾选的整格物品后再开始。" :
-    "寄送物资须选择休息宠和一格可寄物品，整格寄出。单封寄送需要确认，批量寄送请在下方选择。", mail);
-  const send = row(mail);
+    "寄送物资须选择休息宠和一格可寄物品，整格寄出。单封寄送需要确认。批量寄送在战斗设置的队伍邮件页。", mail);
+  const send = row(address);
   button(send, "刷新名片和背包", () => { edit(); refresh(); updateSlots(); });
-  if (tab !== "自动寄气") button(send, "预览并寄送", () => {
+  if (tab !== "自动寄气") button(mail, "预览并寄送", () => {
     if (s.permit) return tell("已有授权，请先取消。");
     const card = cardList[cards.value], pet = petList[courier.value], item = items[attachment.value];
     const text = body.value.trim();
@@ -422,7 +423,7 @@ export function renderStwTeam(page, a, tab = "") {
   for (const el of [cards, courier, body, reserve, cap, slots]) el.onchange = edit;
   mode.onchange = () => { edit(); updateSlots(); };
   updateSlots();
-  element("small", "先选上方在线收件人和休息中的信使，再从背包全部 45 格中勾选附件。按格号整格寄出，点开始后不再确认。停止只取消未寄部分。到达时若对方已满包，附件可能落地。", parcel);
+  element("small", "先选在线收件人和休息中的信使，再从背包全部 45 格中勾选附件。按格号整格寄出，点开始后不再确认。停止只取消未寄部分。到达时若对方已满包，附件可能落地。", parcel);
   button(parcel, "开始自动寄送", () => {
     if (s.permit) return tell("已有授权，请先取消或等信使回返。");
     const card = cardList[cards.value], pet = petList[courier.value], d = a.host.details();
@@ -512,6 +513,9 @@ export function renderStwTeam(page, a, tab = "") {
         attachment.parentElement.remove();
       }
     }
+  }
+  if (!tab) {
+    stwSections(root,[["队伍",team],["名片补给",address,mail],["批量寄送",address,parcel],["对话",chat]]);
   }
   s.view = { page, root, note, roster, log, filter, control };
   record.onchange = () => {
