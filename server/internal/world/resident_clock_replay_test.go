@@ -19,7 +19,8 @@ import (
 
 // TestResidentClockReplay runs the actual world loop, not a selected subset
 // of its timers. Use -tags resident_replay with the isolated release data.
-// This is a short autonomous canary, not proof of quest or campaign completion.
+// The default canary covers 2h. Set STONEAGE_REPLAY_DURATION=24h for
+// extended observation. Activity counts do not prove quest completion.
 func TestResidentClockReplay(t *testing.T) {
 	for _, key := range []string{"STONEAGE_TEST_DATA", "STONEAGE_FISHING_AREA_TEST_DATA", "STONEAGE_SCRIPT_TEST_DATA"} {
 		if os.Getenv(key) == "" {
@@ -66,7 +67,10 @@ func TestResidentClockReplay(t *testing.T) {
 			t.Fatalf("script library: %d, %v", n, err)
 		}
 		w.EnableExperienceScripts()
-		type baseline struct{ level, gold, seq int }
+		type baseline struct {
+			level, gold, seq int
+			paid             bool
+		}
 		actors := map[*aiActorProfile]*baseline{}
 		for _, p := range w.aiActors.profiles {
 			if p.resident != nil {
@@ -81,8 +85,16 @@ func TestResidentClockReplay(t *testing.T) {
 		go func() { defer close(done); w.Run(ctx) }()
 		defer func() { cancel(); <-done; close(w.saves); close(w.fam.saves) }()
 		kinds := map[string]int{}
-		feather, awards, peak := 0, 0, 0
-		const horizon = 2 * time.Hour
+		awards, peak := 0, 0
+		proof := replayEvidence{fares: make(map[int]int)}
+		horizon := 2 * time.Hour
+		switch os.Getenv("STONEAGE_REPLAY_DURATION") {
+		case "", "2h":
+		case "24h":
+			horizon = 24 * time.Hour
+		default:
+			t.Fatal("STONEAGE_REPLAY_DURATION must be 2h or 24h")
+		}
 		// Match publishResidentWorld's cadence with a brief maximum tier between
 		// lower headroom intervals. This tests scheduling, not host throughput.
 		const interval = 2 * time.Second
@@ -116,6 +128,7 @@ func TestResidentClockReplay(t *testing.T) {
 			active, holders, levels, gold, slots, battles := 0, 0, 0, 0, 0, 0
 			w.Do(func() {
 				slots, battles = w.aiActors.activeScriptTrials, w.battleSeq
+				proof.checkpoints = w.aiActors.scriptResume
 				for p, b := range actors {
 					if p.resident.script != nil {
 						holders++
@@ -131,15 +144,12 @@ func TestResidentClockReplay(t *testing.T) {
 						if event.Seq <= b.seq {
 							continue
 						}
+						proof.gaps += event.Seq - b.seq - 1
 						b.seq = event.Seq
+						proof.observe(event, &b.paid)
 						kinds[event.Kind]++
-						if event.Kind == "石币流水" {
-							if event.Text == "战斗奖励" {
-								awards += event.GoldDelta
-							}
-							if event.GoldDelta < 0 && strings.Contains(event.Text, "羽毛") {
-								feather -= event.GoldDelta
-							}
+						if event.Kind == "石币流水" && event.Text == "战斗奖励" {
+							awards += event.GoldDelta
 						}
 					}
 				}
@@ -152,11 +162,80 @@ func TestResidentClockReplay(t *testing.T) {
 			}
 			peak = max(peak, holders)
 			if elapsed%(30*time.Minute) == 0 {
-				t.Logf("elapsed=%s active=%d levels=%+d cash=%+d awards=%d feathers=%d battles=%d moves=%d fastTicks=%d starts=%d pauses=%d ends=%d peakSlots=%d", elapsed, active, levels, gold, awards, feather, battles, status.Moves, status.AcceleratedTicks, kinds["脚本开始"], kinds["脚本暂停"], kinds["脚本结束"], peak)
+				t.Logf("elapsed=%s active=%d levels=%+d cash=%+d awards=%d feathers=%d battles=%d moves=%d fastTicks=%d starts=%d pauses=%d ends=%d peakSlots=%d", elapsed, active, levels, gold, awards, proof.spend, battles, status.Moves, status.AcceleratedTicks, kinds["脚本开始"], kinds["脚本暂停"], kinds["脚本结束"], peak)
+			}
+			if elapsed == horizon {
+				if proof.saved+proof.losses+proof.expired+proof.other != kinds["脚本暂停"] {
+					t.Fatal("unclassified pause")
+				}
+				t.Logf("pauseEvents saved=%d loss=%d expired=%d other=%d historyEventsMissing=%d", proof.saved, proof.losses, proof.expired, proof.other, proof.gaps)
+				t.Logf("worldCheckpoints %+v featherPayers=%d featherChargesByAmount=%v", proof.checkpoints, proof.payers, proof.fares)
 			}
 			if elapsed == horizon && (active == 0 || levels <= 0 || battles == 0 || status.Moves == 0 || status.BattleRounds == 0 || awards <= 0) {
 				t.Fatal("missing autonomous progression")
 			}
 		}
 	})
+}
+
+// A pause can be a terminal withdrawal. Keep world checkpoint counters
+// separate: they also include specialized handlers. Neither a new start
+// nor a same-title extension proves a resume or task progress.
+type replayEvidence struct {
+	saved, losses, expired, other, gaps int
+	spend, payers                       int
+	fares                               map[int]int
+	checkpoints                         residentScriptResumeStats
+}
+
+func (r *replayEvidence) observe(event aiActorMilestone, paid *bool) {
+	switch event.Kind {
+	case "脚本暂停":
+		_, detail, _ := strings.Cut(event.Text, " · ")
+		reason, _, _ := strings.Cut(detail, " · ")
+		switch {
+		case strings.Contains(detail, " · 已记下断点："):
+			r.saved++
+		case reason == "战斗倒下，先撤回补给" || reason == "试抓时出现战斗损失，重新评估路线和战宠":
+			r.losses++
+		case reason == "本次脚本时段结束":
+			r.expired++
+		default:
+			r.other++
+		}
+	case "石币流水":
+		if event.GoldDelta < 0 && strings.Contains(event.Text, "羽毛") {
+			r.spend -= event.GoldDelta
+			r.fares[-event.GoldDelta]++
+			if !*paid {
+				r.payers++
+				*paid = true
+			}
+		}
+	}
+}
+
+func TestResidentClockEvidence(t *testing.T) {
+	var paid [2]bool
+	r := replayEvidence{fares: make(map[int]int)}
+	for _, reason := range []string{
+		"本次脚本时段结束 · 已记下断点：第 3 步，回来后接着做",
+		"战斗倒下，先撤回补给 · 25 分钟后再评估",
+		"本次脚本时段结束 · 宠物倒下 1 次",
+		"缺少材料",
+	} {
+		r.observe(aiActorMilestone{Kind: "脚本暂停", Text: "甲 · " + reason}, &paid[0])
+	}
+	r.observe(aiActorMilestone{Kind: "脚本开始", Text: "甲"}, &paid[0])
+	r.observe(aiActorMilestone{Kind: "脚本续跑", Text: "甲 · 可就地继续"}, &paid[0])
+	if r.saved != 1 || r.losses != 1 || r.expired != 1 || r.other != 1 || r.checkpoints.Resumed != 0 {
+		t.Fatalf("pause attribution: %+v", r)
+	}
+	for i, delta := range []int{-7500, -2000, -7500, 2000} {
+		r.observe(aiActorMilestone{Kind: "石币流水", Text: "购买羽毛", GoldDelta: delta}, &paid[i/2])
+	}
+	r.observe(aiActorMilestone{Kind: "石币流水", Text: "治疗", GoldDelta: -2000}, &paid[0])
+	if r.spend != 17000 || r.payers != 2 || r.fares[7500] != 2 || r.fares[2000] != 1 {
+		t.Fatalf("fee attribution: %+v", r)
+	}
 }
