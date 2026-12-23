@@ -333,6 +333,12 @@ func (w *World) stepResidentWaitCap(e *entity) bool {
 	if !waiting {
 		return false
 	}
+	// A gate wait can outlive the start of a quest. Let the interpreter
+	// advance its current run instead of replacing it and claiming a second slot.
+	if e.aiActor.resident.script != nil {
+		w.dropResidentDecisionQuestion(e)
+		return false
+	}
 	if w.reconsiderWaitFreight(e, c, now) {
 		return true
 	}
