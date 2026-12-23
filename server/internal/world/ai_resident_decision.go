@@ -742,7 +742,7 @@ func runResidentHubTravel(w *World, e *entity, _ *residentWaitCap, _ time.Time) 
 	}
 	if w.residentRecordPointHub(e) {
 		floor := e.floor
-		w.resetResidentAtRecordPoint(e, "决策点：外地没有适级练级区，返回记录点去枢纽村练级")
+		w.recallResidentForTraining(e, "决策点：外地没有适级练级区，返回记录点去枢纽村练级")
 		return e.floor != floor
 	}
 	return false
