@@ -18,7 +18,7 @@ type heroMineOrigin struct {
 func TestHeroMineReturn(t *testing.T) {
 	for _, start := range []heroMineOrigin{
 		{2006, 20, 16, []int{2006, 2000, 100, 10601}},
-		{2009, 10, 24, []int{2009, 2000, 100, 10601}},
+		{2009, 16, 34, []int{2009, 2000, 100, 10601}},
 		{2000, 65, 58, []int{2000, 100, 10601}},
 		{100, 114, 662, []int{100, 10601}},
 		{1006, 15, 22, []int{1006, 1000, 100, 10601}},
@@ -37,14 +37,18 @@ func TestHeroMineReturn(t *testing.T) {
 
 func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool) {
 	w, db, g := setup(t)
-	c := newChar(t, db, "hero-mine-return", start.floor, start.x, start.y)
-	w.Enter(c, &fakeClient{})
+	var playerID int
+	if !resident {
+		c := newChar(t, db, "hero-mine-return", start.floor, start.x, start.y)
+		w.Enter(c, &fakeClient{})
+		playerID = int(c.ID)
+	}
 	w.Do(func() {
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		e := w.players[int(c.ID)]
+		e := w.players[playerID]
 		if resident {
 			if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 				t.Error(err)
@@ -52,6 +56,10 @@ func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool
 			}
 			w.EnableAIResidentExpeditions()
 			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], start.floor, start.x, start.y)
+		}
+		if e == nil || e.floor != start.floor || e.x != start.x || e.y != start.y {
+			t.Error("test character did not start on the requested tile")
+			return
 		}
 		e.char.Level, e.char.Charm, e.char.Gold = 100, 100, 10000
 		e.char.HP, _ = w.maxHPMP(e)
