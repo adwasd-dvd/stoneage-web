@@ -421,7 +421,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   transform:translateY(-1px);
 }
 .sa-assist-settings .sa-assist-tabs select { margin-left:auto; }
-.sa-assist-settings .sa-assist-page[aria-label="显示"] { min-height: 44px; }
 
 .sa-game-guide { min-width: 0; overflow-wrap: anywhere; }
 .sa-game-guide summary { cursor: pointer; color: var(--assist-ink); }
@@ -900,44 +899,41 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 
 }
 
-/* Stay above the native credential, character and confirmation targets. */
+/* Keep the login choice outside both canvases. Use the existing letterbox
+   first, reserving only the missing headroom on short screens. */
+body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
+.sa-assist-stage:has(> .sa-stw-login:not([hidden])) {
+  --login-space:calc(52px + env(safe-area-inset-top, 0px));
+  width:min(100vw, (100dvh - var(--login-space)) * 4 / 3);
+  margin-top:clamp(0px, 2 * var(--login-space) + 75vw - 100dvh, var(--login-space));
+}
 .sa-stw-login {
-  position: absolute;
-  z-index: 5;
-  left: 50%;
-  top: min(2%, 10px);
-  transform: translateX(-50%);
-  width: min(376px, 94%);
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 2px outset #f7f5ee;
-  background: #d4d0c8;
-  color: #141414;
-  font: 14px/1.35 SimSun, "Songti SC", serif;
-  box-shadow: 2px 3px 0 #0008;
+  position:absolute;
+  bottom:calc(100% + 4px);
+  left:50%;
+  transform:translateX(-50%);
+  display:flex;
+  align-items:center;
+  gap:8px;
+  white-space:nowrap;
+  color:#e8e8ea;
+  font:13px/1.2 "Stoneage Song UI", SimSun, serif;
 }
 .sa-stw-login[hidden], .sa-stw-login button[hidden] { display:none; }
-.sa-stw-login strong { display:block; color:#000080; font-size:16px; }
-.sa-stw-login span { font-size:13px; }
 .sa-stw-login button {
-  flex:none;
   min-height:44px;
-  padding: 4px 14px;
-  background:linear-gradient(100deg,#000080,#1084d0);
-  color:white;
-  border:2px outset #fff;
-  font:bold 16px/1.25 system-ui,sans-serif;
+  padding:0 10px;
+  border:0;
+  background:linear-gradient(#d4d0c8,#d4d0c8) center / 100% 28px no-repeat;
+  color:#000080;
+  font:inherit;
   cursor:pointer;
 }
-.sa-stw-login button:active { border-style:inset; }
-@media (max-width:360px), (max-height:360px) {
-  .sa-stw-login { padding:3px 6px; top:1px; }
-  .sa-stw-login button { padding: 2px 8px; }
-}
+.sa-stw-login button:active { color:black; }
+.stw-sheet .stw-action-target input { min-width:0; width:100%; box-sizing:border-box; }
+.sa-assist-settings .stw-rosters { grid-column:1/-1; min-width:0; }
+.sa-assist-settings .stw-rosters textarea { display:block; box-sizing:border-box; width:100%; }
+.sa-assist-settings .stw-rosters label { display:block; min-width:0; }
 .sa-assist-settings .sa-stw-field-tools { grid-column:1/-1; min-width:0; }
 .sa-assist-settings .sa-stw-field-tools select { min-width:0; max-width:65%; }
 .sa-assist-settings .sa-stw-field-tools :is(small,output) { display:block; }

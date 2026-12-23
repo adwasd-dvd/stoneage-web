@@ -148,7 +148,7 @@ export function stwWatchTick(a, now, immediate = false, wall = new Date()) {
     return false;
   }
   const run = a.run, task = a.serverTask;
-  const owner = run || task?.id || (a.nativePatrol ? "patrol" : "");
+  const owner = run || task?.id || "";
   let s = a.stwWatch;
   if (!s || s.owner !== owner || s.key !== a.key) {
     s = a.stwWatch = { owner, key: a.key, started: now, next: 0 };

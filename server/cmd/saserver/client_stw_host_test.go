@@ -46,10 +46,25 @@ func TestClientStwHost(t *testing.T) {
 			fragment("auto: () => assist.powered", "assistOptions:") + "\n};"
 		for _, enabled := range []string{"false", "true"} {
 			check := "const settings = {quickBattle:true,autoBattle:true}, m = {}, assist = {powered:" + enabled + "};\n" +
-				battleGate + "\nif (quick !== assist.powered || host.auto() !== assist.powered) throw Error('STW gate');"
+				battleGate + "\nif (quick !== assist.powered || host.auto() !== assist.powered) throw Error('STW gate');" +
+				"\nm.pvp = true; if (host.auto()) throw Error('duel used legacy AI');" +
+				"\nm.pvp = false; m.watch = true; if (host.auto()) throw Error('spectator commanded');"
 			if out, err := exec.Command(node, "-e", check).CombinedOutput(); err != nil {
 				t.Fatalf("STW battle gate: %v\n%s", err, out)
 			}
+		}
+		if strings.Contains(src, "this.encountFrame(f, now);") || !strings.Contains(src, "assist.chooseEncounter(2)") {
+			t.Fatal("encounter movement must use the STW controls")
+		}
+		if strings.Contains(src, "aiSettings: () => loadAi(") || strings.Contains(src, "saveAi(") ||
+			!strings.Contains(src, "aiSettings: () => assist.policy.stwActions,") ||
+			!strings.Contains(battle.Body.String(), "if (this.pvp || this.watch || !assist?.stw) return;") {
+			t.Fatal("battle must use STW actions only, without legacy preferences")
+		}
+		if strings.Contains(src, "aiMemory: ()") || strings.Contains(battle.Body.String(), "this.host.aiMemory(") ||
+			strings.Contains(battle.Body.String(), "mem.observe(") || strings.Contains(battle.Body.String(), "mem.save(") ||
+			strings.Contains(battle.Body.String(), "smartChoose(s,") || !strings.Contains(battle.Body.String(), "const cmd = stwCommand(s,") {
+			t.Fatal("live client must not score actions or persist legacy learning on turn results")
 		}
 		mainJS := src
 		grid := httptest.NewRecorder()
@@ -297,6 +312,16 @@ assert.equal(tones.length, 2);
 		if !strings.Contains(src, "STW 已关闭") || !strings.Contains(src, "this.host.stwPowered()) { this.systemOpen = false; this.host.assistSettings();") ||
 			strings.Count(src, "if (!this.host.stwPowered()) return;") != 2 {
 			t.Fatal("missing STW lock on menu or shortcuts")
+		}
+		for _, old := range []string{"new AiWindow(", "this.ai.", "this.menus.ai."} {
+			if strings.Contains(src, old) || strings.Contains(mainJS, old) {
+				t.Fatalf("legacy editor still mounted or handling input: %s", old)
+			}
+		}
+		for _, method := range []string{"choices", "actionName", "targetsFor"} {
+			if !strings.Contains(mainJS, "AiWindow.prototype."+method) {
+				t.Fatalf("missing client action metadata helper %s", method)
+			}
 		}
 		modes := fragment("if (settings.quickBattle && settings.autoBattle)", "export function saveSettings()")
 		check := `

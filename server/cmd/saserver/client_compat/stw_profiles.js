@@ -1,6 +1,23 @@
 // #2540. A saved plan contains the STW panel plus the four fixed actions.
 // It never carries permissions, capture requests, auto-drop, chat or route data.
 const stwActionKeys = ["first", "then", "petFirst", "petThen"];
+// Import only the four actions, never the legacy auto/capture/escape/item switches.
+export function stwActionsOnly(source, rules) {
+  return Object.fromEntries(stwActionKeys.map(key => {
+    const a = source?.[key], pet = key.startsWith("pet");
+    const kind = a?.kind;
+    const allowed = pet ? ["auto","attack","guard","skill"] : ["auto","attack","guard","magic"];
+    const target = a?.target ?? "auto";
+    const name = typeof a?.name === "string" ? a.name : "";
+    if ((!pet && rules?.[key + "Profession"]) || !allowed.includes(kind) ||
+        !["auto","self","pet","owner","enemy","allies","enemies","all"].includes(target) ||
+        (["skill","magic"].includes(kind) && !name.trim())) {
+      return [key, {kind:"auto", name:"", target:"auto"}];
+    }
+    return [key, {kind, name, target}];
+  }));
+}
+
 // A stale or partially written browser entry must not stop autoCommand.
 function stwValidRules(r) {
   if (!r || typeof r.enabled !== "boolean" || !Array.isArray(r.names)) return false;
@@ -25,14 +42,14 @@ function restoreStwPlans(policy) {
     stwActionKeys.every(k => typeof p.actions?.[k]?.kind === "string"));
   for (const p of policy.stwPlans) {
     p.rules.enabled = true;
+    p.actions = stwActionsOnly(p.actions, p.rules);
     if (p.maps) p.maps = Array.isArray(p.maps) ? p.maps.filter(m => typeof m?.id === "string" && Number.isInteger(m.floor)) : [];
     if (p.field && !stwFieldValues(p.field)) delete p.field;
   }
 }
 
 function stwPlan(assist) {
-  const raw = assist.host.loadTactics();
-  const actions = Object.fromEntries(stwActionKeys.map(k => [k, raw[k]]));
+  const actions = stwActionsOnly(assist.policy.stwActions, assist.policy.stw);
   return structuredClone({ rules: assist.policy.stw ?? stwDefaults(), actions });
 }
 
@@ -43,11 +60,13 @@ function stwPlanSummary(plan) {
     plan.field && "任务战外线 · 人物 " + plan.field.healHP + "% · 战宠 " + plan.field.petHP + "% · 骑宠 " + plan.field.rideHP + "% · 补气 " + plan.field.stwMP + " · 保留 " + plan.field.keepMP + "%",
     r.bloodMP > 0 && "低气时嗜血回气，会消耗体力",
     r.reserveMP && "按出招耗气补气",
-    ...[r.firstProfession, r.thenProfession].filter(Boolean).map(v => v === "#escape" ? "尝试逃跑" : "职业技能 " + v),
     r.lockEnabled === true && stwRoster(r.lockNames).length > 0 && "未遇锁定目标就撤退（" + r.lockNames.join("、") + "）",
     r.fleeEnabled === true && stwRoster(r.fleeNames).length > 0 && "遇敌撤退（" + r.fleeNames.join("、") + "）",
     r.fleeUnmounted === true && "未乘骑就撤退",
-    "人物 " + [plan.actions.first, plan.actions.then].map(label).join(" / "),
+    "人物 " + ["first", "then"].map(key => {
+      const override = r[key + "Profession"];
+      return override === "#escape" ? "尝试逃跑" : override ? "职业技能 " + override : label(plan.actions[key]);
+    }).join(" / "),
     "战宠 " + [plan.actions.petFirst, plan.actions.petThen].map(label).join(" / "),
     r.mpItem ? "用药补气 < " + r.mp : "不用补气药",
     r.hpItem ? "用药补血 < " + r.targets.hpItem.hp + "% / " + r.targets.hpItem.petHP + "%" : "不用补血药",
@@ -145,8 +164,7 @@ export function renderStwProfiles(page, assist) {
     const { rules, actions } = structuredClone(plan);
     assist.bypassStwPlan();
     assist.policy.stw = { ...rules, enabled:true };
-    assist.tactics = { ...assist.host.loadTactics(), ...Object.fromEntries(stwActionKeys.map(k => [k, actions[k]])) };
-    assist.host.saveTactics(assist.tactics);
+    assist.tactics = assist.policy.stwActions = stwActionsOnly(actions, rules);
     assist.savePolicy();
     show();
     scene();

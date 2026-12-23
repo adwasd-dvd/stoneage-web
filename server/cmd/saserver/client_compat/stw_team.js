@@ -19,7 +19,7 @@ function stwTeamIdle(a, type) {
   const paused = stwSupplyPause(a, type);
   const s = a.host.state?.(), f = s?.field, me = f?.self;
   return !!a.key && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
-    !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask && !a.nativePatrol &&
+    !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask &&
     !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser && !a.careSession?.pending &&
     !a.guard && !a.selectingPoint && (paused || !a.stwWatch?.blocked) && a.host.teamReady?.();
 }
@@ -109,7 +109,7 @@ function stwControlReady(a, s) {
   const state = a.host.state(), {members, flagged} = stwTeamParty(a);
   const peer = members[p.slot];
   if (a.powered === false || a.key !== s.key || !a.key || a.run !== p.run || a.run?.mode !== "train" ||
-      a.serverTask || a.nativePatrol || p.map !== a.mapSequence || state.field?.self !== p.self ||
+      a.serverTask || p.map !== a.mapSequence || state.field?.self !== p.self ||
       members[0]?.id !== p.self.id || peer?.id !== p.id || peer.name !== p.name ||
       flagged.some(x=>x.id === p.id)) {
     stwEndControl(s);
@@ -219,7 +219,7 @@ export function stwTeamTick(a, now) {
   if (!s || s.key !== a.key) return false;
   if (s.control) stwControlReady(a,s);
   const p = s.permit;
-  if (p && (now >= p.until || a.serverTask || a.nativePatrol ||
+  if (p && (now >= p.until || a.serverTask ||
       (a.run || a.stwWatch?.blocked) && !stwSupplyPause(a, p.type) || p.run !== a.run ||
       p.type === "parcel" && (a.host.state()?.battle || p.battleAt !== a.stwBattleAt || p.map !== a.mapSequence) ||
       p.self !== a.host.state()?.field?.self || p.card && !stwTeamCard(a, p.card))) {
@@ -321,7 +321,7 @@ export function renderStwTeam(page, a, tab = "") {
     const {members,flagged} = stwTeamParty(a);
     if (!peer || !(self?.id > 0) || members[0]?.id !== self.id || members[peer.slot]?.id !== peer.id ||
         members[peer.slot]?.name !== peer.name || flagged.some(x=>x.id===peer.id) || s.permit ||
-        a.run?.mode !== "train" || a.run.paused || a.serverTask || a.nativePatrol) {
+        a.run?.mode !== "train" || a.run.paused || a.serverTask) {
       control.checked = false;
       return tell("请在队长练级期间选择当前队内允许的成员。");
     }

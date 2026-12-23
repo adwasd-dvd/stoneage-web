@@ -72,7 +72,7 @@ import { AiWindow } from "./aisetting.js";
 
 const params = new URLSearchParams(location.search);`,
 		`{ FONT_PAL, Menus, saveSettings, settings }`, `{ FONT_PAL, Menus, getBattleMode, setBattleMode, saveSettings, settings }`,
-		`{ loadAi } from "./ai.js`, `{ defaultAi, loadAi, saveAi, TARGET_LABEL } from "./ai.js`,
+		`{ loadAi } from "./ai.js`, `{ loadAi, TARGET_LABEL } from "./ai.js`,
 		`let screen         = { frame() {} };`, `let screen         = { frame() {} };
 let assistFlagsReady = false;
 const assistFlagBits = { party: ETC.PARTY, duel: ETC.DUEL, trade: ETC.TRADE, card: ETC.CARD };
@@ -88,7 +88,12 @@ function applyMenuSettings() {
   applyCursor();
   audio.apply();
 }
-const assistChoices = new AiWindow({ inv: () => inventory.items });
+const assistChoices = {
+  host: { inv: () => inventory.items },
+  choices: AiWindow.prototype.choices,
+  actionName: AiWindow.prototype.actionName,
+  targetsFor: AiWindow.prototype.targetsFor,
+};
 const activePetSkills = () => pets?.pets?.find((p) => p.slot === pets.battle)?.skills ?? [];
 let clearedThrough = null;
 const assist = new FieldAssist(canvas.parentElement, {
@@ -175,9 +180,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     }
     return "";
   },
-  loadTactics: () => loadAi(selfStatus?.name ?? ""),
-  saveTactics: (tactics) => saveAi(selfStatus?.name ?? "", tactics),
-  defaultTactics: defaultAi,
+  loadTactics: name => loadAi(name), // one-time migration only
   actionChoices: (pet) => assistChoices.choices(pet, activePetSkills()).map((action) => ({
     ...action, label: assistChoices.actionName(action, pet, activePetSkills()),
   })),
@@ -327,7 +330,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`      const quick = settings.quickBattle && !m.watch && !m.pvp;`, `      if (field?.self && selfStatus) assist.enterWorld(selfStatus.name);
       const quick = assist.powered && settings.quickBattle && !m.watch && !m.pvp;
       assist.battleStarted(m, quick);`,
-		`        auto: () => settings.autoBattle || quick,`, `        auto: () => assist.powered && (settings.autoBattle || quick ||
+		`        auto: () => settings.autoBattle || quick,`, `        auto: () => assist.powered && !m.watch && !m.pvp && (settings.autoBattle || quick ||
           (getBattleMode() === "quick" && !m.watch && !m.pvp) ||
           (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
           assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture),
@@ -352,6 +355,8 @@ const assist = new FieldAssist(canvas.parentElement, {
           app.net?.send({ t: "BattleCommand", kind: "item", target, item, timedGuard: timed.guard });
           assist.sentTimedItem(timed);
         },`,
+		`        aiSettings: () => loadAi(selfStatus?.name ?? ""),
+        aiMemory: () => aiMemory(selfStatus?.name ?? ""),`, `        aiSettings: () => assist.policy.stwActions,`,
 		`        pets: () => pets,`, `        tacticFallback: (reasons) => assist.reportTacticFallback(reasons),
         quickAction: (turn, event, fighters, target) => assist.reportBattleAction(turn, event, fighters, target),
         quickRoster: (fighters) => assist.reportBattleRoster(fighters),
@@ -378,17 +383,19 @@ const assist = new FieldAssist(canvas.parentElement, {
       if (!battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me, m.self);
       battle?.onTurn(m);
     });`,
-		`      const s = field?.self;
-      this.enc = on && s`, `      if (on && !assist.powered) return;
-      if (on && assist.run) assist.finish("已切换到原有遇敌模式");
+		`    autoEncount: () => this.enc !== null,
+    setAutoEncount: (on) => {
       const s = field?.self;
-      this.enc = on && s`,
-		`    this.encountFrame(f, now);`, `    if (this.enc && (!assist.powered || assist.stwWatch?.blocked)) {
-      if (f.target && f.target === this.enc.target) { f.target = null; f.path = []; f.pathGoal = ""; }
-      this.enc = null;
-    }
-    if (assist.powered && !assist.run && !assist.serverTask) this.encountFrame(f, now);
-    assist.nativeHunt(!!this.enc);`,
+      this.enc = on && s && field ? { floor: field.floor, x: s.x, y: s.y, dir: (s.dir + 4) & 7, target: null } : null;
+      chat(this.enc ? "开始自动遇敌！" : "停止自动遇敌！", FONT.RED);
+    },`, `    autoEncount: () => assist.powered && assist.run?.mode === "train" && !assist.run.paused,
+    setAutoEncount: (on) => {
+      if (on && !assist.powered) return;
+      if (!assist.powered || assist.serverTask || assist.run && assist.run.mode !== "train") return;
+      if (on && !assist.run) assist.chooseEncounter(2);
+      if (!on && assist.run) assist.chooseEncounter(0);
+    },`,
+		`    this.encountFrame(f, now);`, `    // Encounter movement is owned by STW #189.`,
 		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
 		`f.wantDir = this.input || battle ? -1 : keyDir();`, `const protectPoint = assist.protectsPoint();
     f.wantDir = this.input || battle || protectPoint ? -1 : keyDir();`,
@@ -455,8 +462,21 @@ const assist = new FieldAssist(canvas.parentElement, {
 
   applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
-		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings(), freePetSlots = 5 - this.petCount();
-    const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
+		`import { smartChoose,`, `import { stwCommand,`,
+		`    const cmd = smartChoose(s, {`, `    const cmd = stwCommand(s, {`,
+		`    // 智能战斗：看这回合的结果学习（敌人一次打我方多少、自己与宠物这回合的行动打掉多少）；观战不学
+    if (!this.watch) {
+      const mem = this.host.aiMemory(), mySide = (s        ) => (s < 10) === (this.me < 10);
+      mem.observe(ev, (s) => this.fighters.get(s)?.f.name ?? "", mySide, this.me, this.aiKey, this.aiPetKey);
+      mem.save();
+      this.aiKey = ""; this.aiPetKey = "";
+    }`, `    // STW resolves each round without recording damage estimates.`,
+		`    this.aiKey = cmd.key; this.aiPetKey = cmd.petKey;`, ``,
+		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.();
+    // Never hand a missing policy, duel or spectator to the old AI.
+    if (this.pvp || this.watch || !assist?.stw) return;
+    const freePetSlots = 5 - this.petCount();
+    const s = assist.stwActions ?? this.host.aiSettings(), capturePlace`,
 		`if (kind === "escape") { this.sendPet(-1, -1); return; }`, `if (kind === "escape" || kind === "pet") { this.sendPet(-1, -1); return; }`,
 		`submitPet(slot        ) {`, `submitPet(slot, swap) {`,
 		`    this.host.send("pet", -1, slot);`, `    if (swap) this.host.swapOnce(swap);
@@ -492,7 +512,7 @@ const assist = new FieldAssist(canvas.parentElement, {
         case T_ALLOTHERSIDE: return (slot < 10) !== (me < 10);`,
 		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, maxMp: a.f.maxMp, pet: !!a.f.pet, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
 		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, exp: pet.info.exp, nextExp: pet.info.nextExp, loyalty: pet.info.loyalty, skills: pet.info.skills`,
-		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
+		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape,
       captureSpace: freePetSlots > 0, freePetSlots, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp, event: this.event,
       professionSkills: this.professionSkills, professionCharging: this.professionCharging,
       stw: this.pvp ? null : assist?.stw, stwRide: assist?.stwRide,
@@ -505,7 +525,12 @@ const assist = new FieldAssist(canvas.parentElement, {
     }
     if (submittedHunt && this.sent) submittedHunt.spellIndex = cmd.huntIndex;`)
 	updatedSmart := replaceClientScript(patchBattleRecovery(smart),
-		`  const onlyPet = meF.hp <= 0;`, `  if (c.stw && !c.pvp) return stwChoose(s, c, magicTargetSlot, petTargetSlot);
+		`export function smartChoose(`, `export function stwCommand(s, c) {
+  return stwChoose(s, c, magicTargetSlot, petTargetSlot);
+}
+
+export function smartChoose(`,
+		`  const onlyPet = meF.hp <= 0;`, `  if (c.stw && !c.pvp) return stwCommand(s, c);
   const onlyPet = meF.hp <= 0;`,
 		`      if (m && t >= 0) send("magic", t, m.slot,`, `      if (!m || t < 0) (out.tacticFallback ??= []).push(!m
         ? "人物精灵不可用" : "人物指定的目标已失效");

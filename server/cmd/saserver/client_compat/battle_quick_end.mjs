@@ -326,14 +326,14 @@ const { stwDefaults } = await import(new URL("./assist.js", battleURL));
 
 const sendDose = main.match(/doseItem: (\(item, target, doseGuard\) => \{[\s\S]*?\n        \}),/);
 assert.ok(sendDose, "served medicine transport");
-function pairedBattle(quick, rules, hunt, items = []) {
+function pairedBattle(quick, rules, hunt, items = [], noEscape = false) {
   const inventory = { items };
   const pets = { battle: 1, ride: -1, pets: [{ slot: 1, name: "战宠", loyalty: 100, skills: [
     { id: 1, slot: 0, name: "普攻", target: 1 },
     { id: 2, slot: 1, name: "防御", target: 0 },
     { id: 573, slot: 2, name: "救援", target: 1 },
   ] }] };
-  const start = { wild: true, mySlot: 0, watch: false, field: 0, speed: 100, turnTime: 30000,
+  const start = { wild: true, noEscape, mySlot: 0, watch: false, field: 0, speed: 100, turnTime: 30000,
     fighters: [{ ...fighter(0), maxMp: 50 }, { ...fighter(5), pet: true }, fighter(10)] };
   const assist = new FieldAssist(null, { state: () => ({}), details: () => ({ pets, inventory }) });
   assist.key = "甲";
@@ -346,7 +346,8 @@ function pairedBattle(quick, rules, hunt, items = []) {
     doseItem: runInNewContext(sendDose[1], { app }),
     // Skip the map download and entry animation, then drive the selected mode.
     quick: () => true, auto: () => true, root: "", ui: stub({ texts: [] }),
-    assets: stub({ anim: () => null, tile: () => undefined }), aiMemory: () => stub({}),
+    assets: stub({ anim: () => null, tile: () => undefined }),
+    aiMemory: () => assert.fail("STW must not open the legacy damage log"),
     pets: () => pets, inventory: () => inventory, place: () => [1000, 1, 2],
     aiSettings: () => ({ first: {kind:"attack"}, petFirst: {kind:"attack"} }),
     assistReady: (screen, now) => assist.quickReady(screen, now, start),
@@ -364,6 +365,30 @@ function pairedBattle(quick, rules, hunt, items = []) {
     battle.menu(now + 2000);
   }
   return { battle, assist, commands, receive, frame, app, c, me: battle.fighters.get(0) };
+}
+
+// Drive #189 through the actual client dispatcher and read #141. No
+// prefilled decision text, even for the first menu after an escape attempt.
+const { stwBattleBoard } = await import(new URL("./assist.js", battleURL));
+for (const quick of [true, false]) {
+  for (const [name, blocked, escapes] of [["missing",false,true],["f10",false,false],["missing",true,false]]) {
+    const { battle, commands, frame, receive } = pairedBattle(quick,
+      { lockEnabled: true, lockNames: [name] }, null, [], blocked);
+    frame(1000);
+    frame(1016);
+    assert.equal(commands.filter(c => c[0] === "human").length, 1);
+    assert.equal(commands[0][1], escapes ? "escape" : "attack");
+    if (escapes) assert.deepEqual(commands[1], ["pet",-1,-1]);
+    const first = stwBattleBoard(battle);
+    assert.equal(first.turn, 1);
+    assert.equal(first.hint.includes("未遇到锁定目标"), escapes);
+    if (escapes) assert.match(first.hint, /未遇到锁定目标 → 撤退/);
+    receive({turn:1,events:[]});
+    assert.equal(stwBattleBoard(battle).hint, first.hint);
+    battle.openMenu(4000);
+    assert.equal(stwBattleBoard(battle).turn, 2);
+    assert.equal(stwBattleBoard(battle).hint, "等待本回合行动");
+  }
 }
 
 for (const quick of [true, false]) {

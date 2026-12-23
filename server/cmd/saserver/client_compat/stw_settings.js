@@ -281,24 +281,20 @@ export function stwSetHunt(a, on) {
     s.catches?.clear();
     s.note = "抓宠设置已变，自动放宠结束";
   }
-  // Do not fall back to unrestricted level-one catches when the user
-  // switches off the master control or replaces the old catch mode.
-  const tactics = a.host.loadTactics?.();
-  if (tactics?.capture) a.host.saveTactics?.({ ...tactics, capture: false });
-  if (a.tactics) a.tactics.capture = false;
+  // Capture is a session permit. The old AI record is never read or written here.
   a.syncClassic?.();
   return true;
 }
 
 function stwSummary(t) {
-  if (!t) return "沿用行动页";
+  if (!t) return "沿用动作目标";
   if (t.enemy) return "敌人";
   if (t.slots.length) return "固定槽 " + t.slots.join("、");
   return [t.self && "自己", t.pet && "宠物", t.any && "我方任意",
     t.team.some(m => m.player || m.pet) && "队友"].filter(Boolean).join("、") || "未选对象";
 }
 
-function stwTimedSettings(root, assist, current) {
+export function stwTimedSettings(root, assist, current) {
   const timed = stwGroup(root, "定时道具 · 仅本次登录");
   const session = assist.timedItems ??= { exp: {}, water: {} };
   for (const [name, label, code] of [
@@ -314,6 +310,55 @@ function stwTimedSettings(root, assist, current) {
   element("summary", "道具次序与限制", help);
   element("small", "野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按背包第 1–45 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", help);
   assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
+}
+
+// #109 edits the three lists. The switches belong to the main panel (#189).
+export function renderStwRosters(page, assist) {
+  const root = element("details", "", page, {class:"stw-rosters"});
+  element("summary", "锁定宠物、指定攻击与指定逃跑名单", root);
+  const key = assist.key;
+  const rules = assist.policy.stw ??= stwDefaults();
+  const current = () => key === assist.key && rules === assist.policy.stw && assist.settings.open &&
+    !page.hidden && page.contains(root);
+  const set = (name, value) => {
+    if (!current()) return;
+    assist.bypassStwPlan?.();
+    rules[name] = value;
+    assist.savePolicy();
+  };
+  const lists = stwGroup(root, "野外撤退");
+  for (const [flag, name, title] of [
+    ["lockEnabled", "lockNames", "锁定宠物名单"],
+    ["fleeEnabled", "fleeNames", "指定逃跑名单"],
+  ]) {
+    const field = element("textarea", "", element("label", title, lists),
+      {rows:3, "aria-label":title, placeholder:"每行一个完整名字"});
+    field.value = stwRoster(rules[name]).join("\n");
+    field.onchange = () => {
+      if (!current()) return;
+      const names = [...new Set(field.value.split("\n").map(s => s.trim()).filter(Boolean))];
+      if (!names.length) rules[flag] = false;
+      set(name, names);
+      field.value = names.join("\n");
+    };
+  }
+  element("small", "在主控勾选锁定宠物或指定逃跑。锁定目标未出现时撤退，指定逃跑则遇到目标时撤退。", lists);
+  const attack = stwGroup(root, "普通攻击");
+  const order = stwSelect(attack, "选敌顺序", rules.order,
+    [["default", "先按名单，再按默认位置"], ["reverse", "位置从下往上"], ["high", "等级从高到低"], ["low", "等级从低到高"]], "189-1018");
+  const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
+    { rows: 3, "aria-label": "指定攻击名单" });
+  names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
+  element("small", "首行可填「位置从下往上」「等级从高到低」「等级从低到高」。普通名单未命中时按默认站位。", attack);
+  order.onchange = () => set("order", order.value);
+  names.onchange = () => {
+    if (!current() || root.hidden) return;
+    const list = [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))].slice(0, 20);
+    if (list.length) order.value = rules.order = "default";
+    delete rules.inactiveNames;
+    set("names", list);
+    names.value = rules.names.join("\n");
+  };
 }
 
 export function renderStwSettings(page, assist) {
@@ -357,7 +402,6 @@ export function renderStwSettings(page, assist) {
       assist.renderTactics(pet, col);
     }
   }
-  if (assist.settingsPage !== "stw") stwTimedSettings(root, assist, current);
 
   const gate = stwGroup(root, "出招条件");
   const counts = Array.from({ length: 21 }, (_, n) =>
@@ -376,68 +420,13 @@ export function renderStwSettings(page, assist) {
   select(grid, "petThenCount", "战宠通常 · 活敌数", counts.slice(0, 11), 1029);
   element("small", "最高等级包括倒地敌人。首次条件未满足，之后不补做。", gate);
 
-  const special = stwGroup(root, "人物特殊行动");
-  const specials = element("div", "", special, { class: "sa-stw-grid" });
-  for (const [key, title] of [["firstProfession", "首次"], ["thenProfession", "通常"]]) {
-    const col = element("div", "", specials);
-    const value = typeof rules[key] === "string" ? rules[key] : "";
-    const mode = stwSelect(col, title + "行动", value === "#escape" ? "escape" : value ? "skill" : "inherit",
-      [["inherit", "按人物出招页"], ["skill", "职业技能"], ["escape", "野外撤退"]], "stw-" + key);
-    const skill = element("input", "", element("label", title + "职业技能", col),
-      { type: "text", maxlength: 40, "aria-label": title + "职业技能", placeholder: "输入完整技能名" });
-    skill.value = mode.value === "skill" ? value : "";
-    skill.disabled = mode.value !== "skill";
-    const save = () => {
-      const name = skill.value.trim();
-      set(key, mode.value === "escape" ? "#escape" : mode.value === "skill" && name !== "#escape" ? name : "");
-    };
-    mode.onchange = () => {
-      skill.disabled = mode.value !== "skill";
-      save();
-      if (!skill.disabled) skill.focus();
-    };
-    skill.onchange = save;
-  }
-  element("small", "填写后替代人物出招页对应动作，沿用人数、等级及施法对象。技能按本场可用名称匹配，无效则跳过。撤退仅限自由野战。", special);
   const pace = stwGroup(root, "快速战斗等待");
   const clocks = element("div", "", pace, { class: "sa-stw-grid" });
-  // Show seconds on the original sheet. Detailed rules retain integer ticks.
-  const seconds = assist.settingsPage === "stw";
-  number(clocks, "firstDelay", seconds ? "首次延迟（秒）" : "首次（×0.1 秒）", 100, "130-1098", seconds ? 10 : 1);
-  number(clocks, "attackDelay", seconds ? "攻击延迟（秒）" : "每回合（×0.01 秒）", 1000, "130-1064", seconds ? 100 : 1);
-  number(clocks, "minBattle", seconds ? "单敌最少时间（秒）" : "单敌最短（×0.1 秒）", 100, "130-1101", seconds ? 10 : 1);
+  // The only user-facing unit is seconds. Stored STW timers retain their original units.
+  number(clocks, "firstDelay", "首次延迟（秒）", 100, "130-1098", 10);
+  number(clocks, "attackDelay", "攻击延迟（秒）", 1000, "130-1064", 100);
+  number(clocks, "minBattle", "单敌最少时间（秒）", 100, "130-1101", 10);
   element("small", "0 为关闭。重叠等待取最晚时间，预留至少 1 秒发送。普通模式沿用游戏节奏。", pace);
-
-  const retreat = stwGroup(root, "野外撤退");
-  element("small", "普通和快速战斗在首动与野外抓宠前检查。任务战、专门抓宠任务、挑战和禁逃时不生效。组队撤退可能离队。", retreat);
-  const lists = element("div", "", retreat, { class: "sa-stw-grid" });
-  for (const [flag, key, title, id] of [
-    ["lockEnabled", "lockNames", "锁定宠物", "189-1462"],
-    ["fleeEnabled", "fleeNames", "指定逃跑", "189-1466"],
-  ]) {
-    const group = element("div", "", lists);
-    const check = stwBox(group, title, !!rules[flag] && !!stwRoster(rules[key]).length, id);
-    const label = title + "名单";
-    const field = element("textarea", "", group, { rows: 3, "aria-label": label, placeholder: "每行一个完整名字" });
-    field.value = stwRoster(rules[key]).join("\n");
-    check.onchange = () => {
-      if (!current() || root.hidden) return;
-      if (!stwSetRoster(assist, flag, check.checked)) {
-        check.checked = false;
-        field.focus();
-      }
-    };
-    field.onchange = () => {
-      if (!current() || root.hidden) return;
-      const names = [...new Set(field.value.split("\n").map(s => s.trim()).filter(Boolean))];
-      if (!names.length) check.checked = false;
-      rules[flag] = check.checked;
-      set(key, names);
-      field.value = names.join("\n");
-    };
-  }
-  element("small", "先填写名单，再勾选。锁定名单中没有存活目标就撤退，本场找到过就算命中。指定逃跑每回合检查，遇到名单中的活敌就撤退。", retreat);
-  toggle(retreat, "fleeUnmounted", "落马逃跑（开战时没骑也会撤退）", "189-1463");
 
   const recovery = stwGroup(root, "战斗补给");
   const items = element("div", "", recovery, { class: "sa-stw-grid" });
@@ -455,7 +444,7 @@ export function renderStwSettings(page, assist) {
     .filter(i => i.slot >= 0 && i.slot < 9 && i.magic && i.magicField !== 2 &&
       ["MAGIC_Recovery", "MAGIC_OtherRecovery"].includes(i.magicFunc)).sort((a,b)=>a.slot-b.slot);
   const available = spirits();
-  const options = [["", assist.settingsPage === "stw" ? "未指定" : "未指定，不施放"]];
+  const options = [["", "未指定"]];
   const pinned = new Map();
   for (const name of new Set(available.map(i=>i.magic))) {
     const group = available.filter(i=>i.magic === name);
@@ -479,7 +468,7 @@ export function renderStwSettings(page, assist) {
     const exact = pinned.get(spell.value);
     const name = exact?.magic ?? spell.value;
     if (name && !spirits().some(i => i.magic === name && (!exact || exact.slot === i.slot))) {
-      note.textContent = "装备已变化，未保存。请重新打开规则页。";
+      note.textContent = "装备已变化，未保存。请重新打开人物设置。";
       spell.value = rules.spiritSlot ? "@slot:" + (rules.spiritSlot-1) : rules.spirit;
       return;
     }
@@ -531,23 +520,7 @@ export function renderStwSettings(page, assist) {
     };
   }
 
-  const attack = stwGroup(root, "普通攻击");
-  const order = stwSelect(attack, "选敌顺序", rules.order,
-    [["default", "先按名单，再按默认位置"], ["reverse", "位置从下往上"], ["high", "等级从高到低"], ["low", "等级从低到高"]], "189-1018");
-  const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
-    { rows: 3, "aria-label": "指定攻击名单" });
-  names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
-  element("small", "首行可填「位置从下往上」「等级从高到低」「等级从低到高」。普通名单未命中时按默认站位。", attack);
-  order.onchange = () => set("order", order.value);
-  names.onchange = () => {
-    if (!current() || root.hidden) return;
-    const list = [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))].slice(0, 20);
-    if (list.length) order.value = rules.order = "default";
-    delete rules.inactiveNames;
-    set("names", list);
-    names.value = rules.names.join("\n");
-  };
-  if (assist.settingsPage === "stw" && root.querySelector && assist.tactics) {
+  if (root.querySelector && assist.tactics) {
     stwBattleSheet(root, rules, set, note);
   }
 }
@@ -731,7 +704,7 @@ function stwEditTarget(editor, name, saved, assist, done) {
   const spell = name === "first" || name === "then";
   const heal = ["hpItem", "hpSpirit", "petHeal"].includes(name);
   const modes = [["allies", "我方与队友"], ["slots", "选择固定位置"]];
-  if (spell) modes.unshift(["inherit", "沿用人物出招页"], ["enemy", "敌人"]);
+  if (spell) modes.unshift(["inherit", "沿用动作目标"], ["enemy", "敌人"]);
   const mode = stwSelect(editor, "对象范围", !saved ? "inherit" : spell && t.enemy ? "enemy"
     : t.slots.length ? "slots" : "allies", modes, "151-1245");
   const thresholds = element("div", "", editor, { class: "sa-stw-grid" });
