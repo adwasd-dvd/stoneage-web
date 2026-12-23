@@ -162,17 +162,25 @@ func (c *samugirHealingClient) Send(msg proto.Message) {
 }
 
 func TestSamugirRescueRestored(t *testing.T) {
-	t.Run("reserve", func(t *testing.T) { checkSamugirDelivery(t, true) })
-	t.Run("ration-treatment", func(t *testing.T) { checkSamugirDelivery(t, false) })
+	t.Run("reserve", func(t *testing.T) { checkSamugirDelivery(t, true, false) })
+	t.Run("ration-treatment", func(t *testing.T) { checkSamugirDelivery(t, false, false) })
+}
+
+func TestSamugirRescueAfterPractice(t *testing.T) {
+	t.Run("reserve", func(t *testing.T) { checkSamugirDelivery(t, true, true) })
+	t.Run("ration-treatment", func(t *testing.T) { checkSamugirDelivery(t, false, true) })
 }
 
 // Restore capacity through the native clerk after the only spare stops
 // being reserved for auto-switch. Both residents take the same guard fight.
-func checkSamugirDelivery(t *testing.T, spirit bool) {
+func checkSamugirDelivery(t *testing.T, spirit, normalEncounters bool) {
 	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now := samugirRescueResident(t, w, false)
+		if normalEncounters {
+			e.noenemy, w.Rules.EncounterRate = 0, 1
+		}
 		r := e.aiActor.resident
 		w.residentPace.hostLimit = ResidentMaxIdleSpeed
 		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 950, 500, 400
@@ -239,6 +247,10 @@ func checkSamugirDelivery(t *testing.T, spirit bool) {
 			t.Error("missing accelerated schedule")
 			return
 		}
+		if normalEncounters {
+			checkSamugirPracticeReturn(t, w, e, now, escort, original, fee)
+			return
+		}
 		start := *now
 		entries, climbs, guards := 0, 0, 0
 		for now.Sub(start) < 3*time.Minute && !e.eventDone(63) {
@@ -301,6 +313,75 @@ func checkSamugirDelivery(t *testing.T, spirit bool) {
 			t.Errorf("unexpected fee, consumption or asset change stored=%v fee=%d food=%d", slices.Contains(e.pets.Pool, roster[4]), fee, w.countItem(e, 1612))
 		}
 	})
+}
+
+// Keep the original 180s checkpoint, then let the resident finish training
+// without forcing a new bid, changing the battle pet or skipping encounters.
+func checkSamugirPracticeReturn(t *testing.T, w *World, e *entity, now *time.Time, escort *Pet, original, fee int) {
+	t.Helper()
+	r := e.aiActor.resident
+	party, pool := e.pets.Pets, slices.Clone(e.pets.Pool)
+	fare := r.nativeRouteFees[heroEntryFareKey]
+	shells := w.countItem(e, 2414)
+	start := *now
+	var trainee *Pet
+	var level, entries, climbs, guards int
+	var trained, released, resumed, rescue time.Duration
+	for now.Sub(start) < 30*time.Minute && !e.eventDone(63) {
+		floor := e.floor
+		*now = now.Add(residentPulse)
+		w.stepAIActors(*now, true, true, false)
+		elapsed := now.Sub(start)
+		active := w.petAt(e, e.pets.Battle)
+		if trainee == nil && active != nil && active != escort && active == r.practicePet && r.previousBattlePet == escort {
+			trainee, level, trained = active, active.Level, elapsed
+		}
+		if trainee != nil && r.practicePet == nil && trainee.Level > level {
+			if released == 0 {
+				released = elapsed
+			}
+			if active == escort && resumed == 0 {
+				resumed = elapsed
+			}
+		}
+		if rescue == 0 && r.script != nil && r.script.activityID == heroIslandRescuePlan {
+			rescue = elapsed
+		}
+		if floor == 1000 && e.floor == 500 {
+			entries++
+		}
+		if floor == 500 && e.floor == 5501 {
+			climbs++
+		}
+		if floor == 5510 && e.floor == 5511 {
+			guards++
+		}
+		if !slices.Equal(e.pets.Pool, pool) || !slices.Equal(e.pets.Pets[:4], party[:4]) ||
+			w.countItem(e, 2414) < shells || !r.nativeRouteFees[heroEntryFareKey].Equal(fare) || e.char.Gold < w.residentProtectedGold(e) {
+			t.Errorf("protected pet, shell, entry fee or reserve changed at %s", elapsed)
+			return
+		}
+		if elapsed == 3*time.Minute || e.eventDone(63) || elapsed >= 30*time.Minute {
+			gain := 0
+			if trainee != nil {
+				gain = trainee.Level - level
+			}
+			t.Logf("elapsed=%s training=%s levels=+%d released=%s escort=%s rescue=%s entries=%d climbs=%d guards=%d delivered=%v deposit=%d net=%d food=%d",
+				elapsed, trained, gain, released, resumed, rescue, entries, climbs, guards, e.eventDone(63), fee, e.char.Gold-original, w.countItem(e, 1612))
+		}
+	}
+	switch {
+	case trainee == nil:
+		t.Error("did not observe the initial practice handoff")
+	case released == 0:
+		t.Error("no natural end of productive practice observed")
+	case resumed == 0:
+		t.Error("original escort did not return after practice")
+	case rescue < resumed:
+		t.Error("no autonomous rescue start following escort return")
+	case entries != 1 || climbs != 1 || guards != 1 || !e.eventDone(63) || e.pets.Pets[4] == nil || e.pets.Pets[4].EnemyID != 352:
+		t.Error("expected one crossing, climb, guard passage and rescue reward")
+	}
 }
 
 func TestSamugirRescueIndependentTrip(t *testing.T) {
