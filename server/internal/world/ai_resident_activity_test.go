@@ -479,6 +479,8 @@ func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		freeBefore := e.pets.freeCount()
+		var active *residentScriptRun
+		var deadline time.Time
 		for range 2800 {
 			if e.eventDone(31) {
 				break
@@ -493,10 +495,37 @@ func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			e.stepTokens = 2
 			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: plan.ID})
+			if run := p.resident.script; run != nil {
+				if active == nil {
+					active, deadline = run, run.expires
+				}
+				if run != active || run.expires != deadline || w.aiActors.activeScriptTrials != 1 {
+					t.Fatal("continuation replaced the interpreter, renewed its time or took a second slot")
+				}
+			}
 		}
 		if !e.eventDone(31) || e.char.Gold != 7500 || w.hasItem(e, 2517) || e.pets.freeCount() != freeBefore-1 {
 			t.Fatalf("expected native travel, guardian and exchange: floor=%d gold=%d goal=%s",
 				e.floor, e.char.Gold, p.goal)
+		}
+		if active == nil {
+			t.Fatal("the activity never ran under the interpreter")
+		}
+		// The reward is followed by a native walk out of the cave unless
+		// the resident can go straight to the next task. Keep the original
+		// script budget and the normal movement allowance for that walk.
+		for p.resident.script != nil && now.Add(800*time.Millisecond).Before(deadline) {
+			if p.resident.script != active || active.expires != deadline || w.aiActors.activeScriptTrials != 1 {
+				t.Fatal("leaving the cave changed the active script or its budget")
+			}
+			now = now.Add(800 * time.Millisecond)
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			w.stepResidentScript(e)
+		}
+		if p.resident.script != nil || w.aiActors.activeScriptTrials != 0 || e.char.Gold != 7500 ||
+			e.pets.freeCount() != freeBefore-1 || e.floor != 300 && !(e.floor == 31706 && w.canDepartBrothers(e)) {
+			t.Fatalf("did not complete the reward exit exactly once: floor=%d slots=%d cash=%d goal=%s", e.floor, w.aiActors.activeScriptTrials, e.char.Gold, p.goal)
 		}
 	})
 }

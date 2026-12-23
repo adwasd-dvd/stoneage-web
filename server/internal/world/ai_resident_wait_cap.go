@@ -335,7 +335,8 @@ func (w *World) stepResidentWaitCap(e *entity) bool {
 	}
 	// A gate wait can outlive the start of a quest. Let the interpreter
 	// advance its current run instead of replacing it and claiming a second slot.
-	if e.aiActor.resident.script != nil {
+	if run := e.aiActor.resident.script; run != nil {
+		w.recheckPaidHeroWalk(e, run, c, now)
 		w.dropResidentDecisionQuestion(e)
 		return false
 	}
@@ -634,6 +635,35 @@ func (i residentIntent) heroRescueForWait(bid residentBid, floor int, now, fare 
 		return nil
 	}
 	return proof
+}
+
+// Once a ticket has been used, a wait timeout may reselect the same
+// walk. Revalidate the ranking without dispatching an action. Only the
+// free handoff survives, with neither the intent nor the fare extended.
+func (w *World) recheckPaidHeroWalk(e *entity, run *residentScriptRun, c *residentWaitCap, now time.Time) {
+	r := e.aiActor.resident
+	if run.activityID != "hero-island-entry" || run.entryID != residentHeroIslandEntryScript.ID ||
+		r.returning || e.floor != 1000 || r.intent.heroRescue == nil || now.Before(c.nextAlternative) ||
+		!now.Before(run.expires) || run.deaths > 0 {
+		return
+	}
+	_, after, _ := w.aiActors.waitCap.thresholds()
+	if now.Sub(c.since) < after {
+		return
+	}
+	c.nextAlternative = now.Add(residentWaitAlternativeGap)
+	fare := r.nativeRouteFees[heroEntryFareKey]
+	for _, bid := range w.residentWaitAlternatives(e) {
+		if proof := r.intent.heroRescueForWait(bid, e.floor, now, fare); proof != nil {
+			until := r.intent.Until
+			w.commitResidentWaitIntent(e, bid, now)
+			if until.Before(r.intent.Until) {
+				r.intent.Until, r.nextIntent = until, until
+			}
+			r.intent.heroRescue = proof
+			return
+		}
+	}
 }
 
 // A wait alternative acts before it becomes the selected intent. Only
