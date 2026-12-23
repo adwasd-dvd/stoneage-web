@@ -756,7 +756,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   appearance:none;
   -webkit-appearance:none;
   /* Gray bevel and arrow, inset into the white edit box. */
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='18'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v18H0z'/%3E%3Cpath stroke='white' d='M.5 17V.5H16'/%3E%3Cpath fill='none' stroke='%23808080' d='M1 16.5H14.5V1'/%3E%3Cpath fill='none' stroke='%23232323' d='M0 17.5H15.5V0'/%3E%3Cpath d='M4 7h8l-4 5z'/%3E%3C/svg%3E") right 1px center / 16px calc(100% - 2px) no-repeat;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='18' viewBox='0 0 16 18' preserveAspectRatio='none'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v18H0z'/%3E%3Cpath fill='none' stroke='white' d='M.5 17V.5H16'/%3E%3Cpath fill='none' stroke='%23808080' d='M1 16.5H14.5V1'/%3E%3Cpath fill='none' stroke='%23232323' d='M0 17.5H15.5V0'/%3E%3Cpath d='M4 7h8l-4 5z'/%3E%3C/svg%3E") right 1px center / 16px calc(100% - 2px) no-repeat;
   padding-right:19px;
   text-overflow:ellipsis;
 }
@@ -832,11 +832,10 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .stw-sheet .stw-health-row .stw-pick-switch { display:grid; grid-template-columns:73px minmax(0,1fr); }
 .stw-mp { display:contents; }
 .stw-mp > .stw-inline { grid-column:2; padding-inline:3px; }
-.stw-mp > label { grid-column:2/4; justify-self:start; padding-inline:3px; }
-.sa-assist .sa-assist-settings .stw-mp > label input[type=number] { width:58px; }
-.stw-sheet-footer { margin:2px 4px 0; }
-.stw-sheet-footer > span { color:#45433e; }
-.stw-sheet-footer button { min-width:68px; }
+.stw-mp > .stw-conversion { grid-column:2/4; flex-wrap:wrap; }
+.sa-assist .sa-assist-settings .stw-mp .stw-conversion input[type=number] { width:55px; }
+.stw-lower > fieldset:first-child > .stw-inline label:not(.sa-assist-check) { flex:0 1 auto; }
+.sa-assist .sa-assist-settings .stw-sheet [data-stw=stw-nearLevel] { max-width:74px; }
 @media (orientation:portrait), (max-width:630px) {
   .sa-assist .sa-assist-settings { --stw-font:12px; }
   .sa-assist .sa-assist-settings .sa-assist-tabs {
@@ -845,19 +844,20 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-settings .stw-tab-suffix { display:none; }
   .sa-assist .sa-assist-settings .sa-assist-tabs select { margin:0; width:100%; }
   .sa-assist .sa-assist-settings .sa-assist-tabs button:not(.sa-assist-pet-state) { padding-inline:0; }
-  .sa-assist .sa-assist-settings .stw-sheet fieldset.sa-stw-tactic { grid-template-columns:1.3fr 1fr 44px; }
+  .sa-assist .sa-assist-settings .stw-sheet fieldset.sa-stw-tactic { grid-template-columns:1.55fr 1fr 44px; }
   .stw-player-rows .sa-stw-tactic > label:last-child { grid-column:2/-1; }
   .stw-sheet .stw-pet-rows > div { grid-template-columns:minmax(0,1fr); }
   .stw-lower { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .stw-lower > fieldset:first-child, .stw-lower > fieldset:nth-child(3) { grid-row:auto; }
   .stw-lower > fieldset:first-child { grid-column:1/-1; }
   .stw-mp { display:grid; grid-column:1/-1; gap:2px; }
-  .stw-mp > :is(label,.stw-inline) { grid-column:1; }
+  .stw-mp > .stw-inline { grid-column:1; }
   .stw-health-row { grid-template-columns:68px minmax(0,1fr) 40px 56px 56px; gap:2px; }
   .stw-sheet .stw-health-row .stw-pick-switch { grid-template-columns:68px minmax(0,1fr); }
   .sa-assist .sa-assist-settings .stw-sheet input[type=number] { appearance:textfield; -moz-appearance:textfield; }
   .stw-sheet input::-webkit-inner-spin-button { appearance:none; }
-  .stw-sheet-footer > span { white-space:normal; }
+  .sa-assist-settings .stw-sheet .stw-player-rows .sa-stw-tactic .sa-assist-checks { grid-column:2/-1; }
+  .stw-sheet .stw-player-rows .sa-stw-tactic output { grid-column:1; }
 }
 @media (orientation:portrait), (orientation:landscape) and (max-height:500px) {
   .sa-assist .sa-assist-settings .stw-sheet { --control:27px; }
@@ -874,6 +874,11 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 @media (orientation:landscape) and (max-height:500px) {
   .sa-assist .sa-assist-panel .sa-stw-nav .sa-assist-tabs button:not(.sa-assist-pet-state) { min-height:32px; }
   .sa-assist .sa-assist-panel { --stw-row:21px; }
+}
+@media (orientation:landscape) and (max-height:500px) and (max-aspect-ratio:97/50) {
+  .sa-assist .sa-assist-panel { --stw-row:19px; }
+  #sa-assist-general .sa-stw-location { line-height:1.22; }
+  .sa-assist-panel .sa-stw-mode { display:none; }
 }
 
 .sa-assist .sa-assist-settings[open] { display:flex; flex-direction:column; overflow:hidden; }
@@ -892,10 +897,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-settings [aria-label="捕捉宠物"] summary { cursor:pointer; }
 .sa-assist .sa-assist-settings input[type=checkbox]:not(.sa-assist-pet-state) {
   appearance:none; border-radius:0; margin-right:2px;
-}
-.sa-assist .sa-assist-settings input[type=checkbox]:checked::after {
-  content:""; display:block; width:4px; height:8px; margin:0 0 0 4px;
-  border:solid #101010; border-width:0 2px 2px 0; transform:rotate(43deg);
 }
 @media (forced-colors:active) {
   .sa-assist .sa-assist-settings input[type=checkbox]:not(.sa-assist-pet-state) { appearance:auto; }

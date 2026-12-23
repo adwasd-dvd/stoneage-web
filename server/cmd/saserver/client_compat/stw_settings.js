@@ -112,7 +112,7 @@ export function stwSetRoster(a, flag, on) {
 // Windows #130 uses a switch beside a picker. The stored web action
 // already has an off value. Go through its normal change/confirm handlers,
 // including Cancel. Never invent a skill when no previous choice exists.
-function stwPickerSwitch(input, caption, off, id) {
+function stwPickerSwitch(input, caption, off, id, target) {
   const label = input.parentElement;
   const wrap = element("div", "", label.parentElement, {class:"stw-pick-switch"});
   label.before(wrap);
@@ -120,13 +120,17 @@ function stwPickerSwitch(input, caption, off, id) {
   check.title = "未指定时请先选择" + caption;
   if (caption === "首次动作") check.setAttribute("aria-label", (id === "130-1103" ? "战宠" : "人物") + caption);
   wrap.append(label);
-  let last;
+  let last, lastTarget;
   const sync = () => {
     check.checked = input.value !== off;
-    if (check.checked && !input.selectedOptions[0]?.disabled) last = input.value;
+    if (check.checked && !input.selectedOptions[0]?.disabled) {
+      last = input.value;
+      lastTarget = target?.value;
+    }
   };
   sync();
   input.addEventListener("change", sync);
+  target?.addEventListener("change", sync);
   const cancel = input.closest("[data-action]")?.querySelector('[data-stw="151-2"]');
   cancel?.addEventListener("click", sync);
   check.onchange = () => {
@@ -137,14 +141,19 @@ function stwPickerSwitch(input, caption, off, id) {
       try { input.showPicker?.(); } catch { /* leave focus on the select */ }
       return;
     }
+    const restore = check.checked ? lastTarget : null;
     input.value = check.checked ? last : off;
     input.dispatchEvent(new Event("change", {bubbles:true}));
+    if (target && restore && target.value !== restore && [...target.options].some(o => o.value === restore)) {
+      target.value = restore;
+      target.dispatchEvent(new Event("change", {bubbles:true}));
+    }
   };
 }
 
 // #129/#130. Reuse the controls and their validation from the detailed
 // editors. There is one set of live inputs and one combat configuration.
-function stwBattleSheet(root, assist, rules, set, note) {
+function stwBattleSheet(root, rules, set, note) {
   const sheet = element("div", "", root, {class:"stw-sheet"});
   const get = id => root.querySelector('[data-stw="' + (typeof id === "number" ? "130-" + id : id) + '"]');
   const field = (row, id, text) => {
@@ -176,7 +185,7 @@ function stwBattleSheet(root, assist, rules, set, note) {
       labels[1].classList.add("stw-action-target");
       if (first) {
         const off = action.querySelector("[data-skip]");
-        if (off) stwPickerSwitch(action, "首次动作", off.value, pet ? "130-1103" : "130-1082");
+        if (off) stwPickerSwitch(action, "首次动作", off.value, pet ? "130-1103" : "130-1082", labels[1].querySelector("select"));
         else labels[0].firstChild.textContent = "首次动作";
       }
       if (!pet) target(row, first ? 1044 : 1045);
@@ -251,13 +260,10 @@ function stwBattleSheet(root, assist, rules, set, note) {
   const energy = element("div","",mp,{class:"stw-inline"});
   field(energy,1097,"智能补气");
   field(energy,"stw-mp","气低于");
-  const blood = field(mp,1569,"气低于");
+  const extra = element("div","",mp,{class:"stw-inline stw-conversion"});
+  const blood = field(extra,1569,"气低于");
   element("span","时，使用嗜血成性",blood.parentElement);
-  const footer = element("div","",sheet,{class:"stw-inline stw-sheet-footer"});
-  element("span", "行动和目标需确定", footer);
-  field(footer,"stw-reserveMP","按耗气补药");
-  const more = element("button","详细规则",footer,{type:"button"});
-  more.onclick = () => assist.selectSettingsPage("detail");
+  field(extra,"stw-reserveMP","按耗气补药");
   sheet.append(note);
   root.replaceChildren(sheet);
 }
@@ -445,7 +451,7 @@ export function renderStwSettings(page, assist) {
     .filter(i => i.slot >= 0 && i.slot < 9 && i.magic && i.magicField !== 2 &&
       ["MAGIC_Recovery", "MAGIC_OtherRecovery"].includes(i.magicFunc)).sort((a,b)=>a.slot-b.slot);
   const available = spirits();
-  const options = [["", "未指定，不施放"]];
+  const options = [["", assist.settingsPage === "stw" ? "未指定" : "未指定，不施放"]];
   const pinned = new Map();
   for (const name of new Set(available.map(i=>i.magic))) {
     const group = available.filter(i=>i.magic === name);
@@ -538,7 +544,7 @@ export function renderStwSettings(page, assist) {
     names.value = rules.names.join("\n");
   };
   if (assist.settingsPage === "stw" && root.querySelector && assist.tactics) {
-    stwBattleSheet(root, assist, rules, set, note);
+    stwBattleSheet(root, rules, set, note);
   }
 }
 
