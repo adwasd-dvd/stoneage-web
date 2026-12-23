@@ -104,6 +104,12 @@ func (w *World) genouDepartureBlock(e *entity, plan activities.Plan) string {
 		!w.playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) {
 		return ""
 	}
+	return w.genouGateBlock(e)
+}
+
+// A temporary supply walk can end on a different map from its parent.
+// Do not use the current floor to decide whether to check the gate at checkout.
+func (w *World) genouGateBlock(e *entity) string {
 	gate := w.residentActivityNPC(activities.Route{Floor: 100, At: activities.Point{278, 325}, Action: "gate", To: 11201})
 	if gate != nil {
 		free, _ := data.ArgField(gate.npc.Arg, "FREE")
