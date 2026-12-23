@@ -788,3 +788,47 @@ func TestSamugirAcceptedEscortReturn(t *testing.T) {
 		t.Error("did not depart after the rescue")
 	})
 }
+
+func TestSamugirAcceptedClinicVeto(t *testing.T) {
+	for _, reason := range []string{"loyalty", "level", "expired", "later", "completed", "other", "done", "visited"} {
+		t.Run(reason, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, pet := samugirEscortHome(t, w, 527)
+				r := e.aiActor.resident
+				e.setEventNow(64)
+				r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: heroWaterStonePlan}}}
+				if !w.samugirEscortNeedsClinic(e, pet) {
+					t.Error("missing eligible control")
+					return
+				}
+				switch reason {
+				case "loyalty":
+					pet.VariableAI = 0
+					pet.VariableAI = (44 - w.petLoyalty(e, pet)) * 100
+					if w.petLoyalty(e, pet) != 44 {
+						t.Error("loyalty control")
+					}
+				case "level":
+					pet.Level = e.char.Level - 13
+				case "expired":
+					r.intent.Until = *now
+				case "later":
+					e.setEventNow(55)
+				case "completed":
+					e.setEventDone(55)
+				case "other":
+					r.intent.Ranking[0].Quest = heroFireStonePlan
+				case "done":
+					e.clearEventNow(64)
+					e.setEventDone(64)
+				case "visited":
+					r.clinicVisited = true
+				}
+				if w.samugirEscortNeedsClinic(e, pet) {
+					t.Error("unnecessary clinic detour")
+				}
+			})
+		})
+	}
+}
