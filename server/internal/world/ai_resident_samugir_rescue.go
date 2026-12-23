@@ -1,6 +1,10 @@
 package world
 
-import "time"
+import (
+	"time"
+
+	"sa/server/internal/activities"
+)
 
 // Only a confirmed crossing followed by a fruitless training recall can
 // suppress another autonomous entry. This is not a fare or a script lock.
@@ -9,6 +13,8 @@ type samugirRescueVisit struct {
 	x, y             int
 	active, done     string
 	recalled         bool
+	escort           *Pet
+	resumeUntil      time.Time
 	petLevels, petXP int
 }
 
@@ -71,4 +77,40 @@ func (w *World) deferSamugirRescue(e *entity) bool {
 	probe.floor, probe.x, probe.y = 500, v.x, v.y
 	_, training := w.residentLocalTrainingEstimate(&probe)
 	return !training
+}
+
+// After practice restores the escort, let the accepted rescue compete
+// directly. Borrow only the native free walk and gate, never a ticket or
+// an old spending intent. The next landing consumes the visit.
+func (w *World) samugirRescueApproach(e *entity, plan activities.Plan) (activities.Step, bool) {
+	r, now := e.aiActor.resident, w.now()
+	v := r.samugirVisit
+	if v == nil || !v.recalled || v.escort == nil || !now.Before(v.resumeUntil) || !now.Before(v.landed.Add(residentScriptFailMemory)) ||
+		!e.eventNow(63) || e.eventDone(63) || e.char.NowEvents != v.active || e.char.EndEvents != v.done ||
+		e.aiActor.owner != nil || e.aiActor.retiring || e.assistTask != nil || r.practicePet != nil || r.sharedAssist != nil ||
+		r.scriptCheckpoint != nil || r.afterSupply != nil || !r.livelihoodDue().IsZero() || w.residentTripCommitment(e) != "" ||
+		e.pets == nil || e.pets.freeCount() == 0 || w.petAt(e, e.pets.Battle) != v.escort || w.residentQuestTravelPet(e) != e.pets.Battle ||
+		e.inv == nil || !w.hasItem(e, 2414) || w.residentQuestDepartureBlock(e) != "" ||
+		w.residentDiscretionaryGold(e) < w.residentTravelWorkingGold(e, plan) {
+		return activities.Step{}, false
+	}
+	if r.script == nil && w.aiActors.activeScriptTrials >= 6 ||
+		r.script != nil && (r.script.activityID != heroIslandRescuePlan || r.script.script != w.aiActors.activityScripts[heroIslandRescuePlan]) {
+		return activities.Step{}, false
+	}
+	for _, id := range []string{"hero-island-entry", heroIslandRescuePlan} {
+		p := w.aiActors.activityScripts[id]
+		if p == nil || w.aiActors.scripts[p.ID] != p || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: id, Script: p.ID}) {
+			return activities.Step{}, false
+		}
+		if outcome := r.scriptExperience[p.ID]; !outcome.Useful && now.Before(outcome.Until) {
+			return activities.Step{}, false
+		}
+	}
+	entry, ok := playerAssistPlan("quest:hero-island-entry")
+	if !ok {
+		return activities.Step{}, false
+	}
+	step, ok := w.nativeActivityStepWithSubplan(e, entry, false)
+	return step, ok && step.Blocked == "" && (step.Target.Action == "walk" && step.Target.To == 1000 || step.Target.Action == "gate" && step.Target.To == 500)
 }
