@@ -619,7 +619,9 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			// retry, pack locally even if no planner was available. Re-read
 			// the native step next tick before travelling or spending.
 			if w.now().Before(r.nextActivityReview) && w.packMiningSupplies(e, step.BagNeed) {
-				r.script.stagnant = 0
+				if r.script != nil {
+					r.script.stagnant = 0
+				}
 				return true
 			}
 			w.residentActivityBlocked(e, step, step.Blocked)

@@ -518,14 +518,27 @@ func (w *World) stackResidentPiles(e *entity, target, meatID int) bool {
 
 func (w *World) packMiningSupplies(e *entity, target int) bool {
 	p := e.aiActor
-	run := p.resident.script
-	if run == nil || run.activityID != heroWaterStonePlan || p.entity != e || p.owner != nil ||
-		e.follow != nil || e.window != nil || e.bus != nil {
+	r := p.resident
+	if p.entity != e || p.owner != nil || e.follow != nil || e.window != nil || e.bus != nil {
 		return false
+	}
+	if run := r.script; run != nil {
+		if run.activityID != heroWaterStonePlan {
+			return false
+		}
+	} else {
+		// Funding can finish with fewer free slots than the quest needs.
+		// The bag gate prevents startup, so require the selected, live
+		// dispatch instead of treating a bare quest bid as authorization.
+		res := residentSelectedBid(r.intent).fundedDispatch
+		if res == nil || !res.fundedActivity() || res.Bid.Quest != heroWaterStonePlan ||
+			r.returning || !w.validSupplyResume(e, res) {
+			return false
+		}
 	}
 	// Only plain rations. Never sell, discard or merge materials during a quest.
 	for _, id := range []int{1234, 1238, 1246, 1247, 1248, 1249} {
-		if w.stackPilesForRun(e, target, id, nil, run) {
+		if w.stackPilesForRun(e, target, id, nil, true) {
 			return true
 		}
 	}
@@ -533,10 +546,10 @@ func (w *World) packMiningSupplies(e *entity, target int) bool {
 }
 
 func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *playerAssistTask) bool {
-	return w.stackPilesForRun(e, target, meatID, task, nil)
+	return w.stackPilesForRun(e, target, meatID, task, false)
 }
 
-func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssistTask, run *residentScriptRun) bool {
+func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssistTask, mining bool) bool {
 	if !isResident(e) || e.busy() || e.party != nil ||
 		e.assistTask != task || e.assistOffer != nil {
 		return false
@@ -549,7 +562,7 @@ func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssi
 	if task != nil && (!bagPause && e.soloTraining() == nil || r.sharedAssist == nil || r.sharedAssist.task != task || e.aiActor.owner != nil) {
 		return false
 	}
-	if r.script != run || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
+	if !mining && r.script != nil || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
 		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil ||
 		r.freightAccount.ShuttleLegs > 0 || residentHasFreight(e) {
 		return false
@@ -602,7 +615,7 @@ func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssi
 				continue
 			}
 		}
-		// Only the mining run can divide a plain ration among earlier
+		// Only mining preparation can divide a plain ration among earlier
 		// stacks. Verify that the entire source will fit before moving
 		// anything, so a failed retry cannot keep shuffling the same pile.
 		var partial []int
@@ -618,7 +631,7 @@ func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssi
 				continue
 			}
 			if room := limit - dst.count(); room < left {
-				if run != nil {
+				if mining {
 					partial = append(partial, to)
 					left -= room
 				}
