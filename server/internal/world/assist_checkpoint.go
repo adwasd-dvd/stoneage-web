@@ -68,7 +68,9 @@ func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpo
 // feather. Apply this to older checkpoints as well as new saves.
 func resetCaveTicketApproval(cmd *proto.AssistTaskControl) {
 	switch cmd.ID {
-	case playerQuestPrefix + "genou-cave", caveCampaignID, playerQuestPrefix + "dark-cave-entry":
+	case playerQuestPrefix + "genou-cave", playerQuestPrefix + "ruri-cave",
+		playerQuestPrefix + "shinku-cave", playerQuestPrefix + "hekisei-cave",
+		caveCampaignID, playerQuestPrefix + "dark-cave-entry":
 		cmd.ConfirmTicket = false
 	}
 }
