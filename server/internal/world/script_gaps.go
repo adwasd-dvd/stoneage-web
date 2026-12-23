@@ -356,6 +356,12 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 	return g
 }
 
+func (w *World) miningSpaceGap(e *entity, need int) entryGaps {
+	free := w.freeBagSlots(e)
+	return entryGaps{missing: []scriptShortfall{{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: need,
+		Detail: fmt.Sprintf("采矿需留 %d 格，现有 %d 格。%s", need, free, miningSpaceGuide)}}}
+}
+
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	return w.entryGapsWithRequirements(e, id, playerScriptRequirements)
 }
@@ -392,10 +398,18 @@ func (w *World) entryGapsWithRequirements(e *entity, id string, requirements fun
 		}
 		return g
 	}
+	if id == mineID && !w.hasItem(e, 2474) {
+		if need, _ := w.mineRequirements(e); need > w.freeBagSlots(e) {
+			return w.miningSpaceGap(e, need)
+		}
+	}
 	if plan, ok := playerAssistPlan(id); ok {
 		step, ok := w.playerActivityStep(e, plan)
 		if !ok || w.nativeActivityComplete(e, plan) {
 			return entryGaps{}
+		}
+		if miningBagShortage(step) {
+			return w.miningSpaceGap(e, step.BagNeed)
 		}
 		if step.Lack != nil {
 			return w.questEntryGaps(e, plan, step)
@@ -413,6 +427,9 @@ func (w *World) entryGapsWithRequirements(e *entity, id string, requirements fun
 		var g entryGaps
 		if plan, found := w.nextHeroCampaignPlan(e); found {
 			step := w.playerHeroCampaignStep(e, plan)
+			if miningBagShortage(step) {
+				return w.miningSpaceGap(e, step.BagNeed)
+			}
 			if step.Lack != nil {
 				s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
 				g = entryGaps{missing: []scriptShortfall{s}, fillable: true}

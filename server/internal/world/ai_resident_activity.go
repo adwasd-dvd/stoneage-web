@@ -535,6 +535,17 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			}
 		}
 		step, ok := w.residentActivityStep(e, p)
+		if ok && miningBagShortage(step) {
+			// Report the first obstruction through the normal scheduler. On
+			// retry, pack locally even if no planner was available. Re-read
+			// the native step next tick before travelling or spending.
+			if w.now().Before(r.nextActivityReview) && w.packMiningSupplies(e, step.BagNeed) {
+				r.script.stagnant = 0
+				return true
+			}
+			w.residentActivityBlocked(e, step, step.Blocked)
+			return true
+		}
 		if ok && step.BagNeed > 0 && step.Blocked != "" && w.freeBagSlots(e) < step.BagNeed &&
 			w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 0 && e.char.Level == MaxLevel && e.eventDone(4) && e.party == nil && !residentHasFreight(e) && e.eventNow(p.Event) &&
 			(p.ID == "genou-cave" || p.ID == "hekisei-cave" || p.ID == "ruri-cave" || p.ID == "shinku-cave") {
@@ -983,10 +994,8 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.ProtectedHandIn = true
 		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证" + w.heroMaterialAdvice(e, 2478)
 	}
-	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
-		if need := w.heroMiningOreNeeded(e); w.freeBagSlots(e) < need {
-			step.Blocked = fmt.Sprintf("请留出 %d 格收集剩余的超特级矿石", need)
-		}
+	if ok && miningBagShortage(step) {
+		step.Blocked = fmt.Sprintf("%s。%s", step.Blocked, miningSpaceGuide)
 	}
 	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team01" &&
 		step.DialogueEvent == 55 {

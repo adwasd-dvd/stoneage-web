@@ -51,6 +51,7 @@ type Stage struct {
 	DialogueType                     string
 	Subplan                          string
 	FreeBag, FreePets, DialogueEvent int
+	ReserveMissing                   bool // reserve one slot per missing ItemCountItem, in addition to FreeBag
 	CleanEvent                       bool
 	RecordFrom                       []int
 	Require                          Requirement
@@ -128,8 +129,9 @@ type Step struct {
 	// Lack is the item a blocked step is short of, when that is why it is
 	// blocked; the panel names it and where to get it (#636).
 	Lack *ContractItem
-	// BagNeed is the free bag slots a step blocked on bag space needs (#660).
-	BagNeed int
+	// BagNeed includes reserved space on approach and when ready.
+	// ReserveItem identifies a shortage caused by a collection stage.
+	BagNeed, ReserveItem int
 }
 
 // Plans decodes the bundled, reviewed procedures. It returns a fresh copy so
@@ -198,6 +200,11 @@ func (p Plan) Next(s State) (Step, bool) {
 		}
 		step := Step{Plan: p.Title, PlanID: p.ID, Task: stage.Title, Phase: stage.Phase, DialogueType: stage.DialogueType, DialogueEvent: stage.DialogueEvent,
 			CleanEvent: stage.CleanEvent, RecordFrom: stage.RecordFrom, Target: route}
+		// Use the selected stage, not the next travel leg. The count predicate
+		// has already matched, so CountItem is available and the deficit positive.
+		if stage.ReserveMissing && stage.Require.ItemCountItem > 0 && stage.Require.ItemCountBelow > 0 {
+			stage.FreeBag += stage.Require.ItemCountBelow - s.CountItem(stage.Require.ItemCountItem)
+		}
 		petSlots := max(p.PetSlots, stage.FreePets)
 		switch {
 		case len(stage.Require.TimeSections) > 0 && !slices.Contains(stage.Require.TimeSections, s.TimeSection):
@@ -210,6 +217,12 @@ func (p Plan) Next(s State) (Step, bool) {
 			step.Blocked = fmt.Sprintf("需要 %d 格宠物栏空位，当前 %d 格", petSlots, s.FreePets)
 		case s.FreeBag < stage.FreeBag && !(p.ID == "hekisei-cave" && stage.Phase == "accept" && route.Action == "feather" && route.To == stage.Target.Floor && s.FreeBag+1 >= stage.FreeBag):
 			step.Blocked = fmt.Sprintf("需要 %d 格道具栏空位，当前 %d 格", stage.FreeBag, s.FreeBag)
+			step.BagNeed = stage.FreeBag
+			if stage.ReserveMissing {
+				step.ReserveItem = stage.Require.ItemCountItem
+			}
+		}
+		if stage.ReserveMissing && step.Blocked == "" {
 			step.BagNeed = stage.FreeBag
 		}
 		if step.Blocked == "" && stage.Phase == "accept" {
