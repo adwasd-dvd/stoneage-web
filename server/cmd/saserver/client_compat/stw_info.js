@@ -248,7 +248,7 @@ function stwCardTools(a, body, tab) {
   const current = () => a.info === owner && a.key === key && key && a.powered &&
     a.infoTab === tab && body.contains(bar);
   const read = () => a.host.details?.() ?? {};
-  const hint = tab==="道具显示" ? "点选或右键查看操作，双击使用。" : "点宠物状态查看操作，点人物属性加一点。";
+  const hint = tab==="道具显示" ? "点选或右键查看操作，可选对象的道具需指定目标。" : "点宠物状态查看操作，点人物属性加一点。";
   const clear = (msg = hint) => { actions.replaceChildren(); tell(msg); };
   clear();
   const ready = () => {
@@ -297,12 +297,15 @@ function stwCardTools(a, body, tab) {
     const perform = () => send(valid, () => {
       // The wire omits equipment slot zero. Do not stage an undefined slot.
       if (it.slot == null) return a.host.itemMove(0, -1, it.guard);
-      if (kind === "useOn") return a.host.itemUse(slot,0,it.guard);
       a.itemDoubleClick(slot);
     });
     const open = () => {
       clear(itemHint(it, it.name));
-      if (kind && !it.necklaceId) button(actions, {unequip:"卸下",equip:"装备",use:"自己使用",useOn:"自己使用"}[kind], perform);
+      if (kind === "useOn" && !it.necklaceId) {
+        button(actions, "自己使用", () => send(valid, () => a.host.itemUse(slot,0,it.guard)));
+      } else if (kind && !it.necklaceId) {
+        button(actions, {unequip:"卸下",equip:"装备",use:"自己使用"}[kind], perform);
+      }
       if (kind === "useOn") for (const p of read().pets?.pets ?? []) {
         const token = p.feedGuard, index = p.slot ?? 0;
         if (!token || p.state === "mail" || !Number.isInteger(index) || index<0 || index>=5) continue;
@@ -332,12 +335,12 @@ function stwCardTools(a, body, tab) {
       dismiss();
     };
     const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + it.name +
-      (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,"双击使用，点按或右键查看操作"),"data-stw-slot":slot});
+      (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,kind === "useOn" ? "点按或右键选择对象" : "双击使用，点按或右键查看操作"),"data-stw-slot":slot});
     press(b,open);
     b.ondblclick = () => {
-      // A necklace used on self is consumed without a bonus. Let the
-      // native useFieldItem check the modifiers on an explicit pet only.
-      if (kind && !it.necklaceId && body.contains(b)) perform();
+      // ItemWindow.useItem/selectFrame: the preceding clicks already
+      // opened the target menu. A double tap must not choose self.
+      if (kind && kind !== "useOn" && !it.necklaceId && body.contains(b)) perform();
     };
   }
 
@@ -748,7 +751,7 @@ function stwInfoWindow(a,library,initial) {
           ["战斗队伍","战斗提示显示本机本回合选择。命中、伤害和治疗请看战况，最近 20 场结算在战斗统计。"],
           ["任务设置","选择现成任务或带路，检查前置条件和费用后再启动。"],
           ["地图与说话","前往使用正常步行。点击短语加入草稿，回车填入游戏聊天栏，附近发送直接发送。自动说话在聊天专页开启。"],
-          ["道具与宠物","点按或右键看操作，双击道具使用。背包三页共 45 格。宠物功能可记录四维与对比成长。"],
+          ["道具与宠物","点按或右键看操作，可选对象的道具需指定目标。背包三页共 45 格。宠物功能可记录四维与对比成长。"],
           ["邮件","一般邮件与游戏共用收件箱。模板保存在本机，自动回信、寄气需本次登录另行授权。"],
           ["合成与料理","副控选择有相应技能的宠物和至少两格材料，背包留一空格。失败也会消耗材料。"],
           ["情报显示","原版资料按原目录阅读，数值以本服为准。取消只读可新增本机笔记，不会修改原文。"],

@@ -6951,22 +6951,46 @@ test("140/194: last bag slot, self exclusion and stale party or pet targets", t 
   assert.deepEqual(sent,[[53,7,"dose"]]);
 });
 
-test("140/194: no implicit drop, recheck the stack after confirmation and on double click", t => {
+test("140/194: double click leaves a recovery target to choose explicitly", t => {
+  const {find,sent} = stwProfileFixture(t,"道具显示");
+  const row = find("[45] 药");
+  row.onclick();
+  row.onclick();
+  row.ondblclick();
+  assert.deepEqual(sent,[]);
+  find("给1·小蓝").onclick();
+  assert.deepEqual(sent,[[53,1,"dose"]]);
+});
+
+test("140/194: self-only items still work on double click", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"道具显示");
+  item.target = 0;
+  a.info.sync(data);
+  find("[45] 药").ondblclick();
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
+test("140/194: recheck the stack after confirmation and before explicit self use", t => {
   const {a,data,item,sent,find} = stwProfileFixture(t,"道具显示");
   a.dropItems = (...args) => sent.push(args);
   const row = find("[45] 药");
   row.onclick();
   globalThis.confirm = () => { item.guard = "replacement"; return true; };
   find("丢弃").onclick();
-  row.ondblclick();
+  row.onclick();
+  find("自己使用").onclick();
   assert.deepEqual(sent,[]);
   a.info.sync(data);
   const fresh = find("[45] 药");
+  fresh.onclick();
   data.battle = {};
-  fresh.ondblclick();
+  find("自己使用").onclick();
   assert.deepEqual(sent,[]);
   data.battle = null;
+  fresh.onclick();
   fresh.ondblclick();
+  assert.deepEqual(sent,[]);
+  find("自己使用").onclick();
   assert.deepEqual(sent,[[53,0,"replacement"]]);
 });
 
