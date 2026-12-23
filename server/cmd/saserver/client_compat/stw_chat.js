@@ -118,8 +118,8 @@ function stwChatWindow(body,a) {
       stwSpeechLog(session);
     };
   }
-  const options = stwGroup(side,"说话");
-  const on = stwBox(options,"自动说话",!!speech.job,"146-1446");
+  const options = stwGroup(side,"");
+  const on = stwBox(options.firstElementChild,"自动说话",!!speech.job,"146-1446");
   const interval = element("label","间隔",options,{"data-stw":"146-1468"});
   const seconds = element("input","",interval,{type:"number",min:1,max:60,step:1,inputmode:"numeric","aria-label":"间隔秒数","data-stw":"146-1447"});
   seconds.value = String(speech.seconds);
@@ -150,7 +150,10 @@ function stwChatWindow(body,a) {
   };
   speech.view = {log, sync() {
     on.checked = !!speech.job;
-    status.textContent = speech.status || "附近频道 · 本次登录有效";
+    if (input.value !== a.chatDraft.value) input.value = a.chatDraft.value;
+    color.value = a.phrasePicker.color.value;
+    status.textContent = speech.status || "";
+    status.hidden = !speech.status;
   }};
   speech.view.sync();
   stwSpeechLog(session);

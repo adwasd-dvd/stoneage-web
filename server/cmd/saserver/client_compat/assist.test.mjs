@@ -5036,7 +5036,18 @@ function journeyPanel(t, defaultView, waitForPlayer = false) {
     }
     appendChild(n) { this.append(n); return n; }
     replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
-    contains() { return false; }
+    get firstElementChild() { return this.children[0]; }
+    get isConnected() { return this.tag === "stage" || !!this.parentNode?.isConnected; }
+    get parentElement() { return this.parentNode; }
+    show() { this.open = true; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    remove() {
+      if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(n => n !== this);
+      this.parentNode = null;
+    }
+    prepend(n) { n.remove(); this.children.unshift(n); n.parentNode = this; }
+    contains(n) { return n === this || this.children.some(c => c.contains(n)); }
   }
   const before = globalThis.document;
   globalThis.document = {defaultView, createElement: tag => new El(tag), createDocumentFragment: () => new El("fragment")};
@@ -6695,4 +6706,170 @@ test("STW #186 keeps preparation in the dialog, and controls the original paused
   pause.onclick();
   stop.onclick();
   assert.deepEqual(commands.map(c=>c.action),["pause","resume","stop"]);
+});
+
+function stwFindNode(root, text, attr = "textContent") {
+  if (root[attr] === text) return root;
+  for (const child of root.children) {
+    const result = stwFindNode(child,text,attr);
+    if (result) return result;
+  }
+}
+
+test("185: speech tree edits the current draft only, without party or inventory controls", t => {
+  const {assist:a,commands} = journeyPanel(t);
+  const talk = a.pages.get("talk").section;
+  for (const label of ["人物资料","队伍管理"]) assert.equal(stwFindNode(talk,label),undefined);
+  a.stwPlaces = {phrases:[["jota1","加美"],["jotb1","药草"]]};
+  a.phrasePicker.refresh();
+  const leaf = stwFindNode(talk,"jotb1 · 药草");
+  assert.equal(leaf.parentNode.firstElementChild.textContent,"JOTB");
+  leaf.onclick();
+  assert.equal(a.chatDraft.value,"药草");
+  const search = stwFindNode(talk,"搜索短语","aria-label");
+  search.value = "加美";
+  search.oninput();
+  assert.equal(stwFindNode(talk,"jotb1 · 药草"),undefined);
+  assert.equal(a.chatDraft.value,"药草");
+  assert.deepEqual(commands,[]);
+});
+
+test("187: combat shows equipment and all three bag pages, history survives closing statistics", t => {
+  const {assist:a} = journeyPanel(t);
+  a.key = "session";
+  a.host.details = () => ({status:{name:"甲",atk:9},inventory:{gold:23,items:[{slot:1,name:"盾"},{slot:53,name:"肉"}]}});
+  a.selectPage("report");
+  const report = a.pages.get("report").section;
+  assert.match(a.reportStats[0].textContent,/攻 9.*\n石币 23.*背包 1\/45\n装备 盾/);
+  for (const label of ["战斗提示","最近 20 场","本次登录 · 战斗统计"]) assert.equal(stwFindNode(report,label),undefined);
+  const launch = stwFindNode(a.pages.get("secondary").section,"战斗统计");
+  a.quickHistory = [{summary:"甲胜"}];
+  launch.onclick();
+  assert.equal(a.reportHistory.firstElementChild.textContent,"甲胜");
+  assert.ok(stwFindNode(a.info.body,"本次登录 · 战斗统计"));
+  a.info.close();
+  assert.equal(a.reportHistory,null);
+  a.quickHistory.unshift({summary:"乙胜"});
+  launch.onclick();
+  assert.equal(a.reportHistory.children.length,2);
+  assert.equal(a.reportHistory.firstElementChild.textContent,"乙胜");
+});
+
+test("recruitment from team data and secondary controls shares one dialog and never submits on open", t => {
+  const {assist:a} = journeyPanel(t);
+  a.key = "session";
+  a.hud.hidden = false;
+  const sent = [];
+  a.host.recruitParty = cmd => sent.push(cmd);
+  const sub = a.pages.get("secondary").section;
+  stwFindNode(sub,"召集组队").onclick();
+  const win = a.recruitWindow;
+  assert.equal(win.open,true);
+  win.close();
+  stwFindNode(sub,"战斗统计").onclick();
+  stwFindNode(a.info.body.parentNode,"组队队员").onclick();
+  stwFindNode(a.info.body,"召集组队").onclick();
+  assert.equal(win.open,true);
+  assert.deepEqual(sent,[]);
+  a.reportPartyRecruitment({state:"searching"});
+  assert.equal(a.recruitStart.disabled,true);
+  a.recruitCancel.onclick();
+  assert.deepEqual(sent,[{action:"cancel"}]);
+  a.visible(false,false);
+  assert.equal(win.open,false);
+});
+
+test("settings groups keep the recipient visible while changing mail mode and preserve point controls", t => {
+  const {assist:a} = journeyPanel(t);
+  a.key = "session";
+  a.host.details = () => ({});
+  a.selectSettingsPage("team");
+  const page = a.settingsPages.get("team").section;
+  const cards = stwFindNode(page,"team-recipient","data-stw");
+  const address = cards.parentNode.parentNode;
+  assert.equal(address.hidden,true);
+  stwFindNode(page,"名片补给").onclick();
+  assert.equal(address.hidden,false);
+  stwFindNode(page,"批量寄送").onclick();
+  assert.equal(address.hidden,false);
+  assert.equal(cards,stwFindNode(page,"team-recipient","data-stw"));
+  assert.equal(stwFindNode(page,"批量寄送 · 本次登录").parentNode.hidden,false);
+  stwFindNode(page,"对话").onclick();
+  assert.equal(address.hidden,true);
+  a.selectSettingsPage("points");
+  const sheet = a.settingsPages.get("points").section;
+  for (const name of ["体力","腕力","耐力","速度"]) {
+    assert.equal(stwFindNode(sheet,name+"目标","aria-label").value,"0");
+    assert.equal(stwFindNode(sheet,name+"顺序","aria-label").min,1);
+  }
+});
+
+test("154: nested Mission paths keep equal leaf names distinct and an empty search clears the article", async t => {
+  const {assist:a} = journeyPanel(t,{matchMedia:()=>({matches:false}),addEventListener(){}});
+  a.key = "session";
+  a.gameGuide = {read:async()=>[]};
+  const before = globalThis.fetch;
+  t.after(()=>{ globalThis.fetch = before; });
+  globalThis.fetch = async path => {
+    assert.equal(path,"/dist/stw_lore.json");
+    return {ok:true,json:async()=>[
+      [["任务","村庄","路线"],"村庄正文"],
+      [["任务","洞窟","路线"],"洞窟正文"],
+    ]};
+  };
+  stwFindNode(a.panel,"情报显示","aria-label").onclick();
+  stwFindNode(a.info.body.parentNode,"STW 原版").onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  const tree = stwFindNode(a.info.body,"154-1293","data-stw");
+  const article = stwFindNode(a.info.body,"154-1297","data-stw");
+  assert.equal(tree.children.length,1);
+  assert.ok(stwFindNode(article,"村庄正文"));
+  const branch = stwFindNode(tree,"洞窟").parentNode;
+  stwFindNode(branch,"路线").onclick();
+  assert.ok(stwFindNode(article,"洞窟正文"));
+  const search = stwFindNode(a.info.body,"搜索情报","aria-label");
+  search.value = "没有此项";
+  search.oninput();
+  assert.equal(tree.children.length,0);
+  assert.equal(stwFindNode(article,"洞窟正文"),undefined);
+  a.info.close();
+});
+
+test("146: chat window and speech pane share the draft and colour without sending on selection", t => {
+  const {assist:a} = journeyPanel(t);
+  a.key = "session";
+  const sent = [];
+  a.host.sendNearby = (...args) => sent.push(args);
+  a.chatShortcut.onclick();
+  const input = stwFindNode(a.info.body,"146-1197","data-stw");
+  const color = stwFindNode(a.info.body,"146-1194","data-stw");
+  a.phrasePicker.color.value = "4";
+  a.phrasePicker.color.onchange();
+  assert.equal(color.value,"4");
+  stwFindNode(a.pages.get("talk").section,"你好！").onclick();
+  assert.equal(input.value,"你好！");
+  input.value = "出发吧";
+  input.oninput();
+  assert.equal(a.chatDraft.value,"出发吧");
+  assert.deepEqual(sent,[]);
+  a.info.close();
+});
+
+test("135: switching between monitors and the three battle lists preserves in-progress controls", t => {
+  const {assist:a} = journeyPanel(t);
+  a.key = "session";
+  a.selectSettingsPage("watch");
+  const page = a.settingsPages.get("watch").section;
+  const list = stwFindNode(page,"锁定宠物名单","aria-label");
+  const field = stwFindNode(page,"指定道具关键词","aria-label");
+  field.value = "药草";
+  a.showRosters();
+  assert.equal(list.parentNode.parentNode.parentNode.hidden,false);
+  stwFindNode(page,"条件监测").onclick();
+  assert.equal(list.parentNode.parentNode.parentNode.hidden,true);
+  assert.equal(field.value,"药草");
+  stwFindNode(page,"人宠").onclick();
+  assert.equal(field.parentNode.parentNode.hidden,true);
+  stwFindNode(page,"库存").onclick();
+  assert.equal(field.parentNode.parentNode.hidden,false);
 });

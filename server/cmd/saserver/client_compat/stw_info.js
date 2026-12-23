@@ -10,42 +10,65 @@ async function stwPublicData(path) {
   } finally { clearTimeout(timer); }
 }
 
-function stwPhrasePicker(assist, parent, insert) {
-  const search = element("input","",parent,{type:"search",placeholder:"任务名或短语", "aria-label":"搜索短语"});
-  const select = element("select","",parent,{size:"10","aria-label":"任务短语","data-stw":"185-1526"});
-  const preview = element("output","",parent,{class:"stw-phrase-preview"});
-  const add = element("button","填入草稿",parent,{type:"button"});
-  const color = element("select","",element("label","说话颜色",parent),{
+// #154 and #185 are tree controls. The nodes contain only inert labels.
+// Use native disclosure buttons so touch and keyboard follow the same path.
+function stwTree(root, records, select, expand = false) {
+  root.replaceChildren();
+  const groups = new Map();
+  let first, active;
+  for (const row of records) {
+    let parent = root;
+    const chain = [];
+    for (const part of row.path.slice(0,-1)) {
+      chain.push(part);
+      const id = JSON.stringify(chain);
+      if (!groups.has(id)) {
+        const branch = element("details","",parent);
+        element("summary",part,branch);
+        branch.open = expand || !first;
+        groups.set(id, branch);
+      }
+      parent = groups.get(id);
+    }
+    const leaf = element("button",row.path.at(-1),parent,{type:"button",title:row.title,"aria-pressed":"false"});
+    leaf.onclick = () => {
+      active?.setAttribute("aria-pressed","false");
+      active = leaf;
+      leaf.setAttribute("aria-pressed","true");
+      select(row);
+    };
+    first ??= leaf;
+  }
+  root.scrollTop = 0;
+  return first;
+}
+
+function stwPhrasePicker(assist, parent, insert, talk) {
+  const search = element("input","",parent,{type:"search",placeholder:"查找短语", "aria-label":"搜索短语"});
+  const tree = element("div","",parent,{class:"stw-tree","aria-label":"任务短语","data-stw":"185-1526"});
+  const color = element("select","",element("label","说话颜色",talk),{
     "data-stw":"185-1194", title:"填入游戏聊天栏时同步游戏的说话颜色",
   });
   element("option","沿用游戏",color,{value:""});
   stwColors.forEach((name,i) => element("option",name,color,{value:i}));
-  let phrases = [];
-  const current = () => select.value ? phrases[Number(select.value)] : null;
-  select.onchange = () => {
-    preview.textContent = current()?.[1] || "";
-    add.disabled = !preview.textContent;
-  };
-  add.onclick = () => { if (current()) insert(current()[1]); };
   const refresh = () => {
-    select.replaceChildren();
     const query = search.value.trim().toLowerCase();
-    const groups = new Map();
     const original = assist.stwPlaces?.phrases ?? [];
-    phrases = original.concat(assist.teamSession?.phrases ?? []);
-    for (const [i,[name, text]] of phrases.entries()) {
-      const category = i >= original.length ? "我的短语" : name.match(/^(jot[ab]|sot[cd])/i)?.[1].toUpperCase() || "任务口令";
-      if (!(name + " " + text + " " + category).toLowerCase().includes(query)) continue;
-      if (!groups.has(category)) groups.set(category,element("optgroup","",select,{label:category}));
-      element("option",name + " · " + text,groups.get(category),{value:i});
-    }
-    select.selectedIndex = groups.size ? 0 : -1;
-    select.onchange();
+    const common = ["你好！","组队吗？","稍等一下","准备好了","出发吧！","谢谢！"].map(t=>[t,t]);
+    const source = [...original,...(assist.teamSession?.phrases ?? [])];
+    const records = source.concat(common).map(([name,text],i) => {
+      const group = i >= source.length ? "常用短语" : i >= original.length ? "我的短语" :
+        name.match(/^(jot[ab]|sot[cd])/i)?.[1].toUpperCase() || "任务口令";
+      return {path:[group,name === text ? text : name+" · "+text],title:text,text};
+    }).filter(row=>row.path.join(" ").toLowerCase().includes(query));
+    stwTree(tree,records,row=>insert(row.text),!!query);
+    if (!records.length) element("small","没有匹配的短语",tree);
   };
   search.oninput = refresh;
   search.onkeydown = event => {
     if (event.key === "Enter" && !event.isComposing) event.preventDefault();
   };
+  color.onchange = () => assist.teamSession?.speech?.view?.sync();
   assist.phrasePicker = { color, refresh, reset() { search.value = color.value = ""; refresh(); } };
   refresh();
 }
@@ -249,6 +272,10 @@ function stwInfoWindow(a,library,initial) {
   const tabs = element("nav","",win,{class:"sa-assist-tabs stw-info-tabs"});
   const body = element("div","",win,{class:"sa-assist-settings-body"});
   const detach = () => {
+    if (win.dataset.tab === "战斗统计") {
+      a.reportHistory = null;
+      a.stwStatsView = null;
+    }
     if (a.teamSession?.speech) a.teamSession.speech.view = null;
     if (a.teamSession?.view?.page === body) a.teamSession.view = null;
   };
@@ -268,7 +295,7 @@ function stwInfoWindow(a,library,initial) {
   };
   const details = () => a.host.details?.() ?? {};
   const pages = library ? ["游戏知识库","STW 原版"] : ["人宠资料","道具显示","战斗队伍","组队队员","一般邮件",
-    "聊天专页","宠物邮件","自动寄气","宠物功能","说明"];
+    "聊天专页","宠物邮件","自动寄气","宠物功能","战斗统计","说明"];
   const select = tab => {
     if (a.info !== info || (!library && tab === win.dataset.tab)) return;
     detach();
@@ -281,6 +308,11 @@ function stwInfoWindow(a,library,initial) {
       stwLibrary(body,tab,a);
     } else {
       a.infoTab = tab;
+      if (tab === "战斗统计") {
+        a.mountBattleStats(body);
+        info.sync = () => syncStwStats(a);
+        return;
+      }
       if (tab === "聊天专页") return stwChatWindow(body,a);
       if (["一般邮件","宠物邮件","自动寄气"].includes(tab)) {
         renderStwTeam(body,a,tab);
@@ -296,14 +328,19 @@ function stwInfoWindow(a,library,initial) {
       if (tab === "说明") {
         for (const [name,text] of [
           ["显示模式","F3 或标题栏切换单栏与双栏。单栏回到主控，双栏显示地图和主控。"],
-          ["战斗队伍","战斗提示显示本机本回合选择。命中、伤害、治疗与结算请看战况。"],
+          ["战斗队伍","战斗提示显示本机本回合选择。命中、伤害和治疗请看战况，最近 20 场结算在战斗统计。"],
           ["任务设置","选择现成任务或带路，检查前置条件和费用后再启动。"],
           ["邮件","说话设置仅编辑模板。寄送和回信仍需选择在线名片并授权。"],
         ]) element("div",text,stwGroup(body,name));
         return;
       }
       info.sync = tab === "战斗队伍" ? stwBoardView(body) : stwProfile(body,tab);
-      if (tab === "组队队员") more("队伍名单","team");
+      if (tab === "组队队员") {
+        more("队伍名单","team");
+        element("button","召集组队",body,{type:"button"}).onclick = () => {
+          if (a.info === info && a.infoTab === tab) a.openRecruit();
+        };
+      }
       if (tab === "人宠资料") more("自动加点","points");
       if (tab === "宠物功能" || tab === "道具显示") more("背包宠物","care");
       info.sync(details());
@@ -328,10 +365,12 @@ function stwLibrary(body,tab,a) {
   category.hidden = !classic;
   const status = element("output","正在读取资料…",bar,{role:"status"});
   const cols = element("div","",body,{class:"stw-library"});
-  const list = element("select","",cols,{size:"12","aria-label":"情报目录","data-stw":"154-1293"});
+  const list = classic
+    ? element("div","",cols,{class:"stw-tree","aria-label":"情报目录","data-stw":"154-1293"})
+    : element("select","",cols,{size:"12","aria-label":"情报目录"});
   const article = element("article","",cols,{tabindex:0,"data-stw":"154-1297"});
   const narrow = document.defaultView.matchMedia("(orientation: portrait)");
-  const size = () => { const n = narrow.matches ? 1 : 12; if (list.size !== n) list.size = n; };
+  const size = () => { if (classic) return; const n = narrow.matches ? 1 : 12; if (list.size !== n) list.size = n; };
   size();
   // Recalculate on rotation without keeping a listener on a discarded window.
   owner.stop?.();
@@ -342,9 +381,9 @@ function stwLibrary(body,tab,a) {
   const locate = element("button","查看对应脚本",article,{type:"button"});
   locate.hidden = true;
   let rows, matches = [];
-  const read = () => {
-    const row = matches[list.selectedIndex];
-    path.textContent = row?.path?.join(" › ") ?? row?.title ?? "";
+  const read = row => {
+    path.textContent = row?.title ?? "";
+    path.title = row?.path?.join(" › ") ?? "";
     detail.textContent = row?.text ?? "";
     article.scrollTop = 0;
     locate.hidden = !row?.script || !a.catalog?.some(c=>c.id===row.script && !referenceOnly(c));
@@ -363,13 +402,19 @@ function stwLibrary(body,tab,a) {
     matches = classic ? rows.filter(r => (!category.value || r.path[0]===category.value) &&
       terms.every(t=>r.index.includes(t))) : filterGameGuide(rows,query);
     status.textContent = matches.length ? matches.length + (classic ? " 条旧版摘录，数值以本服为准" : " 条本服资料") : "未找到，试试另一页或更短的名称";
+    if (classic) {
+      const first = stwTree(list,matches,read,!!query && matches.length < 60);
+      if (first) first.onclick();
+      else read(null);
+      return;
+    }
     const fragment = document.createDocumentFragment();
     for (const [i,r] of matches.entries()) element("option",r.title,fragment,{value:i});
     list.replaceChildren(fragment);
     list.selectedIndex = matches.length ? 0 : -1;
-    read();
+    read(matches[0]);
   };
-  list.onchange = read;
+  list.onchange = () => read(matches[list.selectedIndex]);
   input.oninput = render;
   category.onchange = render;
   const load = async () => {

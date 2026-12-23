@@ -93,19 +93,20 @@ export function renderStwProfiles(page, assist) {
   page.replaceChildren();
   const key = assist.key;
   const list = assist.policy.stwPlans ??= [];
-  const name = element("input", "", element("label", "方案名", page), { maxlength: 24, placeholder: "抓宠、练级、养 MM…" });
-  const includeField = stwBox(page, "任务中套用当前战外补血和气力数值", false, "plan-field");
-  const save = element("button", "保存当前出招和 STW 规则", page, { type: "button" });
-  const pick = element("select", "", element("label", "本角色方案", page));
-  const preview = element("output", "", page);
-  const actions = element("div", "", page, { class: "sa-assist-checks" });
+  const editor = stwGroup(page,"个人方案");
+  const name = element("input", "", element("label", "方案名", editor), { maxlength: 24, placeholder: "抓宠、练级、养 MM…" });
+  const includeField = stwBox(editor, "任务中套用当前战外补血和气力数值", false, "plan-field");
+  const save = element("button", "保存当前出招和 STW 规则", editor, { type: "button" });
+  const pick = element("select", "", element("label", "本角色方案", editor));
+  const preview = element("output", "", editor);
+  const actions = element("div", "", editor, { class: "sa-assist-checks" });
   const load = element("button", "载入", actions, { type: "button" });
   const drop = element("button", "删除方案", actions, { type: "button" });
-  const task = element("output", "", page);
-  const bind = element("button", "", page, { type: "button" });
-  const cancel = element("button", "本次任务改用手动设置", page, { type: "button" });
-  const note = element("output", "", page, { role: "status" });
-  element("small", "仅在本设备保存。先从任务或带路页选中一项，再来绑定。运行时临时使用，暂停、结束、出错即恢复。手动修改出招或规则会停用本次套用。方案不改变自动战斗、抓宠、丢肉、战外补给开关或调参授权。", page);
+  const task = element("output", "", editor);
+  const bind = element("button", "", editor, { type: "button" });
+  const cancel = element("button", "本次任务改用手动设置", editor, { type: "button" });
+  const note = element("output", "", editor, { role: "status" });
+  element("small", "仅在本设备保存。先从任务或带路页选中一项，再来绑定。运行时临时使用，暂停、结束、出错即恢复。手动修改出招或规则会停用本次套用。方案不改变自动战斗、抓宠、丢弃、战外补给开关或调参授权。", editor);
   const current = () => key && assist.key === key && assist.policy.stwPlans === list &&
     !page.hidden && assist.settings.open && page.contains(pick);
   const taskID = assist.catalogID;
@@ -128,7 +129,8 @@ export function renderStwProfiles(page, assist) {
     pick.value = String(i);
     show();
   };
-  const scene = stwSceneEditor(page, assist, current, selected);
+  const setup = element("div","",page,{class:"stw-plan-setup"});
+  const scene = stwSceneEditor(setup, assist, current, selected);
   const persist = (i, text) => {
     if (assist.stwScene && !list.includes(assist.stwScene.plan)) {
       assist.stwScene = assist.stwActivePlan = null;
@@ -142,7 +144,9 @@ export function renderStwProfiles(page, assist) {
       note.textContent = JSON.stringify(saved?.stwPlans) === JSON.stringify(list) ? text : "仅本次登录生效，本地保存失败。";
     } catch { note.textContent = "仅本次登录生效，本地保存失败。"; }
   };
-  const mapSummary = stwPlanTools(page, assist, current, selected, entry, list, persist, note);
+  const tools = element("div","",page,{class:"stw-plan-tools"});
+  const mapSummary = stwPlanTools(tools, assist, current, selected, entry, list, persist, note);
+  stwSections(page,[["场景",setup], ["任务与分享",tools]]);
   pick.onchange = show;
   refresh(0);
   mapSummary();

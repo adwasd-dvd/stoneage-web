@@ -278,7 +278,7 @@ export function renderStwCare(page, a) {
     s.rules = rules;
     return true;
   });
-  element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。开启后接替战后自动丢肉。", auto);
+  element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。仅执行这里选定的规则。", auto);
   const pets = stwGroup(root, "战宠与孵蛋");
   toggle(pets, "lock", "锁定当前战宠", "187-lock", d => {
     if (stwArmBattleLock(a,s,d)) return true;
@@ -309,6 +309,7 @@ export function renderStwCare(page, a) {
     return true;
   });
   element("small", "仅本次启用后亲自捉到的休息宠。战后直接放到地面，30 秒后消失。不丢改名、携物、守护、骑乘、出战及原有宠。", scores);
+  stwSections(root,[["概况",info],["背包整理",bag],["自动丢弃",auto],["战宠孵蛋",pets],["筛选放宠",scores]]);
   stwCareReport(a, s, details(), performance.now());
 }
 

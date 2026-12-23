@@ -275,9 +275,11 @@ function renderStwWatch(page, a) {
   toggle(box, "resume", "恢复后继续本次辅助练级");
   a.stwWatchView = element("output", "", box, { role: "status", class: "sa-stw-location" });
   element("small", "数值 0 或空白表示关闭。只检查现有资料，战斗照常结算。仅恢复由这里暂停的练级。脚本、抓宠和原生遇敌需手动继续。超时后请先取消对应条件。", box);
+  const panels = [];
   for (const [title, rows, note] of stwWatchGroups) {
     const section = stwGroup(conditions, title);
     section.classList.add("sa-stw-watch");
+    panels.push(section);
     if (note) {
       const help = element("details", "", section);
       element("summary", "条件说明", help);
@@ -296,4 +298,5 @@ function renderStwWatch(page, a) {
     }
   }
   stwWatchDisplay(a, a.stwWatchText || "");
+  return {conditions,box,panels};
 }
