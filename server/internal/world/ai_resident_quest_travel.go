@@ -23,6 +23,9 @@ func (w *World) residentTravelWorkingGold(e *entity, plan activities.Plan) int {
 // Quote every missing feather before committing to the first purchase.
 // The final feather takes the resident to the original quest giver.
 func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (residentQuestFare, bool) {
+	if w.genouDepartureBlock(e, plan) != "" {
+		return residentQuestFare{}, false
+	}
 	r := e.aiActor.resident
 	step, stepOK := w.residentActivityStep(e, plan)
 	// The Jaja leg needs two held tickets to the same village. A quote

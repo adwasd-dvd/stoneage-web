@@ -214,6 +214,7 @@ type residentScriptRun struct {
 	protect, walk, fast        bool
 	stationaryWithoutItem      bool
 	mountChosen, battleChosen  bool
+	battleOrder, rideOrder     *scriptPetOrder
 	catch                      bool
 	escapeEncounters           bool
 	regularEncounters          bool

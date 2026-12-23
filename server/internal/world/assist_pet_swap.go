@@ -111,7 +111,7 @@ func (w *World) assistPetSwap(e *entity) *petSwapState {
 	}
 	// A pet the resident put out on purpose stays out: one it is training
 	// up, one a script chose, or one a native route needs.
-	if !st.enabled || w.pendingCavePair(e) || r.practicePet != nil || r.script != nil && r.script.battleChosen ||
+	if !st.enabled || w.pendingScriptFormation(e) || w.pendingCavePair(e) || r.practicePet != nil || r.script != nil && r.script.battleChosen ||
 		residentRouteNeedsPet(residentNativeRouteByID(r.nativeRouteID)) ||
 		w.residentLevelsPet(e, w.petAt(e, e.pets.Battle)) {
 		return nil

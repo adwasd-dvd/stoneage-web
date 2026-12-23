@@ -33,8 +33,14 @@ func (w *World) hubLeg(e *entity, id string) string {
 	return id
 }
 
+// Both floors end a return trip. Street walks and NPC interactions still
+// require their actual map, and a record point elsewhere is not this hub.
+func atFishingHub(floor int) bool {
+	return floor == fishingVillage || floor == fishingElderHouse
+}
+
 func (w *World) caveHubEligible(e *entity, id, leg string) bool {
-	if e.floor == fishingVillage || e.party != nil || e.aiActor != nil {
+	if atFishingHub(e.floor) || e.party != nil || e.aiActor != nil {
 		return false
 	}
 	plan, ok := playerAssistPlan(leg)
@@ -210,7 +216,7 @@ func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScri
 	if gap != "" {
 		d = w.freeFishingRoute(e)
 		if d.script == nil {
-			gap += "，也没有可用的免费交通脚本，请自行到渔村（地图 2000）"
+			gap += "，也没有可用的免费交通脚本，请自行到渔村（地图 2000）或渔村村长家"
 			return
 		}
 		gap = ""
@@ -267,8 +273,12 @@ func (w *World) freeFishingRoute(e *entity) (best residentTrainingDestination) {
 // Check again on each tick, especially between walking to the shop, buying
 // and flying. Never substitute another feather or move newly joined players.
 func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
-	if e.floor == fishingVillage {
-		w.finishPlayerAssistTask(e, "done", "已到渔村，请核对原目标并重新确认后续步骤")
+	if atFishingHub(e.floor) {
+		detail := "已到渔村，请核对原目标并重新确认后续步骤"
+		if e.floor == fishingElderHouse {
+			detail = "已到渔村村长家，请核对原目标。需要去村内时请步行出门，再确认后续步骤"
+		}
+		w.finishPlayerAssistTask(e, "done", detail)
 		return true
 	}
 	q := t.hub

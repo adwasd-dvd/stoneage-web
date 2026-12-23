@@ -310,8 +310,6 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			switch entry.ID {
 			case "quest:adult-rite":
 				entry.Purpose = rebirthGuide[0].Text
-			case caveCampaignID:
-				entry.Purpose += "。" + rebirthGuide[1].Text
 			case darkChainID:
 				entry.Reason = w.darkDepartureReason(e)
 				entry.StartAnyway = entry.Reason != "" && e.char.Trans < transMax

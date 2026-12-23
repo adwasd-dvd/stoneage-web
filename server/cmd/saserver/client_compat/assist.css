@@ -856,3 +856,9 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-stw-login { padding:3px 6px; top:1px; }
   .sa-stw-login button { padding: 2px 8px; }
 }
+.sa-assist-settings .sa-stw-field-tools { grid-column:1/-1; min-width:0; }
+.sa-assist-settings .sa-stw-field-tools select { min-width:0; max-width:65%; }
+.sa-assist-settings .sa-stw-field-tools :is(small,output) { display:block; }
+.sa-assist .sa-stw-field-tools label.sa-assist-check { justify-content:flex-start; gap:4px; }
+.sa-assist-settings .sa-stw-point-row { display:grid; grid-template-columns:5em 1fr 1fr; gap:5px; align-items:center; }
+.sa-assist-settings .sa-stw-point-row input[type=number] { width:4em; min-width:0; }

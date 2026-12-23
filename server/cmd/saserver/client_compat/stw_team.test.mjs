@@ -328,3 +328,49 @@ test("STW #153 default reply chooses a single local template, never an incoming 
   assert.equal(stwTeamTick(a,1000),false);
   assert.deepEqual(calls,[[card,"正在练级"]]);
 });
+
+test("STW party commands bind one current member and cannot restart a manual pause", t => {
+  const {a,self,leader,details,page,set,calls} = fixture(t);
+  details.party = [self,leader];
+  a.run = {mode:"train", paused:false};
+  a.pause = () => { a.run.paused = true; };
+  a.resume = () => { a.run.paused = false; };
+  function arm() {
+    a.settings.open = true;
+    renderStwTeam(page,a);
+    set("遇敌指令来源","1");
+    set("启用队友战斗控制命令",true);
+    assert.equal(a.teamSession.control.id,leader.id);
+    a.settings.open = false;
+  }
+  const cmd = (text, extra={}) => stwTeamChat(a,{channel:"party",fromId:2,from:"乙",text:"[队]"+text,...extra});
+  cmd("FIGHTSTOP");
+  assert.equal(a.run.paused,false);
+  arm();
+  cmd("FIGHTSTOP",{channel:"world"});
+  cmd("FIGHTSTOP",{fromId:3});
+  cmd("FIGHTSTOP",{from:"丙"});
+  cmd("FIGHTSTOP!");
+  assert.equal(a.run.paused,false);
+  cmd("FIGHTSTOP");
+  assert.equal(a.run.paused,true);
+  a.stwWatch = {blocked:true};
+  cmd("FIGHTRUN");
+  assert.equal(a.run.paused,true);
+  a.stwWatch = null;
+  cmd("FIGHTRUN");
+  assert.equal(a.run.paused,false);
+  a.pause();
+  cmd("FIGHTRUN");
+  assert.equal(a.run.paused,true);
+  a.resume();
+  a.mapSequence = 1;
+  cmd("FIGHTSTOP");
+  assert.equal(a.teamSession.control,null);
+  arm();
+  details.party[1] = {...leader,id:3};
+  stwTeamTick(a,100);
+  assert.equal(a.teamSession.control,null);
+  assert.equal(a.run.paused,false);
+  assert.deepEqual(calls,[]);
+});

@@ -623,8 +623,7 @@ func (w *World) pickRecoverySlot(e *entity, health, combat bool, missing int, ch
 func (w *World) residentBattleRecovery(e *entity, player *battle.Fighter) *battle.Command {
 	adaptive := e.aiActor != nil && e.aiActor.resident != nil && w.aiActors != nil && w.aiActors.adaptiveTraining
 	if adaptive {
-		if command := w.residentBattleSpirit(e, player); command != nil {
-			w.recordResidentSpiritUse(e, command.Magic, command.MP, "战斗中准备")
+		if command := w.prepareResidentBattleSpirit(e, player); command != nil {
 			return command
 		}
 	}

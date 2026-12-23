@@ -838,7 +838,21 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	if plan.ID == marlonFlightID {
 		state.Approach = nil
 	}
+	if plan.ID == heroWaterStonePlan && e.eventNow(64) && e.eventNow(55) && !w.hasItem(e, 2474) {
+		switch e.floor {
+		case fishingVillage, fishingElderHouse, fishingClinic, 2009:
+			state.Approach = func(target int, _ []activities.Route) (activities.Route, bool) {
+				return w.heroMineDeparture(e, target)
+			}
+		}
+	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == heroWaterStonePlan && step.Target.Floor == fishingOutskirts &&
+		(step.Target.Action == "buy" && step.Target.Item == 2477 || step.Target.Action == "gate" && step.Target.To == 10601) {
+		if !w.heroMineRoad(e, plan, &step.Target) {
+			return activities.Step{}, false
+		}
+	}
 	if ok && princessScript(plan.ID) != nil && step.Blocked == "" {
 		step.Blocked = w.princessGap(e, step)
 	}
