@@ -175,6 +175,11 @@ func TestSamugirRescueAfterPractice(t *testing.T) {
 // being reserved for auto-switch. Both residents take the same guard fight.
 func checkSamugirDelivery(t *testing.T, spirit, normalEncounters bool) {
 	t.Helper()
+	followSamugirDelivery(t, spirit, normalEncounters, nil)
+}
+
+func followSamugirDelivery(t *testing.T, spirit, normalEncounters bool, after func(*World, *entity, *time.Time, *Pet)) {
+	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now := samugirRescueResident(t, w, false)
@@ -249,6 +254,9 @@ func checkSamugirDelivery(t *testing.T, spirit, normalEncounters bool) {
 		}
 		if normalEncounters {
 			checkSamugirPracticeReturn(t, w, e, now, escort, original, fee)
+			if after != nil && !t.Failed() {
+				after(w, e, now, escort)
+			}
 			return
 		}
 		start := *now
@@ -554,6 +562,271 @@ func TestSamugirRescueApproach(t *testing.T) {
 				}
 				if r.script != nil || e.pets.Pets != party || !slices.Equal(e.pets.Pool, pool) || *e.inv != bag || e.char.Gold != gold {
 					t.Error("quote dispatched or changed protected assets")
+				}
+			})
+		})
+	}
+}
+
+// Reconstruct the first return after event 63. No itinerary, clinic visit
+// or combat result is injected once the resident starts making decisions.
+func TestSamugirEmptyEscortReturn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hp   int
+	}{
+		{"below", 475}, {"boundary", 476}, {"observed", 510}, {"half", 595},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, escort := samugirEscortHome(t, w, tc.hp)
+				r := e.aiActor.resident
+				start, cash, fare := *now, e.char.Gold, r.nativeRouteFees[heroEntryFareKey]
+				party, pool, shells := e.pets.Pets, slices.Clone(e.pets.Pool), w.countItem(e, 2414)
+				cost, quoted := w.residentHPTreatmentCost(e)
+				need := w.residentNeedsTrainingPetClinic(e)
+				var clinic, out, accepted time.Duration
+				var crossings, falls, defeats, outHP int
+				var next string
+				for now.Sub(start) < 3*time.Minute {
+					floor, down, losses := e.floor, e.assist.petSwap.fallen, r.defeats
+					*now = now.Add(residentPulse)
+					w.stepAIActors(*now, true, true, false)
+					if e.pets.Pets != party || !slices.Equal(e.pets.Pool, pool) || w.countItem(e, 2414) < shells ||
+						!e.eventDone(63) || !r.nativeRouteFees[heroEntryFareKey].Equal(fare) || e.char.Gold < w.residentProtectedGold(e) {
+						t.Error("changed protected assets or entry fee")
+						return
+					}
+					if r.defeats > losses {
+						defeats++
+					}
+					if e.assist.petSwap.fallen == escort && down != escort {
+						falls++
+					}
+					if clinic == 0 && e.floor == samugirCircuit.clinicFloor {
+						clinic = now.Sub(start)
+					}
+					if floor == 1000 && e.floor == 500 {
+						crossings++
+					}
+					if out == 0 && floor == 1000 && (e.floor == 500 || e.floor == 100) {
+						out, outHP, next = now.Sub(start), escort.HP, residentSelectedBid(r.intent).Quest
+						if w.petAt(e, e.pets.Battle) != escort || escort.Away {
+							t.Error("lost active escort")
+						}
+					}
+					if e.eventNow(64) || e.eventDone(64) {
+						accepted = now.Sub(start)
+						break
+					}
+				}
+				t.Logf("CHECK initial=%d need=%v clinic=%s out=%s outHP=%d quest=%s crossings=%d progress64=%s falls=%d defeats=%d net=%d food=%d floor=%d", tc.hp, need, clinic, out, outHP, next, crossings, accepted, falls, defeats, e.char.Gold-cash, w.residentRationsOnHand(e), e.floor)
+				if !quoted || cash-e.char.Gold != cost || falls != 0 || defeats != 0 {
+					t.Error("expected only one clinic fee, no fallen escort or defeat")
+				}
+				if !need || clinic == 0 || clinic >= out || outHP != 1190 {
+					t.Error("empty-handed escort left without clinic recovery")
+				}
+				if out == 0 || next != heroWaterStonePlan || crossings == 0 || accepted == 0 {
+					t.Error("no water stone acceptance")
+				}
+			})
+		})
+	}
+}
+
+func samugirEscortHome(t *testing.T, w *World, value int) (*entity, *time.Time, *Pet) {
+	t.Helper()
+	e, now := samugirRescueResident(t, w, false)
+	w.residentPace.hostLimit = ResidentMaxIdleSpeed
+	e.noenemy, w.Rules.EncounterRate = 0, 1
+	e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 950, 500, 400
+	maxHP, mp := w.maxHPMP(e)
+	e.char.HP, e.char.MP = (maxHP*92+99)/100, mp
+	escort := w.petAt(e, e.pets.Battle)
+	if w.petMaxHP(escort) != 1190 || e.eventNow(64) || e.eventDone(64) {
+		t.Error("unexpected precondition")
+	}
+	escort.HP = value
+	for i, it := range e.inv {
+		if it != nil && it.ID == 1612 && !it.QuestReward {
+			e.inv[i] = nil
+		}
+	}
+	e.clearEventNow(63)
+	e.setEventDone(63)
+	e.pets.Pool = append(e.pets.Pool, e.pets.Pets[4])
+	e.pets.Pets[4] = w.petFromEnemy(w.game.Battle.Enemies[352])
+	e.pets.Pets[4].Owner = e.char.ID
+	w.placeOnFloor(e, 1006, 15, 22, 0)
+	r := e.aiActor.resident
+	// A recent rescue, without carrying over any decision or payment authority.
+	r.lastScript, r.lastScriptUntil = residentHeroIslandRescueScript.ID, now.Add(19*time.Minute)
+	return e, now, escort
+}
+
+func TestSamugirEscortClinicBoundaries(t *testing.T) {
+	for _, scenario := range []string{"selected", "expired", "unrelated", "training", "practice", "checkpoint", "started", "unaccepted", "riding", "backup", "ready", "reserve", "food", "loan", "spirit", "other", "reward"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, pet := samugirEscortHome(t, w, 510)
+				r := e.aiActor.resident
+				switch scenario {
+				case "selected":
+					r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: heroWaterStonePlan}}}
+				case "expired":
+					r.lastScriptUntil = *now
+				case "unrelated":
+					r.lastScript = residentHeroIslandEntryScript.ID
+				case "training":
+					r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+				case "practice":
+					r.practicePet = pet
+				case "checkpoint":
+					r.scriptCheckpoint = &scriptCheckpoint{}
+				case "started":
+					e.setEventNow(64)
+				case "unaccepted":
+					setFlag(&e.char.EndEvents, 63, false)
+				case "riding":
+					p := e.pets.Pets[1]
+					p.Level, p.VariableAI = pet.Level, pet.VariableAI
+					p.HP = w.petMaxHP(p)
+					if e.pets.Ride != 1 || w.residentQuestTravelPet(e) >= 0 {
+						t.Error("expected mounted pet to be unavailable")
+					}
+				case "backup":
+					backup := *pet
+					backup.HP = w.petMaxHP(&backup)
+					e.pets.Pets[2] = &backup
+					if w.residentQuestTravelPet(e) != 2 {
+						t.Error("no eligible reserve escort")
+					}
+				case "spirit":
+					armor := w.game.Items[1058]
+					slot := residentGearSlot(e, armor, w.residentItemValue)
+					if slot < 0 || e.inv[slot] != nil {
+						t.Error("no healing spirit slot")
+						return
+					}
+					e.inv[slot] = w.newItem(armor)
+				case "other":
+					r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: heroFireStonePlan}}}
+				case "reward":
+					reward := w.newItem(w.game.Items[1612])
+					reward.QuestReward = true
+					w.addItem(e.inv, reward)
+				case "ready":
+					pet.HP = (w.petMaxHP(pet)*3 + 3) / 4
+				case "reserve":
+					e.char.Gold = w.residentProtectedGold(e)
+				case "food":
+					w.addItem(e.inv, w.newItem(w.game.Items[1612]))
+				case "loan":
+					r.credit.Principal = e.char.Gold - w.residentCashReserve(e)
+				}
+				party, pool, bag, gold := e.pets.Pets, slices.Clone(e.pets.Pool), *e.inv, e.char.Gold
+				if w.residentNeedsTrainingPetClinic(e) != (scenario == "selected" || scenario == "riding" || scenario == "reward") {
+					t.Error("unexpected clinic decision")
+				}
+				if party != e.pets.Pets || !slices.Equal(pool, e.pets.Pool) || bag != *e.inv || gold != e.char.Gold {
+					t.Error("clinic quote changed protected resources")
+				}
+			})
+		})
+	}
+}
+
+// Run the real rescue before varying the injury. The next event can be
+// accepted on the island, before the first return to the village.
+func TestSamugirAcceptedEscortReturn(t *testing.T) {
+	followSamugirDelivery(t, false, true, func(w *World, e *entity, now *time.Time, escort *Pet) {
+		r := e.aiActor.resident
+		start, fare := *now, r.nativeRouteFees[heroEntryFareKey]
+		party, pool, shells := e.pets.Pets, slices.Clone(e.pets.Pool), w.countItem(e, 2414)
+		for e.floor != samugirCircuit.homeFloor && now.Sub(start) < time.Minute {
+			*now = now.Add(residentPulse)
+			w.stepAIActors(*now, true, true, false)
+		}
+		if e.floor != samugirCircuit.homeFloor || !e.eventNow(64) || !e.eventDone(63) || r.lastScript != residentHeroIslandRescueScript.ID || !now.Before(r.lastScriptUntil) || residentSelectedBid(r.intent).Quest != heroWaterStonePlan || w.petAt(e, e.pets.Battle) != escort {
+			t.Error("missing water stone handoff at home")
+			return
+		}
+		// Hold food and HP constant across normal encounter outcomes.
+		for i, it := range e.inv {
+			if it != nil && !it.QuestReward && !it.Merged && residentMeat(w.itemDef(it)) {
+				e.inv[i] = nil
+			}
+		}
+		escort.HP = 527
+		cost, quoted := w.residentHPTreatmentCost(e)
+		if !quoted || w.residentRationsOnHand(e) != 0 || w.residentQuestTravelPet(e) >= 0 || w.petMaxHP(escort) != 1190 {
+			t.Error("unexpected escort or supplies")
+			return
+		}
+		gold, visits := e.char.Gold, 0
+		for now.Sub(start) < 3*time.Minute {
+			floor := e.floor
+			*now = now.Add(residentPulse)
+			w.stepAIActors(*now, true, true, false)
+			if !e.eventDone(63) || !e.eventNow(64) || e.pets.Pets != party || !slices.Equal(e.pets.Pool, pool) || w.countItem(e, 2414) < shells || !r.nativeRouteFees[heroEntryFareKey].Equal(fare) || e.char.Gold < w.residentProtectedGold(e) {
+				t.Error("lost quest, pets, fare or protected assets")
+				return
+			}
+			if e.floor == samugirCircuit.clinicFloor && floor != e.floor {
+				visits++
+			}
+			if floor == samugirCircuit.villageFloor && (e.floor == 500 || e.floor == fishingOutskirts) {
+				if visits != 1 || escort.HP != 1190 || w.petAt(e, e.pets.Battle) != escort || escort.Away || gold-e.char.Gold != cost || residentSelectedBid(r.intent).Quest != heroWaterStonePlan {
+					t.Errorf("visits=%d hp=%d fee=%d want=%d goal=%s", visits, escort.HP, gold-e.char.Gold, cost, residentSelectedBid(r.intent).Quest)
+				}
+				return
+			}
+		}
+		t.Error("did not depart after the rescue")
+	})
+}
+
+func TestSamugirAcceptedClinicVeto(t *testing.T) {
+	for _, reason := range []string{"loyalty", "level", "expired", "later", "completed", "other", "done", "visited"} {
+		t.Run(reason, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, pet := samugirEscortHome(t, w, 527)
+				r := e.aiActor.resident
+				e.setEventNow(64)
+				r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: heroWaterStonePlan}}}
+				if !w.samugirEscortNeedsClinic(e, pet) {
+					t.Error("missing eligible control")
+					return
+				}
+				switch reason {
+				case "loyalty":
+					pet.VariableAI = 0
+					pet.VariableAI = (44 - w.petLoyalty(e, pet)) * 100
+					if w.petLoyalty(e, pet) != 44 {
+						t.Error("loyalty control")
+					}
+				case "level":
+					pet.Level = e.char.Level - 13
+				case "expired":
+					r.intent.Until = *now
+				case "later":
+					e.setEventNow(55)
+				case "completed":
+					e.setEventDone(55)
+				case "other":
+					r.intent.Ranking[0].Quest = heroFireStonePlan
+				case "done":
+					e.clearEventNow(64)
+					e.setEventDone(64)
+				case "visited":
+					r.clinicVisited = true
+				}
+				if w.samugirEscortNeedsClinic(e, pet) {
+					t.Error("unnecessary clinic detour")
 				}
 			})
 		})

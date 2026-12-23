@@ -2125,7 +2125,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if w.aiActors.adaptiveTraining && w.residentNeedsTrainingPetClinic(e) {
 		w.rememberResidentFordeFailure(e)
 		r.returning, r.clinicVisited = true, false
-		w.recordAIProfile(e.aiActor, "补给", "回医院免费治疗主力战宠，再恢复练级")
+		w.recordAIProfile(e.aiActor, "补给", "回医院治疗战宠，再评估后续行程")
 		w.saveAIActor(e)
 	}
 
