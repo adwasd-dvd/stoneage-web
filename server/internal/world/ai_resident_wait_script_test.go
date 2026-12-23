@@ -144,6 +144,20 @@ func TestResidentWaitScriptOwnership(t *testing.T) {
 				}
 				x, y := e.x, e.y
 				expiry := before.expires
+				if mode == "ruri" {
+					for _, stale := range []residentBid{
+						{Goal: "quest", Quest: id, Script: quest.ID},
+						{Goal: "quest", Quest: id, fundedDispatch: &residentWorkResume{}},
+						{Goal: "quest", Quest: id, freightProof: &residentWorkResume{}},
+						{Goal: "quest", Quest: heroWaterStonePlan},
+					} {
+						e.stepTokens = 2
+						if w.runResidentScoredAction(e, stale) || r.script != before || e.x != x || e.y != y ||
+							before.expires != expiry || w.aiActors.activeScriptTrials != 1 {
+							t.Fatal("stale dispatch advanced or replaced the interpreter")
+						}
+					}
+				}
 				for turn := 0; turn < 4; turn++ {
 					pc, until := before.pc, before.waitUntil
 					e.stepTokens = 2

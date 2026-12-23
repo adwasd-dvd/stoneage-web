@@ -775,6 +775,9 @@ func checkHeroWaitRetry(t *testing.T, w *World, e *entity, now *time.Time, sec i
 			deadline = fare
 		}
 		if proof := old.heroRescue; proof != nil && !proof.landed && e.floor == 1000 && old.Ranking != r.intent.Ranking {
+			if run != nil && (run != r.script || r.intent.Until.After(old.Until) || w.aiActors.activeScriptTrials != 6) {
+				t.Error("same-route recheck changed script ownership, capacity or extended the intent")
+			}
 			transfers++
 			t.Logf("reselection t=%d remaining=%s same=%t receipt=%t", sec, old.Until.Sub(*now), residentSelectedBid(old).Quest == bid.Quest, r.intent.heroRescue == proof)
 			i := r.intent

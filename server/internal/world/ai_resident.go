@@ -1515,10 +1515,17 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			return w.startMarlon(e)
 		}
-		// A stale general activity bid must not take the native walk fallback
-		// when the interpreter already belongs to another step.
-		if r.script != nil {
-			return false
+		// A native controller can keep ticking its own single-activity
+		// interpreter. Never restart it or walk around it with a stale bid.
+		if run := r.script; run != nil {
+			program := w.aiActors.activityScripts[bid.Quest]
+			if program == nil || run.script != program || run.entryID != program.ID ||
+				run.activityID == "" || run.activityID != bid.Quest || bid.Script != "" ||
+				bid.fundedDispatch != nil || bid.freightProof != nil || e.busy() ||
+				e.assistTask != nil || r.returning || e.aiActor.owner != nil {
+				return false
+			}
+			return w.stepResidentScript(e)
 		}
 		if res := bid.fundedDispatch; res != nil && (res.Bid.Quest != bid.Quest || res.Bid.Script != bid.Script || !w.validSupplyResume(e, res)) {
 			return false

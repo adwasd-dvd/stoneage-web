@@ -479,6 +479,8 @@ func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		freeBefore := e.pets.freeCount()
+		var active *residentScriptRun
+		var deadline time.Time
 		for range 2800 {
 			if e.eventDone(31) {
 				break
@@ -493,10 +495,31 @@ func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			e.stepTokens = 2
 			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: plan.ID})
+			if run := p.resident.script; run != nil {
+				if active == nil {
+					active, deadline = run, run.expires
+				}
+				if run != active || run.expires != deadline || w.aiActors.activeScriptTrials != 1 {
+					t.Fatal("continuation replaced the interpreter, renewed its time or took a second slot")
+				}
+			}
 		}
 		if !e.eventDone(31) || e.char.Gold != 7500 || w.hasItem(e, 2517) || e.pets.freeCount() != freeBefore-1 {
 			t.Fatalf("expected native travel, guardian and exchange: floor=%d gold=%d goal=%s",
 				e.floor, e.char.Gold, p.goal)
+		}
+		if active == nil {
+			t.Fatal("the activity never ran under the interpreter")
+		}
+		for range 3 {
+			if p.resident.script == nil {
+				break
+			}
+			now = now.Add(800 * time.Millisecond)
+			w.stepResidentScript(e)
+		}
+		if p.resident.script != nil || w.aiActors.activeScriptTrials != 0 {
+			t.Fatal("completed activity did not release the interpreter")
 		}
 	})
 }
