@@ -582,6 +582,9 @@ func (w *World) stepAIResident(e *entity) {
 		w.resumeSuppliedActivity(e)
 		return
 	}
+	if w.aiActors.adaptiveTraining && e.floor == 30305 && w.recoverResidentStoneHunt(e) {
+		return
+	}
 	if w.waitForTransferredFare(e) {
 		return
 	}

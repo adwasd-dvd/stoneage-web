@@ -82,14 +82,40 @@ func TestResidentActivityRecoverStoneHunt(t *testing.T) {
 	w.Do(func() {
 		e, now := residentStoneHunt(t, w)
 		r := e.aiActor.resident
-		r.scriptExperience = map[string]residentScriptExperience{residentHekiseiScript.ID: {Until: now.Add(-20 * time.Minute)}}
+		w.startResidentScript(e, &residentHekiseiScript)
+		// Recreate the exhausted retries on a map where recall did not move
+		// the resident. The remedy must not recall or buy another ticket.
+		const reason = "分支循环没有原生动作或等待"
+		w.rememberResidentScriptOutcome(e, false)
+		w.holdRepeatedResidentScriptFailure(e, r.script, reason, residentScriptExperience{})
+		w.finishResidentScript(e, reason, false)
+		if w.recoverResidentStoneHunt(e) {
+			t.Fatal("recovery ignored failure cooldown")
+		}
+		*now = now.Add(80 * time.Minute)
+		w.aiActors.activeScriptTrials = 6
+		if w.recoverResidentStoneHunt(e) {
+			t.Fatal("recovery ignored full roster")
+		}
+		w.aiActors.activeScriptTrials = 0
+		e.party = &party{slots: [partyMax]*entity{e}}
+		if w.recoverResidentStoneHunt(e) {
+			t.Fatal("recovery bypassed solo requirement")
+		}
+		e.party = nil
+		e.noenemy = 1
+		if w.recoverResidentStoneHunt(e) {
+			t.Fatal("recovery ignored encounter protection")
+		}
+		e.noenemy = 0
+		starts := len(historyKinds(e, "脚本开始"))
 		battle, ride, gold := e.pets.Battle, e.pets.Ride, e.char.Gold
 		for range 5 {
 			*now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIResident(e)
 		}
-		if r.script == nil || r.script.entryID != residentHekiseiScript.ID || r.script.assistNext.IsZero() || len(historyKinds(e, "脚本开始")) != 1 {
+		if r.script == nil || r.script.entryID != residentHekiseiScript.ID || r.script.assistNext.IsZero() || len(historyKinds(e, "脚本开始")) != starts+1 {
 			t.Fatalf("orphaned hunt not reclaimed exactly once: floor=%d goal=%q", e.floor, e.aiActor.goal)
 		}
 		if e.pets.Battle != battle || e.pets.Ride != ride || e.char.Gold != gold || !w.hasItem(e, 2768) {
@@ -97,7 +123,7 @@ func TestResidentActivityRecoverStoneHunt(t *testing.T) {
 		}
 		*now = r.script.assistNext
 		w.stepAIResident(e)
-		if e.fight == nil || e.fight.room.practiceArea.Index != 570 {
+		if e.fight == nil || e.fight.room.practiceArea == nil || e.fight.room.practiceArea.Index != 570 {
 			t.Fatal("recovered hunt failed to enter native battle")
 		}
 	})

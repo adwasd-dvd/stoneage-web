@@ -15,6 +15,7 @@ import (
 )
 
 const residentScriptRetries = 5
+const residentBranchLoop = "分支循环没有原生动作或等待"
 
 type residentScriptFrame struct {
 	script *activities.Script
@@ -561,7 +562,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		}
 		run.stagnant++
 		if run.stagnant > 640 {
-			w.retryResidentScript(e, "分支循环没有原生动作或等待", "")
+			w.retryResidentScript(e, residentBranchLoop, "")
 			return r.script != nil
 		}
 		var feather *Item
