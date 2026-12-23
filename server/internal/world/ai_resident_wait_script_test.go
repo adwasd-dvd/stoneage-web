@@ -81,12 +81,20 @@ func TestResidentWaitScriptOwnership(t *testing.T) {
 					water := &activities.Script{ID: "quest:hero-water-stone", Title: "涛之圣石", Category: "任务", Code: [][]string{{"activity", heroWaterStonePlan}}}
 					w.startResidentScript(e, water)
 					before := r.script
+					r.waitCap.since = now.Add(-residentWaitRemedyAfter)
+					if w.stepResidentWaitCap(e) || r.waitCap.stage != residentWaitRetry || r.script != before {
+						t.Error("gate remedy preempted the running quest")
+					}
+					r.waitCap.since = now.Add(-residentWaitAlternativeAfter)
+					x, y := e.x, e.y
 					before.waitUntil = now.Add(10 * time.Minute)
 					before.expires = now.Add(15 * time.Minute)
 					deadline, until := before.expires, before.waitUntil
 					for turn := 0; turn < 4; turn++ {
 						now = now.Add(121 * time.Second)
+						e.stepTokens = 2
 						if w.stepResidentWaitCap(e) || w.tryResidentActivityScript(e, quest, id, turn%2 == 0) ||
+							w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: id, Script: quest.ID}) || e.x != x || e.y != y ||
 							r.script != before || before.pc != 0 || before.expires != deadline || before.waitUntil != until || w.aiActors.activeScriptTrials != 1 {
 							t.Errorf("stone quest lost ownership on retry %d, count=%d", turn+1, w.aiActors.activeScriptTrials)
 							return
