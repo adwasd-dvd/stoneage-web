@@ -47,6 +47,7 @@ type aiResident struct {
 	dispatchReceipt              *residentWorkResume // only while executing the current bid, no purchase authority
 	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
+	heroGuard                    *heroGuardLoss
 	dreamGuard                   dreamGuardLoss
 	petSwap                      *residentPetSwapHold // #610: a pet_swap the normal pet choice keeps
 	assistTravel                 residentAssistTravel

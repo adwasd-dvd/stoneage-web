@@ -182,6 +182,7 @@ type aiActorSave struct {
 	HeroDeparture      *residentHeroDeparture              `json:"aiHeroDeparture,omitempty"`
 	HeroSaleExit       bool                                `json:"aiHeroSaleExit,omitempty"`
 	HeroGateUntil      *time.Time                          `json:"aiHeroGateUntil,omitempty"`
+	HeroGuard          *heroGuardLoss                      `json:"aiHeroGuard,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -714,6 +715,9 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		}
 		state.SouthFollowUp = w.southFollowUp(e, state.ScriptCheckpoint)
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
+		if loss := p.resident.heroGuard; loss.recent(w.now()) && e.eventNow(63) && !e.eventDone(63) {
+			state.HeroGuard = loss
+		}
 		state.QuarryPaidRoute = p.resident.quarryPaidRoute
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {

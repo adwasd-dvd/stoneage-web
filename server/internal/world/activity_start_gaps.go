@@ -169,7 +169,7 @@ func (w *World) holdHeroEntryFare(e *entity, plan activities.Plan, wanted string
 	r, now := e.aiActor.resident, w.now()
 	id := residentHeroIslandEntryScript.ID
 	out := r.scriptExperience[id]
-	return now.Before(r.nativeRouteFees[heroEntryFareKey]) || out.InputValue > 0 && now.Before(out.Until)
+	return now.Before(r.nativeRouteFees[heroEntryFareKey]) || out.InputValue > 0 && now.Before(out.Until) || w.holdHeroGuardFare(e)
 }
 
 // A failed first turn is evidence against paying again only while the
@@ -205,6 +205,9 @@ func (r *aiResident) rememberHeroFare(until time.Time) {
 
 func (r *aiResident) restoreTravelFees(state *aiActorSave, now time.Time) {
 	r.nativeRouteFees = state.NativeRouteFees
+	if state.HeroGuard.recent(now) {
+		r.heroGuard = state.HeroGuard
+	}
 	r.quarryPaidRoute = state.QuarryPaidRoute
 	// Older saves may have only the last paid outcome. Preserve it before
 	// the next (possibly free) visit overwrites that outcome.
