@@ -29,6 +29,7 @@ type assistTaskResume struct {
 	// RouteHash fingerprints the route's steps as the panel ran them, so an
 	// edited route with the same ID is not resumed at an old line (#659).
 	RouteHash string `json:"routeHash,omitempty"`
+	CaveFill  string `json:"caveFill,omitempty"` // interrupted campaign leg, never a purchase order
 	// Planned routes have no catalog entry of their own. Recompile the original
 	// order and match its steps before interpreting the saved cursor.
 	Parts []string                `json:"parts,omitempty"`
@@ -83,7 +84,19 @@ func resetMMSupplyApproval(cmd *proto.AssistTaskControl) {
 
 // assistTaskCheckpoint records a human's running or paused task, or nil.
 func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptCheckpoint {
-	if task == nil || task.state != "running" && task.state != "paused" || task.start.ID == "" || task.after != nil || task.mm != nil || task.mmParent != nil {
+	if task == nil || task.state != "running" && task.state != "paused" || task.mm != nil || task.mmParent != nil {
+		return nil
+	}
+	if task.after != nil {
+		// Only the parent is resumable. The saved inventory already includes
+		// paid lines, and any remainder needs a fresh quote and approval.
+		if cp := task.after.caveFill; cp != nil {
+			cp.SavedAt = w.now()
+			return cp
+		}
+		return nil
+	}
+	if task.start.ID == "" {
 		return nil
 	}
 	id, title := task.identity()
@@ -341,7 +354,12 @@ func (w *World) persistLogoutCheckpoint(e *entity, cp *scriptCheckpoint) {
 	if cp != nil && cp.Assist != nil {
 		// Match the original objects against the final roster, including an
 		// unanswered offer. Never adopt a substitute from the active formation.
-		cp.Assist.Pair = cp.Assist.boundPair.checkpoint(e.pets)
+		pair := cp.Assist.boundPair.checkpoint(e.pets)
+		if cp.Assist.CaveFill != "" && cp.Assist.Pair != nil && pair == nil {
+			cp = nil // never downgrade a missing bound pair to an unrestricted offer
+		} else {
+			cp.Assist.Pair = pair
+		}
 	}
 	if cp == nil && !e.assistCheckpointStored {
 		// A replacement may have started, stopped and logged out before the
@@ -488,6 +506,10 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	if cp.Assist.Route {
 		clear()
 		e.assistRouteResumed = cp
+		return
+	}
+	if why := w.caveFillOfferBlock(e); why != "" {
+		e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "checkpoint", Step: cp.Step, Detail: why})
 		return
 	}
 	var task *playerAssistTask

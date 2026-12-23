@@ -175,20 +175,27 @@ func (w *World) describeCaveEntryFeathers(e *entity, plan activities.Plan, step 
 	}
 }
 
-func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activities.Step {
+func (w *World) caveCampaignBlock(e *entity, plan activities.Plan) string {
 	if reason := w.genouDepartureBlock(e, plan); reason != "" {
-		return activities.Step{Blocked: reason}
+		return reason
 	}
 	if e.party != nil {
-		return activities.Step{Blocked: "请单独行动后开始四大洞窟连做"}
+		return "请单独行动后开始四大洞窟连做"
 	}
 	if !e.eventDone(4) {
-		return activities.Step{Blocked: "请先完成成人礼"}
+		return "请先完成成人礼"
 	}
 	for _, child := range caveCampaignPlans {
 		if !w.nativeActivityComplete(e, child) && e.char.Level < child.Level {
-			return activities.Step{Blocked: fmt.Sprintf("%s需要达到 %d 级", child.Title, child.Level)}
+			return fmt.Sprintf("%s需要达到 %d 级", child.Title, child.Level)
 		}
+	}
+	return ""
+}
+
+func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activities.Step {
+	if reason := w.caveCampaignBlock(e, plan); reason != "" {
+		return activities.Step{Blocked: reason}
 	}
 	if step, ok := w.playerActivityStep(e, plan); ok {
 		return step
