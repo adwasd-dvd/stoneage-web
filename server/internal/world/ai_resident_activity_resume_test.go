@@ -181,8 +181,25 @@ func TestResidentActivitySupplyDispatch(t *testing.T) {
 				if !w.resumeResidentScript(e) || r.script.resumed != cp || r.script.entryAt != original.entryAt || r.script.pc != original.pc || e.pets.Battle != battle || e.pets.Ride != ride || e.char.Gold != gold {
 					t.Fatal("original activity, pets or payment not preserved")
 				}
-				if !w.stepResidentScript(e) || r.script == nil || r.script.retries != 0 || (pos == (assistRoutePoint{e.floor, e.x, e.y}) && r.script.assistNext.IsZero()) {
-					t.Fatalf("resumed frame did not act: %q", e.aiActor.goal)
+				if !w.stepResidentScript(e) || r.script == nil || r.script.resumed != cp || r.script.retries != 0 {
+					t.Fatalf("resumed frame failed: %q", e.aiActor.goal)
+				}
+				switch id {
+				case "genou-cave":
+					// Already adjacent to Muhasa's guard. The first action is
+					// the native guard fight without a walk or a timer.
+					guard := w.residentActivityNPC(activities.Route{Floor: 100, At: activities.Point{344, 356}, Action: "battle", NPC: "100/sb_dpd.arg"})
+					if guard == nil || e.fight == nil || e.fight.room.npc != guard {
+						t.Fatal("the saved Genou step must enter the Muhasa guard battle")
+					}
+				case heroIslandRescuePlan:
+					if e.floor != 5510 {
+						t.Fatalf("expected native summit gate to 5510, got %d (%d,%d)", e.floor, e.x, e.y)
+					}
+				case "hekisei-cave":
+					if !r.script.assistNext.Equal(now.Add(10*time.Second)) || e.fight != nil {
+						t.Fatal("expected original stationary encounter countdown")
+					}
 				}
 			})
 		})
