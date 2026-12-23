@@ -121,3 +121,55 @@ test("STW 40EB20: exact attack names fall back to live enemies and levels break 
   assert.equal(stwEnemy(c, "low"), 15);
   assert.equal(stwTarget(c, { enemy: true }, 50), -1);
 });
+
+test("STW 40EB98: the first attack name alone can select the original ordering presets", () => {
+  for (const me of [0, 10]) {
+    const base = 10 - me;
+    const c = context(me, unit(me),
+      unit(base + 8, 80, {name: "甲", level: 18}),
+      unit(base + 5, 50, {name: "乙", level: 60}),
+      unit(base + 7, 30, {name: "丙", level: 60}),
+      unit(base + 9, 10, {name: "丁", level: 45}),
+      unit(base + 1, 30, {name: "戊", level: 2}),
+      unit(base + 3, 0, {name: "己", level: 99}));
+    for (const [line, offset] of [["位置从下往上", 8], ["等级从高到低", 7], ["等级从低到高", 1]]) {
+      assert.equal(stwEnemy(c, "default", [line, "丁"]), base + offset);
+      assert.equal(stwEnemy(c, "default", ["无", line, "乙"]), base + 5);
+      assert.equal(stwEnemy(c, "default", [line + "甲", "乙"]), base + 5);
+      assert.equal(stwEnemy(c, "reverse", [line]), base + 8);
+    }
+    // The #151 selector is independent of the attack list.
+    assert.equal(stwTarget(c, {enemy:true}, 101), base + 9);
+  }
+});
+
+test("STW 40DD76: enemy mount uses the pet line before the next body and is never revived", () => {
+  for (const me of [0, 10]) {
+    const base = 10 - me;
+    const rider = unit(base + 9, 100, {rideHp:139, rideMaxHp:200});
+    const next = unit(base + 7, 10);
+    const c = context(me, unit(me), rider, next);
+    assert.equal(stwTarget(c, {enemy:true}, 50, 70), rider.slot);
+    rider.rideHp = 140;
+    assert.equal(stwTarget(c, {enemy:true}, 50, 70), next.slot);
+    rider.rideHp = 1;
+    rider.gone = true;
+    assert.equal(stwTarget(c, {enemy:true}, 50, 70), next.slot);
+    rider.gone = false;
+    next.hp = 0;
+    assert.equal(stwTarget(c, {enemy:true}, -1, 70), next.slot);
+    rider.hp = 0;
+    assert.equal(stwTarget(c, {enemy:true}, 50, 70), -1);
+  }
+});
+
+test("STW 40D9E2: revival uses the primary sentinel for deployed pets, including teammate pets", () => {
+  const owner = unit(1, 100, {name:"甲",rideHp:1,rideMaxHp:100});
+  const c = context(1, owner, unit(6, 40));
+  for (const selection of [{pet:true}, {team:[{name:"甲",pet:true}]}, {slots:[1,6]}, {any:true}]) {
+    c.fighters.get(6).hp = 40;
+    assert.equal(stwTarget(c, selection, -1, 70), -1);
+    c.fighters.get(6).hp = 0;
+    assert.equal(stwTarget(c, selection, -1, 70), 6);
+  }
+});

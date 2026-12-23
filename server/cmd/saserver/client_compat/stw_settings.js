@@ -452,7 +452,7 @@ export function renderStwSettings(page, assist) {
   const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
     { rows: 3, "aria-label": "指定攻击名单" });
   names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
-  element("small", "修改名单即启用指定攻击并改用默认顺序。名单为空或没遇到目标时按位置选择。", attack);
+  element("small", "首行可填「位置从下往上」「等级从高到低」「等级从低到高」。普通名单未命中时按默认站位。", attack);
   order.onchange = () => set("order", order.value);
   names.onchange = () => {
     if (!current() || root.hidden) return;
@@ -540,6 +540,7 @@ function stwHuntSettings(root, assist, current) {
   element("summary", "捕捉顺序、撤退与削弱说明", help);
   element("small", "仅自由野战及主控练级，禁逃时不启用。先按等级和最大耐力筛选，再按名单全名匹配。关闭名单可抓任意符合条件的宠物。", help);
   element("small", "高于血线才削弱，达到或低于就抓。想让战宠用指定技能，人物选防御。普攻和单体精灵可打死目标，组队、混乱或武器波及多人时跳过危险攻击。", help);
+  element("small", "人物用单体精灵时，首只已到血线就抓。否则按剩余宠位轮换目标，轮到的已到线也直接抓。名单优先只轮换当前优先的同名目标。", help);
   element("small", "清怪限单人近战，由人物普攻，战宠不跟打。撤退可能离队，未勾选则按普通战斗。捕捉可能消耗专用道具，缺手下留情时直接尝试，每场最多 8 次。", help);
   let dirty = false;
   const report = () => {

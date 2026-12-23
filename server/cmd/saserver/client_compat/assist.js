@@ -1521,6 +1521,8 @@ function swapCandidate(p, pets) {
     (p.slot ?? 0) !== (pets.battle ?? 0) && (p.slot ?? 0) !== (pets.ride ?? 0);
 }
 
+const stwStatKeys = ["vital", "str", "tgh", "dex"];
+
 export class FieldAssist {
   timedItems = { exp: {}, water: {} };
   profile = { ...initial };
@@ -2205,7 +2207,7 @@ export class FieldAssist {
     const pages = new Map();
     const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"], ["watch","异常处理"],
       ["team","队伍邮件"], ["care","背包宠物"]];
-    const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"]];
+    const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["points", "自动加点"]];
     for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
@@ -2259,6 +2261,7 @@ export class FieldAssist {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     this.recoveryHint = element("small", "", pages.get("recovery").section);
+    this.fieldTools = element("fieldset", "", pages.get("recovery").section, {class:"sa-stw-field-tools"});
     this.swapHint = element("small", "", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
@@ -2269,6 +2272,169 @@ export class FieldAssist {
     });
     dialog.addEventListener("close", () => { this.syncClassic?.(); });
     this.policyFields = policyFields;
+  }
+
+  // #199, 4101B0..410365. The manual StatUp path spends one point.
+  // Never predict a debit or retry a timed-out, unacknowledged spend.
+  renderStatPlan(page) {
+    page.replaceChildren();
+    const root = stwGroup(page, "自动加点");
+    const key = this.key, status = this.host.state().status;
+    const current = () => this.powered && key && this.key === key && page.contains(root) &&
+      this.settings.open && !page.hidden;
+    const names = ["体力", "腕力", "耐力", "速度"];
+    element("small", "目标为基础属性。顺序小的先加，同序按体、腕、耐、速。目标 0 跳过。", root);
+    const rows = stwStatKeys.map((k,i) => {
+      const row = element("div", "", root, {class:"sa-stw-point-row"});
+      element("span", names[i] + " " + (status?.[k] ?? 0), row);
+      const goal = stwNumber(row,"目标",this.statPlan?.goals[i] ?? 0,999);
+      const rank = stwNumber(row,"顺序",this.statPlan?.ranks[i] ?? i+1,4);
+      rank.min = 1;
+      goal.onchange = rank.onchange = () => { if (current()) this.stopStatPlan("设置已改，请重新开启。"); };
+      return [goal,rank];
+    });
+    const enabled = this.pointsToggle = stwBox(root, "本次登录自动加点", !!this.statPlan, "199-1569");
+    this.pointsNote = element("output", this.pointsResult || "", root, {role:"status"});
+    element("small", "会使用现有及新获得的升级点。开始服务端任务或收到异常回执时停止。", root);
+    enabled.onchange = () => {
+      if (!current()) return;
+      if (!enabled.checked) return this.stopStatPlan("已停止自动加点。");
+      const st = this.host.state().status;
+      const goals = rows.map(([x])=>Number(x.value)), ranks = rows.map(([,x])=>Number(x.value));
+      if (this.serverTask || !st || !this.host.spendPoint || this.pointsWait > performance.now() ||
+          !goals.every(x=>Number.isInteger(x) && x>=0 && x<=999) ||
+          !ranks.every(x=>Number.isInteger(x) && x>=1 && x<=4) ||
+          !goals.some((v,i)=>v>(st[stwStatKeys[i]] ?? 0)))
+        return this.stopStatPlan("请在任务外设置未达目标及顺序 1 至 4，并等待上次加点结算。");
+      const detail = names.map((name,i)=>name+" "+(st[stwStatKeys[i]] ?? 0)+" → "+goals[i]+"（顺序 "+ranks[i]+"）")
+        .filter((_,i)=>goals[i]>(st[stwStatKeys[i]] ?? 0)).join("、");
+      if (!confirm(detail+"。现有 "+(st.points ?? 0)+" 点及本次登录新获得的点数都可用于加点，无法撤回。确定开启？"))
+        return this.stopStatPlan("已取消。");
+      this.statPlan = {goals,ranks,level:st.level,trans:st.trans};
+      this.pointsNote.textContent = this.pointsResult = "关闭设置后逐点执行。";
+    };
+  }
+
+  stopStatPlan(reason) {
+    this.statPlan = null;
+    this.pointsResult = reason;
+    if (this.pointsToggle) this.pointsToggle.checked = false;
+    if (this.pointsNote) this.pointsNote.textContent = reason;
+  }
+
+  tickStatPlan(now) {
+    const plan = this.statPlan;
+    if (!plan || !this.powered || !this.key) return;
+    if (this.serverTask) return this.stopStatPlan("任务已接管，停止自动加点。");
+    const d = this.host.details?.() ?? {}, st = d.status;
+    if (st && (plan.trans !== st.trans || st.level < plan.level)) return this.stopStatPlan("角色阶段变化，停止自动加点。");
+    if (plan.pending) {
+      const {key, before, left} = plan.pending;
+      if (now >= this.pointsWait) return this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
+      if (st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1) {
+        plan.pending = null;
+        this.pointsWait = 0;
+        this.pointsResult = "加点已确认，剩余 " + (left-1) + " 点。";
+        if (this.pointsNote) this.pointsNote.textContent = this.pointsResult;
+      }
+      return;
+    }
+    const ready = !this.settings?.open && !this.guard && !this.selectingPoint && !this.nativePatrol &&
+      !this.teamSession?.permit && !this.stwWatch?.blocked && !this.fieldSpell?.pending &&
+      !this.careSession?.pending && stwCareIdle(this,d,true);
+    if (!ready) return;
+    let best = -1;
+    for (const [i,key] of stwStatKeys.entries()) {
+      if ((st[key] ?? 0) < plan.goals[i] && (best < 0 || plan.ranks[i] < plan.ranks[best])) best = i;
+    }
+    if (best < 0) return this.stopStatPlan("已达到加点目标。");
+    if (!(st.points > 0)) return;
+    const key = stwStatKeys[best];
+    if (!this.host.spendPoint?.(best)) return this.stopStatPlan("当前无法加点，已停止。");
+    plan.pending = {key,before:st[key] ?? 0,left:st.points};
+    this.pointsWait = now + 1000;
+  }
+
+  // STW #131-1570. Only the character menu's server-provided field
+  // skills are eligible. The interval and authorization last one login.
+  renderFieldTools() {
+    const root = this.fieldTools;
+    root.replaceChildren();
+    element("legend", "平时魔法与清屏", root);
+    const key = this.key;
+    const current = () => this.powered && key && key === this.key && this.settings.open &&
+      this.settingsPage === "recovery" && root.contains(clear);
+    const clear = stwNumber(root, "快速或挑战每几场清屏（0 关）", this.policy.clearBattles ?? 0, 999);
+    clear.setAttribute("data-stw","131-1482");
+    clear.onchange = () => {
+      if (!current()) return;
+      this.policy.clearBattles = Math.min(999, Math.max(0, Math.trunc(Number(clear.value) || 0)));
+      clear.value = this.policy.clearBattles;
+      this.clearCount = 0;
+      this.savePolicy();
+    };
+    const choices = this.host.state().status?.professionFieldSkills ?? [];
+    const spell = this.fieldSpell;
+    const pick = stwSelect(root, "平时魔法", spell?.slot ?? "", [["","请选择职业技能"],
+      ...choices.map(x=>[x.slot ?? 0, x.name + " · " + x.mp + " 气"])], "131-1570");
+    const interval = stwNumber(root, "间隔（秒）", spell?.seconds ?? 180, 3600);
+    interval.min = 1;
+    const active = this.fieldToggle = stwBox(root, "本次登录定时施放", !!spell, "131-field-enable");
+    const note = this.fieldNote = element("output", this.fieldResult || "", root, {role:"status"});
+    element("small", choices.length ? "只使用人物菜单可用的平时技能，开启后首次立即尝试。耗气以游戏结算为准。" :
+      "当前角色没有可用的平时职业技能。", root);
+    pick.disabled = !choices.length;
+    active.disabled = !spell && !choices.length;
+    pick.onchange = interval.onchange = () => {
+      if (current()) this.stopFieldSpell("设置已改，请重新开启。");
+    };
+    active.onchange = () => {
+      if (!current()) return;
+      if (!active.checked) return this.stopFieldSpell("已停止定时施放。");
+      const skill = choices.find(x=>String(x.slot ?? 0) === pick.value);
+      const seconds = Number(interval.value);
+      if (!skill || !(skill.mp > 0) || !Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
+        return this.stopFieldSpell("请选择可用技能，间隔为 1 至 3600 秒。");
+      if (!confirm("本次登录每 " + seconds + " 秒使用「" + skill.name + "」，每次消耗 " + skill.mp + " 气。现在开启？"))
+        return this.stopFieldSpell("已取消。");
+      this.fieldSpell = {slot:skill.slot ?? 0, name:skill.name, mp:skill.mp, seconds, next:0};
+      note.textContent = this.fieldResult = "关闭设置后，在地图上施放。";
+    };
+  }
+
+  stopFieldSpell(reason) {
+    this.fieldSpell = null;
+    this.fieldResult = reason;
+    if (this.fieldToggle) this.fieldToggle.checked = false;
+    if (this.fieldNote) this.fieldNote.textContent = reason;
+  }
+
+  tickFieldSpell(now) {
+    const job = this.fieldSpell;
+    if (!job || !this.powered || !this.key) return;
+    const { field, status, battle, blocked, manual } = this.host.state();
+    const skill = status?.professionFieldSkills?.find(s => (s.slot ?? 0) === job.slot);
+    if (!skill || skill.name !== job.name || skill.mp !== job.mp)
+      return this.stopFieldSpell("职业技能已变化，已停止。");
+    if (job.pending) {
+      if (battle || now >= job.pending.until) return this.stopFieldSpell("未确认耗气，已停用。请核对人物状态。");
+      if (status !== job.pending.status && (status.mp ?? 0) === job.pending.before - job.mp) {
+        job.pending = null;
+        this.fieldResult = "已观察到对应耗气，等待下次施放。";
+        if (this.fieldNote) this.fieldNote.textContent = this.fieldResult;
+      }
+      return;
+    }
+    if (now < job.next || !field?.self || manual || field.target || field.self.moving?.(now) || field.locked || field.waitingWarp || battle || blocked ||
+        this.settings?.open || this.guard || this.serverTask || this.nativePatrol || this.run && (this.run.mode !== "train" || this.run.paused) ||
+        this.stwWatch?.blocked || this.careSession?.pending || this.teamSession?.permit || this.drops ||
+        this.pendingEquip?.length || this.selectingPoint || !Number.isFinite(status.mp) || status.mp < job.mp) return;
+    const before = status.mp;
+    if (!this.host.useFieldSkill?.(job.slot)) { job.next = now + 500; return; }
+    job.pending = {status, before, until:now + 8000};
+    job.next = now + job.seconds * 1000;
+    this.fieldResult = "已申请「" + job.name + "」，等待耗气。";
+    if (this.fieldNote) this.fieldNote.textContent = this.fieldResult;
   }
 
   mountRecoveryChoices(page) {
@@ -2387,6 +2553,8 @@ export class FieldAssist {
       if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
     }
     if (id === "supplies") this.refreshRecoveryChoices();
+    if (id === "recovery") this.renderFieldTools();
+    if (id === "points") this.renderStatPlan(this.settingsPages.get(id).section);
     if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
@@ -4076,6 +4244,11 @@ export class FieldAssist {
     if (this.settings?.open) this.settings.close();
     this.tactics = null;
     this.key = key;
+    this.stopFieldSpell("");
+    this.stopStatPlan("");
+    if (this.lockNote) this.lockNote.textContent = "";
+    this.clearCount = 0;
+    this.lastCounted = null;
     stwCareReset(this);
     this.careHold = false;
     stwTeamReset(this);
@@ -4490,6 +4663,7 @@ export class FieldAssist {
 
   resume(now) {
     if (!this.run?.paused) return;
+    if (this.teamSession?.control) this.teamSession.control.paused = false;
     if (stwWatchTick(this, now, true)) return;
     this.run.paused = false;
     this.reenterRouteStep(this.run);
@@ -4500,6 +4674,7 @@ export class FieldAssist {
   }
 
   finish(reason, keepCheckpoint = false) {
+    if (this.teamSession?.control) stwEndControl(this.teamSession);
     if (this.drops && this.run?.dropQueue === this.drops) this.stopDrops("路线结束，已停止丢弃");
     this.clearTarget();
     // A finished or stopped route clears the server's copy; changing
@@ -4552,6 +4727,14 @@ export class FieldAssist {
   }
 
   teamChat(m) { stwTeamChat(this, m); }
+  teamChanged(m) {
+    const link = this.teamSession?.control;
+    if (link && ((m.slot ?? 0) === 0 || (m.slot ?? 0) === link.slot)) {
+      const leader = (m.slot ?? 0) === 0;
+      if (!m.used || m.id !== (leader ? link.self.id : link.id) || !leader && m.name !== link.name)
+        stwEndControl(this.teamSession);
+    }
+  }
   teamMail(m) { stwTeamMail(this, m); }
 
   quickReady(screen, now, message) {
@@ -4618,6 +4801,19 @@ export class FieldAssist {
 
   battleStarted(message = {}, quick) {
     if (!this.powered) return;
+    if (this.fieldSpell?.pending) this.stopFieldSpell("施放尚未确认，进入战斗后已停止。");
+    // 406F55..406FE0: count only quick or challenge entries. The
+    // history remains available when the player scrolls or opens chat.
+    const every = this.policy.clearBattles;
+    if (message !== this.lastCounted && !message.watch && !message.pvp &&
+        (quick || stwChallenge(this, message)) && Number.isInteger(every) && every > 0) {
+      this.lastCounted = message;
+      this.clearCount = (this.clearCount || 0) + 1;
+      if (this.clearCount >= every) {
+        this.clearCount = 0;
+        this.host.clearChatDisplay?.();
+      }
+    }
     stwCaptureStart(this, message);
     if (this.swapBattle) this.endBattleSwap();
     this.swapBattle = message;
@@ -4803,6 +4999,18 @@ export class FieldAssist {
       }
       ride.checked = !!p?.rideLocked;
     };
+    const restore = this.reportFighter = stwBox(page, "锁战宠", false, "187-1503");
+    restore.onchange = () => {
+      const session = stwCareState(this);
+      const p = this.reportBattlePet;
+      if (!restore.checked) stwCareDisable(session,"lock","已解除锁战宠。");
+      else if (!this.powered || !this.key || !p || !stwArmBattleLock(this,session,this.host.details?.(),p))
+        stwCareDisable(session,"lock","请先选独立战宠，并关闭自动换宠。");
+      else session.note = "锁定 " + (p.freeName || p.name) + "。仅战外待命、空战位可恢复。";
+      restore.checked = !!session.enabled.lock;
+      this.lockNote.textContent = session.lockReason = session.note;
+    };
+    this.lockNote = element("output", "", page, {role:"status"});
     this.mountBattleSwap(page);
     this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次行动调整" });
     const live = element("fieldset", "", page);
@@ -4841,6 +5049,13 @@ export class FieldAssist {
       ].join("\n");
       if (this.reportStats[i].textContent !== stats) this.reportStats[i].textContent = stats;
     }
+    this.reportBattlePet = at(pets?.battle);
+    const locked = !!this.careSession?.enabled.lock;
+    if (this.reportFighter.checked !== locked)
+      this.lockNote.textContent = this.careSession?.lockReason || (locked ? "与背包宠物共用锁定。" : "锁战宠已解除。");
+    this.reportFighter.checked = locked;
+    this.reportFighter.disabled = !this.reportFighter.checked && (!this.reportBattlePet?.feedGuard || !!battle ||
+      !this.host.petState || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);
     this.reportRide.checked = !!mount?.rideLocked;
     this.reportRide.disabled = !mount || !!battle || !this.host.petState;
     this.reportLog.checked = this.policy.combatLog;
@@ -5048,6 +5263,8 @@ export class FieldAssist {
 
   tick(now) {
     if (!this.powered) return;
+    if (this.statPlan) this.tickStatPlan(now);
+    if (this.fieldSpell && !this.statPlan?.pending) this.tickFieldSpell(now);
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.
@@ -5063,7 +5280,7 @@ export class FieldAssist {
       }
     }
     if (this.key && (this.teamSession || this.careSession)) {
-      const acting = stwCareTick(this, now, !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
+      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
       const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending || stwScreening(this)));
       if (this.careHold !== hold) {
         this.careHold = hold;

@@ -60,6 +60,7 @@ test("STW 135 never auto-confirms a server task, never resends or crosses charac
   const { a, details, commands } = example();
   a.run = null;
   a.serverTask = { state:"running", id:"quest" };
+  a.policy.watch.left = true;
   details.party = [];
   stwWatchTick(a,0);
   stwWatchTick(a,500);
@@ -129,4 +130,108 @@ test("STW #135 an opted-in battle supply pause clears only after restocking the 
   stock.slot = 23;
   assert.equal(stwWatchTick(a, 600), false);
   assert.equal(a.run.paused, false);
+});
+
+test("STW #135 counts slots by name or memo on page one and gates fruit by timed use", () => {
+  const cfg = { stockMP:true, stockHP:true, stockRevive:true, stockFruit:true, keyword:"蓝", matches:2 };
+  const items = [
+    { slot:9, pile:50, name:"蓝色阿布的水", memo:"耐久力 蓝" },
+    { slot:10, name:"蓝色复活药", pile:0 },
+    { slot:11, name:"陈年智慧之果" },
+    { slot:24, name:"复活药（小）", memo:"耐久力 蓝" },
+  ];
+  const check = useFruit => stwWatchReasons(cfg,{inventory:{items}},{useFruit});
+  assert.deepEqual(check(false), ["stockHP","stockRevive"]);
+  assert.deepEqual(check(true), ["stockHP","stockRevive","stockFruit"]);
+  items[2].name = "聪明的豆子（小）";
+  items[3].slot = 23;
+  assert.deepEqual(check(true), ["matches"]);
+  items[0] = { slot:9, memo:"气力部分回复", usable:false };
+  assert.deepEqual(check(true), []);
+});
+
+test("STW #135 low MP gates a missing-bottle pause but #1567 waits for stock to return", () => {
+  const { a, details } = example();
+  Object.assign(a.policy.watch, { stockMP:true, stockBelow:20 });
+  assert.equal(stwWatchTick(a,0),false);
+  details.status.mp = 19;
+  assert.equal(stwWatchTick(a,300),true);
+  details.status.mp = 100;
+  assert.equal(stwWatchTick(a,600),true);
+  const inv = details.inventory;
+  delete details.inventory;
+  stwWatchTick(a,900);
+  assert.equal(a.run.paused,true);
+  details.inventory = inv;
+  inv.items.push({slot:23, name:"阿布的水"});
+  stwWatchTick(a,1200);
+  assert.equal(a.run.paused,false);
+});
+
+test("STW #135 independent equipment warning and #131 unequip with a full web bag", () => {
+  const items = Array.from({length:45}, (_,i) => ({slot:i+9}));
+  const hand = {slot:8, damage:"10%"};
+  items.push({slot:1, damage:"1%"}, {slot:2, damage:"不会损坏"}, hand);
+  const cfg = {wearFull:true, gear8:true, gear2:true, durability:10};
+  const check = wear => stwWatchReasons(cfg,{inventory:{items}},{wear});
+  assert.deepEqual(check(),[]);
+  hand.damage = "9%";
+  assert.deepEqual(check(),["durability"]);
+  const wear = {wearMask:2, wear:2};
+  assert.deepEqual(check(wear),["wearFull","durability"]);
+  items[44].slot = 54;
+  assert.deepEqual(check(wear),["durability"]);
+});
+
+test("STW #135 team and full pet checks wait for the field, #1567 waits for a real roster", () => {
+  const { a, details } = example();
+  details.pets.pets.push({slot:2},{slot:3},{slot:4});
+  details.party = [null,null];
+  const cfg = {members:2, left:true, full:true};
+  assert.deepEqual(stwWatchReasons(cfg,details,{inBattle:true}),[]);
+  assert.deepEqual(stwWatchReasons(cfg,details,{}),["full","left"]);
+  assert.equal(stwWatchTick(a,0),false);
+  details.party = [{}];
+  assert.equal(stwWatchTick(a,300),true);
+  details.party = [];
+  assert.equal(stwWatchTick(a,600),true);
+  details.party = [{},{}];
+  stwWatchTick(a,900);
+  assert.equal(a.run.paused,false);
+  a.policy.watch.petLoyalty = 60;
+  assert.equal(stwWatchTick(a,1200),true);
+  details.pets.battle = -1;
+  assert.equal(stwWatchTick(a,1500),true);
+  details.pets.battle = 0;
+  details.pets.pets[0].loyalty = 60;
+  stwWatchTick(a,1800);
+  assert.equal(a.run.paused,false);
+});
+
+test("STW #1054 continuous field timeout resets after quick battles and never auto-resumes", () => {
+  const { a, state } = example();
+  a.policy.watch.field = 1;
+  stwWatchTick(a,0);
+  a.stwBattleAt = 29900;
+  assert.equal(stwWatchTick(a,30000),false);
+  assert.equal(stwWatchTick(a,89999),false);
+  assert.equal(stwWatchTick(a,90000,true),true);
+  state.battle = {};
+  stwWatchTick(a,90500);
+  state.battle = null;
+  stwWatchTick(a,91000);
+  assert.equal(a.run.paused,true);
+});
+
+test("STW field timeout does not inherit idle time from before a training run", () => {
+  const {a} = example(), run = a.run;
+  a.run = null;
+  a.policy.watch.field = 1;
+  stwWatchTick(a,0);
+  stwWatchTick(a,60000);
+  a.run = run;
+  assert.equal(stwWatchTick(a,61000,true),false);
+  assert.equal(stwWatchTick(a,120999),false);
+  assert.equal(run.paused,false);
+  assert.equal(stwWatchTick(a,121000,true),true);
 });

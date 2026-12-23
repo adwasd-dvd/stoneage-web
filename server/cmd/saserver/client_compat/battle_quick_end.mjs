@@ -291,3 +291,29 @@ for (const quick of [true, false]) {
   screen.quickFrame(2000);
   assert.deepEqual(sent,[["attack",10]]);
 }
+
+// #133. A free hunt survives the transition into the next battle. Advance
+// only on a real local submission, not on preview or a second frame.
+for (const quick of [true,false]) {
+  const { stwDefaults } = await import(new URL("./assist.js", battleURL));
+  const hunt={names:["f10"],level:1,player:"spirit",spell:{slot:0,name:"落石"},pet:"guard",hp:45};
+  const items=[{slot:0,magic:"落石",magicField:1,magicTarget:1,magicFunc:"MAGIC_AttMagic",magicMp:10}];
+  const stw=stwDefaults(), sent=[];
+  for (const [hp,index,expected] of [[80,1,"magic:10"],[45,2,"capture:11"],[80,1,"magic:10"]]) {
+    const screen=quickScreen(noop,noop);
+    screen.quick=quick;
+    screen.petCount=()=>3;
+    screen.fighters.get(0).mp=40;
+    const a=screen.fighters.get(10);
+    screen.fighters.set(11,{...a,f:{...a.f,slot:11},hp});
+    Object.assign(screen.host,{
+      assistOptions:()=>({wild:true,stw,hunt}), place:()=>[1000,1,2],
+      assistReady:()=>true,inventory:()=>({items}), stwCatch:()=>false,
+      send:(kind,t)=>sent.push(kind+":"+t),
+    });
+    if (quick) { screen.quickFrame(1000); screen.quickFrame(1050); }
+    else { screen.sent=false; screen.autoCommand(); screen.autoCommand(); }
+    assert.deepEqual(sent.splice(0),[expected]);
+    assert.equal(hunt.spellIndex,index);
+  }
+}

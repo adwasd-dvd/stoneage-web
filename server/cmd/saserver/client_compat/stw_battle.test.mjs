@@ -653,3 +653,45 @@ test("STW #1092 a self-only medicine cannot heal a pet and does not mask a later
   const result = fight({ party, inv: [own, item(23, "hp")] });
   assert.deepEqual([result.item, result.target], [23, 5]);
 });
+
+test("STW #133 spell rotation uses free slots and rechecks the chosen enemy before weakening", () => {
+  const hero = f(0), first = f(12,91,{name:"虎",maxHp:200}), second = f(17,91,{name:"虎",maxHp:200});
+  const hit = {...spell,slot:0,magic:"落石",magicFunc:"MAGIC_AttMagic",magicTarget:9};
+  const hunt = {names:["虎","狼"], player:"spirit",spell:{slot:0,name:"落石"},hp:45,pet:"guard"};
+  const opts = {party:[hero,second,f(10,99,{name:"虎",captureDenied:true}),first,f(11,0,{name:"虎"})],
+    capturePlace:true,captureSpace:true,assist:{wild:true,hunt},inv:[hit],freePetSlots:3};
+  const pick = () => { const x=fight(opts); return [x.kind,x.target,x.huntIndex]; };
+  assert.deepEqual(pick(),["magic",12,1]);
+  assert.deepEqual(pick(),["magic",12,1]); // previews cannot advance
+  assert.equal(hunt.spellIndex,undefined);
+  hunt.spellIndex=1;
+  assert.deepEqual(pick(),["magic",17,2]);
+  second.hp=90;
+  assert.deepEqual(pick(),["capture",17,2]);
+  hunt.spellIndex=2;
+  assert.deepEqual(pick(),["capture",17,3]); // missing third match uses last
+  hunt.spellIndex=3;
+  assert.deepEqual(pick(),["magic",12,1]);
+  hunt.spellIndex=1;
+  opts.freePetSlots=1;
+  assert.deepEqual(pick(),["magic",12,1]);
+  opts.freePetSlots=3;
+  first.hp=90;
+  assert.deepEqual(pick(),["capture",12,undefined]);
+  first.hp=91;
+  second.name="狼";
+  assert.deepEqual(pick(),["magic",12,2]); // web list priority
+  hunt.bySlot=true;
+  assert.deepEqual(pick(),["capture",17,2]);
+  hero.hp=20;
+  opts.inv.push(item(9,"hp"));
+  assert.deepEqual(pick(),["item",0,undefined]);
+  hero.hp=100;
+  hero.mp=0;
+  assert.deepEqual(pick(),["capture",12,undefined]);
+  hero.mp=50;
+  hunt.player="attack";
+  assert.deepEqual(pick(),["attack",12,undefined]);
+  hunt.player="direct";
+  assert.deepEqual(pick(),["capture",12,undefined]);
+});
