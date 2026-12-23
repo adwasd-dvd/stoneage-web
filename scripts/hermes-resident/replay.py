@@ -101,7 +101,7 @@ def agent(stack, args):
         "HERMES_QUIET": "1",
         "DO_NOT_TRACK": "1",
     }
-    bootstrap = 'import sys,runpy;sys.path.insert(0,sys.argv[1]);import hermes_bootstrap;runpy.run_path(sys.argv[2],run_name="__main__")'
+    bootstrap = 'import sys,runpy;sys.path.insert(0,sys.argv[1]);import hermes_bootstrap;import pathlib;sys.path.insert(0,str(pathlib.Path(sys.argv[2]).parent));runpy.run_path(sys.argv[2],run_name="__main__")'
     brain = stack.enter_context(
         start(
             [
@@ -112,7 +112,7 @@ def agent(stack, args):
                 "-c",
                 bootstrap,
                 args.hermes.resolve(),
-                Path(__file__).resolve().with_name("agent.py"),
+                Path(__file__).resolve().with_name("resident_runner.py"),
             ],
             env,
             base,
@@ -189,13 +189,14 @@ def run(args, stack):
                         state["assistSamples"],
                     )
                     send(brain, state)
-                elif line.startswith(("TRACE ", "PROFILE ", "REVIEW ")):
+                elif line.startswith(("TRACE ", "PROFILE ", "REVIEW ", "INVALID ")):
                     emit(line.strip())
                 elif line.startswith("TURN "):
                     break
             else:
                 raise RuntimeError("resident stopped")
         if state["minute"] < deadline:
+            emit("FILL", hour, deadline - state["minute"])
             state = play("wait", deadline - state["minute"])
         if state["minute"] != deadline or bool(state["ticks"]) != bool(brain):
             raise RuntimeError("incomplete hour or wrong controller")
