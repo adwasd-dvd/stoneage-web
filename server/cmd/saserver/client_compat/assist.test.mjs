@@ -6404,7 +6404,11 @@ test("STW #187 report and care use one guarded lock and wait five seconds betwee
   pets.battle = 0;
   a.tick(6000);
   pets.battle = -1;
-  for (const patch of [{state:"rest"},{hp:0},{feedGuard:"B"},{egg:true}]) {
+  pets.pets = [{...pet,hp:0}];
+  a.tick(11000);
+  assert.equal(a.careSession.enabled.lock,true);
+  assert.equal(calls.length,2);
+  for (const patch of [{state:"rest"},{feedGuard:"B"},{egg:true}]) {
     a.careSession.enabled.lock = true;
     a.careSession.next = 0;
     pets.pets = [{...pet,...patch}];
@@ -6412,4 +6416,36 @@ test("STW #187 report and care use one guarded lock and wait five seconds betwee
     assert.equal(a.careSession.enabled.lock,false);
   }
   assert.deepEqual(calls,[[0,"battle:A"],[0,"battle:A"]]);
+});
+
+test("STW #187 arming on either page synchronizes and preserves the reason for unlocking", t => {
+  const {assist:a} = journeyPanel(t);
+  const p = {slot:0,name:"战宠",state:"battle",hp:10,feedGuard:"A"};
+  const pets = {battle:0,ride:-1,pets:[p]};
+  a.key = "甲";
+  a.host.details = () => ({pets,status:{hp:20},inventory:{items:[]}});
+  a.host.petState = () => assert.fail("must not change the occupied slot");
+  a.selectPage("report");
+  const lock = a.reportFighter;
+  lock.checked = true;
+  lock.onchange();
+  assert.equal(a.careSession.lock,"A");
+  a.settings.open = true;
+  const page = a.settingsPages.get("care").section;
+  page.contains = node => page.children.includes(node);
+  a.selectSettingsPage("care");
+  const box = a.careSession.box.lock;
+  assert.equal(box.checked,true);
+  box.checked = false;
+  box.onchange();
+  a.syncQuickReport();
+  assert.equal(lock.checked,false);
+  assert.match(a.lockNote.textContent,/已关闭/);
+  box.checked = true;
+  box.onchange();
+  a.syncQuickReport();
+  assert.equal(lock.checked,true);
+  lock.checked = false;
+  lock.onchange();
+  assert.equal(box.checked,false);
 });

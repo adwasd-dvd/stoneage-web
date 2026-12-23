@@ -5008,7 +5008,7 @@ export class FieldAssist {
         stwCareDisable(session,"lock","请先选独立战宠，并关闭自动换宠。");
       else session.note = "锁定 " + (p.freeName || p.name) + "。仅战外待命、空战位可恢复。";
       restore.checked = !!session.enabled.lock;
-      this.lockNote.textContent = session.note;
+      this.lockNote.textContent = session.lockReason = session.note;
     };
     this.lockNote = element("output", "", page, {role:"status"});
     this.mountBattleSwap(page);
@@ -5052,7 +5052,7 @@ export class FieldAssist {
     this.reportBattlePet = at(pets?.battle);
     const locked = !!this.careSession?.enabled.lock;
     if (this.reportFighter.checked !== locked)
-      this.lockNote.textContent = locked ? "与背包宠物共用锁定。" : "锁战宠已解除。";
+      this.lockNote.textContent = this.careSession?.lockReason || (locked ? "与背包宠物共用锁定。" : "锁战宠已解除。");
     this.reportFighter.checked = locked;
     this.reportFighter.disabled = !this.reportFighter.checked && (!this.reportBattlePet?.feedGuard || !!battle ||
       !this.host.petState || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);

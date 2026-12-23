@@ -111,6 +111,7 @@ export function renderStwCare(page, a) {
       s.enabled[name] = input.checked && (!arm || arm(details())) && current();
       input.checked = !!s.enabled[name];
       s.note = title + (input.checked ? "已开启" : "已关闭");
+      if (name === "lock") s.lockReason = s.note;
     };
   }
   const info = stwGroup(root, "宠物评估与背包");
@@ -251,7 +252,7 @@ export function renderStwCare(page, a) {
     alert("请先关闭自动换宠，选定一只独立出战的宠物。");
     return false;
   });
-  element("small", "出战位空缺且原宠仍待命才会补位。休息、骑乘、更换战宠或身份变化会解除。", pets);
+  element("small", "出战位空缺且原宠仍待命才会补位。体力为零时等恢复。休息、骑乘、更换战宠或身份变化会解除。", pets);
   const nutrients = choices(i => (i.flags & 128) && itemActionKind(i, details().status) === "useOn");
   const feeds = (details().pets?.pets ?? []).filter(p => p.egg && p.feedGuard && p.state !== "mail")
     .flatMap(p => nutrients.map(([id, label]) => [p.feedGuard + ":" + id, (p.slot + 1) + " · " + p.name + " ← " + label]));
@@ -297,6 +298,7 @@ function stwCareDisable(s, name, reason) {
     s.hunt = s.fight = s.screen = null;
     if (s.filterBox) s.filterBox.checked = false;
   }
+  if (name === "lock") s.lockReason = reason;
   s.enabled[name] = false;
   if (s.box?.[name]) s.box[name].checked = false;
   s.note = reason;
@@ -382,9 +384,9 @@ export function stwCareTick(a, now, allow = true) {
     const p = pets.pets.find(x => x.feedGuard === s.lock);
     const slot = p?.slot ?? 0, current = pets.battle ?? 0;
     if (!p || p.egg || p.guard || slot === (pets.ride ?? 0) || a.policy.petSwap || a.swapRequest ||
-        (current !== slot && (current >= 0 || p.state !== "standby" || !(p.hp > 0)))) {
+        (current !== slot && (current >= 0 || p.state !== "standby"))) {
       stwCareDisable(s, "lock", "阵容或宠物已变化，锁定解除");
-    } else if (current === -1 && now >= (s.lockNext ?? 0)) {
+    } else if (current === -1 && p.hp > 0 && now >= (s.lockNext ?? 0)) {
       // 414629..4146B3: five seconds between recovery requests.
       s.lockNext = now + 5000;
       return send("lock", "恢复 " + p.name + " 出战", roster =>

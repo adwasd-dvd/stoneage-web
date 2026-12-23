@@ -348,3 +348,25 @@ test("legacy growth observation does not hold encounters, blocked Lv.1 screening
   assert.equal(a.run,null);
   assert.deepEqual(calls,[]);
 });
+
+test("STW #187 yields to riding, another fighter, swap requests, automatic swap and server tasks", t => {
+  const {a,d,arm,calls} = fixture(t);
+  for (const cause of ["ride","replacement","swapRequest","petSwap","serverTask"]) {
+    d.pets.battle = 0;
+    d.pets.ride = 1;
+    a.swapRequest = a.serverTask = null;
+    a.policy.petSwap = false;
+    const lock = arm("187-lock");
+    assert.equal(lock.checked,true);
+    d.pets.battle = cause === "replacement" ? 1 : -1;
+    d.pets.pets[0].state = "standby";
+    if (cause === "ride") d.pets.ride = 0;
+    if (cause === "petSwap") a.policy.petSwap = true;
+    if (cause === "swapRequest" || cause === "serverTask") a[cause] = {};
+    a.careSession.next = 0;
+    stwCareTick(a,10000);
+    assert.equal(lock.checked,false,cause);
+    assert.match(a.careSession.lockReason,/解除/);
+  }
+  assert.deepEqual(calls,[]);
+});
