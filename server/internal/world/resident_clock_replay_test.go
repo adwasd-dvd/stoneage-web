@@ -83,10 +83,10 @@ func TestResidentClockReplay(t *testing.T) {
 		kinds := map[string]int{}
 		feather, awards, peak := 0, 0, 0
 		const horizon = 2 * time.Hour
-		// Match publishResidentWorld's cadence with a fixed moderate CPU
-		// headroom tier. Check the actual transition and tick counters.
+		// Match publishResidentWorld's cadence with a brief maximum tier between
+		// lower headroom intervals. This tests scheduling, not host throughput.
 		const interval = 2 * time.Second
-		const limit = 4
+		limit := 4
 		status := w.ResidentStatusUnder(limit, false)
 		if status.Mode != "idle-grace" || status.AcceleratedTicks != 0 {
 			t.Fatal("expected initial grace")
@@ -94,11 +94,20 @@ func TestResidentClockReplay(t *testing.T) {
 		for elapsed := interval; elapsed <= horizon; elapsed += interval {
 			time.Sleep(interval)
 			synctest.Wait()
+			prior := status
+			limit = 4
+			if elapsed >= time.Minute && elapsed < time.Minute+10*time.Second {
+				limit = ResidentMaxIdleSpeed
+			}
 			status = w.ResidentStatusUnder(limit, false)
+			delta := status.AcceleratedTicks - prior.AcceleratedTicks
+			if prior.HostLimit == ResidentMaxIdleSpeed && delta <= uint64(interval/(aiTickGap/4)) {
+				t.Fatalf("maximum tier did not advance beyond the lower tier: %d", delta)
+			}
 			if elapsed < residentIdleDelay && (status.Mode != "idle-grace" || status.AcceleratedTicks != 0) {
 				t.Fatalf("early acceleration at %s", elapsed)
 			}
-			if elapsed >= residentIdleDelay+interval && (status.Mode != "idle-batch" || status.AcceleratedTicks == 0 || status.Ticks <= status.AcceleratedTicks) {
+			if elapsed >= residentIdleDelay+interval && (status.Mode != "idle-batch" || status.AcceleratedTicks <= prior.AcceleratedTicks || status.Ticks-status.AcceleratedTicks <= prior.Ticks-prior.AcceleratedTicks) {
 				t.Fatalf("elapsed=%s mode=%s ticks=%d accelerated=%d", elapsed, status.Mode, status.Ticks, status.AcceleratedTicks)
 			}
 			if elapsed%(10*time.Second) != 0 {
