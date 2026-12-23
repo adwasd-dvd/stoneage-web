@@ -1546,7 +1546,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == "hero-island-entry" && bid.fundedDispatch == nil && bid.freightProof == nil && w.deferSamugirRescue(e) {
 			return false
 		}
-		if w.deferHeroFeatherDispatch(e, bid, bid.fundedDispatch == nil && bid.freightProof == nil) {
+		if bid.fundedDispatch != nil && w.deferHeroFeatherDispatch(e, bid) {
 			return false
 		}
 		if bid.Quest == "hero-island-entry" && w.beginRescueStorage(e, bid) {

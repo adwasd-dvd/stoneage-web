@@ -159,7 +159,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 // A ledger handback may outlive its quote. Only check a missing ticket
 // on the current leg. Held tickets, the public road and the free gate
 // have their own checks. A fresh bid can still start saving for the fare.
-func (w *World) deferHeroFeatherDispatch(e *entity, bid residentBid, allowSaving bool) bool {
+func (w *World) deferHeroFeatherDispatch(e *entity, bid residentBid) bool {
 	if bid.Goal != "quest" || bid.Quest != "hero-island-entry" {
 		return false
 	}
@@ -172,7 +172,7 @@ func (w *World) deferHeroFeatherDispatch(e *entity, bid residentBid, allowSaving
 		return false
 	}
 	q, ready := w.residentQuestTravelQuote(e, plan)
-	return !ready && !q.needsBagSpace && !(allowSaving && q.goldGap != nil && w.canBidToEarn(e))
+	return !ready && !q.needsBagSpace
 }
 
 // The Shinku hand-in and initial acceptance have their own fares. Only the
@@ -430,16 +430,6 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	quote, ok := w.residentQuestTravelQuote(e, plan)
 	if quote.goldGap != nil {
 		w.commitResidentGoldGap(e, plan.Title, quote.goldGap)
-		// Funding a selected trip is preparation, not a failed native step.
-		// Retain the normal departure pause for an early transfer.
-		if plan.ID == "hero-island-entry" && r.script == nil && r.earnGoal != nil && r.earnGoal.For == plan.Title &&
-			r.earnGoal.Target == quote.goldGap.Need && w.now().Before(r.intent.Until) {
-			if bid := residentSelectedBid(r.intent); bid.Goal == "quest" && bid.Quest == plan.ID && bid.Script == residentHeroIslandEntryScript.ID {
-				r.nextPetQuest = w.now().Add(time.Minute)
-				e.aiActor.goal = quote.goldGap.Detail
-				return true
-			}
-		}
 		return false
 	}
 	if !ok && quote.needsBagSpace && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (e.char.Trans > 0 || plan.ID == "genou-cave" && e.eventNow(plan.Event)) && e.floor == fishingVillage {
