@@ -497,6 +497,32 @@ func (w *World) leaveResidentAdultRite(e *entity) bool {
 	return false
 }
 
+// A full bag can trigger a market return before the interpreter gets a
+// turn. Give the live mining step one local packing attempt first. An
+// unfillable shortage still takes the normal return path.
+func (w *World) prepareMiningBeforeUnload(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	run := r.script
+	if run == nil || run.activityID != heroWaterStonePlan || !now.Before(run.expires) ||
+		run.deaths > 0 || e.party != nil || e.aiActor.owner != nil || e.busy() ||
+		e.assistTask != nil || run.help != nil || !w.aiActors.adaptiveTraining {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
+	if !ok {
+		return false
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || !miningBagShortage(step) {
+		return false
+	}
+	if !now.Before(r.nextActivityReview) {
+		w.residentActivityBlocked(e, step, step.Blocked)
+		return true
+	}
+	return now.Before(r.nextPetQuest) || w.packMiningSupplies(e, step.BagNeed)
+}
+
 func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	r := e.aiActor.resident
 	if r.returning || e.busy() || w.now().Before(r.nextPetQuest) {

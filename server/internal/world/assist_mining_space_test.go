@@ -108,18 +108,23 @@ func TestMiningSpaceKnowledge(t *testing.T) {
 }
 
 func TestMiningSpaceResidentRecovery(t *testing.T) {
+	t.Run("only supplies", func(t *testing.T) { testMiningSpaceRecovery(t, false) })
+	t.Run("starter experience gift", func(t *testing.T) { testMiningSpaceRecovery(t, true) })
+}
+
+func testMiningSpaceRecovery(t *testing.T, withGift bool) {
 	w, _, g := setup(t)
 	var e *entity
 	var run *residentScriptRun
 	var m scriptHelpModel
 	var now time.Time
-	var meat int
+	var meat, gift int
 	tick := func() {
 		w.stepAIResident(e)
 		w.observeResidentWorkLedger(e)
 		l := e.aiActor.resident.workLedger
-		if l == nil || l.current.Key != "quest:"+heroWaterStonePlan || l.Resume != nil || w.aiActors.workLedgerStats.Resumed != 0 {
-			t.Error("lost the original work key or credited an unrelated ledger resume")
+		if w.aiActors.activeScriptTrials != 1 || l == nil || l.current.Key != "quest:"+heroWaterStonePlan || l.Resume != nil || w.aiActors.workLedgerStats.Resumed != 0 {
+			t.Errorf("lost original work key or incorrect ledger resume, same run=%v returning=%v active=%d", e.aiActor.resident.script == run, e.aiActor.resident.returning, w.aiActors.activeScriptTrials)
 		}
 	}
 	w.Do(func() {
@@ -137,6 +142,24 @@ func TestMiningSpaceResidentRecovery(t *testing.T) {
 		e = w.placeAIActor(p, 100, 411, 337)
 		miningSpaceFixture(e)
 		e.char.HP, _ = w.maxHPMP(e)
+		// The regular scheduler can also consume a starter experience
+		// boost on the purchase tick. Account for that slot separately.
+		if withGift {
+			for _, it := range e.inv {
+				if it != nil {
+					if power, _ := residentExperienceItem(w.itemDef(it)); power > 0 {
+						gift = it.ID
+						break
+					}
+				}
+			}
+			if gift == 0 || w.countItem(e, gift) != 1 {
+				t.Error("missing single starter boost")
+				return
+			}
+		} else {
+			e.inv = &inventory{}
+		}
 		for w.freeBagSlots(e) > 0 {
 			if w.addItem(e.inv, w.newItem(g.Items[1234])) < 0 {
 				t.Error("cannot fill bag")
@@ -145,8 +168,8 @@ func TestMiningSpaceResidentRecovery(t *testing.T) {
 		}
 		meat = w.countItem(e, 1234)
 		m = useTestScriptHelp(w, t.Context())
-		run = w.newResidentScriptRun(e, &residentHeroWaterStoneScript, time.Hour)
-		p.resident.script = run
+		w.startResidentScript(e, &residentHeroWaterStoneScript)
+		run = p.resident.script
 		help, ok := w.interpreterPlan(e, run)
 		if !ok || help.QuestKnowledge == nil || help.QuestKnowledge.NeedFree != 6 {
 			t.Errorf("interpreter help %+v", help.QuestKnowledge)
@@ -154,7 +177,7 @@ func TestMiningSpaceResidentRecovery(t *testing.T) {
 		}
 		tick()
 		if p.resident.review == "" || w.hasItem(e, 2477) || w.freeBagSlots(e) != 0 {
-			t.Errorf("missing block %s", p.goal)
+			t.Errorf("missing block %s free=%d returning=%v active=%d", p.goal, w.freeBagSlots(e), p.resident.returning, w.aiActors.activeScriptTrials)
 			return
 		}
 		now = now.Add(time.Second)
@@ -186,7 +209,14 @@ func TestMiningSpaceResidentRecovery(t *testing.T) {
 		tick()
 		plan, _ := playerAssistPlan("quest:hero-water-stone")
 		next, ok := w.residentActivityStep(e, plan)
-		if !ok || next.Target.Action != "gate" || next.BagNeed != 5 || next.Blocked != "" || p.resident.script != run || run.pc != 0 || w.freeBagSlots(e) != 5 || w.countItem(e, 2477) != 1 || e.char.Gold != 9000 || w.countItem(e, 1234) != meat {
+		wantFree := 5
+		if withGift {
+			if e.addExp.secs <= 0 || w.countItem(e, gift) != 0 {
+				t.Error("starter boost not consumed")
+			}
+			wantFree++
+		}
+		if !ok || next.Target.Action != "gate" || next.BagNeed != 5 || next.Blocked != "" || p.resident.script != run || run.pc != 0 || w.freeBagSlots(e) != wantFree || w.countItem(e, 2477) != 1 || e.char.Gold != 9000 || w.countItem(e, 1234) != meat {
 			t.Errorf("original step did not execute goal=%s free=%d gold=%d next=%s need=%d", p.goal, w.freeBagSlots(e), e.char.Gold, next.Target.Action, next.BagNeed)
 		}
 		if got := w.aiActors.activityReviews; got != (ActivityReviewStats{Requested: 1, Diagnosed: 1, Accepted: 1, Advanced: 1}) {
