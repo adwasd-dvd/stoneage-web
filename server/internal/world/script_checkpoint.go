@@ -129,6 +129,9 @@ func activityStepNumber(plan activities.Plan, step activities.Step) int {
 // program at the line it stopped: the call stack, the variables, the switches
 // set by earlier lines and the entry measurements its outcome is judged by.
 type residentScriptResume struct {
+	OrdersKnown           bool                    `json:"ordersKnown,omitempty"`
+	BattleOrder           *scriptPetOrder         `json:"battleOrder,omitempty"`
+	RideOrder             *scriptPetOrder         `json:"rideOrder,omitempty"`
 	CavePair              string                  `json:"cavePair,omitempty"`
 	Frames                []scriptCheckpointFrame `json:"frames"` // outermost first, the running frame last
 	Vars                  map[string]string       `json:"vars,omitempty"`
@@ -196,7 +199,7 @@ func residentCheckpointExclusion(run *residentScriptRun) string {
 // run cannot be continued later. describe also names the native quest step,
 // which the frequent saves skip.
 func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, describe bool) *scriptCheckpoint {
-	if !residentScriptCheckpointable(run) {
+	if !residentScriptCheckpointable(run) || !validScriptOrders(e.pets, run.battleOrder, run.rideOrder) {
 		return nil
 	}
 	frames := make([]scriptCheckpointFrame, 0, len(run.stack)+1)
@@ -225,6 +228,7 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 	cp.StepTitle = stepTitle
 	cp.countInterruption(run.resumed)
 	cp.Resident = &residentScriptResume{Frames: frames, Vars: maps.Clone(run.vars),
+		OrdersKnown: true, BattleOrder: run.battleOrder.snapshot(), RideOrder: run.rideOrder.snapshot(),
 		CavePair: run.cavePets.caveStamp(), ActivityID: run.activityID, TravelQuest: run.travelQuest,
 		RemainingSeconds: max(0, int(run.expires.Sub(w.now())/time.Second)),
 		EntryFloor:       run.entryFloor, EntryGold: run.entryGold, EntryRebirth: run.entryRebirth,
@@ -322,6 +326,8 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		return "断点缺少脚本位置", false
 	case cp.expired(w.now(), residentCheckpointMaxAge):
 		return "断点已超过两小时", false
+	case !resume.validScriptPets(e.pets):
+		return "脚本指定的战宠或骑宠已变化", false
 	case r.returning:
 		return "需要先撤回补给", false
 	case e.busy() || e.party != nil || e.assistTask != nil || r.sharedAssist != nil:
@@ -339,6 +345,9 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		program := w.aiActors.scripts[frame.Script]
 		if program == nil || len(program.Code) != frame.Lines || frame.Version != fmt.Sprintf("%x", experienceSourceVersion(program)) || frame.PC < 0 || frame.PC > len(program.Code) {
 			return "脚本已更新或不再可用", false
+		}
+		if !resume.OrdersKnown && previousPetOrder(program.Code[:frame.PC]) {
+			return "旧断点未记录脚本指定的战宠或骑宠", false
 		}
 	}
 	if entry := w.aiActors.scripts[cp.Program]; entry == nil || entry.Unavailable != "" {
@@ -429,6 +438,12 @@ func (w *World) resumeResidentScript(e *entity) bool {
 	run := w.newResidentScriptRun(e, entry, remaining)
 	run.residentScriptFrame, run.stack = frames[len(frames)-1], frames[:len(frames)-1]
 	run.acted = resume.Acted
+	if resume.BattleOrder != nil {
+		run.battleChosen, run.battleOrder = true, resume.BattleOrder
+	}
+	if resume.RideOrder != nil {
+		run.mountChosen, run.rideOrder = true, resume.RideOrder
+	}
 	if resume.Vars != nil {
 		run.vars = maps.Clone(resume.Vars)
 	}

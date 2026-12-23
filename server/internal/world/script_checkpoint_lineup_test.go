@@ -140,3 +140,80 @@ func TestResidentNestedFormationCheckpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentScriptOrderValidation(t *testing.T) {
+	for _, mode := range []string{"ride", "on-foot", "missing", "duplicate", "replacement", "healed", "legacy", "expired", "commission"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, _ := decisionResident(t, w, "")
+				slot := e.pets.Battle
+				r := e.aiActor.resident
+				target := w.petAt(e, slot)
+				if target == nil || e.pets.Ride < 0 {
+					t.Error("missing initial roster")
+					return
+				}
+				program := checkpointScript(w)
+				program.Code[0] = []string{"set", "锁定战宠", strconv.Itoa(slot + 1)}
+				switch mode {
+				case "ride":
+					slot = e.pets.Ride
+					program.Code[0] = []string{"set", "锁定骑宠", strconv.Itoa(slot + 1)}
+				case "on-foot":
+					program.Code[0] = []string{"chpet", "0", "骑宠"}
+					slot = -1
+				case "healed":
+					target.HP = max(1, w.petMaxHP(target)-2)
+				}
+				w.startResidentScript(e, program)
+				w.stepResidentScript(e)
+				if r.script == nil || r.script.pc != 1 {
+					t.Error("failed to select formation")
+					return
+				}
+				e = pauseByRoster(w, e)
+				cp := r.scriptCheckpoint
+				if cp == nil || cp.Resident == nil {
+					t.Error("missing checkpoint")
+					return
+				}
+				switch mode {
+				case "ride", "on-foot":
+					if !w.resumeResidentScript(e) || !r.script.mountChosen || r.script.battleChosen || e.pets.Ride != slot {
+						t.Error("mount order not restored")
+					}
+					return
+				case "healed":
+					e.pets.Pets[slot].HP++
+					if !w.resumeResidentScript(e) || !r.script.battleChosen || e.pets.Battle != slot {
+						t.Error("care changed the selected animal")
+					}
+					return
+				case "missing":
+					cp.Resident.BattleOrder.Digest = ""
+				case "duplicate":
+					clone := *e.pets.Pets[slot]
+					e.pets.Pool = append(e.pets.Pool, &clone)
+					cp.Resident.BattleOrder.bind(e.pets)
+				case "replacement":
+					clone := *e.pets.Pets[slot]
+					e.pets.Pets[slot] = &clone
+				case "legacy":
+					cp.Resident.OrdersKnown = false
+					cp.Resident.BattleOrder = nil
+				case "expired":
+					*now = now.Add(3 * time.Hour)
+				case "commission":
+					e.pets.Pets[slot].CommissionID = 77
+				}
+				if w.pendingScriptFormation(e) || w.resumeResidentScript(e) || r.script != nil || r.scriptCheckpoint != nil || w.aiActors.activeScriptTrials != 0 {
+					t.Error("invalid order held or occupied a slot")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("panicked resolving formation")
+			}
+		})
+	}
+}
