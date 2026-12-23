@@ -19,6 +19,7 @@ func TestCaveFillInterruption(t *testing.T) {
 		{"lost-rite", 1}, {"lost-level", 2}, {"changed-leg", 1}, {"changed-pet", 2},
 		{"reload-one", 1}, {"reload-two", 2}, {"reload-all", 3},
 		{"reload-release-battle", 1}, {"reload-release-ride", 2},
+		{"reload-retain-spare", 1}, {"reload-retain-mounted", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkCaveFillInterruption(t, tc.name, tc.paid)
@@ -236,6 +237,49 @@ func checkCaveFillInterruption(t *testing.T, mode string, paid int) {
 			return
 		}
 		w.PetState(id, 1, "battle")
+		// Neither dropping an unrelated pet nor a refused drop of the
+		// current mount should invalidate the original pair on next login.
+		if mode == "reload-retain-spare" || mode == "reload-retain-mounted" {
+			dropSpare := mode == "reload-retain-spare"
+			if dropSpare {
+				w.PetDrop(id, 2)
+			} else {
+				cl.take()
+				w.PetDrop(id, 0)
+				if !chatHas(cl.take(), "骑乘中的宠物无法丢出") {
+					t.Fatal("expected explicit mounted pet refusal")
+				}
+			}
+			checkPair := func() {
+				checkIdle()
+				w.Do(func() {
+					e := w.players[id]
+					if e.pets.Ride != 0 || e.pets.Battle != 1 || (e.pets.Pets[2] == nil) != dropSpare ||
+						e.assistOffer == nil || e.assistOffer.Assist == nil ||
+						e.assistOffer.Assist.boundPair != w.selectedTrainingPair(e) {
+						t.Error("wrong roster or lost original cave pair")
+					}
+				})
+			}
+			checkPair()
+			<-w.Leave(id, cl)
+			again, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cl = &fakeClient{}
+			w.Enter(again, cl)
+			next := waitAssistCheckpointOffer(t, w, cl)
+			if next == nil || next.ID != caveCampaignID || next.Step != 3 || next.State != "checkpoint" {
+				t.Fatal("second login lost Shinku checkpoint")
+			}
+			checkPair()
+			remaining := gapEntry(t, w, cl, id, caveCampaignID)
+			if remaining.FillGold != gold || !slices.Equal(remaining.FillItems, fresh.FillItems) {
+				t.Fatal("second login changed unpaid lines")
+			}
+			fill.FillItems, fill.FillGold = remaining.FillItems, remaining.FillGold
+		}
 		w.AssistTaskControl(id, resume)
 		w.AssistTaskControl(id, cmd)
 		checkIdle()
