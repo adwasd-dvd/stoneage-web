@@ -72,6 +72,7 @@ func (w *World) playerCaveCampaignEntry(e *entity) proto.AssistScript {
 	}
 	plan, found := w.nextCaveCampaignPlan(e)
 	if !found {
+		entry.Purpose += "。" + caveGuideStart + caveGuideEnd
 		entry.Reason = "这个角色已完成四座精灵洞窟"
 		if slot := characterRebirthMarefiaSlot(e); slot >= 0 {
 			entry.Progress = w.characterRebirthMarefiaHint(e, slot)
@@ -92,6 +93,16 @@ func (w *World) playerCaveCampaignEntry(e *entity) proto.AssistScript {
 	if step.Blocked == "" {
 		entry.Purpose = plan.Title + " · " + step.Task
 	}
+	// The public guide covers both trips. Only show the current ticket
+	// requirement in the player's campaign entry.
+	var trip string
+	if plan.ID == "genou-cave" && !e.eventNow(plan.Event) && !e.eventDone(plan.RepeatTripAfter) {
+		trip = genouFirstTripGuide
+		if e.eventNow(plan.RepeatTripAfter) {
+			trip = genouSecondTripGuide
+		}
+	}
+	entry.Purpose += "。" + caveGuideStart + trip + caveGuideEnd
 	return entry
 }
 
@@ -165,6 +176,9 @@ func (w *World) describeCaveEntryFeathers(e *entity, plan activities.Plan, step 
 }
 
 func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activities.Step {
+	if reason := w.genouDepartureBlock(e, plan); reason != "" {
+		return activities.Step{Blocked: reason}
+	}
 	if e.party != nil {
 		return activities.Step{Blocked: "请单独行动后开始四大洞窟连做"}
 	}

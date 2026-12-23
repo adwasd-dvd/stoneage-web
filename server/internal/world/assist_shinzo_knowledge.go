@@ -35,7 +35,7 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		switch {
 		case !e.eventNow(70) || jade || bead || w.hasItem(e, 19621):
 			k.Phase, k.Next = "unconfirmed", "委托与领宠进度不一致，先核对新藏对话和任务物品。"
-		case e.floor != 5000 && e.floor != fishingVillage:
+		case e.floor != 5000 && !atFishingHub(e.floor):
 			k.Phase, k.Next = "return", "已完成新藏委托，出洞后经福村回渔村找祖母，领取前预留一个宠位和一个道具格"
 		case hasShinzoMarefia(e) || w.hasItem(e, 19624):
 			k.Phase, k.Next = "unconfirmed", "已有一代玛蕾菲雅或项链，请核对领取进度，不要重复领取。"
@@ -64,6 +64,9 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		if jade || bead || e.eventNow(70) {
 			k.Next += "，重新进洞后接续委托"
 		}
+		if e.floor == fishingElderHouse {
+			k.Next = "先从渔村村长家步行出门，核对去福村和回渔村的羽毛后再出发。" + k.Next
+		}
 	case e.eventNow(70):
 		k.Phase, k.Next = "confirm", "已交黑玉，再和新藏（47,23）对话一次完成委托后再出洞"
 	case jade:
@@ -76,6 +79,9 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		k.Phase, k.Next = "unconfirmed", "战后没有金珠或黑玉，先核对是否帮打。本人做任务需回新藏处领金珠。"
 	default:
 		k.Phase, k.Next, k.NeedFree = "bead", "在洞内找新藏（47,23）领金珠", 1
+	}
+	if e.floor == fishingElderHouse && (k.Phase == "accept" || k.Phase == "grandma") {
+		k.Next = "已在渔村村长家，步行出门后再" + k.Next
 	}
 	switch k.Phase {
 	case "accept", "amulet", "gate":

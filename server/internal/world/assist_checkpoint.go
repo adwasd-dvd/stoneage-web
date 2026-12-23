@@ -15,12 +15,12 @@ import (
 // running or paused task, or in the middle of a panel route, the store keeps
 // where it stopped under its own key. On the next login the panel asks
 // "上次的脚本停在第 N 步，是否继续"; on confirmation the server task starts
-// again with the same confirmations and continues from the saved step, and a
+// again with the approvals valid across sessions and resumes its step. A
 // panel route continues at its saved line. The checkpoint, its checks and
 // the interruption count are the ones residents use (script_checkpoint.go).
 
 // assistTaskResume is what a human's task needs to start again where it
-// stopped. Command repeats the player's confirmations; its gold limit is what
+// stopped. Command retains eligible confirmations. Its gold limit is what
 // was left of the confirmed budget.
 type assistTaskResume struct {
 	Command      proto.AssistTaskControl `json:"command"`
@@ -62,6 +62,15 @@ func (p trainingPair) checkpoint(b *petBag) *trainingPairCheckpoint {
 }
 
 func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpoint:v1:%d", charID) }
+
+// Continuing a task after login still requires fresh consent to use a
+// feather. Apply this to older checkpoints as well as new saves.
+func resetCaveTicketApproval(cmd *proto.AssistTaskControl) {
+	switch cmd.ID {
+	case playerQuestPrefix + "genou-cave", caveCampaignID, playerQuestPrefix + "dark-cave-entry":
+		cmd.ConfirmTicket = false
+	}
+}
 
 // MM supply orders are recomputed from current inventory and route.
 // A different order can have the same ID and price as the interrupted one.
@@ -277,10 +286,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			step, stepTitle = activityStepNumber(task.plan, current), current.Task
 		}
 	}
-	if id == playerQuestPrefix+"dark-cave-entry" {
-		// The ticket covers one departure, never another session.
-		resume.Command.ConfirmTicket = false
-	}
+	resetCaveTicketApproval(&resume.Command)
 	resetMMSupplyApproval(&resume.Command)
 	if id == playerQuestPrefix+marjuPlan {
 		resume.Command.ConfirmGold, resume.Command.GoldLimit = false, 0
@@ -443,6 +449,7 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		stopped(fmt.Sprintf("上次的脚本「%s」停在第 %d 步，但角色已不在原处，需要时请从头开始", cp.Title, cp.Step))
 		return
 	}
+	resetCaveTicketApproval(&cp.Assist.Command)
 	resetMMSupplyApproval(&cp.Assist.Command)
 	if cp.Assist.Command.ID == yamTripID || cp.Assist.Command.ID == marjuApproachID || cp.Assist.Command.ID == playerQuestPrefix+marjuPlan {
 		// An unanswered login offer may be saved again on logout.
@@ -694,9 +701,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			}
 		}
 		command := cp.Assist.Command
-		if command.ID == playerQuestPrefix+"dark-cave-entry" {
-			command.ConfirmTicket = false // also ignore approvals saved by older builds
-		}
+		resetCaveTicketApproval(&command)
 		resetMMSupplyApproval(&command)
 		if command.ID == marjuApproachID || command.ID == playerQuestPrefix+marjuPlan {
 			// Older checkpoints can still carry the original approval.

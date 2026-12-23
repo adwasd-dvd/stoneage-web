@@ -58,8 +58,11 @@ func (w *World) playerCaveCanDepart(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) playerAtCaveDeparture(e *entity) bool {
+	if atFishingHub(e.floor) {
+		return true
+	}
 	switch e.floor {
-	case 1000, 2000, 3000, 4000, 1006, 2006, 3006, 4006:
+	case 1000, 3000, 4000, 1006, 3006, 4006:
 		return true
 	}
 	return e.floor == w.elderPos(e).Floor
@@ -93,7 +96,32 @@ func (w *World) hekiseiStackedFeather(e *entity, destination int) bool {
 	return it != nil && it.count() > 1
 }
 
+// Only the first Katan trip crosses the Genou gate. Check the native
+// WarpMan before offering supplies, independently of the catalogue level.
+// Once Will has given the request, the next ticket is for Muhasa.
+func (w *World) genouDepartureBlock(e *entity, plan activities.Plan) string {
+	if plan.ID != "genou-cave" || e.eventNow(plan.RepeatTripAfter) ||
+		!w.playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) {
+		return ""
+	}
+	gate := w.residentActivityNPC(activities.Route{Floor: 100, At: activities.Point{278, 325}, Action: "gate", To: 11201})
+	if gate != nil {
+		free, _ := data.ArgField(gate.npc.Arg, "FREE")
+		// The explanation is specific to genout/wpm_100_278_325.
+		if free == "LV>69&ENDEV=4" {
+			if w.passCheck(e, free) {
+				return ""
+			}
+			return "玄黄洞窟守门人要求人物达到 70 级并完成成人礼。满足条件后再准备卡坦羽毛。"
+		}
+	}
+	return "暂时无法核实玄黄洞窟守门人的通行条件，请先不要购买卡坦羽毛。"
+}
+
 func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
+	if reason := w.genouDepartureBlock(e, plan); reason != "" {
+		return activities.Step{Blocked: reason}, true
+	}
 	step, ok := w.nativeActivityStep(e, plan)
 	if ok && plan.ID == "hekisei-cave" && e.aiActor == nil && (step.Blocked == "" || step.Lack != nil) && !residentHasFreight(e) {
 		want := caveEntryFeather(plan, step, plan.StartFeather)

@@ -27,6 +27,9 @@ type questApproach struct {
 }
 
 func (w *World) questWalkPreview(e *entity, plan activities.Plan) questApproach {
+	if reason := w.genouDepartureBlock(e, plan); reason != "" {
+		return questApproach{reason: reason}
+	}
 	level := fmt.Sprintf("%s需要达到 %d 级", plan.Title, plan.Level)
 	blocked := questApproach{reason: level + "，当前位置没有可提前步行的路段"}
 	if !questApproachOnly(e, plan) || w.nativeActivityComplete(e, plan) {

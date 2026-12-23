@@ -64,9 +64,16 @@ func (w *World) rebirthDeliveryNote(e *entity) string {
 	return shardWarning
 }
 
+const (
+	caveGuideStart       = "先完成成人礼，单独行动。按进度补做玄黄、琉璃、深红、碧青。"
+	genouFirstTripGuide  = "玄黄守门人要求人物满 70 级。未接威尔委托时，从渔村用票出发要备 2 枚卡坦羽毛，首程用 1 枚，留 1 枚。"
+	genouSecondTripGuide = "已接威尔委托后，从渔村再飞卡坦去找姆哈萨只需 1 枚卡坦羽毛。"
+	caveGuideEnd         = "各洞按当前进度核对羽毛。重登后继续玄黄单洞或四洞连做，用票前须本人重新确认。四洞完成后，转人物选「漆黑洞穴连做」。先转宠则另行核对 MM 和目标宠。"
+)
+
 var rebirthGuide = []residentGuideExcerpt{
 	{Title: "01 成人仪式", Text: "30 级起，可从渔村出发找仪式审判官。领 15 个仪玉前留 15 格背包，交回后接「四大精灵洞窟连做」。"},
-	{Title: "02 四大精灵洞窟", Text: "先完成成人礼，单独行动。按玄黄、琉璃、深红、碧青的进度补做，出发前核对当前洞窟所需的羽毛。四洞完成后，转人物选「漆黑洞穴连做」。先转宠则另行核对 MM 和目标宠。"},
+	{Title: "02 四大精灵洞窟", Text: caveGuideStart + genouFirstTripGuide + genouSecondTripGuide + caveGuideEnd},
 	{Title: "03 漆黑洞穴连做", Text: "人物转生需 80 级并完成四洞。可从吉鲁岛西侧入洞。一至五转可在漆黑 4、6 楼手动遇敌。缺守护兽时连做在 8 楼暂停，错过可去 12 楼补抓。一至四转依次交地、水、火、风守护兽，五转各一只。留足宠物空位。连做已含精灵王对话。"},
 	{Title: "人物转生 · 交付前", Text: "已备齐交付宠物可选「精灵王人物转生」。先分配属性点，最终守门人前离队。" + sixthPrep + shardWarning},
 }

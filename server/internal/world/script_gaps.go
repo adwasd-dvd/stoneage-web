@@ -671,6 +671,12 @@ func (w *World) fillPausedGap(e *entity, task *playerAssistTask, command proto.A
 		task.sendStatus(e, "paused", "补给前阵容已变化，请恢复原战宠和骑宠后再补齐", true)
 		return
 	}
+	if reason := w.genouDepartureBlock(e, task.plan); reason != "" {
+		task.gap, task.gapView = nil, gapView{}
+		task.help.clearPause()
+		task.sendStatus(e, "paused", reason, true)
+		return
+	}
 	s := *task.gap
 	s.Have = w.contractItemCount(e, s.Item)
 	if s.Have >= s.Need {
