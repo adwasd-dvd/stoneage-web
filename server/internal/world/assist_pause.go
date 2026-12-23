@@ -252,7 +252,7 @@ func (e *entity) assistOwnsLineup() bool {
 		return false
 	}
 	return e.trainingPets() || t.practice.selected != nil || t.fishPractice != nil || t.mm != nil || t.mmParent != nil ||
-		t.resume.lineup != nil || t.after != nil && t.after.resume != nil && t.after.resume.gapLineup != nil
+		t.resume.lineup != nil || t.after != nil && (t.after.caveFill != nil || t.after.resume != nil && t.after.resume.gapLineup != nil)
 }
 
 func (w *World) routePetCanRecover(e *entity, route *activities.NativeRoute) bool {

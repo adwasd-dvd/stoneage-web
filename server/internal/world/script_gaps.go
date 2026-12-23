@@ -529,15 +529,47 @@ func (w *World) fillOrderText(order []supplyLine) []string {
 // task to continue, or a start to make.
 type gapFollowUp struct {
 	genouFirst bool
+	caveFill   *scriptCheckpoint
 	help       *assistHelpRequest
 	resume     *playerAssistTask
 	start      *proto.AssistTaskControl
 	returnTo   *assistRoutePoint
 }
 
-// Bind the two-ticket order to its original leg. Single tickets for the
-// onward trip and purchases by unrelated scripts do not cross this gate.
-func (a *gapFollowUp) genouCheckoutBlock(w *World, e *entity) string {
+// A supply walk can span several checkouts. Bind the native cave and
+// phase before leaving, not the supply cursor or the original quote.
+func caveFillLeg(e *entity, p activities.Plan) string {
+	return fmt.Sprintf("%s/%t/%t", p.ID, e.eventNow(p.Event), p.RepeatTripAfter > 0 && e.eventNow(p.RepeatTripAfter))
+}
+
+func (w *World) caveFillBlock(e *entity, a *assistTaskResume) string {
+	p, ok := w.nextCaveCampaignPlan(e)
+	if !ok || caveFillLeg(e, p) != a.CaveFill || !p.EntryReady(e.eventDone) {
+		return "四洞进度已变化，请重新核对补票步骤"
+	}
+	if reason := w.caveCampaignBlock(e, p); reason != "" {
+		return reason
+	}
+	if w.automaticWarpBlocked(e) {
+		return automaticWarpAdvice
+	}
+	if a.Pair != nil && (a.boundPair.ride == nil || a.boundPair.battle == nil || a.boundPair != w.selectedTrainingPair(e)) {
+		return "请恢复原骑宠和战宠后再继续四洞补票，或放弃断点重新选择"
+	}
+	return ""
+}
+
+func (w *World) caveFillOfferBlock(e *entity) string {
+	if cp := e.assistOffer; cp != nil && cp.Program == caveCampaignID && cp.Assist != nil && cp.Assist.CaveFill != "" {
+		return w.caveFillBlock(e, cp.Assist)
+	}
+	return ""
+}
+
+func (a *gapFollowUp) checkoutBlock(w *World, e *entity) string {
+	if a.caveFill != nil {
+		return w.caveFillBlock(e, a.caveFill.Assist)
+	}
 	if !a.genouFirst {
 		return ""
 	}
@@ -583,9 +615,28 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 		after.genouFirst = slices.ContainsFunc(missing, func(s scriptShortfall) bool {
 			return s.Item.Name == "feather:1400" && s.Need == 2
 		})
-		if why := after.genouCheckoutBlock(w, e); why != "" {
+	}
+	if (after.resume != nil && after.resume.caveCampaign || after.start != nil && after.start.ID == caveCampaignID) &&
+		slices.ContainsFunc(missing, func(s scriptShortfall) bool { return strings.HasPrefix(s.Item.Name, "feather:") }) {
+		if why := w.caveFillOfferBlock(e); why != "" {
 			return nil, why
 		}
+		p, ok := w.nextCaveCampaignPlan(e)
+		if !ok || after.resume != nil && after.resume.plan.ID != p.ID {
+			return nil, "四洞进度已变化，请重新核对补票步骤"
+		}
+		if p.ID != "genou-cave" {
+			index := slices.IndexFunc(caveCampaignPlans, func(child activities.Plan) bool { return child.ID == p.ID })
+			cp := w.newScriptCheckpoint(e, caveCampaignID, caveCampaignTitle, index+1)
+			cp.StepTitle = p.Title
+			pair := w.selectedTrainingPair(e)
+			cp.Assist = &assistTaskResume{Command: proto.AssistTaskControl{ID: caveCampaignID, Action: "start"},
+				TrainingStep: -1, CaveFill: caveFillLeg(e, p), boundPair: pair, Pair: pair.checkpoint(e.pets)}
+			after.caveFill = cp
+		}
+	}
+	if why := after.checkoutBlock(w, e); why != "" {
+		return nil, why
 	}
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,
 		care: &playerAssistCare{kind: careSupply, circuit: c, side: side, started: w.now(), supply: &playerAssistSupply{lines: order}}}
@@ -607,7 +658,7 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 			return
 		}
 		e.assistTask = task
-		if why := after.genouCheckoutBlock(w, e); why != "" {
+		if why := after.checkoutBlock(w, e); why != "" {
 			task.gap, task.gapView = nil, gapView{}
 			task.help.clearPause()
 			task.sendStatus(e, "paused", why, true)
@@ -642,7 +693,17 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 		return
 	}
 	if after.start != nil && state == "done" && e.assistTask == nil {
-		if _, outcome := w.startAssistTask(e, *after.start); outcome.Reason == assistReasonUnknownTask {
+		if after.caveFill != nil {
+			if why := after.checkoutBlock(w, e); why != "" {
+				e.client.Send(&proto.AssistTaskStatus{ID: after.start.ID, State: "stopped", Detail: why})
+				return
+			}
+		}
+		started, outcome := w.startAssistTask(e, *after.start)
+		if started != nil && after.caveFill != nil && e.assistOffer != nil && e.assistOffer.Program == caveCampaignID {
+			w.discardAssistCheckpoint(e)
+		}
+		if outcome.Reason == assistReasonUnknownTask {
 			e.client.Send(&proto.AssistTaskStatus{ID: after.start.ID, State: "stopped", Detail: outcome.Detail})
 		}
 	}
