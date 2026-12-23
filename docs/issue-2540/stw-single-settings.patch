@@ -1,0 +1,1587 @@
+--- a/server/cmd/saserver/client_compat/assist.js
++++ b/server/cmd/saserver/client_compat/assist.js
+@@ -1557,17 +1557,14 @@
+     narrow?.addEventListener?.("change", () => this.setColumnMode(stage, narrow.matches, false));
+     const login = this.loginPower = element("aside", "", stage, {class:"sa-stw-login", "aria-label":"STW 辅助"});
+     login.hidden = this.entered;
+-    const copy = element("div", "", login, {"aria-live":"polite"});
+-    const title = element("strong", "STW 辅助", copy);
+-    const note = this.loginNote = element("span", "人物登场后自动开启", copy);
++    element("strong", "STW 默认开启", login);
+     const off = this.loginOff = element("button", "关闭 STW", login, {type:"button"});
+     off.onclick = () => {
+       if (this.entered || !this.requested || login.hidden || off.hidden) return;
+       if (!confirm("关闭 STW？进入游戏后只能手动操作。重新加载页面可恢复默认开启。")) return;
+       this.requested = false;
+       off.hidden = true;
+-      title.textContent = "STW 已关闭";
+-      note.textContent = "仅手动操作 · 刷新页面可恢复";
++      login.hidden = true;
+     };
+     const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
+     hud.hidden = true;
+@@ -2458,7 +2455,8 @@
+     // #129, original tab insertion order. Web extensions remain accessible in 更多.
+     const primary = [["stw","人物设置"], ["recovery","其他设置"], ["hunt","捕捉宠物设置"],
+       ["watch","一般设置"], ["speech","说话设置"]];
+-    const extra = [["team","队伍邮件"], ["care","背包宠物"], ["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["points", "自动加点"]];
++    const extra = [["team","队伍邮件"], ["care","背包宠物"], ["profiles", "方案"], ["advice", "调参"],
++      ["petswap", "自动换宠"], ["points", "自动加点"]];
+     for (const [id, label] of [...primary, ...extra]) {
+       const button = element("button", label.slice(0, 2), tabs, { type: "button", "aria-label": label, title:label });
+       element("span", label.slice(2), button, { class:"stw-tab-suffix" });
+@@ -2476,7 +2474,6 @@
+     this.settingsMore.onchange = () => this.selectSettingsPage(this.settingsMore.value || "stw");
+     this.settingsPages = pages;
+     this.settingsTitle = heading.querySelector?.("strong");
+-    this.mountRecoveryChoices(pages.get("supplies").section);
+     pages.get("recovery").section.classList.add("sa-assist-recovery");
+     const recovery = pages.get("recovery").section;
+     const field = stwGroup(recovery, "其它设定");
+@@ -2515,15 +2512,18 @@
+         ["keepMP", "施法保留气力", "number"],
+         ["pauseEncounterHP", "暂停遇敌（0 关）", "number", 99],
+         ["resumeEncounterHP", "恢复遇敌", "number", 100]]],
+-      ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
++      ["petswap", [["petSwap", "等待状态智能上战"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
+         ["petSwapLoyalty", "战宠忠诚度低于此值时换宠（0 关闭）", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
+         ["petSwapRide", "允许换掉同时乘骑的出战宠物（它仍然是骑宠）"]]],
+-      ["display", [["combatLog", "快速战斗时显示战况"]]],
+     ]) {
+       for (const args of fields) option(pages.get(id).section, ...args);
+     }
+     this.fieldTools = element("fieldset", "", recovery, {class:"sa-stw-field-tools"});
+     this.fieldItems = element("div", "", recovery, {class:"stw-timed"});
++    // Preserve saved restrictions. Opening the sheet never grants permission to use a different item.
++    const supplies = element("details", "", recovery);
++    this.supplySummary = element("summary", "战外用药", supplies);
++    this.mountRecoveryChoices(element("div", "", supplies));
+     const help = element("details", "", recovery);
+     element("summary", "恢复顺序与用药条件", help);
+     this.recoveryHint = element("small", "", help);
+@@ -2604,7 +2604,7 @@
+       }
+       return;
+     }
+-    const ready = !this.settings?.open && !this.guard && !this.selectingPoint && !this.nativePatrol &&
++    const ready = !this.settings?.open && !this.guard && !this.selectingPoint &&
+       !this.teamSession?.permit && !this.stwWatch?.blocked && !this.fieldSpell?.pending &&
+       !this.careSession?.pending && stwCareIdle(this,d,true);
+     if (!ready) return;
+@@ -2691,7 +2691,7 @@
+       return;
+     }
+     if (now < job.next || !field?.self || manual || field.target || field.self.moving?.(now) || field.locked || field.waitingWarp || battle || blocked ||
+-        this.settings?.open || this.guard || this.serverTask || this.nativePatrol || this.run && (this.run.mode !== "train" || this.run.paused) ||
++        this.settings?.open || this.guard || this.serverTask || this.run && (this.run.mode !== "train" || this.run.paused) ||
+         this.stwWatch?.blocked || this.careSession?.pending || this.teamSession?.permit || this.drops ||
+         this.pendingEquip?.length || this.selectingPoint || !Number.isFinite(status.mp) || status.mp < job.mp) return;
+     const before = status.mp;
+@@ -2703,7 +2703,7 @@
+   }
+ 
+   mountRecoveryChoices(page) {
+-    page.classList.add("sa-assist-supplies");
++    page.classList.add("sa-assist-supplies", "sa-assist-page");
+     const search = this.supplySearch = element("input", "", page, {
+       type: "search", "aria-label": "搜索补给", placeholder: "搜名称、说明或装备名，如 回复药 大",
+     });
+@@ -2715,6 +2715,7 @@
+       const note = element("small", "", row);
+       this.supplyFields.set(key, { select, note });
+       select.onchange = () => {
++        if (!this.settings.open || this.settingsPage !== "recovery" || !this.key || !select.selectedOptions[0]) return;
+         this.policy[key] = select.value;
+         this.policy[key + "Label"] = select.selectedOptions[0].textContent;
+         this.savePolicy();
+@@ -2722,7 +2723,7 @@
+       };
+     }
+     this.supplyStatus = element("small", "", page);
+-    element("small", "空格同时匹配，| 表示任选。名称#备注精确查找，?药#大 查名称含“药”、备注含“大”的道具，?#恢复 只查备注。精灵按精灵名查。搜索不会更改选择。仅用于战外自动恢复。指定补给用完后同类不替换，精灵无法施放时仍可按设置用药。", page);
++    element("small", "只限战外恢复。选定的药品用完后不换同类药。名称#备注精确查找，空格同时匹配，| 表示任选。", page);
+   }
+ 
+   refreshRecoveryChoices() {
+@@ -2754,6 +2755,8 @@
+         query ? `找到 ${matches} 种` : current ? "" : `可选 ${choices.length} 种`;
+       select.title = selected?.label || select.selectedOptions[0].textContent;
+     }
++    const count = recoveryKinds.filter(([key]) => p[key]).length;
++    this.supplySummary.textContent = count ? "战外用药 · 已限定 " + count + " 项" : "战外用药";
+     this.supplyStatus.textContent = p.recovery
+       ? `战外恢复已开 · 精灵${p.spirits ? "开" : "关"} · 道具${p.medicine ? "开" : "关"}`
+       : "自动恢复已关，可在「副控」开启。";
+@@ -2795,7 +2798,7 @@
+     this.info?.close();
+     this.updateSwapHint();
+     this.cancelPoint();
+-    this.tactics = this.host.loadTactics();
++    this.tactics = stwActionsOnly(this.policy.stwActions, this.policy.stw);
+     for (const [input, key] of this.policyFields) {
+       if (input.type === "checkbox") input.checked = this.policy[key];
+       else input.value = this.policy[key];
+@@ -2809,6 +2812,7 @@
+   }
+ 
+   selectSettingsPage(id) {
++    if (!this.settingsPages.has(id)) id = "stw";
+     this.settingsPage = id;
+     this.settings.dataset.category = id;
+     if (this.settingsTitle) this.settingsTitle.textContent = "战斗设置";
+@@ -2818,35 +2822,39 @@
+     for (const [key, { button, section }] of this.settingsPages) {
+       button.setAttribute("aria-pressed", String(key === id));
+       section.hidden = key !== id;
+-      if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
+-    }
+-    if (id === "supplies") this.refreshRecoveryChoices();
++      if (section.hidden && ["stw", "hunt", "watch"].includes(key)) section.replaceChildren();
++    }
+     if (id === "recovery") {
++      this.refreshRecoveryChoices();
+       this.renderFieldTools();
+       this.fieldItems.replaceChildren();
+       const key = this.key;
+       stwTimedSettings(this.fieldItems, this, () => this.settings.open && this.key === key && this.settingsPage === id);
+     }
+     if (id === "points") this.renderStatPlan(this.settingsPages.get(id).section);
+-    if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
++    if (id === "watch") {
++      const page = this.settingsPages.get(id).section;
++      renderStwWatch(page, this);
++      renderStwRosters(page, this);
++    }
+     if (id === "speech") renderStwSpeech(this.settingsPages.get(id).section, this);
+     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
+     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
+     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
+     if (id === "advice") renderStwAdvice(this.settingsPages.get(id).section, this);
+-    if (id === "stw" || id === "detail") renderStwSettings(this.settingsPages.get(id).section, this);
++    if (id === "stw") renderStwSettings(this.settingsPages.get(id).section, this);
+     if (id === "hunt") {
+       const page = this.settingsPages.get(id).section, key = this.key;
+       page.replaceChildren();
+       const marker = element("div", "", page);
+       stwHuntSettings(marker, this, () => this.settings.open && !page.hidden && page.contains(marker) && this.key === key);
+     }
+-    if (id === "player" || id === "pet") this.renderTactics(id === "pet");
+-  }
+-
+-  renderTactics(pet, page = this.settingsPages.get(pet ? "pet" : "player").section) {
++  }
++
++  renderTactics(pet, page) {
+     page.replaceChildren();
+     const choices = this.host.actionChoices(pet);
++    const rules = this.policy.stw;
+     const character = this.key;
+     const who = pet ? "战宠" : "人物";
+     const plan = stwTaskPlan(this);
+@@ -2858,13 +2866,24 @@
+       const group = element("fieldset", "", page, { class: "sa-stw-tactic", "data-action": key });
+       element("legend", who + " · " + label, group);
+       const action = element("select", "", element("label", "行动", group), { "aria-label": who + label + "行动" });
+-      const target = element("select", "", element("label", "目标", group), { "aria-label": who + label + "目标" });
++      const destination = element("label", "目标", group);
++      const target = element("select", "", destination, { "aria-label": who + label + "目标" });
++      // The STW sheet edits one effective action. Old plans may store a profession
++      // or wild escape alongside the ordinary action for the same turn.
++      const special = key + "Profession";
++      const skill = pet ? null : element("input", "", destination, {
++        type:"text", maxlength:40, "aria-label":label + "职业技能", placeholder:"职业技能名"
++      });
+       const note = element("output", "", group, { role: "status" });
+       const same = (a, b) => a.kind === b.kind && a.name === b.name;
+       choices.forEach(({ label, kind }, i) => {
+         const option = element("option", kind === "auto" ? "跳过此项" : label, action, { value: String(i) });
+         if (kind === "auto") option.setAttribute("data-skip", "");
+       });
++      if (skill) {
++        element("option", "职业技能", action, { value:"profession" });
++        element("option", "野外撤退", action, { value:"escape" });
++      }
+       // A missing spell or pet skill is never
+       // silently replaced by the first entry in a new list.
+       const saved = this.tactics[key];
+@@ -2872,6 +2891,16 @@
+       if (index < 0) element("option", (saved.name || ({ attack: "普通攻击", guard: "防御" })[saved.kind] || "原行动") + "（当前不可用）", action, { value: "-1", disabled: "" });
+       const refresh = (i, wanted) => {
+         action.value = String(i);
++        if (skill) {
++          skill.hidden = i !== "profession";
++          target.hidden = !skill.hidden;
++          if (!skill.hidden || i === "escape") {
++            target.replaceChildren();
++            target.disabled = true;
++            note.textContent = "";
++            return;
++          }
++        }
+         const choice = choices[i];
+         const targets = choice ? this.host.actionTargets(choice, pet) : [];
+         target.replaceChildren();
+@@ -2882,29 +2911,63 @@
+         note.textContent = !targets.length ? "当前不可用，保留原设置" :
+           !valid ? "原目标不可用，请重新选择" : "";
+       };
+-      refresh(index, saved.target);
++      const restore = () => {
++        const kept = this.tactics[key];
++        const value = !pet && rules[special];
++        if (skill) skill.value = value && value !== "#escape" ? value : "";
++        refresh(value ? value === "#escape" ? "escape" : "profession" :
++          choices.findIndex(c => same(c, kept)), kept.target);
++      };
++      restore();
+       const save = () => {
+-        if (character !== this.key || !this.settings.open || page.hidden ||
+-            page.closest?.("[hidden]") || page.isConnected === false) return;
++        if (character !== this.key || rules !== this.policy.stw || !this.settings.open ||
++            this.settingsPage !== "stw" || page.hidden || page.closest?.("[hidden]") || page.isConnected === false) return;
++        if (skill && (action.value === "escape" || action.value === "profession")) {
++          const name = skill.value.trim();
++          if (action.value === "profession" && (!name || name === "#escape")) {
++            restore();
++            note.textContent = "未填写职业技能，保留原动作。";
++            return;
++          }
++          this.bypassStwPlan();
++          rules[special] = action.value === "escape" ? "#escape" : name;
++          this.tactics = this.policy.stwActions = stwActionsOnly(this.tactics, rules);
++          this.savePolicy();
++          note.textContent = "";
++          return;
++        }
+         const choice = choices[Number(action.value)];
+         const live = choice && this.host.actionChoices(pet).find(c => same(c, choice));
+         if (!live || !this.host.actionTargets(live, pet).some(([id]) => id === target.value)) {
+-          const kept = this.tactics[key];
+-          refresh(choices.findIndex(c => same(c, kept)), kept.target);
++          restore();
+           note.textContent = "技能或目标已变化，未保存。请重新选择。";
+           return;
+         }
+         const { kind, name } = live;
+         const current = { kind, name, target: target.value };
+         this.bypassStwPlan();
+-        this.tactics = { ...this.host.loadTactics(), [key]: current };
+-        // The legacy action record also writes a synthetic healAt=30.
+-        // Keep the independent STW thresholds across an action-only edit.
++        if (!pet) rules[special] = "";
++        this.tactics = this.policy.stwActions = stwActionsOnly({ ...this.tactics, [key]: current }, rules);
+         this.savePolicy();
+-        this.host.saveTactics(this.tactics);
+         note.textContent = "";
+       };
++      if (skill) {
++        skill.onchange = save;
++        skill.onblur = () => {
++          if (action.value === "profession" && !skill.value.trim()) restore();
++        };
++      }
+       action.onchange = () => {
++        if (skill && (action.value === "profession" || action.value === "escape")) {
++          refresh(action.value);
++          if (action.value === "profession" && !skill.value.trim()) {
++            note.textContent = "填写技能名后生效。";
++            skill.focus();
++            return;
++          }
++          save();
++          return;
++        }
+         const i = Number(action.value);
+         refresh(i, choices[i]?.target);
+         save();
+@@ -2938,7 +3001,6 @@
+     if (this.loginPower) {
+       this.loginPower.hidden = true;
+       this.loginOff.hidden = true;
+-      if (this.requested) this.loginNote.textContent = "已选择开启 · 刷新页面可重新选择";
+     }
+     this.character(name);
+     this.syncPolicy();
+@@ -2948,13 +3010,8 @@
+     this.character("");
+     this.visible(false, true);
+     this.entered = false;
+-    if (this.loginPower) this.loginPower.hidden = false;
+-  }
+-
+-  nativeHunt(enabled) {
+-    if (this.nativePatrol === enabled) return;
+-    this.nativePatrol = enabled;
+-    this.syncPolicy();
++    // Returning to character selection does not grant another power choice.
++    if (this.loginPower) this.loginPower.hidden = this.loginOff.hidden;
+   }
+ 
+   // Only gate player movement input. Route walking and encounter mode
+@@ -2982,7 +3039,7 @@
+     const screening = run?.mode === "train" && (stwScreening(this) ||
+       this.stwHunt?.stopFull && this.host.state().slots === false);
+     const hunt = run && !run.readyAt && !run.paused && !this.careHold && !screening && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
+-      ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
++      ? p.stationary ? "stationary" : "patrol" : "";
+     // A server predating restricted supplies must not interpret a
+     // restricted selection as permission to use any medicine or spirit.
+     const capped = p.recovery && p.medicine && p.limitMedicineHP;
+@@ -3955,7 +4012,7 @@
+ 
+   syncView() {
+     if (this.settings?.open && this.settingsPage === "advice") syncStwAdvice(this);
+-    if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
++    if (this.settings?.open && this.settingsPage === "recovery") this.refreshRecoveryChoices();
+     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
+     this.syncStwTools?.();
+     this.info?.sync?.(this.host.details?.() ?? {});
+@@ -4081,14 +4138,8 @@
+     }
+ 
+     const [petGroup, petTools] = titled("宠物");
+-    const smart = element("label", "等待状态智能上战", petTools, { class: "sa-assist-check" });
+-    const smartBox = element("input", "", smart, { type: "checkbox" });
+-    smart.append(smartBox);
+-    smartBox.checked = !!this.policy.petSwap;
+-    smartBox.onchange = () => {
+-      this.policy.petSwap = smartBox.checked;
+-      this.savePolicy();
+-    };
++    const swapSettings = element("button", "自动换宠", petTools, {type:"button"});
++    swapSettings.onclick = () => { this.settingsPage = "petswap"; this.openSettings(); };
+     if (!petList.length) element("div", "没有携带宠物", petGroup);
+     if (this.policy.petSwap && petList.length) {
+       if (!this.policy.petSwapRide && petList.some(pet => petStatus(pet, pets) === "battleRide")) {
+@@ -4582,7 +4633,6 @@
+     this.profile = { ...initial };
+     this.policy = { ...defaultPolicy };
+     if (this.supplySearch) this.supplySearch.value = "";
+-    this.nativePatrol = false;
+     this.reportTacticFallback([]);
+     this.quickHistory = [];
+     this.renderQuickHistory();
+@@ -4597,12 +4647,10 @@
+         const saved = JSON.parse(localStorage.getItem(key));
+         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
+       } catch { /* keep the route and policy independently readable */ }
+-      let fresh = false;
++      let fresh = false, hasLegacy = false, hasThreshold = false;
+       try {
+         const raw = localStorage.getItem(`${key}.policy`);
+-        // v0.2.3 loadAi() returns healAt=30 even when no settings exist.
+-        // A stored 30 (or zero) is still an explicit legacy choice.
+-        fresh = raw === null && localStorage.getItem(`sa.ai.${name}`) === null;
++        fresh = raw === null;
+         const saved = restoreRecoveryPolicy(JSON.parse(raw));
+         Object.assign(this.policy, saved);
+         // Keep thresholds, actions and explicit resource restrictions. The
+@@ -4611,7 +4659,25 @@
+         restoreStwPlans(this.policy);
+       } catch { /* unavailable browser storage still uses the same engine */ }
+       this.policy.stwField = true;
+-      this.policy.stw ??= stwInitialRules(this.host.loadTactics?.(), fresh);
++      const migrated = Object.hasOwn(this.policy, "stwActions");
++      if (!migrated) try {
++        // loadAi() supplies 30 even when only an action was saved. Require
++        // an explicit, valid source threshold before overriding STW lines.
++        const source = JSON.parse(localStorage.getItem(`sa.ai.${name}`));
++        const v1 = Array.isArray(source?.limit) && Array.isArray(source?.other);
++        hasLegacy = source?.v === 2 || v1;
++        const value = source?.v === 2 ? source.healAt : v1 ? source.limit[0] : undefined;
++        const hp = v1 && source?.v !== 2 && typeof value === "string" && value.trim() ? Number(value) : value;
++        hasThreshold = Number.isFinite(hp) && hp >= 0 && hp <= 100;
++      } catch { /* a damaged legacy record cannot override saved STW settings */ }
++      const old = hasLegacy ? this.host.loadTactics?.(name) : null;
++      this.policy.stw ??= stwInitialRules(hasThreshold ? old : null, fresh && !hasLegacy);
++      this.tactics = this.policy.stwActions = stwActionsOnly(migrated ? this.policy.stwActions : old, this.policy.stw);
++      // Commit the projection once. Never overwrite the source record or save on a manual-only login.
++      if (this.powered && !migrated && hasLegacy) {
++        try { localStorage.setItem(key + ".policy", JSON.stringify(storedRecoveryPolicy(this.policy))); }
++        catch { /* keep the projection for this session */ }
++      }
+     }
+     this.syncPolicy();
+     this.syncForm();
+@@ -4871,7 +4937,7 @@
+   // #189-1008/1009/1010. Random means no assistant movement. Only
+   // deliberate radio changes take control, never a saved preference.
+   chooseEncounter(index, now = performance.now()) {
+-    if (this.serverTask || this.nativePatrol || this.run?.mode === "route") return this.syncClassic?.();
++    if (this.serverTask || this.run?.mode === "route") return this.syncClassic?.();
+     if (!index) {
+       if (this.run) this.finish("随机遇敌 · 自行走动");
+       return this.syncClassic?.();
+@@ -5210,30 +5276,21 @@
+     this.swapBattle = this.swapRequest = this.swapPending = null;
+   }
+ 
+-  mountBattleSwap(page) {
+-    const box = element("fieldset", "", page);
+-    element("legend", "换战宠一次", box);
+-    const select = this.swapSelect = element("select", "", box, { "aria-label": "待命战宠" });
+-    const button = this.swapButton = element("button", "换宠一次", box, { type: "button" });
+-    this.swapNotice = element("output", "", box, { role: "status" });
+-    select.onchange = () => this.syncQuickReport();
+-    button.onclick = () => {
+-      if (this.swapRequest) this.skipBattleSwap(this.swapRequest, "已手动取消");
+-      else if (!this.swapPending) {
+-        const pets = this.host.details?.()?.pets;
+-        const p = pets?.pets?.find(p => p.feedGuard === select.value && swapCandidate(p, pets));
+-        if (p && !this.swapReason(this.swapBattle, pets)) {
+-          this.swapRequest = { guard: p.feedGuard, slot: p.slot ?? 0, name: p.freeName || p.name };
+-          this.swapStatus = "";
+-        }
+-      }
+-      this.syncQuickReport();
+-      this.syncClassic?.();
+-    };
++  toggleBattleSwap() {
++    if (this.swapRequest) this.skipBattleSwap(this.swapRequest, "已手动取消");
++    else if (!this.swapPending) {
++      const pets = this.host.details?.()?.pets;
++      const p = pets?.pets?.find(p => p.feedGuard === this.swapSelect.value && swapCandidate(p, pets));
++      if (p && !this.swapReason(this.swapBattle, pets)) {
++        this.swapRequest = { guard: p.feedGuard, slot: p.slot ?? 0, name: p.freeName || p.name };
++        this.swapStatus = "";
++      }
++    }
++    this.syncBattleSwap(this.host.details?.()?.pets);
+   }
+ 
+   syncBattleSwap(pets) {
+-    const select = this.swapSelect, button = this.swapButton;
++    const select = this.swapSelect;
+     const choices = (pets?.pets ?? []).filter(p => swapCandidate(p, pets));
+     const key = JSON.stringify(choices.map(p => [p.feedGuard, p.hp, p.freeName, p.level]));
+     if (this.swapListKey !== key) {
+@@ -5242,31 +5299,19 @@
+       select.replaceChildren();
+       element("option", choices.length ? "选择待命宠" : "暂无可用待命宠", select, { value: "" });
+       for (const p of choices) {
+-        element("option", ((p.slot ?? 0) + 1) + " · " + (p.freeName || p.name) + " Lv." + p.level + " HP " + p.hp,
+-          select, { value: p.feedGuard });
++        const opt = element("option", p.freeName || p.name, select, {value:p.feedGuard});
++        opt.title = ((p.slot ?? 0) + 1) + " · Lv." + p.level + " HP " + p.hp;
+       }
+       select.value = choices.some(p => p.feedGuard === before) ? before : "";
+-      if (this.classicPet) {
+-        this.classicPet.replaceChildren();
+-        element("option",choices.length ? "待命宠" : "无待命宠",this.classicPet,{value:""});
+-        for (const p of choices) element("option",p.freeName || p.name,this.classicPet,{value:p.feedGuard});
+-      }
+     }
+     const queued = this.swapRequest, reason = this.swapReason(this.swapBattle, pets);
+     select.disabled = !!(queued || this.swapPending || reason || !choices.length);
+-    button.disabled = !queued && (select.disabled || !select.value);
+-    if (this.classicPet) {
+-      this.classicPet.value = select.value;
+-      this.classicPet.disabled = select.disabled;
+-      this.classicSwap.checked = !!queued;
+-      this.classicSwap.disabled = button.disabled;
+-      this.classicSwap.title = reason || "仅下一次野战，换宠占用人宠双方回合";
+-    }
+-    const caption = queued ? "取消换宠" : "换宠一次";
+-    if (button.textContent !== caption) button.textContent = caption;
++    this.classicSwap.checked = !!queued;
++    this.classicSwap.disabled = !queued && (select.disabled || !select.value);
++    this.classicSwap.title = reason || "仅下一次野战，换宠占用人宠双方回合";
+     const status = queued ? queued.name + (this.swapBattle ? " · 等待本场行动" : " · 等待下一场") :
+       this.swapStatus || reason || "仅野外自动或快速战斗。换宠当回合人宠均不出招，战后清除。";
+-    if (this.swapNotice.textContent !== status) this.swapNotice.textContent = status;
++    if (this.swapNotice && this.swapNotice.textContent !== status) this.swapNotice.textContent = status;
+   }
+ 
+   mountQuickReport() {
+@@ -5302,11 +5347,10 @@
+       this.lockNote.textContent = session.lockReason = session.note;
+     };
+     this.lockNote = element("output", "", page, {role:"status"});
+-    this.mountBattleSwap(page);
++    this.swapNotice = element("output", "", page, {role:"status"});
+     this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次行动调整" });
+     const live = element("fieldset", "", page);
+     element("legend", "快速战况", live);
+-    this.reportLog = this.policyToggle(live, "回放快速战报", "combatLog");
+     this.reportAction = element("output", "等待快速战斗", live);
+     const pets = element("button", "查看宠物资料", live, { type: "button" });
+     pets.onclick = () => this.selectPage("player");
+@@ -5327,7 +5371,7 @@
+   }
+ 
+   syncQuickReport() {
+-    if (!this.reportLog || this.rightPage !== "report") return;
++    if (!this.reportAction || this.rightPage !== "report") return;
+     syncStwStats(this);
+     const { status, pets, battle } = this.host.details?.() ?? {};
+     const at = slot => pets?.pets?.find(p => (p.slot ?? 0) === (slot ?? 0));
+@@ -5349,7 +5393,6 @@
+       !this.host.petState || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);
+     this.reportRide.checked = !!mount?.rideLocked;
+     this.reportRide.disabled = !mount || !!battle || !this.host.petState;
+-    this.reportLog.checked = this.policy.combatLog;
+     const text = !this.combat ? "等待快速战斗" : !this.policy.combatLog ? "回放已关闭"
+       : this.battleLogTitle.textContent + " · " + this.battleLogDetail.textContent;
+     if (this.reportAction.textContent !== text) this.reportAction.textContent = text;
+@@ -5572,7 +5615,7 @@
+       }
+     }
+     if (this.key && (this.teamSession || this.careSession)) {
+-      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.nativePatrol && !this.selectingPoint && !this.guard);
++      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.selectingPoint && !this.guard);
+       const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending || stwScreening(this)));
+       if (this.careHold !== hold) {
+         this.careHold = hold;
+--- a/server/cmd/saserver/client_compat/assist.test.mjs
++++ b/server/cmd/saserver/client_compat/assist.test.mjs
+@@ -5015,7 +5015,7 @@
+   assert.equal(menu(rows[0].id,"").choices.size,1);
+ });
+ 
+-function journeyPanel(t, defaultView) {
++function journeyPanel(t, defaultView, waitForPlayer = false) {
+   class El {
+     children = [];
+     classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+@@ -5042,7 +5042,7 @@
+   globalThis.document = {defaultView, createElement: tag => new El(tag), createDocumentFragment: () => new El("fragment")};
+   t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
+   const requests = [], commands = [], prompts = withConfirm(t, () => true);
+-  const assist = new FieldAssist(new El("stage"), {requestCatalog: seq => requests.push(seq),
++  const assist = new FieldAssist(new El("stage"), {waitForPlayer, requestCatalog: seq => requests.push(seq),
+     controlTask: cmd => commands.push(cmd), state: () => ({}), takeMovement(){}, directions:[]});
+   t.after(() => clearTimeout(assist.progressTimer));
+   return { assist, requests, commands, prompts };
+@@ -5995,27 +5995,33 @@
+   let saved = { ...settings, first: auto, then: auto, petFirst: auto, petThen: auto };
+   let writes = 0, available = true;
+   Object.assign(a.host, {
+-    loadTactics: () => structuredClone(saved),
+-    saveTactics: data => { writes++; saved = structuredClone(data); },
++    loadTactics: () => { throw Error("editing must not re-read the old AI record"); },
+     actionChoices: pet => pet ? (available ? [auto, skill] : [auto]) : [auto, spell],
+     actionTargets: (c, pet) => c.kind === "auto" ? [["auto", "自动"]] :
+       pet ? [["owner", "主人"], ["self", "自己"]] : [["self", "自己"], ["pet", "宠物"]],
+   });
+   a.settings.open = true;
+   a.settings.close = () => { a.settings.open = false; };
+-  a.tactics = a.host.loadTactics();
++  a.tactics = a.policy.stwActions = structuredClone(saved);
++  a.savePolicy = () => { writes++; saved = structuredClone(a.policy.stwActions); };
++  for (const id of ["detail", "player", "pet", "supplies", "display"]) {
++    assert.equal(a.settingsPages.has(id), false);
++    assert.ok(!a.settingsMore.options.some(o => o.value === id));
++  }
+   const controls = (id, key) => {
+-    const page = a.settingsPages.get(id).section;
+-    const group = page.children.find(n => n["data-action"] === key);
++    const page = a.settingsPages.get("stw").section;
++    const find = node => node["data-action"] === key ? node : node.children.map(find).find(Boolean);
++    const group = find(page);
++    assert.ok(group, id + " action missing from #130");
+     const [, action, target, note] = group.children;
+     assert.equal(group.children.length, 4, "no inline #151 buttons");
+-    return { action: action.children[0], target: target.children[0], note };
++    return { action: action.children[0], target: target.children[0], skill: target.children[1], note };
+   };
+   const change = (input,value) => {
+     input.value = value;
+     input.onchange();
+   };
+-  a.selectSettingsPage("player");
++  a.selectSettingsPage("stw");
+   const first = controls("player","first");
+   assert.equal(writes,0);
+   change(first.action,"1");
+@@ -6025,9 +6031,10 @@
+   assert.equal(saved.first.target,"pet");
+   change(controls("player","then").action,"1");
+   assert.equal(writes,3);
+-  a.selectSettingsPage("pet");
++  a.selectSettingsPage("petswap");
+   change(first.target,"self");
+   assert.equal(saved.first.target,"pet","hidden page cannot write");
++  a.selectSettingsPage("stw");
+   const stale = controls("pet","petFirst");
+   available = false;
+   change(stale.action,"1");
+@@ -6035,14 +6042,14 @@
+   assert.match(stale.note.textContent,/未保存/);
+   assert.equal(stale.action.value,"0");
+   available = true;
+-  a.selectSettingsPage("pet");
++  a.selectSettingsPage("stw");
+   change(controls("pet","petFirst").action,"1");
+   const regular = controls("pet","petThen");
+   change(regular.action,"1");
+   change(regular.target,"self");
+   assert.equal(writes,6);
+-  a.tactics = a.host.loadTactics();
+-  a.selectSettingsPage("player");
++  a.tactics = structuredClone(a.policy.stwActions);
++  a.selectSettingsPage("stw");
+   assert.equal(controls("player", "first").target.value, "pet");
+   assert.equal(controls("player", "then").target.value, "self");
+   const inv = [{ slot: 2, magic: spell.name, magicField: 0, magicMp: 5, magicTarget: 1 }];
+@@ -6056,10 +6063,34 @@
+       assert.deepEqual(cmd.pet, [4, first ? me : me + 5]);
+     }
+   }
++  const r = a.policy.stw;
++  Object.assign(r, { firstProfession:"火焰", thenProfession:"#escape" });
++  a.selectSettingsPage("stw");
++  const special = controls("player","first");
++  assert.equal(special.action.value, "profession");
++  assert.equal(special.skill.value, "火焰");
++  assert.equal(special.target.hidden, true);
++  const later = controls("player","then");
++  assert.equal(later.action.value, "escape");
++  assert.equal(writes, 6, "opening an old plan does not modify it");
++  change(special.skill,"  守护术  ");
++  assert.equal(r.firstProfession,"守护术");
++  change(special.action,"1");
++  assert.equal(r.firstProfession,"");
++  assert.equal(r.thenProfession,"#escape");
++  assert.equal(special.target.hidden,false);
++  assert.equal(saved.first.name,spell.name);
++  change(later.action,"0");
++  assert.equal(r.thenProfession,"");
++  assert.equal(saved.then.kind,"auto");
++  assert.equal(writes,9);
++  change(later.action,"escape");
++  assert.equal(r.thenProfession,"#escape");
++  assert.equal(saved.petFirst.name,skill.name);
+   const old = controls("player", "first");
+   a.character("另一人物");
+   change(old.target,"self");
+-  assert.equal(writes,6);
++  assert.equal(writes,10);
+ });
+ 
+ test("legacy fallback notices report skipped actions without delaying settlement", t => {
+@@ -6099,25 +6130,25 @@
+   a.host.details = () => ({ pets });
+   a.policy.stw = { enabled: true };
+   a.togglePanel(true);
+-  a.selectPage("report");
++  a.selectPage("general");
+   assert.equal(a.swapSelect.children.length, 2);
+-  assert.equal(a.swapButton.disabled, true);
++  assert.equal(a.classicSwap.disabled, true);
+   a.swapSelect.value = "first";
+   a.swapSelect.onchange();
+-  a.swapButton.onclick();
++  a.classicSwap.onchange();
+   assert.deepEqual(a.swapRequest, { name: "乌力", guard: "first", slot: 0 });
+-  a.swapButton.onclick();
++  a.classicSwap.onchange();
+   assert.equal(a.swapRequest, null);
+-  a.swapButton.onclick();
++  a.classicSwap.onchange();
+   a.battleStarted({ wild: true, assistSwap: true }, false);
+   a.reportBattleEnd(null);
+   assert.equal(a.swapRequest, null);
+-  a.swapButton.onclick();
++  a.classicSwap.onchange();
+   a.battleStarted({ wild: true, assistSwap: false }, false);
+   assert.match(a.swapStatus, /锁定阵容/);
+   assert.equal(a.swapRequest, null);
+   a.reportBattleEnd(null);
+-  a.swapButton.onclick();
++  a.classicSwap.onchange();
+   assert.ok(a.swapRequest);
+   a.character("乙");
+   assert.equal(a.swapRequest, null);
+@@ -6311,6 +6342,36 @@
+   }
+ });
+ 
++test("STW login choice disappears after entry or opting out and stays hidden on return", t => {
++  const {assist: a} = journeyPanel(t, undefined, true);
++  assert.equal(a.loginPower.hidden, false);
++  assert.equal(a.powered, false);
++  assert.equal(a.requested, true);
++  a.enterWorld("甲");
++  assert.equal(a.powered, true);
++  assert.equal(a.loginPower.hidden, true);
++  a.leaveWorld();
++  assert.equal(a.loginPower.hidden, true);
++  a.loginOff.onclick();
++  assert.equal(a.requested, true);
++});
++
++test("STW login keeps the choice after cancel and hides it after manual-only confirmation", t => {
++  const {assist: b} = journeyPanel(t, undefined, true);
++  assert.equal(b.loginPower.hidden, false);
++  globalThis.confirm = () => false;
++  b.loginOff.onclick();
++  assert.equal(b.loginPower.hidden, false);
++  globalThis.confirm = () => true;
++  b.loginOff.onclick();
++  assert.equal(b.loginPower.hidden, true);
++  assert.equal(b.requested, false);
++  b.enterWorld("乙");
++  assert.equal(b.powered, false);
++  b.leaveWorld();
++  assert.equal(b.loginPower.hidden, true);
++});
++
+ test("STW waits for entry, preserves saved rules while off and resets only on reload", () => {
+   const configs = [];
+   const host = {waitForPlayer:true, configure:c=>configs.push(c), state:()=>({}), takeMovement(){}};
+--- a/server/cmd/saserver/client_compat/stw_classic.js
++++ b/server/cmd/saserver/client_compat/stw_classic.js
+@@ -28,7 +28,11 @@
+   const open = (id, label) => {
+     a.settingsPage = id;
+     a.openSettings();
+-    if (label) a.settingsPages.get(id).section.querySelector?.('[aria-label="' + label + '"]')?.focus();
++    if (!label) return;
++    const field = a.settingsPages.get(id).section.querySelector?.('[aria-label="' + label + '"]');
++    const list = field?.closest?.("details");
++    if (list) list.open = true;
++    field?.focus();
+   };
+   const rules = () => a.policy.stw;
+   const flag = (key, on) => {
+@@ -75,18 +79,13 @@
+   a.autoFlee.title = "同时开启快速战斗。仅可撤退的野战，任务保护优先。";
+   for (const [name,id,key] of [["锁定宠物",1462,"lockEnabled"],["指定攻击",1018,"attackEnabled"],["指定逃跑",1466,"fleeEnabled"]]) {
+     box(name,id,()=>rules() && (key==="attackEnabled" ? stwAttackEnabled(rules()) : rules()[key]),on=>{
+-      if (!stwSetRoster(a,key,on)) open("detail", name+"名单");
++      if (!stwSetRoster(a,key,on)) open("watch", name+"名单");
+     });
+   }
+   const swap = element("div", "", checks, {class:"sa-stw-switch"});
+-  a.classicSwap = box("换战宠",1017,()=>a.swapRequest,()=>{
+-    a.swapButton.onclick();
+-  },swap);
+-  a.classicPet = element("select","",swap,{"aria-label":"换战宠目标"});
+-  a.classicPet.onchange = () => {
+-    a.swapSelect.value = a.classicPet.value;
+-    a.syncBattleSwap(a.host.details?.()?.pets);
+-  };
++  a.classicSwap = box("换战宠",1017,()=>a.swapRequest,()=>a.toggleBattleSwap(),swap);
++  a.swapSelect = element("select","",swap,{"aria-label":"换战宠目标"});
++  a.swapSelect.onchange = () => a.syncBattleSwap(a.host.details?.()?.pets);
+   a.pointLock = a.policyToggle(checks,"原地锁定","protectPoint");
+   a.pointLock.dataset.stw = "189-1373";
+   a.pointLock.title = "辅助运行时阻止手动移动，暂停或停止后解锁";
+@@ -111,10 +110,10 @@
+   a.syncClassic = () => {
+     if (!a.panel || a.panel.hidden) return;
+     const local = a.run && a.run.mode !== "route";
+-    const index = local ? (a.policy.stationary ? 1 : 2) : a.nativePatrol ? 2 : 0;
++    const index = local ? (a.policy.stationary ? 1 : 2) : 0;
+     a.huntStyle.forEach((node,i)=>{
+       node.checked = i === index;
+-      node.disabled = !!(a.serverTask || a.run?.mode === "route" || a.nativePatrol ||
++      node.disabled = !!(a.serverTask || a.run?.mode === "route" ||
+         local && i && (a.run.paused || a.run.mode === "capture"));
+     });
+     const value = String(stwDelayTicks(a.policy.encounterDelay));
+--- a/server/cmd/saserver/client_compat/stw_settings.js
++++ b/server/cmd/saserver/client_compat/stw_settings.js
+@@ -281,24 +281,20 @@
+     s.catches?.clear();
+     s.note = "抓宠设置已变，自动放宠结束";
+   }
+-  // Do not fall back to unrestricted level-one catches when the user
+-  // switches off the master control or replaces the old catch mode.
+-  const tactics = a.host.loadTactics?.();
+-  if (tactics?.capture) a.host.saveTactics?.({ ...tactics, capture: false });
+-  if (a.tactics) a.tactics.capture = false;
++  // Capture is a session permit. The old AI record is never read or written here.
+   a.syncClassic?.();
+   return true;
+ }
+ 
+ function stwSummary(t) {
+-  if (!t) return "沿用行动页";
++  if (!t) return "沿用动作目标";
+   if (t.enemy) return "敌人";
+   if (t.slots.length) return "固定槽 " + t.slots.join("、");
+   return [t.self && "自己", t.pet && "宠物", t.any && "我方任意",
+     t.team.some(m => m.player || m.pet) && "队友"].filter(Boolean).join("、") || "未选对象";
+ }
+ 
+-function stwTimedSettings(root, assist, current) {
++export function stwTimedSettings(root, assist, current) {
+   const timed = stwGroup(root, "定时道具 · 仅本次登录");
+   const session = assist.timedItems ??= { exp: {}, water: {} };
+   for (const [name, label, code] of [
+@@ -314,6 +310,55 @@
+   element("summary", "道具次序与限制", help);
+   element("small", "野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", help);
+   assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
++}
++
++// #109 edits the three lists. The switches belong to the main panel (#189).
++export function renderStwRosters(page, assist) {
++  const root = element("details", "", page, {class:"stw-rosters"});
++  element("summary", "锁定宠物、指定攻击与指定逃跑名单", root);
++  const key = assist.key;
++  const rules = assist.policy.stw ??= stwDefaults();
++  const current = () => key === assist.key && rules === assist.policy.stw && assist.settings.open &&
++    !page.hidden && page.contains(root);
++  const set = (name, value) => {
++    if (!current()) return;
++    assist.bypassStwPlan?.();
++    rules[name] = value;
++    assist.savePolicy();
++  };
++  const lists = stwGroup(root, "野外撤退");
++  for (const [flag, name, title] of [
++    ["lockEnabled", "lockNames", "锁定宠物名单"],
++    ["fleeEnabled", "fleeNames", "指定逃跑名单"],
++  ]) {
++    const field = element("textarea", "", element("label", title, lists),
++      {rows:3, "aria-label":title, placeholder:"每行一个完整名字"});
++    field.value = stwRoster(rules[name]).join("\n");
++    field.onchange = () => {
++      if (!current()) return;
++      const names = [...new Set(field.value.split("\n").map(s => s.trim()).filter(Boolean))];
++      if (!names.length) rules[flag] = false;
++      set(name, names);
++      field.value = names.join("\n");
++    };
++  }
++  element("small", "在主控勾选锁定宠物或指定逃跑。锁定目标未出现时撤退，指定逃跑则遇到目标时撤退。", lists);
++  const attack = stwGroup(root, "普通攻击");
++  const order = stwSelect(attack, "选敌顺序", rules.order,
++    [["default", "先按名单，再按默认位置"], ["reverse", "位置从下往上"], ["high", "等级从高到低"], ["low", "等级从低到高"]], "189-1018");
++  const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
++    { rows: 3, "aria-label": "指定攻击名单" });
++  names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
++  element("small", "首行可填「位置从下往上」「等级从高到低」「等级从低到高」。普通名单未命中时按默认站位。", attack);
++  order.onchange = () => set("order", order.value);
++  names.onchange = () => {
++    if (!current() || root.hidden) return;
++    const list = [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))].slice(0, 20);
++    if (list.length) order.value = rules.order = "default";
++    delete rules.inactiveNames;
++    set("names", list);
++    names.value = rules.names.join("\n");
++  };
+ }
+ 
+ export function renderStwSettings(page, assist) {
+@@ -357,7 +402,6 @@
+       assist.renderTactics(pet, col);
+     }
+   }
+-  if (assist.settingsPage !== "stw") stwTimedSettings(root, assist, current);
+ 
+   const gate = stwGroup(root, "出招条件");
+   const counts = Array.from({ length: 21 }, (_, n) =>
+@@ -376,68 +420,13 @@
+   select(grid, "petThenCount", "战宠通常 · 活敌数", counts.slice(0, 11), 1029);
+   element("small", "最高等级包括倒地敌人。首次条件未满足，之后不补做。", gate);
+ 
+-  const special = stwGroup(root, "人物特殊行动");
+-  const specials = element("div", "", special, { class: "sa-stw-grid" });
+-  for (const [key, title] of [["firstProfession", "首次"], ["thenProfession", "通常"]]) {
+-    const col = element("div", "", specials);
+-    const value = typeof rules[key] === "string" ? rules[key] : "";
+-    const mode = stwSelect(col, title + "行动", value === "#escape" ? "escape" : value ? "skill" : "inherit",
+-      [["inherit", "按人物出招页"], ["skill", "职业技能"], ["escape", "野外撤退"]], "stw-" + key);
+-    const skill = element("input", "", element("label", title + "职业技能", col),
+-      { type: "text", maxlength: 40, "aria-label": title + "职业技能", placeholder: "输入完整技能名" });
+-    skill.value = mode.value === "skill" ? value : "";
+-    skill.disabled = mode.value !== "skill";
+-    const save = () => {
+-      const name = skill.value.trim();
+-      set(key, mode.value === "escape" ? "#escape" : mode.value === "skill" && name !== "#escape" ? name : "");
+-    };
+-    mode.onchange = () => {
+-      skill.disabled = mode.value !== "skill";
+-      save();
+-      if (!skill.disabled) skill.focus();
+-    };
+-    skill.onchange = save;
+-  }
+-  element("small", "填写后替代人物出招页对应动作，沿用人数、等级及施法对象。技能按本场可用名称匹配，无效则跳过。撤退仅限自由野战。", special);
+   const pace = stwGroup(root, "快速战斗等待");
+   const clocks = element("div", "", pace, { class: "sa-stw-grid" });
+-  // Show seconds on the original sheet. Detailed rules retain integer ticks.
+-  const seconds = assist.settingsPage === "stw";
+-  number(clocks, "firstDelay", seconds ? "首次延迟（秒）" : "首次（×0.1 秒）", 100, "130-1098", seconds ? 10 : 1);
+-  number(clocks, "attackDelay", seconds ? "攻击延迟（秒）" : "每回合（×0.01 秒）", 1000, "130-1064", seconds ? 100 : 1);
+-  number(clocks, "minBattle", seconds ? "单敌最少时间（秒）" : "单敌最短（×0.1 秒）", 100, "130-1101", seconds ? 10 : 1);
++  // The only user-facing unit is seconds. Stored STW timers retain their original units.
++  number(clocks, "firstDelay", "首次延迟（秒）", 100, "130-1098", 10);
++  number(clocks, "attackDelay", "攻击延迟（秒）", 1000, "130-1064", 100);
++  number(clocks, "minBattle", "单敌最少时间（秒）", 100, "130-1101", 10);
+   element("small", "0 为关闭。重叠等待取最晚时间，预留至少 1 秒发送。普通模式沿用游戏节奏。", pace);
+-
+-  const retreat = stwGroup(root, "野外撤退");
+-  element("small", "普通和快速战斗在首动与野外抓宠前检查。任务战、专门抓宠任务、挑战和禁逃时不生效。组队撤退可能离队。", retreat);
+-  const lists = element("div", "", retreat, { class: "sa-stw-grid" });
+-  for (const [flag, key, title, id] of [
+-    ["lockEnabled", "lockNames", "锁定宠物", "189-1462"],
+-    ["fleeEnabled", "fleeNames", "指定逃跑", "189-1466"],
+-  ]) {
+-    const group = element("div", "", lists);
+-    const check = stwBox(group, title, !!rules[flag] && !!stwRoster(rules[key]).length, id);
+-    const label = title + "名单";
+-    const field = element("textarea", "", group, { rows: 3, "aria-label": label, placeholder: "每行一个完整名字" });
+-    field.value = stwRoster(rules[key]).join("\n");
+-    check.onchange = () => {
+-      if (!current() || root.hidden) return;
+-      if (!stwSetRoster(assist, flag, check.checked)) {
+-        check.checked = false;
+-        field.focus();
+-      }
+-    };
+-    field.onchange = () => {
+-      if (!current() || root.hidden) return;
+-      const names = [...new Set(field.value.split("\n").map(s => s.trim()).filter(Boolean))];
+-      if (!names.length) check.checked = false;
+-      rules[flag] = check.checked;
+-      set(key, names);
+-      field.value = names.join("\n");
+-    };
+-  }
+-  element("small", "先填写名单，再勾选。锁定名单中没有存活目标就撤退，本场找到过就算命中。指定逃跑每回合检查，遇到名单中的活敌就撤退。", retreat);
+-  toggle(retreat, "fleeUnmounted", "落马逃跑（开战时没骑也会撤退）", "189-1463");
+ 
+   const recovery = stwGroup(root, "战斗补给");
+   const items = element("div", "", recovery, { class: "sa-stw-grid" });
+@@ -455,7 +444,7 @@
+     .filter(i => i.slot >= 0 && i.slot < 9 && i.magic && i.magicField !== 2 &&
+       ["MAGIC_Recovery", "MAGIC_OtherRecovery"].includes(i.magicFunc)).sort((a,b)=>a.slot-b.slot);
+   const available = spirits();
+-  const options = [["", assist.settingsPage === "stw" ? "未指定" : "未指定，不施放"]];
++  const options = [["", "未指定"]];
+   const pinned = new Map();
+   for (const name of new Set(available.map(i=>i.magic))) {
+     const group = available.filter(i=>i.magic === name);
+@@ -479,7 +468,7 @@
+     const exact = pinned.get(spell.value);
+     const name = exact?.magic ?? spell.value;
+     if (name && !spirits().some(i => i.magic === name && (!exact || exact.slot === i.slot))) {
+-      note.textContent = "装备已变化，未保存。请重新打开规则页。";
++      note.textContent = "装备已变化，未保存。请重新打开人物设置。";
+       spell.value = rules.spiritSlot ? "@slot:" + (rules.spiritSlot-1) : rules.spirit;
+       return;
+     }
+@@ -531,23 +520,7 @@
+     };
+   }
+ 
+-  const attack = stwGroup(root, "普通攻击");
+-  const order = stwSelect(attack, "选敌顺序", rules.order,
+-    [["default", "先按名单，再按默认位置"], ["reverse", "位置从下往上"], ["high", "等级从高到低"], ["low", "等级从低到高"]], "189-1018");
+-  const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
+-    { rows: 3, "aria-label": "指定攻击名单" });
+-  names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
+-  element("small", "首行可填「位置从下往上」「等级从高到低」「等级从低到高」。普通名单未命中时按默认站位。", attack);
+-  order.onchange = () => set("order", order.value);
+-  names.onchange = () => {
+-    if (!current() || root.hidden) return;
+-    const list = [...new Set(names.value.split("\n").map(s => s.trim()).filter(Boolean))].slice(0, 20);
+-    if (list.length) order.value = rules.order = "default";
+-    delete rules.inactiveNames;
+-    set("names", list);
+-    names.value = rules.names.join("\n");
+-  };
+-  if (assist.settingsPage === "stw" && root.querySelector && assist.tactics) {
++  if (root.querySelector && assist.tactics) {
+     stwBattleSheet(root, rules, set, note);
+   }
+ }
+@@ -731,7 +704,7 @@
+   const spell = name === "first" || name === "then";
+   const heal = ["hpItem", "hpSpirit", "petHeal"].includes(name);
+   const modes = [["allies", "我方与队友"], ["slots", "选择固定位置"]];
+-  if (spell) modes.unshift(["inherit", "沿用人物出招页"], ["enemy", "敌人"]);
++  if (spell) modes.unshift(["inherit", "沿用动作目标"], ["enemy", "敌人"]);
+   const mode = stwSelect(editor, "对象范围", !saved ? "inherit" : spell && t.enemy ? "enemy"
+     : t.slots.length ? "slots" : "allies", modes, "151-1245");
+   const thresholds = element("div", "", editor, { class: "sa-stw-grid" });
+--- a/server/cmd/saserver/client_compat/stw_settings.test.mjs
++++ b/server/cmd/saserver/client_compat/stw_settings.test.mjs
+@@ -4,7 +4,7 @@
+ import { pathToFileURL } from "node:url";
+ 
+ const modules = process.env.STONEAGE_ASSIST_MODULES;
+-const { stwDefaults, renderStwSettings, stwSetHunt, stwSetRoster, stwAttackEnabled, stwChallenge } = await import(modules
++const { stwDefaults, renderStwSettings, renderStwRosters, stwTimedSettings, stwSetHunt, stwSetRoster, stwAttackEnabled, stwChallenge } = await import(modules
+   ? pathToFileURL(join(modules, "assist.js")) : "./stw_settings.js");
+ 
+ function setup(t) {
+@@ -54,6 +54,9 @@
+   const assist = { key: "甲", host: { details: () => details }, policy: { stw: rules },
+     settings: { open: true }, writes: 0, savePolicy() { this.writes++; } };
+   renderStwSettings(page, assist);
++  renderStwRosters(page, assist);
++  const session = assist.key;
++  stwTimedSettings(page, assist, () => assist.key === session && assist.settings.open);
+   const find = id => page.find(e => e["data-stw"] === id || e["aria-label"] === id);
+   const change = (id, v) => {
+     const el = find(id);
+@@ -161,13 +164,13 @@
+   assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [false, false, false]);
+   change("锁定宠物名单", "  甲\r\n乙\n\n甲 ");
+   change("指定逃跑名单", "丙");
+-  change("189-1462", true);
+-  change("189-1466", true);
+-  change("189-1463", true);
++  assert.ok(stwSetRoster(assist, "lockEnabled", true));
++  assert.ok(stwSetRoster(assist, "fleeEnabled", true));
++  assert.equal(find("189-1463"), undefined, "unmounted escape is only toggled in #189");
+   assert.deepEqual([rules.lockNames, rules.fleeNames, rules.names], [["甲", "乙"], ["丙"], []]);
+-  assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [true, true, true]);
++  assert.deepEqual([rules.lockEnabled, rules.fleeEnabled, rules.fleeUnmounted], [true, true, false]);
+   assert.equal(find("锁定宠物名单").value, "甲\n乙");
+-  change("189-1462", false);
++  assert.ok(stwSetRoster(assist, "lockEnabled", false));
+   assert.deepEqual(rules.lockNames, ["甲", "乙"]);
+   assist.key = "乙";
+   change("指定逃跑名单", "丁");
+@@ -192,8 +195,9 @@
+   for (const flag of ["lockEnabled", "fleeEnabled", "attackEnabled", "autoFlee"]) {
+     assert.equal(stwSetRoster(assist, flag, true), false);
+   }
+-  change("189-1462", true);
+-  assert.equal(find("189-1462").checked, false);
++  assert.equal(find("189-1462"), undefined);
++  assert.equal(find("189-1466"), undefined);
++  assert.equal(rules.lockEnabled, false);
+   change("锁定宠物名单", "甲");
+   assert.equal(stwSetRoster(assist, "lockEnabled", true), true);
+   assert.equal(rules.lockEnabled, true);
+@@ -225,21 +229,19 @@
+     assert.equal(stwChallenge({...a,[k]:{state:"paused"}}, m), false);
+ });
+ 
+-test("STW #1016 stop clears legacy capture and release permission, resuming only restores capture", t => {
++test("STW #1016 never touches legacy capture or meat, switching drops release permission", t => {
+   const { assist, find, change } = setup(t);
+-  let old = {capture:true, meat:true};
+-  assist.host.loadTactics = () => old;
+-  assist.host.saveTactics = v => old = v;
++  assist.host.loadTactics = () => assert.fail("must not read the old AI record");
++  assist.host.saveTactics = () => assert.fail("must not write the old AI record");
+   assert.equal(stwSetHunt(assist, true), false);
+   change("抓宠名单", "甲");
+   find("189-1016").onclick();
+-  assert.deepEqual(old, {capture:false, meat:true});
++  assert.equal(assist.stwHunt.names[0], "甲");
+   const active = assist.stwHunt;
+   const s = assist.careSession = {enabled:{release:true, stack:true}, hunt:active, catches:new Map([[0,"serial"]])};
+-  old.capture = true;
+   assert.ok(stwSetHunt(assist, false));
+   assert.equal(assist.stwHunt, null);
+-  assert.equal(old.capture, false);
++  assert.equal(assist.stwHuntDraft.names[0], "甲");
+   assert.equal(s.catches.size, 0);
+   assert.ok(stwSetHunt(assist, true));
+   assert.deepEqual(assist.stwHunt, active);
+@@ -250,18 +252,16 @@
+   assert.equal(stwSetHunt(assist, true), false);
+ });
+ 
+-test("STW profession overrides and delays keep independent fields, hunting has session-only consent", t => {
++test("STW #130 seconds preserve stored delay units and hunting has session-only consent", t => {
+   const { assist, change, find, rules } = setup(t);
+   assert.equal(find("stw-enabled"), undefined);
+   change("130-1569", 30);
+-  change("130-1098", 10);
+-  change("130-1064", 120);
+-  change("130-1101", 200);
+-  change("stw-firstProfession", "skill");
+-  change("首次职业技能", "  火焰 ");
+-  change("stw-thenProfession", "escape");
++  change("130-1098", 1);
++  change("130-1064", 1.2);
++  change("130-1101", 20);
++  assert.equal(find("stw-firstProfession"), undefined, "no second profession override editor");
+   assert.deepEqual([rules.bloodMP, rules.firstDelay, rules.attackDelay, rules.minBattle], [30, 10, 120, 0]);
+-  assert.deepEqual([rules.firstProfession, rules.thenProfession], ["火焰", "#escape"]);
++  assert.deepEqual([rules.firstProfession, rules.thenProfession], ["", ""]);
+   change("抓宠名单", "甲\n  乙\n甲");
+   find("189-1016").onclick();
+   assert.deepEqual(assist.stwHunt.names, ["甲","乙"]);
+@@ -384,7 +384,7 @@
+   assert.equal(find("133-release").disabled,false);
+ });
+ 
+-test("STW #130 shows seconds and round-trips the original delay units across both editors", t => {
++test("STW #130 keeps seconds on reopen and stores the original delay units", t => {
+   const { page, assist, rules, find, change } = setup(t);
+   Object.assign(rules, {firstDelay:10, attackDelay:125, minBattle:0});
+   assist.settingsPage = "stw";
+@@ -400,10 +400,10 @@
+   change("130-1064",10.01);
+   assert.equal(find("130-1098").value, "1.2");
+   assert.equal(find("130-1064").value, "0.29");
+-  assist.settingsPage = "detail";
+   renderStwSettings(page, assist);
+-  assert.equal(find("130-1098").value, "12");
+-  assert.equal(find("130-1064").value, "29");
++  assert.equal(find("130-1098").value, "1.2");
++  assert.equal(find("130-1064").value, "0.29");
++  assert.deepEqual([rules.firstDelay, rules.attackDelay], [12,29]);
+   change("130-1101",0);
+   assert.equal(rules.minBattle,0);
+ });
+--- a/server/cmd/saserver/client_compat/stw_profiles.js
++++ b/server/cmd/saserver/client_compat/stw_profiles.js
+@@ -1,6 +1,23 @@
+ // #2540. A saved plan contains the STW panel plus the four fixed actions.
+ // It never carries permissions, capture requests, auto-drop, chat or route data.
+ const stwActionKeys = ["first", "then", "petFirst", "petThen"];
++// Import only the four actions, never the legacy auto/capture/escape/item switches.
++export function stwActionsOnly(source, rules) {
++  return Object.fromEntries(stwActionKeys.map(key => {
++    const a = source?.[key], pet = key.startsWith("pet");
++    const kind = a?.kind;
++    const allowed = pet ? ["auto","attack","guard","skill"] : ["auto","attack","guard","magic"];
++    const target = a?.target ?? "auto";
++    const name = typeof a?.name === "string" ? a.name : "";
++    if ((!pet && rules?.[key + "Profession"]) || !allowed.includes(kind) ||
++        !["auto","self","pet","owner","enemy","allies","enemies","all"].includes(target) ||
++        (["skill","magic"].includes(kind) && !name.trim())) {
++      return [key, {kind:"auto", name:"", target:"auto"}];
++    }
++    return [key, {kind, name, target}];
++  }));
++}
++
+ // A stale or partially written browser entry must not stop autoCommand.
+ function stwValidRules(r) {
+   if (!r || typeof r.enabled !== "boolean" || !Array.isArray(r.names)) return false;
+@@ -31,8 +48,7 @@
+ }
+ 
+ function stwPlan(assist) {
+-  const raw = assist.host.loadTactics();
+-  const actions = Object.fromEntries(stwActionKeys.map(k => [k, raw[k]]));
++  const actions = stwActionsOnly(assist.policy.stwActions, assist.policy.stw);
+   return structuredClone({ rules: assist.policy.stw ?? stwDefaults(), actions });
+ }
+ 
+@@ -43,11 +59,13 @@
+     plan.field && "任务战外线 · 人物 " + plan.field.healHP + "% · 战宠 " + plan.field.petHP + "% · 骑宠 " + plan.field.rideHP + "% · 补气 " + plan.field.stwMP + " · 保留 " + plan.field.keepMP + "%",
+     r.bloodMP > 0 && "低气时嗜血回气，会消耗体力",
+     r.reserveMP && "按出招耗气补气",
+-    ...[r.firstProfession, r.thenProfession].filter(Boolean).map(v => v === "#escape" ? "尝试逃跑" : "职业技能 " + v),
+     r.lockEnabled === true && stwRoster(r.lockNames).length > 0 && "未遇锁定目标就撤退（" + r.lockNames.join("、") + "）",
+     r.fleeEnabled === true && stwRoster(r.fleeNames).length > 0 && "遇敌撤退（" + r.fleeNames.join("、") + "）",
+     r.fleeUnmounted === true && "未乘骑就撤退",
+-    "人物 " + [plan.actions.first, plan.actions.then].map(label).join(" / "),
++    "人物 " + ["first", "then"].map(key => {
++      const override = r[key + "Profession"];
++      return override === "#escape" ? "尝试逃跑" : override ? "职业技能 " + override : label(plan.actions[key]);
++    }).join(" / "),
+     "战宠 " + [plan.actions.petFirst, plan.actions.petThen].map(label).join(" / "),
+     r.mpItem ? "用药补气 < " + r.mp : "不用补气药",
+     r.hpItem ? "用药补血 < " + r.targets.hpItem.hp + "% / " + r.targets.hpItem.petHP + "%" : "不用补血药",
+@@ -145,8 +163,7 @@
+     const { rules, actions } = structuredClone(plan);
+     assist.bypassStwPlan();
+     assist.policy.stw = { ...rules, enabled:true };
+-    assist.tactics = { ...assist.host.loadTactics(), ...Object.fromEntries(stwActionKeys.map(k => [k, actions[k]])) };
+-    assist.host.saveTactics(assist.tactics);
++    assist.tactics = assist.policy.stwActions = stwActionsOnly(actions, rules);
+     assist.savePolicy();
+     show();
+     scene();
+--- a/server/cmd/saserver/client_compat/assist.css
++++ b/server/cmd/saserver/client_compat/assist.css
+@@ -421,7 +421,6 @@
+   transform:translateY(-1px);
+ }
+ .sa-assist-settings .sa-assist-tabs select { margin-left:auto; }
+-.sa-assist-settings .sa-assist-page[aria-label="显示"] { min-height: 44px; }
+ 
+ .sa-game-guide { min-width: 0; overflow-wrap: anywhere; }
+ .sa-game-guide summary { cursor: pointer; color: var(--assist-ink); }
+@@ -900,44 +899,41 @@
+ 
+ }
+ 
+-/* Stay above the native credential, character and confirmation targets. */
++/* Keep the login choice outside both canvases. Use the existing letterbox
++   first, reserving only the missing headroom on short screens. */
++body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
++.sa-assist-stage:has(> .sa-stw-login:not([hidden])) {
++  --login-space:calc(52px + env(safe-area-inset-top, 0px));
++  width:min(100vw, (100dvh - var(--login-space)) * 4 / 3);
++  margin-top:clamp(0px, 2 * var(--login-space) + 75vw - 100dvh, var(--login-space));
++}
+ .sa-stw-login {
+-  position: absolute;
+-  z-index: 5;
+-  left: 50%;
+-  top: min(2%, 10px);
+-  transform: translateX(-50%);
+-  width: min(376px, 94%);
+-  box-sizing: border-box;
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  gap: 8px;
+-  padding: 8px 10px;
+-  border: 2px outset #f7f5ee;
+-  background: #d4d0c8;
+-  color: #141414;
+-  font: 14px/1.35 SimSun, "Songti SC", serif;
+-  box-shadow: 2px 3px 0 #0008;
++  position:absolute;
++  bottom:calc(100% + 4px);
++  left:50%;
++  transform:translateX(-50%);
++  display:flex;
++  align-items:center;
++  gap:8px;
++  white-space:nowrap;
++  color:#e8e8ea;
++  font:13px/1.2 "Stoneage Song UI", SimSun, serif;
+ }
+ .sa-stw-login[hidden], .sa-stw-login button[hidden] { display:none; }
+-.sa-stw-login strong { display:block; color:#000080; font-size:16px; }
+-.sa-stw-login span { font-size:13px; }
+ .sa-stw-login button {
+-  flex:none;
+   min-height:44px;
+-  padding: 4px 14px;
+-  background:linear-gradient(100deg,#000080,#1084d0);
+-  color:white;
+-  border:2px outset #fff;
+-  font:bold 16px/1.25 system-ui,sans-serif;
++  padding:0 10px;
++  border:0;
++  background:linear-gradient(#d4d0c8,#d4d0c8) center / 100% 28px no-repeat;
++  color:#000080;
++  font:inherit;
+   cursor:pointer;
+ }
+-.sa-stw-login button:active { border-style:inset; }
+-@media (max-width:360px), (max-height:360px) {
+-  .sa-stw-login { padding:3px 6px; top:1px; }
+-  .sa-stw-login button { padding: 2px 8px; }
+-}
++.sa-stw-login button:active { color:black; }
++.stw-sheet .stw-action-target input { min-width:0; width:100%; box-sizing:border-box; }
++.sa-assist-settings .stw-rosters { grid-column:1/-1; min-width:0; }
++.sa-assist-settings .stw-rosters textarea { display:block; box-sizing:border-box; width:100%; }
++.sa-assist-settings .stw-rosters label { display:block; min-width:0; }
+ .sa-assist-settings .sa-stw-field-tools { grid-column:1/-1; min-width:0; }
+ .sa-assist-settings .sa-stw-field-tools select { min-width:0; max-width:65%; }
+ .sa-assist-settings .sa-stw-field-tools :is(small,output) { display:block; }
+--- a/server/cmd/saserver/client_compat/stw_info.md
++++ b/server/cmd/saserver/client_compat/stw_info.md
+@@ -12,7 +12,8 @@
+ 静态对照所有者提供的 STW 1.13 窗口资源、菜单和创建函数。坐标为原对话框单位。
+ 
+ - 主窗 102 是 200 × 319，左右容器各占 100。菜单「显示模式 F3」有两条路径，416E30 展开至 306 像素宽，417130 收为 156 像素宽并增高 20 像素。41735A 选择主控，41708A 选择地图。网页保留与游戏等高的缩放，额外一排导航从内容区取高。主动切换回主控或地图加主控。旋转设备按可用空间自动调整，保留正在浏览的页。
+-- 战斗设置 129 是 426 × 144。42AFF8 依次插入人物设置、其他设置、捕捉宠物设置、一般设置、说话设置，42AD10 分别创建 130、131、133、135、153。人物两排，战宠左右并列。普通行动或目标选择时复核当前角色和可用技能。确定与取消属于 151 选择对象，只有确定才提交那一组对象。网页扩展留在「更多」。
++- 战斗设置 129 是 426 × 144。42AFF8 依次插入人物设置、其他设置、捕捉宠物设置、一般设置、说话设置，42AD10 分别创建 130、131、133、135、153。人物两排，战宠左右并列。普通行动或目标选择时复核当前角色和可用技能。确定与取消属于 151 选择对象，只有确定才提交那一组对象。人物与战宠只在 130 编辑。职业技能和野外撤退与普通动作共用选择框。改回普通动作会清掉对应回合的特殊指令。109 的三份名单可在一般设置中编辑，主控缺少名单时直达对应输入框。战外用药限制在其他设置中保留，战斗内补给仍使用人物设置的对象和血线。战报开关沿用副控。
++- 登录选择放在画布外的黑边，默认开启，确认关闭或人物登场后收起。退回选角不再显示已锁定的选择，刷新页面重新选择。
+ - 资料显示 136 是 426 × 143。423F36 起插入十页。139 人物和五宠列宽比为 80 比 68，141 上方与下方队员错开 12 单位。网页保留非模态查看。宠物成长读现有客户端数据，缺值显示横线。邮件页共用现有名片、道具身份和授权检查。自动寄气仅列可寄气瓶，编辑回信模板不会开启自动发送。
+ - 「任务设置」是网页扩展。现成任务、带路、攻略和前置条件共用原目录和提交入口。主窗显示所选任务与执行进度，关闭浮窗取消待检查请求并归还控件，已启动任务仍靠暂停和停止按钮控制。
+ 
+--- a/server/cmd/saserver/client_assist.go
++++ b/server/cmd/saserver/client_assist.go
+@@ -72,7 +72,7 @@
+ 
+ const params = new URLSearchParams(location.search);`,
+ 		`{ FONT_PAL, Menus, saveSettings, settings }`, `{ FONT_PAL, Menus, getBattleMode, setBattleMode, saveSettings, settings }`,
+-		`{ loadAi } from "./ai.js`, `{ defaultAi, loadAi, saveAi, TARGET_LABEL } from "./ai.js`,
++		`{ loadAi } from "./ai.js`, `{ loadAi, TARGET_LABEL } from "./ai.js`,
+ 		`let screen         = { frame() {} };`, `let screen         = { frame() {} };
+ let assistFlagsReady = false;
+ const assistFlagBits = { party: ETC.PARTY, duel: ETC.DUEL, trade: ETC.TRADE, card: ETC.CARD };
+@@ -88,7 +88,12 @@
+   applyCursor();
+   audio.apply();
+ }
+-const assistChoices = new AiWindow({ inv: () => inventory.items });
++const assistChoices = {
++  host: { inv: () => inventory.items },
++  choices: AiWindow.prototype.choices,
++  actionName: AiWindow.prototype.actionName,
++  targetsFor: AiWindow.prototype.targetsFor,
++};
+ const activePetSkills = () => pets?.pets?.find((p) => p.slot === pets.battle)?.skills ?? [];
+ let clearedThrough = null;
+ const assist = new FieldAssist(canvas.parentElement, {
+@@ -175,9 +180,7 @@
+     }
+     return "";
+   },
+-  loadTactics: () => loadAi(selfStatus?.name ?? ""),
+-  saveTactics: (tactics) => saveAi(selfStatus?.name ?? "", tactics),
+-  defaultTactics: defaultAi,
++  loadTactics: name => loadAi(name), // one-time migration only
+   actionChoices: (pet) => assistChoices.choices(pet, activePetSkills()).map((action) => ({
+     ...action, label: assistChoices.actionName(action, pet, activePetSkills()),
+   })),
+@@ -327,7 +330,7 @@
+ 		`      const quick = settings.quickBattle && !m.watch && !m.pvp;`, `      if (field?.self && selfStatus) assist.enterWorld(selfStatus.name);
+       const quick = assist.powered && settings.quickBattle && !m.watch && !m.pvp;
+       assist.battleStarted(m, quick);`,
+-		`        auto: () => settings.autoBattle || quick,`, `        auto: () => assist.powered && (settings.autoBattle || quick ||
++		`        auto: () => settings.autoBattle || quick,`, `        auto: () => assist.powered && !m.watch && !m.pvp && (settings.autoBattle || quick ||
+           (getBattleMode() === "quick" && !m.watch && !m.pvp) ||
+           (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
+           assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture),
+@@ -352,6 +355,7 @@
+           app.net?.send({ t: "BattleCommand", kind: "item", target, item, timedGuard: timed.guard });
+           assist.sentTimedItem(timed);
+         },`,
++		`        aiSettings: () => loadAi(selfStatus?.name ?? ""),`, `        aiSettings: () => assist.policy.stwActions,`,
+ 		`        pets: () => pets,`, `        tacticFallback: (reasons) => assist.reportTacticFallback(reasons),
+         quickAction: (turn, event, fighters, target) => assist.reportBattleAction(turn, event, fighters, target),
+         quickRoster: (fighters) => assist.reportBattleRoster(fighters),
+@@ -378,17 +382,19 @@
+       if (!battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me, m.self);
+       battle?.onTurn(m);
+     });`,
+-		`      const s = field?.self;
+-      this.enc = on && s`, `      if (on && !assist.powered) return;
+-      if (on && assist.run) assist.finish("已切换到原有遇敌模式");
++		`    autoEncount: () => this.enc !== null,
++    setAutoEncount: (on) => {
+       const s = field?.self;
+-      this.enc = on && s`,
+-		`    this.encountFrame(f, now);`, `    if (this.enc && (!assist.powered || assist.stwWatch?.blocked)) {
+-      if (f.target && f.target === this.enc.target) { f.target = null; f.path = []; f.pathGoal = ""; }
+-      this.enc = null;
+-    }
+-    if (assist.powered && !assist.run && !assist.serverTask) this.encountFrame(f, now);
+-    assist.nativeHunt(!!this.enc);`,
++      this.enc = on && s && field ? { floor: field.floor, x: s.x, y: s.y, dir: (s.dir + 4) & 7, target: null } : null;
++      chat(this.enc ? "开始自动遇敌！" : "停止自动遇敌！", FONT.RED);
++    },`, `    autoEncount: () => assist.powered && assist.run?.mode === "train" && !assist.run.paused,
++    setAutoEncount: (on) => {
++      if (on && !assist.powered) return;
++      if (!assist.powered || assist.serverTask || assist.run && assist.run.mode !== "train") return;
++      if (on && !assist.run) assist.chooseEncounter(2);
++      if (!on && assist.run) assist.chooseEncounter(0);
++    },`,
++		`    this.encountFrame(f, now);`, `    // Encounter movement is owned by STW #189.`,
+ 		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
+ 		`f.wantDir = this.input || battle ? -1 : keyDir();`, `const protectPoint = assist.protectsPoint();
+     f.wantDir = this.input || battle || protectPoint ? -1 : keyDir();`,
+@@ -455,8 +461,11 @@
+ 
+   applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
+ 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
+-		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.(), saved = this.host.aiSettings(), freePetSlots = 5 - this.petCount();
+-    const s = !this.pvp && assist?.stwActions ? { ...saved, ...assist.stwActions } : saved, capturePlace`,
++		`    const s = this.host.aiSettings(), capturePlace`, `    const assist = this.host.assistOptions?.();
++    // Never hand a missing policy, duel or spectator to the old AI.
++    if (this.pvp || this.watch || !assist?.stw) return;
++    const freePetSlots = 5 - this.petCount();
++    const s = assist.stwActions ?? this.host.aiSettings(), capturePlace`,
+ 		`if (kind === "escape") { this.sendPet(-1, -1); return; }`, `if (kind === "escape" || kind === "pet") { this.sendPet(-1, -1); return; }`,
+ 		`submitPet(slot        ) {`, `submitPet(slot, swap) {`,
+ 		`    this.host.send("pet", -1, slot);`, `    if (swap) this.host.swapOnce(swap);
+--- a/server/cmd/saserver/client_stw_host_test.go
++++ b/server/cmd/saserver/client_stw_host_test.go
+@@ -46,10 +46,20 @@
+ 			fragment("auto: () => assist.powered", "assistOptions:") + "\n};"
+ 		for _, enabled := range []string{"false", "true"} {
+ 			check := "const settings = {quickBattle:true,autoBattle:true}, m = {}, assist = {powered:" + enabled + "};\n" +
+-				battleGate + "\nif (quick !== assist.powered || host.auto() !== assist.powered) throw Error('STW gate');"
++				battleGate + "\nif (quick !== assist.powered || host.auto() !== assist.powered) throw Error('STW gate');" +
++				"\nm.pvp = true; if (host.auto()) throw Error('duel used legacy AI');" +
++				"\nm.pvp = false; m.watch = true; if (host.auto()) throw Error('spectator commanded');"
+ 			if out, err := exec.Command(node, "-e", check).CombinedOutput(); err != nil {
+ 				t.Fatalf("STW battle gate: %v\n%s", err, out)
+ 			}
++		}
++		if strings.Contains(src, "this.encountFrame(f, now);") || !strings.Contains(src, "assist.chooseEncounter(2)") {
++			t.Fatal("encounter movement must use the STW controls")
++		}
++		if strings.Contains(src, "aiSettings: () => loadAi(") || strings.Contains(src, "saveAi(") ||
++			!strings.Contains(src, "aiSettings: () => assist.policy.stwActions,") ||
++			!strings.Contains(battle.Body.String(), "if (this.pvp || this.watch || !assist?.stw) return;") {
++			t.Fatal("battle must use STW actions only, without legacy preferences")
+ 		}
+ 		mainJS := src
+ 		grid := httptest.NewRecorder()
+@@ -298,6 +308,16 @@
+ 			strings.Count(src, "if (!this.host.stwPowered()) return;") != 2 {
+ 			t.Fatal("missing STW lock on menu or shortcuts")
+ 		}
++		for _, old := range []string{"new AiWindow(", "this.ai.", "this.menus.ai."} {
++			if strings.Contains(src, old) || strings.Contains(mainJS, old) {
++				t.Fatalf("legacy editor still mounted or handling input: %s", old)
++			}
++		}
++		for _, method := range []string{"choices", "actionName", "targetsFor"} {
++			if !strings.Contains(mainJS, "AiWindow.prototype."+method) {
++				t.Fatalf("missing client action metadata helper %s", method)
++			}
++		}
+ 		modes := fragment("if (settings.quickBattle && settings.autoBattle)", "export function saveSettings()")
+ 		check := `
+ const assert = require("node:assert/strict");
+--- a/server/cmd/saserver/client_compat/stw_profiles.test.mjs
++++ b/server/cmd/saserver/client_compat/stw_profiles.test.mjs
+@@ -31,6 +31,7 @@
+   const guard = { kind: "guard", target: "auto", name: "" };
+   let tactics = { first: guard, then: guard, petFirst: guard, petThen: guard, meat: true, capture: true };
+   const a = new FieldAssist(null, { loadTactics: () => structuredClone(tactics), saveTactics: v => { tactics = v; } });
++  storage.setItem("sa.ai.甲", JSON.stringify({v:2, ...tactics}));
+   a.character("甲");
+   a.settings = { open: true, close() { this.open = false; } };
+   a.catalogID = "quest:a";
+@@ -78,8 +79,9 @@
+   old.onclick();
+   assert.equal(a.policy.stw.mp, 20);
+   assert.equal(a.policy.stwAdviceMode, "A");
+-  assert.equal(a.tactics.meat, false);
+-  assert.equal(a.tactics.capture, false);
++  assert.deepEqual(Object.keys(a.tactics), ["first","then","petFirst","petThen"]);
++  assert.equal(a.tactics.meat, undefined);
++  assert.equal(a.tactics.capture, undefined);
+   page.get("保存当前出招和 STW 规则").onclick();
+   assert.deepEqual(a.policy.stwPlans[0].tasks, []);
+   a.character("乙");
+@@ -155,6 +157,36 @@
+   assert.equal(a.stwScene,null);
+ });
+ 
++test("only four actions migrate and an edited old record cannot regain control", t => {
++  const {a} = setup(t);
++  const old = {v:2, capture:true, escape:true, meat:true, healAt:35,
++    first:{kind:"guard",name:"",target:"auto"}, petFirst:{kind:"attack",name:"",target:"auto"}};
++  localStorage.setItem("sa.ai.丙", JSON.stringify(old));
++  let reads = 0;
++  a.host.loadTactics = name => {
++    reads++;
++    assert.equal(name,"丙");
++    return structuredClone(old);
++  };
++  a.character("丙");
++  const record = JSON.parse(localStorage.getItem("sa.assist.丙.policy"));
++  assert.deepEqual(Object.keys(record.stwActions), ["first","then","petFirst","petThen"]);
++  assert.equal(record.stwActions.first.kind,"guard");
++  assert.equal(record.stwActions.petFirst.kind,"attack");
++  assert.equal(record.stw.targets.hpItem.hp,35);
++  assert.equal(a.policy.autoFlee,false);
++  assert.equal(a.stwHunt,null);
++  assert.deepEqual(JSON.parse(localStorage.getItem("sa.ai.丙")),old);
++  a.character("丁");
++  old.first.kind = "attack";
++  old.healAt = 90;
++  localStorage.setItem("sa.ai.丙",JSON.stringify(old));
++  a.character("丙");
++  assert.equal(reads,1);
++  assert.equal(a.policy.stwActions.first.kind,"guard");
++  assert.equal(a.policy.stw.targets.hpItem.hp,35);
++});
++
+ test("new STW profiles keep separate medicine and spirit lines despite the legacy fallback", t => {
+   const { a } = setup(t);
+   a.host.loadTactics = () => ({healAt:30});
+@@ -170,6 +202,12 @@
+   assert.equal(localStorage.getItem("sa.assist.新.policy"),null);
+   r.firstDelay = r.bloodMP = 0;
+   a.savePolicy();
++  for (const [i,legacy] of ['{"v":2,"capture":true}', '{"v":2,"healAt":101}', '{"v":2,"healAt":null}', '{'].entries()) {
++    localStorage.setItem("sa.ai.残缺"+i,legacy);
++    a.character("残缺"+i);
++    assert.deepEqual(lines(),[60,70,50,50,50,50]);
++    a.character("新");
++  }
+   localStorage.setItem("sa.ai.旧",JSON.stringify({v:2,healAt:30}));
+   a.character("旧");
+   assert.deepEqual(lines(),[30,30,30,30,50,50]);
+--- a/server/cmd/saserver/client_compat/stw_team.js
++++ b/server/cmd/saserver/client_compat/stw_team.js
+@@ -19,7 +19,7 @@
+   const paused = stwSupplyPause(a, type);
+   const s = a.host.state?.(), f = s?.field, me = f?.self;
+   return !!a.key && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
+-    !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask && !a.nativePatrol &&
++    !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask &&
+     !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser && !a.careSession?.pending &&
+     !a.guard && !a.selectingPoint && (paused || !a.stwWatch?.blocked) && a.host.teamReady?.();
+ }
+@@ -109,7 +109,7 @@
+   const state = a.host.state(), {members, flagged} = stwTeamParty(a);
+   const peer = members[p.slot];
+   if (a.powered === false || a.key !== s.key || !a.key || a.run !== p.run || a.run?.mode !== "train" ||
+-      a.serverTask || a.nativePatrol || p.map !== a.mapSequence || state.field?.self !== p.self ||
++      a.serverTask || p.map !== a.mapSequence || state.field?.self !== p.self ||
+       members[0]?.id !== p.self.id || peer?.id !== p.id || peer.name !== p.name ||
+       flagged.some(x=>x.id === p.id)) {
+     stwEndControl(s);
+@@ -219,7 +219,7 @@
+   if (!s || s.key !== a.key) return false;
+   if (s.control) stwControlReady(a,s);
+   const p = s.permit;
+-  if (p && (now >= p.until || a.serverTask || a.nativePatrol ||
++  if (p && (now >= p.until || a.serverTask ||
+       (a.run || a.stwWatch?.blocked) && !stwSupplyPause(a, p.type) || p.run !== a.run ||
+       p.type === "parcel" && (a.host.state()?.battle || p.battleAt !== a.stwBattleAt || p.map !== a.mapSequence) ||
+       p.self !== a.host.state()?.field?.self || p.card && !stwTeamCard(a, p.card))) {
+@@ -321,7 +321,7 @@
+     const {members,flagged} = stwTeamParty(a);
+     if (!peer || !(self?.id > 0) || members[0]?.id !== self.id || members[peer.slot]?.id !== peer.id ||
+         members[peer.slot]?.name !== peer.name || flagged.some(x=>x.id===peer.id) || s.permit ||
+-        a.run?.mode !== "train" || a.run.paused || a.serverTask || a.nativePatrol) {
++        a.run?.mode !== "train" || a.run.paused || a.serverTask) {
+       control.checked = false;
+       return tell("请在队长练级期间选择当前队内允许的成员。");
+     }
+--- a/server/cmd/saserver/client_compat/stw_watch.js
++++ b/server/cmd/saserver/client_compat/stw_watch.js
+@@ -148,7 +148,7 @@
+     return false;
+   }
+   const run = a.run, task = a.serverTask;
+-  const owner = run || task?.id || (a.nativePatrol ? "patrol" : "");
++  const owner = run || task?.id || "";
+   let s = a.stwWatch;
+   if (!s || s.owner !== owner || s.key !== a.key) {
+     s = a.stwWatch = { owner, key: a.key, started: now, next: 0 };
+--- a/server/cmd/saserver/client_compat.go
++++ b/server/cmd/saserver/client_compat.go
+@@ -392,6 +392,11 @@
+     setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
+ 		`settings.quickBattle = !settings.quickBattle;`, `if (!this.host.stwPowered()) return;
+     setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
++	// The legacy editor also registered frame, modal and Escape handlers.
++	// Retire them together only on a client with the STW host installed.
++	if bytes.Contains(main, []byte("import { FieldAssist }")) && bytes.Contains(menus, []byte("this.host.assistSettings();")) {
++		main, menus = retireClientAIEditor(main, menus)
++	}
+ 	// Patch v0.2.3 only. New builds already contain the panel.
+ 	if !bytes.Contains(menus, []byte(`"st-material"`)) {
+ 		if patched := replaceClientScript(menus, `      const dx = wx + 276, dy = wy, th = Math.ceil((st.detail.length * 21 + 50) / 48);
+@@ -532,6 +537,28 @@
+ 	})
+ }
+ 
++func retireClientAIEditor(main, menus []byte) ([]byte, []byte) {
++	start := []byte("    this.ai = new AiWindow({")
++	_, rest, ok := bytes.Cut(menus, start)
++	if !ok {
++		return main, menus
++	}
++	body, _, ok := bytes.Cut(rest, []byte("\n    });"))
++	if !ok || !bytes.Contains(body, []byte("host.setAutoEncount(on)")) {
++		return main, menus
++	}
++	newMenus := replaceClientScript(menus,
++		string(start)+string(body)+"\n    });", "",
++		" || this.ai.open || ", " || ",
++		", this.ai.open, ", ", ",
++		"    this.ai.frame(this.rects, false);", "")
++	newMain := replaceClientScript(main, "else if (this.menus.ai.open) this.menus.ai.close(); ", "")
++	if newMenus == nil || newMain == nil {
++		return main, menus
++	}
++	return newMain, newMenus
++}
++
+ func patchClientScript(client fs.FS, name string, changes ...string) []byte {
+ 	src, err := fs.ReadFile(client, name)
+ 	if err != nil {
