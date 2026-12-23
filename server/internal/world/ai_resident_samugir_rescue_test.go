@@ -32,12 +32,20 @@ func samugirRescueResident(t *testing.T, w *World, full bool) (*entity, *time.Ti
 	}
 	r := e.aiActor.resident
 	r.circuit = &samugirCircuit
+	// A veteran task-oriented resident with prior training earnings.
+	r.disposition = residentDisposition{Style: "做任务", Risk: 0, Personality: residentPersonality{MBTI: "ISTJ"}}
+	r.training.points = 100
 	r.ledger.GiftStage = nil
 	r.nextGearSupply = now.Add(time.Hour)
 	e.inv = &inventory{}
 	w.addItem(e.inv, w.newItem(w.game.Items[2414]))
 	for range 4 {
 		w.addItem(e.inv, w.newItem(w.game.Items[1612]))
+	}
+	for i := len(e.inv) - w.freeBagSlots(e); i < len(e.inv)-1; i++ {
+		reward := w.newItem(w.game.Items[2414])
+		reward.QuestReward = true
+		e.inv[i] = reward
 	}
 	e.setEventNow(2)
 	e.setEventDone(4)
@@ -98,7 +106,8 @@ func TestSamugirRescueReselection(t *testing.T) {
 				}
 				before := samugirEntryBid(w, e)
 				if before.Goal != "quest" {
-					t.Errorf("first discovery unavailable: %+v", before)
+
+					t.Errorf("first discovery unavailable")
 					return
 				}
 				bag, party, gold := *e.inv, e.pets.Pets, e.char.Gold
@@ -134,15 +143,15 @@ func TestSamugirRescueReselection(t *testing.T) {
 }
 
 // Restore capacity through the native clerk after the only spare stops
-// being reserved for auto-switch. No changes to the world clock or scores
-// after departure. A strong control keeps the summit fight deterministic.
+// being reserved for auto-switch. Use a deliberately overpowered escort control
+// so the summit fight does not need to spend the four protected rations.
 func TestSamugirRescueRestored(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now := samugirRescueResident(t, w, false)
 		r := e.aiActor.resident
 		w.residentPace.hostLimit = ResidentMaxIdleSpeed
-		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 950, 500, 400
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 5000, 5000, 5000, 5000
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		original, bag, roster := e.char.Gold, *e.inv, e.pets.Pets
 		if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
@@ -173,6 +182,7 @@ func TestSamugirRescueRestored(t *testing.T) {
 			return
 		}
 		w.placeOnFloor(e, 1006, 15, 22, 0)
+
 		if samugirEntryBid(w, e).Goal != "quest" {
 			t.Error("reselection did not recover")
 			return
@@ -186,6 +196,7 @@ func TestSamugirRescueRestored(t *testing.T) {
 		for now.Sub(start) < 3*time.Minute && !e.eventDone(63) {
 			*now = now.Add(residentPulse)
 			floor := e.floor
+
 			w.stepAIActors(*now, true, true, false)
 			if floor == 1000 && e.floor == 500 {
 				entries++
@@ -210,14 +221,14 @@ func TestSamugirRescueRestored(t *testing.T) {
 				t.Error("lost protected pet")
 			}
 		}
-		if !slices.Contains(e.pets.Pool, roster[4]) || e.char.Gold != original-fee || *e.inv != bag {
-			t.Error("unexpected fee, consumption or asset change")
+		if !slices.Contains(e.pets.Pool, roster[4]) || e.char.Gold != original-fee || *e.inv != bag || w.countItem(e, 1612) != 4 {
+			t.Errorf("unexpected fee, consumption or asset change stored=%v fee=%d food=%d", slices.Contains(e.pets.Pool, roster[4]), fee, w.countItem(e, 1612))
 		}
 	})
 }
 
 func TestSamugirRescueIndependentTrip(t *testing.T) {
-	for _, scenario := range []string{"battle-xp", "pet-xp", "training", "expired-training", "danger", "other-task", "cancelled", "expired", "native-gate"} {
+	for _, scenario := range []string{"battle-xp", "pet-xp", "training", "expired-training", "danger", "other-task", "completed", "cancelled", "expired", "native-gate"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -258,6 +269,12 @@ func TestSamugirRescueIndependentTrip(t *testing.T) {
 						want = false
 					}
 					r.training.known = map[int]residentTrainingSample{1: s}
+				case "completed":
+					e.clearEventNow(63)
+					e.setEventDone(63)
+					for _, ev := range []int{55, 56, 57, 58, 64} {
+						e.setEventDone(ev)
+					}
 				case "other-task":
 					e.clearEventNow(63)
 					e.setEventDone(63)
@@ -269,7 +286,13 @@ func TestSamugirRescueIndependentTrip(t *testing.T) {
 				case "native-gate":
 					want = false
 				}
-				if got := samugirEntryBid(w, e).Goal == "quest"; got != want {
+				if scenario == "other-task" {
+					if b := w.rankResidentActions(e, w.residentDecisionState(e))[0]; b.Quest != heroWaterStonePlan {
+
+						t.Error("independent water stone bid displaced")
+					}
+				} else if got := samugirEntryBid(w, e).Goal == "quest"; got != want {
+
 					t.Errorf("ranked=%v want=%v", got, want)
 				}
 				// An independent route can use the native gate even when the
