@@ -79,6 +79,7 @@ type entity struct {
 	char                 store.Character
 	visible              map[int]bool   // 玩家当前能看到的实体
 	landingViews         map[int][2]int // Last view sent per destination for this connection.
+	moveEpoch            int            // 本次 EnterFloor 的移动编号，同层传送也递增
 	stepTokens           float64
 	lastStep             time.Time
 	npc                  *data.NPC // NPC 才有：对话行为与内容
@@ -677,9 +678,17 @@ func (w *World) leave(e *entity) {
 // ---------------- 玩家指令 ----------------
 
 func (w *World) Move(charID, x, y, dir int) {
+	w.MoveFromEntry(charID, x, y, dir, 0)
+}
+
+// MoveFromEntry drops input sent before the last EnterFloor. Its landing
+// already supersedes that input. Replying to an obsolete step could undo
+// a newer prediction after the player released the key. Legacy clients
+// omit the epoch and still go through the ordinary movement checks.
+func (w *World) MoveFromEntry(charID, x, y, dir, epoch int) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil {
+		if e == nil || (epoch != 0 && epoch != e.moveEpoch) {
 			return
 		}
 		w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已由玩家接管移动"})
@@ -1572,7 +1581,8 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	e.floor, e.x, e.y, e.dir = floor, x, y, dir
 	w.addToFloor(e)
 	f := w.game.Floors[floor]
-	e.client.Send(&proto.EnterFloor{Floor: floor, Name: f.Name, Palette: f.Palette, Width: f.W, Height: f.H, X: x, Y: y, Dir: dir, Step: w.clientStepMs(), MapVer: w.floorVer(floor), Landing: landing})
+	e.moveEpoch++
+	e.client.Send(&proto.EnterFloor{MoveEpoch: e.moveEpoch, Floor: floor, Name: f.Name, Palette: f.Palette, Width: f.W, Height: f.H, X: x, Y: y, Dir: dir, Step: w.clientStepMs(), MapVer: w.floorVer(floor), Landing: landing})
 	e.visible = map[int]bool{}
 	w.refreshView(e)
 	w.announce(e)

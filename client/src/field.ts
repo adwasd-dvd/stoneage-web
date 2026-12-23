@@ -231,6 +231,7 @@ export class Field {
   showNames = true;   // F11：别人头上的名字（nameOverTheHeadFlag）
   corrections = 0;
   private waitingWarp = false;
+  private moveEpoch?: number;
   private assets: Assets;
   private net: Connection;
 
@@ -294,6 +295,7 @@ export class Field {
     this.forgetNpcs(m.floor); // 这一层的 NPC 清单重新要（巴士会动、按时间出现的人会变）
     this.saveSeen();
     if (this.floor >= 0) this.cache.set(this.floor, { name: this.floorName, tiles: this.tiles, objs: this.objs, walk: this.walk, seen: this.seen, version: this.mapVersion, seenVersion: this.seenVersion, ver: this.mapVer });
+    this.moveEpoch = m.moveEpoch;
     this.floor = m.floor; this.floorName = m.name; this.palette = m.palette;
     this.width = m.width; this.height = m.height;
     if (m.step > 0) setStepMs(m.step);
@@ -600,7 +602,7 @@ export class Field {
         this.target = null;
       } else {
         // 先走后等确认：服务端走不通会回 PosCorrect；踩到传送点则等 EnterFloor
-        this.net.send({ t: "Move", x: s.x, y: s.y, dir: d });
+        this.net.send({ t: "Move", x: s.x, y: s.y, dir: d, moveEpoch: this.moveEpoch });
         s.stepTo(nx, ny, d, now, true);
         if (this.walk[ny * this.width + nx] === 3) { this.waitingWarp = true; this.wantDir = -1; this.target = null; }
       }

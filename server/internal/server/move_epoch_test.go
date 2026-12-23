@@ -28,7 +28,7 @@ func TestMoveAcrossLanding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name string
+		name        string
 		floor, x, y int
 	}{
 		{"ruri", 21003, 34, 7},
@@ -45,11 +45,18 @@ func TestMoveAcrossLanding(t *testing.T) {
 			}
 			defer db.Close()
 			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
 			w := world.New(game, db, log, 1)
 			w.Rules.EncounterRate = 0
-			go w.Run(ctx)
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				w.Run(ctx)
+			}()
+			defer func() {
+				cancel()
+				<-stopped
+			}()
 			enter := func(name string, floor, x, y int) *session {
 				t.Helper()
 				a, err := db.CreateAccount(ctx, name, "pw", "")
@@ -65,7 +72,7 @@ func TestMoveAcrossLanding(t *testing.T) {
 				return s
 			}
 			type event struct {
-				T string
+				T                          string
 				ID, X, Y, Floor, MoveEpoch int
 			}
 			read := func(s *session, kind string) []event {
