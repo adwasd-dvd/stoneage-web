@@ -153,7 +153,7 @@ type fordCaptureMiss struct {
 
 func (run *residentScriptRun) noteFordCapture(e *entity, baby *battle.Fighter, canTry bool) {
 	j := run.arrival
-	if run.entryID != fordBrachios || j == nil || !j.firstMount || e.aiActor.owner != nil {
+	if run.entryID != fordBrachios || run.fordAssigned || j == nil || !j.firstMount || e.aiActor.owner != nil {
 		return
 	}
 	if canTry {
@@ -169,14 +169,18 @@ func (run *residentScriptRun) noteFordCapture(e *entity, baby *battle.Fighter, c
 // Limit autonomous spending only. Manual assignments use the ordinary
 // departure checks. A held or free ticket needs no new fare.
 func (w *World) holdFordMountFare(e *entity, p *activities.Script) bool {
-	miss := e.aiActor.resident.fordMiss
-	if p.ID != fordBrachios || miss == nil || !w.now().Before(miss.until) || e.aiActor.owner != nil {
+	if p.ID != fordBrachios || e.aiActor.resident.fordMiss == nil {
 		return false
 	}
 	probe := *e
 	probe.floor = fishingVillage
 	_, price := w.residentScriptFeatherQuote(&probe, 5000)
-	if price <= 0 {
+	return price > 0 && w.fordCaptureBlocked(e)
+}
+
+func (w *World) fordCaptureBlocked(e *entity) bool {
+	miss := e.aiActor.resident.fordMiss
+	if miss == nil || !w.now().Before(miss.until) || e.aiActor.owner != nil {
 		return false
 	}
 	// Battle.Add initializes FixQuick from Quick on entry.

@@ -923,6 +923,12 @@ func (w *World) residentScriptShop(e *entity, op string, a []string) bool {
 	for i, good := range w.npcShopGoods(shop) {
 		if scriptItemMatches(good.def, good.def.Name, name) || i+1 == scriptNumber(name) {
 			if good.price > 0 {
+				// The carried ticket or usable battle pet can change on the way here.
+				if name == "feather:5000" && isResident(e) {
+					if run := e.aiActor.resident.script; run != nil && run.entryID == fordBrachios && !run.fordAssigned && w.fordCaptureBlocked(e) {
+						return false
+					}
+				}
 				count = min(count, w.residentDiscretionaryGold(e)/good.price)
 			}
 			return count > 0 && w.shopBuy(e, shop, fmt.Sprintf("%d|%d", i+1, count))

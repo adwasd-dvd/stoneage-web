@@ -140,8 +140,22 @@ func TestResidentFordRebuy(t *testing.T) {
 		if !w.holdFordMountFare(e, p) {
 			t.Fatal("preview consumed evidence")
 		}
+		// The trip may have been accepted with a held ticket that is
+		// no longer in the bag at the actual merchant.
+		e.inv[data.EquipSlots] = w.newItem(ticket)
+		w.startResidentScript(e, p)
+		e.inv[data.EquipSlots] = nil
+		e.x, e.y = shop.x+1, shop.y
+		args := []string{"feather:5000", "1", fmt.Sprint(shop.x), fmt.Sprint(shop.y)}
+		if w.residentScriptShop(e, "buyitem", args) || e.char.Gold != before {
+			t.Fatal("bought a replacement ticket at checkout")
+		}
+		w.finishResidentScript(e, "test", false)
 		if msg := w.assignResidentScript(e, p.ID); r.script == nil || r.script.script != p {
 			t.Fatalf("manual assignment blocked: %s", msg)
+		}
+		if !w.residentScriptShop(e, "buyitem", args) || e.char.Gold != before-price || w.countItem(e, ticket.ID) != 1 {
+			t.Fatal("manual purchase blocked")
 		}
 	})
 }
