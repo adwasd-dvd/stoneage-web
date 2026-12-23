@@ -141,6 +141,10 @@ func (w *World) improveResidentBattlePet(e *entity) {
 				pet.HP*2 >= w.petMaxHP(pet) {
 				e.pets.Battle = slot
 				w.petsChanged(e)
+				// A later practice cycle must not extend this visit's one return window.
+				if v := r.samugirVisit; v != nil && v.recalled && v.escort == nil && pet != r.practicePet && e.pets.freeCount() > 0 {
+					v.escort, v.resumeUntil = pet, w.now().Add(residentLedgerResumeIntent)
+				}
 				break
 			}
 		}

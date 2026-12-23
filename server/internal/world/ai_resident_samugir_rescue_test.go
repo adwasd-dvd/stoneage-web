@@ -499,3 +499,63 @@ func TestSamugirRescueAccelerated(t *testing.T) {
 		}
 	})
 }
+
+// Exercise the decision boundary without starting a second trip. The long
+// scenarios above cover the real clerk, practice and native gate transitions.
+func TestSamugirRescueApproach(t *testing.T) {
+	for _, scenario := range []string{"ready", "not-restored", "training", "changed-escort", "full", "expired", "cancelled", "low-cash", "no-slot", "entry-cooldown", "rescue-blocked"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now := samugirRescueResident(t, w, false)
+				r := e.aiActor.resident
+				if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
+					t.Error("missing initial crossing")
+					return
+				}
+				*now = now.Add(time.Minute)
+				w.returnResidentForTraining(e)
+				w.placeOnFloor(e, 1000, 70, 48, 0)
+				v := r.samugirVisit
+				if v == nil || !v.recalled {
+					t.Error("missing visit")
+					return
+				}
+				v.escort, v.resumeUntil = w.petAt(e, e.pets.Battle), now.Add(residentLedgerResumeIntent)
+				if scenario != "full" {
+					e.pets.Pool = append(e.pets.Pool, e.pets.Pets[4])
+					e.pets.Pets[4] = nil
+				}
+				switch scenario {
+				case "not-restored":
+					v.escort = nil
+				case "training":
+					r.practicePet = e.pets.Pets[1]
+				case "changed-escort":
+					v.escort = e.pets.Pets[1]
+				case "expired":
+					*now = v.resumeUntil
+				case "cancelled":
+					e.clearEventNow(63)
+				case "low-cash":
+					e.char.Gold = w.residentProtectedGold(e)
+				case "no-slot":
+					w.aiActors.activeScriptTrials = 6
+				case "entry-cooldown":
+					r.scriptExperience = map[string]residentScriptExperience{residentHeroIslandEntryScript.ID: {Until: now.Add(time.Minute)}}
+				case "rescue-blocked":
+					r.workLedger = &residentWorkLedger{Blocked: []residentWorkBlock{{Key: "quest:" + heroIslandRescuePlan, Reason: residentBlockRoute, RetryAfter: now.Add(time.Minute)}}}
+				}
+				party, pool, bag, gold := e.pets.Pets, slices.Clone(e.pets.Pool), *e.inv, e.char.Gold
+				plan, _ := playerAssistPlan(playerQuestPrefix + heroIslandRescuePlan)
+				step, ok := w.residentActivityStep(e, plan)
+				if got := ok && step.PlanID == samugirEntry && step.Target.Action == "gate" && step.Target.To == 500; got != (scenario == "ready") {
+					t.Errorf("free rescue approach available=%v", got)
+				}
+				if r.script != nil || e.pets.Pets != party || !slices.Equal(e.pets.Pool, pool) || *e.inv != bag || e.char.Gold != gold {
+					t.Error("quote dispatched or changed protected assets")
+				}
+			})
+		})
+	}
+}

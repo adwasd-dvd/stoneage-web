@@ -728,6 +728,11 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
+	if plan.ID == heroIslandRescuePlan && isResident(e) && (e.floor == samugirCircuit.homeFloor || e.floor == samugirCircuit.villageFloor) {
+		if step, ok := w.samugirRescueApproach(e, plan); ok {
+			return step, true
+		}
+	}
 	if plan.ID == kugaVisitID {
 		return w.kugaVisitStep(e)
 	}

@@ -180,7 +180,9 @@ func (w *World) timedQuestOpportunity(e *entity, plan activities.Plan, step acti
 		distance = 0
 	}
 	minutes := float64(max(3, reward.Minutes)) + float64(distance)/30
-	if step.Phase == "submit" {
+	// The accepted rescue is on its hand-in leg even though its borrowed
+	// gate step describes the start of the independent entry activity.
+	if step.Phase == "submit" || plan.ID == heroIslandRescuePlan && step.PlanID == "hero-island-entry" {
 		minutes = 2 + float64(distance)/30
 		if plan.ID == foobaFatherPlan {
 			// Same room, one exchange, no return trip.
