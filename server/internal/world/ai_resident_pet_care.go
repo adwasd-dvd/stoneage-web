@@ -127,12 +127,18 @@ func (w *World) samugirEscortNeedsClinic(e *entity, active *Pet) bool {
 	r := e.aiActor.resident
 	if active == nil || r.lastScript != residentHeroIslandRescueScript.ID || !w.now().Before(r.lastScriptUntil) ||
 		r.circuit != &samugirCircuit || e.floor != r.circuit.homeFloor && e.floor != r.circuit.villageFloor ||
-		!e.eventDone(63) || e.eventNow(64) || e.eventDone(64) || e.aiActor.owner != nil || e.assistTask != nil ||
+		!e.eventDone(63) || e.eventDone(64) || e.aiActor.owner != nil || e.assistTask != nil ||
 		r.sharedAssist != nil || r.scriptCheckpoint != nil || r.practicePet != nil || r.clinicVisited ||
-		w.residentTripCommitment(e) != "" || e.inv == nil || !w.hasItem(e, 2414) || w.residentQuestTravelPet(e) >= 0 {
+		e.inv == nil || w.residentTripCommitment(e) != "" || !w.hasItem(e, 2414) || w.residentQuestTravelPet(e) >= 0 {
 		return false
 	}
-	if r.intent.Goal != "" && w.now().Before(r.intent.Until) && residentSelectedBid(r.intent).Quest != heroWaterStonePlan {
+	// Event 64 can already be active when the resident first gets home.
+	// Only honor that handoff while the original stone trip is selected.
+	selected := r.intent.Goal != "" && w.now().Before(r.intent.Until)
+	if selected && residentSelectedBid(r.intent).Quest != heroWaterStonePlan {
+		return false
+	}
+	if e.eventNow(64) && (!selected || r.intent.Goal != "quest" || e.eventNow(55) || e.eventDone(55)) {
 		return false
 	}
 	full := w.petMaxHP(active)
