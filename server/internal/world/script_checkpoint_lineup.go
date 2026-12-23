@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 // Only explicit script selections (set/chpet) survive a pause. A native
@@ -83,13 +86,20 @@ func (s *residentScriptResume) validScriptPets(b *petBag) bool {
 
 // Older snapshots did not record explicit choices. Replaying a script
 // command to guess a pet by its current name or slot could select a spare.
-func previousPetOrder(code [][]string) bool {
+// An already-returned child is absent from the frame stack. Branches can
+// also jump backwards, so checking only the prefix before the current PC
+// would miss an earlier selection. Only legacy checkpoints need this scan.
+func (w *World) unknownPetOrder(program *activities.Script) bool {
+	code, err := script2Code(program, w.aiActors.scripts, 0)
+	if err != nil {
+		return true
+	}
 	for _, line := range code {
 		switch scriptArg(line, 0) {
 		case "chpet":
 			return true
 		case "set":
-			if scriptArg(line, 1) == "锁定战宠" || scriptArg(line, 1) == "锁定骑宠" {
+			if target := scriptArg(line, 1); target == "锁定战宠" || target == "锁定骑宠" || strings.HasPrefix(target, "@") {
 				return true
 			}
 		}

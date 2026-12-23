@@ -142,7 +142,7 @@ func TestResidentNestedFormationCheckpoint(t *testing.T) {
 }
 
 func TestResidentScriptOrderValidation(t *testing.T) {
-	for _, mode := range []string{"ride", "on-foot", "missing", "duplicate", "replacement", "healed", "legacy", "expired", "commission"} {
+	for _, mode := range []string{"ride", "on-foot", "missing", "duplicate", "replacement", "healed", "legacy", "legacy-returned", "expired", "commission"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -163,6 +163,10 @@ func TestResidentScriptOrderValidation(t *testing.T) {
 				case "on-foot":
 					program.Code[0] = []string{"chpet", "0", "骑宠"}
 					slot = -1
+				case "legacy-returned":
+					child := &activities.Script{ID: "lock-then-return", Code: [][]string{program.Code[0], {"end"}}}
+					w.aiActors.scripts[child.ID] = child
+					program.Code[0] = []string{"run", child.ID}
 				case "healed":
 					target.HP = max(1, w.petMaxHP(target)-2)
 				}
@@ -199,7 +203,10 @@ func TestResidentScriptOrderValidation(t *testing.T) {
 				case "replacement":
 					clone := *e.pets.Pets[slot]
 					e.pets.Pets[slot] = &clone
-				case "legacy":
+				case "legacy", "legacy-returned":
+					if cp.Resident.BattleOrder == nil || len(cp.Resident.Frames) != 1 {
+						t.Error("lock was not established before legacy conversion")
+					}
 					cp.Resident.OrdersKnown = false
 					cp.Resident.BattleOrder = nil
 				case "expired":

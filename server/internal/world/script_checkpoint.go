@@ -346,7 +346,7 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		if program == nil || len(program.Code) != frame.Lines || frame.Version != fmt.Sprintf("%x", experienceSourceVersion(program)) || frame.PC < 0 || frame.PC > len(program.Code) {
 			return "脚本已更新或不再可用", false
 		}
-		if !resume.OrdersKnown && previousPetOrder(program.Code[:frame.PC]) {
+		if !resume.OrdersKnown && w.unknownPetOrder(program) {
 			return "旧断点未记录脚本指定的战宠或骑宠", false
 		}
 	}
