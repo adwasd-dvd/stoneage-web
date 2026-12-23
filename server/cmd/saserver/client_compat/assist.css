@@ -601,7 +601,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 
 @media (orientation: portrait) {
   /* Size the list for the space below the game, leaving room for map actions. */
-  .sa-stw-bookmarks select[size] { height: clamp(60px, var(--assist-dock-height) - 420px, 250px); }
+  .sa-stw-bookmarks select[size] { height: clamp(114px, var(--assist-dock-height) - 300px, 250px); }
   .sa-assist .sa-assist-panel .sa-assist-heading button { width: 36px; min-height: 32px; }
   .sa-assist-bar {
     flex: none;
@@ -704,7 +704,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-stw-body #sa-assist-general { grid-template-rows: auto auto auto auto auto; }
 .sa-assist .sa-assist-panel .sa-stw-body #sa-assist-map > .sa-stw-grid button { font-size: 11px; }
 @media (orientation: landscape) {
-  .sa-stw-bookmarks select[size] { height:300px; }
+  .sa-stw-bookmarks select[size] { height:252px; }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-stw-bookmarks { gap:3px; }
 }
 @media (orientation: portrait) {
@@ -955,3 +955,51 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist .sa-stw-field-tools label.sa-assist-check { justify-content:flex-start; gap:4px; }
 .sa-assist-settings .sa-stw-point-row { display:grid; grid-template-columns:5em 1fr 1fr; gap:5px; align-items:center; }
 .sa-assist-settings .sa-stw-point-row input[type=number] { width:4em; min-width:0; }
+
+/* Classic #184/185 lists. Keep the remaining map controls within #102. */
+.sa-assist .sa-stw-body .stw-phrases { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; }
+.sa-assist .sa-stw-body .stw-phrases :is(select,input) { width:100%; min-width:0; }
+.sa-assist .sa-stw-body .stw-phrases select[size] { height:136px; }
+.stw-phrases label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; }
+.stw-phrase-preview { overflow-wrap:anywhere; }
+.sa-assist .sa-stw-body optgroup { font: bold 1em var(--stw-face); }
+.sa-assist .sa-stw-body option { font-weight:400; }
+.sa-assist .sa-stw-body #sa-assist-talk textarea { width:100%; min-width:0; resize:vertical; }
+.sa-assist .sa-stw-body #sa-assist-talk fieldset { min-width:0; }
+
+/* #136 and #154 use the same 9pt window frame as the battle settings.
+   The roster refreshes in place while the game remains operable. */
+.sa-assist .stw-info { z-index:5; }
+.stw-info-tabs { display:flex; gap:1px; padding:3px 1px 0; border-bottom:1px solid #fff; }
+.sa-assist .stw-info .stw-info-tabs button { flex:1; min-width:0; padding-inline:2px; white-space:nowrap; }
+.stw-info .sa-assist-settings-body { min-height:0; }
+.stw-board-head { text-align:right; padding:1px 4px; }
+.stw-board { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; }
+.sa-assist .stw-info .stw-board fieldset { display:grid; gap:0; min-width:0; padding:1px 3px 2px; }
+.stw-board fieldset > div { display:flex; line-height:1.34; min-width:0; overflow-wrap:anywhere; }
+.stw-board b { flex:0 0 1em; color:#000080; }
+.stw-board b:not(:empty) + span { background:#000080; color:white; }
+.stw-info output { display:block; white-space:pre-line; overflow-wrap:anywhere; }
+.stw-profiles-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(102px,100%),1fr)); gap:2px; }
+.sa-assist .stw-info .stw-profiles-grid fieldset { min-width:0; align-content:start; }
+.stw-find { display:flex; gap:3px; align-items:center; flex-wrap:wrap; margin:3px 0; }
+.stw-find input { flex:1; min-width:105px; }
+.stw-find select { max-width:45%; }
+.stw-find output { color:#333; }
+.stw-library { display:grid; grid-template-columns:minmax(0,34fr) minmax(0,66fr); gap:3px; height:clamp(150px,var(--assist-dock-height) - 115px,380px); }
+.sa-assist .stw-info .stw-library select { height:100%; min-width:0; width:100%; }
+.stw-library article { background:white; color:black; border:2px inset #eee; padding:4px; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; line-height:1.5; }
+.stw-library article strong { display:block; color:#000080; margin-bottom:4px; }
+@media (orientation:portrait), (max-height:500px) {
+  .sa-assist .stw-info .stw-info-tabs button, .sa-assist .stw-info .stw-find :is(select,input) { min-height:29px; }
+  .sa-assist .stw-info .stw-library { height:max(145px, var(--assist-dock-height) - 137px); }
+  .sa-assist .stw-info .stw-library article { font-size:14px; }
+  .sa-assist .sa-stw-body .stw-phrases select[size] { height:112px; }
+}
+@media (orientation:portrait) {
+  .sa-assist .stw-info .stw-info-tabs button { padding:1px; }
+  .stw-board fieldset > div { margin-bottom:3px; }
+  .stw-find output { flex-basis:100%; }
+  .sa-assist .stw-info .stw-find input { min-width:120px; }
+  .stw-library { grid-template-columns:minmax(0,1fr); grid-template-rows:30px minmax(0,1fr); }
+}

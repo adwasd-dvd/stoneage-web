@@ -502,6 +502,16 @@ export function saveSettings() {`,
 			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(script))
 			return
 		}
+		if path := r.URL.Path; path == "/dist/stw_places.json" || path == "/dist/stw_lore.json" {
+			data := clientStwPlaces
+			if path == "/dist/stw_lore.json" {
+				data = clientStwLore
+			}
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			http.ServeContent(w, r, path, time.Time{}, bytes.NewReader(data))
+			return
+		}
 		if r.URL.Path == "/dist/stw-song.woff2" {
 			w.Header().Set("Cache-Control", "public, max-age=86400")
 			w.Header().Set("Content-Type", "font/woff2")

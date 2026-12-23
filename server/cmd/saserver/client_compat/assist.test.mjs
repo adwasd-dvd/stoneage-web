@@ -6449,3 +6449,52 @@ test("STW #187 arming on either page synchronizes and preserves the reason for u
   lock.onchange();
   assert.equal(box.checked,false);
 });
+
+test("STW #141 uses live slots in either battle mode and never repeats the previous choice", async () => {
+  const { stwBattleBoard } = await import(pathToFileURL(join(modules, "assist.js")));
+  const actor = { f:{name:"战士",level:11,rideName:"火虎",rideMaxHp:90},hp:10,rideHp:9 };
+  const battle = { turns:0, fighters:new Map([[10,actor],[3,{f:{name:"敌人",level:2,maxHp:20},hp:0}]]) };
+  for (const quick of [false,true]) {
+    battle.quick = quick;
+    battle.turns = 0;
+    battle.stwChoice = {turn:1,text:"使用物品补血"};
+    const board = stwBattleBoard(battle);
+    assert.equal(board.rows.length,20);
+    assert.match(board.rows[10],/战士.*火虎.*9\/90/);
+    assert.match(board.rows[3],/0\/20/);
+    assert.equal(board.rows[2],"—");
+    assert.equal(board.hint,"使用物品补血");
+    battle.turns++;
+    battle.menuAt = 0;
+    battle.sent = true;
+    assert.equal(stwBattleBoard(battle).hint,"使用物品补血");
+    battle.menuAt = 30;
+    battle.sent = false;
+    assert.doesNotMatch(stwBattleBoard(battle).hint,/补血/);
+  }
+  actor.rideHp = 0;
+  assert.doesNotMatch(stwBattleBoard(battle).rows[10],/火虎/);
+  actor.gone = true;
+  assert.equal(stwBattleBoard(battle).rows[10],"—");
+  assert.equal(stwBattleBoard(null).turn,0);
+});
+
+test("STW places stay read-only and a foreign coordinate cannot move the character", t => {
+  const {assist:a,commands,prompts} = journeyPanel(t);
+  const field = {floor:100,self:{x:1,y:1},plainWalkable:()=>true,findPath:()=>[0]};
+  a.host.state = () => ({field});
+  a.character("甲");
+  a.stwPlaces = {places:[[200,5,1,"旧地"]],phrases:[]};
+  a.placeSearch.value = "旧地";
+  a.placeSearch.oninput();
+  a.bookmarkList.value = "stw:0";
+  a.bookmarkList.onchange();
+  a.deleteBookmark.onclick();
+  a.goBookmark.onclick();
+  a.bookmarkSave.onclick();
+  assert.equal(field.target,undefined);
+  assert.equal(a.bookmarks.length,0);
+  assert.deepEqual(prompts,[]);
+  assert.deepEqual(commands,[]);
+  assert.match(a.bookmarkNote.textContent,/当前地图/);
+});

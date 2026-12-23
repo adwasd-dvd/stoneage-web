@@ -195,7 +195,14 @@ export function attachGameGuide(picker, assist) {
   const list = element("div", "", panel);
   const more = element("button", "显示更多", panel, { type: "button" });
   more.hidden = true;
-  let rows, loading = false, limit = 5;
+  let rows, pending, limit = 5;
+  const read = () => {
+    if (rows) return Promise.resolve(rows);
+    pending ??= stwPublicData("/guide/v1/catalog.json")
+      .then(doc => rows = gameGuideRows(doc))
+      .finally(() => { pending = null; });
+    return pending;
+  };
   const available = id => id && assist.catalog?.some(e => e.id === id && !referenceOnly(e));
   function render() {
     if (!rows || !panel.open) return;
@@ -222,26 +229,18 @@ export function attachGameGuide(picker, assist) {
   input.onchange = event => event.stopPropagation();
   panel.ontoggle = async () => {
     assist.render?.();
-    if (!panel.open || loading) return;
+    if (!panel.open) return;
     if (rows) return render();
-    loading = true;
     status.textContent = "正在读取公开资料…";
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const response = await fetch("/guide/v1/catalog.json", { credentials: "omit", mode: "same-origin", redirect: "error", signal: controller.signal });
-      if (!response.ok) throw new Error("guide unavailable");
-      rows = gameGuideRows(await response.json());
+      await read();
       render();
     } catch {
       status.textContent = "资料暂不可用，收起后重新打开可重试。仍可使用下方脚本。";
-    } finally {
-      clearTimeout(timer);
-      loading = false;
     }
   };
   return {
-    panel, refresh: render,
+    panel, read, refresh: render,
     clear() {
       panel.open = false;
       input.value = "";

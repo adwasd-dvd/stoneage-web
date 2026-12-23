@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -267,6 +268,53 @@ func TestClientOverlayFallsBackTogether(t *testing.T) {
 	}
 }
 
+func TestClientSTWReferenceData(t *testing.T) {
+	var index struct {
+		Places  [][]any
+		Phrases [][]string
+	}
+	if err := json.Unmarshal(clientStwPlaces, &index); err != nil {
+		t.Fatal(err)
+	}
+	if len(index.Places) != 1189 || len(index.Phrases) != 56 {
+		t.Fatal("incomplete classic map or phrase index")
+	}
+	for _, p := range index.Places {
+		if len(p) != 4 || p[3] == "" {
+			t.Fatal("invalid STW map entry")
+		}
+		for _, raw := range p[:3] {
+			v, ok := raw.(float64)
+			if !ok || v < 0 || v != float64(int(v)) {
+				t.Fatal("invalid STW map coordinate")
+			}
+		}
+	}
+	for _, phrase := range index.Phrases {
+		if len(phrase) != 2 || phrase[1] == "" || strings.ContainsAny(phrase[1], "\r\n") {
+			t.Fatal("invalid STW phrase")
+		}
+	}
+	var lore [][]json.RawMessage
+	if err := json.Unmarshal(clientStwLore, &lore); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]bool{}
+	external := regexp.MustCompile(`(?i)https?://|www[.]|[<>@]|[QＱ]{2}|联络|联系我|电话|邮箱|手机号码`)
+	for _, row := range lore {
+		var path []string
+		var text string
+		if len(row) != 2 || json.Unmarshal(row[0], &path) != nil || len(path) < 2 ||
+			json.Unmarshal(row[1], &text) != nil || text == "" || external.MatchString(text+strings.Join(path, "/")) {
+			t.Fatal("invalid STW reference entry")
+		}
+		groups[path[0]] = true
+	}
+	if len(lore) != 396 || len(groups) != 16 {
+		t.Fatal("incomplete STW library")
+	}
+}
+
 func TestClientSTWFont(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_CLIENT")
 	if dir == "" {
@@ -277,6 +325,8 @@ func TestClientSTWFont(t *testing.T) {
 	for _, f := range []struct{ name, mime, marker string }{
 		{"assist.css", "text/css", "url(./stw-song.woff2)"},
 		{"stw-song.woff2", "font/woff2", "wOF2"},
+		{"stw_places.json", "application/json", "玛丽娜丝渔村"},
+		{"stw_lore.json", "application/json", "乌力系"},
 	} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+f.name, nil))

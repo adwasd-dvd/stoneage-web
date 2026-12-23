@@ -25,7 +25,8 @@ func TestClientStwHost(t *testing.T) {
 		battle := httptest.NewRecorder()
 		handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
 		if !strings.Contains(src, "assist.reportTacticFallback(reasons)") ||
-			!strings.Contains(battle.Body.String(), "this.host.tacticFallback?.(cmd.tacticFallback)") {
+			!strings.Contains(battle.Body.String(), "this.host.tacticFallback?.(cmd.tacticFallback)") ||
+			!strings.Contains(battle.Body.String(), "this.stwChoice = { turn: this.turns + 1") {
 			t.Fatal("missing automatic action fallback in the battle report")
 		}
 		fragment := func(start, end string) string {
@@ -160,6 +161,7 @@ for (const [name, bit] of [["party",1], ["duel",2], ["trade",16], ["card",8]]) {
   assert.deepEqual(sent.shift(), {t:"SetFlags", flags:1024});
   receive({flags:1024});
 }
+const FONT_PAL = Array.from({length:10}, (_, i) => "color" + i);
 for (const invalid of [" ", "换\n行", "日".repeat(121)]) assert.ok(host.fillChatDraft(invalid));
 assert.equal(host.fillChatDraft("组队出发"), "");
 assert.ok(host.fillChatDraft("不可覆盖"));
@@ -167,6 +169,15 @@ assert.equal(screen.input.el.value, "组队出发");
 screen.input.el.value = "";
 assert.equal(host.fillChatDraft("改用原输入框"), "");
 assert.equal(screen.input.el.value, "改用原输入框");
+assert.ok(host.fillChatDraft("拒绝覆盖", 3));
+assert.notEqual(settings.chatColor, 3);
+screen.input.el.value = "";
+screen.input.el.style = {};
+assert.ok(host.fillChatDraft("非法颜色", 10));
+assert.equal(host.fillChatDraft("检查颜色", 3), "");
+assert.equal(screen.input.el.style.color, "color3");
+assert.equal(settings.chatColor, 3);
+assert.equal(sent.length, 0);
 battle = {};
 screen.input = null;
 assert.equal(host.rideQuery(), false);
