@@ -1,7 +1,10 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -156,6 +159,61 @@ func TestResidentFordRebuy(t *testing.T) {
 		}
 		if !w.residentScriptShop(e, "buyitem", args) || e.char.Gold != before-price || w.countItem(e, ticket.ID) != 1 {
 			t.Fatal("manual purchase blocked")
+		}
+	})
+}
+
+// The generated Ford script always has one entry. A replacement catalog
+// can define the same ID with no entries and start at the current position.
+func TestResidentFordAssignedWithoutEntry(t *testing.T) {
+	testCaptureStorageAt(t, arrivalTarget{floor: fishingVillage, x: 64, y: 58}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+		r := e.aiActor.resident
+		generated := w.aiActors.scripts[fordBrachios]
+		if generated == nil || len(generated.Entries) != 1 {
+			t.Fatal("expected the generated route")
+		}
+		p := *generated
+		p.Entries = nil
+		raw, err := json.Marshal(map[string]any{"version": 1, "programs": []activities.Script{p}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "current-position.json")
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.LoadAIResidentScripts(path); err != nil {
+			t.Fatal(err)
+		}
+		e.pets.Pets[4] = nil
+		pet := w.petAt(e, e.pets.Battle)
+		for i := range pet.Skills {
+			pet.Skills[i] = -1
+		}
+		r.fordMiss = &fordCaptureMiss{hp: 200, until: w.now().Add(time.Hour)}
+		if !w.fordCaptureBlocked(e) {
+			t.Fatal("expected a paid retry hold")
+		}
+		if msg := w.assignResidentScript(e, p.ID); r.script == nil || len(r.script.script.Entries) != 0 || !r.script.fordAssigned {
+			t.Fatalf("manual assignment missing: %s", msg)
+		}
+		shop := w.residentFeatherOffer(e, fishingVillage, "feather:5000", e.char.Gold).shop
+		if shop == nil {
+			t.Fatal("missing feather merchant")
+		}
+		e.x, e.y = shop.x+1, shop.y
+		before := e.char.Gold
+		if !w.residentScriptShop(e, "buyitem", []string{"feather:5000", "1", fmt.Sprint(shop.x), fmt.Sprint(shop.y)}) || e.char.Gold != before-7500 {
+			t.Fatal("manual purchase blocked")
+		}
+		run := r.script
+		run.arrival = &arrivalJob{firstMount: true}
+		baby := &battle.Fighter{Level: 1, HP: 53, MaxHP: 53, Seed: &battle.PetSeed{Capture: true}}
+		old := r.fordMiss
+		run.noteFordCapture(e, baby, false)
+		run.noteFordCapture(e, baby, true)
+		if run.arrival.fordMiss != nil || run.arrival.fordCanTry || r.fordMiss != old {
+			t.Fatal("manual run changed autonomous evidence")
 		}
 	})
 }

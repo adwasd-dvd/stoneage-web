@@ -782,9 +782,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 					}
 					return "已安排居民试跑：" + program.Title
 				}
-				w.startResidentScript(e, program)
-				r.script.toothAssigned = fullToothRoute(program) || program.ID == toothRoute+"-3"
-				r.script.fordAssigned = program.ID == fordBrachios
+				w.startAssignedResidentScript(e, program)
 				return "已安排居民试跑：" + program.Title
 			}
 		}
@@ -793,9 +791,16 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 		return "居民需要先准备：" + describeShortfalls(missing) + "。"
 	}
-	w.startResidentScript(e, program)
-	r.script.toothAssigned = fullToothRoute(program) || program.ID == toothRoute+"-3"
+	w.startAssignedResidentScript(e, program)
 	return "已安排在当前位置试跑：" + program.Title
+}
+
+// Explicit assignments keep the same permissions with or without a map entry.
+func (w *World) startAssignedResidentScript(e *entity, program *activities.Script) {
+	w.startResidentScript(e, program)
+	run := e.aiActor.resident.script
+	run.toothAssigned = fullToothRoute(program) || program.ID == toothRoute+"-3"
+	run.fordAssigned = program.ID == fordBrachios
 }
 
 // Entering the island keeps the shell and sets no quest bit.

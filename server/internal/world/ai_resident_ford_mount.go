@@ -153,7 +153,7 @@ type fordCaptureMiss struct {
 
 func (run *residentScriptRun) noteFordCapture(e *entity, baby *battle.Fighter, canTry bool) {
 	j := run.arrival
-	if run.entryID != fordBrachios || run.fordAssigned || j == nil || !j.firstMount || e.aiActor.owner != nil {
+	if run.entryID != fordBrachios || run.fordAssigned || baby.Level != 1 || j == nil || !j.firstMount || e.aiActor.owner != nil {
 		return
 	}
 	if canTry {
@@ -191,7 +191,7 @@ func (w *World) fordCaptureBlocked(e *entity) bool {
 		return false
 	}
 	slot := e.pets.Battle
-	if pet := w.petAt(e, slot); pet != nil && w.residentBattlePetAvailable(e, slot) && w.petLoyalty(e, pet) >= 80 {
+	if pet := w.petAt(e, slot); pet != nil && w.game.Battle != nil && w.residentBattlePetAvailable(e, slot) && w.petLoyalty(e, pet) >= 80 {
 		for _, id := range pet.Skills {
 			if skill := w.game.Battle.Skills[id]; skill != nil && skill.Func == "PETSKILL_ShowMercy" && skill.Field != 2 {
 				return false
