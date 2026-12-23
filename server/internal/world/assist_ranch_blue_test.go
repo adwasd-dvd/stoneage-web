@@ -357,6 +357,10 @@ func TestRanchBlueTrip(t *testing.T) {
 					} else {
 						checkSouthBid(t, w, e, jan)
 					}
+					// The handoff is saved on the simulated clock. Retire this
+					// actor from the old world's ticks before it returns to wall
+					// time, or a second save can discard the future deadline.
+					e.aiActor.suspended = true
 				} else if ai && floor == 20401 {
 					w.saveAIActor(e)
 				}
@@ -412,6 +416,10 @@ func TestRanchBlueTrip(t *testing.T) {
 					}
 				}
 				if ai {
+					if resume {
+						// Exercise the interleaving before reading the persisted handoff.
+						w.Do(w.tickAIActors)
+					}
 					flushSaves(w)
 					if resume {
 						expired := New(w.game, db, w.log, 1)
