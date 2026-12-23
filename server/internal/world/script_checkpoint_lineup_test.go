@@ -224,3 +224,53 @@ func TestResidentScriptOrderValidation(t *testing.T) {
 		})
 	}
 }
+
+// A cold login runs an extra automatic battle-pet choice before the
+// ordinary roster wake-up. A script's explicit recall must survive both.
+func TestResidentScriptOrderValidationLogin(t *testing.T) {
+	w, _, _ := setup(t)
+	fresh, db, _ := setup(t)
+	var key string
+	var raw []byte
+	var program *activities.Script
+	w.Do(func() {
+		e, _, _ := decisionResident(t, w, "")
+		if e.pets.Battle < 0 {
+			t.Error("missing original battle pet")
+			return
+		}
+		program = checkpointScript(w)
+		program.Code[0] = []string{"chpet", "0", "战宠"}
+		w.startResidentScript(e, program)
+		w.stepResidentScript(e)
+		w.saveAIActor(e)
+		key = e.aiActor.key
+		var err error
+		raw, err = json.Marshal(w.aiActorSnapshot(e, e.aiActor.char))
+		if err != nil || e.pets.Battle != -1 {
+			t.Error("failed to save recall")
+		}
+	})
+	if w.Panics() != 0 || len(raw) == 0 {
+		t.Fatal("failed to create snapshot")
+	}
+	if err := db.PutKV(t.Context(), key, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	fresh.Do(func() {
+		if err := fresh.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		fresh.EnableAIResidentExpeditions()
+		fresh.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		p := fresh.aiActors.profiles[aiCompanionProfiles]
+		e := fresh.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if e.pets.Battle != -1 || !fresh.resumeResidentScript(e) || !p.resident.script.battleChosen || p.resident.script.pc != 1 {
+			t.Error("cold login overrode the script's recall")
+		}
+	})
+	if fresh.Panics() != 0 {
+		t.Error("cold login failed")
+	}
+}
