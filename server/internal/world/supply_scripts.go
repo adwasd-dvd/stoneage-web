@@ -106,7 +106,7 @@ type playerAssistSupply struct {
 
 func isResident(e *entity) bool { return e.aiActor != nil && e.aiActor.resident != nil }
 
-// supplyCircuit is the village the script serves: a resident's own, or the
+// supplyCircuit is the village the script serves: a resident's local stop, or the
 // village whose house, square or shops a player stands in, or whose
 // outskirts door is within supplyApproachRange.
 func (w *World) supplyCircuit(e *entity) (*aiResidentCircuit, int) {
@@ -114,6 +114,16 @@ func (w *World) supplyCircuit(e *entity) (*aiResidentCircuit, int) {
 		r := e.aiActor.resident
 		if t := r.prepTrip; t != nil && onCircuit(t.village, e.floor) {
 			return t.village, 0 // buying in another village (#683)
+		}
+		// The two villages share a wilderness map. Outside the other
+		// village, quote and walk to its shops without changing home.
+		if e.floor == fishingOutskirts && r.circuit != nil {
+			for _, c := range w.prepVillages() {
+				door := c.returnVillage[r.doorOffset]
+				if c.villageFloor != r.circuit.villageFloor && max(abs(e.x-door.x), abs(e.y-door.y)) <= supplyApproachRange {
+					return c, r.doorOffset
+				}
+			}
 		}
 		return r.circuit, r.doorOffset
 	}

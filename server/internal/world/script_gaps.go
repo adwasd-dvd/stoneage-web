@@ -29,10 +29,14 @@ type remedySource struct {
 	noTrip    bool // already in another village: buy there or not at all
 }
 
-// residentRemedySource is a resident's own village and discretionary gold.
+// Quote outdoor remedies in the same village the supply walk will enter.
 func (w *World) residentRemedySource(e *entity) remedySource {
 	r := e.aiActor.resident
-	return remedySource{budget: w.residentDiscretionaryGold(e), circuit: r.circuit, side: r.doorOffset}
+	c, side := r.circuit, r.doorOffset
+	if e.floor == fishingOutskirts {
+		c, side = w.supplyCircuit(e)
+	}
+	return remedySource{budget: w.residentDiscretionaryGold(e), circuit: c, side: side}
 }
 
 // playerRemedySource is the village the player stands in or next to (the
