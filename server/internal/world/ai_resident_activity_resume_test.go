@@ -160,6 +160,20 @@ func TestResidentActivitySupplyDispatch(t *testing.T) {
 				}
 				r.returning = false
 				*now = now.Add(2 * time.Minute)
+				var guard *entity
+				if id == "genou-cave" {
+					// Three guards are adjacent. Capture the exact native
+					// target before pausing, including the tie-break by ID.
+					step, ok := w.residentActivityStep(e, plan)
+					if !ok || step.Blocked != "" || step.Target.Action != "battle" || step.Target.NPC != "100/sb_dpd.arg" {
+						t.Fatal("expected the Muhasa guard before pause")
+					}
+					guard = w.residentActivityNPC(step.Target)
+					if guard == nil || guard.x != 344 || guard.y < 355 || guard.y > 357 {
+						t.Fatal("missing native Muhasa guard")
+					}
+					t.Logf("guard before pause (%d,%d)", guard.x, guard.y)
+				}
 				w.startResidentScript(e, program)
 				original := r.script
 				if !w.suspendResidentScript(e, "测试补给") {
@@ -188,8 +202,7 @@ func TestResidentActivitySupplyDispatch(t *testing.T) {
 				case "genou-cave":
 					// Already adjacent to Muhasa's guard. The first action is
 					// the native guard fight without a walk or a timer.
-					guard := w.residentActivityNPC(activities.Route{Floor: 100, At: activities.Point{344, 356}, Action: "battle", NPC: "100/sb_dpd.arg"})
-					if guard == nil || e.fight == nil || e.fight.room.npc != guard {
+					if e.fight == nil || e.fight.room.npc != guard {
 						t.Fatal("the saved Genou step must enter the Muhasa guard battle")
 					}
 				case heroIslandRescuePlan:
