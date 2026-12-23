@@ -72,6 +72,57 @@ func TestClientStwHost(t *testing.T) {
 		src = grid.Body.String()
 		gridMethod := fragment("  screenToGrid(sx", "\n  }") + "\n  }"
 		src = mainJS
+		// Exercise exactly the patched callbacks, including the final send
+		// after ItemWindow's native animation. No real mail or network.
+		workshop := `
+const assert = require("node:assert/strict"), sent = [];
+const app = {net:{send:msg=>sent.push(msg)}}, selfStatus={name:"A"}, inventory={gold:30};
+class FieldScreen {}
+const screen=new FieldScreen(), addressBook=[{slot:0,used:true}];
+const bag = {mix:new Map(),host:{notice:()=>{}},startMix(p,s){
+  this.anim={pet:p.slot,skill:s.slot};return true;
+}};
+const letter={unread:true}, lights=[];
+const mail={book:addressBook,key:"sa.mail.A",history:new Map([[0,[letter]]]),save(){},
+  anyUnread:()=>letter.unread,host:{lamp:v=>lights.push(v)}};
+screen.menus={mail,items:bag,host:{dropGold:n=>sent.push(n)}};
+const host={
+` + fragment("  teamInbox(card", "  teamReady:") + fragment("  workshopBusy:", "  teamJoin()") +
+			fragment("petSkill: (pet, skill, data) => {", "    petState:") + `
+  teamReady:()=>true,guardConnection:()=>app.net
+};
+const card=addressBook[0];
+assert.equal(host.teamInbox({...card}),undefined);
+assert.equal(host.teamInbox(card)[0],letter);
+assert.equal(letter.unread,true);
+assert.equal(host.teamInbox(card,letter,"read"),true);
+assert.equal(host.teamInbox(card,{...letter},"delete"),false);
+assert.equal(host.teamInbox(card,letter,"delete"),true);
+assert.deepEqual(lights,[false,false]);
+assert.deepEqual(host.teamInbox(card),[]);
+assert.equal(host.placeGold(30),false);
+assert.equal(host.placeGold(1.2),false);
+assert.equal(host.placeGold(29),true);
+const marks=[{slot:9},{slot:53}];
+let valid=true;
+assert.ok(host.startMix({},{id:200},marks,()=>valid));
+assert.equal(bag.anim.pet,0);
+assert.equal(bag.anim.skill,0);
+assert.equal(bag.mix.get(53),1);
+assert.equal(host.startMix({},{id:201},marks,()=>true),false);
+valid=false;
+host.petSkill(0,0,"9|53");
+assert.deepEqual(sent,[29]);
+assert.equal(bag.mix.size,0);
+assert.equal(bag.anim,null);
+assert.ok(host.startMix({slot:3},{slot:2,id:201},marks,()=>true));
+assert.equal(bag.mix.get(53),2);
+host.petSkill(3,2,"9|53");
+assert.deepEqual(sent[1],{t:"PetSkillUse",pet:3,skill:2,data:"9|53"});
+`
+		if out, err := exec.Command(node, "-e", workshop).CombinedOutput(); err != nil {
+			t.Fatalf("STW mail or workshop: %v\n%s", err, out)
+		}
 		program := `
 const assert = require("node:assert/strict");
 const ETC = {PARTY: 1, DUEL: 2, CARD: 8, TRADE: 16}, WebSocket = { OPEN: 1 };

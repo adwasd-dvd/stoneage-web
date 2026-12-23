@@ -300,6 +300,8 @@ func TestClientSTWReferenceData(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := map[string]bool{}
+	var sheets int
+	var hero, wuli bool
 	external := regexp.MustCompile(`(?i)https?://|www[.]|[<>@]|[QＱ]{2}|联络|联系我|电话|邮箱|手机号码`)
 	for _, row := range lore {
 		var path []string
@@ -309,6 +311,19 @@ func TestClientSTWReferenceData(t *testing.T) {
 			t.Fatal("invalid STW reference entry")
 		}
 		groups[path[0]] = true
+		if strings.Contains(text, "┃") {
+			sheets++
+		}
+		if path[len(path)-1] == "乌力系" {
+			wuli = strings.Contains(text, "┃宠物名称│项目│体力│攻击│防御│敏捷┃") &&
+				strings.Contains(text, "┃001│参考成长率│１０．２０７│１．４６６│１．４１４│１．５１７┃")
+		}
+		if strings.HasSuffix(path[len(path)-1], "前传(红暴)") {
+			hero = strings.Contains(text, "【前往英雄岛】") && strings.Contains(text, "【找寻孙女】") && strings.Contains(text, "【红暴之谜】")
+		}
+	}
+	if sheets != 66 || !wuli || !hero {
+		t.Fatalf("STW table or chapter structure missing: sheets=%d, stats=%v, chapters=%v", sheets, wuli, hero)
 	}
 	if len(lore) != 396 || len(groups) != 16 {
 		t.Fatal("incomplete STW library")

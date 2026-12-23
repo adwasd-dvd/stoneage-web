@@ -67,6 +67,16 @@ func patchFieldAssist(main, battle, smart []byte) ([]byte, []byte, []byte) {
 		modal = "  ui.drawModalLayer(drawModal);"
 	}
 	updatedMain := replaceClientScript(main,
+		`petSkill: (pet, skill, data) => app.net?.send({ t: "PetSkillUse", pet, skill, data }),`, `petSkill: (pet, skill, data) => {
+      const bag = screen instanceof FieldScreen && screen.menus.items;
+      if (bag?.anim?.stwValid && !bag.anim.stwValid()) {
+        bag.anim = null;
+        bag.mix.clear();
+        bag.host.notice("合成取消，宠物或材料已变化。");
+        return;
+      }
+      app.net?.send({ t: "PetSkillUse", pet, skill, data });
+    },`,
 		`const params = new URLSearchParams(location.search);`, `import { FieldAssist } from "./assist.js";
 import { AiWindow } from "./aisetting.js";
 
@@ -196,7 +206,56 @@ const assist = new FieldAssist(canvas.parentElement, {
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
   alertSound: () => audio.se(101),
   teamCards: () => addressBook,
+  // #144 uses MailWindow's current character ring. Only explicit reading
+  // or deletion mutates it. Recheck the exact object after confirmation.
+  teamInbox(card, letter, operation) {
+    const w = screen.menus?.mail;
+    if (!card?.used || addressBook[card.slot] !== card || w?.book?.[card.slot] !== card ||
+        !w.key || w.key !== "sa.mail." + selfStatus?.name) return;
+    const list = w.history.get(card.slot) || [];
+    if (!Array.isArray(list)) return;
+    if (!operation) return list.slice().reverse();
+    const i = list.indexOf(letter);
+    if (i < 0 || !letter || w.open) return false;
+    if (operation === "read") {
+      if (!letter.unread) return true;
+      letter.unread = false;
+    } else if (operation === "delete") {
+      list.splice(i, 1);
+    } else return false;
+    w.save();
+    w.host.lamp(w.anyUnread());
+    return true;
+  },
   teamReady: () => assistFieldReady() && !screen.menus.windowOpen() && !screen.input && !screen.panel.etcOpen,
+  pickGround(target) {
+    const me = field?.self, now = performance.now();
+    if (!this.teamReady() || !me || !this.guardConnection() || field.target !== null ||
+        me.moving(now) || now - screen.turnAt < 500 || field.actors.get(target.id) !== target) return false;
+    const dx = target.x - me.x, dy = target.y - me.y;
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) return false;
+    const dir = dx || dy ? dirTo(dx,dy) : -1;
+    if (dir >= 0) me.dir = dir;
+    app.net.send({ t: "PickUp", dir });
+    screen.turnAt = now;
+    return true;
+  },
+  workshopBusy: () => screen instanceof FieldScreen && !!screen.menus.items?.anim,
+  startMix(pet, sk, items, valid) {
+    if (!this.teamReady() || !valid() || !this.guardConnection()) return false;
+    const bag = screen.menus.items;
+    if (!bag?.startMix || bag.anim || bag.mix.size || ![200,201].includes(sk.id)) return false;
+    for (const item of items) bag.mix.set(item.slot,sk.id === 201 ? 2 : 1);
+    if (!bag.startMix({ ...pet, slot: pet.slot ?? 0 }, { ...sk, slot: sk.slot ?? 0 })) { bag.mix.clear(); return false; }
+    bag.anim.stwValid = valid;
+    return true;
+  },
+  placeGold(amount) {
+    if (!this.teamReady() || !Number.isSafeInteger(amount) || amount <= 0 || !(amount < inventory.gold) ||
+        !this.guardConnection() || !screen.menus.host.dropGold) return false;
+    screen.menus.host.dropGold(amount);
+    return true;
+  },
   teamJoin() {
     if (!this.teamReady() || partyActive() || screen.panel.host.walking() ||
         screen.panel.host.front()?.battle !== false || !screen.panel.canSend()) return false;

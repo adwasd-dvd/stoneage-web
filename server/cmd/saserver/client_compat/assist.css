@@ -1291,3 +1291,199 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist :is(.sa-assist-settings,.sa-assist-panel) .stw-tree button:not(.sa-assist-pet-state) { min-height:28px; }
   .sa-assist .sa-assist-settings[data-category=points] { height:auto; max-height:var(--assist-dock-height); }
 }
+/* STW 139/140/169. Keep the action strip stationary for double-clicks.
+   Keyboard users and touch screens can activate the same strip by tapping. */
+.sa-assist .stw-info .stw-card-tools {
+  position:sticky; top:0; grid-template-rows:minmax(0,1fr); z-index:2; display:grid; gap:2px; align-items:center;
+  grid-template-columns:minmax(0,1fr) minmax(0,2fr); min-height:44px; height:44px;
+  box-sizing:border-box; padding:1px 2px; background:#d4d0c8; border-bottom:1px inset white;
+}
+.stw-card-tools output { max-height:100%; overflow:auto; line-height:1.25; }
+.stw-card-actions,.stw-growth-tools { display:flex; flex-wrap:wrap; gap:1px; min-width:0; }
+.stw-card-actions { max-height:100%; overflow:auto; }
+.sa-assist .stw-info .stw-card-actions button:not(.sa-assist-pet-state) {
+  min-width:0; padding:0 4px; min-height:19px; white-space:normal;
+}
+.stw-manual-stats,.stw-growth-bar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }
+.stw-pet-link > button { width:100%; }
+.stw-info .stw-profiles-grid button { touch-action:manipulation; -webkit-touch-callout:none; }
+.sa-assist .stw-info .stw-profiles-grid button:not(.sa-assist-pet-state) { padding-inline:1px; min-width:0; }
+.sa-assist .stw-info .stw-profiles-grid button[data-stw-slot]:not(.sa-assist-pet-state) {
+  text-align:left; width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  min-height:19px; background:white; border:0; box-shadow:none; padding:1px 3px;
+}
+.sa-assist .stw-info .stw-profiles-grid button[data-stw-slot]:not(.sa-assist-pet-state):is(:focus,:hover) {
+  background:#000080; color:white;
+}
+.sa-assist .stw-info .stw-growth { min-width:0; display:grid; gap:3px; }
+.stw-growth-bar > select { width:100%; min-width:0; }
+.stw-growth-table {
+  display:grid; grid-template-columns:4.3em repeat(5,minmax(0,1fr));
+  gap:2px; align-items:center; text-align:center; font-variant-numeric:tabular-nums;
+}
+.sa-assist .stw-info .stw-growth-table input[type=number] {
+  box-sizing:border-box; width:100%; min-width:0; padding-inline:0; text-align:center;
+  appearance:textfield; -moz-appearance:textfield;
+}
+.stw-growth-table input::-webkit-inner-spin-button { -webkit-appearance:none; }
+.stw-growth-table output { background:#eee; border:1px inset white; min-width:0; }
+.stw-growth-tools > button { flex:1; }
+.stw-info[data-tab="宠物功能"] .stw-profiles-grid { min-height:0; }
+@media (orientation:landscape) and (min-width:631px) {
+  .sa-assist .sa-assist-settings.stw-info:is([data-tab="人宠资料"],[data-tab="宠物功能"],[data-tab="道具显示"]) {
+    height:min(346px,var(--assist-dock-height));
+  }
+  .sa-assist .stw-info[data-tab="道具显示"] .stw-profiles-grid fieldset {
+    display:block; overflow:auto; max-height:206px;
+  }
+  .sa-assist .stw-info .stw-growth {
+    grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:start;
+  }
+  .stw-growth-table { grid-column:1; grid-row:1/4; }
+  .stw-growth-bar,.stw-growth-tools,.stw-growth > output { grid-column:2; }
+}
+@media (orientation:portrait), (max-width:630px) {
+  .stw-info[data-tab="道具显示"] .stw-profiles-grid,
+  .stw-info[data-tab="人宠资料"] .stw-profiles-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .stw-info .stw-card-tools { height:68px; grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
+  .sa-assist .stw-info .stw-card-actions button:not(.sa-assist-pet-state),
+  .sa-assist .stw-info .stw-profiles-grid button:not(.sa-assist-pet-state),
+  .sa-assist .stw-info .stw-growth-tools button:not(.sa-assist-pet-state) { min-height:29px; }
+  .sa-assist .stw-info .stw-growth-table input[type=number] { font-size:12px; min-height:25px; }
+}
+
+/* #142, #144, #107, #108. Use native title/tab sizing; scroll the content only. */
+.sa-assist .stw-info .stw-team-actions {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:2px;
+}
+.stw-team-actions > div { display:flex;align-items:center;min-width:0;gap:2px; }
+.stw-team-actions > div > span { flex:1;min-width:0;overflow-wrap:anywhere; }
+.sa-assist .stw-team-actions button[aria-pressed=true] { color:#000080;background:#d7e6ff;border-style:inset; }
+.sa-assist .stw-info .sa-assist-settings-body .stw-mail {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px;align-items:start;
+}
+.sa-assist .stw-info .stw-mail > output { align-self:center; }
+.sa-assist .stw-info .stw-mail fieldset {
+  display:grid;min-width:0;grid-template-columns:minmax(0,1fr);gap:2px;padding:1px 4px 4px;
+}
+.sa-assist .stw-info .stw-mail fieldset :is(label,select,input,button) { min-width:0;max-width:100%; }
+.sa-assist .stw-mail .sa-assist-checks { display:flex;gap:2px;flex-wrap:wrap; }
+.stw-mail .stw-letter {
+  white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;background:white;color:black;
+  border:2px inset #eee;padding:3px;min-height:5em;max-height:7em;line-height:1.35;
+}
+.sa-assist .stw-mail .stw-batch-items {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr));
+  max-height:9em;overflow:auto;overflow-wrap:anywhere;align-items:start;
+}
+.sa-assist .stw-mail .stw-batch-items .sa-assist-check { min-width:0;white-space:normal; }
+@media (orientation:portrait),(max-width:630px) {
+  .sa-assist .stw-info .sa-assist-settings-body .stw-mail { grid-template-columns:minmax(0,1fr); }
+  .sa-assist .stw-info :is(.stw-team-actions,.stw-mail) :is(select,input:not([type=checkbox]),button) { min-height:28px; }
+  .sa-assist .stw-mail .stw-batch-items { max-height:none; }
+}
+/* STW #109 roster and #151 targets share a modal frame. */
+.sa-assist .sa-assist-settings dialog.stw-subwindow {
+  position:fixed; inset:0; margin:auto; padding:2px; box-sizing:border-box;
+  width:min(400px,100dvw - 8px); max-width:none; max-height:calc(100dvh - 8px);
+  background:#d4d0c8; color:black; font:var(--stw-font,12px)/1.3 var(--stw-face);
+  border:2px outset #eee; box-shadow:1px 1px #000; pointer-events:auto; overflow:auto;
+}
+.sa-assist .sa-assist-settings .stw-subwindow[data-stw-window="109"] { width:min(210px,100dvw - 8px); }
+.sa-assist .sa-assist-settings .stw-subwindow::backdrop { background:#0002; }
+.sa-assist .sa-assist-settings .stw-subwindow .sa-assist-heading {
+  position:sticky; top:-2px; z-index:1; padding:2px 3px;
+  background:linear-gradient(to right,#000080,#1084d0); color:white;
+}
+.sa-assist-settings :is(.stw-subbody,.stw-subactions,.stw-109-rows,.stw-151-grid,.stw-151-member) {
+  display:grid; gap:3px; min-width:0; align-items:center;
+}
+.sa-assist-settings .stw-subbody { padding:4px; grid-template-columns:minmax(0,1fr); }
+.sa-assist-settings .stw-subactions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.sa-assist-settings .stw-109-rows { grid-template-columns:minmax(0,1fr) 28px; }
+.sa-assist .sa-assist-settings .stw-109-rows select[size] { grid-row:span 2; height:8.5em; width:100%; }
+.sa-assist .sa-assist-settings .stw-151-grid { grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; }
+.sa-assist .sa-assist-settings .stw-151-grid .sa-assist-check {
+  font-size:clamp(12px,3.5vw,14px); gap:1px; white-space:nowrap; justify-content:flex-start;
+}
+.sa-assist .sa-assist-settings .stw-151-member { grid-template-columns:3.5em minmax(0,1fr) auto; }
+.sa-assist .sa-assist-settings .stw-151-allies .sa-assist-checks { display:flex; flex-wrap:wrap; gap:4px; }
+.sa-assist .sa-assist-settings :is(.stw-151-member,.stw-subbody,.stw-watch-extra) > input { min-width:0; width:100%; }
+.sa-assist .sa-assist-settings .stw-watch-extra[open] { display:grid; gap:3px; min-width:0; grid-column:1/-1; }
+@media (orientation:portrait) {
+  .sa-assist .sa-assist-settings dialog.stw-subwindow {
+    top:auto; bottom:3px; max-height:min(calc(var(--assist-dock-height) - 6px),100dvh - 8px);
+  }
+  .sa-assist .sa-assist-settings .stw-151-grid .sa-assist-check { min-height:26px; }
+}
+
+/* #154: native-style tree and scrollable data sheets. */
+.sa-assist .stw-info[data-tab="STW 原版"] .sa-assist-settings-body {
+  display:flex; flex-direction:column; min-width:0; height:100%; gap:2px;
+}
+.sa-assist .stw-info[data-tab="STW 原版"] .stw-library {
+  flex:1 1 380px; min-height:124px; min-width:0;
+}
+.stw-library article { min-width:0; min-height:0; }
+.stw-lore-scroll { overflow:auto; border:1px solid #808080; margin-block:3px; }
+.stw-lore-scroll table {
+  border-collapse:collapse; white-space:nowrap; min-width:100%; width:max-content;
+  text-align:center; line-height:1.35; font-variant-numeric:tabular-nums;
+}
+.stw-lore-scroll :is(th,td) { padding:2px 4px; border:1px solid #aaa; }
+.stw-lore-scroll :is(th,.stw-species) { background:#e9e7e2; color:#000080; font-weight:normal; }
+.stw-lore-scroll :is(td,th):first-child { position:sticky; left:0; background:#f4f2ee; color:#000080; }
+.stw-lore-diagram { overflow:auto; margin:0; white-space:pre; font:12px/1.05 var(--stw-face); }
+.stw-lore-tools { display:flex; align-items:center; flex-wrap:wrap; gap:2px; }
+.stw-lore-tools output { margin-right:auto; }
+.sa-assist .stw-info .stw-find button.stw-lore-back { display:none; }
+@media (orientation:portrait) {
+  .sa-assist .stw-info[data-tab="STW 原版"] .stw-library.reading { grid-template-rows:minmax(0,1fr); }
+  .stw-library.reading > .stw-tree { display:none; }
+  .sa-assist .stw-info .stw-find:has(+ .stw-library.reading) button.stw-lore-back { display:block; }
+  .sa-assist .stw-info .stw-lore-tools output { display:none; }
+  .sa-assist .stw-info .stw-lore-tools output:not(:empty) { display:block; flex-basis:100%; }
+  .sa-assist .stw-info .stw-lore-tools button:not(.sa-assist-pet-state) { min-height:27px; padding-inline:3px; }
+}
+.stw-workshop { min-width:0; }
+.stw-workshop summary { cursor:pointer; padding:3px 1px; }
+.sa-assist .stw-workshop fieldset { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px; }
+.sa-assist .stw-workshop :is(label,.stw-materials) { grid-column:1/-1; min-width:0; }
+.sa-assist .stw-workshop :is(input[type=number],select) { width:100%; min-width:0; }
+.stw-materials { max-height:9em; overflow:auto; background:white; border:1px inset white; }
+.stw-workshop output { white-space:normal; overflow-wrap:anywhere; }
+.stw-map-more summary { cursor:pointer; padding-block:3px; }
+.stw-map-more[open] { display:grid; gap:2px; }
+@media (orientation:landscape) {
+  .sa-stw-bookmarks select[size] { height:320px; }
+  #sa-assist-map:has(.stw-map-more[open]) .sa-stw-bookmarks select[size] { height:233px; }
+}
+.stw-chapter { color:#000080; margin:6px 0 2px; padding-top:3px; border-top:1px dotted #888; }
+.sa-assist .stw-subwindow textarea { box-sizing:border-box; width:100%; min-width:0; max-height:28dvh; resize:vertical; }
+.stw-recovery-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; grid-column:1/-1; }
+@media (orientation:landscape) and (min-width:631px) {
+  .stw-recovery-links { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .sa-assist .sa-assist-settings .stw-sheet .sa-stw-actions-pair fieldset.sa-stw-tactic:not(.stw-pet-rows fieldset) {
+    grid-template-columns: minmax(0,24fr) minmax(0,18fr) 40px minmax(0,23fr) minmax(0,22fr);
+  }
+}
+@media (orientation:portrait) {
+  #sa-assist-report .stw-report-locks { order:-3; }
+  #sa-assist-report .stw-report-live { order:-2; }
+  #sa-assist-report > output { order:-1; }
+}
+.stw-two-steps { grid-column:1/-1; }
+.stw-two-steps summary { cursor:pointer; }
+.stw-step-pad { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; text-align:center; width:13em; margin-inline:auto; align-items:center; }
+/* A six-column growth table fits a 320px phone. Long locations and
+   skill names wrap within their merged cells instead of widening it. */
+.stw-lore-scroll table.stw-pet-sheet {
+  table-layout:fixed; width:100%; white-space:normal; overflow-wrap:anywhere;
+}
+.stw-pet-sheet tr:first-child th:first-child { width:18%; }
+.stw-pet-sheet tr:first-child th:nth-child(2) { width:22%; }
+@media (orientation:portrait), (max-width:630px) {
+  .stw-lore-scroll .stw-pet-sheet :is(td,th) { padding:2px 1px; font-size:12px; }
+  .sa-assist .stw-info[data-tab="STW 原版"] .stw-find:has(+ .stw-library.reading) output { display:none; }
+  .sa-assist .stw-info .stw-find:has(+ .stw-library.reading) select { max-width:34%; }
+}

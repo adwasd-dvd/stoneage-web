@@ -30,6 +30,7 @@ function stwMainWindow(a, general, secondary) {
     a.openSettings();
     if (!label) return;
     if (id === "watch") a.showRosters?.();
+    if (id === "team" && label === "默认回信") a.teamSession?.view?.showMail?.();
     const field = a.settingsPages.get(id).section.querySelector?.('[aria-label="' + label + '"]');
     const list = field?.closest?.("details");
     if (list) list.open = true;
@@ -142,7 +143,7 @@ function stwFiles(a, parent) {
     const b = element("button",title,parent,{type:"button",title:description,"data-stw":"189-"+code});
     b.onclick = action;
   };
-  button("存",1076,"保存出招设置到文件",()=>{
+  button("存",1076,"保存本服出招方案 JSON（不含自动处置授权）",()=>{
     try {
       const plan = stwPortablePlan({...stwPlan(a),name:"战斗方案"});
       const file = new Blob([JSON.stringify({stw:1,plan})], {type:"application/json"});
@@ -179,7 +180,103 @@ function stwFiles(a, parent) {
     };
     file.click();
   });
-  button("声",1087,"查询人物声望与 DP",()=>{
-    a.message.textContent = a.host.stwStatus?.() || "人物资料尚未同步";
+  button("声",1087,"查看最近同步的声望与 DP",()=>{
+    const status = a.host.stwStatus?.();
+    a.message.textContent = status ? "最近同步 · "+status : "人物资料尚未同步";
   });
+}
+
+// #188 uses the same material flags and animation as ItemWindow. Keep the
+// exact selection until the client sends the skill, including inventory page 3.
+function stwWorkshop(a, parent) {
+  const root = element("details","",parent,{class:"stw-workshop"});
+  element("summary","合成 | 料理 · 放置石头",root);
+  const group = stwGroup(root,"合成 | 料理");
+  const pets = stwSelect(group,"宠物","",[],"188-pet");
+  const skills = stwSelect(group,"技能","",[],"188-skill");
+  const list = element("div","",group,{class:"stw-materials",role:"group","aria-label":"道具"});
+  const start = element("button","开始合成",group,{type:"button","data-stw":"188-1086"});
+  start.disabled=true;
+  const reload = element("button","重选",group,{type:"button"});
+  const cash = stwGroup(root,"石币");
+  const gold = element("input","",cash,{type:"number",min:1,step:1,"aria-label":"放置石币数量"});
+  const place = element("button","放置石头",cash,{type:"button","data-stw":"188-1204"});
+  const status = element("output","",root,{role:"status"});
+  const tell = s => {status.textContent=s;};
+  const eligible = p => !p.egg && !p.guard && p.state !== "mail" && p.hp>0 && p.feedGuard &&
+    p.skills?.some(sk=>[200,201].includes(sk.id));
+  let roster=[], options=[], picks=[], key, floor;
+  const current = () => root.open && a.key && a.key===key && a.powered && a.host.state()?.field?.floor===floor;
+  const ready = () => current() && !a.teamSession?.permit && stwTeamIdle(a,"workshop") &&
+    !a.settings?.open && !a.tasks && !a.info && !a.host.workshopBusy?.();
+  const materials = () => {
+    const sk = options[skills.value];
+    const food = sk?.id===201;
+    list.replaceChildren();
+    start.disabled=true;
+    start.textContent=food?"开始料理":"开始合成";
+    picks=[];
+    if (!sk) return tell("没有可使用加工或料理的宠物。");
+    const items = stwCareBag(a.host.details()?.inventory?.items ?? []);
+    for (const it of items) {
+      if (!it.guard || !it.instance || (food ? !(it.flags&4) : !(it.flags&2) || (it.flags&60))) continue;
+      const box = stwBox(list,(it.slot-8)+" "+it.name,false,"188-slot-"+it.slot);
+      picks.push({it:{...it},box});
+      box.onchange=()=>{start.disabled=picks.filter(x=>x.box.checked).length<2;};
+    }
+    tell(items.length===45?"请先空出一格。":picks.length<2?"可用材料不足两格。":"选择至少两格，成败均消耗材料。");
+  };
+  const choose = () => {
+    skills.replaceChildren();
+    options=(roster[pets.value]?.skills ?? []).filter(s=>[200,201].includes(s.id));
+    options.forEach((s,i)=>element("option",s.name,skills,{value:i}));
+    skills.value="0";
+    materials();
+  };
+  const refresh = () => {
+    key=a.key;
+    floor=a.host.state?.()?.field?.floor;
+    gold.value="";
+    pets.replaceChildren();
+    roster=(a.host.details?.()?.pets?.pets ?? []).filter(eligible).map(p=>({...p,skills:p.skills.map(s=>({...s}))}));
+    roster.forEach((p,i)=>element("option",p.freeName || p.name,pets,{value:i}));
+    pets.value="0";
+    choose();
+  };
+  root.ontoggle=()=>{if (root.open) refresh();};
+  reload.onclick=refresh;
+  pets.onchange=choose;
+  skills.onchange=materials;
+  start.onclick=()=>{
+    if (!ready()) return tell("请回到空闲地图再操作。");
+    const pet=roster[pets.value], sk=options[skills.value], chosen=picks.filter(x=>x.box.checked).map(x=>x.it);
+    if (!pet || !sk || chosen.length<2) return;
+    const signedKey=key, signedFloor=floor, connection=a.host.guardConnection?.();
+    const valid=()=>{
+      if (!a.powered || a.key!==signedKey || a.teamSession?.permit || a.careSession?.pending || a.guard || a.drops || a.batchDrop || a.pendingEquip?.length || a.host.guardConnection?.()!==connection ||
+          a.host.state()?.field?.floor!==signedFloor || a.host.state()?.battle || a.host.state()?.blocked || a.host.state()?.field?.waitingWarp || a.run || a.serverTask) return false;
+      const d=a.host.details();
+      const live=d.pets?.pets?.find(p=>(p.slot??0)===(pet.slot??0) && p.feedGuard===pet.feedGuard && eligible(p));
+      const bag=stwCareBag(d.inventory?.items ?? []);
+      return !!live?.skills.some(s=>(s.slot??0)===(sk.slot??0) && s.id===sk.id) &&
+        bag.length<45 && chosen.every(x=>bag.some(y=>y.slot===x.slot && y.instance===x.instance &&
+          y.guard===x.guard && y.pile===x.pile && y.flags===x.flags));
+    };
+    if (!valid()) return tell("请留一空格，并重选宠物和材料。");
+    if (!confirm((pet.freeName||pet.name)+" · "+sk.name+"\n"+chosen.map(i=>(i.slot-8)+" "+i.name).join("、")+"\n失败也会消耗材料，继续？")) return;
+    if (!ready() || !valid() || !a.host.startMix?.(pet,sk,chosen,valid)) return tell("状态已变化，请重选。");
+    start.disabled=true;
+    picks.forEach(x=>{x.box.checked=false;});
+    tell("已交给游戏合成，结果以游戏提示为准。");
+  };
+  place.onclick=()=>{
+    if (!ready()) return tell("请回到空闲地图再操作。");
+    const n=Number(gold.value), have=a.host.details()?.inventory?.gold, connection=a.host.guardConnection?.();
+    if (!Number.isSafeInteger(n) || n<1 || !(n<have)) return tell("请填写正整数，至少留 1 石币。");
+    if (!confirm("放到地上 "+n+" 石币？其他玩家也能捡取。")) return;
+    if (!ready() || a.host.guardConnection?.()!==connection || a.host.details()?.inventory?.gold!==have || !a.host.placeGold?.(n)) return tell("余额或状态已变，请重新选择。");
+    gold.value="";
+    tell("已提交放置 "+n+" 石币。");
+  };
+  a.resetWorkshop=()=>{root.open=false;start.disabled=true;roster=[];options=[];picks=[];list.replaceChildren();pets.replaceChildren();skills.replaceChildren();gold.value="";tell("");};
 }

@@ -744,3 +744,19 @@ test("STW #130 native full restoratives, invalid doses and stack binding", () =>
   assert.equal(fight({inv:[{...full,slot:53}]}).doseGuard,"id:one:2");
   for (const slot of [8,24.5,54]) assert.equal(fight({inv:[{...full,slot}]}).kind,"attack");
 });
+
+test("130: a replacement reports its real command for missing opener and fallback skills", () => {
+  const settings = { petFirst:{kind:"skill",name:"指定技"},petThen:{kind:"skill",name:"后续技"} };
+  for (const [skills,command,label] of [
+    [[],[-1,-1],"战宠无可用动作"],
+    [[base],[0,19],"普攻"],
+    [[{...base,id:10,name:"撕咬"}],[0,19],"撕咬"],
+    [[{...rescue,slot:0}],[-1,-1],"首格救援，战宠跳过"],
+    [[base,{...base,id:10,slot:2,name:"后续技"}],[2,19],"后续技"],
+  ]) {
+    const result=fight({settings,skills});
+    assert.deepEqual(result.pet,command);
+    assert.equal(result.petLabel,label);
+    assert.ok(result.tacticFallback[0].endsWith(label));
+  }
+});

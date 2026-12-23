@@ -80,8 +80,9 @@ function stwChatWindow(body,a) {
     a.info?.body === body && a.infoTab === "聊天专页" && root.isConnected;
   const left = element("div","",root,{class:"stw-room-main"});
   const log = element("div","",left,{class:"stw-room-log",role:"log","aria-label":"聊天内容","data-stw":"146-1480",tabindex:"0"});
+  element("small","本次登录最近 20 条 · 过滤仅影响本页",left);
   const line = element("form","",left,{class:"stw-room-line"});
-  const input = element("input","",line,{maxlength:120,autocomplete:"off","aria-label":"附近发言",placeholder:"附近发言","data-stw":"146-1197"});
+  const input = element("input","",line,{maxlength:120,autocomplete:"off","aria-label":"附近发言",placeholder:"附近发言 · 回车发送","data-stw":"146-1197"});
   input.value = a.chatDraft.value;
   input.oninput = () => {
     if (!live()) return;

@@ -27,7 +27,7 @@ function stwCareIdle(a, d, betweenFights = false) {
   return !!(a.key && s?.field?.self && d.inventory && d.pets && d.status?.hp > 0 &&
     !d.battle && !s.battle && !s.blocked && !s.manual && !s.field.target &&
     !s.field.locked && !s.field.waitingWarp && !s.field.self.moving?.(performance.now()) &&
-    a.host.teamReady?.() !== false &&
+    a.host.teamReady?.() !== false && !a.host.workshopBusy?.() &&
     (!a.run || betweenFights && a.run.mode === "train" && !a.run.paused) && !a.serverTask && !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser);
 }
 function stwCareLeft(s, egg, now) {
@@ -95,6 +95,9 @@ function stwCareReport(a, s, d, now) {
     } else {
       lines.push(prefix + stwCareAssess(p, cfg));
     }
+  }
+  for (const [role,name] of [["mp","气瓶"],["eatMeat","补血肉"]]) {
+    if (s.enabled[role] && s.doses?.[role]) lines.push(name+"本次还可使用 "+s.doses[role]+" 次");
   }
   const summary = lines.concat(s.note, s.history).filter(Boolean).join("\n");
   if (report.textContent !== summary) report.textContent = summary;
@@ -169,6 +172,11 @@ export function renderStwCare(page, a) {
   const items = details().inventory?.items ?? [];
   function choice(box, title, name, options, code, ask, field) {
     const list = stwSelect(box, title, s[field] ?? "", [["", "请选择"], ...options], code + "-list");
+    const count = field !== "egg" && stwSelect(box, title+"上限", s.enabled[field] ? s.limits?.[field] ?? 1 : 1,
+      [1,2,3,5,10].map(n=>[n,n+" 次"]),code+"-limit");
+    if (count) count.onchange = () => {
+      if (current()) stwCareDisable(s, field, "次数已更改，请重新开启。");
+    };
     const input = s.box[field] = stwBox(box, name, !!s.enabled[field], code);
     input.onchange = () => {
       if (!current()) return;
@@ -183,10 +191,14 @@ export function renderStwCare(page, a) {
         return;
       }
       const selected = options.find(([id]) => id === list.value);
-      if (input.checked && (!selected || !confirm(ask + selected[1] + "？"))) input.checked = false;
+      const limit = count ? Number(count.value) : 1;
+      if (input.checked && (!selected || ![1,2,3,5,10].includes(limit) ||
+          !confirm(ask + selected[1] + (count ? "，最多 "+limit+" 次" : "") + "？"))) input.checked = false;
       if (!current()) return;
       if (field === "mp" && input.checked) {
-        if (!cfg.free || !stwBottlePick(details(), list.value)) {
+        s.bottles = stwCareBag(details().inventory?.items ?? []).filter(i=>i.guard===list.value &&
+          stwCareBottle(i,details().status)).slice(0,limit).map(i=>({slot:i.slot,instance:i.instance}));
+        if (!cfg.free || !s.bottles.length) {
           s.enabled.mp = input.checked = false;
           s.note = "请核对空位下限和气瓶库存后重新开启。";
           return;
@@ -202,6 +214,10 @@ export function renderStwCare(page, a) {
         }
         s.meatPick = shown;
       }
+      if (count && input.checked) {
+        (s.limits ??= {})[field] = limit;
+        (s.doses ??= {})[field] = Math.min(limit, field==="mp" ? s.bottles.length : s.meatPick.pile);
+      }
       s.enabled[field] = input.checked;
       s[field] = list.value;
       s.note = name + (input.checked ? "已开启" : "已关闭");
@@ -216,12 +232,12 @@ export function renderStwCare(page, a) {
     .map(i => [i.guard, i.name + " · " + (i.params || i.memo || "同种道具")])).entries()];
   choice(bag, "指定气瓶", "空位不足且缺气时用气瓶",
     choices(i => stwCareBottle(i, details().status)),
-    "131-1532", "仅缺气且空位不足时消耗选定的最后一瓶，每次确认只用一次。使用 ", "mp");
+    "131-1532", "仅缺气且空位不足时按格号使用现有气瓶 ", "mp");
   const meats = stwCareBag(items).filter(i => i.guard && stwCareMeat(i, details().status))
     .map(i => [i.instance, "第" + (i.slot - 8) + "格 · " + i.name + " × " + i.pile, { ...i }]);
-  choice(bag, "指定补血肉", "人物缺血时吃一份", meats,
-    "131-1375", "仅在人物缺血时吃一份，不会丢弃其他肉。使用 ", "eatMeat");
-  element("small", "气瓶按格号从小到大找已选种类，补血肉只用所选格。每次勾选只用一次，等数量和体力或气力变化后再确认。丢弃无补血功能的肉需另行开启。", bag);
+  choice(bag, "指定补血肉", "人物缺血时吃肉", meats,
+    "131-1375", "仅在人物缺血时使用该格 ", "eatMeat");
+  element("small", "气瓶按格号从小到大找已选种类，补血肉只用所选格。默认一次。连续使用须逐次收到消耗和恢复回执，新补入的物品不会使用。丢弃无补血功能的肉需另行开启。", bag);
   const list = element("textarea", "", bag, { rows: 3, "aria-label": "丢弃名单", placeholder: "丢弃名单，每行一个完整名称" });
   list.value = cfg.names ?? "";
   list.onchange = () => {
@@ -364,6 +380,8 @@ export function stwCareTick(a, now, allow = true) {
   if (s.pending) {
     const job = s.pending;
     if (job.observed(pets, at, d)) {
+      if (job.name === "eatMeat" && s.enabled.eatMeat)
+        s.meatPick = {...s.meatPick,pile:s.meatPick.pile-1};
       s.history.unshift("已更新 · " + job.label);
       s.history.length = Math.min(s.history.length, 4);
       s.pending = null;
@@ -374,10 +392,11 @@ export function stwCareTick(a, now, allow = true) {
     }
   }
   // Revoke stale choices even while full HP/MP would suppress use.
-  const bottle = s.enabled.mp && stwBottlePick(d, s.mp);
-  if (s.enabled.mp && !bottle)
+  const bottle = s.enabled.mp && !stwSupplyPending(s) && stwBottlePick(d, s.mp);
+  if (s.enabled.mp && !stwSupplyPending(s) && (!bottle || (s.bottles && (s.bottles[0]?.instance !== bottle.instance ||
+      s.bottles[0]?.slot !== bottle.slot))))
     stwCareDisable(s, "mp", "选定的气瓶已用完或变化，请重新选择。");
-  if (s.enabled.eatMeat && (!s.meatPick || !stwSameMeat(at(s.meatPick.slot), s.meatPick, d.status)))
+  if (s.enabled.eatMeat && !stwSupplyPending(s) && (!s.meatPick || !stwSameMeat(at(s.meatPick.slot), s.meatPick, d.status)))
     stwCareDisable(s, "eatMeat", "选定的补血肉已变化，请重新选择。");
   stwCareReport(a, s, d, now);
   if (s.pending) return true;
@@ -476,14 +495,15 @@ export function stwCareTick(a, now, allow = true) {
       }, () => a.host.itemUse(item.slot, p.slot + 1, guard));
     }
   }
-  if (bottle && free < cfg.free && (d.status.mp ?? 0) < d.status.maxMp) {
-    stwCareDisable(s, "mp", "");
+  if (s.enabled.mp && bottle && free < cfg.free && (d.status.mp ?? 0) < d.status.maxMp) {
+    s.bottles?.shift();
+    if (!s.bottles?.length || !s.doses || --s.doses.mp < 1) stwCareDisable(s, "mp", "");
     return send("mp", "使用 " + bottle.name, stwSupplyReceipt(bottle, "mp", d.status.mp ?? 0),
       () => a.host.itemUse(bottle.slot, 0, bottle.guard + ":mp:" + cfg.free + ":" + bottle.instance));
   }
   if (s.enabled.eatMeat && d.status.hp < d.status.maxHp) {
     const item = s.meatPick;
-    stwCareDisable(s, "eatMeat", "");
+    if (item.pile===1 || !s.doses || --s.doses.eatMeat < 1) stwCareDisable(s, "eatMeat", "");
     const guard = item.guard + ":meat:" + item.instance + ":" + item.pile;
     return send("eatMeat", "使用 " + item.name, stwSupplyReceipt(item, "hp", d.status.hp),
       () => a.host.itemUse(item.slot, 0, guard));

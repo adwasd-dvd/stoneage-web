@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-const { renderStwTeam, stwTeamTick, stwTeamMail, stwTeamChat, stwTeamReset } =
+const { renderStwTeam, stwTeamRows, stwTeamTick, stwTeamMail, stwTeamChat, stwTeamReset } =
   await import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 test("STW supplied client host uses native party controls and shares the mail cooldown", () => {
@@ -55,7 +55,9 @@ function fixture(t) {
   class E {
     children = [];
     setAttribute(k, v) { this[k] = v; }
-    append(el) { this.children.push(el); }
+    append(el) { el.parentElement = this; this.children.push(el); }
+    remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(el => el !== this); }
+    get firstElementChild() { return this.children[0]; }
     replaceChildren() { this.children = []; }
     contains(el) { return this === el || this.children.some(x => x.contains(el)); }
     get(label) {
@@ -327,10 +329,13 @@ test("STW changing a live parcel selection cancels it; a paused trainer can requ
 });
 
 test("STW #153 default reply chooses a single local template, never an incoming command or pet mail", t => {
-  const { a, calls, card, set, click } = fixture(t);
+  const { a, calls, card, set, click, page } = fixture(t);
+  a.teamSession.templates = ["稍后再聊", "正在练级"];
+  renderStwTeam(page,a);
+  assert.equal(page.get("回信模板（每行一条）"),undefined);
   set("在线收件人", "0");
-  set("回信模板（每行一条）", "稍后再聊\n正在练级");
   set("默认回信", "1");
+  assert.equal(a.teamSession.defaultReply,"正在练级");
   click("下一封普通信回复一次");
   const msg = {text:"约见",index:0,petSprite:9};
   stwTeamMail(a,msg);
@@ -386,4 +391,164 @@ test("STW party commands bind one current member and cannot restart a manual pau
   assert.equal(a.teamSession.control,null);
   assert.equal(a.run.paused,false);
   assert.deepEqual(calls,[]);
+});
+
+test("STW #142 member controls follow live leadership and reject a changed slot after confirmation", t => {
+  const { a,page,self,leader,details,calls,click } = fixture(t);
+  a.info = {body:page};
+  a.infoTab = "组队队员";
+  details.party = [self,leader];
+  page.replaceChildren();
+  const sync = stwTeamRows(page,a);
+  click("允许 乙");
+  assert.equal(a.policy.team.allow,"乙");
+  click("拒绝 乙");
+  assert.equal(a.policy.team.allow,"");
+  assert.equal(a.policy.team.deny,"乙");
+  globalThis.confirm = () => { details.party[1] = {...leader,id:8}; return true; };
+  click("移出队员 乙");
+  assert.deepEqual(calls,[]);
+  sync();
+  globalThis.confirm = () => true;
+  click("移出队员 乙");
+  assert.deepEqual(calls,[["kick",1,8]]);
+  details.party = [leader,self];
+  sync();
+  assert.equal(page.get("移出队员 乙").disabled,true);
+  click("移出队员 乙");
+  assert.equal(calls.length,1);
+});
+
+test("STW #144 native mailbox keeps history order and unread lamp, requiring the exact letter and contact", () => {
+  const main = readFileSync(join(process.env.STONEAGE_ASSIST_MODULES,"main.js"),"utf8");
+  const bindings = main.match(/  teamCards: [\s\S]*?(?=\n  petState:)/)?.[0];
+  assert.ok(bindings);
+  const card = {slot:0,used:true,name:"乙"};
+  const letter = {text:"在吗",unread:true}, older = {text:"你好",unread:false};
+  const history = [older,letter], lamps = [];
+  let saves = 0;
+  const mail = {
+    key:"sa.mail.甲",open:false,book:[card],history:new Map([[0,history]]),
+    host:{lamp:v=>lamps.push(v)},save:()=>saves++,anyUnread:()=>history.some(x=>x.unread),
+  };
+  const {teamInbox} = runInNewContext("({" + bindings + "})",{
+    screen:{menus:{mail}},selfStatus:{name:"甲"},addressBook:[card]
+  });
+  assert.deepEqual(teamInbox(card),[letter,older]);
+  assert.deepEqual(history,[older,letter]);
+  mail.key = "sa.mail.丙";
+  assert.equal(teamInbox(card),undefined);
+  mail.key = "sa.mail.甲";
+  assert.equal(teamInbox({...card}),undefined);
+  mail.open = true;
+  assert.equal(teamInbox(card,letter,"read"),false);
+  mail.open = false;
+  assert.equal(teamInbox(card,{...letter},"delete"),false);
+  assert.equal(saves,0);
+  assert.equal(teamInbox(card,letter,"read"),true);
+  assert.equal(letter.unread,false);
+  assert.equal(teamInbox(card,letter,"read"),true);
+  assert.equal(saves,1);
+  assert.equal(teamInbox(card,letter,"delete"),true);
+  assert.deepEqual(history,[older]);
+  assert.equal(saves,2);
+  assert.deepEqual(lamps,[false,false]);
+});
+
+test("STW #144 reads only by selection and prepares a plain reply without copying or sending", t => {
+  const {a,cards,card,click,set,page,calls} = fixture(t);
+  a.info = {body:page};
+  a.infoTab = "一般邮件";
+  const letter = {text:"约见",unread:true};
+  a.host.teamInbox = (contact,message,action) => {
+    if (contact !== cards[0]) return;
+    if (!action) return [letter];
+    assert.equal(message,letter);
+    calls.push(action);
+    return true;
+  };
+  renderStwTeam(page,a,a.infoTab);
+  set("人物名片","0");
+  assert.deepEqual(calls,[]);
+  set("收到的信","0");
+  click("回复此信");
+  assert.equal(page.get("在线收件人").value,"0");
+  assert.equal(page.get("信件正文").value,"");
+  assert.equal(page.get("随信道具"),undefined);
+  globalThis.confirm = () => { cards[0] = {...card}; return true; };
+  click("删除此信");
+  assert.deepEqual(calls,["read"]);
+});
+
+test("STW #108 requests only below threshold across all bag pages, never for equipped or overflow items", t => {
+  const {a,item,details,page,calls,card,click,set} = fixture(t);
+  a.info = {body:page};
+  a.infoTab = "自动寄气";
+  details.inventory.items = [8,53,54].map(slot => ({...item,slot}));
+  renderStwTeam(page,a,a.infoTab);
+  assert.equal(page.get("寄送范围").value,"3");
+  assert.equal(page.get("随信道具"),undefined);
+  set("在线收件人","0");
+  set("库存少于（件）","2");
+  click("缺货时求助一次");
+  assert.equal(stwTeamTick(a,0),false);
+  details.inventory.items[1].pile = 1;
+  assert.equal(stwTeamTick(a,500),true);
+  assert.equal(stwTeamTick(a,1000),false);
+  assert.deepEqual(calls,[[card,"请支援气瓶。"]]);
+});
+
+test("STW #153 bounded exact replies respect cooldown, coalesce bursts and stop on identity drift", t => {
+  const {a,page,card,calls,click,set} = fixture(t);
+  const incoming = {text:"补给吗",index:0,petSprite:-1};
+  set("在线收件人","0");
+  set("信件正文","稍后再聊");
+  set("匹配回复上限","2");
+  page.get("匹配回复上限").oninput();
+  click("按上限回复");
+  stwTeamMail(a,incoming);
+  assert.equal(stwTeamTick(a,0),true);
+  stwTeamMail(a,incoming);
+  stwTeamMail(a,incoming);
+  assert.equal(stwTeamTick(a,500),false);
+  assert.equal(stwTeamTick(a,5000),true);
+  assert.equal(a.teamSession.permit,null);
+  stwTeamMail(a,incoming);
+  assert.equal(stwTeamTick(a,10000),false);
+  assert.deepEqual(calls,[[card,"稍后再聊"],[card,"稍后再聊"]]);
+  click("按上限回复");
+  stwTeamMail(a,incoming);
+  card.guard = "replacement";
+  assert.equal(stwTeamTick(a,10500),false);
+  assert.equal(a.teamSession.permit,null);
+  assert.equal(calls.length,2);
+});
+
+test("107: pickup is manual, unambiguous and rechecked; inquiries fill only a draft", t=>{
+  const {a,click,state,calls,page,details}=fixture(t);
+  const near=state.field.actors;
+  a.host.pickGround=o=>calls.push(o.id);
+  click("询问");
+  assert.equal(page.get("信件正文").value,"背包还有几个空位？");
+  click("买智慧果");
+  assert.deepEqual(calls,[]);
+  const item={id:3,x:11,y:21,name:"草",kind:"item"};
+  near.set(3,item);
+  near.set(4,{...item,id:4,x:10,y:20,kind:"gold"});
+  click("捡身边物品");
+  near.delete(4);
+  near.set(5,{...item,id:5,kind:"pet"});
+  click("捡身边物品");
+  assert.deepEqual(calls,[]);
+  near.delete(5);
+  click("捡身边物品");
+  assert.deepEqual(calls,[3]);
+  item.kind="pet";
+  const save=globalThis.confirm;
+  globalThis.confirm=()=>{near.set(3,{...item});return true;};
+  click("捡身边宠物");
+  globalThis.confirm=save;
+  details.pets.pets=Array(5).fill({});
+  click("捡身边宠物");
+  assert.deepEqual(calls,[3]);
 });

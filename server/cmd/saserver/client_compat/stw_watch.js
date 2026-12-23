@@ -122,7 +122,48 @@ export function stwWatchReasons(cfg, state, time) {
   return found;
 }
 
+// #135-1274 is an explicit, single-use permit. Do not serialize the text
+// or a checked box in the character policy. This is separate from #146.
+function stwDisarmPauseSpeech(a, message = "") {
+  a.stwPauseSpeech = null;
+  if (a.stwPauseBox) a.stwPauseBox.checked = false;
+  if (a.stwPauseNote) a.stwPauseNote.textContent = message;
+}
+
+function stwPauseSpeechTick(a, state, snap, hits, stopped, now) {
+  const job = a.stwPauseSpeech;
+  if (!job) return;
+  const field = state.field;
+  const run = a.run;
+  if (!a.powered || !field?.self || job.key !== a.key || job.self !== field.self.id ||
+      job.floor !== field.floor || job.sequence !== a.mapSequence ||
+      job.cfg !== a.policy.watch || job.cfg.action !== "pause" || !(job.cfg.members > 0) ||
+      a.serverTask || (run && run.mode !== "train") || (job.run && run !== job.run)) {
+    return stwDisarmPauseSpeech(a, "角色、地图或练级状态改变，已取消发言");
+  }
+  if (!run) return;
+  job.run = run;
+  if (stopped && hits[0] === "members") job.due = now + 4000;
+  if (job.due == null) return;
+  // Only an actual transition to a party-size pause starts the four-second
+  // delay. Changing the reason, re-entering battle or recovering cancels it.
+  if (!run.paused || hits[0] !== "members" || state.battle || snap.battle ||
+      !state.status || !(state.status.hp > 0) || !field.self.id ||
+      !Array.isArray(snap.party) || !snap.party.some(Boolean) ||
+      run.floor !== field.floor || run.mapSequence !== a.mapSequence) {
+    return stwDisarmPauseSpeech(a, "暂停原因已变，未发言");
+  }
+  if (now < job.due) return;
+  stwDisarmPauseSpeech(a);
+  const sent = now - job.due < 1000 && !state.blocked && !state.manual &&
+    !field.locked && !field.waitingWarp && !a.teamSession?.speech?.job &&
+    a.host.sendNearby?.(job.text);
+  if (a.stwPauseNote) a.stwPauseNote.textContent = sent ? "已发附近消息一次" : "未能发言，已停止";
+}
+
 function stwWatchReset(a) {
+  stwDisarmPauseSpeech(a);
+  a.stwPauseBox = a.stwPauseNote = null;
   a.stwWatch = a.stwWatchView = a.stwBattleAt = null;
   a.stwWatchText = "";
 }
@@ -141,6 +182,7 @@ function stwWatchDisplay(a, text) {
 export function stwWatchTick(a, now, immediate = false, wall = new Date()) {
   const cfg = a.policy?.watch;
   if (!cfg?.enabled || !a.key) {
+    if (a.stwPauseSpeech) stwDisarmPauseSpeech(a);
     if (a.stwWatch || a.stwWatchText) {
       a.stwWatch = null;
       stwWatchDisplay(a, "");
@@ -185,12 +227,14 @@ export function stwWatchTick(a, now, immediate = false, wall = new Date()) {
   }
   if (s.paused && run?.paused && (!Array.isArray(snap.inventory?.items) || !Array.isArray(snap.pets?.pets) ||
       !Array.isArray(snap.party) || !snap.status)) {
+    if (a.stwPauseSpeech) stwDisarmPauseSpeech(a, "资料不完整，未发言");
     stwWatchDisplay(a, "暂停保护 · 等待资料更新");
     s.blocked = true;
     return true;
   }
   const id = hits.join(",");
   if (!hits.length) {
+    stwPauseSpeechTick(a, state, snap, hits, false, now);
     s.last = "";
     s.blocked = false;
     s.requested = false;
@@ -217,11 +261,20 @@ export function stwWatchTick(a, now, immediate = false, wall = new Date()) {
       if (hit === "field" || hit === "battle") (s.timeout ??= new Set()).add(hit);
     }
   }
+  let stopped = false;
   if (s.blocked && run && !run.paused && !run.caught) {
     a.pause();
+    stopped = run.mode === "train" && run.paused;
+    // #1560 (412709) handles a field coordinate once. Never change #1373
+    // protectPoint or issue a move. A later patrol can anchor at the new tile.
+    if (stopped && cfg.cancelAnchor && state.field?.self && !state.battle && !snap.battle) {
+      run.anchor = run.neighbor = run.lastBlocked = null;
+      run.blockedSteps = 0;
+    }
     s.paused = !!cfg.resume && run.mode === "train";
     s.waiting = s.paused ? new Set(hits) : null;
   }
+  stwPauseSpeechTick(a, state, snap, hits, stopped, now);
   if (s.blocked && task?.state === "running" && !task.requested && !s.requested && !a.guard) {
     s.requested = true;
     a.host.controlTask?.({ action: "pause" });
@@ -245,6 +298,7 @@ function renderStwWatch(page, a) {
   const key = a.key;
   const change = (id, v) => {
     if (a.key !== key || a.policy.watch !== cfg || page.hidden || !a.settings.open) return;
+    if (a.stwPauseSpeech && cfg[id] !== v) stwDisarmPauseSpeech(a, "监测条件已改，请重新开启发言");
     cfg[id] = v;
     if (a.stwWatch) {
       a.stwWatch.paused = false;
@@ -257,7 +311,7 @@ function renderStwWatch(page, a) {
   const conditions = element("div", "", page, {class:"stw-conditions"});
   const box = stwGroup(page, "条件满足时处理");
   const toggle = (parent, id, title) => {
-    const el = stwBox(parent, title, cfg[id], "watch-" + id);
+    const el = stwBox(parent, title, cfg[id], id === "cancelAnchor" ? "135-1560" : "watch-" + id);
     el.onchange = () => change(id, el.checked);
   };
   const number = (parent, id, label, max) => {
@@ -273,6 +327,32 @@ function renderStwWatch(page, a) {
   number(box, "wait", "持续多少秒后暂停", 300);
   toggle(box, "sound", "首次命中播放提示音");
   toggle(box, "resume", "恢复后继续本次辅助练级");
+  const extra = element("details","",box,{class:"stw-watch-extra"});
+  element("summary","停战附加操作",extra);
+  toggle(extra, "cancelAnchor", "取消原地（清除自走锚点）");
+  element("small","只在平时暂停练级时处理，不改变主控原地锁定。",extra);
+  const speech = element("input","",extra,{type:"text",maxlength:70,placeholder:"附近频道 · 单行普通文字","aria-label":"人数不足时说话内容"});
+  speech.value = a.stwPauseSpeech?.text ?? "";
+  const permit = a.stwPauseBox = stwBox(extra,"人数不足停战后说话一次",!!a.stwPauseSpeech,"135-1274");
+  const note = a.stwPauseNote = element("output", "", extra,{role:"status"});
+  element("small","设置队伍人数、启用监测并选择暂停。本次练级因人数不足暂停 4 秒后发一次附近消息。",extra);
+  const current = () => a.stwPauseBox === permit && a.key === key && a.policy.watch === cfg &&
+    a.settings.open && !page.hidden && page.contains(extra);
+  speech.oninput = () => { if (current()) stwDisarmPauseSpeech(a); };
+  permit.onchange = () => {
+    if (!current()) return;
+    if (!permit.checked) return stwDisarmPauseSpeech(a);
+    const state = a.host.state?.(), field = state?.field, text = speech.value.trim();
+    if (!text || text.startsWith("/") || /[\u0000-\u001f\u007f]/.test(speech.value) || text.length > 70)
+      return stwDisarmPauseSpeech(a, "请输入 1–70 字普通文字，不能发送指令");
+    if (!cfg.enabled || cfg.action !== "pause" || !(cfg.members > 0))
+      return stwDisarmPauseSpeech(a, "先启用人数不足暂停");
+    if (!a.powered || !a.key || !field?.self?.id || !a.host.sendNearby || a.serverTask || state.battle ||
+        a.run && (a.run.mode !== "train" || a.run.paused))
+      return stwDisarmPauseSpeech(a, "请在地图待命或本地练级时开启");
+    a.stwPauseSpeech = { cfg, key, self:field.self.id, floor:field.floor, sequence:a.mapSequence, text, run:a.run };
+    note.textContent = "已开启 · 附近一次";
+  };
   a.stwWatchView = element("output", "", box, { role: "status", class: "sa-stw-location" });
   element("small", "数值 0 或空白表示关闭。只检查现有资料，战斗照常结算。仅恢复由这里暂停的练级。脚本、抓宠和原生遇敌需手动继续。超时后请先取消对应条件。", box);
   const panels = [];

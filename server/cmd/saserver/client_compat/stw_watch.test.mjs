@@ -239,3 +239,79 @@ test("STW field timeout does not inherit idle time from before a training run", 
   assert.equal(run.paused,false);
   assert.equal(stwWatchTick(a,121000,true),true);
 });
+
+function shortage(authorized = true) {
+  const data = example();
+  const { a, state, details } = data;
+  const sent = [];
+  a.host.sendNearby = text => { sent.push(text); return true; };
+  a.requested = a.entered = true;
+  state.field.self.id = 7;
+  details.party.pop();
+  if (authorized) a.stwPauseSpeech = {
+    cfg:a.policy.watch, key:a.key, self:7, floor:1, sequence:a.mapSequence, text:"请归队", run:a.run,
+  };
+  return { ...data, sent };
+}
+
+test("STW #135-1274 one explicit permit, four seconds from the owned pause, never a repeated message", () => {
+  for (const permit of [true,false]) {
+    const { a, sent } = shortage(permit);
+    a.policy.watch.wait = 1;
+    stwWatchTick(a,0);
+    assert.equal(a.run.paused,false);
+    stwWatchTick(a,1000);
+    assert.equal(a.run.paused,true);
+    stwWatchTick(a,4999);
+    assert.deepEqual(sent,[]);
+    stwWatchTick(a,5000,true);
+    stwWatchTick(a,9000);
+    assert.deepEqual(sent,permit ? ["请归队"] : []);
+    assert.ok(!a.stwPauseSpeech);
+  }
+});
+
+test("STW #135-1274 recovery, missing data, changed owner, other chat, blocked and delayed ticks cancel speech", () => {
+  for (const invalidate of [
+    ({details}) => details.party.push({}),
+    ({details}) => details.party = [],
+    ({details}) => details.inventory = null,
+    ({state}) => state.battle = {},
+    ({state}) => state.blocked = true,
+    ({state}) => state.field.self.id++,
+    ({a}) => a.mapSequence++,
+    ({a}) => a.teamSession = {speech:{job:{}}},
+    ({a}) => a.run = null,
+    ({a}) => a.policy.watch.enabled = false,
+    ({a}) => a.stwPauseSpeech.due -= 1100,
+  ]) {
+    const data = shortage();
+    stwWatchTick(data.a,0);
+    invalidate(data);
+    stwWatchTick(data.a,4000);
+    assert.ok(!data.a.stwPauseSpeech);
+    assert.deepEqual(data.sent,[]);
+  }
+  const { a, sent } = shortage();
+  a.pause();
+  stwWatchTick(a,0);
+  stwWatchTick(a,4000);
+  assert.deepEqual(sent,[]);
+});
+
+test("STW #135-1560 only clears the local patrol anchor on the transition, not the persistent lock", () => {
+  for (const enabled of [true,false]) {
+    const { a } = shortage(false);
+    a.policy.watch.cancelAnchor = enabled;
+    a.policy.protectPoint = true;
+    Object.assign(a.run,{anchor:[3,4], neighbor:[3,5], blockedSteps:2});
+    stwWatchTick(a,0);
+    assert.equal(a.policy.protectPoint,true);
+    assert.deepEqual(a.run.anchor, enabled ? null : [3,4]);
+    assert.deepEqual(a.run.neighbor, enabled ? null : [3,5]);
+    assert.equal(a.run.blockedSteps, enabled ? 0 : 2);
+    a.run.anchor = [5,6];
+    stwWatchTick(a,500);
+    assert.deepEqual(a.run.anchor,[5,6]);
+  }
+});
