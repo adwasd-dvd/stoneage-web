@@ -572,29 +572,7 @@ func TestSamugirEmptyEscortReturn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
-				e, now := samugirRescueResident(t, w, false)
-				w.residentPace.hostLimit = ResidentMaxIdleSpeed
-				e.noenemy, w.Rules.EncounterRate = 0, 1
-				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 950, 500, 400
-				maxHP, mp := w.maxHPMP(e)
-				e.char.HP, e.char.MP = (maxHP*92+99)/100, mp
-				escort := w.petAt(e, e.pets.Battle)
-				if w.petMaxHP(escort) != 1190 || e.eventNow(64) || e.eventDone(64) {
-					t.Error("unexpected precondition")
-					return
-				}
-				escort.HP = tc.hp
-				for i, it := range e.inv {
-					if it != nil && it.ID == 1612 && !it.QuestReward {
-						e.inv[i] = nil
-					}
-				}
-				e.clearEventNow(63)
-				e.setEventDone(63)
-				e.pets.Pool = append(e.pets.Pool, e.pets.Pets[4])
-				e.pets.Pets[4] = w.petFromEnemy(w.game.Battle.Enemies[352])
-				e.pets.Pets[4].Owner = e.char.ID
-				w.placeOnFloor(e, 1006, 15, 22, 0)
+				e, now, escort := samugirEscortHome(t, w, tc.hp)
 				r := e.aiActor.resident
 				start, cash, fare := *now, e.char.Gold, r.nativeRouteFees[heroEntryFareKey]
 				party, pool, shells := e.pets.Pets, slices.Clone(e.pets.Pool), w.countItem(e, 2414)
@@ -635,11 +613,90 @@ func TestSamugirEmptyEscortReturn(t *testing.T) {
 					}
 				}
 				t.Logf("CHECK initial=%d need=%v clinic=%s out=%s outHP=%d quest=%s crossings=%d progress64=%s falls=%d defeats=%d net=%d food=%d floor=%d", tc.hp, need, clinic, out, outHP, next, crossings, delivered, falls, defeats, e.char.Gold-cash, w.residentRationsOnHand(e), e.floor)
-				if tc.hp < 595 && (clinic == 0 || clinic >= out || outHP != 1190) {
+				if clinic == 0 || clinic >= out || outHP != 1190 {
 					t.Error("empty-handed escort left without clinic recovery")
 				}
 				if out == 0 || crossings == 0 || delivered == 0 {
 					t.Error("no water stone acceptance")
+				}
+			})
+		})
+	}
+}
+
+func samugirEscortHome(t *testing.T, w *World, value int) (*entity, *time.Time, *Pet) {
+	t.Helper()
+	e, now := samugirRescueResident(t, w, false)
+	w.residentPace.hostLimit = ResidentMaxIdleSpeed
+	e.noenemy, w.Rules.EncounterRate = 0, 1
+	e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 950, 500, 400
+	maxHP, mp := w.maxHPMP(e)
+	e.char.HP, e.char.MP = (maxHP*92+99)/100, mp
+	escort := w.petAt(e, e.pets.Battle)
+	if w.petMaxHP(escort) != 1190 || e.eventNow(64) || e.eventDone(64) {
+		t.Error("unexpected precondition")
+	}
+	escort.HP = value
+	for i, it := range e.inv {
+		if it != nil && it.ID == 1612 && !it.QuestReward {
+			e.inv[i] = nil
+		}
+	}
+	e.clearEventNow(63)
+	e.setEventDone(63)
+	e.pets.Pool = append(e.pets.Pool, e.pets.Pets[4])
+	e.pets.Pets[4] = w.petFromEnemy(w.game.Battle.Enemies[352])
+	e.pets.Pets[4].Owner = e.char.ID
+	w.placeOnFloor(e, 1006, 15, 22, 0)
+	r := e.aiActor.resident
+	// A recent rescue, without carrying over any decision or payment authority.
+	r.lastScript, r.lastScriptUntil = residentHeroIslandRescueScript.ID, now.Add(19*time.Minute)
+	return e, now, escort
+}
+
+func TestSamugirEscortClinicBoundaries(t *testing.T) {
+	for _, scenario := range []string{"selected", "expired", "unrelated", "training", "practice", "checkpoint", "started", "unaccepted", "backup", "ready", "reserve", "food", "loan"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, pet := samugirEscortHome(t, w, 510)
+				r := e.aiActor.resident
+				switch scenario {
+				case "selected":
+					r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: heroWaterStonePlan}}}
+				case "expired":
+					r.lastScriptUntil = *now
+				case "unrelated":
+					r.lastScript = residentHeroIslandEntryScript.ID
+				case "training":
+					r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+				case "practice":
+					r.practicePet = pet
+				case "checkpoint":
+					r.scriptCheckpoint = &scriptCheckpoint{}
+				case "started":
+					e.setEventNow(64)
+				case "unaccepted":
+					setFlag(&e.char.EndEvents, 63, false)
+				case "backup":
+					p := e.pets.Pets[1]
+					p.Level, p.VariableAI = pet.Level, pet.VariableAI
+					p.HP = w.petMaxHP(p)
+				case "ready":
+					pet.HP = (w.petMaxHP(pet)*3 + 3) / 4
+				case "reserve":
+					e.char.Gold = w.residentProtectedGold(e)
+				case "food":
+					w.addItem(e.inv, w.newItem(w.game.Items[1612]))
+				case "loan":
+					r.credit.Principal = e.char.Gold - w.residentCashReserve(e)
+				}
+				party, pool, bag, gold := e.pets.Pets, slices.Clone(e.pets.Pool), *e.inv, e.char.Gold
+				if w.residentNeedsTrainingPetClinic(e) != (scenario == "selected") {
+					t.Error("unexpected clinic decision")
+				}
+				if party != e.pets.Pets || !slices.Equal(pool, e.pets.Pool) || bag != *e.inv || gold != e.char.Gold {
+					t.Error("clinic quote changed protected resources")
 				}
 			})
 		})
