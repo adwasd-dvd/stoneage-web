@@ -21,6 +21,11 @@ import (
 // of its timers. Use -tags resident_replay with the isolated release data.
 // This is a short autonomous canary, not proof of quest or campaign completion.
 func TestResidentClockReplay(t *testing.T) {
+	for _, key := range []string{"STONEAGE_TEST_DATA", "STONEAGE_FISHING_AREA_TEST_DATA", "STONEAGE_SCRIPT_TEST_DATA"} {
+		if os.Getenv(key) == "" {
+			t.Fatalf("isolated input required: %s", key)
+		}
+	}
 	g, err := data.Load(os.Getenv("STONEAGE_TEST_DATA"))
 	if err != nil {
 		t.Fatal(err)
@@ -78,15 +83,30 @@ func TestResidentClockReplay(t *testing.T) {
 		kinds := map[string]int{}
 		feather, awards, peak := 0, 0, 0
 		const horizon = 2 * time.Hour
-		const interval = 10 * time.Second
+		// Match publishResidentWorld's cadence with a fixed moderate CPU
+		// headroom tier. Check the actual transition and tick counters.
+		const interval = 2 * time.Second
+		const limit = 4
+		status := w.ResidentStatusUnder(limit, false)
+		if status.Mode != "idle-grace" || status.AcceleratedTicks != 0 {
+			t.Fatal("expected initial grace")
+		}
 		for elapsed := interval; elapsed <= horizon; elapsed += interval {
 			time.Sleep(interval)
 			synctest.Wait()
-			if time.Since(start) != elapsed || w.now().Sub(epoch) != elapsed {
-				t.Fatal("world clock drift")
+			status = w.ResidentStatusUnder(limit, false)
+			if elapsed < residentIdleDelay && (status.Mode != "idle-grace" || status.AcceleratedTicks != 0) {
+				t.Fatalf("early acceleration at %s", elapsed)
 			}
-			active, holders, levels, gold := 0, 0, 0, 0
+			if elapsed >= residentIdleDelay+interval && (status.Mode != "idle-batch" || status.AcceleratedTicks == 0 || status.Ticks <= status.AcceleratedTicks) {
+				t.Fatalf("elapsed=%s mode=%s ticks=%d accelerated=%d", elapsed, status.Mode, status.Ticks, status.AcceleratedTicks)
+			}
+			if elapsed%(10*time.Second) != 0 {
+				continue
+			}
+			active, holders, levels, gold, slots, battles := 0, 0, 0, 0, 0, 0
 			w.Do(func() {
+				slots, battles = w.aiActors.activeScriptTrials, w.battleSeq
 				for p, b := range actors {
 					if p.resident.script != nil {
 						holders++
@@ -118,14 +138,14 @@ func TestResidentClockReplay(t *testing.T) {
 			if w.Panics() != 0 {
 				t.Fatal("world panic")
 			}
-			if slots := w.aiActors.activeScriptTrials; slots != holders {
+			if slots != holders {
 				t.Fatalf("elapsed=%s script slots=%d holders=%d", elapsed, slots, holders)
 			}
 			peak = max(peak, holders)
 			if elapsed%(30*time.Minute) == 0 {
-				t.Logf("elapsed=%s active=%d levels=%+d cash=%+d awards=%d feathers=%d battles=%d moves=%d starts=%d pauses=%d ends=%d peakSlots=%d", elapsed, active, levels, gold, awards, feather, w.battleSeq, w.residentPace.moves, kinds["脚本开始"], kinds["脚本暂停"], kinds["脚本结束"], peak)
+				t.Logf("elapsed=%s active=%d levels=%+d cash=%+d awards=%d feathers=%d battles=%d moves=%d fastTicks=%d starts=%d pauses=%d ends=%d peakSlots=%d", elapsed, active, levels, gold, awards, feather, battles, status.Moves, status.AcceleratedTicks, kinds["脚本开始"], kinds["脚本暂停"], kinds["脚本结束"], peak)
 			}
-			if elapsed == horizon && (active == 0 || levels <= 0 || w.battleSeq == 0 || w.residentPace.moves == 0 || awards <= 0) {
+			if elapsed == horizon && (active == 0 || levels <= 0 || battles == 0 || status.Moves == 0 || status.BattleRounds == 0 || awards <= 0) {
 				t.Fatal("missing autonomous progression")
 			}
 		}
