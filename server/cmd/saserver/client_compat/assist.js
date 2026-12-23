@@ -1521,6 +1521,8 @@ function swapCandidate(p, pets) {
     (p.slot ?? 0) !== (pets.battle ?? 0) && (p.slot ?? 0) !== (pets.ride ?? 0);
 }
 
+const stwStatKeys = ["vital", "str", "tgh", "dex"];
+
 export class FieldAssist {
   timedItems = { exp: {}, water: {} };
   profile = { ...initial };
@@ -2205,7 +2207,7 @@ export class FieldAssist {
     const pages = new Map();
     const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"], ["watch","异常处理"],
       ["team","队伍邮件"], ["care","背包宠物"]];
-    const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"]];
+    const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["points", "自动加点"]];
     for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
@@ -2270,6 +2272,119 @@ export class FieldAssist {
     });
     dialog.addEventListener("close", () => { this.syncClassic?.(); });
     this.policyFields = policyFields;
+  }
+
+  // #199, 4101B0..410365. The manual StatUp path spends one point.
+  // Never predict a debit or retry a timed-out, unacknowledged spend.
+  renderStatPlan(page) {
+    page.replaceChildren();
+    const root = stwGroup(page, "自动加点");
+    const key = this.key, status = this.host.state().status;
+    const current = () => this.powered && key && this.key === key && page.contains(root) &&
+      this.settings.open && !page.hidden;
+    const names = ["体力", "腕力", "耐力", "速度"];
+    element("small", "目标为基础属性。顺序小的先加，同序按体、腕、耐、速。目标 0 跳过。", root);
+    const rows = stwStatKeys.map((k,i) => {
+      const row = element("div", "", root, {class:"sa-stw-point-row"});
+      element("span", names[i] + " " + (status?.[k] ?? 0), row);
+      const goal = stwNumber(row,"目标",this.statPlan?.goals[i] ?? 0,999);
+      const rank = stwNumber(row,"顺序",this.statPlan?.ranks[i] ?? i+1,4);
+      rank.min = 1;
+      goal.onchange = rank.onchange = () => { if (current()) this.stopStatPlan("设置已改，请重新开启。"); };
+      return [goal,rank];
+    });
+    const enabled = this.pointsToggle = stwBox(root, "本次登录自动加点", !!this.statPlan, "199-1569");
+    this.pointsNote = element("output", this.pointsResult || "", root, {role:"status"});
+    element("small", "会使用现有及新获得的升级点。开始服务端任务或收到异常回执时停止。", root);
+    enabled.onchange = () => {
+      if (!current()) return;
+      if (!enabled.checked) return this.stopStatPlan("已停止自动加点。");
+      const st = this.host.state().status;
+      const goals = rows.map(([x])=>Number(x.value)), ranks = rows.map(([,x])=>Number(x.value));
+      if (this.serverTask || !st || !this.host.spendPoint || this.pointsWait > performance.now() ||
+          !goals.every(x=>Number.isInteger(x) && x>=0 && x<=999) ||
+          !ranks.every(x=>Number.isInteger(x) && x>=1 && x<=4) ||
+          !goals.some((v,i)=>v>(st[stwStatKeys[i]] ?? 0)))
+        return this.stopStatPlan("请在任务外设置未达目标及顺序 1 至 4，并等待上次加点结算。");
+      const detail = names.map((name,i)=>name+" "+(st[stwStatKeys[i]] ?? 0)+" → "+goals[i]+"（顺序 "+ranks[i]+"）")
+        .filter((_,i)=>goals[i]>(st[stwStatKeys[i]] ?? 0)).join("、");
+      if (!confirm(detail+"。现有 "+(st.points ?? 0)+" 点及本次登录新获得的点数都可用于加点，无法撤回。确定开启？"))
+        return this.stopStatPlan("已取消。");
+      this.statPlan = {goals,ranks,level:st.level,trans:st.trans};
+      this.pointsNote.textContent = this.pointsResult = "关闭设置后逐点执行。";
+    };
+  }
+
+  stopStatPlan(reason) {
+    this.statPlan = null;
+    this.pointsResult = reason;
+    if (this.pointsToggle) this.pointsToggle.checked = false;
+    if (this.pointsNote) this.pointsNote.textContent = reason;
+  }
+
+  stopBattleLock(reason) {
+    this.battleLock = null;
+    if (this.reportFighter) this.reportFighter.checked = false;
+    if (this.lockNote) this.lockNote.textContent = reason;
+  }
+
+  tickTrainingTools(now) {
+    const plan = this.statPlan, lock = this.battleLock;
+    if (!this.powered || !this.key) return;
+    if (this.serverTask) {
+      if (plan) this.stopStatPlan("任务已接管，停止自动加点。");
+      if (lock) this.stopBattleLock("任务已接管，解除锁战宠。");
+      return;
+    }
+    const d = this.host.details?.() ?? {}, {status:st, pets} = d;
+    if (plan && st && (plan.trans !== st.trans || st.level < plan.level)) return this.stopStatPlan("角色阶段变化，停止自动加点。");
+    if (plan?.pending) {
+      const {key, before, left} = plan.pending;
+      if (now >= this.pointsWait) return this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
+      if (st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1) {
+        plan.pending = null;
+        this.pointsWait = 0;
+        this.pointsResult = "加点已确认，剩余 " + (left-1) + " 点。";
+        if (this.pointsNote) this.pointsNote.textContent = this.pointsResult;
+      }
+      return;
+    }
+    const ready = !this.settings?.open && !this.guard && !this.selectingPoint && !this.nativePatrol &&
+      !this.teamSession?.permit && !this.stwWatch?.blocked && !this.fieldSpell?.pending &&
+      !this.careSession?.pending && stwCareIdle(this,d,true);
+    // #187-1503, 414629. Keep the original five-second gate. A changed
+    // identity or an occupied role is never permission to replace a pet.
+    if (lock && pets?.pets) {
+      const pet = pets.pets.find(p => (p.slot ?? 0) === lock.slot);
+      if (!pet || pet.feedGuard !== lock.guard || this.policy.petSwap || this.swapRequest ||
+          (pets.ride ?? 0) === lock.slot || ((pets.battle ?? 0) >= 0 && (pets.battle ?? 0) !== lock.slot))
+        return this.stopBattleLock("宠物身份、阵容或换宠设置变化，解除锁战宠。");
+      if ((pets.battle ?? 0) === lock.slot) {
+        if (lock.pending && this.lockNote) this.lockNote.textContent = "原战宠已回到战位。";
+        lock.pending = false;
+      } else if (lock.pending) {
+        if (now >= lock.next) this.stopBattleLock("战位未确认，停止恢复。");
+        return;
+      } else if (!swapCandidate(pet,pets)) {
+        return this.stopBattleLock("原战宠未处于可出战的待命状态，解除锁定。");
+      } else if (ready && now >= lock.next) {
+        lock.pending = true;
+        lock.next = now + 5000;
+        this.host.petState(lock.slot,"battle");
+        return;
+      }
+    }
+    if (!plan || !ready) return;
+    let best = -1;
+    for (const [i,key] of stwStatKeys.entries()) {
+      if ((st[key] ?? 0) < plan.goals[i] && (best < 0 || plan.ranks[i] < plan.ranks[best])) best = i;
+    }
+    if (best < 0) return this.stopStatPlan("已达到加点目标。");
+    if (!(st.points > 0)) return;
+    const key = stwStatKeys[best];
+    if (!this.host.spendPoint?.(best)) return this.stopStatPlan("当前无法加点，已停止。");
+    plan.pending = {key,before:st[key] ?? 0,left:st.points};
+    this.pointsWait = now + 1000;
   }
 
   // STW #131-1570. Only the character menu's server-provided field
@@ -2471,6 +2586,7 @@ export class FieldAssist {
     }
     if (id === "supplies") this.refreshRecoveryChoices();
     if (id === "recovery") this.renderFieldTools();
+    if (id === "points") this.renderStatPlan(this.settingsPages.get(id).section);
     if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
@@ -4161,6 +4277,8 @@ export class FieldAssist {
     this.tactics = null;
     this.key = key;
     this.stopFieldSpell("");
+    this.stopStatPlan("");
+    this.stopBattleLock("");
     this.clearCount = 0;
     this.lastCounted = null;
     stwCareReset(this);
@@ -4913,6 +5031,19 @@ export class FieldAssist {
       }
       ride.checked = !!p?.rideLocked;
     };
+    const restore = this.reportFighter = stwBox(page, "锁战宠", false, "187-1503");
+    restore.onchange = () => {
+      if (!restore.checked) return this.stopBattleLock("已解除锁战宠。");
+      const pets = this.host.details?.()?.pets;
+      const p = this.reportBattlePet;
+      if (!this.powered || !this.key || !p?.feedGuard || !pets?.pets?.includes(p) ||
+          this.host.state().battle || this.policy.petSwap || this.swapRequest || this.serverTask ||
+          (p.slot ?? 0) !== (pets.battle ?? 0) || (p.slot ?? 0) === (pets.ride ?? 0) || !(p.hp > 0))
+        return this.stopBattleLock("请先选独立战宠，并关闭自动换宠。");
+      this.battleLock = {slot:p.slot ?? 0, guard:p.feedGuard, next:performance.now() + 5000};
+      this.lockNote.textContent = "锁定 " + (p.freeName || p.name) + "。仅战外待命、空战位可恢复。";
+    };
+    this.lockNote = element("output", "", page, {role:"status"});
     this.mountBattleSwap(page);
     this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次行动调整" });
     const live = element("fieldset", "", page);
@@ -4951,6 +5082,10 @@ export class FieldAssist {
       ].join("\n");
       if (this.reportStats[i].textContent !== stats) this.reportStats[i].textContent = stats;
     }
+    this.reportBattlePet = at(pets?.battle);
+    this.reportFighter.checked = !!this.battleLock;
+    this.reportFighter.disabled = !this.battleLock && (!this.reportBattlePet?.feedGuard || !!battle ||
+      !this.host.petState || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);
     this.reportRide.checked = !!mount?.rideLocked;
     this.reportRide.disabled = !mount || !!battle || !this.host.petState;
     this.reportLog.checked = this.policy.combatLog;
@@ -5158,7 +5293,8 @@ export class FieldAssist {
 
   tick(now) {
     if (!this.powered) return;
-    this.tickFieldSpell(now);
+    if (this.statPlan || this.battleLock) this.tickTrainingTools(now);
+    if (this.fieldSpell && !this.statPlan?.pending && !this.battleLock?.pending) this.tickFieldSpell(now);
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.

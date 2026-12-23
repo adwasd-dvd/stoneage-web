@@ -78,6 +78,12 @@ const assist = new FieldAssist(canvas.parentElement, {
     clearedThrough = chatLog.at(-1) ?? null;
     chatScroll = 0;
   },
+  spendPoint(stat) {
+    if (!assistFieldReady() || screen.input || screen.menus.windowOpen() ||
+        !screen.menus.host.statUp || !(selfStatus.points > 0)) return false;
+    screen.menus.host.statUp(stat);
+    return true;
+  },
   useFieldSkill(slot) {
     if (!assistFieldReady() || screen.input || screen.menus.windowOpen() ||
         !screen.menus.host.professionFieldUse) return false;

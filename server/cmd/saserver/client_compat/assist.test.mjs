@@ -6342,3 +6342,79 @@ test("STW clear counts quick and challenge entries only once and preserves battl
   a.battleStarted({},true);
   assert.equal(cleared,1);
 });
+
+test("STW #199 skips reached targets, breaks ties in stat order and never retries on a missing change", () => {
+  const {assist:a,state} = harness(), calls = [];
+  a.character("逐点");
+  const st = state.status = {...state.status,vital:10,str:10,tgh:10,dex:10,points:3};
+  a.host.details = () => ({status:st,inventory:{},pets:{}});
+  a.host.spendPoint = i => { calls.push(i); return true; };
+  a.statPlan = {goals:[12,11,11,12], ranks:[2,1,1,3]};
+  state.battle = true;
+  a.tickTrainingTools(0);
+  assert.deepEqual(calls,[]);
+  state.battle = false;
+  a.tickTrainingTools(1);
+  a.tickTrainingTools(2);
+  assert.equal(st.points,3);
+  st.str++;
+  a.tickTrainingTools(3);
+  assert.ok(a.statPlan.pending);
+  st.points--;
+  a.tickTrainingTools(4);
+  assert.equal(a.statPlan.pending,null);
+  assert.deepEqual(calls,[1]);
+  a.tickTrainingTools(5);
+  a.tickTrainingTools(1004);
+  assert.ok(a.statPlan.pending);
+  a.tickTrainingTools(1005);
+  assert.equal(a.statPlan,null);
+  assert.deepEqual(calls,[1,2]);
+  a.statPlan = {goals:[12,11,11,12], ranks:[2,1,1,3]};
+  a.serverTask = {id:"train"};
+  a.tickTrainingTools(1100);
+  assert.equal(a.statPlan,null);
+  assert.deepEqual(calls,[1,2]);
+});
+
+test("STW #187 recovers an empty role once, respects standby, identity, mount and swap settings", () => {
+  const {assist:a,state} = harness(), calls = [];
+  a.character("原战宠");
+  const pet = {feedGuard:"A",state:"standby",hp:30};
+  const pets = {battle:-1,ride:-1,pets:[pet]};
+  a.host.details = () => ({status:state.status,inventory:{},pets});
+  a.host.petState = (...args) => calls.push(args);
+  const arm = () => { a.battleLock = {guard:"A",slot:0,next:5000}; };
+  arm();
+  a.tickTrainingTools(4999);
+  state.battle = true;
+  a.tickTrainingTools(5000);
+  assert.deepEqual(calls,[]);
+  state.battle = false;
+  a.tickTrainingTools(5100);
+  a.tickTrainingTools(5200);
+  assert.deepEqual(calls,[[0,"battle"]]);
+  pets.battle = 0;
+  a.tickTrainingTools(5300);
+  assert.equal(a.battleLock.pending,false);
+  pets.battle = -1;
+  for (const patch of [{state:"rest"},{hp:0},{feedGuard:"B"},{egg:true}]) {
+    arm();
+    pets.pets = [{...pet,...patch}];
+    a.tickTrainingTools(12000);
+    assert.equal(a.battleLock,null);
+  }
+  pets.pets = [pet];
+  for (const k of ["ride","battle"]) {
+    arm();
+    pets[k] = k === "ride" ? 0 : 2;
+    a.tickTrainingTools(13000);
+    assert.equal(a.battleLock,null);
+    pets[k] = -1;
+  }
+  arm();
+  a.policy.petSwap = true;
+  a.tickTrainingTools(14000);
+  assert.equal(a.battleLock,null);
+  assert.deepEqual(calls,[[0,"battle"]]);
+});
