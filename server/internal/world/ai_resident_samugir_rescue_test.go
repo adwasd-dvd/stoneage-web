@@ -184,6 +184,20 @@ func followSamugirDelivery(t *testing.T, spirit, normalEncounters bool, after fu
 	w.Do(func() {
 		e, now := samugirRescueResident(t, w, false)
 		if normalEncounters {
+			// StarterPetBag rolls outside w.rnd. Reproduce the level-one
+			// mount just as growHeroHunter reproduces the escort, without
+			// consuming any of the world's encounter stream.
+			i := e.pets.Ride
+			source := w.petAt(e, i)
+			if source == nil || i == e.pets.Battle || source.Level != 1 || source.EnemyID != 308 || w.petLoyalty(e, source) != 100 {
+				t.Error("expected the original loyal level-one mount")
+				return
+			}
+			d := w.game.Battle
+			spec := battle.EnemySpec{Enemy: d.Enemies[source.EnemyID], Temp: d.Temps[source.TempNo], Level: 1}
+			mount := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), d.Skills, rand.New(rand.NewPCG(3, 2178))), source.Owner)
+			mount.addVariableAI((100 - w.petLoyalty(e, mount)) * 100)
+			e.pets.Pets[i] = mount
 			e.noenemy, w.Rules.EncounterRate = 0, 1
 		}
 		r := e.aiActor.resident
