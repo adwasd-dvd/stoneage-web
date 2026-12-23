@@ -1,0 +1,162 @@
+//go:build resident_replay
+
+package world
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+// TestResidentClockReplay runs the actual world loop, not a selected subset
+// of its timers. Use -tags resident_replay with the isolated release data.
+// This is a short autonomous canary, not proof of quest or campaign completion.
+func TestResidentClockReplay(t *testing.T) {
+	for _, key := range []string{"STONEAGE_TEST_DATA", "STONEAGE_FISHING_AREA_TEST_DATA", "STONEAGE_SCRIPT_TEST_DATA"} {
+		if os.Getenv(key) == "" {
+			t.Fatalf("isolated input required: %s", key)
+		}
+	}
+	g, err := data.Load(os.Getenv("STONEAGE_TEST_DATA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = g.ApplyFishingArea(os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		db, err := store.OpenSQLite(":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+		start := time.Now()
+		epoch := time.Unix(1800000000, 0).UTC()
+		w.now = func() time.Time { return epoch.Add(time.Since(start)) }
+		w.started = epoch
+		w.rnd = rand.New(rand.NewPCG(2519, 2520))
+		w.Rules.ExpRate, w.Rules.BattleGold, w.Rules.BattleSpeed = 3, 2, 3
+		w.Rules.DropRate, w.Rules.EncounterRate = 1, 1
+		w.UseAIDialogue(t.Context())
+		w.RecordAIHistory = true
+		const residents = 4
+		if err := w.LoadUnifiedAIActors(t.Context(), 1, residents); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableResidentScoreV2()
+		w.EnableResidentGoalSegments()
+		w.EnableResidentPetSwap()
+		w.EnableResidentDecisionPoint()
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableResidentPacing()
+		if n, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil || n == 0 {
+			t.Fatalf("script library: %d, %v", n, err)
+		}
+		w.EnableExperienceScripts()
+		type baseline struct{ level, gold, seq int }
+		actors := map[*aiActorProfile]*baseline{}
+		for _, p := range w.aiActors.profiles {
+			if p.resident != nil {
+				actors[p] = &baseline{level: p.char.Level, gold: p.char.Gold}
+			}
+		}
+		if len(actors) != residents {
+			t.Fatalf("roster %d", len(actors))
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); w.Run(ctx) }()
+		defer func() { cancel(); <-done; close(w.saves); close(w.fam.saves) }()
+		kinds := map[string]int{}
+		feather, awards, peak := 0, 0, 0
+		const horizon = 2 * time.Hour
+		// Match publishResidentWorld's cadence with a brief maximum tier between
+		// lower headroom intervals. This tests scheduling, not host throughput.
+		const interval = 2 * time.Second
+		limit := 4
+		status := w.ResidentStatusUnder(limit, false)
+		if status.Mode != "idle-grace" || status.AcceleratedTicks != 0 {
+			t.Fatal("expected initial grace")
+		}
+		for elapsed := interval; elapsed <= horizon; elapsed += interval {
+			time.Sleep(interval)
+			synctest.Wait()
+			prior := status
+			limit = 4
+			if elapsed >= time.Minute && elapsed < time.Minute+10*time.Second {
+				limit = ResidentMaxIdleSpeed
+			}
+			status = w.ResidentStatusUnder(limit, false)
+			delta := status.AcceleratedTicks - prior.AcceleratedTicks
+			if prior.HostLimit == ResidentMaxIdleSpeed && delta <= uint64(interval/(aiTickGap/4)) {
+				t.Fatalf("maximum tier did not advance beyond the lower tier: %d", delta)
+			}
+			if elapsed < residentIdleDelay && (status.Mode != "idle-grace" || status.AcceleratedTicks != 0) {
+				t.Fatalf("early acceleration at %s", elapsed)
+			}
+			if elapsed >= residentIdleDelay+interval && (status.Mode != "idle-batch" || status.AcceleratedTicks <= prior.AcceleratedTicks || status.Ticks-status.AcceleratedTicks <= prior.Ticks-prior.AcceleratedTicks) {
+				t.Fatalf("elapsed=%s mode=%s ticks=%d accelerated=%d", elapsed, status.Mode, status.Ticks, status.AcceleratedTicks)
+			}
+			if elapsed%(10*time.Second) != 0 {
+				continue
+			}
+			active, holders, levels, gold, slots, battles := 0, 0, 0, 0, 0, 0
+			w.Do(func() {
+				slots, battles = w.aiActors.activeScriptTrials, w.battleSeq
+				for p, b := range actors {
+					if p.resident.script != nil {
+						holders++
+					}
+					c := p.char
+					if e := p.entity; e != nil {
+						active++
+						c = e.char
+					}
+					levels += c.Level - b.level
+					gold += c.Gold - b.gold
+					for _, event := range p.history {
+						if event.Seq <= b.seq {
+							continue
+						}
+						b.seq = event.Seq
+						kinds[event.Kind]++
+						if event.Kind == "石币流水" {
+							if event.Text == "战斗奖励" {
+								awards += event.GoldDelta
+							}
+							if event.GoldDelta < 0 && strings.Contains(event.Text, "羽毛") {
+								feather -= event.GoldDelta
+							}
+						}
+					}
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+			if slots != holders {
+				t.Fatalf("elapsed=%s script slots=%d holders=%d", elapsed, slots, holders)
+			}
+			peak = max(peak, holders)
+			if elapsed%(30*time.Minute) == 0 {
+				t.Logf("elapsed=%s active=%d levels=%+d cash=%+d awards=%d feathers=%d battles=%d moves=%d fastTicks=%d starts=%d pauses=%d ends=%d peakSlots=%d", elapsed, active, levels, gold, awards, feather, battles, status.Moves, status.AcceleratedTicks, kinds["脚本开始"], kinds["脚本暂停"], kinds["脚本结束"], peak)
+			}
+			if elapsed == horizon && (active == 0 || levels <= 0 || battles == 0 || status.Moves == 0 || status.BattleRounds == 0 || awards <= 0) {
+				t.Fatal("missing autonomous progression")
+			}
+		}
+	})
+}
