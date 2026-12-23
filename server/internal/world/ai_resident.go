@@ -1515,6 +1515,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			return w.startMarlon(e)
 		}
+		// A stale general activity bid must not take the native walk fallback
+		// when the interpreter already belongs to another step.
+		if r.script != nil {
+			return false
+		}
 		if res := bid.fundedDispatch; res != nil && (res.Bid.Quest != bid.Quest || res.Bid.Script != bid.Script || !w.validSupplyResume(e, res)) {
 			return false
 		}
