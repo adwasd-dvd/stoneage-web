@@ -277,6 +277,8 @@ func TestClientSTWFont(t *testing.T) {
 	for _, f := range []struct{ name, mime, marker string }{
 		{"assist.css", "text/css", "url(./stw-song.woff2)"},
 		{"stw-song.woff2", "font/woff2", "wOF2"},
+		{"stw_places.json", "application/json", "玛丽娜丝渔村"},
+		{"stw_lore.json", "application/json", "乌力系"},
 	} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+f.name, nil))

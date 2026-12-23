@@ -1672,19 +1672,14 @@ export class FieldAssist {
     }
     const general = this.pages.get("general").section;
     const encounter = stwMainWindow(this, general, this.pages.get("secondary").section);
-    shortcut("资料显示","资料",{"data-stw":"189-1033"}).onclick = () => this.selectPage("report");
+    shortcut("资料显示","资料",{"data-stw":"189-1033"}).onclick = () => stwInfoWindow(this,false);
     const openBattle = () => {
       this.settingsPage = "stw";
       this.openSettings();
     };
     quickSettings.onclick = openBattle;
     shortcut("战斗设置","设置",{"data-stw":"189-1035","aria-label":"辅助设置"}).onclick = openBattle;
-    shortcut("情报显示","情报",{"data-stw":"189-1296",title:"游戏知识库"}).onclick = () => {
-      this.selectPage("script");
-      this.gameGuide.panel.open = true;
-      this.gameGuide.panel.querySelector?.("input")?.focus();
-      this.render();
-    };
+    shortcut("情报显示","情报",{"data-stw":"189-1296"}).onclick = () => stwInfoWindow(this,true);
     shortcut("乘骑查询","乘骑",{}).onclick = () => {
       if (!this.host.rideQuery?.()) this.message.textContent = "请在空闲地图查询乘骑";
     };
@@ -1963,6 +1958,13 @@ export class FieldAssist {
   mountBookmarks(map) {
     const box = element("div", "", map, { class: "sa-stw-bookmarks" });
     this.bookmarks = [];
+    const search = this.placeSearch = element("input","",box,{type:"search",placeholder:"本图地点 · 搜全部","aria-label":"搜索原版地图和书签"});
+    search.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) e.preventDefault(); };
+    search.oninput = () => {
+      this.refreshBookmarks("");
+      east.value = south.value = title.value = note.textContent = "";
+      this.bookmarkFloor = null;
+    };
     this.bookmarkList = element("select", "", box, { "aria-label": "已收藏的地点", size: "12" });
     const coords = element("div", "", box, { class: "sa-stw-grid" });
     const [east, south] = this.bookmarkCoords = ["东", "南"].map(name =>
@@ -1976,20 +1978,23 @@ export class FieldAssist {
     const save = this.bookmarkSave = element("button", "新增", actions, { type: "button", title: "将坐标加入书签", "data-stw": "184-1039" });
     const note = this.bookmarkNote = element("output", "", box, { role: "status" });
 
-    const selected = () => this.bookmarks.find(mark => mark.id === this.bookmarkList.value);
+    const selected = () => this.bookmarks.find(mark => mark.id === this.bookmarkList.value) ??
+      this.visiblePlaces?.get(this.bookmarkList.value);
+    east.oninput = south.oninput = () => { this.bookmarkFloor = this.host.state().field?.floor; };
     this.bookmarkList.onchange = () => {
       const p = selected();
-      if (!p) return;
-      east.value = south.value = "";
-      title.value = p.label;
-      note.textContent = "地图 " + p.floor;
-      if (p.floor === this.host.state().field?.floor) {
-        east.value = p.x;
-        south.value = p.y;
-      }
+      this.bookmarkFloor = p?.floor;
+      east.value = p?.x ?? "";
+      south.value = p?.y ?? "";
+      title.value = p?.label ?? "";
+      note.textContent = p ? "地图 " + p.floor + (this.visiblePlaces.has(this.bookmarkList.value) ? " · 原版坐标" : "") : "";
     };
     save.onclick = () => {
       const { field } = this.host.state();
+      if (this.bookmarkFloor != null && this.bookmarkFloor !== field?.floor) {
+        note.textContent = "只可收藏当前地图坐标。";
+        return;
+      }
       const point = this.selected ?? field?.self;
       if (!this.key || !field?.self || !point || this.selected && point.floor !== field.floor) return;
       const x = east.value === "" ? point.x : Number(east.value);
@@ -2001,6 +2006,7 @@ export class FieldAssist {
       }
       const label = title.value.trim() || floorLabel(field, field.floor);
       const id = newPointID(this.bookmarks.map(p => p.id));
+      search.value = "";
       this.bookmarks.push({ id, floor: field.floor, x, y, label });
       this.refreshBookmarks(id);
       title.value = east.value = south.value = "";
@@ -2010,7 +2016,7 @@ export class FieldAssist {
       // Battle can start between the last UI refresh and the click.
       if (this.host.state().battle) return;
       const mark = selected();
-      if (!mark || !confirm(`删除书签「${mark.label}」？已写入脚本的坐标会保留。`)) return;
+      if (!this.bookmarks.includes(mark) || !confirm(`删除书签「${mark.label}」？已写入脚本的坐标会保留。`)) return;
       this.bookmarks.splice(this.bookmarks.indexOf(mark), 1);
       title.value = east.value = south.value = "";
       this.refreshBookmarks();
@@ -2019,6 +2025,10 @@ export class FieldAssist {
     this.goBookmark.onclick = () => {
       const { field, battle, blocked, manual } = this.host.state();
       let mark = selected();
+      if (this.bookmarkFloor != null && this.bookmarkFloor !== field?.floor) {
+        note.textContent = "请先到达地图 " + this.bookmarkFloor;
+        return;
+      }
       if (east.value !== "" || south.value !== "" || east.validity?.badInput || south.validity?.badInput) {
         if (![east, south].every(el => el.value !== "" && Number.isSafeInteger(+el.value) && +el.value >= 0)) {
           note.textContent = "请填写完整的东、南坐标。";
@@ -2058,16 +2068,20 @@ export class FieldAssist {
   refreshBookmarks(id) {
     const list = this.bookmarkList;
     list.replaceChildren();
-    if (!this.bookmarks.length) element("option", "暂无书签", list, { value: "" });
-    for (const p of this.bookmarks) {
-      element("option", `${p.label} · ${p.floor} (${p.x}, ${p.y})`, list, { value: p.id });
-    }
-    list.value = id ?? this.bookmarks[0]?.id ?? "";
-    this.deleteBookmark.disabled = !this.bookmarks.length || !!this.host.state().battle;
+    const query = this.placeSearch.value.trim().toLowerCase();
+    const own = this.bookmarks.filter(p=>(p.floor + " " + p.label).toLowerCase().includes(query));
+    element("option",own.length ? "我的书签" : "请选择地点",list,{value:""});
+    for (const p of own) element("option",p.label + " · " + p.floor + " (" + p.x + ", " + p.y + ")",list,{value:p.id});
+    this.placeFloor = this.host.state().field?.floor;
+    stwPlaceOptions(this,this.placeFloor,list);
+    list.value = id ?? own[0]?.id ?? "";
+    this.deleteBookmark.disabled = !own.some(p=>p.id===list.value) || !!this.host.state().battle;
     this.goBookmark.disabled = !!this.run || !!this.serverTask;
   }
 
   loadBookmarks() {
+    this.placeSearch.value = "";
+    this.bookmarkFloor = null;
     this.bookmarks = [];
     this.bookmarkTitle.value = this.bookmarkNote.textContent = "";
     for (const input of this.bookmarkCoords) input.value = "";
@@ -2132,23 +2146,27 @@ export class FieldAssist {
     ]) element("button", name, grid, { type: "button" }).onclick = action;
 
     const talk = this.pages.get("talk").section;
+    const picker = element("div","",talk,{class:"stw-phrases"});
     const phrases = element("fieldset", "", talk);
     element("legend", "常用短语", phrases);
     const suggestions = element("div", "", phrases, { class: "sa-assist-checks" });
     const draft = this.chatDraft = element("textarea", "", element("label", "聊天草稿", talk),
       { maxlength: "120", rows: "3", placeholder: "输入一句话，或从上方添加短语" });
     const hint = this.chatHint = element("output", "", talk, { role: "status" });
+    const insert = phrase => {
+      if (draft.value.length + phrase.length > 120) {
+        hint.textContent = "草稿最多 120 个字符。";
+        return;
+      }
+      draft.value += phrase;
+      hint.textContent = "";
+      draft.focus();
+    };
     for (const phrase of ["你好！", "组队吗？", "稍等一下", "准备好了", "出发吧！", "谢谢！"]) {
-      element("button", phrase, suggestions, { type: "button" }).onclick = () => {
-        if (draft.value.length + phrase.length > 120) {
-          hint.textContent = "草稿最多 120 个字符。";
-          return;
-        }
-        draft.value += phrase;
-        hint.textContent = "";
-        draft.focus();
-      };
+      element("button", phrase, suggestions, {type:"button"}).onclick = () => insert(phrase);
     }
+
+    stwPhrasePicker(this,picker,insert);
     draft.oninput = () => { hint.textContent = ""; };
     const fill = element("button", "填入聊天栏", talk, { type: "button" });
     element("small", "只填入草稿。请在游戏聊天栏核对频道并按回车发送。", talk);
@@ -2158,7 +2176,8 @@ export class FieldAssist {
         hint.textContent = "请填写单行文字。";
         return;
       }
-      const error = this.host.fillChatDraft?.(text);
+      const color = this.phrasePicker.color.value;
+      const error = this.host.fillChatDraft?.(text,color === "" ? undefined : Number(color));
       if (error !== "") {
         hint.textContent = error || "聊天栏暂不可用。";
         return;
@@ -2170,7 +2189,13 @@ export class FieldAssist {
       const mode = battleModes[this.syncStwBattle()] || battleModes.manual;
       if (this.stwMode.textContent !== mode) this.stwMode.textContent = mode;
       const { field, battle, cursor, gameTime } = this.host.state();
-      this.deleteBookmark.disabled = !this.bookmarks.length || !!battle;
+      if (this.placeFloor !== field?.floor) {
+        this.bookmarkFloor = null;
+        this.bookmarkNote.textContent = this.bookmarkTitle.value = "";
+        for (const input of this.bookmarkCoords) input.value = "";
+        this.refreshBookmarks("");
+      }
+      this.deleteBookmark.disabled = !!battle || !this.bookmarks.some(p=>p.id===this.bookmarkList.value);
       const details = this.host.details?.();
       const text = [
         "游戏状态　" + (battle ? "战斗中" : field?.self ? this.status : "未登录"),
@@ -2530,6 +2555,7 @@ export class FieldAssist {
 
   openSettings() {
     if (!this.powered) return;
+    this.info?.close();
     this.updateSwapHint();
     this.cancelPoint();
     this.tactics = this.host.loadTactics();
@@ -2761,7 +2787,10 @@ export class FieldAssist {
 
   togglePanel(open) {
     if (open && !this.powered) return;
-    if (!open) this.cancelTargetCheck();
+    if (!open) {
+      this.info?.close();
+      this.cancelTargetCheck();
+    } else stwLoadPlaces(this);
     this.cancelPoint();
     this.panel.hidden = !open;
     this.placeBattleLog?.();
@@ -2789,6 +2818,7 @@ export class FieldAssist {
   }
 
   selectPage(id) {
+    if (id === "map" || id === "talk") stwLoadPlaces(this);
     const side = this.pages.get(id).side;
     if (side === "left") this.leftPage = id;
     else this.rightPage = id;
@@ -3691,6 +3721,7 @@ export class FieldAssist {
     if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
     this.syncStwTools?.();
+    if (this.info?.sync) this.info.sync(this.host.details?.() ?? {});
     this.syncQuickReport();
     this.reduce.checked = this.policy.reduce;
     this.recovery.checked = this.policy.recovery;
@@ -4250,6 +4281,9 @@ export class FieldAssist {
     this.resumeError = "";
     this.checkpointOffer = null;
     if (this.settings?.open) this.settings.close();
+    this.info?.close();
+    this.infoTab = null;
+    this.phrasePicker?.reset();
     this.tactics = null;
     this.key = key;
     this.stopFieldSpell("");
@@ -4344,6 +4378,7 @@ export class FieldAssist {
     show = show && this.powered;
     if (!this.hud) return;
     if (!show && this.settings.open) this.settings.close();
+    if (!show) this.info?.close();
     this.hud.hidden = !show;
     if (this.guard) this.tickGuard(performance.now());
     if (!show || blocked) this.cancelPoint();

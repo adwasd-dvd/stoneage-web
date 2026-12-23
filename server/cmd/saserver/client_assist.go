@@ -35,7 +35,16 @@ var clientStwTeam []byte
 //go:embed client_compat/stw_classic.js
 var clientStwClassic []byte
 
-var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice, clientStwWatch, clientStwCare, clientStwTeam, clientStwClassic}, []byte("\n"))
+//go:embed client_compat/stw_info.js
+var clientStwInfo []byte
+
+//go:embed client_compat/stw_places.json
+var clientStwPlaces []byte
+
+//go:embed client_compat/stw_lore.json
+var clientStwLore []byte
+
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS, clientStwSettings, clientStwStats, clientStwProfiles, clientStwAdvice, clientStwWatch, clientStwCare, clientStwTeam, clientStwClassic, clientStwInfo}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte
@@ -132,11 +141,19 @@ const assist = new FieldAssist(canvas.parentElement, {
   // STW #189-1087 requests the character's P status. Our client already
   // receives Status.detail with the server's formatted fame and DP.
   stwStatus: () => selfStatus?.detail?.find(line => line.startsWith("声望 ")) ?? "",
-  fillChatDraft(text) {
+  fillChatDraft(text, color) {
     if (!assistFieldReady()) return "请回到地图后再填入。";
     if (typeof text !== "string" || !text.trim() || text.length > 120 || /[\r\n]/.test(text)) return "请输入不超过 120 个字符的单行文字。";
+    if (screen.input?.el.value) return "游戏输入框已有草稿，请先处理。";
+    if (color != null) {
+      if (!Number.isInteger(color) || color < 0 || color >= FONT_PAL.length) return "请选择有效的说话颜色。";
+      if (settings.chatColor !== color) {
+        settings.chatColor = color;
+        saveSettings();
+      }
+    }
     if (screen.input) {
-      if (screen.input.el.value) return "游戏输入框已有草稿，请先处理。";
+      if (color != null) screen.input.el.style.color = FONT_PAL[color];
       screen.input.el.value = text;
       screen.input.focus();
     } else {
@@ -439,6 +456,8 @@ const assist = new FieldAssist(canvas.parentElement, {
       case "pet": this.submitPet(cmd.item, cmd.swap); break;
       case "item": this.submitItem(cmd.item, cmd.target, cmd.timed, cmd.doseGuard); break;`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
+    // #141 is decision feedback, never a confirmation from the server.
+    this.stwChoice = { turn: this.turns + 1, text: cmd.tacticFallback?.join(" · ") || this.aiLabel || "等待行动" };
     if (cmd.skippedSwap) this.host.skipSwap(cmd.skippedSwap);
     if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,
 		`        case T_ALLMYSIDE: return slot < 10;
