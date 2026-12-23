@@ -191,7 +191,7 @@ assert.equal(settings.chatColor,3);
 const assist = {quizReply:m=>m.seq===285 ? {button:0,selection:"2"} : null};
 let npcInput=null;
 const handle = m => {
-` + fragment("      if (assistFieldReady() && !screen.input && !npcInput", "      npcInput?.remove();") + `
+` + fragment("      if (m.seq === 285 && assistFieldReady() && !screen.input && !npcInput", "      npcInput?.remove();") + `
 };
 handle({id:7,seq:284});
 handle({id:7,seq:285});

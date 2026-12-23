@@ -267,7 +267,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    c.on("AddressUpdate", (m) => {`, `    c.on("AddressUpdate", (m) => { if (app.net !== c) return;`,
 		`    c.on("NpcWindow", (m) => {`, `    c.on("NpcWindow", (m) => {
       if (app.net !== c) return;`,
-		`      npcInput?.remove(); npcInput = null; // 传言板`, `      if (assistFieldReady() && !screen.input && !npcInput && !screen.menus.windowOpen()) {
+		`      npcInput?.remove(); npcInput = null; // 传言板`, `      if (m.seq === 285 && assistFieldReady() && !screen.input && !npcInput && !screen.menus.windowOpen()) {
         const reply = assist.quizReply(m);
         if (reply) {
           c.send({ t: "NpcWindowReply", id: m.id, seq: m.seq, button: reply.button, data: reply.selection });
