@@ -298,6 +298,9 @@ const assist = new FieldAssist(canvas.parentElement, {
           app.net?.send({ t: "BattleCommand", kind: "pet", target: -1, item: request.slot, swapGuard: request.guard });
           assist.sentBattleSwap(request);
         },
+        doseItem: (item, target, doseGuard) => {
+          app.net?.send({ t: "BattleCommand", kind: "item", target, item, doseGuard });
+        },
         timedItem: (item, target, timed) => {
           app.net?.send({ t: "BattleCommand", kind: "item", target, item, timedGuard: timed.guard });
           assist.sentTimedItem(timed);
@@ -318,7 +321,14 @@ const assist = new FieldAssist(canvas.parentElement, {
           assist.reportBattleEnd(end);
           if (end && !m.watch && !m.pvp && !m.event) assist.battleEnded(end.result);`,
 		`    c.on("BattleTurn", (m) => battle?.onTurn(m));`, `    c.on("BattleTurn", (m) => {
-      if (battle && !battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me, m.self);
+      if (app.net !== c || !battle || battle.end) return;
+      // Each BattleScreen owns its own turn sequence. Ignore a replay before
+      // updating either the hunt counter or the command state.
+      if (Number.isInteger(m.turn) && m.turn > 0) {
+        if (m.turn <= (battle.stwLastTurn ?? 0)) return;
+        battle.stwLastTurn = m.turn;
+      }
+      if (!battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me, m.self);
       battle?.onTurn(m);
     });`,
 		`      const s = field?.self;
@@ -404,10 +414,12 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`submitPet(slot        ) {`, `submitPet(slot, swap) {`,
 		`    this.host.send("pet", -1, slot);`, `    if (swap) this.host.swapOnce(swap);
     else this.host.send("pet", -1, slot);`,
-		`submitItem(slot        , target        ) {`, `submitItem(slot, target, timed) {`,
+		`submitItem(slot        , target        ) {`, `submitItem(slot, target, timed, doseGuard) {`,
 		`    this.host.send("item", target, slot);`, `    if (timed) this.host.timedItem(slot, target, timed);
+    else if (doseGuard) this.host.doseItem(slot, target, doseGuard);
     else this.host.send("item", target, slot);`,
 		`case "item": this.submitItem(cmd.item, cmd.target); break;`, `case "profession":
+        if (this.sent) return;
         this.sent = true;
         this.offButtons();
         this.lastButton = "profession";
@@ -422,7 +434,7 @@ const assist = new FieldAssist(canvas.parentElement, {
         } else this.submit("capture", cmd.target);
         break;
       case "pet": this.submitPet(cmd.item, cmd.swap); break;
-      case "item": this.submitItem(cmd.item, cmd.target, cmd.timed); break;`,
+      case "item": this.submitItem(cmd.item, cmd.target, cmd.timed, cmd.doseGuard); break;`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");
     if (cmd.skippedSwap) this.host.skipSwap(cmd.skippedSwap);
     if (cmd.tacticFallback) this.host.tacticFallback?.(cmd.tacticFallback);`,

@@ -11,7 +11,12 @@ export function stwBattleMedicine(i, kind, self = true) {
   if (!stwBattleSlot(i) || i.usable === false || !Number.isInteger(target) || target < 0 ||
       i.battleRecovery !== (kind === "costMP" ? "mp" : kind)) return false;
   const name = i.name ?? "", text = i.memo ?? "";
+  if (i.guard && (!i.instance || !i.pile)) return false;
   if (kind === "revive") return i.target === 101 && name.includes("复活药");
+  // ITEM_useRecovery: HP -1 and MP 1 mean full recovery. Zero may be
+  // omitted on the wire. Older snapshots have no inventory guard.
+  const amount = i.battleRecoveryAmount;
+  if ((i.guard || amount != null) && !(amount > 0 || kind === "hp" && amount === -1)) return false;
   const type = target % 100;
   if (![0, 1, 2].includes(type)) return false;
   if (kind === "hp") {
@@ -45,8 +50,11 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const healer = spells.find(i => i.magic === p.spirit && recoverySpells.has(i.magicFunc) &&
     (!p.spiritSlot || i.slot + 1 === p.spiritSlot));
   const unit = slot => slot === me ? "自己" : slot === pet ? "战宠" : fighter(slot)?.name || "位置 " + slot;
-  const supplies = (i, target, label) => send("item", target,
-    label + " · " + i.name + "（第 " + (i.slot - 8) + " 格）→ " + (target === side ? "我方全体" : unit(target)), i.slot);
+  const supplies = (i, target, label) => {
+    if (i.guard) out.doseGuard = [i.guard, i.instance, i.pile].join(":");
+    return send("item", target, label + " · " + i.name + "（第 " + (i.slot - 8) +
+      " 格）→ " + (target === side ? "我方全体" : unit(target)), i.slot);
+  };
   const healing = key => {
     const cfg = p.targets[key];
     const near = (info, hp, max) => info?.nextExp > 0 && info.nextExp >= info.exp &&
@@ -160,10 +168,13 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const huntSkill = hunt?.pet === "skill" && skills.find(i => i.id === hunt.skill && i.func === hunt.skillFunc &&
     [1,6,7].includes(i.target) && ["PETSKILL_NormalAttack","PETSKILL_StatusChange",
       "PETSKILL_Weaken","PETSKILL_Nocast","PETSKILL_Barrier","PETSKILL_AttackMagic"].includes(i.func));
-  let petWeakening = false;
+  let petWeakening = false, mercyTurn = false;
   function weaken() {
     if (!above || !hunt || hunt.player === "direct") return false;
-    if (soften) return send("guard", -1, "等待战宠削弱目标");
+    if (soften) {
+      mercyTurn = true;
+      return send("guard", -1, "等待战宠削弱目标");
+    }
     if (hunt.player === "soften" && hunt.pet !== "skill") return false;
     // Extra attacks are explicit. Do not replace lost spells/skills with
     // an unrequested hit, nor hit an adjacent quarry after retargeting.
@@ -261,7 +272,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     }
     return send("profession", t, sk.name, sk.slot ?? 0);
   }
-  function fixed(key) {
+  function fixed(key, protect = false) {
     const action = s[key];
     const override = p[key + "Profession"];
     if (!override && (!action || action.kind === "auto")) return false;
@@ -269,6 +280,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       reasons.push((key === "first" ? "首动" : "通常行动") + "人数或等级未达标");
       return false;
     }
+    if (protect && (override || !["guard", "magic"].includes(action.kind))) return false;
     if (override) return special(key, override);
     if (action.kind === "guard") return send("guard", -1, "防御");
     if (action.kind === "attack") return send("attack", attack(), "普通攻击");
@@ -277,6 +289,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       return false;
     }
     const i = spells.find(i => i.magic === action.name);
+    if (protect && !recoverySpells.has(i?.magicFunc)) return false;
     if (!canPay(i)) {
       reasons.push("人物精灵不可用或气力不足");
       return false;
@@ -294,6 +307,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       reasons.push("人物指定的目标已失效");
       return false;
     }
+    if (protect && t !== side && !(t >= 0 && t < 20 && (t < 10) === (me < 10) && fighter(t)?.hp > 0)) return false;
     return send("magic", t, i.magic, i.slot);
   }
 
@@ -355,7 +369,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     }
     // Keep a target safe from an offensive opener, including the turn
     // on which the user has asked to leave. Recovery still precedes #133.
-    if (!capture && !quarry && !leaveHunt && c.first && fixed("first")) return;
+    if (!capture && c.first && fixed("first", !!(quarry || leaveHunt))) return;
     if (replenish() || remedy(true) || restore(true) || remedy(false) || restore(false)) return;
     if (hunt && !quarry) {
       const reason = !c.captureSpace ? "宠物栏已满" : c.assist.huntAttempts >= 8 ? "本场捕捉已达 8 次" : "没有可抓的名单目标";
@@ -408,7 +422,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
         else if (!canCastInBattle(active)) reasons.push("战宠当前不能施放补血技能");
         else if (sk.id === 573 && active.hp * 5 <= active.maxHp) reasons.push("救援需要战宠体力高于 20%");
         else {
-          if (out.kind === "guard" && (petWeakening || soften)) {
+          if (out.kind === "guard" && (petWeakening || mercyTurn)) {
             out.label = "人物防御，战宠优先补血";
           }
           return use(sk, sk.id === 602 ? side : target);
@@ -421,7 +435,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
       if (petWeakening) return use(huntSkill, quarry.slot);
       if (otherEnemy && capture?.taskID && capture.taskID !== "quest:ranch-blue" &&
           out.kind === "attack" && use(skill(1), otherEnemy.slot)) return;
-      if (mercy && (out.kind === "capture" || soften && out.kind === "guard")) return use(mercy, quarry.slot);
+      if (mercy && (out.kind === "capture" || mercyTurn)) return use(mercy, quarry.slot);
       return use(skill(2), pet);
     }
     if (c.first && petFixed("petFirst") || petFixed("petThen")) return;

@@ -75,7 +75,7 @@ export interface C2STurn { t: "Turn"; dir: number; }
 export interface C2STalk { t: "Talk"; id: number; }
 export interface C2SChat { t: "Chat"; channel: string; text: string; color: number; area: number; }
 export interface C2SReturnHome { t: "ReturnHome"; }
-export interface C2SBattleCommand { t: "BattleCommand"; kind: string; target: number; item: number; timedGuard?: string; swapGuard?: string; stwCapture?: boolean; }
+export interface C2SBattleCommand { t: "BattleCommand"; kind: string; target: number; item: number; timedGuard?: string; doseGuard?: string; swapGuard?: string; stwCapture?: boolean; }
 export interface C2SBattlePetCommand { t: "BattlePetCommand"; skill: number; target: number; }
 export interface C2SPetState { t: "PetState"; slot: number; state: string; }
 export interface C2SPetRename { t: "PetRename"; slot: number; name: string; }

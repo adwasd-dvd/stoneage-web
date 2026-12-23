@@ -102,7 +102,7 @@ func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
 	w.Do(func() {
 		e := w.players[charID]
 		if guard != "" {
-			if e == nil || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil {
+			if e == nil || e.inv == nil || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil {
 				return
 			}
 			it := e.inv[slot]
@@ -116,8 +116,23 @@ func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
 					extra != fmt.Sprintf("egg:%d:%d:%s", it.count(), p.Egg.Feeds, necklaceTargetGuard(target-1, p)) {
 					return
 				}
+			} else if checked && strings.HasPrefix(extra, "meat:") {
+				def := w.itemDef(it)
+				maxHP, _ := w.maxHPMP(e)
+				if e.aiActor != nil || slot < data.EquipSlots || target != 0 || e.assistTask != nil ||
+					e.char.HP <= 0 || e.char.HP >= maxHP || extra != fmt.Sprintf("meat:%s:%d", necklaceID(it), it.count()) ||
+					!w.stwDiscardable(it, def) || def.Image < 24000 || def.Image > 24044 ||
+					!strings.Contains(def.Name, "肉") || !strings.Contains(invItem(slot, it, def).Memo, "耐久力") ||
+					fieldMedicineKey(it, def, true) == "" {
+					return
+				}
 			} else if checked && strings.HasPrefix(extra, "mp:") {
-				threshold, err := strconv.Atoi(strings.TrimPrefix(extra, "mp:"))
+				// Old clients sent only the free-slot threshold.
+				freeText, instance, bound := strings.Cut(strings.TrimPrefix(extra, "mp:"), ":")
+				if bound && instance != necklaceID(it) {
+					return
+				}
+				threshold, err := strconv.Atoi(freeText)
 				_, maxMP := w.maxHPMP(e)
 				if err != nil || threshold < 1 || threshold > data.BagSlots || target != 0 ||
 					e.assistTask != nil || it.count() != 1 || e.char.MP >= maxMP || e.char.HP == 0 ||

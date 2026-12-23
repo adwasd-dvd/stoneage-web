@@ -669,6 +669,32 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 	w.CheckedBattleCommand(charID, proto.BattleCommand{Kind: kind, Target: target, Item: item})
 }
 
+// A human STW dose is bound to one visible stack on the first bag page.
+// Replacing it with an identical item or changing its count cancels the dose.
+func (w *World) validBattleDose(e *entity, slot int, guard string) bool {
+	if e.aiActor != nil || e.inv == nil || slot < data.EquipSlots || slot >= data.EquipSlots+15 {
+		return false
+	}
+	it := e.inv[slot]
+	if it == nil || guard != fmt.Sprintf("%s:%s:%d", it.dropGuard(), necklaceID(it), it.count()) {
+		return false
+	}
+	d := w.itemDef(it)
+	if d == nil || data.EquipSlot(d.Type) >= 0 {
+		return false
+	}
+	x := invItem(slot, it, d)
+	switch x.BattleRecovery {
+	case "revive":
+		return true
+	case "hp":
+		return x.BattleRecoveryAmount == -1 || x.BattleRecoveryAmount > 0
+	case "mp":
+		return x.BattleRecoveryAmount > 0
+	}
+	return false
+}
+
 func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
 	kind, target, item, timedGuard := msg.Kind, msg.Target, msg.Item, msg.TimedGuard
 	w.Do(func() {
@@ -711,6 +737,13 @@ func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
 		case battle.Profession:
 			c = w.prepareProfessionCommand(e, item, target)
 		case battle.UseItem:
+			if msg.DoseGuard != "" {
+				if timedGuard != "" || !w.validBattleDose(e, item, msg.DoseGuard) {
+					c = battle.Command{Kind: battle.None}
+					break
+				}
+				c.DoseGuard = msg.DoseGuard
+			}
 			if timedGuard != "" {
 				if !w.timedBattleItemValid(e, item, target, timedGuard) {
 					c = battle.Command{Kind: battle.None}
@@ -899,7 +932,8 @@ func (w *World) resolveTurn(room *battleRoom) {
 		}
 		if ft.cmd != nil {
 			cmds[ft.slot] = *ft.cmd
-			if ft.cmd.SwapGuard != "" && !m.validBattleSwap(ft.swapTo, ft.cmd.SwapGuard) {
+			if ft.cmd.SwapGuard != "" && !m.validBattleSwap(ft.swapTo, ft.cmd.SwapGuard) ||
+				ft.cmd.DoseGuard != "" && !w.validBattleDose(m, ft.cmd.ItemSlot, ft.cmd.DoseGuard) {
 				cmds[ft.slot] = battle.Command{Kind: battle.None}
 			}
 		}

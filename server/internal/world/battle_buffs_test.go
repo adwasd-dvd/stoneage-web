@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -268,4 +269,71 @@ func TestTimedBattleItems(t *testing.T) {
 		e.fight.room.practiceArea = nil
 		w.endBattle(e.fight.room, 0)
 	})
+}
+
+func TestSTWBattleDose(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "stw-battle-dose", 60, 100)
+	id := int(c.ID)
+	enemy := petEnemy(t, g, 1)
+	ps := givePet(t, w, id, enemy, 30)
+	cl.take()
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		e.pets.Battle = ps
+		en := enemyFighter(w, enemy, 10, battle.EnemySlot(0))
+		en.HP, en.MaxHP, en.Tactics = 9999, 9999, "gu:1"
+		w.startBattleWith(e, []*battle.Fighter{en}, nil, func(string, []*entity) {})
+		e.inv[9] = w.newItem(g.Items[stackTestMeat])
+		e.inv[9].Pile = 3
+		e.fight.b.F[0].HP, e.fight.b.F[5].HP = 1, 1
+	})
+	use := func(target int, guard string, change func(*entity), want bool) {
+		t.Helper()
+		var hp, pile int
+		w.Do(func() {
+			e := w.players[id]
+			hp, pile = e.fight.b.F[target].HP, e.inv[9].count()
+		})
+		w.CheckedBattleCommand(id, proto.BattleCommand{Kind: "item", Item: 9, Target: target, DoseGuard: guard})
+		if change != nil {
+			w.Do(func() { change(w.players[id]) })
+		}
+		w.BattlePetCommand(id, -1, 0)
+		if _, ok := find[*proto.BattleTurn](cl.take()); !ok {
+			t.Fatal("no battle turn")
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if want {
+				pile--
+			}
+			if e.inv[9] == nil || e.inv[9].count() != pile || (e.fight.b.F[target].HP > hp) != want {
+				t.Errorf("target %d expected healed=%v and %d remaining, got HP %d -> %d",
+					target, want, pile, hp, e.fight.b.F[target].HP)
+			}
+		})
+	}
+	token := func() string {
+		cl.take()
+		w.Do(func() { w.sendInventory(w.players[id]) })
+		bag, ok := find[*proto.Inventory](cl.take())
+		if !ok || len(bag.Items) != 1 || bag.Items[0].BattleRecovery != "hp" {
+			t.Fatal("no battle medicine")
+		}
+		i := bag.Items[0]
+		return fmt.Sprintf("%s:%s:%d", i.Guard, i.Instance, i.Pile)
+	}
+	swap := func(e *entity) {
+		other := *e.inv[9]
+		e.inv[9] = &other
+	}
+	stale := token()
+	use(0, stale, swap, false) // replacement while waiting for the pet command
+	use(0, stale, nil, false)  // replacement before the human command
+	fresh := token()
+	use(0, fresh, nil, true)
+	use(5, fresh, nil, false) // same instance but a different pile
+	use(5, token(), nil, true)
 }

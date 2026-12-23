@@ -751,6 +751,7 @@ type BattleCommand struct {
 	Target     int    `json:"target,omitempty"`
 	Item       int    `json:"item,omitempty"`
 	TimedGuard string `json:"timedGuard,omitempty"`
+	DoseGuard  string `json:"doseGuard,omitempty"`
 	SwapGuard  string `json:"swapGuard,omitempty"`
 	StwCapture bool   `json:"stwCapture,omitempty"`
 }
