@@ -84,7 +84,7 @@ func TestMiningFundedResume(t *testing.T) {
 					}
 					return
 				}
-				if w.freeBagSlots(e) != 5 || w.countItem(e,1234) != 3 || e.char.Items != e.inv.String() || l.Resume != res || res.Deadline != deadline {
+				if w.freeBagSlots(e) != 5 || w.countItem(e, 1234) != 3 || e.char.Items != e.inv.String() || l.Resume != res || res.Deadline != deadline {
 					t.Errorf("funded retry did not preserve the dispatch and free two slots: free=%d", w.freeBagSlots(e))
 					return
 				}
@@ -94,12 +94,14 @@ func TestMiningFundedResume(t *testing.T) {
 				w.observeResidentWorkLedger(e)
 				next, ok := w.residentActivityStep(e, plan)
 				if !ok || next.Blocked != "" || next.Target.Action != "gate" || r.script == nil || r.script.entryID != p.ID ||
-					w.countItem(e,2477) != 1 || w.countItem(e,heroMiningOre) != 1 || e.char.Gold != 9000 ||
+					w.countItem(e, 2477) != 1 || w.countItem(e, heroMiningOre) != 1 || e.char.Gold != 9000 ||
 					l.Resume != nil || l.current.Key != res.Key || stats.ResumeApplied != 1 || stats.Resumed != 1 || stats.Model.ForageResumed != 0 {
-					t.Errorf("wrong handback: action=%s book=%d gold=%d applied=%d resumed=%d", next.Target.Action, w.countItem(e,2477), e.char.Gold, stats.ResumeApplied, stats.Resumed)
+					t.Errorf("wrong handback: action=%s book=%d gold=%d applied=%d resumed=%d", next.Target.Action, w.countItem(e, 2477), e.char.Gold, stats.ResumeApplied, stats.Resumed)
 				}
 			})
-			if w.Panics()!=0 { t.Fatal("world panic") }
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
 		})
 	}
 }
