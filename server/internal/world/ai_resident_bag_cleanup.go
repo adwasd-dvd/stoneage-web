@@ -516,7 +516,27 @@ func (w *World) stackResidentPiles(e *entity, target, meatID int) bool {
 	return w.stackPilesDuringTask(e, target, meatID, nil)
 }
 
+func (w *World) packMiningSupplies(e *entity, target int) bool {
+	p := e.aiActor
+	run := p.resident.script
+	if run == nil || run.activityID != heroWaterStonePlan || p.entity != e || p.owner != nil ||
+		e.follow != nil || e.window != nil || e.bus != nil {
+		return false
+	}
+	// Only plain rations. Never sell, discard or merge materials during a quest.
+	for _, id := range []int{1234, 1238, 1246, 1247, 1248, 1249} {
+		if w.stackPilesForRun(e, target, id, nil, run) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *playerAssistTask) bool {
+	return w.stackPilesForRun(e, target, meatID, task, nil)
+}
+
+func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssistTask, run *residentScriptRun) bool {
 	if !isResident(e) || e.busy() || e.party != nil ||
 		e.assistTask != task || e.assistOffer != nil {
 		return false
@@ -529,7 +549,7 @@ func (w *World) stackPilesDuringTask(e *entity, target, meatID int, task *player
 	if task != nil && (!bagPause && e.soloTraining() == nil || r.sharedAssist == nil || r.sharedAssist.task != task || e.aiActor.owner != nil) {
 		return false
 	}
-	if r.script != nil || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
+	if r.script != run || task == nil && r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
 		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil ||
 		r.freightAccount.ShuttleLegs > 0 || residentHasFreight(e) {
 		return false

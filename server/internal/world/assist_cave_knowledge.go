@@ -42,6 +42,9 @@ func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowl
 	if id := t.shinzoGuide(); id != "" {
 		return w.questKnowledgeFor(e, id)
 	}
+	if t.mine != nil {
+		return w.questKnowledgeFor(e, mineID)
+	}
 	if t.start.ID == cedarID && e.inv != nil {
 		return w.cedarKnowledge(e, t)
 	}

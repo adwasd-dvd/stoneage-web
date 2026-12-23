@@ -2931,6 +2931,7 @@
           "ItemCountItem": 2471,
           "ItemCountBelow": 5
         },
+        "ReserveMissing": true,
         "FreeBag": 1,
         "Target": {
           "Floor": 100, "At": [412, 337], "Action": "buy", "NPC": "genout/ss_100_412_337", "Item": 2477,
@@ -2951,7 +2952,7 @@
           "ItemCountItem": 2471,
           "ItemCountBelow": 5
         },
-        "FreeBag": 1,
+        "ReserveMissing": true,
         "Target": {
           "Floor": 10603,
           "At": [
