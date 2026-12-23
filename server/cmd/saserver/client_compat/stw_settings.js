@@ -43,7 +43,7 @@ export function stwQuickReady(screen, now, rules) {
 // a selected recipient, or a one-shot authorization awaiting a receipt.
 function stwSections(parent, groups) {
   const nav = element("div","",parent,{class:"stw-sections",role:"group","aria-label":"设置分组"});
-  const buttons = groups.map(([title]) => element("button",title,nav,{type:"button"}));
+  const buttons = groups.map(([title]) => element("button",title,nav,{type:"button","data-stw-section":title}));
   const show = index => {
     groups.forEach(([, ...panels],i) => {
       buttons[i].setAttribute("aria-pressed",String(i === index));
@@ -332,6 +332,115 @@ export function stwTimedSettings(root, assist, current) {
   assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
 }
 
+// #109 / #151 are modal children of the current settings page. Dismissing
+// the parent (including a character change) discards the uncommitted draft.
+function stwSubwindow(page, assist, opener, id, title, host = assist.settings) {
+  const win = element("dialog", "", page, {class:"stw-subwindow", "data-stw-window":id, "aria-label":title});
+  const heading = element("div", "", win, {class:"sa-assist-heading"});
+  element("strong", title, heading);
+  const cancel = element("button","×",heading,{type:"button","aria-label":"关闭" + title});
+  const body = element("div","",win,{class:"stw-subbody"});
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    host.removeEventListener?.("close", close);
+    win.close?.();
+    win.remove();
+    if (host.open && page.contains(opener)) opener.focus();
+  };
+  cancel.onclick = close;
+  win.onkeydown = event => {
+    // Escape belongs to the child. Leave the parent tab and its draft open.
+    event.stopPropagation();
+    if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); close(); }
+  };
+  win.oncancel = event => { event.preventDefault(); close(); };
+  win.onclose = close;
+  host.addEventListener?.("close",close);
+  return { body, close, show: () => win.showModal?.() };
+}
+
+function stwRosterEditor(page, assist, group, field, title, current, attack = false) {
+  const open = element("button","整理名单",group,
+    {type:"button","aria-label":"整理" + title});
+  open.onclick = () => {
+    if (!current()) return;
+    const dialog = stwSubwindow(page,assist,open,109,title);
+    const box = dialog.body;
+    const help = attack ? "优先攻击排在前面的宠物，最多 20 个。" : "请输入完整宠物名称。";
+    const hint = element("small",help,box,{role:"status"});
+    const text = element("input","",box,{type:"text",maxlength:40,"aria-label":"编辑名称","data-stw":"109-1450"});
+    const button = (parent,name,id,label=name) => element("button",name,parent,
+      {type:"button","data-stw":"109-"+id,"aria-label":label,title:label});
+    const tools = element("div","",box,{class:"stw-subactions"});
+    const add = button(tools,"↓ 新增",1460);
+    const remove = button(tools,"↑ 移除",1038);
+    const rows = element("div","",box,{class:"stw-109-rows"});
+    const list = element("select","",rows,{size:6,"data-stw":"109-1469","aria-label":"优先顺序"});
+    const up = button(rows,"↑",1470,"上移");
+    const down = button(rows,"↓",1471,"下移");
+    const footer = element("div","",box,{class:"stw-subactions"});
+    const ok = button(footer,"确定",1);
+    button(footer,"取消",2).onclick = dialog.close;
+    const original = field.value;
+    const draft = [...new Set(original.split("\n").map(v=>v.trim()).filter(Boolean))];
+    const sync = () => {
+      const i = list.selectedIndex;
+      up.disabled = i <= 0;
+      down.disabled = i < 0 || i >= draft.length - 1;
+      remove.disabled = i < 0;
+    };
+    const fill = index => {
+      list.replaceChildren();
+      for (const item of draft) element("option",item,list);
+      list.selectedIndex = Math.min(index, draft.length - 1);
+      sync();
+    };
+    list.onchange = sync;
+    add.onclick = () => {
+      const v = text.value.trim();
+      if (!v || draft.includes(v) || (attack && draft.length >= 20)) {
+        hint.textContent = !v ? "请输入名称" : draft.includes(v) ? "名单已有此名称" : "名单最多 20 个";
+        return;
+      }
+      hint.textContent = help;
+      draft.push(v);
+      text.value = "";
+      fill(draft.length-1);
+      text.focus();
+    };
+    text.onkeydown = event => {
+      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); add.onclick(); }
+    };
+    remove.onclick = () => {
+      const i = list.selectedIndex;
+      if (i < 0) return;
+      text.value = draft.splice(i,1)[0];
+      fill(i);
+    };
+    for (const [node,delta] of [[up,-1],[down,1]]) node.onclick = () => {
+      const i = list.selectedIndex, j = i + delta;
+      if (i < 0 || j < 0 || j >= draft.length) return;
+      [draft[i],draft[j]] = [draft[j],draft[i]];
+      fill(j);
+    };
+    ok.onclick = () => {
+      if (!current() || !page.contains(box)) return;
+      if (attack && draft.length > 20) { hint.textContent = "请将名单减至 20 个以内"; return; }
+      const value = draft.join("\n");
+      if (field.value === original && value !== original) {
+        field.value = value;
+        field.onchange();
+      }
+      dialog.close();
+    };
+    fill(0);
+    dialog.show();
+    text.focus();
+  };
+}
+
 // #109 edits the three lists. The switches belong to the main panel (#189).
 export function renderStwRosters(page, assist) {
   const root = element("details", "", page, {class:"stw-rosters"});
@@ -354,6 +463,7 @@ export function renderStwRosters(page, assist) {
     const field = element("textarea", "", element("label", title, lists),
       {rows:3, "aria-label":title, placeholder:"每行一个完整名字"});
     field.value = stwRoster(rules[name]).join("\n");
+    stwRosterEditor(page, assist, lists, field, title, current);
     field.onchange = () => {
       if (!current()) return;
       const names = [...new Set(field.value.split("\n").map(s => s.trim()).filter(Boolean))];
@@ -368,6 +478,7 @@ export function renderStwRosters(page, assist) {
     [["default", "先按名单，再按默认位置"], ["reverse", "位置从下往上"], ["high", "等级从高到低"], ["low", "等级从低到高"]], "189-1018");
   const names = element("textarea", "", element("label", "指定攻击名单，每行一个完整名字，最多 20 个", attack),
     { rows: 3, "aria-label": "指定攻击名单" });
+  stwRosterEditor(page, assist, attack, names, "指定攻击名单", current, true);
   names.value = (rules.names.length ? rules.names : stwRoster(rules.inactiveNames)).join("\n");
   element("small", "首行可填「位置从下往上」「等级从高到低」「等级从低到高」。普通名单未命中时按默认站位。", attack);
   order.onchange = () => set("order", order.value);
@@ -524,8 +635,8 @@ export function renderStwSettings(page, assist) {
     refresh();
     button.onclick = () => {
       if (!current() || root.hidden) return;
-      root.hidden = true;
-      const editor = stwGroup(page, title + " · 选择对象");
+      const dialog = stwSubwindow(page, assist, button, 151, title + " · 选择对象");
+      const editor = dialog.body;
       stwEditTarget(editor, name, rules.targets[name], assist, value => {
         if (!current() || !page.contains(editor)) return;
         if (value !== undefined) {
@@ -534,10 +645,9 @@ export function renderStwSettings(page, assist) {
           assist.savePolicy();
           refresh();
         }
-        editor.remove();
-        root.hidden = false;
-        button.focus();
+        dialog.close();
       });
+      dialog.show();
     };
   }
 
@@ -573,14 +683,14 @@ function stwHuntSettings(root, assist, current) {
   names.value = saved?.names.join("\n") ?? "";
   names.disabled = !lock.checked;
   const grid = left;
-  const bySlot = stwSelect(grid, "捕捉顺序", saved?.bySlot ? "slot" : "list",
+  const bySlot = stwSelect(grid, "捕捉顺序", !saved || saved.bySlot ? "slot" : "list",
     [["list","名单优先，同名按站位"],["slot","战场站位优先"]], "stw-huntOrder");
   bySlot.disabled = !lock.checked;
   const level = stwNumber(grid, "指定等级（0 不限）", saved?.level ?? 1, 999);
   level.setAttribute("data-stw", "133-1371");
   const minHP = stwNumber(grid, "最大耐力高于（0 不限）", saved?.minHP ?? 0, 999999);
   minHP.setAttribute("data-stw", "133-1103");
-  const hp = stwNumber(grid, "削弱至（%）", saved?.hp ?? 45, 100);
+  const hp = stwNumber(grid, "削弱至（%）", saved?.hp ?? 50, 100);
   hp.setAttribute("data-stw", "133-1372");
   hp.min = 1;
   const magic = stwHuntMagic(assist).map(i=>({...i}));
@@ -606,7 +716,9 @@ function stwHuntSettings(root, assist, current) {
     const input = limits[k] = stwNumber(minima, "一级" + label + "至少", saved?.limits?.[k] ?? 0, 9999);
     input.setAttribute("data-stw", "133-" + k);
   }
-  const stopFull = stwBox(filter, "满宠停止遇敌", saved?.stopFull ?? true, "133-stop");
+  const links = element("div", "", filter, {class:"sa-assist-checks"});
+  const stopFull = stwBox(links, "满宠停止遇敌", saved?.stopFull ?? true, "133-stop");
+  const growth = element("button", "成长筛选…", links, {type:"button","data-stw":"133-growth"});
   const limitsHelp = element("details", "", filter);
   element("summary", "筛选条件", limitsHelp);
   element("small", "0 不限制。耐力看最大值，刚好达标就留。只筛本人自动抓到的名单一级宠，缺数据保留。先应用名单，再单独开启放宠。", limitsHelp);
@@ -636,6 +748,15 @@ function stwHuntSettings(root, assist, current) {
       "未启用名单。应用或停用名单会关闭自动放宠。";
   };
   report();
+  growth.onclick = () => {
+    if (!current()) return;
+    if (dirty) {
+      state.textContent = "请先应用修改，避免丢失抓宠条件。";
+      return;
+    }
+    assist.selectSettingsPage("care");
+    assist.settingsPages.get("care").section.querySelector('[data-stw-section="筛选放宠"]')?.click();
+  };
   release.onchange = () => {
     if (!current()) return;
     const h = assist.stwHunt, s = stwCareState(assist);
@@ -726,29 +847,32 @@ function stwEditTarget(editor, name, saved, assist, done) {
   const heal = ["hpItem", "hpSpirit", "petHeal"].includes(name);
   const modes = [["allies", "我方与队友"], ["slots", "选择固定位置"]];
   if (spell) modes.unshift(["inherit", "沿用动作目标"], ["enemy", "敌人"]);
-  const mode = stwSelect(editor, "对象范围", !saved ? "inherit" : spell && t.enemy ? "enemy"
+  const group = stwGroup(editor, "对象");
+  const mode = stwSelect(group, "对象范围", !saved ? "inherit" : spell && t.enemy ? "enemy"
     : t.slots.length ? "slots" : "allies", modes, "151-1245");
-  const thresholds = element("div", "", editor, { class: "sa-stw-grid" });
+  const thresholds = element("div", "", group, { class: "sa-stw-grid" });
   thresholds.hidden = !heal;
   const hp = stwNumber(thresholds, "人物低于 (%)", t.hp, 100);
   const petHP = stwNumber(thresholds, "宠物低于 (%)", t.petHP, 100);
   if (!heal && !spell) element("small", "只检查在场且已倒地的对象。", editor);
 
-  const allies = element("div", "", editor, { class: "sa-assist-page" });
+  const allies = element("div", "", editor, { class: "stw-151-allies" });
   const checks = element("div", "", allies, { class: "sa-assist-checks" });
   const self = stwBox(checks, "自己", t.self, "151-1266");
   const pet = stwBox(checks, "宠物", t.pet, "151-1267");
   const any = stwBox(checks, "我方任意", t.any, "151-1268");
   const team = stwBox(checks, "队友", t.team.length > 0, "151-1320");
-  const list = element("div", "", allies, { class: "sa-stw-grid" });
+  const list = stwGroup(allies, "队友");
   team.onchange = () => { list.hidden = !team.checked; };
   team.onchange();
   const members = Array.from({ length: 5 }, (_, i) => {
     const row = t.team[i];
-    const name = element("input", "", list, { placeholder: "队友 " + (i + 1), maxlength: 24,
+    const line = element("div","",list,{class:"stw-151-member"});
+    element("span", "队友" + (i + 1), line);
+    const name = element("input", "", line, { placeholder: "姓名", maxlength: 24,
       "aria-label": "队友 " + (i + 1) + " 姓名", autocomplete: "off" });
     name.value = row?.name ?? "";
-    const options = element("div", "", list, { class: "sa-assist-checks" });
+    const options = element("div", "", line, { class: "sa-assist-checks" });
     const player = stwBox(options, "人物", !!row?.player, "151-" + (1310 + 2 * i));
     const pet = stwBox(options, "宠物", !!row?.pet, "151-" + (1311 + 2 * i));
     return { name, player, pet };
@@ -768,11 +892,15 @@ function stwEditTarget(editor, name, saved, assist, done) {
     });
   };
 
-  const fixed = element("div", "", editor, { class: "sa-assist-page" });
-  element("small", "绝对位置 0–19，换边仍选原位，可能选到对手。按位置从小到大检查。", fixed);
-  const cells = element("div", "", fixed, { class: "sa-stw-grid" });
-  const slots = Array.from({ length: 20 }, (_, i) =>
-    stwBox(cells, i + (i % 10 < 5 ? " · 人物位" : " · 宠物位"), t.slots.includes(i), "151-" + (1246 + i)));
+  const fixed = stwGroup(editor, "选择");
+  const cells = element("div", "", fixed, { class: "stw-151-grid" });
+  const slots = Array.from({ length: 20 }, (_, i) => {
+    const label = (i < 5 ? "人物" : i < 10 ? "宠物" : "敌人") + "一二三四五六七八九十"[i < 10 ? i%5 : i-10];
+    const input = stwBox(cells, label, t.slots.includes(i), "151-" + (1246 + i));
+    input.title = "固定位置 " + i;
+    return input;
+  });
+  element("small", "按绝对位置 0–19 选择。换边时敌我对调，位置不变。", fixed);
   const note = element("output", "", editor, { role: "status" });
   mode.onchange = () => {
     allies.hidden = mode.value !== "allies";
@@ -780,7 +908,7 @@ function stwEditTarget(editor, name, saved, assist, done) {
     note.textContent = "";
   };
   mode.onchange();
-  const actions = element("div", "", editor, { class: "sa-assist-checks" });
+  const actions = element("div", "", editor, { class: "stw-subactions" });
   element("button", "确定", actions, { type: "button", "data-stw": "151-1" }).onclick = () => {
     if (mode.value === "inherit") return done(null);
     if (heal && [hp, petHP].some(input => !input.value || !input.checkValidity())) {

@@ -456,3 +456,64 @@ test("STW #131-1375 preserves a selected full-health meat slot and rejects a dif
   assert.equal(a.careSession.history.length,0);
   assert.deepEqual(calls,[["use",13,0,"food:meat:one:2"]]);
 });
+
+test("131: capped doses wait for both signals and only use the confirmed inventory", t => {
+  const {a,d,arm,page,calls} = fixture(t);
+  const bottle = d.inventory.items.at(-1);
+  d.inventory.items.push({...bottle,slot:53,instance:"other"});
+  page.get("131-1532-limit").value = "2";
+  const control = arm("131-1532","medicine");
+  stwCareTick(a,0);
+  assert.equal(calls.length,1);
+  d.inventory.items = d.inventory.items.filter(i=>i.slot!==12);
+  stwCareTick(a,500);
+  assert.equal(calls.length,1);
+  d.status.mp++;
+  stwCareTick(a,1000);
+  assert.deepEqual(calls.map(x=>x[1]),[12,53]);
+  assert.equal(control.checked,false);
+  d.inventory.items = d.inventory.items.filter(i=>i.slot!==53);
+  d.inventory.items.push({...bottle,instance:"fresh"});
+  d.status.mp++;
+  stwCareTick(a,1500);
+  assert.equal(calls.length,2);
+});
+
+test("131: a replacement cancels the remainder of the approved doses", t => {
+  const {a,d,arm,page,calls} = fixture(t);
+  const bottle = d.inventory.items.at(-1);
+  d.inventory.items.push({...bottle,slot:53,instance:"other"});
+  page.get("131-1532-limit").value = "3";
+  const control = arm("131-1532","medicine");
+  stwCareTick(a,0);
+  d.inventory.items = d.inventory.items.filter(i=>i.slot!==12);
+  d.inventory.items.at(-1).instance = "unrelated";
+  d.status.mp++;
+  stwCareTick(a,500);
+  assert.equal(calls.length,1);
+  assert.equal(control.checked,false);
+});
+
+test("131: meat quota is bounded by one stack and stops on timeout", t => {
+  const {a,d,arm,page,calls} = fixture(t);
+  const meat = {slot:53,name:"补血肉",memo:"回复耐久力",guard:"food",instance:"one",
+    fieldHPKey:"hp",equip:-1,usable:true,image:24001,flags:256,pile:3};
+  d.inventory.items.push(meat);
+  d.status.maxHp = 100;
+  renderStwCare(page,a);
+  page.get("131-1375-limit").value="3";
+  const control=arm("131-1375","one");
+  stwCareTick(a,0);
+  meat.pile--;
+  stwCareTick(a,500);
+  assert.equal(calls.length,1);
+  d.status.hp++;
+  stwCareTick(a,1000);
+  assert.deepEqual(calls.map(x=>x[3]),["food:meat:one:3","food:meat:one:2"]);
+  stwCareTick(a,9000);
+  assert.equal(control.checked,false);
+  meat.pile--;
+  d.status.hp++;
+  stwCareTick(a,9500);
+  assert.equal(calls.length,2);
+});

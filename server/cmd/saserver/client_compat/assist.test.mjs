@@ -6843,6 +6843,7 @@ test("154: nested Mission paths keep equal leaf names distinct and an empty sear
     return {ok:true,json:async()=>[
       [["任务","村庄","路线"],"村庄正文"],
       [["任务","洞窟","路线"],"洞窟正文"],
+      [["任务","洞窟","四维"],"┃宠物名称│项目│体力│攻击│防御│敏捷┃\n┃001│参考成长率│１０．２０７│１．４６６│１．４１４│１．５１７┃"],
     ]};
   };
   stwFindNode(a.panel,"情报显示","aria-label").onclick();
@@ -6854,6 +6855,12 @@ test("154: nested Mission paths keep equal leaf names distinct and an empty sear
   assert.ok(stwFindNode(article,"村庄正文"));
   const branch = stwFindNode(tree,"洞窟").parentNode;
   stwFindNode(branch,"路线").onclick();
+  assert.ok(stwFindNode(article,"洞窟正文"));
+  stwFindNode(branch,"四维").onclick();
+  assert.equal(stwFindNode(article,"10.207").tag,"td");
+  assert.equal(stwFindNode(article,"攻击").tag,"th");
+  stwFindNode(branch,"路线").onclick();
+  assert.equal(stwFindNode(article,"10.207"),undefined);
   assert.ok(stwFindNode(article,"洞窟正文"));
   const search = stwFindNode(a.info.body,"搜索情报","aria-label");
   search.value = "没有此项";
@@ -6900,4 +6907,209 @@ test("135: switching between monitors and the three battle lists preserves in-pr
   assert.equal(field.parentNode.parentNode.hidden,true);
   stwFindNode(page,"库存").onclick();
   assert.equal(field.parentNode.parentNode.hidden,false);
+});
+
+function stwProfileFixture(t,tab) {
+  const {assist:a,prompts} = journeyPanel(t);
+  const item = {slot:53,id:1500,name:"药",guard:"dose",type:16,equip:-1,usable:true,field:0,target:101,fieldHPKey:"hp"};
+  const pet = {slot:0,state:"rest",name:"小蓝",feedGuard:"pet-1",level:2,hp:12,maxHp:15,atk:3,def:4,agi:6,
+    skills:[{slot:0,name:"攻击"}],ext:{init:[1,2,3,10],real:[100,200,300,450]}};
+  const data = {status:{name:"甲",hp:50,points:2,level:10}, inventory:{items:[item]},
+    pets:{battle:-1,ride:-1,pets:[pet]},party:[{slot:0,id:1,name:"甲"},{slot:1,id:2,name:"乙"}]};
+  const sent = [];
+  a.key = "session";
+  a.hud.hidden = false;
+  a.host.details = () => data;
+  a.host.state = () => ({field:{self:{id:1}},battle:data.battle});
+  a.host.itemUse = (...args) => sent.push(args);
+  a.host.petState = (...args) => sent.push(args);
+  a.host.spendPoint = i => {sent.push(i); return true;};
+  stwFindNode(a.pages.get("secondary").section,"战斗统计").onclick();
+  stwFindNode(a.info.body.parentNode,tab).onclick();
+  return {a,prompts,data,item,pet,sent,find:(text,attr)=>stwFindNode(a.info.body,text,attr)};
+}
+
+test("140/194: last bag slot, self exclusion and stale party or pet targets", t => {
+  const {data,pet,sent,find} = stwProfileFixture(t,"道具显示");
+  const row = find("[45] 药");
+  let prevented = false;
+  row.oncontextmenu({preventDefault(){ prevented=true; }});
+  assert.equal(prevented,true);
+  assert.equal(find("队友1·甲"),undefined);
+  const stale = find("队友2·乙");
+  data.party[1].id = 3;
+  stale.onclick();
+  row.onclick();
+  pet.feedGuard = "pet-2";
+  find("给1·小蓝").onclick();
+  assert.deepEqual(sent,[]);
+  row.onclick();
+  const use = find("队友2·乙");
+  use.onclick();
+  use.onclick();
+  row.ondblclick();
+  assert.deepEqual(sent,[[53,7,"dose"]]);
+});
+
+test("140/194: no implicit drop, recheck the stack after confirmation and on double click", t => {
+  const {a,data,item,sent,find} = stwProfileFixture(t,"道具显示");
+  a.dropItems = (...args) => sent.push(args);
+  const row = find("[45] 药");
+  row.onclick();
+  globalThis.confirm = () => { item.guard = "replacement"; return true; };
+  find("丢弃").onclick();
+  row.ondblclick();
+  assert.deepEqual(sent,[]);
+  a.info.sync(data);
+  const fresh = find("[45] 药");
+  data.battle = {};
+  fresh.ondblclick();
+  assert.deepEqual(sent,[]);
+  data.battle = null;
+  fresh.ondblclick();
+  assert.deepEqual(sent,[[53,0,"replacement"]]);
+});
+
+test("139/195: pet menu respects standby, identity, skill display and guarded battle request", t => {
+  const {a,data,pet,sent,find} = stwProfileFixture(t,"人宠资料");
+  const choose = () => find("小蓝 · 宠物操作","aria-label").onclick();
+  choose();
+  assert.equal(find("出战").disabled,true);
+  find("技能列表").onclick();
+  assert.ok(find("1·攻击"));
+  pet.state = "standby";
+  a.info.sync(data);
+  choose();
+  const stale = find("出战");
+  assert.equal(stale.disabled,false);
+  pet.feedGuard = "new";
+  stale.onclick();
+  assert.deepEqual(sent,[]);
+  a.info.sync(data);
+  choose();
+  find("出战").onclick();
+  assert.deepEqual(sent,[[0,"battle:new"]]);
+});
+
+test("139: stale points after confirmation never spend another point", t => {
+  const {a,data,sent,find} = stwProfileFixture(t,"人宠资料");
+  globalThis.confirm = () => { data.status.points--; return true; };
+  const add = find("腕 加一点","aria-label");
+  add.onclick();
+  assert.deepEqual(sent,[]);
+  globalThis.confirm = () => true;
+  add.onclick();
+  assert.deepEqual(sent,[]);
+  a.info.sync(data);
+  add.onclick();
+  add.onclick();
+  assert.deepEqual(sent,[1]);
+});
+
+test("169: growth rows map HP last on wire, first in sheet, invalidate stale forecasts", t => {
+  const {find,sent} = stwProfileFixture(t,"宠物功能");
+  const cell = name => find(name,"aria-label");
+  assert.equal(cell("初始状态耐力").value,"10");
+  assert.equal(cell("成长率耐力").textContent,"4.50");
+  cell("预测状态等级").value = "12";
+  find("预测").onclick();
+  assert.equal(cell("预测状态耐力").textContent,"60");
+  find("计算").onclick();
+  assert.equal(cell("成长率耐力").textContent,"5.00");
+  const start = cell("初始状态等级");
+  start.value = "2";
+  start.oninput();
+  find("计算").onclick();
+  assert.equal(cell("预测状态耐力").textContent,"—");
+  assert.deepEqual(sent,[]);
+});
+
+test("169: a saved forecast retains observed rates, records never contain action tokens", t => {
+  const store = new Map(), previous = Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
+    getItem:k=>store.get(k) ?? null, setItem:(k,v)=>store.set(k,v),
+  }});
+  t.after(()=>{
+    if (previous) Object.defineProperty(globalThis,"localStorage",previous);
+    else delete globalThis.localStorage;
+  });
+  const {find,sent} = stwProfileFixture(t,"宠物功能");
+  find("保存").onclick();
+  const record = store.get("session.stw.growth");
+  assert.equal(JSON.parse(record).length,1);
+  assert.equal(record.includes("pet-1"),false);
+  find("清空").onclick();
+  const saved = find("已存成长记录","aria-label");
+  saved.value = "0";
+  saved.onchange();
+  assert.equal(find("成长率耐力","aria-label").textContent,"4.50");
+  find("删除").onclick();
+  assert.equal(store.get("session.stw.growth"),"[]");
+  assert.deepEqual(sent,[]);
+});
+
+test("140: necklaces require a pet and an explicit choice, detached menus cannot act", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"道具显示");
+  Object.assign(item,{necklaceId:"charm",necklace:[0,2,0,0],fieldHPKey:""});
+  a.info.sync(data);
+  find("[45] 药").onclick();
+  find("[45] 药").ondblclick();
+  assert.equal(find("自己使用"),undefined);
+  assert.equal(find("队友2·乙"),undefined);
+  const target = find("给1·小蓝");
+  a.info.close();
+  target.onclick();
+  assert.deepEqual(sent,[]);
+});
+
+test("188: preparation binds materials, skills and pet through the end of the animation", t=>{
+  const {assist:a} = journeyPanel(t);
+  const field={floor:1,self:{id:20}}, calls=[], connection={};
+  const pet={hp:40,feedGuard:"id",skills:[{id:200,name:"合成"}]};
+  const inventory={gold:10,items:[9,53].map(slot=>({slot,pile:1,flags:2,guard:"g",instance:"s"+slot,name:"材料"}))};
+  a.key="test"; a.entered=a.requested=true;
+  Object.assign(a.host,{state:()=>({field}),details:()=>({pets:{pets:[pet]},inventory}),
+    teamReady:()=>true,guardConnection:()=>connection,placeGold:n=>calls.push(n),
+    startMix:(_p,_s,items,check)=>calls.push([items.map(it=>it.slot),check])});
+  const find=code=>stwFindNode(a.panel,"188-"+code,"data-stw");
+  const root=stwFindNode(a.panel,"stw-workshop","class");
+  root.open=true; root.ontoggle();
+  for (const slot of [9,53]) {const x=find("slot-"+slot);x.checked=true;x.onchange();}
+  find("1086").onclick();
+  assert.equal(calls.length,1);
+  const [slots,valid]=calls[0];
+  assert.deepEqual(slots,[9,53]);
+  assert.equal(valid(),true);
+  inventory.items[1].instance="changed";
+  assert.equal(valid(),false);
+  inventory.items[1].instance="s53";
+  pet.feedGuard="different";
+  assert.equal(valid(),false);
+  const gold=stwFindNode(root,"放置石币数量","aria-label");
+  for (const n of [0,1.3,10,11,9]) {gold.value=String(n);find("1204").onclick();}
+  assert.deepEqual(calls.slice(1),[9]);
+  field.floor=2; gold.value="5";find("1204").onclick();
+  assert.equal(calls.length,2);
+});
+
+test("169: two-step move checks both tiles, forbids detours and respects task ownership", t=>{
+  const {a,find}=stwProfileFixture(t,"宠物功能");
+  const field={self:{id:1,x:10,y:20},plainWalkable:()=>true,findPath:()=>[6,6]};
+  a.host.state=()=>({field});
+  a.host.directions[6]=[1,1];
+  const right=find("向右走两步","aria-label");
+  a.serverTask={};
+  right.onclick();
+  assert.equal(field.target,undefined);
+  a.serverTask=null;
+  field.plainWalkable=x=>x!==11;
+  right.onclick();
+  assert.equal(field.target,undefined);
+  field.plainWalkable=()=>true;
+  field.findPath=()=>[5,7];
+  right.onclick();
+  assert.equal(field.target,undefined);
+  field.findPath=()=>[6,6];
+  right.onclick();
+  assert.deepEqual(field.target,[12,22]);
 });

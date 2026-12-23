@@ -1725,13 +1725,15 @@ export class FieldAssist {
     const map = this.pages.get("map").section;
     this.mapLocation = element("output", "", map, { class: "sa-stw-location" });
     this.mountBookmarks(map);
-    const mapTools = element("div", "", map, { class: "sa-stw-grid" });
+    const placeTools = element("details","",map,{class:"stw-map-more"});
+    element("summary","选点与遇敌地点",placeTools);
+    const mapTools = element("div", "", placeTools, { class: "sa-stw-grid" });
     const nativeMap = element("button", "打开游戏地图", mapTools, { type: "button" });
     nativeMap.onclick = () => {
       nativeMap.blur();
       this.host.openMap();
     };
-    this.mapPreview = element("output", "在游戏画面选一个可通行的格子。", map);
+    this.mapPreview = element("output", "在游戏画面选一个可通行的格子。", placeTools);
     this.pickPoint = element("button", "在游戏画面选点", mapTools, { type: "button" });
     this.pickPoint.onclick = () => {
       this.selectingPoint = true;
@@ -1739,7 +1741,7 @@ export class FieldAssist {
       this.mapPreview.textContent = "点击游戏画面上的目标格子。";
       this.render();
     };
-    const mapActions = element("div", "", map, { class: "sa-assist-checks" });
+    const mapActions = element("div", "", placeTools, { class: "sa-assist-checks" });
     this.setPoint = element("button", "设为遇敌地点", mapActions, { type: "button" });
     this.setPoint.onclick = () => {
       this.profile.destination = this.selected;
@@ -2173,6 +2175,7 @@ export class FieldAssist {
     permissions.classList.add("sa-stw-permissions");
     const storage = element("div", "", permissions, {class:"sa-stw-files"});
     stwFiles(this, storage);
+    stwWorkshop(this,secondary);
     const links = element("fieldset", "", secondary);
     element("legend", "常用操作", links);
     const grid = element("div", "", links, { class: "sa-stw-grid" });
@@ -2219,7 +2222,13 @@ export class FieldAssist {
     };
     const line = element("div","",talk,{class:"sa-stw-grid"});
     const fill = element("button", "填入聊天栏", line, {type:"button",title:"送到游戏输入框，核对频道后按回车发送"});
-    const launch = this.chatShortcut = element("button","聊天专页",line,{type:"button"});
+    const send = element("button","附近发送",line,{type:"button",title:"立即向附近发送普通文字"});
+    send.onclick = () => {
+      if (!this.powered || !this.key || !send.isConnected) return;
+      stwSpeechSend(this,performance.now());
+      hint.textContent = this.teamSession?.speech?.status || "";
+    };
+    const launch = this.chatShortcut = element("button","聊天专页",talk,{type:"button"});
     launch.onclick = () => stwInfoWindow(this,false,"聊天专页");
     const stop = this.chatStop = element("button","停止自动说话",talk,{type:"button"});
     stop.hidden = true;
@@ -2544,6 +2553,17 @@ export class FieldAssist {
     this.fieldTools = element("fieldset", "", recovery, {class:"sa-stw-field-tools"});
     this.fieldItems = element("div", "", recovery, {class:"stw-timed"});
     // Preserve saved restrictions. Opening the sheet never grants permission to use a different item.
+    const links = element("div","",recovery,{class:"stw-recovery-links"});
+    for (const [label,target,section] of [
+      ["叠加、卸装与用药","care","背包整理"], ["自动丢弃","care","自动丢弃"],
+      ["组队与队友控制","team","队伍"], ["寄送与回信","team","名片补给"],
+    ]) {
+      element("button",label,links,{type:"button"}).onclick = () => {
+        if (!this.settings.open || this.settingsPage!=="recovery" || !this.powered) return;
+        this.selectSettingsPage(target);
+        this.settingsPages.get(target).section.querySelector('[data-stw-section="'+section+'"]')?.click();
+      };
+    }
     const supplies = element("details", "", recovery);
     this.supplySummary = element("summary", "战外用药", supplies);
     this.mountRecoveryChoices(element("div", "", supplies));
@@ -4632,6 +4652,8 @@ export class FieldAssist {
     if (this.quizEnabled) this.quizEnabled.checked = false;
     if (this.quizNote) this.quizNote.textContent = "";
     this.quizLast = null;
+    this.resetWorkshop?.();
+    if (key && this.phrasePicker) stwTeamSession(this);
     this.phrasePicker?.reset();
     stwWatchReset(this);
     this.stwHunt = this.stwHuntDraft = null;
@@ -5371,7 +5393,8 @@ export class FieldAssist {
       element("legend", title, box);
       return element("output", "", box, { class: "sa-stw-location" });
     });
-    const lock = element("label", "", page, { class: "sa-assist-check", title: "本次在线落马战后或下机后自动骑回，手动下骑解除。" });
+    const locks = element("div","",page,{class:"sa-stw-grid stw-report-locks"});
+    const lock = element("label", "", locks, { class: "sa-assist-check", title: "本次在线落马战后或下机后自动骑回，手动下骑解除。" });
     const ride = this.reportRide = element("input", "", lock, { type: "checkbox", "data-stw": "187-1504" });
     element("span", "锁骑宠", lock);
     ride.onchange = () => {
@@ -5383,7 +5406,7 @@ export class FieldAssist {
       }
       ride.checked = !!p?.rideLocked;
     };
-    const restore = this.reportFighter = stwBox(page, "锁战宠", false, "187-1503");
+    const restore = this.reportFighter = stwBox(locks, "锁战宠", false, "187-1503");
     restore.onchange = () => {
       const session = stwCareState(this);
       const p = this.reportBattlePet;
@@ -5397,7 +5420,7 @@ export class FieldAssist {
     this.lockNote = element("output", "", page, {role:"status"});
     this.swapNotice = element("output", "", page, {role:"status"});
     this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次行动调整" });
-    const live = element("fieldset", "", page);
+    const live = element("fieldset", "", page, {class:"stw-report-live"});
     element("legend", "快速战况", live);
     this.reportAction = element("output", "等待快速战斗", live);
     element("button", "装备、宠物与道具", live, {type:"button"}).onclick = () => this.selectPage("player");
@@ -5434,7 +5457,7 @@ export class FieldAssist {
         ...(!i ? [
           "攻 " + (unit.atk ?? "—") + "　防 " + (unit.def ?? "—") + "　敏 " + (unit.agi ?? "—"),
           "石币 " + (inventory?.gold?.toLocaleString() ?? "—") + "　背包 " + items.filter(it=>stwBagSlot(it.slot)).length + "/" + stwBagSize,
-          "装备 " + (items.filter(it=>it.slot >= 0 && it.slot < 9).map(it=>it.name).join("、") || "无"),
+          "装备 " + (items.filter(it=>(it.slot??0) < 9 && it.name).map(it=>it.name).join("、") || "无"),
         ] : [
           "攻 " + (unit.atk ?? "—") + "　防 " + (unit.def ?? "—") + "　敏 " + (unit.agi ?? "—"),
           "忠诚 " + (unit.loyalty ?? "—") + "　经验 " + (unit.exp ?? "—"),

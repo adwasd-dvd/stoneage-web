@@ -1,8 +1,10 @@
 // STW #142, #146, #153, #107 and #108. Only preferences persist. A mail
 // permit names one card object from this login, never a reusable slot.
 function stwTeamSession(a) {
-  if (!a.teamSession || a.teamSession.key !== a.key)
+  if (!a.teamSession || a.teamSession.key !== a.key) {
     a.teamSession = { key: a.key, lines: [], note: "", nextCheck: 0 };
+    stwLoadSpeech(a);
+  }
   return a.teamSession;
 }
 
@@ -18,7 +20,7 @@ function stwSupplyPause(a, type) {
 function stwTeamIdle(a, type) {
   const paused = stwSupplyPause(a, type);
   const s = a.host.state?.(), f = s?.field, me = f?.self;
-  return !!a.key && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
+  return !!a.key && !a.host.workshopBusy?.() && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
     !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask &&
     !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser && !a.careSession?.pending &&
     !a.guard && !a.selectingPoint && (paused || !a.stwWatch?.blocked) && a.host.teamReady?.();
@@ -154,6 +156,7 @@ export function stwTeamChat(a, m) {
 export function stwTeamMail(a, m) {
   const s = a.teamSession, p = s?.permit;
   if (!p || s.key !== a.key || p.type !== "reply" || p.card.slot !== m.index ||
+      p.name !== p.card.name || p.cardGuard !== p.card.guard ||
       m.petSprite !== -1 || (p.trigger != null && m.text !== p.trigger) || !stwTeamCard(a, p.card) || !stwTeamIdle(a)) return;
   p.received = true;
 }
@@ -219,15 +222,16 @@ export function stwTeamTick(a, now) {
   if (!s || s.key !== a.key) return false;
   if (s.control) stwControlReady(a,s);
   const p = s.permit;
-  if (p && (now >= p.until || a.serverTask ||
+  if (p && (a.powered === false || now >= p.until || a.serverTask ||
       (a.run || a.stwWatch?.blocked) && !stwSupplyPause(a, p.type) || p.run !== a.run ||
       p.type === "parcel" && (a.host.state()?.battle || p.battleAt !== a.stwBattleAt || p.map !== a.mapSequence) ||
-      p.self !== a.host.state()?.field?.self || p.card && !stwTeamCard(a, p.card))) {
+      p.self !== a.host.state()?.field?.self || p.card && (!stwTeamCard(a, p.card) || p.name !== p.card.name || p.cardGuard !== p.card.guard))) {
     stwTeamCancel(s, "授权已到期、任务已开始或名片状态变化，请重新确认。");
     return false;
   }
   if (now < s.nextCheck) return false;
   s.nextCheck = now + 500;
+  s.view?.inbox?.();
   if (s.view && a.settings?.open && !s.view.page.hidden) {
     const { flagged, members } = stwTeamParty(a);
     const summary = flagged.length ? flagged.map(m => m.name + " · " + m.reason).join("、") :
@@ -250,17 +254,160 @@ export function stwTeamTick(a, now) {
   }
   if (p.type === "request") {
     const inv = a.host.details()?.inventory?.items;
-    if (!inv || inv.some(i => stwBagSlot(i.slot) && p.has(i))) return false;
+    if (!inv) return false;
+    const stock = inv.reduce((n,i) => n + (stwBagSlot(i.slot) && p.has(i) ? (i.pile || 1) : 0),0);
+    if (stock >= p.below) return false;
   } else if (!p.received) return false;
+  if (p.after && now < p.after) return false;
   s.permit = null;
   const sent = a.host.teamPost(p.card, p.text);
+  if (sent && p.type === "reply" && p.trigger && p.remaining > 1) {
+    // Only count subsequent arrivals. Never retry a rejected send or queue a burst.
+    s.permit = {...p, remaining:p.remaining-1, received:false, after:now+5000};
+    stwTeamNote(s, "已向 " + p.name + " 回复，匹配回复还剩 " + s.permit.remaining + " 次。");
+    return true;
+  }
   stwTeamNote(s, sent ? "已提交给 " + p.card.name + "，以游戏回执为准。" : "发送冷却中或资料已变化，已取消。");
   return sent;
 }
 
+// #142. The party can change while a modeless information window is open.
+// A row action is bound to the exact person and never to a recycled slot.
+export function stwTeamRows(page, a) {
+  const root = element("div", "", page, { class:"stw-team-rows" });
+  const rows = element("div", "", root, { class:"stw-team-actions" });
+  const note = element("output", "", root, { role:"status" });
+  const key = a.key, info = a.info, self = a.host.state?.()?.field?.self;
+  const active = () => !!key && a.key === key && a.info === info && a.infoTab === "组队队员" &&
+    page.contains(root) && self === a.host.state?.()?.field?.self;
+  let snapshot;
+  const update = () => {
+    if (!active()) return;
+    const { members, flagged } = stwTeamParty(a);
+    const leader = self?.id > 0 && self.id === members[0]?.id;
+    const signature = JSON.stringify([members.map(m => m && [m.id,m.name]), a.policy.team?.allow, a.policy.team?.deny]);
+    if (signature === snapshot) return;
+    snapshot = signature;
+    rows.replaceChildren();
+    for (const [slot,m] of members.entries()) {
+      if (!m?.name || !(m.id > 0) || m.id === self?.id) continue;
+      const id = m.id, name = m.name;
+      const row = element("div", "", rows);
+      const reason = flagged.find(x => x.slot === slot)?.reason;
+      element("span", (slot + 1) + " " + name + (reason ? " · " + reason : ""), row);
+      const same = () => {
+        if (!active() || !rows.contains(row)) return false;
+        const live = stwTeamParty(a).members[slot];
+        if (live?.id === id && live.name === name) return true;
+        note.textContent = "队伍已变化，请重新选择。";
+        update();
+        return false;
+      };
+      for (const [list, caption] of [["allow","允许"],["deny","拒绝"]]) {
+        const selected = stwTeamNames(a.policy.team?.[list]).includes(name);
+        const btn = element("button", caption, row, {type:"button","aria-label":caption + " " + name,
+          "aria-pressed":String(selected)});
+        btn.onclick = () => {
+          if (!same()) return;
+          const add = stwTeamNames(a.policy.team?.[list]);
+          const other = list === "deny" ? "allow" : "deny";
+          if (!selected && add.length >= 40) { note.textContent = "名单已满，请先移除一人。"; return; }
+          if (selected !== add.includes(name) || stwTeamNames(name)[0] !== name) return update();
+          const change = { [list]: (selected ? add.filter(n => n !== name) : [...add,name]).join("\n") };
+          if (!selected) change[other] = stwTeamNames(a.policy.team?.[other]).filter(n => n !== name).join("\n");
+          a.policy.team = { ...a.policy.team, ...change };
+          a.savePolicy();
+          note.textContent = name + (selected ? " 已移出" : " 已加入") + caption + "名单。";
+          update();
+        };
+      }
+      const kick = element("button", "踢", row, {type:"button","aria-label":"移出队员 " + name});
+      kick.disabled = !leader || slot < 1 || slot > 4;
+      kick.onclick = () => {
+        if (kick.disabled || !same()) return;
+        const ready = () => stwTeamIdle(a) && stwTeamParty(a).members[0]?.id === self.id;
+        if (!ready()) { note.textContent = "请在空闲地图由队长操作。"; return; }
+        if (!confirm("确认将「" + name + "」移出队伍？") || !same() || !ready()) return;
+        kick.disabled = !!a.host.teamKick(slot,id);
+        note.textContent = kick.disabled ? "已请求移出 " + name + "，请核对队伍。" : "未能移除，请重新选择。";
+      };
+    }
+  };
+  update();
+  return update;
+}
+
+// #144. MailWindow owns the history, unread lamp and local persistence.
+// Never infer a recipient from a name or automatically send on selection.
+function stwInbox(root, a, current, tell, reply) {
+  const box = stwGroup(root,"来信显示");
+  box.classList?.add("stw-inbox");
+  const contacts = stwSelect(box,"人物名片","",[],"144-cards");
+  const history = stwSelect(box,"收到的信","",[],"144-letters");
+  const content = element("div","请选择名片",box,{class:"stw-letter",tabindex:"0"});
+  const actions = element("div","",box,{class:"sa-assist-checks"});
+  const answer = element("button","回复此信",actions,{type:"button","data-stw":"144-1166"});
+  const erase = element("button","删除此信",actions,{type:"button","data-stw":"144-1167"});
+  let cards = [], card, messages = [], letter;
+  const existing = () => current() && card && letter && a.host.teamInbox?.(card)?.includes(letter);
+  const refresh = () => {
+    if (!current()) return;
+    const entries = (a.host.teamCards?.() ?? []).filter(c => c?.used && c.name);
+    if (!contacts.children.length || cards.length !== entries.length || cards.some((c,i) => c !== entries[i])) {
+      cards = entries;
+      if (!cards.includes(card)) card = null;
+      contacts.replaceChildren();
+      element("option","请选择名片",contacts,{value:""});
+      cards.forEach((c,i) => element("option",c.name + " · Lv." + (c.level ?? 0) + " · " +
+        (c.trans ?? 0) + "转 · DP " + (c.dp ?? 0) + (c.online ? "" : " · 离线"),contacts,{value:String(i)}));
+      contacts.value = card ? String(cards.indexOf(card)) : "";
+    }
+    const next = card && a.host.teamInbox?.(card) || [];
+    if (messages.length !== next.length || messages.some((m,i) => m !== next[i]) || !history.children.length) {
+      messages = next;
+      history.replaceChildren();
+      element("option",messages.length ? "选择来信 · 最新在前" : "暂无来信",history,{value:""});
+      messages.forEach((m,i) => element("option",(m.unread ? "● " : "") + (m.date || "") + " " +
+        String(m.text || "").slice(0,16),history,{value:String(i)}));
+    }
+    if (!messages.includes(letter)) letter = null;
+    const selected = letter ? String(messages.indexOf(letter)) : "";
+    if (history.value !== selected) history.value = selected;
+    const display = letter ? (letter.pet ? "宠物邮件 · " + letter.pet.name + "\n" : "") + letter.text :
+      card ? (messages.length ? "请选一封来信" : "暂无来信") : "请选择名片";
+    if (content.textContent !== display) content.textContent = display;
+    erase.disabled = !letter;
+    answer.disabled = !letter || !stwTeamCard(a,card);
+  };
+  contacts.onchange = () => { card = cards[contacts.value]; letter = null; refresh(); };
+  history.onchange = () => {
+    if (!current()) return;
+    const selected = messages[history.value];
+    letter = null;
+    if (selected && a.host.teamInbox?.(card,selected,"read")) {
+      letter = selected;
+      messages = [];
+    } else if (selected) tell("名片或来信已变更，或游戏信箱正在使用。");
+    refresh();
+  };
+  answer.onclick = () => {
+    if (!existing() || !stwTeamCard(a,card)) return refresh();
+    reply(card);
+  };
+  erase.onclick = () => {
+    if (!existing() || !confirm("从本机删除「" + card.name + "」的这封来信？") || !existing()) return;
+    if (!a.host.teamInbox(card,letter,"delete")) return tell("未删除，请关闭游戏信箱并重新选择。");
+    letter = null;
+    refresh();
+    tell("已删除本机的该封来信。");
+  };
+  refresh();
+  return refresh;
+}
+
 export function renderStwTeam(page, a, tab = "") {
   page.replaceChildren();
-  const s = stwTeamSession(a), root = element("div", "", page, { class: "sa-assist-page" });
+  const s = stwTeamSession(a), root = element("div", "", page, { class: "sa-assist-page stw-mail" });
   const self = a.host.state?.()?.field?.self;
   const current = () => a.teamSession === s && s.key === a.key && !!a.key &&
     self === a.host.state?.()?.field?.self && !page.hidden && page.contains(root) &&
@@ -284,9 +431,11 @@ export function renderStwTeam(page, a, tab = "") {
   };
   function arm(p, message, seconds) {
     if (s.permit || s.control) return tell("另有一次授权，请先取消。");
-    if (!ask(message + "\n有效期 " + seconds + " 秒，只执行一次。", p.type)) return;
-    if (p.card && !stwTeamCard(a, p.card)) return tell("请重新选择在线名片。");
-    s.permit = { ...p, self, run: a.run, until: performance.now() + seconds * 1000 };
+    const limit = p.remaining > 1 ? "，最多 " + p.remaining + " 次。" : "，只执行一次。";
+    const name = p.card?.name, cardGuard = p.card?.guard;
+    if (!ask(message + "\n有效期 " + seconds + " 秒" + limit, p.type)) return;
+    if (p.card && (!stwTeamCard(a, p.card) || name !== p.card.name || cardGuard !== p.card.guard)) return tell("请重新选择在线名片。");
+    s.permit = { ...p, name: p.card ? name : p.name, cardGuard, self, run: a.run, until: performance.now() + seconds * 1000 };
     tell("等待中 · " + message);
   }
   button(root, "取消本次授权", () => {
@@ -348,12 +497,65 @@ export function renderStwTeam(page, a, tab = "") {
     arm({ type: "join", name }, "面前仅有队长 " + name + " 时按一次组队键", 30);
   });
 
-  const address = stwGroup(root,tab ? "名片与补给" : "收件人和信使");
+  let inbox;
+  if (tab === "一般邮件") {
+    inbox = stwInbox(root,a,current,tell,card => {
+      if (body.value.trim() && !confirm("保留草稿，改为回复「" + card.name + "」？")) return;
+      if (!current() || !stwTeamCard(a,card)) return;
+      refresh();
+      cards.value = String(cardList.indexOf(card));
+      body.focus?.();
+      tell("回复「" + card.name + "」。填写正文后点击预览并寄送。");
+    });
+  }
+  const address = stwGroup(root,tab === "一般邮件" ? "回信编辑" : tab ? "名片与补给" : "收件人和信使");
   const mail = tab ? address : stwGroup(root, "名片与补给");
   const cards = stwSelect(address, "在线收件人", "", [], "team-recipient");
   const body = input(address, "信件正文");
   const courier = stwSelect(address, "休息中的信使", "", [], "team-courier");
   const attachment = stwSelect(mail, "随信道具", "", [], "team-item");
+  // #107. PickUp takes a direction, not an object ID. World.PickUp also
+  // tries the tile underfoot, so never send with an ambiguous fallback.
+  if (!tab || tab === "宠物邮件") {
+    const shortcuts = element("details","",mail);
+    element("summary","身边拾取与询问",shortcuts);
+    const nearby = row(shortcuts);
+    function findGround(kind) {
+      const f = a.host.state()?.field, me=f?.self, d=a.host.details?.();
+      if (!me || !f.actors || !d?.pets?.pets || !d.inventory?.items) return;
+      const ground=[...f.actors.values()].filter(o=>["item","gold","pet"].includes(o.kind) &&
+        Math.abs(me.x-o.x)<=1 && Math.abs(me.y-o.y)<=1);
+      const target=ground.filter(o=>o.kind===kind);
+      if (target.length!==1) return;
+      const o=target[0];
+      if (ground.some(v=>v!==o && (v.x===o.x && v.y===o.y || v.x===me.x && v.y===me.y))) return;
+      if (kind==="pet" ? d.pets.pets.length>=5 : stwCareBag(d.inventory.items).length>=45) return;
+      return o;
+    }
+    for (const [kind,label] of [["item","捡身边物品"],["pet","捡身边宠物"]]) {
+      button(nearby,label,()=>{
+        if (s.permit || a.host.workshopBusy?.()) return tell("请先结束寄送或合成。");
+        const target=findGround(kind);
+        if (!target) return tell("请留空位，确认身边只有一个明确目标，脚下没有其他掉落。");
+        const {x,y,name}=target;
+        if (!ask(label+"「"+name+"」("+x+","+y+")？")) return;
+        if (findGround(kind)!==target || target.x!==x || target.y!==y || target.name!==name ||
+            !a.host.pickGround?.(target)) return tell("目标或状态已变化，未拾取。");
+        tell("已请求拾取，请核对背包与宠物。");
+      });
+    }
+    const questions=row(shortcuts);
+    for (const [topic,text] of [["询问","背包还有几个空位？"],["买水","请帮我买水。"],
+        ["买气","请帮我买气瓶。"],["买智慧果","请帮我买智慧果。"]]) {
+      button(questions,topic,()=>{
+        if (body.value && body.value!==text && !confirm("替换当前信件草稿？")) return;
+        if (!current()) return;
+        body.value=text;
+        tell("仅填入信件草稿，请核对收件人和附件。");
+      });
+    }
+    element("small","询问与代购只填写草稿。拾取只操作脚下或相邻一格。",shortcuts);
+  }
   let cardList, petList, items;
   function choices(el, hint, data, label) {
     el.replaceChildren();
@@ -366,14 +568,13 @@ export function renderStwTeam(page, a, tab = "") {
     cardList = (a.host.teamCards?.() || []).filter(x => stwTeamCard(a, x));
     petList = (d.pets?.pets || []).filter(pet => stwTeamPet(pet, d.pets));
     items = (d.inventory?.items || []).filter(stwTeamItem);
-    if (tab === "自动寄气") items = items.filter(i => stwTeamSupply[0][2](i));
     choices(cards, "请选择在线名片", cardList, c => c.name + " Lv." + c.level);
     choices(courier, "普通信件", petList, p => (p.slot + 1) + " · " + (p.freeName || p.name));
     choices(attachment, "无附件", items, i => (i.slot - 8) + " · " + i.name + " ×" + (i.pile || 1));
   }
   refresh();
   element("small", tab === "一般邮件" ? "普通信件不带附件。选择名片，预览后寄送。" :
-    tab === "自动寄气" ? "只列可寄气瓶。选择休息宠和收件人，核对勾选的整格物品后再开始。" :
+    tab === "自动寄气" ? "按己方库存求助，或选在线名片和休息宠按批寄出。收到来信不会自动寄物。" :
     "寄送物资须选择休息宠和一格可寄物品，整格寄出。单封寄送需要确认。批量寄送在战斗设置的队伍邮件页。", mail);
   const send = row(address);
   button(send, "刷新名片和背包", () => { edit(); refresh(); updateSlots(); });
@@ -403,24 +604,34 @@ export function renderStwTeam(page, a, tab = "") {
     tell("已向 " + card.name + " 提交寄送，请查看游戏回执。");
   });
   const parcel = stwGroup(root, "批量寄送 · 本次登录");
-  const mode = stwSelect(parcel, "寄送范围", "0", [["0", "送选定道具"], ["1", "送水送气"], ["2", "送智慧果"]], "107-1433");
+  const mode = stwSelect(parcel, "寄送范围", tab === "自动寄气" ? "3" : "0", [
+    ...(tab === "自动寄气" ? [] : [["0","送选定道具"]]), ["1","送水送气"], ["2","送智慧果"], ["3","只送气瓶"],
+  ], "107-1433");
   const reserve = stwNumber(parcel, "每种保留件数", 0, 9999);
   const cap = stwNumber(parcel, "最多寄出格数", 1, stwBagSize);
-  const slots = element("div", "", parcel, { class: "sa-assist-checks" });
+  const slots = element("div", "", parcel, { class: "sa-assist-checks stw-batch-items" });
+  const summary = element("output","",parcel);
   let marked = [];
+  function describeBatch() {
+    const chosen = marked.filter(([,el]) => el.checked).slice(0,Math.max(0,Number(cap.value)));
+    const count = chosen.reduce((n,[i]) => n+i.pile,0);
+    summary.textContent = "本批 " + chosen.length + " 格，共 " + count + " 件";
+  }
   function updateSlots() {
     slots.replaceChildren();
-    marked = items.filter(stwParcelItem).sort((a,b) => a.slot - b.slot).map(i => {
-      const checked = mode.value === "1" && (stwTeamSupply[0][2](i) || stwTeamSupply[1][2](i)) ||
-        mode.value === "2" && stwTeamSupply[2][2](i);
+    const matches = i => mode.value === "1" && (stwTeamSupply[0][2](i) || stwTeamSupply[1][2](i)) ||
+      mode.value === "2" && stwTeamSupply[2][2](i) || mode.value === "3" && stwTeamSupply[0][2](i);
+    marked = items.filter(i => stwParcelItem(i) && (mode.value === "0" || matches(i))).sort((a,b) => a.slot - b.slot).map(i => {
+      const checked = matches(i);
       return [i, stwBox(slots, (i.slot - 8) + " · " + i.name + " ×" + i.pile, !!checked, "107-" + (1444 + i.slot))];
     });
+    describeBatch();
   }
   // Authorization covers one immutable selection, not edits made later.
   const edit = () => {
     if (current() && s.permit?.type === "parcel") stwTeamCancel(s, "选择已变化，已停止后续寄送。");
   };
-  for (const el of [cards, courier, body, reserve, cap, slots]) el.onchange = edit;
+  for (const el of [cards, courier, body, reserve, cap, slots]) el.onchange = () => { edit(); describeBatch(); };
   mode.onchange = () => { edit(); updateSlots(); };
   updateSlots();
   element("small", "先选在线收件人和休息中的信使，再从背包全部 45 格中勾选附件。按格号整格寄出，点开始后不再确认。停止只取消未寄部分。到达时若对方已满包，附件可能落地。", parcel);
@@ -447,45 +658,57 @@ export function renderStwTeam(page, a, tab = "") {
     if (s.permit?.type === "parcel") stwTeamCancel(s, "已停止后续寄送，已发出的邮件无法撤销。");
   });
   const supply = stwSelect(mail, "缺少时求助", "mp", stwTeamSupply.map(([k, title]) => [k, title]), "team-supply");
+  const threshold = stwNumber(mail, "库存少于（件）", 1, 9999);
+  const demand = row(mail);
+  button(demand, "缺货时求助一次", () => {
+    const card = cardList[cards.value], below = Number(threshold.value);
+    if (!stwTeamCard(a, card)) return tell("请重新选择在线名片。");
+    if (!Number.isInteger(below) || below < 1 || below > 9999) return tell("库存下限应为 1 至 9999 件。");
+    const entry = stwTeamSupply.find(([k]) => k === supply.value);
+    if (!entry) return;
+    const [, label, has] = entry;
+    const text = "请支援" + label + "。";
+    arm({ type:"request", card, has, below, text }, "背包" + label + "少于 " + below + " 件时寄给 " + card.name + "「" + text + "」", 300);
+  });
   // #153: choose a default reply without treating incoming text as a
   // command. Reuse the same card identity, expiry and one-shot permit.
   const replies = stwGroup(mail, "来信自动回复");
-  const templates = input(replies, "回信模板（每行一条）", (s.templates ?? []).join("\n"), true);
   const pick = stwSelect(replies, "默认回信", "", [], "153-reply");
-  const listReplies = () => {
-    const last = pick.value;
-    const rows = [...new Set(templates.value.split("\n").map(x => x.trim()).filter(Boolean))].slice(0, 10);
-    choices(pick, "选择回复", rows, x => x);
-    pick.value = rows[last] ? last : rows.length ? "0" : "";
-    return rows;
+  const rows = (s.templates ?? []).slice();
+  choices(pick,"选择回复",rows,x => x);
+  if (rows.includes(s.defaultReply)) pick.value = String(rows.indexOf(s.defaultReply));
+  else if (rows.length) pick.value = "0";
+  pick.onchange = () => {
+    if (!current()) return;
+    s.defaultReply = rows[pick.value] ?? "";
+    stwSaveSpeech(a);
   };
-  listReplies();
-  if (s.templates?.includes(s.defaultReply)) pick.value = String(s.templates.indexOf(s.defaultReply));
-  templates.oninput = () => { if (current()) listReplies(); };
+  button(replies,"编辑回信模板",() => {
+    a.settingsPage = "speech";
+    if (tab) a.openSettings();
+    else a.selectSettingsPage("speech");
+  });
   button(replies, "下一封普通信回复一次", () => {
-    const card = cardList[cards.value], index = pick.value, rows = listReplies(), text = rows[index];
+    const card = cardList[cards.value], text = rows[pick.value];
     if (!stwTeamCard(a, card)) return tell("先选择在线收件人。");
     if (!stwTeamText(text) || text === "约见" || courier.value || attachment.value)
       return tell("请选择 1 至 70 字的普通文字回复，不能附带物品或约见。");
-    s.templates = rows;
     arm({type:"reply",card,text}, "收到 " + card.name + " 的下一封普通信时回复「" + text + "」", 300);
   });
   const trigger = input(mail, "来信完全匹配", "补给吗");
+  const repeat = stwNumber(mail,"匹配回复上限",1,10);
   const auto = row(mail);
-  button(auto, "缺货时求助一次", () => {
-    const card = cardList[cards.value];
-    if (!stwTeamCard(a, card)) return tell("请重新选择在线名片。");
-    const [, label, has] = stwTeamSupply.find(([k]) => k === supply.value);
-    const text = "请支援" + label + "。";
-    arm({ type: "request", card, has, text }, "背包无" + label + "时寄给 " + card.name + "「" + text + "」", 300);
-  });
-  button(auto, "自动回信一次", () => {
+  const matchReply = remaining => {
+    if (!Number.isInteger(remaining) || remaining < 1 || remaining > 10) return tell("请填写 1 至 10 次。");
     const card = cardList[cards.value], text = body.value.trim(), match = trigger.value.trim();
     if (!stwTeamCard(a, card)) return tell("请重新选择在线名片。");
     if (!stwTeamText(match) || !stwTeamText(text) || match === text || text === "约见" || courier.value || attachment.value)
       return tell("填入不同的来信和回复正文。自动回复不带附件，不触发约见。");
-    arm({ type: "reply", card, text, trigger: match }, "收到 " + card.name + " 的普通来信「" + match + "」时回复「" + text + "」", 300);
-  });
+    arm({ type: "reply", card, text, trigger: match, remaining }, "收到 " + card.name + " 的普通来信「" + match + "」时回复「" + text + "」", 300);
+  };
+  const replyAction = element("button", "自动回信一次", auto, {type:"button"});
+  repeat.oninput = () => { replyAction.textContent = Number(repeat.value) > 1 ? "按上限回复" : "自动回信一次"; };
+  replyAction.onclick = () => { if (current()) matchReply(Number(repeat.value)); };
   element("small", "授权仅限本次登录。暂停本地练级时也能求助和寄物，恢复练级或名片变化会取消。战斗中收到的信件不触发回复。自动回信和求助只发文字，来信不会触发寄物。", mail);
 
   const chat = stwGroup(root, "对话分类");
@@ -504,20 +727,15 @@ export function renderStwTeam(page, a, tab = "") {
       replies.remove();
       auto.remove();
       trigger.parentElement.remove();
-      supply.parentElement.remove();
+      repeat.parentElement.remove();
       if (tab === "自动寄气") {
         parcel.firstElementChild.textContent = "自动寄气 · 本次登录";
-        mode.value = "1";
-        mode.disabled = true;
-        updateSlots();
         attachment.parentElement.remove();
       }
     }
   }
-  if (!tab) {
-    stwSections(root,[["队伍",team],["名片补给",address,mail],["批量寄送",address,parcel],["对话",chat]]);
-  }
-  s.view = { page, root, note, roster, log, filter, control };
+  const show = !tab && stwSections(root,[["队伍",team],["名片补给",address,mail],["批量寄送",address,parcel],["对话",chat]]);
+  s.view = { page, root, note, roster, log, filter, control, inbox, showMail:show ? () => show(1) : null };
   record.onchange = () => {
     if (!current()) return;
     s.record = record.checked;

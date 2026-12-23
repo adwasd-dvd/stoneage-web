@@ -407,3 +407,74 @@ test("STW #130 keeps seconds on reopen and stores the original delay units", t =
   change("130-1101",0);
   assert.equal(rules.minBattle,0);
 });
+
+test("STW #109 cancel discards order edits, confirm writes one shared roster, stale editors are inert", t => {
+  const { assist, change, rules, find } = setup(t);
+  change("指定攻击名单", "甲\n乙");
+  const writes = assist.writes;
+  find("整理指定攻击名单").onclick();
+  const list = find("109-1469");
+  assert.equal(find("109-1470").disabled, true);
+  list.selectedIndex = 1;
+  list.onchange();
+  find("109-1470").onclick();
+  assert.equal(list.children[0].textContent, "乙");
+  find("109-2").onclick();
+  assert.deepEqual(rules.names, ["甲","乙"]);
+  assert.equal(find("109-1469"), undefined);
+  assert.equal(assist.writes, writes);
+  find("整理指定攻击名单").onclick();
+  find("109-1471").onclick();
+  find("109-1038").onclick();
+  assert.equal(find("109-1450").value, "甲");
+  for (const name of ["乙","丙","甲"]) {
+    find("109-1450").value = name;
+    find("109-1460").onclick();
+  }
+  find("109-1").onclick();
+  assert.deepEqual(rules.names, ["乙","丙","甲"]);
+  assert.equal(find("指定攻击名单").value, "乙\n丙\n甲");
+  assert.equal(assist.writes, writes + 1);
+  find("整理锁定宠物名单").onclick();
+  const write = find("109-1").onclick;
+  find("109-1450").value = "甲";
+  find("109-1460").onclick();
+  assist.key = "乙";
+  write();
+  assert.equal(assist.writes, writes + 1);
+});
+
+test("STW #151 absolute target cells retain all four rows when switching modes", t => {
+  const { find, change, rules } = setup(t);
+  find("130-1054").onclick();
+  change("151-1245", "slots");
+  for (const [i,name] of [[0,"人物一"],[5,"宠物一"],[10,"敌人一"],[19,"敌人十"]]) {
+    const id = "151-" + (1246 + i);
+    assert.equal(find(id).parent.textContent, name);
+    change(id, true);
+  }
+  change("151-1245", "allies");
+  change("151-1245", "slots");
+  find("151-1").onclick();
+  assert.deepEqual(rules.targets.hpItem.slots, [0,5,10,19]);
+});
+
+test("STW #133 defaults to position and 50%, preserves explicit old settings and protects drafts", t => {
+  const { page, assist, change, find } = setup(t);
+  change("抓宠名单","甲");
+  find("133-growth").onclick(); // navigation would discard unconfirmed edits
+  assert.ok(find("抓宠名单"));
+  find("189-1016").onclick();
+  assert.deepEqual([assist.stwHunt.bySlot, assist.stwHunt.hp], [true,50]);
+  change("133-1372",45);
+  change("stw-huntOrder","list");
+  find("189-1016").onclick();
+  renderStwSettings(page, assist);
+  assert.deepEqual([find("stw-huntOrder").value, find("133-1372").value], ["list","45"]);
+  const opened = [];
+  assist.selectSettingsPage = key => opened.push(key);
+  assist.settingsPages = new Map([["care",{section:{querySelector:sel => ({click:()=>opened.push(sel)})}}]]);
+  find("133-growth").onclick();
+  assert.deepEqual(opened, ["care",'[data-stw-section="筛选放宠"]']);
+  assert.equal(assist.careSession?.enabled.release, undefined);
+});

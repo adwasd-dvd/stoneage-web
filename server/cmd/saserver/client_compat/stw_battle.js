@@ -448,7 +448,10 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     const base = skills.find(i => (i.slot ?? 0) === 0);
     // A missing heal must never implicitly sacrifice HP through slot zero.
     const fallback = canCastInBattle(active) ? base : skill(1);
-    if (fallback && fallback.id !== 573) use(fallback, petTargetSlot(fallback.target, "auto", me, pet, side, other, attack));
+    if (fallback && fallback.id !== 573 &&
+        use(fallback, petTargetSlot(fallback.target, "auto", me, pet, side, other, attack))) return;
+    // Make a skipped command explicit, particularly after replacing a pet.
+    if (reasons.length) out.petLabel = fallback?.id === 573 ? "首格救援，战宠跳过" : "战宠无可用动作";
   }
   chooseHuman();
   choosePet();
