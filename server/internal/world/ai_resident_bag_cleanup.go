@@ -602,14 +602,32 @@ func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssi
 				continue
 			}
 		}
+		// Only the mining run can divide a plain ration among earlier
+		// stacks. Verify that the entire source will fit before moving
+		// anything, so a failed retry cannot keep shuffling the same pile.
+		var partial []int
+		left := it.count()
 		for to := data.EquipSlots; to < from; to++ {
 			dst := e.inv[to]
-			if dst == nil || dst == it || dst.ID != it.ID || dst.count()+it.count() > limit {
+			if dst == nil || dst == it || dst.ID != it.ID || dst.count() >= limit {
 				continue
 			}
 			other := *dst
 			other.Pile = it.Pile
-			if other == *it && e.inv.mergePile(from, to, limit) {
+			if other != *it {
+				continue
+			}
+			if room := limit - dst.count(); room < left {
+				if run != nil {
+					partial = append(partial, to)
+					left -= room
+				}
+				continue
+			}
+			for _, slot := range partial {
+				e.inv.mergePile(from, slot, limit)
+			}
+			if e.inv.mergePile(from, to, limit) {
 				freed++
 				break
 			}
