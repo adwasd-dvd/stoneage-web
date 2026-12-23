@@ -576,8 +576,9 @@ func TestSamugirEmptyEscortReturn(t *testing.T) {
 				r := e.aiActor.resident
 				start, cash, fare := *now, e.char.Gold, r.nativeRouteFees[heroEntryFareKey]
 				party, pool, shells := e.pets.Pets, slices.Clone(e.pets.Pool), w.countItem(e, 2414)
+				cost, quoted := w.residentHPTreatmentCost(e)
 				need := w.residentNeedsTrainingPetClinic(e)
-				var clinic, out, delivered time.Duration
+				var clinic, out, accepted time.Duration
 				var crossings, falls, defeats, outHP int
 				var next string
 				for now.Sub(start) < 3*time.Minute {
@@ -608,15 +609,18 @@ func TestSamugirEmptyEscortReturn(t *testing.T) {
 						}
 					}
 					if e.eventNow(64) || e.eventDone(64) {
-						delivered = now.Sub(start)
+						accepted = now.Sub(start)
 						break
 					}
 				}
-				t.Logf("CHECK initial=%d need=%v clinic=%s out=%s outHP=%d quest=%s crossings=%d progress64=%s falls=%d defeats=%d net=%d food=%d floor=%d", tc.hp, need, clinic, out, outHP, next, crossings, delivered, falls, defeats, e.char.Gold-cash, w.residentRationsOnHand(e), e.floor)
-				if clinic == 0 || clinic >= out || outHP != 1190 {
+				t.Logf("CHECK initial=%d need=%v clinic=%s out=%s outHP=%d quest=%s crossings=%d progress64=%s falls=%d defeats=%d net=%d food=%d floor=%d", tc.hp, need, clinic, out, outHP, next, crossings, accepted, falls, defeats, e.char.Gold-cash, w.residentRationsOnHand(e), e.floor)
+				if !quoted || cash-e.char.Gold != cost || falls != 0 || defeats != 0 {
+					t.Error("expected only one clinic fee, no fallen escort or defeat")
+				}
+				if !need || clinic == 0 || clinic >= out || outHP != 1190 {
 					t.Error("empty-handed escort left without clinic recovery")
 				}
-				if out == 0 || crossings == 0 || delivered == 0 {
+				if out == 0 || next != heroWaterStonePlan || crossings == 0 || accepted == 0 {
 					t.Error("no water stone acceptance")
 				}
 			})
@@ -655,7 +659,7 @@ func samugirEscortHome(t *testing.T, w *World, value int) (*entity, *time.Time, 
 }
 
 func TestSamugirEscortClinicBoundaries(t *testing.T) {
-	for _, scenario := range []string{"selected", "expired", "unrelated", "training", "practice", "checkpoint", "started", "unaccepted", "backup", "ready", "reserve", "food", "loan", "spirit", "other", "reward"} {
+	for _, scenario := range []string{"selected", "expired", "unrelated", "training", "practice", "checkpoint", "started", "unaccepted", "riding", "backup", "ready", "reserve", "food", "loan", "spirit", "other", "reward"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -678,16 +682,18 @@ func TestSamugirEscortClinicBoundaries(t *testing.T) {
 					e.setEventNow(64)
 				case "unaccepted":
 					setFlag(&e.char.EndEvents, 63, false)
-				case "backup":
+				case "riding":
 					p := e.pets.Pets[1]
 					p.Level, p.VariableAI = pet.Level, pet.VariableAI
 					p.HP = w.petMaxHP(p)
-					t.Logf("bench available=%v ride=%v standby=%v hp=%d loyalty=%d travel=%d", w.residentBattlePetAvailable(e, 1), e.pets.Ride == 1, e.pets.Standby&2 != 0, p.HP, w.petLoyalty(e, p), w.residentQuestTravelPet(e))
-					// Use a second trained fighter, not the level-one spare's stats.
+					if e.pets.Ride != 1 || w.residentQuestTravelPet(e) >= 0 {
+						t.Error("expected mounted pet to be unavailable")
+					}
+				case "backup":
 					backup := *pet
 					backup.HP = w.petMaxHP(&backup)
 					e.pets.Pets[2] = &backup
-					if w.residentQuestTravelPet(e) < 0 {
+					if w.residentQuestTravelPet(e) != 2 {
 						t.Error("no eligible reserve escort")
 					}
 				case "spirit":
@@ -714,7 +720,7 @@ func TestSamugirEscortClinicBoundaries(t *testing.T) {
 					r.credit.Principal = e.char.Gold - w.residentCashReserve(e)
 				}
 				party, pool, bag, gold := e.pets.Pets, slices.Clone(e.pets.Pool), *e.inv, e.char.Gold
-				if w.residentNeedsTrainingPetClinic(e) != (scenario == "selected" || scenario == "reward") {
+				if w.residentNeedsTrainingPetClinic(e) != (scenario == "selected" || scenario == "riding" || scenario == "reward") {
 					t.Error("unexpected clinic decision")
 				}
 				if party != e.pets.Pets || !slices.Equal(pool, e.pets.Pool) || bag != *e.inv || gold != e.char.Gold {
