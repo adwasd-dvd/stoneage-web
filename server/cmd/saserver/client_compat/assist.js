@@ -1958,6 +1958,8 @@ export class FieldAssist {
   mountBookmarks(map) {
     const box = element("div", "", map, { class: "sa-stw-bookmarks" });
     this.bookmarks = [];
+    // Browsing a reference list must not save a training profile.
+    for (const type of ["input","change"]) box.addEventListener(type,e=>e.stopPropagation());
     const search = this.placeSearch = element("input","",box,{type:"search",placeholder:"本图地点 · 搜全部","aria-label":"搜索原版地图和书签"});
     search.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) e.preventDefault(); };
     search.oninput = () => {
@@ -1965,7 +1967,7 @@ export class FieldAssist {
       east.value = south.value = title.value = note.textContent = "";
       this.bookmarkFloor = null;
     };
-    this.bookmarkList = element("select", "", box, { "aria-label": "已收藏的地点", size: "12" });
+    this.bookmarkList = element("select", "", box, { "aria-label": "已收藏的地点", size: "12", "data-stw":"184-1117" });
     const coords = element("div", "", box, { class: "sa-stw-grid" });
     const [east, south] = this.bookmarkCoords = ["东", "南"].map(name =>
       element("input", "", element("label", name, coords), { type: "number", min: "0", step: "1", placeholder: "当前" }));
@@ -1980,7 +1982,16 @@ export class FieldAssist {
 
     const selected = () => this.bookmarks.find(mark => mark.id === this.bookmarkList.value) ??
       this.visiblePlaces?.get(this.bookmarkList.value);
-    east.oninput = south.oninput = () => { this.bookmarkFloor = this.host.state().field?.floor; };
+    east.oninput = south.oninput = () => {
+      const map = this.host.state().field?.floor;
+      if (this.bookmarkFloor != null && this.bookmarkFloor !== map) {
+        // Editing one axis of an old map must not relabel the second axis.
+        this.bookmarkList.value = "";
+        east.value = south.value = title.value = "";
+        note.textContent = "已清除外图坐标，请填写当前地图的东、南。";
+      }
+      this.bookmarkFloor = map;
+    };
     this.bookmarkList.onchange = () => {
       const p = selected();
       this.bookmarkFloor = p?.floor;
@@ -2017,6 +2028,7 @@ export class FieldAssist {
       if (this.host.state().battle) return;
       const mark = selected();
       if (!this.bookmarks.includes(mark) || !confirm(`删除书签「${mark.label}」？已写入脚本的坐标会保留。`)) return;
+      this.bookmarkFloor = null;
       this.bookmarks.splice(this.bookmarks.indexOf(mark), 1);
       title.value = east.value = south.value = "";
       this.refreshBookmarks();
@@ -2072,7 +2084,7 @@ export class FieldAssist {
     const own = this.bookmarks.filter(p=>(p.floor + " " + p.label).toLowerCase().includes(query));
     element("option",own.length ? "我的书签" : "请选择地点",list,{value:""});
     for (const p of own) element("option",p.label + " · " + p.floor + " (" + p.x + ", " + p.y + ")",list,{value:p.id});
-    this.placeFloor = this.host.state().field?.floor;
+    this.placeFloor = this.key ? this.host.state().field?.floor : undefined;
     stwPlaceOptions(this,this.placeFloor,list);
     list.value = id ?? own[0]?.id ?? "";
     this.deleteBookmark.disabled = !own.some(p=>p.id===list.value) || !!this.host.state().battle;
@@ -2146,12 +2158,13 @@ export class FieldAssist {
     ]) element("button", name, grid, { type: "button" }).onclick = action;
 
     const talk = this.pages.get("talk").section;
+    for (const type of ["input","change"]) talk.addEventListener(type,e=>e.stopPropagation());
     const picker = element("div","",talk,{class:"stw-phrases"});
     const phrases = element("fieldset", "", talk);
     element("legend", "常用短语", phrases);
     const suggestions = element("div", "", phrases, { class: "sa-assist-checks" });
     const draft = this.chatDraft = element("textarea", "", element("label", "聊天草稿", talk),
-      { maxlength: "120", rows: "3", placeholder: "输入一句话，或从上方添加短语" });
+      { maxlength: "120", rows: "3", "data-stw":"185-1197", placeholder: "输入一句话，或从上方添加短语" });
     const hint = this.chatHint = element("output", "", talk, { role: "status" });
     const insert = phrase => {
       if (draft.value.length + phrase.length > 120) {
@@ -3721,7 +3734,7 @@ export class FieldAssist {
     if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
     this.syncStwTools?.();
-    if (this.info?.sync) this.info.sync(this.host.details?.() ?? {});
+    this.info?.sync?.(this.host.details?.() ?? {});
     this.syncQuickReport();
     this.reduce.checked = this.policy.reduce;
     this.recovery.checked = this.policy.recovery;
@@ -5025,6 +5038,8 @@ export class FieldAssist {
 
   mountQuickReport() {
     const page = this.pages.get("report").section;
+    element("button","战斗提示",page,{type:"button",title:"查看双方阵位和本回合选择"}).onclick = () =>
+      stwInfoWindow(this,false,"战斗提示");
     this.reportStats = ["人物资料", "战宠资料", "骑宠资料"].map(title => {
       const box = element("fieldset", "", page);
       element("legend", title, box);

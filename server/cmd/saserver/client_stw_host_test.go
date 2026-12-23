@@ -25,7 +25,8 @@ func TestClientStwHost(t *testing.T) {
 		battle := httptest.NewRecorder()
 		handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
 		if !strings.Contains(src, "assist.reportTacticFallback(reasons)") ||
-			!strings.Contains(battle.Body.String(), "this.host.tacticFallback?.(cmd.tacticFallback)") {
+			!strings.Contains(battle.Body.String(), "this.host.tacticFallback?.(cmd.tacticFallback)") ||
+			!strings.Contains(battle.Body.String(), "this.stwChoice = { turn: this.turns + 1") {
 			t.Fatal("missing automatic action fallback in the battle report")
 		}
 		fragment := func(start, end string) string {

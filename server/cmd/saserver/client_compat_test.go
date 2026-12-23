@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -264,6 +265,52 @@ func TestClientOverlayFallsBackTogether(t *testing.T) {
 		if r.Code != http.StatusOK || r.Body.String() != string(files[path].Data) {
 			t.Errorf("%s: partially applied overlay", name)
 		}
+	}
+}
+
+func TestClientSTWReferenceData(t *testing.T) {
+	var index struct {
+		Places  [][]any
+		Phrases [][]string
+	}
+	if err := json.Unmarshal(clientStwPlaces, &index); err != nil {
+		t.Fatal(err)
+	}
+	if len(index.Places) != 1189 || len(index.Phrases) != 56 {
+		t.Fatal("incomplete classic map or phrase index")
+	}
+	for _, p := range index.Places {
+		if len(p) != 4 || p[3] == "" {
+			t.Fatal("invalid STW map entry")
+		}
+		for _, raw := range p[:3] {
+			v, ok := raw.(float64)
+			if !ok || v < 0 || v != float64(int(v)) {
+				t.Fatal("invalid STW map coordinate")
+			}
+		}
+	}
+	for _, phrase := range index.Phrases {
+		if len(phrase) != 2 || phrase[1] == "" || strings.ContainsAny(phrase[1], "\r\n") {
+			t.Fatal("invalid STW phrase")
+		}
+	}
+	var lore [][]json.RawMessage
+	if err := json.Unmarshal(clientStwLore, &lore); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]bool{}
+	for _, row := range lore {
+		var path []string
+		var text string
+		if len(row) != 2 || json.Unmarshal(row[0], &path) != nil || len(path) < 2 ||
+			json.Unmarshal(row[1], &text) != nil || text == "" || strings.ContainsAny(text, "<>@") {
+			t.Fatal("invalid STW reference entry")
+		}
+		groups[path[0]] = true
+	}
+	if len(lore) != 396 || len(groups) != 16 {
+		t.Fatal("incomplete STW library")
 	}
 }
 

@@ -6465,6 +6465,11 @@ test("STW #141 uses live slots in either battle mode and never repeats the previ
     assert.equal(board.rows[2],"—");
     assert.equal(board.hint,"使用物品补血");
     battle.turns++;
+    battle.menuAt = 0;
+    battle.sent = true;
+    assert.equal(stwBattleBoard(battle).hint,"使用物品补血");
+    battle.menuAt = 30;
+    battle.sent = false;
     assert.doesNotMatch(stwBattleBoard(battle).hint,/补血/);
   }
   actor.rideHp = 0;

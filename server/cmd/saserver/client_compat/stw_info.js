@@ -15,7 +15,9 @@ function stwPhrasePicker(assist, parent, insert) {
   const select = element("select","",parent,{size:"10","aria-label":"任务短语","data-stw":"185-1526"});
   const preview = element("output","",parent,{class:"stw-phrase-preview"});
   const add = element("button","填入草稿",parent,{type:"button"});
-  const color = element("select","",element("label","说话颜色",parent),{"data-stw":"185-1194"});
+  const color = element("select","",element("label","说话颜色",parent),{
+    "data-stw":"185-1194", title:"填入游戏聊天栏时同步游戏的说话颜色",
+  });
   element("option","沿用游戏",color,{value:""});
   ["白","水蓝","紫","蓝","黄","绿","红","灰","深蓝","深绿"].forEach((name,i) => element("option",name,color,{value:i}));
   const current = () => select.value ? assist.stwPlaces?.phrases[Number(select.value)] : null;
@@ -34,10 +36,13 @@ function stwPhrasePicker(assist, parent, insert) {
       if (!groups.has(category)) groups.set(category,element("optgroup","",select,{label:category}));
       element("option",name + " · " + text,groups.get(category),{value:i});
     }
-    select.selectedIndex = 0;
+    select.selectedIndex = groups.size ? 0 : -1;
     select.onchange();
   };
   search.oninput = refresh;
+  search.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+  };
   assist.phrasePicker = { color, refresh, reset() { search.value = color.value = ""; refresh(); } };
   refresh();
 }
@@ -73,16 +78,19 @@ export function stwBattleBoard(battle) {
   const rows = Array.from({length:20},(_,slot) => {
     const unit = battle?.fighters?.get(slot);
     const f = unit?.f;
-    if (!f || unit.gone) return "—";
+    if (!f || unit.gone || unit.hidden) return "—";
     const hp = (value,max) => (value ?? 0) + "/" + (max ?? "？");
     const ride = f.rideName && (unit.rideHp ?? f.rideHp) > 0 ?
-      " [骑]" + f.rideName + " " + hp(unit.rideHp ?? f.rideHp,f.rideMaxHp) : "";
+      " [骑]" + f.rideName + (f.rideLevel ? " Lv." + f.rideLevel : "") + " " + hp(unit.rideHp ?? f.rideHp,f.rideMaxHp) : "";
     return f.name + " Lv." + f.level + "  " + hp(unit.hp ?? f.hp,f.maxHp) + ride;
   });
-  const turn = battle ? (battle.turns ?? 0) + 1 : 0;
+  // onTurn increments turns before presenting the results. Keep the
+  // choice for that round during playback, then clear it at the next menu.
+  const showingResult = battle?.menuAt === 0 && battle.turns > 0 && battle.sent;
+  const turn = battle ? (battle.turns ?? 0) + (showingResult ? 0 : 1) : 0;
   const hint = !battle ? "等待进入战斗" : battle.watch ? "观战中" :
     battle.stwChoice?.turn === turn ? battle.stwChoice.text :
-    battle.sent ? "已提交行动，等待回报" : "等待本回合行动";
+    showingResult ? "回合结算中" : battle.sent ? "本机已选行动" : "等待本回合行动";
   return { rows, turn, hint };
 }
 
@@ -91,9 +99,11 @@ function stwBoardView(body) {
   const round = element("strong","",header,{"data-stw":"141-1404"});
   const sides = element("div","",body,{class:"stw-board"});
   const rows = [], marks = [];
-  for (const start of [10,0]) {
-    const side = stwGroup(sides,start ? "上方队员" : "下方队员");
-    for (let slot=start;slot<start+10;slot++) {
+  // Original row order by control Y in dialog #141. Pet slots sit
+  // immediately before/after their respective owners on opposite sides.
+  for (const slots of [[14,19,12,17,10,15,11,16,13,18],[9,4,7,2,5,0,6,1,8,3]]) {
+    const side = stwGroup(sides,slots[0]>=10 ? "上方队员" : "下方队员");
+    for (const slot of slots) {
       const row = element("div","",side);
       marks[slot] = element("b","",row,{"data-stw":"141-"+(1384+slot)});
       rows[slot] = element("span","",row,{"data-stw":"141-"+(1173+slot)});
@@ -106,7 +116,8 @@ function stwBoardView(body) {
     set(round,board.turn ? "第" + board.turn + "回合" : "战斗队伍");
     set(hint,"战斗提示　" + board.hint);
     board.rows.forEach((text,i) => {
-      set(marks[i],battle?.me === i ? "＊" : "");
+      // The web protocol has no BA endBit. Do not infer ally readiness.
+      set(marks[i],!battle?.watch && battle?.me === i && text !== "—" ? "我" : "");
       set(rows[i],"[" + i + "] " + text);
     });
   };
@@ -159,7 +170,7 @@ function stwProfile(body,tab) {
 
 // Modeless so the player can still operate the game. Never submit a task
 // or change either of the selected main panes simply by opening a reference.
-function stwInfoWindow(a,library) {
+function stwInfoWindow(a,library,initial) {
   if (!a.powered || !a.key) return;
   a.info?.close();
   const name = library ? "情报显示" : "资料显示";
@@ -199,7 +210,7 @@ function stwInfoWindow(a,library) {
   };
   for (const tab of pages) element("button",tab,tabs,{type:"button"}).onclick = () => select(tab);
   win.show();
-  select(library ? pages[0] : details().battle ? pages[2] : (a.infoTab ?? pages[0]));
+  select(initial ?? (library ? pages[0] : details().battle ? pages[2] : (a.infoTab ?? pages[0])));
 
 }
 
@@ -222,10 +233,9 @@ function stwLibrary(body,tab,a) {
   const size = () => { const n = narrow.matches ? 1 : 12; if (list.size !== n) list.size = n; };
   size();
   // Recalculate on rotation without keeping a listener on a discarded window.
-  const observer = new ResizeObserver(size);
-  observer.observe(cols);
   owner.stop?.();
-  owner.stop = () => observer.disconnect();
+  narrow.addEventListener?.("change",size);
+  owner.stop = () => narrow.removeEventListener?.("change",size);
   const path = element("strong","",article);
   const detail = element("div","",article);
   const locate = element("button","查看对应脚本",article,{type:"button"});
@@ -252,8 +262,9 @@ function stwLibrary(body,tab,a) {
     matches = classic ? rows.filter(r => (!category.value || r.path[0]===category.value) &&
       terms.every(t=>r.index.includes(t))) : filterGameGuide(rows,query);
     status.textContent = matches.length ? matches.length + (classic ? " 条旧版摘录，数值以本服为准" : " 条本服资料") : "未找到，试试另一页或更短的名称";
-    list.replaceChildren();
-    for (const [i,r] of matches.entries()) element("option",r.title,list,{value:i});
+    const fragment = document.createDocumentFragment();
+    for (const [i,r] of matches.entries()) element("option",r.title,fragment,{value:i});
+    list.replaceChildren(fragment);
     list.selectedIndex = matches.length ? 0 : -1;
     read();
   };
