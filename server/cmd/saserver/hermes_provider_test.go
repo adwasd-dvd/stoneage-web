@@ -5,16 +5,40 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func relayLimit(s string) (int64, error) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 1 || n > 360 {
+		return 0, fmt.Errorf("invalid request budget")
+	}
+	return n, nil
+}
+
+func TestHermesRelayLimit(t *testing.T) {
+	for _, s := range []string{"", "0", "-1", "361", "1.0"} {
+		if _, err := relayLimit(s); err == nil {
+			t.Fatalf("accepted %q", s)
+		}
+	}
+	for _, s := range []string{"21", "180", "360"} {
+		n, err := relayLimit(s)
+		if err != nil || strconv.FormatInt(n, 10) != s {
+			t.Fatalf("invalid limit %q", s)
+		}
+	}
+}
 
 // Bind only to the controller host. The simulated game never receives the
 // session, and Hermes sees just a one-use process credential.
@@ -25,6 +49,10 @@ func TestProviderRelay(t *testing.T) {
 	}
 	if len(key) != 64 {
 		t.Fatal("expected a disposable relay key")
+	}
+	limit, err := relayLimit(os.Getenv("TRIAL_REQUEST_LIMIT"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("STONEAGE_AI_MODEL", "gpt-6-luna")
 	c, err := chatGPTProvider()
@@ -43,7 +71,8 @@ func TestProviderRelay(t *testing.T) {
 			return
 		}
 		var q map[string]any
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 400000)).Decode(&q) != nil || q["model"] != "gpt-6-luna" || count.Add(1) > 180 {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 400000)).Decode(&q) != nil || q["model"] != "gpt-6-luna" || count.Add(1) > limit {
+			fmt.Println("REJECT budget-or-input")
 			http.Error(w, "trial limit", 400)
 			return
 		}
@@ -81,12 +110,14 @@ func TestProviderRelay(t *testing.T) {
 			q["reasoning"] = map[string]string{"effort": "low"}
 		}
 		body, _ := json.Marshal(q)
-		token, err := c.token(r.Context())
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		token, err := c.token(ctx)
 		if err != nil || token == "" {
 			http.Error(w, "session unavailable", 403)
 			return
 		}
-		u, _ := http.NewRequestWithContext(r.Context(), "POST", "https://api.openai.com/v1/responses", bytes.NewReader(body))
+		u, _ := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/responses", bytes.NewReader(body))
 		u.Header.Set("Content-Type", "application/json")
 		u.Header.Set("Accept", "text/event-stream")
 		u.Header.Set("Authorization", "Bearer "+token)

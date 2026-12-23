@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -51,13 +52,45 @@ def receive(p, tag):
     raise RuntimeError("child stopped before " + tag)
 
 
-def usage(p):
+def usage(p, rejected):
     for line in p.stdout:
         if line.startswith(("USAGE ", "REJECT ")):
             emit(line.strip())
+            if line.startswith("REJECT "):
+                rejected.set()
 
 
-def agent(stack, args):
+def limits(hours):
+    if not 1 <= hours <= 24:
+        raise ValueError("invalid career duration")
+    # Nine regular steps, three spare requests and a separate review window.
+    requests = 12 * hours + 9 * ((hours + 2) // 3)
+    return requests, f"-test.timeout={600 + 60 * hours + 90 * requests}s"
+
+
+def world_env(stack, args):
+    home = stack.enter_context(tempfile.TemporaryDirectory(prefix="career-world-"))
+    allowed = (
+        "LANG",
+        "GOMAXPROCS",
+        "STONEAGE_TEST_DATA",
+        "STONEAGE_FISHING_AREA_TEST_DATA",
+        "STONEAGE_SCRIPT_TEST_DATA",
+    )
+    env = {k: os.environ[k] for k in allowed if k in os.environ}
+    env.update(
+        HOME=home,
+        TMPDIR=home,
+        PATH="/usr/bin:/bin",
+        CAREER_PILOT=args.mode,
+        CAREER_SEED=str(args.seed),
+    )
+    return env
+
+
+def agent(stack, args, rejected):
+    requests, timeout = limits(args.hours)
+    emit("LIMIT", requests, timeout)
     key = secrets.token_hex(32)
     relay = stack.enter_context(
         start(
@@ -65,13 +98,14 @@ def agent(stack, args):
                 args.provider,
                 "-test.run=^TestProviderRelay$",
                 "-test.v",
-                "-test.timeout=50m",
+                timeout,
             ],
-            dict(os.environ, TRIAL_KEY=key),
+            dict(os.environ, TRIAL_KEY=key, TRIAL_REQUEST_LIMIT=str(requests)),
         )
     )
     port = int(receive(relay, "PORT"))
-    threading.Thread(target=usage, args=(relay,), daemon=True).start()
+    reader = threading.Thread(target=usage, args=(relay, rejected), daemon=True)
+    reader.start()
     # Never start a resident with the human's HOME, plugins or login.
     base = args.home.resolve()
     base.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -119,31 +153,23 @@ def agent(stack, args):
         )
     )
     receive(brain, "ONLINE")
-    return brain
+    return brain, relay, reader
 
 
 def run(args, stack):
     start_time = time.monotonic()
-    brain = agent(stack, args) if args.mode == "hermes" else None
-    allowed = (
-        "PATH",
-        "LANG",
-        "HOME",
-        "TMPDIR",
-        "GOMAXPROCS",
-        "STONEAGE_TEST_DATA",
-        "STONEAGE_FISHING_AREA_TEST_DATA",
-        "STONEAGE_SCRIPT_TEST_DATA",
-    )
-    env = {k: os.environ[k] for k in allowed if k in os.environ}
-    env.update(CAREER_PILOT=args.mode, CAREER_SEED=str(args.seed))
+    rejected = threading.Event()
+    brain = None
+    if args.mode == "hermes":
+        brain, relay, reader = agent(stack, args, rejected)
+    env = world_env(stack, args)
     world = stack.enter_context(
         start(
             [
                 args.world.resolve(),
                 "-test.run=^TestHermesCareer$",
                 "-test.v",
-                "-test.timeout=50m",
+                limits(args.hours)[1],
                 "-test.parallel=1",
             ],
             env,
@@ -151,7 +177,12 @@ def run(args, stack):
     )
 
     def observe():
-        return json.loads(receive(world, "STATE"))
+        state = json.loads(receive(world, "STATE"))
+        if rejected.is_set():
+            raise RuntimeError("provider rejected request")
+        if state["nativeCalls"] or (brain and state["nativePlans"]):
+            raise RuntimeError("native controller bypass")
+        return state
 
     def play(action, span):
         if not action.isascii() or not action.isalpha() or not 1 <= span <= 60:
@@ -213,6 +244,8 @@ def run(args, stack):
                     "reward",
                     "gap",
                     "ticks",
+                    "nativePlans",
+                    "nativeCalls",
                 )
             ),
         )
@@ -227,6 +260,13 @@ def run(args, stack):
         send(brain, {"end": True})
         if brain.wait(timeout=30):
             raise RuntimeError("resident failed")
+        # Include the last review even when there is no more game activity.
+        relay.stdin.close()
+        if relay.wait(timeout=20):
+            raise RuntimeError("relay failed")
+        reader.join(timeout=5)
+        if reader.is_alive() or rejected.is_set():
+            raise RuntimeError("incomplete or rejected usage")
     emit("SECONDS", round(time.monotonic() - start_time, 2))
     emit("SUCCESS")
 

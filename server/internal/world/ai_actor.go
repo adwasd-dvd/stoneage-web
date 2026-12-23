@@ -63,6 +63,7 @@ type aiActorRoster struct {
 	// Optional exclusive step for isolated game-tool drivers. Never run
 	// the autonomous planner or change its loadout under an active driver.
 	pilot                                                 func(*entity)
+	nativeSteps                                           uint64
 	stallModelDecisions, stallProposals                   uint64
 	stallModelMetered, stallModelInput, stallModelOutput  uint64
 	modelUsage                                            aiModelUsage

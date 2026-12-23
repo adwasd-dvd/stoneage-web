@@ -219,6 +219,57 @@ func (c *careerRun) sample() {
 	}
 }
 
+// Count the autonomous planner entry as well as accepted rule and decision
+// point selections. These overlapping counters are a zero check, not a KPI.
+func (c *careerRun) nativeActivity() (plans, calls uint64) {
+	r := c.w.aiActors
+	plans = r.nativeSteps + r.ruleDecisions + r.modelDecisions + r.decisions.Decisions
+	for _, v := range r.modelUsage.total {
+		calls += v.Calls
+	}
+	return plans, calls
+}
+
+func (c *careerRun) checkController(hermes bool) error {
+	plans, calls := c.nativeActivity()
+	if c.w.aiActors.brain != nil || len(c.w.aiDialogues) != 0 || calls != 0 || (c.w.aiActors.pilot != nil) != hermes || (hermes && plans != 0) {
+		return fmt.Errorf("unexpected native controller (planning markers %d, model calls %d)", plans, calls)
+	}
+	return nil
+}
+
+func TestHermesControllerGuard(t *testing.T) {
+	r := &aiActorRoster{pilot: func(*entity) {}}
+	c := careerRun{w: &World{aiActors: r}}
+	if err := c.checkController(true); err != nil {
+		t.Fatal(err)
+	}
+	c.w.stepAIResident(nil) // must be blocked before touching the entity
+	if c.checkController(true) == nil {
+		t.Fatal("planner bypass went unnoticed")
+	}
+	r.nativeSteps = 0
+	r.decisions.Decisions++
+	if c.checkController(true) == nil {
+		t.Fatal("decision point went unnoticed")
+	}
+	r.decisions.Decisions = 0
+	r.ruleDecisions++
+	if c.checkController(true) == nil {
+		t.Fatal("rule choice went unnoticed")
+	}
+	r.pilot = nil
+	if err := c.checkController(false); err != nil {
+		t.Fatal(err)
+	}
+	r.pilot = func(*entity) {}
+	r.ruleDecisions = 0
+	r.modelUsage.call(time.Unix(1, 0), aiModelKindLedgerPlanner)
+	if c.checkController(true) == nil {
+		t.Fatal("model call went unnoticed")
+	}
+}
+
 func (c *careerRun) snapshot(minute int, answer string) string {
 	e := c.p.entity
 	if e == nil {
@@ -236,7 +287,9 @@ func (c *careerRun) snapshot(minute int, answer string) string {
 	if m := c.w.petAt(e, e.pets.Battle); m != nil {
 		pet = [4]int{m.Level, m.HP, m.derive().HP, c.w.petLoyalty(e, m)}
 	}
+	plans, calls := c.nativeActivity()
 	b, _ := json.Marshal(map[string]any{
+		"nativePlans": plans, "nativeCalls": calls,
 		"petLevelHpMaxLoyalty": pet,
 		"cashReserve":          c.w.residentCashReserve(e),
 		"inClinic":             e.floor == c.p.resident.circuit.clinicFloor,
@@ -301,7 +354,8 @@ func TestHermesCareer(t *testing.T) {
 		w.rnd = rand.New(rand.NewPCG(uint64(2670+seed), 2520))
 		w.Rules.ExpRate, w.Rules.BattleGold, w.Rules.BattleSpeed = 3, 2, 3
 		w.Rules.DropRate, w.Rules.EncounterRate = 1, 1
-		w.UseAIDialogue(t.Context())
+		// No provider or dialogue is registered in either world. Only the
+		// separate controller relay has model access.
 		w.RecordAIHistory = true
 		if err = w.LoadUnifiedAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
@@ -346,6 +400,9 @@ func TestHermesCareer(t *testing.T) {
 		if mode == "hermes" {
 			w.aiActors.pilot = c.step
 		}
+		if err := c.checkController(mode == "hermes"); err != nil {
+			t.Fatal(err)
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { defer close(done); w.Run(ctx) }()
@@ -376,7 +433,11 @@ func TestHermesCareer(t *testing.T) {
 				time.Sleep(5 * time.Second)
 				synctest.Wait()
 				w.ResidentStatusUnder(4, false)
-				w.Do(c.sample)
+				var guardErr error
+				w.Do(func() { c.sample(); guardErr = c.checkController(mode == "hermes") })
+				if guardErr != nil {
+					t.Fatal(guardErr)
+				}
 				if w.Panics() != 0 || c.missed != 0 {
 					t.Fatal("world panic or event gap")
 				}
