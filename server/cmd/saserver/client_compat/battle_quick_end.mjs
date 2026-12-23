@@ -324,6 +324,8 @@ const onBattleTurn = main.match(/c\.on\("BattleTurn", (\(m\) => \{[\s\S]*?\n    
 assert.ok(onBattleTurn, "served BattleTurn listener");
 const { stwDefaults } = await import(new URL("./assist.js", battleURL));
 
+const sendDose = main.match(/doseItem: (\(item, target, doseGuard\) => \{[\s\S]*?\n        \}),/);
+assert.ok(sendDose, "served medicine transport");
 function pairedBattle(quick, rules, hunt, items = []) {
   const inventory = { items };
   const pets = { battle: 1, ride: -1, pets: [{ slot: 1, name: "战宠", loyalty: 100, skills: [
@@ -339,7 +341,9 @@ function pairedBattle(quick, rules, hunt, items = []) {
   assist.stwHunt = hunt;
   assist.battleStarted(start, quick);
   const commands = [];
+  const c = { send:m=>commands.push([m.t,m.kind,m.target,m.item,m.doseGuard]) }, app = { net: c };
   const host = stub({
+    doseItem: runInNewContext(sendDose[1], { app }),
     // Skip the map download and entry animation, then drive the selected mode.
     quick: () => true, auto: () => true, root: "", ui: stub({ texts: [] }),
     assets: stub({ anim: () => null, tile: () => undefined }), aiMemory: () => stub({}),
@@ -352,7 +356,7 @@ function pairedBattle(quick, rules, hunt, items = []) {
   });
   const battle = new BattleScreen(host, start);
   battle.quick = quick;
-  const c = {}, app = { net: c };
+
   const receive = runInNewContext(onBattleTurn[1], { battle, assist, app, c });
   function frame(now) {
     if (quick) return battle.quickFrame(now);
@@ -366,15 +370,15 @@ for (const quick of [true, false]) {
   // The two openers must not hit the selected prey. MP takes the human
   // action first. The pet can independently choose to rescue the owner.
   const hunt = { names: ["f10"], level: 1, player: "direct", pet: "guard", hp: 45 };
-  const mp = { slot: 10, id: 31, pile: 1, name: "气力回复药", target: 1, memo: "气力回复", battleRecovery: "mp" };
-  const hp = { slot: 13, id: 32, pile: 2, name: "肉", target: 1, memo: "耐久力回复", battleRecovery: "hp" };
+  const mp = { slot: 10, id: 31, guard:"mp", instance:"a", battleRecoveryAmount:20, pile: 1, name: "气力回复药", target: 1, memo: "气力回复", battleRecovery: "mp" };
+  const hp = { slot: 13, id: 32, guard:"hp", instance:"b", battleRecoveryAmount:40, pile: 2, name: "肉", target: 1, memo: "耐久力回复", battleRecovery: "hp" };
   const { battle, assist, commands, receive, frame, app, c, me } =
     pairedBattle(quick, { petHeal: 573 }, hunt, [{ ...hp, slot: 23, id: 33 }, hp, mp]);
   me.hp = 40;
   me.mp = 19;
   frame(1000);
   frame(1016);
-  assert.deepEqual(commands.splice(0), [["human","item",0,10],["pet",2,0]]);
+  assert.deepEqual(commands.splice(0), [["BattleCommand","item",0,10,"mp:a:1"],["pet",2,0]]);
   assert.equal(mp.pile, 1, "submission alone does not consume the item");
 
   // Reject a stale connection before it can reserve the same turn number.
@@ -387,7 +391,7 @@ for (const quick of [true, false]) {
   me.mp = 20;
   receive({ turn: 1, events: [] });
   frame(4000);
-  assert.deepEqual(commands.splice(0), [["human","item",0,13],["pet",2,0]]);
+  assert.deepEqual(commands.splice(0), [["BattleCommand","item",0,13,"hp:b:2"],["pet",2,0]]);
   assert.equal(assist.stwStats.pending.count.meds, 0);
   receive({ turn: 1, events: [] });
   frame(4016);

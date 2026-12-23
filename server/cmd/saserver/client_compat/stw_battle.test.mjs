@@ -695,3 +695,43 @@ test("STW #133 spell rotation uses free slots and rechecks the chosen enemy befo
   hunt.player="direct";
   assert.deepEqual(pick(),["capture",12,undefined]);
 });
+
+test("STW #130 safe opener still precedes supply and #133, without authorizing a weakening attack", () => {
+  const guard = {id: 2, slot: 1, target: 0, name: "防御"};
+  const mercy = {slot: 2, func: "PETSKILL_ShowMercy", name: "手下留情"};
+  const hunt = {names:["虎"], level:1, player:"soften", pet:"mercy", hp:45, miss:true};
+  const opts = {party:[f(0,40),f(5),f(11,90,{name:"虎",level:1})],
+    capturePlace:true, captureSpace:true, assist:{wild:true,hunt}, skills:[base,guard,mercy],
+    inv:[item(9,"hp"), spell]};
+  function pick(first, more={}) {
+    const cmd = fight({...opts,settings:{first},...more});
+    return [cmd.kind,cmd.target,...cmd.pet];
+  }
+  const defend = {kind:"guard"};
+  const heal = {kind:"magic",name:spell.magic,target:"self"};
+  assert.deepEqual(pick(defend),["guard",-1,1,5]);
+  assert.deepEqual(pick(heal),["magic",0,1,5]);
+  assert.deepEqual(pick({...heal,target:"enemy"}),["item",0,1,5]);
+  assert.deepEqual(pick(heal,{inv:[{...spell,magicFunc:"MAGIC_AttMagic"},item(9,"hp")]}),["item",0,1,5]);
+  assert.deepEqual(pick(defend,{rules:{firstCount:4}}),["item",0,1,5]);
+  assert.deepEqual(pick(defend,{first:false}),["item",0,1,5]);
+  assert.deepEqual(pick(defend,{first:false,inv:[]}),["guard",-1,2,11]);
+  assert.deepEqual(pick({kind:"attack"},{inv:[]}),["guard",-1,2,11]);
+  assert.deepEqual(pick(defend,{rules:{petHeal:573}, skills:[base,guard,mercy,{...rescue,slot:3}]}),
+    ["guard",-1,3,0]);
+});
+
+test("STW #130 native full restoratives, invalid doses and stack binding", () => {
+  const hp = {...item(9,"hp"), guard:"id",instance:"one",pile:2};
+  const mp = {...item(11,"mp"), guard:"id",instance:"two",pile:1};
+  const low = {party:[f(0,40,{mp:19})]};
+  for (const n of [undefined,0,-2]) {
+    assert.equal(fight({...low,inv:[{...hp,battleRecoveryAmount:n},{...mp,battleRecoveryAmount:n}]}).kind,"attack");
+  }
+  assert.equal(fight({...low,inv:[{...mp,battleRecoveryAmount:-1}]}).kind,"attack");
+  const full = {...hp,battleRecoveryAmount:-1};
+  assert.equal(fight({inv:[full]}).doseGuard,"id:one:2");
+  assert.equal(fight({...low,inv:[full,{...mp,battleRecoveryAmount:1}]}).doseGuard,"id:two:1");
+  assert.equal(fight({inv:[{...full,instance:""}]}).kind,"attack");
+  assert.equal(fight({inv:[{...full,slot:24}]}).kind,"attack");
+});
