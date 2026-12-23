@@ -13,6 +13,8 @@ import (
 // destination from a translated title, or repeat a hunt after a reconnect.
 type arrivalJob struct {
 	firstMount bool
+	fordMiss   *fordCaptureMiss
+	fordCanTry bool
 	fish       *katanCatch
 	arrivalTarget
 	before, beforeSecond int
@@ -228,6 +230,10 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 	hp, _ := w.maxHPMP(e)
 	switch {
 	case !w.now().Before(run.expires) || run.huntBattles >= limit:
+		if j.fordMiss != nil && !j.fordCanTry && run.huntAttempts == 0 && run.huntSightings > 0 {
+			j.fordMiss.until = w.now().Add(residentScriptFailMemory)
+			e.aiActor.resident.fordMiss = j.fordMiss
+		}
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
 		w.rememberPartialArrival(e, run)
 	case !w.katanHuntValid(e, run) || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||

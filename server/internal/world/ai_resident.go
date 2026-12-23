@@ -61,6 +61,7 @@ type aiResident struct {
 	nextSpiritNote, nextBabyHunt time.Time
 	nextCaptureOpportunity       time.Time
 	deferredHunt                 *residentDeferredHunt
+	fordMiss                     *fordCaptureMiss // session-local evidence for a paid retry
 	nextPetCare                  time.Time
 	nextMountReview              time.Time
 	abuPracticeRoute             string

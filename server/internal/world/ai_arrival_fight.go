@@ -75,6 +75,7 @@ func (w *World) commandArrivalCapture(e *entity, run *residentScriptRun, player 
 		if mercy := w.residentCaptureMercy(e, baby.Slot); mercy != nil {
 			ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
 			ft.petCmd = mercy
+			run.noteFordCapture(e, baby, true)
 			return true
 		}
 	}
@@ -88,6 +89,9 @@ func (w *World) commandArrivalCapture(e *entity, run *residentScriptRun, player 
 			ft.cmd.CaptureOnly = baby
 		}
 		ft.babyCaptureAttempts++
+		run.noteFordCapture(e, baby, true)
+	} else {
+		run.noteFordCapture(e, baby, false)
 	}
 	return true
 }
