@@ -37,7 +37,8 @@ func TestMiningAtCapacity(t *testing.T) {
 				miningSpaceFixture(e)
 				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 600, 950, 500, 400
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				e.pets.Battle = -1
+				// Keep battle pet healing from consuming the test rations.
+				e.pets = &petBag{Battle: -1, Ride: -1}
 				e.inv = &inventory{}
 				w.addItem(e.inv, w.newItem(game.Items[2477]))
 				// Six singles make four spaces. The fifth needs two legal
@@ -73,6 +74,8 @@ func TestMiningAtCapacity(t *testing.T) {
 				}
 				w.startResidentScript(e, &residentHeroWaterStoneScript)
 				run := p.resident.script
+				plan, _ := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
+				run.expires = now.Add(time.Duration(plan.RunMinutes) * time.Minute)
 				w.stepAIResident(e)
 				_, store := w.residentSamugirStore(e)
 				if p.resident.review == "" || w.freeBagSlots(e) != 0 || w.stepResidentBagBuffer(e) || store > 0 {
@@ -80,21 +83,20 @@ func TestMiningAtCapacity(t *testing.T) {
 					return
 				}
 				started := false
-				for tick := range 180 {
+				seconds := 180
+				if mode == "ordinary" {
+					seconds = 900
+				}
+				for range seconds {
 					now = now.Add(time.Second)
-					if mode == "ordinary" && (tick%10 == 0 || p.resident.script != run) {
-						t.Logf("tick=%d script=%t floor=%d fight=%t goal=%s hp=%d food=%d/%d book=%d filler=%d death=%d", tick, p.resident.script == run, e.floor, e.fight != nil, p.goal, e.char.HP, w.countItem(e, 1234), w.countItem(e, 1238), w.countItem(e, 2477), w.countItem(e, 2469), run.deaths)
-						if p.resident.script != run {
-							break
-						}
-					}
 					if fight := e.fight; fight != nil {
 						if mode != "ordinary" || fight.room.practiceArea == nil || fight.room.practiceArea.Index != heroMiningEncounter {
 							t.Error("unexpected fight")
 							return
 						}
 						if !started {
-							if e.char.Gold != 10000 || w.freeBagSlots(e) != 5 || e.char.Items != e.inv.String() {
+							if e.char.Gold != 10000 || w.freeBagSlots(e) != 5 || e.char.Items != e.inv.String() ||
+								w.countItem(e, 1234) != 6 || w.countItem(e, 1238) != 6 || piles[0].Pile != 3 || piles[1].Pile != 3 {
 								t.Error("first fight did not begin with five saved empty slots at zero cost")
 								return
 							}
@@ -110,7 +112,7 @@ func TestMiningAtCapacity(t *testing.T) {
 					}
 				}
 				free, ore := w.freeBagSlots(e), w.countItem(e, heroMiningOre)
-				t.Logf("free=%d ore=%d gold=%d", free, ore, e.char.Gold)
+				t.Logf("free=%d ore=%d gold=%d food=%d/%d elapsed=%s", free, ore, e.char.Gold, w.countItem(e, 1234), w.countItem(e, 1238), now.Sub(run.entryAt))
 				if p.resident.script != run || run.pc != 0 || e.char.Pool != pool || w.countItem(e, 2477) != 1 ||
 					w.countItem(e, 1234) != 6 || w.countItem(e, 1238) != 6 || w.countItem(e, 2469) != filler {
 					t.Error("changed the original run or lost inventory")
