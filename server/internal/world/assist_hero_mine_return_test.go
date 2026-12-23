@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/proto"
 )
 
@@ -28,14 +29,35 @@ func TestHeroMineReturn(t *testing.T) {
 		for _, resident := range []bool{false, true} {
 			for _, held := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%d-%d/resident=%t/held=%t", start.floor, start.x, resident, held), func(t *testing.T) {
-					checkHeroMineReturn(t, start, resident, held)
+					checkHeroMineReturn(t, start, resident, held, "")
 				})
 			}
 		}
 	}
 }
 
-func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool) {
+const heroMineClinicFee = 50 // HP only at level 100 in either village.
+
+func TestHeroMineInterruptedReturn(t *testing.T) {
+	for _, tc := range []struct {
+		stop  string
+		start heroMineOrigin
+	}{
+		{"win", heroMineOrigin{100, 114, 662, []int{100, 10601}}},
+		{"escape", heroMineOrigin{100, 637, 492, []int{100, 10601}}},
+		// Change villages so following the old road cannot satisfy the test.
+		{"clinic", heroMineOrigin{100, 114, 662, []int{100, 1005, 1000, 100, 10601}}},
+		{"clinic", heroMineOrigin{100, 637, 492, []int{100, 2005, 2000, 100, 10601}}},
+	} {
+		for _, resident := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s-from-%d/resident=%t", tc.stop, tc.start.x, resident), func(t *testing.T) {
+				checkHeroMineReturn(t, tc.start, resident, true, tc.stop)
+			})
+		}
+	}
+}
+
+func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool, stop string) {
 	w, db, g := setup(t)
 	var playerID int
 	if !resident {
@@ -100,7 +122,41 @@ func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool
 		}
 		fromFishing := start.floor >= 2000 || start.x == 114
 		road, samugir := false, false
+		pending, joined, atGate := stop != "", false, false
+		// Both interruption points are between waypoints, before the road markers below.
+		stopX := 612
+		if fromFishing {
+			stopX = 196
+		}
+		questIntact := func() bool {
+			return e.char.Gold == 10000-cost && w.countItem(e, 2477) == 1 && w.countItem(e, 2471) == 2 &&
+				w.countItem(e, 18553) == 1 && w.countItem(e, 2414) == 1 && !w.hasItem(e, 2474) &&
+				e.pets.Pets == pets && slices.Contains(e.pets.Pets[:], ruu) && ruu.HeroRecruit == 55 &&
+				ruu.Owner == e.char.ID && ruu.TempNo == 720 && ruu.EnemyID == 1483 &&
+				e.eventNow(55) && e.eventNow(64) && e.eventDone(63) && e.eventDone(65) && e.eventDone(66)
+		}
 		for range 1500 {
+			if stop != "" && !questIntact() {
+				t.Errorf("quest changed at %d (%d,%d): gold=%d rights=%d ore=%d", e.floor, e.x, e.y, e.char.Gold, w.countItem(e, 2477), w.countItem(e, 2471))
+				return
+			}
+			if pending && e.floor == 100 && e.x == stopX {
+				pending = false
+				if stop == "clinic" {
+					c := &samugirCircuit
+					if !fromFishing {
+						c = w.fishingResidentCircuit()
+					}
+					if !resumeHeroMineAfterClinic(t, w, e, c, &now) {
+						return
+					}
+					fromFishing = !fromFishing
+					cost = heroMineClinicFee
+				} else if !resumeHeroMineAfterBattle(t, w, e, &now, stop == "escape") {
+					return
+				}
+				continue
+			}
 			if visited[len(visited)-1] != e.floor {
 				visited = append(visited, e.floor)
 				if e.floor == 100 {
@@ -119,6 +175,14 @@ func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool
 			if e.floor == 100 && max(abs(e.x-596), abs(e.y-561)) <= 2 {
 				samugir = true
 			}
+			if stop != "" && !pending && e.floor == 100 {
+				if e.x == start.x && e.y == start.y {
+					t.Error("returned to the original departure instead of resuming")
+					return
+				}
+				joined = joined || (road || samugir) && max(abs(e.x-427), abs(e.y-372)) <= 2
+				atGate = max(abs(e.x-412), abs(e.y-339)) <= 2
+			}
 			now = now.Add(time.Second)
 			if resident {
 				if e.aiActor.resident.script == nil {
@@ -133,6 +197,9 @@ func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool
 				}
 				w.tickPlayerAssistTasks()
 			}
+		}
+		if stop != "" && (pending || !joined || !atGate) {
+			t.Errorf("interrupted=%t joined=%t last outdoor tile near gate=%t", !pending, joined, atGate)
 		}
 		if !slices.Equal(visited, start.floors) || e.x != 28 || e.y != 49 || road != fromFishing || samugir == fromFishing {
 			detail := ""
@@ -152,6 +219,101 @@ func checkHeroMineReturn(t *testing.T, start heroMineOrigin, resident, held bool
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
 	}
+}
+
+// Control the outcome, but let normal battle settlement and the player's
+// BattleDone receipt release the walk. Neither may move the character.
+func resumeHeroMineAfterBattle(t *testing.T, w *World, e *entity, now *time.Time, escape bool) bool {
+	t.Helper()
+	x, y := e.x, e.y
+	foe := &battle.Fighter{Slot: battle.EnemySlot(0), HP: 1000, MaxHP: 1000}
+	w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+	f := e.fight
+	if f == nil {
+		t.Error("missing battle")
+		return false
+	}
+	*now = now.Add(3 * time.Second)
+	if e.aiActor == nil {
+		w.tickPlayerAssistTasks()
+	}
+	if e.fight != f || e.floor != 100 || e.x != x || e.y != y {
+		t.Error("walk advanced during battle")
+		return false
+	}
+	win := f.slot / battle.SideOffset
+	if escape {
+		f.b.F[f.slot].Escaped = true
+		win = -1
+	} else {
+		foe.HP = 0
+	}
+	w.endBattle(f.room, win)
+	if e.aiActor == nil {
+		if !w.battleScreenOpen(e) {
+			t.Error("missing battle screen")
+			return false
+		}
+		*now = now.Add(time.Second)
+		w.tickPlayerAssistTasks()
+		w.battleDone(e, e.battleScreenSeq)
+	}
+	if e.fight != nil || w.battleScreenOpen(e) || e.floor != 100 || e.x != x || e.y != y {
+		t.Errorf("settlement moved or held the walker at %d (%d,%d)", e.floor, e.x, e.y)
+		return false
+	}
+	return true
+}
+
+func resumeHeroMineAfterClinic(t *testing.T, w *World, e *entity, c *aiResidentCircuit, now *time.Time) bool {
+	t.Helper()
+	if e.aiActor != nil {
+		if e.aiActor.resident.script == nil {
+			t.Error("script lost before treatment")
+			return false
+		}
+		w.finishResidentScript(e, "诊疗", false)
+	} else {
+		w.pausePlayerAssistTaskFor(e, assistReasonPlayerHP, "诊疗")
+		if e.assistTask == nil || e.assistTask.state != "paused" {
+			t.Error("assist did not pause")
+			return false
+		}
+	}
+	// Stage only the detour to the nurse. Walk back out through the native exits.
+	n := w.careNurse(c)
+	if n == nil {
+		t.Error("no nurse")
+		return false
+	}
+	for dy := 2; dy >= -2 && e.floor != c.clinicFloor; dy-- {
+		for _, dx := range []int{0, 1, -1, 2, -2} {
+			if max(abs(dx), abs(dy)) <= healerRange(n) && w.aiWalkable(n.floor, n.x+dx, n.y+dy) {
+				w.placeOnFloor(e, n.floor, n.x+dx, n.y+dy, 0)
+				break
+			}
+		}
+	}
+	if e.floor != c.clinicFloor {
+		t.Error("no walkable tile in treatment range")
+		return false
+	}
+	hp, mp := w.maxHPMP(e)
+	e.char.HP, e.char.MP = hp/2, mp
+	if fee := w.playerClinicTreatment(e, n, heroMineClinicFee); fee != heroMineClinicFee || e.char.HP != -1 || e.char.Gold != 10000-heroMineClinicFee {
+		t.Errorf("clinic %d: fee=%d HP=%d gold=%d", c.clinicFloor, fee, e.char.HP, e.char.Gold)
+		return false
+	}
+	*now = now.Add(time.Minute)
+	if e.aiActor != nil {
+		if !w.startResidentActivityScript(e, &residentHeroWaterStoneScript, heroWaterStonePlan) {
+			t.Error("resident could not restart after treatment")
+			return false
+		}
+	} else {
+		w.resumePlayerAssistTask(e, e.assistTask, "继续")
+	}
+	return true
 }
 
 // A map number alone cannot distinguish a distant corner of Sainas from
