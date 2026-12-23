@@ -362,6 +362,11 @@ func (w *World) stepResidentWaitCap(e *entity) bool {
 	if elapsed < alternativeAfter {
 		return w.tryResidentWaitRemedy(e, c, now)
 	}
+	// A gate wait can outlive the start of a quest. Let the interpreter
+	// advance its current run instead of replacing it and claiming a second slot.
+	if e.aiActor.resident.script != nil {
+		return false
+	}
 	if c.stage < residentWaitAlternative {
 		c.stage = residentWaitAlternative
 	}

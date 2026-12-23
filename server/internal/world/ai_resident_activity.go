@@ -351,6 +351,11 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 }
 
 func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
+	// Only a completed or explicitly suspended interpreter may hand off its slot.
+	// Check before planning supplies or committing a paid trip.
+	if e.aiActor.resident.script != nil {
+		return false
+	}
 	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
 		return false
 	}
