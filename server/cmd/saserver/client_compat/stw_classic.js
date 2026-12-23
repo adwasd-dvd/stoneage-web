@@ -196,6 +196,7 @@ function stwWorkshop(a, parent) {
   const skills = stwSelect(group,"技能","",[],"188-skill");
   const list = element("div","",group,{class:"stw-materials",role:"group","aria-label":"道具"});
   const start = element("button","开始合成",group,{type:"button","data-stw":"188-1086"});
+  start.disabled=true;
   const reload = element("button","重选",group,{type:"button"});
   const cash = stwGroup(root,"石币");
   const gold = element("input","",cash,{type:"number",min:1,step:1,"aria-label":"放置石币数量"});
@@ -277,5 +278,5 @@ function stwWorkshop(a, parent) {
     gold.value="";
     tell("已提交放置 "+n+" 石币。");
   };
-  a.resetWorkshop=()=>{root.open=false;roster=[];options=[];picks=[];list.replaceChildren();pets.replaceChildren();skills.replaceChildren();gold.value="";tell("");};
+  a.resetWorkshop=()=>{root.open=false;start.disabled=true;roster=[];options=[];picks=[];list.replaceChildren();pets.replaceChildren();skills.replaceChildren();gold.value="";tell("");};
 }

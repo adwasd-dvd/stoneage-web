@@ -1475,3 +1475,15 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .stw-two-steps { grid-column:1/-1; }
 .stw-two-steps summary { cursor:pointer; }
 .stw-step-pad { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; text-align:center; width:13em; margin-inline:auto; align-items:center; }
+/* A six-column growth table fits a 320px phone. Long locations and
+   skill names wrap within their merged cells instead of widening it. */
+.stw-lore-scroll table.stw-pet-sheet {
+  table-layout:fixed; width:100%; white-space:normal; overflow-wrap:anywhere;
+}
+.stw-pet-sheet tr:first-child th:first-child { width:18%; }
+.stw-pet-sheet tr:first-child th:nth-child(2) { width:22%; }
+@media (orientation:portrait), (max-width:630px) {
+  .stw-lore-scroll .stw-pet-sheet :is(td,th) { padding:2px 1px; font-size:12px; }
+  .sa-assist .stw-info[data-tab="STW 原版"] .stw-find:has(+ .stw-library.reading) output { display:none; }
+  .sa-assist .stw-info .stw-find:has(+ .stw-library.reading) select { max-width:34%; }
+}

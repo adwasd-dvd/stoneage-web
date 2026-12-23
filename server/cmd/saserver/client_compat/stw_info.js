@@ -804,6 +804,7 @@ function stwReadLore(detail, row) {
     if (!table) {
       const scroller = element("div","",detail,{class:"stw-lore-scroll",tabindex:0});
       table = element("table","",scroller,{"aria-label":row.title});
+      if (row.path[0] === "宠物资料大全") table.classList.add("stw-pet-sheet");
     }
     const pet = cells[1]?.includes("成长率") && cells.length === 6;
     const heading = cells[0] === "宠物名称" || cells[0] === "等级" || cells[0]?.replace(/\s/g,"") === "精灵名称";
