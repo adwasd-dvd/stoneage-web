@@ -1552,8 +1552,9 @@ export class FieldAssist {
 
   mount(stage) {
     stage.classList.add("sa-assist-stage");
-    this.singleColumn = document.defaultView?.matchMedia?.("(max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50)");
-    this.singleColumn?.addEventListener?.("change", () => this.syncPaneTabs());
+    const narrow = document.defaultView?.matchMedia?.("(max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50)");
+    this.autoColumns = narrow ?? {matches:false};
+    narrow?.addEventListener?.("change", () => this.setColumnMode(stage, narrow.matches, false));
     const login = this.loginPower = element("aside", "", stage, {class:"sa-stw-login", "aria-label":"STW 辅助"});
     login.hidden = this.entered;
     const copy = element("div", "", login, {"aria-live":"polite"});
@@ -1630,6 +1631,18 @@ export class FieldAssist {
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
     element("strong", "STW 1.13", heading);
     this.stwMode = element("output", "", heading, { class: "sa-stw-mode" });
+    const columns = this.columnsButton = element("button", "", heading, {
+      type:"button", class:"stw-columns-toggle", "aria-keyshortcuts":"F3", title:"显示模式 (F3)",
+    });
+    columns.onclick = () => this.setColumnMode(stage, !this.singleColumn.matches, true);
+    this.setColumnMode(stage, this.autoColumns.matches, false);
+    document.defaultView?.addEventListener?.("keydown", e => {
+      if (e.key !== "F3" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing ||
+          !this.powered || panel.hidden || hud.hidden || this.settings.open || this.info || this.tasks ||
+          e.target?.closest?.("input,textarea,select,[contenteditable=true],dialog")) return;
+      e.preventDefault();
+      if (!e.repeat) columns.click();
+    }, true);
     const quickSettings = element("button", "设置", heading, { type:"button", class:"stw-open-settings", "aria-label":"战斗设置" });
     const close = element("button", "×", heading, { type: "button", "aria-label": "收起", title: "收起" });
     close.onclick = () => { this.togglePanel(false); this.toggle.focus(); };
@@ -1689,7 +1702,7 @@ export class FieldAssist {
       if (value == null || !this.host.setStwOption?.("minimap", !value)) this.message.textContent = "小地图暂不可用";
       this.syncStwTools();
     };
-    shortcut("任务带路","带路",{}).onclick = () => this.selectPage("script");
+    shortcut("任务设置","任务",{}).onclick = () => this.openTasks();
     this.hp = element("input", "", element("label", "停止体力 (%)", encounter), { type: "number", min: "1", max: "100" });
     const capture = this.captureFields = element("fieldset", "", encounter);
     element("legend", "捕捉目标", capture);
@@ -1740,6 +1753,8 @@ export class FieldAssist {
     general.append(shortcuts);
     const route = this.routeFields = this.pages.get("script").section;
     this.execution = element("output", "", route, { class: "sa-assist-catalog-details", role: "status" });
+    const choose = element("button", "任务设置", route, {type:"button",class:"stw-open-tasks"});
+    choose.onclick = () => this.openTasks();
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
 
@@ -1890,7 +1905,7 @@ export class FieldAssist {
     this.placeBattleLog();
     this.mountQuickReport();
     this.mountSettings(hud);
-    const actions = element("div", "", panel, { class: "sa-assist-actions" });
+    const actions = this.panelActions = element("div", "", panel, { class: "sa-assist-actions" });
     this.message = element("output", "", actions, { role: "status" });
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions, {class:"sa-panel-summary"});
@@ -2153,7 +2168,7 @@ export class FieldAssist {
     const grid = element("div", "", links, { class: "sa-stw-grid" });
     for (const [name, action] of [
       ["人物与宠物", () => this.selectPage("player")], ["队伍管理", () => this.selectPage("party")],
-      ["游戏地图", () => this.host.openMap()], ["任务带路", () => this.selectPage("script")],
+      ["游戏地图", () => this.host.openMap()], ["任务设置", () => this.openTasks()],
       ["辅助设置", () => this.openSettings()], ["快速战况", () => this.selectPage("report")],
     ]) element("button", name, grid, { type: "button" }).onclick = action;
 
@@ -2237,6 +2252,67 @@ export class FieldAssist {
     return input;
   }
 
+  // STW #102: an explicit display change starts on 主控 or 地图 + 主控.
+  // Automatic resizing preserves the page in use and any pending actions.
+  setColumnMode(stage, single, explicit) {
+    this.singleColumn = explicit ? {matches:single} : this.autoColumns;
+    stage.dataset.stwLayout = single ? "single" : "double";
+    this.columnsButton.textContent = single ? "双栏" : "单栏";
+    this.columnsButton.setAttribute("aria-label", "切换到" + this.columnsButton.textContent);
+    if (explicit) {
+      if (!single) this.selectPage("map");
+      this.selectPage("general");
+    }
+    if (this.pages) this.syncPaneTabs();
+  }
+
+  // Reparent the live form controls. A second picker would have its own
+  // selection and could submit a different route from the one previewed.
+  openTasks() {
+    if (!this.powered || this.panel.hidden || this.tasks || this.settings.open) return;
+    this.info?.close();
+    const previous = this.page, left = this.leftPage;
+    this.selectPage("script");
+    const win = element("dialog", "", this.hud, {class:"sa-assist-settings stw-tasks", "aria-label":"任务设置"});
+    const title = element("div", "", win, {class:"sa-assist-heading"});
+    element("strong", "任务设置", title);
+    const close = element("button", "×", title, {type:"button", "aria-label":"关闭"});
+    const body = element("form", "", win, {class:"sa-assist-settings-body", novalidate:""});
+    body.append(this.routeFields);
+    win.append(this.panelActions);
+    const submit = this.startButton;
+    body.id = "sa-stw-task-form";
+    submit.setAttribute("form",body.id);
+    body.oninput = this.panel.oninput;
+    body.onchange = this.panel.onchange;
+    body.onsubmit = e => {
+      if (this.tasks !== win || !win.open || e.submitter !== submit) return e.preventDefault();
+      this.panel.onsubmit(e);
+    };
+    this.tasks = win;
+    close.onclick = this.closeTasks = () => {
+      if (this.tasks !== win) return;
+      this.tasks = this.closeTasks = null;
+      this.cancelTargetCheck();
+      this.gameGuide.panel.open = false;
+      submit.removeAttribute("form");
+      this.pages.get("script").pane.append(this.routeFields);
+      this.panel.append(this.panelActions);
+      win.close();
+      win.remove();
+      if (this.page === "script" && previous !== "script") {
+        if (left !== "script") this.selectPage(left);
+        this.selectPage(previous);
+      } else this.render();
+    };
+    win.onkeydown = e => {
+      e.stopPropagation();
+      if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); close.click(); }
+    };
+    win.oncancel = win.onclose = close.onclick;
+    win.showModal();
+  }
+
   mountSettings(parent) {
     const dialog = this.settings = element("dialog", "", parent, { class: "sa-assist-settings", "aria-label": "辅助设置" });
     const heading = element("div", "", dialog, { class: "sa-assist-heading" });
@@ -2246,13 +2322,15 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"], ["watch","异常处理"],
-      ["team","队伍邮件"], ["care","背包宠物"]];
-    const extra = [["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["points", "自动加点"]];
+    // #129, original tab insertion order. Web extensions remain accessible in 更多.
+    const primary = [["stw","人物设置"], ["recovery","其他设置"], ["hunt","捕捉宠物设置"],
+      ["watch","一般设置"], ["speech","说话设置"]];
+    const extra = [["team","队伍邮件"], ["care","背包宠物"], ["detail","详细规则"], ["profiles", "方案"], ["advice", "调参"], ["display", "显示"], ["player", "人物出招"], ["pet", "战宠出招"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["points", "自动加点"]];
     for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label.slice(0, 2), tabs, { type: "button", "aria-label": label, title:label });
       element("span", label.slice(2), button, { class:"stw-tab-suffix" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
+      section.dataset.stwPage = id;
       pages.set(id, { button, section });
       button.onclick = () => this.selectSettingsPage(id);
     }
@@ -2267,8 +2345,17 @@ export class FieldAssist {
     this.settingsTitle = heading.querySelector?.("strong");
     this.mountRecoveryChoices(pages.get("supplies").section);
     pages.get("recovery").section.classList.add("sa-assist-recovery");
+    const recovery = pages.get("recovery").section;
+    const field = stwGroup(recovery, "其它设定");
+    const limits = stwGroup(recovery, "体力下限（%）");
+    const pause = stwGroup(recovery, "遇敌与用药（%）");
     const policyFields = new Map();
     const option = (parent, key, label, type = "checkbox", max = 95) => {
+      if (parent === recovery) {
+        if (["spirits","medicine","stwMP","waterBreath"].includes(key)) parent = field;
+        else if (["healHP","petHP","separateRideHP","rideHP","keepMP"].includes(key)) parent = limits;
+        else parent = pause;
+      }
       const row = element("label", label, parent, { class: type === "checkbox" ? "sa-assist-check" : "" });
       const input = element("input", "", row, type === "number" ? { type, min: "0", max } : { type });
       input.onchange = () => {
@@ -2286,15 +2373,15 @@ export class FieldAssist {
       policyFields.set(input, key);
     };
     for (const [id, fields] of [
-      ["recovery", [["stwMP", "气力低于此点数时用药", "number", 100],
-        ["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
-        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠体力低于 (%)", "number"],
-        ["separateRideHP", "骑宠单独设置（关时跟随战宠）"], ["rideHP", "骑宠体力低于 (%)", "number"],
-        ["limitMedicineHP", "补血药只在重伤时用（不限制精灵和纯回气药）"],
-        ["medicineHP", "人物用药须低于 (%)", "number"], ["petMedicineHP", "战宠和骑宠用药须低于 (%)", "number"],
-        ["keepMP", "施法保留气力 (%)", "number"],
-        ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
-        ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
+      ["recovery", [["stwMP", "平时补气低于", "number", 100],
+        ["spirits", "平时贫血精灵"], ["medicine", "平时物品补血"], ["waterBreath", "水下自动吃鱼鳃草"],
+        ["healHP", "人物体力", "number"], ["petHP", "战宠体力", "number"],
+        ["separateRideHP", "骑宠单独设置"], ["rideHP", "骑宠体力", "number"],
+        ["limitMedicineHP", "仅重伤时用补血药"],
+        ["medicineHP", "人物用药低于", "number"], ["petMedicineHP", "战骑用药低于", "number"],
+        ["keepMP", "施法保留气力", "number"],
+        ["pauseEncounterHP", "暂停遇敌（0 关）", "number", 99],
+        ["resumeEncounterHP", "恢复遇敌", "number", 100]]],
       ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
         ["petSwapLoyalty", "战宠忠诚度低于此值时换宠（0 关闭）", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
         ["petSwapRide", "允许换掉同时乘骑的出战宠物（它仍然是骑宠）"]]],
@@ -2302,8 +2389,11 @@ export class FieldAssist {
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
-    this.recoveryHint = element("small", "", pages.get("recovery").section);
-    this.fieldTools = element("fieldset", "", pages.get("recovery").section, {class:"sa-stw-field-tools"});
+    this.fieldTools = element("fieldset", "", recovery, {class:"sa-stw-field-tools"});
+    this.fieldItems = element("div", "", recovery, {class:"stw-timed"});
+    const help = element("details", "", recovery);
+    element("summary", "恢复顺序与用药条件", help);
+    this.recoveryHint = element("small", "", help);
     this.swapHint = element("small", "", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
@@ -2406,7 +2496,7 @@ export class FieldAssist {
     const key = this.key;
     const current = () => this.powered && key && key === this.key && this.settings.open &&
       this.settingsPage === "recovery" && root.contains(clear);
-    const clear = stwNumber(root, "快速或挑战每几场清屏（0 关）", this.policy.clearBattles ?? 0, 999);
+    const clear = stwNumber(root, "自动清屏（场，0 关）", this.policy.clearBattles ?? 0, 999);
     clear.setAttribute("data-stw","131-1482");
     clear.onchange = () => {
       if (!current()) return;
@@ -2533,7 +2623,7 @@ export class FieldAssist {
     }
     this.supplyStatus.textContent = p.recovery
       ? `战外恢复已开 · 精灵${p.spirits ? "开" : "关"} · 道具${p.medicine ? "开" : "关"}`
-      : "自动恢复已关，可在「常用」开启。";
+      : "自动恢复已关，可在「副控」开启。";
   }
 
   updateRecoveryHint() {
@@ -2547,7 +2637,7 @@ export class FieldAssist {
     }
     const order = p.spirits && p.medicine ? "先用药，再尝试精灵" :
       p.spirits ? "只用精灵" : p.medicine ? "只用道具" : "未启用精灵或道具";
-    const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「常用」开启",
+    const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「副控」开启",
       `人物 → 战宠 → 骑宠，达到或低于血线时${order}`];
     if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补仅按补血设置使用，暂停练级也不越线`);
     if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
@@ -2567,6 +2657,7 @@ export class FieldAssist {
   }
 
   openSettings() {
+    this.closeTasks?.();
     if (!this.powered) return;
     this.info?.close();
     this.updateSwapHint();
@@ -2597,9 +2688,15 @@ export class FieldAssist {
       if (section.hidden && ["stw", "detail", "hunt"].includes(key)) section.replaceChildren();
     }
     if (id === "supplies") this.refreshRecoveryChoices();
-    if (id === "recovery") this.renderFieldTools();
+    if (id === "recovery") {
+      this.renderFieldTools();
+      this.fieldItems.replaceChildren();
+      const key = this.key;
+      stwTimedSettings(this.fieldItems, this, () => this.settings.open && this.key === key && this.settingsPage === id);
+    }
     if (id === "points") this.renderStatPlan(this.settingsPages.get(id).section);
     if (id === "watch") renderStwWatch(this.settingsPages.get(id).section, this);
+    if (id === "speech") renderStwSpeech(this.settingsPages.get(id).section, this);
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
@@ -2630,20 +2727,17 @@ export class FieldAssist {
       const action = element("select", "", element("label", "行动", group), { "aria-label": who + label + "行动" });
       const target = element("select", "", element("label", "目标", group), { "aria-label": who + label + "目标" });
       const note = element("output", "", group, { role: "status" });
-      const buttons = element("div", "", group, { class: "sa-assist-checks" });
-      const apply = element("button", "确定", buttons, { type: "button", "data-stw": "151-1" });
-      const cancel = element("button", "取消", buttons, { type: "button", "data-stw": "151-2" });
       const same = (a, b) => a.kind === b.kind && a.name === b.name;
       choices.forEach(({ label, kind }, i) => {
         const option = element("option", kind === "auto" ? "跳过此项" : label, action, { value: String(i) });
         if (kind === "auto") option.setAttribute("data-skip", "");
       });
-      // Each action owns its draft. A missing spell or pet skill is never
+      // A missing spell or pet skill is never
       // silently replaced by the first entry in a new list.
       const saved = this.tactics[key];
       const index = choices.findIndex(c => same(c, saved));
       if (index < 0) element("option", (saved.name || ({ attack: "普通攻击", guard: "防御" })[saved.kind] || "原行动") + "（当前不可用）", action, { value: "-1", disabled: "" });
-      const refresh = (i, wanted, editing) => {
+      const refresh = (i, wanted) => {
         action.value = String(i);
         const choice = choices[i];
         const targets = choice ? this.host.actionTargets(choice, pet) : [];
@@ -2652,29 +2746,18 @@ export class FieldAssist {
         const valid = targets.some(([id]) => id === wanted);
         target.value = valid ? wanted : targets[0]?.[0] ?? "";
         target.disabled = targets.length < 2;
-        apply.disabled = !targets.length || (!editing && valid);
-        cancel.disabled = !editing;
         note.textContent = !targets.length ? "当前不可用，保留原设置" :
-          !valid ? "原目标不可用，请重新确认" : editing ? "尚未确认" : "";
+          !valid ? "原目标不可用，请重新选择" : "";
       };
-      refresh(index, saved.target, false);
-      action.onchange = () => {
-        const i = Number(action.value);
-        refresh(i, choices[i]?.target, true);
-      };
-      target.onchange = () => refresh(Number(action.value), target.value, true);
-      cancel.onclick = () => {
-        const current = this.tactics?.[key];
-        if (!current || character !== this.key) return;
-        refresh(choices.findIndex(c => same(c, current)), current.target, false);
-        action.focus();
-      };
-      apply.onclick = () => {
-        if (apply.disabled || character !== this.key || !this.settings.open || page.hidden ||
-            page.closest?.("[hidden]") || (page.isConnected === false)) return;
+      refresh(index, saved.target);
+      const save = () => {
+        if (character !== this.key || !this.settings.open || page.hidden ||
+            page.closest?.("[hidden]") || page.isConnected === false) return;
         const choice = choices[Number(action.value)];
         const live = choice && this.host.actionChoices(pet).find(c => same(c, choice));
         if (!live || !this.host.actionTargets(live, pet).some(([id]) => id === target.value)) {
+          const kept = this.tactics[key];
+          refresh(choices.findIndex(c => same(c, kept)), kept.target);
           note.textContent = "技能或目标已变化，未保存。请重新选择。";
           return;
         }
@@ -2686,10 +2769,14 @@ export class FieldAssist {
         // Keep the independent STW thresholds across an action-only edit.
         this.savePolicy();
         this.host.saveTactics(this.tactics);
-        apply.disabled = cancel.disabled = true;
-        note.textContent = "已确认";
-        action.focus();
+        note.textContent = "";
       };
+      action.onchange = () => {
+        const i = Number(action.value);
+        refresh(i, choices[i]?.target);
+        save();
+      };
+      target.onchange = save;
     }
   }
 
@@ -2801,6 +2888,7 @@ export class FieldAssist {
   togglePanel(open) {
     if (open && !this.powered) return;
     if (!open) {
+      this.closeTasks?.();
       this.info?.close();
       this.cancelTargetCheck();
     } else stwLoadPlaces(this);
@@ -4293,10 +4381,10 @@ export class FieldAssist {
     this.finish("待命", true);
     this.resumeError = "";
     this.checkpointOffer = null;
+    this.closeTasks?.();
     if (this.settings?.open) this.settings.close();
     this.info?.close();
     this.infoTab = null;
-    this.phrasePicker?.reset();
     this.tactics = null;
     this.key = key;
     this.stopFieldSpell("");
@@ -4307,6 +4395,7 @@ export class FieldAssist {
     stwCareReset(this);
     this.careHold = false;
     stwTeamReset(this);
+    this.phrasePicker?.reset();
     stwWatchReset(this);
     this.stwHunt = this.stwHuntDraft = null;
     this.stwScene = this.stwActivePlan = null;
@@ -4390,6 +4479,7 @@ export class FieldAssist {
   visible(show, blocked) {
     show = show && this.powered;
     if (!this.hud) return;
+    if (!show) this.closeTasks?.();
     if (!show && this.settings.open) this.settings.close();
     if (!show) this.info?.close();
     this.hud.hidden = !show;
@@ -5039,7 +5129,7 @@ export class FieldAssist {
   mountQuickReport() {
     const page = this.pages.get("report").section;
     element("button","战斗提示",page,{type:"button",title:"查看双方阵位和本回合选择"}).onclick = () =>
-      stwInfoWindow(this,false,"战斗提示");
+      stwInfoWindow(this,false,"战斗队伍");
     this.reportStats = ["人物资料", "战宠资料", "骑宠资料"].map(title => {
       const box = element("fieldset", "", page);
       element("legend", title, box);

@@ -36,9 +36,7 @@
 /* Keep in sync with FieldAssist.singleColumn. At 1170px the full game
    and both panes fit at 1×. Smaller, wide phones can still fit both
    beside a height-limited game (1164 / 600 = 97 / 50). */
-@media (max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50) {
-  .sa-assist-stage { --stw-width: 182; }
-}
+.sa-assist-stage[data-stw-layout=single] { --stw-width: 182; }
 body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-stage:has(> .sa-assist:not([hidden])) {
   width: var(--assist-game-width);
@@ -270,12 +268,10 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist { font-size: 14px; }
   .sa-assist :is(button, input, select, textarea) { min-height: 38px; }
 }
-@media (max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50) {
-  .sa-stw-columns { grid-template-columns: minmax(0, 1fr); }
-  .sa-stw-columns > [data-side="right"] { border-left: none; }
-  .sa-assist-panel[data-side="right"] .sa-stw-body [data-side="left"],
-  .sa-assist-panel[data-side="left"] .sa-stw-body [data-side="right"] { display: none; }
-}
+[data-stw-layout=single] .sa-stw-columns { grid-template-columns: minmax(0, 1fr); }
+[data-stw-layout=single] .sa-stw-columns > [data-side="right"] { border-left: none; }
+[data-stw-layout=single] .sa-assist-panel[data-side="right"] .sa-stw-body [data-side="left"],
+[data-stw-layout=single] .sa-assist-panel[data-side="left"] .sa-stw-body [data-side="right"] { display: none; }
 /* Script contract and stitched chain (#540). */
 .sa-assist-missing li { color: #ffb08a; font-weight: 600; }
 .sa-assist-chain { display: grid; gap: 4px; }
@@ -393,7 +389,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-details output[role="status"] { display: block; color: #ffce93; }
 
 .sa-assist .sa-assist-recovery { gap: 5px; }
-.sa-assist .sa-assist-recovery label {
+.sa-assist .sa-assist-recovery label:not(.sa-assist-check) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -550,12 +546,10 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-panel .sa-assist-history li:first-child, .sa-assist-panel .sa-assist-fill, .sa-assist-panel .sa-assist-pending { color: #000080; }
 .sa-assist-panel .sa-assist-contract[data-status=confirmed] summary, .sa-assist-panel .sa-assist-gaps li[data-buyable=true] em { color: #07551d; }
 .sa-assist-panel .sa-assist-contract[data-status=pending] summary { color: #753602; }
-@media (max-width: 359px), (orientation: landscape) and (max-width: 1169px) and (max-aspect-ratio: 97/50) {
-  .sa-stw-columns > [data-side=right] { border: none; }
-  .sa-stw-nav [data-side=right] { border-top: 1px solid #aaa; }
-  .sa-assist .sa-stw-nav .sa-assist-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { white-space: nowrap; min-width: 0; }
-}
+[data-stw-layout=single] .sa-stw-columns > [data-side=right] { border: none; }
+[data-stw-layout=single] .sa-stw-nav [data-side=right] { border-top: 1px solid #aaa; }
+[data-stw-layout=single] .sa-assist .sa-stw-nav .sa-assist-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+[data-stw-layout=single] .sa-assist .sa-stw-nav .sa-assist-tabs button[aria-pressed] { white-space: nowrap; min-width: 0; }
 @media (pointer: coarse) and (orientation: portrait) {
   .sa-assist .sa-assist-panel button:not(.sa-assist-pet-state), .sa-stw-body .sa-assist-check { min-height: 32px; }
 }
@@ -811,12 +805,11 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .stw-sheet .sa-stw-tactic legend { display:none; }
 .stw-sheet .sa-stw-tactic[data-action=then] > label:first-of-type,
 .stw-sheet .sa-stw-tactic[data-action=petThen] > label:first-of-type { padding-left:18px; }
-.stw-sheet .stw-pet-rows .stw-action-target { order:1; grid-column:1/-1; }
+/* Pet targeting is a web extension. Keep it on the same row as the skill. */
+.stw-sheet .stw-pet-rows .stw-action-target { order:1; }
+.stw-sheet .stw-pet-rows .stw-action-target select { min-width:0; }
 .stw-sheet .stw-pet-rows .stw-action-target:has(select:disabled) { display:none; }
 .stw-sheet .sa-stw-tactic output { grid-column:1/3; order:2; }
-.sa-assist-settings .stw-sheet .sa-stw-tactic .sa-assist-checks { grid-column:3/-1; order:3; }
-.sa-assist-settings .stw-sheet .stw-pet-rows .sa-stw-tactic .sa-assist-checks { grid-column:1/-1; }
-.stw-sheet .sa-assist-checks:not(:has(button:enabled)) { display:none; }
 .stw-lower {
   display:grid; gap:1px 2px; min-width:0;
   grid-template-columns:minmax(0,226fr) minmax(0,97fr) minmax(0,93fr);
@@ -839,7 +832,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 @media (orientation:portrait), (max-width:630px) {
   .sa-assist .sa-assist-settings { --stw-font:12px; }
   .sa-assist .sa-assist-settings .sa-assist-tabs {
-    display:grid; grid-template-columns:repeat(6,minmax(0,1fr)) minmax(64px,1.9fr);gap:0;
+    display:grid; grid-template-columns:repeat(5,minmax(0,1fr)) minmax(64px,1.9fr);gap:0;
   }
   .sa-assist-settings .stw-tab-suffix { display:none; }
   .sa-assist .sa-assist-settings .sa-assist-tabs select { margin:0; width:100%; }
@@ -847,6 +840,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-assist-settings .stw-sheet fieldset.sa-stw-tactic { grid-template-columns:1.55fr 1fr 44px; }
   .stw-player-rows .sa-stw-tactic > label:last-child { grid-column:2/-1; }
   .stw-sheet .stw-pet-rows > div { grid-template-columns:minmax(0,1fr); }
+  .stw-sheet .stw-pet-rows .stw-action-target { grid-column:1/-1; }
   .stw-lower { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .stw-lower > fieldset:first-child, .stw-lower > fieldset:nth-child(3) { grid-row:auto; }
   .stw-lower > fieldset:first-child { grid-column:1/-1; }
@@ -856,8 +850,8 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .stw-sheet .stw-health-row .stw-pick-switch { grid-template-columns:68px minmax(0,1fr); }
   .sa-assist .sa-assist-settings .stw-sheet input[type=number] { appearance:textfield; -moz-appearance:textfield; }
   .stw-sheet input::-webkit-inner-spin-button { appearance:none; }
-  .sa-assist-settings .stw-sheet .stw-player-rows .sa-stw-tactic .sa-assist-checks { grid-column:2/-1; }
-  .stw-sheet .stw-player-rows .sa-stw-tactic output { grid-column:1; }
+
+  .stw-sheet .stw-player-rows .sa-stw-tactic output { grid-column:1/-1; }
 }
 @media (orientation:portrait), (orientation:landscape) and (max-height:500px) {
   .sa-assist .sa-assist-settings .stw-sheet { --control:27px; }
@@ -893,8 +887,8 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 }
 .stw-catch-options :is(input:not([type=checkbox]),select), .stw-catch-list input[type=number] { width:100%; }
 .stw-catch-list textarea { resize:vertical; }
-.sa-assist-settings [aria-label="捕捉宠物"] details small { display:block; }
-.sa-assist-settings [aria-label="捕捉宠物"] summary { cursor:pointer; }
+.sa-assist-settings [data-stw-page=hunt] details small { display:block; }
+.sa-assist-settings [data-stw-page=hunt] summary { cursor:pointer; }
 .sa-assist .sa-assist-settings input[type=checkbox]:not(.sa-assist-pet-state) {
   appearance:none; border-radius:0; margin-right:2px;
 }
@@ -903,12 +897,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 }
 @media (min-width:631px) {
   .stw-catch { grid-template-columns:minmax(0,44fr) minmax(0,56fr); gap:10px; }
-  .sa-assist-settings :is(.sa-assist-recovery,[aria-label="异常处理"]) {
-    grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:3px 8px;
-  }
-  .sa-assist-settings .sa-assist-recovery > small { grid-column:1/-1; }
-  .sa-assist-settings [aria-label="异常处理"] > fieldset:first-child { grid-column:2; }
-  .sa-assist-settings [aria-label="异常处理"] > fieldset:nth-child(2) { grid-row:1; }
+
 }
 
 /* Stay above the native credential, character and confirmation targets. */
@@ -971,7 +960,7 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
    The roster refreshes in place while the game remains operable. */
 .sa-assist .stw-info { z-index:5; }
 .stw-info-tabs { display:flex; gap:1px; padding:3px 1px 0; border-bottom:1px solid #fff; }
-.sa-assist .stw-info .stw-info-tabs button { flex:1; min-width:0; padding-inline:2px; white-space:nowrap; }
+.sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { min-width:0; padding-inline:5px; white-space:nowrap; }
 .stw-info .sa-assist-settings-body { min-height:0; }
 .stw-board-head { text-align:right; padding:1px 4px; }
 .stw-board { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; }
@@ -997,9 +986,101 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-stw-body .stw-phrases select[size] { height:112px; }
 }
 @media (orientation:portrait) {
-  .sa-assist .stw-info .stw-info-tabs button { padding:1px; }
+
   .stw-board fieldset > div { margin-bottom:3px; }
   .stw-find output { flex-basis:100%; }
   .sa-assist .stw-info .stw-find input { min-width:120px; }
   .stw-library { grid-template-columns:minmax(0,1fr); grid-template-rows:30px minmax(0,1fr); }
+}
+
+/* #102 uses one six-way choice or two independent groups of three. */
+.sa-assist .sa-assist-panel .sa-assist-heading .stw-columns-toggle:not(.sa-assist-pet-state) {
+  width:36px; font:12px var(--stw-face); padding:0; white-space:nowrap;
+}
+[data-stw-layout=single] .sa-assist-panel .sa-stw-mode { display:none; }
+[data-stw-layout=single] .sa-assist-panel .sa-assist-heading { flex-wrap:nowrap; gap:2px; }
+@media (orientation:landscape) and (max-height:500px) {
+  [data-stw-layout=single] .sa-assist-panel .sa-assist-heading strong { font-size:0; }
+  [data-stw-layout=single] .sa-assist-panel .sa-assist-heading strong::before { margin:0; }
+}
+.sa-assist .sa-assist-settings :is(fieldset,.sa-assist-page,.stw-conditions,.stw-timed) { min-width:0; }
+.sa-assist-settings [data-stw-page] { align-content:start; grid-template-columns:minmax(0,1fr); }
+.sa-assist-settings [data-stw-page] summary { cursor:pointer; }
+.sa-assist-settings :is(.sa-assist-recovery,[data-stw-page=speech],[data-stw-page=watch]) fieldset {
+  align-content:start; gap:3px; padding:1px 5px 4px;
+}
+.sa-assist-settings .sa-assist-recovery label.sa-assist-check { justify-content:flex-start; gap:2px; }
+.sa-assist-settings .sa-assist-recovery > details { grid-column:1/-1; }
+.sa-assist-settings .sa-assist-recovery .sa-stw-field-tools { grid-column:auto; }
+.stw-conditions { display:grid; align-items:start; gap:3px; }
+.stw-conditions details { order:1; }
+.stw-speech-edit { display:flex; gap:2px; }
+.stw-speech-edit input { width:100%; min-width:0; }
+.stw-speech-edit input:first-child:not(:only-child) { width:32%; }
+.sa-assist-settings [data-stw-page=speech] select { width:100%; }
+.sa-assist-settings [data-stw-page=speech] button { flex:auto; }
+.sa-assist-settings :is([data-stw-page=watch], [data-stw-page=speech], .sa-assist-recovery) {
+  align-items:start; gap:3px;
+}
+.sa-stw-body #sa-assist-script > .sa-assist-picker,
+.stw-tasks .stw-open-tasks { display:none; }
+.stw-tasks .sa-assist-page { min-width:0; overflow-wrap:anywhere; gap:3px; }
+.stw-tasks > .sa-assist-actions { flex:none; max-height:28%; overflow:auto; padding:3px; }
+.stw-tasks .sa-assist-actions [role=status], .stw-tasks .sa-assist-missing li { color:#8c1604; }
+.stw-tasks .sa-assist-picker { min-width:0; }
+.stw-tasks .sa-assist-picker > * { min-width:0; }
+.stw-tasks .sa-assist-catalog-filters { gap:3px; }
+.stw-tasks .sa-assist-catalog-details { white-space:pre-line; }
+.stw-info .sa-assist-settings-body { overflow-wrap:anywhere; }
+.stw-info .sa-assist-settings-body .sa-assist-page { grid-template-columns:minmax(0,1fr); gap:3px; }
+.stw-info .sa-assist-settings-body .sa-assist-page label { min-width:0; }
+.stw-info .sa-assist-settings-body .sa-assist-page label:not(.sa-assist-check) { display:flex; align-items:center; gap:4px; }
+.stw-info .sa-assist-settings-body .sa-assist-page label:not(.sa-assist-check) > * { min-width:0; flex:1; }
+@media (orientation:landscape) and (min-width:631px) {
+  /* #129 426×144, #136 426×143. Keep their chrome and tab line fixed. */
+  .sa-assist .sa-assist-settings:is([data-category=stw],[data-category=recovery],[data-category=hunt],
+      [data-category=watch],[data-category=speech],.stw-info:not([data-tab="游戏知识库"],[data-tab="STW 原版"])) {
+    height:min(272px,var(--assist-dock-height));
+  }
+  .sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows fieldset.sa-stw-tactic:has(.stw-action-target select:enabled) {
+    grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,.66fr);
+  }
+  .stw-sheet .stw-pet-rows .stw-action-target { font-size:0; }
+  .sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows .stw-action-target select:not([size]) { font-size:12px; }
+  .sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows .sa-stw-tactic { align-content:start; }
+  .sa-assist .sa-assist-settings [data-stw-page=stw] > fieldset {
+    width:min(100%,364px); margin-inline:auto; box-sizing:border-box;
+  }
+  .sa-assist-settings .sa-assist-recovery { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .sa-assist-settings .sa-assist-recovery .sa-stw-field-tools { grid-column:span 2; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist-settings .sa-stw-field-tools :is(small,output) { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings .sa-assist-recovery input[type=number] { width:4.6em; }
+  .sa-assist-settings .sa-assist-recovery select { flex:1; }
+  .sa-assist-settings [data-stw-page=watch] { grid-template-columns:minmax(0,305fr) minmax(0,113fr); }
+  .stw-conditions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist-settings [data-stw-page=speech] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist-settings [data-stw-page=speech] select { height:104px; }
+  .sa-assist-settings .stw-catch-options > .sa-stw-grid { grid-template-columns:minmax(0,1fr); gap:2px; }
+  .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:4px; }
+  .stw-info[data-tab="人宠资料"] .stw-profiles-grid { grid-template-columns:minmax(0,80fr) repeat(5,minmax(0,68fr)); }
+  .stw-info[data-tab="道具显示"] .stw-profiles-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .stw-info .stw-profiles-grid { min-height:182px; grid-template-columns:repeat(5,minmax(0,1fr)); }
+  .sa-assist .stw-info .stw-profiles-grid fieldset { padding:0 3px 4px; line-height:1.42; }
+  .stw-info[data-tab="战斗队伍"] .sa-assist-settings-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }
+  .stw-info .stw-board { display:contents; }
+  .stw-info .stw-board-head { grid-area:1/2; }
+  .stw-info .stw-board fieldset:first-child { grid-area:1/1/3; }
+  .stw-info .stw-board fieldset:last-child { grid-area:2/2/4; }
+  .stw-info [data-stw="141-1405"] { grid-area:3/1; }
+  .stw-info .stw-board fieldset > div:nth-child(odd) { padding-left:12px; }
+  .sa-assist .stw-tasks { height:min(440px,var(--assist-dock-height)); }
+  .stw-tasks .sa-assist-page { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stw-tasks .sa-assist-page > * { grid-column:2; }
+  .stw-tasks .sa-assist-page > .sa-assist-picker { grid-column:1; grid-row:1/span 9; align-content:start; }
+}
+@media (orientation:portrait), (max-width:630px) {
+  .sa-assist .stw-info .stw-info-tabs { grid-template-columns:repeat(5,minmax(0,1fr)); }
+  .sa-assist .stw-info .stw-info-tabs:has(> :last-child:nth-child(2)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:0; min-height:28px; }
+  .sa-assist .sa-assist-settings .stw-sheet .stw-pet-rows .sa-stw-tactic { grid-template-columns:1.35fr 1fr; }
 }
