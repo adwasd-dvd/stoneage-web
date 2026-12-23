@@ -427,6 +427,9 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	successor := newAIResident(r.index)
 	successor.circuit = r.circuit
 	successor.disposition = newResidentDisposition(fmt.Sprintf("%s:career:%d", p.key, generation))
+	if w.aiActors.personalAgents {
+		successor.disposition = r.disposition
+	}
 	successor.livelihood = &residentLivelihood{Generation: generation, Started: now}
 	successor.behaviorScore = &residentBehaviorScore{}
 	// The gift pet's grade rises with each reincarnation; the resident picks it
@@ -447,6 +450,11 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	// The work ledger reviews the ended life before the wishes carry over (#615).
 	if ledger, lesson := w.reincarnateResidentWorkLedger(e, successor.disposition, fmt.Sprintf("%s:career:%d", p.key, generation), fresh.ID); ledger != nil {
 		successor.workLedger = ledger
+		if w.aiActors.personalAgents && r.workLedger.Agent != nil && w.residentLedgerMode() == residentLedgerOn {
+			lessons := r.workLedger.Agent.Lessons
+			lessons.LifeReviews++
+			ledger.Agent = &personalMemory{Lessons: lessons}
+		}
 		if lesson != "" {
 			history = appendAIMilestone(history, aiActorMilestone{At: now.Unix(), Kind: "台账", Text: lesson})
 		}
@@ -492,6 +500,7 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	p.char, p.resident, p.history, p.goal = fresh, successor, history, next.Goal
 	p.petCareInitialized = true
 	p.nextStep, p.pacedStep = now.Add(3*time.Second), time.Time{}
+	p.nextPersonal, p.personalWait = time.Time{}, time.Time{}
 	p.nextChat, p.nextPlan, p.modelCalls = time.Time{}, time.Time{}, [3]time.Time{}
 	return true
 }

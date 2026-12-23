@@ -192,6 +192,7 @@ type residentWorkLifeEnd struct {
 }
 
 type residentWorkLedger struct {
+	Agent       *personalMemory     `json:"personalAgent,omitempty"`
 	Wishes      []residentWish      `json:"wishes"`
 	WishChanged time.Time           `json:"wishChanged,omitzero"`
 	Reviewed    time.Time           `json:"reviewed,omitzero"`
@@ -231,6 +232,10 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 	}
 	c := *l
 	c.questProof = residentResumeProof{}
+	if l.Agent != nil {
+		x := *l.Agent
+		c.Agent = &x
+	}
 	c.Wishes = slices.Clone(l.Wishes)
 	c.Entries = slices.Clone(l.Entries)
 	for i := range c.Entries {

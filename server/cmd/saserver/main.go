@@ -359,6 +359,12 @@ func main() {
 					log.Error("居民台账开关无效", "err", err)
 					os.Exit(1)
 				}
+				if os.Getenv("STONEAGE_AI_PERSONAL_AGENT") == "1" {
+					if err := w.EnablePersonalAgents(); err != nil {
+						log.Error("居民 Agent 初始化失败", "error", err)
+						os.Exit(1)
+					}
+				}
 				if os.Getenv("STONEAGE_AI_LEDGER_MODEL") == "on" {
 					w.EnableResidentLedgerModel()
 				}

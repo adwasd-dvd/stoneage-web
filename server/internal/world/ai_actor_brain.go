@@ -216,6 +216,13 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		return false
 	}
 	activityReview := strings.HasPrefix(reason, "任务排查｜")
+	var offer *personalOffer
+	if reason == personalReview && stall.count == 0 {
+		offer = w.offerPersonalPlan(e)
+		if offer == nil || len(offer.observation.Options) < 2 {
+			return false
+		}
+	}
 	var ticket *activityReviewTicket
 	if r := p.resident; activityReview && r != nil {
 		// Interpreter failures share the prefix, but survive script exit and
@@ -339,7 +346,9 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		defer func() { <-brain.decisions }()
 		ctx, usage := WithDialogueTokenUsage(w.aiContext)
 		var d actorDecision
-		if history != nil {
+		if offer != nil {
+			d = askActorModel(WithLedgerChoices(ctx, offer.observation.Options), brain, PersonalInstructions, offer.observation)
+		} else if history != nil {
 			d = askActorModel(ctx, brain, "仅排查已结束的脚本。根据失败现场及本服任务条件，返回 JSON 对象，diagnosis 为一条可核实的中文原因。证据不足请说明，不建议处置宠物或物品。", history)
 		} else {
 			d = w.askAIActor(ctx, brain, instructions, input)
@@ -358,6 +367,13 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				return
 			}
 			p.planning = false
+			if offer != nil {
+				p.personalWait = time.Time{}
+				if w.applyPersonalPlan(offer, d.Goal) && d.Goal != "keep" {
+					w.aiActors.acceptedModelDecisions++
+				}
+				return
+			}
 			if history != nil && (p.resident == nil || history.life != e.char.ID || history.trans != e.char.Trans) {
 				return
 			}
@@ -400,6 +416,9 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				return
 			}
 			if p.resident != nil && w.aiActors.adaptiveTraining {
+				if w.aiActors.personalAgents && stall.count == 0 && w.personalOccupied(e) {
+					return
+				}
 				if ticket != nil && !w.reviewStillCurrent(e, ticket) {
 					return
 				}

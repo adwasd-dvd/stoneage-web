@@ -1428,6 +1428,14 @@ func (w *World) endMember(e *entity, win int) string {
 			w.noteResidentBBSFieldBattle(e, ft.room, res, rawExp, levelBeforeFight, dead, loss.PetDowns)
 		}
 		if w.aiActors.adaptiveTraining {
+			w.reflectPersonalBattle(e, ft.room, res.Result == "win", dead || res.Result == "lose", res.Exp)
+			if stats := w.aiActors.agentMetrics; stats != nil && !pvp && ft.room.npc == nil && ft.room.onEnd == nil {
+				for _, pet := range res.Pets {
+					if pet.Slot == ft.pet {
+						stats.ActivePetXP += pet.Exp
+					}
+				}
+			}
 			w.observeResidentOneXP(e, ft.room.practiceArea, rawExp, res.Result)
 			if trial, area := r.training.abuTrial, ft.room.practiceArea; trial != nil && !trial.onWayHome &&
 				r.training.gateTransport.floor == 0 && area != nil && !pvp && ft.room.npc == nil &&

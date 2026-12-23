@@ -118,7 +118,7 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 
 func (w *World) holdResidentAssistAt(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*residentSharedAssist, assistTaskResult) {
 	r := e.aiActor.resident
-	if r.sharedAssist != nil {
+	if r.sharedAssist != nil || (w.aiActors.personalAgents && r.script != nil) {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
 	}
 	// An identical re-dispatch must not replace the paused cursor or

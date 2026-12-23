@@ -424,6 +424,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
 	ranking := w.rankResidentActions(e, state)
+	w.preferPersonalPractice(e, ranking)
 	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
 		w.residentLedgerPlanReady(e, r.workLedger) {
 		if w.revisitLedgerSupply(e, r.workLedger, ranking[0], state) {
@@ -432,6 +433,10 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 		if i := w.residentLedgerPlanWishBid(e, r.workLedger, r.workLedger.residentLedgerPlanPreferredWish(), ranking, state); i > 0 {
 			promoteResidentLedgerBid(ranking, i)
 		}
+	}
+	if w.aiActors.personalAgents && ordinaryPractice(ranking[0]) && residentLedgerPlanSafe(ranking[0], state) && w.requestPersonalPlan(e) {
+		r.nextIntent = now
+		return true
 	}
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
@@ -1323,6 +1328,9 @@ func (w *World) residentSocialPeer(e *entity) *entity {
 		ally, allyPet := w.residentMeleeSpeeds(other)
 		score := e.aiActor.resident.familiarity(other.aiActor.key) - distance +
 			residentPairAffinity(speed, petSpeed, ally, allyPet)/20
+		if w.aiActors.personalAgents && w.personalOccupied(other) {
+			continue
+		}
 		if peer == nil || score > best || score == best && other.id < peer.id {
 			peer, best = other, score
 		}

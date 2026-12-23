@@ -48,6 +48,9 @@ type aiActorProfile struct {
 	pacedStep          time.Time // Last default deadline, distinct from a wait set by a behavior.
 	goal, tactic       string
 	nextPlan, nextChat time.Time
+
+	nextPersonal, personalWait time.Time
+
 	planning, chatting bool
 	suspended          bool
 	sparring           bool      // temporary summon resident (#495): never saved, ranked or eliminated
@@ -60,6 +63,8 @@ type aiActorProfile struct {
 }
 
 type aiActorRoster struct {
+	agentMetrics                                          *agentMetrics
+	personalAgents                                        bool // opt-in resident agents
 	stallModelDecisions, stallProposals                   uint64
 	stallModelMetered, stallModelInput, stallModelOutput  uint64
 	modelUsage                                            aiModelUsage

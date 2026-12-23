@@ -351,6 +351,10 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 	case cp.riteWalk() && (e.char.HP == 0 || r.defeats != 0 || resume.CasualtyCost != 0 || resume.EntryRebirth != e.char.Trans ||
 		w.residentActivityCoolingAfterDeath(e, w.aiActors.scripts[cp.Program])):
 		return "成人礼途中战损或转生，重新评估", false
+	case w.aiActors.personalAgents && resume.ActivityID == heroWaterStonePlan && resume.EntryRebirth != e.char.Trans:
+		return "角色转生，圣石任务需要重新评估", false
+	case w.aiActors.personalAgents && resume.ActivityID == heroWaterStonePlan && (r.returning || r.prepTrip != nil || r.afterSupply != nil || r.bagBuffer != nil || r.petBuffer != nil):
+		return "", true
 	case r.returning && cp.riteWalk():
 		return "", true
 	case r.returning:

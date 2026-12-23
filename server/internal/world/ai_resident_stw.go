@@ -22,6 +22,9 @@ func (w *World) residentTurnRecovery(e *entity, player *battle.Fighter, safeTrai
 		return w.residentBattleRecovery(e, player)
 	}
 	if cmd := w.residentSTWMedicine(e, player); cmd != nil {
+		if w.aiActors.agentMetrics != nil {
+			w.aiActors.agentMetrics.STWDoses++
+		}
 		return cmd
 	}
 	// No second inventory scan past the STW window. Residents may still
