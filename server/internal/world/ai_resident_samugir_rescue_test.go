@@ -1,0 +1,323 @@
+package world
+
+import (
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+const samugirEntry = "hero-island-entry"
+
+// A synthetic resident with the shell, the accepted rescue and a full party.
+// Do not inject a rejected bid, a cooldown or a successful script outcome.
+func samugirRescueResident(t *testing.T, w *World, full bool) (*entity, *time.Time) {
+	t.Helper()
+	t.Cleanup(func() {
+		if w.Panics() != 0 {
+			t.Error("world panic")
+		}
+	})
+	e, now, _ := ledgerResident(t, w, "on")
+	*now = time.Unix(saEra+3700, 0)
+	w.rnd = rand.New(rand.NewPCG(32, 99))
+	w.EnableResidentPacing()
+	w.Rules.EncounterRate = 0
+	w.aiActors.adaptiveTraining = true
+	w.aiActors.activityScripts = map[string]*activities.Script{samugirEntry: &residentHeroIslandEntryScript, heroIslandRescuePlan: &residentHeroIslandRescueScript}
+	for _, p := range w.aiActors.activityScripts {
+		w.aiActors.scripts[p.ID] = p
+	}
+	r := e.aiActor.resident
+	r.circuit = &samugirCircuit
+	r.ledger.GiftStage = nil
+	r.nextGearSupply = now.Add(time.Hour)
+	e.inv = &inventory{}
+	w.addItem(e.inv, w.newItem(w.game.Items[2414]))
+	for range 4 {
+		w.addItem(e.inv, w.newItem(w.game.Items[1612]))
+	}
+	e.setEventNow(2)
+	e.setEventDone(4)
+	e.setEventNow(63)
+	e.char.Hometown, e.char.Elder = 0, -1
+	e.char.Gold, e.noenemy = 100000, 1
+	growHeroHunter(w, e)
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	escort := w.petAt(e, e.pets.Battle)
+	escort.VariableAI = 10000
+	escort.HP = w.petMaxHP(escort)
+	spare := func() *Pet {
+		p := w.petFromEnemy(w.game.Battle.Enemies[95])
+		p.Owner, p.Level, p.HP = e.char.ID, 1, 20
+		p.TempNo, p.Rare, p.LimitLevel = 95, 0, 0
+		return p
+	}
+	for i, p := range e.pets.Pets {
+		if p == nil {
+			p = spare()
+			if !full {
+				if i == 4 {
+					p.AutoSwap = true
+				} else if i < 3 {
+					p.Rare = 1
+				} else {
+					p.Level = e.char.Level
+				}
+			}
+			e.pets.Pets[i] = p
+		}
+	}
+	for len(e.pets.Pool) < poolLimit(e)-2 || full && poolFree(e) >= 0 {
+		e.pets.Pool = append(e.pets.Pool, spare())
+	}
+	w.placeOnFloor(e, 1000, 70, 48, 0)
+	return e, now
+}
+
+func samugirEntryBid(w *World, e *entity) residentBid {
+	for _, b := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+		if b.Quest == samugirEntry {
+			return b
+		}
+	}
+	return residentBid{}
+}
+
+func TestSamugirRescueReselection(t *testing.T) {
+	for _, mode := range []string{"double-full", "protected"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now := samugirRescueResident(t, w, mode == "double-full")
+				if poolFree(e) >= 0 && w.residentRewardStorageSlot(e) >= 0 {
+					t.Error("unsafe fixture")
+					return
+				}
+				before := samugirEntryBid(w, e)
+				if before.Goal != "quest" {
+					t.Errorf("first discovery unavailable: %+v", before)
+					return
+				}
+				bag, party, gold := *e.inv, e.pets.Pets, e.char.Gold
+				if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
+					t.Errorf("first gate failed floor=%d", e.floor)
+					return
+				}
+				*now = now.Add(50 * time.Second)
+				w.returnResidentForTraining(e)
+				if e.floor != 1006 {
+					t.Errorf("recall failed floor=%d", e.floor)
+					return
+				}
+				*now = now.Add(20 * time.Second)
+				for _, floor := range []int{1006, 1000} {
+					if floor == 1000 {
+						w.placeOnFloor(e, floor, 70, 48, 0)
+					}
+					if b := samugirEntryBid(w, e); b.Goal != "" {
+						t.Errorf("repeat ranked at %d: %.3f", floor, b.Rate)
+					}
+				}
+				if w.runResidentScoredAction(e, before) || e.floor != 1000 || e.aiActor.resident.script != nil {
+					t.Error("stale selection crossed the gate")
+				}
+				if *e.inv != bag || e.pets.Pets != party || e.char.Gold != gold || !e.eventNow(63) {
+					t.Error("changed protected assets or task")
+					return
+				}
+			})
+		})
+	}
+}
+
+// Restore capacity through the native clerk after the only spare stops
+// being reserved for auto-switch. No changes to the world clock or scores
+// after departure. A strong control keeps the summit fight deterministic.
+func TestSamugirRescueRestored(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now := samugirRescueResident(t, w, false)
+		r := e.aiActor.resident
+		w.residentPace.hostLimit = ResidentMaxIdleSpeed
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 950, 500, 400
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		original, bag, roster := e.char.Gold, *e.inv, e.pets.Pets
+		if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
+			t.Error("first gate")
+			return
+		}
+		*now = now.Add(time.Minute)
+		w.returnResidentForTraining(e)
+		if e.floor != 1006 || samugirEntryBid(w, e).Goal != "" {
+			t.Error("missing repeat guard")
+			return
+		}
+		e.pets.Pets[4].AutoSwap = false
+		if w.residentRewardStorageSlot(e) != 4 {
+			t.Error("no safe deposit after release")
+			return
+		}
+		clerk := w.residentPetStorageClerk(e)
+		if clerk == nil {
+			t.Error("missing pet clerk")
+			return
+		}
+		at := residentCounter(clerk)
+		w.placeOnFloor(e, r.circuit.petShopFloor, at.x, at.y, 0)
+		fee := petPoolCost(e)
+		if stored, reason := w.residentPetPoolStep(e, 4); !stored || e.pets.freeCount() != 1 || !slices.Contains(e.pets.Pool, roster[4]) || e.char.Gold != original-fee {
+			t.Errorf("native deposit: %s", reason)
+			return
+		}
+		w.placeOnFloor(e, 1006, 15, 22, 0)
+		if samugirEntryBid(w, e).Goal != "quest" {
+			t.Error("reselection did not recover")
+			return
+		}
+		if w.residentIdleSpeed(*now) != ResidentMaxIdleSpeed {
+			t.Error("missing accelerated schedule")
+			return
+		}
+		start := *now
+		entries, climbs, guards := 0, 0, 0
+		for now.Sub(start) < 3*time.Minute && !e.eventDone(63) {
+			*now = now.Add(residentPulse)
+			floor := e.floor
+			w.stepAIActors(*now, true, true, false)
+			if floor == 1000 && e.floor == 500 {
+				entries++
+			}
+			if floor == 500 && e.floor == 5501 {
+				climbs++
+			}
+			if floor == 5510 && e.floor == 5511 {
+				guards++
+			}
+			if e.char.Gold < w.residentProtectedGold(e) {
+				t.Error("spent reserve")
+				return
+			}
+		}
+		t.Logf("speed=%d elapsed=%s entries=%d climbs=%d guards=%d delivered=%v floor=%d goal=%s goldDelta=%d", ResidentMaxIdleSpeed, now.Sub(start), entries, climbs, guards, e.eventDone(63), e.floor, e.aiActor.goal, e.char.Gold-original)
+		if entries != 1 || climbs != 1 || guards != 1 || !e.eventDone(63) || e.pets.Pets[4] == nil || e.pets.Pets[4].EnemyID != 352 {
+			t.Error("did not reach the original reward exactly once")
+		}
+		for i, p := range roster[:4] {
+			if e.pets.Pets[i] != p {
+				t.Error("lost protected pet")
+			}
+		}
+		if !slices.Contains(e.pets.Pool, roster[4]) || e.char.Gold != original-fee || *e.inv != bag {
+			t.Error("unexpected fee, consumption or asset change")
+		}
+	})
+}
+
+func TestSamugirRescueIndependentTrip(t *testing.T) {
+	for _, scenario := range []string{"battle-xp", "pet-xp", "training", "expired-training", "danger", "other-task", "cancelled", "expired", "native-gate"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now := samugirRescueResident(t, w, false)
+				r := e.aiActor.resident
+				gold, bag, pets := e.char.Gold, *e.inv, e.pets.Pets
+				if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
+					t.Error("first crossing failed")
+					return
+				}
+				x, y := e.x, e.y
+				*now = now.Add(time.Minute)
+				switch scenario {
+				case "battle-xp":
+					r.lastXPAt, r.lastBattleXP = *now, 150
+				case "pet-xp":
+					w.petAt(e, e.pets.Battle).Exp++
+				}
+				w.returnResidentForTraining(e)
+				if e.floor != 1006 {
+					t.Error("missing training recall")
+					return
+				}
+				*now = now.Add(time.Minute)
+				w.placeOnFloor(e, 1000, 70, 48, 0)
+				want := true
+				switch scenario {
+				case "training", "expired-training", "danger":
+					s := residentTrainingSample{Floor: 500, Level: e.char.Level, MeasuredAt: *now, Until: now.Add(time.Hour),
+						Spot: &residentPracticeSpot{X: x, Y: y, PartySize: 1, XPPerMinute: 500},
+						Base: &residentPracticeBase{Score: 3, Pace: w.residentIdleSpeed(*now)}}
+					if scenario == "expired-training" {
+						s.Until = *now
+						want = false
+					}
+					if scenario == "danger" {
+						s.Avoid = true
+						want = false
+					}
+					r.training.known = map[int]residentTrainingSample{1: s}
+				case "other-task":
+					e.clearEventNow(63)
+					e.setEventDone(63)
+					e.setEventNow(64)
+				case "cancelled":
+					e.clearEventNow(63)
+				case "expired":
+					*now = now.Add(residentScriptFailMemory)
+				case "native-gate":
+					want = false
+				}
+				if got := samugirEntryBid(w, e).Goal == "quest"; got != want {
+					t.Errorf("ranked=%v want=%v", got, want)
+				}
+				// An independent route can use the native gate even when the
+				// standalone rescue entry was filtered out of the ranking.
+				if want || scenario == "native-gate" {
+					if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
+						t.Error("independent crossing rejected")
+					}
+				}
+				if e.char.Gold != gold || *e.inv != bag || e.pets.Pets != pets {
+					t.Error("unexpected cost or asset change")
+				}
+			})
+		})
+	}
+}
+
+// Run ordinary decisions beyond the observed 20–21 second reselection.
+// Count actual landings, even if the script immediately yields to training.
+func TestSamugirRescueAccelerated(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now := samugirRescueResident(t, w, false)
+		w.residentPace.hostLimit = ResidentMaxIdleSpeed
+		gold, party := e.char.Gold, e.pets.Pets
+		if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
+			t.Error("missing first landing")
+			return
+		}
+		*now = now.Add(time.Minute)
+		w.returnResidentForTraining(e)
+		if e.floor != 1006 || w.residentIdleSpeed(*now) != ResidentMaxIdleSpeed {
+			t.Error("missing accelerated recall")
+			return
+		}
+		before := w.residentPace.actions
+		repeats := 0
+		for end := now.Add(45 * time.Second); now.Before(end); {
+			*now = now.Add(residentPulse)
+			floor := e.floor
+			w.stepAIActors(*now, true, true, false)
+			if floor == 1000 && e.floor == 500 {
+				repeats++
+			}
+		}
+		t.Logf("speed=%d actions=%d repeat crossings=%d goldDelta=%d", ResidentMaxIdleSpeed, w.residentPace.actions-before, repeats, e.char.Gold-gold)
+		if w.residentPace.actions == before || repeats != 0 || e.pets.Pets != party || !e.eventNow(63) || !w.hasItem(e, 2414) || e.char.Gold != gold {
+			t.Error("repeated entry, inactive control or changed protected resources")
+		}
+	})
+}

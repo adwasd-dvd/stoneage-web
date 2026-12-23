@@ -1862,7 +1862,11 @@ func (w *World) returnResidentForTraining(e *entity) {
 			e.aiActor.goal = r.training.lastAdvice
 			return
 		}
+		island := e.floor == 500
 		w.resetResidentAtRecordPoint(e, "外地没有可就近练级的区域，返回记录点重新出发")
+		if island && e.floor != 500 {
+			w.noteSamugirRecall(e)
+		}
 	}
 }
 

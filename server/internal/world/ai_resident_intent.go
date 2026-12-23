@@ -548,6 +548,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			if plan.ID == "genou-cave" && now.Before(r.nativeRouteFees[genouDeathHoldKey]) {
 				continue
 			}
+			if plan.ID == "hero-island-entry" && w.deferSamugirRescue(e) {
+				continue
+			}
 			if !residentCanRunActivityWithParty(e, plan.ID) || w.residentQuestFinished(e, plan) ||
 				w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
 				continue
