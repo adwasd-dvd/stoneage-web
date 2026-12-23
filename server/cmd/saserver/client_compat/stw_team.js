@@ -257,12 +257,13 @@ export function stwTeamTick(a, now) {
   return sent;
 }
 
-export function renderStwTeam(page, a) {
+export function renderStwTeam(page, a, tab = "") {
   page.replaceChildren();
   const s = stwTeamSession(a), root = element("div", "", page, { class: "sa-assist-page" });
   const self = a.host.state?.()?.field?.self;
   const current = () => a.teamSession === s && s.key === a.key && !!a.key &&
-    self === a.host.state?.()?.field?.self && a.settings?.open && !page.hidden && page.contains(root);
+    self === a.host.state?.()?.field?.self && !page.hidden && page.contains(root) &&
+    (tab ? a.info?.body === page && a.infoTab === tab : a.settings?.open);
   const note = element("output", s.note || "自动操作默认关闭，每次只授权一项。", root, { role: "status" });
   const tell = text => stwTeamNote(s, text);
   const button = (parent, title, fn) => {
@@ -363,15 +364,18 @@ export function renderStwTeam(page, a) {
     cardList = (a.host.teamCards?.() || []).filter(x => stwTeamCard(a, x));
     petList = (d.pets?.pets || []).filter(pet => stwTeamPet(pet, d.pets));
     items = (d.inventory?.items || []).filter(stwTeamItem);
+    if (tab === "自动寄气") items = items.filter(i => stwTeamSupply[0][2](i));
     choices(cards, "请选择在线名片", cardList, c => c.name + " Lv." + c.level);
     choices(courier, "普通信件", petList, p => (p.slot + 1) + " · " + (p.freeName || p.name));
     choices(attachment, "无附件", items, i => (i.slot - 8) + " · " + i.name + " ×" + (i.pile || 1));
   }
   refresh();
-  element("small", "寄送物资须选择休息宠和一格可寄物品，整格寄出。单封寄送需要确认，批量寄送请在下方选择。", mail);
+  element("small", tab === "一般邮件" ? "普通信件不带附件。选择名片，预览后寄送。" :
+    tab === "自动寄气" ? "只列可寄气瓶。选择休息宠和收件人，核对勾选的整格物品后再开始。" :
+    "寄送物资须选择休息宠和一格可寄物品，整格寄出。单封寄送需要确认，批量寄送请在下方选择。", mail);
   const send = row(mail);
   button(send, "刷新名片和背包", () => { edit(); refresh(); updateSlots(); });
-  button(send, "预览并寄送", () => {
+  if (tab !== "自动寄气") button(send, "预览并寄送", () => {
     if (s.permit) return tell("已有授权，请先取消。");
     const card = cardList[cards.value], pet = petList[courier.value], item = items[attachment.value];
     const text = body.value.trim();
@@ -454,6 +458,7 @@ export function renderStwTeam(page, a) {
     return rows;
   };
   listReplies();
+  if (s.templates?.includes(s.defaultReply)) pick.value = String(s.templates.indexOf(s.defaultReply));
   templates.oninput = () => { if (current()) listReplies(); };
   button(replies, "下一封普通信回复一次", () => {
     const card = cardList[cards.value], index = pick.value, rows = listReplies(), text = rows[index];
@@ -485,6 +490,33 @@ export function renderStwTeam(page, a) {
   const record = stwBox(chat, "本次登录显示最近 20 条", s.record, "team-chat");
   const filter = stwSelect(chat, "显示来源", "", [["", "全部"], ...["系统", "自己", "队友", "其他"].map(v => [v, v])], "team-filter");
   const log = element("div", "", chat, { class: "sa-assist-page" });
+  // #136 and #129 share the same card checks, one-shot permit and receipts.
+  if (tab) {
+    team.remove();
+    if (tab === "聊天专页") {
+      mail.remove();
+      parcel.remove();
+    } else {
+      chat.remove();
+      if (tab === "一般邮件") {
+        courier.parentElement.remove();
+        attachment.parentElement.remove();
+        parcel.remove();
+      } else {
+        replies.remove();
+        auto.remove();
+        trigger.parentElement.remove();
+        supply.parentElement.remove();
+        if (tab === "自动寄气") {
+          parcel.firstElementChild.textContent = "自动寄气 · 本次登录";
+          mode.value = "1";
+          mode.disabled = true;
+          updateSlots();
+          attachment.parentElement.remove();
+        }
+      }
+    }
+  }
   s.view = { page, root, note, roster, log, filter, control };
   record.onchange = () => {
     if (!current()) return;

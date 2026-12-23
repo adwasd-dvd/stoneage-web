@@ -20,7 +20,8 @@ function stwPhrasePicker(assist, parent, insert) {
   });
   element("option","沿用游戏",color,{value:""});
   ["白","水蓝","紫","蓝","黄","绿","红","灰","深蓝","深绿"].forEach((name,i) => element("option",name,color,{value:i}));
-  const current = () => select.value ? assist.stwPlaces?.phrases[Number(select.value)] : null;
+  let phrases = [];
+  const current = () => select.value ? phrases[Number(select.value)] : null;
   select.onchange = () => {
     preview.textContent = current()?.[1] || "";
     add.disabled = !preview.textContent;
@@ -30,8 +31,10 @@ function stwPhrasePicker(assist, parent, insert) {
     select.replaceChildren();
     const query = search.value.trim().toLowerCase();
     const groups = new Map();
-    for (const [i,[name, text]] of (assist.stwPlaces?.phrases ?? []).entries()) {
-      const category = name.match(/^(jot[ab]|sot[cd])/i)?.[1].toUpperCase() || "任务口令";
+    const original = assist.stwPlaces?.phrases ?? [];
+    phrases = original.concat(assist.teamSession?.phrases ?? []);
+    for (const [i,[name, text]] of phrases.entries()) {
+      const category = i >= original.length ? "我的短语" : name.match(/^(jot[ab]|sot[cd])/i)?.[1].toUpperCase() || "任务口令";
       if (!(name + " " + text + " " + category).toLowerCase().includes(query)) continue;
       if (!groups.has(category)) groups.set(category,element("optgroup","",select,{label:category}));
       element("option",name + " · " + text,groups.get(category),{value:i});
@@ -123,6 +126,62 @@ function stwBoardView(body) {
   };
 }
 
+// #153 stores text only. Editing a template never sends or arms a reply.
+function renderStwSpeech(page, a) {
+  page.replaceChildren();
+  const session = stwTeamSession(a);
+  const active = () => a.teamSession === session && session.key === a.key &&
+    a.settings.open && !page.hidden;
+  for (const reply of [false,true]) {
+    const group = stwGroup(page, reply ? "自动回信设定" : "说话设定");
+    const list = element("select","",group,{size:7,"aria-label":reply ? "回信列表" : "自定短语"});
+    const entries = reply ? (session.templates ??= []) : (session.phrases ??= []);
+    const inputs = element("div","",group,{class:"stw-speech-edit"});
+    const title = !reply && element("input","",inputs,{placeholder:"标题",maxlength:16,"aria-label":"短语标题"});
+    const text = element("input","",inputs,{placeholder:"正文",maxlength:reply?70:120,"aria-label":reply?"回信正文":"短语正文"});
+    const buttons = element("div","",group,{class:"sa-assist-checks"});
+    const note = element("output","",group,{role:"status"});
+    list.onchange = () => {
+      const row = entries[list.selectedIndex];
+      if (title) title.value = row?.[0] ?? "";
+      text.value = (reply ? row : row?.[1]) ?? "";
+    };
+    const refresh = index => {
+      list.replaceChildren();
+      entries.forEach((v,i) => element("option",reply ? v : v.join("　"),list,{value:i}));
+      list.selectedIndex = Math.min(index, entries.length-1);
+      list.onchange();
+      note.textContent = reply ? "预设回信值　" + (session.defaultReply || "未设置") : "本次登录可在「说话」选用";
+    };
+    for (const command of ["新增","修改","删除",...(reply?["设为默认"]:[])]) {
+      element("button",command,buttons,{type:"button"}).onclick = () => {
+        if (!active() || !page.contains(group)) return;
+        const i = list.selectedIndex, old = entries[i], value = text.value.trim();
+        if (command !== "新增" && !old) { note.textContent = "请先选择一条"; return; }
+        if (command === "设为默认") session.defaultReply = old;
+        else if (command === "删除") {
+          if (reply && session.defaultReply === old) session.defaultReply = "";
+          entries.splice(i,1);
+        } else {
+          if (!value || (reply && (!stwTeamText(value) || value === "约见")) || (title && !title.value.trim())) {
+            note.textContent = "请填写有效的文字"; return;
+          }
+          const add = command === "新增";
+          if (add && entries.length >= (reply ? 10 : 40)) { note.textContent = "列表已满"; return; }
+          if (!add && reply && session.defaultReply === old) session.defaultReply = value;
+          entries[add ? entries.length : i] = reply ? value : [title.value.trim(),value];
+        }
+        refresh(command === "新增" ? entries.length-1 : i);
+        if (!reply) a.phrasePicker.refresh();
+      };
+    }
+    refresh(0);
+    if (reply) element("button","选择收件人及授权",group,{type:"button"}).onclick = () => {
+      if (active()) a.selectSettingsPage("team");
+    };
+  }
+}
+
 function stwProfile(body,tab) {
   const list = element("div","",body,{class:"stw-profiles-grid"});
   const lines = [];
@@ -142,7 +201,7 @@ function stwProfile(body,tab) {
     ...[["攻","atk"],["防","def"],["敏","agi"],["忠","loyalty"],["经验","exp"]].map(([name,k])=>u[k]!=null && name+" "+u[k]),
   ].filter(Boolean).join("\n");
   return ({status,pets,party,inventory}) => {
-    if (tab === "装备道具") {
+    if (tab === "道具显示") {
       const items = inventory?.items ?? [];
       const groups = [[],[],[],[]];
       for (const it of items) {
@@ -159,11 +218,20 @@ function stwProfile(body,tab) {
       for (let i=0;i<5;i++) card(i,"队员 "+(i+1),[describe(members[i]),members[i]?.battlePet?.name,members[i]?.mount?.name].filter(Boolean).join("\n"));
       return;
     }
+    if (tab === "宠物功能") {
+      for (let i=0;i<5;i++) {
+        const pet = pets?.pets?.find(p=>(p.slot??0)===i);
+        const g = pet && stwCareGrowth(pet);
+        card(i,"宠物" + "一二三四五"[i], pet ? [describe(pet), "预计成长 " + (g.estimate?.toFixed(2) ?? "—"),
+          "实际成长 " + (g.real?.toFixed(2) ?? "—")].join("\n") : "空位");
+      }
+      return;
+    }
     card(0,"人物",describe(status));
     for (let i=0;i<5;i++) {
       const pet = pets?.pets?.find(p=>(p.slot??0)===i);
       const flags = pet ? [pets.battle===i && "战",pets.ride===i && "骑"].filter(Boolean).join("") : "";
-      card(i+1,"宠物 "+(i+1)+" "+flags,describe(pet));
+      card(i+1,"宠物"+"一二三四五"[i]+" "+flags,describe(pet));
     }
   };
 }
@@ -171,17 +239,21 @@ function stwProfile(body,tab) {
 // Modeless so the player can still operate the game. Never submit a task
 // or change either of the selected main panes simply by opening a reference.
 function stwInfoWindow(a,library,initial) {
-  if (!a.powered || !a.key) return;
+  if (!a.powered || !a.key || a.tasks || a.settings?.open) return;
   a.info?.close();
   const name = library ? "情报显示" : "资料显示";
   const win = element("dialog","",a.hud,{class:"sa-assist-settings stw-info","aria-label":name});
   const heading = element("div","",win,{class:"sa-assist-heading"});
   element("strong",name,heading);
   const close = element("button","×",heading,{type:"button","aria-label":"关闭"});
-  const tabs = element("nav","",win,{class:"stw-info-tabs"});
+  const tabs = element("nav","",win,{class:"sa-assist-tabs stw-info-tabs"});
   const body = element("div","",win,{class:"sa-assist-settings-body"});
-  const info = a.info = { close() {
+  const detach = () => {
+    if (a.teamSession?.view?.page === body) a.teamSession.view = null;
+  };
+  const info = a.info = { body, close() {
     if (a.info !== info) return;
+    detach();
     info.stop?.();
     a.info = null;
     win.close();
@@ -194,17 +266,44 @@ function stwInfoWindow(a,library,initial) {
     if (e.key === "Escape" && !e.isComposing) info.close();
   };
   const details = () => a.host.details?.() ?? {};
-  const pages = library ? ["游戏知识库","STW 原版"] : ["人物与宠物","装备道具","战斗提示","组队队员"];
+  const pages = library ? ["游戏知识库","STW 原版"] : ["人宠资料","道具显示","战斗队伍","组队队员","一般邮件",
+    "聊天专页","宠物邮件","自动寄气","宠物功能","说明"];
   const select = tab => {
+    if (a.info !== info || (!library && tab === win.dataset.tab)) return;
+    detach();
+    win.dataset.tab = tab;
+    info.sync = null;
     body.replaceChildren();
     body.scrollTop = 0;
     for (const button of tabs.children) button.setAttribute("aria-pressed",String(button.textContent===tab));
     if (library) {
-      info.sync = null;
       stwLibrary(body,tab,a);
     } else {
       a.infoTab = tab;
-      info.sync = tab === "战斗提示" ? stwBoardView(body) : stwProfile(body,tab);
+      if (["一般邮件","聊天专页","宠物邮件","自动寄气"].includes(tab)) {
+        renderStwTeam(body,a,tab);
+        return;
+      }
+      const more = (label,id) => {
+        element("button",label,body,{type:"button"}).onclick = () => {
+          if (a.info !== info) return;
+          a.settingsPage = id;
+          a.openSettings();
+        };
+      };
+      if (tab === "说明") {
+        for (const [name,text] of [
+          ["显示模式","F3 或标题栏切换单栏与双栏。单栏回到主控，双栏显示地图和主控。"],
+          ["战斗队伍","战斗提示显示本机本回合选择。命中、伤害、治疗与结算请看战况。"],
+          ["任务设置","选择现成任务或带路，检查前置条件和费用后再启动。"],
+          ["邮件","说话设置仅编辑模板。寄送和回信仍需选择在线名片并授权。"],
+        ]) element("div",text,stwGroup(body,name));
+        return;
+      }
+      info.sync = tab === "战斗队伍" ? stwBoardView(body) : stwProfile(body,tab);
+      if (tab === "组队队员") more("队伍名单","team");
+      if (tab === "人宠资料") more("自动加点","points");
+      if (tab === "宠物功能" || tab === "道具显示") more("背包宠物","care");
       info.sync(details());
     }
   };
@@ -250,8 +349,8 @@ function stwLibrary(body,tab,a) {
     locate.onclick = () => {
       if (owner !== a.info || !bar.isConnected || !row?.script || !a.catalog?.some(c=>c.id===row.script && !referenceOnly(c))) return;
       owner.close();
-      a.selectPage("script");
-      if (a.selectCatalogScript(row.script)) a.catalogSelect.focus();
+      a.openTasks();
+      if (a.tasks && a.selectCatalogScript(row.script)) a.catalogSelect.focus();
     };
   };
   const render = () => {

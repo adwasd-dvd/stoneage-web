@@ -254,7 +254,8 @@ function renderStwWatch(page, a) {
     stwWatchTick(a, performance.now(), true);
     if (!cfg.enabled) stwWatchDisplay(a, "");
   };
-  const box = stwGroup(page, "异常处理 · #135");
+  const conditions = element("div", "", page, {class:"stw-conditions"});
+  const box = stwGroup(page, "条件满足时处理");
   const toggle = (parent, id, title) => {
     const el = stwBox(parent, title, cfg[id], "watch-" + id);
     el.onchange = () => change(id, el.checked);
@@ -275,9 +276,13 @@ function renderStwWatch(page, a) {
   a.stwWatchView = element("output", "", box, { role: "status", class: "sa-stw-location" });
   element("small", "数值 0 或空白表示关闭。只检查现有资料，战斗照常结算。仅恢复由这里暂停的练级。脚本、抓宠和原生遇敌需手动继续。超时后请先取消对应条件。", box);
   for (const [title, rows, note] of stwWatchGroups) {
-    const section = stwGroup(page, title);
+    const section = stwGroup(conditions, title);
     section.classList.add("sa-stw-watch");
-    if (note) element("small", note, section);
+    if (note) {
+      const help = element("details", "", section);
+      element("summary", "条件说明", help);
+      element("small", note, help);
+    }
     for (const [id, label, type] of rows) {
       if (typeof type === "number") number(section, id, label, type);
       else if (!type) toggle(section, id, label);

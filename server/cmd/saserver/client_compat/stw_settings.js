@@ -131,8 +131,6 @@ function stwPickerSwitch(input, caption, off, id, target) {
   sync();
   input.addEventListener("change", sync);
   target?.addEventListener("change", sync);
-  const cancel = input.closest("[data-action]")?.querySelector('[data-stw="151-2"]');
-  cancel?.addEventListener("click", sync);
   check.onchange = () => {
     if (check.checked && last == null) {
       sync();
@@ -300,6 +298,24 @@ function stwSummary(t) {
     t.team.some(m => m.player || m.pet) && "队友"].filter(Boolean).join("、") || "未选对象";
 }
 
+function stwTimedSettings(root, assist, current) {
+  const timed = stwGroup(root, "定时道具 · 仅本次登录");
+  const session = assist.timedItems ??= { exp: {}, water: {} };
+  for (const [name, label, code] of [
+    ["exp", "智慧之果或聪明的豆子（自己）", "131-1432"],
+    ["water", "鱼鳃草、氧气草或水肺草（仅水下单件）", "131-1515"],
+  ]) {
+    const box = stwBox(timed, label, session[name].enabled, code);
+    box.onchange = () => {
+      if (current() && !root.hidden && session === assist.timedItems) session[name].enabled = box.checked;
+    };
+  }
+  const help = element("details", "", timed);
+  element("summary", "道具次序与限制", help);
+  element("small", "野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", help);
+  assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
+}
+
 export function renderStwSettings(page, assist) {
   page.replaceChildren();
   const root = element("div", "", page, { class: "sa-assist-page" });
@@ -330,10 +346,10 @@ export function renderStwSettings(page, assist) {
       input.value = String((rules[name] ?? 0) / units);
     };
   };
-  element("small", "战内只查背包前 15 格。行动与目标修改后点确定，补给和条件即时保存。", root);
+  element("small", "战内只查背包前 15 格。行动、目标和补给条件即时保存。", root);
 
   // #130: keep first and regular actions beside their target selectors.
-  // Reuse the original editors, including the confirmation and validation.
+  // Reuse the original editors, including live target validation.
   if (assist.renderTactics && assist.tactics) {
     const actions = element("div", "", root, {class:"sa-stw-actions-pair"});
     for (const pet of [false, true]) {
@@ -341,19 +357,7 @@ export function renderStwSettings(page, assist) {
       assist.renderTactics(pet, col);
     }
   }
-  const timed = stwGroup(root, "定时道具 · 仅本次登录");
-  const session = assist.timedItems ??= { exp: {}, water: {} };
-  for (const [name, label, code] of [
-    ["exp", "智慧之果或聪明的豆子（自己）", "131-1432"],
-    ["water", "鱼鳃草、氧气草或水肺草（仅水下单件）", "131-1515"],
-  ]) {
-    const box = stwBox(timed, label, session[name].enabled, code);
-    box.onchange = () => {
-      if (current() && !root.hidden && session === assist.timedItems) session[name].enabled = box.checked;
-    };
-  }
-  element("small", "野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", timed);
-  assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
+  if (assist.settingsPage !== "stw") stwTimedSettings(root, assist, current);
 
   const gate = stwGroup(root, "出招条件");
   const counts = Array.from({ length: 21 }, (_, n) =>
@@ -609,7 +613,9 @@ function stwHuntSettings(root, assist, current) {
     input.setAttribute("data-stw", "133-" + k);
   }
   const stopFull = stwBox(filter, "满宠停止遇敌", saved?.stopFull ?? true, "133-stop");
-  element("small", "0 不限制。耐力看最大值，刚好达标就留。只筛本人自动抓到的名单一级宠，缺数据保留。先应用名单，再单独开启放宠。", filter);
+  const limitsHelp = element("details", "", filter);
+  element("summary", "筛选条件", limitsHelp);
+  element("small", "0 不限制。耐力看最大值，刚好达标就留。只筛本人自动抓到的名单一级宠，缺数据保留。先应用名单，再单独开启放宠。", limitsHelp);
   const buttons = element("div", "", right, { class: "stw-hunt-buttons" });
   const apply = element("button", "应用抓宠名单", buttons, { type: "button", "data-stw": "189-1016" });
   const stop = element("button", "停用名单", buttons, { type: "button" });

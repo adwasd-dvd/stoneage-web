@@ -5987,7 +5987,7 @@ test("STW catalog keeps task and guide entries without exposing or overwriting t
   assert.deepEqual(runs[0].slice(1), ["route", rows[1].steps.join("\n"), "walk"]);
 });
 
-test("STW confirms one action at a time, rejects stale skills and resolves both rounds on either side", t => {
+test("STW #130 immediately saves one action at a time, rejects stale skills and resolves both rounds on either side", t => {
   const { assist: a } = journeyPanel(t);
   const auto = { kind: "auto", name: "", target: "auto", label: "智能判断" };
   const spell = { kind: "magic", name: "守护", target: "self", label: "守护" };
@@ -6007,36 +6007,40 @@ test("STW confirms one action at a time, rejects stale skills and resolves both 
   const controls = (id, key) => {
     const page = a.settingsPages.get(id).section;
     const group = page.children.find(n => n["data-action"] === key);
-    const [, action, target, note, buttons] = group.children;
-    const [apply, cancel] = buttons.children;
-    return { action: action.children[0], target: target.children[0], note, apply, cancel };
+    const [, action, target, note] = group.children;
+    assert.equal(group.children.length, 4, "no inline #151 buttons");
+    return { action: action.children[0], target: target.children[0], note };
   };
-  function draft(id, key, value) {
-    const row = controls(id, key);
-    row.action.value = "1";
-    row.action.onchange();
-    row.target.value = value;
-    row.target.onchange();
-    return row;
-  }
+  const change = (input,value) => {
+    input.value = value;
+    input.onchange();
+  };
   a.selectSettingsPage("player");
-  draft("player", "first", "pet").cancel.onclick();
-  assert.equal(writes, 0);
-  assert.equal(controls("player", "first").action.value, "0");
-  const later = draft("player", "then", "self");
-  draft("player", "first", "pet").apply.onclick();
-  assert.equal(saved.then.kind, "auto");
-  later.apply.onclick();
+  const first = controls("player","first");
+  assert.equal(writes,0);
+  change(first.action,"1");
+  assert.deepEqual(saved.first,{kind:"magic", name:spell.name, target:"self"});
+  assert.equal(saved.then.kind,"auto");
+  change(first.target,"pet");
+  assert.equal(saved.first.target,"pet");
+  change(controls("player","then").action,"1");
+  assert.equal(writes,3);
   a.selectSettingsPage("pet");
-  const stale = draft("pet", "petFirst", "owner");
+  change(first.target,"self");
+  assert.equal(saved.first.target,"pet","hidden page cannot write");
+  const stale = controls("pet","petFirst");
   available = false;
-  stale.apply.onclick();
-  assert.equal(writes, 2);
+  change(stale.action,"1");
+  assert.equal(writes,3);
+  assert.match(stale.note.textContent,/未保存/);
+  assert.equal(stale.action.value,"0");
   available = true;
   a.selectSettingsPage("pet");
-  draft("pet", "petFirst", "owner").apply.onclick();
-  draft("pet", "petThen", "self").apply.onclick();
-  assert.equal(writes, 4);
+  change(controls("pet","petFirst").action,"1");
+  const regular = controls("pet","petThen");
+  change(regular.action,"1");
+  change(regular.target,"self");
+  assert.equal(writes,6);
   a.tactics = a.host.loadTactics();
   a.selectSettingsPage("player");
   assert.equal(controls("player", "first").target.value, "pet");
@@ -6052,10 +6056,10 @@ test("STW confirms one action at a time, rejects stale skills and resolves both 
       assert.deepEqual(cmd.pet, [4, first ? me : me + 5]);
     }
   }
-  const old = draft("player", "first", "self");
+  const old = controls("player", "first");
   a.character("另一人物");
-  old.apply.onclick();
-  assert.equal(writes, 4);
+  change(old.target,"self");
+  assert.equal(writes,6);
 });
 
 test("legacy fallback notices report skipped actions without delaying settlement", t => {
@@ -6189,6 +6193,65 @@ test("STW #102 changes from two selected tabs to the active tab on a single pane
   assert.deepEqual(selected(),["talk"]);
   query.matches=false;query.update();
   assert.deepEqual(selected(),["talk","general"]);
+});
+
+test("STW task dialog reuses the catalog, cancels a pending check and restores both panes", t => {
+  const {assist:a,commands,prompts} = journeyPanel(t);
+  const create = document.createElement;
+  document.createElement = tag => {
+    const n = create(tag);
+    if (tag === "dialog") {
+      n.showModal = () => { n.open = true; };
+      n.close = () => { n.open = false; };
+      n.remove = () => { n.parentNode.children = n.parentNode.children.filter(x => x !== n); };
+    }
+    return n;
+  };
+  a.togglePanel(true);
+  a.selectPage("talk");
+  a.selectPage("general");
+  const picker = a.catalogPicker;
+  a.openTasks();
+  const dialog = a.tasks;
+  assert.ok(dialog.open);
+  a.openTasks();
+  assert.equal(a.tasks,dialog);
+  assert.equal(a.routeFields.parentNode.parentNode,dialog);
+  assert.equal(a.panelActions.parentNode,dialog);
+  a.catalogSearch.value = "带路";
+  a.beginPreparation("quest:test","检查中");
+  const form = a.routeFields.parentNode;
+  form.onsubmit({preventDefault(){}});
+  a.closeTasks();
+  assert.equal(a.checkingTarget,null);
+  assert.equal(dialog.open,false);
+  assert.deepEqual([a.leftPage,a.rightPage,a.page],["talk","general","general"]);
+  assert.equal(a.routeFields.parentNode,a.pages.get("script").pane);
+  assert.equal(a.panelActions.parentNode,a.panel);
+  assert.equal(a.catalogPicker,picker);
+  assert.equal(a.catalogSearch.value,"带路");
+  a.openTasks();
+  dialog.onclose();
+  assert.ok(a.tasks.open,"late close must not detach the new dialog");
+  a.togglePanel(false);
+  assert.equal(a.tasks,null);
+  assert.deepEqual([commands,prompts],[[],[]]);
+});
+
+test("STW F3 switches to main control or map plus main control without launching a script", t => {
+  const {assist:a, commands, prompts} = journeyPanel(t);
+  const selected = () => [...a.pages].filter(([,p])=>p.button["aria-pressed"]==="true").map(([id])=>id);
+  a.togglePanel(true);
+  a.selectPage("script");
+  a.beginPreparation("quest:test","检查中");
+  a.columnsButton.onclick();
+  assert.deepEqual(selected(),["general"]);
+  assert.equal(a.checkingTarget,null);
+  a.selectPage("secondary");
+  a.columnsButton.onclick();
+  assert.deepEqual(selected(),["map","general"]);
+  assert.equal(a.page,"general");
+  assert.deepEqual([commands,prompts],[[],[]]);
 });
 
 test("a catalog inspection cannot launch, pay or revive a superseded start request", t => {
