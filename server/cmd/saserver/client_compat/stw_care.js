@@ -495,7 +495,7 @@ export function stwCareTick(a, now, allow = true) {
       }, () => a.host.itemUse(item.slot, p.slot + 1, guard));
     }
   }
-  if (bottle && free < cfg.free && (d.status.mp ?? 0) < d.status.maxMp) {
+  if (s.enabled.mp && bottle && free < cfg.free && (d.status.mp ?? 0) < d.status.maxMp) {
     s.bottles?.shift();
     if (!s.bottles?.length || !s.doses || --s.doses.mp < 1) stwCareDisable(s, "mp", "");
     return send("mp", "使用 " + bottle.name, stwSupplyReceipt(bottle, "mp", d.status.mp ?? 0),
