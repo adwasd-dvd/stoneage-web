@@ -353,7 +353,11 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
 	// Only a completed or explicitly suspended interpreter may hand off its slot.
 	// Check before planning supplies or committing a paid trip.
-	if e.aiActor.resident.script != nil {
+	r := e.aiActor.resident
+	// An earlier market bid can have committed the return during the
+	// same decision. Don't start and immediately pause the rite, or
+	// replace its saved walk while waiting for a slot.
+	if r.script != nil || id == "adult-rite" && (r.returning || r.scriptCheckpoint.riteWalk()) {
 		return false
 	}
 	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
@@ -541,6 +545,11 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			continue
 		}
 		if id == "" && p.ID == "dream-light" {
+			continue
+		}
+		// The direct walk (including the level-60 shortcut) cannot run
+		// ahead of the interpreter's checkpoint validation.
+		if p.ID == "adult-rite" && r.script == nil && r.scriptCheckpoint.riteWalk() {
 			continue
 		}
 		if id != "" && p.ID != id || w.deferRiteForKatan(e, p.ID) || !residentCanRunActivityWithParty(e, p.ID) {

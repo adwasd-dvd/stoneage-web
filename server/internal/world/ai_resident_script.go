@@ -452,6 +452,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 			w.pauseResidentPickup(e, run, why)
 			return false
 		}
+		if r.returning && w.suspendResidentRiteWalk(e, run) {
+			return false
+		}
 		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
 	}
