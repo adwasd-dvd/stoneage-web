@@ -312,7 +312,7 @@ function stwTimedSettings(root, assist, current) {
   }
   const help = element("details", "", timed);
   element("summary", "道具次序与限制", help);
-  element("small", "野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按前 15 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", help);
+  element("small", "野外自动或快速战斗先用果豆，再用呼吸草，优先于撤退和补血。按背包第 1–45 格顺序自用，每类每小时最多尝试一次，占人物本回合。已有相应效果时跳过。", help);
   assist.timedStatus = element("output", assist.timedSummary?.() ?? "", timed, { role: "status" });
 }
 
@@ -346,7 +346,7 @@ export function renderStwSettings(page, assist) {
       input.value = String((rules[name] ?? 0) / units);
     };
   };
-  element("small", "战内只查背包前 15 格。行动、目标和补给条件即时保存。", root);
+  element("small", "战内按顺序查找背包全部 45 格。行动、目标和补给条件即时保存。", root);
 
   // #130: keep first and regular actions beside their target selectors.
   // Reuse the original editors, including live target validation.
@@ -487,7 +487,7 @@ export function renderStwSettings(page, assist) {
     set("spirit", name);
     note.textContent = "";
   };
-  element("small", "按背包前 15 格顺序选药。补血查耐久力，复活先查复活药，再查装备格 1–5 的复活精灵，普通补气查气力回复或阿布的水。还会核对实际药效。", recovery);
+  element("small", "按背包第 1–45 格顺序选药。补血查耐久力，复活先查复活药，再查装备格 1–5 的复活精灵，普通补气查气力回复或阿布的水。还会核对实际药效。", recovery);
   select(items, "petHeal", "战宠补血", [[0, "关闭"], [602, "水之滋润（群体）"], [573, "救援（单体）"]], 1590);
   element("small", "水之滋润回复我方全体。救援要求战宠体力高于 20%，会消耗战宠当前约一半体力补给单体。人宠可能同时补同一目标。", recovery);
   const near = element("div", "", recovery, { class: "sa-stw-grid" });

@@ -628,7 +628,7 @@ func (w *World) timedBattleItems(e *entity) (exp, water string) {
 		e.fight.room.pvp || e.fight.room.npc != nil {
 		return "", ""
 	}
-	for slot := data.EquipSlots; slot < data.EquipSlots+15; slot++ {
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		it := e.inv[slot]
 		if it == nil || it.QuestReward || it.Name != "" || it.Merged {
 			continue
@@ -655,7 +655,7 @@ func (w *World) timedBattleItems(e *entity) (exp, water string) {
 }
 
 func (w *World) timedBattleItemValid(e *entity, slot, target int, guard string) bool {
-	if guard == "" || slot < data.EquipSlots || slot >= data.EquipSlots+15 || e.inv == nil ||
+	if guard == "" || slot < data.EquipSlots || slot >= data.ItemSlots || e.inv == nil ||
 		e.inv[slot] == nil || target != e.fight.slot || e.inv[slot].dropGuard() != guard {
 		return false
 	}
@@ -669,10 +669,10 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 	w.CheckedBattleCommand(charID, proto.BattleCommand{Kind: kind, Target: target, Item: item})
 }
 
-// A human STW dose is bound to one visible stack on the first bag page.
+// A human STW dose is bound to one visible stack across all three bag pages.
 // Replacing it with an identical item or changing its count cancels the dose.
 func (w *World) validBattleDose(e *entity, slot int, guard string) bool {
-	if e.aiActor != nil || e.inv == nil || slot < data.EquipSlots || slot >= data.EquipSlots+15 {
+	if e.aiActor != nil || e.inv == nil || slot < data.EquipSlots || slot >= data.ItemSlots {
 		return false
 	}
 	it := e.inv[slot]

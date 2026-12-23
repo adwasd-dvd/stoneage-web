@@ -54,12 +54,18 @@ test("STW-14..16: strict thresholds, independent pet healing and near-level over
   opts.party[0].hp = 60;
   assert.equal(fight(opts).kind, "attack");
 });
-test("STW-17..19: scan 9..23 in order, skip water and use the selected spell only after medicine", () => {
+test("STW-17..19: scan all three bag pages in order, skip water and use the selected spell only after medicine", () => {
   const rules = { spirit: spell.magic };
   const inv = [spell, item(23, "hp", "大药"), item(10, "hp", "小药"), item(9, "hp", "阿布的水"), item(24, "hp")];
   assert.equal(fight({ rules, inv }).item, 10);
   assert.equal(fight({ rules, inv: [spell, inv[1]] }).item, 23);
-  assert.equal(fight({ rules, inv: [spell, inv[4]] }).item, 1);
+  for (const slot of [23,24,38,39,53]) {
+    assert.equal(fight({ rules, inv: [spell, item(slot, "hp")] }).item, slot);
+    assert.equal(fight({ party:[f(0), f(5, 0)], inv:[item(slot, "revive")] }).item, slot);
+    assert.equal(fight({ party:[f(0,100,{mp:19})], inv:[item(slot, "mp")] }).item, slot);
+  }
+  assert.equal(fight({ rules, inv: [spell, item(54, "hp")] }).item, 1);
+  assert.equal(fight({ inv: [item(53, "hp"), item(24, "hp")] }).item, 24);
   const revive = { ...spell, magic: "复活", magicFunc: "MAGIC_Ressurect", magicMp: 55 };
   const party = [f(0), f(5, 0)];
   assert.equal(fight({ party, inv: [revive, item(11, "mp")] }).item, 11);
@@ -223,7 +229,9 @@ test("STW #131 timed items precede retreat, use independent clocks and require a
     assert.equal(choose().kind, "escape");
     a.run = null;
     assert.equal(choose({ wild: true }).kind, "escape");
-    assert.equal(choose(wild, [{ ...inv[0], slot: 24 }, { ...inv[1], pile: 2 }]).kind, "escape");
+    assert.equal(choose(wild, [{ ...inv[0], slot: 24 }, { ...inv[1], pile: 2 }]).item, 24);
+    assert.equal(choose(wild, [{ ...inv[0], slot: 54 }, { ...inv[1], pile: 2 }]).kind, "escape");
+    assert.equal(choose(wild, [{ ...inv[1], slot: 53 }]).item, 53);
     const cmd = choose();
     assert.deepEqual([cmd.kind, cmd.target, cmd.item, cmd.pet[0]], ["item", 0, 10, 0]);
     assert.equal(choose().item, 10, "preview does not start a timer");
@@ -577,7 +585,7 @@ test("STW #130 description and actual effect must agree, ordinary and cost passe
   const hp = item(23,"hp","普通的肉");
   const invalid = [{...hp,slot:9,memo:"仅收藏"}, {...hp,slot:10,battleRecovery:""},
     {...hp,slot:11,pile:0}, {...hp,slot:12,usable:false}, {...hp,slot:13,field:2},
-    {...hp,slot:14,name:"阿布的水"}, {...hp,slot:24}];
+    {...hp,slot:14,name:"阿布的水"}, {...hp,slot:54}];
   assert.equal(pick(invalid).kind,"attack");
   assert.equal(pick([...invalid,hp]).item,23);
   assert.match(pick([hp]).label,/第 15 格.*自己/);
@@ -733,5 +741,6 @@ test("STW #130 native full restoratives, invalid doses and stack binding", () =>
   assert.equal(fight({inv:[full]}).doseGuard,"id:one:2");
   assert.equal(fight({...low,inv:[full,{...mp,battleRecoveryAmount:1}]}).doseGuard,"id:two:1");
   assert.equal(fight({inv:[{...full,instance:""}]}).kind,"attack");
-  assert.equal(fight({inv:[{...full,slot:24}]}).kind,"attack");
+  assert.equal(fight({inv:[{...full,slot:53}]}).doseGuard,"id:one:2");
+  for (const slot of [8,24.5,54]) assert.equal(fight({inv:[{...full,slot}]}).kind,"attack");
 });

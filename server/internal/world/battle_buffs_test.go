@@ -190,10 +190,15 @@ func TestTimedBattleItems(t *testing.T) {
 			t.Error("wrong target or replacement")
 		}
 		e.inv[24], e.inv[11], e.inv[12] = e.inv[11], nil, nil
-		if x, _ := w.timedBattleItems(e); x != "" {
-			t.Error("unrelated item or second page matched")
+		if x, _ := w.timedBattleItems(e); x != fruit || !w.timedBattleItemValid(e, 24, 0, fruit) {
+			t.Error("second page fruit not offered")
 		}
-		e.inv[11], e.inv[24] = e.inv[24], nil
+		e.inv[53], e.inv[24] = e.inv[24], nil
+		if x, _ := w.timedBattleItems(e); x != fruit || !w.timedBattleItemValid(e, 53, 0, fruit) ||
+			w.timedBattleItemValid(e, 24, 0, fruit) || w.timedBattleItemValid(e, 54, 0, fruit) {
+			t.Error("last bag slot or stale position")
+		}
+		e.inv[11], e.inv[53] = e.inv[53], nil
 		it := e.inv[11]
 		for _, changed := range []Item{{ID: it.ID, Name: "自定义"}, {ID: it.ID, Merged: true}, {ID: it.ID, QuestReward: true}} {
 			e.inv[11] = &changed
@@ -330,6 +335,19 @@ func TestSTWBattleDose(t *testing.T) {
 		e.inv[9] = &other
 	}
 	stale := token()
+	w.Do(func() {
+		e := w.players[id]
+		for _, slot := range []int{23, 24, 38, 39, 53} {
+			e.inv[slot], e.inv[9] = e.inv[9], nil
+			if !w.validBattleDose(e, slot, stale) || w.validBattleDose(e, 9, stale) {
+				t.Errorf("dose position %d", slot)
+			}
+			e.inv[9], e.inv[slot] = e.inv[slot], nil
+		}
+		if w.validBattleDose(e, 8, stale) || w.validBattleDose(e, 54, stale) {
+			t.Error("dose outside the bag")
+		}
+	})
 	use(0, stale, swap, false) // replacement while waiting for the pet command
 	use(0, stale, nil, false)  // replacement before the human command
 	fresh := token()
