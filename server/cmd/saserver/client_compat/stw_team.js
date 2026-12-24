@@ -23,7 +23,7 @@ function stwTeamIdle(a, type) {
   return !!a.key && !a.host.workshopBusy?.() && me?.id > 0 && !f.locked && !f.waitingWarp && !f.target && !me.moving?.(performance.now()) &&
     !s.battle && !s.blocked && !s.manual && (!a.run || paused) && !a.serverTask &&
     !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser && !a.careSession?.pending &&
-    !a.guard && !a.selectingPoint && (paused || !a.stwWatch?.blocked) && a.host.teamReady?.();
+    !a.guard && (paused || !a.stwWatch?.blocked) && a.host.teamReady?.();
 }
 
 function stwTeamNames(s) {
@@ -129,7 +129,7 @@ function stwControlMessage(a, s, m) {
     stwTeamNote(s, p.name + " 请求暂停遇敌");
   } else if (m.text === "[队]FIGHTRUN" && p.paused && a.run.paused) {
     const state = a.host.state();
-    if (s.permit || a.settings?.open || a.stwWatch?.blocked || a.careSession?.pending || a.guard || a.selectingPoint ||
+    if (s.permit || a.settings?.open || a.stwWatch?.blocked || a.careSession?.pending || a.guard ||
         state.battle || state.manual || state.blocked || state.field.locked || state.field.waitingWarp ||
         state.field.follower || state.field.target || !a.host.teamReady?.()) return;
     p.paused = false;

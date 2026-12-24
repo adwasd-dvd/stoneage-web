@@ -161,8 +161,7 @@ function stwChatWindow(body,a) {
 }
 
 // Only actual question windows are eligible. No join, payment, or reward clicks.
-function stwQuizControls(a,secondary) {
-  const box = stwGroup(secondary,"猜谜");
+function stwQuizControls(a,box) {
   const enabled = a.quizEnabled = stwBox(box,"自动猜谜",false,"188-1569");
   const note = a.quizNote = element("output","",box,{role:"status"});
   enabled.onchange = () => {

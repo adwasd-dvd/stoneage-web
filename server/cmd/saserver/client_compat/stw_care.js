@@ -332,7 +332,9 @@ export function renderStwCare(page, a) {
 // Both #187 and the care page arm this same per-login job. The server
 // rechecks the guard, empty battle slot and standby state on receipt.
 function stwArmBattleLock(a, s, d, displayed) {
-  const pets = d?.pets, p = pets?.pets?.find(x => (x.slot ?? 0) === (pets.battle ?? 0));
+  const pets = d?.pets;
+  const p = pets?.battle === -1 && displayed?.state === "standby" && pets.pets?.includes(displayed)
+    ? displayed : pets?.pets?.find(x => (x.slot ?? 0) === (pets.battle ?? 0));
   if (!p?.feedGuard || displayed && p !== displayed || p.egg || p.guard || !(p.hp > 0) ||
       (p.slot ?? 0) === (pets.ride ?? 0) || a.policy.petSwap || a.swapRequest || a.serverTask ||
       d.battle || a.host.state().battle || s.pending?.name === "lock") return false;

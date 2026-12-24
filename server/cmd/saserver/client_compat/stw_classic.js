@@ -97,18 +97,10 @@ function stwMainWindow(a, general, secondary) {
   exp.title = "聊天栏显示经验。最近 20 场在资料显示的战斗统计页";
   const conflict = element("output","野战先逃跑，捉宠请关逃跑",battle,{class:"sa-stw-location"});
   const extra = element("output","",battle,{class:"sa-stw-location"});
-  const tools = stwGroup(secondary,"遇敌与恢复");
-  a.encounterFields = tools;
-  tools.classList.add("sa-stw-encounter");
   const toggles = element("div","",secondary,{class:"sa-stw-grid"});
   a.reduce = a.policyToggle(toggles,"减少野怪","reduce");
   a.recovery = a.policyToggle(toggles,"自动恢复","recovery");
   a.quickLogToggle = a.policyToggle(toggles,"回放战报","combatLog");
-  stwQuizControls(a,secondary);
-  const row = element("label","任务",tools);
-  a.mode = element("select","",row);
-  for (const value of ["train","capture"]) element("option",labels[value],a.mode,{value});
-  a.huntNote = element("small","",tools);
   a.syncClassic = () => {
     if (!a.panel || a.panel.hidden) return;
     const local = a.run && a.run.mode !== "route";
@@ -133,7 +125,6 @@ function stwMainWindow(a, general, secondary) {
       if (text !== extra.textContent) extra.textContent = text;
     }
   };
-  return tools;
 }
 
 // #189-1076/1088. Only transfer a validated, portable set of battle
@@ -189,42 +180,55 @@ function stwFiles(a, parent) {
 // #188 uses the same material flags and animation as ItemWindow. Keep the
 // exact selection until the client sends the skill, including inventory page 3.
 function stwWorkshop(a, parent) {
-  const root = element("details","",parent,{class:"stw-workshop"});
-  element("summary","合成 | 料理 · 放置石头",root);
-  const group = stwGroup(root,"合成 | 料理");
-  const pets = stwSelect(group,"宠物","",[],"188-pet");
-  const skills = stwSelect(group,"技能","",[],"188-skill");
-  const list = element("div","",group,{class:"stw-materials",role:"group","aria-label":"道具"});
+  const root = element("div","",parent,{class:"stw-workshop"});
+  const group = stwGroup(root,"合成|料理");
+  const pets = stwSelect(group,"宠物","",[],"188-1378");
+  const skills = stwSelect(group,"技能","",[],"188-1379");
+  // The game needs at least two materials. Use a single compact dropdown
+  // with checkboxes so mouse and touch can select several inventory slots.
+  const row = element("div","道具",group,{class:"stw-items-row"});
+  const menu = element("details","",row,{"data-stw":"188-1527"});
+  const summary = element("summary","",menu,{"aria-label":"选择合成或料理道具"});
+  const list = element("div","",menu,{class:"stw-materials",role:"group","aria-label":"道具"});
   const start = element("button","开始合成",group,{type:"button","data-stw":"188-1086"});
   start.disabled=true;
-  const reload = element("button","重选",group,{type:"button"});
-  const cash = stwGroup(root,"石币");
-  const gold = element("input","",cash,{type:"number",min:1,step:1,"aria-label":"放置石币数量"});
-  const place = element("button","放置石头",cash,{type:"button","data-stw":"188-1204"});
+  const other = element("fieldset","",root);
+  stwQuizControls(a,other);
+  const cash = element("div","",other,{class:"stw-place-gold"});
+  const place = element("button","放置石头",cash,{type:"button","data-stw":"188-1204",title:"将石币放到地上"});
+  const gold = element("input","",cash,{type:"number",min:1,step:1,"aria-label":"放置石币数量","data-stw":"188-1198"});
   const status = element("output","",root,{role:"status"});
   const tell = s => {status.textContent=s;};
   const eligible = p => !p.egg && !p.guard && p.state !== "mail" && p.hp>0 && p.feedGuard &&
     p.skills?.some(sk=>[200,201].includes(sk.id));
   let roster=[], options=[], picks=[], key, floor;
-  const current = () => root.open && a.key && a.key===key && a.powered && a.host.state()?.field?.floor===floor;
+  const current = () => leftVisible(a,"secondary") && a.key && a.key===key && a.powered && a.host.state()?.field?.floor===floor;
   const ready = () => current() && !a.teamSession?.permit && stwTeamIdle(a,"workshop") &&
     !a.settings?.open && !a.tasks && !a.info && !a.host.workshopBusy?.();
   const materials = () => {
     const sk = options[skills.value];
     const food = sk?.id===201;
+    menu.open=false;
+    summary.textContent=summary.title="";
     list.replaceChildren();
     start.disabled=true;
     start.textContent=food?"开始料理":"开始合成";
     picks=[];
-    if (!sk) return tell("没有可使用加工或料理的宠物。");
+    if (!sk) { element("small","没有可用的加工或料理技能",list); return tell(""); }
     const items = stwCareBag(a.host.details()?.inventory?.items ?? []);
     for (const it of items) {
       if (!it.guard || !it.instance || (food ? !(it.flags&4) : !(it.flags&2) || (it.flags&60))) continue;
       const box = stwBox(list,(it.slot-8)+" "+it.name,false,"188-slot-"+it.slot);
       picks.push({it:{...it},box});
-      box.onchange=()=>{start.disabled=picks.filter(x=>x.box.checked).length<2;};
+      box.onchange=()=>{
+        const selected=picks.filter(x=>x.box.checked);
+        start.disabled=selected.length<2 || items.length===45;
+        summary.textContent=selected.map(x=>x.it.name).join("、");
+        summary.title=summary.textContent;
+      };
     }
-    tell(items.length===45?"请先空出一格。":picks.length<2?"可用材料不足两格。":"选择至少两格，成败均消耗材料。");
+    element("small",items.length===45?"请先空出一格。":picks.length<2?"可用材料不足两格。":"选择至少两格，成败均消耗材料。",list);
+    tell("");
   };
   const choose = () => {
     skills.replaceChildren();
@@ -233,18 +237,29 @@ function stwWorkshop(a, parent) {
     skills.value="0";
     materials();
   };
-  const refresh = () => {
+  // Inventory and Pets are replaced on server replies. Avoid serializing
+  // all 45 slots every animation frame while the default pane is visible.
+  let last, lastPets, lastBag;
+  a.syncWorkshop=()=>{
+    if (!leftVisible(a,"secondary") || !a.key) return;
+    const d=a.host.details?.(), map=a.host.state?.()?.field?.floor;
+    const samePlace=key===a.key && floor===map;
+    if (samePlace && last && lastPets===d?.pets && lastBag===d?.inventory) return;
+    lastPets=d?.pets;
+    lastBag=d?.inventory;
+    const next=JSON.stringify([(d?.pets?.pets ?? []).filter(eligible).map(p=>[p.slot,p.feedGuard,p.name,p.freeName,p.skills]),
+      (d?.inventory?.items ?? []).map(i=>[i.slot,i.instance,i.guard,i.pile,i.flags,i.name])]);
+    if (samePlace && next===last) return;
+    last=next;
     key=a.key;
-    floor=a.host.state?.()?.field?.floor;
+    floor=map;
     gold.value="";
     pets.replaceChildren();
-    roster=(a.host.details?.()?.pets?.pets ?? []).filter(eligible).map(p=>({...p,skills:p.skills.map(s=>({...s}))}));
+    roster=(d?.pets?.pets ?? []).filter(eligible).map(p=>({...p,skills:p.skills.map(s=>({...s}))}));
     roster.forEach((p,i)=>element("option",p.freeName || p.name,pets,{value:i}));
     pets.value="0";
     choose();
   };
-  root.ontoggle=()=>{if (root.open) refresh();};
-  reload.onclick=refresh;
   pets.onchange=choose;
   skills.onchange=materials;
   start.onclick=()=>{
@@ -267,6 +282,7 @@ function stwWorkshop(a, parent) {
     if (!ready() || !valid() || !a.host.startMix?.(pet,sk,chosen,valid)) return tell("状态已变化，请重选。");
     start.disabled=true;
     picks.forEach(x=>{x.box.checked=false;});
+    summary.textContent=summary.title="";menu.open=false;
     tell("已交给游戏合成，结果以游戏提示为准。");
   };
   place.onclick=()=>{
@@ -278,5 +294,5 @@ function stwWorkshop(a, parent) {
     gold.value="";
     tell("已提交放置 "+n+" 石币。");
   };
-  a.resetWorkshop=()=>{root.open=false;start.disabled=true;roster=[];options=[];picks=[];list.replaceChildren();pets.replaceChildren();skills.replaceChildren();gold.value="";tell("");};
+  a.resetWorkshop=()=>{last=lastPets=lastBag=null;menu.open=false;summary.textContent=summary.title="";start.disabled=true;roster=[];options=[];picks=[];list.replaceChildren();pets.replaceChildren();skills.replaceChildren();gold.value="";tell("");};
 }

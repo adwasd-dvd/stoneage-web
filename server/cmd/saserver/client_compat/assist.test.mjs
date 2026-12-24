@@ -5768,13 +5768,13 @@ test("STW two panes keep their editors, inactive scripts cannot start and chat s
   a.selectPage("script");
   a.routeText.value = "wait 2";
   a.selectPage("secondary");
-  assert.equal(page("script").section.hidden, false);
-  assert.equal(page("general").section.hidden, true);
+  assert.equal(page("script").section.hidden, true);
+  assert.equal(page("general").section.hidden, false);
   assert.equal(a.startButton.hidden, true);
   a.panel.onsubmit({ preventDefault() {} });
   assert.deepEqual(commands, []);
   a.selectPage("talk");
-  assert.equal(page("secondary").section.hidden, false);
+  assert.equal(page("secondary").section.hidden, true);
   a.chatDraft.value = "请稍候";
   a.selectPage("general");
   a.togglePanel(false);
@@ -5856,11 +5856,11 @@ test("STW left pane refreshes without reactivating a script after focus moves ri
   a.togglePanel(true);
   a.selectPage("script");
   a.beginPreparation("quest:test", "检查中");
-  a.selectPage("secondary");
+  a.selectPage("general");
   assert.equal(a.checkingTarget, null);
   a.floorEntered();
   assert.deepEqual(requests, [undefined, undefined]);
-  assert.equal(a.page, "secondary");
+  assert.equal(a.page, "general");
   assert.equal(a.startButton.hidden, true);
   narrow.matches = true;
   a.floorEntered();
@@ -5983,7 +5983,8 @@ test("STW catalog keeps task and guide entries without exposing or overwriting t
   a.setCatalog(rows);
   assert.equal(a.selectCatalogScript(rows[0].id), true);
   assert.equal(a.selectCatalogScript(rows[1].id), true);
-  for (const entry of [a.appendPoint, a.manualRoute, a.routeEditor]) assert.equal(entry.hidden, true);
+  assert.equal(a.appendPoint, undefined);
+  for (const entry of [a.manualRoute, a.routeEditor]) assert.equal(entry.hidden, true);
   assert.equal(a.routeText.disabled, true);
   a.selectCatalogScript("");
   const runs = [];
@@ -6209,32 +6210,32 @@ test("STW #189 defaults to walking by hand, radio changes own one local hunt onl
   assert.deepEqual(commands,[]);
 });
 
-test("STW #189 secondary button does not depend on a preceding focusin", t => {
+test("STW #188 has no duplicate encounter launcher, login or packet controls", t => {
   const {assist:a}=journeyPanel(t);
-  a.togglePanel(true);
-  a.selectPage("secondary");
-  a.selectPage("map");
-  const begin = a.encounterFields.children.find(x=>x.textContent==="开始遇敌");
-  const starts=[];
-  a.start=()=>starts.push(a.page);
-  begin.onclick();
-  assert.deepEqual(starts,["secondary"]);
-  a.selectPage("general");
-  begin.onclick();
-  assert.equal(starts.length,1);
+  const second=a.pages.get("secondary").section;
+  for (const label of ["开始遇敌","遇敌与恢复","自动登入","封包脚本"]) assert.equal(stwFindNode(second,label),undefined);
+  for (const id of [1378,1379,1527,1086,1569,1204,1198]) assert.ok(stwFindNode(second,"188-"+id,"data-stw"));
+  assert.equal(a.huntStyle.length,3);
+  assert.ok(a.huntStyle.every(b=>a.pages.get("general").section.contains(b)));
+  assert.ok(a.settingsPages.get("recovery").section.contains(a.hp));
+  a.hp.value="42";a.hp.onchange();
+  assert.equal(a.profile.hp,42);
 });
 
-test("STW #102 changes from two selected tabs to the active tab on a single pane", t => {
+test("STW #102 has one selection and fixes the main controls on the right", t => {
   const query = {matches:false,addEventListener(_,fn){this.update=fn;}};
   const {assist:a}=journeyPanel(t,{addEventListener(){},matchMedia:q=>q==="(orientation: portrait)"?{}:query});
-  const selected=()=>[...a.pages.keys()].filter(k=>a.pages.get(k).button["aria-pressed"]==="true");
-  assert.deepEqual(selected(),["map","general"]);
+  const selected=()=>[...a.pages.keys()].filter(k=>a.pages.get(k).button?.["aria-pressed"]==="true");
+  assert.deepEqual(selected(),["secondary"]);
+  assert.equal(a.pages.get("general").button.disabled,true);
   query.matches=true;query.update();
+  assert.equal(a.pages.get("general").button.disabled,false);
   assert.deepEqual(selected(),["general"]);
   a.selectPage("talk");
   assert.deepEqual(selected(),["talk"]);
   query.matches=false;query.update();
-  assert.deepEqual(selected(),["talk","general"]);
+  assert.deepEqual(selected(),["talk"]);
+  assert.equal(a.pages.get("general").section.hidden,false);
 });
 
 test("STW task dialog reuses the catalog, cancels a pending check and restores both panes", t => {
@@ -6280,18 +6281,71 @@ test("STW task dialog reuses the catalog, cancels a pending check and restores b
   assert.deepEqual([commands,prompts],[[],[]]);
 });
 
+test("STW #102 follows the active role and level, never the battle mode", t => {
+  const {assist:a} = journeyPanel(t);
+  const heading = a.panel.firstElementChild;
+  const caption = heading.firstElementChild;
+  const title = () => caption.children.map(n=>n.textContent).filter(Boolean).join(" ");
+  assert.equal(heading.children.some(c=>c.class==="stw-columns-toggle"), false);
+  const status = {name:"阿明", level:37};
+  a.host.state = () => ({status});
+  a.host.getBattleMode = () => "quick";
+  a.syncStwTools();
+  assert.equal(title(), "STW 1.13");
+  a.character("阿明");
+  assert.equal(title(), "STW 1.13 阿明 Lv:37");
+  a.host.getBattleMode = () => "auto";
+  status.level++;
+  a.syncStwTools();
+  assert.equal(title(), "STW 1.13 阿明 Lv:38");
+  a.character("小花");
+  assert.equal(title(), "STW 1.13");
+  Object.assign(status, {name:"小花",level:1});
+  a.syncStwTools();
+  assert.equal(title(), "STW 1.13 小花 Lv:1");
+  a.leaveWorld();
+  assert.equal(title(), "STW 1.13");
+});
+
+test("STW map retains bookmarks without a picker, legacy destinations can still be cleared", t => {
+  const {assist:a} = journeyPanel(t);
+  const map = a.pages.get("map").section;
+  assert.ok(map.contains(a.bookmarkList) && map.contains(a.goBookmark));
+  assert.equal(map.children.some(n=>n.tag==="details"), false);
+  assert.equal(a.pickPoint, undefined);
+  assert.equal(a.setPoint, undefined);
+  assert.ok(a.settingsPages.get("recovery").section.contains(a.clearPoint));
+  assert.equal(a.clearPoint.hidden,true);
+  a.profile.destination = {floor:1,x:2,y:3};
+  a.render();
+  assert.equal(a.clearPoint.hidden,false);
+  a.clearPoint.onclick();
+  assert.equal(a.profile.destination,null);
+  assert.equal(a.clearPoint.hidden,true);
+});
+
 test("STW F3 switches to main control or map plus main control without launching a script", t => {
-  const {assist:a, commands, prompts} = journeyPanel(t);
-  const selected = () => [...a.pages].filter(([,p])=>p.button["aria-pressed"]==="true").map(([id])=>id);
+  const keys = [];
+  const {assist:a, commands, prompts} = journeyPanel(t, {
+    addEventListener(type, fn) { if (type === "keydown") keys.push(fn); },
+  });
+  a.visible(true, false);
+  const f3 = () => {
+    let handled = false;
+    for (const fn of keys) fn({key:"F3",preventDefault(){ handled = true; }});
+    assert.equal(handled,true);
+  };
+  const selected = () => [...a.pages].filter(([,p])=>p.button?.["aria-pressed"]==="true").map(([id])=>id);
   a.togglePanel(true);
   a.selectPage("script");
   a.beginPreparation("quest:test","检查中");
-  a.columnsButton.onclick();
+  f3();
   assert.deepEqual(selected(),["general"]);
   assert.equal(a.checkingTarget,null);
   a.selectPage("secondary");
-  a.columnsButton.onclick();
-  assert.deepEqual(selected(),["map","general"]);
+  f3();
+  assert.deepEqual(selected(),["map"]);
+  assert.equal(a.pages.get("general").button.disabled,true);
   assert.equal(a.page,"general");
   assert.deepEqual([commands,prompts],[[],[]]);
 });
@@ -6663,7 +6717,7 @@ test("STW #186 keeps the selected catalog ID when labels collide and never start
   assert.equal(a.taskGuard.hidden,true);
   assert.equal(a.routeEditor.hidden,true);
   assert.equal(a.routeText.disabled,true);
-  assert.equal(a.appendPoint.hidden,true);
+  assert.equal(a.appendPoint, undefined);
   assert.deepEqual([commands,prompts],[[],[]]);
   let starts = 0;
   a.startButton.click = () => { starts++; };
@@ -6734,13 +6788,16 @@ test("185: speech tree edits the current draft only, without party or inventory 
   assert.deepEqual(commands,[]);
 });
 
-test("187: combat shows equipment and all three bag pages, history survives closing statistics", t => {
+test("187: four original groups and separate battle statistics", t => {
   const {assist:a} = journeyPanel(t);
   a.key = "session";
   a.host.details = () => ({status:{name:"甲",atk:9},inventory:{gold:23,items:[{slot:1,name:"盾"},{slot:53,name:"肉"}]}});
   a.selectPage("report");
   const report = a.pages.get("report").section;
-  assert.match(a.reportStats[0].textContent,/攻 9.*\n石币 23.*背包 1\/45\n装备 盾/);
+  assert.equal(a.reportStats[0].textContent,"甲\n\nLv:1\n经验还欠:0\n当前得到:0\nHP:0/0\nMP:0/0\n攻:9　防:0\n敏:0　魅:0\n体力:0　腕力:0\n耐力:0　速度:0");
+  assert.deepEqual(report.children.map(n=>n.firstElementChild.textContent),["人物资料","战宠资料","骑宠资料","锁定"]);
+  assert.equal(a.reportStats[2].textContent,"");
+  for (const id of [1514,1451]) assert.equal(stwFindNode(report,"187-"+id,"data-stw").tag,"select");
   for (const label of ["战斗提示","最近 20 场","本次登录 · 战斗统计"]) assert.equal(stwFindNode(report,label),undefined);
   const launch = stwFindNode(a.pages.get("secondary").section,"战斗统计");
   a.quickHistory = [{summary:"甲胜"}];
@@ -7097,7 +7154,8 @@ test("188: preparation binds materials, skills and pet through the end of the an
     startMix:(_p,_s,items,check)=>calls.push([items.map(it=>it.slot),check])});
   const find=code=>stwFindNode(a.panel,"188-"+code,"data-stw");
   const root=stwFindNode(a.panel,"stw-workshop","class");
-  root.open=true; root.ontoggle();
+  a.togglePanel(true);a.selectPage("secondary");a.syncWorkshop();
+  assert.equal(root.tag,"div");
   for (const slot of [9,53]) {const x=find("slot-"+slot);x.checked=true;x.onchange();}
   find("1086").onclick();
   assert.equal(calls.length,1);
@@ -7114,6 +7172,10 @@ test("188: preparation binds materials, skills and pet through the end of the an
   assert.deepEqual(calls.slice(1),[9]);
   field.floor=2; gold.value="5";find("1204").onclick();
   assert.equal(calls.length,2);
+  a.syncWorkshop();
+  assert.equal(gold.value,"");
+  assert.equal(find("1086").disabled,true);
+  assert.equal(find("slot-53").checked,false);
 });
 
 test("169: two-step move checks both tiles, forbids detours and respects task ownership", t=>{
@@ -7136,4 +7198,73 @@ test("169: two-step move checks both tiles, forbids detours and respects task ow
   field.findPath=()=>[6,6];
   right.onclick();
   assert.deepEqual(field.target,[12,22]);
+});
+
+test("187: a waiting fighter can be selected for an empty slot, never a mount or resting pet", t=>{
+  const {assist:a}=journeyPanel(t);
+  const pets={battle:-1,ride:1,pets:["standby","standby","rest"].map((state,slot)=>({slot,state,hp:20,name:"宠"+slot,feedGuard:"p"+slot}))};
+  const sent=[];
+  a.key="session";
+  Object.assign(a.host,{details:()=>({pets}),petState:(...args)=>sent.push(args)});
+  a.selectPage("report");
+  const select=a.fighterChoice;
+  assert.deepEqual(select.children.slice(1).map(o=>o.disabled),[false,true,true,true,true]);
+  select.value="0";select.onchange();
+  assert.deepEqual(sent,[]);
+  a.reportFighter.checked=true;a.reportFighter.onchange();
+  assert.equal(a.careSession.lock,"p0");
+  assert.deepEqual(sent,[]);
+});
+
+test("186: successful route progress and contract totals are separate, pauses and errors stay visible",t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  const send=(state,detail)=>a.reportTask({id:"road",title:"前往渔村",state,detail});
+  send("paused","需要补给");
+  assert.equal(a.panelStatus.hidden,false);
+  send("done","已到站 · 契约相符 1/3");
+  assert.equal(a.panelStatus.hidden,true);
+  assert.equal(a.contractResult.textContent,"前往渔村 · 契约相符 1/3");
+  a.selectPage("script");
+  assert.ok(stwFindNode(a.routeFields,"当前指令：已到站"));
+  send("error","无法到达");
+  assert.equal(a.panelStatus.hidden,false);
+  assert.equal(a.contractResult.hidden,true);
+});
+
+test("187: settlement belongs to the pet present at battle start, not the next occupant",t=>{
+  const {assist:a}=journeyPanel(t);
+  const pets={battle:0,ride:-1,pets:[{name:"原宠",level:7,exp:300,nextExp:420,hp:11,maxHp:25,feedGuard:"id1"}]};
+  a.key="session";
+  a.host.details=()=>({status:{name:"行者",level:9,exp:90,nextExp:101},pets});
+  a.selectPage("report");
+  a.battleStarted({wild:true},false);
+  a.reportBattleEnd({result:"win",exp:8,pets:[{exp:3}]});
+  a.syncQuickReport();
+  assert.match(a.reportStats[0].textContent,/经验还欠:11\n当前得到:8/);
+  assert.match(a.reportStats[1].textContent,/经验还欠:120\n当前得到:3/);
+  pets.pets[0]={...pets.pets[0],name:"替补",feedGuard:"id2"};
+  a.syncQuickReport();
+  assert.match(a.reportStats[1].textContent,/替补[\s\S]*当前得到:0/);
+});
+
+for (const late of [false,true]) test("187: leveling updates the displayed gain once, Pets after finish="+late,t=>{
+  const {assist:a}=journeyPanel(t);
+  const pets={t:"Pets",battle:0,ride:-1,pets:[{name:"小宠",level:7,hp:25,feedGuard:"p7"}]};
+  a.key="session";
+  a.host.details=()=>({pets});
+  const level=()=>{
+    pets.pets[0]={...pets.pets[0],level:8,feedGuard:"p8"};
+    a.questProgressChanged(pets);
+  };
+  a.battleStarted({wild:true},false);
+  if (!late) level();
+  a.reportBattleEnd({result:"win",pets:[{name:"小宠",exp:30,level:8,levelUp:1}]});
+  if (late) level();
+  a.selectPage("report");
+  assert.match(a.reportStats[1].textContent,/当前得到:30/);
+  pets.pets[0]={...pets.pets[0],feedGuard:"other"};
+  a.questProgressChanged(pets);
+  a.syncQuickReport();
+  assert.match(a.reportStats[1].textContent,/当前得到:0/);
 });

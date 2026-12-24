@@ -253,7 +253,7 @@ function stwCardTools(a, body, tab) {
   clear();
   const ready = () => {
     return current() && (!a.host.guardConnection || connection && connection === a.host.guardConnection()) &&
-      stwCareIdle(a,read()) && !a.guard && !a.selectingPoint && !a.stwWatch?.blocked &&
+      stwCareIdle(a,read()) && !a.guard && !a.stwWatch?.blocked &&
       !a.fieldSpell?.pending && !a.careSession?.pending && !a.teamSession?.permit &&
       !a.host.workshopBusy?.() && !(a.stwCardWait > performance.now());
   };
@@ -550,7 +550,7 @@ function stwGrowthSheet(body,a) {
       if (!active() || !a.powered || !pad.contains(b)) return;
       const field=a.host.state()?.field, delta=a.host.directions?.[dir];
       if (!delta || !stwCareIdle(a,a.host.details()) || field.follower || field.path?.length ||
-          a.guard || a.selectingPoint || a.teamSession?.permit || a.careSession?.pending || a.host.workshopBusy?.()) {
+          a.guard || a.teamSession?.permit || a.careSession?.pending || a.host.workshopBusy?.()) {
         note.textContent="请回到空闲地图。";
         return;
       }
@@ -747,7 +747,7 @@ function stwInfoWindow(a,library,initial) {
       };
       if (tab === "说明") {
         for (const [name,text] of [
-          ["显示模式","F3 或标题栏切换单栏与双栏。单栏回到主控，双栏显示地图和主控。"],
+          ["显示模式","按 F3 切换单栏与双栏。双栏右侧固定主控，左侧五选一。脚本页看进度，任务设置看契约次数。"],
           ["战斗队伍","战斗提示显示本机本回合选择。命中、伤害和治疗请看战况，最近 20 场结算在战斗统计。"],
           ["任务设置","选择现成任务或带路，检查前置条件和费用后再启动。"],
           ["地图与说话","前往使用正常步行。点击短语加入草稿，回车填入游戏聊天栏，附近发送直接发送。自动说话在聊天专页开启。"],

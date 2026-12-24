@@ -455,18 +455,15 @@ const assist = new FieldAssist(canvas.parentElement, {
       if (!on && assist.run) assist.chooseEncounter(0);
     },`,
 		`    this.encountFrame(f, now);`, `    // Encounter movement is owned by STW #189.`,
-		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
 		`f.wantDir = this.input || battle ? -1 : keyDir();`, `const protectPoint = assist.protectsPoint();
     f.wantDir = this.input || battle || protectPoint ? -1 : keyDir();`,
 		`    if (this.moveMode) {
-      if (mouse.clicked)`, `    if (assist.selectingPoint) {
-      if (mouse.clicked && grid) assist.addPoint(grid);
-    } else if (protectPoint) {
+      if (mouse.clicked)`, `    if (protectPoint) {
       this.moveMode = false;
       this.talkTarget = null;
     } else if (this.moveMode) {
       if (mouse.clicked)`,
-		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!protectPoint && !assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
+		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!protectPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
 		`chatLog.slice(Math.max(0, end - settings.chatLines), end)`,
 		`chatLog.slice(Math.max(chatScroll || !clearedThrough ? 0 : chatLog.lastIndexOf(clearedThrough) + 1, end - settings.chatLines), end)`,
 		`function clearParty() { party.fill(null);`, `function clearParty() { assist.teamChanged({used:false}); party.fill(null);`,

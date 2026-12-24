@@ -242,7 +242,7 @@ export function stwWatchTick(a, now, immediate = false, wall = new Date()) {
     if (s.paused && !immediate && cfg.resume && run?.mode === "train" && run.paused &&
         !state.manual && !state.battle && !snap.battle && !state.blocked && !state.field?.locked && !state.field?.follower &&
         state.field?.self && state.field.floor === run.floor && run.mapSequence === a.mapSequence &&
-        !state.field.target && !a.settings?.open && !a.encounterRecovery && !a.selectingPoint &&
+        !state.field.target && !a.settings?.open && !a.encounterRecovery &&
         state.status?.hp > 0 && state.status.hp * 100 >= run.hp * state.status.maxHp) {
       s.paused = false;
       a.resume(now);
