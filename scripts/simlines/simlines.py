@@ -71,13 +71,20 @@ def unique(pairs):
     return dict(pairs)
 
 
+def not_json(text):
+    raise ValueError(f'{text} 不是 JSON')
+
+
 def legal(event):
-    """核对动作、必需字段和类型。Go 不写 null、空的包名用例名，也不写孤立代理字符。"""
+    """核对动作、必需字段、类型和耗时范围。Go 不写 null、空的包名用例名，也不写孤立代理字符。"""
     if not isinstance(event, dict) or not isinstance(event.get('Action'), str) or event['Action'] not in ACTIONS:
         return False
     if any(k in event and (not isinstance(event[k], str) or re.search('[\ud800-\udfff]', event[k])) for k in TEXT):
         return False
-    if any(event.get(k) == '' for k in ('Package', 'Test')) or type(event.get('Elapsed', 0)) not in (int, float):
+    if any(event.get(k) == '' for k in ('Package', 'Test')):
+        return False
+    elapsed = event.get('Elapsed', 0)  # 可以不写；写了须非负，且不超出 float64
+    if type(elapsed) not in (int, float) or not 0 <= elapsed <= sys.float_info.max:
         return False
     alone = event['Action'] == 'start' or event['Action'].startswith('build-')
     return all(k in event for k in ACTIONS[event['Action']]) and not (alone and 'Test' in event)
@@ -96,7 +103,7 @@ def read_events(lines):
         if not raw.strip():
             continue
         try:
-            event = json.loads(raw, object_pairs_hook=unique)
+            event = json.loads(raw, object_pairs_hook=unique, parse_constant=not_json)
         except (ValueError, RecursionError):
             noise += 1
             continue
@@ -233,200 +240,4 @@ def environment(out):
         if not path.is_dir():
             raise Blocked('data', f'缺少数据目录 {name}')
         env[name] = str(path.resolve())
-    env.update(STONEAGE_TRAINING_CAREER='1', TMPDIR=str(out))
-    return env
-
-
-def commit_state(root, sha):
-    """核对提交，查不清就拒绝。没有 .git 的隔离副本照实写未核。"""
-    root = Path(root).resolve()
-    if not (root / '.git').exists():
-        return False
-
-    def git(*args):
-        try:
-            got = subprocess.run(('git', '-C', root, *args), capture_output=True, text=True)
-        except OSError:
-            got = None
-        if got is None or got.returncode:
-            raise Blocked('commit', f'git {args[0]} 失败，无法核对提交')
-        return got.stdout.strip()
-    if Path(git('rev-parse', '--show-toplevel')).resolve() != root or git('rev-parse', 'HEAD') != sha:
-        raise Blocked('commit', '工作树提交与 --sha 不符')
-    if git('status', '--porcelain', '--untracked-files=all'):
-        raise Blocked('commit', '工作树有未提交改动')
-    return True
-
-
-def run_line(line, binary, package_dir, out, env, receipt):
-    """跑一条线，边走边更新 receipt。executed 为 None 表示不知道进程是否启动过。"""
-    spec, where = LINES[line], out / line
-    where.mkdir()
-    env = {**env, 'TMPDIR': str(where)}
-    command = [str(binary), '-test.v=test2json', '-test.parallel=1', '-test.count=1',
-               f"-test.timeout={spec['minutes']}m", '-test.run', f"^{spec['test']}$"]
-    began = time.monotonic()
-    log, plain, errors = where / 'test.json', where / 'output.txt', where / 'stderr.txt'
-    with plain.open('wb') as raw:
-        receipt['executed'] = None
-        try:
-            test = subprocess.Popen(command, cwd=package_dir, stdout=raw, stderr=subprocess.STDOUT, env=env,
-                                    start_new_session=True)
-        except OSError:  # 系统拒绝启动，用例没有运行
-            receipt['executed'] = False
-            raise
-        receipt.update(executed=True, stage='run', status='invalid')
-
-        def stop():
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(test.pid, signal.SIGKILL)
-        # Go 自带时限；多留两分钟，进程卡死时仍能收回锁。
-        watchdog = threading.Timer(spec['minutes'] * 60 + 120, stop)
-        try:
-            watchdog.start()
-            code, peak = reap(test)
-        finally:
-            watchdog.cancel()
-            if test.returncode is None:  # 没等到结果就出错，不能让它在锁外继续跑
-                stop()
-                test.wait()
-    receipt.update(stage='report', exit=code, seconds=round(time.monotonic() - began), peak_mib=peak)
-    with plain.open('rb') as raw, log.open('wb') as events, errors.open('wb') as err:
-        convert = subprocess.run(['go', 'tool', 'test2json', '-p', PACKAGE], stdin=raw, stdout=events, stderr=err, env=env)
-    with log.open('rb') as f:
-        report = read_events(f)
-    if convert.returncode:
-        report['invalid'].append(f'日志转换失败，退出码 {convert.returncode}')
-    groups, invalid, status = judge(line, report, code)
-    clocks = [g['virtual_seconds'] for g in groups]
-    receipt.update({'pass': report['pass'], 'fail': report['fail'],
-                    'skip': report['skip'], 'failed': report['failed'][:5], 'skipped': report['skipped'][:5], 'invalid': invalid[:8],
-                    'exp_rate': spec['rate'], 'seed': spec['seed'],
-                    'virtual_seconds': None if None in clocks else sum(clocks), 'groups': groups,
-                    'output_sha256': sha256(plain), 'log_sha256': sha256(log)})
-    receipt.update(stage='done', status=status)
-
-
-def attempt(receipt, *args):
-    """一条线出错只记在自己的回执里，不影响其他线。"""
-    try:
-        run_line(receipt['line'], *args, receipt)
-    except Exception as error:
-        receipt.update(status='blocked' if receipt['executed'] is False else 'invalid', reason=type(error).__name__)
-
-
-def settle(lines):
-    """由各线回执得出总状态。有一条没跑成，就不能算通过或只算用例失败。"""
-    ran, states = [x['executed'] for x in lines], {x['status'] for x in lines}
-    executed = True if True in ran else None if None in ran else False
-    if len(states) == 1:
-        status = states.pop()
-    else:
-        status = 'failed' if states == {'passed', 'failed'} else 'invalid'
-    got = {'executed': executed, 'stage': 'start' if executed is False else 'run', 'status': status}
-    return got if executed is not False else {**got, 'reason': lines[0].get('reason', '未执行')}
-
-
-def run(names, sha, out, slots, root=ROOT):
-    if not re.fullmatch('[0-9a-f]{40}', sha):
-        raise Blocked('arguments', '需要完整提交 SHA')
-    if not 1 <= slots <= 3:
-        raise Blocked('arguments', '须先由执行器持有共享测试锁，再用 --slots-held 填 1 至 3')
-    if len(set(names)) != len(names):
-        raise Blocked('arguments', '线名重复')
-    verified = commit_state(root, sha)
-    server, asked, out = Path(root) / 'server', Path(out), Path(out).resolve()
-    if out.is_relative_to(Path(root).resolve()):
-        raise Blocked('output', '输出目录不能放在工作树里')
-    os.umask(0o077)
-    try:
-        if asked.is_symlink():
-            raise FileExistsError
-        out.mkdir()
-    except OSError:
-        raise Blocked('output', '输出目录须是新目录，且上级目录已存在、可写') from None
-    # 从这里起目录归本次运行所有，能写盘就写摘要。
-    summary = {'sha': sha, 'sha_verified': verified, 'slots_held': slots, 'executed': False, 'stage': 'build', 'lines': []}
-    try:
-        env = environment(out)
-        # 只编译一次，各线共用同一个程序。编译仍为 -p 1。
-        binary, began = out / 'world.test', time.monotonic()
-        with (out / 'build.txt').open('wb') as log:
-            try:
-                build = subprocess.Popen(['go', 'test', '-p', '1', '-c', '-o', str(binary), './' + PACKAGE], cwd=server,
-                                         stdout=log, stderr=subprocess.STDOUT, env=env)
-            except OSError:
-                raise Blocked('build', '无法启动 go') from None
-            code, peak = reap(build)
-        summary.update(build_exit=code, build_seconds=round(time.monotonic() - began), build_peak_mib=peak)
-        if code or not binary.is_file():
-            summary.update(status='invalid', reason='编译失败')
-        else:
-            # 每条线先记为未执行，跑到哪一步就更新到哪一步。
-            lines = [{'line': n, 'status': 'blocked', 'executed': False, 'stage': 'start'} for n in names]
-            summary.update(stage='start', lines=lines)
-            summary['program_sha256'] = sha256(binary)
-            try:
-                with cf.ThreadPoolExecutor(min(slots, len(names))) as pool:
-                    list(pool.map(lambda x: attempt(x, binary, server / PACKAGE, out, env), lines))
-            finally:
-                summary.update(settle(lines))
-            binary.unlink()
-    except Blocked as stop:
-        summary.update(stop.receipt)
-    except Exception as error:  # 例如磁盘写满。executed、stage 和各线回执保留已走到的位置
-        summary.update(status='invalid', reason=type(error).__name__)
-    try:  # 先写临时文件，不留半份摘要
-        (out / 'summary.tmp').write_text(json.dumps(summary, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
-        (out / 'summary.tmp').replace(out / 'summary.json')
-    except OSError as error:  # 标准输出仍交回已有结果
-        summary.update(status='invalid', reason=f'摘要写不进磁盘 {type(error).__name__}')
-    return summary
-
-
-def command():
-    p = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest='mode', required=True)
-    sub.add_parser('list')
-    r = sub.add_parser('run')
-    r.add_argument('names', nargs='+', choices=LINES)
-    r.add_argument('--sha', required=True)
-    r.add_argument('--out', required=True)
-    r.add_argument('--slots-held', type=int, default=0)
-    s = sub.add_parser('summarize')
-    s.add_argument('log')
-    a = p.parse_args()
-    if a.mode == 'list':
-        print(json.dumps(LINES, ensure_ascii=False, indent=1))
-        return 0
-    if a.mode == 'run':
-        summary = run(a.names, a.sha, a.out, a.slots_held)
-        print(json.dumps(summary, ensure_ascii=False))
-        return {'passed': 0, 'failed': 1}.get(summary['status'], 2)
-    # 摘要和判读用同一次读到的内容。
-    digest = hashlib.sha256()
-    try:
-        with open(a.log, 'rb') as f:
-            report = read_events(digest.update(raw) or raw for raw in f)
-    except OSError:
-        raise Blocked('summarize', '日志读不出来') from None
-    del report['ends'], report['progress']
-    report['log_sha256'] = digest.hexdigest()
-    print(json.dumps(report, ensure_ascii=False, indent=1))
-    return 2 if report['invalid'] else 1 if report['failed'] else 0
-
-
-def main():
-    try:
-        return command()
-    except Blocked as stop:
-        receipt = stop.receipt
-    except Exception as error:  # 走到哪一步不明，不能报 1，也不带出原文
-        receipt = {'status': 'invalid', 'executed': None, 'stage': 'unknown', 'reason': type(error).__name__}
-    print(json.dumps(receipt, ensure_ascii=False))
-    return 2
-
-
-if __name__ == '__main__':
-    sys.stdout.reconfigure(encoding='utf-8')
-    sys.exit(main())
+@@TAIL@@
