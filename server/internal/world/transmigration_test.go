@@ -290,7 +290,7 @@ func TestTransmigrationSixthRequiresHeroCompletion(t *testing.T) {
 				t.Errorf("flag %d changed pet, shards or rebirth count", flag)
 			}
 			if flag < 1 {
-				if p.window != nil || offline.calls != 1 {
+				if p.window == nil || p.window.npc != king.id || p.window.seq != seqTransStart || p.window.buttons != BtnOK || offline.calls != 1 {
 					t.Errorf("flag %d: window=%v queries=%d", flag, p.window != nil, offline.calls)
 				}
 			} else if offline.calls != 0 {
