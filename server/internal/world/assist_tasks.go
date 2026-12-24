@@ -1195,6 +1195,10 @@ func (w *World) pausePlayerAssistUntil(e *entity, code assistTaskReason, reason 
 
 func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	reason, code := pause.reason, pause.kind
+	if code == assistReasonUser {
+		// Continuing by hand starts a fresh wait for a blocked walk.
+		e.assist.releasedTile = nil
+	}
 	if task := e.assistTask; code == assistReasonUser && task != nil && task.state == "paused" {
 		e.cancelBridgeOffer()
 		if task.mm != nil && task.reason == mmConsent {

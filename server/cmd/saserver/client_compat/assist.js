@@ -3868,8 +3868,11 @@ export class FieldAssist {
     if (action) this.host.controlTask({ action });
   }
 
+  // Both kinds wait for other players to move while resume is set. Without it
+  // the wait is over and the player decides.
   waitingForTile() {
-    return this.serverTask?.state === "paused" && this.serverTask.pauseKind === "occupied_tile" && !!this.serverTask.resume;
+    return this.serverTask?.state === "paused" && !!this.serverTask.resume &&
+      ["occupied_tile", "path_unreachable"].includes(this.serverTask.pauseKind);
   }
 
   toggleTaskPause() {

@@ -2635,6 +2635,41 @@ test("occupied tile wait can be held manually or resumed after timeout", () => {
   assert.deepEqual(commands, [{ action: "pause" }, { action: "resume" }, { action: "resume" }]);
 });
 
+test("waits for other players offer one hold, every other pause still continues", () => {
+  const resume = "满足条件后自动继续：30 秒内通往 (13,0) 的路让开";
+  for (const [name, pauseKind, extra, label, action] of [
+    ["目标格有人", "occupied_tile", { resume }, "保持暂停", "pause"],
+    ["普通堵路", "path_unreachable", { resume, helpId: "301" }, "保持暂停", "pause"],
+    ["学习路线堵路", "path_unreachable", { resume: "满足条件后自动继续：30 秒内目标格 (2,0) 腾空", helpId: "302" }, "保持暂停", "pause"],
+    ["堵路超时", "path_unreachable", { helpId: "303" }, "继续", "resume"],
+    ["普通不可达", "path_unreachable", {}, "继续", "resume"],
+    ["目标格超时", "occupied_tile", {}, "继续", "resume"],
+    ["手动暂停", "user", {}, "继续", "resume"],
+    ["等回血", "player_hp", { resume: "满足条件后自动继续：人物体力 ≥ 70%" }, "继续", "resume"],
+  ]) {
+    const { assist } = harness();
+    for (const key of "hud resumeBox resumeButton discardButton resumeText summary pauseButton stopButton panelStatus contractResult panelPause panelStop startButton fillButton clearPoint hp catalogPicker trainingReport trainingText scriptProgress".split(" ")) assist[key] = {};
+    assist.renderRoutePoints = () => {};
+    const sent = [];
+    const helped = [];
+    assist.host.controlTask = command => sent.push(command);
+    assist.scriptHelp = { show: id => helped.push(id) };
+    assist.reportTask({ title: "路测", state: "paused", pauseKind, detail: name, ...extra });
+    assert.equal(assist.pauseButton.textContent, label, name);
+    assert.equal(assist.panelPause.textContent, label, name);
+    assert.equal(helped.at(-1), extra.helpId, name);
+    assist.toggleTaskPause();
+    assert.deepEqual(sent, [{ action }], name);
+    if (action !== "pause") continue;
+    // The server's receipt turns the wait into an ordinary manual pause.
+    assist.reportTask({ title: "路测", state: "paused", pauseKind: "user", detail: "已暂停" });
+    assert.equal(assist.pauseButton.textContent, "继续", name);
+    assert.equal(helped.at(-1), undefined, name);
+    assist.toggleTaskPause();
+    assert.deepEqual(sent, [{ action }, { action: "resume" }], name);
+  }
+});
+
 test("travel and material folders offer independent routes and preserve the original subfolder", () => {
   for (const [category, folder, title, hint] of [
     ["交通", "尼斯大陆交通 › 吉鲁岛交通", "福村到达那", /太阳神/],
