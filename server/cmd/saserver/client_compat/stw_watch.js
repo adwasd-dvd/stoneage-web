@@ -315,10 +315,25 @@ function renderStwWatch(page, a) {
     el.onchange = () => change(id, el.checked);
   };
   const number = (parent, id, label, max) => {
-    const el = stwNumber(parent, label, cfg[id] || 0, max);
+    const row = parent === box ? parent : element("div","",parent,{class:"stw-watch-limit"});
+    const el = stwNumber(row, label, cfg[id] || 0, max);
+    // The checkbox and number edit one threshold, with zero meaning off.
+    const enabled = row !== parent && element("input","",row,{type:"checkbox","aria-label":"启用"+label});
+    if (enabled) {
+      const presets = {members:3,field:60,battle:60,runtime:60,level:140,petLevel:140,rideLevel:140,
+        petLoyalty:100,rideLoyalty:100,charm:100,durability:10,matches:15};
+      let last = cfg[id] || presets[id] || 1;
+      enabled.checked = cfg[id] > 0;
+      enabled.onchange = () => {
+        if (cfg[id] > 0) last = cfg[id];
+        el.value = String(enabled.checked ? last : 0);
+        el.onchange();
+      };
+    }
     el.onchange = () => {
       if (el.value && el.checkValidity()) change(id, Number(el.value));
       el.value = String(cfg[id] || 0);
+      if (enabled) enabled.checked = cfg[id] > 0;
     };
   };
   toggle(box, "enabled", "开启监测");

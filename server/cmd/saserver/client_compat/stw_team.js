@@ -700,16 +700,15 @@ export function renderStwTeam(page, a, tab = "") {
     petList = (d.pets?.pets || []).filter(pet => stwTeamPet(pet, d.pets));
     items = (d.inventory?.items || []).filter(stwTeamItem);
     choices(cards, "请选择在线名片", cardList, c => c.name + " Lv." + c.level);
-    choices(courier, "普通信件", petList, p => (p.slot + 1) + " · " + (p.freeName || p.name));
+    choices(courier, category === "supply" ? "请选择休息宠" : "普通信件", petList, p => (p.slot + 1) + " · " + (p.freeName || p.name));
     choices(attachment, "无附件", items, i => (i.slot - 8) + " · " + i.name + " ×" + (i.pile || 1));
   }
   refresh();
   if (!category && tab !== "自动回信") element("small",
-    tab === "自动寄气" ? "按己方库存求助，或选在线名片和休息宠按批寄出。收到来信不会自动寄物。" :
     "寄送物资须选择休息宠和一格可寄物品，整格寄出。单封寄送需要确认。批量寄送在战斗设置的队伍邮件页。", mail);
   const send = row(address);
   button(send, "刷新名片和背包", () => { edit(); refresh(); updateSlots(); });
-  if (category !== "supply" && tab !== "自动寄气" && tab !== "自动回信") button(mail, "预览并寄送", () => {
+  if (category !== "supply" && tab !== "自动回信") button(mail, "预览并寄送", () => {
     if (s.permit) return tell("已有授权，请先取消。");
     const card = cardList[cards.value], pet = petList[courier.value], item = items[attachment.value];
     const text = body.value.trim();
@@ -735,7 +734,7 @@ export function renderStwTeam(page, a, tab = "") {
     tell("已向 " + card.name + " 提交寄送，请查看游戏回执。");
   });
   const parcel = stwGroup(root, "批量寄送 · 本次登录");
-  const gas = category === "supply" || tab === "自动寄气";
+  const gas = category === "supply";
   const mode = stwSelect(parcel, "寄送范围", gas ? "3" : "0", [
     ...(gas ? [] : [["0","送选定道具"], ["1","送水送气"]]), ["2","送智慧果"], ["3","只送气瓶"],
   ], "107-1433");

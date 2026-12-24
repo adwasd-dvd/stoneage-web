@@ -484,10 +484,9 @@ test("STW #144 reads only by selection and prepares a plain reply without copyin
 
 test("STW #108 requests only below threshold across all bag pages, never for equipped or overflow items", t => {
   const {a,item,details,page,calls,card,click,set} = fixture(t);
-  a.info = {body:page};
-  a.infoTab = "自动寄气";
+  a.settingsPage = "supply";
   details.inventory.items = [8,53,54].map(slot => ({...item,slot}));
-  renderStwTeam(page,a,a.infoTab);
+  renderStwTeam(page,a,"自动送气");
   assert.equal(page.get("寄送范围").value,"3");
   assert.equal(page.get("随信道具"),undefined);
   set("在线收件人","0");

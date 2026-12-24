@@ -2535,12 +2535,24 @@ export class FieldAssist {
     this.fieldItems = element("div", "", recovery, {class:"stw-timed"});
     // Preserve saved restrictions. Opening the sheet never grants permission to use a different item.
     const links = element("div","",recovery,{class:"stw-recovery-links"});
+    const fieldBag = this.fieldBag = element("div","",recovery,{class:"stw-field-bag"});
+    fieldBag.hidden = true;
     for (const [label,target,section] of [
       ["叠加、卸装与用药","care","背包整理"], ["自动丢弃","care","自动丢弃"],
       ["组队与队友控制","team","队伍"], ["寄送与回信","team","名片补给"],
     ]) {
       element("button",label,links,{type:"button"}).onclick = () => {
         if (!this.settings.open || this.settingsPage!=="recovery" || !this.powered) return;
+        if (target === "care") {
+          const hide = !fieldBag.hidden && fieldBag.dataset.group === section;
+          fieldBag.hidden = hide;
+          if (hide) return;
+          if (!fieldBag.firstElementChild) renderStwCare(fieldBag,this,true);
+          fieldBag.dataset.group = section;
+          fieldBag.querySelector('[data-stw-section="'+section+'"]')?.click();
+          fieldBag.scrollIntoView({block:"nearest"});
+          return;
+        }
         this.selectSettingsPage(target);
         this.settingsPages.get(target).section.querySelector('[data-stw-section="'+section+'"]')?.click();
       };
@@ -2559,7 +2571,11 @@ export class FieldAssist {
         dialog.close();
       }
     });
-    dialog.addEventListener("close", () => { this.syncClassic?.(); });
+    dialog.addEventListener("close", () => {
+      fieldBag.hidden = true;
+      fieldBag.replaceChildren();
+      this.syncClassic?.();
+    });
     this.policyFields = policyFields;
   }
 
@@ -2842,6 +2858,8 @@ export class FieldAssist {
   selectSettingsPage(id) {
     if (!this.settingsPages.has(id)) id = "stw";
     this.settingsPage = id;
+    this.fieldBag.hidden = true;
+    this.fieldBag.replaceChildren();
     this.showRosters = null;
     this.settings.dataset.category = id;
     if (this.settingsTitle) this.settingsTitle.textContent = "战斗设置";

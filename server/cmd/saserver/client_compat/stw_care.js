@@ -103,7 +103,7 @@ function stwCareReport(a, s, d, now) {
   if (report.textContent !== summary) report.textContent = summary;
 }
 
-export function renderStwCare(page, a) {
+export function renderStwCare(page, a, fieldOnly = false) {
   page.replaceChildren();
   const s = stwCareState(a), key = a.key;
   const root = element("div", "", page, { class: "sa-assist-page" });
@@ -295,6 +295,11 @@ export function renderStwCare(page, a) {
     return true;
   });
   element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。仅执行这里选定的规则。", auto);
+  if (fieldOnly) {
+    info.hidden = true;
+    stwSections(root,[["背包整理",bag],["自动丢弃",auto]]);
+    return;
+  }
   const pets = stwGroup(root, "战宠与孵蛋");
   toggle(pets, "lock", "锁定当前战宠", "187-lock", d => {
     if (stwArmBattleLock(a,s,d)) return true;
