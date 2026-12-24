@@ -16,12 +16,12 @@ import (
 	"sa/server/internal/world"
 )
 
-type footprintClient struct{ region chan *proto.MapData }
+type footprintClient struct{ regions []*proto.MapData }
 
-func (c footprintClient) Kick(string) {}
-func (c footprintClient) Send(m proto.Message) {
+func (c *footprintClient) Kick(string) {}
+func (c *footprintClient) Send(m proto.Message) {
 	if region, ok := m.(*proto.MapData); ok {
-		c.region <- region
+		c.regions = append(c.regions, region)
 	}
 }
 
@@ -56,15 +56,16 @@ func TestClientRuriFootprint(t *testing.T) {
 		defer close(stopped)
 		w.Run(ctx)
 	}()
-	cl := footprintClient{make(chan *proto.MapData, 1)}
+	// Only the world goroutine appends. Inspect all replies after it exits.
+	cl := &footprintClient{}
 	w.Enter(c, cl)
 	w.MapReq(int(c.ID), c.Floor, 19, 0, 50, 23)
 	cancel()
 	<-stopped
-	if w.Panics() != 0 || len(cl.region) != 1 {
+	if w.Panics() != 0 || len(cl.regions) != 1 {
 		t.Fatal("missing map reply")
 	}
-	reply, err := proto.Encode(<-cl.region)
+	reply, err := proto.Encode(cl.regions[0])
 	if err != nil {
 		t.Fatal(err)
 	}

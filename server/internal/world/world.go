@@ -1181,7 +1181,7 @@ func (w *World) landingView(e *entity, floor, x, y int) *proto.LandingView {
 		return nil
 	}
 	f := w.game.Floors[floor]
-	if !f.In(x, y) {
+	if f == nil || !f.In(x, y) {
 		return nil
 	}
 	if last, ok := e.landingViews[floor]; ok && last == [2]int{x, y} {

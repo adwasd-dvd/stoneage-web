@@ -13,6 +13,9 @@ func TestRuriClientFootprint(t *testing.T) {
 		t.Fatal("expected native GMSV step into the middle of the object")
 	}
 	w.Do(func() {
+		if got := w.landingView(&entity{}, -1, 0, 0); got != nil {
+			t.Error("missing floor must have no landing view")
+		}
 		if got := w.mapRegion(f.ID, 33, 8, 36, 9).Walk; got != "000" {
 			t.Errorf("three-cell mask = %q, want 000", got)
 		}
