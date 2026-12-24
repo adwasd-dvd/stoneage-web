@@ -7170,8 +7170,12 @@ test("140: necklaces require a pet and an explicit choice, detached menus cannot
   const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
   Object.assign(item,{necklaceId:"charm",necklace:[0,2,0,0],fieldHPKey:""});
   a.info.sync(data);
-  find("[45] 药").onclick();
-  find("[45] 药").ondblclick();
+  const row = find("[45] 药");
+  row.onclick({detail:1});
+  row.ondblclick();
+  assert.equal(find("给1·小蓝"),undefined);
+  assert.deepEqual(sent,[]);
+  row.oncontextmenu({preventDefault(){}});
   assert.equal(find("自己使用"),undefined);
   assert.equal(find("队友2·乙"),undefined);
   const target = find("给1·小蓝");
