@@ -1533,7 +1533,6 @@ export class FieldAssist {
   target = null;
   battleSequence = 0;
   mapSequence = 0;
-  selectingPoint = false;
   drops = null;
   dropStatus = "";
   dropSelection = new Map();
@@ -1629,19 +1628,28 @@ export class FieldAssist {
     const panel = this.panel = element("form", "", hud, { id: "sa-assist-panel", class: "sa-assist-panel", novalidate: "" });
     panel.hidden = true;
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
-    element("strong", "STW 1.13", heading);
-    this.stwMode = element("output", "", heading, { class: "sa-stw-mode" });
-    const columns = this.columnsButton = element("button", "", heading, {
-      type:"button", class:"stw-columns-toggle", "aria-keyshortcuts":"F3", title:"显示模式 (F3)",
-    });
-    columns.onclick = () => this.setColumnMode(stage, !this.singleColumn.matches, true);
+    const caption = element("strong", "", heading, { class:"stw-caption" });
+    element("span", "STW 1.13", caption);
+    const roleName = element("bdi", "", caption);
+    const roleLevel = element("span", "", caption);
+    this.syncCaption = player => {
+      // STW 1.13 #102, 40C405. Never carry a previous character into the new title.
+      const name = player?.name && this.key === `sa.assist.${player.name}` ? player.name : "";
+      const level = name && Number.isInteger(player.level) ? "Lv:" + player.level : "";
+      if (roleName.textContent !== name || roleLevel.textContent !== level) {
+        roleName.textContent = name;
+        roleLevel.textContent = level;
+        caption.title = ["STW 1.13", name, level].filter(Boolean).join(" ");
+      }
+    };
+    panel.setAttribute("aria-keyshortcuts", "F3");
     this.setColumnMode(stage, this.autoColumns.matches, false);
     document.defaultView?.addEventListener?.("keydown", e => {
       if (e.key !== "F3" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing ||
           !this.powered || panel.hidden || hud.hidden || this.settings.open || this.info || this.tasks ||
           e.target?.closest?.("input,textarea,select,[contenteditable=true],dialog")) return;
       e.preventDefault();
-      if (!e.repeat) columns.click();
+      if (!e.repeat) this.setColumnMode(stage, !this.singleColumn.matches, true);
     }, true);
     const quickSettings = element("button", "设置", heading, { type:"button", class:"stw-open-settings", "aria-label":"战斗设置" });
     const close = element("button", "×", heading, { type: "button", "aria-label": "收起", title: "收起" });
@@ -1657,11 +1665,17 @@ export class FieldAssist {
       return button;
     };
     this.pages = new Map();
-    for (const [side, label, entries] of [
+    // #102 lays out the six buttons in two rows of three in narrow mode.
+    // Only 主控 owns the fixed right body, regardless of button position.
+    const panes = new Map();
+    for (const side of ["left","right"]) {
+      panes.set(side, element("div", "", body, { class: "sa-assist-body", "data-side": side }));
+    }
+    for (const [group, label, entries] of [
       ["left", "地图与资料", [["map", "地图", 1441], ["talk", "说话", 1442], ["script", "脚本", 1443], ["player", "人物"], ["party", "队伍"]]],
       ["right", "战斗与控制", [["report", "战况", 1444], ["secondary", "副控", 1445], ["general", "主控", 1446]]],
     ]) {
-      const nav = element("nav", "", tabs, { class: "sa-assist-tabs", "aria-label": label, "data-side": side });
+      const nav = element("nav", "", tabs, { class: "sa-assist-tabs", "aria-label": label, "data-side": group });
       // Short landscape: touch adjustment can land on the navigation
       // strip's padding instead of the tab directly above/below it.
       nav.onclick = event => {
@@ -1671,8 +1685,9 @@ export class FieldAssist {
           if (event.clientX >= rect.left && event.clientX < rect.right) return button.click();
         }
       };
-      const pane = element("div", "", body, { class: "sa-assist-body", "data-side": side });
       for (const [id, title, code] of entries) {
+        const side = id === "general" ? "right" : "left";
+        const pane = panes.get(side);
         const section = element("section", "", pane, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
         const button = code ? element("button", title, nav, { type: "button", "aria-controls": section.id }) : null;
         if (button) {
@@ -1685,7 +1700,7 @@ export class FieldAssist {
       }
     }
     const general = this.pages.get("general").section;
-    const encounter = stwMainWindow(this, general, this.pages.get("secondary").section);
+    stwMainWindow(this, general, this.pages.get("secondary").section);
     shortcut("资料显示","资料",{"data-stw":"189-1033"}).onclick = () => stwInfoWindow(this,false);
     const openBattle = () => {
       this.settingsPage = "stw";
@@ -1704,59 +1719,16 @@ export class FieldAssist {
       this.syncStwTools();
     };
     shortcut("任务设置","任务",{}).onclick = () => this.openTasks();
-    this.hp = element("input", "", element("label", "停止体力 (%)", encounter), { type: "number", min: "1", max: "100" });
-    const capture = this.captureFields = element("fieldset", "", encounter);
-    element("legend", "捕捉目标", capture);
-    this.name = element("input", "", element("label", "宠物名称", capture), { maxlength: "40", placeholder: "输入完整名称" });
-    this.level = element("input", "", element("label", "等级", capture), { type: "number", min: "1", max: "999" });
-    this.captureHp = element("input", "", element("label", "有手下留情时，削弱至 (%) 再抓", capture),
-      { type: "number", min: "1", max: "100" });
-    this.encounterPoint = element("output", "", encounter);
-    const begin = element("button","开始遇敌", encounter, {type:"button"});
-    begin.onclick = () => {
-      if (this.run || this.serverTask || this.rightPage !== "secondary" ||
-          this.singleColumn?.matches && this.page !== "secondary") return;
-      // Touch Safari can dispatch click without focusin on the visible pane.
-      this.activatePage("secondary");
-      this.readProfile();
-      try { this.start(performance.now(), this.mode.value); }
-      catch (e) { this.message.textContent = e.message; }
-    };
     const map = this.pages.get("map").section;
     this.mapLocation = element("output", "", map, { class: "sa-stw-location" });
     this.mountBookmarks(map);
-    const placeTools = element("details","",map,{class:"stw-map-more"});
-    element("summary","选点与遇敌地点",placeTools);
-    const mapTools = element("div", "", placeTools, { class: "sa-stw-grid" });
-    const nativeMap = element("button", "打开游戏地图", mapTools, { type: "button" });
-    nativeMap.onclick = () => {
-      nativeMap.blur();
-      this.host.openMap();
-    };
-    this.mapPreview = element("output", "在游戏画面选一个可通行的格子。", placeTools);
-    this.pickPoint = element("button", "在游戏画面选点", mapTools, { type: "button" });
-    this.pickPoint.onclick = () => {
-      this.selectingPoint = true;
-      this.hud.dataset.picking = "";
-      this.mapPreview.textContent = "点击游戏画面上的目标格子。";
-      this.render();
-    };
-    const mapActions = element("div", "", placeTools, { class: "sa-assist-checks" });
-    this.setPoint = element("button", "设为遇敌地点", mapActions, { type: "button" });
-    this.setPoint.onclick = () => {
-      this.profile.destination = this.selected;
-      this.readProfile();
-      this.selectPage("general");
-    };
-    this.clearPoint = element("button", "改为原地遇敌", mapActions, { type: "button" });
-    this.clearPoint.onclick = () => { this.profile.destination = null; this.readProfile(); };
-    this.appendPoint = element("button", "添加到脚本", mapActions, { type: "button" });
-    this.appendPoint.hidden = this.appendPoint.disabled = true;
     this.mountStwTools();
     general.append(shortcuts);
     const route = this.routeFields = this.pages.get("script").section;
     this.mountScriptRunner(route);
     this.execution = element("output", "", route, { class: "sa-assist-catalog-details", role: "status" });
+    this.contractResult = element("output", "", route, { class: "sa-assist-catalog-details" });
+    this.contractResult.hidden = true;
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
 
@@ -1974,14 +1946,13 @@ export class FieldAssist {
       }
     };
     this.setCatalog([]);
-    this.selectPage("map");
+    this.selectPage("secondary");
     this.selectPage("general");
     this.syncForm();
     this.render();
   }
 
-  // #184. Bookmarks and typed coordinates use the same walkability and
-  // path checks as a point selected on the field.
+  // #184. Check both walkability and the path to a saved coordinate.
   mountBookmarks(map) {
     const box = element("div", "", map, { class: "sa-stw-bookmarks" });
     this.bookmarks = [];
@@ -2004,7 +1975,7 @@ export class FieldAssist {
     const actions = element("div", "", box, { class: "sa-stw-map-buttons" });
     this.goBookmark = element("button", "前往", actions, { type: "button", "aria-label": "步行前往", "data-stw": "184-1037" });
     this.deleteBookmark = element("button", "删除", actions, { type: "button", "aria-label": "删除书签", "data-stw": "184-1038" });
-    const save = this.bookmarkSave = element("button", "新增", actions, { type: "button", title: "将坐标加入书签", "data-stw": "184-1039" });
+    const save = this.bookmarkSave = element("button", "新增", actions, { type: "button", title: "将坐标加入书签", "aria-label": "收藏当前位置", "data-stw": "184-1039" });
     const note = this.bookmarkNote = element("output", "", box, { role: "status" });
 
     const selected = () => this.bookmarks.find(mark => mark.id === this.bookmarkList.value) ??
@@ -2033,8 +2004,8 @@ export class FieldAssist {
         note.textContent = "只可收藏当前地图坐标。";
         return;
       }
-      const point = this.selected ?? field?.self;
-      if (!this.key || !field?.self || !point || this.selected && point.floor !== field.floor) return;
+      const point = field?.self;
+      if (!this.key || !point) return;
       const x = east.value === "" ? point.x : Number(east.value);
       const y = south.value === "" ? point.y : Number(south.value);
       if ((east.value === "") !== (south.value === "") || east.validity?.badInput || south.validity?.badInput ||
@@ -2077,7 +2048,7 @@ export class FieldAssist {
       }
       if (!mark) { note.textContent = "请选书签或输入坐标。"; return; }
       if (!field?.self || this.run || this.serverTask || battle || blocked || manual ||
-          this.selectingPoint || field.locked || field.follower || field.waitingWarp || field.target || field.self.moving?.(performance.now())) {
+          field.locked || field.follower || field.waitingWarp || field.target || field.self.moving?.(performance.now())) {
         note.textContent = "请先停止任务并在地图上站定。";
         return;
       }
@@ -2184,7 +2155,7 @@ export class FieldAssist {
       ["游戏地图", () => this.host.openMap()], ["任务设置", () => this.openTasks()],
       ["辅助设置", () => this.openSettings()], ["快速战况", () => this.selectPage("report")],
       ["召集组队", () => this.openRecruit()], ["战斗统计", () => stwInfoWindow(this,false,"战斗统计")],
-      ["聊天专页", () => stwInfoWindow(this,false,"聊天专页")], ["一般邮件", () => stwInfoWindow(this,false,"一般邮件")],
+      ["聊天", () => stwInfoWindow(this,false,"聊天")], ["名片来信", () => stwInfoWindow(this,false,"名片来信")],
       ["背包宠物", () => { this.settingsPage = "care"; this.openSettings(); }],
       ["自动加点", () => { this.settingsPage = "points"; this.openSettings(); }],
     ]) {
@@ -2228,8 +2199,8 @@ export class FieldAssist {
       stwSpeechSend(this,performance.now());
       hint.textContent = this.teamSession?.speech?.status || "";
     };
-    const launch = this.chatShortcut = element("button","聊天专页",talk,{type:"button"});
-    launch.onclick = () => stwInfoWindow(this,false,"聊天专页");
+    const launch = this.chatShortcut = element("button","聊天",talk,{type:"button"});
+    launch.onclick = () => stwInfoWindow(this,false,"聊天");
     const stop = this.chatStop = element("button","停止自动说话",talk,{type:"button"});
     stop.hidden = true;
     stop.onclick = () => stwSpeechStop(this);
@@ -2256,9 +2227,9 @@ export class FieldAssist {
       this.togglePanel(false);
     };
     this.syncStwTools = () => {
-      const mode = battleModes[this.syncStwBattle()] || battleModes.manual;
-      if (this.stwMode.textContent !== mode) this.stwMode.textContent = mode;
-      const { field, battle, cursor, gameTime } = this.host.state();
+      this.syncStwBattle();
+      const { field, battle, cursor, gameTime, status: player } = this.host.state();
+      this.syncCaption(player);
       if (this.placeFloor !== field?.floor) {
         this.bookmarkFloor = null;
         this.bookmarkNote.textContent = this.bookmarkTitle.value = "";
@@ -2268,7 +2239,7 @@ export class FieldAssist {
       this.deleteBookmark.disabled = !!battle || !this.bookmarks.some(p=>p.id===this.bookmarkList.value);
       const details = this.host.details?.();
       const text = [
-        "游戏状态　" + (battle ? "战斗中" : field?.self ? this.status : "未登录"),
+        "游戏状态　" + (battle ? "战斗中" : field?.self ? (this.lastScriptResult?.text === this.status ? "待命" : this.status) : "未登录"),
         "当前坐标　" + (field?.self ? field.self.x + ", " + field.self.y : "—"),
         "鼠标位置　" + (cursor ? cursor.x + ", " + cursor.y : "—"),
         "身上现金　" + (details?.inventory?.gold ?? "—"),
@@ -2299,13 +2270,11 @@ export class FieldAssist {
   setColumnMode(stage, single, explicit) {
     this.singleColumn = explicit ? {matches:single} : this.autoColumns;
     stage.dataset.stwLayout = single ? "single" : "double";
-    this.columnsButton.textContent = single ? "双栏" : "单栏";
-    this.columnsButton.setAttribute("aria-label", "切换到" + this.columnsButton.textContent);
     if (explicit) {
       if (!single) this.selectPage("map");
       this.selectPage("general");
     }
-    if (this.pages) this.syncPaneTabs();
+    if (this.pages?.size) this.syncPaneTabs();
   }
 
   // #186 uses a SysTreeView32, not the #150 script editor. The tree
@@ -2410,9 +2379,11 @@ export class FieldAssist {
         leaves.get(id)?.setAttribute("aria-pressed","true");
       }
       this.syncScriptLocation(this.host.state().field);
-      const title = task?.title || choice?.title || (local && labels[local.mode]) || "未选择脚本";
+      const result = !busy && this.lastScriptResult;
+      const completed = result && (!choice || choice.id === result.id);
+      const title = task?.title || choice?.title || (local && labels[local.mode]) || (completed && result.title) || "未选择脚本";
       status.textContent = status.title = title;
-      const line = this.scriptProgress.textContent || (busy ? this.status : choice ? scriptAvailability(choice).label : "—");
+      const line = this.scriptProgress.textContent || (busy ? this.status : completed ? result.detail : choice ? scriptAvailability(choice).label : "—");
       command.textContent = command.title = "当前指令：" + line;
       run.disabled = busy || !choice || this.catalogSelect.value !== id || !choice.native && !choice.steps?.length;
       pause.disabled = stop.disabled = !busy;
@@ -2484,11 +2455,11 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    // #129, original tab insertion order. Web extensions remain accessible in 更多.
-    const primary = [["stw","人物设置"], ["recovery","其他设置"], ["hunt","捕捉宠物设置"],
-      ["watch","一般设置"], ["speech","说话设置"]];
-    const extra = [["team","队伍邮件"], ["care","背包宠物"], ["profiles", "方案"], ["advice", "调参"],
-      ["petswap", "自动换宠"], ["points", "自动加点"]];
+    // Use the six tabs from the supplied 1.13 UI, not the five labels at 42AFF8.
+    const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"],
+      ["watch","异常处理"], ["parcel","邮寄宠物"], ["supply","自动送气"]];
+    const extra = [["speech","说话设置"], ["team","队伍邮件"], ["care","背包宠物"],
+      ["profiles","方案"], ["advice","调参"], ["petswap","自动换宠"], ["points","自动加点"]];
     for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label.slice(0, 2), tabs, { type: "button", "aria-label": label, title:label });
       element("span", label.slice(2), button, { class:"stw-tab-suffix" });
@@ -2550,16 +2521,38 @@ export class FieldAssist {
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
+    // Preserve the independent hard stop and allow clearing a legacy destination.
+    this.hp = stwNumber(field,"停止体力 (%)",this.profile.hp,100);
+    this.hp.min = "1";
+    this.hp.onchange = () => {
+      if (!Number.isInteger(Number(this.hp.value)) || this.hp.value < 1 || this.hp.value > 100) this.hp.value = this.profile.hp;
+      this.readProfile();
+    };
+    this.clearPoint = element("button","改为原地遇敌",field,{type:"button"});
+    this.clearPoint.hidden = true;
+    this.clearPoint.onclick = () => { this.profile.destination = null; this.readProfile(); };
     this.fieldTools = element("fieldset", "", recovery, {class:"sa-stw-field-tools"});
     this.fieldItems = element("div", "", recovery, {class:"stw-timed"});
     // Preserve saved restrictions. Opening the sheet never grants permission to use a different item.
     const links = element("div","",recovery,{class:"stw-recovery-links"});
+    const fieldBag = this.fieldBag = element("div","",recovery,{class:"stw-field-bag"});
+    fieldBag.hidden = true;
     for (const [label,target,section] of [
       ["叠加、卸装与用药","care","背包整理"], ["自动丢弃","care","自动丢弃"],
       ["组队与队友控制","team","队伍"], ["寄送与回信","team","名片补给"],
     ]) {
       element("button",label,links,{type:"button"}).onclick = () => {
         if (!this.settings.open || this.settingsPage!=="recovery" || !this.powered) return;
+        if (target === "care") {
+          const hide = !fieldBag.hidden && fieldBag.dataset.group === section;
+          fieldBag.hidden = hide;
+          if (hide) return;
+          if (!fieldBag.firstElementChild) renderStwCare(fieldBag,this,true);
+          fieldBag.dataset.group = section;
+          fieldBag.querySelector('[data-stw-section="'+section+'"]')?.click();
+          fieldBag.scrollIntoView({block:"nearest"});
+          return;
+        }
         this.selectSettingsPage(target);
         this.settingsPages.get(target).section.querySelector('[data-stw-section="'+section+'"]')?.click();
       };
@@ -2578,7 +2571,11 @@ export class FieldAssist {
         dialog.close();
       }
     });
-    dialog.addEventListener("close", () => { this.syncClassic?.(); });
+    dialog.addEventListener("close", () => {
+      fieldBag.hidden = true;
+      fieldBag.replaceChildren();
+      this.syncClassic?.();
+    });
     this.policyFields = policyFields;
   }
 
@@ -2652,7 +2649,7 @@ export class FieldAssist {
       }
       return;
     }
-    const ready = !this.settings?.open && !this.guard && !this.selectingPoint &&
+    const ready = !this.settings?.open && !this.guard &&
       !this.teamSession?.permit && !this.stwWatch?.blocked && !this.fieldSpell?.pending &&
       !this.careSession?.pending && stwCareIdle(this,d,true);
     if (!ready) return;
@@ -2741,7 +2738,7 @@ export class FieldAssist {
     if (now < job.next || !field?.self || manual || field.target || field.self.moving?.(now) || field.locked || field.waitingWarp || battle || blocked ||
         this.settings?.open || this.guard || this.serverTask || this.run && (this.run.mode !== "train" || this.run.paused) ||
         this.stwWatch?.blocked || this.careSession?.pending || this.teamSession?.permit || this.drops ||
-        this.pendingEquip?.length || this.selectingPoint || !Number.isFinite(status.mp) || status.mp < job.mp) return;
+        this.pendingEquip?.length || !Number.isFinite(status.mp) || status.mp < job.mp) return;
     const before = status.mp;
     if (!this.host.useFieldSkill?.(job.slot)) { job.next = now + 500; return; }
     job.pending = {status, before, until:now + 8000};
@@ -2845,7 +2842,6 @@ export class FieldAssist {
     if (!this.powered) return;
     this.info?.close();
     this.updateSwapHint();
-    this.cancelPoint();
     this.tactics = stwActionsOnly(this.policy.stwActions, this.policy.stw);
     for (const [input, key] of this.policyFields) {
       if (input.type === "checkbox") input.checked = this.policy[key];
@@ -2862,6 +2858,8 @@ export class FieldAssist {
   selectSettingsPage(id) {
     if (!this.settingsPages.has(id)) id = "stw";
     this.settingsPage = id;
+    this.fieldBag.hidden = true;
+    this.fieldBag.replaceChildren();
     this.showRosters = null;
     this.settings.dataset.category = id;
     if (this.settingsTitle) this.settingsTitle.textContent = "战斗设置";
@@ -2871,7 +2869,7 @@ export class FieldAssist {
     for (const [key, { button, section }] of this.settingsPages) {
       button.setAttribute("aria-pressed", String(key === id));
       section.hidden = key !== id;
-      if (section.hidden && ["stw", "hunt", "watch"].includes(key)) section.replaceChildren();
+      if (section.hidden && ["stw", "hunt", "watch", "parcel", "supply"].includes(key)) section.replaceChildren();
     }
     if (id === "recovery") {
       this.refreshRecoveryChoices();
@@ -2892,6 +2890,8 @@ export class FieldAssist {
         ["队伍",panels[4]], ["人宠",panels[5]]]);
     }
     if (id === "speech") renderStwSpeech(this.settingsPages.get(id).section, this);
+    if (id === "parcel" || id === "supply")
+      renderStwTeam(this.settingsPages.get(id).section, this, id === "parcel" ? "邮寄宠物" : "自动送气");
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
@@ -3145,7 +3145,6 @@ export class FieldAssist {
       this.info?.close();
       this.cancelTargetCheck();
     } else stwLoadPlaces(this);
-    this.cancelPoint();
     this.panel.hidden = !open;
     this.placeBattleLog?.();
     if (open) { this.syncView(); this.questProgressChanged(); }
@@ -3153,8 +3152,12 @@ export class FieldAssist {
   }
 
   syncPaneTabs() {
+    const single = this.singleColumn?.matches;
+    const visible = single ? this.page : this.leftPage;
+    this.panel.dataset.scriptVisible = String(visible === "script");
     for (const [id, page] of this.pages) {
-      const selected = this.singleColumn?.matches ? id === this.page : !page.section.hidden;
+      const selected = id === (visible === "player" || visible === "party" ? "secondary" : visible);
+      if (id === "general") page.button.disabled = !single;
       page.button?.setAttribute("aria-pressed", String(selected));
     }
   }
@@ -3162,7 +3165,6 @@ export class FieldAssist {
   activatePage(id) {
     if (id === this.page) return;
     this.cancelTargetCheck();
-    this.cancelPoint();
     this.page = id;
     this.panel.dataset.side = this.pages.get(id).side;
     this.syncPaneTabs();
@@ -3179,11 +3181,11 @@ export class FieldAssist {
     for (const [key, page] of this.pages) {
       if (page.side !== side) continue;
       page.section.hidden = key !== id;
-
     }
     this.pages.get(id).pane.scrollTop = 0;
     this.activatePage(id);
     if (id === "report") this.syncQuickReport();
+    if (id === "secondary") this.syncWorkshop?.();
     if (id === "party" || id === "player") this.renderDetails();
   }
 
@@ -3986,6 +3988,7 @@ export class FieldAssist {
       this.checkpointOffer = null;
     }
     if (message.state === "running" || message.state === "paused") {
+      this.lastScriptResult = null;
       // A recoverable pause names the condition that lets it continue by itself.
       this.serverTask = message.state === "paused" && message.resume
         ? { ...message, detail: `${message.detail} · ${message.resume}` }
@@ -4000,7 +4003,15 @@ export class FieldAssist {
           this.beginPreparation(trip.target, "正在核对背包和任务进度…");
         }
       }
-      this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
+      // Server appends its contract tally to a completed route. Keep errors
+      // visible, and isolate only the two success formats from the progress.
+      const done = message.state === "done";
+      const detail = message.detail || "";
+      const tally = done && detail.match(/ · (契约相符 \d+\/\d+|契约已确认（连续 \d+ 次实测相符）)(?= · |$)/);
+      const progress = tally ? detail.replace(tally[0], "") : detail;
+      const text = message.title ? `${message.title} · ${progress}` : progress;
+      this.lastScriptResult = done ? {id:message.id, title:message.title, detail:progress, text, tally:tally?.[1]} : null;
+      this.show(text);
       if (this.page === "script" || leftVisible(this, "script")) this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
     }
     if (this.policy?.stwPlans?.length) this.syncPolicy();
@@ -4086,8 +4097,7 @@ export class FieldAssist {
     this.pointLock.checked = this.policy.protectPoint;
     this.syncClassic?.();
     this.quickLogToggle.checked = this.policy.combatLog;
-    const hint = this.policy.stationary ? "开始后快速遇敌，按游戏节奏等怪。" : "开始后在附近可走的格子之间移动引怪。";
-    if (this.huntNote.textContent !== hint) this.huntNote.textContent = hint;
+    this.syncWorkshop?.();
     const { field } = this.host.state();
     if (field?.self) {
       const location = `地图　${field.floorName || ""} ${field.floor}\n坐标　${field.self.x}, ${field.self.y}`;
@@ -4570,39 +4580,25 @@ export class FieldAssist {
 
   readProfile() {
     this.profile = {
-      mode: this.mode.value, hp: Number(this.hp.value), name: this.name.value.trim(),
-      level: Number(this.level.value), captureHp: Number(this.captureHp.value),
+      ...this.profile, hp: Number(this.hp.value),
       route: this.routeText.disabled ? this.profile.route : this.routeText.value,
-      destination: this.profile.destination,
       points: this.routeText.disabled ? this.profile.points : livePoints(this.routeText.value, this.profile.points),
     };
-    this.syncFields();
     this.render();
     if (this.key) try { localStorage.setItem(this.key, JSON.stringify(this.profile)); } catch { /* storage can be disabled */ }
   }
 
-  syncFields() {
-    const capture = this.mode.value === "capture";
-    this.captureFields.hidden = !capture;
-    this.captureFields.disabled = !capture;
-  }
-
   syncForm() {
     if (!this.hud) return;
-    const { mode, hp, name, level, captureHp, route } = this.profile;
-    this.mode.value = mode === "capture" ? mode : "train";
-    this.hp.value = hp;
-    this.name.value = name;
-    this.level.value = level;
-    this.captureHp.value = captureHp;
-    this.routeText.value = route;
-    this.syncFields();
+    this.hp.value = this.profile.hp;
+    this.routeText.value = this.profile.route;
     this.render();
   }
 
   // NPC exchanges can change the next step without changing maps. Coalesce
   // quest, bag and pet updates and keep the normal confirmation flow intact.
   questProgressChanged(message) {
+    if (message?.t === "Pets" && this.reportExp?.waiting) this.bindReportGains(message.pets ?? []);
     const visible = () => leftVisible(this, "script") &&
       this.taskOptions.some(g => g.title === this.taskPicker.value && (["shinzo", "sky", "seal"].includes(g.handoff) || journeys.has(g.handoff)));
     if (!visible()) { this.progressPets = this.progressItems = null; return; }
@@ -4639,6 +4635,8 @@ export class FieldAssist {
     this.infoTab = null;
     this.tactics = null;
     this.key = key;
+    this.lastScriptResult = this.reportExp = this.reportPetGuards = null;
+    this.syncCaption?.(this.host.state().status);
     this.pendingStwMigration = "";
     this.stopFieldSpell("");
     this.stopStatPlan("");
@@ -4758,16 +4756,8 @@ export class FieldAssist {
     if (!show) this.info?.close();
     this.hud.hidden = !show;
     if (this.guard) this.tickGuard(performance.now());
-    if (!show || blocked) this.cancelPoint();
     if (show) stwWatchTick(this, performance.now());
     if (show && !this.panel.hidden) this.syncView();
-  }
-
-  cancelPoint() {
-    if (!this.selectingPoint) return;
-    this.selectingPoint = false;
-    delete this.hud.dataset.picking;
-    this.render();
   }
 
   checkMapPoint(field, point) {
@@ -4783,22 +4773,8 @@ export class FieldAssist {
     return nx === x && ny === y ? path.length : "当前已探索区域内没有到这个格子的路线。";
   }
 
-  addPoint(point) {
-    const { field } = this.host.state();
-    const steps = this.checkMapPoint(field, point);
-    if (typeof steps === "string") { this.mapPreview.textContent = steps; return; }
-    const [x, y] = point;
-    this.selected = { floor: field.floor, name: field.floorName ?? "", x, y, steps };
-    if (this.bookmarkCoords) {
-      this.bookmarkCoords[0].value = x;
-      this.bookmarkCoords[1].value = y;
-    }
-    this.cancelPoint();
-    this.setPoint.focus();
-  }
-
   appendSelectedPoint() {
-    if (this.appendPoint?.disabled) return;
+    if (this.routeText.disabled || !this.selected) return;
     const { x, y, floor, name } = this.selected;
     const lines = this.routeText.value.trim().split("\n").filter(Boolean);
     const id = newPointID([...(this.profile.points ?? []), ...lines.map(routePointID)]); // never an id already in the text
@@ -4875,10 +4851,9 @@ export class FieldAssist {
     if (!this.hud) return;
     this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
-    this.summary.textContent = this.selectingPoint ? "点击游戏画面选点"
-      : this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
-        : mode ? `${labels[mode]} · ${this.status}` : this.status;
-    if (this.encounterRecovery && !this.selectingPoint) {
+    this.summary.textContent = this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
+      : mode ? `${labels[mode]} · ${this.status}` : this.status;
+    if (this.encounterRecovery) {
       const detail = { recovering: "正在回复", no_recovery: "暂无可用回复", busy: "等待当前操作结束" };
       this.summary.textContent += ` · 遇敌暂停 · ${detail[this.encounterRecovery] ?? "等待体力恢复"}`;
     }
@@ -4889,7 +4864,12 @@ export class FieldAssist {
     this.stopButton.hidden = !mode;
     if (this.stwWatchText) this.summary.textContent += " · " + this.stwWatchText;
     this.panelStatus.textContent = this.summary.textContent;
-    this.panel.dataset.idle = String(!mode && !this.selectingPoint && this.page === "general" && this.status === "待命");
+    const result = this.lastScriptResult;
+    const finished = result && result.text === this.status && !this.status.includes("契约不符");
+    const notice = this.encounterRecovery || this.stwWatchText || this.run?.paused || this.serverTask?.state === "paused";
+    this.panelStatus.hidden = !notice && (!!mode || this.status === "待命" || !!finished);
+    this.contractResult.hidden = !result?.tally;
+    this.contractResult.textContent = result?.tally ? [result.title, result.tally].filter(Boolean).join(" · ") : "";
     this.scriptHelp?.show(this.serverTask?.helpId);
     if (this.sigButton) {
       const action = this.sigHuntAction();
@@ -4919,21 +4899,11 @@ export class FieldAssist {
         selected ? "待启动 · " + scriptLabel(chosen) : "先选任务或搜索，再选一条脚本。只检查条件不会启动。";
       this.execution.hidden = !!readingGuide;
     }
-    this.pickPoint.disabled = !!mode || this.selectingPoint;
-    if (this.goBookmark) {
-      this.bookmarkSave.setAttribute("aria-label", this.selected ? "收藏当前选点" : "收藏当前位置");
-      this.goBookmark.disabled = !!mode || this.selectingPoint;
-    }
-    this.setPoint.disabled = !this.selected || !!mode;
-    this.clearPoint.disabled = !this.profile.destination || !!mode;
-    this.encounterFields.disabled = !!mode;
+    if (this.goBookmark) this.goBookmark.disabled = !!mode;
+    this.clearPoint.hidden = !this.profile.destination;
+    this.clearPoint.disabled = !!mode || !this.profile.destination;
+    this.hp.disabled = !!mode;
     this.catalogPicker.disabled = !!mode;
-    const point = this.selected;
-    if (this.selectingPoint) this.mapPreview.textContent = "点击游戏画面上的目标格子。";
-    else this.mapPreview.textContent = point ? `目标 (${point.x}, ${point.y}) · 预计 ${point.steps} 步` : "在游戏画面选一个可通行的格子。";
-    const destination = this.profile.destination;
-    this.encounterPoint.textContent = destination
-      ? `遇敌地点 · 地图 ${destination.floor} (${destination.x}, ${destination.y})` : "遇敌地点 · 原地";
     const run = this.run;
     const step = run?.steps[run.cursor];
     this.trainingReport.hidden = !this.trainingSummary;
@@ -5051,7 +5021,7 @@ export class FieldAssist {
     if (mode === "route" && cursor >= steps.length) throw new Error("脚本已改动，断点超出脚本范围，请从头开始");
     if (mode !== "route" && destination) {
       const { floor, x, y } = destination;
-      if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在地图页重新选择");
+      if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在平时设置改为原地遇敌");
       steps.push({ op: "walk", args: [x, y], line: 1, text: `前往遇敌地点 (${x}, ${y})` });
     }
     const local = mode === "route" && route === this.profile.route;
@@ -5155,6 +5125,8 @@ export class FieldAssist {
   teamChat(m) { stwTeamChat(this, m); }
   quizReply(m) { return stwQuizReply(this,m); }
   teamChanged(m) {
+    const rule = this.teamSession?.rosterRule;
+    if (rule && !(m.slot ?? 0) && (!m.used || m.id !== rule.self.id)) this.teamSession.rosterRule = null;
     const link = this.teamSession?.control;
     if (link && ((m.slot ?? 0) === 0 || (m.slot ?? 0) === link.slot)) {
       const leader = (m.slot ?? 0) === 0;
@@ -5220,7 +5192,6 @@ export class FieldAssist {
     if (this.bookmarkNote) this.bookmarkNote.textContent = "";
     for (const input of this.bookmarkCoords ?? []) input.value = "";
     this.selected = null;
-    this.cancelPoint();
     this.render();
     if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
   }
@@ -5255,11 +5226,13 @@ export class FieldAssist {
     this.flushQuickReceipt();
     // Shared by normal and quick turns, never by two battles or saved plans.
     this.stwEncounter = {};
+    this.reportPetGuards = new Map((this.host.details?.()?.pets?.pets ?? []).map(p=>[p.slot ?? 0,{
+      guard:p.feedGuard, name:p.freeName || p.name, level:p.level, sprite:p.sprite,
+    }]));
     startStwStats(this, message, quick);
     this.reportTacticFallback(this.stwActivePlan ? ["场景方案 · " + this.stwActivePlan.name] : []);
     this.finishGuard("guard-cancel");
     this.clearTarget();
-    this.cancelPoint();
     // Some tasks hunt adults. Follow the server-approved
     // slots even when an underlevel pet of the same species appears.
     const id = this.serverTask?.id;
@@ -5381,22 +5354,27 @@ export class FieldAssist {
     this.classicSwap.checked = !!queued;
     this.classicSwap.disabled = !queued && (select.disabled || !select.value);
     this.classicSwap.title = reason || "仅下一次野战，换宠占用人宠双方回合";
-    const status = queued ? queued.name + (this.swapBattle ? " · 等待本场行动" : " · 等待下一场") :
-      this.swapStatus || reason || "仅野外自动或快速战斗。换宠当回合人宠均不出招，战后清除。";
+    const status = queued ? queued.name + (this.swapBattle ? " · 等待本场行动" : " · 等待下一场") : this.swapStatus || "";
     if (this.swapNotice && this.swapNotice.textContent !== status) this.swapNotice.textContent = status;
   }
 
   mountQuickReport() {
     const page = this.pages.get("report").section;
-    this.reportStats = ["人物资料", "战宠资料", "骑宠资料"].map(title => {
+    const group = title => {
       const box = element("fieldset", "", page);
       element("legend", title, box);
-      return element("output", "", box, { class: "sa-stw-location" });
-    });
-    const locks = element("div","",page,{class:"sa-stw-grid stw-report-locks"});
-    const lock = element("label", "", locks, { class: "sa-assist-check", title: "本次在线落马战后或下机后自动骑回，手动下骑解除。" });
-    const ride = this.reportRide = element("input", "", lock, { type: "checkbox", "data-stw": "187-1504" });
-    element("span", "锁骑宠", lock);
+      return box;
+    };
+    this.reportStats = [["人物资料",1335], ["战宠资料",1511], ["骑宠资料",1512]].map(([title,id]) =>
+      element("output", "", group(title), {class:"sa-stw-location", "data-stw":"187-" + id}));
+    const locks = group("锁定");
+    locks.classList.add("stw-report-locks");
+    const restore = this.reportFighter = stwBox(locks, "锁战宠", false, "187-1503");
+    this.fighterChoice = element("select", "", locks, {"aria-label":"锁战宠对象","data-stw":"187-1514"});
+    const ride = this.reportRide = stwBox(locks, "锁骑宠", false, "187-1504");
+    this.rideChoice = element("select", "", locks, {"aria-label":"锁骑宠对象","data-stw":"187-1451"});
+    ride.title = "本次在线落马战后或下机后自动骑回，手动下骑解除。";
+    this.fighterChoice.onchange = this.rideChoice.onchange = () => this.syncQuickReport();
     ride.onchange = () => {
       const p = this.reportMount;
       const current = this.host.details?.();
@@ -5406,7 +5384,6 @@ export class FieldAssist {
       }
       ride.checked = !!p?.rideLocked;
     };
-    const restore = this.reportFighter = stwBox(locks, "锁战宠", false, "187-1503");
     restore.onchange = () => {
       const session = stwCareState(this);
       const p = this.reportBattlePet;
@@ -5417,13 +5394,32 @@ export class FieldAssist {
       restore.checked = !!session.enabled.lock;
       this.lockNote.textContent = session.lockReason = session.note;
     };
-    this.lockNote = element("output", "", page, {role:"status"});
-    this.swapNotice = element("output", "", page, {role:"status"});
-    this.tacticNotice = element("output", "", page, { role: "status", "aria-label": "最近一次行动调整" });
-    const live = element("fieldset", "", page, {class:"stw-report-live"});
-    element("legend", "快速战况", live);
-    this.reportAction = element("output", "等待快速战斗", live);
-    element("button", "装备、宠物与道具", live, {type:"button"}).onclick = () => this.selectPage("player");
+    // Messages are exceptional. Do not consume a fifth row when idle.
+    this.lockNote = element("output", "", locks, {role:"status"});
+    this.swapNotice = element("output", "", locks, {role:"status"});
+    this.tacticNotice = element("output", "", locks, {role:"status","aria-label":"最近一次行动调整"});
+  }
+
+  // #187 lists all five slots. Choosing a row never sends a pet command.
+  // The game can only lock an existing mount. A waiting fighter is eligible
+  // only if the battle position is empty.
+  syncLockList(select, roster, current, available, locked, busy) {
+    const key = p => p ? String(p.slot ?? 0) : "";
+    const slots = Array.from({length:5},(_,i)=>roster.find(p=>(p.slot ?? 0)===i));
+    const rows = slots.map((p,i)=>[key(p), p ? (i+1)+" "+(p.freeName || p.name)+" Lv:"+p.level : (i+1)+" 空", !!p && available(p)]);
+    const stamp = JSON.stringify([key(current),rows,slots.map(p=>p?.feedGuard)]);
+    if (select.stamp !== stamp) {
+      select.stamp = stamp;
+      select.replaceChildren();
+      element("option","",select,{value:""});
+      for (const [value,label,enabled] of rows) {
+        element("option",label,select,{value:value || "empty-"+select.children.length}).disabled = !enabled;
+      }
+      select.value = key(current);
+    }
+    select.disabled = busy || locked || !rows.some(row=>row[2]);
+    if (locked) select.value = key(current);
+    return slots.find(p=>p && key(p)===select.value && available(p));
   }
 
   mountBattleStats(page) {
@@ -5444,39 +5440,44 @@ export class FieldAssist {
   }
 
   syncQuickReport() {
-    if (!this.reportAction || this.rightPage !== "report") return;
-    const { status, pets, battle, inventory } = this.host.details?.() ?? {};
-    const items = inventory?.items ?? [];
-    const at = slot => pets?.pets?.find(p => (p.slot ?? 0) === (slot ?? 0));
+    if (!this.reportStats || this.leftPage !== "report") return;
+    const { status, pets, battle } = this.host.details?.() ?? {};
+    const roster = pets?.pets ?? [];
+    const at = slot => roster.find(p => (p.slot ?? 0) === (slot ?? 0));
     this.syncBattleSwap(pets);
-    const mount = this.reportMount = pets?.pets?.find(p => p.rideLocked) ?? at(pets?.ride);
-    for (const [i, unit] of [status, at(pets?.battle), mount].entries()) {
-      const stats = !unit ? "—" : [
-        (unit.freeName || unit.name || "—") + "  Lv." + (unit.level ?? 1),
-        "体力 " + (unit.hp ?? 0) + "/" + (unit.maxHp ?? "—") + (i ? "" : "  气力 " + (unit.mp ?? 0) + "/" + (unit.maxMp ?? "—")),
-        ...(!i ? [
-          "攻 " + (unit.atk ?? "—") + "　防 " + (unit.def ?? "—") + "　敏 " + (unit.agi ?? "—"),
-          "石币 " + (inventory?.gold?.toLocaleString() ?? "—") + "　背包 " + items.filter(it=>stwBagSlot(it.slot)).length + "/" + stwBagSize,
-          "装备 " + (items.filter(it=>(it.slot??0) < 9 && it.name).map(it=>it.name).join("、") || "无"),
-        ] : [
-          "攻 " + (unit.atk ?? "—") + "　防 " + (unit.def ?? "—") + "　敏 " + (unit.agi ?? "—"),
-          "忠诚 " + (unit.loyalty ?? "—") + "　经验 " + (unit.exp ?? "—"),
-        ]),
+    const mount = roster.find(p => p.rideLocked) ?? at(pets?.ride);
+    const fighter = at(pets?.battle);
+    const result = this.reportExp;
+    for (const [i, unit] of [status, fighter, mount].entries()) {
+      const slot = unit?.slot ?? 0;
+      const earned = !i ? result?.exp : unit?.feedGuard && result?.guards?.get(slot) === unit.feedGuard
+        ? result.pets?.find(p => (p.slot ?? 0) === slot)?.exp : 0;
+      const stats = !unit ? "" : [
+        unit.name || "", unit.freeName || "", "Lv:" + (unit.level ?? 1),
+        "经验还欠:" + Math.max(0,(unit.nextExp ?? 0) - (unit.exp ?? 0)),
+        "当前得到:" + (earned ?? 0),
+        "HP:" + (unit.hp ?? 0) + "/" + (unit.maxHp ?? 0),
+        ...(!i ? ["MP:" + (unit.mp ?? 0) + "/" + (unit.maxMp ?? 0)] : []),
+        "攻:" + (unit.atk ?? 0) + "　防:" + (unit.def ?? 0),
+        "敏:" + (unit.agi ?? 0) + (i ? "　忠:" + (unit.loyalty ?? 0) : "　魅:" + (unit.charm ?? 0)),
+        ...(!i ? ["体力:" + (unit.vital ?? 0) + "　腕力:" + (unit.str ?? 0),
+          "耐力:" + (unit.tgh ?? 0) + "　速度:" + (unit.dex ?? 0)] : []),
       ].join("\n");
       if (this.reportStats[i].textContent !== stats) this.reportStats[i].textContent = stats;
     }
-    this.reportBattlePet = at(pets?.battle);
     const locked = !!this.careSession?.enabled.lock;
+    const busy = !!battle || !!this.host.state().battle || !this.host.petState;
+    const target = locked ? roster.find(p=>p.feedGuard === this.careSession.lock) : fighter;
+    this.reportBattlePet = this.syncLockList(this.fighterChoice, roster, target,
+      p => !!p.feedGuard && !p.egg && !p.guard && p.hp > 0 && (p.slot ?? 0) !== (pets.ride ?? 0) &&
+        (p === fighter || pets.battle === -1 && p.state === "standby"), locked, busy);
+    this.reportMount = this.syncLockList(this.rideChoice, roster, mount, p=>p === mount, !!mount?.rideLocked, busy);
     if (this.reportFighter.checked !== locked)
       this.lockNote.textContent = this.careSession?.lockReason || (locked ? "与背包宠物共用锁定。" : "锁战宠已解除。");
     this.reportFighter.checked = locked;
-    this.reportFighter.disabled = !this.reportFighter.checked && (!this.reportBattlePet?.feedGuard || !!battle ||
-      !this.host.petState || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);
+    this.reportFighter.disabled = !this.reportFighter.checked && (!this.reportBattlePet || busy || this.policy.petSwap || !!this.swapRequest || !!this.serverTask);
     this.reportRide.checked = !!mount?.rideLocked;
-    this.reportRide.disabled = !mount || !!battle || !this.host.petState;
-    const text = !this.combat ? "等待快速战斗" : !this.policy.combatLog ? "回放已关闭"
-      : this.battleLogTitle.textContent + " · " + this.battleLogDetail.textContent;
-    if (this.reportAction.textContent !== text) this.reportAction.textContent = text;
+    this.reportRide.disabled = !this.reportMount || busy;
   }
 
   renderQuickHistory() {
@@ -5505,7 +5506,32 @@ export class FieldAssist {
     this.renderQuickHistory();
   }
 
+  // A level gain rotates the slot guard. BattleEnd precedes Pets on the wire,
+  // but playback can defer finish until after Pets. Bind once for display
+  // only, never carry the old lock permission over to a new guard.
+  bindReportGains(roster, beforeUpdate = false) {
+    const result = this.reportExp;
+    result.waiting = false;
+    for (const gain of result.pets ?? []) {
+      const slot = gain.slot ?? 0, old = result.before.get(slot);
+      const pet = roster.find(p=>(p.slot ?? 0) === slot);
+      if (!pet?.feedGuard || !old?.guard) continue;
+      if (pet.feedGuard === old.guard) {
+        result.guards.set(slot,old.guard);
+        if (beforeUpdate && gain.levelUp > 0) result.waiting = true;
+      } else if (gain.levelUp > 0 && old.level + gain.levelUp === gain.level && pet.level === gain.level &&
+          gain.name === old.name && (pet.freeName || pet.name) === old.name && pet.sprite === old.sprite) {
+        result.guards.set(slot,pet.feedGuard);
+      }
+    }
+  }
+
   reportBattleEnd(result) {
+    if (this.reportPetGuards) {
+      this.reportExp = result && {exp:result.exp, pets:result.pets, before:this.reportPetGuards, guards:new Map()};
+      this.reportPetGuards = null;
+      if (result) this.bindReportGains(this.host.details?.()?.pets?.pets ?? [],true);
+    }
     stwCaptureEnd(this, result);
     if (this.run?.mode === "train" && (stwScreening(this) || this.stwHunt?.stopFull)) this.syncPolicy();
     this.stwActivePlan = null;
@@ -5696,7 +5722,7 @@ export class FieldAssist {
       }
     }
     if (this.key && (this.teamSession || this.careSession)) {
-      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.selectingPoint && !this.guard);
+      const acting = stwCareTick(this, now, !this.statPlan?.pending && !this.fieldSpell?.pending && !this.stwWatch?.blocked && !this.teamSession?.permit && !this.guard);
       const hold = !!(this.run?.mode === "train" && (acting || this.careSession?.pending || stwScreening(this)));
       if (this.careHold !== hold) {
         this.careHold = hold;

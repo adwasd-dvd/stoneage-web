@@ -103,7 +103,7 @@ function stwCareReport(a, s, d, now) {
   if (report.textContent !== summary) report.textContent = summary;
 }
 
-export function renderStwCare(page, a) {
+export function renderStwCare(page, a, fieldOnly = false) {
   page.replaceChildren();
   const s = stwCareState(a), key = a.key;
   const root = element("div", "", page, { class: "sa-assist-page" });
@@ -295,6 +295,11 @@ export function renderStwCare(page, a) {
     return true;
   });
   element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。仅执行这里选定的规则。", auto);
+  if (fieldOnly) {
+    info.hidden = true;
+    stwSections(root,[["背包整理",bag],["自动丢弃",auto]]);
+    return;
+  }
   const pets = stwGroup(root, "战宠与孵蛋");
   toggle(pets, "lock", "锁定当前战宠", "187-lock", d => {
     if (stwArmBattleLock(a,s,d)) return true;
@@ -332,7 +337,9 @@ export function renderStwCare(page, a) {
 // Both #187 and the care page arm this same per-login job. The server
 // rechecks the guard, empty battle slot and standby state on receipt.
 function stwArmBattleLock(a, s, d, displayed) {
-  const pets = d?.pets, p = pets?.pets?.find(x => (x.slot ?? 0) === (pets.battle ?? 0));
+  const pets = d?.pets;
+  const p = pets?.battle === -1 && displayed?.state === "standby" && pets.pets?.includes(displayed)
+    ? displayed : pets?.pets?.find(x => (x.slot ?? 0) === (pets.battle ?? 0));
   if (!p?.feedGuard || displayed && p !== displayed || p.egg || p.guard || !(p.hp > 0) ||
       (p.slot ?? 0) === (pets.ride ?? 0) || a.policy.petSwap || a.swapRequest || a.serverTask ||
       d.battle || a.host.state().battle || s.pending?.name === "lock") return false;

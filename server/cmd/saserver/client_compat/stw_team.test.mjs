@@ -396,13 +396,15 @@ test("STW party commands bind one current member and cannot restart a manual pau
 test("STW #142 member controls follow live leadership and reject a changed slot after confirmation", t => {
   const { a,page,self,leader,details,calls,click } = fixture(t);
   a.info = {body:page};
-  a.infoTab = "组队队员";
+  a.infoTab = "队员管理";
   details.party = [self,leader];
   page.replaceChildren();
   const sync = stwTeamRows(page,a);
-  click("允许 乙");
+  page.get("队员 2 乙").checked=true; page.get("队员 2 乙").onchange();
+  click("添加到允许加入名单");
   assert.equal(a.policy.team.allow,"乙");
-  click("拒绝 乙");
+  const member=page.get("队员 2 乙");member.checked=true;member.onchange();
+  click("添加到自动踢除名单");
   assert.equal(a.policy.team.allow,"");
   assert.equal(a.policy.team.deny,"乙");
   globalThis.confirm = () => { details.party[1] = {...leader,id:8}; return true; };
@@ -458,7 +460,7 @@ test("STW #144 native mailbox keeps history order and unread lamp, requiring the
 test("STW #144 reads only by selection and prepares a plain reply without copying or sending", t => {
   const {a,cards,card,click,set,page,calls} = fixture(t);
   a.info = {body:page};
-  a.infoTab = "一般邮件";
+  a.infoTab = "名片来信";
   const letter = {text:"约见",unread:true};
   a.host.teamInbox = (contact,message,action) => {
     if (contact !== cards[0]) return;
@@ -468,11 +470,11 @@ test("STW #144 reads only by selection and prepares a plain reply without copyin
     return true;
   };
   renderStwTeam(page,a,a.infoTab);
-  set("人物名片","0");
+  set("选择人物名片","0");
   assert.deepEqual(calls,[]);
   set("收到的信","0");
   click("回复此信");
-  assert.equal(page.get("在线收件人").value,"0");
+  assert.equal(page.get("在线收件人").textContent,"乙");
   assert.equal(page.get("信件正文").value,"");
   assert.equal(page.get("随信道具"),undefined);
   globalThis.confirm = () => { cards[0] = {...card}; return true; };
@@ -482,10 +484,9 @@ test("STW #144 reads only by selection and prepares a plain reply without copyin
 
 test("STW #108 requests only below threshold across all bag pages, never for equipped or overflow items", t => {
   const {a,item,details,page,calls,card,click,set} = fixture(t);
-  a.info = {body:page};
-  a.infoTab = "自动寄气";
+  a.settingsPage = "supply";
   details.inventory.items = [8,53,54].map(slot => ({...item,slot}));
-  renderStwTeam(page,a,a.infoTab);
+  renderStwTeam(page,a,"自动送气");
   assert.equal(page.get("寄送范围").value,"3");
   assert.equal(page.get("随信道具"),undefined);
   set("在线收件人","0");
@@ -551,4 +552,80 @@ test("107: pickup is manual, unambiguous and rechecked; inquiries fill only a dr
   details.pets.pets=Array(5).fill({});
   click("捡身边宠物");
   assert.deepEqual(calls,[3]);
+});
+
+test("142: auto-remove requires explicit leader selection and never retries the same pending member",t=>{
+  const {a,self,leader,details,calls,page,set}=fixture(t);
+  a.info={body:page}; a.infoTab="队员管理";a.powered=true;
+  details.party=[self,leader];a.policy.team={deny:"乙"};
+  page.replaceChildren();
+  stwTeamRows(page,a);
+  stwTeamTick(a,1);
+  assert.deepEqual(calls,[]);
+  set("使用自动踢除名单",true);
+  stwTeamTick(a,502);stwTeamTick(a,1004);
+  assert.deepEqual(calls,[["kick",1,2]]);
+  details.party=[leader,self];
+  stwTeamTick(a,1506);
+  assert.equal(a.teamSession.rosterRule,null);
+});
+
+test("STW #108 opt-in waits for a report from the named card and sends exactly one guarded batch", t => {
+  const {a,page,card,set,click,calls,pet,item} = fixture(t);
+  a.settingsPage="supply";
+  renderStwTeam(page,a,"自动送气");
+  set("在线收件人","0");
+  set("休息中的信使","0");
+  set("对方空位至少","4");
+  click("等待指定名片求助一次");
+  const request = {index:0,petSprite:-1,text:"请支援气瓶。可收4格。"};
+  for (const diff of [{index:1},{petSprite:1},{text:"请支援气瓶。"},{text:"请支援智慧果。可收4格。"},
+    {text:"请支援气瓶。可收3格。"},{text:"请支援气瓶。可收46格。"}]) {
+    stwTeamMail(a,{...request,...diff});
+    assert.equal(a.teamSession.permit.awaitSupply,"气瓶");
+  }
+  assert.equal(stwTeamTick(a,0),false);
+  stwTeamMail(a,request);
+  stwTeamMail(a,request);
+  assert.equal(stwTeamTick(a,500),true);
+  assert.equal(stwTeamTick(a,1000),false);
+  assert.deepEqual(calls,[[card,"补给",pet,item,"card:pet:stack:item:2/0"]]);
+  click("停止后续寄送");
+  stwTeamMail(a,request);
+  assert.equal(stwTeamTick(a,1500),false);
+});
+
+test("STW #108 explicitly reporting free slots checks all 45 slots and only requests once", t=>{
+  const {a,page,details,card,set,click,calls,item}=fixture(t);
+  a.settingsPage="supply";
+  renderStwTeam(page,a,"自动送气");
+  set("在线收件人","0");
+  set("求助时空位至少","45");
+  click("主动请求并报空位");
+  details.inventory.items=[{...item,slot:53,fieldMPKey:""}];
+  assert.equal(stwTeamTick(a,0),false);
+  details.inventory.items=[{...item,slot:8}];
+  assert.equal(stwTeamTick(a,500),true);
+  assert.equal(stwTeamTick(a,1000),false);
+  assert.deepEqual(calls,[[card,"请支援气瓶。可收45格。"]]);
+});
+
+test("STW #108 changed addressee, attachment or map cancels an armed batch", t=>{
+  const {a,page,card,set,click,calls,item}=fixture(t);
+  a.settingsPage="supply";
+  renderStwTeam(page,a,"自动送气");
+  set("在线收件人","0");
+  set("休息中的信使","0");
+  let now=0;
+  for (const [obj,key] of [[card,"guard"],[item,"guard"],[a,"mapSequence"]]) {
+    click("等待指定名片求助一次");
+    assert.equal(a.teamSession.permit.awaitSupply,"气瓶");
+    const before=obj[key];
+    obj[key]="changed";
+    stwTeamMail(a,{index:0,petSprite:-1,text:"请支援气瓶。可收4格。"});
+    assert.equal(stwTeamTick(a,now+=500),false);
+    assert.equal(a.teamSession.permit,null);
+    obj[key]=before;
+  }
+  assert.deepEqual(calls,[]);
 });

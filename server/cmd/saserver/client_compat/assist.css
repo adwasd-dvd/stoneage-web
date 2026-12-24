@@ -129,7 +129,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 }
 .sa-assist-heading { justify-content: space-between; }
 .sa-assist-heading strong { font-size: 15px; }
-.sa-stw-mode { margin-right: auto; padding-inline: 8px; color: white; font: 12px/1.3 Tahoma, sans-serif; }
 .sa-stw-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .sa-stw-body { min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .sa-stw-columns > [data-side="right"] { border-left: 1px solid #97734d77; }
@@ -470,7 +469,14 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   font: bold 13px/1.3 Tahoma, sans-serif;
 }
 .sa-assist-heading strong { font-size: var(--stw-font, 14px); }
+.sa-assist-panel > .sa-assist-heading { flex-wrap:nowrap; }
+.sa-assist-panel > .sa-assist-heading button { flex:none; }
+.stw-caption { display:flex; flex:1; min-width:0; align-items:center; white-space:nowrap; }
+.stw-caption bdi { overflow:hidden; text-overflow:ellipsis; }
+.stw-caption bdi:not(:empty) { margin-inline:0.4em; }
+.stw-caption span { flex:none; }
 .sa-assist-panel .sa-assist-heading strong::before {
+  flex:none;
   content: ""; display: inline-block; vertical-align: -2px;
   width: 14px; height: 14px; margin-right: 5px; border: 1px solid #080942;
   background: linear-gradient(135deg, #78fbf7 0 28%, #063175 29% 45%, #fff 46% 56%, #039c8f 57% 78%, #00062c 79%);
@@ -526,8 +532,8 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-stw-body .sa-assist-check { min-height: 20px; gap: 1px; }
 .sa-assist :is(.sa-assist-panel, .sa-assist-settings) fieldset { padding: 1px 5px 5px; gap: 3px; border: 2px groove #f6f5ef; }
 .sa-assist-panel fieldset legend { padding-inline: 3px; }
-.sa-stw-encounter > label, .sa-stw-bookmarks label { display: flex; align-items: center; white-space: nowrap; }
-.sa-stw-encounter > label :is(input,select), .sa-stw-bookmarks input { flex: 1; }
+.sa-stw-bookmarks label { display: flex; align-items: center; white-space: nowrap; }
+.sa-stw-bookmarks input { flex: 1; }
 .sa-stw-location { white-space: pre-line; font-variant-numeric: tabular-nums; line-height: 1.55; }
 .sa-stw-body .sa-stw-bookmarks { display: grid; gap: 3px; grid-template-columns: minmax(0,1fr); }
 .sa-stw-bookmarks select[size] { height: clamp(115px, 31dvh, 284px); }
@@ -588,7 +594,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-assist-panel > .sa-assist-heading { flex-wrap: nowrap; gap: 3px; }
   .sa-assist-panel .sa-assist-heading strong { white-space: nowrap; }
   .sa-assist-panel small { font-size: var(--stw-caption); }
-  .sa-assist-panel .sa-stw-mode { min-width: 0; padding-inline: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sa-assist-panel .sa-assist-heading button { flex: none; }
 }
 
@@ -706,7 +711,9 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist .sa-assist-panel .sa-stw-body .sa-stw-shortcuts button:not(.sa-assist-pet-state) { min-height:30px; }
 }
 .sa-stw-body .sa-assist-check input { order: -1; }
-.sa-assist-panel[data-idle=true] > .sa-assist-actions:not(:has([role=status]:not(:empty))) { display:none; }
+/* No permanent footer in #102. Keep interactive and exceptional states. */
+.sa-assist-panel > .sa-assist-actions:not(:has(> output:not([hidden]):not(:empty), > div:not([hidden]) > button:not([hidden]))) { display:none; }
+.sa-assist-panel[data-script-visible=true] > .sa-assist-actions:not(:has(> output:not([hidden]):not(:empty), > div:not([hidden]) > button:not([hidden],.stw-shared-control))) { display:none; }
 .sa-assist-settings .sa-stw-actions-pair { display:grid; gap:5px; min-width:0; }
 .sa-assist-settings .sa-stw-actions-pair > div { min-width:0; align-content:start; }
 .sa-assist-settings .sa-stw-actions-pair fieldset { min-width:0; }
@@ -871,7 +878,6 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 @media (orientation:landscape) and (max-height:500px) and (max-aspect-ratio:97/50) {
   .sa-assist .sa-assist-panel { --stw-row:19px; }
   #sa-assist-general .sa-stw-location { line-height:1.22; }
-  .sa-assist-panel .sa-stw-mode { display:none; }
 }
 
 .sa-assist .sa-assist-settings[open] { display:flex; flex-direction:column; overflow:hidden; }
@@ -983,15 +989,11 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .stw-library { grid-template-columns:minmax(0,1fr); grid-template-rows:30px minmax(0,1fr); }
 }
 
-/* #102 uses one six-way choice or two independent groups of three. */
-.sa-assist .sa-assist-panel .sa-assist-heading .stw-columns-toggle:not(.sa-assist-pet-state) {
-  width:36px; font:12px var(--stw-face); padding:0; white-space:nowrap;
-}
-[data-stw-layout=single] .sa-assist-panel .sa-stw-mode { display:none; }
-[data-stw-layout=single] .sa-assist-panel .sa-assist-heading { flex-wrap:nowrap; gap:2px; }
+/* #102 uses one choice, with 主控 fixed on the right in double mode. */
+[data-stw-layout=single] .sa-assist-panel .sa-assist-heading { gap:2px; }
+[data-stw-layout=single] .sa-assist-heading .stw-caption { font-size:12px; }
 @media (orientation:landscape) and (max-height:500px) {
-  [data-stw-layout=single] .sa-assist-panel .sa-assist-heading strong { font-size:0; }
-  [data-stw-layout=single] .sa-assist-panel .sa-assist-heading strong::before { margin:0; }
+  [data-stw-layout=single] .stw-caption > span:first-child { display:none; }
 }
 .sa-assist .sa-assist-settings :is(fieldset,.sa-assist-page,.stw-conditions,.stw-timed) { min-width:0; }
 .sa-assist-settings [data-stw-page] { align-content:start; grid-template-columns:minmax(0,1fr); }
@@ -1053,11 +1055,11 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist-settings [data-stw-page=speech] select { height:104px; }
   .sa-assist-settings .stw-catch-options > .sa-stw-grid { grid-template-columns:minmax(0,1fr); gap:2px; }
   .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:4px; }
-  .stw-info[data-tab="人宠资料"] .stw-profiles-grid { grid-template-columns:minmax(0,80fr) repeat(5,minmax(0,68fr)); }
-  .stw-info[data-tab="道具显示"] .stw-profiles-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { grid-template-columns:minmax(0,80fr) repeat(5,minmax(0,68fr)); }
+  .stw-info[data-tab="装备道具"] .stw-profiles-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .stw-info .stw-profiles-grid { min-height:182px; grid-template-columns:repeat(5,minmax(0,1fr)); }
   .sa-assist .stw-info .stw-profiles-grid fieldset { padding:0 3px 4px; line-height:1.42; }
-  .stw-info[data-tab="战斗队伍"] .sa-assist-settings-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }
+  .stw-info[data-tab="战斗提示"] .sa-assist-settings-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }
   .stw-info .stw-board { display:contents; }
   .stw-info .stw-board-head { grid-area:1/2; }
   .stw-info .stw-board fieldset:first-child { grid-area:1/1/3; }
@@ -1098,11 +1100,14 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .stw-script-tree details { padding:0 0 0 10px; }
 .stw-script-tree details > details { border-left:1px dotted #888; margin-left:1px; }
 .stw-script-tree summary {
-  min-height:var(--stw-row); display:flex; align-items:center; gap:3px;
+  min-height:var(--stw-row); display:flex; align-items:flex-start; gap:3px;
+  line-height:1.3; overflow-wrap:anywhere;
   cursor:pointer; margin-left:-10px; background:#fff; list-style:none;
 }
 .stw-script-tree summary::-webkit-details-marker { display:none; }
 .stw-script-tree summary::before {
+  /* Anchor the 12px square to the first text line, even when a folder wraps. */
+  margin-top:calc(0.65 * var(--stw-font, 14px) - 6px);
   content:"+"; border:1px solid #777; display:block; text-align:center;
   flex:0 0 10px; font:11px/10px Arial; color:#000; background:#fff;
 }
@@ -1137,7 +1142,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 
 /* STW 146: 349:69 log and command column, fixed input under the log. */
-.sa-assist .stw-info[data-tab="聊天专页"] .sa-assist-settings-body { display:flex; flex:1; min-height:0; }
+.sa-assist .stw-info[data-tab="聊天"] .sa-assist-settings-body { display:flex; flex:1; min-height:0; }
 .stw-room { display:grid; flex:1; min-width:0; grid-template-columns:minmax(0,1fr) 116px; gap:5px; }
 .stw-room-main { display:grid; min-width:0; grid-template-rows:minmax(122px,1fr) auto auto; gap:3px; }
 .stw-room-log { min-width:0; padding:3px; background:#101d3b; color:white; border:2px inset white;
@@ -1252,7 +1257,6 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .sa-assist .sa-assist-settings [data-stw-page=hunt] textarea { box-sizing:border-box; }
 .sa-assist .stw-room-line > input { min-width:0; }
 .sa-assist .stw-room-side legend label { display:flex; }
-.sa-assist .stw-room-log { background:#000; }
 @media (orientation:landscape) and (min-width:631px) {
   .sa-assist .sa-assist-settings:is([data-category=hunt],[data-category=watch],[data-category=team],[data-category=care],[data-category=profiles]) {
     height:auto; max-height:min(440px,var(--assist-dock-height),100dvh);
@@ -1328,12 +1332,12 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .stw-growth-table input::-webkit-inner-spin-button { -webkit-appearance:none; }
 .stw-growth-table output { background:#eee; border:1px inset white; min-width:0; }
 .stw-growth-tools > button { flex:1; }
-.stw-info[data-tab="宠物功能"] .stw-profiles-grid { min-height:0; }
+.stw-info[data-tab="成长率"] .stw-profiles-grid { min-height:0; }
 @media (orientation:landscape) and (min-width:631px) {
-  .sa-assist .sa-assist-settings.stw-info:is([data-tab="人宠资料"],[data-tab="宠物功能"],[data-tab="道具显示"]) {
+  .sa-assist .sa-assist-settings.stw-info:is([data-tab="人物与宠物"],[data-tab="成长率"],[data-tab="装备道具"]) {
     height:min(346px,var(--assist-dock-height));
   }
-  .sa-assist .stw-info[data-tab="道具显示"] .stw-profiles-grid fieldset {
+  .sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid fieldset {
     display:block; overflow:auto; max-height:206px;
   }
   .sa-assist .stw-info .stw-growth {
@@ -1343,8 +1347,8 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .stw-growth-bar,.stw-growth-tools,.stw-growth > output { grid-column:2; }
 }
 @media (orientation:portrait), (max-width:630px) {
-  .stw-info[data-tab="道具显示"] .stw-profiles-grid,
-  .stw-info[data-tab="人宠资料"] .stw-profiles-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stw-info[data-tab="装备道具"] .stw-profiles-grid,
+  .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sa-assist .stw-info .stw-card-tools { height:68px; grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
   .sa-assist .stw-info .stw-card-actions button:not(.sa-assist-pet-state),
   .sa-assist .stw-info .stw-profiles-grid button:not(.sa-assist-pet-state),
@@ -1446,17 +1450,23 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist .stw-info .stw-lore-tools button:not(.sa-assist-pet-state) { min-height:27px; padding-inline:3px; }
 }
 .stw-workshop { min-width:0; }
-.stw-workshop summary { cursor:pointer; padding:3px 1px; }
-.sa-assist .stw-workshop fieldset { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px; }
-.sa-assist .stw-workshop :is(label,.stw-materials) { grid-column:1/-1; min-width:0; }
+.sa-assist .stw-workshop fieldset { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
+.sa-assist .stw-workshop fieldset:first-child > :is(label,.stw-items-row) {
+  display:grid; grid-template-columns:2.25em minmax(0,1fr); min-width:0; align-items:start;
+}
+.stw-place-gold { display:grid; grid-template-columns:45% minmax(0,1fr); }
 .sa-assist .stw-workshop :is(input[type=number],select) { width:100%; min-width:0; }
-.stw-materials { max-height:9em; overflow:auto; background:white; border:1px inset white; }
+.stw-workshop summary {
+  display:block; cursor:pointer; position:relative; padding:0 19px 0 2px; height:1.3em;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:white; border:2px inset white;
+}
+.stw-workshop summary::-webkit-details-marker { display:none; }
+.stw-workshop summary::after { content:"▼"; position:absolute; right:0; top:0; background:#d4d0c8; border:1px outset white; font-size:.85em; }
+.stw-materials { max-height:10em; overflow:auto; background:white; border:1px inset white; }
+.stw-workshop output:empty { display:none; }
 .stw-workshop output { white-space:normal; overflow-wrap:anywhere; }
-.stw-map-more summary { cursor:pointer; padding-block:3px; }
-.stw-map-more[open] { display:grid; gap:2px; }
 @media (orientation:landscape) {
   .sa-stw-bookmarks select[size] { height:320px; }
-  #sa-assist-map:has(.stw-map-more[open]) .sa-stw-bookmarks select[size] { height:233px; }
 }
 .stw-chapter { color:#000080; margin:6px 0 2px; padding-top:3px; border-top:1px dotted #888; }
 .sa-assist .stw-subwindow textarea { box-sizing:border-box; width:100%; min-width:0; max-height:28dvh; resize:vertical; }
@@ -1467,11 +1477,23 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
     grid-template-columns: minmax(0,24fr) minmax(0,18fr) 40px minmax(0,23fr) minmax(0,22fr);
   }
 }
-@media (orientation:portrait) {
-  #sa-assist-report .stw-report-locks { order:-3; }
-  #sa-assist-report .stw-report-live { order:-2; }
-  #sa-assist-report > output { order:-1; }
+/* #187: original 97 × 303 dialog, including the two 55-unit selectors. */
+.sa-assist-panel .sa-stw-body #sa-assist-report {
+  height:100%; min-height:40em; box-sizing:border-box;
+  grid-template-rows:minmax(0,101fr) repeat(2,minmax(0,78fr)) minmax(min-content,40fr);
+  gap:3px; align-content:stretch;
 }
+#sa-assist-report > fieldset { min-height:0; padding:1px 4px 3px; margin:0; align-content:start; }
+#sa-assist-report .sa-stw-location {
+  display:block; overflow:auto; min-height:0; white-space:pre; font-size:12px; line-height:1.08;
+  font-variant-numeric:tabular-nums;
+}
+#sa-assist-report .stw-report-locks {
+  display:grid; grid-template-columns:max-content minmax(0,1fr); gap:2px 5px; align-items:center;
+}
+#sa-assist-report .stw-report-locks select { width:100%; min-width:0; padding:0; }
+#sa-assist-report .stw-report-locks output { grid-column:1/-1; overflow-wrap:anywhere; }
+#sa-assist-report .stw-report-locks output:empty { display:none; }
 .stw-two-steps { grid-column:1/-1; }
 .stw-two-steps summary { cursor:pointer; }
 .stw-step-pad { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; text-align:center; width:13em; margin-inline:auto; align-items:center; }
@@ -1486,4 +1508,205 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .stw-lore-scroll .stw-pet-sheet :is(td,th) { padding:2px 1px; font-size:12px; }
   .sa-assist .stw-info[data-tab="STW 原版"] .stw-find:has(+ .stw-library.reading) output { display:none; }
   .sa-assist .stw-info .stw-find:has(+ .stw-library.reading) select { max-width:34%; }
+}
+
+/* #129 / #136. The main pane and its separate dialogs share the 800 × 600
+   game coordinate system. Keep the right edge fixed as the canvas scales. */
+@media (orientation:landscape) {
+  .sa-assist-stage { --stw-scale:tan(atan2(var(--assist-game-width),800px)); }
+  .sa-assist .sa-assist-settings[open]:not(.stw-recruit) {
+    --settings-width:690px;
+    width:var(--settings-width);
+    inset:var(--assist-top) calc(100vw - var(--assist-left) - var(--assist-dock-width)) auto auto;
+    transform-origin:top right; transform:scale(var(--stw-scale));
+    max-height:600px; --stw-font:12px;
+  }
+  .sa-assist .sa-assist-settings[open][data-category=points] { --settings-width:494px; }
+  .sa-assist .stw-recruit[open] {
+    inset:var(--assist-top) calc(100vw - var(--assist-left) - var(--assist-dock-width)) auto auto;
+    width:275px; transform-origin:top right; transform:scale(var(--stw-scale)); max-height:600px;
+  }
+  /* showModal places these in the top layer, outside the parent transform. */
+  .sa-assist .sa-assist-settings dialog.stw-subwindow[open] {
+    inset:var(--assist-top) 0 auto;
+    max-height:560px; transform-origin:top center; transform:scale(var(--stw-scale));
+  }
+  .sa-assist .sa-assist-settings[open].stw-info:not([data-tab="游戏知识库"],[data-tab="STW 原版"]) { height:270px; }
+  .sa-assist .sa-assist-settings[open].stw-info:is([data-tab="成长率"],[data-tab="自动回信"],[data-tab="宠物邮件"],[data-tab="自动寄气"],[data-tab="战斗统计"]) { height:380px; }
+  .sa-assist .sa-assist-settings[open].stw-info[data-tab="装备道具"] { height:330px; }
+  .sa-assist .sa-assist-settings[open].stw-tasks { height:440px; }
+  .sa-assist .sa-assist-settings[open] .stw-sheet { --control:19px; }
+  .sa-assist .sa-assist-settings[open] .sa-assist-tabs :is(button,select):not(.sa-assist-pet-state) { min-height:20px; }
+  .sa-assist .sa-assist-settings[open] .stw-info-tabs { display:flex; flex-wrap:nowrap; }
+  .sa-assist .sa-assist-settings[open] .stw-info-tabs select { width:62px; margin:0; }
+  .sa-assist .sa-assist-settings[open] .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:6px; flex:0 1 auto; }
+  .sa-assist .sa-assist-settings[open] .sa-assist-settings-body { min-height:0; flex:1; }
+}
+.sa-assist .stw-info .stw-profiles-grid legend { padding:0; max-width:100%; white-space:nowrap; }
+.stw-info :is(.stw-manual-stats,.stw-pet-link) { display:inline-flex; margin-left:2px; gap:0; vertical-align:middle; }
+.sa-assist .stw-info .stw-profiles-grid legend button:not(.sa-assist-pet-state) {
+  padding:0; height:17px; min-height:17px; line-height:1; font-size:12px;
+}
+.stw-info .stw-manual-stats button { width:17px; }
+.stw-info .stw-pet-link button { width:51px; }
+.sa-assist .stw-info .stw-card-tools:has(output:empty):has(.stw-card-actions:empty) { display:none; }
+.sa-assist .stw-info .stw-card-tools {
+  position:absolute; inset:auto 3px 3px; height:auto; min-height:0; max-height:44%;
+  overflow:auto; grid-template-rows:auto; border:2px outset #eee; padding:3px;
+}
+.stw-info[data-tab="人物与宠物"] .stw-profiles-grid { height:100%; }
+.sa-assist .stw-info[data-tab="人物与宠物"] .stw-profiles-grid fieldset { line-height:1.22; padding:0 2px; overflow:auto; }
+.sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid {
+  grid-template-columns:minmax(0,1.36fr) repeat(3,minmax(0,1fr));
+  grid-template-rows:minmax(0,3fr) minmax(0,1fr); height:100%; gap:0;
+}
+.sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid fieldset {
+  min-height:0; display:grid; grid-auto-rows:16px; gap:0; padding:0 2px; max-height:none; overflow:auto;
+}
+.stw-info[data-tab="装备道具"] fieldset:nth-child(2) { grid-area:2/1; }
+.stw-info[data-tab="装备道具"] fieldset:nth-child(n+3) { grid-row:1/3; }
+.sa-assist .stw-info .stw-profiles-grid button[data-stw-slot]:not(.sa-assist-pet-state) {
+  width:100%; text-align:left; min-height:0; height:auto; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+  background:transparent; padding:0; line-height:1.1;
+}
+.sa-assist .stw-info .stw-profiles-grid button[data-stw-slot]:not(.sa-assist-pet-state):is(:hover,:focus) { background:navy; color:white; }
+.sa-assist .stw-info[data-tab="战斗提示"] .sa-assist-settings-body {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:19px minmax(0,1fr) 19px; gap:0;
+}
+.stw-info .stw-board { display:contents; }
+.stw-info .stw-board-head { grid-area:1/2; }
+.stw-info .stw-board fieldset:first-child { grid-area:1/1/3; }
+.stw-info .stw-board fieldset:last-child { grid-area:2/2/4; }
+.stw-info [data-stw="141-1405"] { grid-area:3/1; overflow:auto; padding-left:5px; line-height:18px; }
+.sa-assist .stw-info .stw-board fieldset { min-height:0; grid-template-rows:repeat(10,minmax(0,1fr)); }
+.stw-board fieldset > div > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stw-board fieldset > div:nth-child(odd) { padding-left:12px; }
+.stw-team-rows { display:grid; grid-template-columns:18% minmax(0,1fr) 18%; height:100%; }
+.sa-assist .stw-info .stw-team-rows fieldset { min-width:0; min-height:0; gap:1px; padding:0 2px 2px; }
+.stw-team-rows > fieldset { grid-template-rows:auto minmax(0,1fr); }
+.stw-team-rows > fieldset:last-child { grid-template-rows:minmax(0,1fr); }
+.stw-team-rows select { height:100%; min-height:0; width:100%; min-width:0; }
+.stw-roster-mid { display:grid; grid-template-rows:56% 44%; min-width:0; }
+.stw-roster-mid legend button { margin-left:1em; }
+.sa-assist .stw-info .stw-team-actions { display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
+.stw-team-actions label { min-width:0; overflow:hidden; white-space:nowrap; }
+.stw-roster-tools { display:grid; grid-template-columns:auto minmax(0,1fr) auto; }
+.stw-roster-tools > div { display:grid; align-content:start; }
+.stw-roster-tools fieldset { align-content:start; overflow:auto; }
+.sa-assist .stw-info .stw-team-rows :is(label.sa-assist-check,button:not(.sa-assist-pet-state)) { min-height:17px; line-height:1.12; padding:0 2px; }
+.sa-assist .stw-info[data-tab="名片来信"] .sa-assist-settings-body .stw-mail {
+  display:grid; grid-template-columns:minmax(0,220fr) minmax(0,199fr); grid-template-rows:minmax(0,1fr); gap:1px; height:100%; align-items:stretch;
+}
+.stw-info[data-tab="名片来信"] .stw-mail > output { position:absolute; bottom:4px; left:6px; background:#eee; max-width:48%; }
+.stw-info[data-tab="名片来信"] .stw-mail > fieldset { grid-template-rows:auto minmax(0,1fr); min-height:0; overflow:hidden; }
+.sa-assist .stw-info[data-tab="名片来信"] .stw-mail select[size] { width:100%; height:0; min-height:100%; }
+.stw-inbox-right { display:grid; min-width:0; grid-template-rows:minmax(0,1fr) auto auto; }
+.sa-assist .stw-info .stw-inbox-right fieldset { min-height:0; padding:0 3px 3px; gap:1px; }
+.stw-inbox-right legend button { margin-left:2em; }
+.stw-letters { display:grid; grid-template-columns:minmax(0,1fr) auto auto 3em; align-items:center; gap:3px; }
+.stw-letters output { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stw-letters select { min-width:0; width:100%; }
+.stw-inbox-right .stw-letter { min-height:0; height:auto; max-height:none; overflow:auto; background:transparent; border:none; white-space:pre-wrap; }
+.sa-assist .stw-info .stw-room-main { grid-template-rows:minmax(0,1fr) auto auto; align-content:stretch; }
+.sa-assist .stw-room-log { box-sizing:border-box; background:white; color:black; height:auto; min-height:0; }
+.stw-room-main output:empty { display:none; }
+.sa-assist .stw-info .stw-room-side fieldset { gap:1px; padding:0 2px 2px; }
+@media (orientation:landscape) {
+  .sa-assist .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { grid-template-columns: minmax(0,80fr) repeat(5,minmax(0,68fr)); gap:0; }
+  .sa-assist .stw-info .stw-room { grid-template-columns:minmax(0,349fr) minmax(0,71fr); grid-template-rows:minmax(0,1fr); gap:2px; }
+  .stw-info .stw-room-side,.stw-info .stw-room-display { grid-template-columns:minmax(0,1fr); }
+  .sa-assist .stw-info .stw-room-side :is(label,button:not(.sa-assist-pet-state)) { min-height:18px; }
+}
+@media (orientation:portrait) {
+  .sa-assist .sa-assist-settings[open]:not(.stw-recruit) { max-height:var(--assist-dock-height); width:var(--assist-dock-width); }
+  .sa-assist .stw-info .stw-info-tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:1px; }
+  .sa-assist .stw-info .stw-info-tabs select { min-width:0; width:100%; }
+  .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { font-size:12px; min-height:27px; padding-inline:0; }
+  .sa-assist .stw-info .sa-assist-settings-body { flex:1; }
+  .sa-assist .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { height:auto; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .stw-info .stw-profiles-grid legend button:not(.sa-assist-pet-state) { min-height:24px; height:24px; }
+  .stw-info .stw-manual-stats button { width:20px; }
+  .sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid { height:auto; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto; }
+  .stw-info[data-tab="装备道具"] fieldset:nth-child(n+3),.stw-info[data-tab="装备道具"] fieldset:nth-child(2) { grid-area:auto; }
+  .sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid fieldset { grid-auto-rows:24px; max-height:200px; }
+  .sa-assist .stw-info .stw-team-rows { height:auto; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stw-roster-mid { grid-area:1/1/2/3; grid-template-rows:auto auto; }
+  .stw-team-rows select { height:105px; }
+  .sa-assist .stw-info .stw-team-rows :is(label.sa-assist-check,button:not(.sa-assist-pet-state)) { min-height:25px; }
+  .sa-assist .stw-info[data-tab="名片来信"] .sa-assist-settings-body .stw-mail { height:auto; grid-template-columns:minmax(0,1fr); grid-template-rows:100px minmax(190px,auto); }
+  .stw-info[data-tab="名片来信"] .stw-mail > output:not(:empty) { position:static; grid-row:3; max-width:none; }
+  .stw-info .stw-room { min-height:246px; }
+  .stw-info .stw-room-main { min-height:94px; }
+}
+
+/* STW #129 shares the game coordinate system. The tab strip stays outside
+   the scrolling page so controls at the bottom remain reachable. */
+.sa-assist .stw-info .stw-card-tools[data-edge=top] { inset:0 3px auto; }
+.sa-assist .sa-assist-settings[open] > .sa-assist-tabs { flex:none; }
+.sa-assist .sa-assist-settings[open] > .sa-assist-tabs button[aria-pressed=true]:not(.sa-assist-pet-state) {
+  border-color:white #888 #eee white; background:#eee; box-shadow:none; transform:translateY(-1px);
+}
+.sa-assist .sa-assist-settings :is([data-stw-page=parcel],[data-stw-page=supply]) .stw-mail {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:3px; align-items:start;
+}
+.sa-assist .stw-mail > :is(output,button) { min-width:0; overflow-wrap:anywhere; }
+.sa-assist :is([data-stw-page=parcel],[data-stw-page=supply]) .stw-mail fieldset {
+  display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:3px;
+}
+.sa-assist .stw-mail label:not(.sa-assist-check) { display:flex; align-items:center; gap:3px; min-width:0; }
+.sa-assist .stw-mail label:not(.sa-assist-check) > :is(input,select) { min-width:0; flex:1; }
+.sa-assist .stw-mail .stw-batch-items { background:white; border:2px inset #eee; padding:2px; min-height:56px; }
+.sa-assist .stw-mail .stw-batch-items:empty::before { content:"暂无符合条件的道具"; color:#666; }
+@media (orientation:landscape) {
+  .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs { display:flex; flex-wrap:nowrap; }
+  .sa-assist .sa-assist-settings[open][data-category] .stw-tab-suffix { display:inline; }
+  .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs select { margin-left:auto; width:86px; }
+  .sa-assist .sa-assist-settings[open]:is([data-category=recovery],[data-category=watch],[data-category=hunt],
+      [data-category=parcel],[data-category=supply]) { height:auto; max-height:480px; }
+  .sa-assist .sa-assist-settings[open] .sa-assist-recovery { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .sa-assist .sa-assist-settings[open] .sa-assist-recovery .sa-stw-field-tools { grid-column:span 2; }
+  .sa-assist .sa-assist-settings[open] .sa-assist-recovery > :is(details,.stw-recovery-links) { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings[open] .stw-catch { grid-template-columns:minmax(0,43fr) minmax(0,57fr); gap:6px; }
+  .sa-assist .sa-assist-settings[open] .stw-catch-options .sa-stw-grid { grid-template-columns:minmax(0,1fr); }
+  .sa-assist .sa-assist-settings[open] .stw-catch-list textarea { height:5em; }
+  .sa-assist .sa-assist-settings[open] .stw-catch-list .sa-stw-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .sa-assist-settings[open] [data-stw-page=watch] { grid-template-columns:minmax(0,2fr) minmax(0,1fr); }
+}
+@media (orientation:portrait) {
+  .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs {
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(65px,1.1fr); gap:0;
+  }
+  .sa-assist .sa-assist-settings[open][data-category] .stw-tab-suffix { display:inline; }
+  .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs select { grid-area:1/4/3/5; align-self:stretch; width:100%; margin:0; min-width:0; }
+  .sa-assist .sa-assist-settings :is([data-stw-page=parcel],[data-stw-page=supply]) .stw-mail { grid-template-columns:minmax(0,1fr); }
+}
+.sa-assist-settings .stw-field-bag { grid-column:1/-1; min-width:0; }
+.sa-assist-settings .stw-field-bag .stw-sections { display:none; }
+.sa-assist .sa-assist-settings .stw-field-bag fieldset { display:grid; grid-template-columns:minmax(0,1fr); }
+.sa-assist .sa-assist-settings .stw-field-bag fieldset > :is(details,small,textarea) { grid-column:1/-1; }
+.sa-assist .sa-assist-settings .stw-field-bag label:not(.sa-assist-check) { display:flex; min-width:0; align-items:center; }
+.sa-assist .sa-assist-settings .stw-field-bag label :is(select,input:not([type=checkbox])) { flex:1; min-width:0; }
+.sa-assist .sa-assist-settings .stw-watch-limit > input[type=checkbox] { order:-1; flex:none; }
+@media (orientation:landscape) {
+  .sa-assist .sa-assist-settings .stw-field-bag fieldset { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+.sa-assist-settings .stw-watch-limit { display:flex; align-items:center; gap:3px; min-width:0; grid-column:1/-1; }
+.sa-assist-settings .stw-watch-limit label { flex:1; min-width:0; }
+
+.sa-assist .sa-assist-settings .stw-mail label:is(.stw-address-list,.stw-couriers) {
+  grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:1px;
+}
+.sa-assist .stw-mail .stw-address-list select { width:100%; height:62px; }
+.sa-assist .stw-mail .stw-couriers select { width:100%; height:92px; }
+.sa-assist .sa-assist-settings :is([data-stw-page=parcel],[data-stw-page=supply]) .stw-mail {
+  row-gap:3px;
+}
+.sa-assist .stw-mail .sa-assist-checks button { flex:auto; }
+@media (orientation:landscape) {
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type {
+    grid-template-columns:minmax(0,44fr) minmax(0,56fr);
+  }
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > * { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > .stw-couriers { grid-area:1/1; }
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > details { grid-area:1/2; }
 }

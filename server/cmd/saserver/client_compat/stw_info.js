@@ -145,12 +145,13 @@ function stwBoardView(body) {
   const set = (el,v) => { if (el.textContent !== v) el.textContent = v; };
   return ({battle}) => {
     const board = stwBattleBoard(battle);
-    set(round,board.turn ? "第" + board.turn + "回合" : "战斗队伍");
-    set(hint,"战斗提示　" + board.hint);
+    set(round,board.turn ? "第" + board.turn + "回合" : "");
+    set(hint,"战斗提示：" + (battle ? board.hint : ""));
     board.rows.forEach((text,i) => {
       // The web protocol has no BA endBit. Do not infer ally readiness.
       set(marks[i],!battle?.watch && battle?.me === i && text !== "—" ? "我" : "");
-      set(rows[i],"[" + i + "] " + text);
+      set(rows[i],text === "—" ? "" : "[" + i + "] " + text);
+      rows[i].title = rows[i].textContent;
     });
   };
 }
@@ -248,12 +249,19 @@ function stwCardTools(a, body, tab) {
   const current = () => a.info === owner && a.key === key && key && a.powered &&
     a.infoTab === tab && body.contains(bar);
   const read = () => a.host.details?.() ?? {};
-  const hint = tab==="道具显示" ? "点选或右键查看操作，可选对象的道具需指定目标。" : "点宠物状态查看操作，点人物属性加一点。";
-  const clear = (msg = hint) => { actions.replaceChildren(); tell(msg); };
+  let notice;
+  const clear = (msg = "") => {
+    clearTimeout(notice);
+    actions.replaceChildren();
+    tell(msg);
+    if (msg && bar.ownerDocument) notice = setTimeout(() => {
+      if (current() && !actions.children.length) tell("");
+    }, 2600);
+  };
   clear();
   const ready = () => {
     return current() && (!a.host.guardConnection || connection && connection === a.host.guardConnection()) &&
-      stwCareIdle(a,read()) && !a.guard && !a.selectingPoint && !a.stwWatch?.blocked &&
+      stwCareIdle(a,read()) && !a.guard && !a.stwWatch?.blocked &&
       !a.fieldSpell?.pending && !a.careSession?.pending && !a.teamSession?.permit &&
       !a.host.workshopBusy?.() && !(a.stwCardWait > performance.now());
   };
@@ -276,8 +284,20 @@ function stwCardTools(a, body, tab) {
     const p = pets?.pets?.find(x => (x.slot ?? 0) === slot);
     return p && {...p,slot};
   };
-  function press(b, open) {
-    // A plain tap, keyboard activation or context menu only shows choices.
+  function press(b, show, contextOnly = false) {
+    const open = () => {
+      if (b.getBoundingClientRect) {
+        const r = b.getBoundingClientRect(), w = body.getBoundingClientRect();
+        bar.dataset.edge = r.top + r.bottom > w.top + w.bottom ? "top" : "bottom";
+      }
+      show();
+    };
+    // STW #140 leaves ordinary clicks alone, including both clicks
+    // before a double-click. Keyboard activation still offers the menu.
+    b.onclick = e => {
+      if (contextOnly && (e?.detail !== 0 || e.pointerType)) return;
+      if (current() && body.contains(b)) open();
+    };
     b.oncontextmenu = e => { e.preventDefault(); if (current() && body.contains(b)) open(); };
     let timer;
     b.onpointerdown = e => {
@@ -294,11 +314,15 @@ function stwCardTools(a, body, tab) {
       const d = read(), live = d.inventory?.items?.find(x => (x.slot ?? 0) === slot);
       return !!it.guard && snapshot === JSON.stringify(live) && itemActionKind({...live,slot},d.status) === kind;
     }
-    const perform = () => send(valid, () => {
-      // The wire omits equipment slot zero. Do not stage an undefined slot.
-      if (it.slot == null) return a.host.itemMove(0, -1, it.guard);
-      a.itemDoubleClick(slot);
-    });
+    const perform = () => {
+      if (kind === "unequip" && stwCareBag(read().inventory?.items ?? []).length >= 45)
+        return clear("道具栏已满，卸下装备需要一个空格。");
+      if (kind === "useOn") return send(valid, () => a.host.itemUse(slot,0,it.guard));
+      send(valid, () => {
+        if (it.slot == null) return a.host.itemMove(0, -1, it.guard);
+        a.itemDoubleClick(slot);
+      });
+    };
     const open = () => {
       clear(itemHint(it, it.name));
       if (kind === "useOn" && !it.necklaceId) {
@@ -334,13 +358,12 @@ function stwCardTools(a, body, tab) {
         () => a.dropItems([slot],{confirm:false}), "丢弃第 " + (slot-8) + " 格「" + it.name + "」整格共 " + (it.pile || 1) + " 个？"));
       dismiss();
     };
-    const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + it.name +
-      (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,kind === "useOn" ? "点按或右键选择对象" : "双击使用，点按或右键查看操作"),"data-stw-slot":slot});
-    press(b,open);
+    const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + (it.name || it.magic || "未知道具") +
+      (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,it.necklaceId ? "请选择宠物" : slot<9 ? "双击卸下" : "双击自己使用，右键或长按查看操作"),"data-stw-slot":slot});
+    press(b,open,true);
     b.ondblclick = () => {
-      // ItemWindow.useItem/selectFrame: the preceding clicks already
-      // opened the target menu. A double tap must not choose self.
-      if (kind && kind !== "useOn" && !it.necklaceId && body.contains(b)) perform();
+      // #140 double-click targets self. Necklaces require a specific pet.
+      if (kind && !it.necklaceId && body.contains(b)) perform();
     };
   }
 
@@ -391,12 +414,14 @@ function stwCardTools(a, body, tab) {
         () => a.host.petDrop(slot,guard), "放生第 " + (slot+1) + " 栏「" + name + "」？放到地上 30 秒后会消失。"));
       dismiss();
     };
-    const b = button(parent,petStatusNames[status],open,{"aria-label":name+" · 宠物操作"});
+    const state = {ride:"骑宠",battleRide:"战骑",standby:"等待",mail:"邮件"}[status] || petStatusNames[status];
+    const b = button(parent,"〖"+state+"〗",open,{"aria-label":name+" · 宠物操作",title:name+" · "+petStatusNames[status],"data-stw":"139-"+(1568+slot)});
     press(b,open);
   }
 
   function stats(parent) {
     const points = element("div","",parent,{class:"stw-manual-stats"});
+    button(points,"设",()=>{a.settingsPage="points";a.openSettings();},{"aria-label":"自动加点",title:"自动加点","data-stw":"139-1605"});
     let displayed;
     const buttons = ["体","腕","耐","速"].map((label,i) => {
       const stat = stwStatKeys[i];
@@ -411,13 +436,13 @@ function stwCardTools(a, body, tab) {
           if (!a.host.spendPoint?.(i)) return false;
           a.pointsWait = performance.now()+1000;
         },label + " +1，消耗 1 点，无法撤回。确定加点？");
-      },{"aria-label":label+" 加一点"});
+      },{"aria-label":label+" 加一点","data-stw":"139-"+(1601+i)});
       return b;
     });
     return s => {
       displayed = {...s};
       buttons.forEach((b,i) => {
-        b.textContent = ["体","腕","耐","速"][i] + (s?.[stwStatKeys[i]] ?? 0);
+        b.title = b.textContent + " " + (s?.[stwStatKeys[i]] ?? 0) + "，加一点";
         b.disabled = !a.host.spendPoint || !(s?.points > 0) || !!a.statPlan || a.pointsWait > performance.now();
       });
     };
@@ -550,7 +575,7 @@ function stwGrowthSheet(body,a) {
       if (!active() || !a.powered || !pad.contains(b)) return;
       const field=a.host.state()?.field, delta=a.host.directions?.[dir];
       if (!delta || !stwCareIdle(a,a.host.details()) || field.follower || field.path?.length ||
-          a.guard || a.selectingPoint || a.teamSession?.permit || a.careSession?.pending || a.host.workshopBusy?.()) {
+          a.guard || a.teamSession?.permit || a.careSession?.pending || a.host.workshopBusy?.()) {
         note.textContent="请回到空闲地图。";
         return;
       }
@@ -607,15 +632,16 @@ function stwGrowthSheet(body,a) {
 }
 
 function stwProfile(body,tab,a) {
-  const tools = ["人宠资料","道具显示"].includes(tab) ? stwCardTools(a,body,tab) : null;
-  const growth = tab==="宠物功能" ? stwGrowthSheet(body,a) : null;
+  const tools = ["人物与宠物","装备道具"].includes(tab) ? stwCardTools(a,body,tab) : null;
+  const growth = tab==="成长率" ? stwGrowthSheet(body,a) : null;
   const list = element("div","",body,{class:"stw-profiles-grid"});
   const lines = [];
   let bagStamp, renderStats;
   function card(i,title,detail) {
     if (!lines[i]) {
-      const group = stwGroup(list,title);
-      lines[i] = [group.firstElementChild,element("output","",group),group];
+      const group = stwGroup(list,"");
+      const titleNode = element("span",title,group.firstElementChild);
+      lines[i] = [titleNode,element("output","",group),group];
     }
     const [head,out,group] = lines[i];
     if (head.textContent !== title) head.textContent = title;
@@ -629,26 +655,22 @@ function stwProfile(body,tab,a) {
     ...[["攻","atk"],["防","def"],["敏","agi"],["忠","loyalty"],["经验","exp"]].map(([name,k])=>u[k]!=null && name+" "+u[k]),
   ].filter(Boolean).join("\n");
   return ({status,pets,party,inventory}) => {
-    if (tab === "道具显示") {
+    if (tab === "装备道具") {
       const items = inventory?.items ?? [];
       const stamp = JSON.stringify([items,status?.level,status?.trans]);
       if (stamp===bagStamp) return;
       bagStamp = stamp;
       tools.clear();
       list.replaceChildren();
-      const groups = ["装备","道具栏 1","道具栏 2","道具栏 3"].map(name=>stwGroup(list,name));
-      for (const it of [...items].sort((x,y)=>(x.slot??0)-(y.slot??0))) {
-        const slot = it.slot ?? 0;
-        if (!Number.isInteger(slot) || slot<0 || slot>53) continue;
-        tools.item(groups[slot<9 ? 0 : 1+Math.floor((slot-9)/15)],it,status);
+      const bySlot = new Map(items.map(it=>[it.slot ?? 0,it]));
+      for (const [first,last,label] of [[0,8,"装备〔双击卸下，需留空格〕"],[9,10,"道具栏 1–2"],[11,23,"道具栏 3–15"],[24,38,"道具栏 16–30"],[39,53,"道具栏 31–45"]]) {
+        const box = stwGroup(list,label);
+        for (let slot=first;slot<=last;slot++) {
+          const it = bySlot.get(slot);
+          if (it) tools.item(box,it,status);
+          else element("div","",box,{"aria-hidden":"true"});
+        }
       }
-      for (const group of groups) if (group.children.length===1) element("small","空",group);
-      return;
-    }
-    if (tab === "组队队员") {
-      const members = party?.filter(Boolean) ?? [];
-      if (!members.length && status) members.push(status);
-      for (let i=0;i<5;i++) card(i,"队员 "+(i+1),[describe(members[i]),members[i]?.battlePet?.name,members[i]?.mount?.name].filter(Boolean).join("\n"));
       return;
     }
     if (growth) {
@@ -661,20 +683,21 @@ function stwProfile(body,tab,a) {
       }
       return;
     }
-    const person = card(0,"人物",describe(status)+"\n剩余点数 "+(status?.points ?? 0));
-    renderStats ??= tools.stats(person);
+    const attrs = ["体","腕","耐","速"].map((label,i)=>label+(status?.[stwStatKeys[i]] ?? 0));
+    const person = card(0,"人物",status ? [describe(status),attrs.slice(0,2).join("　"),attrs.slice(2).join("　"),"剩余点数 "+(status.points ?? 0)].join("\n") : "");
+    renderStats ??= tools.stats(person.firstElementChild);
     renderStats(status);
     for (let i=0;i<5;i++) {
       const pet = pets?.pets?.find(p=>(p.slot??0)===i);
-      const flags = pet ? [pets.battle===i && "战",pets.ride===i && "骑"].filter(Boolean).join("") : "";
-      const group = card(i+1,"宠物"+"一二三四五"[i]+" "+flags,describe(pet));
+      const group = card(i+1,"宠物"+"一二三四五"[i],pet ? describe(pet) : "");
       const stamp = JSON.stringify([pet,pets?.battle,pets?.ride,a.policy.petSwap,pets?.pets?.map(p=>[p.slot,p.state])]);
       const entry = lines[i+1];
       if (entry.stamp === stamp) continue;
       entry.stamp = stamp;
-      entry.menu ??= element("div","",group,{class:"stw-pet-link"});
+      entry.menu ??= element("span","",group.firstElementChild,{class:"stw-pet-link"});
       entry.menu.replaceChildren();
       if (pet) tools.pet(entry.menu,pet,pets);
+      else element("button","〖空位〗",entry.menu,{type:"button",disabled:""});
     }
   };
 }
@@ -714,16 +737,19 @@ function stwInfoWindow(a,library,initial) {
     if (e.key === "Escape" && !e.isComposing) info.close();
   };
   const details = () => a.host.details?.() ?? {};
-  const pages = library ? ["游戏知识库","STW 原版"] : ["人宠资料","道具显示","战斗队伍","组队队员","一般邮件",
-    "聊天专页","宠物邮件","自动寄气","宠物功能","战斗统计","说明"];
+  const pages = library ? ["游戏知识库","STW 原版"] : ["人物与宠物","装备道具","战斗提示","队员管理","名片来信",
+    "聊天","自动回信","成长率","软件说明"];
+  const extra = ["战斗统计"];
+  let more;
   const select = tab => {
     if (a.info !== info || (!library && tab === win.dataset.tab)) return;
     detach();
     win.dataset.tab = tab;
+    if (more) more.value = extra.includes(tab) ? tab : "";
     info.sync = null;
     body.replaceChildren();
     body.scrollTop = 0;
-    for (const button of tabs.children) button.setAttribute("aria-pressed",String(button.textContent===tab));
+    for (const button of tabs.children) if (button !== more) button.setAttribute("aria-pressed",String(button.textContent===tab));
     if (library) {
       stwLibrary(body,tab,a);
     } else {
@@ -733,46 +759,38 @@ function stwInfoWindow(a,library,initial) {
         info.sync = () => syncStwStats(a);
         return;
       }
-      if (tab === "聊天专页") return stwChatWindow(body,a);
-      if (["一般邮件","宠物邮件","自动寄气"].includes(tab)) {
+      if (tab === "聊天") return stwChatWindow(body,a);
+      if (["名片来信","自动回信"].includes(tab)) {
         renderStwTeam(body,a,tab);
         return;
       }
-      const more = (label,id) => {
-        element("button",label,body,{type:"button"}).onclick = () => {
-          if (a.info !== info) return;
-          a.settingsPage = id;
-          a.openSettings();
-        };
-      };
-      if (tab === "说明") {
+      if (tab === "软件说明") {
         for (const [name,text] of [
-          ["显示模式","F3 或标题栏切换单栏与双栏。单栏回到主控，双栏显示地图和主控。"],
-          ["战斗队伍","战斗提示显示本机本回合选择。命中、伤害和治疗请看战况，最近 20 场结算在战斗统计。"],
+          ["显示模式","按 F3 切换单栏与双栏。双栏右侧固定主控，左侧五选一。脚本页看进度，任务设置看契约次数。"],
+          ["战斗提示","战斗提示显示本机本回合选择。命中、伤害和治疗请看战况，最近 20 场结算在战斗统计。"],
           ["任务设置","选择现成任务或带路，检查前置条件和费用后再启动。"],
-          ["地图与说话","前往使用正常步行。点击短语加入草稿，回车填入游戏聊天栏，附近发送直接发送。自动说话在聊天专页开启。"],
-          ["道具与宠物","点按或右键看操作，可选对象的道具需指定目标。背包三页共 45 格。宠物功能可记录四维与对比成长。"],
-          ["邮件","一般邮件与游戏共用收件箱。模板保存在本机，自动回信、寄气需本次登录另行授权。"],
+          ["地图与说话","前往使用正常步行。点击短语加入草稿，回车填入游戏聊天栏，附近发送直接发送。自动说话在聊天页开启。"],
+          ["道具与宠物","双击卸装或自己使用，右键或长按可选其他操作。背包 45 格，成长率页可对比四维。"],
+          ["邮件","名片来信与游戏共用收件箱。邮寄宠物和自动送气在战斗设置，授权仅本次登录有效。"],
           ["合成与料理","副控选择有相应技能的宠物和至少两格材料，背包留一空格。失败也会消耗材料。"],
           ["情报显示","原版资料按原目录阅读，数值以本服为准。取消只读可新增本机笔记，不会修改原文。"],
         ]) element("div",text,stwGroup(body,name));
         return;
       }
-      info.sync = tab === "战斗队伍" ? stwBoardView(body) : stwProfile(body,tab,a);
-      if (tab === "组队队员") {
-        const syncProfile = info.sync, syncTeam = stwTeamRows(body,a);
-        info.sync = d => { syncProfile(d); syncTeam(); };
-        more("队伍名单","team");
-        element("button","召集组队",body,{type:"button"}).onclick = () => {
-          if (a.info === info && a.infoTab === tab) a.openRecruit();
-        };
-      }
-      if (tab === "人宠资料") more("自动加点","points");
-      if (tab === "宠物功能" || tab === "道具显示") more("背包宠物","care");
+      info.sync = tab === "战斗提示" ? stwBoardView(body) :
+        tab === "队员管理" ? stwTeamRows(body,a) : stwProfile(body,tab,a);
+      if (tab === "成长率") element("button","背包宠物",body,{type:"button"}).onclick = () => {
+        if (a.info === info) { a.settingsPage = "care"; a.openSettings(); }
+      };
       info.sync(details());
     }
   };
   for (const tab of pages) element("button",tab,tabs,{type:"button"}).onclick = () => select(tab);
+  if (!library) {
+    more = element("select","",tabs,{"aria-label":"更多资料"});
+    for (const tab of ["",...extra]) element("option",tab || "更多",more,{value:tab});
+    more.onchange = () => { if (more.value) select(more.value); else select(pages[0]); };
+  }
   win.show();
   select(initial ?? (library ? pages[0] : details().battle ? pages[2] : (a.infoTab ?? pages[0])));
 
