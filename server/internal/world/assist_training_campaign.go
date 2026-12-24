@@ -6,6 +6,14 @@ func (w *World) trainingCampaignStop(e *entity, d residentTrainingDestination) t
 	level := w.trainingLevel(e, d)
 	var chosen trainingTransportStop
 	for i, stop := range trainingTransportStops {
+		// Stops are ordered by difficulty. Skipping just the last one
+		// would send a second retreat straight back to a harder area.
+		if task := e.assistTask; d.stage == 0 && task != nil && task.training != nil {
+			t := task.training
+			if t.avoid == stop.encounter && t.avoidLevel == level && w.now().Before(t.avoidUntil) {
+				break
+			}
+		}
 		if d.stage != 0 && d.stage != i+1 || isResident(e) && d.stage == 0 && level > stop.level+32 {
 			continue
 		}
@@ -33,9 +41,6 @@ func (w *World) trainingCampaignStop(e *entity, d residentTrainingDestination) t
 				if mob > level-gap && w.residentTrainingAreaFitsWithin(e, w.trainingTransportArea(chosen), maxGap, minYield) {
 					continue
 				}
-			}
-			if task := e.assistTask; isResident(e) && task != nil && task.training != nil && task.training.avoid == stop.encounter && task.training.avoidLevel == level && w.now().Before(task.training.avoidUntil) {
-				continue
 			}
 			chosen = landing
 		}

@@ -1235,7 +1235,10 @@ func (w *World) endMember(e *entity, win int) string {
 	if task := e.assistTask; task != nil && task.mine != nil && task.mine.rock != nil {
 		defer func() { task.mine.rock = nil }()
 	}
-	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
+	// Settle a campaign encounter into its report before recovery can
+	// pause the task or release a resident's shared assist.
+	campaign := e.trainingBattle(ft)
+	if campaign == nil && (res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil) {
 		// Only victory promises a landing beyond the bandits. The ordinary
 		// pause below still requires a resume before another challenge.
 		if task := e.assistTask; task != nil && task.jan != nil && ft.room.npc != nil {
@@ -1254,16 +1257,11 @@ func (w *World) endMember(e *entity, win int) string {
 		if res.Result == "lose" {
 			reason = assistReasonBattleLost
 		}
-		if t := e.soloTraining(); t != nil && t.retreats < 2 && !ft.room.pvp && ft.room.npc == nil &&
-			ft.room.onEnd == nil && len(ft.room.members) == 1 && ft.room.practiceArea != nil && ft.room.practiceArea.Index == t.area {
-			t.retreats++
-			t.clinic = true
-			t.avoid = t.area
-			t.avoidLevel = w.trainingLevel(e, t.destination)
-			t.avoidUntil = w.now().Add(25 * time.Minute)
-		} else {
-			w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
+		detail := "任务战斗未完成，请整备后继续"
+		if task := e.assistTask; task != nil && task.training != nil && task.training.destination.campaign {
+			detail = "本场不属于当前练级点的野战，请手动整备并回到练级路线后继续"
 		}
+		w.pausePlayerAssistTaskFor(e, reason, detail)
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if e.activeSTWTrial() != nil {
@@ -1327,7 +1325,12 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		res.Pets = w.battlePetResults(e, ft, petExp, rideExp)
 	}
-	w.noteTrainingResult(e, ft, res, goldAfterReward-goldBefore)
+	if campaign != nil && e.assistTask == campaign {
+		w.noteTrainingResult(e, campaign.training, ft, res, goldAfterReward-goldBefore)
+		if res.Result == "lose" {
+			w.handleTrainingDefeat(e, campaign, ft)
+		}
+	}
 	if c.Gold != goldBefore && len(res.Items) == 0 {
 		w.sendInventory(e)
 	}

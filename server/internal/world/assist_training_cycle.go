@@ -29,6 +29,29 @@ type trainingCycle struct {
 	stocked                     bool
 }
 
+// Only the selected solo encounter may start a return trip. Keep the
+// original task, goals and fee allowance, even across a second retreat.
+func (w *World) handleTrainingDefeat(e *entity, task *playerAssistTask, ft *fight) {
+	t := task.training
+	switch {
+	case e.party != nil || len(ft.room.members) != 1:
+		w.pausePlayerAssistTaskFor(e, assistReasonBattleLost, "练级战败，请恢复单人状态并治疗后继续")
+	case t.destination.stage != 0:
+		w.pausePlayerAssistTaskFor(e, assistReasonBattleLost, "本段练级战败，请治疗后继续，或选择全自动练级换区")
+	case t.retreats >= 2:
+		w.pausePlayerAssistTaskFor(e, assistReasonBattleLost, "连续三次练级战败，已停止自动回诊，请检查装备和宠物并治疗后继续")
+	case !isResident(e) && t.budget <= 0:
+		w.pausePlayerAssistTaskFor(e, assistReasonBudget, "练级战败，未授权回诊或额度已用完，请手动治疗后继续，或重新设置诊费额度")
+	default:
+		t.retreats++
+		t.clinic = true
+		t.avoid = t.area
+		t.avoidLevel = w.trainingLevel(e, t.destination)
+		t.avoidUntil = w.now().Add(25 * time.Minute)
+		task.sendStatus(e, "running", fmt.Sprintf("练级战败，回诊后改去较低等级区域（%d/2） · %s", t.retreats, w.trainingReport(e, t)), true)
+	}
+}
+
 func (w *World) trainingStatus(e *entity, t *playerAssistTraining, stop trainingTransportStop) string {
 	msg := fmt.Sprintf("%s · 当前 %d 级，目标 %d 级 · 魅力 %d", stop.name, e.char.Level, t.destination.campaignFact().Until, w.stats(e).Charm)
 	if t.destination.petPair {
@@ -39,6 +62,9 @@ func (w *World) trainingStatus(e *entity, t *playerAssistTraining, stop training
 	}
 	if g := t.destination.goals; g != nil {
 		msg = stop.name + " · " + g.progress(e)
+	}
+	if t.retreats > 0 && stop.encounter != t.avoid {
+		msg = "战败后换区续练 · " + msg
 	}
 	if !isResident(e) && t.budget > 0 {
 		msg += fmt.Sprintf(" · 剩余诊费额度 %d", t.budget)
@@ -127,6 +153,16 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 			if isResident(e) {
 				budget = max(0, e.char.Gold-e.aiActor.resident.credit.Principal)
 			}
+			// Do not spend the last coins on MP if HP treatment is
+			// mandatory for a restart. A rejected quote is not a free visit.
+			hp, _ := w.maxHPMP(e)
+			policy, _ := e.fieldRecoveryPolicy()
+			resumeHP := max(85, policy.resumeAt)
+			budget = min(budget, e.char.Gold)
+			if cost := healerCost(e, nurse, true, false); t.retreats > 0 && e.char.HP >= 0 && e.char.HP*100 < hp*resumeHP && cost > budget {
+				w.pausePlayerAssistTaskFor(e, assistReasonBudget, fmt.Sprintf("战败回诊需 %d 石币，可用 %d，请手动治疗或补足诊费额度", cost, budget))
+				return true
+			}
 			paid := w.playerClinicTreatment(e, nurse, budget)
 			t.session.fees += paid
 			if paid > 0 {
@@ -138,13 +174,15 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 				t.budget -= paid
 			}
 			w.saveProgress(e)
-			policy, _ := e.fieldRecoveryPolicy()
-			if w.belowEncounterHP(e, max(85, policy.resumeAt)) {
+			if w.belowEncounterHP(e, resumeHP) {
 				w.pausePlayerAssistTaskFor(e, assistReasonBudget, "治疗后仍未达到续练条件，请检查诊费和宠物")
 				return true
 			}
 			t.clinic = false
 			t.visits++
+			if t.retreats > 0 && !isResident(e) {
+				task.sendStatus(e, "running", "回诊完成，正在重新选区 · "+w.trainingReport(e, t), true)
+			}
 			return true
 		}
 	default:

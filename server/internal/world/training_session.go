@@ -16,14 +16,17 @@ type trainingSession struct {
 	xp                                      [3]int64 // character, mount, active pet
 }
 
-func (w *World) noteTrainingResult(e *entity, ft *fight, res *proto.BattleEnd, credit int) {
+func (e *entity) trainingBattle(ft *fight) *playerAssistTask {
 	task := e.assistTask
 	if task == nil || task.state != "running" || task.training == nil || !task.training.destination.campaign ||
-		ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||
+		ft.room.pvp || ft.b.DuelPointBattle || ft.room.npc != nil || ft.room.onEnd != nil ||
 		ft.room.practiceArea == nil || ft.room.practiceArea.Index != task.training.area || task.training.area == 0 {
-		return
+		return nil
 	}
-	t := task.training
+	return task
+}
+
+func (w *World) noteTrainingResult(e *entity, t *playerAssistTraining, ft *fight, res *proto.BattleEnd, credit int) {
 	s := &t.session
 	s.earned += credit
 	if res.Result == "win" && !ft.b.DuelPointBattle && ft.b.F[ft.slot].Alive() && credit < w.Rules.BattleGold {
@@ -34,6 +37,9 @@ func (w *World) noteTrainingResult(e *entity, ft *fight, res *proto.BattleEnd, c
 	}
 	s.xp[0] += int64(res.Exp)
 	switch res.Result {
+	case "win":
+		t.wins++
+		t.retreats = 0
 	case "escape":
 		s.escapes++
 	case "lose":

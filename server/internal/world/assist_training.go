@@ -446,6 +446,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	if d.campaign && isResident(e) && e.party == nil && d.stage == 0 && !t.checkAgain.IsZero() && w.now().Before(t.checkAgain) {
 		return
 	}
+	// Heal before choosing a fallback. Even the lowest zone may be
+	// unavailable, and the resident safety check needs the healed party.
+	if d.campaign && t.retreats > 0 && t.clinic && e.party == nil && w.stepTrainingClinic(e, task) {
+		return
+	}
 	var stop trainingTransportStop
 	var code assistTaskReason
 	var detail string
@@ -468,6 +473,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	if code != "" {
 		if d.campaign && detail == noTrainingSpot && isResident(e) && d.stage == 0 && t.wins > 0 && w.restTraining(e, task) {
 			return
+		}
+		if d.campaign && detail == noTrainingSpot && t.retreats > 0 && w.now().Before(t.avoidUntil) {
+			minutes := (t.avoidUntil.Sub(w.now()) + time.Minute - 1) / time.Minute
+			detail = fmt.Sprintf("战败后没有可用的低等级练级点，请整备后约 %d 分钟再点继续", minutes)
 		}
 		w.pausePlayerAssistTaskFor(e, code, detail)
 		return
@@ -1020,10 +1029,9 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 }
 
 func (w *World) recordPlayerAssistTrainingBattle(e *entity, ft *fight, result string) {
-	if task := e.assistTask; task != nil && task.training != nil && !ft.room.pvp && ft.room.npc == nil &&
+	if task := e.assistTask; task != nil && task.training != nil && !task.training.destination.campaign && !ft.room.pvp && ft.room.npc == nil &&
 		ft.room.practiceArea != nil && task.training.area != 0 && ft.room.practiceArea.Index == task.training.area && result == "win" {
 		task.training.wins++
-		task.training.retreats = 0
 	}
 }
 
