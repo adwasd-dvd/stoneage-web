@@ -326,7 +326,7 @@ const { stwDefaults } = await import(new URL("./assist.js", battleURL));
 
 const sendDose = main.match(/doseItem: (\(item, target, doseGuard\) => \{[\s\S]*?\n        \}),/);
 assert.ok(sendDose, "served medicine transport");
-function pairedBattle(quick, rules, hunt, items = [], noEscape = false) {
+function pairedBattle(quick, rules, hunt, items = [], noEscape = false, enemies = [fighter(10)]) {
   const inventory = { items };
   const pets = { battle: 1, ride: -1, pets: [{ slot: 1, name: "战宠", loyalty: 100, skills: [
     { id: 1, slot: 0, name: "普攻", target: 1 },
@@ -334,7 +334,7 @@ function pairedBattle(quick, rules, hunt, items = [], noEscape = false) {
     { id: 573, slot: 2, name: "救援", target: 1 },
   ] }] };
   const start = { wild: true, noEscape, mySlot: 0, watch: false, field: 0, speed: 100, turnTime: 30000,
-    fighters: [{ ...fighter(0), maxMp: 50 }, { ...fighter(5), pet: true }, fighter(10)] };
+    fighters: [{ ...fighter(0), maxMp: 50 }, { ...fighter(5), pet: true }, ...enemies] };
   const assist = new FieldAssist(null, { state: () => ({}), details: () => ({ pets, inventory }) });
   assist.key = "甲";
   assist.policy.stw = { ...stwDefaults(), ...rules };
@@ -388,6 +388,37 @@ for (const quick of [true, false]) {
     battle.openMenu(4000);
     assert.equal(stwBattleBoard(battle).turn, 2);
     assert.equal(stwBattleBoard(battle).hint, "等待本回合行动");
+  }
+}
+
+// #189-1466 checks the live roster again after a failed escape. A
+// similarly named survivor must not keep either fighter in retreat.
+for (const quick of [true, false]) {
+  for (const exit of [
+    { kind: "poison", actor: 10, hp: 0, damage: 100, dead: true },
+    { kind: "escape", actor: 10, ok: true },
+  ]) {
+    const enemies = [fighter(10), { ...fighter(11), name: "f10甲" }];
+    const { battle, commands, frame, receive } = pairedBattle(quick,
+      { fleeEnabled: true, fleeNames: ["f10"] }, null, [], false, enemies);
+    frame(1000);
+    assert.deepEqual(commands.splice(0), [["human", "escape", -1], ["pet", -1, -1]]);
+    assert.match(stwBattleBoard(battle).hint, /遇到指定敌人 → 撤退/);
+    receive({ turn: 1, events: [{ kind: "escape", actor: 0, ok: false }, exit] });
+    // The ordinary menu harness skips rendering. Resolve the same queued
+    // events that quickFrame processes itself before opening turn two.
+    if (!quick) {
+      for (let t = 1100; battle.queue.length && t < 10000; t += 50) {
+        if (battle.queue[0](t)) battle.queue.shift();
+      }
+      assert.equal(battle.queue.length, 0);
+    }
+    frame(10000);
+    assert.deepEqual(commands, [["human", "attack", 11], ["pet", 0, 11]]);
+    const board = stwBattleBoard(battle);
+    assert.equal(board.turn, 2);
+    assert.doesNotMatch(board.hint, /撤退|指定敌人/);
+    assert.match(board.hint, /攻击/);
   }
 }
 
