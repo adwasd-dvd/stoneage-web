@@ -470,8 +470,10 @@ func (w *World) residentLedgerPlanReady(e *entity, l *residentWorkLedger) bool {
 		l.Resume == nil && len(l.ResumeNext) == 0 && !w.residentWorkFillerPending(e)
 }
 
+const residentLedgerSafeHP = 75
+
 func residentLedgerPlanSafe(best residentBid, state residentDecisionState) bool {
-	return best.Goal != "rest" && best.Goal != "build" && state.HP >= 75
+	return best.Goal != "rest" && best.Goal != "build" && state.HP >= residentLedgerSafeHP
 }
 
 // Allow a wider range of scored alternatives when a real goal is blocked.
@@ -641,7 +643,7 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 			reasons.Goal++
 		case !q.intentUntil.Equal(r.intent.Until):
 			reasons.IntentUntil++
-		case !w.ledgerQuestionReady(e, l):
+		case !w.ledgerQuestionReady(e, l) || q.blocked && decisionHP(e.char.HP, w.stats(e).MaxHP) < residentLedgerSafeHP:
 			reasons.Busy++
 		case q.replied:
 			p.pending = nil

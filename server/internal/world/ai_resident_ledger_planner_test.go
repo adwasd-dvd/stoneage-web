@@ -108,7 +108,7 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"recovery_dispatch", "recovery_expired", "recovery_busy", "dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist", "stock", "market", "packed", "pet_storage"} {
+	for _, name := range []string{"recovery_dispatch", "recovery_expired", "recovery_busy", "recovery_hurt", "dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist", "stock", "market", "packed", "pet_storage"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
@@ -225,6 +225,8 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					switch name {
 					case "recovery_expired":
 						*now = now.Add(time.Millisecond)
+					case "recovery_hurt":
+						e.char.HP = 1
 					case "recovery_busy":
 						r.stockTrip = &residentStockTrip{}
 					default:
@@ -241,7 +243,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 						s := w.aiActors.workLedgerStats.Model
 						if s.Callbacks.Discarded != 1 || s.Calls != 1 || s.Dispatched != 0 || e.party != nil || e.char.Gold != 10000 ||
 							name == "recovery_expired" && s.TimeoutReasons.BeforeCallback != 1 ||
-							name == "recovery_busy" && s.StaleBeforeCallback.Busy != 1 {
+							(name == "recovery_busy" || name == "recovery_hurt") && s.StaleBeforeCallback.Busy != 1 {
 							t.Errorf("late reply: %+v", s)
 						}
 					})
