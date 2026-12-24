@@ -11,7 +11,7 @@ import (
 
 func TestResidentForageSpace(t *testing.T) {
 	for _, tc := range []string{
-		"pair", "spare", "extra", "cancel", "reassign",
+		"pair", "spare", "extra", "cancel", "reassign", "full-zero", "full-zero-protected",
 		"no-key", "transport", "reward", "reserved", "custom", "different",
 		"unstackable", "over-limit", "ready", "full", "expired", "funded", "trade", "shadow",
 	} {
@@ -68,6 +68,17 @@ func TestResidentForageSpace(t *testing.T) {
 				case "full":
 					e.inv[data.ItemSlots-1] = w.newItem(game.Items[1612])
 					e.inv[data.ItemSlots-1].QuestReward = true
+				case "full-zero", "full-zero-protected":
+					e.char.Gold = 0
+					r.earnGoal = &residentEarnGoal{For: "gate", Target: 8102, Until: now.Add(time.Hour)}
+					e.inv[data.ItemSlots-1] = w.newItem(game.Items[1612])
+					e.inv[data.ItemSlots-1].QuestReward = true
+					if tc == "full-zero" {
+						w.Rules.BattleGold = 100
+						e.inv[a+2] = w.newItem(game.Items[1234])
+					} else {
+						e.inv[a].QuestReward, e.inv[a+1].QuestReward = true, true
+					}
 				case "expired":
 					r.workLedger.Blocked[0].RetryAfter = *now
 				case "funded":
@@ -78,20 +89,39 @@ func TestResidentForageSpace(t *testing.T) {
 					w.aiActors.workLedger = residentLedgerShadow
 				}
 				before := e.inv.String()
-				if tc != "pair" && tc != "spare" && tc != "extra" && tc != "cancel" && tc != "reassign" {
+				if tc != "pair" && tc != "spare" && tc != "extra" && tc != "cancel" && tc != "reassign" && tc != "full-zero" {
 					if w.packBeforeForage(e) || r.packedForage != nil || e.inv.String() != before {
 						t.Error("unexpected packing")
 					}
 					e.trade = nil
+					if tc == "full-zero-protected" {
+						for range 30 {
+							*now = now.Add(time.Second)
+							e.stepTokens = StepBurst
+							w.stepAIResident(e)
+							w.observeResidentWorkLedger(e)
+						}
+						if e.inv.String() != before || e.char.Gold != 0 || e.floor != fishingVillage || e.fight != nil ||
+							r.workLedger.block("script:gate") == nil || e.aiActor.goal != "任务缺钱，打猎需留2格，背包现有0格空位" {
+							t.Errorf("unsafe retry on protected inventory: goal=%q floor=%d gold=%d", e.aiActor.goal, e.floor, e.char.Gold)
+						}
+					}
 					return
 				}
-				if w.freeBagSlots(e) != 1 || w.residentLedgerForageAvailable(e, w.residentDecisionState(e)) || !game.Items[1234].CanPile {
-					t.Error("bad one-slot fixture")
+				wantInitial, wantPile, originalGold, protectedStart := 1, 2, e.char.Gold, a+2
+				if tc == "full-zero" {
+					wantInitial, wantPile, protectedStart = 0, 3, a+3
+					if w.residentDiscretionaryGold(e) != 0 || !w.residentBufferCommitted(e) || w.canSortResidentBag(e) {
+						t.Fatal("fixture does not exercise the funded-work exclusion")
+					}
+				}
+				if w.freeBagSlots(e) != wantInitial || w.residentLedgerForageAvailable(e, w.residentDecisionState(e)) || !game.Items[1234].CanPile {
+					t.Error("bad missing-space fixture")
 					return
 				}
 				_, market := w.gateForageMarket(e)
 				_, pool := w.planResidentStock(e, nil)
-				if tc == "pair" && (market || pool) || tc == "spare" && !market {
+				if (tc == "pair" || tc == "full-zero") && (market || pool) || tc == "spare" && !market {
 					t.Errorf("unexpected fixture sale=%v pool=%v", market, pool)
 					return
 				}
@@ -120,9 +150,9 @@ func TestResidentForageSpace(t *testing.T) {
 					if sec == 1 {
 						saved := parseInventory(e.char.Items)
 						if w.freeBagSlots(e) != 2 || r.packedForage == nil || r.packedForage.key != "script:gate" ||
-							saved[a] == nil || saved[a].count() != 2 || saved[a+1] != nil || e.char.Gold != 1000 ||
+							saved[a] == nil || saved[a].count() != wantPile || saved[a+1] != nil || e.char.Gold != originalGold ||
 							w.countItem(e, 1234) != meat || e.pets.Battle != petSlot {
-							t.Error("did not recover exactly one slot for the blocked task")
+							t.Errorf("did not recover %d slot(s) for blocked work: free=%d goal=%q handoff=%v", 2-wantInitial, w.freeBagSlots(e), e.aiActor.goal, r.packedForage != nil)
 							return
 						}
 						if tc == "cancel" {
@@ -157,14 +187,28 @@ func TestResidentForageSpace(t *testing.T) {
 					t.Errorf("missed hunt, goal=%s", e.aiActor.goal)
 				}
 				if w.countItem(e, 1234) != meat || w.countItem(e, 1612) != stock || w.freeBagSlots(e) != 2 ||
-					e.char.Gold != 1000 || oldPool != e.char.Pool || w.petAt(e, e.pets.Battle) != pet || e.pets.Battle != petSlot {
+					e.char.Gold != originalGold || oldPool != e.char.Pool || w.petAt(e, e.pets.Battle) != pet || e.pets.Battle != petSlot {
 					t.Error("unexpected change to food, cash, storage or escort")
 				}
 				original := parseInventory(before)
-				for i := a + 2; i < data.ItemSlots-1; i++ {
+				protectedEnd := data.ItemSlots - 1
+				if tc == "full-zero" {
+					protectedEnd = data.ItemSlots
+				}
+				for i := protectedStart; i < protectedEnd; i++ {
 					if e.inv[i] == nil || original[i] == nil || *e.inv[i] != *original[i] {
 						t.Errorf("other stock changed at slot %d", i)
 						break
+					}
+				}
+				if tc == "full-zero" && combat > 0 {
+					for i := 0; i < 120 && e.fight != nil; i++ {
+						*now = now.Add(time.Second)
+						w.aiBattleCommands(e)
+						w.tryResolve(e.fight.room)
+					}
+					if e.fight != nil || e.char.Gold-originalGold != 100 || e.char.Pool != oldPool || r.workLedger.block("script:gate") == nil {
+						t.Errorf("no native net income with original gap retained: gold=%d pool unchanged=%v", e.char.Gold, e.char.Pool == oldPool)
 					}
 				}
 			})
