@@ -1599,7 +1599,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 .stw-info[data-tab="名片来信"] .stw-mail > output { position:absolute; bottom:4px; left:6px; background:#eee; max-width:48%; }
 .stw-info[data-tab="名片来信"] .stw-mail > fieldset { grid-template-rows:auto minmax(0,1fr); min-height:0; overflow:hidden; }
-.stw-info[data-tab="名片来信"] select[size] { width:100%; height:0; min-height:100%; }
+.sa-assist .stw-info[data-tab="名片来信"] .stw-mail select[size] { width:100%; height:0; min-height:100%; }
 .stw-inbox-right { display:grid; min-width:0; grid-template-rows:minmax(0,1fr) auto auto; }
 .sa-assist .stw-info .stw-inbox-right fieldset { min-height:0; padding:0 3px 3px; gap:1px; }
 .stw-inbox-right legend button { margin-left:2em; }
@@ -1693,7 +1693,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .sa-assist-settings .stw-watch-limit { display:flex; align-items:center; gap:3px; min-width:0; grid-column:1/-1; }
 .sa-assist-settings .stw-watch-limit label { flex:1; min-width:0; }
 
-.sa-assist .stw-mail .stw-address-list, .sa-assist .stw-mail .stw-couriers {
+.sa-assist .sa-assist-settings .stw-mail label:is(.stw-address-list,.stw-couriers) {
   grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:1px;
 }
 .sa-assist .stw-mail .stw-address-list select { width:100%; height:62px; }
