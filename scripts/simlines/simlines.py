@@ -40,10 +40,11 @@ LINES = {
 # go test -json 与 go build -json 的全部动作和必需字段。换 Go 版本后出现新动作时按不合法处理，核对后再加。
 ACTIONS = {
     'start': ('Package',), 'output': ('Package', 'Output'), 'pass': ('Package',), 'fail': ('Package',), 'skip': ('Package',),
-    **dict.fromkeys(('run', 'pause', 'cont', 'bench', 'attr', 'artifacts'), ('Package', 'Test')),
+    **dict.fromkeys(('run', 'pause', 'cont', 'bench', 'attr'), ('Package', 'Test')), 'artifacts': ('Package', 'Test', 'Path'),
     'build-output': ('ImportPath', 'Output'), 'build-fail': ('ImportPath',),
 }
 TEXT = ('Time', 'Action', 'Package', 'Test', 'Output', 'OutputType', 'FailedBuild', 'Key', 'Value', 'Path', 'ImportPath')
+OUTPUT_TYPES = ('', 'frame', 'error', 'error-continue')  # 可以不写
 PROGRESS = ('START ', 'PAIR ', 'EVENT autonomous ', 'LEDGER spent=', 'STEP ', 'PETS ')
 
 
@@ -82,6 +83,10 @@ def legal(event):
     if any(k in event and (not isinstance(event[k], str) or re.search('[\ud800-\udfff]', event[k])) for k in TEXT):
         return False
     if any(event.get(k) == '' for k in ('Package', 'Test')):
+        return False
+    if event['Action'] == 'artifacts' and event.get('Path') == '':  # 只看结构，不读取路径
+        return False
+    if event['Action'] == 'output' and event.get('OutputType', '') not in OUTPUT_TYPES:
         return False
     elapsed = event.get('Elapsed', 0)  # 可以不写；写了须非负，且不超出 float64
     if type(elapsed) not in (int, float) or not 0 <= elapsed <= sys.float_info.max:
