@@ -1,0 +1,38 @@
+# 虚拟时钟测试线
+
+让隔离执行器按固定线名跑长程模拟，并交回能核对的回执（#2700）。用例都是仓库已有的，没有新增玩法或放宽断言。`scripts/verify-*.sh` 照旧可用。
+
+| 线名 | 用例 | 经验倍率 | 说明 |
+| --- | --- | --- | --- |
+| `origins` | `TestTrainingOrigins` | 3 | 另三个出生地筹资并接入渔村 |
+| `route` | `TestAcceleratedTrainingRoute` | 300 | 快速走完整条练级路线，不能用来判断经济 |
+| `dual-fast` | `TestAcceleratedDualPetTraining` | 300 | 双宠练级三组 |
+| `trio-open` | `TestTrioOpening` | 3 | 新居民自主启动人宠同练至 25 级 |
+| `career` | `TestPureTrainingCareer` | 3 | 1 级到 140 级 |
+
+“超高速”指虚拟时钟：世界、战斗和脚本按同一时钟推进，不等真实时间。它不等于实服验收。
+
+## 运行
+
+```sh
+python3 scripts/simlines/simlines.py run origins route --sha 完整SHA --out 新目录 --slots-held 1
+python3 scripts/simlines/simlines.py summarize test.json
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/simlines -v
+```
+
+- 需要 `STONEAGE_TEST_DATA` 和 `STONEAGE_FISHING_AREA_TEST_DATA`，以及 PATH 里的 Go。
+- 只编译一次（`-p 1`），各线共用这个程序，各用自己的目录和内存数据库。
+- 退出码 0 通过，1 用例失败，2 证据不足。跳过、缺子用例、缺起止输出、日志截断都算证据不足。
+- `summary.json` 含提交、编译与运行的内存峰值、耗时、虚拟秒数、种子、倍率、跳过原因和日志摘要。
+- 自测只编译临时小模块，不编译游戏，也不碰共享锁。
+
+## 执行器接入
+
+1. 只接受上表线名和完整 SHA，不接受命令、路径或环境变量。
+2. 先取得项目共享测试锁，持有到本程序退出。`--slots-held` 填实际持有的槽数，同时运行的线数不会超过它。本程序不取锁，也证明不了锁。
+3. 初次接入用 1。拿到 `build_peak_mib` 和各线 `peak_mib` 后，再决定能否持 2 至 3 个槽并行。
+4. 执行时限须大于所选线的 `minutes`（见 `simlines.py list`）加编译时间。
+5. 隔离副本没有 `.git` 时，回执写 `sha_verified: false`，由执行器自己证明提交。
+6. 把 `summary.json` 交回请求方，原始日志留在执行端。`full` 模式也可把 `go test -json` 日志交给 `summarize`，补上跳过名单。
+
+中断回放 `server/tools/replay` 要独占全部槽，不在这里，也不与这些线并行。
