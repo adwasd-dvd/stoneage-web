@@ -20,6 +20,7 @@ func TestTrainingDefeat(t *testing.T) {
 		pause    string
 	}{
 		{"player", false, 34, trainingClinicLimit, ""},
+		{"hp-only", false, 34, 0, ""},
 		{"resident", true, 34, 0, ""},
 		{"resident-no-yield", true, 34, 0, "没有可用的低等级"},
 		{"repeated", false, 34, trainingClinicLimit, "连续三次"},
@@ -56,6 +57,15 @@ func TestTrainingDefeat(t *testing.T) {
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.noenemy = 10000
 				e.pets = &petBag{Ride: -1, Battle: -1}
+				nurse := w.careNurse(w.fishingResidentCircuit())
+				price := healerCost(e, nurse, true, false)
+				if tc.name == "hp-only" {
+					if price <= 0 || healerCost(e, nurse, true, true) <= price || e.char.MP < 1 {
+						t.Error("expected separate paid HP and MP treatments")
+						return
+					}
+					tc.budget = price
+				}
 				cmd := proto.AssistTaskControl{Action: "start", ID: trainingCampaignID, TrainGoals: []int{38, 0, 0, 0, 0, 0},
 					ConfirmGold: tc.budget > 0, GoldLimit: tc.budget}
 				if tc.name == "with-pet" {
@@ -136,6 +146,9 @@ func TestTrainingDefeat(t *testing.T) {
 						w.endBattle(ft.room, 0)
 					} else {
 						ft.b.F[ft.slot].HP = 0
+						if tc.name == "hp-only" {
+							ft.b.F[ft.slot].MP = 0
+						}
 						w.endBattle(ft.room, 1)
 					}
 					return true
@@ -168,7 +181,7 @@ func TestTrainingDefeat(t *testing.T) {
 					w.endBattle(ft.room, 1)
 					if task.state != wantState || tr.session.escapes != escapes || tr.session.losses != 0 ||
 						tr.clinic || tr.avoid != 0 || tr.retreats != 0 || e.char.Gold != gold ||
-						tc.name == "manual-pause" && task.reason != assistReasonUser {
+						tc.name == "manual-pause" && (task.reason != assistReasonUser || task.detail != "手动暂停") {
 						t.Error("unrelated battle triggered recovery", task.state, task.reason, tr.session)
 					}
 					return
@@ -179,7 +192,6 @@ func TestTrainingDefeat(t *testing.T) {
 					}
 					now = now.Add(20 * time.Minute)
 				}
-				price := healerCost(e, w.careNurse(w.fishingResidentCircuit()), true, false)
 				entryGold := e.char.Gold
 				for loss := 1; loss <= 3; loss++ {
 					prev := tr.area
@@ -223,6 +235,10 @@ func TestTrainingDefeat(t *testing.T) {
 						t.Error("recovery failed", task.detail, prev, tr.area, tr.visits, tr.session.fees, price, e.char.Gold)
 						return
 					}
+					if tc.name == "hp-only" && (tr.budget != 0 || e.char.MP != 0) {
+						t.Error("spent beyond HP consent or refilled MP", tr.budget, e.char.MP)
+						return
+					}
 					var before, after int
 					for _, s := range trainingTransportStops {
 						if s.encounter == prev {
@@ -247,4 +263,83 @@ func TestTrainingDefeat(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The cutoff must exclude the failed stop and every higher stop, even
+// after a second loss. An encounter ID must identify just one cutoff.
+func TestTrainingDefeatCutoff(t *testing.T) {
+	seen := map[int]bool{}
+	last := 0
+	for _, stop := range trainingTransportStops {
+		if stop.level <= last || stop.encounter <= 0 || seen[stop.encounter] {
+			t.Fatal("invalid training order or duplicate encounter", last, stop)
+		}
+		last, seen[stop.encounter] = stop.level, true
+	}
+	w, db, _ := trainingCampaignTestWorld(t)
+	h := data.Hometowns[1]
+	c := newChar(t, db, "training-cutoff", h.Floor, h.X, h.Y)
+	c.Level, c.Hometown, c.Elder = 34, 1, -1
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: trainingCampaignID, TrainGoals: []int{38, 0, 0, 0, 0, 0}})
+		if task == nil {
+			t.Error(result.Detail)
+			return
+		}
+		tr := task.training
+		tr.avoid, tr.avoidLevel, tr.avoidUntil = 78, 34, now.Add(25*time.Minute)
+		check := func(level, want int) {
+			e.char.Level = level
+			if got := w.trainingCampaignStop(e, tr.destination).encounter; got != want {
+				t.Error("wrong stop", level, tr.avoidUntil.Sub(now), got, want)
+			}
+		}
+		now = tr.avoidUntil.Add(-time.Nanosecond)
+		check(34, 72)
+		check(35, 337)
+		now = tr.avoidUntil
+		check(34, 337)
+	})
+}
+
+// Ordinary practice also has a training cursor. It counts its wins but
+// does not acquire the campaign's clinic authorization on a defeat.
+func TestTrainingDefeatOrdinaryPractice(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, fishingVillage, 65, 58)
+		prepareSharedAssistResident(w, e)
+		w.placeOnFloor(e, 10001, 34, 17, e.dir)
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 72 {
+			t.Error("missing practice area")
+			return
+		}
+		tr := &playerAssistTraining{area: area.Index, destination: residentTrainingDestination{floor: e.floor, anchor: aiWaypoint{x: e.x, y: e.y}}}
+		task := &playerAssistTask{state: "running", training: tr}
+		e.assistTask = task
+		for _, winner := range []int{0, 1} {
+			w.startBattle(e, area)
+			ft := e.fight
+			if ft == nil || e.soloTraining() != nil || e.trainingBattle(ft) != nil {
+				t.Error("expected non-campaign encounter")
+				return
+			}
+			if winner == 1 {
+				ft.b.F[ft.slot].HP = 0
+			}
+			w.endBattle(ft.room, winner)
+			if tr.wins != 1 || tr.clinic || tr.retreats != 0 || tr.avoid != 0 || tr.session.losses != 0 {
+				t.Error("ordinary practice acquired campaign state", tr.wins, tr.clinic, tr.retreats)
+			}
+		}
+		if task.state != "paused" || task.reason != assistReasonBattleLost || task.detail != "任务战斗未完成，请整备后继续" {
+			t.Error("ordinary loss changed", task.state, task.reason, task.detail)
+		}
+	})
 }
