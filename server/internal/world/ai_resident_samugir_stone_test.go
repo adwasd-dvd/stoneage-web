@@ -8,7 +8,7 @@ import (
 // Unlike a rescue that is still waiting for a reward slot, the same
 // four-stone stage is already active at both ends of this round trip.
 func TestSamugirStoneReentry(t *testing.T) {
-	for _, mode := range []string{"repeat", "autonomous", "progress", "training", "next-stage", "expiry"} {
+	for _, mode := range []string{"repeat", "autonomous", "progress", "training", "next-stage", "recovered"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -19,10 +19,18 @@ func TestSamugirStoneReentry(t *testing.T) {
 				r := e.aiActor.resident
 				w.residentPace.hostLimit = ResidentMaxIdleSpeed
 				*now = now.Add(residentIdleDelay)
+				// An executable stone task wins the quest slot. Keep only that
+				// task on hold, leaving the gate and its outcome untouched.
+				w.observeResidentWorkLedger(e)
+				block := w.blockResidentWork(e, "quest:"+heroWaterStonePlan, residentBlockRoute, "", residentWorkNeed{})
+				if block == nil {
+					t.Error("missing stone route hold")
+					return
+				}
 				gold, bag, pets := e.char.Gold, *e.inv, e.pets.Pets
 				bid := samugirEntryBid(w, e)
 				if bid.Goal != "quest" || !w.runResidentScoredAction(e, bid) || e.floor != 500 {
-					t.Error("missing first free crossing")
+					t.Errorf("missing first free crossing: goal=%q floor=%d best=%q", bid.Goal, e.floor, w.rankResidentActions(e, w.residentDecisionState(e))[0].Quest)
 					return
 				}
 				x, y := e.x, e.y
@@ -76,11 +84,15 @@ func TestSamugirStoneReentry(t *testing.T) {
 						}}
 					case "next-stage":
 						e.setEventNow(55)
-					case "expiry":
-						*now = now.Add(residentScriptFailMemory)
+					case "recovered":
+						*now = block.RetryAfter
+						if top := w.rankResidentActions(e, w.residentDecisionState(e))[0]; top.Quest != heroWaterStonePlan {
+							t.Errorf("stone quest did not recover: %q", top.Quest)
+						}
+						return
 					}
 					if samugirEntryBid(w, e).Goal != "quest" {
-						t.Error("lost a valid new trip")
+						t.Errorf("lost a valid new trip: best=%q", w.rankResidentActions(e, w.residentDecisionState(e))[0].Quest)
 					}
 				}
 				if !e.eventDone(63) || !e.eventNow(64) || *e.inv != bag || e.pets.Pets != pets || e.char.Gold != gold {
