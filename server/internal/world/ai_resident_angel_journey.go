@@ -595,12 +595,11 @@ func (w *World) residentEarthSoloHuntBlocked(e *entity) bool {
 	if w.residentDownBlocked(e, earthFangArea) {
 		return true
 	}
+	// A loadout-only warning has no expiry: it can keep an actor
+	// at the clinic forever. Use the existing timed withdrawal or the
+	// repeated-down cooldown above, never a permanent training veto.
 	sample := e.aiActor.resident.training.known[earthFangArea]
-	if sample.UnsafeUntil.IsZero() && sample.UnsafeLoadout == nil {
-		return false
-	}
-	area := w.residentEncounterArea(earthFangArea)
-	return area != nil && area.Floor == earthIsland && w.residentTrainingAreaDanger(e, area, sample)
+	return w.now().Before(sample.UnsafeUntil) && w.residentRecentTrainingDanger(e, sample)
 }
 
 func (w *World) huntResidentEarthFangs(e *entity) bool {

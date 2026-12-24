@@ -478,6 +478,8 @@ func TestResidentEarthFangHuntRechecksDangerAfterClinic(t *testing.T) {
 			now = now.Add(time.Minute)
 		}
 		r.downGuard.blocked[earthFangArea+1] = now.Add(time.Hour)
+		previous := w.residentTrainingLoadout(e)
+		r.training.known[earthFangArea] = residentTrainingSample{UnsafeUntil: now, UnsafeLoadout: &previous}
 		if !w.huntResidentEarthFangs(e) || e.floor == earthInn && e.x == startX && e.y == startY {
 			t.Error("did not depart after the actual danger expired")
 		}
