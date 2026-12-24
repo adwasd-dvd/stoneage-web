@@ -83,8 +83,7 @@ func TestPendingFreightLife(t *testing.T) {
 }
 
 func TestPendingFreightAdmission(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
+	withAdmissionRoster(func(w *World) {
 		pinned := &aiActorProfile{key: "priority", resident: &aiResident{}}
 		w.aiActors.profiles = append(w.aiActors.profiles, pinned)
 		for range 15 {
@@ -117,8 +116,7 @@ func TestPendingFreightAdmission(t *testing.T) {
 }
 
 func TestPendingFreightAdmissionSaturated(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
+	withAdmissionRoster(func(w *World) {
 		clock, now := w.now, time.Unix(0, 0)
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
