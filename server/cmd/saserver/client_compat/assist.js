@@ -2455,7 +2455,7 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    // STW 1.13 runtime tab titles (the child templates have different captions).
+    // Use the six tabs from the supplied 1.13 UI, not the five labels at 42AFF8.
     const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"],
       ["watch","异常处理"], ["parcel","邮寄宠物"], ["supply","自动送气"]];
     const extra = [["speech","说话设置"], ["team","队伍邮件"], ["care","背包宠物"],

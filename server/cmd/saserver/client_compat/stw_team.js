@@ -457,6 +457,7 @@ function stwInbox(root, a, current, tell) {
   const history = element("select","",actions,{"aria-label":"收到的信"});
   const editor = stwGroup(right,"回信编辑");
   const text = element("input","",editor,{"aria-label":"信件正文",maxlength:70,autocomplete:"off",list:"stw-replies"});
+  text.value = "";
   const presets = element("datalist","",editor,{id:"stw-replies"});
   for (const line of a.teamSession.templates ?? []) element("option","",presets,{value:line});
   const send = element("button","寄出",editor,{type:"button","data-stw":"144-1209"});

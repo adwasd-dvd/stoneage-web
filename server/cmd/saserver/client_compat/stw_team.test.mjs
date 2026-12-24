@@ -610,3 +610,23 @@ test("STW #108 explicitly reporting free slots checks all 45 slots and only requ
   assert.equal(stwTeamTick(a,1000),false);
   assert.deepEqual(calls,[[card,"请支援气瓶。可收45格。"]]);
 });
+
+test("STW #108 changed addressee, attachment or map cancels an armed batch", t=>{
+  const {a,page,card,set,click,calls,item}=fixture(t);
+  a.settingsPage="supply";
+  renderStwTeam(page,a,"自动送气");
+  set("在线收件人","0");
+  set("休息中的信使","0");
+  let now=0;
+  for (const [obj,key] of [[card,"guard"],[item,"guard"],[a,"mapSequence"]]) {
+    click("等待指定名片求助一次");
+    assert.equal(a.teamSession.permit.awaitSupply,"气瓶");
+    const before=obj[key];
+    obj[key]="changed";
+    stwTeamMail(a,{index:0,petSprite:-1,text:"请支援气瓶。可收4格。"});
+    assert.equal(stwTeamTick(a,now+=500),false);
+    assert.equal(a.teamSession.permit,null);
+    obj[key]=before;
+  }
+  assert.deepEqual(calls,[]);
+});
