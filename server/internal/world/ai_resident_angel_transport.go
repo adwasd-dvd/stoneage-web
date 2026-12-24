@@ -256,6 +256,15 @@ func (w *World) stepResidentAngelClinic(e *entity) bool {
 		return false
 	}
 	p.angelCombat = angelTransit
+	// Solo hunters can use the same registered inn as a returning team.
+	// Keep the walking route for cargo, protected items and foreign inns.
+	if e.party == nil && e.eventNow(earthHunt) && (e.floor == earthIsland || e.floor == earthApproach) {
+		if home, block := w.checkReturnHome(e); home.Floor == earthInn && block == returnHomeAllowed && w.returnHome(e) {
+			w.recordAIProfile(p, "补给", "独自返回塔耳塔的原生记录点治疗")
+			w.saveAIActor(e)
+			return true
+		}
+	}
 	const title = "去塔耳塔医者处补给"
 	if e.floor != earthClinic {
 		acted := w.travelResidentEarthMission(e, earthClinic, title)

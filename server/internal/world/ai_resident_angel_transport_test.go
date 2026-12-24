@@ -415,9 +415,16 @@ func TestResidentEarthFangHuntReturnsToClinicBeforeNextBattle(t *testing.T) {
 			t.Error("a depleted hero should request local treatment before moving into another fight")
 			return
 		}
-		for range 1800 {
+		if home, block := w.checkReturnHome(e); home.Floor != earthInn || block != returnHomeAllowed {
+			t.Fatalf("expected native inn eligibility before retreat, floor=%d block=%v", home.Floor, block)
+		}
+		for step := range 1800 {
 			now = now.Add(2 * time.Second)
 			w.stepResidentAngelClinic(e)
+			if step == 0 && (e.floor != earthInn || !p.resident.returning || e.char.Gold != 25000) {
+				t.Errorf("solo return did not use the registered inn before paid treatment: floor=%d gold=%d", e.floor, e.char.Gold)
+				return
+			}
 			if !p.resident.returning {
 				break
 			}
