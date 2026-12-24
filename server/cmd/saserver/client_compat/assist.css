@@ -1703,9 +1703,10 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 .sa-assist .stw-mail .sa-assist-checks button { flex:auto; }
 @media (orientation:landscape) {
-  .sa-assist .sa-assist-settings .stw-mail .stw-couriers { grid-column:1; grid-row:1/5; }
   .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type {
-    grid-template-columns:minmax(0,2fr) minmax(0,3fr);
+    grid-template-columns:minmax(0,44fr) minmax(0,56fr);
   }
-  .sa-assist [data-stw-page=parcel] .stw-mail details { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > * { grid-column:1/-1; }
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > .stw-couriers { grid-area:1/1; }
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > details { grid-area:1/2; }
 }
