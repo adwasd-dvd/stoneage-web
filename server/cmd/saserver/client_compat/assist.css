@@ -1485,7 +1485,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 #sa-assist-report > fieldset { min-height:0; padding:1px 4px 3px; margin:0; align-content:start; }
 #sa-assist-report .sa-stw-location {
-  display:block; overflow:auto; min-height:0; white-space:pre; line-height:1.1;
+  display:block; overflow:auto; min-height:0; white-space:pre; font-size:12px; line-height:1.08;
   font-variant-numeric:tabular-nums;
 }
 #sa-assist-report .stw-report-locks {
