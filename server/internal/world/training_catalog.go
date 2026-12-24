@@ -36,7 +36,7 @@ func trainingStage(i int) TrainingFact {
 }
 
 func fullTraining() TrainingFact {
-	return TrainingFact{trainingCampaignID, "渔村自选练级", "单人可在渔村或村长家从当前等级开始。勾选练人、单宠、多宠或人宠同练，分别设目标，按未达标者的最低等级选区。所选宠物轮换出战，无须满级带队或骑乘。等级和成人礼仍限制传送。按需授权回诊，记录点不在渔村时请自行回村。可按体腕耐敏比例分配人物升级点，默认关闭，使用已有点数须另行确认。", 1, MaxLevel}
+	return TrainingFact{trainingCampaignID, "渔村自选练级", "单人可在渔村或村长家从当前等级开始。勾选练人、单宠、多宠或人宠同练，分别设目标，按未达标者的最低等级选区。所选宠物轮换出战，无须满级带队或骑乘。等级和成人礼仍限制传送。授权回诊后，单人练级战败会回诊并换到较低等级区域，保留原目标。连续三败或无可用低级区时暂停。记录点不在渔村时请自行回村。可按体腕耐敏比例分配人物升级点，默认关闭，使用已有点数须另行确认。", 1, MaxLevel}
 }
 
 func TrainingReferences() []TrainingFact {
