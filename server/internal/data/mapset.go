@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// TileAttr 是 mapset.txt 中一个地图图号的属性（只取 M1 用到的列）。
+// TileAttr 是 mapset.txt 中一个地图图号的属性。
 type TileAttr struct {
+	HitW, HitH int  // 第 2、3 列，客户端地物覆盖宽高，不用于 GMSV 单格移动判定
 	Walkable   int  // 0 不可走；1 可走；2 物件专用：无论地块如何都可走
 	HaveHeight bool // 有高度（飞行时不可越过）
 }
@@ -41,7 +42,9 @@ func LoadMapSet(path string) (TileSet, error) {
 		}
 		walk, _ := strconv.Atoi(col[3])
 		height, _ := strconv.Atoi(col[4])
-		set[num] = TileAttr{Walkable: walk, HaveHeight: height != 0}
+		w, _ := strconv.Atoi(col[1])
+		h, _ := strconv.Atoi(col[2])
+		set[num] = TileAttr{HitW: w, HitH: h, Walkable: walk, HaveHeight: height != 0}
 	}
 	return set, sc.Err()
 }
