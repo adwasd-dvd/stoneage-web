@@ -11,6 +11,7 @@ import (
 )
 
 const sadonID = playerQuestPrefix + "sadon"
+const sadonMinLevel = 16
 
 type sadonPhase int
 
@@ -39,17 +40,31 @@ func (w *World) sadonProgress(e *entity) (sadonPhase, string) {
 		return 0, "请单人进行萨顿家秘药"
 	}
 	active := e.eventNow(13)
-	if !active && e.char.Level < 16 {
-		return 0, "请达到 16 级"
+	if !active && e.char.Level < sadonMinLevel {
+		return 0, fmt.Sprintf("请达到 %d 级", sadonMinLevel)
 	}
 	if e.floor != 1100 && e.floor != 1106 && e.floor != 1112 && e.floor != 1006 && e.floor != 1000 && e.floor != 100 && !sadonCave(e.floor) && !(active && (e.floor == 2000 || e.floor == 2006)) {
 		return 0, "请先到柯奥或萨村，持足迹也可从渔村出发"
 	}
+	p, need, why := w.sadonInventory(e)
+	if why != "" {
+		return 0, why
+	}
+	if w.freeBagSlots(e) < need {
+		return 0, fmt.Sprintf("请至少留 %d 格背包", need)
+	}
+	return p, ""
+}
+
+// Share the remaining item requirements with the guide even when the
+// character cannot start yet. Inventory alone never authorizes a step.
+func (w *World) sadonInventory(e *entity) (sadonPhase, int, string) {
+	active := e.eventNow(13)
 	// event13_1 deletes every matching slot, including equipment. Authorize
 	// at most one of each from the bag, never an equipped or extra copy.
 	for _, it := range e.inv[:data.EquipSlots] {
 		if it != nil && it.ID >= 2428 && it.ID <= 2431 {
-			return 0, "请先将萨顿家的装备放回背包"
+			return 0, 0, "请先将萨顿家的装备放回背包"
 		}
 	}
 	p := sadonReturn
@@ -57,10 +72,10 @@ func (w *World) sadonProgress(e *entity) (sadonPhase, string) {
 	for id := 2428; id <= 2431; id++ {
 		n := w.countItem(e, id)
 		if n > 1 {
-			return 0, "老人会收走清单中的全部同编号物品，请先寄存多余物品"
+			return 0, 0, "老人会收走清单中的全部同编号物品，请先寄存多余物品"
 		}
 		if n > 0 && !active {
-			return 0, "未接委托但已有任务物，请先核对进度"
+			return 0, 0, "未接委托但已有任务物，请先核对进度"
 		}
 		if n == 0 && id <= 2430 {
 			if p == sadonReturn {
@@ -77,15 +92,12 @@ func (w *World) sadonProgress(e *entity) (sadonPhase, string) {
 			p = sadonBegin
 		}
 	}
-	if w.freeBagSlots(e) < need {
-		return 0, fmt.Sprintf("请至少留 %d 格背包", need)
-	}
-	return p, ""
+	return p, need, ""
 }
 
 func (w *World) sadonEntry(e *entity) (proto.AssistScript, sadonPhase) {
 	p, why := w.sadonProgress(e)
-	a := proto.AssistScript{ID: sadonID, Title: "萨顿家秘药", Folder: "版本任务 › 1.82", Category: "任务", Native: true, Reason: why, Purpose: "16 级起单人接取。对手最高 40 级且带战宠，请先备战、备药，至少留四格。", Steps: []string{sadonSteps[sadonBegin], sadonSteps[sadonOne], sadonSteps[sadonTwo], sadonSteps[sadonThree], sadonSteps[sadonReturn]}}
+	a := proto.AssistScript{ID: sadonID, Title: "萨顿家秘药", Folder: "版本任务 › 1.82", Category: "任务", Native: true, Reason: why, Purpose: "16 级起单人接取。对手最高 40 级且带战宠，请先备战、备药，初次接取至少留四格。", Steps: []string{sadonSteps[sadonBegin], sadonSteps[sadonOne], sadonSteps[sadonTwo], sadonSteps[sadonThree], sadonSteps[sadonReturn]}}
 	if why != "" {
 		return a, 0
 	}

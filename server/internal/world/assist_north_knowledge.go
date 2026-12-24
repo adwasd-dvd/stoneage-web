@@ -73,18 +73,24 @@ func (w *World) mengKnowledge(e *entity, a proto.AssistScript) *questKnowledge {
 
 func (w *World) sadonKnowledge(e *entity, a proto.AssistScript, p sadonPhase) *questKnowledge {
 	k := &questKnowledge{Quest: a.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: a.Reason}
-	switch {
-	case e.eventDone(13):
+	if e.eventDone(13) {
 		k.Phase = "done"
 		if w.north34Counter(e) {
 			k.Next = "萨顿已交件，下一段可选水田家送信。" + w.north34MailHint(e)
 		}
+		return k
+	}
+	if !e.eventNow(13) {
+		k.RequiredLevel = sadonMinLevel
+	}
+	_, k.NeedFree, _ = w.sadonInventory(e)
+	switch {
 	case a.Reason != "":
 		k.Phase = "unconfirmed"
 	case e.assistTask != nil && e.assistTask.start.ID == sadonID && !e.assistTask.sadonMatches(p, a.MaterialIDs, e.fight != nil):
 		k.Phase, k.Next = "unconfirmed", "传家宝或足迹进度有变，请重新确认。"
 	case p == sadonBegin:
-		k.Phase, k.Next, k.NeedFree, k.RequiredLevel = "accept", sadonSteps[p], 4, 16
+		k.Phase, k.Next = "accept", sadonSteps[p]
 	case p == sadonReturn:
 		k.Phase, k.Next = "submit", sadonSteps[p]
 	case p >= sadonReplace && p <= sadonThree:
