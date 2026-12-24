@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"time"
 
 	"sa/server/internal/activities"
@@ -16,6 +17,26 @@ type samugirRescueVisit struct {
 	escort           *Pet
 	resumeUntil      time.Time
 	petLevels, petXP int
+	stone            *samugirStoneHold
+}
+
+// A later route failure starts a new attempt, even at the same quest stage.
+type samugirStoneHold struct {
+	at      time.Time
+	loadout residentTrainingLoadout
+	items   map[int]int
+}
+
+func (w *World) samugirStoneBlock(e *entity) *residentWorkBlock {
+	if !e.eventDone(63) || e.eventNow(63) || !e.eventNow(64) || e.eventDone(64) || e.inv == nil ||
+		!w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: heroWaterStonePlan}) {
+		return nil
+	}
+	block := e.aiActor.resident.workLedger.block("quest:" + heroWaterStonePlan)
+	if block == nil || block.Reason != residentBlockRoute {
+		return nil
+	}
+	return block
 }
 
 func samugirPetProgress(e *entity) (levels, xp int) {
@@ -37,12 +58,16 @@ func (w *World) samugirRescueHeld(e *entity) bool {
 func (w *World) noteSamugirArrival(e *entity) {
 	r := e.aiActor.resident
 	r.samugirVisit = nil
-	if e.eventNow(63) && e.pets != nil && (needsHeroStorage(e) || w.samugirRescueHeld(e)) {
+	stone := w.samugirStoneBlock(e)
+	if e.pets != nil && (stone != nil || e.eventNow(63) && (needsHeroStorage(e) || w.samugirRescueHeld(e))) {
 		r.samugirVisit = &samugirRescueVisit{
 			landed: w.now(), x: e.x, y: e.y,
 			active: e.char.NowEvents, done: e.char.EndEvents,
 		}
 		r.samugirVisit.petLevels, r.samugirVisit.petXP = samugirPetProgress(e)
+		if stone != nil {
+			r.samugirVisit.stone = &samugirStoneHold{stone.At, w.residentTrainingLoadout(e), residentScriptItemCounts(e)}
+		}
 	}
 }
 
@@ -59,7 +84,7 @@ func (w *World) recallResidentForTraining(e *entity, reason string) {
 	if v == nil || v.recalled {
 		return
 	}
-	if e.pets == nil || !needsHeroStorage(e) && !w.samugirRescueHeld(e) || !r.lastXPAt.Before(v.landed) ||
+	if e.pets == nil || v.stone == nil && !needsHeroStorage(e) && !w.samugirRescueHeld(e) || !r.lastXPAt.Before(v.landed) ||
 		e.char.NowEvents != v.active || e.char.EndEvents != v.done {
 		r.samugirVisit = nil
 		return
@@ -79,13 +104,25 @@ func (w *World) deferSamugirRescue(e *entity) bool {
 	}
 	v := e.aiActor.resident.samugirVisit
 	if v == nil || !v.recalled || !w.now().Before(v.landed.Add(residentScriptFailMemory)) ||
-		!e.eventNow(63) || e.eventDone(63) || e.char.NowEvents != v.active || e.char.EndEvents != v.done {
+		e.char.NowEvents != v.active || e.char.EndEvents != v.done {
 		return false
 	}
-	storageBlocked := needsHeroStorage(e) && (poolFree(e) < 0 || w.residentRewardStorageSlot(e) < 0 ||
-		w.residentDiscretionaryGold(e) < petPoolCost(e))
-	if !storageBlocked && !w.samugirRescueHeld(e) {
-		return false
+	if stone := v.stone; stone != nil {
+		block := w.samugirStoneBlock(e)
+		if block == nil || !block.At.Equal(stone.at) || e.pets == nil || e.party != nil ||
+			w.residentTripCommitment(e) != "" || w.residentTrainingLoadout(e).improvesOn(stone.loadout) ||
+			!maps.Equal(stone.items, residentScriptItemCounts(e)) {
+			return false
+		}
+	} else {
+		if !e.eventNow(63) || e.eventDone(63) {
+			return false
+		}
+		storageBlocked := needsHeroStorage(e) && (poolFree(e) < 0 || w.residentRewardStorageSlot(e) < 0 ||
+			w.residentDiscretionaryGold(e) < petPoolCost(e))
+		if !storageBlocked && !w.samugirRescueHeld(e) {
+			return false
+		}
 	}
 	// The village's own XP estimate says nothing about training on the island.
 	probe := *e

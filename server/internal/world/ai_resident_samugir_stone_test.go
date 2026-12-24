@@ -8,7 +8,7 @@ import (
 // Unlike a rescue that is still waiting for a reward slot, the same
 // four-stone stage is already active at both ends of this round trip.
 func TestSamugirStoneReentry(t *testing.T) {
-	for _, mode := range []string{"repeat", "autonomous", "progress", "training", "next-stage", "recovered"} {
+	for _, mode := range []string{"repeat", "autonomous", "progress", "training", "next-stage", "recovered", "new-hold", "native"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -57,8 +57,16 @@ func TestSamugirStoneReentry(t *testing.T) {
 						t.Error("ranked another empty trip at home")
 					}
 					w.placeOnFloor(e, 1000, 70, 48, 0)
-					if samugirEntryBid(w, e).Goal != "" || w.runResidentScoredAction(e, bid) || e.floor != 1000 {
+					if samugirEntryBid(w, e).Goal != "" {
+						t.Error("ranked another empty trip at the gate")
+					}
+					if w.runResidentScoredAction(e, bid) || e.floor != 1000 {
 						t.Error("repeat entry at the village gate")
+					}
+				case "native":
+					w.placeOnFloor(e, 1000, 70, 48, 0)
+					if !w.pursueResidentActivity(e, samugirEntry) || e.floor != 500 {
+						t.Error("independent gate use was blocked")
 					}
 				case "autonomous":
 					start, repeats := w.residentPace.actions, 0
@@ -84,9 +92,15 @@ func TestSamugirStoneReentry(t *testing.T) {
 						}}
 					case "next-stage":
 						e.setEventNow(55)
+					case "new-hold":
+						*now = block.RetryAfter
+						if w.blockResidentWork(e, "quest:"+heroWaterStonePlan, residentBlockRoute, "", residentWorkNeed{}) == nil {
+							t.Error("missing second hold")
+							return
+						}
 					case "recovered":
 						*now = block.RetryAfter
-						if top := w.rankResidentActions(e, w.residentDecisionState(e))[0]; top.Quest != heroWaterStonePlan {
+						if top := w.rankResidentActions(e, w.residentDecisionState(e))[0]; top.Quest != heroWaterStonePlan || w.deferSamugirRescue(e) {
 							t.Errorf("stone quest did not recover: %q", top.Quest)
 						}
 						return
