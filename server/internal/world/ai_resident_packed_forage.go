@@ -24,13 +24,11 @@ func (w *World) packBeforeForage(e *entity) bool {
 		}
 	}
 	if !w.stackResidentMaterials(e) {
-		// Ordinary sorting yields to a savings goal. At zero discretionary
-		// cash, also allow a full bag to make room by merging plain rations,
-		// without a counter trip, sale or discard. Reserved rations stay separate.
+		// A savings goal can suppress ordinary sorting even with cash on
+		// hand. The live funding block and missing space in handoff still
+		// apply. Merging plain rations costs nothing; reserved rations stay separate.
 		const smallMeat = 1234
-		free := w.freeBagSlots(e)
-		canPack := free == 1 || free == 0 && w.residentDiscretionaryGold(e) == 0
-		if handoff == nil || !canPack || !w.aiActors.adaptiveTraining ||
+		if handoff == nil || !w.aiActors.adaptiveTraining ||
 			r.training.gateTransport.floor != 0 || now.Before(r.waitCap.lowerTierUntil) ||
 			r.decision.active != nil || r.decision.pending != nil ||
 			r.workLedger.fromPreviousLife(e) || !w.residentLedgerPlanReady(e, r.workLedger) ||
