@@ -22,8 +22,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/simlines -v
 
 - 需要 `STONEAGE_TEST_DATA` 和 `STONEAGE_FISHING_AREA_TEST_DATA`，以及 PATH 里的 Go。
 - 只编译一次（`-p 1`），各线共用这个程序，各用自己的目录和内存数据库。
-- 退出码 0 通过，1 用例失败，2 证据不足。跳过、缺子用例、缺起止输出、日志截断都算证据不足。
-- `summary.json` 含提交、编译与运行的内存峰值、耗时、虚拟秒数、种子、倍率、跳过原因和日志摘要。
+- 退出码 0 通过，1 用例失败，2 证据不足。跳过、缺子用例、日志截断、日志转换失败都算证据不足。
+- 多组的线逐组核对：每个子用例都要有自己的开始输出、终点输出和虚拟秒数，不能互相顶替。
+- 每个包和用例都要有开始和终态。整包从日志里消失时，`summarize` 看不出来，见下文第 7 条。
+- 有 `.git` 时，Git 命令报错就拒绝运行。
+- `summary.json` 含提交、编译与运行的内存峰值、耗时、各组及合计虚拟秒数、种子、倍率、跳过原因和日志摘要。
 - 自测只编译临时小模块，不编译游戏，也不碰共享锁。
 
 ## 执行器接入
@@ -34,5 +37,6 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/simlines -v
 4. 执行时限须大于所选线的 `minutes`（见 `simlines.py list`）加编译时间。
 5. 隔离副本没有 `.git` 时，回执写 `sha_verified: false`，由执行器自己证明提交。
 6. 把 `summary.json` 交回请求方，原始日志留在执行端。`full` 模式也可把 `go test -json` 日志交给 `summarize`，补上跳过名单。
+7. 使用 `summarize` 前，执行器自己核对任务终态、原日志摘要（对照回执的 `log_sha256`）和包数（`packages`）。
 
 中断回放 `server/tools/replay` 要独占全部槽，不在这里，也不与这些线并行。
