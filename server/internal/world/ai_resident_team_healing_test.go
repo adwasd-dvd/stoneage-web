@@ -43,7 +43,7 @@ func TestResidentBattleAidUsesUncoveredAllyDeficit(t *testing.T) {
 			return
 		}
 
-		aid := w.residentBattleAssist(first)
+		aid := w.residentBattleAssist(first, nil)
 		if aid == nil || aid.Target != criticalFighter.Slot || w.itemDef(first.inv[aid.ItemSlot]).ID != 1506 {
 			t.Errorf("healthy helper should use the 800-point remedy on a large allied deficit: %+v", aid)
 			return
@@ -52,7 +52,7 @@ func TestResidentBattleAidUsesUncoveredAllyDeficit(t *testing.T) {
 		if repeated := w.residentBattleRecovery(critical, criticalFighter); repeated != nil {
 			t.Errorf("an ally already receiving a strong heal should preserve their own remedy: %+v", repeated)
 		}
-		aid = w.residentBattleAssist(second)
+		aid = w.residentBattleAssist(second, nil)
 		if aid == nil || aid.Target != lightFighter.Slot || w.itemDef(second.inv[aid.ItemSlot]).ID != 1500 {
 			t.Errorf("next helper should use the smaller remedy on the next uncovered ally: %+v", aid)
 			return

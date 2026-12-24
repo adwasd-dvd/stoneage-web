@@ -248,7 +248,7 @@ func TestHeroTokenBattle(t *testing.T) {
 	var items string
 	w.Do(func() { items = w.players[hid].inv.String() })
 	now := w.now().Unix()
-	if err := db.CompleteAngelMission(t.Context(), m.ID, hero.ID, now, 3600, items, store.AngelMissionEvents{}); err != nil {
+	if err := db.CompleteAngelMission(t.Context(), m.ID, store.AngelMissionActor{ID: hero.ID}, now, 3600, items, store.AngelMissionEvents{}); err != nil {
 		t.Fatal(err)
 	}
 	use(hid, hc, 0, true, "可以去领奖")

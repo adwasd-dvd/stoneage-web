@@ -110,7 +110,7 @@ func TestBattleEquipDuel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AcceptAngelMission(t.Context(), m.ID, a.ID, now, now+3600, "[]"); err != nil {
+	if err := db.AcceptAngelMission(t.Context(), m.ID, store.AngelMissionActor{ID: a.ID}, now, now+3600, "[]"); err != nil {
 		t.Fatal(err)
 	}
 	id, peer := int(a.ID), int(h.ID)

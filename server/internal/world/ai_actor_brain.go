@@ -566,6 +566,10 @@ func (w *World) pickRecoverySlot(e *entity, health, combat bool, missing int, ch
 		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
 			continue
 		}
+		if e.aiActor != nil && e.aiActor.angelJourney && isEarthQuestDish(d.ID) &&
+			(e.eventNow(earthMeal) || d.ID == earthLunchSet && !e.eventDone(earthMeal)) {
+			continue
+		}
 		// Automatic recovery must respect the saved reward marker even
 		// when the temporary fare plan expires or is lost on reload.
 		if e.inv[slot].QuestReward && isResident(e) {

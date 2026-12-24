@@ -30,7 +30,7 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AcceptAngelMission(t.Context(), offer.ID, c.ID, now, now+3600, "[]"); err != nil {
+	if err := db.AcceptAngelMission(t.Context(), offer.ID, store.AngelMissionActor{ID: c.ID}, now, now+3600, "[]"); err != nil {
 		t.Fatal(err)
 	}
 	w.Do(func() { w.players[id].inv[slot].AngelMissionID = offer.ID })
@@ -121,7 +121,7 @@ func TestAngelTokenAssistEquip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AcceptAngelMission(t.Context(), m.ID, a.ID, now, now+3600, "[]"); err != nil {
+	if err := db.AcceptAngelMission(t.Context(), m.ID, store.AngelMissionActor{ID: a.ID}, now, now+3600, "[]"); err != nil {
 		t.Fatal(err)
 	}
 	issue := func(id int) (int, string) {

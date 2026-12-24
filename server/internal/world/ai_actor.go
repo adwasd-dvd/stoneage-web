@@ -55,6 +55,10 @@ type aiActorProfile struct {
 	lingerUntil        time.Time // a released sparring resident waits for its human until then
 	modelCalls         [3]time.Time
 	resident           *aiResident
+	angelHandoff       bool
+	angelJourney       bool
+	angelCombat        residentAngelCombat
+	nextAngelHandoff   time.Time
 	history            []aiActorMilestone
 	lastStateLine      aiStateLine // transient, never copied into the save
 }
@@ -897,6 +901,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	if !w.resumeTrio(e) {
 		w.maintainAIActorMount(e)
 	}
+	w.resumeResidentAngelMission(e)
 	w.saveAIActor(e)
 	return e
 }
@@ -1328,6 +1333,10 @@ func (w *World) aiBattleCommands(e *entity) {
 	incoming, canFinish, petReliable := 0, false, false
 	withdrawFromTraining := false
 	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
+	var fangHunter *entity
+	if adaptivePvE {
+		fangHunter = residentEarthFangHunter(ft.room)
+	}
 	supportingResidentPair := p.owner != nil && w.aiActors.adaptiveTraining && !ft.room.pvp &&
 		residentSupportTrainingPeer(p.owner) == e && p.owner.fight != nil && p.owner.fight.room == ft.room
 	pairWithdraws := supportingResidentPair && w.residentSupportPairNeedsWithdrawal(p.owner, p.owner.fight) ||
@@ -1341,7 +1350,7 @@ func (w *World) aiBattleCommands(e *entity) {
 	if t := e.assistTask; t != nil && t.capture != nil && t.capture.doctor && t.capture.caught {
 		deferOptionalCapture = true
 	}
-	if p.owner == nil && p.resident != nil {
+	if p.owner == nil && p.resident != nil && fangHunter == nil {
 		guardian = w.residentGuardianTarget(e, ft)
 		run := p.resident.script
 		if run != nil && run.arrival != nil && run.arrival.pet != "" && w.commandArrivalCapture(e, run, player) {
@@ -1370,29 +1379,35 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			}
 		}
-		if adaptivePvE && (ft.cmd == nil || ft.pet >= 0 && ft.petCmd == nil) {
-			candidate, pressure, fastest, finish, reliable := w.residentCombatTarget(e, player, protected)
-			incoming, canFinish, petReliable = pressure, finish, reliable
-			withdrawFromTraining = w.residentTrainingNeedsWithdrawal(e, player, incoming, fastest, protected, candidate, canFinish)
-			if candidate >= 0 {
-				target = candidate
-			}
+	}
+	if adaptivePvE && (ft.cmd == nil || ft.pet >= 0 && ft.petCmd == nil) {
+		candidate, pressure, fastest, finish, reliable := w.residentCombatTarget(e, player, protected)
+		incoming, canFinish, petReliable = pressure, finish, reliable
+		withdrawFromTraining = w.residentTrainingNeedsWithdrawal(e, player, incoming, fastest, protected, candidate, canFinish)
+		if candidate >= 0 {
+			target = candidate
 		}
 	}
 	sharedAttack := false
-	if !ft.room.pvp && protected < 0 {
+	if fangHunter != nil {
+		focus := residentEarthFangTarget(ft, fangHunter)
+		canFinish = canFinish && target == focus
+		target = focus
+	} else if !ft.room.pvp && protected < 0 {
 		if focus := ft.b.AutoAttackTarget(player.Side()); focus >= 0 {
 			target = focus
 			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
 		}
 	}
-	if e.floor == 30605 && adaptivePvE && target >= 0 && protected < 0 && enemies > 1 {
+	// A committed hunt must retain the party focus and healer priority.
+	otherPvE := adaptivePvE && fangHunter == nil
+	if e.floor == 30605 && otherPvE && target >= 0 && protected < 0 && enemies > 1 {
 		target = w.shinzoThreat(e, player, target)
 	}
-	mmGuard := adaptivePvE && protected < 0 && target >= 0 && w.mmBlessingFight(e, ft)
+	mmGuard := otherPvE && protected < 0 && target >= 0 && w.mmBlessingFight(e, ft)
 	// Only support the designated escort at its active stone site. Escape,
 	// capture and the normal finish decision have priority over extra aid.
-	mmHunt := adaptivePvE && protected < 0 && target >= 0 && enemies >= 2 &&
+	mmHunt := otherPvE && protected < 0 && target >= 0 && enemies >= 2 &&
 		p.mmTarget != nil && p.mmBinding.resolve(e) == p.mmTarget && w.petAt(e, ft.pet) == p.mmTarget && w.mmHunterGuard(e, ft)
 	if mmGuard {
 		target = mmGuardFocus(ft.b, target)
@@ -1408,6 +1423,12 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			}
 		}
+	}
+	if adaptivePvE && p.angelCombat == angelFangHunt && ft.b.Turn == 0 && !ft.room.help &&
+		incoming*3 >= player.HP*2 && !canFinish && !w.residentEscapesWildEncounter(e, ft) &&
+		slices.ContainsFunc(ft.b.F[:], earthFangEnemyInBattle) &&
+		w.setBattleHelp(e, true) {
+		w.recordAIProfile(p, "战斗求援", "地龙蜥遭遇的攻势太强，已开启原生求援")
 	}
 	defend := p.owner != nil && p.tactic == "defend"
 	tiger := -1
@@ -1497,9 +1518,9 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			} else if mmGuard && !canFinish && e.floor == 32020 && mmGuardBurst(player, pet, enemies, incoming) {
 				command = battle.Command{Kind: battle.Guard, Target: -1}
-			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || (mmHunt || (adaptivePvE && enemies >= 2 && protected < 0 && target >= 0 && w.mmFinalPracticeAid(e, ft))) && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
+			} else if recovery := w.mmBlessingHeal(e, ft, player, enemies, mmGuard || (mmHunt || (otherPvE && enemies >= 2 && protected < 0 && target >= 0 && w.mmFinalPracticeAid(e, ft))) && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); recovery != nil {
 				command = *recovery
-			} else if aid := w.mmStoneAid(e, ft, player, adaptivePvE && target >= 0 && protected < 0 && enemies == 1 && p.mmTarget != nil && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); aid != nil {
+			} else if aid := w.mmStoneAid(e, ft, player, otherPvE && target >= 0 && protected < 0 && enemies == 1 && p.mmTarget != nil && !canFinish && !protectGoldBaby && guardian < 0 && !w.residentShouldRetreat(e, player, incoming, canFinish)); aid != nil {
 				command = *aid
 			} else if recovery := w.residentTurnRecovery(e, player, adaptivePvE && e.soloTraining() != nil && target >= 0 && protected < 0 &&
 				guardian < 0 && tiger < 0 && !protectGoldBaby && !petMayFall && incoming*2 < player.HP &&
@@ -1509,16 +1530,16 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if w.aiActors.adaptiveTraining && w.residentShouldRetreat(e, player, incoming, canFinish) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if aid := w.shinzoPairAid(e, player); aid != nil && adaptivePvE && protected < 0 && !canFinish && !protectGoldBaby && guardian < 0 {
+			} else if aid := w.shinzoPairAid(e, player); aid != nil && otherPvE && protected < 0 && !canFinish && !protectGoldBaby && guardian < 0 {
 				command = *aid
-			} else if aid := w.residentBattleAssist(e); aid != nil {
+			} else if aid := w.residentBattleAssist(e, fangHunter); aid != nil {
 				command = *aid
 			} else if w.aiActors.adaptiveTraining && !p.resident.returning && !canFinish &&
 				player.HP*3 < player.MaxHP && petReliable && incoming >= player.HP/2 {
 				command = battle.Command{Kind: battle.Guard, Target: -1}
 			} else if !w.aiActors.adaptiveTraining && p.resident.returning && w.residentShouldRetreat(e, player, 0, false) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if target >= 0 && !p.resident.returning {
+			} else if target >= 0 && !p.resident.returning && fangHunter == nil {
 				if guardian >= 0 && enemies > 1 {
 					command = battle.Command{Kind: battle.Capture, Target: guardian}
 				} else if guardian >= 0 && e.char.Trans == 0 {
@@ -1620,7 +1641,7 @@ func (w *World) aiBattleCommands(e *entity) {
 			(p.resident.marlon != nil || p.resident.doctorFirst != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
 		// While harvesting, let a healthy bow user clear groups. The
 		// escort can guard or heal rather than taking unnecessary hits.
-		guardHunter := adaptivePvE && ft.cmd != nil && ft.cmd.Kind == battle.Attack && w.mmHunterGuard(e, ft)
+		guardHunter := otherPvE && ft.cmd != nil && ft.cmd.Kind == battle.Attack && w.mmHunterGuard(e, ft)
 		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardRanch || guardBaby || guardian >= 0 || guardHunter || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
