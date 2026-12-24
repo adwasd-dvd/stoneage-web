@@ -1485,7 +1485,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 #sa-assist-report > fieldset { min-height:0; padding:1px 4px 3px; margin:0; align-content:start; }
 #sa-assist-report .sa-stw-location {
-  display:block; overflow:auto; min-height:0; white-space:pre; line-height:1.2;
+  display:block; overflow:auto; min-height:0; white-space:pre; line-height:1.1;
   font-variant-numeric:tabular-nums;
 }
 #sa-assist-report .stw-report-locks {
@@ -1595,11 +1595,11 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .stw-roster-tools fieldset { align-content:start; overflow:auto; }
 .sa-assist .stw-info .stw-team-rows :is(label.sa-assist-check,button:not(.sa-assist-pet-state)) { min-height:17px; line-height:1.12; padding:0 2px; }
 .sa-assist .stw-info[data-tab="名片来信"] .sa-assist-settings-body .stw-mail {
-  display:grid; grid-template-columns:minmax(0,220fr) minmax(0,199fr); grid-template-rows:minmax(0,1fr); gap:1px; height:100%;
+  display:grid; grid-template-columns:minmax(0,220fr) minmax(0,199fr); grid-template-rows:minmax(0,1fr); gap:1px; height:100%; align-items:stretch;
 }
 .stw-info[data-tab="名片来信"] .stw-mail > output { position:absolute; bottom:4px; left:6px; background:#eee; max-width:48%; }
-.stw-info[data-tab="名片来信"] .stw-mail > fieldset { grid-template-rows:auto minmax(0,1fr); }
-.stw-info[data-tab="名片来信"] select[size] { width:100%; height:100%; min-height:0; }
+.stw-info[data-tab="名片来信"] .stw-mail > fieldset { grid-template-rows:auto minmax(0,1fr); min-height:0; overflow:hidden; }
+.stw-info[data-tab="名片来信"] select[size] { width:100%; height:0; min-height:100%; }
 .stw-inbox-right { display:grid; min-width:0; grid-template-rows:minmax(0,1fr) auto auto; }
 .sa-assist .stw-info .stw-inbox-right fieldset { min-height:0; padding:0 3px 3px; gap:1px; }
 .stw-inbox-right legend button { margin-left:2em; }
@@ -1664,6 +1664,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist .sa-assist-settings[open]:is([data-category=recovery],[data-category=watch],[data-category=hunt],
       [data-category=parcel],[data-category=supply]) { height:auto; max-height:480px; }
   .sa-assist .sa-assist-settings[open] .sa-assist-recovery { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .sa-assist .sa-assist-settings[open] .sa-assist-recovery .sa-stw-field-tools { grid-column:span 2; }
   .sa-assist .sa-assist-settings[open] .sa-assist-recovery > :is(details,.stw-recovery-links) { grid-column:1/-1; }
   .sa-assist .sa-assist-settings[open] .stw-catch { grid-template-columns:minmax(0,43fr) minmax(0,57fr); gap:6px; }
   .sa-assist .sa-assist-settings[open] .stw-catch-options .sa-stw-grid { grid-template-columns:minmax(0,1fr); }
@@ -1673,10 +1674,10 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 @media (orientation:portrait) {
   .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs {
-    display:grid; grid-template-columns:repeat(6,minmax(0,1fr)) minmax(62px,1.7fr); gap:0;
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(65px,1.1fr); gap:0;
   }
-  .sa-assist .sa-assist-settings[open][data-category] .stw-tab-suffix { display:none; }
-  .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs select { width:100%; margin:0; min-width:0; }
+  .sa-assist .sa-assist-settings[open][data-category] .stw-tab-suffix { display:inline; }
+  .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs select { grid-area:1/4/3/5; align-self:stretch; width:100%; margin:0; min-width:0; }
   .sa-assist .sa-assist-settings :is([data-stw-page=parcel],[data-stw-page=supply]) .stw-mail { grid-template-columns:minmax(0,1fr); }
 }
 .sa-assist-settings .stw-field-bag { grid-column:1/-1; min-width:0; }
@@ -1691,3 +1692,20 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 .sa-assist-settings .stw-watch-limit { display:flex; align-items:center; gap:3px; min-width:0; grid-column:1/-1; }
 .sa-assist-settings .stw-watch-limit label { flex:1; min-width:0; }
+
+.sa-assist .stw-mail .stw-address-list, .sa-assist .stw-mail .stw-couriers {
+  grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:1px;
+}
+.sa-assist .stw-mail .stw-address-list select { width:100%; height:62px; }
+.sa-assist .stw-mail .stw-couriers select { width:100%; height:92px; }
+.sa-assist .sa-assist-settings :is([data-stw-page=parcel],[data-stw-page=supply]) .stw-mail {
+  row-gap:3px;
+}
+.sa-assist .stw-mail .sa-assist-checks button { flex:auto; }
+@media (orientation:landscape) {
+  .sa-assist .sa-assist-settings .stw-mail .stw-couriers { grid-column:1; grid-row:1/5; }
+  .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type {
+    grid-template-columns:minmax(0,2fr) minmax(0,3fr);
+  }
+  .sa-assist [data-stw-page=parcel] .stw-mail details { grid-column:1/-1; }
+}

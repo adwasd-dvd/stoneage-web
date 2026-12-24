@@ -642,6 +642,12 @@ export function renderStwTeam(page, a, tab = "") {
   const address = stwGroup(root,tab === "自动回信" ? "自动回信" : tab ? "名片与补给" : "收件人和信使");
   const mail = tab ? address : stwGroup(root, "名片与补给");
   const cards = stwSelect(address, "在线收件人", "", [], "team-recipient");
+  if (category === "supply") {
+    // Select one exact online card. Keep the list visible above the request and delivery rules.
+    cards.setAttribute("size","4");
+    cards.parentElement.setAttribute("class","stw-address-list");
+    root.insertBefore?.(cards.parentElement,address);
+  }
   const body = input(address, "信件正文");
   const courier = stwSelect(address, "休息中的信使", "", [], "team-courier");
   const attachment = stwSelect(mail, "随信道具", "", [], "team-item");
@@ -649,6 +655,12 @@ export function renderStwTeam(page, a, tab = "") {
   // tries the tile underfoot, so never send with an ambiguous fallback.
   if (!tab || category === "parcel") {
     const shortcuts = element("details","",mail);
+    if (category === "parcel") {
+      shortcuts.open = true;
+      courier.setAttribute("size","6");
+      courier.parentElement.setAttribute("class","stw-couriers");
+      mail.insertBefore?.(courier.parentElement,cards.parentElement);
+    }
     element("summary","身边拾取与询问",shortcuts);
     const nearby = row(shortcuts);
     function findGround(kind) {
@@ -699,7 +711,7 @@ export function renderStwTeam(page, a, tab = "") {
     cardList = (a.host.teamCards?.() || []).filter(x => stwTeamCard(a, x));
     petList = (d.pets?.pets || []).filter(pet => stwTeamPet(pet, d.pets));
     items = (d.inventory?.items || []).filter(stwTeamItem);
-    choices(cards, "请选择在线名片", cardList, c => c.name + " Lv." + c.level);
+    choices(cards, "请选择在线名片", cardList, c => c.name + " Lv." + (c.level ?? 0) + (category === "supply" ? "　转生 " + (c.trans ?? 0) : ""));
     choices(courier, category === "supply" ? "请选择休息宠" : "普通信件", petList, p => (p.slot + 1) + " · " + (p.freeName || p.name));
     choices(attachment, "无附件", items, i => (i.slot - 8) + " · " + i.name + " ×" + (i.pile || 1));
   }
@@ -765,7 +777,7 @@ export function renderStwTeam(page, a, tab = "") {
   for (const el of [cards, courier, body, reserve, cap, slots]) el.onchange = () => { edit(); describeBatch(); };
   mode.onchange = () => { edit(); updateSlots(); };
   updateSlots();
-  element("small", "先选在线收件人和休息中的信使，再从背包全部 45 格中勾选附件。按格号整格寄出，点开始后不再确认。停止只取消未寄部分。到达时若对方已满包，附件可能落地。", parcel);
+  element("small", "选择在线名片和休息宠。按格号整格寄出，开始后不再确认。收件时满包可能掉落。", parcel);
   const minFree = category === "supply" ? stwNumber(parcel,"对方空位至少",1,stwBagSize) : null;
   if (minFree) minFree.onchange = edit;
   const startParcel = wait => {
@@ -796,8 +808,9 @@ export function renderStwTeam(page, a, tab = "") {
     tell("待寄 " + queue.length + " 格给 " + card.name + "，关闭设置后仍会寄送。");
   };
   if (minFree) button(parcel,"等待指定名片求助一次",()=>startParcel(true));
-  button(parcel,"开始自动寄送",()=>startParcel(false));
-  button(parcel, "停止后续寄送", () => {
+  const parcelActions = row(parcel);
+  button(parcelActions,"开始自动寄送",()=>startParcel(false));
+  button(parcelActions, "停止后续寄送", () => {
     if (s.permit?.type === "parcel") stwTeamCancel(s, "已停止后续寄送，已发出的邮件无法撤销。");
   });
   const supply = stwSelect(mail, "缺少时求助", "mp", stwTeamSupply.map(([k, title]) => [k, title]), "team-supply");

@@ -354,7 +354,7 @@ function stwCardTools(a, body, tab) {
         () => a.dropItems([slot],{confirm:false}), "丢弃第 " + (slot-8) + " 格「" + it.name + "」整格共 " + (it.pile || 1) + " 个？"));
       dismiss();
     };
-    const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + it.name +
+    const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + (it.name || it.magic || "未知道具") +
       (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,it.necklaceId ? "请选择宠物" : slot<9 ? "双击卸下" : "双击自己使用，点按或右键查看操作"),"data-stw-slot":slot});
     press(b,open);
     b.ondblclick = () => {

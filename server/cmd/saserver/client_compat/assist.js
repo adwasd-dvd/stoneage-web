@@ -2522,13 +2522,13 @@ export class FieldAssist {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     // Preserve the independent hard stop and allow clearing a legacy destination.
-    this.hp = stwNumber(recovery,"停止体力 (%)",this.profile.hp,100);
+    this.hp = stwNumber(field,"停止体力 (%)",this.profile.hp,100);
     this.hp.min = "1";
     this.hp.onchange = () => {
       if (!Number.isInteger(Number(this.hp.value)) || this.hp.value < 1 || this.hp.value > 100) this.hp.value = this.profile.hp;
       this.readProfile();
     };
-    this.clearPoint = element("button","改为原地遇敌",recovery,{type:"button"});
+    this.clearPoint = element("button","改为原地遇敌",field,{type:"button"});
     this.clearPoint.hidden = true;
     this.clearPoint.onclick = () => { this.profile.destination = null; this.readProfile(); };
     this.fieldTools = element("fieldset", "", recovery, {class:"sa-stw-field-tools"});
@@ -5453,7 +5453,7 @@ export class FieldAssist {
       const earned = !i ? result?.exp : unit?.feedGuard && result?.guards?.get(slot) === unit.feedGuard
         ? result.pets?.find(p => (p.slot ?? 0) === slot)?.exp : 0;
       const stats = !unit ? "" : [
-        unit.name || "", unit.freeName || "", "Lv:" + (unit.level ?? 1),
+        unit.name || "", ...(unit.freeName ? [unit.freeName] : []), "Lv:" + (unit.level ?? 1),
         "经验还欠:" + Math.max(0,(unit.nextExp ?? 0) - (unit.exp ?? 0)),
         "当前得到:" + (earned ?? 0),
         "HP:" + (unit.hp ?? 0) + "/" + (unit.maxHp ?? 0),
