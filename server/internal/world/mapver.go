@@ -7,7 +7,7 @@ import (
 )
 
 // mapVerAlgo：通行的算法（data/mapset.go Walkable 等）改了就把它加一，所有楼层的版本一起变
-const mapVerAlgo = "walk-v2"
+const mapVerAlgo = "walk-v3"
 
 // floorVer 是一层楼的地图资料版本：地块、物件、传送点与通行规则（mapset）的杂凑。客户端把收到的 MapData 存在浏览器
 // （IndexedDB，client/src/mapcache.ts），下次进这一层时版本一样就直接用，不再向服务端要（MapData 占流量的大半）；
@@ -58,7 +58,7 @@ func (w *World) floorVer(floor int) string {
 	slices.Sort(nums)
 	for _, n := range nums {
 		a := w.game.Tiles[n]
-		fmt.Fprintf(h, "t%d:%d,%v;", n, a.Walkable, a.HaveHeight)
+		fmt.Fprintf(h, "t%d:%d,%v,%d,%d;", n, a.Walkable, a.HaveHeight, a.HitW, a.HitH)
 	}
 	v := fmt.Sprintf("%016x", h.Sum64())
 	if w.floorVers == nil {
