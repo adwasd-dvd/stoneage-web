@@ -159,7 +159,7 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 			policy, _ := e.fieldRecoveryPolicy()
 			resumeHP := max(85, policy.resumeAt)
 			budget = min(budget, e.char.Gold)
-			if cost := healerCost(e, nurse, true, false); t.retreats > 0 && e.char.HP*100 < hp*resumeHP && cost > budget {
+			if cost := healerCost(e, nurse, true, false); t.retreats > 0 && e.char.HP >= 0 && e.char.HP*100 < hp*resumeHP && cost > budget {
 				w.pausePlayerAssistTaskFor(e, assistReasonBudget, fmt.Sprintf("战败回诊需 %d 石币，可用 %d，请手动治疗或补足诊费额度", cost, budget))
 				return true
 			}
