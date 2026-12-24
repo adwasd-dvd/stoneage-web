@@ -133,7 +133,32 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	}
 	visit(boss)
 	talkYes(t, w, heroID, hc, boss)
-	end, _ := find[*proto.BattleEnd](npcEnemyWin(t, w, heroID, hc))
+	// The same character that farmed the teeth must beat the boss
+	// using client actions. Do not set enemy HP or force an end callback.
+	var end *proto.BattleEnd
+	for turn := 0; turn < battle.Slots*3 && end == nil; turn++ {
+		target := -1
+		w.Do(func() {
+			ft := w.players[heroID].fight
+			if ft == nil || ft.room.npc != boss {
+				return
+			}
+			for _, foe := range ft.b.F {
+				if foe != nil && foe.Enemy() && foe.Alive() {
+					target = foe.Slot
+					break
+				}
+			}
+		})
+		if target < 0 {
+			t.Fatal("missing earth boss encounter or opponent")
+		}
+		w.BattleCommand(heroID, "attack", target, -1)
+		end, _ = find[*proto.BattleEnd](hc.take())
+	}
+	if end == nil || end.Result != "win" {
+		t.Fatalf("earth boss did not settle as a win: %+v", end)
+	}
 	teethAfterBoss := teethBeforeBoss - 5
 	for _, loot := range end.Items {
 		if loot == game.Items[2890].Name {
