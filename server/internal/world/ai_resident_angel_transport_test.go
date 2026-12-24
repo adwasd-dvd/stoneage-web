@@ -447,3 +447,42 @@ func TestResidentEarthFangHuntReturnsToClinicBeforeNextBattle(t *testing.T) {
 		t.Fatal("the native clinic loop caught a world panic")
 	}
 }
+
+func TestResidentEarthFangHuntRechecksDangerAfterClinic(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, true)
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		w.Rules.EncounterRate = 0
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.HP, p.char.Gold, p.char.Elder = 140, -1, 25000, 36
+		e := w.placeAIActor(p, earthInn, 20, 10)
+		p.angelJourney = true
+		e.setEventNow(earthHunt)
+		w.addItem(e.inv, w.newItem(w.game.Items[earthFang]))
+		startX, startY := e.x, e.y
+		r := p.resident
+		r.downGuard.blocked = map[int]time.Time{earthFangArea: now.Add(time.Minute)}
+		r.training.known = map[int]residentTrainingSample{earthFangArea: {UnsafeUntil: now.Add(2 * time.Minute), UnsafeLevel: e.char.Level, UnsafeParty: residentTrainingPartySize(e)}}
+		for i := range 2 {
+			if w.huntResidentEarthFangs(e) || e.floor != earthInn || e.x != startX || e.y != startY || e.char.Gold != 25000 || !p.angelJourney || !e.eventNow(earthHunt) || w.countItem(e, earthFang) != 1 {
+				t.Errorf("attempt %d ignored danger or lost mission state", i)
+				return
+			}
+			now = now.Add(time.Minute)
+		}
+		r.downGuard.blocked[earthFangArea+1] = now.Add(time.Hour)
+		if !w.huntResidentEarthFangs(e) || e.floor == earthInn && e.x == startX && e.y == startY {
+			t.Error("did not depart after the actual danger expired")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("danger check panicked")
+	}
+}

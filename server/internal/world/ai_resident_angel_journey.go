@@ -591,9 +591,28 @@ func (w *World) residentPatrolsEarthFangArea(e *entity) bool {
 	return area != nil && area.Index == earthFangArea
 }
 
+func (w *World) residentEarthSoloHuntBlocked(e *entity) bool {
+	if w.residentDownBlocked(e, earthFangArea) {
+		return true
+	}
+	sample := e.aiActor.resident.training.known[earthFangArea]
+	if sample.UnsafeUntil.IsZero() && sample.UnsafeLoadout == nil {
+		return false
+	}
+	area := w.residentEncounterArea(earthFangArea)
+	return area != nil && area.Floor == earthIsland && w.residentTrainingAreaDanger(e, area, sample)
+}
+
 func (w *World) huntResidentEarthFangs(e *entity) bool {
 	if e.floor == earthCity && w.game.Battle != nil && !w.residentEarthNeedsTreatment(e) && w.recruitResidentEarthFangPeer(e) {
 		return true
+	}
+	// A clinic visit restores HP, not the strength lost to a bad matchup.
+	// Give nearby allies a chance to join first. Hand control back to
+	// normal planning while a solo trip still carries the original warning.
+	if e.party == nil && residentEarthClinicTown(e.floor) && w.residentEarthSoloHuntBlocked(e) {
+		e.aiActor.goal = "精灵召唤 · 洞内战败，先提升战力或结伴"
+		return false
 	}
 	if e.floor != earthIsland {
 		return w.travelResidentEarthMission(e, earthIsland, "前往地系怪兽的岛屿")
