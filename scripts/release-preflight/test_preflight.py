@@ -25,6 +25,7 @@ def refs(keys):
 def prepared(target='7640'):
     doc = fixture(target)
     proof = dict(evidence=refs(p.PREPARE), tests=dict(completed=11, failed=0, skipped=1),
+                 window=dict(batch=doc['request']['batch'], opened_at=899, closes_at=1001, ref='batch-window'),
                  config_sha256='c' * 64, rollback=dict(sha='d' * 40, artifact_sha256='e' * 64,
                                                        config_sha256='f' * 64))
     add(doc, 'prepared', proof, at=900)
@@ -48,6 +49,7 @@ def facts(doc):
         preview = dict(req, target='7640', artifact_sha256='1' * 64)
         proof['preview_manifest'] = dict(request=preview.copy(), ref='preview-manifest')
         proof['preview'] = dict(request=preview, at=950,
+                                status=dict(at=1000, result='verified', ref='preview-ledger'),
                                 evidence={k: dict(result='met', ref='preview-' + k) for k in
                                           ('process', 'health', 'external', 'experience')})
     return proof
@@ -64,7 +66,7 @@ def external(doc, rollback=False):
     running = (prepared_proof['rollback'].copy() if rollback else
                dict(sha=doc['request']['sha'], artifact_sha256=doc['request']['artifact_sha256'],
                     config_sha256=prepared_proof['config_sha256']))
-    return dict(running=running, switch_count=1, evidence=refs(p.RUN))
+    return dict(running=running, switch_count=1, switched_at=1000, evidence=refs(p.RUN))
 
 
 class ContractTest(unittest.TestCase):
@@ -73,9 +75,10 @@ class ContractTest(unittest.TestCase):
             p.validate(doc)
 
     def verdict(self, doc, stage, *, reason=None, count=0, frozen=False):
-        self.assertEqual(p.validate(doc), dict(claimed_stage=stage, reason=reason,
-                                             recorded_switch_count=count,
-                                             frozen_targets=list(p.TARGETS) if frozen else []))
+        result = p.validate(doc)
+        for key, value in dict(claimed_stage=stage, reason=reason, recorded_switch_count=count,
+                               frozen_targets=list(p.TARGETS) if frozen else []).items():
+            self.assertEqual(result[key], value, key)
 
     def test_request_is_fixed_tuple_only(self):
         self.verdict(fixture(), 'request-only')
@@ -118,7 +121,7 @@ class ContractTest(unittest.TestCase):
                     proof = facts(doc)
                     proof[field] = value
                     add(doc, 'rejected', dict(facts=proof, reason=reason, no_switch_ref='no-switch'))
-                    self.verdict(doc, 'rejected', reason=reason)
+                    self.verdict(doc, 'rejected', reason=reason, frozen=field == 'coordination')
                     decision = doc['receipts'][-1]['proof']
                     decision['reason'] = 'made-up'
                     self.invalid(doc)
@@ -236,7 +239,7 @@ class ContractTest(unittest.TestCase):
                     with self.subTest(target=target, known_switch=known_switch, resolution=resolution):
                         doc = switched(target) if known_switch else prepared(target)
                         retry = switched(target)['receipts'][-1]
-                        add(doc, 'outcome-unknown', dict(incident_ref='timeout'))
+                        add(doc, 'outcome-unknown', dict(incident_ref='timeout', admission=None if known_switch else dict(at=1000, facts=facts(doc))))
                         known_count = 1 if known_switch else None
                         self.verdict(doc, 'outcome-unknown', count=known_count, frozen=True)
                         add(doc, 'rollback-unverified', dict(incident_ref='awaiting-rollback-proof'))
@@ -261,7 +264,7 @@ class ContractTest(unittest.TestCase):
 
     def test_unknown_can_reconcile_directly_but_not_thaw_without_reconciliation(self):
         doc = prepared()
-        add(doc, 'outcome-unknown', dict(incident_ref='timeout'))
+        add(doc, 'outcome-unknown', dict(incident_ref='timeout', admission=dict(at=1000, facts=facts(doc))))
         add(doc, 'freeze-released', dict(reconciliation_ref='unproved',
                                          reviews=dict(publisher='publisher-review', pm='pm-review')))
         self.invalid(doc)

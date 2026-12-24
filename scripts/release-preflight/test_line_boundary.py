@@ -15,7 +15,8 @@ class LineBoundaryTest(unittest.TestCase):
                 with self.subTest(target=target, ages=ages):
                     doc = switched(target)
                     receipt = doc['receipts'][-1]
-                    receipt['at'] = 2_000_000_000
+                    # Align only the receipt with its fixture window/status; ages stay identical.
+                    receipt['at'] = 1000 if 'window' in doc['receipts'][0]['proof'] else 2_000_000_000
                     for line, age in zip(('L1', 'L2'), ages):
                         receipt['proof']['lines'][line]['at'] = receipt['at'] - age
                     result = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('preflight.py'))],
