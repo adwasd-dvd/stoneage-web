@@ -3,7 +3,7 @@ import json
 import re
 import sys
 
-VERSION = 'release-preflight-draft-3'
+VERSION = 'release-preflight-draft-4'
 MAX_BYTES = 16384
 MAX_LINE_AGE = 10
 TARGETS = ('7640', '5150')
@@ -36,8 +36,8 @@ def require(condition):
         raise ValueError('invalid-contract')
 
 
-def exact(value, keys):
-    require(isinstance(value, dict) and value.keys() == keys)
+def exact(value, keys, optional=()):
+    require(isinstance(value, dict) and keys <= value.keys() <= keys.union(optional))
 
 
 def matches(pattern, value):
@@ -163,18 +163,22 @@ def check_preview(facts, req, at, window):
             and formal_ref != frozen['ref'] and formal_ref not in refs)
 
 
-def record_refs(value):
-    """Collect opaque evidence IDs from validated records, not association keys."""
-    found = set()
+def reference_ids(value):
+    """Yield evidence IDs, preserving duplicates, and skip association keys."""
     for key, item in value.items():
         if isinstance(item, str) and (key == 'ref' or key.endswith('_ref')):
             if key != 'reconciliation_ref':
-                found.add(item)
+                yield item
         elif isinstance(item, dict) and key not in ('request', 'lines'):
             if key in ('evidence', 'reviews'):
-                found.update(v for v in item.values() if isinstance(v, str))
-            found.update(record_refs(item))
-    return found
+                yield from (v for v in item.values() if isinstance(v, str))
+                yield from reference_ids({k: v for k, v in item.items() if isinstance(v, dict)})
+            else:
+                yield from reference_ids(item)
+
+
+def record_refs(value):
+    return set(reference_ids(value))
 
 
 def distinct_from(new_refs, previous):
@@ -221,8 +225,8 @@ def gate(facts, req, at, prepared, prepared_at, switched=False):
         return 'missing-evidence'
     if not preview_ok:
         return 'preview-unverified'
-    if facts['manifest'] is not None and facts['manifest']['ref'] in (facts['line_status_ref'],
-                                                                       facts['inventory_ref']):
+    references = list(reference_ids(facts))
+    if len(set(references)) != len(references):
         return 'missing-evidence'
     if (prepared is None or manifest is None or head is None or auth is None or
             coord is None or risk is None or prep != 'met' or login is None):
@@ -257,8 +261,19 @@ def switch_observation(proof, at):
     return n, when
 
 
-def verify_run(stage, proof, req, prepared, at, past):
-    require(prepared is not None)
+def sealed_previous(value, req, at, existing_refs):
+    """A pre-incident observation is a recovery baseline only, never preparation."""
+    exact(value, {'target', 'batch', 'sealed_at', 'ref', 'build'})
+    require(value['target'] == req['target'] and value['batch'] == req['batch'])
+    require(timestamp(value['sealed_at']) and value['sealed_at'] < at)
+    ref(value['ref'])
+    distinct_from([value['ref']], existing_refs)
+    build(value['build'])
+    require(value['build']['artifact_sha256'] != req['artifact_sha256'])
+    return value['build']
+
+
+def verify_run(stage, proof, req, prepared, previous, at, past):
     zero = stage == 'reconciled-not-switched'
     exact(proof, {'running', 'evidence', 'switch_count', 'switched_at'} | ({'no_switch_ref'} if zero else set()))
     build(proof['running'])
@@ -271,9 +286,13 @@ def verify_run(stage, proof, req, prepared, at, past):
         distinct_from([proof['no_switch_ref']], new_refs)
         new_refs.add(proof['no_switch_ref'])
     distinct_from(new_refs, past)
-    expected = (prepared['rollback'] if zero or stage == 'rolled-back' else
-                {'sha': req['sha'], 'artifact_sha256': req['artifact_sha256'],
-                 'config_sha256': prepared['config_sha256']})
+    if zero or stage == 'rolled-back':
+        require(previous is not None)
+        expected = previous
+    else:
+        require(prepared is not None)
+        expected = {'sha': req['sha'], 'artifact_sha256': req['artifact_sha256'],
+                    'config_sha256': prepared['config_sha256']}
     require(proof['running'] == expected)
     return n, when
 
@@ -285,7 +304,7 @@ def validate(doc):
     request(req)
     require(isinstance(receipts, list) and len(receipts) <= 16)
     state, last_at, switch_count = 'request-only', 0, 0
-    prepared = prepared_at = reconciled = reason = resolution = None
+    prepared = prepared_at = previous = reconciled = reason = resolution = None
     admission_reason = admission_at = observed_at = None
     admission = 'not-applicable'
     frozen = anomaly = late_fault = False
@@ -306,6 +325,7 @@ def validate(doc):
             if stage == 'prepared':
                 preparation(proof, req)
                 prepared, prepared_at = proof, at
+                previous = proof['rollback']
             elif stage == 'rejected':
                 exact(proof, {'facts', 'reason', 'no_switch_ref'})
                 ref(proof['no_switch_ref'])
@@ -323,27 +343,38 @@ def validate(doc):
                     switch_count, observed_at, admission_at, admission = 1, at, at, 'consistent'
             elif stage in ('outcome-unknown', 'rollback-unverified', 'post-verification-fault'):
                 unknown = stage == 'outcome-unknown'
-                exact(proof, {'incident_ref', 'admission'} if unknown else {'incident_ref'})
+                exact(proof, {'incident_ref', 'admission'} if unknown else {'incident_ref'},
+                      optional={'previous_build'} if unknown and state == 'request-only' else ())
                 ref(proof['incident_ref'])
                 distinct_from([proof['incident_ref']], past)
                 if stage == 'post-verification-fault':
                     require(resolution == 'externally-verified')
                     late_fault = True
                 if unknown:
+                    incident = {proof['incident_ref']}
                     snapshot = proof['admission']
                     if switch_count == 1:
                         require(snapshot is None)  # Preserve the already-recorded switch snapshot.
                     else:
                         switch_count, admission, admission_reason = None, 'unverified', 'missing-evidence'
                         if snapshot is not None:
-                            exact(snapshot, {'at', 'facts'})
-                            when = snapshot['at']
-                            require(timestamp(when) and (prepared_at or 0) <= when <= at)
+                            when = snapshot.get('at') if isinstance(snapshot, dict) else None
+                            require(timestamp(when) and last_at <= when <= at)
+                            tied = when in (last_at, at)
+                            exact(snapshot, {'at', 'facts', 'order_ref'} if tied else {'at', 'facts'})
                             admission_reason = gate(snapshot['facts'], req, when, prepared, prepared_at)
-                            distinct_from([proof['incident_ref']], record_refs(snapshot['facts']))
+                            gate_refs = record_refs(snapshot['facts'])
+                            distinct_from(incident, gate_refs)
+                            if tied:
+                                order_ref = snapshot['order_ref']
+                                ref(order_ref)
+                                distinct_from([order_ref], past | incident | gate_refs)
                             admission_at = when
                             admission = ('consistent' if admission_reason is None else
                                          'unverified' if admission_reason == 'missing-evidence' else 'not-met')
+                    if 'previous_build' in proof:
+                        supplied = incident | (record_refs(snapshot) if snapshot is not None else set())
+                        previous = sealed_previous(proof['previous_build'], req, at, past | supplied)
                 frozen, reconciled, resolution = True, None, None
             elif stage == 'switch-anomaly':
                 exact(proof, {'switch_count', 'switched_at', 'ledger_ref'})
@@ -356,7 +387,7 @@ def validate(doc):
                     admission, admission_reason = 'unverified', 'missing-evidence'
                 switch_count, observed_at, anomaly = n, when, True
             else:
-                n, when = verify_run(stage, proof, req, prepared, at, past)
+                n, when = verify_run(stage, proof, req, prepared, previous, at, past)
                 require(switch_count is None or (n == switch_count and when == observed_at))
                 if stage == 'externally-verified':
                     require(not late_fault and not anomaly and n == 1

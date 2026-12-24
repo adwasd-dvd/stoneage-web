@@ -4,13 +4,14 @@ import unittest
 
 from test_preflight import add, external, facts, p, prepared, switched
 
-OLD = p.VERSION.endswith('-2')
+OLD = p.VERSION.endswith('-2')  # Reproduce the preserved draft-2 red run.
 
 
 def unknown(doc, admission=None):
     proof = dict(incident_ref='timeout')
     if not OLD:
-        proof['admission'] = admission
+        proof['admission'] = (dict(admission, order_ref='frozen-order')
+                              if admission is not None and p.VERSION.endswith('-4') else admission)
     add(doc, 'outcome-unknown', proof)
 
 
@@ -226,8 +227,8 @@ class RecoveryTest(unittest.TestCase):
                                        ('login_protection', dict(held='not-held', sessions=0,
                                                                  ref='not-held'), 'line-unsafe'),
                                        ('line_status_ref', 'formal-manifest' if target == '5150' else 'preview-manifest',
-                                        'missing-evidence')]:
-                with self.subTest(target=target, key=key, value=value):
+                                       'missing-evidence')]:
+                with self.subTest(target=target, key=key):
                     doc = prepared(target)
                     gate = facts(doc)
                     gate[key] = value

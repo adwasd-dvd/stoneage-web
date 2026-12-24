@@ -239,7 +239,7 @@ class ContractTest(unittest.TestCase):
                     with self.subTest(target=target, known_switch=known_switch, resolution=resolution):
                         doc = switched(target) if known_switch else prepared(target)
                         retry = switched(target)['receipts'][-1]
-                        add(doc, 'outcome-unknown', dict(incident_ref='timeout', admission=None if known_switch else dict(at=1000, facts=facts(doc))))
+                        add(doc, 'outcome-unknown', dict(incident_ref='timeout', admission=None if known_switch else dict(at=1000, facts=facts(doc), order_ref='frozen-order')))
                         known_count = 1 if known_switch else None
                         self.verdict(doc, 'outcome-unknown', count=known_count, frozen=True)
                         add(doc, 'rollback-unverified', dict(incident_ref='awaiting-rollback-proof'))
@@ -264,7 +264,7 @@ class ContractTest(unittest.TestCase):
 
     def test_unknown_can_reconcile_directly_but_not_thaw_without_reconciliation(self):
         doc = prepared()
-        add(doc, 'outcome-unknown', dict(incident_ref='timeout', admission=dict(at=1000, facts=facts(doc))))
+        add(doc, 'outcome-unknown', dict(incident_ref='timeout', admission=dict(at=1000, facts=facts(doc), order_ref='frozen-order')))
         add(doc, 'freeze-released', dict(reconciliation_ref='unproved',
                                          reviews=dict(publisher='publisher-review', pm='pm-review')))
         self.invalid(doc)
