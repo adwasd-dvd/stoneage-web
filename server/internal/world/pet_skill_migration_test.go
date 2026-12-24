@@ -249,6 +249,14 @@ func TestPetTemplateSkillsAddedMatchesData(t *testing.T) {
 			}
 		}
 	}
+	// #1271 replaces one enemy-only skill. Verify the entire row on both
+	// sides and keep the replacement out of the #581 pet backfill.
+	if before[19] != [7]int{1, 2, 507, 61, 545, 51, -1} ||
+		now[19] != [7]int{1, 2, 507, 828, 545, 51, -1} ||
+		!slices.Equal(diff[19], []int{828}) || len(petTemplateSkillsAdded[19]) != 0 {
+		t.Fatalf("unexpected guard skill change: %v -> %v, additions %v", before[19], now[19], diff[19])
+	}
+	delete(diff, 19)
 	// #1685 filled Bangqi's empty slots for new pets only. Validate that
 	// separate change before comparing the historical migration table.
 	if !slices.Equal(diff[690], []int{1, 2}) {
