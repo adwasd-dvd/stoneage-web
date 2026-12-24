@@ -1,6 +1,7 @@
 package world
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,17 @@ func TestTransmigrationRefuse(t *testing.T) {
 	transWin(t, cl, "最强的力量")
 }
 
+type unavailableHeroCredits struct {
+	store.Store
+	calls int
+}
+
+func (s *unavailableHeroCredits) AngelHeroCompletions(context.Context, store.AngelMissionActor) (int, error) {
+	s.calls++
+	// Even a positive partial result cannot authorize a sixth rebirth on error.
+	return 1, context.DeadlineExceeded
+}
+
 func TestTransmigrationSixthRequiresHeroCompletion(t *testing.T) {
 	w, db, game := setup(t)
 	king := transNPC(t, w)
@@ -262,12 +274,42 @@ func TestTransmigrationSixthRequiresHeroCompletion(t *testing.T) {
 		if p.char.Trans != 5 || transFindPet(p, transSixPetOK) < 0 || w.countItem(p, transShard) != 16 {
 			t.Error("refusal changed rebirth count, pet or fragments")
 		}
-		w.Rules.CancelAngelTrans = 1
 	})
-	w.Talk(heroID, king.id)
-	if win := transWin(t, client, ""); win.Seq != seqTransStart || win.Buttons != BtnNext {
-		t.Fatalf("CANCELANGLETRANS did not waive the original requirement: %+v", win)
+	offline := &unavailableHeroCredits{Store: db}
+	for _, flag := range []int{-1, 0, 1, 2} {
+		w.Do(func() {
+			w.db = offline
+			w.Rules.CancelAngelTrans = flag
+			offline.calls = 0
+		})
+		w.Talk(heroID, king.id)
+		w.Do(func() {
+			w.db = db
+			p := w.players[heroID]
+			if p.char.Trans != 5 || transFindPet(p, transSixPetOK) < 0 || w.countItem(p, transShard) != 16 {
+				t.Errorf("flag %d changed pet, shards or rebirth count", flag)
+			}
+			if flag < 1 {
+				if p.window != nil || offline.calls != 1 {
+					t.Errorf("flag %d: window=%v queries=%d", flag, p.window != nil, offline.calls)
+				}
+			} else if offline.calls != 0 {
+				t.Errorf("waived check queried hero credits for flag %d", flag)
+			}
+		})
+		if flag < 1 {
+			msg, _ := find[*proto.ChatMsg](client.take())
+			if msg == nil || msg.Text != "暂时无法确认你的精灵召唤任务记录。" {
+				t.Fatalf("flag %d: missing database failure message: %+v", flag, msg)
+			}
+		} else {
+			if win := transWin(t, client, ""); win.Seq != seqTransStart || win.Buttons != BtnNext {
+				t.Fatalf("CANCELANGLETRANS=%d did not waive the original requirement: %+v", flag, win)
+			}
+			w.Do(func() { w.players[heroID].window = nil })
+		}
 	}
+	w.Do(func() { w.Rules.CancelAngelTrans = 0 })
 
 	m, err := db.OfferAngelMission(t.Context(), store.AngelMission{
 		AngelID: angel.ID, HeroID: hero.ID, Mission: 1,
