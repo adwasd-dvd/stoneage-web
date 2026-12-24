@@ -2455,11 +2455,11 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    // #129, original tab insertion order. Web extensions remain accessible in 更多.
-    const primary = [["stw","人物设置"], ["recovery","其他设置"], ["hunt","捕捉宠物设置"],
-      ["watch","一般设置"], ["speech","说话设置"]];
-    const extra = [["team","队伍邮件"], ["care","背包宠物"], ["profiles", "方案"], ["advice", "调参"],
-      ["petswap", "自动换宠"], ["points", "自动加点"]];
+    // STW 1.13 runtime tab titles (the child templates have different captions).
+    const primary = [["stw","战斗动作"], ["recovery","平时设置"], ["hunt","捕捉宠物"],
+      ["watch","异常处理"], ["parcel","邮寄宠物"], ["supply","自动送气"]];
+    const extra = [["speech","说话设置"], ["team","队伍邮件"], ["care","背包宠物"],
+      ["profiles","方案"], ["advice","调参"], ["petswap","自动换宠"], ["points","自动加点"]];
     for (const [id, label] of [...primary, ...extra]) {
       const button = element("button", label.slice(0, 2), tabs, { type: "button", "aria-label": label, title:label });
       element("span", label.slice(2), button, { class:"stw-tab-suffix" });
@@ -2851,7 +2851,7 @@ export class FieldAssist {
     for (const [key, { button, section }] of this.settingsPages) {
       button.setAttribute("aria-pressed", String(key === id));
       section.hidden = key !== id;
-      if (section.hidden && ["stw", "hunt", "watch"].includes(key)) section.replaceChildren();
+      if (section.hidden && ["stw", "hunt", "watch", "parcel", "supply"].includes(key)) section.replaceChildren();
     }
     if (id === "recovery") {
       this.refreshRecoveryChoices();
@@ -2872,6 +2872,8 @@ export class FieldAssist {
         ["队伍",panels[4]], ["人宠",panels[5]]]);
     }
     if (id === "speech") renderStwSpeech(this.settingsPages.get(id).section, this);
+    if (id === "parcel" || id === "supply")
+      renderStwTeam(this.settingsPages.get(id).section, this, id === "parcel" ? "邮寄宠物" : "自动送气");
     if (id === "team") renderStwTeam(this.settingsPages.get(id).section, this);
     if (id === "care") renderStwCare(this.settingsPages.get(id).section, this);
     if (id === "profiles") renderStwProfiles(this.settingsPages.get(id).section, this);
@@ -5001,7 +5003,7 @@ export class FieldAssist {
     if (mode === "route" && cursor >= steps.length) throw new Error("脚本已改动，断点超出脚本范围，请从头开始");
     if (mode !== "route" && destination) {
       const { floor, x, y } = destination;
-      if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在其他设置改为原地遇敌");
+      if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在平时设置改为原地遇敌");
       steps.push({ op: "walk", args: [x, y], line: 1, text: `前往遇敌地点 (${x}, ${y})` });
     }
     const local = mode === "route" && route === this.profile.route;

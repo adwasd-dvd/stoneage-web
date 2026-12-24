@@ -600,7 +600,7 @@ export function renderStwSettings(page, assist) {
     const exact = pinned.get(spell.value);
     const name = exact?.magic ?? spell.value;
     if (name && !spirits().some(i => i.magic === name && (!exact || exact.slot === i.slot))) {
-      note.textContent = "装备已变化，未保存。请重新打开人物设置。";
+      note.textContent = "装备已变化，未保存。请重新打开战斗动作。";
       spell.value = rules.spiritSlot ? "@slot:" + (rules.spiritSlot-1) : rules.spirit;
       return;
     }

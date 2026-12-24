@@ -249,7 +249,15 @@ function stwCardTools(a, body, tab) {
   const current = () => a.info === owner && a.key === key && key && a.powered &&
     a.infoTab === tab && body.contains(bar);
   const read = () => a.host.details?.() ?? {};
-  const clear = (msg = "") => { actions.replaceChildren(); tell(msg); };
+  let notice;
+  const clear = (msg = "") => {
+    clearTimeout(notice);
+    actions.replaceChildren();
+    tell(msg);
+    if (msg && bar.ownerDocument) notice = setTimeout(() => {
+      if (current() && !actions.children.length) tell("");
+    }, 2600);
+  };
   clear();
   const ready = () => {
     return current() && (!a.host.guardConnection || connection && connection === a.host.guardConnection()) &&
@@ -276,7 +284,15 @@ function stwCardTools(a, body, tab) {
     const p = pets?.pets?.find(x => (x.slot ?? 0) === slot);
     return p && {...p,slot};
   };
-  function press(b, open) {
+  function press(b, show) {
+    const open = () => {
+      if (b.getBoundingClientRect) {
+        const r = b.getBoundingClientRect(), w = body.getBoundingClientRect();
+        bar.dataset.edge = r.top + r.bottom > w.top + w.bottom ? "top" : "bottom";
+      }
+      show();
+    };
+    b.onclick = () => { if (current() && body.contains(b)) open(); };
     // A plain tap, keyboard activation or context menu only shows choices.
     b.oncontextmenu = e => { e.preventDefault(); if (current() && body.contains(b)) open(); };
     let timer;
@@ -719,7 +735,7 @@ function stwInfoWindow(a,library,initial) {
   const details = () => a.host.details?.() ?? {};
   const pages = library ? ["游戏知识库","STW 原版"] : ["人物与宠物","装备道具","战斗提示","队员管理","名片来信",
     "聊天","自动回信","成长率","软件说明"];
-  const extra = ["宠物邮件","自动寄气","战斗统计"];
+  const extra = ["战斗统计"];
   let more;
   const select = tab => {
     if (a.info !== info || (!library && tab === win.dataset.tab)) return;
@@ -740,7 +756,7 @@ function stwInfoWindow(a,library,initial) {
         return;
       }
       if (tab === "聊天") return stwChatWindow(body,a);
-      if (["名片来信","自动回信","宠物邮件","自动寄气"].includes(tab)) {
+      if (["名片来信","自动回信"].includes(tab)) {
         renderStwTeam(body,a,tab);
         return;
       }
@@ -750,8 +766,8 @@ function stwInfoWindow(a,library,initial) {
           ["战斗提示","战斗提示显示本机本回合选择。命中、伤害和治疗请看战况，最近 20 场结算在战斗统计。"],
           ["任务设置","选择现成任务或带路，检查前置条件和费用后再启动。"],
           ["地图与说话","前往使用正常步行。点击短语加入草稿，回车填入游戏聊天栏，附近发送直接发送。自动说话在聊天专页开启。"],
-          ["道具与宠物","点按或右键看操作，可选对象的道具需指定目标。背包三页共 45 格。宠物功能可记录四维与对比成长。"],
-          ["邮件","一般邮件与游戏共用收件箱。模板保存在本机，自动回信、寄气需本次登录另行授权。"],
+          ["道具与宠物","双击卸装或自己使用，点按或右键可选其他操作。背包 45 格，成长率页可对比四维。"],
+          ["邮件","名片来信与游戏共用收件箱。邮寄宠物和自动送气在战斗设置，授权仅本次登录有效。"],
           ["合成与料理","副控选择有相应技能的宠物和至少两格材料，背包留一空格。失败也会消耗材料。"],
           ["情报显示","原版资料按原目录阅读，数值以本服为准。取消只读可新增本机笔记，不会修改原文。"],
         ]) element("div",text,stwGroup(body,name));

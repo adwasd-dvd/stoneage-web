@@ -570,3 +570,43 @@ test("142: auto-remove requires explicit leader selection and never retries the 
   stwTeamTick(a,1506);
   assert.equal(a.teamSession.rosterRule,null);
 });
+
+test("STW #108 opt-in waits for a report from the named card and sends exactly one guarded batch", t => {
+  const {a,page,card,set,click,calls,pet,item} = fixture(t);
+  a.settingsPage="supply";
+  renderStwTeam(page,a,"自动送气");
+  set("在线收件人","0");
+  set("休息中的信使","0");
+  set("对方空位至少","4");
+  click("等待指定名片求助一次");
+  const request = {index:0,petSprite:-1,text:"请支援气瓶。可收4格。"};
+  for (const diff of [{index:1},{petSprite:1},{text:"请支援气瓶。"},{text:"请支援智慧果。可收4格。"},
+    {text:"请支援气瓶。可收3格。"},{text:"请支援气瓶。可收46格。"}]) {
+    stwTeamMail(a,{...request,...diff});
+    assert.equal(a.teamSession.permit.awaitSupply,"气瓶");
+  }
+  assert.equal(stwTeamTick(a,0),false);
+  stwTeamMail(a,request);
+  stwTeamMail(a,request);
+  assert.equal(stwTeamTick(a,500),true);
+  assert.equal(stwTeamTick(a,1000),false);
+  assert.deepEqual(calls,[[card,"补给",pet,item,"card:pet:stack:item:2/0"]]);
+  click("停止后续寄送");
+  stwTeamMail(a,request);
+  assert.equal(stwTeamTick(a,1500),false);
+});
+
+test("STW #108 explicitly reporting free slots checks all 45 slots and only requests once", t=>{
+  const {a,page,details,card,set,click,calls,item}=fixture(t);
+  a.settingsPage="supply";
+  renderStwTeam(page,a,"自动送气");
+  set("在线收件人","0");
+  set("求助时空位至少","45");
+  click("主动请求并报空位");
+  details.inventory.items=[{...item,slot:53,fieldMPKey:""}];
+  assert.equal(stwTeamTick(a,0),false);
+  details.inventory.items=[{...item,slot:8}];
+  assert.equal(stwTeamTick(a,500),true);
+  assert.equal(stwTeamTick(a,1000),false);
+  assert.deepEqual(calls,[[card,"请支援气瓶。可收45格。"]]);
+});
