@@ -328,7 +328,7 @@ type residentLedgerPlanRequest struct {
 	afterMove                   *ledgerGapRetry
 	blocked                     bool
 	training                    *residentTrainingQuote
-	deadline                    time.Time
+	deadline, waitUntil         time.Time
 	floor, lifeLevel, lifeTrans int
 	goal                        residentLedgerBidID
 	intentUntil                 time.Time
@@ -470,8 +470,10 @@ func (w *World) residentLedgerPlanReady(e *entity, l *residentWorkLedger) bool {
 		l.Resume == nil && len(l.ResumeNext) == 0 && !w.residentWorkFillerPending(e)
 }
 
+const residentLedgerSafeHP = 75
+
 func residentLedgerPlanSafe(best residentBid, state residentDecisionState) bool {
-	return best.Goal != "rest" && best.Goal != "build" && state.HP >= 75
+	return best.Goal != "rest" && best.Goal != "build" && state.HP >= residentLedgerSafeHP
 }
 
 // Allow a wider range of scored alternatives when a real goal is blocked.
@@ -603,7 +605,11 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 	p := &l.planner
 	stats := &w.aiActors.workLedgerStats.Model
 	if q := p.pending; q != nil {
-		if !now.Before(q.deadline) || q.timedOut {
+		// The model has its own wall-clock timeout. A fast simulation can
+		// exhaust the resident's decision window first. Once we fall back
+		// a late answer must not take over the replacement action.
+		expiredWait := !q.replied && !q.waitUntil.IsZero() && !now.Before(q.waitUntil)
+		if !now.Before(q.deadline) || q.timedOut || expiredWait {
 			p.pending = nil
 			stats.Timeout++
 			switch {
@@ -637,13 +643,15 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 			reasons.Goal++
 		case !q.intentUntil.Equal(r.intent.Until):
 			reasons.IntentUntil++
-		case !w.ledgerQuestionReady(e, l):
+		case !w.ledgerQuestionReady(e, l) || q.blocked && decisionHP(e.char.HP, w.stats(e).MaxHP) < residentLedgerSafeHP:
 			reasons.Busy++
 		case q.replied:
 			p.pending = nil
 			return w.applyResidentLedgerPlan(e, l, q)
 		default:
-			return false
+			// Only a pending recovery owns this optional rule-action step.
+			// The world, safety checks and committed trips keep running.
+			return now.Before(q.waitUntil)
 		}
 		p.pending = nil
 		stats.Stale++
@@ -788,6 +796,9 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	}
 	w.focusLedgerFlight(q, &input)
 	p.revisit = nil // A new decision supersedes any earlier detour.
+	if q.blocked {
+		q.waitUntil = now.Add(residentLedgerRequestTimeout)
+	}
 	p.pending = q
 	input.Options = q.options
 	w.finalizeLedgerGoldFacts(e, q, input.LedgerPlanFacts)

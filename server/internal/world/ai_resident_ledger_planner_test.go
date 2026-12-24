@@ -108,7 +108,7 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist", "stock", "market", "packed", "pet_storage"} {
+	for _, name := range []string{"recovery_dispatch", "recovery_expired", "recovery_busy", "recovery_hurt", "dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist", "stock", "market", "packed", "pet_storage"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
@@ -116,7 +116,8 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 			const action = "action/team//"
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + action + `"}`}
 			release := make(chan struct{}, 1)
-			if name == "pending_move" || name == "pending_deadline" {
+			recovery := strings.HasPrefix(name, "recovery_")
+			if recovery || name == "pending_move" || name == "pending_deadline" {
 				model.release = release
 				defer close(release)
 			}
@@ -160,7 +161,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				w.observeResidentWorkLedger(e)
 				l := e.aiActor.resident.workLedger
 				l.Wishes = []residentWish{{ID: "rebirth", Weight: 65}, {ID: "helper", Weight: 35}}
-				if name == "blocked_wish" {
+				if recovery || name == "blocked_wish" {
 					l.planner.queue(ledgerPlanBlocked, w.now())
 				}
 				if name == "renewal" || name == "short_event" {
@@ -208,8 +209,52 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				t.Fatal("the initial event did not call the model")
 			}
 
+			if recovery {
+				w.Do(func() {
+					r := e.aiActor.resident
+					q := r.workLedger.planner.pending
+					if q == nil || !q.blocked {
+						t.Error("missing blocked request")
+						return
+					}
+					*now = now.Add(residentLedgerRequestTimeout - time.Millisecond)
+					if !w.stepResidentLedgerPlanner(e) || r.workLedger.planner.pending != q ||
+						e.party != nil || e.char.Gold != 10000 || r.intent.Goal != "explore" {
+						t.Error("unrelated action allowed or state changed while waiting")
+					}
+					switch name {
+					case "recovery_expired":
+						*now = now.Add(time.Millisecond)
+					case "recovery_hurt":
+						e.char.HP = 1
+					case "recovery_busy":
+						r.stockTrip = &residentStockTrip{}
+					default:
+						return
+					}
+					if w.stepResidentLedgerPlanner(e) || r.workLedger.planner.pending != nil {
+						t.Error("stale recovery still owns action")
+					}
+				})
+				release <- struct{}{}
+				if name != "recovery_dispatch" {
+					waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+					w.Do(func() {
+						s := w.aiActors.workLedgerStats.Model
+						if s.Callbacks.Discarded != 1 || s.Calls != 1 || s.Dispatched != 0 || e.party != nil || e.char.Gold != 10000 ||
+							name == "recovery_expired" && s.TimeoutReasons.BeforeCallback != 1 ||
+							(name == "recovery_busy" || name == "recovery_hurt") && s.StaleBeforeCallback.Busy != 1 {
+							t.Errorf("late reply: %+v", s)
+						}
+					})
+					return
+				}
+			}
 			if name == "pending_move" || name == "pending_deadline" {
 				w.Do(func() {
+					if w.stepResidentLedgerPlanner(e) {
+						t.Error("ordinary planning must not stop rule actions")
+					}
 					if name == "pending_deadline" {
 						*now = now.Add(residentLedgerPlanDeadline)
 					} else {
@@ -294,7 +339,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					t.Errorf("unexpected planner counters: %+v", s)
 				}
 				switch name {
-				case "dispatch", "renewal", "short_event":
+				case "recovery_dispatch", "dispatch", "renewal", "short_event":
 					if s.Dispatched != 1 || s.DispatchByAction != (ledgerDispatchActions{Team: 1}) || s.DispatchedFromWish != 0 || s.PartiesFormed != 1 || r.intent.Goal != "team" || e.party == nil || peer.party != e.party {
 						t.Errorf("model did not change goal and form a native party: intent=%s stats=%+v", r.intent.Goal, s)
 					}

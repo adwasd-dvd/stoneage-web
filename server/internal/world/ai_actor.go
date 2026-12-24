@@ -939,6 +939,14 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 		// recall leave no future step to consume a delivered reply.
 		if p.retiring || p.sparring {
 			w.dropResidentDecisionQuestion(e)
+		} else if p.resident != nil && p.resident.workLedger != nil {
+			// An undelivered reply belongs to the departing entity. The
+			// callback rejects it after re-entry, so never hold the new
+			// entity's rule action waiting for it. Keep delivered choices
+			// for the normal checkpoint and supply revalidation.
+			if q := p.resident.workLedger.planner.pending; q != nil && !q.replied {
+				q.waitUntil = time.Time{}
+			}
 		}
 		if p.resident != nil && !p.resident.training.start.IsZero() {
 			// Close the window at the moment of leaving, so offline time
