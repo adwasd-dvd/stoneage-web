@@ -3,7 +3,7 @@ import json
 import re
 import sys
 
-VERSION = 'release-preflight-draft-5'
+VERSION = 'release-preflight-draft-6'
 MAX_BYTES = 16384
 MAX_LINE_AGE = 10
 TARGETS = ('7640', '5150')
@@ -104,7 +104,7 @@ def binding(value):
     return value['request']
 
 
-def check_lines(facts, at):
+def check_lines(facts, at, last_at):
     expected, samples, inventory = (facts[k] for k in ('expected_lines', 'lines', 'inventory_ref'))
     if inventory is not None:
         ref(inventory)
@@ -121,11 +121,24 @@ def check_lines(facts, at):
             exact(sample, {'at', 'humans'})
             require(sample['at'] is None or timestamp(sample['at']))
             require(sample['humans'] is None or count(sample['humans']))
-    if inventory is None or status is None or not expected or samples is None:
-        return False
-    return (len(set(expected)) == len(expected) and set(expected) == samples.keys()
-            and all(s['at'] is not None and 0 <= at - s['at'] <= MAX_LINE_AGE
-                    and s['humans'] == 0 for s in samples.values()))
+    order = facts.get('line_order')
+    covered = []
+    if order is not None:
+        exact(order, {'lines', 'ref'})
+        ref(order['ref'])
+        covered = order['lines']
+        require(isinstance(covered, list) and len(covered) <= 32)
+        require(all(matches(r'L[1-9][0-9]{0,2}', line) for line in covered))
+    if (inventory is None or status is None or not expected or samples is None
+            or len(set(expected)) != len(expected) or set(expected) != samples.keys()):
+        return 'line-unsafe'
+    lower = max(last_at, at - MAX_LINE_AGE)
+    if any(s['at'] is None or not lower <= s['at'] <= at or s['humans'] != 0 for s in samples.values()):
+        return 'line-unsafe'
+    tied = {line for line, sample in samples.items() if sample['at'] == last_at}
+    if (bool(tied) != (order is not None) or len(covered) != len(tied) or set(covered) != tied):
+        return 'missing-evidence'
+    return None
 
 
 def in_window(window, req, at):
@@ -198,8 +211,8 @@ def fixed_evidence(facts):
                 yield item['ref'], ('preview.' + role, preview['request'], preview['at'], item)
 
 
-def admit(facts, req, at, prepared, prepared_at, past, fixed_history, *, switched=False):
-    reason = gate(facts, req, at, prepared, prepared_at, switched=switched)
+def admit(facts, req, at, last_at, prepared, prepared_at, past, fixed_history, *, switched=False):
+    reason = gate(facts, req, at, last_at, prepared, prepared_at, switched=switched)
     if reason is not None:
         return reason
     # Each receipt already binds the same four request fields. Nested sealed trial
@@ -212,9 +225,9 @@ def admit(facts, req, at, prepared, prepared_at, past, fixed_history, *, switche
     return None
 
 
-def gate(facts, req, at, prepared, prepared_at, switched=False):
+def gate(facts, req, at, last_at, prepared, prepared_at, switched=False):
     keys = GATE | ({'preview', 'preview_manifest'} if req['target'] == '5150' else set())
-    exact(facts, keys | ({'switch_ref'} if switched else set()))
+    exact(facts, keys | ({'switch_ref'} if switched else set()), optional={'line_order'})
     if switched:
         ref(facts['switch_ref'])
     auth = decision(facts['authorization'], ('authorized', 'denied'))
@@ -227,7 +240,7 @@ def gate(facts, req, at, prepared, prepared_at, switched=False):
         sha(head['sha'])
         ref(head['ref'])
     manifest = binding(facts['manifest'])
-    lines_ok = check_lines(facts, at)
+    line_reason = check_lines(facts, at, last_at)
     login = facts['login_protection']
     if login is not None:
         exact(login, {'held', 'sessions', 'ref'})
@@ -246,14 +259,14 @@ def gate(facts, req, at, prepared, prepared_at, switched=False):
         return 'wrong-head'
     if manifest is not None and manifest != req:
         return 'manifest-mismatch'
-    if not lines_ok or (login is not None and (login['held'] != 'held' or login['sessions'] != 0)):
+    if line_reason == 'line-unsafe' or (login is not None and (login['held'] != 'held' or login['sessions'] != 0)):
         return 'line-unsafe'
     if not in_window(window, req, at) or not in_window(window, req, prepared_at):
         return 'missing-evidence'
     if not preview_ok:
         return 'preview-unverified'
     references = list(reference_ids(facts))
-    if len(set(references)) != len(references):
+    if line_reason == 'missing-evidence' or len(set(references)) != len(references):
         return 'missing-evidence'
     if (prepared is None or manifest is None or head is None or auth is None or
             coord is None or risk is None or prep != 'met' or login is None):
@@ -356,14 +369,15 @@ def validate(doc):
             elif stage == 'rejected':
                 exact(proof, {'facts', 'reason', 'no_switch_ref'})
                 ref(proof['no_switch_ref'])
-                reason = admit(proof['facts'], req, at, prepared, prepared_at, past, fixed_history)
+                reason = admit(proof['facts'], req, at, last_at, prepared, prepared_at, past, fixed_history)
                 require(reason is not None and proof['reason'] == reason)
                 distinct_from([proof['no_switch_ref']], past | record_refs(proof['facts']))
                 coord = proof['facts']['coordination']
                 frozen = coord is not None and coord['result'] == 'frozen'
             elif stage in ('checked-not-switched', 'switch-pending-verification'):
                 is_switch = stage == 'switch-pending-verification'
-                require(admit(proof, req, at, prepared, prepared_at, past, fixed_history, switched=is_switch) is None)
+                require(admit(proof, req, at, last_at, prepared, prepared_at, past, fixed_history,
+                              switched=is_switch) is None)
                 if is_switch:
                     other = {k: v for k, v in proof.items() if k != 'switch_ref'}
                     distinct_from([proof['switch_ref']], past | record_refs(other))
@@ -389,14 +403,20 @@ def validate(doc):
                             require(timestamp(when) and last_at <= when <= at)
                             tied = when in (last_at, at)
                             exact(snapshot, {'at', 'facts', 'order_ref'} if tied else {'at', 'facts'})
-                            admission_reason = admit(snapshot['facts'], req, when, prepared, prepared_at,
-                                                     past, fixed_history)
-                            gate_refs = record_refs(snapshot['facts'])
-                            distinct_from(incident, gate_refs)
+                            facts = snapshot['facts']
+                            require(isinstance(facts, dict))
+                            # A valid incident/snapshot record can report a failed line-order
+                            # claim. Exclude only that new role from envelope collision checks.
+                            other_refs = record_refs({k: v for k, v in facts.items() if k != 'line_order'})
+                            distinct_from(incident, other_refs)
+                            reserved = incident.copy()
                             if tied:
                                 order_ref = snapshot['order_ref']
                                 ref(order_ref)
-                                distinct_from([order_ref], past | incident | gate_refs)
+                                distinct_from([order_ref], past | incident | other_refs)
+                                reserved.add(order_ref)
+                            admission_reason = admit(facts, req, when, last_at, prepared, prepared_at,
+                                                     past | reserved, fixed_history)
                             admission_at = when
                             admission = ('consistent' if admission_reason is None else
                                          'unverified' if admission_reason == 'missing-evidence' else 'not-met')

@@ -11,6 +11,12 @@ OLD = p.VERSION.endswith('-3')  # Same assertions, only draft-3 wire limitations
 def snapshot_facts(doc, when, *, fresh=False):
     result = facts(doc)
     result['lines'] = {line: dict(at=when - 1, humans=0) for line in result['expected_lines']}
+    if doc['version'] == 'release-preflight-draft-6' and doc['receipts']:
+        last = doc['receipts'][-1]['at']
+        if when in (last, last + 1):
+            result['lines'] = {line: dict(at=last, humans=0) for line in result['expected_lines']}
+            result['line_order'] = dict(lines=result['expected_lines'].copy(),
+                                        ref='line-order-new' if fresh else 'line-order-first')
     if doc['request']['target'] == '5150':
         result['preview']['status']['at'] = when
         if fresh:
@@ -210,7 +216,7 @@ class ReceiptOrderTest(unittest.TestCase):
             add(doc, 'externally-verified', external(doc), at=1001)
             add(doc, 'post-verification-fault', dict(incident_ref='late-fault'), at=1001)
             for stage, proof, at in (('externally-verified', dict(external(doc), evidence={k: 'after-' + k.replace('_', '-') for k in p.RUN}), 1001),
-                                     ('switch-pending-verification', dict(snapshot_facts(doc, 1001), switch_ref='second-execution'), 1001)):
+                                     ('switch-pending-verification', dict(snapshot_facts(doc, 1001, fresh=True), switch_ref='second-execution'), 1001)):
                 with self.subTest(target=target, stage=stage):
                     retry = copy.deepcopy(doc)
                     add(retry, stage, proof, at=at)
