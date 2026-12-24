@@ -15,21 +15,25 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'internal/world'
 DATA = ('STONEAGE_TEST_DATA', 'STONEAGE_FISHING_AREA_TEST_DATA')
 GROWN = r'(?:2[5-9]|[3-9]\d|1\d\d)'  # 25 级及以上
-FINISHED = r'^STEP s=(\d+) lv=140 .* state=done '
+STATE = r'(?:(?! state=).)* state='  # 只认第一个 state=，后面的自由文字不算
+FINISHED = rf'^STEP s=(\d+) lv=140 {STATE}done '
+LOGGED = re.compile(r'(?:^|\s{4})([\w.-]+\.go:\d+): (.*)')  # t.Log、t.Skip 等写出的行
 # 每条线：用例、子用例（空串为用例本身）、每组须依次出现的输出、时限（分钟）、经验倍率、源码里的固定种子。
-# proof 的 {i} 换成子用例名。最后一条须是该组最后一行进度，括号里是虚拟秒数。
+# proof 的 {i} 换成子用例名。最后一条须匹配该组最后的进度，写了几行就对几行，括号里是虚拟秒数。
 LINES = {
     'origins': dict(test='TestTrainingOrigins', subs=('0', '2', '3'), minutes=240, rate=3, seed='2519,2520',
-                    proof=(r'^START rate=3 lv=1 ', r'^LEDGER spent=', r'^STEP s=(\d+) .* state=(?:running|done) '),
+                    proof=(r'^START rate=3 lv=1 ', r'^LEDGER spent=', rf'^STEP s=(\d+) {STATE}(?:running|done) '),
                     about='另三个出生地筹资并接入渔村'),
     'route': dict(test='TestAcceleratedTrainingRoute', subs=('',), minutes=240, rate=300, seed='2519,2520',
                   proof=(r'^START rate=300 lv=1 ', FINISHED), about='300 倍经验走完整条练级路线，不能用来判断经济'),
     'dual-fast': dict(test='TestAcceleratedDualPetTraining', subs=('0', '1', '2'), minutes=240, rate=300, seed='2567,1-3',
-                      proof=(r'^PAIR build={i} rate=300 ', r'^PETS i={i} s=(\d+) lv=140/140 .* state=done '),
+                      proof=(r'^PAIR build={i} rate=300 ', rf'^PETS i={{i}} s=(\d+) lv=140/140 {STATE}done '),
                       about='300 倍经验双宠练级三组'),
     'trio-open': dict(test='TestTrioOpening', subs=('0', '1', '2'), minutes=240, rate=3, seed='2567,1-3',
-                      proof=(r'^PAIR build={i} rate=3 ', r'^EVENT autonomous start ', rf'^STEP i={{i}} s=\d+ lv={GROWN} ',
-                             rf'^PETS i={{i}} s=(\d+) lv={GROWN}/{GROWN} '), about='新居民自主启动人宠同练至 25 级'),
+                      proof=(r'^PAIR build={i} rate=3 ', r'^EVENT autonomous start ',
+                             # 人和两宠须在同一时刻达标。
+                             rf'^STEP i={{i}} s=(\d+) lv={GROWN} .*\nPETS i={{i}} s=\1 lv={GROWN}/{GROWN} {STATE}running '),
+                      about='新居民自主启动人宠同练至 25 级'),
     'career': dict(test='TestPureTrainingCareer', subs=('',), minutes=360, rate=3, seed='2519,2520',
                    proof=(r'^START rate=3 lv=1 gold=100 ', FINISHED), about='正常 3 倍经验从 1 级到 140 级'),
 }
@@ -44,10 +48,11 @@ def sha256(path):
 def read_events(lines):
     """汇总 go test -json。每个包和用例都须有开始和终态，否则算证据不足。
 
+    用例的任何事件都须落在它的开始和终态之间，包结束后不再接受该包的事件。
     整包缺失从日志里看不出来，须由执行器核对任务终态和日志摘要。
     """
-    ends, packages, text, progress, partial, invalid = {}, {}, {}, {}, {}, []
-    noise = repeated = headless = 0
+    ends, packages, last_log, progress, partial, invalid = {}, {}, {}, {}, {}, []
+    noise = repeated = headless = late = stray = 0
     for raw in lines:
         if not raw.strip():
             continue
@@ -60,17 +65,21 @@ def read_events(lines):
         package, test = event.get('Package', ''), event.get('Test')
         key = package if test is None else (package, test)
         table = packages if test is None else ends
+        starting = action == ('start' if test is None else 'run')
+        late += package in packages and packages[package] in ('pass', 'fail', 'skip') and not starting
         if action == 'build-fail':
             invalid.append('编译失败')
         elif action == 'build-output':
             pass
-        elif action == ('start' if test is None else 'run'):
+        elif starting:
             repeated += key in table
             # 重复运行时保留先前的失败。
             if table.get(key) != 'fail':
                 table[key] = 'unfinished'
             if test is not None:
-                packages.setdefault(package, 'headless')
+                late += packages.setdefault(package, 'headless') in ('pass', 'fail', 'skip')
+                # 子用例名本身可以含斜杠，所以只核最外层用例。
+                stray += '/' in test and (package, test.split('/')[0]) not in ends
         elif action in ('pass', 'fail', 'skip'):
             headless += table.get(key, 'headless') == 'headless'
             repeated += table.get(key) in ('pass', 'fail', 'skip')
@@ -78,23 +87,30 @@ def read_events(lines):
                 table[key] = action
         else:
             packages.setdefault(package, 'headless')
+            stray += test is not None and ends.get(key) != 'unfinished'
             if action != 'output' or test is None:
                 continue
-            # 一行可能分成几个事件。只留跳过说明的开头几行和进度行，长跑日志不整份进内存。
+            # 一行可能分成几个事件。只留最后一条日志和进度行，长跑日志不整份进内存。
             line = partial.pop(key, '') + event.get('Output', '')
             if not line.endswith('\n'):
                 partial[key] = line
                 continue
-            line, kept = line.strip(), text.setdefault(key, [])
-            if len(kept) < 5 and line and not line.startswith(('===', '---')):
-                kept.append(line)
+            logged, wrapped, line = LOGGED.search(line), line.startswith(' ' * 8), line.strip()
+            if logged:
+                last_log[key] = logged.groups()
+            elif wrapped and last_log.get(key):
+                at, said = last_log[key]
+                last_log[key] = at, f'{said} {line}'[:200]
+            elif line and not line.startswith(('=== ', '--- ')):
+                last_log[key] = None  # 其他输出，不能当跳过原因
             if line.startswith(PROGRESS):
                 progress.setdefault(key, []).append(line + ' ')
     names = {k: [key for key, v in ends.items() if v == k] for k in ('pass', 'fail', 'skip', 'unfinished')}
     open_packages = [p for p, v in packages.items() if v in ('unfinished', 'headless')]
     for count, why in ((noise, '行不是 JSON'), (len(open_packages), '个包没有完整的开始和结束'),
                        (len(names['unfinished']), '个用例没有结束'), (headless, '个终态没有对应的开始'),
-                       (repeated, '个包或用例重复')):
+                       (repeated, '个包或用例重复'),
+                       (late, '个事件在包结束之后'), (stray, '个用例事件不在开始和终态之间')):
         if count:
             invalid.append(f'{count} {why}')
     if not packages:
@@ -106,8 +122,8 @@ def read_events(lines):
     failed += [f'包 {p}' for p, v in packages.items() if v == 'fail' and not any(key[0] == p for key in names['fail'])]
     skipped = []
     for key in names['skip']:
-        reason = re.sub(r'^\S+\.go:\d+: ', '', ' '.join(text.get(key, [])))
-        skipped.append({'package': key[0], 'test': key[1], 'reason': reason[:160] or '没有写原因'})
+        at, reason = last_log.get(key) or (None, '')
+        skipped.append({'package': key[0], 'test': key[1], 'reason': reason[:160] or '未知', 'at': at})
     return {'packages': len(packages), 'pass': len(names['pass']), 'fail': len(names['fail']), 'skip': len(skipped),
             'failed': failed, 'skipped': skipped, 'invalid': invalid, 'ends': ends, 'progress': progress}
 
@@ -123,7 +139,8 @@ def check_group(spec, sub, rows):
             break
     steps = [n for n, row in enumerate(rows) if row.startswith(('STEP ', 'PETS '))]
     if missing is None:
-        found = re.search(proof[-1], rows[steps[-1]]) if steps and steps[-1] >= at else None
+        first = len(rows) - 1 - proof[-1].count(r'\n')
+        found = re.search(proof[-1], '\n'.join(rows[first:])) if steps and first >= at else None
         if not found or int(found[1]) <= 0:
             missing = proof[-1]
     seconds = re.search(r' s=(\d+) ', rows[steps[-1]]) if steps else None
@@ -277,10 +294,12 @@ def main():
         summary = run(a.names, a.sha, a.out, a.slots_held)
         print(json.dumps(summary, ensure_ascii=False))
         return {'passed': 0, 'failed': 1}.get(summary['status'], 2)
-    with open(a.log) as f:
-        report = read_events(f)
+    # 摘要和判读用同一次读到的内容。
+    digest = hashlib.sha256()
+    with open(a.log, 'rb') as f:
+        report = read_events(digest.update(raw) or raw for raw in f)
     del report['ends'], report['progress']
-    report['log_sha256'] = sha256(a.log)
+    report['log_sha256'] = digest.hexdigest()
     print(json.dumps(report, ensure_ascii=False, indent=1))
     return 2 if report['invalid'] else 1 if report['failed'] else 0
 

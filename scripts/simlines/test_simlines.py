@@ -1,5 +1,5 @@
 """用临时小模块检查测试线判读，不编译游戏，不碰共享锁。需要 PATH 里有 Go。"""
-import json, os, re, shutil, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -98,7 +98,7 @@ class LinesTest(unittest.TestCase):
     def test_skip_is_not_a_pass(self):
         got = self.go('func TestAcceleratedTrainingRoute(t *testing.T) { t.Skip("no data") }\n')
         self.assertEqual(got['status'], 'invalid')
-        self.assertEqual(got['lines'][0]['skipped'], [{'package': 'internal/world', 'test': 'TestAcceleratedTrainingRoute', 'reason': 'no data'}])
+        self.assertEqual(got['lines'][0]['skipped'], [{'package': 'internal/world', 'test': 'TestAcceleratedTrainingRoute', 'reason': 'no data', 'at': 'x_test.go:7'}])
 
     def test_missing_test_origin_or_finish_is_invalid(self):
         for body, name in (('func TestOther(t *testing.T) {}\n', 'route'), (ORIGINS_OK.replace('0, 2, 3', '0, 2'), 'origins'),
@@ -206,6 +206,82 @@ class LinesTest(unittest.TestCase):
         code, got = self.summarize(log[:-1] + events('route', package='A')[1:])
         self.assertEqual((code, got['fail']), (2, 1))
 
+    def real_log(self, body):
+        """临时包的真实 go test -json 日志。"""
+        (self.package / 'x_test.go').write_text(HEAD + body)
+        got = subprocess.run(('go', 'test', '-count=1', '-p', '1', '-json', './internal/world'), cwd=self.repo / 'server',
+                             capture_output=True, text=True)
+        return [json.loads(x) for x in got.stdout.splitlines()]
+
+    def test_skip_reason_is_the_last_log_before_skip(self):
+        # PR #2707 复审反例 1：准备日志不能顶替跳过原因。
+        code, got = self.summarize(self.real_log('''func TestSkip(t *testing.T) {
+ for range 5 { t.Log("setup") }
+ t.Skip("need-fixture-Z\\nmore")
+}
+func TestSkipAfterPrint(t *testing.T) { t.Log("setup"); fmt.Print("half "); t.Skip("need-Y") }
+func TestSilent(t *testing.T) { t.Log("setup"); fmt.Println("noise"); t.SkipNow() }
+'''))
+        self.assertEqual((code, got['invalid']), (0, []))
+        self.assertEqual({x['test']: x['reason'] for x in got['skipped']},
+                         {'TestSkip': 'need-fixture-Z more', 'TestSkipAfterPrint': 'need-Y', 'TestSilent': '未知'})
+        self.assertNotIn('setup', json.dumps(got))
+
+    def test_named_output_needs_its_boundary_events(self):
+        # PR #2707 复审反例 2：删掉用例的开始和终态，只剩输出。
+        log = self.real_log('func TestOK(t *testing.T) {}\nfunc TestSkip(t *testing.T) { t.Skip("x") }\n')
+        self.assertEqual(self.summarize(log)[0], 0)
+        cut = [x for x in log if x.get('Test') != 'TestSkip' or x['Action'] == 'output']
+        self.assertEqual(len(log) - len(cut), 2)
+        code, got = self.summarize(cut)
+        self.assertEqual(code, 2, got)
+        moved = [log[0], log[-1], *log[1:-1]]
+        self.assertEqual((log[0]['Action'], log[-1]['Action']), ('start', 'pass'))
+        self.assertEqual(self.summarize(moved)[0], 2)
+
+    def test_event_order_in_parallel_and_interleaved_logs(self):
+        log = self.real_log('''func TestP(t *testing.T) {
+ for i := range 3 { t.Run(fmt.Sprintf("a/%d", i), func(t *testing.T) { t.Parallel(); fmt.Println("p"); t.Log("l") }) }
+ fmt.Println("parent")
+}
+func TestQ(t *testing.T) { t.Parallel(); t.Run("x", func(t *testing.T) { t.Skip("q") }) }
+''')
+        other = [{**x, 'Package': 'B'} for x in log]
+        mixed = [x for pair in zip(log, other) for x in pair]
+        for good in (log, mixed):
+            code, got = self.summarize(good)
+            self.assertEqual((code, got['invalid']), (0, []))
+        # 包终态提前到任何位置，或用例终态提前到自己的输出之前，都不接受。
+        for n in range(1, len(mixed) - 2):
+            self.assertEqual(self.summarize(mixed[:n] + [mixed[-1]] + mixed[n:-1])[0], 2, n)
+        end = next(n for n, x in enumerate(log) if x['Action'] == 'pass' and x.get('Test') == 'TestP/a/0')
+        self.assertEqual(self.summarize(log[:end - 1] + [log[end], log[end - 1]] + log[end + 1:])[0], 2)
+        # 最外层用例整个消失，只剩子用例。
+        self.assertEqual(self.summarize([x for x in log if x.get('Test') != 'TestP'])[0], 2)
+
+    def test_summarize_hashes_what_it_read(self):
+        # 日志来自管道时只能读一次，摘要不能是空文件的。
+        data = ''.join(json.dumps(x) + '\n' for x in events('route'))
+        got = subprocess.run((sys.executable, simlines.__file__, 'summarize', '/dev/stdin'), input=data, capture_output=True, text=True)
+        self.assertEqual(json.loads(got.stdout)['log_sha256'], hashlib.sha256(data.encode()).hexdigest())
+
+    def test_trio_levels_come_from_one_moment(self):
+        # PR #2707 复审反例 3：人先达标，后来的宠物达标但人掉级且任务受阻。
+        head = 'PAIR build=0 rate=3 templates=2/3\nEVENT autonomous start 30\n'
+        step, pets = 'STEP i=0 s={} lv={} xp=5\n', 'PETS i=0 s={} lv={} xp=1/2 state={} x\n'
+        good = step.format(920, 25) + pets.format(920, '25/26', 'running')
+        for text, want in ((good, 'passed'), (step.format(900, 24) + pets.format(900, '24/24', 'running') + good, 'passed'),
+                           (step.format(900, 25) + step.format(920, 24) + pets.format(920, '25/26', 'blocked'), 'invalid'),
+                           (step.format(900, 25) + step.format(920, 24) + pets.format(920, '25/26', 'running'), 'invalid'),
+                           (step.format(900, 25) + pets.format(920, '25/26', 'running'), 'invalid'),
+                           (step.format(920, 25) + pets.format(920, '25/24', 'running'), 'invalid'),
+                           (step.format(920, 25) + pets.format(920, '25/26', 'blocked'), 'invalid'),
+                           (step.format(920, 25) + pets.format(920, '25/26', 'blocked state=running'), 'invalid'),
+                           (good + step.format(935, 25), 'invalid'),
+                           (pets.format(920, '25/26', 'running') + step.format(920, 25), 'invalid')):
+            with self.subTest(text=text):
+                self.assertEqual(verdict('trio-open', events('trio-open', {'0': head + text}))[2], want)
+
     def test_noisy_log(self):
         self.assertTrue(simlines.read_events(['panic: x'])['invalid'])
 
@@ -245,6 +321,9 @@ class LinesTest(unittest.TestCase):
         for text in ('START rate=%.0f lv=%d gold=%d ', 'LEDGER spent=%.1f ', 'STEP s=%d lv=%d ', 'state=%s detail=%s',
                      'PAIR build=%d rate=%.0f ', 'EVENT autonomous start %d', 'STEP i=%d s=%d lv=%d ', 'PETS i=%d s=%d lv=%d/%d '):
             self.assertIn('Printf("' + text if text[0].isupper() else text, source)
+        # 跳过原因取最后一条日志，前提是仓库用例都用 Skip 或 Skipf 写原因。
+        every = ''.join(p.read_text() for p in (simlines.ROOT / 'server').rglob('*_test.go'))
+        self.assertNotRegex(every, r'\.SkipNow\(|\.Skipf?\(\)')
 
 
 if __name__ == '__main__':
