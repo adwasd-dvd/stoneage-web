@@ -6,7 +6,7 @@
   simlines.py summarize test.json        读 go test -json 日志，核对完整性并列出失败与跳过原因
 
 本程序不取锁，也不证明锁。--slots-held 由已持有项目共享测试锁的执行器填写，
-同时运行的线数不超过它。退出码 0 通过，1 用例失败，2 证据不足，不得计为通过。
+同时运行的线数不超过它。退出码 0 通过，1 用例失败，2 证据不足或未执行，不得计为通过。
 """
 import argparse, concurrent.futures as cf, hashlib, json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
@@ -38,6 +38,19 @@ LINES = {
                    proof=(r'^START rate=3 lv=1 gold=100 ', FINISHED), about='正常 3 倍经验从 1 级到 140 级'),
 }
 PROGRESS = ('START ', 'PAIR ', 'EVENT autonomous ', 'LEDGER spent=', 'STEP ', 'PETS ')
+
+
+class Blocked(Exception):
+    """用例还没运行就停下。reason 不含路径、命令输出和请求里的原文。"""
+
+    def __init__(self, stage, reason):
+        super().__init__(reason)
+        self.receipt = {'status': 'blocked', 'executed': False, 'stage': stage, 'reason': reason}
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):  # 原消息会带出请求原文
+        raise Blocked('arguments', '参数不合法，见 --help')
 
 
 def sha256(path):
@@ -157,6 +170,9 @@ def judge(line, report, code):
             invalid.append(f'{test} 没有通过或失败结果')
     if report['skip']:
         invalid.append(f"{report['skip']} 个用例被跳过")
+    # 本线只运行这些用例。多出的组即使带着像样的证据，也说明目录与源码不符。
+    known = {(PACKAGE, test) for test in (spec['test'], *names.values())}
+    invalid += [f'不在固定目录里的用例 {package}.{test}'[:200] for package, test in report['ends'] if (package, test) not in known]
     for sub, test in names.items():
         group, missing = check_group(spec, sub, report['progress'].get((PACKAGE, test), []))
         group['result'] = report['ends'].get((PACKAGE, test))
@@ -184,7 +200,7 @@ def environment(out):
     for name in DATA:
         path = Path(os.environ.get(name) or '/nonexistent')
         if not path.is_dir():
-            sys.exit(f'缺少数据目录 {name}')
+            raise Blocked('data', f'缺少数据目录 {name}')
         env[name] = str(path.resolve())
     env.update(STONEAGE_TRAINING_CAREER='1', TMPDIR=str(out))
     return env
@@ -197,14 +213,17 @@ def commit_state(root, sha):
         return False
 
     def git(*args):
-        got = subprocess.run(('git', '-C', root, *args), capture_output=True, text=True)
-        if got.returncode:
-            sys.exit(f'git {args[0]} 失败，无法核对提交')
+        try:
+            got = subprocess.run(('git', '-C', root, *args), capture_output=True, text=True)
+        except OSError:
+            got = None
+        if got is None or got.returncode:
+            raise Blocked('commit', f'git {args[0]} 失败，无法核对提交')
         return got.stdout.strip()
     if Path(git('rev-parse', '--show-toplevel')).resolve() != root or git('rev-parse', 'HEAD') != sha:
-        sys.exit('工作树提交与 --sha 不符')
+        raise Blocked('commit', '工作树提交与 --sha 不符')
     if git('status', '--porcelain', '--untracked-files=all'):
-        sys.exit('工作树有未提交改动')
+        raise Blocked('commit', '工作树有未提交改动')
     return True
 
 
@@ -244,39 +263,55 @@ def run_line(line, binary, package_dir, out, env):
 
 def run(names, sha, out, slots, root=ROOT):
     if not re.fullmatch('[0-9a-f]{40}', sha):
-        sys.exit('需要完整提交 SHA')
+        raise Blocked('arguments', '需要完整提交 SHA')
     if not 1 <= slots <= 3:
-        sys.exit('须先由执行器持有共享测试锁，再用 --slots-held 填 1 至 3')
+        raise Blocked('arguments', '须先由执行器持有共享测试锁，再用 --slots-held 填 1 至 3')
     if len(set(names)) != len(names):
-        sys.exit('线名重复')
+        raise Blocked('arguments', '线名重复')
     verified = commit_state(root, sha)
-    server, out = Path(root) / 'server', Path(out).resolve()
+    server, asked, out = Path(root) / 'server', Path(out), Path(out).resolve()
     if out.is_relative_to(Path(root).resolve()):
-        sys.exit('输出目录不能放在工作树里')
+        raise Blocked('output', '输出目录不能放在工作树里')
     os.umask(0o077)
-    out.mkdir()
-    env = environment(out)
-    # 只编译一次，各线共用同一个程序。编译仍为 -p 1。
-    binary, began = out / 'world.test', time.monotonic()
-    with (out / 'build.txt').open('wb') as log:
-        build = subprocess.Popen(['go', 'test', '-p', '1', '-c', '-o', str(binary), './' + PACKAGE], cwd=server,
-                                 stdout=log, stderr=subprocess.STDOUT, env=env)
-        code, peak = reap(build)
-    summary = {'sha': sha, 'sha_verified': verified, 'build_exit': code, 'build_seconds': round(time.monotonic() - began),
-               'build_peak_mib': peak, 'slots_held': slots, 'lines': []}
-    if code == 0 and binary.is_file():
-        summary['program_sha256'] = sha256(binary)
-        with cf.ThreadPoolExecutor(min(slots, len(names))) as pool:
-            summary['lines'] = list(pool.map(lambda n: run_line(n, binary, server / PACKAGE, out, env), names))
-        binary.unlink()
-    states = {x['status'] for x in summary['lines']}
-    summary['status'] = 'invalid' if not states or 'invalid' in states else 'failed' if 'failed' in states else 'passed'
+    try:
+        if asked.is_symlink():
+            raise FileExistsError
+        out.mkdir()
+    except OSError:
+        raise Blocked('output', '输出目录须是新目录，且上级目录已存在、可写') from None
+    # 从这里起目录归本次运行所有，能写盘就写摘要。
+    summary = {'sha': sha, 'sha_verified': verified, 'slots_held': slots, 'executed': False, 'stage': 'build', 'lines': []}
+    try:
+        env = environment(out)
+        # 只编译一次，各线共用同一个程序。编译仍为 -p 1。
+        binary, began = out / 'world.test', time.monotonic()
+        with (out / 'build.txt').open('wb') as log:
+            try:
+                build = subprocess.Popen(['go', 'test', '-p', '1', '-c', '-o', str(binary), './' + PACKAGE], cwd=server,
+                                         stdout=log, stderr=subprocess.STDOUT, env=env)
+            except OSError:
+                raise Blocked('build', '无法启动 go') from None
+            code, peak = reap(build)
+        summary.update(build_exit=code, build_seconds=round(time.monotonic() - began), build_peak_mib=peak)
+        if code or not binary.is_file():
+            summary.update(status='invalid', reason='编译失败')
+        else:
+            summary.update(executed=True, stage='run', program_sha256=sha256(binary))
+            with cf.ThreadPoolExecutor(min(slots, len(names))) as pool:
+                summary['lines'] = list(pool.map(lambda n: run_line(n, binary, server / PACKAGE, out, env), names))
+            binary.unlink()
+            states = {x['status'] for x in summary['lines']}
+            summary['status'] = next((x for x in ('invalid', 'failed') if x in states), 'passed')
+    except Blocked as stop:
+        summary.update(stop.receipt)
+    except OSError as error:  # 例如磁盘写满或程序启动不了，executed 和 stage 保留已走到的位置
+        summary.update(status='invalid', reason=type(error).__name__)
     (out / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=1) + '\n')
     return summary
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def command():
+    p = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='mode', required=True)
     sub.add_parser('list')
     r = sub.add_parser('run')
@@ -296,12 +331,26 @@ def main():
         return {'passed': 0, 'failed': 1}.get(summary['status'], 2)
     # 摘要和判读用同一次读到的内容。
     digest = hashlib.sha256()
-    with open(a.log, 'rb') as f:
-        report = read_events(digest.update(raw) or raw for raw in f)
+    try:
+        with open(a.log, 'rb') as f:
+            report = read_events(digest.update(raw) or raw for raw in f)
+    except OSError:
+        raise Blocked('summarize', '日志读不出来') from None
     del report['ends'], report['progress']
     report['log_sha256'] = digest.hexdigest()
     print(json.dumps(report, ensure_ascii=False, indent=1))
     return 2 if report['invalid'] else 1 if report['failed'] else 0
+
+
+def main():
+    try:
+        return command()
+    except Blocked as stop:
+        receipt = stop.receipt
+    except OSError as error:  # 例如摘要写不进磁盘。走到哪一步不明，不能报 1。
+        receipt = {'status': 'invalid', 'executed': None, 'stage': 'unknown', 'reason': type(error).__name__}
+    print(json.dumps(receipt, ensure_ascii=False))
+    return 2
 
 
 if __name__ == '__main__':

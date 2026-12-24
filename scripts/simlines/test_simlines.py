@@ -121,10 +121,10 @@ class LinesTest(unittest.TestCase):
     def test_refuses_bad_requests(self):
         sha = self.commit(ROUTE_OK)
         for args in ((('route',), sha, 0), (('route',), sha, 4), (('route',), sha[:8], 1), (('route',), '0' * 40, 1), (('route', 'route'), sha, 1)):
-            with self.subTest(args=args), self.assertRaises(SystemExit):
+            with self.subTest(args=args), self.assertRaises(simlines.Blocked):
                 simlines.run(args[0], args[1], self.tmp / 'out', args[2], self.repo)
         (self.package / 'y.go').write_text('package world\n')
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(simlines.Blocked):
             simlines.run(('route',), sha, self.tmp / 'out', 1, self.repo)
         self.assertFalse((self.tmp / 'out').exists())
 
@@ -152,6 +152,118 @@ class LinesTest(unittest.TestCase):
                         _, invalid, status = verdict(line, events(line, {sub: text}))
                         self.assertEqual(status, 'invalid', invalid)
                         self.assertTrue(any(spec['test'] in x for x in invalid), invalid)
+
+    def test_groups_must_match_the_catalog_exactly(self):
+        # DEV-03 验收反例 1：origins 多出第 4 组仍判通过。
+        for line, spec in simlines.LINES.items():
+            log, package = events(line), simlines.PACKAGE
+            proof = GOOD[line].replace('%d', '9').splitlines(True)
+            for name, text in ((f"{spec['test']}/9", ['no start, ledger or endpoint evidence\n']), (f"{spec['test']}/9", proof),
+                               (f"{spec['test']}/{spec['subs'][0] or 0}#01", proof), ('TestOther', [])):
+                for end in ('pass', 'fail', 'skip'):
+                    more = [{'Action': 'run', 'Package': package, 'Test': name},
+                            *({'Action': 'output', 'Package': package, 'Test': name, 'Output': x} for x in text),
+                            {'Action': end, 'Package': package, 'Test': name}]
+                    with self.subTest(line=line, name=name, end=end):
+                        _, invalid, status = verdict(line, log[:-2] + more + log[-2:])
+                        self.assertEqual(status, 'invalid')
+                        self.assertIn(f'不在固定目录里的用例 {package}.{name}', invalid)
+            # 另一个包里的同名用例也不是本线的证据。
+            self.assertEqual(verdict(line, log + events(line, package='other'))[2], 'invalid')
+            for sub in spec['subs']:
+                name = f"{spec['test']}/{sub}" if sub else spec['test']
+                lost = [x for x in log if x.get('Test') != name]
+                twice = log[:-1] + [x for x in log if x.get('Test') == name] + log[-1:]
+                with self.subTest(line=line, sub=sub):
+                    self.assertEqual(verdict(line, lost)[2], 'invalid')
+                    self.assertEqual(verdict(line, twice)[2], 'invalid')
+
+    def test_summarize_accepts_any_test_name(self):
+        # 固定目录只管定向线，通用 full 日志照旧按包汇总。
+        extra = [{'Action': x, 'Package': 'A', 'Test': 'TestTrainingOrigins/4'} for x in ('run', 'pass')]
+        log = events('origins', package='A')
+        self.assertEqual(self.summarize(log[:-2] + extra + log[-2:])[0], 0)
+
+    def cli(self, *args, **env):
+        """从合成仓库里的副本走命令行，返回退出码和标准输出里的 JSON。"""
+        tool = self.repo / 'scripts/simlines/simlines.py'
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(simlines.__file__, tool)
+        got = subprocess.run((sys.executable, '-B', tool, *map(str, args)), capture_output=True, text=True, cwd=self.tmp,
+                             env={**os.environ, **env})
+        self.assertNotIn('Traceback', got.stderr)
+        return got.returncode, json.loads(got.stdout), got.stdout + got.stderr
+
+    def test_exit_codes_tell_blocked_from_failed(self):
+        fail = 'func TestAcceleratedTrainingRoute(t *testing.T) { t.Fatal("incomplete campaign") }\n'
+        for name, body, want in (('ok', ROUTE_OK, (0, 'passed')), ('bad', fail, (1, 'failed')),
+                                 ('none', 'func TestOther(t *testing.T) {}\n', (2, 'invalid'))):
+            with self.subTest(name=name):
+                (self.package / 'x_test.go').write_text(HEAD + body)
+                code, got, _ = self.cli('run', 'route', '--sha', 'a' * 40, '--out', self.tmp / name, '--slots-held', 1)
+                self.assertEqual((code, got['status'], got['executed'], got['stage']), (*want, True, 'run'))
+        (self.package / 'x_test.go').write_text('package world\nfunc broken( {}\n')
+        code, got, _ = self.cli('run', 'route', '--sha', 'a' * 40, '--out', self.tmp / 'broken', '--slots-held', 1)
+        self.assertEqual((code, got['status'], got['executed'], got['stage'], got['reason']), (2, 'invalid', False, 'build', '编译失败'))
+
+    def test_missing_data_is_blocked_and_leaves_a_summary(self):
+        # DEV-03 验收反例 2：缺数据时退出 1，像用例失败，也没有摘要。
+        (self.package / 'x_test.go').write_text(HEAD + ROUTE_OK)
+        for n, name in enumerate(simlines.DATA):
+            for m, value in enumerate(('', str(self.tmp / 'secret-place'), str(self.package / 'x_test.go'))):
+                with self.subTest(name=name, value=value):
+                    out = self.tmp / f'o{n}{m}'
+                    code, got, said = self.cli('run', 'route', '--sha', 'a' * 40, '--out', out, '--slots-held', 1, **{name: value})
+                    self.assertEqual((code, got['status'], got['executed'], got['stage']), (2, 'blocked', False, 'data'))
+                    self.assertEqual((got['reason'], got['lines']), (f'缺少数据目录 {name}', []))
+                    self.assertNotIn(str(self.tmp), said)
+                    self.assertEqual(json.loads((out / 'summary.json').read_text()), got)
+                    self.assertEqual([x.name for x in out.iterdir()], ['summary.json'])
+
+    def test_missing_go_is_blocked(self):
+        (self.package / 'x_test.go').write_text(HEAD + ROUTE_OK)
+        code, got, _ = self.cli('run', 'route', '--sha', 'a' * 40, '--out', self.tmp / 'o', '--slots-held', 1, PATH='/nonexistent')
+        self.assertEqual((code, got['status'], got['executed'], got['stage']), (2, 'blocked', False, 'build'))
+        self.assertEqual(json.loads((self.tmp / 'o/summary.json').read_text()), got)
+
+    def test_disk_error_is_not_a_test_failure(self):
+        # 编译成功后程序启动不了，或读写出错：不是用例失败，已走到的位置要留下。
+        sha = self.commit(ROUTE_OK)
+        with mock.patch.object(simlines, 'run_line', side_effect=OSError(28, 'secret-path')):
+            got = simlines.run(('route',), sha, self.tmp / 'o', 1, self.repo)
+        self.assertEqual((got['status'], got['executed'], got['stage'], got['reason']), ('invalid', True, 'run', 'OSError'))
+        self.assertEqual(json.loads((self.tmp / 'o/summary.json').read_text()), got)
+
+    def test_refusal_before_output_is_parsable_and_writes_nothing(self):
+        sha, taken = self.commit(ROUTE_OK), self.tmp / 'taken'
+        taken.mkdir()
+        (taken / 'summary.json').write_text('keep')
+        (self.tmp / 'file').write_text('keep')
+        (self.tmp / 'link').symlink_to(self.tmp / 'elsewhere')
+        ok = dict(line='route', sha=sha, out=self.tmp / 'o', slots=1)
+        cases = [(dict(line='secret-line'), 'arguments'), (dict(sha=sha[:8]), 'arguments'), (dict(sha=sha.upper()), 'arguments'),
+                 (dict(slots=0), 'arguments'), (dict(slots=4), 'arguments'), (dict(slots='secret-n'), 'arguments'), (dict(sha='0' * 40), 'commit'),
+                 (dict(out=self.repo / 'o'), 'output'), (dict(out=taken), 'output'), (dict(out=self.tmp / 'file'), 'output'),
+                 (dict(out=self.tmp / 'no/such'), 'output'), (dict(out=self.tmp / 'file/x'), 'output'), (dict(out=self.tmp / 'link'), 'output')]
+        (self.repo / '.git/info/exclude').write_text('scripts/\n')
+        before = sorted(map(str, self.tmp.iterdir()))
+        for change, stage in cases:
+            with self.subTest(change=change):
+                a = {**ok, **change}
+                code, got, said = self.cli('run', a['line'], '--sha', a['sha'], '--out', a['out'], '--slots-held', a['slots'])
+                self.assertEqual((code, got['status'], got['executed'], got['stage']), (2, 'blocked', False, stage))
+                self.assertTrue(got['reason'])
+                self.assertNotIn('secret', said)
+                self.assertNotIn(str(self.tmp), said)
+        for args in (('run', 'route', 'route', '--sha', sha, '--out', self.tmp / 'o', '--slots-held', 1), ('run',), (), ('summarize', self.tmp / 'gone'),
+                     ('summarize', self.tmp)):
+            with self.subTest(args=args):
+                code, got, said = self.cli(*args)
+                self.assertEqual((code, got['status'], got['executed']), (2, 'blocked', False))
+                self.assertNotIn(str(self.tmp), said)
+        self.assertEqual(sorted(map(str, self.tmp.iterdir())), before)
+        self.assertEqual([(taken / 'summary.json').read_text(), (self.tmp / 'file').read_text()], ['keep', 'keep'])
+        self.assertEqual([x.name for x in taken.iterdir()], ['summary.json'])
 
     def test_later_unfinished_progress_overrides_an_early_finish(self):
         text = GOOD['route'] + 'STEP s=960 lv=140 xp=1 state=blocked detail=\n'
@@ -306,7 +418,7 @@ func TestQ(t *testing.T) { t.Parallel(); t.Run("x", func(t *testing.T) { t.Skip(
         for verb in ('status', 'rev-parse'):
             with self.subTest(verb=verb):
                 shutil.rmtree(self.tmp / 'bin', ignore_errors=True)
-                with self.fake_tool('git', f'[ "$3" = {verb} ] && exit 128'), self.assertRaises(SystemExit) as stop:
+                with self.fake_tool('git', f'[ "$3" = {verb} ] && exit 128'), self.assertRaises(simlines.Blocked) as stop:
                     simlines.run(('route',), sha, self.tmp / 'out', 1, self.repo)
                 self.assertIn(verb, str(stop.exception))
         self.assertFalse((self.tmp / 'out').exists())

@@ -22,7 +22,10 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/simlines -v
 
 - 需要 `STONEAGE_TEST_DATA` 和 `STONEAGE_FISHING_AREA_TEST_DATA`，以及 PATH 里的 Go。
 - 只编译一次（`-p 1`），各线共用这个程序，各用自己的目录和内存数据库。
-- 退出码 0 通过，1 用例失败，2 证据不足。跳过、缺子用例、日志截断、日志转换失败都算证据不足。
+- 退出码 0 通过，1 用例失败，2 证据不足或未执行。跳过、缺子用例、日志截断、日志转换失败都算证据不足。
+- 定向线实际出现的用例须与上表目录完全一致，多一组、少一组、重复或混入别的用例都算证据不足，多出的组自带证据也不行。`summarize` 不套用这份目录。
+- `status` 为 `blocked` 表示运行前就停下：`stage` 是阶段（`arguments`、`commit`、`output`、`data`、`build`、`summarize`），`reason` 是原因，`executed` 为 `false`。编译失败是 `invalid`，`executed` 同样为 `false`。`executed` 为 `true` 只表示测试程序已编译好并开始运行。
+- 新输出目录建成后的结局都写进 `summary.json`，磁盘写不进去时除外。建成前被拒就不创建、不覆盖任何文件。两种情况标准输出都有一行 JSON，不含路径和请求原文。
 - 多组的线逐组核对：每个子用例都要有自己的开始输出、终点输出和虚拟秒数，不能互相顶替。
 - 人宠同练的终点取最后一对同一时刻的人物和宠物进度，三者都达标且任务仍在运行才算。
 - 跳过原因取 SKIP 前最后一条用例日志，`at` 是它的文件和行号；没有日志或中间夹了其他输出时写“未知”。用例若先写日志再 `SkipNow`，或在清理时又写日志，日志本身分不出来，请按 `at` 核对源码。
