@@ -64,7 +64,7 @@ class LedgerTests(unittest.TestCase):
         self.assert_blocked('unauthorized', self.obs.publish, PREVIEW)
         self.assertIsNone(self.pub.query(PREVIEW))
         result = self.pub.publish(PREVIEW)
-        self.assert_blocked('unauthorized', self.obs.query, PREVIEW) if False else None
+        self.assert_blocked('unauthorized', self.obs.publish, PREVIEW)
         self.assert_blocked('unauthorized', self.box.session(enabled=True).query, PREVIEW)
         self.assertEqual(self.obs.query(PREVIEW).receipt, result.receipt)
         self.assertEqual(self.effects(), [('7640', PREVIEW.batch)])
