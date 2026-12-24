@@ -1257,7 +1257,6 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .sa-assist .sa-assist-settings [data-stw-page=hunt] textarea { box-sizing:border-box; }
 .sa-assist .stw-room-line > input { min-width:0; }
 .sa-assist .stw-room-side legend label { display:flex; }
-.sa-assist .stw-room-log { background:#000; }
 @media (orientation:landscape) and (min-width:631px) {
   .sa-assist .sa-assist-settings:is([data-category=hunt],[data-category=watch],[data-category=team],[data-category=care],[data-category=profiles]) {
     height:auto; max-height:min(440px,var(--assist-dock-height),100dvh);
@@ -1516,7 +1515,6 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 @media (orientation:landscape) {
   .sa-assist-stage { --stw-scale:tan(atan2(var(--assist-game-width),800px)); }
   .sa-assist .sa-assist-settings[open]:not(.stw-recruit) {
-    --assist-dock-height:600px;
     --settings-width:690px;
     width:var(--settings-width);
     inset:var(--assist-top) calc(100vw - var(--assist-left) - var(--assist-dock-width)) auto auto;
@@ -1524,6 +1522,15 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
     max-height:600px; --stw-font:12px;
   }
   .sa-assist .sa-assist-settings[open][data-category=points] { --settings-width:494px; }
+  .sa-assist .stw-recruit[open] {
+    inset:var(--assist-top) calc(100vw - var(--assist-left) - var(--assist-dock-width)) auto auto;
+    width:275px; transform-origin:top right; transform:scale(var(--stw-scale)); max-height:600px;
+  }
+  /* showModal places these in the top layer, outside the parent transform. */
+  .sa-assist .sa-assist-settings dialog.stw-subwindow[open] {
+    inset:var(--assist-top) 0 auto;
+    max-height:560px; transform-origin:top center; transform:scale(var(--stw-scale));
+  }
   .sa-assist .sa-assist-settings[open].stw-info:not([data-tab="游戏知识库"],[data-tab="STW 原版"]) { height:270px; }
   .sa-assist .sa-assist-settings[open].stw-info:is([data-tab="成长率"],[data-tab="自动回信"],[data-tab="宠物邮件"],[data-tab="自动寄气"],[data-tab="战斗统计"]) { height:380px; }
   .sa-assist .sa-assist-settings[open].stw-info[data-tab="装备道具"] { height:330px; }

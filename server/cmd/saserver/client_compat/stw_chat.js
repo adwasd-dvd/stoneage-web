@@ -12,7 +12,7 @@ function stwSpeechNote(a, message) {
   const speech = stwSpeech(a);
   speech.status = message;
   speech.view?.sync();
-  if (a.chatShortcut) a.chatShortcut.textContent = speech.job ? "聊天专页 · 自动中" : "聊天";
+  if (a.chatShortcut) a.chatShortcut.textContent = speech.job ? "聊天 · 自动中" : "聊天";
   if (a.chatStop) a.chatStop.hidden = !speech.job;
   if (a.chatStopMini) a.chatStopMini.hidden = !speech.job;
 }
