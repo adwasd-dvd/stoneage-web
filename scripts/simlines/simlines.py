@@ -240,7 +240,8 @@ def environment(out):
         if not path.is_dir():
             raise Blocked('data', f'缺少数据目录 {name}')
         env[name] = str(path.resolve())
-    return {**env, 'STONEAGE_TRAINING_CAREER': '1', 'TMPDIR': str(out)}
+    env.update(STONEAGE_TRAINING_CAREER='1', TMPDIR=str(out))
+    return env
 
 
 def commit_state(root, sha):
