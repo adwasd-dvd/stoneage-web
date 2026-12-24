@@ -211,6 +211,9 @@ func (w *World) answerNpcWindow(charID, npcID, seq, button int, data string) {
 	win := p.window
 	p.window = nil
 	if win.npc == 0 {
+		if w.answerTrioVillageDialog(p, win, button) {
+			return
+		}
 		w.itemWindowReply(p, win, button, data)
 		return
 	}
