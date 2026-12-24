@@ -225,6 +225,62 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	if count, err := db.AngelHeroCompletions(t.Context(), store.AngelMissionActor{ID: hero.ID}); err != nil || count != 1 {
 		t.Fatalf("clearing an assignment removed its prior completion: %d, %v", count, err)
 	}
+	// Carry the actual Carf credit through logout, expiry and assignment
+	// cleanup. Supply only the unrelated prerequisites for the king.
+	king := transNPC(t, w)
+	starter := enemyPet(t, w, petEnemy(t, &game, 2).ID, 100, hero.ID)
+	starter.Trans = 2
+	w.Do(func() {
+		p := w.players[heroID]
+		p.gm = false
+		p.char.Level, p.char.Trans = 140, 5
+		for _, bank := range [][]int{transNeedEvents, transSixEvents} {
+			for _, flag := range bank {
+				p.setEventDone(flag)
+			}
+		}
+		if w.addPet(p, starter) < 0 {
+			t.Error("missing space for two-rebirth starter")
+		}
+		for range 15 {
+			w.addItem(p.inv, w.newItem(game.Items[transShard]))
+		}
+		w.placeOnFloor(p, king.floor, king.x+1, king.y, 2)
+	})
+	<-w.Leave(heroID, hc)
+	saved, err := db.GetCharacter(t.Context(), hero.AccountID, hero.ID)
+	if err != nil || saved.Trans != 5 || saved.Floor != king.floor {
+		t.Fatalf("before sixth rebirth: trans=%d floor=%d err=%v", saved.Trans, saved.Floor, err)
+	}
+	w.Enter(saved, hc)
+	w.Do(func() {
+		p := w.players[heroID]
+		n, err := w.angelHeroCompletions(p)
+		if err != nil || n != 1 || w.countItem(p, transShard) != 15 || w.Rules.CancelAngelTrans >= 1 {
+			t.Errorf("on re-entry: credits=%d fragments=%d waiver=%d err=%v", n, w.countItem(p, transShard), w.Rules.CancelAngelTrans, err)
+		}
+	})
+	hc.take()
+	w.Talk(heroID, king.id)
+	start := transWin(t, hc, "")
+	w.NpcWindowReply(heroID, king.id, start.Seq, BtnNext, "")
+	confirm := transWin(t, hc, "下定决心")
+	w.NpcWindowReply(heroID, king.id, confirm.Seq, BtnOK, "")
+	if win := transWin(t, hc, ""); win.Seq != seqTransEnd {
+		t.Fatalf("unexpected sixth-rebirth reply: %d", win.Seq)
+	}
+	w.Do(func() {
+		p := w.players[heroID]
+		if p.char.Trans != 6 || p.char.Level != 1 || w.countItem(p, transShard) != 0 || transFindPet(p, transSixPetOK) >= 0 {
+			t.Errorf("after sixth rebirth: trans=%d level=%d fragments=%d", p.char.Trans, p.char.Level, w.countItem(p, transShard))
+		}
+	})
+	<-w.Leave(heroID, hc)
+	final, err := db.GetCharacter(t.Context(), hero.AccountID, hero.ID)
+	if err != nil || final.Trans != 6 || final.Level != 1 {
+		t.Fatalf("sixth rebirth not saved: trans=%d level=%d err=%v", final.Trans, final.Level, err)
+	}
+
 }
 
 func cookAngelEarthDishes(t *testing.T, w *World, heroID int, client *fakeClient) {
