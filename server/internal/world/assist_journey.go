@@ -248,7 +248,7 @@ func (w *World) stepPlayerLearnedJoin(e *entity, task *playerAssistTask, start a
 	}
 	from := assistRoutePoint{e.floor, e.x, e.y}
 	next := assistRoutePoint{e.floor, e.x + MOVE[dir][0], e.y + MOVE[dir][1]}
-	w.stepPlayerLearnedMove(e, task, assistRouteMove{From: from, Through: next, To: next}, "步行接入居民路线", next != start)
+	w.stepPlayerLearnedMove(e, task, assistRouteMove{From: from, Through: next, To: next}, "步行接入居民路线", next != start, false)
 }
 
 func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.AssistScript {
@@ -380,7 +380,7 @@ func (w *World) stepPlayerLearnedTrace(e *entity, task *playerAssistTask, trace 
 			return
 		}
 	}
-	w.stepPlayerLearnedMove(e, task, move, detail, len(trace) > 1)
+	w.stepPlayerLearnedMove(e, task, move, detail, len(trace) > 1, !w.assistTimedExitAhead(trace))
 	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
 	if len(trace) > 1 && !portal && e.fight == nil && move.To == (assistRoutePoint{e.floor, e.x, e.y}) {
 		w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), func() {
@@ -393,7 +393,20 @@ func (w *World) stepPlayerLearnedTrace(e *entity, task *playerAssistTask, trace 
 	}
 }
 
-func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move assistRouteMove, detail string, transit bool) {
+// assistTimedExitAhead looks no further than the first warp of the trace.
+// What lies behind it is checked again after the map change.
+func (w *World) assistTimedExitAhead(trace []assistRouteMove) bool {
+	for _, move := range trace {
+		if _, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y); portal {
+			return w.assistTimedExit(move.Through.Floor, move.Through.X, move.Through.Y)
+		}
+	}
+	return false
+}
+
+// wait allows a short pause for a player on the next tile. It stays a path
+// problem, so script help is offered during the wait and after it times out.
+func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move assistRouteMove, detail string, transit, wait bool) {
 	dir, valid := w.assistMoveDirection(move)
 	if !valid {
 		w.pausePlayerAssistTask(e, "原生地图或入口已变更，请等待路线重新验证")
@@ -406,8 +419,8 @@ func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move as
 	}
 	if !portal && !w.aiWalkTile(e.floor, move.Through.X, move.Through.Y, transit, false) {
 		goal := aiWaypoint{x: move.Through.X, y: move.Through.Y}
-		if occupied, eligible := w.assistWalkOccupancy(e, goal); humanAssistWalk(e, task) && occupied && eligible {
-			w.pauseForAssistTile(e, goal)
+		if occupied, eligible := w.assistWalkOccupancy(e, goal); wait && humanAssistWalk(e, task) && occupied && eligible {
+			w.pauseForAssistTile(e, task, assistReasonPath, fmt.Sprintf("目标格 (%d,%d) 有人", goal.x, goal.y), goal, false)
 			return
 		}
 		w.pausePlayerAssist(e, assistPause{kind: assistReasonPath, reason: "前方暂时走不过去，障碍移开后可继续"})

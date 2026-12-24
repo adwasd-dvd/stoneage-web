@@ -47,9 +47,9 @@ func (c assistResumeCondition) describe() string {
 	}
 	if c.tile != nil {
 		if c.tile.detour {
-			return fmt.Sprintf("30 秒内通往 (%d,%d) 的路让开", c.tile.goal.x, c.tile.goal.y)
+			return fmt.Sprintf("%d 秒内通往 (%d,%d) 的路让开", c.tile.seconds, c.tile.goal.x, c.tile.goal.y)
 		}
-		return fmt.Sprintf("30 秒内目标格 (%d,%d) 腾空", c.tile.goal.x, c.tile.goal.y)
+		return fmt.Sprintf("%d 秒内目标格 (%d,%d) 腾空", c.tile.seconds, c.tile.goal.x, c.tile.goal.y)
 	}
 	if c.charHP > 0 {
 		parts = append(parts, fmt.Sprintf("人物体力 ≥ %d%%", c.charHP))
@@ -120,10 +120,14 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 				return false
 			}
 			wait.nextSearch = w.now().Add(time.Second)
-			return len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) > 0
+		} else if occupied, eligible := w.assistWalkOccupancy(e, wait.goal); !eligible || occupied {
+			return false
 		}
-		occupied, eligible := w.assistWalkOccupancy(e, wait.goal)
-		return eligible && !occupied && len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) > 0
+		if len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) == 0 {
+			return false
+		}
+		e.assist.releasedTile = wait
+		return true
 	}
 	if (c.free || c.bag > 0 || c.lineup != nil) && (e.busy() || e.isFollower() || e.window != nil || w.battleScreenOpen(e)) {
 		return false
@@ -171,8 +175,11 @@ type assistTileWait struct {
 	from       assistRoutePoint
 	goal       aiWaypoint
 	until      time.Time
+	seconds    int  // offered when this wait began, for the notice
 	detour     bool // players close every way to the goal, not only its tile
 	nextSearch time.Time
+	script     string // with step, the training step that is blocked
+	step       int
 }
 
 func (wait *assistTileWait) valid(w *World, e *entity) bool {
@@ -238,13 +245,33 @@ func (w *World) waitForAssistGoal(e *entity, task *playerAssistTask, route activ
 	if !approach.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, approach, 0)) == 0 {
 		return false
 	}
-	w.pauseForAssistTile(e, goal)
+	w.pauseForAssistTile(e, task, assistReasonOccupied, fmt.Sprintf("目标格 (%d,%d) 有人", goal.x, goal.y), goal, false)
 	return true
 }
 
-func (w *World) pauseForAssistTile(e *entity, goal aiWaypoint) {
-	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: w.now().Add(30 * time.Second)}
-	w.pausePlayerAssistUntil(e, assistReasonOccupied, fmt.Sprintf("目标格 (%d,%d) 有人，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
+// pauseForAssistTile waits up to 30 seconds for the way to clear. A walk
+// released before taking a step keeps its first deadline, so players who
+// step aside and back cannot hold the same step open forever.
+func (w *World) pauseForAssistTile(e *entity, task *playerAssistTask, kind assistTaskReason, blocked string, goal aiWaypoint, detour bool) {
+	now := w.now()
+	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: now.Add(30 * time.Second), detour: detour}
+	if detour {
+		wait.nextSearch = now.Add(time.Second)
+	}
+	if t := task.training; t != nil {
+		wait.script, wait.step = playerTrainingID(t.destination), t.step
+	}
+	last := e.assist.releasedTile
+	e.assist.releasedTile = nil
+	if last != nil && last.from == wait.from && last.script == wait.script && last.step == wait.step {
+		wait.until = last.until
+	}
+	if !now.Before(wait.until) {
+		w.pausePlayerAssistTaskFor(e, kind, blocked+"，等候已结束，请核对位置后手动继续")
+		return
+	}
+	wait.seconds = int((wait.until.Sub(now) + time.Second - 1) / time.Second)
+	w.pausePlayerAssistUntil(e, kind, fmt.Sprintf("%s，最多等待 %d 秒", blocked, wait.seconds), assistResumeCondition{tile: wait})
 }
 
 // waitForAssistPath waits when only players standing in the way close every
@@ -264,9 +291,7 @@ func (w *World) waitForAssistPath(e *entity, task *playerAssistTask, goal aiWayp
 	if len(w.findAIPathWithin(e, e.x, e.y, goal, 0, false, nil, open)) == 0 {
 		return false
 	}
-	now := w.now()
-	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: now.Add(30 * time.Second), detour: true, nextSearch: now.Add(time.Second)}
-	w.pausePlayerAssistUntil(e, assistReasonPath, fmt.Sprintf("通往 (%d,%d) 的路被其他人挡住，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
+	w.pauseForAssistTile(e, task, assistReasonPath, fmt.Sprintf("通往 (%d,%d) 的路被其他人挡住", goal.x, goal.y), goal, true)
 	return true
 }
 
