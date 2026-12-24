@@ -70,10 +70,18 @@ func TestSamugirStoneReentry(t *testing.T) {
 					}
 				case "autonomous":
 					start, repeats := w.residentPace.actions, 0
+					loadout, began := w.residentTrainingLoadout(e), *now
 					for end := now.Add(2 * time.Minute); now.Before(end); {
 						*now = now.Add(residentPulse)
-						floor := e.floor
+						floor, idle := e.floor, r.script == nil
+						visit := r.samugirVisit
 						w.stepAIActors(*now, true, true, false)
+						if idle && r.script != nil || floor != 500 && e.floor == 500 {
+							t.Logf("at=%s from=%d to=%d standalone=%t selected=%q recalled=%t deferred=%t held=%t improved=%t commitment=%q",
+								now.Sub(began), floor, e.floor, r.script != nil && r.script.entryID == residentHeroIslandEntryScript.ID,
+								residentSelectedBid(r.intent).Quest, visit != nil && visit.recalled, w.deferSamugirRescue(e),
+								w.samugirStoneBlock(e) != nil, w.residentTrainingLoadout(e).improvesOn(loadout), w.residentTripCommitment(e))
+						}
 						if floor != 500 && e.floor == 500 {
 							repeats++
 						}
