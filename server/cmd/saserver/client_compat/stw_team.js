@@ -445,7 +445,7 @@ export function stwTeamRows(page,a) {
 function stwInbox(root, a, current, tell) {
   const address = stwGroup(root,"人物名片");
   element("div","名字　　　　　等级　转生　DP",address);
-  const contacts = element("select","",address,{size:12,"aria-label":"人物名片","data-stw":"144-1013"});
+  const contacts = element("select","",address,{size:12,"aria-label":"选择人物名片","data-stw":"144-1013"});
   const right = element("div","",root,{class:"stw-inbox-right"});
   const box = stwGroup(right,"来信显示");
   const erase = element("button","删除此信",box.firstElementChild,{type:"button","data-stw":"144-1167"});

@@ -470,7 +470,7 @@ test("STW #144 reads only by selection and prepares a plain reply without copyin
     return true;
   };
   renderStwTeam(page,a,a.infoTab);
-  set("人物名片","0");
+  set("选择人物名片","0");
   assert.deepEqual(calls,[]);
   set("收到的信","0");
   click("回复此信");
