@@ -245,6 +245,9 @@ type World struct {
 	qsettable map[int]bool      // 资料里有办法设起来的事件（quest.go questSettable，算一次）
 	floorVers map[int]string    // 楼层资料的版本（floorVer，客户端拿它决定本机存的地图还能不能用）
 
+	// 最大地物尺寸，用于查询视野外起点覆盖的格子。
+	maxHitW, maxHitH int
+
 	// saves 是存档队列：由一个协程按顺序写库，保证同一角色的新存档不会被旧存档盖掉。
 	// enqueue 按 key 合并：同一个 key 还没写时只换掉要写的内容，不再排一笔（道具栏一秒动 40 次也只写一次），
 	// 队列里顶多每个在线角色各一笔，不会被刷爆而卡住世界协程
@@ -1150,7 +1153,7 @@ func (w *World) mapRegion(floor, x1, y1, x2, y2 int) *proto.MapData {
 	f := w.game.Floors[floor]
 	n := (x2 - x1) * (y2 - y1)
 	md := &proto.MapData{Floor: floor, X1: x1, Y1: y1, X2: x2, Y2: y2, Tiles: make([]int, n), Objs: make([]int, n)}
-	// walk：每格一个字符，'1' 可走、'0' 不可走、'2' 传送点。由服务端按 mapset 规则算好，客户端预判与服务端一致
+	// walk：每格一个字符，'1' 可走、'0' 不可走、'2' 传送点。客户端预判还要考虑多格地物
 	walk := make([]byte, n)
 	i := 0
 	for y := y1; y < y2; y++ {
@@ -1168,6 +1171,7 @@ func (w *World) mapRegion(floor, x1, y1, x2, y2 int) *proto.MapData {
 			i++
 		}
 	}
+	w.maskClientObjects(f, x1, y1, x2, y2, walk)
 	md.Walk = string(walk)
 	md.Ver = w.floorVer(floor)
 	return md
@@ -1180,7 +1184,7 @@ func (w *World) landingView(e *entity, floor, x, y int) *proto.LandingView {
 		return nil
 	}
 	f := w.game.Floors[floor]
-	if !f.In(x, y) {
+	if f == nil || !f.In(x, y) {
 		return nil
 	}
 	if last, ok := e.landingViews[floor]; ok && last == [2]int{x, y} {
