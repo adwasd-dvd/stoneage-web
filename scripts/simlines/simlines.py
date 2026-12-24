@@ -8,7 +8,7 @@
 本程序不取锁，也不证明锁。--slots-held 由已持有项目共享测试锁的执行器填写，
 同时运行的线数不超过它。退出码 0 通过，1 用例失败，2 证据不足或未执行，不得计为通过。
 """
-import argparse, concurrent.futures as cf, hashlib, json, os, re, signal, subprocess, sys, threading, time
+import argparse, concurrent.futures as cf, contextlib, hashlib, json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +37,13 @@ LINES = {
     'career': dict(test='TestPureTrainingCareer', subs=('',), minutes=360, rate=3, seed='2519,2520',
                    proof=(r'^START rate=3 lv=1 gold=100 ', FINISHED), about='正常 3 倍经验从 1 级到 140 级'),
 }
+# go test -json 与 go build -json 的全部动作和必需字段。换 Go 版本后出现新动作时按不合法处理，核对后再加。
+ACTIONS = {
+    'start': ('Package',), 'output': ('Package', 'Output'), 'pass': ('Package',), 'fail': ('Package',), 'skip': ('Package',),
+    **dict.fromkeys(('run', 'pause', 'cont', 'bench', 'attr', 'artifacts'), ('Package', 'Test')),
+    'build-output': ('ImportPath', 'Output'), 'build-fail': ('ImportPath',),
+}
+TEXT = ('Time', 'Action', 'Package', 'Test', 'Output', 'OutputType', 'FailedBuild', 'Key', 'Value', 'Path', 'ImportPath')
 PROGRESS = ('START ', 'PAIR ', 'EVENT autonomous ', 'LEDGER spent=', 'STEP ', 'PETS ')
 
 
@@ -58,33 +65,54 @@ def sha256(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError('重复的键')
+    return dict(pairs)
+
+
+def legal(event):
+    """核对动作、必需字段和类型。Go 不写 null、空的包名用例名，也不写孤立代理字符。"""
+    if not isinstance(event, dict) or not isinstance(event.get('Action'), str) or event['Action'] not in ACTIONS:
+        return False
+    if any(k in event and (not isinstance(event[k], str) or re.search('[\ud800-\udfff]', event[k])) for k in TEXT):
+        return False
+    if any(event.get(k) == '' for k in ('Package', 'Test')) or type(event.get('Elapsed', 0)) not in (int, float):
+        return False
+    alone = event['Action'] == 'start' or event['Action'].startswith('build-')
+    return all(k in event for k in ACTIONS[event['Action']]) and not (alone and 'Test' in event)
+
+
 def read_events(lines):
     """汇总 go test -json。每个包和用例都须有开始和终态，否则算证据不足。
 
     用例的任何事件都须落在它的开始和终态之间，包结束后不再接受该包的事件。
-    整包缺失从日志里看不出来，须由执行器核对任务终态和日志摘要。
+    不合法的事件只计数，不采信也不回显。整包缺失从日志里看不出来，须由执行器核对任务终态和日志摘要。
     """
     ends, packages, last_log, progress, partial, invalid = {}, {}, {}, {}, {}, []
-    noise = repeated = headless = late = stray = 0
+    noise = illegal = repeated = headless = late = stray = 0
+    broken = False
     for raw in lines:
         if not raw.strip():
             continue
         try:
-            event = json.loads(raw)
-            action = event['Action']
-        except (ValueError, KeyError, TypeError):
+            event = json.loads(raw, object_pairs_hook=unique)
+        except (ValueError, RecursionError):
             noise += 1
             continue
-        package, test = event.get('Package', ''), event.get('Test')
+        if not legal(event):
+            illegal += 1
+            continue
+        action = event['Action']
+        broken = broken or action == 'build-fail' or bool(event.get('FailedBuild'))
+        if action.startswith('build-'):
+            continue
+        package, test = event['Package'], event.get('Test')
         key = package if test is None else (package, test)
         table = packages if test is None else ends
         starting = action == ('start' if test is None else 'run')
         late += package in packages and packages[package] in ('pass', 'fail', 'skip') and not starting
-        if action == 'build-fail':
-            invalid.append('编译失败')
-        elif action == 'build-output':
-            pass
-        elif starting:
+        if starting:
             repeated += key in table
             # 重复运行时保留先前的失败。
             if table.get(key) != 'fail':
@@ -104,7 +132,7 @@ def read_events(lines):
             if action != 'output' or test is None:
                 continue
             # 一行可能分成几个事件。只留最后一条日志和进度行，长跑日志不整份进内存。
-            line = partial.pop(key, '') + event.get('Output', '')
+            line = partial.pop(key, '') + event['Output']
             if not line.endswith('\n'):
                 partial[key] = line
                 continue
@@ -120,7 +148,9 @@ def read_events(lines):
                 progress.setdefault(key, []).append(line + ' ')
     names = {k: [key for key, v in ends.items() if v == k] for k in ('pass', 'fail', 'skip', 'unfinished')}
     open_packages = [p for p, v in packages.items() if v in ('unfinished', 'headless')]
-    for count, why in ((noise, '行不是 JSON'), (len(open_packages), '个包没有完整的开始和结束'),
+    if broken:
+        invalid.append('编译失败')
+    for count, why in ((noise, '行不是 JSON'), (illegal, '个事件不合法'), (len(open_packages), '个包没有完整的开始和结束'),
                        (len(names['unfinished']), '个用例没有结束'), (headless, '个终态没有对应的开始'),
                        (repeated, '个包或用例重复'),
                        (late, '个事件在包结束之后'), (stray, '个用例事件不在开始和终态之间')):
@@ -189,6 +219,7 @@ def judge(line, report, code):
 
 def reap(proc):
     """等进程结束，返回退出码和峰值内存（MiB，Linux 的 ru_maxrss 单位为 KiB）。"""
+    # returncode 只在确实收回后才写，出错时据此判断进程是否还在。
     _, status, usage = os.wait4(proc.pid, 0)
     proc.returncode = os.waitstatus_to_exitcode(status)
     return proc.returncode, round(usage.ru_maxrss / 1024)
@@ -227,7 +258,8 @@ def commit_state(root, sha):
     return True
 
 
-def run_line(line, binary, package_dir, out, env):
+def run_line(line, binary, package_dir, out, env, receipt):
+    """跑一条线，边走边更新 receipt。executed 为 None 表示不知道进程是否启动过。"""
     spec, where = LINES[line], out / line
     where.mkdir()
     env = {**env, 'TMPDIR': str(where)}
@@ -236,29 +268,63 @@ def run_line(line, binary, package_dir, out, env):
     began = time.monotonic()
     log, plain, errors = where / 'test.json', where / 'output.txt', where / 'stderr.txt'
     with plain.open('wb') as raw:
-        test = subprocess.Popen(command, cwd=package_dir, stdout=raw, stderr=subprocess.STDOUT, env=env,
-                                start_new_session=True)
-        # Go 自带时限；多留两分钟，进程卡死时仍能收回锁。
-        watchdog = threading.Timer(spec['minutes'] * 60 + 120, lambda: os.killpg(test.pid, signal.SIGKILL))
-        watchdog.start()
+        receipt['executed'] = None
         try:
+            test = subprocess.Popen(command, cwd=package_dir, stdout=raw, stderr=subprocess.STDOUT, env=env,
+                                    start_new_session=True)
+        except OSError:  # 系统拒绝启动，用例没有运行
+            receipt['executed'] = False
+            raise
+        receipt.update(executed=True, stage='run', status='invalid')
+
+        def stop():
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(test.pid, signal.SIGKILL)
+        # Go 自带时限；多留两分钟，进程卡死时仍能收回锁。
+        watchdog = threading.Timer(spec['minutes'] * 60 + 120, stop)
+        try:
+            watchdog.start()
             code, peak = reap(test)
         finally:
             watchdog.cancel()
-    seconds = round(time.monotonic() - began)
+            if test.returncode is None:  # 没等到结果就出错，不能让它在锁外继续跑
+                stop()
+                test.wait()
+    receipt.update(stage='report', exit=code, seconds=round(time.monotonic() - began), peak_mib=peak)
     with plain.open('rb') as raw, log.open('wb') as events, errors.open('wb') as err:
         convert = subprocess.run(['go', 'tool', 'test2json', '-p', PACKAGE], stdin=raw, stdout=events, stderr=err, env=env)
-    with log.open() as f:
+    with log.open('rb') as f:
         report = read_events(f)
     if convert.returncode:
         report['invalid'].append(f'日志转换失败，退出码 {convert.returncode}')
     groups, invalid, status = judge(line, report, code)
     clocks = [g['virtual_seconds'] for g in groups]
-    return {'line': line, 'status': status, 'exit': code, 'pass': report['pass'], 'fail': report['fail'],
-            'skip': report['skip'], 'failed': report['failed'][:5], 'skipped': report['skipped'][:5], 'invalid': invalid[:8],
-            'exp_rate': spec['rate'], 'seed': spec['seed'], 'seconds': seconds, 'peak_mib': peak,
-            'virtual_seconds': None if None in clocks else sum(clocks), 'groups': groups,
-            'output_sha256': sha256(plain), 'log_sha256': sha256(log)}
+    receipt.update({'pass': report['pass'], 'fail': report['fail'],
+                    'skip': report['skip'], 'failed': report['failed'][:5], 'skipped': report['skipped'][:5], 'invalid': invalid[:8],
+                    'exp_rate': spec['rate'], 'seed': spec['seed'],
+                    'virtual_seconds': None if None in clocks else sum(clocks), 'groups': groups,
+                    'output_sha256': sha256(plain), 'log_sha256': sha256(log)})
+    receipt.update(stage='done', status=status)
+
+
+def attempt(receipt, *args):
+    """一条线出错只记在自己的回执里，不影响其他线。"""
+    try:
+        run_line(receipt['line'], *args, receipt)
+    except Exception as error:
+        receipt.update(status='blocked' if receipt['executed'] is False else 'invalid', reason=type(error).__name__)
+
+
+def settle(lines):
+    """由各线回执得出总状态。有一条没跑成，就不能算通过或只算用例失败。"""
+    ran, states = [x['executed'] for x in lines], {x['status'] for x in lines}
+    executed = True if True in ran else None if None in ran else False
+    if len(states) == 1:
+        status = states.pop()
+    else:
+        status = 'failed' if states == {'passed', 'failed'} else 'invalid'
+    got = {'executed': executed, 'stage': 'start' if executed is False else 'run', 'status': status}
+    return got if executed is not False else {**got, 'reason': lines[0].get('reason', '未执行')}
 
 
 def run(names, sha, out, slots, root=ROOT):
@@ -296,17 +362,25 @@ def run(names, sha, out, slots, root=ROOT):
         if code or not binary.is_file():
             summary.update(status='invalid', reason='编译失败')
         else:
-            summary.update(executed=True, stage='run', program_sha256=sha256(binary))
-            with cf.ThreadPoolExecutor(min(slots, len(names))) as pool:
-                summary['lines'] = list(pool.map(lambda n: run_line(n, binary, server / PACKAGE, out, env), names))
+            # 每条线先记为未执行，跑到哪一步就更新到哪一步。
+            lines = [{'line': n, 'status': 'blocked', 'executed': False, 'stage': 'start'} for n in names]
+            summary.update(stage='start', lines=lines)
+            summary['program_sha256'] = sha256(binary)
+            try:
+                with cf.ThreadPoolExecutor(min(slots, len(names))) as pool:
+                    list(pool.map(lambda x: attempt(x, binary, server / PACKAGE, out, env), lines))
+            finally:
+                summary.update(settle(lines))
             binary.unlink()
-            states = {x['status'] for x in summary['lines']}
-            summary['status'] = next((x for x in ('invalid', 'failed') if x in states), 'passed')
     except Blocked as stop:
         summary.update(stop.receipt)
-    except OSError as error:  # 例如磁盘写满或程序启动不了，executed 和 stage 保留已走到的位置
+    except Exception as error:  # 例如磁盘写满。executed、stage 和各线回执保留已走到的位置
         summary.update(status='invalid', reason=type(error).__name__)
-    (out / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=1) + '\n')
+    try:  # 先写临时文件，不留半份摘要
+        (out / 'summary.tmp').write_text(json.dumps(summary, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+        (out / 'summary.tmp').replace(out / 'summary.json')
+    except OSError as error:  # 标准输出仍交回已有结果
+        summary.update(status='invalid', reason=f'摘要写不进磁盘 {type(error).__name__}')
     return summary
 
 
@@ -347,11 +421,12 @@ def main():
         return command()
     except Blocked as stop:
         receipt = stop.receipt
-    except OSError as error:  # 例如摘要写不进磁盘。走到哪一步不明，不能报 1。
+    except Exception as error:  # 走到哪一步不明，不能报 1，也不带出原文
         receipt = {'status': 'invalid', 'executed': None, 'stage': 'unknown', 'reason': type(error).__name__}
     print(json.dumps(receipt, ensure_ascii=False))
     return 2
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
     sys.exit(main())

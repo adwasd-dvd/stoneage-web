@@ -1,5 +1,5 @@
 """用临时小模块检查测试线判读，不编译游戏，不碰共享锁。需要 PATH 里有 Go。"""
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -226,13 +226,108 @@ class LinesTest(unittest.TestCase):
         self.assertEqual((code, got['status'], got['executed'], got['stage']), (2, 'blocked', False, 'build'))
         self.assertEqual(json.loads((self.tmp / 'o/summary.json').read_text()), got)
 
-    def test_disk_error_is_not_a_test_failure(self):
-        # 编译成功后程序启动不了，或读写出错：不是用例失败，已走到的位置要留下。
+    def broken_popen(self, *errors):
+        """按命令里的字样让启动失败，其余照常。返回补丁和真正启动过的测试进程。"""
+        real, started = subprocess.Popen, []
+
+        def popen(command, *args, **kw):
+            said = ' '.join(map(str, command))
+            for mark, error in errors:
+                if mark in said:
+                    raise error
+            proc = real(command, *args, **kw)
+            if '-test.run' in said:
+                started.append(proc)
+            return proc
+        return mock.patch.object(simlines.subprocess, 'Popen', popen), started
+
+    def main(self, sha, *names, slots=1):
+        """在本进程里走命令行入口，核对标准输出与落盘一致。"""
+        out, said = Path(tempfile.mkdtemp(dir=self.tmp)) / 'o', io.StringIO()
+        argv = ['simlines.py', 'run', *names, '--sha', sha, '--out', str(out), '--slots-held', str(slots)]
+        run = simlines.run
+        with mock.patch.object(sys, 'argv', argv), mock.patch.object(simlines, 'run', lambda *a: run(*a, self.repo)), contextlib.redirect_stdout(said):
+            code = simlines.main()
+        got = json.loads(said.getvalue())
+        self.assertEqual(json.loads((out / 'summary.json').read_text()), got)
+        self.assertNotIn('secret', said.getvalue())
+        return code, got
+
+    def test_program_that_never_started_is_not_executed(self):
+        # PR #2707 第三次复审反例 1：编译成功，但测试进程一次也没启动。
         sha = self.commit(ROUTE_OK)
-        with mock.patch.object(simlines, 'run_line', side_effect=OSError(28, 'secret-path')):
+        for error, want in ((PermissionError(13, 'secret'), ('blocked', False, 'start')), (RuntimeError('secret'), ('invalid', None, 'run'))):
+            patch, started = self.broken_popen(('^TestAcceleratedTrainingRoute$', error))
+            with self.subTest(error=error), patch:
+                code, got = self.main(sha, 'route')
+                self.assertEqual((code, got['status'], got['executed'], got['stage'], started), (2, *want, []))
+                self.assertEqual([(x['line'], x['status'], x['executed'], x['reason']) for x in got['lines']],
+                                 [('route', want[0], want[1], type(error).__name__)])
+                self.assertEqual((got['build_exit'], len(got['program_sha256'])), (0, 64))
+
+    def test_one_line_failing_to_start_keeps_the_others(self):
+        # PR #2707 第三次复审反例 1：先跑完的线不能跟着丢。
+        fail = ORIGINS_OK.replace('t.Run(', 't.Error("lost"); t.Run(')
+        for body, kept in ((ORIGINS_OK, 'passed'), (fail, 'failed')):
+            sha = self.commit(ROUTE_OK + body)
+            for names, slots in ((('origins', 'route'), 1), (('route', 'origins'), 1), (('origins', 'route'), 2)):
+                patch, started = self.broken_popen(('^TestAcceleratedTrainingRoute$', PermissionError(13, 'secret')))
+                with self.subTest(kept=kept, names=names, slots=slots), patch:
+                    code, got = self.main(sha, *names, slots=slots)
+                    self.assertEqual((code, got['status'], got['executed'], len(started)), (2, 'invalid', True, 1))
+                    self.assertEqual([x['line'] for x in got['lines']], list(names))
+                    line = {x['line']: x for x in got['lines']}
+                    self.assertEqual((line['origins']['status'], line['origins']['executed'], line['origins']['virtual_seconds']), (kept, True, 305))
+                    self.assertEqual((line['route']['status'], line['route']['executed'], line['route']['stage']), ('blocked', False, 'start'))
+
+    def test_error_after_start_is_executed_and_leaves_no_process(self):
+        sha, wait4 = self.commit(ROUTE_OK.replace('fmt.Printf', 'time.Sleep(time.Minute); fmt.Printf')), os.wait4
+        patch, started = self.broken_popen()
+
+        def broken(pid, options):
+            if started and started[0].pid == pid and started[0].returncode is None:
+                raise OSError(5, 'secret')
+            return wait4(pid, options)
+        with patch, mock.patch.object(simlines.os, 'wait4', broken):
+            code, got = self.main(sha, 'route')
+        line = got['lines'][0]
+        self.assertEqual((code, got['status'], got['executed'], line['executed'], line['stage'], line['reason']), (2, 'invalid', True, True, 'run', 'OSError'))
+        self.assertEqual(started[0].returncode, -9)
+
+    def test_error_after_the_run_keeps_what_is_known(self):
+        sha = self.commit(ROUTE_OK)
+        patch, started = self.broken_popen(('test2json -p', OSError(28, 'secret')))
+        with patch:
+            code, got = self.main(sha, 'route')
+        line = got['lines'][0]
+        self.assertEqual((code, got['status'], got['executed'], line['stage'], line['exit'], len(started)), (2, 'invalid', True, 'report', 0, 1))
+        self.assertGreater(line['peak_mib'], 0)
+
+    def test_error_between_build_and_start_is_not_executed(self):
+        sha = self.commit(ROUTE_OK + ORIGINS_OK)
+        with mock.patch.object(simlines, 'sha256', side_effect=OSError(5, 'secret')):
+            code, got = self.main(sha, 'route', 'origins')
+        self.assertEqual((code, got['status'], got['executed'], got['stage']), (2, 'invalid', False, 'start'))
+        self.assertEqual([(x['line'], x['executed']) for x in got['lines']], [('route', False), ('origins', False)])
+
+    def test_line_never_reached_is_listed(self):
+        sha, submit = self.commit(ROUTE_OK + ORIGINS_OK), simlines.cf.ThreadPoolExecutor.submit
+
+        def limited(pool, fn, receipt):
+            if receipt['line'] == 'origins':
+                raise RuntimeError('secret')
+            return submit(pool, fn, receipt)
+        with mock.patch.object(simlines.cf.ThreadPoolExecutor, 'submit', limited):
+            code, got = self.main(sha, 'route', 'origins')
+        self.assertEqual((code, got['status'], got['executed'], got['reason']), (2, 'invalid', True, 'RuntimeError'))
+        self.assertEqual([(x['line'], x['status'], x['executed']) for x in got['lines']], [('route', 'passed', True), ('origins', 'blocked', False)])
+
+    def test_unwritable_summary_still_returns_results(self):
+        sha = self.commit(ROUTE_OK)
+        with mock.patch.object(simlines.Path, 'replace', side_effect=OSError(28, 'secret')):
             got = simlines.run(('route',), sha, self.tmp / 'o', 1, self.repo)
-        self.assertEqual((got['status'], got['executed'], got['stage'], got['reason']), ('invalid', True, 'run', 'OSError'))
-        self.assertEqual(json.loads((self.tmp / 'o/summary.json').read_text()), got)
+        self.assertEqual((got['status'], got['executed'], got['lines'][0]['status']), ('invalid', True, 'passed'))
+        self.assertFalse((self.tmp / 'o/summary.json').exists())
 
     def test_refusal_before_output_is_parsable_and_writes_nothing(self):
         sha, taken = self.commit(ROUTE_OK), self.tmp / 'taken'
@@ -304,6 +399,42 @@ class LinesTest(unittest.TestCase):
             # 整包缺失无法从日志本身发现，留给执行器核对。
             if n != len(events('origins')):
                 self.assertEqual(self.summarize(log[:n])[0], 2, n)
+
+    def test_only_legal_go_events_are_evidence(self):
+        # PR #2707 第三次复审反例 2：未知动作判通过，Output 为 null 时异常退出 1。
+        ok = self.real_log('func TestOK(t *testing.T) { t.Attr("k", "v"); t.Run("p", func(t *testing.T) { t.Parallel() }) }\n')
+        self.assertLessEqual({'start', 'run', 'attr', 'pause', 'cont', 'output', 'pass'}, {x['Action'] for x in ok})
+        bad = self.real_log('func TestOK(t *testing.T) { t.Error("lost") }\n')
+        broken = self.real_log('func TestOK(t *testing.T) { x }\n')
+        self.assertLessEqual({'build-output', 'build-fail'}, {x['Action'] for x in broken})
+        note = [{'ImportPath': 'x', 'Action': 'build-output', 'Output': 'note\n'}]
+        for log, want in ((ok, 0), (note + ok, 0), (bad, 1), (note + bad, 1), (broken, 2), (ok + broken, 2), (broken[-1:] + ok, 2)):
+            self.assertEqual(self.summarize(log)[0], want)
+        self.assertEqual(self.summarize(broken)[1]['invalid'][0], '编译失败')
+
+        at = next(n for n, x in enumerate(ok) if x['Action'] == 'run') + 1
+        test = {'Package': ok[at]['Package'], 'Test': 'TestOK'}
+        out = {**test, 'Action': 'output', 'Output': 'secret\n'}
+        cases = [{**test, 'Action': x, 'Output': 'secret'} for x in ('oops', 'Output', 'PASS', '', None, 1, True, [], {})]
+        cases += [{**out, 'Output': x} for x in (None, 1, True, [], {}, '\ud800secret')]
+        cases += [{**out, k: x} for k in ('Package', 'Test') for x in (None, 1, '', [], {}, '\ud800')]
+        cases += [{**out, k: x} for k in ('Time', 'OutputType', 'FailedBuild', 'Key', 'Value', 'Path', 'ImportPath') for x in (None, 1, [])]
+        cases += [{**out, 'Elapsed': x} for x in (None, 'secret', True, [])]
+        cases += [{k: v for k, v in out.items() if k != gone} for gone in ('Action', 'Package', 'Output')]
+        cases += [{'Package': test['Package'], 'Action': x} for x in ('run', 'pause', 'cont', 'bench', 'attr', 'artifacts')]
+        cases += [{**test, 'Action': 'start'}, {'Action': 'build-fail'}, {'Action': 'build-output', 'ImportPath': 'x'},
+                  {'Action': 'build-output', 'ImportPath': 'x', 'Output': None}, [], ['Action'], 'Action', 1, None]
+        for log, name in ((ok, 'ok'), (bad, 'bad')):
+            for event in cases:
+                with self.subTest(log=name, event=event):
+                    code, got = self.summarize(log[:at] + [event] + log[at:])
+                    self.assertEqual((code, got['invalid']), (2, ['1 个事件不合法']))
+                    self.assertNotIn('secret', json.dumps(got))
+        lines = [json.dumps(x) for x in ok]
+        for text in ('secret', '[' * 100000, '{"Action":"output","Action":"pass","Package":"secret"}', '{"Action":"output"', '\ufeff{}'):
+            with self.subTest(text=text[:40]):
+                got = simlines.read_events([*lines[:at], text, *lines[at:]])
+                self.assertEqual(got['invalid'], ['1 行不是 JSON'])
 
     def test_same_test_name_in_two_packages(self):
         a, b = events('route', package='A'), events('route', package='B')
