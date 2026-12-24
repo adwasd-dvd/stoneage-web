@@ -8,11 +8,18 @@ from test_preflight import add, external, facts, fixture, p, prepared, refs, swi
 OLD = p.VERSION.endswith('-3')  # Same assertions, only draft-3 wire limitations are adapted.
 
 
-def snapshot_facts(doc, when):
+def snapshot_facts(doc, when, *, fresh=False):
     result = facts(doc)
     result['lines'] = {line: dict(at=when - 1, humans=0) for line in result['expected_lines']}
     if doc['request']['target'] == '5150':
         result['preview']['status']['at'] = when
+        if fresh:
+            result['preview']['status']['ref'] += '-new'
+    if fresh:
+        for role in ('coordination', 'preparation_rechecked', 'latest_head', 'login_protection'):
+            result[role]['ref'] += '-new'
+        for key in ('inventory_ref', 'line_status_ref'):
+            result[key] += '-new'
     return result
 
 
@@ -21,7 +28,7 @@ def checked_then_unknown(target, when, *, order=False, checked_at=1080, unknown_
     doc['receipts'][0]['at'] = 1000
     doc['receipts'][0]['proof']['window']['closes_at'] = 1120
     add(doc, 'checked-not-switched', snapshot_facts(doc, checked_at), at=checked_at)
-    snapshot = dict(at=when, facts=snapshot_facts(doc, when))
+    snapshot = dict(at=when, facts=snapshot_facts(doc, when, fresh=True))
     if order and not OLD:
         snapshot['order_ref'] = 'independent-order'
     add(doc, 'outcome-unknown', dict(incident_ref='lost-contact', admission=snapshot), at=unknown_at)

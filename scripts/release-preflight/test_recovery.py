@@ -11,7 +11,7 @@ def unknown(doc, admission=None):
     proof = dict(incident_ref='timeout')
     if not OLD:
         proof['admission'] = (dict(admission, order_ref='frozen-order')
-                              if admission is not None and p.VERSION.endswith('-4') else admission)
+                              if admission is not None and not p.VERSION.endswith('-3') else admission)
     add(doc, 'outcome-unknown', proof)
 
 
@@ -56,8 +56,7 @@ class RecoveryTest(unittest.TestCase):
         for target in p.TARGETS:
             for field, old_ref in [('batch_ledger', 'timeout'), ('process', 'switch-record'),
                                    ('health', 'source-qa'), ('external', 'source-backup-readback'),
-                                   ('save_progress', 'source-rollback-ready'),
-                                   ('publisher', 'timeout'), ('pm', 'switch-record')]:
+                                   ('save_progress', 'source-rollback-ready'), ('publisher', 'timeout'), ('pm', 'switch-record')]:
                 with self.subTest(target=target, field=field):
                     doc = switched(target)
                     unknown(doc)
