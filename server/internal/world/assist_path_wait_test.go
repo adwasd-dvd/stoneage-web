@@ -108,3 +108,79 @@ func TestAssistLearnedMoveWaitsForPlayer(t *testing.T) {
 		})
 	}
 }
+
+// A timed exit keeps its own opening-hours handling. Players moving aside
+// must not restart the walk, whether the exit was shut from the start or shut
+// while they stood in the way.
+func TestAssistTimedExitIsNotAwaited(t *testing.T) {
+	const night, dusk, lastNight, morning = 2100, 1200, 3690, 3700 // seconds after saEra
+	for _, tc := range []struct {
+		name, period  string
+		start, clears int64
+		checkpoint    bool
+		waits         bool
+	}{
+		{"closed", "N", dusk, dusk + 5, false, false},
+		{"closing", "N", lastNight, morning, false, false},
+		{"open", "N", night, night + 5, false, false},
+		{"closed beyond checkpoint", "N", dusk, dusk + 5, true, false},
+		{"untimed", "", dusk, dusk + 5, false, true},
+		{"untimed beyond checkpoint", "", dusk, dusk + 5, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, e, _, now := assistWalkFixture(1)
+			*now = time.Unix(saEra+tc.start, 0)
+			exit := data.Warp{ToFloor: 2, ToX: 1, Period: tc.period}
+			w.game.Warps = map[int]map[[2]int]data.Warp{1: {{13, 0}: exit}}
+			if tc.name == "closing" {
+				if w.warpClosedReason(exit) != "" {
+					t.Fatal("exit should start open")
+				}
+			}
+			route := activities.Route{Floor: 1, At: activities.Point{13, 0}, Action: activities.RouteWarp, To: 2}
+			if tc.checkpoint {
+				route.Checkpoints, route.ExactCheckpoints = []activities.Point{{9, 0}}, true
+			}
+			goal := aiWaypoint{x: 13, exitFloor: 2}
+			task := &playerAssistTask{state: "running", training: &playerAssistTraining{}}
+			e.assistTask = task
+			block := &entity{id: 2, kind: "player", floor: 1, x: 5}
+			w.addToFloor(block)
+			warped := 0
+			walk := func() { w.walkPlayerAssistRouteStep(e, task, route, goal, func() { warped++ }) }
+			walk()
+			if task.state != "paused" || task.reason != assistReasonPath || e.x != 1 {
+				t.Fatalf("not paused in place: %+v at %d", task.result(), e.x)
+			}
+			if task.resume.auto() != tc.waits {
+				t.Errorf("auto resume = %v, want %v", task.resume.auto(), tc.waits)
+			}
+			w.removeFromFloor(block)
+			*now = time.Unix(saEra+tc.clears, 0)
+			if tc.name == "closing" && w.warpClosedReason(exit) == "" {
+				t.Fatal("exit should have closed")
+			}
+			w.advanceAssistTask(e, task)
+			if got := task.state == "running"; got != tc.waits {
+				t.Fatalf("running = %v, want %v: %+v", got, tc.waits, task.result())
+			}
+			if !tc.waits {
+				if e.floor != 1 || e.x != 1 || warped != 0 {
+					t.Fatalf("moved to %d:%d, warps %d", e.floor, e.x, warped)
+				}
+				return
+			}
+			for range 30 {
+				if e.floor != 1 || task.state != "running" {
+					break
+				}
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				walk()
+			}
+			if e.floor != 2 || warped != 1 {
+				t.Fatalf("did not reach the exit: %+v at %d:%d, warps %d", task.result(), e.floor, e.x, warped)
+			}
+		})
+	}
+}

@@ -183,7 +183,7 @@ func (wait *assistTileWait) valid(w *World, e *entity) bool {
 // automatic resume still executes the original step, including its warp.
 func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligible bool) {
 	wp, portal := w.game.WarpAt(e.floor, goal.x, goal.y)
-	if !w.game.Tiles.Walkable(w.game.Floors[e.floor], goal.x, goal.y) || portal != (goal.exitFloor > 0) || portal && (wp.Free != "" || wp.ToFloor != goal.exitFloor || wp.Period == "M" || wp.Period == "A" || wp.Period == "N") || w.blockedByGround(e.floor, goal.x, goal.y) {
+	if !w.game.Tiles.Walkable(w.game.Floors[e.floor], goal.x, goal.y) || portal != (goal.exitFloor > 0) || portal && (wp.Free != "" || wp.ToFloor != goal.exitFloor || w.assistTimedExit(e.floor, goal.x, goal.y)) || w.blockedByGround(e.floor, goal.x, goal.y) {
 		return false, false
 	}
 
@@ -199,10 +199,23 @@ func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligi
 	return occupied, true
 }
 
+// assistTimedExit reports a warp that only opens for part of the game day.
+func (w *World) assistTimedExit(floor, x, y int) bool {
+	wp, ok := w.game.WarpAt(floor, x, y)
+	return ok && (wp.Period == "M" || wp.Period == "A" || wp.Period == "N")
+}
+
 // waitForAssistTile reports whether it paused the walk. A walk that still has
-// a path only checks the goal tile.
+// a path only checks the goal tile. A route to a timed exit does not wait for
+// players to clear the way, since the exit may be or become shut meanwhile.
 func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
-	return w.waitForAssistGoal(e, task, route, goal) || len(task.path) == 0 && w.waitForAssistPath(e, task, goal)
+	if w.waitForAssistGoal(e, task, route, goal) {
+		return true
+	}
+	if len(task.path) > 0 || w.assistTimedExit(e.floor, goal.x, goal.y) || w.assistTimedExit(route.Floor, route.At[0], route.At[1]) {
+		return false
+	}
+	return w.waitForAssistPath(e, task, goal)
 }
 
 func (w *World) waitForAssistGoal(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
