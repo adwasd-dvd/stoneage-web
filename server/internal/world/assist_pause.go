@@ -46,6 +46,9 @@ func (c assistResumeCondition) describe() string {
 		return "挑战结束后重新检查当前步骤"
 	}
 	if c.tile != nil {
+		if c.tile.detour {
+			return fmt.Sprintf("30 秒内通往 (%d,%d) 的路让开", c.tile.goal.x, c.tile.goal.y)
+		}
 		return fmt.Sprintf("30 秒内目标格 (%d,%d) 腾空", c.tile.goal.x, c.tile.goal.y)
 	}
 	if c.charHP > 0 {
@@ -111,6 +114,14 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 		if !wait.valid(w, e) || e.busy() || e.window != nil || e.fight != nil {
 			return false
 		}
+		if wait.detour {
+			// Every search covers the whole blocked area, so look once a second.
+			if w.now().Before(wait.nextSearch) {
+				return false
+			}
+			wait.nextSearch = w.now().Add(time.Second)
+			return len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) > 0
+		}
 		occupied, eligible := w.assistWalkOccupancy(e, wait.goal)
 		return eligible && !occupied && len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) > 0
 	}
@@ -157,9 +168,11 @@ func (e *entity) assistPauseState() (assistPause, bool) {
 // Waiting never consumes a route step. A manual pause, movement, or timeout
 // hands control back instead of starting a fresh walk from a different tile.
 type assistTileWait struct {
-	from  assistRoutePoint
-	goal  aiWaypoint
-	until time.Time
+	from       assistRoutePoint
+	goal       aiWaypoint
+	until      time.Time
+	detour     bool // players close every way to the goal, not only its tile
+	nextSearch time.Time
 }
 
 func (wait *assistTileWait) valid(w *World, e *entity) bool {
@@ -186,7 +199,13 @@ func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligi
 	return occupied, true
 }
 
+// waitForAssistTile reports whether it paused the walk. A walk that still has
+// a path only checks the goal tile.
 func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
+	return w.waitForAssistGoal(e, task, route, goal) || len(task.path) == 0 && w.waitForAssistPath(e, task, goal)
+}
+
+func (w *World) waitForAssistGoal(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
 	if !humanAssistWalk(e, task) || task.training == nil || goal.radius != 0 || goal.counter || goal.office || goal.reached(e.x, e.y) {
 		return false
 	}
@@ -206,8 +225,35 @@ func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activ
 	if !approach.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, approach, 0)) == 0 {
 		return false
 	}
+	w.pauseForAssistTile(e, goal)
+	return true
+}
+
+func (w *World) pauseForAssistTile(e *entity, goal aiWaypoint) {
 	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: w.now().Add(30 * time.Second)}
 	w.pausePlayerAssistUntil(e, assistReasonOccupied, fmt.Sprintf("目标格 (%d,%d) 有人，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
+}
+
+// waitForAssistPath waits when only players standing in the way close every
+// path to the goal. Terrain, ground objects and NPCs do not move aside, so
+// those still hand control back at once.
+func (w *World) waitForAssistPath(e *entity, task *playerAssistTask, goal aiWaypoint) bool {
+	if !humanAssistWalk(e, task) || task.training == nil || goal.reached(e.x, e.y) {
+		return false
+	}
+	fixed := map[[2]int]bool{}
+	for _, o := range w.floors[e.floor] {
+		if o != e && o.kind != "player" && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() && (!o.passableVillager() || goal.reached(o.x, o.y)) {
+			fixed[[2]int{o.x, o.y}] = true
+		}
+	}
+	open := func(x, y int) bool { return !fixed[[2]int{x, y}] && !w.blockedByGround(e.floor, x, y) }
+	if len(w.findAIPathWithin(e, e.x, e.y, goal, 0, false, nil, open)) == 0 {
+		return false
+	}
+	now := w.now()
+	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: now.Add(30 * time.Second), detour: true, nextSearch: now.Add(time.Second)}
+	w.pausePlayerAssistUntil(e, assistReasonPath, fmt.Sprintf("通往 (%d,%d) 的路被其他人挡住，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
 	return true
 }
 

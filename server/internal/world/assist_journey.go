@@ -405,6 +405,11 @@ func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move as
 		return
 	}
 	if !portal && !w.aiWalkTile(e.floor, move.Through.X, move.Through.Y, transit, false) {
+		goal := aiWaypoint{x: move.Through.X, y: move.Through.Y}
+		if occupied, eligible := w.assistWalkOccupancy(e, goal); humanAssistWalk(e, task) && occupied && eligible {
+			w.pauseForAssistTile(e, goal)
+			return
+		}
 		w.pausePlayerAssist(e, assistPause{kind: assistReasonPath, reason: "前方暂时走不过去，障碍移开后可继续"})
 		return
 	}
