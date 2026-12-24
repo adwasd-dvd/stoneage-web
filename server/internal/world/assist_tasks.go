@@ -1247,7 +1247,7 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 		}
 		w.pauseAssistGoal(task)
 		w.noteAssistHelpPause(e, task)
-		if t := task.training; !isResident(e) && t != nil && t.destination.campaign && t.session.losses > 0 {
+		if t := task.training; t != nil && t.destination.campaign && t.session.losses > 0 {
 			reason += " · " + w.trainingReport(e, t)
 		}
 		task.sendStatus(e, "paused", reason, false)
