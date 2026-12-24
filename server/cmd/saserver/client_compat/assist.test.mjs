@@ -6996,11 +6996,11 @@ test("140/194: last bag slot, self exclusion and stale party or pet targets", t 
   const stale = find("队友2·乙");
   data.party[1].id = 3;
   stale.onclick();
-  row.onclick();
+  row.oncontextmenu({preventDefault(){}});
   pet.feedGuard = "pet-2";
   find("给1·小蓝").onclick();
   assert.deepEqual(sent,[]);
-  row.onclick();
+  row.oncontextmenu({preventDefault(){}});
   const use = find("队友2·乙");
   use.onclick();
   use.onclick();
@@ -7011,8 +7011,10 @@ test("140/194: last bag slot, self exclusion and stale party or pet targets", t 
 test("140/194: double click targets self, right click still offers pet targets", t => {
   const {find,sent} = stwProfileFixture(t,"装备道具");
   const row = find("[45] 药");
-  row.onclick();
-  row.onclick();
+  row.onclick({detail:1,pointerType:"mouse"});
+  row.onclick({detail:2,pointerType:"mouse"});
+  assert.equal(find("自己使用"),undefined);
+  assert.deepEqual(sent,[]);
   row.ondblclick();
   assert.deepEqual(sent,[[53,0,"dose"]]);
   row.oncontextmenu({preventDefault(){}});
@@ -7033,25 +7035,57 @@ test("140/194: recheck the stack after confirmation and before explicit self use
   const {a,data,item,sent,find} = stwProfileFixture(t,"装备道具");
   a.dropItems = (...args) => sent.push(args);
   const row = find("[45] 药");
-  row.onclick();
+  row.oncontextmenu({preventDefault(){}});
   globalThis.confirm = () => { item.guard = "replacement"; return true; };
   find("丢弃").onclick();
-  row.onclick();
+  row.oncontextmenu({preventDefault(){}});
   find("自己使用").onclick();
   assert.deepEqual(sent,[]);
   a.info.sync(data);
   const fresh = find("[45] 药");
-  fresh.onclick();
+  fresh.oncontextmenu({preventDefault(){}});
   data.battle = {};
   find("自己使用").onclick();
   assert.deepEqual(sent,[]);
   data.battle = null;
-  fresh.onclick();
+  fresh.oncontextmenu({preventDefault(){}});
   const previous = find("自己使用");
   fresh.ondblclick();
   assert.deepEqual(sent,[[53,0,"replacement"]]);
   previous.onclick();
   assert.deepEqual(sent,[[53,0,"replacement"]]);
+});
+
+test("140: tap is inert, long press chooses a target without spending", t => {
+  const {find,sent} = stwProfileFixture(t,"装备道具");
+  const row = find("[45] 药");
+  let fire;
+  t.mock.method(globalThis,"setTimeout",(fn,ms) => {
+    assert.equal(ms,500);
+    fire = fn;
+    return 1;
+  });
+  t.mock.method(globalThis,"clearTimeout",() => { fire = undefined; });
+  row.onpointerdown({pointerType:"touch"});
+  row.onpointerup();
+  row.onclick({detail:1,pointerType:"touch"});
+  assert.equal(fire,undefined);
+  assert.equal(find("给1·小蓝"),undefined);
+  row.onpointerdown({pointerType:"touch"});
+  row.onpointercancel();
+  assert.equal(fire,undefined);
+  row.onpointerdown({pointerType:"touch"});
+  fire();
+  row.onpointerup();
+  assert.ok(find("给1·小蓝"));
+  assert.deepEqual(sent,[]);
+});
+
+test("140: keyboard activation opens choices without using a dose", t => {
+  const {find,sent} = stwProfileFixture(t,"装备道具");
+  find("[45] 药").onclick({detail:0});
+  assert.ok(find("给1·小蓝"));
+  assert.deepEqual(sent,[]);
 });
 
 test("139/195: pet menu respects standby, identity, skill display and guarded battle request", t => {

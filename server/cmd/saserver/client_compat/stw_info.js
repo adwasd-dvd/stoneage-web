@@ -284,7 +284,7 @@ function stwCardTools(a, body, tab) {
     const p = pets?.pets?.find(x => (x.slot ?? 0) === slot);
     return p && {...p,slot};
   };
-  function press(b, show) {
+  function press(b, show, contextOnly = false) {
     const open = () => {
       if (b.getBoundingClientRect) {
         const r = b.getBoundingClientRect(), w = body.getBoundingClientRect();
@@ -292,8 +292,12 @@ function stwCardTools(a, body, tab) {
       }
       show();
     };
-    b.onclick = () => { if (current() && body.contains(b)) open(); };
-    // A plain tap, keyboard activation or context menu only shows choices.
+    // STW #140 leaves ordinary clicks alone, including both clicks
+    // before a double-click. Keyboard activation still offers the menu.
+    b.onclick = e => {
+      if (contextOnly && (e?.detail !== 0 || e.pointerType)) return;
+      if (current() && body.contains(b)) open();
+    };
     b.oncontextmenu = e => { e.preventDefault(); if (current() && body.contains(b)) open(); };
     let timer;
     b.onpointerdown = e => {
@@ -355,8 +359,8 @@ function stwCardTools(a, body, tab) {
       dismiss();
     };
     const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + (it.name || it.magic || "未知道具") +
-      (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,it.necklaceId ? "请选择宠物" : slot<9 ? "双击卸下" : "双击自己使用，点按或右键查看操作"),"data-stw-slot":slot});
-    press(b,open);
+      (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,it.necklaceId ? "请选择宠物" : slot<9 ? "双击卸下" : "双击自己使用，右键或长按查看操作"),"data-stw-slot":slot});
+    press(b,open,true);
     b.ondblclick = () => {
       // #140 double-click targets self. Necklaces require a specific pet.
       if (kind && !it.necklaceId && body.contains(b)) perform();
@@ -766,7 +770,7 @@ function stwInfoWindow(a,library,initial) {
           ["战斗提示","战斗提示显示本机本回合选择。命中、伤害和治疗请看战况，最近 20 场结算在战斗统计。"],
           ["任务设置","选择现成任务或带路，检查前置条件和费用后再启动。"],
           ["地图与说话","前往使用正常步行。点击短语加入草稿，回车填入游戏聊天栏，附近发送直接发送。自动说话在聊天页开启。"],
-          ["道具与宠物","双击卸装或自己使用，点按或右键可选其他操作。背包 45 格，成长率页可对比四维。"],
+          ["道具与宠物","双击卸装或自己使用，右键或长按可选其他操作。背包 45 格，成长率页可对比四维。"],
           ["邮件","名片来信与游戏共用收件箱。邮寄宠物和自动送气在战斗设置，授权仅本次登录有效。"],
           ["合成与料理","副控选择有相应技能的宠物和至少两格材料，背包留一空格。失败也会消耗材料。"],
           ["情报显示","原版资料按原目录阅读，数值以本服为准。取消只读可新增本机笔记，不会修改原文。"],
