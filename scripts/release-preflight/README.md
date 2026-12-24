@@ -1,44 +1,30 @@
-# #2705 受限发布离线契约（草案，未接入）
+# #2705 受限发布离线契约（draft-3，未接入）
 
-只校验脱敏记录的结构与事实间一致性。不读取外部证据、不签发授权、不执行切换或回退，不接入 #2701、宿主、真实锁、服务或定时。以下都是合成数据；引用仅是有界的不透明编号，非路径、签名或可执行内容。
+校验脱敏记录，不读取外部证据、不签发授权、不执行切换或回退。不接入 #2701、宿主、真实锁、服务或定时。以下仅合成数据，引用是有界的不透明编号，不是路径、签名、凭据或可执行内容。
 
 ```sh
-printf '%s\n' '{"version":"release-preflight-draft-2","request":{"target":"7640","batch":"synthetic-1","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifact_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"receipts":[]}' | python3 -B scripts/release-preflight/preflight.py
+printf '%s\n' '{"version":"release-preflight-draft-3","request":{"target":"7640","batch":"synthetic-1","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifact_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"receipts":[]}' | python3 -B scripts/release-preflight/preflight.py
 python3 -B -m unittest discover -s scripts/release-preflight -v
 ```
 
-stdin 至多 16 KiB、一个严格 UTF-8 JSON；不接受参数、重复字段、任意字段或命令。不回显原文。唯一请求仍为 `target`（`7640`/`5150`）、`batch`、完整 `sha`、`artifact_sha256`；执行入口不得让提交人写证据。离线封装固定 `version`、`request`、`receipts`；每条回执固定 `request`（同四元组）、`stage`、`at`（UTC Unix 秒，非递减）、`proof`。旧 draft-1 回执不能当作 draft-2 证据。精确键与接线样例见 `preflight.py`、`test_preflight.py`。
+stdin 至多 16 KiB、一个严格 UTF-8 JSON；不接受参数、重复键、任意字段或命令。不回显输入。唯一请求四字段仍为 `target`（`7640`/`5150`）、`batch`、完整 `sha`、`artifact_sha256`。执行入口不得让请求人提供证据。封装固定 `version`、`request`、`receipts`（最多 16 条）；每条回执固定 `request`（同四元组）、`stage`、`at`（UTC Unix 秒，非递减）、`proof`。旧草案回执不得冒充 draft-3。精确字段见 Python 构造样例及 [字段和 QA 映射](MAPPING.md)。
 
-## 输出和事实
+## 状态与证据
 
-- `exit 2 / invalid` 是结构错误或声明与事实矛盾，不是业务拒绝；`exit 0 / consistent` 仅指结构与事实相符。输出永远 `release_authorized: false`。`reason` 只在有证据一致的 `rejected` 填写，`recorded_switch_count` 仅统计所交记录，未明且未见切换证据为 `null`，不是 0；不能证明真实切换次数。`frozen_targets` 是记录应冻结的两服，不是实际冻结动作。
-- `prepared` 仅验准备记录，与在线人数无关。准备证据引用含同头独审、QA、目标全测/跳过项、隔离制品、配置数据兼容、备份回读和回退包；校验测试统计有执行且零失败，冻结预期配置及上个可回退程序/制品/配置，不推断可信性或套件完整性。
-- `checked-not-switched` 是已核对相符但未切换；`switch-pending-verification` 是声称已切换且仍待核验，须额外有切换记录引用。二者均在各自回执时刻重新检查，前一次合格不继承。每条预期线路必须精确匹配且采样年龄在 **0–10 秒（含边界）**、人数为整数零；缺线、多线、未知、重复或未来均不得进入后一阶段。正式另对独立的 `preview_manifest` 与 `preview` 四元组及独立运行、健康、外部和体验检查；试玩制品可以不同于正式制品，但必须符合该批冻结的试玩制品。不得从正式请求反填试玩证据。每服独立核 `manifest` 全四元组和 `latest_head`；主线前进时停止旧批后续切换，不自动换头或回退已健康试玩。
-- `rejected` 同时要求 `facts`、`no_switch_ref` 与 `reason`。可空的事实字段显式用 `null`；检查按确定顺序：授权或风险明确拒绝 `unauthorized`、冲突或跨服冻结 `attempt-conflict`、主线/清单提交错 `wrong-head`、清单其他元组错 `manifest-mismatch`、线路/登录保护不安全 `line-unsafe`、试玩未证 `preview-unverified`、其他缺证 `missing-evidence`。完整合格事实不能造出拒绝原因。裸原因不是证据；结构不合法仍只是 `invalid`。
-- `outcome-unknown` 或 `rollback-unverified` 带异常引用并冻结 **两服**，不重新切换。后补原批 `externally-verified` 或 `rolled-back` 必须用不同的独立进程、健康、外部、存档/进度及批次对账引用，并核实际运行提交、制品和配置。前者核新制品，后者核冻结的旧制品。对账仍不自动解冻；`freeze-released` 须绑定该对账记录、分别记录授权发布者和 PM 复核引用，保留原始历史。同一记录仍不允许再次切换。
+- `exit 2 / invalid` 表示结构错或声明矛盾，不是业务拒绝。`exit 0 / consistent` 仅说明所交记录相符，**不等于准入、运行成功或解冻**。`release_authorized` 恒为 `false`。`frozen_targets` 是按记录应冻结的目标，不执行冻结。`recorded_switch_count` 只记录送审事实，未知为 `null`，不得按 0。`admission` 区分 `not-applicable`、`unverified`、`not-met`、`consistent`；`admission_reason` 保留未证或不合格原因；`switch_anomaly` 跟随异常，`resolution` 保留可记的最终核验/恢复结论。
+- `prepared` 只记录准备，不以在线人数为条件。核零失败及测试统计，冻住候选配置和前一程序/制品/配置；候选与回退制品摘要相同（不论提交、配置）不能记成合法准备。`window` 是授权端冻结的同批开始/截止（含两端）及独立引用； `null` 可留存，不能切换。准备、试玩验讫、准入都须在窗内，试玩不能晚于准入；恢复不受发布窗口限制。不以本机时钟判历史。
+- `checked-not-switched` / `switch-pending-verification` 每次重做准入，共用字段；第二种另有独立 `switch_ref` 和计数 1。每条真实预期线路须精确匹配且采样年龄 **0–10 秒**，人数为整数 0，登录保护有效且会话为 0。先验健康不能替代准入。本批 `manifest` 及 `latest_head` 精确绑定；主线前进停止旧批后续切换。5150 须另有独立 `preview_manifest`、一致的实际 `preview.request`、运行/健康/外部/体验，以及准入同刻的 `preview.status`。仅 `verified` 合格；后续故障、回退或状态未知时，不得用旧成功准入。
+- `rejected` 要求 `facts`、独立 `no_switch_ref` 与一致的 `reason`。明拒未授权 `unauthorized`、已知冲突或冻结 `attempt-conflict`、头错 `wrong-head`、清单其他错配 `manifest-mismatch`、线路/登录不安全 `line-unsafe`、缺有效窗口等必要证据 `missing-evidence`、窗口有效但试玩未证 `preview-unverified`。已冻结拒绝仍输出两服。审批为空 A05、锁状态未知 C07 不是明拒/已知冲突，按缺证。原因码自报不能代替事实，只有结构拒绝不可声称实证。
+- `outcome-unknown` 留异常引用及当时准入快照（或 `null`），冻结两服；不得事后补造准入。未见确定切换时次数为 `null`。`reconciled-not-switched` 带 `switch_count=0`、`switched_at=null`、冻结旧版运行证据、独立未执行证据；此前确知 1 次不能记 0。要把 1 次记为已外部核验，运行独证的 `switched_at` 必须等于当时完整准入快照的时间；无法确认时间或准入事实时，只能留异常并允许必要回退。实际多次可原样记 `switch-anomaly`，不自动消除异常或解冻。
+- `externally-verified`、`rolled-back`、`reconciled-not-switched` 校验新/旧版本三元组，分别提交进程、健康、外部、存档进度和对账引用；所有新证据不得复用本批历史引用。`post-verification-fault` 在已核验后追加故障，保留此前成功，冻结并允许新证据回退；`rollback-unverified` 仍冻结。`freeze-released` 仅在合规对账后才能以原对账关联键、授权发布者与 PM 的两份全新独立引用记入；不是解冻指令。从故障、对账或解冻不可回到切换入口。
 
-## 外部证据责任（未确认，不是执行指令）
+## 外部责任（全未实证，不是执行指令）
 
-| 字段/行为 | 必须由谁提供和核对 |
-| --- | --- |
-| `authorization`、`risk_gate`、`manifest`、`latest_head` | 授权发布端读取真实身份、审批风险清单、各服独立冻结清单及 GitHub 最新完整头；工单、客户端和离线输出不得授权。 |
-| `prepared`、`preparation_rechecked`、`preview_manifest`、`preview` | 独审/QA、测试和制品流水线提供目标同头证据及全测/跳过；运维独立核配置、数据、备份读回、回退演练；外部探测与体验验收方核试玩实际制品、健康及体验。 |
-| `expected_lines`、`inventory_ref`、`lines`、`line_status_ref`、`at`、`login_protection` | 运维从真实配置取全线、可信时钟取末次复核；先预查空服并挡新登录，再复查连接/选角和全线并保护到安全停服；有人不踢人，存档完成单独取证。离线无法发现配置源和采样同时少报，也不验证真实时钟或保护持续性。 |
-| `coordination`、`no_switch_ref`、`switch_ref`、`recorded_switch_count` | 授权执行端于跨服共享台账内原子去重互斥；同时冻结两服后续发布，超时只查旧批。相同请求返回旧回执，不同绑定同键冲突；真实次数由独立进程/pointer 记录核对。离线单批检查不实现持久化、去重或并发。 |
-| `running`、`evidence`、`freeze-released` | 运维和独立监测者核实际制品/配置、进程、存档新进度、内外健康并做批次对账；恢复通道不等于发布权限，解除须授权发布者与 PM 留痕。失证不解除，不能以重复发布、盲重试或旧档覆盖代替恢复。 |
+| 负责方 | 必须另证 |
+|---|---|
+| 授权执行端与 PM | 授权身份和审批来源、逐批时间窗与真实时钟，真实范围的线路全集，跨服互斥、持久冻结、批次对账后双角色复核。不能用旧证据、客户端、工单替代。 |
+| 构建/测试、独审、QA | 可信最新 ai-game 完整 SHA、各目标独立清单与实际制品；同头独审、QA、目标全测及跳过项、隔离制品。不得把本地合成当通过。 |
+| 采样和运维 | 空服预查、真实状态原文严格解析、挡新登录后复查连接/选角、保护持续至安全停服存档；只保留脱敏聚合数。配置、数据、备份回读、旧版新进度兼容均需外证。 |
+| 台账、独立监测与体验验收 | 同批试玩独证和在线最新状态、真实切换次数（含 0）与时刻、持久去重返回原回执、真实运行/健康/外部/新进度。引用需由各来源按目标、批次、阶段、角色唯一绑定；离线仅核同一记录中的重复，并不证明来源独立、历史完整或台账真实。 |
 
-QA 首轮 [#2705](https://github.com/adwasd-dvd/stoneage-web/issues/2705#issuecomment-8033438442) 不改用例预期。本修订同一线路断言在旧头双服各失败 11、30、单线 11 秒三例；新头同一断言覆盖双服 −1/0/10/11/30/31 与单线陈旧。其余 QA 原判据须按下面映射由 QA 复验，结构相符和外判证据引用不计业务通过。
-
-### QA 编号映射
-
-| 首轮不可表达 | draft-2 / 外部责任 |
-| --- | --- |
-| P04 | 已准备并不代表空服；保留 `prepared`，有人的线路事实只进入准入检查，不生成切换记录。 |
-| W14、W15、W21、W22 | 按原输入逐条映射至 `expected_lines` / `lines` / `at`，真实配置、时钟及采样来源由授权端证明；具体编号的输入形态以 QA 固定映射为准。 |
-| B04 | 运行/清单/请求的制品绑定分别核对；以 QA 原用例对应的制品角色为准，未验证即不计通过。 |
-| B05 / B06 / B07 | `manifest.request.artifact_sha256` / `target` / `batch` 分别对请求；不能用请求补清单。 |
-| B24 | 按 QA 原用例由运维提供制品、配置、数据、备份或回退的对应证据；不从结构接受推定通过。 |
-| T05 | 按独立 `preview_manifest.request.artifact_sha256` 核 `preview.request.artifact_sha256`，不从正式请求反填。 |
-| C01 | 执行端持久去重并返回原回执；离线只拒绝重复回执或二次切换，不能实证同请求返回原记录。 |
-
-25 个原外判项须引用对应外部证据，不能将 false 变成 true，也不能把结构拒绝计为业务覆盖。编号及原事实以 QA 固定映射为准；没有编号定义不作对应结论。14 个故障演练及无切换联调另核。授权运维先确认既有互斥、只读来源、数据字段与回执，再商定无切换联调；真实 7640、5150 批次各按 #2520、#2347 独立留证，本草案不批准任何批次。
+仅授权运维可确认执行端草案并安排后续无切换联调。不存在已安装、已接通、已切换或已发布的结论。N01–03、二轮外判、D01–D14 隔离故障演练和真实批次另验；两服分别按 #2520、#2347 留证。旧断言与日志是回归证据，不替代同头独审或 QA。
