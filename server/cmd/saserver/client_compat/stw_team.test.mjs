@@ -396,13 +396,15 @@ test("STW party commands bind one current member and cannot restart a manual pau
 test("STW #142 member controls follow live leadership and reject a changed slot after confirmation", t => {
   const { a,page,self,leader,details,calls,click } = fixture(t);
   a.info = {body:page};
-  a.infoTab = "组队队员";
+  a.infoTab = "队员管理";
   details.party = [self,leader];
   page.replaceChildren();
   const sync = stwTeamRows(page,a);
-  click("允许 乙");
+  page.get("队员 2 乙").checked=true; page.get("队员 2 乙").onchange();
+  click("添加到允许加入名单");
   assert.equal(a.policy.team.allow,"乙");
-  click("拒绝 乙");
+  const member=page.get("队员 2 乙");member.checked=true;member.onchange();
+  click("添加到自动踢除名单");
   assert.equal(a.policy.team.allow,"");
   assert.equal(a.policy.team.deny,"乙");
   globalThis.confirm = () => { details.party[1] = {...leader,id:8}; return true; };
@@ -458,7 +460,7 @@ test("STW #144 native mailbox keeps history order and unread lamp, requiring the
 test("STW #144 reads only by selection and prepares a plain reply without copying or sending", t => {
   const {a,cards,card,click,set,page,calls} = fixture(t);
   a.info = {body:page};
-  a.infoTab = "一般邮件";
+  a.infoTab = "名片来信";
   const letter = {text:"约见",unread:true};
   a.host.teamInbox = (contact,message,action) => {
     if (contact !== cards[0]) return;
@@ -472,7 +474,7 @@ test("STW #144 reads only by selection and prepares a plain reply without copyin
   assert.deepEqual(calls,[]);
   set("收到的信","0");
   click("回复此信");
-  assert.equal(page.get("在线收件人").value,"0");
+  assert.equal(page.get("在线收件人").textContent,"乙");
   assert.equal(page.get("信件正文").value,"");
   assert.equal(page.get("随信道具"),undefined);
   globalThis.confirm = () => { cards[0] = {...card}; return true; };
@@ -551,4 +553,20 @@ test("107: pickup is manual, unambiguous and rechecked; inquiries fill only a dr
   details.pets.pets=Array(5).fill({});
   click("捡身边宠物");
   assert.deepEqual(calls,[3]);
+});
+
+test("142: auto-remove requires explicit leader selection and never retries the same pending member",t=>{
+  const {a,self,leader,details,calls,page,set}=fixture(t);
+  a.info={body:page}; a.infoTab="队员管理";a.powered=true;
+  details.party=[self,leader];a.policy.team={deny:"乙"};
+  page.replaceChildren();
+  stwTeamRows(page,a);
+  stwTeamTick(a,1);
+  assert.deepEqual(calls,[]);
+  set("使用自动踢除名单",true);
+  stwTeamTick(a,502);stwTeamTick(a,1004);
+  assert.deepEqual(calls,[["kick",1,2]]);
+  details.party=[leader,self];
+  stwTeamTick(a,1506);
+  assert.equal(a.teamSession.rosterRule,null);
 });

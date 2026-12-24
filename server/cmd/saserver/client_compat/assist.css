@@ -1055,11 +1055,11 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist-settings [data-stw-page=speech] select { height:104px; }
   .sa-assist-settings .stw-catch-options > .sa-stw-grid { grid-template-columns:minmax(0,1fr); gap:2px; }
   .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:4px; }
-  .stw-info[data-tab="人宠资料"] .stw-profiles-grid { grid-template-columns:minmax(0,80fr) repeat(5,minmax(0,68fr)); }
-  .stw-info[data-tab="道具显示"] .stw-profiles-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { grid-template-columns:minmax(0,80fr) repeat(5,minmax(0,68fr)); }
+  .stw-info[data-tab="装备道具"] .stw-profiles-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .stw-info .stw-profiles-grid { min-height:182px; grid-template-columns:repeat(5,minmax(0,1fr)); }
   .sa-assist .stw-info .stw-profiles-grid fieldset { padding:0 3px 4px; line-height:1.42; }
-  .stw-info[data-tab="战斗队伍"] .sa-assist-settings-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }
+  .stw-info[data-tab="战斗提示"] .sa-assist-settings-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }
   .stw-info .stw-board { display:contents; }
   .stw-info .stw-board-head { grid-area:1/2; }
   .stw-info .stw-board fieldset:first-child { grid-area:1/1/3; }
@@ -1142,7 +1142,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 }
 
 /* STW 146: 349:69 log and command column, fixed input under the log. */
-.sa-assist .stw-info[data-tab="聊天专页"] .sa-assist-settings-body { display:flex; flex:1; min-height:0; }
+.sa-assist .stw-info[data-tab="聊天"] .sa-assist-settings-body { display:flex; flex:1; min-height:0; }
 .stw-room { display:grid; flex:1; min-width:0; grid-template-columns:minmax(0,1fr) 116px; gap:5px; }
 .stw-room-main { display:grid; min-width:0; grid-template-rows:minmax(122px,1fr) auto auto; gap:3px; }
 .stw-room-log { min-width:0; padding:3px; background:#101d3b; color:white; border:2px inset white;
@@ -1333,12 +1333,12 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .stw-growth-table input::-webkit-inner-spin-button { -webkit-appearance:none; }
 .stw-growth-table output { background:#eee; border:1px inset white; min-width:0; }
 .stw-growth-tools > button { flex:1; }
-.stw-info[data-tab="宠物功能"] .stw-profiles-grid { min-height:0; }
+.stw-info[data-tab="成长率"] .stw-profiles-grid { min-height:0; }
 @media (orientation:landscape) and (min-width:631px) {
-  .sa-assist .sa-assist-settings.stw-info:is([data-tab="人宠资料"],[data-tab="宠物功能"],[data-tab="道具显示"]) {
+  .sa-assist .sa-assist-settings.stw-info:is([data-tab="人物与宠物"],[data-tab="成长率"],[data-tab="装备道具"]) {
     height:min(346px,var(--assist-dock-height));
   }
-  .sa-assist .stw-info[data-tab="道具显示"] .stw-profiles-grid fieldset {
+  .sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid fieldset {
     display:block; overflow:auto; max-height:206px;
   }
   .sa-assist .stw-info .stw-growth {
@@ -1348,8 +1348,8 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .stw-growth-bar,.stw-growth-tools,.stw-growth > output { grid-column:2; }
 }
 @media (orientation:portrait), (max-width:630px) {
-  .stw-info[data-tab="道具显示"] .stw-profiles-grid,
-  .stw-info[data-tab="人宠资料"] .stw-profiles-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stw-info[data-tab="装备道具"] .stw-profiles-grid,
+  .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sa-assist .stw-info .stw-card-tools { height:68px; grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
   .sa-assist .stw-info .stw-card-actions button:not(.sa-assist-pet-state),
   .sa-assist .stw-info .stw-profiles-grid button:not(.sa-assist-pet-state),
@@ -1509,4 +1509,125 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .stw-lore-scroll .stw-pet-sheet :is(td,th) { padding:2px 1px; font-size:12px; }
   .sa-assist .stw-info[data-tab="STW 原版"] .stw-find:has(+ .stw-library.reading) output { display:none; }
   .sa-assist .stw-info .stw-find:has(+ .stw-library.reading) select { max-width:34%; }
+}
+
+/* #129 / #136. The main pane and its separate dialogs share the 800 × 600
+   game coordinate system. Keep the right edge fixed as the canvas scales. */
+@media (orientation:landscape) {
+  .sa-assist-stage { --stw-scale:tan(atan2(var(--assist-game-width),800px)); }
+  .sa-assist .sa-assist-settings[open]:not(.stw-recruit) {
+    --assist-dock-height:600px;
+    --settings-width:690px;
+    width:var(--settings-width);
+    inset:var(--assist-top) calc(100vw - var(--assist-left) - var(--assist-dock-width)) auto auto;
+    transform-origin:top right; transform:scale(var(--stw-scale));
+    max-height:600px; --stw-font:12px;
+  }
+  .sa-assist .sa-assist-settings[open][data-category=points] { --settings-width:494px; }
+  .sa-assist .sa-assist-settings[open].stw-info:not([data-tab="游戏知识库"],[data-tab="STW 原版"]) { height:270px; }
+  .sa-assist .sa-assist-settings[open].stw-info:is([data-tab="成长率"],[data-tab="自动回信"],[data-tab="宠物邮件"],[data-tab="自动寄气"],[data-tab="战斗统计"]) { height:380px; }
+  .sa-assist .sa-assist-settings[open].stw-info[data-tab="装备道具"] { height:330px; }
+  .sa-assist .sa-assist-settings[open].stw-tasks { height:440px; }
+  .sa-assist .sa-assist-settings[open] .stw-sheet { --control:19px; }
+  .sa-assist .sa-assist-settings[open] .sa-assist-tabs :is(button,select):not(.sa-assist-pet-state) { min-height:20px; }
+  .sa-assist .sa-assist-settings[open] .stw-info-tabs { display:flex; flex-wrap:nowrap; }
+  .sa-assist .sa-assist-settings[open] .stw-info-tabs select { width:62px; margin:0; }
+  .sa-assist .sa-assist-settings[open] .stw-info-tabs button:not(.sa-assist-pet-state) { padding-inline:6px; flex:0 1 auto; }
+  .sa-assist .sa-assist-settings[open] .sa-assist-settings-body { min-height:0; flex:1; }
+}
+.sa-assist .stw-info .stw-profiles-grid legend { padding:0; max-width:100%; white-space:nowrap; }
+.stw-info :is(.stw-manual-stats,.stw-pet-link) { display:inline-flex; margin-left:2px; gap:0; vertical-align:middle; }
+.sa-assist .stw-info .stw-profiles-grid legend button:not(.sa-assist-pet-state) {
+  padding:0; height:17px; min-height:17px; line-height:1; font-size:12px;
+}
+.stw-info .stw-manual-stats button { width:17px; }
+.stw-info .stw-pet-link button { width:51px; }
+.sa-assist .stw-info .stw-card-tools:has(output:empty):has(.stw-card-actions:empty) { display:none; }
+.sa-assist .stw-info .stw-card-tools {
+  position:absolute; inset:auto 3px 3px; height:auto; min-height:0; max-height:44%;
+  overflow:auto; grid-template-rows:auto; border:2px outset #eee; padding:3px;
+}
+.stw-info[data-tab="人物与宠物"] .stw-profiles-grid { height:100%; }
+.sa-assist .stw-info[data-tab="人物与宠物"] .stw-profiles-grid fieldset { line-height:1.22; padding:0 2px; overflow:auto; }
+.sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid {
+  grid-template-columns:minmax(0,1.36fr) repeat(3,minmax(0,1fr));
+  grid-template-rows:minmax(0,3fr) minmax(0,1fr); height:100%; gap:0;
+}
+.sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid fieldset {
+  min-height:0; display:grid; grid-auto-rows:16px; gap:0; padding:0 2px; max-height:none; overflow:auto;
+}
+.stw-info[data-tab="装备道具"] fieldset:nth-child(2) { grid-area:2/1; }
+.stw-info[data-tab="装备道具"] fieldset:nth-child(n+3) { grid-row:1/3; }
+.sa-assist .stw-info .stw-profiles-grid button[data-stw-slot]:not(.sa-assist-pet-state) {
+  width:100%; text-align:left; min-height:0; height:auto; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+  background:transparent; padding:0; line-height:1.1;
+}
+.sa-assist .stw-info .stw-profiles-grid button[data-stw-slot]:not(.sa-assist-pet-state):is(:hover,:focus) { background:navy; color:white; }
+.sa-assist .stw-info[data-tab="战斗提示"] .sa-assist-settings-body {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:19px minmax(0,1fr) 19px; gap:0;
+}
+.stw-info .stw-board { display:contents; }
+.stw-info .stw-board-head { grid-area:1/2; }
+.stw-info .stw-board fieldset:first-child { grid-area:1/1/3; }
+.stw-info .stw-board fieldset:last-child { grid-area:2/2/4; }
+.stw-info [data-stw="141-1405"] { grid-area:3/1; overflow:auto; padding-left:5px; line-height:18px; }
+.sa-assist .stw-info .stw-board fieldset { min-height:0; grid-template-rows:repeat(10,minmax(0,1fr)); }
+.stw-board fieldset > div > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stw-board fieldset > div:nth-child(odd) { padding-left:12px; }
+.stw-team-rows { display:grid; grid-template-columns:18% minmax(0,1fr) 18%; height:100%; }
+.sa-assist .stw-info .stw-team-rows fieldset { min-width:0; min-height:0; gap:1px; padding:0 2px 2px; }
+.stw-team-rows > fieldset { grid-template-rows:auto minmax(0,1fr); }
+.stw-team-rows > fieldset:last-child { grid-template-rows:minmax(0,1fr); }
+.stw-team-rows select { height:100%; min-height:0; width:100%; min-width:0; }
+.stw-roster-mid { display:grid; grid-template-rows:56% 44%; min-width:0; }
+.stw-roster-mid legend button { margin-left:1em; }
+.sa-assist .stw-info .stw-team-actions { display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
+.stw-team-actions label { min-width:0; overflow:hidden; white-space:nowrap; }
+.stw-roster-tools { display:grid; grid-template-columns:auto minmax(0,1fr) auto; }
+.stw-roster-tools > div { display:grid; align-content:start; }
+.stw-roster-tools fieldset { align-content:start; overflow:auto; }
+.sa-assist .stw-info .stw-team-rows :is(label.sa-assist-check,button:not(.sa-assist-pet-state)) { min-height:17px; line-height:1.12; padding:0 2px; }
+.sa-assist .stw-info[data-tab="名片来信"] .sa-assist-settings-body .stw-mail {
+  display:grid; grid-template-columns:minmax(0,220fr) minmax(0,199fr); grid-template-rows:minmax(0,1fr); gap:1px; height:100%;
+}
+.stw-info[data-tab="名片来信"] .stw-mail > output { position:absolute; bottom:4px; left:6px; background:#eee; max-width:48%; }
+.stw-info[data-tab="名片来信"] .stw-mail > fieldset { grid-template-rows:auto minmax(0,1fr); }
+.stw-info[data-tab="名片来信"] select[size] { width:100%; height:100%; min-height:0; }
+.stw-inbox-right { display:grid; min-width:0; grid-template-rows:minmax(0,1fr) auto auto; }
+.sa-assist .stw-info .stw-inbox-right fieldset { min-height:0; padding:0 3px 3px; gap:1px; }
+.stw-inbox-right legend button { margin-left:2em; }
+.stw-letters { display:grid; grid-template-columns:minmax(0,1fr) auto auto 3em; align-items:center; gap:3px; }
+.stw-letters output { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stw-letters select { min-width:0; width:100%; }
+.stw-inbox-right .stw-letter { min-height:0; height:auto; max-height:none; overflow:auto; background:transparent; border:none; white-space:pre-wrap; }
+.sa-assist .stw-info .stw-room-main { grid-template-rows:minmax(0,1fr) auto auto; align-content:stretch; }
+.sa-assist .stw-room-log { box-sizing:border-box; background:white; color:black; height:auto; min-height:0; }
+.stw-room-main output:empty { display:none; }
+.sa-assist .stw-info .stw-room-side fieldset { gap:1px; padding:0 2px 2px; }
+@media (orientation:landscape) {
+  .sa-assist .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { grid-template-columns: minmax(0,80fr) repeat(5,minmax(0,68fr)); gap:0; }
+  .sa-assist .stw-info .stw-room { grid-template-columns:minmax(0,349fr) minmax(0,71fr); grid-template-rows:minmax(0,1fr); gap:2px; }
+  .stw-info .stw-room-side,.stw-info .stw-room-display { grid-template-columns:minmax(0,1fr); }
+  .sa-assist .stw-info .stw-room-side :is(label,button:not(.sa-assist-pet-state)) { min-height:18px; }
+}
+@media (orientation:portrait) {
+  .sa-assist .sa-assist-settings[open]:not(.stw-recruit) { max-height:var(--assist-dock-height); width:var(--assist-dock-width); }
+  .sa-assist .stw-info .stw-info-tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:1px; }
+  .sa-assist .stw-info .stw-info-tabs select { min-width:0; width:100%; }
+  .sa-assist .stw-info .stw-info-tabs button:not(.sa-assist-pet-state) { font-size:12px; min-height:27px; padding-inline:0; }
+  .sa-assist .stw-info .sa-assist-settings-body { flex:1; }
+  .sa-assist .stw-info[data-tab="人物与宠物"] .stw-profiles-grid { height:auto; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sa-assist .stw-info .stw-profiles-grid legend button:not(.sa-assist-pet-state) { min-height:24px; height:24px; }
+  .stw-info .stw-manual-stats button { width:20px; }
+  .sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid { height:auto; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto; }
+  .stw-info[data-tab="装备道具"] fieldset:nth-child(n+3),.stw-info[data-tab="装备道具"] fieldset:nth-child(2) { grid-area:auto; }
+  .sa-assist .stw-info[data-tab="装备道具"] .stw-profiles-grid fieldset { grid-auto-rows:24px; max-height:200px; }
+  .sa-assist .stw-info .stw-team-rows { height:auto; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stw-roster-mid { grid-area:1/1/2/3; grid-template-rows:auto auto; }
+  .stw-team-rows select { height:105px; }
+  .sa-assist .stw-info .stw-team-rows :is(label.sa-assist-check,button:not(.sa-assist-pet-state)) { min-height:25px; }
+  .sa-assist .stw-info[data-tab="名片来信"] .sa-assist-settings-body .stw-mail { height:auto; grid-template-columns:minmax(0,1fr); grid-template-rows:100px minmax(190px,auto); }
+  .stw-info[data-tab="名片来信"] .stw-mail > output:not(:empty) { position:static; grid-row:3; max-width:none; }
+  .stw-info .stw-room { min-height:246px; }
+  .stw-info .stw-room-main { min-height:94px; }
 }

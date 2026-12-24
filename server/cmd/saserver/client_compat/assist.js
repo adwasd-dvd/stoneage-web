@@ -2155,7 +2155,7 @@ export class FieldAssist {
       ["游戏地图", () => this.host.openMap()], ["任务设置", () => this.openTasks()],
       ["辅助设置", () => this.openSettings()], ["快速战况", () => this.selectPage("report")],
       ["召集组队", () => this.openRecruit()], ["战斗统计", () => stwInfoWindow(this,false,"战斗统计")],
-      ["聊天专页", () => stwInfoWindow(this,false,"聊天专页")], ["一般邮件", () => stwInfoWindow(this,false,"一般邮件")],
+      ["聊天", () => stwInfoWindow(this,false,"聊天")], ["名片来信", () => stwInfoWindow(this,false,"名片来信")],
       ["背包宠物", () => { this.settingsPage = "care"; this.openSettings(); }],
       ["自动加点", () => { this.settingsPage = "points"; this.openSettings(); }],
     ]) {
@@ -2199,8 +2199,8 @@ export class FieldAssist {
       stwSpeechSend(this,performance.now());
       hint.textContent = this.teamSession?.speech?.status || "";
     };
-    const launch = this.chatShortcut = element("button","聊天专页",talk,{type:"button"});
-    launch.onclick = () => stwInfoWindow(this,false,"聊天专页");
+    const launch = this.chatShortcut = element("button","聊天",talk,{type:"button"});
+    launch.onclick = () => stwInfoWindow(this,false,"聊天");
     const stop = this.chatStop = element("button","停止自动说话",talk,{type:"button"});
     stop.hidden = true;
     stop.onclick = () => stwSpeechStop(this);
@@ -5105,6 +5105,8 @@ export class FieldAssist {
   teamChat(m) { stwTeamChat(this, m); }
   quizReply(m) { return stwQuizReply(this,m); }
   teamChanged(m) {
+    const rule = this.teamSession?.rosterRule;
+    if (rule && !(m.slot ?? 0) && (!m.used || m.id !== rule.self.id)) this.teamSession.rosterRule = null;
     const link = this.teamSession?.control;
     if (link && ((m.slot ?? 0) === 0 || (m.slot ?? 0) === link.slot)) {
       const leader = (m.slot ?? 0) === 0;

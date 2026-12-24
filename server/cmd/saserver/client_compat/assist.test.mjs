@@ -6852,7 +6852,7 @@ test("recruitment from team data and secondary controls shares one dialog and ne
   assert.equal(win.open,true);
   win.close();
   stwFindNode(sub,"战斗统计").onclick();
-  stwFindNode(a.info.body.parentNode,"组队队员").onclick();
+  stwFindNode(a.info.body.parentNode,"队员管理").onclick();
   stwFindNode(a.info.body,"召集组队").onclick();
   assert.equal(win.open,true);
   assert.deepEqual(sent,[]);
@@ -6987,7 +6987,7 @@ function stwProfileFixture(t,tab) {
 }
 
 test("140/194: last bag slot, self exclusion and stale party or pet targets", t => {
-  const {data,pet,sent,find} = stwProfileFixture(t,"道具显示");
+  const {data,pet,sent,find} = stwProfileFixture(t,"装备道具");
   const row = find("[45] 药");
   let prevented = false;
   row.oncontextmenu({preventDefault(){ prevented=true; }});
@@ -7008,19 +7008,21 @@ test("140/194: last bag slot, self exclusion and stale party or pet targets", t 
   assert.deepEqual(sent,[[53,7,"dose"]]);
 });
 
-test("140/194: double click leaves a recovery target to choose explicitly", t => {
-  const {find,sent} = stwProfileFixture(t,"道具显示");
+test("140/194: double click targets self, right click still offers pet targets", t => {
+  const {find,sent} = stwProfileFixture(t,"装备道具");
   const row = find("[45] 药");
   row.onclick();
   row.onclick();
   row.ondblclick();
-  assert.deepEqual(sent,[]);
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+  row.oncontextmenu({preventDefault(){}});
+  assert.ok(find("给1·小蓝"));
   find("给1·小蓝").onclick();
-  assert.deepEqual(sent,[[53,1,"dose"]]);
+  assert.deepEqual(sent,[[53,0,"dose"]],"a second use must wait for the cooldown");
 });
 
 test("140/194: self-only items still work on double click", t => {
-  const {a,data,item,find,sent} = stwProfileFixture(t,"道具显示");
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
   item.target = 0;
   a.info.sync(data);
   find("[45] 药").ondblclick();
@@ -7028,7 +7030,7 @@ test("140/194: self-only items still work on double click", t => {
 });
 
 test("140/194: recheck the stack after confirmation and before explicit self use", t => {
-  const {a,data,item,sent,find} = stwProfileFixture(t,"道具显示");
+  const {a,data,item,sent,find} = stwProfileFixture(t,"装备道具");
   a.dropItems = (...args) => sent.push(args);
   const row = find("[45] 药");
   row.onclick();
@@ -7045,14 +7047,15 @@ test("140/194: recheck the stack after confirmation and before explicit self use
   assert.deepEqual(sent,[]);
   data.battle = null;
   fresh.onclick();
+  const previous = find("自己使用");
   fresh.ondblclick();
-  assert.deepEqual(sent,[]);
-  find("自己使用").onclick();
+  assert.deepEqual(sent,[[53,0,"replacement"]]);
+  previous.onclick();
   assert.deepEqual(sent,[[53,0,"replacement"]]);
 });
 
 test("139/195: pet menu respects standby, identity, skill display and guarded battle request", t => {
-  const {a,data,pet,sent,find} = stwProfileFixture(t,"人宠资料");
+  const {a,data,pet,sent,find} = stwProfileFixture(t,"人物与宠物");
   const choose = () => find("小蓝 · 宠物操作","aria-label").onclick();
   choose();
   assert.equal(find("出战").disabled,true);
@@ -7073,7 +7076,7 @@ test("139/195: pet menu respects standby, identity, skill display and guarded ba
 });
 
 test("139: stale points after confirmation never spend another point", t => {
-  const {a,data,sent,find} = stwProfileFixture(t,"人宠资料");
+  const {a,data,sent,find} = stwProfileFixture(t,"人物与宠物");
   globalThis.confirm = () => { data.status.points--; return true; };
   const add = find("腕 加一点","aria-label");
   add.onclick();
@@ -7088,7 +7091,7 @@ test("139: stale points after confirmation never spend another point", t => {
 });
 
 test("169: growth rows map HP last on wire, first in sheet, invalidate stale forecasts", t => {
-  const {find,sent} = stwProfileFixture(t,"宠物功能");
+  const {find,sent} = stwProfileFixture(t,"成长率");
   const cell = name => find(name,"aria-label");
   assert.equal(cell("初始状态耐力").value,"10");
   assert.equal(cell("成长率耐力").textContent,"4.50");
@@ -7114,7 +7117,7 @@ test("169: a saved forecast retains observed rates, records never contain action
     if (previous) Object.defineProperty(globalThis,"localStorage",previous);
     else delete globalThis.localStorage;
   });
-  const {find,sent} = stwProfileFixture(t,"宠物功能");
+  const {find,sent} = stwProfileFixture(t,"成长率");
   find("保存").onclick();
   const record = store.get("session.stw.growth");
   assert.equal(JSON.parse(record).length,1);
@@ -7130,7 +7133,7 @@ test("169: a saved forecast retains observed rates, records never contain action
 });
 
 test("140: necklaces require a pet and an explicit choice, detached menus cannot act", t => {
-  const {a,data,item,find,sent} = stwProfileFixture(t,"道具显示");
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
   Object.assign(item,{necklaceId:"charm",necklace:[0,2,0,0],fieldHPKey:""});
   a.info.sync(data);
   find("[45] 药").onclick();
@@ -7179,7 +7182,7 @@ test("188: preparation binds materials, skills and pet through the end of the an
 });
 
 test("169: two-step move checks both tiles, forbids detours and respects task ownership", t=>{
-  const {a,find}=stwProfileFixture(t,"宠物功能");
+  const {a,find}=stwProfileFixture(t,"成长率");
   const field={self:{id:1,x:10,y:20},plainWalkable:()=>true,findPath:()=>[6,6]};
   a.host.state=()=>({field});
   a.host.directions[6]=[1,1];
@@ -7267,4 +7270,25 @@ for (const late of [false,true]) test("187: leveling updates the displayed gain 
   a.questProgressChanged(pets);
   a.syncQuickReport();
   assert.match(a.reportStats[1].textContent,/当前得到:0/);
+});
+
+test("139: title buttons open settings without spending an attribute point", t=>{
+  const {a,find,sent}=stwProfileFixture(t,"人物与宠物");
+  assert.equal(find("腕 加一点","aria-label").textContent,"腕");
+  assert.equal(find("小蓝 · 宠物操作","aria-label").textContent,"〖休息〗");
+  find("设").onclick();
+  assert.equal(a.settingsPage,"points");
+  assert.deepEqual(sent,[]);
+});
+test("140: slot zero unequips only with room, including a hole on the third page", t=>{
+  const {a,data,find,sent}=stwProfileFixture(t,"装备道具");
+  a.host.itemMove=(...args)=>sent.push(args);
+  data.inventory.items=[{guard:"g",name:"帽"},...Array.from({length:45},(_,i)=>({slot:i+9,name:"物品",guard:"b"+i}))];
+  a.info.sync(data);
+  find("[1] 帽").ondblclick();
+  assert.deepEqual(sent,[]);
+  data.inventory.items.pop();
+  a.info.sync(data);
+  find("[1] 帽").ondblclick();
+  assert.deepEqual(sent,[[0,-1,"g"]]);
 });
