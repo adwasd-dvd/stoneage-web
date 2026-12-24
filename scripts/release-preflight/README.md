@@ -1,33 +1,44 @@
 # #2705 受限发布离线契约（草案，未接入）
 
-只校验合成请求和脱敏回执序列的结构及一致性。沿用隔离测试入口的 stdin JSON、完整 `sha` 和严格字段；不扩展 `prepare-7640` / `prepare-5150` 或 #2701。无网络、主机访问、锁、命令派发、定时、服务安装或实际发布。**输入不是可信证据，任何输出（包括 `externally-verified`）都不是发布审批、真实健康或回退实证。** 真实批次不得使用文中样例。
+只校验脱敏记录的结构与事实间一致性。不读取外部证据、不签发授权、不执行切换或回退，不接入 #2701、宿主、真实锁、服务或定时。以下都是合成数据；引用仅是有界的不透明编号，非路径、签名或可执行内容。
 
 ```sh
-printf '%s\n' '{"version":"release-preflight-draft-1","request":{"target":"7640","batch":"synthetic-1","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifact_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"receipts":[]}' | python3 -B scripts/release-preflight/preflight.py
+printf '%s\n' '{"version":"release-preflight-draft-2","request":{"target":"7640","batch":"synthetic-1","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifact_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"receipts":[]}' | python3 -B scripts/release-preflight/preflight.py
 python3 -B -m unittest discover -s scripts/release-preflight -v
 ```
 
-退出 0 仅表示契约一致；2 表示拒绝（非法、未知、或该状态缺证）。固定输出 `release_authorized: false`；`claimed_stage` 只复述通过结构检查的阶段。只读 stdin 一个 UTF-8 JSON（最多 16 KiB），不接受额外参数、重复字段、不明字段、命令、路径、环境或凭据。不回显原文。测试中的 `fixture` / `prepared` / `switched` / `external` 为可执行的合成样例工厂，含回退故障分支。
+stdin 至多 16 KiB、一个严格 UTF-8 JSON；不接受参数、重复字段、任意字段或命令。不回显原文。唯一请求仍为 `target`（`7640`/`5150`）、`batch`、完整 `sha`、`artifact_sha256`；执行入口不得让提交人写证据。离线封装固定 `version`、`request`、`receipts`；每条回执固定 `request`（同四元组）、`stage`、`at`（UTC Unix 秒，非递减）、`proof`。旧 draft-1 回执不能当作 draft-2 证据。精确键与接线样例见 `preflight.py`、`test_preflight.py`。
 
-## 草案数据格式
+## 输出和事实
 
-- 面向发布者的提交意图只含 `target`（`7640` 试玩 / `5150` 正式）、`batch`（1–32 位小写字母、数字、连字符，首字符字母或数字）、`sha`（40 位小写十六进制完整提交）、`artifact_sha256`（64 位小写十六进制制品摘要）。接入方不得接受用户提交回执、证据、授权字段或自由文本。回执查询按已鉴权范围及批次，去掉凭据、用户、原存档、内部地址等。
-- 离线封装是 `version`、`request`、`receipts`。每条回执仅含 `request`（完全相同的四元组）、`stage`、`at`（UTC Unix 秒、单调不减）、`proof`（该阶段固定字段）。空序列仅代表请求结构有效；允许未完成序列，不推断下一状态。`preflight.py` 定义完整字段，示例使用的 30 秒窗口、线路匿名编号和字段映射均待运维确认。
+- `exit 2 / invalid` 是结构错误或声明与事实矛盾，不是业务拒绝；`exit 0 / consistent` 仅指结构与事实相符。输出永远 `release_authorized: false`。`reason` 只在有证据一致的 `rejected` 填写，`recorded_switch_count` 仅统计所交记录，未明且未见切换证据为 `null`，不是 0；不能证明真实切换次数。`frozen_targets` 是记录应冻结的两服，不是实际冻结动作。
+- `prepared` 仅验准备记录，与在线人数无关。准备证据引用含同头独审、QA、目标全测/跳过项、隔离制品、配置数据兼容、备份回读和回退包；校验测试统计有执行且零失败，冻结预期配置及上个可回退程序/制品/配置，不推断可信性或套件完整性。
+- `checked-not-switched` 是已核对相符但未切换；`switch-pending-verification` 是声称已切换且仍待核验，须额外有切换记录引用。二者均在各自回执时刻重新检查，前一次合格不继承。每条预期线路必须精确匹配且采样年龄在 **0–10 秒（含边界）**、人数为整数零；缺线、多线、未知、重复或未来均不得进入后一阶段。正式另对独立的 `preview_manifest` 与 `preview` 四元组及独立运行、健康、外部和体验检查；试玩制品可以不同于正式制品，但必须符合该批冻结的试玩制品。不得从正式请求反填试玩证据。每服独立核 `manifest` 全四元组和 `latest_head`；主线前进时停止旧批后续切换，不自动换头或回退已健康试玩。
+- `rejected` 同时要求 `facts`、`no_switch_ref` 与 `reason`。可空的事实字段显式用 `null`；检查按确定顺序：授权或风险明确拒绝 `unauthorized`、冲突或跨服冻结 `attempt-conflict`、主线/清单提交错 `wrong-head`、清单其他元组错 `manifest-mismatch`、线路/登录保护不安全 `line-unsafe`、试玩未证 `preview-unverified`、其他缺证 `missing-evidence`。完整合格事实不能造出拒绝原因。裸原因不是证据；结构不合法仍只是 `invalid`。
+- `outcome-unknown` 或 `rollback-unverified` 带异常引用并冻结 **两服**，不重新切换。后补原批 `externally-verified` 或 `rolled-back` 必须用不同的独立进程、健康、外部、存档/进度及批次对账引用，并核实际运行提交、制品和配置。前者核新制品，后者核冻结的旧制品。对账仍不自动解冻；`freeze-released` 须绑定该对账记录、分别记录授权发布者和 PM 复核引用，保留原始历史。同一记录仍不允许再次切换。
 
-| 阶段 | 需要的回执含义 |
+## 外部证据责任（未确认，不是执行指令）
+
+| 字段/行为 | 必须由谁提供和核对 |
 | --- | --- |
-| `prepared` | 同头独审、QA、目标全测零失败、跳过项复核、制品隔离验证、配置/数据兼容、备份回读和回退准备齐全；未切换。 |
-| `rejected` | 已确认未切换。固定原因：缺证、未授权、头不符、试玩未证、线路不安全、批次冲突。超时结果未知不能冒充拒绝。 |
-| `switch-pending-verification` | 已切换但尚未验证。历史切换点需有授权、清单、风险审批、独占无冲突、准备证据复查、最新头、全线路新鲜零真人。正式另需同批同头试玩健康及体验证据。 |
-| `externally-verified` | 运行完整版本和制品摘要均匹配、健康及外部探测通过；不代替所有者亲验。 |
-| `outcome-unknown` | 可能已切换，状态未明；只查原批次并交运维调和，不允许重放切换。 |
-| `rolled-back` | 已恢复前一程序与配置、保留新进度，并经健康和外部复验。 |
-| `rollback-unverified` | 未能证明回退，阻断后续并告警；仅允许补齐原批次回退证据。 |
+| `authorization`、`risk_gate`、`manifest`、`latest_head` | 授权发布端读取真实身份、审批风险清单、各服独立冻结清单及 GitHub 最新完整头；工单、客户端和离线输出不得授权。 |
+| `prepared`、`preparation_rechecked`、`preview_manifest`、`preview` | 独审/QA、测试和制品流水线提供目标同头证据及全测/跳过；运维独立核配置、数据、备份读回、回退演练；外部探测与体验验收方核试玩实际制品、健康及体验。 |
+| `expected_lines`、`inventory_ref`、`lines`、`line_status_ref`、`at`、`login_protection` | 运维从真实配置取全线、可信时钟取末次复核；先预查空服并挡新登录，再复查连接/选角和全线并保护到安全停服；有人不踢人，存档完成单独取证。离线无法发现配置源和采样同时少报，也不验证真实时钟或保护持续性。 |
+| `coordination`、`no_switch_ref`、`switch_ref`、`recorded_switch_count` | 授权执行端于跨服共享台账内原子去重互斥；同时冻结两服后续发布，超时只查旧批。相同请求返回旧回执，不同绑定同键冲突；真实次数由独立进程/pointer 记录核对。离线单批检查不实现持久化、去重或并发。 |
+| `running`、`evidence`、`freeze-released` | 运维和独立监测者核实际制品/配置、进程、存档新进度、内外健康并做批次对账；恢复通道不等于发布权限，解除须授权发布者与 PM 留痕。失证不解除，不能以重复发布、盲重试或旧档覆盖代替恢复。 |
 
-## 授权运维接入条件（未确认；不是执行指令）
+QA 首轮 [#2705](https://github.com/adwasd-dvd/stoneage-web/issues/2705#issuecomment-8033438442) 不改用例预期。本修订同一线路断言在旧头双服各失败 11、30、单线 11 秒三例；新头同一断言覆盖双服 −1/0/10/11/30/31 与单线陈旧。其余 QA 原判据须按下面映射由 QA 复验，结构相符和外判证据引用不计业务通过。
 
-1. 授权发布者独占服务端适配和安装。先确认已有固定动作、可信证据来源、脱敏回执和无切换联调方式。绑定固定目标，只有鉴权后的主动发布意图及只读查询；不复用测试权限、工单、客户端自报、离线结果或定时任务作授权。
-2. 权威台账原子占用 `(target,batch)`，绑定完整提交与制品；同元组只查询旧批次，不同元组同键拒绝，跨批次并发、未决或回退未证阻断；超时先查账，未知状态不重试切换。该工具只查一条历史，不做去重存储、锁或并发调度。
-3. 从真实可信来源逐项绑定批准的 ai-game 头、每个变更的同头独审、QA/目标全测与跳过项、发版清单、高风险精确审批、制品/配置/数据、备份回读及前一程序与配置标识。正式另核同批同头试玩健康和体验。所有证据及有效期由服务端复核，不能信任这里的布尔值。执行器在其原有发布互斥内、紧邻切换采集真实当前 UTC 与服务器配置的全线路清单（不是采样结果自列清单）；缺线、额外线路、未知、未来、陈旧或有人均不切换。发布记录分别按 #2520 / #2347 跟进，以当前批次规则为准，不复用过去的例外批准。
-4. 切换后立即核运行版本、健康和外部可用性；失败立即按批准的回退方案恢复前一程序、配置并保留切换后新进度，再做内外复验。回退未证阻断并告警；不得用盲重试、旧档覆盖或第二次发布掩盖异常。宿主身份、配置明细、数据和日志留在授权端，只输出脱敏摘要。
-5. 先在隔离环境补独立拒绝用例和故障回滚演练，再做授权端无副作用联调；安装前核精确变更清单、同头独审、撤回步骤和所需审批。首个符合条件的真实批次才能分别留存两服切换及外部核验回执；本工具的合成回执不能替代。
+### QA 编号映射
+
+| 首轮不可表达 | draft-2 / 外部责任 |
+| --- | --- |
+| P04 | 已准备并不代表空服；保留 `prepared`，有人的线路事实只进入准入检查，不生成切换记录。 |
+| W14、W15、W21、W22 | 按原输入逐条映射至 `expected_lines` / `lines` / `at`，真实配置、时钟及采样来源由授权端证明；具体编号的输入形态以 QA 固定映射为准。 |
+| B04 | 运行/清单/请求的制品绑定分别核对；以 QA 原用例对应的制品角色为准，未验证即不计通过。 |
+| B05 / B06 / B07 | `manifest.request.artifact_sha256` / `target` / `batch` 分别对请求；不能用请求补清单。 |
+| B24 | 按 QA 原用例由运维提供制品、配置、数据、备份或回退的对应证据；不从结构接受推定通过。 |
+| T05 | 按独立 `preview_manifest.request.artifact_sha256` 核 `preview.request.artifact_sha256`，不从正式请求反填。 |
+| C01 | 执行端持久去重并返回原回执；离线只拒绝重复回执或二次切换，不能实证同请求返回原记录。 |
+
+25 个原外判项须引用对应外部证据，不能将 false 变成 true，也不能把结构拒绝计为业务覆盖。编号及原事实以 QA 固定映射为准；没有编号定义不作对应结论。14 个故障演练及无切换联调另核。授权运维先确认既有互斥、只读来源、数据字段与回执，再商定无切换联调；真实 7640、5150 批次各按 #2520、#2347 独立留证，本草案不批准任何批次。
