@@ -24,10 +24,13 @@ func (w *World) packBeforeForage(e *entity) bool {
 		}
 	}
 	if !w.stackResidentMaterials(e) {
-		// Only close the final one-slot gap for a pending hunt. A ration
-		// reserved by another plan must remain individually accessible.
+		// Ordinary sorting yields to a savings goal. At zero discretionary
+		// cash, also allow a full bag to make room by merging plain rations,
+		// without a counter trip, sale or discard. Reserved rations stay separate.
 		const smallMeat = 1234
-		if handoff == nil || w.freeBagSlots(e) != 1 || !w.aiActors.adaptiveTraining ||
+		free := w.freeBagSlots(e)
+		canPack := free == 1 || free == 0 && w.residentDiscretionaryGold(e) == 0
+		if handoff == nil || !canPack || !w.aiActors.adaptiveTraining ||
 			r.training.gateTransport.floor != 0 || now.Before(r.waitCap.lowerTierUntil) ||
 			r.decision.active != nil || r.decision.pending != nil ||
 			r.workLedger.fromPreviousLife(e) || !w.residentLedgerPlanReady(e, r.workLedger) ||
