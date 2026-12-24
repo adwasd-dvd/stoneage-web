@@ -177,18 +177,23 @@ func (w *World) stepResidentEarthMission(e *entity) bool {
 	}
 }
 
-func (w *World) visitResidentAngelNPC(e *entity, visit residentAngelVisit) bool {
-	if e.floor != visit.floor {
-		return w.travelResidentEarthMission(e, visit.floor, visit.title)
-	}
+func (w *World) residentAngelNPC(floor int, file string) *entity {
 	var n *entity
-	for _, candidate := range w.floors[e.floor] {
-		if candidate.npc != nil && !candidate.hidden() && slices.Contains(candidate.npc.Args, visit.file) {
+	for _, candidate := range w.floors[floor] {
+		if candidate.npc != nil && !candidate.hidden() && slices.Contains(candidate.npc.Args, file) {
 			if n == nil || candidate.id < n.id {
 				n = candidate
 			}
 		}
 	}
+	return n
+}
+
+func (w *World) visitResidentAngelNPC(e *entity, visit residentAngelVisit) bool {
+	if e.floor != visit.floor {
+		return w.travelResidentEarthMission(e, visit.floor, visit.title)
+	}
+	n := w.residentAngelNPC(e.floor, visit.file)
 	if n == nil {
 		return false
 	}
@@ -594,8 +599,11 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 		return w.travelResidentEarthMission(e, earthIsland, "前往地系怪兽的岛屿")
 	}
 	if w.residentEarthNeedsTreatment(e) {
-		// Field recovery has already had its turn. The regional clinic
-		// uses the native party departure, route and healer on later ticks.
+		// Ordinary field care triggers below the expedition's departure
+		// thresholds. Try the supplies actually carried before a long walk.
+		if w.recoverWithAssist(e, fieldRecovery{healHP: 80, petHP: 75, medicine: true, spirits: true}) {
+			return true
+		}
 		e.aiActor.resident.returning = true
 		e.aiActor.goal = "精灵召唤 · 先去塔耳塔治疗再收集地龙蜥的牙"
 		return true
@@ -608,6 +616,15 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 		return true
 	}
 	e.aiActor.goal = "精灵召唤 · 走动遇敌收集地龙蜥的牙"
+	// The entire island shares the same encounter table. Patrol beside
+	// Gust so the fifth fang does not leave us across the maze. Reuse
+	// the ordinary path until close, then walk on legal encounter cells.
+	if gate := w.residentAngelNPC(earthIsland, "file:add80/sa75/angel/earth_10_6.arg"); gate != nil && chebyshev(e, gate) > 2 {
+		goal := aiWaypoint{x: gate.x, y: gate.y, radius: 1}
+		if w.planResidentAngelWalk(e, goal) {
+			return w.walkResidentAngel(e, goal)
+		}
+	}
 	for dir, step := range MOVE {
 		x, y := e.x+step[0], e.y+step[1]
 		if area := w.game.Battle.AreaAt(e.floor, x, y); area != nil && area.Index == earthFangArea && w.residentCanStep(e, x, y) {
