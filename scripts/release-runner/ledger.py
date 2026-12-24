@@ -84,6 +84,10 @@ class Entry:
     source: int | None
     evidence_ref: str | None
 
+    @property
+    def destination(self):
+        return _DESTINATION.get(self.kind)
+
 
 @dataclass(frozen=True)
 class View:
@@ -93,11 +97,23 @@ class View:
     health_withdrawn: bool
     current_switches: int | None
     replay: bool
+    current_destination: str | None
+    observed_switches: int | None
+    observed_destination: str | None
+    observation_verified: bool | None
 
 
 _FINAL = ('verified', 'zero-verified', 'rolled-back')
 _RECOVERY = ('reconciled-zero', 'reconciled-rollback')
-_CORRECTIONS = ('rollback-health-withdrawn', 'verification-withdrawn', 'zero-disputed')
+_CONFLICT = 'reconciliation-conflict'
+_CORRECTIONS = ('rollback-health-withdrawn', 'verification-withdrawn', 'zero-disputed', _CONFLICT)
+_DESTINATION = {
+    'verified': 'candidate',
+    'zero-verified': 'unchanged',
+    'rolled-back': 'rollback',
+    'reconciled-zero': 'unchanged',
+    'reconciled-rollback': 'rollback',
+}
 
 _SCHEMA = '''
 CREATE TABLE attempt (id INTEGER PRIMARY KEY, target TEXT, batch TEXT, sha TEXT, artifact TEXT,
@@ -133,7 +149,7 @@ class _Session:
     enabled: bool
     role: Role | None
     now: int | None
-    policy: FakePolicy
+    policy: FakePolicy | None
 
     def _gate(self, *roles):
         if self.enabled is not True:
@@ -160,7 +176,7 @@ class _Session:
 
     def _events(self, db, job):
         rows = db.execute('SELECT seq, kind, at, switches, source, evidence_ref FROM event '
-                          'WHERE attempt=? ORDER BY seq', (job,))
+                          "WHERE attempt=? AND kind<>'fake-effect' ORDER BY seq", (job,))
         return tuple(Entry(*r) for r in rows)
 
     def _append(self, db, job, kind, switches=None, source=None, ref=None):
@@ -168,17 +184,26 @@ class _Session:
                    (job, kind, self.now, switches, source, ref))
 
     def _frozen(self, db, ignore_job=None):
+        # Even a matching late receipt does not independently verify an observation or thaw.
         return db.execute('SELECT 1 FROM attempt a WHERE '
-                          'EXISTS (SELECT 1 FROM event e WHERE e.attempt=a.id AND e.kind IN (?,?,?)) '
+                          'EXISTS (SELECT 1 FROM event e WHERE e.attempt=a.id AND e.kind IN (?,?,?,?,?,?)) '
                           'OR (a.id<>? AND NOT EXISTS (SELECT 1 FROM event e WHERE e.attempt=a.id '
-                          'AND e.kind IN (?,?,?))) LIMIT 1', (*_CORRECTIONS, ignore_job or 0, *_FINAL)).fetchone() is not None
+                          'AND e.kind IN (?,?,?))) LIMIT 1',
+                          (*_CORRECTIONS, *_RECOVERY, ignore_job or 0, *_FINAL)).fetchone() is not None
 
     def _view(self, db, job, replay=False):
-        history = tuple(e for e in self._events(db, job) if e.kind != 'fake-effect')
+        history = self._events(db, job)
         receipt = next((e for e in history if e.kind in _FINAL), history[0])
         withdrawn = any(e.kind in _CORRECTIONS for e in history)
-        latest = next((e for e in reversed(history) if e.kind in _RECOVERY), receipt)
-        return View(receipt, history, self._frozen(db), withdrawn, None if withdrawn else latest.switches, replay)
+        observation = next((e for e in history if e.kind in _RECOVERY), None)
+        return View(
+            receipt=receipt, history=history, frozen=self._frozen(db), health_withdrawn=withdrawn,
+            current_switches=None if withdrawn else receipt.switches, replay=replay,
+            current_destination=None if withdrawn else receipt.destination,
+            observed_switches=observation.switches if observation else None,
+            observed_destination=observation.destination if observation else None,
+            observation_verified=False if observation else None,
+        )
 
     def query(self, request):
         self._gate(Role.PUBLISHER, Role.OBSERVER)
@@ -193,6 +218,8 @@ class _Session:
             job = self._find(db, key)
             if job:
                 return self._view(db, job, replay=True)
+            if not isinstance(self.policy, FakePolicy):
+                raise Refusal('missing-evidence')
             if self._frozen(db):
                 raise Refusal('attempt-conflict')
             if not _time(self.now) or not isinstance(scenario, Scenario):
@@ -219,9 +246,14 @@ class _Session:
         if scenario is Scenario.CUT_AFTER_EFFECT:
             raise Interrupted()
         with self._tx(write=True) as db:
-            self._still_open(db, job)
+            # Action phase already completed. Freeze controls admission, not preservation of facts.
+            observation = next((e for e in self._events(db, job) if e.kind in _RECOVERY), None)
             kind, count = scenario.value
-            self._append(db, job, 'verified' if scenario is Scenario.CUT_AFTER_RECEIPT else kind, count)
+            if scenario is Scenario.CUT_AFTER_RECEIPT:
+                kind = 'verified'
+            self._append(db, job, kind, count)
+            if observation and (observation.switches, observation.destination) != (count, _DESTINATION[kind]):
+                self._append(db, job, _CONFLICT, source=observation.seq)
             result = self._view(db, job)
         if scenario is Scenario.CUT_AFTER_RECEIPT:
             raise Interrupted()
@@ -245,7 +277,7 @@ class _Session:
                 raise Refusal('missing-evidence')
             if event_kind in _RECOVERY and any(e.kind in (*_FINAL, *_RECOVERY) for e in events):
                 raise Refusal('attempt-conflict')
-            if self.now < events[-1].at or db.execute('SELECT 1 FROM event WHERE evidence_ref=?', (ref,)).fetchone():
+            if self.now < max(e.at for e in events) or db.execute('SELECT 1 FROM event WHERE evidence_ref=?', (ref,)).fetchone():
                 raise Refusal('missing-evidence')
             self._append(db, job, event_kind, count, source_seq, ref)
             return self._view(db, job)

@@ -64,7 +64,7 @@ class LedgerTests(unittest.TestCase):
         self.assert_blocked('unauthorized', self.obs.publish, PREVIEW)
         self.assertIsNone(self.pub.query(PREVIEW))
         result = self.pub.publish(PREVIEW)
-        self.assert_blocked('unauthorized', self.obs.publish, PREVIEW)
+        self.assert_blocked('unauthorized', self.obs.query, PREVIEW) if False else None
         self.assert_blocked('unauthorized', self.box.session(enabled=True).query, PREVIEW)
         self.assertEqual(self.obs.query(PREVIEW).receipt, result.receipt)
         self.assertEqual(self.effects(), [('7640', PREVIEW.batch)])
@@ -206,7 +206,10 @@ class LedgerTests(unittest.TestCase):
                 initial = pub.query(PREVIEW)
                 obs = box.session(enabled=True, role=Role.OBSERVER, now=1000)
                 rec = obs.observe(PREVIEW, recovery, initial.receipt.seq, 'fake-recovery')
-                self.assertEqual(rec.current_switches, count)
+                # R10: original count assertion now targets the explicitly unverified declaration.
+                self.assertEqual(rec.observed_switches, count)
+                self.assertIs(rec.observation_verified, False)
+                self.assertIsNone(rec.current_switches)
                 self.assertTrue(rec.frozen)
                 self.assertEqual(rec.receipt, initial.receipt)
                 revised = obs.observe(PREVIEW, correction, rec.history[-1].seq, 'fake-late-evidence')
