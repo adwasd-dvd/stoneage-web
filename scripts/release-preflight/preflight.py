@@ -3,7 +3,7 @@ import json
 import re
 import sys
 
-VERSION = 'release-preflight-draft-4'
+VERSION = 'release-preflight-draft-5'
 MAX_BYTES = 16384
 MAX_LINE_AGE = 10
 TARGETS = ('7640', '5150')
@@ -185,6 +185,33 @@ def distinct_from(new_refs, previous):
     require(not previous.intersection(new_refs))
 
 
+def fixed_evidence(facts):
+    """The allowlist contains only sealed facts; everything else is one-use."""
+    for role in ('authorization', 'risk_gate', 'manifest', 'preview_manifest'):
+        item = facts.get(role)
+        if item is not None:
+            yield item['ref'], (role, item)
+    preview = facts.get('preview')
+    if preview is not None:
+        for role, item in preview['evidence'].items():
+            if item is not None:
+                yield item['ref'], ('preview.' + role, preview['request'], preview['at'], item)
+
+
+def admit(facts, req, at, prepared, prepared_at, past, fixed_history, *, switched=False):
+    reason = gate(facts, req, at, prepared, prepared_at, switched=switched)
+    if reason is not None:
+        return reason
+    # Each receipt already binds the same four request fields. Nested sealed trial
+    # proof also binds its own request and historical observation time.
+    fixed = dict(fixed_evidence(facts))
+    for evidence_id in past & record_refs(facts):
+        if evidence_id not in fixed or fixed_history.get(evidence_id) != fixed[evidence_id]:
+            return 'missing-evidence'
+    fixed_history.update(fixed)
+    return None
+
+
 def gate(facts, req, at, prepared, prepared_at, switched=False):
     keys = GATE | ({'preview', 'preview_manifest'} if req['target'] == '5150' else set())
     exact(facts, keys | ({'switch_ref'} if switched else set()))
@@ -308,7 +335,7 @@ def validate(doc):
     admission_reason = admission_at = observed_at = None
     admission = 'not-applicable'
     frozen = anomaly = late_fault = False
-    past = set()
+    past, fixed_history = set(), {}
     for receipt in receipts:
         exact(receipt, {'request', 'stage', 'at', 'proof'})
         stage, at, proof = (receipt[k] for k in ('stage', 'at', 'proof'))
@@ -329,14 +356,14 @@ def validate(doc):
             elif stage == 'rejected':
                 exact(proof, {'facts', 'reason', 'no_switch_ref'})
                 ref(proof['no_switch_ref'])
-                reason = gate(proof['facts'], req, at, prepared, prepared_at)
+                reason = admit(proof['facts'], req, at, prepared, prepared_at, past, fixed_history)
                 require(reason is not None and proof['reason'] == reason)
                 distinct_from([proof['no_switch_ref']], past | record_refs(proof['facts']))
                 coord = proof['facts']['coordination']
                 frozen = coord is not None and coord['result'] == 'frozen'
             elif stage in ('checked-not-switched', 'switch-pending-verification'):
                 is_switch = stage == 'switch-pending-verification'
-                require(gate(proof, req, at, prepared, prepared_at, switched=is_switch) is None)
+                require(admit(proof, req, at, prepared, prepared_at, past, fixed_history, switched=is_switch) is None)
                 if is_switch:
                     other = {k: v for k, v in proof.items() if k != 'switch_ref'}
                     distinct_from([proof['switch_ref']], past | record_refs(other))
@@ -362,7 +389,8 @@ def validate(doc):
                             require(timestamp(when) and last_at <= when <= at)
                             tied = when in (last_at, at)
                             exact(snapshot, {'at', 'facts', 'order_ref'} if tied else {'at', 'facts'})
-                            admission_reason = gate(snapshot['facts'], req, when, prepared, prepared_at)
+                            admission_reason = admit(snapshot['facts'], req, when, prepared, prepared_at,
+                                                     past, fixed_history)
                             gate_refs = record_refs(snapshot['facts'])
                             distinct_from(incident, gate_refs)
                             if tied:
