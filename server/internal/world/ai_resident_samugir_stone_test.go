@@ -8,7 +8,7 @@ import (
 // Unlike a rescue that is still waiting for a reward slot, the same
 // four-stone stage is already active at both ends of this round trip.
 func TestSamugirStoneReentry(t *testing.T) {
-	for _, mode := range []string{"repeat", "autonomous", "progress", "training", "next-stage", "recovered", "new-hold", "native"} {
+	for _, mode := range []string{"repeat", "autonomous", "progress", "training", "next-stage", "recovered", "new-hold", "native", "stronger"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -26,6 +26,12 @@ func TestSamugirStoneReentry(t *testing.T) {
 				if block == nil {
 					t.Error("missing stone route hold")
 					return
+				}
+				// Run the scheduler's usual selection before the first crossing.
+				// Otherwise the first tick at home can improve the loadout.
+				if mode == "autonomous" {
+					w.maintainAIActorMount(e)
+					w.improveResidentBattlePet(e)
 				}
 				gold, bag, pets := e.char.Gold, *e.inv, e.pets.Pets
 				bid := samugirEntryBid(w, e)
@@ -73,14 +79,10 @@ func TestSamugirStoneReentry(t *testing.T) {
 					loadout, began := w.residentTrainingLoadout(e), *now
 					for end := now.Add(2 * time.Minute); now.Before(end); {
 						*now = now.Add(residentPulse)
-						floor, idle := e.floor, r.script == nil
-						visit := r.samugirVisit
+						floor := e.floor
 						w.stepAIActors(*now, true, true, false)
-						if idle && r.script != nil || floor != 500 && e.floor == 500 {
-							t.Logf("at=%s from=%d to=%d standalone=%t selected=%q recalled=%t deferred=%t held=%t improved=%t commitment=%q",
-								now.Sub(began), floor, e.floor, r.script != nil && r.script.entryID == residentHeroIslandEntryScript.ID,
-								residentSelectedBid(r.intent).Quest, visit != nil && visit.recalled, w.deferSamugirRescue(e),
-								w.samugirStoneBlock(e) != nil, w.residentTrainingLoadout(e).improvesOn(loadout), w.residentTripCommitment(e))
+						if now.Sub(began) == residentPulse && w.residentTrainingLoadout(e).improvesOn(loadout) {
+							t.Error("combat strength improved on the first tick")
 						}
 						if floor != 500 && e.floor == 500 {
 							repeats++
@@ -100,6 +102,13 @@ func TestSamugirStoneReentry(t *testing.T) {
 						}}
 					case "next-stage":
 						e.setEventNow(55)
+					case "stronger":
+						before := w.residentTrainingLoadout(e)
+						e.char.Str += 500
+						if !w.residentTrainingLoadout(e).improvesOn(before) {
+							t.Error("expected stronger loadout")
+							return
+						}
 					case "new-hold":
 						*now = block.RetryAfter
 						if w.blockResidentWork(e, "quest:"+heroWaterStonePlan, residentBlockRoute, "", residentWorkNeed{}) == nil {
