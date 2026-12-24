@@ -98,6 +98,52 @@ func TestNorthKnowledge(t *testing.T) {
 	})
 }
 
+func TestNorthKnowledgeSadonPreparation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "sadonprep", 1100, 48, 91)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		check := func(phase, next string, level, free, need int) {
+			t.Helper()
+			a, _ := w.sadonEntry(e)
+			if (a.Reason != "") != (phase == "unconfirmed") || a.Reason != "" && a.Reason != next {
+				t.Errorf("unexpected script gate for %s: %q", next, a.Reason)
+			}
+			k := w.questKnowledgeFor(e, sadonID)
+			if k == nil || k.Phase != phase || k.Next != next || k.RequiredLevel != level || k.FreeBag != free || k.NeedFree != need {
+				t.Errorf("want %s %s level=%d free=%d need=%d, got %+v", phase, next, level, free, need, k)
+			}
+		}
+		fillDispositionBag(e, 3)
+		e.char.Level = 15
+		check("unconfirmed", "请达到 16 级", 16, 3, 4)
+		e.char.Level = 16
+		check("unconfirmed", "请至少留 4 格背包", 16, 3, 4)
+		fillDispositionBag(e, 4)
+		check("accept", sadonSteps[sadonBegin], 16, 4, 4)
+
+		e.setEventNow(13)
+		fillDispositionBag(e, 3)
+		w.addItem(e.inv, w.newItem(g.Items[2428]))
+		check("unconfirmed", "请至少留 3 格背包", 0, 2, 3)
+		fillDispositionBag(e, 4)
+		w.addItem(e.inv, w.newItem(g.Items[2428]))
+		check("continue", sadonSteps[sadonReplace], 0, 3, 3)
+		w.addItem(e.inv, w.newItem(g.Items[2431]))
+		check("continue", sadonSteps[sadonTwo], 0, 2, 2)
+		w.addItem(e.inv, w.newItem(g.Items[2429]))
+		check("continue", sadonSteps[sadonThree], 0, 1, 1)
+		w.addItem(e.inv, w.newItem(g.Items[2430]))
+		check("submit", sadonSteps[sadonReturn], 0, 0, 0)
+		e.clearEventNow(13)
+		e.setEventDone(13)
+		fillDispositionBag(e, 0)
+		if k := w.questKnowledgeFor(e, sadonID); k == nil || k.Phase != "done" || k.RequiredLevel != 0 || k.NeedFree != 0 {
+			t.Error(k)
+		}
+	})
+}
+
 func TestNorthKnowledgeResident(t *testing.T) {
 	w, db, _ := setup(t)
 	c := newChar(t, db, "residentguide", 1100, 48, 91)
@@ -129,7 +175,11 @@ func TestNorthKnowledgeResident(t *testing.T) {
 			t.Error(k)
 		}
 		e.setEventNow(13)
-		if k := w.currentQuestKnowledge(e); k == nil || k.Next != sadonSteps[sadonReplace] {
+		if k := w.currentQuestKnowledge(e); k == nil || k.Next != sadonSteps[sadonReplace] || k.NeedFree != 4 || k.RequiredLevel != 0 {
+			t.Error(k)
+		}
+		fillDispositionBag(e, 3)
+		if k := w.currentQuestKnowledge(e); k == nil || k.Phase != "unconfirmed" || k.NeedFree != 4 || k.FreeBag != 3 {
 			t.Error(k)
 		}
 	})
