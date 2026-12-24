@@ -8,25 +8,60 @@ type packedForage struct {
 	at, until time.Time
 	need      int
 	intent    residentIntent
+	savings   *residentEarnGoal // only the full-bag, nonzero-discretionary path
+}
+
+// A funding quote alone must not let a full bag bypass ordinary sorting.
+// Use the same session window that rememberSelectedFare bound to the script.
+func (w *World) packedForageSavings(b *residentWorkBlock, g *residentEarnGoal, now time.Time) bool {
+	if g == nil || !now.Before(g.Until) || !g.Until.Equal(b.earnStartUntil) || g.Target != b.NeedGold ||
+		b.Bid.Script == "" || b.Key != "script:"+b.Bid.Script {
+		return false
+	}
+	p := w.aiActors.scripts[b.Bid.Script]
+	if p == nil || p.ID != b.Bid.Script {
+		return false
+	}
+	if b.earnQuest != "" {
+		return p == w.aiActors.activityScripts[b.earnQuest] && g.For == residentLedgerQuestTitle(b.earnQuest)
+	}
+	return p.Title != "" && g.For == p.Title
 }
 
 func (w *World) packBeforeForage(e *entity) bool {
 	r := e.aiActor.resident
-	waiting := r.training.gateLayover && e.floor == fishingVillage && r.circuit.villageFloor == fishingVillage && w.freeBagSlots(e) < 2
-	var handoff *packedForage
+	free := w.freeBagSlots(e)
+	waiting := r.training.gateLayover && e.floor == fishingVillage && r.circuit.villageFloor == fishingVillage && free < 2
+	var handoff, savingsHandoff *packedForage
+	needsSavings := waiting && free == 0 && w.residentDiscretionaryGold(e) > 0
 	now := w.now()
 	if waiting && r.packedForage == nil && r.gateForageUntil.IsZero() && w.residentLedgerMode() == residentLedgerOn && r.workLedger != nil {
-		for _, b := range r.workLedger.Blocked {
-			if b.Reason == residentBlockGold && b.Key != "" && b.NeedGold > 0 && b.NeedGold > e.char.Gold && b.blocked(now) && !b.filling(now) {
-				handoff = &packedForage{key: b.Key, at: b.At, until: now.Add(3 * time.Minute), need: b.NeedGold, intent: r.intent}
+		for i := range r.workLedger.Blocked {
+			b := &r.workLedger.Blocked[i]
+			if b.Reason != residentBlockGold || b.Key == "" || b.NeedGold <= e.char.Gold || b.NeedGold <= 0 || !b.blocked(now) || b.filling(now) {
+				continue
+			}
+			p := packedForage{key: b.Key, at: b.At, until: now.Add(3 * time.Minute), need: b.NeedGold, intent: r.intent}
+			if handoff == nil {
+				first := p
+				handoff = &first
+			}
+			if !needsSavings {
+				break
+			}
+			if w.packedForageSavings(b, r.earnGoal, now) {
+				p.savings = r.earnGoal
+				savingsHandoff = &p
 				break
 			}
 		}
 	}
 	if !w.stackResidentMaterials(e) {
-		// A savings goal can suppress ordinary sorting even with cash on
-		// hand. The live funding block and missing space in handoff still
-		// apply. Merging plain rations costs nothing; reserved rations stay separate.
+		// Keep the old one-free-slot and zero-discretionary-cash paths.
+		// A full bag with discretionary cash needs the bound savings goal.
+		if needsSavings {
+			handoff = savingsHandoff
+		}
 		const smallMeat = 1234
 		if handoff == nil || !w.aiActors.adaptiveTraining ||
 			r.training.gateTransport.floor != 0 || now.Before(r.waitCap.lowerTierUntil) ||
@@ -58,7 +93,8 @@ func (w *World) resumePackedForage(e *entity) bool {
 		return false
 	}
 	for _, b := range r.workLedger.Blocked {
-		if b.Key != p.key || b.At != p.at || b.Reason != residentBlockGold || b.NeedGold != p.need || !b.blocked(now) || b.filling(now) || w.residentWorkGapClosed(e, &b) {
+		if b.Key != p.key || b.At != p.at || b.Reason != residentBlockGold || b.NeedGold != p.need || !b.blocked(now) || b.filling(now) || w.residentWorkGapClosed(e, &b) ||
+			p.savings != nil && (r.earnGoal != p.savings || !w.packedForageSavings(&b, p.savings, now)) {
 			continue
 		}
 		field := e

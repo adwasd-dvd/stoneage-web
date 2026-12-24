@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -37,8 +38,7 @@ func TestResidentSavingsPack(t *testing.T) {
 				w.aiActors.workLedger = residentLedgerOn
 				w.Rules.DropRate, w.Rules.BattleGold = 1, 100
 				at := *now
-				r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{Key: "script:gate", Reason: residentBlockGold, NeedGold: need, At: at, RetryAfter: now.Add(time.Hour)}}}
-				r.earnGoal = &residentEarnGoal{For: "gate", Target: need, Until: now.Add(time.Hour)}
+				bindSavingsPackFixture(w, e, at, need)
 				r.training.gateRecheck = now.Add(45 * time.Second)
 				r.nextGearSupply = now.Add(time.Hour)
 				e.inv = &inventory{}
@@ -134,6 +134,101 @@ func TestResidentSavingsPack(t *testing.T) {
 					t.Error("original funding block was lost, replaced or closed early")
 				}
 				t.Logf("free=%d→%d field=%d combat=%d wallet=%d→%d", 0, w.freeBagSlots(e), field, combat, tc.gold, e.char.Gold)
+			})
+			if w.Panics() != 0 {
+				t.Error("world panic")
+			}
+		})
+	}
+}
+
+// Bind the synthetic gate shortfall through the same selected-dispatch
+// bookkeeping used by the resident. A score or block by itself is not enough.
+func bindSavingsPackFixture(w *World, e *entity, now time.Time, need int) {
+	r := e.aiActor.resident
+	p := &activities.Script{ID: "gate", Title: "gate"}
+	bid := residentBid{Goal: "script", Script: p.ID}
+	w.aiActors.scripts[p.ID] = p
+	r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{
+		Key: "script:gate", Bid: bid, Reason: residentBlockGold, NeedGold: need, At: now, RetryAfter: now.Add(time.Hour),
+	}}}
+	r.earnGoal = &residentEarnGoal{For: p.Title, Target: need, Until: now.Add(time.Hour)}
+	w.rememberSelectedFare(e, bid, p, "", p.Title, &scriptShortfall{Kind: shortfallGold, Need: need})
+}
+
+func TestResidentSavingsPackRequiresMatchingGoal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		wantFree int
+	}{
+		{"matching", 2}, {"absent", 0}, {"expired", 0}, {"different-purpose", 0},
+		{"different-target", 0}, {"unbound", 0}, {"second-block", 2}, {"expires-before-walk", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				r := e.aiActor.resident
+				e.char.Level, e.char.Gold, e.char.Trans = 102, 500, 0
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 180, 180, 180, 100
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.setEventDone(4)
+				w.aiActors.workLedger = residentLedgerOn
+				bindSavingsPackFixture(w, e, *now, 8102)
+				b := r.workLedger.block("script:gate")
+				if b == nil || !b.earnStartUntil.Equal(r.earnGoal.Until) || w.residentDiscretionaryGold(e) <= 0 {
+					t.Error("expected session-bound goal and positive discretionary cash")
+					return
+				}
+				switch tc.name {
+				case "absent":
+					r.earnGoal = nil
+				case "expired":
+					*now = r.earnGoal.Until
+					b.RetryAfter = now.Add(time.Minute) // the block is still valid; only the goal lapsed
+				case "different-purpose":
+					r.earnGoal.For = "other"
+				case "different-target":
+					r.earnGoal.Target++
+				case "unbound":
+					b.earnStartUntil = time.Time{}
+				case "second-block":
+					other := *b
+					other.Key, other.Bid.Script = "script:other", "other"
+					w.aiActors.scripts["other"] = &activities.Script{ID: "other", Title: "other"}
+					r.workLedger.Blocked = append([]residentWorkBlock{other}, *b)
+				case "expires-before-walk":
+					r.earnGoal.Until = now.Add(time.Second)
+					b.earnStartUntil = r.earnGoal.Until
+				}
+				e.inv = &inventory{}
+				const first = data.EquipSlots
+				for slot := first; slot < data.ItemSlots; slot++ {
+					if slot < first+3 {
+						e.inv[slot] = w.newItem(game.Items[1234])
+					} else {
+						e.inv[slot] = w.newItem(game.Items[1612])
+						e.inv[slot].QuestReward = true
+					}
+				}
+				before, pool := e.inv.String(), e.char.Pool
+				b = r.workLedger.block("script:gate")
+				at := b.At
+				packed := w.packBeforeForage(e)
+				if got := w.freeBagSlots(e); got != tc.wantFree || packed != (tc.wantFree > 0) ||
+					(tc.wantFree == 0 && (e.inv.String() != before || r.packedForage != nil)) ||
+					(tc.wantFree > 0 && (r.packedForage == nil || r.packedForage.key != b.Key || !r.packedForage.at.Equal(at))) {
+					t.Errorf("packed=%v free=%d want=%d handoff=%+v", packed, got, tc.wantFree, r.packedForage)
+				}
+				if e.char.Gold != 500 || e.char.Pool != pool || w.countItem(e, 1234) != 3 || b.NeedGold != 8102 || !b.At.Equal(at) || !b.blocked(*now) {
+					t.Error("packing changed funds, rations or original block")
+				}
+				if tc.name == "expires-before-walk" && r.packedForage != nil {
+					*now = r.earnGoal.Until
+					if w.resumePackedForage(e) || r.packedForage != nil || !r.training.gateLayover {
+						t.Error("expired goal still authorized the handoff")
+					}
+				}
 			})
 			if w.Panics() != 0 {
 				t.Error("world panic")
