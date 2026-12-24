@@ -45,3 +45,5 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/simlines -v
 5. 隔离副本没有 `.git` 时，回执写 `sha_verified: false`，由执行器自己证明提交。
 6. 把 `summary.json` 交回请求方，原始日志留在执行端。跳过原因是用例写的原文，可能含路径，交回前由执行端另做脱敏。`full` 模式也可把 `go test -json` 日志交给 `summarize`，补上跳过名单。
 7. 使用 `summarize` 前，执行器自己核对任务终态、原日志摘要（对照回执的 `log_sha256`）和包数（`packages`）。
+
+中断回放 `server/tools/replay` 要独占全部槽，不在这里，也不与这些线并行。
