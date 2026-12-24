@@ -601,7 +601,9 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 	if w.residentEarthNeedsTreatment(e) {
 		// Ordinary field care triggers below the expedition's departure
 		// thresholds. Try the supplies actually carried before a long walk.
-		if w.recoverWithAssist(e, fieldRecovery{healHP: 80, petHP: 75, medicine: true, spirits: true}) {
+		// A party needs the joint clinic trip, and a critically wounded
+		// solo hunter must not delay the retreat for a small heal.
+		if e.party == nil && !w.belowEncounterHP(e, 65) && w.recoverWithAssist(e, fieldRecovery{healHP: 80, petHP: 75, medicine: true, spirits: true}) {
 			return true
 		}
 		e.aiActor.resident.returning = true

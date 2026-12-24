@@ -245,6 +245,8 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 		for range 15 {
 			w.addItem(p.inv, w.newItem(game.Items[transShard]))
 		}
+		w.publishPets(p)
+		w.itemsChanged(p)
 		w.placeOnFloor(p, king.floor, king.x+1, king.y, 2)
 	})
 	<-w.Leave(heroID, hc)
@@ -256,7 +258,7 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	w.Do(func() {
 		p := w.players[heroID]
 		n, err := w.angelHeroCompletions(p)
-		if err != nil || n != 1 || w.countItem(p, transShard) != 15 || w.Rules.CancelAngelTrans >= 1 {
+		if err != nil || n != 1 || transFindPet(p, transSixPetOK) < 0 || w.countItem(p, transShard) != 15 || w.Rules.CancelAngelTrans >= 1 {
 			t.Errorf("on re-entry: credits=%d fragments=%d waiver=%d err=%v", n, w.countItem(p, transShard), w.Rules.CancelAngelTrans, err)
 		}
 	})
