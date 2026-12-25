@@ -284,6 +284,116 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   assert.equal(a.careSession.enabled.discard, false);
 });
 
+test("STW #131-1065 keeps every meat of the item table that has a use, by hand and automatically", t => {
+  const { a, d, page, arm, calls } = fixture(t);
+  const meat = { pile:1, guard:"g", usable:true };
+  // Names, images, memos and server marks as the current item table yields them.
+  d.inventory.items = [
+    {...meat, slot:9, instance:"1811", id:1811, name:"宠物忠诚肉片", memo:"肉汁丰富的肉片              宠物的忠诚度+10上升", image:24035, flags:257},
+    {...meat, slot:10, instance:"1796", id:1796, name:"毒蛇的肉", memo:"前后10回合中毒              含有剧毒的蛇肉", image:24042, flags:1},
+    {...meat, slot:11, instance:"1816", id:1816, name:"超级补的肉", memo:"我方全体体力回复", image:24042, flags:1},
+    {...meat, slot:12, instance:"1234", id:1234, name:"小块肉", memo:"耐久力20前后回复", image:24008, flags:257, battleRecovery:"hp"},
+  ];
+  const picked = [];
+  a.dropItems = slots => picked.push(...slots);
+  a.host.dropItem = slot => {
+    calls.push(slot);
+    d.inventory.items = d.inventory.items.filter(i => i.slot !== slot);
+    d.inventory.dropCounts = {...d.inventory.dropCounts, [slot]:1};
+  };
+  page.get("131-meat").checked = true;
+  page.get("131-manual").onclick();
+  arm("131-1065");
+  arm("131-auto");
+  for (let now = 0; now < 3000; now += 500) stwCareTick(a, now);
+  assert.deepEqual([picked, calls], [[], []]);
+  // Invented: no such item exists today. A meat without any use would go.
+  d.inventory.items.push({ slot:14, pile:1, guard:"g", instance:"none", name:"无用途的肉", memo:"", image:24001, flags:257 });
+  page.get("131-manual").onclick();
+  for (let now = 3000; now < 6000; now += 500) stwCareTick(a, now);
+  assert.deepEqual([picked, calls], [[14], [14]]);
+  // A keyword the player typed still reaches the loyalty meat.
+  page.get("131-1368-slots").value = "1";
+  page.get("131-1368-words").value = "忠诚";
+  arm("131-1368");
+  arm("131-auto");
+  for (let now = 6000; now < 9000; now += 500) stwCareTick(a, now);
+  assert.deepEqual(calls, [14, 9]);
+});
+
+test("STW #131-auto waits on full ground without sending or losing the setting", t => {
+  const { a, d, page, arm, calls } = fixture(t);
+  a.host.dropItem = (...args) => calls.push(args);
+  d.inventory.items = [{ slot:9, pile:1, name:"肉", image:24001, guard:"guard", flags:256, instance:"one" }];
+  let free = 0;
+  a.freeDropTiles = () => free;
+  page.get("131-1368-slots").value = "1";
+  page.get("131-1368-words").value = "肉";
+  arm("131-1368");
+  const auto = arm("131-auto");
+  for (let now = 0; now <= 20000; now += 500) stwCareTick(a, now);
+  assert.deepEqual(calls, []);
+  assert.equal(auto.checked, true);
+  assert.match(page.get("131-auto-note").textContent, /地面已满/);
+  free = 1;
+  stwCareTick(a, 20500);
+  assert.deepEqual(calls, [[9,"guard:stw:one",1]]);
+  stwCareTick(a, 29000);
+  assert.equal(auto.checked, false); // a real missing receipt still stops
+  assert.equal(calls.length, 1);
+});
+
+test("STW #131-auto says why it is idle during a task, a route or a parcel grant", t => {
+  const { a, d, page, arm, calls } = fixture(t);
+  a.host.dropItem = (...args) => calls.push(args);
+  d.inventory.items = [{ slot:9, pile:1, name:"肉", image:24001, guard:"guard", flags:256, instance:"one" }];
+  page.get("131-1368-slots").value = "1";
+  page.get("131-1368-words").value = "肉";
+  arm("131-1368");
+  arm("131-auto");
+  const note = () => page.get("131-auto-note").textContent;
+  a.serverTask = { state:"running" };
+  stwCareTick(a, 0);
+  assert.match(note(), /任务进行中/);
+  a.serverTask = null;
+  a.run = { mode:"route" };
+  stwCareTick(a, 500);
+  assert.match(note(), /路线/);
+  a.run = null;
+  a.teamSession = { permit:{} };
+  stwCareTick(a, 1000);
+  assert.match(note(), /寄送/);
+  assert.deepEqual(calls, []);
+  a.teamSession = null;
+  stwCareTick(a, 1500);
+  assert.equal(calls.length, 1);
+  assert.equal(note(), "");
+});
+
+test("STW #131 disposal text survives a login but every permission starts off", t => {
+  const { a, d, page, arm, calls } = fixture(t);
+  a.host.dropItem = (...args) => calls.push(args);
+  d.inventory.items = [{ slot:9, pile:1, name:"肉", image:24001, guard:"guard", flags:256, instance:"one" }];
+  page.get("131-1368-slots").value = "1,2";
+  page.get("131-1368-words").value = "肉|石头";
+  arm("131-1368");
+  arm("131-1065");
+  arm("131-auto");
+  assert.doesNotMatch(JSON.stringify(a.policy.care), /guard|instance|enabled/);
+  a.policy = JSON.parse(JSON.stringify(a.policy));
+  stwCareReset(a);
+  renderStwCare(page, a);
+  assert.equal(page.get("131-1368-slots").value, "1,2");
+  assert.equal(page.get("131-1368-words").value, "肉|石头");
+  for (const code of ["131-1366", "131-1368", "131-1065", "131-auto"]) assert.equal(page.get(code).checked, false);
+  stwCareTick(a, 0);
+  assert.deepEqual(calls, []);
+  a.policy.care.discard = { include:{ slots:[1], words:null } };
+  stwCareReset(a);
+  renderStwCare(page, a);
+  assert.equal(page.get("131-1368-slots").value, "");
+});
+
 test("Lv.1 limits apply independently to actual max HP, attack, defence and agility", () => {
   const p = { level:1, name:"乌力", maxHp:39, hp:1, atk:8, def:6, agi:5 };
   const h = {names:[p.name], lockNames:true, level:1}, limits = {hp:39, atk:8, def:6, agi:5};

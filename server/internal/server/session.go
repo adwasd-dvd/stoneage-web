@@ -113,17 +113,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type session struct {
-	srv     *Server
-	conn    *websocket.Conn
-	out     chan []byte
-	log     *slog.Logger
-	account store.Account
-	line    *Line            // 已选择的线路
-	char    *store.Character // 进入世界后非空
-	closeMu sync.Once
-	cancel  context.CancelFunc
-	ip      string
-	done    chan struct{} // run 结束（已经 leaveWorld）时关闭；顶号的新连线等它
+	srv                   *Server
+	conn                  *websocket.Conn
+	out                   chan []byte
+	log                   *slog.Logger
+	account               store.Account
+	line                  *Line            // 已选择的线路
+	char                  *store.Character // 进入世界后非空
+	recoveryConfigDropped bool             // coalesce drops until another config reaches the world
+	closeMu               sync.Once
+	cancel                context.CancelFunc
+	ip                    string
+	done                  chan struct{} // run 结束（已经 leaveWorld）时关闭；顶号的新连线等它
 }
 
 // Account 是登录的账号名（世界按它判断是不是 GM，World.GMs）。
@@ -168,6 +169,21 @@ func isBattleReceipt(b []byte) bool {
 	return ok && (bytes.HasPrefix(rest, []byte(`"`)) || bytes.HasPrefix(rest, []byte(`Support"`)))
 }
 
+// Like battle receipts, this peeks only at the canonical leading type. It
+// never decodes over-budget traffic or grants a rate-limit exemption.
+func isAssistConfig(b []byte) bool {
+	rest, ok := bytes.CutPrefix(b, []byte(`{"t":"AssistConfig"`))
+	return ok && (bytes.HasPrefix(rest, []byte(",")) || bytes.HasPrefix(rest, []byte("}")))
+}
+
+func (s *session) noteAssistConfigDrop(b []byte) {
+	if s.char == nil || s.recoveryConfigDropped || !isAssistConfig(b) {
+		return
+	}
+	s.recoveryConfigDropped = true
+	s.line.World.AssistRecoveryConfigDropped(int(s.char.ID), s)
+}
+
 func (s *session) run(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
@@ -205,6 +221,7 @@ func (s *session) run(parent context.Context) {
 		if receipt {
 			receipts--
 		} else if tokens < 1 {
+			s.noteAssistConfigDrop(b)
 			s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
 			continue
 		} else {
@@ -219,6 +236,7 @@ func (s *session) run(parent context.Context) {
 			}
 		}
 		if err != nil {
+			s.noteAssistConfigDrop(b)
 			s.log.Debug("消息格式不对", "err", err)
 			s.Send(&proto.Error{Code: "bad_message", Message: "消息格式不对"})
 			continue
@@ -560,9 +578,10 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.AssistHelp:
 		w.AssistHelp(id, *m)
 	case *proto.AssistTaskControl:
-		w.AssistTaskControl(id, *m)
+		w.AssistTaskControlFrom(id, s, *m)
 	case *proto.AssistConfig:
-		w.ConfigureAssist(id, *m)
+		s.recoveryConfigDropped = false
+		w.ConfigureAssistFrom(id, s, *m)
 	case *proto.AssistPartyRecruit:
 		w.AssistPartyRecruit(id, *m)
 	case *proto.BattleCommand:
@@ -657,6 +676,7 @@ func (s *session) leaveWorld() <-chan struct{} {
 	}
 	id := s.char.ID
 	s.char = nil
+	s.recoveryConfigDropped = false
 	saved := s.line.World.Leave(int(id), s)
 	s.srv.mu.Lock()
 	if s.srv.logoutSaves == nil {

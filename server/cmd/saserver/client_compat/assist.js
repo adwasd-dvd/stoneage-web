@@ -2617,6 +2617,9 @@ export class FieldAssist {
     const current = () => this.powered && key && this.key === key && page.contains(root) &&
       this.settings.open && !page.hidden;
     const names = ["体力", "腕力", "耐力", "速度"];
+    // Goals and order are a preference. Spending is armed anew every login.
+    const saved = this.policy.points, whole = (v,min,max,other) =>
+      Number.isInteger(v) && v >= min && v <= max ? v : other;
     element("small", "目标为基础属性。顺序小的先加，同序按体、腕、耐、速。目标 0 跳过。", root);
     const columns = element("div","",root,{class:"sa-stw-point-row stw-point-head"});
     for (const title of ["属性","当前","目标","顺序"]) element("span",title,columns);
@@ -2624,12 +2627,18 @@ export class FieldAssist {
       const row = element("div", "", root, {class:"sa-stw-point-row"});
       element("span", names[i], row);
       element("output", String(status?.[k] ?? 0), row);
-      const goal = stwNumber(row,"目标",this.statPlan?.goals[i] ?? 0,999);
-      const rank = stwNumber(row,"顺序",this.statPlan?.ranks[i] ?? i+1,4);
+      const goal = stwNumber(row,"目标",this.statPlan?.goals[i] ?? whole(saved?.goals?.[i],0,999,0),999);
+      const rank = stwNumber(row,"顺序",this.statPlan?.ranks[i] ?? whole(saved?.ranks?.[i],1,4,i+1),4);
       goal.setAttribute("aria-label",names[i]+"目标");
       rank.setAttribute("aria-label",names[i]+"顺序");
       rank.min = 1;
-      goal.onchange = rank.onchange = () => { if (current()) this.stopStatPlan("设置已改，请重新开启。"); };
+      goal.onchange = rank.onchange = () => {
+        if (!current()) return;
+        this.stopStatPlan("设置已改，请重新开启。");
+        this.policy.points = { goals: rows.map(([x]) => whole(Number(x.value),0,999,0)),
+          ranks: rows.map(([,x],n) => whole(Number(x.value),1,4,n+1)) };
+        this.savePolicy();
+      };
       return [goal,rank];
     });
     const enabled = this.pointsToggle = stwBox(root, "本次登录自动加点", !!this.statPlan, "199-1569");
@@ -2669,13 +2678,24 @@ export class FieldAssist {
     if (st && (plan.trans !== st.trans || st.level < plan.level)) return this.stopStatPlan("角色阶段变化，停止自动加点。");
     if (plan.pending) {
       const {key, before, left} = plan.pending;
-      if (now >= this.pointsWait) return this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
-      if (st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1) {
+      const landed = !!st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1;
+      // Frames stop while a phone is locked or the tab is hidden. The first
+      // gap per point may settle a receipt that landed meanwhile, or wait one
+      // more second for a queued one. Past any other deadline a match is too
+      // late to go on to the next point. Never send the point again.
+      const gap = now - plan.pending.seen > 1000, first = gap && !plan.pending.resumed;
+      if (landed && (first || !gap && now < this.pointsWait)) {
         plan.pending = null;
         this.pointsWait = 0;
         this.pointsResult = "加点已确认，剩余 " + (left-1) + " 点。";
         if (this.pointsNote) this.pointsNote.textContent = this.pointsResult;
+      } else if (first) {
+        plan.pending.resumed = true;
+        this.pointsWait = now + 1000;
+      } else if (gap || now >= this.pointsWait) {
+        this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
       }
+      if (plan.pending) plan.pending.seen = now;
       return;
     }
     const ready = !this.settings?.open && !this.guard &&
@@ -2690,7 +2710,7 @@ export class FieldAssist {
     if (!(st.points > 0)) return;
     const key = stwStatKeys[best];
     if (!this.host.spendPoint?.(best)) return this.stopStatPlan("当前无法加点，已停止。");
-    plan.pending = {key,before:st[key] ?? 0,left:st.points};
+    plan.pending = {key,before:st[key] ?? 0,left:st.points,seen:now};
     this.pointsWait = now + 1000;
   }
 
