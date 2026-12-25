@@ -39,15 +39,18 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		t.Fatal("required isolated game data unavailable; replay not run")
 	}
+	var directRest continuityRestBoundary2178
 	for _, tc := range []struct {
 		name  string
 		order continuityOrder2178
+		paced bool
 	}{
-		{"live_order", continuityLive2178},
-		{"expired_before_release", continuityExpireBeforeRelease2178},
-		{"expired_during_bag_return", continuityExpireDuringReturn2178},
-		{"revoked_during_bag_return", continuityRevokeDuringReturn2178},
-		{"clinic_ownership_and_invalidation", continuityClinicBoundary2178},
+		{"live_order", continuityLive2178, false},
+		{"expired_before_release", continuityExpireBeforeRelease2178, false},
+		{"expired_during_bag_return", continuityExpireDuringReturn2178, false},
+		{"revoked_during_bag_return", continuityRevokeDuringReturn2178, false},
+		{"clinic_ownership_and_invalidation", continuityClinicBoundary2178, false},
+		{"live_order_native_rest_scheduler", continuityLive2178, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			game := *testWorldGame(t)
@@ -57,7 +60,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 			battleData := *game.Battle
 			game.Battle = &battleData // the second encounter's data must never reach another world
 			w, _, _ := setupWithGame(t, &game)
-			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, &game, tc.order) })
+			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, &game, tc.order, tc.paced, &directRest) })
 			if w.Panics() != 0 {
 				t.Fatal("world panicked; not a resident behavior result")
 			}
@@ -65,7 +68,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	}
 }
 
-func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178) {
+func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178, paced bool, directRest *continuityRestBoundary2178) {
 	t.Helper()
 	const (
 		quest    = "hero-island-entry"
@@ -142,7 +145,8 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		w.countItem(e, meat) != 3 || w.residentQuestFeatherCount(e, feather) != 0 {
 		t.Fatal("fixture must start in fishing village with a full bag, plain rations, no feather and zero discretionary cash")
 	}
-	w.rnd = rand.New(rand.NewPCG(151, 19))
+	rng := rand.NewPCG(151, 19)
+	w.rnd = rand.New(rng)
 	w.observeResidentWorkLedger(e)
 	bid := residentBid{Goal: "quest", Quest: quest, Script: program.ID}
 	r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
@@ -179,6 +183,8 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var originalQueued, originalApplied uint64
 	var lastDispatch string
 	var checkout continuityCheckoutClock2178
+	var restTick int
+	var restUntil time.Time
 	if order == continuityLive2178 {
 		clock := w.now
 		w.now = func() time.Time {
@@ -285,17 +291,86 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if watchCheckout {
 			checkout = continuityCheckoutClock2178{active: true, until: cooldownBefore}
 		}
-		if ft != nil {
+		// A remains direct. B changes only the post-rest approach and the
+		// original paid leg, not how the resident gets home. The native
+		// scheduler owns both waiting and its one observation per action.
+		scheduled := paced && ft == nil && restTick != 0 && !advanced && (paid != 0 || l.Resume == releasedHead)
+		var preRest continuityRestBoundary2178
+		if order == continuityLive2178 && restTick == 0 && ft == nil && returnWitness && l.Resume == releasedHead &&
+			r.returning && e.floor == r.circuit.homeFloor && r.circuit.home.reached(e.x, e.y) {
+			state, err := rng.MarshalBinary() // no draw or reseed
+			if err != nil {
+				t.Fatal(err)
+			}
+			preRest = continuityRestBoundary2178{
+				tick: tick, frame: continuityPaceFrameAt2178(e), restDelay: w.residentRestDelay(r.index), walkSpeed: w.walkSpeed(),
+				resources: [6]int{e.char.Gold, e.char.HP, e.char.MP, beforeSlots, w.residentDiscretionaryGold(e), paid},
+				binding:   [3]time.Time{releasedHead.Deadline, r.intent.Until, releasedHead.NextTry},
+				tries:     releasedHead.Tries, bound: residentSelectedBid(r.intent).fundedDispatch == releasedHead,
+				inventory: e.inv.String(), pets: e.pets.String(), random: string(state),
+			}
+		}
+		// Keep the original fixture's token supply on a ready action in
+		// either arm. Do not refill on B's waiting ticks.
+		if ft == nil && (!scheduled || !now.Before(p.nextStep) && !e.busy()) {
+			e.stepTokens = StepBurst
+		}
+		beforePace := continuityPaceFrameAt2178(e)
+		if scheduled {
+			w.stepAIActors(*now, true, false, w.sharedResidentPace())
+		} else if ft != nil {
 			w.aiBattleCommands(e)
 			w.tryResolve(ft.room)
 		} else {
-			e.stepTokens = StepBurst
 			w.stepAIResident(e)
-			checkout.active = false
-			if watchCheckout {
-				checkout.noteChange(r.nextPetQuest)
-				traceCheckout(tick, "after-step", cooldownBefore, checkout.sites(), continuityClockSite2178(checkout.beforeChange))
+		}
+		checkout.active = false
+		afterPace := continuityPaceFrameAt2178(e)
+		if watchCheckout {
+			checkout.noteChange(r.nextPetQuest)
+			phase := "after-step"
+			if scheduled {
+				phase = "after-scheduler" // includes native ledger observation, if it ran
 			}
+			traceCheckout(tick, phase, cooldownBefore, checkout.sites(), continuityClockSite2178(checkout.beforeChange))
+		}
+		if preRest.tick != 0 && !r.returning && p.goal == "rest" {
+			restTick, restUntil = tick, p.nextStep
+			preRest.restUntil = restUntil
+			if !paced {
+				*directRest = preRest
+			} else if preRest != *directRest || !preRest.bound || !restUntil.Equal(now.Add(preRest.restDelay)) {
+				t.Fatalf("rest A/B mismatch: A-tick=%d B-tick=%d frame=%t delay=%t speed=%t deadlines=%t binding=%t assets=%t random=%t",
+					directRest.tick, tick, preRest.frame == directRest.frame, preRest.restDelay == directRest.restDelay, preRest.walkSpeed == directRest.walkSpeed,
+					preRest.binding == directRest.binding && restUntil.Equal(directRest.restUntil),
+					preRest.tries == directRest.tries && preRest.bound && directRest.bound,
+					preRest.resources == directRest.resources && preRest.inventory == directRest.inventory && preRest.pets == directRest.pets,
+					preRest.random == directRest.random)
+			}
+			arm := "A-direct-reference"
+			if paced {
+				arm = "B-native-matched-A"
+			}
+			t.Logf("rest calibration %s tick=%d delay=%s rest-until=%s intent-until=%s",
+				arm, tick, preRest.restDelay, restUntil.Sub(dispatchedAt), r.intent.Until.Sub(dispatchedAt))
+		}
+		if restTick != 0 && ft == nil {
+			noPath, observed := "", ""
+			if watchCheckout {
+				// noteResidentNoPath is only called from the empty-path
+				// branch, unlike the route-level roadblock message.
+				noPath = checkout.site("noteResidentNoPath")
+				observed = checkout.site("observeResidentWorkLedger")
+			}
+			if scheduled && now.Before(restUntil) && (beforePace != afterPace || observed != "") {
+				t.Errorf("native explicit rest advanced before its deadline at tick=%d", tick)
+			}
+			if tick <= restTick+6 || beforePace.at[0] != afterPace.at[0] || beforePace.cooldown != afterPace.cooldown || noPath != "" {
+				t.Logf("rest walk tick=%d scheduled=%t ready=%t explicit-rest=%t before=[%s] after=[%s] no-path-site=%q native-ledger-site=%q",
+					tick, scheduled, !now.Before(beforePace.next), now.Before(restUntil), beforePace.describe(dispatchedAt), afterPace.describe(dispatchedAt), noPath, observed)
+			}
+		}
+		if ft == nil {
 			if refillArea != nil && refillRoom == nil && e.fight != nil {
 				refillRoom = e.fight.room
 				game.Battle.Enemies = originalEnemies // spawning already rolled the drops
@@ -373,6 +448,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			}
 		}
 		if after < before {
+			if paced && !now.Before(originalIntentUntil) {
+				t.Fatalf("scheduled replay debited after the original intent expired at tick=%d", tick)
+			}
 			if !funded || !release || invalidated || before-after != fare || paid != 0 || !r.nativeRouteFees[heroEntryFareKey].After(beforeFee) {
 				t.Fatalf("first divergence: unexpected debit: tick=%d delta=%d funded=%t originalRelease=%t expired=%t paid=%d action=%q", tick, after-before, funded, release, invalidated, paid, p.goal)
 			}
@@ -402,7 +480,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if funded && !release && (!invalidated || justFunded) {
 			timingBefore = continuityLedgerTiming2178(w, l, key, resumeKey, at, until)
 		}
-		traceDispatch(tick, "before-ledger")
+		if !scheduled {
+			traceDispatch(tick, "before-ledger")
+		}
 		if order == continuityClinicBoundary2178 && releasedHead != nil && r.sharedAssist != nil && r.sharedAssist.care == careClinic {
 			testHeroBagClinicBoundary2178(t, w, e, l, releasedHead, plan, now)
 			return
@@ -427,8 +507,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				continuityBagReturnState2178(w, e, l, releasedHead, plan))
 		}
 		cooldownBeforeLedger := r.nextPetQuest
-		w.observeResidentWorkLedger(e)
-		if watchCheckout && (!r.nextPetQuest.Equal(cooldownBeforeLedger) || l.Resume != releasedHead) {
+		if !scheduled {
+			w.observeResidentWorkLedger(e)
+		}
+		if paced && tick == restTick && l.Resume != releasedHead {
+			t.Fatal("original dispatch lost before the scheduled replay could begin")
+		}
+		if !scheduled && watchCheckout && (!r.nextPetQuest.Equal(cooldownBeforeLedger) || l.Resume != releasedHead) {
 			traceCheckout(tick, "after-ledger", cooldownBeforeLedger, "not-sampled", "not-sampled")
 		}
 		if firstReturn {
@@ -506,7 +591,11 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				originalQueued, originalApplied = w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.ResumeApplied
 			}
 		}
-		traceDispatch(tick, "after-ledger")
+		if scheduled {
+			traceDispatch(tick, "after-scheduler")
+		} else {
+			traceDispatch(tick, "after-ledger")
+		}
 		release = release || matched
 		if run := r.script; run != nil && run.entryID == program.ID {
 			if invalidated || !funded || !release || run.script != program || originalRun != nil && run != originalRun {
@@ -527,6 +616,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				return
 			}
 		} else if !advanced && originalRun != nil && originalRun.pc > 0 && e.floor == 500 && w.nativeActivityComplete(e, plan) {
+			if paced && (!scheduled || restTick == 0) {
+				t.Fatal("scheduled replay did not reach island entry from the calibrated rest")
+			}
 			if paid != 1 || w.residentQuestFeatherCount(e, feather) != 0 || w.aiActors.workLedgerStats.Resumed != resumedAtStart+1 {
 				t.Fatalf("first divergence: activity advanced without exactly one bound and consumed fare: paid=%d resumed=%d", paid, w.aiActors.workLedgerStats.Resumed-resumedAtStart)
 			}
@@ -691,6 +783,43 @@ func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, re
 		r.trainingRoute != nil, r.nativeRouteID, r.circuit == &fishingCircuit, expedition)
 }
 
+// Compare independently replayed states, never copy A's clocks or assets into B.
+type continuityRestBoundary2178 struct {
+	tick                    int
+	frame                   continuityPaceFrame2178
+	restDelay               time.Duration
+	walkSpeed               float64
+	restUntil               time.Time
+	resources               [6]int
+	binding                 [3]time.Time
+	tries                   int
+	bound                   bool
+	inventory, pets, random string
+}
+
+type continuityPaceFrame2178 struct {
+	at                                     [3]int
+	next, paced, moved, lastStep, cooldown time.Time
+	tokens                                 float64
+	goal                                   string
+}
+
+func continuityPaceFrameAt2178(e *entity) continuityPaceFrame2178 {
+	p, r := e.aiActor, e.aiActor.resident
+	return continuityPaceFrame2178{[3]int{e.floor, e.x, e.y}, p.nextStep, p.pacedStep, r.lastMoved, e.lastStep, r.nextPetQuest, e.stepTokens, p.goal}
+}
+
+func (f continuityPaceFrame2178) describe(at time.Time) string {
+	offset := func(stamp time.Time) string {
+		if stamp.IsZero() {
+			return "unset"
+		}
+		return stamp.Sub(at).String()
+	}
+	return fmt.Sprintf("floor/xy=%v next=%s paced=%s moved=%s last-step=%s tokens=%.2f cooldown=%s action=%q",
+		f.at, offset(f.next), offset(f.paced), offset(f.moved), offset(f.lastStep), f.tokens, offset(f.cooldown), f.goal)
+}
+
 // Observe actual calls to the existing fake clock, not calls made by fixture
 // probes. A site is positive evidence only: a branch can return before calling
 // the clock. The last clock site before a change is a lead, not a writer hook.
@@ -731,6 +860,17 @@ func continuityClockSite2178(pc uintptr) string {
 		return "not-sampled"
 	}
 	return fmt.Sprintf("%s:%d", name, f.Line)
+}
+
+// A clock site is positive evidence, not an invocation count.
+func (c *continuityCheckoutClock2178) site(function string) string {
+	for _, pc := range c.seen {
+		s := continuityClockSite2178(pc)
+		if name, _, _ := strings.Cut(s, ":"); name == function {
+			return s
+		}
+	}
+	return ""
 }
 
 func (c *continuityCheckoutClock2178) sites() string {
