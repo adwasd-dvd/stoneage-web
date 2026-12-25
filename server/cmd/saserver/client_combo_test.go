@@ -154,3 +154,26 @@ func TestClientNeedleRecoil(t *testing.T) {
 	t.Setenv("NEEDLE_TURN", string(msg))
 	runServedBattleScript(t, "client_compat/battle_needle.mjs")
 }
+
+func TestNeedleRecoilPatchGuards(t *testing.T) {
+	const signature = "applyHit(e, t, a, now, hitSe = damageSe(a.hitMarker)) {\n"
+	const end = "      if (t.motion) t.dying = true; else this.die(t, now);\n    }\n  }"
+	once := patchNeedleRecoil([]byte(signature + end))
+	if n := strings.Count(string(once), "if (e.recoil) {"); n != 1 {
+		t.Fatalf("return hit added %d times, want 1", n)
+	}
+	if twice := patchNeedleRecoil(once); string(twice) != string(once) {
+		t.Fatal("a second pass must not add another return hit")
+	}
+	for name, client := range map[string]string{
+		"native recoil":      signature + "if (e.recoil) {}\n" + end,
+		"no closing block":   signature,
+		"no hit sound":       "applyHit(e, t, a, now) {\n" + end,
+		"two closing blocks": signature + end + "\n" + end,
+		"unrelated client":   "export class BattleScreen {}",
+	} {
+		if got := patchNeedleRecoil([]byte(client)); string(got) != client {
+			t.Errorf("%s: the client must be left alone, got:\n%s", name, got)
+		}
+	}
+}
