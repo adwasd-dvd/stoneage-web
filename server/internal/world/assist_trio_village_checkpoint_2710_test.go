@@ -430,6 +430,42 @@ func (r *trio2710Replay) check(t *testing.T, phase string, floor, ticket int, wa
 	}
 }
 
+// Advance the actual task executor at actor cadence without replying. A new
+// prompt with the same text is not equivalent to the same protocol window.
+func (r *trio2710Replay) waitTrio2710Prompt(t *testing.T, p *trioVillagePrompt, ticks int) {
+	t.Helper()
+	r.w.Do(func() {
+		w := r.w
+		e := w.players[r.id]
+		task := e.assistTask
+		var ticket int
+		if p.item != nil {
+			ticket = p.item.ID
+		} else if p.offer.good.def != nil {
+			ticket = p.offer.good.def.ID
+		}
+		before, spent, mode, clinic := r.assets(e, ticket), task.training.village.spent, task.training.village.mode, task.training.budget
+		r.cl.take()
+		for tick := 1; tick <= ticks; tick++ {
+			r.now = r.now.Add(300 * time.Millisecond)
+			w.tickPlayerAssistTasks()
+			if !r.boundTask(e, clinic) || e.assistTask != task || task.training.village.prompt != p || e.window != p.win ||
+				(data.Hometown{Floor: e.floor, X: e.x, Y: e.y}) != p.at || r.assets(e, ticket) != before ||
+				task.training.village.spent != spent || task.training.village.mode != mode {
+				t.Errorf("confirmation action %d lost its task/window/asset binding at tick %d: %s / %s", p.action, tick, task.state, task.detail)
+				return
+			}
+			if win, ok := find[*proto.NpcWindow](r.cl.take()); ok {
+				t.Errorf("confirmation action %d emitted another window at tick %d: seq=%d kind=%s", p.action, tick, win.Seq, win.Kind)
+				return
+			}
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
 // Use the ordinary shop protocol, where purchase and item use are separate
 // commands. The trio's own confirm-to-buy-and-fly reply has no logout between
 // the two operations on the world queue; do not fabricate that intermediate.
@@ -656,6 +692,201 @@ func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 			r.check(t, "first real encounter with original pair", trainingTransportStops[0].floor, ticket, want)
 		})
 	}
+	t.Run("delayed_native_confirmations", func(t *testing.T) {
+		for _, held := range []bool{false, true} {
+			t.Run(fmt.Sprintf("held_%t", held), func(t *testing.T) {
+				r := newTrio2710Replay(t, g)
+				r.startAt(t, home, 0, 2, clinic)
+				want := trio2710Assets{gold: trio2710Gold, meat: 2, elder: -1, record: home}
+				choice := r.prompt(t, clinic, trioChoose)
+				r.waitTrio2710Prompt(t, choice, 67)
+				r.reply(choice, BtnYes)
+				r.reply(choice, BtnNo) // duplicate cannot reverse the chosen strategy
+				buy := r.prompt(t, clinic, trioFly)
+				q := buy.offer
+				if buy.item != nil || q.shop == nil || q.good.price != trio2710Fare {
+					t.Fatal("missing original native purchase quote")
+				}
+				ticket := q.good.def.ID
+				if held {
+					r.reply(buy, BtnNo)
+					r.check(t, "purchase declined without charge", village, ticket, want)
+					r.buyHeldTicket(t, q)
+					want.gold, want.tickets = want.gold-q.good.price, 1
+					r.w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: "resume"})
+				}
+				flight := r.prompt(t, clinic, trioFly) // in the paid case this is still buy
+				if (flight.item != nil) != held || (flight.offer.shop == nil) != held || (flight == buy) == held {
+					t.Fatal("payment and held-ticket confirmations were mixed")
+				}
+				r.check(t, "before valid delayed travel reply", village, ticket, want)
+				r.waitTrio2710Prompt(t, flight, 67)
+				r.reply(flight, BtnYes)
+				r.reply(flight, BtnYes)
+				want.gold, want.tickets = trio2710Gold-q.good.price, 0
+				r.check(t, "travel executed once", fishingVillage, ticket, want)
+				reg := r.prompt(t, clinic, trioRegister)
+				r.waitTrio2710Prompt(t, reg, 67)
+				r.reply(flight, BtnYes) // old flight is not registration consent
+				r.check(t, "before valid delayed registration reply", fishingVillage, ticket, want)
+				r.reply(reg, BtnYes)
+				r.reply(reg, BtnYes)
+				want.meat, want.elder, want.flags, want.record = 1, trio2710Totem, 1<<trio2710Totem, g.Elders[trio2710Totem]
+				r.check(t, "registration consumed once", fishingVillage, ticket, want)
+				if p := r.arriveOrPrompt(t, clinic, true); p != nil {
+					t.Fatal("unexpected extra confirmation before first practice battle")
+				}
+				r.check(t, "first encounter after delayed native confirmations", trainingTransportStops[0].floor, ticket, want)
+			})
+		}
+	})
+	t.Run("delayed_authorisations_invalidated", func(t *testing.T) {
+		for _, kind := range []string{"expiry_tick", "expiry_reply", "closed", "client_dismissal", "manual_pause", "manual_stop", "foreign_window", "moved", "changed_ticket"} {
+			t.Run(kind, func(t *testing.T) {
+				r := newTrio2710Replay(t, g)
+				r.startAt(t, home, 0, 2, clinic)
+				r.reply(r.prompt(t, clinic, trioChoose), BtnNo)
+				p := r.prompt(t, clinic, trioFly)
+				if p.offer.shop == nil || p.item != nil {
+					t.Fatal("need the real paid window for stale-reply control")
+				}
+				ticket := p.offer.good.def.ID
+				want := trio2710Assets{gold: trio2710Gold, meat: 2, elder: -1, record: home}
+				var foreign *npcWindow
+				switch kind {
+				case "client_dismissal":
+					r.reply(p, 0) // closing an H5 window is not a strategy choice or payment
+				case "manual_pause", "manual_stop":
+					r.w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: strings.TrimPrefix(kind, "manual_")})
+				case "expiry_tick", "expiry_reply":
+					r.waitTrio2710Prompt(t, p, 399) // 119.7s, still exactly this confirmation
+					r.w.Do(func() {
+						if r.now.Add(300*time.Millisecond) != p.until {
+							t.Error("fixture did not reach the exact 120-second boundary")
+						}
+						r.now = p.until
+						if kind == "expiry_tick" {
+							r.w.tickPlayerAssistTasks()
+						}
+					})
+				default:
+					r.w.Do(func() {
+						w := r.w
+						e := w.players[r.id]
+						switch kind {
+						case "closed":
+							w.dismissWindow(e)
+						case "foreign_window":
+							foreign = &npcWindow{npc: p.offer.shop.id, seq: w.nextWindowSeq()}
+							e.window = foreign
+						case "moved":
+							e.x++ // condition changed; even a reply before the next tick is stale
+						case "changed_ticket":
+							if w.addItem(e.inv, w.newItem(p.offer.good.def)) < 0 {
+								t.Error("failed to stage a changed held-ticket condition")
+							}
+							want.tickets = 1
+						}
+						if kind == "closed" || kind == "foreign_window" {
+							w.tickPlayerAssistTasks()
+						}
+					})
+				}
+				r.reply(p, BtnYes)
+				r.w.Do(func() {
+					for range 8 {
+						r.now = r.now.Add(300 * time.Millisecond)
+						r.w.tickPlayerAssistTasks()
+					}
+					e := r.w.players[r.id]
+					if e.window != foreign || kind == "manual_stop" && e.assistTask != nil || kind != "manual_stop" &&
+						(e.assistTask == nil || e.assistTask.state != "paused" || e.assistTask.resume.auto() || e.assistTask.training.village.prompt != nil) {
+						t.Error("obsolete confirmation survived, resumed, or touched an unrelated window")
+					}
+				})
+				r.check(t, "obsolete reply never authorises purchase", village, ticket, want)
+			})
+		}
+	})
+	t.Run("protected_item_at_zone_change", func(t *testing.T) {
+		const protected, feather = 2507, 13062
+		for _, held := range []bool{false, true} {
+			t.Run(fmt.Sprintf("held_%t", held), func(t *testing.T) {
+				r := newTrio2710Replay(t, g)
+				fishing := data.Hometowns[1]
+				r.startAt(t, fishing, 1, 0, clinic)
+				var flight *trioVillagePrompt
+				r.w.Do(func() {
+					w, e := r.w, r.w.players[r.id]
+					task, first := e.assistTask, trainingTransportStops[0]
+					arrived := false
+					for range 450 {
+						area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+						if e.floor == first.floor && task.training.area == first.encounter && area != nil && area.Index == first.encounter {
+							arrived = true
+							break
+						}
+						if e.assistTask != task || task.state != "running" || e.window != nil {
+							break
+						}
+						r.now = r.now.Add(time.Second)
+						w.tickPlayerAssistTasks()
+					}
+					if !arrived || w.trioFeatherOffer(e, first.floor).shop != nil {
+						t.Errorf("expected actual first zone without a compatible shop: %s", task.detail)
+						return
+					}
+					def := g.Items[protected]
+					if def == nil || !def.DropAtLogout || w.addItem(e.inv, w.newItem(def)) < 0 {
+						t.Error("need the original recall-blocking item")
+						return
+					}
+					if held {
+						def := g.Items[feather]
+						if def == nil || !w.trioFeatherFits(e, def) || w.addItem(e.inv, w.newItem(def)) < 0 {
+							t.Error("need the original free-held-flight alternative")
+							return
+						}
+					}
+					// Inject only XP thresholds and the two inventory inputs, not return logic.
+					level := trainingTransportStops[1].level
+					e.char.Level, task.training.pair.ride.Level, task.training.pair.battle.Level = level, level, level
+					for range 16 {
+						r.now = r.now.Add(300 * time.Millisecond)
+						w.tickPlayerAssistTasks()
+						if task.state != "running" || e.window != nil {
+							break
+						}
+					}
+					flight = task.training.village.prompt
+					if e.assistTask != task || e.floor != first.floor || e.char.Gold != trio2710Gold || task.training.budget != clinic ||
+						task.training.village.spent != 0 || w.countItem(e, protected) != 1 || w.elderPos(e) != fishing || task.training.pair != w.selectedTrainingPair(e) {
+						t.Error("route evaluation moved, charged or changed the record, protected item or lineup")
+					}
+					if !held && (task.state != "paused" || e.window != nil || flight != nil ||
+						!strings.Contains(task.detail, returnHomeProtectedItem.message()) || w.countItem(e, feather) != 0) {
+						t.Errorf("stranded route did not report the native blocker: %s", task.detail)
+					}
+					if held && (task.state != "running" || flight == nil || flight.win != e.window || flight.item == nil ||
+						flight.item.ID != feather || flight.offer.shop != nil || w.countItem(e, feather) != 1) {
+						t.Error("held-feather alternative not awaiting explicit use")
+					}
+				})
+				if !held || t.Failed() {
+					return
+				}
+				r.reply(flight, BtnYes)
+				r.reply(flight, BtnYes)
+				r.w.Do(func() {
+					w, e := r.w, r.w.players[r.id]
+					if e.floor != fishingVillage || e.char.Gold != trio2710Gold || e.assistTask.training.budget != clinic ||
+						e.assistTask.training.village.spent != 0 || w.countItem(e, protected) != 1 || w.countItem(e, feather) != 0 || w.elderPos(e) != fishing {
+						t.Error("held flight must spend only one feather and preserve the protected item, clinic and record")
+					}
+				})
+			})
+		}
+	})
 }
 
 // The existing EightStartFloorsAdmission ends at task creation. This test

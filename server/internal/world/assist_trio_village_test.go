@@ -389,7 +389,7 @@ func TestTrioVillageResidentClinicCannotPayTravel(t *testing.T) {
 				w.trioVillageChoice(e, task)
 			case "flight":
 				task.training.village.mode = trioVillageKeep
-				w.trioVillageFlight(e, task)
+				w.trioVillageFlight(e, task, returnHomeAllowed)
 			case "commit":
 				w.commitTrioVillageFlight(e, task, trioVillagePrompt{action: trioFly, item: ticket})
 			}

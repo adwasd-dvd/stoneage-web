@@ -1429,11 +1429,12 @@ type NpcTalk struct {
 func (*NpcTalk) MsgType() string { return "NpcTalk" }
 
 type NpcWindow struct {
-	ID      int    `json:"id,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Buttons int    `json:"buttons,omitempty"`
-	Seq     int    `json:"seq,omitempty"`
-	Text    string `json:"text,omitempty"`
+	ID            int    `json:"id,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Buttons       int    `json:"buttons,omitempty"`
+	Seq           int    `json:"seq,omitempty"`
+	Text          string `json:"text,omitempty"`
+	CancelOnClose bool   `json:"cancelOnClose,omitempty"`
 }
 
 func (*NpcWindow) MsgType() string { return "NpcWindow" }

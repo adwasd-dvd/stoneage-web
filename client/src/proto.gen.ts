@@ -162,7 +162,7 @@ export interface S2CObjMove { t: "ObjMove"; id: number; x: number; y: number; di
 export interface S2CObjTurn { t: "ObjTurn"; id: number; dir: number; }
 export interface S2CObjSprite { t: "ObjSprite"; id: number; sprite: number; }
 export interface S2CNpcTalk { t: "NpcTalk"; id: number; name: string; text: string; window: boolean; }
-export interface S2CNpcWindow { t: "NpcWindow"; id: number; kind: string; buttons: number; seq: number; text: string; }
+export interface S2CNpcWindow { t: "NpcWindow"; id: number; kind: string; buttons: number; seq: number; text: string; cancelOnClose?: boolean; }
 export interface S2CShopWindow { t: "ShopWindow"; id: number; seq: number; mode: string; title: string; msg: string; main: string; what: string; level: string; realy: string; full: string; stone: string; sellOnly: boolean; maxGold: number; fame: number; rest: number; items: ShopItem[]; }
 export interface S2CChatMsg { t: "ChatMsg"; channel: string; fromId: number; from: string; text: string; color: number; }
 export interface S2CPong { t: "Pong"; seq: number; serverTime: number; }

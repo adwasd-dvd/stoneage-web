@@ -75,7 +75,7 @@ func (w *World) trioVillageDialog(e *entity, task *playerAssistTask, prompt trio
 	task.training.village.prompt, e.window = &prompt, win
 	noteWindowSpot(e)
 	task.sendStatus(e, "running", "练级已暂停推进，等待本次渔村准备确认", true)
-	e.client.Send(&proto.NpcWindow{ID: 0, Kind: win.kind, Seq: win.seq, Buttons: win.buttons, Text: text})
+	e.client.Send(&proto.NpcWindow{ID: 0, Kind: win.kind, Seq: win.seq, Buttons: win.buttons, Text: text, CancelOnClose: true})
 }
 
 func (w *World) clearTrioVillagePrompt(e *entity, task *playerAssistTask) {
@@ -88,6 +88,28 @@ func (w *World) clearTrioVillagePrompt(e *entity, task *playerAssistTask) {
 		}
 		task.training.village.prompt = nil
 	}
+}
+
+// A pending trio confirmation exclusively waits; it cannot fall through to
+// the generic busy pause (which deliberately revokes every trio prompt).
+// A missing or foreign window revokes the prompt without closing that window.
+func (w *World) waitTrioVillagePrompt(e *entity, task *playerAssistTask) bool {
+	if task.training == nil || task.training.village.prompt == nil {
+		return false
+	}
+	p := task.training.village.prompt
+	if p.win != e.window || !w.now().Before(p.until) {
+		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "渔村准备确认已关闭或过期，未执行，请重新核对")
+	} else if !w.trioVillagePromptValid(e, task, p) {
+		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "位置、记录、阵容或交互状态已变化，本次确认失效")
+	}
+	return true
+}
+
+func (w *World) trioVillagePromptValid(e *entity, task *playerAssistTask, p *trioVillagePrompt) bool {
+	return e.assistTask == task && task.state == "running" && w.now().Before(p.until) &&
+		p.at == (data.Hometown{Floor: e.floor, X: e.x, Y: e.y}) && p.elder == e.char.Elder &&
+		p.record == w.elderPos(e) && !e.busy() && !w.battleScreenOpen(e) && e.party == nil && task.training.pair == w.selectedTrainingPair(e)
 }
 
 func (w *World) answerTrioVillageDialog(e *entity, win *npcWindow, button int) bool {
@@ -104,8 +126,7 @@ func (w *World) answerTrioVillageDialog(e *entity, win *npcWindow, button int) b
 	if task.state != "running" {
 		return true
 	}
-	if !w.now().Before(p.until) || p.at != (data.Hometown{Floor: e.floor, X: e.x, Y: e.y}) || p.elder != e.char.Elder ||
-		p.record != w.elderPos(e) || e.busy() || e.party != nil || task.training.pair != w.selectedTrainingPair(e) {
+	if !w.trioVillagePromptValid(e, task, p) {
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "位置、记录、阵容或时限已变化，本次确认失效")
 		return true
 	}
@@ -276,7 +297,8 @@ func (w *World) commitTrioVillageFlight(e *entity, task *playerAssistTask, p tri
 		return
 	}
 	if w.trioFlightBlocked(e) || trioVillageAt(e.floor) == fishingVillage {
-		w.pausePlayerAssistTaskFor(e, assistReasonAction, "当前不能安全使用羽毛，本次未消费")
+		_, block := w.checkReturnHome(e)
+		w.pausePlayerAssistTaskFor(e, assistReasonAction, w.trioVillageUnsafeFlightDetail(e, block))
 		return
 	}
 	slot, held := w.trioFeatherHeld(e)
@@ -349,14 +371,31 @@ func (w *World) trioVillageChoice(e *entity, task *playerAssistTask) {
 	w.trioVillageDialog(e, task, trioVillagePrompt{action: trioChoose}, fmt.Sprintf("当前记录地图 %d。改到渔村后，回记录点会回渔村。登记：%s。%s。\n确定：到渔村后再确认登记。\n取消：保留原记录（%s）。\n选方案不扣款。", w.elderPos(e).Floor, registration, journey, cost))
 }
 
-func (w *World) trioVillageFlight(e *entity, task *playerAssistTask) {
+// Keep the native recall blocker visible only when the alternate flight
+// cannot proceed. Ordinary protected items can still travel on a valid ticket.
+func trioVillageFlightDetail(block returnHomeBlock, detail string) string {
+	if reason := block.message(); reason != "" {
+		return reason + " " + detail
+	}
+	return detail
+}
+
+func (w *World) trioVillageUnsafeFlightDetail(e *entity, block returnHomeBlock) string {
+	detail := "当前不能安全使用羽毛，本次未消费；请检查通路、队伍和道具"
+	if w.hasItem(e, 2609) || w.hasItem(e, 2704) {
+		detail = "携带麦克风，使用羽毛会丢失该道具；本次未消费，请处理后继续"
+	}
+	return trioVillageFlightDetail(block, detail)
+}
+
+func (w *World) trioVillageFlight(e *entity, task *playerAssistTask, block returnHomeBlock) {
 	resident := isResident(e)
 	if resident && (!w.residentTrioVillageAuthorised(e, task) || task.training.village.mode == trioVillageUndecided && !w.trioFishingRecord(e)) {
-		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "居民没有本次出行授权")
+		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, trioVillageFlightDetail(block, "居民没有本次出行授权"))
 		return
 	}
 	if w.trioFlightBlocked(e) {
-		w.pausePlayerAssistTaskFor(e, assistReasonAction, "当前不能安全使用羽毛，请手动检查通路、队伍和道具")
+		w.pausePlayerAssistTaskFor(e, assistReasonAction, w.trioVillageUnsafeFlightDetail(e, block))
 		return
 	}
 	_, held := w.trioFeatherHeld(e)
@@ -370,7 +409,7 @@ func (w *World) trioVillageFlight(e *entity, task *playerAssistTask) {
 		p.offer = w.trioFeatherOffer(e, e.floor)
 		q := p.offer
 		if q.shop == nil || q.good.price > w.trioTravelBudget(e, task) || w.freeBagSlots(e) == 0 {
-			w.pausePlayerAssistTaskFor(e, assistReasonBudget, "没有可用的渔村羽毛，或石币、空位、旅费预算不足；请备票或自行回渔村")
+			w.pausePlayerAssistTaskFor(e, assistReasonBudget, trioVillageFlightDetail(block, "没有可用的渔村羽毛，或石币、空位、旅费预算不足；请备票或自行回渔村"))
 			return
 		}
 		if goal := residentCounter(q.shop); !goal.reached(e.x, e.y) {
@@ -390,19 +429,17 @@ func (w *World) trioVillageFlight(e *entity, task *playerAssistTask) {
 // training task (including clinic state, area and original pets) stays alive.
 func (w *World) stepTrioVillage(e *entity, task *playerAssistTask) bool {
 	run := &task.training.village
-	if p := run.prompt; p != nil {
-		if p.win != e.window || !w.now().Before(p.until) {
-			w.clearTrioVillagePrompt(e, task)
-			w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "渔村准备确认已关闭或过期，未执行，请重新核对")
-		}
+	if w.waitTrioVillagePrompt(e, task) {
 		return true
 	}
 	v := trioVillageAt(e.floor)
 	if v == 0 || w.trioFishingRecord(e) && v == fishingVillage {
 		return false
 	}
+	block := returnHomeAllowed
 	if w.trioFishingRecord(e) && v != fishingVillage {
-		if _, block := w.checkReturnHome(e); block == returnHomeAllowed {
+		_, block = w.checkReturnHome(e)
+		if block == returnHomeAllowed {
 			w.tryReturnHome(e)
 			return true
 		}
@@ -427,7 +464,7 @@ func (w *World) stepTrioVillage(e *entity, task *playerAssistTask) bool {
 				return true
 			}
 		}
-		w.trioVillageFlight(e, task)
+		w.trioVillageFlight(e, task, block)
 		return true
 	}
 	if run.mode != trioVillageRegister {
@@ -481,5 +518,5 @@ func (w *World) returnTrioVillage(e *entity, task *playerAssistTask) {
 	// Either the record cannot be recalled safely or its map isn't served
 	// by these four vendors. Don't strand the party there. A held single
 	// feather may still work, subject to its normal protection and consent.
-	w.trioVillageFlight(e, task)
+	w.trioVillageFlight(e, task, block)
 }
