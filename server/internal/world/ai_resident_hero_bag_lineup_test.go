@@ -82,9 +82,18 @@ func checkHeroBagClinicLineupReview2178(t *testing.T, w *World, branch, name str
 		if w.rideInfo(e, current) != "ok" || w.residentMountValue(e, nil)*100 < w.residentMountValue(e, current)*108 {
 			t.Fatal("fixture must exercise comparison down from a legal mount, not invalidation")
 		}
-	} else if !w.residentBattlePetAvailable(e, 2) || !w.residentBattlePetAvailable(e, 0) ||
-		w.residentBattlePetValue(e, current) <= 0 || w.residentBattlePetValue(e, other)*100 < w.residentBattlePetValue(e, current)*115 {
-		t.Fatal("fixture must offer an optional upgrade over a usable current battle pet")
+	} else {
+		// The synthetic combat stats aren't earned growth from the native
+		// birth roll. Rebase the measurement so this *optional* swap fixture
+		// tests combat strength, not a negative measured-growth penalty.
+		for _, pet := range []*Pet{current, other} {
+			pet.Born = &[4]int{pet.Vital, pet.Str, pet.Tgh, pet.Dex}
+		}
+		currentOK, otherOK := w.residentBattlePetAvailable(e, 2), w.residentBattlePetAvailable(e, 0)
+		currentValue, otherValue := w.residentBattlePetValue(e, current), w.residentBattlePetValue(e, other)
+		if !currentOK || !otherOK || currentValue <= 0 || otherValue*100 < currentValue*115 {
+			t.Fatalf("fixture must offer an optional upgrade over a usable current battle pet: available=%t/%t value=%d/%d", currentOK, otherOK, currentValue, otherValue)
+		}
 	}
 
 	program := &residentHeroIslandEntryScript
