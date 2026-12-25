@@ -427,6 +427,13 @@ export function earlyRecoveryKey(p) {
     "fieldSpiritKey", "healHP", "petHP", "separateRideHP", "rideHP", "keepMP", "stwMP"].map(k => p[k] ?? null));
 }
 
+// Every AssistConfig carries a number that the server confirms once it has
+// applied the settings. A new connection starts a new series.
+const policyConfirmMs = 3000;
+function policySeries() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
 const trainingCampaign = entry => !!entry?.native && entry.id.startsWith("fishing-training-");
 
 function earlyRecoveryChoice(id) {
@@ -1918,6 +1925,11 @@ export class FieldAssist {
     this.mountSettings(hud);
     const actions = this.panelActions = element("div", "", panel, { class: "sa-assist-actions" });
     this.message = element("output", "", actions, { role: "status" });
+    const unapplied = this.policyNotice = element("div", "", actions, { class: "sa-policy-notice" });
+    unapplied.hidden = true;
+    this.policyNoticeText = element("output", "", unapplied, { role: "status" });
+    this.policyReapply = element("button", "重新应用设置", unapplied, { type: "button" });
+    this.policyReapply.onclick = () => this.reapplyPolicy();
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions, {class:"sa-panel-summary"});
     this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
@@ -3140,7 +3152,7 @@ export class FieldAssist {
     if (!this.entered) return;
     if (!this.powered) {
       if (this.sentPolicy !== "off") {
-        this.host.configure?.({regularEncounters:true, hunt:"", healHP:0, petHP:0, keepMP:0,
+        this.sendPolicy({regularEncounters:true, hunt:"", healHP:0, petHP:0, keepMP:0,
           medicine:false, spirits:false, waterBreath:false, pauseEncounterHP:0, petSwap:false});
         this.sentPolicy = "off";
         this.lastHunt = "";
@@ -3173,13 +3185,30 @@ export class FieldAssist {
       petSwapOrder: preferredSlots(p.petSwapOrder) };
     const fingerprint = JSON.stringify(config);
     if (fingerprint === this.sentPolicy) return this.renewEarlyRecovery();
+    const first = !this.sentPolicy && !this.policyReapplied;
     this.sentPolicy = fingerprint;
     if (hunt !== this.lastHunt) {
       if (hunt === "stationary" && run?.mode === "train") this.lastQuickRequest = performance.now();
       this.lastHunt = hunt;
     }
-    this.host.configure?.(config);
-    this.renewEarlyRecovery();
+    this.sendPolicy(config);
+    // Applying any settings voids the offers made before them. After login the
+    // first catalog is on its way already, so ask again only once it is known.
+    this.earlyStale = this.earlySpent = this.catalog;
+    if (!first) this.renewEarlyRecovery();
+  }
+
+  sendPolicy(config) {
+    const link = this.host.connection?.() ?? null;
+    if (!this.policySeries || this.policyLink !== link) {
+      this.policyLink = link;
+      this.policySeries = policySeries();
+      this.policyCount = 0;
+    }
+    this.policyId = this.policySeries + "." + ++this.policyCount;
+    this.policyState = "pending";
+    this.policyWaitUntil = performance.now() + policyConfirmMs;
+    this.host.configure?.({ ...config, recoveryPolicyId: this.policyId });
   }
 
   cancelTargetCheck() {
@@ -3317,44 +3346,112 @@ export class FieldAssist {
     if (this.earlyRecovery?.id !== chosen.id) this.earlyRecovery = earlyRecoveryChoice(chosen.id);
     this.syncEarlyRecovery();
     this.catalogDetails.append(this.earlyRecovery.root);
+    // The settings may have changed while another script was selected.
+    if (this.earlyStale === this.catalog) this.syncPolicy();
   }
 
   // The server issues a one-use offer with each training row. Without one
   // there is no choice to make and training starts on the default terms. A
   // blocked row or a fill order cannot carry the choice either, and a running
   // or paused task already has its terms.
-  earlyRecoveryOffer(id) {
+  earlyRecoveryRow(id) {
     const row = this.catalog?.find(e => e.id === id);
-    if (this.serverTask || this.catalog === this.earlySpent || !trainingCampaign(row) || row.reason || row.fillItems?.length) return "";
-    return typeof row.earlyFieldRecoveryId === "string" ? row.earlyFieldRecoveryId : "";
+    return this.serverTask || !trainingCampaign(row) || row.reason || row.fillItems?.length ? null : row;
+  }
+
+  earlyRecoveryOffer(id) {
+    // Settings still waiting for the server's answer cannot back an offer.
+    if (this.policyId && this.policyState !== "applied") return "";
+    const row = this.catalog === this.earlySpent ? null : this.earlyRecoveryRow(id);
+    return typeof row?.earlyFieldRecoveryId === "string" ? row.earlyFieldRecoveryId : "";
   }
 
   syncEarlyRecovery() {
+    const terms = earlyRecoveryKey(stwEffectiveRecovery(this));
+    if (terms !== this.earlyTerms) {
+      // The server gave or withheld the offers in this catalog under other
+      // settings, and drops them when these arrive. The catalog is of no
+      // further use for this choice, with or without an offer in it.
+      if (this.earlyTerms !== undefined) this.earlyStale = this.earlySpent = this.catalog;
+      this.earlyTerms = terms;
+    }
     const early = this.earlyRecovery;
     if (!early) return;
-    const terms = earlyRecoveryKey(stwEffectiveRecovery(this));
-    let token = this.earlyRecoveryOffer(early.id);
-    if (token && token === early.token && terms !== early.terms) {
-      // The server drops its offer when these settings change. Fetch another
-      // one after the new settings are sent.
-      this.earlySpent = this.catalog;
-      this.earlyRenew = true;
-      token = "";
-    }
-    const key = token && terms;
+    const token = this.earlyRecoveryOffer(early.id), key = token && terms;
     if (key !== early.key || token !== early.token) {
       early.dropped ||= early.box.checked;
       early.box.checked = false;
     }
-    Object.assign(early, { key, token, terms });
+    Object.assign(early, { key, token });
     early.note.hidden = !key || !early.dropped;
     early.root.hidden = !key;
   }
 
+  // Runs after the settings are sent. It asks once for each stale catalog, so
+  // a server that never makes offers is not asked again and again.
   renewEarlyRecovery() {
-    if (!this.earlyRenew) return;
-    this.earlyRenew = false;
+    if (!this.earlyStale || this.earlyStale !== this.catalog || !this.earlyTerms ||
+      !this.earlyRecoveryRow(this.earlyRecovery?.id)) return;
+    this.earlyStale = null;
     if (leftVisible(this, "script")) this.host.requestCatalog?.();
+  }
+
+  // Only the server's answer to the settings sent last counts (#2709). A
+  // catalog, an older answer or a rate error confirms nothing.
+  reportPolicy(message) {
+    if (!this.policyId || message.recoveryPolicyId !== this.policyId) return;
+    if (message.applied !== true) return this.refusePolicy();
+    this.policyState = "applied";
+    this.earlySpent = this.catalog; // sent before these settings applied
+    if (this.earlyStale) this.earlyStale = this.catalog; // not asked again yet
+    this.renewEarlyRecovery();
+    this.render();
+  }
+
+  // Say so and wait: neither the settings nor the task is sent again on its
+  // own, and a consent given before this no longer counts.
+  refusePolicy() {
+    this.policyState = "refused";
+    this.policyReapplied = false;
+    this.clearEarlyRecovery();
+    this.earlySpent = this.catalog;
+    this.render();
+  }
+
+  // The player asked to send the settings again. This starts and resumes
+  // nothing, and the offer in the next catalog needs a new tick.
+  reapplyPolicy() {
+    if (!["refused", "late"].includes(this.policyState) || !this.powered || !this.key) return;
+    this.policyReapplied = true;
+    this.sentPolicy = "";
+    this.syncPolicy();
+    this.render();
+  }
+
+  // blockedByPolicy stops a start or resume that the server would refuse.
+  // While the answer is still on its way the server decides, by number.
+  blockedByPolicy() {
+    if (this.policyState !== "refused") return false;
+    if (this.message) this.message.textContent = "尚未执行。请先点「重新应用设置」。";
+    return true;
+  }
+
+  controlWithPolicy(command) {
+    this.policyReapplied = false;
+    this.host.controlTask(this.policyId ? { ...command, recoveryPolicyId: this.policyId } : command);
+  }
+
+  renderPolicyNotice() {
+    if (!this.policyNotice) return;
+    const state = this.policyState, held = this.serverTask?.state === "paused";
+    const unapplied = state === "refused" || state === "late";
+    const next = held ? "确认生效后，再点「继续」。" : "需要提前恢复时请重新勾选，再点运行。";
+    this.policyNoticeText.textContent = state === "refused"
+      ? (held ? "恢复设置没有在服务器生效，任务已暂停。" : "恢复设置没有在服务器生效，请求未执行。") + "请先点「重新应用设置」。"
+      : state === "late" ? "还没收到服务器确认，恢复设置可能没有生效。请点「重新应用设置」。"
+      : this.policyReapplied ? (state === "applied" ? "恢复设置已生效，没有自动执行任务。" : "正在等待服务器确认恢复设置。") + next : "";
+    this.policyNotice.hidden = !this.policyNoticeText.textContent;
+    this.policyReapply.hidden = !unapplied;
   }
 
   clearEarlyRecovery() {
@@ -3363,9 +3460,9 @@ export class FieldAssist {
   }
 
   takeEarlyRecovery(chosen) {
-    this.syncEarlyRecovery();
     const early = this.earlyRecovery;
     if (!early) return "";
+    this.syncEarlyRecovery();
     const agreed = early.id === chosen.id && !!early.key && early.box.checked === true &&
       chosen.earlyFieldRecoveryId === early.token;
     this.clearEarlyRecovery();
@@ -3384,6 +3481,7 @@ export class FieldAssist {
     // Read once per attempt. A cancelled or repeated start needs a new choice.
     const earlyRecovery = this.takeEarlyRecovery(chosen);
     if (!training) return null;
+    if (this.blockedByPolicy()) return null;
     const gaps = scriptGapView(chosen);
     const order = fill ? gaps.fill : null;
     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
@@ -3506,7 +3604,7 @@ export class FieldAssist {
     this.earlySpent = this.catalog;
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
     else if (chosen.reason) command.startAnyway = true;
-    this.host.controlTask(command);
+    this.controlWithPolicy(command);
     this.render();
     return command;
   }
@@ -3515,7 +3613,7 @@ export class FieldAssist {
   // order runs, then the task continues.
   fillPausedTask() {
     const task = this.serverTask;
-    if (!task || this.run || task === this.fillPending) return null;
+    if (!task || this.run || task === this.fillPending || this.blockedByPolicy()) return null;
     const order = task.state === "paused" ? scriptGapView(task).fill : null;
     if (!order || !confirm(preparationText(task) + "\n\n" + fillPrompt(order, `继续「${task.title}」`))) return null;
     if (task !== this.serverTask || this.run || task.state !== "paused") return null;
@@ -3523,7 +3621,7 @@ export class FieldAssist {
     this.fillPending = task;
     this.fillDeadline = performance.now() + 8000;
     if (this.fillButton) this.render();
-    this.host.controlTask(command);
+    this.controlWithPolicy(command);
     return command;
   }
 
@@ -4001,6 +4099,7 @@ export class FieldAssist {
     if (this.waitingForTile()) {
       this.host.controlTask({ action: "pause" });
     } else if (this.serverTask?.state === "paused") {
+      if (this.blockedByPolicy()) return;
       const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
       if (this.serverTask.pauseKind === "confirm_mm") {
@@ -4027,7 +4126,7 @@ export class FieldAssist {
         command.confirmTicket = true;
         if (routeHash) command.routeHash = routeHash;
       }
-      this.host.controlTask(command);
+      this.controlWithPolicy(command);
     } else if (this.serverTask) {
       this.host.controlTask({ action: "pause" });
     } else if (this.run?.paused) {
@@ -4087,6 +4186,9 @@ export class FieldAssist {
 
   reportTask(message) {
     if (this.requested === false) return;
+    // A task held for this reason keeps reporting it after the settings apply.
+    if (message.pauseKind === "recovery_policy" && !(message.state === "paused" && this.policyState === "applied" &&
+      this.serverTask?.pauseKind === "recovery_policy")) this.refusePolicy();
     if (message.id?.startsWith("fishing-training-") && message.state !== "checkpoint") {
       if (message.id !== this.trainingID || message.state === "running" && !this.serverTask) {
         this.trainingRecord = "";
@@ -4101,12 +4203,21 @@ export class FieldAssist {
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
+      // The same offer comes back when the server did not continue it. The task
+      // shown since the click never ran; keep the title and step it was offered with.
+      const held = this.resumedOffer;
+      this.resumedOffer = null;
+      if (held && held.id === message.id) {
+        if (this.serverTask === held.task) this.serverTask = null;
+        message = { ...message, title: message.title || held.title, step: message.step || held.step };
+      }
       this.checkpointOffer = message;
       this.checkpointQuote = null;
       this.render();
       return;
     }
     this.fillPending = null;
+    this.resumedOffer = null;
     if (message.state === "running" && replacesCheckpoint.has(message.id) && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
@@ -4163,10 +4274,12 @@ export class FieldAssist {
       return this.startNative(entry);
     }
     if (!offer.route) {
+      if (this.blockedByPolicy()) return null;
       this.host.takeMovement();
       this.checkpointOffer = null;
       this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
-      this.host.controlTask({ action: "resume_checkpoint" });
+      this.resumedOffer = { id: offer.id, title: offer.title, step: offer.step, task: this.serverTask };
+      this.controlWithPolicy({ action: "resume_checkpoint" });
       this.render();
       return offer;
     }
@@ -4186,7 +4299,7 @@ export class FieldAssist {
     }
     this.start(now, "route", source, offer.id, Math.max(0, offer.step - 1));
     this.checkpointOffer = null;
-    this.host.controlTask({ action: "resume_checkpoint" });
+    this.controlWithPolicy({ action: "resume_checkpoint" });
     this.render();
     return offer;
   }
@@ -4750,7 +4863,7 @@ export class FieldAssist {
     this.progressTimer = this.progressPets = this.progressItems = null;
     this.finish("待命", true);
     this.resumeError = "";
-    this.checkpointOffer = null;
+    this.checkpointOffer = this.resumedOffer = null;
     this.closeTasks?.();
     if (this.settings?.open) this.settings.close();
     if (this.recruitWindow?.open) this.recruitWindow.close();
@@ -4828,7 +4941,8 @@ export class FieldAssist {
     this.combat = null;
     this.stwEncounter = null;
     this.updateBattleLog();
-    this.sentPolicy = "";
+    this.sentPolicy = this.policyId = this.policyState = "";
+    this.policyReapplied = false;
     this.lastHunt = "";
     this.lastQuickRequest = null;
     if (key) {
@@ -4974,6 +5088,7 @@ export class FieldAssist {
   render() {
     if (!this.hud) return;
     this.syncEarlyRecovery();
+    this.renderPolicyNotice();
     this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
     this.summary.textContent = this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
@@ -5837,6 +5952,10 @@ export class FieldAssist {
       this.render(); // Never infer failure or auto-resubmit a paid action.
     }
     this.expirePreparation();
+    if (this.policyState === "pending" && now >= this.policyWaitUntil) {
+      this.policyState = "late"; // the settings are not sent again on their own
+      this.render();
+    }
     if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();
     if (this.key && this.serverTask && this.policy.stwPlans?.length) {
