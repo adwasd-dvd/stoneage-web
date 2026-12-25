@@ -195,7 +195,7 @@ func (w *World) waterBreathSlot(e *entity) int {
 // hand takes one drain at expiry unless in battle; this assist (not in
 // GMSV) eats inside tickWater between the two and spares that one drain.
 func (w *World) useWaterBreathAssist(e *entity) bool {
-	if e.water != 0 || !waterFloors[e.floor] || e.inv == nil || e.busy() || e.window != nil {
+	if e.assistRecoveryPolicyHeld() || e.water != 0 || !waterFloors[e.floor] || e.inv == nil || e.busy() || e.window != nil {
 		return false
 	}
 	if !waterBreathAssistEnabled(e) {
