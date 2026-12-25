@@ -216,6 +216,8 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var originalQueued, originalApplied uint64
 	var lastDispatch string
 	var checkout continuityCheckoutClock2178
+	var headTrace continuityHeadTrace2178
+	var headLossLogged bool
 	var restTick int
 	var restUntil time.Time
 	if order == continuityLive2178 {
@@ -223,6 +225,17 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		w.now = func() time.Time {
 			if checkout.active {
 				checkout.sample(r.nextPetQuest)
+			}
+			if headTrace.active && l.Resume == releasedHead && !releasedHead.ticketPaid {
+				stage, site := continuityHeadClock2178()
+				if stage != "" && !headTrace.has(stage) {
+					// Reuse the same clock, with tracing disabled inside the read-only snapshot.
+					checkoutActive := checkout.active
+					checkout.active, headTrace.active = false, false
+					headTrace.sites = append(headTrace.sites, continuityHeadSite2178{stage, site,
+						continuityHeadState2178(w, e, l, releasedHead, plan)})
+					checkout.active, headTrace.active = checkoutActive, true
+				}
 			}
 			return clock()
 		}
@@ -277,6 +290,26 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			tick, phase, state, hasStep, step.Target.Action, step.Target.To, lacksFeather, step.Blocked != "", ready, q.cost, q.needsBagSpace, gap,
 			lacksFeather && !ready && !q.needsBagSpace, w.residentQuestDepartureBlock(e), p.goal)
 		dispatchDone = changedHead
+	}
+	traceHeadLoss := func(tick int, phase string) {
+		if !headTrace.active {
+			return
+		}
+		headTrace.active = false
+		if l.Resume == releasedHead || releasedHead.ticketPaid {
+			return
+		}
+		headLossLogged = true
+		for _, sample := range headTrace.sites {
+			t.Logf("unpaid head first loss tick=%d phase=%s sample=%s site=%q [%s]", tick, phase, sample.stage, sample.site, sample.state)
+		}
+		for _, event := range p.history {
+			if event.Seq > headTrace.historySeq && (event.Kind == "台账" || event.Kind == "补给" || strings.HasPrefix(event.Kind, "脚本")) {
+				t.Logf("unpaid head first loss tick=%d phase=%s event=%q text=%q", tick, phase, event.Kind, event.Text)
+			}
+		}
+		t.Logf("unpaid head first loss tick=%d phase=%s samples=%d [%s]", tick, phase, len(headTrace.sites),
+			continuityHeadState2178(w, e, l, releasedHead, plan))
 	}
 	var extraTicks, settlements, paid int
 	var refillArea *data.EncountArea
@@ -349,6 +382,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if ft == nil && (!scheduled || !now.Before(p.nextStep) && !e.busy()) {
 			e.stepTokens = StepBurst
 		}
+		watchHead := watchCheckout && !headLossLogged && !releasedHead.ticketPaid
+		if watchHead {
+			headTrace = continuityHeadTrace2178{active: true}
+			if n := len(p.history); n > 0 {
+				headTrace.historySeq = p.history[n-1].Seq
+			}
+		}
 		beforePace := continuityPaceFrameAt2178(e)
 		if scheduled {
 			w.stepAIActors(*now, true, false, w.sharedResidentPace())
@@ -359,6 +399,11 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			w.stepAIResident(e)
 		}
 		checkout.active = false
+		if scheduled {
+			traceHeadLoss(tick, "native-step-and-ledger")
+		} else {
+			traceHeadLoss(tick, "direct-step")
+		}
 		afterPace := continuityPaceFrameAt2178(e)
 		if watchCheckout {
 			checkout.noteChange(r.nextPetQuest)
@@ -552,7 +597,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		}
 		cooldownBeforeLedger := r.nextPetQuest
 		if !scheduled {
+			headTrace.active = watchHead && !headLossLogged && l.Resume == releasedHead && !releasedHead.ticketPaid
 			w.observeResidentWorkLedger(e)
+			traceHeadLoss(tick, "direct-ledger")
 		}
 		if restTick == 0 {
 			traceAssets(tick, "after-ledger", paid)
@@ -1079,6 +1126,76 @@ func (c *continuityCheckoutClock2178) sites() string {
 		return "not-sampled"
 	}
 	return strings.Join(selected, ",")
+}
+
+type continuityHeadSite2178 struct{ stage, site, state string }
+
+type continuityHeadTrace2178 struct {
+	active     bool
+	historySeq int
+	sites      []continuityHeadSite2178
+}
+
+func (h continuityHeadTrace2178) has(stage string) bool {
+	return slices.ContainsFunc(h.sites, func(s continuityHeadSite2178) bool { return s.stage == stage })
+}
+
+// Observe only native clock calls. When RecordAIHistory is on, the clock in
+// recordResumeInterrupted's profile write is before its caller clears the head.
+// Retain that caller too: the hold check and the detour-stack push share it.
+// A missing sample is not proof that a path did not run.
+func continuityHeadClock2178() (stage, sites string) {
+	var pc [4]uintptr
+	n := runtime.Callers(3, pc[:]) // Callers, this helper, fake clock closure
+	if n == 0 {
+		return "", ""
+	}
+	frames := runtime.CallersFrames(pc[:n])
+	f, more := frames.Next()
+	_, name, _ := strings.Cut(f.Function, ").")
+	if name == "recordAIProfile" && more {
+		f, more = frames.Next()
+		_, name, _ = strings.Cut(f.Function, ").")
+	}
+	switch name {
+	case "observeResidentWorkLedger", "recordResumeInterrupted", "noteResidentWorkScriptEnd", "blockResidentWork", "recordResidentWorkResume":
+		sites = fmt.Sprintf("%s:%d", name, f.Line)
+		if more {
+			parent, _ := frames.Next()
+			_, caller, method := strings.Cut(parent.Function, ").")
+			if !method {
+				caller = parent.Function[strings.LastIndex(parent.Function, "/")+1:]
+			}
+			sites += fmt.Sprintf(" <- %s:%d", caller, parent.Line)
+		}
+		return name, sites
+	}
+	return "", ""
+}
+
+func continuityHeadState2178(w *World, e *entity, l *residentWorkLedger, res *residentWorkResume, plan activities.Plan) string {
+	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
+	now := w.now()
+	bid := residentSelectedBid(r.intent)
+	step, ok := w.residentActivityStep(e, plan)
+	entry, stage := "", ""
+	if x := l.entry(res.Entry); x != nil {
+		entry = string(x.Status)
+	}
+	if r.script != nil {
+		stage = fmt.Sprintf("%s:%d", r.script.entryID, r.script.pc)
+	}
+	clinic := "none"
+	if trip := res.heroBagReturn; trip != nil && trip.clinic != nil && e.pets != nil {
+		c := trip.clinic
+		clinic = fmt.Sprintf("phase=%d same-patients=%t battle=%d/%d ride=%d/%d competing-care=%t", c.phase,
+			c.pets == e.pets.Pets, c.battle, e.pets.Battle, c.ride, e.pets.Ride, r.sharedAssist != nil || e.assistTask != nil || r.fundingTreatment)
+	}
+	return fmt.Sprintf("at=%d/%d,%d head=%t replaced=%t selected=%s/%s/%s bound=%t intent-live=%t deadline-live=%t entry=%q stale=%t supply-valid=%t step=%t/%s→%d step-reason=%q run=%q stack=%d queue=%d counters(resume-interrupted=%d stack-push=%d script-interrupted=%d) clinic=[%s] keep=[%s]",
+		e.floor, e.x, e.y, l.Resume == res, l.Resume != nil && l.Resume != res, bid.Goal, bid.Quest, bid.Script, bid.fundedDispatch == res,
+		now.Before(r.intent.Until), now.Before(res.Deadline), entry, w.staleFundedActivity(res, now), w.validSupplyResume(e, res),
+		ok, step.Target.Action, step.Target.To, step.Blocked, stage, len(l.Stack), len(l.ResumeNext),
+		stats.ResumeMisses.Interrupted, stats.Interrupts, stats.Model.ScriptOutcomes.Interrupted, clinic, continuityBagReturnState2178(w, e, l, res, plan))
 }
 
 // A queue entry, the selected funded bid and a running interpreter are
