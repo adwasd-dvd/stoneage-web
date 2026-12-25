@@ -245,15 +245,13 @@ export function renderStwCare(page, a, fieldOnly = false) {
     cfg.names = list.value;
     a.savePolicy();
   };
-  const meat = stwBox(bag, "另选不能补血的肉", false, "131-meat");
-  element("button", "核对并丢弃", bag, { type: "button" }).onclick = () => {
+  const meat = stwBox(bag, "另选没有使用效果的肉", false, "131-meat");
+  element("button", "核对并丢弃", bag, { type: "button", "data-stw": "131-manual" }).onclick = () => {
     const live = details();
     if (!current() || !stwCareIdle(a, live) || s.pending) return;
     const names = list.value.split("\n").map(n => n.trim()).filter(Boolean);
-    // Same meat image range as client/src/main.ts, excluding recovery items.
     const slots = live.inventory.items.filter(i => i.slot >= 9 && i.guard &&
-      (names.includes(i.name) || meat.checked && i.image >= 24000 && i.image <= 24044 &&
-       !i.fieldHPKey && !i.battleRecovery)).map(i => i.slot);
+      (names.includes(i.name) || meat.checked && stwPlainMeat(i))).map(i => i.slot);
     if (!slots.length) s.note = "没有符合名单的道具";
     else a.dropItems(slots);
   };
@@ -263,6 +261,10 @@ export function renderStwCare(page, a, fieldOnly = false) {
     if (current() && s.enabled.discard) stwCareDisable(s, "discard", "条件已修改，重新开启自动丢弃");
   };
   for (const [mode, label, code] of [["except", "丢弃不匹配项", "131-1366"], ["include", "丢弃匹配项", "131-1368"]]) {
+    // Only the text outlives a login. Each group is ticked again by hand.
+    const saved = cfg.discard?.[mode];
+    const text = v => typeof v === "string" ? v.slice(0, 240) : "";
+    s[mode] ??= { on: false, slots: text(saved?.slots), words: text(saved?.words) };
     const enabled = stwBox(auto, label, !!s[mode]?.on, code);
     const edit = (field, title) => {
       const input = element("input", "", element("label", label + title, auto), {
@@ -276,10 +278,13 @@ export function renderStwCare(page, a, fieldOnly = false) {
       if (!current()) return;
       edited();
       s[mode] = { on: enabled.checked, slots: slots.value, words: words.value };
+      cfg.discard = { ...cfg.discard, [mode]: { slots: slots.value, words: words.value } };
+      a.savePolicy();
     };
     enabled.onchange = slots.oninput = words.oninput = save;
   }
   const plain = stwBox(auto, "丢弃无补血功能的肉 · 全背包", !!s.plain, "131-1065");
+  element("small", "只丢没有任何使用效果且允许自动丢弃的肉。回血、回气、解状态、加忠诚的肉都保留。目前道具表里没有这种肉，单开这一项不会丢东西。要丢别的道具，请填写关键词。", auto);
   plain.onchange = () => { if (current()) { edited(); s.plain = plain.checked; } };
   toggle(auto, "discard", "自动丢弃以上匹配物品（含当前背包）", "131-auto", () => {
     const rules = stwDiscardRules(s);
@@ -294,6 +299,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
     s.rules = rules;
     return true;
   });
+  s.discardNote = element("output", stwDiscardWait(a, s), auto, { role: "status", "data-stw": "131-auto-note" });
   element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。仅执行这里选定的规则。", auto);
   if (fieldOnly) {
     info.hidden = true;
@@ -406,6 +412,10 @@ export function stwCareTick(a, now, allow = true) {
   if (s.enabled.eatMeat && !stwSupplyPending(s) && (!s.meatPick || !stwSameMeat(at(s.meatPick.slot), s.meatPick, d.status)))
     stwCareDisable(s, "eatMeat", "选定的补血肉已变化，请重新选择。");
   stwCareReport(a, s, d, now);
+  const field = a.host.state?.()?.field;
+  s.groundFull = !!(s.enabled.discard && field?.self && a.freeDropTiles?.(field) === 0);
+  const waiting = stwDiscardWait(a, s);
+  if (s.discardNote && s.discardNote.textContent !== waiting) s.discardNote.textContent = waiting;
   if (s.pending) return true;
   if (!allow || a.teamSession?.permit || !stwCareIdle(a, d, true)) {
     if (s.screen && s.catches?.size && now - s.screenAt >= 8000) {
@@ -439,7 +449,7 @@ export function stwCareTick(a, now, allow = true) {
         roster => !roster.pets.some(v => (v.slot ?? 0) === slot), () => a.host.petDrop(slot, p.releaseGuard));
     }
   }
-  if (s.enabled.discard) {
+  if (s.enabled.discard && !s.groundFull) {
     const candidate = bag.find(i => stwDiscardMatch(i, s.rules));
     if (candidate) {
       const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
@@ -583,6 +593,15 @@ export function stwReleaseReason(p, cfg) {
   return "";
 }
 
+// Say why an armed rule is idle. The server also refuses an automatic drop
+// during a task, so nothing is queued for later.
+function stwDiscardWait(a, s) {
+  if (!s.enabled.discard) return "";
+  if (a.serverTask) return "任务进行中，自动丢弃暂停。任务结束后继续。";
+  if (a.teamSession?.permit) return "寄送授权未结束，自动丢弃暂停。";
+  if (a.run && a.run.mode !== "train") return "路线脚本运行中，自动丢弃暂停。";
+  return s.groundFull ? "周围地面已满，移动或等地上的东西消失后继续。" : "";
+}
 function stwDiscardRules(s) {
   const rules = { plain: s.plain };
   for (const key of ["except", "include"]) {
@@ -595,10 +614,20 @@ function stwDiscardRules(s) {
   }
   return rules.except || rules.include || rules.plain ? rules : null;
 }
+// Flag 256 is the server's own disposal check. The meat images alone also
+// cover cures and party meals such as 超级补的肉.
+function stwDisposable(i) {
+  return !!(i.guard && i.instance && i.pile && i.flags & 256 && i.slot >= 9 && i.slot <= 53);
+}
+// Any use effect keeps the meat. The loyalty meat (#1811) restores no HP,
+// but it feeds a pet and costs a pet to obtain.
+function stwPlainMeat(i) {
+  return stwDisposable(i) && !i.usable && i.name.includes("肉") && !i.memo?.includes("耐久力") && !i.fieldHPKey && !i.battleRecovery;
+}
 function stwDiscardMatch(i, rules) {
-  if (!i.guard || !i.instance || !i.pile || !(i.flags & 256) || i.slot < 9 || i.slot > 53) return false;
+  if (!stwDisposable(i)) return false;
   const matches = row => row.words.some(word => i.name.includes(word) || i.memo?.includes(word));
   if (rules.except?.slots.has(i.slot) && !matches(rules.except)) return true;
   if (rules.include?.slots.has(i.slot) && matches(rules.include)) return true;
-  return rules.plain && i.name.includes("肉") && !i.memo?.includes("耐久力") && !i.fieldHPKey && !i.battleRecovery;
+  return rules.plain && stwPlainMeat(i);
 }
