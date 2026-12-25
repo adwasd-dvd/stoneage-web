@@ -66,6 +66,8 @@ function earlyRecoveryHarness(t, row = earlyZone, answer = () => true) {
   assist.host.controlTask = cmd => sent.push(cmd);
   assist.host.details = () => ({ status: { name: "甲", level: 10 }, pets: { pets: [] } });
   Object.assign(assist.policy, { recovery: true, medicine: true, spirits: true, pauseEncounterHP: 0 });
+  assist.policyState = "applied"; // in the world, with the login settings confirmed on this link
+  assist.policyLink = null;
   assist.renderCatalog = () => assist.describeCatalog();
   assist.describeCatalog();
   // refresh stands for the server's next AssistCatalog, with or without a new offer.
@@ -207,6 +209,14 @@ test("reconnecting with the same character needs a new offer and a new choice", 
   h.assist.character("甲");
   assert.equal(h.assist.earlyRecovery, null);
   h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 0); // the settings confirmed before do not count here
+  Object.assign(h.assist, { entered: true, requested: true });
+  h.assist.syncPolicy();
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 0);
+  h.applied();
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 1);
   assert.ok(!/early/i.test(Object.keys(h.sent.at(-1))));
 });
 
@@ -354,8 +364,13 @@ test("only the answer to the latest settings confirms them", t => {
   assert.equal(h.notice(), "");
 });
 
-test("a start before any answer names the settings it relies on and carries no early consent", t => {
-  const h = policyChange(t);
+// The panel holds training until the settings are confirmed. forced drops that
+// check on one panel only, to see what the command itself still carries and
+// how a refusal from the server is shown.
+const forced = h => { h.assist.blockedByPolicy = () => false; return h; };
+
+test("forced past the panel, a start before any answer names the settings it relies on and carries no early consent", t => {
+  const h = forced(policyChange(t));
   h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
   h.box().checked = true;
   h.assist.startNative(h.row());
@@ -450,8 +465,10 @@ test("a task held over unapplied settings continues only after reapplying and pr
 });
 
 test("a checkpoint the server did not continue is offered again, with no task left showing", t => {
+  for (const confirmed of [true, false])
   for (const refusal of [{ pauseKind: "recovery_policy", detail: "设置未生效" }, { title: earlyZone.title, step: 2, detail: "请先恢复原骑宠" }]) {
     const h = policyChange(t);
+    if (confirmed) h.applied(); else forced(h);
     h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
     assert.ok(h.assist.resumeCheckpoint(0));
     assert.equal(h.assist.serverTask.state, "running");
@@ -463,6 +480,7 @@ test("a checkpoint the server did not continue is offered again, with no task le
 
 test("a checkpoint notice leaves a task that is really running alone", t => {
   const h = policyChange(t);
+  h.applied();
   h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
   assert.ok(h.assist.resumeCheckpoint(0));
   h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "running", detail: "练级中" });
@@ -526,6 +544,123 @@ for (const [name, control] of Object.entries(policyControls)) {
     }
   });
 }
+
+// Every way the latest settings can be short of confirmed on this connection.
+const unconfirmed = {
+  "no answer yet": () => {},
+  "no answer for a while": h => h.assist.tick(performance.now() + 4000),
+  "an answer to older settings": h => h.applied(true, h.ids[0]),
+  "an answer with no number": h => h.assist.reportPolicy({ applied: true }),
+  "an answer from another series": h => h.applied(true, "f".repeat(32) + ".2"),
+  "a newer catalog": h => h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-9" }]),
+  "a refusal": h => h.applied(false),
+  "a confirmation on another connection": h => { h.applied(); h.assist.host.connection = () => h; },
+  "nothing sent yet": h => { h.assist.policyId = h.assist.policyState = ""; },
+};
+const supplyRun = { id: "native-supply", title: "补给" }; // bought for training, held by the server
+// What a held control must leave as it was.
+const untouched = a => [a.checkpointOffer, a.serverTask, a.fillPending, a.resumedOffer, a.earlySpent];
+
+for (const [state, reach] of Object.entries(unconfirmed)) {
+  for (const [name, control] of Object.entries(policyControls)) {
+    test(`training waits for its settings, a quest does not: ${state}, ${name}`, t => {
+      for (const [task, sent] of [[plainZone, 0], [earlyZone, 0], [herbTask, 1]]) {
+        const h = policyChange(t);
+        let moves = 0, before;
+        h.assist.host.takeMovement = () => moves++;
+        reach(h);
+        h.calls.length = 0;
+        const report = h.assist.reportTask;
+        h.assist.reportTask = m => { report.call(h.assist, m); before = untouched(h.assist); };
+        before = untouched(h.assist);
+        control(h.assist, task);
+        assert.equal(h.sent.length, sent, task.id);
+        if (sent) continue;
+        untouched(h.assist).forEach((v, i) => assert.equal(v, before[i]));
+        assert.deepEqual([moves, h.prompts.length], [0, 0]);
+        assert.notEqual(h.assist.serverTask?.state, "running");
+        assert.match(h.assist.message.textContent, /^尚未执行/);
+        h.idle();
+        assert.ok(!h.calls.some(([kind]) => kind === "config"));
+        assert.equal(h.sent.length, 0);
+      }
+    });
+  }
+}
+
+for (const [name, control] of Object.entries(policyControls)) {
+  test(`a held control is not sent by the confirmation, only by pressing again: ${name}`, t => {
+    for (const refused of [false, true]) {
+      const h = policyChange(t);
+      if (refused) h.applied(false);
+      control(h.assist, plainZone);
+      if (refused) h.assist.reapplyPolicy();
+      h.idle();
+      control(h.assist, plainZone);
+      assert.match(h.assist.message.textContent, /正在等待服务器确认/);
+      h.applied();
+      h.idle();
+      assert.equal(h.sent.length, 0);
+      assert.match(h.assist.message.textContent, /已生效.*尚未执行.*再点一次/);
+      control(h.assist, plainZone);
+      assert.equal(h.sent.length, 1);
+      assert.equal(h.sent[0].recoveryPolicyId, h.ids.at(-1));
+      assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+      assert.equal(h.assist.message.textContent, "");
+      assert.equal(h.assist.resumeError || "", "");
+    }
+  });
+}
+
+test("a supply run the server held for its settings waits for the confirmation too", t => {
+  const held = { ...supplyRun, ...herbGap, pauseKind: "recovery_policy", detail: "设置未生效" };
+  const controls = {
+    resume: h => { h.assist.reportTask({ ...held, state: "paused" }); return () => h.assist.toggleTaskPause(); },
+    fill: h => { h.assist.reportTask({ ...held, state: "paused" }); return () => h.assist.fillPausedTask(); },
+    resume_checkpoint: h => { h.assist.reportTask({ ...held, state: "checkpoint", step: 3 }); return () => h.assist.resumeCheckpoint(0); },
+  };
+  for (const [action, hold] of Object.entries(controls)) {
+    for (const wait of [0, 4000]) {
+      const h = policyChange(t), press = hold(h), offer = h.assist.checkpointOffer;
+      press(); // refused
+      h.assist.reapplyPolicy();
+      h.assist.tick(performance.now() + wait);
+      press(); // no answer yet, or none for a while
+      h.applied(true, h.ids[0]);
+      press();
+      assert.deepEqual([h.sent, h.assist.checkpointOffer], [[], offer], action);
+      h.applied();
+      h.idle();
+      assert.equal(h.sent.length, 0, action);
+      press();
+      assert.deepEqual(h.sent.map(c => c.action), [action]);
+    }
+  }
+});
+
+test("pausing, stopping and dropping a checkpoint never wait for the settings", t => {
+  for (const reach of Object.values(unconfirmed)) {
+    const h = policyChange(t);
+    reach(h);
+    h.assist.reportTask({ ...plainZone, state: "checkpoint", step: 7 });
+    h.assist.discardCheckpoint();
+    h.assist.reportTask({ ...plainZone, state: "running", detail: "练级中" });
+    h.assist.toggleTaskPause();
+    assert.deepEqual(h.sent.map(c => c.action), ["discard_checkpoint", "pause"]);
+  }
+});
+
+test("the checkpoint bar says why continuing was held, and follows the answer", t => {
+  const h = policyChange(t);
+  h.assist.reportTask({ ...plainZone, state: "checkpoint", step: 7 });
+  assert.equal(h.assist.resumeCheckpoint(0), null);
+  assert.match(h.assist.resumeError, /正在等待服务器确认/);
+  h.assist.tick(performance.now() + 4000);
+  assert.match(h.assist.resumeError, /重新应用设置/);
+  h.applied();
+  assert.match(h.assist.resumeError, /已生效.*再点一次/);
+  assert.equal(h.sent.length, 0);
+});
 
 test("every training campaign is held, whichever name it runs under", t => {
   for (const id of ["fishing-training-140", "fishing-training-pets-140", "fishing-training-trio-140",

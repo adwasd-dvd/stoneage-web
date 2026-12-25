@@ -3430,23 +3430,49 @@ export class FieldAssist {
     this.render();
   }
 
-  // blockedByPolicy stops a control that the server would refuse. The server
-  // checks the settings for its training campaign only, so judge the script
-  // being started or continued. A supply run made for training has another id,
-  // but the server names the settings when it pauses one. While the answer is
-  // still on its way the server decides, by number.
+  // blockedByPolicy holds a control until the server has confirmed the settings
+  // sent last on this connection. Without that answer training could run under
+  // settings the player has not seen take effect. The server checks the
+  // settings for its training campaign only, so judge the script being started
+  // or continued. A supply run made for training has another id, but the
+  // server names the settings when it pauses one. Nothing is queued: once the
+  // settings are confirmed the player presses again.
   blockedByPolicy({ id, pauseKind }) {
-    if (this.policyState !== "refused" || !campaignScript(id) && pauseKind !== "recovery_policy") return false;
-    if (this.message) this.message.textContent = "尚未执行。请先点「重新应用设置」。";
+    if (!campaignScript(id) && pauseKind !== "recovery_policy" || this.policyConfirmed()) return false;
+    const text = this.policyHeldText();
+    this.updatePolicyHeld(text);
+    this.policyHeld = text;
+    if (this.message) this.message.textContent = text;
     return true;
   }
 
+  policyConfirmed() {
+    return this.policyState === "applied" && this.policyLink === (this.host.connection?.() ?? null);
+  }
+
+  policyHeldText() {
+    return this.policyConfirmed() ? "恢复设置已生效，刚才的操作尚未执行，请再点一次。"
+      : ["refused", "late"].includes(this.policyState) ? "尚未执行。请先点「重新应用设置」。"
+      : "尚未执行，正在等待服务器确认恢复设置。确认后请再点一次。";
+  }
+
+  // Keep the reason a control was held current, wherever it is still showing.
+  updatePolicyHeld(text) {
+    const old = this.policyHeld;
+    if (!old || old === text) return;
+    if (this.message?.textContent === old) this.message.textContent = text;
+    if (this.resumeError === old) this.resumeError = text;
+    this.policyHeld = text;
+  }
+
   controlWithPolicy(command) {
+    this.updatePolicyHeld("");
     this.policyReapplied = false;
     this.host.controlTask(this.policyId ? { ...command, recoveryPolicyId: this.policyId } : command);
   }
 
   renderPolicyNotice() {
+    this.updatePolicyHeld(this.policyHeldText());
     if (!this.policyNotice) return;
     const state = this.policyState, held = this.serverTask?.state === "paused";
     const unapplied = state === "refused" || state === "late";
@@ -4279,7 +4305,11 @@ export class FieldAssist {
       return this.startNative(entry);
     }
     if (!offer.route) {
-      if (this.blockedByPolicy(offer)) return null;
+      if (this.blockedByPolicy(offer)) {
+        this.resumeError = this.policyHeld; // the bar shows with the panel closed
+        this.render();
+        return null;
+      }
       this.host.takeMovement();
       this.checkpointOffer = null;
       this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
