@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
 
@@ -90,6 +91,23 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	traceAssets := func(tick int, stage string, paid int) {
 		if order == continuityLive2178 {
 			assetTrace.observe(t, continuityAssetPoint2178{tick, stage}, continuityAssetsAt2178(w, e, paid))
+		}
+	}
+	if order == continuityLive2178 {
+		if err := continuitySeedStarterPets2178(game.Battle, e.pets); err != nil {
+			t.Fatal(err)
+		}
+		if paced {
+			got := continuityAssetsAt2178(w, e, 0)
+			want, ok := directAssets[continuityAssetPoint2178{0, "spawn"}]
+			if !ok {
+				t.Fatal("starter calibration missing independent A spawn")
+			}
+			if err := continuityStarterControl2178(want, got); err != nil {
+				t.Error(err) // keep the trace and original pre-rest assertions
+			} else {
+				t.Log("starter calibration: independent equal inputs and pet-only negative control passed")
+			}
 		}
 	}
 	traceAssets(0, "spawn", 0)
@@ -810,6 +828,47 @@ func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, re
 	return fmt.Sprintf("head=%t quote=%t armed=%t keep=%t failing=%v commitment=%q work=%q floor=%d full=%t returning=%t was-returning=%t route(training=%t native=%q base=%t expedition=%d)",
 		l.Resume == res, fare != nil, trip != nil, w.canKeepHeroBagFare(e, l, res), fails, commitment, l.current.Key, e.floor, residentFullBag(e), r.returning, l.wasReturning,
 		r.trainingRoute != nil, r.nativeRouteID, r.circuit == &fishingCircuit, expedition)
+}
+
+// StarterPetBag draws its own random seed, outside the world's PCG. Regenerate
+// only the birth roll of the two native starters, by their own template and
+// slot, before growth. No other state or RNG is sourced from the other arm.
+func continuitySeedStarterPets2178(d *data.BattleData, bag *petBag) error {
+	if bag == nil || bag.freeCount() != PetSlots-2 || bag.Pets[0] == nil || bag.Pets[1] == nil {
+		return fmt.Errorf("starter calibration requires the two native starters in slots 0 and 1")
+	}
+	for slot, pet := range bag.Pets[:2] {
+		enemy := d.Enemies[pet.EnemyID]
+		if pet.Level != 1 || pet.GetLevel != 1 || pet.Born == nil || enemy == nil ||
+			enemy.TempNo != pet.TempNo || d.Temps[enemy.TempNo] == nil {
+			return fmt.Errorf("starter calibration requires an untrained native roll at slot %d", slot)
+		}
+		spec := battle.EnemySpec{Enemy: enemy, Temp: d.Temps[enemy.TempNo], Level: 1}
+		rnd := rand.New(rand.NewPCG(151, 0x2178+uint64(slot)))
+		roll := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), d.Skills, rnd), pet.Owner)
+		pet.Alloc, pet.Born, pet.HP = roll.Alloc, roll.Born, roll.HP
+		pet.Vital, pet.Str, pet.Tgh, pet.Dex = roll.Vital, roll.Str, roll.Tgh, roll.Dex
+	}
+	return nil
+}
+
+func continuityStarterControl2178(want, got continuityAssets2178) error {
+	if want != got {
+		return fmt.Errorf("starter calibration differs at spawn: %s", want.delta(got))
+	}
+	// Perturb a detached view, never either simulation. Both the full asset
+	// equality and the first-difference path must detect a single birth field.
+	negative := got
+	bag := parsePets(negative.pets)
+	if bag.Pets[1] == nil || bag.Pets[1].Born == nil {
+		return fmt.Errorf("starter negative control requires the second pet's birth roll")
+	}
+	bag.Pets[1].Born[0]++
+	negative.pets = bag.String()
+	if negative == want || want.delta(negative) != "resource-fields=[] inventory-fields=[] pet-fields=[pets.pets[1].born]" {
+		return fmt.Errorf("starter negative control did not isolate the second pet's birth field: %s", want.delta(negative))
+	}
+	return nil
 }
 
 // Keep fixture snapshots in memory only. A and B each acquire their own
