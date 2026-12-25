@@ -31,17 +31,18 @@ const (
 // executor only when the test asks. In particular, don't let an ambient tick
 // advance the task between the registration reply and the logout command.
 type trio2710Replay struct {
-	w            *World
-	db           store.Store
-	now          time.Time
-	id           int
-	cl           *fakeClient
-	char         store.Character
-	pair         trainingPairCheckpoint
-	livePair     trainingPair // original pointers within this login; rebound only after exact persisted validation
-	firstFight   *fight
-	petFields    [2]map[string]json.RawMessage // test-only; report changed field names, never values
-	sawTransport bool
+	w                *World
+	db               store.Store
+	now              time.Time
+	id               int
+	cl               *fakeClient
+	char             store.Character
+	pair             trainingPairCheckpoint
+	livePair         trainingPair // original pointers within this login; rebound only after exact persisted validation
+	firstFight       *fight
+	petFields        [2]map[string]json.RawMessage // test-only; report changed field names, never values
+	sawTransport     bool
+	numberedSettings bool
 }
 
 func trio2710Game(t *testing.T) *data.Game {
@@ -183,7 +184,14 @@ func (r *trio2710Replay) startAt(t *testing.T, at data.Hometown, record, meat, c
 	if t.Failed() || r.pair.Digest == "" {
 		t.Fatal("invalid training fixture")
 	}
-	w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: "start", ConfirmGold: clinic > 0, GoldLimit: clinic})
+	start := proto.AssistTaskControl{ID: trioTrainingID, Action: "start", ConfirmGold: clinic > 0, GoldLimit: clinic}
+	if r.numberedSettings {
+		r.applyTrio2710Settings(t, trio2710FirstEpoch+"1")
+		start.RecoveryPolicyID = trio2710FirstEpoch + "1"
+		w.AssistTaskControlFrom(r.id, r.cl, start)
+	} else {
+		w.AssistTaskControl(r.id, start)
+	}
 	w.Do(func() {
 		e := w.players[r.id]
 		if !r.boundTask(e, clinic) {
@@ -534,7 +542,7 @@ func (r *trio2710Replay) buyHeldTicket(t *testing.T, q residentSupplyPurchase) {
 	t.Fatal("native shop did not quote the expected feather and price")
 }
 
-func (r *trio2710Replay) reenter(t *testing.T, clinic int, old *trioVillagePrompt) {
+func (r *trio2710Replay) reenter(t *testing.T, clinic int, old *trioVillagePrompt, raw string) {
 	t.Helper()
 	w := r.w
 	var at data.Hometown
@@ -549,6 +557,9 @@ func (r *trio2710Replay) reenter(t *testing.T, clinic int, old *trioVillagePromp
 		t.FailNow()
 	}
 	<-w.Leave(r.id, r.cl)
+	if raw != "" {
+		r.requireNumberedCheckpointRow(t, "after Leave, before Enter", raw)
+	}
 	saved, err := r.db.GetCharacter(t.Context(), r.char.AccountID, r.char.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -580,7 +591,7 @@ func (r *trio2710Replay) reenter(t *testing.T, clinic int, old *trioVillagePromp
 	}
 }
 
-func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int) {
+func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int, policyID string) {
 	t.Helper()
 	var offered *scriptCheckpoint
 	var before int
@@ -590,7 +601,12 @@ func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int) {
 		before = len(r.cl.msgs)
 		r.cl.mu.Unlock()
 	})
-	r.w.AssistTaskControl(r.id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	cmd := proto.AssistTaskControl{Action: "resume_checkpoint", RecoveryPolicyID: policyID}
+	if policyID == "" {
+		r.w.AssistTaskControl(r.id, cmd)
+	} else {
+		r.w.AssistTaskControlFrom(r.id, r.cl, cmd)
+	}
 	r.w.Do(func() {
 		e := r.w.players[r.id]
 		bound := r.boundTask(e, clinic)
@@ -626,6 +642,9 @@ func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int) {
 			t.Error("continue bound a different checkpoint than the one offered")
 			return
 		}
+		if policyID != "" && (task.training.step != offered.Assist.TrainingStep || e.assistOffer != nil || task.start.RecoveryPolicyID != "") {
+			t.Error("numbered continue did not consume just the offered cursor")
+		}
 		r.livePair = task.training.pair // exact saved fingerprint and offer already verified
 		v := e.assistTask.training.village
 		if v.mode != trioVillageUndecided || v.prompt != nil || v.spent != 0 || v.residentAuthorised || v.residentCap != 0 || e.window != nil {
@@ -637,6 +656,123 @@ func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int) {
 	}
 }
 
+func runTrio2710CheckpointPhase(t *testing.T, g *data.Game, now time.Time, home data.Hometown, village, clinic int, phase string, numbered bool) {
+	r := newTrio2710Replay(t, g, now)
+	r.numberedSettings = numbered
+	var at data.Hometown
+	r.w.Do(func() {
+		if door, ok := r.w.trainingDoor(home.Floor, village); ok {
+			at = data.Hometown{Floor: door.ToFloor, X: door.ToX, Y: door.ToY}
+		}
+	})
+	if at.Floor != village {
+		t.Fatal("missing native village entrance")
+	}
+	r.startAt(t, at, 0, 2, clinic)
+	r.reply(r.prompt(t, clinic, trioChoose), BtnYes) // choose registration without purchasing or handing in
+	flight := r.prompt(t, clinic, trioFly)
+	q := flight.offer
+	if flight.item != nil || q.shop == nil || q.good.price != trio2710Fare {
+		t.Fatalf("expected native paid flight quote, got %v", flight)
+	}
+	ticket := q.good.def.ID
+	want := trio2710Assets{gold: trio2710Gold, meat: 2, elder: -1, record: home}
+	r.check(t, "before first purchase", village, ticket, want)
+	want.gold -= trio2710Fare
+	old, atLogout := flight, village
+	if phase == "purchased_not_flown" {
+		r.reply(flight, BtnNo) // do not invoke the atomic buy-and-fly action
+		r.buyHeldTicket(t, q)
+		want.tickets = 1
+		if numbered {
+			r.w.AssistTaskControlFrom(r.id, r.cl, proto.AssistTaskControl{Action: "resume", RecoveryPolicyID: trio2710FirstEpoch + "1"})
+		} else {
+			r.w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: "resume"})
+		}
+		old = r.prompt(t, clinic, trioFly)
+		if old.item == nil || old.item.ID != ticket || old.offer.shop != nil {
+			t.Fatal("bought ticket was not offered as a held, zero-gold flight")
+		}
+	} else {
+		r.reply(flight, BtnYes)
+		atLogout = fishingVillage
+		r.check(t, "landed before registration", atLogout, ticket, want)
+		if numbered {
+			r.reply(flight, BtnYes)
+			r.check(t, "replayed paid flight does not buy or fly twice", atLogout, ticket, want)
+		}
+		old = r.prompt(t, clinic, trioRegister)
+		if phase == "registered_not_training" {
+			r.reply(old, BtnYes)
+			want.meat, want.elder, want.flags, want.record = 1, trio2710Totem, 1<<trio2710Totem, g.Elders[trio2710Totem]
+			if numbered {
+				r.check(t, "first registration before logout", atLogout, ticket, want)
+				r.reply(old, BtnYes)
+			}
+		}
+	}
+	r.check(t, "before logout", atLogout, ticket, want)
+	var saved trio2710NumberedSeal
+	if numbered {
+		saved = r.sealNumberedLogout(t, ticket)
+	}
+	r.reenter(t, clinic, old, saved.raw)
+	r.check(t, "after reload and stale reply", atLogout, ticket, want)
+	policyID := ""
+	if numbered {
+		policyID = r.checkNumberedOffer(t, saved)
+	}
+	r.resumeSaved(t, clinic, policyID)
+	if numbered {
+		r.checkNumberedContinue(t, saved, old)
+	}
+	r.check(t, "after explicit checkpoint continue", atLogout, ticket, want)
+	if phase != "registered_not_training" {
+		strategy := r.prompt(t, clinic, trioChoose)
+		r.reply(old, BtnYes)
+		r.check(t, "stale reply against new strategy prompt", atLogout, ticket, want)
+		if numbered {
+			r.waitTrio2710Prompt(t, strategy, 1)
+		}
+		r.reply(strategy, BtnYes)
+		if phase == "purchased_not_flown" {
+			fresh := r.prompt(t, clinic, trioFly)
+			if fresh.win.seq == old.win.seq || fresh.item == nil || fresh.item.ID != ticket || fresh.offer.shop != nil {
+				t.Fatal("reconnect requoted a purchase or reused the old flight confirmation")
+			}
+			r.reply(old, BtnYes)
+			r.check(t, "stale reply against fresh flight prompt", village, ticket, want)
+			if numbered {
+				r.waitTrio2710Prompt(t, fresh, 1)
+			}
+			r.reply(fresh, BtnYes)
+			want.tickets = 0
+			if numbered {
+				r.check(t, "first fresh flight consumes exactly one held ticket and no gold", fishingVillage, ticket, want)
+			}
+			r.reply(fresh, BtnYes)
+			r.check(t, "held ticket spent once without buying again", fishingVillage, ticket, want)
+		}
+		fresh := r.prompt(t, clinic, trioRegister)
+		r.reply(old, BtnYes)
+		r.check(t, "no hand-in before fresh registration consent", fishingVillage, ticket, want)
+		if numbered {
+			r.waitTrio2710Prompt(t, fresh, 1)
+		}
+		r.reply(fresh, BtnYes)
+		want.meat, want.elder, want.flags, want.record = 1, trio2710Totem, 1<<trio2710Totem, g.Elders[trio2710Totem]
+		if numbered {
+			r.check(t, "first fresh registration hands in exactly one material", fishingVillage, ticket, want)
+		}
+		r.reply(fresh, BtnYes)
+		r.check(t, "fresh registration handed in exactly once", fishingVillage, ticket, want)
+	}
+	if p := r.arriveOrPrompt(t, clinic, true); p != nil {
+		t.Fatalf("registered character asked for another confirmation before encounter: %d", p.action)
+	}
+	r.check(t, "first real encounter with original pair", trainingTransportStops[0].floor, ticket, want)
+}
+
 func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 	g := trio2710Game(t)
 	home := data.Hometowns[0]
@@ -645,85 +781,16 @@ func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 		t.Fatalf("unexpected native fishing record: %+v", got)
 	}
 	const clinic = 10000
-	for _, phase := range []string{"purchased_not_flown", "flown_not_registered", "registered_not_training"} {
-		runTrio2710Replay(t, phase, func(t *testing.T, now time.Time) {
-			r := newTrio2710Replay(t, g, now)
-			var at data.Hometown
-			r.w.Do(func() {
-				if door, ok := r.w.trainingDoor(home.Floor, village); ok {
-					at = data.Hometown{Floor: door.ToFloor, X: door.ToX, Y: door.ToY}
-				}
+	phases := []string{"purchased_not_flown", "flown_not_registered", "registered_not_training"}
+	run := func(t *testing.T, numbered bool) {
+		for _, phase := range phases {
+			runTrio2710Replay(t, phase, func(t *testing.T, now time.Time) {
+				runTrio2710CheckpointPhase(t, g, now, home, village, clinic, phase, numbered)
 			})
-			if at.Floor != village {
-				t.Fatal("missing native village entrance")
-			}
-			r.startAt(t, at, 0, 2, clinic)
-			r.reply(r.prompt(t, clinic, trioChoose), BtnYes) // choose registration without purchasing or handing in
-			flight := r.prompt(t, clinic, trioFly)
-			q := flight.offer
-			if flight.item != nil || q.shop == nil || q.good.price != trio2710Fare {
-				t.Fatalf("expected native paid flight quote, got %v", flight)
-			}
-			ticket := q.good.def.ID
-			want := trio2710Assets{gold: trio2710Gold, meat: 2, elder: -1, record: home}
-			r.check(t, "before first purchase", village, ticket, want)
-			want.gold -= trio2710Fare
-			old, atLogout := flight, village
-			if phase == "purchased_not_flown" {
-				r.reply(flight, BtnNo) // do not invoke the atomic buy-and-fly action
-				r.buyHeldTicket(t, q)
-				want.tickets = 1
-				r.w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: "resume"})
-				old = r.prompt(t, clinic, trioFly)
-				if old.item == nil || old.item.ID != ticket || old.offer.shop != nil {
-					t.Fatal("bought ticket was not offered as a held, zero-gold flight")
-				}
-			} else {
-				r.reply(flight, BtnYes)
-				atLogout = fishingVillage
-				r.check(t, "landed before registration", atLogout, ticket, want)
-				old = r.prompt(t, clinic, trioRegister)
-				if phase == "registered_not_training" {
-					r.reply(old, BtnYes)
-					want.meat, want.elder, want.flags, want.record = 1, trio2710Totem, 1<<trio2710Totem, g.Elders[trio2710Totem]
-				}
-			}
-			r.check(t, "before logout", atLogout, ticket, want)
-			r.reenter(t, clinic, old)
-			r.check(t, "after reload and stale reply", atLogout, ticket, want)
-			r.resumeSaved(t, clinic)
-			r.check(t, "after explicit checkpoint continue", atLogout, ticket, want)
-			if phase != "registered_not_training" {
-				strategy := r.prompt(t, clinic, trioChoose)
-				r.reply(old, BtnYes)
-				r.check(t, "stale reply against new strategy prompt", atLogout, ticket, want)
-				r.reply(strategy, BtnYes)
-				if phase == "purchased_not_flown" {
-					fresh := r.prompt(t, clinic, trioFly)
-					if fresh.win.seq == old.win.seq || fresh.item == nil || fresh.item.ID != ticket || fresh.offer.shop != nil {
-						t.Fatal("reconnect requoted a purchase or reused the old flight confirmation")
-					}
-					r.reply(old, BtnYes)
-					r.check(t, "stale reply against fresh flight prompt", village, ticket, want)
-					r.reply(fresh, BtnYes)
-					r.reply(fresh, BtnYes)
-					want.tickets = 0
-					r.check(t, "held ticket spent once without buying again", fishingVillage, ticket, want)
-				}
-				fresh := r.prompt(t, clinic, trioRegister)
-				r.reply(old, BtnYes)
-				r.check(t, "no hand-in before fresh registration consent", fishingVillage, ticket, want)
-				r.reply(fresh, BtnYes)
-				r.reply(fresh, BtnYes)
-				want.meat, want.elder, want.flags, want.record = 1, trio2710Totem, 1<<trio2710Totem, g.Elders[trio2710Totem]
-				r.check(t, "fresh registration handed in exactly once", fishingVillage, ticket, want)
-			}
-			if p := r.arriveOrPrompt(t, clinic, true); p != nil {
-				t.Fatalf("registered character asked for another confirmation before encounter: %d", p.action)
-			}
-			r.check(t, "first real encounter with original pair", trainingTransportStops[0].floor, ticket, want)
-		})
+		}
 	}
+	run(t, false) // original empty-ID cases keep their full names
+	t.Run("settings_numbered", func(t *testing.T) { run(t, true) })
 	t.Run("delayed_native_confirmations", func(t *testing.T) {
 		for _, held := range []bool{false, true} {
 			runTrio2710Replay(t, fmt.Sprintf("held_%t", held), func(t *testing.T, now time.Time) {
