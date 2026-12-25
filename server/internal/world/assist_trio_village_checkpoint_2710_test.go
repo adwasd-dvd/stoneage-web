@@ -1,11 +1,14 @@
 package world
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +36,7 @@ type trio2710Replay struct {
 	cl           *fakeClient
 	char         store.Character
 	pair         trainingPairCheckpoint
+	petFields    [2]map[string]json.RawMessage // test-only; report changed field names, never values
 	sawTransport bool
 }
 
@@ -114,6 +118,7 @@ func (r *trio2710Replay) startAt(t *testing.T, at data.Hometown, record, meat, c
 		pair := drawTrainingPair(t, w, e)
 		if mark := pair.checkpoint(e.pets); mark != nil {
 			r.pair = *mark
+			r.petFields = trio2710PetFields(pair)
 		}
 		if def := w.game.Items[trio2710Meat]; meat != 0 {
 			if def == nil {
@@ -153,6 +158,130 @@ func (r *trio2710Replay) boundTask(e *entity, clinic int) bool {
 	return pair != nil && *pair == r.pair
 }
 
+func trio2710PetFields(pair trainingPair) (fields [2]map[string]json.RawMessage) {
+	for i, pet := range [2]*Pet{pair.ride, pair.battle} {
+		if pet != nil {
+			raw, err := json.Marshal(pet)
+			if err == nil {
+				_ = json.Unmarshal(raw, &fields[i])
+			}
+		}
+	}
+	return fields
+}
+
+func trio2710ChangedFields(before, after map[string]json.RawMessage) []string {
+	var fields []string
+	for k, v := range before {
+		if !bytes.Equal(v, after[k]) {
+			fields = append(fields, k)
+		}
+	}
+	for k := range after {
+		if _, exists := before[k]; !exists {
+			fields = append(fields, k)
+		}
+	}
+	slices.Sort(fields)
+	return fields
+}
+
+func (r *trio2710Replay) bindingFaults(e *entity, clinic int) string {
+	task := e.assistTask
+	if task == nil {
+		return "task missing"
+	}
+	var faults []string
+	if task.state != "running" {
+		faults = append(faults, fmt.Sprintf("state=%s reason=%s", task.state, task.reason))
+	}
+	if task.start.ID != trioTrainingID {
+		faults = append(faults, "task ID changed")
+	}
+	if tr := task.training; tr == nil {
+		faults = append(faults, "training missing")
+	} else {
+		if tr.budget != clinic {
+			faults = append(faults, fmt.Sprintf("clinic=%d want=%d", tr.budget, clinic))
+		}
+		active := r.w.selectedTrainingPair(e)
+		if tr.pair != active {
+			faults = append(faults, fmt.Sprintf("selected objects match ride=%t battle=%t", tr.pair.ride == active.ride, tr.pair.battle == active.battle))
+		}
+		mark := tr.pair.checkpoint(e.pets)
+		if mark == nil {
+			faults = append(faults, "pet checkpoint missing")
+		} else {
+			if mark.Ride != r.pair.Ride || mark.Battle != r.pair.Battle {
+				faults = append(faults, fmt.Sprintf("slots=%d/%d want=%d/%d", mark.Ride, mark.Battle, r.pair.Ride, r.pair.Battle))
+			}
+			if mark.Digest != r.pair.Digest {
+				fields := trio2710PetFields(tr.pair)
+				faults = append(faults, fmt.Sprintf("full pet digest changed: ride fields=%v battle fields=%v",
+					trio2710ChangedFields(r.petFields[0], fields[0]), trio2710ChangedFields(r.petFields[1], fields[1])))
+			}
+		}
+	}
+	if len(faults) == 0 {
+		return "all binding checks match"
+	}
+	return strings.Join(faults, "; ")
+}
+
+// Compare the old one-tile walk target with the native two-tile
+// straight-line talk range after a registration failure. Probe paths without moving,
+// changing the player's facing, opening a window or authorizing hand-in.
+func (r *trio2710Replay) logTotemApproach(t *testing.T, e *entity) {
+	t.Helper()
+	w := r.w
+	n, _, ready := w.trioRecordMaterials(e)
+	if n == nil || n.floor != e.floor || e.assistTask == nil || e.assistTask.training == nil ||
+		e.assistTask.training.village.mode != trioVillageRegister {
+		return
+	}
+	f := w.game.Floors[e.floor]
+	if f == nil {
+		return
+	}
+	var standable, openReach, terrainReach [3]int
+	canTalkHere := false
+	for d := 1; d <= 2; d++ {
+		for _, delta := range MOVE {
+			x, y := n.x-d*delta[0], n.y-d*delta[1]
+			if x == e.x && y == e.y {
+				canTalkHere = true // Talk faces the NPC before the native range check.
+			}
+			if !f.In(x, y) || !w.game.Tiles.Walkable(f, x, y) {
+				continue
+			}
+			if _, warp := w.game.WarpAt(e.floor, x, y); warp {
+				continue
+			}
+			standable[d]++
+			goal := aiWaypoint{x: x, y: y}
+			if goal.reached(e.x, e.y) || len(w.findAIResidentPath(e, e.x, e.y, goal, 0, true)) > 0 {
+				openReach[d]++
+			}
+			if goal.reached(e.x, e.y) || len(w.findAIResidentPath(e, e.x, e.y, goal, 0, false)) > 0 {
+				terrainReach[d]++
+			}
+		}
+	}
+	t.Logf("registration path: totem=(%d,%d) distance=%d materials-ready=%t native-can-face-and-talk-here=%t; standable(1/2)=%v reachable-now=%v reachable-without-occupants=%v",
+		n.x, n.y, chebyshev(e, n), ready, canTalkHere, standable[1:], openReach[1:], terrainReach[1:])
+}
+
+func trio2710BattlePhase(e *entity) string {
+	if e.fight == nil {
+		return "not in battle"
+	}
+	area := -1
+	if a := e.fight.room.practiceArea; a != nil {
+		area = a.Index
+	}
+	return fmt.Sprintf("in battle turn=%d practiceArea=%d", e.fight.room.turn, area)
+}
+
 func (r *trio2710Replay) arriveOrPrompt(t *testing.T, clinic int, expectFight bool) *trioVillagePrompt {
 	t.Helper()
 	w := r.w
@@ -161,15 +290,26 @@ func (r *trio2710Replay) arriveOrPrompt(t *testing.T, clinic int, expectFight bo
 	w.Do(func() {
 		e := w.players[r.id]
 		stop := trainingTransportStops[0]
-		for range 450 {
+		var lastBound string
+		for tick := range 450 {
 			if !r.boundTask(e, clinic) {
+				r.cl.mu.Lock()
+				started, ok := find[*proto.BattleStart](r.cl.msgs)
+				r.cl.mu.Unlock()
+				t.Logf("binding divergence: %s; tick=%d %s; last intact=%s; visited transport=%t; BattleStart=%t wild=%t assist=%t",
+					r.bindingFaults(e, clinic), tick, trio2710BattlePhase(e), lastBound, r.sawTransport,
+					ok, ok && started.Wild, ok && started.AssistTraining)
 				if task := e.assistTask; task != nil {
+					if task.reason == assistReasonPath {
+						r.logTotemApproach(t, e)
+					}
 					t.Errorf("first routing divergence at %d:%d,%d: %s / %s / %s", e.floor, e.x, e.y, task.state, task.reason, task.detail)
 				} else {
 					t.Error("original trio task disappeared")
 				}
 				return
 			}
+			lastBound = fmt.Sprintf("%d:%d,%d area=%d %s", e.floor, e.x, e.y, e.assistTask.training.area, trio2710BattlePhase(e))
 			if p := e.assistTask.training.village.prompt; p != nil && p.win == e.window {
 				prompt = p
 				return
@@ -321,11 +461,44 @@ func (r *trio2710Replay) reenter(t *testing.T, clinic int, old *trioVillagePromp
 
 func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int) {
 	t.Helper()
+	var offered *scriptCheckpoint
+	var before int
+	r.w.Do(func() {
+		offered = r.w.players[r.id].assistOffer
+		r.cl.mu.Lock()
+		before = len(r.cl.msgs)
+		r.cl.mu.Unlock()
+	})
 	r.w.AssistTaskControl(r.id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	r.w.Do(func() {
 		e := r.w.players[r.id]
-		if !r.boundTask(e, clinic) || e.assistTask.resumed == nil {
-			t.Error("continue did not bind the persisted checkpoint and original formation")
+		bound := r.boundTask(e, clinic)
+		task := e.assistTask
+		resumed := task != nil && task.resumed != nil
+		if !bound || !resumed {
+			var statuses []string
+			r.cl.mu.Lock()
+			for _, msg := range r.cl.msgs[before:] {
+				if status, ok := msg.(*proto.AssistTaskStatus); ok {
+					// State/code only; no full status, checkpoint or pet serialization in the log.
+					statuses = append(statuses, fmt.Sprintf("%s/%s trio=%t", status.State, status.PauseKind, status.ID == trioTrainingID))
+				}
+			}
+			r.cl.mu.Unlock()
+			admission := assistTaskReason("")
+			if task == nil {
+				if d, ok := r.w.playerTrainingDestination(trioTrainingID); ok {
+					admission, _ = r.w.playerTrainingObstruction(e, d)
+				}
+			}
+			offerBound, offerConfirmed := false, false
+			if offered != nil && offered.Assist != nil {
+				offerBound = offered.Assist.boundPair == r.w.selectedTrainingPair(e)
+				offerConfirmed = offered.Assist.Command.ConfirmGold
+			}
+			t.Errorf("continue did not bind the persisted checkpoint and original formation: resumed=%t same-offer=%t offer-retained=%t offered-pair=%t clinic-confirmed=%t admission=%s binding=%s status-sequence=%v",
+				resumed, resumed && offered != nil && task.resumed == offered, offered != nil && e.assistOffer == offered,
+				offerBound, offerConfirmed, admission, r.bindingFaults(e, clinic), statuses)
 			return
 		}
 		v := e.assistTask.training.village

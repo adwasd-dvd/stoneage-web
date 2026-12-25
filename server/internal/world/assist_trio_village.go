@@ -173,7 +173,7 @@ func (w *World) trioMaterialQuote(needs []itemNeed) string {
 
 func (w *World) commitTrioVillageRecord(e *entity, want []itemNeed) {
 	n, needs, ready := w.trioRecordMaterials(e)
-	if !ready || e.floor != fishingVillage || chebyshev(e, n) != 1 || !slices.Equal(want, needs) {
+	if !ready || e.floor != fishingVillage || !residentCounter(n).reached(e.x, e.y) || !slices.Equal(want, needs) {
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "图腾或可交道具已变化，请重新核对")
 		return
 	}
@@ -450,8 +450,10 @@ func (w *World) stepTrioVillage(e *entity, task *playerAssistTask) bool {
 		}
 		return true
 	}
-	if chebyshev(e, n) != 1 {
-		w.trioVillageWalk(e, task, aiWaypoint{x: n.x, y: n.y, radius: 1})
+	// SavePoint talks along a facing line within two tiles. The one-tile
+	// ring is blocked on the original fishing village map.
+	if goal := residentCounter(n); !goal.reached(e.x, e.y) {
+		w.trioVillageWalk(e, task, goal)
 		return true
 	}
 	w.trioVillageDialog(e, task, trioVillagePrompt{action: trioRegister, needs: needs}, fmt.Sprintf("把地图 %d 的回城记录改到渔村图腾？本次%s，不会消耗诊费。", w.elderPos(e).Floor, w.trioMaterialQuote(needs)))
