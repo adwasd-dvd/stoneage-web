@@ -795,9 +795,11 @@ func TestResidentReturnSkipsUnaffordableMPTrip(t *testing.T) {
 				for i := range e.pets.Pets {
 					e.pets.Pets[i] = nil
 				}
+				selectedSlot := -1
 				for _, def := range game.Items {
 					if m := game.Battle.Magics[def.MagicID]; recoverySpirit(m) && data.EquipSlot(def.Type) >= 0 {
-						e.inv[data.EquipSlot(def.Type)] = w.newItem(def)
+						selectedSlot = data.EquipSlot(def.Type)
+						e.inv[selectedSlot] = w.newItem(def)
 						break
 					}
 				}
@@ -825,15 +827,33 @@ func TestResidentReturnSkipsUnaffordableMPTrip(t *testing.T) {
 				gold := e.char.Gold
 				r.returning, r.clinicVisited = true, false
 				visited := false
-				for range 400 {
+				var petTrace residentMPTripTrace2709
+				if pet != nil {
+					if m, price := w.equipMagic(e, selectedSlot); m != nil {
+						gear := e.inv[selectedSlot]
+						t.Logf("legacy map pick: item=%d slot=%d spell=%d actual-cost=%d field=%d target=%d rolled-mods=%v rolled-resist=%v",
+							gear.ID, selectedSlot, m.ID, price, m.Field, m.Target, gear.Mods, gear.Resist)
+					}
+					petTrace.read(w, e, pet, 0, "before-first-step")
+				}
+				for frame := range 400 {
 					now = now.Add(time.Second)
 					p.nextStep = now
 					w.stepAIResident(e)
+					if pet != nil {
+						petTrace.read(w, e, pet, frame+1, "resident-step")
+					}
 					visited = visited || e.floor == r.circuit.clinicFloor || r.sharedAssist != nil && r.sharedAssist.id == clinicCareScript.ID
 					w.tickPlayerAssistTasks()
+					if pet != nil {
+						petTrace.read(w, e, pet, frame+1, "assist-tick")
+					}
 					if !r.returning || r.clinicVisited {
 						break
 					}
+				}
+				if pet != nil {
+					petTrace.log(t)
 				}
 				hp, mp := w.maxHPMP(e)
 				t.Logf("visit=%v returning=%v floor=%d fee=%d paid=%d mp=%d/%d", visited, r.returning, e.floor, fee, gold-e.char.Gold, e.char.MP, mp)
