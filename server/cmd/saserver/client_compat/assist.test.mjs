@@ -3438,6 +3438,43 @@ test("occupied tile wait can be held manually or resumed after timeout", () => {
   assert.deepEqual(commands, [{ action: "pause" }, { action: "resume" }, { action: "resume" }]);
 });
 
+test("a press that a report overtakes neither continues nor pauses the task", () => {
+  const resume = "满足条件后自动继续：30 秒内目标格 (13,0) 腾空";
+  const running = { state: "running" }, user = { state: "paused", pauseKind: "user" };
+  for (const pauseKind of ["path_unreachable", "occupied_tile"]) {
+    const waiting = { state: "paused", pauseKind, resume }, over = { state: "paused", pauseKind };
+    for (const [name, from, to, during, after] of [
+      ["the wait runs out", waiting, over, [], "resume"],
+      ["the hold is confirmed", waiting, user, [], "resume"],
+      ["the way clears", waiting, running, ["pause"], "pause"],
+      ["the wait begins", running, waiting, ["pause"], "pause"],
+      ["the task pauses", running, user, [], "resume"],
+      ["the task goes on", user, running, [], "pause"],
+      ["blocked again", over, waiting, [], "pause"],
+      ["nothing changes", over, over, ["resume"], "resume"],
+    ]) {
+      const { assist } = harness();
+      for (const key of "hud resumeBox resumeButton discardButton resumeText summary pauseButton stopButton panelStatus contractResult panelPause panelStop startButton fillButton clearPoint hp catalogPicker trainingReport trainingText scriptProgress".split(" ")) assist[key] = {};
+      assist.renderRoutePoints = () => {};
+      let sent = [];
+      assist.host.controlTask = command => sent.push(command.action);
+      const report = state => assist.reportTask({ title: "路测", detail: name, ...state });
+      const down = () => { assist.pressed = assist.pauseButton.textContent; };
+      const up = () => { if (!assist.pressOutdated()) assist.toggleTaskPause(); };
+      report(from);
+      down();
+      report(to);
+      up();
+      assert.deepEqual(sent, during, `${pauseKind} ${name}`);
+      // A press on the label now shown is the player's own choice, sent once.
+      sent = [];
+      down();
+      up();
+      assert.deepEqual(sent, [after], `${pauseKind} ${name}, pressed again`);
+    }
+  }
+});
+
 test("waits for other players offer one hold, every other pause still continues", () => {
   const resume = "满足条件后自动继续：30 秒内通往 (13,0) 的路让开";
   for (const [name, pauseKind, extra, label, action] of [

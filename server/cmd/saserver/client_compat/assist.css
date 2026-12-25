@@ -98,6 +98,11 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-bar:not(:has(button:not(.sa-assist-launch):not([hidden]))) output { display: none; }
 }
 .sa-assist:has(.sa-assist-panel:not([hidden])) .sa-assist-bar { display: none; }
+/* 保持暂停 takes the room of 暂停, so 停止 stays put when a wait begins or ends:
+   the panel always keeps that room, the narrow bar sets the label in two lines. */
+.sa-assist .sa-assist-panel button.sa-assist-pause:not(.sa-assist-pet-state) { min-width: calc(4em + 10px); }
+.sa-assist .sa-assist-bar button.sa-assist-hold { max-width: 42px; padding: 0; font-size: 12px; line-height: 1; }
+@media (orientation: portrait) { .sa-assist .sa-assist-bar button.sa-assist-hold { max-width: 48px; } }
 .sa-assist .sa-assist-launch {
   background: linear-gradient(#c6c8c1, #6b7068 48%, #414941 49%, #a0aa9d);
   color: #88ff42;

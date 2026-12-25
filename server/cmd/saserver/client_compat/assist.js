@@ -1626,7 +1626,9 @@ export class FieldAssist {
     this.chatStopMini.hidden = true;
     this.chatStopMini.onclick = () => stwSpeechStop(this);
     this.pauseButton = element("button", "暂停", bar, { type: "button" });
-    this.pauseButton.onclick = () => this.toggleTaskPause();
+    this.pauseButton.onclick = () => { if (!this.pressOutdated()) this.toggleTaskPause(); };
+    hud.addEventListener("pointerdown", (event) => { this.pressed = event.target.closest?.("button")?.textContent; }, true);
+    hud.addEventListener("keydown", () => { this.pressed = ""; }, true);
     this.stopButton = element("button", "停止", bar, { type: "button" });
     this.stopButton.onclick = () => {
       this.finishGuard("guard-cancel");
@@ -1954,6 +1956,7 @@ export class FieldAssist {
     this.sigButton.onclick = () => this.toggleSigHunt();
     this.panelPause = element("button", "暂停", controls, { type: "button" });
     this.panelPause.onclick = this.pauseButton.onclick;
+    this.panelPause.classList.add("sa-assist-pause");
     this.panelStop = element("button", "停止", controls, { type: "button" });
     this.panelStop.onclick = this.stopButton.onclick;
     for (const b of [this.startButton,this.panelPause,this.panelStop]) b.classList.add("stw-shared-control");
@@ -4127,6 +4130,16 @@ export class FieldAssist {
       ["occupied_tile", "path_unreachable"].includes(this.serverTask.pauseKind);
   }
 
+  // A report can change the label while the button is held down. A press on
+  // 保持暂停 must not continue the task, nor one on 继续 pause it.
+  pressOutdated() {
+    const pressed = this.pressed;
+    this.pressed = "";
+    const pauses = (label) => label === "暂停" || label === "保持暂停";
+    const now = this.pauseButton.textContent;
+    return ["暂停", "保持暂停", "继续", "核对"].includes(pressed) && pressed !== now && !(pauses(pressed) && pauses(now));
+  }
+
   toggleTaskPause() {
     if (this.serverTask?.state === "paused" && stwWatchTick(this, performance.now(), true)) return;
     this.finishGuard("guard-cancel");
@@ -5139,6 +5152,7 @@ export class FieldAssist {
     this.pauseButton.textContent = this.waitingForTile() ? "保持暂停" :
       this.serverTask?.state === "paused" && this.serverTask.pauseKind === "confirm_mm" ? "核对" :
       this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
+    this.pauseButton.className = this.waitingForTile() ? "sa-assist-hold" : "";
     this.stopButton.hidden = !mode;
     if (this.stwWatchText) this.summary.textContent += " · " + this.stwWatchText;
     this.panelStatus.textContent = this.summary.textContent;
