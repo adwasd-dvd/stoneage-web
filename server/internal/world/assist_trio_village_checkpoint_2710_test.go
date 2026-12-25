@@ -1,0 +1,480 @@
+package world
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+	"sa/server/internal/store"
+)
+
+const (
+	trio2710Gold  = 50000
+	trio2710Meat  = 1612
+	trio2710Totem = 5
+	trio2710Fare  = 7500
+)
+
+// Keep the real world command queue and SQLite save worker but advance the
+// executor only when the test asks. In particular, don't let an ambient tick
+// advance the task between the registration reply and the logout command.
+type trio2710Replay struct {
+	w            *World
+	db           store.Store
+	now          time.Time
+	id           int
+	cl           *fakeClient
+	char         store.Character
+	pair         trainingPairCheckpoint
+	sawTransport bool
+}
+
+func trio2710Game(t *testing.T) *data.Game {
+	t.Helper()
+	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if base == "" || pack == "" {
+		t.Skip("requires original data and fishing area fixture")
+	}
+	g, err := data.Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.ApplyFishingArea(pack); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func newTrio2710Replay(t *testing.T, g *data.Game) *trio2710Replay {
+	t.Helper()
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "trio-2710.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 2710)
+	r := &trio2710Replay{w: w, db: db, now: w.now()}
+	w.now = func() time.Time { return r.now }
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for cmd := range w.cmds {
+			cmd()
+		}
+	}()
+	t.Cleanup(func() {
+		if !w.Flush(5 * time.Second) {
+			t.Error("save queue did not flush")
+		}
+		close(w.cmds)
+		<-done
+		close(w.saves)
+		close(w.fam.saves)
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+		if n := w.Panics(); n != 0 {
+			t.Errorf("world recovered %d panic(s)", n)
+		}
+	})
+	w.Do(func() {
+		w.updateFeatureNPCs()
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	return r
+}
+
+func (r *trio2710Replay) startAt(t *testing.T, at data.Hometown, record, meat, clinic int) {
+	t.Helper()
+	w := r.w
+	c := newChar(t, r.db, "trio2710", at.Floor, at.X, at.Y)
+	c.Hometown, c.Elder, c.Gold = record, -1, trio2710Gold
+	c.Charm, c.Sprite, c.Vital, c.Str, c.Tgh, c.Dex = 100, 100080, 100, 100, 100, 80
+	r.id, r.char, r.cl = int(c.ID), c, &fakeClient{}
+	w.Enter(c, r.cl)
+	w.Do(func() {
+		e := w.players[r.id]
+		if e.floor != at.Floor || e.x != at.X || e.y != at.Y {
+			t.Errorf("login did not preserve initial location %+v; got %d:%d,%d", at, e.floor, e.x, e.y)
+			return
+		}
+		e.noenemy = 10_000 // isolate transit from combat until the actual level-1 area is reached
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pair := drawTrainingPair(t, w, e)
+		if mark := pair.checkpoint(e.pets); mark != nil {
+			r.pair = *mark
+		}
+		if def := w.game.Items[trio2710Meat]; meat != 0 {
+			if def == nil {
+				t.Error("missing native registration material")
+				return
+			}
+			for range meat {
+				if w.addItem(e.inv, w.newItem(def)) < 0 {
+					t.Error("failed to stage registration material")
+					return
+				}
+			}
+		}
+	})
+	if t.Failed() || r.pair.Digest == "" {
+		t.Fatal("invalid training fixture")
+	}
+	w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: "start", ConfirmGold: clinic > 0, GoldLimit: clinic})
+	w.Do(func() {
+		e := w.players[r.id]
+		if !r.boundTask(e, clinic) {
+			t.Errorf("protocol did not start with the original formation and clinic allowance: %v", r.cl.take())
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+func (r *trio2710Replay) boundTask(e *entity, clinic int) bool {
+	task := e.assistTask
+	if task == nil || task.state != "running" || task.start.ID != trioTrainingID || task.training == nil ||
+		task.training.budget != clinic || task.training.pair != r.w.selectedTrainingPair(e) {
+		return false
+	}
+	pair := task.training.pair.checkpoint(e.pets)
+	return pair != nil && *pair == r.pair
+}
+
+func (r *trio2710Replay) arriveOrPrompt(t *testing.T, clinic int, expectFight bool) *trioVillagePrompt {
+	t.Helper()
+	w := r.w
+	var prompt *trioVillagePrompt
+	var fought bool
+	w.Do(func() {
+		e := w.players[r.id]
+		stop := trainingTransportStops[0]
+		for range 450 {
+			if !r.boundTask(e, clinic) {
+				if task := e.assistTask; task != nil {
+					t.Errorf("first routing divergence at %d:%d,%d: %s / %s / %s", e.floor, e.x, e.y, task.state, task.reason, task.detail)
+				} else {
+					t.Error("original trio task disappeared")
+				}
+				return
+			}
+			if p := e.assistTask.training.village.prompt; p != nil && p.win == e.window {
+				prompt = p
+				return
+			}
+			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+			atStop := e.floor == stop.floor && area != nil && area.Index == stop.encounter && e.assistTask.training.area == stop.encounter
+			if e.floor == fishingVillage && trainingTransportNearby(e, w.fishingTrainingTransport()) {
+				r.sawTransport = true
+			}
+			if e.fight != nil {
+				a := e.fight.room.practiceArea
+				started, ok := find[*proto.BattleStart](r.cl.take())
+				fought = expectFight && atStop && r.sawTransport && a != nil && a.Index == stop.encounter &&
+					e.trainingBattle(e.fight) == e.assistTask && ok && started.Wild && started.AssistTraining
+				if !fought {
+					t.Errorf("unexpected fight at %d:%d,%d: practice area=%v, visited transport=%t, BattleStart=%t", e.floor, e.x, e.y, a, r.sawTransport, ok)
+				}
+				return
+			}
+			if expectFight && atStop {
+				e.noenemy = 0
+			}
+			r.now = r.now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		t.Errorf("no encounter or expected confirmation before timeout at %d:%d,%d: %s", e.floor, e.x, e.y, e.assistTask.detail)
+	})
+	if t.Failed() || prompt == nil && !fought {
+		t.FailNow()
+	}
+	return prompt
+}
+
+func (r *trio2710Replay) prompt(t *testing.T, clinic int, action trioVillageAction) *trioVillagePrompt {
+	t.Helper()
+	p := r.arriveOrPrompt(t, clinic, false)
+	if p == nil || p.action != action {
+		t.Fatalf("wanted confirmation action %d, got %v", action, p)
+	}
+	return p
+}
+
+func (r *trio2710Replay) reply(p *trioVillagePrompt, button int) {
+	r.w.NpcWindowReply(r.id, 0, p.win.seq, button, "")
+}
+
+type trio2710Assets struct {
+	gold, tickets, meat, elder int
+	flags                      int64
+	record                     data.Hometown
+}
+
+func (r *trio2710Replay) assets(e *entity, ticket int) trio2710Assets {
+	return trio2710Assets{e.char.Gold, r.w.countItem(e, ticket), r.w.countItem(e, trio2710Meat), e.char.Elder, e.char.SavePoints, r.w.elderPos(e)}
+}
+
+func (r *trio2710Replay) check(t *testing.T, phase string, floor, ticket int, want trio2710Assets) {
+	t.Helper()
+	r.w.Do(func() {
+		e := r.w.players[r.id]
+		pair := r.w.selectedTrainingPair(e).checkpoint(e.pets)
+		if got := r.assets(e, ticket); got != want || e.floor != floor || pair == nil || *pair != r.pair {
+			t.Errorf("%s: floor=%d (want %d) assets=%+v (want %+v), same formation=%t", phase, e.floor, floor, got, want, pair != nil && *pair == r.pair)
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+// Use the ordinary shop protocol, where purchase and item use are separate
+// commands. The trio's own confirm-to-buy-and-fly reply has no logout between
+// the two operations on the world queue; do not fabricate that intermediate.
+func (r *trio2710Replay) buyHeldTicket(t *testing.T, q residentSupplyPurchase) {
+	t.Helper()
+	w := r.w
+	r.cl.take()
+	w.Talk(r.id, q.shop.id)
+	menu, ok := find[*proto.ShopWindow](r.cl.take())
+	if !ok || menu.Mode != "menu" {
+		t.Fatal("native feather merchant did not open the buy menu")
+	}
+	w.NpcWindowReply(r.id, q.shop.id, menu.Seq, BtnOK, "1")
+	list, ok := find[*proto.ShopWindow](r.cl.take())
+	if !ok || list.Mode != "buy" {
+		t.Fatal("native feather merchant did not list goods")
+	}
+	for i, item := range list.Items {
+		if item.Name == q.good.def.Name && item.Price == trio2710Fare && item.Fame <= 0 {
+			w.NpcWindowReply(r.id, q.shop.id, list.Seq, BtnOK, fmt.Sprintf("%d|1", i+1))
+			current, ok := find[*proto.ShopWindow](r.cl.take())
+			if !ok || current.Mode != "buy" {
+				t.Fatal("native merchant did not return to the buy list")
+			}
+			w.NpcWindowReply(r.id, q.shop.id, current.Seq, BtnCancel, "0")
+			closed, ok := find[*proto.ShopWindow](r.cl.take())
+			if !ok || closed.Mode != "menu" {
+				t.Fatal("native merchant did not return to the menu")
+			}
+			w.NpcWindowReply(r.id, q.shop.id, closed.Seq, BtnCancel, "0")
+			return
+		}
+	}
+	t.Fatal("native shop did not quote the expected feather and price")
+}
+
+func (r *trio2710Replay) reenter(t *testing.T, clinic int, old *trioVillagePrompt) {
+	t.Helper()
+	w := r.w
+	var at data.Hometown
+	w.Do(func() {
+		e := w.players[r.id]
+		at = data.Hometown{Floor: e.floor, X: e.x, Y: e.y}
+		if !r.boundTask(e, clinic) || e.fight != nil || e.assistTask.training.area != 0 {
+			t.Error("logout did not occur before the first training area or without the original task")
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	<-w.Leave(r.id, r.cl)
+	saved, err := r.db.GetCharacter(t.Context(), r.char.AccountID, r.char.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (data.Hometown{Floor: saved.Floor, X: saved.X, Y: saved.Y}) != at {
+		t.Fatalf("saved position differs from logout: %d:%d,%d vs %+v", saved.Floor, saved.X, saved.Y, at)
+	}
+	r.cl = &fakeClient{}
+	w.Enter(saved, r.cl)
+	offer := waitAssistCheckpointOffer(t, w, r.cl)
+	if offer == nil || offer.ID != trioTrainingID || offer.State != "checkpoint" {
+		t.Fatalf("missing saved trio checkpoint: %+v", offer)
+	}
+	r.reply(old, BtnYes) // replay the old flight or registration reply before accepting the saved goal
+	w.Do(func() {
+		e := w.players[r.id]
+		cp := e.assistOffer
+		if cp == nil || cp.Assist == nil || e.assistTask != nil || e.fight != nil || e.window != nil ||
+			cp.Assist.Command.GoldLimit != clinic || cp.Assist.boundPair != w.selectedTrainingPair(e) {
+			t.Error("relogin did not offer a dormant trio goal with only the original clinic allowance and pair")
+		}
+		e.noenemy = 10_000
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int) {
+	t.Helper()
+	r.w.AssistTaskControl(r.id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	r.w.Do(func() {
+		e := r.w.players[r.id]
+		if !r.boundTask(e, clinic) || e.assistTask.resumed == nil {
+			t.Error("continue did not bind the persisted checkpoint and original formation")
+			return
+		}
+		v := e.assistTask.training.village
+		if v.mode != trioVillageUndecided || v.prompt != nil || v.spent != 0 || v.residentAuthorised || v.residentCap != 0 || e.window != nil {
+			t.Error("continue reused old travel consent, confirmation or ledger")
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
+	g := trio2710Game(t)
+	home := data.Hometowns[0]
+	village := home.Floor - 6
+	if got := g.Elders[trio2710Totem]; got != (data.Hometown{Floor: fishingVillage, X: 65, Y: 58}) {
+		t.Fatalf("unexpected native fishing record: %+v", got)
+	}
+	const clinic = 10000
+	for _, phase := range []string{"purchased_not_flown", "flown_not_registered", "registered_not_training"} {
+		t.Run(phase, func(t *testing.T) {
+			r := newTrio2710Replay(t, g)
+			var at data.Hometown
+			r.w.Do(func() {
+				if door, ok := r.w.trainingDoor(home.Floor, village); ok {
+					at = data.Hometown{Floor: door.ToFloor, X: door.ToX, Y: door.ToY}
+				}
+			})
+			if at.Floor != village {
+				t.Fatal("missing native village entrance")
+			}
+			r.startAt(t, at, 0, 2, clinic)
+			r.reply(r.prompt(t, clinic, trioChoose), BtnYes) // choose registration without purchasing or handing in
+			flight := r.prompt(t, clinic, trioFly)
+			q := flight.offer
+			if flight.item != nil || q.shop == nil || q.good.price != trio2710Fare {
+				t.Fatalf("expected native paid flight quote, got %v", flight)
+			}
+			ticket := q.good.def.ID
+			want := trio2710Assets{gold: trio2710Gold, meat: 2, elder: -1, record: home}
+			r.check(t, "before first purchase", village, ticket, want)
+			want.gold -= trio2710Fare
+			old, atLogout := flight, village
+			if phase == "purchased_not_flown" {
+				r.reply(flight, BtnNo) // do not invoke the atomic buy-and-fly action
+				r.buyHeldTicket(t, q)
+				want.tickets = 1
+				r.w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: "resume"})
+				old = r.prompt(t, clinic, trioFly)
+				if old.item == nil || old.item.ID != ticket || old.offer.shop != nil {
+					t.Fatal("bought ticket was not offered as a held, zero-gold flight")
+				}
+			} else {
+				r.reply(flight, BtnYes)
+				atLogout = fishingVillage
+				r.check(t, "landed before registration", atLogout, ticket, want)
+				old = r.prompt(t, clinic, trioRegister)
+				if phase == "registered_not_training" {
+					r.reply(old, BtnYes)
+					want.meat, want.elder, want.flags, want.record = 1, trio2710Totem, 1<<trio2710Totem, g.Elders[trio2710Totem]
+				}
+			}
+			r.check(t, "before logout", atLogout, ticket, want)
+			r.reenter(t, clinic, old)
+			r.check(t, "after reload and stale reply", atLogout, ticket, want)
+			r.resumeSaved(t, clinic)
+			r.check(t, "after explicit checkpoint continue", atLogout, ticket, want)
+			if phase != "registered_not_training" {
+				strategy := r.prompt(t, clinic, trioChoose)
+				r.reply(old, BtnYes)
+				r.check(t, "stale reply against new strategy prompt", atLogout, ticket, want)
+				r.reply(strategy, BtnYes)
+				if phase == "purchased_not_flown" {
+					fresh := r.prompt(t, clinic, trioFly)
+					if fresh.win.seq == old.win.seq || fresh.item == nil || fresh.item.ID != ticket || fresh.offer.shop != nil {
+						t.Fatal("reconnect requoted a purchase or reused the old flight confirmation")
+					}
+					r.reply(old, BtnYes)
+					r.check(t, "stale reply against fresh flight prompt", village, ticket, want)
+					r.reply(fresh, BtnYes)
+					r.reply(fresh, BtnYes)
+					want.tickets = 0
+					r.check(t, "held ticket spent once without buying again", fishingVillage, ticket, want)
+				}
+				fresh := r.prompt(t, clinic, trioRegister)
+				r.reply(old, BtnYes)
+				r.check(t, "no hand-in before fresh registration consent", fishingVillage, ticket, want)
+				r.reply(fresh, BtnYes)
+				r.reply(fresh, BtnYes)
+				want.meat, want.elder, want.flags, want.record = 1, trio2710Totem, 1<<trio2710Totem, g.Elders[trio2710Totem]
+				r.check(t, "fresh registration handed in exactly once", fishingVillage, ticket, want)
+			}
+			if p := r.arriveOrPrompt(t, clinic, true); p != nil {
+				t.Fatalf("registered character asked for another confirmation before encounter: %d", p.action)
+			}
+			r.check(t, "first real encounter with original pair", trainingTransportStops[0].floor, ticket, want)
+		})
+	}
+}
+
+// The existing EightStartFloorsAdmission ends at task creation. This test
+// drives each route from its native entrance all the way to the actual first
+// practice battle, with an unrelated current record and no injected landing.
+func TestTrioVillageEightStartsFirstEncounter2710(t *testing.T) {
+	g := trio2710Game(t)
+	for i, home := range data.Hometowns {
+		village := home.Floor - 6
+		for _, inside := range []bool{false, true} {
+			t.Run(fmt.Sprintf("village_%d_indoors_%t", village, inside), func(t *testing.T) {
+				r := newTrio2710Replay(t, g)
+				at := home
+				if !inside {
+					r.w.Do(func() {
+						if door, ok := r.w.trainingDoor(home.Floor, village); ok {
+							at = data.Hometown{Floor: door.ToFloor, X: door.ToX, Y: door.ToY}
+						}
+					})
+					if at.Floor != village {
+						t.Fatal("missing native village entrance")
+					}
+				}
+				record := (i + 1) % len(data.Hometowns)
+				original := data.Hometowns[record]
+				r.startAt(t, at, record, 0, 0)
+				want := trio2710Assets{gold: trio2710Gold, elder: -1, record: original}
+				ticket := 0
+				if original.Floor != fishingElderHouse {
+					r.reply(r.prompt(t, 0, trioChoose), BtnNo)
+					if village != fishingVillage {
+						p := r.prompt(t, 0, trioFly)
+						var native residentSupplyPurchase
+						r.w.Do(func() { native = r.w.playerFeatherOfferAt(r.w.players[r.id], village, fishingVillage) })
+						if p.item != nil || native.shop == nil || p.offer != native || native.good.price <= 0 ||
+							!strings.Contains(p.win.text, fmt.Sprintf("%d 石币", native.good.price)) {
+							t.Fatal("missing native per-leg fare")
+						}
+						ticket = native.good.def.ID
+						r.check(t, "no charge for strategy alone", village, ticket, want)
+						r.reply(p, BtnYes)
+						want.gold -= native.good.price
+						r.check(t, "single authorized outbound flight", fishingVillage, ticket, want)
+					}
+				}
+				if p := r.arriveOrPrompt(t, 0, true); p != nil {
+					t.Fatalf("unexpected additional confirmation before encounter: %d", p.action)
+				}
+				r.check(t, "actual practice encounter, unchanged record and pair", trainingTransportStops[0].floor, ticket, want)
+			})
+		}
+	}
+}
