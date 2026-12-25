@@ -221,6 +221,14 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	lineup := continuityLineupTrace2178{paced: paced}
 	var restTick int
 	var restUntil time.Time
+	var approach continuityApproachTrace2178
+	if order == continuityLive2178 {
+		defer func() {
+			if t.Failed() {
+				approach.report(t, dispatchedAt)
+			}
+		}()
+	}
 	if order == continuityLive2178 {
 		clock := w.now
 		w.now = func() time.Time {
@@ -364,6 +372,14 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		beforeFee := r.nativeRouteFees[heroEntryFareKey]
 		ft := e.fight
 		hunt := ft != nil && ft.room.npc == nil && e.floor == fishingOutskirts && e.party == nil
+		// Snapshot outside the clock instrumentation. A native scheduler sample
+		// includes its own observation; never run an extra observer for tracing.
+		var sample continuityApproachTick2178
+		if order == continuityLive2178 && releasedHead != nil && paid == 0 &&
+			!releasedHead.ticketPaid && (restTick != 0 || returnWitness) && !approach.done() {
+			sample.tick = tick
+			sample.before = continuityApproachAt2178(w, e, l, releasedHead, plan, *now)
+		}
 		// The real step is the only source of clock call sites. The read-only
 		// route/quote probes below never enter this window.
 		watchCheckout := order == continuityLive2178 && ft == nil && releasedHead != nil && l.Resume == releasedHead &&
@@ -428,6 +444,19 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			traceHeadLoss(tick, "native-step-and-ledger")
 		} else {
 			traceHeadLoss(tick, "direct-step")
+		}
+		if sample.tick != 0 {
+			sample.mode = "direct-step"
+			if scheduled {
+				sample.mode = "native-step+ledger"
+			} else if ft != nil {
+				sample.mode = "battle"
+			}
+			sample.noPath = watchCheckout && checkout.site("noteResidentNoPath") != ""
+			sample.after = continuityApproachAt2178(w, e, l, releasedHead, plan, *now)
+			// Preserve early-failing ticks even when the original observer is
+			// never reached. A missing phase is logged as unsampled.
+			approach.pending = sample
 		}
 		afterPace := continuityPaceFrameAt2178(e)
 		if watchCheckout {
@@ -627,6 +656,16 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			w.observeResidentWorkLedger(e)
 			endLineup(tick, "direct-ledger", false)
 			traceHeadLoss(tick, "direct-ledger")
+		}
+		if sample.tick != 0 {
+			if !scheduled {
+				sample.ledger = continuityApproachAt2178(w, e, l, releasedHead, plan, *now)
+			}
+			// Rest and battle can legitimately have no displacement. A still
+			// sample during a ready, eligible approach is evidence, not a stall verdict.
+			sample.ready = restTick != 0 && tick > restTick && !now.Before(restUntil) &&
+				ft == nil && !sample.before.busy && !now.Before(sample.before.pace.next)
+			approach.observe(sample)
 		}
 		if restTick == 0 {
 			traceAssets(tick, "after-ledger", paid)
@@ -1518,4 +1557,138 @@ func continuityRefillEnemies2178(t *testing.T, game *data.Game, area *data.Encou
 		t.Fatal("fixture did not find any eligible drop rows")
 	}
 	return out
+}
+
+// Preserve the actual before/after state, not the de-duplicated checkout key.
+// Eligibility is the same original unpaid head and selected bid with a live
+// supply authorization; the narrower bag-return keeper is reported separately.
+type continuityApproachFrame2178 struct {
+	pace                             continuityPaceFrame2178
+	clock, intent, deadline, nextTry time.Time
+	head, bound, paid, supply, keep  bool
+	armed, returning, busy           bool
+	selected, entry, action, blocked string
+	target                           [4]int
+	wallet, tries, stack, queued     int
+}
+
+func continuityApproachAt2178(w *World, e *entity, l *residentWorkLedger, head *residentWorkResume, plan activities.Plan, now time.Time) continuityApproachFrame2178 {
+	r := e.aiActor.resident
+	bid := residentSelectedBid(r.intent)
+	step, ok := w.residentActivityStep(e, plan)
+	f := continuityApproachFrame2178{
+		pace: continuityPaceFrameAt2178(e), clock: now, intent: r.intent.Until, deadline: head.Deadline, nextTry: head.NextTry,
+		head: l.Resume == head, bound: bid.fundedDispatch == head, paid: head.ticketPaid,
+		armed: head.heroBagReturn != nil, returning: r.returning, busy: e.busy(),
+		selected: bid.Goal + "/" + bid.Quest + "/" + bid.Script,
+		wallet:   e.char.Gold, tries: head.Tries, stack: len(l.Stack), queued: len(l.ResumeNext),
+	}
+	if f.head && !f.paid {
+		f.supply = w.validSupplyResume(e, head)
+		f.keep = w.canKeepHeroBagFare(e, l, head)
+	}
+	if entry := l.entry(head.Entry); entry != nil {
+		f.entry = string(entry.Status)
+	}
+	if ok {
+		f.action, f.blocked = step.Target.Action, step.Blocked
+		f.target = [4]int{step.Target.Floor, step.Target.At[0], step.Target.At[1], step.Target.To}
+	}
+	return f
+}
+
+func (f continuityApproachFrame2178) eligible() bool {
+	return f.head && f.bound && !f.paid && f.supply && f.clock.Before(f.intent) && f.clock.Before(f.deadline)
+}
+
+func (f continuityApproachFrame2178) describe(at time.Time) string {
+	if f.clock.IsZero() {
+		return "unsampled"
+	}
+	return fmt.Sprintf("%s eligible=%t head=%t bound=%t paid=%t supply=%t keep=%t armed=%t returning=%t busy=%t intent-left=%s deadline-left=%s next-try-offset=%s selected=%q entry=%q target=%q/%v block=%q wallet=%d tries=%d stack=%d queue=%d",
+		f.pace.describe(at), f.eligible(), f.head, f.bound, f.paid, f.supply, f.keep, f.armed, f.returning, f.busy,
+		f.intent.Sub(f.clock), f.deadline.Sub(f.clock), f.nextTry.Sub(at), f.selected, f.entry, f.action, f.target, f.blocked,
+		f.wallet, f.tries, f.stack, f.queued)
+}
+
+type continuityApproachTick2178 struct {
+	tick                  int
+	mode                  string
+	ready, noPath         bool
+	before, after, ledger continuityApproachFrame2178
+}
+
+func (s continuityApproachTick2178) end() continuityApproachFrame2178 {
+	if !s.ledger.clock.IsZero() {
+		return s.ledger
+	}
+	return s.after
+}
+
+type continuityApproachTrace2178 struct {
+	pending, prev, moved, still, stillPrev, trailingStill continuityApproachTick2178
+	lossPrev, loss, lossNext                              continuityApproachTick2178
+	lossPhase                                             string
+}
+
+func (r *continuityApproachTrace2178) done() bool { return r.lossNext.tick != 0 }
+
+func (r *continuityApproachTrace2178) observe(s continuityApproachTick2178) {
+	r.pending = continuityApproachTick2178{}
+	if r.loss.tick != 0 {
+		if r.lossNext.tick == 0 {
+			r.lossNext = s
+		}
+		return
+	}
+	end := s.end()
+	if !s.after.paid && !end.paid && s.after.wallet >= s.before.wallet && end.wallet >= s.before.wallet {
+		switch {
+		case r.prev.tick+1 == s.tick && r.prev.end().eligible() && !s.before.eligible():
+			r.lossPhase = "between-ticks/before"
+		case s.before.eligible() && !s.after.eligible():
+			r.lossPhase = s.mode
+		case s.after.eligible() && !end.eligible():
+			r.lossPhase = "direct-ledger"
+		}
+	}
+	if r.lossPhase != "" {
+		r.lossPrev, r.loss = r.prev, s
+		return
+	}
+	if s.before.eligible() && s.after.eligible() && end.eligible() && s.mode != "battle" {
+		if s.before.pace.at != s.after.pace.at {
+			r.moved = s
+			r.trailingStill = continuityApproachTick2178{}
+		} else if s.ready {
+			if r.still.tick == 0 {
+				r.stillPrev, r.still = r.prev, s
+			}
+			if r.trailingStill.tick == 0 {
+				r.trailingStill = s
+			}
+		}
+	}
+	r.prev = s
+}
+
+func (r continuityApproachTrace2178) report(t *testing.T, at time.Time) {
+	t.Helper()
+	t.Logf("unpaid approach loss phase=%q (empty means not witnessed); ready-still is not necessarily blocked", r.lossPhase)
+	for _, p := range []struct {
+		name string
+		s    continuityApproachTick2178
+	}{
+		{"last-eligible-displacement", r.moved}, {"adjacent-before-first-ready-still", r.stillPrev},
+		{"first-ready-without-displacement", r.still}, {"first-ready-still-since-last-displacement", r.trailingStill},
+		{"adjacent-before-loss", r.lossPrev}, {"first-loss", r.loss}, {"adjacent-after-loss", r.lossNext},
+		{"last-complete", r.prev}, {"incomplete", r.pending},
+	} {
+		if p.s.tick == 0 {
+			t.Logf("unpaid approach %s: unsampled", p.name)
+			continue
+		}
+		t.Logf("unpaid approach %s tick=%d mode=%s ready=%t no-path-site-seen=%t before=[%s] after=[%s] direct-ledger=[%s]",
+			p.name, p.s.tick, p.s.mode, p.s.ready, p.s.noPath, p.s.before.describe(at), p.s.after.describe(at), p.s.ledger.describe(at))
+	}
 }
