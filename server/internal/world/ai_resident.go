@@ -1868,6 +1868,11 @@ func (w *World) advanceResidentExpedition(e *entity) bool {
 		len(r.circuit.expedition) > 0 || e.busy() {
 		return false
 	}
+	// Do not install a competing expedition in the step that is taking an
+	// authorized full-bag return home. Ordinary retreats still use this trail.
+	if res := r.unpaidHeroBagReturn(); r.returning && res != nil && w.canKeepHeroBagFare(e, r.workLedger, res) {
+		return false
+	}
 	stop := fishingExpedition[len(fishingExpedition)-1]
 	area := w.game.Battle.AreaAt(fishingOutskirts, stop.x, stop.y)
 	if area == nil || area.Index != 37 {

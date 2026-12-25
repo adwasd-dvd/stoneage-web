@@ -542,8 +542,13 @@ func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, re
 	fail("plan-complete", w.nativeActivityComplete(e, plan))
 	fail("fare-hold", w.holdHeroEntryFare(e, plan, heroBagReturnFeather))
 	fail("held-ticket", w.residentQuestFeatherCount(e, heroBagReturnFeather) != 0)
-	return fmt.Sprintf("head=%t quote=%t armed=%t keep=%t failing=%v commitment=%q work=%q floor=%d full=%t returning=%t was-returning=%t",
-		l.Resume == res, fare != nil, trip != nil, w.canKeepHeroBagFare(e, l, res), fails, commitment, l.current.Key, e.floor, residentFullBag(e), r.returning, l.wasReturning)
+	expedition := 0
+	if r.circuit != nil {
+		expedition = len(r.circuit.expedition)
+	}
+	return fmt.Sprintf("head=%t quote=%t armed=%t keep=%t failing=%v commitment=%q work=%q floor=%d full=%t returning=%t was-returning=%t route(training=%t native=%q base=%t expedition=%d)",
+		l.Resume == res, fare != nil, trip != nil, w.canKeepHeroBagFare(e, l, res), fails, commitment, l.current.Key, e.floor, residentFullBag(e), r.returning, l.wasReturning,
+		r.trainingRoute != nil, r.nativeRouteID, r.circuit == &fishingCircuit, expedition)
 }
 
 // A queue entry, the selected funded bid and a running interpreter are
