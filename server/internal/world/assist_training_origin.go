@@ -11,6 +11,9 @@ func (w *World) trainingOrigin(e *entity) int {
 	if !isResident(e) {
 		return 0
 	}
+	if task := e.assistTask; task != nil && task.training != nil && task.training.destination.trioVillageTrip() {
+		return 0 // This campaign owns a separate, authorised visit.
+	}
 	home := w.elderPos(e).Floor
 	for _, v := range []int{1000, 3000, 4000} {
 		if home == v+6 {

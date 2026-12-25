@@ -1240,6 +1240,9 @@ func (w *World) pausePlayerAssistUntil(e *entity, code assistTaskReason, reason 
 
 func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	reason, code := pause.reason, pause.kind
+	if task := e.assistTask; task != nil {
+		w.clearTrioVillagePrompt(e, task)
+	}
 	if task := e.assistTask; code == assistReasonUser && task != nil && task.state == "paused" {
 		e.cancelBridgeOffer()
 		if task.mm != nil && task.reason == mmConsent {
@@ -1336,6 +1339,9 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
+	if t := e.assistTask; t != nil {
+		w.clearTrioVillagePrompt(e, t)
+	}
 	if t := e.assistTask; t != nil && t.ranch != nil && e.window != nil && e.window.exchange != nil && e.window.exchange.ranch == t.ranch {
 		w.dismissWindow(e)
 	}
@@ -1504,6 +1510,9 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 }
 
 func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
+	if w.waitTrioVillagePrompt(e, task) {
+		return
+	}
 	if e.fight != nil || w.battleScreenOpen(e) {
 		task.sendStatus(e, "running", "等待战斗结束", false)
 		return

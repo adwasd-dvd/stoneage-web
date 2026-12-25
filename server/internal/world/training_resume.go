@@ -3,6 +3,8 @@ package world
 import (
 	"crypto/sha256"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 // A restart may recover a resident's goal, never a pending purchase,
@@ -54,5 +56,5 @@ func (w *World) resumeTrio(e *entity) bool {
 		w.aiActors == nil || !w.aiActors.expeditions || !w.aiActors.adaptiveTraining {
 		return false
 	}
-	return w.startResidentSharedAssist(e, trioTrainingID, "续练人物与双宠")
+	return w.startResidentSharedGoalWithTravel(e, proto.AssistTaskControl{ID: trioTrainingID}, "续练人物与双宠", nil, false)
 }
