@@ -1,7 +1,9 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -10,12 +12,27 @@ import (
 	"sa/server/internal/proto"
 )
 
+// qaResumeProbe reads the task in the same world turn that answers a command.
+type qaResumeProbe struct {
+	*fakeClient
+	seen func(*proto.AssistTaskStatus) // on the world loop, before any later tick
+}
+
+func (c *qaResumeProbe) Send(m proto.Message) {
+	if s, ok := m.(*proto.AssistTaskStatus); ok {
+		c.seen(s)
+	}
+	c.fakeClient.Send(m)
+}
+
 // QA #2709/#2728. A running campaign that negotiated RecoveryPolicyID is
 // interrupted by a relog. The old generation and the old consent must each be
 // refused for their own reason without losing the stored checkpoint, and an
 // applied new generation must continue that same checkpoint without early
 // supplies. Real supplies under consent before and after it prove that the 120
 // free steps are not free merely because nothing could be used.
+// A campaign has no native route step (its cursor stays -1), so a restart from
+// scratch looks the same. The paused task is therefore given a fixture cursor.
 // TestQATrainingEarlyRecoveryTwoBattles keeps covering clients without an ID.
 func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 	const medicineID, bottleID, necklaceID = 1500, 1510, 2518 // 体 100, 气20, 滋润 Lv2 (130 HP, 12 MP)
@@ -41,8 +58,9 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			c.Hometown, c.Elder, c.Level, c.Charm, c.Gold = 1, -1, 20, 100, cash
 			c.Vital, c.Str, c.Tgh, c.Dex = 80, 200, 200, 200
 			id, cl := int(c.ID), &fakeClient{}
+			var conn Client = cl // the identity the world knows; cl collects its messages
 			w.Enter(c, cl)
-			t.Cleanup(func() { <-w.Leave(id, cl) })
+			t.Cleanup(func() { <-w.Leave(id, conn) })
 
 			now := time.Now()
 			w.Do(func() { w.Rules.EncounterRate, w.now = 1, func() time.Time { return now } })
@@ -67,7 +85,19 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			var prev qaTrainingLedger
 			var used []string // one entry per unit or cast, in order
 			step := 0         // virtual seconds advanced by tick
+			// Without consent every sample must equal the sealed ledger, so a
+			// change that is undone before the next stage still fails.
+			var sealed qaTrainingLedger
+			watch, samples := "", 0
 			count := func(from string, s qaTrainingLedger) {
+				if watch != "" {
+					samples++
+					want := sealed
+					want.state, want.detail, want.early = s.state, s.detail, false
+					if s != want {
+						t.Fatalf("%s: first difference at step %d/%s (sample %d): %+v, want %+v", watch, (samples+2)/3, from, samples, s, want)
+					}
+				}
 				for range prev.med - s.med {
 					used = append(used, "medicine")
 				}
@@ -112,6 +142,19 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				count("field-recovery", care)
 				count("assist-task", task)
 				return task
+			}
+			// free runs n steps without consent and accounts for all 3n samples.
+			free := func(when string, n int) {
+				t.Helper()
+				watch, samples = when, 0
+				for range n {
+					tick()
+				}
+				watch = ""
+				if samples != 3*n {
+					t.Fatalf("%s: %d samples, want %d", when, samples, 3*n)
+				}
+				t.Logf("QA policy-samples %s steps=%d samples=%d", when, n, samples)
 			}
 			// place is only called without a running task: at 80% nothing else
 			// may supply, so the fixture write cannot hide a real one.
@@ -196,7 +239,7 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				t.Helper()
 				cl.take()
 				cfg.RecoveryPolicyID = policyID
-				w.ConfigureAssistFrom(id, cl, cfg)
+				w.ConfigureAssistFrom(id, conn, cfg)
 				receipts := 0
 				for _, m := range cl.take() {
 					if a, ok := m.(*proto.AssistConfigApplied); ok {
@@ -228,19 +271,25 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			configure(oldEpoch+"1", true)
 			place()
 			packet := start(oldEpoch + "1")
-			w.AssistTaskControlFrom(id, cl, packet)
+			w.AssistTaskControlFrom(id, conn, packet)
 			supplied(1)
-			w.AssistTaskControlFrom(id, cl, proto.AssistTaskControl{Action: "pause"})
+			w.AssistTaskControlFrom(id, conn, proto.AssistTaskControl{Action: "pause"})
 			place()
-			sealed, spent := prev, len(used)
+			spent := len(used)
+			sealed = prev
 			if sealed.state != "paused" || !sealed.early {
 				t.Fatalf("before relog: %+v", sealed)
 			}
-			routeStep := 0
+			const routeStep = 3 // no campaign start or tick at a stop produces this
+			native := 0
 			w.Do(func() {
 				e := w.players[id]
-				policy, routeStep = e.assist.fieldRecovery, e.assistTask.training.step
+				policy, native = e.assist.fieldRecovery, e.assistTask.training.step
+				e.assistTask.training.step = routeStep
 			})
+			if native != -1 {
+				t.Fatalf("a campaign at its stop has native cursor %d, want -1", native)
+			}
 
 			// kept compares everything a player owns, and the place, with the
 			// ledger sealed before the relog.
@@ -266,8 +315,8 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				return raw
 			}
 
-			old := cl
-			<-w.Leave(id, old)
+			old, oldConn := cl, conn
+			<-w.Leave(id, oldConn)
 			if !w.Flush(5 * time.Second) {
 				t.Fatal("the logout save did not finish")
 			}
@@ -276,7 +325,14 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				t.Fatal(err)
 			}
 			cl, relogged = &fakeClient{}, true
-			w.Enter(saved, cl)
+			resumedAt, answers := -2, 0
+			var resumedText string
+			conn = &qaResumeProbe{cl, func(s *proto.AssistTaskStatus) {
+				if e := w.players[id]; s.State == "running" && s.Detail != "" && s.Detail == resumedText && e.assistTask != nil && e.assistTask.training != nil {
+					resumedAt, answers = e.assistTask.training.step, answers+1
+				}
+			}}
+			w.Enter(saved, conn)
 			prev = sealed // a loss in the relog itself must reach the ledger
 			prev.state, prev.early = "", false
 			var offer *scriptCheckpoint
@@ -289,6 +345,32 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				offer.Assist.TrainingStep != routeStep || offer.Assist.Command.RecoveryPolicyID != "" || offer.Assist.Command.EarlyFieldRecovery || offer.Assist.Command.EarlyFieldRecoveryID != "" {
 				t.Fatalf("offered checkpoint %+v, stored %q, want step %d without generation or consent", offer, raw, routeStep)
 			}
+			// Freeze the values, not the pointer, and parse the stored text
+			// apart from the offer that the world keeps in memory.
+			text := func(cp *scriptCheckpoint) string {
+				b, err := json.Marshal(cp)
+				if err != nil {
+					t.Error(err)
+				}
+				return string(b)
+			}
+			var disk, frozen scriptCheckpoint
+			var frozenAssist assistTaskResume
+			if err := json.Unmarshal([]byte(raw), &disk); err != nil {
+				t.Fatal(err)
+			}
+			frozenText := text(&disk)
+			w.Do(func() { frozen, frozenAssist = *offer, *offer.Assist })
+			unchanged := func() bool { // on the world loop
+				return text(offer) == frozenText && *offer == frozen && reflect.DeepEqual(*offer.Assist, frozenAssist)
+			}
+			same := false
+			w.Do(func() { same = unchanged() })
+			if !same || disk.Assist == nil || disk.Assist.TrainingStep != routeStep || disk.Step != routeStep+1 {
+				t.Fatalf("offered checkpoint %s, stored %s, want cursor %d", text(offer), raw, routeStep)
+			}
+			w.Do(func() { resumedText = fmt.Sprintf("从断点第 %d 步继续", disk.Step) })
+			t.Logf("QA policy-cursor native=%d saved=%d shown=%d", native, disk.Assist.TrainingStep, disk.Step)
 			kept("after-login")
 
 			// intact proves that nothing answered, replaced or ran the offer.
@@ -297,7 +379,7 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				same := false
 				w.Do(func() {
 					e := w.players[id]
-					same = e.assistOffer == offer && e.assistTask == nil
+					same = e.assistOffer == offer && e.assistTask == nil && unchanged()
 				})
 				if !same || stored() != raw {
 					t.Fatalf("%s: the checkpoint changed or a task started", when)
@@ -307,7 +389,7 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			refused := func(when string, cmd proto.AssistTaskControl, state string, reason assistTaskReason) {
 				t.Helper()
 				cl.take()
-				w.AssistTaskControlFrom(id, cl, cmd)
+				w.AssistTaskControlFrom(id, conn, cmd)
 				replies := 0
 				for _, m := range cl.take() {
 					if s, ok := m.(*proto.AssistTaskStatus); ok {
@@ -328,9 +410,7 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			}
 			idle := func(when string) {
 				t.Helper()
-				for range 20 {
-					tick()
-				}
+				free(when, 20)
 				intact(when)
 			}
 
@@ -353,9 +433,9 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			late.RecoveryPolicyID, late.HealHP = oldEpoch+"2", 95
 			cl.take()
 			old.take()
-			w.ConfigureAssistFrom(id, old, late)
-			w.AssistRecoveryConfigDropped(id, old)
-			w.AssistTaskControlFrom(id, old, resume(newEpoch+"1"))
+			w.ConfigureAssistFrom(id, oldConn, late)
+			w.AssistRecoveryConfigDropped(id, oldConn)
+			w.AssistTaskControlFrom(id, oldConn, resume(newEpoch+"1"))
 			intact("old-connection")
 			w.Do(func() {
 				e := w.players[id]
@@ -381,19 +461,24 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			cmd := resume(newEpoch + "3")
 			cmd.EarlyFieldRecovery, cmd.EarlyFieldRecoveryID = true, packet.EarlyFieldRecoveryID
 			cl.take()
-			w.AssistTaskControlFrom(id, cl, cmd)
+			w.AssistTaskControlFrom(id, conn, cmd)
 			continued := false
 			for _, m := range cl.take() {
 				if s, ok := m.(*proto.AssistTaskStatus); ok && s.State == "running" && s.ID == trainingCampaignID &&
-					s.Detail == fmt.Sprintf("从断点第 %d 步继续", offer.Step) {
+					s.Detail == resumedText {
 					continued = true
 				}
 			}
 			var task *playerAssistTask
+			// The probe read the cursor with that answer, before the executor
+			// could advance it or look for a nearer step.
+			if answers != 1 || resumedAt != frozenAssist.TrainingStep {
+				t.Fatalf("continued %d times at cursor %d, want once at the saved %d", answers, resumedAt, frozenAssist.TrainingStep)
+			}
 			w.Do(func() {
 				e := w.players[id]
 				task = e.assistTask
-				if !continued || task == nil || task.resumed != offer || task.start.ID != trainingCampaignID || task.training == nil ||
+				if !continued || task == nil || task.resumed != offer || !unchanged() || task.start.ID != trainingCampaignID || task.training == nil ||
 					!task.training.destination.campaign || task.training.earlyFieldRecovery || task.start.RecoveryPolicyID != "" || e.assistOffer != nil {
 					t.Errorf("the applied setting did not continue the original checkpoint: continued=%t task=%+v", continued, task)
 				}
@@ -408,13 +493,11 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				t.Fatalf("the answered checkpoint is still stored: %s", left)
 			}
 			kept("after-resume-checkpoint")
-			for range 120 {
-				tick()
-			}
+			free("resumed-without-consent", 120)
 			kept("resumed-after-120-steps")
 			w.Do(func() {
-				if w.players[id].assistTask != task {
-					t.Error("another task replaced the continued one")
+				if w.players[id].assistTask != task || task.training.step != frozenAssist.TrainingStep {
+					t.Error("another task or cursor replaced the continued one")
 				}
 			})
 			if prev.state != "paused" || prev.early || !strings.Contains(prev.detail, "原地暂停") || t.Failed() {
@@ -422,9 +505,9 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			}
 
 			// Same bag, HP and MP: a fresh consent does use the supplies.
-			w.AssistTaskControlFrom(id, cl, proto.AssistTaskControl{Action: "stop"})
+			w.AssistTaskControlFrom(id, conn, proto.AssistTaskControl{Action: "stop"})
 			kept("after-stop")
-			w.AssistTaskControlFrom(id, cl, start(newEpoch+"3"))
+			w.AssistTaskControlFrom(id, conn, start(newEpoch+"3"))
 			supplied(2)
 
 			if n := w.Panics(); n != 0 {
