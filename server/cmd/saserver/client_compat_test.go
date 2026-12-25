@@ -64,6 +64,39 @@ func TestClientCompatibilityTrioMarkedWindowEscape(t *testing.T) {
 	}
 }
 
+// An optional shipped-only anchor must never remove the shared main overlay.
+func TestClientCompatibilityTrioEscapeAnchorMismatchKeepsMain(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	src, err := os.ReadFile(filepath.Join(dir, "dist", "main.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = `function drawWideWindow(win              ) {`
+	if strings.Count(string(src), anchor) != 1 {
+		t.Fatal("expected one shipped trio escape anchor")
+	}
+	for _, tc := range []struct{ name, main string }{
+		{"missing", strings.Replace(string(src), anchor, `function drawWideWindow(win) {`, 1)},
+		{"ambiguous", string(src) + "\n// " + anchor + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := fstest.MapFS{"dist/main.js": {Data: []byte(tc.main)}}
+			res := httptest.NewRecorder()
+			clientFieldCompatibility(http.FileServerFS(files), files).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/main.js", nil))
+			body := res.Body.String()
+			if res.Code != http.StatusOK || !strings.Contains(body, "function saProgress(now)") {
+				t.Fatalf("GET /dist/main.js: status %d, shared day phase patch was lost", res.Code)
+			}
+			if strings.Contains(body, "win.cancelOnClose === true") {
+				t.Fatal("optional Esc patch was applied to a nonmatching client")
+			}
+		})
+	}
+}
+
 func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_CLIENT")
 	if dir == "" {
