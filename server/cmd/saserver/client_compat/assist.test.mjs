@@ -6566,6 +6566,57 @@ test("STW #199 skips reached targets, breaks ties in stat order and never retrie
   assert.deepEqual(calls,[1,2]);
 });
 
+test("STW #199 honours a receipt that arrived while the page was suspended, but a missing one still stops", () => {
+  const {assist:a,state} = harness(), calls = [];
+  a.character("锁屏");
+  const st = state.status = {...state.status,vital:5,str:10,tgh:10,dex:10,points:2};
+  a.host.details = () => ({status:st,inventory:{},pets:{}});
+  a.host.spendPoint = i => { calls.push(i); return true; };
+  a.statPlan = {goals:[7,0,0,0], ranks:[1,2,3,4]};
+  a.tickStatPlan(0);
+  Object.assign(st, {vital:6,points:1});
+  a.tickStatPlan(60000); // first frame after the browser resumed
+  assert.ok(a.statPlan);
+  assert.equal(a.statPlan.pending,null);
+  a.tickStatPlan(60001);
+  assert.deepEqual(calls,[0,0]);
+  st.vital = 7; // the point count did not follow, so this is not a receipt
+  a.tickStatPlan(61001);
+  assert.equal(a.statPlan,null);
+  st.points = 0;
+  a.tickStatPlan(61002);
+  assert.deepEqual(calls,[0,0]);
+});
+
+test("STW #199 gives a receipt that lands just after the page resumes one more second, once per point", () => {
+  const {assist:a,state} = harness(), calls = [];
+  a.character("先跑一帧");
+  const st = state.status = {...state.status,vital:5,str:10,tgh:10,dex:10,points:3};
+  a.host.details = () => ({status:st,inventory:{},pets:{}});
+  a.host.spendPoint = i => { calls.push(i); return true; };
+  const goals = {goals:[9,0,0,0], ranks:[1,2,3,4]};
+  a.statPlan = {...goals};
+  a.tickStatPlan(0);
+  a.tickStatPlan(60000); // resumed frame, the receipt is still queued
+  assert.ok(a.statPlan.pending);
+  Object.assign(st, {vital:6,points:2});
+  a.tickStatPlan(60016);
+  assert.equal(a.statPlan.pending,null);
+  a.tickStatPlan(60032);
+  assert.deepEqual(calls,[0,0]);
+  a.tickStatPlan(120000); // resumed again and nothing ever arrives
+  for (let now = 120016; now < 121000; now += 16) a.tickStatPlan(now);
+  assert.ok(a.statPlan.pending);
+  a.tickStatPlan(121000);
+  assert.equal(a.statPlan,null);
+  a.statPlan = {...goals};
+  a.tickStatPlan(130000);
+  a.tickStatPlan(140000);
+  a.tickStatPlan(150000); // a second gap for the same point gets no more time
+  assert.equal(a.statPlan,null);
+  assert.deepEqual(calls,[0,0,0]);
+});
+
 test("STW #187 report and care use one guarded lock and wait five seconds between restores", () => {
   const {assist:a,state} = harness(), calls = [];
   a.character("原战宠");
@@ -6886,6 +6937,47 @@ test("settings groups keep the recipient visible while changing mail mode and pr
   for (const name of ["体力","腕力","耐力","速度"]) {
     assert.equal(stwFindNode(sheet,name+"目标","aria-label").value,"0");
     assert.equal(stwFindNode(sheet,name+"顺序","aria-label").min,1);
+  }
+});
+
+test("STW #199 keeps goals and order after a stop, a task or a login, but never re-arms", t => {
+  const {assist:a} = journeyPanel(t);
+  const st = {vital:5,str:10,tgh:10,dex:10,points:2,level:20};
+  a.key = "session";
+  a.host.details = () => ({status:st});
+  const before = a.host.state;
+  a.host.state = () => ({...before(), status:st});
+  a.host.spendPoint = () => assert.fail("no point may be spent");
+  a.settings.open = true;
+  const open = () => {
+    a.selectSettingsPage("points");
+    const sheet = a.settingsPages.get("points").section;
+    return (label, attr = "aria-label") => stwFindNode(sheet, label, attr);
+  };
+  let find = open();
+  find("体力目标").value = "7";
+  find("体力目标").onchange();
+  find("体力顺序").value = "3";
+  find("体力顺序").onchange();
+  find("腕力目标").value = "-1";
+  find("腕力目标").onchange();
+  a.statPlan = {goals:[7,0,0,0], ranks:[3,2,3,4]};
+  a.serverTask = {id:"train"};
+  a.tickStatPlan(0);
+  a.serverTask = null;
+  assert.equal(a.statPlan, null);
+  a.policy = JSON.parse(JSON.stringify(a.policy));
+  find = open();
+  assert.equal(find("体力目标").value, "7");
+  assert.equal(find("体力顺序").value, "3");
+  assert.equal(find("腕力目标").value, "0");
+  assert.equal(find("199-1569","data-stw").checked, false);
+  assert.equal(a.statPlan, null);
+  a.policy.points = {goals:["7",null,1e9,2.5], ranks:[9,0]};
+  find = open();
+  for (const [i,name] of ["体力","腕力","耐力","速度"].entries()) {
+    assert.equal(find(name+"目标").value, "0");
+    assert.equal(find(name+"顺序").value, String(i+1));
   }
 });
 
