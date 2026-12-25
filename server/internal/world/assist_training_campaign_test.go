@@ -44,7 +44,9 @@ func trainingCampaignTestWorldAt(t *testing.T, path string) (*World, store.Store
 		t.Fatal(err)
 	}
 	w := New(game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
-	ctx, cancel := context.WithCancel(t.Context())
+	// Keep the world alive for later cleanups that wait for Leave to save.
+	// t.Context is canceled before any cleanup, so let this cleanup stop it.
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done; db.Close() })
