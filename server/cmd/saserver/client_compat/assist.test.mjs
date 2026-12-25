@@ -5968,6 +5968,59 @@ test("2731: a refusal after the notice puts the saved step back, but never over 
   h.pass(9000); h.refresh(); h.quiet();
 });
 
+// The open panel hides the bar, so the panel itself has to carry the wait.
+for (const [action, ask] of Object.entries(asking)) {
+  test(`2731: an open panel shows the wait for ${action} once, on whichever page is up`, t => {
+    const h = replyWait(t), a = h.a, line = text => stwFindNode(a.routeFields, "当前指令：" + text);
+    a.togglePanel(true);
+    a.selectPage("script");
+    ask(h);
+    const step = a.serverTask.detail;
+    const shown = (script, wait) => {
+      assert.ok(line(`${wait} · ${step}`), `${wait} · ${step}`);
+      assert.equal(a.panelStatus.hidden, script); // a second copy would move the script page's buttons
+      assert.equal(a.panelStatus.textContent, a.summary.textContent);
+    };
+    shown(true, "等待启动回执");
+    a.selectPage("map"); shown(false, "等待启动回执");
+    h.pass(8000); h.refresh(); shown(false, noReply);
+    assert.ok(a.panelStatus.textContent.startsWith(noReply));
+    a.selectPage("script"); shown(true, noReply);
+    a.selectPage("general");
+    a.singleColumn = { matches: true }; a.syncPaneTabs(); a.render(); shown(false, noReply); // one column: only 主控 is up
+    a.selectPage("script"); shown(true, noReply);
+    a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+    assert.ok(line("采药中"));
+    h.quiet();
+    assert.equal(h.sent.length, 1);
+  });
+}
+
+test("2731: turning the phone while waiting moves the notice to the page still in view", t => {
+  const h = replyWait(t), a = h.a, stage = { dataset: {} };
+  a.togglePanel(true);
+  a.selectPage("script");
+  asking.resume_checkpoint(h);
+  a.selectPage("general"); // two columns: the script page stays on the left
+  assert.equal(a.panelStatus.hidden, true);
+  a.autoColumns = { matches: true };
+  a.setColumnMode(stage, true, false);
+  assert.equal(a.panelStatus.hidden, false);
+  a.autoColumns = { matches: false };
+  a.setColumnMode(stage, false, false);
+  assert.equal(a.panelStatus.hidden, true);
+  assert.equal(h.sent.length, 1);
+});
+
+// Held sideways, the bar is a column two characters wide.
+test("2731: the sideways bar is tall enough for the whole notice and spends no width on a scrollbar", () => {
+  const css = readFileSync(new URL("./assist.css", import.meta.url), "utf8");
+  const rules = [...css.matchAll(/^  \.sa-assist-bar output \{(.*max-height.*)\}$/gm)];
+  assert.equal(rules.length, 1);
+  assert.ok(Number(rules[0][1].match(/max-height: ([\d.]+)em/)[1]) >= Math.ceil(noReply.length / 2) * 1.4);
+  assert.match(rules[0][1], /scrollbar-width: none/);
+});
+
 // presentAssistCheckpoint ends an expired or misplaced checkpoint with these two
 // texts, from a login read that does not wait for the player's clicks.
 const dropped = ["已超过一天，需要时请从头开始", "但角色已不在原处，需要时请从头开始"];

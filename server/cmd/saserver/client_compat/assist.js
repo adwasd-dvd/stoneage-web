@@ -2317,6 +2317,7 @@ export class FieldAssist {
       this.selectPage("general");
     }
     if (this.pages?.size) this.syncPaneTabs();
+    if (this.serverTask?.replyBy) this.render(); // turning the phone can hide the script page
   }
 
   // #186 uses a SysTreeView32, not the #150 script editor. The tree
@@ -2406,7 +2407,7 @@ export class FieldAssist {
       }
       if (!branches.size) element("span","暂无可选脚本",tree);
     };
-    this.syncScriptRunner = () => {
+    this.syncScriptRunner = (reply) => {
       const task = this.serverTask, local = this.run;
       const busy = !!(task || local);
       const id = task?.id || local?.routeID || (!busy && this.catalogID);
@@ -2426,7 +2427,7 @@ export class FieldAssist {
       const title = task?.title || choice?.title || (local && labels[local.mode]) || (completed && result.title) || "未选择脚本";
       status.textContent = status.title = title;
       const line = this.scriptProgress.textContent || (busy ? this.status : completed ? result.detail : choice ? scriptAvailability(choice).label : "—");
-      command.textContent = command.title = "当前指令：" + line;
+      command.textContent = command.title = "当前指令：" + (reply ? reply + " · " : "") + line;
       run.disabled = busy || !choice || this.catalogSelect.value !== id || !choice.native && !choice.steps?.length;
       pause.disabled = stop.disabled = !busy;
       pause.textContent = this.pauseButton.textContent;
@@ -5140,7 +5141,7 @@ export class FieldAssist {
     // The wait comes first, as a portrait phone cuts the end of this line off.
     const asked = this.serverTask?.replyBy ? this.serverTask : null;
     if (asked && performance.now() >= asked.replyBy) asked.replyLate = true;
-    const late = asked?.replyLate && "未收到回执，请重登核对";
+    const late = asked?.replyLate && "未收到回执，请重登核对", reply = asked && (late || "等待启动回执");
     this.summary.textContent = this.serverTask ? `${asked ? `${late || "等待回执"} · ` : ""}${this.serverTask.title} · ${this.serverTask.detail}`
       : mode ? `${labels[mode]} · ${this.status}` : this.status;
     if (this.encounterRecovery) {
@@ -5156,7 +5157,10 @@ export class FieldAssist {
     this.panelStatus.textContent = this.summary.textContent;
     const result = this.lastScriptResult;
     const finished = result && result.text === this.status && !this.status.includes("契约不符");
-    const notice = this.encounterRecovery || this.stwWatchText || this.run?.paused || this.serverTask?.state === "paused";
+    // The open panel hides the bar. The script page has the wait in its command
+    // line; other pages show it here. Both at once would move the page's buttons.
+    const notice = asked && this.panel.dataset.scriptVisible !== "true" ||
+      this.encounterRecovery || this.stwWatchText || this.run?.paused || this.serverTask?.state === "paused";
     this.panelStatus.hidden = !notice && (!!mode || this.status === "待命" || !!finished);
     this.contractResult.hidden = !result?.tally;
     this.contractResult.textContent = result?.tally ? [result.title, result.tally].filter(Boolean).join(" · ") : "";
@@ -5182,7 +5186,7 @@ export class FieldAssist {
     this.fillButton.textContent = filling ? (this.fillDeadline ? "等待补给回执" : "未收到回执，请重登核对") : pausedFill ? "补齐后继续" : "先补齐再开始";
     if (this.execution) {
       const task = this.serverTask, local = this.run;
-      const state = filling ? "等待补给回执" : asked ? late || "等待启动回执" :
+      const state = filling ? "等待补给回执" : reply ? reply :
         task?.state === "paused" || local?.paused ? "暂停" : "执行中";
       this.execution.textContent = task ? [state, task.title, task.id, task.detail].filter(Boolean).join(" · ") :
         local ? [state, local.routeID || labels[local.mode], this.status].filter(Boolean).join(" · ") :
@@ -5200,7 +5204,7 @@ export class FieldAssist {
     this.trainingText.textContent = this.trainingSummary || "";
     this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
-    this.syncScriptRunner?.();
+    this.syncScriptRunner?.(reply);
     this.renderRoutePoints(!!mode);
   }
 

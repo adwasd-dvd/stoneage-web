@@ -54,7 +54,8 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
     --assist-dock-width: 54px;
   }
   .sa-assist-bar { flex-direction: column; }
-  .sa-assist-bar output { max-height: 6em; overflow: auto; }
+  /* Six lines of two characters: a lost reply's notice fits without scrolling. */
+  .sa-assist-bar output { max-height: 9em; overflow: auto; scrollbar-width: none; }
 }
 @media (orientation: portrait) {
   .sa-assist-stage:has(> .sa-assist:not([hidden])) {
