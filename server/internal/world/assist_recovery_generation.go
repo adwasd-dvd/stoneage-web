@@ -19,28 +19,41 @@ func (p *assistRecoveryPolicy) accept(id string) bool {
 		return !p.enabled
 	}
 	p.enabled = true
-	if len(id) < 34 || len(id) > maxRecoveryPolicyIDLength || id[32] != '.' || id[33] == '0' {
-		return false
-	}
-	epoch, seqText := id[:32], id[33:]
-	for _, c := range epoch {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	for _, c := range seqText {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	seq, err := strconv.ParseUint(seqText, 10, 31)
-	if err != nil || seq <= p.seq || p.epoch != "" && p.epoch != epoch {
+	epoch, seq, ok := parseRecoveryPolicyID(id)
+	if !ok || seq <= p.seq || p.epoch != "" && p.epoch != epoch {
 		return false
 	}
 	// Clear before applying. No ACK (nor a usable generation) if application
 	// fails to complete. Only the world loop may commit the replacement.
 	p.epoch, p.seq, p.applied = epoch, seq, ""
 	return true
+}
+
+// A protected action can be the first server-visible hint of a lost edit.
+// Only a well-formed newer ID in this epoch (or the initial negotiation)
+// can fence recovery. A late command must not invalidate an applied edit.
+func (p assistRecoveryPolicy) newer(id string) bool {
+	epoch, seq, ok := parseRecoveryPolicyID(id)
+	return ok && seq > p.seq && (p.epoch == "" || p.epoch == epoch)
+}
+
+func parseRecoveryPolicyID(id string) (string, uint64, bool) {
+	if len(id) < 34 || len(id) > maxRecoveryPolicyIDLength || id[32] != '.' || id[33] == '0' {
+		return "", 0, false
+	}
+	epoch, seqText := id[:32], id[33:]
+	for _, c := range epoch {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", 0, false
+		}
+	}
+	for _, c := range seqText {
+		if c < '0' || c > '9' {
+			return "", 0, false
+		}
+	}
+	seq, err := strconv.ParseUint(seqText, 10, 31)
+	return epoch, seq, err == nil
 }
 
 func (p assistRecoveryPolicy) permits(id string) bool {

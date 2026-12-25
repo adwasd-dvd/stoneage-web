@@ -65,3 +65,17 @@ func (w *World) recoveryPolicyTask(task *playerAssistTask) bool {
 func (w *World) sendRecoveryPolicyRejection(e *entity, id, state string) {
 	e.client.Send(&proto.AssistTaskStatus{ID: id, State: state, PauseKind: string(assistReasonRecoveryPolicy), Detail: recoveryPolicyDetail})
 }
+
+// Reject the control without touching inventory or starting a task. When it
+// refers to an unseen edit, block independent field recovery too: it also
+// runs before the task dispatcher and when there is no task at all.
+func (w *World) rejectRecoveryPolicyControl(e *entity, policyID, id, state string) {
+	if e.assist.recoveryPolicy.newer(policyID) {
+		e.assist.recoveryPolicy.enabled = true
+		w.invalidateAssistRecoveryPolicy(e)
+		if state == "paused" && w.recoveryPolicyTask(e.assistTask) {
+			return // invalidation already reported the held task
+		}
+	}
+	w.sendRecoveryPolicyRejection(e, id, state)
+}

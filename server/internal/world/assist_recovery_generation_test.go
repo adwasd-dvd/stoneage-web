@@ -38,3 +38,19 @@ func TestAssistRecoveryGeneration(t *testing.T) {
 		t.Fatal("matching ordinal from a previous connection must not match")
 	}
 }
+
+func TestAssistRecoveryGenerationSignalsUnappliedEdit(t *testing.T) {
+	const epoch = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."
+	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb."
+	var p assistRecoveryPolicy
+	if !p.newer(epoch+"1") || p.newer(epoch+"0") || p.newer("bad") || p.newer("") {
+		t.Fatal("only a valid ID is evidence of an unseen initial edit")
+	}
+	if !p.accept(epoch + "2") {
+		t.Fatal("fixture must accept A")
+	}
+	p.applied = epoch + "2"
+	if !p.newer(epoch+"3") || p.newer(epoch+"1") || p.newer(epoch+"2") || p.newer(other+"3") || p.newer(epoch+"2147483648") {
+		t.Fatal("only a later ordinal from this connection signals an unseen edit")
+	}
+}

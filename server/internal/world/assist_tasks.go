@@ -326,7 +326,7 @@ func (w *World) AssistTaskControlFrom(charID int, client Client, command proto.A
 				return
 			}
 			if (early || w.recoveryPolicyScript(command.ID)) && !policyOK {
-				w.sendRecoveryPolicyRejection(e, command.ID, "stopped")
+				w.rejectRecoveryPolicyControl(e, policyID, command.ID, "stopped")
 				return
 			}
 			if early && (!validEarly || !w.canOfferTrainingEarly(e, command.ID)) {
@@ -364,11 +364,11 @@ func (w *World) AssistTaskControlFrom(charID int, client Client, command proto.A
 			w.controlSigHunt(e, task, command.Action == "sig-flag-start")
 		case "fill":
 			if task == nil && w.recoveryPolicyScript(command.ID) && !policyOK {
-				w.sendRecoveryPolicyRejection(e, command.ID, "stopped")
+				w.rejectRecoveryPolicyControl(e, policyID, command.ID, "stopped")
 				return
 			}
 			if task != nil && task.state == "paused" && w.recoveryPolicyTask(task) && (!policyOK || task.recoveryPolicyHold) {
-				w.sendRecoveryPolicyRejection(e, task.start.ID, "paused")
+				w.rejectRecoveryPolicyControl(e, policyID, task.start.ID, "paused")
 				return
 			}
 			// Buy what is missing through the resupply script, then start
@@ -386,7 +386,7 @@ func (w *World) AssistTaskControlFrom(charID int, client Client, command proto.A
 		case "resume":
 			if task != nil && task.state == "paused" {
 				if w.recoveryPolicyTask(task) && !policyOK {
-					w.sendRecoveryPolicyRejection(e, task.start.ID, "paused")
+					w.rejectRecoveryPolicyControl(e, policyID, task.start.ID, "paused")
 					return
 				}
 				e.cancelBridgeOffer()
@@ -427,7 +427,7 @@ func (w *World) AssistTaskControlFrom(charID int, client Client, command proto.A
 		case "resume_checkpoint":
 			if cp := e.assistOffer; cp != nil && cp.Assist != nil && !cp.Assist.Route &&
 				(w.recoveryPolicyScript(cp.Program) || w.recoveryPolicyScript(cp.Assist.Command.ID)) && !policyOK {
-				w.sendRecoveryPolicyRejection(e, cp.Program, "checkpoint")
+				w.rejectRecoveryPolicyControl(e, policyID, cp.Program, "checkpoint")
 				return
 			}
 			w.resumeAssistCheckpoint(e)
