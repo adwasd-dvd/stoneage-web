@@ -7135,6 +7135,40 @@ test("2721: a cancelled press on the same row breaks the pair, also after a redr
   assert.deepEqual(sent,[]);
 });
 
+test("2721: the release that ends a long press is not the first click of a pair", t => {
+  const {a,data,find,sent} = stwProfileFixture(t,"装备道具");
+  let fire;
+  t.mock.method(globalThis,"setTimeout",(fn,ms) => { if (ms === 500) fire = fn; return 1; });
+  t.mock.method(globalThis,"clearTimeout",() => { fire = undefined; });
+  const row = () => find("[45] 药");
+  const down = () => row().onpointerdown({pointerType:"touch"});
+  const up = detail => { row().onpointerup(); row().onclick({detail,pointerType:"touch"}); };
+  const redraw = () => { data.status.level++; a.info.sync(data); };
+  // The menu comes from our timer, or from the browser's own long press.
+  for (const menu of [() => fire(),() => row().oncontextmenu({preventDefault(){}})])
+    for (const between of [() => {},redraw]) {
+      down();
+      menu();
+      assert.ok(find("自己使用"));
+      between();
+      up(1);
+      down();
+      up(2);
+      row().ondblclick();
+      assert.deepEqual(sent,[]);
+    }
+  // A long press whose release sends no click leaves nothing behind.
+  down();
+  fire();
+  row().onpointerup();
+  down();
+  up(1);
+  down();
+  up(2);
+  row().ondblclick();
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
 test("2721: redrawing an unchanged item between two clicks keeps its double-click", t => {
   const {a,data,find,sent} = stwProfileFixture(t,"装备道具");
   const before = find("[45] 药");

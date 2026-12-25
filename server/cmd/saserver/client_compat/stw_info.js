@@ -284,8 +284,12 @@ function stwCardTools(a, body, tab) {
     const p = pets?.pets?.find(x => (x.slot ?? 0) === slot);
     return p && {...p,slot};
   };
+  // A long press opens the menu while the finger is still down. Its release
+  // also arrives as a click, which must not become a double-click's first.
+  let touching = false, held = false;
   function press(b, show, contextOnly = false) {
     const open = () => {
+      held = touching;
       if (b.getBoundingClientRect) {
         const r = b.getBoundingClientRect(), w = body.getBoundingClientRect();
         bar.dataset.edge = r.top + r.bottom > w.top + w.bottom ? "top" : "bottom";
@@ -301,12 +305,14 @@ function stwCardTools(a, body, tab) {
     b.oncontextmenu = e => { e.preventDefault(); if (current() && body.contains(b)) open(); };
     let timer;
     b.onpointerdown = e => {
-      if (e.pointerType !== "touch") return;
+      held = false;
+      touching = e.pointerType === "touch";
+      if (!touching) return;
       clearTimeout(timer);
       timer = setTimeout(() => { if (current() && body.contains(b)) open(); }, 500);
     };
-    b.onpointerup = b.onpointerleave = () => clearTimeout(timer);
-    b.onpointercancel = () => { clearTimeout(timer); untap(); };
+    b.onpointerup = b.onpointerleave = () => { clearTimeout(timer); touching = false; };
+    b.onpointercancel = () => { clearTimeout(timer); touching = false; untap(); };
   }
   // Browsers pair clicks by time and distance, so two quick taps on
   // neighbouring 10px rows arrive as a dblclick on the second one. Only
@@ -323,6 +329,7 @@ function stwCardTools(a, body, tab) {
   }
   function tapped(b, e, slot, snapshot) {
     if (e?.detail === 0 && !e.pointerType) return;
+    if (held) { held = false; return untap(); }
     const count = taps?.slot === slot && taps.snapshot === snapshot ? taps.count+1 : 1;
     untap();
     taps = {slot,snapshot,count};
