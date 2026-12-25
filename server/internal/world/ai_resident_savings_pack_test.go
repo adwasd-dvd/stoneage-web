@@ -148,6 +148,9 @@ func bindSavingsPackFixture(w *World, e *entity, now time.Time, need int) {
 	r := e.aiActor.resident
 	p := &activities.Script{ID: "gate", Title: "gate"}
 	bid := residentBid{Goal: "script", Script: p.ID}
+	if w.aiActors.scripts == nil {
+		w.aiActors.scripts = make(map[string]*activities.Script)
+	}
 	w.aiActors.scripts[p.ID] = p
 	r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{
 		Key: "script:gate", Bid: bid, Reason: residentBlockGold, NeedGold: need, At: now, RetryAfter: now.Add(time.Hour),
