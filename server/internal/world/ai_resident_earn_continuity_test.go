@@ -43,6 +43,10 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		t.Fatal("required isolated game data unavailable; replay not run")
 	}
+	// Reproduce the original red on the same live_order path and assertions:
+	// STONEAGE_TEST_2178_LEGACY_EARLY_REST=1 go test -run '^TestResidentFullBagFareContinuity2178$/^live_order$' .
+	// This selects the old driver, not an expected-failure test.
+	legacyEarlyRest := os.Getenv("STONEAGE_TEST_2178_LEGACY_EARLY_REST") == "1"
 	var directRest continuityRestBoundary2178
 	directAssets := make(map[continuityAssetPoint2178]continuityAssets2178)
 	for _, tc := range []struct {
@@ -63,7 +67,11 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 			if tc.order == continuityLive2178 && !tc.paced {
 				// Publish the original step's witness from the test goroutine,
 				// even when the continuity assertions have already failed.
-				defer firstCooldown.runVerdict(t)
+				defer func() {
+					if legacyEarlyRest || firstCooldown.done {
+						firstCooldown.runVerdict(t)
+					}
+				}()
 			}
 			game := *testWorldGame(t)
 			if game.Battle == nil {
@@ -73,7 +81,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 			game.Battle = &battleData // the second encounter's data must never reach another world
 			w, _, _ := setupWithGame(t, &game)
 			w.Do(func() {
-				testResidentFullBagFareContinuity2178(t, w, &game, tc.order, tc.paced, &directRest, directAssets, &firstCooldown)
+				testResidentFullBagFareContinuity2178(t, w, &game, tc.order, tc.paced, legacyEarlyRest, &directRest, directAssets, &firstCooldown)
 			})
 			if w.Panics() != 0 {
 				t.Fatal("world panicked; not a resident behavior result")
@@ -82,7 +90,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	}
 }
 
-func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178, paced bool, directRest *continuityRestBoundary2178, directAssets map[continuityAssetPoint2178]continuityAssets2178, firstCooldown *continuityCooldownFirst2178) {
+func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178, paced, legacyEarlyRest bool, directRest *continuityRestBoundary2178, directAssets map[continuityAssetPoint2178]continuityAssets2178, firstCooldown *continuityCooldownFirst2178) {
 	t.Helper()
 	const (
 		quest    = "hero-island-entry"
@@ -229,6 +237,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	lineup := continuityLineupTrace2178{paced: paced}
 	var restTick int
 	var restUntil time.Time
+	correctedDirect := order == continuityLive2178 && !paced && !legacyEarlyRest
+	var directWaited int
+	var directReady bool
 	var approach continuityApproachTrace2178
 	var naturalExpiry continuityNaturalExpiryTrace2178
 	var nativeGate continuityNativeRestGate2178
@@ -237,7 +248,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	if order == continuityLive2178 {
 		defer func() {
 			if !paced {
-				firstCooldown.report(t, dispatchedAt)
+				if legacyEarlyRest || firstCooldown.done {
+					firstCooldown.report(t, dispatchedAt)
+				}
 				return
 			}
 			if !nativeGate.ok() {
@@ -420,10 +433,18 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if watchCheckout {
 			checkout = continuityCheckoutClock2178{active: true, until: cooldownBefore}
 		}
-		// A remains direct. B changes only the post-rest approach and the
-		// original paid leg, not how the resident gets home. The native
-		// scheduler owns both waiting and its one observation per action.
+		// A still calls the direct step and observer; it must not dispatch
+		// through an explicit rest. B still uses the native scheduler, which
+		// owns both waiting and its one observation per action.
 		scheduled := paced && ft == nil && restTick != 0 && !advanced && (paid != 0 || l.Resume == releasedHead)
+		checkDirectRest := correctedDirect && restTick != 0 && !directReady
+		waitDirect := checkDirectRest && now.Before(restUntil)
+		directAction := !scheduled && !waitDirect
+		if checkDirectRest && (ft != nil || !p.nextStep.Equal(restUntil) || releasedHead == nil || l.Resume != releasedHead || releasedHead.ticketPaid ||
+			residentSelectedBid(r.intent).fundedDispatch != releasedHead || !r.intent.Until.Equal(originalIntentUntil) ||
+			!releasedHead.Deadline.Equal(originalDeadline) || !now.Before(originalIntentUntil) || !now.Before(originalDeadline)) {
+			t.Fatalf("direct rest lost its original clock or unpaid order before the first ready step at tick=%d", tick)
+		}
 		var preRest continuityRestBoundary2178
 		if order == continuityLive2178 && restTick == 0 && ft == nil && returnWitness && l.Resume == releasedHead &&
 			r.returning && e.floor == r.circuit.homeFloor && r.circuit.home.reached(e.x, e.y) {
@@ -440,12 +461,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				inventory: e.inv.String(), pets: e.pets.String(), random: string(state),
 			}
 		}
-		// Keep the original fixture's token supply on a ready action in
-		// either arm. Do not refill on B's waiting ticks.
-		if ft == nil && (!scheduled || !now.Before(p.nextStep) && !e.busy()) {
+		// Keep the original token supply on an action, never on a wait.
+		tokensBefore := e.stepTokens
+		if ft == nil && (directAction || scheduled && !now.Before(p.nextStep) && !e.busy()) {
 			e.stepTokens = StepBurst
 		}
-		watchHead := watchCheckout && !headLossLogged && !releasedHead.ticketPaid
+		beforePace := continuityPaceFrameAt2178(e)
+		watchHead := !waitDirect && watchCheckout && !headLossLogged && !releasedHead.ticketPaid
 		if watchHead {
 			headTrace = continuityHeadTrace2178{active: true}
 			if n := len(p.history); n > 0 {
@@ -457,12 +479,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if watchExpiry {
 			expiryBefore = continuityExpiryAt2178(w, e, l, releasedHead, feather, *now, paid)
 		}
-		beforePace := continuityPaceFrameAt2178(e)
-		beginLineup()
+		if !waitDirect {
+			beginLineup()
+		}
 		stepsBefore := w.aiActors.nativeSteps
 		watchNativeGate = scheduled && nativeGate.readyTick == 0 && lineup.active
 		nativeInStep = continuityPaceFrame2178{}
-		if order == continuityLive2178 && !paced && !firstCooldown.done && watchCheckout && restTick != 0 && !releasedHead.ticketPaid {
+		if order == continuityLive2178 && directAction && !paced && !firstCooldown.done && watchCheckout && restTick != 0 && !releasedHead.ticketPaid {
 			*firstCooldown = continuityCooldownFirst2178{active: true, tick: tick, now: *now, rest: restUntil,
 				before: continuityCooldownPoint2178{beforePace, r.destination, len(r.path)}}
 		}
@@ -471,8 +494,23 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		} else if ft != nil {
 			w.aiBattleCommands(e)
 			w.tryResolve(ft.room)
-		} else {
+		} else if directAction {
 			w.stepAIResident(e)
+		}
+		if checkDirectRest {
+			steps := w.aiActors.nativeSteps - stepsBefore
+			if waitDirect {
+				if steps != 0 || tokensBefore != e.stepTokens || beforePace != continuityPaceFrameAt2178(e) {
+					t.Fatalf("direct explicit rest dispatched or changed its step state early at tick=%d", tick)
+				}
+				directWaited++
+			} else {
+				if directWaited == 0 || steps != 1 {
+					t.Fatalf("direct explicit rest must wait and then issue one ready step: waited=%d tick=%d steps=%d", directWaited, tick, steps)
+				}
+				directReady = true
+				t.Logf("direct explicit rest waited=%d first direct step tick=%d", directWaited, tick)
+			}
 		}
 		if firstCooldown.active {
 			firstCooldown.active = false
@@ -509,6 +547,8 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				sample.mode = "native-step+ledger"
 			} else if ft != nil {
 				sample.mode = "battle"
+			} else if waitDirect {
+				sample.mode = "direct-rest-wait"
 			}
 			sample.noPath = watchCheckout && checkout.site("noteResidentNoPath") != ""
 			sample.after = continuityApproachAt2178(w, e, l, releasedHead, plan, *now)
@@ -522,6 +562,8 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			phase := "after-step"
 			if scheduled {
 				phase = "after-scheduler" // includes native ledger observation, if it ran
+			} else if waitDirect {
+				phase = "direct-rest-wait"
 			}
 			traceCheckout(tick, phase, cooldownBefore, checkout.sites(), continuityClockSite2178(checkout.beforeChange))
 		}
@@ -642,6 +684,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			}
 		}
 		if after < before {
+			if correctedDirect && (!now.Before(originalIntentUntil) || !now.Before(originalDeadline)) {
+				t.Fatalf("direct replay debited after the original authorization expired at tick=%d", tick)
+			}
 			if paced && !now.Before(originalIntentUntil) {
 				t.Fatalf("scheduled replay debited after the original intent expired at tick=%d", tick)
 			}
@@ -708,7 +753,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				continuityBagReturnState2178(w, e, l, releasedHead, plan))
 		}
 		cooldownBeforeLedger := r.nextPetQuest
-		if !scheduled {
+		if directAction {
 			headTrace.active = watchHead && !headLossLogged && l.Resume == releasedHead && !releasedHead.ticketPaid
 			beginLineup()
 			w.observeResidentWorkLedger(e)
@@ -722,7 +767,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			}
 		}
 		if sample.tick != 0 {
-			if !scheduled {
+			if directAction {
 				sample.ledger = continuityApproachAt2178(w, e, l, releasedHead, plan, *now)
 			}
 			// Rest and battle can legitimately have no displacement. A still
@@ -737,7 +782,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if paced && tick == restTick && l.Resume != releasedHead {
 			t.Fatal("original dispatch lost before the scheduled replay could begin")
 		}
-		if !scheduled && watchCheckout && (!r.nextPetQuest.Equal(cooldownBeforeLedger) || l.Resume != releasedHead) {
+		if directAction && watchCheckout && (!r.nextPetQuest.Equal(cooldownBeforeLedger) || l.Resume != releasedHead) {
 			traceCheckout(tick, "after-ledger", cooldownBeforeLedger, "not-sampled", "not-sampled")
 		}
 		if firstReturn {
@@ -845,6 +890,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				return
 			}
 		} else if !advanced && originalRun != nil && originalRun.pc > 0 && e.floor == 500 && w.nativeActivityComplete(e, plan) {
+			if correctedDirect && !directReady {
+				t.Fatal("direct replay reached island entry without witnessing explicit rest and the ready step")
+			}
 			if paced && (!scheduled || restTick == 0) {
 				t.Fatal("scheduled replay did not reach island entry from the calibrated rest")
 			}
