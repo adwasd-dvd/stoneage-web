@@ -155,6 +155,11 @@ func TestClientNeedleRecoil(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_needle.mjs")
 }
 
+// A combo strike before the last one must play its needle recoil too (#344).
+func TestClientJointNeedleRecoil(t *testing.T) {
+	runServedBattleScript(t, "client_compat/battle_joint_needle.mjs")
+}
+
 func TestNeedleRecoilPatchGuards(t *testing.T) {
 	const (
 		params    = "(e, t, a, now, hitSe = damageSe(a.hitMarker)) {\n"
