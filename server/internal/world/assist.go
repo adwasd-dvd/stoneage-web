@@ -241,17 +241,17 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
-	if e.assistRecoveryPolicyHeld() {
-		return false
+	if !e.assistRecoveryPolicyHeld() && (w.useWaterBreathAssist(e) || w.tickAssistPetSwap(e)) {
+		return true
 	}
-	return w.useWaterBreathAssist(e) || w.tickAssistPetSwap(e) || w.tickFieldRecovery(e)
+	return w.tickFieldRecovery(e)
 }
 
 func (w *World) tickFieldRecovery(e *entity) bool {
-	if e.assistRecoveryPolicyHeld() {
-		return false
+	held := e.assistRecoveryPolicyHeld()
+	if !held {
+		w.checkSTWTrial(e)
 	}
-	w.checkSTWTrial(e)
 	policy, state := e.fieldRecoveryPolicy()
 	switch {
 	case policy.pauseBelow <= 0:
@@ -278,6 +278,12 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 	}
 	if !state.paused {
 		state.pauseTrigger = ""
+	}
+	// Keep the last applied encounter guard while waiting for a new
+	// policy, without performing care or releasing a held training task.
+	if held {
+		w.reportEncounterRecovery(e, state, false)
+		return false
 	}
 	if state.paused {
 		policy = encounterCareGoals(policy, e.aiActor == nil && policy.stwField && e.assistTask != nil &&
