@@ -21,7 +21,7 @@ import (
 // This is a preflight interruption at PC 0 of the native island-entry script,
 // not rehabilitation of a serialized interpreter checkpoint. After the one
 // selected dispatch creates the shortfall, the test only ticks the same
-// resident, resolves its fights, and (in the control) advances the clock.
+// resident, resolves its fights, and (in injected controls) jumps the clock.
 type continuityOrder2178 uint8
 
 const (
@@ -30,6 +30,7 @@ const (
 	continuityExpireDuringReturn2178
 	continuityRevokeDuringReturn2178
 	continuityClinicBoundary2178
+	continuityNaturalExpiry2178
 )
 
 func TestResidentFullBagFareContinuity2178(t *testing.T) {
@@ -55,6 +56,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 		{"revoked_during_bag_return", continuityRevokeDuringReturn2178, false},
 		{"clinic_ownership_and_invalidation", continuityClinicBoundary2178, false},
 		{"live_order_native_rest_scheduler", continuityLive2178, true},
+		{"natural_intent_expiry_unpaid_no_requeue", continuityNaturalExpiry2178, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			game := *testWorldGame(t)
@@ -93,7 +95,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			assetTrace.observe(t, continuityAssetPoint2178{tick, stage}, continuityAssetsAt2178(w, e, paid))
 		}
 	}
-	if order == continuityLive2178 {
+	if order == continuityLive2178 || order == continuityNaturalExpiry2178 {
 		if err := continuitySeedStarterPets2178(game.Battle, e.pets); err != nil {
 			t.Fatal(err)
 		}
@@ -222,6 +224,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var restTick int
 	var restUntil time.Time
 	var approach continuityApproachTrace2178
+	var naturalExpiry continuityNaturalExpiryTrace2178
 	if order == continuityLive2178 {
 		defer func() {
 			if t.Failed() {
@@ -421,6 +424,11 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				headTrace.historySeq = p.history[n-1].Seq
 			}
 		}
+		var expiryBefore, expiryAfter continuityExpiryFrame2178
+		watchExpiry := order == continuityNaturalExpiry2178 && returnWitness
+		if watchExpiry {
+			expiryBefore = continuityExpiryAt2178(w, e, l, releasedHead, feather, *now, paid)
+		}
 		beforePace := continuityPaceFrameAt2178(e)
 		beginLineup()
 		if scheduled {
@@ -430,6 +438,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			w.tryResolve(ft.room)
 		} else {
 			w.stepAIResident(e)
+		}
+		if watchExpiry {
+			expiryAfter = continuityExpiryAt2178(w, e, l, releasedHead, feather, *now, paid)
 		}
 		switch {
 		case scheduled:
@@ -657,6 +668,12 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			endLineup(tick, "direct-ledger", false)
 			traceHeadLoss(tick, "direct-ledger")
 		}
+		if watchExpiry {
+			expiryLedger := continuityExpiryAt2178(w, e, l, releasedHead, feather, *now, paid)
+			if err := naturalExpiry.observe(tick, expiryBefore, expiryAfter, expiryLedger); err != nil {
+				t.Fatalf("natural intent expiry tick=%d: %v; before=%+v after=%+v ledger=%+v", tick, err, expiryBefore, expiryAfter, expiryLedger)
+			}
+		}
 		if sample.tick != 0 {
 			if !scheduled {
 				sample.ledger = continuityApproachAt2178(w, e, l, releasedHead, plan, *now)
@@ -766,7 +783,12 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			}
 			originalRun = run
 		}
-		if invalidated {
+		if order == continuityNaturalExpiry2178 {
+			if naturalExpiry.followed == continuityNaturalExpiryFollow2178 {
+				t.Logf("natural intent expiry witnessed at tick=%d: pre-step ineligible, step unbound, ledger cleared; %d further ticks without debit or requeue", naturalExpiry.lossTick, naturalExpiry.followed)
+				return
+			}
+		} else if invalidated {
 			if paid != 0 || originalRun != nil || e.floor == 500 || !r.nativeRouteFees[heroEntryFareKey].IsZero() ||
 				w.residentQuestFeatherCount(e, feather) != 0 || w.aiActors.workLedgerStats.Resumed != resumedAtStart {
 				t.Fatalf("first divergence: expired order had an effect at tick=%d floor=%d gold=%d", tick, e.floor, after)
@@ -799,6 +821,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if tick == 150 && !leftVillage {
 			t.Fatalf("first divergence: no autonomous departure within 150 ticks: packed=%t floor=%d slots=%d wallet=%d/%d action=%q", packed, e.floor, slots, after, need, p.goal)
 		}
+	}
+	if order == continuityNaturalExpiry2178 {
+		t.Fatalf("natural intent expiry not fully sampled: return=%t loss-tick=%d follow-up=%d/%d", returnWitness, naturalExpiry.lossTick, naturalExpiry.followed, continuityNaturalExpiryFollow2178)
 	}
 	traceDispatch(1200, "budget")
 	t.Fatalf("first incomplete phase at tick budget: packed=%t left=%t refilled=%t settles=%d funded=%t released=%t paid=%d run=%t expired=%t floor=%d slots=%d wallet=%d/%d action=%q",
