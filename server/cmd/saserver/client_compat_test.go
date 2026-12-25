@@ -32,6 +32,38 @@ func TestClientFieldCompatibilityServesPatchAndOriginal(t *testing.T) {
 	}
 }
 
+func TestClientCompatibilityTrioMarkedWindowEscape(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js not available")
+	}
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	tmp := t.TempDir()
+	args := []string{"client_compat/trio_window.mjs"}
+	for _, file := range []string{"main.js", "ui.js"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+file, nil))
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", file, res.Code)
+		}
+		path := filepath.Join(tmp, file)
+		if err := os.WriteFile(path, res.Body.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, path)
+	}
+	if output, err := exec.Command(node, args...).CombinedOutput(); err != nil {
+		t.Fatalf("served trio window: %v\n%s", err, output)
+	} else {
+		t.Logf("served trio window:\n%s", output)
+	}
+}
+
 func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_CLIENT")
 	if dir == "" {

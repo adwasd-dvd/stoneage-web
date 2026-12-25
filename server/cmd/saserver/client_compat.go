@@ -76,6 +76,13 @@ func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
 		`async loadTexture(url        , indexed         )`, `async loadTexture(url, indexed, signal)`,
 		`const res = await fetch(url);`, `const res = await fetch(url, {signal});`)
 	main := patchClientScript(client, "dist/main.js",
+		`function drawWideWindow(win              ) {`, `function drawWideWindow(win              ) {
+  // Marked task confirmations cancel before any same-frame button hit is handled.
+  if (win.cancelOnClose === true && keyPressed.has("Escape")) {
+    modal = null;
+    app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button: 0, data: "" });
+    return;
+  }`,
 		`  enterGame(id) {
     if (!app.net) return;
     field = new Field(assets, app.net);`, `  enterGame(id) {
