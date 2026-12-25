@@ -265,12 +265,40 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 				}
 				if tc.spirit {
 					e.inv[data.EquipSlot(g.Items[necklaceID].Type)] = w.newItem(g.Items[necklaceID])
-					cfg.Spirits, cfg.FieldMPKey = true, fieldMedicineKey(e.inv[bag+3], g.Items[bottleID], false)
+					// The panel sends this for 仅重伤时用补血药 at 0%, which bans HP
+					// medicine, plus one exact bottle. An empty HP choice alone would
+					// mean automatic. The three HP medicines stay as sentinels.
+					cfg.Spirits, cfg.LimitMedicineHP, cfg.MedicineHP = true, true, 0
+					cfg.LimitedMPKey = fieldMedicineKey(e.inv[bag+3], g.Items[bottleID], false)
 				} else {
 					cfg.FieldHPKey = fieldMedicineKey(e.inv[bag], g.Items[medicineID], true)
 				}
 			})
+			// effective checks the policy the server applied, not the packet. It
+			// also proves the banned medicine is one the picker would choose.
+			effective := func(when string) {
+				var a fieldRecovery
+				hpItem, mpItem := 0, 0
+				w.Do(func() {
+					e := w.players[id]
+					a = e.assist.fieldRecovery
+					if slot := w.pickRecoverySlot(e, true, false, 1, recoverySelection{a.hpKey, a.stwField}, false); slot >= 0 {
+						hpItem = e.inv[slot].ID
+					}
+					if slot := w.pickRecoverySlot(e, false, false, 1, recoverySelection{a.mpKey, a.stwField}, a.limitMedicineHP); slot >= 0 {
+						mpItem = e.inv[slot].ID
+					}
+				})
+				t.Logf("QA effective %s stw=%t medicine=%t limit=%t medicineHP=%d petMedicineHP=%d hpKey=%q mpKey=%q spirits=%t healHP=%d stwMP=%d keepMP=%d pickableHP=%d pickableMP=%d",
+					when, a.stwField, a.medicine, a.limitMedicineHP, a.medicineHP, a.petMedicineHP, a.hpKey, a.mpKey, a.spirits, a.healHP, a.stwMP, a.mp, hpItem, mpItem)
+				if !a.stwField || !a.medicine || a.spirits != tc.spirit || a.limitMedicineHP != tc.spirit || a.medicineHP != 0 || a.petMedicineHP != 0 ||
+					a.hpKey != cfg.FieldHPKey || a.mpKey != cfg.LimitedMPKey || (a.hpKey == "") != tc.spirit || (a.mpKey == "") == tc.spirit ||
+					hpItem != medicineID || tc.spirit && mpItem != bottleID {
+					t.Fatalf("%s: effective policy %+v, pickable HP item %d, MP item %d", when, a, hpItem, mpItem)
+				}
+			}
 			w.ConfigureAssist(id, cfg)
+			effective("start")
 			shown = look()
 			place(100, 100)
 			cmd := proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"}
@@ -355,6 +383,7 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 			cl = &fakeClient{}
 			w.Enter(saved, cl)
 			w.ConfigureAssist(id, cfg)
+			effective("relog")
 			offered := false
 			for deadline := time.Now().Add(5 * time.Second); !offered && time.Now().Before(deadline); {
 				w.Flush(time.Second)
