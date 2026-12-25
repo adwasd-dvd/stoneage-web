@@ -154,6 +154,10 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			e.floor, e.char.Gold, w.freeBagSlots(e), initial, r.earnGoal, p.goal)
 	}
 	at, until, need, life, rebirth := initial.At, initial.earnStartUntil, initial.NeedGold, e.char.ID, e.char.Trans
+	originalBagFare := initial.heroBagFare
+	offer := w.residentFeatherOffer(e, fishingVillage, feather, maxGold(rebirth))
+	t.Logf("bag-return preflight quote: captured=%t offer=%t price=%d original-target=%d target-components=%d+%d+%d+%d",
+		originalBagFare != nil, offer.shop != nil, offer.good.price, need, offer.good.price, w.residentProtectedGold(e), w.residentTravelWorkingGold(e, plan), heroStorageReserve(e, plan))
 	if !at.Equal(dispatchedAt) || !until.Equal(dispatchedAt.Add(prepEarnHold)) {
 		t.Fatalf("first divergence: original block/authorization at=%s until=%s; want dispatch and dispatch+%s", at.Sub(dispatchedAt), until.Sub(dispatchedAt), prepEarnHold)
 	}
@@ -216,6 +220,14 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			invalidated = lossNow
 		}
 		traceDispatch(tick, "before-step")
+		var bagBeforeStep string
+		var historySeq int
+		if releasedHead != nil && !returnWitness && !r.returning {
+			bagBeforeStep = continuityBagReturnState2178(w, e, l, releasedHead, plan)
+			if n := len(p.history); n != 0 {
+				historySeq = p.history[n-1].Seq
+			}
+		}
 		before, beforeSlots := e.char.Gold, w.freeBagSlots(e)
 		beforeFee := r.nativeRouteFees[heroEntryFareKey]
 		ft := e.fight
@@ -333,7 +345,29 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			timingBefore = continuityLedgerTiming2178(w, l, key, resumeKey, at, until)
 		}
 		traceDispatch(tick, "before-ledger")
+		firstReturn := bagBeforeStep != "" && r.returning
+		if firstReturn {
+			var reasons []string
+			for _, event := range p.history {
+				if event.Seq <= historySeq || event.Kind != "补给" {
+					continue
+				}
+				switch event.Text {
+				case "背包已满，有货可出售，回村卸货":
+					reasons = append(reasons, "native-full-bag") // emitted only after beginHeroBagReturn
+				case "连续战败，回村休整", "耐久不足一半且野外无法继续补血，回村治疗", "耐久连续两分钟低于三成，回村治疗", "回医院治疗战宠，再评估后续行程":
+					reasons = append(reasons, event.Text)
+				default:
+					reasons = append(reasons, "other-supply")
+				}
+			}
+			t.Logf("bag-return tick=%d native-reasons=%v before-step=[%s] before-ledger=[%s]", tick, reasons, bagBeforeStep,
+				continuityBagReturnState2178(w, e, l, releasedHead, plan))
+		}
 		w.observeResidentWorkLedger(e)
+		if firstReturn {
+			t.Logf("bag-return tick=%d after-ledger=[%s]", tick, continuityBagReturnState2178(w, e, l, releasedHead, plan))
+		}
 		if lossNow {
 			if l.Resume == releasedHead || len(l.Stack) != 0 || len(l.ResumeNext) != 0 ||
 				w.aiActors.workLedgerStats.ResumeQueued != originalQueued || w.aiActors.workLedgerStats.ResumeApplied != originalApplied {
@@ -347,6 +381,11 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				!releasedHead.Deadline.Equal(originalDeadline) || !releasedHead.NextTry.Equal(originalNextTry) ||
 				!r.intent.Until.Equal(originalIntentUntil) || releasedHead.Tries != originalTries || originalTries != 1 ||
 				w.aiActors.workLedgerStats.ResumeQueued != originalQueued || w.aiActors.workLedgerStats.ResumeApplied != originalApplied {
+				stats := &w.aiActors.workLedgerStats
+				t.Logf("bag-return failed assertion fields: same-head=%t armed=%t stack=%d queue=%d selected=%t valid=%t deadline-delta=%s next-try-delta=%s intent-until-delta=%s tries=%d/%d queued=%d/%d applied=%d/%d",
+					l.Resume == releasedHead, releasedHead.heroBagReturn != nil, len(l.Stack), len(l.ResumeNext), residentSelectedBid(r.intent).fundedDispatch == releasedHead,
+					w.validSupplyResume(e, releasedHead), releasedHead.Deadline.Sub(originalDeadline), releasedHead.NextTry.Sub(originalNextTry), r.intent.Until.Sub(originalIntentUntil),
+					releasedHead.Tries, originalTries, stats.ResumeQueued, originalQueued, stats.ResumeApplied, originalApplied)
 				t.Fatalf("first divergence: native bag return did not keep exactly the original unpaid dispatch in place at tick=%d", tick)
 			}
 			if !returnWitness {
@@ -395,6 +434,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 					t.Fatalf("first divergence: resume deadline at tick=%d offset=%s want=%s (relative to original until)", tick, res.Deadline.Sub(until), deadline.Sub(until))
 				}
 				releasedHead = res
+				t.Logf("bag-return release quote: saved=%t carried=%t same=%t", originalBagFare != nil, res.heroBagFare != nil, originalBagFare != nil && res.heroBagFare == originalBagFare)
 				originalDeadline, originalNextTry, originalIntentUntil = res.Deadline, res.NextTry, r.intent.Until
 				originalTries = res.Tries
 				originalQueued, originalApplied = w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.ResumeApplied
@@ -445,6 +485,65 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	traceDispatch(1200, "budget")
 	t.Fatalf("first incomplete phase at tick budget: packed=%t left=%t refilled=%t settles=%d funded=%t released=%t paid=%d run=%t expired=%t floor=%d slots=%d wallet=%d/%d action=%q",
 		packed, leftVillage, refilled, settlements, funded, release, paid, originalRun != nil, invalidated, e.floor, w.freeBagSlots(e), e.char.Gold, need, p.goal)
+}
+
+// Label the operands of the real keep predicate at the step/observer boundaries.
+// These snapshots are not calls from the inside of beginHeroBagReturn; only
+// the native supply milestone and the trip marker witness that entry/path.
+func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, res *residentWorkResume, plan activities.Plan) string {
+	r, now := e.aiActor.resident, w.now()
+	fare, trip := res.heroBagFare, res.heroBagReturn
+	var fails []string
+	fail := func(label string, rejected bool) {
+		if rejected {
+			fails = append(fails, label)
+		}
+	}
+	fail("quote-missing", fare == nil)
+	if fare != nil {
+		fail("quote-resident", fare.entity != e || fare.life != e.char.ID || fare.trans != e.char.Trans)
+		fail("quote-program", fare.program != w.aiActors.activityScripts[res.Bid.Quest])
+		fail("quote-deadline", res.Deadline.After(fare.until) || !now.Before(fare.until))
+		fail("quote-offer-changed", w.residentFeatherOffer(e, fishingVillage, heroBagReturnFeather, maxGold(e.char.Trans)) != fare.offer)
+		fail("death-cooldown", w.residentActivityCoolingAfterDeath(e, fare.program))
+	}
+	fail("dispatch", e.aiActor.entity != e || !res.fundedActivity() || res.Bid.Quest != heroBagReturnQuest || res.Tries != 1)
+	fail("intent-deadline", r.intent.Until.After(res.Deadline))
+	fail("other-receipt", res.ticketPaid || res.paidFeatherID != 0 || res.ticketReturn || res.checkpoint != nil || res.marketFare != nil || res.freightFunded)
+	fail("stack-or-queue", len(l.Stack) != 0 || len(l.ResumeNext) != 0)
+	fail("current-work", l.current.Key != "" && l.current.Key != res.Key)
+	fail("health-or-bag", r.defeats != 0 || e.char.HP <= 0 || e.inv == nil)
+	fail("script-or-supply", r.script != nil || r.scriptCheckpoint != nil || r.afterSupply != nil || r.prepTrip != nil)
+	fail("assist-or-session", r.sharedAssist != nil || e.assistTask != nil || e.assistOffer != nil || e.aiActor.owner != nil || e.aiActor.retiring)
+	fail("busy-or-transport", e.busy() || e.party != nil || e.bus != nil || e.window != nil)
+	fail("route", r.trainingRoute != nil || r.nativeRouteID != "" || r.circuit != &fishingCircuit)
+	commitment := w.residentTripCommitment(e)
+	fail("commitment-or-review", commitment != "" || !r.livelihoodDue().IsZero())
+	fail("fallback-or-pet-storage", r.intent.heroFallback != nil || r.intent.heroStorage != nil || needsHeroStorage(e))
+	fail("rebirth", w.fixedResidentReadyForRebirth(e))
+	fail("selected-binding", residentSelectedBid(r.intent).fundedDispatch != res)
+	fail("invalid-supply-resume", !w.validSupplyResume(e, res))
+	if x := l.entry(res.Entry); x != nil {
+		fail("ledger-entry", x.Key != res.Key || residentWorkClosed(x.Status))
+	}
+	if trip != nil {
+		fail("trip-intent", trip.ranking != r.intent.Ranking || !trip.until.Equal(r.intent.Until))
+		fail("trip-clock", !trip.deadline.Equal(res.Deadline) || !trip.nextTry.Equal(res.NextTry))
+		fail("trip-returned", trip.returned && r.returning)
+	}
+	switch e.floor {
+	case fishingOutskirts:
+		fail("field-after-return", trip != nil && !r.returning)
+	case fishingVillage, fishingElderHouse, fishingCircuit.marketFloor, fishingCircuit.gearShopFloor, fishingCircuit.accessoryShopFloor:
+	default:
+		fail("floor", true)
+	}
+	fail("plan-entry", e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) || !w.hasItem(e, 2414))
+	fail("plan-complete", w.nativeActivityComplete(e, plan))
+	fail("fare-hold", w.holdHeroEntryFare(e, plan, heroBagReturnFeather))
+	fail("held-ticket", w.residentQuestFeatherCount(e, heroBagReturnFeather) != 0)
+	return fmt.Sprintf("head=%t quote=%t armed=%t keep=%t failing=%v commitment=%q work=%q floor=%d full=%t returning=%t was-returning=%t",
+		l.Resume == res, fare != nil, trip != nil, w.canKeepHeroBagFare(e, l, res), fails, commitment, l.current.Key, e.floor, residentFullBag(e), r.returning, l.wasReturning)
 }
 
 // A queue entry, the selected funded bid and a running interpreter are
