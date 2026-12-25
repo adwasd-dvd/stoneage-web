@@ -2649,19 +2649,21 @@ export class FieldAssist {
     if (st && (plan.trans !== st.trans || st.level < plan.level)) return this.stopStatPlan("角色阶段变化，停止自动加点。");
     if (plan.pending) {
       const {key, before, left} = plan.pending;
-      // Frames stop while a phone is locked or the tab is hidden. Read the
-      // receipt before the deadline, or a confirmed point looks lost.
-      if (st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1) {
+      const landed = !!st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1;
+      // Frames stop while a phone is locked or the tab is hidden. The first
+      // gap per point may settle a receipt that landed meanwhile, or wait one
+      // more second for a queued one. Past any other deadline a match is too
+      // late to go on to the next point. Never send the point again.
+      const gap = now - plan.pending.seen > 1000, first = gap && !plan.pending.resumed;
+      if (landed && (first || !gap && now < this.pointsWait)) {
         plan.pending = null;
         this.pointsWait = 0;
         this.pointsResult = "加点已确认，剩余 " + (left-1) + " 点。";
         if (this.pointsNote) this.pointsNote.textContent = this.pointsResult;
-      } else if (now - plan.pending.seen > 1000 && !plan.pending.resumed) {
-        // The first frame can beat the queued receipt. Wait one more second,
-        // once per point, and never send the point again.
+      } else if (first) {
         plan.pending.resumed = true;
         this.pointsWait = now + 1000;
-      } else if (now >= this.pointsWait) {
+      } else if (gap || now >= this.pointsWait) {
         this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
       }
       if (plan.pending) plan.pending.seen = now;

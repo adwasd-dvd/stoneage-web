@@ -6617,6 +6617,40 @@ test("STW #199 gives a receipt that lands just after the page resumes one more s
   assert.deepEqual(calls,[0,0,0]);
 });
 
+test("STW #199 stops on a receipt first seen past its deadline instead of spending the next point", () => {
+  // Each run lists the frames before the receipt, the frame that first sees it
+  // and whether the plan may go on to the next point.
+  const frames = (from, to) => Array.from({length:Math.floor((to-from)/16)+1}, (_,i) => from+i*16);
+  const runs = [
+    ["steady frames, in time", frames(16,976), 992, true],
+    ["steady frames, on the deadline", frames(8,984), 1000, false],
+    ["steady frames, late", frames(16,992), 1008, false],
+    ["already there on the first resumed frame", [], 60000, true],
+    ["inside the extra second", [60000,60992], 60999, true],
+    ["extra second just over", [60000,60992], 61000, false],
+    ["after the extra second", [60000,60992], 61008, false],
+    ["second gap for the same point", [60000,60016], 63000, false],
+    ["second gap right after the first", [60000], 61001, false],
+  ];
+  for (const [name,before,seen,goesOn] of runs) {
+    const {assist:a,state} = harness(), calls = [];
+    a.character("迟到");
+    const st = state.status = {...state.status,vital:5,str:10,tgh:10,dex:10,points:2};
+    a.host.details = () => ({status:st,inventory:{},pets:{}});
+    a.host.spendPoint = i => { calls.push(i); return true; };
+    a.statPlan = {goals:[7,0,0,0], ranks:[1,2,3,4]};
+    a.tickStatPlan(0);
+    for (const now of before) a.tickStatPlan(now);
+    assert.ok(a.statPlan?.pending, name);
+    Object.assign(st, {vital:6,points:1});
+    a.tickStatPlan(seen);
+    assert.equal(!!a.statPlan, goesOn, name);
+    for (let now = seen+16; now < seen+100; now += 16) a.tickStatPlan(now);
+    assert.deepEqual(calls, goesOn ? [0,0] : [0], name);
+    if (!goesOn) assert.match(a.pointsResult, /已停止/, name);
+  }
+});
+
 test("STW #187 report and care use one guarded lock and wait five seconds between restores", () => {
   const {assist:a,state} = harness(), calls = [];
   a.character("原战宠");
