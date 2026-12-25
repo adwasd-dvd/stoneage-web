@@ -334,6 +334,7 @@ const ITEM_FLAG`,
 	}
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)
+	battle = patchNeedleRecoil(battle)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
 	// Only retire the old button and its hit box if the assist was installed.
 	// Keep the native sender, send throttle, and the separate party leader control.
@@ -417,7 +418,6 @@ export function saveSettings() {`,
 	}
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
-	battle = patchNeedleRecoil(battle)
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}
