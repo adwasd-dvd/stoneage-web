@@ -385,6 +385,13 @@ func (w *World) AssistTaskControlFrom(charID int, client Client, command proto.A
 			w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
 		case "resume":
 			if task != nil && task.state == "paused" {
+				// A resume that takes effect starts a fresh wait for a blocked
+				// walk, whatever paused it. A refused one keeps the deadline.
+				defer func() {
+					if e.assistTask == task && task.state == "running" {
+						e.assist.releasedTile = nil
+					}
+				}()
 				if w.recoveryPolicyTask(task) && !policyOK {
 					w.rejectRecoveryPolicyControl(e, policyID, task.start.ID, "paused")
 					return
