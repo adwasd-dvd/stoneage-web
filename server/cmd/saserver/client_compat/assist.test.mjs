@@ -5968,6 +5968,87 @@ test("2731: a refusal after the notice puts the saved step back, but never over 
   h.pass(9000); h.refresh(); h.quiet();
 });
 
+// presentAssistCheckpoint ends an expired or misplaced checkpoint with these two
+// texts, from a login read that does not wait for the player's clicks.
+const dropped = ["已超过一天，需要时请从头开始", "但角色已不在原处，需要时请从头开始"];
+const dropNotice = (id, title, why) => ({ id, title, state: "stopped", detail: `上次的脚本「${title}」停在第 7 步，${why}` });
+
+for (const [action, ask] of Object.entries(asking).slice(0, 2)) {
+  test(`2731: the login read dropping an old checkpoint does not answer a new ${action}`, t => {
+    for (const why of dropped) for (const [id, title] of [["quest:old", "旧任务"], ["quest:haro-herb", "塔姆塔姆的草药"],
+      ["native-village-supply", "村庄补给"], ["fishing-training-zone-478", "渔村练级"], ["quest:untitled", ""]]) {
+      const h = replyWait(t), notice = dropNotice(id, title, why);
+      let catalogs = 0;
+      h.a.host.requestCatalog = () => { catalogs++; };
+      h.a.page = "script"; h.a.render();
+      assert.equal(h.a.startButton.hidden, false);
+      ask(h);
+      const task = h.a.serverTask, configs = h.configs.length, training = h.a.trainingID;
+      const before = catalogs;
+      const held = () => {
+        assert.equal(h.a.serverTask, task, `${id} ${why}`);
+        assert.equal(h.a.startButton.hidden, true); // still no second start
+        assert.deepEqual([h.sent.map(c => c.action), h.configs.length, catalogs, h.a.trainingID], [[action], configs, before, training]);
+      };
+      h.pass(3000); h.a.reportTask(notice); h.waiting(); held();
+      h.pass(4999); h.refresh(); h.waiting();
+      h.pass(1); h.refresh(); h.late(); // counted from the click, not from the notice
+      h.a.reportTask(notice); h.late(); held();
+      h.pass(52000); h.refresh(); h.late(); held(); // the request itself was lost
+      h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+      assert.match(h.look()[0], /^执行中/);
+      h.quiet();
+      h.a.stopButton.onclick();
+      assert.deepEqual(h.sent.map(c => c.action), [action, "stop"]);
+      h.a.reportTask({ ...h.quest, state: "stopped", detail: "已停止，已完成的任务步骤会保留" });
+      assert.equal(h.a.serverTask, null);
+    }
+  });
+
+  test(`2731: every real answer still ends the wait for ${action}`, t => {
+    for (const answer of [
+      { id: "quest:haro-herb", title: "塔姆塔姆的草药", detail: "请先到塔姆塔姆村" },
+      { id: "quest:haro-herb", detail: "没有这个脚本" },
+      { id: "quest:haro-herb", pauseKind: "confirmation", detail: "请重新确认" },
+      { id: "quest:haro-herb", pauseKind: "recovery_policy", detail: "请先重新应用设置" },
+      { id: "native-village-supply", title: "村庄补给", detail: "请结束当前交互并回到可自由活动的地图" },
+      { id: "quest:renamed", title: "另一个名字", detail: "石币不足" },
+      { detail: "没有可以继续的脚本断点" },
+      { id: "quest:haro-herb", title: "塔姆塔姆的草药", detail: "已停止，已完成的任务步骤会保留" },
+    ]) for (const wait of [0, 9000]) for (const noticed of [false, true]) {
+      const h = replyWait(t);
+      ask(h);
+      if (noticed) h.a.reportTask(dropNotice("quest:old", "旧任务", dropped[0]));
+      h.pass(wait); h.refresh();
+      h.a.reportTask({ ...answer, state: "stopped" });
+      assert.equal(h.a.serverTask, null, answer.detail);
+      h.a.page = "script"; h.a.render();
+      assert.equal(h.a.startButton.hidden, false);
+      assert.match(h.a.summary.textContent, new RegExp(answer.detail));
+      h.quiet();
+      assert.equal(h.sent.length, 1);
+    }
+  });
+}
+
+test("2731: a resupply that runs first replaces the wait, and an old checkpoint is still announced when idle", t => {
+  const h = replyWait(t), supply = { id: "native-village-supply", title: "村庄补给" };
+  h.a.reportTask(dropNotice("quest:old", "旧任务", dropped[0]));
+  assert.match(h.a.summary.textContent, /^旧任务 · 上次的脚本「旧任务」停在第 7 步，已超过一天/);
+  asking.fill(h);
+  h.a.reportTask({ ...supply, state: "running", detail: "购买中" });
+  assert.equal(h.a.serverTask.id, supply.id);
+  h.quiet();
+  h.a.reportTask({ ...supply, state: "stopped", detail: "石币不足" });
+  assert.equal(h.a.serverTask, null);
+});
+
+test("2731: the server still opens a dropped checkpoint's notice the way the panel knows it", () => {
+  const go = readFileSync(new URL("../../../internal/world/assist_checkpoint.go", import.meta.url), "utf8");
+  assert.deepEqual([...go.matchAll(/stopped\(fmt\.Sprintf\("(.*?)", cp\.Title, cp\.Step\)\)/g)].map(m => m[1]),
+    dropped.map(why => `上次的脚本「%s」停在第 %d 步，${why}`));
+});
+
 // The wait is only for display. A continued task's plan applies from the click
 // and a fresh start's from the first report, so settings go out as before.
 test("2731: waiting does not move when a bound STW plan reaches the server", t => {

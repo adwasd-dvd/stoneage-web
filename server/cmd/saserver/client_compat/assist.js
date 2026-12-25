@@ -4217,6 +4217,15 @@ export class FieldAssist {
 
   reportTask(message) {
     if (this.requested === false) return;
+    // After login the server reads the saved task and may drop it as too old or
+    // left behind. That can arrive after the player has asked for a new task and
+    // does not answer the request. The id cannot tell: it may be the same task,
+    // and a real answer may name a resupply or nothing. The fixed opening can.
+    if (this.serverTask?.replyBy && message.state === "stopped" &&
+        message.detail?.startsWith(`上次的脚本「${message.title || ""}」停在第 `)) {
+      this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
+      return;
+    }
     // A task held for this reason keeps reporting it after the settings apply.
     if (message.pauseKind === "recovery_policy" && !(message.state === "paused" && this.policyState === "applied" &&
       this.serverTask?.pauseKind === "recovery_policy")) this.refusePolicy();
