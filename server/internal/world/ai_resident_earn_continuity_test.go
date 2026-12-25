@@ -1,6 +1,8 @@
 package world
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -40,6 +42,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 		t.Fatal("required isolated game data unavailable; replay not run")
 	}
 	var directRest continuityRestBoundary2178
+	directAssets := make(map[continuityAssetPoint2178]continuityAssets2178)
 	for _, tc := range []struct {
 		name  string
 		order continuityOrder2178
@@ -60,7 +63,9 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 			battleData := *game.Battle
 			game.Battle = &battleData // the second encounter's data must never reach another world
 			w, _, _ := setupWithGame(t, &game)
-			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, &game, tc.order, tc.paced, &directRest) })
+			w.Do(func() {
+				testResidentFullBagFareContinuity2178(t, w, &game, tc.order, tc.paced, &directRest, directAssets)
+			})
 			if w.Panics() != 0 {
 				t.Fatal("world panicked; not a resident behavior result")
 			}
@@ -68,7 +73,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	}
 }
 
-func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178, paced bool, directRest *continuityRestBoundary2178) {
+func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178, paced bool, directRest *continuityRestBoundary2178, directAssets map[continuityAssetPoint2178]continuityAssets2178) {
 	t.Helper()
 	const (
 		quest    = "hero-island-entry"
@@ -81,6 +86,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	w.now = func() time.Time { return time.Unix(saEra+3600, 0) }
 	w.rnd = rand.New(rand.NewPCG(151, 19))
 	e, now, _ := waitCapResident(t, w, false)
+	assetTrace := continuityAssetTrace2178{direct: directAssets, paced: paced}
+	traceAssets := func(tick int, stage string, paid int) {
+		if order == continuityLive2178 {
+			assetTrace.observe(t, continuityAssetPoint2178{tick, stage}, continuityAssetsAt2178(w, e, paid))
+		}
+	}
+	traceAssets(0, "spawn", 0)
 	if err := w.EnableResidentWorkLedger("on"); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +122,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		w.petLevelUp(pet)
 	}
 	pet.VariableAI, pet.HP = 10000, w.petMaxHP(pet)
+	traceAssets(0, "after-fixture-pet-growth", 0)
 	for _, id := range []int{meat, 1612, 2414} {
 		if game.Items[id] == nil {
 			t.Fatalf("fixture data missing item %d", id)
@@ -127,6 +140,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		e.inv[i] = w.newItem(game.Items[id])
 		e.inv[i].QuestReward = true
 	}
+	traceAssets(0, "after-fixture-bag", 0)
 	protected := *e.inv
 	protectedValues := make(map[*Item]Item)
 	for _, item := range protected[firstBag+3:] {
@@ -153,6 +167,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	e.stepTokens = StepBurst
 	dispatchedAt := w.now()
 	w.runResidentScoredAction(e, bid)
+	traceAssets(0, "after-preflight", 0)
 	l := r.workLedger
 	key, resumeKey := "script:"+program.ID, residentBidWorkKey(bid)
 	initial := l.block(key)
@@ -302,6 +317,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			if err != nil {
 				t.Fatal(err)
 			}
+			traceAssets(tick, "before-rest", paid)
 			preRest = continuityRestBoundary2178{
 				tick: tick, frame: continuityPaceFrameAt2178(e), restDelay: w.residentRestDelay(r.index), walkSpeed: w.walkSpeed(),
 				resources: [6]int{e.char.Gold, e.char.HP, e.char.MP, beforeSlots, w.residentDiscretionaryGold(e), paid},
@@ -337,6 +353,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if preRest.tick != 0 && !r.returning && p.goal == "rest" {
 			restTick, restUntil = tick, p.nextStep
 			preRest.restUntil = restUntil
+			if paced {
+				t.Logf("rest calibration assets tick=%d %s", tick, continuityAssets2178{directRest.resources, directRest.inventory, directRest.pets}.delta(continuityAssets2178{preRest.resources, preRest.inventory, preRest.pets}))
+			}
 			if !paced {
 				*directRest = preRest
 			} else if preRest != *directRest || !preRest.bound || !restUntil.Equal(now.Add(preRest.restDelay)) {
@@ -457,6 +476,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			paid++
 			t.Logf("one native fare debit tick=%d net=%d wallet=%d", tick, after-before, after)
 		}
+		if restTick == 0 {
+			stage := "after-step"
+			if ft != nil && e.fight == nil {
+				stage = "after-battle-settle"
+			}
+			traceAssets(tick, stage, paid)
+		}
 		// Snapshot before observation: release can remove the block and its
 		// filler, and promotion can overwrite the queued resume's Since.
 		var timingBefore string
@@ -509,6 +535,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		cooldownBeforeLedger := r.nextPetQuest
 		if !scheduled {
 			w.observeResidentWorkLedger(e)
+		}
+		if restTick == 0 {
+			traceAssets(tick, "after-ledger", paid)
 		}
 		if paced && tick == restTick && l.Resume != releasedHead {
 			t.Fatal("original dispatch lost before the scheduled replay could begin")
@@ -781,6 +810,109 @@ func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, re
 	return fmt.Sprintf("head=%t quote=%t armed=%t keep=%t failing=%v commitment=%q work=%q floor=%d full=%t returning=%t was-returning=%t route(training=%t native=%q base=%t expedition=%d)",
 		l.Resume == res, fare != nil, trip != nil, w.canKeepHeroBagFare(e, l, res), fails, commitment, l.current.Key, e.floor, residentFullBag(e), r.returning, l.wasReturning,
 		r.trainingRoute != nil, r.nativeRouteID, r.circuit == &fishingCircuit, expedition)
+}
+
+// Keep fixture snapshots in memory only. A and B each acquire their own
+// native assets; the reference is used for comparison, never for initialization.
+type continuityAssetPoint2178 struct {
+	tick  int
+	stage string
+}
+
+type continuityAssets2178 struct {
+	resources       [6]int
+	inventory, pets string
+}
+
+func continuityAssetsAt2178(w *World, e *entity, paid int) continuityAssets2178 {
+	return continuityAssets2178{
+		[6]int{e.char.Gold, e.char.HP, e.char.MP, w.freeBagSlots(e), w.residentDiscretionaryGold(e), paid},
+		e.inv.String(), e.pets.String(),
+	}
+}
+
+type continuityAssetTrace2178 struct {
+	direct map[continuityAssetPoint2178]continuityAssets2178
+	paced  bool
+	seen   uint8
+}
+
+func (a *continuityAssetTrace2178) observe(t *testing.T, point continuityAssetPoint2178, got continuityAssets2178) {
+	if !a.paced {
+		a.direct[point] = got
+		return
+	}
+	want, ok := a.direct[point]
+	if !ok {
+		if a.seen&8 == 0 {
+			a.seen |= 8
+			t.Logf("asset calibration missing A frame tick=%d stage=%s", point.tick, point.stage)
+		}
+		return
+	}
+	var diff uint8
+	if want.resources != got.resources {
+		diff |= 1
+	}
+	if want.inventory != got.inventory {
+		diff |= 2
+	}
+	if want.pets != got.pets {
+		diff |= 4
+	}
+	if first := diff &^ a.seen; first != 0 {
+		a.seen |= first
+		t.Logf("asset calibration first category difference tick=%d stage=%s resources=%t inventory=%t pets=%t %s",
+			point.tick, point.stage, first&1 != 0, first&2 != 0, first&4 != 0, want.delta(got))
+	}
+}
+
+func (a continuityAssets2178) delta(b continuityAssets2178) string {
+	var resources []string
+	for i, name := range [...]string{"wallet", "HP", "MP", "free-slots", "discretionary", "payments"} {
+		if a.resources[i] != b.resources[i] {
+			resources = append(resources, name)
+		}
+	}
+	var inventory, pets []string
+	continuityAssetPaths2178(&inventory, "inventory", []byte(a.inventory), []byte(b.inventory), 2)
+	continuityAssetPaths2178(&pets, "pets", []byte(a.pets), []byte(b.pets), 3)
+	return fmt.Sprintf("resource-fields=%v inventory-fields=%v pet-fields=%v", resources, inventory, pets)
+}
+
+// Field paths and slot indices only: never print contents, identities or saves.
+func continuityAssetPaths2178(paths *[]string, path string, a, b []byte, depth int) {
+	if bytes.Equal(a, b) || len(*paths) >= 16 {
+		return
+	}
+	if depth > 0 && len(a) > 0 && len(b) > 0 {
+		if a[0] == '{' && b[0] == '{' {
+			var left, right map[string]json.RawMessage
+			if json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil {
+				keys := make(map[string]bool, len(left)+len(right))
+				for k := range left {
+					keys[k] = true
+				}
+				for k := range right {
+					keys[k] = true
+				}
+				for _, k := range slices.Sorted(maps.Keys(keys)) {
+					continuityAssetPaths2178(paths, path+"."+k, left[k], right[k], depth-1)
+				}
+				return
+			}
+		}
+		if a[0] == '[' && b[0] == '[' {
+			var left, right []json.RawMessage
+			if json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && len(left) == len(right) {
+				for i := range left {
+					continuityAssetPaths2178(paths, fmt.Sprintf("%s[%d]", path, i), left[i], right[i], depth-1)
+				}
+				return
+			}
+		}
+	}
+	*paths = append(*paths, path)
 }
 
 // Compare independently replayed states, never copy A's clocks or assets into B.
