@@ -8743,3 +8743,35 @@ test("186: a report landing while a button is held cannot flip the press", t=>{
   sig("sig_flag"); a.sigButton.onpointerdown(); a.sigButton.onclick({detail:1});
   assert.deepEqual(actions,["sig-flag-stop","sig-flag-start"]);
 });
+
+test("186: a key held across a report cannot flip the press either", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const actions=[], sent=()=>actions.splice(0).join();
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"席格",state,pauseKind,detail:"前往 (13,0)"});
+  const [running,stopped,flag,hunting]=[["running"],["paused","user"],["paused","sig_flag"],["paused","sig_hunting"]];
+  const pairs=[...[stwFindNode(a.routeFields,"暂停"),a.panelPause,a.pauseButton].map(b=>[b,running,stopped,"pause","resume"]),
+    [a.sigButton,flag,hunting,"sig-flag-start","sig-flag-stop"]];
+  // The browser clicks after Space goes up, but while Enter goes down.
+  const down=(b,key,repeat=false)=>{
+    let click=key==="Enter";
+    b.onkeydown({key,repeat,preventDefault(){ click=false; }});
+    if(click) b.onclick({detail:0});
+  };
+  const up=(b,key)=>{ b.onkeyup({key}); if(key===" ") b.onclick({detail:0}); };
+  for(const [b,...both] of pairs) for(const [from,to,does,then] of [both,[both[1],both[0],both[3],both[2]]]) {
+    send(...from); down(b," "); down(b," ",true); send(...to); down(b," ",true); up(b," ");
+    assert.equal(sent(),"");
+    down(b," "); up(b," ");
+    assert.equal(sent(),then);
+    send(...from); down(b," "); up(b," ");
+    assert.equal(sent(),does);
+    down(b,"Enter"); down(b,"Enter",true); send(...to); down(b,"Enter",true); up(b,"Enter");
+    assert.equal(sent(),does);
+    // Left without a click, the key is forgotten; a click with no key acts as shown.
+    send(...from); down(b," "); b.onblur(); send(...to); b.onclick({detail:0});
+    assert.equal(sent(),then);
+  }
+});

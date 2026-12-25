@@ -309,13 +309,61 @@ async function checkOpenOffer(page, touch, noise, size, failed) {
   return count;
 }
 
+// Holding a key on 暂停 or 原地打旗 while the report turns it into the opposite.
+async function checkKeys(page, touch, noise, size, failed) {
+  let count = 0;
+  const show = state => page.evaluate(m => { assist.reportTask({ id: "fishing-training-trio-140",
+    title: "人物与双宠同练 1–140", step: 9, ...m }); }, foot[state] ?? reports[state]);
+  const sent = () => page.evaluate(() => sent.splice(0).join());
+  const does = { running: "pause", paused: "resume", flag: "sig-flag-start", hunting: "sig-flag-stop" };
+  const spots = { script: ["script", "[data-stw='186-1044']"], bar: ["bar", "pauseButton"], map: ["map", "panelPause"], flag: ["map", "sigButton"] };
+  for (const [name, [tab, target]] of Object.entries(spots)) {
+    const both = name === "flag" ? ["flag", "hunting"] : ["running", "paused"];
+    for (const [from, to] of [both, [...both].reverse()]) for (const key of ["Space", "Enter"])
+      for (const how of ["held", "repeat", "same", "after", "left", "plain"]) {
+        noise.length = 0;
+        await open(page, tasks[2], tab);
+        await show(from);
+        await sent();
+        const focus = () => page.evaluate(target => { const b = assist[target] ?? document.querySelector(target);
+          b.focus(); return document.activeElement === b; }, target);
+        const ok = await focus();
+        let want = key === "Enter" ? does[from] : "", got;
+        if (how === "plain") { // a click with no key, as a screen reader sends
+          await show(to);
+          await page.evaluate(() => document.activeElement.click());
+          want = does[to];
+        } else {
+          await page.keyboard.down(key);
+          if (how === "repeat") await page.keyboard.down(key);
+          if (how !== "same") await show(to);
+          if (how === "repeat") await page.keyboard.down(key);
+          if (how === "left") await page.evaluate(() => document.activeElement.blur());
+          await page.keyboard.up(key);
+          if (how === "same") want = does[from];
+          if (how === "after" || how === "left") { // the next press is a new one
+            if (how === "left") await focus();
+            await page.keyboard.press(key);
+            want = [want, does[to]].filter(Boolean).join();
+          }
+        }
+        got = await sent();
+        count++;
+        if (!ok || got !== want || noise.length)
+          failed.push([size, "keys", name, from + "→" + to, key, how, ok ? "" : "no focus", "got " + got, "want " + want, ...noise].join(" "));
+      }
+  }
+  return count;
+}
+
 async function check(browser) {
   const failed = [];
   let count = 0;
   // A fresh page for each size and kind: one page kept for every press has crashed.
-  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer].filter(part => !process.env.PART || part.name === process.env.PART);
+  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkKeys].filter(part => !process.env.PART || part.name === process.env.PART);
   for (const touch of [true, false]) for (const [width, height] of [...sizes, ...narrow]) for (const same of [...kept, null]) {
     if (narrow.some(size => size[0] === width) && same !== checkOpenOffer) continue;
+    if (same === checkKeys && touch) continue;
     if (!same && process.env.SAME_PAGE) continue;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
     const page = await context.newPage(), noise = [];

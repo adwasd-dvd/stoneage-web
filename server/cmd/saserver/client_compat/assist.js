@@ -4119,15 +4119,27 @@ export class FieldAssist {
   }
 
   // A report can change the label while the button is held down. A press on
-  // 暂停 must not continue the task, nor one on 继续 pause it.
+  // 暂停 must not continue the task, nor one on 继续 pause it. A click from a key
+  // has no detail, like one from a screen reader, which acts on the label shown.
   pressAsRead(button, act) {
     const does = () => button.textContent.includes("暂停") ? "暂停" : button.textContent;
-    let held;
+    let held, key = "", keyed;
     button.onpointerdown = () => { held = does(); };
+    // Holding a key repeats keydown: the first one says what was meant, and a
+    // held Enter, which clicks as it goes down, is still one press.
+    button.onkeydown = event => {
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
+      if (event.key !== " " && event.key !== "Enter" || event.repeat && key) return;
+      key = event.key;
+      keyed = does();
+    };
+    button.onkeyup = event => { if (event.key === "Enter") key = ""; };
+    button.onblur = () => { key = ""; };
     button.onclick = event => {
-      const changed = event?.detail && held && held !== does();
+      const meant = event?.detail ? held : key && keyed;
       held = undefined;
-      if (!changed) act();
+      if (key === " ") key = "";
+      if (!meant || meant === does()) act();
     };
   }
 
