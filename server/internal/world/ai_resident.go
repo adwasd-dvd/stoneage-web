@@ -2111,6 +2111,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 				if !hurt && now.Before(r.gateForageUntil) && w.savingResidentQuestFare(e) && w.resumeGateForage(e) {
 					return true
 				}
+				w.beginHeroBagReturn(e)
 				reason = "背包已满，有货可出售，回村卸货"
 			}
 			if reason != "" {

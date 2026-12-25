@@ -16,6 +16,15 @@ import (
 // not rehabilitation of a serialized interpreter checkpoint. After the one
 // selected dispatch creates the shortfall, the test only ticks the same
 // resident, resolves its fights, and (in the control) advances the clock.
+type continuityOrder2178 uint8
+
+const (
+	continuityLive2178 continuityOrder2178 = iota
+	continuityExpireBeforeRelease2178
+	continuityExpireDuringReturn2178
+	continuityRevokeDuringReturn2178
+)
+
 func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	// setup ordinarily skips missing data; this required replay must not
 	// turn that into a green run with both named cases absent.
@@ -27,9 +36,14 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 		t.Fatal("required isolated game data unavailable; replay not run")
 	}
 	for _, tc := range []struct {
-		name   string
-		expire bool
-	}{{"live_order", false}, {"expired_before_release", true}} {
+		name  string
+		order continuityOrder2178
+	}{
+		{"live_order", continuityLive2178},
+		{"expired_before_release", continuityExpireBeforeRelease2178},
+		{"expired_during_bag_return", continuityExpireDuringReturn2178},
+		{"revoked_during_bag_return", continuityRevokeDuringReturn2178},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			game := *testWorldGame(t)
 			if game.Battle == nil {
@@ -38,7 +52,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 			battleData := *game.Battle
 			game.Battle = &battleData // the second encounter's data must never reach another world
 			w, _, _ := setupWithGame(t, &game)
-			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, &game, tc.expire) })
+			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, &game, tc.order) })
 			if w.Panics() != 0 {
 				t.Fatal("world panicked; not a resident behavior result")
 			}
@@ -46,7 +60,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	}
 }
 
-func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, expire bool) {
+func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178) {
 	t.Helper()
 	const (
 		quest    = "hero-island-entry"
@@ -150,6 +164,10 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var packed, leftVillage, refilled, release, funded, invalidated, advanced bool
 	var originalRun *residentScriptRun
 	var releasedHead *residentWorkResume
+	var returnWitness bool
+	var originalDeadline, originalNextTry, originalIntentUntil time.Time
+	var originalTries int
+	var originalQueued, originalApplied uint64
 	var lastDispatch string
 	var dispatchDone bool
 	traceDispatch := func(tick int, phase string) {
@@ -180,6 +198,23 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	defer func() { game.Battle.Enemies = originalEnemies }()
 	for tick := 1; tick <= 1200; tick++ {
 		*now = now.Add(time.Second)
+		lossNow := false
+		if returnWitness && !invalidated && r.returning {
+			switch order {
+			case continuityExpireDuringReturn2178:
+				// Expire the applied intent first, while the ledger deadline is
+				// still live. No second dispatch may replace it even briefly.
+				if !originalIntentUntil.Before(originalDeadline) {
+					t.Fatal("fixture requires the dispatched intent to expire before the ledger deadline")
+				}
+				*now = originalIntentUntil
+				lossNow = true
+			case continuityRevokeDuringReturn2178:
+				r.intent = residentIntent{}
+				lossNow = true
+			}
+			invalidated = lossNow
+		}
 		traceDispatch(tick, "before-step")
 		before, beforeSlots := e.char.Gold, w.freeBagSlots(e)
 		beforeFee := r.nativeRouteFees[heroEntryFareKey]
@@ -259,7 +294,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				t.Fatalf("first divergence: threshold reached without the complete earning sequence: tick=%d settles=%d packed=%t left=%t refilled=%t gold=%d/%d slots=%d", tick, settlements, packed, leftVillage, refilled, after, need, slots)
 			}
 			funded = true
-			if expire {
+			if order == continuityExpireBeforeRelease2178 {
 				// Same earned cash and inventory as the live case. Expire only
 				// the original authorization, before the observer can release it.
 				*now = until.Add(time.Second)
@@ -299,6 +334,29 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		}
 		traceDispatch(tick, "before-ledger")
 		w.observeResidentWorkLedger(e)
+		if lossNow {
+			if l.Resume == releasedHead || len(l.Stack) != 0 || len(l.ResumeNext) != 0 ||
+				w.aiActors.workLedgerStats.ResumeQueued != originalQueued || w.aiActors.workLedgerStats.ResumeApplied != originalApplied {
+				t.Fatalf("first divergence: cancelled or expired dispatch survived or was requeued during return at tick=%d", tick)
+			}
+			t.Logf("unpaid authorization invalidated during the original return at tick=%d; no requeue", tick)
+		}
+		if !invalidated && releasedHead != nil && r.returning && paid == 0 {
+			if l.Resume != releasedHead || releasedHead.heroBagReturn == nil || len(l.Stack) != 0 || len(l.ResumeNext) != 0 ||
+				residentSelectedBid(r.intent).fundedDispatch != releasedHead || !w.validSupplyResume(e, releasedHead) ||
+				!releasedHead.Deadline.Equal(originalDeadline) || !releasedHead.NextTry.Equal(originalNextTry) ||
+				!r.intent.Until.Equal(originalIntentUntil) || releasedHead.Tries != originalTries || originalTries != 1 ||
+				w.aiActors.workLedgerStats.ResumeQueued != originalQueued || w.aiActors.workLedgerStats.ResumeApplied != originalApplied {
+				t.Fatalf("first divergence: native bag return did not keep exactly the original unpaid dispatch in place at tick=%d", tick)
+			}
+			if !returnWitness {
+				if snap := w.aiActorSnapshot(e, e.char); snap.WorkLedger == nil || snap.WorkLedger.Resume != nil || snap.Intent != nil {
+					t.Fatal("first divergence: a new session would inherit unpaid bag-return authorization")
+				}
+				t.Logf("original unpaid dispatch kept in place at tick=%d, with unchanged intent and ledger deadlines", tick)
+				returnWitness = true
+			}
+		}
 		res := l.Resume
 		matched := res != nil && res.Key == resumeKey && res.Bid.Quest == quest && res.Bid.Script == program.ID
 		if timingBefore != "" && (justFunded || matched || w.aiActors.workLedgerStats.ResumeQueued != queuedBefore) {
@@ -337,6 +395,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 					t.Fatalf("first divergence: resume deadline at tick=%d offset=%s want=%s (relative to original until)", tick, res.Deadline.Sub(until), deadline.Sub(until))
 				}
 				releasedHead = res
+				originalDeadline, originalNextTry, originalIntentUntil = res.Deadline, res.NextTry, r.intent.Until
+				originalTries = res.Tries
+				originalQueued, originalApplied = w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.ResumeApplied
 			}
 		}
 		traceDispatch(tick, "after-ledger")
@@ -362,6 +423,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		} else if !advanced && originalRun != nil && originalRun.pc > 0 && e.floor == 500 && w.nativeActivityComplete(e, plan) {
 			if paid != 1 || w.residentQuestFeatherCount(e, feather) != 0 || w.aiActors.workLedgerStats.Resumed != resumedAtStart+1 {
 				t.Fatalf("first divergence: activity advanced without exactly one bound and consumed fare: paid=%d resumed=%d", paid, w.aiActors.workLedgerStats.Resumed-resumedAtStart)
+			}
+			if !returnWitness {
+				t.Fatal("advanced without observing the original unpaid bag return")
 			}
 			advanced = true
 			t.Logf("original script advanced pc=0→%d; reached floor=%d", originalRun.pc, e.floor)
