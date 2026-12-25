@@ -54,6 +54,809 @@ test("custom training binds goals by slot and asks separately for saved points",
   }
 });
 
+const earlyZone = { id: "fishing-training-zone-478", title: "渔村练级", native: true, goldBudget: 2000, earlyFieldRecoveryId: "offer-1" };
+
+function earlyRecoveryHarness(t, row = earlyZone, answer = () => true) {
+  const { assist } = harness();
+  catalogChecks(t, assist, row);
+  globalThis.document = { createElement: tag => ({ tag, style: {}, children: [], setAttribute(k, v) { this[k] = String(v); }, append(n) { this.children.push(n); } }) };
+  const sent = [], nodes = [];
+  Object.assign(assist, { show() {}, render() {}, setFirstPart() {}, manualRoute: { setAttribute() {} },
+    catalogDetails: { replaceChildren() { nodes.length = 0; }, append(n) { nodes.push(n); } } });
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assist.host.details = () => ({ status: { name: "甲", level: 10 }, pets: { pets: [] } });
+  Object.assign(assist.policy, { recovery: true, medicine: true, spirits: true, pauseEncounterHP: 0 });
+  assist.policyState = "applied"; // in the world, with the login settings confirmed on this link
+  assist.policyLink = null;
+  assist.renderCatalog = () => assist.describeCatalog();
+  assist.describeCatalog();
+  // refresh stands for the server's next AssistCatalog, with or without a new offer.
+  // It answers the settings sent before that catalog first, on one ordered link.
+  const applied = (ok = true, recoveryPolicyId = assist.policyId) => assist.reportPolicy({ recoveryPolicyId, applied: ok });
+  const refresh = (...rows) => { if (assist.policyState === "pending") applied(); assist.setCatalog(rows); };
+  let offer = 1;
+  return { assist, sent, refresh, applied, prompts: withConfirm(t, answer), noted: () => !assist.earlyRecovery.note.hidden,
+    ended() { assist.serverTask = null; row = { ...row, earlyFieldRecoveryId: "offer-" + ++offer }; refresh(row); return row; },
+    shown: () => nodes.some(n => n.className === "sa-early-recovery" && !n.hidden),
+    box: () => assist.earlyRecovery?.box, text: () => assist.earlyRecovery.root.children.map(n => n.textContent).join("") };
+}
+
+test("early field recovery is off by default and declining it still starts training", t => {
+  const h = earlyRecoveryHarness(t);
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+  assert.match(h.text(), /默认不勾.*85%.*指定气瓶.*更早用掉/s);
+  assert.match(h.text(), /不勾也能开练.*只对这次开练有效，不包含诊费授权/s);
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].action, "start");
+  assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+});
+
+test("early field recovery and clinic payment are separate choices", t => {
+  let clinic = true;
+  const h = earlyRecoveryHarness(t, earlyZone, () => clinic);
+  h.assist.startNative(earlyZone);
+  assert.deepEqual([h.sent[0].confirmGold, h.sent[0].earlyFieldRecovery], [true, undefined]);
+  const next = h.ended();
+  clinic = false;
+  h.box().checked = true;
+  h.assist.startNative(next);
+  assert.deepEqual([h.sent[1].confirmGold, h.sent[1].goldLimit, h.sent[1].earlyFieldRecovery], [false, 0, true]);
+  assert.equal(h.prompts.length, 2);
+  assert.ok(h.prompts.every(text => /医院治疗/.test(text) && !/提前/.test(text)));
+});
+
+test("one early recovery choice covers one start, not a restart, resume or repeat", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.startNative(earlyZone);
+  assert.deepEqual([h.sent[0].earlyFieldRecovery, h.sent[0].earlyFieldRecoveryId], [true, "offer-1"]);
+  assert.equal(h.box().checked, false);
+  h.assist.startNative(earlyZone);
+  assert.ok(!/early/i.test(Object.keys(h.sent[1])));
+  for (const state of ["running", "paused"]) {
+    h.assist.serverTask = { id: earlyZone.id, state };
+    h.refresh({ ...earlyZone }); // a refresh while a task runs offers nothing
+    assert.ok(!h.shown(), state);
+    h.box().checked = true; // a tick cannot change or outlive the running task
+    assert.equal(h.assist.takeEarlyRecovery(earlyZone), "");
+  }
+  h.ended();
+  h.assist.syncEarlyRecovery();
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+  h.box().checked = true;
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+  h.assist.resumeCheckpoint(0);
+  assert.deepEqual(h.sent.at(-1), { action: "resume_checkpoint" });
+});
+
+test("cancelling a start drops the early recovery choice while a bad goal keeps it", t => {
+  const row = { ...earlyZone, id: "fishing-training-140" };
+  const h = earlyRecoveryHarness(t, row);
+  let result = null;
+  h.assist.trainingForm.read = () => { if (result instanceof Error) throw result; return result; };
+  h.box().checked = true;
+  assert.equal(h.assist.startNative(row), null);
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.box().checked, false);
+  h.box().checked = true;
+  result = new Error("目标等级");
+  assert.throws(() => h.assist.startNative(row), /目标等级/);
+  assert.equal(h.box().checked, true);
+  result = { trainGoals: [20, 0, 0, 0, 0, 0] };
+  h.assist.startNative(row);
+  assert.equal(h.sent[0].earlyFieldRecovery, true);
+  assert.deepEqual(h.sent[0].trainGoals, [20, 0, 0, 0, 0, 0]);
+});
+
+test("early recovery survives a redraw but not another script, a closed panel or changed settings", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.describeCatalog();
+  assert.equal(h.box().checked, true);
+  Object.assign(h.assist, { toggle: { setAttribute() {} } });
+  h.assist.togglePanel(false);
+  assert.equal(h.box().checked, false);
+  for (const change of [{ fieldMPKey: "x" }, { keepMP: 5 }, { medicine: false }]) {
+    h.box().checked = true;
+    Object.assign(h.assist.policy, change);
+    assert.equal(h.assist.takeEarlyRecovery(earlyZone), "", JSON.stringify(change));
+  }
+  h.box().checked = true;
+  const other = { ...earlyZone, id: "fishing-training-zone-880" };
+  h.assist.catalog = [earlyZone, other];
+  h.assist.catalogID = h.assist.catalogSelect.value = other.id;
+  h.assist.describeCatalog();
+  assert.ok(!h.box().checked);
+  h.box().checked = true;
+  assert.equal(h.assist.takeEarlyRecovery(earlyZone), "");
+});
+
+test("closing and reopening the task window needs a new early recovery choice", t => {
+  const h = earlyRecoveryHarness(t);
+  const node = () => ({ setAttribute() {}, removeAttribute() {}, append() {}, showModal() { this.open = true; }, close() {}, remove() {} });
+  globalThis.document = { createElement: node };
+  Object.assign(h.assist, { entered: true, requested: true, settings: { open: false }, hud: node(), routeFields: node(), panelActions: node(),
+    startButton: node(), selectPage() {}, gameGuide: { panel: {} }, pages: new Map([["script", { pane: node() }]]) });
+  Object.assign(h.assist.panel, node());
+  h.assist.openTasks();
+  h.box().checked = true;
+  h.assist.closeTasks();
+  assert.equal(h.box().checked, false);
+  h.assist.openTasks();
+  h.assist.startNative(earlyZone);
+  assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+});
+
+test("an early recovery choice never follows a character switch", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.dropSelection ??= new Set();
+  h.assist.key = "sa-assist:甲";
+  h.assist.character("乙");
+  assert.equal(h.assist.earlyRecovery, null);
+  assert.equal(h.assist.takeEarlyRecovery(earlyZone), "");
+});
+
+test("reconnecting with the same character needs a new offer and a new choice", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.dropSelection ??= new Set();
+  h.assist.key = "sa.assist.甲";
+  h.assist.character(""); // leaveWorld clears the character first
+  h.assist.character("甲");
+  assert.equal(h.assist.earlyRecovery, null);
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 0); // the settings confirmed before do not count here
+  Object.assign(h.assist, { entered: true, requested: true });
+  h.assist.syncPolicy();
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 0);
+  h.applied();
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 1);
+  assert.ok(!/early/i.test(Object.keys(h.sent.at(-1))));
+});
+
+test("early recovery is not offered with recovery off, a pause line, no means or another script", t => {
+  for (const change of [{ recovery: false }, { pauseEncounterHP: 65 }, { medicine: false, spirits: false }]) {
+    const h = earlyRecoveryHarness(t);
+    h.box().checked = true;
+    Object.assign(h.assist.policy, change);
+    h.assist.describeCatalog();
+    assert.ok(!h.shown(), JSON.stringify(change));
+    h.box().checked = true; // a stale or scripted tick has no effect
+    h.assist.startNative(earlyZone);
+    assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+  }
+  const h = earlyRecoveryHarness(t, { id: "quest:haro-herb", title: "草药", native: true });
+  assert.ok(!h.shown());
+  assert.equal(h.box(), undefined);
+});
+
+test("a new catalog offer never inherits the tick given to the old one", t => {
+  const h = earlyRecoveryHarness(t);
+  const next = { ...earlyZone, earlyFieldRecoveryId: "offer-2" };
+  h.box().checked = true;
+  h.refresh(next);
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+  assert.ok(h.noted());
+  assert.equal(h.sent.length, 0);
+  // The player agrees again. Only the current offer goes out, once.
+  h.box().checked = true;
+  h.box().onchange();
+  assert.ok(!h.noted());
+  assert.equal(h.assist.takeEarlyRecovery(earlyZone), ""); // a held old row
+  h.box().checked = true;
+  h.assist.startNative(next);
+  assert.deepEqual(h.sent.map(c => c.earlyFieldRecoveryId), ["offer-2"]);
+  // An unticked refresh has nothing to report.
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-3" });
+  assert.ok(!h.noted());
+});
+
+test("a refused start neither resends its offer nor reuses it before the next catalog", t => {
+  const h = earlyRecoveryHarness(t);
+  h.assist.show = () => {};
+  h.box().checked = true;
+  h.assist.startNative(earlyZone);
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "failed", detail: "请刷新后重新选择" });
+  assert.equal(h.assist.serverTask, null);
+  assert.equal(h.sent.length, 1);
+  h.assist.describeCatalog();
+  assert.ok(!h.shown()); // same catalog, offer already used
+  h.box().checked = true;
+  h.assist.startNative(earlyZone);
+  assert.ok(!/early/i.test(Object.keys(h.sent[1])));
+  h.assist.serverTask = null;
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+});
+
+test("changing recovery settings fetches a new offer after the settings are sent", t => {
+  const h = earlyRecoveryHarness(t);
+  const calls = [];
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } } });
+  h.assist.host.configure = c => calls.push(["config", c.keepMP]);
+  h.assist.host.requestCatalog = seq => calls.push(["catalog", seq]);
+  h.assist.syncPolicy();
+  assert.equal(calls.filter(c => c[0] === "catalog").length, 0);
+  calls.length = 0;
+  h.box().checked = true;
+  h.assist.policy.keepMP = 5;
+  h.assist.syncPolicy();
+  assert.deepEqual(calls, [["config", 5], ["catalog", undefined]]);
+  assert.ok(!h.shown()); // the old offer is void
+  h.assist.syncPolicy();
+  assert.equal(calls.length, 2);
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+  assert.ok(h.shown() && h.noted());
+  assert.ok(!h.box().checked);
+  assert.equal(h.sent.length, 0);
+});
+
+// The server applied one round of settings, then the player turned medicine
+// off. calls records every message, so a silent resend or start would show.
+function policyChange(t) {
+  const h = earlyRecoveryHarness(t), calls = [], ids = [];
+  const node = () => ({ hidden: true, textContent: "" });
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } },
+    policyNotice: node(), policyNoticeText: node(), policyReapply: node(), message: node() });
+  h.assist.render = () => { h.assist.syncEarlyRecovery(); h.assist.renderPolicyNotice(); };
+  h.assist.host.configure = c => { calls.push(["config", c.medicine]); ids.push(c.recoveryPolicyId); };
+  h.assist.host.requestCatalog = () => calls.push(["catalog"]);
+  h.assist.syncPolicy();
+  h.refresh(h.assist.catalog[0]);
+  assert.ok(h.shown());
+  h.box().checked = true;
+  h.assist.policy.medicine = false;
+  h.assist.syncPolicy();
+  calls.length = 0;
+  return { ...h, calls, ids, row: () => h.assist.catalog[0], notice: () => h.assist.policyNotice.hidden ? "" : h.assist.policyNoticeText.textContent,
+    button: () => !h.assist.policyNotice.hidden && !h.assist.policyReapply.hidden,
+    idle() { for (let i = 0; i < 5; i++) { h.assist.syncPolicy(); h.assist.render(); h.assist.tick(performance.now()); } } };
+}
+const heldByPolicy = { id: earlyZone.id, title: earlyZone.title, pauseKind: "recovery_policy", detail: "恢复设置未应用" };
+
+test("each round of settings has its own number, and a new connection starts a new series", t => {
+  const h = policyChange(t);
+  assert.match(h.ids[0], /^[0-9a-f]{32}\.1$/);
+  assert.equal(h.ids[1], h.ids[0].replace(/1$/, "2"));
+  h.assist.host.connection = () => h; // another link
+  h.assist.policy.healHP = 77;
+  h.assist.syncPolicy();
+  assert.match(h.ids[2], /^[0-9a-f]{32}\.1$/);
+  assert.notEqual(h.ids[2], h.ids[0]);
+  h.assist.character("");
+  assert.deepEqual([h.assist.policyId, h.assist.policyState], ["", ""]);
+});
+
+test("the login catalog precedes the first settings, so the offer is fetched once they apply", t => {
+  const h = earlyRecoveryHarness(t), calls = [];
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } } });
+  h.assist.host.requestCatalog = () => calls.push("catalog");
+  h.assist.syncPolicy();
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: undefined }]);
+  assert.deepEqual(calls, []);
+  h.applied();
+  assert.deepEqual(calls, ["catalog"]);
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
+  for (let i = 0; i < 3; i++) h.assist.syncPolicy();
+  assert.ok(h.shown());
+  assert.equal(calls.length, 1);
+});
+
+test("only the answer to the latest settings confirms them", t => {
+  const h = policyChange(t);
+  h.applied(true, h.ids[0]); // late
+  h.assist.reportPolicy({ applied: true });
+  assert.equal(h.assist.policyState, "pending");
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]); // a catalog confirms nothing
+  assert.ok(!h.shown());
+  h.applied();
+  assert.ok(!h.shown()); // that offer came before these settings applied
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-3" }]);
+  assert.ok(h.shown() && !h.box().checked);
+  assert.equal(h.notice(), "");
+});
+
+// The panel holds training until the settings are confirmed. forced drops that
+// check on one panel only, to see what the command itself still carries and
+// how a refusal from the server is shown.
+const forced = h => { h.assist.blockedByPolicy = () => false; return h; };
+
+test("forced past the panel, a start before any answer names the settings it relies on and carries no early consent", t => {
+  const h = forced(policyChange(t));
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
+  h.box().checked = true;
+  h.assist.startNative(h.row());
+  assert.deepEqual([h.sent.length, h.sent[0].recoveryPolicyId, h.sent[0].earlyFieldRecovery], [1, h.ids[1], undefined]);
+  h.assist.reportTask({ ...heldByPolicy, state: "stopped" });
+  assert.equal(h.assist.serverTask, null);
+  assert.match(h.notice(), /没有在服务器生效，请求未执行.*重新应用设置/);
+});
+
+test("settings the server did not apply are named, not resent, and block both kinds of start", t => {
+  const h = policyChange(t);
+  h.applied(false);
+  assert.match(h.notice(), /没有在服务器生效/);
+  assert.ok(h.button() && !h.shown() && !h.box().checked);
+  h.idle();
+  for (const checked of [true, false]) {
+    h.box().checked = checked;
+    assert.equal(h.assist.startNative(h.row()), null);
+    assert.match(h.assist.message.textContent, /尚未执行.*重新应用设置/);
+  }
+  assert.deepEqual([h.calls, h.sent, h.prompts], [[], [], []]);
+});
+
+test("settings without any answer are named after a wait, not resent", t => {
+  const h = policyChange(t);
+  h.assist.tick(performance.now());
+  assert.equal(h.notice(), "");
+  h.assist.tick(performance.now() + 4000);
+  assert.match(h.notice(), /还没收到服务器确认/);
+  assert.ok(h.button());
+  h.idle();
+  assert.deepEqual([h.calls, h.sent], [[], []]);
+  h.applied(); // slow, but still the answer to these settings
+  assert.equal(h.notice(), "");
+});
+
+test("reapplying settings sends them once, starts nothing and needs a new tick", t => {
+  const h = policyChange(t);
+  h.applied(false);
+  h.assist.reapplyPolicy();
+  h.assist.reapplyPolicy(); // a double tap
+  h.idle();
+  assert.deepEqual(h.calls, [["config", false], ["catalog"]]);
+  assert.equal(h.ids.length, 3);
+  assert.equal(new Set(h.ids).size, 3); // the same settings still get a new number
+  assert.match(h.notice(), /正在等待服务器确认/);
+  h.applied();
+  assert.match(h.notice(), /已生效，没有自动执行任务.*重新勾选/);
+  assert.ok(!h.button() && !h.shown());
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-3" });
+  assert.ok(h.shown() && !h.box().checked);
+  assert.equal(h.sent.length, 0);
+  h.box().checked = true;
+  h.assist.startNative(h.row());
+  assert.deepEqual([h.sent.length, h.sent[0].earlyFieldRecoveryId, h.sent[0].recoveryPolicyId], [1, "offer-3", h.ids[2]]);
+  assert.equal(h.notice(), "");
+});
+
+test("a reapplied setting can be refused again without a loop", t => {
+  const h = policyChange(t);
+  h.applied(false);
+  h.assist.reapplyPolicy();
+  h.applied(false);
+  h.idle();
+  assert.equal(h.ids.length, 3);
+  assert.equal(h.assist.startNative(h.row()), null);
+  h.assist.reapplyPolicy();
+  assert.equal(h.ids.length, 4);
+  assert.equal(h.sent.length, 0);
+});
+
+test("a task held over unapplied settings continues only after reapplying and pressing continue", t => {
+  const h = policyChange(t);
+  h.applied();
+  h.assist.startNative(h.row());
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "running", detail: "" });
+  h.sent.length = 0;
+  h.assist.policy.spirits = false;
+  h.assist.syncPolicy(); // lost on the way
+  h.assist.reportTask({ ...heldByPolicy, state: "paused" });
+  assert.match(h.notice(), /任务已暂停/);
+  h.assist.toggleTaskPause();
+  assert.equal(h.sent.length, 0);
+  h.assist.reapplyPolicy();
+  h.applied();
+  h.assist.reportTask({ ...heldByPolicy, state: "paused" }); // the same hold, reported again
+  assert.match(h.notice(), /已生效.*再点「继续」/);
+  h.idle();
+  assert.equal(h.sent.length, 0);
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent, [{ action: "resume", recoveryPolicyId: h.ids.at(-1) }]);
+});
+
+test("a checkpoint the server did not continue is offered again, with no task left showing", t => {
+  for (const confirmed of [true, false])
+  for (const refusal of [{ pauseKind: "recovery_policy", detail: "设置未生效" }, { title: earlyZone.title, step: 2, detail: "请先恢复原骑宠" }]) {
+    const h = policyChange(t);
+    if (confirmed) h.applied(); else forced(h);
+    h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+    assert.ok(h.assist.resumeCheckpoint(0));
+    assert.equal(h.assist.serverTask.state, "running");
+    h.assist.reportTask({ id: earlyZone.id, state: "checkpoint", ...refusal });
+    assert.equal(h.assist.serverTask, null);
+    assert.deepEqual([h.assist.checkpointOffer.title, h.assist.checkpointOffer.step, h.assist.checkpointOffer.detail], [earlyZone.title, 2, refusal.detail]);
+  }
+});
+
+test("a checkpoint notice leaves a task that is really running alone", t => {
+  const h = policyChange(t);
+  h.applied();
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+  assert.ok(h.assist.resumeCheckpoint(0));
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "running", detail: "练级中" });
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+  assert.equal(h.assist.serverTask.detail, "练级中");
+});
+
+test("a fill and a checkpoint name the settings too, and wait while those are refused", t => {
+  const h = policyChange(t), offer = { id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 };
+  const gap = { ...heldByPolicy, pauseKind: "", state: "paused", detail: "缺药", gaps: [{ kind: "item", text: "药", buyable: true }], fillItems: [1], fillGold: 10, fillOrder: ["药"] };
+  h.assist.reportTask({ ...offer, pauseKind: "recovery_policy" });
+  assert.equal(h.assist.checkpointOffer.id, earlyZone.id);
+  assert.equal(h.assist.resumeCheckpoint(0), null);
+  h.assist.reportTask(gap);
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.deepEqual([h.sent, h.prompts], [[], []]);
+  h.assist.reapplyPolicy();
+  h.applied();
+  assert.ok(h.assist.fillPausedTask());
+  h.assist.serverTask = null;
+  assert.ok(h.assist.resumeCheckpoint(0));
+  assert.deepEqual(h.sent.map(c => [c.action, c.recoveryPolicyId]), [["fill", h.ids.at(-1)], ["resume_checkpoint", h.ids.at(-1)]]);
+});
+
+// The server checks the settings number for its training campaign only. These
+// pairs send the same four controls for a quest and for training, and never
+// look at the tick box or at the row selected in the catalog.
+const herbTask = { id: "quest:haro-herb", title: "塔姆塔姆的草药" };
+const herbGap = { gaps: [{ kind: "item", text: "药", buyable: true }], fillItems: [1], fillGold: 10, fillOrder: ["药"] };
+const plainZone = { ...earlyZone, earlyFieldRecoveryId: undefined }; // training without an offer
+const policyControls = {
+  start: (a, task) => a.startNative({ ...task, native: true }),
+  "start with a fill": (a, task) => a.startNative({ ...task, native: true, ...herbGap }, true),
+  "fill a pause": (a, task) => { a.reportTask({ ...task, ...herbGap, state: "paused", detail: "缺药" }); return a.fillPausedTask(); },
+  resume: (a, task) => { a.reportTask({ ...task, state: "paused", pauseKind: "user", detail: "已暂停" }); a.toggleTaskPause(); },
+  "resume a checkpoint": (a, task) => { a.reportTask({ ...task, state: "checkpoint", step: 7 }); return a.resumeCheckpoint(0); },
+};
+
+for (const [name, control] of Object.entries(policyControls)) {
+  test(`refused settings hold training but not a quest: ${name}`, t => {
+    // The other kind of script stays selected in the catalog each time.
+    for (const [task, selected, sent] of [[herbTask, plainZone, 1], [plainZone, { ...herbTask, native: true }, 0], [earlyZone, earlyZone, 0]]) {
+      const h = policyChange(t);
+      h.applied(false);
+      h.refresh(selected);
+      h.calls.length = 0;
+      control(h.assist, task);
+      assert.equal(h.sent.length, sent, task.id);
+      h.idle();
+      assert.equal(h.sent.length, sent, "nothing is sent later on its own");
+      assert.ok(!h.calls.some(([kind]) => kind === "config"));
+      if (sent) assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery") && h.sent[0].recoveryPolicyId === h.ids.at(-1));
+      else assert.match(h.assist.message.textContent, /尚未执行.*重新应用设置/);
+      if (sent) assert.equal(h.assist.policyState, "refused"); // a quest does not vouch for the settings
+    }
+    for (const task of [herbTask, plainZone]) { // the same controls once the settings apply
+      const h = policyChange(t);
+      h.applied();
+      control(h.assist, task);
+      assert.equal(h.sent.length, 1, task.id);
+    }
+  });
+}
+
+// Every way the latest settings can be short of confirmed on this connection.
+const unconfirmed = {
+  "no answer yet": () => {},
+  "no answer for a while": h => h.assist.tick(performance.now() + 4000),
+  "an answer to older settings": h => h.applied(true, h.ids[0]),
+  "an answer with no number": h => h.assist.reportPolicy({ applied: true }),
+  "an answer from another series": h => h.applied(true, "f".repeat(32) + ".2"),
+  "a newer catalog": h => h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-9" }]),
+  "a refusal": h => h.applied(false),
+  "a confirmation on another connection": h => { h.applied(); h.assist.host.connection = () => h; },
+  "nothing sent yet": h => { h.assist.policyId = h.assist.policyState = ""; },
+};
+const supplyRun = { id: "native-supply", title: "补给" }; // bought for training, held by the server
+// What a held control must leave as it was.
+const untouched = a => [a.checkpointOffer, a.serverTask, a.fillPending, a.resumedOffer, a.earlySpent];
+
+for (const [state, reach] of Object.entries(unconfirmed)) {
+  for (const [name, control] of Object.entries(policyControls)) {
+    test(`training waits for its settings, a quest does not: ${state}, ${name}`, t => {
+      for (const [task, sent] of [[plainZone, 0], [earlyZone, 0], [herbTask, 1]]) {
+        const h = policyChange(t);
+        let moves = 0, before;
+        h.assist.host.takeMovement = () => moves++;
+        reach(h);
+        h.calls.length = 0;
+        const report = h.assist.reportTask;
+        h.assist.reportTask = m => { report.call(h.assist, m); before = untouched(h.assist); };
+        before = untouched(h.assist);
+        control(h.assist, task);
+        assert.equal(h.sent.length, sent, task.id);
+        if (sent) continue;
+        untouched(h.assist).forEach((v, i) => assert.equal(v, before[i]));
+        assert.deepEqual([moves, h.prompts.length], [0, 0]);
+        assert.notEqual(h.assist.serverTask?.state, "running");
+        assert.match(h.assist.message.textContent, /^尚未执行/);
+        h.idle();
+        assert.ok(!h.calls.some(([kind]) => kind === "config"));
+        assert.equal(h.sent.length, 0);
+      }
+    });
+  }
+}
+
+for (const [name, control] of Object.entries(policyControls)) {
+  test(`a held control is not sent by the confirmation, only by pressing again: ${name}`, t => {
+    for (const refused of [false, true]) {
+      const h = policyChange(t);
+      if (refused) h.applied(false);
+      control(h.assist, plainZone);
+      if (refused) h.assist.reapplyPolicy();
+      h.idle();
+      control(h.assist, plainZone);
+      assert.match(h.assist.message.textContent, /正在等待服务器确认/);
+      h.applied();
+      h.idle();
+      assert.equal(h.sent.length, 0);
+      assert.match(h.assist.message.textContent, /已生效.*尚未执行.*再点一次/);
+      control(h.assist, plainZone);
+      assert.equal(h.sent.length, 1);
+      assert.equal(h.sent[0].recoveryPolicyId, h.ids.at(-1));
+      assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+      assert.equal(h.assist.message.textContent, "");
+      assert.equal(h.assist.resumeError || "", "");
+    }
+  });
+}
+
+test("a supply run the server held for its settings waits for the confirmation too", t => {
+  const held = { ...supplyRun, ...herbGap, pauseKind: "recovery_policy", detail: "设置未生效" };
+  const controls = {
+    resume: h => { h.assist.reportTask({ ...held, state: "paused" }); return () => h.assist.toggleTaskPause(); },
+    fill: h => { h.assist.reportTask({ ...held, state: "paused" }); return () => h.assist.fillPausedTask(); },
+    resume_checkpoint: h => { h.assist.reportTask({ ...held, state: "checkpoint", step: 3 }); return () => h.assist.resumeCheckpoint(0); },
+  };
+  for (const [action, hold] of Object.entries(controls)) {
+    for (const wait of [0, 4000]) {
+      const h = policyChange(t), press = hold(h), offer = h.assist.checkpointOffer;
+      press(); // refused
+      h.assist.reapplyPolicy();
+      h.assist.tick(performance.now() + wait);
+      press(); // no answer yet, or none for a while
+      h.applied(true, h.ids[0]);
+      press();
+      assert.deepEqual([h.sent, h.assist.checkpointOffer], [[], offer], action);
+      h.applied();
+      h.idle();
+      assert.equal(h.sent.length, 0, action);
+      press();
+      assert.deepEqual(h.sent.map(c => c.action), [action]);
+    }
+  }
+});
+
+test("pausing, stopping and dropping a checkpoint never wait for the settings", t => {
+  for (const reach of Object.values(unconfirmed)) {
+    const h = policyChange(t);
+    reach(h);
+    h.assist.reportTask({ ...plainZone, state: "checkpoint", step: 7 });
+    h.assist.discardCheckpoint();
+    h.assist.reportTask({ ...plainZone, state: "running", detail: "练级中" });
+    h.assist.toggleTaskPause();
+    assert.deepEqual(h.sent.map(c => c.action), ["discard_checkpoint", "pause"]);
+  }
+});
+
+test("the checkpoint bar says why continuing was held, and follows the answer", t => {
+  const h = policyChange(t);
+  h.assist.reportTask({ ...plainZone, state: "checkpoint", step: 7 });
+  assert.equal(h.assist.resumeCheckpoint(0), null);
+  assert.match(h.assist.resumeError, /正在等待服务器确认/);
+  h.assist.tick(performance.now() + 4000);
+  assert.match(h.assist.resumeError, /重新应用设置/);
+  h.applied();
+  assert.match(h.assist.resumeError, /已生效.*再点一次/);
+  assert.equal(h.sent.length, 0);
+});
+
+test("every training campaign is held, whichever name it runs under", t => {
+  for (const id of ["fishing-training-140", "fishing-training-pets-140", "fishing-training-trio-140",
+    "fishing-training-zone-478", "fishing-training-pets-zone-478", "fishing-training-trio-zone-478"]) {
+    for (const name of ["fill a pause", "resume", "resume a checkpoint"]) {
+      const h = policyChange(t);
+      h.applied(false);
+      policyControls[name](h.assist, { id, title: "练级" });
+      assert.equal(h.sent.length, 0, id + name);
+    }
+  }
+  // A supply run bought for training has its own id. The server's pause says it is held.
+  const h = policyChange(t), supply = { id: "native-supply", title: "补给", state: "paused", ...herbGap };
+  h.assist.reportTask({ ...supply, pauseKind: "recovery_policy", detail: "设置未生效" });
+  h.assist.toggleTaskPause();
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.equal(h.sent.length, 0);
+  h.assist.reapplyPolicy();
+  h.applied();
+  h.idle();
+  assert.equal(h.sent.length, 0);
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent.map(c => c.action), ["resume"]);
+});
+
+test("a quest keeps its own confirmations while the settings are refused", t => {
+  const herb = { ...herbTask, native: true, ticket: "塔姆塔姆村单人羽毛", goldBudget: 2000, materialIDs: [2425], materials: ["草药"] };
+  const h = policyChange(t);
+  h.applied(false);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  assert.equal(h.assist.startNative(herb), null);
+  assert.equal(h.assist.startNative({ ...herb, ...herbGap }, true), null);
+  h.assist.reportTask({ ...herbTask, ...herbGap, state: "paused", detail: "缺药" });
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.equal(prompts.length, 3);
+  assert.equal(h.sent.length, 0);
+  assert.throws(() => h.assist.startNative({ ...herb, reason: "等级不够" }), /等级不够/);
+  h.assist.serverTask = null;
+  accept = true;
+  h.assist.startNative(herb);
+  assert.ok(prompts.length > 4);
+  assert.deepEqual([h.sent.length, h.sent[0].confirmTicket, h.sent[0].confirmItems, h.sent[0].goldLimit], [1, true, [2425], 2000]);
+  // Continuing asks about the ticket again. Declining it does not use one.
+  h.assist.reportTask({ ...herbTask, state: "paused", pauseKind: "user", detail: "已暂停", ticket: "单人羽毛", routeHash: "r" });
+  accept = false;
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent[1], { action: "resume", recoveryPolicyId: h.ids.at(-1) });
+});
+
+// The panel is open on a training row that came without an offer, because the
+// settings did not allow one when the catalog was sent.
+function earlyRecoveryWithoutOffer(t, blocked, row = { ...earlyZone, earlyFieldRecoveryId: undefined }) {
+  const h = earlyRecoveryHarness(t, row), calls = [];
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } } });
+  h.assist.host.configure = c => calls.push(["config", c]);
+  h.assist.host.requestCatalog = seq => calls.push(["catalog", seq]);
+  Object.assign(h.assist.policy, blocked);
+  h.assist.syncPolicy();
+  h.refresh({ ...row });
+  h.assist.syncPolicy();
+  assert.ok(!h.shown());
+  calls.length = 0;
+  return { ...h, calls, kinds: () => calls.map(c => c[0]) };
+}
+
+const earlyRecoveryEnabled = [
+  ["field recovery turned on", { recovery: false }, { recovery: true }],
+  ["pause line cleared", { pauseEncounterHP: 65 }, { pauseEncounterHP: 0 }],
+  ["medicine allowed", { medicine: false, spirits: false }, { medicine: true }],
+  ["spirits allowed", { medicine: false, spirits: false }, { spirits: true }],
+  ["recovery line raised", { healHP: 0, petHP: 0 }, { healHP: 60 }],
+];
+for (const [name, before, after] of earlyRecoveryEnabled) {
+  test(`an open training row without an offer asks for one once: ${name}`, t => {
+    const h = earlyRecoveryWithoutOffer(t, before);
+    Object.assign(h.assist.policy, after);
+    h.assist.syncPolicy();
+    assert.deepEqual(h.kinds(), ["config", "catalog"]);
+    assert.equal(h.calls[1][1], undefined);
+    assert.ok(!h.shown());
+    h.assist.syncPolicy();
+    h.assist.describeCatalog();
+    assert.equal(h.calls.length, 2);
+    h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+    h.assist.syncPolicy();
+    assert.ok(h.shown());
+    assert.ok(!h.box().checked && !h.noted());
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.sent.length, 0);
+    h.box().checked = true;
+    h.assist.startNative(h.assist.catalog[0]);
+    assert.deepEqual(h.sent.map(c => [c.action, c.earlyFieldRecovery, c.earlyFieldRecoveryId]), [["start", true, "offer-2"]]);
+  });
+}
+
+test("a server that makes no offers is asked once and training still starts on the default terms", t => {
+  for (const [name, before, after] of earlyRecoveryEnabled) {
+    const h = earlyRecoveryWithoutOffer(t, before);
+    Object.assign(h.assist.policy, after);
+    h.assist.syncPolicy();
+    for (let i = 0; i < 3; i++) {
+      h.refresh({ ...earlyZone, earlyFieldRecoveryId: undefined });
+      h.assist.syncPolicy();
+      h.assist.describeCatalog();
+    }
+    assert.deepEqual(h.kinds(), ["config", "catalog"], name);
+    assert.ok(!h.shown());
+    assert.equal(h.sent.length, 0);
+    h.assist.startNative(h.assist.catalog[0]);
+    assert.equal(h.sent[0].action, "start");
+    assert.ok(!/early/i.test(Object.keys(h.sent[0])));
+  }
+});
+
+test("settings changed on another script still fetch an offer once training is selected", t => {
+  const quest = { id: "quest:haro-herb", title: "草药", native: true };
+  for (const offered of [undefined, "offer-1"]) {
+    const h = earlyRecoveryWithoutOffer(t, { recovery: false });
+    const training = { ...earlyZone, earlyFieldRecoveryId: offered };
+    h.refresh(quest, training);
+    const select = id => { h.assist.catalogID = h.assist.catalogSelect.value = id; h.assist.describeCatalog(); };
+    select(quest.id);
+    h.assist.policy.recovery = true;
+    h.assist.syncPolicy();
+    assert.deepEqual(h.kinds(), ["config"]); // nothing to offer on this row
+    select(training.id);
+    assert.deepEqual(h.kinds(), ["config", "catalog"]);
+    assert.ok(!h.shown());
+    select(quest.id);
+    select(training.id);
+    assert.equal(h.calls.length, 2);
+    h.refresh(quest, { ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+    assert.ok(h.shown() && !h.box().checked);
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.sent.length, 0);
+  }
+});
+
+test("early recovery asks for nothing when it cannot be offered", t => {
+  const on = { recovery: true }, off = { recovery: false };
+  const change = (h, policy) => { Object.assign(h.assist.policy, policy); h.assist.syncPolicy(); return h.kinds(); };
+  const blocked = { ...earlyZone, earlyFieldRecoveryId: undefined, reason: "请先单人" };
+  assert.deepEqual(change(earlyRecoveryWithoutOffer(t, off, blocked), on), ["config"]);
+  const hidden = earlyRecoveryWithoutOffer(t, off);
+  hidden.assist.panel.hidden = true; // opening the panel fetches the catalog
+  assert.deepEqual(change(hidden, on), ["config"]);
+  const running = earlyRecoveryWithoutOffer(t, off);
+  running.assist.serverTask = { id: earlyZone.id, state: "running" };
+  assert.deepEqual(change(running, on), ["config"]);
+  running.applied(); // the answer arrives while the task still runs
+  // The catalog sent when the task ends already follows the new settings.
+  running.assist.serverTask = null;
+  running.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+  assert.ok(running.shown());
+  assert.deepEqual(change(running, {}), ["config"]);
+  assert.deepEqual(change(earlyRecoveryWithoutOffer(t, off), { petSwap: true }), ["config"]);
+  // A second change makes the catalog already on its way out of date too.
+  const twice = earlyRecoveryWithoutOffer(t, off);
+  change(twice, on);
+  assert.deepEqual(change(twice, { keepMP: 5 }), ["config", "catalog", "config", "catalog"]);
+});
+
+test("starting one training script uses up the offers beside it", t => {
+  const h = earlyRecoveryHarness(t);
+  const other = { ...earlyZone, id: "fishing-training-zone-880", earlyFieldRecoveryId: "offer-b" };
+  h.refresh(earlyZone, other);
+  h.assist.startNative(earlyZone);
+  h.assist.serverTask = null;
+  h.assist.catalogID = h.assist.catalogSelect.value = other.id;
+  h.assist.describeCatalog();
+  assert.ok(!h.shown());
+});
+
+test("training without a usable offer still starts on the default terms", t => {
+  for (const change of [{ earlyFieldRecoveryId: undefined }, { earlyFieldRecoveryId: "" }, { earlyFieldRecoveryId: 7 }]) {
+    const row = { ...earlyZone, ...change };
+    const h = earlyRecoveryHarness(t, row);
+    assert.ok(!h.shown(), JSON.stringify(change));
+    h.box().checked = true;
+    h.assist.startNative(row);
+    assert.equal(h.sent[0].action, "start");
+    assert.ok(!/early/i.test(Object.keys(h.sent[0])));
+  }
+  // A blocked row or a fill order cannot carry the choice.
+  const blocked = earlyRecoveryHarness(t, { ...earlyZone, reason: "请先单人" });
+  assert.ok(!blocked.shown());
+  const row = { ...earlyZone, fillItems: [{ id: 1, count: 1 }], fillGold: 10 };
+  const fill = earlyRecoveryHarness(t, row);
+  assert.ok(!fill.shown());
+  fill.box().checked = true;
+  fill.assist.startNative(row, true);
+  assert.equal(fill.sent[0].action, "fill");
+  assert.ok(!/early/i.test(Object.keys(fill.sent[0])));
+});
+
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
   const actor = { slot: 0, name: "队长", hp: 45 };
   const enemy = { slot: 10, name: "野怪", hp: 65 };
