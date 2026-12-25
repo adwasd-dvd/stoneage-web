@@ -6993,6 +6993,19 @@ function stwDoubleClick(row) {
   row.ondblclick();
 }
 
+// Counts the document listeners a pending pair holds, as [pointerdown, pointercancel].
+function stwWatchedDocument(row) {
+  const held = {pointerdown:new Set(),pointercancel:new Set()};
+  row().ownerDocument = {
+    addEventListener(type,fn,capture) { assert.equal(capture,true); held[type].add(fn); },
+    removeEventListener(type,fn,capture) { assert.equal(capture,true); held[type].delete(fn); },
+  };
+  return {
+    watching:() => [held.pointerdown.size,held.pointercancel.size],
+    fire(type,target) { for (const fn of [...held[type]]) fn({type,target}); },
+  };
+}
+
 test("140/194: last bag slot, self exclusion and stale party or pet targets", t => {
   const {data,pet,sent,find} = stwProfileFixture(t,"装备道具");
   const row = find("[45] 药");
@@ -7057,25 +7070,69 @@ test("2721: a changed item, a menu, another control or a reopened window breaks 
   click(1);
   row().oncontextmenu({preventDefault(){}});
   finish();
-  const presses = new Set();
-  row().ownerDocument = {
-    addEventListener(type,fn,capture) { assert.deepEqual([type,capture],["pointerdown",true]); presses.add(fn); },
-    removeEventListener(type,fn,capture) { assert.deepEqual([type,capture],["pointerdown",true]); presses.delete(fn); },
-  };
-  const press = target => { for (const fn of [...presses]) fn({target}); };
+  const {watching,fire} = stwWatchedDocument(row);
+  const press = target => fire("pointerdown",target);
   click(1);
   press({closest:()=>({dataset:{stwSlot:"53"}})});
-  assert.equal(presses.size,1,"a press on the same row keeps watching");
+  assert.deepEqual(watching(),[1,1],"a press on the same row keeps watching");
+  click(2);
+  assert.deepEqual(watching(),[1,1],"one pair never holds a second watcher");
   press({closest:()=>null});
-  assert.equal(presses.size,0);
+  assert.deepEqual(watching(),[0,0]);
   finish();
-  press({closest:()=>null});
-  assert.equal(presses.size,0,"finished pairs leave no listener behind");
+  assert.deepEqual(watching(),[0,0],"a finished pair leaves nothing behind");
+  click(1);
+  row().oncontextmenu({preventDefault(){}});
+  assert.deepEqual(watching(),[0,0],"a menu releases the watcher");
   click(1);
   a.info.close();
+  assert.deepEqual(watching(),[0,0],"closing releases the watcher");
   stwFindNode(a.pages.get("secondary").section,"战斗统计").onclick();
   stwFindNode(a.info.body.parentNode,"装备道具").onclick();
   finish();
+  const again = stwWatchedDocument(row);
+  click(1);
+  assert.deepEqual(again.watching(),[1,1]);
+  stwFindNode(a.info.body.parentNode,"人物与宠物").onclick();
+  assert.deepEqual(again.watching(),[0,0],"leaving the page releases the watcher");
+});
+
+test("2721: an item that left its slot and came back is not the one first clicked", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  const click = detail => find("[45] 药").onclick({detail,pointerType:"touch"});
+  const other = {...item,name:"石",guard:"other"};
+  for (const between of [[],[other],[{...item,pile:2}]]) {
+    click(1);
+    data.inventory.items = between;
+    a.info.sync(data);
+    data.inventory.items = [item];
+    a.info.sync(data);
+    click(2);
+    find("[45] 药").ondblclick();
+    assert.deepEqual(sent,[]);
+  }
+  stwDoubleClick(find("[45] 药"));
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
+test("2721: a cancelled press on the same row breaks the pair, also after a redraw", t => {
+  const {a,data,find,sent} = stwProfileFixture(t,"装备道具");
+  const row = () => find("[45] 药");
+  const click = detail => row().onclick({detail,pointerType:"touch"});
+  click(1);
+  row().onpointercancel();
+  click(2);
+  row().ondblclick();
+  assert.deepEqual(sent,[]);
+  const {fire,watching} = stwWatchedDocument(row);
+  click(1);
+  data.status.level++;
+  a.info.sync(data);
+  fire("pointercancel",{});
+  assert.deepEqual(watching(),[0,0]);
+  click(2);
+  row().ondblclick();
+  assert.deepEqual(sent,[]);
 });
 
 test("2721: redrawing an unchanged item between two clicks keeps its double-click", t => {
@@ -7088,6 +7145,18 @@ test("2721: redrawing an unchanged item between two clicks keeps its double-clic
   assert.notEqual(after,before);
   after.onclick({detail:2,pointerType:"touch"});
   after.ondblclick();
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
+test("2721: another slot changing between two clicks keeps the double-click", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  find("[45] 药").onclick({detail:1,pointerType:"touch"});
+  for (const items of [[{...item,slot:9,name:"石"},item],[item]]) {
+    data.inventory.items = items;
+    a.info.sync(data);
+  }
+  find("[45] 药").onclick({detail:2,pointerType:"touch"});
+  find("[45] 药").ondblclick();
   assert.deepEqual(sent,[[53,0,"dose"]]);
 });
 

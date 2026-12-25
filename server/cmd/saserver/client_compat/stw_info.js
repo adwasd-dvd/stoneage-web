@@ -305,26 +305,34 @@ function stwCardTools(a, body, tab) {
       clearTimeout(timer);
       timer = setTimeout(() => { if (current() && body.contains(b)) open(); }, 500);
     };
-    b.onpointercancel = b.onpointerup = b.onpointerleave = () => clearTimeout(timer);
+    b.onpointerup = b.onpointerleave = () => clearTimeout(timer);
+    b.onpointercancel = () => { clearTimeout(timer); untap(); };
   }
   // Browsers pair clicks by time and distance, so two quick taps on
   // neighbouring 10px rows arrive as a dblclick on the second one. Only
   // consecutive clicks on one unchanged item count as its double-click.
-  let taps;
+  let taps, doc;
+  function untap() {
+    for (const type of ["pointerdown","pointercancel"]) doc?.removeEventListener(type,watch,true);
+    taps = doc = null;
+  }
+  // Disabled controls send no click but still advance the browser's count.
+  function watch(e) {
+    if (e.type === "pointercancel" ||
+        e.target.closest?.("[data-stw-slot]")?.dataset.stwSlot !== String(taps.slot)) untap();
+  }
   function tapped(b, e, slot, snapshot) {
     if (e?.detail === 0 && !e.pointerType) return;
-    const same = taps?.slot === slot && taps.snapshot === snapshot;
-    const last = taps = {slot,snapshot,count:same ? taps.count+1 : 1};
-    // Disabled controls send no click but still advance the browser's count.
-    const doc = b.ownerDocument;
-    const watch = next => {
-      if (taps === last) {
-        if (next.target.closest?.("[data-stw-slot]")?.dataset.stwSlot === String(slot)) return;
-        taps = null;
-      }
-      doc.removeEventListener("pointerdown",watch,true);
-    };
-    doc?.addEventListener("pointerdown",watch,true);
+    const count = taps?.slot === slot && taps.snapshot === snapshot ? taps.count+1 : 1;
+    untap();
+    taps = {slot,snapshot,count};
+    doc = b.ownerDocument;
+    for (const type of ["pointerdown","pointercancel"]) doc?.addEventListener(type,watch,true);
+  }
+  owner.untap = untap;
+  // An item that left and came back is no longer the one first clicked.
+  function recheck(bySlot) {
+    if (taps && JSON.stringify(bySlot.get(taps.slot)) !== taps.snapshot) untap();
   }
   function item(parent, it, status) {
     const slot = it.slot ?? 0, kind = itemActionKind({...it,slot},status);
@@ -343,7 +351,7 @@ function stwCardTools(a, body, tab) {
       });
     };
     const open = () => {
-      taps = null;
+      untap();
       clear(itemHint(it, it.name));
       if (kind === "useOn" && !it.necklaceId) {
         button(actions, "自己使用", () => send(valid, () => a.host.itemUse(slot,0,it.guard)));
@@ -385,7 +393,7 @@ function stwCardTools(a, body, tab) {
     b.onclick = e => { tapped(b,e,slot,snapshot); click(e); };
     b.ondblclick = () => {
       const paired = taps?.count > 1 && taps.slot === slot && taps.snapshot === snapshot;
-      taps = null;
+      untap();
       // #140 double-click targets self. Necklaces require a specific pet.
       if (paired && kind && !it.necklaceId && body.contains(b)) perform();
     };
@@ -471,7 +479,7 @@ function stwCardTools(a, body, tab) {
       });
     };
   }
-  return {item,pet,stats,clear};
+  return {item,pet,stats,clear,recheck};
 }
 
 // #169. Server PetExt.{init,real,grow} use attack, defence, agility, HP,
@@ -687,6 +695,7 @@ function stwProfile(body,tab,a) {
       tools.clear();
       list.replaceChildren();
       const bySlot = new Map(items.map(it=>[it.slot ?? 0,it]));
+      tools.recheck(bySlot);
       for (const [first,last,label] of [[0,8,"装备〔双击卸下，需留空格〕"],[9,10,"道具栏 1–2"],[11,23,"道具栏 3–15"],[24,38,"道具栏 16–30"],[39,53,"道具栏 31–45"]]) {
         const box = stwGroup(list,label);
         for (let slot=first;slot<=last;slot++) {
@@ -739,6 +748,7 @@ function stwInfoWindow(a,library,initial) {
   const tabs = element("nav","",win,{class:"sa-assist-tabs stw-info-tabs"});
   const body = element("div","",win,{class:"sa-assist-settings-body"});
   const detach = () => {
+    info.untap?.();
     if (win.dataset.tab === "战斗统计") {
       a.reportHistory = null;
       a.stwStatsView = null;
