@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -36,6 +37,8 @@ type trio2710Replay struct {
 	cl           *fakeClient
 	char         store.Character
 	pair         trainingPairCheckpoint
+	livePair     trainingPair // original pointers within this login; rebound only after exact persisted validation
+	firstFight   *fight
 	petFields    [2]map[string]json.RawMessage // test-only; report changed field names, never values
 	sawTransport bool
 }
@@ -102,9 +105,21 @@ func newTrio2710Replay(t *testing.T, g *data.Game) *trio2710Replay {
 func (r *trio2710Replay) startAt(t *testing.T, at data.Hometown, record, meat, clinic int) {
 	t.Helper()
 	w := r.w
-	c := newChar(t, r.db, "trio2710", at.Floor, at.X, at.Y)
-	c.Hometown, c.Elder, c.Gold = record, -1, trio2710Gold
-	c.Charm, c.Sprite, c.Vital, c.Str, c.Tgh, c.Dex = 100, 100080, 100, 100, 100, 80
+	account, err := r.db.CreateAccount(t.Context(), "trio2710", "pw", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The base sprite participates in riding eligibility and is not written
+	// by SaveProgress. Set it at character creation, not only on first Enter.
+	c, err := r.db.CreateCharacter(t.Context(), store.Character{
+		AccountID: account.ID, Name: "trio2710", Floor: at.Floor, X: at.X, Y: at.Y,
+		Level: 1, Hometown: record, Gold: trio2710Gold,
+		Charm: 100, Sprite: 100080, Vital: 100, Str: 100, Tgh: 100, Dex: 80,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Elder = -1 // preserve the original preset-record condition, without a totem registration
 	r.id, r.char, r.cl = int(c.ID), c, &fakeClient{}
 	w.Enter(c, r.cl)
 	w.Do(func() {
@@ -117,7 +132,7 @@ func (r *trio2710Replay) startAt(t *testing.T, at data.Hometown, record, meat, c
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		pair := drawTrainingPair(t, w, e)
 		if mark := pair.checkpoint(e.pets); mark != nil {
-			r.pair = *mark
+			r.pair, r.livePair = *mark, pair
 			r.petFields = trio2710PetFields(pair)
 		}
 		if def := w.game.Items[trio2710Meat]; meat != 0 {
@@ -148,14 +163,40 @@ func (r *trio2710Replay) startAt(t *testing.T, at data.Hometown, record, meat, c
 	}
 }
 
-func (r *trio2710Replay) boundTask(e *entity, clinic int) bool {
+func (r *trio2710Replay) trainingBinding(e *entity, clinic int) bool {
 	task := e.assistTask
-	if task == nil || task.state != "running" || task.start.ID != trioTrainingID || task.training == nil ||
-		task.training.budget != clinic || task.training.pair != r.w.selectedTrainingPair(e) {
+	return task != nil && task.state == "running" && task.start.ID == trioTrainingID && task.training != nil &&
+		task.training.budget == clinic && task.training.pair == r.w.selectedTrainingPair(e)
+}
+
+func (r *trio2710Replay) boundTask(e *entity, clinic int) bool {
+	if !r.trainingBinding(e, clinic) {
 		return false
 	}
-	pair := task.training.pair.checkpoint(e.pets)
+	pair := e.assistTask.training.pair.checkpoint(e.pets)
 	return pair != nil && *pair == r.pair
+}
+
+// The durable fingerprint stays exact until battle. petFighter makes an
+// empty magic record on the original active pet when the first room opens.
+// Check that exact transition on copies; never normalize pet state in World.
+func (r *trio2710Replay) firstEncounterPair(e *entity, pair trainingPair) bool {
+	if e.fight == nil || e.fight.room.turn != 0 || pair != r.livePair || e.pets == nil ||
+		e.pets.Ride != r.pair.Ride || e.pets.Battle != r.pair.Battle || e.fight.pet != r.pair.Battle {
+		return false
+	}
+	if mark := pair.checkpoint(e.pets); mark != nil && *mark == r.pair {
+		return true
+	}
+	if _, hadMagic := r.petFields[1]["mag"]; hadMagic || r.petFields[1] == nil ||
+		pair.battle.Mag == nil || *pair.battle.Mag != (battle.MagicSkill{}) {
+		return false
+	}
+	bag, active := *e.pets, *pair.battle
+	active.Mag = nil
+	bag.Pets[r.pair.Battle], pair.battle = &active, &active
+	mark := pair.checkpoint(&bag)
+	return mark != nil && *mark == r.pair
 }
 
 func trio2710PetFields(pair trainingPair) (fields [2]map[string]json.RawMessage) {
@@ -292,7 +333,8 @@ func (r *trio2710Replay) arriveOrPrompt(t *testing.T, clinic int, expectFight bo
 		stop := trainingTransportStops[0]
 		var lastBound string
 		for tick := range 450 {
-			if !r.boundTask(e, clinic) {
+			if !r.boundTask(e, clinic) && !(expectFight && lastBound != "" && r.trainingBinding(e, clinic) &&
+				r.firstEncounterPair(e, e.assistTask.training.pair)) {
 				r.cl.mu.Lock()
 				started, ok := find[*proto.BattleStart](r.cl.msgs)
 				r.cl.mu.Unlock()
@@ -323,8 +365,11 @@ func (r *trio2710Replay) arriveOrPrompt(t *testing.T, clinic int, expectFight bo
 				a := e.fight.room.practiceArea
 				started, ok := find[*proto.BattleStart](r.cl.take())
 				fought = expectFight && atStop && r.sawTransport && a != nil && a.Index == stop.encounter &&
-					e.trainingBattle(e.fight) == e.assistTask && ok && started.Wild && started.AssistTraining
-				if !fought {
+					e.trainingBattle(e.fight) == e.assistTask && ok && started.Wild && started.AssistTraining &&
+					r.firstEncounterPair(e, e.assistTask.training.pair)
+				if fought {
+					r.firstFight = e.fight
+				} else {
 					t.Errorf("unexpected fight at %d:%d,%d: practice area=%v, visited transport=%t, BattleStart=%t", e.floor, e.x, e.y, a, r.sawTransport, ok)
 				}
 				return
@@ -370,9 +415,14 @@ func (r *trio2710Replay) check(t *testing.T, phase string, floor, ticket int, wa
 	t.Helper()
 	r.w.Do(func() {
 		e := r.w.players[r.id]
-		pair := r.w.selectedTrainingPair(e).checkpoint(e.pets)
-		if got := r.assets(e, ticket); got != want || e.floor != floor || pair == nil || *pair != r.pair {
-			t.Errorf("%s: floor=%d (want %d) assets=%+v (want %+v), same formation=%t", phase, e.floor, floor, got, want, pair != nil && *pair == r.pair)
+		selected := r.w.selectedTrainingPair(e)
+		pair := selected.checkpoint(e.pets)
+		same := pair != nil && *pair == r.pair
+		if r.firstFight != nil && e.fight == r.firstFight {
+			same = r.firstEncounterPair(e, selected)
+		}
+		if got := r.assets(e, ticket); got != want || e.floor != floor || !same {
+			t.Errorf("%s: floor=%d (want %d) assets=%+v (want %+v), same formation=%t", phase, e.floor, floor, got, want, same)
 		}
 	})
 	if t.Failed() {
@@ -434,6 +484,9 @@ func (r *trio2710Replay) reenter(t *testing.T, clinic int, old *trioVillagePromp
 	saved, err := r.db.GetCharacter(t.Context(), r.char.AccountID, r.char.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if saved.Sprite != r.char.Sprite {
+		t.Fatalf("saved base sprite changed: got %d, want %d", saved.Sprite, r.char.Sprite)
 	}
 	if (data.Hometown{Floor: saved.Floor, X: saved.X, Y: saved.Y}) != at {
 		t.Fatalf("saved position differs from logout: %d:%d,%d vs %+v", saved.Floor, saved.X, saved.Y, at)
@@ -501,6 +554,11 @@ func (r *trio2710Replay) resumeSaved(t *testing.T, clinic int) {
 				offerBound, offerConfirmed, admission, r.bindingFaults(e, clinic), statuses)
 			return
 		}
+		if task.resumed != offered {
+			t.Error("continue bound a different checkpoint than the one offered")
+			return
+		}
+		r.livePair = task.training.pair // exact saved fingerprint and offer already verified
 		v := e.assistTask.training.village
 		if v.mode != trioVillageUndecided || v.prompt != nil || v.spent != 0 || v.residentAuthorised || v.residentCap != 0 || e.window != nil {
 			t.Error("continue reused old travel consent, confirmation or ledger")
