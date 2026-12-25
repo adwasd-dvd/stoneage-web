@@ -69,6 +69,28 @@ func (r *fieldRecovery) setEncounterThresholds(pauseBelow, resumeAt int) {
 	r.resumeAt = max(r.pauseBelow+1, min(100, resumeAt))
 }
 
+// A campaign's automatic recovery may extend an enabled role to the
+// explicit resume line, but must not enable a disabled role. Preserve
+// the old behavior for other callers, including resident policies.
+func encounterCareGoals(policy fieldRecovery, enabledRolesOnly bool) fieldRecovery {
+	if !enabledRolesOnly {
+		policy.healHP = max(policy.healHP, policy.resumeAt)
+		policy.petHP = max(policy.petHP, policy.resumeAt)
+		policy.rideHP = max(policy.rideHP, policy.resumeAt)
+		return policy
+	}
+	if policy.healHP > 0 {
+		policy.healHP = max(policy.healHP, policy.resumeAt)
+	}
+	if policy.petHP > 0 {
+		policy.petHP = max(policy.petHP, policy.resumeAt)
+	}
+	if policy.separateRideHP && policy.rideHP > 0 {
+		policy.rideHP = max(policy.rideHP, policy.resumeAt)
+	}
+	return policy
+}
+
 func (e *entity) fieldRecoveryPolicy() (fieldRecovery, *encounterRecoveryState) {
 	if actor := e.aiActor; actor != nil && actor.resident != nil {
 		if run := actor.resident.script; run != nil && run.recovery != nil {
