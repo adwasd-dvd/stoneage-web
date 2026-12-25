@@ -23,6 +23,7 @@ const (
 	continuityExpireBeforeRelease2178
 	continuityExpireDuringReturn2178
 	continuityRevokeDuringReturn2178
+	continuityClinicBoundary2178
 )
 
 func TestResidentFullBagFareContinuity2178(t *testing.T) {
@@ -43,6 +44,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 		{"expired_before_release", continuityExpireBeforeRelease2178},
 		{"expired_during_bag_return", continuityExpireDuringReturn2178},
 		{"revoked_during_bag_return", continuityRevokeDuringReturn2178},
+		{"clinic_ownership_and_invalidation", continuityClinicBoundary2178},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			game := *testWorldGame(t)
@@ -345,6 +347,10 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			timingBefore = continuityLedgerTiming2178(w, l, key, resumeKey, at, until)
 		}
 		traceDispatch(tick, "before-ledger")
+		if order == continuityClinicBoundary2178 && releasedHead != nil && r.sharedAssist != nil && r.sharedAssist.care == careClinic {
+			testHeroBagClinicBoundary2178(t, w, e, l, releasedHead, plan, now)
+			return
+		}
 		firstReturn := bagBeforeStep != "" && r.returning
 		if firstReturn {
 			var reasons []string
@@ -487,6 +493,80 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		packed, leftVillage, refilled, settlements, funded, release, paid, originalRun != nil, invalidated, e.floor, w.freeBagSlots(e), e.char.Gold, need, p.goal)
 }
 
+// Check the native visit at its real startup, before the first ledger tick.
+// Mutate one witness at a time, restore it, then cancel the actual dispatch.
+func testHeroBagClinicBoundary2178(t *testing.T, w *World, e *entity, l *residentWorkLedger, res *residentWorkResume, plan activities.Plan, now *time.Time) {
+	t.Helper()
+	r := e.aiActor.resident
+	run, task := r.sharedAssist, e.assistTask
+	trip := res.heroBagReturn
+	if trip == nil || trip.clinic == nil || trip.clinic.run != run || !w.residentReturnNeedsClinic(e) || !w.canKeepHeroBagFare(e, l, res) {
+		t.Fatal("native necessary clinic did not bind the original unpaid dispatch")
+	}
+	clinic := trip.clinic
+	assertDenied := func(why string, restore func()) {
+		t.Helper()
+		kept := w.canKeepHeroBagFare(e, l, res)
+		restore()
+		if kept || !w.canKeepHeroBagFare(e, l, res) {
+			t.Fatalf("clinic boundary %s: kept under invalid condition=%t, or valid binding lost after restoration", why, kept)
+		}
+	}
+	trip.clinic = nil
+	assertDenied("unattributed clinic", func() { trip.clinic = clinic })
+	other := *run
+	r.sharedAssist = &other
+	assertDenied("same script, different run", func() { r.sharedAssist = run })
+	otherTask := *task
+	e.assistTask = &otherTask
+	assertDenied("replacement executor", func() { e.assistTask = task })
+	e.moveEpoch++
+	assertDenied("new map arrival", func() { e.moveEpoch-- })
+	r.returning = false
+	assertDenied("original return ended", func() { r.returning = true })
+	r.nativeRouteID = "other"
+	assertDenied("competing route", func() { r.nativeRouteID = "" })
+	petSlot := -1
+	for i, pet := range e.pets.Pets {
+		if pet != nil {
+			petSlot = i
+			break
+		}
+	}
+	if petSlot < 0 {
+		t.Fatal("test cannot exercise patient substitution without a pet")
+	}
+	pet := e.pets.Pets[petSlot]
+	replacement := *pet
+	e.pets.Pets[petSlot] = &replacement
+	assertDenied("replacement patient", func() { e.pets.Pets[petSlot] = pet })
+	state, resume := task.state, task.resume
+	task.state, task.resume = "paused", assistResumeCondition{}
+	assertDenied("manual pause", func() { task.state, task.resume = state, resume })
+	e.assistTask = nil
+	assertDenied("lost or stopped visit", func() { e.assistTask = task })
+	clock := *now
+	*now = r.intent.Until
+	assertDenied("expiry", func() { *now = clock })
+	if snap := w.aiActorSnapshot(e, e.char); snap.WorkLedger == nil || snap.WorkLedger.Resume != nil || snap.Intent != nil {
+		t.Fatal("relogin snapshot retained the clinic's unpaid dispatch")
+	}
+	gold, fee := e.char.Gold, r.nativeRouteFees[heroEntryFareKey]
+	if w.stepResidentQuestTravel(e, plan) || e.char.Gold != gold || !r.nativeRouteFees[heroEntryFareKey].Equal(fee) || w.residentQuestFeatherCount(e, heroBagReturnFeather) != 0 {
+		t.Fatal("clinic opened a route or changed fare assets before handback")
+	}
+	w.observeResidentWorkLedger(e)
+	if l.Resume != res || l.current.Key != "" || len(l.Stack) != 0 || len(l.ResumeNext) != 0 {
+		t.Fatal("bound clinic changed the head, became competing work, or queued a dispatch")
+	}
+	r.intent = residentIntent{}
+	w.observeResidentWorkLedger(e)
+	if l.Resume != nil || len(l.Stack) != 0 || len(l.ResumeNext) != 0 || r.sharedAssist != run || e.assistTask != task ||
+		e.char.Gold != gold || !r.nativeRouteFees[heroEntryFareKey].Equal(fee) {
+		t.Fatal("revocation revived the fare or cancelled independent native care")
+	}
+}
+
 // Label the operands of the real keep predicate at the step/observer boundaries.
 // These snapshots are not calls from the inside of beginHeroBagReturn; only
 // the native supply milestone and the trip marker witness that entry/path.
@@ -514,7 +594,7 @@ func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, re
 	fail("current-work", l.current.Key != "" && l.current.Key != res.Key)
 	fail("health-or-bag", r.defeats != 0 || e.char.HP <= 0 || e.inv == nil)
 	fail("script-or-supply", r.script != nil || r.scriptCheckpoint != nil || r.afterSupply != nil || r.prepTrip != nil)
-	fail("assist-or-session", r.sharedAssist != nil || e.assistTask != nil || e.assistOffer != nil || e.aiActor.owner != nil || e.aiActor.retiring)
+	fail("assist-or-session", !heroBagClinicFits(e, trip) || e.assistOffer != nil || e.aiActor.owner != nil || e.aiActor.retiring)
 	fail("busy-or-transport", e.busy() || e.party != nil || e.bus != nil || e.window != nil)
 	fail("route", r.trainingRoute != nil || r.nativeRouteID != "" || r.circuit != &fishingCircuit)
 	commitment := w.residentTripCommitment(e)
@@ -534,7 +614,7 @@ func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, re
 	switch e.floor {
 	case fishingOutskirts:
 		fail("field-after-return", trip != nil && !r.returning)
-	case fishingVillage, fishingElderHouse, fishingCircuit.marketFloor, fishingCircuit.gearShopFloor, fishingCircuit.accessoryShopFloor:
+	case fishingVillage, fishingElderHouse, fishingCircuit.marketFloor, fishingCircuit.gearShopFloor, fishingCircuit.accessoryShopFloor, fishingClinic:
 	default:
 		fail("floor", true)
 	}
@@ -568,10 +648,14 @@ func continuityDispatchState2178(w *World, e *entity, l *residentWorkLedger, ori
 	}
 	bid, stats := residentSelectedBid(r.intent), &w.aiActors.workLedgerStats
 	selected := bid.fundedDispatch == original && bid.Goal == original.Bid.Goal && bid.Quest == original.Bid.Quest && bid.Script == original.Bid.Script
-	return fmt.Sprintf("head=%q original=%t next=%d entry=%q tries=%d retry-ready=%t deadline=+%s live=%t stale=%t applied/resumed/failed=%d/%d/%d misses=%+v intent=%s/%s/%s bound=%t intent-live=%t valid=%t blocked=%t run=%q assist=%t returning=%t busy=%t in-fight=%t cooldown=%t trials=%d gate-layover=%t floor=%d wallet=%d available=%d working=%d slots=%d held=%d ticket-paid=%t",
+	clinic := "none"
+	if trip := original.heroBagReturn; trip != nil && trip.clinic != nil {
+		clinic = [...]string{"approach", "inside", "treated", "exited"}[trip.clinic.phase]
+	}
+	return fmt.Sprintf("head=%q original=%t next=%d entry=%q tries=%d retry-ready=%t deadline=+%s live=%t stale=%t applied/resumed/failed=%d/%d/%d misses=%+v intent=%s/%s/%s bound=%t intent-live=%t valid=%t blocked=%t run=%q assist=%t clinic=%s returning=%t busy=%t in-fight=%t cooldown=%t trials=%d gate-layover=%t floor=%d wallet=%d available=%d working=%d slots=%d held=%d ticket-paid=%t",
 		head, l.Resume == original, len(l.ResumeNext), entry, original.Tries, !now.Before(original.NextTry), original.Deadline.Sub(at), now.Before(original.Deadline), w.staleFundedActivity(original, now),
 		stats.ResumeApplied, stats.Resumed, stats.ResumeFailed, stats.ResumeMisses, bid.Goal, bid.Quest, bid.Script, selected, now.Before(r.intent.Until), selected && w.validSupplyResume(e, original),
-		w.residentWorkBlocked(e, original.Bid), run, r.sharedAssist != nil || e.assistTask != nil, r.returning, e.busy(), e.fight != nil, now.Before(r.nextPetQuest), w.aiActors.activeScriptTrials, r.training.gateLayover,
+		w.residentWorkBlocked(e, original.Bid), run, r.sharedAssist != nil || e.assistTask != nil, clinic, r.returning, e.busy(), e.fight != nil, now.Before(r.nextPetQuest), w.aiActors.activeScriptTrials, r.training.gateLayover,
 		e.floor, e.char.Gold, w.residentDiscretionaryGold(e), w.residentTravelWorkingGold(e, plan)+heroStorageReserve(e, plan), w.freeBagSlots(e), w.residentQuestFeatherCount(e, "feather:1000"), original.ticketPaid), l.Resume != original
 }
 

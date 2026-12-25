@@ -1164,6 +1164,11 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l := w.ensureResidentWorkLedger(e)
 	stats := &w.aiActors.workLedgerStats
 	work := w.residentCurrentWork(e)
+	if res := r.unpaidHeroBagReturn(); res != nil && r.sharedAssist != nil && w.canKeepHeroBagFare(e, l, res) {
+		// This exact clinic run is a leg of the return, not a new work
+		// item that can replace the original dispatch on the next frame.
+		work = residentWorkItem{}
+	}
 	if l.questProof.run != nil && (r.script != l.questProof.run || r.returning || r.sharedAssist != nil) {
 		l.questProof = residentResumeProof{}
 	}

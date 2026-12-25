@@ -1044,7 +1044,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		goal = circuit.leaveVillage[side]
 		if w.residentClinicBeforeMarket(e) {
 			p.goal = "rest"
-			if w.startResidentClinicScript(e) {
+			if w.startResidentReturnClinic(e) {
 				return
 			}
 		}
@@ -1058,7 +1058,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		}
 		if r.returning {
 			goal = circuit.returnHome[side]
-			if !r.clinicVisited && w.residentReturnNeedsClinic(e) && w.startResidentClinicScript(e) {
+			if !r.clinicVisited && w.residentReturnNeedsClinic(e) && w.startResidentReturnClinic(e) {
 				return
 			}
 		} else if !r.resupplied {
@@ -1193,6 +1193,16 @@ func (w *World) stepResidentRuleAction(e *entity) {
 	}
 	p.goal = "explore"
 	markResidentActivity(e, activityExplore)
+	if res := r.unpaidHeroBagReturn(); res != nil && e.floor == fishingClinic && goal == circuit.leaveClinic[side] {
+		if clinic := res.heroBagReturn.clinic; clinic != nil && clinic.phase == heroBagClinicTreated && w.canKeepHeroBagFare(e, r.workLedger, res) {
+			w.walkAIResidentWithWarp(e, goal, func() {
+				if e.floor == fishingVillage && e.moveEpoch == clinic.epoch+2 {
+					clinic.phase, clinic.run = heroBagClinicExited, nil
+				}
+			})
+			return
+		}
+	}
 	w.walkAIResident(e, goal)
 }
 
