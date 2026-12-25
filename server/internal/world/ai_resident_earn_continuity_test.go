@@ -5,6 +5,9 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,6 +178,45 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var originalTries int
 	var originalQueued, originalApplied uint64
 	var lastDispatch string
+	var checkout continuityCheckoutClock2178
+	if order == continuityLive2178 {
+		clock := w.now
+		w.now = func() time.Time {
+			if checkout.active {
+				checkout.sample(r.nextPetQuest)
+			}
+			return clock()
+		}
+		defer func() { w.now = clock }()
+	}
+	checkoutSeen := make(map[string]bool)
+	traceCheckout := func(tick int, phase string, before time.Time, calls, lastClock string) {
+		step, ok := w.residentActivityStep(e, plan)
+		q, quoted := w.residentQuestTravelQuote(e, plan)
+		atCounter := false
+		if shop := q.offer.shop; shop != nil {
+			atCounter = residentCounter(shop).reached(e.x, e.y)
+		}
+		stamp := func(at time.Time) string {
+			if at.IsZero() {
+				return "unset"
+			}
+			return at.Sub(dispatchedAt).String()
+		}
+		review := ""
+		if a := r.activityReview; a != nil {
+			review = stamp(a.deadline.Add(-activityReviewWindow)) + ": " + a.label
+		}
+		state := fmt.Sprintf("from=%s until=%s cooldown=%t original=%t intent-until=%s intent-live=%t returning=%t action=%q probe-step=%t/%s→%d blocked=%q probe-quote=%t/%d at-counter=%t review=%q clock-sites=%s last-clock-before-first-change=%s",
+			stamp(before), stamp(r.nextPetQuest), now.Before(r.nextPetQuest), l.Resume == releasedHead, stamp(r.intent.Until), now.Before(r.intent.Until), r.returning, p.goal,
+			ok, step.Target.Action, step.Target.To, step.Blocked, quoted, q.cost, atCounter, review, calls, lastClock)
+		key := phase + state
+		if !checkoutSeen[key] {
+			checkoutSeen[key] = true
+			t.Logf("checkout trace tick=%d phase=%s remaining=%s floor=%d at=(%d,%d) destination=(%d,%d) %s",
+				tick, phase, max(time.Duration(0), r.nextPetQuest.Sub(*now)), e.floor, e.x, e.y, r.destination.x, r.destination.y, state)
+		}
+	}
 	var dispatchDone bool
 	traceDispatch := func(tick int, phase string) {
 		if releasedHead == nil || dispatchDone && phase != "budget" {
@@ -234,12 +276,26 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		beforeFee := r.nativeRouteFees[heroEntryFareKey]
 		ft := e.fight
 		hunt := ft != nil && ft.room.npc == nil && e.floor == fishingOutskirts && e.party == nil
+		// The real step is the only source of clock call sites. The read-only
+		// route/quote probes below never enter this window.
+		watchCheckout := order == continuityLive2178 && ft == nil && releasedHead != nil && l.Resume == releasedHead &&
+			releasedHead.heroBagReturn != nil && (releasedHead.heroBagReturn.returned || !r.returning ||
+			releasedHead.heroBagReturn.clinic != nil && releasedHead.heroBagReturn.clinic.phase == heroBagClinicExited)
+		cooldownBefore := r.nextPetQuest
+		if watchCheckout {
+			checkout = continuityCheckoutClock2178{active: true, until: cooldownBefore}
+		}
 		if ft != nil {
 			w.aiBattleCommands(e)
 			w.tryResolve(ft.room)
 		} else {
 			e.stepTokens = StepBurst
 			w.stepAIResident(e)
+			checkout.active = false
+			if watchCheckout {
+				checkout.noteChange(r.nextPetQuest)
+				traceCheckout(tick, "after-step", cooldownBefore, checkout.sites(), continuityClockSite2178(checkout.beforeChange))
+			}
 			if refillArea != nil && refillRoom == nil && e.fight != nil {
 				refillRoom = e.fight.room
 				game.Battle.Enemies = originalEnemies // spawning already rolled the drops
@@ -370,7 +426,11 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			t.Logf("bag-return tick=%d native-reasons=%v before-step=[%s] before-ledger=[%s]", tick, reasons, bagBeforeStep,
 				continuityBagReturnState2178(w, e, l, releasedHead, plan))
 		}
+		cooldownBeforeLedger := r.nextPetQuest
 		w.observeResidentWorkLedger(e)
+		if watchCheckout && (!r.nextPetQuest.Equal(cooldownBeforeLedger) || l.Resume != releasedHead) {
+			traceCheckout(tick, "after-ledger", cooldownBeforeLedger, "not-sampled", "not-sampled")
+		}
 		if firstReturn {
 			t.Logf("bag-return tick=%d after-ledger=[%s]", tick, continuityBagReturnState2178(w, e, l, releasedHead, plan))
 		}
@@ -629,6 +689,65 @@ func continuityBagReturnState2178(w *World, e *entity, l *residentWorkLedger, re
 	return fmt.Sprintf("head=%t quote=%t armed=%t keep=%t failing=%v commitment=%q work=%q floor=%d full=%t returning=%t was-returning=%t route(training=%t native=%q base=%t expedition=%d)",
 		l.Resume == res, fare != nil, trip != nil, w.canKeepHeroBagFare(e, l, res), fails, commitment, l.current.Key, e.floor, residentFullBag(e), r.returning, l.wasReturning,
 		r.trainingRoute != nil, r.nativeRouteID, r.circuit == &fishingCircuit, expedition)
+}
+
+// Observe actual calls to the existing fake clock, not calls made by fixture
+// probes. A site is positive evidence only: a branch can return before calling
+// the clock. The last clock site before a change is a lead, not a writer hook.
+type continuityCheckoutClock2178 struct {
+	active, changed     bool
+	until               time.Time
+	prior, beforeChange uintptr
+	seen                []uintptr
+}
+
+func (c *continuityCheckoutClock2178) noteChange(until time.Time) {
+	if !until.Equal(c.until) {
+		c.until = until
+		if !c.changed {
+			c.changed, c.beforeChange = true, c.prior
+		}
+	}
+}
+
+func (c *continuityCheckoutClock2178) sample(until time.Time) {
+	c.noteChange(until)
+	var pc [1]uintptr
+	if runtime.Callers(3, pc[:]) == 1 { // skip Callers, sample, and the fake clock closure
+		c.prior = pc[0]
+		if !slices.Contains(c.seen, pc[0]) {
+			c.seen = append(c.seen, pc[0])
+		}
+	}
+}
+
+func continuityClockSite2178(pc uintptr) string {
+	if pc == 0 {
+		return "not-sampled"
+	}
+	f, _ := runtime.CallersFrames([]uintptr{pc}).Next()
+	_, name, _ := strings.Cut(f.Function, ").")
+	if name == "" {
+		return "not-sampled"
+	}
+	return fmt.Sprintf("%s:%d", name, f.Line)
+}
+
+func (c *continuityCheckoutClock2178) sites() string {
+	var selected []string
+	for _, pc := range c.seen {
+		s := continuityClockSite2178(pc)
+		switch name, _, _ := strings.Cut(s, ":"); name {
+		case "stepResidentSelectedSkill", "runResidentScoredAction", "pursueResidentActivity", "stepResidentQuestTravel", "residentActivityBlocked", "executeResidentActivity", "shopBuyUnits":
+			if !slices.Contains(selected, s) {
+				selected = append(selected, s)
+			}
+		}
+	}
+	if len(selected) == 0 {
+		return "not-sampled"
+	}
+	return strings.Join(selected, ",")
 }
 
 // A queue entry, the selected funded bid and a running interpreter are
