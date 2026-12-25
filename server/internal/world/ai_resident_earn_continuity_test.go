@@ -1,0 +1,258 @@
+package world
+
+import (
+	"math/rand/v2"
+	"os"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+// This is a preflight interruption at PC 0 of the native island-entry script,
+// not rehabilitation of a serialized interpreter checkpoint. After the one
+// selected dispatch creates the shortfall, the test only ticks the same
+// resident, resolves its fights, and (in the control) advances the clock.
+func TestResidentFullBagFareContinuity2178(t *testing.T) {
+	// setup ordinarily skips missing data; this required replay must not
+	// turn that into a green run with both named cases absent.
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatal("required isolated game data unavailable; replay not run")
+	}
+	for _, tc := range []struct {
+		name   string
+		expire bool
+	}{{"live_order", false}, {"expired_before_release", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, game, tc.expire) })
+			if w.Panics() != 0 {
+				t.Fatal("world panicked; not a resident behavior result")
+			}
+		})
+	}
+}
+
+func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, expire bool) {
+	t.Helper()
+	const (
+		quest    = "hero-island-entry"
+		fare     = 7500
+		reward   = 4100 // accelerated fixture; one win cannot pay the original quote
+		feather  = "feather:1000"
+		meat     = 1234
+		firstBag = data.EquipSlots
+	)
+	w.now = func() time.Time { return time.Unix(saEra+3600, 0) }
+	w.rnd = rand.New(rand.NewPCG(151, 19))
+	e, now, _ := waitCapResident(t, w, false)
+	if err := w.EnableResidentWorkLedger("on"); err != nil {
+		t.Fatal(err)
+	}
+	w.Rules.BattleGold, w.Rules.DropRate = reward, 1
+	p, r := e.aiActor, e.aiActor.resident
+	program := &residentHeroIslandEntryScript
+	if len(program.Code) != 1 || len(program.Code[0]) != 2 || program.Code[0][0] != "activity" || program.Code[0][1] != quest {
+		t.Fatal("fixture requires the native island-entry activity at PC 0")
+	}
+	plan := activityPlanByID(t, quest)
+	w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+	w.aiActors.activityScripts = map[string]*activities.Script{quest: program}
+	e.char.Level, e.char.Gold, e.char.Trans = 102, 0, 0
+	e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 180, 180, 180, 100
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	e.setEventDone(4)
+	e.setEventNow(2)
+	r.nextGearSupply = now.Add(time.Hour)
+	r.training.gateRecheck = now.Add(45 * time.Second)
+	petSlot := e.pets.Battle
+	pet := w.petAt(e, petSlot)
+	if pet == nil {
+		t.Fatal("fixture needs a battle pet")
+	}
+	for pet.Level < e.char.Level {
+		pet.Level++
+		w.petLevelUp(pet)
+	}
+	pet.VariableAI, pet.HP = 10000, w.petMaxHP(pet)
+	for _, id := range []int{meat, 1612, 2414} {
+		if game.Items[id] == nil {
+			t.Fatalf("fixture data missing item %d", id)
+		}
+	}
+	e.inv = &inventory{}
+	for i := firstBag; i < firstBag+3; i++ {
+		e.inv[i] = w.newItem(game.Items[meat])
+	}
+	for i := firstBag + 3; i < data.ItemSlots; i++ {
+		id := 1612
+		if i == firstBag+3 {
+			id = 2414 // reusable shell required by this route
+		}
+		e.inv[i] = w.newItem(game.Items[id])
+		e.inv[i].QuestReward = true
+	}
+	protected := *e.inv
+	protectedValues := make(map[*Item]Item)
+	for _, item := range protected[firstBag+3:] {
+		protectedValues[item] = *item
+	}
+	checkProtected := func() bool {
+		found := 0
+		for _, item := range e.inv[firstBag:] {
+			if value, ok := protectedValues[item]; ok && *item == value {
+				found++
+			}
+		}
+		return found == len(protectedValues)
+	}
+	if e.floor != fishingVillage || w.freeBagSlots(e) != 0 || w.residentDiscretionaryGold(e) != 0 ||
+		w.countItem(e, meat) != 3 || w.residentQuestFeatherCount(e, feather) != 0 {
+		t.Fatal("fixture must start in fishing village with a full bag, plain rations, no feather and zero discretionary cash")
+	}
+	w.rnd = rand.New(rand.NewPCG(151, 19))
+	w.observeResidentWorkLedger(e)
+	bid := residentBid{Goal: "quest", Quest: quest, Script: program.ID}
+	r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+	e.stepTokens = StepBurst
+	w.runResidentScoredAction(e, bid)
+	l := r.workLedger
+	key, resumeKey := "script:"+program.ID, residentBidWorkKey(bid)
+	initial := l.block(key)
+	if initial == nil || initial.Reason != residentBlockGold || initial.earnQuest != quest || initial.earnStartUntil.IsZero() ||
+		r.earnGoal == nil || !initial.earnStartUntil.Equal(r.earnGoal.Until) || initial.NeedGold != r.earnGoal.Target || initial.NeedGold <= fare || !(reward < initial.NeedGold && initial.NeedGold <= 2*reward) ||
+		r.script != nil || r.sharedAssist != nil || e.char.Gold != 0 || w.freeBagSlots(e) != 0 {
+		t.Fatalf("first divergence: native preflight did not bind the unchanged paid step (PC 0): floor=%d gold=%d slots=%d block=%+v goal=%+v action=%q",
+			e.floor, e.char.Gold, w.freeBagSlots(e), initial, r.earnGoal, p.goal)
+	}
+	at, until, need, life, rebirth := initial.At, initial.earnStartUntil, initial.NeedGold, e.char.ID, e.char.Trans
+	pool := e.char.Pool
+	resumedAtStart := w.aiActors.workLedgerStats.Resumed
+	t.Logf("preflight at=%d key=%s pc=0 floor=%d gold=%d slots=0 target=%d", at.Unix(), key, e.floor, e.char.Gold, need)
+
+	var packed, leftVillage, refilled, release, funded, invalidated, advanced bool
+	var originalRun *residentScriptRun
+	var extraTicks, settlements, paid int
+	for tick := 1; tick <= 1200; tick++ {
+		*now = now.Add(time.Second)
+		before, beforeSlots := e.char.Gold, w.freeBagSlots(e)
+		beforeFee := r.nativeRouteFees[heroEntryFareKey]
+		ft := e.fight
+		hunt := ft != nil && ft.room.npc == nil && e.floor == fishingOutskirts && e.party == nil
+		if ft != nil {
+			w.aiBattleCommands(e)
+			w.tryResolve(ft.room)
+		} else {
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+		}
+		after, slots := e.char.Gold, w.freeBagSlots(e)
+		if p.entity != e || e.aiActor != p || r.workLedger != l || e.char.ID != life || e.char.Trans != rebirth || l.Life != life {
+			t.Fatal("first divergence: resident or ledger identity changed")
+		}
+		if !checkProtected() || e.char.Pool != pool {
+			t.Fatalf("first divergence: protected stock or bank balance changed at tick %d", tick)
+		}
+		if !packed && slots != 0 {
+			b := r.packedForage
+			saved := parseInventory(e.char.Items)
+			if slots != 2 || b == nil || b.key != key || !b.at.Equal(at) || b.need != need || after != 0 ||
+				e.floor != fishingVillage || w.countItem(e, meat) != 3 || saved[firstBag] == nil || saved[firstBag].count() != 3 || e.pets.Battle != petSlot {
+				t.Fatalf("first divergence: first bag change was not a free, bound 0→2 merge: tick=%d floor=%d slots=%d gold=%d action=%q", tick, e.floor, slots, after, p.goal)
+			}
+			packed = true
+			t.Logf("packed tick=%d slots=%d gold=%d", tick, slots, after)
+		}
+		if e.floor != fishingVillage && !leftVillage {
+			if !packed || e.floor != fishingOutskirts {
+				t.Fatalf("first divergence: left without the original forage handoff: tick=%d floor=%d action=%q", tick, e.floor, p.goal)
+			}
+			leftVillage = true
+			t.Logf("native departure tick=%d floor=%d", tick, e.floor)
+		}
+		if packed && leftVillage && !funded && !refilled && ft != nil && e.fight == nil && beforeSlots > 0 && slots == 0 {
+			refilled = true
+			t.Logf("native drops filled the bag again at tick=%d gold=%d", tick, after)
+		}
+		if hunt && e.fight == nil && after > before && !funded {
+			settlements++
+			t.Logf("hunt settlement %d tick=%d net=%+d wallet=%d/%d slots=%d", settlements, tick, after-before, after, need, slots)
+		}
+		if !funded {
+			b := l.block(key)
+			if b == nil || !b.At.Equal(at) || b.NeedGold != need || b.earnQuest != quest || !b.earnStartUntil.Equal(until) {
+				t.Fatalf("first divergence: original gap lost/replaced before funding: tick=%d gold=%d/%d slots=%d action=%q", tick, after, need, slots, p.goal)
+			}
+		}
+		if !funded && after >= need {
+			if !packed || !leftVillage || !refilled || settlements < 2 || !now.Before(until) {
+				t.Fatalf("first divergence: threshold reached without the complete earning sequence: tick=%d settles=%d packed=%t left=%t refilled=%t gold=%d/%d slots=%d", tick, settlements, packed, leftVillage, refilled, after, need, slots)
+			}
+			funded = true
+			if expire {
+				// Same earned cash and inventory as the live case. Expire only
+				// the original authorization, before the observer can release it.
+				*now = until.Add(time.Second)
+				invalidated = true
+				t.Logf("expired original authorization before release at tick=%d wallet=%d", tick, after)
+			}
+		}
+		if after < before {
+			if !funded || !release || invalidated || before-after != fare || paid != 0 || !r.nativeRouteFees[heroEntryFareKey].After(beforeFee) {
+				t.Fatalf("first divergence: unexpected debit: tick=%d delta=%d funded=%t originalRelease=%t expired=%t paid=%d action=%q", tick, after-before, funded, release, invalidated, paid, p.goal)
+			}
+			paid++
+			t.Logf("one native fare debit tick=%d net=%d wallet=%d", tick, after-before, after)
+		}
+		w.observeResidentWorkLedger(e)
+		if res := l.Resume; res != nil && res.Key == resumeKey && res.Bid.Quest == quest && res.Bid.Script == program.ID {
+			if !funded || invalidated || res.Away != int(res.Since.Sub(at).Seconds()) || res.Deadline.After(until) {
+				t.Fatalf("first divergence: stale/unbound resume at tick=%d: %+v", tick, res)
+			}
+			release = true
+		}
+		if run := r.script; run != nil && run.entryID == program.ID {
+			if invalidated || !funded || !release || run.script != program || originalRun != nil && run != originalRun {
+				t.Fatalf("first divergence: original script re-created or started without its funded handoff at tick %d", tick)
+			}
+			if originalRun == nil && run.pc != 0 {
+				t.Fatalf("first divergence: original activity was not observed at PC 0: tick=%d pc=%d", tick, run.pc)
+			}
+			originalRun = run
+		}
+		if invalidated {
+			if paid != 0 || originalRun != nil || e.floor == 500 || !r.nativeRouteFees[heroEntryFareKey].IsZero() ||
+				w.residentQuestFeatherCount(e, feather) != 0 || w.aiActors.workLedgerStats.Resumed != resumedAtStart {
+				t.Fatalf("first divergence: expired order had an effect at tick=%d floor=%d gold=%d", tick, e.floor, after)
+			}
+			extraTicks++
+			if extraTicks == 120 {
+				return
+			}
+		} else if !advanced && originalRun != nil && originalRun.pc > 0 && e.floor == 500 && w.nativeActivityComplete(e, plan) {
+			if paid != 1 || w.residentQuestFeatherCount(e, feather) != 0 || w.aiActors.workLedgerStats.Resumed != resumedAtStart+1 {
+				t.Fatalf("first divergence: activity advanced without exactly one bound and consumed fare: paid=%d resumed=%d", paid, w.aiActors.workLedgerStats.Resumed-resumedAtStart)
+			}
+			advanced = true
+			t.Logf("original script advanced pc=0→%d; reached floor=%d", originalRun.pc, e.floor)
+		}
+		if advanced {
+			// Let the native scheduler try again; any repeat debit fails above.
+			extraTicks++
+			if extraTicks == 31 {
+				t.Log("30 further ticks without duplicate payment")
+				return
+			}
+		}
+		if tick == 150 && !leftVillage {
+			t.Fatalf("first divergence: no autonomous departure within 150 ticks: packed=%t floor=%d slots=%d wallet=%d/%d action=%q", packed, e.floor, slots, after, need, p.goal)
+		}
+	}
+	t.Fatalf("first incomplete phase at tick budget: packed=%t left=%t refilled=%t settles=%d funded=%t released=%t paid=%d run=%t expired=%t floor=%d slots=%d wallet=%d/%d action=%q",
+		packed, leftVillage, refilled, settlements, funded, release, paid, originalRun != nil, invalidated, e.floor, w.freeBagSlots(e), e.char.Gold, need, p.goal)
+}
