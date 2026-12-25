@@ -436,6 +436,7 @@ type AssistConfig struct {
 	FieldSpiritKey    string `json:"fieldSpiritKey,omitempty"`
 	StwField          bool   `json:"stwField,omitempty"`
 	StwMP             int    `json:"stwMP,omitempty"`
+	RecoveryPolicyID  string `json:"recoveryPolicyId,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
@@ -492,6 +493,7 @@ type AssistTaskControl struct {
 	TrainSaved           int    `json:"trainSaved,omitempty"`
 	EarlyFieldRecovery   bool   `json:"earlyFieldRecovery,omitempty"`
 	EarlyFieldRecoveryID string `json:"earlyFieldRecoveryId,omitempty"`
+	RecoveryPolicyID     string `json:"recoveryPolicyId,omitempty"`
 }
 
 func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
@@ -915,6 +917,14 @@ type Logout struct {
 }
 
 func (*Logout) MsgType() string { return "Logout" }
+
+type AssistConfigApplied struct {
+	RecoveryPolicyID string `json:"recoveryPolicyId,omitempty"`
+	Applied          bool   `json:"applied,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+func (*AssistConfigApplied) MsgType() string { return "AssistConfigApplied" }
 
 type AssistPlanResult struct {
 	Parts    []string     `json:"parts,omitempty"`

@@ -88,6 +88,7 @@ type playerAssistTask struct {
 	gapLineup               *trainingPair         // lineup when the original step reported a shortage
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
+	recoveryPolicyHold      bool                    // no automatic restart after losing a recovery edit
 	after                   *gapFollowUp            // a fill order: what continues when it ends
 	start                   proto.AssistTaskControl // the start request, kept for a checkpoint (#659)
 	resumed                 *scriptCheckpoint       // the checkpoint this task continues
@@ -298,9 +299,13 @@ func (task *playerAssistTask) identity() (id, title string) {
 }
 
 func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
+	w.AssistTaskControlFrom(charID, nil, command)
+}
+
+func (w *World) AssistTaskControlFrom(charID int, client Client, command proto.AssistTaskControl) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.aiActor != nil {
+		if e == nil || e.aiActor != nil || client != nil && e.client != client {
 			return
 		}
 		task := e.assistTask
@@ -308,6 +313,9 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		// Never copy either into task.start, a checkpoint, or another action.
 		early, earlyID := command.EarlyFieldRecovery, command.EarlyFieldRecoveryID
 		command.EarlyFieldRecovery, command.EarlyFieldRecoveryID = false, ""
+		policyID := command.RecoveryPolicyID
+		command.RecoveryPolicyID = "" // never persist connection generations
+		policyOK := e.assist.recoveryPolicy.permits(policyID)
 		switch command.Action {
 		case "guard", "guard-cancel":
 			w.controlBridge(e, task, command)
@@ -315,6 +323,10 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			validEarly := e.assist.trainingEarlyOffers.take(w.now(), command.ID, earlyID)
 			if task != nil {
 				task.sendStatus(e, task.state, task.detail, true)
+				return
+			}
+			if (early || w.recoveryPolicyScript(command.ID)) && !policyOK {
+				w.rejectRecoveryPolicyControl(e, policyID, command.ID, "stopped")
 				return
 			}
 			if early && (!validEarly || !w.canOfferTrainingEarly(e, command.ID)) {
@@ -351,6 +363,14 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		case "sig-flag-start", "sig-flag-stop":
 			w.controlSigHunt(e, task, command.Action == "sig-flag-start")
 		case "fill":
+			if task == nil && w.recoveryPolicyScript(command.ID) && !policyOK {
+				w.rejectRecoveryPolicyControl(e, policyID, command.ID, "stopped")
+				return
+			}
+			if task != nil && task.state == "paused" && w.recoveryPolicyTask(task) && (!policyOK || task.recoveryPolicyHold) {
+				w.rejectRecoveryPolicyControl(e, policyID, task.start.ID, "paused")
+				return
+			}
 			// Buy what is missing through the resupply script, then start
 			// the entry, or continue the task paused on the gap.
 			switch {
@@ -365,6 +385,10 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
 		case "resume":
 			if task != nil && task.state == "paused" {
+				if w.recoveryPolicyTask(task) && !policyOK {
+					w.rejectRecoveryPolicyControl(e, policyID, task.start.ID, "paused")
+					return
+				}
 				e.cancelBridgeOffer()
 				if task.mm != nil {
 					// A normal resume never answers or carries consent.
@@ -394,12 +418,18 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				if !task.heroCampaign && (task.plan.ID == heroFireStonePlan || task.plan.ID == heroFourStonesPlan) && command.ConfirmGold {
 					task.goldRemaining = max(0, min(command.GoldLimit, w.playerAssistQuestGoldQuote(e, task.plan), e.char.Gold))
 				}
+				task.recoveryPolicyHold = false
 				w.resumePlayerAssistTask(e, task, "从当前地图和任务进度继续")
 			}
 		case "stop":
 			e.assist.trainingEarlyOffers = trainingEarlyOffers{}
 			w.cancelAssistTask(e, task)
 		case "resume_checkpoint":
+			if cp := e.assistOffer; cp != nil && cp.Assist != nil && !cp.Assist.Route &&
+				(w.recoveryPolicyScript(cp.Program) || w.recoveryPolicyScript(cp.Assist.Command.ID)) && !policyOK {
+				w.rejectRecoveryPolicyControl(e, policyID, cp.Program, "checkpoint")
+				return
+			}
 			w.resumeAssistCheckpoint(e)
 		case "discard_checkpoint":
 			w.discardAssistCheckpoint(e)
@@ -1273,6 +1303,9 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
+	if task.recoveryPolicyHold {
+		return
+	}
 	if task.radishPicked && task.reason == assistReasonUser {
 		if gap := radishResumeGap(e); gap != "" {
 			task.sendStatus(e, "paused", gap, true)
@@ -1414,6 +1447,9 @@ func residentPacesTask(e *entity, task *playerAssistTask) bool {
 
 // advanceAssistTask is one executor tick for one character.
 func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.recoveryPolicyHold {
+		return
+	}
 	if task.state == "paused" && task.bridge != nil {
 		w.tickBridgeOffer(e, task)
 		return

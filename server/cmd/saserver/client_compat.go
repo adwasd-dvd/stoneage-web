@@ -112,6 +112,7 @@ function saProgress(now) {
     },`,
 		`    else if (hov && hov.kind === "player") ui.bottomLine`, `    else if (hov?.transport) ui.bottomLine = hov.name + " · 停站时可点击上车，乘客喊 go 可发车。";
     else if (hov && hov.kind === "player") ui.bottomLine`)
+	main = patchWindowClose(main)
 	panel := patchClientScript(client, "dist/fieldpanel.js",
 		`    ui.image(CG.LEFT, 148 + 17, 27);
     rects.push([0, 0, 328, 54]);`, `    const leftPanelWidth = 204, endCapWidth = 12;
