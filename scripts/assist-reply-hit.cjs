@@ -106,23 +106,25 @@ async function checkPage(page, touch, noise, size, failed) {
   const up = () => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up();
   const show = state => page.evaluate(m => { assist.reportTask({ id: "fishing-training-trio-140",
     title: "人物与双宠同练 1–140", step: 9, ...m }); sent.length = 0; }, reports[state]);
-  const spot = (id, part) => page.evaluate(([id, part]) => {
+  // Near the lower edge of a low button a finger can be given to its neighbour.
+  const spot = (id, part, down) => page.evaluate(([id, part, down]) => {
     const button = document.querySelector(`[data-stw="186-${id}"]`), r = button.getBoundingClientRect();
-    const x = r.x + r.width * part, y = r.y + r.height / 2;
+    const x = r.x + r.width * part, y = r.y + r.height * down;
     return document.elementFromPoint(x, y) === button ? { x, y } : null;
-  }, [id, part]);
-  for (const [from, to] of pageMoves) for (const how of ["after", "held"]) for (const id of [1044, 1047]) for (const part of [.15, .5, .85]) {
+  }, [id, part, down]);
+  for (const [from, to] of pageMoves) for (const how of ["after", "held"]) for (const id of [1044, 1047])
+    for (const part of [.15, .5, .85]) for (const depth of [.15, .5, .85]) {
     noise.length = 0;
     if (stale) await open(page, tasks[2], "script");
     stale = false;
     await show(from);
-    const at = await spot(id, part);
+    const at = await spot(id, part, depth);
     if (at && how === "held") await down(at);
     await show(to);
     if (at && how === "after") await down(at);
     if (at) await up();
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0))));
-    const now = await spot(id, part);
+    const now = await spot(id, part, depth);
     const got = await page.evaluate(() => [sent.join(), assist.bookmarks.length, assist.page, assist.panel.hidden,
       !!document.querySelector(".sa-assist-settings[open]")].join());
     const does = state => state === "running" ? "pause" : "resume";
@@ -131,7 +133,7 @@ async function checkPage(page, touch, noise, size, failed) {
     const slid = at && now && Math.hypot(now.x - at.x, now.y - at.y) > .6;
     if (!at || !now || slid || got !== want || noise.length) {
       stale = true;
-      failed.push([size, touch ? "touch" : "mouse", "same page", from + "→" + to, how, id, part,
+      failed.push([size, touch ? "touch" : "mouse", "same page", from + "→" + to, how, id, part, depth,
         at ? at.x.toFixed(1) + "," + at.y.toFixed(1) : "out of reach", now ? "now " + now.y.toFixed(1) : "covered", got, ...noise].join(" "));
     }
   }
@@ -356,14 +358,52 @@ async function checkKeys(page, touch, noise, size, failed) {
   return count;
 }
 
+// A mouse and a key down on one button together: the first to act sends the one
+// command, and letting go of the other sends nothing. What each step
+// sends is counted on its own.
+async function checkMixed(page, touch, noise, size, failed) {
+  let count = 0;
+  const show = state => page.evaluate(m => { assist.reportTask({ id: "fishing-training-trio-140",
+    title: "人物与双宠同练 1–140", step: 9, ...m }); }, reports[state]);
+  const sent = () => page.evaluate(() => sent.splice(0).join());
+  const does = { running: "pause", paused: "resume" };
+  for (const [tab, target] of [["script", "[data-stw='186-1044']"], ["bar", "pauseButton"], ["map", "panelPause"]])
+    for (const [from, to] of [["running", "paused"], ["paused", "running"]]) for (const key of ["Space", "Enter"])
+      for (const first of ["mouse", "key"]) for (const back of [false, true]) {
+        noise.length = 0;
+        await open(page, tasks[2], tab);
+        await show(from);
+        await sent();
+        const at = await page.evaluate(target => { const b = assist[target] ?? document.querySelector(target);
+          b.focus(); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, target);
+        await page.mouse.move(at.x, at.y);
+        const got = [], want = [first === "key" && key === "Enter" ? does[from] : "", does[to], "", does[back ? from : to]];
+        await (first === "mouse" ? page.mouse.down() : page.keyboard.down(key));
+        got.push(await sent());
+        await show(to);
+        await (first === "mouse" ? page.keyboard.press(key) : page.mouse.down().then(() => page.mouse.up()));
+        got.push(await sent());
+        if (back) await show(from);
+        await (first === "mouse" ? page.mouse.up() : page.keyboard.up(key));
+        got.push(await sent());
+        await page.mouse.click(at.x, at.y); // a new press works at once
+        got.push(await sent());
+        count++;
+        if (got.join("|") !== want.join("|") || noise.length)
+          failed.push([size, "mixed", tab, from + "→" + to, key, first + " first", back ? "and back" : "", "got " + got.join("|"),
+            "want " + want.join("|"), ...noise].join(" "));
+      }
+  return count;
+}
+
 async function check(browser) {
   const failed = [];
   let count = 0;
   // A fresh page for each size and kind: one page kept for every press has crashed.
-  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkKeys].filter(part => !process.env.PART || part.name === process.env.PART);
+  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkKeys, checkMixed].filter(part => !process.env.PART || part.name === process.env.PART);
   for (const touch of [true, false]) for (const [width, height] of [...sizes, ...narrow]) for (const same of [...kept, null]) {
     if (narrow.some(size => size[0] === width) && same !== checkOpenOffer) continue;
-    if (same === checkKeys && touch) continue;
+    if ((same === checkKeys || same === checkMixed) && touch) continue;
     if (!same && process.env.SAME_PAGE) continue;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
     const page = await context.newPage(), noise = [];

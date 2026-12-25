@@ -1165,6 +1165,9 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   background:#000080; color:white; outline-offset:-1px;
 }
 .stw-script-buttons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; }
+/* On a low screen these are 9px high, and a finger near their lower edge is
+   given to the wide 任务设置 below unless there is a gap. */
+@media (pointer:coarse) { .stw-script-buttons { margin-bottom:8px; } }
 [data-stw-layout=double] .sa-assist-panel:has(#sa-assist-script:not([hidden])) > .sa-assist-actions .stw-shared-control,
 .sa-assist-panel[data-side=left]:has(#sa-assist-script:not([hidden])) > .sa-assist-actions .stw-shared-control { display:none; }
 .stw-tasks .stw-task-info { min-width:0; align-content:start; }

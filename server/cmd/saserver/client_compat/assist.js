@@ -4123,23 +4123,33 @@ export class FieldAssist {
   // has no detail, like one from a screen reader, which acts on the label shown.
   pressAsRead(button, act) {
     const does = () => button.textContent.includes("暂停") ? "暂停" : button.textContent;
-    let held, key = "", keyed;
+    let held, keyed;
     button.onpointerdown = () => { held = does(); };
     // Holding a key repeats keydown: the first one says what was meant, and a
     // held Enter, which clicks as it goes down, is still one press.
     button.onkeydown = event => {
       if (event.key === "Enter" && event.repeat) event.preventDefault();
-      if (event.key !== " " && event.key !== "Enter" || event.repeat && key) return;
-      key = event.key;
-      keyed = does();
+      if (event.key !== " " && event.key !== "Enter" || event.repeat && keyed) return;
+      keyed = { key: event.key, does: does() };
     };
-    button.onkeyup = event => { if (event.key === "Enter") key = ""; };
-    button.onblur = () => { key = ""; };
+    button.onkeyup = event => {
+      const press = keyed;
+      if (press?.key !== event.key) return;
+      if (event.key === "Enter") keyed = undefined;
+      else setTimeout(() => { if (keyed === press) keyed = undefined; }); // after Space's click, if one comes
+    };
+    button.onblur = () => { keyed = undefined; };
     button.onclick = event => {
-      const meant = event?.detail ? held : key && keyed;
-      held = undefined;
-      if (key === " ") key = "";
-      if (!meant || meant === does()) act();
+      const pointer = !!event?.detail, meant = pointer ? held : keyed?.does;
+      if (pointer) held = undefined;
+      else if (keyed?.key === " ") keyed = undefined;
+      if (meant && meant !== does()) return;
+      // A finger and a key may be down on this button together. The first to
+      // act ends both: letting go of the other sends nothing, even once the
+      // label is back to what it was.
+      if (!pointer && held) held = "done";
+      else if (pointer && keyed) keyed.does = "done";
+      act();
     };
   }
 

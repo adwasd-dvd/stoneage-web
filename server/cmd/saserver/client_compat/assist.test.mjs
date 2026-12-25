@@ -8775,3 +8775,57 @@ test("186: a key held across a report cannot flip the press either", t=>{
     assert.equal(sent(),then);
   }
 });
+
+test("186: a finger and a key down on one button send one command", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const actions=[], sent=()=>actions.splice(0).join();
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"席格",state,pauseKind,detail:"前往 (13,0)"});
+  const [running,stopped,flag,hunting]=[["running"],["paused","user"],["paused","sig_flag"],["paused","sig_hunting"]];
+  const pairs=[...[stwFindNode(a.routeFields,"暂停"),a.panelPause,a.pauseButton].map(b=>[b,running,stopped,"pause","resume"]),
+    [a.sigButton,flag,hunting,"sig-flag-start","sig-flag-stop"]];
+  const key=(b,key)=>b.onkeydown({key,repeat:false,preventDefault(){}}), up=(b,key)=>b.onkeyup({key});
+  const presses={ // each a whole press while the other is still down
+    Enter:b=>{ key(b,"Enter"); b.onclick({detail:0}); up(b,"Enter"); },
+    Space:b=>{ key(b," "); up(b," "); b.onclick({detail:0}); },
+    reader:b=>b.onclick({detail:0}),
+  };
+  for(const [b,...both] of pairs) for(const [from,to,does,then] of [both,[both[1],both[0],both[3],both[2]]]) {
+    // The report may come before the second press, never, or be answered before the first lets go.
+    for(const [name,press] of Object.entries(presses)) for(const [mid,want,end] of [[to,then,to],[from,does,from],[to,then,from]]) {
+      send(...from); b.onpointerdown(); send(...mid); press(b);
+      assert.equal(sent(),want,name);
+      send(...end); b.onclick({detail:1});
+      assert.equal(sent(),"",name+" let go");
+      send(...from); b.onpointerdown(); b.onclick({detail:1});
+      assert.equal(sent(),does,name+" anew");
+    }
+    for(const [mid,want,end] of [[to,then,to],[from,does,from],[to,then,from]]) {
+      send(...from); key(b," "); send(...mid); b.onpointerdown(); b.onclick({detail:1});
+      assert.equal(sent(),want);
+      send(...end); up(b," "); b.onclick({detail:0});
+      assert.equal(sent(),"");
+      presses.Space(b);
+      assert.equal(sent(),end===from?does:then);
+    }
+    // A press that never became a click does not use up the other's.
+    send(...from); b.onpointerdown(); key(b," "); send(...to); up(b," "); b.onclick({detail:0});
+    assert.equal(sent(),"");
+    b.onclick({detail:1});
+    assert.equal(sent(),"");
+  }
+});
+
+test("186: a click the browser drops after Space leaves nothing behind", async t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  const actions=[], b=a.pauseButton;
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=state=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind:"user",detail:"前往 (13,0)"});
+  send("running"); b.onkeydown({key:" "}); send("paused"); b.onkeyup({key:" "});
+  await new Promise(done=>setTimeout(done,5));
+  b.onclick({detail:0});
+  assert.deepEqual(actions,["resume"]);
+});
