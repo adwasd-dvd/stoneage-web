@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"math/rand/v2"
 	"os"
 	"testing"
@@ -29,8 +30,14 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 		expire bool
 	}{{"live_order", false}, {"expired_before_release", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			w, _, game := setup(t)
-			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, game, tc.expire) })
+			game := *testWorldGame(t)
+			if game.Battle == nil {
+				t.Fatal("required isolated encounter data unavailable")
+			}
+			battleData := *game.Battle
+			game.Battle = &battleData // the second encounter's data must never reach another world
+			w, _, _ := setupWithGame(t, &game)
+			w.Do(func() { testResidentFullBagFareContinuity2178(t, w, &game, tc.expire) })
 			if w.Panics() != 0 {
 				t.Fatal("world panicked; not a resident behavior result")
 			}
@@ -138,6 +145,10 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var packed, leftVillage, refilled, release, funded, invalidated, advanced bool
 	var originalRun *residentScriptRun
 	var extraTicks, settlements, paid int
+	var refillArea *data.EncountArea
+	var refillRoom *battleRoom
+	originalEnemies := game.Battle.Enemies
+	defer func() { game.Battle.Enemies = originalEnemies }()
 	for tick := 1; tick <= 1200; tick++ {
 		*now = now.Add(time.Second)
 		before, beforeSlots := e.char.Gold, w.freeBagSlots(e)
@@ -150,6 +161,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		} else {
 			e.stepTokens = StepBurst
 			w.stepAIResident(e)
+			if refillArea != nil && refillRoom == nil && e.fight != nil {
+				refillRoom = e.fight.room
+				game.Battle.Enemies = originalEnemies // spawning already rolled the drops
+				if refillRoom.practiceArea != refillArea || refillRoom.npc != nil || e.floor != fishingOutskirts || e.party != nil {
+					t.Fatalf("first divergence: second native hunt left the first encounter area at tick=%d floor=%d", tick, e.floor)
+				}
+			}
 		}
 		after, slots := e.char.Gold, w.freeBagSlots(e)
 		if p.entity != e || e.aiActor != p || r.workLedger != l || e.char.ID != life || e.char.Trans != rebirth || l.Life != life {
@@ -181,7 +199,23 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		}
 		if hunt && e.fight == nil && after > before && !funded {
 			settlements++
-			t.Logf("hunt settlement %d tick=%d net=%+d wallet=%d/%d slots=%d", settlements, tick, after-before, after, need, slots)
+			owner := ft.b.F[ft.slot]
+			if owner == nil {
+				t.Fatalf("first divergence: no battle loot owner after settlement at tick=%d", tick)
+			}
+			loot := owner.Loot
+			t.Logf("hunt settlement %d tick=%d net=%+d wallet=%d/%d slots=%d→%d assignedDrops=%v", settlements, tick, after-before, after, need, beforeSlots, slots, loot)
+			if settlements == 1 {
+				// Keep the first encounter at the original settings, including the
+				// seed and odds. The original red pair kept both slots empty.
+				if after != reward || beforeSlots != 2 || slots != 2 || ft.room.practiceArea == nil {
+					t.Fatalf("first divergence: first hunt no longer matches the unmodified fixture: tick=%d gold=%d slots=%d→%d assignedDrops=%v", tick, after, beforeSlots, slots, loot)
+				}
+				refillArea = ft.room.practiceArea
+				game.Battle.Enemies = continuityRefillEnemies2178(t, game, refillArea)
+			} else if settlements == 2 && (ft.room != refillRoom || beforeSlots != 2 || slots != 0 || len(loot) < 2) {
+				t.Fatalf("first divergence: second native settlement did not take the isolated drop input: tick=%d gold=%d slots=%d→%d assignedDrops=%v", tick, after, beforeSlots, slots, loot)
+			}
 		}
 		if !funded {
 			b := l.block(key)
@@ -255,4 +289,46 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	}
 	t.Fatalf("first incomplete phase at tick budget: packed=%t left=%t refilled=%t settles=%d funded=%t released=%t paid=%d run=%t expired=%t floor=%d slots=%d wallet=%d/%d action=%q",
 		packed, leftVillage, refilled, settlements, funded, release, paid, originalRun != nil, invalidated, e.floor, w.freeBagSlots(e), e.char.Gold, need, p.goal)
+}
+
+// The original encounter table can supply zero items in two paid fights. For
+// only the second encounter, duplicate each eligible enemy's own native drop
+// at 1000/1000 in the private table. A roll can spawn just one enemy; that enemy
+// must offer two entries for the test to exercise filling both free slots.
+// PickEnemies, NewEnemy, owner assignment and grant-to-bag remain real. Do not
+// use this fixture to claim natural rates or modify runtime rules.
+func continuityRefillEnemies2178(t *testing.T, game *data.Game, area *data.EncountArea) map[int]*data.Enemy {
+	t.Helper()
+	if area.Index != 28 || area.EventNow > 0 || area.EventDone > 0 {
+		t.Fatalf("fixture needs the original unmodified fishing encounter area 28, got %d", area.Index)
+	}
+	out := maps.Clone(game.Battle.Enemies)
+	var changed int
+	for i, id := range area.Groups {
+		g := game.Battle.Groups[id]
+		if g == nil || area.GroupProbs[i] <= 0 {
+			continue
+		}
+		if g.AppearItem != -1 || g.HideItem != -1 {
+			t.Fatalf("fixture does not model gated enemies: group=%d", id)
+		}
+		for j, id := range g.Enemies {
+			e := game.Battle.Enemies[id]
+			if e == nil || g.Probs[j] <= 0 {
+				continue
+			}
+			if e.Items[0] <= 0 || e.ItemProbs[0] <= 0 || game.Items[e.Items[0]] == nil || e.Items[1] > 0 || e.ItemProbs[1] > 0 {
+				t.Fatalf("fixture needs one defined native drop per eligible enemy: enemy=%d", id)
+			}
+			row := *e
+			row.Items[1] = row.Items[0]
+			row.ItemProbs[0], row.ItemProbs[1] = 1000, 1000
+			out[id] = &row
+			changed++
+		}
+	}
+	if changed == 0 {
+		t.Fatal("fixture did not find any eligible drop rows")
+	}
+	return out
 }
