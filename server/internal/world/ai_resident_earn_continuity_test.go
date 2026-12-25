@@ -225,6 +225,23 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var restUntil time.Time
 	var approach continuityApproachTrace2178
 	var naturalExpiry continuityNaturalExpiryTrace2178
+	var firstCooldown continuityCooldownFirst2178
+	var nativeGate continuityNativeRestGate2178
+	var nativeInStep continuityPaceFrame2178
+	var watchNativeGate bool
+	if order == continuityLive2178 {
+		defer func() {
+			if !paced {
+				firstCooldown.report(t, dispatchedAt)
+				return
+			}
+			if !nativeGate.ok() {
+				t.Errorf("first-cooldown-write B native rest gate not witnessed: %+v", nativeGate)
+			} else {
+				t.Logf("first-cooldown-write B native-wait-then-paired-ready: waited=%d first-step=%d fast=false", nativeGate.waited, nativeGate.readyTick)
+			}
+		}()
+	}
 	if order == continuityLive2178 {
 		defer func() {
 			if t.Failed() {
@@ -235,11 +252,17 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	if order == continuityLive2178 {
 		clock := w.now
 		w.now = func() time.Time {
+			if firstCooldown.active {
+				firstCooldown.sample(e)
+			}
 			if checkout.active {
 				checkout.sample(r.nextPetQuest)
 			}
 			if lineup.active {
 				if stage, site := continuityLineupClock2178(); stage != "" {
+					if watchNativeGate && stage == "resident-step" && nativeInStep.next.IsZero() {
+						nativeInStep = continuityPaceFrameAt2178(e)
+					}
 					lineup.sample(stage, site, continuityLineupAt2178(w, e, l, releasedHead, paced))
 				}
 			}
@@ -247,11 +270,11 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				stage, site := continuityHeadClock2178()
 				if stage != "" && !headTrace.has(stage) {
 					// Reuse the same clock, with tracing disabled inside the read-only snapshot.
-					checkoutActive, lineupActive := checkout.active, lineup.active
-					checkout.active, lineup.active, headTrace.active = false, false, false
+					checkoutActive, lineupActive, cooldownActive := checkout.active, lineup.active, firstCooldown.active
+					checkout.active, lineup.active, headTrace.active, firstCooldown.active = false, false, false, false
 					headTrace.sites = append(headTrace.sites, continuityHeadSite2178{stage, site,
 						continuityHeadState2178(w, e, l, releasedHead, plan)})
-					checkout.active, lineup.active, headTrace.active = checkoutActive, lineupActive, true
+					checkout.active, lineup.active, headTrace.active, firstCooldown.active = checkoutActive, lineupActive, true, cooldownActive
 				}
 			}
 			return clock()
@@ -431,6 +454,13 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		}
 		beforePace := continuityPaceFrameAt2178(e)
 		beginLineup()
+		stepsBefore := w.aiActors.nativeSteps
+		watchNativeGate = scheduled && nativeGate.readyTick == 0 && lineup.active
+		nativeInStep = continuityPaceFrame2178{}
+		if order == continuityLive2178 && !paced && !firstCooldown.done && watchCheckout && restTick != 0 && !releasedHead.ticketPaid {
+			firstCooldown = continuityCooldownFirst2178{active: true, tick: tick, now: *now, rest: restUntil,
+				before: continuityCooldownPoint2178{beforePace, r.destination, len(r.path)}}
+		}
 		if scheduled {
 			w.stepAIActors(*now, true, false, w.sharedResidentPace())
 		} else if ft != nil {
@@ -438,6 +468,18 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			w.tryResolve(ft.room)
 		} else {
 			w.stepAIResident(e)
+		}
+		if firstCooldown.active {
+			firstCooldown.active = false
+			if !r.nextPetQuest.Equal(firstCooldown.before.frame.cooldown) || firstCooldown.changed || firstCooldown.truncated {
+				firstCooldown.done = true
+				firstCooldown.after = continuityCooldownPoint2178{continuityPaceFrameAt2178(e), r.destination, len(r.path)}
+			}
+		}
+		if watchNativeGate {
+			nativeGate.observe(tick, *now, restUntil, beforePace, continuityPaceFrameAt2178(e), nativeInStep,
+				w.aiActors.nativeSteps-stepsBefore, watchCheckout && checkout.site("observeResidentWorkLedger") != "", false)
+			watchNativeGate = false
 		}
 		if watchExpiry {
 			expiryAfter = continuityExpiryAt2178(w, e, l, releasedHead, feather, *now, paid)
