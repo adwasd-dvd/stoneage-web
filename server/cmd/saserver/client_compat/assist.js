@@ -1626,7 +1626,7 @@ export class FieldAssist {
     this.chatStopMini.hidden = true;
     this.chatStopMini.onclick = () => stwSpeechStop(this);
     this.pauseButton = element("button", "暂停", bar, { type: "button" });
-    this.pauseButton.onclick = () => this.toggleTaskPause();
+    this.pressAsRead(this.pauseButton, () => this.toggleTaskPause());
     this.stopButton = element("button", "停止", bar, { type: "button" });
     this.stopButton.onclick = () => {
       this.finishGuard("guard-cancel");
@@ -1936,6 +1936,12 @@ export class FieldAssist {
     this.panelStatus = element("output", "", actions, {class:"sa-panel-summary"});
     this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
     this.startButton = element("button", "运行脚本", controls, { type: "submit" });
+    this.panelPause = element("button", "暂停", controls, { type: "button" });
+    this.pressAsRead(this.panelPause, () => this.toggleTaskPause());
+    this.panelStop = element("button", "停止", controls, { type: "button" });
+    this.panelStop.onclick = this.stopButton.onclick;
+    // These two come and go with the task. After 暂停 and 停止 they cannot take
+    // the place a player is already reaching for.
     this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
     this.fillButton.hidden = true;
     this.fillButton.onclick = () => {
@@ -1951,11 +1957,7 @@ export class FieldAssist {
     };
     this.sigButton = element("button", "原地打旗", controls, { type: "button" });
     this.sigButton.hidden = true;
-    this.sigButton.onclick = () => this.toggleSigHunt();
-    this.panelPause = element("button", "暂停", controls, { type: "button" });
-    this.panelPause.onclick = this.pauseButton.onclick;
-    this.panelStop = element("button", "停止", controls, { type: "button" });
-    this.panelStop.onclick = this.stopButton.onclick;
+    this.pressAsRead(this.sigButton, () => this.toggleSigHunt());
     for (const b of [this.startButton,this.panelPause,this.panelStop]) b.classList.add("stw-shared-control");
     panel.oninput = () => { this.message.textContent = ""; this.readProfile(); };
     panel.onchange = () => this.readProfile();
@@ -2348,16 +2350,7 @@ export class FieldAssist {
           !playerScript(choice) || this.gameGuide?.panel.open) return this.openTasks();
       this.startButton.click();
     };
-    // A report can change the label while the button is held down. A press on
-    // 暂停 must not continue the task, nor one on 继续 pause it.
-    const does = () => pause.textContent.includes("暂停") ? "暂停" : pause.textContent;
-    let held;
-    pause.onpointerdown = () => { held = does(); };
-    pause.onclick = event => {
-      const changed = event?.detail && held && held !== does();
-      held = undefined;
-      if (!changed && available() && !pause.disabled) this.pauseButton.onclick();
-    };
+    this.pressAsRead(pause, () => { if (available() && !pause.disabled) this.pauseButton.onclick(); });
     stop.onclick = () => { if (available() && !stop.disabled) this.stopButton.onclick(); };
     this.syncScriptLocation = field => {
       const title = "地图：" + (field?.floor != null ? [field.floorName,field.floor].filter(x=>x!=null).join(" ") : "—");
@@ -4123,6 +4116,19 @@ export class FieldAssist {
     if (this.serverTask.pauseKind === "sig_flag") return "sig-flag-start";
     if (this.serverTask.pauseKind === "sig_hunting") return "sig-flag-stop";
     return "";
+  }
+
+  // A report can change the label while the button is held down. A press on
+  // 暂停 must not continue the task, nor one on 继续 pause it.
+  pressAsRead(button, act) {
+    const does = () => button.textContent.includes("暂停") ? "暂停" : button.textContent;
+    let held;
+    button.onpointerdown = () => { held = does(); };
+    button.onclick = event => {
+      const changed = event?.detail && held && held !== does();
+      held = undefined;
+      if (!changed) act();
+    };
   }
 
   toggleSigHunt() {

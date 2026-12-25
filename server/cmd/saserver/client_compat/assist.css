@@ -60,6 +60,20 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
      moves 暂停 and 停止 or pushes them out of view. */
   .sa-assist-bar > output { order: 1; line-height: 1.25; }
   .sa-assist-bar > button { flex: none; }
+  /* The dock changes width with this box, so 暂停 and 停止 at the top and 继续 and
+     放弃 replace each other in one tap. Keep these at the bottom, always in view. */
+  .sa-assist:has(> .sa-assist-panel[hidden]) > .sa-assist-resume {
+    margin-top: auto;
+    max-height: calc(100% - 40px);
+    box-sizing: border-box;
+    grid-template-rows: minmax(0, 1fr) auto;
+    overflow: hidden;
+  }
+  .sa-assist:has(> .sa-assist-panel[hidden]) > .sa-assist-resume > output { overflow: auto; }
+  /* Clear of the narrow dock's 暂停, and of the game, which widens over the
+     left of a slim dock once the box is gone. */
+  .sa-assist:has(> .sa-assist-resume:not([hidden])) > .sa-assist-bar > .sa-assist-launch { align-self: flex-start; }
+  [data-stw-layout=single] .sa-assist:has(> .sa-assist-panel[hidden]) > .sa-assist-resume > .sa-assist-checks { flex-flow: column nowrap; align-items: flex-end; }
 }
 @media (orientation: portrait) {
   .sa-assist-stage:has(> .sa-assist:not([hidden])) {
@@ -552,7 +566,8 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 .sa-assist-panel .sa-assist-actions output { font-size: 13px; }
 /* The panel's foot grows upward. 暂停 and 停止 stay on its last line, where they
    are, when a status line comes or goes above them. */
-.sa-assist-panel > .sa-assist-actions > .sa-assist-checks { order: 1; flex: 1 0 100%; position: sticky; bottom: 0; }
+.sa-assist-panel > .sa-assist-actions > .sa-assist-checks { order: 1; flex: 1 0 100%; position: sticky; bottom: 0; flex-wrap: wrap-reverse; }
+.sa-assist-panel > .sa-assist-actions .stw-shared-control ~ .stw-shared-control:not([hidden]) ~ button:not(.stw-shared-control) { margin-left: auto; }
 /* The script page has its own 暂停 and 停止 at the bottom. Give it the full height
    and keep the foot under 主控, so nothing the foot shows can move them. With one
    pane the foot goes above the page, and the script list gives way. */

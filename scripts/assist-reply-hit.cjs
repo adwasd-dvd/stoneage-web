@@ -1,5 +1,5 @@
 // #2731. With Playwright on NODE_PATH, run on Node 24:
-// node scripts/assist-reply-hit.cjs (SAME_PAGE=1 for the script page alone)
+// node scripts/assist-reply-hit.cjs (SAME_PAGE=1 for the parts kept on one page)
 // A player aims at 暂停 or 停止 and the server's report lands before the press.
 // The point is read before the change and never again, and the press must still
 // reach the button it was aimed at. The button may not slide either, as a press
@@ -24,7 +24,7 @@ const files = new Map([
   ["battle_recovery.js", compat("battle_recovery.js") + "\n" + compat("stw_battle.js")],
   ["assist.css", compat("assist.css")],
 ]);
-const sizes = [[500, 240], [568, 320], [667, 375], [740, 360], [844, 390], [1280, 720], [390, 844], [360, 740]];
+const sizes = [[500, 240], [568, 320], [667, 375], [740, 360], [844, 390], [915, 412], [1280, 720], [390, 844], [360, 740]];
 const moves = [["waiting", "running"], ["late", "running"], ["waiting", "late"], ["running", "waiting"], ["running", "late"],
   ["waiting", "waiting"], ["long", "short"], ["short", "long"]];
 // A running task also changes its own text, with no reply involved.
@@ -136,11 +136,147 @@ async function checkPage(page, touch, noise, size, failed) {
   return count;
 }
 
+const hands = async (page, touch) => {
+  const cdp = await page.context().newCDPSession(page);
+  return {
+    down: ({ x, y }) => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+      : page.mouse.move(x, y).then(() => page.mouse.down()),
+    up: () => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up(),
+    settle: () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)))),
+  };
+};
+// Where a button of the panel can be pressed, by the field that holds it.
+const place = (page, name, part) => page.evaluate(([name, part]) => {
+  const button = assist[name], r = button.getBoundingClientRect(), x = r.x + r.width * part, y = r.y + r.height / 2;
+  return button.checkVisibility() && document.elementFromPoint(x, y) === button ? { x, y } : null;
+}, [name, part]);
+const outcome = page => page.evaluate(() => [sent.join(), assist.bookmarks.length, assist.page, assist.panel.hidden,
+  !!document.querySelector(".sa-assist-settings[open]")].join());
+
+// Two buttons come and go with a paused task: 补齐后继续 asks to buy and 原地打旗
+// starts fights. Neither may appear under a press aimed at 暂停 or 停止.
+const foot = {
+  running: { state: "running", detail: "进行中" },
+  fill: { state: "paused", pauseKind: "missing_item", detail: "缺少补给：肉 需要 3，现有 0", fillItems: [1], fillGold: 30,
+    fillOrder: ["肉 ×3"], gaps: [{ kind: "item", itemId: 1, name: "肉", need: 3, have: 0, missing: 3, buyable: true }] },
+  flag: { state: "paused", pauseKind: "sig_flag",
+    detail: "席格要求黑色的旗。请留一格背包，在辅助面板点「原地打旗」遇敌，拿旗后自动停。点「继续」仅带路，不会自动挑战。" },
+  hunting: { state: "paused", pauseKind: "sig_hunting", detail: "正在原地打旗" },
+};
+const footMoves = [["waiting", "fill"], ["waiting", "flag"], ["running", "fill"], ["running", "flag"],
+  ["fill", "running"], ["flag", "running"], ["fill", "flag"], ["flag", "hunting"]];
+
+async function checkFoot(page, touch, noise, size, failed) {
+  const { down, up, settle } = await hands(page, touch);
+  const mouse = touch ? "touch" : "mouse";
+  let count = 0, stale = true;
+  const show = state => page.evaluate(m => { m && assist.reportTask({ id: "fishing-training-trio-140",
+    title: "人物与双宠同练 1–140", step: 9, ...m }); sent.length = 0; }, foot[state]);
+  for (const tab of ["map", "general"]) {
+    stale = true;
+    for (const [from, to] of footMoves) for (const how of ["after", "held"])
+      for (const name of ["panelPause", "panelStop"]) for (const part of [.15, .5, .85]) {
+        noise.length = 0;
+        if (stale || from === "waiting") await open(page, tasks[2], tab);
+        stale = false;
+        await show(from);
+        const at = await place(page, name, part);
+        if (at && how === "held") await down(at);
+        await show(to);
+        if (at && how === "after") await down(at);
+        if (at) await up();
+        await settle();
+        const now = await place(page, name, part), got = await outcome(page);
+        const does = state => foot[state]?.state === "paused" ? "resume" : "pause";
+        const want = [name === "panelStop" ? "stop" : how === "after" || does(from) === does(to) ? does(to) : "", 1, tab, false, false].join();
+        count++;
+        if (!at || !now || Math.hypot(now.x - at.x, now.y - at.y) > .6 || got !== want || noise.length) {
+          stale = true;
+          failed.push([size, mouse, "foot", tab, from + "→" + to, how, name, part, at ? "" : "out of reach", got, ...noise].join(" "));
+        }
+      }
+    // Gone buttons leave nothing in their place, and still work when meant.
+    for (const [state, name, action, part] of [["fill", "fillButton", "", .5], ["flag", "sigButton", "sig-flag-start", .5],
+      ["hunting", "sigButton", "sig-flag-stop", .5], ...["fill", "flag"].flatMap(state => [.15, .5, .85].map(part => [state, null, "", part]))]) {
+      noise.length = 0;
+      if (stale) await open(page, tasks[2], tab);
+      stale = false;
+      await show("running");
+      await show(state);
+      const at = await place(page, name || (state === "fill" ? "fillButton" : "sigButton"), part);
+      if (!name) await show("running");
+      if (at) { await down(at); await up(); }
+      await settle();
+      const got = await outcome(page), asked = noise.filter(text => text.includes("允许自动支付")).length;
+      count++;
+      if (!at || got !== [action, 1, tab, false, false].join() || noise.length !== asked || asked !== (name === "fillButton" ? 1 : 0)) {
+        stale = true;
+        failed.push([size, mouse, "foot", tab, state, name || "gone", part, at ? "" : "out of reach", got, ...noise].join(" "));
+      }
+    }
+  }
+  return count;
+}
+
+// With the panel closed the saved step is offered beside the game. Its 继续 and
+// 放弃 and the task's 暂停 and 停止 replace each other, so none may share a place.
+async function checkOffer(page, touch, noise, size, failed) {
+  const { down, up, settle } = await hands(page, touch);
+  let count = 0;
+  const offer = () => page.evaluate(() => { report("checkpoint",
+    "上次的脚本「人物与双宠同练 1–140」停在第 9 步，可从这一步继续。离线期间任务进度有变化，继续时按当前进度接着做。"); sent.length = 0; });
+  const press = async at => { await down(at); await up(); await settle(); };
+  const cases = {
+    continued: async part => { // both taps of a double tap
+      const at = await place(page, "resumeButton", part);
+      if (!at) return [null];
+      await press(at); await press(at);
+      return [at, "resume_checkpoint"];
+    },
+    dropped: async part => {
+      const at = await place(page, "discardButton", part);
+      if (!at) return [null];
+      await press(at); await press(at);
+      return [at, "discard_checkpoint"];
+    },
+  };
+  for (const wait of ["waiting", "late"]) for (const name of ["pauseButton", "stopButton"]) for (const how of ["refused", "held", "meant"])
+    cases[[wait, name, how].join(" ")] = async part => {
+      await page.evaluate(late => { assist.resumeButton.click(); if (late) { now += 8000; assist.tick(now); } sent.length = 0; }, wait === "late");
+      const at = await place(page, name, part);
+      if (!at) return [null];
+      if (how === "held") await down(at);
+      if (how !== "meant") await offer();
+      if (how !== "held") await down(at);
+      await up(); await settle();
+      if (how === "meant") return [at, name === "stopButton" ? "stop" : "pause"];
+      const quiet = await page.evaluate(() => sent.join());
+      await page.evaluate(() => { sent.length = 0; });
+      const again = await place(page, "resumeButton", .5); // a refusal can be tried again
+      if (again) await press(again);
+      return [again, "resume_checkpoint", quiet];
+    };
+  for (const [name, run] of Object.entries(cases)) for (const part of [.15, .5, .85]) {
+    noise.length = 0;
+    await open(page, tasks[2], "bar");
+    await page.evaluate(() => { window.onGame = 0; document.querySelector(".stage").addEventListener("click", event => {
+      if (event.target.tagName === "CANVAS") onGame++; }, true); });
+    await offer();
+    const [at, want, stray = ""] = await run(part);
+    const got = await outcome(page), game = await page.evaluate(() => onGame);
+    count++;
+    if (!at || stray || game || got !== [want, 1, "script", true, false].join() || noise.length)
+      failed.push([size, touch ? "touch" : "mouse", "offer", name, part, at ? "" : "out of reach", stray, game ? "on the game" : "", got, ...noise].join(" "));
+  }
+  return count;
+}
+
 async function check(browser) {
   const failed = [];
   let count = 0;
   // A fresh page for each size and kind: one page kept for every press has crashed.
-  for (const touch of [true, false]) for (const [width, height] of sizes) for (const same of [true, false]) {
+  const kept = [checkPage, checkFoot, checkOffer].filter(part => !process.env.PART || part.name === process.env.PART);
+  for (const touch of [true, false]) for (const [width, height] of sizes) for (const same of [...kept, null]) {
     if (!same && process.env.SAME_PAGE) continue;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
     const page = await context.newPage(), noise = [];
@@ -153,7 +289,7 @@ async function check(browser) {
         contentType: (name.endsWith(".js") ? "text/javascript" : name ? "text/css" : "text/html") + "; charset=utf-8" });
     });
     if (same) {
-      count += await checkPage(page, touch, noise, width + "×" + height, failed);
+      count += await same(page, touch, noise, width + "×" + height, failed);
       await context.close();
       continue;
     }

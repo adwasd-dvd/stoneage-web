@@ -6034,7 +6034,13 @@ test("2731: text that comes and goes with a report never moves pause and stop", 
   assert.match(rule(".sa-assist-bar > output"), /order: 1;/);
   assert.match(rule(".sa-assist-bar > button"), /flex: none/);
   assert.match(rule(".sa-assist-panel > .sa-assist-actions > .sa-assist-checks"),
-    /order: 1; flex: 1 0 100%; position: sticky; bottom: 0/);
+    /order: 1; flex: 1 0 100%; position: sticky; bottom: 0; flex-wrap: wrap-reverse/);
+});
+
+test("2731: the buttons that come and go stand after pause and stop", t => {
+  const {assist:a}=journeyPanel(t);
+  const row=[...a.panelStop.parentNode.children], at=b=>row.indexOf(b);
+  assert.deepEqual([a.startButton,a.panelPause,a.panelStop,a.fillButton,a.sigButton].map(at),[0,1,2,3,4]);
 });
 
 // presentAssistCheckpoint ends an expired or misplaced checkpoint with these two
@@ -8709,21 +8715,31 @@ test("140: slot zero unequips only with room, including a hole on the third page
   assert.deepEqual(sent,[[0,-1,"g"]]);
 });
 
-test("186: a report landing while the script page's button is held cannot flip the press", t=>{
+test("186: a report landing while a button is held cannot flip the press", t=>{
   const {assist:a}=journeyPanel(t);
   a.togglePanel(true);
   a.selectPage("script");
-  const pause=stwFindNode(a.routeFields,"暂停"), actions=[];
+  for(const pause of [stwFindNode(a.routeFields,"暂停"), a.panelPause, a.pauseButton]) {
+    const actions=[];
+    a.host.controlTask=c=>actions.push(c.action);
+    const send=(state,pauseKind)=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind,detail:"前往 (13,0)"});
+    const press=(from,to)=>{ send(...from); pause.onpointerdown(); send(...to); pause.onclick({detail:1}); return actions.splice(0).join(); };
+    const running=["running"], stopped=["paused","user"];
+    assert.equal(press(running,stopped),"");
+    assert.equal(press(stopped,running),"");
+    assert.equal(press(running,running),"pause");
+    assert.equal(press(stopped,stopped),"resume");
+    // The label now shown is the one a new press, or the keyboard, acts on.
+    send(...running); pause.onpointerdown(); send(...stopped);
+    pause.onclick({detail:0});
+    assert.equal(actions.splice(0).join(),"resume");
+  }
+  const actions=[];
   a.host.controlTask=c=>actions.push(c.action);
-  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind,detail:"前往 (13,0)"});
-  const press=(from,to)=>{ send(...from); pause.onpointerdown(); send(...to); pause.onclick({detail:1}); return actions.splice(0).join(); };
-  const running=["running"], stopped=["paused","user"];
-  assert.equal(press(running,stopped),"");
-  assert.equal(press(stopped,running),"");
-  assert.equal(press(running,running),"pause");
-  assert.equal(press(stopped,stopped),"resume");
-  // The label now shown is the one a new press, or the keyboard, acts on.
-  send(...running); pause.onpointerdown(); send(...stopped);
-  pause.onclick({detail:0});
-  assert.equal(actions.splice(0).join(),"resume");
+  const sig=pauseKind=>a.reportTask({id:"road",title:"席格",state:"paused",pauseKind,detail:"缺黑旗"});
+  sig("sig_flag"); a.sigButton.onpointerdown(); sig("sig_hunting"); a.sigButton.onclick({detail:1});
+  assert.deepEqual(actions,[]);
+  a.sigButton.onpointerdown(); a.sigButton.onclick({detail:1});
+  sig("sig_flag"); a.sigButton.onpointerdown(); a.sigButton.onclick({detail:1});
+  assert.deepEqual(actions,["sig-flag-stop","sig-flag-start"]);
 });
