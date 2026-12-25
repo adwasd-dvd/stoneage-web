@@ -133,6 +133,21 @@ func (d continuityCooldownFirst2178) verdict() string {
 	}
 }
 
+// runVerdict emits exactly one diagnostic leaf. Its status describes the
+// witness, not the original continuity assertion on the enclosing test.
+func (d *continuityCooldownFirst2178) runVerdict(t *testing.T) {
+	t.Helper()
+	const prefix = "first_cooldown_write_"
+	switch verdict := d.verdict(); verdict {
+	case "actual-empty-path", "moved-with-old-unready-rest-pair", "moved-with-other-unpaired-clock":
+		t.Run(prefix+verdict, func(t *testing.T) {})
+	default:
+		t.Run(prefix+"inconclusive", func(t *testing.T) {
+			t.Fatal("first cooldown write not uniquely witnessed (missing, truncated, or ambiguous evidence)")
+		})
+	}
+}
+
 func (d continuityCooldownFirst2178) report(t *testing.T, origin time.Time) {
 	t.Helper()
 	if !d.done {

@@ -59,6 +59,12 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 		{"natural_intent_expiry_unpaid_no_requeue", continuityNaturalExpiry2178, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var firstCooldown continuityCooldownFirst2178
+			if tc.order == continuityLive2178 && !tc.paced {
+				// Publish the original step's witness from the test goroutine,
+				// even when the continuity assertions have already failed.
+				defer firstCooldown.runVerdict(t)
+			}
 			game := *testWorldGame(t)
 			if game.Battle == nil {
 				t.Fatal("required isolated encounter data unavailable")
@@ -67,7 +73,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 			game.Battle = &battleData // the second encounter's data must never reach another world
 			w, _, _ := setupWithGame(t, &game)
 			w.Do(func() {
-				testResidentFullBagFareContinuity2178(t, w, &game, tc.order, tc.paced, &directRest, directAssets)
+				testResidentFullBagFareContinuity2178(t, w, &game, tc.order, tc.paced, &directRest, directAssets, &firstCooldown)
 			})
 			if w.Panics() != 0 {
 				t.Fatal("world panicked; not a resident behavior result")
@@ -76,7 +82,7 @@ func TestResidentFullBagFareContinuity2178(t *testing.T) {
 	}
 }
 
-func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178, paced bool, directRest *continuityRestBoundary2178, directAssets map[continuityAssetPoint2178]continuityAssets2178) {
+func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Game, order continuityOrder2178, paced bool, directRest *continuityRestBoundary2178, directAssets map[continuityAssetPoint2178]continuityAssets2178, firstCooldown *continuityCooldownFirst2178) {
 	t.Helper()
 	const (
 		quest    = "hero-island-entry"
@@ -225,7 +231,6 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var restUntil time.Time
 	var approach continuityApproachTrace2178
 	var naturalExpiry continuityNaturalExpiryTrace2178
-	var firstCooldown continuityCooldownFirst2178
 	var nativeGate continuityNativeRestGate2178
 	var nativeInStep continuityPaceFrame2178
 	var watchNativeGate bool
@@ -458,7 +463,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		watchNativeGate = scheduled && nativeGate.readyTick == 0 && lineup.active
 		nativeInStep = continuityPaceFrame2178{}
 		if order == continuityLive2178 && !paced && !firstCooldown.done && watchCheckout && restTick != 0 && !releasedHead.ticketPaid {
-			firstCooldown = continuityCooldownFirst2178{active: true, tick: tick, now: *now, rest: restUntil,
+			*firstCooldown = continuityCooldownFirst2178{active: true, tick: tick, now: *now, rest: restUntil,
 				before: continuityCooldownPoint2178{beforePace, r.destination, len(r.path)}}
 		}
 		if scheduled {
