@@ -434,7 +434,9 @@ function policySeries() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
 }
 
-const trainingCampaign = entry => !!entry?.native && entry.id.startsWith("fishing-training-");
+// The scripts of the server's training campaign, in all its lineups and zones.
+const campaignScript = id => !!id?.startsWith("fishing-training-");
+const trainingCampaign = entry => !!entry?.native && campaignScript(entry.id);
 
 function earlyRecoveryChoice(id) {
   const root = document.createElement("div");
@@ -3428,10 +3430,13 @@ export class FieldAssist {
     this.render();
   }
 
-  // blockedByPolicy stops a start or resume that the server would refuse.
-  // While the answer is still on its way the server decides, by number.
-  blockedByPolicy() {
-    if (this.policyState !== "refused") return false;
+  // blockedByPolicy stops a control that the server would refuse. The server
+  // checks the settings for its training campaign only, so judge the script
+  // being started or continued. A supply run made for training has another id,
+  // but the server names the settings when it pauses one. While the answer is
+  // still on its way the server decides, by number.
+  blockedByPolicy({ id, pauseKind }) {
+    if (this.policyState !== "refused" || !campaignScript(id) && pauseKind !== "recovery_policy") return false;
     if (this.message) this.message.textContent = "尚未执行。请先点「重新应用设置」。";
     return true;
   }
@@ -3481,7 +3486,7 @@ export class FieldAssist {
     // Read once per attempt. A cancelled or repeated start needs a new choice.
     const earlyRecovery = this.takeEarlyRecovery(chosen);
     if (!training) return null;
-    if (this.blockedByPolicy()) return null;
+    if (this.blockedByPolicy({ id: chosen.id })) return null;
     const gaps = scriptGapView(chosen);
     const order = fill ? gaps.fill : null;
     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
@@ -3613,7 +3618,7 @@ export class FieldAssist {
   // order runs, then the task continues.
   fillPausedTask() {
     const task = this.serverTask;
-    if (!task || this.run || task === this.fillPending || this.blockedByPolicy()) return null;
+    if (!task || this.run || task === this.fillPending || this.blockedByPolicy(task)) return null;
     const order = task.state === "paused" ? scriptGapView(task).fill : null;
     if (!order || !confirm(preparationText(task) + "\n\n" + fillPrompt(order, `继续「${task.title}」`))) return null;
     if (task !== this.serverTask || this.run || task.state !== "paused") return null;
@@ -4099,7 +4104,7 @@ export class FieldAssist {
     if (this.waitingForTile()) {
       this.host.controlTask({ action: "pause" });
     } else if (this.serverTask?.state === "paused") {
-      if (this.blockedByPolicy()) return;
+      if (this.blockedByPolicy(this.serverTask)) return;
       const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
       if (this.serverTask.pauseKind === "confirm_mm") {
@@ -4274,7 +4279,7 @@ export class FieldAssist {
       return this.startNative(entry);
     }
     if (!offer.route) {
-      if (this.blockedByPolicy()) return null;
+      if (this.blockedByPolicy(offer)) return null;
       this.host.takeMovement();
       this.checkpointOffer = null;
       this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };

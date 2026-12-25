@@ -487,6 +487,95 @@ test("a fill and a checkpoint name the settings too, and wait while those are re
   assert.deepEqual(h.sent.map(c => [c.action, c.recoveryPolicyId]), [["fill", h.ids.at(-1)], ["resume_checkpoint", h.ids.at(-1)]]);
 });
 
+// The server checks the settings number for its training campaign only. These
+// pairs send the same four controls for a quest and for training, and never
+// look at the tick box or at the row selected in the catalog.
+const herbTask = { id: "quest:haro-herb", title: "塔姆塔姆的草药" };
+const herbGap = { gaps: [{ kind: "item", text: "药", buyable: true }], fillItems: [1], fillGold: 10, fillOrder: ["药"] };
+const plainZone = { ...earlyZone, earlyFieldRecoveryId: undefined }; // training without an offer
+const policyControls = {
+  start: (a, task) => a.startNative({ ...task, native: true }),
+  "start with a fill": (a, task) => a.startNative({ ...task, native: true, ...herbGap }, true),
+  "fill a pause": (a, task) => { a.reportTask({ ...task, ...herbGap, state: "paused", detail: "缺药" }); return a.fillPausedTask(); },
+  resume: (a, task) => { a.reportTask({ ...task, state: "paused", pauseKind: "user", detail: "已暂停" }); a.toggleTaskPause(); },
+  "resume a checkpoint": (a, task) => { a.reportTask({ ...task, state: "checkpoint", step: 7 }); return a.resumeCheckpoint(0); },
+};
+
+for (const [name, control] of Object.entries(policyControls)) {
+  test(`refused settings hold training but not a quest: ${name}`, t => {
+    // The other kind of script stays selected in the catalog each time.
+    for (const [task, selected, sent] of [[herbTask, plainZone, 1], [plainZone, { ...herbTask, native: true }, 0], [earlyZone, earlyZone, 0]]) {
+      const h = policyChange(t);
+      h.applied(false);
+      h.refresh(selected);
+      h.calls.length = 0;
+      control(h.assist, task);
+      assert.equal(h.sent.length, sent, task.id);
+      h.idle();
+      assert.equal(h.sent.length, sent, "nothing is sent later on its own");
+      assert.ok(!h.calls.some(([kind]) => kind === "config"));
+      if (sent) assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery") && h.sent[0].recoveryPolicyId === h.ids.at(-1));
+      else assert.match(h.assist.message.textContent, /尚未执行.*重新应用设置/);
+      if (sent) assert.equal(h.assist.policyState, "refused"); // a quest does not vouch for the settings
+    }
+    for (const task of [herbTask, plainZone]) { // the same controls once the settings apply
+      const h = policyChange(t);
+      h.applied();
+      control(h.assist, task);
+      assert.equal(h.sent.length, 1, task.id);
+    }
+  });
+}
+
+test("every training campaign is held, whichever name it runs under", t => {
+  for (const id of ["fishing-training-140", "fishing-training-pets-140", "fishing-training-trio-140",
+    "fishing-training-zone-478", "fishing-training-pets-zone-478", "fishing-training-trio-zone-478"]) {
+    for (const name of ["fill a pause", "resume", "resume a checkpoint"]) {
+      const h = policyChange(t);
+      h.applied(false);
+      policyControls[name](h.assist, { id, title: "练级" });
+      assert.equal(h.sent.length, 0, id + name);
+    }
+  }
+  // A supply run bought for training has its own id. The server's pause says it is held.
+  const h = policyChange(t), supply = { id: "native-supply", title: "补给", state: "paused", ...herbGap };
+  h.assist.reportTask({ ...supply, pauseKind: "recovery_policy", detail: "设置未生效" });
+  h.assist.toggleTaskPause();
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.equal(h.sent.length, 0);
+  h.assist.reapplyPolicy();
+  h.applied();
+  h.idle();
+  assert.equal(h.sent.length, 0);
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent.map(c => c.action), ["resume"]);
+});
+
+test("a quest keeps its own confirmations while the settings are refused", t => {
+  const herb = { ...herbTask, native: true, ticket: "塔姆塔姆村单人羽毛", goldBudget: 2000, materialIDs: [2425], materials: ["草药"] };
+  const h = policyChange(t);
+  h.applied(false);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  assert.equal(h.assist.startNative(herb), null);
+  assert.equal(h.assist.startNative({ ...herb, ...herbGap }, true), null);
+  h.assist.reportTask({ ...herbTask, ...herbGap, state: "paused", detail: "缺药" });
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.equal(prompts.length, 3);
+  assert.equal(h.sent.length, 0);
+  assert.throws(() => h.assist.startNative({ ...herb, reason: "等级不够" }), /等级不够/);
+  h.assist.serverTask = null;
+  accept = true;
+  h.assist.startNative(herb);
+  assert.ok(prompts.length > 4);
+  assert.deepEqual([h.sent.length, h.sent[0].confirmTicket, h.sent[0].confirmItems, h.sent[0].goldLimit], [1, true, [2425], 2000]);
+  // Continuing asks about the ticket again. Declining it does not use one.
+  h.assist.reportTask({ ...herbTask, state: "paused", pauseKind: "user", detail: "已暂停", ticket: "单人羽毛", routeHash: "r" });
+  accept = false;
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent[1], { action: "resume", recoveryPolicyId: h.ids.at(-1) });
+});
+
 // The panel is open on a training row that came without an offer, because the
 // settings did not allow one when the catalog was sent.
 function earlyRecoveryWithoutOffer(t, blocked, row = { ...earlyZone, earlyFieldRecoveryId: undefined }) {
