@@ -156,21 +156,39 @@ func TestClientNeedleRecoil(t *testing.T) {
 }
 
 func TestNeedleRecoilPatchGuards(t *testing.T) {
-	const signature = "applyHit(e, t, a, now, hitSe = damageSe(a.hitMarker)) {\n"
-	const end = "      if (t.motion) t.dying = true; else this.die(t, now);\n    }\n  }"
-	once := patchNeedleRecoil([]byte(signature + end))
-	if n := strings.Count(string(once), "if (e.recoil) {"); n != 1 {
-		t.Fatalf("return hit added %d times, want 1", n)
-	}
-	if twice := patchNeedleRecoil(once); string(twice) != string(once) {
-		t.Fatal("a second pass must not add another return hit")
+	const (
+		params    = "(e, t, a, now, hitSe = damageSe(a.hitMarker)) {\n"
+		signature = "  applyHit" + params
+		noSound   = "  applyHit(e, t, a, now) {\n"
+		end       = "    if (t.dead) {\n      if (t.motion) t.dying = true; else this.die(t, now);\n    }\n  }"
+	)
+	for name, client := range map[string]string{
+		"native method": signature + end,
+		"shown damage":  "          applyHit(e             , t         , a         , now        , hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {\n" + end,
+		"STW wrapper": "          applyHit(e, t, a, now, hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {\n    this.applyHitNative(e, t, a, now, hitSe, shownDamage);\n  }\n\n" +
+			"  applyHitNative(e, t, a, now, hitSe, shownDamage) {\n" + end,
+	} {
+		once := patchNeedleRecoil([]byte(client))
+		if n := strings.Count(string(once), "if (e.recoil) {"); n != 1 {
+			t.Errorf("%s: return hit added %d times, want 1", name, n)
+		}
+		if twice := patchNeedleRecoil(once); string(twice) != string(once) {
+			t.Errorf("%s: a second pass must not add another return hit", name)
+		}
 	}
 	for name, client := range map[string]string{
-		"native recoil":      signature + "if (e.recoil) {}\n" + end,
-		"no closing block":   signature,
-		"no hit sound":       "applyHit(e, t, a, now) {\n" + end,
-		"two closing blocks": signature + end + "\n" + end,
-		"unrelated client":   "export class BattleScreen {}",
+		"native recoil":               signature + "if (e.recoil) {}\n" + end,
+		"no closing block":            signature,
+		"no hit sound":                noSound + end,
+		"two closing blocks":          signature + end + "\n" + end,
+		"unrelated client":            "export class BattleScreen {}",
+		"hit sound in a helper":       "  helper(a, hitSe = damageSe(a.hitMarker)) {\n  }\n" + noSound + end,
+		"hit sound in a line comment": "  // applyHit" + params + noSound + end,
+		"signature in a comment":      "  /*\n" + signature + "  */\n" + noSound + end,
+		"comment with a brace":        "  /*\n" + signature + "  */\n" + noSound + "    // }\n" + end,
+		"hit sound inside the body":   noSound + "    // hitSe = damageSe(a.hitMarker)\n" + end,
+		"closing block elsewhere":     signature + "  }\n  settle(e, t, a, now) {\n" + end,
+		"wrapper without hit sound":   signature + "    this.applyHitNative(e, t, a, now);\n  }\n  applyHitNative(e, t, a, now) {\n" + end,
 	} {
 		if got := patchNeedleRecoil([]byte(client)); string(got) != client {
 			t.Errorf("%s: the client must be left alone, got:\n%s", name, got)
