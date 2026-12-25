@@ -128,6 +128,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	bid := residentBid{Goal: "quest", Quest: quest, Script: program.ID}
 	r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
 	e.stepTokens = StepBurst
+	dispatchedAt := w.now()
 	w.runResidentScoredAction(e, bid)
 	l := r.workLedger
 	key, resumeKey := "script:"+program.ID, residentBidWorkKey(bid)
@@ -139,6 +140,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			e.floor, e.char.Gold, w.freeBagSlots(e), initial, r.earnGoal, p.goal)
 	}
 	at, until, need, life, rebirth := initial.At, initial.earnStartUntil, initial.NeedGold, e.char.ID, e.char.Trans
+	if !at.Equal(dispatchedAt) || !until.Equal(dispatchedAt.Add(prepEarnHold)) {
+		t.Fatalf("first divergence: original block/authorization at=%s until=%s; want dispatch and dispatch+%s", at.Sub(dispatchedAt), until.Sub(dispatchedAt), prepEarnHold)
+	}
 	pool := e.char.Pool
 	resumedAtStart := w.aiActors.workLedgerStats.Resumed
 	t.Logf("preflight at=%d key=%s pc=0 floor=%d gold=%d slots=0 target=%d", at.Unix(), key, e.floor, e.char.Gold, need)
@@ -248,7 +252,23 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		// Snapshot before observation: release can remove the block and its
 		// filler, and promotion can overwrite the queued resume's Since.
 		var timingBefore string
+		var frameAt, releaseAt time.Time
 		queuedBefore := w.aiActors.workLedgerStats.ResumeQueued
+		if justFunded {
+			// The direct control in TestResidentEarnsFirstFeatherBeforeScriptEntry
+			// uses the block's At. This replay must use its own booked filler.
+			b := l.block(key) // still bound to the original At and until, as checked above
+			if b.Filler == nil || b.Filler.Frame.Key != key || !b.Filler.Frame.Resumable || !b.Released.IsZero() {
+				t.Fatalf("first divergence: missing original resumable filler before release at tick=%d", tick)
+			}
+			frameAt, releaseAt = b.Filler.Frame.At, w.now()
+			if !frameAt.Equal(dispatchedAt.Add(time.Second)) {
+				t.Fatalf("first divergence: filler booked at dispatch+%s, want the first tick (+1s)", frameAt.Sub(dispatchedAt))
+			}
+			if !invalidated && (l.Resume != nil || len(l.ResumeNext) != 0 || !releaseAt.Equal(dispatchedAt.Add(time.Duration(tick)*time.Second))) {
+				t.Fatalf("first divergence: live funding did not reach an empty resume queue at tick=%d elapsed=%s", tick, releaseAt.Sub(dispatchedAt))
+			}
+		}
 		if funded && !release && (!invalidated || justFunded) {
 			timingBefore = continuityLedgerTiming2178(w, l, key, resumeKey, at, until)
 		}
@@ -263,15 +283,36 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			if !funded || invalidated {
 				t.Fatalf("first divergence: resume without live funding at tick=%d funded=%t invalidated=%t", tick, funded, invalidated)
 			}
-			awayFromOriginal := int(res.Since.Sub(at).Seconds())
-			// Preserve the original contract under investigation. Print both
-			// timing checks on failure so neither masks the other.
-			if res.Away != awayFromOriginal || res.Deadline.After(until) {
-				t.Fatalf("first divergence: resume timing at tick=%d away=%ds since-original-at=%ds away-mismatch=%t deadline-original-until=%s deadline-extended=%t",
-					tick, res.Away, awayFromOriginal, res.Away != awayFromOriginal, res.Deadline.Sub(until), res.Deadline.After(until))
+			if res.Deadline.After(until) {
+				t.Fatalf("first divergence: resume deadline extended by %s at tick=%d", res.Deadline.Sub(until), tick)
 			}
-			release = true
 		}
+		if justFunded {
+			queued := w.aiActors.workLedgerStats.ResumeQueued - queuedBefore
+			if invalidated {
+				if queued != 0 {
+					t.Fatalf("first divergence: expired authorization queued %d resumes", queued)
+				}
+			} else {
+				if !matched || queued != 1 || !res.Since.Equal(releaseAt) {
+					t.Fatalf("first divergence: original task not queued once at release: tick=%d matched=%t queued=%d head=%+v", tick, matched, queued, res)
+				}
+				// Away is enqueue minus filler booking; total elapsed also includes
+				// the wait before booking. Neither expected value uses res.Away.
+				away := time.Duration(res.Away) * time.Second
+				if want := releaseAt.Sub(frameAt); away != want || frameAt.Sub(at)+away != releaseAt.Sub(at) {
+					t.Fatalf("first divergence: resume time segments at tick=%d wait=%s away=%s want-away=%s total=%s", tick, frameAt.Sub(at), away, want, releaseAt.Sub(at))
+				}
+				deadline := releaseAt.Add(residentLedgerResumeWindow)
+				if until.Before(deadline) {
+					deadline = until
+				}
+				if !res.Deadline.Equal(deadline) {
+					t.Fatalf("first divergence: resume deadline at tick=%d offset=%s want=%s (relative to original until)", tick, res.Deadline.Sub(until), deadline.Sub(until))
+				}
+			}
+		}
+		release = release || matched
 		if run := r.script; run != nil && run.entryID == program.ID {
 			if invalidated || !funded || !release || run.script != program || originalRun != nil && run != originalRun {
 				t.Fatalf("first divergence: original script re-created or started without its funded handoff at tick %d", tick)
