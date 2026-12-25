@@ -26,35 +26,36 @@ type AssistProduct struct {
 }
 
 type AssistScript struct {
-	ID          string            `json:"id,omitempty"`
-	Folder      string            `json:"folder,omitempty"`
-	Title       string            `json:"title,omitempty"`
-	Category    string            `json:"category,omitempty"`
-	Purpose     string            `json:"purpose,omitempty"`
-	Reason      string            `json:"reason,omitempty"`
-	Steps       []string          `json:"steps,omitempty"`
-	Native      bool              `json:"native,omitempty"`
-	ConfirmPet  bool              `json:"confirmPet,omitempty"`
-	MaterialIDs []int             `json:"materialIDs,omitempty"`
-	Materials   []string          `json:"materials,omitempty"`
-	GoldBudget  int               `json:"goldBudget,omitempty"`
-	Ticket      string            `json:"ticket,omitempty"`
-	Craft       string            `json:"craft,omitempty"`
-	Rebirth     string            `json:"rebirth,omitempty"`
-	Missing     []string          `json:"missing,omitempty"`
-	Contract    string            `json:"contract,omitempty"`
-	Needs       []string          `json:"needs,omitempty"`
-	Consumes    []string          `json:"consumes,omitempty"`
-	Produces    []string          `json:"produces,omitempty"`
-	Products    []AssistProduct   `json:"products,omitempty"`
-	Chain       []AssistChainStep `json:"chain,omitempty"`
-	Gaps        []AssistGap       `json:"gaps,omitempty"`
-	FillItems   []int             `json:"fillItems,omitempty"`
-	FillGold    int               `json:"fillGold,omitempty"`
-	FillOrder   []string          `json:"fillOrder,omitempty"`
-	StartAnyway bool              `json:"startAnyway,omitempty"`
-	Progress    string            `json:"progress,omitempty"`
-	Maps        []string          `json:"maps,omitempty"`
+	ID                   string            `json:"id,omitempty"`
+	Folder               string            `json:"folder,omitempty"`
+	Title                string            `json:"title,omitempty"`
+	Category             string            `json:"category,omitempty"`
+	Purpose              string            `json:"purpose,omitempty"`
+	Reason               string            `json:"reason,omitempty"`
+	Steps                []string          `json:"steps,omitempty"`
+	Native               bool              `json:"native,omitempty"`
+	ConfirmPet           bool              `json:"confirmPet,omitempty"`
+	MaterialIDs          []int             `json:"materialIDs,omitempty"`
+	Materials            []string          `json:"materials,omitempty"`
+	GoldBudget           int               `json:"goldBudget,omitempty"`
+	Ticket               string            `json:"ticket,omitempty"`
+	Craft                string            `json:"craft,omitempty"`
+	Rebirth              string            `json:"rebirth,omitempty"`
+	Missing              []string          `json:"missing,omitempty"`
+	Contract             string            `json:"contract,omitempty"`
+	Needs                []string          `json:"needs,omitempty"`
+	Consumes             []string          `json:"consumes,omitempty"`
+	Produces             []string          `json:"produces,omitempty"`
+	Products             []AssistProduct   `json:"products,omitempty"`
+	Chain                []AssistChainStep `json:"chain,omitempty"`
+	Gaps                 []AssistGap       `json:"gaps,omitempty"`
+	FillItems            []int             `json:"fillItems,omitempty"`
+	FillGold             int               `json:"fillGold,omitempty"`
+	FillOrder            []string          `json:"fillOrder,omitempty"`
+	StartAnyway          bool              `json:"startAnyway,omitempty"`
+	Progress             string            `json:"progress,omitempty"`
+	Maps                 []string          `json:"maps,omitempty"`
+	EarlyFieldRecoveryID string            `json:"earlyFieldRecoveryId,omitempty"`
 }
 
 type AssistGap struct {
@@ -435,6 +436,7 @@ type AssistConfig struct {
 	FieldSpiritKey    string `json:"fieldSpiritKey,omitempty"`
 	StwField          bool   `json:"stwField,omitempty"`
 	StwMP             int    `json:"stwMP,omitempty"`
+	RecoveryPolicyID  string `json:"recoveryPolicyId,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
@@ -471,24 +473,27 @@ type AssistHelp struct {
 func (*AssistHelp) MsgType() string { return "AssistHelp" }
 
 type AssistTaskControl struct {
-	ID             string `json:"id,omitempty"`
-	Action         string `json:"action,omitempty"`
-	ConfirmPet     bool   `json:"confirmPet,omitempty"`
-	ConfirmGold    bool   `json:"confirmGold,omitempty"`
-	ConfirmTicket  bool   `json:"confirmTicket,omitempty"`
-	GoldLimit      int    `json:"goldLimit,omitempty"`
-	ConfirmCraft   bool   `json:"confirmCraft,omitempty"`
-	ConfirmRebirth string `json:"confirmRebirth,omitempty"`
-	ConfirmItems   []int  `json:"confirmItems,omitempty"`
-	FillItems      []int  `json:"fillItems,omitempty"`
-	FillGold       int    `json:"fillGold,omitempty"`
-	StartAnyway    bool   `json:"startAnyway,omitempty"`
-	Step           int    `json:"step,omitempty"`
-	RouteHash      string `json:"routeHash,omitempty"`
-	GuardToken     string `json:"guardToken,omitempty"`
-	TrainGoals     []int  `json:"trainGoals,omitempty"`
-	TrainStats     []int  `json:"trainStats,omitempty"`
-	TrainSaved     int    `json:"trainSaved,omitempty"`
+	ID                   string `json:"id,omitempty"`
+	Action               string `json:"action,omitempty"`
+	ConfirmPet           bool   `json:"confirmPet,omitempty"`
+	ConfirmGold          bool   `json:"confirmGold,omitempty"`
+	ConfirmTicket        bool   `json:"confirmTicket,omitempty"`
+	GoldLimit            int    `json:"goldLimit,omitempty"`
+	ConfirmCraft         bool   `json:"confirmCraft,omitempty"`
+	ConfirmRebirth       string `json:"confirmRebirth,omitempty"`
+	ConfirmItems         []int  `json:"confirmItems,omitempty"`
+	FillItems            []int  `json:"fillItems,omitempty"`
+	FillGold             int    `json:"fillGold,omitempty"`
+	StartAnyway          bool   `json:"startAnyway,omitempty"`
+	Step                 int    `json:"step,omitempty"`
+	RouteHash            string `json:"routeHash,omitempty"`
+	GuardToken           string `json:"guardToken,omitempty"`
+	TrainGoals           []int  `json:"trainGoals,omitempty"`
+	TrainStats           []int  `json:"trainStats,omitempty"`
+	TrainSaved           int    `json:"trainSaved,omitempty"`
+	EarlyFieldRecovery   bool   `json:"earlyFieldRecovery,omitempty"`
+	EarlyFieldRecoveryID string `json:"earlyFieldRecoveryId,omitempty"`
+	RecoveryPolicyID     string `json:"recoveryPolicyId,omitempty"`
 }
 
 func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
@@ -912,6 +917,14 @@ type Logout struct {
 }
 
 func (*Logout) MsgType() string { return "Logout" }
+
+type AssistConfigApplied struct {
+	RecoveryPolicyID string `json:"recoveryPolicyId,omitempty"`
+	Applied          bool   `json:"applied,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+func (*AssistConfigApplied) MsgType() string { return "AssistConfigApplied" }
 
 type AssistPlanResult struct {
 	Parts    []string     `json:"parts,omitempty"`
@@ -1426,11 +1439,12 @@ type NpcTalk struct {
 func (*NpcTalk) MsgType() string { return "NpcTalk" }
 
 type NpcWindow struct {
-	ID      int    `json:"id,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Buttons int    `json:"buttons,omitempty"`
-	Seq     int    `json:"seq,omitempty"`
-	Text    string `json:"text,omitempty"`
+	ID            int    `json:"id,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Buttons       int    `json:"buttons,omitempty"`
+	Seq           int    `json:"seq,omitempty"`
+	Text          string `json:"text,omitempty"`
+	CancelOnClose bool   `json:"cancelOnClose,omitempty"`
 }
 
 func (*NpcWindow) MsgType() string { return "NpcWindow" }

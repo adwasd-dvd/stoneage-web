@@ -19,6 +19,9 @@ type fieldAssist struct {
 	stwAttempts       *[PetSlots + 2]stwRecoveryAttempt
 	lockedRide        *Pet // Session only. A replacement in the same slot must not inherit it.
 	releasedTile      *assistTileWait
+
+	trainingEarlyOffers trainingEarlyOffers
+	recoveryPolicy      assistRecoveryPolicy
 }
 
 type fieldRecovery struct {
@@ -73,87 +76,132 @@ func (a *fieldAssist) stopStationary() {
 	}
 }
 
+// ConfigureAssist keeps the in-world API used by existing callers. Network
+// messages also carry the originating Client, so an old session cannot change
+// a replacement entity's policy.
 func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
+	w.ConfigureAssistFrom(charID, nil, config)
+}
+
+func (w *World) ConfigureAssistFrom(charID int, client Client, config proto.AssistConfig) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil {
+		if e == nil || client != nil && e.client != client {
 			return
 		}
-		a := &e.assist
-		a.regularEncounters = config.RegularEncounters
-		a.waterBreath = config.WaterBreath
-		w.useWaterBreathAssist(e)
-		oldRecovery := a.fieldRecovery
-		a.fieldRecovery = fieldRecovery{
-			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
-			stwField: config.StwField, stwMP: max(0, min(100, config.StwMP)),
-			separateRideHP: config.SeparateRideHP, rideHP: max(0, min(95, config.RideHP)),
-			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine || config.FieldHPKey != "" || config.FieldMPKey != "", spirits: config.Spirits || config.FieldSpiritKey != "",
-			hpKey: config.FieldHPKey, mpKey: config.FieldMPKey, spiritKey: config.FieldSpiritKey,
-		}
-		if !a.stwField {
-			a.stwAttempts = nil
-		}
-		// Limited use has its own opt-in and keys. Older servers ignore all
-		// five fields instead of consuming supplies without a medicine limit.
-		if config.LimitMedicineHP {
-			a.medicine, a.limitMedicineHP = true, true
-			a.medicineHP = max(0, min(95, config.MedicineHP))
-			a.petMedicineHP = max(0, min(95, config.PetMedicineHP))
-			a.hpKey, a.mpKey = config.LimitedHPKey, config.LimitedMPKey
-		}
-		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
-		a.petSwap.petSwapPolicy = petSwapPolicyFrom(config)
-		if a.pauseBelow == 0 {
-			if a.encounterRecovery.paused {
-				a.encounterRecovery.paused = false
-				w.reportEncounterRecovery(e, &a.encounterRecovery, false)
+		p := &e.assist.recoveryPolicy
+		id := config.RecoveryPolicyID
+		if !p.accept(id) {
+			w.invalidateAssistRecoveryPolicy(e)
+			if len(id) > maxRecoveryPolicyIDLength {
+				id = ""
 			}
-			a.encounterRecovery = encounterRecoveryState{}
-		}
-		// Only automatic training vitals holds can be superseded by a
-		// player's threshold change. Never release a manual or payment hold.
-		if task := e.assistTask; task != nil && task.training != nil && task.state == "paused" && e.aiActor == nil {
-			c := task.resume
-			if (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
-				(oldRecovery.pauseBelow != a.pauseBelow || c.charHP > 0 && oldRecovery.healHP != a.healHP ||
-					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold()) {
-				if a.pauseBelow > 0 {
-					a.encounterRecovery.paused = w.belowEncounterHP(e, a.pauseBelow)
-					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, a.pauseBelow)
-				}
-				w.resumePlayerAssistTask(e, task, "按新的体力设置重新检查练级条件")
-			}
-		}
-		if config.Hunt == a.hunt {
+			e.client.Send(&proto.AssistConfigApplied{RecoveryPolicyID: id, Reason: string(assistReasonRecoveryPolicy)})
 			return
 		}
-		if config.Hunt == "stationary" {
-			var reason string
-			switch {
-			case w.game.Battle == nil || w.Rules.EncounterRate <= 0:
-				reason = "此线路未开启野怪遇敌"
-			case e.party != nil && e.party.slots[0] != e:
-				reason = "组队时只有队长可以原地遇敌"
-			default:
-				if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area == nil || area.ProbMax <= 0 {
-					reason = "这里没有野怪，请先到遇敌区域"
+		if id != "" {
+			defer func() {
+				if p.waiting() {
+					w.invalidateAssistRecoveryPolicy(e)
 				}
-			}
-			if reason != "" {
-				a.hunt = ""
-				e.client.Send(&proto.AssistHuntState{Reason: reason})
-				return
-			}
+			}()
 		}
-		switch config.Hunt {
-		case "stationary", "patrol":
-			a.hunt = config.Hunt
-			a.nextEncounter = w.now().Add(10 * time.Second)
-		default:
-			a.hunt = ""
+		w.applyAssistConfig(e, config)
+		if id != "" {
+			p.applied = id
+			e.client.Send(&proto.AssistConfigApplied{RecoveryPolicyID: id, Applied: true})
 		}
 	})
+}
+
+func (w *World) applyAssistConfig(e *entity, config proto.AssistConfig) {
+	a := &e.assist
+	a.regularEncounters = config.RegularEncounters
+	a.waterBreath = config.WaterBreath
+	w.useWaterBreathAssist(e)
+	oldRecovery := a.fieldRecovery
+	a.fieldRecovery = fieldRecovery{
+		healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
+		stwField: config.StwField, stwMP: max(0, min(100, config.StwMP)),
+		separateRideHP: config.SeparateRideHP, rideHP: max(0, min(95, config.RideHP)),
+		mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine || config.FieldHPKey != "" || config.FieldMPKey != "", spirits: config.Spirits || config.FieldSpiritKey != "",
+		hpKey: config.FieldHPKey, mpKey: config.FieldMPKey, spiritKey: config.FieldSpiritKey,
+	}
+	if !a.stwField {
+		a.stwAttempts = nil
+	}
+	// Limited use has its own opt-in and keys. Older servers ignore all
+	// five fields instead of consuming supplies without a medicine limit.
+	if config.LimitMedicineHP {
+		a.medicine, a.limitMedicineHP = true, true
+		a.medicineHP = max(0, min(95, config.MedicineHP))
+		a.petMedicineHP = max(0, min(95, config.PetMedicineHP))
+		a.hpKey, a.mpKey = config.LimitedHPKey, config.LimitedMPKey
+	}
+	a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
+	a.petSwap.petSwapPolicy = petSwapPolicyFrom(config)
+	if a.pauseBelow == 0 {
+		if a.encounterRecovery.paused {
+			a.encounterRecovery.paused = false
+			w.reportEncounterRecovery(e, &a.encounterRecovery, false)
+		}
+		a.encounterRecovery = encounterRecoveryState{}
+	}
+	recoveryChanged := oldRecovery != a.fieldRecovery
+	if recoveryChanged || config.RecoveryPolicyID != "" {
+		a.trainingEarlyOffers = trainingEarlyOffers{}
+	}
+	// Only automatic training vitals holds can be superseded by a
+	// player's threshold change. Never release a manual or payment hold.
+	if task := e.assistTask; task != nil && task.training != nil && e.aiActor == nil {
+		if recoveryChanged || config.RecoveryPolicyID != "" {
+			// The consent was for the previous selections, not newly enabled supplies.
+			task.training.earlyFieldRecovery = false
+		}
+		c := task.resume
+		thresholdChanged := (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
+			(oldRecovery.pauseBelow != a.pauseBelow || c.charHP > 0 && oldRecovery.healHP != a.healHP ||
+				c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold())
+		if task.state == "paused" && !task.recoveryPolicyHold && (c.trainingFieldConflict && recoveryChanged || thresholdChanged) {
+			if a.pauseBelow > 0 {
+				threshold := a.pauseBelow
+				if c.trainingFieldConflict && a.encounterRecovery.paused {
+					threshold = a.resumeAt // do not lose an engaged explicit resume line
+				}
+				a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, threshold)
+				a.encounterRecovery.paused = a.encounterRecovery.pauseTrigger != ""
+			}
+			w.resumePlayerAssistTask(e, task, "按新的体力设置重新检查练级条件")
+		}
+	}
+	if config.Hunt == a.hunt {
+		return
+	}
+	if config.Hunt == "stationary" {
+		var reason string
+		switch {
+		case w.game.Battle == nil || w.Rules.EncounterRate <= 0:
+			reason = "此线路未开启野怪遇敌"
+		case e.party != nil && e.party.slots[0] != e:
+			reason = "组队时只有队长可以原地遇敌"
+		default:
+			if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area == nil || area.ProbMax <= 0 {
+				reason = "这里没有野怪，请先到遇敌区域"
+			}
+		}
+		if reason != "" {
+			a.hunt = ""
+			e.client.Send(&proto.AssistHuntState{Reason: reason})
+			return
+		}
+	}
+	switch config.Hunt {
+	case "stationary", "patrol":
+		a.hunt = config.Hunt
+		a.nextEncounter = w.now().Add(10 * time.Second)
+	default:
+		a.hunt = ""
+	}
 }
 
 func (w *World) assistReducesWild(e *entity) bool {
@@ -178,6 +226,9 @@ func (w *World) assistReducesWild(e *entity) bool {
 }
 
 func (w *World) assistStationary(e *entity, next *time.Time) {
+	if e.assistRecoveryPolicyHeld() {
+		return
+	}
 	now := w.now()
 	if next.IsZero() {
 		*next = now.Add(10 * time.Second)
@@ -194,11 +245,17 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
-	return w.useWaterBreathAssist(e) || w.tickAssistPetSwap(e) || w.tickFieldRecovery(e)
+	if !e.assistRecoveryPolicyHeld() && (w.useWaterBreathAssist(e) || w.tickAssistPetSwap(e)) {
+		return true
+	}
+	return w.tickFieldRecovery(e)
 }
 
 func (w *World) tickFieldRecovery(e *entity) bool {
-	w.checkSTWTrial(e)
+	held := e.assistRecoveryPolicyHeld()
+	if !held {
+		w.checkSTWTrial(e)
+	}
 	policy, state := e.fieldRecoveryPolicy()
 	switch {
 	case policy.pauseBelow <= 0:
@@ -226,10 +283,15 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 	if !state.paused {
 		state.pauseTrigger = ""
 	}
+	// Keep the last applied encounter guard while waiting for a new
+	// policy, without performing care or releasing a held training task.
+	if held {
+		w.reportEncounterRecovery(e, state, false)
+		return false
+	}
 	if state.paused {
-		policy.healHP = max(policy.healHP, policy.resumeAt)
-		policy.petHP = max(policy.petHP, policy.resumeAt)
-		policy.rideHP = max(policy.rideHP, policy.resumeAt)
+		policy = encounterCareGoals(policy, e.aiActor == nil && policy.stwField && e.assistTask != nil &&
+			e.assistTask.training != nil && e.assistTask.training.destination.campaign)
 	}
 	// A training pause has hysteresis. Continue enabled care to the
 	// requested resume line without changing the saved trigger or turning
@@ -352,21 +414,25 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	return !a.stwField && (healOwner() || w.assistRecoverMP(e, a, maxMP))
 }
 
-func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
+func (w *World) assistMPSlot(e *entity, a fieldRecovery, maxMP int) int {
 	// Even a pure MP item clamps zero HP to one in useRecoveryField.
 	// With limits enabled, mixed items must pass the HP selection above,
 	// including the recovery threshold and the player's exact HP choice.
 	if !a.medicine || a.limitMedicineHP && e.char.HP == 0 {
-		return false
+		return -1
 	}
 	if a.stwField {
 		if e.char.MP >= min(a.stwMP, maxMP) || e.char.HP == 0 {
-			return false
+			return -1
 		}
 	} else if e.char.MP*100 >= a.mp*maxMP {
-		return false
+		return -1
 	}
-	slot := w.pickRecoverySlot(e, false, false, maxMP-e.char.MP, recoverySelection{a.mpKey, a.stwField}, a.limitMedicineHP)
+	return w.pickRecoverySlot(e, false, false, maxMP-e.char.MP, recoverySelection{a.mpKey, a.stwField}, a.limitMedicineHP)
+}
+
+func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
+	slot := w.assistMPSlot(e, a, maxMP)
 	if slot < 0 || a.stwField && !w.allowStwRecovery(e, nil, PetSlots+1, e.char.MP) {
 		return false
 	}
@@ -374,7 +440,7 @@ func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
 	return true
 }
 
-func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, maxHP, hp int) bool {
+func (w *World) assistHealingSlot(e *entity, a fieldRecovery, pet *Pet, maxHP, hp int) int {
 	missing := maxHP - hp
 	spirit := func() int {
 		if !a.spirits {
@@ -408,6 +474,11 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 	if slot < 0 {
 		slot = second()
 	}
+	return slot
+}
+
+func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, maxHP, hp int) bool {
+	slot := w.assistHealingSlot(e, a, pet, maxHP, hp)
 	if slot < 0 || a.stwField && !w.allowStwRecovery(e, pet, target, hp) {
 		return false
 	}

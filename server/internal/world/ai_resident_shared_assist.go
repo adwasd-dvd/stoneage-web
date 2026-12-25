@@ -167,6 +167,11 @@ func (w *World) startResidentSharedAssist(e *entity, id, title string) bool {
 // startResidentSharedGoal starts a task, optionally as a goal segment. The
 // command names the task and any items the resident authorizes.
 func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) bool {
+	return w.startResidentSharedGoalWithTravel(e, command, title, goal, command.ID == trioTrainingID)
+}
+
+// A restored trio is a continuation of the goal, not a fresh spending decision.
+func (w *World) startResidentSharedGoalWithTravel(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, allowTrioTravel bool) bool {
 	r := e.aiActor.resident
 	id := command.ID
 	if r.sharedAssist != nil {
@@ -179,6 +184,9 @@ func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskContr
 		r.lastScript, r.lastScriptUntil = id, w.now().Add(residentSharedAssistCooldown)
 		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)
 		return false
+	}
+	if allowTrioTravel && id == trioTrainingID && e.aiActor.owner == nil && run.task.training != nil && run.task.training.destination.trioVillageTrip() {
+		w.authoriseResidentTrioVillage(e, run.task)
 	}
 	if id == sotEleventhWalk && sotCHolds(e, 11) {
 		run.task.sotWellJourney = true

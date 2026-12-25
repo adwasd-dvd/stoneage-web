@@ -145,6 +145,10 @@ func TestTrioRestart(t *testing.T) {
 			return
 		}
 		e.char.HP, e.char.MP = w.maxHPMP(e)
+		if !w.residentTrioVillageAuthorised(e, e.assistTask) {
+			t.Error("fresh scored trio did not grant current-task travel authority")
+			return
+		}
 		key = p.key
 		c := e.char
 		c.Floor, c.X, c.Y = e.floor, e.x, e.y
@@ -157,10 +161,13 @@ func TestTrioRestart(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	for _, variant := range []string{"original", "expired", "different pets", "no sharing", "different level", "disabled"} {
+	for _, variant := range []string{"original", "outer record", "expired", "different pets", "no sharing", "different level", "disabled"} {
 		t.Run(variant, func(t *testing.T) {
 			state, cp := snap, *snap.Trio
 			state.Trio = &cp
+			if variant == "outer record" {
+				state.Character.Hometown, state.Character.Elder = 0, -1
+			}
 			if variant == "expired" {
 				cp.Until = time.Unix(1, 0)
 			}
@@ -200,14 +207,25 @@ func TestTrioRestart(t *testing.T) {
 			if e == nil || p.resident.trio != nil || e.char.Gold != snap.Gold {
 				t.Fatal("relogin")
 			}
-			if variant != "original" {
+			if variant != "original" && variant != "outer record" {
 				if e.assistTask != nil {
 					t.Fatal("unsafe restart")
 				}
 				return
 			}
-			if !e.trainingPets() || !e.assistTask.training.destination.trio || e.assistTask.training.pair != v.selectedTrainingPair(e) {
+			task := e.assistTask
+			if !e.trainingPets() || task == nil || !task.training.destination.trio || task.training.pair != v.selectedTrainingPair(e) {
 				t.Fatal("lost trio")
+			}
+			if v.residentTrioVillageAuthorised(e, task) || v.trioTravelBudget(e, task) != 0 || task.training.village.mode != trioVillageUndecided {
+				t.Fatal("relogin recreated travel authority from a saved training goal")
+			}
+			if variant == "outer record" {
+				at, before := v.elderPos(e), e.inv.String()
+				if v.trioFishingRecord(e) || !v.stepTrioVillage(e, task) || task.state != "paused" || task.reason != assistReasonConfirmation ||
+					v.elderPos(e) != at || e.char.Gold != snap.Gold || e.inv.String() != before || e.window != nil {
+					t.Fatalf("relogin with an outer record did not pause before changing assets: %s %s", task.state, task.reason)
+				}
 			}
 		})
 	}

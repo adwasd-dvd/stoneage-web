@@ -34,6 +34,8 @@ type assistResumeCondition struct {
 	lineup                *trainingPair           // role identities at a temporary handoff
 	heldPet               *Pet                    // A replacement gets a fresh threshold check on the next training step.
 	petRoute              *activities.NativeRoute // battle pet must meet this route again
+
+	trainingFieldConflict bool // recheck only this automatic hold after an STW policy edit
 }
 
 func (c assistResumeCondition) auto() bool {

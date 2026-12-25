@@ -81,8 +81,17 @@ func (w *World) trainingStatus(e *entity, t *playerAssistTraining, stop training
 func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 	t := task.training
 	resident := isResident(e)
+	policy, state := e.fieldRecoveryPolicy()
 	if !resident && t.budget <= 0 {
-		return false
+		// Running assist tasks skip the global field-recovery tick.
+		// With no encounter hold the campaign must still honor STW.
+		if t.clinic || !policy.stwField || policy.pauseBelow != 0 || !w.trainingCampaignAtStop(e) {
+			return false
+		}
+		if e.busy() || e.window != nil || w.tickFieldRecovery(e) {
+			return true
+		}
+		return w.holdTrainingFieldRecovery(e, policy, 85, t.earlyFieldRecovery)
 	}
 	origin := w.trainingOrigin(e)
 	if origin != 0 {
@@ -95,18 +104,33 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 		}
 	}
 	threshold := 85
-	policy, state := e.fieldRecoveryPolicy()
 	if policy.pauseBelow > 0 {
 		threshold = policy.pauseBelow
 		if state.paused {
 			threshold = policy.resumeAt
 		}
 	}
-	if !t.clinic && w.belowEncounterHP(e, threshold) {
-		if w.tickAssistRecovery(e) {
+	if !t.clinic {
+		low := w.belowEncounterHP(e, threshold)
+		stw := e.aiActor == nil && policy.stwField && w.trainingCampaignAtStop(e)
+		if stw && (e.busy() || e.window != nil) {
 			return true
 		}
-		t.clinic = true
+		if low && w.tickAssistRecovery(e) || !low && stw && w.tickFieldRecovery(e) {
+			return true
+		}
+		if low {
+			if stw {
+				if state.paused {
+					threshold = policy.resumeAt
+					policy = encounterCareGoals(policy, true)
+				}
+				if w.holdTrainingFieldRecovery(e, policy, threshold, t.earlyFieldRecovery && policy.pauseBelow == 0) {
+					return true
+				}
+			}
+			t.clinic = true
+		}
 	}
 	if resident && !t.clinic && t.destination.trio && w.freeBagSlots(e) < residentFieldJunkFree &&
 		w.trainingCampaignAtStop(e) && w.dropResidentFieldJunk(e) {
@@ -285,7 +309,7 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 	}
 	cash := w.residentDiscretionaryGold(e)
 	if e.floor == fishingVillage {
-		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
+		if !t.destination.trioVillageTrip() && w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
 			offer := w.trainingReturnOffer(e)
 			if offer.shop != nil && offer.good.price <= cash {
 				if walk(residentCounter(offer.shop), "buy") {
@@ -348,6 +372,10 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 // Keep the spare for a failed native recall with a protected item. No
 // consuming player items, freight, quest tickets or a different village.
 func (w *World) returnFromTraining(e *entity) {
+	if task := e.assistTask; task != nil && task.training != nil && task.training.destination.trioVillageTrip() {
+		w.returnTrioVillage(e, task)
+		return
+	}
 	if !isResident(e) && w.elderPos(e).Floor != fishingElderHouse {
 		w.pausePlayerAssistTask(e, "记录点不在渔村，请自行回渔村或村长家后继续")
 		return
