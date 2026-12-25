@@ -461,7 +461,24 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.stepResidentQuestResupply(e) {
 		return true
 	}
+	res := r.unpaidHeroBagReturn()
+	if res != nil && plan.ID == heroBagReturnQuest {
+		if clinic := res.heroBagReturn.clinic; clinic != nil && clinic.phase != heroBagClinicExited {
+			return false // The visit holds the attempt, never the right to buy here.
+		}
+	}
 	quote, ok := w.residentQuestTravelQuote(e, plan)
+	if res != nil && plan.ID == heroBagReturnQuest {
+		// Use the real counter, with its current full itinerary and reserve
+		// checks. This handback cannot book another savings goal or buy
+		// a changed offer, even before the next ledger observation.
+		step, hasStep := w.residentActivityStep(e, plan)
+		if !ok || !res.heroBagReturn.returned || e.floor != fishingVillage || r.returning || w.now().Before(r.nextPetQuest) ||
+			!hasStep || step.Target.Action != "feather" || step.Target.To != 1000 || step.Lack == nil || step.Lack.Name != heroBagReturnFeather ||
+			!w.canKeepHeroBagFare(e, r.workLedger, res) || quote.offer != res.heroBagFare.offer || quote.cost != quote.offer.good.price {
+			return false
+		}
+	}
 	if quote.goldGap != nil {
 		w.commitResidentGoldGap(e, plan.Title, quote.goldGap)
 		return false

@@ -398,7 +398,7 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 	// Check ownership before planning supplies or committing a paid trip.
 	// An earlier market bid may have started the return on this same turn.
 	r := e.aiActor.resident
-	if r.script != nil || r.deferActivityDispatch(id) {
+	if r.script != nil || r.deferActivityDispatch(id) || id == heroBagReturnQuest && r.unpaidHeroBagReturn() != nil {
 		return false
 	}
 	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
