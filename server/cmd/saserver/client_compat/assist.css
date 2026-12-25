@@ -53,9 +53,13 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-stage:not(:has(.sa-assist-panel:not([hidden]), .sa-assist-resume:not([hidden]), .sa-assist-guard:not([hidden]), .sa-assist-settings[open])) {
     --assist-dock-width: 54px;
   }
-  .sa-assist-bar { flex-direction: column; }
+  .sa-assist > .sa-assist-bar { flex-flow: column nowrap; justify-content: flex-start; }
   /* Six lines of two characters: a lost reply's notice fits without scrolling. */
   .sa-assist-bar output { max-height: 9em; overflow: auto; scrollbar-width: none; }
+  /* The text is last and alone gives way on a low screen, so a report never
+     moves 暂停 and 停止 or pushes them out of view. */
+  .sa-assist-bar > output { order: 1; line-height: 1.25; }
+  .sa-assist-bar > button { flex: none; }
 }
 @media (orientation: portrait) {
   .sa-assist-stage:has(> .sa-assist:not([hidden])) {
@@ -546,6 +550,9 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 #sa-assist-map > .sa-stw-grid button { padding-inline: 1px; font-size: 13px; }
 .sa-assist-panel > .sa-assist-actions { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 3px; border: 2px groove #eee; align-items: center; }
 .sa-assist-panel .sa-assist-actions output { font-size: 13px; }
+/* The panel's foot grows upward. 暂停 and 停止 stay on its last line, where they
+   are, when a status line comes or goes above them. */
+.sa-assist-panel > .sa-assist-actions > .sa-assist-checks { order: 1; flex: 1 0 100%; position: sticky; bottom: 0; }
 .sa-assist-panel .sa-assist-actions [role=status], .sa-assist-panel .sa-assist-details output[role=status],
 .sa-assist-panel .sa-assist-chain li[data-state=missing] small:last-child,
 .sa-assist-panel .sa-assist-missing li, .sa-assist-panel .sa-assist-dropping { color: #8c1604; }

@@ -6021,6 +6021,22 @@ test("2731: the sideways bar is tall enough for the whole notice and spends no w
   assert.match(rules[0][1], /scrollbar-width: none/);
 });
 
+// A report often changes how much text there is. scripts/assist-reply-hit.cjs
+// presses the real buttons; this keeps the rules it depends on.
+test("2731: text that comes and goes with a report never moves pause and stop", () => {
+  const css = readFileSync(new URL("./assist.css", import.meta.url), "utf8");
+  const rule = selector => {
+    const found = css.split("\n").map(line => line.trim()).filter(line => line.startsWith(selector + " {"));
+    assert.equal(found.length, 1, selector);
+    return found[0];
+  };
+  assert.match(rule(".sa-assist > .sa-assist-bar"), /flex-flow: column nowrap; justify-content: flex-start/);
+  assert.match(rule(".sa-assist-bar > output"), /order: 1;/);
+  assert.match(rule(".sa-assist-bar > button"), /flex: none/);
+  assert.match(rule(".sa-assist-panel > .sa-assist-actions > .sa-assist-checks"),
+    /order: 1; flex: 1 0 100%; position: sticky; bottom: 0/);
+});
+
 // presentAssistCheckpoint ends an expired or misplaced checkpoint with these two
 // texts, from a login read that does not wait for the player's clicks.
 const dropped = ["已超过一天，需要时请从头开始", "但角色已不在原处，需要时请从头开始"];
