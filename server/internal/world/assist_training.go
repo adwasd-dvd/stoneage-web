@@ -29,6 +29,8 @@ type playerAssistTraining struct {
 	next           time.Time
 	confirmTicket  bool
 	boughtFeather  bool
+
+	earlyFieldRecovery bool // only for the current explicit human start
 	// goal is set when the route ends in a goal segment.
 	goal *assistGoalRun
 	// What an imported program started with, to measure its contract.

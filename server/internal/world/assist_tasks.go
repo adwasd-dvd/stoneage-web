@@ -304,16 +304,30 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			return
 		}
 		task := e.assistTask
+		// Consent and its token exist only at this authenticated start boundary.
+		// Never copy either into task.start, a checkpoint, or another action.
+		early, earlyID := command.EarlyFieldRecovery, command.EarlyFieldRecoveryID
+		command.EarlyFieldRecovery, command.EarlyFieldRecoveryID = false, ""
 		switch command.Action {
 		case "guard", "guard-cancel":
 			w.controlBridge(e, task, command)
 		case "start":
+			validEarly := e.assist.trainingEarlyOffers.take(w.now(), command.ID, earlyID)
 			if task != nil {
 				task.sendStatus(e, task.state, task.detail, true)
 				return
 			}
-			if _, outcome := w.startAssistTask(e, command); outcome.Reason == assistReasonUnknownTask {
+			if early && (!validEarly || !w.canOfferTrainingEarly(e, command.ID)) {
+				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", PauseKind: string(assistReasonConfirmation),
+					Detail: "本次提前恢复确认缺失、已失效或设置不再适用；请刷新脚本目录后重新选择，或按默认不提前恢复开练"})
+				return
+			}
+			started, outcome := w.startAssistTask(e, command)
+			if outcome.Reason == assistReasonUnknownTask {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: outcome.Detail})
+			}
+			if early && started != nil && started.training != nil && started.training.destination.campaign {
+				started.training.earlyFieldRecovery = true
 			}
 		case "mm-confirm", "mm-decline":
 			if task != nil && task.mm != nil && task.state == "paused" && task.reason == mmConsent && command.ID == task.start.ID && command.RouteHash != "" && command.RouteHash == task.ticketPrompt {
@@ -383,6 +397,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				w.resumePlayerAssistTask(e, task, "从当前地图和任务进度继续")
 			}
 		case "stop":
+			e.assist.trainingEarlyOffers = trainingEarlyOffers{}
 			w.cancelAssistTask(e, task)
 		case "resume_checkpoint":
 			w.resumeAssistCheckpoint(e)

@@ -343,6 +343,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		handoffs := append(w.assistHandoffs(e), w.northHandoffs(e, entries)...)
 		handoffs = append(handoffs, w.giiruHandoffs(e, entries)...)
 		handoffs = append(handoffs, w.southHandoffs(e, entries)...)
+		w.issueTrainingEarlyOffers(e, entries)
 		e.client.Send(&proto.AssistCatalog{CheckSeq: checkSeq, Scripts: entries, Handoffs: handoffs})
 	})
 }
