@@ -149,6 +149,30 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 
 	var packed, leftVillage, refilled, release, funded, invalidated, advanced bool
 	var originalRun *residentScriptRun
+	var releasedHead *residentWorkResume
+	var lastDispatch string
+	var dispatchDone bool
+	traceDispatch := func(tick int, phase string) {
+		if releasedHead == nil || dispatchDone && phase != "budget" {
+			return
+		}
+		state, changedHead := continuityDispatchState2178(w, e, l, releasedHead, at, plan)
+		if state == lastDispatch && phase != "budget" {
+			return
+		}
+		lastDispatch = state
+		step, hasStep := w.residentActivityStep(e, plan)
+		q, ready := w.residentQuestTravelQuote(e, plan)
+		lacksFeather := hasStep && step.Lack != nil && step.Lack.Name == feather
+		gap := 0
+		if q.goldGap != nil {
+			gap = q.goldGap.Need
+		}
+		t.Logf("original dispatch tick=%d phase=%s %s step=%t/%s→%d lacks-ticket=%t step-blocked=%t quote=%t cost=%d needs-space=%t gold-target=%d dispatch-deferred=%t departure-block=%q action=%q",
+			tick, phase, state, hasStep, step.Target.Action, step.Target.To, lacksFeather, step.Blocked != "", ready, q.cost, q.needsBagSpace, gap,
+			lacksFeather && !ready && !q.needsBagSpace, w.residentQuestDepartureBlock(e), p.goal)
+		dispatchDone = changedHead
+	}
 	var extraTicks, settlements, paid int
 	var refillArea *data.EncountArea
 	var refillRoom *battleRoom
@@ -156,6 +180,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	defer func() { game.Battle.Enemies = originalEnemies }()
 	for tick := 1; tick <= 1200; tick++ {
 		*now = now.Add(time.Second)
+		traceDispatch(tick, "before-step")
 		before, beforeSlots := e.char.Gold, w.freeBagSlots(e)
 		beforeFee := r.nativeRouteFees[heroEntryFareKey]
 		ft := e.fight
@@ -272,6 +297,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		if funded && !release && (!invalidated || justFunded) {
 			timingBefore = continuityLedgerTiming2178(w, l, key, resumeKey, at, until)
 		}
+		traceDispatch(tick, "before-ledger")
 		w.observeResidentWorkLedger(e)
 		res := l.Resume
 		matched := res != nil && res.Key == resumeKey && res.Bid.Quest == quest && res.Bid.Script == program.ID
@@ -310,8 +336,10 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				if !res.Deadline.Equal(deadline) {
 					t.Fatalf("first divergence: resume deadline at tick=%d offset=%s want=%s (relative to original until)", tick, res.Deadline.Sub(until), deadline.Sub(until))
 				}
+				releasedHead = res
 			}
 		}
+		traceDispatch(tick, "after-ledger")
 		release = release || matched
 		if run := r.script; run != nil && run.entryID == program.ID {
 			if invalidated || !funded || !release || run.script != program || originalRun != nil && run != originalRun {
@@ -350,8 +378,33 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			t.Fatalf("first divergence: no autonomous departure within 150 ticks: packed=%t floor=%d slots=%d wallet=%d/%d action=%q", packed, e.floor, slots, after, need, p.goal)
 		}
 	}
+	traceDispatch(1200, "budget")
 	t.Fatalf("first incomplete phase at tick budget: packed=%t left=%t refilled=%t settles=%d funded=%t released=%t paid=%d run=%t expired=%t floor=%d slots=%d wallet=%d/%d action=%q",
 		packed, leftVillage, refilled, settlements, funded, release, paid, originalRun != nil, invalidated, e.floor, w.freeBagSlots(e), e.char.Gold, need, p.goal)
+}
+
+// A queue entry, the selected funded bid and a running interpreter are
+// different witnesses. Keep the original head identity even if it disappears.
+// Only report changed state, not movement or the passing clock on every tick.
+func continuityDispatchState2178(w *World, e *entity, l *residentWorkLedger, original *residentWorkResume, at time.Time, plan activities.Plan) (string, bool) {
+	r, now := e.aiActor.resident, w.now()
+	head, entry, run := "", "", ""
+	if l.Resume != nil {
+		head = l.Resume.Key
+	}
+	if x := l.entry(original.Entry); x != nil {
+		entry = string(x.Status)
+	}
+	if r.script != nil {
+		run = fmt.Sprintf("%s:%d", r.script.entryID, r.script.pc)
+	}
+	bid, stats := residentSelectedBid(r.intent), &w.aiActors.workLedgerStats
+	selected := bid.fundedDispatch == original && bid.Goal == original.Bid.Goal && bid.Quest == original.Bid.Quest && bid.Script == original.Bid.Script
+	return fmt.Sprintf("head=%q original=%t next=%d entry=%q tries=%d retry-ready=%t deadline=+%s live=%t stale=%t applied/resumed/failed=%d/%d/%d misses=%+v intent=%s/%s/%s bound=%t intent-live=%t valid=%t blocked=%t run=%q assist=%t returning=%t busy=%t in-fight=%t cooldown=%t trials=%d gate-layover=%t floor=%d wallet=%d available=%d working=%d slots=%d held=%d ticket-paid=%t",
+		head, l.Resume == original, len(l.ResumeNext), entry, original.Tries, !now.Before(original.NextTry), original.Deadline.Sub(at), now.Before(original.Deadline), w.staleFundedActivity(original, now),
+		stats.ResumeApplied, stats.Resumed, stats.ResumeFailed, stats.ResumeMisses, bid.Goal, bid.Quest, bid.Script, selected, now.Before(r.intent.Until), selected && w.validSupplyResume(e, original),
+		w.residentWorkBlocked(e, original.Bid), run, r.sharedAssist != nil || e.assistTask != nil, r.returning, e.busy(), e.fight != nil, now.Before(r.nextPetQuest), w.aiActors.activeScriptTrials, r.training.gateLayover,
+		e.floor, e.char.Gold, w.residentDiscretionaryGold(e), w.residentTravelWorkingGold(e, plan)+heroStorageReserve(e, plan), w.freeBagSlots(e), w.residentQuestFeatherCount(e, "feather:1000"), original.ticketPaid), l.Resume != original
 }
 
 // Report deltas from the saved preflight times, not from the resume itself.
