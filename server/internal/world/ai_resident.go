@@ -1044,7 +1044,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		goal = circuit.leaveVillage[side]
 		if w.residentClinicBeforeMarket(e) {
 			p.goal = "rest"
-			if w.startResidentClinicScript(e) {
+			if w.startResidentReturnClinic(e) {
 				return
 			}
 		}
@@ -1058,7 +1058,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		}
 		if r.returning {
 			goal = circuit.returnHome[side]
-			if !r.clinicVisited && w.residentReturnNeedsClinic(e) && w.startResidentClinicScript(e) {
+			if !r.clinicVisited && w.residentReturnNeedsClinic(e) && w.startResidentReturnClinic(e) {
 				return
 			}
 		} else if !r.resupplied {
@@ -1193,6 +1193,16 @@ func (w *World) stepResidentRuleAction(e *entity) {
 	}
 	p.goal = "explore"
 	markResidentActivity(e, activityExplore)
+	if res := r.unpaidHeroBagReturn(); res != nil && e.floor == fishingClinic && goal == circuit.leaveClinic[side] {
+		if clinic := res.heroBagReturn.clinic; clinic != nil && clinic.phase == heroBagClinicTreated && w.canKeepHeroBagFare(e, r.workLedger, res) {
+			w.walkAIResidentWithWarp(e, goal, func() {
+				if e.floor == fishingVillage && e.moveEpoch == clinic.epoch+2 {
+					clinic.phase, clinic.run = heroBagClinicExited, nil
+				}
+			})
+			return
+		}
+	}
 	w.walkAIResident(e, goal)
 }
 
@@ -1868,6 +1878,11 @@ func (w *World) advanceResidentExpedition(e *entity) bool {
 		len(r.circuit.expedition) > 0 || e.busy() {
 		return false
 	}
+	// Do not install a competing expedition in the step that is taking an
+	// authorized full-bag return home. Ordinary retreats still use this trail.
+	if res := r.unpaidHeroBagReturn(); r.returning && res != nil && w.canKeepHeroBagFare(e, r.workLedger, res) {
+		return false
+	}
 	stop := fishingExpedition[len(fishingExpedition)-1]
 	area := w.game.Battle.AreaAt(fishingOutskirts, stop.x, stop.y)
 	if area == nil || area.Index != 37 {
@@ -2111,6 +2126,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 				if !hurt && now.Before(r.gateForageUntil) && w.savingResidentQuestFare(e) && w.resumeGateForage(e) {
 					return true
 				}
+				w.beginHeroBagReturn(e)
 				reason = "背包已满，有货可出售，回村卸货"
 			}
 			if reason != "" {

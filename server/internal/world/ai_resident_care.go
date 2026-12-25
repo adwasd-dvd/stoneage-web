@@ -95,6 +95,7 @@ func (w *World) startResidentClinicScript(e *entity) bool {
 func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 	r := e.aiActor.resident
 	task, used := run.task, false
+	clinic := w.activeHeroBagClinic(e, run)
 	if e.assistTask != task && (task.state == "running" || task.state == "paused") {
 		// The entity lost the task without it ending (a restart or a
 		// respawn that kept the hold). The visit never happened: let the
@@ -107,6 +108,12 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 		if !stuck && w.now().Sub(task.care.started) < careMaxRun {
 			// The resident's paced step drives the shared executor.
 			w.advanceAssistTask(e, task)
+			// Resident care walks synchronously. Only this run's native
+			// clinic entry can advance the unpaid return's marker.
+			if clinic != nil && clinic.phase == heroBagClinicApproach && e.assistTask == task &&
+				e.floor == fishingClinic && e.moveEpoch == clinic.epoch+1 {
+				clinic.phase = heroBagClinicInside
+			}
 			if e.assistTask == task {
 				return true
 			}
@@ -131,6 +138,10 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 		// As before, one attempt per return trip: the resident then goes
 		// home whether or not the fee could be paid.
 		r.clinicVisited = true
+		if clinic != nil && clinic.phase == heroBagClinicInside && used && result.State == assistTaskCompleted &&
+			task.care.treated && !w.residentReturnNeedsClinic(e) {
+			clinic.phase = heroBagClinicTreated
+		}
 	case careCharm:
 		if result.State != assistTaskCompleted {
 			r.nextCharmCare = w.now().Add(3 * time.Minute)
