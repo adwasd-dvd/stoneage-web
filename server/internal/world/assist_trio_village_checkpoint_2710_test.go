@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sa/server/internal/battle"
@@ -59,14 +60,41 @@ func trio2710Game(t *testing.T) *data.Game {
 	return g
 }
 
-func newTrio2710Replay(t *testing.T, g *data.Game) *trio2710Replay {
+// Keep the native timer callbacks and the command consumer in the same bubble.
+// Game time is still driven by the replay from the original wall-clock start.
+func runTrio2710Replay(t *testing.T, name string, run func(*testing.T, time.Time)) {
+	t.Run(name, func(t *testing.T) {
+		now := time.Now()
+		synctest.Test(t, func(t *testing.T) { run(t, now) })
+	})
+}
+
+func stopTrio2710BattleTimers(w *World) {
+	w.Do(func() {
+		for _, e := range w.players {
+			if e.fight == nil || e.fight.room.timer == nil {
+				continue
+			}
+			room := e.fight.room
+			if !room.timer.Stop() {
+				// An already started callback still enters Do. Make its
+				// turn check fail even if it has not submitted yet.
+				room.turn++
+			}
+			room.timer = nil
+		}
+	})
+}
+
+func newTrio2710Replay(t *testing.T, g *data.Game, now time.Time) *trio2710Replay {
 	t.Helper()
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "trio-2710.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 2710)
-	r := &trio2710Replay{w: w, db: db, now: w.now()}
+	w.started = now
+	r := &trio2710Replay{w: w, db: db, now: now}
 	w.now = func() time.Time { return r.now }
 	done := make(chan struct{})
 	go func() {
@@ -76,9 +104,13 @@ func newTrio2710Replay(t *testing.T, g *data.Game) *trio2710Replay {
 		}
 	}()
 	t.Cleanup(func() {
+		stopTrio2710BattleTimers(w)
 		if !w.Flush(5 * time.Second) {
 			t.Error("save queue did not flush")
 		}
+		// Stop alone does not join AfterFunc. Wait while the command
+		// consumer is still alive, so any started Do can complete.
+		synctest.Wait()
 		close(w.cmds)
 		<-done
 		close(w.saves)
@@ -614,8 +646,8 @@ func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 	}
 	const clinic = 10000
 	for _, phase := range []string{"purchased_not_flown", "flown_not_registered", "registered_not_training"} {
-		t.Run(phase, func(t *testing.T) {
-			r := newTrio2710Replay(t, g)
+		runTrio2710Replay(t, phase, func(t *testing.T, now time.Time) {
+			r := newTrio2710Replay(t, g, now)
 			var at data.Hometown
 			r.w.Do(func() {
 				if door, ok := r.w.trainingDoor(home.Floor, village); ok {
@@ -694,8 +726,8 @@ func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 	}
 	t.Run("delayed_native_confirmations", func(t *testing.T) {
 		for _, held := range []bool{false, true} {
-			t.Run(fmt.Sprintf("held_%t", held), func(t *testing.T) {
-				r := newTrio2710Replay(t, g)
+			runTrio2710Replay(t, fmt.Sprintf("held_%t", held), func(t *testing.T, now time.Time) {
+				r := newTrio2710Replay(t, g, now)
 				r.startAt(t, home, 0, 2, clinic)
 				want := trio2710Assets{gold: trio2710Gold, meat: 2, elder: -1, record: home}
 				choice := r.prompt(t, clinic, trioChoose)
@@ -742,8 +774,8 @@ func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 	})
 	t.Run("delayed_authorisations_invalidated", func(t *testing.T) {
 		for _, kind := range []string{"expiry_tick", "expiry_reply", "closed", "client_dismissal", "manual_pause", "manual_stop", "foreign_window", "moved", "changed_ticket"} {
-			t.Run(kind, func(t *testing.T) {
-				r := newTrio2710Replay(t, g)
+			runTrio2710Replay(t, kind, func(t *testing.T, now time.Time) {
+				r := newTrio2710Replay(t, g, now)
 				r.startAt(t, home, 0, 2, clinic)
 				r.reply(r.prompt(t, clinic, trioChoose), BtnNo)
 				p := r.prompt(t, clinic, trioFly)
@@ -811,8 +843,8 @@ func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 	t.Run("protected_item_at_zone_change", func(t *testing.T) {
 		const protected, feather = 2507, 13062
 		for _, held := range []bool{false, true} {
-			t.Run(fmt.Sprintf("held_%t", held), func(t *testing.T) {
-				r := newTrio2710Replay(t, g)
+			runTrio2710Replay(t, fmt.Sprintf("held_%t", held), func(t *testing.T, now time.Time) {
+				r := newTrio2710Replay(t, g, now)
 				fishing := data.Hometowns[1]
 				r.startAt(t, fishing, 1, 0, clinic)
 				var flight *trioVillagePrompt
@@ -897,8 +929,8 @@ func TestTrioVillageEightStartsFirstEncounter2710(t *testing.T) {
 	for i, home := range data.Hometowns {
 		village := home.Floor - 6
 		for _, inside := range []bool{false, true} {
-			t.Run(fmt.Sprintf("village_%d_indoors_%t", village, inside), func(t *testing.T) {
-				r := newTrio2710Replay(t, g)
+			runTrio2710Replay(t, fmt.Sprintf("village_%d_indoors_%t", village, inside), func(t *testing.T, now time.Time) {
+				r := newTrio2710Replay(t, g, now)
 				at := home
 				if !inside {
 					r.w.Do(func() {
