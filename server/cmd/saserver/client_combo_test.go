@@ -154,3 +154,54 @@ func TestClientNeedleRecoil(t *testing.T) {
 	t.Setenv("NEEDLE_TURN", string(msg))
 	runServedBattleScript(t, "client_compat/battle_needle.mjs")
 }
+
+func TestNeedleRecoilPatchGuards(t *testing.T) {
+	const (
+		params    = "(e, t, a, now, hitSe = damageSe(a.hitMarker)) {\n"
+		signature = "  applyHit" + params
+		noSound   = "  applyHit(e, t, a, now) {\n"
+		native    = "  applyHitNative(e, t, a, now, hitSe, shownDamage) {\n"
+		settle    = "  settle(e, t, a, now) {\n"
+		end       = "    if (t.dead) {\n      if (t.motion) t.dying = true; else this.die(t, now);\n    }\n  }"
+	)
+	raw, err := os.ReadFile("client_compat/needle_hit.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := string(raw)
+	head, body, _ := strings.Cut(shipped, "\n")
+	once := patchNeedleRecoil([]byte("class BattleScreen {\n" + shipped + "}\n"))
+	if n := strings.Count(string(once), "if (e.recoil) {"); n != 1 {
+		t.Errorf("shipped method: return hit added %d times, want 1", n)
+	}
+	if twice := patchNeedleRecoil(once); string(twice) != string(once) {
+		t.Error("shipped method: a second pass must not add another return hit")
+	}
+	for name, client := range map[string]string{
+		"native recoil":               signature + "if (e.recoil) {}\n" + end,
+		"no closing block":            signature,
+		"no hit sound":                noSound + end,
+		"two closing blocks":          signature + end + "\n" + end,
+		"unrelated client":            "export class BattleScreen {}",
+		"hit sound in a helper":       "  helper(a, hitSe = damageSe(a.hitMarker)) {\n  }\n" + noSound + end,
+		"hit sound in a line comment": "  // applyHit" + params + noSound + end,
+		"signature in a comment":      "  /*\n" + signature + "  */\n" + noSound + end,
+		"comment with a brace":        "  /*\n" + signature + "  */\n" + noSound + "    // }\n" + end,
+		"hit sound inside the body":   noSound + "    // hitSe = damageSe(a.hitMarker)\n" + end,
+		"closing block elsewhere":     signature + "  }\n" + settle + end,
+		"wrapper without hit sound":   signature + "    this.applyHitNative(e, t, a, now);\n  }\n  applyHitNative(e, t, a, now) {\n" + end,
+		// Braces in strings cancel out across the two methods.
+		"assigned brace strings":     signature + "    this.log = \"hit {\";\n  }\n" + settle + "    this.log = \"} end\";\n" + end,
+		"returned brace strings":     signature + "    return \"{\";\n  }\n" + settle + "    void \"}\";\n" + end,
+		"STW method, brace strings":  native + "    return \"{\";\n  }\n" + settle + "    void \"}\";\n" + end,
+		"methods on one line":        signature + "    return \"{\"; } settle(e, t, a, now) { void \"}\";\n" + end,
+		"shipped body, other method": head + "\n    return \"{\";\n  }\n" + settle + "    void \"}\";\n" + body,
+		"shipped body, no hit sound": noSound + body,
+		"shipped method, one edit":   strings.Replace(shipped, "    a.hp = e.actorHp;\n", "    a.hp = e.actorHp; void \"}\";\n", 1),
+		"shipped method twice":       shipped + shipped,
+	} {
+		if got := patchNeedleRecoil([]byte(client)); string(got) != client {
+			t.Errorf("%s: the client must be left alone, got:\n%s", name, got)
+		}
+	}
+}

@@ -112,6 +112,7 @@ function saProgress(now) {
     },`,
 		`    else if (hov && hov.kind === "player") ui.bottomLine`, `    else if (hov?.transport) ui.bottomLine = hov.name + " · 停站时可点击上车，乘客喊 go 可发车。";
     else if (hov && hov.kind === "player") ui.bottomLine`)
+	main = patchWindowClose(main)
 	panel := patchClientScript(client, "dist/fieldpanel.js",
 		`    ui.image(CG.LEFT, 148 + 17, 27);
     rects.push([0, 0, 328, 54]);`, `    const leftPanelWidth = 204, endCapWidth = 12;
@@ -334,6 +335,7 @@ const ITEM_FLAG`,
 	}
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)
+	battle = patchNeedleRecoil(battle)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
 	// Only retire the old button and its hit box if the assist was installed.
 	// Keep the native sender, send throttle, and the separate party leader control.
@@ -417,7 +419,6 @@ export function saveSettings() {`,
 	}
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
-	battle = patchNeedleRecoil(battle)
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}

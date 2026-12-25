@@ -284,8 +284,12 @@ function stwCardTools(a, body, tab) {
     const p = pets?.pets?.find(x => (x.slot ?? 0) === slot);
     return p && {...p,slot};
   };
+  // A long press opens the menu while the finger is still down. Its release
+  // also arrives as a click, which must not become a double-click's first.
+  let touching = false, held = false;
   function press(b, show, contextOnly = false) {
     const open = () => {
+      held = touching;
       if (b.getBoundingClientRect) {
         const r = b.getBoundingClientRect(), w = body.getBoundingClientRect();
         bar.dataset.edge = r.top + r.bottom > w.top + w.bottom ? "top" : "bottom";
@@ -301,11 +305,41 @@ function stwCardTools(a, body, tab) {
     b.oncontextmenu = e => { e.preventDefault(); if (current() && body.contains(b)) open(); };
     let timer;
     b.onpointerdown = e => {
-      if (e.pointerType !== "touch") return;
+      held = false;
+      touching = e.pointerType === "touch";
+      if (!touching) return;
       clearTimeout(timer);
       timer = setTimeout(() => { if (current() && body.contains(b)) open(); }, 500);
     };
-    b.onpointercancel = b.onpointerup = b.onpointerleave = () => clearTimeout(timer);
+    b.onpointerup = b.onpointerleave = () => { clearTimeout(timer); touching = false; };
+    b.onpointercancel = () => { clearTimeout(timer); touching = false; untap(); };
+  }
+  // Browsers pair clicks by time and distance, so two quick taps on
+  // neighbouring 10px rows arrive as a dblclick on the second one. Only
+  // consecutive clicks on one unchanged item count as its double-click.
+  let taps, doc;
+  function untap() {
+    for (const type of ["pointerdown","pointercancel"]) doc?.removeEventListener(type,watch,true);
+    taps = doc = null;
+  }
+  // Disabled controls send no click but still advance the browser's count.
+  function watch(e) {
+    if (e.type === "pointercancel" ||
+        e.target.closest?.("[data-stw-slot]")?.dataset.stwSlot !== String(taps.slot)) untap();
+  }
+  function tapped(b, e, slot, snapshot) {
+    if (e?.detail === 0 && !e.pointerType) return;
+    if (held) { held = false; return untap(); }
+    const count = taps?.slot === slot && taps.snapshot === snapshot ? taps.count+1 : 1;
+    untap();
+    taps = {slot,snapshot,count};
+    doc = b.ownerDocument;
+    for (const type of ["pointerdown","pointercancel"]) doc?.addEventListener(type,watch,true);
+  }
+  owner.untap = untap;
+  // An item that left and came back is no longer the one first clicked.
+  function recheck(bySlot) {
+    if (taps && JSON.stringify(bySlot.get(taps.slot)) !== taps.snapshot) untap();
   }
   function item(parent, it, status) {
     const slot = it.slot ?? 0, kind = itemActionKind({...it,slot},status);
@@ -324,6 +358,7 @@ function stwCardTools(a, body, tab) {
       });
     };
     const open = () => {
+      untap();
       clear(itemHint(it, it.name));
       if (kind === "useOn" && !it.necklaceId) {
         button(actions, "自己使用", () => send(valid, () => a.host.itemUse(slot,0,it.guard)));
@@ -361,9 +396,13 @@ function stwCardTools(a, body, tab) {
     const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + (it.name || it.magic || "未知道具") +
       (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,it.necklaceId ? "请选择宠物" : slot<9 ? "双击卸下" : "双击自己使用，右键或长按查看操作"),"data-stw-slot":slot});
     press(b,open,true);
+    const click = b.onclick;
+    b.onclick = e => { tapped(b,e,slot,snapshot); click(e); };
     b.ondblclick = () => {
+      const paired = taps?.count > 1 && taps.slot === slot && taps.snapshot === snapshot;
+      untap();
       // #140 double-click targets self. Necklaces require a specific pet.
-      if (kind && !it.necklaceId && body.contains(b)) perform();
+      if (paired && kind && !it.necklaceId && body.contains(b)) perform();
     };
   }
 
@@ -447,7 +486,7 @@ function stwCardTools(a, body, tab) {
       });
     };
   }
-  return {item,pet,stats,clear};
+  return {item,pet,stats,clear,recheck};
 }
 
 // #169. Server PetExt.{init,real,grow} use attack, defence, agility, HP,
@@ -663,6 +702,7 @@ function stwProfile(body,tab,a) {
       tools.clear();
       list.replaceChildren();
       const bySlot = new Map(items.map(it=>[it.slot ?? 0,it]));
+      tools.recheck(bySlot);
       for (const [first,last,label] of [[0,8,"装备〔双击卸下，需留空格〕"],[9,10,"道具栏 1–2"],[11,23,"道具栏 3–15"],[24,38,"道具栏 16–30"],[39,53,"道具栏 31–45"]]) {
         const box = stwGroup(list,label);
         for (let slot=first;slot<=last;slot++) {
@@ -715,6 +755,7 @@ function stwInfoWindow(a,library,initial) {
   const tabs = element("nav","",win,{class:"sa-assist-tabs stw-info-tabs"});
   const body = element("div","",win,{class:"sa-assist-settings-body"});
   const detach = () => {
+    info.untap?.();
     if (win.dataset.tab === "战斗统计") {
       a.reportHistory = null;
       a.stwStatsView = null;
