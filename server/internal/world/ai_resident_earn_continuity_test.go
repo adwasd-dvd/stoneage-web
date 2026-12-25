@@ -218,6 +218,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	var checkout continuityCheckoutClock2178
 	var headTrace continuityHeadTrace2178
 	var headLossLogged bool
+	lineup := continuityLineupTrace2178{paced: paced}
 	var restTick int
 	var restUntil time.Time
 	if order == continuityLive2178 {
@@ -226,20 +227,35 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			if checkout.active {
 				checkout.sample(r.nextPetQuest)
 			}
+			if lineup.active {
+				if stage, site := continuityLineupClock2178(); stage != "" {
+					lineup.sample(stage, site, continuityLineupAt2178(e, l, releasedHead))
+				}
+			}
 			if headTrace.active && l.Resume == releasedHead && !releasedHead.ticketPaid {
 				stage, site := continuityHeadClock2178()
 				if stage != "" && !headTrace.has(stage) {
 					// Reuse the same clock, with tracing disabled inside the read-only snapshot.
-					checkoutActive := checkout.active
-					checkout.active, headTrace.active = false, false
+					checkoutActive, lineupActive := checkout.active, lineup.active
+					checkout.active, lineup.active, headTrace.active = false, false, false
 					headTrace.sites = append(headTrace.sites, continuityHeadSite2178{stage, site,
 						continuityHeadState2178(w, e, l, releasedHead, plan)})
-					checkout.active, headTrace.active = checkoutActive, true
+					checkout.active, lineup.active, headTrace.active = checkoutActive, lineupActive, true
 				}
 			}
 			return clock()
 		}
 		defer func() { w.now = clock }()
+	}
+	beginLineup := func() {
+		if order == continuityLive2178 && releasedHead != nil && l.Resume == releasedHead && !releasedHead.ticketPaid {
+			lineup.begin(continuityLineupAt2178(e, l, releasedHead), w.aiActors.nativeSteps)
+		}
+	}
+	endLineup := func(tick int, phase string, watchRest bool) {
+		if lineup.active {
+			lineup.end(t, tick, phase, watchRest, continuityLineupAt2178(e, l, releasedHead), w.aiActors.nativeSteps, w.aiActors.adaptiveTraining, *now, dispatchedAt)
+		}
 	}
 	checkoutSeen := make(map[string]bool)
 	traceCheckout := func(tick int, phase string, before time.Time, calls, lastClock string) {
@@ -390,6 +406,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			}
 		}
 		beforePace := continuityPaceFrameAt2178(e)
+		beginLineup()
 		if scheduled {
 			w.stepAIActors(*now, true, false, w.sharedResidentPace())
 		} else if ft != nil {
@@ -397,6 +414,14 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			w.tryResolve(ft.room)
 		} else {
 			w.stepAIResident(e)
+		}
+		switch {
+		case scheduled:
+			endLineup(tick, "native-step-and-ledger", tick <= restTick+4)
+		case ft != nil:
+			endLineup(tick, "battle", false)
+		default:
+			endLineup(tick, "direct-step", false)
 		}
 		checkout.active = false
 		if scheduled {
@@ -598,7 +623,9 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 		cooldownBeforeLedger := r.nextPetQuest
 		if !scheduled {
 			headTrace.active = watchHead && !headLossLogged && l.Resume == releasedHead && !releasedHead.ticketPaid
+			beginLineup()
 			w.observeResidentWorkLedger(e)
+			endLineup(tick, "direct-ledger", false)
 			traceHeadLoss(tick, "direct-ledger")
 		}
 		if restTick == 0 {
@@ -1171,6 +1198,185 @@ func continuityHeadClock2178() (stage, sites string) {
 		return name, sites
 	}
 	return "", ""
+}
+
+// A clock sample is inside a real call, not an entry/exit hook. A call that
+// never reads the clock can only be bracketed by adjacent observations.
+type continuityLineupFrame2178 struct {
+	battle, ride, clinicBattle, clinicRide int
+	clinic                                 *residentHeroBagClinic
+	phase                                  residentHeroBagClinicPhase
+	samePatients, care                     bool
+	goal, quest, script, run               string
+	pc                                     int
+	bound, head, mountChosen, battleChosen bool
+	intent, deadline, next, review         time.Time
+}
+
+func continuityLineupAt2178(e *entity, l *residentWorkLedger, res *residentWorkResume) continuityLineupFrame2178 {
+	p, r := e.aiActor, e.aiActor.resident
+	bid := residentSelectedBid(r.intent)
+	f := continuityLineupFrame2178{
+		battle: -1, ride: -1, clinicBattle: -1, clinicRide: -1, pc: -1,
+		goal: bid.Goal, quest: bid.Quest, script: bid.Script, bound: bid.fundedDispatch == res, head: l.Resume == res,
+		intent: r.intent.Until, deadline: res.Deadline, next: p.nextStep, review: r.nextMountReview,
+		care: r.sharedAssist != nil || e.assistTask != nil || r.fundingTreatment,
+	}
+	if e.pets != nil {
+		f.battle, f.ride = e.pets.Battle, e.pets.Ride
+	}
+	if run := r.script; run != nil {
+		f.run, f.pc, f.mountChosen, f.battleChosen = run.entryID, run.pc, run.mountChosen, run.battleChosen
+	}
+	if trip := res.heroBagReturn; trip != nil && trip.clinic != nil {
+		f.clinic = trip.clinic
+		f.phase, f.clinicBattle, f.clinicRide = f.clinic.phase, f.clinic.battle, f.clinic.ride
+		f.samePatients = e.pets != nil && e.pets.Pets == f.clinic.pets
+	}
+	return f
+}
+
+func (f continuityLineupFrame2178) describe(now, origin time.Time) string {
+	at := func(v time.Time) string {
+		if v.IsZero() {
+			return "none"
+		}
+		return v.Sub(origin).String()
+	}
+	clinic := "none"
+	if f.clinic != nil {
+		clinic = fmt.Sprintf("phase=%d same-patients=%t bound-slots=%d/%d", f.phase, f.samePatients, f.clinicBattle, f.clinicRide)
+	}
+	return fmt.Sprintf("slots=%d/%d clinic=[%s] care=%t selected=%s/%s/%s bound=%t head=%t run=%s:%d chosen=%t/%t intent=%s live=%t deadline=%s live=%t next=%s mount-review=%s",
+		f.battle, f.ride, clinic, f.care, f.goal, f.quest, f.script, f.bound, f.head, f.run, f.pc, f.mountChosen, f.battleChosen,
+		at(f.intent), now.Before(f.intent), at(f.deadline), now.Before(f.deadline), at(f.next), at(f.review))
+}
+
+type continuityLineupPoint2178 struct {
+	stage, site string
+	frame       continuityLineupFrame2178
+}
+
+type continuityLineupTrace2178 struct {
+	paced, active                        bool
+	clinic, battle, ride, train, unbound bool // first witnesses per arm, not counters
+	steps                                uint64
+	last                                 continuityLineupPoint2178
+	points                               []continuityLineupPoint2178
+	changes                              []string
+}
+
+func (h *continuityLineupTrace2178) begin(before continuityLineupFrame2178, steps uint64) {
+	h.active, h.steps = true, steps
+	h.last = continuityLineupPoint2178{"before", "phase-boundary", before}
+	h.points, h.changes = append(h.points[:0], h.last), h.changes[:0]
+}
+
+func (h *continuityLineupTrace2178) sample(stage, site string, frame continuityLineupFrame2178) {
+	p := continuityLineupPoint2178{stage, site, frame}
+	mark := func(seen *bool, name string, changed bool) {
+		if !*seen && changed {
+			*seen = true
+			h.changes = append(h.changes, fmt.Sprintf("%s between %s[%s] and %s[%s]", name, h.last.stage, h.last.site, stage, site))
+			if h.points[len(h.points)-1] != h.last {
+				h.points = append(h.points, h.last)
+			}
+		}
+	}
+	prior := h.last.frame
+	if h.paced {
+		mark(&h.clinic, "clinic-binding", frame.clinic != nil)
+		if frame.clinic != nil {
+			battle, ride := frame.clinicBattle, frame.clinicRide
+			if frame.clinic == prior.clinic {
+				battle, ride = prior.battle, prior.ride
+			}
+			mark(&h.battle, "first-battle-change", frame.battle != battle)
+			mark(&h.ride, "first-ride-change", frame.ride != ride)
+		}
+	} else {
+		mark(&h.train, "first-train", frame.goal == "train" && prior.goal != "train")
+		mark(&h.unbound, "first-unbound", prior.bound && !frame.bound)
+	}
+	// Keep distinct positive mount sites (including the native profile event
+	// after comparison and the publication on invalid ride), stage boundaries,
+	// and changed states only. Consecutive identical clock samples add nothing.
+	prev := h.points[len(h.points)-1]
+	if p.stage != prev.stage || p.frame != prev.frame || p.stage == "mount" && p.site != prev.site {
+		h.points = append(h.points, p)
+	}
+	h.last = p
+}
+
+func (h *continuityLineupTrace2178) end(t *testing.T, tick int, phase string, watchRest bool, after continuityLineupFrame2178, steps uint64, adaptive bool, now, origin time.Time) {
+	h.active = false
+	h.sample("after", "phase-boundary", after)
+	if len(h.changes) == 0 && !watchRest && after.head {
+		return
+	}
+	mount, battle := "not-scheduled-here", "not-scheduled-here"
+	if phase == "native-step-and-ledger" {
+		if steps == h.steps {
+			mount, battle = "no-native-resident-step", "no-native-resident-step"
+		} else {
+			mount, battle = "no-clock-witness (skip or silent)", "no-clock-witness (skip or silent)"
+		}
+	}
+	for _, p := range h.points {
+		if p.stage == "mount" {
+			mount = "clock-witness"
+		}
+		if p.stage == "battle-pet" {
+			battle = "clock-witness"
+		}
+	}
+	t.Logf("lineup first difference tick=%d phase=%s changes=%v adaptive=%t ready-before=%t mount=%q battle-pet=%q resident-step-count=%d",
+		tick, phase, h.changes, adaptive, !now.Before(h.points[0].frame.next), mount, battle, steps-h.steps)
+	for _, p := range h.points {
+		t.Logf("lineup sample tick=%d stage=%s site=%q [%s]", tick, p.stage, p.site, p.frame.describe(now, origin))
+	}
+}
+
+func continuityLineupClock2178() (stage, site string) {
+	var pc [64]uintptr
+	n := runtime.Callers(3, pc[:]) // Callers, this helper, fake clock closure
+	if n == 0 {
+		return "", ""
+	}
+	frames := runtime.CallersFrames(pc[:n])
+	var leaf, outer runtime.Frame
+	for i := 0; ; i++ {
+		f, more := frames.Next()
+		if i == 0 {
+			leaf = f
+		}
+		_, method, _ := strings.Cut(f.Function, ").")
+		// The outermost known phase wins. A step's nested helper is not a
+		// second scheduler call. Keep the native caller and exact clock site.
+		switch method {
+		case "pendingCavePair":
+			stage, outer = "pending-pair", f
+		case "maintainAIActorMount":
+			stage, outer = "mount", f
+		case "improveResidentBattlePet":
+			stage, outer = "battle-pet", f
+		case "stepAIResident":
+			stage, outer = "resident-step", f
+		case "observeResidentWorkLedger":
+			stage, outer = "ledger", f
+		case "tryResolve":
+			stage, outer = "battle-settlement", f
+		}
+		if !more {
+			break
+		}
+	}
+	if stage == "" {
+		return "", ""
+	}
+	_, method, _ := strings.Cut(outer.Function, ").")
+	_, caller, _ := strings.Cut(leaf.Function, ").")
+	return stage, fmt.Sprintf("%s:%d via %s:%d", method, outer.Line, caller, leaf.Line)
 }
 
 func continuityHeadState2178(w *World, e *entity, l *residentWorkLedger, res *residentWorkResume, plan activities.Plan) string {
