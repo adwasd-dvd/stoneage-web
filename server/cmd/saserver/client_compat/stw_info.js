@@ -307,6 +307,25 @@ function stwCardTools(a, body, tab) {
     };
     b.onpointercancel = b.onpointerup = b.onpointerleave = () => clearTimeout(timer);
   }
+  // Browsers pair clicks by time and distance, so two quick taps on
+  // neighbouring 10px rows arrive as a dblclick on the second one. Only
+  // consecutive clicks on one unchanged item count as its double-click.
+  let taps;
+  function tapped(b, e, slot, snapshot) {
+    if (e?.detail === 0 && !e.pointerType) return;
+    const same = taps?.slot === slot && taps.snapshot === snapshot;
+    const last = taps = {slot,snapshot,count:same ? taps.count+1 : 1};
+    // Disabled controls send no click but still advance the browser's count.
+    const doc = b.ownerDocument;
+    const watch = next => {
+      if (taps === last) {
+        if (next.target.closest?.("[data-stw-slot]")?.dataset.stwSlot === String(slot)) return;
+        taps = null;
+      }
+      doc.removeEventListener("pointerdown",watch,true);
+    };
+    doc?.addEventListener("pointerdown",watch,true);
+  }
   function item(parent, it, status) {
     const slot = it.slot ?? 0, kind = itemActionKind({...it,slot},status);
     const snapshot = JSON.stringify(it);
@@ -324,6 +343,7 @@ function stwCardTools(a, body, tab) {
       });
     };
     const open = () => {
+      taps = null;
       clear(itemHint(it, it.name));
       if (kind === "useOn" && !it.necklaceId) {
         button(actions, "自己使用", () => send(valid, () => a.host.itemUse(slot,0,it.guard)));
@@ -361,9 +381,13 @@ function stwCardTools(a, body, tab) {
     const b = button(parent,"[" + (slot < 9 ? slot+1 : slot-8) + "] " + (it.name || it.magic || "未知道具") +
       (it.pile>1 ? " ×"+it.pile : ""),open,{title:itemHint(it,it.necklaceId ? "请选择宠物" : slot<9 ? "双击卸下" : "双击自己使用，右键或长按查看操作"),"data-stw-slot":slot});
     press(b,open,true);
+    const click = b.onclick;
+    b.onclick = e => { tapped(b,e,slot,snapshot); click(e); };
     b.ondblclick = () => {
+      const paired = taps?.count > 1 && taps.slot === slot && taps.snapshot === snapshot;
+      taps = null;
       // #140 double-click targets self. Necklaces require a specific pet.
-      if (kind && !it.necklaceId && body.contains(b)) perform();
+      if (paired && kind && !it.necklaceId && body.contains(b)) perform();
     };
   }
 

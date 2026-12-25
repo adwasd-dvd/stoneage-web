@@ -6986,6 +6986,13 @@ function stwProfileFixture(t,tab) {
   return {a,prompts,data,item,pet,sent,find:(text,attr)=>stwFindNode(a.info.body,text,attr)};
 }
 
+// The events a browser sends for a real double-click on one row.
+function stwDoubleClick(row) {
+  row.onclick({detail:1,pointerType:"mouse"});
+  row.onclick({detail:2,pointerType:"mouse"});
+  row.ondblclick();
+}
+
 test("140/194: last bag slot, self exclusion and stale party or pet targets", t => {
   const {data,pet,sent,find} = stwProfileFixture(t,"装备道具");
   const row = find("[45] 药");
@@ -7004,7 +7011,7 @@ test("140/194: last bag slot, self exclusion and stale party or pet targets", t 
   const use = find("队友2·乙");
   use.onclick();
   use.onclick();
-  row.ondblclick();
+  stwDoubleClick(row);
   assert.deepEqual(sent,[[53,7,"dose"]]);
 });
 
@@ -7023,11 +7030,72 @@ test("140/194: double click targets self, right click still offers pet targets",
   assert.deepEqual(sent,[[53,0,"dose"]],"a second use must wait for the cooldown");
 });
 
+test("2721: one click on each of two rows never uses either, in both directions", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  data.inventory.items = [{...item,slot:9},{...item,slot:10}];
+  a.info.sync(data);
+  const click = (row,detail) => row.onclick({detail,pointerType:"touch"});
+  for (const [from,to] of [["[1] 药","[2] 药"],["[2] 药","[1] 药"]]) {
+    click(find(from),1);
+    click(find(to),2);
+    find(to).ondblclick();
+    assert.deepEqual(sent,[]);
+  }
+  stwDoubleClick(find("[2] 药"));
+  assert.deepEqual(sent,[[10,0,"dose"]],"a real double-click still works afterwards");
+});
+
+test("2721: a changed item, a menu, another control or a reopened window breaks the pair", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  const row = () => find("[45] 药");
+  const click = detail => row().onclick({detail,pointerType:"touch"});
+  const finish = () => { click(2); row().ondblclick(); assert.deepEqual(sent,[]); };
+  click(1);
+  item.guard = "replacement";
+  a.info.sync(data);
+  finish();
+  click(1);
+  row().oncontextmenu({preventDefault(){}});
+  finish();
+  const presses = new Set();
+  row().ownerDocument = {
+    addEventListener(type,fn,capture) { assert.deepEqual([type,capture],["pointerdown",true]); presses.add(fn); },
+    removeEventListener(type,fn,capture) { assert.deepEqual([type,capture],["pointerdown",true]); presses.delete(fn); },
+  };
+  const press = target => { for (const fn of [...presses]) fn({target}); };
+  click(1);
+  press({closest:()=>({dataset:{stwSlot:"53"}})});
+  assert.equal(presses.size,1,"a press on the same row keeps watching");
+  press({closest:()=>null});
+  assert.equal(presses.size,0);
+  finish();
+  press({closest:()=>null});
+  assert.equal(presses.size,0,"finished pairs leave no listener behind");
+  click(1);
+  a.info.close();
+  stwFindNode(a.pages.get("secondary").section,"战斗统计").onclick();
+  stwFindNode(a.info.body.parentNode,"装备道具").onclick();
+  finish();
+});
+
+test("2721: redrawing an unchanged item between two clicks keeps its double-click", t => {
+  const {a,data,find,sent} = stwProfileFixture(t,"装备道具");
+  const before = find("[45] 药");
+  before.onclick({detail:1,pointerType:"touch"});
+  data.status.level++;
+  a.info.sync(data);
+  const after = find("[45] 药");
+  assert.notEqual(after,before);
+  after.onclick({detail:2,pointerType:"touch"});
+  after.ondblclick();
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
 test("140/194: self-only items still work on double click", t => {
   const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
   item.target = 0;
   a.info.sync(data);
-  find("[45] 药").ondblclick();
+  stwDoubleClick(find("[45] 药"));
   assert.deepEqual(sent,[[53,0,"dose"]]);
 });
 
@@ -7050,7 +7118,7 @@ test("140/194: recheck the stack after confirmation and before explicit self use
   data.battle = null;
   fresh.oncontextmenu({preventDefault(){}});
   const previous = find("自己使用");
-  fresh.ondblclick();
+  stwDoubleClick(fresh);
   assert.deepEqual(sent,[[53,0,"replacement"]]);
   previous.onclick();
   assert.deepEqual(sent,[[53,0,"replacement"]]);
@@ -7171,8 +7239,7 @@ test("140: necklaces require a pet and an explicit choice, detached menus cannot
   Object.assign(item,{necklaceId:"charm",necklace:[0,2,0,0],fieldHPKey:""});
   a.info.sync(data);
   const row = find("[45] 药");
-  row.onclick({detail:1});
-  row.ondblclick();
+  stwDoubleClick(row);
   assert.equal(find("给1·小蓝"),undefined);
   assert.deepEqual(sent,[]);
   row.oncontextmenu({preventDefault(){}});
@@ -7323,10 +7390,10 @@ test("140: slot zero unequips only with room, including a hole on the third page
   a.host.itemMove=(...args)=>sent.push(args);
   data.inventory.items=[{guard:"g",name:"帽"},...Array.from({length:45},(_,i)=>({slot:i+9,name:"物品",guard:"b"+i}))];
   a.info.sync(data);
-  find("[1] 帽").ondblclick();
+  stwDoubleClick(find("[1] 帽"));
   assert.deepEqual(sent,[]);
   data.inventory.items.pop();
   a.info.sync(data);
-  find("[1] 帽").ondblclick();
+  stwDoubleClick(find("[1] 帽"));
   assert.deepEqual(sent,[[0,-1,"g"]]);
 });
