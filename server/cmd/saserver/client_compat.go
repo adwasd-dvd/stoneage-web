@@ -335,6 +335,17 @@ const ITEM_FLAG`,
 	}
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)
+	// Only the shipped wide-window code matches; do not discard shared main patches.
+	if markedEscape := replaceClientScript(main,
+		`function drawWideWindow(win              ) {`, `function drawWideWindow(win              ) {
+  // Marked task confirmations cancel before any same-frame button hit is handled.
+  if (win.cancelOnClose === true && keyPressed.has("Escape")) {
+    modal = null;
+    app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button: 0, data: "" });
+    return;
+  }`); markedEscape != nil {
+		main = markedEscape
+	}
 	battle = patchNeedleRecoil(battle)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
 	// Only retire the old button and its hit box if the assist was installed.

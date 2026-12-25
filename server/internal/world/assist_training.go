@@ -19,6 +19,7 @@ type playerAssistTraining struct {
 	pairPractice   bool
 	pair           trainingPair
 	strictOrder    bool
+	village        trioVillageRun
 	guardAttempted bool
 	hub            *assistHubQuote
 	chain          []assistPlannedSegment
@@ -446,6 +447,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	if d.campaign && isResident(e) && e.party == nil && d.stage == 0 && !t.checkAgain.IsZero() && w.now().Before(t.checkAgain) {
+		return
+	}
+	if d.trioVillageTrip() && e.party == nil && w.stepTrioVillage(e, task) {
 		return
 	}
 	// Heal before choosing a fallback. Even the lowest zone may be
