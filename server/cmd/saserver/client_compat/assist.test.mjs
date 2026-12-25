@@ -5862,6 +5862,135 @@ function journeyPanel(t, defaultView, waitForPlayer = false) {
   return { assist, requests, commands, prompts };
 }
 
+// #2731: a start or a continue shows that it waits until the server reports a
+// task. The clock is ours, and sent and configs record every message.
+const noReply = "未收到回执，请重登核对";
+function replyWait(t) {
+  const { assist: a, commands: sent } = journeyPanel(t);
+  let clock = 1000;
+  t.mock.method(performance, "now", () => clock);
+  const quest = { id: "quest:haro-herb", title: "塔姆塔姆的草药" }, configs = [];
+  Object.assign(a.host, { state: () => ({ field: { floor: 5 } }), configure: c => configs.push(c) });
+  Object.assign(a, { entered: true, requested: true, key: "sa.assist.甲" });
+  a.syncPolicy();
+  a.reportPolicy({ recoveryPolicyId: a.policyId, applied: true });
+  const offer = () => a.reportTask({ ...quest, state: "checkpoint", step: 7, detail: "停在第 7 步" });
+  const look = () => [a.execution.textContent, a.summary.textContent];
+  return { a, sent, configs, quest, offer, look,
+    pass: ms => { clock += ms; },
+    refresh: () => { a.tick(clock); return look(); },
+    waiting: () => assert.ok(/^等待启动回执/.test(look()[0]) && look()[1].startsWith("等待回执 · " + quest.title), look().join("\n")),
+    late: () => assert.ok(look()[0].startsWith(noReply) && look()[1].startsWith(`${noReply} · ${quest.title}`), look().join("\n")),
+    quiet: () => assert.doesNotMatch(look().join("\n"), /回执/) };
+}
+const asking = {
+  start: h => h.a.startNative({ ...h.quest, native: true }),
+  fill: h => h.a.startNative({ ...h.quest, native: true, fillItems: [{ id: 1, count: 1 }], fillGold: 10 }, { items: [{ id: 1, count: 1 }], gold: 10, order: [] }),
+  resume_checkpoint: h => { h.offer(); h.a.resumeButton.onclick(); },
+};
+
+for (const [action, ask] of Object.entries(asking)) {
+  test(`2731: ${action} waits for a report, then says at 8 seconds that none came`, t => {
+    const h = replyWait(t);
+    ask(h);
+    const task = h.a.serverTask;
+    h.waiting();
+    h.pass(7999); h.refresh(); h.waiting();
+    h.pass(1); h.refresh(); h.late();
+    h.pass(52000); h.refresh(); h.late();
+    if (action === "resume_checkpoint") {
+      assert.ok(h.look().every(text => text.includes("第 7 步")));
+      assert.equal(h.a.resumeCheckpoint(0), null);
+    }
+    assert.deepEqual(h.sent.map(c => c.action), [action]);
+    assert.equal(h.a.serverTask, task); // not replaced, failed or unlocked
+    assert.equal(task.requested, action === "resume_checkpoint" ? undefined : true);
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+    assert.match(h.look()[0], /^执行中/);
+    h.pass(60000); h.refresh(); h.quiet();
+    assert.equal(h.sent.length, 1);
+  });
+
+  test(`2731: ${action} with no refresh until after 8 seconds shows the notice only if still waiting`, t => {
+    let h = replyWait(t);
+    ask(h);
+    h.pass(20000);
+    h.waiting(); // nothing has redrawn yet
+    h.a.render(); h.late(); // any redraw will do, not only the timed one
+    h = replyWait(t);
+    ask(h);
+    h.pass(20000); h.refresh(); h.late();
+    h = replyWait(t);
+    const seen = [], show = h.a.render;
+    ask(h);
+    h.pass(20000);
+    h.a.render = function() { show.call(this); seen.push(...h.look()); };
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" }); // arrived before the first refresh
+    h.refresh();
+    assert.ok(seen.length);
+    assert.doesNotMatch(seen.join("\n"), /回执/);
+  });
+
+  test(`2731: ${action} counts each request from its own click and leaves nothing behind`, t => {
+    const h = replyWait(t);
+    ask(h);
+    h.pass(9000); h.refresh();
+    h.a.reportTask({ ...h.quest, state: "stopped", detail: "请先准备羽毛" });
+    assert.equal(h.a.serverTask, null);
+    h.refresh(); h.quiet();
+    ask(h);
+    h.waiting();
+    h.pass(7999); h.refresh(); h.waiting();
+    h.a.leaveWorld();
+    assert.equal(h.a.serverTask, null);
+    h.pass(1); h.a.render(); h.quiet();
+    assert.deepEqual(h.sent.map(c => c.action), [action, action]);
+  });
+}
+
+test("2731: a refusal after the notice puts the saved step back, but never over a real task", t => {
+  let h = replyWait(t);
+  asking.resume_checkpoint(h);
+  h.pass(9000); h.refresh();
+  h.a.reportTask({ id: h.quest.id, state: "checkpoint", detail: "未继续" });
+  assert.equal(h.a.serverTask, null);
+  assert.deepEqual([h.a.checkpointOffer.step, h.a.checkpointOffer.title], [7, h.quest.title]);
+  h.refresh(); h.quiet();
+  assert.equal(h.sent.length, 1);
+
+  h = replyWait(t);
+  asking.resume_checkpoint(h);
+  h.pass(9000); h.refresh();
+  h.a.reportTask({ id: "quest:other", title: "别的任务", state: "paused", pauseKind: "user", detail: "已暂停" });
+  h.a.reportTask({ id: h.quest.id, state: "checkpoint", detail: "未继续" });
+  assert.equal(h.a.serverTask.id, "quest:other");
+  assert.match(h.look()[0], /^暂停/);
+  h.pass(9000); h.refresh(); h.quiet();
+});
+
+// The wait is only for display. A continued task's plan applies from the click
+// and a fresh start's from the first report, so settings go out as before.
+test("2731: waiting does not move when a bound STW plan reaches the server", t => {
+  for (const bound of ["task", "map", ""]) for (const [action, ask] of Object.entries(asking)) {
+    const h = replyWait(t);
+    Object.assign(h.a.policy, { recovery: true, healHP: 60 });
+    h.a.policy.stwPlans = [{ name: "方案", tasks: bound === "task" ? [h.quest.id] : [], maps: bound === "map" ? [{ id: h.quest.id, floor: 5 }] : [],
+      rules: { ...h.a.policy.stw }, actions: {}, field: { healHP: 75, petHP: 75, rideHP: 75, stwMP: 75, keepMP: 75 } }];
+    h.a.syncPolicy();
+    h.a.reportPolicy({ recoveryPolicyId: h.a.policyId, applied: true });
+    h.configs.length = 0;
+    const steps = [], step = () => steps.push(h.configs.splice(0).map(c => c.healHP).join());
+    h.a.stwTaskFloor = undefined; // the first task on this map
+    ask(h); step();
+    h.refresh(); step();
+    h.pass(8000); h.refresh(); step();
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" }); h.a.syncPolicy(); step();
+    h.a.reportTask({ ...h.quest, state: "stopped", detail: "停" }); h.a.syncPolicy(); step();
+    const want = !bound ? ["", "", "", "", ""] : action === "resume_checkpoint" ? ["", "75", "", "", "60"] : ["", "", "", "75", "60"];
+    assert.deepEqual(steps, want, `${bound || "unbound"} ${action}`);
+  }
+});
+
 test("Giiru rechecks the optional statue trade on submit and retires it after moving", t => {
   const { assist, requests, commands, prompts } = journeyPanel(t);
   const brothers = {id:"quest:five-brothers",native:true,title:"五兄弟之谜",category:"任务"};

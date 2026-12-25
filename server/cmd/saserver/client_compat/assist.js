@@ -3627,7 +3627,7 @@ export class FieldAssist {
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.stwBypass = null;
-    this.serverTask = { id: chosen.id, title: chosen.title, requested: true, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
+    this.serverTask = { id: chosen.id, title: chosen.title, requested: true, replyBy: performance.now() + 8000, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     Object.assign(command, training);
     if (earlyRecovery) Object.assign(command, { earlyFieldRecovery: true, earlyFieldRecoveryId: earlyRecovery });
@@ -4312,7 +4312,7 @@ export class FieldAssist {
       }
       this.host.takeMovement();
       this.checkpointOffer = null;
-      this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
+      this.serverTask = { id: offer.id, title: offer.title, replyBy: performance.now() + 8000, state: "running", detail: `从第 ${offer.step} 步继续` };
       this.resumedOffer = { id: offer.id, title: offer.title, step: offer.step, task: this.serverTask };
       this.controlWithPolicy({ action: "resume_checkpoint" });
       this.render();
@@ -5126,7 +5126,13 @@ export class FieldAssist {
     this.renderPolicyNotice();
     this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
-    this.summary.textContent = this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
+    // Only a start or a continue still waiting for its first report has replyBy.
+    // It is for display: requested would also hold back the task's STW plan.
+    // The wait comes first, as a portrait phone cuts the end of this line off.
+    const asked = this.serverTask?.replyBy ? this.serverTask : null;
+    if (asked && performance.now() >= asked.replyBy) asked.replyLate = true;
+    const late = asked?.replyLate && "未收到回执，请重登核对";
+    this.summary.textContent = this.serverTask ? `${asked ? `${late || "等待回执"} · ` : ""}${this.serverTask.title} · ${this.serverTask.detail}`
       : mode ? `${labels[mode]} · ${this.status}` : this.status;
     if (this.encounterRecovery) {
       const detail = { recovering: "正在回复", no_recovery: "暂无可用回复", busy: "等待当前操作结束" };
@@ -5167,7 +5173,7 @@ export class FieldAssist {
     this.fillButton.textContent = filling ? (this.fillDeadline ? "等待补给回执" : "未收到回执，请重登核对") : pausedFill ? "补齐后继续" : "先补齐再开始";
     if (this.execution) {
       const task = this.serverTask, local = this.run;
-      const state = filling ? "等待补给回执" : task?.requested ? "等待启动回执" :
+      const state = filling ? "等待补给回执" : asked ? late || "等待启动回执" :
         task?.state === "paused" || local?.paused ? "暂停" : "执行中";
       this.execution.textContent = task ? [state, task.title, task.id, task.detail].filter(Boolean).join(" · ") :
         local ? [state, local.routeID || labels[local.mode], this.status].filter(Boolean).join(" · ") :
@@ -5985,6 +5991,10 @@ export class FieldAssist {
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.
+    }
+    if (this.serverTask?.replyBy && !this.serverTask.replyLate && now >= this.serverTask.replyBy) {
+      this.serverTask.replyLate = true;
+      this.render(); // Only the wording changes: nothing is resent, unlocked or failed.
     }
     this.expirePreparation();
     if (this.policyState === "pending" && now >= this.policyWaitUntil) {
