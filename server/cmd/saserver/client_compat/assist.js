@@ -417,6 +417,34 @@ export function trainingEditor(details) {
   }};
 }
 
+// #2709. Early field recovery is a choice for one training start. It applies
+// only while field recovery may use medicine or spirits and no pause line is
+// set. The key covers every setting that decides what may be consumed, so a
+// changed setting needs a fresh choice. An empty key means not applicable.
+export function earlyRecoveryKey(p) {
+  if (!p?.recovery || !(p.medicine || p.spirits) || p.pauseEncounterHP > 0) return "";
+  return JSON.stringify(["medicine", "spirits", "limitMedicineHP", "medicineHP", "petMedicineHP", "fieldHPKey", "fieldMPKey",
+    "fieldSpiritKey", "healHP", "petHP", "separateRideHP", "rideHP", "keepMP", "stwMP"].map(k => p[k] ?? null));
+}
+
+const trainingCampaign = entry => !!entry?.native && entry.id.startsWith("fishing-training-");
+
+function earlyRecoveryChoice(id) {
+  const root = document.createElement("div");
+  root.className = "sa-early-recovery";
+  const label = element("label", "", root, { class: "sa-assist-check" });
+  const box = element("input", "", label, { type: "checkbox" });
+  element("span", "本次允许提前恢复到 85%", label);
+  element("small", "默认不勾。勾选后，人物或宠物体力不足 85% 时，即使没到补血线，也会使用恢复设置里允许的药品或精灵。" +
+    "施法气力不足时，会提前喝指定气瓶。这些补给可能比平时更早用掉。\n" +
+    "不勾也能开练，遇到设置冲突会停在原地并说明原因。只对这次开练有效，不包含诊费授权。", root);
+  const note = element("small", "目录或设置已更新，刚才的勾选已取消。需要时请重新勾选。", root, { role: "status" });
+  note.hidden = true;
+  const early = { id, root, box, note, key: "", token: "", dropped: false };
+  box.onchange = () => { early.dropped = false; note.hidden = true; };
+  return early;
+}
+
 // The inventory starts after nine equipment slots. Use one-based labels
 // for players and keep the original protocol slots for every request.
 export function itemDisplayName(item, items) {
@@ -2427,6 +2455,7 @@ export class FieldAssist {
       if (this.tasks !== win) return;
       this.tasks = this.closeTasks = null;
       this.cancelTargetCheck();
+      this.clearEarlyRecovery();
       this.gameGuide.panel.open = false;
       submit.removeAttribute("form");
       this.pages.get("script").pane.append(this.routeFields);
@@ -3086,6 +3115,7 @@ export class FieldAssist {
   }
 
   syncPolicy() {
+    this.syncEarlyRecovery();
     if (!this.key) return;
     if (!this.entered) return;
     if (!this.powered) {
@@ -3122,13 +3152,14 @@ export class FieldAssist {
       petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide,
       petSwapOrder: preferredSlots(p.petSwapOrder) };
     const fingerprint = JSON.stringify(config);
-    if (fingerprint === this.sentPolicy) return;
+    if (fingerprint === this.sentPolicy) return this.renewEarlyRecovery();
     this.sentPolicy = fingerprint;
     if (hunt !== this.lastHunt) {
       if (hunt === "stationary" && run?.mode === "train") this.lastQuickRequest = performance.now();
       this.lastHunt = hunt;
     }
     this.host.configure?.(config);
+    this.renewEarlyRecovery();
   }
 
   cancelTargetCheck() {
@@ -3144,6 +3175,7 @@ export class FieldAssist {
       this.closeTasks?.();
       this.info?.close();
       this.cancelTargetCheck();
+      this.clearEarlyRecovery();
     } else stwLoadPlaces(this);
     this.panel.hidden = !open;
     this.placeBattleLog?.();
@@ -3256,6 +3288,70 @@ export class FieldAssist {
     alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
   }
 
+  mountEarlyRecovery(chosen) {
+    if (!trainingCampaign(chosen)) {
+      this.earlyRecovery = null;
+      return;
+    }
+    // syncEarlyRecovery drops the tick when a refresh brings a new offer.
+    if (this.earlyRecovery?.id !== chosen.id) this.earlyRecovery = earlyRecoveryChoice(chosen.id);
+    this.syncEarlyRecovery();
+    this.catalogDetails.append(this.earlyRecovery.root);
+  }
+
+  // The server issues a one-use offer with each training row. Without one
+  // there is no choice to make and training starts on the default terms. A
+  // blocked row or a fill order cannot carry the choice either, and a running
+  // or paused task already has its terms.
+  earlyRecoveryOffer(id) {
+    const row = this.catalog?.find(e => e.id === id);
+    if (this.serverTask || this.catalog === this.earlySpent || !trainingCampaign(row) || row.reason || row.fillItems?.length) return "";
+    return typeof row.earlyFieldRecoveryId === "string" ? row.earlyFieldRecoveryId : "";
+  }
+
+  syncEarlyRecovery() {
+    const early = this.earlyRecovery;
+    if (!early) return;
+    const terms = earlyRecoveryKey(stwEffectiveRecovery(this));
+    let token = this.earlyRecoveryOffer(early.id);
+    if (token && token === early.token && terms !== early.terms) {
+      // The server drops its offer when these settings change. Fetch another
+      // one after the new settings are sent.
+      this.earlySpent = this.catalog;
+      this.earlyRenew = true;
+      token = "";
+    }
+    const key = token && terms;
+    if (key !== early.key || token !== early.token) {
+      early.dropped ||= early.box.checked;
+      early.box.checked = false;
+    }
+    Object.assign(early, { key, token, terms });
+    early.note.hidden = !key || !early.dropped;
+    early.root.hidden = !key;
+  }
+
+  renewEarlyRecovery() {
+    if (!this.earlyRenew) return;
+    this.earlyRenew = false;
+    if (leftVisible(this, "script")) this.host.requestCatalog?.();
+  }
+
+  clearEarlyRecovery() {
+    const early = this.earlyRecovery;
+    if (early) early.box.checked = early.dropped = false;
+  }
+
+  takeEarlyRecovery(chosen) {
+    this.syncEarlyRecovery();
+    const early = this.earlyRecovery;
+    if (!early) return "";
+    const agreed = early.id === chosen.id && !!early.key && early.box.checked === true &&
+      chosen.earlyFieldRecoveryId === early.token;
+    this.clearEarlyRecovery();
+    return agreed ? early.token : "";
+  }
+
   // startNative starts a server-run entry after the confirmations it needs.
   // With fill, the confirmed fill order (#636) runs first and the entry
   // starts once it has bought everything; an entry whose gaps are not fatal
@@ -3265,6 +3361,8 @@ export class FieldAssist {
     const custom = chosen.id === "fishing-training-140";
     if (custom && !this.trainingForm) throw new Error("请打开自选练级并确认目标");
     const training = custom ? this.trainingForm.read(this.host.details()) : {};
+    // Read once per attempt. A cancelled or repeated start needs a new choice.
+    const earlyRecovery = this.takeEarlyRecovery(chosen);
     if (!training) return null;
     const gaps = scriptGapView(chosen);
     const order = fill ? gaps.fill : null;
@@ -3383,6 +3481,9 @@ export class FieldAssist {
     this.serverTask = { id: chosen.id, title: chosen.title, requested: true, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     Object.assign(command, training);
+    if (earlyRecovery) Object.assign(command, { earlyFieldRecovery: true, earlyFieldRecoveryId: earlyRecovery });
+    // Any start may use up the offers in this catalog. Wait for the next one.
+    this.earlySpent = this.catalog;
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
     else if (chosen.reason) command.startAnyway = true;
     this.host.controlTask(command);
@@ -3752,6 +3853,7 @@ export class FieldAssist {
       } else {
         this.trainingForm = null;
       }
+      this.mountEarlyRecovery(chosen);
       if (chosen.products?.length) {
         const products = chosen.products.map(p => p.name + "（#" + p.id + "）").join("、");
         element("div", "目标产物：" + products, this.catalogDetails);
@@ -3782,6 +3884,7 @@ export class FieldAssist {
       if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
 
     } else {
+      this.earlyRecovery = null;
       // The return itself disappears from the catalog after landing.
       if (this.offerHaro && this.catalog.some(row => row.id === "quest:haro-herb" && row.native && !row.reason)) {
         const next = element("button", "查看塔姆塔姆的草药（从加加步行前往）", this.catalogDetails, { type: "button" });
@@ -4686,6 +4789,7 @@ export class FieldAssist {
     this.checkingTarget = this.preparingRoute = this.returningFor = null;
     if (this.message) this.message.textContent = "";
     this.catalogID = undefined;
+    this.earlyRecovery = null;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
       if (this.catalogUse) this.catalogUse.value = this.catalogSource.value = "";
@@ -4849,6 +4953,7 @@ export class FieldAssist {
 
   render() {
     if (!this.hud) return;
+    this.syncEarlyRecovery();
     this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
     this.summary.textContent = this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`

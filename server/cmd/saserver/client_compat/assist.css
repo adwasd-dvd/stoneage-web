@@ -1125,6 +1125,12 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .sa-assist-panel[data-side=left]:has(#sa-assist-script:not([hidden])) > .sa-assist-actions .stw-shared-control { display:none; }
 .stw-tasks .stw-task-info { min-width:0; align-content:start; }
 .stw-tasks .stw-task-info > * { min-width:0; }
+.sa-early-recovery { display:grid; gap:2px; white-space:pre-line; }
+.sa-assist .sa-early-recovery small { font-size:1em; }
+.sa-early-recovery[hidden] { display:none; }
+.sa-assist .sa-early-recovery label.sa-assist-check { min-height:32px; gap:6px; white-space:normal; font-weight:bold; }
+.sa-early-recovery .sa-assist-check input { flex:none; }
+@media (pointer:coarse) { .sa-assist .sa-early-recovery label.sa-assist-check { min-height:44px; } }
 .stw-tasks .stw-task-guard summary, .stw-tasks .stw-task-lines summary { cursor:pointer; }
 .stw-tasks .stw-task-lines ol {
   background:white; border:2px inset #eee; max-height:11em; overflow:auto;
