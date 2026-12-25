@@ -55,7 +55,9 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 				}
 			}
 			c := newChar(t, db, "qa-policy-relog", stop.floor, stop.x, stop.y)
-			c.Hometown, c.Elder, c.Level, c.Charm, c.Gold = 1, -1, 20, 100, cash
+			// Record at the fishing elder through Elder, which a logout saves.
+			// Hometown is only written when a character is created.
+			c.Elder, c.Level, c.Charm, c.Gold = 1, 20, 100, cash
 			c.Vital, c.Str, c.Tgh, c.Dex = 80, 200, 200, 200
 			id, cl := int(c.ID), &fakeClient{}
 			var conn Client = cl // the identity the world knows; cl collects its messages
@@ -371,6 +373,11 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			}
 			w.Do(func() { resumedText = fmt.Sprintf("从断点第 %d 步继续", disk.Step) })
 			t.Logf("QA policy-cursor native=%d saved=%d shown=%d", native, disk.Assist.TrainingStep, disk.Step)
+			w.Do(func() {
+				if at := w.elderPos(w.players[id]).Floor; at != fishingElderHouse {
+					t.Errorf("record point after the relog is floor %d, want %d", at, fishingElderHouse)
+				}
+			})
 			kept("after-login")
 
 			// intact proves that nothing answered, replaced or ran the offer.
@@ -496,8 +503,8 @@ func TestQATrainingRecoveryPolicyRelogCheckpoint(t *testing.T) {
 			free("resumed-without-consent", 120)
 			kept("resumed-after-120-steps")
 			w.Do(func() {
-				if w.players[id].assistTask != task || task.training.step != frozenAssist.TrainingStep {
-					t.Error("another task or cursor replaced the continued one")
+				if now := w.players[id].assistTask; now != task || task.training.step != frozenAssist.TrainingStep {
+					t.Errorf("after 120 steps: same task=%t cursor=%d, want %d", now == task, task.training.step, frozenAssist.TrainingStep)
 				}
 			})
 			if prev.state != "paused" || prev.early || !strings.Contains(prev.detail, "原地暂停") || t.Failed() {

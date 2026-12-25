@@ -81,7 +81,9 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 				}
 			}
 			c := newChar(t, db, "qa-joint", stop.floor, stop.x, stop.y)
-			c.Hometown, c.Elder, c.Level, c.Charm, c.Gold = 1, -1, 20, 100, cash
+			// Record at the fishing elder through Elder, which a logout saves.
+			// Hometown is only written when a character is created.
+			c.Elder, c.Level, c.Charm, c.Gold = 1, 20, 100, cash
 			c.Vital, c.Str, c.Tgh, c.Dex = 80, 200, 200, 200
 			id, cl := int(c.ID), &fakeClient{}
 			w.Enter(c, cl)
@@ -399,6 +401,11 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 			cl = &fakeClient{}
 			w.Enter(saved, cl)
 			kept("after-login", sealed, look()) // before any setting or offer
+			w.Do(func() {
+				if at := w.elderPos(w.players[id]).Floor; at != fishingElderHouse {
+					t.Errorf("record point after the relog is floor %d, want %d", at, fishingElderHouse)
+				}
+			})
 			w.ConfigureAssist(id, cfg)
 			kept("after-configure", sealed, look())
 			effective("relog")
@@ -429,8 +436,8 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 				tick()
 			}
 			bound("checkpoint-after-120-steps")
-			if s := look(); s.state != "paused" || s.fight || len(used) != spent || s.hp != before.hp || s.mp != before.mp || s.gold != before.gold {
-				t.Fatalf("the checkpoint inherited consent: %+v used=%v", s, used)
+			if s := look(); s.state != "paused" || !strings.Contains(s.detail, "原地暂停") || s.fight || len(used) != spent || s.hp != before.hp || s.mp != before.mp || s.gold != before.gold {
+				t.Fatalf("the checkpoint must hold in place without consent: %+v used=%v", s, used)
 			}
 			kept("checkpoint-after-120-steps", sealed, look())
 			complete(3)
