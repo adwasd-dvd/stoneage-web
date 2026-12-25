@@ -579,6 +579,16 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 [data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-assist-actions { grid-area: 4 / 2; }
 [data-stw-layout=single] .sa-assist-panel[data-script-visible=true] { grid-template-rows: auto auto auto minmax(75px, 1fr); }
 [data-stw-layout=single] .sa-assist-panel[data-script-visible=true] > .sa-stw-body { grid-row: 4; }
+/* That foot is where the saved step's 继续 was, once its box is gone and the panel
+   moves up. Keep 补齐 and 原地打旗 below the box: a double tap must not reach them. */
+[data-stw-layout=single] .sa-assist-panel[data-script-visible=true] > .sa-assist-actions:has(> .sa-assist-checks > button:not(.stw-shared-control, [hidden])) {
+  box-sizing: border-box;
+  min-height: var(--foot, calc(var(--assist-dock-height) * .32));
+  max-height: none;
+  align-content: space-between;
+}
+/* The panel is 600px high here whatever the screen (zoom, below). */
+@media (orientation: landscape) { .sa-assist-panel { --foot: 170px; } }
 .sa-assist-panel .sa-assist-actions [role=status], .sa-assist-panel .sa-assist-details output[role=status],
 .sa-assist-panel .sa-assist-chain li[data-state=missing] small:last-child,
 .sa-assist-panel .sa-assist-missing li, .sa-assist-panel .sa-assist-dropping { color: #8c1604; }

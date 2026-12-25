@@ -25,6 +25,8 @@ const files = new Map([
   ["assist.css", compat("assist.css")],
 ]);
 const sizes = [[500, 240], [568, 320], [667, 375], [740, 360], [844, 390], [915, 412], [1280, 720], [390, 844], [360, 740]];
+// The narrow screens with one pane, where the panel's foot is near its top.
+const narrow = [[480, 320], [640, 360]];
 const moves = [["waiting", "running"], ["late", "running"], ["waiting", "late"], ["running", "waiting"], ["running", "late"],
   ["waiting", "waiting"], ["long", "short"], ["short", "long"]];
 // A running task also changes its own text, with no reply involved.
@@ -271,12 +273,49 @@ async function checkOffer(page, touch, noise, size, failed) {
   return count;
 }
 
+// With the panel open the box sits above it, and the panel moves up once the box is
+// answered. The second tap of a double tap must not buy, start fights or drop the
+// saved step, however far the box was scrolled. It may still reach a page tab.
+async function checkOpenOffer(page, touch, noise, size, failed) {
+  const { down, up, settle } = await hands(page, touch);
+  const press = async at => { await down(at); await up(); await settle(); };
+  let count = 0;
+  for (const tab of ["script", "map"]) for (const to of ["waiting", "running", "fill", "flag"])
+    for (const scroll of [0, .5, 1]) for (const part of [.15, .5, .85]) {
+      noise.length = 0;
+      await open(page, tasks[2], tab);
+      const at = await page.evaluate(([scroll, part]) => {
+        report("stopped", "请从渔村、村长家或本线路的练级点开始。");
+        report("checkpoint", "上次的脚本「人物与双宠同练 1–140」停在第 9 步，是否继续？");
+        sent.length = 0;
+        const box = assist.resumeBox, button = assist.resumeButton;
+        button.scrollIntoView({ block: "nearest" });
+        const least = box.scrollTop;
+        box.scrollTop = least + (box.scrollHeight - box.clientHeight - least) * scroll;
+        const b = box.getBoundingClientRect(), r = button.getBoundingClientRect();
+        const top = Math.max(b.top + 1, r.top), x = r.x + r.width * part, y = top + (Math.min(b.bottom - 1, r.bottom) - top) * part;
+        return document.elementFromPoint(x, y) === button ? { x, y } : null;
+      }, [scroll, part]);
+      if (at) await press(at);
+      const first = await page.evaluate(() => sent.splice(0).join());
+      await page.evaluate(m => { m && assist.reportTask({ id: "fishing-training-trio-140",
+        title: "人物与双宠同练 1–140", step: 9, ...m }); }, foot[to]);
+      if (at) await press(at);
+      const got = await page.evaluate(() => sent.join());
+      count++;
+      if (!at || first !== "resume_checkpoint" || got || noise.length)
+        failed.push([size, touch ? "touch" : "mouse", "open offer", tab, to, scroll, part, at ? at.x.toFixed() + "," + at.y.toFixed() : "out of reach", first, got, ...noise].join(" "));
+    }
+  return count;
+}
+
 async function check(browser) {
   const failed = [];
   let count = 0;
   // A fresh page for each size and kind: one page kept for every press has crashed.
-  const kept = [checkPage, checkFoot, checkOffer].filter(part => !process.env.PART || part.name === process.env.PART);
-  for (const touch of [true, false]) for (const [width, height] of sizes) for (const same of [...kept, null]) {
+  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer].filter(part => !process.env.PART || part.name === process.env.PART);
+  for (const touch of [true, false]) for (const [width, height] of [...sizes, ...narrow]) for (const same of [...kept, null]) {
+    if (narrow.some(size => size[0] === width) && same !== checkOpenOffer) continue;
     if (!same && process.env.SAME_PAGE) continue;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
     const page = await context.newPage(), noise = [];
