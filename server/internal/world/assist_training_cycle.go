@@ -85,7 +85,13 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 	if !resident && t.budget <= 0 {
 		// Running assist tasks skip the global field-recovery tick.
 		// With no encounter hold the campaign must still honor STW.
-		return !t.clinic && policy.stwField && policy.pauseBelow == 0 && w.trainingCampaignAtStop(e) && w.tickFieldRecovery(e)
+		if t.clinic || !policy.stwField || policy.pauseBelow != 0 || !w.trainingCampaignAtStop(e) {
+			return false
+		}
+		if e.busy() || e.window != nil || w.tickFieldRecovery(e) {
+			return true
+		}
+		return w.holdTrainingFieldRecovery(e, policy, 85, t.earlyFieldRecovery)
 	}
 	origin := w.trainingOrigin(e)
 	if origin != 0 {
@@ -119,7 +125,7 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 					threshold = policy.resumeAt
 					policy = encounterCareGoals(policy, true)
 				}
-				if w.holdTrainingFieldRecovery(e, policy, threshold) {
+				if w.holdTrainingFieldRecovery(e, policy, threshold, t.earlyFieldRecovery && policy.pauseBelow == 0) {
 					return true
 				}
 			}
@@ -140,76 +146,6 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 		return true
 	}
 	return w.stepTrainingClinic(e, task)
-}
-
-// A delayed STW action is not evidence of exhausted supplies. When there
-// is a legal supply but its configured trigger has not been reached, stop
-// at the existing safety line instead of raising the trigger or paying.
-func (w *World) holdTrainingFieldRecovery(e *entity, a fieldRecovery, threshold int) bool {
-	delayed := func(p *Pet, target, value int) bool {
-		if e.assist.stwAttempts == nil {
-			return false
-		}
-		last := e.assist.stwAttempts[target]
-		return last.pet == p && last.value == value && w.now().Before(last.until)
-	}
-	maxHP, maxMP := w.maxHPMP(e)
-	if !e.toxicated && delayed(nil, PetSlots+1, e.char.MP) && w.assistMPSlot(e, a, maxMP) >= 0 {
-		return true
-	}
-	if e.toxicated {
-		a.spirits = false
-	}
-	battle, ride := e.pets.Battle, e.pets.Ride
-	rideTrigger := a.mountThreshold()
-	if battle == ride {
-		a.petHP = max(a.petHP, rideTrigger)
-		ride = -1
-	}
-	type subject struct {
-		role                       stwRole
-		pet                        *Pet
-		target, hp, maxHP, trigger int
-	}
-	var blocked stwRole
-	reason := assistReasonPetHP
-	unavailable := false
-	check := func(s subject, permitted bool) bool {
-		if s.hp < 0 || s.hp*100 >= threshold*s.maxHP {
-			return false
-		}
-		if !permitted || s.trigger <= 0 || s.hp == 0 || w.assistHealingSlot(e, a, s.pet, s.maxHP, s.hp) < 0 {
-			unavailable = true
-			return false
-		}
-		if a.needsHP(s.hp, s.maxHP, s.trigger) {
-			return delayed(s.pet, s.target, s.hp)
-		}
-		if blocked == "" {
-			blocked = s.role
-			if s.role == stwOwner {
-				reason = assistReasonPlayerHP
-			}
-		}
-		return false
-	}
-	if check(subject{stwOwner, nil, 0, e.char.HP, maxHP, a.healHP}, !e.toxicated) {
-		return true
-	}
-	for _, role := range [...]struct {
-		name          stwRole
-		slot, trigger int
-	}{{stwBattlePet, battle, a.petHP}, {stwRidePet, ride, rideTrigger}} {
-		if pet := w.petAt(e, role.slot); pet != nil && !pet.Away && check(subject{role.name, pet, role.slot + 1, pet.HP, w.petMaxHP(pet), role.trigger}, true) {
-			return true
-		}
-	}
-	if blocked == "" || unavailable {
-		return false
-	}
-	w.pausePlayerAssistUntil(e, reason, fmt.Sprintf("%s还未达到%d%%续练安全线，也未触发当前野外补血设置；已原地暂停，请手动治疗或检查回复设置", blocked, threshold),
-		assistResumeCondition{encounterHP: threshold})
-	return true
 }
 
 func (w *World) trainingBase(e *entity) bool {

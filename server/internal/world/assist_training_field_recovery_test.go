@@ -32,19 +32,24 @@ func TestHumanFishingCampaignFieldRecovery(t *testing.T) {
 		name, script, role, want string
 		hp, mp, heal             int
 		med, magic, paid, hold   bool
-		delayed                  bool
+		delayed, early           bool
 	}{
-		{"default band", trainingCampaignID, "owner", "pause", 80, 100, 35, false, true, true, false, false},
-		{"partial in default band", trainingCampaignID, "owner", "pause", 60, 100, 18, false, true, true, false, false},
-		{"specified bottle then spirit", trainingCampaignID, "owner", "fight", 60, 0, 35, true, true, true, false, false},
-		{"no consent needed for configured field care", trainingCampaignID, "owner", "fight", 60, 0, 35, true, true, false, false, false},
-		{"explicit resume and repeated recovery", trainingCampaignID, "owner", "fight", 56, 100, 19, false, true, true, true, false},
-		{"other campaign uses battle pet", "fishing-training-zone-72", "battle", "fight", 60, 100, 35, false, true, true, false, false},
-		{"ride uses its own threshold", trainingCampaignID, "ride", "fight", 60, 100, 35, false, true, true, false, false},
-		{"temporary no-repeat delay", trainingCampaignID, "owner", "fight", 60, 100, 35, false, true, true, false, true},
-		{"necessary visit when disabled", trainingCampaignID, "owner", "clinic", 60, 100, 35, false, false, true, false, false},
-		{"necessary visit when selected bottle is missing", trainingCampaignID, "owner", "clinic", 60, 0, 35, false, true, true, false, false},
-		{"no fee or battle without authorization and supplies", trainingCampaignID, "owner", "pause", 60, 0, 35, false, true, false, false, false},
+		{"default band", trainingCampaignID, "owner", "pause", 80, 100, 35, false, true, true, false, false, false},
+		{"partial in default band", trainingCampaignID, "owner", "pause", 60, 100, 18, false, true, true, false, false, false},
+		{"specified bottle then spirit", trainingCampaignID, "owner", "fight", 60, 0, 35, true, true, true, false, false, false},
+		{"no consent needed for configured field care", trainingCampaignID, "owner", "fight", 60, 0, 35, true, true, false, false, false, false},
+		{"explicit resume and repeated recovery", trainingCampaignID, "owner", "fight", 56, 100, 19, false, true, true, true, false, false},
+		{"other campaign uses battle pet", "fishing-training-zone-72", "battle", "fight", 60, 100, 35, false, true, true, false, false, false},
+		{"ride uses its own threshold", trainingCampaignID, "ride", "fight", 60, 100, 35, false, true, true, false, false, false},
+		{"temporary no-repeat delay", trainingCampaignID, "owner", "fight", 60, 100, 35, false, true, true, false, true, false},
+		{"necessary visit when disabled", trainingCampaignID, "owner", "clinic", 60, 100, 35, false, false, true, false, false, false},
+		{"necessary visit when selected bottle is missing", trainingCampaignID, "owner", "clinic", 60, 0, 35, false, true, true, false, false, false},
+		{"no fee or battle without authorization and supplies", trainingCampaignID, "owner", "pause", 60, 0, 35, false, true, false, false, false, false},
+		{"approved from default band", trainingCampaignID, "owner", "fight", 80, 100, 35, false, true, true, false, false, true},
+		{"approved dead zone uses exact bottle", trainingCampaignID, "owner", "fight", 50, 31, 45, true, true, true, false, false, true},
+		{"declined dead zone stays put", trainingCampaignID, "owner", "pause", 50, 31, 45, true, true, true, false, false, false},
+		{"approved battle pet", "fishing-training-zone-72", "battle", "fight", 80, 100, 35, false, true, true, false, false, true},
+		{"approved riding pet", trainingCampaignID, "ride", "fight", 80, 100, 35, false, true, true, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newChar(t, db, "training-recovery-"+strconv.Itoa(i), stop.floor, stop.x, stop.y)
@@ -90,7 +95,7 @@ func TestHumanFishingCampaignFieldRecovery(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			cfg := proto.AssistConfig{StwField: true, StwMP: 30, HealHP: 65, PetHP: 70, SeparateRideHP: true, RideHP: 70, Spirits: tc.magic}
+			cfg := proto.AssistConfig{StwField: true, StwMP: 30, KeepMP: 25, HealHP: 65, PetHP: 70, SeparateRideHP: true, RideHP: 70, Spirits: tc.magic}
 			if tc.med || tc.want == "clinic" && tc.magic {
 				cfg.FieldMPKey = key
 			}
@@ -98,7 +103,11 @@ func TestHumanFishingCampaignFieldRecovery(t *testing.T) {
 				cfg.PauseEncounterHP, cfg.ResumeEncounterHP = 65, 85
 			}
 			w.ConfigureAssist(id, cfg)
-			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.script, Action: "start", ConfirmGold: tc.paid, GoldLimit: allowance})
+			cmd := proto.AssistTaskControl{ID: tc.script, Action: "start", ConfirmGold: tc.paid, GoldLimit: allowance, EarlyFieldRecovery: tc.early}
+			if tc.early {
+				cmd.EarlyFieldRecoveryID = catalogTrainingEarlyID(t, w, id, cl, tc.script)
+			}
+			w.AssistTaskControl(id, cmd)
 			w.Do(func() {
 				e := w.players[id]
 				task := e.assistTask
@@ -119,7 +128,7 @@ func TestHumanFishingCampaignFieldRecovery(t *testing.T) {
 					}
 				}
 				beforeSpell := e.char.MP
-				if tc.med {
+				if tc.med && (tc.mp < 30 || tc.early) {
 					hp := e.char.HP
 					w.advanceAssistTask(e, task)
 					if e.inv[bag+1] != nil || e.inv[bag] == nil || e.char.MP < 30 || e.char.HP != hp || task.training.clinic {
@@ -150,6 +159,9 @@ func TestHumanFishingCampaignFieldRecovery(t *testing.T) {
 				case "pause":
 					if task.state != "paused" || e.fight != nil || tc.paid && (task.resume.encounterHP != 85 || !strings.Contains(task.detail, "原地暂停")) {
 						t.Errorf("expected safe field pause, got %s: %s", task.state, task.detail)
+					}
+					if tc.name == "declined dead zone stays put" && (e.char.MP != 31 || e.inv[bag+1] == nil || !strings.Contains(task.detail, "保留25%")) {
+						t.Error("declined early recovery expended a supply, cast a spirit, or omitted the reason")
 					}
 				case "clinic":
 					fee := cash - e.char.Gold

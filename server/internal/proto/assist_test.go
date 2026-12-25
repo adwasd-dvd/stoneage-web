@@ -67,3 +67,58 @@ func TestAssistTaskStatusWireOmitsUnneededTicket(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistTaskControlEarlyFieldRecoveryWire(t *testing.T) {
+	for _, tc := range []struct {
+		name, field   string
+		want, rejects bool
+	}{
+		{"legacy", "", false, false},
+		{"declined", `,"earlyFieldRecovery":false`, false, false},
+		{"approved", `,"earlyFieldRecovery":true,"earlyFieldRecoveryId":"fixture-offer"`, true, false},
+		{"string", `,"earlyFieldRecovery":"true"`, false, true},
+		{"number", `,"earlyFieldRecovery":1`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, err := DecodeClient([]byte(`{"t":"AssistTaskControl","id":"fishing-training-140","action":"start","confirmGold":true` + tc.field + `}`))
+			if tc.rejects {
+				if err == nil {
+					t.Fatal("non-boolean consent decoded")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, ok := msg.(*AssistTaskControl)
+			if !ok || c.EarlyFieldRecovery != tc.want || !c.ConfirmGold || (c.EarlyFieldRecoveryID == "fixture-offer") != tc.want {
+				t.Fatalf("lost or inferred consent: %#v", msg)
+			}
+			wire, err := Encode(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(wire, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if value, found := fields["earlyFieldRecovery"]; found != tc.want || tc.want && string(value) != "true" {
+				t.Fatalf("optional consent wire = %s", wire)
+			}
+		})
+	}
+}
+
+func TestAssistCatalogOfferIDIsOptional(t *testing.T) {
+	wire, err := Encode(&AssistCatalog{Scripts: []AssistScript{{ID: "fishing-training-140", EarlyFieldRecoveryID: "fixture-offer"}, {ID: "other"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg struct{ Scripts []map[string]json.RawMessage }
+	if err := json.Unmarshal(wire, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.Scripts) != 2 || string(msg.Scripts[0]["earlyFieldRecoveryId"]) != `"fixture-offer"` || msg.Scripts[1]["earlyFieldRecoveryId"] != nil {
+		t.Fatalf("catalog offer wire = %s", wire)
+	}
+}

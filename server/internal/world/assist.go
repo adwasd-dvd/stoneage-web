@@ -18,6 +18,8 @@ type fieldAssist struct {
 	petSwap           petSwapState
 	stwAttempts       *[PetSlots + 2]stwRecoveryAttempt
 	lockedRide        *Pet // Session only. A replacement in the same slot must not inherit it.
+
+	trainingEarlyOffers trainingEarlyOffers
 }
 
 type fieldRecovery struct {
@@ -107,16 +109,29 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 			}
 			a.encounterRecovery = encounterRecoveryState{}
 		}
+		recoveryChanged := oldRecovery != a.fieldRecovery
+		if recoveryChanged {
+			a.trainingEarlyOffers = trainingEarlyOffers{}
+		}
 		// Only automatic training vitals holds can be superseded by a
 		// player's threshold change. Never release a manual or payment hold.
-		if task := e.assistTask; task != nil && task.training != nil && task.state == "paused" && e.aiActor == nil {
+		if task := e.assistTask; task != nil && task.training != nil && e.aiActor == nil {
+			if recoveryChanged {
+				// The consent was for the previous selections, not newly enabled supplies.
+				task.training.earlyFieldRecovery = false
+			}
 			c := task.resume
-			if (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
+			thresholdChanged := (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
 				(oldRecovery.pauseBelow != a.pauseBelow || c.charHP > 0 && oldRecovery.healHP != a.healHP ||
-					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold()) {
+					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold())
+			if task.state == "paused" && (c.trainingFieldConflict && recoveryChanged || thresholdChanged) {
 				if a.pauseBelow > 0 {
-					a.encounterRecovery.paused = w.belowEncounterHP(e, a.pauseBelow)
-					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, a.pauseBelow)
+					threshold := a.pauseBelow
+					if c.trainingFieldConflict && a.encounterRecovery.paused {
+						threshold = a.resumeAt // do not lose an engaged explicit resume line
+					}
+					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, threshold)
+					a.encounterRecovery.paused = a.encounterRecovery.pauseTrigger != ""
 				}
 				w.resumePlayerAssistTask(e, task, "按新的体力设置重新检查练级条件")
 			}
