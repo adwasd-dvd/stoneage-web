@@ -1,5 +1,5 @@
 // #2731. With Playwright on NODE_PATH, run on Node 24:
-// node scripts/assist-reply-hit.cjs
+// node scripts/assist-reply-hit.cjs (SAME_PAGE=1 for the script page alone)
 // A player aims at 暂停 or 停止 and the server's report lands before the press.
 // The point is read before the change and never again, and the press must still
 // reach the button it was aimed at. The button may not slide either, as a press
@@ -85,11 +85,63 @@ const aim = (page, name) => page.evaluate(name => {
   }
 }, name);
 
+// The script page's own 暂停 (186-1044) and 停止 (186-1047) on one page, never
+// reopened. "after" presses once the report is in, "held" lets it land mid-press.
+const reports = {
+  running: { state: "running", detail: "进行中" },
+  paused: { state: "paused", pauseKind: "user", detail: "已暂停" },
+  reason: { state: "paused", pauseKind: "path_unreachable", detail: "等候已结束，请核对位置后手动继续；通往目标格的路被其他人挡住" },
+  short: { state: "paused", pauseKind: "resupply", detail: "缺少补给", fillItems: [{ name: "肉", need: 3, have: 0 }] },
+};
+const pageMoves = [["running", "paused"], ["paused", "running"], ["running", "reason"], ["reason", "running"],
+  ["running", "short"], ["short", "running"], ["paused", "reason"], ["running", "running"]];
+
+async function checkPage(page, touch, noise, size, failed) {
+  let count = 0, stale = true;
+  const cdp = await page.context().newCDPSession(page);
+  const down = ({ x, y }) => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+    : page.mouse.move(x, y).then(() => page.mouse.down());
+  const up = () => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up();
+  const show = state => page.evaluate(m => { assist.reportTask({ id: "fishing-training-trio-140",
+    title: "人物与双宠同练 1–140", step: 9, ...m }); sent.length = 0; }, reports[state]);
+  const spot = (id, part) => page.evaluate(([id, part]) => {
+    const button = document.querySelector(`[data-stw="186-${id}"]`), r = button.getBoundingClientRect();
+    const x = r.x + r.width * part, y = r.y + r.height / 2;
+    return document.elementFromPoint(x, y) === button ? { x, y } : null;
+  }, [id, part]);
+  for (const [from, to] of pageMoves) for (const how of ["after", "held"]) for (const id of [1044, 1047]) for (const part of [.15, .5, .85]) {
+    noise.length = 0;
+    if (stale) await open(page, tasks[2], "script");
+    stale = false;
+    await show(from);
+    const at = await spot(id, part);
+    if (at && how === "held") await down(at);
+    await show(to);
+    if (at && how === "after") await down(at);
+    if (at) await up();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0))));
+    const now = await spot(id, part);
+    const got = await page.evaluate(() => [sent.join(), assist.bookmarks.length, assist.page, assist.panel.hidden,
+      !!document.querySelector(".sa-assist-settings[open]")].join());
+    const does = state => state === "running" ? "pause" : "resume";
+    const want = [id === 1047 ? "stop" : how === "after" || does(from) === does(to) ? does(to) : "", 1, "script", false, false].join();
+    count++;
+    const slid = at && now && Math.hypot(now.x - at.x, now.y - at.y) > .6;
+    if (!at || !now || slid || got !== want || noise.length) {
+      stale = true;
+      failed.push([size, touch ? "touch" : "mouse", "same page", from + "→" + to, how, id, part,
+        at ? at.x.toFixed(1) + "," + at.y.toFixed(1) : "out of reach", now ? "now " + now.y.toFixed(1) : "covered", got, ...noise].join(" "));
+    }
+  }
+  return count;
+}
+
 async function check(browser) {
   const failed = [];
   let count = 0;
-  // A fresh page for each size: one page kept for every press has crashed.
-  for (const touch of [true, false]) for (const [width, height] of sizes) {
+  // A fresh page for each size and kind: one page kept for every press has crashed.
+  for (const touch of [true, false]) for (const [width, height] of sizes) for (const same of [true, false]) {
+    if (!same && process.env.SAME_PAGE) continue;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
     const page = await context.newPage(), noise = [];
     page.on("pageerror", error => noise.push(error.message));
@@ -100,6 +152,11 @@ async function check(browser) {
       return route.fulfill({ body: files.get(name),
         contentType: (name.endsWith(".js") ? "text/javascript" : name ? "text/css" : "text/html") + "; charset=utf-8" });
     });
+    if (same) {
+      count += await checkPage(page, touch, noise, width + "×" + height, failed);
+      await context.close();
+      continue;
+    }
     for (const task of tasks) for (const place of ["bar", "script", "map", "general"])
       for (const [from, to] of moves) for (const [name, action] of [["停止", "stop"], ["暂停", "pause"]]) {
         noise.length = 0;

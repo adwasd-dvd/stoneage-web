@@ -2348,7 +2348,16 @@ export class FieldAssist {
           !playerScript(choice) || this.gameGuide?.panel.open) return this.openTasks();
       this.startButton.click();
     };
-    pause.onclick = () => { if (available() && !pause.disabled) this.pauseButton.onclick(); };
+    // A report can change the label while the button is held down. A press on
+    // 暂停 must not continue the task, nor one on 继续 pause it.
+    const does = () => pause.textContent.includes("暂停") ? "暂停" : pause.textContent;
+    let held;
+    pause.onpointerdown = () => { held = does(); };
+    pause.onclick = event => {
+      const changed = event?.detail && held && held !== does();
+      held = undefined;
+      if (!changed && available() && !pause.disabled) this.pauseButton.onclick();
+    };
     stop.onclick = () => { if (available() && !stop.disabled) this.stopButton.onclick(); };
     this.syncScriptLocation = field => {
       const title = "地图：" + (field?.floor != null ? [field.floorName,field.floor].filter(x=>x!=null).join(" ") : "—");

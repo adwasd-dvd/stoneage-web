@@ -553,6 +553,17 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 /* The panel's foot grows upward. 暂停 and 停止 stay on its last line, where they
    are, when a status line comes or goes above them. */
 .sa-assist-panel > .sa-assist-actions > .sa-assist-checks { order: 1; flex: 1 0 100%; position: sticky; bottom: 0; }
+/* The script page has its own 暂停 and 停止 at the bottom. Give it the full height
+   and keep the foot under 主控, so nothing the foot shows can move them. With one
+   pane the foot goes above the page, and the script list gives way. */
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > * { grid-column: 1 / -1; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-stw-body { display: contents; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-stw-body > .sa-assist-body { grid-row: 3; border-top: 2px groove #eee; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-stw-body > [data-side=left] { grid-row-end: span 2; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-assist-actions { grid-area: 4 / 2; }
+[data-stw-layout=single] .sa-assist-panel[data-script-visible=true] { grid-template-rows: auto auto auto minmax(75px, 1fr); }
+[data-stw-layout=single] .sa-assist-panel[data-script-visible=true] > .sa-stw-body { grid-row: 4; }
 .sa-assist-panel .sa-assist-actions [role=status], .sa-assist-panel .sa-assist-details output[role=status],
 .sa-assist-panel .sa-assist-chain li[data-state=missing] small:last-child,
 .sa-assist-panel .sa-assist-missing li, .sa-assist-panel .sa-assist-dropping { color: #8c1604; }

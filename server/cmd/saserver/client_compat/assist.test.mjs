@@ -8708,3 +8708,22 @@ test("140: slot zero unequips only with room, including a hole on the third page
   stwDoubleClick(find("[1] 帽"));
   assert.deepEqual(sent,[[0,-1,"g"]]);
 });
+
+test("186: a report landing while the script page's button is held cannot flip the press", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const pause=stwFindNode(a.routeFields,"暂停"), actions=[];
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind,detail:"前往 (13,0)"});
+  const press=(from,to)=>{ send(...from); pause.onpointerdown(); send(...to); pause.onclick({detail:1}); return actions.splice(0).join(); };
+  const running=["running"], stopped=["paused","user"];
+  assert.equal(press(running,stopped),"");
+  assert.equal(press(stopped,running),"");
+  assert.equal(press(running,running),"pause");
+  assert.equal(press(stopped,stopped),"resume");
+  // The label now shown is the one a new press, or the keyboard, acts on.
+  send(...running); pause.onpointerdown(); send(...stopped);
+  pause.onclick({detail:0});
+  assert.equal(actions.splice(0).join(),"resume");
+});
