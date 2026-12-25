@@ -229,7 +229,7 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			}
 			if lineup.active {
 				if stage, site := continuityLineupClock2178(); stage != "" {
-					lineup.sample(stage, site, continuityLineupAt2178(e, l, releasedHead))
+					lineup.sample(stage, site, continuityLineupAt2178(w, e, l, releasedHead, paced))
 				}
 			}
 			if headTrace.active && l.Resume == releasedHead && !releasedHead.ticketPaid {
@@ -249,12 +249,12 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	}
 	beginLineup := func() {
 		if order == continuityLive2178 && releasedHead != nil && l.Resume == releasedHead && !releasedHead.ticketPaid {
-			lineup.begin(continuityLineupAt2178(e, l, releasedHead), w.aiActors.nativeSteps)
+			lineup.begin(continuityLineupAt2178(w, e, l, releasedHead, paced), w.aiActors.nativeSteps)
 		}
 	}
 	endLineup := func(tick int, phase string, watchRest bool) {
 		if lineup.active {
-			lineup.end(t, tick, phase, watchRest, continuityLineupAt2178(e, l, releasedHead), w.aiActors.nativeSteps, w.aiActors.adaptiveTraining, *now, dispatchedAt)
+			lineup.end(t, tick, phase, watchRest, continuityLineupAt2178(w, e, l, releasedHead, paced), w.aiActors.nativeSteps, w.aiActors.adaptiveTraining, *now, dispatchedAt)
 		}
 	}
 	checkoutSeen := make(map[string]bool)
@@ -1202,8 +1202,14 @@ func continuityHeadClock2178() (stage, sites string) {
 
 // A clock sample is inside a real call, not an entry/exit hook. A call that
 // never reads the clock can only be bracketed by adjacent observations.
+type continuityBattlePet2178 struct {
+	seen, available    bool
+	hp, maxHP, loyalty int
+}
+
 type continuityLineupFrame2178 struct {
 	battle, ride, clinicBattle, clinicRide int
+	battlePet                              continuityBattlePet2178
 	clinic                                 *residentHeroBagClinic
 	phase                                  residentHeroBagClinicPhase
 	samePatients, care                     bool
@@ -1213,7 +1219,7 @@ type continuityLineupFrame2178 struct {
 	intent, deadline, next, review         time.Time
 }
 
-func continuityLineupAt2178(e *entity, l *residentWorkLedger, res *residentWorkResume) continuityLineupFrame2178 {
+func continuityLineupAt2178(w *World, e *entity, l *residentWorkLedger, res *residentWorkResume, paced bool) continuityLineupFrame2178 {
 	p, r := e.aiActor, e.aiActor.resident
 	bid := residentSelectedBid(r.intent)
 	f := continuityLineupFrame2178{
@@ -1232,6 +1238,13 @@ func continuityLineupAt2178(e *entity, l *residentWorkLedger, res *residentWorkR
 		f.clinic = trip.clinic
 		f.phase, f.clinicBattle, f.clinicRide = f.clinic.phase, f.clinic.battle, f.clinic.ride
 		f.samePatients = e.pets != nil && e.pets.Pets == f.clinic.pets
+		if paced && f.phase == heroBagClinicExited {
+			// Read-only, no virtual-clock call: distinguish an optional
+			// improvement from an injured or unusable battle pet in B.
+			if pet := w.petAt(e, f.battle); pet != nil {
+				f.battlePet = continuityBattlePet2178{true, w.residentBattlePetAvailable(e, f.battle), pet.HP, w.petMaxHP(pet), w.petLoyalty(e, pet)}
+			}
+		}
 	}
 	return f
 }
@@ -1247,8 +1260,12 @@ func (f continuityLineupFrame2178) describe(now, origin time.Time) string {
 	if f.clinic != nil {
 		clinic = fmt.Sprintf("phase=%d same-patients=%t bound-slots=%d/%d", f.phase, f.samePatients, f.clinicBattle, f.clinicRide)
 	}
-	return fmt.Sprintf("slots=%d/%d clinic=[%s] care=%t selected=%s/%s/%s bound=%t head=%t run=%s:%d chosen=%t/%t intent=%s live=%t deadline=%s live=%t next=%s mount-review=%s",
-		f.battle, f.ride, clinic, f.care, f.goal, f.quest, f.script, f.bound, f.head, f.run, f.pc, f.mountChosen, f.battleChosen,
+	vitals := ""
+	if pet := f.battlePet; pet.seen {
+		vitals = fmt.Sprintf(" battle-hp=%d/%d battle-loyalty=%d battle-role-available=%t", pet.hp, pet.maxHP, pet.loyalty, pet.available)
+	}
+	return fmt.Sprintf("slots=%d/%d%s clinic=[%s] care=%t selected=%s/%s/%s bound=%t head=%t run=%s:%d chosen=%t/%t intent=%s live=%t deadline=%s live=%t next=%s mount-review=%s",
+		f.battle, f.ride, vitals, clinic, f.care, f.goal, f.quest, f.script, f.bound, f.head, f.run, f.pc, f.mountChosen, f.battleChosen,
 		at(f.intent), now.Before(f.intent), at(f.deadline), now.Before(f.deadline), at(f.next), at(f.review))
 }
 

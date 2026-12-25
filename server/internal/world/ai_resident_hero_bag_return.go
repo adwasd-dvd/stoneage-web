@@ -182,6 +182,18 @@ func (w *World) canKeepHeroBagFare(e *entity, l *residentWorkLedger, res *reside
 		w.residentFeatherOffer(e, fishingVillage, heroBagReturnFeather, maxGold(e.char.Trans)) == fare.offer
 }
 
+// After discharge, defer voluntary lineup upgrades only while the original
+// unpaid return still fits. This is not a lineup lock or a spending grant.
+func (w *World) deferHeroBagClinicLineupReview(e *entity) bool {
+	r := e.aiActor.resident
+	res := r.unpaidHeroBagReturn()
+	if res == nil {
+		return false
+	}
+	clinic := res.heroBagReturn.clinic
+	return clinic != nil && clinic.phase == heroBagClinicExited && w.canKeepHeroBagFare(e, r.workLedger, res)
+}
+
 func (r *aiResident) unpaidHeroBagReturn() *residentWorkResume {
 	if l := r.workLedger; l != nil && l.Resume != nil && l.Resume.heroBagReturn != nil && !l.Resume.ticketPaid {
 		return l.Resume
