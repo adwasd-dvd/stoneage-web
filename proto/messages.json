@@ -198,7 +198,7 @@
     "ObjTurn": [["id", "int"], ["dir", "int"]],
     "ObjSprite": [["id", "int"], ["sprite", "int"]],
     "NpcTalk": [["id", "int"], ["name", "string"], ["text", "string"], ["window", "bool"]],
-    "NpcWindow": [["id", "int"], ["kind", "string"], ["buttons", "int"], ["seq", "int"], ["text", "string"]],
+    "NpcWindow": [["id", "int"], ["kind", "string"], ["buttons", "int"], ["seq", "int"], ["text", "string"], ["cancelOnClose", "bool?"]],
     "ShopWindow": [["id", "int"], ["seq", "int"], ["mode", "string"], ["title", "string"], ["msg", "string"], ["main", "string"],
       ["what", "string"], ["level", "string"], ["realy", "string"], ["full", "string"], ["stone", "string"], ["sellOnly", "bool"],
       ["maxGold", "int"], ["fame", "int"], ["rest", "int"], ["items", "ShopItem[]"]],

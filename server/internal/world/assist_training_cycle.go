@@ -309,7 +309,7 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 	}
 	cash := w.residentDiscretionaryGold(e)
 	if e.floor == fishingVillage {
-		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
+		if !t.destination.trioVillageTrip() && w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
 			offer := w.trainingReturnOffer(e)
 			if offer.shop != nil && offer.good.price <= cash {
 				if walk(residentCounter(offer.shop), "buy") {
@@ -372,6 +372,10 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 // Keep the spare for a failed native recall with a protected item. No
 // consuming player items, freight, quest tickets or a different village.
 func (w *World) returnFromTraining(e *entity) {
+	if task := e.assistTask; task != nil && task.training != nil && task.training.destination.trioVillageTrip() {
+		w.returnTrioVillage(e, task)
+		return
+	}
 	if !isResident(e) && w.elderPos(e).Floor != fishingElderHouse {
 		w.pausePlayerAssistTask(e, "记录点不在渔村，请自行回渔村或村长家后继续")
 		return

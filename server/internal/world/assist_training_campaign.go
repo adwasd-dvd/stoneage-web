@@ -89,11 +89,12 @@ func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (
 	if w.fishingTrainingTransport() == nil {
 		return trainingTransportStop{}, "此世界没有渔村练级传送员。"
 	}
-	visitor := d.stage == 0 && w.trainingOrigin(e) != 0
-	if !visitor && (d.goals == nil || isResident(e)) && w.elderPos(e).Floor != fishingElderHouse {
+	trioTrip := d.trioVillageTrip()
+	visitor := !trioTrip && d.stage == 0 && w.trainingOrigin(e) != 0
+	if !trioTrip && !visitor && (d.goals == nil || isResident(e)) && w.elderPos(e).Floor != fishingElderHouse {
 		return trainingTransportStop{}, "请在渔村村长家设置记录点，供升级后自动换区。"
 	}
-	if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
+	if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) && !(trioTrip && trioVillageAt(e.floor) != 0) {
 		if visitor && w.atTrainingOrigin(e) {
 			return trainingTransportStop{}, ""
 		}
