@@ -3,7 +3,7 @@
 export interface AssistPetVitals { name: string; level: number; hp: number; maxHp: number; }
 export interface AssistHandoff { group: string; script: string; hint: string; }
 export interface AssistProduct { id: number; name: string; }
-export interface AssistScript { id: string; folder: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; products?: AssistProduct[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; progress: string; maps: string[]; }
+export interface AssistScript { id: string; folder: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; products?: AssistProduct[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; progress: string; maps: string[]; earlyFieldRecoveryId?: string; }
 export interface AssistGap { kind: string; name: string; need: number; have: number; remedy: string; buyable: boolean; fatal: boolean; }
 export interface AssistChainStep { id: string; title: string; route: string; state: string; detail: string; }
 export interface CharSummary { id: number; name: string; sprite: number; face: number; level: number; hp: number; atk: number; def: number; agi: number; charm: number; dp: number; attrs: number[]; logins: number; hometown: number; }
@@ -37,7 +37,7 @@ export interface C2SAssistPlanReq { t: "AssistPlanReq"; parts: string[]; action:
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; checkSeq: number; }
 export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
 export interface C2SAssistHelp { t: "AssistHelp"; pauseId: string; previewId: string; }
-export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; trainGoals?: number[]; trainStats?: number[]; trainSaved?: number; }
+export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; guardToken?: string; trainGoals?: number[]; trainStats?: number[]; trainSaved?: number; earlyFieldRecovery?: boolean; earlyFieldRecoveryId?: string; }
 export interface C2SSetFlags { t: "SetFlags"; flags: number; }
 export interface C2SCardExchange { t: "CardExchange"; }
 export interface C2SCardDelete { t: "CardDelete"; index: number; }

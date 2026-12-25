@@ -18,6 +18,8 @@ type fieldAssist struct {
 	petSwap           petSwapState
 	stwAttempts       *[PetSlots + 2]stwRecoveryAttempt
 	lockedRide        *Pet // Session only. A replacement in the same slot must not inherit it.
+
+	trainingEarlyOffers trainingEarlyOffers
 }
 
 type fieldRecovery struct {
@@ -107,16 +109,29 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 			}
 			a.encounterRecovery = encounterRecoveryState{}
 		}
+		recoveryChanged := oldRecovery != a.fieldRecovery
+		if recoveryChanged {
+			a.trainingEarlyOffers = trainingEarlyOffers{}
+		}
 		// Only automatic training vitals holds can be superseded by a
 		// player's threshold change. Never release a manual or payment hold.
-		if task := e.assistTask; task != nil && task.training != nil && task.state == "paused" && e.aiActor == nil {
+		if task := e.assistTask; task != nil && task.training != nil && e.aiActor == nil {
+			if recoveryChanged {
+				// The consent was for the previous selections, not newly enabled supplies.
+				task.training.earlyFieldRecovery = false
+			}
 			c := task.resume
-			if (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
+			thresholdChanged := (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
 				(oldRecovery.pauseBelow != a.pauseBelow || c.charHP > 0 && oldRecovery.healHP != a.healHP ||
-					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold()) {
+					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold())
+			if task.state == "paused" && (c.trainingFieldConflict && recoveryChanged || thresholdChanged) {
 				if a.pauseBelow > 0 {
-					a.encounterRecovery.paused = w.belowEncounterHP(e, a.pauseBelow)
-					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, a.pauseBelow)
+					threshold := a.pauseBelow
+					if c.trainingFieldConflict && a.encounterRecovery.paused {
+						threshold = a.resumeAt // do not lose an engaged explicit resume line
+					}
+					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, threshold)
+					a.encounterRecovery.paused = a.encounterRecovery.pauseTrigger != ""
 				}
 				w.resumePlayerAssistTask(e, task, "按新的体力设置重新检查练级条件")
 			}
@@ -223,9 +238,8 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 		state.pauseTrigger = ""
 	}
 	if state.paused {
-		policy.healHP = max(policy.healHP, policy.resumeAt)
-		policy.petHP = max(policy.petHP, policy.resumeAt)
-		policy.rideHP = max(policy.rideHP, policy.resumeAt)
+		policy = encounterCareGoals(policy, e.aiActor == nil && policy.stwField && e.assistTask != nil &&
+			e.assistTask.training != nil && e.assistTask.training.destination.campaign)
 	}
 	// A training pause has hysteresis. Continue enabled care to the
 	// requested resume line without changing the saved trigger or turning
@@ -348,21 +362,25 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	return !a.stwField && (healOwner() || w.assistRecoverMP(e, a, maxMP))
 }
 
-func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
+func (w *World) assistMPSlot(e *entity, a fieldRecovery, maxMP int) int {
 	// Even a pure MP item clamps zero HP to one in useRecoveryField.
 	// With limits enabled, mixed items must pass the HP selection above,
 	// including the recovery threshold and the player's exact HP choice.
 	if !a.medicine || a.limitMedicineHP && e.char.HP == 0 {
-		return false
+		return -1
 	}
 	if a.stwField {
 		if e.char.MP >= min(a.stwMP, maxMP) || e.char.HP == 0 {
-			return false
+			return -1
 		}
 	} else if e.char.MP*100 >= a.mp*maxMP {
-		return false
+		return -1
 	}
-	slot := w.pickRecoverySlot(e, false, false, maxMP-e.char.MP, recoverySelection{a.mpKey, a.stwField}, a.limitMedicineHP)
+	return w.pickRecoverySlot(e, false, false, maxMP-e.char.MP, recoverySelection{a.mpKey, a.stwField}, a.limitMedicineHP)
+}
+
+func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
+	slot := w.assistMPSlot(e, a, maxMP)
 	if slot < 0 || a.stwField && !w.allowStwRecovery(e, nil, PetSlots+1, e.char.MP) {
 		return false
 	}
@@ -370,7 +388,7 @@ func (w *World) assistRecoverMP(e *entity, a fieldRecovery, maxMP int) bool {
 	return true
 }
 
-func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, maxHP, hp int) bool {
+func (w *World) assistHealingSlot(e *entity, a fieldRecovery, pet *Pet, maxHP, hp int) int {
 	missing := maxHP - hp
 	spirit := func() int {
 		if !a.spirits {
@@ -404,6 +422,11 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 	if slot < 0 {
 		slot = second()
 	}
+	return slot
+}
+
+func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, maxHP, hp int) bool {
+	slot := w.assistHealingSlot(e, a, pet, maxHP, hp)
 	if slot < 0 || a.stwField && !w.allowStwRecovery(e, pet, target, hp) {
 		return false
 	}
