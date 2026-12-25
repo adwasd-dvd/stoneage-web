@@ -127,11 +127,15 @@ func TestTrioVillageRecordConsentProtocol(t *testing.T) {
 				if n == nil {
 					return
 				}
-				for _, delta := range [][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}} {
-					x, y := n.x+delta[0], n.y+delta[1]
-					if _, warp := game.WarpAt(n.floor, x, y); !warp && game.Tiles.Walkable(game.Floors[n.floor], x, y) {
-						near = data.Hometown{Floor: n.floor, X: x, Y: y}
-						break
+				// Native SavePoint accepts a facing line within two tiles. The
+				// original totem has no standable tile on the one-tile ring.
+				for distance := 1; distance <= 2 && near.Floor == 0; distance++ {
+					for _, delta := range [][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {-1, 1}, {1, -1}, {1, 1}} {
+						x, y := n.x+distance*delta[0], n.y+distance*delta[1]
+						if _, warp := game.WarpAt(n.floor, x, y); !warp && game.Tiles.Walkable(game.Floors[n.floor], x, y) {
+							near = data.Hometown{Floor: n.floor, X: x, Y: y}
+							break
+						}
 					}
 				}
 			})
