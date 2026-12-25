@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"maps"
 	"math/rand/v2"
 	"os"
@@ -223,7 +224,8 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 				t.Fatalf("first divergence: original gap lost/replaced before funding: tick=%d gold=%d/%d slots=%d action=%q", tick, after, need, slots, p.goal)
 			}
 		}
-		if !funded && after >= need {
+		justFunded := !funded && after >= need
+		if justFunded {
 			if !packed || !leftVillage || !refilled || settlements < 2 || !now.Before(until) {
 				t.Fatalf("first divergence: threshold reached without the complete earning sequence: tick=%d settles=%d packed=%t left=%t refilled=%t gold=%d/%d slots=%d", tick, settlements, packed, leftVillage, refilled, after, need, slots)
 			}
@@ -243,10 +245,30 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 			paid++
 			t.Logf("one native fare debit tick=%d net=%d wallet=%d", tick, after-before, after)
 		}
+		// Snapshot before observation: release can remove the block and its
+		// filler, and promotion can overwrite the queued resume's Since.
+		var timingBefore string
+		queuedBefore := w.aiActors.workLedgerStats.ResumeQueued
+		if funded && !release && (!invalidated || justFunded) {
+			timingBefore = continuityLedgerTiming2178(w, l, key, resumeKey, at, until)
+		}
 		w.observeResidentWorkLedger(e)
-		if res := l.Resume; res != nil && res.Key == resumeKey && res.Bid.Quest == quest && res.Bid.Script == program.ID {
-			if !funded || invalidated || res.Away != int(res.Since.Sub(at).Seconds()) || res.Deadline.After(until) {
-				t.Fatalf("first divergence: stale/unbound resume at tick=%d: %+v", tick, res)
+		res := l.Resume
+		matched := res != nil && res.Key == resumeKey && res.Bid.Quest == quest && res.Bid.Script == program.ID
+		if timingBefore != "" && (justFunded || matched || w.aiActors.workLedgerStats.ResumeQueued != queuedBefore) {
+			t.Logf("ledger handoff tick=%d funded=%t invalidated=%t before=[%s] after=[%s]", tick, funded, invalidated, timingBefore,
+				continuityLedgerTiming2178(w, l, key, resumeKey, at, until))
+		}
+		if matched {
+			if !funded || invalidated {
+				t.Fatalf("first divergence: resume without live funding at tick=%d funded=%t invalidated=%t", tick, funded, invalidated)
+			}
+			awayFromOriginal := int(res.Since.Sub(at).Seconds())
+			// Preserve the original contract under investigation. Print both
+			// timing checks on failure so neither masks the other.
+			if res.Away != awayFromOriginal || res.Deadline.After(until) {
+				t.Fatalf("first divergence: resume timing at tick=%d away=%ds since-original-at=%ds away-mismatch=%t deadline-original-until=%s deadline-extended=%t",
+					tick, res.Away, awayFromOriginal, res.Away != awayFromOriginal, res.Deadline.Sub(until), res.Deadline.After(until))
 			}
 			release = true
 		}
@@ -289,6 +311,35 @@ func testResidentFullBagFareContinuity2178(t *testing.T, w *World, game *data.Ga
 	}
 	t.Fatalf("first incomplete phase at tick budget: packed=%t left=%t refilled=%t settles=%d funded=%t released=%t paid=%d run=%t expired=%t floor=%d slots=%d wallet=%d/%d action=%q",
 		packed, leftVillage, refilled, settlements, funded, release, paid, originalRun != nil, invalidated, e.floor, w.freeBagSlots(e), e.char.Gold, need, p.goal)
+}
+
+// Report deltas from the saved preflight times, not from the resume itself.
+// Queue and head are captured independently: promotion can reset Since, but
+// Away records queue-time minus the source frame's At.
+func continuityLedgerTiming2178(w *World, l *residentWorkLedger, blockKey, resumeKey string, at, until time.Time) string {
+	block, filler := "absent", "absent"
+	if b := l.block(blockKey); b != nil {
+		block = fmt.Sprintf("at-original-at=%s released=%t", b.At.Sub(at), !b.Released.IsZero())
+		if f := b.Filler; f != nil {
+			filler = fmt.Sprintf("at-original-at=%s resumable=%t", f.Frame.At.Sub(at), f.Frame.Resumable)
+		}
+	}
+	resume := func(r *residentWorkResume) string {
+		if r == nil {
+			return "absent"
+		}
+		return fmt.Sprintf("key=%s since-original-at=%s away=%ds deadline-original-until=%s", r.Key, r.Since.Sub(at), r.Away, r.Deadline.Sub(until))
+	}
+	var queued *residentWorkResume
+	for i := range l.ResumeNext {
+		if l.ResumeNext[i].Key == resumeKey {
+			queued = &l.ResumeNext[i]
+			break
+		}
+	}
+	stats := &w.aiActors.workLedgerStats
+	return fmt.Sprintf("now-original-at=%s now-original-until=%s block=(%s) filler=(%s) head=(%s) next=%d wanted-in-next=(%s) filler-closures=%d resume-queued=%d",
+		w.now().Sub(at), w.now().Sub(until), block, filler, resume(l.Resume), len(l.ResumeNext), resume(queued), stats.FillersClosed, stats.ResumeQueued)
 }
 
 // The original encounter table can supply zero items in two paid fights. For
