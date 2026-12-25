@@ -26,7 +26,7 @@ func (o *trainingEarlyOffers) take(now time.Time, script, id string) bool {
 
 func (w *World) canOfferTrainingEarly(e *entity, script string) bool {
 	a := e.assist.fieldRecovery
-	if e.aiActor != nil || !a.stwField || a.pauseBelow != 0 || (!a.medicine && !a.spirits) ||
+	if e.aiActor != nil || e.assist.recoveryPolicy.waiting() || !a.stwField || a.pauseBelow != 0 || (!a.medicine && !a.spirits) ||
 		(a.healHP == 0 && a.petHP == 0 && a.mountThreshold() == 0) {
 		return false
 	}
