@@ -140,6 +140,18 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 					t.Logf("QA complete case=%q battles=%d steps=%d used=%v", tc.name, battles, step, used)
 				}
 			}
+			// kept compares everything a player owns here with a sealed ledger.
+			// Log rows alone cannot fail a loss, and prev is reset by a relog.
+			kept := func(when string, want, got qaTrainingLedger) {
+				if got.med != want.med || got.bottle != want.bottle || got.gold != want.gold || got.hp != want.hp || got.mp != want.mp {
+					t.Fatalf("%s: medicine %d→%d bottle %d→%d gold %d→%d HP %d→%d MP %d→%d", when,
+						want.med, got.med, want.bottle, got.bottle, want.gold, got.gold, want.hp, got.hp, want.mp, got.mp)
+				}
+				if tc.spirit && got.med != 3 {
+					t.Fatalf("%s: %d banned HP medicines left, want 3", when, got.med)
+				}
+				t.Logf("QA kept %s medicine=%d bottle=%d gold=%d HP=%d MP=%d", when, got.med, got.bottle, got.gold, got.hp, got.mp)
+			}
 			// prev survives between ticks: the world loop keeps its own timer, so
 			// an action it takes between two steps must still be counted.
 			var prev qaTrainingLedger
@@ -373,16 +385,22 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 			// Relog in the dead zone with the old packet and the checkpoint.
 			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "pause"})
 			place(80, 31)
+			sealed := prev // the ledger every later step must still match
 			bound("before-relog")
+			kept("before-relog", sealed, look())
 			<-w.Leave(id, cl)
-			w.Flush(5 * time.Second)
+			if !w.Flush(5 * time.Second) {
+				t.Fatal("the logout save did not finish")
+			}
 			saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			cl = &fakeClient{}
 			w.Enter(saved, cl)
+			kept("after-login", sealed, look()) // before any setting or offer
 			w.ConfigureAssist(id, cfg)
+			kept("after-configure", sealed, look())
 			effective("relog")
 			offered := false
 			for deadline := time.Now().Add(5 * time.Second); !offered && time.Now().Before(deadline); {
@@ -395,6 +413,7 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 			prev = look()
 			before := prev
 			bound("after-relog")
+			kept("after-offer", sealed, before)
 			w.AssistTaskControl(id, cmd)
 			bound("command-start-old-packet")
 			if s := look(); s.state != "" {
@@ -405,6 +424,7 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 				t.Fatalf("checkpoint: state=%s early=%t", s.state, s.early)
 			}
 			bound("command-resume-checkpoint")
+			kept("after-resume-checkpoint", sealed, look())
 			for range 120 {
 				tick()
 			}
@@ -412,6 +432,7 @@ func TestQATrainingEarlyRecoveryTwoBattles(t *testing.T) {
 			if s := look(); s.state != "paused" || s.fight || len(used) != spent || s.hp != before.hp || s.mp != before.mp || s.gold != before.gold {
 				t.Fatalf("the checkpoint inherited consent: %+v used=%v", s, used)
 			}
+			kept("checkpoint-after-120-steps", sealed, look())
 			complete(3)
 		})
 	}
