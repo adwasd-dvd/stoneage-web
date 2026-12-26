@@ -3438,6 +3438,85 @@ test("occupied tile wait can be held manually or resumed after timeout", () => {
   assert.deepEqual(commands, [{ action: "pause" }, { action: "resume" }, { action: "resume" }]);
 });
 
+test("a press that a report overtakes neither continues nor pauses the task", t => {
+  const resume = "满足条件后自动继续：30 秒内目标格 (13,0) 腾空";
+  const running = { state: "running" }, user = { state: "paused", pauseKind: "user" };
+  for (const pauseKind of ["path_unreachable", "occupied_tile"]) {
+    const waiting = { state: "paused", pauseKind, resume }, over = { state: "paused", pauseKind };
+    for (const [name, from, to, during, after] of [
+      ["the wait runs out", waiting, over, [], "resume"],
+      ["the hold is confirmed", waiting, user, [], "resume"],
+      ["the way clears", waiting, running, ["pause"], "pause"],
+      ["the wait begins", running, waiting, ["pause"], "pause"],
+      ["the task pauses", running, user, [], "resume"],
+      ["the task goes on", user, running, [], "pause"],
+      ["blocked again", over, waiting, [], "pause"],
+      ["nothing changes", over, over, ["resume"], "resume"],
+    ]) {
+      const { assist } = journeyPanel(t);
+      assist.togglePanel(true);
+      assist.selectPage("script");
+      let sent = [];
+      assist.host.controlTask = command => sent.push(command.action);
+      const report = state => assist.reportTask({ title: "路测", detail: name, ...state });
+      const buttons = { script: stwFindNode(assist.routeFields, "暂停"), panel: assist.panelPause, bar: assist.pauseButton };
+      const presses = {
+        finger: [b => b.onpointerdown(), b => b.onclick({ detail: 1 })],
+        Space: [b => b.onkeydown({ key: " ", repeat: false }), b => { b.onkeyup({ key: " " }); b.onclick({ detail: 0 }); }],
+      };
+      for (const [where, button] of Object.entries(buttons)) for (const [how, [down, up]] of Object.entries(presses)) {
+        const id = `${pauseKind} ${name}, ${where} ${how}`;
+        sent = [];
+        report(from);
+        down(button);
+        report(to);
+        up(button);
+        assert.deepEqual(sent, during, id);
+        // A press on the label now shown is the player's own choice, sent once.
+        sent = [];
+        down(button);
+        up(button);
+        assert.deepEqual(sent, [after], `${id}, pressed again`);
+      }
+    }
+  }
+});
+
+test("waits for other players offer one hold, every other pause still continues", () => {
+  const resume = "满足条件后自动继续：30 秒内通往 (13,0) 的路让开";
+  for (const [name, pauseKind, extra, label, action] of [
+    ["目标格有人", "occupied_tile", { resume }, "保持暂停", "pause"],
+    ["普通堵路", "path_unreachable", { resume, helpId: "301" }, "保持暂停", "pause"],
+    ["学习路线堵路", "path_unreachable", { resume: "满足条件后自动继续：30 秒内目标格 (2,0) 腾空", helpId: "302" }, "保持暂停", "pause"],
+    ["堵路超时", "path_unreachable", { helpId: "303" }, "继续", "resume"],
+    ["普通不可达", "path_unreachable", {}, "继续", "resume"],
+    ["目标格超时", "occupied_tile", {}, "继续", "resume"],
+    ["手动暂停", "user", {}, "继续", "resume"],
+    ["等回血", "player_hp", { resume: "满足条件后自动继续：人物体力 ≥ 70%" }, "继续", "resume"],
+  ]) {
+    const { assist } = harness();
+    for (const key of "hud resumeBox resumeButton discardButton resumeText summary pauseButton stopButton panelStatus contractResult panelPause panelStop startButton fillButton clearPoint hp catalogPicker trainingReport trainingText scriptProgress".split(" ")) assist[key] = {};
+    assist.renderRoutePoints = () => {};
+    const sent = [];
+    const helped = [];
+    assist.host.controlTask = command => sent.push(command);
+    assist.scriptHelp = { show: id => helped.push(id) };
+    assist.reportTask({ title: "路测", state: "paused", pauseKind, detail: name, ...extra });
+    assert.equal(assist.pauseButton.textContent, label, name);
+    assert.equal(assist.panelPause.textContent, label, name);
+    assert.equal(helped.at(-1), extra.helpId, name);
+    assist.toggleTaskPause();
+    assert.deepEqual(sent, [{ action }], name);
+    if (action !== "pause") continue;
+    // The server's receipt turns the wait into an ordinary manual pause.
+    assist.reportTask({ title: "路测", state: "paused", pauseKind: "user", detail: "已暂停" });
+    assert.equal(assist.pauseButton.textContent, "继续", name);
+    assert.equal(helped.at(-1), undefined, name);
+    assist.toggleTaskPause();
+    assert.deepEqual(sent, [{ action }, { action: "resume" }], name);
+  }
+});
+
 test("travel and material folders offer independent routes and preserve the original subfolder", () => {
   for (const [category, folder, title, hint] of [
     ["交通", "尼斯大陆交通 › 吉鲁岛交通", "福村到达那", /太阳神/],

@@ -18,6 +18,7 @@ type fieldAssist struct {
 	petSwap           petSwapState
 	stwAttempts       *[PetSlots + 2]stwRecoveryAttempt
 	lockedRide        *Pet // Session only. A replacement in the same slot must not inherit it.
+	releasedTile      *assistTileWait
 
 	trainingEarlyOffers trainingEarlyOffers
 	recoveryPolicy      assistRecoveryPolicy
@@ -65,7 +66,10 @@ func (w *World) allowStwRecovery(e *entity, pet *Pet, target, value int) bool {
 	return true
 }
 
+// stopStationary also runs on every step, map change and task start, which end
+// the deadline a blocked walk keeps after its wait is released.
 func (a *fieldAssist) stopStationary() {
+	a.releasedTile = nil
 	if a.hunt == "stationary" {
 		a.hunt = ""
 		a.nextEncounter = time.Time{}
