@@ -134,15 +134,16 @@ function saProgress(now) {
     tip("fp-party", inParty ? "离开队伍。" : partyOk ? "面向对方，点击加入队伍。" : "这里不能加入队伍。");`,
 		`    ui.image(CG.RIGHT_BACK, RX + 68, 32);`, `    const clock = h.dayClock?.();
     if (clock) {
-      const labels = ["白昼", "日落", "夜晚", "日出"];
+      // Same words as the timed gates (world.go warpClosedReason).
+      const labels = ["正午", "傍晚", "夜间", "早晨"];
       const colors = [FONT.YELLOW, "#ffbb86", FONT.BLUE2, "#ffdb9c"];
       const label = labels[clock.phase];
       const time = String(Math.floor(clock.seconds / 60)).padStart(2, "0") + ":" + String(clock.seconds % 60).padStart(2, "0");
       ui.box(RX + 81, 5, RX + 131, 37, "#162539", true);
       ui.text(RX + 94, 7, label, colors[clock.phase], undefined, 12);
-      ui.text(RX + 91, 22, time, FONT.WHITE, undefined, 12);
+      ui.text(RX + 85, 22, "剩" + time, FONT.WHITE, undefined, 12);
       if (ui.hitBox(RX + 81, 5, RX + 131, 37, "fp-day-phase", false)) {
-        ui.bottomLine = label + " · 距" + labels[(clock.phase + 1) % labels.length] + "还有 " + time;
+        ui.bottomLine = "现在是" + label + "（" + ["白昼", "日落", "夜晚", "日出"][clock.phase] + "），距" + labels[(clock.phase + 1) % labels.length] + "还有 " + time;
       }
     } else {
       ui.image(CG.RIGHT_BACK, RX + 68, 32);
@@ -332,6 +333,12 @@ const ITEM_FLAG`,
 		if encounter := replaceClientScript(main, `if (f.plainWalkable(nx, ny))`, `if (f.plainWalkable(nx, ny) && f.canStep(e.x, e.y, nx, ny))`); encounter != nil {
 			main = encounter
 		}
+	}
+	if patched := patchFieldGate(fieldBase); patched != nil {
+		fieldBase = patched
+	}
+	if patched := patchFollowReset(main); patched != nil {
+		main = patched
 	}
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)

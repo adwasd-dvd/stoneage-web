@@ -175,7 +175,7 @@ assert.equal(host.setStwOption("minimap", "false"), false);
 assert.equal(settings.minimap, false);
 selfStatus.detail = ["攻击 30", "声望 123　DP 4"];
 assert.equal(host.stwStatus(), "声望 123　DP 4");
-assert.equal(host.state().gameTime, "夜晚 02:05");
+assert.equal(host.state().gameTime, "夜间，距早晨 02:05");
 Object.assign(field, {width:100, height:80, self:{pos:()=>[63,21]},
 ` + gridMethod + `
 });
