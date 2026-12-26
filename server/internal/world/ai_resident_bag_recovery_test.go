@@ -70,7 +70,11 @@ func TestResidentBagRecoveryWorld2703(t *testing.T) {
 				}
 				var gate *residentBagRecovery
 				if tc.name != "no_opt_in" {
-					gate = w.armResidentBagRecovery(e, &proof, from, to)
+					var ticket *Item
+					if proof.paid {
+						ticket = e.inv[to+1]
+					}
+					gate = armResidentBagTestRecovery2703(w, e, &proof, ticket, from, to)
 					if gate == nil || len(gate.parent.Resident.Frames) != 2 {
 						t.Fatal("armed fixture must bind both frames")
 					}
@@ -240,7 +244,7 @@ func TestResidentBagRecoveryFollowup2703(t *testing.T) {
 					}
 				}
 				stack, expiry := slices.Clone(run.stack), run.expires
-				gate := w.armResidentBagRecovery(e, &proof, from, to)
+				gate := armResidentBagTestRecovery2703(w, e, &proof, e.inv[to+1], from, to)
 				if gate == nil || len(gate.parent.Resident.Frames) != 2 {
 					t.Fatal("expected a bound two-frame checkpoint")
 				}
@@ -306,6 +310,194 @@ func TestResidentBagRecoveryFollowup2703(t *testing.T) {
 					if len(stops) == 0 || !strings.Contains(stops[len(stops)-1].Text, "未能接回") ||
 						strings.Contains(stops[len(stops)-1].Text, "已合堆") != tc.merged {
 						t.Fatal("stop history must distinguish a completed merge from a resumed original step")
+					}
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("World recovered a panic during the fixture")
+			}
+		})
+	}
+}
+
+// Keep the same assertions runnable both before and after the opt-in proof
+// takes a ticket witness. The old implementation does not use that witness.
+func armResidentBagTestRecovery2703(w *World, e *entity, proof *residentBagProof, _ *Item, from, to int) *residentBagRecovery {
+	return w.armResidentBagRecovery(e, proof, from, to)
+}
+
+func TestResidentBagRecoveryTicket2703(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		cross, merged bool
+	}{
+		{name: "paid_original_stays", cross: true, merged: true},
+		{name: "paid_original_moved", cross: true},
+		{name: "missing_ticket_frees_one"},
+		{name: "same_value_replacement"},
+		{name: "duplicate_same_id"},
+		{name: "same_pointer_in_two_slots"},
+		{name: "ticket_outside_bag"},
+		{name: "original_uses_changed"},
+		{name: "absent_at_arm_then_inserted"},
+		{name: "paid_without_ticket_witness"},
+		{name: "explicit_free", cross: true, merged: true},
+		{name: "free_conflicts_with_ticket"},
+		{name: "unknown_with_ticket"},
+		{name: "late_replacement_after_publication", merged: true},
+		{name: "repeat_handoff", cross: true, merged: true},
+		{name: "rearm_claimed_proof", cross: true, merged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := *testWorldGame(t)
+			g.Items = maps.Clone(g.Items)
+			const material = 2703000
+			g.Items[material] = &data.ItemDef{ID: material, Name: "fixture-2703-plain-stack", Type: data.ItemOther, CanPile: true}
+			w, _, _ := setupWithGame(t, &g)
+			w.Do(func() {
+				e, clock, _ := decisionResident(t, w, "")
+				r := e.aiActor.resident
+				r.intent = residentIntent{Goal: "fixture-parent-goal", Until: clock.Add(2 * time.Minute)}
+				root := checkpointScript(w)
+				frame := &activities.Script{ID: "fixture-2703-ticket-frame", Title: "原空位检查", Code: [][]string{
+					{"delay", "1"}, {"waititem", "空位", "1", "1"}, {"delay", "1000"},
+				}}
+				w.aiActors.scripts[frame.ID] = frame
+				const to, from = data.EquipSlots, data.ItemSlots - 1
+				e.inv = &inventory{}
+				for i := to + 1; i < from; i++ {
+					e.inv[i] = &Item{ID: 2418, QuestReward: true}
+				}
+				a := &Item{ID: 13062, Uses: 1}
+				b := *a // same value, deliberately not the original instance
+				e.inv[to+1] = a
+				e.inv[to], e.inv[from] = &Item{ID: material, Pile: 2}, &Item{ID: material}
+				newRun := func() *residentScriptRun {
+					w.startResidentScript(e, root)
+					run := r.script
+					run.pc = 2
+					if !run.call(frame, 1) {
+						t.Fatal("expected a nested original frame")
+					}
+					run.expires = clock.Add(2 * time.Minute)
+					return run
+				}
+				run := newRun()
+				proof := residentBagProof{known: tc.name != "unknown_with_ticket", paid: tc.name != "explicit_free" && tc.name != "free_conflicts_with_ticket", until: run.expires, revision: 1}
+				witness := a
+				switch tc.name {
+				case "absent_at_arm_then_inserted":
+					e.inv[to+1] = &b
+				case "explicit_free", "paid_without_ticket_witness":
+					witness = nil
+				}
+				e.char.Items = e.inv.String()
+				gate := armResidentBagTestRecovery2703(w, e, &proof, witness, from, to)
+				if gate == nil || len(gate.parent.Resident.Frames) != 2 || w.freeBagSlots(e) != 0 || w.inventoryPileLimit(e) < 3 {
+					t.Fatal("fixture needs a full bag, one legal pair and the original two frames")
+				}
+				gold, bag, initial := e.char.Gold, e.inv.String(), *e.inv
+				stack, expiry, payment := slices.Clone(run.stack), run.expires, proof
+				starts, stops := len(historyKinds(e, "脚本开始")), len(historyKinds(e, "脚本暂停"))
+				for want := 1; want <= residentScriptRetries; want++ {
+					for ticks := 0; ticks < 10 && r.script == run && run.retries < want; ticks++ {
+						w.stepResidentScript(e)
+						*clock = clock.Add(time.Second)
+					}
+					if run.retries != want || run.pc != 1 || run.retryReason != residentBagWaitTimeout ||
+						gate.parked != (want == residentScriptRetries) || gate.used || r.script != run ||
+						e.char.Gold != gold || e.inv.String() != bag || *e.inv != initial || proof != payment ||
+						len(historyKinds(e, "脚本开始")) != starts || len(historyKinds(e, "脚本暂停")) != stops {
+						t.Fatalf("native timeout %d changed the original step, inventory, evidence or history", want)
+					}
+				}
+				switch tc.name {
+				case "paid_original_moved":
+					e.inv[to+1], e.inv[to+2] = nil, a // move A; unrelated filler went away
+				case "missing_ticket_frees_one":
+					e.inv[to+1] = nil
+				case "same_value_replacement":
+					e.inv[to+1] = &b
+				case "duplicate_same_id":
+					e.inv[to+2] = &b
+				case "same_pointer_in_two_slots":
+					e.inv[to+2] = a
+				case "ticket_outside_bag":
+					e.inv[to+1], e.inv[0] = nil, a
+				case "original_uses_changed":
+					a.Uses++
+				case "absent_at_arm_then_inserted":
+					e.inv[to+1] = a
+				}
+				e.char.Items = e.inv.String()
+				bag, initial = e.char.Items, *e.inv
+				original := *a
+				lateChanged := false
+				if tc.name == "late_replacement_after_publication" {
+					w.now = func() time.Time {
+						if !lateChanged && e.inv[from] == nil && e.char.Items == e.inv.String() {
+							e.inv[to+1], lateChanged = &b, true
+						}
+						return *clock
+					}
+				}
+				ok := w.stepResidentScript(e)
+				if e.char.Items != e.inv.String() || e.char.Gold != gold || proof != payment || *a != original ||
+					!slices.Equal(run.stack, stack) || run.script != frame || !run.expires.Equal(expiry) || r.scriptCheckpoint != nil {
+					t.Fatal("recovery changed parent/assets/evidence or failed to publish the actual bag")
+				}
+				wantPC, wantResult := 1, "unresolved_payment"
+				if tc.cross {
+					wantPC, wantResult = 2, "crossed_original_step"
+				}
+				t.Logf("result=%s pc=%d merged=%t coin_delta=%d", gate.result, run.pc, gate.merged, e.char.Gold-gold)
+				if ok != tc.cross || run.pc != wantPC || gate.result != wantResult || !gate.used || gate.parked ||
+					(r.script == run) != tc.cross || gate.merged != tc.merged {
+					t.Fatalf("want %s pc=%d merged=%t; got %s pc=%d merged=%t", wantResult, wantPC, tc.merged, gate.result, run.pc, gate.merged)
+				}
+				if tc.merged {
+					if e.inv[from] != nil || e.inv[to] != initial[to] || *e.inv[to] != (Item{ID: material, Pile: 3}) || w.freeBagSlots(e) != 1 {
+						t.Fatal("native write did not conserve both stacks")
+					}
+					initial[from] = nil
+				} else if e.inv.String() != bag {
+					t.Fatal("no inventory write was allowed")
+				}
+				if tc.name == "late_replacement_after_publication" {
+					if !lateChanged {
+						t.Fatal("did not drive the ticket replacement between the two checks")
+					}
+					initial[to+1] = &b
+				}
+				if *e.inv != initial || len(historyKinds(e, "脚本开始")) != starts {
+					t.Fatal("recovery bought, used, or substituted an item, or started a fresh script")
+				}
+				history := historyKinds(e, "脚本暂停")
+				if tc.cross {
+					if len(history) != stops {
+						t.Fatal("successful handoff wrote a false stop")
+					}
+				} else if len(history) != stops+1 || !strings.Contains(history[stops].Text, "未能接回原步 · unresolved_payment") ||
+					strings.Contains(history[stops].Text, "已合堆") != tc.merged {
+					t.Fatal("a stopped handoff must report the reason and whether a native write already happened")
+				}
+				switch tc.name {
+				case "repeat_handoff":
+					bag = e.inv.String()
+					if w.stepResidentBagRecovery(e, run) || r.script != run || run.pc != 2 || gate.result != wantResult ||
+						e.inv.String() != bag || *e.inv != initial || e.char.Gold != gold || len(historyKinds(e, "脚本暂停")) != stops {
+						t.Fatal("repeated handoff changed progress, assets or history")
+					}
+				case "rearm_claimed_proof":
+					w.finishResidentScript(e, "fixture ends original run", false)
+					second := newRun()
+					if armResidentBagTestRecovery2703(w, e, &proof, a, from, to) != nil || second.bagRecovery != nil || second.pc != 1 ||
+						e.char.Gold != gold || *e.inv != initial {
+						t.Fatal("a later eligible run accepted the same handoff proof")
+					}
+					fresh := residentBagProof{known: true, paid: true, until: second.expires, revision: 2}
+					if armResidentBagTestRecovery2703(w, e, &fresh, a, from, to) == nil {
+						t.Fatal("negative control did not reach an otherwise eligible arm")
 					}
 				}
 			})
