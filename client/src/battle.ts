@@ -909,7 +909,8 @@ export class BattleScreen {
         else { t.hp = last.hp; t.status = last.status; }
         return;
       }
-      if (redirected) { this.applyHit({ ...e, hp: t.hp, status: t.status, rideHp: t.rideHp }, t, a, now, se); return; }
+      // 陷阱的 rideHp 是踩中的人自己的骑宠；其余几种不带骑宠体力，目标的留到最后一下
+      if (redirected) { this.applyHit({ ...e, hp: t.hp, status: t.status, rideHp: e.result === "trap" ? e.rideHp : t.rideHp }, t, a, now, se); return; }
       // 非最后一下：只有数字、火花与 HIT_STOP，不扣血、不击退
       const crit = e.result === "critical";
       sfx(se, t.x);
