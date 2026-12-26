@@ -17,9 +17,9 @@ var clientJointStepsOld []byte
 
 // patchJointRecoil teaches that build the recoil of an earlier strike (#344)
 // and, like a build from between the two fixes, the mount HP of an attacker
-// caught by a trap (#2727). Only the exact whole method, present once, is
-// replaced; the edits are the ones in client/src/battle.ts. Any other client
-// gets nil.
+// caught by a trap (#2727). Only an exact whole method, the one old method of
+// either version in the client, is replaced; the edits are the ones in
+// client/src/battle.ts. Any other client gets nil.
 func patchJointRecoil(battle []byte) []byte {
 	recoil := replaceClientScript(clientJointStepsOld,
 		`{ ...e, actorHp: a.hp }`, `{ ...e, actorHp: a.hp, recoil: undefined }`,
@@ -42,12 +42,16 @@ func patchJointRecoil(battle []byte) []byte {
 	if steps == nil {
 		return nil
 	}
-	for _, old := range [][]byte{clientJointStepsOld, recoil} {
-		if patched := replaceClientScript(battle, string(old), string(steps)); patched != nil {
-			return patched
-		}
+	// Counted over both versions: with two old methods in the client there is no
+	// telling which one plays.
+	old := clientJointStepsOld
+	if bytes.Contains(battle, recoil) {
+		old = recoil
 	}
-	return nil
+	if bytes.Count(battle, clientJointStepsOld)+bytes.Count(battle, recoil) != 1 {
+		return nil
+	}
+	return bytes.Replace(battle, old, steps, 1)
 }
 
 // patchJointCombo teaches the shipped battle screen to play a multi-fighter
