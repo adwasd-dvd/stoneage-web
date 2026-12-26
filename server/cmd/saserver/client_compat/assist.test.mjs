@@ -8773,6 +8773,13 @@ test("186: a key held across a report cannot flip the press either", t=>{
     // Left without a click, the key is forgotten; a click with no key acts as shown.
     send(...from); down(b," "); b.onblur(); send(...to); b.onclick({detail:0});
     assert.equal(sent(),then);
+    // Still held when the focus comes back, it repeats: not a new press.
+    for(const key of [" ","Enter"]) for(const end of [to,from]) {
+      send(...from); down(b,key); sent(); b.onblur(); send(...end); down(b,key,true); down(b,key,true); up(b,key);
+      assert.equal(sent(),"");
+      down(b,key); up(b,key);
+      assert.equal(sent(),end===to?then:does);
+    }
   }
 });
 

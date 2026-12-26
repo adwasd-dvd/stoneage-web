@@ -29,6 +29,8 @@ const sizes = [[500, 240], [568, 320], [667, 375], [740, 360], [844, 390], [915,
 const narrow = [[480, 320], [640, 360]];
 const moves = [["waiting", "running"], ["late", "running"], ["waiting", "late"], ["running", "waiting"], ["running", "late"],
   ["waiting", "waiting"], ["long", "short"], ["short", "long"]];
+// RADIUS is how wide a finger is. Chromium may give a wide one to a neighbour.
+const radius = +process.env.RADIUS || 1;
 // A running task also changes its own text, with no reply involved.
 const running = { running: "进行中", long: "③ 柯尔克村姑到愿藏桥前", short: "愿藏桥" };
 const tasks = [{ id: "quest:haro-herb", title: "塔姆塔姆的草药", step: 7 }, { id: "quest:mengde", title: "梦德洞窟", step: 3 },
@@ -94,17 +96,20 @@ const reports = {
   paused: { state: "paused", pauseKind: "user", detail: "已暂停" },
   reason: { state: "paused", pauseKind: "path_unreachable", detail: "等候已结束，请核对位置后手动继续；通往目标格的路被其他人挡住" },
   short: { state: "paused", pauseKind: "resupply", detail: "缺少补给", fillItems: [{ name: "肉", need: 3, have: 0 }] },
+  flag: { state: "paused", pauseKind: "sig_flag",
+    detail: "席格要求黑色的旗。请留一格背包，在辅助面板点「原地打旗」遇敌，拿旗后自动停。点「继续」仅带路，不会自动挑战。" },
 };
 const pageMoves = [["running", "paused"], ["paused", "running"], ["running", "reason"], ["reason", "running"],
-  ["running", "short"], ["short", "running"], ["paused", "reason"], ["running", "running"]];
+  ["running", "short"], ["short", "running"], ["paused", "reason"], ["running", "running"],
+  ["running", "flag"], ["flag", "running"], ["waiting", "short"], ["waiting", "flag"]];
 
-async function checkPage(page, touch, noise, size, failed) {
+async function checkPage(page, touch, noise, size, failed, moves) {
   let count = 0, stale = true;
   const cdp = await page.context().newCDPSession(page);
-  const down = ({ x, y }) => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+  const down = ({ x, y }) => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, radiusX: radius, radiusY: radius }] })
     : page.mouse.move(x, y).then(() => page.mouse.down());
   const up = () => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up();
-  const show = state => page.evaluate(m => { assist.reportTask({ id: "fishing-training-trio-140",
+  const show = state => page.evaluate(m => { m && assist.reportTask({ id: "fishing-training-trio-140",
     title: "人物与双宠同练 1–140", step: 9, ...m }); sent.length = 0; }, reports[state]);
   // Near the lower edge of a low button a finger can be given to its neighbour.
   const spot = (id, part, down) => page.evaluate(([id, part, down]) => {
@@ -112,10 +117,10 @@ async function checkPage(page, touch, noise, size, failed) {
     const x = r.x + r.width * part, y = r.y + r.height * down;
     return document.elementFromPoint(x, y) === button ? { x, y } : null;
   }, [id, part, down]);
-  for (const [from, to] of pageMoves) for (const how of ["after", "held"]) for (const id of [1044, 1047])
+  for (const [from, to] of moves) for (const how of ["after", "held"]) for (const id of [1044, 1047])
     for (const part of [.15, .5, .85]) for (const depth of [.15, .5, .85]) {
     noise.length = 0;
-    if (stale) await open(page, tasks[2], "script");
+    if (stale || from === "waiting") await open(page, tasks[2], "script");
     stale = false;
     await show(from);
     const at = await spot(id, part, depth);
@@ -127,7 +132,7 @@ async function checkPage(page, touch, noise, size, failed) {
     const now = await spot(id, part, depth);
     const got = await page.evaluate(() => [sent.join(), assist.bookmarks.length, assist.page, assist.panel.hidden,
       !!document.querySelector(".sa-assist-settings[open]")].join());
-    const does = state => state === "running" ? "pause" : "resume";
+    const does = state => reports[state]?.state === "paused" ? "resume" : "pause";
     const want = [id === 1047 ? "stop" : how === "after" || does(from) === does(to) ? does(to) : "", 1, "script", false, false].join();
     count++;
     const slid = at && now && Math.hypot(now.x - at.x, now.y - at.y) > .6;
@@ -143,17 +148,19 @@ async function checkPage(page, touch, noise, size, failed) {
 const hands = async (page, touch) => {
   const cdp = await page.context().newCDPSession(page);
   return {
-    down: ({ x, y }) => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+    down: ({ x, y }) => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, radiusX: radius, radiusY: radius }] })
       : page.mouse.move(x, y).then(() => page.mouse.down()),
     up: () => touch ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up(),
     settle: () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)))),
   };
 };
 // Where a button of the panel can be pressed, by the field that holds it.
-const place = (page, name, part) => page.evaluate(([name, part]) => {
-  const button = assist[name], r = button.getBoundingClientRect(), x = r.x + r.width * part, y = r.y + r.height / 2;
+const place = (page, name, part, depth = .5) => page.evaluate(([name, part, depth]) => {
+  const button = assist[name], r = button.getBoundingClientRect(), x = r.x + r.width * part, y = r.y + r.height * depth;
   return button.checkVisibility() && document.elementFromPoint(x, y) === button ? { x, y } : null;
-}, [name, part]);
+}, [name, part, depth]);
+// Both ways, the middle and near each edge.
+const grid = [.15, .5, .85].flatMap(part => [.15, .5, .85].map(depth => [part, depth]));
 const outcome = page => page.evaluate(() => [sent.join(), assist.bookmarks.length, assist.page, assist.panel.hidden,
   !!document.querySelector(".sa-assist-settings[open]")].join());
 
@@ -163,60 +170,73 @@ const foot = {
   running: { state: "running", detail: "进行中" },
   fill: { state: "paused", pauseKind: "missing_item", detail: "缺少补给：肉 需要 3，现有 0", fillItems: [1], fillGold: 30,
     fillOrder: ["肉 ×3"], gaps: [{ kind: "item", itemId: 1, name: "肉", need: 3, have: 0, missing: 3, buyable: true }] },
-  flag: { state: "paused", pauseKind: "sig_flag",
-    detail: "席格要求黑色的旗。请留一格背包，在辅助面板点「原地打旗」遇敌，拿旗后自动停。点「继续」仅带路，不会自动挑战。" },
+  flag: reports.flag,
   hunting: { state: "paused", pauseKind: "sig_hunting", detail: "正在原地打旗" },
 };
 const footMoves = [["waiting", "fill"], ["waiting", "flag"], ["running", "fill"], ["running", "flag"],
   ["fill", "running"], ["flag", "running"], ["fill", "flag"], ["flag", "hunting"]];
 
-async function checkFoot(page, touch, noise, size, failed) {
+async function checkFoot(page, touch, noise, size, failed, tab) {
   const { down, up, settle } = await hands(page, touch);
   const mouse = touch ? "touch" : "mouse";
   let count = 0, stale = true;
   const show = state => page.evaluate(m => { m && assist.reportTask({ id: "fishing-training-trio-140",
     title: "人物与双宠同练 1–140", step: 9, ...m }); sent.length = 0; }, foot[state]);
-  for (const tab of ["map", "general"]) {
-    stale = true;
-    for (const [from, to] of footMoves) for (const how of ["after", "held"])
-      for (const name of ["panelPause", "panelStop"]) for (const part of [.15, .5, .85]) {
-        noise.length = 0;
-        if (stale || from === "waiting") await open(page, tasks[2], tab);
-        stale = false;
-        await show(from);
-        const at = await place(page, name, part);
-        if (at && how === "held") await down(at);
-        await show(to);
-        if (at && how === "after") await down(at);
-        if (at) await up();
-        await settle();
-        const now = await place(page, name, part), got = await outcome(page);
-        const does = state => foot[state]?.state === "paused" ? "resume" : "pause";
-        const want = [name === "panelStop" ? "stop" : how === "after" || does(from) === does(to) ? does(to) : "", 1, tab, false, false].join();
-        count++;
-        if (!at || !now || Math.hypot(now.x - at.x, now.y - at.y) > .6 || got !== want || noise.length) {
-          stale = true;
-          failed.push([size, mouse, "foot", tab, from + "→" + to, how, name, part, at ? "" : "out of reach", got, ...noise].join(" "));
-        }
-      }
-    // Gone buttons leave nothing in their place, and still work when meant.
-    for (const [state, name, action, part] of [["fill", "fillButton", "", .5], ["flag", "sigButton", "sig-flag-start", .5],
-      ["hunting", "sigButton", "sig-flag-stop", .5], ...["fill", "flag"].flatMap(state => [.15, .5, .85].map(part => [state, null, "", part]))]) {
+  for (const [from, to] of footMoves) for (const how of ["after", "held"])
+    for (const name of ["panelPause", "panelStop"]) for (const [part, depth] of grid) {
       noise.length = 0;
-      if (stale) await open(page, tasks[2], tab);
+      if (stale || from === "waiting") await open(page, tasks[2], tab);
       stale = false;
-      await show("running");
-      await show(state);
-      const at = await place(page, name || (state === "fill" ? "fillButton" : "sigButton"), part);
-      if (!name) await show("running");
-      if (at) { await down(at); await up(); }
+      await show(from);
+      const at = await place(page, name, part, depth);
+      if (at && how === "held") await down(at);
+      await show(to);
+      if (at && how === "after") await down(at);
+      if (at) await up();
       await settle();
-      const got = await outcome(page), asked = noise.filter(text => text.includes("允许自动支付")).length;
+      const now = await place(page, name, part, depth), got = await outcome(page);
+      const does = state => foot[state]?.state === "paused" ? "resume" : "pause";
+      const want = [name === "panelStop" ? "stop" : how === "after" || does(from) === does(to) ? does(to) : "", 1, tab, false, false].join();
       count++;
-      if (!at || got !== [action, 1, tab, false, false].join() || noise.length !== asked || asked !== (name === "fillButton" ? 1 : 0)) {
+      if (!at || !now || Math.hypot(now.x - at.x, now.y - at.y) > .6 || got !== want || noise.length) {
         stale = true;
-        failed.push([size, mouse, "foot", tab, state, name || "gone", part, at ? "" : "out of reach", got, ...noise].join(" "));
+        failed.push([size, mouse, "foot", tab, from + "→" + to, how, name, part, depth, at ? "" : "out of reach", got, ...noise].join(" "));
       }
+    }
+  // The one that takes the other's place works once a stray press is past.
+  for (const [from, to, name, action] of [["fill", "flag", "sigButton", "sig-flag-start"], ["flag", "hunting", "sigButton", "sig-flag-stop"]]) {
+    noise.length = 0;
+    await open(page, tasks[2], tab);
+    await show(from);
+    await show(to);
+    if (to === "flag") await page.waitForTimeout(1050);
+    const at = await place(page, name, .5);
+    if (at) { await down(at); await up(); }
+    await settle();
+    const got = await outcome(page);
+    count++;
+    if (!at || got !== [action, 1, tab, false, false].join() || noise.length)
+      failed.push([size, mouse, "foot", tab, from + "→" + to, "later", name, at ? "" : "out of reach", got, ...noise].join(" "));
+  }
+  // Gone buttons leave nothing in their place, and still work when meant.
+  for (const [state, name, action, part, depth, next] of [["fill", "fillButton", "", .5, .5], ["flag", "sigButton", "sig-flag-start", .5, .5],
+    ["hunting", "sigButton", "sig-flag-stop", .5, .5], ...["fill", "flag"].flatMap(state => ["running", state === "fill" ? "flag" : "fill"].flatMap(next =>
+      grid.map(at => [state, null, "", ...at, next])))]) {
+    noise.length = 0;
+    if (stale) await open(page, tasks[2], tab);
+    stale = false;
+    await show("running");
+    await show(state);
+    if (name) await page.waitForTimeout(1050); // the last one to leave was here
+    const at = await place(page, name || (state === "fill" ? "fillButton" : "sigButton"), part, depth);
+    if (!name) await show(next); // or the other one comes
+    if (at) { await down(at); await up(); }
+    await settle();
+    const got = await outcome(page), asked = noise.filter(text => text.includes("允许自动支付")).length;
+    count++;
+    if (!at || got !== [action, 1, tab, false, false].join() || noise.length !== asked || asked !== (name === "fillButton" ? 1 : 0)) {
+      stale = true;
+      failed.push([size, mouse, "foot", tab, state, name || "gone for " + next, part, depth, at ? "" : "out of reach", got, ...noise].join(" "));
     }
   }
   return count;
@@ -224,21 +244,24 @@ async function checkFoot(page, touch, noise, size, failed) {
 
 // With the panel closed the saved step is offered beside the game. Its 继续 and
 // 放弃 and the task's 暂停 and 停止 replace each other, so none may share a place.
-async function checkOffer(page, touch, noise, size, failed) {
+const offers = {
+  long: "上次的脚本「人物与双宠同练 1–140」停在第 9 步，可从这一步继续。离线期间任务进度有变化，继续时按当前进度接着做。",
+  short: "上次停在第 9 步",
+};
+async function checkOffer(page, touch, noise, size, failed, [text, depth]) {
   const { down, up, settle } = await hands(page, touch);
   let count = 0;
-  const offer = () => page.evaluate(() => { report("checkpoint",
-    "上次的脚本「人物与双宠同练 1–140」停在第 9 步，可从这一步继续。离线期间任务进度有变化，继续时按当前进度接着做。"); sent.length = 0; });
+  const offer = () => page.evaluate(text => { report("checkpoint", text); sent.length = 0; }, offers[text]);
   const press = async at => { await down(at); await up(); await settle(); };
   const cases = {
     continued: async part => { // both taps of a double tap
-      const at = await place(page, "resumeButton", part);
+      const at = await place(page, "resumeButton", part, depth);
       if (!at) return [null];
       await press(at); await press(at);
       return [at, "resume_checkpoint"];
     },
     dropped: async part => {
-      const at = await place(page, "discardButton", part);
+      const at = await place(page, "discardButton", part, depth);
       if (!at) return [null];
       await press(at); await press(at);
       return [at, "discard_checkpoint"];
@@ -247,7 +270,7 @@ async function checkOffer(page, touch, noise, size, failed) {
   for (const wait of ["waiting", "late"]) for (const name of ["pauseButton", "stopButton"]) for (const how of ["refused", "held", "meant"])
     cases[[wait, name, how].join(" ")] = async part => {
       await page.evaluate(late => { assist.resumeButton.click(); if (late) { now += 8000; assist.tick(now); } sent.length = 0; }, wait === "late");
-      const at = await place(page, name, part);
+      const at = await place(page, name, part, depth);
       if (!at) return [null];
       if (how === "held") await down(at);
       if (how !== "meant") await offer();
@@ -270,7 +293,7 @@ async function checkOffer(page, touch, noise, size, failed) {
     const got = await outcome(page), game = await page.evaluate(() => onGame);
     count++;
     if (!at || stray || game || got !== [want, 1, "script", true, false].join() || noise.length)
-      failed.push([size, touch ? "touch" : "mouse", "offer", name, part, at ? "" : "out of reach", stray, game ? "on the game" : "", got, ...noise].join(" "));
+      failed.push([size, touch ? "touch" : "mouse", "offer", text, name, part, depth, at ? "" : "out of reach", stray, game ? "on the game" : "", got, ...noise].join(" "));
   }
   return count;
 }
@@ -278,11 +301,11 @@ async function checkOffer(page, touch, noise, size, failed) {
 // With the panel open the box sits above it, and the panel moves up once the box is
 // answered. The second tap of a double tap must not buy, start fights or drop the
 // saved step, however far the box was scrolled. It may still reach a page tab.
-async function checkOpenOffer(page, touch, noise, size, failed) {
+async function checkOpenOffer(page, touch, noise, size, failed, tab) {
   const { down, up, settle } = await hands(page, touch);
   const press = async at => { await down(at); await up(); await settle(); };
   let count = 0;
-  for (const tab of ["script", "map"]) for (const to of ["waiting", "running", "fill", "flag"])
+  for (const to of ["waiting", "running", "fill", "flag"])
     for (const scroll of [0, .5, 1]) for (const part of [.15, .5, .85]) {
       noise.length = 0;
       await open(page, tasks[2], tab);
@@ -322,7 +345,7 @@ async function checkKeys(page, touch, noise, size, failed) {
   for (const [name, [tab, target]] of Object.entries(spots)) {
     const both = name === "flag" ? ["flag", "hunting"] : ["running", "paused"];
     for (const [from, to] of [both, [...both].reverse()]) for (const key of ["Space", "Enter"])
-      for (const how of ["held", "repeat", "same", "after", "left", "plain"]) {
+      for (const how of ["held", "repeat", "same", "after", "left", "back", "plain"]) {
         noise.length = 0;
         await open(page, tasks[2], tab);
         await show(from);
@@ -340,10 +363,11 @@ async function checkKeys(page, touch, noise, size, failed) {
           if (how === "repeat") await page.keyboard.down(key);
           if (how !== "same") await show(to);
           if (how === "repeat") await page.keyboard.down(key);
-          if (how === "left") await page.evaluate(() => document.activeElement.blur());
+          if (how === "left" || how === "back") await page.evaluate(() => document.activeElement.blur());
+          if (how === "back") { await focus(); await page.keyboard.down(key); } // still held, and repeating
           await page.keyboard.up(key);
           if (how === "same") want = does[from];
-          if (how === "after" || how === "left") { // the next press is a new one
+          if (how === "after" || how === "left" || how === "back") { // the next press is a new one
             if (how === "left") await focus();
             await page.keyboard.press(key);
             want = [want, does[to]].filter(Boolean).join();
@@ -364,11 +388,13 @@ async function checkKeys(page, touch, noise, size, failed) {
 async function checkMixed(page, touch, noise, size, failed) {
   let count = 0;
   const show = state => page.evaluate(m => { assist.reportTask({ id: "fishing-training-trio-140",
-    title: "人物与双宠同练 1–140", step: 9, ...m }); }, reports[state]);
+    title: "人物与双宠同练 1–140", step: 9, ...m }); }, foot[state] ?? reports[state]);
   const sent = () => page.evaluate(() => sent.splice(0).join());
-  const does = { running: "pause", paused: "resume" };
-  for (const [tab, target] of [["script", "[data-stw='186-1044']"], ["bar", "pauseButton"], ["map", "panelPause"]])
-    for (const [from, to] of [["running", "paused"], ["paused", "running"]]) for (const key of ["Space", "Enter"])
+  const does = { running: "pause", paused: "resume", flag: "sig-flag-start", hunting: "sig-flag-stop" };
+  const both = ["running", "paused"];
+  for (const [tab, target, states] of [["script", "[data-stw='186-1044']", both], ["bar", "pauseButton", both],
+    ["map", "panelPause", both], ["map", "sigButton", ["flag", "hunting"]]])
+    for (const [from, to] of [states, [...states].reverse()]) for (const key of ["Space", "Enter"])
       for (const first of ["mouse", "key"]) for (const back of [false, true]) {
         noise.length = 0;
         await open(page, tasks[2], tab);
@@ -390,7 +416,7 @@ async function checkMixed(page, touch, noise, size, failed) {
         got.push(await sent());
         count++;
         if (got.join("|") !== want.join("|") || noise.length)
-          failed.push([size, "mixed", tab, from + "→" + to, key, first + " first", back ? "and back" : "", "got " + got.join("|"),
+          failed.push([size, "mixed", target, from + "→" + to, key, first + " first", back ? "and back" : "", "got " + got.join("|"),
             "want " + want.join("|"), ...noise].join(" "));
       }
   return count;
@@ -400,9 +426,16 @@ async function check(browser) {
   const failed = [];
   let count = 0;
   // A fresh page for each size and kind: one page kept for every press has crashed.
-  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkKeys, checkMixed].filter(part => !process.env.PART || part.name === process.env.PART);
-  for (const touch of [true, false]) for (const [width, height] of [...sizes, ...narrow]) for (const same of [...kept, null]) {
-    if (narrow.some(size => size[0] === width) && same !== checkOpenOffer) continue;
+  const variants = new Map([
+    [checkPage, [pageMoves.filter(([from]) => from !== "waiting"), pageMoves.filter(([from]) => from === "waiting")]],
+    [checkFoot, ["map", "general"]],
+    [checkOpenOffer, ["script", "map"]],
+    [checkOffer, Object.keys(offers).flatMap(text => [.15, .5, .85].map(depth => [text, depth]))],
+  ]);
+  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkKeys, checkMixed].filter(part => !process.env.PART || part.name === process.env.PART)
+    .flatMap(part => (variants.get(part) ?? [undefined]).map(variant => [part, variant]));
+  for (const touch of [true, false]) for (const [width, height] of process.env.SIZES ? JSON.parse(process.env.SIZES) : [...sizes, ...narrow]) for (const [same, variant] of [...kept, []]) {
+    if (narrow.some(size => size[0] === width) && same !== checkOpenOffer && same !== checkFoot) continue;
     if ((same === checkKeys || same === checkMixed) && touch) continue;
     if (!same && process.env.SAME_PAGE) continue;
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
@@ -416,7 +449,7 @@ async function check(browser) {
         contentType: (name.endsWith(".js") ? "text/javascript" : name ? "text/css" : "text/html") + "; charset=utf-8" });
     });
     if (same) {
-      count += await same(page, touch, noise, width + "×" + height, failed);
+      count += await same(page, touch, noise, width + "×" + height, failed, variant);
       await context.close();
       continue;
     }

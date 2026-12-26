@@ -1617,6 +1617,19 @@ export class FieldAssist {
       }
     });
     hud.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
+    // The browser may hand a finger's click to a neighbour, so where the press
+    // went down decides, not what was clicked. A click from a key has no detail.
+    hud.addEventListener("pointerdown", (event) => {
+      const { clientX: x, clientY: y } = event;
+      this.lateAim = !!this.gonePlaces?.some(({ button, place: r }) => button.hidden &&
+        x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+      if (this.lateAim) event.stopImmediatePropagation();
+    }, true);
+    for (const type of ["mousedown", "click"]) hud.addEventListener(type, (event) => {
+      if (!this.lateAim || !event.detail) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
     const bar = element("div", "", hud, { class: "sa-assist-bar" });
     this.toggle = element("button", "辅助", bar, { type: "button", "aria-expanded": "false", "aria-controls": "sa-assist-panel" });
     this.toggle.className = "sa-assist-launch";
@@ -4130,7 +4143,9 @@ export class FieldAssist {
     button.onkeydown = event => {
       if (event.key === "Enter" && event.repeat) event.preventDefault();
       if (event.key !== " " && event.key !== "Enter" || event.repeat && keyed) return;
-      keyed = { key: event.key, does: does() };
+      // A repeat with no first press here is a key held since before the focus
+      // left or arrived. It is not a new press, so letting it go sends nothing.
+      keyed = { key: event.key, does: event.repeat ? "done" : does() };
     };
     button.onkeyup = event => {
       const press = keyed;
@@ -5167,8 +5182,25 @@ export class FieldAssist {
       (offer ? `上次的脚本停在第 ${offer.step} 步，是否继续？` : "");
   }
 
+  // 补齐后继续 and 原地打旗 leave when the task moves on. A press already on its way
+  // to one would reach what took its place: 停止, a bookmark, or each other. For a
+  // second a press there does nothing.
+  taskButtonPlaces() {
+    return [this.fillButton, this.sigButton].filter(b => b && !b.hidden && b.textContent !== "先补齐再开始")
+      .map(button => ({ button, place: button.getBoundingClientRect?.() })).filter(({ place }) => place?.width);
+  }
+
+  guardGonePlaces(shown) {
+    const gone = shown.filter(({ button }) => button.hidden);
+    if (!gone.length) return;
+    this.gonePlaces = gone;
+    clearTimeout(this.gonePlacesTimer);
+    this.gonePlacesTimer = setTimeout(() => { this.gonePlaces = null; }, 1000);
+  }
+
   render() {
     if (!this.hud) return;
+    const shown = this.taskButtonPlaces();
     this.syncEarlyRecovery();
     this.renderPolicyNotice();
     this.renderCheckpoint();
@@ -5243,6 +5275,7 @@ export class FieldAssist {
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
     this.syncScriptRunner?.(reply);
     this.renderRoutePoints(!!mode);
+    this.guardGonePlaces(shown);
   }
 
   // renderRoutePoints shows where the map-page points are and offers to clear

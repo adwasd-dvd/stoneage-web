@@ -568,6 +568,9 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
    are, when a status line comes or goes above them. */
 .sa-assist-panel > .sa-assist-actions > .sa-assist-checks { order: 1; flex: 1 0 100%; position: sticky; bottom: 0; flex-wrap: wrap-reverse; }
 .sa-assist-panel > .sa-assist-actions .stw-shared-control ~ .stw-shared-control:not([hidden]) ~ button:not(.stw-shared-control) { margin-left: auto; }
+/* These are 12px high on a phone held sideways, and a finger near their upper
+   edge is given to 资料显示 above unless there is a gap. */
+@media (pointer: coarse) and (orientation: landscape) { .sa-assist-panel:not([data-script-visible=true]) > .sa-assist-actions { margin-top: 16px; } }
 /* The script page has its own 暂停 and 停止 at the bottom. Give it the full height
    and keep the foot under 主控, so nothing the foot shows can move them. With one
    pane the foot goes above the page, and the script list gives way. */
