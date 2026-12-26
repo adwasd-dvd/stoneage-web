@@ -26,12 +26,34 @@ func TestShutdownResidentSaveResult2749(t *testing.T) {
 		{name: "current_rejection_survives_same_key_success", splitFinal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { checkShutdownResidentSaveResult2749(t, tc.older, tc.splitFinal) })
+			var result error
+			var attempts, durable int
+			// Run the fixture once. Register both children outside the bubble;
+			// a failed fixture must not be reported as a Run return failure.
+			if !t.Run("staging_writes_and_durable", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					result, attempts, durable = checkShutdownResidentSaveResult2749(t, tc.older, tc.splitFinal)
+				})
+			}) {
+				return // run_return was not evaluated; this case already failed.
+			}
+			if attempts == 0 { // T.Run also returns true when filtered out.
+				t.Fatal("run_return requires staging_writes_and_durable in the same execution")
+			}
+			t.Run("run_return", func(t *testing.T) {
+				if tc.older {
+					if result != nil {
+						t.Fatalf("ordinary rejection polluted a successful shutdown: %v", result)
+					}
+				} else if !errors.Is(result, errFinalResidentSave2749) || errors.Is(result, context.Canceled) {
+					t.Fatalf("World.Run lost the final write rejection (attempts=%d, durable marker=%d): %v", attempts, durable, result)
+				}
+			})
 		})
 	}
 }
 
-func checkShutdownResidentSaveResult2749(t *testing.T, older, splitFinal bool) {
+func checkShutdownResidentSaveResult2749(t *testing.T, older, splitFinal bool) (error, int, int) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "result.db"))
@@ -179,12 +201,5 @@ func checkShutdownResidentSaveResult2749(t *testing.T, older, splitFinal bool) {
 		t.Fatal(err)
 	}
 	checkPayload(raw, wantDurable)
-	t.Logf("staged=%t interposed=%t attempts=%d durable=%d run_error=%v", staged, interposed, len(gate.attempts), wantDurable, result)
-	if older {
-		if result != nil {
-			t.Fatalf("ordinary rejection polluted a successful shutdown: %v", result)
-		}
-	} else if !errors.Is(result, errFinalResidentSave2749) || errors.Is(result, context.Canceled) {
-		t.Fatalf("World.Run lost the final write rejection (attempts=%d, durable marker=%d): %v", len(gate.attempts), wantDurable, result)
-	}
+	return result, len(gate.attempts), wantDurable
 }
