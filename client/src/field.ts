@@ -190,7 +190,7 @@ export function routeTo(sx: number, sy: number, mx: number, my: number, hit: (x:
   return { route, lastDir };
 }
 
-interface Sprite { depth: number; q: Quad; gx: number; gy: number; tx: number; ty: number; }
+interface Sprite { depth: number; q: Quad; gx: number; gy: number; tx: number; ty: number; actor?: Actor; } // actor：能点到的角色
 
 const overlap = (a: Quad, b: Quad) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -654,7 +654,7 @@ export class Field {
   private path: number[] = [];
   private pathGoal = "";
   private finalDir = -1;
-  private actorRects: [Actor, number, number, number, number][] = []; // 上一帧各角色在屏幕上的矩形
+  private actorRects: [Actor, number, number, number, number][] = []; // 上一帧各角色在屏幕上的矩形，按绘制先后
 
   /** 屏幕点上最靠前（最后画）的角色 */
   actorAt(x: number, y: number): Actor | null {
@@ -791,8 +791,7 @@ export class Field {
       const q = f && this.imageQuad(f[0], ex + f[1], ey + f[2]);
       if (q) {
         const flat = a.kind === "item" || a.kind === "gold"; // 地上的道具与石币贴着地面，同一格的人画在它上面
-        chars.push({ depth: ey + (flat ? 0 : 0.5), q, gx: Math.round(ax), gy: Math.round(ay), tx: 1, ty: 1 });
-        if (a !== s) this.actorRects.push([a, q.x, q.y, q.x + q.w, q.y + q.h]);
+        chars.push({ depth: ey + (flat ? 0 : 0.5), q, gx: Math.round(ax), gy: Math.round(ay), tx: 1, ty: 1, actor: a === s ? undefined : a });
       }
       let top = q ? q.y - 4 : ey - 70;
       if (a.vendor) top = Math.min(top, ey - 114); // 摆摊时名字挪到招牌上面
@@ -860,10 +859,14 @@ export class Field {
       const list = after.get(slot);
       if (list) list.push(c); else after.set(slot, [c]);
     }
-    for (const c of after.get(-1) ?? []) out.push(c.q);
+    const draw = ({ q, actor }: Sprite) => {
+      out.push(q);
+      if (actor) this.actorRects.push([actor, q.x, q.y, q.x + q.w, q.y + q.h]); // 和绘制同序，actorAt 才选得到画在最上面的
+    };
+    after.get(-1)?.forEach(draw);
     objects.forEach((o, i) => {
       out.push(o.q);
-      for (const c of after.get(i) ?? []) out.push(c.q);
+      after.get(i)?.forEach(draw);
     });
     return out;
   }
