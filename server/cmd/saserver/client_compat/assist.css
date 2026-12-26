@@ -53,8 +53,27 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-stage:not(:has(.sa-assist-panel:not([hidden]), .sa-assist-resume:not([hidden]), .sa-assist-guard:not([hidden]), .sa-assist-settings[open])) {
     --assist-dock-width: 54px;
   }
-  .sa-assist-bar { flex-direction: column; }
-  .sa-assist-bar output { max-height: 6em; overflow: auto; }
+  .sa-assist > .sa-assist-bar { flex-flow: column nowrap; justify-content: flex-start; }
+  /* Six lines of two characters: a lost reply's notice fits without scrolling. */
+  .sa-assist-bar output { max-height: 9em; overflow: auto; scrollbar-width: none; }
+  /* The text is last and alone gives way on a low screen, so a report never
+     moves 暂停 and 停止 or pushes them out of view. */
+  .sa-assist-bar > output { order: 1; line-height: 1.25; }
+  .sa-assist-bar > button { flex: none; }
+  /* The dock changes width with this box, so 暂停 and 停止 at the top and 继续 and
+     放弃 replace each other in one tap. Keep these at the bottom, always in view. */
+  .sa-assist:has(> .sa-assist-panel[hidden]) > .sa-assist-resume {
+    margin-top: auto;
+    max-height: calc(100% - 40px);
+    box-sizing: border-box;
+    grid-template-rows: minmax(0, 1fr) auto;
+    overflow: hidden;
+  }
+  .sa-assist:has(> .sa-assist-panel[hidden]) > .sa-assist-resume > output { overflow: auto; }
+  /* Clear of the narrow dock's 暂停, and of the game, which widens over the
+     left of a slim dock once the box is gone. */
+  .sa-assist:has(> .sa-assist-resume:not([hidden])) > .sa-assist-bar > .sa-assist-launch { align-self: flex-start; }
+  [data-stw-layout=single] .sa-assist:has(> .sa-assist-panel[hidden]) > .sa-assist-resume > .sa-assist-checks { flex-flow: column nowrap; align-items: flex-end; }
 }
 @media (orientation: portrait) {
   .sa-assist-stage:has(> .sa-assist:not([hidden])) {
@@ -98,6 +117,11 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
   .sa-assist-bar:not(:has(button:not(.sa-assist-launch):not([hidden]))) output { display: none; }
 }
 .sa-assist:has(.sa-assist-panel:not([hidden])) .sa-assist-bar { display: none; }
+/* 保持暂停 takes the room of 暂停, so 停止 stays put when a wait begins or ends:
+   the panel always keeps that room, the narrow bar sets the label in two lines. */
+.sa-assist .sa-assist-panel button.sa-assist-pause:not(.sa-assist-pet-state) { min-width: calc(4em + 10px); }
+.sa-assist .sa-assist-bar button.sa-assist-hold { max-width: 42px; padding: 0; font-size: 12px; line-height: 1; }
+@media (orientation: portrait) { .sa-assist .sa-assist-bar button.sa-assist-hold { max-width: 48px; } }
 .sa-assist .sa-assist-launch {
   background: linear-gradient(#c6c8c1, #6b7068 48%, #414941 49%, #a0aa9d);
   color: #88ff42;
@@ -545,6 +569,34 @@ body:has(.sa-assist-stage > .sa-assist:not([hidden])) { height: 100dvh; }
 #sa-assist-map > .sa-stw-grid button { padding-inline: 1px; font-size: 13px; }
 .sa-assist-panel > .sa-assist-actions { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 3px; border: 2px groove #eee; align-items: center; }
 .sa-assist-panel .sa-assist-actions output { font-size: 13px; }
+/* The panel's foot grows upward. 暂停 and 停止 stay on its last line, where they
+   are, when a status line comes or goes above them. */
+.sa-assist-panel > .sa-assist-actions > .sa-assist-checks { order: 1; flex: 1 0 100%; position: sticky; bottom: 0; flex-wrap: wrap-reverse; }
+.sa-assist-panel > .sa-assist-actions .stw-shared-control ~ .stw-shared-control:not([hidden]) ~ button:not(.stw-shared-control) { margin-left: auto; }
+/* These are 12px high on a phone held sideways, and a finger near their upper
+   edge is given to 资料显示 above unless there is a gap. */
+@media (pointer: coarse) and (orientation: landscape) { .sa-assist-panel:not([data-script-visible=true]) > .sa-assist-actions { margin-top: 16px; } }
+/* The script page has its own 暂停 and 停止 at the bottom. Give it the full height
+   and keep the foot under 主控, so nothing the foot shows can move them. With one
+   pane the foot goes above the page, and the script list gives way. */
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > * { grid-column: 1 / -1; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-stw-body { display: contents; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-stw-body > .sa-assist-body { grid-row: 3; border-top: 2px groove #eee; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-stw-body > [data-side=left] { grid-row-end: span 2; }
+[data-stw-layout=double] .sa-assist-panel[data-script-visible=true] > .sa-assist-actions { grid-area: 4 / 2; }
+[data-stw-layout=single] .sa-assist-panel[data-script-visible=true] { grid-template-rows: auto auto auto minmax(75px, 1fr); }
+[data-stw-layout=single] .sa-assist-panel[data-script-visible=true] > .sa-stw-body { grid-row: 4; }
+/* That foot is where the saved step's 继续 was, once its box is gone and the panel
+   moves up. Keep 补齐 and 原地打旗 below the box: a double tap must not reach them. */
+[data-stw-layout=single] .sa-assist-panel[data-script-visible=true] > .sa-assist-actions:has(> .sa-assist-checks > button:not(.stw-shared-control, [hidden])) {
+  box-sizing: border-box;
+  min-height: var(--foot, calc(var(--assist-dock-height) * .32));
+  max-height: none;
+  align-content: space-between;
+}
+/* The panel is 600px high here whatever the screen (zoom, below). */
+@media (orientation: landscape) { .sa-assist-panel { --foot: 170px; } }
 .sa-assist-panel .sa-assist-actions [role=status], .sa-assist-panel .sa-assist-details output[role=status],
 .sa-assist-panel .sa-assist-chain li[data-state=missing] small:last-child,
 .sa-assist-panel .sa-assist-missing li, .sa-assist-panel .sa-assist-dropping { color: #8c1604; }
@@ -1121,10 +1173,24 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   background:#000080; color:white; outline-offset:-1px;
 }
 .stw-script-buttons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; }
+/* On a low screen these are 9px high, and a finger near their lower edge is
+   given to the wide 任务设置 below unless there is a gap. */
+@media (pointer:coarse) { .stw-script-buttons { margin-bottom:8px; } }
 [data-stw-layout=double] .sa-assist-panel:has(#sa-assist-script:not([hidden])) > .sa-assist-actions .stw-shared-control,
 .sa-assist-panel[data-side=left]:has(#sa-assist-script:not([hidden])) > .sa-assist-actions .stw-shared-control { display:none; }
 .stw-tasks .stw-task-info { min-width:0; align-content:start; }
 .stw-tasks .stw-task-info > * { min-width:0; }
+.sa-early-recovery { display:grid; gap:2px; white-space:pre-line; }
+.sa-assist .sa-early-recovery small { font-size:1em; }
+.sa-early-recovery[hidden] { display:none; }
+.sa-assist .sa-early-recovery label.sa-assist-check { min-height:32px; gap:6px; white-space:normal; font-weight:bold; }
+.sa-early-recovery .sa-assist-check input { flex:none; }
+@media (pointer:coarse) { .sa-assist .sa-early-recovery label.sa-assist-check { min-height:44px; } }
+.sa-policy-notice { display:flex; gap:6px; align-items:center; width:100%; }
+.sa-policy-notice output { flex:1; min-width:0; }
+.sa-policy-notice button { flex:none; }
+.sa-policy-notice[hidden], .sa-policy-notice [hidden] { display:none; }
+@media (pointer:coarse) { .sa-assist .sa-assist-actions .sa-policy-notice button { min-height:44px; } }
 .stw-tasks .stw-task-guard summary, .stw-tasks .stw-task-lines summary { cursor:pointer; }
 .stw-tasks .stw-task-lines ol {
   background:white; border:2px inset #eee; max-height:11em; overflow:auto;

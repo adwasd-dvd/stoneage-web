@@ -417,6 +417,43 @@ export function trainingEditor(details) {
   }};
 }
 
+// #2709. Early field recovery is a choice for one training start. It applies
+// only while field recovery may use medicine or spirits and no pause line is
+// set. The key covers every setting that decides what may be consumed, so a
+// changed setting needs a fresh choice. An empty key means not applicable.
+export function earlyRecoveryKey(p) {
+  if (!p?.recovery || !(p.medicine || p.spirits) || p.pauseEncounterHP > 0) return "";
+  return JSON.stringify(["medicine", "spirits", "limitMedicineHP", "medicineHP", "petMedicineHP", "fieldHPKey", "fieldMPKey",
+    "fieldSpiritKey", "healHP", "petHP", "separateRideHP", "rideHP", "keepMP", "stwMP"].map(k => p[k] ?? null));
+}
+
+// Every AssistConfig carries a number that the server confirms once it has
+// applied the settings. A new connection starts a new series.
+const policyConfirmMs = 3000;
+function policySeries() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// The scripts of the server's training campaign, in all its lineups and zones.
+const campaignScript = id => !!id?.startsWith("fishing-training-");
+const trainingCampaign = entry => !!entry?.native && campaignScript(entry.id);
+
+function earlyRecoveryChoice(id) {
+  const root = document.createElement("div");
+  root.className = "sa-early-recovery";
+  const label = element("label", "", root, { class: "sa-assist-check" });
+  const box = element("input", "", label, { type: "checkbox" });
+  element("span", "本次允许提前恢复到 85%", label);
+  element("small", "默认不勾。勾选后，人物或宠物体力不足 85% 时，即使没到补血线，也会使用恢复设置里允许的药品或精灵。" +
+    "施法气力不足时，会提前喝指定气瓶。这些补给可能比平时更早用掉。\n" +
+    "不勾也能开练，遇到设置冲突会停在原地并说明原因。只对这次开练有效，不包含诊费授权。", root);
+  const note = element("small", "目录或设置已更新，刚才的勾选已取消。需要时请重新勾选。", root, { role: "status" });
+  note.hidden = true;
+  const early = { id, root, box, note, key: "", token: "", dropped: false };
+  box.onchange = () => { early.dropped = false; note.hidden = true; };
+  return early;
+}
+
 // The inventory starts after nine equipment slots. Use one-based labels
 // for players and keep the original protocol slots for every request.
 export function itemDisplayName(item, items) {
@@ -1580,6 +1617,25 @@ export class FieldAssist {
       }
     });
     hud.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
+    // The browser may hand a finger's click to a neighbour, so where the press
+    // went down decides, not what was clicked. A click from a key has no detail.
+    hud.addEventListener("pointerdown", (event) => {
+      const { clientX: x, clientY: y } = event;
+      const under = ({ place: r }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      this.lateAim = !!this.gonePlaces?.some(gone => gone.button.hidden && !(gone.inPanel && this.panel.hidden) && under(gone));
+      // The report may also land while the finger is down, and the click then
+      // goes to whatever is there by the time it lifts.
+      this.pressedTask = this.taskButtonPlaces().find(under)?.button;
+      this.pressable = [this.fillButton, this.sigButton].filter(button => button && !button.hidden);
+      if (this.lateAim) event.stopImmediatePropagation();
+    }, true);
+    for (const type of ["mousedown", "click"]) hud.addEventListener(type, (event) => {
+      if (!event.detail) return;
+      const came = [this.fillButton, this.sigButton].find(button => button?.contains(event.target));
+      if (!this.lateAim && !this.pressedTask?.hidden && (!came || !this.pressable || this.pressable.includes(came))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
     const bar = element("div", "", hud, { class: "sa-assist-bar" });
     this.toggle = element("button", "辅助", bar, { type: "button", "aria-expanded": "false", "aria-controls": "sa-assist-panel" });
     this.toggle.className = "sa-assist-launch";
@@ -1589,7 +1645,7 @@ export class FieldAssist {
     this.chatStopMini.hidden = true;
     this.chatStopMini.onclick = () => stwSpeechStop(this);
     this.pauseButton = element("button", "暂停", bar, { type: "button" });
-    this.pauseButton.onclick = () => this.toggleTaskPause();
+    this.pressAsRead(this.pauseButton, () => this.toggleTaskPause());
     this.stopButton = element("button", "停止", bar, { type: "button" });
     this.stopButton.onclick = () => {
       this.finishGuard("guard-cancel");
@@ -1890,10 +1946,22 @@ export class FieldAssist {
     this.mountSettings(hud);
     const actions = this.panelActions = element("div", "", panel, { class: "sa-assist-actions" });
     this.message = element("output", "", actions, { role: "status" });
+    const unapplied = this.policyNotice = element("div", "", actions, { class: "sa-policy-notice" });
+    unapplied.hidden = true;
+    this.policyNoticeText = element("output", "", unapplied, { role: "status" });
+    this.policyReapply = element("button", "重新应用设置", unapplied, { type: "button" });
+    this.policyReapply.onclick = () => this.reapplyPolicy();
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions, {class:"sa-panel-summary"});
     this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
     this.startButton = element("button", "运行脚本", controls, { type: "submit" });
+    this.panelPause = element("button", "暂停", controls, { type: "button" });
+    this.pressAsRead(this.panelPause, () => this.toggleTaskPause());
+    this.panelPause.classList.add("sa-assist-pause");
+    this.panelStop = element("button", "停止", controls, { type: "button" });
+    this.panelStop.onclick = this.stopButton.onclick;
+    // These two come and go with the task. After 暂停 and 停止 they cannot take
+    // the place a player is already reaching for.
     this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
     this.fillButton.hidden = true;
     this.fillButton.onclick = () => {
@@ -1909,11 +1977,7 @@ export class FieldAssist {
     };
     this.sigButton = element("button", "原地打旗", controls, { type: "button" });
     this.sigButton.hidden = true;
-    this.sigButton.onclick = () => this.toggleSigHunt();
-    this.panelPause = element("button", "暂停", controls, { type: "button" });
-    this.panelPause.onclick = this.pauseButton.onclick;
-    this.panelStop = element("button", "停止", controls, { type: "button" });
-    this.panelStop.onclick = this.stopButton.onclick;
+    this.pressAsRead(this.sigButton, () => this.toggleSigHunt());
     for (const b of [this.startButton,this.panelPause,this.panelStop]) b.classList.add("stw-shared-control");
     panel.oninput = () => { this.message.textContent = ""; this.readProfile(); };
     panel.onchange = () => this.readProfile();
@@ -2275,6 +2339,7 @@ export class FieldAssist {
       this.selectPage("general");
     }
     if (this.pages?.size) this.syncPaneTabs();
+    if (this.serverTask?.replyBy) this.render(); // turning the phone can hide the script page
   }
 
   // #186 uses a SysTreeView32, not the #150 script editor. The tree
@@ -2305,7 +2370,7 @@ export class FieldAssist {
           !playerScript(choice) || this.gameGuide?.panel.open) return this.openTasks();
       this.startButton.click();
     };
-    pause.onclick = () => { if (available() && !pause.disabled) this.pauseButton.onclick(); };
+    this.pressAsRead(pause, () => { if (available() && !pause.disabled) this.pauseButton.onclick(); });
     stop.onclick = () => { if (available() && !stop.disabled) this.stopButton.onclick(); };
     this.syncScriptLocation = field => {
       const title = "地图：" + (field?.floor != null ? [field.floorName,field.floor].filter(x=>x!=null).join(" ") : "—");
@@ -2364,7 +2429,7 @@ export class FieldAssist {
       }
       if (!branches.size) element("span","暂无可选脚本",tree);
     };
-    this.syncScriptRunner = () => {
+    this.syncScriptRunner = (reply) => {
       const task = this.serverTask, local = this.run;
       const busy = !!(task || local);
       const id = task?.id || local?.routeID || (!busy && this.catalogID);
@@ -2384,7 +2449,7 @@ export class FieldAssist {
       const title = task?.title || choice?.title || (local && labels[local.mode]) || (completed && result.title) || "未选择脚本";
       status.textContent = status.title = title;
       const line = this.scriptProgress.textContent || (busy ? this.status : completed ? result.detail : choice ? scriptAvailability(choice).label : "—");
-      command.textContent = command.title = "当前指令：" + line;
+      command.textContent = command.title = "当前指令：" + (reply ? reply + " · " : "") + line;
       run.disabled = busy || !choice || this.catalogSelect.value !== id || !choice.native && !choice.steps?.length;
       pause.disabled = stop.disabled = !busy;
       pause.textContent = this.pauseButton.textContent;
@@ -2427,6 +2492,7 @@ export class FieldAssist {
       if (this.tasks !== win) return;
       this.tasks = this.closeTasks = null;
       this.cancelTargetCheck();
+      this.clearEarlyRecovery();
       this.gameGuide.panel.open = false;
       submit.removeAttribute("form");
       this.pages.get("script").pane.append(this.routeFields);
@@ -2588,6 +2654,9 @@ export class FieldAssist {
     const current = () => this.powered && key && this.key === key && page.contains(root) &&
       this.settings.open && !page.hidden;
     const names = ["体力", "腕力", "耐力", "速度"];
+    // Goals and order are a preference. Spending is armed anew every login.
+    const saved = this.policy.points, whole = (v,min,max,other) =>
+      Number.isInteger(v) && v >= min && v <= max ? v : other;
     element("small", "目标为基础属性。顺序小的先加，同序按体、腕、耐、速。目标 0 跳过。", root);
     const columns = element("div","",root,{class:"sa-stw-point-row stw-point-head"});
     for (const title of ["属性","当前","目标","顺序"]) element("span",title,columns);
@@ -2595,12 +2664,18 @@ export class FieldAssist {
       const row = element("div", "", root, {class:"sa-stw-point-row"});
       element("span", names[i], row);
       element("output", String(status?.[k] ?? 0), row);
-      const goal = stwNumber(row,"目标",this.statPlan?.goals[i] ?? 0,999);
-      const rank = stwNumber(row,"顺序",this.statPlan?.ranks[i] ?? i+1,4);
+      const goal = stwNumber(row,"目标",this.statPlan?.goals[i] ?? whole(saved?.goals?.[i],0,999,0),999);
+      const rank = stwNumber(row,"顺序",this.statPlan?.ranks[i] ?? whole(saved?.ranks?.[i],1,4,i+1),4);
       goal.setAttribute("aria-label",names[i]+"目标");
       rank.setAttribute("aria-label",names[i]+"顺序");
       rank.min = 1;
-      goal.onchange = rank.onchange = () => { if (current()) this.stopStatPlan("设置已改，请重新开启。"); };
+      goal.onchange = rank.onchange = () => {
+        if (!current()) return;
+        this.stopStatPlan("设置已改，请重新开启。");
+        this.policy.points = { goals: rows.map(([x]) => whole(Number(x.value),0,999,0)),
+          ranks: rows.map(([,x],n) => whole(Number(x.value),1,4,n+1)) };
+        this.savePolicy();
+      };
       return [goal,rank];
     });
     const enabled = this.pointsToggle = stwBox(root, "本次登录自动加点", !!this.statPlan, "199-1569");
@@ -2640,13 +2715,24 @@ export class FieldAssist {
     if (st && (plan.trans !== st.trans || st.level < plan.level)) return this.stopStatPlan("角色阶段变化，停止自动加点。");
     if (plan.pending) {
       const {key, before, left} = plan.pending;
-      if (now >= this.pointsWait) return this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
-      if (st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1) {
+      const landed = !!st && (st[key] ?? 0) === before + 1 && (st.points ?? 0) === left - 1;
+      // Frames stop while a phone is locked or the tab is hidden. The first
+      // gap per point may settle a receipt that landed meanwhile, or wait one
+      // more second for a queued one. Past any other deadline a match is too
+      // late to go on to the next point. Never send the point again.
+      const gap = now - plan.pending.seen > 1000, first = gap && !plan.pending.resumed;
+      if (landed && (first || !gap && now < this.pointsWait)) {
         plan.pending = null;
         this.pointsWait = 0;
         this.pointsResult = "加点已确认，剩余 " + (left-1) + " 点。";
         if (this.pointsNote) this.pointsNote.textContent = this.pointsResult;
+      } else if (first) {
+        plan.pending.resumed = true;
+        this.pointsWait = now + 1000;
+      } else if (gap || now >= this.pointsWait) {
+        this.stopStatPlan("加点未确认，已停止。请核对职业上限和点数。");
       }
+      if (plan.pending) plan.pending.seen = now;
       return;
     }
     const ready = !this.settings?.open && !this.guard &&
@@ -2661,7 +2747,7 @@ export class FieldAssist {
     if (!(st.points > 0)) return;
     const key = stwStatKeys[best];
     if (!this.host.spendPoint?.(best)) return this.stopStatPlan("当前无法加点，已停止。");
-    plan.pending = {key,before:st[key] ?? 0,left:st.points};
+    plan.pending = {key,before:st[key] ?? 0,left:st.points,seen:now};
     this.pointsWait = now + 1000;
   }
 
@@ -3086,11 +3172,12 @@ export class FieldAssist {
   }
 
   syncPolicy() {
+    this.syncEarlyRecovery();
     if (!this.key) return;
     if (!this.entered) return;
     if (!this.powered) {
       if (this.sentPolicy !== "off") {
-        this.host.configure?.({regularEncounters:true, hunt:"", healHP:0, petHP:0, keepMP:0,
+        this.sendPolicy({regularEncounters:true, hunt:"", healHP:0, petHP:0, keepMP:0,
           medicine:false, spirits:false, waterBreath:false, pauseEncounterHP:0, petSwap:false});
         this.sentPolicy = "off";
         this.lastHunt = "";
@@ -3122,13 +3209,31 @@ export class FieldAssist {
       petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide,
       petSwapOrder: preferredSlots(p.petSwapOrder) };
     const fingerprint = JSON.stringify(config);
-    if (fingerprint === this.sentPolicy) return;
+    if (fingerprint === this.sentPolicy) return this.renewEarlyRecovery();
+    const first = !this.sentPolicy && !this.policyReapplied;
     this.sentPolicy = fingerprint;
     if (hunt !== this.lastHunt) {
       if (hunt === "stationary" && run?.mode === "train") this.lastQuickRequest = performance.now();
       this.lastHunt = hunt;
     }
-    this.host.configure?.(config);
+    this.sendPolicy(config);
+    // Applying any settings voids the offers made before them. After login the
+    // first catalog is on its way already, so ask again only once it is known.
+    this.earlyStale = this.earlySpent = this.catalog;
+    if (!first) this.renewEarlyRecovery();
+  }
+
+  sendPolicy(config) {
+    const link = this.host.connection?.() ?? null;
+    if (!this.policySeries || this.policyLink !== link) {
+      this.policyLink = link;
+      this.policySeries = policySeries();
+      this.policyCount = 0;
+    }
+    this.policyId = this.policySeries + "." + ++this.policyCount;
+    this.policyState = "pending";
+    this.policyWaitUntil = performance.now() + policyConfirmMs;
+    this.host.configure?.({ ...config, recoveryPolicyId: this.policyId });
   }
 
   cancelTargetCheck() {
@@ -3144,6 +3249,7 @@ export class FieldAssist {
       this.closeTasks?.();
       this.info?.close();
       this.cancelTargetCheck();
+      this.clearEarlyRecovery();
     } else stwLoadPlaces(this);
     this.panel.hidden = !open;
     this.placeBattleLog?.();
@@ -3256,6 +3362,167 @@ export class FieldAssist {
     alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
   }
 
+  mountEarlyRecovery(chosen) {
+    if (!trainingCampaign(chosen)) {
+      this.earlyRecovery = null;
+      return;
+    }
+    // syncEarlyRecovery drops the tick when a refresh brings a new offer.
+    if (this.earlyRecovery?.id !== chosen.id) this.earlyRecovery = earlyRecoveryChoice(chosen.id);
+    this.syncEarlyRecovery();
+    this.catalogDetails.append(this.earlyRecovery.root);
+    // The settings may have changed while another script was selected.
+    if (this.earlyStale === this.catalog) this.syncPolicy();
+  }
+
+  // The server issues a one-use offer with each training row. Without one
+  // there is no choice to make and training starts on the default terms. A
+  // blocked row or a fill order cannot carry the choice either, and a running
+  // or paused task already has its terms.
+  earlyRecoveryRow(id) {
+    const row = this.catalog?.find(e => e.id === id);
+    return this.serverTask || !trainingCampaign(row) || row.reason || row.fillItems?.length ? null : row;
+  }
+
+  earlyRecoveryOffer(id) {
+    // Settings still waiting for the server's answer cannot back an offer.
+    if (this.policyId && this.policyState !== "applied") return "";
+    const row = this.catalog === this.earlySpent ? null : this.earlyRecoveryRow(id);
+    return typeof row?.earlyFieldRecoveryId === "string" ? row.earlyFieldRecoveryId : "";
+  }
+
+  syncEarlyRecovery() {
+    const terms = earlyRecoveryKey(stwEffectiveRecovery(this));
+    if (terms !== this.earlyTerms) {
+      // The server gave or withheld the offers in this catalog under other
+      // settings, and drops them when these arrive. The catalog is of no
+      // further use for this choice, with or without an offer in it.
+      if (this.earlyTerms !== undefined) this.earlyStale = this.earlySpent = this.catalog;
+      this.earlyTerms = terms;
+    }
+    const early = this.earlyRecovery;
+    if (!early) return;
+    const token = this.earlyRecoveryOffer(early.id), key = token && terms;
+    if (key !== early.key || token !== early.token) {
+      early.dropped ||= early.box.checked;
+      early.box.checked = false;
+    }
+    Object.assign(early, { key, token });
+    early.note.hidden = !key || !early.dropped;
+    early.root.hidden = !key;
+  }
+
+  // Runs after the settings are sent. It asks once for each stale catalog, so
+  // a server that never makes offers is not asked again and again.
+  renewEarlyRecovery() {
+    if (!this.earlyStale || this.earlyStale !== this.catalog || !this.earlyTerms ||
+      !this.earlyRecoveryRow(this.earlyRecovery?.id)) return;
+    this.earlyStale = null;
+    if (leftVisible(this, "script")) this.host.requestCatalog?.();
+  }
+
+  // Only the server's answer to the settings sent last counts (#2709). A
+  // catalog, an older answer or a rate error confirms nothing.
+  reportPolicy(message) {
+    if (!this.policyId || message.recoveryPolicyId !== this.policyId) return;
+    if (message.applied !== true) return this.refusePolicy();
+    this.policyState = "applied";
+    this.earlySpent = this.catalog; // sent before these settings applied
+    if (this.earlyStale) this.earlyStale = this.catalog; // not asked again yet
+    this.renewEarlyRecovery();
+    this.render();
+  }
+
+  // Say so and wait: neither the settings nor the task is sent again on its
+  // own, and a consent given before this no longer counts.
+  refusePolicy() {
+    this.policyState = "refused";
+    this.policyReapplied = false;
+    this.clearEarlyRecovery();
+    this.earlySpent = this.catalog;
+    this.render();
+  }
+
+  // The player asked to send the settings again. This starts and resumes
+  // nothing, and the offer in the next catalog needs a new tick.
+  reapplyPolicy() {
+    if (!["refused", "late"].includes(this.policyState) || !this.powered || !this.key) return;
+    this.policyReapplied = true;
+    this.sentPolicy = "";
+    this.syncPolicy();
+    this.render();
+  }
+
+  // blockedByPolicy holds a control until the server has confirmed the settings
+  // sent last on this connection. Without that answer training could run under
+  // settings the player has not seen take effect. The server checks the
+  // settings for its training campaign only, so judge the script being started
+  // or continued. A supply run made for training has another id, but the
+  // server names the settings when it pauses one. Nothing is queued: once the
+  // settings are confirmed the player presses again.
+  blockedByPolicy({ id, pauseKind }) {
+    if (!campaignScript(id) && pauseKind !== "recovery_policy" || this.policyConfirmed()) return false;
+    const text = this.policyHeldText();
+    this.updatePolicyHeld(text);
+    this.policyHeld = text;
+    if (this.message) this.message.textContent = text;
+    return true;
+  }
+
+  policyConfirmed() {
+    return this.policyState === "applied" && this.policyLink === (this.host.connection?.() ?? null);
+  }
+
+  policyHeldText() {
+    return this.policyConfirmed() ? "恢复设置已生效，刚才的操作尚未执行，请再点一次。"
+      : ["refused", "late"].includes(this.policyState) ? "尚未执行。请先点「重新应用设置」。"
+      : "尚未执行，正在等待服务器确认恢复设置。确认后请再点一次。";
+  }
+
+  // Keep the reason a control was held current, wherever it is still showing.
+  updatePolicyHeld(text) {
+    const old = this.policyHeld;
+    if (!old || old === text) return;
+    if (this.message?.textContent === old) this.message.textContent = text;
+    if (this.resumeError === old) this.resumeError = text;
+    this.policyHeld = text;
+  }
+
+  controlWithPolicy(command) {
+    this.updatePolicyHeld("");
+    this.policyReapplied = false;
+    this.host.controlTask(this.policyId ? { ...command, recoveryPolicyId: this.policyId } : command);
+  }
+
+  renderPolicyNotice() {
+    this.updatePolicyHeld(this.policyHeldText());
+    if (!this.policyNotice) return;
+    const state = this.policyState, held = this.serverTask?.state === "paused";
+    const unapplied = state === "refused" || state === "late";
+    const next = held ? "确认生效后，再点「继续」。" : "需要提前恢复时请重新勾选，再点运行。";
+    this.policyNoticeText.textContent = state === "refused"
+      ? (held ? "恢复设置没有在服务器生效，任务已暂停。" : "恢复设置没有在服务器生效，请求未执行。") + "请先点「重新应用设置」。"
+      : state === "late" ? "还没收到服务器确认，恢复设置可能没有生效。请点「重新应用设置」。"
+      : this.policyReapplied ? (state === "applied" ? "恢复设置已生效，没有自动执行任务。" : "正在等待服务器确认恢复设置。") + next : "";
+    this.policyNotice.hidden = !this.policyNoticeText.textContent;
+    this.policyReapply.hidden = !unapplied;
+  }
+
+  clearEarlyRecovery() {
+    const early = this.earlyRecovery;
+    if (early) early.box.checked = early.dropped = false;
+  }
+
+  takeEarlyRecovery(chosen) {
+    const early = this.earlyRecovery;
+    if (!early) return "";
+    this.syncEarlyRecovery();
+    const agreed = early.id === chosen.id && !!early.key && early.box.checked === true &&
+      chosen.earlyFieldRecoveryId === early.token;
+    this.clearEarlyRecovery();
+    return agreed ? early.token : "";
+  }
+
   // startNative starts a server-run entry after the confirmations it needs.
   // With fill, the confirmed fill order (#636) runs first and the entry
   // starts once it has bought everything; an entry whose gaps are not fatal
@@ -3265,7 +3532,10 @@ export class FieldAssist {
     const custom = chosen.id === "fishing-training-140";
     if (custom && !this.trainingForm) throw new Error("请打开自选练级并确认目标");
     const training = custom ? this.trainingForm.read(this.host.details()) : {};
+    // Read once per attempt. A cancelled or repeated start needs a new choice.
+    const earlyRecovery = this.takeEarlyRecovery(chosen);
     if (!training) return null;
+    if (this.blockedByPolicy({ id: chosen.id })) return null;
     const gaps = scriptGapView(chosen);
     const order = fill ? gaps.fill : null;
     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
@@ -3380,12 +3650,15 @@ export class FieldAssist {
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.stwBypass = null;
-    this.serverTask = { id: chosen.id, title: chosen.title, requested: true, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
+    this.serverTask = { id: chosen.id, title: chosen.title, requested: true, replyBy: performance.now() + 8000, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     Object.assign(command, training);
+    if (earlyRecovery) Object.assign(command, { earlyFieldRecovery: true, earlyFieldRecoveryId: earlyRecovery });
+    // Any start may use up the offers in this catalog. Wait for the next one.
+    this.earlySpent = this.catalog;
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
     else if (chosen.reason) command.startAnyway = true;
-    this.host.controlTask(command);
+    this.controlWithPolicy(command);
     this.render();
     return command;
   }
@@ -3394,7 +3667,7 @@ export class FieldAssist {
   // order runs, then the task continues.
   fillPausedTask() {
     const task = this.serverTask;
-    if (!task || this.run || task === this.fillPending) return null;
+    if (!task || this.run || task === this.fillPending || this.blockedByPolicy(task)) return null;
     const order = task.state === "paused" ? scriptGapView(task).fill : null;
     if (!order || !confirm(preparationText(task) + "\n\n" + fillPrompt(order, `继续「${task.title}」`))) return null;
     if (task !== this.serverTask || this.run || task.state !== "paused") return null;
@@ -3402,7 +3675,7 @@ export class FieldAssist {
     this.fillPending = task;
     this.fillDeadline = performance.now() + 8000;
     if (this.fillButton) this.render();
-    this.host.controlTask(command);
+    this.controlWithPolicy(command);
     return command;
   }
 
@@ -3752,6 +4025,7 @@ export class FieldAssist {
       } else {
         this.trainingForm = null;
       }
+      this.mountEarlyRecovery(chosen);
       if (chosen.products?.length) {
         const products = chosen.products.map(p => p.name + "（#" + p.id + "）").join("、");
         element("div", "目标产物：" + products, this.catalogDetails);
@@ -3782,6 +4056,7 @@ export class FieldAssist {
       if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
 
     } else {
+      this.earlyRecovery = null;
       // The return itself disappears from the catalog after landing.
       if (this.offerHaro && this.catalog.some(row => row.id === "quest:haro-herb" && row.native && !row.reason)) {
         const next = element("button", "查看塔姆塔姆的草药（从加加步行前往）", this.catalogDetails, { type: "button" });
@@ -3863,13 +4138,53 @@ export class FieldAssist {
     return "";
   }
 
+  // A report can change the label while the button is held down. A press on
+  // 暂停 must not continue the task, nor one on 继续 pause it. A click from a key
+  // has no detail, like one from a screen reader, which acts on the label shown.
+  pressAsRead(button, act) {
+    const does = () => button.textContent.includes("暂停") ? "暂停" : button.textContent;
+    let held, keyed;
+    button.onpointerdown = () => { held = does(); };
+    // Holding a key repeats keydown: the first one says what was meant, and a
+    // held Enter, which clicks as it goes down, is still one press.
+    button.onkeydown = event => {
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
+      if (event.key !== " " && event.key !== "Enter" || event.repeat && keyed) return;
+      // A repeat with no first press here is a key held since before the focus
+      // left or arrived. It is not a new press, so letting it go sends nothing.
+      keyed = { key: event.key, does: event.repeat ? "done" : does() };
+    };
+    button.onkeyup = event => {
+      const press = keyed;
+      if (press?.key !== event.key) return;
+      if (event.key === "Enter") keyed = undefined;
+      else setTimeout(() => { if (keyed === press) keyed = undefined; }); // after Space's click, if one comes
+    };
+    button.onblur = () => { keyed = undefined; };
+    button.onclick = event => {
+      const pointer = !!event?.detail, meant = pointer ? held : keyed?.does;
+      if (pointer) held = undefined;
+      else if (keyed?.key === " ") keyed = undefined;
+      if (meant && meant !== does()) return;
+      // A finger and a key may be down on this button together. The first to
+      // act ends both: letting go of the other sends nothing, even once the
+      // label is back to what it was.
+      if (!pointer && held) held = "done";
+      else if (pointer && keyed) keyed.does = "done";
+      act();
+    };
+  }
+
   toggleSigHunt() {
     const action = this.sigHuntAction();
     if (action) this.host.controlTask({ action });
   }
 
+  // Both kinds wait for other players to move while resume is set. Without it
+  // the wait is over and the player decides.
   waitingForTile() {
-    return this.serverTask?.state === "paused" && this.serverTask.pauseKind === "occupied_tile" && !!this.serverTask.resume;
+    return this.serverTask?.state === "paused" && !!this.serverTask.resume &&
+      ["occupied_tile", "path_unreachable"].includes(this.serverTask.pauseKind);
   }
 
   toggleTaskPause() {
@@ -3878,6 +4193,7 @@ export class FieldAssist {
     if (this.waitingForTile()) {
       this.host.controlTask({ action: "pause" });
     } else if (this.serverTask?.state === "paused") {
+      if (this.blockedByPolicy(this.serverTask)) return;
       const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
       if (this.serverTask.pauseKind === "confirm_mm") {
@@ -3904,7 +4220,7 @@ export class FieldAssist {
         command.confirmTicket = true;
         if (routeHash) command.routeHash = routeHash;
       }
-      this.host.controlTask(command);
+      this.controlWithPolicy(command);
     } else if (this.serverTask) {
       this.host.controlTask({ action: "pause" });
     } else if (this.run?.paused) {
@@ -3964,6 +4280,18 @@ export class FieldAssist {
 
   reportTask(message) {
     if (this.requested === false) return;
+    // After login the server reads the saved task and may drop it as too old or
+    // left behind. That can arrive after the player has asked for a new task and
+    // does not answer the request. The id cannot tell: it may be the same task,
+    // and a real answer may name a resupply or nothing. The fixed opening can.
+    if (this.serverTask?.replyBy && message.state === "stopped" &&
+        message.detail?.startsWith(`上次的脚本「${message.title || ""}」停在第 `)) {
+      this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
+      return;
+    }
+    // A task held for this reason keeps reporting it after the settings apply.
+    if (message.pauseKind === "recovery_policy" && !(message.state === "paused" && this.policyState === "applied" &&
+      this.serverTask?.pauseKind === "recovery_policy")) this.refusePolicy();
     if (message.id?.startsWith("fishing-training-") && message.state !== "checkpoint") {
       if (message.id !== this.trainingID || message.state === "running" && !this.serverTask) {
         this.trainingRecord = "";
@@ -3978,12 +4306,21 @@ export class FieldAssist {
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
+      // The same offer comes back when the server did not continue it. The task
+      // shown since the click never ran; keep the title and step it was offered with.
+      const held = this.resumedOffer;
+      this.resumedOffer = null;
+      if (held && held.id === message.id) {
+        if (this.serverTask === held.task) this.serverTask = null;
+        message = { ...message, title: message.title || held.title, step: message.step || held.step };
+      }
       this.checkpointOffer = message;
       this.checkpointQuote = null;
       this.render();
       return;
     }
     this.fillPending = null;
+    this.resumedOffer = null;
     if (message.state === "running" && replacesCheckpoint.has(message.id) && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
@@ -4040,10 +4377,16 @@ export class FieldAssist {
       return this.startNative(entry);
     }
     if (!offer.route) {
+      if (this.blockedByPolicy(offer)) {
+        this.resumeError = this.policyHeld; // the bar shows with the panel closed
+        this.render();
+        return null;
+      }
       this.host.takeMovement();
       this.checkpointOffer = null;
-      this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
-      this.host.controlTask({ action: "resume_checkpoint" });
+      this.serverTask = { id: offer.id, title: offer.title, replyBy: performance.now() + 8000, state: "running", detail: `从第 ${offer.step} 步继续` };
+      this.resumedOffer = { id: offer.id, title: offer.title, step: offer.step, task: this.serverTask };
+      this.controlWithPolicy({ action: "resume_checkpoint" });
       this.render();
       return offer;
     }
@@ -4063,7 +4406,7 @@ export class FieldAssist {
     }
     this.start(now, "route", source, offer.id, Math.max(0, offer.step - 1));
     this.checkpointOffer = null;
-    this.host.controlTask({ action: "resume_checkpoint" });
+    this.controlWithPolicy({ action: "resume_checkpoint" });
     this.render();
     return offer;
   }
@@ -4627,7 +4970,7 @@ export class FieldAssist {
     this.progressTimer = this.progressPets = this.progressItems = null;
     this.finish("待命", true);
     this.resumeError = "";
-    this.checkpointOffer = null;
+    this.checkpointOffer = this.resumedOffer = null;
     this.closeTasks?.();
     if (this.settings?.open) this.settings.close();
     if (this.recruitWindow?.open) this.recruitWindow.close();
@@ -4686,6 +5029,7 @@ export class FieldAssist {
     this.checkingTarget = this.preparingRoute = this.returningFor = null;
     if (this.message) this.message.textContent = "";
     this.catalogID = undefined;
+    this.earlyRecovery = null;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
       if (this.catalogUse) this.catalogUse.value = this.catalogSource.value = "";
@@ -4704,7 +5048,8 @@ export class FieldAssist {
     this.combat = null;
     this.stwEncounter = null;
     this.updateBattleLog();
-    this.sentPolicy = "";
+    this.sentPolicy = this.policyId = this.policyState = "";
+    this.policyReapplied = false;
     this.lastHunt = "";
     this.lastQuickRequest = null;
     if (key) {
@@ -4821,7 +5166,17 @@ export class FieldAssist {
   }
 
   bindCheckpointButtons() {
+    // The panel moves up into the place of the one pressed, and a second tap would
+    // reach what is there now: 快速遇敌, or 自动回信, which takes back what the player
+    // authorised.
+    const answered = (button, inPanel) => {
+      const place = button.getBoundingClientRect?.();
+      return () => { if (place) this.guardGonePlaces([{ button, place, inPanel }]); };
+    };
     this.resumeButton.onclick = () => {
+      // With the panel closed nothing moves, and 暂停 and 停止 come up close by: a
+      // press on those right after this one is meant.
+      const guard = this.panel && !this.panel.hidden && answered(this.resumeButton, true);
       try {
         this.resumeError = "";
         this.resumeCheckpoint(performance.now());
@@ -4829,11 +5184,14 @@ export class FieldAssist {
         this.resumeError = error.message;
         this.renderCheckpoint();
       }
+      if (guard) guard();
     };
     this.discardButton.onclick = () => {
+      const guard = answered(this.discardButton);
       this.resumeError = "";
       this.discardCheckpoint();
       this.renderCheckpoint();
+      guard();
     };
   }
 
@@ -4841,17 +5199,42 @@ export class FieldAssist {
     const offer = this.checkpointOffer;
     this.resumeBox.hidden = !offer && !this.resumeError;
     this.resumeButton.hidden = !offer;
+    this.discardButton.hidden = this.resumeBox.hidden;
     this.discardButton.textContent = offer ? "放弃" : "关闭";
     this.resumeButton.disabled = !!(this.run || this.serverTask);
     this.resumeText.textContent = this.resumeError || offer?.detail ||
       (offer ? `上次的脚本停在第 ${offer.step} 步，是否继续？` : "");
   }
 
+  // 补齐后继续 and 原地打旗 leave when the task moves on. A press already on its way
+  // to one would reach what took its place: 停止, a bookmark, or each other. For a
+  // second a press there does nothing.
+  taskButtonPlaces() {
+    return [this.fillButton, this.sigButton].filter(b => b && !b.hidden && b.textContent !== "先补齐再开始")
+      .map(button => ({ button, place: button.getBoundingClientRect?.() })).filter(({ place }) => place?.width);
+  }
+
+  guardGonePlaces(shown) {
+    const gone = shown.filter(({ button }) => button.hidden);
+    if (!gone.length) return;
+    this.gonePlaces = [...this.gonePlaces ?? [], ...gone];
+    setTimeout(() => { this.gonePlaces = this.gonePlaces.filter(old => !gone.includes(old)); }, 1000);
+  }
+
   render() {
     if (!this.hud) return;
+    const shown = this.taskButtonPlaces();
+    this.syncEarlyRecovery();
+    this.renderPolicyNotice();
     this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
-    this.summary.textContent = this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
+    // Only a start or a continue still waiting for its first report has replyBy.
+    // It is for display: requested would also hold back the task's STW plan.
+    // The wait comes first, as a portrait phone cuts the end of this line off.
+    const asked = this.serverTask?.replyBy ? this.serverTask : null;
+    if (asked && performance.now() >= asked.replyBy) asked.replyLate = true;
+    const late = asked?.replyLate && "未收到回执，请重登核对", reply = asked && (late || "等待启动回执");
+    this.summary.textContent = this.serverTask ? `${asked ? `${late || "等待回执"} · ` : ""}${this.serverTask.title} · ${this.serverTask.detail}`
       : mode ? `${labels[mode]} · ${this.status}` : this.status;
     if (this.encounterRecovery) {
       const detail = { recovering: "正在回复", no_recovery: "暂无可用回复", busy: "等待当前操作结束" };
@@ -4861,12 +5244,16 @@ export class FieldAssist {
     this.pauseButton.textContent = this.waitingForTile() ? "保持暂停" :
       this.serverTask?.state === "paused" && this.serverTask.pauseKind === "confirm_mm" ? "核对" :
       this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
+    this.pauseButton.className = this.waitingForTile() ? "sa-assist-hold" : "";
     this.stopButton.hidden = !mode;
     if (this.stwWatchText) this.summary.textContent += " · " + this.stwWatchText;
     this.panelStatus.textContent = this.summary.textContent;
     const result = this.lastScriptResult;
     const finished = result && result.text === this.status && !this.status.includes("契约不符");
-    const notice = this.encounterRecovery || this.stwWatchText || this.run?.paused || this.serverTask?.state === "paused";
+    // The open panel hides the bar. The script page has the wait in its command
+    // line; other pages show it here. Both at once would move the page's buttons.
+    const notice = asked && this.panel.dataset.scriptVisible !== "true" ||
+      this.encounterRecovery || this.stwWatchText || this.run?.paused || this.serverTask?.state === "paused";
     this.panelStatus.hidden = !notice && (!!mode || this.status === "待命" || !!finished);
     this.contractResult.hidden = !result?.tally;
     this.contractResult.textContent = result?.tally ? [result.title, result.tally].filter(Boolean).join(" · ") : "";
@@ -4892,7 +5279,7 @@ export class FieldAssist {
     this.fillButton.textContent = filling ? (this.fillDeadline ? "等待补给回执" : "未收到回执，请重登核对") : pausedFill ? "补齐后继续" : "先补齐再开始";
     if (this.execution) {
       const task = this.serverTask, local = this.run;
-      const state = filling ? "等待补给回执" : task?.requested ? "等待启动回执" :
+      const state = filling ? "等待补给回执" : reply ? reply :
         task?.state === "paused" || local?.paused ? "暂停" : "执行中";
       this.execution.textContent = task ? [state, task.title, task.id, task.detail].filter(Boolean).join(" · ") :
         local ? [state, local.routeID || labels[local.mode], this.status].filter(Boolean).join(" · ") :
@@ -4910,8 +5297,9 @@ export class FieldAssist {
     this.trainingText.textContent = this.trainingSummary || "";
     this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
-    this.syncScriptRunner?.();
+    this.syncScriptRunner?.(reply);
     this.renderRoutePoints(!!mode);
+    this.guardGonePlaces(shown);
   }
 
   // renderRoutePoints shows where the map-page points are and offers to clear
@@ -5711,7 +6099,15 @@ export class FieldAssist {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.
     }
+    if (this.serverTask?.replyBy && !this.serverTask.replyLate && now >= this.serverTask.replyBy) {
+      this.serverTask.replyLate = true;
+      this.render(); // Only the wording changes: nothing is resent, unlocked or failed.
+    }
     this.expirePreparation();
+    if (this.policyState === "pending" && now >= this.policyWaitUntil) {
+      this.policyState = "late"; // the settings are not sent again on their own
+      this.render();
+    }
     if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();
     if (this.key && this.serverTask && this.policy.stwPlans?.length) {

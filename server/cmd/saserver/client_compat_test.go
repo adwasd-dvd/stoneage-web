@@ -32,6 +32,71 @@ func TestClientFieldCompatibilityServesPatchAndOriginal(t *testing.T) {
 	}
 }
 
+func TestClientCompatibilityTrioMarkedWindowEscape(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js not available")
+	}
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	tmp := t.TempDir()
+	args := []string{"client_compat/trio_window.mjs"}
+	for _, file := range []string{"main.js", "ui.js"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+file, nil))
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", file, res.Code)
+		}
+		path := filepath.Join(tmp, file)
+		if err := os.WriteFile(path, res.Body.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, path)
+	}
+	if output, err := exec.Command(node, args...).CombinedOutput(); err != nil {
+		t.Fatalf("served trio window: %v\n%s", err, output)
+	} else {
+		t.Logf("served trio window:\n%s", output)
+	}
+}
+
+// An optional shipped-only anchor must never remove the shared main overlay.
+func TestClientCompatibilityTrioEscapeAnchorMismatchKeepsMain(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	src, err := os.ReadFile(filepath.Join(dir, "dist", "main.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = `function drawWideWindow(win              ) {`
+	if strings.Count(string(src), anchor) != 1 {
+		t.Fatal("expected one shipped trio escape anchor")
+	}
+	for _, tc := range []struct{ name, main string }{
+		{"missing", strings.Replace(string(src), anchor, `function drawWideWindow(win) {`, 1)},
+		{"ambiguous", string(src) + "\n// " + anchor + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := fstest.MapFS{"dist/main.js": {Data: []byte(tc.main)}}
+			res := httptest.NewRecorder()
+			clientFieldCompatibility(http.FileServerFS(files), files).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/main.js", nil))
+			body := res.Body.String()
+			if res.Code != http.StatusOK || !strings.Contains(body, "function saProgress(now)") {
+				t.Fatalf("GET /dist/main.js: status %d, shared day phase patch was lost", res.Code)
+			}
+			if strings.Contains(body, "win.cancelOnClose === true") {
+				t.Fatal("optional Esc patch was applied to a nonmatching client")
+			}
+		})
+	}
+}
+
 func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_CLIENT")
 	if dir == "" {
@@ -193,7 +258,7 @@ func testClientTransportAndDayPhase(t *testing.T, dir string, generated bool) {
 		"/dist/assets.js":     {"this.renderer.dragIcon(q)"},
 		"/dist/ui.js":         {"clipOutside(ctx, map.rects)", "this.assets.dragIcon(q)"},
 		"/dist/trade.js":      {"const bg = ui.quads[first]"},
-		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
+		"/dist/fieldpanel.js": {"h.party(!inParty)", `"正午", "傍晚", "夜间", "早晨"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,
 			"this.applyHitNative(e, t, a, now, hitSe, shownDamage);"},

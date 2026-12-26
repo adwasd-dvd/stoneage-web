@@ -231,6 +231,9 @@ export class Field {
   showNames = true;   // F11：别人头上的名字（nameOverTheHeadFlag）
   corrections = 0;
   private waitingWarp = false;
+  private portalDir = -1; // 按着方向键踩上传送格的方向
+  private heldDir = -1;   // 换图后还没松开的那个方向
+  private keyedOver: [number, number] | null = null; // 被方向键打断的那次点击：不接着走，但再点同一格算新的
   private moveEpoch?: number;
   private assets: Assets;
   private net: Connection;
@@ -243,7 +246,7 @@ export class Field {
     net.on("EnterFloor", (m) => this.enterFloor(m));
     net.on("MapData", (m) => this.mapData(m));
     net.on("NpcList", (m) => { this.npcLists.set(m.floor, m.npcs); this.npcPending.delete(m.floor); });
-    net.on("PosCorrect", (m) => { this.corrections++; this.self?.warpTo(m.x, m.y, m.dir); this.target = null; this.waitingWarp = false; });
+    net.on("PosCorrect", (m) => this.posCorrect(m.x, m.y, m.dir));
     net.on("ObjAppear", (m) => {
       for (const o of m.objs) {
         this.actors.set(o.id, new Actor(o));
@@ -290,6 +293,28 @@ export class Field {
     });
   }
 
+  /**
+   * 限时入口关着时服务端回同一格：原版 _checkWarpEvent 不成立就当普通地面，照原路走完。
+   * 等回应时 target 一直留着：期间被清掉（暂停脚本、进战斗）就不再走，换了就去新的地方。
+   * 其余的更正（走不通、太快）退回原位并放弃这次目标。
+   */
+  private posCorrect(x: number, y: number, dir: number) {
+    this.corrections++;
+    const s = this.self;
+    if (s && this.waitingWarp && s.x === x && s.y === y) {
+      s.dir = dir;
+    } else {
+      s?.warpTo(x, y, dir);
+      this.target = null;
+    }
+    if (!this.target) this.clearPath();
+    this.portalDir = -1;
+    this.waitingWarp = false;
+  }
+
+  /** 忘掉走过的路线，否则下次点同一格会被当成已经走完 */
+  private clearPath() { this.path = []; this.pathGoal = ""; }
+
   private enterFloor(m: S2CEnterFloor) {
     this.followSteps = [];
     this.forgetNpcs(m.floor); // 这一层的 NPC 清单重新要（巴士会动、按时间出现的人会变）
@@ -317,6 +342,8 @@ export class Field {
     this.actors.clear();
     this.blockingGround.clear();
     this.target = null;
+    this.clearPath();
+    this.heldDir = this.portalDir; this.portalDir = -1;
     this.waitingWarp = false;
     this.self?.warpTo(m.x, m.y, m.dir);
     // 先看浏览器里存着的这一层（版本一样才用），读完才向服务端要缺的格子；最多等 800 ms
@@ -545,7 +572,9 @@ export class Field {
   }
 
   update(now: number) {
-
+    // 等换图、不能走的时候也要看按键：松开过再按就是新的一次，不算一直按着
+    if (this.wantDir !== this.portalDir) this.portalDir = -1;
+    if (this.wantDir !== this.heldDir) this.heldDir = -1;
     const s = this.self;
     if (!s || this.floor < 0 || this.waitingWarp || s.moving(now)) { this.requestView(); return; }
     if (this.locked) {
@@ -570,9 +599,10 @@ export class Field {
       return;
     }
     let d = this.wantDir;
-    if (d >= 0) this.path = [];
+    if (d >= 0) { this.path = []; this.keyedOver = this.target; }
+    if (!this.target) this.clearPath();
     if (d < 0 && this.target) {
-      if (this.pathGoal !== `${this.target}`) {
+      if (this.pathGoal !== `${this.target}` || (this.keyedOver && this.keyedOver !== this.target)) {
         const [tx, ty] = this.target;
         const r = routeTo(s.x, s.y, tx, ty, (x, y) => !this.canEnter(x, y));
         // 优先用原版路线（接近直线）；原版到不了目标时（遇障碍停下），若 BFS 能绕到就改走 BFS（H5 新增），
@@ -587,6 +617,7 @@ export class Field {
         this.finalDir = useBfs ? -1 : r.lastDir;
         this.pathGoal = `${this.target}`;
       }
+      this.keyedOver = null;
       d = this.path.shift() ?? -1;
       if (d < 0) {
         // 走完了但没到达目标：原版会转向目标方向（moveLastDir）
@@ -595,7 +626,10 @@ export class Field {
         this.pathGoal = "";
       }
     }
+    // 落点常常紧挨着另一格出口：进门时一直按着的键不能把人立刻带出去，松开再按才算
+    if (d >= 0 && d === this.heldDir && this.walk[(s.y + MOVE[d][1]) * this.width + s.x + MOVE[d][0]] === 3) d = -1;
     if (d >= 0) {
+      this.heldDir = -1;
       const nx = s.x + MOVE[d][0], ny = s.y + MOVE[d][1];
       if (!this.canStep(s.x, s.y, nx, ny)) {
         if (s.dir !== d) { s.dir = d; this.net.send({ t: "Turn", dir: d }); }
@@ -604,7 +638,10 @@ export class Field {
         // 先走后等确认：服务端走不通会回 PosCorrect；踩到传送点则等 EnterFloor
         this.net.send({ t: "Move", x: s.x, y: s.y, dir: d, moveEpoch: this.moveEpoch });
         s.stepTo(nx, ny, d, now, true);
-        if (this.walk[ny * this.width + nx] === 3) { this.waitingWarp = true; this.wantDir = -1; this.target = null; }
+        if (this.walk[ny * this.width + nx] === 3) {
+          this.portalDir = this.wantDir;
+          this.waitingWarp = true; this.wantDir = -1;
+        }
       }
     }
     this.requestView();

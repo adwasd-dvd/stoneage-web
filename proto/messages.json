@@ -59,12 +59,12 @@
   },
   "c2s": {
     "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"], ["waterBreath", "bool"], ["pauseEncounterHP", "int"], ["resumeEncounterHP", "int"],
-      ["petSwap", "bool?"], ["petSwapHP", "int?"], ["petSwapLoyalty", "int?"], ["petSwapDown", "bool?"], ["petSwapQuality", "bool?"], ["petSwapRide", "bool?"], ["petSwapOrder", "int[]?"], ["separateRideHP", "bool?"], ["rideHP", "int?"], ["limitMedicineHP", "bool?"], ["medicineHP", "int?"], ["petMedicineHP", "int?"], ["limitedHPKey", "string?"], ["limitedMPKey", "string?"], ["fieldHPKey", "string?"], ["fieldMPKey", "string?"], ["fieldSpiritKey", "string?"], ["stwField", "bool?"], ["stwMP", "int?"]],
+      ["petSwap", "bool?"], ["petSwapHP", "int?"], ["petSwapLoyalty", "int?"], ["petSwapDown", "bool?"], ["petSwapQuality", "bool?"], ["petSwapRide", "bool?"], ["petSwapOrder", "int[]?"], ["separateRideHP", "bool?"], ["rideHP", "int?"], ["limitMedicineHP", "bool?"], ["medicineHP", "int?"], ["petMedicineHP", "int?"], ["limitedHPKey", "string?"], ["limitedMPKey", "string?"], ["fieldHPKey", "string?"], ["fieldMPKey", "string?"], ["fieldSpiritKey", "string?"], ["stwField", "bool?"], ["stwMP", "int?"], ["recoveryPolicyId", "string?"]],
     "AssistPlanReq": [["parts", "string[]"], ["action", "string"], ["planId", "string"], ["checkSeq", "int"]],
     "AssistCatalogReq": [["checkSeq", "int"]],
     "AssistPartyRecruit": [["action", "string"], ["count", "int"], ["purpose", "string"], ["residentId", "int"]],
     "AssistHelp": [["pauseId", "string"], ["previewId", "string"]],
-    "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"], ["step", "int"], ["routeHash", "string"], ["guardToken", "string?"], ["trainGoals", "int[]?"], ["trainStats", "int[]?"], ["trainSaved", "int?"], ["earlyFieldRecovery", "bool?"], ["earlyFieldRecoveryId", "string?"]],
+    "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"], ["step", "int"], ["routeHash", "string"], ["guardToken", "string?"], ["trainGoals", "int[]?"], ["trainStats", "int[]?"], ["trainSaved", "int?"], ["earlyFieldRecovery", "bool?"], ["earlyFieldRecoveryId", "string?"], ["recoveryPolicyId", "string?"]],
     "SetFlags": [["flags", "int"]],
     "CardExchange": [],
     "CardDelete": [["index", "int"]],
@@ -130,6 +130,7 @@
     "Logout": []
   },
   "s2c": {
+    "AssistConfigApplied": [["recoveryPolicyId", "string"], ["applied", "bool"], ["reason", "string"]],
     "AssistPlanResult": [["parts", "string[]"], ["preview", "AssistScript"], ["gap", "string"], ["started", "bool"], ["checkSeq", "int"]],
     "AssistCatalog": [["scripts", "AssistScript[]"], ["handoffs", "AssistHandoff[]"], ["checkSeq", "int"]],
     "AssistHelpStatus": [["pauseId", "string"], ["state", "string"], ["detail", "string"], ["previewId", "string"]],
@@ -197,7 +198,7 @@
     "ObjTurn": [["id", "int"], ["dir", "int"]],
     "ObjSprite": [["id", "int"], ["sprite", "int"]],
     "NpcTalk": [["id", "int"], ["name", "string"], ["text", "string"], ["window", "bool"]],
-    "NpcWindow": [["id", "int"], ["kind", "string"], ["buttons", "int"], ["seq", "int"], ["text", "string"]],
+    "NpcWindow": [["id", "int"], ["kind", "string"], ["buttons", "int"], ["seq", "int"], ["text", "string"], ["cancelOnClose", "bool?"]],
     "ShopWindow": [["id", "int"], ["seq", "int"], ["mode", "string"], ["title", "string"], ["msg", "string"], ["main", "string"],
       ["what", "string"], ["level", "string"], ["realy", "string"], ["full", "string"], ["stone", "string"], ["sellOnly", "bool"],
       ["maxGold", "int"], ["fame", "int"], ["rest", "int"], ["items", "ShopItem[]"]],

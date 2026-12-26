@@ -196,6 +196,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   })),
   actionTargets: (action, pet) => assistChoices.targetsFor(action, pet, activePetSkills())
     .map((id) => [id, TARGET_LABEL[id] ?? id]),
+  connection: () => app.net,
   configure: (config) => app.net?.send({ t: "AssistConfig", ...config }),
   requestCatalog: (checkSeq) => app.net?.send({ t: "AssistCatalogReq", checkSeq }),
   planScripts: (command) => app.net?.send({ t: "AssistPlanReq", ...command }),
@@ -302,8 +303,8 @@ const assist = new FieldAssist(canvas.parentElement, {
       const clock = screen instanceof FieldScreen && screen.panel.host.dayClock?.();
       if (!clock) return "";
       const { phase, seconds } = clock;
-      const label = ["白昼", "日落", "夜晚", "日出"][phase];
-      return label + " " + String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+      const labels = ["正午", "傍晚", "夜间", "早晨"];
+      return labels[phase] + "，距" + labels[(phase + 1) % 4] + " " + String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
     },
     get cursor() {
       if (!(screen instanceof FieldScreen) || !field?.self || battle || modal || mouse.x < 0 ||
@@ -366,6 +367,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistPlanResult", (m) => assist.reportPlan(m));
     c.on("AssistHelpStatus", (m) => assist.scriptHelp.report(m));
+    c.on("AssistConfigApplied", (m) => { if (app.net === c) assist.reportPolicy(m); });
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
     c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));

@@ -219,6 +219,15 @@ func (w *World) improveResidentBattlePet(e *entity) {
 	if slot == current {
 		return
 	}
+	// A positive baseline rules out unsafe loyalty and any mandatory swap
+	// recognized above. Also require the current pet to pass the normal
+	// role and HP checks before postponing a score-only improvement.
+	if before > 0 && w.residentBattlePetAvailable(e, current) {
+		pet := e.pets.Pets[current]
+		if pet.HP*2 >= w.petMaxHP(pet) && w.deferHeroBagClinicLineupReview(e) {
+			return
+		}
+	}
 	selected := e.pets.Pets[slot]
 	e.pets.Battle = slot
 	stats, _ := w.petDerive(selected)

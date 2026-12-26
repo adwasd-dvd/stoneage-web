@@ -205,7 +205,9 @@ func (w *World) maintainAIActorMount(e *entity) {
 				return
 			}
 			r, now := e.aiActor.resident, w.now()
-			if now.Before(r.nextMountReview) {
+			// This branch is an optional comparison, not the invalid-mount
+			// path below. Leave the review due once the return is over.
+			if now.Before(r.nextMountReview) || w.deferHeroBagClinicLineupReview(e) {
 				return
 			}
 			r.nextMountReview = now.Add(30 * time.Second)

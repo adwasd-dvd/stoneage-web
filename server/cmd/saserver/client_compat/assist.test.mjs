@@ -54,6 +54,809 @@ test("custom training binds goals by slot and asks separately for saved points",
   }
 });
 
+const earlyZone = { id: "fishing-training-zone-478", title: "渔村练级", native: true, goldBudget: 2000, earlyFieldRecoveryId: "offer-1" };
+
+function earlyRecoveryHarness(t, row = earlyZone, answer = () => true) {
+  const { assist } = harness();
+  catalogChecks(t, assist, row);
+  globalThis.document = { createElement: tag => ({ tag, style: {}, children: [], setAttribute(k, v) { this[k] = String(v); }, append(n) { this.children.push(n); } }) };
+  const sent = [], nodes = [];
+  Object.assign(assist, { show() {}, render() {}, setFirstPart() {}, manualRoute: { setAttribute() {} },
+    catalogDetails: { replaceChildren() { nodes.length = 0; }, append(n) { nodes.push(n); } } });
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assist.host.details = () => ({ status: { name: "甲", level: 10 }, pets: { pets: [] } });
+  Object.assign(assist.policy, { recovery: true, medicine: true, spirits: true, pauseEncounterHP: 0 });
+  assist.policyState = "applied"; // in the world, with the login settings confirmed on this link
+  assist.policyLink = null;
+  assist.renderCatalog = () => assist.describeCatalog();
+  assist.describeCatalog();
+  // refresh stands for the server's next AssistCatalog, with or without a new offer.
+  // It answers the settings sent before that catalog first, on one ordered link.
+  const applied = (ok = true, recoveryPolicyId = assist.policyId) => assist.reportPolicy({ recoveryPolicyId, applied: ok });
+  const refresh = (...rows) => { if (assist.policyState === "pending") applied(); assist.setCatalog(rows); };
+  let offer = 1;
+  return { assist, sent, refresh, applied, prompts: withConfirm(t, answer), noted: () => !assist.earlyRecovery.note.hidden,
+    ended() { assist.serverTask = null; row = { ...row, earlyFieldRecoveryId: "offer-" + ++offer }; refresh(row); return row; },
+    shown: () => nodes.some(n => n.className === "sa-early-recovery" && !n.hidden),
+    box: () => assist.earlyRecovery?.box, text: () => assist.earlyRecovery.root.children.map(n => n.textContent).join("") };
+}
+
+test("early field recovery is off by default and declining it still starts training", t => {
+  const h = earlyRecoveryHarness(t);
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+  assert.match(h.text(), /默认不勾.*85%.*指定气瓶.*更早用掉/s);
+  assert.match(h.text(), /不勾也能开练.*只对这次开练有效，不包含诊费授权/s);
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].action, "start");
+  assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+});
+
+test("early field recovery and clinic payment are separate choices", t => {
+  let clinic = true;
+  const h = earlyRecoveryHarness(t, earlyZone, () => clinic);
+  h.assist.startNative(earlyZone);
+  assert.deepEqual([h.sent[0].confirmGold, h.sent[0].earlyFieldRecovery], [true, undefined]);
+  const next = h.ended();
+  clinic = false;
+  h.box().checked = true;
+  h.assist.startNative(next);
+  assert.deepEqual([h.sent[1].confirmGold, h.sent[1].goldLimit, h.sent[1].earlyFieldRecovery], [false, 0, true]);
+  assert.equal(h.prompts.length, 2);
+  assert.ok(h.prompts.every(text => /医院治疗/.test(text) && !/提前/.test(text)));
+});
+
+test("one early recovery choice covers one start, not a restart, resume or repeat", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.startNative(earlyZone);
+  assert.deepEqual([h.sent[0].earlyFieldRecovery, h.sent[0].earlyFieldRecoveryId], [true, "offer-1"]);
+  assert.equal(h.box().checked, false);
+  h.assist.startNative(earlyZone);
+  assert.ok(!/early/i.test(Object.keys(h.sent[1])));
+  for (const state of ["running", "paused"]) {
+    h.assist.serverTask = { id: earlyZone.id, state };
+    h.refresh({ ...earlyZone }); // a refresh while a task runs offers nothing
+    assert.ok(!h.shown(), state);
+    h.box().checked = true; // a tick cannot change or outlive the running task
+    assert.equal(h.assist.takeEarlyRecovery(earlyZone), "");
+  }
+  h.ended();
+  h.assist.syncEarlyRecovery();
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+  h.box().checked = true;
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+  h.assist.resumeCheckpoint(0);
+  assert.deepEqual(h.sent.at(-1), { action: "resume_checkpoint" });
+});
+
+test("cancelling a start drops the early recovery choice while a bad goal keeps it", t => {
+  const row = { ...earlyZone, id: "fishing-training-140" };
+  const h = earlyRecoveryHarness(t, row);
+  let result = null;
+  h.assist.trainingForm.read = () => { if (result instanceof Error) throw result; return result; };
+  h.box().checked = true;
+  assert.equal(h.assist.startNative(row), null);
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.box().checked, false);
+  h.box().checked = true;
+  result = new Error("目标等级");
+  assert.throws(() => h.assist.startNative(row), /目标等级/);
+  assert.equal(h.box().checked, true);
+  result = { trainGoals: [20, 0, 0, 0, 0, 0] };
+  h.assist.startNative(row);
+  assert.equal(h.sent[0].earlyFieldRecovery, true);
+  assert.deepEqual(h.sent[0].trainGoals, [20, 0, 0, 0, 0, 0]);
+});
+
+test("early recovery survives a redraw but not another script, a closed panel or changed settings", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.describeCatalog();
+  assert.equal(h.box().checked, true);
+  Object.assign(h.assist, { toggle: { setAttribute() {} } });
+  h.assist.togglePanel(false);
+  assert.equal(h.box().checked, false);
+  for (const change of [{ fieldMPKey: "x" }, { keepMP: 5 }, { medicine: false }]) {
+    h.box().checked = true;
+    Object.assign(h.assist.policy, change);
+    assert.equal(h.assist.takeEarlyRecovery(earlyZone), "", JSON.stringify(change));
+  }
+  h.box().checked = true;
+  const other = { ...earlyZone, id: "fishing-training-zone-880" };
+  h.assist.catalog = [earlyZone, other];
+  h.assist.catalogID = h.assist.catalogSelect.value = other.id;
+  h.assist.describeCatalog();
+  assert.ok(!h.box().checked);
+  h.box().checked = true;
+  assert.equal(h.assist.takeEarlyRecovery(earlyZone), "");
+});
+
+test("closing and reopening the task window needs a new early recovery choice", t => {
+  const h = earlyRecoveryHarness(t);
+  const node = () => ({ setAttribute() {}, removeAttribute() {}, append() {}, showModal() { this.open = true; }, close() {}, remove() {} });
+  globalThis.document = { createElement: node };
+  Object.assign(h.assist, { entered: true, requested: true, settings: { open: false }, hud: node(), routeFields: node(), panelActions: node(),
+    startButton: node(), selectPage() {}, gameGuide: { panel: {} }, pages: new Map([["script", { pane: node() }]]) });
+  Object.assign(h.assist.panel, node());
+  h.assist.openTasks();
+  h.box().checked = true;
+  h.assist.closeTasks();
+  assert.equal(h.box().checked, false);
+  h.assist.openTasks();
+  h.assist.startNative(earlyZone);
+  assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+});
+
+test("an early recovery choice never follows a character switch", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.dropSelection ??= new Set();
+  h.assist.key = "sa-assist:甲";
+  h.assist.character("乙");
+  assert.equal(h.assist.earlyRecovery, null);
+  assert.equal(h.assist.takeEarlyRecovery(earlyZone), "");
+});
+
+test("reconnecting with the same character needs a new offer and a new choice", t => {
+  const h = earlyRecoveryHarness(t);
+  h.box().checked = true;
+  h.assist.dropSelection ??= new Set();
+  h.assist.key = "sa.assist.甲";
+  h.assist.character(""); // leaveWorld clears the character first
+  h.assist.character("甲");
+  assert.equal(h.assist.earlyRecovery, null);
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 0); // the settings confirmed before do not count here
+  Object.assign(h.assist, { entered: true, requested: true });
+  h.assist.syncPolicy();
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 0);
+  h.applied();
+  h.assist.startNative(earlyZone);
+  assert.equal(h.sent.length, 1);
+  assert.ok(!/early/i.test(Object.keys(h.sent.at(-1))));
+});
+
+test("early recovery is not offered with recovery off, a pause line, no means or another script", t => {
+  for (const change of [{ recovery: false }, { pauseEncounterHP: 65 }, { medicine: false, spirits: false }]) {
+    const h = earlyRecoveryHarness(t);
+    h.box().checked = true;
+    Object.assign(h.assist.policy, change);
+    h.assist.describeCatalog();
+    assert.ok(!h.shown(), JSON.stringify(change));
+    h.box().checked = true; // a stale or scripted tick has no effect
+    h.assist.startNative(earlyZone);
+    assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+  }
+  const h = earlyRecoveryHarness(t, { id: "quest:haro-herb", title: "草药", native: true });
+  assert.ok(!h.shown());
+  assert.equal(h.box(), undefined);
+});
+
+test("a new catalog offer never inherits the tick given to the old one", t => {
+  const h = earlyRecoveryHarness(t);
+  const next = { ...earlyZone, earlyFieldRecoveryId: "offer-2" };
+  h.box().checked = true;
+  h.refresh(next);
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+  assert.ok(h.noted());
+  assert.equal(h.sent.length, 0);
+  // The player agrees again. Only the current offer goes out, once.
+  h.box().checked = true;
+  h.box().onchange();
+  assert.ok(!h.noted());
+  assert.equal(h.assist.takeEarlyRecovery(earlyZone), ""); // a held old row
+  h.box().checked = true;
+  h.assist.startNative(next);
+  assert.deepEqual(h.sent.map(c => c.earlyFieldRecoveryId), ["offer-2"]);
+  // An unticked refresh has nothing to report.
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-3" });
+  assert.ok(!h.noted());
+});
+
+test("a refused start neither resends its offer nor reuses it before the next catalog", t => {
+  const h = earlyRecoveryHarness(t);
+  h.assist.show = () => {};
+  h.box().checked = true;
+  h.assist.startNative(earlyZone);
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "failed", detail: "请刷新后重新选择" });
+  assert.equal(h.assist.serverTask, null);
+  assert.equal(h.sent.length, 1);
+  h.assist.describeCatalog();
+  assert.ok(!h.shown()); // same catalog, offer already used
+  h.box().checked = true;
+  h.assist.startNative(earlyZone);
+  assert.ok(!/early/i.test(Object.keys(h.sent[1])));
+  h.assist.serverTask = null;
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+  assert.ok(h.shown());
+  assert.ok(!h.box().checked);
+});
+
+test("changing recovery settings fetches a new offer after the settings are sent", t => {
+  const h = earlyRecoveryHarness(t);
+  const calls = [];
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } } });
+  h.assist.host.configure = c => calls.push(["config", c.keepMP]);
+  h.assist.host.requestCatalog = seq => calls.push(["catalog", seq]);
+  h.assist.syncPolicy();
+  assert.equal(calls.filter(c => c[0] === "catalog").length, 0);
+  calls.length = 0;
+  h.box().checked = true;
+  h.assist.policy.keepMP = 5;
+  h.assist.syncPolicy();
+  assert.deepEqual(calls, [["config", 5], ["catalog", undefined]]);
+  assert.ok(!h.shown()); // the old offer is void
+  h.assist.syncPolicy();
+  assert.equal(calls.length, 2);
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+  assert.ok(h.shown() && h.noted());
+  assert.ok(!h.box().checked);
+  assert.equal(h.sent.length, 0);
+});
+
+// The server applied one round of settings, then the player turned medicine
+// off. calls records every message, so a silent resend or start would show.
+function policyChange(t) {
+  const h = earlyRecoveryHarness(t), calls = [], ids = [];
+  const node = () => ({ hidden: true, textContent: "" });
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } },
+    policyNotice: node(), policyNoticeText: node(), policyReapply: node(), message: node() });
+  h.assist.render = () => { h.assist.syncEarlyRecovery(); h.assist.renderPolicyNotice(); };
+  h.assist.host.configure = c => { calls.push(["config", c.medicine]); ids.push(c.recoveryPolicyId); };
+  h.assist.host.requestCatalog = () => calls.push(["catalog"]);
+  h.assist.syncPolicy();
+  h.refresh(h.assist.catalog[0]);
+  assert.ok(h.shown());
+  h.box().checked = true;
+  h.assist.policy.medicine = false;
+  h.assist.syncPolicy();
+  calls.length = 0;
+  return { ...h, calls, ids, row: () => h.assist.catalog[0], notice: () => h.assist.policyNotice.hidden ? "" : h.assist.policyNoticeText.textContent,
+    button: () => !h.assist.policyNotice.hidden && !h.assist.policyReapply.hidden,
+    idle() { for (let i = 0; i < 5; i++) { h.assist.syncPolicy(); h.assist.render(); h.assist.tick(performance.now()); } } };
+}
+const heldByPolicy = { id: earlyZone.id, title: earlyZone.title, pauseKind: "recovery_policy", detail: "恢复设置未应用" };
+
+test("each round of settings has its own number, and a new connection starts a new series", t => {
+  const h = policyChange(t);
+  assert.match(h.ids[0], /^[0-9a-f]{32}\.1$/);
+  assert.equal(h.ids[1], h.ids[0].replace(/1$/, "2"));
+  h.assist.host.connection = () => h; // another link
+  h.assist.policy.healHP = 77;
+  h.assist.syncPolicy();
+  assert.match(h.ids[2], /^[0-9a-f]{32}\.1$/);
+  assert.notEqual(h.ids[2], h.ids[0]);
+  h.assist.character("");
+  assert.deepEqual([h.assist.policyId, h.assist.policyState], ["", ""]);
+});
+
+test("the login catalog precedes the first settings, so the offer is fetched once they apply", t => {
+  const h = earlyRecoveryHarness(t), calls = [];
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } } });
+  h.assist.host.requestCatalog = () => calls.push("catalog");
+  h.assist.syncPolicy();
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: undefined }]);
+  assert.deepEqual(calls, []);
+  h.applied();
+  assert.deepEqual(calls, ["catalog"]);
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
+  for (let i = 0; i < 3; i++) h.assist.syncPolicy();
+  assert.ok(h.shown());
+  assert.equal(calls.length, 1);
+});
+
+test("only the answer to the latest settings confirms them", t => {
+  const h = policyChange(t);
+  h.applied(true, h.ids[0]); // late
+  h.assist.reportPolicy({ applied: true });
+  assert.equal(h.assist.policyState, "pending");
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]); // a catalog confirms nothing
+  assert.ok(!h.shown());
+  h.applied();
+  assert.ok(!h.shown()); // that offer came before these settings applied
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-3" }]);
+  assert.ok(h.shown() && !h.box().checked);
+  assert.equal(h.notice(), "");
+});
+
+// The panel holds training until the settings are confirmed. forced drops that
+// check on one panel only, to see what the command itself still carries and
+// how a refusal from the server is shown.
+const forced = h => { h.assist.blockedByPolicy = () => false; return h; };
+
+test("forced past the panel, a start before any answer names the settings it relies on and carries no early consent", t => {
+  const h = forced(policyChange(t));
+  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
+  h.box().checked = true;
+  h.assist.startNative(h.row());
+  assert.deepEqual([h.sent.length, h.sent[0].recoveryPolicyId, h.sent[0].earlyFieldRecovery], [1, h.ids[1], undefined]);
+  h.assist.reportTask({ ...heldByPolicy, state: "stopped" });
+  assert.equal(h.assist.serverTask, null);
+  assert.match(h.notice(), /没有在服务器生效，请求未执行.*重新应用设置/);
+});
+
+test("settings the server did not apply are named, not resent, and block both kinds of start", t => {
+  const h = policyChange(t);
+  h.applied(false);
+  assert.match(h.notice(), /没有在服务器生效/);
+  assert.ok(h.button() && !h.shown() && !h.box().checked);
+  h.idle();
+  for (const checked of [true, false]) {
+    h.box().checked = checked;
+    assert.equal(h.assist.startNative(h.row()), null);
+    assert.match(h.assist.message.textContent, /尚未执行.*重新应用设置/);
+  }
+  assert.deepEqual([h.calls, h.sent, h.prompts], [[], [], []]);
+});
+
+test("settings without any answer are named after a wait, not resent", t => {
+  const h = policyChange(t);
+  h.assist.tick(performance.now());
+  assert.equal(h.notice(), "");
+  h.assist.tick(performance.now() + 4000);
+  assert.match(h.notice(), /还没收到服务器确认/);
+  assert.ok(h.button());
+  h.idle();
+  assert.deepEqual([h.calls, h.sent], [[], []]);
+  h.applied(); // slow, but still the answer to these settings
+  assert.equal(h.notice(), "");
+});
+
+test("reapplying settings sends them once, starts nothing and needs a new tick", t => {
+  const h = policyChange(t);
+  h.applied(false);
+  h.assist.reapplyPolicy();
+  h.assist.reapplyPolicy(); // a double tap
+  h.idle();
+  assert.deepEqual(h.calls, [["config", false], ["catalog"]]);
+  assert.equal(h.ids.length, 3);
+  assert.equal(new Set(h.ids).size, 3); // the same settings still get a new number
+  assert.match(h.notice(), /正在等待服务器确认/);
+  h.applied();
+  assert.match(h.notice(), /已生效，没有自动执行任务.*重新勾选/);
+  assert.ok(!h.button() && !h.shown());
+  h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-3" });
+  assert.ok(h.shown() && !h.box().checked);
+  assert.equal(h.sent.length, 0);
+  h.box().checked = true;
+  h.assist.startNative(h.row());
+  assert.deepEqual([h.sent.length, h.sent[0].earlyFieldRecoveryId, h.sent[0].recoveryPolicyId], [1, "offer-3", h.ids[2]]);
+  assert.equal(h.notice(), "");
+});
+
+test("a reapplied setting can be refused again without a loop", t => {
+  const h = policyChange(t);
+  h.applied(false);
+  h.assist.reapplyPolicy();
+  h.applied(false);
+  h.idle();
+  assert.equal(h.ids.length, 3);
+  assert.equal(h.assist.startNative(h.row()), null);
+  h.assist.reapplyPolicy();
+  assert.equal(h.ids.length, 4);
+  assert.equal(h.sent.length, 0);
+});
+
+test("a task held over unapplied settings continues only after reapplying and pressing continue", t => {
+  const h = policyChange(t);
+  h.applied();
+  h.assist.startNative(h.row());
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "running", detail: "" });
+  h.sent.length = 0;
+  h.assist.policy.spirits = false;
+  h.assist.syncPolicy(); // lost on the way
+  h.assist.reportTask({ ...heldByPolicy, state: "paused" });
+  assert.match(h.notice(), /任务已暂停/);
+  h.assist.toggleTaskPause();
+  assert.equal(h.sent.length, 0);
+  h.assist.reapplyPolicy();
+  h.applied();
+  h.assist.reportTask({ ...heldByPolicy, state: "paused" }); // the same hold, reported again
+  assert.match(h.notice(), /已生效.*再点「继续」/);
+  h.idle();
+  assert.equal(h.sent.length, 0);
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent, [{ action: "resume", recoveryPolicyId: h.ids.at(-1) }]);
+});
+
+test("a checkpoint the server did not continue is offered again, with no task left showing", t => {
+  for (const confirmed of [true, false])
+  for (const refusal of [{ pauseKind: "recovery_policy", detail: "设置未生效" }, { title: earlyZone.title, step: 2, detail: "请先恢复原骑宠" }]) {
+    const h = policyChange(t);
+    if (confirmed) h.applied(); else forced(h);
+    h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+    assert.ok(h.assist.resumeCheckpoint(0));
+    assert.equal(h.assist.serverTask.state, "running");
+    h.assist.reportTask({ id: earlyZone.id, state: "checkpoint", ...refusal });
+    assert.equal(h.assist.serverTask, null);
+    assert.deepEqual([h.assist.checkpointOffer.title, h.assist.checkpointOffer.step, h.assist.checkpointOffer.detail], [earlyZone.title, 2, refusal.detail]);
+  }
+});
+
+test("a checkpoint notice leaves a task that is really running alone", t => {
+  const h = policyChange(t);
+  h.applied();
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+  assert.ok(h.assist.resumeCheckpoint(0));
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "running", detail: "练级中" });
+  h.assist.reportTask({ id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 });
+  assert.equal(h.assist.serverTask.detail, "练级中");
+});
+
+test("a fill and a checkpoint name the settings too, and wait while those are refused", t => {
+  const h = policyChange(t), offer = { id: earlyZone.id, title: earlyZone.title, state: "checkpoint", step: 2 };
+  const gap = { ...heldByPolicy, pauseKind: "", state: "paused", detail: "缺药", gaps: [{ kind: "item", text: "药", buyable: true }], fillItems: [1], fillGold: 10, fillOrder: ["药"] };
+  h.assist.reportTask({ ...offer, pauseKind: "recovery_policy" });
+  assert.equal(h.assist.checkpointOffer.id, earlyZone.id);
+  assert.equal(h.assist.resumeCheckpoint(0), null);
+  h.assist.reportTask(gap);
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.deepEqual([h.sent, h.prompts], [[], []]);
+  h.assist.reapplyPolicy();
+  h.applied();
+  assert.ok(h.assist.fillPausedTask());
+  h.assist.serverTask = null;
+  assert.ok(h.assist.resumeCheckpoint(0));
+  assert.deepEqual(h.sent.map(c => [c.action, c.recoveryPolicyId]), [["fill", h.ids.at(-1)], ["resume_checkpoint", h.ids.at(-1)]]);
+});
+
+// The server checks the settings number for its training campaign only. These
+// pairs send the same four controls for a quest and for training, and never
+// look at the tick box or at the row selected in the catalog.
+const herbTask = { id: "quest:haro-herb", title: "塔姆塔姆的草药" };
+const herbGap = { gaps: [{ kind: "item", text: "药", buyable: true }], fillItems: [1], fillGold: 10, fillOrder: ["药"] };
+const plainZone = { ...earlyZone, earlyFieldRecoveryId: undefined }; // training without an offer
+const policyControls = {
+  start: (a, task) => a.startNative({ ...task, native: true }),
+  "start with a fill": (a, task) => a.startNative({ ...task, native: true, ...herbGap }, true),
+  "fill a pause": (a, task) => { a.reportTask({ ...task, ...herbGap, state: "paused", detail: "缺药" }); return a.fillPausedTask(); },
+  resume: (a, task) => { a.reportTask({ ...task, state: "paused", pauseKind: "user", detail: "已暂停" }); a.toggleTaskPause(); },
+  "resume a checkpoint": (a, task) => { a.reportTask({ ...task, state: "checkpoint", step: 7 }); return a.resumeCheckpoint(0); },
+};
+
+for (const [name, control] of Object.entries(policyControls)) {
+  test(`refused settings hold training but not a quest: ${name}`, t => {
+    // The other kind of script stays selected in the catalog each time.
+    for (const [task, selected, sent] of [[herbTask, plainZone, 1], [plainZone, { ...herbTask, native: true }, 0], [earlyZone, earlyZone, 0]]) {
+      const h = policyChange(t);
+      h.applied(false);
+      h.refresh(selected);
+      h.calls.length = 0;
+      control(h.assist, task);
+      assert.equal(h.sent.length, sent, task.id);
+      h.idle();
+      assert.equal(h.sent.length, sent, "nothing is sent later on its own");
+      assert.ok(!h.calls.some(([kind]) => kind === "config"));
+      if (sent) assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery") && h.sent[0].recoveryPolicyId === h.ids.at(-1));
+      else assert.match(h.assist.message.textContent, /尚未执行.*重新应用设置/);
+      if (sent) assert.equal(h.assist.policyState, "refused"); // a quest does not vouch for the settings
+    }
+    for (const task of [herbTask, plainZone]) { // the same controls once the settings apply
+      const h = policyChange(t);
+      h.applied();
+      control(h.assist, task);
+      assert.equal(h.sent.length, 1, task.id);
+    }
+  });
+}
+
+// Every way the latest settings can be short of confirmed on this connection.
+const unconfirmed = {
+  "no answer yet": () => {},
+  "no answer for a while": h => h.assist.tick(performance.now() + 4000),
+  "an answer to older settings": h => h.applied(true, h.ids[0]),
+  "an answer with no number": h => h.assist.reportPolicy({ applied: true }),
+  "an answer from another series": h => h.applied(true, "f".repeat(32) + ".2"),
+  "a newer catalog": h => h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-9" }]),
+  "a refusal": h => h.applied(false),
+  "a confirmation on another connection": h => { h.applied(); h.assist.host.connection = () => h; },
+  "nothing sent yet": h => { h.assist.policyId = h.assist.policyState = ""; },
+};
+const supplyRun = { id: "native-supply", title: "补给" }; // bought for training, held by the server
+// What a held control must leave as it was.
+const untouched = a => [a.checkpointOffer, a.serverTask, a.fillPending, a.resumedOffer, a.earlySpent];
+
+for (const [state, reach] of Object.entries(unconfirmed)) {
+  for (const [name, control] of Object.entries(policyControls)) {
+    test(`training waits for its settings, a quest does not: ${state}, ${name}`, t => {
+      for (const [task, sent] of [[plainZone, 0], [earlyZone, 0], [herbTask, 1]]) {
+        const h = policyChange(t);
+        let moves = 0, before;
+        h.assist.host.takeMovement = () => moves++;
+        reach(h);
+        h.calls.length = 0;
+        const report = h.assist.reportTask;
+        h.assist.reportTask = m => { report.call(h.assist, m); before = untouched(h.assist); };
+        before = untouched(h.assist);
+        control(h.assist, task);
+        assert.equal(h.sent.length, sent, task.id);
+        if (sent) continue;
+        untouched(h.assist).forEach((v, i) => assert.equal(v, before[i]));
+        assert.deepEqual([moves, h.prompts.length], [0, 0]);
+        assert.notEqual(h.assist.serverTask?.state, "running");
+        assert.match(h.assist.message.textContent, /^尚未执行/);
+        h.idle();
+        assert.ok(!h.calls.some(([kind]) => kind === "config"));
+        assert.equal(h.sent.length, 0);
+      }
+    });
+  }
+}
+
+for (const [name, control] of Object.entries(policyControls)) {
+  test(`a held control is not sent by the confirmation, only by pressing again: ${name}`, t => {
+    for (const refused of [false, true]) {
+      const h = policyChange(t);
+      if (refused) h.applied(false);
+      control(h.assist, plainZone);
+      if (refused) h.assist.reapplyPolicy();
+      h.idle();
+      control(h.assist, plainZone);
+      assert.match(h.assist.message.textContent, /正在等待服务器确认/);
+      h.applied();
+      h.idle();
+      assert.equal(h.sent.length, 0);
+      assert.match(h.assist.message.textContent, /已生效.*尚未执行.*再点一次/);
+      control(h.assist, plainZone);
+      assert.equal(h.sent.length, 1);
+      assert.equal(h.sent[0].recoveryPolicyId, h.ids.at(-1));
+      assert.ok(!Object.hasOwn(h.sent[0], "earlyFieldRecovery"));
+      assert.equal(h.assist.message.textContent, "");
+      assert.equal(h.assist.resumeError || "", "");
+    }
+  });
+}
+
+test("a supply run the server held for its settings waits for the confirmation too", t => {
+  const held = { ...supplyRun, ...herbGap, pauseKind: "recovery_policy", detail: "设置未生效" };
+  const controls = {
+    resume: h => { h.assist.reportTask({ ...held, state: "paused" }); return () => h.assist.toggleTaskPause(); },
+    fill: h => { h.assist.reportTask({ ...held, state: "paused" }); return () => h.assist.fillPausedTask(); },
+    resume_checkpoint: h => { h.assist.reportTask({ ...held, state: "checkpoint", step: 3 }); return () => h.assist.resumeCheckpoint(0); },
+  };
+  for (const [action, hold] of Object.entries(controls)) {
+    for (const wait of [0, 4000]) {
+      const h = policyChange(t), press = hold(h), offer = h.assist.checkpointOffer;
+      press(); // refused
+      h.assist.reapplyPolicy();
+      h.assist.tick(performance.now() + wait);
+      press(); // no answer yet, or none for a while
+      h.applied(true, h.ids[0]);
+      press();
+      assert.deepEqual([h.sent, h.assist.checkpointOffer], [[], offer], action);
+      h.applied();
+      h.idle();
+      assert.equal(h.sent.length, 0, action);
+      press();
+      assert.deepEqual(h.sent.map(c => c.action), [action]);
+    }
+  }
+});
+
+test("pausing, stopping and dropping a checkpoint never wait for the settings", t => {
+  for (const reach of Object.values(unconfirmed)) {
+    const h = policyChange(t);
+    reach(h);
+    h.assist.reportTask({ ...plainZone, state: "checkpoint", step: 7 });
+    h.assist.discardCheckpoint();
+    h.assist.reportTask({ ...plainZone, state: "running", detail: "练级中" });
+    h.assist.toggleTaskPause();
+    assert.deepEqual(h.sent.map(c => c.action), ["discard_checkpoint", "pause"]);
+  }
+});
+
+test("the checkpoint bar says why continuing was held, and follows the answer", t => {
+  const h = policyChange(t);
+  h.assist.reportTask({ ...plainZone, state: "checkpoint", step: 7 });
+  assert.equal(h.assist.resumeCheckpoint(0), null);
+  assert.match(h.assist.resumeError, /正在等待服务器确认/);
+  h.assist.tick(performance.now() + 4000);
+  assert.match(h.assist.resumeError, /重新应用设置/);
+  h.applied();
+  assert.match(h.assist.resumeError, /已生效.*再点一次/);
+  assert.equal(h.sent.length, 0);
+});
+
+test("every training campaign is held, whichever name it runs under", t => {
+  for (const id of ["fishing-training-140", "fishing-training-pets-140", "fishing-training-trio-140",
+    "fishing-training-zone-478", "fishing-training-pets-zone-478", "fishing-training-trio-zone-478"]) {
+    for (const name of ["fill a pause", "resume", "resume a checkpoint"]) {
+      const h = policyChange(t);
+      h.applied(false);
+      policyControls[name](h.assist, { id, title: "练级" });
+      assert.equal(h.sent.length, 0, id + name);
+    }
+  }
+  // A supply run bought for training has its own id. The server's pause says it is held.
+  const h = policyChange(t), supply = { id: "native-supply", title: "补给", state: "paused", ...herbGap };
+  h.assist.reportTask({ ...supply, pauseKind: "recovery_policy", detail: "设置未生效" });
+  h.assist.toggleTaskPause();
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.equal(h.sent.length, 0);
+  h.assist.reapplyPolicy();
+  h.applied();
+  h.idle();
+  assert.equal(h.sent.length, 0);
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent.map(c => c.action), ["resume"]);
+});
+
+test("a quest keeps its own confirmations while the settings are refused", t => {
+  const herb = { ...herbTask, native: true, ticket: "塔姆塔姆村单人羽毛", goldBudget: 2000, materialIDs: [2425], materials: ["草药"] };
+  const h = policyChange(t);
+  h.applied(false);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  assert.equal(h.assist.startNative(herb), null);
+  assert.equal(h.assist.startNative({ ...herb, ...herbGap }, true), null);
+  h.assist.reportTask({ ...herbTask, ...herbGap, state: "paused", detail: "缺药" });
+  assert.equal(h.assist.fillPausedTask(), null);
+  assert.equal(prompts.length, 3);
+  assert.equal(h.sent.length, 0);
+  assert.throws(() => h.assist.startNative({ ...herb, reason: "等级不够" }), /等级不够/);
+  h.assist.serverTask = null;
+  accept = true;
+  h.assist.startNative(herb);
+  assert.ok(prompts.length > 4);
+  assert.deepEqual([h.sent.length, h.sent[0].confirmTicket, h.sent[0].confirmItems, h.sent[0].goldLimit], [1, true, [2425], 2000]);
+  // Continuing asks about the ticket again. Declining it does not use one.
+  h.assist.reportTask({ ...herbTask, state: "paused", pauseKind: "user", detail: "已暂停", ticket: "单人羽毛", routeHash: "r" });
+  accept = false;
+  h.assist.toggleTaskPause();
+  assert.deepEqual(h.sent[1], { action: "resume", recoveryPolicyId: h.ids.at(-1) });
+});
+
+// The panel is open on a training row that came without an offer, because the
+// settings did not allow one when the catalog was sent.
+function earlyRecoveryWithoutOffer(t, blocked, row = { ...earlyZone, earlyFieldRecoveryId: undefined }) {
+  const h = earlyRecoveryHarness(t, row), calls = [];
+  Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } } });
+  h.assist.host.configure = c => calls.push(["config", c]);
+  h.assist.host.requestCatalog = seq => calls.push(["catalog", seq]);
+  Object.assign(h.assist.policy, blocked);
+  h.assist.syncPolicy();
+  h.refresh({ ...row });
+  h.assist.syncPolicy();
+  assert.ok(!h.shown());
+  calls.length = 0;
+  return { ...h, calls, kinds: () => calls.map(c => c[0]) };
+}
+
+const earlyRecoveryEnabled = [
+  ["field recovery turned on", { recovery: false }, { recovery: true }],
+  ["pause line cleared", { pauseEncounterHP: 65 }, { pauseEncounterHP: 0 }],
+  ["medicine allowed", { medicine: false, spirits: false }, { medicine: true }],
+  ["spirits allowed", { medicine: false, spirits: false }, { spirits: true }],
+  ["recovery line raised", { healHP: 0, petHP: 0 }, { healHP: 60 }],
+];
+for (const [name, before, after] of earlyRecoveryEnabled) {
+  test(`an open training row without an offer asks for one once: ${name}`, t => {
+    const h = earlyRecoveryWithoutOffer(t, before);
+    Object.assign(h.assist.policy, after);
+    h.assist.syncPolicy();
+    assert.deepEqual(h.kinds(), ["config", "catalog"]);
+    assert.equal(h.calls[1][1], undefined);
+    assert.ok(!h.shown());
+    h.assist.syncPolicy();
+    h.assist.describeCatalog();
+    assert.equal(h.calls.length, 2);
+    h.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+    h.assist.syncPolicy();
+    assert.ok(h.shown());
+    assert.ok(!h.box().checked && !h.noted());
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.sent.length, 0);
+    h.box().checked = true;
+    h.assist.startNative(h.assist.catalog[0]);
+    assert.deepEqual(h.sent.map(c => [c.action, c.earlyFieldRecovery, c.earlyFieldRecoveryId]), [["start", true, "offer-2"]]);
+  });
+}
+
+test("a server that makes no offers is asked once and training still starts on the default terms", t => {
+  for (const [name, before, after] of earlyRecoveryEnabled) {
+    const h = earlyRecoveryWithoutOffer(t, before);
+    Object.assign(h.assist.policy, after);
+    h.assist.syncPolicy();
+    for (let i = 0; i < 3; i++) {
+      h.refresh({ ...earlyZone, earlyFieldRecoveryId: undefined });
+      h.assist.syncPolicy();
+      h.assist.describeCatalog();
+    }
+    assert.deepEqual(h.kinds(), ["config", "catalog"], name);
+    assert.ok(!h.shown());
+    assert.equal(h.sent.length, 0);
+    h.assist.startNative(h.assist.catalog[0]);
+    assert.equal(h.sent[0].action, "start");
+    assert.ok(!/early/i.test(Object.keys(h.sent[0])));
+  }
+});
+
+test("settings changed on another script still fetch an offer once training is selected", t => {
+  const quest = { id: "quest:haro-herb", title: "草药", native: true };
+  for (const offered of [undefined, "offer-1"]) {
+    const h = earlyRecoveryWithoutOffer(t, { recovery: false });
+    const training = { ...earlyZone, earlyFieldRecoveryId: offered };
+    h.refresh(quest, training);
+    const select = id => { h.assist.catalogID = h.assist.catalogSelect.value = id; h.assist.describeCatalog(); };
+    select(quest.id);
+    h.assist.policy.recovery = true;
+    h.assist.syncPolicy();
+    assert.deepEqual(h.kinds(), ["config"]); // nothing to offer on this row
+    select(training.id);
+    assert.deepEqual(h.kinds(), ["config", "catalog"]);
+    assert.ok(!h.shown());
+    select(quest.id);
+    select(training.id);
+    assert.equal(h.calls.length, 2);
+    h.refresh(quest, { ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+    assert.ok(h.shown() && !h.box().checked);
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.sent.length, 0);
+  }
+});
+
+test("early recovery asks for nothing when it cannot be offered", t => {
+  const on = { recovery: true }, off = { recovery: false };
+  const change = (h, policy) => { Object.assign(h.assist.policy, policy); h.assist.syncPolicy(); return h.kinds(); };
+  const blocked = { ...earlyZone, earlyFieldRecoveryId: undefined, reason: "请先单人" };
+  assert.deepEqual(change(earlyRecoveryWithoutOffer(t, off, blocked), on), ["config"]);
+  const hidden = earlyRecoveryWithoutOffer(t, off);
+  hidden.assist.panel.hidden = true; // opening the panel fetches the catalog
+  assert.deepEqual(change(hidden, on), ["config"]);
+  const running = earlyRecoveryWithoutOffer(t, off);
+  running.assist.serverTask = { id: earlyZone.id, state: "running" };
+  assert.deepEqual(change(running, on), ["config"]);
+  running.applied(); // the answer arrives while the task still runs
+  // The catalog sent when the task ends already follows the new settings.
+  running.assist.serverTask = null;
+  running.refresh({ ...earlyZone, earlyFieldRecoveryId: "offer-2" });
+  assert.ok(running.shown());
+  assert.deepEqual(change(running, {}), ["config"]);
+  assert.deepEqual(change(earlyRecoveryWithoutOffer(t, off), { petSwap: true }), ["config"]);
+  // A second change makes the catalog already on its way out of date too.
+  const twice = earlyRecoveryWithoutOffer(t, off);
+  change(twice, on);
+  assert.deepEqual(change(twice, { keepMP: 5 }), ["config", "catalog", "config", "catalog"]);
+});
+
+test("starting one training script uses up the offers beside it", t => {
+  const h = earlyRecoveryHarness(t);
+  const other = { ...earlyZone, id: "fishing-training-zone-880", earlyFieldRecoveryId: "offer-b" };
+  h.refresh(earlyZone, other);
+  h.assist.startNative(earlyZone);
+  h.assist.serverTask = null;
+  h.assist.catalogID = h.assist.catalogSelect.value = other.id;
+  h.assist.describeCatalog();
+  assert.ok(!h.shown());
+});
+
+test("training without a usable offer still starts on the default terms", t => {
+  for (const change of [{ earlyFieldRecoveryId: undefined }, { earlyFieldRecoveryId: "" }, { earlyFieldRecoveryId: 7 }]) {
+    const row = { ...earlyZone, ...change };
+    const h = earlyRecoveryHarness(t, row);
+    assert.ok(!h.shown(), JSON.stringify(change));
+    h.box().checked = true;
+    h.assist.startNative(row);
+    assert.equal(h.sent[0].action, "start");
+    assert.ok(!/early/i.test(Object.keys(h.sent[0])));
+  }
+  // A blocked row or a fill order cannot carry the choice.
+  const blocked = earlyRecoveryHarness(t, { ...earlyZone, reason: "请先单人" });
+  assert.ok(!blocked.shown());
+  const row = { ...earlyZone, fillItems: [{ id: 1, count: 1 }], fillGold: 10 };
+  const fill = earlyRecoveryHarness(t, row);
+  assert.ok(!fill.shown());
+  fill.box().checked = true;
+  fill.assist.startNative(row, true);
+  assert.equal(fill.sent[0].action, "fill");
+  assert.ok(!/early/i.test(Object.keys(fill.sent[0])));
+});
+
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
   const actor = { slot: 0, name: "队长", hp: 45 };
   const enemy = { slot: 10, name: "野怪", hp: 65 };
@@ -2635,6 +3438,85 @@ test("occupied tile wait can be held manually or resumed after timeout", () => {
   assert.deepEqual(commands, [{ action: "pause" }, { action: "resume" }, { action: "resume" }]);
 });
 
+test("a press that a report overtakes neither continues nor pauses the task", t => {
+  const resume = "满足条件后自动继续：30 秒内目标格 (13,0) 腾空";
+  const running = { state: "running" }, user = { state: "paused", pauseKind: "user" };
+  for (const pauseKind of ["path_unreachable", "occupied_tile"]) {
+    const waiting = { state: "paused", pauseKind, resume }, over = { state: "paused", pauseKind };
+    for (const [name, from, to, during, after] of [
+      ["the wait runs out", waiting, over, [], "resume"],
+      ["the hold is confirmed", waiting, user, [], "resume"],
+      ["the way clears", waiting, running, ["pause"], "pause"],
+      ["the wait begins", running, waiting, ["pause"], "pause"],
+      ["the task pauses", running, user, [], "resume"],
+      ["the task goes on", user, running, [], "pause"],
+      ["blocked again", over, waiting, [], "pause"],
+      ["nothing changes", over, over, ["resume"], "resume"],
+    ]) {
+      const { assist } = journeyPanel(t);
+      assist.togglePanel(true);
+      assist.selectPage("script");
+      let sent = [];
+      assist.host.controlTask = command => sent.push(command.action);
+      const report = state => assist.reportTask({ title: "路测", detail: name, ...state });
+      const buttons = { script: stwFindNode(assist.routeFields, "暂停"), panel: assist.panelPause, bar: assist.pauseButton };
+      const presses = {
+        finger: [b => b.onpointerdown(), b => b.onclick({ detail: 1 })],
+        Space: [b => b.onkeydown({ key: " ", repeat: false }), b => { b.onkeyup({ key: " " }); b.onclick({ detail: 0 }); }],
+      };
+      for (const [where, button] of Object.entries(buttons)) for (const [how, [down, up]] of Object.entries(presses)) {
+        const id = `${pauseKind} ${name}, ${where} ${how}`;
+        sent = [];
+        report(from);
+        down(button);
+        report(to);
+        up(button);
+        assert.deepEqual(sent, during, id);
+        // A press on the label now shown is the player's own choice, sent once.
+        sent = [];
+        down(button);
+        up(button);
+        assert.deepEqual(sent, [after], `${id}, pressed again`);
+      }
+    }
+  }
+});
+
+test("waits for other players offer one hold, every other pause still continues", () => {
+  const resume = "满足条件后自动继续：30 秒内通往 (13,0) 的路让开";
+  for (const [name, pauseKind, extra, label, action] of [
+    ["目标格有人", "occupied_tile", { resume }, "保持暂停", "pause"],
+    ["普通堵路", "path_unreachable", { resume, helpId: "301" }, "保持暂停", "pause"],
+    ["学习路线堵路", "path_unreachable", { resume: "满足条件后自动继续：30 秒内目标格 (2,0) 腾空", helpId: "302" }, "保持暂停", "pause"],
+    ["堵路超时", "path_unreachable", { helpId: "303" }, "继续", "resume"],
+    ["普通不可达", "path_unreachable", {}, "继续", "resume"],
+    ["目标格超时", "occupied_tile", {}, "继续", "resume"],
+    ["手动暂停", "user", {}, "继续", "resume"],
+    ["等回血", "player_hp", { resume: "满足条件后自动继续：人物体力 ≥ 70%" }, "继续", "resume"],
+  ]) {
+    const { assist } = harness();
+    for (const key of "hud resumeBox resumeButton discardButton resumeText summary pauseButton stopButton panelStatus contractResult panelPause panelStop startButton fillButton clearPoint hp catalogPicker trainingReport trainingText scriptProgress".split(" ")) assist[key] = {};
+    assist.renderRoutePoints = () => {};
+    const sent = [];
+    const helped = [];
+    assist.host.controlTask = command => sent.push(command);
+    assist.scriptHelp = { show: id => helped.push(id) };
+    assist.reportTask({ title: "路测", state: "paused", pauseKind, detail: name, ...extra });
+    assert.equal(assist.pauseButton.textContent, label, name);
+    assert.equal(assist.panelPause.textContent, label, name);
+    assert.equal(helped.at(-1), extra.helpId, name);
+    assist.toggleTaskPause();
+    assert.deepEqual(sent, [{ action }], name);
+    if (action !== "pause") continue;
+    // The server's receipt turns the wait into an ordinary manual pause.
+    assist.reportTask({ title: "路测", state: "paused", pauseKind: "user", detail: "已暂停" });
+    assert.equal(assist.pauseButton.textContent, "继续", name);
+    assert.equal(helped.at(-1), undefined, name);
+    assist.toggleTaskPause();
+    assert.deepEqual(sent, [{ action }, { action: "resume" }], name);
+  }
+});
+
 test("travel and material folders offer independent routes and preserve the original subfolder", () => {
   for (const [category, folder, title, hint] of [
     ["交通", "尼斯大陆交通 › 吉鲁岛交通", "福村到达那", /太阳神/],
@@ -5059,6 +5941,291 @@ function journeyPanel(t, defaultView, waitForPlayer = false) {
   return { assist, requests, commands, prompts };
 }
 
+// #2731: a start or a continue shows that it waits until the server reports a
+// task. The clock is ours, and sent and configs record every message.
+const noReply = "未收到回执，请重登核对";
+function replyWait(t) {
+  const { assist: a, commands: sent } = journeyPanel(t);
+  let clock = 1000;
+  t.mock.method(performance, "now", () => clock);
+  const quest = { id: "quest:haro-herb", title: "塔姆塔姆的草药" }, configs = [];
+  Object.assign(a.host, { state: () => ({ field: { floor: 5 } }), configure: c => configs.push(c) });
+  Object.assign(a, { entered: true, requested: true, key: "sa.assist.甲" });
+  a.syncPolicy();
+  a.reportPolicy({ recoveryPolicyId: a.policyId, applied: true });
+  const offer = () => a.reportTask({ ...quest, state: "checkpoint", step: 7, detail: "停在第 7 步" });
+  const look = () => [a.execution.textContent, a.summary.textContent];
+  return { a, sent, configs, quest, offer, look,
+    pass: ms => { clock += ms; },
+    refresh: () => { a.tick(clock); return look(); },
+    waiting: () => assert.ok(/^等待启动回执/.test(look()[0]) && look()[1].startsWith("等待回执 · " + quest.title), look().join("\n")),
+    late: () => assert.ok(look()[0].startsWith(noReply) && look()[1].startsWith(`${noReply} · ${quest.title}`), look().join("\n")),
+    quiet: () => assert.doesNotMatch(look().join("\n"), /回执/) };
+}
+const asking = {
+  start: h => h.a.startNative({ ...h.quest, native: true }),
+  fill: h => h.a.startNative({ ...h.quest, native: true, fillItems: [{ id: 1, count: 1 }], fillGold: 10 }, { items: [{ id: 1, count: 1 }], gold: 10, order: [] }),
+  resume_checkpoint: h => { h.offer(); h.a.resumeButton.onclick(); },
+};
+
+for (const [action, ask] of Object.entries(asking)) {
+  test(`2731: ${action} waits for a report, then says at 8 seconds that none came`, t => {
+    const h = replyWait(t);
+    ask(h);
+    const task = h.a.serverTask;
+    h.waiting();
+    h.pass(7999); h.refresh(); h.waiting();
+    h.pass(1); h.refresh(); h.late();
+    h.pass(52000); h.refresh(); h.late();
+    if (action === "resume_checkpoint") {
+      assert.ok(h.look().every(text => text.includes("第 7 步")));
+      assert.equal(h.a.resumeCheckpoint(0), null);
+    }
+    assert.deepEqual(h.sent.map(c => c.action), [action]);
+    assert.equal(h.a.serverTask, task); // not replaced, failed or unlocked
+    assert.equal(task.requested, action === "resume_checkpoint" ? undefined : true);
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+    assert.match(h.look()[0], /^执行中/);
+    h.pass(60000); h.refresh(); h.quiet();
+    assert.equal(h.sent.length, 1);
+  });
+
+  test(`2731: ${action} with no refresh until after 8 seconds shows the notice only if still waiting`, t => {
+    let h = replyWait(t);
+    ask(h);
+    h.pass(20000);
+    h.waiting(); // nothing has redrawn yet
+    h.a.render(); h.late(); // any redraw will do, not only the timed one
+    h = replyWait(t);
+    ask(h);
+    h.pass(20000); h.refresh(); h.late();
+    h = replyWait(t);
+    const seen = [], show = h.a.render;
+    ask(h);
+    h.pass(20000);
+    h.a.render = function() { show.call(this); seen.push(...h.look()); };
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" }); // arrived before the first refresh
+    h.refresh();
+    assert.ok(seen.length);
+    assert.doesNotMatch(seen.join("\n"), /回执/);
+  });
+
+  test(`2731: ${action} counts each request from its own click and leaves nothing behind`, t => {
+    const h = replyWait(t);
+    ask(h);
+    h.pass(9000); h.refresh();
+    h.a.reportTask({ ...h.quest, state: "stopped", detail: "请先准备羽毛" });
+    assert.equal(h.a.serverTask, null);
+    h.refresh(); h.quiet();
+    ask(h);
+    h.waiting();
+    h.pass(7999); h.refresh(); h.waiting();
+    h.a.leaveWorld();
+    assert.equal(h.a.serverTask, null);
+    h.pass(1); h.a.render(); h.quiet();
+    assert.deepEqual(h.sent.map(c => c.action), [action, action]);
+  });
+}
+
+test("2731: a refusal after the notice puts the saved step back, but never over a real task", t => {
+  let h = replyWait(t);
+  asking.resume_checkpoint(h);
+  h.pass(9000); h.refresh();
+  h.a.reportTask({ id: h.quest.id, state: "checkpoint", detail: "未继续" });
+  assert.equal(h.a.serverTask, null);
+  assert.deepEqual([h.a.checkpointOffer.step, h.a.checkpointOffer.title], [7, h.quest.title]);
+  h.refresh(); h.quiet();
+  assert.equal(h.sent.length, 1);
+
+  h = replyWait(t);
+  asking.resume_checkpoint(h);
+  h.pass(9000); h.refresh();
+  h.a.reportTask({ id: "quest:other", title: "别的任务", state: "paused", pauseKind: "user", detail: "已暂停" });
+  h.a.reportTask({ id: h.quest.id, state: "checkpoint", detail: "未继续" });
+  assert.equal(h.a.serverTask.id, "quest:other");
+  assert.match(h.look()[0], /^暂停/);
+  h.pass(9000); h.refresh(); h.quiet();
+});
+
+// The open panel hides the bar, so the panel itself has to carry the wait.
+for (const [action, ask] of Object.entries(asking)) {
+  test(`2731: an open panel shows the wait for ${action} once, on whichever page is up`, t => {
+    const h = replyWait(t), a = h.a, line = text => stwFindNode(a.routeFields, "当前指令：" + text);
+    a.togglePanel(true);
+    a.selectPage("script");
+    ask(h);
+    const step = a.serverTask.detail;
+    const shown = (script, wait) => {
+      assert.ok(line(`${wait} · ${step}`), `${wait} · ${step}`);
+      assert.equal(a.panelStatus.hidden, script); // a second copy would move the script page's buttons
+      assert.equal(a.panelStatus.textContent, a.summary.textContent);
+    };
+    shown(true, "等待启动回执");
+    a.selectPage("map"); shown(false, "等待启动回执");
+    h.pass(8000); h.refresh(); shown(false, noReply);
+    assert.ok(a.panelStatus.textContent.startsWith(noReply));
+    a.selectPage("script"); shown(true, noReply);
+    a.selectPage("general");
+    a.singleColumn = { matches: true }; a.syncPaneTabs(); a.render(); shown(false, noReply); // one column: only 主控 is up
+    a.selectPage("script"); shown(true, noReply);
+    a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+    assert.ok(line("采药中"));
+    h.quiet();
+    assert.equal(h.sent.length, 1);
+  });
+}
+
+test("2731: turning the phone while waiting moves the notice to the page still in view", t => {
+  const h = replyWait(t), a = h.a, stage = { dataset: {} };
+  a.togglePanel(true);
+  a.selectPage("script");
+  asking.resume_checkpoint(h);
+  a.selectPage("general"); // two columns: the script page stays on the left
+  assert.equal(a.panelStatus.hidden, true);
+  a.autoColumns = { matches: true };
+  a.setColumnMode(stage, true, false);
+  assert.equal(a.panelStatus.hidden, false);
+  a.autoColumns = { matches: false };
+  a.setColumnMode(stage, false, false);
+  assert.equal(a.panelStatus.hidden, true);
+  assert.equal(h.sent.length, 1);
+});
+
+// Held sideways, the bar is a column two characters wide.
+test("2731: the sideways bar is tall enough for the whole notice and spends no width on a scrollbar", () => {
+  const css = readFileSync(new URL("./assist.css", import.meta.url), "utf8");
+  const rules = [...css.matchAll(/^  \.sa-assist-bar output \{(.*max-height.*)\}$/gm)];
+  assert.equal(rules.length, 1);
+  assert.ok(Number(rules[0][1].match(/max-height: ([\d.]+)em/)[1]) >= Math.ceil(noReply.length / 2) * 1.4);
+  assert.match(rules[0][1], /scrollbar-width: none/);
+});
+
+// A report often changes how much text there is. scripts/assist-reply-hit.cjs
+// presses the real buttons; this keeps the rules it depends on.
+test("2731: text that comes and goes with a report never moves pause and stop", () => {
+  const css = readFileSync(new URL("./assist.css", import.meta.url), "utf8");
+  const rule = selector => {
+    const found = css.split("\n").map(line => line.trim()).filter(line => line.startsWith(selector + " {"));
+    assert.equal(found.length, 1, selector);
+    return found[0];
+  };
+  assert.match(rule(".sa-assist > .sa-assist-bar"), /flex-flow: column nowrap; justify-content: flex-start/);
+  assert.match(rule(".sa-assist-bar > output"), /order: 1;/);
+  assert.match(rule(".sa-assist-bar > button"), /flex: none/);
+  assert.match(rule(".sa-assist-panel > .sa-assist-actions > .sa-assist-checks"),
+    /order: 1; flex: 1 0 100%; position: sticky; bottom: 0; flex-wrap: wrap-reverse/);
+});
+
+test("2731: the buttons that come and go stand after pause and stop", t => {
+  const {assist:a}=journeyPanel(t);
+  const row=[...a.panelStop.parentNode.children], at=b=>row.indexOf(b);
+  assert.deepEqual([a.startButton,a.panelPause,a.panelStop,a.fillButton,a.sigButton].map(at),[0,1,2,3,4]);
+});
+
+// presentAssistCheckpoint ends an expired or misplaced checkpoint with these two
+// texts, from a login read that does not wait for the player's clicks.
+const dropped = ["已超过一天，需要时请从头开始", "但角色已不在原处，需要时请从头开始"];
+const dropNotice = (id, title, why) => ({ id, title, state: "stopped", detail: `上次的脚本「${title}」停在第 7 步，${why}` });
+
+for (const [action, ask] of Object.entries(asking).slice(0, 2)) {
+  test(`2731: the login read dropping an old checkpoint does not answer a new ${action}`, t => {
+    for (const why of dropped) for (const [id, title] of [["quest:old", "旧任务"], ["quest:haro-herb", "塔姆塔姆的草药"],
+      ["native-village-supply", "村庄补给"], ["fishing-training-zone-478", "渔村练级"], ["quest:untitled", ""]]) {
+      const h = replyWait(t), notice = dropNotice(id, title, why);
+      let catalogs = 0;
+      h.a.host.requestCatalog = () => { catalogs++; };
+      h.a.page = "script"; h.a.render();
+      assert.equal(h.a.startButton.hidden, false);
+      ask(h);
+      const task = h.a.serverTask, configs = h.configs.length, training = h.a.trainingID;
+      const before = catalogs;
+      const held = () => {
+        assert.equal(h.a.serverTask, task, `${id} ${why}`);
+        assert.equal(h.a.startButton.hidden, true); // still no second start
+        assert.deepEqual([h.sent.map(c => c.action), h.configs.length, catalogs, h.a.trainingID], [[action], configs, before, training]);
+      };
+      h.pass(3000); h.a.reportTask(notice); h.waiting(); held();
+      h.pass(4999); h.refresh(); h.waiting();
+      h.pass(1); h.refresh(); h.late(); // counted from the click, not from the notice
+      h.a.reportTask(notice); h.late(); held();
+      h.pass(52000); h.refresh(); h.late(); held(); // the request itself was lost
+      h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+      assert.match(h.look()[0], /^执行中/);
+      h.quiet();
+      h.a.stopButton.onclick();
+      assert.deepEqual(h.sent.map(c => c.action), [action, "stop"]);
+      h.a.reportTask({ ...h.quest, state: "stopped", detail: "已停止，已完成的任务步骤会保留" });
+      assert.equal(h.a.serverTask, null);
+    }
+  });
+
+  test(`2731: every real answer still ends the wait for ${action}`, t => {
+    for (const answer of [
+      { id: "quest:haro-herb", title: "塔姆塔姆的草药", detail: "请先到塔姆塔姆村" },
+      { id: "quest:haro-herb", detail: "没有这个脚本" },
+      { id: "quest:haro-herb", pauseKind: "confirmation", detail: "请重新确认" },
+      { id: "quest:haro-herb", pauseKind: "recovery_policy", detail: "请先重新应用设置" },
+      { id: "native-village-supply", title: "村庄补给", detail: "请结束当前交互并回到可自由活动的地图" },
+      { id: "quest:renamed", title: "另一个名字", detail: "石币不足" },
+      { detail: "没有可以继续的脚本断点" },
+      { id: "quest:haro-herb", title: "塔姆塔姆的草药", detail: "已停止，已完成的任务步骤会保留" },
+    ]) for (const wait of [0, 9000]) for (const noticed of [false, true]) {
+      const h = replyWait(t);
+      ask(h);
+      if (noticed) h.a.reportTask(dropNotice("quest:old", "旧任务", dropped[0]));
+      h.pass(wait); h.refresh();
+      h.a.reportTask({ ...answer, state: "stopped" });
+      assert.equal(h.a.serverTask, null, answer.detail);
+      h.a.page = "script"; h.a.render();
+      assert.equal(h.a.startButton.hidden, false);
+      assert.match(h.a.summary.textContent, new RegExp(answer.detail));
+      h.quiet();
+      assert.equal(h.sent.length, 1);
+    }
+  });
+}
+
+test("2731: a resupply that runs first replaces the wait, and an old checkpoint is still announced when idle", t => {
+  const h = replyWait(t), supply = { id: "native-village-supply", title: "村庄补给" };
+  h.a.reportTask(dropNotice("quest:old", "旧任务", dropped[0]));
+  assert.match(h.a.summary.textContent, /^旧任务 · 上次的脚本「旧任务」停在第 7 步，已超过一天/);
+  asking.fill(h);
+  h.a.reportTask({ ...supply, state: "running", detail: "购买中" });
+  assert.equal(h.a.serverTask.id, supply.id);
+  h.quiet();
+  h.a.reportTask({ ...supply, state: "stopped", detail: "石币不足" });
+  assert.equal(h.a.serverTask, null);
+});
+
+test("2731: the server still opens a dropped checkpoint's notice the way the panel knows it", () => {
+  const go = readFileSync(new URL("../../../internal/world/assist_checkpoint.go", import.meta.url), "utf8");
+  assert.deepEqual([...go.matchAll(/stopped\(fmt\.Sprintf\("(.*?)", cp\.Title, cp\.Step\)\)/g)].map(m => m[1]),
+    dropped.map(why => `上次的脚本「%s」停在第 %d 步，${why}`));
+});
+
+// The wait is only for display. A continued task's plan applies from the click
+// and a fresh start's from the first report, so settings go out as before.
+test("2731: waiting does not move when a bound STW plan reaches the server", t => {
+  for (const bound of ["task", "map", ""]) for (const [action, ask] of Object.entries(asking)) {
+    const h = replyWait(t);
+    Object.assign(h.a.policy, { recovery: true, healHP: 60 });
+    h.a.policy.stwPlans = [{ name: "方案", tasks: bound === "task" ? [h.quest.id] : [], maps: bound === "map" ? [{ id: h.quest.id, floor: 5 }] : [],
+      rules: { ...h.a.policy.stw }, actions: {}, field: { healHP: 75, petHP: 75, rideHP: 75, stwMP: 75, keepMP: 75 } }];
+    h.a.syncPolicy();
+    h.a.reportPolicy({ recoveryPolicyId: h.a.policyId, applied: true });
+    h.configs.length = 0;
+    const steps = [], step = () => steps.push(h.configs.splice(0).map(c => c.healHP).join());
+    h.a.stwTaskFloor = undefined; // the first task on this map
+    ask(h); step();
+    h.refresh(); step();
+    h.pass(8000); h.refresh(); step();
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" }); h.a.syncPolicy(); step();
+    h.a.reportTask({ ...h.quest, state: "stopped", detail: "停" }); h.a.syncPolicy(); step();
+    const want = !bound ? ["", "", "", "", ""] : action === "resume_checkpoint" ? ["", "75", "", "", "60"] : ["", "", "", "75", "60"];
+    assert.deepEqual(steps, want, `${bound || "unbound"} ${action}`);
+  }
+});
+
 test("Giiru rechecks the optional statue trade on submit and retires it after moving", t => {
   const { assist, requests, commands, prompts } = journeyPanel(t);
   const brothers = {id:"quest:five-brothers",native:true,title:"五兄弟之谜",category:"任务"};
@@ -6566,6 +7733,91 @@ test("STW #199 skips reached targets, breaks ties in stat order and never retrie
   assert.deepEqual(calls,[1,2]);
 });
 
+test("STW #199 honours a receipt that arrived while the page was suspended, but a missing one still stops", () => {
+  const {assist:a,state} = harness(), calls = [];
+  a.character("锁屏");
+  const st = state.status = {...state.status,vital:5,str:10,tgh:10,dex:10,points:2};
+  a.host.details = () => ({status:st,inventory:{},pets:{}});
+  a.host.spendPoint = i => { calls.push(i); return true; };
+  a.statPlan = {goals:[7,0,0,0], ranks:[1,2,3,4]};
+  a.tickStatPlan(0);
+  Object.assign(st, {vital:6,points:1});
+  a.tickStatPlan(60000); // first frame after the browser resumed
+  assert.ok(a.statPlan);
+  assert.equal(a.statPlan.pending,null);
+  a.tickStatPlan(60001);
+  assert.deepEqual(calls,[0,0]);
+  st.vital = 7; // the point count did not follow, so this is not a receipt
+  a.tickStatPlan(61001);
+  assert.equal(a.statPlan,null);
+  st.points = 0;
+  a.tickStatPlan(61002);
+  assert.deepEqual(calls,[0,0]);
+});
+
+test("STW #199 gives a receipt that lands just after the page resumes one more second, once per point", () => {
+  const {assist:a,state} = harness(), calls = [];
+  a.character("先跑一帧");
+  const st = state.status = {...state.status,vital:5,str:10,tgh:10,dex:10,points:3};
+  a.host.details = () => ({status:st,inventory:{},pets:{}});
+  a.host.spendPoint = i => { calls.push(i); return true; };
+  const goals = {goals:[9,0,0,0], ranks:[1,2,3,4]};
+  a.statPlan = {...goals};
+  a.tickStatPlan(0);
+  a.tickStatPlan(60000); // resumed frame, the receipt is still queued
+  assert.ok(a.statPlan.pending);
+  Object.assign(st, {vital:6,points:2});
+  a.tickStatPlan(60016);
+  assert.equal(a.statPlan.pending,null);
+  a.tickStatPlan(60032);
+  assert.deepEqual(calls,[0,0]);
+  a.tickStatPlan(120000); // resumed again and nothing ever arrives
+  for (let now = 120016; now < 121000; now += 16) a.tickStatPlan(now);
+  assert.ok(a.statPlan.pending);
+  a.tickStatPlan(121000);
+  assert.equal(a.statPlan,null);
+  a.statPlan = {...goals};
+  a.tickStatPlan(130000);
+  a.tickStatPlan(140000);
+  a.tickStatPlan(150000); // a second gap for the same point gets no more time
+  assert.equal(a.statPlan,null);
+  assert.deepEqual(calls,[0,0,0]);
+});
+
+test("STW #199 stops on a receipt first seen past its deadline instead of spending the next point", () => {
+  // Each run lists the frames before the receipt, the frame that first sees it
+  // and whether the plan may go on to the next point.
+  const frames = (from, to) => Array.from({length:Math.floor((to-from)/16)+1}, (_,i) => from+i*16);
+  const runs = [
+    ["steady frames, in time", frames(16,976), 992, true],
+    ["steady frames, on the deadline", frames(8,984), 1000, false],
+    ["steady frames, late", frames(16,992), 1008, false],
+    ["already there on the first resumed frame", [], 60000, true],
+    ["inside the extra second", [60000,60992], 60999, true],
+    ["extra second just over", [60000,60992], 61000, false],
+    ["after the extra second", [60000,60992], 61008, false],
+    ["second gap for the same point", [60000,60016], 63000, false],
+    ["second gap right after the first", [60000], 61001, false],
+  ];
+  for (const [name,before,seen,goesOn] of runs) {
+    const {assist:a,state} = harness(), calls = [];
+    a.character("迟到");
+    const st = state.status = {...state.status,vital:5,str:10,tgh:10,dex:10,points:2};
+    a.host.details = () => ({status:st,inventory:{},pets:{}});
+    a.host.spendPoint = i => { calls.push(i); return true; };
+    a.statPlan = {goals:[7,0,0,0], ranks:[1,2,3,4]};
+    a.tickStatPlan(0);
+    for (const now of before) a.tickStatPlan(now);
+    assert.ok(a.statPlan?.pending, name);
+    Object.assign(st, {vital:6,points:1});
+    a.tickStatPlan(seen);
+    assert.equal(!!a.statPlan, goesOn, name);
+    for (let now = seen+16; now < seen+100; now += 16) a.tickStatPlan(now);
+    assert.deepEqual(calls, goesOn ? [0,0] : [0], name);
+    if (!goesOn) assert.match(a.pointsResult, /已停止/, name);
+  }
+});
+
 test("STW #187 report and care use one guarded lock and wait five seconds between restores", () => {
   const {assist:a,state} = harness(), calls = [];
   a.character("原战宠");
@@ -6889,6 +8141,47 @@ test("settings groups keep the recipient visible while changing mail mode and pr
   }
 });
 
+test("STW #199 keeps goals and order after a stop, a task or a login, but never re-arms", t => {
+  const {assist:a} = journeyPanel(t);
+  const st = {vital:5,str:10,tgh:10,dex:10,points:2,level:20};
+  a.key = "session";
+  a.host.details = () => ({status:st});
+  const before = a.host.state;
+  a.host.state = () => ({...before(), status:st});
+  a.host.spendPoint = () => assert.fail("no point may be spent");
+  a.settings.open = true;
+  const open = () => {
+    a.selectSettingsPage("points");
+    const sheet = a.settingsPages.get("points").section;
+    return (label, attr = "aria-label") => stwFindNode(sheet, label, attr);
+  };
+  let find = open();
+  find("体力目标").value = "7";
+  find("体力目标").onchange();
+  find("体力顺序").value = "3";
+  find("体力顺序").onchange();
+  find("腕力目标").value = "-1";
+  find("腕力目标").onchange();
+  a.statPlan = {goals:[7,0,0,0], ranks:[3,2,3,4]};
+  a.serverTask = {id:"train"};
+  a.tickStatPlan(0);
+  a.serverTask = null;
+  assert.equal(a.statPlan, null);
+  a.policy = JSON.parse(JSON.stringify(a.policy));
+  find = open();
+  assert.equal(find("体力目标").value, "7");
+  assert.equal(find("体力顺序").value, "3");
+  assert.equal(find("腕力目标").value, "0");
+  assert.equal(find("199-1569","data-stw").checked, false);
+  assert.equal(a.statPlan, null);
+  a.policy.points = {goals:["7",null,1e9,2.5], ranks:[9,0]};
+  find = open();
+  for (const [i,name] of ["体力","腕力","耐力","速度"].entries()) {
+    assert.equal(find(name+"目标").value, "0");
+    assert.equal(find(name+"顺序").value, String(i+1));
+  }
+});
+
 test("154: nested Mission paths keep equal leaf names distinct and an empty search clears the article", async t => {
   const {assist:a} = journeyPanel(t,{matchMedia:()=>({matches:false}),addEventListener(){}});
   a.key = "session";
@@ -6986,6 +8279,26 @@ function stwProfileFixture(t,tab) {
   return {a,prompts,data,item,pet,sent,find:(text,attr)=>stwFindNode(a.info.body,text,attr)};
 }
 
+// The events a browser sends for a real double-click on one row.
+function stwDoubleClick(row) {
+  row.onclick({detail:1,pointerType:"mouse"});
+  row.onclick({detail:2,pointerType:"mouse"});
+  row.ondblclick();
+}
+
+// Counts the document listeners a pending pair holds, as [pointerdown, pointercancel].
+function stwWatchedDocument(row) {
+  const held = {pointerdown:new Set(),pointercancel:new Set()};
+  row().ownerDocument = {
+    addEventListener(type,fn,capture) { assert.equal(capture,true); held[type].add(fn); },
+    removeEventListener(type,fn,capture) { assert.equal(capture,true); held[type].delete(fn); },
+  };
+  return {
+    watching:() => [held.pointerdown.size,held.pointercancel.size],
+    fire(type,target) { for (const fn of [...held[type]]) fn({type,target}); },
+  };
+}
+
 test("140/194: last bag slot, self exclusion and stale party or pet targets", t => {
   const {data,pet,sent,find} = stwProfileFixture(t,"装备道具");
   const row = find("[45] 药");
@@ -7004,7 +8317,7 @@ test("140/194: last bag slot, self exclusion and stale party or pet targets", t 
   const use = find("队友2·乙");
   use.onclick();
   use.onclick();
-  row.ondblclick();
+  stwDoubleClick(row);
   assert.deepEqual(sent,[[53,7,"dose"]]);
 });
 
@@ -7023,11 +8336,162 @@ test("140/194: double click targets self, right click still offers pet targets",
   assert.deepEqual(sent,[[53,0,"dose"]],"a second use must wait for the cooldown");
 });
 
+test("2721: one click on each of two rows never uses either, in both directions", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  data.inventory.items = [{...item,slot:9},{...item,slot:10}];
+  a.info.sync(data);
+  const click = (row,detail) => row.onclick({detail,pointerType:"touch"});
+  for (const [from,to] of [["[1] 药","[2] 药"],["[2] 药","[1] 药"]]) {
+    click(find(from),1);
+    click(find(to),2);
+    find(to).ondblclick();
+    assert.deepEqual(sent,[]);
+  }
+  stwDoubleClick(find("[2] 药"));
+  assert.deepEqual(sent,[[10,0,"dose"]],"a real double-click still works afterwards");
+});
+
+test("2721: a changed item, a menu, another control or a reopened window breaks the pair", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  const row = () => find("[45] 药");
+  const click = detail => row().onclick({detail,pointerType:"touch"});
+  const finish = () => { click(2); row().ondblclick(); assert.deepEqual(sent,[]); };
+  click(1);
+  item.guard = "replacement";
+  a.info.sync(data);
+  finish();
+  click(1);
+  row().oncontextmenu({preventDefault(){}});
+  finish();
+  const {watching,fire} = stwWatchedDocument(row);
+  const press = target => fire("pointerdown",target);
+  click(1);
+  press({closest:()=>({dataset:{stwSlot:"53"}})});
+  assert.deepEqual(watching(),[1,1],"a press on the same row keeps watching");
+  click(2);
+  assert.deepEqual(watching(),[1,1],"one pair never holds a second watcher");
+  press({closest:()=>null});
+  assert.deepEqual(watching(),[0,0]);
+  finish();
+  assert.deepEqual(watching(),[0,0],"a finished pair leaves nothing behind");
+  click(1);
+  row().oncontextmenu({preventDefault(){}});
+  assert.deepEqual(watching(),[0,0],"a menu releases the watcher");
+  click(1);
+  a.info.close();
+  assert.deepEqual(watching(),[0,0],"closing releases the watcher");
+  stwFindNode(a.pages.get("secondary").section,"战斗统计").onclick();
+  stwFindNode(a.info.body.parentNode,"装备道具").onclick();
+  finish();
+  const again = stwWatchedDocument(row);
+  click(1);
+  assert.deepEqual(again.watching(),[1,1]);
+  stwFindNode(a.info.body.parentNode,"人物与宠物").onclick();
+  assert.deepEqual(again.watching(),[0,0],"leaving the page releases the watcher");
+});
+
+test("2721: an item that left its slot and came back is not the one first clicked", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  const click = detail => find("[45] 药").onclick({detail,pointerType:"touch"});
+  const other = {...item,name:"石",guard:"other"};
+  for (const between of [[],[other],[{...item,pile:2}]]) {
+    click(1);
+    data.inventory.items = between;
+    a.info.sync(data);
+    data.inventory.items = [item];
+    a.info.sync(data);
+    click(2);
+    find("[45] 药").ondblclick();
+    assert.deepEqual(sent,[]);
+  }
+  stwDoubleClick(find("[45] 药"));
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
+test("2721: a cancelled press on the same row breaks the pair, also after a redraw", t => {
+  const {a,data,find,sent} = stwProfileFixture(t,"装备道具");
+  const row = () => find("[45] 药");
+  const click = detail => row().onclick({detail,pointerType:"touch"});
+  click(1);
+  row().onpointercancel();
+  click(2);
+  row().ondblclick();
+  assert.deepEqual(sent,[]);
+  const {fire,watching} = stwWatchedDocument(row);
+  click(1);
+  data.status.level++;
+  a.info.sync(data);
+  fire("pointercancel",{});
+  assert.deepEqual(watching(),[0,0]);
+  click(2);
+  row().ondblclick();
+  assert.deepEqual(sent,[]);
+});
+
+test("2721: the release that ends a long press is not the first click of a pair", t => {
+  const {a,data,find,sent} = stwProfileFixture(t,"装备道具");
+  let fire;
+  t.mock.method(globalThis,"setTimeout",(fn,ms) => { if (ms === 500) fire = fn; return 1; });
+  t.mock.method(globalThis,"clearTimeout",() => { fire = undefined; });
+  const row = () => find("[45] 药");
+  const down = () => row().onpointerdown({pointerType:"touch"});
+  const up = detail => { row().onpointerup(); row().onclick({detail,pointerType:"touch"}); };
+  const redraw = () => { data.status.level++; a.info.sync(data); };
+  // The menu comes from our timer, or from the browser's own long press.
+  for (const menu of [() => fire(),() => row().oncontextmenu({preventDefault(){}})])
+    for (const between of [() => {},redraw]) {
+      down();
+      menu();
+      assert.ok(find("自己使用"));
+      between();
+      up(1);
+      down();
+      up(2);
+      row().ondblclick();
+      assert.deepEqual(sent,[]);
+    }
+  // A long press whose release sends no click leaves nothing behind.
+  down();
+  fire();
+  row().onpointerup();
+  down();
+  up(1);
+  down();
+  up(2);
+  row().ondblclick();
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
+test("2721: redrawing an unchanged item between two clicks keeps its double-click", t => {
+  const {a,data,find,sent} = stwProfileFixture(t,"装备道具");
+  const before = find("[45] 药");
+  before.onclick({detail:1,pointerType:"touch"});
+  data.status.level++;
+  a.info.sync(data);
+  const after = find("[45] 药");
+  assert.notEqual(after,before);
+  after.onclick({detail:2,pointerType:"touch"});
+  after.ondblclick();
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
+test("2721: another slot changing between two clicks keeps the double-click", t => {
+  const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
+  find("[45] 药").onclick({detail:1,pointerType:"touch"});
+  for (const items of [[{...item,slot:9,name:"石"},item],[item]]) {
+    data.inventory.items = items;
+    a.info.sync(data);
+  }
+  find("[45] 药").onclick({detail:2,pointerType:"touch"});
+  find("[45] 药").ondblclick();
+  assert.deepEqual(sent,[[53,0,"dose"]]);
+});
+
 test("140/194: self-only items still work on double click", t => {
   const {a,data,item,find,sent} = stwProfileFixture(t,"装备道具");
   item.target = 0;
   a.info.sync(data);
-  find("[45] 药").ondblclick();
+  stwDoubleClick(find("[45] 药"));
   assert.deepEqual(sent,[[53,0,"dose"]]);
 });
 
@@ -7050,7 +8514,7 @@ test("140/194: recheck the stack after confirmation and before explicit self use
   data.battle = null;
   fresh.oncontextmenu({preventDefault(){}});
   const previous = find("自己使用");
-  fresh.ondblclick();
+  stwDoubleClick(fresh);
   assert.deepEqual(sent,[[53,0,"replacement"]]);
   previous.onclick();
   assert.deepEqual(sent,[[53,0,"replacement"]]);
@@ -7171,8 +8635,7 @@ test("140: necklaces require a pet and an explicit choice, detached menus cannot
   Object.assign(item,{necklaceId:"charm",necklace:[0,2,0,0],fieldHPKey:""});
   a.info.sync(data);
   const row = find("[45] 药");
-  row.onclick({detail:1});
-  row.ondblclick();
+  stwDoubleClick(row);
   assert.equal(find("给1·小蓝"),undefined);
   assert.deepEqual(sent,[]);
   row.oncontextmenu({preventDefault(){}});
@@ -7323,10 +8786,132 @@ test("140: slot zero unequips only with room, including a hole on the third page
   a.host.itemMove=(...args)=>sent.push(args);
   data.inventory.items=[{guard:"g",name:"帽"},...Array.from({length:45},(_,i)=>({slot:i+9,name:"物品",guard:"b"+i}))];
   a.info.sync(data);
-  find("[1] 帽").ondblclick();
+  stwDoubleClick(find("[1] 帽"));
   assert.deepEqual(sent,[]);
   data.inventory.items.pop();
   a.info.sync(data);
-  find("[1] 帽").ondblclick();
+  stwDoubleClick(find("[1] 帽"));
   assert.deepEqual(sent,[[0,-1,"g"]]);
+});
+
+test("186: a report landing while a button is held cannot flip the press", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  for(const pause of [stwFindNode(a.routeFields,"暂停"), a.panelPause, a.pauseButton]) {
+    const actions=[];
+    a.host.controlTask=c=>actions.push(c.action);
+    const send=(state,pauseKind)=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind,detail:"前往 (13,0)"});
+    const press=(from,to)=>{ send(...from); pause.onpointerdown(); send(...to); pause.onclick({detail:1}); return actions.splice(0).join(); };
+    const running=["running"], stopped=["paused","user"];
+    assert.equal(press(running,stopped),"");
+    assert.equal(press(stopped,running),"");
+    assert.equal(press(running,running),"pause");
+    assert.equal(press(stopped,stopped),"resume");
+    // The label now shown is the one a new press, or the keyboard, acts on.
+    send(...running); pause.onpointerdown(); send(...stopped);
+    pause.onclick({detail:0});
+    assert.equal(actions.splice(0).join(),"resume");
+  }
+  const actions=[];
+  a.host.controlTask=c=>actions.push(c.action);
+  const sig=pauseKind=>a.reportTask({id:"road",title:"席格",state:"paused",pauseKind,detail:"缺黑旗"});
+  sig("sig_flag"); a.sigButton.onpointerdown(); sig("sig_hunting"); a.sigButton.onclick({detail:1});
+  assert.deepEqual(actions,[]);
+  a.sigButton.onpointerdown(); a.sigButton.onclick({detail:1});
+  sig("sig_flag"); a.sigButton.onpointerdown(); a.sigButton.onclick({detail:1});
+  assert.deepEqual(actions,["sig-flag-stop","sig-flag-start"]);
+});
+
+test("186: a key held across a report cannot flip the press either", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const actions=[], sent=()=>actions.splice(0).join();
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"席格",state,pauseKind,detail:"前往 (13,0)"});
+  const [running,stopped,flag,hunting]=[["running"],["paused","user"],["paused","sig_flag"],["paused","sig_hunting"]];
+  const pairs=[...[stwFindNode(a.routeFields,"暂停"),a.panelPause,a.pauseButton].map(b=>[b,running,stopped,"pause","resume"]),
+    [a.sigButton,flag,hunting,"sig-flag-start","sig-flag-stop"]];
+  // The browser clicks after Space goes up, but while Enter goes down.
+  const down=(b,key,repeat=false)=>{
+    let click=key==="Enter";
+    b.onkeydown({key,repeat,preventDefault(){ click=false; }});
+    if(click) b.onclick({detail:0});
+  };
+  const up=(b,key)=>{ b.onkeyup({key}); if(key===" ") b.onclick({detail:0}); };
+  for(const [b,...both] of pairs) for(const [from,to,does,then] of [both,[both[1],both[0],both[3],both[2]]]) {
+    send(...from); down(b," "); down(b," ",true); send(...to); down(b," ",true); up(b," ");
+    assert.equal(sent(),"");
+    down(b," "); up(b," ");
+    assert.equal(sent(),then);
+    send(...from); down(b," "); up(b," ");
+    assert.equal(sent(),does);
+    down(b,"Enter"); down(b,"Enter",true); send(...to); down(b,"Enter",true); up(b,"Enter");
+    assert.equal(sent(),does);
+    // Left without a click, the key is forgotten; a click with no key acts as shown.
+    send(...from); down(b," "); b.onblur(); send(...to); b.onclick({detail:0});
+    assert.equal(sent(),then);
+    // Still held when the focus comes back, it repeats: not a new press.
+    for(const key of [" ","Enter"]) for(const end of [to,from]) {
+      send(...from); down(b,key); sent(); b.onblur(); send(...end); down(b,key,true); down(b,key,true); up(b,key);
+      assert.equal(sent(),"");
+      down(b,key); up(b,key);
+      assert.equal(sent(),end===to?then:does);
+    }
+  }
+});
+
+test("186: a finger and a key down on one button send one command", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const actions=[], sent=()=>actions.splice(0).join();
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"席格",state,pauseKind,detail:"前往 (13,0)"});
+  const [running,stopped,flag,hunting]=[["running"],["paused","user"],["paused","sig_flag"],["paused","sig_hunting"]];
+  const pairs=[...[stwFindNode(a.routeFields,"暂停"),a.panelPause,a.pauseButton].map(b=>[b,running,stopped,"pause","resume"]),
+    [a.sigButton,flag,hunting,"sig-flag-start","sig-flag-stop"]];
+  const key=(b,key)=>b.onkeydown({key,repeat:false,preventDefault(){}}), up=(b,key)=>b.onkeyup({key});
+  const presses={ // each a whole press while the other is still down
+    Enter:b=>{ key(b,"Enter"); b.onclick({detail:0}); up(b,"Enter"); },
+    Space:b=>{ key(b," "); up(b," "); b.onclick({detail:0}); },
+    reader:b=>b.onclick({detail:0}),
+  };
+  for(const [b,...both] of pairs) for(const [from,to,does,then] of [both,[both[1],both[0],both[3],both[2]]]) {
+    // The report may come before the second press, never, or be answered before the first lets go.
+    for(const [name,press] of Object.entries(presses)) for(const [mid,want,end] of [[to,then,to],[from,does,from],[to,then,from]]) {
+      send(...from); b.onpointerdown(); send(...mid); press(b);
+      assert.equal(sent(),want,name);
+      send(...end); b.onclick({detail:1});
+      assert.equal(sent(),"",name+" let go");
+      send(...from); b.onpointerdown(); b.onclick({detail:1});
+      assert.equal(sent(),does,name+" anew");
+    }
+    for(const [mid,want,end] of [[to,then,to],[from,does,from],[to,then,from]]) {
+      send(...from); key(b," "); send(...mid); b.onpointerdown(); b.onclick({detail:1});
+      assert.equal(sent(),want);
+      send(...end); up(b," "); b.onclick({detail:0});
+      assert.equal(sent(),"");
+      presses.Space(b);
+      assert.equal(sent(),end===from?does:then);
+    }
+    // A press that never became a click does not use up the other's.
+    send(...from); b.onpointerdown(); key(b," "); send(...to); up(b," "); b.onclick({detail:0});
+    assert.equal(sent(),"");
+    b.onclick({detail:1});
+    assert.equal(sent(),"");
+  }
+});
+
+test("186: a click the browser drops after Space leaves nothing behind", async t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  const actions=[], b=a.pauseButton;
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=state=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind:"user",detail:"前往 (13,0)"});
+  send("running"); b.onkeydown({key:" "}); send("paused"); b.onkeyup({key:" "});
+  await new Promise(done=>setTimeout(done,5));
+  b.onclick({detail:0});
+  assert.deepEqual(actions,["resume"]);
 });

@@ -62,7 +62,7 @@ func (d residentTrainingDestination) campaignFact() TrainingFact {
 	}
 	if d.trio {
 		if d.stage == 0 {
-			return TrainingFact{trioTrainingID, "人物与双宠同练 1–140", "单人在渔村村长家设记录点。先骑乘，再让另一只战宠出战。按三者最低等级选区，均到 140 级结束。可授权回诊，玩家落马后请自行恢复原阵容。" + pairTrainingRequirements(MaxLevel, true), 1, 140}
+			return TrainingFact{trioTrainingID, "人物与双宠同练 1–140", "单人可从四大村村内、村长家或当前练级点开始。渔村图腾和村长家记录均可直接回村；外村记录可确认改到渔村图腾，或保留原点、每次需要时另确认自费飞返。先骑乘，再让另一只战宠出战，按三者的最低等级选区，均到 140 级结束。可授权回诊，玩家落马后请自行恢复原阵容。" + pairTrainingRequirements(MaxLevel, true), 1, 140}
 		}
 		r.ID = strings.Replace(r.ID, "-zone-", "-trio-zone-", 1)
 		r.Title = "人宠同练 · " + r.Title

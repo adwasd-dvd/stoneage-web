@@ -157,6 +157,8 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
+	heroBagFare                *residentHeroBagFare
+	heroBagReturn              *residentHeroBagReturn
 	modelHunt                  *residentEarnGoal
 	fareEvidence               ledgerFareEvidence
 	marketFare                 *residentEarnGoal // Native market handoff only, never model credit.
@@ -247,12 +249,22 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		c.Ended = &ended
 	}
 	if l.Resume != nil {
-		resume := *l.Resume
-		c.Resume = &resume
+		if l.Resume.heroBagReturn != nil && !l.Resume.ticketPaid {
+			// An unpaid detour has no authority in a new session.
+			c.Resume = nil
+		} else {
+			resume := *l.Resume
+			resume.heroBagFare, resume.heroBagReturn = nil, nil
+			c.Resume = &resume
+		}
 	}
 	c.ResumeNext = slices.Clone(l.ResumeNext)
+	for i := range c.ResumeNext {
+		c.ResumeNext[i].heroBagFare = nil
+	}
 	c.Blocked = slices.Clone(l.Blocked)
 	for i := range c.Blocked {
+		c.Blocked[i].heroBagFare = nil
 		if f := c.Blocked[i].Filler; f != nil {
 			filler := *f
 			c.Blocked[i].Filler = &filler
@@ -1068,6 +1080,9 @@ type residentResumeProof struct {
 
 func (w *World) recordResidentWorkResume(e *entity, l *residentWorkLedger, work residentWorkItem) {
 	if res := l.Resume; res != nil && res.Key == work.Key {
+		if r := e.aiActor.resident; r.unpaidHeroBagReturn() == res {
+			return // walking toward the unpaid counter is not a resumed script
+		}
 		stats := &w.aiActors.workLedgerStats
 		stats.Resumed++
 		w.trackResumeQuest(e, l, res)
@@ -1149,6 +1164,11 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l := w.ensureResidentWorkLedger(e)
 	stats := &w.aiActors.workLedgerStats
 	work := w.residentCurrentWork(e)
+	if res := r.unpaidHeroBagReturn(); res != nil && r.sharedAssist != nil && w.canKeepHeroBagFare(e, l, res) {
+		// This exact clinic run is a leg of the return, not a new work
+		// item that can replace the original dispatch on the next frame.
+		work = residentWorkItem{}
+	}
 	if l.questProof.run != nil && (r.script != l.questProof.run || r.returning || r.sharedAssist != nil) {
 		l.questProof = residentResumeProof{}
 	}
@@ -1182,7 +1202,14 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			l.Resume = nil
 		}
 	}
-	if res := l.Resume; res != nil && res.ticketReturn {
+	if res := r.unpaidHeroBagReturn(); res != nil {
+		if !w.canKeepHeroBagFare(e, l, res) {
+			w.recordResumeInterrupted(e, res, "卸货返村条件变化")
+			l.Resume = nil
+		} else if !r.returning {
+			res.heroBagReturn.returned = true
+		}
+	} else if res := l.Resume; res != nil && res.ticketReturn {
 		// The original attempt is still ticking. Do not revive it after a
 		// lost ticket, defeat, new intent or a longer trip than authorized.
 		if !w.canHoldPaidReturn(e, l, res) {
@@ -1220,7 +1247,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	}
 	l.current = work
 	w.releaseResidentWorkBlocks(e, l, work)
-	if res := l.Resume; res != nil && mode == residentLedgerOn && !r.returning && r.script == nil && r.sharedAssist == nil &&
+	if res := l.Resume; res != nil && res.heroBagReturn == nil && mode == residentLedgerOn && !r.returning && r.script == nil && r.sharedAssist == nil &&
 		res.Tries < residentLedgerResumeTries && !now.Before(res.NextTry) &&
 		!(r.intent.Goal == res.Bid.Goal && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == res.Bid.Quest &&
 			residentSelectedBid(r.intent).Script == res.Bid.Script) {

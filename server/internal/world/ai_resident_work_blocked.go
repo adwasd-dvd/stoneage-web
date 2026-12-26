@@ -74,6 +74,7 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
+	heroBagFare    *residentHeroBagFare
 	forumRefresh   *forumPriceRefresh
 	fundSearches   int
 	nextFundSearch time.Time
@@ -374,7 +375,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	}
 	b.lastHuntGap, b.huntRechecked = 0, false
 	b.modelFare, b.modelFunded, b.modelEarned, b.fareEvidence = nil, false, false, ledgerFareEvidence{}
-	b.earnStartUntil, b.earnQuest = time.Time{}, ""
+	b.earnStartUntil, b.earnQuest, b.heroBagFare = time.Time{}, "", nil
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded, b.freightSale = false, nil
 	b.checkpoint, b.materialRetry = nil, nil
@@ -496,6 +497,9 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 					res.marketFare = g
 				}
 				res.Key, res.Bid = residentBidWorkKey(bid), bid
+				if fare := b.heroBagFare; fare != nil && fare.until.Equal(b.earnStartUntil) {
+					res.heroBagFare = fare
+				}
 				if b.earnStartUntil.Before(res.Deadline) {
 					res.Deadline = b.earnStartUntil
 				}
@@ -1216,6 +1220,9 @@ func (w *World) rememberSelectedFare(e *entity, bid residentBid, p *activities.S
 			return
 		}
 		b.NeedGold, b.Detail = gap.Need, residentLedgerShort(gap.Detail)
+	}
+	if quest == heroBagReturnQuest && b.earnStartUntil.IsZero() {
+		b.heroBagFare = w.quoteHeroBagFare(e, p, goal.Until, gap.Need)
 	}
 	b.earnStartUntil, b.earnQuest = goal.Until, quest
 	if f := b.Filler; quest != "" && f != nil && f.Bid.Goal == "forage" && !b.filling(now) && b.blocked(now) {
