@@ -136,6 +136,7 @@ type residentActivityBlockStreak struct {
 }
 
 type residentScriptRun struct {
+	bagRecovery     *residentBagRecovery // nil outside the isolated opt-in
 	stwTrial        *stwTrial
 	samugir         sceneryTalk
 	cavePets        *petBlessing // live pair only, never a saved exchange authorization
@@ -373,6 +374,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 	run := r.script
 	if run == nil {
 		return false
+	}
+	if run.bagRecovery != nil && run.bagRecovery.parked {
+		return w.stepResidentBagRecovery(e, run)
 	}
 	// Check even on the boss landing where a completed leg has no next step.
 	if run.cavePets != nil && !run.cavePets.stillTravelling(e) {
@@ -1053,6 +1057,9 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 		}
 		run.backtrack = true
 		run.retry = now.Add(time.Duration(run.retries) * time.Second)
+		return
+	}
+	if w.parkResidentBagRecovery(e, run, reason) {
 		return
 	}
 	// Keep a recoverable item shortage in the ledger's normal supply path.
