@@ -199,6 +199,26 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 	})
 }
 
+// jointStepsBeforeTrap is jointSteps as built between #344 and #2727.
+func jointStepsBeforeTrap(t *testing.T) string {
+	t.Helper()
+	const added = "      // 陷阱的 rideHp 是踩中的人自己的骑宠；其余几种不带骑宠体力，目标的留到最后一下\n"
+	steps := replaceClientScript(patchJointRecoil(clientJointStepsOld), added, "", `e.result === "trap" ? e.rideHp : t.rideHp`, `t.rideHp`)
+	if steps == nil {
+		t.Fatal("the trap edit is not in the patched method")
+	}
+	return string(steps)
+}
+
+func TestJointTrapPatchReachesEarlierBuilds(t *testing.T) {
+	want := string(patchJointRecoil(clientJointStepsOld))
+	for name, steps := range map[string]string{"before #344": string(clientJointStepsOld), "before #2727": jointStepsBeforeTrap(t)} {
+		if got := string(patchJointCombo([]byte("class BattleScreen {\n" + steps + "}\n"))); got != "class BattleScreen {\n"+want+"}\n" {
+			t.Errorf("%s: the method must become the current one", name)
+		}
+	}
+}
+
 func TestJointRecoilPatchGuards(t *testing.T) {
 	old := string(clientJointStepsOld)
 	fixed := patchJointCombo([]byte("class BattleScreen {\n" + old + "}\n"))
@@ -214,6 +234,8 @@ func TestJointRecoilPatchGuards(t *testing.T) {
 		"one edit":           strings.Replace(old, "now - at > 2500", "now - at > 2600", 1),
 		"another whitespace": strings.Replace(old, "    return steps;\n  }\n", "    return steps;\n\n  }\n", 1),
 		"cut short":          old[:len(old)/2],
+		"later method twice": jointStepsBeforeTrap(t) + jointStepsBeforeTrap(t),
+		"later, one edit":    strings.Replace(jointStepsBeforeTrap(t), "now - at > 2500", "now - at > 2600", 1),
 	} {
 		if got := patchJointCombo([]byte(client)); got != nil {
 			t.Errorf("%s: the client must be left alone", name)
