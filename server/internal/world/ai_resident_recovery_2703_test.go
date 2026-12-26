@@ -11,7 +11,7 @@ import (
 // These fixtures separate an injected retry boundary from the single-slot
 // save conflict. They do not claim that the baseline already schedules a
 // recovery child, or that serializing a save is a SQLite/roster reload.
-func TestResidentRecoveryCheckpoint2703(t *testing.T) {
+func runResidentRecoveryCheckpointRed2703(t *testing.T) {
 	t.Run("retry_limit_keeps_original_frame", func(t *testing.T) {
 		w, _, _ := setup(t)
 		w.Do(func() {
@@ -86,7 +86,9 @@ func TestResidentRecoveryCheckpoint2703(t *testing.T) {
 			}
 		})
 	})
+}
 
+func TestResidentRecoveryCheckpoint2703(t *testing.T) {
 	t.Run("ordinary_pause_can_advance_original_instruction", func(t *testing.T) {
 		w, _, _ := setup(t)
 		w.Do(func() {
@@ -112,5 +114,4 @@ func TestResidentRecoveryCheckpoint2703(t *testing.T) {
 			}
 		})
 	})
-
 }

@@ -285,6 +285,42 @@ func TestResidentRecoveryWirePrototype2703(t *testing.T) {
 	})
 }
 
+// Synthetic permission matrix only. Not a release runner, writer lock, or
+// evidence that a real write/readback barrier exists on either server.
+func TestResidentLegacyTakeoverGate2703(t *testing.T) {
+	checklist := []string{"admissions_closed", "same_version_drained", "transactions_settled", "writes_committed", "active_and_offline_readback_clear", "exclusive_until_handover"}
+	allow := func(evidence map[string]bool) bool {
+		for _, name := range checklist {
+			if !evidence[name] {
+				return false
+			}
+		}
+		return true
+	}
+	evidence := make(map[string]bool, len(checklist))
+	for _, name := range checklist {
+		evidence[name] = true
+	}
+	t.Run("all_accounted_for", func(t *testing.T) {
+		if !allow(evidence) {
+			t.Fatal("synthetic complete drain proof was rejected")
+		}
+	})
+	for _, name := range checklist {
+		t.Run("missing_"+name, func(t *testing.T) {
+			delete(evidence, name)
+			defer func() { evidence[name] = true }()
+			if allow(evidence) {
+				t.Fatal("unknown release evidence accepted")
+			}
+			evidence[name] = false
+			if allow(evidence) {
+				t.Fatal("negative release evidence accepted")
+			}
+		})
+	}
+}
+
 // Integration fixture, not run in the lightweight source slice. It uses the
 // real inventory and interpreter but runs neither the scheduler nor save.
 func TestResidentRecoveryInventoryPrototype2703(t *testing.T) {
