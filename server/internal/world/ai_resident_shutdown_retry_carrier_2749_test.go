@@ -2,11 +2,14 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +34,8 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 		Code: [][]string{{"delay", "0"}, {"delay", "120000"}}}
 	step := activities.Step{Plan: p.Title, Task: "同一步", Blocked: "合成同因拒绝"}
 	var raw [2]string
+	var blocked, retry, questAt, reviewAt, savedAt, enteredAt [2]time.Time
+	var remaining [2]int
 	// Collect both old rows even when only the collision diagnostic is selected.
 	for i, name := range []string{"once", "same_reason_again"} {
 		path := filepath.Join(t.TempDir(), "resident.db")
@@ -61,6 +66,7 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 			}
 		}
 		deadline := run.blockedAt.Add(residentScriptBlockedWindow)
+		blocked[i], retry[i], questAt[i], reviewAt[i] = run.blockedAt, deadline, r.nextPetQuest, r.nextActivityReview
 		now = t0.Add(298 * time.Second)
 		if run.pc != 0 || w.residentPauseExclusion(run) != "近期遇阻，暂缓重试" {
 			t.Fatal("both arms must still be blocked at saved PC0")
@@ -92,10 +98,24 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 			t.Fatal("reopen must present the same pending PC0 and save instant")
 		}
 		raw[i] = value
+		savedAt[i], enteredAt[i], remaining[i] = cp.SavedAt, cp.Resident.EntryAt, cp.Resident.RemainingSeconds
+		var claimed, keptCheckpoint, unchangedCounters, waiting, noRun bool
+		var problem string
+		var resumedDelta, droppedDelta uint64
+		var slotsDelta, activePC int
 		t.Run("reopen_contract/"+name, func(t *testing.T) {
 			before := v.aiActors.scriptResume
+			beforeSlots := v.aiActors.activeScriptTrials
+			problem, waiting = v.residentCheckpointProblem(e, cp)
 			got := v.resumeResidentScript(e)
 			after := v.aiActors.scriptResume
+			claimed, keptCheckpoint, noRun = got, r.scriptCheckpoint == cp, r.script == nil
+			unchangedCounters = before == after
+			resumedDelta, droppedDelta = after.Resumed-before.Resumed, after.Dropped-before.Dropped
+			slotsDelta, activePC = v.aiActors.activeScriptTrials-beforeSlots, -1
+			if r.script != nil {
+				activePC = r.script.pc
+			}
 			if i == 0 {
 				if !got || r.scriptCheckpoint != nil || r.script == nil || r.script.pc != 0 || after.Resumed != before.Resumed+1 || after.Dropped != before.Dropped {
 					t.Error("at +300s the first arm should claim PC0 once, not run it")
@@ -104,6 +124,25 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 				t.Error("at +300s the refreshed block must still wait with its checkpoint (until +360s)")
 			}
 		})
+		if i == 1 {
+			t.Run("same_reason_again_facets", func(t *testing.T) {
+				// Inspect the same reopen attempt; do not claim or advance again.
+				t.Logf("live offsets: blocked=%v retry=%v quest=%v review=%v; cold qualification: problem=%q wait=%t",
+					blocked[i].Sub(t0), retry[i].Sub(t0), questAt[i].Sub(t0), reviewAt[i].Sub(t0), problem, waiting)
+				if claimed {
+					t.Error("+300s: claimed before the refreshed deadline")
+				}
+				if !keptCheckpoint {
+					t.Error("+300s: did not retain the original pending checkpoint")
+				}
+				if !noRun {
+					t.Errorf("+300s: active run published at PC%d (claim is not script execution)", activePC)
+				}
+				if !unchangedCounters || slotsDelta != 0 {
+					t.Errorf("+300s: counters changed=%t, delta resumed=%d dropped=%d slots=%d", !unchangedCounters, resumedDelta, droppedDelta, slotsDelta)
+				}
+			})
+		}
 	}
 	// Baseline diagnostic, not a green condition for the future carrier.
 	t.Run("old_full_row_collision", func(t *testing.T) {
@@ -129,6 +168,97 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 			t.Fatalf("old rows distinguishable: differing top-level fields=%q bytesEqual=%t", differing, raw[0] == raw[1])
 		}
 	})
+	t.Run("old_row_clock_evidence", func(t *testing.T) {
+		// Classify fields from the two reads above; no additional writes or
+		// restores. A coincident scalar is not proof of ownership or of a reader.
+		var rows [2]any
+		for i, value := range raw {
+			dec := json.NewDecoder(strings.NewReader(value))
+			dec.UseNumber()
+			if err := dec.Decode(&rows[i]); err != nil {
+				t.Fatalf("arm %d: cannot read disk field structure: %v", i, err)
+			}
+		}
+		var paths, candidates []string
+		shutdownCarrierDiff2749("$", rows[0], rows[1], func(path string, a, b any) {
+			paths = append(paths, path)
+			for _, clock := range []struct {
+				name string
+				pair [2]time.Time
+			}{
+				{"last_block", blocked}, {"retry_deadline", retry}, {"quest_backoff", questAt},
+			} {
+				if shutdownCarrierClockPair2749(a, b, clock.pair, savedAt) {
+					candidates = append(candidates, path+":"+clock.name)
+				}
+			}
+		})
+		slices.Sort(paths)
+		slices.Sort(candidates)
+		t.Logf("changed JSON paths=%q (same bytes=%t); clock-shaped pairs=%q", paths, raw[0] == raw[1], candidates)
+		t.Logf("known checkpoint clocks: saved=(%v,%v) entry=(%v,%v) script remaining seconds=(%d,%d); history and PC0 guarded above",
+			savedAt[0].Sub(t0), savedAt[1].Sub(t0), enteredAt[0].Sub(t0), enteredAt[1].Sub(t0), remaining[0], remaining[1])
+		if len(candidates) != 0 {
+			t.Log("candidate scalar pairs require checking field meaning and the native reopen reader; not accepted as retry evidence")
+		} else {
+			t.Log("no directly recognizable changed scalar for the three observed clocks; does not rule out unknown encodings")
+		}
+	})
+}
+
+// Visit only differences, reporting paths, not save contents.
+func shutdownCarrierDiff2749(path string, a, b any, changed func(string, any, any)) {
+	if reflect.DeepEqual(a, b) {
+		return
+	}
+	switch left := a.(type) {
+	case map[string]any:
+		if right, ok := b.(map[string]any); ok {
+			for k, old := range left {
+				if newValue, exists := right[k]; exists {
+					shutdownCarrierDiff2749(path+"."+k, old, newValue, changed)
+				} else {
+					changed(path+"."+k, old, nil)
+				}
+			}
+			for k, newValue := range right {
+				if _, exists := left[k]; !exists {
+					changed(path+"."+k, nil, newValue)
+				}
+			}
+			return
+		}
+	case []any:
+		if right, ok := b.([]any); ok && len(left) == len(right) {
+			for i := range left {
+				shutdownCarrierDiff2749(fmt.Sprintf("%s[%d]", path, i), left[i], right[i], changed)
+			}
+			return
+		}
+	}
+	changed(path, a, b)
+}
+
+func shutdownCarrierClockPair2749(a, b any, clock, saved [2]time.Time) bool {
+	if left, ok := a.(string); ok {
+		right, ok := b.(string)
+		t0, err0 := time.Parse(time.RFC3339Nano, left)
+		t1, err1 := time.Parse(time.RFC3339Nano, right)
+		return ok && err0 == nil && err1 == nil && t0.Equal(clock[0]) && t1.Equal(clock[1])
+	}
+	left, ok0 := a.(json.Number)
+	right, ok1 := b.(json.Number)
+	if !ok0 || !ok1 {
+		return false
+	}
+	x, err0 := left.Int64()
+	y, err1 := right.Int64()
+	if err0 != nil || err1 != nil {
+		return false
+	}
+	return x == clock[0].Unix() && y == clock[1].Unix() ||
+		x == clock[0].UnixMilli() && y == clock[1].UnixMilli() ||
+		x == int64(clock[0].Sub(saved[0])/time.Second) && y == int64(clock[1].Sub(saved[1])/time.Second)
 }
 
 // No World.Run ticker: only real save worker, SQLite and resident load. The
