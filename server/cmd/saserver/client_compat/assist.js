@@ -1617,6 +1617,25 @@ export class FieldAssist {
       }
     });
     hud.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
+    // The browser may hand a finger's click to a neighbour, so where the press
+    // went down decides, not what was clicked. A click from a key has no detail.
+    hud.addEventListener("pointerdown", (event) => {
+      const { clientX: x, clientY: y } = event;
+      const under = ({ place: r }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      this.lateAim = !!this.gonePlaces?.some(gone => gone.button.hidden && !(gone.inPanel && this.panel.hidden) && under(gone));
+      // The report may also land while the finger is down, and the click then
+      // goes to whatever is there by the time it lifts.
+      this.pressedTask = this.taskButtonPlaces().find(under)?.button;
+      this.pressable = [this.fillButton, this.sigButton].filter(button => button && !button.hidden);
+      if (this.lateAim) event.stopImmediatePropagation();
+    }, true);
+    for (const type of ["mousedown", "click"]) hud.addEventListener(type, (event) => {
+      if (!event.detail) return;
+      const came = [this.fillButton, this.sigButton].find(button => button?.contains(event.target));
+      if (!this.lateAim && !this.pressedTask?.hidden && (!came || !this.pressable || this.pressable.includes(came))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
     const bar = element("div", "", hud, { class: "sa-assist-bar" });
     this.toggle = element("button", "辅助", bar, { type: "button", "aria-expanded": "false", "aria-controls": "sa-assist-panel" });
     this.toggle.className = "sa-assist-launch";
@@ -1626,7 +1645,7 @@ export class FieldAssist {
     this.chatStopMini.hidden = true;
     this.chatStopMini.onclick = () => stwSpeechStop(this);
     this.pauseButton = element("button", "暂停", bar, { type: "button" });
-    this.pauseButton.onclick = () => this.toggleTaskPause();
+    this.pressAsRead(this.pauseButton, () => this.toggleTaskPause());
     this.stopButton = element("button", "停止", bar, { type: "button" });
     this.stopButton.onclick = () => {
       this.finishGuard("guard-cancel");
@@ -1936,6 +1955,12 @@ export class FieldAssist {
     this.panelStatus = element("output", "", actions, {class:"sa-panel-summary"});
     this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
     this.startButton = element("button", "运行脚本", controls, { type: "submit" });
+    this.panelPause = element("button", "暂停", controls, { type: "button" });
+    this.pressAsRead(this.panelPause, () => this.toggleTaskPause());
+    this.panelStop = element("button", "停止", controls, { type: "button" });
+    this.panelStop.onclick = this.stopButton.onclick;
+    // These two come and go with the task. After 暂停 and 停止 they cannot take
+    // the place a player is already reaching for.
     this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
     this.fillButton.hidden = true;
     this.fillButton.onclick = () => {
@@ -1951,11 +1976,7 @@ export class FieldAssist {
     };
     this.sigButton = element("button", "原地打旗", controls, { type: "button" });
     this.sigButton.hidden = true;
-    this.sigButton.onclick = () => this.toggleSigHunt();
-    this.panelPause = element("button", "暂停", controls, { type: "button" });
-    this.panelPause.onclick = this.pauseButton.onclick;
-    this.panelStop = element("button", "停止", controls, { type: "button" });
-    this.panelStop.onclick = this.stopButton.onclick;
+    this.pressAsRead(this.sigButton, () => this.toggleSigHunt());
     for (const b of [this.startButton,this.panelPause,this.panelStop]) b.classList.add("stw-shared-control");
     panel.oninput = () => { this.message.textContent = ""; this.readProfile(); };
     panel.onchange = () => this.readProfile();
@@ -2317,6 +2338,7 @@ export class FieldAssist {
       this.selectPage("general");
     }
     if (this.pages?.size) this.syncPaneTabs();
+    if (this.serverTask?.replyBy) this.render(); // turning the phone can hide the script page
   }
 
   // #186 uses a SysTreeView32, not the #150 script editor. The tree
@@ -2347,7 +2369,7 @@ export class FieldAssist {
           !playerScript(choice) || this.gameGuide?.panel.open) return this.openTasks();
       this.startButton.click();
     };
-    pause.onclick = () => { if (available() && !pause.disabled) this.pauseButton.onclick(); };
+    this.pressAsRead(pause, () => { if (available() && !pause.disabled) this.pauseButton.onclick(); });
     stop.onclick = () => { if (available() && !stop.disabled) this.stopButton.onclick(); };
     this.syncScriptLocation = field => {
       const title = "地图：" + (field?.floor != null ? [field.floorName,field.floor].filter(x=>x!=null).join(" ") : "—");
@@ -2406,7 +2428,7 @@ export class FieldAssist {
       }
       if (!branches.size) element("span","暂无可选脚本",tree);
     };
-    this.syncScriptRunner = () => {
+    this.syncScriptRunner = (reply) => {
       const task = this.serverTask, local = this.run;
       const busy = !!(task || local);
       const id = task?.id || local?.routeID || (!busy && this.catalogID);
@@ -2426,7 +2448,7 @@ export class FieldAssist {
       const title = task?.title || choice?.title || (local && labels[local.mode]) || (completed && result.title) || "未选择脚本";
       status.textContent = status.title = title;
       const line = this.scriptProgress.textContent || (busy ? this.status : completed ? result.detail : choice ? scriptAvailability(choice).label : "—");
-      command.textContent = command.title = "当前指令：" + line;
+      command.textContent = command.title = "当前指令：" + (reply ? reply + " · " : "") + line;
       run.disabled = busy || !choice || this.catalogSelect.value !== id || !choice.native && !choice.steps?.length;
       pause.disabled = stop.disabled = !busy;
       pause.textContent = this.pauseButton.textContent;
@@ -3627,7 +3649,7 @@ export class FieldAssist {
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.stwBypass = null;
-    this.serverTask = { id: chosen.id, title: chosen.title, requested: true, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
+    this.serverTask = { id: chosen.id, title: chosen.title, requested: true, replyBy: performance.now() + 8000, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     Object.assign(command, training);
     if (earlyRecovery) Object.assign(command, { earlyFieldRecovery: true, earlyFieldRecoveryId: earlyRecovery });
@@ -4115,6 +4137,43 @@ export class FieldAssist {
     return "";
   }
 
+  // A report can change the label while the button is held down. A press on
+  // 暂停 must not continue the task, nor one on 继续 pause it. A click from a key
+  // has no detail, like one from a screen reader, which acts on the label shown.
+  pressAsRead(button, act) {
+    const does = () => button.textContent.includes("暂停") ? "暂停" : button.textContent;
+    let held, keyed;
+    button.onpointerdown = () => { held = does(); };
+    // Holding a key repeats keydown: the first one says what was meant, and a
+    // held Enter, which clicks as it goes down, is still one press.
+    button.onkeydown = event => {
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
+      if (event.key !== " " && event.key !== "Enter" || event.repeat && keyed) return;
+      // A repeat with no first press here is a key held since before the focus
+      // left or arrived. It is not a new press, so letting it go sends nothing.
+      keyed = { key: event.key, does: event.repeat ? "done" : does() };
+    };
+    button.onkeyup = event => {
+      const press = keyed;
+      if (press?.key !== event.key) return;
+      if (event.key === "Enter") keyed = undefined;
+      else setTimeout(() => { if (keyed === press) keyed = undefined; }); // after Space's click, if one comes
+    };
+    button.onblur = () => { keyed = undefined; };
+    button.onclick = event => {
+      const pointer = !!event?.detail, meant = pointer ? held : keyed?.does;
+      if (pointer) held = undefined;
+      else if (keyed?.key === " ") keyed = undefined;
+      if (meant && meant !== does()) return;
+      // A finger and a key may be down on this button together. The first to
+      // act ends both: letting go of the other sends nothing, even once the
+      // label is back to what it was.
+      if (!pointer && held) held = "done";
+      else if (pointer && keyed) keyed.does = "done";
+      act();
+    };
+  }
+
   toggleSigHunt() {
     const action = this.sigHuntAction();
     if (action) this.host.controlTask({ action });
@@ -4217,6 +4276,15 @@ export class FieldAssist {
 
   reportTask(message) {
     if (this.requested === false) return;
+    // After login the server reads the saved task and may drop it as too old or
+    // left behind. That can arrive after the player has asked for a new task and
+    // does not answer the request. The id cannot tell: it may be the same task,
+    // and a real answer may name a resupply or nothing. The fixed opening can.
+    if (this.serverTask?.replyBy && message.state === "stopped" &&
+        message.detail?.startsWith(`上次的脚本「${message.title || ""}」停在第 `)) {
+      this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
+      return;
+    }
     // A task held for this reason keeps reporting it after the settings apply.
     if (message.pauseKind === "recovery_policy" && !(message.state === "paused" && this.policyState === "applied" &&
       this.serverTask?.pauseKind === "recovery_policy")) this.refusePolicy();
@@ -4312,7 +4380,7 @@ export class FieldAssist {
       }
       this.host.takeMovement();
       this.checkpointOffer = null;
-      this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
+      this.serverTask = { id: offer.id, title: offer.title, replyBy: performance.now() + 8000, state: "running", detail: `从第 ${offer.step} 步继续` };
       this.resumedOffer = { id: offer.id, title: offer.title, step: offer.step, task: this.serverTask };
       this.controlWithPolicy({ action: "resume_checkpoint" });
       this.render();
@@ -5094,7 +5162,17 @@ export class FieldAssist {
   }
 
   bindCheckpointButtons() {
+    // The panel moves up into the place of the one pressed, and a second tap would
+    // reach what is there now: 快速遇敌, or 自动回信, which takes back what the player
+    // authorised.
+    const answered = (button, inPanel) => {
+      const place = button.getBoundingClientRect?.();
+      return () => { if (place) this.guardGonePlaces([{ button, place, inPanel }]); };
+    };
     this.resumeButton.onclick = () => {
+      // With the panel closed nothing moves, and 暂停 and 停止 come up close by: a
+      // press on those right after this one is meant.
+      const guard = this.panel && !this.panel.hidden && answered(this.resumeButton, true);
       try {
         this.resumeError = "";
         this.resumeCheckpoint(performance.now());
@@ -5102,11 +5180,14 @@ export class FieldAssist {
         this.resumeError = error.message;
         this.renderCheckpoint();
       }
+      if (guard) guard();
     };
     this.discardButton.onclick = () => {
+      const guard = answered(this.discardButton);
       this.resumeError = "";
       this.discardCheckpoint();
       this.renderCheckpoint();
+      guard();
     };
   }
 
@@ -5114,19 +5195,42 @@ export class FieldAssist {
     const offer = this.checkpointOffer;
     this.resumeBox.hidden = !offer && !this.resumeError;
     this.resumeButton.hidden = !offer;
+    this.discardButton.hidden = this.resumeBox.hidden;
     this.discardButton.textContent = offer ? "放弃" : "关闭";
     this.resumeButton.disabled = !!(this.run || this.serverTask);
     this.resumeText.textContent = this.resumeError || offer?.detail ||
       (offer ? `上次的脚本停在第 ${offer.step} 步，是否继续？` : "");
   }
 
+  // 补齐后继续 and 原地打旗 leave when the task moves on. A press already on its way
+  // to one would reach what took its place: 停止, a bookmark, or each other. For a
+  // second a press there does nothing.
+  taskButtonPlaces() {
+    return [this.fillButton, this.sigButton].filter(b => b && !b.hidden && b.textContent !== "先补齐再开始")
+      .map(button => ({ button, place: button.getBoundingClientRect?.() })).filter(({ place }) => place?.width);
+  }
+
+  guardGonePlaces(shown) {
+    const gone = shown.filter(({ button }) => button.hidden);
+    if (!gone.length) return;
+    this.gonePlaces = [...this.gonePlaces ?? [], ...gone];
+    setTimeout(() => { this.gonePlaces = this.gonePlaces.filter(old => !gone.includes(old)); }, 1000);
+  }
+
   render() {
     if (!this.hud) return;
+    const shown = this.taskButtonPlaces();
     this.syncEarlyRecovery();
     this.renderPolicyNotice();
     this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
-    this.summary.textContent = this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
+    // Only a start or a continue still waiting for its first report has replyBy.
+    // It is for display: requested would also hold back the task's STW plan.
+    // The wait comes first, as a portrait phone cuts the end of this line off.
+    const asked = this.serverTask?.replyBy ? this.serverTask : null;
+    if (asked && performance.now() >= asked.replyBy) asked.replyLate = true;
+    const late = asked?.replyLate && "未收到回执，请重登核对", reply = asked && (late || "等待启动回执");
+    this.summary.textContent = this.serverTask ? `${asked ? `${late || "等待回执"} · ` : ""}${this.serverTask.title} · ${this.serverTask.detail}`
       : mode ? `${labels[mode]} · ${this.status}` : this.status;
     if (this.encounterRecovery) {
       const detail = { recovering: "正在回复", no_recovery: "暂无可用回复", busy: "等待当前操作结束" };
@@ -5141,7 +5245,10 @@ export class FieldAssist {
     this.panelStatus.textContent = this.summary.textContent;
     const result = this.lastScriptResult;
     const finished = result && result.text === this.status && !this.status.includes("契约不符");
-    const notice = this.encounterRecovery || this.stwWatchText || this.run?.paused || this.serverTask?.state === "paused";
+    // The open panel hides the bar. The script page has the wait in its command
+    // line; other pages show it here. Both at once would move the page's buttons.
+    const notice = asked && this.panel.dataset.scriptVisible !== "true" ||
+      this.encounterRecovery || this.stwWatchText || this.run?.paused || this.serverTask?.state === "paused";
     this.panelStatus.hidden = !notice && (!!mode || this.status === "待命" || !!finished);
     this.contractResult.hidden = !result?.tally;
     this.contractResult.textContent = result?.tally ? [result.title, result.tally].filter(Boolean).join(" · ") : "";
@@ -5167,7 +5274,7 @@ export class FieldAssist {
     this.fillButton.textContent = filling ? (this.fillDeadline ? "等待补给回执" : "未收到回执，请重登核对") : pausedFill ? "补齐后继续" : "先补齐再开始";
     if (this.execution) {
       const task = this.serverTask, local = this.run;
-      const state = filling ? "等待补给回执" : task?.requested ? "等待启动回执" :
+      const state = filling ? "等待补给回执" : reply ? reply :
         task?.state === "paused" || local?.paused ? "暂停" : "执行中";
       this.execution.textContent = task ? [state, task.title, task.id, task.detail].filter(Boolean).join(" · ") :
         local ? [state, local.routeID || labels[local.mode], this.status].filter(Boolean).join(" · ") :
@@ -5185,8 +5292,9 @@ export class FieldAssist {
     this.trainingText.textContent = this.trainingSummary || "";
     this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
-    this.syncScriptRunner?.();
+    this.syncScriptRunner?.(reply);
     this.renderRoutePoints(!!mode);
+    this.guardGonePlaces(shown);
   }
 
   // renderRoutePoints shows where the map-page points are and offers to clear
@@ -5985,6 +6093,10 @@ export class FieldAssist {
     if (this.fillPending && this.fillDeadline && now >= this.fillDeadline) {
       this.fillDeadline = 0;
       this.render(); // Never infer failure or auto-resubmit a paid action.
+    }
+    if (this.serverTask?.replyBy && !this.serverTask.replyLate && now >= this.serverTask.replyBy) {
+      this.serverTask.replyLate = true;
+      this.render(); // Only the wording changes: nothing is resent, unlocked or failed.
     }
     this.expirePreparation();
     if (this.policyState === "pending" && now >= this.policyWaitUntil) {

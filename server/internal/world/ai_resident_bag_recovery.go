@@ -1,0 +1,165 @@
+package world
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+const residentBagWaitTimeout = "等待 waititem 超时"
+
+// residentBagProof is an isolated observation, not a fare authorization or
+// a ledger entry. The experiment has no live provider and cannot be enabled
+// by configuration, script, ordinary dispatch, or checkpoint restoration.
+type residentBagProof struct {
+	known, paid bool
+	until       time.Time
+	revision    uint64
+}
+
+type residentBagRecovery struct {
+	parent       *scriptCheckpoint // a private, in-memory binding; never a save slot
+	frame        residentScriptFrame
+	stack        []residentScriptFrame
+	deadline     time.Time
+	actor        *entity
+	life         int64
+	trans        int
+	pets         petBag
+	work, goal   string
+	selection    [3]string
+	intentUntil  time.Time
+	ledger       *residentWorkLedger
+	proof        *residentBagProof
+	original     residentBagProof
+	from, to     int
+	parked, used bool
+	result       string
+}
+
+// Only the isolated World fixture opts in. Arm one exact read-only line on
+// an already running resident, with one named pair of ordinary bag slots.
+func (w *World) armResidentBagRecovery(e *entity, proof *residentBagProof, from, to int) *residentBagRecovery {
+	r := e.aiActor.resident
+	run := r.script
+	if proof == nil || run == nil || run.bagRecovery != nil || !residentWaitOneBagSlot(run) ||
+		from < data.EquipSlots || from >= data.ItemSlots || to < data.EquipSlots || to >= data.ItemSlots || from == to ||
+		e.pets == nil || r.scriptCheckpoint != nil || run.activityID != "" || run.travelQuest != "" {
+		return nil
+	}
+	parent := w.residentScriptCheckpoint(e, run, false)
+	work := w.residentCurrentWork(e).Key
+	if parent == nil || work == "" {
+		return nil
+	}
+	g := &residentBagRecovery{parent: parent, frame: run.residentScriptFrame, stack: slices.Clone(run.stack),
+		deadline: run.expires, actor: e, life: e.char.ID, trans: e.char.Trans, pets: *e.pets,
+		work: work, goal: r.intent.Goal, selection: residentBagSelection(r.intent), intentUntil: r.intent.Until, ledger: r.workLedger,
+		proof: proof, original: *proof, from: from, to: to}
+	run.bagRecovery = g
+	return g
+}
+
+func residentBagSelection(r residentIntent) [3]string {
+	bid := residentSelectedBid(r)
+	return [3]string{bid.Goal, bid.Script, bid.Quest}
+}
+
+func residentWaitOneBagSlot(run *residentScriptRun) bool {
+	return run.script != nil && run.pc >= 0 && run.pc < len(run.script.Code) &&
+		slices.Equal(run.script.Code[run.pc], []string{"waititem", "空位", "1", "1"})
+}
+
+func (w *World) parkResidentBagRecovery(e *entity, run *residentScriptRun, reason string) bool {
+	g := run.bagRecovery
+	if g == nil || g.used || g.parked || run.retries != residentScriptRetries ||
+		reason != residentBagWaitTimeout || run.residentScriptFrame != g.frame || !residentWaitOneBagSlot(run) || w.freeBagSlots(e) != 0 {
+		return false
+	}
+	// Keep the original trial and its live stack as the sole executor. No
+	// helper script, ordinary pause/resume, new trial, save or spend occurs.
+	g.parked = true
+	return true
+}
+
+func (g *residentBagRecovery) problem(w *World, e *entity, run *residentScriptRun) string {
+	r, now := e.aiActor.resident, w.now()
+	switch {
+	case !g.original.known || *g.proof != g.original || run.flight != nil || run.shinkuFlight != nil ||
+		r.intent.heroDeparture != nil || r.intent.heroReload != nil || r.intent.genou != nil || r.intent.genouReload != nil:
+		return "unresolved_payment"
+	case !now.Before(g.deadline) || !now.Before(g.original.until) ||
+		(!g.intentUntil.IsZero() && !now.Before(g.intentUntil)) || !run.expires.Equal(g.deadline):
+		return "expired"
+	case g.actor != e || w.players[e.id] != e || r.script != run || e.char.ID != g.life || e.char.Trans != g.trans ||
+		r.scriptCheckpoint != nil || e.inv == nil || e.pets == nil || e.pets.Pets != g.pets.Pets ||
+		e.pets.Battle != g.pets.Battle || e.pets.Ride != g.pets.Ride || e.window != nil || e.follow != nil || e.bus != nil ||
+		e.floor != g.parent.Floor || e.x != g.parent.X || e.y != g.parent.Y || g.parent.questChanged(e) ||
+		r.workLedger != g.ledger || w.residentCurrentWork(e).Key != g.work || r.intent.Goal != g.goal ||
+		residentBagSelection(r.intent) != g.selection ||
+		!r.intent.Until.Equal(g.intentUntil) || run.entryID != g.parent.Program || !residentScriptCheckpointable(run) || run.help != nil ||
+		run.residentScriptFrame != g.frame || !slices.Equal(run.stack, g.stack) || !residentWaitOneBagSlot(run):
+		return "changed_parent"
+	}
+	for _, frame := range append(slices.Clip(g.stack), g.frame) {
+		if w.aiActors.scripts[frame.script.ID] != frame.script {
+			return "changed_parent"
+		}
+	}
+	if why, wait := w.residentCheckpointProblem(e, g.parent); why != "" || wait {
+		return "changed_parent"
+	}
+	return ""
+}
+
+// Merge one complete pair or do nothing. No split, swap, sale, discard or
+// partial move; the native primitive is only used after checking the inputs.
+func (g *residentBagRecovery) mergeOne(w *World, e *entity) bool {
+	inv := e.inv
+	src, dst := inv[g.from], inv[g.to]
+	if src == nil || dst == nil || src == dst || src.ID != dst.ID ||
+		*src != (Item{ID: src.ID, Pile: src.Pile}) || *dst != (Item{ID: dst.ID, Pile: dst.Pile}) {
+		return false
+	}
+	def, limit := w.itemDef(src), w.inventoryPileLimit(e)
+	if def == nil || !def.CanPile || def.DropAtLogout || def.VanishDrop || def.UseFunc != "" || def.UseAction != nil ||
+		(def.Type != data.ItemDish && def.Type != data.ItemOther) || strings.HasPrefix(def.Name, "*") || w.residentProtectedItem(def) ||
+		src.count() >= limit || dst.count() > limit-src.count() {
+		return false
+	}
+	total := src.count() + dst.count()
+	return inv.mergePile(g.from, g.to, limit) && inv[g.from] == nil && inv[g.to] == dst && dst.count() == total
+}
+
+// Only the parked phase can dispatch the remedy. Even on success this tick
+// stops just after the original read-only instruction, before any next op.
+func (w *World) stepResidentBagRecovery(e *entity, run *residentScriptRun) bool {
+	g := run.bagRecovery
+	g.parked, g.used = false, true
+	stop := func(reason string) bool {
+		g.result = reason
+		w.finishResidentScript(e, "一次免费合堆未能接回原步 · "+reason, false)
+		return false
+	}
+	if why := g.problem(w, e, run); why != "" {
+		return stop(why)
+	}
+	if w.freeBagSlots(e) != 0 || !g.mergeOne(w, e) || w.freeBagSlots(e) != 1 {
+		return stop("no_actual_space")
+	}
+	if why := g.problem(w, e, run); why != "" {
+		return stop(why)
+	}
+	// Exactly the already-validated waititem, not the rest of the script.
+	line := run.script.Code[run.pc]
+	if w.executeResidentScriptLine(e, run, line[0], line[1:]) || run.pc != g.frame.pc+1 {
+		return stop("original_step_not_crossed")
+	}
+	run.retry, run.blockedAt = time.Time{}, time.Time{}
+	run.backtrack, run.retryReason = false, ""
+	g.result = "crossed_original_step"
+	w.publishItems(e, false) // no new save path or storage format
+	return true
+}
