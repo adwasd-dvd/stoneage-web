@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,24 +19,47 @@ import (
 
 var errFinalResidentSave2749 = errors.New("2749: rejected final resident write")
 
-// Pass through to SQLite except for the selected resident's final snapshot.
-// arm is set only after Flush and before the cancellation path is entered.
+type finalResidentAttempt2749 struct {
+	raw string
+	err error
+}
+
+// Observe only this resident, after the old checkpoint has drained. Refuse the
+// first attempt at most once; an unexpected second write must not be hidden.
 type finalResidentStore2749 struct {
 	store.Store
-	key, attempted string
-	armed, reject  bool
-	attempts       int
+	key              string
+	armed, reject    bool
+	entered, proceed chan struct{}
+	attempts         []finalResidentAttempt2749
+	archived         int
 }
 
 func (s *finalResidentStore2749) PutKV(ctx context.Context, key, value string) error {
-	if s.armed && key == s.key {
-		s.attempts++
-		s.attempted = value
-		if s.reject {
-			return errFinalResidentSave2749
-		}
+	if !s.armed || key != s.key {
+		return s.Store.PutKV(ctx, key, value)
 	}
-	return s.Store.PutKV(ctx, key, value)
+	idx := len(s.attempts)
+	s.attempts = append(s.attempts, finalResidentAttempt2749{raw: value})
+	if idx == 0 && s.entered != nil {
+		close(s.entered)
+		<-s.proceed
+	}
+	var err error
+	if s.reject && idx == 0 {
+		err = errFinalResidentSave2749
+	} else {
+		err = s.Store.PutKV(ctx, key, value)
+	}
+	s.attempts[idx].err = err
+	return err
+}
+
+func (s *finalResidentStore2749) PutAIProfile(ctx context.Context, key, value string) error {
+	if s.armed && key == s.key {
+		s.archived++ // Guard the ordinary KV fixture against an unobserved archive write.
+	}
+	return s.Store.PutAIProfile(ctx, key, value)
 }
 
 // Let exactly the same assertions run on the old void Run and on the proposed
@@ -58,12 +82,17 @@ func TestShutdownFinalResidentSave2749(t *testing.T) {
 		reject bool
 	}{{"one_final_write_rejected", true}, {"write_succeeds_and_resumes_once", false}} {
 		t.Run(test.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { checkFinalResidentSave2749(t, test.reject) })
+			synctest.Test(t, func(t *testing.T) { checkFinalResidentSave2749(t, test.reject, false) })
 		})
 	}
 }
 
-func checkFinalResidentSave2749(t *testing.T, reject bool) {
+// A queue-path diagnostic, not a second World.Run failure or a service test.
+func TestShutdownFinalResidentSplitQueue2749(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { checkFinalResidentSave2749(t, true, true) })
+}
+
+func checkFinalResidentSave2749(t *testing.T, reject, split bool) {
 	t.Helper()
 	const parentID, childID = "2749-parent", "2749-child"
 	const gold, itemID, itemPile = 417, 274901, 3
@@ -129,6 +158,7 @@ func checkFinalResidentSave2749(t *testing.T, reject bool) {
 		w := New(game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 2749)
 		w.now = func() time.Time { return now }
 		// No history archival, commissions, encounters, autonomous ticks or network.
+		w.RecordAIHistory = false
 		if err := w.LoadAIActors(ctx, 1, 1); err != nil {
 			t.Fatal(err)
 		}
@@ -178,32 +208,51 @@ func checkFinalResidentSave2749(t *testing.T, reject bool) {
 	}
 	checkCP(w.residentScriptCheckpoint(e, p.resident.script, false), 2, "8")
 
-	// Park the real worker until both shutdown save calls have enqueued. This
-	// freezes their normal same-key coalescing before either can hit the DB.
-	parked, release := make(chan struct{}), make(chan struct{})
-	w.saves <- func() { close(parked); <-release }
-	<-parked
+	pending := func() bool {
+		w.saveMu.Lock()
+		defer w.saveMu.Unlock()
+		_, queued := w.saveLatest[p.key]
+		return queued
+	}
+	var result error
+	var staged bool
 	gate.armed = true
-	stop, cancel := context.WithCancel(ctx)
-	cancel() // the only World.Run turn is the actual cancellation branch
-	done := make(chan error, 1)
-	go func() { done <- runFinalSave2749(w, stop) }()
-	synctest.Wait()
-	close(release)
-	result := <-done
+	if split {
+		// Force the opposite order: the first job has been popped before the
+		// second producer runs. A Store-side gate alone cannot coalesce those.
+		gate.entered, gate.proceed = make(chan struct{}), make(chan struct{})
+		allowWrite := sync.OnceFunc(func() { close(gate.proceed) })
+		defer allowWrite()
+		w.save(e)
+		synctest.Wait()
+		select {
+		case <-gate.entered:
+		default:
+			t.Fatal("split control never entered the first popped write")
+		}
+		popped := !pending()
+		w.saveProgress(e)
+		staged = popped && pending() && len(gate.attempts) == 1
+		allowWrite()
+	} else {
+		// Park the real worker ahead of dequeue, not inside Store.PutKV.
+		// Both ordinary shutdown producers can coalesce before either hits SQLite.
+		parked, release := make(chan struct{}), make(chan struct{})
+		w.saves <- func() { close(parked); <-release }
+		<-parked
+		stop, cancel := context.WithCancel(ctx)
+		cancel() // the only World.Run turn is the actual cancellation branch
+		done := make(chan error, 1)
+		go func() { done <- runFinalSave2749(w, stop) }()
+		synctest.Wait()
+		staged = pending() && len(gate.attempts) == 0 && gate.archived == 0
+		close(release)
+		result = <-done
+	}
 	if !w.Flush(time.Second) {
 		t.Fatal("queue sentinel did not pass after final write")
 	}
-	if gate.attempts != 1 {
-		t.Fatalf("final write gate hit %d times, want one", gate.attempts)
-	}
-	state := decode(gate.attempted)
-	checkCP(state.ScriptCheckpoint, 2, "8")
 	owner := p.char.ID
-	if state.ID != owner {
-		t.Fatal("final write did not target the original resident")
-	}
-	checkAssets("final payload", state.Gold, parseInventory(state.Items), parsePets(state.Pets), owner)
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -212,9 +261,44 @@ func checkFinalResidentSave2749(t *testing.T, reject bool) {
 	freshDB := open()
 	defer freshDB.Close()
 	freshRaw := read(freshDB, p.key)
-	wantRaw, wantPC, wantN := gate.attempted, 2, "8"
-	if reject {
+	var refused, written int
+	var writtenRaw string
+	for _, attempt := range gate.attempts {
+		switch {
+		case errors.Is(attempt.err, errFinalResidentSave2749):
+			refused++
+		case attempt.err == nil:
+			written++
+			writtenRaw = attempt.raw
+		default:
+			t.Errorf("unexpected underlying store failure: %v", attempt.err)
+		}
+	}
+	freshPC := -1
+	if cp := decode(freshRaw).ScriptCheckpoint; cp != nil && cp.Resident != nil && len(cp.Resident.Frames) == 2 {
+		freshPC = cp.Resident.Frames[1].PC
+	}
+	t.Logf("staged=%t sentinel=passed attempts=%d refused=%d successful=%d archive=%d reopenedChildPC=%d",
+		staged, len(gate.attempts), refused, written, gate.archived, freshPC)
+	wantAttempts, wantRefused, wantWritten := 1, 0, 1
+	wantRaw, wantPC, wantN := writtenRaw, 2, "8"
+	if reject && !split {
+		wantRefused, wantWritten = 1, 0
 		wantRaw, wantPC, wantN = oldRaw, 0, "7"
+	} else if split {
+		wantAttempts, wantRefused = 2, 1
+	}
+	if !staged || len(gate.attempts) != wantAttempts || refused != wantRefused || written != wantWritten || gate.archived != 0 {
+		t.Fatalf("wrong queue or write outcome, want staged non-archive attempts/refused/successful=%d/%d/%d",
+			wantAttempts, wantRefused, wantWritten)
+	}
+	for _, attempt := range gate.attempts {
+		state := decode(attempt.raw)
+		checkCP(state.ScriptCheckpoint, 2, "8")
+		if state.ID != owner {
+			t.Fatal("final write did not target the original resident")
+		}
+		checkAssets("final payload", state.Gold, parseInventory(state.Items), parsePets(state.Pets), owner)
 	}
 	if freshRaw != wantRaw {
 		t.Fatal("fresh SQLite handle did not read the expected durable snapshot")
@@ -227,6 +311,9 @@ func checkFinalResidentSave2749(t *testing.T, reject bool) {
 	}
 	checkCP(restored.resident.scriptCheckpoint, wantPC, wantN)
 	checkAssets("reloaded profile", restored.char.Gold, parseInventory(restored.char.Items), parsePets(restored.char.Pets), owner)
+	if split {
+		return // Only the two producers and queue were exercised, not World.Run.
+	}
 	if reject {
 		if !errors.Is(result, errFinalResidentSave2749) {
 			t.Fatalf("final resident write rejected once, queue drained and SQLite reopened old PC=0, but World.Run returned %v", result)
