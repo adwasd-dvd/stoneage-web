@@ -176,19 +176,73 @@ type shutdownRetryCheck2749 struct {
 	ok   bool
 }
 
-// Run at most one batch per arm, for the earliest red beat. All failed
-// facets at that beat are listed; count_NN lets a receipts reader detect
-// partial delivery. This is not a new verdict for passing later beats.
-func reportShutdownRetryFirst2749(t *testing.T, beat string, bad []string) {
-	if len(bad) == 0 {
+// Phase layouts keep common bits stable. The final bits depend on which
+// original joint assertion applies; they are not a global pass bitmap.
+const shutdownRetryCommon2749 = "one_decision dose hp bag gold mp pets resident position "
+
+func shutdownRetryMask2749(fields, bad []string) (uint32, error) {
+	if len(fields) == 0 || len(fields) > 19 {
+		return 0, fmt.Errorf("invalid retry field layout width: %d", len(fields))
+	}
+	var mask uint32
+	for _, name := range bad {
+		index := slices.Index(fields, name)
+		if index < 0 {
+			return 0, fmt.Errorf("retry failure field not in layout: %q", name)
+		}
+		bit := uint32(1) << index
+		if mask&bit != 0 {
+			return 0, fmt.Errorf("duplicate retry failure field: %q", name)
+		}
+		mask |= bit
+	}
+	return mask, nil
+}
+
+// Emit exactly one evidence leaf for the first red beat (or all-match).
+// x reports a fixture entrance/version fault, not a recovery judgment.
+// An n suffix marks a guarded predicate that cannot be evaluated: the
+// original pending frame (w), or the active run's identity and PC (r/p).
+func reportShutdownRetryFirst2749(t *testing.T, beat, phase string, unavailable bool, bad []string) {
+	if beat == "" && phase == "" && len(bad) == 0 && !unavailable {
 		t.Run("first/all_ticks_match", func(*testing.T) {})
 		return
 	}
-	prefix := "first/" + beat + "/"
-	t.Run(prefix+fmt.Sprintf("count_%02d", len(bad)), func(*testing.T) {})
-	for _, name := range bad {
-		t.Run(prefix+name, func(t *testing.T) { t.Error("original assertion component failed") })
+	var layout string
+	var guarded uint32
+	switch phase {
+	case "w":
+		layout = shutdownRetryCommon2749 + "pending frame active suspended resumed dropped handed_back slots action"
+		guarded = 1 << 10
+	case "d":
+		layout = shutdownRetryCommon2749 + "pending active dropped resumed handed_back drop_reason"
+	case "r", "p":
+		layout = shutdownRetryCommon2749 + "pending active same_run from_original pc resumed dropped handed_back"
+		guarded = 7 << 11
+		if phase == "r" {
+			layout += " heal slots"
+		}
+	case "x":
+		layout = "gate_entrance version_fault"
 	}
+	mask, err := shutdownRetryMask2749(strings.Fields(layout), bad)
+	if err == nil && (mask == 0 || !slices.Contains([]string{"m2s", "m1s", "zero", "p1ms", "p2ms", "p3ms"}, beat) ||
+		unavailable && (guarded == 0 || mask&guarded != 0) || phase == "d" && mask&(1<<8) != 0) {
+		err = fmt.Errorf("inconsistent retry diagnostic encoding")
+	}
+	if err != nil {
+		t.Run("first/encoding_error", func(t *testing.T) { t.Error(err) })
+		return
+	}
+	suffix := ""
+	if unavailable {
+		suffix = "n"
+	}
+	name := fmt.Sprintf("first/%s_%s%05x%s", beat, phase, mask, suffix)
+	if phase == "x" {
+		name = fmt.Sprintf("first/%s_x%02x", beat, mask)
+	}
+	t.Run(name, func(t *testing.T) { t.Error("first retry assertion component failed") })
 }
 
 // Each leaf starts a separate, same-seed resident, then closes and reopens
@@ -400,7 +454,8 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 			var onceHP int
 			var resumed *residentScriptRun
 			var firstBad []string
-			firstBeat := ""
+			firstBeat, firstPhase := "", ""
+			var firstUnavailable bool
 			for tick, b := range beats {
 				offset := offsets[tick]
 				inWindow := offset < 0
@@ -467,9 +522,19 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 					shutdownRetryCheck2749{"resident", after.id == id}, shutdownRetryCheck2749{"position", (tc.stale && !waiting) || after.pos == start})
 				if firstBeat == "" && (len(invalid) != 0 || len(bad) != 0) {
 					firstBeat, firstBad = labels[tick], bad
-					if len(invalid) != 0 {
-						firstBad = invalid
-					} // Do not attribute an unisolated beat to recovery.
+					switch {
+					case len(invalid) != 0:
+						// Do not attribute an unisolated beat to recovery.
+						firstPhase, firstBad = "x", invalid
+					case waiting:
+						firstPhase, firstUnavailable = "w", after.pending != original
+					case tc.stale:
+						firstPhase = "d"
+					case tick == 2 || tc.full && tick == 4:
+						firstPhase, firstUnavailable = "r", after.run == nil
+					default:
+						firstPhase, firstUnavailable = "p", after.run == nil
+					}
 				}
 				t.Logf("%v: pending/active/PC decision %t/%t/%d→%t/%t/%d; gate changes pending=%t run=%t HP=%d; dose/HP %d/%d→%d/%d",
 					offset, before.pending != nil, before.run != nil, before.pc, after.pending != nil, after.run != nil, after.pc,
@@ -478,7 +543,7 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 					t.Logf("%v: gate bounces %d→%d, recheck changed=%t, script marker %t→%t", offset, b.beforeGate.gateBounces, before.gateBounces, b.beforeGate.gateRecheck != before.gateRecheck, b.beforeGate.gateHasScript, before.gateHasScript)
 				}
 			}
-			reportShutdownRetryFirst2749(t, firstBeat, firstBad)
+			reportShutdownRetryFirst2749(t, firstBeat, firstPhase, firstUnavailable, firstBad)
 		})
 	}
 }

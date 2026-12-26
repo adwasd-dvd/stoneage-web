@@ -152,20 +152,31 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 				// These are the eight components of the old +300s verdict,
 				// decided on the same pre/post scalars on the test goroutine.
 				// An active run is publication evidence, not execution.
-				for _, check := range []shutdownRetryCheck2749{
+				checks := []shutdownRetryCheck2749{
 					{"claimed", !claimed}, {"kept_checkpoint", keptCheckpoint}, {"no_active", noRun},
 					{"suspended", beforeStats.Suspended == afterStats.Suspended},
 					{"resumed", beforeStats.Resumed == afterStats.Resumed},
 					{"dropped", beforeStats.Dropped == afterStats.Dropped},
 					{"handed_back", beforeStats.HandedBack == afterStats.HandedBack},
 					{"slots", slotsDelta == 0},
-				} {
-					t.Run("p300s/"+check.name, func(t *testing.T) {
-						if !check.ok {
-							t.Error("original +300s wait assertion component failed")
-						}
-					})
 				}
+				fields := []string{"claimed", "kept_checkpoint", "no_active", "suspended", "resumed", "dropped", "handed_back", "slots"}
+				var bad []string
+				for _, check := range checks {
+					if !check.ok {
+						bad = append(bad, check.name)
+					}
+				}
+				mask, err := shutdownRetryMask2749(fields, bad)
+				if err != nil {
+					t.Run("p300s/encoding_error", func(t *testing.T) { t.Error(err) })
+					return
+				}
+				t.Run(fmt.Sprintf("p300s/m%02x", mask), func(t *testing.T) {
+					if mask != 0 {
+						t.Error("original +300s wait assertion component failed")
+					}
+				})
 			})
 		}
 	}
