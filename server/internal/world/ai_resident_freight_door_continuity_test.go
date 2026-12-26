@@ -86,9 +86,15 @@ func TestResidentFreightDoorPickup2735(t *testing.T) {
 					t.Errorf("first open entry did not land stably without paying: %d (%d,%d) cash=%d goal=%s", e.floor, e.x, e.y, e.char.Gold, e.aiActor.goal)
 					return
 				}
+				if !checkFreightDoorLegs2735(t, "before pickup payment", r.freightAccount.ShuttleLegs, 1) {
+					return
+				}
 				for i := 0; i < 150 && !residentHasFreight(e); i++ {
 					now = now.Add(250 * time.Millisecond)
 					step()
+					if !checkFreightDoorLegs2735(t, "pickup step (including deposit)", r.freightAccount.ShuttleLegs, 1) {
+						return
+					}
 					if r.script != run || e.floor != door.ToFloor {
 						t.Errorf("lost the same pickup on the way to the counter: floor=%d goal=%s", e.floor, e.aiActor.goal)
 						return
@@ -114,12 +120,13 @@ func TestResidentFreightDoorPickup2735(t *testing.T) {
 
 func TestResidentFreightDoorSettlement2735(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		script *activities.Script
+		name     string
+		script   *activities.Script
+		wantLegs int // before settlement
 	}{
-		{"ordinary", nil},
-		{"village_held_feather", &residentFreightScript},
-		{"jiajia_restock", &residentJiajiaFreightScript},
+		{"ordinary", nil, 0},
+		{"village_held_feather", &residentFreightScript, 1},
+		{"jiajia_restock", &residentJiajiaFreightScript, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -170,12 +177,18 @@ func TestResidentFreightDoorSettlement2735(t *testing.T) {
 				// under test: stage the same resident, bag and ledger at the destination.
 				w.placeOnFloor(e, from.ToFloor, from.ToX, from.ToY, 0)
 				cash := e.char.Gold
+				if !checkFreightDoorLegs2735(t, "before pickup payment", r.freightAccount.ShuttleLegs, tc.wantLegs) {
+					return
+				}
 				for i := 0; i < 150 && !residentHasFreight(e); i++ {
 					now = now.Add(200 * time.Millisecond)
 					e.stepTokens = StepBurst
 					if !w.residentFreightTrade(e, source, destination, -1) {
 						break
 					}
+				}
+				if !checkFreightDoorLegs2735(t, "after pickup payment", r.freightAccount.ShuttleLegs, tc.wantLegs) {
+					return
 				}
 				order := r.freightAccount
 				if order.Started == 0 || order.Cargo != destination.cargo || order.Units <= 0 || order.Deposit != cash-e.char.Gold ||
@@ -219,6 +232,9 @@ func TestResidentFreightDoorSettlement2735(t *testing.T) {
 						t.Errorf("expected one legal step off the occupied door, got %d (%d,%d)", e.floor, e.x, e.y)
 						return
 					}
+					if !checkFreightDoorLegs2735(t, "off occupied door before settlement", r.freightAccount.ShuttleLegs, tc.wantLegs) {
+						return
+					}
 				}
 				step()
 				if e.floor != door.ToFloor || e.x != door.ToX || e.y != door.ToY || r.freightAccount != order || e.char.Gold != cash-order.Deposit-cost {
@@ -233,9 +249,16 @@ func TestResidentFreightDoorSettlement2735(t *testing.T) {
 						return
 					}
 				}
-				if tc.script != nil && !residentHasFreight(e) {
-					step() // Jiajia consumes the settlement result on the next script tick.
+				if !residentHasFreight(e) {
+					// Check the sale tick before a later script tick can reset the route.
+					if !checkFreightDoorLegs2735(t, "immediately after clearing cargo", r.freightAccount.ShuttleLegs, 0) {
+						return
+					}
+					if tc.script != nil {
+						step() // Jiajia consumes the settlement result on the next script tick.
+					}
 				}
+				checkFreightDoorLegs2735(t, "after settlement", r.freightAccount.ShuttleLegs, 0)
 				net := order.Units * margin
 				if !residentCounter(clerk).reached(e.x, e.y) || residentHasFreight(e) || r.freightAccount.Cargo != 0 || r.script != nil ||
 					e.char.Gold != cash+net-cost || w.countItem(e, feather) != held || (run != nil && (run.freightResult == nil || *run.freightResult != net)) {
@@ -303,6 +326,15 @@ func stepOntoClosedFreightDoor2735(t *testing.T, w *World, e *entity, stop *resi
 	}
 	t.Errorf("closed step should occupy the entrance, got %d (%d,%d)", e.floor, e.x, e.y)
 	return false
+}
+
+func checkFreightDoorLegs2735(t *testing.T, stage string, got, want int) bool {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s: shuttle legs got %d, want %d", stage, got, want)
+		return false
+	}
+	return true
 }
 
 func assertFreightDoorReceipts2735(t *testing.T, e *entity, pickups, drops, settlements int) {

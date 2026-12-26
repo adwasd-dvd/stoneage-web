@@ -64,10 +64,16 @@ func TestResidentFreightDoorInterruptedOrder2735(t *testing.T) {
 			r.freightAccount.ShuttleLegs = 1
 			w.placeOnFloor(e, from.ToFloor, from.ToX, from.ToY, 0)
 			cash := e.char.Gold
+			if !checkFreightDoorLegs2735(t, "before pickup payment", r.freightAccount.ShuttleLegs, 1) {
+				return
+			}
 			for i := 0; i < 150 && !residentHasFreight(e); i++ {
 				now = now.Add(200 * time.Millisecond)
 				e.stepTokens = StepBurst
 				w.residentFreightTrade(e, source, destination, -1)
+			}
+			if !checkFreightDoorLegs2735(t, "after pickup payment", r.freightAccount.ShuttleLegs, 1) {
+				return
 			}
 			order := r.freightAccount // freeze the value, not the live field
 			if order.Cargo != destination.cargo || order.Units <= 0 || order.Deposit != order.Units*good.price || order.Started == 0 {
@@ -76,6 +82,9 @@ func TestResidentFreightDoorInterruptedOrder2735(t *testing.T) {
 			id, key := e.char.ID, e.aiActor.key
 			assertPaid := func(stage string) {
 				t.Helper()
+				if !checkFreightDoorLegs2735(t, stage, r.freightAccount.ShuttleLegs, 1) {
+					t.FailNow()
+				}
 				if e.char.ID != id || e.aiActor.key != key || r.freightAccount != order || w.countItem(e, order.Cargo) != order.Units ||
 					w.countItem(e, feather) != 1 || e.char.Gold != cash-order.Deposit {
 					t.Fatalf("%s: original shipment changed: order=%+v want=%+v gold=%d cargo=%d feathers=%d", stage, r.freightAccount, order, e.char.Gold, w.countItem(e, order.Cargo), w.countItem(e, feather))
@@ -157,6 +166,9 @@ func TestResidentFreightDoorInterruptedOrder2735(t *testing.T) {
 				}
 				p := w.aiActors.profiles[aiCompanionProfiles]
 				r = p.resident
+				if !checkFreightDoorLegs2735(t, "SQLite readback before placement", r.freightAccount.ShuttleLegs, 1) {
+					return
+				}
 				if p.char.ID != id || p.key != key || p.char.Floor != destination.circuit.villageFloor || p.char.X != x || p.char.Y != y || r.freightAccount != order || r.script != nil || r.scriptCheckpoint != nil {
 					t.Fatalf("SQLite restore did not recover the original position and receipt before placement: %+v", r.freightAccount)
 				}
@@ -269,6 +281,9 @@ func TestResidentFreightDoorInterruptedOrder2735(t *testing.T) {
 					assertPaid("walking to original order counter")
 				}
 			}
+			if !residentHasFreight(e) && !checkFreightDoorLegs2735(t, "immediately after clearing cargo", r.freightAccount.ShuttleLegs, 0) {
+				return
+			}
 			net := order.Units * margin
 			for range 3 {
 				tickScript() // no late execution of the old run
@@ -277,6 +292,7 @@ func TestResidentFreightDoorInterruptedOrder2735(t *testing.T) {
 				e.char.Gold != cash+net || w.countItem(e, feather) != 1 || (mode == "trade_rejects_open_door" && (run.freightResult == nil || *run.freightResult != net)) {
 				t.Fatalf("settlement: cash=%d want=%d floor=%d (%d,%d) residual=%+v", e.char.Gold, cash+net, e.floor, e.x, e.y, r.freightAccount)
 			}
+			checkFreightDoorLegs2735(t, "after settlement and late ticks", r.freightAccount.ShuttleLegs, 0)
 			assertFreightDoorReceipts2735(t, e, 1, 1, 1)
 			t.Logf("%s: one native settlement at %d (%d,%d), cargo=%d units=%d deposit=%d net=%+d heldFeather=1", mode, e.floor, e.x, e.y, order.Cargo, order.Units, order.Deposit, net)
 		})
