@@ -29,6 +29,8 @@ func requireRideStateWire2754(t *testing.T, label string, state rideStateWire275
 	}
 }
 
+const hitOrderStartMountHP2754 = 60
+
 func TestSharedMountHitOrder2754(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_DATA")
 	if dir == "" {
@@ -93,7 +95,7 @@ func TestSharedMountHitOrder2754(t *testing.T) {
 				separate = petSlot != twinSlot && p.pets.Pets[petSlot] != p.pets.Pets[twinSlot]
 				for _, slot := range []int{petSlot, twinSlot} {
 					pet := p.pets.Pets[slot]
-					pet.FreeName, pet.HP, pet.Vital, pet.Str, pet.Tgh, pet.Dex = "same2754", 60, 10500, 0, 0, 0
+					pet.FreeName, pet.HP, pet.Vital, pet.Str, pet.Tgh, pet.Dex = "same2754", hitOrderStartMountHP2754, 10500, 0, 0, 0
 					pet.VariableAI, pet.Counter, pet.Critical = 10000, 0, 0
 					pet.Attr = [4]int{}
 				}
@@ -131,7 +133,7 @@ func TestSharedMountHitOrder2754(t *testing.T) {
 				room = p.fight.room
 				x, pet, a, b := room.b.F[ownerSeat], room.b.F[petSeat], room.b.F[foeSeat], room.b.F[secondSeat]
 				ready = room.pvp && room.turn == 0 && p.fight.pet == petSlot && p.pets.Ride == mountSlot &&
-					x != nil && x.Ride != nil && x.Ride.HP == 60 && pet != nil && pet.HP == 60 && pet.MaxHP == 420 &&
+					x != nil && x.Ride != nil && x.Ride.HP == hitOrderStartMountHP2754 && pet != nil && pet.HP == hitOrderStartMountHP2754 && pet.MaxHP == 420 &&
 					(x.Ride.Fighter == pet) == tc.shared && a != nil && b != nil && w.players[v].watch == room
 				if ready {
 					// Only tune fixture inputs. 0..10% initiative jitter cannot
@@ -176,14 +178,18 @@ func TestSharedMountHitOrder2754(t *testing.T) {
 				x, p := room.b.F[ownerSeat], room.b.F[petSeat]
 				if x != nil && x.Alive() && x.Ride != nil && p != nil && p.HP == 0 && !p.Flown && room.turn == 1 {
 					mountHP = x.Ride.HP
-					truthOK = x.Ride.Fell == wantFall && (tc.shared && mountHP == 0 || !tc.shared && mountHP > 0 && mountHP < 60)
+					truthOK = x.Ride.Fell == wantFall && (tc.shared && mountHP == 0 || !tc.shared && mountHP > 0 && mountHP < hitOrderStartMountHP2754)
 				}
 			})
 			if !truthOK {
 				t.Fatalf("fixture never reached round 1 truth: shared=%t spell=%t wantFell=%t mountHP=%d", tc.shared, tc.spell, wantFall, mountHP)
 			}
+			viewNames := [...]string{"rider", "opposing_lead", "opposing_ally", "watcher"}
 			for i, cl := range clients {
-				checkRideHitTurn2754(t, i, cl.take(), tc.shared, tc.spell)
+				msgs := cl.take()
+				t.Run(viewNames[i], func(t *testing.T) {
+					checkRideHitTurn2754(t, i, msgs, tc.shared, tc.spell, mountHP)
+				})
 			}
 			// Re-enter via the real watch path after the action pair. This is a
 			// snapshot, not a replay of the hit or the fall. PvP is not rescue.
@@ -191,13 +197,16 @@ func TestSharedMountHitOrder2754(t *testing.T) {
 				w.BattleCommand(v, "leave", -1, -1)
 				watchCl.take() // deliberate exit boundary
 				w.JoinBattle(v)
-				checkRideRewatch2754(t, watchCl.take(), 0, wantFall)
+				msgs := watchCl.take()
+				t.Run("watch_reentry", func(t *testing.T) {
+					checkRideRewatch2754(t, msgs, 0, wantFall)
+				})
 			}
 		})
 	}
 }
 
-func checkRideHitTurn2754(t *testing.T, view int, msgs []proto.Message, shared, spell bool) {
+func checkRideHitTurn2754(t *testing.T, view int, msgs []proto.Message, shared, spell bool, mountHP int) {
 	t.Helper()
 	var turn *proto.BattleTurn
 	for _, msg := range msgs {
@@ -233,6 +242,17 @@ func checkRideHitTurn2754(t *testing.T, view int, msgs []proto.Message, shared, 
 	if first < 0 || second <= first {
 		t.Fatalf("view %d same-turn order not established: first=%d second=%d events=%+v", view, first, second, turn.Events)
 	}
+	secondHP := 0
+	if !shared {
+		// A separate mount starts at 60 and loses only the rider-targeted
+		// blow's legacy pet damage. Check that accounting against server
+		// truth separately; never fill a missing or zero wire HP from truth.
+		petDamage := turn.Events[second].PetDamage
+		secondHP = hitOrderStartMountHP2754 - petDamage
+		if petDamage <= 0 || secondHP <= 0 || secondHP != mountHP {
+			t.Fatalf("view %d legacy split does not explain positive mount remainder: start=%d petDamage=%d want=%d server=%d", view, hitOrderStartMountHP2754, petDamage, secondHP, mountHP)
+		}
+	}
 	raw, err := proto.Encode(turn)
 	if err != nil {
 		t.Fatal(err)
@@ -245,25 +265,40 @@ func checkRideHitTurn2754(t *testing.T, view int, msgs []proto.Message, shared, 
 	if err := json.Unmarshal(raw, &frame); err != nil || len(frame.Events) != len(turn.Events) {
 		t.Fatalf("view %d cannot align encoded events: %v", view, err)
 	}
-	for i, ev := range frame.Events {
-		switch {
-		case shared && (i == first || i == second && !spell):
-			var updates []rideStateWire2754
-			if err := json.Unmarshal(ev.RideUpdates, &updates); err != nil || len(updates) != 1 {
-				t.Errorf("view %d event %d missing exactly one explicit ride update: %s", view, i, ev.RideUpdates)
-				continue
-			}
-			requireRideStateWire2754(t, "per-hit update", updates[0], 0, i == second)
-		case i == first || shared && spell:
-			if ev.RideUpdates != nil {
-				t.Errorf("view %d event %d updated a separate mount or unchanged zero mount: %s", view, i, ev.RideUpdates)
-			}
-		case shared && i != second:
-			if ev.RideUpdates != nil {
-				t.Errorf("view %d event %d received a displaced or duplicate ride update: %s", view, i, ev.RideUpdates)
-			}
+	t.Run("first_hit", func(t *testing.T) {
+		if shared {
+			requireHitRideUpdate2754(t, first, frame.Events[first].RideUpdates, 0, false)
+		} else if got := frame.Events[first].RideUpdates; got != nil {
+			t.Errorf("event %d updated a separate mount on the pet hit: %s", first, got)
 		}
+	})
+	t.Run("second_hit", func(t *testing.T) {
+		if shared && spell {
+			if got := frame.Events[second].RideUpdates; got != nil {
+				t.Errorf("event %d updated the unchanged zero mount on a spell hit: %s", second, got)
+			}
+			return
+		}
+		requireHitRideUpdate2754(t, second, frame.Events[second].RideUpdates, secondHP, shared)
+	})
+	if shared {
+		t.Run("other_events", func(t *testing.T) {
+			for i, ev := range frame.Events {
+				if i != first && i != second && ev.RideUpdates != nil {
+					t.Errorf("event %d received a displaced or duplicate ride update: %s", i, ev.RideUpdates)
+				}
+			}
+		})
 	}
+}
+
+func requireHitRideUpdate2754(t *testing.T, index int, raw json.RawMessage, hp int, fell bool) {
+	t.Helper()
+	var updates []rideStateWire2754
+	if err := json.Unmarshal(raw, &updates); err != nil || len(updates) != 1 {
+		t.Fatalf("event %d missing exactly one explicit ride update: %s", index, raw)
+	}
+	requireRideStateWire2754(t, "per-hit update", updates[0], hp, fell)
 }
 
 func checkRideRewatch2754(t *testing.T, msgs []proto.Message, hp int, fell bool) {
