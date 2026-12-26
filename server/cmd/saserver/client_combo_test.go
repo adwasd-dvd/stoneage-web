@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -207,6 +209,11 @@ func jointStepsBeforeTrap(t *testing.T) string {
 	if steps == nil {
 		t.Fatal("the trap edit is not in the patched method")
 	}
+	// Taken from the client build of be7592aa, the last one before #2727.
+	const built = "3e3acc338dd950bfe8e65e3df144e095ba02155037c3be60c402539d5a89c466"
+	if sum := sha256.Sum256(steps); hex.EncodeToString(sum[:]) != built {
+		t.Fatal("this is not the method that build has")
+	}
 	return string(steps)
 }
 
@@ -239,6 +246,23 @@ func TestJointRecoilPatchGuards(t *testing.T) {
 	} {
 		if got := patchJointCombo([]byte(client)); got != nil {
 			t.Errorf("%s: the client must be left alone", name)
+		}
+	}
+}
+
+// Two old methods in one client, of the same version or not, leave no way to
+// tell which one plays: neither may be replaced.
+func TestJointRecoilPatchLeavesMixedVersions(t *testing.T) {
+	methods := map[rune]string{'A': string(clientJointStepsOld), 'B': jointStepsBeforeTrap(t)}
+	for _, order := range []string{"AA", "BB", "AB", "BA", "AAB", "ABA", "BAA", "ABB", "BAB", "BBA"} {
+		client := "class BattleScreen {\n"
+		for _, version := range order {
+			client += methods[version]
+		}
+		client += "}\n"
+		if got := patchJointCombo([]byte(client)); got != nil {
+			t.Errorf("%s: the client must be left alone, got %d of A and %d of B", order,
+				strings.Count(string(got), methods['A']), strings.Count(string(got), methods['B']))
 		}
 	}
 }
