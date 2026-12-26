@@ -41,6 +41,8 @@ type residentBagRecovery struct {
 	parked, used bool
 	merged       bool   // native bag write; independent of whether the script resumed
 	result       string // original-step outcome, never proof of a bag write
+
+	ticketStackAmbiguous bool // sticky for this binding; does not assert which unit was consumed
 }
 
 // Only the isolated World fixture opts in. Arm one exact read-only line on
@@ -90,6 +92,20 @@ func residentBagHasOriginalTicket(inv *inventory, ticket *Item) bool {
 	return found
 }
 
+// Observe only a successful native merge involving the exact bound object.
+// Removing a unit later cannot recover provenance, even if the old value,
+// slot and position all match again. No item or payment observation is edited.
+func (e *entity) noteResidentBagPileMerge(src, dst *Item) {
+	if e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.resident.script == nil {
+		return
+	}
+	g := e.aiActor.resident.script.bagRecovery
+	if g != nil && g.actor == e && !g.used && g.ticketAtArm.ID > 0 &&
+		(g.original.ticket == src || g.original.ticket == dst) {
+		g.ticketStackAmbiguous = true
+	}
+}
+
 func (g *residentBagRecovery) paymentKnown(inv *inventory) bool {
 	if !g.original.known || *g.proof != g.original {
 		return false
@@ -98,7 +114,7 @@ func (g *residentBagRecovery) paymentKnown(inv *inventory) bool {
 	if !g.original.paid {
 		return ticket == nil // explicit free evidence, not inferred from a missing ticket
 	}
-	return g.ticketAtArm.ID > 0 && residentBagHasOriginalTicket(inv, ticket) && *ticket == g.ticketAtArm
+	return !g.ticketStackAmbiguous && g.ticketAtArm.ID > 0 && residentBagHasOriginalTicket(inv, ticket) && *ticket == g.ticketAtArm
 }
 
 func residentBagSelection(r residentIntent) [3]string {
@@ -173,7 +189,7 @@ func (g *residentBagRecovery) mergeOne(w *World, e *entity) (wrote, freed bool) 
 		return false, false
 	}
 	total := src.count() + dst.count()
-	wrote = inv.mergePile(g.from, g.to, limit)
+	wrote = e.mergeBagPile(g.from, g.to, limit)
 	return wrote, wrote && inv[g.from] == nil && inv[g.to] == dst && dst.count() == total
 }
 
