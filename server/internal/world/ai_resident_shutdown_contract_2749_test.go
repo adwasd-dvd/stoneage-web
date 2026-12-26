@@ -1,0 +1,340 @@
+package world
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+const shutdownContract2749Seed = 2749
+
+// Minimal setup from the frozen standalone baseline fixture. The candidate
+// deliberately does not depend on (or run alongside) its old verdicts.
+// Do serializes state with Run; fatal checks belong outside its callback.
+func openShutdownContract2749(t *testing.T, g *data.Game, path string, now *time.Time) (*World, store.Store, func()) {
+	t.Helper()
+	db, err := store.OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), shutdownContract2749Seed)
+	w.now = func() time.Time { return *now }
+	w.RecordAIHistory = true
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	closed := false
+	stop := func() {
+		if closed {
+			return
+		}
+		closed = true
+		started := time.Now()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Error("World.Run did not return; do not close a live writer or reuse this database")
+			return
+		}
+		// Do not let the cleanup Flush conceal Run's 10s fallback.
+		if time.Since(started) >= 10*time.Second {
+			t.Error("World.Run may have used its timeout fallback")
+		}
+		// These barriers only protect cleanup; success is checked on disk.
+		if !w.Flush(time.Second) {
+			t.Error("World save worker did not quiesce")
+			return
+		}
+		familyDone := make(chan struct{})
+		select {
+		case w.fam.saves <- func() { close(familyDone) }:
+		case <-time.After(time.Second):
+			t.Error("could not enqueue family cleanup sentinel")
+			return
+		}
+		select {
+		case <-familyDone:
+		case <-time.After(time.Second):
+			t.Error("family save worker did not quiesce")
+			return
+		}
+		close(w.saves)
+		close(w.fam.saves)
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(stop)
+	return w, db, stop
+}
+
+func shutdownContract2749Do(t *testing.T, w *World, f func()) {
+	t.Helper()
+	w.Do(f)
+	if w.Panics() != 0 {
+		t.Fatalf("World recovered %d panics", w.Panics())
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+func shutdownContract2749Load(t *testing.T, w *World) *aiActorProfile {
+	t.Helper()
+	if err := w.LoadUnifiedAIActors(t.Context(), 1, 1); err != nil {
+		t.Error(err)
+		return nil
+	}
+	w.aiActors.nextTick = w.now().Add(24 * time.Hour)
+	return w.aiActors.profiles[aiCompanionProfiles]
+}
+
+func shutdownContract2749Read(t *testing.T, db store.Store, key string) aiActorSave {
+	t.Helper()
+	raw, err := db.GetKV(t.Context(), key)
+	if err != nil || raw == "" {
+		t.Fatalf("resident row: present=%t error=%v", raw != "", err)
+	}
+	var saved aiActorSave
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		t.Fatal(err)
+	}
+	return saved
+}
+
+func registerShutdownContract2749Script(w *World, script *activities.Script) {
+	if w.aiActors.scripts == nil {
+		w.aiActors.scripts = make(map[string]*activities.Script)
+	}
+	w.aiActors.scripts[script.ID] = script
+}
+
+// Each leaf starts a separate, same-seed resident, then closes and reopens
+// SQLite and the World against that leaf's file. No retry metadata is put
+// into the reopened state by the test: the production path must carry it.
+func TestResidentShutdownRetryContract2749(t *testing.T) {
+	const medicine, gold, scriptCap = 60003, 27249, 6
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	loaded, err := data.Load(dir)
+	if err != nil {
+		t.Fatalf("required isolated World game data: %v", err)
+	}
+	game := *loaded
+	game.Items = maps.Clone(loaded.Items)
+	game.Items[medicine] = &data.ItemDef{ID: medicine, Name: "fixture recovery", UseFunc: "ITEM_useRecovery", Argument: "体10"}
+	script := &activities.Script{ID: "resident-shutdown-2749-retry", Title: "近期受阻原步", RunMinutes: 10, Code: [][]string{
+		{"useitem", "1"}, {"delay", "120000"},
+	}}
+	for _, tc := range []struct {
+		name                  string
+		heldGate, stale, full bool
+	}{
+		{name: "main_decision_four_ticks"},
+		{name: "training_gate_wait_then_main_decision", heldGate: true},
+		{name: "changed_script_drops_once_even_at_capacity", stale: true, full: true},
+		{name: "valid_capacity_wait_then_one_release", full: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+			path := filepath.Join(t.TempDir(), "retry.db")
+			start := assistRoutePoint{fishingVillage, 67, 62}
+			w, _, stop := openShutdownContract2749(t, &game, path, &now)
+			var key, pets, items string
+			var id int64
+			var hp, mp int
+			var deadline time.Time
+			shutdownContract2749Do(t, w, func() {
+				p := shutdownContract2749Load(t, w)
+				if p == nil {
+					return
+				}
+				e := w.placeAIActor(p, start.Floor, start.X, start.Y)
+				if e == nil {
+					t.Error("source resident not placed")
+					return
+				}
+				maxHP, maxMP := w.maxHPMP(e)
+				hp, mp = maxHP-12, maxMP
+				// Native useitem can heal, but normal low-HP field care must not
+				// consume the dose before either recovery entrance is reached.
+				if hp*5 < maxHP*4 || hp <= 0 {
+					t.Error("fixture needs HP room above the auto-care threshold")
+					return
+				}
+				e.char.HP, e.char.MP, e.char.Gold = hp, mp, gold
+				e.inv[data.EquipSlots] = &Item{ID: medicine, Pile: 2}
+				key, id, pets, items = p.key, e.char.ID, e.pets.String(), e.inv.String()
+				registerShutdownContract2749Script(w, script)
+				w.startResidentScript(e, script)
+				run := p.resident.script
+				if run == nil {
+					t.Error("fixture script did not start")
+					return
+				}
+				w.residentActivityBlocked(e, activities.Step{Plan: "测试断点", Task: "近期受阻"}, "夹具阻塞")
+				if run.blockedAt != now {
+					t.Error("fixture did not stamp the original blocked step")
+					return
+				}
+				deadline = run.blockedAt.Add(residentScriptBlockedWindow)
+				now = deadline.Add(-2 * time.Second)
+				if w.residentScriptCheckpoint(e, run, false) == nil || run.pc != 0 || w.residentPauseExclusion(run) != "近期遇阻，暂缓重试" {
+					t.Error("fixture must permit saving the original step but reject rotation retry")
+				}
+			})
+			stop() // Existing direct cancellation is the only leave path under test.
+			if t.Failed() {
+				return
+			}
+
+			v, db, _ := openShutdownContract2749(t, &game, path, &now)
+			saved := shutdownContract2749Read(t, db, key)
+			if cp := saved.ScriptCheckpoint; cp == nil || cp.Resident == nil || cp.Program != script.ID || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].PC != 0 ||
+				saved.ID != id || saved.HP != hp || saved.Gold != gold || saved.Pets != pets || saved.Items != items {
+				t.Fatal("disk must retain the original PC0 and asset baseline before recovery")
+			}
+			shutdownContract2749Do(t, v, func() {
+				p := shutdownContract2749Load(t, v)
+				if p == nil {
+					return
+				}
+				v.EnableAIResidentExpeditions()
+				v.Rules.EncounterRate = 0
+				registerShutdownContract2749Script(v, script)
+				e := v.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+				r := p.resident
+				cp := r.scriptCheckpoint
+				if e == nil || r.script != nil || cp == nil || cp.Resident == nil || cp.Program != script.ID ||
+					len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].PC != 0 || e.char.HP != hp || e.char.MP != mp || !now.Before(deadline) ||
+					(assistRoutePoint{e.floor, e.x, e.y}) != start {
+					t.Error("reopen must present a pending original breakpoint at its saved position, before cutoff")
+					return
+				}
+				if why, _ := v.residentCheckpointProblem(e, cp); why != "" {
+					t.Errorf("initial qualification must not already be invalid: %q", why)
+					return
+				}
+				frozen, err := json.Marshal(cp)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				// Remove unrelated supply schedules; leave both actual resume and
+				// subsequent decision paths enabled. Capacity is a counter seam only.
+				r.nextGearSupply, r.nextEnergySupply = deadline.Add(time.Hour), deadline.Add(time.Hour)
+				if tc.full {
+					v.aiActors.activeScriptTrials = scriptCap
+				}
+				if tc.heldGate {
+					r.training.gateBounces, r.training.gateRecheck = 1, deadline
+					r.training.gateHoldState = residentGateStateOf(e)
+				}
+				wantBag := parseInventory(items)
+				wantBag[data.EquipSlots].Pile = 1
+				stats := v.aiActors.scriptResume
+				lastHistorySeq := 0
+				if len(p.history) != 0 {
+					lastHistorySeq = p.history[len(p.history)-1].Seq
+				}
+				offsets := []time.Duration{-2 * time.Second, -time.Second, 0, time.Millisecond}
+				if tc.full && !tc.stale {
+					offsets = append(offsets, 2*time.Millisecond, 3*time.Millisecond)
+				}
+				var onceHP int
+				var resumed *residentScriptRun
+				for tick, offset := range offsets {
+					now = deadline.Add(offset)
+					if tc.stale && tick == 2 {
+						changed := *script
+						changed.Code = slices.Clone(script.Code)
+						changed.Code[1] = []string{"delay", "120001"}
+						registerShutdownContract2749Script(v, &changed)
+						if why, wait := v.residentCheckpointProblem(e, cp); why != "脚本已更新或不再可用" || wait {
+							t.Errorf("version fault was not eligible for the stale branch: %q", why)
+						}
+					}
+					if tc.full && !tc.stale && tick == 4 {
+						v.aiActors.activeScriptTrials = scriptCap - 1
+					}
+					inWindow := offset < 0
+					waiting := inWindow || tc.full && !tc.stale && tick < 4
+					if tc.heldGate && v.residentGateHeld(e) != inWindow {
+						t.Errorf("offset %v did not isolate the intended training-gate entrance", offset)
+					}
+					beforeSteps, beforeSlots := v.aiActors.nativeSteps, v.aiActors.activeScriptTrials
+					beforeIntent := r.intent
+					// One real resident decision, not resume/stepResidentScript calls.
+					// The +1ms observation deliberately bypasses outer roster cadence.
+					v.stepAIResident(e)
+					got := v.aiActors.scriptResume
+					if v.aiActors.nativeSteps != beforeSteps+1 {
+						t.Errorf("offset %v: not one resident decision", offset)
+					}
+					if waiting {
+						seen, err := json.Marshal(r.scriptCheckpoint)
+						if err != nil || r.scriptCheckpoint != cp || !bytes.Equal(seen, frozen) || r.script != nil || got != stats || v.aiActors.activeScriptTrials != beforeSlots {
+							t.Errorf("offset %v: wait took/changed original PC0, launched a script or changed resume/drop/slot counters (before=%+v after=%+v)", offset, stats, got)
+						}
+						if r.intent != beforeIntent || r.training.gateLayover || r.trainingRoute != nil || r.nativeRouteID != "" || e.assistTask != nil || e.fight != nil || e.window != nil {
+							t.Errorf("offset %v: waiting fell through to a different resident action", offset)
+						}
+					} else if tc.stale {
+						if r.scriptCheckpoint != nil || r.script != nil && r.script.entryID == script.ID || got.Dropped != stats.Dropped+1 || got.Resumed != stats.Resumed || got.HandedBack != stats.HandedBack {
+							t.Errorf("offset %v: changed script must drop once, not resume even when slots are full: %+v", offset, got)
+						}
+						reasons := 0
+						for _, event := range p.history {
+							if event.Seq > lastHistorySeq && event.Kind == "断点失效" && strings.Contains(event.Text, "脚本已更新或不再可用") {
+								reasons++
+							}
+						}
+						if reasons != 1 {
+							t.Errorf("offset %v: changed-script drop reason emitted %d times, want 1", offset, reasons)
+						}
+					} else {
+						run := r.script
+						first := tick == 2 || tc.full && tick == 4
+						if first {
+							resumed, onceHP = run, e.char.HP
+						}
+						if r.scriptCheckpoint != nil || run == nil || run != resumed || run.resumed != cp || run.pc != 1 ||
+							got.Resumed != stats.Resumed+1 || got.Dropped != stats.Dropped || got.HandedBack != stats.HandedBack {
+							t.Errorf("offset %v: eligible release must take the same breakpoint and advance PC0→1 exactly once: %+v", offset, got)
+						}
+						if first && (onceHP < hp+9 || onceHP > hp+11 || v.aiActors.activeScriptTrials != beforeSlots+1) {
+							t.Errorf("offset %v: one native recovery and one slot expected; HP %d→%d, slots %d→%d", offset, hp, onceHP, beforeSlots, v.aiActors.activeScriptTrials)
+						}
+					}
+					wantHP, wantDoses, wantItems := hp, 2, items
+					if !waiting && !tc.stale {
+						wantHP, wantDoses, wantItems = onceHP, 1, wantBag.String()
+					}
+					if e.char.HP != wantHP || v.countItem(e, medicine) != wantDoses || e.inv.String() != wantItems {
+						t.Errorf("offset %v: dose=%d HP=%d, want dose=%d HP=%d and matching bag", offset, v.countItem(e, medicine), e.char.HP, wantDoses, wantHP)
+					}
+					if e.char.Gold != gold || e.char.MP != mp || e.pets.String() != pets || e.char.ID != id ||
+						((!tc.stale || waiting) && (assistRoutePoint{e.floor, e.x, e.y}) != start) {
+						t.Errorf("offset %v: unexpected money, pet, resident or waiting/resumed position change", offset)
+					}
+				}
+			})
+		})
+	}
+}
