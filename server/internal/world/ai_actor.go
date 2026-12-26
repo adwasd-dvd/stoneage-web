@@ -655,6 +655,8 @@ func (w *World) saveAIActor(e *entity) {
 		body, _ := json.Marshal(mailBody{From: e.char.ID, Name: e.name, Date: w.mailDate(), Text: msg + "回信「约见」就能约地点。"})
 		notice = string(body)
 	}
+	// Capture the shutdown reporter in this job; coalescing replaces the job as a whole.
+	onSaveFailure := w.finalResidentSaveFailed
 	w.enqueue(queueKey, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -668,6 +670,9 @@ func (w *World) saveAIActor(e *entity) {
 		}
 		if err != nil {
 			w.log.Warn("保存 AI 玩家失败", "profile", p.key, "error", err)
+			if onSaveFailure != nil {
+				onSaveFailure(err)
+			}
 			return
 		}
 		if captured {
