@@ -256,24 +256,32 @@ func TestResidentFreightDoorSettlement2735(t *testing.T) {
 
 func freightDoorResident2735(t *testing.T, w *World, now *time.Time) *entity {
 	t.Helper()
-	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-		t.Error(err)
+	if !loadFreightDoorResidents2735(t, w) {
 		return nil
 	}
-	w.EnableAIResidentExpeditions()
-	w.EnableResidentPacing()
-	w.RecordAIHistory = true
 	w.now = func() time.Time { return *now }
-	w.aiActors.scripts = map[string]*activities.Script{
-		residentFreightScript.ID:       &residentFreightScript,
-		residentJiajiaFreightScript.ID: &residentJiajiaFreightScript,
-	}
 	p := w.aiActors.profiles[aiCompanionProfiles]
 	p.resident.circuit = &fishingCircuit
 	e := w.placeAIActor(p, fishingVillage, 104, 81)
 	e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, 5000, -1, 1
 	e.inv = &inventory{}
 	return e
+}
+
+func loadFreightDoorResidents2735(t *testing.T, w *World) bool {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Error(err)
+		return false
+	}
+	w.EnableAIResidentExpeditions()
+	w.EnableResidentPacing()
+	w.RecordAIHistory = true
+	w.aiActors.scripts = map[string]*activities.Script{
+		residentFreightScript.ID:       &residentFreightScript,
+		residentJiajiaFreightScript.ID: &residentJiajiaFreightScript,
+	}
+	return true
 }
 
 func stepOntoClosedFreightDoor2735(t *testing.T, w *World, e *entity, stop *residentFreightStop) bool {
