@@ -220,7 +220,9 @@ async function checkFoot(page, touch, noise, size, failed, tab) {
   }
   // The report lands while 补齐后继续 or 原地打旗 is held, or while the finger is
   // where one is about to appear. Letting go does nothing, and a later press works.
-  for (const [from, to] of [["fill", "flag"], ["flag", "fill"], ["fill", "running"], ["flag", "running"], ["running", "fill"], ["running", "flag"]])
+  // The task may also run for a moment between the two, with neither shown.
+  for (const [from, to, gap] of [["fill", "flag"], ["flag", "fill"], ["fill", "running"], ["flag", "running"], ["running", "fill"], ["running", "flag"],
+    ["fill", "flag", 20], ["flag", "fill", 20], ["fill", "flag", 150], ["flag", "fill", 150]])
     for (const [part, depth] of grid) {
       noise.length = 0;
       await open(page, tasks[2], tab);
@@ -229,6 +231,7 @@ async function checkFoot(page, touch, noise, size, failed, tab) {
       const at = await place(page, field(from === "running" ? to : from), part, depth);
       if (from === "running") { await show(from); await page.waitForTimeout(1050); }
       if (at) { await down(at); await page.waitForTimeout(70); }
+      if (gap) { await show("running"); await page.waitForTimeout(gap); }
       await show(to);
       await page.waitForTimeout(70);
       if (at) await up();
@@ -245,7 +248,7 @@ async function checkFoot(page, touch, noise, size, failed, tab) {
       }
       count++;
       if (!at || got !== ["", 1, tab, false, false].join() || asks || later !== want)
-        failed.push([size, mouse, "foot", tab, from + "→" + to, "held on it", part, depth, at ? "" : "out of reach", got, "later " + later, ...noise].join(" "));
+        failed.push([size, mouse, "foot", tab, from + (gap ? "→running " + gap + "ms→" : "→") + to, "held on it", part, depth, at ? "" : "out of reach", got, "later " + later, ...noise].join(" "));
     }
   stale = true;
   // Gone buttons leave nothing in their place, and still work when meant.
