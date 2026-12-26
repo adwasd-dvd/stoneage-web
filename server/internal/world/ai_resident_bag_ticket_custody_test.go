@@ -356,21 +356,20 @@ func TestResidentBagTicketCustody2703(t *testing.T) {
 			}
 			firstCheck(first.used, "must_mark_used")
 			firstCheck(!first.parked, "must_leave_parked_phase")
-			t.Run("first_handoff_b"+string(handoffBits), func(t *testing.T) {
-				t.Logf("first handoff: pc=%d->%d ok=%v result=%q waitPC=%d ownerRetained=%v used=%v parked=%v",
-					before.frame.pc, first.frame.pc, firstOK, first.result, first.waitPC, first.owner == run, first.used, first.parked)
-				if len(handoff) != 0 {
-					t.Errorf("first handoff mismatches=%v: pc=%d->%d ok=%v result=%q", handoff, before.frame.pc, first.frame.pc, firstOK, first.result)
-				}
-			})
 			firstAssets, firstAssetBits := assetDiff(first, original)
-			t.Run("first_assets_b"+string(firstAssetBits), func(t *testing.T) {
-				t.Logf("first assets: original slot=%d tickets=%v->%v gold=%v->%v merged=%v", wantSlot,
-					before.ticketCounts, first.ticketCounts, before.gold, first.gold, first.merged)
-				if len(firstAssets) != 0 {
-					t.Errorf("first handoff changed assets or ground: %v", firstAssets)
+			// Pack the first listed failure as the most significant bit in each
+			// group. The path contains 8 + 12 + 5*7 booleans, not observations.
+			pack := func(bits []byte) uint16 {
+				var mask uint16
+				for _, b := range bits {
+					mask = mask<<1 | uint16(b-'0')
 				}
-			})
+				return mask
+			}
+			diagnosticName := fmt.Sprintf("d_%02x_%03x", pack(handoffBits), pack(firstAssetBits))
+			var details [attempts]struct {
+				progress, assets [3][]string // original, first, previous
+			}
 			previous := first
 			for j, trial := range replay {
 				legacy := parentDiff(trial.state, original)
@@ -386,20 +385,39 @@ func TestResidentBagTicketCustody2703(t *testing.T) {
 					bit(len(legacyAssets) != 0), bit(len(sinceFirstAssets) != 0), bit(len(newAssets) != 0), bit(trial.ok)}
 				record(&sinceFirst, !trial.ok, "replay_must_return_false")
 				record(&newDiff, !trial.ok, "replay_must_return_false")
-				t.Run(fmt.Sprintf("replay_%d_b%s", j+1, bits), func(t *testing.T) {
-					if len(legacy) != 0 || len(sinceFirst) != 0 || len(newDiff) != 0 {
-						t.Errorf("replay parent/original=%v progress/since-first=%v progress/this-call=%v", legacy, sinceFirst, newDiff)
-					} else {
-						t.Log("replay progress unchanged against both baselines")
-					}
-					if len(legacyAssets) != 0 || len(sinceFirstAssets) != 0 || len(newAssets) != 0 {
-						t.Errorf("replay assets/original=%v assets/since-first=%v assets/this-call=%v", legacyAssets, sinceFirstAssets, newAssets)
-					} else {
-						t.Log("replay assets unchanged against both baselines")
-					}
-				})
+				diagnosticName += fmt.Sprintf("_%02x", pack(bits))
+				details[j].progress = [3][]string{legacy, sinceFirst, newDiff}
+				details[j].assets = [3][]string{legacyAssets, sinceFirstAssets, newAssets}
 				previous = trial.state
 			}
+			// Keep the original errors but emit only one diagnostic terminal
+			// path for this arm. A failure must not short-circuit later reports.
+			t.Run(diagnosticName, func(t *testing.T) {
+				t.Logf("first handoff: pc=%d->%d ok=%v result=%q waitPC=%d ownerRetained=%v used=%v parked=%v",
+					before.frame.pc, first.frame.pc, firstOK, first.result, first.waitPC, first.owner == run, first.used, first.parked)
+				if len(handoff) != 0 {
+					t.Errorf("first handoff mismatches=%v: pc=%d->%d ok=%v result=%q", handoff, before.frame.pc, first.frame.pc, firstOK, first.result)
+				}
+				t.Logf("first assets: original slot=%d tickets=%v->%v gold=%v->%v merged=%v", wantSlot,
+					before.ticketCounts, first.ticketCounts, before.gold, first.gold, first.merged)
+				if len(firstAssets) != 0 {
+					t.Errorf("first handoff changed assets or ground: %v", firstAssets)
+				}
+				for j, detail := range details {
+					legacy, sinceFirst, newDiff := detail.progress[0], detail.progress[1], detail.progress[2]
+					legacyAssets, sinceFirstAssets, newAssets := detail.assets[0], detail.assets[1], detail.assets[2]
+					if len(legacy) != 0 || len(sinceFirst) != 0 || len(newDiff) != 0 {
+						t.Errorf("replay %d: parent/original=%v progress/since-first=%v progress/this-call=%v", j+1, legacy, sinceFirst, newDiff)
+					} else {
+						t.Logf("replay %d: progress unchanged against both baselines", j+1)
+					}
+					if len(legacyAssets) != 0 || len(sinceFirstAssets) != 0 || len(newAssets) != 0 {
+						t.Errorf("replay %d: assets/original=%v assets/since-first=%v assets/this-call=%v", j+1, legacyAssets, sinceFirstAssets, newAssets)
+					} else {
+						t.Logf("replay %d: assets unchanged against both baselines", j+1)
+					}
+				}
+			})
 		})
 	}
 }
