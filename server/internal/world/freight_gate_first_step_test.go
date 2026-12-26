@@ -17,7 +17,32 @@ func TestFreightGateFirstStep(t *testing.T) {
 	w, db, _ := setup(t)
 	c := newChar(t, db, "freightFirstStep", 2000, 91, 90)
 	client := &fakeClient{}
+	// Check the login reply separately from every placement and tested step.
+	oneEntry := func(t *testing.T, stage string, msgs []proto.Message) *proto.EnterFloor {
+		t.Helper()
+		var entry *proto.EnterFloor
+		count := 0
+		for _, msg := range msgs {
+			if m, ok := msg.(*proto.EnterFloor); ok {
+				entry = m
+				count++
+			}
+		}
+		if count != 1 || entry.MoveEpoch <= 0 {
+			t.Fatalf("%s: got %d EnterFloor, last=%+v, want one with positive epoch", stage, count, entry)
+		}
+		return entry
+	}
+	entryAt := func(t *testing.T, stage string, msgs []proto.Message, want [3]int) *proto.EnterFloor {
+		t.Helper()
+		entry := oneEntry(t, stage, msgs)
+		if [3]int{entry.Floor, entry.X, entry.Y} != want {
+			t.Fatalf("%s: EnterFloor at %d (%d,%d), want %v", stage, entry.Floor, entry.X, entry.Y, want)
+		}
+		return entry
+	}
 	w.Enter(c, client)
+	oneEntry(t, "login", client.take())
 	id := int(c.ID)
 	var now time.Time
 	var gold int
@@ -75,45 +100,63 @@ func TestFreightGateFirstStep(t *testing.T) {
 			if approach < 0 {
 				t.Fatal("no native approach to the entrance")
 			}
-			for _, phase := range []struct {
-				name   string
-				second int64
-				open   bool
-			}{{"last_closed_second", 3696, false}, {"first_open_second", 3697, true},
-				{"open_middle", 4000, true}, {"last_open_second", 4909, true}, {"first_closed_second", 4910, false}} {
-				t.Run(phase.name, func(t *testing.T) {
-					rounds := 1
-					if phase.name == "open_middle_cold" {
-						rounds = 10
+			start := [3]int{from[0], sx, sy}
+			stageSource := func(t *testing.T, second int64, cold bool) *proto.EnterFloor {
+				t.Helper()
+				w.Do(func() {
+					now = time.Unix(saEra+second, 0)
+					e := w.players[id]
+					w.placeOnFloor(e, from[0], sx, sy, approach)
+					e.stepTokens, e.lastStep = StepBurst, time.Time{}
+					if cold {
+						delete(e.landingViews, to[0])
 					}
-					for round := 1; round <= rounds; round++ {
+				})
+				entry := entryAt(t, "source placement", client.take(), start)
+				position(t, start, entry.MoveEpoch)
+				return entry
+			}
+			for _, phase := range []struct {
+				name       string
+				second     int64
+				open, warm bool
+				rounds     int
+			}{
+				{"last_closed_second", 3696, false, false, 1},
+				{"first_open_second", 3697, true, false, 1},
+				{"open_middle_cold", 4000, true, false, 10},
+				{"open_middle_warm_return", 4000, true, true, 1},
+				{"last_open_second", 4909, true, false, 1},
+				{"first_closed_second", 4910, false, false, 1},
+			} {
+				t.Run(phase.name, func(t *testing.T) {
+					for round := 1; round <= phase.rounds; round++ {
 						t.Run(fmt.Sprintf("step_%02d", round), func(t *testing.T) {
-							start := [3]int{from[0], sx, sy}
-							w.Do(func() {
-								now = time.Unix(saEra+phase.second, 0)
-								e := w.players[id]
-								w.placeOnFloor(e, from[0], sx, sy, approach)
-								e.stepTokens, e.lastStep = StepBurst, time.Time{}
-								if phase.warm {
-									// Separately seed the memo as if the same landing had been sent before.
-									w.landingView(e, to[0], to[1], to[2])
-								} else {
-									delete(e.landingViews, to[0])
+							source := stageSource(t, phase.second, true)
+							if phase.warm {
+								// Fixture only: send a real prior same-point EnterFloor on
+								// this connection; do not populate the map memo by hand.
+								w.Do(func() { w.placeOnFloor(w.players[id], to[0], to[1], to[2], approach) })
+								prior := entryAt(t, "warm fixture prior landing", client.take(), to)
+								if prior.Landing == nil || prior.MoveEpoch != source.MoveEpoch+1 {
+									t.Fatalf("warm fixture did not send the cold landing at next epoch: %+v", prior)
 								}
-							})
-							source, ok := find[*proto.EnterFloor](client.take())
-							if !ok || [3]int{source.Floor, source.X, source.Y} != start || source.MoveEpoch <= 0 {
-								t.Fatalf("unsynchronized source floor: %+v", source)
+								position(t, to, prior.MoveEpoch)
+								source = stageSource(t, phase.second, false)
+								if source.MoveEpoch != prior.MoveEpoch+1 {
+									t.Fatalf("warm fixture source epoch=%d, want %d", source.MoveEpoch, prior.MoveEpoch+1)
+								}
 							}
 							epoch := source.MoveEpoch
 							w.MoveFromEntry(id, sx, sy, approach, epoch)
 							msgs := client.take()
+							wantLanding := !phase.warm
 							var entries, corrections, timeNotices int
 							for _, m := range msgs {
 								switch m := m.(type) {
 								case *proto.EnterFloor:
 									entries++
-									if [3]int{m.Floor, m.X, m.Y} != to || m.MoveEpoch != epoch+1 || (m.Landing != nil) == phase.warm {
+									if [3]int{m.Floor, m.X, m.Y} != to || m.MoveEpoch != epoch+1 || (m.Landing != nil) != wantLanding {
 										t.Errorf("unexpected EnterFloor: floor=%d (%d,%d), epoch=%d, inline map=%t", m.Floor, m.X, m.Y, m.MoveEpoch, m.Landing != nil)
 									}
 								case *proto.PosCorrect:
@@ -169,9 +212,9 @@ func TestFreightGateFirstStep(t *testing.T) {
 								w.Do(func() { now = time.Unix(saEra+4910, 0) })
 								w.MoveFromEntry(id, indoor[1], indoor[2], (dir+4)%len(MOVE), epoch+1)
 								exit := client.take()
-								msg, ok := find[*proto.EnterFloor](exit)
-								if !ok || [3]int{msg.Floor, msg.X, msg.Y} != from || msg.MoveEpoch != epoch+2 {
-									t.Errorf("explicit return step: %+v", msg)
+								msg := entryAt(t, "explicit return step", exit, from)
+								if msg.MoveEpoch != epoch+2 {
+									t.Errorf("explicit return epoch=%d, want %d", msg.MoveEpoch, epoch+2)
 								}
 								if _, ok := find[*proto.PosCorrect](exit); ok {
 									t.Error("explicit return was rejected")
@@ -183,15 +226,8 @@ func TestFreightGateFirstStep(t *testing.T) {
 				})
 			}
 			t.Run("open_non_time_rejections", func(t *testing.T) {
-				start := [3]int{from[0], sx, sy}
-				w.Do(func() {
-					now = time.Unix(saEra+4000, 0)
-					e := w.players[id]
-					w.placeOnFloor(e, from[0], sx, sy, approach)
-					e.stepTokens, e.lastStep = StepBurst, time.Time{}
-				})
-				source, ok := find[*proto.EnterFloor](client.take())
-				if !ok || source.MoveEpoch <= 1 {
+				source := stageSource(t, 4000, true)
+				if source.MoveEpoch <= 1 {
 					t.Fatalf("cannot form a nonzero stale epoch: %+v", source)
 				}
 				epoch := source.MoveEpoch
