@@ -47,6 +47,7 @@ func TestDuelMountStart2754(t *testing.T) {
 				}
 				p.FreeName, p.HP, p.Vital = petName, mountHP, 10500
 				q.FreeName, q.HP, q.Vital = petName, distinctPetHP, 10500
+				p.VariableAI = 10000
 				pa.x, pa.y, pa.dir = 47, 82, moveDir(1, 0)
 				pd.x, pd.y = 48, 82
 				pv.x, pv.y, pv.dir = 46, 82, moveDir(1, 0)
