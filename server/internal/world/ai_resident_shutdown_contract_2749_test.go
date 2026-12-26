@@ -123,6 +123,51 @@ func registerShutdownContract2749Script(w *World, script *activities.Script) {
 	w.aiActors.scripts[script.ID] = script
 }
 
+// A snapshot owns its scalar values. The two pointers are identity tokens
+// only: no later observation dereferences them to recover an old PC or frame.
+type shutdownRetryTick2749 struct {
+	pending                                                                     *scriptCheckpoint
+	run                                                                         *residentScriptRun
+	pendingPC, pc                                                               int
+	frameExact, fromOriginal, originalProgram                                   bool
+	delayArmed, retryArmed                                                      bool
+	resume                                                                      residentScriptResumeStats
+	slots, hp, mp, gold, doses, bounces                                         int
+	id                                                                          int64
+	bag, pets                                                                   string
+	pos                                                                         assistRoutePoint
+	gateRecheck                                                                 time.Time
+	gateHasScript                                                               bool
+	intent                                                                      residentIntent
+	layover, route, nativeRoute, assist, sharedAssist, fight, window, returning bool
+}
+
+func snapshotShutdownRetryTick2749(w *World, e *entity, original *scriptCheckpoint, frozen []byte, medicine int) shutdownRetryTick2749 {
+	r := e.aiActor.resident
+	s := shutdownRetryTick2749{
+		pending: r.scriptCheckpoint, run: r.script, pendingPC: -1, pc: -1,
+		resume: w.aiActors.scriptResume, slots: w.aiActors.activeScriptTrials,
+		hp: e.char.HP, mp: e.char.MP, gold: e.char.Gold, doses: w.countItem(e, medicine), id: e.char.ID,
+		bag: e.inv.String(), pets: e.pets.String(), pos: assistRoutePoint{e.floor, e.x, e.y},
+		bounces: r.training.gateBounces, gateRecheck: r.training.gateRecheck, gateHasScript: r.training.gateScriptID != "",
+		intent: r.intent, layover: r.training.gateLayover, route: r.trainingRoute != nil, nativeRoute: r.nativeRouteID != "",
+		assist: e.assistTask != nil, sharedAssist: r.sharedAssist != nil, fight: e.fight != nil, window: e.window != nil, returning: r.returning,
+	}
+	if s.pending != nil {
+		if f := s.pending.Resident; f != nil && len(f.Frames) != 0 {
+			s.pendingPC = f.Frames[0].PC
+		}
+		b, err := json.Marshal(s.pending)
+		s.frameExact = err == nil && bytes.Equal(b, frozen)
+	}
+	if s.run != nil {
+		s.pc, s.fromOriginal = s.run.pc, s.run.resumed == original
+		s.originalProgram = s.run.entryID == original.Program
+		s.delayArmed, s.retryArmed = !s.run.waitUntil.IsZero(), !s.run.retry.IsZero()
+	}
+	return s
+}
+
 // Each leaf starts a separate, same-seed resident, then closes and reopens
 // SQLite and the World against that leaf's file. No retry metadata is put
 // into the reopened state by the test: the production path must carry it.
@@ -244,7 +289,9 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 					return
 				}
 				t.Logf("source and reopen native caps match: maxHP=%d maxMP=%d initialHP=%d", sourceMaxHP, sourceMaxMP, hp)
-				if why, _ := v.residentCheckpointProblem(e, cp); why != "" {
+				why, wait := v.residentCheckpointProblem(e, cp)
+				t.Logf("cold qualification: problem=%q wait=%t", why, wait)
+				if why != "" {
 					t.Errorf("initial qualification must not already be invalid: %q", why)
 					return
 				}
@@ -276,6 +323,8 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 				}
 				var onceHP int
 				var resumed *residentScriptRun
+				observe := func() shutdownRetryTick2749 { return snapshotShutdownRetryTick2749(v, e, cp, frozen, medicine) }
+				previous := observe()
 				for tick, offset := range offsets {
 					now = deadline.Add(offset)
 					if tc.stale && tick == 2 {
@@ -283,7 +332,9 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 						changed.Code = slices.Clone(script.Code)
 						changed.Code[1] = []string{"delay", "120001"}
 						registerShutdownContract2749Script(v, &changed)
-						if why, wait := v.residentCheckpointProblem(e, cp); why != "脚本已更新或不再可用" || wait {
+						why, wait := v.residentCheckpointProblem(e, cp)
+						t.Logf("offset %v qualification after version fault: problem=%q wait=%t", offset, why, wait)
+						if why != "脚本已更新或不再可用" || wait {
 							t.Errorf("version fault was not eligible for the stale branch: %q", why)
 						}
 					}
@@ -292,14 +343,24 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 					}
 					inWindow := offset < 0
 					waiting := inWindow || tc.full && !tc.stale && tick < 4
-					if tc.heldGate && v.residentGateHeld(e) != inWindow {
-						t.Errorf("offset %v did not isolate the intended training-gate entrance", offset)
+					beforeGate := observe()
+					gateHeld := false
+					if tc.heldGate {
+						gateHeld = v.residentGateHeld(e) // Original, stateful fixture probe; observe around it, never repeat it.
+						if gateHeld != inWindow {
+							t.Errorf("offset %v did not isolate the intended training-gate entrance", offset)
+						}
+					}
+					before := beforeGate
+					if tc.heldGate {
+						before = observe()
 					}
 					beforeSteps, beforeSlots := v.aiActors.nativeSteps, v.aiActors.activeScriptTrials
 					beforeIntent := r.intent
 					// One real resident decision, not resume/stepResidentScript calls.
 					// The +1ms observation deliberately bypasses outer roster cadence.
 					v.stepAIResident(e)
+					after := observe()
 					got := v.aiActors.scriptResume
 					if v.aiActors.nativeSteps != beforeSteps+1 {
 						t.Errorf("offset %v: not one resident decision", offset)
@@ -322,6 +383,7 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 								reasons++
 							}
 						}
+						t.Logf("offset %v invalidation: matching_new_reason_count=%d want=1", offset, reasons)
 						if reasons != 1 {
 							t.Errorf("offset %v: changed-script drop reason emitted %d times, want 1", offset, reasons)
 						}
@@ -350,6 +412,36 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 						((!tc.stale || waiting) && (assistRoutePoint{e.floor, e.x, e.y}) != start) {
 						t.Errorf("offset %v: unexpected money, pet, resident or waiting/resumed position change", offset)
 					}
+					// Keep the nine original leaves and their verdicts. Log every
+					// observed tick here, inside the callback, before Do can FailNow.
+					if tc.heldGate {
+						t.Logf("offset %v gate_probe: held=%t want=%t bounces=%d→%d recheck_changed=%t script_marker=%t→%t checkpoint_changed=%t run_changed=%t PC=%d→%d slots=%d→%d dose_delta=%d HP_delta=%d",
+							offset, gateHeld, inWindow, beforeGate.bounces, before.bounces, beforeGate.gateRecheck != before.gateRecheck,
+							beforeGate.gateHasScript, before.gateHasScript, beforeGate.pending != before.pending, beforeGate.run != before.run,
+							beforeGate.pc, before.pc, beforeGate.slots, before.slots, before.doses-beforeGate.doses, before.hp-beforeGate.hp)
+						t.Logf("offset %v gate_probe_changes: frame_exact=%t→%t stats_changed=%t bag=%t gold=%t MP=%t pets=%t resident=%t position=%t intent=%t",
+							offset, beforeGate.frameExact, before.frameExact, beforeGate.resume != before.resume, beforeGate.bag != before.bag,
+							beforeGate.gold != before.gold, beforeGate.mp != before.mp, beforeGate.pets != before.pets,
+							beforeGate.id != before.id, beforeGate.pos != before.pos, beforeGate.intent != before.intent)
+					}
+					t.Logf("offset %v claim: waiting_expected=%t stale_case=%t pending=%t→%t original=%t→%t PC=%d→%d exact=%t→%t run=%t→%t original_program=%t from_original=%t run_changed=%t",
+						offset, waiting, tc.stale, before.pending != nil, after.pending != nil, before.pending == cp, after.pending == cp,
+						before.pendingPC, after.pendingPC, before.frameExact, after.frameExact, before.run != nil, after.run != nil,
+						after.originalProgram, after.fromOriginal, before.run != after.run)
+					t.Logf("offset %v progress: run_PC(previous/pre/post)=%d/%d/%d same_run_as_previous=%t delay_armed=%t retry_armed=%t native_steps=%d; resume(pre/post)=%+v/%+v slots(previous/pre/post)=%d/%d/%d decision_slot_delta=%d",
+						offset, previous.pc, before.pc, after.pc, after.run != nil && after.run == previous.run, after.delayArmed, after.retryArmed,
+						v.aiActors.nativeSteps-beforeSteps, before.resume, after.resume, previous.slots, before.slots, after.slots, after.slots-before.slots)
+					t.Logf("offset %v medicine: dose(previous/pre/post/want)=%d/%d/%d/%d HP(previous/pre/post/want)=%d/%d/%d/%d heal_from_reopen=%d bag_matches=%t bag_changed_by_step=%t bag_changed_since_previous=%t",
+						offset, previous.doses, before.doses, after.doses, wantDoses, previous.hp, before.hp, after.hp, wantHP, after.hp-hp,
+						after.bag == wantItems, before.bag != after.bag, previous.bag != after.bag)
+					t.Logf("offset %v assets: gold_delta(pre/previous)=%d/%d gold_matches=%t MP_delta(pre/previous)=%d/%d MP_matches=%t pets_match=%t pets_changed_by_step=%t pets_changed_since_previous=%t same_resident=%t resident_changed_by_step=%t resident_changed_since_previous=%t position_required=%t at_start=%t moved_by_step=%t moved_since_previous=%t",
+						offset, after.gold-before.gold, after.gold-previous.gold, after.gold == gold, after.mp-before.mp, after.mp-previous.mp, after.mp == mp,
+						after.pets == pets, before.pets != after.pets, previous.pets != after.pets, after.id == id, before.id != after.id, previous.id != after.id,
+						!tc.stale || waiting, after.pos == start, before.pos != after.pos, previous.pos != after.pos)
+					t.Logf("offset %v action: intent_changed_by_step=%t intent_changed_since_previous=%t layover=%t route=%t native_route=%t assist=%t shared_assist=%t fight=%t window=%t returning=%t (state evidence, not branch trace)",
+						offset, before.intent != after.intent, previous.intent != after.intent, after.layover, after.route, after.nativeRoute,
+						after.assist, after.sharedAssist, after.fight, after.window, after.returning)
+					previous = after
 				}
 			})
 		})

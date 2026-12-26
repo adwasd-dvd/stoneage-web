@@ -101,8 +101,9 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 		savedAt[i], enteredAt[i], remaining[i] = cp.SavedAt, cp.Resident.EntryAt, cp.Resident.RemainingSeconds
 		var claimed, keptCheckpoint, unchangedCounters, waiting, noRun bool
 		var problem string
-		var resumedDelta, droppedDelta uint64
-		var slotsDelta, activePC int
+		var beforeStats, afterStats residentScriptResumeStats
+		var activeFromCheckpoint, activeOriginalProgram bool
+		var slotsBefore, slotsAfter, slotsDelta, activePC int
 		t.Run("reopen_contract/"+name, func(t *testing.T) {
 			before := v.aiActors.scriptResume
 			beforeSlots := v.aiActors.activeScriptTrials
@@ -111,10 +112,12 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 			after := v.aiActors.scriptResume
 			claimed, keptCheckpoint, noRun = got, r.scriptCheckpoint == cp, r.script == nil
 			unchangedCounters = before == after
-			resumedDelta, droppedDelta = after.Resumed-before.Resumed, after.Dropped-before.Dropped
-			slotsDelta, activePC = v.aiActors.activeScriptTrials-beforeSlots, -1
+			beforeStats, afterStats = before, after
+			slotsBefore, slotsAfter = beforeSlots, v.aiActors.activeScriptTrials
+			slotsDelta, activePC = slotsAfter-slotsBefore, -1
 			if r.script != nil {
 				activePC = r.script.pc
+				activeFromCheckpoint, activeOriginalProgram = r.script.resumed == cp, r.script.entryID == p.ID
 			}
 			if i == 0 {
 				if !got || r.scriptCheckpoint != nil || r.script == nil || r.script.pc != 0 || after.Resumed != before.Resumed+1 || after.Dropped != before.Dropped {
@@ -129,6 +132,11 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 				// Inspect the same reopen attempt; do not claim or advance again.
 				t.Logf("live offsets: blocked=%v retry=%v quest=%v review=%v; cold qualification: problem=%q wait=%t",
 					blocked[i].Sub(t0), retry[i].Sub(t0), questAt[i].Sub(t0), reviewAt[i].Sub(t0), problem, waiting)
+				t.Logf("+300s claim: claimed=%t kept_original=%t run_published=%t PC=%d from_original=%t original_program=%t (no interpreter call)",
+					claimed, keptCheckpoint, !noRun, activePC, activeFromCheckpoint, activeOriginalProgram)
+				t.Logf("+300s counters(pre→post): suspended=%d→%d resumed=%d→%d dropped=%d→%d handed_back=%d→%d slots=%d→%d",
+					beforeStats.Suspended, afterStats.Suspended, beforeStats.Resumed, afterStats.Resumed, beforeStats.Dropped, afterStats.Dropped,
+					beforeStats.HandedBack, afterStats.HandedBack, slotsBefore, slotsAfter)
 				if claimed {
 					t.Error("+300s: claimed before the refreshed deadline")
 				}
@@ -139,7 +147,7 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 					t.Errorf("+300s: active run published at PC%d (claim is not script execution)", activePC)
 				}
 				if !unchangedCounters || slotsDelta != 0 {
-					t.Errorf("+300s: counters changed=%t, delta resumed=%d dropped=%d slots=%d", !unchangedCounters, resumedDelta, droppedDelta, slotsDelta)
+					t.Errorf("+300s: counters changed=%t, delta resumed=%d dropped=%d slots=%d", !unchangedCounters, afterStats.Resumed-beforeStats.Resumed, afterStats.Dropped-beforeStats.Dropped, slotsDelta)
 				}
 			})
 		}
