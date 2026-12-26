@@ -367,6 +367,87 @@ async function checkOpenOffer(page, touch, noise, size, failed, tab) {
   return count;
 }
 
+// Answering the saved step moves the panel up, and 主控's 自动回信 or 快速遇敌 may come
+// under the finger. A double tap on 继续 or 放弃 must not take back a reply the player
+// authorised, nor start a hunt when the server then refuses to continue.
+async function checkReply(page, touch, noise, size, failed, tab) {
+  const { down, up, settle } = await hands(page, touch);
+  const press = async at => { await down(at); await up(); await settle(); };
+  const reply = () => page.evaluate(() => {
+    const p = assist.teamSession?.permit;
+    return p ? [p.type, p.name, p.remaining, !!p.received].join() : "none";
+  });
+  const mail = () => page.evaluate(() => assist.teamMail({ index: 0, petSprite: -1, text: "补给吗" }));
+  const state = () => page.evaluate(() => [sent.join(), assist.bookmarks.length, assist.page, assist.panel.hidden,
+    !!document.querySelector(".sa-assist-settings[open]"), assist.run?.mode, JSON.stringify(assist.policy) === policy].join());
+  let count = 0;
+  for (const button of ["继续", "放弃", "关闭"]) for (const given of [true, false]) for (const wait of [0, 300])
+    for (const [part, depth] of given && !wait ? grid : [[.5, .5]]) {
+      noise.length = 0;
+      await open(page, tasks[2], tab);
+      await page.evaluate(() => {
+        const cards = [{ slot: 0, used: true, online: true, name: "好友", level: 20, guard: "g1" }];
+        const state = assist.host.state(); // the settings only answer the same character
+        Object.assign(state, { status: state.details.status, slots: 1 });
+        state.field.plainWalkable = () => true;
+        Object.assign(assist.host, { state: () => state, teamReady: () => true, teamCards: () => cards, teamPost: () => true });
+        report("stopped", "已停止");
+        sent.length = 0;
+      });
+      if (given) { // through the settings, as the player does
+        await page.evaluate(() => { window.confirm = () => true; assist.selectPage("general"); });
+        await page.locator("label:has([data-stw='189-1011'])").click();
+        await page.locator(".sa-assist-settings[open] .stw-mail").waitFor();
+        await page.evaluate(() => {
+          const root = document.querySelector(".sa-assist-settings[open] .stw-mail");
+          const cards = [...root.querySelectorAll("select")].find(list => [...list.options].some(o => o.text.startsWith("好友")));
+          cards.value = [...cards.options].find(o => o.text.startsWith("好友")).value;
+          root.querySelector("[aria-label='信件正文']").value = "稍后送到";
+        });
+        await page.locator(".sa-assist-settings[open] button", { hasText: "自动回信一次" }).click();
+        await page.evaluate(() => { delete window.confirm; document.querySelector(".sa-assist-settings[open]").close(); });
+        await page.evaluate(tab => assist.selectPage(tab), tab);
+      }
+      const before = await reply();
+      await page.evaluate(button => {
+        report("checkpoint", "上次的脚本「人物与双宠同练 1–140」停在第 9 步，是否继续？");
+        if (button === "关闭") { assist.checkpointOffer = null; assist.resumeError = "脚本已改动，断点不再对应原来的步骤，请从头开始"; assist.render(); }
+        window.policy = JSON.stringify(assist.policy);
+      }, button);
+      const at = await place(page, button === "继续" ? "resumeButton" : "discardButton", part, depth);
+      if (at) await press(at);
+      if (button === "继续") await page.evaluate(() => report("stopped", "断点已不符合当前进度，请从头开始"));
+      const first = await state(), kept = await reply();
+      if (wait) await page.waitForTimeout(wait);
+      if (at) await press(at);
+      const second = await state(), after = await reply();
+      if (given) await mail(); // the reply still waits for the same letter
+      const received = await reply();
+      await page.waitForTimeout(1050);
+      await page.evaluate(() => { assist.selectPage("general"); document.querySelector("[data-stw='189-1011']").scrollIntoView({ block: "nearest" }); });
+      const box = await page.evaluate(() => { const r = document.querySelector("[data-stw='189-1011']").getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      await press(box); // meant: takes the reply back, or opens where one is given
+      const meant = [await reply(), await page.evaluate(() => !!document.querySelector(".sa-assist-settings[open]"))].join();
+      let hunt = "train";
+      if (button === "继续" && !given) { // meant: 快速遇敌 still starts
+        await page.evaluate(() => { document.querySelector(".sa-assist-settings[open]")?.close();
+          document.querySelector("[data-stw='189-1009']").scrollIntoView({ block: "nearest" }); });
+        await page.locator("label:has([data-stw='189-1009'])").click();
+        await settle();
+        hunt = await page.evaluate(() => assist.run?.mode);
+      }
+      const want = [{ 继续: "resume_checkpoint", 放弃: "discard_checkpoint", 关闭: "" }[button], 1, tab, false, false, "", true].join();
+      const held = given ? "reply,好友,1,false" : "none";
+      count++;
+      if (!at || first !== want || second !== want || [before, kept, after].some(v => v !== held) ||
+          received !== (given ? "reply,好友,1,true" : "none") || meant !== "none," + !given || hunt !== "train" || noise.length)
+        failed.push([size, touch ? "touch" : "mouse", "reply", tab, button, given ? "given" : "none", wait, part, depth, at ? "" : "out of reach",
+          first, second, before, kept, after, received, "meant " + meant, hunt, ...noise].join(" "));
+    }
+  return count;
+}
+
 // Holding a key on 暂停 or 原地打旗 while the report turns it into the opposite.
 async function checkKeys(page, touch, noise, size, failed) {
   let count = 0;
@@ -463,9 +544,10 @@ async function check(browser) {
     [checkPage, [pageMoves.filter(([from]) => from !== "waiting"), pageMoves.filter(([from]) => from === "waiting")]],
     [checkFoot, ["map", "general"]],
     [checkOpenOffer, ["script", "map"]],
+    [checkReply, ["general", "script", "map"]],
     [checkOffer, Object.keys(offers).flatMap(text => [.15, .5, .85].map(depth => [text, depth]))],
   ]);
-  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkKeys, checkMixed].filter(part => !process.env.PART || part.name === process.env.PART)
+  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkReply, checkKeys, checkMixed].filter(part => !process.env.PART || part.name === process.env.PART)
     .flatMap(part => (variants.get(part) ?? [undefined]).map(variant => [part, variant]));
   for (const touch of [true, false]) for (const [width, height] of process.env.SIZES ? JSON.parse(process.env.SIZES) : [...sizes, ...narrow]) for (const [same, variant] of [...kept, []]) {
     if (narrow.some(size => size[0] === width) && same !== checkOpenOffer && same !== checkFoot) continue;

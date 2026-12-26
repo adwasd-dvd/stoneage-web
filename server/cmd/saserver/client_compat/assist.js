@@ -1622,7 +1622,7 @@ export class FieldAssist {
     hud.addEventListener("pointerdown", (event) => {
       const { clientX: x, clientY: y } = event;
       const under = ({ place: r }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-      this.lateAim = !!this.gonePlaces?.some(gone => gone.button.hidden && under(gone));
+      this.lateAim = !!this.gonePlaces?.some(gone => gone.button.hidden && !(gone.inPanel && this.panel.hidden) && under(gone));
       // The report may also land while the finger is down, and the click then
       // goes to whatever is there by the time it lifts.
       this.pressedTask = this.taskButtonPlaces().find(under)?.button;
@@ -5162,7 +5162,17 @@ export class FieldAssist {
   }
 
   bindCheckpointButtons() {
+    // The panel moves up into the place of the one pressed, and a second tap would
+    // reach what is there now: 快速遇敌, or 自动回信, which takes back what the player
+    // authorised.
+    const answered = (button, inPanel) => {
+      const place = button.getBoundingClientRect?.();
+      return () => { if (place) this.guardGonePlaces([{ button, place, inPanel }]); };
+    };
     this.resumeButton.onclick = () => {
+      // With the panel closed nothing moves, and 暂停 and 停止 come up close by: a
+      // press on those right after this one is meant.
+      const guard = this.panel && !this.panel.hidden && answered(this.resumeButton, true);
       try {
         this.resumeError = "";
         this.resumeCheckpoint(performance.now());
@@ -5170,11 +5180,14 @@ export class FieldAssist {
         this.resumeError = error.message;
         this.renderCheckpoint();
       }
+      if (guard) guard();
     };
     this.discardButton.onclick = () => {
+      const guard = answered(this.discardButton);
       this.resumeError = "";
       this.discardCheckpoint();
       this.renderCheckpoint();
+      guard();
     };
   }
 
@@ -5182,6 +5195,7 @@ export class FieldAssist {
     const offer = this.checkpointOffer;
     this.resumeBox.hidden = !offer && !this.resumeError;
     this.resumeButton.hidden = !offer;
+    this.discardButton.hidden = this.resumeBox.hidden;
     this.discardButton.textContent = offer ? "放弃" : "关闭";
     this.resumeButton.disabled = !!(this.run || this.serverTask);
     this.resumeText.textContent = this.resumeError || offer?.detail ||
@@ -5199,9 +5213,8 @@ export class FieldAssist {
   guardGonePlaces(shown) {
     const gone = shown.filter(({ button }) => button.hidden);
     if (!gone.length) return;
-    this.gonePlaces = gone;
-    clearTimeout(this.gonePlacesTimer);
-    this.gonePlacesTimer = setTimeout(() => { this.gonePlaces = null; }, 1000);
+    this.gonePlaces = [...this.gonePlaces ?? [], ...gone];
+    setTimeout(() => { this.gonePlaces = this.gonePlaces.filter(old => !gone.includes(old)); }, 1000);
   }
 
   render() {
