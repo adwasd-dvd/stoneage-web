@@ -350,6 +350,24 @@ func TestJointRecoilPatchCountsAnySpelling(t *testing.T) {
 		"escaped name":   "  joint\\u0053teps(group) {",
 		"braced escape":  "  \\u{6a}ointSteps(group) {",
 	}
+	// Escapes in a quoted name are resolved when the script is read, so each of
+	// these declares jointSteps, yet "joint" is nowhere in it.
+	hidden := map[string]string{
+		"unicode escape":         `"jo\u0069ntSteps"`,
+		"hex escape":             `"jo\x69ntSteps"`,
+		"identity escape":        `"jo\intSteps"`,
+		"single quotes":          `'jo\intSteps'`,
+		"line continuation":      "\"jo\\\nintSteps\"",
+		"CRLF line continuation": "\"jo\\\r\nintSteps\"",
+		"computed hex escape":    `["jo\x69ntSteps"]`,
+		"template hex escape":    "[`jo\\x69ntSteps`]",
+	}
+	for spelling, name := range hidden {
+		if strings.Contains(name, "joint") {
+			t.Fatal("the name is not hidden")
+		}
+		spellings[spelling] = "  " + name + "(group) {"
+	}
 	leftAlone := func(t *testing.T, name, client string) {
 		t.Helper()
 		if got := patchJointCombo([]byte(client)); got != nil {
@@ -379,6 +397,7 @@ func TestJointRecoilPatchCountsAnySpelling(t *testing.T) {
 				}
 			}
 			leftAlone(t, version+", assigned later", one+"BattleScreen.prototype.jointSteps = function (group) { return []; };\n")
+			leftAlone(t, version+", assigned by an escaped name", one+"BattleScreen.prototype[\"jo\\x69ntSteps\"] = function (group) { return []; };\n")
 			leftAlone(t, version+", another call", one+"screen.jointSteps(group);\n")
 			leftAlone(t, version+", the call twice", one+call+call)
 		}
@@ -410,6 +429,9 @@ func TestJointRecoilPatchCountsAnySpelling(t *testing.T) {
 				}
 			}
 			leftAlone(t, "escaped empty method", strings.Replace(battle, attack, "  \\u{6a}ointSteps(group) { return []; }\n\n"+attack, 1))
+			for spelling, name := range hidden {
+				leftAlone(t, "empty method with "+spelling, strings.Replace(battle, attack, "  "+name+"(group) { return []; }\n\n"+attack, 1))
+			}
 		})
 	}
 }
