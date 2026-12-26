@@ -905,7 +905,7 @@ export class BattleScreen {
       const redirected = NOT_SUMMED.has(e.result);
       if (k === final) {
         if (redirected) this.applyHit(e, t, a, now, se);
-        if (!redirected || sum > 0) this.applyHit(total(redirected ? { ...e, actorHp: a.hp } : e), t, a, now, se);
+        if (!redirected || sum > 0) this.applyHit(total(redirected ? { ...e, actorHp: a.hp, recoil: undefined } : e), t, a, now, se);
         else { t.hp = last.hp; t.status = last.status; }
         return;
       }
@@ -917,6 +917,13 @@ export class BattleScreen {
       this.popup(t, now, { text: String(e.damage), color: crit ? FONT.YELLOW : FONT.RED });
       t.play(ANIM.DAMAGE, now);
       t.shakeUntil = now + (crit ? 32 : 8) * FRAME;
+      // 针刺外皮不等合计，打中就反伤（BATTLE_DamageSub）：出手的人当场挨这一下，目标的 HP 仍留到最后一下
+      if (e.recoil) {
+        const back: Partial<BattleEvent> = e.recoil;
+        this.applyHit({ ...e, damage: 0, petDamage: 0, rideHp: 0, status: 0, fall: false, dead: false, fly: 0, ...back,
+          actor: t.f.slot, target: a.f.slot, hp: e.actorHp, actorHp: t.hp, result: "normal", skill: "针刺外皮",
+          guardian: -1, guarded: false, mpDamage: 0, effect: 0, recoil: undefined }, a, t, now, se);
+      }
     }));
     return steps;
   }
