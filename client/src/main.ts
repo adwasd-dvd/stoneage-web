@@ -279,6 +279,7 @@ const app: App = {
       // 換樓層時若戰鬥仍在進行（例如被打飛傳送回記錄點），不強行中斷戰鬥演出。
       // 地圖資訊已在背景更新，待戰鬥畫面自然播放完畢後由 finish 切回地圖，避免狀態殘留。
       if (!battle && !(screen instanceof FieldScreen)) app.go(new FieldScreen());
+      if (screen instanceof FieldScreen) screen.stopFollow();
       chat(`来到了${m.name}。`, FONT.GREEN);
     });
     // 玩家发言用发言者在聊天设定里选的颜色（原版 TK 协议带 color）
@@ -584,6 +585,8 @@ class FieldScreen implements Screen {
   private talkTarget: number | null = null;
   private moveMode = false; // 原版 MOUSE_CURSOR_MODE_MOVE
   private moveTick = 0;
+  /** 换图时退出按住跟随，还按着就重新计 1 秒（原版 resetMap） */
+  stopFollow() { this.moveMode = false; mouse.downAt = performance.now(); }
   private turnAt = 0;
   private menus = new Menus(ui, {
     get status() { return selfStatus; },
