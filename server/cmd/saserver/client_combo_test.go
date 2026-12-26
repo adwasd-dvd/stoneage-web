@@ -160,6 +160,12 @@ func TestClientJointNeedleRecoil(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_joint_needle.mjs")
 }
 
+// A trapped strike before the last one must show the HP of the attacker's own
+// mount, not the target's (#2727).
+func TestClientJointTrapMount(t *testing.T) {
+	runServedBattleScript(t, "client_compat/battle_joint_trap.mjs")
+}
+
 // The 7640 client has its own jointSteps from before #344. Put that method
 // back into the H5 build: served, it must play like the current one.
 func TestClientOldJointNeedleRecoil(t *testing.T) {
@@ -189,6 +195,7 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		}
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_needle.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint.mjs")
+		runJointComboHarness(t, node, dir, "client_compat/battle_joint_trap.mjs")
 	})
 }
 
