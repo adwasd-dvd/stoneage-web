@@ -320,9 +320,11 @@ func TestResidentBagRecoveryFollowup2703(t *testing.T) {
 	}
 }
 
-// Keep the same assertions runnable both before and after the opt-in proof
-// takes a ticket witness. The old implementation does not use that witness.
-func armResidentBagTestRecovery2703(w *World, e *entity, proof *residentBagProof, _ *Item, from, to int) *residentBagRecovery {
+// Only the isolated fixtures supply an original ticket to the observation.
+func armResidentBagTestRecovery2703(w *World, e *entity, proof *residentBagProof, ticket *Item, from, to int) *residentBagRecovery {
+	if !proof.claimed {
+		proof.ticket = ticket
+	}
 	return w.armResidentBagRecovery(e, proof, from, to)
 }
 
