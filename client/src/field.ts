@@ -572,7 +572,9 @@ export class Field {
   }
 
   update(now: number) {
-
+    // 等换图、不能走的时候也要看按键：松开过再按就是新的一次，不算一直按着
+    if (this.wantDir !== this.portalDir) this.portalDir = -1;
+    if (this.wantDir !== this.heldDir) this.heldDir = -1;
     const s = this.self;
     if (!s || this.floor < 0 || this.waitingWarp || s.moving(now)) { this.requestView(); return; }
     if (this.locked) {
@@ -597,7 +599,6 @@ export class Field {
       return;
     }
     let d = this.wantDir;
-    if (d !== this.heldDir) this.heldDir = -1;
     if (d >= 0) { this.path = []; this.keyedOver = this.target; }
     if (!this.target) this.clearPath();
     if (d < 0 && this.target) {

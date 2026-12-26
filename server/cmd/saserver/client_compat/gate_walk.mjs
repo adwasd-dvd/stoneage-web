@@ -199,3 +199,35 @@ for (const drop of [(f) => { f.target = null; }, (f) => { f.target = null; f.pat
   t.key = N; t.run(3000);
   assert.deepEqual([t.floor(), t.at(), t.moves.at(-1)], [2000, MORNING, "1,0"]);
 }
+// Letting go while the door is still answering ends that press, even though no
+// step may be taken yet. Pressing again, before the answer or on the first frame
+// after landing, is a new press: exactly one step, and only from the new place.
+for (const again of ["before", "after", "held", "released"]) for (const wait of [16, 160]) {
+  const s = stage(MORNING, [2, 2]);
+  s.put(...NOON);
+  s.key = E;
+  s.run(16, false);
+  assert.deepEqual([s.moves, s.field.waitingWarp], [["3,1"], true]);
+  s.key = again === "held" ? E : -1;
+  s.run(wait, false);
+  if (again === "before") { s.key = E; s.run(wait, false); }
+  assert.deepEqual(s.moves, ["3,1"], "stepped before the floor change was answered");
+  s.reply();
+  assert.deepEqual([s.floor(), s.at()], [2011, [1, 2]]);
+  if (again === "after") s.key = E;
+  s.run(1500, false);
+  assert.deepEqual(s.moves.slice(1), again === "before" || again === "after" ? ["2,2"] : [], `pressed ${again}`);
+}
+// The same while the player may not walk (a stall is open) right after landing.
+{
+  const s = stage(MORNING, [2, 2]);
+  s.put(...NOON);
+  s.key = E;
+  s.run(32);
+  assert.equal(s.floor(), 2011);
+  s.field.locked = true;
+  s.key = -1; s.run(32);
+  s.field.locked = false;
+  s.key = E; s.run(500, false);
+  assert.deepEqual(s.moves, ["3,1", "2,2"], "a press after the stall did nothing");
+}

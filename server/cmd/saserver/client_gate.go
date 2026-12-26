@@ -33,9 +33,13 @@ func patchFieldGate(field []byte) []byte {
     this.heldDir = this.portalDir; this.portalDir = -1;
     this.waitingWarp = false;
     this.self?.warpTo(m.x, m.y, m.dir);`,
+		`    const s = this.self;
+    if (!s || this.floor < 0 || this.waitingWarp || s.moving(now)) {`, `    if (this.wantDir !== this.portalDir) this.portalDir = -1;
+    if (this.wantDir !== this.heldDir) this.heldDir = -1;
+    const s = this.self;
+    if (!s || this.floor < 0 || this.waitingWarp || s.moving(now)) {`,
 		`    if (d >= 0) this.path = [];
-`, `    if (d !== this.heldDir) this.heldDir = -1;
-    if (d >= 0) { this.path = []; this.keyedOver = this.target; }
+`, `    if (d >= 0) { this.path = []; this.keyedOver = this.target; }
     if (!this.target) this.clearPath();
 `,
 		"      if (this.pathGoal !== `${this.target}`) {\n", "      if (this.pathGoal !== `${this.target}` || (this.keyedOver && this.keyedOver !== this.target)) {\n",
