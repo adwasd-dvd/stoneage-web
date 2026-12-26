@@ -17,8 +17,8 @@ var clientJointStepsOld []byte
 
 // patchJointRecoil teaches that build the recoil of an earlier strike (#344)
 // and, like a build from between the two fixes, the mount HP of an attacker
-// caught by a trap (#2727). Only an exact whole method, the one old method of
-// either version in the client, is replaced; the edits are the ones in
+// caught by a trap (#2727). Only an exact whole method of either version, the
+// one jointSteps in the client, is replaced; the edits are the ones in
 // client/src/battle.ts. Any other client gets nil.
 func patchJointRecoil(battle []byte) []byte {
 	recoil := replaceClientScript(clientJointStepsOld,
@@ -42,17 +42,21 @@ func patchJointRecoil(battle []byte) []byte {
 	if steps == nil {
 		return nil
 	}
-	// Counted over both versions: with two old methods in the client there is no
-	// telling which one plays.
+	// Counted over every version, known or not: with two methods in the client
+	// there is no telling which one plays.
 	old := clientJointStepsOld
 	if bytes.Contains(battle, recoil) {
 		old = recoil
 	}
-	if bytes.Count(battle, clientJointStepsOld)+bytes.Count(battle, recoil) != 1 {
+	if !bytes.Contains(battle, old) || bytes.Count(battle, []byte("jointSteps(group")) != 1 {
 		return nil
 	}
 	return bytes.Replace(battle, old, steps, 1)
 }
+
+// clientComboLoop is how the v0.2.3 client groups strikes: by one fighter only.
+const clientComboLoop = `      let j = i;
+      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;`
 
 // patchJointCombo teaches the shipped battle screen to play a multi-fighter
 // combo (BATTLE_Combo's single "BY" block) like the original client's
@@ -62,12 +66,18 @@ func patchJointRecoil(battle []byte) []byte {
 // scheduling is client/src/joint.ts (client_compat/joint.js is its
 // type-stripped copy, checked by TestClientJointScriptMatchesSource) and
 // jointSteps mirrors client/src/battle.ts. Battle events of one combo share
-// their "joint" number. A client that already has jointSteps only gets
-// patchJointRecoil; one that matches neither keeps its own playback.
+// their "joint" number. The v0.2.3 client knows nothing of joints; one that
+// does only gets patchJointRecoil, never a second playback. One that matches
+// neither, or mixes the two, keeps its own.
 func patchJointCombo(battle []byte) []byte {
+	if bytes.Contains(battle, []byte("joint")) {
+		if bytes.Contains(battle, []byte(clientComboLoop)) {
+			return nil // the native grouping beside a joint playback: a mix
+		}
+		return patchJointRecoil(battle)
+	}
 	patched := replaceClientScript(battle,
-		`      let j = i;
-      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;`,
+		clientComboLoop,
 		`      let j = i;
       if (ev[i].joint > 0 && ev[i].kind === "attack") {
         // 合击（BATTLE_Combo 的 BY 段）：原版 ATT_SYNCHRONOUS 的演出
@@ -169,7 +179,7 @@ func patchJointCombo(battle []byte) []byte {
 
   /** 攻击（含连击、反击、守护）：`)
 	if patched == nil {
-		return patchJointRecoil(battle) // a client with its own jointSteps
+		return nil
 	}
 	joint := bytes.ReplaceAll(clientJointJS, []byte("export function"), []byte("function"))
 	joint = bytes.ReplaceAll(joint, []byte("export const"), []byte("const"))
