@@ -267,6 +267,62 @@ func TestJointRecoilPatchLeavesMixedVersions(t *testing.T) {
 	}
 }
 
+// The official playback goes only into a client without any joint playback:
+// a second method beside the added one could be the one that plays (#2727).
+func TestJointPatchLeavesMixedPlaybacksAlone(t *testing.T) {
+	const (
+		loop   = "      let j = i;\n      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;\n"
+		attack = "  /** 攻击（含连击、反击、守护）："
+	)
+	a, b := string(clientJointStepsOld), jointStepsBeforeTrap(t)
+	current := string(patchJointRecoil(clientJointStepsOld))
+	mixes := map[string]string{
+		"A": a, "B": b, "AB": a + b, "BA": b + a, "current": current, "current A": current + a, "B current": b + current,
+		"unknown method": strings.Replace(a, "now - at > 2500", "now - at > 2600", 1),
+	}
+	leftAlone := func(t *testing.T, client string) {
+		t.Helper()
+		if got := patchJointCombo([]byte(client)); got != nil {
+			t.Errorf("the client must be left alone, methods %d -> %d",
+				strings.Count(client, "jointSteps(group"), strings.Count(string(got), "jointSteps(group"))
+		}
+	}
+	check := func(t *testing.T, client string) {
+		if strings.Contains(client, loop) {
+			once := string(patchJointCombo([]byte(client)))
+			if n := strings.Count(once, "jointSteps(group"); n != 1 || strings.Count(once, "function jointRunner(") != 1 {
+				t.Fatalf("official client: got %d methods, want the method and its helpers once", n)
+			}
+			t.Run("second pass", func(t *testing.T) { leftAlone(t, once) })
+			t.Run("loop beside the added playback", func(t *testing.T) { leftAlone(t, once+loop) })
+			// The added helpers would be declared twice, a syntax error.
+			t.Run("helpers alone", func(t *testing.T) { leftAlone(t, client+strings.ReplaceAll(string(clientJointJS), "export ", "")) })
+			t.Run("two loops and A", func(t *testing.T) { leftAlone(t, strings.Replace(client, attack, loop+a+attack, 1)) })
+		}
+		for name, methods := range mixes {
+			t.Run(name+" before", func(t *testing.T) { leftAlone(t, strings.Replace(client, attack, methods+attack, 1)) })
+			t.Run(name+" after", func(t *testing.T) { leftAlone(t, client+methods) })
+		}
+	}
+	t.Run("anchors", func(t *testing.T) { check(t, "class BattleScreen {\n"+loop+attack+" */\n") })
+	if dir := os.Getenv("STONEAGE_TEST_CLIENT"); dir != "" {
+		t.Run("shipped", func(t *testing.T) {
+			battle, err := os.ReadFile(filepath.Join(dir, "dist", "battle.js"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(string(battle), attack) != 1 {
+				t.Fatal("the attack method is not in the client once")
+			}
+			check(t, string(battle))
+		})
+	}
+	// Without the official loop, one old method beside any other one stays too.
+	for name, methods := range map[string]string{"current A": current + a, "A current": a + current, "B current": b + current, "unknown A": mixes["unknown method"] + a} {
+		t.Run("no loop, "+name, func(t *testing.T) { leftAlone(t, "class BattleScreen {\n"+methods+"}\n") })
+	}
+}
+
 func TestNeedleRecoilPatchGuards(t *testing.T) {
 	const (
 		params    = "(e, t, a, now, hitSe = damageSe(a.hitMarker)) {\n"
