@@ -171,6 +171,9 @@ func (w *World) dropWithReceipt(e *entity, slot int, checked bool) {
 			return &one
 		}
 		e.inv[slot] = nil
+		if slot >= data.EquipSlots {
+			e.invalidateResidentBagTicket(it)
+		}
 		return it
 	}
 	if strings.HasPrefix(def.Name, "*") { // _LOCK_PET_ITEM：特殊物品丢了直接消失

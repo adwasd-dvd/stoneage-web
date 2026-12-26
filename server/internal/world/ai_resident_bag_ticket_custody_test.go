@@ -421,3 +421,144 @@ func TestResidentBagTicketCustody2703(t *testing.T) {
 		})
 	}
 }
+
+// The four parked arms above keep their original end-to-end assertions. Probe
+// the commit point separately, including the interval before park and controls
+// that must not poison a different witness or introduce one for ordinary play.
+func TestResidentBagTicketDropScope2703(t *testing.T) {
+	const slot, other = data.EquipSlots, data.EquipSlots + 1
+	const x, y = 65, 58
+	const ticketID, otherID = 2703001, 2703002
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("ticket drop scope fixture requires game data: %v", err)
+	}
+	g := *testWorldGame(t)
+	g.Items = maps.Clone(g.Items)
+	for _, id := range []int{ticketID, otherID} {
+		g.Items[id] = &data.ItemDef{ID: id, Name: "fixture-2703-drop-scope", Type: data.ItemOther}
+	}
+	for _, tc := range []struct {
+		name                string
+		bind, paid          bool
+		blocked, sameIDCopy bool
+		dropSlot            int
+	}{
+		{name: "bound_before_park", bind: true, paid: true, dropSlot: slot},
+		{name: "no_drop_tile", bind: true, paid: true, blocked: true, dropSlot: slot},
+		{name: "unrelated_item", bind: true, paid: true, dropSlot: other},
+		{name: "same_id_other_instance", bind: true, paid: true, sameIDCopy: true, dropSlot: other},
+		{name: "unbound_run", dropSlot: slot},
+		{name: "explicit_free", bind: true, dropSlot: slot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setupWithGame(t, &g)
+			var e *entity
+			var run *residentScriptRun
+			var gate *residentBagRecovery
+			var ticket, dropped *Item
+			var original Item
+			var proof, proofBefore residentBagProof
+			var id, seq, gold, face int
+			var guard string
+			check := func(stage string, f func() bool) {
+				t.Helper()
+				ok := false
+				w.Do(func() { ok = f() })
+				if !ok || w.Panics() != 0 {
+					t.Fatalf("drop scope: %s (World panics=%d)", stage, w.Panics())
+				}
+			}
+			unchangedParent := func() bool {
+				return e.aiActor.resident.script == run && run.pc == 1 && run.bagRecovery == gate &&
+					(gate == nil || !gate.parked && !gate.used) && proof == proofBefore &&
+					e.char.Gold == gold && e.char.Items == e.inv.String() && *ticket == original
+			}
+			check("arm an active original or leave the run unbound", func() bool {
+				var clock *time.Time
+				e, clock, _ = decisionResident(t, w, "")
+				w.placeOnFloor(e, fishingVillage, x, y, e.dir)
+				if e.busy() || e.floor != fishingVillage || e.x != x || e.y != y {
+					return false
+				}
+				e.inv = &inventory{}
+				ticket = w.newItem(g.Items[ticketID])
+				original = *ticket
+				e.inv[slot], e.inv[other] = ticket, w.newItem(g.Items[otherID])
+				deadline := clock.Add(2 * time.Minute)
+				r := e.aiActor.resident
+				r.intent = residentIntent{Goal: "fixture-parent-goal", Until: deadline}
+				p := checkpointScript(w)
+				p.Code[1] = []string{"waititem", "空位", "1", "1"}
+				w.startResidentScript(e, p)
+				run = r.script
+				run.pc, run.expires = 1, deadline
+				if tc.bind {
+					proof = residentBagProof{known: true, paid: tc.paid, until: deadline, revision: 1}
+					if tc.paid {
+						proof.ticket = ticket
+					}
+					gate = w.armResidentBagRecovery(e, &proof, slot, other)
+					if gate == nil || !gate.paymentKnown(e.inv) {
+						return false
+					}
+				}
+				if tc.sameIDCopy {
+					// Distinct object enters after arm; final uniqueness is
+					// restored by dropping that object, not the original.
+					e.inv[other] = w.newItem(g.Items[ticketID])
+					if e.inv[other] == ticket || *e.inv[other] != original || gate.paymentKnown(e.inv) {
+						return false
+					}
+				}
+				dx, dy, ok := w.dropTile(e, false, "item", "gold")
+				if !ok || len(w.groundAt(e.floor, dx, dy)) != 0 {
+					return false
+				}
+				face = slices.Index(MOVE[:], [2]int{dx - x, dy - y})
+				if tc.blocked {
+					for _, m := range MOVE {
+						if w.tileFree(e.floor, x+m[0], y+m[1], "item", "gold") {
+							w.putGround(e.floor, x+m[0], y+m[1], "gold", "fixture blocker", goldSmall, &ground{gold: 1})
+						}
+					}
+					if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+						return false
+					}
+				}
+				dropped = e.inv[tc.dropSlot]
+				guard = dropped.dropGuard()
+				proofBefore = proof
+				e.char.Items = e.inv.String()
+				id, seq, gold = e.id, w.groundSeq, e.char.Gold
+				return face >= 0 && guard != "" && dropped.count() == 1 && len(e.dropCounts) == 0 && unchangedParent()
+			})
+			w.CheckedItemDrop(id, tc.dropSlot, guard, 1)
+			check("check real removal, receipt and witness", func() bool {
+				if !unchangedParent() {
+					return false
+				}
+				if tc.blocked {
+					return w.groundSeq == seq && len(e.dropCounts) == 0 && e.inv[slot] == ticket && gate.paymentKnown(e.inv)
+				}
+				o := w.floors[e.floor][groundIDBase+seq+1]
+				if w.groundSeq != seq+1 || o == nil || o.ground == nil || o.ground.item != dropped ||
+					o.ground.owner != e.char.ID || o.kind != "item" || e.inv[tc.dropSlot] != nil ||
+					len(e.dropCounts) != data.ItemSlots || e.dropCounts[tc.dropSlot] != 1 {
+					return false
+				}
+				return gate == nil || gate.paymentKnown(e.inv) == (!tc.paid || dropped != ticket)
+			})
+			if tc.name == "bound_before_park" {
+				w.PickUp(id, face)
+				check("return the same pointer and value before park, without restoring the witness", func() bool {
+					return unchangedParent() && w.groundSeq == seq+1 && w.floors[e.floor][groundIDBase+seq+1] == nil &&
+						e.inv[slot] == ticket && residentBagHasOriginalTicket(e.inv, ticket) && !gate.paymentKnown(e.inv)
+				})
+			}
+		})
+	}
+}
