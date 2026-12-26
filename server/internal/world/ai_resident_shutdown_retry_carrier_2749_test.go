@@ -149,6 +149,23 @@ func TestResidentShutdownRetryCarrier2749(t *testing.T) {
 				if !unchangedCounters || slotsDelta != 0 {
 					t.Errorf("+300s: counters changed=%t, delta resumed=%d dropped=%d slots=%d", !unchangedCounters, afterStats.Resumed-beforeStats.Resumed, afterStats.Dropped-beforeStats.Dropped, slotsDelta)
 				}
+				// These are the eight components of the old +300s verdict,
+				// decided on the same pre/post scalars on the test goroutine.
+				// An active run is publication evidence, not execution.
+				for _, check := range []shutdownRetryCheck2749{
+					{"claimed", !claimed}, {"kept_checkpoint", keptCheckpoint}, {"no_active", noRun},
+					{"suspended", beforeStats.Suspended == afterStats.Suspended},
+					{"resumed", beforeStats.Resumed == afterStats.Resumed},
+					{"dropped", beforeStats.Dropped == afterStats.Dropped},
+					{"handed_back", beforeStats.HandedBack == afterStats.HandedBack},
+					{"slots", slotsDelta == 0},
+				} {
+					t.Run("p300s/"+check.name, func(t *testing.T) {
+						if !check.ok {
+							t.Error("original +300s wait assertion component failed")
+						}
+					})
+				}
 			})
 		}
 	}

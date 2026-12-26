@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -123,49 +124,71 @@ func registerShutdownContract2749Script(w *World, script *activities.Script) {
 	w.aiActors.scripts[script.ID] = script
 }
 
-// A snapshot owns its scalar values. The two pointers are identity tokens
-// only: no later observation dereferences them to recover an old PC or frame.
+// Snapshots cross the World.Do boundary by value. Pointers are identity
+// tokens only; frames and the mutable run are never read after collection.
 type shutdownRetryTick2749 struct {
-	pending                                                                     *scriptCheckpoint
-	run                                                                         *residentScriptRun
-	pendingPC, pc                                                               int
-	frameExact, fromOriginal, originalProgram                                   bool
-	delayArmed, retryArmed                                                      bool
-	resume                                                                      residentScriptResumeStats
-	slots, hp, mp, gold, doses, bounces                                         int
-	id                                                                          int64
-	bag, pets                                                                   string
-	pos                                                                         assistRoutePoint
-	gateRecheck                                                                 time.Time
-	gateHasScript                                                               bool
-	intent                                                                      residentIntent
-	layover, route, nativeRoute, assist, sharedAssist, fight, window, returning bool
+	pending                                   *scriptCheckpoint
+	run                                       *residentScriptRun
+	pc                                        int
+	frameExact, fromOriginal, originalProgram bool
+	resume                                    residentScriptResumeStats
+	steps                                     uint64
+	slots, hp, mp, gold, doses                int
+	id                                        int64
+	bag, pets                                 string
+	pos                                       assistRoutePoint
+	intent                                    residentIntent
+	otherAction                               bool
+	gateBounces                               int
+	gateRecheck                               time.Time
+	gateHasScript                             bool
 }
 
-func snapshotShutdownRetryTick2749(w *World, e *entity, original *scriptCheckpoint, frozen []byte, medicine int) shutdownRetryTick2749 {
-	r := e.aiActor.resident
+func snapshotShutdownRetryTick2749(w *World, e *entity, r *aiResident, original *scriptCheckpoint, program string, frozen []byte, medicine int) shutdownRetryTick2749 {
 	s := shutdownRetryTick2749{
-		pending: r.scriptCheckpoint, run: r.script, pendingPC: -1, pc: -1,
-		resume: w.aiActors.scriptResume, slots: w.aiActors.activeScriptTrials,
+		pending: r.scriptCheckpoint, run: r.script, pc: -1,
+		resume: w.aiActors.scriptResume, steps: w.aiActors.nativeSteps, slots: w.aiActors.activeScriptTrials,
 		hp: e.char.HP, mp: e.char.MP, gold: e.char.Gold, doses: w.countItem(e, medicine), id: e.char.ID,
-		bag: e.inv.String(), pets: e.pets.String(), pos: assistRoutePoint{e.floor, e.x, e.y},
-		bounces: r.training.gateBounces, gateRecheck: r.training.gateRecheck, gateHasScript: r.training.gateScriptID != "",
-		intent: r.intent, layover: r.training.gateLayover, route: r.trainingRoute != nil, nativeRoute: r.nativeRouteID != "",
-		assist: e.assistTask != nil, sharedAssist: r.sharedAssist != nil, fight: e.fight != nil, window: e.window != nil, returning: r.returning,
+		bag: e.inv.String(), pets: e.pets.String(), pos: assistRoutePoint{e.floor, e.x, e.y}, intent: r.intent,
+		gateBounces: r.training.gateBounces, gateRecheck: r.training.gateRecheck, gateHasScript: r.training.gateScriptID != "",
+		otherAction: r.training.gateLayover || r.trainingRoute != nil || r.nativeRouteID != "" || e.assistTask != nil || e.fight != nil || e.window != nil,
 	}
 	if s.pending != nil {
-		if f := s.pending.Resident; f != nil && len(f.Frames) != 0 {
-			s.pendingPC = f.Frames[0].PC
-		}
 		b, err := json.Marshal(s.pending)
 		s.frameExact = err == nil && bytes.Equal(b, frozen)
 	}
 	if s.run != nil {
 		s.pc, s.fromOriginal = s.run.pc, s.run.resumed == original
-		s.originalProgram = s.run.entryID == original.Program
-		s.delayArmed, s.retryArmed = !s.run.waitUntil.IsZero(), !s.run.retry.IsZero()
+		s.originalProgram = s.run.entryID == program
 	}
 	return s
+}
+
+type shutdownRetryBeat2749 struct {
+	beforeGate, before, after                  shutdownRetryTick2749
+	gateHeld, qualificationWrong, versionProbe bool
+	why                                        string
+	reasons                                    int
+}
+
+type shutdownRetryCheck2749 struct {
+	name string
+	ok   bool
+}
+
+// Run at most one batch per arm, for the earliest red beat. All failed
+// facets at that beat are listed; count_NN lets a receipts reader detect
+// partial delivery. This is not a new verdict for passing later beats.
+func reportShutdownRetryFirst2749(t *testing.T, beat string, bad []string) {
+	if len(bad) == 0 {
+		t.Run("first/all_ticks_match", func(*testing.T) {})
+		return
+	}
+	prefix := "first/" + beat + "/"
+	t.Run(prefix+fmt.Sprintf("count_%02d", len(bad)), func(*testing.T) {})
+	for _, name := range bad {
+		t.Run(prefix+name, func(t *testing.T) { t.Error("original assertion component failed") })
+	}
 }
 
 // Each leaf starts a separate, same-seed resident, then closes and reopens
@@ -265,7 +288,20 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			shutdownContract2749Do(t, v, func() {
+			offsets := []time.Duration{-2 * time.Second, -time.Second, 0, time.Millisecond}
+			labels := []string{"m2s", "m1s", "zero", "p1ms"}
+			if tc.full && !tc.stale {
+				offsets = append(offsets, 2*time.Millisecond, 3*time.Millisecond)
+				labels = append(labels, "p2ms", "p3ms")
+			}
+			beats := make([]shutdownRetryBeat2749, 0, len(offsets))
+			var original *scriptCheckpoint
+			var stats residentScriptResumeStats
+			var oneDoseBag string
+			// Freeze all original beats inside one Do; judge them only after
+			// it returns. Unlike shutdownContract2749Do, a business FailNow
+			// cannot prevent the structured subtests from running here.
+			v.Do(func() {
 				p := shutdownContract2749Load(t, v)
 				if p == nil {
 					return
@@ -312,138 +348,137 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 				}
 				wantBag := parseInventory(items)
 				wantBag[data.EquipSlots].Pile = 1
-				stats := v.aiActors.scriptResume
+				oneDoseBag, original, stats = wantBag.String(), cp, v.aiActors.scriptResume
 				lastHistorySeq := 0
 				if len(p.history) != 0 {
 					lastHistorySeq = p.history[len(p.history)-1].Seq
 				}
-				offsets := []time.Duration{-2 * time.Second, -time.Second, 0, time.Millisecond}
-				if tc.full && !tc.stale {
-					offsets = append(offsets, 2*time.Millisecond, 3*time.Millisecond)
+				observe := func() shutdownRetryTick2749 {
+					return snapshotShutdownRetryTick2749(v, e, r, cp, script.ID, frozen, medicine)
 				}
-				var onceHP int
-				var resumed *residentScriptRun
-				observe := func() shutdownRetryTick2749 { return snapshotShutdownRetryTick2749(v, e, cp, frozen, medicine) }
-				previous := observe()
 				for tick, offset := range offsets {
 					now = deadline.Add(offset)
+					var b shutdownRetryBeat2749
 					if tc.stale && tick == 2 {
 						changed := *script
 						changed.Code = slices.Clone(script.Code)
 						changed.Code[1] = []string{"delay", "120001"}
 						registerShutdownContract2749Script(v, &changed)
 						why, wait := v.residentCheckpointProblem(e, cp)
-						t.Logf("offset %v qualification after version fault: problem=%q wait=%t", offset, why, wait)
-						if why != "脚本已更新或不再可用" || wait {
-							t.Errorf("version fault was not eligible for the stale branch: %q", why)
-						}
+						b.versionProbe, b.why = true, why
+						b.qualificationWrong = why != "脚本已更新或不再可用" || wait
 					}
 					if tc.full && !tc.stale && tick == 4 {
 						v.aiActors.activeScriptTrials = scriptCap - 1
 					}
-					inWindow := offset < 0
-					waiting := inWindow || tc.full && !tc.stale && tick < 4
-					beforeGate := observe()
-					gateHeld := false
+					b.beforeGate = observe()
+					b.before = b.beforeGate
 					if tc.heldGate {
-						gateHeld = v.residentGateHeld(e) // Original, stateful fixture probe; observe around it, never repeat it.
-						if gateHeld != inWindow {
-							t.Errorf("offset %v did not isolate the intended training-gate entrance", offset)
-						}
+						b.gateHeld = v.residentGateHeld(e) // Stateful: original probe only.
+						b.before = observe()
 					}
-					before := beforeGate
-					if tc.heldGate {
-						before = observe()
-					}
-					beforeSteps, beforeSlots := v.aiActors.nativeSteps, v.aiActors.activeScriptTrials
-					beforeIntent := r.intent
-					// One real resident decision, not resume/stepResidentScript calls.
-					// The +1ms observation deliberately bypasses outer roster cadence.
+					// One original decision, not an added resume/interpreter call.
 					v.stepAIResident(e)
-					after := observe()
-					got := v.aiActors.scriptResume
-					if v.aiActors.nativeSteps != beforeSteps+1 {
-						t.Errorf("offset %v: not one resident decision", offset)
-					}
-					if waiting {
-						seen, err := json.Marshal(r.scriptCheckpoint)
-						if err != nil || r.scriptCheckpoint != cp || !bytes.Equal(seen, frozen) || r.script != nil || got != stats || v.aiActors.activeScriptTrials != beforeSlots {
-							t.Errorf("offset %v: wait took/changed original PC0, launched a script or changed resume/drop/slot counters (before=%+v after=%+v)", offset, stats, got)
-						}
-						if r.intent != beforeIntent || r.training.gateLayover || r.trainingRoute != nil || r.nativeRouteID != "" || e.assistTask != nil || e.fight != nil || e.window != nil {
-							t.Errorf("offset %v: waiting fell through to a different resident action", offset)
-						}
-					} else if tc.stale {
-						if r.scriptCheckpoint != nil || r.script != nil && r.script.entryID == script.ID || got.Dropped != stats.Dropped+1 || got.Resumed != stats.Resumed || got.HandedBack != stats.HandedBack {
-							t.Errorf("offset %v: changed script must drop once, not resume even when slots are full: %+v", offset, got)
-						}
-						reasons := 0
+					b.after = observe()
+					if tc.stale && offset >= 0 {
 						for _, event := range p.history {
 							if event.Seq > lastHistorySeq && event.Kind == "断点失效" && strings.Contains(event.Text, "脚本已更新或不再可用") {
-								reasons++
+								b.reasons++
 							}
 						}
-						t.Logf("offset %v invalidation: matching_new_reason_count=%d want=1", offset, reasons)
-						if reasons != 1 {
-							t.Errorf("offset %v: changed-script drop reason emitted %d times, want 1", offset, reasons)
-						}
-					} else {
-						run := r.script
-						first := tick == 2 || tc.full && tick == 4
-						if first {
-							resumed, onceHP = run, e.char.HP
-						}
-						if r.scriptCheckpoint != nil || run == nil || run != resumed || run.resumed != cp || run.pc != 1 ||
-							got.Resumed != stats.Resumed+1 || got.Dropped != stats.Dropped || got.HandedBack != stats.HandedBack {
-							t.Errorf("offset %v: eligible release must take the same breakpoint and advance PC0→1 exactly once: %+v", offset, got)
-						}
-						if first && (onceHP < hp+9 || onceHP > hp+11 || v.aiActors.activeScriptTrials != beforeSlots+1) {
-							t.Errorf("offset %v: one native recovery and one slot expected; HP %d→%d, slots %d→%d", offset, hp, onceHP, beforeSlots, v.aiActors.activeScriptTrials)
-						}
 					}
-					wantHP, wantDoses, wantItems := hp, 2, items
-					if !waiting && !tc.stale {
-						wantHP, wantDoses, wantItems = onceHP, 1, wantBag.String()
-					}
-					if e.char.HP != wantHP || v.countItem(e, medicine) != wantDoses || e.inv.String() != wantItems {
-						t.Errorf("offset %v: dose=%d HP=%d, want dose=%d HP=%d and matching bag", offset, v.countItem(e, medicine), e.char.HP, wantDoses, wantHP)
-					}
-					if e.char.Gold != gold || e.char.MP != mp || e.pets.String() != pets || e.char.ID != id ||
-						((!tc.stale || waiting) && (assistRoutePoint{e.floor, e.x, e.y}) != start) {
-						t.Errorf("offset %v: unexpected money, pet, resident or waiting/resumed position change", offset)
-					}
-					// Keep the nine original leaves and their verdicts. Log every
-					// observed tick here, inside the callback, before Do can FailNow.
-					if tc.heldGate {
-						t.Logf("offset %v gate_probe: held=%t want=%t bounces=%d→%d recheck_changed=%t script_marker=%t→%t checkpoint_changed=%t run_changed=%t PC=%d→%d slots=%d→%d dose_delta=%d HP_delta=%d",
-							offset, gateHeld, inWindow, beforeGate.bounces, before.bounces, beforeGate.gateRecheck != before.gateRecheck,
-							beforeGate.gateHasScript, before.gateHasScript, beforeGate.pending != before.pending, beforeGate.run != before.run,
-							beforeGate.pc, before.pc, beforeGate.slots, before.slots, before.doses-beforeGate.doses, before.hp-beforeGate.hp)
-						t.Logf("offset %v gate_probe_changes: frame_exact=%t→%t stats_changed=%t bag=%t gold=%t MP=%t pets=%t resident=%t position=%t intent=%t",
-							offset, beforeGate.frameExact, before.frameExact, beforeGate.resume != before.resume, beforeGate.bag != before.bag,
-							beforeGate.gold != before.gold, beforeGate.mp != before.mp, beforeGate.pets != before.pets,
-							beforeGate.id != before.id, beforeGate.pos != before.pos, beforeGate.intent != before.intent)
-					}
-					t.Logf("offset %v claim: waiting_expected=%t stale_case=%t pending=%t→%t original=%t→%t PC=%d→%d exact=%t→%t run=%t→%t original_program=%t from_original=%t run_changed=%t",
-						offset, waiting, tc.stale, before.pending != nil, after.pending != nil, before.pending == cp, after.pending == cp,
-						before.pendingPC, after.pendingPC, before.frameExact, after.frameExact, before.run != nil, after.run != nil,
-						after.originalProgram, after.fromOriginal, before.run != after.run)
-					t.Logf("offset %v progress: run_PC(previous/pre/post)=%d/%d/%d same_run_as_previous=%t delay_armed=%t retry_armed=%t native_steps=%d; resume(pre/post)=%+v/%+v slots(previous/pre/post)=%d/%d/%d decision_slot_delta=%d",
-						offset, previous.pc, before.pc, after.pc, after.run != nil && after.run == previous.run, after.delayArmed, after.retryArmed,
-						v.aiActors.nativeSteps-beforeSteps, before.resume, after.resume, previous.slots, before.slots, after.slots, after.slots-before.slots)
-					t.Logf("offset %v medicine: dose(previous/pre/post/want)=%d/%d/%d/%d HP(previous/pre/post/want)=%d/%d/%d/%d heal_from_reopen=%d bag_matches=%t bag_changed_by_step=%t bag_changed_since_previous=%t",
-						offset, previous.doses, before.doses, after.doses, wantDoses, previous.hp, before.hp, after.hp, wantHP, after.hp-hp,
-						after.bag == wantItems, before.bag != after.bag, previous.bag != after.bag)
-					t.Logf("offset %v assets: gold_delta(pre/previous)=%d/%d gold_matches=%t MP_delta(pre/previous)=%d/%d MP_matches=%t pets_match=%t pets_changed_by_step=%t pets_changed_since_previous=%t same_resident=%t resident_changed_by_step=%t resident_changed_since_previous=%t position_required=%t at_start=%t moved_by_step=%t moved_since_previous=%t",
-						offset, after.gold-before.gold, after.gold-previous.gold, after.gold == gold, after.mp-before.mp, after.mp-previous.mp, after.mp == mp,
-						after.pets == pets, before.pets != after.pets, previous.pets != after.pets, after.id == id, before.id != after.id, previous.id != after.id,
-						!tc.stale || waiting, after.pos == start, before.pos != after.pos, previous.pos != after.pos)
-					t.Logf("offset %v action: intent_changed_by_step=%t intent_changed_since_previous=%t layover=%t route=%t native_route=%t assist=%t shared_assist=%t fight=%t window=%t returning=%t (state evidence, not branch trace)",
-						offset, before.intent != after.intent, previous.intent != after.intent, after.layover, after.route, after.nativeRoute,
-						after.assist, after.sharedAssist, after.fight, after.window, after.returning)
-					previous = after
+					beats = append(beats, b)
 				}
 			})
+			if v.Panics() != 0 {
+				t.Errorf("World recovered %d panics", v.Panics())
+			}
+			if t.Failed() || len(beats) != len(offsets) {
+				t.Run("first/evidence_missing", func(t *testing.T) { t.Error("World fixture did not freeze all original beats") })
+				return
+			}
+			var onceHP int
+			var resumed *residentScriptRun
+			var firstBad []string
+			firstBeat := ""
+			for tick, b := range beats {
+				offset := offsets[tick]
+				inWindow := offset < 0
+				waiting := inWindow || tc.full && !tc.stale && tick < 4
+				before, after, got := b.before, b.after, b.after.resume
+				var bad, invalid []string
+				// Each group keeps its original joint error: true on the
+				// old union, not on a tightened or added expectation.
+				joint := func(message string, checks ...shutdownRetryCheck2749) {
+					n := len(bad)
+					for _, c := range checks {
+						if !c.ok {
+							bad = append(bad, c.name)
+						}
+					}
+					if len(bad) != n {
+						t.Error(message)
+					}
+				}
+				if b.versionProbe && b.qualificationWrong {
+					t.Errorf("version fault was not eligible for the stale branch: %q", b.why)
+					invalid = append(invalid, "version_fault")
+				}
+				if tc.heldGate && b.gateHeld != inWindow {
+					t.Errorf("offset %v did not isolate the intended training-gate entrance", offset)
+					invalid = append(invalid, "gate_entrance")
+				}
+				joint(fmt.Sprintf("offset %v: not one resident decision", offset), shutdownRetryCheck2749{"one_decision", after.steps == before.steps+1})
+				if waiting {
+					joint(fmt.Sprintf("offset %v: wait took/changed original PC0, launched a script or changed resume/drop/slot counters (before=%+v after=%+v)", offset, stats, got),
+						shutdownRetryCheck2749{"pending", after.pending == original}, shutdownRetryCheck2749{"frame", after.pending != original || after.frameExact},
+						shutdownRetryCheck2749{"active", after.run == nil}, shutdownRetryCheck2749{"suspended", got.Suspended == stats.Suspended}, shutdownRetryCheck2749{"resumed", got.Resumed == stats.Resumed},
+						shutdownRetryCheck2749{"dropped", got.Dropped == stats.Dropped}, shutdownRetryCheck2749{"handed_back", got.HandedBack == stats.HandedBack}, shutdownRetryCheck2749{"slots", after.slots == before.slots})
+					joint(fmt.Sprintf("offset %v: waiting fell through to a different resident action", offset),
+						shutdownRetryCheck2749{"action", after.intent == before.intent && !after.otherAction})
+				} else if tc.stale {
+					joint(fmt.Sprintf("offset %v: changed script must drop once, not resume even when slots are full: %+v", offset, got),
+						shutdownRetryCheck2749{"pending", after.pending == nil}, shutdownRetryCheck2749{"active", !after.originalProgram},
+						shutdownRetryCheck2749{"dropped", got.Dropped == stats.Dropped+1}, shutdownRetryCheck2749{"resumed", got.Resumed == stats.Resumed}, shutdownRetryCheck2749{"handed_back", got.HandedBack == stats.HandedBack})
+					joint(fmt.Sprintf("offset %v: changed-script drop reason emitted %d times, want 1", offset, b.reasons), shutdownRetryCheck2749{"drop_reason", b.reasons == 1})
+				} else {
+					first := tick == 2 || tc.full && tick == 4
+					if first {
+						resumed, onceHP = after.run, after.hp
+					}
+					joint(fmt.Sprintf("offset %v: eligible release must take the same breakpoint and advance PC0→1 exactly once: %+v", offset, got),
+						shutdownRetryCheck2749{"pending", after.pending == nil}, shutdownRetryCheck2749{"active", after.run != nil},
+						shutdownRetryCheck2749{"same_run", after.run == nil || after.run == resumed}, shutdownRetryCheck2749{"from_original", after.run == nil || after.fromOriginal},
+						shutdownRetryCheck2749{"pc", after.run == nil || after.pc == 1}, shutdownRetryCheck2749{"resumed", got.Resumed == stats.Resumed+1},
+						shutdownRetryCheck2749{"dropped", got.Dropped == stats.Dropped}, shutdownRetryCheck2749{"handed_back", got.HandedBack == stats.HandedBack})
+					if first {
+						joint(fmt.Sprintf("offset %v: one native recovery and one slot expected; HP %d→%d, slots %d→%d", offset, hp, onceHP, before.slots, after.slots),
+							shutdownRetryCheck2749{"heal", onceHP >= hp+9 && onceHP <= hp+11}, shutdownRetryCheck2749{"slots", after.slots == before.slots+1})
+					}
+				}
+				wantHP, wantDoses, wantItems := hp, 2, items
+				if !waiting && !tc.stale {
+					wantHP, wantDoses, wantItems = onceHP, 1, oneDoseBag
+				}
+				joint(fmt.Sprintf("offset %v: dose=%d HP=%d, want dose=%d HP=%d and matching bag", offset, after.doses, after.hp, wantDoses, wantHP),
+					shutdownRetryCheck2749{"dose", after.doses == wantDoses}, shutdownRetryCheck2749{"hp", after.hp == wantHP}, shutdownRetryCheck2749{"bag", after.bag == wantItems})
+				joint(fmt.Sprintf("offset %v: unexpected money, pet, resident or waiting/resumed position change", offset),
+					shutdownRetryCheck2749{"gold", after.gold == gold}, shutdownRetryCheck2749{"mp", after.mp == mp}, shutdownRetryCheck2749{"pets", after.pets == pets},
+					shutdownRetryCheck2749{"resident", after.id == id}, shutdownRetryCheck2749{"position", (tc.stale && !waiting) || after.pos == start})
+				if firstBeat == "" && (len(invalid) != 0 || len(bad) != 0) {
+					firstBeat, firstBad = labels[tick], bad
+					if len(invalid) != 0 {
+						firstBad = invalid
+					} // Do not attribute an unisolated beat to recovery.
+				}
+				t.Logf("%v: pending/active/PC decision %t/%t/%d→%t/%t/%d; gate changes pending=%t run=%t HP=%d; dose/HP %d/%d→%d/%d",
+					offset, before.pending != nil, before.run != nil, before.pc, after.pending != nil, after.run != nil, after.pc,
+					b.beforeGate.pending != before.pending, b.beforeGate.run != before.run, before.hp-b.beforeGate.hp, before.doses, before.hp, after.doses, after.hp)
+				if tc.heldGate {
+					t.Logf("%v: gate bounces %d→%d, recheck changed=%t, script marker %t→%t", offset, b.beforeGate.gateBounces, before.gateBounces, b.beforeGate.gateRecheck != before.gateRecheck, b.beforeGate.gateHasScript, before.gateHasScript)
+				}
+			}
+			reportShutdownRetryFirst2749(t, firstBeat, firstBad)
 		})
 	}
 }
