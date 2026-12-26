@@ -686,6 +686,17 @@ func (inv *inventory) mergePile(from, to, limit int) bool {
 	return true
 }
 
+// Observe a committed merge with its pre-merge identities (the source may
+// already have left the bag). The native mutation and its result are unchanged.
+func (e *entity) mergeBagPile(from, to, limit int) bool {
+	src, dst := e.inv[from], e.inv[to]
+	if !e.inv.mergePile(from, to, limit) {
+		return false
+	}
+	e.noteResidentBagPileMerge(src, dst)
+	return true
+}
+
 // ItemMove 移动道具：道具栏之间交换或叠加；拖到装备位就是装备，从装备位拖回道具栏就是卸下。
 // to 为 -1 时自动处理：道具栏里的装备品装上去，装备位上的卸到第一个空格。
 func (w *World) ItemMove(charID, from, to int) {
@@ -715,7 +726,7 @@ func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 				extra != fmt.Sprintf("stack:%d:%d", it.count(), other.count()) {
 				return
 			}
-			if inv.mergePile(from, to, w.inventoryPileLimit(e)) {
+			if e.mergeBagPile(from, to, w.inventoryPileLimit(e)) {
 				w.itemsChanged(e)
 			}
 			return
@@ -770,7 +781,7 @@ func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 		if other != nil && other.ID == it.ID && from >= data.EquipSlots && to >= data.EquipSlots {
 			if def := w.game.Items[it.ID]; def != nil && def.CanPile {
 				limit := w.inventoryPileLimit(e)
-				if inv.mergePile(from, to, limit) {
+				if e.mergeBagPile(from, to, limit) {
 					w.itemsChanged(e)
 					return
 				}

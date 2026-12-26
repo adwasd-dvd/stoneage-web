@@ -638,9 +638,9 @@ func (w *World) stackPilesForRun(e *entity, target, meatID int, task *playerAssi
 				continue
 			}
 			for _, slot := range partial {
-				e.inv.mergePile(from, slot, limit)
+				e.mergeBagPile(from, slot, limit)
 			}
-			if e.inv.mergePile(from, to, limit) {
+			if e.mergeBagPile(from, to, limit) {
 				freed++
 				break
 			}
