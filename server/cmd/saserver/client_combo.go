@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"slices"
 )
 
 //go:embed client_compat/joint.js
@@ -42,17 +43,26 @@ func patchJointRecoil(battle []byte) []byte {
 	if steps == nil {
 		return nil
 	}
-	// Counted over every version, known or not: with two methods in the client
-	// there is no telling which one plays.
 	old := clientJointStepsOld
 	if bytes.Contains(battle, recoil) {
 		old = recoil
 	}
-	if !bytes.Contains(battle, old) || bytes.Count(battle, []byte("jointSteps(group")) != 1 {
+	// With two methods in the client there is no telling which one plays, and a
+	// declaration can be written in any number of ways. So the name may appear
+	// only in the method replaced and in its one known call.
+	before, after, found := bytes.Cut(battle, old)
+	if !found {
 		return nil
 	}
-	return bytes.Replace(battle, old, steps, 1)
+	rest := bytes.Replace(slices.Concat(before, []byte("\n"), after), []byte(clientJointCall), nil, 1)
+	if bytes.Contains(rest, []byte("jointSteps")) {
+		return nil
+	}
+	return slices.Concat(before, steps, after)
 }
+
+// clientJointCall is the only use of jointSteps in every build that has it.
+const clientJointCall = "        this.queue.push(...this.jointSteps(ev.slice(i, j + 1)));\n"
 
 // clientComboLoop is how the v0.2.3 client groups strikes: by one fighter only.
 const clientComboLoop = `      let j = i;
@@ -70,6 +80,9 @@ const clientComboLoop = `      let j = i;
 // does only gets patchJointRecoil, never a second playback. One that matches
 // neither, or mixes the two, keeps its own.
 func patchJointCombo(battle []byte) []byte {
+	if bytes.Contains(battle, []byte(`\u`)) {
+		return nil // an escape can spell a name the checks below look for
+	}
 	if bytes.Contains(battle, []byte("joint")) {
 		if bytes.Contains(battle, []byte(clientComboLoop)) {
 			return nil // the native grouping beside a joint playback: a mix
