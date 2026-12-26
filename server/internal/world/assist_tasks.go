@@ -1503,6 +1503,9 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 		task.releasedGuard = guard
 		defer func() { task.releasedGuard = nil }()
 	}
+	if w.endShutAssistWait(e, task) {
+		return
+	}
 	if task.state != "running" || w.now().Before(task.retryAt) {
 		return
 	}

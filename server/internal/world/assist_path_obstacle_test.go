@@ -228,3 +228,25 @@ func TestAssistWaitEndsAtObstacle(t *testing.T) {
 		})
 	}
 }
+
+// Both searches cover the whole blocked area, so several actor ticks within
+// one second must share them.
+func TestAssistWaitSearchesOncePerSecond(t *testing.T) {
+	for kind, end := range map[string]int{"path": 13, "tile": 5} {
+		t.Run(kind, func(t *testing.T) {
+			w, e, _, now := assistWalkFixture(1)
+			task := &playerAssistTask{state: "running", training: &playerAssistTraining{}}
+			e.assistTask = task
+			w.addToFloor(&entity{id: 2, kind: "player", floor: 1, x: 5})
+			w.walkPlayerAssistRoute(e, task, activities.Route{Floor: 1, At: activities.Point{end, 0}, Action: activities.RouteWalk}, aiWaypoint{x: end})
+			before := w.playerRoutes.generation
+			for range 50 {
+				*now = now.Add(100 * time.Millisecond)
+				w.advanceAssistTask(e, task)
+			}
+			if n := w.playerRoutes.generation - before; task.state != "paused" || !task.resume.auto() || n < 5 || n > 10 {
+				t.Fatalf("%d searches in 5 seconds: %+v", n, task.result())
+			}
+		})
+	}
+}

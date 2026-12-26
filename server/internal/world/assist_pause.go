@@ -180,7 +180,8 @@ type assistTileWait struct {
 	seconds    int  // offered when this wait began, for the notice
 	detour     bool // players close every way to the goal, not only its tile
 	nextSearch time.Time
-	script     string // with step, the training step that is blocked
+	nextCheck  time.Time // looks for obstacles that players leaving cannot clear
+	script     string    // with step, the training step that is blocked
 	step       int
 }
 
@@ -270,7 +271,7 @@ func (w *World) waitForAssistGoal(e *entity, task *playerAssistTask, route activ
 // step aside and back cannot hold the same step open forever.
 func (w *World) pauseForAssistTile(e *entity, task *playerAssistTask, kind assistTaskReason, blocked string, goal aiWaypoint, detour bool) {
 	now := w.now()
-	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: now.Add(30 * time.Second), detour: detour}
+	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: now.Add(30 * time.Second), detour: detour, nextCheck: now.Add(time.Second)}
 	if detour {
 		wait.nextSearch = now.Add(time.Second)
 	}
@@ -297,6 +298,16 @@ func (w *World) waitForAssistPath(e *entity, task *playerAssistTask, goal aiWayp
 	if !humanAssistWalk(e, task) || task.training == nil || goal.reached(e.x, e.y) {
 		return false
 	}
+	if !w.assistWayOpen(e, goal) {
+		return false
+	}
+	w.pauseForAssistTile(e, task, assistReasonPath, fmt.Sprintf("通往 (%d,%d) 的路被其他人挡住", goal.x, goal.y), goal, true)
+	return true
+}
+
+// assistWayOpen reports whether a path to the goal remains once every other
+// player has stepped aside.
+func (w *World) assistWayOpen(e *entity, goal aiWaypoint) bool {
 	fixed := map[[2]int]bool{}
 	for _, o := range w.floors[e.floor] {
 		if o != e && o.kind != "player" && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() && (!o.passableVillager() || goal.reached(o.x, o.y)) {
@@ -304,10 +315,27 @@ func (w *World) waitForAssistPath(e *entity, task *playerAssistTask, goal aiWayp
 		}
 	}
 	open := func(x, y int) bool { return !fixed[[2]int{x, y}] && !w.blockedByGround(e.floor, x, y) }
-	if len(w.findAIPathWithin(e, e.x, e.y, goal, 0, false, nil, open)) == 0 {
+	return len(w.findAIPathWithin(e, e.x, e.y, goal, 0, false, nil, open)) != 0
+}
+
+// endShutAssistWait hands control back when something other than a player has
+// come to close the way during the wait. It searches the whole blocked area,
+// so it looks once a second. Clearing the obstacle does not restart the walk.
+func (w *World) endShutAssistWait(e *entity, task *playerAssistTask) bool {
+	wait := task.resume.tile
+	if task.state != "paused" || wait == nil || w.now().Before(wait.nextCheck) {
 		return false
 	}
-	w.pauseForAssistTile(e, task, assistReasonPath, fmt.Sprintf("通往 (%d,%d) 的路被其他人挡住", goal.x, goal.y), goal, true)
+	wait.nextCheck = w.now().Add(time.Second)
+	if w.assistWayOpen(e, wait.goal) {
+		return false
+	}
+	task.resume = assistResumeCondition{}
+	if task.reason != assistReasonPath { // now a path problem, which offers script help
+		task.reason = assistReasonPath
+		w.noteAssistHelpPause(e, task)
+	}
+	task.sendStatus(e, "paused", fmt.Sprintf("通往 (%d,%d) 的路有障碍，可手动绕过障碍后继续", wait.goal.x, wait.goal.y), true)
 	return true
 }
 
