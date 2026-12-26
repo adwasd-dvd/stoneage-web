@@ -36,7 +36,8 @@ type residentBagRecovery struct {
 	original     residentBagProof
 	from, to     int
 	parked, used bool
-	result       string
+	merged       bool   // native bag write; independent of whether the script resumed
+	result       string // original-step outcome, never proof of a bag write
 }
 
 // Only the isolated World fixture opts in. Arm one exact read-only line on
@@ -116,21 +117,26 @@ func (g *residentBagRecovery) problem(w *World, e *entity, run *residentScriptRu
 
 // Merge one complete pair or do nothing. No split, swap, sale, discard or
 // partial move; the native primitive is only used after checking the inputs.
-func (g *residentBagRecovery) mergeOne(w *World, e *entity) bool {
+// A native write still needs to be published if a postcondition fails.
+func (g *residentBagRecovery) mergeOne(w *World, e *entity) (wrote, freed bool) {
 	inv := e.inv
 	src, dst := inv[g.from], inv[g.to]
 	if src == nil || dst == nil || src == dst || src.ID != dst.ID ||
 		*src != (Item{ID: src.ID, Pile: src.Pile}) || *dst != (Item{ID: dst.ID, Pile: dst.Pile}) {
-		return false
+		return false, false
 	}
 	def, limit := w.itemDef(src), w.inventoryPileLimit(e)
-	if def == nil || !def.CanPile || def.DropAtLogout || def.VanishDrop || def.UseFunc != "" || def.UseAction != nil ||
+	// Use the existing ledger-on egg ingredient classification. This narrow
+	// active-script recovery must preserve those materials in separate slots.
+	if def == nil || eggIngredientID(src.ID) && w.residentLedgerMode() == residentLedgerOn ||
+		!def.CanPile || def.DropAtLogout || def.VanishDrop || def.UseFunc != "" || def.UseAction != nil ||
 		(def.Type != data.ItemDish && def.Type != data.ItemOther) || strings.HasPrefix(def.Name, "*") || w.residentProtectedItem(def) ||
 		src.count() >= limit || dst.count() > limit-src.count() {
-		return false
+		return false, false
 	}
 	total := src.count() + dst.count()
-	return inv.mergePile(g.from, g.to, limit) && inv[g.from] == nil && inv[g.to] == dst && dst.count() == total
+	wrote = inv.mergePile(g.from, g.to, limit)
+	return wrote, wrote && inv[g.from] == nil && inv[g.to] == dst && dst.count() == total
 }
 
 // Only the parked phase can dispatch the remedy. Even on success this tick
@@ -140,13 +146,32 @@ func (w *World) stepResidentBagRecovery(e *entity, run *residentScriptRun) bool 
 	g.parked, g.used = false, true
 	stop := func(reason string) bool {
 		g.result = reason
-		w.finishResidentScript(e, "一次免费合堆未能接回原步 · "+reason, false)
+		note := ""
+		if g.merged {
+			note = " · 已合堆"
+		}
+		w.finishResidentScriptWithNote(e, "一次补救未能接回原步 · "+reason, false, note)
 		return false
 	}
 	if why := g.problem(w, e, run); why != "" {
 		return stop(why)
 	}
-	if w.freeBagSlots(e) != 0 || !g.mergeOne(w, e) || w.freeBagSlots(e) != 1 {
+	switch w.freeBagSlots(e) {
+	case 0:
+		var freed bool
+		g.merged, freed = g.mergeOne(w, e)
+		if g.merged {
+			// Publish the actual bag before any stop or return. This is not
+			// syncItems: it must not introduce a save or touch the pause slot.
+			w.publishItems(e, false)
+		}
+		if !freed || w.freeBagSlots(e) != 1 {
+			return stop("no_actual_space")
+		}
+	case 1:
+		// Something else freed precisely the one slot the original
+		// waititem asks for. Recheck and let the original instruction read it.
+	default:
 		return stop("no_actual_space")
 	}
 	if why := g.problem(w, e, run); why != "" {
@@ -160,6 +185,5 @@ func (w *World) stepResidentBagRecovery(e *entity, run *residentScriptRun) bool 
 	run.retry, run.blockedAt = time.Time{}, time.Time{}
 	run.backtrack, run.retryReason = false, ""
 	g.result = "crossed_original_step"
-	w.publishItems(e, false) // no new save path or storage format
 	return true
 }

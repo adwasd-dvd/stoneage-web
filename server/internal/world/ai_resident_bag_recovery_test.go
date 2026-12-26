@@ -3,6 +3,7 @@ package world
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,6 +152,160 @@ func TestResidentBagRecoveryWorld2703(t *testing.T) {
 					if r.script != nil || gate.parked || w.freeBagSlots(e) != 0 || e.inv.String() != bag ||
 						gate.result != "crossed_original_step" || w.aiActors.activeScriptTrials != trials-1 {
 						t.Fatal("second blockage reused the remedy")
+					}
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("World recovered a panic during the fixture")
+			}
+		})
+	}
+}
+
+// These regressions use the same already-running two-frame script and the
+// native fifth timeout. A natural hole is made only after parking; for a
+// late expiry, the clock changes only after the native write to the bag.
+func TestResidentBagRecoveryFollowup2703(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, result, late string
+		material, natural        int
+		merged, changedProof     bool
+	}{
+		{name: "egg_1572_on", mode: "on", material: 1572, result: "no_actual_space"},
+		{name: "egg_1583_on", mode: "on", material: 1583, result: "no_actual_space"},
+		{name: "egg_1572_off", mode: "off", material: 1572, merged: true, result: "crossed_original_step"},
+		{name: "egg_1583_off", mode: "off", material: 1583, merged: true, result: "crossed_original_step"},
+		{name: "zero_legal_pair", mode: "on", merged: true, result: "crossed_original_step"},
+		{name: "zero_no_pair", mode: "on", result: "no_actual_space"},
+		{name: "natural_one", mode: "on", natural: 1, result: "crossed_original_step"},
+		{name: "natural_two", mode: "on", natural: 2, result: "no_actual_space"},
+		{name: "natural_one_changed_payment", mode: "on", natural: 1, changedProof: true, result: "unresolved_payment"},
+		{name: "merge_then_parent_expires", mode: "on", late: "parent", merged: true, result: "expired"},
+		{name: "merge_then_proof_expires", mode: "on", late: "proof", merged: true, result: "expired"},
+		{name: "merge_then_intent_expires", mode: "on", late: "intent", merged: true, result: "expired"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := *testWorldGame(t)
+			g.Items = maps.Clone(g.Items)
+			material := tc.material
+			if material == 0 {
+				material = 2703000
+				g.Items[material] = &data.ItemDef{ID: material, Name: "fixture-2703-plain-stack", Type: data.ItemOther, CanPile: true}
+			} else if eggIngredientUse(g.Items[material]) == "" || !g.Items[material].CanPile {
+				t.Fatal("expected the real stackable egg material")
+			}
+			w, _, _ := setupWithGame(t, &g)
+			w.Do(func() {
+				e, clock, _ := decisionResident(t, w, "")
+				if err := w.EnableResidentWorkLedger(tc.mode); err != nil || w.residentLedgerMode().String() != tc.mode {
+					t.Fatalf("fixture did not activate ledger mode %s: %v", tc.mode, err)
+				}
+				r := e.aiActor.resident
+				r.intent = residentIntent{Goal: "fixture-parent-goal", Until: clock.Add(2 * time.Minute)}
+				root := checkpointScript(w)
+				frame := &activities.Script{ID: "fixture-2703-followup", Title: "原空位检查", Code: [][]string{
+					{"delay", "1"}, {"waititem", "空位", "1", "1"}, {"delay", "1000"},
+				}}
+				w.aiActors.scripts[frame.ID] = frame
+				const to, from = data.EquipSlots, data.ItemSlots - 1
+				e.inv = &inventory{}
+				for i := to + 1; i < from; i++ {
+					e.inv[i] = &Item{ID: 2418, QuestReward: true}
+				}
+				e.inv[to+1] = &Item{ID: 13062, Uses: 1}
+				e.inv[to], e.inv[from] = &Item{ID: material, Pile: 2}, &Item{ID: material, QuestReward: tc.name == "zero_no_pair"}
+				if w.freeBagSlots(e) != 0 || w.inventoryPileLimit(e) < 3 {
+					t.Fatal("expected full bag and two stacks that fit")
+				}
+				e.char.Items = e.inv.String()
+				w.startResidentScript(e, root)
+				run := r.script
+				run.pc = 2
+				if !run.call(frame, 1) {
+					t.Fatal("expected a nested original frame")
+				}
+				deadline := clock.Add(2 * time.Minute)
+				run.expires = deadline
+				proof := residentBagProof{known: true, paid: true, until: deadline, revision: 1}
+				if tc.late != "" {
+					// Each case isolates one deadline; the other two stay live.
+					run.expires, r.intent.Until, proof.until = deadline.Add(time.Minute), deadline.Add(time.Minute), deadline.Add(time.Minute)
+					switch tc.late {
+					case "parent":
+						run.expires = deadline
+					case "proof":
+						proof.until = deadline
+					case "intent":
+						r.intent.Until = deadline
+					}
+				}
+				stack, expiry := slices.Clone(run.stack), run.expires
+				gate := w.armResidentBagRecovery(e, &proof, from, to)
+				if gate == nil || len(gate.parent.Resident.Frames) != 2 {
+					t.Fatal("expected a bound two-frame checkpoint")
+				}
+				for want := 1; want <= residentScriptRetries; want++ {
+					for ticks := 0; ticks < 10 && r.script == run && run.retries < want; ticks++ {
+						w.stepResidentScript(e)
+						*clock = clock.Add(time.Second)
+					}
+					if run.retries != want || run.pc != 1 || run.retryReason != residentBagWaitTimeout || w.freeBagSlots(e) != 0 ||
+						gate.parked != (want == residentScriptRetries) || r.script != run || gate.used {
+						t.Fatalf("native timeout %d did not leave the expected run", want)
+					}
+				}
+				for i := 0; i < tc.natural; i++ {
+					e.inv[to+2+i] = nil // an independent, already-observed inventory change
+				}
+				e.char.Items = e.inv.String()
+				if tc.changedProof {
+					proof.revision++
+				}
+				// Read either the live clock or the exact late deadline according
+				// to the actual state of the source slot. No guessed call count.
+				if tc.late != "" {
+					w.now = func() time.Time {
+						if e.inv[from] == nil {
+							return deadline
+						}
+						return *clock
+					}
+				}
+				before, src, dst := e.inv.String(), *e.inv[from], *e.inv[to]
+				gold, ticket, payment := e.char.Gold, *e.inv[to+1], proof
+				cross := tc.result == "crossed_original_step"
+				ok := w.stepResidentScript(e)
+				// First failure for post-write expiry should be stale publication,
+				// not a later history assertion that masks it.
+				if e.char.Items != e.inv.String() {
+					t.Fatal("real bag changed without synchronizing character items")
+				}
+				if ok != cross || gate.result != tc.result || gate.parked || !gate.used || (r.script == run) != cross ||
+					!slices.Equal(run.stack, stack) || run.script != frame || !run.expires.Equal(expiry) || r.scriptCheckpoint != nil ||
+					e.char.Gold != gold || *e.inv[to+1] != ticket || proof != payment {
+					t.Fatalf("wrong result or changed parent/assets: got=%q pc=%d, want=%q", gate.result, run.pc, tc.result)
+				}
+				if cross && (run.pc != 2 || run.waitPC != -1 || w.freeBagSlots(e) != 1) || !cross && run.pc != 1 {
+					t.Fatalf("original PC must cross exactly once or not at all: %d", run.pc)
+				}
+				if tc.merged {
+					if e.inv[from] != nil || *e.inv[to] != (Item{ID: material, Pile: 3}) || w.freeBagSlots(e) != 1 {
+						t.Fatal("one complete merge must conserve both stacks")
+					}
+				} else if e.inv.String() != before || *e.inv[from] != src || *e.inv[to] != dst {
+					t.Fatal("no merge was allowed on this path")
+				}
+				for i := to + 2; i < from; i++ {
+					it := e.inv[i]
+					if i < to+2+tc.natural && it != nil || i >= to+2+tc.natural && (it == nil || *it != (Item{ID: 2418, QuestReward: true})) {
+						t.Fatal("untargeted inventory changed")
+					}
+				}
+				if !cross {
+					stops := historyKinds(e, "脚本暂停")
+					if len(stops) == 0 || !strings.Contains(stops[len(stops)-1].Text, "未能接回") ||
+						strings.Contains(stops[len(stops)-1].Text, "已合堆") != tc.merged {
+						t.Fatal("stop history must distinguish a completed merge from a resumed original step")
 					}
 				}
 			})
