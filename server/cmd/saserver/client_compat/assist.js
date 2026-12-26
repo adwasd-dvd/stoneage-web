@@ -1957,6 +1957,7 @@ export class FieldAssist {
     this.startButton = element("button", "运行脚本", controls, { type: "submit" });
     this.panelPause = element("button", "暂停", controls, { type: "button" });
     this.pressAsRead(this.panelPause, () => this.toggleTaskPause());
+    this.panelPause.classList.add("sa-assist-pause");
     this.panelStop = element("button", "停止", controls, { type: "button" });
     this.panelStop.onclick = this.stopButton.onclick;
     // These two come and go with the task. After 暂停 and 停止 they cannot take
@@ -4179,8 +4180,11 @@ export class FieldAssist {
     if (action) this.host.controlTask({ action });
   }
 
+  // Both kinds wait for other players to move while resume is set. Without it
+  // the wait is over and the player decides.
   waitingForTile() {
-    return this.serverTask?.state === "paused" && this.serverTask.pauseKind === "occupied_tile" && !!this.serverTask.resume;
+    return this.serverTask?.state === "paused" && !!this.serverTask.resume &&
+      ["occupied_tile", "path_unreachable"].includes(this.serverTask.pauseKind);
   }
 
   toggleTaskPause() {
@@ -5240,6 +5244,7 @@ export class FieldAssist {
     this.pauseButton.textContent = this.waitingForTile() ? "保持暂停" :
       this.serverTask?.state === "paused" && this.serverTask.pauseKind === "confirm_mm" ? "核对" :
       this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
+    this.pauseButton.className = this.waitingForTile() ? "sa-assist-hold" : "";
     this.stopButton.hidden = !mode;
     if (this.stwWatchText) this.summary.textContent += " · " + this.stwWatchText;
     this.panelStatus.textContent = this.summary.textContent;

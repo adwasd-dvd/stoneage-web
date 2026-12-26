@@ -385,6 +385,13 @@ func (w *World) AssistTaskControlFrom(charID int, client Client, command proto.A
 			w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
 		case "resume":
 			if task != nil && task.state == "paused" {
+				// A resume that takes effect starts a fresh wait for a blocked
+				// walk, whatever paused it. A refused one keeps the deadline.
+				defer func() {
+					if e.assistTask == task && task.state == "running" {
+						e.assist.releasedTile = nil
+					}
+				}()
 				if w.recoveryPolicyTask(task) && !policyOK {
 					w.rejectRecoveryPolicyControl(e, policyID, task.start.ID, "paused")
 					return
@@ -1240,6 +1247,10 @@ func (w *World) pausePlayerAssistUntil(e *entity, code assistTaskReason, reason 
 
 func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	reason, code := pause.reason, pause.kind
+	if code == assistReasonUser {
+		// Continuing by hand starts a fresh wait for a blocked walk.
+		e.assist.releasedTile = nil
+	}
 	if task := e.assistTask; task != nil {
 		w.clearTrioVillagePrompt(e, task)
 	}
@@ -1491,6 +1502,9 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.releasedGuard = guard
 		defer func() { task.releasedGuard = nil }()
+	}
+	if w.endShutAssistWait(e, task) {
+		return
 	}
 	if task.state != "running" || w.now().Before(task.retryAt) {
 		return
@@ -2114,6 +2128,13 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	}
 	if w.blockingBridgeGuard(floor, nx, ny) != nil {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+		return
+	}
+	// So can any cell before the last, even one shared with a villager that the
+	// path may cross. movePlayer lets players share a tile, so drop the path and
+	// look for a way around, or wait, on the next actor tick.
+	if paced && task.training != nil && w.assistPlayerAt(e, nx, ny) {
+		task.path = nil
 		return
 	}
 	if blockedRetryStep {
