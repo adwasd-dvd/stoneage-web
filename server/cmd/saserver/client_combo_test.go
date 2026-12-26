@@ -160,6 +160,60 @@ func TestClientJointNeedleRecoil(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_joint_needle.mjs")
 }
 
+// The 7640 client has its own jointSteps from before #344. Put that method
+// back into the H5 build: served, it must play like the current one.
+func TestClientOldJointNeedleRecoil(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is needed for the client check")
+	}
+	steps := patchJointRecoil(clientJointStepsOld)
+	if steps == nil {
+		t.Fatal("the old jointSteps is not recognized")
+	}
+	withGeneratedClient(t, node, func(t *testing.T, node, dir string) {
+		path := filepath.Join(dir, "dist", "battle.js")
+		current, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := replaceClientScript(current, string(steps), string(clientJointStepsOld))
+		if old == nil {
+			t.Fatal("the patched method is not the one built from client/src/battle.ts")
+		}
+		if got := patchJointCombo(old); string(got) != string(current) {
+			t.Fatal("the old build must become the current one, byte for byte")
+		}
+		if err := os.WriteFile(path, old, 0600); err != nil {
+			t.Fatal(err)
+		}
+		runJointComboHarness(t, node, dir, "client_compat/battle_joint_needle.mjs")
+		runJointComboHarness(t, node, dir, "client_compat/battle_joint.mjs")
+	})
+}
+
+func TestJointRecoilPatchGuards(t *testing.T) {
+	old := string(clientJointStepsOld)
+	fixed := patchJointCombo([]byte("class BattleScreen {\n" + old + "}\n"))
+	if n := strings.Count(string(fixed), "if (e.recoil) {"); n != 1 {
+		t.Fatalf("recoil added %d times, want 1", n)
+	}
+	if strings.Contains(string(fixed), "function jointRunner") {
+		t.Error("a client that imports the joint helpers must not get them twice")
+	}
+	for name, client := range map[string]string{
+		"already fixed":      string(fixed),
+		"method twice":       old + old,
+		"one edit":           strings.Replace(old, "now - at > 2500", "now - at > 2600", 1),
+		"another whitespace": strings.Replace(old, "    return steps;\n  }\n", "    return steps;\n\n  }\n", 1),
+		"cut short":          old[:len(old)/2],
+	} {
+		if got := patchJointCombo([]byte(client)); got != nil {
+			t.Errorf("%s: the client must be left alone", name)
+		}
+	}
+}
+
 func TestNeedleRecoilPatchGuards(t *testing.T) {
 	const (
 		params    = "(e, t, a, now, hitSe = damageSe(a.hitMarker)) {\n"

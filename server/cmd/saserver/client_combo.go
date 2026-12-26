@@ -8,6 +8,35 @@ import (
 //go:embed client_compat/joint.js
 var clientJointJS []byte
 
+// clientJointStepsOld is jointSteps, comment included, as the H5 build of
+// 097c3cc6 (the 7640 client) has it: every strike but the last drops its
+// needle recoil.
+//
+//go:embed client_compat/joint_steps_old.js
+var clientJointStepsOld []byte
+
+// patchJointRecoil teaches that build the recoil of an earlier strike (#344).
+// Only the exact whole method, present once, is replaced; its two edits are
+// the ones in client/src/battle.ts. Any other client gets nil.
+func patchJointRecoil(battle []byte) []byte {
+	steps := replaceClientScript(clientJointStepsOld,
+		`{ ...e, actorHp: a.hp }`, `{ ...e, actorHp: a.hp, recoil: undefined }`,
+		`      t.shakeUntil = now + (crit ? 32 : 8) * FRAME;
+`, `      t.shakeUntil = now + (crit ? 32 : 8) * FRAME;
+      // 针刺外皮不等合计，打中就反伤（BATTLE_DamageSub）：出手的人当场挨这一下，目标的 HP 仍留到最后一下
+      if (e.recoil) {
+        const back                       = e.recoil;
+        this.applyHit({ ...e, damage: 0, petDamage: 0, rideHp: 0, status: 0, fall: false, dead: false, fly: 0, ...back,
+          actor: t.f.slot, target: a.f.slot, hp: e.actorHp, actorHp: t.hp, result: "normal", skill: "针刺外皮",
+          guardian: -1, guarded: false, mpDamage: 0, effect: 0, recoil: undefined }, a, t, now, se);
+      }
+`)
+	if steps == nil {
+		return nil
+	}
+	return replaceClientScript(battle, string(clientJointStepsOld), string(steps))
+}
+
 // patchJointCombo teaches the shipped battle screen to play a multi-fighter
 // combo (BATTLE_Combo's single "BY" block) like the original client's
 // ATT_SYNCHRONOUS: everyone walks in and waits for the last arrival, each
@@ -16,8 +45,8 @@ var clientJointJS []byte
 // scheduling is client/src/joint.ts (client_compat/joint.js is its
 // type-stripped copy, checked by TestClientJointScriptMatchesSource) and
 // jointSteps mirrors client/src/battle.ts. Battle events of one combo share
-// their "joint" number. A client that no longer matches keeps its
-// one-by-one playback.
+// their "joint" number. A client that already has jointSteps only gets
+// patchJointRecoil; one that matches neither keeps its own playback.
 func patchJointCombo(battle []byte) []byte {
 	patched := replaceClientScript(battle,
 		`      let j = i;
@@ -122,7 +151,7 @@ func patchJointCombo(battle []byte) []byte {
 
   /** 攻击（含连击、反击、守护）：`)
 	if patched == nil {
-		return nil
+		return patchJointRecoil(battle) // a client with its own jointSteps
 	}
 	joint := bytes.ReplaceAll(clientJointJS, []byte("export function"), []byte("function"))
 	joint = bytes.ReplaceAll(joint, []byte("export const"), []byte("const"))
