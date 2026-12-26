@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -160,6 +162,12 @@ func TestClientJointNeedleRecoil(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_joint_needle.mjs")
 }
 
+// A trapped strike before the last one must show the HP of the attacker's own
+// mount, not the target's (#2727).
+func TestClientJointTrapMount(t *testing.T) {
+	runServedBattleScript(t, "client_compat/battle_joint_trap.mjs")
+}
+
 // The 7640 client has its own jointSteps from before #344. Put that method
 // back into the H5 build: served, it must play like the current one.
 func TestClientOldJointNeedleRecoil(t *testing.T) {
@@ -189,7 +197,33 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		}
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_needle.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint.mjs")
+		runJointComboHarness(t, node, dir, "client_compat/battle_joint_trap.mjs")
 	})
+}
+
+// jointStepsBeforeTrap is jointSteps as built between #344 and #2727.
+func jointStepsBeforeTrap(t *testing.T) string {
+	t.Helper()
+	const added = "      // 陷阱的 rideHp 是踩中的人自己的骑宠；其余几种不带骑宠体力，目标的留到最后一下\n"
+	steps := replaceClientScript(patchJointRecoil(clientJointStepsOld), added, "", `e.result === "trap" ? e.rideHp : t.rideHp`, `t.rideHp`)
+	if steps == nil {
+		t.Fatal("the trap edit is not in the patched method")
+	}
+	// Taken from the client build of be7592aa, the last one before #2727.
+	const built = "3e3acc338dd950bfe8e65e3df144e095ba02155037c3be60c402539d5a89c466"
+	if sum := sha256.Sum256(steps); hex.EncodeToString(sum[:]) != built {
+		t.Fatal("this is not the method that build has")
+	}
+	return string(steps)
+}
+
+func TestJointTrapPatchReachesEarlierBuilds(t *testing.T) {
+	want := string(patchJointRecoil(clientJointStepsOld))
+	for name, steps := range map[string]string{"before #344": string(clientJointStepsOld), "before #2727": jointStepsBeforeTrap(t)} {
+		if got := string(patchJointCombo([]byte("class BattleScreen {\n" + steps + "}\n"))); got != "class BattleScreen {\n"+want+"}\n" {
+			t.Errorf("%s: the method must become the current one", name)
+		}
+	}
 }
 
 func TestJointRecoilPatchGuards(t *testing.T) {
@@ -207,10 +241,198 @@ func TestJointRecoilPatchGuards(t *testing.T) {
 		"one edit":           strings.Replace(old, "now - at > 2500", "now - at > 2600", 1),
 		"another whitespace": strings.Replace(old, "    return steps;\n  }\n", "    return steps;\n\n  }\n", 1),
 		"cut short":          old[:len(old)/2],
+		"later method twice": jointStepsBeforeTrap(t) + jointStepsBeforeTrap(t),
+		"later, one edit":    strings.Replace(jointStepsBeforeTrap(t), "now - at > 2500", "now - at > 2600", 1),
 	} {
 		if got := patchJointCombo([]byte(client)); got != nil {
 			t.Errorf("%s: the client must be left alone", name)
 		}
+	}
+}
+
+// Two old methods in one client, of the same version or not, leave no way to
+// tell which one plays: neither may be replaced.
+func TestJointRecoilPatchLeavesMixedVersions(t *testing.T) {
+	methods := map[rune]string{'A': string(clientJointStepsOld), 'B': jointStepsBeforeTrap(t)}
+	for _, order := range []string{"AA", "BB", "AB", "BA", "AAB", "ABA", "BAA", "ABB", "BAB", "BBA"} {
+		client := "class BattleScreen {\n"
+		for _, version := range order {
+			client += methods[version]
+		}
+		client += "}\n"
+		if got := patchJointCombo([]byte(client)); got != nil {
+			t.Errorf("%s: the client must be left alone, got %d of A and %d of B", order,
+				strings.Count(string(got), methods['A']), strings.Count(string(got), methods['B']))
+		}
+	}
+}
+
+// The official playback goes only into a client without any joint playback:
+// a second method beside the added one could be the one that plays (#2727).
+func TestJointPatchLeavesMixedPlaybacksAlone(t *testing.T) {
+	const (
+		loop   = "      let j = i;\n      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;\n"
+		attack = "  /** 攻击（含连击、反击、守护）："
+	)
+	a, b := string(clientJointStepsOld), jointStepsBeforeTrap(t)
+	current := string(patchJointRecoil(clientJointStepsOld))
+	mixes := map[string]string{
+		"A": a, "B": b, "AB": a + b, "BA": b + a, "current": current, "current A": current + a, "B current": b + current,
+		"unknown method": strings.Replace(a, "now - at > 2500", "now - at > 2600", 1),
+	}
+	leftAlone := func(t *testing.T, client string) {
+		t.Helper()
+		if got := patchJointCombo([]byte(client)); got != nil {
+			t.Errorf("the client must be left alone, methods %d -> %d",
+				strings.Count(client, "jointSteps(group"), strings.Count(string(got), "jointSteps(group"))
+		}
+	}
+	check := func(t *testing.T, client string) {
+		if strings.Contains(client, loop) {
+			once := string(patchJointCombo([]byte(client)))
+			if n := strings.Count(once, "jointSteps(group"); n != 1 || strings.Count(once, "function jointRunner(") != 1 {
+				t.Fatalf("official client: got %d methods, want the method and its helpers once", n)
+			}
+			t.Run("second pass", func(t *testing.T) { leftAlone(t, once) })
+			t.Run("loop beside the added playback", func(t *testing.T) { leftAlone(t, once+loop) })
+			// The added helpers would be declared twice, a syntax error.
+			t.Run("helpers alone", func(t *testing.T) { leftAlone(t, client+strings.ReplaceAll(string(clientJointJS), "export ", "")) })
+			t.Run("two loops and A", func(t *testing.T) { leftAlone(t, strings.Replace(client, attack, loop+a+attack, 1)) })
+		}
+		for name, methods := range mixes {
+			t.Run(name+" before", func(t *testing.T) { leftAlone(t, strings.Replace(client, attack, methods+attack, 1)) })
+			t.Run(name+" after", func(t *testing.T) { leftAlone(t, client+methods) })
+		}
+	}
+	t.Run("anchors", func(t *testing.T) { check(t, "class BattleScreen {\n"+loop+attack+" */\n") })
+	if dir := os.Getenv("STONEAGE_TEST_CLIENT"); dir != "" {
+		t.Run("shipped", func(t *testing.T) {
+			battle, err := os.ReadFile(filepath.Join(dir, "dist", "battle.js"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(string(battle), attack) != 1 {
+				t.Fatal("the attack method is not in the client once")
+			}
+			check(t, string(battle))
+		})
+	}
+	// Without the official loop, one old method beside any other one stays too.
+	for name, methods := range map[string]string{"current A": current + a, "A current": a + current, "B current": b + current, "unknown A": mixes["unknown method"] + a} {
+		t.Run("no loop, "+name, func(t *testing.T) { leftAlone(t, "class BattleScreen {\n"+methods+"}\n") })
+	}
+}
+
+// A second jointSteps counts however it is written: JavaScript allows spaces,
+// line breaks and comments around the name, any parameter name, and a property
+// or an assignment in place of a method (#2727).
+func TestJointRecoilPatchCountsAnySpelling(t *testing.T) {
+	const (
+		header = "          jointSteps(group               )         {"
+		call   = "        this.queue.push(...this.jointSteps(ev.slice(i, j + 1)));\n"
+		attack = "  /** 攻击（含连击、反击、守护）："
+	)
+	a, b, current := string(clientJointStepsOld), jointStepsBeforeTrap(t), string(patchJointRecoil(clientJointStepsOld))
+	spellings := map[string]string{
+		"space":          "  jointSteps (group) {",
+		"tab":            "  jointSteps\t(group) {",
+		"line break":     "  jointSteps\n(group) {",
+		"block comment":  "  jointSteps/* BY */(group) {",
+		"line comment":   "  jointSteps // BY\n(group) {",
+		"inner space":    "  jointSteps( group) {",
+		"inner comment":  "  jointSteps(/* BY */group) {",
+		"parameter name": "  jointSteps(strikes) { const group = strikes;",
+		"rest parameter": "  jointSteps(...[group]) {",
+		"async":          "  async jointSteps(group) {",
+		"quoted name":    "  \"jointSteps\"(group) {",
+		"computed name":  "  [\"jointSteps\"](group) {",
+		"arrow field":    "  jointSteps = (group) => {",
+		"escaped name":   "  joint\\u0053teps(group) {",
+		"braced escape":  "  \\u{6a}ointSteps(group) {",
+	}
+	// Escapes in a quoted name are resolved when the script is read, so each of
+	// these declares jointSteps, yet "joint" is nowhere in it.
+	hidden := map[string]string{
+		"unicode escape":         `"jo\u0069ntSteps"`,
+		"hex escape":             `"jo\x69ntSteps"`,
+		"identity escape":        `"jo\intSteps"`,
+		"single quotes":          `'jo\intSteps'`,
+		"line continuation":      "\"jo\\\nintSteps\"",
+		"CRLF line continuation": "\"jo\\\r\nintSteps\"",
+		"computed hex escape":    `["jo\x69ntSteps"]`,
+		"template hex escape":    "[`jo\\x69ntSteps`]",
+	}
+	for spelling, name := range hidden {
+		if strings.Contains(name, "joint") {
+			t.Fatal("the name is not hidden")
+		}
+		spellings[spelling] = "  " + name + "(group) {"
+	}
+	leftAlone := func(t *testing.T, name, client string) {
+		t.Helper()
+		if got := patchJointCombo([]byte(client)); got != nil {
+			t.Errorf("%s: the client must be left alone: A %d -> %d, B %d -> %d, current %d -> %d", name,
+				strings.Count(client, a), strings.Count(string(got), a), strings.Count(client, b), strings.Count(string(got), b),
+				strings.Count(client, current), strings.Count(string(got), current))
+		}
+	}
+	// client holds A as its only method, and at most the one call of it.
+	check := func(t *testing.T, client string) {
+		if strings.Count(client, a) != 1 {
+			t.Fatal("the old method is not in the client once")
+		}
+		for version, method := range map[string]string{"A": a, "B": b} {
+			one := strings.Replace(client, a, method, 1)
+			if got := string(patchJointCombo([]byte(one))); got != strings.Replace(client, a, current, 1) {
+				t.Errorf("%s alone must become the current method, and nothing else change", version)
+			}
+			for other, second := range map[string]string{"A": a, "B": b, "current": current} {
+				for spelling, declared := range spellings {
+					respelled := strings.Replace(second, header, declared, 1)
+					if respelled == second {
+						t.Fatal("the declaration is not in the method")
+					}
+					leftAlone(t, version+" before "+other+" with "+spelling, strings.Replace(client, a, method+respelled, 1))
+					leftAlone(t, version+" after "+other+" with "+spelling, strings.Replace(client, a, respelled+method, 1))
+				}
+			}
+			leftAlone(t, version+", assigned later", one+"BattleScreen.prototype.jointSteps = function (group) { return []; };\n")
+			leftAlone(t, version+", assigned by an escaped name", one+"BattleScreen.prototype[\"jo\\x69ntSteps\"] = function (group) { return []; };\n")
+			leftAlone(t, version+", another call", one+"screen.jointSteps(group);\n")
+			leftAlone(t, version+", the call twice", one+call+call)
+		}
+	}
+	t.Run("method", func(t *testing.T) { check(t, "class BattleScreen {\n"+a+"}\n") })
+	t.Run("method and call", func(t *testing.T) { check(t, "class BattleScreen {\n  next(ev, i, j) {\n"+call+"  }\n"+a+"}\n") })
+	if dir := os.Getenv("STONEAGE_TEST_CLIENT"); dir != "" {
+		t.Run("shipped", func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(dir, "dist", "battle.js"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			battle := string(raw)
+			if strings.Contains(battle, "jointSteps") {
+				check(t, battle)
+				return
+			}
+			// The official client: any spelling beside its own loop stops the added playback.
+			if strings.Count(battle, attack) != 1 {
+				t.Fatal("the attack method is not in the client once")
+			}
+			if patchJointCombo(raw) == nil {
+				t.Fatal("the official client must get the playback")
+			}
+			for spelling, declared := range spellings {
+				for version, method := range map[string]string{"A": a, "B": b, "current": current} {
+					respelled := strings.Replace(method, header, declared, 1)
+					leftAlone(t, version+" with "+spelling, strings.Replace(battle, attack, respelled+attack, 1))
+				}
+			}
+			leftAlone(t, "escaped empty method", strings.Replace(battle, attack, "  \\u{6a}ointSteps(group) { return []; }\n\n"+attack, 1))
+			for spelling, name := range hidden {
+				leftAlone(t, "empty method with "+spelling, strings.Replace(battle, attack, "  "+name+"(group) { return []; }\n\n"+attack, 1))
+			}
+		})
 	}
 }
 
