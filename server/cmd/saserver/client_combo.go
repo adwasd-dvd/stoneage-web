@@ -80,8 +80,10 @@ const clientComboLoop = `      let j = i;
 // does only gets patchJointRecoil, never a second playback. One that matches
 // neither, or mixes the two, keeps its own.
 func patchJointCombo(battle []byte) []byte {
-	if bytes.Contains(battle, []byte(`\u`)) {
-		return nil // an escape can spell a name the checks below look for
+	// The checks below look for names as plain text. Only a backslash can spell
+	// a fixed name in another way, and no known client has one in this file.
+	if bytes.IndexByte(battle, '\\') >= 0 {
+		return nil
 	}
 	if bytes.Contains(battle, []byte("joint")) {
 		if bytes.Contains(battle, []byte(clientComboLoop)) {
