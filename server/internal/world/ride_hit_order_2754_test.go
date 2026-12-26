@@ -281,7 +281,8 @@ func checkRideHitTurn2754(t *testing.T, view int, msgs []proto.Message, shared, 
 		}
 		requireHitRideUpdate2754(t, second, frame.Events[second].RideUpdates, secondHP, shared)
 	})
-	if shared {
+	// The unrelated events must also omit updates in the distinct physical arm.
+	if shared || !spell {
 		t.Run("other_events", func(t *testing.T) {
 			for i, ev := range frame.Events {
 				if i != first && i != second && ev.RideUpdates != nil {
