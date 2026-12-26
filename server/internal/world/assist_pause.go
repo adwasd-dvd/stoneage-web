@@ -208,6 +208,20 @@ func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligi
 	return occupied, true
 }
 
+// assistPlayerAt reports another player on an ordinary tile, whoever else
+// stands there. Entering a warp moves on to another map, so those do not count.
+func (w *World) assistPlayerAt(e *entity, x, y int) bool {
+	if _, portal := w.game.WarpAt(e.floor, x, y); portal {
+		return false
+	}
+	for _, o := range w.floors[e.floor] {
+		if o != e && o.kind == "player" && o.x == x && o.y == y && !o.hidden() {
+			return true
+		}
+	}
+	return false
+}
+
 // assistTimedExit reports a warp that only opens for part of the game day.
 func (w *World) assistTimedExit(floor, x, y int) bool {
 	wp, ok := w.game.WarpAt(floor, x, y)

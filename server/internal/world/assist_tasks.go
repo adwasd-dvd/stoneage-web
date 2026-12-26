@@ -2112,14 +2112,6 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 			return
 		}
 	}
-	// So can any cell before it. movePlayer lets players share a tile, so drop
-	// the path and look for a way around, or wait, on the next actor tick.
-	if paced && task.training != nil {
-		if occupied, eligible := w.assistWalkOccupancy(e, aiWaypoint{x: nx, y: ny}); occupied && eligible {
-			task.path = nil
-			return
-		}
-	}
 	// A guard can return while following a cached path.
 	if task.training != nil {
 		if b := task.training.sceneryBattle(); b != nil && b.guard(w, e, activities.Point{nx, ny}) != nil {
@@ -2133,6 +2125,13 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	}
 	if w.blockingBridgeGuard(floor, nx, ny) != nil {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+		return
+	}
+	// So can any cell before the last, even one shared with a villager that the
+	// path may cross. movePlayer lets players share a tile, so drop the path and
+	// look for a way around, or wait, on the next actor tick.
+	if paced && task.training != nil && w.assistPlayerAt(e, nx, ny) {
+		task.path = nil
 		return
 	}
 	if blockedRetryStep {
