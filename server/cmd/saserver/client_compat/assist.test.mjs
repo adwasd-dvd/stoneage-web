@@ -5862,6 +5862,291 @@ function journeyPanel(t, defaultView, waitForPlayer = false) {
   return { assist, requests, commands, prompts };
 }
 
+// #2731: a start or a continue shows that it waits until the server reports a
+// task. The clock is ours, and sent and configs record every message.
+const noReply = "未收到回执，请重登核对";
+function replyWait(t) {
+  const { assist: a, commands: sent } = journeyPanel(t);
+  let clock = 1000;
+  t.mock.method(performance, "now", () => clock);
+  const quest = { id: "quest:haro-herb", title: "塔姆塔姆的草药" }, configs = [];
+  Object.assign(a.host, { state: () => ({ field: { floor: 5 } }), configure: c => configs.push(c) });
+  Object.assign(a, { entered: true, requested: true, key: "sa.assist.甲" });
+  a.syncPolicy();
+  a.reportPolicy({ recoveryPolicyId: a.policyId, applied: true });
+  const offer = () => a.reportTask({ ...quest, state: "checkpoint", step: 7, detail: "停在第 7 步" });
+  const look = () => [a.execution.textContent, a.summary.textContent];
+  return { a, sent, configs, quest, offer, look,
+    pass: ms => { clock += ms; },
+    refresh: () => { a.tick(clock); return look(); },
+    waiting: () => assert.ok(/^等待启动回执/.test(look()[0]) && look()[1].startsWith("等待回执 · " + quest.title), look().join("\n")),
+    late: () => assert.ok(look()[0].startsWith(noReply) && look()[1].startsWith(`${noReply} · ${quest.title}`), look().join("\n")),
+    quiet: () => assert.doesNotMatch(look().join("\n"), /回执/) };
+}
+const asking = {
+  start: h => h.a.startNative({ ...h.quest, native: true }),
+  fill: h => h.a.startNative({ ...h.quest, native: true, fillItems: [{ id: 1, count: 1 }], fillGold: 10 }, { items: [{ id: 1, count: 1 }], gold: 10, order: [] }),
+  resume_checkpoint: h => { h.offer(); h.a.resumeButton.onclick(); },
+};
+
+for (const [action, ask] of Object.entries(asking)) {
+  test(`2731: ${action} waits for a report, then says at 8 seconds that none came`, t => {
+    const h = replyWait(t);
+    ask(h);
+    const task = h.a.serverTask;
+    h.waiting();
+    h.pass(7999); h.refresh(); h.waiting();
+    h.pass(1); h.refresh(); h.late();
+    h.pass(52000); h.refresh(); h.late();
+    if (action === "resume_checkpoint") {
+      assert.ok(h.look().every(text => text.includes("第 7 步")));
+      assert.equal(h.a.resumeCheckpoint(0), null);
+    }
+    assert.deepEqual(h.sent.map(c => c.action), [action]);
+    assert.equal(h.a.serverTask, task); // not replaced, failed or unlocked
+    assert.equal(task.requested, action === "resume_checkpoint" ? undefined : true);
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+    assert.match(h.look()[0], /^执行中/);
+    h.pass(60000); h.refresh(); h.quiet();
+    assert.equal(h.sent.length, 1);
+  });
+
+  test(`2731: ${action} with no refresh until after 8 seconds shows the notice only if still waiting`, t => {
+    let h = replyWait(t);
+    ask(h);
+    h.pass(20000);
+    h.waiting(); // nothing has redrawn yet
+    h.a.render(); h.late(); // any redraw will do, not only the timed one
+    h = replyWait(t);
+    ask(h);
+    h.pass(20000); h.refresh(); h.late();
+    h = replyWait(t);
+    const seen = [], show = h.a.render;
+    ask(h);
+    h.pass(20000);
+    h.a.render = function() { show.call(this); seen.push(...h.look()); };
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" }); // arrived before the first refresh
+    h.refresh();
+    assert.ok(seen.length);
+    assert.doesNotMatch(seen.join("\n"), /回执/);
+  });
+
+  test(`2731: ${action} counts each request from its own click and leaves nothing behind`, t => {
+    const h = replyWait(t);
+    ask(h);
+    h.pass(9000); h.refresh();
+    h.a.reportTask({ ...h.quest, state: "stopped", detail: "请先准备羽毛" });
+    assert.equal(h.a.serverTask, null);
+    h.refresh(); h.quiet();
+    ask(h);
+    h.waiting();
+    h.pass(7999); h.refresh(); h.waiting();
+    h.a.leaveWorld();
+    assert.equal(h.a.serverTask, null);
+    h.pass(1); h.a.render(); h.quiet();
+    assert.deepEqual(h.sent.map(c => c.action), [action, action]);
+  });
+}
+
+test("2731: a refusal after the notice puts the saved step back, but never over a real task", t => {
+  let h = replyWait(t);
+  asking.resume_checkpoint(h);
+  h.pass(9000); h.refresh();
+  h.a.reportTask({ id: h.quest.id, state: "checkpoint", detail: "未继续" });
+  assert.equal(h.a.serverTask, null);
+  assert.deepEqual([h.a.checkpointOffer.step, h.a.checkpointOffer.title], [7, h.quest.title]);
+  h.refresh(); h.quiet();
+  assert.equal(h.sent.length, 1);
+
+  h = replyWait(t);
+  asking.resume_checkpoint(h);
+  h.pass(9000); h.refresh();
+  h.a.reportTask({ id: "quest:other", title: "别的任务", state: "paused", pauseKind: "user", detail: "已暂停" });
+  h.a.reportTask({ id: h.quest.id, state: "checkpoint", detail: "未继续" });
+  assert.equal(h.a.serverTask.id, "quest:other");
+  assert.match(h.look()[0], /^暂停/);
+  h.pass(9000); h.refresh(); h.quiet();
+});
+
+// The open panel hides the bar, so the panel itself has to carry the wait.
+for (const [action, ask] of Object.entries(asking)) {
+  test(`2731: an open panel shows the wait for ${action} once, on whichever page is up`, t => {
+    const h = replyWait(t), a = h.a, line = text => stwFindNode(a.routeFields, "当前指令：" + text);
+    a.togglePanel(true);
+    a.selectPage("script");
+    ask(h);
+    const step = a.serverTask.detail;
+    const shown = (script, wait) => {
+      assert.ok(line(`${wait} · ${step}`), `${wait} · ${step}`);
+      assert.equal(a.panelStatus.hidden, script); // a second copy would move the script page's buttons
+      assert.equal(a.panelStatus.textContent, a.summary.textContent);
+    };
+    shown(true, "等待启动回执");
+    a.selectPage("map"); shown(false, "等待启动回执");
+    h.pass(8000); h.refresh(); shown(false, noReply);
+    assert.ok(a.panelStatus.textContent.startsWith(noReply));
+    a.selectPage("script"); shown(true, noReply);
+    a.selectPage("general");
+    a.singleColumn = { matches: true }; a.syncPaneTabs(); a.render(); shown(false, noReply); // one column: only 主控 is up
+    a.selectPage("script"); shown(true, noReply);
+    a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+    assert.ok(line("采药中"));
+    h.quiet();
+    assert.equal(h.sent.length, 1);
+  });
+}
+
+test("2731: turning the phone while waiting moves the notice to the page still in view", t => {
+  const h = replyWait(t), a = h.a, stage = { dataset: {} };
+  a.togglePanel(true);
+  a.selectPage("script");
+  asking.resume_checkpoint(h);
+  a.selectPage("general"); // two columns: the script page stays on the left
+  assert.equal(a.panelStatus.hidden, true);
+  a.autoColumns = { matches: true };
+  a.setColumnMode(stage, true, false);
+  assert.equal(a.panelStatus.hidden, false);
+  a.autoColumns = { matches: false };
+  a.setColumnMode(stage, false, false);
+  assert.equal(a.panelStatus.hidden, true);
+  assert.equal(h.sent.length, 1);
+});
+
+// Held sideways, the bar is a column two characters wide.
+test("2731: the sideways bar is tall enough for the whole notice and spends no width on a scrollbar", () => {
+  const css = readFileSync(new URL("./assist.css", import.meta.url), "utf8");
+  const rules = [...css.matchAll(/^  \.sa-assist-bar output \{(.*max-height.*)\}$/gm)];
+  assert.equal(rules.length, 1);
+  assert.ok(Number(rules[0][1].match(/max-height: ([\d.]+)em/)[1]) >= Math.ceil(noReply.length / 2) * 1.4);
+  assert.match(rules[0][1], /scrollbar-width: none/);
+});
+
+// A report often changes how much text there is. scripts/assist-reply-hit.cjs
+// presses the real buttons; this keeps the rules it depends on.
+test("2731: text that comes and goes with a report never moves pause and stop", () => {
+  const css = readFileSync(new URL("./assist.css", import.meta.url), "utf8");
+  const rule = selector => {
+    const found = css.split("\n").map(line => line.trim()).filter(line => line.startsWith(selector + " {"));
+    assert.equal(found.length, 1, selector);
+    return found[0];
+  };
+  assert.match(rule(".sa-assist > .sa-assist-bar"), /flex-flow: column nowrap; justify-content: flex-start/);
+  assert.match(rule(".sa-assist-bar > output"), /order: 1;/);
+  assert.match(rule(".sa-assist-bar > button"), /flex: none/);
+  assert.match(rule(".sa-assist-panel > .sa-assist-actions > .sa-assist-checks"),
+    /order: 1; flex: 1 0 100%; position: sticky; bottom: 0; flex-wrap: wrap-reverse/);
+});
+
+test("2731: the buttons that come and go stand after pause and stop", t => {
+  const {assist:a}=journeyPanel(t);
+  const row=[...a.panelStop.parentNode.children], at=b=>row.indexOf(b);
+  assert.deepEqual([a.startButton,a.panelPause,a.panelStop,a.fillButton,a.sigButton].map(at),[0,1,2,3,4]);
+});
+
+// presentAssistCheckpoint ends an expired or misplaced checkpoint with these two
+// texts, from a login read that does not wait for the player's clicks.
+const dropped = ["已超过一天，需要时请从头开始", "但角色已不在原处，需要时请从头开始"];
+const dropNotice = (id, title, why) => ({ id, title, state: "stopped", detail: `上次的脚本「${title}」停在第 7 步，${why}` });
+
+for (const [action, ask] of Object.entries(asking).slice(0, 2)) {
+  test(`2731: the login read dropping an old checkpoint does not answer a new ${action}`, t => {
+    for (const why of dropped) for (const [id, title] of [["quest:old", "旧任务"], ["quest:haro-herb", "塔姆塔姆的草药"],
+      ["native-village-supply", "村庄补给"], ["fishing-training-zone-478", "渔村练级"], ["quest:untitled", ""]]) {
+      const h = replyWait(t), notice = dropNotice(id, title, why);
+      let catalogs = 0;
+      h.a.host.requestCatalog = () => { catalogs++; };
+      h.a.page = "script"; h.a.render();
+      assert.equal(h.a.startButton.hidden, false);
+      ask(h);
+      const task = h.a.serverTask, configs = h.configs.length, training = h.a.trainingID;
+      const before = catalogs;
+      const held = () => {
+        assert.equal(h.a.serverTask, task, `${id} ${why}`);
+        assert.equal(h.a.startButton.hidden, true); // still no second start
+        assert.deepEqual([h.sent.map(c => c.action), h.configs.length, catalogs, h.a.trainingID], [[action], configs, before, training]);
+      };
+      h.pass(3000); h.a.reportTask(notice); h.waiting(); held();
+      h.pass(4999); h.refresh(); h.waiting();
+      h.pass(1); h.refresh(); h.late(); // counted from the click, not from the notice
+      h.a.reportTask(notice); h.late(); held();
+      h.pass(52000); h.refresh(); h.late(); held(); // the request itself was lost
+      h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" });
+      assert.match(h.look()[0], /^执行中/);
+      h.quiet();
+      h.a.stopButton.onclick();
+      assert.deepEqual(h.sent.map(c => c.action), [action, "stop"]);
+      h.a.reportTask({ ...h.quest, state: "stopped", detail: "已停止，已完成的任务步骤会保留" });
+      assert.equal(h.a.serverTask, null);
+    }
+  });
+
+  test(`2731: every real answer still ends the wait for ${action}`, t => {
+    for (const answer of [
+      { id: "quest:haro-herb", title: "塔姆塔姆的草药", detail: "请先到塔姆塔姆村" },
+      { id: "quest:haro-herb", detail: "没有这个脚本" },
+      { id: "quest:haro-herb", pauseKind: "confirmation", detail: "请重新确认" },
+      { id: "quest:haro-herb", pauseKind: "recovery_policy", detail: "请先重新应用设置" },
+      { id: "native-village-supply", title: "村庄补给", detail: "请结束当前交互并回到可自由活动的地图" },
+      { id: "quest:renamed", title: "另一个名字", detail: "石币不足" },
+      { detail: "没有可以继续的脚本断点" },
+      { id: "quest:haro-herb", title: "塔姆塔姆的草药", detail: "已停止，已完成的任务步骤会保留" },
+    ]) for (const wait of [0, 9000]) for (const noticed of [false, true]) {
+      const h = replyWait(t);
+      ask(h);
+      if (noticed) h.a.reportTask(dropNotice("quest:old", "旧任务", dropped[0]));
+      h.pass(wait); h.refresh();
+      h.a.reportTask({ ...answer, state: "stopped" });
+      assert.equal(h.a.serverTask, null, answer.detail);
+      h.a.page = "script"; h.a.render();
+      assert.equal(h.a.startButton.hidden, false);
+      assert.match(h.a.summary.textContent, new RegExp(answer.detail));
+      h.quiet();
+      assert.equal(h.sent.length, 1);
+    }
+  });
+}
+
+test("2731: a resupply that runs first replaces the wait, and an old checkpoint is still announced when idle", t => {
+  const h = replyWait(t), supply = { id: "native-village-supply", title: "村庄补给" };
+  h.a.reportTask(dropNotice("quest:old", "旧任务", dropped[0]));
+  assert.match(h.a.summary.textContent, /^旧任务 · 上次的脚本「旧任务」停在第 7 步，已超过一天/);
+  asking.fill(h);
+  h.a.reportTask({ ...supply, state: "running", detail: "购买中" });
+  assert.equal(h.a.serverTask.id, supply.id);
+  h.quiet();
+  h.a.reportTask({ ...supply, state: "stopped", detail: "石币不足" });
+  assert.equal(h.a.serverTask, null);
+});
+
+test("2731: the server still opens a dropped checkpoint's notice the way the panel knows it", () => {
+  const go = readFileSync(new URL("../../../internal/world/assist_checkpoint.go", import.meta.url), "utf8");
+  assert.deepEqual([...go.matchAll(/stopped\(fmt\.Sprintf\("(.*?)", cp\.Title, cp\.Step\)\)/g)].map(m => m[1]),
+    dropped.map(why => `上次的脚本「%s」停在第 %d 步，${why}`));
+});
+
+// The wait is only for display. A continued task's plan applies from the click
+// and a fresh start's from the first report, so settings go out as before.
+test("2731: waiting does not move when a bound STW plan reaches the server", t => {
+  for (const bound of ["task", "map", ""]) for (const [action, ask] of Object.entries(asking)) {
+    const h = replyWait(t);
+    Object.assign(h.a.policy, { recovery: true, healHP: 60 });
+    h.a.policy.stwPlans = [{ name: "方案", tasks: bound === "task" ? [h.quest.id] : [], maps: bound === "map" ? [{ id: h.quest.id, floor: 5 }] : [],
+      rules: { ...h.a.policy.stw }, actions: {}, field: { healHP: 75, petHP: 75, rideHP: 75, stwMP: 75, keepMP: 75 } }];
+    h.a.syncPolicy();
+    h.a.reportPolicy({ recoveryPolicyId: h.a.policyId, applied: true });
+    h.configs.length = 0;
+    const steps = [], step = () => steps.push(h.configs.splice(0).map(c => c.healHP).join());
+    h.a.stwTaskFloor = undefined; // the first task on this map
+    ask(h); step();
+    h.refresh(); step();
+    h.pass(8000); h.refresh(); step();
+    h.a.reportTask({ ...h.quest, state: "running", detail: "采药中" }); h.a.syncPolicy(); step();
+    h.a.reportTask({ ...h.quest, state: "stopped", detail: "停" }); h.a.syncPolicy(); step();
+    const want = !bound ? ["", "", "", "", ""] : action === "resume_checkpoint" ? ["", "75", "", "", "60"] : ["", "", "", "75", "60"];
+    assert.deepEqual(steps, want, `${bound || "unbound"} ${action}`);
+  }
+});
+
 test("Giiru rechecks the optional statue trade on submit and retires it after moving", t => {
   const { assist, requests, commands, prompts } = journeyPanel(t);
   const brothers = {id:"quest:five-brothers",native:true,title:"五兄弟之谜",category:"任务"};
@@ -8428,4 +8713,126 @@ test("140: slot zero unequips only with room, including a hole on the third page
   a.info.sync(data);
   stwDoubleClick(find("[1] 帽"));
   assert.deepEqual(sent,[[0,-1,"g"]]);
+});
+
+test("186: a report landing while a button is held cannot flip the press", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  for(const pause of [stwFindNode(a.routeFields,"暂停"), a.panelPause, a.pauseButton]) {
+    const actions=[];
+    a.host.controlTask=c=>actions.push(c.action);
+    const send=(state,pauseKind)=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind,detail:"前往 (13,0)"});
+    const press=(from,to)=>{ send(...from); pause.onpointerdown(); send(...to); pause.onclick({detail:1}); return actions.splice(0).join(); };
+    const running=["running"], stopped=["paused","user"];
+    assert.equal(press(running,stopped),"");
+    assert.equal(press(stopped,running),"");
+    assert.equal(press(running,running),"pause");
+    assert.equal(press(stopped,stopped),"resume");
+    // The label now shown is the one a new press, or the keyboard, acts on.
+    send(...running); pause.onpointerdown(); send(...stopped);
+    pause.onclick({detail:0});
+    assert.equal(actions.splice(0).join(),"resume");
+  }
+  const actions=[];
+  a.host.controlTask=c=>actions.push(c.action);
+  const sig=pauseKind=>a.reportTask({id:"road",title:"席格",state:"paused",pauseKind,detail:"缺黑旗"});
+  sig("sig_flag"); a.sigButton.onpointerdown(); sig("sig_hunting"); a.sigButton.onclick({detail:1});
+  assert.deepEqual(actions,[]);
+  a.sigButton.onpointerdown(); a.sigButton.onclick({detail:1});
+  sig("sig_flag"); a.sigButton.onpointerdown(); a.sigButton.onclick({detail:1});
+  assert.deepEqual(actions,["sig-flag-stop","sig-flag-start"]);
+});
+
+test("186: a key held across a report cannot flip the press either", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const actions=[], sent=()=>actions.splice(0).join();
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"席格",state,pauseKind,detail:"前往 (13,0)"});
+  const [running,stopped,flag,hunting]=[["running"],["paused","user"],["paused","sig_flag"],["paused","sig_hunting"]];
+  const pairs=[...[stwFindNode(a.routeFields,"暂停"),a.panelPause,a.pauseButton].map(b=>[b,running,stopped,"pause","resume"]),
+    [a.sigButton,flag,hunting,"sig-flag-start","sig-flag-stop"]];
+  // The browser clicks after Space goes up, but while Enter goes down.
+  const down=(b,key,repeat=false)=>{
+    let click=key==="Enter";
+    b.onkeydown({key,repeat,preventDefault(){ click=false; }});
+    if(click) b.onclick({detail:0});
+  };
+  const up=(b,key)=>{ b.onkeyup({key}); if(key===" ") b.onclick({detail:0}); };
+  for(const [b,...both] of pairs) for(const [from,to,does,then] of [both,[both[1],both[0],both[3],both[2]]]) {
+    send(...from); down(b," "); down(b," ",true); send(...to); down(b," ",true); up(b," ");
+    assert.equal(sent(),"");
+    down(b," "); up(b," ");
+    assert.equal(sent(),then);
+    send(...from); down(b," "); up(b," ");
+    assert.equal(sent(),does);
+    down(b,"Enter"); down(b,"Enter",true); send(...to); down(b,"Enter",true); up(b,"Enter");
+    assert.equal(sent(),does);
+    // Left without a click, the key is forgotten; a click with no key acts as shown.
+    send(...from); down(b," "); b.onblur(); send(...to); b.onclick({detail:0});
+    assert.equal(sent(),then);
+    // Still held when the focus comes back, it repeats: not a new press.
+    for(const key of [" ","Enter"]) for(const end of [to,from]) {
+      send(...from); down(b,key); sent(); b.onblur(); send(...end); down(b,key,true); down(b,key,true); up(b,key);
+      assert.equal(sent(),"");
+      down(b,key); up(b,key);
+      assert.equal(sent(),end===to?then:does);
+    }
+  }
+});
+
+test("186: a finger and a key down on one button send one command", t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  a.selectPage("script");
+  const actions=[], sent=()=>actions.splice(0).join();
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=(state,pauseKind)=>a.reportTask({id:"road",title:"席格",state,pauseKind,detail:"前往 (13,0)"});
+  const [running,stopped,flag,hunting]=[["running"],["paused","user"],["paused","sig_flag"],["paused","sig_hunting"]];
+  const pairs=[...[stwFindNode(a.routeFields,"暂停"),a.panelPause,a.pauseButton].map(b=>[b,running,stopped,"pause","resume"]),
+    [a.sigButton,flag,hunting,"sig-flag-start","sig-flag-stop"]];
+  const key=(b,key)=>b.onkeydown({key,repeat:false,preventDefault(){}}), up=(b,key)=>b.onkeyup({key});
+  const presses={ // each a whole press while the other is still down
+    Enter:b=>{ key(b,"Enter"); b.onclick({detail:0}); up(b,"Enter"); },
+    Space:b=>{ key(b," "); up(b," "); b.onclick({detail:0}); },
+    reader:b=>b.onclick({detail:0}),
+  };
+  for(const [b,...both] of pairs) for(const [from,to,does,then] of [both,[both[1],both[0],both[3],both[2]]]) {
+    // The report may come before the second press, never, or be answered before the first lets go.
+    for(const [name,press] of Object.entries(presses)) for(const [mid,want,end] of [[to,then,to],[from,does,from],[to,then,from]]) {
+      send(...from); b.onpointerdown(); send(...mid); press(b);
+      assert.equal(sent(),want,name);
+      send(...end); b.onclick({detail:1});
+      assert.equal(sent(),"",name+" let go");
+      send(...from); b.onpointerdown(); b.onclick({detail:1});
+      assert.equal(sent(),does,name+" anew");
+    }
+    for(const [mid,want,end] of [[to,then,to],[from,does,from],[to,then,from]]) {
+      send(...from); key(b," "); send(...mid); b.onpointerdown(); b.onclick({detail:1});
+      assert.equal(sent(),want);
+      send(...end); up(b," "); b.onclick({detail:0});
+      assert.equal(sent(),"");
+      presses.Space(b);
+      assert.equal(sent(),end===from?does:then);
+    }
+    // A press that never became a click does not use up the other's.
+    send(...from); b.onpointerdown(); key(b," "); send(...to); up(b," "); b.onclick({detail:0});
+    assert.equal(sent(),"");
+    b.onclick({detail:1});
+    assert.equal(sent(),"");
+  }
+});
+
+test("186: a click the browser drops after Space leaves nothing behind", async t=>{
+  const {assist:a}=journeyPanel(t);
+  a.togglePanel(true);
+  const actions=[], b=a.pauseButton;
+  a.host.controlTask=c=>actions.push(c.action);
+  const send=state=>a.reportTask({id:"road",title:"前往渔村",state,pauseKind:"user",detail:"前往 (13,0)"});
+  send("running"); b.onkeydown({key:" "}); send("paused"); b.onkeyup({key:" "});
+  await new Promise(done=>setTimeout(done,5));
+  b.onclick({detail:0});
+  assert.deepEqual(actions,["resume"]);
 });
