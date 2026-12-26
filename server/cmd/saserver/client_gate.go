@@ -11,6 +11,7 @@ func patchFieldGate(field []byte) []byte {
   gateGoal = null;
   portalDir = -1;
   heldDir = -1;
+  keyedOver = null;
   posCorrect(x, y, dir) {
     this.corrections++;
     const s = this.self;
@@ -36,7 +37,13 @@ func patchFieldGate(field []byte) []byte {
     this.self?.warpTo(m.x, m.y, m.dir);`,
 		`    if (d >= 0) this.path = [];
 `, `    if (d !== this.heldDir) this.heldDir = -1;
-    if (d >= 0) this.path = [];
+    if (d >= 0) { this.path = []; this.keyedOver = this.target; }
+    if (!this.target) this.clearPath();
+`,
+		"      if (this.pathGoal !== `${this.target}`) {\n", "      if (this.pathGoal !== `${this.target}` || (this.keyedOver && this.keyedOver !== this.target)) {\n",
+		`      d = this.path.shift() ?? -1;
+`, `      this.keyedOver = null;
+      d = this.path.shift() ?? -1;
 `,
 		`    if (d >= 0) {
       const nx = s.x + MOVE[d][0], ny = s.y + MOVE[d][1];

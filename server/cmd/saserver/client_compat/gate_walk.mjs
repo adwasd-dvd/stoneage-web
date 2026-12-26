@@ -41,6 +41,7 @@ function stage(open, start) {
     },
   });
   const s = { field, moves, turns, refuse: "", key: -1, floor: () => map.id, at: () => [field.self.x, field.self.y],
+    put(x, y) { at = [x, y]; field.self.warpTo(x, y, 0); },
     reply() { const h = held; held = []; h.forEach((f) => f()); },
     // One frame sets the held key first, exactly as FieldScreen.frame does.
     run(ms, reply = true) { for (const end = now + ms; now < end;) { now += 16; field.wantDir = s.key; field.update(now); if (reply) s.reply(); } } };
@@ -92,6 +93,56 @@ for (const open of [MORNING, NOON]) {
   s.run(2000);
   assert.ok(s.moves.length > n, "the first click did nothing");
   assert.equal(s.moves.at(-1), `${MORNING}`);
+}
+// Pressing a key before the step onto a closed door has ended drops that walk
+// too, so the next click on the door counts.
+{
+  const s = stage(NOON, [3, 2]);
+  s.field.target = [...MORNING];
+  s.run(32);
+  assert.deepEqual([s.moves, s.field.target], [["3,1"], MORNING]);
+  s.key = S; s.run(300); s.key = -1; s.run(300, true);
+  assert.deepEqual(s.at(), [3, 2]);
+  const n = s.moves.length;
+  s.field.target = [...MORNING];
+  s.run(100);
+  assert.deepEqual(s.moves.slice(n), ["3,1"], "the first click after the key did nothing");
+}
+// The same click on the very next frame, with no idle frame in between.
+{
+  const s = stage(NOON, [3, 2]);
+  s.field.target = [...MORNING];
+  s.run(32);
+  s.key = S;
+  while (s.moves.length < 2) s.run(16);
+  s.key = -1;
+  s.field.target = [...MORNING];
+  s.run(400);
+  assert.equal(s.moves[2], "3,1", "the click on the next frame did nothing");
+}
+// A key only interrupts: once released, the interrupted walk does not resume.
+{
+  const s = stage(MORNING, [0, 4]);
+  s.field.target = [6, 4];
+  s.run(300);
+  s.key = N; s.run(300); s.key = -1;
+  const n = s.moves.length;
+  s.run(2000);
+  assert.deepEqual([s.moves.length, s.field.target], [n, null], "walked on after the key was released");
+}
+// Following a leader away also drops the old walk.
+{
+  const s = stage(MORNING, [0, 4]);
+  s.field.target = [6, 4];
+  s.run(300);
+  s.field.follower = true;
+  s.run(300);
+  s.put(3, 3);
+  s.field.follower = false;
+  s.run(32);
+  s.field.target = [6, 4];
+  s.run(3000);
+  assert.deepEqual(s.at(), [6, 4], "walked the old route from a new place");
 }
 // A refused step still gives the walk up, and the next click starts afresh.
 {

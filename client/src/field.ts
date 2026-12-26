@@ -234,6 +234,7 @@ export class Field {
   private gateGoal: [number, number] | null = null; // 踩上传送格时正要去的地方
   private portalDir = -1; // 按着方向键踩上传送格的方向
   private heldDir = -1;   // 换图后还没松开的那个方向
+  private keyedOver: [number, number] | null = null; // 被方向键打断的那次点击：不接着走，但再点同一格算新的
   private moveEpoch?: number;
   private assets: Assets;
   private net: Connection;
@@ -598,9 +599,10 @@ export class Field {
     }
     let d = this.wantDir;
     if (d !== this.heldDir) this.heldDir = -1;
-    if (d >= 0) this.path = [];
+    if (d >= 0) { this.path = []; this.keyedOver = this.target; }
+    if (!this.target) this.clearPath();
     if (d < 0 && this.target) {
-      if (this.pathGoal !== `${this.target}`) {
+      if (this.pathGoal !== `${this.target}` || (this.keyedOver && this.keyedOver !== this.target)) {
         const [tx, ty] = this.target;
         const r = routeTo(s.x, s.y, tx, ty, (x, y) => !this.canEnter(x, y));
         // 优先用原版路线（接近直线）；原版到不了目标时（遇障碍停下），若 BFS 能绕到就改走 BFS（H5 新增），
@@ -615,6 +617,7 @@ export class Field {
         this.finalDir = useBfs ? -1 : r.lastDir;
         this.pathGoal = `${this.target}`;
       }
+      this.keyedOver = null;
       d = this.path.shift() ?? -1;
       if (d < 0) {
         // 走完了但没到达目标：原版会转向目标方向（moveLastDir）
