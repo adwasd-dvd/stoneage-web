@@ -274,20 +274,31 @@ func TestResidentBagTicketCustody2703(t *testing.T) {
 					*diff = append(*diff, field)
 				}
 			}
-			assetDiff := func(got, want sample) (diff []string) {
-				record(&diff, got.bags[0] == want.bags[0], "resident_bag_instances")
-				record(&diff, got.bags[1] == want.bags[1], "peer_bag_instances")
-				record(&diff, got.liveItems[0] == want.liveItems[0], "resident_bag_values")
-				record(&diff, got.liveItems[1] == want.liveItems[1], "peer_bag_values")
-				record(&diff, got.savedItems[0] == want.savedItems[0], "resident_saved_items")
-				record(&diff, got.savedItems[1] == want.savedItems[1], "peer_saved_items")
-				record(&diff, got.gold[0] == want.gold[0], "resident_gold")
-				record(&diff, got.gold[1] == want.gold[1], "peer_gold")
-				record(&diff, got.ticketCounts == want.ticketCounts, "ticket_counts")
-				record(&diff, got.groundSeq == want.groundSeq, "ground_sequence")
-				record(&diff, slices.Equal(got.ground, want.ground), "drop_tile_objects")
-				record(&diff, got.merged == want.merged, "bag_remedy_write")
-				return diff
+			// Path bits encode failed assertions only, never sampled values.
+			bit := func(failed bool) byte {
+				if failed {
+					return '1'
+				}
+				return '0'
+			}
+			assetDiff := func(got, want sample) (diff []string, bits []byte) {
+				check := func(same bool, field string) {
+					bits = append(bits, bit(!same))
+					record(&diff, same, field)
+				}
+				check(got.bags[0] == want.bags[0], "resident_bag_instances")
+				check(got.bags[1] == want.bags[1], "peer_bag_instances")
+				check(got.liveItems[0] == want.liveItems[0], "resident_bag_values")
+				check(got.liveItems[1] == want.liveItems[1], "peer_bag_values")
+				check(got.savedItems[0] == want.savedItems[0], "resident_saved_items")
+				check(got.savedItems[1] == want.savedItems[1], "peer_saved_items")
+				check(got.gold[0] == want.gold[0], "resident_gold")
+				check(got.gold[1] == want.gold[1], "peer_gold")
+				check(got.ticketCounts == want.ticketCounts, "ticket_counts")
+				check(got.groundSeq == want.groundSeq, "ground_sequence")
+				check(slices.Equal(got.ground, want.ground), "drop_tile_objects")
+				check(got.merged == want.merged, "bag_remedy_write")
+				return diff, bits
 			}
 			parentDiff := func(got, want sample) (diff []string) {
 				record(&diff, got.positions[0] == want.positions[0], "resident_position")
@@ -322,59 +333,70 @@ func TestResidentBagTicketCustody2703(t *testing.T) {
 			original.ground, original.groundSeq = nil, seq
 			original.positions = [2][3]int{{fishingVillage, x, y}, {fishingVillage, x, y}}
 			original.action, original.checkpoint, original.merged = action, nil, false
-			t.Run("first_handoff", func(t *testing.T) {
-				diff := parentDiff(first, original)
+			// Fixed handoff bit order: parent, return, frame/PC, reason,
+			// active owner, wait PC, used, parked. Owner and wait PC are
+			// success-only assertions; their bits are zero in rejection arms.
+			handoff := parentDiff(first, original)
+			handoffBits := []byte{bit(len(handoff) != 0)}
+			firstCheck := func(same bool, field string) {
+				handoffBits = append(handoffBits, bit(!same))
+				record(&handoff, same, field)
+			}
+			if i < 2 {
+				firstCheck(!firstOK, "return_must_be_false")
+				firstCheck(first.frame == before.frame, "must_not_advance_pc1")
+				firstCheck(first.result == "unresolved_payment", "unresolved_payment_required")
+				handoffBits = append(handoffBits, '0', '0')
+			} else {
+				firstCheck(firstOK, "return_must_be_true")
+				firstCheck(first.frame.pc == 2, "must_advance_exactly_one_step")
+				firstCheck(first.result == "crossed_original_step", "crossed_original_step_required")
+				firstCheck(first.owner == run, "must_keep_active_owner")
+				firstCheck(first.waitPC == -1, "must_clear_wait_pc")
+			}
+			firstCheck(first.used, "must_mark_used")
+			firstCheck(!first.parked, "must_leave_parked_phase")
+			t.Run("first_handoff_b"+string(handoffBits), func(t *testing.T) {
 				t.Logf("first handoff: pc=%d->%d ok=%v result=%q waitPC=%d ownerRetained=%v used=%v parked=%v",
 					before.frame.pc, first.frame.pc, firstOK, first.result, first.waitPC, first.owner == run, first.used, first.parked)
-				if i < 2 {
-					record(&diff, !firstOK, "return_must_be_false")
-					record(&diff, first.frame == before.frame, "must_not_advance_pc1")
-					record(&diff, first.result == "unresolved_payment", "unresolved_payment_required")
-				} else {
-					record(&diff, firstOK, "return_must_be_true")
-					record(&diff, first.owner == run, "must_keep_active_owner")
-					record(&diff, first.frame.pc == 2, "must_advance_exactly_one_step")
-					record(&diff, first.waitPC == -1, "must_clear_wait_pc")
-					record(&diff, first.result == "crossed_original_step", "crossed_original_step_required")
-				}
-				record(&diff, first.used, "must_mark_used")
-				record(&diff, !first.parked, "must_leave_parked_phase")
-				if len(diff) != 0 {
-					t.Errorf("first handoff mismatches=%v: pc=%d->%d ok=%v result=%q", diff, before.frame.pc, first.frame.pc, firstOK, first.result)
+				if len(handoff) != 0 {
+					t.Errorf("first handoff mismatches=%v: pc=%d->%d ok=%v result=%q", handoff, before.frame.pc, first.frame.pc, firstOK, first.result)
 				}
 			})
-			t.Run("first_assets", func(t *testing.T) {
+			firstAssets, firstAssetBits := assetDiff(first, original)
+			t.Run("first_assets_b"+string(firstAssetBits), func(t *testing.T) {
 				t.Logf("first assets: original slot=%d tickets=%v->%v gold=%v->%v merged=%v", wantSlot,
 					before.ticketCounts, first.ticketCounts, before.gold, first.gold, first.merged)
-				if diff := assetDiff(first, original); len(diff) != 0 {
-					t.Errorf("first handoff changed assets or ground: %v", diff)
+				if len(firstAssets) != 0 {
+					t.Errorf("first handoff changed assets or ground: %v", firstAssets)
 				}
 			})
 			previous := first
 			for j, trial := range replay {
-				t.Run(fmt.Sprintf("replay_%d", j+1), func(t *testing.T) {
-					t.Run("progress", func(t *testing.T) {
-						legacy := parentDiff(trial.state, original)
-						sinceFirst := replayDiff(trial.state, first)
-						newDiff := replayDiff(trial.state, previous)
-						record(&sinceFirst, !trial.ok, "replay_must_return_false")
-						record(&newDiff, !trial.ok, "replay_must_return_false")
-						if len(legacy) != 0 || len(sinceFirst) != 0 || len(newDiff) != 0 {
-							t.Errorf("replay parent/original=%v progress/since-first=%v progress/this-call=%v", legacy, sinceFirst, newDiff)
-						} else {
-							t.Log("replay progress unchanged against both baselines")
-						}
-					})
-					t.Run("assets", func(t *testing.T) {
-						legacy := assetDiff(trial.state, original)
-						sinceFirst := assetDiff(trial.state, first)
-						newDiff := assetDiff(trial.state, previous)
-						if len(legacy) != 0 || len(sinceFirst) != 0 || len(newDiff) != 0 {
-							t.Errorf("replay assets/original=%v assets/since-first=%v assets/this-call=%v", legacy, sinceFirst, newDiff)
-						} else {
-							t.Log("replay assets unchanged against both baselines")
-						}
-					})
+				legacy := parentDiff(trial.state, original)
+				sinceFirst := replayDiff(trial.state, first)
+				newDiff := replayDiff(trial.state, previous)
+				legacyAssets, _ := assetDiff(trial.state, original)
+				sinceFirstAssets, _ := assetDiff(trial.state, first)
+				newAssets, _ := assetDiff(trial.state, previous)
+				// Progress (original, first, previous), assets (same three
+				// baselines), then return. Capture state bits before adding
+				// the old return diagnostic to both progress detail lists.
+				bits := []byte{bit(len(legacy) != 0), bit(len(sinceFirst) != 0), bit(len(newDiff) != 0),
+					bit(len(legacyAssets) != 0), bit(len(sinceFirstAssets) != 0), bit(len(newAssets) != 0), bit(trial.ok)}
+				record(&sinceFirst, !trial.ok, "replay_must_return_false")
+				record(&newDiff, !trial.ok, "replay_must_return_false")
+				t.Run(fmt.Sprintf("replay_%d_b%s", j+1, bits), func(t *testing.T) {
+					if len(legacy) != 0 || len(sinceFirst) != 0 || len(newDiff) != 0 {
+						t.Errorf("replay parent/original=%v progress/since-first=%v progress/this-call=%v", legacy, sinceFirst, newDiff)
+					} else {
+						t.Log("replay progress unchanged against both baselines")
+					}
+					if len(legacyAssets) != 0 || len(sinceFirstAssets) != 0 || len(newAssets) != 0 {
+						t.Errorf("replay assets/original=%v assets/since-first=%v assets/this-call=%v", legacyAssets, sinceFirstAssets, newAssets)
+					} else {
+						t.Log("replay assets unchanged against both baselines")
+					}
 				})
 				previous = trial.state
 			}
