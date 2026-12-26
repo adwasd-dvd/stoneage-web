@@ -17,6 +17,8 @@ type residentBagProof struct {
 	known, paid bool
 	until       time.Time
 	revision    uint64
+	ticket      *Item // original instance supplied by the same-process observer; nil for proven free
+	claimed     bool  // one arm per observation, including a failed handoff
 }
 
 type residentBagRecovery struct {
@@ -34,6 +36,7 @@ type residentBagRecovery struct {
 	ledger       *residentWorkLedger
 	proof        *residentBagProof
 	original     residentBagProof
+	ticketAtArm  Item // zero when the original was missing or ambiguous at arm
 	from, to     int
 	parked, used bool
 	merged       bool   // native bag write; independent of whether the script resumed
@@ -45,7 +48,7 @@ type residentBagRecovery struct {
 func (w *World) armResidentBagRecovery(e *entity, proof *residentBagProof, from, to int) *residentBagRecovery {
 	r := e.aiActor.resident
 	run := r.script
-	if proof == nil || run == nil || run.bagRecovery != nil || !residentWaitOneBagSlot(run) ||
+	if proof == nil || proof.claimed || run == nil || run.bagRecovery != nil || !residentWaitOneBagSlot(run) ||
 		from < data.EquipSlots || from >= data.ItemSlots || to < data.EquipSlots || to >= data.ItemSlots || from == to ||
 		e.pets == nil || r.scriptCheckpoint != nil || run.activityID != "" || run.travelQuest != "" {
 		return nil
@@ -55,12 +58,47 @@ func (w *World) armResidentBagRecovery(e *entity, proof *residentBagProof, from,
 	if parent == nil || work == "" {
 		return nil
 	}
+	proof.claimed = true
 	g := &residentBagRecovery{parent: parent, frame: run.residentScriptFrame, stack: slices.Clone(run.stack),
 		deadline: run.expires, actor: e, life: e.char.ID, trans: e.char.Trans, pets: *e.pets,
 		work: work, goal: r.intent.Goal, selection: residentBagSelection(r.intent), intentUntil: r.intent.Until, ledger: r.workLedger,
 		proof: proof, original: *proof, from: from, to: to}
+	if proof.known && proof.paid && residentBagHasOriginalTicket(e.inv, proof.ticket) {
+		g.ticketAtArm = *proof.ticket
+	}
 	run.bagRecovery = g
 	return g
+}
+
+// A template ID can establish ambiguity, never identity. Require exactly one
+// matching instance, even if an extra copy is in an unexpected slot, and
+// require the original itself to be in the ordinary bag (not a fixed slot).
+func residentBagHasOriginalTicket(inv *inventory, ticket *Item) bool {
+	if inv == nil || ticket == nil || ticket.ID <= 0 || ticket.count() != 1 {
+		return false
+	}
+	found := false
+	for slot, it := range inv {
+		if it == nil || it.ID != ticket.ID {
+			continue
+		}
+		if found || it != ticket || slot < data.EquipSlots {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+func (g *residentBagRecovery) paymentKnown(inv *inventory) bool {
+	if !g.original.known || *g.proof != g.original {
+		return false
+	}
+	ticket := g.original.ticket
+	if !g.original.paid {
+		return ticket == nil // explicit free evidence, not inferred from a missing ticket
+	}
+	return g.ticketAtArm.ID > 0 && residentBagHasOriginalTicket(inv, ticket) && *ticket == g.ticketAtArm
 }
 
 func residentBagSelection(r residentIntent) [3]string {
@@ -88,7 +126,7 @@ func (w *World) parkResidentBagRecovery(e *entity, run *residentScriptRun, reaso
 func (g *residentBagRecovery) problem(w *World, e *entity, run *residentScriptRun) string {
 	r, now := e.aiActor.resident, w.now()
 	switch {
-	case !g.original.known || *g.proof != g.original || run.flight != nil || run.shinkuFlight != nil ||
+	case !g.paymentKnown(e.inv) || run.flight != nil || run.shinkuFlight != nil ||
 		r.intent.heroDeparture != nil || r.intent.heroReload != nil || r.intent.genou != nil || r.intent.genouReload != nil:
 		return "unresolved_payment"
 	case !now.Before(g.deadline) || !now.Before(g.original.until) ||
@@ -143,6 +181,9 @@ func (g *residentBagRecovery) mergeOne(w *World, e *entity) (wrote, freed bool) 
 // stops just after the original read-only instruction, before any next op.
 func (w *World) stepResidentBagRecovery(e *entity, run *residentScriptRun) bool {
 	g := run.bagRecovery
+	if g == nil || !g.parked || g.used {
+		return false
+	}
 	g.parked, g.used = false, true
 	stop := func(reason string) bool {
 		g.result = reason
