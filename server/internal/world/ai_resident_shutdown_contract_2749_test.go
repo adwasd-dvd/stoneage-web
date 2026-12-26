@@ -127,7 +127,7 @@ func registerShutdownContract2749Script(w *World, script *activities.Script) {
 // SQLite and the World against that leaf's file. No retry metadata is put
 // into the reopened state by the test: the production path must carry it.
 func TestResidentShutdownRetryContract2749(t *testing.T) {
-	const medicine, gold, scriptCap = 60003, 27249, 6
+	const medicine, gold, scriptCap, fixtureVital = 60003, 27249, 6, 20
 	dir := os.Getenv("STONEAGE_TEST_DATA")
 	if dir == "" {
 		dir = "../../../gamedata"
@@ -158,7 +158,7 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 			w, _, stop := openShutdownContract2749(t, &game, path, &now)
 			var key, pets, items string
 			var id int64
-			var hp, mp int
+			var hp, mp, sourceMaxHP, sourceMaxMP int
 			var deadline time.Time
 			shutdownContract2749Do(t, w, func() {
 				p := shutdownContract2749Load(t, w)
@@ -170,12 +170,16 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 					t.Error("source resident not placed")
 					return
 				}
+				// Seed the source character only. Native stats derive max HP from
+				// Vital; the reopened World must derive it from the saved character.
+				e.char.Vital = fixtureVital
 				maxHP, maxMP := w.maxHPMP(e)
+				sourceMaxHP, sourceMaxMP = maxHP, maxMP
 				hp, mp = maxHP-12, maxMP
 				// Native useitem can heal, but normal low-HP field care must not
 				// consume the dose before either recovery entrance is reached.
-				if hp*5 < maxHP*4 || hp <= 0 {
-					t.Error("fixture needs HP room above the auto-care threshold")
+				if maxHP < 60 || hp*5 < maxHP*4 || hp <= 0 {
+					t.Errorf("fixture needs HP room above the auto-care threshold: maxHP=%d HP=%d", maxHP, hp)
 					return
 				}
 				e.char.HP, e.char.MP, e.char.Gold = hp, mp, gold
@@ -210,6 +214,12 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 				saved.ID != id || saved.HP != hp || saved.Gold != gold || saved.Pets != pets || saved.Items != items {
 				t.Fatal("disk must retain the original PC0 and asset baseline before recovery")
 			}
+			if saved.Vital != fixtureVital || saved.MP != mp {
+				t.Errorf("source stats not retained on disk: Vital=%d MP=%d, want %d/%d", saved.Vital, saved.MP, fixtureVital, mp)
+			}
+			if t.Failed() {
+				return
+			}
 			shutdownContract2749Do(t, v, func() {
 				p := shutdownContract2749Load(t, v)
 				if p == nil {
@@ -227,6 +237,13 @@ func TestResidentShutdownRetryContract2749(t *testing.T) {
 					t.Error("reopen must present a pending original breakpoint at its saved position, before cutoff")
 					return
 				}
+				if maxHP, maxMP := v.maxHPMP(e); maxHP != sourceMaxHP || maxMP != sourceMaxMP ||
+					e.char.ID != id || e.char.Vital != fixtureVital || maxHP-e.char.HP != 12 || e.char.HP*5 < maxHP*4 {
+					t.Errorf("reopened same character must retain native caps and HP room: maxHP/MP=%d/%d want %d/%d, HP=%d Vital=%d sameID=%t",
+						maxHP, maxMP, sourceMaxHP, sourceMaxMP, e.char.HP, e.char.Vital, e.char.ID == id)
+					return
+				}
+				t.Logf("source and reopen native caps match: maxHP=%d maxMP=%d initialHP=%d", sourceMaxHP, sourceMaxMP, hp)
 				if why, _ := v.residentCheckpointProblem(e, cp); why != "" {
 					t.Errorf("initial qualification must not already be invalid: %q", why)
 					return
