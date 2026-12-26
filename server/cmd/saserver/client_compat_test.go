@@ -258,7 +258,7 @@ func testClientTransportAndDayPhase(t *testing.T, dir string, generated bool) {
 		"/dist/assets.js":     {"this.renderer.dragIcon(q)"},
 		"/dist/ui.js":         {"clipOutside(ctx, map.rects)", "this.assets.dragIcon(q)"},
 		"/dist/trade.js":      {"const bg = ui.quads[first]"},
-		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
+		"/dist/fieldpanel.js": {"h.party(!inParty)", `"正午", "傍晚", "夜间", "早晨"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,
 			"this.applyHitNative(e, t, a, now, hitSe, shownDamage);"},
