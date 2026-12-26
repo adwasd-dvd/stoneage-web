@@ -8,7 +8,6 @@ package main
 func patchFieldGate(field []byte) []byte {
 	return replaceClientScript(field,
 		`export class Field {`, `export class Field {
-  gateGoal = null;
   portalDir = -1;
   heldDir = -1;
   keyedOver = null;
@@ -17,13 +16,12 @@ func patchFieldGate(field []byte) []byte {
     const s = this.self;
     if (s && this.waitingWarp && s.x === x && s.y === y) {
       s.dir = dir;
-      this.target ??= this.gateGoal;
     } else {
       s?.warpTo(x, y, dir);
       this.target = null;
     }
     if (!this.target) this.clearPath();
-    this.gateGoal = null; this.portalDir = -1;
+    this.portalDir = -1;
     this.waitingWarp = false;
   }
   clearPath() { this.path = []; this.pathGoal = ""; }`,
@@ -32,7 +30,7 @@ func patchFieldGate(field []byte) []byte {
     this.waitingWarp = false;
     this.self?.warpTo(m.x, m.y, m.dir);`, `    this.target = null;
     this.clearPath();
-    this.gateGoal = null; this.heldDir = this.portalDir; this.portalDir = -1;
+    this.heldDir = this.portalDir; this.portalDir = -1;
     this.waitingWarp = false;
     this.self?.warpTo(m.x, m.y, m.dir);`,
 		`    if (d >= 0) this.path = [];
@@ -53,9 +51,8 @@ func patchFieldGate(field []byte) []byte {
       const nx = s.x + MOVE[d][0], ny = s.y + MOVE[d][1];
 `,
 		`=== 3) { this.waitingWarp = true; this.wantDir = -1; this.target = null; }`, `=== 3) {
-          this.gateGoal = this.target;
           this.portalDir = this.wantDir;
-          this.waitingWarp = true; this.wantDir = -1; this.target = null;
+          this.waitingWarp = true; this.wantDir = -1;
         }`)
 }
 

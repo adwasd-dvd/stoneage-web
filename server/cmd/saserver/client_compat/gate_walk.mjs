@@ -172,6 +172,20 @@ for (const open of [MORNING, NOON]) {
   s.run(3000);
   assert.deepEqual([s.floor(), s.at()], [2000, [2, 4]]);
 }
+// Dropping the goal while the closed door is answering (a paused or finished
+// script, a battle) ends the walk there: no further step, no floor change.
+for (const drop of [(f) => { f.target = null; }, (f) => { f.target = null; f.path = []; f.pathGoal = ""; }]) {
+  const s = stage(MORNING, [1, 1]), point = [...MORNING];
+  s.field.target = point;
+  s.run(16, false);
+  assert.deepEqual([s.moves, s.field.waitingWarp, s.field.target === point], [["2,1"], true, true]);
+  drop(s.field);
+  s.run(3000);
+  assert.deepEqual([s.floor(), s.at(), s.moves], [2000, NOON, ["2,1"]], "a cancelled walk went on");
+  s.field.target = [...MORNING];
+  s.run(1000);
+  assert.equal(s.floor(), 2011, "a new click after the cancel did nothing");
+}
 // A key held through the door does not carry the player straight out again.
 {
   const s = stage(MORNING, [0, 1]);

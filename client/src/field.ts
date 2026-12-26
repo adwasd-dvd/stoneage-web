@@ -231,7 +231,6 @@ export class Field {
   showNames = true;   // F11：别人头上的名字（nameOverTheHeadFlag）
   corrections = 0;
   private waitingWarp = false;
-  private gateGoal: [number, number] | null = null; // 踩上传送格时正要去的地方
   private portalDir = -1; // 按着方向键踩上传送格的方向
   private heldDir = -1;   // 换图后还没松开的那个方向
   private keyedOver: [number, number] | null = null; // 被方向键打断的那次点击：不接着走，但再点同一格算新的
@@ -296,6 +295,7 @@ export class Field {
 
   /**
    * 限时入口关着时服务端回同一格：原版 _checkWarpEvent 不成立就当普通地面，照原路走完。
+   * 等回应时 target 一直留着：期间被清掉（暂停脚本、进战斗）就不再走，换了就去新的地方。
    * 其余的更正（走不通、太快）退回原位并放弃这次目标。
    */
   private posCorrect(x: number, y: number, dir: number) {
@@ -303,13 +303,12 @@ export class Field {
     const s = this.self;
     if (s && this.waitingWarp && s.x === x && s.y === y) {
       s.dir = dir;
-      this.target ??= this.gateGoal; // 等回应时又点了别处，就去新的地方
     } else {
       s?.warpTo(x, y, dir);
       this.target = null;
     }
     if (!this.target) this.clearPath();
-    this.gateGoal = null; this.portalDir = -1;
+    this.portalDir = -1;
     this.waitingWarp = false;
   }
 
@@ -344,7 +343,7 @@ export class Field {
     this.blockingGround.clear();
     this.target = null;
     this.clearPath();
-    this.gateGoal = null; this.heldDir = this.portalDir; this.portalDir = -1;
+    this.heldDir = this.portalDir; this.portalDir = -1;
     this.waitingWarp = false;
     this.self?.warpTo(m.x, m.y, m.dir);
     // 先看浏览器里存着的这一层（版本一样才用），读完才向服务端要缺的格子；最多等 800 ms
@@ -639,9 +638,8 @@ export class Field {
         this.net.send({ t: "Move", x: s.x, y: s.y, dir: d, moveEpoch: this.moveEpoch });
         s.stepTo(nx, ny, d, now, true);
         if (this.walk[ny * this.width + nx] === 3) {
-          this.gateGoal = this.target;
           this.portalDir = this.wantDir;
-          this.waitingWarp = true; this.wantDir = -1; this.target = null;
+          this.waitingWarp = true; this.wantDir = -1;
         }
       }
     }
