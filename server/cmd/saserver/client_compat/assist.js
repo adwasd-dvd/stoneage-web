@@ -1621,12 +1621,18 @@ export class FieldAssist {
     // went down decides, not what was clicked. A click from a key has no detail.
     hud.addEventListener("pointerdown", (event) => {
       const { clientX: x, clientY: y } = event;
-      this.lateAim = !!this.gonePlaces?.some(({ button, place: r }) => button.hidden &&
-        x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+      const under = ({ place: r }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      this.lateAim = !!this.gonePlaces?.some(gone => gone.button.hidden && under(gone));
+      // The report may also land while the finger is down, and the click then
+      // goes to whatever is there by the time it lifts.
+      this.pressedTask = this.taskButtonPlaces().find(under)?.button;
+      this.pressable = [this.fillButton, this.sigButton].filter(button => button && !button.hidden);
       if (this.lateAim) event.stopImmediatePropagation();
     }, true);
     for (const type of ["mousedown", "click"]) hud.addEventListener(type, (event) => {
-      if (!this.lateAim || !event.detail) return;
+      if (!event.detail) return;
+      const came = [this.fillButton, this.sigButton].find(button => button?.contains(event.target));
+      if (!this.lateAim && !this.pressedTask?.hidden && (!came || !this.pressable || this.pressable.includes(came))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, true);

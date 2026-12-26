@@ -218,6 +218,36 @@ async function checkFoot(page, touch, noise, size, failed, tab) {
     if (!at || got !== [action, 1, tab, false, false].join() || noise.length)
       failed.push([size, mouse, "foot", tab, from + "→" + to, "later", name, at ? "" : "out of reach", got, ...noise].join(" "));
   }
+  // The report lands while 补齐后继续 or 原地打旗 is held, or while the finger is
+  // where one is about to appear. Letting go does nothing, and a later press works.
+  for (const [from, to] of [["fill", "flag"], ["flag", "fill"], ["fill", "running"], ["flag", "running"], ["running", "fill"], ["running", "flag"]])
+    for (const [part, depth] of grid) {
+      noise.length = 0;
+      await open(page, tasks[2], tab);
+      await show(from === "running" ? to : from);
+      const field = state => state === "fill" ? "fillButton" : "sigButton";
+      const at = await place(page, field(from === "running" ? to : from), part, depth);
+      if (from === "running") { await show(from); await page.waitForTimeout(1050); }
+      if (at) { await down(at); await page.waitForTimeout(70); }
+      await show(to);
+      await page.waitForTimeout(70);
+      if (at) await up();
+      await settle();
+      const got = await outcome(page), asks = noise.length;
+      let later = "", want = "";
+      if (to !== "running") {
+        await page.waitForTimeout(1050);
+        const again = await place(page, field(to), .5);
+        if (again) { await down(again); await up(); }
+        await settle();
+        later = [(await outcome(page)).split(",")[0], noise.length - asks].join();
+        want = to === "flag" ? "sig-flag-start,0" : ",1";
+      }
+      count++;
+      if (!at || got !== ["", 1, tab, false, false].join() || asks || later !== want)
+        failed.push([size, mouse, "foot", tab, from + "→" + to, "held on it", part, depth, at ? "" : "out of reach", got, "later " + later, ...noise].join(" "));
+    }
+  stale = true;
   // Gone buttons leave nothing in their place, and still work when meant.
   for (const [state, name, action, part, depth, next] of [["fill", "fillButton", "", .5, .5], ["flag", "sigButton", "sig-flag-start", .5, .5],
     ["hunting", "sigButton", "sig-flag-stop", .5, .5], ...["fill", "flag"].flatMap(state => ["running", state === "fill" ? "flag" : "fill"].flatMap(next =>
