@@ -832,6 +832,22 @@ func (w *World) Turn(charID, dir int) {
 	})
 }
 
+// signBoardSeq marks a sign for the H5 client, which lets Enter close it.
+// GMSV borrows the pet shop's number here, and 0 is shared by windows that
+// charge or advance a script. A sign waits for no reply, so nothing reads it.
+const signBoardSeq = -2
+
+// signBoardText is what npc_signboard.c sends: a title line, then the board.
+// The window shows eight lines, so a board that fills it keeps its last line
+// (the two hundred-man dojo boards, which open with their own heading).
+func signBoardText(text string) string {
+	text = strings.ReplaceAll(text, "\n。", "。\n") // 客运「使用方法」原文把句号断到了下一行行首
+	if strings.Count(text, "\n") >= 7 {
+		return text
+	}
+	return "　　　　　　＜　看板　＞\n" + text
+}
+
 // Talk 与 NPC 对话。规则来自原版：
 //   - TownPeople（npc_townpeople.c）：玩家在 NPC 前方 3 格内并面朝它，随机回一句（台词以逗号分隔）
 //   - SignBoard（npc_signboard.c）：玩家与告示牌距离不超过 1，弹窗显示全文
@@ -896,7 +912,9 @@ func (w *World) talkNPC(p, n *entity) {
 			return
 		}
 		w.face(p, n)
-		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: npcText(w.manorText(n.npc.Text)), Window: true}) // 告示牌文字里写成两个字的 \n 是换行
+		// npc_signboard.c：WINDOW_MESSAGETYPE_MESSAGE 加 OK，首行是看板标题；文字里写成两个字的 \n 是换行。
+		// 原版看过就算、不等回应，所以不记 p.window，免得挡住脚本和居民。
+		p.client.Send(&proto.NpcWindow{ID: n.id, Kind: "message", Buttons: BtnOK, Seq: signBoardSeq, Text: signBoardText(npcText(w.manorText(n.npc.Text)))})
 	case "Healer":
 		if dist > 2 {
 			return
