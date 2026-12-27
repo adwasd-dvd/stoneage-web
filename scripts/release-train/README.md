@@ -35,3 +35,14 @@ python3 -B scripts/release-train/card.py < "$PM_STAGE_REPORT"
 4. 关闭批次前 PM 记录实际运行提交、程序及数据摘要、双向回撤条件和玩家可试清单。QA 独立核实实际入口，区分隔离、暂存、已上线和玩家亲验。人工确认和调度通知都不能代替实测。
 
 队列只在宿主机私有目录使用。每个时段每个阶段仅占一次。发送结果不明时保留 unknown，查询原号，不自动重投。单元测试使用临时仓库和合成回执。调度器不会签名、授权、开窗或切换游戏。
+## 同件晋级
+
+```sh
+python3 -B scripts/release-train/promotion.py inventory trial "$LAB_ROOT"
+python3 -B scripts/release-train/promotion.py inventory live "$LIVE_PACKAGE"
+python3 -B scripts/release-train/promotion.py plan "$TRIAL_INVENTORY" "$LIVE_INVENTORY" "$STABLE_CARD" "$CANDIDATE_BINARY" "$PRIOR_SHA256"
+```
+
+在两端分别对可信的只读快照生成摘要，只传 JSON 核对结果。正式包参数指向准确版本目录。核验 39 件客户端、4353 件数据、基础配置和脚本。其他数量或内容差异转专项验收。站点私有配置、数据库、存档、素材和运行参数不在这份核对卡内。两个版本的软件不得在核对间替换。
+
+稳定卡由试运行回执经 soak 核对后生成。计划输出只表示可进入正式规模隔离验证。输入文件没有身份认证能力，须从可信渠道取得，并在使用时再核实原件和两端实际运行身份。禁止用自行填报的运行秒数、回撤摘要或模拟结果放行。工具不接收登录信息，不构建或执行传入程序。
