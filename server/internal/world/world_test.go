@@ -311,6 +311,44 @@ func TestNpcTalkSampleSelection(t *testing.T) {
 	}
 }
 
+// Every board fits the client's eight 40-column lines, title included.
+func TestSignBoardFits(t *testing.T) {
+	_, _, g := setup(t)
+	boards := 0
+	for _, npcs := range g.NPCs {
+		for _, n := range npcs {
+			if n.Function != "SignBoard" || n.Text == "" {
+				continue
+			}
+			boards++
+			lines := 0
+			for _, para := range strings.Split(signBoardText(npcText(n.Text)), "\n") {
+				lines++
+				width := 0
+				for _, r := range para {
+					cell := 1
+					if r > 0xff {
+						cell = 2
+					}
+					if width+cell > 40 {
+						lines, width = lines+1, 0
+					}
+					width += cell
+				}
+			}
+			if lines > 8 {
+				t.Errorf("%s (%d %d,%d) needs %d lines", n.Name, n.Floor, n.X, n.Y, lines)
+			}
+		}
+	}
+	if boards == 0 {
+		t.Fatal("no boards")
+	}
+	if got := signBoardText("a\nb"); got != "　　　　　　＜　看板　＞\na\nb" {
+		t.Errorf("title missing: %q", got)
+	}
+}
+
 func TestSignBoard(t *testing.T) {
 	w, db, g := setup(t)
 	var target *entity
@@ -344,7 +382,7 @@ func TestSignBoard(t *testing.T) {
 		w.Enter(c, cl)
 		cl.take()
 		w.Talk(int(c.ID), target.id)
-		if _, got := find[*proto.NpcTalk](cl.take()); got {
+		if _, got := find[*proto.NpcWindow](cl.take()); got {
 			t.Fatal("距离 2 不应读到告示牌")
 		}
 	}
@@ -357,10 +395,21 @@ func TestSignBoard(t *testing.T) {
 	w.Enter(c, cl)
 	cl.take()
 	w.Talk(int(c.ID), target.id)
-	nt, got := find[*proto.NpcTalk](cl.take())
-	if !got || !nt.Window || nt.Text != npcText(target.npc.Text) || strings.Contains(nt.Text, `\n`) {
-		t.Fatalf("告示牌应弹窗显示全文（\\n 换成换行）：%+v", nt)
+	win, got := find[*proto.NpcWindow](cl.take())
+	if !got || win.ID != target.id || win.Kind != "message" || win.Buttons != BtnOK ||
+		win.Text != "　　　　　　＜　看板　＞\n"+npcText(target.npc.Text) || strings.Contains(win.Text, `\n`) {
+		t.Fatalf("告示牌应开看板窗口显示全文（\\n 换成换行）：%+v", win)
 	}
+	// 按 OK 只是关窗，也不留下挡住脚本的窗口
+	w.NpcWindowReply(int(c.ID), win.ID, win.Seq, BtnOK, "")
+	if _, again := find[*proto.NpcWindow](cl.take()); again {
+		t.Fatal("看完告示牌按 OK 不应再开窗口")
+	}
+	w.Do(func() {
+		if w.players[int(c.ID)].window != nil {
+			t.Error("看告示牌不应留下等待回应的窗口")
+		}
+	})
 }
 
 func TestWarp(t *testing.T) {
@@ -711,5 +760,18 @@ func TestNpcList(t *testing.T) {
 	w.NpcList(int(c.ID), 999999)
 	if _, ok := find[*proto.NpcList](cl.take()); ok {
 		t.Fatal("不存在的楼层不应回清单")
+	}
+}
+
+func TestPadWide(t *testing.T) {
+	for in, want := range map[string]string{
+		"加加庄园":       "加加庄园　　　",
+		"玛丽娜丝庄园":     "玛丽娜丝庄园　",
+		"abc":        "abc　　　　　　",
+		"一二三四五六七八九十": "一二三四五六七八九十　",
+	} {
+		if got := padWide(in, 14); got != want {
+			t.Errorf("padWide(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

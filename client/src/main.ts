@@ -135,7 +135,7 @@ function drawModal() {
   ui.hitBox(0, 0, 800, 600, "modal-block", false); // 挡住下面画面的点击
   if (modal.kind === "msg") {
     const width = Math.max(...modal.lines.map((l) => measure(l)), measure("ＯＫ"));
-    const w = Math.floor(width / 64) + 2, h = Math.max(2, Math.ceil((modal.lines.length * 30 + 40) / 48));
+    const w = Math.floor(width / 64) + 2, h = Math.max(2, Math.ceil((modal.lines.length * 30 + 60) / 48));
     const x = Math.floor((800 - w * 64) / 2), y = Math.floor((600 - h * 48) / 2);
     ui.window(x, y, w, h);
     modal.lines.forEach((l, j) => ui.text(x + (w * 64 - measure(l)) / 2, y + j * 30 + 30, l, FONT.WHITE));

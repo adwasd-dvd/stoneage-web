@@ -163,12 +163,22 @@ func (w *World) fmSelect(e *entity, fm *family, m *fmMember, data string) {
 			if s := w.fam.manors[i]; s.Owner > 0 && w.fam.list[s.Owner] != nil {
 				owner = w.fam.list[s.Owner].Name
 				d := now.Sub(time.Unix(s.Since, 0))
-				since = fmt.Sprintf("已占据 %d 天 %d 小时", int(d.Hours())/24, int(d.Hours())%24)
+				since = fmt.Sprintf("已占据%d天%d小时", int(d.Hours())/24, int(d.Hours())%24)
 			}
-			fmt.Fprintf(&sb, "\n%-14s %-16s %s", mt.name, owner, since)
+			sb.WriteString("\n" + strings.TrimRight(padWide(mt.name, 14)+padWide(owner, 18)+since, "　"))
 		}
 		w.fmWindow(e, "widemessage", BtnOK, seqNone, sb.String())
 	}
+}
+
+// padWide 用全角空格把文字补到 cols 个半角宽：H5 是比例字体，半角空格比字窄，补多少都对不齐。
+func padWide(s string, cols int) string {
+	for _, r := range s {
+		if cols--; r > 0xff {
+			cols--
+		}
+	}
+	return s + strings.Repeat("　", max(1, (cols+1)/2))
 }
 
 // fmMemberList 是 WN 18（WINDOW_FMMESSAGETYPE_SELECT）：10 个族人一页 "格位|名字|等级|在线|声望|能否当族长|职位|星球|气势"，

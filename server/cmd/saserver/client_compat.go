@@ -343,6 +343,9 @@ const ITEM_FLAG`,
 	if patched := patchFollowReset(main); patched != nil {
 		main = patched
 	}
+	if patched := patchMessageBox(main); patched != nil {
+		main = patched
+	}
 	main = patchBattleReport(main)
 	main = patchBattleDone(main)
 	// Only the shipped wide-window code matches; do not discard shared main patches.
@@ -457,6 +460,9 @@ export function saveSettings() {`,
 	)
 	family, menus = patchFamilyBank(family, menus)
 	family = patchFamilySchedule(family)
+	if patched := patchFamilyRule(family); patched != nil {
+		family = patched
+	}
 	main, menus, pets := patchPetWindow(client, main, menus)
 	// Match the canned skill return button when closing the slot picker with Escape.
 	petshop, _ := fs.ReadFile(client, "dist/petshop.js")
@@ -481,6 +487,9 @@ export function saveSettings() {`,
 			body, err := fs.ReadFile(client, path)
 			if err != nil {
 				continue
+			}
+			if patched := patchVendorHints(body); name == "vendor" && patched != nil {
+				body = patched
 			}
 			importers["/"+path] = body
 			h.Write(body)

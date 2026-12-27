@@ -134,7 +134,7 @@ export class FamilyWindow {
         members: Number(f[9]), accept: f[10] === "1", rule: f[11], sprite: Number(f[12]) };
       this.show("detail");
       this.detailPet = -1; this.detailRule = this.detail.rule;
-      if (this.ownLeader()) this.input = this.makeInput(this.x0() + 82, this.y0() + 162, 46 * 7, 120, this.detail.rule);
+      if (this.ownLeader()) this.input = this.makeInput(this.x0() + 14, this.y0() + 162, 338, 120, this.detail.rule);
     } else if (kind === "B|G") {
       this.bank = Number(f[2]); this.show("bank"); this.cash = this.openingGold = this.host.gold();
     } else if (kind === "B|T") {
@@ -334,7 +334,16 @@ export class FamilyWindow {
     ui.text(x + 100, y + 40, d.name, FONT.WHITE);
     ui.text(x + 100, y + 70, d.leader, FONT.WHITE);
     ui.text(x + 100, y + 100, `${d.members} 人`, FONT.WHITE);
-    if (!this.input) ui.text(x + 82, y + 162, d.rule, FONT.WHITE);
+    if (!this.input) { // 主旨写在左栏的三条格线上，字多时排密一点
+      const rows = [""];
+      for (const ch of d.rule) {
+        const k = rows.length - 1, last = rows[k];
+        if (measure(last + ch) <= 338) rows[k] += ch;
+        else if ("，。、；：！？）」』”".includes(ch)) { rows[k] = last.slice(0, -1); rows.push(last.slice(-1) + ch); } // 标点不放行首
+        else rows.push(ch);
+      }
+      rows.slice(0, 6).forEach((row, i) => ui.text(x + 14, y + (rows.length > 3 ? 158 + i * 15 : 162 + i * 30), row, FONT.WHITE));
+    }
     ui.text(x + 436, y + 36, `  ${["光明精灵", "黑暗精灵"][d.sprite] ?? ""}  `, FONT.WHITE);
     ui.image(d.face, x + 306, y + 76);
     const own = this.ownLeader();
