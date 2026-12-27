@@ -293,6 +293,26 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 		"no helper":        swap("jointRunner, ", ""),
 		"no added helper":  swap("function jointRunner(", "function runner("),
 	}
+	// Only an H5 build imports the helpers, and only from its own joint.js: the
+	// name goes on to a stamp and the end of the line, or it is another file.
+	imports := map[string]func(string) string{
+		"import of joint.js.bak.js": swap("\"./joint.js?v=", "\"./joint.js.bak.js?v="),
+		"import of joint.js2.js":    swap("\"./joint.js?v=", "\"./joint.js2.js?v="),
+		"import of joint.jsx":       swap("\"./joint.js?v=", "\"./joint.jsx?v="),
+		"import below joint.js":     swap("\"./joint.js?v=", "\"./joint.js/joint.js?v="),
+		"import of joint-alt.js":    swap("\"./joint.js?v=", "\"./joint-alt.js?v="),
+		"import with no stamp":      swap("\"./joint.js?v=", "\"./joint.js\"; //"),
+		"import with a bare stamp":  swap("\"./joint.js?v=", "\"./joint.js?v=\"; //"),
+		"import with a path stamp":  swap("\"./joint.js?v=", "\"./joint.js?v=1/../joint2.js?v="),
+		"import with another query": swap("\"./joint.js?v=", "\"./joint.js?a=1&v="),
+		"import with a second query": func(src string) string {
+			return regexp.MustCompile(`("\./joint\.js\?v=[^"]*)"`).ReplaceAllString(src, `${1}&a=1"`)
+		},
+		"import in a comment": swap("import { NOT_SUMMED,", "// import { NOT_SUMMED,"),
+	}
+	for name, change := range imports {
+		changes[name] = change
+	}
 	for i := 0; i < len(jointSummonEdits); i += 2 {
 		changes[fmt.Sprintf("edit %d done", i/2+1)] = swap(jointSummonEdits[i], jointSummonEdits[i+1])
 		changes[fmt.Sprintf("edit %d missing", i/2+1)] = func(src string) string {
@@ -315,7 +335,11 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 		for name, change := range changes {
 			changed := change(client)
 			if changed == client {
-				if strings.Contains(client, "jointSteps") && name != "no helper" && name != "no added helper" {
+				applies := strings.Contains(client, "jointSteps") && name != "no helper" && name != "no added helper"
+				if imports[name] != nil {
+					applies = strings.Contains(client, "joint.js")
+				}
+				if applies {
 					t.Errorf("%s: the change does not apply", name)
 				}
 				continue
