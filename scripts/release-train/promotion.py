@@ -14,6 +14,13 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def roots(trial):
+    prefix = "fixtures/" if trial else ""
+    build = "current/" if trial else ""
+    return dict(client=prefix+"client", scripts=prefix+"scripts.json",
+                data=build+"gamedata", exe=build+("saserver" if trial else "saserver-ai"))
+
+
 def inventory(root, trial):
     """The trial stores its distribution fixtures outside the source tree."""
     root = Path(root).resolve(strict=True)
@@ -33,13 +40,14 @@ def inventory(root, trial):
     files = {"client": 39, "gamedata": 4353}
     for folder, count in files.items():
         require(sum(name.startswith(folder+"/") for name in rows) == count, "unexpected "+folder)
-    return dict(program=digest(build/("saserver" if trial else "saserver-ai")),
+    return dict(program=digest(root/roots(trial)["exe"]), inputs=roots(trial),
                 distribution=fingerprint(rows), files=files,
                 data=digest(build/"GAMEDATA.SHA256SUMS"))
 
 
 def plan(trial, live, card, source, live_approval):
     """live_approval is an independently recorded digest of the actual prior program."""
+    require(trial["inputs"] == roots(True) and live["inputs"] == roots(False), "unexpected inputs")
     require(live["program"] == check_digest(live_approval), "changed rollback baseline")
     require(trial["program"] == check_digest(card["binary"]) == digest(source), "rebuild or wrong bytes")
     require(trial["program"] != live["program"], "already running")
