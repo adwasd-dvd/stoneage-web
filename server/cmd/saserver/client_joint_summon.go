@@ -62,9 +62,14 @@ func patchJointSummon(battle []byte) []byte {
 	return replaceClientScript(battle, jointSummonEdits...)
 }
 
-// jointImport is the line that imports the helpers in an H5 build, whole: only
-// the stamp client/build.mjs gives it, a time in base 36, may differ.
-var jointImport = regexp.MustCompile(`(?m)^import \{ NOT_SUMMED, jointRunner, jointTotals,                 \} from "\./joint\.js\?v=[0-9a-z]+";$`)
+// jointImport finds the line that imports the helpers in an H5 build, whole:
+// only the stamp client/build.mjs gives it, a time in base 36, may differ. It
+// counts only at the top of the file, below nothing but blank lines, "//"
+// comments and imports of names, a line each. None of those can open a block
+// comment or a template, so there the line is code. After anything else it may
+// not be, and the client is one the patch does not know.
+var jointImport = regexp.MustCompile(`\A(?:(?: *|//[^\n\r\x{2028}\x{2029}]*|import \{[\w$, ]*\} from "[^"\n]*";)\n)*` +
+	`(import \{ NOT_SUMMED, jointRunner, jointTotals,                 \} from "\./joint\.js\?v=[0-9a-z]+";)\n`)
 
 // jointPlaybacks lists the parts of the two playbacks the patch knows, whole:
 // the one patchJointCombo adds to v0.2.3, taken from what it adds, and, if
@@ -76,11 +81,11 @@ func jointPlaybacks(battle []byte) [][]string {
 	grouping, rest, _ := strings.Cut(added, "\x00")
 	steps, helpers, _ := strings.Cut(rest, attack+"\n")
 	known := [][]string{{grouping, steps, helpers}}
-	if line := jointImport.Find(battle); line != nil {
+	if found := jointImport.FindSubmatch(battle); found != nil {
 		known = append(known, []string{
 			strings.Replace(grouping, "原版 ATT_SYNCHRONOUS 的演出", "几个人一起冲到同一个目标面前，依次出手，再一起走回去", 1),
 			string(patchJointRecoil(clientJointStepsOld)),
-			string(line),
+			string(found[1]),
 		})
 	}
 	return known
