@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -55,28 +56,34 @@ func patchJointSummon(battle []byte) []byte {
 	if recoil := patchJointRecoil(battle); recoil != nil {
 		battle = recoil
 	}
-	if !slices.ContainsFunc(jointPlaybacks(), func(parts []string) bool { return onlyJoint(string(battle), parts) }) {
+	if !slices.ContainsFunc(jointPlaybacks(battle), func(parts []string) bool { return onlyJoint(string(battle), parts) }) {
 		return nil
 	}
 	return replaceClientScript(battle, jointSummonEdits...)
 }
 
+// jointImport is the line that imports the helpers in an H5 build, whole: only
+// the stamp client/build.mjs gives it, a time in base 36, may differ.
+var jointImport = regexp.MustCompile(`(?m)^import \{ NOT_SUMMED, jointRunner, jointTotals,                 \} from "\./joint\.js\?v=[0-9a-z]+";$`)
+
 // jointPlaybacks lists the parts of the two playbacks the patch knows, whole:
-// the one patchJointCombo adds to v0.2.3, taken from what it adds, and that of
-// the H5 builds, which differs in types, one comment and importing its helpers.
-func jointPlaybacks() [][]string {
+// the one patchJointCombo adds to v0.2.3, taken from what it adds, and, if
+// battle imports the helpers, that of the H5 builds, which differs in types,
+// one comment and that import.
+func jointPlaybacks(battle []byte) [][]string {
 	const attack = "  /** 攻击（含连击、反击、守护）："
 	added := string(patchJointCombo([]byte(clientComboLoop + "\x00" + attack)))
 	grouping, rest, _ := strings.Cut(added, "\x00")
 	steps, helpers, _ := strings.Cut(rest, attack+"\n")
-	return [][]string{
-		{grouping, steps, helpers},
-		{
+	known := [][]string{{grouping, steps, helpers}}
+	if line := jointImport.Find(battle); line != nil {
+		known = append(known, []string{
 			strings.Replace(grouping, "原版 ATT_SYNCHRONOUS 的演出", "几个人一起冲到同一个目标面前，依次出手，再一起走回去", 1),
 			string(patchJointRecoil(clientJointStepsOld)),
-			`import { NOT_SUMMED, jointRunner, jointTotals,                 } from "./joint.js`,
-		},
+			string(line),
+		})
 	}
+	return known
 }
 
 // onlyJoint reports whether battle has each of the parts, and nothing about
