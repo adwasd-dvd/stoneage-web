@@ -244,6 +244,33 @@ func (c battleFS) Open(name string) (fs.File, error) {
 	return c.FS.Open(name)
 }
 
+// lastJointBuild is dist/battle.js as client/build.mjs writes it from the last
+// client/src/battle.ts without #2751, that of a89d3c3d, with the generated
+// client in dir around it. battle.ts moves on, and taking the edits out of a
+// later one would give a client that never was.
+func lastJointBuild(t *testing.T, node, dir string) string {
+	t.Helper()
+	source, err := os.ReadFile("testdata/battle_a89d3c3d.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := t.TempDir()
+	if err := os.CopyFS(last, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(last, "src", "battle.ts"), source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(node, filepath.Join(last, "build.mjs")).CombinedOutput(); err != nil {
+		t.Fatalf("build of the last client before #2751 failed: %v\n%s", err, output)
+	}
+	body, err := os.ReadFile(filepath.Join(last, "dist", "battle.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
 // serveBattle returns battle.js of the client in dir after the whole
 // compatibility layer, with battle in its place.
 func serveBattle(t *testing.T, dir, battle string) string {
@@ -326,12 +353,53 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 		"import in a template":                 around("const held = `\n", "\n`;"),
 		"import in a nested template":          around("const held = `${`\n", "\n`}`;"),
 		"import in a comment, helpers instead": around("/*\n", "\n*/\nimport \"./helpers.js\";"),
+		// The rest of the file can close them too, and is the same to the byte.
+		"open comment before the import":                   around("/*\n", ""),
+		"open comment after code before the import":        around("const held = 0; /*\n", ""),
+		"open comment in an import before the import":      around("import { sfx as held /* } from \"./audio.js?v=1\";\n", ""),
+		"open comment, other line end, before the import":  around("// held\u2028/*\n", ""),
+		"open comment, carriage return, before the import": around("// held\r/*\n", ""),
+		"open template before the import":                  around("const held = `\n", ""),
 	} {
 		imports[name] = change
 	}
 	for name, change := range imports {
 		changes[name] = change
 	}
+	// A client can hold every part the patch looks for, whole and once, and run
+	// another: the part sits in a comment or a template and what runs is spelled
+	// a little differently, or it is code that is never reached.
+	parts := map[string]string{
+		"fighters":    jointSummonEdits[0],
+		"summons":     jointPetOut,
+		"grouping":    grouping,
+		"call":        clientJointCall,
+		"target":      jointSummonEdits[4],
+		"strikers":    jointSummonEdits[6],
+		"mount HP":    jointSummonEdits[8],
+		"method":      string(patchJointRecoil(clientJointStepsOld)),
+		"old method":  string(clientJointStepsOld),
+		"added steps": "          jointSteps(group ) {\n",
+		"runner":      "function jointRunner(",
+	}
+	for name, part := range parts {
+		runs := regexp.MustCompile(` *([=(;]) *`).ReplaceAllString(part, " $1 ")
+		if name == "fighters" {
+			runs = "  fighters = new Map();\n"
+		}
+		changes[name+" in a comment"] = swap(part, "/*\n"+part+"*/\n"+runs)
+		changes[name+" in a template"] = swap(part, "`\n"+part+"`;\n"+runs)
+	}
+	changes["fighters in a template field"] = swap(jointSummonEdits[0], "  doc = `\n"+jointSummonEdits[0]+"`;\n  fighters = new Map();\n")
+	changes["summons never reached"] = swap(jointPetOut, "        if (!a) {\n"+jointPetOut+"        }\n")
+	changes["summons after a break"] = swap(summoned, "        if (a) break;\n"+summoned)
+	changes["another method in its place"] = func(src string) string {
+		if !strings.Contains(src, "jointSteps") {
+			return src
+		}
+		return src + "BattleScreen.prototype[\"joint\" + \"Steps\"] = () => [];\n"
+	}
+	changes["another class"] = swap("export class BattleScreen {\n", "export class BattleScreen {}\nclass Unused {\n")
 	for i := 0; i < len(jointSummonEdits); i += 2 {
 		changes[fmt.Sprintf("edit %d done", i/2+1)] = swap(jointSummonEdits[i], jointSummonEdits[i+1])
 		changes[fmt.Sprintf("edit %d missing", i/2+1)] = func(src string) string {
@@ -367,6 +435,11 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 				applies := strings.Contains(client, "jointSteps") && name != "no helper" && name != "no added helper"
 				if imports[name] != nil {
 					applies = strings.Contains(client, "joint.js")
+				}
+				for part, text := range parts {
+					if strings.HasPrefix(name, part+" in a ") {
+						applies = strings.Contains(client, text)
+					}
 				}
 				if applies {
 					t.Errorf("%s: the change does not apply", name)
@@ -404,6 +477,7 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 			if client = string(replaceClientScript(raw, undo...)); client == "" {
 				t.Fatal("the summon edits are not the ones in client/src/battle.ts")
 			}
+			client = lastJointBuild(t, node, dir)
 			old := replaceClientScript([]byte(client), string(patchJointRecoil(clientJointStepsOld)), string(clientJointStepsOld))
 			if old == nil {
 				t.Fatal("the patched method is not the one built from client/src/battle.ts")
@@ -442,6 +516,11 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		}
 		if got := patchJointSummon(patchJointCombo(old)); string(got) != string(current) {
 			t.Fatal("the old build must become the current one, byte for byte")
+		}
+		// Served, it must be a build that was: the last one, with the old method.
+		old = replaceClientScript([]byte(lastJointBuild(t, node, dir)), string(steps), string(clientJointStepsOld))
+		if old == nil {
+			t.Fatal("the last build before #2751 does not have the patched method")
 		}
 		if err := os.WriteFile(path, old, 0600); err != nil {
 			t.Fatal(err)
