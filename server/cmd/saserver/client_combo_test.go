@@ -310,6 +310,25 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 		},
 		"import in a comment": swap("import { NOT_SUMMED,", "// import { NOT_SUMMED,"),
 	}
+	// The line itself can be whole and still import nothing: what comes before
+	// it decides whether it is code.
+	around := func(before, after string) func(string) string {
+		return func(src string) string {
+			return regexp.MustCompile(`(?m)^import \{ NOT_SUMMED,.*$`).ReplaceAllStringFunc(src, func(line string) string { return before + line + after })
+		}
+	}
+	for name, change := range map[string]func(string) string{
+		"import in a block comment":            around("/*\n", "\n*/"),
+		"import in a comment after code":       around("const held = 0; /*\n", "\n*/"),
+		"import in a comment from an import":   around("import { sfx as held /* } from \"./audio.js?v=1\";\n", "\n*/ } from \"./audio.js?v=1\";"),
+		"import in a comment, other line end":  around("// held\u2028/*\n", "\n*/"),
+		"import in a comment, carriage return": around("// held\r/*\n", "\n*/"),
+		"import in a template":                 around("const held = `\n", "\n`;"),
+		"import in a nested template":          around("const held = `${`\n", "\n`}`;"),
+		"import in a comment, helpers instead": around("/*\n", "\n*/\nimport \"./helpers.js\";"),
+	} {
+		imports[name] = change
+	}
 	for name, change := range imports {
 		changes[name] = change
 	}
@@ -330,6 +349,16 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 		for i := 1; i < len(jointSummonEdits); i += 2 {
 			if a, b := strings.Count(served, jointSummonEdits[i]), strings.Count(again, jointSummonEdits[i]); a != 1 || b != 1 {
 				t.Errorf("edit %d: in the served client %d times, served again %d times, want 1", i/2+1, a, b)
+			}
+		}
+		// Lines that cannot hold the import back are no reason to leave it.
+		plain := around("// client/src/*.ts, `combo` and /* are only words here\n\nimport { held } from \"./held.js?v=1\";\n", "")(client)
+		if strings.Contains(client, "joint.js") {
+			if plain == client {
+				t.Error("plain lines: the change does not apply")
+			}
+			if got := serveBattle(t, dir, plain); !strings.Contains(got, jointSummonEdits[1]) {
+				t.Error("plain lines before the import: the summon patch must apply")
 			}
 		}
 		for name, change := range changes {
