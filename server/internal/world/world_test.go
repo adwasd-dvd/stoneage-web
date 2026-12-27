@@ -311,55 +311,205 @@ func TestNpcTalkSampleSelection(t *testing.T) {
 	}
 }
 
+// Every board fits the client's eight 40-column lines, title included.
+func TestSignBoardFits(t *testing.T) {
+	_, _, g := setup(t)
+	boards := 0
+	for _, npcs := range g.NPCs {
+		for _, n := range npcs {
+			if n.Function != "SignBoard" || n.Text == "" {
+				continue
+			}
+			boards++
+			lines := 0
+			for _, para := range strings.Split(signBoardText(npcText(n.Text)), "\n") {
+				lines++
+				width := 0
+				for _, r := range para {
+					cell := 1
+					if r > 0xff {
+						cell = 2
+					}
+					if width+cell > 40 {
+						lines, width = lines+1, 0
+					}
+					width += cell
+				}
+			}
+			if lines > 8 {
+				t.Errorf("%s (%d %d,%d) needs %d lines", n.Name, n.Floor, n.X, n.Y, lines)
+			}
+		}
+	}
+	if boards == 0 {
+		t.Fatal("no boards")
+	}
+	if got := signBoardText("a\nb"); got != "　　　　　　＜　看板　＞\na\nb" {
+		t.Errorf("title missing: %q", got)
+	}
+}
+
 func TestSignBoard(t *testing.T) {
 	w, db, g := setup(t)
+	place := func(e *entity, dist int) (int, int, bool) {
+		for d := 0; d < 8; d++ {
+			x, y := e.x+MOVE[d][0]*dist, e.y+MOVE[d][1]*dist
+			if g.Tiles.Walkable(g.Floors[e.floor], x, y) {
+				return x, y, true
+			}
+		}
+		return 0, 0, false
+	}
 	var target *entity
 	w.Do(func() {
 		for _, es := range w.floors {
 			for _, e := range es {
-				// 庄园的告示牌显示的是主人家族（manor.go），文字不是 .create 里的；挑编号最小的普通告示牌，免得 map 遍历顺序不同时忽好忽坏
-				if e.npc != nil && e.npc.Function == "SignBoard" && e.npc.Text != "" && !strings.Contains(e.npc.Text, "庄园") && (target == nil || e.id < target.id) {
+				// 庄园的告示牌显示的是主人家族（manor.go），文字不是 .create 里的；挑编号最小的普通告示牌，免得 map 遍历顺序不同时忽好忽坏。
+				// 距离 1 和 2 都要有可走格，两种距离才都真的测到。
+				if e.npc == nil || e.npc.Function != "SignBoard" || e.npc.Text == "" || strings.Contains(e.npc.Text, "庄园") || target != nil && e.id > target.id {
+					continue
+				}
+				_, _, near := place(e, 1)
+				if _, _, far := place(e, 2); near && far {
 					target = e
 				}
 			}
 		}
 	})
 	if target == nil {
-		t.Fatal("没有找到告示牌")
+		t.Fatal("没有找到距离 1、2 都能站人的告示牌")
 	}
-	f := g.Floors[target.floor]
-	place := func(dist int) (int, int, bool) {
-		for d := 0; d < 8; d++ {
-			x, y := target.x+MOVE[d][0]*dist, target.y+MOVE[d][1]*dist
-			if g.Tiles.Walkable(f, x, y) {
-				return x, y, true
-			}
-		}
-		return 0, 0, false
-	}
-	// 距离 2 时不响应（原版 NPC_SignBoardLooked 要求距离不超过 1）
-	if x, y, ok := place(2); ok {
-		c := newChar(t, db, "farreader", target.floor, x, y)
+	enter := func(name string, dist int) (int, *fakeClient) {
+		x, y, _ := place(target, dist)
+		c := newChar(t, db, name, target.floor, x, y)
 		cl := &fakeClient{}
 		w.Enter(c, cl)
+		w.Do(func() {
+			if p := w.players[int(c.ID)]; chebyshev(p, target) != dist {
+				t.Errorf("%s 应站在距离 %d，实际 %d,%d", name, dist, p.x, p.y)
+			}
+		})
 		cl.take()
-		w.Talk(int(c.ID), target.id)
-		if _, got := find[*proto.NpcTalk](cl.take()); got {
-			t.Fatal("距离 2 不应读到告示牌")
+		return int(c.ID), cl
+	}
+	// 数整批回包：弹窗只能是一个看板窗口，不能夹着旧的 NpcTalk，也不能多发。
+	count := func(msgs []proto.Message) (talks int, wins []*proto.NpcWindow) {
+		for _, m := range msgs {
+			switch m := m.(type) {
+			case *proto.NpcTalk:
+				talks++
+			case *proto.NpcWindow:
+				wins = append(wins, m)
+			}
+		}
+		return talks, wins
+	}
+	// 距离 2 时不响应（原版 NPC_SignBoardLooked 要求距离不超过 1）
+	far, cl := enter("farreader", 2)
+	w.Talk(far, target.id)
+	if talks, wins := count(cl.take()); talks != 0 || len(wins) != 0 {
+		t.Fatalf("距离 2 不应读到告示牌：NpcTalk %d、NpcWindow %d", talks, len(wins))
+	}
+	near, cl := enter("reader", 1)
+	read := func() *proto.NpcWindow {
+		t.Helper()
+		w.Talk(near, target.id)
+		talks, wins := count(cl.take())
+		if talks != 0 || len(wins) != 1 {
+			t.Fatalf("告示牌应只开一个窗口：NpcTalk %d、NpcWindow %d", talks, len(wins))
+		}
+		return wins[0]
+	}
+	win := read()
+	if win.ID != target.id || win.Kind != "message" || win.Buttons != BtnOK || win.Seq != -2 ||
+		win.Text != "　　　　　　＜　看板　＞\n"+npcText(target.npc.Text) || strings.Contains(win.Text, `\n`) {
+		t.Fatalf("告示牌应开看板窗口显示全文（\\n 换成换行）：%+v", win)
+	}
+	// 按 OK 只是关窗，重复回传也一样；不留下挡住脚本的窗口
+	ok := func() {
+		t.Helper()
+		for range 2 {
+			w.NpcWindowReply(near, win.ID, win.Seq, BtnOK, "")
+		}
+		if talks, wins := count(cl.take()); talks != 0 || len(wins) != 0 {
+			t.Fatalf("看完告示牌按 OK 不应再开窗口：NpcTalk %d、NpcWindow %d", talks, len(wins))
 		}
 	}
-	x, y, ok := place(1)
-	if !ok {
-		t.Skip("告示牌旁边没有可走格")
+	ok()
+	w.Do(func() {
+		if w.players[near].window != nil {
+			t.Error("看告示牌不应留下等待回应的窗口")
+		}
+	})
+
+	// 正在等回应的真窗口：看牌、迟到和重复的牌 OK 都不碰它，它自己的回传照常生效。
+	pen := 0
+	for id, def := range g.Items {
+		if def.UseFunc == "ITEM_useRenameItem" && (pen == 0 || id < pen) {
+			pen = id
+		}
 	}
-	c := newChar(t, db, "reader", target.floor, x, y)
-	cl := &fakeClient{}
-	w.Enter(c, cl)
-	cl.take()
-	w.Talk(int(c.ID), target.id)
-	nt, got := find[*proto.NpcTalk](cl.take())
-	if !got || !nt.Window || nt.Text != npcText(target.npc.Text) || strings.Contains(nt.Text, `\n`) {
-		t.Fatalf("告示牌应弹窗显示全文（\\n 换成换行）：%+v", nt)
+	if pen == 0 {
+		t.Fatal("没有找到改名道具")
+	}
+	const penSlot, targetSlot = 20, 21
+	for _, tc := range []struct {
+		name  string
+		open  func(p *entity)
+		reply func(old *npcWindow)
+		check func(p *entity)
+	}{
+		{"改名", func(p *entity) {
+			p.inv[penSlot], p.inv[targetSlot] = &Item{ID: pen}, &Item{ID: pen}
+			w.renameInput(p, penSlot, targetSlot)
+		}, func(old *npcWindow) { w.NpcWindowReply(near, 0, old.clientSeq(), BtnOK, "新名字") },
+			func(p *entity) {
+				if p.inv[targetSlot].Name != "新名字" {
+					t.Errorf("改名窗口自己的回传没有生效：%q", p.inv[targetSlot].Name)
+				}
+			}},
+		{"骑宠查询", func(p *entity) { w.showRideQuery(p, 0) },
+			func(old *npcWindow) { w.NpcWindowReply(near, 0, old.clientSeq(), BtnOK, "") }, func(*entity) {}},
+	} {
+		var old *npcWindow
+		var before npcWindow
+		w.Do(func() {
+			p := w.players[near]
+			if tc.open(p); p.window != nil {
+				old, before = p.window, *p.window
+			}
+		})
+		if old == nil {
+			t.Fatalf("%s：窗口没有打开", tc.name)
+		}
+		cl.take()
+		same := func(step string) {
+			t.Helper()
+			w.Do(func() {
+				p := w.players[near]
+				if p.window != old || old.seq != before.seq || old.wireSeq != before.wireSeq || old.npc != before.npc {
+					t.Errorf("%s：%s后原窗口变了", tc.name, step)
+				}
+				if it := p.inv[targetSlot]; it != nil && it.Name != "" && tc.name == "改名" {
+					t.Errorf("%s：%s后道具被改名", tc.name, step)
+				}
+			})
+		}
+		ok() // 上一次看牌的 OK 迟到
+		same("迟到的牌 OK ")
+		read()
+		same("看牌")
+		ok()
+		same("重复的牌 OK ")
+		tc.reply(old)
+		w.Do(func() {
+			p := w.players[near]
+			if p.window != nil {
+				t.Errorf("%s：自己的回传应收掉窗口", tc.name)
+			}
+			tc.check(p)
+		})
+		cl.take()
 	}
 }
 
