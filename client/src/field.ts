@@ -192,6 +192,8 @@ export function routeTo(sx: number, sy: number, mx: number, my: number, hit: (x:
 
 interface Sprite { depth: number; q: Quad; gx: number; gy: number; tx: number; ty: number; actor?: Actor; } // actor：能点到的角色
 
+// 站在物件占地靠前的两条边上（与锚点同一行或同一列，如躺在石床上）：checkPrioPartsVsChar 按 (w-1)、(h-1) 判在物件前面
+const onEdge = (c: Sprite, o: Sprite) => (c.gy === o.gy && c.gx < o.gx + o.tx) || (c.gx === o.gx && c.gy > o.gy - o.ty);
 const overlap = (a: Quad, b: Quad) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** 头顶文字（名字、聊天气泡），交给 2D 覆盖层绘制 */
@@ -856,6 +858,12 @@ export class Field {
         if (o.depth <= c.depth) slot = Math.max(slot, i);
         else if (overlap(o.q, c.q) && (c.gx < o.gx || c.gy > o.gy)) slot = Math.max(slot, i);
       });
+      // 脚下的物件再垫到人物后面，但不越过挡在人物前面的物件（如树、栏杆）；物件之间的先后不变
+      for (let i = slot + 1; i < objects.length; i++) {
+        if (!overlap(objects[i].q, c.q)) continue;
+        if (!onEdge(c, objects[i])) break;
+        slot = i;
+      }
       const list = after.get(slot);
       if (list) list.push(c); else after.set(slot, [c]);
     }

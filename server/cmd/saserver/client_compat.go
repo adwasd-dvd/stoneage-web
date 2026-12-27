@@ -340,6 +340,9 @@ const ITEM_FLAG`,
 	if patched := patchHitOrder(fieldBase); patched != nil {
 		fieldBase = patched
 	}
+	if patched := patchActorDepth(fieldBase); patched != nil {
+		fieldBase = patched
+	}
 	if patched := patchFollowReset(main); patched != nil {
 		main = patched
 	}
