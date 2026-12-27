@@ -33,3 +33,21 @@ func patchVendorHints(vendor []byte) []byte {
 		`"（最多 8 个中文字，空白就是\"欢迎光临!!\"）"`, `"最多 8 字，空白用“欢迎光临!!”"`,
 		`"点一行加进清单并填价钱，再点一次取消；登出会消失的道具、守护兽、骑着的宠物不能卖。"`, `"点一行加进清单并填价钱，再点一次取消；登出消失的道具、守护兽、骑宠不能卖。"`)
 }
+
+// patchManorTable draws the manor occupancy table in three fixed columns, as
+// client/src/serverwindow.ts does. The server pads whole lines, which cannot
+// line up in a proportional font. Every other wide window keeps its text.
+func patchManorTable(main []byte) []byte {
+	return replaceClientScript(main,
+		"  npcWindowLines(win.text, len).slice(0, total - 1).forEach((l, i) => { if (l) ui.text(tx, y + top + 20 * i, l, FONT.WHITE); });\n",
+		`  const manorRows = () => {
+    const [title, gap, ...rows] = win.text.split("\n");
+    if (win.id !== 0 || win.seq !== -1 || title.trim() !== "『庄园占据时间表』" || gap || !rows.length) return null;
+    const cols = rows.map((r) => /^(\S+庄园)[ 　]+([^]*?)[ 　]*(已占据 -?\d+ 天 -?\d+ 小时)?$/.exec(r)?.slice(1).map((s) => s ?? "") ?? []);
+    return cols.every((c) => c.length && measure(c[1]) <= 232) ? [title, "", ...cols] : null;
+  };
+  (manorRows() ?? npcWindowLines(win.text, len)).slice(0, total - 1).forEach((l, i) => {
+    [l].flat().forEach((s, k) => { if (s) ui.text(tx + [0, 104, 344][k], y + top + 20 * i, s, FONT.WHITE); });
+  });
+`)
+}

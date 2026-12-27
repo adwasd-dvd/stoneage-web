@@ -37,3 +37,13 @@ func TestClientWindowTextsFit(t *testing.T) {
 		}
 	})
 }
+
+func TestClientManorTableColumns(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/manor_table.mjs", served)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("manor table: %v\n%s", err, output)
+		}
+	})
+}

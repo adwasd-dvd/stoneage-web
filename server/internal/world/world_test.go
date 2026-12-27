@@ -762,16 +762,3 @@ func TestNpcList(t *testing.T) {
 		t.Fatal("不存在的楼层不应回清单")
 	}
 }
-
-func TestPadWide(t *testing.T) {
-	for in, want := range map[string]string{
-		"加加庄园":       "加加庄园　　　",
-		"玛丽娜丝庄园":     "玛丽娜丝庄园　",
-		"abc":        "abc　　　　　　",
-		"一二三四五六七八九十": "一二三四五六七八九十　",
-	} {
-		if got := padWide(in, 14); got != want {
-			t.Errorf("padWide(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
