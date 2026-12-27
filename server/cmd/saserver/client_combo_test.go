@@ -3,6 +3,8 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"sa/server/internal/proto"
 )
@@ -141,7 +144,7 @@ func TestClientJointScriptMatchesSource(t *testing.T) {
 		t.Fatal("the patch no longer applies to its own anchors")
 	}
 	// The #2751 change also needs the summons themselves; stand in for them.
-	summons := jointSummonEdits[0] + "        const n = new Fighter(f);\nthis.fighters.set(f.slot, n); }));\n"
+	summons := jointSummonEdits[0] + jointPetOut
 	patched = patchJointSummon(append([]byte(summons), patched...))
 	if patched == nil {
 		t.Fatal("the summon patch no longer applies to the joint playback")
@@ -174,6 +177,27 @@ func TestClientJointTrapMount(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_joint_trap.mjs")
 }
 
+// jointPetOut is how every client brings in a pet called out in battle, and
+// jointGrouping how one that plays combos picks their strikes, but for the end
+// of a comment.
+const (
+	jointPetOut = `        const n = new Fighter(f);
+        const off = f.slot < 10 ? 400 : -400;
+        steps.push(this.waitStep(400, (now) => { this.popup(a, now, { icon: CG.ICON_GO }); }));
+        steps.push(this.waitStep(1, () => { n.x = n.homeX + off; n.y = n.homeY + off; this.fighters.set(f.slot, n); }));
+`
+	jointGrouping = `      let j = i;
+      if (ev[i].joint > 0 && ev[i].kind === "attack") {
+        // 合击（BATTLE_Combo 的 BY 段）：%
+        while (j < ev.length - 1 && ev[j + 1].joint === ev[i].joint) j++;
+        this.queue.push(...this.jointSteps(ev.slice(i, j + 1)));
+        i = j;
+        continue;
+      }
+      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;
+`
+)
+
 // A combo must find the pets called out in a turn that has not played yet, and
 // a trap's mount HP is never the target's (#2751).
 func TestClientJointSummonedPets(t *testing.T) {
@@ -182,7 +206,9 @@ func TestClientJointSummonedPets(t *testing.T) {
 
 // The summon patch changes a client once, and only one it knows whole.
 func TestJointSummonPatchGuards(t *testing.T) {
-	summons := jointSummonEdits[0] + "        const n = new Fighter(f);\nthis.fighters.set(f.slot, n); }));\n"
+	// The rest of what those builds have for a combo: the helpers and the grouping.
+	summons := "import { NOT_SUMMED, jointRunner, jointTotals,                 } from \"./joint.js?v=1\";\n" + jointSummonEdits[0] + jointPetOut +
+		strings.Replace(jointGrouping, "%", "几个人一起冲到同一个目标面前，依次出手，再一起走回去", 1)
 	for name, steps := range map[string]string{"7640 build": string(clientJointStepsOld), "before #2727": jointStepsBeforeTrap(t), "before #2751": string(patchJointRecoil(clientJointStepsOld))} {
 		client := summons + steps + "}\n"
 		once := patchJointSummon([]byte(client))
@@ -203,6 +229,136 @@ func TestJointSummonPatchGuards(t *testing.T) {
 			}
 		}
 	}
+}
+
+// battleFS is a client with another battle.js.
+type battleFS struct {
+	fs.FS
+	battle string
+}
+
+func (c battleFS) Open(name string) (fs.File, error) {
+	if name == "dist/battle.js" {
+		return fstest.MapFS{name: {Data: []byte(c.battle)}}.Open(name)
+	}
+	return c.FS.Open(name)
+}
+
+// serveBattle returns battle.js of the client in dir after the whole
+// compatibility layer, with battle in its place.
+func serveBattle(t *testing.T, dir, battle string) string {
+	t.Helper()
+	files := battleFS{os.DirFS(dir), battle}
+	res := httptest.NewRecorder()
+	clientFieldCompatibility(http.FileServerFS(files), files).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET battle.js: status %d", res.Code)
+	}
+	return res.Body.String()
+}
+
+// A client patchJointCombo refuses must not be changed by the summon patch
+// that runs after it, and one with a "coming" of its own would lose its
+// summons to it (#2751). Every client here goes through the whole layer.
+func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
+	const (
+		attack   = "  /** 攻击（含连击、反击、守护）："
+		summoned = "        const n = new Fighter(f);\n"
+		grouping = "      if (ev[i].joint > 0 && ev[i].kind === \"attack\") {\n"
+	)
+	member := func(text string) func(string) string {
+		return func(src string) string { return strings.Replace(src, attack, "  "+text+"\n\n"+attack, 1) }
+	}
+	swap := func(old, new string) func(string) string {
+		return func(src string) string { return strings.Replace(src, old, new, 1) }
+	}
+	changes := map[string]func(string) string{
+		"second method":          member("jointSteps(group) {return [];}"),
+		"second method, escaped": member("joint\\u0053teps(group) {return [];}"),
+		"second method, hidden":  member("\"jo\\x69ntSteps\"(group) {return [];}"),
+		"old method too":         member(string(clientJointStepsOld)),
+		"another call":           member("again(group) { return this.jointSteps(group); }"),
+		"official loop too":      member("again(ev, i) {\n" + clientComboLoop + "\n    return j;\n  }"),
+		"coming field":           member("coming = false;"),
+		"coming accessor":        member("get coming() { return false; }"),
+		"coming, quoted":         member("\"coming\" = false;"),
+		"coming, computed":       member("[\"coming\"] = false;"),
+		"coming, escaped":        member("com\\u0069ng = false;"),
+		"coming, assigned":       member("forget() { this.coming = null; }"),
+		"another summon":         swap(summoned, summoned+"        if (n.f.hp <= 0) break;\n"),
+		// Only a client that has a joint playback can lose a part of it.
+		"no call":          swap(clientJointCall, ""),
+		"another grouping": swap(grouping, strings.Replace(grouping, "ev[i].joint > 0", "ev[i].joint > 1", 1)),
+		"another method":   swap("          if (!hit && now - at > 2500)", "          if (!hit && now - at > 2600)"),
+		"no helper":        swap("jointRunner, ", ""),
+		"no added helper":  swap("function jointRunner(", "function runner("),
+	}
+	for i := 0; i < len(jointSummonEdits); i += 2 {
+		changes[fmt.Sprintf("edit %d done", i/2+1)] = swap(jointSummonEdits[i], jointSummonEdits[i+1])
+		changes[fmt.Sprintf("edit %d missing", i/2+1)] = func(src string) string {
+			for k := 0; k < len(jointSummonEdits); k += 2 {
+				if k != i {
+					src = strings.Replace(src, jointSummonEdits[k], jointSummonEdits[k+1], 1)
+				}
+			}
+			return src
+		}
+	}
+	check := func(t *testing.T, dir, client string) {
+		served := serveBattle(t, dir, client)
+		again := serveBattle(t, dir, served)
+		for i := 1; i < len(jointSummonEdits); i += 2 {
+			if a, b := strings.Count(served, jointSummonEdits[i]), strings.Count(again, jointSummonEdits[i]); a != 1 || b != 1 {
+				t.Errorf("edit %d: in the served client %d times, served again %d times, want 1", i/2+1, a, b)
+			}
+		}
+		for name, change := range changes {
+			changed := change(client)
+			if changed == client {
+				if strings.Contains(client, "jointSteps") && name != "no helper" && name != "no added helper" {
+					t.Errorf("%s: the change does not apply", name)
+				}
+				continue
+			}
+			served := serveBattle(t, dir, changed)
+			var added []int
+			for i := 1; i < len(jointSummonEdits); i += 2 {
+				if strings.Count(changed, jointSummonEdits[i]) != strings.Count(served, jointSummonEdits[i]) {
+					added = append(added, i/2+1)
+				}
+			}
+			if added != nil {
+				t.Errorf("%s: the client must be left alone, got edits %v", name, added)
+			}
+		}
+	}
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		raw, err := os.ReadFile(filepath.Join(dir, "dist", "battle.js"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := string(raw)
+		if !strings.Contains(client, "jointSteps") {
+			t.Run("official", func(t *testing.T) { check(t, dir, client) })
+			t.Run("official with the playback", func(t *testing.T) { check(t, dir, string(patchJointCombo(raw))) })
+			return
+		}
+		if strings.Contains(client, jointSummonEdits[1]) {
+			var undo []string
+			for i := 0; i < len(jointSummonEdits); i += 2 {
+				undo = append(undo, jointSummonEdits[i+1], jointSummonEdits[i])
+			}
+			if client = string(replaceClientScript(raw, undo...)); client == "" {
+				t.Fatal("the summon edits are not the ones in client/src/battle.ts")
+			}
+			old := replaceClientScript([]byte(client), string(patchJointRecoil(clientJointStepsOld)), string(clientJointStepsOld))
+			if old == nil {
+				t.Fatal("the patched method is not the one built from client/src/battle.ts")
+			}
+			t.Run("old method", func(t *testing.T) { check(t, dir, string(old)) })
+		}
+		t.Run("H5 build", func(t *testing.T) { check(t, dir, client) })
+	})
 }
 
 // The 7640 client has its own jointSteps from before #344. Put that method
