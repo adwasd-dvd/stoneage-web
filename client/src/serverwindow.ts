@@ -1,4 +1,4 @@
-import { FONT, type Ui } from "./ui.ts";
+import { FONT, measure, type Ui } from "./ui.ts";
 
 // 服务端窗口（NPC 对话、商店、宠物技能店）什么时候自己关掉，照原版客户端（#660）：
 // - 打开时记下人物所在格（login.cpp openServerWindow：wnOpenX = nowGx; wnOpenY = nowGy）；
@@ -47,9 +47,21 @@ export function npcWindowLines(text: string, maxBytes = 40): string[] {
   }
   return out;
 }
+const MANOR_X = [0, 104, 344]; // 庄园、家族、时长三列的起点
+/**
+ * 庄园占据时间表（原版是客户端自己画的 WN 1020）：服务端送的是补好空格的整行，
+ * 比例字体下补不齐，这里拆回三列各自定位。庄园名里没有空格，时长只在有主的行尾，
+ * 所以家族名里有空格、数字、「已占据」也不会拆错。不是这张表就回 null，照普通文字画。
+ */
+export function manorRows(win: { id?: number; seq?: number; text?: string }): (string | string[])[] | null {
+  const [title, gap, ...rows] = (win.text ?? "").split("\n");
+  if (win.id !== 0 || win.seq !== -1 || title.trim() !== "『庄园占据时间表』" || gap || !rows.length) return null;
+  const cols = rows.map((r) => /^(\S+庄园)[ 　]+([^]*?)[ 　]*(已占据 -?\d+ 天 -?\d+ 小时)?$/.exec(r)?.slice(1).map((s) => s ?? "") ?? []);
+  return cols.every((c) => c.length && measure(c[1]) <= 232) ? [title, "", ...cols] : null;
+}
 /** WIDEMESSAGE（9×9 格、每行 58 个半角宽，强者表）：文字从上往下，最后一行放按钮 */
-export function drawWideWindow(ui: Pick<Ui, "window" | "text">, dialog: { lines: string[]; page: number; win: { buttons: number } }): number {
-  const { lines, page, win } = dialog;
+export function drawWideWindow(ui: Pick<Ui, "window" | "text">, dialog: { lines: string[]; page: number; win: { buttons: number; id?: number; seq?: number; text?: string } }): number {
+  const { page, win } = dialog, lines = manorRows(win) ?? dialog.lines;
   const W = 9, H = 9, len = 58, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
   const total = Math.floor((H * 48 - 56) / 20), top = (H * 48 - total * 20) / 2, tx = x + (W * 64 - len * 9) / 2;
   ui.window(x, y, W, H, "npc-win");
@@ -62,7 +74,7 @@ export function drawWideWindow(ui: Pick<Ui, "window" | "text">, dialog: { lines:
     if (page + 1 < pages && ui.text(tx + 460, y + top, "继续看", FONT.YELLOW, "npc-read-next")) dialog.page++;
   }
   lines.slice(page * rows, (page + 1) * rows).forEach((l, i) => {
-    if (l) ui.text(tx, y + top + 20 * (i + Number(multi)), l, FONT.WHITE);
+    [l].flat().forEach((s, k) => { if (s) ui.text(tx + MANOR_X[k], y + top + 20 * (i + Number(multi)), s, FONT.WHITE); });
   });
   if (dialog.page !== page || page + 1 < pages) return 0;
   const bits = [0, 1, 2, 3, 4, 5].filter((i) => win.buttons & (1 << i)).slice(0, 4);

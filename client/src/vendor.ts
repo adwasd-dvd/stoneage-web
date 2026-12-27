@@ -108,7 +108,7 @@ export class VendorWindow {
     ui.text(x + W * 64 - 28 - measure(n), y + 16, n, FONT.GRAY);
     ui.text(x + 28, y + 44, "摊位名称：", FONT.AQUA);
     ui.box(x + 106, y + 42, x + 314, y + 62, "rgba(255,255,255,0.35)", false);
-    ui.text(x + 330, y + 44, "（最多 8 个中文字，空白就是\"欢迎光临!!\"）", FONT.GRAY);
+    ui.text(x + 330, y + 44, "最多 8 字，空白用“欢迎光临!!”", FONT.GRAY);
     ui.text(x + 28, y + 72, "卖", FONT.AQUA); ui.text(x + 60, y + 72, "道具 / 宠物", FONT.AQUA);
     ui.text(x + 330, y + 72, "数量 / 等级", FONT.AQUA); ui.text(x + 450, y + 72, "价钱（石币）", FONT.AQUA);
     ui.box(x + 24, y + 90, x + W * 64 - 24, y + 91, "rgba(255,255,255,0.25)", true);
@@ -145,7 +145,7 @@ export class VendorWindow {
       if (ui.text(x + 120, by, "◀", FONT.AQUA, "vendor-pp") && this.page > 0) { this.page--; this.select(null, 0); }
       if (ui.text(x + 144, by, "▶", FONT.AQUA, "vendor-np") && this.page < pages - 1) { this.page++; this.select(null, 0); }
     }
-    ui.text(x + 28, by - 22, "点一行加进清单并填价钱，再点一次取消；登出会消失的道具、守护兽、骑着的宠物不能卖。", FONT.GRAY);
+    ui.text(x + 28, by - 22, "点一行加进清单并填价钱，再点一次取消；登出消失的道具、守护兽、骑宠不能卖。", FONT.GRAY);
     if (ui.text(x + W * 64 - 28 - measure("开　张　　取　消"), by, "开　张", FONT.YELLOW, "vendor-ok")) this.submit();
     if (ui.text(x + W * 64 - 28 - measure("取　消"), by, "取　消", FONT.AQUA, "vendor-cancel")) this.close(true);
   }

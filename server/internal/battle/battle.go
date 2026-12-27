@@ -404,6 +404,8 @@ type Event struct {
 	PetDamage int
 	RideHP    int
 	Fall      bool
+	// RideUpdates holds the rider slots changed by this finalized hit.
+	RideUpdates []RideUpdate `json:"RideUpdates,omitempty"`
 	// 咒术：目标身上的效果动画、施法者剩下的 MP
 	Effect  int
 	ActorMP int
@@ -1249,6 +1251,17 @@ func (b *Battle) pickTarget(a *Fighter, slot int) *Fighter {
 // attackOnce 是 BATTLE_Attack 的一下：闪避判定 → 守护者替挡 → 会心 / 普通伤害 → 防御 → 扣血、叫醒、附加异常状态。
 // 返回事件与"之后能否反击"（会心、对方防御、对方倒下时不能）。
 func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event, bool) {
+	if o.combined != nil {
+		// The Joint caller can still settle accumulated damage on this hit.
+		return b.resolveAttackOnce(a, d, o, isCounter)
+	}
+	before := b.readRideStates()
+	e, cont := b.resolveAttackOnce(a, d, o, isCounter)
+	e.RideUpdates = b.changedRides(before)
+	return e, cont
+}
+
+func (b *Battle) resolveAttackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event, bool) {
 	e := Event{Actor: a.Slot, Kind: Attack, Target: d.Slot, Guardian: -1, Skill: o.name}
 	if isCounter {
 		e.Kind = Counter
