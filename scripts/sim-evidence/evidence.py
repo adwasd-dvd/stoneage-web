@@ -24,6 +24,7 @@ STATES = ('running', 'done', 'paused', 'stopped')
 SMALL, LOG, ROW, SECONDS = 1 << 20, 1 << 30, 1 << 20, 10 ** 9
 HEX = {n: re.compile(f'[0-9a-f]{{{n}}}') for n in (16, 40, 64)}
 MODE = re.compile(r'sim:([1-3]):([a-z,-]+)')
+LINE = ('executed', 'stage', 'status', 'exit', 'pass', 'fail', 'skip', 'virtual_seconds', 'exp_rate', 'seed')
 RUNTIME = ('id', 'sha', 'task_log_sha256', 'simlines_sha256', 'status_source', 'commit_checked')
 # 判读器的说明里可能带日志里的名字，只按固定句式换成代码。
 REASONS = [(re.compile(p), code) for p, code in (
@@ -163,22 +164,66 @@ def final_state(progress):
     return None if not found else found[1] if found[1] in STATES else 'other'
 
 
-def recompute(simlines, where, line, want, recorded):
+def receipt_digests(receipt, want, names):
+    """回执自带的程序摘要、线名和逐线日志摘要。返回按线名取的各线、缺项和矛盾。"""
+    late, wrong, rows_by = [], [], {}
+    if 'program_sha256' not in receipt:
+        late.append('receipt_program_missing')
+    elif not same(receipt['program_sha256'], want['program_sha256']):
+        wrong.append('receipt_program_mismatch')
+    lines = receipt.get('lines')
+    if 'lines' not in receipt:
+        late.append('receipt_lines_missing')
+    elif (not isinstance(lines, list) or not all(isinstance(x, dict) and isinstance(x.get('line'), str) for x in lines)
+          or sorted(x['line'] for x in lines) != sorted(names)):  # 多、少、重复都不行，先后不论
+        wrong.append('receipt_lines_mismatch')
+    else:
+        rows_by = {x['line']: x for x in lines}
+        for name, row in rows_by.items():
+            if 'log_sha256' not in row:
+                late.append('receipt_field_missing')
+            elif not same(row['log_sha256'], want['line_log_sha256'][name]):
+                wrong.append('receipt_line_log_mismatch')
+    return rows_by, late, wrong
+
+
+def receipt_line(row, against):
+    """回执里的一条线与重算逐项对；没有线日志时只能与摘要对。"""
+    if row is None:  # 整份 lines 缺失，已另记
+        return [], []
+    return (['receipt_field_missing'] if any(k not in row for k in LINE) else [],
+            ['receipt_line_mismatch'] if any(k in row and not same(row[k], against.get(k)) for k in LINE) else [])
+
+
+def receipt_state(receipt, status):
+    """回执总状态和退出码。明确矛盾、缺项、不认识的写法分开；失败和拒跑的回执没有实物，不猜格式。"""
+    late = [] if {'status', 'exit'} <= set(receipt) else ['receipt_status_missing']
+    said, code = receipt.get('status', ''), receipt.get('exit', 1)
+    if status == 'passed':
+        clash = 'status' in receipt and said != 'passed' or 'exit' in receipt and not same(code, 0)
+    else:
+        clash = not isinstance(said, str) or said == 'passed' or type(code) is not int or code == 0
+        if status == 'failed' and not clash and not late and (said, code) != ('failed', 1):
+            late.append('receipt_status_unknown')
+    return late, ['receipt_status_mismatch'] if clash else []
+
+
+def recompute(simlines, where, line, want, recorded, row):
     """重算一条线。摘要不符时不判读，免得别的日志看上去像通过。"""
     out = {'line': line, 'status': 'not_run', 'log_sha256': 'missing', 'virtual_seconds': None, 'groups': [], 'reasons': []}
     digest = hashlib.sha256()
     with opened(where, f'{line}/test.json', LOG) as f:
         report = simlines.read_events(rows(f, digest, LOG))
     if digest.hexdigest() != want:
-        return {**out, 'status': 'invalid', 'log_sha256': 'mismatch', 'reasons': ['line_log_mismatch']}, []
+        return {**out, 'status': 'invalid', 'log_sha256': 'mismatch', 'reasons': ['line_log_mismatch']}, [], []
     code = recorded.get('exit')
     if type(code) is not int:
-        return {**out, 'status': 'invalid', 'log_sha256': 'recomputed', 'reasons': ['exit_missing']}, []
+        return {**out, 'status': 'invalid', 'log_sha256': 'recomputed', 'reasons': ['exit_missing']}, [], []
     groups, invalid, status = simlines.judge(line, report, code)
     reasons = {next((c for p, c in REASONS if p.fullmatch(x)), 'judge_other') for x in invalid}
     spec, clocks = simlines.LINES[line], [g['virtual_seconds'] for g in groups]
     if any(x is not None and x > SECONDS for x in clocks):
-        return {**out, 'status': 'invalid', 'log_sha256': 'recomputed', 'reasons': ['seconds_out_of_range']}, []
+        return {**out, 'status': 'invalid', 'log_sha256': 'recomputed', 'reasons': ['seconds_out_of_range']}, [], []
     total = None if None in clocks else sum(clocks)
     shown = []
     for sub, g in zip(spec['subs'], groups):
@@ -198,7 +243,8 @@ def recompute(simlines, where, line, want, recorded):
         wrong.append('summary_group_mismatch')
     if not isinstance(recorded.get('invalid'), list) or bool(recorded['invalid']) != (status == 'invalid'):
         wrong.append('summary_line_mismatch')
-    return out, wrong
+    late, clash = receipt_line(row, {**against, 'exit': code, 'virtual_seconds': total})
+    return out, late, wrong + clash
 
 
 def runtime_statement(where, want):
@@ -245,12 +291,15 @@ def examine(folder, expect):
             raise Bad('expect_inside_input')
         # 一、身份与摘要。任何一项矛盾就不再判读。
         receipt = summary = None
+        said = {}
         try:
             receipt, _ = document(where, 'receipt.json')
             ok = all(same(receipt.get(k), want[k]) for k in ('id', 'sha', 'actor', 'mode', 'pr'))
             ok_log = same(receipt.get('log_sha256'), want['task_log_sha256'])
-            bound['receipt'] = 'matched' if ok and ok_log else 'mismatch'
             reasons += [c for c, bad in (('receipt_identity_mismatch', not ok), ('receipt_log_mismatch', not ok_log)) if bad]
+            said, late, wrong = receipt_digests(receipt, want, names)
+            pending += late
+            reasons += wrong
         except Gone:
             pending.append('receipt_missing')
         listed = {}
@@ -289,22 +338,29 @@ def examine(folder, expect):
         if not reasons and receipt is not None and summary is not None:
             for line in names:
                 try:
-                    got, wrong = recompute(simlines, where, line, want['line_log_sha256'][line], listed[line])
+                    got, late, wrong = recompute(simlines, where, line, want['line_log_sha256'][line], listed[line], said.get(line))
                     judged.append(got['status'])
-                    reasons += wrong
                     if got['status'] == 'invalid':
                         reasons.append('line_invalid')
                 except Gone:
                     got = {'line': line, 'status': 'not_run', 'log_sha256': 'missing', 'virtual_seconds': None, 'groups': [], 'reasons': []}
                     pending.append('line_log_missing')
+                    late, wrong = receipt_line(said.get(line), listed[line])
+                pending += late
+                reasons += wrong
                 out['recompute']['lines'].append(got)
+            status = summary.get('status')  # 缺线日志就没有重算结论，回执只能与摘要对
             if len(judged) == len(names):
                 status = simlines.settle([{'executed': True, 'status': s} for s in judged])['status']
                 out['recompute']['status'] = status
                 if not same(summary.get('status'), status):
                     reasons.append('summary_status_mismatch')
-                if (receipt.get('status') == 'passed' and same(receipt.get('exit'), 0)) != (status == 'passed'):
-                    reasons.append('receipt_status_mismatch')
+            late, wrong = receipt_state(receipt, status)
+            pending += late
+            reasons += wrong
+        if receipt is not None:
+            bound['receipt'] = ('mismatch' if any(x.startswith('receipt_') for x in reasons)
+                                else 'partial' if any(x.startswith('receipt_') for x in pending) else 'matched')
     finally:
         os.close(where)
     out['pending'], out['reasons'] = sorted(set(pending)), sorted(set(reasons))

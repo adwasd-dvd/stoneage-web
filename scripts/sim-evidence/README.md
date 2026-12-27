@@ -18,11 +18,13 @@ python3 -B -m unittest discover -s scripts/sim-evidence -v
 
 | 文件 | 内容 |
 | --- | --- |
-| `receipt.json` | 任务回执原文，用到 `id sha actor mode pr status exit log_sha256` |
+| `receipt.json` | 任务回执原文，字段见下 |
 | `summary.json` | 当时 `simlines.py` 写的摘要 |
 | `<线名>/test.json` | 完整线日志，只收 `origins`、`trio-open` |
 | `task.log` | 任务日志，摘要应等于回执的 `log_sha256` |
 | `runtime.json` | 执行端对当时情况的声明，格式见下 |
+
+`receipt.json` 顶层用到 `id sha actor mode pr status exit log_sha256 program_sha256 lines`。`lines` 每条线一个对象，用到 `line status executed stage exit pass fail skip exp_rate seed virtual_seconds log_sha256`，其余字段不看。顶层的 `log_sha256` 是任务日志，线内的是线日志，两个不能互换。线内 `pass` 含父项，比子用例多一个是正常的。
 
 `--expect` 是收件人照原单登记的值，不能放在留存目录里，否则数据就在给自己作证：
 
@@ -59,13 +61,21 @@ python3 -B -m unittest discover -s scripts/sim-evidence -v
 
 `final_state` 只有 `running`、`done`、`paused`、`stopped`、`other`，没有进度时为 `null`。输出只含固定代码、数字和登记值，不带日志原文、路径和自由文字。
 
+回执除了身份和摘要，还逐线核线名、状态、是否执行、阶段、退出码、过败跳、虚拟秒数、倍率和种子，类型也要相同。结果分三种：
+
+- **矛盾，`invalid`：** 代码以 `receipt_` 开头、`_mismatch` 结尾。重算确认失败，回执却写 `passed` 或退出 0，也在此列；重算得到的失败照样显示在 `recompute` 里。
+- **缺项，不报齐：** 回执没有这个字段，记 `receipt_*_missing`。
+- **写法不认识，`receipt_status_unknown`：** 重算确认失败，而回执不是 `failed` 加退出 1，也没有说通过。失败结论保留，回执含义待执行端说明。
+
+`bindings.receipt` 相应写 `mismatch`、`partial`、`matched`。其他文件先有矛盾、没有走到判读时，`matched` 只表示身份和摘要相符。缺线日志时，回执只能与摘要对。
+
 身份或摘要有一项不符，就不再判读，也不显示任何结果；某条线的日志换过，那条线不显示结果。目录里的链接、管道和过大的文件一律拒绝。
 
 ## 不能说明什么
 
 - 不能证明运行时声明属实，也不能证明登记值抄对了，要由人对照原单。
 - 任务日志只核字节，格式没有约定，所以不检查它与线日志、摘要在内容上是否一致。
-- `receipt.json` 的字段照其他模式的回执和工单记录写，还没有拿真实模拟回执试过。
+- `receipt.json` 的字段照 [QA 对一份单线通过回执的核对](https://github.com/adwasd-dvd/stoneage-web/issues/2705#issuecomment-8107864205)写。失败、拒跑和双线回执没有实物，格式不同时可能报矛盾或未知，要先看实物再改。本工具还没有拿真实回执跑过。
 - 自测只用合成数据，不代表执行端已接入，也不能代替真实任务的签验。
 
 判读器改版后会报 `judge_changed`。先复核新版，再改 `evidence.py` 里的 `JUDGE_SHA256`；自测会检查新版的每句说明都有对应代码。
