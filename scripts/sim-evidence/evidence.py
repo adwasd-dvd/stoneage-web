@@ -21,6 +21,7 @@ JUDGE_SHA256 = '7bb574834ae2ed578bf1f4f1449f9cc14dff1607f18f5254777612010dd0a074
 ALLOWED = ('origins', 'trio-open')
 ACTORS = ('PM', 'DEV-01', 'DEV-02', 'DEV-03', 'QA')
 STATES = ('running', 'done', 'paused', 'stopped')
+EMPTY = hashlib.sha256(b'').hexdigest()  # 各处一致也只说明都没有内容
 SMALL, LOG, ROW, SECONDS = 1 << 20, 1 << 30, 1 << 20, 10 ** 9
 HEX = {n: re.compile(f'[0-9a-f]{{{n}}}') for n in (16, 40, 64)}
 MODE = re.compile(r'sim:([1-3]):([a-z,-]+)')
@@ -315,7 +316,8 @@ def examine(folder, expect):
             program = same(summary.get('program_sha256'), want['program_sha256'])
             logs = all(same(listed.get(n, {}).get('log_sha256'), want['line_log_sha256'][n]) for n in names)
             bound['summary'] = 'matched' if ok and ran and logs else 'mismatch'
-            bound['program'] = 'recorded_only' if program else 'mismatch'  # 程序跑完即删，只能核记录，重算不了
+            # 程序跑完即删，只能核记录，重算不了
+            bound['program'] = 'mismatch' if not program else 'empty' if want['program_sha256'] == EMPTY else 'recorded_only'
             reasons += [c for c, bad in (('summary_identity_mismatch', not ok), ('summary_not_run', not ran),
                                          ('program_mismatch', not program), ('summary_log_mismatch', not logs)) if bad]
         except Gone:
@@ -327,8 +329,13 @@ def examine(folder, expect):
                     pass
             bound['task_log'] = 'recomputed' if digest.hexdigest() == want['task_log_sha256'] else 'mismatch'
             reasons += ['task_log_mismatch'] if bound['task_log'] == 'mismatch' else []
+            if bound['task_log'] == 'recomputed' and want['task_log_sha256'] == EMPTY:
+                bound['task_log'] = 'empty'
+                pending.append('task_log_empty')
         except Gone:
             pending.append('task_log_missing')
+        if want['program_sha256'] == EMPTY:  # 空程序跑不出模拟，等于没有登记
+            pending.append('program_empty')
         out['runtime'], late, wrong = runtime_statement(where, want)
         pending += late
         reasons += wrong

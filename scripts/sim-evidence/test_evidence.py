@@ -757,6 +757,9 @@ class Empty(Base):
         self.make()
         (self.kept / 'task.log').write_bytes(b'')  # 只清空文件，登记没改
         self.check(2, 'invalid', ['task_log_mismatch'])
+        self.blank(log=True)
+        (self.kept / 'task.log').write_bytes(b'other')  # 登记是空摘要，文件却有内容
+        self.assertEqual(self.check(2, 'invalid', ['task_log_mismatch'])['bindings']['task_log'], 'mismatch')
         for name, reason in (('receipt.json', 'receipt_program_mismatch'), ('summary.json', 'program_mismatch')):
             with self.subTest(name=name):  # 只有一处写成空摘要
                 self.setUp()

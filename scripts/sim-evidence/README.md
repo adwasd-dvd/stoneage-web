@@ -57,7 +57,9 @@ python3 -B -m unittest discover -s scripts/sim-evidence -v
 
 - **`recompute`：本程序现在重算的。** 用摘要固定为 `7bb57483…` 的判读器读完整日志，逐用例给出终态、虚拟秒数和末态，另给合计，并与当时摘要逐项核对：各组的 `group result virtual_seconds last`，以及 `failed`、`skipped` 明细都要与判读器给的相同，裁剪上限也相同（末行 200 字，明细各 5 条）。缺项按矛盾处理，因为这份脚本总会写；真正失败的组没有进度时 `last` 是 `null`，照写就相符。明细只比较，不输出。这里的 `judge_sha256` 是重算所用的版本，不说明当时用的是哪一版。
 - **`runtime`：执行端对当时的声明。** 没给是 `missing`；目录里有、登记里没有摘要是 `unanchored`，内容不采信；都对上才是 `declared`，意思仍是“执行端这样说”。
-- **`bindings`：各文件与登记值的对应。** `recomputed` 是按原字节重算过；`matched` 是记录里的值相同；测试程序跑完就删，只能是 `recorded_only`。
+- **`bindings`：各文件与登记值的对应。** `recomputed` 是按原字节重算过；`matched` 是记录里的值相同；测试程序跑完就删，只能是 `recorded_only`；`empty` 是各处虽然一致，但都是空内容的摘要。
+
+任务日志或测试程序的摘要是空内容的摘要时，按缺件处理，`pending` 写 `task_log_empty` 或 `program_empty`，不报齐。线日志照样重算：确认有用例失败的仍是 `failed`，有一处对不上的仍是 `invalid`。
 
 `final_state` 只有 `running`、`done`、`paused`、`stopped`、`other`，没有进度时为 `null`。输出只含固定代码、数字和登记值，不带日志原文、路径和自由文字。
 
