@@ -856,8 +856,14 @@ export class Field {
       let slot = -1;
       objects.forEach((o, i) => {
         if (o.depth <= c.depth) slot = Math.max(slot, i);
-        else if (overlap(o.q, c.q) && (c.gx < o.gx || c.gy > o.gy || onEdge(c, o))) slot = Math.max(slot, i);
+        else if (overlap(o.q, c.q) && (c.gx < o.gx || c.gy > o.gy)) slot = Math.max(slot, i);
       });
+      // 脚下的物件再垫到人物后面，但不越过挡在人物前面的物件（如树、栏杆）；物件之间的先后不变
+      for (let i = slot + 1; i < objects.length; i++) {
+        if (!overlap(objects[i].q, c.q)) continue;
+        if (!onEdge(c, objects[i])) break;
+        slot = i;
+      }
       const list = after.get(slot);
       if (list) list.push(c); else after.set(slot, [c]);
     }
