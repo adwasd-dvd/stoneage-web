@@ -1,10 +1,9 @@
 package main
 
 import (
-	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
-	"slices"
-	"strings"
 )
 
 // jointSummonEdits is the #2751 change to client/src/battle.ts, as built.
@@ -39,67 +38,59 @@ var jointSummonEdits = []string{
 `,
 }
 
-// patchJointSummon teaches a client whose joint playback is the one from
-// patchJointCombo, or an H5 build from before #2751, what client/src/battle.ts
-// does since. A turn can arrive while the summons of the one before still wait
-// to play, so a combo looks for the pets in them first. And when nobody in a
-// combo can be shown, the mount HP of a last strike that was mirrored or
-// trapped is the striker's: it stays off a target that took no damage. Any
-// other client gets nil, also when it was patchJointCombo that refused it.
+// patchJointSummon teaches a client that jointClientKnown vouches for what
+// client/src/battle.ts does since #2751. A turn can arrive while the summons of
+// the one before still wait to play, so a combo looks for the pets in them
+// first. And when nobody in a combo can be shown, the mount HP of a last strike
+// that was mirrored or trapped is the striker's: it stays off a target that
+// took no damage.
 func patchJointSummon(battle []byte) []byte {
-	// As in patchJointCombo, only a backslash can hide a name from the checks.
-	// "coming" is new with this patch: a client that has one is patched, half
-	// patched, or uses the name for something else.
-	if bytes.IndexByte(battle, '\\') >= 0 || bytes.Contains(battle, []byte("coming")) {
-		return nil
-	}
-	if recoil := patchJointRecoil(battle); recoil != nil {
-		battle = recoil
-	}
-	if !slices.ContainsFunc(jointPlaybacks(battle), func(parts []string) bool { return onlyJoint(string(battle), parts) }) {
-		return nil
-	}
 	return replaceClientScript(battle, jointSummonEdits...)
 }
 
-// jointImport finds the line that imports the helpers in an H5 build, whole:
-// only the stamp client/build.mjs gives it, a time in base 36, may differ. It
+// jointClients are the clients without #2751, by the SHA-256 of battle.js in
+// the form jointClientKnown brings it to: the official one, and the H5 builds by
+// the commits that wrote them. The list is closed: every build of
+// client/src/battle.ts from now on has the change. Do not add a client that
+// was put together for a test.
+var jointClients = map[string]string{
+	"1d70016076ad774104918a68f31def5420aed06c92a7079cb1889450652945e0": "v0.2.3",
+	"ec6c6353c93200f57e74dea094236aa131ec63cefbfe046bb36aef3118128a25": "3bc622a5",
+	"a77505021e8ae25df30c90ef13bfcc3ac472f36b4a2df6ca0eaaddf7282c0991": "64d277ee, 097c3cc6",
+	"2a9293633c74c669e127f89c984b251037c0a25932fc3576fc5756e4e615ecff": "0ed79e82",
+	"fdd1ae233109a75c8c57ed486f0e636c8a1e757c1d5831ac0f005420b581c64d": "4c2c03d8",
+	"1eec5da6a489e6ded925811407d36f16cf915339daa4ed3b65e29289d2643d10": "d111439f",
+	"063b6c25c720fca1a490e7e0a36e1a004fa6b7e681360c0a41e9658cfe3ac573": "0d94b16e",
+	"bef0af7e31f5c35aa7a42e16c2c769846f352f7b47621e6471d5f9820ed42a1c": "ad901f62",
+	"622a89aabfeff34376f801d5f4a95cdfe6d8ea51a2a55594a79d68a53e5cd0c7": "1e757578",
+	"949ebce2a8f2b001fcade16a7f9899ba1aad1c157b21c7fd523e4a848cf8191a": "2acd8823 to a89d3c3d",
+}
+
+// jointClientKnown reports whether dist/battle.js, as the client has it on
+// disk, is one of jointClients. The five edits only work together: a field that
+// lands in a comment, with the summons that use it in code, stops the battle at
+// the first pet called out. Whether a line runs cannot be told from the line,
+// so the file has to be one that was read and played as a whole. Two things may
+// differ: the stamps client/build.mjs puts on imports, and what jointImport
+// lets stand above the import of the helpers. patchJointCombo comes first, for
+// it makes one client of those that differ in the joint playback alone.
+func jointClientKnown(source []byte) bool {
+	if joint := patchJointCombo(source); joint != nil {
+		source = joint
+	}
+	if top := jointImport.FindSubmatchIndex(source); top != nil {
+		source = source[top[2]:]
+	}
+	sum := sha256.Sum256(jointStamp.ReplaceAll(source, []byte(`$1"`)))
+	return jointClients[hex.EncodeToString(sum[:])] != ""
+}
+
+// jointStamp is the stamp of an import, a time in base 36.
+var jointStamp = regexp.MustCompile(`(?m)^(import \{[^{}"'\n]*\} from "\./\w+\.js)\?v=[0-9a-z]+"`)
+
+// jointImport finds the line that imports the helpers in an H5 build, whole. It
 // counts only at the top of the file, below nothing but blank lines, "//"
 // comments and imports of names, a line each. None of those can open a block
-// comment or a template, so there the line is code. After anything else it may
-// not be, and the client is one the patch does not know.
+// comment or a template, so there the line is code.
 var jointImport = regexp.MustCompile(`\A(?:(?: *|//[^\n\r\x{2028}\x{2029}]*|import \{[\w$, ]*\} from "[^"\n]*";)\n)*` +
 	`(import \{ NOT_SUMMED, jointRunner, jointTotals,                 \} from "\./joint\.js\?v=[0-9a-z]+";)\n`)
-
-// jointPlaybacks lists the parts of the two playbacks the patch knows, whole:
-// the one patchJointCombo adds to v0.2.3, taken from what it adds, and, if
-// battle imports the helpers, that of the H5 builds, which differs in types,
-// one comment and that import.
-func jointPlaybacks(battle []byte) [][]string {
-	const attack = "  /** 攻击（含连击、反击、守护）："
-	added := string(patchJointCombo([]byte(clientComboLoop + "\x00" + attack)))
-	grouping, rest, _ := strings.Cut(added, "\x00")
-	steps, helpers, _ := strings.Cut(rest, attack+"\n")
-	known := [][]string{{grouping, steps, helpers}}
-	if found := jointImport.FindSubmatch(battle); found != nil {
-		known = append(known, []string{
-			strings.Replace(grouping, "原版 ATT_SYNCHRONOUS 的演出", "几个人一起冲到同一个目标面前，依次出手，再一起走回去", 1),
-			string(patchJointRecoil(clientJointStepsOld)),
-			string(found[1]),
-		})
-	}
-	return known
-}
-
-// onlyJoint reports whether battle has each of the parts, and nothing about
-// joints beside them: no second method, call, grouping or helper.
-func onlyJoint(battle string, parts []string) bool {
-	for _, part := range parts {
-		before, after, found := strings.Cut(battle, part)
-		if !found {
-			return false
-		}
-		battle = before + "\n" + after
-	}
-	return !strings.Contains(battle, "joint") && !strings.Contains(battle, clientComboLoop)
-}

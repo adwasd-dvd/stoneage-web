@@ -455,8 +455,10 @@ export function saveSettings() {`,
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}
-	if summon := patchJointSummon(battle); summon != nil {
-		battle = summon
+	if shipped, _ := fs.ReadFile(client, "dist/battle.js"); jointClientKnown(shipped) {
+		if summon := patchJointSummon(battle); summon != nil {
+			battle = summon
+		}
 	}
 	if capture := patchCaptureShow(battle); capture != nil {
 		battle = capture
