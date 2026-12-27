@@ -18,7 +18,9 @@ function record() {
   return ui;
 }
 
-for (const rule of ["", "短", "支持酸菜饺子、酸菜包子、酸菜馅饼、酸菜火锅、等等。", "字".repeat(72), "字".repeat(24) + "。", "字".repeat(120), "a".repeat(120)]) {
+for (const rule of ["", "短", "支持酸菜饺子、酸菜包子、酸菜馅饼、酸菜火锅、等等。", "字".repeat(72), "字".repeat(24) + "。", "字".repeat(120), "a".repeat(120),
+  "字".repeat(23) + "！！看", "字".repeat(24) + "！！看", "字".repeat(22) + "……！！！看", "字".repeat(23) + "，" + "字".repeat(22) + "！？」看",
+  "a" + "字".repeat(23) + "。”看", "字" + "！".repeat(30), "！".repeat(120), ("字" + "！".repeat(12)).repeat(9), ("字".repeat(23) + "！！").repeat(4)]) {
   const ui = record(), rects = [];
   const win = new FamilyWindow({ ui, walking: () => false, pets: () => [], family: () => null, status: () => null, now: () => 0 });
   Object.assign(win, { x0: () => 100, y0: () => 100, ownLeader: () => false, inFamily: () => true, drawPetAnim() {},
@@ -27,7 +29,8 @@ for (const rule of ["", "短", "支持酸菜饺子、酸菜包子、酸菜馅饼
   const rows = ui.texts.filter((t) => t.y >= 250);
   assert.equal(rows.map((t) => t.text).join(""), rule, "the whole motto is shown");
   for (const t of rows) assert.ok(t.x >= 110 && t.x + width(t.text) <= 455 && t.y + 14 <= 350, `motto leaves the column: ${JSON.stringify(t)}`);
-  for (const t of rows) assert.ok(!/^[，。、；：！？]/.test(t.text), `a row starts with punctuation: ${t.text}`);
+  // Runs longer than a row can carry have to break somewhere; the whole motto comes first.
+  if (!/[，。、；：！？）」』”]{12}/.test(rule)) for (const t of rows) assert.ok(!/^[，。、；：！？）」』”]/.test(t.text), `a row starts with punctuation: ${t.text}`);
   rows.forEach((t, i) => assert.ok(i === 0 || t.y - rows[i - 1].y >= 15, "rows overlap"));
 }
 

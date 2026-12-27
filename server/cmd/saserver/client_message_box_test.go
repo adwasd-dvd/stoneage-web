@@ -19,6 +19,16 @@ func TestClientMessageBoxFits(t *testing.T) {
 	})
 }
 
+func TestClientSignBoardEnter(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/signboard_enter.mjs", served)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("sign: %v\n%s", err, output)
+		}
+	})
+}
+
 func TestClientWindowTextsFit(t *testing.T) {
 	forEachClientEntry(t, func(t *testing.T, node, dir string) {
 		served, _ := servedBattleClient(t, dir)
