@@ -609,11 +609,12 @@ func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 // has a ward. It still forces one point of item wear on the effective pet
 // defender. The generic branch does not take the original pet out of battle.
 func (b *Battle) antBuryAgainstWard(attacker, pet *Fighter, opts attackOpts) Event {
+	before := b.readRideStates()
 	redirectOnMiss := pet.Vanish == 0 && pet.Absorb == 0 &&
 		(pet.Reflect > 0 || pet.professionTrapTurns > 0 || pet.acupuncture)
 	flownBefore := pet.Flown
 	opts.skipItemWear = true
-	hit, _ := b.attackOnce(attacker, pet, opts, false)
+	hit, _ := b.resolveAttackOnce(attacker, pet, opts, false)
 	recipient, wearDamage := pet, hit.Damage
 	// The reference keeps react unchanged when BATTLE_DamageSub returns
 	// early on zero damage, so a reflected miss still redirects the wear.
@@ -639,6 +640,9 @@ func (b *Battle) antBuryAgainstWard(attacker, pet *Fighter, opts attackOpts) Eve
 			pet.HP, hit.HP, hit.Damage = 0, 0, 0
 		}
 	}
+	// The generic hit can transiently add HP to a downed pet. Publish
+	// only the difference after the burial branch finishes the hit.
+	hit.RideUpdates = b.changedRides(before)
 	return hit
 }
 
