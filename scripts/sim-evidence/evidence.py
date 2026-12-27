@@ -231,15 +231,16 @@ def recompute(simlines, where, line, want, recorded, row):
         shown.append({'name': f'{simlines.PACKAGE}.{test}', 'result': g['result'], 'virtual_seconds': g['virtual_seconds'],
                       'final_state': final_state(report['progress'].get((simlines.PACKAGE, test), []))})
     out.update(status=status, log_sha256='recomputed', virtual_seconds=total, groups=shown, reasons=sorted(reasons))
-    # 与运行时摘要逐项对。合计、逐组秒数或终态差一项都不算数。
+    # 与运行时摘要逐项对，差一项或缺一项都不算数。明细按 simlines.run_line 的同一上限裁剪；内容只比较，不输出。
     against = {'executed': True, 'stage': 'done', 'status': status, 'pass': report['pass'], 'fail': report['fail'],
-               'skip': report['skip'], 'exp_rate': spec['rate'], 'seed': spec['seed'], 'log_sha256': want}
+               'skip': report['skip'], 'exp_rate': spec['rate'], 'seed': spec['seed'], 'log_sha256': want,
+               'failed': report['failed'][:5], 'skipped': report['skipped'][:5]}
     wrong = [] if all(same(recorded.get(k), v) for k, v in against.items()) else ['summary_line_mismatch']
-    if not same(recorded.get('virtual_seconds'), total):
+    if not same(recorded.get('virtual_seconds', ''), total):
         wrong.append('summary_total_mismatch')
     listed = recorded.get('groups')
-    if not (isinstance(listed, list) and len(listed) == len(groups) and all(isinstance(x, dict) for x in listed)
-            and all(same(x.get(k), g[k]) for x, g in zip(listed, groups) for k in ('group', 'result', 'virtual_seconds'))):
+    if not (isinstance(listed, list) and len(listed) == len(groups)
+            and all(isinstance(x, dict) and set(x) == set(g) and all(same(x[k], g[k]) for k in g) for x, g in zip(listed, groups))):
         wrong.append('summary_group_mismatch')
     if not isinstance(recorded.get('invalid'), list) or bool(recorded['invalid']) != (status == 'invalid'):
         wrong.append('summary_line_mismatch')

@@ -55,7 +55,7 @@ python3 -B -m unittest discover -s scripts/sim-evidence -v
 
 三块证据分开写，不互相顶替：
 
-- **`recompute`：本程序现在重算的。** 用摘要固定为 `7bb57483…` 的判读器读完整日志，逐用例给出终态、虚拟秒数和末态，另给合计，并与当时摘要逐项核对。这里的 `judge_sha256` 是重算所用的版本，不说明当时用的是哪一版。
+- **`recompute`：本程序现在重算的。** 用摘要固定为 `7bb57483…` 的判读器读完整日志，逐用例给出终态、虚拟秒数和末态，另给合计，并与当时摘要逐项核对：各组的 `group result virtual_seconds last`，以及 `failed`、`skipped` 明细都要与判读器给的相同，裁剪上限也相同（末行 200 字，明细各 5 条）。缺项按矛盾处理，因为这份脚本总会写；真正失败的组没有进度时 `last` 是 `null`，照写就相符。明细只比较，不输出。这里的 `judge_sha256` 是重算所用的版本，不说明当时用的是哪一版。
 - **`runtime`：执行端对当时的声明。** 没给是 `missing`；目录里有、登记里没有摘要是 `unanchored`，内容不采信；都对上才是 `declared`，意思仍是“执行端这样说”。
 - **`bindings`：各文件与登记值的对应。** `recomputed` 是按原字节重算过；`matched` 是记录里的值相同；测试程序跑完就删，只能是 `recorded_only`。
 
@@ -74,6 +74,7 @@ python3 -B -m unittest discover -s scripts/sim-evidence -v
 ## 不能说明什么
 
 - 不能证明运行时声明属实，也不能证明登记值抄对了，要由人对照原单。
+- 摘要里的编译和运行耗时、内存、`output_sha256` 没有可对的原件，不核。`invalid` 只核有没有，不核原句。
 - 任务日志只核字节，格式没有约定，所以不检查它与线日志、摘要在内容上是否一致。
 - `receipt.json` 的字段照 [QA 对一份单线通过回执的核对](https://github.com/adwasd-dvd/stoneage-web/issues/2705#issuecomment-8107864205)写。失败、拒跑和双线回执没有实物，格式不同时可能报矛盾或未知，要先看实物再改。本工具还没有拿真实回执跑过。
 - 自测只用合成数据，不代表执行端已接入，也不能代替真实任务的签验。
