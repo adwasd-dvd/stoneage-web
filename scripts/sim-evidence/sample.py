@@ -46,7 +46,8 @@ def make(root, names=('origins',), logs=None, codes=None, slots=1):
         groups, invalid, status = simlines.judge(name, report, code)
         clocks = [g['virtual_seconds'] for g in groups]
         got.append({'line': name, 'status': status, 'executed': True, 'stage': 'done', 'exit': code, 'pass': report['pass'],
-                    'fail': report['fail'], 'skip': report['skip'], 'invalid': invalid, 'exp_rate': simlines.LINES[name]['rate'],
+                    'fail': report['fail'], 'skip': report['skip'], 'failed': report['failed'][:5], 'skipped': report['skipped'][:5],
+                    'invalid': invalid[:8], 'exp_rate': simlines.LINES[name]['rate'],
                     'seed': simlines.LINES[name]['seed'], 'virtual_seconds': None if None in clocks else sum(clocks),
                     'groups': groups, 'log_sha256': sha(raw)})
     summary = {'sha': task['sha'], 'sha_verified': False, 'slots_held': slots, **simlines.settle(got), 'build_exit': 0,

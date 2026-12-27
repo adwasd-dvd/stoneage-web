@@ -352,6 +352,113 @@ class Receipt(Base):
         self.check(3, 'pending', pending=['line_log_missing'])
 
 
+class Summary(Base):
+    """当时摘要里的末行、失败和跳过明细（#2761 跟审 6518491066）。回执、日志、登记和声明都不动。"""
+
+    def each(self, change, logs=None, codes=None, names=None):
+        """每条线的每一组各改一次，单线和双线都走到。返回各次的退出码和原因。"""
+        got = []
+        for lines in names or (('origins',), ('trio-open',), DUO):
+            for n in range(len(lines)):
+                for g in range(3):
+                    with self.subTest(lines=lines, n=n, group=g):
+                        self.setUp()
+                        self.make(lines, logs, codes, len(lines))
+                        self.edit('summary.json', lambda x: change(x['lines'][n], x['lines'][n]['groups'][g]))
+                        code, out = self.run_tool()
+                        self.assertEqual(out['recompute']['lines'][n]['groups'][g]['name'].rsplit('/')[-1], str(sample.simlines.LINES[lines[n]]['subs'][g]))
+                        got.append((code, out['reasons']))
+        return got
+
+    def test_last_row_must_match(self):
+        changes = [lambda _, g: g.update(last=g['last'].replace('state=running', 'state=paused')), lambda _, g: g.update(last=g['last'].replace(' s=900 ', ' s=901 ')),
+                   lambda _, g: g.pop('last'), lambda _, g: g.update(last=None), lambda _, g: g.update(last=[g['last']]), lambda _, g: g.update(last=''),
+                   lambda _, g: g.update(last=g['last'] + ' '), lambda _, g: g.update(last=SECRET), lambda _, g: g.update(note=SECRET)]
+        for change in changes:
+            self.assertEqual(set(map(str, self.each(change))), {"(2, ['summary_group_mismatch'])"})
+        self.assertEqual(set(map(str, self.each(lambda *_: None))), {'(0, [])'})  # 对照
+
+    def test_failed_and_skipped_must_match(self):
+        def case(x):
+            return f"{sample.simlines.LINES[x['line']]['test']}/0"
+        changes = [lambda x, _: x.update(failed=['internal/world.' + case(x)]), lambda x, _: x.update(skipped=[{'package': 'internal/world', 'test': case(x), 'reason': SECRET, 'at': None}])]
+        changes += [lambda x, _, k=k, v=v: x.update({k: v}) for k in ('failed', 'skipped') for v in (None, {}, '', 0, False, [None])]
+        changes += [lambda x, _, k=k: x.pop(k) for k in ('failed', 'skipped')]
+        for change in changes:
+            self.assertEqual(set(map(str, self.each(change))), {"(2, ['summary_line_mismatch'])"})
+
+    def test_failed_group_without_progress(self):
+        # 真正失败的组可以一行进度都没有，判读器给 null。照写就相符，换成别的或缺项不行。
+        log = [x for x in map(json.loads, failing('origins', 2).splitlines()) if not (x.get('Test') == 'TestTrainingOrigins/2' and x['Action'] == 'output')]
+        logs, codes = {'origins': sample.lines_of(log)}, {'origins': 1}
+
+        def start():
+            self.setUp()
+            self.make(('origins',), logs, codes)
+        start()
+        line = json.loads((self.kept / 'summary.json').read_text())['lines'][0]
+        self.assertEqual((line['groups'][1]['last'], line['groups'][1]['virtual_seconds'], line['virtual_seconds']), (None, None, None))
+        self.assertEqual(line['failed'], ['internal/world.TestTrainingOrigins', 'internal/world.TestTrainingOrigins/2'])
+        self.check(1, 'failed')
+        for change, reason in ((lambda x: x['groups'][1].update(last='STEP s=900 state=running'), 'summary_group_mismatch'), (lambda x: x['groups'][1].update(last=''), 'summary_group_mismatch'),
+                               (lambda x: x['groups'][1].pop('last'), 'summary_group_mismatch'), (lambda x: x['groups'][1].pop('virtual_seconds'), 'summary_group_mismatch'),
+                               (lambda x: x['groups'][0].update(last=None), 'summary_group_mismatch'), (lambda x: x.pop('virtual_seconds'), 'summary_total_mismatch'),
+                               (lambda x: x.update(failed=[]), 'summary_line_mismatch'), (lambda x: x['failed'].pop(), 'summary_line_mismatch'),
+                               (lambda x: x['failed'].reverse(), 'summary_line_mismatch'), (lambda x: x['failed'].append(SECRET), 'summary_line_mismatch')):
+            with self.subTest(reason=reason):
+                start()
+                self.edit('summary.json', lambda x: change(x['lines'][0]))
+                self.assertEqual(self.check(2, 'invalid', [reason])['recompute']['status'], 'failed')
+
+    def test_same_cut_as_the_judge(self):
+        # 末行只留前 200 字，失败和跳过各留前 5 条。
+        long = GOOD['origins'].replace('detail=x', 'detail=' + '长' * 300)
+        self.make(('origins',), {'origins': sample.lines_of(events('origins', {'0': long}))})
+        self.check(0, 'evidence_complete')
+        full = long.splitlines()[-1]
+        self.assertEqual(json.loads((self.kept / 'summary.json').read_text())['lines'][0]['groups'][0]['last'], full[:200])
+        for last in (full, full[:201], full[:199], full[:199] + '短'):
+            self.edit('summary.json', lambda x: x['lines'][0]['groups'][0].update(last=last))
+            self.check(2, 'invalid', ['summary_group_mismatch'])
+        for action, key in (('fail', 'failed'), ('skip', 'skipped')):  # 多出的用例本来就无效，这里只看明细对不对得上
+            with self.subTest(key=key):
+                self.setUp()
+                log = events('origins')
+                log[-1:-1] = [{'Action': a, 'Package': 'internal/world', 'Test': f'TestMore{n}'} for n in range(7) for a in ('run', action)]
+                self.make(('origins',), {'origins': sample.lines_of(log)}, {'origins': 1})
+                self.assertEqual(len(json.loads((self.kept / 'summary.json').read_text())['lines'][0][key]), 5)
+                self.check(2, 'invalid', ['line_invalid'])
+                self.edit('summary.json', lambda x: x['lines'][0][key].append(x['lines'][0][key][0]))
+                self.check(2, 'invalid', ['line_invalid', 'summary_line_mismatch'])
+
+    def test_no_field_can_change_unnoticed(self):
+        # 摘要里每一个值逐个删掉、换类型、换值，都不能再报齐，免得以后又漏一项。
+        def places(x, at=()):
+            for k, v in x.items() if isinstance(x, dict) else enumerate(x) if isinstance(x, list) else ():
+                yield (*at, k)
+                yield from places(v, (*at, k))
+        self.make(DUO, slots=2)
+        clean = json.loads((self.kept / 'summary.json').read_text())
+        every = list(places(clean))
+        self.assertGreater(len(every), 60)
+        for at in every:
+            for how in ('删', '类型', '值'):
+                with self.subTest(at=at, how=how):
+                    got = json.loads(json.dumps(clean))
+                    x = got
+                    for k in at[:-1]:
+                        x = x[k]
+                    old = x[at[-1]]
+                    if how == '删':
+                        del x[at[-1]]
+                    else:
+                        x[at[-1]] = [old] if how == '类型' else not old if type(old) is bool else old + 1 if type(old) is int else old + 'x' if type(old) is str else None
+                    sample.save(self.kept / 'summary.json', got)
+                    code = self.run_tool()[0]
+                    # 提交是否由脚本自己核过，摘要写 true 或 false 都合法，另由声明补足。
+                    self.assertEqual(code == 0, at == ('sha_verified',) and how == '值')
+
+
 class Crossed(Base):
     """双线：两条线的种子、秒数和摘要都不同，任何一项拿错线都要报。"""
 
