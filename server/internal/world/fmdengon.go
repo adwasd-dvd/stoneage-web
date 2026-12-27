@@ -165,9 +165,33 @@ func (w *World) fmSelect(e *entity, fm *family, m *fmMember, data string) {
 				d := now.Sub(time.Unix(s.Since, 0))
 				since = fmt.Sprintf("已占据 %d 天 %d 小时", int(d.Hours())/24, int(d.Hours())%24)
 			}
-			fmt.Fprintf(&sb, "\n%-14s %-16s %s", mt.name, owner, since)
+			sb.WriteByte('\n')
+			writeManorOccupancyColumn(&sb, mt.name, 14) // 12 for the longest manor name + 2
+			if since == "" {
+				sb.WriteString(owner)
+				continue
+			}
+			writeManorOccupancyColumn(&sb, owner, 18) // 16 for a legal family name + 2
+			sb.WriteString(since)
 		}
 		w.fmWindow(e, "widemessage", BtnOK, seqNone, sb.String())
+	}
+}
+
+// The wide window splits at 58 half-width units, not at 58 Go runes.
+// Use ideographic spaces for pairs so Chinese names align even with a proportional font.
+func writeManorOccupancyColumn(sb *strings.Builder, text string, width int) {
+	sb.WriteString(text)
+	for _, r := range text {
+		width--
+		if r > 0xff {
+			width--
+		}
+	}
+	width = max(1, width) // preserve a separator for a longer legacy name
+	sb.WriteString(strings.Repeat("　", width/2))
+	if width%2 != 0 {
+		sb.WriteByte(' ')
 	}
 }
 
