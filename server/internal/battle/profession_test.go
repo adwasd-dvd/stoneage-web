@@ -1,6 +1,8 @@
 package battle
 
 import (
+	"reflect"
+	"slices"
 	"testing"
 
 	"sa/server/internal/data"
@@ -65,6 +67,51 @@ func TestProfessionStatusRecovery(t *testing.T) {
 	}
 }
 
+// Preserve Go equality for all pre-existing Event fields (including pointer
+// identity), and compare the slice explicitly without folding nil into empty.
+func sameProfessionParryEvent(a, b Event) bool {
+	if (a.RideUpdates == nil) != (b.RideUpdates == nil) || !slices.Equal(a.RideUpdates, b.RideUpdates) {
+		return false
+	}
+	x, y := reflect.ValueOf(a), reflect.ValueOf(b)
+	for i := 0; i < x.NumField(); i++ {
+		if x.Type().Field(i).Name != "RideUpdates" && !x.Field(i).Equal(y.Field(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestProfessionParryEventComparison(t *testing.T) {
+	fallen := RideUpdate{Slot: 10, HP: 0, Fell: true}
+	standing := RideUpdate{Slot: 15, HP: 7}
+	wake, otherWake := 1, 1
+	for _, tc := range []struct {
+		name  string
+		a, b  Event
+		equal bool
+	}{
+		{"same legacy fields", Event{Damage: 2, ActorWakeStatus: &wake}, Event{Damage: 2, ActorWakeStatus: &wake}, true},
+		{"legacy scalar", Event{Damage: 2}, Event{Damage: 3}, false},
+		{"legacy pointer identity", Event{ActorWakeStatus: &wake}, Event{ActorWakeStatus: &otherWake}, false},
+		{"nil and empty", Event{}, Event{RideUpdates: []RideUpdate{}}, false},
+		{"empty and nil", Event{RideUpdates: []RideUpdate{}}, Event{}, false},
+		{"both empty", Event{RideUpdates: []RideUpdate{}}, Event{RideUpdates: []RideUpdate{}}, true},
+		{"same entries", Event{RideUpdates: []RideUpdate{fallen, standing}}, Event{RideUpdates: []RideUpdate{fallen, standing}}, true},
+		{"length", Event{RideUpdates: []RideUpdate{fallen}}, Event{RideUpdates: []RideUpdate{fallen, standing}}, false},
+		{"order", Event{RideUpdates: []RideUpdate{fallen, standing}}, Event{RideUpdates: []RideUpdate{standing, fallen}}, false},
+		{"slot", Event{RideUpdates: []RideUpdate{fallen}}, Event{RideUpdates: []RideUpdate{{Slot: 11, HP: 0, Fell: true}}}, false},
+		{"hp", Event{RideUpdates: []RideUpdate{fallen}}, Event{RideUpdates: []RideUpdate{{Slot: 10, HP: 1, Fell: true}}}, false},
+		{"fell at zero hp", Event{RideUpdates: []RideUpdate{fallen}}, Event{RideUpdates: []RideUpdate{{Slot: 10, HP: 0, Fell: false}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sameProfessionParryEvent(tc.a, tc.b); got != tc.equal {
+				t.Fatalf("sameProfessionParryEvent = %v, want %v", got, tc.equal)
+			}
+		})
+	}
+}
+
 func TestProfessionEquipmentParryUsesNativeCapAndDamage(t *testing.T) {
 	strike := func(seed uint64, parry int, configure func(*Fighter)) (Event, int) {
 		b := New(rnd(seed))
@@ -91,7 +138,7 @@ func TestProfessionEquipmentParryUsesNativeCapAndDamage(t *testing.T) {
 	for seed := uint64(1); seed <= 80; seed++ {
 		high, practice := strike(seed, 1000, nil)
 		cap, _ := strike(seed, 700, nil)
-		if high != cap {
+		if !sameProfessionParryEvent(high, cap) {
 			t.Fatalf("gear over the 700‰ cap changed the result: %+v versus %+v", high, cap)
 		}
 		if high.Result == Parried {
