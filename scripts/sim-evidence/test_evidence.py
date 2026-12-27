@@ -716,5 +716,72 @@ class Hostile(Base):
         self.assertEqual(before, {p: (p.stat().st_mtime_ns, p.is_file() and p.read_bytes()) for p in self.root.rglob('*')})
 
 
+class Empty(Base):
+    """PM 8109992317：各处摘要一致，但都是空内容的摘要。没有实物，不能报齐。"""
+
+    def blank(self, log=False, program=False):
+        void = sample.sha(b'')
+        if log:
+            (self.kept / 'task.log').write_bytes(b'')
+            self.edit('receipt.json', lambda x: x.update(log_sha256=void))
+            self.edit('expect.json', lambda x: x.update(task_log_sha256=void))
+            self.edit('runtime.json', lambda x: x.update(task_log_sha256=void), reseal=True)
+        if program:
+            for name in ('receipt.json', 'summary.json', 'expect.json'):
+                self.edit(name, lambda x: x.update(program_sha256=void))
+
+    CASES = (({'log': True}, ['task_log_empty']), ({'program': True}, ['program_empty']),
+             ({'log': True, 'program': True}, ['program_empty', 'task_log_empty']))
+
+    def test_matching_empty_digests_are_pending(self):
+        for names in (('origins',), DUO):
+            for kw, pending in self.CASES:
+                with self.subTest(names=names, **kw):
+                    self.setUp()
+                    self.make(names)
+                    self.blank(**kw)
+                    got = self.check(3, 'pending', pending=pending)
+                    self.assertEqual(got['recompute']['status'], 'passed')  # 线日志照样重算，只是不算齐
+                    self.assertEqual((got['bindings']['task_log'], got['bindings']['program']),
+                                     ('empty' if 'log' in kw else 'recomputed', 'empty' if 'program' in kw else 'recorded_only'))
+
+    def test_a_real_failure_is_kept(self):
+        for kw, pending in self.CASES:
+            with self.subTest(**kw):
+                self.setUp()
+                self.make(logs={'origins': failing('origins', 2)}, codes={'origins': 1})
+                self.blank(**kw)
+                self.assertEqual(self.check(1, 'failed', pending=pending)['recompute']['status'], 'failed')
+
+    def test_contradictions_stay_invalid(self):
+        self.make()
+        (self.kept / 'task.log').write_bytes(b'')  # 只清空文件，登记没改
+        self.check(2, 'invalid', ['task_log_mismatch'])
+        for name, reason in (('receipt.json', 'receipt_program_mismatch'), ('summary.json', 'program_mismatch')):
+            with self.subTest(name=name):  # 只有一处写成空摘要
+                self.setUp()
+                self.make()
+                self.edit(name, lambda x: x.update(program_sha256=sample.sha(b'')))
+                self.check(2, 'invalid', [reason])
+        for name, reason in (('receipt.json', 'receipt_program_mismatch'), ('summary.json', 'program_mismatch')):
+            with self.subTest(name=name, others='empty'):  # 登记是空摘要，有一处不是
+                self.setUp()
+                self.make()
+                self.blank(program=True)
+                self.edit(name, lambda x: x.update(program_sha256=sample.sha(b'program')))
+                got = self.check(2, 'invalid', [reason], ['program_empty'])
+                self.assertEqual(got['bindings']['program'], 'mismatch' if name == 'summary.json' else 'empty')
+
+    def test_a_missing_log_stays_missing(self):
+        self.make()
+        (self.kept / 'task.log').unlink()
+        self.check(3, 'pending', pending=['task_log_missing'])
+        self.setUp()
+        self.make()
+        self.blank(log=True)
+        (self.kept / 'task.log').unlink()
+        self.check(3, 'pending', pending=['task_log_missing'])
+
+
 if __name__ == '__main__':
     unittest.main()
