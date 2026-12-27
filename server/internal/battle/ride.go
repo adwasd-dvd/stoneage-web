@@ -39,6 +39,20 @@ func (m *Mount) ShareHP(pet *Fighter) {
 	pet.HP, m.synced = m.HP, m.HP
 }
 
+// effectiveHP reads the value Sync would settle without changing either
+// role or the loss still owed to the battle-pet display.
+func (m *Mount) effectiveHP() int {
+	pet := m.Fighter
+	if pet == nil {
+		return m.HP
+	}
+	hp := m.HP + pet.HP - m.synced
+	if m.synced <= 0 && pet.HP <= 0 {
+		hp = 0
+	}
+	return max(0, min(hp, m.MaxHP))
+}
+
 // Sync applies what either role lost or regained since the last call to the
 // one shared HP. A pet that is down stays down until it is revived as a
 // fighter: healing meant for the mount does not stand it up again.
@@ -47,13 +61,40 @@ func (m *Mount) Sync() {
 	if pet == nil {
 		return
 	}
-	hp := m.HP + pet.HP - m.synced
-	if m.synced <= 0 && pet.HP <= 0 {
-		hp = 0
-	}
-	hp = max(0, min(hp, m.MaxHP))
+	hp := m.effectiveHP()
 	m.unseen += max(0, pet.HP-hp)
 	m.HP, pet.HP, m.synced = hp, hp, hp
+}
+
+// RideUpdate describes the resulting state of one rider, not the pet slot.
+type RideUpdate struct {
+	Slot, HP int
+	Fell     bool
+}
+
+type rideReading struct {
+	hp            int
+	fell, present bool
+}
+
+func (b *Battle) readRideStates() (states [Slots]rideReading) {
+	for slot, f := range b.F {
+		if f != nil && f.Ride != nil {
+			m := f.Ride
+			states[slot] = rideReading{hp: m.effectiveHP(), fell: m.Fell, present: true}
+		}
+	}
+	return states
+}
+
+func (b *Battle) changedRides(before [Slots]rideReading) []RideUpdate {
+	var updates []RideUpdate
+	for slot, after := range b.readRideStates() {
+		if after.present && before[slot].present && after != before[slot] {
+			updates = append(updates, RideUpdate{Slot: slot, HP: after.hp, Fell: after.fell})
+		}
+	}
+	return updates
 }
 
 // riding：还骑着（骑宠 HP 大于 0）。

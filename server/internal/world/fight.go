@@ -427,6 +427,7 @@ func (w *World) fighterInfo(room *battleRoom, f *battle.Fighter) proto.BattleFig
 	if r := f.Ride; r != nil {
 		// 落马后换回拿武器的形象（BATTLE_changeRideImage）
 		bf.RideName, bf.RideLevel, bf.RideHp, bf.RideMaxHp = r.Name, r.Level, r.HP, r.MaxHP
+		bf.RideState = &proto.BattleRideState{Slot: f.Slot, HP: r.HP, Fell: r.Fell}
 		if o := room.member(f.Slot); o != nil {
 			bf.FallSprite = w.weaponSprite(o)
 		}
@@ -887,11 +888,18 @@ func battleTurnEvents(ev []battle.Event) []proto.BattleEvent {
 			recoil = &proto.NeedleRecoil{Damage: back.Damage, PetDamage: back.PetDamage, RideHp: back.RideHP,
 				Status: back.Status, Fall: back.Fall, Dead: back.Dead, Fly: back.Fly}
 		}
+		var rideUpdates []proto.BattleRideState
+		if len(x.RideUpdates) > 0 {
+			rideUpdates = make([]proto.BattleRideState, len(x.RideUpdates))
+			for i, update := range x.RideUpdates {
+				rideUpdates[i] = proto.BattleRideState{Slot: update.Slot, HP: update.HP, Fell: update.Fell}
+			}
+		}
 		messages = append(messages, proto.BattleEvent{Actor: x.Actor, Kind: string(x.Kind), Target: x.Target,
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
 			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, Joint: x.Joint, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil, Equipment: equipment})
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil, Equipment: equipment, RideUpdates: rideUpdates})
 		if x.ActorWakeStatus != nil && x.ActorHP > 0 {
 			wakeAfterGroup = append(wakeAfterGroup, proto.BattleEvent{Actor: x.Actor, Kind: string(battle.Cure),
 				Target: -1, Guardian: -1, HP: x.ActorHP, Status: *x.ActorWakeStatus})

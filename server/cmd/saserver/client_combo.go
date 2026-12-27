@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"slices"
 )
 
 //go:embed client_compat/joint.js
@@ -15,11 +16,13 @@ var clientJointJS []byte
 //go:embed client_compat/joint_steps_old.js
 var clientJointStepsOld []byte
 
-// patchJointRecoil teaches that build the recoil of an earlier strike (#344).
-// Only the exact whole method, present once, is replaced; its two edits are
-// the ones in client/src/battle.ts. Any other client gets nil.
+// patchJointRecoil teaches that build the recoil of an earlier strike (#344)
+// and, like a build from between the two fixes, the mount HP of an attacker
+// caught by a trap (#2727). Only an exact whole method of either version, the
+// one jointSteps in the client, is replaced; the edits are the ones in
+// client/src/battle.ts. Any other client gets nil.
 func patchJointRecoil(battle []byte) []byte {
-	steps := replaceClientScript(clientJointStepsOld,
+	recoil := replaceClientScript(clientJointStepsOld,
 		`{ ...e, actorHp: a.hp }`, `{ ...e, actorHp: a.hp, recoil: undefined }`,
 		`      t.shakeUntil = now + (crit ? 32 : 8) * FRAME;
 `, `      t.shakeUntil = now + (crit ? 32 : 8) * FRAME;
@@ -31,11 +34,39 @@ func patchJointRecoil(battle []byte) []byte {
           guardian: -1, guarded: false, mpDamage: 0, effect: 0, recoil: undefined }, a, t, now, se);
       }
 `)
+	steps := replaceClientScript(recoil,
+		`      if (redirected) { this.applyHit({ ...e, hp: t.hp, status: t.status, rideHp: t.rideHp }, t, a, now, se); return; }
+`,
+		`      // 陷阱的 rideHp 是踩中的人自己的骑宠；其余几种不带骑宠体力，目标的留到最后一下
+      if (redirected) { this.applyHit({ ...e, hp: t.hp, status: t.status, rideHp: e.result === "trap" ? e.rideHp : t.rideHp }, t, a, now, se); return; }
+`)
 	if steps == nil {
 		return nil
 	}
-	return replaceClientScript(battle, string(clientJointStepsOld), string(steps))
+	old := clientJointStepsOld
+	if bytes.Contains(battle, recoil) {
+		old = recoil
+	}
+	// With two methods in the client there is no telling which one plays, and a
+	// declaration can be written in any number of ways. So the name may appear
+	// only in the method replaced and in its one known call.
+	before, after, found := bytes.Cut(battle, old)
+	if !found {
+		return nil
+	}
+	rest := bytes.Replace(slices.Concat(before, []byte("\n"), after), []byte(clientJointCall), nil, 1)
+	if bytes.Contains(rest, []byte("jointSteps")) {
+		return nil
+	}
+	return slices.Concat(before, steps, after)
 }
+
+// clientJointCall is the only use of jointSteps in every build that has it.
+const clientJointCall = "        this.queue.push(...this.jointSteps(ev.slice(i, j + 1)));\n"
+
+// clientComboLoop is how the v0.2.3 client groups strikes: by one fighter only.
+const clientComboLoop = `      let j = i;
+      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;`
 
 // patchJointCombo teaches the shipped battle screen to play a multi-fighter
 // combo (BATTLE_Combo's single "BY" block) like the original client's
@@ -45,12 +76,23 @@ func patchJointRecoil(battle []byte) []byte {
 // scheduling is client/src/joint.ts (client_compat/joint.js is its
 // type-stripped copy, checked by TestClientJointScriptMatchesSource) and
 // jointSteps mirrors client/src/battle.ts. Battle events of one combo share
-// their "joint" number. A client that already has jointSteps only gets
-// patchJointRecoil; one that matches neither keeps its own playback.
+// their "joint" number. The v0.2.3 client knows nothing of joints; one that
+// does only gets patchJointRecoil, never a second playback. One that matches
+// neither, or mixes the two, keeps its own.
 func patchJointCombo(battle []byte) []byte {
+	// The checks below look for names as plain text. Only a backslash can spell
+	// a fixed name in another way, and no known client has one in this file.
+	if bytes.IndexByte(battle, '\\') >= 0 {
+		return nil
+	}
+	if bytes.Contains(battle, []byte("joint")) {
+		if bytes.Contains(battle, []byte(clientComboLoop)) {
+			return nil // the native grouping beside a joint playback: a mix
+		}
+		return patchJointRecoil(battle)
+	}
 	patched := replaceClientScript(battle,
-		`      let j = i;
-      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;`,
+		clientComboLoop,
 		`      let j = i;
       if (ev[i].joint > 0 && ev[i].kind === "attack") {
         // 合击（BATTLE_Combo 的 BY 段）：原版 ATT_SYNCHRONOUS 的演出
@@ -130,7 +172,8 @@ func patchJointCombo(battle []byte) []byte {
         else { t.hp = last.hp; t.status = last.status; }
         return;
       }
-      if (redirected) { this.applyHit({ ...e, hp: t.hp, status: t.status, rideHp: t.rideHp }, t, a, now, se); return; }
+      // 陷阱的 rideHp 是踩中的人自己的骑宠；其余几种不带骑宠体力，目标的留到最后一下
+      if (redirected) { this.applyHit({ ...e, hp: t.hp, status: t.status, rideHp: e.result === "trap" ? e.rideHp : t.rideHp }, t, a, now, se); return; }
       // 非最后一下：只有数字、火花与 HIT_STOP，不扣血、不击退
       const crit = e.result === "critical";
       sfx(se, t.x);
@@ -151,7 +194,7 @@ func patchJointCombo(battle []byte) []byte {
 
   /** 攻击（含连击、反击、守护）：`)
 	if patched == nil {
-		return patchJointRecoil(battle) // a client with its own jointSteps
+		return nil
 	}
 	joint := bytes.ReplaceAll(clientJointJS, []byte("export function"), []byte("function"))
 	joint = bytes.ReplaceAll(joint, []byte("export const"), []byte("const"))

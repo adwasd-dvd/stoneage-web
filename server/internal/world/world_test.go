@@ -195,36 +195,35 @@ func TestStepRateLimit(t *testing.T) {
 }
 
 func TestNpcTalk(t *testing.T) {
-	w, db, g := setup(t)
-	// 找一个村民（TownPeople），把角色放在它旁边的可走格
+	// 本项必须覆盖真实数据；其余 world 测试仍可沿用 setup 的缺数据跳过。
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatal("TestNpcTalk 需要可读的 STONEAGE_TEST_DATA 或仓库 gamedata")
+	}
+	w, db, _ := setup(t)
 	var target *entity
+	var sx, sy int
 	w.Do(func() {
+		var candidates []*entity
 		for _, es := range w.floors {
 			for _, e := range es {
-				if e.npc != nil && e.npc.Function == "TownPeople" && strings.Contains(e.npc.Text, ",") {
-					target = e
-					return
-				}
+				candidates = append(candidates, e)
 			}
 		}
+		target, sx, sy = npcTalkSample(w, candidates)
 	})
 	if target == nil {
-		t.Fatal("没有找到村民 NPC")
-	}
-	f := g.Floors[target.floor]
-	sx, sy := -1, -1
-	for d := 0; d < 8 && sx < 0; d++ {
-		if x, y := target.x+MOVE[d][0], target.y+MOVE[d][1]; g.Tiles.Walkable(f, x, y) {
-			sx, sy = x, y
-		}
-	}
-	if sx < 0 {
-		t.Skip("村民旁边没有可走格")
+		t.Fatal("没有找到可从邻格登录、且所有分句非空的多句村民 NPC")
 	}
 	c := newChar(t, db, "talker", target.floor, sx, sy)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
-	cl.take()
+	if ef, ok := find[*proto.EnterFloor](cl.take()); !ok || ef.Floor != target.floor || ef.X != sx || ef.Y != sy {
+		t.Fatalf("应从村民 %d 的指定邻格入场（%d,%d,%d），实际：%+v", target.id, target.floor, sx, sy, ef)
+	}
 	w.Talk(int(c.ID), target.id)
 	msgs := cl.take()
 	nt, ok := find[*proto.NpcTalk](msgs)
@@ -235,6 +234,81 @@ func TestNpcTalk(t *testing.T) {
 		t.Log("角色本来就面朝 NPC")
 	}
 	t.Logf("%s：%s", nt.Name, nt.Text)
+}
+
+// npcTalkSample 只选择夹具，不改变 World 的随机取词。World.New 按排序后的楼层和
+// 稳定的加载顺序编号；在合格对象中取最小 ID，站位按 MOVE 的固定顺序选。
+func npcTalkSample(w *World, candidates []*entity) (target *entity, sx, sy int) {
+	for _, e := range candidates {
+		if e.npc == nil || e.npc.Function != "TownPeople" || e.hidden() || (target != nil && e.id >= target.id) {
+			continue
+		}
+		lines := strings.Split(e.npc.Text, ",")
+		if len(lines) < 2 {
+			continue
+		}
+		valid := true
+		for _, line := range lines {
+			if strings.TrimSpace(line) == "" {
+				valid = false
+				break
+			}
+		}
+		f := w.game.Floors[e.floor]
+		if !valid || f == nil || e.floor == ticketFloor {
+			continue
+		}
+		if _, moved := w.warLoginExit(e.floor); moved {
+			continue
+		}
+		for _, d := range MOVE {
+			x, y := e.x+d[0], e.y+d[1]
+			if w.game.Tiles.Walkable(f, x, y) {
+				target, sx, sy = e, x, y
+				break
+			}
+		}
+	}
+	return target, sx, sy
+}
+
+func TestNpcTalkSampleSelection(t *testing.T) {
+	const floor = 100
+	w := &World{game: &data.Game{
+		Floors: map[int]*data.Floor{floor: {ID: floor, W: 3, H: 3,
+			Tiles: []uint16{1, 1, 1, 1, 1, 1, 0, 1, 1}, Objs: make([]uint16, 9)}},
+		Tiles: data.TileSet{0: {Walkable: 1}, 1: {Walkable: 1}},
+	}}
+	villager := func(id, x, y int, text string) *entity {
+		return &entity{id: id, floor: floor, x: x, y: y, npc: &data.NPC{Function: "TownPeople", Text: text}}
+	}
+	outOfBounds := villager(1, 9, 67, "甲,乙")
+	trailingBlank := villager(2, 1, 1, "甲,乙,")
+	spaceOnly := villager(3, 1, 1, "甲, \t,乙")
+	oneLine := villager(4, 1, 1, "甲")
+	first := villager(5, 1, 1, " 甲 ,乙")
+	later := villager(6, 1, 1, "丙,丁")
+	for _, tc := range []struct {
+		name string
+		in   []*entity
+		want *entity
+	}{
+		{"bad_first", []*entity{outOfBounds, trailingBlank, spaceOnly, oneLine, later, first}, first},
+		{"reverse", []*entity{first, later, oneLine, spaceOnly, trailingBlank, outOfBounds}, first},
+		{"trailing_empty", []*entity{trailingBlank, later}, later},
+		{"inner_whitespace", []*entity{spaceOnly, later}, later},
+		{"all_invalid", []*entity{oneLine, outOfBounds, trailingBlank, spaceOnly}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, x, y := npcTalkSample(w, tc.in)
+			if got != tc.want {
+				t.Fatalf("村民候选不匹配：实际 %+v，预期 %+v", got, tc.want)
+			}
+			if got != nil && (x != 0 || y != 1) {
+				t.Fatalf("应跳过不可走的 (0,2)，选 MOVE 首个可走邻格 (0,1)，实际 (%d,%d)", x, y)
+			}
+		})
+	}
 }
 
 func TestSignBoard(t *testing.T) {

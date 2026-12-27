@@ -42,7 +42,7 @@ type residentBagRecovery struct {
 	merged       bool   // native bag write; independent of whether the script resumed
 	result       string // original-step outcome, never proof of a bag write
 
-	ticketStackAmbiguous bool // sticky for this binding; does not assert which unit was consumed
+	ticketWitnessLost bool // sticky for this binding; does not alter the observation
 }
 
 // Only the isolated World fixture opts in. Arm one exact read-only line on
@@ -93,16 +93,26 @@ func residentBagHasOriginalTicket(inv *inventory, ticket *Item) bool {
 }
 
 // Observe only a successful native merge involving the exact bound object.
-// Removing a unit later cannot recover provenance, even if the old value,
-// slot and position all match again. No item or payment observation is edited.
 func (e *entity) noteResidentBagPileMerge(src, dst *Item) {
+	e.invalidateResidentBagTicket(src, dst)
+}
+
+// A committed drop of the whole object or a committed pile merge breaks the
+// bound ticket's provenance. Matching the old value later cannot restore it.
+// The binding can already be live before the script parks.
+func (e *entity) invalidateResidentBagTicket(items ...*Item) {
 	if e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.resident.script == nil {
 		return
 	}
 	g := e.aiActor.resident.script.bagRecovery
-	if g != nil && g.actor == e && !g.used && g.ticketAtArm.ID > 0 &&
-		(g.original.ticket == src || g.original.ticket == dst) {
-		g.ticketStackAmbiguous = true
+	if g == nil || g.actor != e || g.used || g.ticketAtArm.ID <= 0 {
+		return
+	}
+	for _, it := range items {
+		if it == g.original.ticket {
+			g.ticketWitnessLost = true
+			return
+		}
 	}
 }
 
@@ -114,7 +124,7 @@ func (g *residentBagRecovery) paymentKnown(inv *inventory) bool {
 	if !g.original.paid {
 		return ticket == nil // explicit free evidence, not inferred from a missing ticket
 	}
-	return !g.ticketStackAmbiguous && g.ticketAtArm.ID > 0 && residentBagHasOriginalTicket(inv, ticket) && *ticket == g.ticketAtArm
+	return !g.ticketWitnessLost && g.ticketAtArm.ID > 0 && residentBagHasOriginalTicket(inv, ticket) && *ticket == g.ticketAtArm
 }
 
 func residentBagSelection(r residentIntent) [3]string {
