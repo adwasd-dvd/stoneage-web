@@ -2,6 +2,7 @@ package battle
 
 import (
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"sa/server/internal/data"
@@ -183,8 +184,28 @@ func TestComboFinalTrapSettlesRealPriorDamage2750(t *testing.T) {
 				t.Errorf("trap must settle exactly once on the attacker: event=%+v attacker=%d/%d fall=%v trapTurns=%d",
 					end, last.HP, last.rideHP(), last.Ride.Fell, d.professionTrapTurns)
 			}
-			// Existing trap-side fields describe the trapped attacker. A second
-			// target outcome is proved by target state above, not by this pair.
+			if len(first.RideUpdates) != 0 {
+				t.Errorf("deferred first blow must not report uncommitted damage: %+v", first.RideUpdates)
+			}
+			wantUpdates := []RideUpdate{{Slot: last.Slot, HP: tc.wantActorRide, Fell: tc.wantActorFall}}
+			if tc.targetRide >= 0 {
+				wantUpdates = append(wantUpdates, RideUpdate{Slot: d.Slot, HP: tc.wantTargetRide, Fell: tc.wantTargetFall})
+			}
+			if !slices.Equal(end.RideUpdates, wantUpdates) {
+				t.Errorf("final trap ride updates by slot: got=%+v want=%+v", end.RideUpdates, wantUpdates)
+			}
+			if tc.wantTargetFall {
+				// D: preserve the actual fighter states, legacy event fields and
+				// attacker update. Removing only the target update must fail.
+				missingTarget := end
+				missingTarget.RideUpdates = slices.DeleteFunc(slices.Clone(end.RideUpdates), func(update RideUpdate) bool {
+					return update.Slot == d.Slot
+				})
+				if slices.Equal(missingTarget.RideUpdates, wantUpdates) {
+					t.Fatal("D: final trap accepted after removing only the target's zero/fell update")
+				}
+			}
+			// The legacy fields must still describe only the trapped attacker.
 			if end.RideHP != tc.wantActorRide || end.Fall != tc.wantActorFall {
 				t.Errorf("trap event must retain attacker's ride/fall, got=%d/%v want=%d/%v: %+v",
 					end.RideHP, end.Fall, tc.wantActorRide, tc.wantActorFall, end)
