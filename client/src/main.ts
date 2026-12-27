@@ -249,6 +249,8 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[], swap?: () => void) {
   bits.forEach((bit, k) => {
     if (ui.text(x + bw * (k + extra + 1) - 27, y + by, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) reply(1 << bit);
   });
+  // 告示牌只看不答（服务端专用编号 -2），Enter 也能关；别的窗口按 Enter 可能付费或推进对话，不管
+  if (win.kind === "message" && win.seq === -2 && win.buttons === 1 && keyPressed.has("Enter") && modal) reply(1);
   if (keyPressed.has("Escape") && modal) { if (win.kind === "select") reply(2); else modal = null; }
 }
 

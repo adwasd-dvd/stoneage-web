@@ -346,6 +346,9 @@ const ITEM_FLAG`,
 	if patched := patchMessageBox(main); patched != nil {
 		main = patched
 	}
+	if patched := patchSignBoardEnter(main); patched != nil {
+		main = patched
+	}
 	if patched := patchManorTable(main); patched != nil {
 		main = patched
 	}

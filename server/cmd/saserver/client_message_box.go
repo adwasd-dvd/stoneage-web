@@ -9,17 +9,34 @@ func patchMessageBox(main []byte) []byte {
 		`h = Math.max(2, Math.ceil((modal.lines.length * 30 + 60) / 48))`)
 }
 
+// patchSignBoardEnter lets Enter close a sign, as client/src/main.ts does and
+// as it did while signs used the common message box. Only the server's sign
+// sequence qualifies: other OK windows may charge or advance a script (#2763).
+func patchSignBoardEnter(main []byte) []byte {
+	const escape = "  if (keyPressed.has(\"Escape\") && modal) { if (win.kind === \"select\") reply(2); else modal = null; }\n"
+	return replaceClientScript(main, "  });\n"+escape, "  });\n"+
+		"  if (win.kind === \"message\" && win.seq === -2 && win.buttons === 1 && keyPressed.has(\"Enter\") && modal) reply(1);\n"+escape)
+}
+
 // patchFamilyRule keeps a family's motto inside the left column: older builds
 // write it on one line across the divider.
 func patchFamilyRule(family []byte) []byte {
 	return replaceClientScript(family, "    if (!this.input) ui.text(x + 82, y + 162, d.rule, FONT.WHITE);\n", `    if (!this.input) { // 主旨写在左栏的三条格线上，字多时排密一点
-      const rows = [""];
-      for (const ch of d.rule) {
-        const k = rows.length - 1, last = rows[k];
-        if (measure(last + ch) <= 338) rows[k] += ch;
-        else if ("，。、；：！？）」』”".includes(ch)) { rows[k] = last.slice(0, -1); rows.push(last.slice(-1) + ch); } // 标点不放行首
-        else rows.push(ch);
-      }
+      const wrap = (stops) => {
+        const rows = [""];
+        for (const ch of d.rule) {
+          const k = rows.length - 1, last = [...rows[k]];
+          if (measure(rows[k] + ch) <= 338) { rows[k] += ch; continue; }
+          let cut = last.length;
+          if (stops.includes(ch)) do cut--; while (cut > 0 && stops.includes(last[cut])); // 标点不放行首，连着的一起带下去
+          const tail = last.slice(cut).join("") + ch;
+          if (cut > 0 && measure(tail) <= 338) { rows[k] = last.slice(0, cut).join(""); rows.push(tail); }
+          else rows.push(ch);
+        }
+        return rows;
+      };
+      let rows = wrap("，。、；：！？）」』”");
+      if (rows.length > 6) rows = wrap(""); // 标点太多排不下时，先保住全文
       rows.slice(0, 6).forEach((row, i) => ui.text(x + 14, y + (rows.length > 3 ? 158 + i * 15 : 162 + i * 30), row, FONT.WHITE));
     }
 `,
