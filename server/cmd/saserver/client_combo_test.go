@@ -168,6 +168,12 @@ func TestClientJointTrapMount(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_joint_trap.mjs")
 }
 
+// A combo must find the pets called out in a turn that has not played yet, and
+// a trap's mount HP is never the target's (#2751).
+func TestClientJointSummonedPets(t *testing.T) {
+	runServedBattleScript(t, "client_compat/battle_joint_summon.mjs")
+}
+
 // The 7640 client has its own jointSteps from before #344. Put that method
 // back into the H5 build: served, it must play like the current one.
 func TestClientOldJointNeedleRecoil(t *testing.T) {
