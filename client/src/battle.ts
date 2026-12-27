@@ -235,6 +235,8 @@ export interface BattleHost {
 export class BattleScreen {
   private host: BattleHost;
   private fighters = new Map<number, Fighter>();
+  // 已收到、还排着队没登场的宠物（petout）：下一回合可能先到，合击要认得他，不能当成缺席或同格原来那只
+  private coming = new Map<number, Fighter>();
   private me: number;
   private watch = false;         // 观战（BattleStart.watch）：没有指令面板，只看；"离开观战"送 BattleCommand leave
   private turnMs: number;
@@ -607,9 +609,10 @@ export class BattleScreen {
         const f: BattleFighter = { slot: e.target, name: e.name, sprite: e.sprite, level: e.level, hp: e.hp, maxHp: e.maxHp, mp: 0, maxMp: 0,
           rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };
         const n = new Fighter(f);
+        this.coming.set(f.slot, n);
         const off = f.slot < 10 ? 400 : -400;
         steps.push(this.waitStep(400, (now) => { this.popup(a, now, { icon: CG.ICON_GO }); }));
-        steps.push(this.waitStep(1, () => { n.x = n.homeX + off; n.y = n.homeY + off; this.fighters.set(f.slot, n); }));
+        steps.push(this.waitStep(1, () => { n.x = n.homeX + off; n.y = n.homeY + off; this.fighters.set(f.slot, n); if (this.coming.get(f.slot) === n) this.coming.delete(f.slot); }));
 
         steps.push(this.moveStep(n, () => [n.homeX, n.homeY], 700, true));
         steps.push(this.waitStep(1, () => { n.dir = n.homeDir(); }));
@@ -846,11 +849,11 @@ export class BattleScreen {
    * 非最后一下只定住目标，最后一下带合计伤害，才有击退、倒下或击飞。
    */
   private jointSteps(group: BattleEvent[]): Step[] {
-    const t = this.fighters.get(group[0].target);
+    const t = this.coming.get(group[0].target) ?? this.fighters.get(group[0].target);
     if (!t) return [];
     const last = group[group.length - 1];
     const members = group.flatMap((e) => {
-      const a = this.fighters.get(e.actor);
+      const a = this.coming.get(e.actor) ?? this.fighters.get(e.actor);
       return a && !a.gone ? [{ e, a }] : [];
     });
     const { sum, petSum, final } = jointTotals(group, members.map(() => true));
@@ -862,7 +865,9 @@ export class BattleScreen {
     if (members.length === 0) {
       // 参加者都不在画面上：仍要显示合计伤害并结算目标
       steps.push(this.waitStep(1, (now) => {
-        t.hp = last.hp; t.status = last.status; t.rideHp = last.rideHp;
+        t.hp = last.hp; t.status = last.status;
+        // 前面都没打中、最后一下被反射或踩中陷阱：骑宠体力是出手的人的，目标的没有变
+        if (sum > 0 || last.result !== "reflect" && last.result !== "trap") t.rideHp = last.rideHp;
         if (sum > 0) { this.popup(t, now, { text: String(sum), color: FONT.RED }); t.play(ANIM.DAMAGE, now); }
         if (last.fly || last.dead) { t.dead = true; t.status = 0; this.die(t, now); }
       }));

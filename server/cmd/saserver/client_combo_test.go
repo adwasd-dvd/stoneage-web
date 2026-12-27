@@ -140,6 +140,12 @@ func TestClientJointScriptMatchesSource(t *testing.T) {
 	if patched == nil {
 		t.Fatal("the patch no longer applies to its own anchors")
 	}
+	// The #2751 change also needs the summons themselves; stand in for them.
+	summons := jointSummonEdits[0] + "        const n = new Fighter(f);\nthis.fighters.set(f.slot, n); }));\n"
+	patched = patchJointSummon(append([]byte(summons), patched...))
+	if patched == nil {
+		t.Fatal("the summon patch no longer applies to the joint playback")
+	}
 	if a, b := section(strip("battle.ts")), section(string(patched)); a != b {
 		t.Fatalf("patched jointSteps differs from client/src/battle.ts:\nsource:  %s\npatched: %s", a, b)
 	}
@@ -174,6 +180,31 @@ func TestClientJointSummonedPets(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_joint_summon.mjs")
 }
 
+// The summon patch changes a client once, and only one it knows whole.
+func TestJointSummonPatchGuards(t *testing.T) {
+	summons := jointSummonEdits[0] + "        const n = new Fighter(f);\nthis.fighters.set(f.slot, n); }));\n"
+	for name, steps := range map[string]string{"7640 build": string(clientJointStepsOld), "before #2727": jointStepsBeforeTrap(t), "before #2751": string(patchJointRecoil(clientJointStepsOld))} {
+		client := summons + steps + "}\n"
+		once := patchJointSummon([]byte(client))
+		if once == nil {
+			t.Errorf("%s: the patch must apply", name)
+			continue
+		}
+		for damaged, src := range map[string]string{
+			"second pass":      string(once),
+			"method twice":     client + steps,
+			"no summons":       steps,
+			"summons twice":    summons + client,
+			"another lookup":   strings.Replace(client, "this.fighters.get(e.actor)", "this.find(e.actor)", 1),
+			"another handover": strings.Replace(client, "this.fighters.set(f.slot, n);", "this.add(f.slot, n);", 1),
+		} {
+			if patchJointSummon([]byte(src)) != nil {
+				t.Errorf("%s, %s: the client must be left alone", name, damaged)
+			}
+		}
+	}
+}
+
 // The 7640 client has its own jointSteps from before #344. Put that method
 // back into the H5 build: served, it must play like the current one.
 func TestClientOldJointNeedleRecoil(t *testing.T) {
@@ -191,11 +222,16 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old := replaceClientScript(current, string(steps), string(clientJointStepsOld))
+		// That build is from before #2751 too.
+		var undo []string
+		for i := 0; i < len(jointSummonEdits); i += 2 {
+			undo = append(undo, jointSummonEdits[i+1], jointSummonEdits[i])
+		}
+		old := replaceClientScript(replaceClientScript(current, undo...), string(steps), string(clientJointStepsOld))
 		if old == nil {
 			t.Fatal("the patched method is not the one built from client/src/battle.ts")
 		}
-		if got := patchJointCombo(old); string(got) != string(current) {
+		if got := patchJointSummon(patchJointCombo(old)); string(got) != string(current) {
 			t.Fatal("the old build must become the current one, byte for byte")
 		}
 		if err := os.WriteFile(path, old, 0600); err != nil {
@@ -204,6 +240,7 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_needle.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_trap.mjs")
+		runJointComboHarness(t, node, dir, "client_compat/battle_joint_summon.mjs")
 	})
 }
 

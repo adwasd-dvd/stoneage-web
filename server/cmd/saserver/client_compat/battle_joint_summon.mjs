@@ -71,12 +71,13 @@ function quiet(s) {
 // When the combo's turn arrives: how many of the two pets are on screen.
 const ARRIVES = {
   "no pet out yet": () => false,
-  "one pet out": (s) => s.at(5)?.f.name === "new5" && s.at(6)?.f.name !== "new6",
+  "one pet out": (s) => (s.at(5)?.f.name === "new5") !== (s.at(6)?.f.name === "new6"),
   "both pets out": (s) => s.at(5)?.f.name === "new5" && s.at(6)?.f.name === "new6",
   "the turn is over": (s) => s.screen.queue.length === 0,
 };
 const LINEUPS = {
   "empty places": { fighters: people, events: summons },
+  "empty places, the striker of the trap first": { fighters: people, events: [...summons].reverse() },
   "pets swapped": { fighters: [fighter(0), fighter(1), { ...fighter(5), hp: 77 }, { ...fighter(6), hp: 66 }, RIDER], old: { 5: 77, 6: 66 },
     events: [petin(0, 5), ...summons.slice(0, 1), petin(1, 6), ...summons.slice(1)] },
 };
@@ -136,11 +137,13 @@ for (const swapped of [false, true]) scene(`the target is a pet ${swapped ? "jus
   quiet(s);
 });
 
-// Two swaps behind: the pet called out last strikes.
-scene("called out, recalled and replaced", () => {
+// Two swaps behind: the pet called out last strikes, also when the turn comes
+// with the first ones already on screen.
+for (const first of [false, true]) scene(`called out, recalled and replaced, ${first ? "the first pets out" : "no pet out yet"}`, () => {
   const s = start(people);
   s.screen.onTurn({ turn: 1, events: [petout(0, 5, 900), petout(1, 6, 900)] });
   s.screen.onTurn({ turn: 2, events: [petin(0, 5), petout(0, 5), petin(1, 6), petout(1, 6)] });
+  if (first) s.until(() => s.at(5)?.hp === 900 && s.at(6)?.hp === 900, "the first pets");
   s.screen.onTurn({ turn: 3, events: [barrier({ lost: 0 }), trap({ lost: 0, mount: 0 })] });
   s.settle();
   assert.deepEqual([10, 5, 6].map((slot) => view(s.at(slot))), [mounted(3000), pet(1000), pet(600)], "after the turn");
@@ -156,6 +159,21 @@ scene("a rescuer arrives before the combo plays", () => {
   s.screen.join({ fighters: [{ ...fighter(1), name: "rescuer" }] });
   s.settle();
   assert.deepEqual([s.at(1).f.name, view(s.at(1)), old.dead], ["rescuer", pet(100), true], "the rescuer and the one before");
+});
+
+// Once a summoned pet is on screen, whoever takes its place later is hit there.
+scene("a rescuer's pet takes the place of a summoned one", () => {
+  const s = start([...people, fighter(11)]);
+  s.screen.onTurn({ turn: 1, events: [petout(0, 5)] });
+  s.settle();
+  const old = s.at(5);
+  s.screen.join({ fighters: [{ ...fighter(0), name: "rescuer" }, { ...fighter(5), name: "rescuer's pet" }] });
+  s.settle();
+  const hit = { ...strike, target: 5, result: "normal", damage: 20 };
+  s.screen.onTurn({ turn: 2, events: [{ ...hit, actor: 10, actorHp: 3000, hp: 100 }, { ...hit, actor: 11, actorHp: 100, hp: 60 }] });
+  s.settle();
+  assert.deepEqual([s.at(5).f.name, view(s.at(5)), old.hp], ["rescuer's pet", pet(60), 1000], "the rescuer's pet and the one before");
+  assert.deepEqual(s.popups, ["5: 20", "5: 40"], "numbers shown");
 });
 
 // Nobody to show: the strikers never appeared. The target's numbers still
