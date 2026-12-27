@@ -115,7 +115,7 @@ class Judged(Base):
                         self.make((line,), {line: broken(kind, line)})
                         if lie:
                             self.edit('summary.json', lambda x: (x.update(status='passed'), x['lines'][0].update(status='passed', invalid=[])))
-                            self.edit('receipt.json', lambda x: x.update(status='passed', exit=0))
+                            self.edit('receipt.json', lambda x: (x.update(status='passed', exit=0), x['lines'][0].update(status='passed')))
                         got = self.run_tool()
                         self.assertEqual((got[0], got[1]['verdict'], got[1]['recompute']['status']), (2, 'invalid', 'invalid'), got)
                         self.assertIn(code, got[1]['recompute']['lines'][0]['reasons'])
@@ -213,6 +213,8 @@ class Bound(Base):
                 self.setUp()
                 self.make()
                 self.edit('summary.json', change)
+                if 'line_invalid' in reasons:  # 回执的线照实写无效，矛盾仍只在摘要和回执总状态上
+                    self.edit('receipt.json', lambda x: x['lines'][0].update(status='invalid', exit=1))
                 self.check(2, 'invalid', reasons)
         for code in (None, False, '0'):  # 退出码缺失或类型不对时不能当 0
             with self.subTest(exit=code):
@@ -227,6 +229,209 @@ class Bound(Base):
                 self.make()
                 self.edit('receipt.json', lambda x: x.update(change))
                 self.check(2, 'invalid', ['receipt_status_mismatch'])
+
+
+def failing(line, sub):
+    """一份完整的失败日志：子用例、父用例和包都失败。"""
+    spec, log = sample.simlines.LINES[line], events(line)
+    log[ends(log, f"{spec['test']}/{sub}", 'pass')]['Action'] = 'fail'
+    log[ends(log, spec['test'], 'pass')]['Action'] = log[-1]['Action'] = 'fail'
+    return sample.lines_of(log)
+
+
+class Receipt(Base):
+    """回执自己带的程序摘要、逐线数据和总状态（#2761 独审 6518297073）。登记、摘要、日志和声明都不动。"""
+
+    def row(self, n=0, **kw):
+        self.edit('receipt.json', lambda x: x['lines'][n].update(kw))
+
+    def refused(self, reasons, shown, pending=()):
+        got = self.check(2, 'invalid', reasons, pending)
+        self.assertEqual(got['bindings']['receipt'], 'mismatch')
+        self.assertEqual(got['recompute']['status'] is not None, shown)
+        self.assertEqual(got['recompute']['lines'] != [], shown)
+        return got
+
+    def test_digests_and_names(self):
+        # 身份或摘要不符：不给出判读。
+        task = 'log_sha256'
+        cases = [(lambda x: x.update(program_sha256='f' * 64), 'receipt_program_mismatch'), (lambda x: x.update(program_sha256=None), 'receipt_program_mismatch'),
+                 (lambda x: x['lines'][0].update(log_sha256=x[task]), 'receipt_line_log_mismatch'),
+                 (lambda x: x['lines'][0].update(log_sha256=None), 'receipt_line_log_mismatch'),
+                 (lambda x: x.update(log_sha256=x['lines'][0][task]), 'receipt_log_mismatch'),
+                 (lambda x: x['lines'][0].update(line='trio-open'), 'receipt_lines_mismatch'), (lambda x: x['lines'][0].pop('line'), 'receipt_lines_mismatch'),
+                 (lambda x: x['lines'].append(x['lines'][0]), 'receipt_lines_mismatch'), (lambda x: x['lines'].clear(), 'receipt_lines_mismatch'),
+                 (lambda x: x.update(lines={'origins': {}}), 'receipt_lines_mismatch'), (lambda x: x.update(lines=[SECRET]), 'receipt_lines_mismatch'),
+                 (lambda x: x['lines'][0].update(line=[SECRET]), 'receipt_lines_mismatch')]
+        for n, (change, reason) in enumerate(cases):
+            with self.subTest(n=n, reason=reason):
+                self.setUp()
+                self.make()
+                self.edit('receipt.json', change)
+                self.refused([reason], False)
+
+    def test_every_line_value_is_compared(self):
+        for change in ({'status': 'failed'}, {'status': SECRET}, {'executed': False}, {'executed': 1}, {'stage': 'run'}, {'exit': 1}, {'exit': False},
+                       {'pass': 3}, {'pass': 4.0}, {'fail': 1}, {'fail': False}, {'skip': 1}, {'skip': '0'}, {'exp_rate': 300}, {'seed': '2519'},
+                       {'seed': [2519, 2520]}, {'virtual_seconds': 2701}, {'virtual_seconds': 2700.0}, {'virtual_seconds': None}):
+            with self.subTest(change=change):
+                self.setUp()
+                self.make()
+                self.row(**change)
+                self.refused(['receipt_line_mismatch'], True)
+
+    def test_missing_values_are_not_complete(self):
+        fields = [x for x in sample.RECEIPT_LINE if x != 'line']
+        cases = [(lambda x: x.pop('program_sha256'), 'receipt_program_missing'), (lambda x: x.pop('lines'), 'receipt_lines_missing'),
+                 (lambda x: x.pop('status'), 'receipt_status_missing'), (lambda x: x.pop('exit'), 'receipt_status_missing')]
+        cases += [(lambda x, k=k: x['lines'][0].pop(k), 'receipt_field_missing') for k in fields]
+        for n, (change, pending) in enumerate(cases):
+            with self.subTest(n=n, pending=pending):
+                self.setUp()
+                self.make()
+                self.edit('receipt.json', change)
+                got = self.check(3, 'pending', pending=[pending])
+                self.assertEqual((got['bindings']['receipt'], got['recompute']['status']), ('partial', 'passed'))
+
+    def test_missing_value_does_not_hide_a_contradiction(self):
+        self.make()
+        self.edit('receipt.json', lambda x: (x['lines'][0].pop('seed'), x['lines'][0].update(skip=1), x.pop('status'), x.update(exit=1)))
+        self.refused(['receipt_line_mismatch', 'receipt_status_mismatch'], True, ['receipt_field_missing', 'receipt_status_missing'])
+
+    def test_failed_status_and_exit(self):
+        # 重算确认失败时，只有 failed 加退出 1 相符。明说通过或退出 0 是矛盾；其他写法没有实物，记未知，失败结论保留。
+        lie, unknown, lost, both = ('invalid', ['receipt_status_mismatch'], []), ('failed', [], ['receipt_status_unknown']), ('failed', [], ['receipt_status_missing']), \
+            ('invalid', ['receipt_status_mismatch'], ['receipt_status_missing'])
+        for status, code, (verdict, reasons, pending) in (
+                ('failed', 1, ('failed', [], [])), ('passed', 1, lie), ('failed', 0, lie), ('passed', 0, lie), ('refused', 0, lie), ('failed', False, lie),
+                ('failed', '1', lie), (None, 1, lie), ('failed', 2, unknown), ('failed', 137, unknown), ('refused', 1, unknown), (SECRET, 2, unknown),
+                ('', 1, lost), ('passed', '', both), ('failed', '', lost), ('', 0, both)):
+            with self.subTest(status=status, code=code):
+                self.setUp()
+                self.make(('origins',), {'origins': failing('origins', 2)}, {'origins': 1})
+                self.edit('receipt.json', lambda x: x.update(status=status, exit=code))
+                self.edit('receipt.json', lambda x: [x.pop(k) for k in ('status', 'exit') if x[k] == ''])  # 空串代表没有这个字段
+                got = self.check(2 if verdict == 'invalid' else 1, verdict, reasons, pending)
+                self.assertEqual(got['recompute']['status'], 'failed')  # 实际失败照样显示
+                self.assertEqual(got['bindings']['receipt'], 'mismatch' if reasons else 'partial' if pending else 'matched')
+
+    def test_passed_run_accepts_nothing_else(self):
+        for change in ({'status': 'refused'}, {'exit': 2}, {'status': 'failed', 'exit': 1}, {'status': None}, {'exit': None}):
+            with self.subTest(change=change):
+                self.setUp()
+                self.make()
+                self.edit('receipt.json', lambda x: x.update(change))
+                self.refused(['receipt_status_mismatch'], True)
+
+    def test_refused_run_is_never_a_failed_case(self):
+        # 拒跑没有线日志。没有摘要是待证，摘要写明没跑是矛盾，都不能变成用例失败。
+        self.make()
+        os.remove(self.kept / 'origins/test.json')
+        self.edit('receipt.json', lambda x: (x.update(status='refused', exit=2), x.pop('lines')))
+        summary = (self.kept / 'summary.json').read_bytes()
+        os.remove(self.kept / 'summary.json')
+        self.check(3, 'pending', pending=['receipt_lines_missing', 'summary_missing'])
+        (self.kept / 'summary.json').write_bytes(summary)
+        self.edit('summary.json', lambda x: x.update(status='blocked', executed=False, stage='build'))
+        self.check(2, 'invalid', ['summary_not_run'], ['receipt_lines_missing'])
+
+    def test_contradiction_survives_a_missing_line_log(self):
+        # 没有线日志就重算不了，但回执和摘要对不上仍是矛盾。
+        for change, reason in ((lambda x: x['lines'][0].update(virtual_seconds=2701), 'receipt_line_mismatch'),
+                               (lambda x: x.update(status='failed', exit=1), 'receipt_status_mismatch')):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.make()
+                os.remove(self.kept / 'origins/test.json')
+                self.edit('receipt.json', change)
+                got = self.check(2, 'invalid', [reason], ['line_log_missing'])
+                self.assertIsNone(got['recompute']['status'])
+        self.setUp()  # 对照：各处一致写失败、只缺线日志，是待证，不报矛盾
+        self.make(('origins',), {'origins': failing('origins', 2)}, {'origins': 1})
+        os.remove(self.kept / 'origins/test.json')
+        self.check(3, 'pending', pending=['line_log_missing'])
+
+
+class Crossed(Base):
+    """双线：两条线的种子、秒数和摘要都不同，任何一项拿错线都要报。"""
+
+    def two(self, fail=None):
+        logs = {'trio-open': sample.lines_of(events('trio-open', {'1': GOOD['trio-open'].replace('%d', '1').replace('s=900', 's=901')}))}
+        if fail:
+            logs[fail] = failing(fail, 2)
+        self.make(DUO, logs, {fail: 1} if fail else {})
+
+    def swap(self, name, *keys):
+        def change(x):
+            a, b = x['lines']
+            for k in keys:
+                a[k], b[k] = b[k], a[k]
+        self.edit(name, change)
+
+    def test_control(self):
+        self.two()
+        got = self.check(0, 'evidence_complete')
+        self.assertEqual([x['virtual_seconds'] for x in got['recompute']['lines']], [2700, 2701])
+        self.edit('receipt.json', lambda x: x['lines'].reverse())  # 双线回执的先后没有实物，只按线名对
+        self.check(0, 'evidence_complete')
+
+    def test_receipt_values_from_the_other_line(self):
+        for keys, reason in ((('seed',), 'receipt_line_mismatch'), (('virtual_seconds',), 'receipt_line_mismatch'),
+                             (('log_sha256',), 'receipt_line_log_mismatch'), (('line',), 'receipt_line_log_mismatch')):
+            with self.subTest(keys=keys):
+                self.setUp()
+                self.two()
+                self.swap('receipt.json', *keys)
+                self.check(2, 'invalid', [reason])
+
+    def test_each_line_is_compared(self):
+        for n in (0, 1):
+            for change, reason in (({'skip': 1}, 'receipt_line_mismatch'), ({'log_sha256': 'f' * 64}, 'receipt_line_log_mismatch')):
+                with self.subTest(n=n, change=change):
+                    self.setUp()
+                    self.two()
+                    self.edit('receipt.json', lambda x: x['lines'][n].update(change))
+                    self.check(2, 'invalid', [reason])
+
+    def test_line_sets(self):
+        for change in (lambda x: x['lines'].pop(), lambda x: x['lines'].pop(0), lambda x: x['lines'].append(x['lines'][0]),
+                       lambda x: x['lines'].__setitem__(1, x['lines'][0]), lambda x: x['lines'][1].update(line='career')):
+            self.setUp()
+            self.two()
+            self.edit('receipt.json', change)
+            self.check(2, 'invalid', ['receipt_lines_mismatch'])
+
+    def test_failure_on_the_wrong_line(self):
+        for fail in DUO:
+            with self.subTest(fail=fail):
+                self.setUp()
+                self.two(fail)
+                got = self.check(1, 'failed')
+                self.assertEqual([x['status'] for x in got['recompute']['lines']], ['failed' if x == fail else 'passed' for x in DUO])
+                self.swap('receipt.json', 'status', 'exit', 'pass', 'fail')
+                got = self.check(2, 'invalid', ['receipt_line_mismatch'])
+                self.assertEqual([x['status'] for x in got['recompute']['lines']], ['failed' if x == fail else 'passed' for x in DUO])
+
+    def test_swapped_files_summary_and_registration(self):
+        self.two()
+        a, b = (self.kept / x / 'test.json' for x in DUO)
+        first, second = a.read_bytes(), b.read_bytes()
+        a.write_bytes(second)
+        b.write_bytes(first)
+        got = self.check(2, 'invalid', ['line_invalid', 'summary_status_mismatch', 'receipt_status_mismatch'])
+        self.assertEqual([(x['log_sha256'], x['groups']) for x in got['recompute']['lines']], [('mismatch', [])] * 2)
+        self.setUp()
+        self.two()
+        self.swap('summary.json', 'log_sha256')
+        self.check(2, 'invalid', ['summary_log_mismatch'])
+        self.setUp()
+        self.two()
+
+        def cross(x):
+            logs = x['line_log_sha256']
+            logs['origins'], logs['trio-open'] = logs['trio-open'], logs['origins']
+        self.edit('expect.json', cross)
+        self.check(2, 'invalid', ['summary_log_mismatch', 'receipt_line_log_mismatch'])
 
 
 class Missing(Base):

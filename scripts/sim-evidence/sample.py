@@ -15,6 +15,10 @@ import simlines
 from test_simlines import events
 
 
+# QA 8107864205 核过的单线回执里，每条线有这些字段（另有 line 和 log_sha256）。失败和双线回执的实物还没有。
+RECEIPT_LINE = ('line', 'status', 'executed', 'stage', 'exit', 'pass', 'fail', 'skip', 'exp_rate', 'seed', 'virtual_seconds', 'log_sha256')
+
+
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -50,7 +54,8 @@ def make(root, names=('origins',), logs=None, codes=None, slots=1):
     save(kept / 'summary.json', summary)
     (kept / 'task.log').write_bytes(b'synthetic task log\n')
     log = sha((kept / 'task.log').read_bytes())
-    save(kept / 'receipt.json', {**task, 'status': summary['status'], 'exit': 0 if summary['status'] == 'passed' else 1, 'log_sha256': log})
+    save(kept / 'receipt.json', {**task, 'status': summary['status'], 'exit': {'passed': 0, 'failed': 1}.get(summary['status'], 2),
+                                 'log_sha256': log, 'program_sha256': program, 'lines': [{k: x[k] for k in RECEIPT_LINE} for x in got]})
     save(kept / 'runtime.json', {'id': task['id'], 'sha': task['sha'], 'task_log_sha256': log, 'commit_checked': True,
                                  'simlines_sha256': simlines.sha256(simlines.__file__), 'status_source': 'simlines.judge'})
     save(Path(root) / 'expect.json', {**task, 'task_log_sha256': log, 'program_sha256': program,
