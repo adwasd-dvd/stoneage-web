@@ -214,6 +214,7 @@ func LoadNPCs(dir string) ([]NPC, error) {
 					n.Function = ""
 				}
 			}
+			moveHotelYouth(&n)
 			out = append(out, n)
 		}
 	}
