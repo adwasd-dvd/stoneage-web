@@ -3,25 +3,39 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"strings"
 )
 
 //go:embed client_compat/profession_battle.js
 var clientProfessionBattle []byte
 
-func patchProfessionBattle(battle []byte) []byte {
-	const oldPetOut = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`
-	const newPetOut = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`
-	switch {
-	case bytes.Count(battle, []byte(newPetOut)) == 1 && !bytes.Contains(battle, []byte(oldPetOut)):
-		// Current clients already mark the fighter summoned by PetOut.
-	case bytes.Count(battle, []byte(oldPetOut)) == 1 && !bytes.Contains(battle, []byte(newPetOut)):
-		battle = replaceClientScript(battle, oldPetOut, newPetOut)
-	default:
-		return nil
+const (
+	petOutOld = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`
+	petOutNew = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`
+)
+
+// patchPetOut marks a fighter that PetOut calls out as a pet, as current
+// clients do themselves. Any client may have it: it stands on its own.
+func patchPetOut(battle []byte) []byte {
+	if patched := replaceClientScript(battle, petOutOld, petOutNew); patched != nil {
+		return patched
 	}
-	strikes, stepping := professionStrikes(battle)
-	if strikes == "" {
-		return battle
+	return battle
+}
+
+// patchProfessionBattle teaches the battle screen the professions. Call it only
+// for a client that professionClients vouches for: the edits need each other,
+// and nothing in the text around one tells whether it runs, or can reach the
+// names it uses.
+func patchProfessionBattle(battle []byte) []byte {
+	battle = patchPetOut(battle)
+	// The loop over the targets of attackSteps, before and since #2751.
+	loop := `    for (const e of group) {
+      const t = this.fighters.get(e.target);
+      if (!t) continue;
+`
+	if now := strings.Replace(loop, "this.fighters.get", "this.who", 1); bytes.Contains(battle, []byte(now)) {
+		loop = now
 	}
 	updated := replaceClientScript(battle,
 		`export class BattleScreen {`, `import { professionMenu, syncProfessionBattleMP } from "./profession_battle.js";
@@ -108,7 +122,9 @@ export class BattleScreen {
         if (first.kind === "counter")`, `        this.skillIcon(a, first.icon, now);
         if (first.effect) this.animOnce(first.effect, a.x, a.y - 48, now);
         if (first.kind === "counter")`,
-		strikes, stepping,
+		loop+"      const g = e.guardian", "    let previousTarget = t0;\n"+loop+`      if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));
+      previousTarget = t;
+      const g = e.guardian`,
 		`    const def = this.host.assets.anim(id);
     const act = def && findAction(def, 0, ANIM.STAND);`, `    if (id > 0 && id < 100000) {
       this.fx.push({ at: now, ms: 600, draw: (_progress, age) => { if (age >= 0) this.host.ui.image(id, x, y); } });
@@ -212,51 +228,4 @@ export class Menus {`,
 		return main, menus
 	}
 	return withCommand, withMenu
-}
-
-// professionStrikes finds the start of the loop over the targets in the
-// client's attackSteps and returns it with the walk from one target to the
-// next. The walk is declared before the loop and read inside it, so the two
-// change as one piece of text, and that piece has to be in the method that
-// declares the t0 and front it uses, with no comment or template opened on the
-// way. A client that differs gets "" and none of the profession changes.
-func professionStrikes(battle []byte) (old, stepping string) {
-	const method = "\n          attackSteps("
-	for _, lookup := range []string{"this.fighters.get", "this.who"} { // the second since #2751
-		loop := `    for (const e of group) {
-      const t = ` + lookup + `(e.target);
-      if (!t) continue;
-`
-		text := loop + "      const g = e.guardian"
-		switch bytes.Count(battle, []byte(text)) {
-		case 0:
-			continue
-		case 1:
-		default:
-			return "", ""
-		}
-		if bytes.Count(battle, []byte(method)) != 1 {
-			return "", ""
-		}
-		start, end := bytes.Index(battle, []byte(method)), bytes.Index(battle, []byte(text))
-		if start > end {
-			return "", ""
-		}
-		before := battle[start:end]
-		for _, needed := range []string{"\n    const t0 = " + lookup + "(first.target);\n    if (!t0) return [];\n", "\n    const front = ("} {
-			if !bytes.Contains(before, []byte(needed)) {
-				return "", ""
-			}
-		}
-		for _, ends := range []string{"\n  }\n", "/*", "*/", "`"} {
-			if bytes.Contains(before, []byte(ends)) {
-				return "", ""
-			}
-		}
-		old = text
-		stepping = "    let previousTarget = t0;\n" + loop + `      if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));
-      previousTarget = t;
-      const g = e.guardian`
-	}
-	return old, stepping
 }

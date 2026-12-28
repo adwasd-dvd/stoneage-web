@@ -419,10 +419,28 @@ assert.equal(menu.statusPage, 0);
 	}
 }
 
+// A client/src/battle.ts that professionClients does not list would lose the
+// professions in battle, unseen.
+func TestClientProfessionKnowsThisBuild(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is needed for the client check")
+	}
+	withGeneratedClient(t, node, func(t *testing.T, _, dir string) {
+		client, err := os.ReadFile(filepath.Join(dir, "dist", "battle.js"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if digest := professionClientDigest(client); professionClients[digest] == "" {
+			t.Fatalf("client/src/battle.ts is new; add its commit to professionClients:\n\t%q: \"\",", digest)
+		}
+	})
+}
+
 // The walk between the targets of one striker is declared before the loop of
-// attackSteps and read inside it. Both must land there, in code, or the whole
-// patch must stay out: a client with the reads alone stops at the first strike
-// (review of #2774). A client that looks its fighters up either way counts, and
+// attackSteps and read inside it. Both must land there, in code that can reach
+// what they use, or the whole patch must stay out: a client with the reads alone
+// stops at the first strike (reviews of #2774). A client that looks its fighters up either way counts, and
 // each variant is served through the whole layer and played.
 func TestClientProfessionStrikeSeam(t *testing.T) {
 	const (
@@ -470,6 +488,7 @@ func TestClientProfessionStrikeSeam(t *testing.T) {
 			taught bool
 		}{
 			"as built":                               {client, true},
+			"one more comment":                       {swap(client, class, class+"  // held\n"), false},
 			"another space":                          {spaced, false},
 			"the loop in a comment":                  {remark(spaced, head), false},
 			"the loop in another function":           {unused(spaced, head+guard), false},

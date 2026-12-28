@@ -451,11 +451,14 @@ export function saveSettings() {`,
 		}
 	}
 	main, menus = patchProfessionField(main, menus)
-	battle = patchProfessionBattle(battle)
+	battle = patchPetOut(battle)
+	shipped, _ := fs.ReadFile(client, "dist/battle.js")
+	if professionClients[professionClientDigest(shipped)] != "" {
+		battle = patchProfessionBattle(battle)
+	}
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}
-	shipped, _ := fs.ReadFile(client, "dist/battle.js")
 	known := jointClientDigest(shipped)
 	if jointClients[known] != "" {
 		if summon := patchJointSummon(battle); summon != nil {
