@@ -3,6 +3,8 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"sa/server/internal/proto"
 )
@@ -140,6 +143,12 @@ func TestClientJointScriptMatchesSource(t *testing.T) {
 	if patched == nil {
 		t.Fatal("the patch no longer applies to its own anchors")
 	}
+	// The #2751 change also needs the summons themselves; stand in for them.
+	summons := jointSummonEdits[0] + jointPetOut
+	patched = patchJointSummon(append([]byte(summons), patched...))
+	if patched == nil {
+		t.Fatal("the summon patch no longer applies to the joint playback")
+	}
 	if a, b := section(strip("battle.ts")), section(string(patched)); a != b {
 		t.Fatalf("patched jointSteps differs from client/src/battle.ts:\nsource:  %s\npatched: %s", a, b)
 	}
@@ -168,6 +177,317 @@ func TestClientJointTrapMount(t *testing.T) {
 	runServedBattleScript(t, "client_compat/battle_joint_trap.mjs")
 }
 
+// jointPetOut is how every client brings in a pet called out in battle, and
+// jointGrouping how one that plays combos picks their strikes, but for the end
+// of a comment.
+const (
+	jointPetOut = `        const n = new Fighter(f);
+        const off = f.slot < 10 ? 400 : -400;
+        steps.push(this.waitStep(400, (now) => { this.popup(a, now, { icon: CG.ICON_GO }); }));
+        steps.push(this.waitStep(1, () => { n.x = n.homeX + off; n.y = n.homeY + off; this.fighters.set(f.slot, n); }));
+`
+	jointGrouping = `      let j = i;
+      if (ev[i].joint > 0 && ev[i].kind === "attack") {
+        // 合击（BATTLE_Combo 的 BY 段）：%
+        while (j < ev.length - 1 && ev[j + 1].joint === ev[i].joint) j++;
+        this.queue.push(...this.jointSteps(ev.slice(i, j + 1)));
+        i = j;
+        continue;
+      }
+      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;
+`
+)
+
+// A combo must find the pets called out in a turn that has not played yet, and
+// a trap's mount HP is never the target's (#2751).
+func TestClientJointSummonedPets(t *testing.T) {
+	runServedBattleScript(t, "client_compat/battle_joint_summon.mjs")
+}
+
+// The summon patch changes a client once, and only one it knows whole.
+func TestJointSummonPatchGuards(t *testing.T) {
+	// The rest of what those builds have for a combo: the helpers and the grouping.
+	summons := "import { NOT_SUMMED, jointRunner, jointTotals,                 } from \"./joint.js?v=1\";\n" + jointSummonEdits[0] + jointPetOut +
+		strings.Replace(jointGrouping, "%", "几个人一起冲到同一个目标面前，依次出手，再一起走回去", 1)
+	for name, steps := range map[string]string{"7640 build": string(clientJointStepsOld), "before #2727": jointStepsBeforeTrap(t), "before #2751": string(patchJointRecoil(clientJointStepsOld))} {
+		client := summons + steps + "}\n"
+		once := patchJointSummon([]byte(client))
+		if once == nil {
+			t.Errorf("%s: the patch must apply", name)
+			continue
+		}
+		for damaged, src := range map[string]string{
+			"second pass":      string(once),
+			"method twice":     client + steps,
+			"no summons":       steps,
+			"summons twice":    summons + client,
+			"another lookup":   strings.Replace(client, "this.fighters.get(e.actor)", "this.find(e.actor)", 1),
+			"another handover": strings.Replace(client, "this.fighters.set(f.slot, n);", "this.add(f.slot, n);", 1),
+		} {
+			if patchJointSummon([]byte(src)) != nil {
+				t.Errorf("%s, %s: the client must be left alone", name, damaged)
+			}
+		}
+	}
+}
+
+// battleFS is a client with another battle.js.
+type battleFS struct {
+	fs.FS
+	battle string
+}
+
+func (c battleFS) Open(name string) (fs.File, error) {
+	if name == "dist/battle.js" {
+		return fstest.MapFS{name: {Data: []byte(c.battle)}}.Open(name)
+	}
+	return c.FS.Open(name)
+}
+
+// lastJointBuild is dist/battle.js as client/build.mjs writes it from the last
+// client/src/battle.ts without #2751, that of a89d3c3d, with the generated
+// client in dir around it. battle.ts moves on, and taking the edits out of a
+// later one would give a client that never was.
+func lastJointBuild(t *testing.T, node, dir string) string {
+	t.Helper()
+	source, err := os.ReadFile("testdata/battle_a89d3c3d.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := t.TempDir()
+	if err := os.CopyFS(last, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(last, "src", "battle.ts"), source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(node, filepath.Join(last, "build.mjs")).CombinedOutput(); err != nil {
+		t.Fatalf("build of the last client before #2751 failed: %v\n%s", err, output)
+	}
+	body, err := os.ReadFile(filepath.Join(last, "dist", "battle.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// serveBattle returns battle.js of the client in dir after the whole
+// compatibility layer, with battle in its place.
+func serveBattle(t *testing.T, dir, battle string) string {
+	t.Helper()
+	files := battleFS{os.DirFS(dir), battle}
+	res := httptest.NewRecorder()
+	clientFieldCompatibility(http.FileServerFS(files), files).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET battle.js: status %d", res.Code)
+	}
+	return res.Body.String()
+}
+
+// A client patchJointCombo refuses must not be changed by the summon patch
+// that runs after it, and one with a "coming" of its own would lose its
+// summons to it (#2751). Every client here goes through the whole layer.
+func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
+	const (
+		attack   = "  /** 攻击（含连击、反击、守护）："
+		summoned = "        const n = new Fighter(f);\n"
+		grouping = "      if (ev[i].joint > 0 && ev[i].kind === \"attack\") {\n"
+	)
+	member := func(text string) func(string) string {
+		return func(src string) string { return strings.Replace(src, attack, "  "+text+"\n\n"+attack, 1) }
+	}
+	swap := func(old, new string) func(string) string {
+		return func(src string) string { return strings.Replace(src, old, new, 1) }
+	}
+	changes := map[string]func(string) string{
+		"second method":          member("jointSteps(group) {return [];}"),
+		"second method, escaped": member("joint\\u0053teps(group) {return [];}"),
+		"second method, hidden":  member("\"jo\\x69ntSteps\"(group) {return [];}"),
+		"old method too":         member(string(clientJointStepsOld)),
+		"another call":           member("again(group) { return this.jointSteps(group); }"),
+		"official loop too":      member("again(ev, i) {\n" + clientComboLoop + "\n    return j;\n  }"),
+		"coming field":           member("coming = false;"),
+		"coming accessor":        member("get coming() { return false; }"),
+		"coming, quoted":         member("\"coming\" = false;"),
+		"coming, computed":       member("[\"coming\"] = false;"),
+		"coming, escaped":        member("com\\u0069ng = false;"),
+		"coming, assigned":       member("forget() { this.coming = null; }"),
+		"another summon":         swap(summoned, summoned+"        if (n.f.hp <= 0) break;\n"),
+		// Only a client that has a joint playback can lose a part of it.
+		"no call":          swap(clientJointCall, ""),
+		"another grouping": swap(grouping, strings.Replace(grouping, "ev[i].joint > 0", "ev[i].joint > 1", 1)),
+		"another method":   swap("          if (!hit && now - at > 2500)", "          if (!hit && now - at > 2600)"),
+		"no helper":        swap("jointRunner, ", ""),
+		"no added helper":  swap("function jointRunner(", "function runner("),
+	}
+	// Only an H5 build imports the helpers, and only from its own joint.js: the
+	// name goes on to a stamp and the end of the line, or it is another file.
+	imports := map[string]func(string) string{
+		"import of joint.js.bak.js": swap("\"./joint.js?v=", "\"./joint.js.bak.js?v="),
+		"import of joint.js2.js":    swap("\"./joint.js?v=", "\"./joint.js2.js?v="),
+		"import of joint.jsx":       swap("\"./joint.js?v=", "\"./joint.jsx?v="),
+		"import below joint.js":     swap("\"./joint.js?v=", "\"./joint.js/joint.js?v="),
+		"import of joint-alt.js":    swap("\"./joint.js?v=", "\"./joint-alt.js?v="),
+		"import with no stamp":      swap("\"./joint.js?v=", "\"./joint.js\"; //"),
+		"import with a bare stamp":  swap("\"./joint.js?v=", "\"./joint.js?v=\"; //"),
+		"import with a path stamp":  swap("\"./joint.js?v=", "\"./joint.js?v=1/../joint2.js?v="),
+		"import with another query": swap("\"./joint.js?v=", "\"./joint.js?a=1&v="),
+		"import with a second query": func(src string) string {
+			return regexp.MustCompile(`("\./joint\.js\?v=[^"]*)"`).ReplaceAllString(src, `${1}&a=1"`)
+		},
+		"import in a comment": swap("import { NOT_SUMMED,", "// import { NOT_SUMMED,"),
+	}
+	// The line itself can be whole and still import nothing: what comes before
+	// it decides whether it is code.
+	around := func(before, after string) func(string) string {
+		return func(src string) string {
+			return regexp.MustCompile(`(?m)^import \{ NOT_SUMMED,.*$`).ReplaceAllStringFunc(src, func(line string) string { return before + line + after })
+		}
+	}
+	for name, change := range map[string]func(string) string{
+		"import in a block comment":            around("/*\n", "\n*/"),
+		"import in a comment after code":       around("const held = 0; /*\n", "\n*/"),
+		"import in a comment from an import":   around("import { sfx as held /* } from \"./audio.js?v=1\";\n", "\n*/ } from \"./audio.js?v=1\";"),
+		"import in a comment, other line end":  around("// held\u2028/*\n", "\n*/"),
+		"import in a comment, carriage return": around("// held\r/*\n", "\n*/"),
+		"import in a template":                 around("const held = `\n", "\n`;"),
+		"import in a nested template":          around("const held = `${`\n", "\n`}`;"),
+		"import in a comment, helpers instead": around("/*\n", "\n*/\nimport \"./helpers.js\";"),
+		// The rest of the file can close them too, and is the same to the byte.
+		"open comment before the import":                   around("/*\n", ""),
+		"open comment after code before the import":        around("const held = 0; /*\n", ""),
+		"open comment in an import before the import":      around("import { sfx as held /* } from \"./audio.js?v=1\";\n", ""),
+		"open comment, other line end, before the import":  around("// held\u2028/*\n", ""),
+		"open comment, carriage return, before the import": around("// held\r/*\n", ""),
+		"open template before the import":                  around("const held = `\n", ""),
+	} {
+		imports[name] = change
+	}
+	for name, change := range imports {
+		changes[name] = change
+	}
+	// A client can hold every part the patch looks for, whole and once, and run
+	// another: the part sits in a comment or a template and what runs is spelled
+	// a little differently, or it is code that is never reached.
+	parts := map[string]string{
+		"fighters":    jointSummonEdits[0],
+		"summons":     jointPetOut,
+		"grouping":    grouping,
+		"call":        clientJointCall,
+		"target":      jointSummonEdits[4],
+		"strikers":    jointSummonEdits[6],
+		"mount HP":    jointSummonEdits[8],
+		"method":      string(patchJointRecoil(clientJointStepsOld)),
+		"old method":  string(clientJointStepsOld),
+		"added steps": "          jointSteps(group ) {\n",
+		"runner":      "function jointRunner(",
+	}
+	for name, part := range parts {
+		runs := regexp.MustCompile(` *([=(;]) *`).ReplaceAllString(part, " $1 ")
+		if name == "fighters" {
+			runs = "  fighters = new Map();\n"
+		}
+		changes[name+" in a comment"] = swap(part, "/*\n"+part+"*/\n"+runs)
+		changes[name+" in a template"] = swap(part, "`\n"+part+"`;\n"+runs)
+	}
+	changes["fighters in a template field"] = swap(jointSummonEdits[0], "  doc = `\n"+jointSummonEdits[0]+"`;\n  fighters = new Map();\n")
+	changes["summons never reached"] = swap(jointPetOut, "        if (!a) {\n"+jointPetOut+"        }\n")
+	changes["summons after a break"] = swap(summoned, "        if (a) break;\n"+summoned)
+	changes["another method in its place"] = func(src string) string {
+		if !strings.Contains(src, "jointSteps") {
+			return src
+		}
+		return src + "BattleScreen.prototype[\"joint\" + \"Steps\"] = () => [];\n"
+	}
+	changes["another class"] = swap("export class BattleScreen {\n", "export class BattleScreen {}\nclass Unused {\n")
+	for i := 0; i < len(jointSummonEdits); i += 2 {
+		changes[fmt.Sprintf("edit %d done", i/2+1)] = swap(jointSummonEdits[i], jointSummonEdits[i+1])
+		changes[fmt.Sprintf("edit %d missing", i/2+1)] = func(src string) string {
+			for k := 0; k < len(jointSummonEdits); k += 2 {
+				if k != i {
+					src = strings.Replace(src, jointSummonEdits[k], jointSummonEdits[k+1], 1)
+				}
+			}
+			return src
+		}
+	}
+	check := func(t *testing.T, dir, client string) {
+		served := serveBattle(t, dir, client)
+		again := serveBattle(t, dir, served)
+		for i := 1; i < len(jointSummonEdits); i += 2 {
+			if a, b := strings.Count(served, jointSummonEdits[i]), strings.Count(again, jointSummonEdits[i]); a != 1 || b != 1 {
+				t.Errorf("edit %d: in the served client %d times, served again %d times, want 1", i/2+1, a, b)
+			}
+		}
+		// Lines that cannot hold the import back are no reason to leave it.
+		plain := around("// client/src/*.ts, `combo` and /* are only words here\n\nimport { held } from \"./held.js?v=1\";\n", "")(client)
+		if strings.Contains(client, "joint.js") {
+			if plain == client {
+				t.Error("plain lines: the change does not apply")
+			}
+			if got := serveBattle(t, dir, plain); !strings.Contains(got, jointSummonEdits[1]) {
+				t.Error("plain lines before the import: the summon patch must apply")
+			}
+		}
+		for name, change := range changes {
+			changed := change(client)
+			if changed == client {
+				applies := strings.Contains(client, "jointSteps") && name != "no helper" && name != "no added helper"
+				if imports[name] != nil {
+					applies = strings.Contains(client, "joint.js")
+				}
+				for part, text := range parts {
+					if strings.HasPrefix(name, part+" in a ") {
+						applies = strings.Contains(client, text)
+					}
+				}
+				if applies {
+					t.Errorf("%s: the change does not apply", name)
+				}
+				continue
+			}
+			served := serveBattle(t, dir, changed)
+			var added []int
+			for i := 1; i < len(jointSummonEdits); i += 2 {
+				if strings.Count(changed, jointSummonEdits[i]) != strings.Count(served, jointSummonEdits[i]) {
+					added = append(added, i/2+1)
+				}
+			}
+			if added != nil {
+				t.Errorf("%s: the client must be left alone, got edits %v", name, added)
+			}
+		}
+	}
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		raw, err := os.ReadFile(filepath.Join(dir, "dist", "battle.js"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := string(raw)
+		if !strings.Contains(client, "jointSteps") {
+			t.Run("official", func(t *testing.T) { check(t, dir, client) })
+			t.Run("official with the playback", func(t *testing.T) { check(t, dir, string(patchJointCombo(raw))) })
+			return
+		}
+		if strings.Contains(client, jointSummonEdits[1]) {
+			var undo []string
+			for i := 0; i < len(jointSummonEdits); i += 2 {
+				undo = append(undo, jointSummonEdits[i+1], jointSummonEdits[i])
+			}
+			if client = string(replaceClientScript(raw, undo...)); client == "" {
+				t.Fatal("the summon edits are not the ones in client/src/battle.ts")
+			}
+			client = lastJointBuild(t, node, dir)
+			old := replaceClientScript([]byte(client), string(patchJointRecoil(clientJointStepsOld)), string(clientJointStepsOld))
+			if old == nil {
+				t.Fatal("the patched method is not the one built from client/src/battle.ts")
+			}
+			t.Run("old method", func(t *testing.T) { check(t, dir, string(old)) })
+		}
+		t.Run("H5 build", func(t *testing.T) { check(t, dir, client) })
+	})
+}
+
 // The 7640 client has its own jointSteps from before #344. Put that method
 // back into the H5 build: served, it must play like the current one.
 func TestClientOldJointNeedleRecoil(t *testing.T) {
@@ -185,12 +505,22 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old := replaceClientScript(current, string(steps), string(clientJointStepsOld))
+		// That build is from before #2751 too.
+		var undo []string
+		for i := 0; i < len(jointSummonEdits); i += 2 {
+			undo = append(undo, jointSummonEdits[i+1], jointSummonEdits[i])
+		}
+		old := replaceClientScript(replaceClientScript(current, undo...), string(steps), string(clientJointStepsOld))
 		if old == nil {
 			t.Fatal("the patched method is not the one built from client/src/battle.ts")
 		}
-		if got := patchJointCombo(old); string(got) != string(current) {
+		if got := patchJointSummon(patchJointCombo(old)); string(got) != string(current) {
 			t.Fatal("the old build must become the current one, byte for byte")
+		}
+		// Served, it must be a build that was: the last one, with the old method.
+		old = replaceClientScript([]byte(lastJointBuild(t, node, dir)), string(steps), string(clientJointStepsOld))
+		if old == nil {
+			t.Fatal("the last build before #2751 does not have the patched method")
 		}
 		if err := os.WriteFile(path, old, 0600); err != nil {
 			t.Fatal(err)
@@ -198,6 +528,7 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_needle.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_trap.mjs")
+		runJointComboHarness(t, node, dir, "client_compat/battle_joint_summon.mjs")
 	})
 }
 
