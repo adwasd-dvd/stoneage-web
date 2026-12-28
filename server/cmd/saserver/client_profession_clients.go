@@ -8,7 +8,7 @@ import (
 
 // professionClients are the clients patchProfessionBattle was read against and
 // played with, two targets of one striker included, by the SHA-256 of battle.js
-// in the form professionClientDigest brings it to: the official one, and the H5
+// in the form professionClientDigest brings it to: the official ones, and the H5
 // builds by the commit that first had their client/src/battle.ts. A client that
 // is not here keeps its battle screen without the professions, whole (#2774).
 //
@@ -20,6 +20,7 @@ var professionClients = map[string]string{
 	"2db6730cf9aa60ceb63aa99f2bfc43ea5abc4cbb053bb008b2a20d32df842449": "ccf8ae05",
 	"d5e7a810ff3e89c227a94bf5856f7513d6908a9117ce337230be7a61804e516f": "v0.2.3, b28455eb",
 	"d8de426443dbb23bf07c5b7196282d2d8c52a85d561129bd518d2daeb5b048e0": "e4685114",
+	"14d7bd30c2e7ed4f7a94c783e900d75f9ef41f6540f0bd58e9fe20dd3488b189": "v0.2.4",
 	"0a0b7bf74ab6b8b8a0a2585cc2893cb04afa88f3302297061a3fa6128bba91d3": "c29e751a",
 	"954c61a327b90d61bf54228b93e4cc98739f19f970304cc6a38f7ca8831cfdf3": "d495a82d",
 	"81fcdd3f4c2dd370f14022be3dcddfd0fec3c0860fd5bc84f1560439d3067074": "c8e1efa9",
