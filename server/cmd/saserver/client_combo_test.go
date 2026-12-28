@@ -78,7 +78,13 @@ func withGeneratedClient(t *testing.T, node string, check func(t *testing.T, nod
 func runJointComboHarness(t *testing.T, node, dir, script string) {
 	t.Helper()
 	files := os.DirFS(dir)
-	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	runServedHarness(t, node, dir, clientFieldCompatibility(http.FileServerFS(files), files), script)
+}
+
+// runServedHarness is runJointComboHarness for the client in dir as handler
+// serves it.
+func runServedHarness(t *testing.T, node, dir string, handler http.Handler, script string) {
+	t.Helper()
 	served := t.TempDir()
 	if err := os.CopyFS(served, os.DirFS(filepath.Join(dir, "dist"))); err != nil {
 		t.Fatal(err)

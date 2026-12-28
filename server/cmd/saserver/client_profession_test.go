@@ -437,6 +437,38 @@ func TestClientProfessionKnowsThisBuild(t *testing.T) {
 	})
 }
 
+func swapOnce(t *testing.T, src, old, new string) string {
+	t.Helper()
+	if strings.Count(src, old) != 1 {
+		t.Fatalf("%q is not there once", old)
+	}
+	return strings.Replace(src, old, new, 1)
+}
+
+// attackStepsOf is the whole method attackSteps of a client.
+func attackStepsOf(client string) string {
+	method := client[strings.Index(client, "          attackSteps("):]
+	return method[:strings.Index(method, "\n  }\n")+len("\n  }\n")]
+}
+
+// strikeOutOfReach is client twice, with one declaration of attackSteps in a
+// block of its own and its other uses going by a name that is still in reach:
+// the first target, then the walk to a target. Either plays as it did, but not
+// with the profession patch: that reads the name that is out of reach.
+func strikeOutOfReach(t *testing.T, client, lookup string) (target, walk string) {
+	t.Helper()
+	method := attackStepsOf(client)
+	scoped := func(part, keep, use, instead string) string {
+		t.Helper()
+		body := strings.ReplaceAll(method, use, instead)
+		return swapOnce(t, client, method, swapOnce(t, body, part, "    let entry;\n    {\n"+part+"      "+keep+"\n    }\n"))
+	}
+	front := method[strings.Index(method, "    const front = ("):]
+	front = front[:strings.Index(front, "\n    };\n")+len("\n    };\n")]
+	return scoped("    const t0 = "+lookup+"(first.target);\n    if (!t0) return [];\n", "entry = t0;", "front(t0)", "front(entry)"),
+		scoped(front, "entry = front;", "front(t", "entry(t")
+}
+
 // The walk between the targets of one striker is declared before the loop of
 // attackSteps and read inside it. Both must land there, in code that can reach
 // what they use, or the whole patch must stay out: a client with the reads alone
@@ -457,10 +489,7 @@ func TestClientProfessionStrikeSeam(t *testing.T) {
 		}
 		swap := func(src, old, new string) string {
 			t.Helper()
-			if strings.Count(src, old) != 1 {
-				t.Fatalf("%q is not there once", old)
-			}
-			return strings.Replace(src, old, new, 1)
+			return swapOnce(t, src, old, new)
 		}
 		// The loop, no longer to the byte, and a copy of its parts elsewhere.
 		spaced := swap(client, head, strings.Replace(head, "const t =", "const t  =", 1))
@@ -470,19 +499,10 @@ func TestClientProfessionStrikeSeam(t *testing.T) {
 		}
 		start := client[strings.Index(client, "          attackSteps("):]
 		start = start[:strings.Index(start, "\n")+1]
-		// The method whole, the client with that method written another way, and
-		// the client with one declaration of the method in a block of its own,
-		// its other uses going by a name that is still in reach.
-		method := client[strings.Index(client, start):]
-		method = method[:strings.Index(method, "\n  }\n")+len("\n  }\n")]
+		// The method whole, and the client with it written another way.
+		method := attackStepsOf(client)
 		moved := swap(client, method, "  "+strings.ReplaceAll(strings.TrimSuffix(method, "\n"), "\n", "\n  ")+"\n")
-		target := "    const t0 = " + lookup + "(first.target);\n    if (!t0) return [];\n"
-		walk := method[strings.Index(method, "    const front = ("):]
-		walk = walk[:strings.Index(walk, "\n    };\n")+len("\n    };\n")]
-		scoped := func(part, keep, use, instead string) string {
-			body := strings.ReplaceAll(method, use, instead)
-			return swap(client, method, swap(body, part, "    let entry;\n    {\n"+part+"      "+keep+"\n    }\n"))
-		}
+		noTarget, noWalk := strikeOutOfReach(t, client, lookup)
 		for name, v := range map[string]struct {
 			client string
 			taught bool
@@ -504,8 +524,8 @@ func TestClientProfessionStrikeSeam(t *testing.T) {
 			"the first target under another name":    {strings.NewReplacer("const t0 = "+lookup+"(first.target);\n    if (!t0)", "const tt = "+lookup+"(first.target);\n    if (!tt)", "front(t0)", "front(tt)").Replace(client), false},
 			// The same text, where what it reads is out of reach: t0 stops the turn
 			// as it is queued, front only as the second walk plays.
-			"the first target in a block":     {scoped(target, "entry = t0;", "front(t0)", "front(entry)"), false},
-			"the walk to a target in a block": {scoped(walk, "entry = front;", "front(t", "entry(t"), false},
+			"the first target in a block":     {noTarget, false},
+			"the walk to a target in a block": {noWalk, false},
 			// The whole method, to the byte, where it never runs.
 			"the method in a comment":     {swap(moved, class, "/*\n"+method+"*/\n"+class), false},
 			"the method in a template":    {swap(moved, class, "void String.raw`\n"+method+"`;\n"+class), false},
