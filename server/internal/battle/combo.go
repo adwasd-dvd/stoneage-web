@@ -148,6 +148,9 @@ func (b *Battle) strikeTogether(participants []*Fighter, target int, ev *[]Event
 		if defender.HP <= 0 || !f.Alive() {
 			break
 		}
+		// Capture the actual strike and any final settlement together. An
+		// earlier strike may still change a ride immediately (e.g. needle).
+		before := b.readRideStates()
 		// attackOnce is called directly: a combo has no counter phase.
 		e, _ := b.attackOnce(f, defender, attackOpts{name: "合击", combined: &impact}, false)
 		// BATTLE_DamageSub2 still settles accumulated damage when the
@@ -155,6 +158,7 @@ func (b *Battle) strikeTogether(participants []*Fighter, target int, ev *[]Event
 		if i == len(participants)-1 && (impact.player > 0 || (!e.Dead && e.Result != Trapped)) {
 			impact.apply(f, defender, &e)
 		}
+		e.RideUpdates = b.changedRides(before)
 		e.Joint = b.jointSeq
 		*ev = append(*ev, e)
 	}
@@ -173,8 +177,10 @@ type comboImpact struct {
 }
 
 func (c *comboImpact) add(defender *Fighter, damage int, ev *Event) {
-	ev.Damage = damage
-	if defender.riding() {
+	ev.Damage, ev.PetDamage = damage, 0
+	// A nullified strike has no share. Keep the rider's minimum one
+	// point for effective damage, even when the integer share is zero.
+	if damage > 0 && defender.riding() {
 		num, den := defender.RiderDamageShare()
 		share := damage * num / den
 		ev.Damage, ev.PetDamage = max(1, share), damage-share
@@ -184,17 +190,25 @@ func (c *comboImpact) add(defender *Fighter, damage int, ev *Event) {
 }
 
 func (c *comboImpact) apply(attacker, defender *Fighter, ev *Event) {
+	var targetFell bool
 	if defender.riding() && c.pet > 0 {
 		defender.Ride.HP = max(0, defender.Ride.HP-c.pet)
 		defender.Ride.Sync()
 		defender.Ride.Fell = defender.Ride.HP == 0
-		ev.Fall = ev.Fall || defender.Ride.Fell
-	} else if c.player > 0 && defender.unseatDeadMount() {
-		ev.Fall = true
+		targetFell = defender.Ride.Fell
+	} else if c.player > 0 {
+		targetFell = defender.unseatDeadMount()
 	}
 	overkill := max(0, c.player-defender.HP)
 	defender.HP = max(0, defender.HP-c.player)
-	ev.HP, ev.RideHP = defender.HP, defender.rideHP()
+	ev.HP = defender.HP
+	targetRideHP := defender.rideHP()
+	// A trap reports the attacker in the legacy ride fields. The target
+	// still pays the prior sum; Joint publishes both final states by slot.
+	if ev.Result != Trapped {
+		ev.Fall = ev.Fall || targetFell
+		ev.RideHP = targetRideHP
+	}
 	if defender.HP > 0 {
 		return
 	}
