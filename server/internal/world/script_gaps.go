@@ -22,11 +22,12 @@ import (
 // spend on it and the village whose shops the resupply script walks to.
 // transport, when set, offers the training transport for a feather (#683).
 type remedySource struct {
-	budget    int
-	circuit   *aiResidentCircuit
-	side      int
-	transport func(to int) (residentScriptRemedy, bool)
-	noTrip    bool // already in another village: buy there or not at all
+	budget       int
+	circuit      *aiResidentCircuit
+	side         int
+	transport    func(to int) (residentScriptRemedy, bool)
+	noTrip       bool // already in another village: buy there or not at all
+	preferStored bool // residents take reachable stock before shopping
 }
 
 // Quote outdoor remedies in the same village the supply walk will enter.
@@ -36,7 +37,7 @@ func (w *World) residentRemedySource(e *entity) remedySource {
 	if e.floor == fishingOutskirts {
 		c, side = w.supplyCircuit(e)
 	}
-	return remedySource{budget: w.residentDiscretionaryGold(e), circuit: c, side: side}
+	return remedySource{budget: w.residentDiscretionaryGold(e), circuit: c, side: side, preferStored: true}
 }
 
 // playerRemedySource is the village the player stands in or next to (the
@@ -49,8 +50,8 @@ func (w *World) playerRemedySource(e *entity) remedySource {
 // itemRemedy is the shared planner's choice for a missing item (#683): of
 // every way to come by it (prep_planner.go itemOptions: the storage counter,
 // a shop on this map or elsewhere in the village, a trip to another
-// village, the training transport for a feather), the one with the best
-// time and gold trade-off the budget covers.
+// village, the training transport for a feather), take usable stock when
+// the source requests it, otherwise rank by time and gold within budget.
 func (w *World) itemRemedy(e *entity, s scriptShortfall, src remedySource) (residentScriptRemedy, bool) {
 	best, _, ok := choosePrep(w.itemOptions(e, s, src), src.budget)
 	return best, ok
