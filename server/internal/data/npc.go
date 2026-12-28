@@ -49,6 +49,12 @@ func showMapNPC(n NPC) bool {
 	if n.Sprite <= 0 || n.Type == "npcgen_warp" {
 		return false
 	}
+	// Hide only the fixed rumor board under Marina's item-shop roof (#2777).
+	// The other board has the same name and sprite, but a separate position and posts.
+	if n.Floor == 2000 && n.X1 == 70 && n.Y1 == 60 && n.X2 == 70 && n.Y2 == 60 &&
+		n.Type == "npcgen_dengon" && n.Function == "Dengon" && n.Sprite == 10062 && n.Name == "玛丽娜丝的传言板" {
+		return false
+	}
 	if n.Function == "SignBoard" && (n.Floor == 1000 || n.Floor == 2000 || n.Floor == 3000 || n.Floor == 4000) {
 		if name, ok := strings.CutPrefix(n.Name, "竞技场前"); ok {
 			return !strings.HasPrefix(strings.TrimPrefix(name, "的"), "看板")
