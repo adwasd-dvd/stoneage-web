@@ -105,12 +105,11 @@ export class BattleScreen {
         if (first.effect) this.animOnce(first.effect, a.x, a.y - 48, now);
         if (first.kind === "counter")`,
 		`    for (const e of group) {
-      const t = this.fighters.get(e.target);
-      if (!t) continue;
-      const g = e.guardian`, `    let previousTarget = t0;
+      const t = `, `    let previousTarget = t0;
     for (const e of group) {
-      const t = this.fighters.get(e.target);
-      if (!t) continue;
+      const t = `,
+		`      if (!t) continue;
+      const g = e.guardian`, `      if (!t) continue;
       if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));
       previousTarget = t;
       const g = e.guardian`,
