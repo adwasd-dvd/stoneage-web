@@ -437,6 +437,22 @@ func TestClientProfessionKnowsThisBuild(t *testing.T) {
 	})
 }
 
+// The official releases that had the professions before the list was there must
+// keep them (#2774). Their battle.js is not in the repository: these are its
+// digests, equal for the linux, windows and darwin packages, whose raw files
+// differ in the stamps. To play one, point STONEAGE_TEST_CLIENT at its client.
+func TestClientProfessionKnowsTheReleases(t *testing.T) {
+	for release, digest := range map[string]string{
+		"v0.2.1 and v0.2.2": "2db6730cf9aa60ceb63aa99f2bfc43ea5abc4cbb053bb008b2a20d32df842449",
+		"v0.2.3":            "d5e7a810ff3e89c227a94bf5856f7513d6908a9117ce337230be7a61804e516f",
+		"v0.2.4":            "14d7bd30c2e7ed4f7a94c783e900d75f9ef41f6540f0bd58e9fe20dd3488b189",
+	} {
+		if professionClients[digest] == "" {
+			t.Errorf("%s is not in professionClients: it would lose the professions in battle", release)
+		}
+	}
+}
+
 func swapOnce(t *testing.T, src, old, new string) string {
 	t.Helper()
 	if strings.Count(src, old) != 1 {
