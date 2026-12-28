@@ -448,6 +448,57 @@ async function checkReply(page, touch, noise, size, failed, tab) {
   return count;
 }
 
+// These steps ask for the fare again, so 继续 stays up until the task runs. A press
+// on its old place, or on 放弃 next to it, must then do nothing for a second (#2734).
+const fares = [["quest:marju-mail", 2000], ["quest:marju-approach", 0], ["quest:mm-kel-stock", 2000],
+  ["quest:mm-ford-supply", 2000], ["quest:yam-trip", 2000]];
+async function checkFare(page, touch, noise, size, failed, tab) {
+  const { down, up, settle } = await hands(page, touch);
+  const press = async at => { await down(at); await up(); await settle(); };
+  const state = () => page.evaluate(() => [sent.join(), assist.bookmarks.length, assist.page, assist.panel.hidden,
+    !!document.querySelector(".sa-assist-settings[open]"), JSON.stringify(assist.policy) === policy].join());
+  let count = 0;
+  for (const [id, goldBudget] of fares) for (const name of ["resumeButton", "discardButton"])
+    for (const how of ["after", "later", "held", "meant"]) for (const [part, depth] of how === "after" ? grid : [[.5, .5]]) {
+      noise.length = 0;
+      await open(page, tasks[2], tab);
+      await page.evaluate(([id, goldBudget]) => {
+        report("stopped", "已停止");
+        assist.gonePlaces = []; // open pressed 继续 here once already
+        window.confirm = () => true; // the player agrees to the fare
+        const row = { id, title: "马祖", native: true, category: "任务", goldBudget };
+        assist.host.requestCatalog = seq => queueMicrotask(() => assist.setCatalog([row], [], seq));
+        assist.setCatalog([row]);
+        window.go = state => assist.reportTask({ id, title: "马祖", state, step: 6,
+          detail: state === "running" ? "第 6 步" : "上次的脚本「马祖」停在第 6 步，是否继续？" });
+        go("checkpoint");
+        sent.length = 0;
+        window.policy = JSON.stringify(assist.policy);
+      }, [id, goldBudget]);
+      const resume = await place(page, "resumeButton", part, depth), at = await place(page, name, part, depth);
+      if (resume) await press(resume);
+      const waiting = await page.evaluate(() => !assist.resumeButton.hidden && assist.resumeButton.disabled);
+      if (at && how === "held") await down(at);
+      await page.evaluate(() => go("running"));
+      await settle();
+      const left = await page.evaluate(() => assist.resumeButton.hidden && assist.discardButton.hidden);
+      if (how === "later") await page.waitForTimeout(300);
+      if (at && how === "held") { await up(); await settle(); }
+      let want = "start";
+      if (how === "meant") { // 停止 has its own place, and works at once
+        const stop = tab === "script" ? await page.evaluate(() => { const r = document.querySelector("[data-stw='186-1047']").getBoundingClientRect();
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }) : await place(page, "panelStop", .5);
+        if (stop) await press(stop);
+        want = "start,stop";
+      } else if (at && how !== "held") await press(at);
+      const got = await state();
+      count++;
+      if (!at || !waiting || !left || got !== [want, 1, tab, false, false, true].join() || noise.length)
+        failed.push([size, touch ? "touch" : "mouse", "fare", tab, id, name, how, part, depth, at ? "" : "out of reach", waiting, left, got, ...noise].join(" "));
+    }
+  return count;
+}
+
 // Holding a key on 暂停 or 原地打旗 while the report turns it into the opposite.
 async function checkKeys(page, touch, noise, size, failed) {
   let count = 0;
@@ -545,9 +596,10 @@ async function check(browser) {
     [checkFoot, ["map", "general"]],
     [checkOpenOffer, ["script", "map"]],
     [checkReply, ["general", "script", "map"]],
+    [checkFare, ["general", "script", "map"]],
     [checkOffer, Object.keys(offers).flatMap(text => [.15, .5, .85].map(depth => [text, depth]))],
   ]);
-  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkReply, checkKeys, checkMixed].filter(part => !process.env.PART || part.name === process.env.PART)
+  const kept = [checkPage, checkFoot, checkOffer, checkOpenOffer, checkReply, checkFare, checkKeys, checkMixed].filter(part => !process.env.PART || part.name === process.env.PART)
     .flatMap(part => (variants.get(part) ?? [undefined]).map(variant => [part, variant]));
   for (const touch of [true, false]) for (const [width, height] of process.env.SIZES ? JSON.parse(process.env.SIZES) : [...sizes, ...narrow]) for (const [same, variant] of [...kept, []]) {
     if (narrow.some(size => size[0] === width) && same !== checkOpenOffer && same !== checkFoot) continue;

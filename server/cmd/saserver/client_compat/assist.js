@@ -5209,9 +5209,15 @@ export class FieldAssist {
   // 补齐后继续 and 原地打旗 leave when the task moves on. A press already on its way
   // to one would reach what took its place: 停止, a bookmark, or each other. For a
   // second a press there does nothing.
+  // A checkpoint answered with a fresh start keeps 继续 and 放弃 up until the task
+  // runs. 继续 is off while that is awaited; before, bindCheckpointButtons has them.
   taskButtonPlaces() {
-    return [this.fillButton, this.sigButton].filter(b => b && !b.hidden && b.textContent !== "先补齐再开始")
-      .map(button => ({ button, place: button.getBoundingClientRect?.() })).filter(({ place }) => place?.width);
+    const starting = this.panel && !this.panel.hidden && this.resumeButton?.disabled
+      ? [this.resumeButton, this.discardButton] : [];
+    return [...[this.fillButton, this.sigButton].filter(b => b && b.textContent !== "先补齐再开始"), ...starting]
+      .filter(b => !b.hidden)
+      .map(button => ({ button, place: button.getBoundingClientRect?.(), inPanel: starting.includes(button) }))
+      .filter(({ place }) => place?.width);
   }
 
   guardGonePlaces(shown) {
