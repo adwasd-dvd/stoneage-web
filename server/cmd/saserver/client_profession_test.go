@@ -418,3 +418,90 @@ assert.equal(menu.statusPage, 0);
 		}
 	}
 }
+
+// The walk between the targets of one striker is declared before the loop of
+// attackSteps and read inside it. Both must land there, in code, or the whole
+// patch must stay out: a client with the reads alone stops at the first strike
+// (review of #2774). A client that looks its fighters up either way counts, and
+// each variant is served through the whole layer and played.
+func TestClientProfessionStrikeSeam(t *testing.T) {
+	const (
+		class = "export class BattleScreen {\n"
+		loop  = "    for (const e of group) {\n"
+		skip  = "      if (!t) continue;\n"
+		guard = "      const g = e.guardian"
+	)
+	check := func(t *testing.T, node, dir, client, lookup string) {
+		head := loop + "      const t = " + lookup + "(e.target);\n"
+		seam := head + skip + guard
+		if strings.Count(client, seam) != 1 {
+			t.Fatalf("the client has no single loop over the targets with %s", lookup)
+		}
+		swap := func(src, old, new string) string {
+			t.Helper()
+			if strings.Count(src, old) != 1 {
+				t.Fatalf("%q is not there once", old)
+			}
+			return strings.Replace(src, old, new, 1)
+		}
+		// The loop, no longer to the byte, and a copy of its parts elsewhere.
+		spaced := swap(client, head, strings.Replace(head, "const t =", "const t  =", 1))
+		remark := func(src, text string) string { return swap(src, class, "/*\n"+text+"\n*/\n"+class) }
+		unused := func(src, text string) string {
+			return swap(src, class, "function unused(group, t0, fighters) {\n"+text+" >= 0;\n    }\n}\n"+class)
+		}
+		start := client[strings.Index(client, "          attackSteps("):]
+		start = start[:strings.Index(start, "\n")+1]
+		for name, v := range map[string]struct {
+			client string
+			taught bool
+		}{
+			"as built":                               {client, true},
+			"another space":                          {spaced, false},
+			"the loop in a comment":                  {remark(spaced, head), false},
+			"the loop in another function":           {unused(spaced, head+guard), false},
+			"the reads in a comment":                 {remark(swap(client, skip+guard, skip+"      const g  = e.guardian"), skip+guard), false},
+			"both parts in a comment":                {remark(spaced, seam), false},
+			"both parts in another function":         {unused(spaced, seam), false},
+			"both parts commented out in place":      {swap(client, seam, "    /*\n"+seam+" */\n"+strings.Replace(seam, "const t =", "const t  =", 1)), false},
+			"both parts in the text of a template":   {swap(client, seam, "    void `\n"+seam+"`;\n"+strings.Replace(seam, "const t =", "const t  =", 1)), false},
+			"both parts in another method":           {swap(spaced, start, "          unused(group, t0, front) {\n"+seam+" >= 0;\n    }\n  }\n\n"+start), false},
+			"both parts in the method after":         {swap(spaced, "  /** 原版 radar", "          unused(group, t0, front) {\n"+seam+" >= 0;\n    }\n  }\n\n  /** 原版 radar"), false},
+			"the loop in a method of its own":        {swap(client, head, "    return this.unused(a, group, steps, first, t0, front);\n  }\n\n          unused(a, group, steps, first, t0, front) {\n"+head), false},
+			"a second one that looks up another way": {remark(client, strings.Replace(seam, lookup, map[string]string{"this.who": "this.fighters.get", "this.fighters.get": "this.who"}[lookup], 1)), false},
+			"the first target under another name":    {strings.NewReplacer("const t0 = "+lookup+"(first.target);\n    if (!t0)", "const tt = "+lookup+"(first.target);\n    if (!tt)", "front(t0)", "front(tt)").Replace(client), false},
+		} {
+			t.Run(name, func(t *testing.T) {
+				if (v.client == client) != v.taught {
+					t.Fatal("the change does not apply")
+				}
+				served := serveBattle(t, dir, v.client)
+				for _, mark := range []string{"let previousTarget = t0;", "previousTarget = t;", "syncProfessionBattleMP(this, m);", "this.professionCharging = false;", `case "profession_boundary":`} {
+					if strings.Contains(served, mark) != v.taught {
+						t.Errorf("%q served: %t, want %t", mark, !v.taught, v.taught)
+					}
+				}
+				own := t.TempDir()
+				if err := os.CopyFS(filepath.Join(own, "dist"), os.DirFS(filepath.Join(dir, "dist"))); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(own, "dist", "battle.js"), []byte(v.client), 0600); err != nil {
+					t.Fatal(err)
+				}
+				runJointComboHarness(t, node, own, "client_compat/battle_profession_strike.mjs")
+			})
+		}
+	}
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		client, err := os.ReadFile(filepath.Join(dir, "dist", "battle.js"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(t.Name(), "/shipped") {
+			check(t, node, dir, string(client), "this.fighters.get")
+			return
+		}
+		check(t, node, dir, string(client), "this.who")
+		t.Run("before the lookup changed", func(t *testing.T) { check(t, node, dir, lastSummonBuild(t, node, dir), "this.fighters.get") })
+	})
+}

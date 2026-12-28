@@ -105,6 +105,36 @@ for (const [when, ready] of Object.entries(SCREEN)) {
   scene(`swapped again, ${when}`, play(swapped, [first, [petin()], [petout()], until, strike]), { hp: "f0=100 f1=100 new5=83 f10=100", numbers: "new5:17" });
 }
 
+// Two pets called out in one turn, and the next turn comes so many frames later:
+// before either is on screen, between the two, or after both. One of them is
+// recalled then, or strikes, or is struck. The one called out last is still
+// queued some 90 frames (1.4 seconds) on.
+for (const frames of [0, 25, 26, 90, 96, 97, 150]) for (const [how, o] of Object.entries(PLAYS)) {
+  await new Promise(setImmediate); // lets go of the screens already played
+  const owners = [F(0), F(1), F(10)], gap = (_, tick) => tick(frames);
+  const next = (what, turns, want) => scene(`two called out, ${frames} frames, ${what}, ${how}`, play(owners, [[petout(5), petout(6)], gap, ...turns], o), want);
+  for (const [slot, other] of [[5, 6], [6, 5]]) {
+    const which = slot === 5 ? "the first" : "the last", left = `f0=100 f1=100 new${other}=100 f10=100`;
+    next(`${which} recalled`, [[petin(slot)]], { hp: left, numbers: "" });
+    next(`${which} recalled and struck at`, [[petin(slot), E({ actor: 10, target: slot })]], { hp: left, numbers: "" });
+    next(`${which} recalled, the other struck`, [[petin(slot), E({ actor: 10, target: other })]], { hp: left.replace(`new${other}=100`, `new${other}=83`), numbers: `new${other}:17` });
+    next(`${which} strikes`, [[E({ actor: slot, target: 10 })]], { hp: "f0=100 f1=100 new5=100 new6=100 f10=83", numbers: "f10:17" });
+    next(`${which} struck`, [[E({ actor: 10, target: slot })]], { hp: `f0=100 f1=100 new5=${slot === 5 ? 83 : 100} new6=${slot === 6 ? 83 : 100} f10=100`, numbers: `new${slot}:17` });
+  }
+  // The two strike together first, and then one of them strikes or falls, all in
+  // one turn. It must look as if both had stood there from the start.
+  const together = [E({ actor: 5, target: 10, joint: 1, damage: 9, hp: 91 }), E({ actor: 6, target: 10, joint: 1, damage: 8, hp: 83 })];
+  const there = [F(0), F(1), F(5, "new5"), F(6, "new6"), F(10)];
+  for (const [which, slot] of [["the first", 5], ["the last", 6]]) for (const [what, e] of Object.entries({
+    strikes: E({ actor: slot, target: 10, damage: 13, hp: 70 }), "is struck down": E({ actor: 10, actorHp: 83, target: slot, damage: 100, hp: 0, dead: true }),
+  })) {
+    const want = play(there, [[...together, e]], o);
+    assert.match(want.numbers, new RegExp(` ${e.target === 10 ? "f10:13" : `new${slot}:100`}$`));
+    next(`a combo, then ${which} ${what}`, [[...together, e]], want);
+  }
+  next("both recalled", [[petin(5), petin(6)]], { hp: "f0=100 f1=100 f10=100", numbers: "" });
+}
+
 // A rescuer's pet takes the place at once, so he is the one struck there.
 {
   const join = (screen) => screen.join({ fighters: [F(0, "rescuer"), F(5, "his pet")] });
