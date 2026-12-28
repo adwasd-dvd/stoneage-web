@@ -452,6 +452,19 @@ func TestClientProfessionStrikeSeam(t *testing.T) {
 		}
 		start := client[strings.Index(client, "          attackSteps("):]
 		start = start[:strings.Index(start, "\n")+1]
+		// The method whole, the client with that method written another way, and
+		// the client with one declaration of the method in a block of its own,
+		// its other uses going by a name that is still in reach.
+		method := client[strings.Index(client, start):]
+		method = method[:strings.Index(method, "\n  }\n")+len("\n  }\n")]
+		moved := swap(client, method, "  "+strings.ReplaceAll(strings.TrimSuffix(method, "\n"), "\n", "\n  ")+"\n")
+		target := "    const t0 = " + lookup + "(first.target);\n    if (!t0) return [];\n"
+		walk := method[strings.Index(method, "    const front = ("):]
+		walk = walk[:strings.Index(walk, "\n    };\n")+len("\n    };\n")]
+		scoped := func(part, keep, use, instead string) string {
+			body := strings.ReplaceAll(method, use, instead)
+			return swap(client, method, swap(body, part, "    let entry;\n    {\n"+part+"      "+keep+"\n    }\n"))
+		}
 		for name, v := range map[string]struct {
 			client string
 			taught bool
@@ -470,6 +483,14 @@ func TestClientProfessionStrikeSeam(t *testing.T) {
 			"the loop in a method of its own":        {swap(client, head, "    return this.unused(a, group, steps, first, t0, front);\n  }\n\n          unused(a, group, steps, first, t0, front) {\n"+head), false},
 			"a second one that looks up another way": {remark(client, strings.Replace(seam, lookup, map[string]string{"this.who": "this.fighters.get", "this.fighters.get": "this.who"}[lookup], 1)), false},
 			"the first target under another name":    {strings.NewReplacer("const t0 = "+lookup+"(first.target);\n    if (!t0)", "const tt = "+lookup+"(first.target);\n    if (!tt)", "front(t0)", "front(tt)").Replace(client), false},
+			// The same text, where what it reads is out of reach: t0 stops the turn
+			// as it is queued, front only as the second walk plays.
+			"the first target in a block":     {scoped(target, "entry = t0;", "front(t0)", "front(entry)"), false},
+			"the walk to a target in a block": {scoped(walk, "entry = front;", "front(t", "entry(t"), false},
+			// The whole method, to the byte, where it never runs.
+			"the method in a comment":     {swap(moved, class, "/*\n"+method+"*/\n"+class), false},
+			"the method in a template":    {swap(moved, class, "void String.raw`\n"+method+"`;\n"+class), false},
+			"the method in another class": {swap(moved, class, "class Unused {\n"+method+"}\n"+class), false},
 		} {
 			t.Run(name, func(t *testing.T) {
 				if (v.client == client) != v.taught {
