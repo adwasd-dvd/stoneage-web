@@ -1,7 +1,9 @@
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from promotion import inventory, plan, roots
 
 
@@ -61,6 +63,24 @@ class Promotion(unittest.TestCase):
         (live/"saserver-ai").write_bytes(b"old")
         a, b = inventory(trial, True), inventory(live, False)
         self.assertEqual(plan(a,b,self.card,self.bin,b["program"])["program"],a["program"])
+        # The counts still match if a directory cannot be listed. Simulate
+        # this deterministically, even for an account that can read mode 000.
+        blocked = (trial/"fixtures/client").resolve()/"extra"
+        blocked.mkdir()
+        (blocked/"unseen").write_bytes(b"extra")
+        original = os.scandir
+
+        def deny_one(path):
+            if Path(path) == blocked:
+                raise PermissionError("fixture")
+            return original(path)
+
+        with mock.patch("os.scandir", side_effect=deny_one):
+            with self.assertRaisesRegex(PermissionError, "fixture"):
+                inventory(trial, True)
+        with self.assertRaisesRegex(ValueError, "unexpected client"):
+            inventory(trial, True)
+        (blocked/"unseen").unlink()
         (trial/"fixtures/client/0").write_bytes(b"drift")
         with self.assertRaises(ValueError):
             plan(inventory(trial,True),b,self.card,self.bin,b["program"])

@@ -16,9 +16,16 @@ def git(*args):
 
 def impact(path):
     """Conservative source ownership, not a claim of runtime activation."""
-    name = PurePosixPath(path).name
+    source = PurePosixPath(path)
+    name = source.name
     if name.endswith(("_test.go", ".test.ts", ".test.js")) or path.startswith(
-            ("docs/", "server/tests/", "scripts/", "client/tests/")):
+            ("docs/", "server/tests/", "scripts/", "client/test/", "client/tests/")):
+        return ""
+    # Fixture snapshots can have production extensions, e.g. a frozen battle.ts.
+    if path.startswith(("server/", "proto/")) and "testdata" in source.parts[:-1]:
+        return ""
+    if path.startswith(("client/", "server/cmd/saserver/client_compat/")) and name.endswith(
+            (".test.mjs", ".test.cjs")):
         return ""
     if path.startswith(("proto/", "server/internal/proto/")) or name == "proto.gen.ts":
         return "P"

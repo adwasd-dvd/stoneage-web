@@ -2,6 +2,7 @@
 import argparse
 import json
 import hashlib
+import os
 from pathlib import Path
 
 from train import require, check_digest
@@ -21,6 +22,18 @@ def roots(trial):
                 data=build+"gamedata", exe=build+("saserver" if trial else "saserver-ai"))
 
 
+def package_files(root):
+    # rglob can silently omit an unreadable subtree, even if counts still match.
+    with os.scandir(root) as entries:
+        for entry in entries:
+            require(not entry.is_symlink(), "linked package member")
+            path = Path(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                yield from package_files(path)
+            else:
+                yield path
+
+
 def inventory(root, trial):
     """The trial stores its distribution fixtures outside the source tree."""
     root = Path(root).resolve(strict=True)
@@ -31,10 +44,8 @@ def inventory(root, trial):
     for where, key in ((static, "client"), (build, "gamedata")):
         top = where/key
         require(top.is_dir() and not top.is_symlink(), "linked root")
-        for path in top.rglob("*"):
-            require(not path.is_symlink(), "linked package member")
-            if not path.is_dir():
-                rows[path.relative_to(where).as_posix()] = digest(path)
+        for path in package_files(top):
+            rows[path.relative_to(where).as_posix()] = digest(path)
     rows["config.yaml"] = digest(build/"config.yaml")
     rows["scripts.json"] = digest(static/"scripts.json")
     files = {"client": 39, "gamedata": 4353}
