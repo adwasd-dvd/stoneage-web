@@ -178,7 +178,13 @@ function saProgress(now) {
 			panel, main = withButton, withSend
 		}
 	}
-	battle := patchClientScript(client, "dist/battle.js",
+	// Read battle.js once: the lists of known clients below vouch for the bytes
+	// that get patched, and the file may change between two reads (#2774).
+	shipped, err := fs.ReadFile(client, "dist/battle.js")
+	if err != nil {
+		shipped = nil // not the part that was read before the error
+	}
+	battle := replaceClientScript(shipped,
 		`    this.menuAt = 0; this.selecting = false; this.turns++;`,
 		`    this.menuAt = 0; this.petMenuAt = 0; this.selecting = false; this.turns++;`,
 		`      // 自己倒下：没有人的指令，宠物也不下指令（BattleMenuProc 送 "W|FF|FF"）
@@ -451,13 +457,22 @@ export function saveSettings() {`,
 		}
 	}
 	main, menus = patchProfessionField(main, menus)
-	battle = patchProfessionBattle(battle)
+	battle = patchPetOut(battle)
+	if professionClients[professionClientDigest(shipped)] != "" {
+		battle = patchProfessionBattle(battle)
+	}
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}
-	if shipped, _ := fs.ReadFile(client, "dist/battle.js"); jointClientKnown(shipped) {
+	known := jointClientDigest(shipped)
+	if jointClients[known] != "" {
 		if summon := patchJointSummon(battle); summon != nil {
 			battle = summon
+		}
+	}
+	if jointClients[known] != "" || attackClients[known] != "" {
+		if attack := patchAttackSummon(battle); attack != nil {
+			battle = attack
 		}
 	}
 	if capture := patchCaptureShow(battle); capture != nil {

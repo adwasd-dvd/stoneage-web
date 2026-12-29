@@ -59,7 +59,7 @@ for (const powered of [true, false]) for (const quick of [false, true]) {
 
 // The old positions may still be visible to participants who haven't played
 // the departure animation. Joining with no pet must retire the old pet.
-const existing = { fighters: new Map([[2, { old: true }], [7, { old: true }], [8, { other: true }]]), queue: [] };
+const existing = { fighters: new Map([[2, { old: true }], [7, { old: true }], [8, { other: true }]]), coming: new Map(), queue: [] };
 BattleScreen.prototype.join.call(existing, { fighters: [{ slot: 2, name: "rescuer" }] });
 assert.equal(existing.fighters.get(2).f.name, "rescuer");
 assert.equal(existing.fighters.has(7), false, "a pet from the departed player must not remain");

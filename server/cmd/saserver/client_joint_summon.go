@@ -38,7 +38,7 @@ var jointSummonEdits = []string{
 `,
 }
 
-// patchJointSummon teaches a client that jointClientKnown vouches for what
+// patchJointSummon teaches a client that jointClients vouches for what
 // client/src/battle.ts does since #2751. A turn can arrive while the summons of
 // the one before still wait to play, so a combo looks for the pets in them
 // first. And when nobody in a combo can be shown, the mount HP of a last strike
@@ -49,7 +49,7 @@ func patchJointSummon(battle []byte) []byte {
 }
 
 // jointClients are the clients without #2751, by the SHA-256 of battle.js in
-// the form jointClientKnown brings it to: the official one, and the H5 builds by
+// the form jointClientDigest brings it to: the official one, and the H5 builds by
 // the commits that wrote them. The list is closed: every build of
 // client/src/battle.ts from now on has the change. Do not add a client that
 // was put together for a test.
@@ -66,15 +66,15 @@ var jointClients = map[string]string{
 	"949ebce2a8f2b001fcade16a7f9899ba1aad1c157b21c7fd523e4a848cf8191a": "2acd8823 to a89d3c3d",
 }
 
-// jointClientKnown reports whether dist/battle.js, as the client has it on
-// disk, is one of jointClients. The five edits only work together: a field that
+// jointClientDigest is what jointClients and attackClients list dist/battle.js
+// under, as the client has it on disk. The five edits only work together: a field that
 // lands in a comment, with the summons that use it in code, stops the battle at
 // the first pet called out. Whether a line runs cannot be told from the line,
 // so the file has to be one that was read and played as a whole. Two things may
 // differ: the stamps client/build.mjs puts on imports, and what jointImport
 // lets stand above the import of the helpers. patchJointCombo comes first, for
 // it makes one client of those that differ in the joint playback alone.
-func jointClientKnown(source []byte) bool {
+func jointClientDigest(source []byte) string {
 	if joint := patchJointCombo(source); joint != nil {
 		source = joint
 	}
@@ -82,7 +82,7 @@ func jointClientKnown(source []byte) bool {
 		source = source[top[2]:]
 	}
 	sum := sha256.Sum256(jointStamp.ReplaceAll(source, []byte(`$1"`)))
-	return jointClients[hex.EncodeToString(sum[:])] != ""
+	return hex.EncodeToString(sum[:])
 }
 
 // jointStamp is the stamp of an import, a time in base 36.

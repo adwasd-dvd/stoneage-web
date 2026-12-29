@@ -196,6 +196,97 @@ assert.equal(assets.pending, 0);
 	}
 }
 
+// A page of character art that failed once stayed blank until the player
+// refreshed: only the name was drawn (#2778).
+func TestClientAtlasPageRetry(t *testing.T) {
+	forEachClientEntry(t, testClientAtlasPageRetry)
+}
+
+func testClientAtlasPageRetry(t *testing.T, node, dir string) {
+	files := os.DirFS(dir)
+	res := httptest.NewRecorder()
+	clientFieldCompatibility(http.FileServerFS(files), files).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/assets.js", nil))
+	assetFile := filepath.Join(t.TempDir(), "assets.mjs")
+	if err := os.WriteFile(assetFile, res.Body.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "--input-type=module", "-e", `
+import assert from "node:assert/strict";
+import {pathToFileURL} from "node:url";
+const {Assets} = await import(pathToFileURL(process.argv[1]).href + "?v=1234567890abcdef");
+let now = 0, timers = [];
+globalThis.setTimeout = (fn, ms = 0) => { timers.push({at: now + ms, fn}); };
+const settle = () => new Promise(setImmediate);
+const pass = async ms => {
+  now += ms;
+  const due = timers.filter(t => t.at <= now);
+  timers = timers.filter(t => t.at > now);
+  due.forEach(t => t.fn());
+  await settle();
+};
+console.warn = () => {};
+const requests = new Map(), broken = new Set(), dropped = [];
+const assets = new Assets("/assets/", {
+  deleteTexture: t => dropped.push(t),
+  async loadTexture(url) {
+    const page = Number(url.match(/(\d+)\.png/)[1]);
+    requests.set(page, (requests.get(page) ?? 0) + 1);
+    if (broken.has(page)) throw new Error("interrupted");
+    return {w:1, h:1, indexed:true};
+  }
+});
+assets.manifest = {pageFormat:"png"};
+const draw = async n => { for (let i = 0; i < 5; i++) { assets.page(0, n); await settle(); } return assets.page(0, n); };
+
+// One failure: no request per frame, then the art comes back by itself.
+broken.add(311);
+assert.equal(await draw(311), null);
+assert.equal(requests.get(311), 1);
+broken.delete(311);
+await pass(1999);
+assert.equal(await draw(311), null);
+assert.equal(requests.get(311), 1);
+await pass(1);
+assert.equal((await draw(311))?.w, 1, "page stays blank after one failed request");
+assert.equal(requests.get(311), 2);
+
+// A healthy page is still requested once.
+assert.equal((await draw(209)).w, 1);
+await pass(120000);
+assert.equal((await draw(209)).w, 1);
+assert.equal(requests.get(209), 1);
+
+// A page that keeps failing backs off: 2, 4, 8, 16, 32, then every 60 seconds.
+broken.add(404);
+await draw(404);
+for (const [i, wait] of [2000, 4000, 8000, 16000, 32000, 60000, 60000].entries()) {
+  await pass(wait - 1);
+  await draw(404);
+  assert.equal(requests.get(404), i + 1);
+  await pass(1);
+  await draw(404);
+  assert.equal(requests.get(404), i + 2);
+}
+// Nobody draws it any more: no request.
+await pass(60000);
+await pass(60000);
+assert.equal(requests.get(404), 8);
+
+// A slot that was replaced while waiting is left alone.
+broken.add(500);
+await draw(500);
+const other = {tex:{w:7, h:1}, used:0, core:false};
+assets.pages.set("0/500", other);
+await pass(60000);
+assert.equal(assets.pages.get("0/500"), other);
+assert.equal(assets.pending, 0);
+assert.deepEqual(dropped, []);
+`, assetFile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("atlas page retry: %v: %s", err, out)
+	}
+}
+
 func testClientTransportAndDayPhase(t *testing.T, dir string, generated bool) {
 	t.Helper()
 	files := os.DirFS(dir)

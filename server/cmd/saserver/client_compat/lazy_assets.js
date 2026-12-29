@@ -70,7 +70,22 @@ class AssetQueue {
   }
 }
 
+// The shipped client keeps the empty slot of a failed page, so everyone using
+// that art stays invisible until a refresh. Free the slot after a pause; the
+// next frame that needs the page asks for it again.
 function loadAtlas(assets, set, page, key) {
   const url = assets.pageUrl(set, page);
-  return loadAssetPart(assets, key, signal => assets.renderer.loadTexture(url, set === 0, signal));
+  const slot = assets.pages.get(key);
+  const misses = assets.pageMisses ??= new Map();
+  return loadAssetPart(assets, key, signal => assets.renderer.loadTexture(url, set === 0, signal)).then(texture => {
+    misses.delete(key);
+    return texture;
+  }, error => {
+    const count = misses.get(key) ?? 0;
+    misses.set(key, count + 1);
+    setTimeout(() => {
+      if (assets.pages.get(key) === slot) assets.pages.delete(key);
+    }, Math.min(2000 * 2 ** count, 60000));
+    throw error;
+  });
 }

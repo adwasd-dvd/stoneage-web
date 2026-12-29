@@ -3,21 +3,39 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"strings"
 )
 
 //go:embed client_compat/profession_battle.js
 var clientProfessionBattle []byte
 
+const (
+	petOutOld = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`
+	petOutNew = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`
+)
+
+// patchPetOut marks a fighter that PetOut calls out as a pet, as current
+// clients do themselves. Any client may have it: it stands on its own.
+func patchPetOut(battle []byte) []byte {
+	if patched := replaceClientScript(battle, petOutOld, petOutNew); patched != nil {
+		return patched
+	}
+	return battle
+}
+
+// patchProfessionBattle teaches the battle screen the professions. Call it only
+// for a client that professionClients vouches for: the edits need each other,
+// and nothing in the text around one tells whether it runs, or can reach the
+// names it uses.
 func patchProfessionBattle(battle []byte) []byte {
-	const oldPetOut = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`
-	const newPetOut = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`
-	switch {
-	case bytes.Count(battle, []byte(newPetOut)) == 1 && !bytes.Contains(battle, []byte(oldPetOut)):
-		// Current clients already mark the fighter summoned by PetOut.
-	case bytes.Count(battle, []byte(oldPetOut)) == 1 && !bytes.Contains(battle, []byte(newPetOut)):
-		battle = replaceClientScript(battle, oldPetOut, newPetOut)
-	default:
-		return nil
+	battle = patchPetOut(battle)
+	// The loop over the targets of attackSteps, before and since #2751.
+	loop := `    for (const e of group) {
+      const t = this.fighters.get(e.target);
+      if (!t) continue;
+`
+	if now := strings.Replace(loop, "this.fighters.get", "this.who", 1); bytes.Contains(battle, []byte(now)) {
+		loop = now
 	}
 	updated := replaceClientScript(battle,
 		`export class BattleScreen {`, `import { professionMenu, syncProfessionBattleMP } from "./profession_battle.js";
@@ -104,14 +122,7 @@ export class BattleScreen {
         if (first.kind === "counter")`, `        this.skillIcon(a, first.icon, now);
         if (first.effect) this.animOnce(first.effect, a.x, a.y - 48, now);
         if (first.kind === "counter")`,
-		`    for (const e of group) {
-      const t = this.fighters.get(e.target);
-      if (!t) continue;
-      const g = e.guardian`, `    let previousTarget = t0;
-    for (const e of group) {
-      const t = this.fighters.get(e.target);
-      if (!t) continue;
-      if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));
+		loop+"      const g = e.guardian", "    let previousTarget = t0;\n"+loop+`      if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));
       previousTarget = t;
       const g = e.guardian`,
 		`    const def = this.host.assets.anim(id);
