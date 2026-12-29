@@ -18,15 +18,15 @@ import (
 
 // These isolated inputs exercise the stock damage/critical rolls; they do
 // not set damage or synthesize a reaction result. With neutral stats and
-// Atk 84 against Def 4 + mount Def 4 the high damage roll yields 114;
-// the low roll yields 107, plus the same-level critical bonus of 2.
+// Atk 83 against Def 4 + mount Def 4 the high damage roll yields 114;
+// the low roll yields 106, plus the same-level critical bonus of 2.
 // Repeating a word per round makes this independent of other random draws.
 type rideRoll2754 uint64
 
 func (r rideRoll2754) Uint64() uint64 { return uint64(r) }
 
 const (
-	rideHighRoll2754 rideRoll2754 = 0xfffd000000000001
+	rideHighRoll2754 rideRoll2754 = 0xffff000000000001
 	rideLowRoll2754  rideRoll2754 = 0x0020000000000001
 )
 
@@ -158,7 +158,7 @@ func TestWorldAbsorbCritical2754(t *testing.T) {
 					f.Attr, f.FixQuick, f.FixDef, f.HitBonus, f.Luck = [4]int{}, 100, 4, 1000, 5
 					f.Weapon, f.AttackMin, f.AttackMax = data.ItemAxe, 1, 1
 				}
-				x.Ride.Def, y.FixAtk = 4, 84
+				x.Ride.Def, y.FixAtk = 4, 83
 				if mirror {
 					x.FixAtk, p.FixDef = 160, 0
 				} else {
