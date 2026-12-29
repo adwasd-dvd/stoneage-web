@@ -229,6 +229,7 @@ func (b *Battle) magicRecovery(f *Fighter, c Command, ev *[]Event) {
 		if b.toxicationBlocksHealing(t) {
 			continue
 		}
+		before := b.readRideStates()
 		heal, petHeal := t.heal(int(b.rand(float64(p)*0.9, float64(p)*1.1))) // 骑着时连骑宠一起回复（按缺的比例分）
 		if t.Pet && !t.recovered {
 			t.recovered = true
@@ -236,6 +237,7 @@ func (b *Battle) magicRecovery(f *Fighter, c Command, ev *[]Event) {
 		}
 		e := b.magicEvent(f, t, c, MagicHeal, effect)
 		e.Damage, e.PetDamage = heal, petHeal
+		e.RideUpdates = b.changedRides(before)
 		*ev = append(*ev, e)
 	}
 }
@@ -260,6 +262,7 @@ func (b *Battle) magicRessurect(f *Fighter, c Command, ev *[]Event) {
 		if b.PvP && t.Player {
 			continue // BATTLE_MultiRessurect：PvP 不能复活玩家（宠物可以）
 		}
+		before := b.readRideStates()
 		hp := t.MaxHP
 		if p > 0 {
 			hp = min(t.MaxHP, max(1, int(b.rand(float64(p)*0.9, float64(p)*1.1))))
@@ -275,6 +278,7 @@ func (b *Battle) magicRessurect(f *Fighter, c Command, ev *[]Event) {
 		}
 		e := b.magicEvent(f, t, c, MagicRevive, effect)
 		e.Damage = hp
+		e.RideUpdates = b.changedRides(before)
 		*ev = append(*ev, e)
 	}
 }
@@ -572,6 +576,7 @@ func (b *Battle) attackMagic(f *Fighter, c Command, ev *[]Event) {
 			*ev = append(*ev, e)
 			continue
 		}
+		before := b.readRideStates()
 		R := 0
 		if t.Mag != nil {
 			R = t.Mag.Res[elem]
@@ -620,6 +625,7 @@ func (b *Battle) attackMagic(f *Fighter, c Command, ev *[]Event) {
 			t.KilledBy, t.KilledRide = f.Slot, f.riding()
 		}
 		e.Damage, e.HP, e.Status, e.RideHP = dmg, t.HP, t.Status(), t.rideHP()
+		e.RideUpdates = b.changedRides(before)
 		*ev = append(*ev, e)
 	}
 	if !trueMagic && f.Mag != nil && hits > 0 {
