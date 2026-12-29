@@ -96,8 +96,10 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 			// Same native starter, carried bag and health; no training/quest
 			// intent, route, task handle, receipt, cooldown or party is seeded.
 			m.char.Vital, m.char.Str, m.char.Tgh, m.char.Dex = 100, 100, 100, 100
-			if bossEntry { // retain a risky solo-boss control
-				m.char.Vital, m.char.Str, m.char.Tgh, m.char.Dex = 12, 12, 12, 12
+			if bossEntry {
+				// Build for surviving the opening turn, not winning solo.
+				// The native risk precondition below still has to reject solo.
+				m.char.Vital, m.char.Str, m.char.Tgh, m.char.Dex = 200, 10, 200, 20
 			}
 			m.inv = &inventory{}
 			m.pets = parsePets("")
@@ -116,6 +118,9 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 					t.Error("fixture: missing the native bead")
 					return
 				}
+				// Isolate the frog entry from original-pet binding in this trial.
+				// These starters are not bound MM trainees or blessing recipients.
+				m.aiActor.mmCareOnly = true
 				m.setEventNow(69)
 			}
 		}
