@@ -189,6 +189,13 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 		}
 	}
 	r.intent = residentIntent{MarketReturn: goal == "market" && r.returning, AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
+	if o := w.quest615; o != nil && o.actor == e && !o.next {
+		o.commits++
+		if ranking != nil && ranking == o.ranking && ranking[0].Goal == goal {
+			b := ranking[0]
+			o.selected = quest615BidIdentity{goal, b.Quest, b.Script}
+		}
+	}
 	// A normal, already accepted rescue can follow its own deposit. Never
 	// lengthen a work-ledger dispatch or an alternative from another bid.
 	if goal == "quest" && ranking != nil && e.eventNow(63) && needsHeroStorage(e) {
@@ -470,6 +477,17 @@ func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool 
 // and the risk of having to retry) reduce the expected return.
 func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13]residentBid {
 	r, now := e.aiActor.resident, w.now()
+	o := w.quest615
+	if o != nil {
+		if o.actor != e || o.next {
+			o = nil
+		} else {
+			o.calls++
+			if o.calls != 1 {
+				o = nil
+			}
+		}
+	}
 	options := w.residentOptions(e)
 	trainingRate, observedTraining := w.residentLocalTrainingEstimate(e)
 	var scriptID string
@@ -537,36 +555,75 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	finishMM := w.deferTrainingForMM(e)
 	if !now.Before(r.nextPetQuest) {
+		if o != nil {
+			o.entered = true
+			o.seedID, o.seedNet = bestQuestID, bestQuest.value
+		}
 		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
-			if w.deferIslandForMM(e, plan.ID) || finishMM && !residentRebirthCavePlan(plan.ID) && residentSelectedBid(r.intent).Quest != plan.ID {
+			row := o.row(plan.ID)
+			switch {
+			case w.deferIslandForMM(e, plan.ID):
+				row.rejected("mm-island")
+				continue
+			case finishMM && !residentRebirthCavePlan(plan.ID) && residentSelectedBid(r.intent).Quest != plan.ID:
+				row.rejected("mm-finish")
 				continue
 			}
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
+				row.rejected("rebirth-plan")
 				continue
 			}
 			if plan.ID == "genou-cave" && now.Before(r.nativeRouteFees[genouDeathHoldKey]) {
+				row.rejected("genou-hold")
 				continue
 			}
 			if plan.ID == "hero-island-entry" && w.deferSamugirRescue(e) {
+				row.rejected("rescue")
 				continue
 			}
-			if !residentCanRunActivityWithParty(e, plan.ID) || w.residentQuestFinished(e, plan) ||
-				w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
+			// Preserve the original || short-circuit order; expose the actual branch.
+			switch {
+			case !residentCanRunActivityWithParty(e, plan.ID):
+				row.rejected("party")
+				continue
+			case w.residentQuestFinished(e, plan):
+				row.rejected("finished")
+				continue
+			case w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}):
+				row.rejected("ledger")
 				continue
 			}
 			if program := w.aiActors.activityScripts[plan.ID]; program != nil {
 				if outcome := r.scriptExperience[program.ID]; !outcome.Useful && now.Before(outcome.Until) {
+					row.rejected("script-cooldown")
 					continue
 				}
 			}
 			var bid residentChoice
 			var seconds int
-			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
-				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
+			step, stepOK := w.residentActivityStep(e, plan)
+			if row != nil {
+				row.stepOK, row.stepBlocked = stepOK, step.Blocked != ""
+				row.phase, row.action, row.to = step.Phase, step.Target.Action, step.Target.To
+				row.targetFloor, row.targetX, row.targetY = step.Target.Floor, step.Target.At[0], step.Target.At[1]
+			}
+			if stepOK && step.Blocked == "" {
+				remedies, blocked := w.residentActivityStartCheck(e, plan, step)
+				if row != nil {
+					row.mode, row.remedies = "direct", len(remedies)
+					if blocked != nil {
+						row.startGap, row.startHave, row.startNeed = blocked.Kind, blocked.Have, blocked.Need
+					}
+				}
+				if blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
+					row.rejected("start-check")
 					continue // the route ahead has a gap nothing fills (#660)
 				}
 				bid, seconds = w.timedQuestOpportunity(e, plan, step, state)
+				if row != nil {
+					row.baseQuote, row.baseSeconds = bid.value, seconds
+				}
 				// A just-completed transfer may keep its chosen commission
 				// within the same half-point margin as scored advice.
 				if plan.ID == shellFlowerPlan && bid.value > 0 && e.floor == 2000 && w.northFlowerReady(e) && w.hasItem(e, 13061) && residentSelectedBid(r.intent).Quest == flowerDeparture {
@@ -577,7 +634,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 					bid.value = w.residentQuestOpportunity(&counter, plan, step, state).value + 0.5
 				}
 			} else {
-				quote, ok := w.residentQuestTravelQuote(e, plan)
+				quote, ok := w.residentQuestTravelQuoteObserved(e, plan, row)
 				market := plan.ID == "shinku-cave" && e.floor == fishingVillage && quote.needsBagSpace
 				warehouse := false
 				if plan.ID == "shinku-cave" && e.floor == fishingVillage {
@@ -589,12 +646,22 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				if market {
 					_, quote, ok = w.shinkuMarket(e)
 				}
+				if row != nil {
+					row.mode, row.fareOK, row.cost, row.bagSpace = "travel", ok, quote.cost, quote.needsBagSpace
+					if q := quote.goldGap; q != nil {
+						row.fareGoldGap, row.fareHave, row.fareNeed = true, q.Have, q.Need
+					}
+				}
 				if !ok && (quote.goldGap == nil || !w.canBidToEarn(e)) {
+					row.rejected("travel-quote")
 					continue
 				}
 				bid, seconds = w.timedQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
 					At: activities.Point{e.x, e.y},
 				}}, state)
+				if row != nil {
+					row.baseQuote, row.baseSeconds = bid.value, seconds
+				}
 				bid.value -= .2 + min(.6, .6*float64(quote.cost)/float64(max(1, state.Spendable)))
 				bid.reason = fmt.Sprintf("%s · 采购及前往任务入口还需 %d 石币", plan.Title, quote.cost)
 				if market || warehouse {
@@ -618,11 +685,19 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 					bid.reason += "，优先接回已接的转生任务"
 				}
 			}
-			if bid.value > bestQuest.value {
+			replaces := bid.value > bestQuest.value
+			if row != nil {
+				row.seconds, row.net, row.compared, row.replaces = seconds, bid.value, true, replaces
+				row.previous, row.previousNet = bestQuestID, bestQuest.value
+			}
+			if replaces {
 				bestQuestID, bestQuest = plan.ID, bid
 				timedID, timedChoice, timedSeconds = plan.ID, bid, seconds
 			}
 		}
+	}
+	if o != nil {
+		o.loopWinner, o.loopScore = bestQuestID, bestQuest.value
 	}
 	if bestQuest.value < 3.4 && r.marlonPrep == nil {
 		if _, ok := w.planMarlonDeparture(e); ok {
@@ -1282,6 +1357,15 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			count++
 		}
 		clear(ranking[count:])
+	}
+	if o != nil {
+		o.finalChoice, o.finalScore, o.finished, o.ranking = bestQuestID, bestQuest.value, true, ranking
+		for _, b := range ranking {
+			if b.Goal == "quest" {
+				o.questSlots++
+				o.emittedQuest, o.emittedRate = b.Quest, b.Rate
+			}
+		}
 	}
 	return ranking
 }
