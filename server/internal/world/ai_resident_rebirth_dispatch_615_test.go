@@ -89,6 +89,8 @@ func TestResidentRebirthDispatch615(t *testing.T) {
 				w.addPet(e, pet)
 				r := p.resident
 				if tc.village {
+					// Keep optional gear shopping outside the observation window in every village arm.
+					r.nextGearSupply = now.Add(time.Hour)
 					ordinary := game.Battle.Enemies[95]
 					if ordinary == nil {
 						t.Error("missing the ordinary travel-pet fixture")
