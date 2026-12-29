@@ -97,7 +97,8 @@ func TestWorldAbsorbCritical2754(t *testing.T) {
 			w.Do(func() {
 				owner, opp, watch := w.players[oid], w.players[aid], w.players[vid]
 				owner.x, owner.y, owner.dir = 47, 82, moveDir(1, 0)
-				opp.x, opp.y, watch.x, watch.y = 48, 82, 46, 82
+				opp.x, opp.y = 48, 82
+				watch.x, watch.y, watch.dir = 46, 82, moveDir(1, 0)
 				for _, p := range []*entity{owner, opp} {
 					p.char.Vital, p.char.HP = 1000, 2500
 				}
