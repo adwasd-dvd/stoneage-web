@@ -525,10 +525,10 @@ type warpTestPoint struct{ floor, x, y int }
 
 func TestWarp(t *testing.T) {
 	g := testWorldGameWithData(t, true)
-	// 底包 map/mapwarp.txt 首行：常开固定门，不以运行时 To* 作为预期。
+	// 底包 doujyou/jyajyadou.create 覆盖 mapwarp.txt 同格门；落点按原始数据固定，不读取运行时 To*。
 	from, entry := warpTestPoint{3021, 405, 126}, warpTestPoint{3021, 406, 126}
 	warp, ok := g.WarpAt(entry.floor, entry.x, entry.y)
-	if !ok || warp.Source != "mapwarp.txt" || warp.Period != "NULL" || warp.Free != "" {
+	if !ok || warp.Source != "doujyou/jyajyadou.create" || warp.Period != "" || warp.Free != "" {
 		t.Fatalf("缺少原版常开固定门 %+v：%+v", entry, warp)
 	}
 	walkWarpFixture(t, g, from, entry, 5, 1, warpTestPoint{3022, 1, 7})
