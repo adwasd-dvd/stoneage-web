@@ -78,7 +78,13 @@ func withGeneratedClient(t *testing.T, node string, check func(t *testing.T, nod
 func runJointComboHarness(t *testing.T, node, dir, script string) {
 	t.Helper()
 	files := os.DirFS(dir)
-	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	runServedHarness(t, node, dir, clientFieldCompatibility(http.FileServerFS(files), files), script)
+}
+
+// runServedHarness is runJointComboHarness for the client in dir as handler
+// serves it.
+func runServedHarness(t *testing.T, node, dir string, handler http.Handler, script string) {
+	t.Helper()
 	served := t.TempDir()
 	if err := os.CopyFS(served, os.DirFS(filepath.Join(dir, "dist"))); err != nil {
 		t.Fatal(err)
@@ -149,7 +155,7 @@ func TestClientJointScriptMatchesSource(t *testing.T) {
 	if patched == nil {
 		t.Fatal("the summon patch no longer applies to the joint playback")
 	}
-	if a, b := section(strip("battle.ts")), section(string(patched)); a != b {
+	if a, b := section(strip("battle.ts")), section(withAttackEdits(string(patched))); a != b {
 		t.Fatalf("patched jointSteps differs from client/src/battle.ts:\nsource:  %s\npatched: %s", a, b)
 	}
 }
@@ -411,12 +417,21 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 			return src
 		}
 	}
+	// Every text either patch leaves in a client: the attack edits rewrite some
+	// of the ones before them.
+	var edits []string
+	for i := 1; i < len(jointSummonEdits); i += 2 {
+		edits = append(edits, withAttackEdits(jointSummonEdits[i]))
+	}
+	for i := 1; i < len(attackSummonEdits); i += 2 {
+		edits = append(edits, attackSummonEdits[i])
+	}
 	check := func(t *testing.T, dir, client string) {
 		served := serveBattle(t, dir, client)
 		again := serveBattle(t, dir, served)
-		for i := 1; i < len(jointSummonEdits); i += 2 {
-			if a, b := strings.Count(served, jointSummonEdits[i]), strings.Count(again, jointSummonEdits[i]); a != 1 || b != 1 {
-				t.Errorf("edit %d: in the served client %d times, served again %d times, want 1", i/2+1, a, b)
+		for i, text := range edits {
+			if a, b := strings.Count(served, text), strings.Count(again, text); a != 1 || b != 1 {
+				t.Errorf("edit %d: in the served client %d times, served again %d times, want 1", i+1, a, b)
 			}
 		}
 		// Lines that cannot hold the import back are no reason to leave it.
@@ -425,7 +440,7 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 			if plain == client {
 				t.Error("plain lines: the change does not apply")
 			}
-			if got := serveBattle(t, dir, plain); !strings.Contains(got, jointSummonEdits[1]) {
+			if got := serveBattle(t, dir, plain); !strings.Contains(got, edits[0]) {
 				t.Error("plain lines before the import: the summon patch must apply")
 			}
 		}
@@ -453,6 +468,11 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 					added = append(added, i/2+1)
 				}
 			}
+			for i, text := range edits {
+				if strings.Count(changed, text) != strings.Count(served, text) {
+					added = append(added, i+1)
+				}
+			}
 			if added != nil {
 				t.Errorf("%s: the client must be left alone, got edits %v", name, added)
 			}
@@ -469,12 +489,8 @@ func TestClientJointSummonKeepsUnknownClients(t *testing.T) {
 			t.Run("official with the playback", func(t *testing.T) { check(t, dir, string(patchJointCombo(raw))) })
 			return
 		}
-		if strings.Contains(client, jointSummonEdits[1]) {
-			var undo []string
-			for i := 0; i < len(jointSummonEdits); i += 2 {
-				undo = append(undo, jointSummonEdits[i+1], jointSummonEdits[i])
-			}
-			if client = string(replaceClientScript(raw, undo...)); client == "" {
+		if strings.Contains(client, attackSummonEdits[1]) {
+			if withoutSummonEdits(raw) == nil {
 				t.Fatal("the summon edits are not the ones in client/src/battle.ts")
 			}
 			client = lastJointBuild(t, node, dir)
@@ -506,15 +522,11 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 			t.Fatal(err)
 		}
 		// That build is from before #2751 too.
-		var undo []string
-		for i := 0; i < len(jointSummonEdits); i += 2 {
-			undo = append(undo, jointSummonEdits[i+1], jointSummonEdits[i])
-		}
-		old := replaceClientScript(replaceClientScript(current, undo...), string(steps), string(clientJointStepsOld))
+		old := replaceClientScript(withoutSummonEdits(current), string(steps), string(clientJointStepsOld))
 		if old == nil {
 			t.Fatal("the patched method is not the one built from client/src/battle.ts")
 		}
-		if got := patchJointSummon(patchJointCombo(old)); string(got) != string(current) {
+		if got := patchAttackSummon(patchJointSummon(patchJointCombo(old))); string(got) != string(current) {
 			t.Fatal("the old build must become the current one, byte for byte")
 		}
 		// Served, it must be a build that was: the last one, with the old method.
@@ -529,6 +541,7 @@ func TestClientOldJointNeedleRecoil(t *testing.T) {
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_trap.mjs")
 		runJointComboHarness(t, node, dir, "client_compat/battle_joint_summon.mjs")
+		runJointComboHarness(t, node, dir, "client_compat/battle_attack_summon.mjs")
 	})
 }
 

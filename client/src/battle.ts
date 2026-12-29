@@ -235,8 +235,8 @@ export interface BattleHost {
 export class BattleScreen {
   private host: BattleHost;
   private fighters = new Map<number, Fighter>();
-  // 已收到、还排着队没登场的宠物（petout）：下一回合可能先到，合击要认得他，不能当成缺席或同格原来那只
-  private coming = new Map<number, Fighter>();
+  // 已收到、还排着队没播的叫宠和收宠，每格只留最后一次：f 是要登场的宠物，没有 f 就是这一格要空出来
+  private coming = new Map<number, { f?: Fighter }>();
   private me: number;
   private watch = false;         // 观战（BattleStart.watch）：没有指令面板，只看；"离开观战"送 BattleCommand leave
   private turnMs: number;
@@ -305,6 +305,7 @@ export class BattleScreen {
       const off = f.slot < 10 ? 300 : -300;
       a.x += off; a.y += off;
       this.fighters.set(f.slot, a);
+      this.coming.delete(f.slot); // 这一格换人了
       added.push(a);
     }
     let at = -1;
@@ -352,6 +353,12 @@ export class BattleScreen {
       const saved = this.memKey ? JSON.parse(localStorage.getItem(this.memKey) ?? "null") : null;
       if (saved && typeof saved.lastButton === "string" && typeof saved.petSkill === "number") this.mem = saved;
     } catch { /* 坏掉的资料不用 */ }
+  }
+
+  /** 轮到这个动作播放时站在这一格的人：收包就排动作，前面的叫宠、收宠可能还没播 */
+  private who(slot: number): Fighter | undefined {
+    const c = this.coming.get(slot);
+    return c ? c.f : this.fighters.get(slot);
   }
 
   onTurn(m: S2CBattleTurn) {
@@ -484,7 +491,7 @@ export class BattleScreen {
 
   private eventSteps(group: BattleEvent[]): Step[] {
     const e = group[0];
-    const a = this.fighters.get(e.actor);
+    const a = e.kind === "attack" || e.kind === "counter" ? this.who(e.actor) : this.fighters.get(e.actor);
     if (!a || a.gone) return [];
     const steps: Step[] = [];
     switch (e.kind) {
@@ -595,13 +602,15 @@ export class BattleScreen {
         break;
       case "petin": {
         // BATTLE_PetIn（BS f0）：主人头上冒"Come On!"、SE 216（oft.cpp case 60），宠物转身跑回去、离开战场
-        const t = this.fighters.get(e.target);
+        const t = this.who(e.target);
         if (!t || t.gone) break;
+        const left = {};
+        this.coming.set(e.target, left);
         steps.push(this.waitStep(400, (now) => { this.popup(a, now, { icon: CG.ICON_COME_ON }); sfx(216, a.x); }));
         steps.push(this.waitStep(1, () => { t.dir = (t.homeDir() + 4) & 7; }));
         const off = t.f.slot < 10 ? 400 : -400;
         steps.push(this.moveStep(t, () => [t.homeX + off, t.homeY + off], 700, false));
-        steps.push(this.waitStep(1, () => { t.gone = true; this.fighters.delete(e.target); }));
+        steps.push(this.waitStep(1, () => { t.gone = true; this.fighters.delete(e.target); if (this.coming.get(e.target) === left) this.coming.delete(e.target); }));
         break;
       }
       case "petout": {
@@ -609,10 +618,11 @@ export class BattleScreen {
         const f: BattleFighter = { slot: e.target, name: e.name, sprite: e.sprite, level: e.level, hp: e.hp, maxHp: e.maxHp, mp: 0, maxMp: 0,
           rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };
         const n = new Fighter(f);
-        this.coming.set(f.slot, n);
+        const out = { f: n };
+        this.coming.set(f.slot, out);
         const off = f.slot < 10 ? 400 : -400;
         steps.push(this.waitStep(400, (now) => { this.popup(a, now, { icon: CG.ICON_GO }); }));
-        steps.push(this.waitStep(1, () => { n.x = n.homeX + off; n.y = n.homeY + off; this.fighters.set(f.slot, n); if (this.coming.get(f.slot) === n) this.coming.delete(f.slot); }));
+        steps.push(this.waitStep(1, () => { n.x = n.homeX + off; n.y = n.homeY + off; this.fighters.set(f.slot, n); if (this.coming.get(f.slot) === out) this.coming.delete(f.slot); }));
 
         steps.push(this.moveStep(n, () => [n.homeX, n.homeY], 700, true));
         steps.push(this.waitStep(1, () => { n.dir = n.homeDir(); }));
@@ -849,11 +859,11 @@ export class BattleScreen {
    * 非最后一下只定住目标，最后一下带合计伤害，才有击退、倒下或击飞。
    */
   private jointSteps(group: BattleEvent[]): Step[] {
-    const t = this.coming.get(group[0].target) ?? this.fighters.get(group[0].target);
+    const t = this.who(group[0].target);
     if (!t) return [];
     const last = group[group.length - 1];
     const members = group.flatMap((e) => {
-      const a = this.coming.get(e.actor) ?? this.fighters.get(e.actor);
+      const a = this.who(e.actor);
       return a && !a.gone ? [{ e, a }] : [];
     });
     const { sum, petSum, final } = jointTotals(group, members.map(() => true));
@@ -939,7 +949,7 @@ export class BattleScreen {
     const steps: Step[] = [];
     const first = group[0];
     if (first.shoot > 0 && !a.hidden) return first.shoot === 4 ? this.boomerangSteps(a, group) : this.shootSteps(a, group);
-    const t0 = this.fighters.get(first.target);
+    const t0 = this.who(first.target);
     if (!t0) return [];
     const front = (t: Fighter): [number, number] => {
       const dx = a.homeX - t.homeX, dy = a.homeY - t.homeY, len = Math.hypot(dx, dy) || 1;
@@ -962,9 +972,9 @@ export class BattleScreen {
       steps.push(this.walkStep(a, () => front(t0)));
     }
     for (const e of group) {
-      const t = this.fighters.get(e.target);
+      const t = this.who(e.target);
       if (!t) continue;
-      const g = e.guardian >= 0 ? this.fighters.get(e.guardian) : undefined;
+      const g = e.guardian >= 0 ? this.who(e.guardian) : undefined;
       if (g) {
         // 守护者冲到被守护者身前替他挨打
         steps.push(this.moveStep(g, () => {
@@ -1041,9 +1051,9 @@ export class BattleScreen {
     const steps: Step[] = [];
     const kind = group[0].shoot; // 1 弓、2 投掷斧、3 碎石器
     for (const e of group) {
-      const t0 = this.fighters.get(e.target);
+      const t0 = this.who(e.target);
       if (!t0) continue;
-      const g = e.guardian >= 0 ? this.fighters.get(e.guardian) : undefined;
+      const g = e.guardian >= 0 ? this.who(e.guardian) : undefined;
       const t = g ?? t0;
       let launched = false, at = 0;
       steps.push((now) => {
@@ -1091,8 +1101,8 @@ export class BattleScreen {
    */
   private boomerangSteps(a: Fighter, group: BattleEvent[]): Step[] {
     const hits = group.flatMap((e) => {
-      const guardian = e.guardian >= 0 ? this.fighters.get(e.guardian) : undefined;
-      const t = guardian ?? this.fighters.get(e.target);
+      const guardian = e.guardian >= 0 ? this.who(e.guardian) : undefined;
+      const t = guardian ?? this.who(e.target);
       return t ? [{ e, t }] : [];
     });
     if (hits.length === 0) return [];
