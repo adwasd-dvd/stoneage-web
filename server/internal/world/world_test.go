@@ -55,11 +55,19 @@ func setup(t *testing.T) (*World, store.Store, *data.Game) {
 
 func testWorldGame(t *testing.T) *data.Game {
 	t.Helper()
+	return testWorldGameWithData(t, false)
+}
+
+func testWorldGameWithData(t *testing.T, required bool) *data.Game {
+	t.Helper()
 	dir := os.Getenv("STONEAGE_TEST_DATA")
 	if dir == "" {
 		dir = "../../../gamedata"
 	}
 	if _, err := os.Stat(dir); err != nil {
+		if required {
+			t.Fatalf("传送回归缺少原版数据：%v", err)
+		}
 		t.Skip("没有原版数据")
 	}
 	gameOnce.Do(func() { gameOnce.g, gameOnce.err = data.Load(dir) })
@@ -513,32 +521,79 @@ func TestSignBoard(t *testing.T) {
 	}
 }
 
+type warpTestPoint struct{ floor, x, y int }
+
 func TestWarp(t *testing.T) {
-	w, db, g := setup(t)
-	// 找一个旁边有可走格的传送点，从旁边走上去
-	for floor, warps := range g.Warps {
-		f := g.Floors[floor]
-		for p, warp := range warps {
-			for d := 0; d < 8; d++ {
-				sx, sy := p[0]-MOVE[d][0], p[1]-MOVE[d][1]
-				if _, isWarp := g.WarpAt(floor, sx, sy); isWarp || !g.Tiles.Walkable(f, sx, sy) || !g.Tiles.CanStep(f, sx, sy, p[0], p[1]) {
-					continue
-				}
-				c := newChar(t, db, "walker", floor, sx, sy)
-				cl := &fakeClient{}
-				w.Enter(c, cl)
-				cl.take()
-				w.Move(int(c.ID), sx, sy, d)
-				ef, ok := find[*proto.EnterFloor](cl.take())
-				if !ok || ef.Floor != warp.ToFloor || ef.X != warp.ToX || ef.Y != warp.ToY {
-					t.Fatalf("踩到 (%d,%d,%d) 应传送到 %d(%d,%d)，得到 %+v", floor, p[0], p[1], warp.ToFloor, warp.ToX, warp.ToY, ef)
-				}
-				t.Logf("传送：%d(%d,%d) → %d %s (%d,%d)", floor, p[0], p[1], ef.Floor, ef.Name, ef.X, ef.Y)
-				return
-			}
+	g := testWorldGameWithData(t, true)
+	// 底包 map/mapwarp.txt 首行：常开固定门，不以运行时 To* 作为预期。
+	from, entry := warpTestPoint{3021, 405, 126}, warpTestPoint{3021, 406, 126}
+	warp, ok := g.WarpAt(entry.floor, entry.x, entry.y)
+	if !ok || warp.Source != "mapwarp.txt" || warp.Period != "NULL" || warp.Free != "" {
+		t.Fatalf("缺少原版常开固定门 %+v：%+v", entry, warp)
+	}
+	walkWarpFixture(t, g, from, entry, 5, 1, warpTestPoint{3022, 1, 7})
+}
+
+func TestWarpFreeMore(t *testing.T) {
+	g := testWorldGameWithData(t, true)
+	// princess.create:30–35 / warppoint.arg:2–8：复用旧红的入口，不能把表里的回落格当固定目的地。
+	from, entry := warpTestPoint{7217, 15, 14}, warpTestPoint{7217, 15, 13}
+	warp, ok := g.WarpAt(entry.floor, entry.x, entry.y)
+	if !ok || warp.Source != "eden3/princess/princess.create" || warp.Period != "" || !strings.HasPrefix(warp.Free, "FREEMORE") {
+		t.Fatalf("缺少原版 FREEMORE 门 %+v：%+v", entry, warp)
+	}
+	t.Run("level_1_matches", func(t *testing.T) {
+		// 不满足前面的 LV>90；最后一条 LV>0 只有一个 TO。
+		walkWarpFixture(t, g, from, entry, 3, 1, warpTestPoint{60215, 29, 29})
+	})
+	t.Run("level_0_falls_back", func(t *testing.T) {
+		// 仅测试输入：恰好不满足 LV>0，必须发 EnterFloor 回到入口同格，不能只是走上入口。
+		walkWarpFixture(t, g, from, entry, 3, 0, warpTestPoint{7217, 15, 13})
+	})
+}
+
+func walkWarpFixture(t *testing.T, g *data.Game, from, entry warpTestPoint, dir, level int, want warpTestPoint) {
+	t.Helper()
+	f := g.Floors[from.floor]
+	if f == nil || from.floor != entry.floor || from.x+MOVE[dir][0] != entry.x || from.y+MOVE[dir][1] != entry.y ||
+		!g.Tiles.Walkable(f, from.x, from.y) || !g.Tiles.CanStep(f, from.x, from.y, entry.x, entry.y) {
+		t.Fatalf("夹具不符：不能一步从 %+v 踩入 %+v（方向 %d）", from, entry, dir)
+	}
+	if _, ok := g.WarpAt(from.floor, from.x, from.y); ok {
+		t.Fatalf("起点 %+v 不应有传送门", from)
+	}
+	w, db, _ := setupWithGame(t, g)
+	c := newChar(t, db, "walker", from.floor, from.x, from.y)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	if ef, ok := find[*proto.EnterFloor](cl.take()); !ok || ef.Floor != from.floor || ef.X != from.x || ef.Y != from.y {
+		t.Fatalf("登录必须在起点 %+v：%+v", from, ef)
+	}
+	id := int(c.ID)
+	if level != c.Level {
+		// 注入条件边界，不走建角限制，不改 Warp、地图或被测求值。
+		w.Do(func() { w.players[id].char.Level = level })
+	}
+	w.Move(id, from.x, from.y, dir)
+	var ef *proto.EnterFloor
+	var count int
+	for _, msg := range cl.take() {
+		if v, ok := msg.(*proto.EnterFloor); ok {
+			ef, count = v, count+1
 		}
 	}
-	t.Fatal("没有找到可测试的传送点")
+	if count != 1 || ef == nil || (warpTestPoint{ef.Floor, ef.X, ef.Y}) != want {
+		t.Fatalf("LV=%d 从 %+v 踩入 %+v 应恰有一次 EnterFloor 到 %+v，实际 %d 次，末条 %+v", level, from, entry, want, count, ef)
+	}
+	var landed warpTestPoint
+	w.Do(func() {
+		if p := w.players[id]; p != nil {
+			landed = warpTestPoint{p.floor, p.x, p.y}
+		}
+	})
+	if landed != want || w.Panics() != 0 {
+		t.Fatalf("权威落点应为 %+v，实际 %+v，World panic=%d", want, landed, w.Panics())
+	}
 }
 
 func TestStatusOnEnter(t *testing.T) {
