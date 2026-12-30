@@ -70,12 +70,15 @@ type ResidentBBSItem struct {
 // Neither a step nor an offer refresh makes a repeated request new.
 type residentBBSEventKey struct {
 	board, kind, quest, reason, item string
+	guard                            string // two guardians of one quest share a name
+	life                             int
 }
 
 func (event *ResidentBBSEvent) dedupeKey(board string) residentBBSEventKey {
 	k := residentBBSEventKey{board: board, kind: event.Kind}
 	if q := event.QuestHelp; event.Kind == questHelpEvent && q != nil {
 		k.quest, k.reason, k.item = q.Quest, q.Reason, q.Item
+		k.guard, k.life = q.Guard, q.Life
 	}
 	return k
 }
@@ -136,6 +139,9 @@ func residentBBSEventText(event *ResidentBBSEvent) string {
 	place := fmt.Sprintf("%s (%d,%d)", strings.TrimSpace(event.FloorName), event.X, event.Y)
 	switch event.Kind {
 	case questHelpEvent:
+		if q := event.QuestHelp; q != nil && q.Reason == questHelpDefeat {
+			return "求助：" + event.Target + "单人挑战" + q.Item + "战败，询问同伴的取胜条件"
+		}
 		return "求助：" + event.Target + "的任务准备"
 	case fareCompletionEvent:
 		return "筹款后接回并完成" + event.Target

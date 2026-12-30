@@ -441,7 +441,7 @@ func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buye
 		c := e.char
 		c.Gold, c.Items, c.Pets = c.Gold+other.gold-side.gold, inventories[i].String(), bags[i].String()
 		c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
-		s := w.aiActorSnapshot(e, c)
+		s := w.aiActorSnapshotWithPets(e, c, bags[i])
 		points := 0
 		if quote.price == 0 {
 			if w.RecordAIHistory {

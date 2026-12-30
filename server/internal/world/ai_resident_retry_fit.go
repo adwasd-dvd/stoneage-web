@@ -127,3 +127,57 @@ func residentRetryOpening(e *entity, ft *fight, foe *battle.Fighter, normal, ris
 	}
 	return normal, b.EstimateNormalHit(foe, &stance)
 }
+
+// Compare a legal new opening with the old normal opening against the actual
+// NPC data. Unlike a random-training probe, this uses only the exact selected NPC
+// formation and does not mutate the resident, world RNG or live battle.
+func (w *World) genouImprovedSkillRetry(e *entity, floor, failedSkill int) bool {
+	if failedSkill == 541 || w.aiActors == nil || !w.aiActors.adaptiveTraining || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + genouQuestID)
+	if !ok {
+		return false
+	}
+	var guard *entity
+	for _, step := range plan.Stage {
+		if step.Target.Floor == floor && step.Target.Action == "battle" {
+			guard = w.residentActivityGuard(step.Target, true)
+			break
+		}
+	}
+	if genouRetryGuard(guard) != floor {
+		return false
+	}
+	slot := e.pets.Battle
+	probe, bag, owned := *e, *e.pets, *e.pets.Pets[slot]
+	probe.pets, bag.Pets[slot] = &bag, &owned
+	player, pet := w.playerFighter(&probe, 0), w.petFighter(&probe, slot, 5)
+	if player == nil || pet == nil || !player.Alive() || !pet.Alive() {
+		return false
+	}
+	for i := range 3 {
+		rng := rand.New(rand.NewPCG(uint64(floor), uint64(i+1)))
+		view := &World{game: w.game, rnd: rng, Rules: w.Rules}
+		b := battle.New(rng)
+		p, q := *player, *pet
+		b.Add(&p)
+		b.Add(&q)
+		foes := view.npcEnemies(guard.npc.Arg)
+		if len(foes) == 0 {
+			return false
+		}
+		for _, foe := range foes {
+			b.Add(foe)
+		}
+		target := b.AutoAttackTarget(0)
+		if target < 0 {
+			return false
+		}
+		ft := &fight{b: b}
+		if genouFinishingSkill(ft, &q, target) == nil {
+			return false
+		}
+	}
+	return true
+}

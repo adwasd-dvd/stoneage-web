@@ -345,6 +345,9 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		line := remedy.supplyLine()
 		line.stockProgram = remedy.stockProgram
 		line.heroEntryFare = p.ID == residentHeroIslandEntryScript.ID && line.item.Name == "feather:1000"
+		if plan, ok := playerAssistPlan(playerQuestPrefix + genouQuestID); ok && w.aiActors.activityScripts[genouQuestID] == p {
+			line.genouRetryFare = line.item.Name == fmt.Sprintf("feather:%d", plan.StartFeather)
+		}
 		lines = append(lines, line)
 		texts = append(texts, remedy.describe())
 	}
