@@ -41,6 +41,22 @@ func TestResidentPracticeReturnRecordAndHandback615(t *testing.T) {
 	}
 }
 
+// Native gate, field and counter steps are real; the credited income and
+// post-triage recovery are fixtures, not battle payout or travel telemetry.
+func TestResidentPracticeEarnsNativeReturnFare615(t *testing.T) {
+	for _, scenario := range []string{"funded_once", "narrowed_during_funding", "revoked_during_funding",
+		"cash_only_after_return", "low_hp_return_without_funding", "village_cash_without_gate"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, _ := trainingCampaignTestWorld(t)
+			completed := false
+			w.Do(func() { completed = practiceLocalReturnFare615(t, w, scenario) })
+			if panics := w.Panics(); !completed || panics != 0 {
+				t.Fatalf("fare control did not reach its success boundary: completed=%t World panics=%d", completed, panics)
+			}
+		})
+	}
+}
+
 func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	t.Helper()
 	if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
@@ -68,8 +84,14 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	prepareSharedAssistResident(w, e)
 	e.char.Level, e.char.Trans, e.char.Gold, e.char.Charm = 9, 0, 50000, 100
 	e.char.Hometown, e.char.Elder = 1, -1
+	funding := false
+	switch scenario {
+	case "funded_once", "narrowed_during_funding", "revoked_during_funding",
+		"cash_only_after_return", "low_hp_return_without_funding", "village_cash_without_gate":
+		funding = true
+	}
 	registered := scenario == "native_registered_fishing_record" || scenario == "foreign_record_single_spare" || scenario == "foreign_record_late_warp_block"
-	foreign := scenario == "foreign_record_single_spare" || scenario == "foreign_birth_single_spare" ||
+	foreign := funding || scenario == "foreign_record_single_spare" || scenario == "foreign_birth_single_spare" ||
 		scenario == "foreign_record_late_warp_block" || scenario == "foreign_birth_fare_over_budget"
 	wantLanding := data.Hometown{Floor: fishingElderHouse, X: 20, Y: 16}
 	if foreign {
@@ -103,6 +125,14 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	}
 	e.pets.Battle, e.pets.Pets[1] = 1, pet
 	e.char.HP, e.char.MP = w.maxHPMP(e)
+	if funding {
+		offer := w.trainingReturnOffer(e)
+		if offer.shop == nil || offer.good.price <= 1 || !residentCounter(offer.shop).reached(e.x, e.y) {
+			t.Error("fixture: real 13062 quote and counter required for funding control")
+			return false
+		}
+		e.char.Gold = w.residentProtectedGold(e) + offer.good.price - 1
+	}
 	pets, cmd := w.residentPracticeGoals(e)
 	if registered {
 		// The identical targets without the planner's internal mode still
@@ -133,6 +163,9 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	same := func(state string) bool {
 		return e.assistTask == task && e.aiActor.resident.sharedAssist == run && task.state == state && task.training == train &&
 			train.destination.goals == goals && goals.pets[1] == pet && train.wins == 0 && train.session.fees == 0
+	}
+	if funding {
+		return observePracticeFareFunding615(t, w, e, task, scenario, same)
 	}
 	stop, why := w.trainingCampaignPlan(e, train.destination)
 	offer := w.trainingReturnOffer(e)
@@ -306,6 +339,151 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 }
 
 // Use the original SavePoint talk/confirmation, not a synthetic record.
+func observePracticeFareFunding615(t *testing.T, w *World, e *entity, task *playerAssistTask, scenario string, same func(string) bool) bool {
+	t.Helper()
+	train := task.training
+	offer := w.trainingReturnOffer(e)
+	price := offer.good.price
+	cap := task.start.GoldLimit
+	initialGold, initialBag := e.char.Gold, e.inv.String()
+	home, birth, elder, flags := w.elderPos(e), e.char.Hometown, e.char.Elder, e.char.SavePoints
+	unspent := func(gold int) bool {
+		return e.char.Gold == gold && e.inv.String() == initialBag && !w.hasItem(e, 13062) &&
+			w.elderPos(e) == home && e.char.Hometown == birth && e.char.Elder == elder && e.char.SavePoints == flags
+	}
+	if cap != price-1 || cap != w.residentDiscretionaryGold(e) || !task.start.ConfirmGold || !same("running") ||
+		w.trainingHasFreeLocalReturn(e, task) || !unspent(initialGold) {
+		t.Error("fixture: same native binding must start exactly one spendable coin short, without a ticket")
+		return false
+	}
+	clock := w.now
+	now := w.now()
+	w.now = func() time.Time { return now }
+	defer func() { w.now = clock }()
+	beat := func() {
+		now = now.Add(time.Second)
+		w.stepPlayerAssistTraining(e, task)
+	}
+	if scenario != "village_cash_without_gate" {
+		for i := 0; i < 160 && e.floor == fishingVillage && same("running"); i++ {
+			beat()
+		}
+		if e.floor != fishingOutskirts || !train.gate || !same("running") || !unspent(initialGold) {
+			t.Errorf("first boundary: native exit into the fare gate not reached, floor=%d status=%s", e.floor, task.detail)
+			return false
+		}
+		beat() // observe the safe, still-underfunded stationary branch before crediting any income
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		if e.floor != fishingOutskirts || area == nil || area.ProbMax <= 0 || train.area != area.Index ||
+			train.destination.floor != fishingOutskirts || !train.next.After(now) || !same("running") || !unspent(initialGold) {
+			t.Errorf("first boundary: no real safe stationary fare step while short, floor=%d status=%s", e.floor, task.detail)
+			return false
+		}
+		switch scenario {
+		case "narrowed_during_funding":
+			cap--
+			task.start.GoldLimit = cap
+		case "revoked_during_funding":
+			task.start.ConfirmGold = false
+		}
+		low := scenario == "low_hp_return_without_funding"
+		if low {
+			e.char.HP = 1
+			if w.residentDiscretionaryGold(e) >= price || !w.belowEncounterHP(e, 95) {
+				t.Error("fixture: low-HP return is still short of usable funds")
+				return false
+			}
+		} else {
+			e.char.Gold = w.residentProtectedGold(e) + 2*price // simulated income, no fabricated transaction
+		}
+		returnGold := e.char.Gold
+		goal := w.fishingResidentCircuit().returnVillage[0]
+		warp, ok := w.game.WarpAt(fishingOutskirts, goal.x, goal.y)
+		for i := 0; i < 80 && e.floor == fishingOutskirts && same("running"); i++ {
+			beat()
+		}
+		if !ok || warp.Free != "" || e.floor != fishingVillage || e.floor != warp.ToFloor || e.x != warp.ToX || e.y != warp.ToY ||
+			!same("running") || !unspent(returnGold) || train.clinic != low {
+			t.Errorf("first boundary: native gate return/clinic split failed, floor=%d clinic=%t status=%s", e.floor, train.clinic, task.detail)
+			return false
+		}
+		if low {
+			// Isolate the later fare decision. This does not prove a clinic visit.
+			if w.visitorFare(e, task) || !train.clinic || w.residentDiscretionaryGold(e) >= price || !unspent(returnGold) {
+				t.Error("low-HP crossing must clear the gate without approving a fare")
+				return false
+			}
+			train.clinic = false
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			e.char.Gold = w.residentProtectedGold(e) + 2*price
+		}
+	} else {
+		e.char.Gold = w.residentProtectedGold(e) + 2*price // more cash at the counter is not a funding trip
+	}
+	if scenario == "cash_only_after_return" {
+		// Walk to the counter on native steps, then isolate its live check
+		// before visitorFare can send the resident back out to earn again.
+		counter := residentCounter(offer.shop)
+		before := e.char.Gold
+		for i := 0; i < 160 && same("running") && e.floor == fishingVillage && !counter.reached(e.x, e.y); i++ {
+			beat()
+		}
+		if !same("running") || e.floor != fishingVillage || !counter.reached(e.x, e.y) || !unspent(before) {
+			t.Errorf("first boundary: native counter not reached before the spendable-gold control: %s", task.detail)
+			return false
+		}
+		// A wallet large enough to pay is not enough after reserve/principal.
+		e.char.Gold = w.residentProtectedGold(e) + price - 1
+		if e.char.Gold < price || w.residentDiscretionaryGold(e) >= price {
+			t.Error("fixture: expected nominal cash but insufficient discretionary gold")
+			return false
+		}
+		before = e.char.Gold
+		if !w.stepTrainingKit(e, task) || !same("paused") || !unspent(before) || task.start.GoldLimit != cap {
+			t.Error("returned fare must not spend the reserve or principal")
+			return false
+		}
+		return true
+	}
+	before := e.char.Gold
+	if w.residentDiscretionaryGold(e) < 2*price {
+		t.Error("fixture: enough spendable gold for two fares at the decision")
+		return false
+	}
+	for i := 0; i < 160 && same("running") && !w.hasItem(e, 13062); i++ {
+		if !unspent(before) || e.floor != fishingVillage {
+			t.Error("changed assets or departed before the single native sale")
+			return false
+		}
+		beat()
+	}
+	if task.start.GoldLimit != cap || e.floor != fishingVillage || w.elderPos(e) != home ||
+		e.char.Hometown != birth || e.char.Elder != elder || e.char.SavePoints != flags {
+		t.Error("fare decision must preserve the cap, village and original record")
+		return false
+	}
+	if scenario != "funded_once" {
+		if !same("paused") || !unspent(before) || !strings.Contains(task.detail, "足够预算") {
+			t.Errorf("expected the fare gate to pause without one debit: %s", task.detail)
+			return false
+		}
+		return true
+	}
+	slot := w.marefiaSoloFeather(e, 13062, "0 2000 65 58")
+	if slot < data.EquipSlots || e.inv[slot].count() != 1 || w.countItem(e, 13062) != 1 || e.char.Gold != before-price ||
+		!residentCounter(offer.shop).reached(e.x, e.y) || !same("running") {
+		t.Errorf("first boundary: funded sale did not issue one native ticket and one exact debit: %s", task.detail)
+		return false
+	}
+	ticket, bag := e.inv[slot], e.inv.String()
+	beat()
+	if !same("running") || e.char.Gold != before-price || e.inv.String() != bag || e.inv[slot] != ticket || task.start.GoldLimit != cap {
+		t.Error("next beat must keep the same ticket without a second purchase or a budget change")
+		return false
+	}
+	return true
+}
+
 func registerPracticeReturn615(t *testing.T, w *World, e *entity, id int, landing data.Hometown) bool {
 	t.Helper()
 	birth := 0 // Different from the record, so birth fallback cannot pass.

@@ -1805,7 +1805,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if pets == [PetSlots]*Pet{} || pets != bid.practiceGoals || !w.startResidentSharedGoalAt(e, cmd, "渔村自选练级", nil, false, assistResidentPractice) {
 				return false
 			}
-			e.assistTask.training.pairPractice = true
+			task := e.assistTask
+			task.training.pairPractice = true
+			w.bindResidentPracticeFare(e, task)
 			return true
 		}
 		if bid.Script == trioTrainingID {

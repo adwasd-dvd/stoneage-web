@@ -141,10 +141,65 @@ func (w *World) stepTrainingOrigin(e *entity, task *playerAssistTask, v int) {
 	w.assistStationary(e, &t.next)
 }
 
+// A one-shot redecision for the native visitor fare, not a new task budget.
+// It is never materialized in a checkpoint or copied to a replacement task.
+type residentPracticeFare struct {
+	run         *residentSharedAssist
+	goals       *trainingGoals
+	target      [1 + PetSlots]int
+	pets        [PetSlots]*Pet
+	record      data.Hometown
+	limit       int
+	quote       int // set only at the safe, still-short native funding stop
+	shortGold   int
+	returnEpoch int
+	returned    bool
+}
+
+// Only the internal self-choice bid may remember the automatically clamped
+// starting allowance. Explicit starts must not infer provenance from gold.
+func (w *World) bindResidentPracticeFare(e *entity, task *playerAssistTask) {
+	t := task.training
+	if !t.destination.selfChosenResidentPractice(e) || !w.residentPracticeOwnsReturn(e, task) || !task.start.ConfirmGold {
+		return
+	}
+	record := w.elderPos(e)
+	if v := practiceRecordVillage(record.Floor); v == 0 || v == fishingVillage {
+		return
+	}
+	offer := w.trainingReturnOffer(e)
+	limit := task.start.GoldLimit
+	if offer.shop == nil || limit != w.residentDiscretionaryGold(e) || limit >= offer.good.price {
+		return
+	}
+	g := t.destination.goals
+	t.practiceFare = &residentPracticeFare{
+		run: e.aiActor.resident.sharedAssist, goals: g, target: g.target, pets: g.pets, record: record, limit: limit,
+	}
+}
+
+func (w *World) liveResidentPracticeFare(e *entity, task *playerAssistTask) *residentPracticeFare {
+	t := task.training
+	f := t.practiceFare
+	if f == nil {
+		return nil
+	}
+	g := t.destination.goals
+	if !t.destination.selfChosenResidentPractice(e) || !w.residentPracticeOwnsReturn(e, task) || w.players[e.id] != e ||
+		f.run != e.aiActor.resident.sharedAssist || f.goals != g || f.target != g.target || f.pets != g.pets || g.check(w, e) != "" ||
+		f.record != w.elderPos(e) || !task.start.ConfirmGold || task.start.GoldLimit != f.limit ||
+		f.returned && (e.floor != fishingVillage || f.returnEpoch != e.moveEpoch) {
+		t.practiceFare = nil
+		return nil
+	}
+	return f
+}
+
 // Visitors without a local record farm within walking distance of the
 // fishing gate until the next return ticket and treatment are covered.
 func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 	t, c := task.training, w.fishingResidentCircuit()
+	fare := w.liveResidentPracticeFare(e, task)
 	if !t.gate && e.floor != fishingVillage {
 		return false
 	}
@@ -160,6 +215,7 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 	if e.floor == fishingVillage {
 		t.gate = false
 		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") >= 0 || t.clinic {
+			t.practiceFare = nil
 			return false
 		}
 		if w.freeBagSlots(e) == 0 {
@@ -168,6 +224,9 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 		}
 		if ready {
 			return false
+		}
+		if fare != nil {
+			fare.quote, fare.returned = 0, false
 		}
 		t.gate = true
 		walk(c.leaveVillage[0])
@@ -181,7 +240,21 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 		t.clinic = true
 	}
 	if ready || t.clinic {
-		walk(c.returnVillage[0])
+		if t.clinic {
+			t.practiceFare = nil // low HP can return without any funding proof
+		}
+		goal := c.returnVillage[0]
+		epoch := e.moveEpoch
+		walk(goal)
+		// Observe the actual native crossing, not a gate flag or merely a
+		// later village position. A clinic trip never confers this decision.
+		if fare != nil && !t.clinic && ready && fare.quote == offer.good.price && fare.quote > fare.limit &&
+			e.char.Gold > fare.shortGold && e.floor == fishingVillage && e.moveEpoch == epoch+1 && w.liveResidentPracticeFare(e, task) == fare {
+			if warp, ok := w.game.WarpAt(fishingOutskirts, goal.x, goal.y); ok && warp.Free == "" &&
+				warp.ToFloor == e.floor && warp.ToX == e.x && warp.ToY == e.y && fare.quote <= w.residentDiscretionaryGold(e) {
+				fare.returned, fare.returnEpoch = true, e.moveEpoch
+			}
+		}
 		return true
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
@@ -190,7 +263,11 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 		return true
 	}
 	t.destination.floor, t.area = e.floor, area.Index
+	next, gold := t.next, e.char.Gold
 	w.assistStationary(e, &t.next)
+	if fare != nil && offer.good.price > fare.limit && !t.next.Equal(next) && w.liveResidentPracticeFare(e, task) == fare {
+		fare.quote, fare.shortGold, fare.returned = offer.good.price, gold, false
+	}
 	return true
 }
 

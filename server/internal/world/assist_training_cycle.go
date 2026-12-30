@@ -21,6 +21,7 @@ type trainingCycle struct {
 	session                     trainingSession
 	avoidUntil                  time.Time
 	gate                        bool
+	practiceFare                *residentPracticeFare
 	clinic                      bool
 	visits                      int
 	restingSince, checkAgain    time.Time
@@ -361,7 +362,9 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 				offer := w.trainingReturnOffer(e)
 				canBuy := offer.shop != nil && offer.good.price <= cash && (!selfPractice || w.freeBagSlots(e) > 0)
 				if selfPractice {
-					canBuy = canBuy && task.start.ConfirmGold && offer.good.price > 0 && offer.good.price <= task.start.GoldLimit
+					fare := w.liveResidentPracticeFare(e, task)
+					funded := fare != nil && fare.returned && fare.quote == offer.good.price
+					canBuy = canBuy && task.start.ConfirmGold && offer.good.price > 0 && (offer.good.price <= task.start.GoldLimit || funded)
 					if !canBuy {
 						w.pausePlayerAssistTask(e, "缺少合法返村羽毛，须有报价、空位和足够预算")
 						return true
@@ -371,6 +374,10 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 					if walk(residentCounter(offer.shop), "buy") {
 						return true
 					}
+					if selfPractice {
+						// Spend this task-local decision once, even if the native sale refuses.
+						t.practiceFare = nil
+					}
 					w.face(e, offer.shop)
 					if !w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
 						w.pausePlayerAssistTask(e, "返村羽毛购买失败，请检查余额和空位")
@@ -379,6 +386,8 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 					}
 					return true
 				}
+			} else if selfPractice {
+				t.practiceFare = nil
 			}
 		}
 		if w.aiActors.adaptiveTraining && (w.equipResidentLoot(e) || w.trainingExchange(e)) {
