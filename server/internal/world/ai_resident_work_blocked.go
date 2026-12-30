@@ -59,8 +59,9 @@ const (
 // In-memory only. A paused useitem can continue on its interruption map
 // without making that map a valid start for a new script.
 type residentItemCheckpoint struct {
-	run   *residentScriptRun
-	floor int
+	run           *residentScriptRun
+	floor         int
+	flightReasked bool // one stale-question recheck per interruption, never saved
 }
 
 func (c *residentItemCheckpoint) valid(e *entity, p *activities.Script, now time.Time) bool {

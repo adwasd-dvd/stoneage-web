@@ -977,7 +977,7 @@ func (w *World) stepAIResident(e *entity) {
 				if w.stepResidentLedgerPlanner(e) {
 					return
 				}
-			} else if l.planner.events != 0 {
+			} else if l.planner.events != 0 || l.planner.flightRetry != nil {
 				floor, x, y := e.floor, e.x, e.y
 				w.stepResidentRuleAction(e)
 				if e.aiActor == p && p.entity == e && p.resident == r && r.workLedger == l && e.floor == floor && l.planner.pending == nil &&

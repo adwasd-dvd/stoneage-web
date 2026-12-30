@@ -269,6 +269,7 @@ type residentLedgerPlanState struct {
 	withdrawal                 *ledgerWithdrawal
 	triggers                   map[string]ledgerGapIdentity
 	gapRetry                   *ledgerGapRetry
+	flightRetry                *ledgerFlightRecheck
 	huntRefresh                *ledgerHuntQuote
 	refresh                    *forumPriceRefresh
 	revisit                    *residentLedgerSupplyQuote
@@ -326,6 +327,7 @@ type residentLedgerPlanRequest struct {
 	fareEvidence                ledgerFareEvidence
 	hunt                        *ledgerHuntQuote
 	afterMove                   *ledgerGapRetry
+	flightCheck, flightRecheck  *ledgerFlightRecheck
 	blocked                     bool
 	training                    *residentTrainingQuote
 	deadline, waitUntil         time.Time
@@ -372,6 +374,9 @@ func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, n
 	r := e.aiActor.resident
 	p := &l.planner
 	w.aiActors.workLedgerStats.Model.Enabled = true
+	if c := p.flightRetry; c != nil && !c.live(w, e, l, now) {
+		p.flightRetry = nil
+	}
 	pets, quests := residentLedgerPetKinds(e), residentLedgerQuestsDone(e)
 	cashReady := e.char.Gold >= w.residentCashReserve(e)+r.credit.Principal
 	var events residentLedgerPlanEvents
@@ -626,9 +631,11 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		if q.replied {
 			reasons = &stats.StaleAfterCallback
 		}
+		recheckGap := false
 		switch {
 		case p.events != 0:
 			reasons.Event++
+			recheckGap = true
 		case q.floor != e.floor:
 			reasons.Floor++
 			// Keep only the original block identities. Drop the old reply,
@@ -641,10 +648,14 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 			reasons.Life++
 		case q.goal != residentLedgerBid(residentSelectedBid(r.intent)):
 			reasons.Goal++
+			recheckGap = true
 		case !q.intentUntil.Equal(r.intent.Until):
 			reasons.IntentUntil++
+			recheckGap = true
 		case !w.ledgerQuestionReady(e, l) || q.blocked && decisionHP(e.char.HP, w.stats(e).MaxHP) < residentLedgerSafeHP:
 			reasons.Busy++
+		case q.flightRecheck != nil && !q.flightRecheck.live(w, e, l, now):
+			reasons.SupplyNeed++
 		case q.replied:
 			p.pending = nil
 			return w.applyResidentLedgerPlan(e, l, q)
@@ -655,20 +666,25 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		}
 		p.pending = nil
 		stats.Stale++
+		if recheckGap {
+			w.queueLedgerFlightRecheck(e, l, q, now)
+		}
 		return false
 	}
-	if p.events == 0 || now.Before(p.next) || !w.ledgerQuestionReady(e, l) {
+	if (p.events == 0 && p.flightRetry == nil) || now.Before(p.next) || !w.ledgerQuestionReady(e, l) {
 		return false
 	}
 	if !now.Before(p.until) {
 		p.clearQueuedPlan()
-		return false
+		if p.flightRetry == nil {
+			return false
+		}
 	}
 	// chooseResidentIntent runs before this step. A normal rerank changes
 	// the intent deadline even if it selects the same goal, invalidating
 	// any pending reply. Wait at most once without delaying rule actions
 	// or spending a model slot. Keep short-lived rechecks on their schedule.
-	if !p.waitedForIntent && p.events&(ledgerPlanGapRetry|ledgerPlanForumRefresh) == 0 && r.intent.Goal != "" {
+	if p.flightRetry == nil && !p.waitedForIntent && p.events&(ledgerPlanGapRetry|ledgerPlanForumRefresh) == 0 && r.intent.Goal != "" {
 		due := r.intent.Until
 		if r.nextIntent.After(due) {
 			due = r.nextIntent
@@ -687,6 +703,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	p := &l.planner
 	p.next = now.Add(residentLedgerPlanRetry)
 	if brain == nil {
+		p.flightRetry = nil
 		p.clearQueuedPlan()
 		return
 	}
@@ -704,6 +721,25 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		events |= ledgerPlanBlocked
 	} else {
 		retry = nil
+	}
+	recheck := p.flightRetry
+	var fresh residentLedgerSupplyQuote
+	var state residentDecisionState
+	var ranking *[13]residentBid
+	if recheck != nil {
+		p.flightRetry = nil // at most one eligible recheck, even at a denied budget
+		if recheck.live(w, e, l, now) {
+			state = w.residentDecisionState(e)
+			ranking = w.residentLedgerPlanRanking(e, state)
+			best := ranking[0]
+			safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+			fresh = w.ledgerSupplyQuote(e, l.block(recheck.key), safe)
+		}
+		if !recheck.matches(fresh) {
+			recheck = nil
+		} else {
+			events |= ledgerPlanBlocked
+		}
 	}
 	if events == 0 {
 		p.clearQueuedPlan()
@@ -744,16 +780,19 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	// A retry has no fresh triggers of its own, so repeated crossings
 	// cannot create a chain of new requests.
 	var afterMove *ledgerGapRetry
-	if len(p.triggers) > 0 {
+	if recheck == nil && len(p.triggers) > 0 {
 		check := &ledgerGapRetry{afterMove: true, level: e.char.Level, trans: e.char.Trans, gaps: p.triggers, until: p.until, deadline: p.until}
 		if check.valid(w, e, l, now) {
 			afterMove = check
 		}
 	}
+	window := p.until
 	p.clearQueuedPlan()
 	p.next = now.Add(residentLedgerPlanGap)
-	state := w.residentDecisionState(e)
-	ranking := w.residentLedgerPlanRanking(e, state)
+	if ranking == nil {
+		state = w.residentDecisionState(e)
+		ranking = w.residentLedgerPlanRanking(e, state)
+	}
 	q := &residentLedgerPlanRequest{
 		hunt: w.ledgerHuntQuote(e), afterMove: afterMove, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
 		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
@@ -762,7 +801,10 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	input.Name, input.Position, input.ActiveScript, input.NearbyScripts = "", [2]int{}, nil, nil
 	input.LedgerPlanFacts, q.supply = w.residentLedgerPlanFacts(e, l, ranking, state)
 	q.options = append(q.options, slices.Sorted(maps.Keys(q.supply))...)
-	if q.training = w.ledgerTrainingQuote(e, l, ranking[0], state); q.training != nil {
+	if recheck == nil {
+		q.training = w.ledgerTrainingQuote(e, l, ranking[0], state)
+	}
+	if q.training != nil {
 		input.LedgerPlanFacts.Training = &q.training.fact
 		if option := q.training.fact.Option; option != "" {
 			q.options = append(q.options, option)
@@ -778,7 +820,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	// A training block with a verified remedy is a preparation decision.
 	// Keep native fallback and any confirmed supply offers, without diverting
 	// this request to unrelated quests or long-term wish changes.
-	if !q.blocked || q.training == nil || q.training.fact.Option == "" {
+	if recheck == nil && (!q.blocked || q.training == nil || q.training.fact.Option == "") {
 		n := 0
 		for _, bid := range ranking {
 			if w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) {
@@ -794,7 +836,24 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			}
 		}
 	}
-	w.focusLedgerFlight(q, &input)
+	if recheck != nil {
+		q.flightRecheck = recheck
+		q.deadline = minLedgerFlightTime(q.deadline, recheck.until)
+		q.options = []string{"keep", recheck.option}
+		q.supply = map[string]residentLedgerSupplyQuote{recheck.option: fresh}
+		input.LedgerPlanFacts.Supply = []residentSupplyOption{fresh.modelOption(l.block(recheck.key), w.residentDiscretionaryGold(e))}
+		input.ScoredOptions = nil
+		// The native scheduler observes after this step. If the original
+		// gap just reached its minute threshold, that is not a new event:
+		// this question already includes that exact live episode.
+		if p.blocks == nil {
+			p.blocks = make(map[string]residentLedgerPlanBlock)
+		}
+		p.blocks[recheck.key] = recheck.gap.episode
+	} else {
+		w.focusLedgerFlight(q, &input)
+		q.flightCheck = w.ledgerFlightRecheck(e, l, q, window)
+	}
 	p.revisit = nil // A new decision supersedes any earlier detour.
 	if q.blocked {
 		q.waitUntil = now.Add(residentLedgerRequestTimeout)
