@@ -33,7 +33,7 @@ type playerAssistTraining struct {
 
 	earlyFieldRecovery bool // only for the current explicit human start
 	dailySTWEligible   bool // only set by an accepted resident-selected local goal
-	dailySTWUsed       bool // do not re-arm on the same task, even after interruption
+	dailySTWUsed       bool // the one early attempt, not the ordinary sample
 	dailySTW           *stwTrial
 	// goal is set when the route ends in a goal segment.
 	goal *assistGoalRun

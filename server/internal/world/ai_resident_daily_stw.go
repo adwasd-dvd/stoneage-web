@@ -16,7 +16,7 @@ const dailySTWSampleLimit = 3 * time.Minute
 
 func (w *World) dailySTWReady(e *entity, task *playerAssistTask) bool {
 	if !isResident(e) || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.toxicated ||
-		e.inv == nil || e.pets == nil || e.char.HP == 0 || e.window != nil || e.assistRecoveryPolicyHeld() ||
+		e.inv == nil || e.pets == nil || e.char.Pig > 0 || e.char.HP == 0 || e.window != nil || e.assistRecoveryPolicyHeld() ||
 		e.assist.fieldRecovery != (fieldRecovery{}) || task == nil || task != e.assistTask ||
 		task.state != "running" || task.training == nil || !task.training.dailySTWEligible {
 		return false
@@ -41,29 +41,153 @@ func (w *World) dailySTWStillValid(e *entity, task *playerAssistTask, s *stwTria
 	t, now := task.training, w.now()
 	return (assistRoutePoint{e.floor, e.x, e.y}) == s.key.at && t.step == s.step &&
 		t.destination.script == s.key.route && task.residentFieldRecovery == s.key.base &&
+		w.dailySTWPower(e, w.selectedTrainingPair(e)) == s.key.daily.power &&
 		now.Before(s.until) && (s.reference == nil || now.Before(s.reference.until))
 }
 
-// Check the ordinary native selection before ever authorizing earlier use.
-// Do not opportunistically substitute a different item or use a quest dose.
-func (w *World) dailySTWCost(e *entity, policy fieldRecovery, maxHP int) (items, mp int, ok bool) {
+// A daily report describes the same native decision, not a byte-identical bag
+// or current HP/MP. Script comparisons keep their original exact key.
+type dailySTWContext struct {
+	step, gain, petBelow             int
+	power                            dailySTWPower
+	method                           dailySTWMethod
+	mpLow, combatMPLow, combatMPHigh bool
+	petBand                          [2]uint8
+}
+
+type dailySTWPower struct {
+	owner      workStats
+	profession [2]int
+	weapon     *data.ItemDef
+	pets       [2]residentCombatStats
+}
+
+func (w *World) dailySTWPower(e *entity, pair trainingPair) dailySTWPower {
+	p := dailySTWPower{owner: w.stats(e), profession: [2]int{e.char.Profession, e.char.ProfessionLevel}, weapon: w.weapon(e)}
+	for i, pet := range []*Pet{pair.battle, pair.ride} {
+		if pet != nil {
+			p.pets[i] = w.residentPetCombatStats(pet)
+		}
+	}
+	return p
+}
+
+type dailySTWMethod struct {
+	item, spirit, doses, mp int
+	effect                  string
+}
+
+// Resolve the native selection with the current reserve, explicit limits and
+// actual item/gear. Do not substitute a different or a quest dose.
+func (w *World) dailySTWMethod(e *entity, policy fieldRecovery, maxHP int) (dailySTWMethod, bool) {
 	slot := w.assistHealingSlot(e, policy, nil, maxHP, e.char.HP)
 	if slot < 0 {
-		return 0, 0, false
+		return dailySTWMethod{}, false
 	}
+	return w.dailySTWMethodAt(e, slot)
+}
+
+func (w *World) dailySTWMethodAt(e *entity, slot int) (dailySTWMethod, bool) {
 	if slot < data.EquipSlots {
 		magic, mp := w.equipMagic(e, slot)
-		return 0, mp, recoverySpirit(magic) && magic.Field != 1 && data.Atoi(strings.Fields(magic.Option + " 0")[0]) > 0 && mp >= 0
+		if !recoverySpirit(magic) || magic.Field == 1 || data.Atoi(strings.Fields(magic.Option + " 0")[0]) <= 0 || mp < 0 {
+			return dailySTWMethod{}, false
+		}
+		return dailySTWMethod{item: e.inv[slot].ID, spirit: magic.Idx, mp: mp, effect: magic.Option}, true
 	}
 	it := e.inv[slot]
 	d := w.itemDef(it)
 	if d == nil || it.QuestReward || d.DropAtLogout || d.VanishDrop || d.Field == 1 ||
 		(e.char.Trans == 0 && e.char.Level < d.Level) || d.Target != 1 ||
 		(d.Type != data.ItemOther && d.Type != data.ItemDish) || !(d.ID >= 1500 && d.ID <= 1507 || residentMeat(d)) || !w.stwFieldMedicine(it, d, true) {
-		return 0, 0, false
+		return dailySTWMethod{}, false
 	}
 	kind, n := battle.ItemRecovery(d.Argument)
-	return 1, 0, kind == "hp" && n > 0
+	return dailySTWMethod{item: it.ID, doses: 1, effect: d.Argument}, kind == "hp" && n > 0
+}
+
+func (w *World) newDailySTWSample(e *entity, task *playerAssistTask) *stwTrial {
+	t, policy := task.training, task.residentFieldRecovery
+	maxHP, maxMP := w.maxHPMP(e)
+	// Only the existing five-point owner action band, never a new threshold.
+	if policy.healHP <= 0 || policy.healHP > 90 || e.char.HP*100 <= policy.healHP*maxHP ||
+		!policy.needsHP(e.char.HP, maxHP, policy.healHP+5) {
+		return nil
+	}
+	method, ok := w.dailySTWMethod(e, policy, maxHP)
+	if !ok {
+		return nil
+	}
+	s := w.newSTWSample(e, policy, stwOwner)
+	if s == nil {
+		return nil
+	}
+	k := &s.key
+	k.route, k.at = t.destination.script, assistRoutePoint{e.floor, e.x, e.y}
+	k.hp, k.mp, k.supplies = 0, 0, "" // raw values vary inside the native action bands
+	k.daily = dailySTWContext{step: t.step, gain: t.goal.cond.Gain, petBelow: t.goal.cond.PetBelowChar,
+		power: w.dailySTWPower(e, s.pair), method: method, combatMPLow: e.char.MP*5 < maxMP*2, combatMPHigh: e.char.MP*5 > maxMP*3,
+		mpLow: e.char.MP*100 < policy.mp*maxMP}
+	if policy.stwField {
+		k.daily.mpLow = e.char.MP < min(policy.stwMP, maxMP)
+	}
+	lines := [2]int{policy.petHP, policy.mountThreshold()}
+	if s.pair.battle != nil && s.pair.battle == s.pair.ride {
+		lines[0], lines[1] = max(lines[0], lines[1]), max(lines[0], lines[1])
+	}
+	for i, pet := range []*Pet{s.pair.battle, s.pair.ride} {
+		if pet == nil {
+			continue
+		}
+		mh := w.petMaxHP(pet)
+		k.pets[i].hp = 0
+		for bit, inBand := range [...]bool{policy.needsHP(pet.HP, mh, lines[i]), pet.HP*100 < policy.pauseBelow*mh,
+			pet.HP*100 < policy.resumeAt*mh, pet.HP*2 < mh} {
+			if inBand {
+				k.daily.petBand[i] |= 1 << bit
+			}
+		}
+	}
+	s.step, s.until = t.step, w.now().Add(dailySTWSampleLimit)
+	return s
+}
+
+func (w *World) dailySTWReportFor(e *entity, s *stwTrial) *stwReport {
+	now := w.now()
+	for i := range w.aiActors.stwReports {
+		r := &w.aiActors.stwReports[i]
+		if r.author == e.aiActor.key && r.key == s.key && now.Before(r.until) {
+			return r
+		}
+	}
+	return nil
+}
+
+func (m dailySTWMethod) affordable(r stwResult) bool { return m.doses <= r.items && m.mp <= r.mp }
+
+// A report can rank earlier care only; the running resident must still make
+// one current choice. Proof of an improvement is not standing consent.
+func (w *World) chooseDailySTW(e *entity, task *playerAssistTask, s *stwTrial, report *stwReport) bool {
+	if report.verified {
+		if !report.dailyOutcome.improves(report.baseline) || !s.key.daily.method.affordable(report.dailyOutcome) {
+			return false
+		}
+		s.mode = "本人报告参考"
+	} else {
+		if report.tried || report.baseline.pauses == 0 {
+			return false
+		}
+		s.mode = "本人试调"
+	}
+	if task.training.dailySTWUsed || !s.key.daily.method.affordable(report.baseline) ||
+		!w.dailySTWStillValid(e, task, s) || !w.allowStwRecovery(e, nil, 0, e.char.HP) {
+		return false
+	}
+	ref := *report
+	s.reference = &ref
+	report.tried = true
+	task.training.dailySTWUsed = true // consume the attempt before the native call
+	return true
 }
 
 // Run just before the native stationary encounter, after normal recovery has
@@ -86,7 +210,11 @@ func (w *World) stepDailySTW(e *entity, task *playerAssistTask, area *data.Encou
 			if s.reference != nil {
 				threshold += 5
 			}
-			w.recordAIProfile(e.aiActor, "STW 日常原步交回", fordeSouthTrainingRoute+" · "+w.reportSTWSample(e, s, s.result, !task.encounterRecovery.paused, threshold))
+			// Only an ordinary sample that actually needed recovery is a
+			// useful comparison; a quiet fight must not shadow it for 30 min.
+			if s.reference != nil || s.dailyHealed && s.result.pauses > 0 && (s.result.items > 0 || s.result.mp > 0) {
+				w.recordAIProfile(e.aiActor, "STW 日常原步交回", fordeSouthTrainingRoute+" · "+w.reportSTWSample(e, s, s.result, !task.encounterRecovery.paused, threshold))
+			}
 			t.dailySTW = nil
 		}
 		return false
@@ -96,41 +224,23 @@ func (w *World) stepDailySTW(e *entity, task *playerAssistTask, area *data.Encou
 		!w.residentTrainingSpotAllowed(e, area) {
 		return false
 	}
-	policy := task.residentFieldRecovery
-	maxHP, _ := w.maxHPMP(e)
-	// Keep the existing non-STW MP reserve, manual limits, and native slot
-	// selection. Only one owner-HP decision in the five-point band differs.
-	if policy.healHP <= 0 || policy.healHP > 90 || e.char.HP*100 <= policy.healHP*maxHP ||
-		!policy.needsHP(e.char.HP, maxHP, policy.healHP+5) {
-		return false
-	}
-	items, mp, ok := w.dailySTWCost(e, policy, maxHP)
-	if !ok {
-		return false
-	}
-	s := w.newSTWSample(e, policy, stwOwner)
+	s := w.newDailySTWSample(e, task)
 	if s == nil {
 		return false
 	}
-	s.key.route, s.key.at = t.destination.script, assistRoutePoint{e.floor, e.x, e.y}
-	s.step, s.until = t.step, w.now().Add(dailySTWSampleLimit)
-	t.dailySTWUsed = true
-	// The resident explicitly chooses one trial from an applicable past
-	// comparison, not from the user's wire consent or a persistent setting.
-	// Both debits must fit the comparable baseline; historical verification
-	// does not grant permission for another daily early use.
-	w.chooseSTWComparison(e, s, func(base stwResult) bool { return items <= base.items && mp <= base.mp })
-	if s.mode == "冷却" {
-		return false
+	if report := w.dailySTWReportFor(e, s); report != nil {
+		if report.verified && report.dailyOutcome.improves(report.baseline) {
+			w.recordAIProfile(e.aiActor, "STW 日常读取本人报告", fordeSouthTrainingRoute)
+		}
+		if !w.chooseDailySTW(e, task, s, report) {
+			return false
+		}
+	} else {
+		t.dailySTW = s
+		return false // ordinary baseline never spends the task's early attempt
 	}
 	t.dailySTW = s
-	if s.reference == nil {
-		return false // normal baseline: no earlier care
-	}
-	if !w.allowStwRecovery(e, nil, 0, e.char.HP) {
-		w.cancelSTWTrial(e, "相同耐久仍在防重窗口")
-		return false
-	}
+	policy, maxHP := task.residentFieldRecovery, s.key.maxHP
 	hp, beforeMP := e.char.HP, e.char.MP
 	var spirit *data.Magic
 	if slot := w.assistHealingSlot(e, policy, nil, maxHP, hp); slot >= 0 && slot < data.EquipSlots {

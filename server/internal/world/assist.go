@@ -485,6 +485,13 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 	if slot < 0 || a.stwField && !w.allowStwRecovery(e, pet, target, hp) {
 		return false
 	}
+	// Observe the selected native action without changing its operation. A
+	// different owner supply after battle is not a comparable baseline.
+	if t := e.activeSTWTrial(); t != nil && t.key.route != nil && pet == nil {
+		if method, ok := w.dailySTWMethodAt(e, slot); !ok || method != t.key.daily.method {
+			w.cancelSTWTrial(e, "原生恢复手段已变，本次不作复验证据")
+		}
+	}
 	before := e.char.MP
 	if slot < data.EquipSlots {
 		w.magicUseField(e, slot, target)
@@ -493,6 +500,9 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 		}
 	} else {
 		w.useAssistMedicine(e, slot, pet)
+	}
+	if t := e.activeSTWTrial(); t != nil && t.key.route != nil && pet == nil && (e.char.HP < 0 || e.char.HP > hp) {
+		t.dailyHealed = true
 	}
 	_, state := e.fieldRecoveryPolicy()
 	if t := e.activeSTWTrial(); t != nil && pet == t.subject() && hp*100 > *t.key.role.threshold(&t.key.base)*maxHP && !state.paused {

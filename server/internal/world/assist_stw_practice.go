@@ -57,6 +57,7 @@ type stwContext struct {
 	floor, level, rebirth, maxHP, maxMP, hp, mp, pace int
 	pets                                              [2]stwPet
 	supplies                                          string
+	daily                                             dailySTWContext
 }
 type stwPet struct {
 	species, level, hp int
@@ -70,20 +71,22 @@ type stwReport struct {
 	key             stwContext
 	author          string
 	baseline        stwResult
+	dailyOutcome    stwResult // measured daily improvement, never consent
 	until           time.Time
 	tried, verified bool
 }
 type stwTrial struct {
-	key       stwContext
-	pair      trainingPair
-	start     time.Time
-	result    stwResult
-	reference *stwReport
-	mode      string
-	earlyHeal bool
-	until     time.Time // bounded shared-task sample, zero for interpreter runs
-	step      int
-	battleID  int
+	key         stwContext
+	pair        trainingPair
+	start       time.Time
+	result      stwResult
+	reference   *stwReport
+	mode        string
+	earlyHeal   bool
+	dailyHealed bool
+	until       time.Time // bounded shared-task sample, zero for interpreter runs
+	step        int
+	battleID    int
 }
 
 func (e *entity) activeSTWTrial() *stwTrial {
@@ -302,6 +305,12 @@ func (w *World) reportSTWSample(e *entity, t *stwTrial, s stwResult, valid bool,
 			}
 			if report.author == e.aiActor.key {
 				report.verified = better
+				if t.key.route != nil {
+					report.dailyOutcome = stwResult{}
+					if better {
+						report.dailyOutcome = s
+					}
+				}
 				if better {
 					verdict = "本人复验通过"
 				}

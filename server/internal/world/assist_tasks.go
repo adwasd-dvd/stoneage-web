@@ -228,7 +228,6 @@ func playerAssistPlan(id string) (activities.Plan, bool) {
 func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force bool) {
 	if state != "running" && task.training != nil && task.training.dailySTWEligible {
 		task.training.dailySTW = nil
-		task.training.dailySTWUsed = true
 	}
 	protect := false
 	if t := task.training; state == "running" && t != nil && t.destination.script != nil {
