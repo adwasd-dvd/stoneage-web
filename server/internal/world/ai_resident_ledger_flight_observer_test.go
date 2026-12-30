@@ -1,0 +1,258 @@
+package world
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// Focused observer cases, not replacements for the 240s natural reask arms.
+// The virtual clock is sampled at the observer boundary; no planner event,
+// trigger, deadline, budget, or next-question time is seeded or cleared here.
+func TestResidentLedgerFlightObserver714(t *testing.T) {
+	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "expired_step_allows_training"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			completed := false
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				actor, r := e.aiActor, e.aiActor.resident
+				key := "script:" + program.ID
+				option := "action/supply/" + key
+				input := make(chan actorObservation, 1)
+				brain := NewAIDialogue(ledger714FixedModel{option: option, input: input}, fishingVillage, "", "").NewActorBrain()
+				defer w.UseAIActorBrain(nil)
+				stats := &w.aiActors.workLedgerStats.Model
+				step := func() { *now = now.Add(time.Second); w.stepAIActors(*now, true, true, false) }
+				finish := func(q *residentLedgerPlanRequest) actorObservation {
+					t.Helper()
+					select {
+					case brain.decisions <- struct{}{}:
+						<-brain.decisions
+					case <-time.After(10 * time.Second):
+						t.Fatal("fixed observer reply did not post")
+					}
+					w.drain()
+					select {
+					case obs := <-input:
+						if !q.replied || !slices.Equal(obs.Options, q.options) {
+							t.Fatal("fixed reply missing or choices not bound to the actual request")
+						}
+						return obs
+					default:
+						t.Fatal("fixed observer input was not captured")
+						return actorObservation{}
+					}
+				}
+				openPlanner := func() {
+					w.EnableResidentLedgerModel()
+					w.UseAIActorBrain(brain)
+				}
+				mixed, unowned := mode == "mixed_life_and_gap", mode == "life_without_gap_owner"
+				away, expired := mode == "return_through_shop_exit", mode == "expired_step_allows_training"
+				e.char.Gold = 100000 // same opening balance as interruptLedgerFlight
+				w.observeResidentWorkLedger(e)
+				l := r.workLedger
+				p := &l.planner
+				if !mixed && !unowned {
+					// Settle the genuine life event before starting the paid step,
+					// so it cannot be mistaken for a uniquely owned gap later.
+					openPlanner()
+					w.observeResidentWorkLedger(e)
+					w.stepResidentLedgerPlanner(e)
+					q := p.pending
+					if q == nil || q.blocked || stats.Calls != 1 {
+						t.Fatal("fixture: no standalone life request")
+					}
+					finish(q)
+					w.stepResidentLedgerPlanner(e)
+					if q.reply != "keep" || p.pending != nil || stats.Dispatched != 0 {
+						t.Fatal("fixture: life request did not settle without an action")
+					}
+				}
+				f := interruptLedgerFlight(t, w, e, now, program, 5000, true, step)
+				block := l.block(key)
+				if block == nil || block.checkpoint == nil || block.checkpoint.run != f.run || block.checkpoint.floor != fishingVillage || f.run.pc != 2 {
+					t.Fatal("fixture: no paid step followed by the actual missing-ticket checkpoint")
+				}
+				if block.Filler != nil {
+					block.Filler.Until = *now // separate spent-filler fixture, not a planner clock
+				}
+				block.Fill = true
+				e.char.Points = 0
+				r.nextGift, r.nextBehaviorSpend = now.Add(time.Hour), now.Add(time.Hour)
+				r.nextEnergySupply, r.nextDoctor = now.Add(time.Hour), now.Add(time.Hour)
+				if !away && !expired && !mixed && !unowned {
+					// Isolate the same-floor checkout from an unrelated training trip.
+					r.retryTrainingRoute = now.Add(time.Hour)
+				}
+				if away || mixed || unowned {
+					// Start inside the actual shop, away from its door. The return
+					// arm must use native movement/exit; no scripted return warp.
+					if !w.warpForAny(e, fishingCircuit.gearShopFloor, 10, 11, false) {
+						t.Fatal("fixture: cannot place inside the equipment shop")
+					}
+				}
+				due, gap := block.Since.Add(time.Minute), ledgerGapOf(block)
+				if now.After(due.Add(-time.Second)) {
+					t.Fatal("fixture: missed the before-minute boundary")
+				}
+				*now = due.Add(-time.Second)
+				if unowned {
+					openPlanner()
+				}
+				w.observeResidentWorkLedger(e)
+				if len(p.triggers) != 0 || p.events&ledgerPlanBlocked != 0 {
+					t.Fatalf("real observer attributed a premature gap: events=%d owners=%d", p.events, len(p.triggers))
+				}
+				if !unowned {
+					*now = due
+					if mixed {
+						openPlanner()
+					}
+					w.observeResidentWorkLedger(e)
+				}
+				want := ledgerPlanBlocked
+				if mixed {
+					want |= ledgerPlanLife
+				} else if unowned {
+					want = ledgerPlanLife
+				}
+				if p.events != want || (unowned && len(p.triggers) != 0) || (!unowned && (len(p.triggers) != 1 || p.triggers[key] != gap)) {
+					t.Fatalf("fixture: event ownership not separable: events=%d want=%d owners=%d", p.events, want, len(p.triggers))
+				}
+				t.Logf("observer age=%s floor=%d events=%d owners=%d next=%s remaining=%s", now.Sub(block.Since), e.floor, p.events, len(p.triggers), p.next.Sub(*now), p.until.Sub(*now))
+				calls := stats.Calls
+				if mixed || unowned {
+					// Exercise the decision gate, not the route scheduler, for these controls.
+					r.intent = residentIntent{Goal: "explore", Until: now.Add(3 * time.Minute)}
+					w.stepResidentLedgerPlanner(e)
+					q := p.pending
+					if q == nil || q.floor != fishingCircuit.gearShopFloor || stats.Calls != calls+1 {
+						t.Fatal("independent life event was suppressed with the ineligible flight")
+					}
+					obs := finish(q)
+					t.Log(ledger714Question(q, obs, option, f))
+					w.stepResidentLedgerPlanner(e)
+					if q.reply != "keep" || slices.Contains(obs.Options, option) || p.pending != nil || stats.Dispatched != 0 || e.char.Gold != f.gold {
+						t.Fatal("mixed or unowned notification authorized the old step")
+					}
+					completed = true
+					return
+				}
+				if expired {
+					*now = f.run.expires // natural cutoff: do not edit the original run
+					r.intent = residentIntent{Goal: "train", Until: now.Add(time.Minute)}
+					if block.checkpoint.valid(e, program, *now) {
+						t.Fatal("fixture: original step was still eligible at expiry")
+					}
+				} else {
+					r.intent = residentIntent{Goal: "explore", Until: now.Add(3 * time.Minute)}
+				}
+				var stages []string
+				w.aiActors.ledgerFlightTrace = func(subject *entity, stage string, _ int) {
+					if subject == e {
+						stages = append(stages, stage)
+					}
+				}
+				defer func() { w.aiActors.ledgerFlightTrace = nil }()
+				turn := func() {
+					stages = stages[:0]
+					floor, x, y, events, owners, next := e.floor, e.x, e.y, p.events, len(p.triggers), p.next
+					step()
+					t.Logf("observer tick=%s floor=%d>%d moved=%t returning=%t route=%t events=%d>%d owners=%d>%d next=%s>%s expiry_in=%s calls=%d stages=%v", now.Sub(due), floor, e.floor,
+						floor != e.floor || x != e.x || y != e.y, r.returning, r.nativeRouteID != "" || r.trainingRoute != nil, events, p.events, owners, len(p.triggers), next.Sub(*now), p.next.Sub(*now), p.until.Sub(*now), stats.Calls-calls, stages)
+				}
+				if expired {
+					trained, travelled := false, false
+					for range 60 {
+						turn()
+						if q := p.pending; q != nil && !q.replied {
+							if obs := finish(q); slices.Contains(obs.Options, option) {
+								t.Fatal("expired step remained a payable choice")
+							}
+						}
+						trained = trained || slices.Contains(stages, "rule:training_travel")
+						if trained && (r.trainingRoute != nil || r.nativeRouteID != "" || e.floor == fishingOutskirts) {
+							travelled = true
+							break
+						}
+					}
+					if !travelled || stats.FlightsPaid != 0 || stats.Dispatched != 0 || f.run.pc != 2 {
+						t.Fatal("no native training release was observed without resurrecting the old step")
+					}
+					completed = true
+					return
+				}
+				var first *residentLedgerPlanRequest
+				if away {
+					returned, early, awayDueIdle := false, false, false
+					for range 120 {
+						floor, paced := e.floor, actor.pacedStep
+						dueIdle := !now.Add(time.Second).Before(p.next) && w.ledgerQuestionReady(e, l)
+						turn()
+						awayDueIdle = awayDueIdle || dueIdle && floor == fishingCircuit.gearShopFloor && e.floor == floor &&
+							!paced.Equal(actor.pacedStep) && !slices.Contains(stages, "rule_exit_next")
+						returned = returned || floor == fishingCircuit.gearShopFloor && e.floor == fishingVillage
+						if q := p.pending; q != nil && !q.replied {
+							obs := finish(q)
+							t.Log(ledger714Question(q, obs, option, f))
+							if !returned || q.floor != fishingVillage {
+								early = true
+								continue // keep observing the original cadence and native return
+							}
+							first = q
+							break
+						}
+					}
+					if early || !returned || !awayDueIdle {
+						t.Errorf("first-check opportunity: away due and idle turn=%t premature question=%t native shop return=%t", awayDueIdle, early, returned)
+					}
+				} else {
+					w.stepResidentLedgerPlanner(e)
+					first = p.pending
+					if first != nil {
+						t.Log(ledger714Question(first, finish(first), option, f))
+					}
+				}
+				if first == nil || first.floor != fishingVillage || first.reply != option || first.flightRecheck != nil || stats.Calls != calls+1 {
+					t.Fatal("no single first effective same-floor question at the native planner boundary")
+				}
+				quote := first.supply[option]
+				if first.flightCheck == nil || quote.run != f.run || quote.pc != 2 || quote.fact.Gold != f.price {
+					t.Fatal("first answer did not bind the original PC2 and current ordinary quote")
+				}
+				var ticket *Item
+				advanced := false
+				for range 120 {
+					pc, gold := f.run.pc, e.char.Gold
+					_, before := w.residentScriptNamedItem(e, f.missing.Name)
+					turn()
+					_, after := w.residentScriptNamedItem(e, f.missing.Name)
+					if slices.Contains(stages, "checkout") && before == nil && after != nil && gold-e.char.Gold == f.price && f.run.flight != nil && f.run.flight.ticket == after {
+						ticket = after
+					}
+					if slices.Contains(stages, "advance") && ticket != nil && before == ticket && after == nil && pc == 2 && f.run.pc == 3 && r.script == f.run && e.floor == 5000 {
+						advanced = true
+						break
+					}
+				}
+				if advanced {
+					for range 3 {
+						turn() // no second checkout on the next ordinary turns
+					}
+				}
+				entry := l.find(residentTierShort, key)
+				if !advanced || actor.entity != e || actor.resident != r || r.workLedger != l || l.fromPreviousLife(e) || entry == nil || entry.ID != f.entryID ||
+					stats.Calls != calls+1 || stats.Dispatched != 1 || stats.FlightsPaid != 1 || stats.FlightsAdvanced != 1 || stats.SuppliesBought != 1 ||
+					stats.SupplyGold != uint64(f.price) || f.gold-e.char.Gold != f.price || w.contractItemCount(e, f.home) != 0 || w.contractItemCount(e, f.missing) != 0 {
+					t.Fatal("first answer did not settle one real debit and consume that ticket at the same PC2→3")
+				}
+				completed = true
+			})
+			if !completed || w.Panics() != 0 {
+				t.Fatal("observer sample did not finish")
+			}
+		})
+	}
+}
