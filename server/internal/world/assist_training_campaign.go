@@ -91,11 +91,20 @@ func (w *World) trainingCampaignPlan(e *entity, d residentTrainingDestination) (
 	}
 	trioTrip := d.trioVillageTrip()
 	visitor := !trioTrip && d.stage == 0 && w.trainingOrigin(e) != 0
-	if !trioTrip && !visitor && (d.goals == nil || isResident(e)) && w.elderPos(e).Floor != fishingElderHouse {
+	selfPractice := d.selfChosenResidentPractice(e)
+	if selfPractice {
+		village := practiceRecordVillage(w.elderPos(e).Floor)
+		if village == 0 {
+			return trainingTransportStop{}, "当前记录点不支持这条渔村自选练级返程。"
+		}
+		visitor = village != fishingVillage
+	} else if !trioTrip && !visitor && (d.goals == nil || isResident(e)) && w.elderPos(e).Floor != fishingElderHouse {
 		return trainingTransportStop{}, "请在渔村村长家设置记录点，供升级后自动换区。"
 	}
 	if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) && !(trioTrip && trioVillageAt(e.floor) != 0) {
-		if visitor && w.atTrainingOrigin(e) {
+		gate := selfPractice && e.floor == fishingOutskirts && e.assistTask != nil && e.assistTask.training != nil &&
+			e.assistTask.training.destination.goals == d.goals && e.assistTask.training.gate
+		if visitor && (gate || w.atTrainingOrigin(e)) {
 			return trainingTransportStop{}, ""
 		}
 		return trainingTransportStop{}, "请从渔村、村长家或本线路的练级点开始。"

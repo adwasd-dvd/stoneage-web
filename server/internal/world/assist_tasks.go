@@ -482,6 +482,7 @@ const (
 	assistRadishReturn
 	assistSOTWalkResume
 	assistResidentWalkResume
+	assistResidentPractice
 )
 
 func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*playerAssistTask, assistTaskResult) {
@@ -1014,6 +1015,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			if why != "" {
 				return nil, task.rejectStart(e, assistReasonUnavailable, why)
 			}
+			g.residentPractice = mode == assistResidentPractice
 			destination.goals = g
 			if _, why := w.trainingCampaignPlan(e, destination); why != "" {
 				return nil, task.rejectStart(e, assistReasonUnavailable, why)

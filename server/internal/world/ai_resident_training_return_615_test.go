@@ -29,7 +29,7 @@ func TestResidentPracticeLocalReturnFare615(t *testing.T) {
 // Keep the four original arms independently runnable. These are additional
 // controls, with the same native kit, transport and return APIs.
 func TestResidentPracticeReturnRecordAndHandback615(t *testing.T) {
-	for _, scenario := range []string{"native_registered_fishing_record", "foreign_record_single_spare", "late_block_native_handback"} {
+	for _, scenario := range []string{"native_registered_fishing_record", "foreign_record_single_spare", "late_block_native_handback", "foreign_birth_single_spare", "foreign_record_late_warp_block", "foreign_birth_fare_over_budget"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := trainingCampaignTestWorld(t)
 			completed := false
@@ -68,14 +68,23 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	prepareSharedAssistResident(w, e)
 	e.char.Level, e.char.Trans, e.char.Gold, e.char.Charm = 9, 0, 50000, 100
 	e.char.Hometown, e.char.Elder = 1, -1
-	registered := scenario == "native_registered_fishing_record"
-	foreign := scenario == "foreign_record_single_spare"
-	if registered || foreign {
-		village := fishingVillage
+	registered := scenario == "native_registered_fishing_record" || scenario == "foreign_record_single_spare" || scenario == "foreign_record_late_warp_block"
+	foreign := scenario == "foreign_record_single_spare" || scenario == "foreign_birth_single_spare" ||
+		scenario == "foreign_record_late_warp_block" || scenario == "foreign_birth_fare_over_budget"
+	wantLanding := data.Hometown{Floor: fishingElderHouse, X: 20, Y: 16}
+	if foreign {
+		e.char.Hometown = 0
+		wantLanding = data.Hometown{Floor: 1006, X: 15, Y: 22}
+	}
+	e.char.SavePoints = 1 << e.char.Hometown
+	if registered {
+		id := 5
+		wantLanding = data.Hometown{Floor: fishingVillage, X: 65, Y: 58}
 		if foreign {
-			village = 1000
+			id = 4
+			wantLanding = data.Hometown{Floor: 1000, X: 92, Y: 99}
 		}
-		if !registerPracticeReturn615(t, w, e, village) {
+		if !registerPracticeReturn615(t, w, e, id, wantLanding) {
 			return false
 		}
 		// The record control isolates the same kit counter after registration,
@@ -83,6 +92,10 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		w.placeOnFloor(e, fishingVillage, 65, 64, e.dir)
 	}
 	wantRecord, wantBirth, wantElder, wantFlags := w.elderPos(e), e.char.Hometown, e.char.Elder, e.char.SavePoints
+	if wantRecord != wantLanding || !registered && wantElder != -1 {
+		t.Errorf("fixture: resolved record %+v, want %+v (registered=%t Elder=%d)", wantRecord, wantLanding, registered, wantElder)
+		return false
+	}
 	pet := w.residentLevelOnePet(w.game.Battle.Enemies[1479], e.char.ID)
 	if pet == nil {
 		t.Error("fixture: no ordinary home-raised prospect")
@@ -90,7 +103,20 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	}
 	e.pets.Battle, e.pets.Pets[1] = 1, pet
 	e.char.HP, e.char.MP = w.maxHPMP(e)
-	pets, _ := w.residentPracticeGoals(e)
+	pets, cmd := w.residentPracticeGoals(e)
+	if registered {
+		// The identical targets without the planner's internal mode still
+		// face the old public campaign rule; the wire command cannot opt in.
+		g, why := w.bindTrainingGoals(e, cmd)
+		if why != "" {
+			t.Error("fixture: invalid goals for the unmarked control", why)
+			return false
+		}
+		if _, why := w.trainingCampaignPlan(e, residentTrainingDestination{campaign: true, goals: g}); why == "" {
+			t.Error("a true village record bypassed the unmarked campaign gate")
+			return false
+		}
+	}
 	if pets[1] != pet || !w.runResidentScoredAction(e, residentBid{Goal: "pet", Script: trainingCampaignID, practiceGoals: pets}) {
 		t.Error("fixture: native practice bid did not bind")
 		return false
@@ -116,6 +142,17 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		!residentCounter(offer.shop).reached(e.x, e.y) || w.hasItem(e, 13062) || w.trainingHasFreeLocalReturn(e, task) == foreign {
 		t.Error("fixture: nonlocal training landing, expected local-recall eligibility and affordable 13062 required", why)
 		return false
+	}
+	if scenario == "foreign_birth_fare_over_budget" {
+		// Leave enough current cash but narrow this task's authorized cap.
+		task.start.GoldLimit = offer.good.price - 1
+		bag := e.inv.String()
+		if !w.stepTrainingKit(e, task) || !same("paused") || e.floor != fishingVillage || e.char.Gold != gold ||
+			e.inv.String() != bag || w.elderPos(e) != wantRecord || e.char.Hometown != wantBirth || e.char.Elder != wantElder || e.char.SavePoints != wantFlags {
+			t.Error("unaffordable authorized fare should pause without purchase, departure or record change")
+			return false
+		}
+		return true
 	}
 	var protected *Item
 	var protectedSlot int
@@ -199,9 +236,33 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		t.Error("fixture: could not introduce the native recall block at the field stop")
 		return false
 	}
+	if scenario == "foreign_record_late_warp_block" {
+		def := w.game.Items[2609]
+		if def == nil {
+			t.Error("fixture: missing native microphone")
+			return false
+		}
+		mic := w.newItem(def)
+		slot := w.addItem(e.inv, mic)
+		if slot < data.EquipSlots || !w.automaticWarpBlocked(e) {
+			t.Error("fixture: live flight was not blocked")
+			return false
+		}
+		pos := [3]int{e.floor, e.x, e.y}
+		bag := e.inv.String()
+		spareSlot := w.marefiaSoloFeather(e, 13062, "0 2000 65 58")
+		w.returnFromTraining(e)
+		if [3]int{e.floor, e.x, e.y} != pos || spareSlot < data.EquipSlots || e.inv[spareSlot] != spare ||
+			e.inv[slot] != mic || e.inv.String() != bag || e.char.Gold != wantGold || !same("paused") ||
+			w.elderPos(e) != wantRecord || e.char.Hometown != wantBirth || e.char.Elder != wantElder || e.char.SavePoints != wantFlags {
+			t.Error("blocked solo return moved the resident, lost goods or the original ticket, changed record, or failed to pause")
+			return false
+		}
+		return true
+	}
 	bagAtReturn := e.inv.String()
 	w.returnFromTraining(e)
-	wantFloor, wantState := fishingElderHouse, "running"
+	wantFloor, wantState := wantRecord.Floor, "running"
 	if needSpare {
 		wantFloor = fishingVillage
 	} else if late {
@@ -244,69 +305,85 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	return true
 }
 
-// Select the loaded totem whose ID actually resolves to the village's elder
-// house. Never assign Elder or SavePoints to force the desired resolution.
-func registerPracticeReturn615(t *testing.T, w *World, e *entity, village int) bool {
+// Use the original SavePoint talk/confirmation, not a synthetic record.
+func registerPracticeReturn615(t *testing.T, w *World, e *entity, id int, landing data.Hometown) bool {
 	t.Helper()
-	e.char.Hometown = 0
-	if village == 1000 {
-		e.char.Hometown = 2
+	birth := 0 // Different from the record, so birth fallback cannot pass.
+	if id == 4 {
+		birth = 2
 	}
-	e.char.SavePoints = 1 << e.char.Hometown
-	birth := e.char.Hometown
+	e.char.Hometown, e.char.SavePoints = birth, 1<<birth
+	beforeFlags := e.char.SavePoints
 	var npc *entity
-	id := -1
-	for _, floor := range []int{village, village + 6} {
-		for _, n := range w.floors[floor] {
-			if n.npc == nil || n.npc.Function != "SavePoint" || n.hidden() {
-				continue
-			}
-			key, ok := savePointArg(n)
-			if ok && key >= 0 && key < 64 && !savePointFlag(e, key) && w.game.Elders[key].Floor == village+6 && (npc == nil || n.id < npc.id) {
-				npc, id = n, key
-			}
+	for _, n := range w.floors[landing.Floor] {
+		if n.npc == nil || n.npc.Function != "SavePoint" || n.hidden() {
+			continue
+		}
+		if key, ok := savePointArg(n); ok && key == id && (npc == nil || n.id < npc.id) {
+			npc = n
 		}
 	}
-	if npc == nil || e.char.Elder != -1 || w.elderPos(e).Floor == village+6 {
-		t.Errorf("fixture: no unregistered native totem resolving to %d from a different birth village", village+6)
+	if npc == nil || w.game.Elders[id] != landing || savePointFlag(e, id) || e.char.Elder != -1 || w.elderPos(e) == landing {
+		t.Errorf("fixture: no unregistered native totem %d resolving to %+v from another birth village", id, landing)
 		return false
 	}
-	if spec, ok := data.ArgField(npc.npc.Arg, "GetItem"); ok && !strings.Contains(npc.npc.Arg, "NOITEM") {
-		needs := parseNeeds(strings.Split(spec, ",")[0], "&", false)
-		for _, need := range needs {
-			def := w.game.Items[need.ID]
-			if def == nil || need.N <= 0 {
-				t.Error("fixture: missing actual totem offering")
+	spec, ok := data.ArgField(npc.npc.Arg, "GetItem")
+	needs := parseNeeds(strings.Split(spec, ",")[0], "&", false)
+	if !ok || len(needs) == 0 || strings.Contains(npc.npc.Arg, "NOITEM") {
+		t.Error("fixture: expected the actual totem offering")
+		return false
+	}
+	offerings := map[int]int{}
+	for _, need := range needs {
+		def := w.game.Items[need.ID]
+		if def == nil || need.N <= 0 {
+			t.Error("fixture: missing actual totem offering")
+			return false
+		}
+		offerings[need.ID] += need.N
+		for range need.N {
+			if w.addItem(e.inv, w.newItem(def)) < data.EquipSlots {
+				t.Error("fixture: could not carry the real totem offering")
 				return false
-			}
-			for range need.N {
-				if w.addItem(e.inv, w.newItem(def)) < data.EquipSlots {
-					t.Error("fixture: could not carry the real totem offering")
-					return false
-				}
 			}
 		}
 	}
-	// The loaded fishing totem has no walkable one-tile ring. Use the
-	// original facing reach of two, with no warp under the resident.
+	gold, beforeBag := e.char.Gold, readShinzoWait615Trace(w, e).bag
+	// Original facing reach is two, with no warp under the resident.
 	for distance := 1; distance <= 2; distance++ {
 		for _, d := range [][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {-1, 1}, {1, -1}, {1, 1}} {
 			x, y := npc.x+distance*d[0], npc.y+distance*d[1]
-			if _, warp := w.game.WarpAt(npc.floor, x, y); warp || !w.aiWalkable(npc.floor, x, y) {
+			if !w.aiWalkable(npc.floor, x, y) {
 				continue
 			}
 			w.placeOnFloor(e, npc.floor, x, y, e.dir)
 			w.talkNPC(e, npc)
-			if win := e.window; win != nil && win.npc == npc.id && win.seq == seqSavePoint && win.buttons&BtnYes != 0 {
-				w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
+			win := e.window
+			if win == nil || win.npc != npc.id || win.seq != seqSavePoint || win.buttons&BtnYes == 0 {
+				continue
 			}
-			if e.char.Elder == id && savePointFlag(e, id) && e.char.Hometown == birth && w.elderPos(e) == w.game.Elders[id] {
-				w.dismissWindow(e)
-				return true
+			if e.char.Elder != -1 || e.char.SavePoints != beforeFlags || e.char.Gold != gold || !maps.Equal(readShinzoWait615Trace(w, e).bag, beforeBag) {
+				t.Error("totem changed the original record or assets before confirmation")
+				return false
 			}
+			w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
+			wantBag := maps.Clone(beforeBag)
+			for item, count := range offerings {
+				wantBag[item] -= count
+				if wantBag[item] == 0 {
+					delete(wantBag, item)
+				}
+			}
+			if e.char.Elder != id || e.char.SavePoints != beforeFlags|1<<id || !savePointFlag(e, id) ||
+				e.char.Hometown != birth || w.elderPos(e) != landing || e.char.Gold != gold || !maps.Equal(readShinzoWait615Trace(w, e).bag, wantBag) {
+				t.Error("native confirmation did not consume exactly the real offering and preserve birth while registering the expected record")
+				return false
+			}
+			w.dismissWindow(e)
+			return true
 		}
 	}
-	t.Errorf("native totem did not register the real %d landing", village+6)
+	t.Errorf("native totem %d did not offer registration for %+v", id, landing)
 	return false
 }
 

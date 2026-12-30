@@ -37,6 +37,7 @@ func (w *World) residentPracticeGoals(e *entity) ([PetSlots]*Pet, proto.AssistTa
 	if why != "" {
 		return [PetSlots]*Pet{}, cmd
 	}
+	g.residentPractice = true // same internal selection used by the actual dispatch
 	if _, why := w.trainingCampaignPlan(e, residentTrainingDestination{campaign: true, goals: g}); why != "" {
 		return [PetSlots]*Pet{}, cmd
 	}
@@ -53,6 +54,30 @@ type trainingGoals struct {
 	spent    [4]int
 	pending  int
 	reserved int
+
+	residentPractice bool // internal planner selection; never provided by an assist command
+}
+
+func (d residentTrainingDestination) selfChosenResidentPractice(e *entity) bool {
+	return isResident(e) && e.aiActor.owner == nil && d.campaign && d.stage == 0 && !d.petPair && !d.trio &&
+		d.goals != nil && d.goals.residentPractice && d.goals.target[0] > 0
+}
+
+// Classify the resolved record, not the resident's current floor or birthplace.
+// Other records remain outside this fishing practice.
+func practiceRecordVillage(floor int) int {
+	switch floor {
+	case fishingVillage, fishingElderHouse:
+		return fishingVillage
+	case 1000, 1006:
+		return 1000
+	case 3000, 3006:
+		return 3000
+	case 4000, 4006:
+		return 4000
+	default:
+		return 0
+	}
 }
 
 func (g *trainingGoals) hasPets() bool {

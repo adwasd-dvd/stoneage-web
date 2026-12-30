@@ -94,14 +94,17 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 		return w.holdTrainingFieldRecovery(e, policy, 85, t.earlyFieldRecovery)
 	}
 	origin := w.trainingOrigin(e)
-	if origin != 0 {
-		if t.gate && e.floor != fishingVillage {
-			return w.visitorFare(e, task)
-		}
-		if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
-			w.stepTrainingOrigin(e, task, origin)
-			return true
-		}
+	visitor := origin != 0
+	if t.destination.selfChosenResidentPractice(e) {
+		village := practiceRecordVillage(w.elderPos(e).Floor)
+		visitor = village != 0 && village != fishingVillage
+	}
+	if visitor && t.gate && e.floor != fishingVillage {
+		return w.visitorFare(e, task)
+	}
+	if origin != 0 && !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
+		w.stepTrainingOrigin(e, task, origin)
+		return true
 	}
 	threshold := 85
 	if policy.pauseBelow > 0 {
@@ -139,7 +142,7 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 	if resident && w.stepTrainingOverflow(e, task) {
 		return true
 	}
-	if origin != 0 && w.visitorFare(e, task) {
+	if visitor && w.visitorFare(e, task) {
 		return true
 	}
 	if resident && w.stepTrainingKit(e, task) {
@@ -247,9 +250,13 @@ func (w *World) trainingHasFreeLocalReturn(e *entity, task *playerAssistTask) bo
 		return false
 	}
 	home, block := w.checkReturnHome(e)
-	if block != returnHomeAllowed || home.Floor != fishingElderHouse {
-		return false
+	if t.destination.selfChosenResidentPractice(e) {
+		return w.practiceFreeReturnAllowed(e, home, block)
 	}
+	return block == returnHomeAllowed && home.Floor == fishingElderHouse && w.practiceReturnLandingUsable(home)
+}
+
+func (w *World) practiceReturnLandingUsable(home data.Hometown) bool {
 	floor := w.game.Floors[home.Floor]
 	if floor == nil || !floor.In(home.X, home.Y) || !w.game.Tiles.Walkable(floor, home.X, home.Y) ||
 		w.blockedByGround(home.Floor, home.X, home.Y) {
@@ -337,20 +344,41 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 	}
 	cash := w.residentDiscretionaryGold(e)
 	if e.floor == fishingVillage {
-		if !t.destination.trioVillageTrip() && !w.trainingHasFreeLocalReturn(e, task) &&
-			w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
-			offer := w.trainingReturnOffer(e)
-			if offer.shop != nil && offer.good.price <= cash {
-				if walk(residentCounter(offer.shop), "buy") {
+		selfPractice := t.destination.selfChosenResidentPractice(e)
+		if !t.destination.trioVillageTrip() && !w.trainingHasFreeLocalReturn(e, task) {
+			if selfPractice {
+				if !w.residentPracticeOwnsReturn(e, task) {
+					w.pausePlayerAssistTask(e, "原自选练级任务已不持有返程")
 					return true
 				}
-				w.face(e, offer.shop)
-				if !w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
-					w.pausePlayerAssistTask(e, "返村羽毛购买失败，请检查余额和空位")
-				} else {
-					w.itemsChanged(e)
+				stop, why := w.trainingCampaignPlan(e, t.destination)
+				if why != "" || stop.floor == 0 || noWarpFloors[stop.floor] || !w.practiceFeatherAllowed(e) {
+					w.pausePlayerAssistTask(e, "当前练级点或携带物不允许单人羽毛返村")
+					return true
 				}
-				return true
+			}
+			if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && (selfPractice || w.freeBagSlots(e) > 0) {
+				offer := w.trainingReturnOffer(e)
+				canBuy := offer.shop != nil && offer.good.price <= cash && (!selfPractice || w.freeBagSlots(e) > 0)
+				if selfPractice {
+					canBuy = canBuy && task.start.ConfirmGold && offer.good.price > 0 && offer.good.price <= task.start.GoldLimit
+					if !canBuy {
+						w.pausePlayerAssistTask(e, "缺少合法返村羽毛，须有报价、空位和足够预算")
+						return true
+					}
+				}
+				if canBuy {
+					if walk(residentCounter(offer.shop), "buy") {
+						return true
+					}
+					w.face(e, offer.shop)
+					if !w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
+						w.pausePlayerAssistTask(e, "返村羽毛购买失败，请检查余额和空位")
+					} else {
+						w.itemsChanged(e)
+					}
+					return true
+				}
 			}
 		}
 		if w.aiActors.adaptiveTraining && (w.equipResidentLoot(e) || w.trainingExchange(e)) {
@@ -410,6 +438,10 @@ func (w *World) returnFromTraining(e *entity) {
 		w.returnTrioVillage(e, task)
 		return
 	}
+	if task := e.assistTask; task != nil && task.training != nil && task.training.destination.selfChosenResidentPractice(e) {
+		w.returnResidentPractice(e, task)
+		return
+	}
 	if !isResident(e) && w.elderPos(e).Floor != fishingElderHouse {
 		w.pausePlayerAssistTask(e, "记录点不在渔村，请自行回渔村或村长家后继续")
 		return
@@ -431,6 +463,58 @@ func (w *World) returnFromTraining(e *entity) {
 	}
 	if block := w.tryReturnHome(e); block != returnHomeAllowed {
 		w.pausePlayerAssistTask(e, block.message())
+	}
+}
+
+// Keep the existing native bans and only use the same ordinary solo ticket
+// the fishing counter can quote. This is not a new warp rule.
+func (w *World) practiceFeatherAllowed(e *entity) bool {
+	return e.party == nil && e.bus == nil && e.follow == nil && e.fight == nil && e.watch == nil && !e.isFollower() &&
+		!noWarpFloors[e.floor] && !w.automaticWarpBlocked(e) &&
+		w.practiceReturnLandingUsable(data.Hometown{Floor: fishingVillage, X: 65, Y: 58})
+}
+
+func (w *World) practiceFreeReturnAllowed(e *entity, home data.Hometown, block returnHomeBlock) bool {
+	return practiceRecordVillage(home.Floor) == fishingVillage && block == returnHomeAllowed && e.party == nil && e.bus == nil &&
+		e.follow == nil && !w.automaticWarpBlocked(e) && w.practiceReturnLandingUsable(home)
+}
+
+func (w *World) residentPracticeOwnsReturn(e *entity, task *playerAssistTask) bool {
+	run := e.aiActor.resident.sharedAssist
+	return e.assistTask == task && task.state == "running" && task.start.ID == trainingCampaignID && task.training.pairPractice &&
+		run != nil && !run.closed && run.entity == e && run.task == task && run.id == trainingCampaignID
+}
+
+func (w *World) returnResidentPractice(e *entity, task *playerAssistTask) {
+	if !w.residentPracticeOwnsReturn(e, task) {
+		w.pausePlayerAssistTask(e, "原自选练级任务已不持有返程")
+		return
+	}
+	home, block := w.checkReturnHome(e)
+	village := practiceRecordVillage(home.Floor)
+	if village == 0 { // The live record no longer belongs to this practice.
+		w.pausePlayerAssistTask(e, "当前记录点不支持这条渔村自选练级返程。")
+		return
+	}
+	if w.practiceFreeReturnAllowed(e, home, block) {
+		if block := w.tryReturnHome(e); block != returnHomeAllowed {
+			w.pausePlayerAssistTask(e, block.message())
+		}
+		return
+	}
+	if w.practiceFeatherAllowed(e) {
+		if slot := w.marefiaSoloFeather(e, 13062, "0 2000 65 58"); slot >= 0 {
+			w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+			if e.floor != fishingVillage || e.x != 65 || e.y != 58 {
+				w.pausePlayerAssistTask(e, "未能使用备用羽毛回渔村")
+			}
+			return
+		}
+	}
+	if block != returnHomeAllowed {
+		w.pausePlayerAssistTask(e, block.message())
+	} else {
+		w.pausePlayerAssistTask(e, "缺少可用的回渔村单人羽毛")
 	}
 }
 

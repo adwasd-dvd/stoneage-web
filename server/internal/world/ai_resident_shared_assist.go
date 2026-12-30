@@ -172,6 +172,10 @@ func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskContr
 
 // A restored trio is a continuation of the goal, not a fresh spending decision.
 func (w *World) startResidentSharedGoalWithTravel(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, allowTrioTravel bool) bool {
+	return w.startResidentSharedGoalAt(e, command, title, goal, allowTrioTravel, assistFreshStart)
+}
+
+func (w *World) startResidentSharedGoalAt(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, allowTrioTravel bool, mode assistStartMode) bool {
 	r := e.aiActor.resident
 	id := command.ID
 	if r.sharedAssist != nil {
@@ -179,7 +183,7 @@ func (w *World) startResidentSharedGoalWithTravel(e *entity, command proto.Assis
 	}
 	r.followUpUntil = time.Time{}
 	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
-	run, result := w.holdResidentAssistGoal(e, command, title, goal)
+	run, result := w.holdResidentAssistAt(e, command, title, goal, nil, mode)
 	if run == nil {
 		r.lastScript, r.lastScriptUntil = id, w.now().Add(residentSharedAssistCooldown)
 		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)
