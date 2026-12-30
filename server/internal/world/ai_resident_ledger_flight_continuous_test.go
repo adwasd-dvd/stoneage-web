@@ -351,7 +351,7 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		role, visible, covered, first, firstRetiredOnEvent, firstEligible, second, cleared, priorAnswers, stats.Calls, stats.StaleBeforeCallback, stats.StaleAfterCallback, stats.Budget,
 		paidAt, advancedAt, checkouts, debit, e.char.Gold-f.gold)
 	if learner {
-		t.Logf("714 natural learner: first_question=%d same_step_answer=%d return=%d first_dispatch_home=%d first_traced_planner_home=%d first_request_gate_home=%d (0=not_observed)", firstSent, first, returned, firstActionHome, firstPlannerHome, firstReadyHome)
+		t.Logf("714 natural learner: first_question=%d same_step_answer=%d return=%d first_turn_home=%d first_traced_planner_home=%d first_request_gate_home=%d (first_turn_home=scheduled turn, not work; 0=not_observed)", firstSent, first, returned, firstActionHome, firstPlannerHome, firstReadyHome)
 	}
 	if now.Sub(start) != 240*time.Second || checkouts > 1 || reasks > 1 || stats.FlightsAdvanced > stats.FlightsPaid {
 		t.Fatal("sample skipped a second, paid repeatedly, or credited an unbought ticket")
@@ -407,6 +407,7 @@ type ledger714AuthorSample struct {
 	ticket                       *Item
 	registered, bought, consumed int
 	buys, disposable, price      int
+	registrationObservedFloor    int
 	budgetObserved, ownedDebit   bool
 	settled                      bool
 }
@@ -422,6 +423,7 @@ func (a *ledger714AuthorSample) observe(w *World, e *entity, tick int, at time.T
 	bank := e.aiActor.resident.decision.experience
 	if bank != nil && bank.supply != nil && bank.supply.run == a.f.run && a.attempt == nil {
 		a.attempt, a.registered, a.disposable = bank.supply, tick, available
+		a.registrationObservedFloor = e.floor
 		// If gold or the reserve changed on this very beat, the before-step
 		// sample isn't an exact proof of how much was usable at registration.
 		a.budgetObserved = a.attempt.at.Equal(at) && gold == e.char.Gold && reserved == w.residentProtectedGold(e)
@@ -479,6 +481,14 @@ func TestResidentLedgerFlightAuthorExperience714(t *testing.T) {
 				ledgerFlightContinuous714(t, w, author, now, program, false, 0, &a)
 				t.Logf("714 author mode=%s registration=%d usable_at_registration=%d stable_budget_sample=%t item_in=%d debit=%d owned_debit=%t same_PC2_to_3_item_out=%d settled=%t purchases=%d",
 					mode, a.registered, a.disposable, a.budgetObserved, a.bought, a.price, a.ownedDebit, a.consumed, a.settled, a.buys)
+				if a.attempt == nil {
+					t.Log("714 author registration_key=not_observed")
+				} else {
+					k := a.attempt.key
+					t.Logf("714 author registration_key_match=%t revision_match=%t program_match=%t version=%d level_band=%d step=%d item=%d count=%d task_floor=%d observed_floor=%d seller_floor=%d quoted=%d actual_debit=%d",
+						k == a.key, k.Revision == a.key.Revision, k.Program == a.key.Program, k.Version, k.LevelBand, k.Step, k.Item, k.Count,
+						k.Floor, a.registrationObservedFloor, k.ShopFloor, a.attempt.quote, a.price)
+				}
 				if a.buys != 1 || a.bought == 0 || a.consumed <= a.bought {
 					t.Fatal("author missing native debit, exact inventory item consumption or same-instance advance; no exposure verdict")
 				}
@@ -519,6 +529,12 @@ func TestResidentLedgerFlightAuthorExperience714(t *testing.T) {
 				w.rnd = rand.New(rand.NewPCG(seed, 2670))
 				step := func() { *now = now.Add(time.Second); w.stepAIActors(*now, true, true, false) }
 				gear := reader.resident.nextGearSupply
+				// The author proved settlement and published above. Start the
+				// reader's zero-value checks with its own counters, not the
+				// author's resume; leave the post and all gameplay state intact.
+				t.Logf("714 author to reader: reset stats only, author resume_queued=%d resumed=%d",
+					w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.Resumed)
+				w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
 				f := interruptLedgerFlight(t, w, e, now, program, 5000, true, step)
 				reader.resident.nextGearSupply = gear
 				if f.run == a.f.run || residentSupplyRevision(program) != a.key.Revision {
