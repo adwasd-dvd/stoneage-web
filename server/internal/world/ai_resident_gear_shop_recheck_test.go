@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -111,6 +112,8 @@ func TestResidentGearReturnOwnLevelComparison615(t *testing.T) {
 	}{
 		{"fresh_near_tie", [13]residentBid{{Goal: "quest", Quest: "fixture-quest", Rate: 3.543}, {Goal: "pet", Script: trainingCampaignID, Rate: 3.5}}, true},
 		{"other_bid_still_wins", [13]residentBid{{Goal: "quest", Quest: "fixture-quest", Rate: 3.7}, {Goal: "market", Rate: 3.6}, {Goal: "pet", Script: trainingCampaignID, Rate: 3.5}}, true},
+		{"adjacent_exact_half", [13]residentBid{{Goal: "quest", Quest: "fixture-quest", Rate: 4}, {Goal: "pet", Script: trainingCampaignID, Rate: 3.5}}, true},
+		{"adjacent_just_outside_half", [13]residentBid{{Goal: "quest", Quest: "fixture-quest", Rate: 4}, {Goal: "pet", Script: trainingCampaignID, Rate: math.Nextafter(3.5, math.Inf(-1))}}, false},
 		{"higher_priority_quest", [13]residentBid{{Goal: "quest", Quest: "fixture-quest", Rate: 4.01}, {Goal: "pet", Script: trioTrainingID, Rate: 3.5}}, false},
 		{"different_winning_quest", [13]residentBid{{Goal: "quest", Quest: "other-quest", Rate: 3.8}, {Goal: "pet", Script: trioTrainingID, Rate: 3.5}}, false},
 		{"dedicated_practice_not_replaced", [13]residentBid{{Goal: "quest", Quest: "fixture-quest", Rate: 3.63}, {Goal: "pet", Script: petTrainingID, Rate: 3.5}}, false},

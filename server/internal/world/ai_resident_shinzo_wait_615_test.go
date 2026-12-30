@@ -466,6 +466,15 @@ type shinzoWait615ObservedPrep struct {
 	TrainingAreaBound                    bool
 }
 
+// The observer records public offer and controller facts, not a receipt and
+// not permission to bypass any return guard.
+type shinzo615ReturnOffer struct {
+	price, floor, x, y                                     int
+	inRange, affordable, bagRoom, soloFeather, localRecord bool
+	homeBlock                                              returnHomeBlock
+	origin                                                 int
+}
+
 type shinzoWait615TraceFrame struct {
 	pos, fares                     [3]int
 	gold, level, exp, battleXP     int
@@ -484,6 +493,7 @@ type shinzoWait615TraceFrame struct {
 	goalArmed                      bool
 	status                         shinzoWait615ObservedTask
 	prep                           shinzoWait615ObservedPrep
+	returnOffer                    shinzo615ReturnOffer
 	activity, intent               residentActivity
 	ranking                        *[13]residentBid // pointer compared, never printed
 	historySeq                     int
@@ -554,6 +564,19 @@ func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
 			}
 		}
 		if training := f.training; training != nil {
+			if e.floor == fishingVillage && f.status.Bound && training.destination.campaign {
+				home, block := w.checkReturnHome(e)
+				f.returnOffer = shinzo615ReturnOffer{
+					localRecord: home.Floor == fishingElderHouse, homeBlock: block, origin: w.trainingOrigin(e),
+					bagRoom: w.freeBagSlots(e) > 0, soloFeather: w.marefiaSoloFeather(e, 13062, "0 2000 65 58") >= 0,
+				}
+				if offer := w.trainingReturnOffer(e); offer.shop != nil {
+					f.returnOffer.price = offer.good.price
+					f.returnOffer.floor, f.returnOffer.x, f.returnOffer.y = offer.shop.floor, offer.shop.x, offer.shop.y
+					f.returnOffer.inRange = residentCounter(offer.shop).reached(e.x, e.y)
+					f.returnOffer.affordable = offer.good.price <= w.residentDiscretionaryGold(e)
+				}
+			}
 			f.status.Cursor, f.goal = training.step, training.goal
 			f.prep.Campaign, f.prep.PairPractice, f.prep.Strict = training.destination.campaign, training.pairPractice, training.strictOrder
 			f.prep.Clinic, f.prep.Stocked, f.prep.Resting = training.clinic, training.stocked, !training.restingSince.IsZero()
@@ -616,7 +639,7 @@ type shinzoWait615Trace struct {
 	creation, binding, switches, detachments int
 	preparation, rejection                   int
 	assets, gold, nonGold                    int
-	ordinary                                 bool
+	ordinary, firstFareIncrease              bool
 	shopEntered, shopLeft, villageReturned   bool
 	practiceEligible, rankSinceEligible      bool
 	precheckAfterReturn, rankingAfterReturn  bool
@@ -881,6 +904,15 @@ func (trace *shinzoWait615Trace) observe(t *testing.T, w *World, e *entity, now 
 	}
 	if a.gold == b.gold && a.fares == b.fares && added == 0 && removed == 0 && equipped == 0 {
 		return // ordinary walking neither logs details nor uses any event budget
+	}
+	// Preserve the first fare increase even when equipment consumed the
+	// ordinary gold log allowance. Attribute it to a scheduler phase and
+	// the same bound controller, not to a transaction inferred from totals.
+	if trace.ordinary && !trace.firstFareIncrease && (b.fares[0] > a.fares[0] || b.fares[1] > a.fares[1] || b.fares[2] > a.fares[2]) {
+		trace.firstFareIncrease = true
+		logBoundary("first_fare_increase", 1)
+		t.Logf("r5 seq=%d first_fare_delta=%v→%v gold=%d→%d pre_offer=%+v; scheduler phase, not shop receipt",
+			trace.seq, a.fares, b.fares, a.gold, b.gold, a.returnOffer)
 	}
 	trace.assets++
 	// Non-gold changes can never evict the first two balance boundaries.
