@@ -504,6 +504,11 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 // defeat. Restore health between trips without changing the resident's stats.
 func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, oldSpent bool, paidCase string) {
 	t.Helper()
+	checkGenouTwoPetFareWithRestart2703(t, floor, held, supply, oldSkill, oldSpent, paidCase, nil)
+}
+
+func checkGenouTwoPetFareWithRestart2703(t *testing.T, floor int, held, supply, oldSkill, oldSpent bool, paidCase string, restart *genouGuardRestartCase2703) {
+	t.Helper()
 	injuredAtCheckout := paidCase == "injured_main_native_checkout" || paidCase == "injured_main_shared_checkout"
 	injuredMountAtCheckout := paidCase == "injured_mount_native_checkout" || paidCase == "injured_mount_shared_checkout"
 	doubleInjury := paidCase == "injured_pair_third_pet_at_checkout"
@@ -525,6 +530,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 		doubleInjury || mountedPairReplaced || paidCase == "former_fighter_rides_then_reviews" || fighterFirst || rationSplit
 	w, _, _ := setup(t)
 	completed := false
+	var snapshot genouGuardRestartSnapshot2703
 	w.Do(func() {
 		e, clock, _ := ledgerResident(t, w, "on")
 		r := e.aiActor.resident
@@ -685,10 +691,12 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				if loss := r.genouGuardLosses[floor]; loss.At != *clock || e.fight != nil {
 					t.Fatal("real battle settlement did not record this defeat")
 				}
-				if paidCase != "paused_resume_after_guard_hold" {
-					*clock = clock.Add(residentScriptDeathHold)
+				if restart == nil {
+					if paidCase != "paused_resume_after_guard_hold" {
+						*clock = clock.Add(residentScriptDeathHold)
+					}
+					recover()
 				}
-				recover()
 			}
 			if cash != e.char.Gold || tickets != count() {
 				t.Fatal("guard settlement changed the fare accounting")
@@ -1033,6 +1041,22 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			depart()
 			*clock = clock.Add(time.Second)
 			lost := lose(false)
+			if restart != nil {
+				loss := r.genouGuardLosses[floor]
+				pair := r.genouPaid.restoredPair(e, main, original, *clock)
+				hold := r.nativeRouteFees[genouDeathHoldKey]
+				if lost != paidBuild || loss.Build != lost || loss.PaidBuild != nil || loss.Skill != 0 ||
+					!hold.Equal(clock.Add(residentScriptDeathHold)) || !originalBuild.saferForPaidRetry(lost) ||
+					pair.build != originalBuild || !pair.at.Equal(r.genouPaid.at) || !pair.at.Before(loss.At) ||
+					main.HP != 1 || original.HP != 1 || e.char.Gold != cash-15000 || count() != 1 {
+					t.Fatal("restart needs the witnessed paid pair, a real weaker loss, two unrecovered injuries and one paid ticket")
+				}
+				w.saveAIActor(e)
+				snapshot = genouGuardRestartSnapshot2703{key: e.aiActor.key, loss: loss, paidAt: pair.at, hold: hold,
+					restored: originalBuild, gold: e.char.Gold, floor: floor, x: x, y: y}
+				completed = true
+				return
+			}
 			current := w.residentTrainingLoadout(e)
 			injured := r.genouPaid.injuredPet(e, main, *clock)
 			if lost != paidBuild || e.pets.Battle != 0 || w.petAt(e, e.pets.Ride) != original || current != originalBuild ||
@@ -1446,5 +1470,8 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 	})
 	if !completed || w.Panics() != 0 {
 		t.Fatalf("two-pet regression did not complete: panics=%d", w.Panics())
+	}
+	if restart != nil {
+		checkGenouGuardRestart2703(t, w, snapshot, *restart)
 	}
 }
