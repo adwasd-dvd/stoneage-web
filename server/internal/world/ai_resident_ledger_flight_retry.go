@@ -1,6 +1,9 @@
 package world
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // A stale question can justify one new observation, never a checkout. Keep
 // the interrupted work and seller identity, not its answer, price or order.
@@ -41,6 +44,116 @@ func (w *World) ledgerFlightRecheck(e *entity, l *residentWorkLedger, q *residen
 		}
 	}
 	return check
+}
+
+// Identify the interrupted, named feather use without quoting on its behalf
+// from another floor. A generic blocked bit does not name an order.
+func (w *World) ledgerFirstFlightGap(e *entity, l *residentWorkLedger, now time.Time) *residentWorkBlock {
+	p, r := &l.planner, e.aiActor.resident
+	if p.events != ledgerPlanBlocked || len(p.triggers) != 1 || p.gapRetry != nil || p.flightRetry != nil ||
+		l.fromPreviousLife(e) || !now.Before(p.until) || !w.ledgerQuestionReady(e, l) {
+		return nil
+	}
+	for key, gap := range p.triggers {
+		b, entry := l.block(key), l.find(residentTierShort, key)
+		if b == nil || b.checkpoint == nil || b.Reason != residentBlockItem || b.NeedCount != 1 ||
+			!strings.HasPrefix(b.NeedItem.Name, "feather:") || ledgerGapOf(b) != gap ||
+			!b.blocked(now) || w.residentWorkGapClosed(e, b) || entry == nil || (entry.Status != residentWorkWaiting && entry.Status != residentWorkPaused) {
+			return nil
+		}
+		c := b.checkpoint
+		run, program := c.run, w.aiActors.scripts[b.Bid.Script]
+		if c.floor != r.circuit.villageFloor || run == nil || program == nil || program.Unavailable != "" || b.Key != "script:"+program.ID ||
+			run.script != program || run.pc < 0 || run.pc >= len(program.Code) || !r.canResumeScriptGap(key, now) ||
+			!now.Before(run.expires) || !p.next.Before(minLedgerFlightTime(p.until, b.RetryAfter, run.expires, r.lastScriptUntil)) {
+			return nil
+		}
+		line := program.Code[run.pc]
+		if scriptArg(line, 0) != "useitem" || len(line) < 2 || scriptArg(run.args(e, line[1:]), 0) != b.NeedItem.Name {
+			return nil
+		}
+		return b
+	}
+	return nil
+}
+
+func (w *World) ledgerFirstFlightUncommitted(e *entity, b *residentWorkBlock) bool {
+	r := e.aiActor.resident
+	if e.party != nil || residentHasFreight(e) || r.earnGoal != nil || r.shinkuSale != nil ||
+		decisionHP(e.char.HP, w.stats(e).MaxHP) < residentLedgerSafeHP {
+		return false
+	}
+	work := w.residentCurrentWork(e).Key
+	return work == "" || work == b.Key
+}
+
+func (w *World) ledgerFirstFlightQuotable(e *entity, b *residentWorkBlock) bool {
+	state := w.residentDecisionState(e)
+	best := w.residentLedgerPlanRanking(e, state)[0]
+	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+	q := w.ledgerSupplyQuote(e, b, safe)
+	return q.fact.Option != "" && q.fact.Method == remedyBuy && q.fact.Use == "ITEM_useWarp" && q.fact.Count == 1 && q.localFlight(e.floor)
+}
+
+// This runs after the native controllers, ahead of optional training and
+// shopping walks. Only a due local question or a reachable public shop exit
+// can use this turn. The return itself carries no quote or authority to pay.
+func (w *World) stepOwnedLedgerFirstFlight(e *entity, l *residentWorkLedger) (checked, used bool) {
+	now, r := w.now(), e.aiActor.resident
+	b := w.ledgerFirstFlightGap(e, l, now)
+	if b == nil || !w.ledgerFirstFlightUncommitted(e, b) {
+		return false, false
+	}
+	if e.floor == b.checkpoint.floor {
+		if now.Before(l.planner.next) {
+			return false, false
+		}
+		w.stepResidentLedgerPlanner(e)
+		return true, l.planner.pending != nil
+	}
+	c := r.circuit
+	if e.floor != c.gearShopFloor || b.checkpoint.floor != c.villageFloor {
+		return false, false
+	}
+	exit := c.leaveGearShop
+	warp, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
+	if !ok || w.warpClosedReason(warp) != "" || w.blockedByGround(e.floor, exit.x, exit.y) {
+		return false, false
+	}
+	if w.walkPublicResidentExitWithin(e, exit, "原步缺票 · 步行回村复核", 16) {
+		w.traceLedgerFlight(e, "first_flight:walk_to_checkpoint_floor", 0)
+		return false, true
+	}
+	return false, false
+}
+
+// Keep independent life/review requests, but an interrupted purchase must
+// be attributable to the current request (including its validated retry).
+func (w *World) scopeLedgerFlightOffers(e *entity, l *residentWorkLedger, facts *residentLedgerPlanningFacts, quotes map[string]residentLedgerSupplyQuote, owners map[string]ledgerGapIdentity, retry *ledgerGapRetry, refresh *forumPriceRefresh) {
+	for i, option := range facts.Supply {
+		q, ok := quotes[option.Option]
+		if !ok || q.run == nil || q.fact.Method != remedyBuy || q.fact.Use != "ITEM_useWarp" || q.fact.Count != 1 {
+			continue
+		}
+		b := l.block(q.fact.Work)
+		if b != nil {
+			gap := ledgerGapOf(b)
+			owned, hasOwner := owners[b.Key]
+			if hasOwner && owned == gap || refresh != nil && b.forumRefresh == refresh {
+				continue
+			}
+			if retry != nil {
+				owned, hasOwner = retry.gaps[b.Key]
+				if hasOwner && owned == gap || retry.refresh != nil && b.forumRefresh == retry.refresh && w.forumRefreshValid(e, b, retry.refresh) {
+					continue
+				}
+			}
+		}
+		delete(quotes, option.Option)
+		facts.Supply[i] = residentSupplyOption{residentLedgerSupplyFact: residentLedgerSupplyFact{
+			Work: q.fact.Work, Item: q.fact.Item, Have: q.fact.Have, Need: q.fact.Need, Failure: "unattributed_checkpoint",
+		}}
+	}
 }
 
 func minLedgerFlightTime(t time.Time, limits ...time.Time) time.Time {

@@ -710,6 +710,21 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 			return false
 		}
 	}
+	if b := w.ledgerFirstFlightGap(e, l, now); b != nil {
+		// Do not consume the trigger, model slot, original deadline, or
+		// cadence if the single interrupted step cannot be quoted here.
+		switch {
+		case b.checkpoint.floor != e.floor:
+			w.traceLedgerFlight(e, "first_flight:away", 0)
+			return false
+		case !w.ledgerFirstFlightUncommitted(e, b):
+			w.traceLedgerFlight(e, "first_flight:committed_or_unsafe", 0)
+			return false
+		case !w.ledgerFirstFlightQuotable(e, b):
+			w.traceLedgerFlight(e, "first_flight:no_local_quote", 0)
+			return false
+		}
+	}
 	// chooseResidentIntent runs before this step. A normal rerank changes
 	// the intent deadline even if it selects the same goal, invalidating
 	// any pending reply. Wait at most once without delaying rule actions
@@ -845,6 +860,14 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		}
 	}
 	window := p.until
+	var owners map[string]ledgerGapIdentity
+	if p.events&ledgerPlanBlocked != 0 {
+		owners = p.triggers
+	}
+	var refresh *forumPriceRefresh
+	if p.events&ledgerPlanForumRefresh != 0 {
+		refresh = p.refresh // ledgerDispatchEvents has already checked it
+	}
 	var deferred *ledgerGapRetry
 	if recheck != nil {
 		deferred = parkLedgerFlightTriggers(p, recheck.key, now)
@@ -862,6 +885,9 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	input := w.actorObservation(e)
 	input.Name, input.Position, input.ActiveScript, input.NearbyScripts = "", [2]int{}, nil, nil
 	input.LedgerPlanFacts, q.supply = w.residentLedgerPlanFacts(e, l, ranking, state)
+	if recheck == nil {
+		w.scopeLedgerFlightOffers(e, l, input.LedgerPlanFacts, q.supply, owners, retry, refresh)
+	}
 	q.options = append(q.options, slices.Sorted(maps.Keys(q.supply))...)
 	if recheck == nil {
 		q.training = w.ledgerTrainingQuote(e, l, ranking[0], state)
@@ -913,7 +939,9 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		}
 		p.blocks[recheck.key] = recheck.gap.episode
 	} else {
-		w.focusLedgerFlight(q, &input)
+		if events == ledgerPlanBlocked && len(owners) <= 1 {
+			w.focusLedgerFlight(q, &input)
+		}
 		q.flightCheck = w.ledgerFlightRecheck(e, l, q, window)
 	}
 	p.revisit = nil // A new decision supersedes any earlier detour.

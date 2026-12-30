@@ -999,6 +999,10 @@ func (w *World) stepAIResident(e *entity) {
 					return
 				}
 			} else if l.planner.events != 0 || l.planner.flightRetry != nil {
+				checked, used := w.stepOwnedLedgerFirstFlight(e, l)
+				if used {
+					return
+				}
 				floor, x, y := e.floor, e.x, e.y
 				w.stepResidentRuleAction(e)
 				switch {
@@ -1008,7 +1012,7 @@ func (w *World) stepAIResident(e *entity) {
 					w.traceLedgerFlight(e, "rule_changed_floor", 0)
 				case w.ledgerExitNext(e, x, y):
 					w.traceLedgerFlight(e, "rule_exit_next", 0)
-				default:
+				case !checked:
 					w.stepResidentLedgerPlanner(e)
 				}
 				return

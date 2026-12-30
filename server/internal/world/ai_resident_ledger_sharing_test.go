@@ -1373,6 +1373,13 @@ func dispatchLedgerChoice(t *testing.T, w *World, e *entity, l *residentWorkLedg
 	// controlled request after the simulated retry gate opens.
 	l.planner.next = w.now()
 	l.planner.queue(ledgerPlanBlocked, w.now())
+	if key, ok := strings.CutPrefix(option, "action/supply/"); ok {
+		if b := l.block(key); b != nil && b.checkpoint != nil {
+			// This controlled request explicitly simulates the selected block,
+			// not a life event that happens to see an older interruption.
+			l.planner.triggers = map[string]ledgerGapIdentity{key: ledgerGapOf(b)}
+		}
+	}
 	return dispatchQueuedLedgerChoice(t, w, e, l, model, option, beforeApply)
 }
 

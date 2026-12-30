@@ -81,6 +81,7 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				}
 				p.next = *now
 				p.queue(ledgerPlanBlocked, *now)
+				p.triggers = map[string]ledgerGapIdentity{key: ledgerGapOf(block)}
 				if tc.queued {
 					step()
 				} else {

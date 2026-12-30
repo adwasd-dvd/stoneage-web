@@ -10,7 +10,7 @@ import (
 // The virtual clock is sampled at the observer boundary; no planner event,
 // trigger, deadline, budget, or next-question time is seeded or cleared here.
 func TestResidentLedgerFlightObserver714(t *testing.T) {
-	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "expired_step_allows_training"} {
+	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			completed := false
@@ -19,8 +19,13 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				actor, r := e.aiActor, e.aiActor.resident
 				key := "script:" + program.ID
 				option := "action/supply/" + key
+				mixedHome, unownedHome := mode == "mixed_life_and_gap_in_village", mode == "life_without_gap_owner_in_village"
+				answer := option
+				if mixedHome {
+					answer = "keep" // independent event is not a direction to buy
+				}
 				input := make(chan actorObservation, 1)
-				brain := NewAIDialogue(ledger714FixedModel{option: option, input: input}, fishingVillage, "", "").NewActorBrain()
+				brain := NewAIDialogue(ledger714FixedModel{option: answer, input: input}, fishingVillage, "", "").NewActorBrain()
 				defer w.UseAIActorBrain(nil)
 				stats := &w.aiActors.workLedgerStats.Model
 				step := func() { *now = now.Add(time.Second); w.stepAIActors(*now, true, true, false) }
@@ -48,8 +53,9 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					w.EnableResidentLedgerModel()
 					w.UseAIActorBrain(brain)
 				}
-				mixed, unowned := mode == "mixed_life_and_gap", mode == "life_without_gap_owner"
+				mixed, unowned := mode == "mixed_life_and_gap" || mixedHome, mode == "life_without_gap_owner" || unownedHome
 				away, expired := mode == "return_through_shop_exit", mode == "expired_step_allows_training"
+				committed := mode == "active_quest_keeps_its_turn"
 				e.char.Gold = 100000 // same opening balance as interruptLedgerFlight
 				w.observeResidentWorkLedger(e)
 				l := r.workLedger
@@ -86,7 +92,7 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					// Isolate the same-floor checkout from an unrelated training trip.
 					r.retryTrainingRoute = now.Add(time.Hour)
 				}
-				if away || mixed || unowned {
+				if away || committed || mixed && !mixedHome || unowned && !unownedHome {
 					// Start inside the actual shop, away from its door. The return
 					// arm must use native movement/exit; no scripted return warp.
 					if !w.warpForAny(e, fishingCircuit.gearShopFloor, 10, 11, false) {
@@ -123,19 +129,53 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				}
 				t.Logf("observer age=%s floor=%d events=%d owners=%d next=%s remaining=%s", now.Sub(block.Since), e.floor, p.events, len(p.triggers), p.next.Sub(*now), p.until.Sub(*now))
 				calls := stats.Calls
+				if committed {
+					r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: "adult-rite"}}}
+					r.activity = activityQuest
+					intent, floor, x, y, next := r.intent, e.floor, e.x, e.y, p.next
+					if w.ledgerFirstFlightGap(e, l, *now) != block || w.residentCurrentWork(e).Key != "quest:adult-rite" {
+						t.Fatal("control did not reach the owned flight gate with an active quest")
+					}
+					checked, used := w.stepOwnedLedgerFirstFlight(e, l)
+					if checked || used || r.intent != intent || e.floor != floor || e.x != x || e.y != y || p.pending != nil ||
+						!p.next.Equal(next) || p.triggers[key] != gap || f.run.pc != 2 || stats.Calls != calls || e.char.Gold != f.gold {
+						t.Fatal("the old flight diverted an active quest or used its own planning slot")
+					}
+					completed = true
+					return
+				}
 				if mixed || unowned {
 					// Exercise the decision gate, not the route scheduler, for these controls.
 					r.intent = residentIntent{Goal: "explore", Until: now.Add(3 * time.Minute)}
 					w.stepResidentLedgerPlanner(e)
 					q := p.pending
-					if q == nil || q.floor != fishingCircuit.gearShopFloor || stats.Calls != calls+1 {
-						t.Fatal("independent life event was suppressed with the ineligible flight")
+					wantFloor := fishingCircuit.gearShopFloor
+					if mixedHome || unownedHome {
+						wantFloor = fishingVillage
+					}
+					if q == nil || q.floor != wantFloor || stats.Calls != calls+1 {
+						t.Fatal("independent life event did not reach its own decision")
 					}
 					obs := finish(q)
 					t.Log(ledger714Question(q, obs, option, f))
+					if mixedHome || unownedHome {
+						if raw := w.ledgerSupplyQuote(e, block, true); raw.run != f.run || raw.fact.Option != option || raw.pc != 2 || raw.fact.Gold != f.price {
+							t.Fatal("control lacks a genuinely payable same-floor quote before attribution")
+						}
+					}
+					offer, permitted := q.supply[option]
+					if permitted != mixedHome || slices.Contains(obs.Options, option) != mixedHome ||
+						mixedHome && (offer.run != f.run || offer.pc != 2 || offer.fact.Gold != f.price || obs.ScoredOptions == nil || q.flightRecheck != nil) {
+						t.Fatal("independent decision suppressed options or acquired the wrong step's quote")
+					}
+					if unownedHome && !slices.ContainsFunc(obs.LedgerPlanFacts.Supply, func(s residentSupplyOption) bool {
+						return s.Work == key && s.Option == "" && s.Failure == "unattributed_checkpoint"
+					}) {
+						t.Fatal("same-floor unowned quote was not explicitly refused")
+					}
 					w.stepResidentLedgerPlanner(e)
-					if q.reply != "keep" || slices.Contains(obs.Options, option) || p.pending != nil || stats.Dispatched != 0 || e.char.Gold != f.gold {
-						t.Fatal("mixed or unowned notification authorized the old step")
+					if q.reply != "keep" || p.pending != nil || stats.Dispatched != 0 || stats.FlightsPaid != 0 || e.char.Gold != f.gold || f.run.pc != 2 {
+						t.Fatal("mixed keep or unowned notification started checkout or advanced the original step")
 					}
 					completed = true
 					return
@@ -189,8 +229,13 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					returned, early, awayDueIdle := false, false, false
 					for range 120 {
 						floor, paced := e.floor, actor.pacedStep
+						prevNext, prevUntil := p.next, p.until
 						dueIdle := !now.Add(time.Second).Before(p.next) && w.ledgerQuestionReady(e, l)
 						turn()
+						if slices.Contains(stages, "first_flight:walk_to_checkpoint_floor") &&
+							(!p.next.Equal(prevNext) || !p.until.Equal(prevUntil) || p.triggers[key] != gap || stats.Calls != calls || e.char.Gold != f.gold || block.checkpoint.run != f.run || f.run.pc != 2) {
+							t.Fatal("native return changed the original timing, gap, or budget before a same-floor question")
+						}
 						awayDueIdle = awayDueIdle || dueIdle && floor == fishingCircuit.gearShopFloor && e.floor == floor &&
 							!paced.Equal(actor.pacedStep) && !slices.Contains(stages, "rule_exit_next")
 						returned = returned || floor == fishingCircuit.gearShopFloor && e.floor == fishingVillage
