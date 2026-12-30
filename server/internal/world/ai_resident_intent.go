@@ -479,6 +479,7 @@ type residentPracticeRankingTrace struct {
 	free, fixedPair, keepQuest                      bool
 	quest, previousQuest                            string
 	questRaw                                        float64
+	questStage                                      residentQuestStageTrace
 	questHigh, continuationChecked, continuing      bool
 	practiceChecked, practiceGenerated, practiceWon bool
 	beforePractice, afterPractice, afterFusion      residentPracticePetSlot
@@ -486,6 +487,15 @@ type residentPracticeRankingTrace struct {
 	fusionWon                                       bool
 	nativeGoal, nativePetScript                     string
 	nativePetListed                                 bool
+}
+
+// Filled only from the quest offer already evaluated by the native ranker.
+// A travel quote's synthetic accept is not an observed activity phase.
+type residentQuestStageTrace struct {
+	phase, routeAction     string
+	event, targetFloor     int
+	active, done           bool
+	observed, quotedTravel bool
 }
 
 type residentPracticePetSlot struct {
@@ -568,6 +578,7 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 	var timedID string
 	var timedChoice residentChoice
 	var timedSeconds int
+	var timedStage residentQuestStageTrace
 	bestQuestID := ""
 	var shinzoSavings int
 	blessing := w.residentPetBlessing(e)
@@ -602,7 +613,9 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 			}
 			var bid residentChoice
 			var seconds int
-			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+			step, local := w.residentActivityStep(e, plan)
+			local = local && step.Blocked == ""
+			if local {
 				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
 					continue // the route ahead has a gap nothing fills (#660)
 				}
@@ -661,6 +674,15 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 			if bid.value > bestQuest.value {
 				bestQuestID, bestQuest = plan.ID, bid
 				timedID, timedChoice, timedSeconds = plan.ID, bid, seconds
+				if trace != nil {
+					timedStage = residentQuestStageTrace{observed: true, event: plan.Event, quotedTravel: !local}
+					if plan.Event > 0 {
+						timedStage.active, timedStage.done = e.eventNow(plan.Event), e.eventDone(plan.Event)
+					}
+					if local {
+						timedStage.phase, timedStage.routeAction, timedStage.targetFloor = step.Phase, step.Target.Action, step.Target.Floor
+					}
+				}
 			}
 		}
 	}
@@ -1186,6 +1208,9 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 		trace.freeGates = [5]bool{noTrainee, noTicket, noJourney, noDeposit, freePractice}
 		trace.free, trace.fixedPair, trace.keepQuest = freePractice, fixedPair, keepQuest
 		trace.quest, trace.previousQuest, trace.questRaw = bestQuestID, previousQuest, bestQuest.value
+		if timedID != "" && bestQuestID == timedID && bestQuest == timedChoice {
+			trace.questStage = timedStage
+		}
 		trace.questHigh, trace.continuationChecked, trace.continuing = questHigh, continuationChecked, continuing
 		trace.practiceChecked, trace.practiceGenerated = practiceChecked, practiceGenerated
 		trace.beforePractice = observeResidentPracticePetSlot(choices)

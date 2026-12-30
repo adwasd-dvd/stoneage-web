@@ -181,8 +181,10 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 			due := gearReturn != nil && !p.suspended && !now.Before(p.nextStep) && !now.Before(w.aiActors.nextTick)
 			oldPaced, previousRank := p.pacedStep, r.intent.Ranking
 			var menu residentPracticeRankingTrace
-			sampleMenu := ordinary && due && !firstDueChecked && e.floor == fishingVillage
+			var beforeChoice shinzo615QuestProgress
+			sampleMenu := trace != nil && ordinary && due && !firstDueChecked && e.floor == fishingVillage
 			if sampleMenu {
+				beforeChoice = trace.readQuestProgress(e, now, "", 0)
 				r.practiceRankingTrace = &menu
 			}
 			w.tickAIActors()
@@ -204,6 +206,12 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 				t.Logf("gear return +%s actual_dispatch=true remove_key=%t held=%t throttle=%t old_remaining=%s/%s",
 					now.Sub(start), omitGearReturnKey, held, throttled, gearReturn.intent.Until.Sub(now), gearReturn.nextIntent.Sub(now))
 				logShinzo615PracticeMenu(t, trace.seq+1, now.Sub(start), omitGearReturnKey, menu, r.intent, previousRank != r.intent.Ranking)
+				if menu.calls == 1 && menu.quest != "" {
+					trace.questID, trace.questEvent = menu.quest, menu.questStage.event
+					t.Logf("r5 seq=%d +%s quest_offer=%q stage_observed=%t phase=%q route=%q target_floor=%d native_travel_quote=%t event=%d active=%t done=%t before_dispatch=%+v (offer and before-state, not an executed step)",
+						trace.seq+1, now.Sub(start), menu.quest, menu.questStage.observed, menu.questStage.phase, menu.questStage.routeAction, menu.questStage.targetFloor,
+						menu.questStage.quotedTravel, menu.questStage.event, menu.questStage.active, menu.questStage.done, beforeChoice)
+				}
 				if omitGearReturnKey && (r.intent != gearReturn.intent || !r.nextIntent.Equal(gearReturn.nextIntent) ||
 					e.assistTask != nil || r.sharedAssist != nil || r.gearShopRecheck != nil) {
 					t.Error("no-key control reopened the shop ranking or dispatched work at the first held beat")
@@ -556,6 +564,43 @@ func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
 	return f
 }
 
+// Observe existing runtime fields; do not ask the planner for a second step.
+// A route cursor or walk is a hint, not an attributed task advance.
+type shinzo615QuestProgress struct {
+	Position                                     [3]int
+	Selected, Running                            string // native plan keys only
+	Run, PC, RouteFloor, RouteCursor             int
+	Active, Done, MatchingRun, Blocked           bool
+	ExpiryLive, FareMarkers, Resume, NativeRoute bool
+	Shared, Returning, Transfer, Detour          bool
+}
+
+func (trace *shinzoWait615Trace) readQuestProgress(e *entity, now time.Time, quest string, event int) shinzo615QuestProgress {
+	r := e.aiActor.resident
+	bid := residentSelectedBid(r.intent)
+	f := shinzo615QuestProgress{
+		Position: [3]int{e.floor, e.x, e.y}, Selected: bid.Quest, PC: -1,
+		RouteFloor: r.activityFloor, RouteCursor: r.activityWaypoint,
+		FareMarkers: bid.fundedDispatch != nil || r.intent.heroTakeoff != nil || r.intent.heroDeparture != nil || r.intent.genou != nil,
+		Shared:      r.sharedAssist != nil || e.assistTask != nil, Returning: r.returning,
+		Transfer: bid.transfer != nil || r.stockTrip != nil, Detour: r.activityDetour.goal.exitFloor != 0,
+		NativeRoute: r.nativeRouteID != "",
+	}
+	if l := r.workLedger; l != nil {
+		f.Resume = l.Resume != nil || len(l.ResumeNext) != 0
+	}
+	if run := r.script; run != nil {
+		f.Running, f.Run, f.PC = run.activityID, trace.ordinal(run), run.pc
+		f.Blocked = run.retryReason != ""
+		f.ExpiryLive = !run.expires.IsZero() && now.Before(run.expires)
+		f.MatchingRun = quest != "" && run.activityID == quest
+	}
+	if event > 0 {
+		f.Active, f.Done = e.eventNow(event), e.eventDone(event)
+	}
+	return f
+}
+
 type shinzoWait615Trace struct {
 	start                                    time.Time
 	actor                                    *aiActorProfile
@@ -573,6 +618,10 @@ type shinzoWait615Trace struct {
 	precheckAfterReturn, rankingAfterReturn  bool
 	readinessLogged, rankings                int
 	previousReady                            shinzo615PracticeReady
+	questID                                  string
+	questEvent, questChanges                 int
+	questSampleAt                            time.Time
+	questFirst, questLatest                  shinzo615QuestProgress
 }
 
 func shinzo615PracticeFamily(id string) string {
@@ -714,6 +763,26 @@ func (trace *shinzoWait615Trace) observe(t *testing.T, w *World, e *entity, now 
 	trace.previous = b
 	aIDs, bIDs := trace.ordinals(a), trace.ordinals(b)
 	trace.observeOrdinary(t, now, stage, a, b, aIDs, bIDs, e.aiActor.resident.intent)
+	if trace.questID != "" {
+		q := trace.readQuestProgress(e, now, trace.questID, trace.questEvent)
+		prev := trace.questLatest
+		first := trace.questSampleAt.IsZero()
+		if first {
+			trace.questFirst = q
+		}
+		// Bound state changes independently of periodic position samples.
+		prev.Position = q.Position
+		change := !first && prev != q && trace.questChanges < 8
+		if change {
+			trace.questChanges++
+		}
+		if change || first || now.Sub(trace.questSampleAt) >= 4*time.Second {
+			trace.questSampleAt = now
+			t.Logf("r5 seq=%d +%s %s watched_quest=%q state=%+v (engine fields, position alone is not task progress)",
+				trace.seq, now.Sub(trace.start), stage, trace.questID, q)
+		}
+		trace.questLatest = q
+	}
 	motion := b.moved.After(a.moved) && b.moved.Equal(now)
 	landing := a.rideAt != b.rideAt && b.rideAt.Equal(now) && a.pos[0] != b.pos[0] && b.pos[0] == b.rideFloor
 	fight := b.fight != nil && b.fight != a.fight
@@ -837,6 +906,10 @@ func (trace *shinzoWait615Trace) finish(t *testing.T, now time.Time) {
 	t.Logf("r5 end +%s seq=%d observation_gap=%t first_action_seen=%t task_attachments=%d training_bindings=%d instance_switches=%d detached_or_training_changed=%d prep_changes=%d rejections_or_pauses=%d asset_boundaries=%d gold_boundaries=%d; last_observed pos=%v level=%d exp=%d balance=%d→%d fares=%v→%v task/training/hold=%v state=%+v; unobserved controller/rejection/transaction stays unknown",
 		now.Sub(trace.start), trace.seq, trace.gap, trace.first, trace.creation, trace.binding, trace.switches, trace.detachments, trace.preparation, trace.rejection, trace.assets, trace.gold,
 		b.pos, b.level, b.exp, trace.initial.gold, b.gold, trace.initial.fares, b.fares, trace.ordinals(b), b.status)
+	if trace.questID != "" {
+		t.Logf("r5 end watched_quest=%q first=%+v last=%+v; absence of a marker alone does not exclude commitment",
+			trace.questID, trace.questFirst, trace.questLatest)
+	}
 	if trace.ordinary {
 		t.Logf("r5 end ordinary shop_entry/exit/village_return=%t/%t/%t eligible_precheck=%t rankings_replaced=%d ranking_since_eligible=%t",
 			trace.shopEntered, trace.shopLeft, trace.villageReturned, trace.practiceEligible, trace.rankings, trace.rankSinceEligible)
