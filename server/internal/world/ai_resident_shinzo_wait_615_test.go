@@ -180,7 +180,15 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 			r := p.resident
 			due := gearReturn != nil && !p.suspended && !now.Before(p.nextStep) && !now.Before(w.aiActors.nextTick)
 			oldPaced, previousRank := p.pacedStep, r.intent.Ranking
+			var menu residentPracticeRankingTrace
+			sampleMenu := ordinary && due && !firstDueChecked && e.floor == fishingVillage
+			if sampleMenu {
+				r.practiceRankingTrace = &menu
+			}
 			w.tickAIActors()
+			if sampleMenu {
+				r.practiceRankingTrace = nil
+			}
 			if ordinary && gearReturn == nil && r.gearShopRecheck != nil && r.gearShopRecheck.landed {
 				gearReturn = r.gearShopRecheck
 				if omitGearReturnKey {
@@ -195,6 +203,7 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 				}
 				t.Logf("gear return +%s actual_dispatch=true remove_key=%t held=%t throttle=%t old_remaining=%s/%s",
 					now.Sub(start), omitGearReturnKey, held, throttled, gearReturn.intent.Until.Sub(now), gearReturn.nextIntent.Sub(now))
+				logShinzo615PracticeMenu(t, trace.seq+1, now.Sub(start), omitGearReturnKey, menu, r.intent, previousRank != r.intent.Ranking)
 				if omitGearReturnKey && (r.intent != gearReturn.intent || !r.nextIntent.Equal(gearReturn.nextIntent) ||
 					e.assistTask != nil || r.sharedAssist != nil || r.gearShopRecheck != nil) {
 					t.Error("no-key control reopened the shop ranking or dispatched work at the first held beat")
@@ -387,6 +396,41 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 	if !completed && !t.Failed() {
 		t.Fatal("native scheduler case did not reach its success boundary")
 	}
+}
+
+// Log only the actual selection, including short-circuited gates.
+func logShinzo615PracticeMenu(t *testing.T, seq int, elapsed time.Duration, noKey bool, menu residentPracticeRankingTrace, installed residentIntent, replaced bool) {
+	t.Helper()
+	if menu.calls == 0 {
+		t.Logf("r5 seq=%d +%s native_practice_menu=not_observed remove_key=%t", seq, elapsed, noKey)
+		return
+	}
+	if menu.calls != 1 {
+		t.Logf("r5 seq=%d +%s native_practice_menu=ambiguous calls=%d remove_key=%t", seq, elapsed, menu.calls, noKey)
+		return
+	}
+	gate := func(checked, value bool) string {
+		if !checked {
+			return "not_evaluated"
+		}
+		if value {
+			return "yes"
+		}
+		return "no"
+	}
+	var free [5]string
+	reached := true
+	for i, passed := range menu.freeGates {
+		free[i] = gate(reached, passed)
+		reached = reached && passed
+	}
+	t.Logf("r5 seq=%d +%s native_practice_menu calls=%d remove_key=%t quest=%q raw=%g high_at_3.5=%t previous_quest_if_checked=%q continuation=%s keep_quest=%t free=%t no_trainee/no_ticket/no_journey/no_deposit/no_abu=%v fixed_pair=%s individual_practice=%s generated=%t",
+		seq, elapsed, menu.calls, noKey, menu.quest, menu.questRaw, menu.questHigh, menu.previousQuest,
+		gate(menu.continuationChecked, menu.continuing), menu.keepQuest, menu.free, free, gate(menu.free, menu.fixedPair),
+		gate(menu.practiceChecked, menu.practiceGenerated), menu.practiceGenerated)
+	t.Logf("r5 seq=%d +%s native_pet_slot before=%+v after_practice=%+v practice_took_slot=%t fusion_raw=%g after_fusion=%+v fusion_took_slot=%t native_goal=%q native_pet_listed=%t native_pet_script=%q installed_rank_replaced=%t installed_goal=%q installed_quest=%q",
+		seq, elapsed, menu.beforePractice, menu.afterPractice, menu.practiceWon, menu.fusionRaw, menu.afterFusion, menu.fusionWon,
+		menu.nativeGoal, menu.nativePetListed, menu.nativePetScript, replaced, installed.Goal, residentSelectedBid(installed).Quest)
 }
 
 // Trace only the original resident at native phase boundaries. Pointer

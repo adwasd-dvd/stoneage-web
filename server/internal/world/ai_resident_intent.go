@@ -427,7 +427,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	}
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
-	ranking := w.rankResidentActions(e, state)
+	ranking := w.rankResidentActionsObserved(e, state, r.practiceRankingTrace)
 	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
 		w.residentLedgerPlanReady(e, r.workLedger) {
 		if w.revisitLedgerSupply(e, r.workLedger, ranking[0], state) {
@@ -471,9 +471,44 @@ func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool 
 	return false
 }
 
+// A scalar observation of a single native menu, never a bid or spend grant.
+// Only chooseResidentIntent can receive the resident's optional test sink.
+type residentPracticeRankingTrace struct {
+	calls                                           int
+	freeGates                                       [5]bool // successive native short-circuit gates
+	free, fixedPair, keepQuest                      bool
+	quest, previousQuest                            string
+	questRaw                                        float64
+	questHigh, continuationChecked, continuing      bool
+	practiceChecked, practiceGenerated, practiceWon bool
+	beforePractice, afterPractice, afterFusion      residentPracticePetSlot
+	fusionRaw                                       float64
+	fusionWon                                       bool
+	nativeGoal, nativePetScript                     string
+	nativePetListed                                 bool
+}
+
+type residentPracticePetSlot struct {
+	present bool
+	value   float64
+}
+
+func observeResidentPracticePetSlot(choices []residentChoice) residentPracticePetSlot {
+	for _, c := range choices {
+		if c.goal == "pet" {
+			return residentPracticePetSlot{true, c.value}
+		}
+	}
+	return residentPracticePetSlot{}
+}
+
 // Value is expected net points per minute. Setup costs (walking, supplies,
 // and the risk of having to retry) reduce the expected return.
 func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13]residentBid {
+	return w.rankResidentActionsObserved(e, state, nil)
+}
+
+func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionState, trace *residentPracticeRankingTrace) *[13]residentBid {
 	r, now := e.aiActor.resident, w.now()
 	options := w.residentOptions(e)
 	trainingRate, observedTraining := w.residentLocalTrainingEstimate(e)
@@ -1122,17 +1157,40 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		choices = append(choices, residentChoice{"pet", reason, rate})
 	}
 	pairBid := false
-	freePractice := trainee == nil && ticket < 0 && journeyPetCandidate == nil && deposit < 0 && abuPractice.target == 0
+	noTrainee := trainee == nil
+	noTicket := noTrainee && ticket < 0
+	noJourney := noTicket && journeyPetCandidate == nil
+	noDeposit := noJourney && deposit < 0
+	freePractice := noDeposit && abuPractice.target == 0
 	var practiceGoals [PetSlots]*Pet
 	fixedPair := freePractice && w.residentPairPractice(e)
 	// Self-selected practice fills idle time. Do not let personality or
 	// camp bonuses displace a committed or higher-priority quest.
 	const practiceRate = 3.5
-	keepQuest := bestQuest.value >= practiceRate || bestQuestID != "" && bestQuestID == residentSelectedBid(r.intent).Quest
-	if freePractice && !fixedPair && !keepQuest {
+	questHigh := bestQuest.value >= practiceRate
+	var previousQuest string
+	var continuing bool
+	continuationChecked := !questHigh && bestQuestID != ""
+	if continuationChecked {
+		previousQuest = residentSelectedBid(r.intent).Quest
+		continuing = bestQuestID == previousQuest
+	}
+	keepQuest := questHigh || continuing
+	practiceChecked := freePractice && !fixedPair && !keepQuest
+	if practiceChecked {
 		practiceGoals, _ = w.residentPracticeGoals(e)
 	}
-	if fixedPair || practiceGoals != [PetSlots]*Pet{} {
+	practiceGenerated := fixedPair || practiceGoals != [PetSlots]*Pet{}
+	if trace != nil {
+		trace.calls++
+		trace.freeGates = [5]bool{noTrainee, noTicket, noJourney, noDeposit, freePractice}
+		trace.free, trace.fixedPair, trace.keepQuest = freePractice, fixedPair, keepQuest
+		trace.quest, trace.previousQuest, trace.questRaw = bestQuestID, previousQuest, bestQuest.value
+		trace.questHigh, trace.continuationChecked, trace.continuing = questHigh, continuationChecked, continuing
+		trace.practiceChecked, trace.practiceGenerated = practiceChecked, practiceGenerated
+		trace.beforePractice = observeResidentPracticePetSlot(choices)
+	}
+	if practiceGenerated {
 		offer := residentChoice{"pet", "到渔村传送点带练当前骑宠和战宠，十胜后再评估", practiceRate}
 		if !fixedPair {
 			offer.reason = "从当前等级带练未达标的自养宠物，十胜后再评估"
@@ -1148,18 +1206,27 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			pairBid = true
 		}
 	}
+	if trace != nil {
+		trace.afterPractice = observeResidentPracticePetSlot(choices)
+		trace.practiceWon = pairBid
+	}
 	// Fusion is another way to get a pet (#584): it takes the pet goal when
 	// it is worth more than catching or practice right now.
 	fusionBid := false
-	if value, reason := w.residentFusionOpportunity(e, state); value > 0 {
+	fusionValue, fusionReason := w.residentFusionOpportunity(e, state)
+	if fusionValue > 0 {
 		i := slices.IndexFunc(choices, func(c residentChoice) bool { return c.goal == "pet" })
 		if i < 0 {
-			choices = append(choices, residentChoice{"pet", reason, value})
+			choices = append(choices, residentChoice{"pet", fusionReason, fusionValue})
 			fusionBid = true
-		} else if value > choices[i].value {
-			choices[i] = residentChoice{"pet", reason, value}
+		} else if fusionValue > choices[i].value {
+			choices[i] = residentChoice{"pet", fusionReason, fusionValue}
 			fusionBid = true
 		}
+	}
+	if trace != nil {
+		trace.fusionRaw, trace.fusionWon = fusionValue, fusionBid
+		trace.afterFusion = observeResidentPracticePetSlot(choices)
 	}
 	if state.Unspent >= 6 {
 		buildRate := 3 + min(3.5, float64(state.Unspent)/4)
@@ -1287,6 +1354,15 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			count++
 		}
 		clear(ranking[count:])
+	}
+	if trace != nil {
+		trace.nativeGoal = ranking[0].Goal
+		for _, bid := range ranking {
+			if bid.Goal == "pet" {
+				trace.nativePetListed, trace.nativePetScript = true, bid.Script
+				break
+			}
+		}
 	}
 	return ranking
 }

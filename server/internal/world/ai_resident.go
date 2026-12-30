@@ -18,6 +18,8 @@ const (
 )
 
 type aiResident struct {
+	practiceRankingTrace *residentPracticeRankingTrace // test-only native selection snapshot; nil unless sampled
+
 	gearShopRecheck                                                 *residentGearShopRecheck // current visit only, never saved
 	petBuffer                                                       *residentPetBufferTrip
 	bagBuffer                                                       *residentBagTrip
