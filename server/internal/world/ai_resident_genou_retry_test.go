@@ -210,7 +210,10 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"native_first", "shared_first", "cross_floor_after_win", "paused_resume_after_guard_hold"} {
+	for _, name := range []string{
+		"native_first", "shared_first", "cross_floor_after_win", "paused_resume_after_guard_hold",
+		"injured_main_native_checkout", "injured_main_shared_checkout",
+	} {
 		t.Run(name, func(t *testing.T) {
 			checkGenouTwoPetFare2703(t, 11208, false, false, false, false, name)
 		})
@@ -493,6 +496,8 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 // defeat. Restore health between trips without changing the resident's stats.
 func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, oldSpent bool, paidCase string) {
 	t.Helper()
+	injuredAtCheckout := paidCase == "injured_main_native_checkout" || paidCase == "injured_main_shared_checkout"
+	sharedFirst := paidCase == "shared_first" || paidCase == "injured_main_shared_checkout"
 	w, _, _ := setup(t)
 	completed := false
 	w.Do(func() {
@@ -557,7 +562,11 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 		recover := func() {
 			w.placeOnFloor(e, fishingVillage, x, y, 0)
 			e.char.HP, e.char.MP = w.maxHPMP(e)
-			main.HP, reserve.HP = w.petMaxHP(main), w.petMaxHP(&reserve)
+			if injuredAtCheckout {
+				w.healPets(e)
+			} else {
+				main.HP, reserve.HP = w.petMaxHP(main), w.petMaxHP(&reserve)
+			}
 			r.returning, r.nextPetQuest = false, time.Time{}
 			w.improveResidentBattlePet(e)
 			if w.petAt(e, e.pets.Battle) != main {
@@ -674,7 +683,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 					t.Fatalf("%s: refused repeat changed cash, tickets or guard evidence", counter)
 				}
 			}
-			if paidCase == "shared_first" {
+			if sharedFirst {
 				if spent := shared(offer.good.price); spent != 0 {
 					t.Fatalf("shared counter charged %d for the restored build", spent)
 				}
@@ -684,7 +693,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				t.Fatal("native counter accepted the restored build")
 			}
 			checkIntact("native counter")
-			if paidCase != "shared_first" {
+			if !sharedFirst {
 				if spent := shared(offer.good.price); spent != 0 {
 					t.Fatalf("shared counter charged %d for the restored build", spent)
 				}
@@ -746,6 +755,53 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			if !w.stepResidentScript(e) || e.floor != plan.StartFeather || count() != 0 || e.char.Gold != cash {
 				t.Fatal("resumed native step must actually land using the held ticket, with no new charge")
 			}
+			completed = true
+			return
+		}
+		if injuredAtCheckout {
+			fullMain := w.residentTrainingLoadout(e)
+			main.HP = 1
+			w.improveResidentBattlePet(e)
+			if w.petAt(e, e.pets.Battle) != &reserve || w.residentQuestTravelPet(e) != e.pets.Battle ||
+				w.residentNeedsTrainingPetClinic(e) || w.residentQuestDepartureBlock(e) != "" {
+				t.Fatal("native selection and departure must allow the healthy reserve without treating the main first")
+			}
+			paid := w.residentTrainingLoadout(e)
+			cash := e.char.Gold
+			for before := 0; before < 2; before++ {
+				quote, ok := w.residentQuestTravelQuote(e, plan)
+				if !ok || quote.offer != offer || main.HP != 1 || w.petAt(e, e.pets.Battle) != &reserve {
+					t.Fatal("fixture requires the actual Genou counter quote with the main still injured")
+				}
+				if sharedFirst {
+					if spent := shared(7500); spent != 7500 {
+						t.Fatalf("shared checkout %d spent %d, want 7500", before+1, spent)
+					}
+				} else if !w.stepResidentQuestTravel(e, plan) {
+					t.Fatalf("native checkout %d did not occur", before+1)
+				}
+				if e.char.Gold != cash-(before+1)*7500 || count() != before+1 || !r.genouPaid.recent(e, *clock) ||
+					r.genouPaid.build != paid || len(r.genouGuardLosses) != 0 || main.HP != 1 {
+					t.Fatalf("checkout %d must debit 7500 and add one ticket with the injured main still on the roster", before+1)
+				}
+			}
+			depart()
+			*clock = clock.Add(time.Second) // the guard defeat must follow both actual payments
+			weak := lose(true)
+			if weak != paid || w.residentTrainingLoadout(e) != fullMain || main.HP != w.petMaxHP(main) ||
+				!fullMain.saferForPaidRetry(weak) || w.genouImprovedSkillRetry(e, floor, 0) {
+				t.Fatal("the old rule must see an apparent upgrade after only healing the original main")
+			}
+			checkout := *r.genouPaid
+			blockedAt(floor, weak, 0)
+			if r.genouPaid == nil || *r.genouPaid != checkout {
+				t.Fatal("a refused checkout must not update the paid history")
+			}
+			upgrade()
+			if !w.residentTrainingLoadout(e).saferForPaidRetry(fullMain) {
+				t.Fatal("positive control must genuinely improve the same main beyond its checkout stats")
+			}
+			pay(sharedFirst) // exactly one legitimate debit, 1 -> 2; no tactic required
 			completed = true
 			return
 		}
