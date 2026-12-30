@@ -500,13 +500,7 @@ var residentWishTemplates = []residentWishTemplate{
 			done := residentLedgerQuestsDone(e)
 			return float64(done) / float64(len(residentLedgerQuestEvents)), fmt.Sprintf("主线 %d/%d", done, len(residentLedgerQuestEvents))
 		},
-		next: func(w *World, e *entity) string {
-			if w.residentLedgerPlannerEnabled() && residentLedgerQuestsDone(e) < len(residentLedgerQuestEvents) {
-				state := w.residentDecisionState(e)
-				if _, title := w.residentLedgerMainQuestBid(e, w.residentLedgerPlanRanking(e, state), state); title != "" {
-					return title
-				}
-			}
+		next: func(_ *World, e *entity) string {
 			// Without a legal bid this is still a progress reminder, not an offer.
 			for _, q := range residentLedgerQuestEvents {
 				if !e.eventDone(q.event) {
@@ -1067,7 +1061,17 @@ func (w *World) rebuildResidentWorkPlan(e *entity, l *residentWorkLedger, now ti
 	for _, wish := range wishes {
 		if t := residentWishTemplateByID(wish.ID); t != nil {
 			v, gap := t.progress(w, e)
-			plans[wish.ID] = wishPlan{v, gap, t.next(w, e)}
+			var step string
+			// Rank only during a rebuild: scoring can record a script skip
+			// and look up wishes again, so it cannot live in the template table.
+			if wish.ID == "quests" && w.residentLedgerPlannerEnabled() && residentLedgerQuestsDone(e) < len(residentLedgerQuestEvents) {
+				state := w.residentDecisionState(e)
+				_, step = w.residentLedgerMainQuestBid(e, w.residentLedgerPlanRanking(e, state), state)
+			}
+			if step == "" {
+				step = t.next(w, e)
+			}
+			plans[wish.ID] = wishPlan{v, gap, step}
 		}
 	}
 	// Retire before allocating so an obsolete active row cannot take a
