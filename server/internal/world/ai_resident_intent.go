@@ -1204,8 +1204,8 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 		continuing = bestQuestID == previousQuest
 	}
 	keepQuest := questHigh || continuing
-	nearFreshQuest := questHigh && timedFresh && bestQuestID == timedID && bestQuest == timedChoice &&
-		bestQuestID != residentSelectedBid(r.intent).Quest && bestQuest.value <= practiceRate+residentChoiceNearTie
+	nearFreshQuest := timedFresh && bestQuestID == timedID && bestQuest == timedChoice &&
+		bestQuestID != residentSelectedBid(r.intent).Quest && freshGearReturnQuestScoreWithinMargin(bestQuest.value, practiceRate)
 	practiceChecked := freePractice && !fixedPair && (!keepQuest || nearFreshQuest)
 	if practiceChecked {
 		practiceGoals, _ = w.residentPracticeGoals(e)
@@ -1394,14 +1394,9 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 		if fixedPair {
 			practiceID = trioTrainingID
 		}
-		// The active work ledger can still veto either action. Do not bring
-		// a deferred/blocked practice bid forward through this comparison.
-		practiceBlocked := w.residentWorkBlocked(e, residentBid{Goal: "pet", Script: practiceID})
-		if !practiceBlocked && !w.residentWorkBlocked(e, ranking[0]) {
-			deferred := deferFreshGearReturnQuest(ranking, bestQuestID)
-			if trace != nil {
-				trace.freshQuestDeferred = deferred
-			}
+		deferred := w.compareAdjacentGearReturnBids(e, ranking, bestQuestID, practiceID)
+		if trace != nil {
+			trace.freshQuestDeferred = deferred
 		}
 	}
 	if trace != nil {

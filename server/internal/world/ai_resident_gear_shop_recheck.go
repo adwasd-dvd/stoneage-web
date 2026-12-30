@@ -198,6 +198,28 @@ func freshGearReturnQuestOffer(e *entity, plan activities.Plan, step activities.
 
 const residentChoiceNearTie = 0.5
 
+func freshGearReturnQuestScoreWithinMargin(rawQuest, practiceRate float64) bool {
+	return rawQuest >= practiceRate && rawQuest <= practiceRate+residentChoiceNearTie
+}
+
+// The native ranking may make room only for the immediately following,
+// eligible practice bid. A third bid must keep its original place even if
+// the lower-level deferral helper could move the quest past it.
+func (w *World) compareAdjacentGearReturnBids(e *entity, ranking *[13]residentBid, quest, practiceID string) bool {
+	first, second := ranking[0], ranking[1]
+	if quest == "" || first.Goal != "quest" || first.Quest != quest ||
+		second.Goal != "pet" || second.Script != practiceID ||
+		(practiceID != trainingCampaignID && practiceID != trioTrainingID) ||
+		!(second.Rate >= first.Rate-residentChoiceNearTie) {
+		return false
+	}
+	// Keep the original ledger veto; a deferred/blocked bid cannot re-enter.
+	if w.residentWorkBlocked(e, residentBid{Goal: "pet", Script: practiceID}) || w.residentWorkBlocked(e, first) {
+		return false
+	}
+	return deferFreshGearReturnQuest(ranking, quest)
+}
+
 // Only the new quest gives way in a near tie with existing, legal own-level
 // practice. Keep all scores and all other bids in their original order, so
 // a stronger or safety bid can still win. This does not dispatch practice.
