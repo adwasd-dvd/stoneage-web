@@ -197,11 +197,9 @@ func (w *World) noteResidentGuardFight(e *entity, ft *fight, result string) {
 	r.nextGuardAdvice = time.Time{}
 	// Everyone facing this guardian shares one open thread.
 	if w.guardHelpPost(key, func(*ResidentBBSPost) bool { return true }) == nil {
-		help := &residentQuestHelp{Quest: plan.ID, Reason: questHelpDefeat, Item: npc.name, Guard: key}
-		// What failed on the last thread did not become evidence by its expiry.
-		if old := w.lastGuardHelp(key); old != nil {
-			help.RefutedAt, help.RefutedLevel, help.RefutedPet, help.RefutedTrans = old.RefutedAt, old.RefutedLevel, old.RefutedPet, old.RefutedTrans
-		}
+		// What failed on earlier threads did not become evidence by their
+		// expiry. The copy also outlives them on a busy board.
+		help := &residentQuestHelp{Quest: plan.ID, Reason: questHelpDefeat, Item: npc.name, Guard: key, Refutals: w.guardRefutals(key)}
 		w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: questHelpEvent, Target: plan.Title,
 			Until: now.Add(residentGuardAdviceLife).Unix(), QuestHelp: help})
 	}
@@ -245,16 +243,6 @@ func (w *World) guardHelpPost(key string, want func(*ResidentBBSPost) bool) *Res
 	return nil
 }
 
-func (w *World) lastGuardHelp(key string) *residentQuestHelp {
-	posts := w.aiActors.bbs.posts
-	for i := len(posts) - 1; i >= 0; i-- {
-		if w.guardThread(i, key) {
-			return posts[i].Event.QuestHelp
-		}
-	}
-	return nil
-}
-
 func (h *residentQuestHelp) usableWin(now time.Time) bool {
 	return h.Proof == questProofWin && h.WitnessAt > 0 && h.WitnessAt <= now.Unix() && h.WitnessLevel > 0 && h.WitnessLevel <= MaxLevel &&
 		h.WitnessPet >= 0 && h.WitnessPet <= MaxLevel && h.WitnessTrans >= 0 && !h.disputed()
@@ -262,22 +250,68 @@ func (h *residentQuestHelp) usableWin(now time.Time) bool {
 
 func (h *residentQuestHelp) disputed() bool { return h.Failed > h.Worked }
 
-// refute records that the current advice failed. Several refuted levels merge
-// upwards, so one failure never lets an earlier one back in.
-func (h *residentQuestHelp) refute(now time.Time) {
-	level, pet := h.WitnessLevel, h.WitnessPet
-	if h.RefutedAt > 0 && h.RefutedTrans == h.WitnessTrans {
-		level, pet = max(level, h.RefutedLevel), max(pet, h.RefutedPet)
-	}
-	h.RefutedAt, h.RefutedLevel, h.RefutedPet, h.RefutedTrans = now.Unix(), level, pet, h.WitnessTrans
+// residentGuardRefutal is what readers of one transmigration found not to be
+// enough. Lives do not share a record: a failure in one says nothing about
+// another, and must not erase what the other already learned.
+type residentGuardRefutal struct {
+	Trans int   `json:"trans,omitempty"`
+	At    int64 `json:"at"`
+	Level int   `json:"level"`
+	Pet   int   `json:"pet,omitempty"`
 }
 
-// refuted tells whether note's win is a memory from before the failure that
-// asks for no more than what failed. Only a later fight, or a win that asks
-// for more, is new evidence.
-func (h *residentQuestHelp) refuted(note residentGuardNote) bool {
-	more := note.WonLevel >= h.RefutedLevel && note.WonPet >= h.RefutedPet && (note.WonLevel > h.RefutedLevel || note.WonPet > h.RefutedPet)
-	return h.RefutedAt > 0 && note.WonTrans == h.RefutedTrans && note.WonAt.Unix() <= h.RefutedAt && !more
+// addGuardRefutal merges r into the entry of its own transmigration, upwards,
+// so one failure never lets an earlier one back in.
+func addGuardRefutal(list []residentGuardRefutal, r residentGuardRefutal) []residentGuardRefutal {
+	i := slices.IndexFunc(list, func(old residentGuardRefutal) bool { return old.Trans == r.Trans })
+	if i < 0 {
+		return append(list, r)
+	}
+	list[i].At, list[i].Level, list[i].Pet = max(list[i].At, r.At), max(list[i].Level, r.Level), max(list[i].Pet, r.Pet)
+	return list
+}
+
+// refute records that the current advice failed.
+func (h *residentQuestHelp) refute(now time.Time) {
+	h.Refutals = addGuardRefutal(h.Refutals, residentGuardRefutal{h.WitnessTrans, now.Unix(), h.WitnessLevel, h.WitnessPet})
+}
+
+// guardRefutals collects what failed against this guardian from every thread
+// still on the board, so neither a newer thread nor a post from before
+// Refutals existed hides another life's failure.
+func (w *World) guardRefutals(key string) []residentGuardRefutal {
+	var all []residentGuardRefutal
+	add := func(r residentGuardRefutal) {
+		if r.At > 0 && r.At <= w.now().Unix() {
+			all = addGuardRefutal(all, r)
+		}
+	}
+	for i, p := range w.aiActors.bbs.posts {
+		if !w.guardThread(i, key) {
+			continue
+		}
+		h := p.Event.QuestHelp
+		for _, r := range h.Refutals {
+			add(r)
+		}
+		add(residentGuardRefutal{h.RefutedTrans, h.RefutedAt, h.RefutedLevel, h.RefutedPet})
+		// The oldest posts only counted the failure. It came after both the
+		// win and the question.
+		if h.Proof == questProofWin && h.disputed() {
+			add(residentGuardRefutal{h.WitnessTrans, max(h.WitnessAt, p.Created), h.WitnessLevel, h.WitnessPet})
+		}
+	}
+	return all
+}
+
+// guardWinRefuted tells whether note's win is a memory from before the failure
+// that asks for no more than what failed in the same life. Only a later fight,
+// or a win that asks for more, is new evidence.
+func guardWinRefuted(failed []residentGuardRefutal, note residentGuardNote) bool {
+	return slices.ContainsFunc(failed, func(r residentGuardRefutal) bool {
+		more := note.WonLevel >= r.Level && note.WonPet >= r.Pet && (note.WonLevel > r.Level || note.WonPet > r.Pet)
+		return note.WonTrans == r.Trans && note.WonAt.Unix() <= r.At && !more
+	})
 }
 
 // answerGuardHelp reports e's own win on the live thread. One reply stays per
@@ -303,7 +337,7 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 		better = h.disputed() || note.WonLevel <= h.WitnessLevel && note.WonPet <= h.WitnessPet &&
 			(note.WonLevel < h.WitnessLevel || note.WonPet < h.WitnessPet)
 	}
-	if better && !h.refuted(note) {
+	if better && !guardWinRefuted(w.guardRefutals(key), note) {
 		h.Proof, h.WitnessLevel, h.WitnessPet, h.WitnessTrans = questProofWin, note.WonLevel, note.WonPet, note.WonTrans
 		h.WitnessAt, h.Worked, h.Failed, changed = note.WonAt.Unix(), 0, 0, true
 		if !own {

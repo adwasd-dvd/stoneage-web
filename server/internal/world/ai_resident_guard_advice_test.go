@@ -418,7 +418,8 @@ func TestResidentGuardAdviceMemoryCannotReviveAFailure(t *testing.T) {
 						t.Fatalf("%s: a remembered win revived the failed advice %+v", when, h)
 					}
 				}
-				if h.WitnessLevel != 95 || h.WitnessPet != 92 || !h.usableWin(*c.now) || h.RefutedLevel != 90 || h.RefutedPet != 88 {
+				if h.WitnessLevel != 95 || h.WitnessPet != 92 || !h.usableWin(*c.now) ||
+					len(h.Refutals) != 1 || h.Refutals[0].Level != 90 || h.Refutals[0].Pet != 88 {
 					t.Fatalf("%s: %+v", when, h)
 				}
 			}
@@ -469,10 +470,154 @@ func TestResidentGuardRefutationsMergeUpwards(t *testing.T) {
 		{85, 85, 1, 0, false},             // another life
 	} {
 		note := residentGuardNote{WonAt: at.Add(tc.won), WonLevel: tc.level, WonPet: tc.pet, WonTrans: tc.trans}
-		if got := h.refuted(note); got != tc.want {
+		if got := guardWinRefuted(h.Refutals, note); got != tc.want {
 			t.Errorf("%+v: refuted=%v", tc, got)
 		}
 	}
+}
+
+// Readers of two lives take turns, each with one old win to go on. What failed
+// in one life must still be known after the other life's thread. The old
+// formats kept one life's record, or only the count, on each post.
+func TestResidentGuardRefutalsKeepLivesApart(t *testing.T) {
+	flat := func(h *residentQuestHelp) {
+		if n := len(h.Refutals); n > 0 {
+			last := h.Refutals[n-1]
+			h.RefutedAt, h.RefutedLevel, h.RefutedPet, h.RefutedTrans = last.At, last.Level, last.Pet, last.Trans
+		}
+		h.Refutals = nil
+	}
+	for _, tc := range []struct {
+		name  string
+		first int // the life that asks first
+		old   func(*residentQuestHelp)
+	}{
+		{"forward", 0, nil},
+		{"reverse", 1, nil},
+		{"single record", 0, flat},
+		{"single record reverse", 1, flat},
+		{"count only", 0, func(h *residentQuestHelp) { h.Refutals = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runGuardAdvice(t, 4, true, func(c *guardAdviceCase) {
+				// Peers 1 and 2 won in life 0 and 1. Peer 3 won in life 0 at
+				// higher levels and stays silent until the end.
+				wins := []struct{ trans, level, pet int }{{}, {0, 90, 88}, {1, 95, 92}, {0, 96, 92}}
+				for i, win := range wins[1:] {
+					peer := c.es[i+1]
+					peer.char.Trans = win.trans
+					c.levels(peer, win.level, win.pet)
+					c.fight(peer, "win")
+				}
+				c.tick(time.Minute)
+
+				// ask opens a new thread as a reader living life trans.
+				threads := 0
+				ask := func(trans int) *residentQuestHelp {
+					t.Helper()
+					c.tick(residentGuardAdviceLife + residentBBSDedupe)
+					author := c.es[0]
+					author.char.Trans = trans
+					c.levels(author, 80, 80)
+					c.fight(author, "lose")
+					threads++
+					posts := c.help()
+					if len(posts) != threads || posts[threads-1].Event.QuestHelp.Proof != "" {
+						t.Fatalf("want a new unanswered question, have %d", len(posts))
+					}
+					return posts[threads-1].Event.QuestHelp
+				}
+				for _, trans := range []int{tc.first, 1 - tc.first} {
+					h, win := ask(trans), wins[trans+1]
+					// The other life's peer answers second: its win, refuted
+					// or not, must not decide which life this thread serves.
+					c.tick(time.Minute, c.es[trans+1], c.es[2-trans])
+					if !h.usableWin(*c.now) || h.WitnessTrans != trans || h.WitnessLevel != win.level {
+						t.Fatalf("life %d: its first answer was refused %+v", trans, h)
+					}
+					c.tick(time.Minute, c.es[0])
+					c.levels(c.es[0], win.level, win.pet)
+					c.fight(c.es[0], "lose")
+					if !h.disputed() {
+						t.Fatalf("life %d: failure not counted %+v", trans, h)
+					}
+					if tc.old != nil {
+						tc.old(h)
+						c.w.saveResidentBBSPost(c.help()[threads-1])
+					}
+				}
+
+				// Both answers have failed. No order of asking or answering
+				// brings either back, before or after a reload.
+				refused := func(trans int, peers ...int) *residentQuestHelp {
+					t.Helper()
+					h := ask(trans)
+					for range 3 {
+						for _, i := range peers {
+							c.tick(time.Minute, c.es[i])
+						}
+					}
+					if h.Proof != "" {
+						t.Fatalf("thread %d, life %d: an old win revived failed advice %+v", threads, trans, h)
+					}
+					c.tick(residentScriptDeathHold, c.es[0])
+					if _, ok := c.w.residentGuardAdvice(c.es[0], c.plan.ID); ok || c.now.Before(c.hold(c.es[0])) {
+						t.Fatalf("thread %d, life %d: failed advice still holds the reader", threads, trans)
+					}
+					return h
+				}
+				refused(tc.first, 1, 2)
+				refused(1-tc.first, 2, 1)
+				re, done := c.reload(c.w.game, *c.now)
+				defer done()
+				c = re
+				if len(c.help()) != threads {
+					t.Fatalf("loaded %d threads, want %d", len(c.help()), threads)
+				}
+				refused(tc.first, 2, 1)
+				h := refused(1-tc.first, 1, 2)
+				if len(h.Refutals) != 2 {
+					t.Fatalf("want one record per life %+v", h.Refutals)
+				}
+
+				// A win that asks for more than what failed is still evidence,
+				h = ask(0)
+				c.tick(time.Minute, c.es[3])
+				if !h.usableWin(*c.now) || h.WitnessLevel != 96 || h.WitnessTrans != 0 {
+					t.Fatalf("a more demanding win was refused %+v", h)
+				}
+				// and so is winning again at the levels that failed.
+				h = ask(1)
+				c.es[2].char.Trans = 1
+				c.levels(c.es[2], 95, 92)
+				c.fight(c.es[2], "win")
+				if !h.usableWin(*c.now) || h.WitnessLevel != 95 || h.WitnessTrans != 1 || h.WitnessAt != c.now.Unix() {
+					t.Fatalf("a new win was refused %+v", h)
+				}
+			})
+		})
+	}
+}
+
+// One guardian's failures say nothing about another, and a record that cannot
+// be true is ignored.
+func TestResidentGuardRefutalsStayWithTheirGuardian(t *testing.T) {
+	runGuardAdvice(t, 1, true, func(c *guardAdviceCase) {
+		c.fight(c.es[0], "lose")
+		h, now := c.help()[0].Event.QuestHelp, c.now.Unix()
+		h.Refutals = []residentGuardRefutal{{Trans: 0, At: now, Level: 90, Pet: 88}, {Trans: 1, At: now + 60, Level: 95, Pet: 92}, {Trans: 2, Level: 95}}
+		if got := c.w.guardRefutals(c.key); !slices.Equal(got, h.Refutals[:1]) {
+			t.Fatalf("got %+v", got)
+		}
+		if got := c.w.guardRefutals("another"); len(got) != 0 {
+			t.Fatalf("another guardian inherited %+v", got)
+		}
+		// Reading never changes the post it came from.
+		h.RefutedAt, h.RefutedLevel, h.RefutedPet = now, 99, 99
+		if got := c.w.guardRefutals(c.key); len(got) != 1 || got[0].Level != 99 || h.Refutals[0].Level != 90 {
+			t.Fatalf("got %+v from %+v", got, h.Refutals)
+		}
+	})
 }
 
 // A result belongs to the win that was adopted, not to whatever the thread
