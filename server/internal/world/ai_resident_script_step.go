@@ -397,15 +397,30 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail(reason)
 		})
 	case "useitem":
+		bag := run.paidBagResume
+		if bag != nil && scriptArg(a, 0) != bag.name {
+			w.finishResidentScript(e, "原步骤选中的羽毛已变更", false)
+			return true
+		}
 		flight := w.takeLedgerFlight(e, run, scriptArg(a, 0))
 		itemID, before := w.residentSupplyStepItem(e, run, scriptArg(a, 0))
 		use := func() bool {
 			if !w.residentScriptUseItem(e, a) {
 				return false
 			}
+			if bag != nil && w.contractItemCount(e, activities.ContractItem{Name: bag.name}) != 0 {
+				return false // movement alone is not consumption of the paid ticket
+			}
 			w.settleResidentSupplyStep(e, run, itemID, before)
 			native()
 			w.confirmLedgerFlight(e, run, flight)
+			if bag != nil {
+				bag.settled = true
+				run.paidBagResume = nil
+				w.clearResidentWorkBlock(e, bag.ledger, bag.key, w.now())
+				w.aiActors.workLedgerStats.Resumed++
+				w.recordAIProfile(e.aiActor, "台账", "腾格后接回原步骤 · "+run.script.Title)
+			}
 			return true
 		}
 		if fordMountSource(run.entryID) != "" && run.script.ID == run.entryID && scriptArg(a, 0) == "feather:5000" {
@@ -415,6 +430,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return true
 		}
 		if !use() {
+			if bag != nil {
+				w.finishResidentScript(e, "原羽毛未能使用，放弃原步骤", false)
+				return true
+			}
 			return fail("找不到道具，或其用途需要单独核对")
 		}
 		return true

@@ -242,6 +242,11 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 			c.Entries[i].Bid = &bid
 		}
 	}
+	dropUnverifiableFlight := func(f *residentPaidBagFlight) {
+		if x := c.entry(f.entry); x != nil && !residentWorkClosed(x.Status) {
+			x.Status, x.Drop = residentWorkDropped, "重载后无法核对已付原步骤"
+		}
+	}
 	c.Stack = slices.Clone(l.Stack)
 	if l.Ended != nil {
 		ended := *l.Ended
@@ -249,7 +254,10 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		c.Ended = &ended
 	}
 	if l.Resume != nil {
-		if l.Resume.heroBagReturn != nil && !l.Resume.ticketPaid {
+		if cp := l.Resume.checkpoint; cp != nil && cp.paidFlight != nil {
+			dropUnverifiableFlight(cp.paidFlight)
+			c.Resume = nil
+		} else if l.Resume.heroBagReturn != nil && !l.Resume.ticketPaid {
 			// An unpaid detour has no authority in a new session.
 			c.Resume = nil
 		} else {
@@ -258,13 +266,30 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 			c.Resume = &resume
 		}
 	}
-	c.ResumeNext = slices.Clone(l.ResumeNext)
+	c.ResumeNext = slices.DeleteFunc(slices.Clone(l.ResumeNext), func(res residentWorkResume) bool {
+		if cp := res.checkpoint; cp != nil && cp.paidFlight != nil {
+			dropUnverifiableFlight(cp.paidFlight)
+			return true
+		}
+		return false
+	})
 	for i := range c.ResumeNext {
 		c.ResumeNext[i].heroBagFare = nil
 	}
 	c.Blocked = slices.Clone(l.Blocked)
 	for i := range c.Blocked {
-		c.Blocked[i].heroBagFare = nil
+		b := &c.Blocked[i]
+		// A new process cannot verify the exact paid item or run. Keep the
+		// ordinary backoff, but no action that can repurchase or replay it.
+		f := b.paidBag
+		if f == nil && b.checkpoint != nil {
+			f = b.checkpoint.paidFlight
+		}
+		if f != nil {
+			dropUnverifiableFlight(f)
+			b.NeedCount, b.checkpoint, b.Filler = 0, nil, nil
+		}
+		b.heroBagFare, b.paidBag = nil, nil
 		if f := c.Blocked[i].Filler; f != nil {
 			filler := *f
 			c.Blocked[i].Filler = &filler

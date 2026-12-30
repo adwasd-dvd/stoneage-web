@@ -141,6 +141,7 @@ type residentScriptRun struct {
 	samugir         sceneryTalk
 	cavePets        *petBlessing // live pair only, never a saved exchange authorization
 	flight          *ledgerFlightReceipt
+	paidBagResume   *residentPaidBagFlight
 	shinkuFlight    *residentTrainingLoadout // actual paid departure on this run
 	occupiedPaused  bool
 	gateRetryPaused bool      // Same trip prevented from leaving before a new attempt.
@@ -373,6 +374,10 @@ func (w *World) stepResidentScript(e *entity) bool {
 	}
 	run := r.script
 	if run == nil {
+		return false
+	}
+	if f := run.paidBagResume; f != nil && (!f.holdsTicket(w, e, now) || len(w.contractShortfalls(e, run.script.Requirements())) != 0) {
+		w.finishResidentScript(e, "已付原步骤的道具或条件已变化", false)
 		return false
 	}
 	if run.bagRecovery != nil && run.bagRecovery.parked {
@@ -953,7 +958,15 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 		r.decision.markUnavailable(id, w.now())
 	}
 	w.failResidentSupplyRun(e, run)
+	bag := run.paidBagResume
+	if bag != nil {
+		w.clearResidentWorkBlock(e, bag.ledger, bag.key, w.now())
+		run.paidBagResume = nil
+	}
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
+	if bag != nil {
+		w.abandonPaidBagFlight(e, bag, reason)
+	}
 	run.practice.restore(w, e)
 	if a := r.activityReview; a != nil && a.run == run {
 		// Pending diagnostics may still arrive. Drop the script and make

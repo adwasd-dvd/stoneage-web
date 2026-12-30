@@ -59,8 +59,9 @@ const (
 // In-memory only. A paused useitem can continue on its interruption map
 // without making that map a valid start for a new script.
 type residentItemCheckpoint struct {
-	run   *residentScriptRun
-	floor int
+	run        *residentScriptRun
+	floor      int
+	paidFlight *residentPaidBagFlight
 }
 
 func (c *residentItemCheckpoint) valid(e *entity, p *activities.Script, now time.Time) bool {
@@ -91,6 +92,7 @@ type residentWorkBlock struct {
 	materialRetry  *arrivalRetry
 	materialTrip   string
 	checkpoint     *residentItemCheckpoint
+	paidBag        *residentPaidBagFlight
 	Key            string      `json:"key"`
 	Title          string      `json:"title"`
 	Reason         string      `json:"reason"`
@@ -368,6 +370,9 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 			if l.Blocked[victim].Released.IsZero() {
 				w.endResidentWorkBlock(e, l, &l.Blocked[victim], now, false)
 			}
+			if f := l.Blocked[victim].paidBag; f != nil {
+				w.abandonPaidBagFlight(e, f, "缺格等待记录被替换")
+			}
 			l.Blocked = slices.Delete(l.Blocked, victim, victim+1)
 		}
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
@@ -378,6 +383,10 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	b.earnStartUntil, b.earnQuest, b.heroBagFare = time.Time{}, "", nil
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded, b.freightSale = false, nil
+	if f := b.paidBag; f != nil {
+		b.paidBag = nil
+		w.abandonPaidBagFlight(e, f, "原步骤的缺格等待被替换")
+	}
 	b.checkpoint, b.materialRetry = nil, nil
 	b.forumRefresh = nil
 	b.Failures++
@@ -684,6 +693,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 	// resume queued here is known before any filler is considered.
 	for i := 0; i < len(l.Blocked); {
 		b := &l.Blocked[i]
+		w.settleInvalidPaidBagFlight(e, b, now)
 		// An outbound receipt may still fund a return load. Don't count
 		// that cash as available for the quest until freight settles.
 		if b.earnQuest != "" && now.Before(b.earnStartUntil) && (r.freightAccount.ReturnClerk != 0 || residentHasFreight(e)) {
