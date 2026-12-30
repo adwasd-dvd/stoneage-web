@@ -335,11 +335,23 @@ func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
 			t.Fatalf("%s: waiting changed money %d→%d, tickets %d or the defeat", when, cash, e.char.Gold, c.tickets(e))
 		}
 	}
+	// held reports a wait in any state it finds: a step that went on early
+	// has no checkpoint left either, so callers must not ask for one first.
+	held := func(when string) bool {
+		t.Helper()
+		stats := w.aiActors.scriptResume
+		if r.scriptCheckpoint == cp && r.script == nil && c.now.Before(c.hold(e)) &&
+			stats.Resumed == before.Resumed && stats.Dropped == before.Dropped {
+			return true
+		}
+		t.Errorf("%s: the step must wait behind a live hold: checkpoint kept %v, running %v, hold=%v, counters %+v→%+v",
+			when, r.scriptCheckpoint == cp, r.script != nil, c.hold(e), before, stats)
+		return false
+	}
 	waiting := func(when string) {
 		t.Helper()
-		if r.scriptCheckpoint != cp || r.script != nil || !c.now.Before(c.hold(e)) {
-			t.Fatalf("%s: the step must wait behind a live hold: checkpoint kept %v, running %v, hold=%v, counters %+v→%+v",
-				when, r.scriptCheckpoint == cp, r.script != nil, c.hold(e), before, w.aiActors.scriptResume)
+		if !held(when) {
+			t.FailNow()
 		}
 		same(when)
 	}
@@ -443,10 +455,11 @@ func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
 			t.Errorf("first deviation at +7201s: the peer's advice (hold until +%v after the defeat) outlived the checkpoint and the original step was dropped (counters %+v→%+v, saved checkpoint left: %v)",
 				c.hold(e).Sub(loss.At), before, w.aiActors.scriptResume, c.saved(e).ScriptCheckpoint != nil)
 		}
-		if r.scriptCheckpoint == cp {
+		// Asked whatever became of the checkpoint: dropped and resumed too
+		// early must both be red here, not skip the rest of the case.
+		if held("+7201s") {
 			// The wait was real all along, so the step outlasts it and goes
 			// on once, on the first tick after the protection.
-			waiting("+7201s")
 			walk(threadEnd.Add(-time.Second))
 			waiting("one second before the protection ends")
 			if !c.hold(e).Equal(threadEnd) {
