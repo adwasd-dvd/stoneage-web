@@ -245,6 +245,7 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 	g.Battle = &bd
 	bd.Enemies, bd.Temps = maps.Clone(bd.Enemies), maps.Clone(bd.Temps)
 	w, _, _ := setupWithGame(t, &g)
+	completed := false
 	w.Do(func() {
 		e, clock, _ := ledgerResident(t, w, "on")
 		r := e.aiActor.resident
@@ -461,7 +462,11 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 			!w.stepResidentQuestTravel(e, plan) || cash-e.char.Gold != offer.good.price || w.residentQuestFeatherCount(e, ticket) != 2 {
 			t.Fatal("real improvement did not open exactly one new payment")
 		}
+		completed = true
 	})
+	if !completed || w.Panics() != 0 {
+		t.Fatalf("tactic fare regression did not complete: panics=%d", w.Panics())
+	}
 }
 
 // Counter -> held ticket -> real solo opening and pet choice -> deterministic
@@ -491,7 +496,10 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 		}
 		reserve := *main
 		reserve.FreeName = "weaker reserve"
-		reserve.Vital, reserve.Str, reserve.Tgh, reserve.Dex = 3000, 4200, 5200, 3600
+		// A living main at 1 HP still has 25% of its score. The
+		// reserve must clear 115% of that score even after two
+		// upgrades, while remaining weaker than the healed main.
+		reserve.Vital, reserve.Str, reserve.Tgh, reserve.Dex = 12000, 10500, 10000, 6500
 		for i := range e.pets.Pets {
 			e.pets.Pets[i] = nil
 		}
@@ -581,9 +589,9 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			}
 		}
 		upgrade := func() {
-			main.Str += 16000
-			main.Tgh += 15000
-			main.Vital += 12000
+			main.Str += 6000
+			main.Tgh += 5500
+			main.Vital += 6500
 			recover()
 		}
 		pay := func(useShared bool) residentTrainingLoadout {
