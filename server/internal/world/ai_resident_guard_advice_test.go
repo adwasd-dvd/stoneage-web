@@ -1306,7 +1306,9 @@ func TestResidentGuardAdviceAfterScriptOrParty(t *testing.T) {
 	other := &activities.Script{ID: "test-other", Title: "别的活", Code: [][]string{{"delay", "1"}}}
 	for _, busy := range []string{"other script", "own script", "party"} {
 		for _, answered := range []bool{false, true} {
-			t.Run(busy, func(t *testing.T) {
+			// Unique names: a "#01" in the path cuts the SQLite URI short and leaves
+			// the database behind for the next run.
+			t.Run(fmt.Sprintf("%s/answered=%v", busy, answered), func(t *testing.T) {
 				runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
 					author, peer := c.es[0], c.es[1]
 					r := author.aiActor.resident
