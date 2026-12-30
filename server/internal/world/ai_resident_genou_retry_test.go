@@ -221,9 +221,9 @@ func TestResidentGenouRetry2703(t *testing.T) {
 	})
 }
 
-// Keep the real ten-slot NPC and real ticket shop. Only the enemy stats are
-// controlled here, so the paid-tactic positive has a reliable damage margin;
-// the preceding subtest still checks the unmodified command safety criteria.
+// Keep the real ten-slot NPC and ticket shop. Pin the combat inputs so the
+// ordinary opening leaves a live target but the discounted 541 opening does not.
+// The preceding subtest separately checks the native command safety criteria.
 func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 	base := testWorldGame(t)
 	g, bd := *base, *base.Battle
@@ -237,15 +237,17 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 		w.aiActors.adaptiveTraining = true
 		e.char.Level, e.char.Hometown, e.char.Elder = 104, 1, -1
 		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 45, 85, 160, 110
+		e.char.Earth, e.char.Water, e.char.Fire, e.char.Wind = 0, 0, 0, 0
 		e.char.Gold = 100000
 		e.setEventDone(4)
 		e.inv = &inventory{}
 		pet := w.petAt(e, e.pets.Battle)
-		if pet == nil || bd.Skills[541] == nil {
+		if pet == nil || !villagePhysicalSkill(bd.Skills[541]) {
 			t.Fatal("fixture requires a selected pet and the original 541")
 		}
 		pet.Level, pet.VariableAI = 104, 10000
-		pet.Vital, pet.Tgh, pet.Dex = 18000, 12000, 11500
+		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 18000, 9000, 12000, 11500
+		pet.Attr, pet.Items = [4]int{}, nil
 		e.pets.Ride = -1
 		for slot := range e.pets.Pets {
 			if slot != e.pets.Battle {
@@ -281,17 +283,53 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 			t.Fatalf("fixture requires the original ten slots, found %d", len(ids))
 		}
 		const testTemp = -541
-		bd.Temps[testTemp] = &data.EnemyTemp{TempNo: testTemp, Name: "retry opponent", InitNum: 80, Base: [4]int{100, 4, 4, 4}}
+		// NewEnemy adds jitter to Base before multiplying by InitNum. Keep
+		// that real path but make the HP band narrow and below the safe 541
+		// total. With the old elemental starters the normal hit already killed
+		// the chosen foe at the sweep's *minimum* pet strength.
+		bd.Temps[testTemp] = &data.EnemyTemp{TempNo: testTemp, Name: "retry opponent", InitNum: 10, Base: [4]int{780, 4, 4, 4}}
 		for _, id := range ids {
 			n := data.Atoi(id)
 			bd.Enemies[n] = &data.Enemy{ID: n, TempNo: testTemp, LvMin: 1, LvMax: 1}
 		}
-		for pet.Str = 9000; pet.Str <= 35000 && !w.genouImprovedSkillRetry(e, floor, 0); pet.Str += 250 {
-			pet.HP = w.petMaxHP(pet)
+		foesFor := func(view *World) []*battle.Fighter {
+			foes := view.npcEnemies(guard.npc.Arg)
+			if len(foes) != 10 {
+				t.Fatalf("fixture loaded %d enemies, want 10", len(foes))
+			}
+			for _, foe := range foes {
+				if foe.Seed == nil || foe.Seed.TempNo != testTemp || foe.Level != 1 || foe.HP <= 0 || foe.HP != foe.MaxHP {
+					t.Fatalf("fixture did not load the live controlled template at slot %d: HP=%d/%d level=%d", foe.Slot, foe.HP, foe.MaxHP, foe.Level)
+				}
+			}
+			return foes
 		}
-		recover()
+		for seed := uint64(1); seed <= 3; seed++ {
+			rng := rand.New(rand.NewPCG(floor, seed))
+			view := &World{game: w.game, rnd: rng, Rules: w.Rules}
+			b := battle.New(rng)
+			owner := w.playerFighter(e, 0)
+			petF := w.petFighter(e, e.pets.Battle, 5)
+			b.Add(owner)
+			b.Add(petF)
+			for _, foe := range foesFor(view) {
+				b.Add(foe)
+			}
+			target := b.AutoAttackTarget(0)
+			if target < 0 {
+				t.Fatal("fixture has no live opening target")
+			}
+			foe, skill := b.F[target], bd.Skills[541]
+			ownerHit := b.EstimateNormalHit(owner, foe)
+			normal := ownerHit + b.EstimateNormalHit(petF, foe)
+			stance := petF.EstimatePhysicalStance(skill)
+			withSkill := ownerHit + (b.EstimateNormalHit(&stance, foe)/10)*7
+			if normal >= foe.HP || withSkill < foe.HP || genouFinishingSkill(&fight{b: b}, petF, target) != skill {
+				t.Fatalf("fixture never established a genuine safe skill margin: seed=%d target=%d normal=%d skill=%d HP=%d initiative=%d/%d/%d petHP=%d/%d loyalty=%d", seed, target, normal, withSkill, foe.HP, owner.NormalInitiative(), petF.NormalInitiative(), foe.NormalInitiative(), petF.HP, petF.MaxHP, petF.Loyalty)
+			}
+		}
 		if !w.genouImprovedSkillRetry(e, floor, 0) {
-			t.Fatal("fixture never established a genuine safe skill margin")
+			t.Fatal("fixture never established a genuine safe skill margin in the live projection")
 		}
 		offer := w.residentFeatherOffer(e, e.floor, ticket, e.char.Gold)
 		if offer.shop == nil || offer.good.price != 7500 {
@@ -312,7 +350,7 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 			// The pet was fit at the counter but not on arrival. Let the real
 			// command chooser decline 541, then force a deterministic defeat.
 			pet.HP = w.petMaxHP(pet) / 2
-			w.startBattleEncounter(e, w.npcEnemies(guard.npc.Arg), guard, func(string, []*entity) {}, nil)
+			w.startBattleEncounter(e, foesFor(w), guard, func(string, []*entity) {}, nil)
 			ft := e.fight
 			if ft == nil || ft.b.Turn != 0 || ft.initialTrainingLoadout == nil || ft.b.F[5] == nil {
 				t.Fatal("fixture needs a live opening state")
