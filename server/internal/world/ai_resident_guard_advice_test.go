@@ -16,6 +16,7 @@ import (
 const (
 	adviceGuardFile = "100/sb_dpd.arg"
 	earlyGuardFile  = "100/sb_kbu.arg" // passed once event 41 is taken
+	topGuardFile    = "100/sb_kgi.arg" // the original gives it the same name
 )
 
 // guardAdviceGame is a hand-made world: the fishing village with one feather
@@ -44,10 +45,11 @@ func guardAdviceGame() *data.Game {
 			fishingVillage: {npc(fishingVillage, 91, 88, "羽毛店", "ItemShop", "buy_rate:1.0|ItemList:900001")},
 			100: {npc(100, 278, 325, "守门人", "WarpMan", "FREE:LV>69&ENDEV=4|WARP:11201,10,10"),
 				npc(100, 343, 350, "守护兽", "NPCEnemy", "enemyno:77", "file:"+adviceGuardFile)},
-			11208: {npc(11208, 42, 38, "八楼守护兽", "NPCEnemy", "enemyno:78", "file:"+earlyGuardFile)},
+			11208: {npc(11208, 42, 38, "风的守护兽", "NPCEnemy", "enemyno:78", "file:"+earlyGuardFile)},
+			11214: {npc(11214, 41, 36, "风的守护兽", "NPCEnemy", "enemyno:78", "file:"+topGuardFile)},
 		},
 	}
-	for _, id := range []int{1000, 1006, 2006, 1400, 11201, 11208} {
+	for _, id := range []int{1000, 1006, 2006, 1400, 11201, 11208, 11214} {
 		g.Floors[id] = floor(id, 100)
 	}
 	g.Floors[fishingVillage] = floor(fishingVillage, 200)
@@ -236,9 +238,10 @@ func (c *guardAdviceCase) buys(e *entity) bool {
 func runGuardAdvice(t *testing.T, residents int, forum bool, check func(*guardAdviceCase)) {
 	t.Helper()
 	w, _, _ := setupWithGame(t, guardAdviceGame())
-	w.Do(func() { check(newGuardAdviceCase(t, w, residents, forum)) })
-	if w.Panics() != 0 {
-		t.Fatal("world panic")
+	done := false
+	w.Do(func() { check(newGuardAdviceCase(t, w, residents, forum)); done = true })
+	if !done || w.Panics() != 0 {
+		t.Fatalf("case ran to its end: %v, world panics: %d", done, w.Panics())
 	}
 }
 
@@ -468,6 +471,10 @@ func TestResidentGuardRefutationsMergeUpwards(t *testing.T) {
 		{95, 93, 0, 0, false},
 		{85, 85, 0, 4 * time.Hour, false}, // fought after the failure
 		{85, 85, 1, 0, false},             // another life
+		// Won after the harder failure, and harder than the later one.
+		{95, 92, 0, 2 * time.Hour, false},
+		{90, 88, 0, 2 * time.Hour, false},
+		{85, 85, 0, 2 * time.Hour, true},
 	} {
 		note := residentGuardNote{WonAt: at.Add(tc.won), WonLevel: tc.level, WonPet: tc.pet, WonTrans: tc.trans}
 		if got := guardWinRefuted(h.Refutals, note); got != tc.want {
@@ -993,8 +1000,10 @@ func TestResidentGuardAdviceNeedsTheForum(t *testing.T) {
 // Every reviewed native guardian of the real data must resolve to a key.
 func TestResidentGuardKeysMatchOriginalData(t *testing.T) {
 	w, _, _ := setup(t)
+	done, guards, enemies, keys, ahead := false, 0, 0, map[string]bool{}, 0
 	w.Do(func() {
 		seen := make(map[string]string)
+		at := make(map[string]*entity)
 		for _, npcs := range w.floors {
 			for _, n := range npcs {
 				key := w.residentGuardKey(n)
@@ -1007,6 +1016,7 @@ func TestResidentGuardKeysMatchOriginalData(t *testing.T) {
 				for _, arg := range n.npc.Args {
 					if strings.HasPrefix(arg, "file:") {
 						seen[strings.TrimPrefix(arg, "file:")] = key
+						at[strings.TrimPrefix(arg, "file:")] = n
 					}
 				}
 			}
@@ -1014,10 +1024,325 @@ func TestResidentGuardKeysMatchOriginalData(t *testing.T) {
 		// Each must also be found through its own quest stage, or a loss to
 		// it would be dropped at once.
 		plan, e := activityPlanByID(t, residentGuardAdviceQuest), &entity{}
-		for _, file := range []string{adviceGuardFile, earlyGuardFile, "100/sb_kgi.arg", "100/sb_go.arg"} {
+		for _, file := range []string{adviceGuardFile, earlyGuardFile, topGuardFile, "100/sb_go.arg"} {
+			// A key alone does not mean its enemies were recognized.
+			if n := at[file]; n != nil {
+				guards++
+				ids, known := enemyNo(n.npc.Arg, 64), 0
+				for _, id := range ids {
+					if w.game.Battle.Enemies[data.Atoi(id)] != nil {
+						known++
+					} else {
+						t.Errorf("guardian %s: unknown enemy %q", file, id)
+					}
+				}
+				if known > 0 && known == len(ids) {
+					enemies++
+				}
+				keys[seen[file]] = true
+				if w.guardAhead(e, plan, seen[file]) {
+					ahead++
+				}
+			}
 			if seen[file] == "" || !w.guardAhead(e, plan, seen[file]) {
 				t.Errorf("guardian %s: key %q not found on its stage", file, seen[file])
 			}
 		}
+		done = true
 	})
+	if !done || guards != 4 || enemies != 4 || len(keys) != 4 || ahead != 4 || w.Panics() != 0 {
+		t.Fatalf("done=%v, want 4 each: found %d, enemies known %d, keys %d, on stage %d; panics %d", done, guards, enemies, len(keys), ahead, w.Panics())
+	}
+}
+
+// open returns the live thread that serves a life, or nil.
+func (c *guardAdviceCase) open(trans int) *residentQuestHelp {
+	if p := c.w.guardHelpPost(c.key, servesLife(trans)); p != nil {
+		return p.Event.QuestHelp
+	}
+	return nil
+}
+
+// Whoever answers first, and whether that answer has failed, a reader hears
+// from its own life.
+func TestResidentGuardAdviceLivesDoNotBlockEachOther(t *testing.T) {
+	for _, swap := range []bool{false, true} {
+		for _, failed := range []bool{false, true} {
+			runGuardAdvice(t, 4, true, func(c *guardAdviceCase) {
+				author, same, other, reader := c.es[0], c.es[1], c.es[2], c.es[3]
+				other.char.Trans, reader.char.Trans = 1, 1
+				c.levels(same, 90, 88)
+				c.levels(other, 95, 92)
+				answer := []*entity{other, same}
+				if swap {
+					slices.Reverse(answer)
+				}
+				c.fight(reader, "lose")
+				c.fight(author, "lose")
+				if len(c.help()) != 2 {
+					t.Fatalf("want one question per life, got %d", len(c.help()))
+				}
+				c.fight(answer[0], "win")
+				if failed {
+					c.fight(other, "win")
+					c.tick(time.Minute, reader)
+					c.levels(reader, 95, 92)
+					c.fight(reader, "lose")
+					if !c.open(1).disputed() {
+						t.Fatal("fixture must refute the other life's answer")
+					}
+				}
+				c.fight(answer[1], "win")
+				c.tick(time.Minute, author)
+				if a, ok := c.w.residentGuardAdvice(author, c.plan.ID); !ok || a.Level != 90 || a.PetLevel != 88 {
+					t.Fatalf("swap=%v failed=%v: own life's answer missed %+v %v", swap, failed, a, ok)
+				}
+				if h := c.open(0); h.WitnessTrans != 0 || h.Worked != 0 || h.Failed != 0 || h.Resolved {
+					t.Fatalf("another life's result reached this thread %+v", h)
+				}
+				c.tick(residentScriptDeathHold+time.Minute, author)
+				if c.buys(author) {
+					t.Fatal("bought against a usable answer")
+				}
+			})
+		}
+	}
+}
+
+// A post from before Life serves the life that answered it. A reader of
+// another life asks again instead of waiting for it to expire.
+func TestResidentGuardAdviceReadsPostsWithoutALife(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		answered, life int // the life that answered, -1 for nobody
+		threads        int
+	}{
+		{"own life", 0, 0, 1}, {"another life", 1, 0, 2}, {"unanswered", -1, 0, 2}, {"own later life", 1, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+				author, peer := c.es[0], c.es[1]
+				author.char.Trans, peer.char.Trans = tc.life, tc.life
+				c.levels(peer, 90, 88)
+				c.fight(peer, "win")
+				c.tick(time.Minute)
+				c.fight(author, "lose")
+				h := c.help()[0].Event.QuestHelp
+				h.Life = 0
+				if tc.answered >= 0 {
+					h.Proof, h.WitnessLevel, h.WitnessPet, h.WitnessTrans, h.WitnessAt = questProofWin, 95, 92, tc.answered, c.now.Unix()
+				}
+				c.w.saveResidentBBSPost(c.help()[0])
+				re, done := c.reload(c.w.game, c.now.Add(time.Minute))
+				defer done()
+				re.es[0].char.Trans, re.es[1].char.Trans = tc.life, tc.life
+				re.tick(2*time.Minute, re.es...)
+				if len(re.help()) != tc.threads {
+					t.Fatalf("threads %d want %d", len(re.help()), tc.threads)
+				}
+				if a, ok := re.w.residentGuardAdvice(re.es[0], re.plan.ID); !ok || a.Level != 90 {
+					t.Fatalf("no answer from the reader's own life %+v %v", a, ok)
+				}
+			})
+		})
+	}
+}
+
+// Two guardians of the quest share a name. Each gets its own question within
+// the two hours; the same one does not get a second.
+func TestResidentGuardAdviceSameNameIsNotSameGuardian(t *testing.T) {
+	runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+		author, peer := c.es[0], c.es[1]
+		for i, floor := range []int{11208, 11214} {
+			file := []string{earlyGuardFile, topGuardFile}[i]
+			c.at(floor, file, func() {
+				c.fight(author, "lose")
+				if len(c.help()) != i+1 {
+					t.Fatalf("%s: %d questions", file, len(c.help()))
+				}
+				// Repeating it is still refused, even with its thread gone.
+				c.tick(time.Minute)
+				c.help()[i].Event.Until = c.now.Unix()
+				c.fight(author, "lose")
+				c.tick(2*time.Minute, author)
+				if len(c.help()) != i+1 {
+					t.Fatalf("%s: asked twice", file)
+				}
+				c.help()[i].Event.Until = c.now.Add(time.Hour).Unix()
+			})
+		}
+		a, b := c.help()[0].Event.QuestHelp, c.help()[1].Event.QuestHelp
+		if a.Item != b.Item || a.Guard == b.Guard {
+			t.Fatalf("fixture must share the name only: %+v %+v", a, b)
+		}
+		c.at(11214, topGuardFile, func() {
+			c.levels(peer, 95, 92)
+			c.fight(peer, "win")
+		})
+		if a.Proof != "" || b.WitnessLevel != 95 {
+			t.Fatalf("answer on the wrong thread: %+v %+v", a, b)
+		}
+	})
+}
+
+// 100/80 fails, is then won in earnest, and 60/60 fails after that. The two
+// failures do not add up to one that refutes the win between them.
+func TestResidentGuardRefutalsAreNotCombined(t *testing.T) {
+	runGuardAdvice(t, 4, true, func(c *guardAdviceCase) {
+		reader, first, real, weak := c.es[0], c.es[1], c.es[2], c.es[3]
+		c.levels(reader, 50, 50)
+		fails := func(peer *entity, level, pet int) *residentQuestHelp {
+			t.Helper()
+			c.levels(peer, level, pet)
+			c.fight(peer, "win")
+			c.levels(reader, 50, 50)
+			c.fight(reader, "lose")
+			c.tick(time.Minute, peer, reader)
+			c.levels(reader, level, pet)
+			c.fight(reader, "lose")
+			h := c.open(0)
+			if h == nil || !h.disputed() || h.WitnessLevel != level {
+				t.Fatalf("%d/%d was not adopted and refuted %+v", level, pet, h)
+			}
+			return h
+		}
+		h := fails(first, 100, 80)
+		c.tick(10 * time.Minute)
+		// The real win is remembered, not posted: no thread is live then.
+		posted := c.help()[0]
+		until := posted.Event.Until
+		posted.Event.Until = c.now.Unix()
+		c.levels(real, 100, 80)
+		c.fight(real, "win")
+		posted.Event.Until = until
+		c.tick(10 * time.Minute)
+		h = fails(weak, 60, 60)
+		if len(h.Refutals) != 2 {
+			t.Fatalf("failures were merged %+v", h.Refutals)
+		}
+		c.tick(time.Minute, weak, first)
+		if !h.disputed() || h.WitnessLevel != 60 {
+			t.Fatalf("an old win revived a failure %+v", h)
+		}
+		c.tick(time.Minute, real)
+		if !h.usableWin(*c.now) || h.WitnessLevel != 100 || h.WitnessPet != 80 {
+			t.Fatalf("a win nobody refuted was turned away %+v", h)
+		}
+	})
+}
+
+// A late loser finds a thread with ten minutes left. It asks again for itself;
+// what comes back decides, and the old thread is not prolonged.
+func TestResidentGuardAdviceLateLoserAsksAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		answered, failed bool
+		buys             bool
+	}{
+		{"answered again", true, false, false}, {"no answer", false, false, true}, {"answer refuted", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runGuardAdvice(t, 4, true, func(c *guardAdviceCase) {
+				first, late, peer, reader := c.es[0], c.es[1], c.es[2], c.es[3]
+				c.fight(first, "lose")
+				c.levels(peer, 95, 92)
+				c.fight(peer, "win")
+				old, won := c.help()[0], c.now.Unix()
+				until := old.Event.Until
+				c.tick(residentGuardAdviceLife - 10*time.Minute)
+				if tc.failed {
+					c.fight(reader, "lose")
+					c.tick(time.Minute, reader)
+					c.levels(reader, 95, 92)
+					c.fight(reader, "lose")
+				}
+				c.fight(late, "lose")
+				lost := *c.now
+				c.tick(5*time.Minute, late)
+				if len(c.help()) != 1 {
+					t.Fatal("asked while a thread is live")
+				}
+				es := []*entity{late}
+				if tc.answered {
+					es = append(es, peer)
+				}
+				c.tick(10*time.Minute, es...)
+				posts := c.help()
+				if len(posts) != 2 || posts[1].Author != late.aiActor.key || old.Event.Until != until {
+					t.Fatalf("want a new question and the old one untouched, have %d", len(posts))
+				}
+				h := posts[1].Event.QuestHelp
+				if tc.answered && !tc.failed && h.WitnessAt != won {
+					t.Fatalf("the win must keep its own time %+v", h)
+				}
+				if h.usableWin(*c.now) == tc.buys {
+					t.Fatalf("answer %+v", h)
+				}
+				c.tick(residentScriptDeathHold, es...)
+				if got := c.buys(late); got != tc.buys {
+					t.Fatalf("bought=%v want %v", got, tc.buys)
+				}
+				if tc.buys {
+					return
+				}
+				// Held from its own loss, and no longer than that.
+				c.tick(lost.Add(residentGuardAdviceLife-time.Minute).Sub(*c.now), es...)
+				if c.buys(late) {
+					t.Fatal("bought within six hours of the loss")
+				}
+				c.tick(2*time.Minute, es...)
+				if !c.buys(late) || len(c.help()) != 2 {
+					t.Fatal("held or asked beyond its own loss")
+				}
+			})
+		})
+	}
+}
+
+// Whatever kept the resident busy past the native hold, the first step after
+// it applies the answer before anything can be chosen.
+func TestResidentGuardAdviceAfterScriptOrParty(t *testing.T) {
+	other := &activities.Script{ID: "test-other", Title: "别的活", Code: [][]string{{"delay", "1"}}}
+	for _, busy := range []string{"other script", "own script", "party"} {
+		for _, answered := range []bool{false, true} {
+			t.Run(busy, func(t *testing.T) {
+				runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+					author, peer := c.es[0], c.es[1]
+					r := author.aiActor.resident
+					c.fight(author, "lose")
+					native := c.hold(author)
+					switch busy {
+					case "other script":
+						c.w.startResidentScript(author, other)
+					case "own script":
+						c.w.startResidentScript(author, c.prog)
+					case "party":
+						author.party = &party{}
+					}
+					run := r.script
+					c.tick(time.Minute, author)
+					if answered {
+						c.levels(peer, 95, 92)
+						c.fight(peer, "win")
+					}
+					c.tick(residentScriptDeathHold+time.Minute, author)
+					if r.script != run {
+						t.Fatal("the run was disturbed")
+					}
+					if moved := !c.hold(author).Equal(native); moved != (answered && busy == "other script") {
+						t.Fatalf("hold moved=%v", moved)
+					}
+					// Another fare drops expired entries from the table.
+					c.w.rememberResidentRouteFee(author, "test-fare")
+					if author.party = nil; r.script != nil {
+						c.w.finishResidentScript(author, "测试结束", false)
+					}
+					c.w.stepResidentGuardAdvice(author)
+					if c.buys(author) == answered {
+						t.Fatalf("answered=%v decided the wrong way", answered)
+					}
+				})
+			})
+		}
+	}
 }

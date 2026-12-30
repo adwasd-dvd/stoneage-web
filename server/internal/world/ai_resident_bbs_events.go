@@ -70,12 +70,15 @@ type ResidentBBSItem struct {
 // Neither a step nor an offer refresh makes a repeated request new.
 type residentBBSEventKey struct {
 	board, kind, quest, reason, item string
+	guard                            string // two guardians of one quest share a name
+	life                             int
 }
 
 func (event *ResidentBBSEvent) dedupeKey(board string) residentBBSEventKey {
 	k := residentBBSEventKey{board: board, kind: event.Kind}
 	if q := event.QuestHelp; event.Kind == questHelpEvent && q != nil {
 		k.quest, k.reason, k.item = q.Quest, q.Reason, q.Item
+		k.guard, k.life = q.Guard, q.Life
 	}
 	return k
 }

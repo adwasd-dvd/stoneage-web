@@ -61,6 +61,13 @@ type residentGuardNote struct {
 	Quest                      string    `json:",omitempty"`
 	Build                      *residentTrainingLoadout
 	Advice                     *residentGuardAdvice `json:",omitempty"`
+
+	// Held remembers that this loss had a native hold. The fee table drops
+	// expired entries whenever another fare is paid.
+	Held bool `json:",omitempty"`
+	// waiting: a party or a run of this quest kept the answer from being
+	// applied. The first step after it must not wait for the next minute.
+	waiting bool
 }
 
 func (n residentGuardNote) last() time.Time {
@@ -107,6 +114,10 @@ func (w *World) residentGuardKey(n *entity) string {
 // is now and e has not already passed its part of the quest. A record or post
 // saved before the guardian's data changed names a key nobody has any more.
 func (w *World) guardAhead(e *entity, plan activities.Plan, key string) bool {
+	return w.guardStillAhead(e, plan, key) != nil
+}
+
+func (w *World) guardStillAhead(e *entity, plan activities.Plan, key string) *entity {
 	for _, stage := range plan.Stage {
 		if stageGuard(stage) == "" || stage.Require.NotActive != 0 && e.eventNow(stage.Require.NotActive) ||
 			stage.Phase == "accept" && e.eventNow(plan.Event) {
@@ -114,11 +125,11 @@ func (w *World) guardAhead(e *entity, plan activities.Plan, key string) bool {
 		}
 		for _, n := range w.floors[stage.Target.Floor] {
 			if isStageGuard(stage, n) && w.residentGuardKey(n) == key {
-				return true
+				return n
 			}
 		}
 	}
-	return false
+	return nil
 }
 
 // guardLossStands tells whether e's recorded loss still concerns it: same
@@ -183,7 +194,7 @@ func (w *World) noteResidentGuardFight(e *entity, ft *fight, result string) {
 	}
 	if result == "win" {
 		note.WonAt, note.WonLevel, note.WonPet, note.WonTrans = now, e.char.Level, petLevel, e.char.Trans
-		note.LostAt, note.LostTrans, note.Quest, note.Build = time.Time{}, 0, "", nil
+		note.LostAt, note.LostTrans, note.Quest, note.Build, note.Held = time.Time{}, 0, "", nil, false
 		r.saveGuardNote(key, note)
 		w.answerGuardHelp(e, key, note)
 		return
@@ -192,17 +203,24 @@ func (w *World) noteResidentGuardFight(e *entity, ft *fight, result string) {
 	if !ok || w.nativeActivityComplete(e, plan) {
 		return
 	}
-	note.LostAt, note.LostTrans, note.Quest, note.Build = now, e.char.Trans, plan.ID, ft.initialTrainingLoadout
+	note.LostAt, note.LostTrans, note.Quest, note.Build, note.Held = now, e.char.Trans, plan.ID, ft.initialTrainingLoadout, false
 	r.saveGuardNote(key, note)
 	r.nextGuardAdvice = time.Time{}
-	// Everyone facing this guardian shares one open thread.
-	if w.guardHelpPost(key, func(*ResidentBBSPost) bool { return true }) == nil {
-		// What failed on earlier threads did not become evidence by their
-		// expiry. The copy also outlives them on a busy board.
-		help := &residentQuestHelp{Quest: plan.ID, Reason: questHelpDefeat, Item: npc.name, Guard: key, Refutals: w.guardRefutals(key)}
-		w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: questHelpEvent, Target: plan.Title,
-			Until: now.Add(residentGuardAdviceLife).Unix(), QuestHelp: help})
+	w.askGuardHelp(e, plan, npc, key)
+}
+
+// askGuardHelp opens a question unless one is live. Everyone of one life
+// facing this guardian shares it; another life's answer would not help them.
+// The board's own rule still stops a resident from repeating its question.
+func (w *World) askGuardHelp(e *entity, plan activities.Plan, npc *entity, key string) {
+	if w.guardHelpPost(key, servesLife(e.char.Trans)) != nil {
+		return
 	}
+	// What failed on earlier threads did not become evidence by their
+	// expiry. The copy also outlives them on a busy board.
+	help := &residentQuestHelp{Quest: plan.ID, Reason: questHelpDefeat, Item: npc.name, Guard: key, Life: e.char.Trans + 1, Refutals: w.guardRefutals(key)}
+	w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: questHelpEvent, Target: plan.Title,
+		Until: w.now().Add(residentGuardAdviceLife).Unix(), QuestHelp: help})
 }
 
 func (r *aiResident) saveGuardNote(key string, note residentGuardNote) {
@@ -243,6 +261,19 @@ func (w *World) guardHelpPost(key string, want func(*ResidentBBSPost) bool) *Res
 	return nil
 }
 
+// servesLife matches the threads of one transmigration. A post from before
+// Life serves the life that answered it; unanswered, it serves none, and the
+// next resident that needs it asks again.
+func servesLife(trans int) func(*ResidentBBSPost) bool {
+	return func(p *ResidentBBSPost) bool {
+		h := p.Event.QuestHelp
+		if h.Life != 0 {
+			return h.Life == trans+1
+		}
+		return h.Proof == questProofWin && h.WitnessTrans == trans
+	}
+}
+
 func (h *residentQuestHelp) usableWin(now time.Time) bool {
 	return h.Proof == questProofWin && h.WitnessAt > 0 && h.WitnessAt <= now.Unix() && h.WitnessLevel > 0 && h.WitnessLevel <= MaxLevel &&
 		h.WitnessPet >= 0 && h.WitnessPet <= MaxLevel && h.WitnessTrans >= 0 && !h.disputed()
@@ -260,15 +291,19 @@ type residentGuardRefutal struct {
 	Pet   int   `json:"pet,omitempty"`
 }
 
-// addGuardRefutal merges r into the entry of its own transmigration, upwards,
-// so one failure never lets an earlier one back in.
+// covers tells whether every win that old refutes is refuted by r as well.
+func (r residentGuardRefutal) covers(old residentGuardRefutal) bool {
+	return r.Trans == old.Trans && r.At >= old.At && r.Level >= old.Level && r.Pet >= old.Pet
+}
+
+// addGuardRefutal keeps failures as they happened. One that another covers is
+// dropped, which changes no answer. They are never merged: the latest time
+// with the highest levels would be a failure nobody had.
 func addGuardRefutal(list []residentGuardRefutal, r residentGuardRefutal) []residentGuardRefutal {
-	i := slices.IndexFunc(list, func(old residentGuardRefutal) bool { return old.Trans == r.Trans })
-	if i < 0 {
-		return append(list, r)
+	if slices.ContainsFunc(list, func(old residentGuardRefutal) bool { return old.covers(r) }) {
+		return list
 	}
-	list[i].At, list[i].Level, list[i].Pet = max(list[i].At, r.At), max(list[i].Level, r.Level), max(list[i].Pet, r.Pet)
-	return list
+	return append(slices.DeleteFunc(list, r.covers), r)
 }
 
 // refute records that the current advice failed.
@@ -321,7 +356,7 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 	if note.WonAt.IsZero() || note.WonLevel <= 0 {
 		return
 	}
-	p := w.guardHelpPost(key, func(*ResidentBBSPost) bool { return true })
+	p := w.guardHelpPost(key, servesLife(note.WonTrans))
 	if p == nil {
 		return
 	}
@@ -332,8 +367,8 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 	}
 	changed := own && !h.Resolved
 	h.Resolved = h.Resolved || own
-	better := h.Proof != questProofWin
-	if !better && h.WitnessTrans == note.WonTrans {
+	better := h.Proof != questProofWin || h.WitnessTrans != note.WonTrans
+	if !better {
 		better = h.disputed() || note.WonLevel <= h.WitnessLevel && note.WonPet <= h.WitnessPet &&
 			(note.WonLevel < h.WitnessLevel || note.WonPet < h.WitnessPet)
 	}
@@ -387,7 +422,7 @@ func (w *World) stepResidentGuardAdvice(e *entity) {
 		return
 	}
 	r, now := e.aiActor.resident, w.now()
-	if len(r.guardNotes) == 0 || now.Before(r.nextGuardAdvice) {
+	if len(r.guardNotes) == 0 || now.Before(r.nextGuardAdvice) && !guardAdviceReleased(e) {
 		return
 	}
 	r.nextGuardAdvice = now.Add(residentGuardAdviceEvery)
@@ -405,12 +440,33 @@ func (w *World) stepResidentGuardAdvice(e *entity) {
 	}
 }
 
+// guardAdviceBusy: the answer is a solo win, so team attempts and a live run
+// of this quest are left alone. Any other script is not affected by a hold on
+// this quest, and must not outlast it.
+func guardAdviceBusy(e *entity) bool {
+	s := e.aiActor.resident.script
+	return e.party != nil || s != nil && s.activityID == residentGuardAdviceQuest
+}
+
+func guardAdviceReleased(e *entity) bool {
+	if guardAdviceBusy(e) {
+		return false
+	}
+	for _, note := range e.aiActor.resident.guardNotes {
+		if note.waiting && !note.LostAt.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) {
 	r := e.aiActor.resident
 	if !w.guardLossStands(e, key, note) {
 		// Another life, an old loss, a finished quest, or a guardian that is
 		// passed or no longer exists: forget the loss, keep any win for others.
 		note.LostAt, note.LostTrans, note.Quest, note.Build, note.Advice = time.Time{}, 0, "", nil, nil
+		note.Held, note.waiting = false, false
 		if note.WonAt.IsZero() {
 			delete(r.guardNotes, key)
 		} else {
@@ -418,8 +474,20 @@ func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) 
 		}
 		return
 	}
-	if e.party != nil || r.script != nil {
-		return // the answer is a solo win; leave team attempts and live runs alone
+	_, held := r.nativeRouteFees[genouDeathHoldKey]
+	note.Held, note.waiting = note.Held || held, guardAdviceBusy(e)
+	r.guardNotes[key] = note
+	// The thread this resident found may have expired since its loss. An old
+	// answer is not carried over: peers are asked for their own records again.
+	if note.Build == nil || !w.residentTrainingLoadout(e).saferForPaidRetry(*note.Build) {
+		if plan, ok := playerAssistPlan(playerQuestPrefix + note.Quest); ok {
+			if npc := w.guardStillAhead(e, plan, key); npc != nil {
+				w.askGuardHelp(e, plan, npc, key)
+			}
+		}
+	}
+	if note.waiting {
+		return
 	}
 	p := w.guardHelpPost(key, func(p *ResidentBBSPost) bool {
 		h := p.Event.QuestHelp
@@ -439,7 +507,7 @@ func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) 
 	if !w.guardAdviceUnmet(e, note, advice) {
 		return // keep an earlier adoption so the coming fight can report back
 	}
-	if !w.holdGuardRetry(e, until) {
+	if !w.holdGuardRetry(e, note.Held, until) {
 		return
 	}
 	if old := note.Advice; old == nil || old.Post != advice.Post || !old.from(h) {
@@ -484,12 +552,16 @@ func (w *World) guardAdviceUnmet(e *entity, note residentGuardNote, a residentGu
 }
 
 // holdGuardRetry prolongs the resident's existing death hold in short steps.
-// It reports false when there is no such hold to prolong.
-func (w *World) holdGuardRetry(e *entity, limit time.Time) bool {
+// It reports false when the loss never had such a hold. One that has run out
+// may already be gone from the fee table.
+func (w *World) holdGuardRetry(e *entity, held bool, limit time.Time) bool {
 	r, now := e.aiActor.resident, w.now()
-	until, ok := r.nativeRouteFees[genouDeathHoldKey]
-	if !ok {
+	if !held {
 		return false
+	}
+	until := r.nativeRouteFees[genouDeathHoldKey]
+	if r.nativeRouteFees == nil {
+		r.nativeRouteFees = make(map[string]time.Time)
 	}
 	next := now.Add(residentGuardHoldStep)
 	if limit.Before(next) {

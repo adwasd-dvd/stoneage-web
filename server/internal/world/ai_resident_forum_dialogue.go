@@ -24,9 +24,11 @@ type residentQuestHelp struct {
 	// A lost guardian fight ("defeat") is matched by the guardian alone, so
 	// it can still be answered after a reload. Worked and Failed count
 	// readers that fought again on this exact win. Refutals keeps the levels
-	// that failed, one entry per transmigration, so an older win cannot
-	// bring them back (#713).
+	// that failed, so an older win cannot bring them back (#713). Life is
+	// the transmigration that asks, plus one, and only that life answers.
+	// Posts from before it have none; see servesLife.
 	Guard        string `json:"guard,omitempty"`
+	Life         int    `json:"life,omitempty"`
 	WitnessPet   int    `json:"witnessPet,omitempty"`
 	WitnessTrans int    `json:"witnessTrans,omitempty"`
 	WitnessAt    int64  `json:"witnessAt,omitempty"`
