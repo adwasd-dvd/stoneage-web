@@ -680,8 +680,8 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	spent := gold - e.char.Gold
-	if spent > 0 {
-		noteGenouPaidFare(e, genouFare)
+	if line.genouRetryFare && spent > 0 && spent == line.good.price*count {
+		w.noteGenouPaidFare(e, genouFare)
 	}
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {

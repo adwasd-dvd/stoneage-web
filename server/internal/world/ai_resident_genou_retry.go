@@ -50,6 +50,19 @@ func (l genouGuardLoss) recent(life int64, rebirth int, now time.Time) bool {
 	return l.Life == life && l.Rebirth == rebirth && !l.At.IsZero() && !now.Before(l.At) && now.Before(l.At.Add(residentScriptFailMemory))
 }
 
+// A real checkout may precede any guard contact or a win on an earlier floor.
+// The session-local basis remains separate from actual guard outcomes.
+type genouPaidBuild struct {
+	life    int64
+	rebirth int
+	at      time.Time
+	build   residentTrainingLoadout
+}
+
+func (p *genouPaidBuild) recent(e *entity, now time.Time) bool {
+	return p != nil && p.life == e.char.ID && p.rebirth == e.char.Trans && !now.Before(p.at) && now.Before(p.at.Add(residentScriptFailMemory))
+}
+
 func genouRetryResident(e *entity) bool { return isResident(e) && e.aiActor.owner == nil }
 
 func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
@@ -85,6 +98,13 @@ func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
 					loss.Skill = 541 // a real use survives a later no-skill loss
 				}
 			}
+		}
+		// An actual defeat can inherit a stronger paid baseline even on the
+		// first attempt or after victory removed the previous floor's loss.
+		// Keep it in the existing loss record; do not synthesize a saved loss
+		// just because somebody bought a ticket.
+		if paid := r.genouPaid; paid.recent(e, now) && paid.build.saferForPaidRetry(loss.Build) {
+			loss.Build = paid.build
 		}
 		r.genouGuardLosses[floor] = loss
 		if r.nativeRouteFees == nil {
@@ -123,6 +143,7 @@ func (w *World) genouPaidRetryBlock(e *entity) string {
 type genouFareBasis struct {
 	tacticFloors, improvedFloors uint8
 	build                        residentTrainingLoadout
+	hasBuild                     bool
 }
 
 func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
@@ -134,19 +155,24 @@ func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
 	if now.Before(r.nativeRouteFees[genouDeathHoldKey]) {
 		return "玄黄战败保护未结束，暂不补票或接回", fare
 	}
-	if len(r.genouGuardLosses) == 0 || !genouAcceptPending(e) {
+	if !genouAcceptPending(e) {
 		return "", fare
 	}
-	battlePetReady := e.pets != nil && w.residentBattlePetAvailable(e, e.pets.Battle)
-	if battlePetReady {
+	fare.hasBuild = e.pets != nil && w.residentBattlePetAvailable(e, e.pets.Battle)
+	if fare.hasBuild {
 		fare.build = w.residentTrainingLoadout(e)
 	}
+	paid := r.genouPaid
 	for i, floor := range genouRetryFloors {
 		loss := r.genouGuardLosses[floor]
 		if !loss.recent(e.char.ID, e.char.Trans, now) {
 			continue
 		}
-		if battlePetReady && fare.build.saferForPaidRetry(loss.Build) {
+		// The new checkout basis applies after a defeat, not between two
+		// purchases for the same trip. Also check it when neither opening
+		// is strictly stronger across all relevant stats.
+		improvesPaid := !paid.recent(e, now) || loss.At.Before(paid.at) || fare.build.saferForPaidRetry(paid.build)
+		if fare.hasBuild && improvesPaid && fare.build.saferForPaidRetry(loss.Build) {
 			fare.improvedFloors |= 1 << i
 			continue
 		}
@@ -162,13 +188,20 @@ func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
 // Only after a successful positive checkout, before the item/save update.
 // Both tickets for the same trip may still be prepared. The next defeat
 // consumes this comparison basis; it is not a new loss or a battle command.
-func noteGenouPaidFare(e *entity, fare genouFareBasis) {
+func (w *World) noteGenouPaidFare(e *entity, fare genouFareBasis) {
+	if !genouRetryResident(e) || !genouAcceptPending(e) {
+		return
+	}
+	r, now := e.aiActor.resident, w.now()
+	if paid := r.genouPaid; fare.hasBuild && (!paid.recent(e, now) || fare.build == paid.build || fare.build.saferForPaidRetry(paid.build)) {
+		r.genouPaid = &genouPaidBuild{life: e.char.ID, rebirth: e.char.Trans, at: now, build: fare.build}
+	}
 	for i, floor := range genouRetryFloors {
 		bit := uint8(1 << i)
 		if (fare.tacticFloors|fare.improvedFloors)&bit == 0 {
 			continue
 		}
-		loss := e.aiActor.resident.genouGuardLosses[floor]
+		loss := r.genouGuardLosses[floor]
 		if fare.tacticFloors&bit != 0 {
 			loss.TacticFarePaid = true
 		}
@@ -176,7 +209,7 @@ func noteGenouPaidFare(e *entity, fare genouFareBasis) {
 			build := fare.build
 			loss.PaidBuild = &build
 		}
-		e.aiActor.resident.genouGuardLosses[floor] = loss
+		r.genouGuardLosses[floor] = loss
 	}
 }
 

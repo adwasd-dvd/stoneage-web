@@ -15,6 +15,7 @@ import (
 func TestResidentGenouRetry2703(t *testing.T) {
 	t.Run("expiry_clears_protection_not_same_build_and_reload_keeps_scope", func(t *testing.T) {
 		w, _, _ := setup(t)
+		completed := false
 		w.Do(func() {
 			e, clock, _ := ledgerResident(t, w, "on")
 			r := e.aiActor.resident
@@ -80,7 +81,11 @@ func TestResidentGenouRetry2703(t *testing.T) {
 			if w.genouPaidRetryBlock(e) != "" || len(validGenouLosses(saved.GenouGuardLosses, e.char.ID, e.char.Trans, *clock)) != 0 || cash != e.char.Gold || bag != e.inv.String() {
 				t.Fatal("expired evidence changed assets or still blocked the new decision")
 			}
+			completed = true
 		})
+		if !completed || w.Panics() != 0 {
+			t.Fatalf("World.Do did not complete: panics=%d", w.Panics())
+		}
 	})
 
 	t.Run("learned_tactic_requires_a_real_safe_extra_knockout", func(t *testing.T) {
@@ -130,6 +135,7 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		foe.Quick = 10
 
 		w, _, _ := setup(t)
+		completed := false
 		w.Do(func() {
 			e, now, _ := ledgerResident(t, w, "on")
 			w.aiActors.adaptiveTraining = true
@@ -171,7 +177,11 @@ func TestResidentGenouRetry2703(t *testing.T) {
 				}
 			}
 			e.fight = nil
+			completed = true
 		})
+		if !completed || w.Panics() != 0 {
+			t.Fatalf("World.Do did not complete: panics=%d", w.Panics())
+		}
 	})
 
 	for _, tc := range []struct {
@@ -196,12 +206,18 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		{name: "truly_stronger_than_paid_build_charges_once_after_weaker_opener", floor: 11214, supply: true, spent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkGenouTwoPetFare2703(t, tc.floor, tc.held, tc.supply, tc.oldSkill, tc.spent)
+			checkGenouTwoPetFare2703(t, tc.floor, tc.held, tc.supply, tc.oldSkill, tc.spent, "")
 		})
 	}
 
+	for _, name := range []string{"native_first", "shared_first", "cross_floor_after_win", "paused_resume_after_guard_hold"} {
+		t.Run(name, func(t *testing.T) {
+			checkGenouTwoPetFare2703(t, 11208, false, false, false, false, name)
+		})
+	}
 	t.Run("protected_resume_keeps_attempt_step_and_deadline_untouched", func(t *testing.T) {
 		w, _, _ := setup(t)
+		completed := false
 		w.Do(func() {
 			e, clock, _ := ledgerResident(t, w, "on")
 			r := e.aiActor.resident
@@ -232,7 +248,11 @@ func TestResidentGenouRetry2703(t *testing.T) {
 			if why, wait := w.residentCheckpointProblem(e, cp); why == "" || wait {
 				t.Fatal("other-life checkpoint must be recognized as stale even during protection")
 			}
+			completed = true
 		})
+		if !completed || w.Panics() != 0 {
+			t.Fatalf("World.Do did not complete: panics=%d", w.Panics())
+		}
 	})
 }
 
@@ -471,7 +491,7 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 
 // Counter -> held ticket -> real solo opening and pet choice -> deterministic
 // defeat. Restore health between trips without changing the resident's stats.
-func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, oldSpent bool) {
+func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, oldSpent bool, paidCase string) {
 	t.Helper()
 	w, _, _ := setup(t)
 	completed := false
@@ -521,15 +541,17 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 		if !goal.reached(x, y) {
 			t.Fatal("fixture cannot reach the actual counter")
 		}
-		var guard *entity
-		for _, stage := range plan.Stage {
-			if stage.Target.Floor == floor && stage.Target.Action == "battle" {
-				guard = w.residentActivityGuard(stage.Target, true)
-				break
+		guardAt := func(floor int) *entity {
+			for _, stage := range plan.Stage {
+				if stage.Target.Floor == floor && stage.Target.Action == "battle" {
+					guard := w.residentActivityGuard(stage.Target, true)
+					if genouRetryGuard(guard) == floor {
+						return guard
+					}
+				}
 			}
-		}
-		if genouRetryGuard(guard) != floor {
-			t.Fatal("fixture needs the actual guard at the selected floor")
+			t.Fatalf("fixture needs the actual guard at floor %d", floor)
+			return nil
 		}
 		count := func() int { return w.residentQuestFeatherCount(e, ticket) }
 		recover := func() {
@@ -542,7 +564,8 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				t.Fatal("recovered main pet was not chosen by the native selector")
 			}
 		}
-		lose := func(weak bool) residentTrainingLoadout {
+		settle := func(floor int, weak, win bool) residentTrainingLoadout {
+			guard := guardAt(floor)
 			w.placeOnFloor(e, floor, guard.x, guard.y, 0)
 			wantSlot := 0
 			if weak {
@@ -563,15 +586,38 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			if build != w.residentTrainingLoadout(e) || build.PetAttack == 0 || ft.genouUsedSkill != 0 {
 				t.Fatalf("opening did not snapshot the actual selected pet: %+v", build)
 			}
-			ft.b.F[ft.slot].HP, ft.b.F[5].HP = 0, 0
-			w.endBattle(ft.room, 1)
-			if loss := r.genouGuardLosses[floor]; loss.At != *clock || e.fight != nil {
-				t.Fatal("real battle settlement did not record this defeat")
+			cash, tickets := e.char.Gold, count()
+			if win {
+				// Drive settlement deterministically without assigning XP to a
+				// last hit or changing the paid pet's stats. Leave it at 1 HP.
+				w.Rules.BattleGold = 0
+				for _, foe := range ft.b.F[battle.SideOffset:] {
+					if foe != nil {
+						foe.HP = 0
+					}
+				}
+				ft.b.F[5].HP = 1
+				w.endBattle(ft.room, 0)
+				if _, exists := r.genouGuardLosses[floor]; exists || e.fight != nil || main.HP != 1 {
+					t.Fatal("real win did not clear the guard loss and leave the paid main injured")
+				}
+			} else {
+				ft.b.F[ft.slot].HP, ft.b.F[5].HP = 0, 0
+				w.endBattle(ft.room, 1)
+				if loss := r.genouGuardLosses[floor]; loss.At != *clock || e.fight != nil {
+					t.Fatal("real battle settlement did not record this defeat")
+				}
+				if paidCase != "paused_resume_after_guard_hold" {
+					*clock = clock.Add(residentScriptDeathHold)
+				}
+				recover()
 			}
-			*clock = clock.Add(residentScriptDeathHold)
-			recover()
+			if cash != e.char.Gold || tickets != count() {
+				t.Fatal("guard settlement changed the fare accounting")
+			}
 			return build
 		}
+		lose := func(weak bool) residentTrainingLoadout { return settle(floor, weak, false) }
 		shared := func(budget int) int {
 			task := &playerAssistTask{goldRemaining: budget, care: &playerAssistCare{kind: careSupply, circuit: r.circuit,
 				supply: &playerAssistSupply{lines: []supplyLine{{category: supplyItem, shop: offer.shop,
@@ -619,17 +665,155 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			}
 			return current
 		}
-		blocked := func(want residentTrainingLoadout, skill int) {
+		blockedAt := func(floor int, want residentTrainingLoadout, skill int) {
 			cash, bag, loss := e.char.Gold, e.inv.String(), r.genouGuardLosses[floor]
-			if w.genouResumeCooling(e, residentBid{Quest: genouQuestID}, *clock) ||
-				loss.Build != want || loss.PaidBuild != nil || loss.Skill != skill || loss.TacticSpent != oldSpent ||
-				w.genouPaidRetryBlock(e) == "" || w.stepResidentQuestTravel(e, plan) || shared(offer.good.price) != 0 ||
-				cash != e.char.Gold || bag != e.inv.String() || count() != 1 || loss != r.genouGuardLosses[floor] {
-				t.Fatalf("restoring the paid or lost build reopened a fare after protection: loss=%+v expected=%+v", loss, want)
+			cooling := w.genouResumeCooling(e, residentBid{Quest: genouQuestID}, *clock)
+			why := w.genouPaidRetryBlock(e)
+			checkIntact := func(counter string) {
+				if cash != e.char.Gold || bag != e.inv.String() || count() != 1 || loss != r.genouGuardLosses[floor] {
+					t.Fatalf("%s: refused repeat changed cash, tickets or guard evidence", counter)
+				}
+			}
+			if paidCase == "shared_first" {
+				if spent := shared(offer.good.price); spent != 0 {
+					t.Fatalf("shared counter charged %d for the restored build", spent)
+				}
+				checkIntact("shared counter")
+			}
+			if w.stepResidentQuestTravel(e, plan) {
+				t.Fatal("native counter accepted the restored build")
+			}
+			checkIntact("native counter")
+			if paidCase != "shared_first" {
+				if spent := shared(offer.good.price); spent != 0 {
+					t.Fatalf("shared counter charged %d for the restored build", spent)
+				}
+				checkIntact("shared counter")
+			}
+			if cooling || why == "" || loss.Build != want || loss.PaidBuild != nil || loss.Skill != skill || loss.TacticSpent != oldSpent {
+				t.Fatalf("bad retry evidence after protection: loss=%+v expected=%+v reason=%q", loss, want, why)
 			}
 		}
 
 		recover()
+		if paidCase == "paused_resume_after_guard_hold" {
+			program := &activities.Script{ID: "2703-genou-resume", Title: plan.Title, Category: "任务", Code: [][]string{{"activity", genouQuestID}}}
+			w.aiActors.scripts[program.ID] = program
+			w.aiActors.activityScripts = map[string]*activities.Script{genouQuestID: program}
+			w.startResidentScript(e, program)
+			lose(false)
+			if r.script == nil || r.script.deaths == 0 || w.suspendResidentScript(e, "真实战败不应存档") || r.scriptCheckpoint != nil {
+				t.Fatal("an active run that really lost a guard battle must not create a checkpoint")
+			}
+			w.stepResidentScript(e) // ordinary death exit, not the script to be resumed
+			until := r.nativeRouteFees[genouDeathHoldKey]
+			if r.script != nil || r.scriptCheckpoint != nil || until != clock.Add(residentScriptDeathHold) {
+				t.Fatal("the lost run must end and leave only the real guard hold")
+			}
+			recover()
+			// Stage fixture for a separate, safe pause: the next native leg
+			// needs the held second feather. Never invent a checkpoint from loss.
+			e.setEventNow(plan.RepeatTripAfter)
+			w.addItem(e.inv, w.newItem(offer.good.def))
+			step, ok := w.residentActivityStep(e, plan)
+			if !ok || step.Blocked != "" || step.Target.Action != "feather" || step.Target.To != plan.StartFeather {
+				t.Fatalf("fixture requires the native second flight, got %+v", step)
+			}
+			stamp := genouCheckpointStep(e, plan, step)
+			w.startResidentScript(e, program)
+			paused := r.script
+			if paused == nil || !w.suspendResidentScript(e, "保留可继续的原步") {
+				t.Fatal("fixture did not pause a real running native script")
+			}
+			cp := r.scriptCheckpoint
+			if cp == nil || r.script != nil || cp.Resident == nil || cp.Resident.GenouStep == nil || *cp.Resident.GenouStep != stamp ||
+				len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].Script != program.ID || cp.Resident.Frames[0].PC != paused.pc {
+				t.Fatal("pause did not capture the same interpreter frame and full native step")
+			}
+			cash, bag := e.char.Gold, e.inv.String()
+			*clock = until.Add(-time.Second)
+			if w.resumeResidentScript(e) || r.script != nil || r.scriptCheckpoint != cp || e.char.Gold != cash || e.inv.String() != bag {
+				t.Fatal("protection must keep the real checkpoint and assets untouched")
+			}
+			*clock = until
+			if why, wait := w.residentCheckpointProblem(e, cp); why != "" || wait {
+				t.Fatalf("same native step should be valid at expiry, got %q wait=%t", why, wait)
+			}
+			if !w.resumeResidentScript(e) || r.script == nil || r.script.resumed != cp || r.script.pc != paused.pc ||
+				r.script.entryID != program.ID || r.scriptCheckpoint != nil || e.char.Gold != cash || e.inv.String() != bag {
+				t.Fatal("expiry must resume the exact frame without purchasing")
+			}
+			if !w.stepResidentScript(e) || e.floor != plan.StartFeather || count() != 0 || e.char.Gold != cash {
+				t.Fatal("resumed native step must actually land using the held ticket, with no new charge")
+			}
+			completed = true
+			return
+		}
+		if paidCase != "" {
+			var paid residentTrainingLoadout
+			failedFloor := floor
+			if paidCase == "cross_floor_after_win" {
+				// Establish an old loss and only then pay with a genuine upgrade.
+				for range 2 {
+					w.addItem(e.inv, w.newItem(offer.good.def))
+				}
+				depart()
+				lose(false)
+				if r.genouPaid != nil {
+					t.Fatal("a gifted departure invented paid history")
+				}
+				upgrade()
+				paid = pay(true)
+				depart()
+				if won := settle(11208, false, true); won != paid || r.genouPaid == nil || r.genouPaid.build != paid {
+					t.Fatal("the 11208 win must use the unchanged paid build and retain the checkout evidence")
+				}
+				failedFloor = 11214
+			} else {
+				paid = w.residentTrainingLoadout(e)
+				cash, bag := e.char.Gold, e.inv.String()
+				if shared(offer.good.price-1) != 0 || e.char.Gold != cash || e.inv.String() != bag || r.genouPaid != nil {
+					t.Fatal("unsuccessful first checkout wrote paid evidence or assets")
+				}
+				for before := 0; before < 2; before++ {
+					useShared := (paidCase == "shared_first") == (before == 0)
+					if useShared {
+						if spent := shared(offer.good.price); spent != 7500 {
+							t.Fatalf("shared checkout %d spent %d, want 7500", before+1, spent)
+						}
+					} else if !w.stepResidentQuestTravel(e, plan) {
+						t.Fatalf("native checkout %d did not occur", before+1)
+					}
+					if e.char.Gold != cash-(before+1)*7500 || count() != before+1 || len(r.genouGuardLosses) != 0 ||
+						!r.genouPaid.recent(e, *clock) || r.genouPaid.build != paid {
+						t.Fatalf("checkout %d must debit 7500, add one ticket and record payment, not a defeat", before+1)
+					}
+				}
+				depart()
+			}
+			checkout := r.genouPaid
+			other := *e
+			other.char.ID++
+			if !checkout.recent(e, *clock) || checkout.recent(&other, *clock) || checkout.recent(e, checkout.at.Add(-time.Second)) ||
+				checkout.recent(e, checkout.at.Add(residentScriptFailMemory)) {
+				t.Fatal("paid history must stay in its life and validity window")
+			}
+			other = *e
+			other.char.Trans++
+			if checkout.recent(&other, *clock) {
+				t.Fatal("paid history survived a rebirth")
+			}
+			if _, exists := r.genouGuardLosses[failedFloor]; exists {
+				t.Fatal("the next defeat must be the first recorded loss on its floor")
+			}
+			weak := settle(failedFloor, true, false)
+			if !paid.saferForPaidRetry(weak) || w.residentTrainingLoadout(e) != paid {
+				t.Fatal("the fixture must restore exactly the paid main after the weaker opener")
+			}
+			blockedAt(failedFloor, paid, 0)
+			completed = true
+			return
+		}
 		first := lose(!held && !oldSkill && !oldSpent)
 		skill := 0
 		if oldSkill || oldSpent {
@@ -645,6 +829,9 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 		}
 		w.addItem(e.inv, w.newItem(offer.good.def))
 		baseline := first
+		if r.genouPaid != nil {
+			t.Fatal("a gifted ticket or previous defeat alone recorded paid history")
+		}
 		if held {
 			w.addItem(e.inv, w.newItem(offer.good.def))
 		} else {
@@ -668,13 +855,13 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 		if !baseline.saferForPaidRetry(weak) || w.residentTrainingLoadout(e) != baseline {
 			t.Fatal("fixture did not return from a meaningfully weaker opening to the same main build")
 		}
-		blocked(baseline, skill)
+		blockedAt(floor, baseline, skill)
 		if oldSpent {
 			upgrade()
 			stronger := pay(false)
 			depart()
 			lose(true)
-			blocked(stronger, skill)
+			blockedAt(floor, stronger, skill)
 		}
 		completed = true
 	})

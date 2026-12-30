@@ -571,8 +571,8 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
 		}
-		if (genouFare.tacticFloors|genouFare.improvedFloors) != 0 && gold-e.char.Gold > 0 && scriptItemMatches(good.def, good.def.Name, fmt.Sprintf("feather:%d", plan.StartFeather)) {
-			noteGenouPaidFare(e, genouFare)
+		if plan.ID == genouQuestID && good.price > 0 && gold-e.char.Gold == good.price && scriptItemMatches(good.def, good.def.Name, fmt.Sprintf("feather:%d", plan.StartFeather)) {
+			w.noteGenouPaidFare(e, genouFare)
 		}
 		if plan.ID == "shinku-cave" && good.price > 0 && e.floor == fishingVillage &&
 			e.eventNow(40) && !e.eventDone(40) && !w.hasItem(e, 2706) && e.aiActor.owner == nil &&

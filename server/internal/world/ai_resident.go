@@ -49,6 +49,7 @@ type aiResident struct {
 	downGuard                    residentDownGuard
 	heroGuard                    *heroGuardLoss
 	genouGuardLosses             map[int]genouGuardLoss
+	genouPaid                    *genouPaidBuild   // session-local; independent of which guard has been fought
 	shinkuTicket                 *Item             // only the paid Uru feather, never travel authorization
 	shinkuLoss                   *residentAreaLoss // session-local, never shared with other residents
 	dreamGuard                   dreamGuardLoss
