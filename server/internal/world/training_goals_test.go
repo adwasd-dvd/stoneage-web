@@ -276,9 +276,16 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		recovery bool
+		wantGear bool
+		escapes  int
+		visits   int
+		wins     int
 	}{
-		{"needs_kit", false},
-		{"ready_resumes_original_training", true},
+		{name: "needs_kit", wantGear: true},
+		{name: "ready_resumes_original_training", recovery: true},
+		{name: "after_escape", recovery: true, wantGear: true, escapes: 1},
+		{name: "after_clinic_without_win", recovery: true, wantGear: true, visits: 1},
+		{name: "after_first_win", recovery: true, wantGear: true, wins: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, game := trainingCampaignTestWorld(t)
@@ -290,6 +297,9 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 				}
 				e := contractTestResident(t, w, fishingVillage, npc.x, npc.y)
 				prepareSharedAssistResident(w, e)
+				if !tc.wantGear {
+					e.noenemy = 0 // This arm must enter and settle a native encounter.
+				}
 				e.char.Level = 9
 				e.char.Hometown, e.char.Elder, e.char.Charm, e.char.Gold = 1, -1, 100, 50000
 				// Synthetic combat strength isolates the routing/kit branch from defeat.
@@ -326,8 +336,15 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 					return
 				}
 				task := e.assistTask
+				if task == nil || task.training == nil {
+					t.Error("fixture: ordinary shared practice did not bind a training task")
+					return
+				}
 				train := task.training
 				goals := train.destination.goals
+				// Isolate each completed outcome at the village boundary. These
+				// counters do not simulate the prior battle or treatment itself.
+				train.session.escapes, train.visits, train.wins = tc.escapes, tc.visits, tc.wins
 				stop, why := w.trainingCampaignPlan(e, train.destination)
 				c := w.fishingResidentCircuit()
 				if why != "" || stop.floor == fishingVillage || stop.floor == 0 || goals == nil ||
@@ -341,17 +358,23 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 				w.advanceAssistTask(e, task)
 				if e.assistTask != task || task.state != "running" || task.training != train || train.destination.goals != goals ||
 					goals.target != targets || goals.pets[1] != p || train.step != cursor || e.char.Gold != gold || e.inv.String() != bag {
-					t.Error("kit/departure replaced the original training, advanced its cursor, or changed assets")
+					t.Errorf("kit/departure replaced the original training, advanced its cursor, or changed assets: sameTask=%t state=%q reason=%q detail=%q sameTraining=%t sameGoals=%t sameTargets=%t samePet=%t cursor=%d→%d gold=%d→%d sameBag=%t floor=%d",
+						e.assistTask == task, task.state, task.reason, task.result().Detail, task.training == train, train.destination.goals == goals,
+						goals.target == targets, goals.pets[1] == p, cursor, train.step, gold, e.char.Gold, e.inv.String() == bag, e.floor)
 					return
 				}
-				if !tc.recovery {
+				if tc.wantGear {
 					if (e.floor != fishingVillage || task.goal != c.enterGearShop) && e.floor != c.gearShopFloor {
-						t.Error("training without usable field recovery skipped the original kit route")
+						t.Errorf("training skipped the original kit route: recovery=%t escapes=%d visits=%d wins=%d floor=%d", tc.recovery, tc.escapes, tc.visits, tc.wins, e.floor)
 					}
 					return
 				}
 				if e.floor != stop.floor || e.x != stop.x || e.y != stop.y {
 					t.Error("ready training did not use its native free landing; a shop walk is not progress")
+					return
+				}
+				if w.encounterBlocked(e) {
+					t.Errorf("fixture: native encounter blocked after landing: floor=%d noenemy=%d", e.floor, e.noenemy)
 					return
 				}
 				// Do not call the battle or award code directly. The original shared

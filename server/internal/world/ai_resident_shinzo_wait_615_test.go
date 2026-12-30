@@ -321,26 +321,26 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 // The trace is diagnostic only. Tick boundaries order observations; a net
 // delta, goal label or cursor change is not an action or a per-payment receipt.
 type shinzoWait615TraceFrame struct {
-	pos, fares	[3]int
-	gold, level, exp, battleXP	int
-	bag	map[int]int // bag quantities only: no slots, equipment or item text
-	moved, rideAt, xpAt, goalRound	time.Time
-	rideFloor, dungeonFloor	int
-	dungeonStep, nativeStep	int
-	nativeRoute	string // compared only, not printed
-	dungeon	*residentDungeonRoute
-	fight	*fight
-	task	*playerAssistTask
-	training	*playerAssistTraining
-	trainingStep	int
-	goal	*assistGoalRun
-	goalSpent	int
-	goalArmed	bool
-	kind	assistTaskKind
-	state	string
-	reason	assistTaskReason
-	historySeq	int
-	pendingGoldNote	string // compared only; may be overwritten before a save
+	pos, fares                     [3]int
+	gold, level, exp, battleXP     int
+	bag                            map[int]int // bag quantities only: no slots, equipment or item text
+	moved, rideAt, xpAt, goalRound time.Time
+	rideFloor, dungeonFloor        int
+	dungeonStep, nativeStep        int
+	nativeRoute                    string // compared only, not printed
+	dungeon                        *residentDungeonRoute
+	fight                          *fight
+	task                           *playerAssistTask
+	training                       *playerAssistTraining
+	trainingStep                   int
+	goal                           *assistGoalRun
+	goalSpent                      int
+	goalArmed                      bool
+	kind                           assistTaskKind
+	state                          string
+	reason                         assistTaskReason
+	historySeq                     int
+	pendingGoldNote                string // compared only; may be overwritten before a save
 }
 
 func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
