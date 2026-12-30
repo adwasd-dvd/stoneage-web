@@ -52,6 +52,7 @@ func (l genouGuardLoss) recent(life int64, rebirth int, now time.Time) bool {
 
 // A real checkout may precede any guard contact or a win on an earlier floor.
 // The session-local basis remains separate from actual guard outcomes.
+// wound alone is not a checkout: it never sets the paid time or build.
 type genouPaidBuild struct {
 	life      int64
 	rebirth   int
@@ -60,6 +61,7 @@ type genouPaidBuild struct {
 	injured   [PetSlots]genouPaidPet
 	unmounted [PetSlots]genouPaidPet
 	restored  [PetSlots][PetSlots]genouPaidPair
+	wound     genouMountWound
 }
 
 // This is the exact carried individual, not its slot, name or species.
@@ -76,6 +78,14 @@ type genouPaidPair struct {
 	fighter, mount *Pet
 	at             time.Time
 	build          residentTrainingLoadout
+}
+
+// A witnessed lineup before settlement wrote an injury back to the pets.
+// Do not infer a former rider from a wounded reserve found at a counter.
+type genouMountWound struct {
+	fighter, mount     *Pet
+	at                 time.Time
+	fighterHP, mountHP int // the HP written by this settlement; 0 means no witnessed injury
 }
 
 func (p *genouPaidBuild) restoredPair(e *entity, fighter, mount *Pet, now time.Time) genouPaidPair {
@@ -192,7 +202,11 @@ func (w *World) genouCheckoutInjuredMounts(e *entity, paid *genouPaidBuild, now 
 }
 
 func (w *World) genouMayCompareOnFootLineup(e *entity) bool {
-	if w.game.Ride == nil || e.pets.Ride >= 0 || e.char.Pig > 0 ||
+	return e.pets.Ride < 0 && w.genouMayCompareLineup(e)
+}
+
+func (w *World) genouMayCompareLineup(e *entity) bool {
+	if w.game.Ride == nil || e.char.Pig > 0 ||
 		!w.residentBattlePetAvailable(e, e.pets.Battle) || e.assistOwnsLineup() || w.pendingScriptFormation(e) || e.busy() {
 		return false
 	}
@@ -211,14 +225,75 @@ func (w *World) genouCheckoutMountEligible(e *entity, pet *Pet) bool {
 		w.rideInfo(e, pet) == "ok"
 }
 
-// A former mount may take the injured fighter's place, or both may be hurt
-// while a third pet fights. Compare the same two individuals restored together,
-// with checkout-time stats and eligibility.
+// The existing outcome hook runs before settleRide and settlePet. Capture
+// only a real solo mount crossing the native 30% cutoff; this does not create
+// fare evidence, alter pet selection, or survive a new session.
+func (w *World) noteGenouMountWound(e *entity, ft *fight) {
+	if w.aiActors == nil || !w.aiActors.adaptiveTraining || w.game.Ride == nil || e.pets == nil ||
+		ft.b == nil || ft.room.pvp || ft.b.NoRisk || ft.b.DuelPointBattle || ft.pet != e.pets.Battle {
+		return
+	}
+	fighter, rider := w.petAt(e, ft.pet), w.petAt(e, e.pets.Ride)
+	player, active := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
+	if fighter == nil || rider == nil || fighter == rider || player == nil || active == nil || player.Ride == nil ||
+		!w.residentBattlePetAvailable(e, ft.pet) || !w.genouCheckoutMountEligible(e, rider) {
+		return
+	}
+	maxHP := w.petMaxHP(rider)
+	if rider.HP*10 < maxHP*3 || player.Ride.HP*10 >= maxHP*3 {
+		return
+	}
+	wound := genouMountWound{fighter: fighter, mount: rider, at: w.now(), mountHP: max(1, player.Ride.HP)}
+	maxHP = w.petMaxHP(fighter)
+	if fighter.HP*2 >= maxHP && active.HP*2 < maxHP {
+		wound.fighterHP = max(1, active.HP)
+	}
+	r := e.aiActor.resident
+	if !r.genouPaid.sameLife(e) {
+		r.genouPaid = &genouPaidBuild{life: e.char.ID, rebirth: e.char.Trans}
+	}
+	r.genouPaid.wound = wound
+}
+
+// The substitute is still mounted at checkout. A fresh wounded original is
+// eligible for comparison only if healing at the unchanged roster would let
+// it beat that substitute's native 108% review (not the fare's 112% test).
+func (w *World) genouMountedRestoration(e *entity, paid *genouPaidBuild, now time.Time) genouMountWound {
+	if !paid.sameLife(e) || !recentGenouCheckout(paid.wound.at, now) || e.pets.Ride < 0 || !w.genouMayCompareLineup(e) ||
+		w.aiActors == nil || !w.aiActors.adaptiveTraining || w.deferHeroBagClinicLineupReview(e) {
+		return genouMountWound{}
+	}
+	r := e.aiActor.resident
+	if r.script != nil && r.script.mountChosen {
+		return genouMountWound{}
+	}
+	wound := paid.wound
+	current := w.petAt(e, e.pets.Ride)
+	if current == wound.mount || current == wound.fighter || !w.genouCheckoutMountEligible(e, current) ||
+		current.HP*10 < w.petMaxHP(current)*3 || !w.genouCheckoutMountEligible(e, wound.mount) {
+		return genouMountWound{}
+	}
+	ready, substitute := *wound.mount, *current
+	ready.HP, substitute.HP = w.petMaxHP(wound.mount), w.petMaxHP(current)
+	if wound.mount.HP != wound.mountHP || wound.mount.HP*10 >= ready.HP*3 {
+		return genouMountWound{}
+	}
+	value, baseline := w.residentMountValue(e, &ready), w.residentMountValue(e, &substitute)
+	if value <= baseline || value*100 < baseline*108 || value <= w.residentMountValue(e, nil) {
+		return genouMountWound{}
+	}
+	return wound
+}
+
+// Compare the same two individuals restored together, with checkout-time
+// stats and eligibility. This covers an on-foot substitute or an observed
+// wounded rider still replaced by another mount at checkout.
 func (w *World) genouCheckoutRestoredPairs(e *entity, paid *genouPaidBuild, now time.Time) (out [PetSlots][PetSlots]genouPaidPair) {
 	if e.pets == nil {
 		return out
 	}
 	compare := w.genouMayCompareOnFootLineup(e)
+	wound := w.genouMountedRestoration(e, paid, now)
 	for fightSlot, fighter := range e.pets.Pets {
 		if fighter == nil {
 			continue
@@ -232,8 +307,11 @@ func (w *World) genouCheckoutRestoredPairs(e *entity, paid *genouPaidBuild, now 
 			// Otherwise a healthy unrelated reserve would become a virtual
 			// mount. Only restore a mount displaced by this substitution or
 			// one which could not be ridden because of this second injury.
-			if !compare || fightSlot == e.pets.Battle || fighter.HP >= w.petMaxHP(fighter) ||
-				rideSlot != e.pets.Battle && rider.HP*10 >= w.petMaxHP(rider)*3 || !w.genouCheckoutMountEligible(e, rider) {
+			mountedPair := fighter == wound.fighter && rider == wound.mount && rideSlot != e.pets.Battle &&
+				(fightSlot == e.pets.Battle || fighter.HP == wound.fighterHP && fighter.HP > 0 && fighter.HP*2 < w.petMaxHP(fighter))
+			onFootPair := compare && fightSlot != e.pets.Battle && fighter.HP < w.petMaxHP(fighter) &&
+				(rideSlot == e.pets.Battle || rider.HP*10 < w.petMaxHP(rider)*3) && w.genouCheckoutMountEligible(e, rider)
+			if !mountedPair && !onFootPair {
 				continue
 			}
 			probe, bag, battleReady, rideReady := *e, *e.pets, *fighter, *rider
@@ -258,7 +336,11 @@ func genouRetryResident(e *entity) bool { return isResident(e) && e.aiActor.owne
 
 func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
 	floor := genouRetryGuard(ft.room.npc)
-	if floor == 0 || !genouRetryResident(e) || len(ft.room.members) != 1 || !genouAcceptPending(e) {
+	if !genouRetryResident(e) || len(ft.room.members) != 1 || !genouAcceptPending(e) {
+		return
+	}
+	if floor == 0 {
+		w.noteGenouMountWound(e, ft)
 		return
 	}
 	r := e.aiActor.resident
@@ -399,6 +481,9 @@ func (w *World) noteGenouPaidFare(e *entity, fare genouFareBasis) {
 	next := genouPaidBuild{life: e.char.ID, rebirth: e.char.Trans,
 		injured: w.genouCheckoutInjuredPets(e, paid, now), unmounted: w.genouCheckoutInjuredMounts(e, paid, now),
 		restored: w.genouCheckoutRestoredPairs(e, paid, now)}
+	if paid.sameLife(e) && recentGenouCheckout(paid.wound.at, now) {
+		next.wound = paid.wound
+	}
 	if paid.recent(e, now) {
 		next.at, next.build = paid.at, paid.build
 	}
