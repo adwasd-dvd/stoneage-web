@@ -658,8 +658,10 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 	}
-	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) && (w.prepareResidentGuardianSlot(e) || !focusedMM && w.firstPetCampaignStep(e)) {
-		return
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) {
+		if w.prepareResidentGuardianSlot(e) || !focusedMM && (bufferAllowed && w.stepResidentShinzoOwnTraining(e) || w.firstPetCampaignStep(e)) {
+			return
+		}
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
 		(e.char.Trans == 0 || e.char.Trans > 0 && e.char.Trans < len(transGuardians) && e.char.Level >= 100) && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&

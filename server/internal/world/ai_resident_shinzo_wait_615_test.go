@@ -298,6 +298,9 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 				return
 			}
 			if shinzoWait615NativeProgress(w, e, now, previous, after) {
+				if !ordinary && previous.pos[0] == fishingVillage && after.pos[0] != fishingVillage && previous.bag != after.bag {
+					t.Error("the fixed resident's free training landing changed its bag")
+				}
 				t.Log("native training route or free landing advanced (not XP)")
 				return
 			}
