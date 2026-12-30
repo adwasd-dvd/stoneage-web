@@ -13,7 +13,7 @@ import (
 // trigger, deadline, budget, or next-question time is seeded or cleared by
 // the natural arms. The bare-block negative control adds only the generic bit.
 func TestResidentLedgerFlightObserver714(t *testing.T) {
-	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "blocked_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training", "shop_sale_keeps_its_turn", "shop_sale_without_shortfall", "local_shortfall_keeps_choices", "local_low_hp_keeps_choices", "local_party_keeps_choices", "local_other_work_keeps_choices", "mixed_life_reply_after_move", "local_shortfall_keep_then_funded", "local_shortfall_keep_then_expired", "local_shortfall_reply_crosses_cutoff"} {
+	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "blocked_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training", "shop_sale_keeps_its_turn", "shop_sale_without_shortfall", "shop_sale_without_shortfall_held", "local_shortfall_keeps_choices", "local_low_hp_keeps_choices", "local_party_keeps_choices", "local_other_work_keeps_choices", "mixed_life_reply_after_move", "local_shortfall_keep_then_funded", "local_shortfall_keep_then_expired", "local_shortfall_reply_crosses_cutoff"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			completed := false
@@ -27,7 +27,9 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				unownedHome := mode == "life_without_gap_owner_in_village" || bareBlocked
 				answer := option
 				lateMove := mode == "mixed_life_reply_after_move"
-				sale := mode == "shop_sale_keeps_its_turn" || mode == "shop_sale_without_shortfall"
+				saleHeld := mode == "shop_sale_without_shortfall_held"
+				saleListed := mode == "shop_sale_without_shortfall" || saleHeld
+				sale := mode == "shop_sale_keeps_its_turn" || saleListed
 				cashRecovered, cashExpired := mode == "local_shortfall_keep_then_funded", mode == "local_shortfall_keep_then_expired"
 				cashLate := mode == "local_shortfall_reply_crosses_cutoff"
 				cashControl := cashRecovered || cashExpired || cashLate
@@ -69,6 +71,37 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				away, expired := mode == "return_through_shop_exit", mode == "expired_step_allows_training"
 				committed := mode == "active_quest_keeps_its_turn"
 				e.char.Gold = 100000 // same opening balance as interruptLedgerFlight
+				opening := &inventory{}
+				var listed *Item
+				var listedAt time.Time
+				if saleListed {
+					e.inv = opening
+					listed = ledger714EquipSale(t, w, e)
+					const slot = data.EquipSlots
+					_, price, listable := w.residentListable(e, slot)
+					if !listable || price <= 0 || e.floor != fishingVillage || w.residentCashShortfall(e) != 0 {
+						t.Fatalf("fixture: no genuine stall candidate listable=%t price=%d floor=%d shortfall=%d", listable, price, e.floor, w.residentCashShortfall(e))
+					}
+					if _, exists := r.listedSince[listed]; exists {
+						t.Fatal("fixture: listing clock started before acceptance")
+					}
+					w.vendorSet(e, "备用装备", []int{0}, []int{slot}, []int{price})
+					listedAt = r.listedSince[listed]
+					if listedAt.IsZero() || !listedAt.Equal(*now) || e.stall == nil ||
+						!slices.ContainsFunc(e.stall.entries, func(v vendorEntry) bool {
+							return v.kind == 0 && v.slot == slot && v.itemID == listed.ID && v.price == price
+						}) {
+						t.Fatal("fixture: listing was not accepted for this exact bag item")
+					}
+					w.vendorEnd(e)
+					// Age the listing monotonically before the PC2 gap even exists.
+					// In the held control leave room for the live minute observer.
+					age := residentListingDeadline
+					if saleHeld {
+						age -= 3 * time.Minute
+					}
+					*now = listedAt.Add(age)
+				}
 				w.observeResidentWorkLedger(e)
 				l := r.workLedger
 				p := &l.planner
@@ -88,7 +121,7 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 						t.Fatal("fixture: life request did not settle without an action")
 					}
 				}
-				f := interruptLedgerFlight(t, w, e, now, program, 5000, true, step)
+				f := interruptLedgerFlightWithBag714(t, w, e, now, program, 5000, true, step, opening)
 				block := l.block(key)
 				if block == nil || block.checkpoint == nil || block.checkpoint.run != f.run || block.checkpoint.floor != fishingVillage || f.run.pc != 2 {
 					t.Fatal("fixture: no paid step followed by the actual missing-ticket checkpoint")
@@ -365,23 +398,37 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 						floor != e.floor || x != e.x || y != e.y, r.returning, r.nativeRouteID != "" || r.trainingRoute != nil, events, p.events, owners, len(p.triggers), next.Sub(*now), p.next.Sub(*now), p.until.Sub(*now), stats.Calls-calls, stages)
 				}
 				if sale {
-					// Real native weapon counter and a retired, lower-value weapon.
-					def := w.game.Items[10]
-					if def == nil {
-						t.Fatal("fixture: missing shop weapon")
+					// Keep the exact accepted object in its slot for no-shortfall
+					// cases. The original low-cash case still uses unlisted gear.
+					if !saleListed {
+						ledger714EquipSale(t, w, e)
+					} else if e.inv[data.EquipSlots] != listed || r.listedSince[listed] != listedAt || e.stall != nil {
+						t.Fatal("fixture: accepted gear or its first listing time did not survive to the counter")
 					}
-					slot := data.EquipSlot(def.Type)
-					if slot < 0 {
-						t.Fatal("fixture: no native equipment slot")
-					}
-					e.inv[slot] = w.newItem(def)
-					e.inv[slot].Mods[data.ModAtk] += 60
-					e.inv[data.EquipSlots] = w.newItem(def)
 					if mode == "shop_sale_keeps_its_turn" {
 						e.char.Gold = 0
 					}
 					low := w.residentCashShortfall(e) > 0
 					offer := w.residentGearOffer(e, e.floor, false)
+					atCounter := offer.shop != nil && residentCounter(offer.shop).reached(e.x, e.y)
+					t.Logf("714 sale preflight: shop=%t expected_slot=%t positive=%t at_counter=%t shortfall=%t free=%d",
+						offer.shop != nil, offer.slot == data.EquipSlots, offer.total > 0, atCounter, low, w.freeBagSlots(e))
+					if saleListed {
+						age := now.Sub(listedAt)
+						held := w.residentListingHeld(e, data.EquipSlots)
+						t.Logf("714 accepted listing: age=%s held=%t due=%t", age, held, age >= residentListingDeadline)
+						if low || w.freeBagSlots(e) < residentFieldJunkFree || held != saleHeld || (age < residentListingDeadline) != saleHeld {
+							t.Fatal("fixture: no-shortfall listing is on the wrong side of its native deadline")
+						}
+						if saleHeld {
+							if offer.shop != nil || w.ledgerFirstFlightGap(e, l, *now) != block ||
+								stats.Calls != calls || p.triggers[key] != gap || f.run.pc != 2 || e.char.Gold != f.gold {
+								t.Fatal("held listing leaked a native quote or mutated the original paid step")
+							}
+							completed = true
+							return
+						}
+					}
 					if offer.shop == nil || offer.slot != data.EquipSlots || offer.total <= 0 ||
 						residentCounter(offer.shop).reached(e.x, e.y) || low != (mode == "shop_sale_keeps_its_turn") {
 						t.Fatal("fixture: no genuine local sale that needs a counter approach")
@@ -535,4 +582,22 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Real native weapon counter stock: an equipped winner and a spare ax.
+func ledger714EquipSale(t *testing.T, w *World, e *entity) *Item {
+	t.Helper()
+	def := w.game.Items[10]
+	if def == nil {
+		t.Fatal("fixture: missing shop weapon")
+	}
+	wear := data.EquipSlot(def.Type)
+	if wear < 0 {
+		t.Fatal("fixture: no native equipment slot")
+	}
+	e.inv[wear] = w.newItem(def)
+	e.inv[wear].Mods[data.ModAtk] += 60
+	spare := w.newItem(def)
+	e.inv[data.EquipSlots] = spare
+	return spare
 }

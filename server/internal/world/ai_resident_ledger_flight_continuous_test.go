@@ -57,6 +57,18 @@ func (m ledger714FixedModel) Reply(ctx context.Context, _ string, raw string) (s
 // recovers: the trace is not a pass for the gameplay claim. Unlike the focused
 // checkpoint tests, both residents walk all 240 virtual seconds independently.
 func TestResidentLedgerFlightContinuous714(t *testing.T) {
+	ledgerFlightPair714(t, false)
+}
+
+// Keep the same population, seed, visibility, interruption and 240 turns,
+// but require a first answer to advance directly without a retry. The
+// legacy event-staleness/reask case above stays a separate assertion.
+func TestResidentLedgerFlightNaturalFirst714(t *testing.T) {
+	ledgerFlightPair714(t, true)
+}
+
+func ledgerFlightPair714(t *testing.T, naturalFirst bool) {
+	t.Helper()
 	recovered := 0
 	for _, seed := range []int{1941, 1942, 2670} {
 		for _, shown := range []bool{true, false} {
@@ -88,7 +100,7 @@ func TestResidentLedgerFlightContinuous714(t *testing.T) {
 					}
 					program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
 					w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
-					ledgerFlightContinuous714(t, w, author, now, program, false, 0, nil)
+					ledgerFlightContinuous714(t, w, author, now, program, false, 0, nil, false)
 					first.suspended = true
 					w.removeAIActor(first)
 					*now = now.Add(time.Second)
@@ -116,7 +128,7 @@ func TestResidentLedgerFlightContinuous714(t *testing.T) {
 					if shown {
 						visible = posts
 					}
-					if ledgerFlightContinuous714(t, w, learner, now, program, true, visible, nil) {
+					if ledgerFlightContinuous714(t, w, learner, now, program, true, visible, nil, naturalFirst) {
 						recovered++
 					}
 					completed = true
@@ -127,7 +139,7 @@ func TestResidentLedgerFlightContinuous714(t *testing.T) {
 			})
 		}
 	}
-	if recovered == 0 {
+	if !naturalFirst && recovered == 0 {
 		t.Error("natural_recovery: no learner reasked, made one bound purchase, and used it at the original PC within 240s")
 	}
 }
@@ -157,7 +169,7 @@ func seedLedgerFlightPets714(t *testing.T, w *World, residents []*entity, seed i
 	}
 }
 
-func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, learner bool, visible int, authorSample *ledger714AuthorSample) bool {
+func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, learner bool, visible int, authorSample *ledger714AuthorSample, naturalFirst bool) bool {
 	t.Helper()
 	actor, r := e.aiActor, e.aiActor.resident
 	step := func() { *now = now.Add(time.Second); w.stepAIActors(*now, true, true, false) }
@@ -166,9 +178,10 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 	r.nextGearSupply = gear // undo interruption fixture's gear suppression before sampling
 	l, key := r.workLedger, "script:"+program.ID
 	p, stats := &l.planner, &w.aiActors.workLedgerStats.Model
-	if b := l.block(key); b == nil || b.checkpoint == nil || b.checkpoint.run != f.run || f.run.pc != 2 {
+	originalBlock := l.block(key)
+	if b := originalBlock; b == nil || b.checkpoint == nil || b.checkpoint.run != f.run || f.run.pc != 2 {
 		t.Fatal("fixture: no interrupted original instance at PC2")
-	} else if learner {
+	} else if learner && !naturalFirst {
 		// Match the spent-filler arm of the source observation. No changes
 		// to intent, scheduler timers, eligibility or the original expiry.
 		if b.Filler != nil {
@@ -194,10 +207,16 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		w.EnableResidentLedgerModel()
 		w.UseAIActorBrain(brain)
 		defer w.UseAIActorBrain(nil)
-		p.next = *now
-		p.queue(ledgerPlanBlocked, *now)
+		if !naturalFirst {
+			p.next = *now
+			p.queue(ledgerPlanBlocked, *now)
+		}
 	}
 	start, life, trans := *now, e.char.ID, e.char.Trans
+	checkpoint, gap := originalBlock.checkpoint, ledgerGapOf(originalBlock)
+	var firstOwned *residentLedgerPlanRequest
+	var firstOwnedAt int
+	var firstOwnedBound, directPaid bool
 	first, firstEligible, second, paidAt, advancedAt := 0, 0, 0, 0, 0
 	checkouts, debit, priorAnswers, reasks := 0, 0, 0, 0
 	covered, firstRetiredOnEvent, modelPaidThenAdvanced := false, false, false
@@ -255,6 +274,8 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		}
 		floor, pc, before := e.floor, f.run.pc, e.char.Gold
 		eventsBefore, dueBefore, untilBefore, pacedBefore := p.events, p.next, p.until, actor.pacedStep
+		pre := ledger714FlightFrame(e, l, key, checkpoint, gap, next)
+		pendingBefore := p.pending
 		spendableBefore, reservedBefore := 0, 0
 		if authorSample != nil {
 			spendableBefore, reservedBefore = w.residentDiscretionaryGold(e), w.residentProtectedGold(e)
@@ -284,7 +305,25 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 			default:
 			}
 		}
-		if slices.Contains(stages, "asked") && firstSent == 0 {
+		asked := slices.Contains(stages, "asked")
+		if learner && (asked || i == 51 || i >= 72 && i <= 75 || i == 111) {
+			deferredOriginal := q != nil && q.flightDeferred != nil && q.flightDeferred.gaps[key] == gap
+			t.Logf("714 flight edge t=%d %s before=[%+v] after=[%+v] deferred_original=%t %s", i, strings.Join(stages, "/"), pre,
+				ledger714FlightFrame(e, l, key, checkpoint, gap, *now), deferredOriginal, ledger714Question(q, offered, option, f))
+		}
+		wasOwned := pre.Owned && eventsBefore&ledgerPlanBlocked != 0 || pre.Parked || pre.Restored
+		if naturalFirst && asked && firstOwnedAt == 0 && wasOwned && q != nil && q.blocked &&
+			(q.flightDeferred == nil || q.flightDeferred.gaps[key] != gap) {
+			// Away mixed/life-only calls whose original owner was set aside
+			// are not original-step requests. They still use the real cadence.
+			firstOwnedAt, firstOwned = i, q
+			check, offer := q.flightCheck, q.supply[option]
+			firstOwnedBound = q.replied && q.reply == option && q.floor == fishingVillage && q.flightRecheck == nil &&
+				check != nil && check.life == life && check.entry == f.entryID && check.key == key && check.gap == gap &&
+				check.checkpoint == checkpoint && check.pc == 2 && offer.run == f.run && offer.pc == 2 &&
+				offer.fact.Count == 1 && offer.fact.Gold == f.price && slices.Contains(offered.Options, option)
+		}
+		if asked && firstSent == 0 {
 			firstSent = i
 			t.Logf("714 %s first question t=%d %s", role, i, ledger714Question(q, offered, option, f))
 		}
@@ -330,6 +369,7 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		if same && entry != nil && entry.ID == f.entryID && f.run.flight != nil && f.run.pc == 2 &&
 			slices.Contains(stages, "checkout") && items == 0 && afterItems == 1 && before-e.char.Gold == f.price {
 			acquired, paidAt = f.run.flight.ticket, i
+			directPaid = firstOwnedBound && pendingBefore == firstOwned
 		}
 		if slices.Contains(stages, "advance") && acquired != nil && ticketBefore == acquired && paidAt < i && same && entry != nil && entry.ID == f.entryID &&
 			r.script == f.run && pc == 2 && f.run.pc == 3 && e.floor == 5000 && items == 1 && afterItems == 0 {
@@ -356,6 +396,15 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 	if now.Sub(start) != 240*time.Second || checkouts > 1 || reasks > 1 || stats.FlightsAdvanced > stats.FlightsPaid {
 		t.Fatal("sample skipped a second, paid repeatedly, or credited an unbought ticket")
 	}
+	if naturalFirst {
+		t.Logf("714 natural first: first_owned=%d bound=%t direct_checkout=%t paid=%d advance=%d reasks=%d", firstOwnedAt, firstOwnedBound, directPaid, paidAt, advancedAt, reasks)
+		if firstOwnedAt == 0 || !directPaid || paidAt <= firstOwnedAt || advancedAt <= paidAt || !modelPaidThenAdvanced ||
+			reasks != 0 || firstRetiredOnEvent || checkouts != 1 || debit != f.price || stats.FlightsPaid != 1 || stats.FlightsAdvanced != 1 {
+			t.Error("natural_first: no first owned answer with one bound debit and same-ticket PC2→3 without reasking within 240s")
+			return false
+		}
+		return true
+	}
 	// This remains the natural-arm assertion. The isolated same-layer
 	// answered-event positive (StaleFlightRechecksOriginalStep/native
 	// event after callback) cannot satisfy it.
@@ -364,6 +413,45 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 	}
 	return learner && covered && firstRetiredOnEvent && second > first && modelPaidThenAdvanced && checkouts == 1 && debit == f.price &&
 		stats.FlightsPaid == 1 && stats.FlightsAdvanced == 1
+}
+
+type ledger714FlightFrameState struct {
+	Floor, X, Y, Exit, Steps, Owners                    int
+	Events                                              residentLedgerPlanEvents
+	Activity                                            residentActivity
+	Intent                                              string
+	Owned, Parked, Restored, SamePC2                    bool
+	NativeRoute, Training, Returning                    bool
+	Age, NextIn, Window, RunLeft, BlockLeft, ResumeLeft time.Duration
+}
+
+func ledger714FlightFrame(e *entity, l *residentWorkLedger, key string, checkpoint *residentItemCheckpoint, gap ledgerGapIdentity, at time.Time) ledger714FlightFrameState {
+	r, p := e.aiActor.resident, &l.planner
+	owner, exists := p.triggers[key]
+	b := l.block(key)
+	s := ledger714FlightFrameState{
+		Floor: e.floor, X: e.x, Y: e.y, Exit: r.destination.exitFloor, Steps: len(r.path), Owners: len(p.triggers),
+		Events: p.events, Activity: r.activity, Intent: r.intent.Goal, Owned: exists && owner == gap,
+		Parked:      p.localFirstFlight != nil && p.localFirstFlight.key == key && p.localFirstFlight.gap == gap,
+		Restored:    p.firstFlightRestored != nil && p.firstFlightRestored.gaps[key] == gap,
+		NativeRoute: r.nativeRouteID != "", Training: r.trainingRoute != nil, Returning: r.returning,
+		RunLeft: checkpoint.run.expires.Sub(at),
+	}
+	if b != nil {
+		s.Age = at.Sub(b.Since)
+		s.BlockLeft = b.RetryAfter.Sub(at)
+		s.SamePC2 = b.checkpoint == checkpoint && b.checkpoint.run.pc == 2 && ledgerGapOf(b) == gap
+	}
+	if !r.lastScriptUntil.IsZero() {
+		s.ResumeLeft = r.lastScriptUntil.Sub(at)
+	}
+	if !p.next.IsZero() {
+		s.NextIn = p.next.Sub(at)
+	}
+	if !p.until.IsZero() {
+		s.Window = p.until.Sub(at)
+	}
+	return s
 }
 
 // Observer-only classification. In particular, rule exit and controller
@@ -478,7 +566,7 @@ func TestResidentLedgerFlightAuthorExperience714(t *testing.T) {
 				program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
 				w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
 				var a ledger714AuthorSample
-				ledgerFlightContinuous714(t, w, author, now, program, false, 0, &a)
+				ledgerFlightContinuous714(t, w, author, now, program, false, 0, &a, false)
 				t.Logf("714 author mode=%s registration=%d usable_at_registration=%d stable_budget_sample=%t item_in=%d debit=%d owned_debit=%t same_PC2_to_3_item_out=%d settled=%t purchases=%d",
 					mode, a.registered, a.disposable, a.budgetObserved, a.bought, a.price, a.ownedDebit, a.consumed, a.settled, a.buys)
 				if a.attempt == nil {
