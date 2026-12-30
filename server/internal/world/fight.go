@@ -1055,6 +1055,14 @@ func (w *World) useBattleBuff(e *entity, slot int, def *data.ItemDef, target int
 // afterMemberTurn 是一回合结算后 m 自己的部分：宠物栏、装备磨损、道具消耗。
 func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	ft := e.fight
+	// Daily STW measures field debits, not a battle's entire resource
+	// ledger. Never promote a comparison with an unmetered battle cost.
+	if sample := e.activeSTWTrial(); sample != nil && sample.key.route != nil && ft.cmd != nil {
+		switch ft.cmd.Kind {
+		case battle.Magic, battle.Profession, battle.UseItem:
+			w.cancelSTWTrial(e, "战内消耗另计，本次不作复验证据")
+		}
+	}
 	w.afterTurn(e, ev)
 	if ft.itemsDirty {
 		ft.itemsDirty = false
@@ -1333,6 +1341,7 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		res.Pets = w.battlePetResults(e, ft, petExp, rideExp)
 	}
+	w.recordDailySTWBattle(e, ft, res.Result, res.Exp)
 	if campaign != nil && e.assistTask == campaign {
 		w.noteTrainingResult(e, campaign.training, ft, res, goldAfterReward-goldBefore)
 		if res.Result == "lose" {

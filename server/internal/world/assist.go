@@ -241,6 +241,9 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 	*next = now.Add(10 * time.Second)
 	if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.ProbMax > 0 && w.randEnemyPass(e) {
 		w.startWildBattle(e, area, wildEncounterStationary)
+		if t := e.activeSTWTrial(); t != nil && t.key.route != nil && e.fight != nil {
+			t.battleID = e.fight.room.no
+		}
 	}
 }
 
@@ -491,7 +494,8 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 	} else {
 		w.useAssistMedicine(e, slot, pet)
 	}
-	if t := e.activeSTWTrial(); t != nil && pet == t.subject() && hp*100 > *t.key.role.threshold(&t.key.base)*maxHP && !e.aiActor.resident.script.encounterRecovery.paused {
+	_, state := e.fieldRecoveryPolicy()
+	if t := e.activeSTWTrial(); t != nil && pet == t.subject() && hp*100 > *t.key.role.threshold(&t.key.base)*maxHP && !state.paused {
 		if pet == nil && (e.char.HP < 0 || e.char.HP > hp) || pet != nil && pet.HP > hp {
 			t.earlyHeal = true
 		}

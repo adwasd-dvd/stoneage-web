@@ -51,6 +51,8 @@ func (t *stwTrial) subject() *Pet {
 type stwContext struct {
 	role                                              stwRole
 	program                                           *activities.Script
+	route                                             *activities.NativeRoute
+	at                                                assistRoutePoint
 	base                                              fieldRecovery
 	floor, level, rebirth, maxHP, maxMP, hp, mp, pace int
 	pets                                              [2]stwPet
@@ -79,11 +81,20 @@ type stwTrial struct {
 	reference *stwReport
 	mode      string
 	earlyHeal bool
+	until     time.Time // bounded shared-task sample, zero for interpreter runs
+	step      int
+	battleID  int
 }
 
 func (e *entity) activeSTWTrial() *stwTrial {
-	if isResident(e) && e.aiActor.resident.script != nil {
-		return e.aiActor.resident.script.stwTrial
+	if !isResident(e) {
+		return nil
+	}
+	if run := e.aiActor.resident.script; run != nil {
+		return run.stwTrial
+	}
+	if task := e.assistTask; task != nil && task.training != nil {
+		return task.training.dailySTW
 	}
 	return nil
 }
@@ -130,31 +141,48 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 		run.recovery != nil || run.battlesCompleted != 0 || run.earnedXP != 0 || e.party != nil || e.assistTask != nil || e.inv == nil || e.char.HP == 0 || run.encounterRecovery.paused {
 		return
 	}
+	t := w.newSTWSample(e, *r, role)
+	if t == nil {
+		return
+	}
+	t.key.program = run.script
+	run.stwTrial = t
+	w.chooseSTWComparison(e, t, nil)
+	if t.reference != nil {
+		*role.threshold(r) += 5
+	}
+}
+
+func (w *World) newSTWSample(e *entity, r fieldRecovery, role stwRole) *stwTrial {
 	now := w.now()
 	hp, mp := w.maxHPMP(e)
-	key := stwContext{role: role, program: run.script, base: *r, floor: e.floor, level: e.char.Level, rebirth: e.char.Trans, maxHP: hp, maxMP: mp, hp: e.char.HP, mp: e.char.MP,
-		pace: w.residentIdleSpeed(now), supplies: w.stwSupplies(e, *r)}
+	key := stwContext{role: role, base: r, floor: e.floor, level: e.char.Level, rebirth: e.char.Trans, maxHP: hp, maxMP: mp, hp: e.char.HP, mp: e.char.MP,
+		pace: w.residentIdleSpeed(now), supplies: w.stwSupplies(e, r)}
 	// The native item handler stores full HP as -1, magic stores maxHP.
 	if key.hp < 0 {
 		key.hp = hp
 	}
 	if key.supplies == "" {
-		return
+		return nil
 	}
 	pair := w.selectedTrainingPair(e)
 	for i, p := range []*Pet{pair.battle, pair.ride} {
 		if p != nil {
 			if p.Away || p.HP <= 0 {
-				return
+				return nil
 			}
 			key.pets[i] = stwPet{p.TempNo, p.Level, p.HP, p.Skills}
 		}
 	}
 	t := &stwTrial{key: key, pair: pair, start: now, mode: "基线"}
 	if role != stwOwner && (t.subject() == nil || pair.ride == pair.battle || t.subject().incubating()) {
-		return
+		return nil
 	}
-	run.stwTrial = t
+	return t
+}
+
+func (w *World) chooseSTWComparison(e *entity, t *stwTrial, affordable func(stwResult) bool) {
+	key, now := t.key, w.now()
 	// At most one current report per author/context. A borrowed result never
 	// counts as another independent comparison.
 	var peer *stwReport
@@ -165,6 +193,10 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 			continue
 		}
 		if report.author == e.aiActor.key {
+			if affordable != nil && (report.verified || !affordable(report.baseline)) {
+				t.mode = "冷却"
+				return
+			}
 			if report.verified {
 				t.mode = "本人复用"
 			} else if !report.tried && report.baseline.pauses > 0 {
@@ -178,7 +210,7 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 			t.reference = &ref
 			break
 		}
-		if report.verified {
+		if key.route == nil && report.verified {
 			count++
 			peer = report
 		}
@@ -188,7 +220,6 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 		t.reference, t.mode = &ref, "同伴复验"
 	}
 	if t.reference != nil {
-		*role.threshold(r) += 5
 		// Limit borrowing to once per cooldown, even on interruption.
 		// Never allow borrowed performance to promote or erase a peer's vote.
 		if t.reference.author != e.aiActor.key {
@@ -198,7 +229,15 @@ func (w *World) startSTWTrial(e *entity, run *residentScriptRun, r *fieldRecover
 }
 
 func (w *World) cancelSTWTrial(e *entity, reason string) {
+	if task := e.assistTask; task != nil && task.training != nil && task.training.dailySTW != nil {
+		task.training.dailySTW = nil
+		w.recordAIProfile(e.aiActor, "STW 日常复验取消", reason)
+		return
+	}
 	run := e.aiActor.resident.script
+	if run == nil {
+		return
+	}
 	if t := run.stwTrial; t != nil {
 		*t.key.role.threshold(run.recovery) = *t.key.role.threshold(&t.key.base)
 		run.stwTrial = nil
@@ -217,7 +256,12 @@ func (w *World) checkSTWTrial(e *entity) {
 			return
 		}
 	}
-	if e.floor != t.key.floor || e.party != nil || e.assistTask != nil || w.selectedTrainingPair(e) != t.pair ||
+	shared := t.key.route != nil
+	if shared && !w.dailySTWStillValid(e, e.assistTask, t) {
+		w.cancelSTWTrial(e, "原练习或恢复条件已变")
+		return
+	}
+	if e.floor != t.key.floor || e.party != nil || (!shared && e.assistTask != nil) || w.selectedTrainingPair(e) != t.pair ||
 		e.char.Level != t.key.level || e.char.Trans != t.key.rebirth || e.char.HP == 0 || w.residentIdleSpeed(w.now()) != t.key.pace {
 		w.cancelSTWTrial(e, "场景或阵容变化")
 	}
@@ -233,10 +277,15 @@ func (w *World) finishSTWTrial(e *entity, run *residentScriptRun, useful bool) s
 	if t == nil {
 		return ""
 	}
-	now := w.now()
 	s := t.result
-	s.elapsed, s.battles, s.xp = now.Sub(t.start), run.battlesCompleted, run.earnedXP
-	valid := useful && run.deaths == 0 && !run.encounterRecovery.paused && s.battles > 0 && s.xp > 0 && s.elapsed > 0
+	s.elapsed, s.battles, s.xp = w.now().Sub(t.start), run.battlesCompleted, run.earnedXP
+	valid := useful && run.deaths == 0 && !run.encounterRecovery.paused
+	return w.reportSTWSample(e, t, s, valid, *t.key.role.threshold(run.recovery))
+}
+
+func (w *World) reportSTWSample(e *entity, t *stwTrial, s stwResult, valid bool, threshold int) string {
+	now := w.now()
+	valid = valid && s.battles > 0 && s.xp > 0 && s.elapsed > 0
 	verdict := "未采纳"
 	if valid && t.mode == "冷却" {
 		verdict = "不计入复验"
@@ -262,7 +311,7 @@ func (w *World) finishSTWTrial(e *entity, run *residentScriptRun, useful bool) s
 			break
 		}
 	}
-	return fmt.Sprintf(" · STW %s %s线 %d%%，%d 战经验 %d，目标暂停 %d 次，战外用药 %d、耗气 %d，%s", t.mode, t.key.role, *t.key.role.threshold(run.recovery), s.battles, s.xp, s.pauses, s.items, s.mp, verdict)
+	return fmt.Sprintf(" · STW %s %s线 %d%%，%d 战经验 %d，目标暂停 %d 次，战外用药 %d、耗气 %d，%s", t.mode, t.key.role, threshold, s.battles, s.xp, s.pauses, s.items, s.mp, verdict)
 }
 
 func (a *aiActorRoster) saveSTWBaseline(next stwReport, now time.Time) {
