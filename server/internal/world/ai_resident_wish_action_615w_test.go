@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 const riteStep615W = "step:quests:完成成人礼"
@@ -358,9 +359,15 @@ func TestResidentWishCaveOffer615W(t *testing.T) {
 // to resume the script on this tick. Merely reviewing must not cancel it.
 func TestResidentWishReviewPreservesScriptResume615W(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		delay time.Duration // shift only the initialization/review schedule
-	}{{"no_review_yet", time.Second}, {"periodic_review", 0}} {
+		name         string
+		delay        time.Duration // shift only the initialization/review schedule
+		dispatchFree int           // zero stops after the original review assertions
+	}{
+		{name: "no_review_yet", delay: time.Second},
+		{name: "periodic_review"},
+		{name: "review_then_space_restored", dispatchFree: 4},
+		{name: "review_then_space_still_missing", dispatchFree: 2},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			checkedWishWorld615W(t, w, func() {
@@ -469,6 +476,160 @@ func TestResidentWishReviewPreservesScriptResume615W(t *testing.T) {
 					stats.ResumeMisses.Blocked != missed || stats.ResumeFailed != failed || r.script != nil ||
 					viewWish615W(e) != before || assetsWish615W(e) != assets {
 					t.Fatal("review of an unmet contract must not evict the pending original work or treat it as a failed dispatch")
+				}
+				if tc.dispatchFree != 0 {
+					if tc.dispatchFree == 4 {
+						removed := 0
+						for i, item := range e.inv {
+							if i >= data.EquipSlots && item != nil && item.ID == def.ID {
+								e.inv[i] = nil // outside the dispatch; no sale or credit
+								removed++
+								if removed == 2 {
+									break
+								}
+							}
+						}
+						if removed != 2 {
+							t.Fatal("fixture could not release two protected feathers")
+						}
+					}
+					if w.freeBagSlots(e) != tc.dispatchFree {
+						t.Fatalf("before dispatch: free slots=%d want %d", w.freeBagSlots(e), tc.dispatchFree)
+					}
+					dispatchWishScriptAfterReview615W(t, w, e, now, head, p, tc.dispatchFree == 4)
+				}
+			})
+		})
+	}
+}
+
+// Exercise the original selected intent, not a freshly scored substitute or
+// a direct script start. Count from after the review and fixture stock change.
+func dispatchWishScriptAfterReview615W(t *testing.T, w *World, e *entity, now *time.Time, head *residentWorkResume, p *activities.Script, ready bool) {
+	t.Helper()
+	r := e.aiActor.resident
+	l, stats := r.workLedger, &w.aiActors.workLedgerStats
+	at, bid := *now, residentSelectedBid(r.intent)
+	if l.Resume != head || bid.Goal != "script" || bid.Script != p.ID ||
+		!at.Before(r.intent.Until) || !at.Before(head.NextTry) || w.residentWorkBlocked(e, bid) {
+		t.Fatal("post-review dispatch requires the still-selected original script and live resume")
+	}
+	w.RecordAIHistory = true
+	before, assets := viewWish615W(e), assetsWish615W(e)
+	resumed, missed, failed, blocks, opened := stats.Resumed, stats.ResumeMisses.Blocked, stats.ResumeFailed, stats.Blocks, stats.Started
+	check := func(stage string, wantResumed, wantBlocked uint64, wantStatus string) {
+		t.Helper()
+		starts := uint64(0)
+		for _, h := range e.aiActor.history {
+			if h.At >= at.Unix() && h.Kind == "脚本开始" {
+				starts++
+			}
+		}
+		row := l.find(residentTierShort, head.Key)
+		t.Logf("%s: resumed=%d blocked=%d failed=%d unchangedAssets=%t", stage,
+			stats.Resumed-resumed, stats.ResumeMisses.Blocked-missed, stats.ResumeFailed-failed,
+			viewWish615W(e) == before && assetsWish615W(e) == assets)
+		if r.workLedger != l || l.Resume != nil || len(l.ResumeNext)+len(l.Stack) != 0 ||
+			row == nil || row.ID != head.Entry || row.Status != wantStatus || starts != wantResumed ||
+			stats.Resumed != resumed+wantResumed || stats.ResumeMisses.Blocked != missed+wantBlocked ||
+			stats.ResumeFailed != failed+wantBlocked || stats.Blocks != blocks+wantBlocked || stats.Started != opened ||
+			viewWish615W(e) != before || assetsWish615W(e) != assets {
+			t.Fatalf("%s: changed the wrong work, count, resume, or assets", stage)
+		}
+	}
+	if acted := w.stepResidentSelectedSkill(e); acted != ready {
+		t.Fatalf("first selected dispatch acted=%t want %t", acted, ready)
+	}
+	if ready {
+		run := r.script
+		if run == nil || run.script != p || run.entryID != p.ID || !run.entryAt.Equal(at) || !at.Before(run.waitUntil) {
+			t.Fatal("selected dispatch did not execute the same program's first delay")
+		}
+		w.observeResidentWorkLedger(e)
+		check("first dispatch", 1, 0, residentWorkActive)
+		*now = now.Add(time.Second)
+		w.observeResidentWorkLedger(e)
+		check("next observation", 1, 0, residentWorkActive)
+		if r.script != run || l.block(head.Key) != nil {
+			t.Fatal("second observation replaced the run or introduced a block")
+		}
+		return
+	}
+	check("first dispatch", 0, 1, residentWorkWaiting)
+	*now = now.Add(time.Second)
+	if w.stepResidentSelectedSkill(e) {
+		t.Fatal("second selected dispatch acted while the bag requirement was still unmet")
+	}
+	check("second dispatch", 0, 1, residentWorkWaiting)
+	if b := l.block(head.Key); b == nil || b.Reason != residentBlockItem || b.Failures != 1 ||
+		!b.At.Equal(at) || !w.residentWorkBlocked(e, bid) || r.script != nil || r.sharedAssist != nil {
+		t.Fatal("missing bag space must create one genuine block with no script start")
+	}
+}
+
+func TestResidentWishReviewPreservesEarnGoal615W(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		target      int
+		untilOffset time.Duration
+		keep        bool
+		completions int
+	}{
+		{name: "funded_at_target", target: 12000, untilOffset: time.Hour, completions: 1},
+		{name: "expires_at_review", target: 14000},
+		{name: "unfunded_before_expiry", target: 14000, untilOffset: time.Hour, keep: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			checkedWishWorld615W(t, w, func() {
+				e, now := wishActionResident615W(t, w)
+				r := e.aiActor.resident
+				w.RecordAIHistory = true
+				_, e.char.MP = w.maxHPMP(e)
+				w.EnableResidentLedgerModel()
+				w.observeResidentWorkLedger(e)
+				l, stats := r.workLedger, &w.aiActors.workLedgerStats
+				if !w.residentLedgerPlannerEnabled() || l.wishWeight("quests") == 0 ||
+					residentLedgerQuestsDone(e) >= len(residentLedgerQuestEvents) || !l.Reviewed.Equal(*now) || e.char.Gold != 12000 {
+					t.Fatal("fixture requires legal wish-plan preview and the shared 12000 balance")
+				}
+				reviewAt := now.Add(residentLedgerReviewEvery)
+				const purpose = "615W 原攒钱目标"
+				want := residentEarnGoal{For: purpose, Target: tc.target, Minutes: 10, Until: reviewAt.Add(tc.untilOffset)}
+				goal := want
+				r.earnGoal = &goal
+				countCompletions := func() int {
+					n := 0
+					for _, h := range e.aiActor.history {
+						if h.Kind == "攒钱达成" {
+							n++
+						}
+					}
+					return n
+				}
+				before, assets := viewWish615W(e), assetsWish615W(e)
+				reviews, completions := stats.Reviews, countCompletions()
+				*now = reviewAt
+				w.observeResidentWorkLedger(e)
+				if !l.Reviewed.Equal(reviewAt) || stats.Reviews != reviews+1 || l.wishWeight("quests") == 0 ||
+					r.earnGoal != &goal || goal != want || countCompletions() != completions ||
+					viewWish615W(e) != before || assetsWish615W(e) != assets {
+					t.Fatal("periodic review must preserve the exact earning goal, history count and assets")
+				}
+				for pass := 1; pass <= 2; pass++ {
+					ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+					boost := slices.ContainsFunc(ranking[:], func(b residentBid) bool {
+						return slices.ContainsFunc(b.Factors, func(f residentScoreFactor) bool {
+							return f.Label == "为「"+purpose+"」攒钱，还差 2000 石币" && f.Delta == 1.2
+						})
+					})
+					if tc.keep && (r.earnGoal != &goal || goal != want) || !tc.keep && r.earnGoal != nil || boost != tc.keep ||
+						countCompletions() != completions+tc.completions || viewWish615W(e) != before || assetsWish615W(e) != assets {
+						t.Fatalf("normal ranking %d: goal=%+v earningBoost=%t completionDelta=%d", pass, r.earnGoal, boost, countCompletions()-completions)
+					}
+				}
+				if tc.completions == 1 && !historyHas(e, "攒钱达成", purpose+" · 已有 12000 石币") {
+					t.Fatal("the sole completion must record the original purpose and actual balance")
 				}
 			})
 		})
