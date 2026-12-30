@@ -1037,6 +1037,19 @@ func checkGenouTwoPetFareWithRestart2703(t *testing.T, floor int, held, supply, 
 						t.Fatalf("checkout %d failed to retain only the still-wounded original mount", before+1)
 					}
 				}
+				if before == 0 && restart != nil && restart.preLoss {
+					pair := r.genouPaid.restoredPair(e, main, original, *clock)
+					if pair.build != originalBuild || !pair.at.Equal(*clock) || pair.order != 1 {
+						t.Fatal("first real debit must capture the whole original pair")
+					}
+					// No explicit save here: the counter itself must persist money,
+					// the granted ticket and the paid basis in the first snapshot.
+					snapshot = genouGuardRestartSnapshot2703{key: e.aiActor.key, paidAt: pair.at, restored: originalBuild,
+						paidBuild: paidBuild, paidFighterHP: main.HP, paidBattle: paidBattleSlot, paidRide: paidRideSlot,
+						gold: cash - 7500, floor: floor, x: x, y: y}
+					completed = true
+					return
+				}
 			}
 			depart()
 			*clock = clock.Add(time.Second)
@@ -1272,6 +1285,17 @@ func checkGenouTwoPetFareWithRestart2703(t *testing.T, floor int, held, supply, 
 			depart()
 			*clock = clock.Add(time.Second)
 			lost := lose(false)
+			if restart != nil {
+				loss := r.genouGuardLosses[floor]
+				entry := r.genouPaid.injuredMount(e, mount, *clock)
+				if entry.pet == nil || entry.build != mounted || !entry.at.Before(loss.At) || e.char.Gold != cash-15000 || count() != 1 {
+					t.Fatal("only the actual pre-loss paid injured individual may survive this restart")
+				}
+				snapshot = genouGuardRestartSnapshot2703{key: e.aiActor.key, loss: loss, paidAt: entry.at,
+					hold: r.nativeRouteFees[genouDeathHoldKey], restored: mounted, gold: cash - 15000, floor: floor, x: x, y: y}
+				completed = true
+				return
+			}
 			if lost != onFoot || e.pets.Ride != 2 || e.pets.Pets[2] != mount || mount.HP != w.petMaxHP(mount) ||
 				w.residentTrainingLoadout(e) != mounted || w.genouImprovedSkillRetry(e, floor, 0) {
 				t.Fatal("the real loss must be on foot; the only later change is healing and remounting the original individual")
@@ -1335,6 +1359,17 @@ func checkGenouTwoPetFareWithRestart2703(t *testing.T, floor int, held, supply, 
 			depart()
 			*clock = clock.Add(time.Second) // the guard defeat must follow both actual payments
 			weak := lose(true)
+			if restart != nil {
+				loss := r.genouGuardLosses[floor]
+				entry := r.genouPaid.injuredPet(e, main, *clock)
+				if entry.pet == nil || entry.build != fullMain || !entry.at.Before(loss.At) || e.char.Gold != cash-15000 || count() != 1 {
+					t.Fatal("only the actual pre-loss paid injured individual may survive this restart")
+				}
+				snapshot = genouGuardRestartSnapshot2703{key: e.aiActor.key, loss: loss, paidAt: entry.at,
+					hold: r.nativeRouteFees[genouDeathHoldKey], restored: fullMain, gold: cash - 15000, floor: floor, x: x, y: y}
+				completed = true
+				return
+			}
 			if weak != paid || w.residentTrainingLoadout(e) != fullMain || main.HP != w.petMaxHP(main) ||
 				!fullMain.saferForPaidRetry(weak) || w.genouImprovedSkillRetry(e, floor, 0) {
 				t.Fatal("the old rule must see an apparent upgrade after only healing the original main")

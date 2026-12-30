@@ -51,22 +51,25 @@ func (l genouGuardLoss) recent(life int64, rebirth int, now time.Time) bool {
 }
 
 // A real checkout may precede any guard contact or a win on an earlier floor.
-// The session-local basis remains separate from actual guard outcomes.
+// The checkout basis remains separate from actual guard outcomes.
 // A lineup wound alone is not a checkout: it never sets the paid time or build.
 type genouPaidBuild struct {
-	life      int64
-	rebirth   int
-	at        time.Time
-	build     residentTrainingLoadout
-	injured   [PetSlots]genouPaidPet
-	unmounted [PetSlots]genouPaidPet
-	restored  [PetSlots][PetSlots]genouPaidPair
-	wounds    [PetSlots][PetSlots]genouMountWound
+	serial, order uint64                                // latest real checkout, and the source of the overall build
+	fences        [len(genouRetryFloors)]genouPaidFence // guard order at equal clock times
+	life          int64
+	rebirth       int
+	at            time.Time
+	build         residentTrainingLoadout
+	injured       [PetSlots]genouPaidPet
+	unmounted     [PetSlots]genouPaidPet
+	restored      [PetSlots][PetSlots]genouPaidPair
+	wounds        [PetSlots][PetSlots]genouMountWound
 }
 
 // This is the exact carried individual, not its slot, name or species.
 // Record its own checkout-time build, never the best stats from several pets.
 type genouPaidPet struct {
+	order uint64
 	pet   *Pet
 	at    time.Time
 	build residentTrainingLoadout
@@ -75,6 +78,7 @@ type genouPaidPet struct {
 // A pair is one complete comparison from one checkout, not two role records
 // that can be joined across purchases. The slots are only storage indices.
 type genouPaidPair struct {
+	order          uint64
 	fighter, mount *Pet
 	at             time.Time
 	build          residentTrainingLoadout
@@ -396,6 +400,9 @@ func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
 	switch result {
 	case "win":
 		delete(r.genouGuardLosses, floor)
+		if paid := r.genouPaid; paid.sameLife(e) {
+			paid.fences[slices.Index(genouRetryFloors[:], floor)] = genouPaidFence{}
+		}
 	case "lose":
 		if ft.initialTrainingLoadout == nil {
 			return
@@ -429,6 +436,9 @@ func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
 			loss.Build = paid.build
 		}
 		r.genouGuardLosses[floor] = loss
+		if paid := r.genouPaid; paid.sameLife(e) && paid.serial != 0 {
+			paid.fences[slices.Index(genouRetryFloors[:], floor)] = genouPaidFence{At: now, Order: paid.serial}
+		}
 		if r.nativeRouteFees == nil {
 			r.nativeRouteFees = make(map[string]time.Time)
 		}
@@ -501,10 +511,10 @@ func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
 		// The new checkout basis applies after a defeat, not between two
 		// purchases for the same trip. Also check it when neither opening
 		// is strictly stronger across all relevant stats.
-		improvesPaid := !paid.recent(e, now) || loss.At.Before(paid.at) || fare.build.saferForPaidRetry(paid.build)
-		improvesInjured := injured.pet == nil || loss.At.Before(injured.at) || fare.build.saferForPaidRetry(injured.build)
-		improvesRemount := remount.pet == nil || loss.At.Before(remount.at) || fare.build.saferForPaidRetry(remount.build)
-		improvesRestored := restored.mount == nil || loss.At.Before(restored.at) || fare.build.saferForPaidRetry(restored.build)
+		improvesPaid := !paid.recent(e, now) || !paid.beforeLoss(i, paid.order, paid.at, loss.At) || fare.build.saferForPaidRetry(paid.build)
+		improvesInjured := injured.pet == nil || !paid.beforeLoss(i, injured.order, injured.at, loss.At) || fare.build.saferForPaidRetry(injured.build)
+		improvesRemount := remount.pet == nil || !paid.beforeLoss(i, remount.order, remount.at, loss.At) || fare.build.saferForPaidRetry(remount.build)
+		improvesRestored := restored.mount == nil || !paid.beforeLoss(i, restored.order, restored.at, loss.At) || fare.build.saferForPaidRetry(restored.build)
 		if fare.hasBuild && improvesPaid && improvesInjured && improvesRemount && improvesRestored && fare.build.saferForPaidRetry(loss.Build) {
 			fare.improvedFloors |= 1 << i
 			continue
@@ -531,17 +541,32 @@ func (w *World) noteGenouPaidFare(e *entity, fare genouFareBasis) {
 		injured: w.genouCheckoutInjuredPets(e, paid, now), unmounted: w.genouCheckoutInjuredMounts(e, paid, now),
 		restored: w.genouCheckoutRestoredPairs(e, paid, now)}
 	if paid.sameLife(e) {
+		next.serial, next.fences = paid.serial, paid.fences
 		for i := range paid.wounds {
 			for j, wound := range paid.wounds[i] {
 				next.wounds[i][j] = wound.remaining(now)
 			}
 		}
 	}
+	next.serial++
+	for i := range next.injured {
+		if entry := &next.injured[i]; entry.pet != nil && entry.order == 0 {
+			entry.order = next.serial
+		}
+		if entry := &next.unmounted[i]; entry.pet != nil && entry.order == 0 {
+			entry.order = next.serial
+		}
+		for j := range next.restored[i] {
+			if entry := &next.restored[i][j]; entry.mount != nil && entry.order == 0 {
+				entry.order = next.serial
+			}
+		}
+	}
 	if paid.recent(e, now) {
-		next.at, next.build = paid.at, paid.build
+		next.order, next.at, next.build = paid.order, paid.at, paid.build
 	}
 	if fare.hasBuild && (next.at.IsZero() || fare.build == next.build || fare.build.saferForPaidRetry(next.build)) {
-		next.at, next.build = now, fare.build
+		next.order, next.at, next.build = next.serial, now, fare.build
 	}
 	if !next.at.IsZero() || next.injured != ([PetSlots]genouPaidPet{}) || next.unmounted != ([PetSlots]genouPaidPet{}) ||
 		next.restored != ([PetSlots][PetSlots]genouPaidPair{}) {
