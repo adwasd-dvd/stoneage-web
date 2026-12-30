@@ -127,6 +127,7 @@ func TestResidentWishReselection615W(t *testing.T) {
 			r.workLedger = l
 			for _, gold := range []int{10000, 19999} {
 				e.char.Gold = gold
+				lowFirst(l)
 				l.Wishes[0].Low = 2
 				*clock = clock.Add(residentLedgerWishCooldown)
 				w.reviewResidentWorkLedger(e, l, *clock, "")
@@ -135,6 +136,7 @@ func TestResidentWishReselection615W(t *testing.T) {
 				}
 			}
 			e.char.Gold = 20000
+			lowFirst(l)
 			l.Wishes[0].Low = 2
 			*clock = clock.Add(residentLedgerWishCooldown)
 			w.reviewResidentWorkLedger(e, l, *clock, "")
