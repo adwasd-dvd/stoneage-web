@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"testing"
@@ -179,6 +180,9 @@ func runShinzoWaitWindow615(t *testing.T, path string, level int, peerCaves, ord
 		if !bossEntry && level == MaxLevel-1 {
 			initial := readShinzoWait615Trace(w, e)
 			trace = &shinzoWait615Trace{start: start, actor: p, initial: initial, previous: initial, ordinary: ordinary}
+			if ordinary && peerCaves && !omitGearReturnKey && long == nil {
+				trace.short = &shinzo615ShortEvidence{}
+			}
 			defer func() { trace.finish(t, now) }()
 		}
 		var gearReturn *residentGearShopRecheck
@@ -246,7 +250,11 @@ func runShinzoWaitWindow615(t *testing.T, path string, level int, peerCaves, ord
 			trace.observe(t, w, e, now, "field_recovery", false, false)
 			trainBefore := readShinzoTraining615(w, e)
 			long.phase(t, w, e, start, now, "assist_task", w.tickPlayerAssistTasks)
-			trainingAdvance = trainBefore.advancedTo(readShinzoTraining615(w, e))
+			trainAfter := readShinzoTraining615(w, e)
+			trainingAdvance = trainBefore.advancedTo(trainAfter)
+			if trace != nil && trace.short != nil {
+				trace.short.assistBefore, trace.short.assistAfter = trainBefore, trainAfter
+			}
 			trace.observe(t, w, e, now, "assist_task", false, trainingAdvance)
 			long.phase(t, w, e, start, now, "stay_encounter", w.tickHumanStayEncounters)
 			trace.observe(t, w, e, now, "stay_encounter", false, false)
@@ -420,6 +428,19 @@ func runShinzoWaitWindow615(t *testing.T, path string, level int, peerCaves, ord
 				continue
 			}
 			t.Errorf("no credited XP or bound training preparation within the fixed window (first wait=%t, final level=%d exp=%d gold_delta=%d)", waits, after.level, after.exp, after.gold-before.gold)
+			if trace != nil && trace.short != nil {
+				short := trace.short
+				full := w.aiActors.nextTick.After(until) && !now.After(until) && short.lastAt.Equal(now) && short.samples%4 == 0
+				switch {
+				case !full || trace.gap || short.gap || short.bindSeq == 0 || short.pairs == 0 || trace.preparation > 8 || trace.gold > 3:
+					t.Error("r5 short: insufficient evidence for continuous same-binding movement classification")
+				case short.moved:
+					t.Errorf("r5 short: observed same-binding displacement without credited progress: %s", short.firstMove)
+				default:
+					t.Error("r5 short: no displacement at the continuously sampled same-binding boundaries")
+				}
+				short.report(t, trace, full)
+			}
 			return
 		}
 	})
@@ -671,6 +692,102 @@ type shinzoWait615Trace struct {
 	questEvent, questChanges                 int
 	questSampleAt                            time.Time
 	questFirst, questLatest                  shinzo615QuestProgress
+	short                                    *shinzo615ShortEvidence
+}
+
+// Only the keyed ordinary short arm retains these fixed-size diagnostics.
+// No extra observations, executor calls, or raw positions are logged here.
+type shinzo615ShortEvidence struct {
+	assistBefore, assistAfter  shinzoTraining615Frame
+	prep                       [2]string
+	gold, firstDiff, firstMove string
+	ids                        [3]int
+	bindSeq, samples, pairs    int
+	bindAt, lastAt             time.Time
+	gap, moved                 bool
+}
+
+func (s *shinzo615ShortEvidence) observe(seq int, now time.Time, stage string, a, b *shinzoWait615TraceFrame, aIDs, bIDs [3]int, step bool) {
+	phases := [...]string{"resident", "field_recovery", "assist_task", "stay_encounter"}
+	phase := s.samples % len(phases)
+	if seq != s.samples+1 || stage != phases[phase] || s.samples > 0 &&
+		(phase == 0 && !now.After(s.lastAt) || phase != 0 && !now.Equal(s.lastAt)) {
+		s.gap = true
+	}
+	s.samples++
+	s.lastAt = now
+	aBound := a.status.Bound && a.training != nil
+	bBound := b.status.Bound && b.training != nil
+	if s.bindSeq == 0 {
+		if aBound {
+			s.gap = true // bound before an observed start
+		}
+		if bBound {
+			s.ids, s.bindSeq, s.bindAt = bIDs, seq, now
+		}
+		return // do not attribute movement across the attachment boundary
+	}
+	if !aBound || !bBound || aIDs != s.ids || bIDs != s.ids {
+		s.gap = true // never join samples across a detachment or replacement
+		return
+	}
+	s.pairs++
+	motion := a.pos != b.pos
+	if !motion && !a.moved.Equal(b.moved) {
+		s.gap = true // the endpoints cannot account for this movement hint
+	}
+	reason := "outside_assist_phase"
+	if stage == "assist_task" {
+		before, after := s.assistBefore, s.assistAfter
+		switch {
+		case before.task == nil || after.task == nil || before.id == "" || before.hash == "":
+			reason = "strict_witness_unavailable"
+		case before.task != a.task || before.training != a.training || before.hold != a.hold || before.pos != a.pos ||
+			after.task != b.task || after.training != b.training || after.hold != b.hold || after.pos != b.pos:
+			s.gap = true
+			reason = "assist_frame_mismatch"
+		case before.goal != after.goal || before.route != after.route || before.id != after.id || before.hash != after.hash ||
+			before.floor != after.floor || before.anchor != after.anchor || before.segment != after.segment || before.end != after.end:
+			reason = "route_or_segment_changed"
+		case before.step < 0 || after.step != before.step+1:
+			reason = "cursor_not_plus_one"
+		case !(before.walkStep && after.pos[0] == before.pos[0] && before.walk.reached(after.pos[1], after.pos[2]) || before.warpStep && after.pos == before.landing):
+			reason = "expected_step_target_not_met"
+		default:
+			reason = "step_target_met"
+		}
+	}
+	statusChanged, prepChanged := a.status != b.status, a.prep != b.prep
+	routeChanged := a.goal != b.goal || a.nativeRoute != b.nativeRoute || a.dungeon != b.dungeon
+	fightChanged := a.fight != b.fight
+	if s.firstDiff == "" && (motion || statusChanged || prepChanged || routeChanged || fightChanged) {
+		s.firstDiff = fmt.Sprintf("seq=%d stage=%s elapsed_from_bind=%s bound=%v moved=%t floor_changed=%t cursor=%d->%d state_changed=%t prep_changed=%t route_changed=%t fight_changed=%t assist_predicate=%t witness=%s",
+			seq, stage, now.Sub(s.bindAt), s.ids, motion, a.pos[0] != b.pos[0], a.status.Cursor, b.status.Cursor, statusChanged, prepChanged, routeChanged, fightChanged, step, reason)
+	}
+	if motion && !s.moved {
+		s.moved = true
+		s.firstMove = fmt.Sprintf("seq=%d stage=%s witness=%s assist_predicate=%t", seq, stage, reason, step)
+	}
+}
+
+func (s *shinzo615ShortEvidence) report(t *testing.T, trace *shinzoWait615Trace, full bool) {
+	for _, line := range s.prep {
+		if line != "" {
+			t.Log(line)
+		}
+	}
+	if s.gold != "" {
+		t.Log(s.gold)
+	}
+	if s.firstDiff != "" {
+		t.Log("r5 short first_diff", s.firstDiff)
+	}
+	sinceBindStart := time.Duration(0)
+	if s.bindSeq != 0 {
+		sinceBindStart = s.bindAt.Sub(trace.start)
+	}
+	t.Logf("r5 short coverage bind_seq=%d +%s through=+%s bound=%v phase_samples=%d same_bound_pairs=%d window_covered=%t chain_gap=%t moved=%t prep_seen=%d prep_unreported=%d balance_seen=%d balance_unreported=%d",
+		s.bindSeq, sinceBindStart, s.lastAt.Sub(trace.start), s.ids, s.samples, s.pairs, full, trace.gap || s.gap, s.moved, trace.preparation, max(0, trace.preparation-8), trace.gold, max(0, trace.gold-3))
 }
 
 func shinzo615PracticeFamily(id string) string {
@@ -811,6 +928,9 @@ func (trace *shinzoWait615Trace) observe(t *testing.T, w *World, e *entity, now 
 	a, b := trace.previous, readShinzoWait615Trace(w, e)
 	trace.previous = b
 	aIDs, bIDs := trace.ordinals(a), trace.ordinals(b)
+	if trace.short != nil {
+		trace.short.observe(trace.seq, now, stage, &a, &b, aIDs, bIDs, boundStep)
+	}
 	trace.observeOrdinary(t, now, stage, a, b, aIDs, bIDs, e.aiActor.resident.intent)
 	if trace.questID != "" {
 		q := trace.readQuestProgress(e, now, trace.questID, trace.questEvent)
@@ -891,6 +1011,10 @@ func (trace *shinzoWait615Trace) observe(t *testing.T, w *World, e *entity, now 
 	if (a.prep != b.prep && (b.task != nil || a.prep.VillageGoal != b.prep.VillageGoal)) ||
 		a.dungeon != b.dungeon || a.nativeRoute != b.nativeRoute || landing || boundStep {
 		observed(&trace.preparation, "prep_state_changed", 6)
+		if short := trace.short; short != nil && (trace.preparation == 7 || trace.preparation == 8) {
+			short.prep[trace.preparation-7] = fmt.Sprintf("r5 short prep#%d seq=%d +%s stage=%s bound=%v->%v moved=%t cursor=%d->%d prep=%+v->%+v",
+				trace.preparation, trace.seq, now.Sub(trace.start), stage, aIDs, bIDs, a.pos != b.pos, a.status.Cursor, b.status.Cursor, a.prep, b.prep)
+		}
 	}
 	if a.scriptCooldown != b.scriptCooldown {
 		// A cooldown is a clue that a script start/close path changed it,
@@ -942,6 +1066,12 @@ func (trace *shinzoWait615Trace) observe(t *testing.T, w *World, e *entity, now 
 	if a.gold != b.gold {
 		trace.gold++
 		ordinal, category = trace.gold, "gold_boundary"
+		if short := trace.short; short != nil && ordinal == 3 {
+			sameBound := a.status.Bound && b.status.Bound && a.training != nil && aIDs == bIDs
+			short.gold = fmt.Sprintf("r5 short balance#3 seq=%d +%s stage=%s bound=%v->%v moved=%t net_balance=%d->%d fare_counts=%v->%v bag_units_added=%d bag_units_removed=%d equipment_slots_changed=%d same_bound_training=%t save_net_rows=%d new_pending_label=%t; not a transaction receipt",
+				trace.seq, now.Sub(trace.start), stage, aIDs, bIDs, a.pos != b.pos, a.gold, b.gold, a.fares, b.fares, added, removed, equipped,
+				sameBound, savedGoldRows, b.pendingGoldNote != "" && b.pendingGoldNote != a.pendingGoldNote)
+		}
 	} else {
 		trace.nonGold++
 		ordinal = trace.nonGold
