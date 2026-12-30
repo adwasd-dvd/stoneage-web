@@ -13,7 +13,7 @@ import (
 // trigger, deadline, budget, or next-question time is seeded or cleared by
 // the natural arms. The bare-block negative control adds only the generic bit.
 func TestResidentLedgerFlightObserver714(t *testing.T) {
-	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "blocked_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training", "shop_sale_keeps_its_turn", "shop_sale_without_shortfall", "local_shortfall_keeps_choices", "local_low_hp_keeps_choices", "local_party_keeps_choices", "local_other_work_keeps_choices", "mixed_life_reply_after_move"} {
+	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "blocked_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training", "shop_sale_keeps_its_turn", "shop_sale_without_shortfall", "local_shortfall_keeps_choices", "local_low_hp_keeps_choices", "local_party_keeps_choices", "local_other_work_keeps_choices", "mixed_life_reply_after_move", "local_shortfall_keep_then_funded", "local_shortfall_keep_then_expired", "local_shortfall_reply_crosses_cutoff"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			completed := false
@@ -28,9 +28,12 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				answer := option
 				lateMove := mode == "mixed_life_reply_after_move"
 				sale := mode == "shop_sale_keeps_its_turn" || mode == "shop_sale_without_shortfall"
-				localNoQuote := mode == "local_shortfall_keeps_choices" || mode == "local_low_hp_keeps_choices" ||
+				cashRecovered, cashExpired := mode == "local_shortfall_keep_then_funded", mode == "local_shortfall_keep_then_expired"
+				cashLate := mode == "local_shortfall_reply_crosses_cutoff"
+				cashControl := cashRecovered || cashExpired || cashLate
+				localNoQuote := cashControl || mode == "local_shortfall_keeps_choices" || mode == "local_low_hp_keeps_choices" ||
 					mode == "local_party_keeps_choices" || mode == "local_other_work_keeps_choices"
-				if mixedHome || lateMove || localNoQuote {
+				if mixedHome || lateMove || localNoQuote && !cashControl {
 					answer = "keep" // independent event is not a direction to buy
 				}
 				input := make(chan actorObservation, 1)
@@ -140,9 +143,15 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					if mixed {
 						openPlanner()
 					}
+					if cashControl {
+						e.char.Gold = 0 // The real observer sees lost buying power with the mature gap.
+					}
 					w.observeResidentWorkLedger(e)
 				}
 				want := ledgerPlanBlocked
+				if cashControl {
+					want |= ledgerPlanChanged
+				}
 				if mixed {
 					want |= ledgerPlanLife
 				} else if unowned {
@@ -174,11 +183,12 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					completed = true
 					return
 				}
+				var cashCutoff time.Time
 				if mixed || unowned || localNoQuote {
 					// Exercise the decision gate, not the route scheduler, for these controls.
 					r.intent = residentIntent{Goal: "explore", Until: now.Add(3 * time.Minute)}
 					switch mode {
-					case "local_shortfall_keeps_choices":
+					case "local_shortfall_keeps_choices", "local_shortfall_keep_then_funded", "local_shortfall_keep_then_expired":
 						e.char.Gold = 0
 					case "local_low_hp_keeps_choices":
 						e.char.HP = 1
@@ -190,6 +200,15 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 						r.activity = activityQuest
 					}
 					gold, originalUntil := e.char.Gold, p.until
+					if cashControl {
+						state := w.residentDecisionState(e)
+						ranked := w.residentLedgerPlanRanking(e, state)
+						if !slices.ContainsFunc(ranked[:], func(b residentBid) bool {
+							return b.Goal == "forage" && w.residentLedgerPlanBidAllowed(e, b, ranked[0], state)
+						}) {
+							t.Fatal("fixture: no real village forage action at zero gold")
+						}
+					}
 					if localNoQuote {
 						if w.ledgerFirstFlightGap(e, l, *now) != block ||
 							w.ledgerFirstFlightUncommitted(e, block) && w.ledgerFirstFlightQuotable(e, block) {
@@ -222,6 +241,11 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 							t.Fatal("control lacks a genuinely payable same-floor quote before attribution")
 						}
 					}
+					if cashControl && !slices.ContainsFunc(obs.ScoredOptions[:], func(b residentBid) bool {
+						return b.Goal == "forage" && slices.Contains(obs.Options, residentLedgerBid(b).option())
+					}) {
+						t.Fatal("temporarily unavailable flight suppressed the real forage alternative")
+					}
 					offer, permitted := q.supply[option]
 					if permitted != mixedHome || slices.Contains(obs.Options, option) != mixedHome ||
 						mixedHome && (offer.run != f.run || offer.pc != 2 || offer.fact.Gold != f.price || q.flightRecheck != nil || q.afterMove == nil || q.afterMove.gaps[key] != gap) {
@@ -238,6 +262,11 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					}
 					if localNoQuote && (q.afterMove != nil || q.flightCheck != nil || !q.waitUntil.IsZero()) {
 						t.Fatal("local unavailable quote held the rule turn or created a targeted retry")
+					}
+					if localNoQuote && !slices.ContainsFunc(obs.LedgerPlanFacts.Supply, func(s residentSupplyOption) bool {
+						return s.Work == key && s.Option == "" && s.Failure != "" && s.Failure != "unattributed_checkpoint"
+					}) {
+						t.Fatal("unavailable but owned step was misreported as unattributed")
 					}
 					if lateMove && !w.warpForAny(e, fishingVillage, 65, 58, false) {
 						t.Fatal("fixture could not move between the callback and application")
@@ -276,8 +305,41 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 							t.Fatal("keeping the fresh local offer changed the original order")
 						}
 					}
-					completed = true
-					return
+					if !cashControl {
+						completed = true
+						return
+					}
+					hold := p.localFirstFlight
+					cashCutoff = minLedgerFlightTime(originalUntil, block.RetryAfter, f.run.expires, r.lastScriptUntil)
+					if hold == nil || hold.gap != gap || hold.checkpoint != block.checkpoint || hold.pc != 2 || hold.entry != f.entryID ||
+						hold.until != cashCutoff || p.events != 0 || len(p.triggers) != 0 || !next.Add(time.Second).Before(cashCutoff) {
+						t.Fatal("keep lost the live gap, extended its clock, or left a question queued")
+					}
+					for _, at := range []time.Time{next, next.Add(time.Second)} {
+						*now = at
+						if checked, used := w.stepOwnedLedgerFirstFlight(e, l); checked || used {
+							t.Fatal("still short: owned flight took a rule turn")
+						}
+						w.stepResidentLedgerPlanner(e)
+						if p.localFirstFlight != hold || p.pending != nil || p.next != next || p.events != 0 ||
+							stats.Calls != calls+1 || stats.FlightsPaid != 0 || e.char.Gold != gold || f.run.pc != 2 {
+							t.Fatal("still short: same gap spent another question, money or cadence")
+						}
+					}
+					// Supply the balance as a fixture change, not an earnings claim.
+					// No new observer attribution is allowed for the old episode.
+					e.char.Gold = f.gold
+					if cashExpired {
+						*now = cashCutoff
+						w.stepOwnedLedgerFirstFlight(e, l)
+						w.stepResidentLedgerPlanner(e)
+						if p.localFirstFlight != nil || p.pending != nil || p.events != 0 || len(p.triggers) != 0 ||
+							stats.Calls != calls+1 || stats.Dispatched != 0 || stats.FlightsPaid != 0 || e.char.Gold != f.gold || f.run.pc != 2 {
+							t.Fatal("money at the exact original cutoff resurrected the old step")
+						}
+						completed = true
+						return
+					}
 				}
 				if expired {
 					*now = f.run.expires // natural cutoff: do not edit the original run
@@ -367,7 +429,25 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					return
 				}
 				var first *residentLedgerPlanRequest
-				if away {
+				wantCalls := calls + 1
+				if cashRecovered || cashLate {
+					wantCalls++
+					if cashRecovered {
+						w.observeResidentWorkLedger(e)
+						if p.events != ledgerPlanChanged || len(p.triggers) != 0 {
+							t.Fatal("fixture: cash change re-attributed the old block instead of raising an ordinary event")
+						}
+					} else {
+						*now = cashCutoff.Add(-time.Nanosecond)
+						r.intent = residentIntent{Goal: "explore", Until: now.Add(3 * time.Minute)}
+					}
+					w.stepResidentLedgerPlanner(e)
+					first = p.pending
+					if first == nil || p.localFirstFlight != nil || first.localFirstKey != key || !first.localFirstUntil.Equal(cashCutoff) {
+						t.Fatal("funds did not wake the original first question with its original cutoff")
+					}
+					t.Log(ledger714Question(first, finish(first), option, f))
+				} else if away {
 					if w.residentGearOffer(e, e.floor, false).shop != nil || w.residentJunkOffer(e, e.floor, false).shop != nil {
 						t.Fatal("fixture: the no-sale return control actually has a local sale")
 					}
@@ -405,12 +485,22 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 						t.Log(ledger714Question(first, finish(first), option, f))
 					}
 				}
-				if first == nil || first.floor != fishingVillage || first.reply != option || first.flightRecheck != nil || stats.Calls != calls+1 {
+				if first == nil || first.floor != fishingVillage || first.reply != option || first.flightRecheck != nil || stats.Calls != wantCalls {
 					t.Fatal("no single first effective same-floor question at the native planner boundary")
 				}
 				quote := first.supply[option]
 				if first.flightCheck == nil || quote.run != f.run || quote.pc != 2 || quote.fact.Gold != f.price {
 					t.Fatal("first answer did not bind the original PC2 and current ordinary quote")
+				}
+				if cashLate {
+					*now = cashCutoff
+					w.stepResidentLedgerPlanner(e)
+					if p.pending != nil || stats.StaleAfterCallback.SupplyNeed != 1 || stats.Dispatched != 0 ||
+						stats.FlightsPaid != 0 || stats.SuppliesBought != 0 || e.char.Gold != f.gold || f.run.pc != 2 {
+						t.Fatal("answer crossing the original deadline authorized checkout")
+					}
+					completed = true
+					return
 				}
 				var ticket *Item
 				advanced := false
@@ -434,7 +524,7 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				}
 				entry := l.find(residentTierShort, key)
 				if !advanced || actor.entity != e || actor.resident != r || r.workLedger != l || l.fromPreviousLife(e) || entry == nil || entry.ID != f.entryID ||
-					stats.Calls != calls+1 || stats.Dispatched != 1 || stats.FlightsPaid != 1 || stats.FlightsAdvanced != 1 || stats.SuppliesBought != 1 ||
+					stats.Calls != wantCalls || stats.Dispatched != 1 || stats.FlightsPaid != 1 || stats.FlightsAdvanced != 1 || stats.SuppliesBought != 1 ||
 					stats.SupplyGold != uint64(f.price) || f.gold-e.char.Gold != f.price || w.contractItemCount(e, f.home) != 0 || w.contractItemCount(e, f.missing) != 0 {
 					t.Fatal("first answer did not settle one real debit and consume that ticket at the same PC2→3")
 				}

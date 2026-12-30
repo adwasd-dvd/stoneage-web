@@ -20,6 +20,7 @@ func ledgerGapOf(b *residentWorkBlock) ledgerGapIdentity {
 
 type ledgerGapRetry struct {
 	afterMove, firstFlight bool
+	localFirstKey          string // A parked first offer keeps its original cutoff across retries.
 	level, trans           int
 	gaps                   map[string]ledgerGapIdentity
 	refresh                *forumPriceRefresh

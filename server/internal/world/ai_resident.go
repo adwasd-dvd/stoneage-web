@@ -998,7 +998,7 @@ func (w *World) stepAIResident(e *entity) {
 				if w.stepResidentLedgerPlanner(e) {
 					return
 				}
-			} else if l.planner.events != 0 || l.planner.flightRetry != nil {
+			} else if l.planner.events != 0 || l.planner.flightRetry != nil || l.planner.localFirstFlight != nil {
 				checked, used := w.stepOwnedLedgerFirstFlight(e, l)
 				if used {
 					return

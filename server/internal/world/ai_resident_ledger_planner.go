@@ -271,6 +271,7 @@ type residentLedgerPlanState struct {
 	gapRetry                   *ledgerGapRetry
 	flightRetry                *ledgerFlightRecheck
 	firstFlightRestored        *ledgerGapRetry
+	localFirstFlight           *ledgerLocalFlightWait
 	huntRefresh                *ledgerHuntQuote
 	refresh                    *forumPriceRefresh
 	revisit                    *residentLedgerSupplyQuote
@@ -330,6 +331,8 @@ type residentLedgerPlanRequest struct {
 	afterMove                   *ledgerGapRetry
 	flightCheck, flightRecheck  *ledgerFlightRecheck
 	flightDeferred              *ledgerGapRetry
+	localFirstKey               string
+	localFirstUntil             time.Time
 	blocked                     bool
 	training                    *residentTrainingQuote
 	deadline, waitUntil         time.Time
@@ -693,6 +696,7 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		}
 		return false
 	}
+	w.wakeLocalLedgerFirstFlight(e, l, now)
 	switch {
 	case p.events == 0 && p.flightRetry == nil:
 		w.traceLedgerFlight(e, "no_trigger", 0)
@@ -784,8 +788,9 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			events &^= ledgerPlanBlocked
 			skipOwners = true
 		} else if !w.ledgerFirstFlightUncommitted(e, b) || !w.ledgerFirstFlightQuotable(e, b) {
-			// Local but not payable: keep the decision and native alternatives,
-			// not a checkpoint purchase or a targeted follow-up.
+			// The request may consider native alternatives. Keep the live
+			// original gap outside that request, without a quote or answer.
+			w.parkLocalLedgerFirstFlight(e, l, b)
 			skipOwners = true
 		}
 	}
@@ -850,8 +855,12 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		// One chance per original blockage. Only a new trigger can arm
 		// another wait, even if somebody else used the predicted slot.
 		wait := ledgerGapRetry{gaps: p.triggers, refresh: p.refresh, until: p.until, deadline: now.Add(30 * time.Second)}
+		if hold := p.localFirstFlight; skipOwners && hold != nil && wait.gaps[hold.key] == hold.gap {
+			wait.gaps = nil // This sole gap already has its own no-quote wait.
+		}
 		if old := p.firstFlightRestored; old != nil {
 			wait.until = minLedgerFlightTime(wait.until, old.until)
+			wait.localFirstKey = old.localFirstKey
 		}
 		p.clearQueuedPlan()
 		w.restoreLedgerFlightTriggers(e, l, deferred, now)
@@ -877,11 +886,16 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	// cannot create a chain of new requests.
 	var afterMove *ledgerGapRetry
 	window := p.until
+	var localFirstKey string
+	var localFirstUntil time.Time
 	if old := p.firstFlightRestored; !skipOwners && old != nil {
 		window = minLedgerFlightTime(window, old.until)
+		localFirstKey, localFirstUntil = old.localFirstKey, window
+	} else if retry != nil {
+		localFirstKey, localFirstUntil = retry.localFirstKey, retry.until
 	}
 	if recheck == nil && !skipOwners && len(p.triggers) > 0 {
-		check := &ledgerGapRetry{afterMove: true, level: e.char.Level, trans: e.char.Trans, gaps: p.triggers, until: window, deadline: window}
+		check := &ledgerGapRetry{afterMove: true, localFirstKey: localFirstKey, level: e.char.Level, trans: e.char.Trans, gaps: p.triggers, until: window, deadline: window}
 		if check.valid(w, e, l, now) {
 			afterMove = check
 		}
@@ -904,14 +918,14 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		ranking = w.residentLedgerPlanRanking(e, state)
 	}
 	q := &residentLedgerPlanRequest{
-		hunt: w.ledgerHuntQuote(e), afterMove: afterMove, flightDeferred: deferred, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
+		hunt: w.ledgerHuntQuote(e), afterMove: afterMove, flightDeferred: deferred, localFirstKey: localFirstKey, localFirstUntil: localFirstUntil, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
 		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
 	}
 	input := w.actorObservation(e)
 	input.Name, input.Position, input.ActiveScript, input.NearbyScripts = "", [2]int{}, nil, nil
 	input.LedgerPlanFacts, q.supply = w.residentLedgerPlanFacts(e, l, ranking, state)
 	if recheck == nil {
-		w.scopeLedgerFlightOffers(e, l, input.LedgerPlanFacts, q.supply, owners, retry, refresh)
+		w.scopeLedgerFlightOffers(e, l, input.LedgerPlanFacts, q.supply, owners, retry, refresh, p.localFirstFlight)
 	}
 	q.options = append(q.options, slices.Sorted(maps.Keys(q.supply))...)
 	if recheck == nil {
@@ -1090,6 +1104,11 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		return w.applyLedgerTraining(e, l, q.training, ranking[0], state)
 	}
 	if offered, ok := q.supply[q.reply]; ok {
+		if q.localFirstKey != "" && offered.fact.Work == q.localFirstKey && !w.now().Before(q.localFirstUntil) {
+			stats.StaleAfterCallback.SupplyNeed++
+			stats.Stale++
+			return false
+		}
 		started := w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
 		if started {
 			if offered.forumFlight() {

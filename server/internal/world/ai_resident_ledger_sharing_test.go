@@ -1300,7 +1300,7 @@ func TestResidentSharedFlightWithoutDispatch(t *testing.T) {
 				}
 				model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + choice + `"}`}
 				m := &w.aiActors.workLedgerStats.Model
-				acted := dispatchLedgerChoice(t, w, e, l, model, "script:"+p.ID, choice, func(q *residentLedgerPlanRequest) {
+				acted := dispatchLedgerChoice(t, w, e, l, model, "script:"+program.ID, choice, func(q *residentLedgerPlanRequest) {
 					if q.supply[option].fact.PriorStep == "" || m.ForumFlights != want {
 						t.Fatalf("unexpected forum evidence or counters before recheck: %+v", m.ForumFlights)
 					}

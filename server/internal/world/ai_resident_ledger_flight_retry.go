@@ -46,12 +46,13 @@ func (w *World) ledgerFlightRecheck(e *entity, l *residentWorkLedger, q *residen
 	return check
 }
 
+const ledgerFirstFlightOrdinary = ledgerPlanLife | ledgerPlanCompleted | ledgerPlanChanged | ledgerPlanReview
+
 // Identify the interrupted, named feather use without quoting on its behalf
 // from another floor. A generic blocked bit does not name an order.
 func (w *World) ledgerFirstFlightGap(e *entity, l *residentWorkLedger, now time.Time) *residentWorkBlock {
 	p, r := &l.planner, e.aiActor.resident
-	const ordinary = ledgerPlanLife | ledgerPlanCompleted | ledgerPlanChanged | ledgerPlanReview
-	if p.events&ledgerPlanBlocked == 0 || p.events&^(ledgerPlanBlocked|ordinary) != 0 || len(p.triggers) != 1 || p.gapRetry != nil || p.flightRetry != nil ||
+	if p.events&ledgerPlanBlocked == 0 || p.events&^(ledgerPlanBlocked|ledgerFirstFlightOrdinary) != 0 || len(p.triggers) != 1 || p.gapRetry != nil || p.flightRetry != nil ||
 		l.fromPreviousLife(e) || !now.Before(p.until) || !w.ledgerQuestionReady(e, l) {
 		return nil
 	}
@@ -96,12 +97,66 @@ func (w *World) ledgerFirstFlightQuotable(e *entity, b *residentWorkBlock) bool 
 	return q.fact.Option != "" && q.fact.Method == remedyBuy && q.fact.Use == "ITEM_useWarp" && q.fact.Count == 1 && q.localFlight(e.floor)
 }
 
+// A local first question that could not sell the original remedy does not
+// consume its ownership. Store no answer, quote, seller or payment authority.
+type ledgerLocalFlightWait struct {
+	key                     string
+	gap                     ledgerGapIdentity
+	checkpoint              *residentItemCheckpoint
+	entry, pc, level, trans int
+	until, cooldown         time.Time
+}
+
+func (w *World) parkLocalLedgerFirstFlight(e *entity, l *residentWorkLedger, b *residentWorkBlock) {
+	p, r := &l.planner, e.aiActor.resident
+	run := b.checkpoint.run
+	until := minLedgerFlightTime(p.until, b.RetryAfter, run.expires, r.lastScriptUntil)
+	if old := p.firstFlightRestored; old != nil && old.gaps[b.Key] == ledgerGapOf(b) {
+		until = minLedgerFlightTime(until, old.until)
+	}
+	p.localFirstFlight = &ledgerLocalFlightWait{key: b.Key, gap: ledgerGapOf(b), checkpoint: b.checkpoint,
+		entry: l.find(residentTierShort, b.Key).ID, pc: run.pc, level: e.char.Level, trans: e.char.Trans,
+		until: until, cooldown: r.lastScriptUntil}
+}
+
+func (w *World) wakeLocalLedgerFirstFlight(e *entity, l *residentWorkLedger, now time.Time) {
+	p, r := &l.planner, e.aiActor.resident
+	hold := p.localFirstFlight
+	if hold == nil {
+		return
+	}
+	b, entry := l.block(hold.key), l.find(residentTierShort, hold.key)
+	run := hold.checkpoint.run
+	program := w.aiActors.scripts[run.entryID]
+	if !now.Before(hold.until) || l.fromPreviousLife(e) || hold.level != e.char.Level || hold.trans != e.char.Trans ||
+		!hold.cooldown.Equal(r.lastScriptUntil) || !r.canResumeScriptGap(hold.key, now) ||
+		b == nil || b.checkpoint != hold.checkpoint || !b.blocked(now) || ledgerGapOf(b) != hold.gap || w.residentWorkGapClosed(e, b) ||
+		entry == nil || entry.ID != hold.entry || (entry.Status != residentWorkWaiting && entry.Status != residentWorkPaused) ||
+		program == nil || run.script != program || program.Unavailable != "" || run.pc != hold.pc {
+		p.localFirstFlight = nil
+		return
+	}
+	// Ordinary changes (including new funds) can share a decision, but
+	// do not extend the original step. A competing gap or a targeted
+	// retry keeps its own turn. No missing quote moves cadence.
+	if p.pending != nil || p.flightRetry != nil || p.gapRetry != nil || len(p.triggers) != 0 ||
+		p.events&^ledgerFirstFlightOrdinary != 0 && now.Before(p.until) || w.aiActors.brain == nil || now.Before(p.next) || e.floor != hold.checkpoint.floor ||
+		!w.ledgerQuestionReady(e, l) || !w.ledgerFirstFlightUncommitted(e, b) || !w.ledgerFirstFlightQuotable(e, b) {
+		return
+	}
+	check := &ledgerGapRetry{afterMove: true, firstFlight: true, localFirstKey: hold.key, level: hold.level, trans: hold.trans,
+		gaps: map[string]ledgerGapIdentity{hold.key: hold.gap}, until: hold.until, deadline: hold.until}
+	p.localFirstFlight = nil
+	w.restoreLedgerFlightTriggers(e, l, check, now)
+}
+
 // This runs after the native controllers, ahead of optional training and
 // shopping walks. Only a due local question or a reachable public shop exit
 // can use this turn. The return itself carries no quote or authority to pay.
 func (w *World) stepOwnedLedgerFirstFlight(e *entity, l *residentWorkLedger) (checked, used bool) {
 	now, r := w.now(), e.aiActor.resident
 	w.pruneRestoredFirstFlight(e, l, now)
+	w.wakeLocalLedgerFirstFlight(e, l, now)
 	b := w.ledgerFirstFlightGap(e, l, now)
 	if b == nil || l.planner.events != ledgerPlanBlocked || !w.ledgerFirstFlightUncommitted(e, b) {
 		return false, false
@@ -137,14 +192,21 @@ func (w *World) stepOwnedLedgerFirstFlight(e *entity, l *residentWorkLedger) (ch
 
 // Keep independent life/review requests, but an interrupted purchase must
 // be attributable to the current request (including its validated retry).
-func (w *World) scopeLedgerFlightOffers(e *entity, l *residentWorkLedger, facts *residentLedgerPlanningFacts, quotes map[string]residentLedgerSupplyQuote, owners map[string]ledgerGapIdentity, retry *ledgerGapRetry, refresh *forumPriceRefresh) {
+func (w *World) scopeLedgerFlightOffers(e *entity, l *residentWorkLedger, facts *residentLedgerPlanningFacts, quotes map[string]residentLedgerSupplyQuote, owners map[string]ledgerGapIdentity, retry *ledgerGapRetry, refresh *forumPriceRefresh, hold *ledgerLocalFlightWait) {
 	for i, option := range facts.Supply {
 		q, ok := quotes[option.Option]
-		if !ok || q.run == nil || q.fact.Method != remedyBuy || q.fact.Use != "ITEM_useWarp" || q.fact.Count != 1 {
+		if !ok || q.run == nil {
 			continue
 		}
 		b := l.block(q.fact.Work)
-		if b != nil {
+		failure := "unattributed_checkpoint"
+		if hold != nil && b != nil && b.Key == hold.key && b.checkpoint == hold.checkpoint && ledgerGapOf(b) == hold.gap {
+			// A valid but temporarily unavailable owner is not an unowned
+			// event. No independent decision can dispatch this purchase.
+			failure = "checkpoint_temporarily_unavailable"
+		} else if q.fact.Method != remedyBuy || q.fact.Use != "ITEM_useWarp" || q.fact.Count != 1 {
+			continue
+		} else if b != nil {
 			gap := ledgerGapOf(b)
 			owned, hasOwner := owners[b.Key]
 			if hasOwner && owned == gap || refresh != nil && b.forumRefresh == refresh {
@@ -159,7 +221,7 @@ func (w *World) scopeLedgerFlightOffers(e *entity, l *residentWorkLedger, facts 
 		}
 		delete(quotes, option.Option)
 		facts.Supply[i] = residentSupplyOption{residentLedgerSupplyFact: residentLedgerSupplyFact{
-			Work: q.fact.Work, Item: q.fact.Item, Have: q.fact.Have, Need: q.fact.Need, Failure: "unattributed_checkpoint",
+			Work: q.fact.Work, Item: q.fact.Item, Have: q.fact.Have, Need: q.fact.Need, Failure: failure,
 		}}
 	}
 }
