@@ -40,7 +40,23 @@ func TestResidentShinzoWaitYieldsForOwnLevel615(t *testing.T) {
 	}
 }
 
+// Same seed, residents, native clocks and spend prerequisites as the ordinary
+// arm. Remove only the completed visit association after the actual exit.
+// This control tests the two old clocks, not whether the old arm can settle XP.
+func TestResidentShinzoGearReturnWithoutKey615(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" || os.Getenv("STONEAGE_TEST_DATA") == "" || os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") == "" {
+		t.Skip("requires the original, fishing expansion and script library fixtures")
+	}
+	runShinzoWaitTrial615(t, path, MaxLevel-1, true, true, false, true)
+}
+
 func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary, bossEntry bool) {
+	t.Helper()
+	runShinzoWaitTrial615(t, path, level, peerCaves, ordinary, bossEntry, false)
+}
+
+func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordinary, bossEntry, omitGearReturnKey bool) {
 	t.Helper()
 	w, _, g := trainingCampaignTestWorld(t)
 	completed := false
@@ -157,9 +173,44 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 			trace = &shinzoWait615Trace{start: start, actor: p, initial: initial, previous: initial, ordinary: ordinary}
 			defer func() { trace.finish(t, now) }()
 		}
+		var gearReturn *residentGearShopRecheck
+		gearReorders, firstDueChecked := 0, false
 		pulse := func() (waits bool, actorFrame shinzoWait615Frame, trainingAdvance bool) {
 			trace.beforeResident(t, w, e, now)
+			r := p.resident
+			due := gearReturn != nil && !p.suspended && !now.Before(p.nextStep) && !now.Before(w.aiActors.nextTick)
+			oldPaced, previousRank := p.pacedStep, r.intent.Ranking
 			w.tickAIActors()
+			if ordinary && gearReturn == nil && r.gearShopRecheck != nil && r.gearShopRecheck.landed {
+				gearReturn = r.gearShopRecheck
+				if omitGearReturnKey {
+					r.gearShopRecheck = nil // only intervention in the paired control
+				}
+			}
+			if due && p.pacedStep.After(oldPaced) && e.floor == fishingVillage && !firstDueChecked {
+				firstDueChecked = true
+				held, throttled := now.Before(gearReturn.intent.Until), now.Before(gearReturn.nextIntent)
+				if !held || !throttled || previousRank != gearReturn.intent.Ranking {
+					t.Error("fixture: the first actual return dispatch did not carry both old shop clocks and the same selection")
+				}
+				t.Logf("gear return +%s actual_dispatch=true remove_key=%t held=%t throttle=%t old_remaining=%s/%s",
+					now.Sub(start), omitGearReturnKey, held, throttled, gearReturn.intent.Until.Sub(now), gearReturn.nextIntent.Sub(now))
+				if omitGearReturnKey && (r.intent != gearReturn.intent || !r.nextIntent.Equal(gearReturn.nextIntent) ||
+					e.assistTask != nil || r.sharedAssist != nil || r.gearShopRecheck != nil) {
+					t.Error("no-key control reopened the shop ranking or dispatched work at the first held beat")
+				}
+			}
+			if gearReturn != nil && gearReturn.choiceAt.Equal(now) {
+				if gearReturn.reopened {
+					gearReorders++
+				}
+				held, throttled := now.Before(gearReturn.intent.Until), now.Before(gearReturn.nextIntent)
+				t.Logf("gear return +%s native_choice=true held=%t throttle=%t rank_replaced=%t reorders=%d",
+					now.Sub(start), held, throttled, previousRank != r.intent.Ranking, gearReorders)
+				if !held || !throttled || previousRank == r.intent.Ranking || r.gearShopRecheck != nil {
+					t.Error("same-visit choice must consume the exception and install a native ranking within the two old clocks")
+				}
+			}
 			// Attribute the wait to this dispatch, before another executor runs.
 			waits, actorFrame = p.goal == peerWait, readShinzoWait615(w, e)
 			trace.observe(t, w, e, now, "resident", waits, false)
@@ -175,6 +226,13 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 		}
 		before := readShinzoWait615(w, e)
 		peerBefore := readShinzoWait615(w, o)
+		if ordinary && !omitGearReturnKey {
+			defer func() {
+				if !firstDueChecked || gearReorders != 1 || gearReturn == nil || p.resident.gearShopRecheck == gearReturn {
+					t.Error("need exactly one observed native rerank from the same completed gear visit, separate from real progress")
+				}
+			}()
+		}
 		if now.Before(w.aiActors.nextTick) {
 			t.Error("fixture: initial clock missed the native scheduler slot")
 			return
@@ -291,6 +349,10 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 			if after.fares != before.fares {
 				t.Error("used or bought a Shinzo-route feather instead of a free progress witness")
 				return
+			}
+			if omitGearReturnKey && firstDueChecked {
+				completed = !t.Failed()
+				return // separate counterfactual assertion; no success claim for the original arm
 			}
 			if after.xpAt.After(before.xpAt) && !after.xpAt.Before(start) && after.battleXP > 0 && (after.exp > before.exp || after.level > before.level) {
 				t.Logf("character XP settlement: %+d, level %d to %d", after.battleXP, before.level, after.level)

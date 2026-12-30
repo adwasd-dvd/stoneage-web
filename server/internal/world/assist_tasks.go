@@ -1200,6 +1200,10 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		e.assistOffer = nil // a different task replaces the unanswered offer
 	}
 	e.assistTask = task
+	if isResident(e) {
+		// An accepted replacement never inherits the previous shop visit.
+		e.aiActor.resident.gearShopRecheck = nil
+	}
 	w.dropResidentDecisionQuestion(e)
 	task.sendStatus(e, "running", "读取角色的任务进度", true)
 	return task, task.result()

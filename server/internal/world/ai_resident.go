@@ -18,6 +18,7 @@ const (
 )
 
 type aiResident struct {
+	gearShopRecheck                                                 *residentGearShopRecheck // current visit only, never saved
 	petBuffer                                                       *residentPetBufferTrip
 	bagBuffer                                                       *residentBagTrip
 	bagRetry                                                        time.Time
@@ -390,6 +391,10 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
+	if r.gearShopRecheck != nil {
+		w.checkResidentGearShopRecheck(e, r)
+		defer w.checkResidentGearShopRecheck(e, r)
+	}
 	// An intervening controller also consumes the chance to resume on arrival.
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
 	r.intent.heroGate = false
@@ -416,6 +421,7 @@ func (w *World) stepAIResident(e *entity) {
 	// storage walk may displace its only opportunity to run.
 	bufferAllowed := !heroGate && reload == nil && rescue == nil && takeoff == nil && departure == nil && genou == nil && arrival == nil
 	if !bufferAllowed {
+		r.gearShopRecheck = nil
 		r.petBuffer, r.bagBuffer = nil, nil
 	}
 	r.shinkuArrival = nil
@@ -878,6 +884,7 @@ func (w *World) stepAIResident(e *entity) {
 		departure != nil && departure.valid(w.now(), r.nativeRouteFees[heroEntryFareKey])
 	deferGear := paidDeparture && e.floor == r.circuit.villageFloor && r.intent == (residentIntent{})
 	if w.aiActors.adaptiveTraining && w.startResidentSupply(e, false, deferGear) {
+		w.noteResidentGearShopSupplyStart(e)
 		return
 	}
 	if w.aiActors.residentRescue && (w.residentCreditStep(e) || w.stepResidentEmergencyForage(e)) {
@@ -1204,6 +1211,9 @@ func (w *World) stepResidentRuleAction(e *entity) {
 			})
 			return
 		}
+	}
+	if w.walkResidentGearShopReturn(e, goal) {
+		return
 	}
 	w.walkAIResident(e, goal)
 }

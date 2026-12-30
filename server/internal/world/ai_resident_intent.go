@@ -415,7 +415,11 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
-	if (!r.intent.Until.IsZero() && now.Before(r.intent.Until)) || now.Before(r.nextIntent) || r.returning {
+	// A proven shop return may skip just these two obsolete scene clocks
+	// for this call. Keep the original deadlines until native ranking runs.
+	held := now.Before(r.intent.Until) || now.Before(r.nextIntent)
+	recheck := w.takeResidentGearShopRecheck(e, held)
+	if r.returning || held && !recheck {
 		return false
 	}
 	if r.intent.genou != nil && w.continuePaidGenou(e) {
@@ -435,6 +439,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	}
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
+		w.noteResidentGearShopRanking(e)
 	}
 	return false
 }
