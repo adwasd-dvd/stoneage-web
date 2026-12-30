@@ -334,6 +334,7 @@ type residentLedgerPlanRequest struct {
 	intentUntil                 time.Time
 	options                     []string
 	mainQuestStep               int // live plan row offered to this request; never persisted
+	mainQuestBid                residentLedgerBidID
 	supply                      map[string]residentLedgerSupplyQuote
 	reply                       string
 	replied, timedOut           bool
@@ -481,6 +482,10 @@ func residentLedgerPlanSafe(best residentBid, state residentDecisionState) bool 
 // In particular it cannot set a training destination, suppress rest or
 // emergency earnings, spend behavior points, or authorize an exchange.
 func (w *World) residentLedgerPlanBidAllowed(e *entity, bid, best residentBid, state residentDecisionState) bool {
+	return w.residentLedgerPlanBidEligible(e, bid, best, state, true)
+}
+
+func (w *World) residentLedgerPlanBidEligible(e *entity, bid, best residentBid, state residentDecisionState, recordGap bool) bool {
 	if !residentLedgerPlanSafe(best, state) || bid.Rate <= 0 ||
 		w.residentWorkBlocked(e, bid) {
 		return false
@@ -500,7 +505,14 @@ func (w *World) residentLedgerPlanBidAllowed(e *entity, bid, best residentBid, s
 	case "help", "craft":
 		return true
 	case "quest":
-		return bid.Quest != "" && !w.residentActivityRouteGap(e, bid.Quest)
+		if bid.Quest == "" {
+			return false
+		}
+		purpose, blocked := w.residentActivityRouteBlock(e, bid.Quest)
+		if recordGap {
+			w.commitResidentGoldGap(e, purpose, blocked)
+		}
+		return blocked == nil
 	case "script":
 		program := w.aiActors.scripts[bid.Script]
 		if program == nil || program.ID == residentRebirthScript.ID || residentScriptIsTransport(program) ||
@@ -545,35 +557,45 @@ func (l *residentWorkLedger) residentLedgerPlanPreferredWish() string {
 	return id
 }
 
-// residentLedgerMainQuestStep links the planner to the live plan row and
-// the native completion event, not to a generic quest category.
-func residentLedgerMainQuestStep(e *entity, l *residentWorkLedger) (row, event int) {
-	for _, q := range residentLedgerQuestEvents {
-		if e.eventDone(q.event) {
+// Match the current legal native offers, not all tasks a wish could name.
+// A missing Five Brothers offer must not hide a legal cave on the same wish.
+// This is also called when rebuilding the plan: quoting must not book gaps.
+func (w *World) residentLedgerMainQuestBid(e *entity, ranking *[13]residentBid, state residentDecisionState) (int, string) {
+	for i, bid := range ranking {
+		if bid.Goal != "quest" || bid.Quest == "" {
 			continue
 		}
-		if step := l.currentPlanLine(residentTierMid, "step:quests:完成"+q.title); step != nil {
-			return step.ID, q.event
+		plan, ok := playerAssistPlan(playerQuestPrefix + bid.Quest)
+		if !ok || e.eventDone(plan.Event) {
+			continue
 		}
-		break
+		for _, q := range residentLedgerQuestEvents {
+			if q.event == plan.Event && w.residentLedgerPlanBidEligible(e, bid, ranking[0], state, false) {
+				return i, "完成" + q.title
+			}
+		}
 	}
-	return 0, 0
+	return -1, ""
+}
+
+func (w *World) residentLedgerMainQuestStep(e *entity, l *residentWorkLedger, ranking *[13]residentBid, state residentDecisionState) (bid, row int) {
+	if !l.residentLedgerPlanWishAllowed("quests") {
+		return -1, 0
+	}
+	if i, title := w.residentLedgerMainQuestBid(e, ranking, state); i >= 0 {
+		if step := l.currentPlanLine(residentTierMid, "step:quests:"+title); step != nil && step.ID > 0 {
+			return i, step.ID
+		}
+	}
+	return -1, 0
 }
 
 func (w *World) residentLedgerPlanWishBid(e *entity, l *residentWorkLedger, id string, ranking *[13]residentBid, state residentDecisionState) int {
-	if !l.residentLedgerPlanWishAllowed(id) {
-		return -1
-	}
 	if id == "quests" {
-		if _, event := residentLedgerMainQuestStep(e, l); event > 0 {
-			return slices.IndexFunc(ranking[:], func(bid residentBid) bool {
-				if bid.Goal != "quest" || !w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) {
-					return false
-				}
-				plan, ok := playerAssistPlan(playerQuestPrefix + bid.Quest)
-				return ok && plan.Event == event
-			})
-		}
+		i, _ := w.residentLedgerMainQuestStep(e, l, ranking, state)
+		return i
+	}
+	if !l.residentLedgerPlanWishAllowed(id) {
 		return -1
 	}
 	return slices.IndexFunc(ranking[:], func(bid residentBid) bool {
@@ -827,12 +849,19 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			}
 		}
 		for _, wish := range l.Wishes {
-			if l.residentLedgerPlanWishAllowed(wish.ID) &&
-				(!q.blocked && wish.ID != "quests" || w.residentLedgerPlanWishBid(e, l, wish.ID, ranking, state) >= 0) {
-				q.options = append(q.options, "wish/"+wish.ID)
-				if wish.ID == "quests" {
-					q.mainQuestStep, _ = residentLedgerMainQuestStep(e, l)
+			if wish.ID == "quests" {
+				if i, row := w.residentLedgerMainQuestStep(e, l, ranking, state); i >= 0 {
+					bid := residentLedgerBid(ranking[i])
+					if slices.Contains(q.options, bid.option()) {
+						q.options = append(q.options, "wish/quests")
+						q.mainQuestStep, q.mainQuestBid = row, bid
+					}
 				}
+				continue
+			}
+			if l.residentLedgerPlanWishAllowed(wish.ID) &&
+				(!q.blocked || w.residentLedgerPlanWishBid(e, l, wish.ID, ranking, state) >= 0) {
+				q.options = append(q.options, "wish/"+wish.ID)
 			}
 		}
 	}
@@ -968,11 +997,12 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		at := slices.IndexFunc(l.Wishes, func(w residentWish) bool { return w.ID == id && w.Weight > 0 })
 		mainQuestChanged := false
 		if id == "quests" {
-			row, _ := residentLedgerMainQuestStep(e, l)
-			mainQuestChanged = row == 0 || row != q.mainQuestStep
+			var row int
+			i, row = w.residentLedgerMainQuestStep(e, l, ranking, state)
+			mainQuestChanged = i < 0 || row != q.mainQuestStep || residentLedgerBid(ranking[i]) != q.mainQuestBid
 		}
 		if at < 0 || !l.residentLedgerPlanWishAllowed(id) || mainQuestChanged ||
-			(q.blocked || id == "quests") && w.residentLedgerPlanWishBid(e, l, id, ranking, state) < 0 {
+			id != "quests" && q.blocked && w.residentLedgerPlanWishBid(e, l, id, ranking, state) < 0 {
 			stats.StaleAfterCallback.Wish++
 			stats.Stale++
 			return false
@@ -989,9 +1019,11 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		w.rebuildResidentWorkPlan(e, l, w.now())
 		w.saveAIActor(e)
 		stats.Wishes++
-		i = w.residentLedgerPlanWishBid(e, l, id, ranking, state)
-		if i < 0 {
-			return false
+		if id != "quests" {
+			i = w.residentLedgerPlanWishBid(e, l, id, ranking, state)
+			if i < 0 {
+				return false
+			}
 		}
 	} else {
 		i = slices.IndexFunc(ranking[:], func(bid residentBid) bool {

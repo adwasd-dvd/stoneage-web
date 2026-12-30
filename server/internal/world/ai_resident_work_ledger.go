@@ -500,7 +500,14 @@ var residentWishTemplates = []residentWishTemplate{
 			done := residentLedgerQuestsDone(e)
 			return float64(done) / float64(len(residentLedgerQuestEvents)), fmt.Sprintf("主线 %d/%d", done, len(residentLedgerQuestEvents))
 		},
-		next: func(_ *World, e *entity) string {
+		next: func(w *World, e *entity) string {
+			if w.residentLedgerPlannerEnabled() && residentLedgerQuestsDone(e) < len(residentLedgerQuestEvents) {
+				state := w.residentDecisionState(e)
+				if _, title := w.residentLedgerMainQuestBid(e, w.residentLedgerPlanRanking(e, state), state); title != "" {
+					return title
+				}
+			}
+			// Without a legal bid this is still a progress reminder, not an offer.
 			for _, q := range residentLedgerQuestEvents {
 				if !e.eventDone(q.event) {
 					return "完成" + q.title
