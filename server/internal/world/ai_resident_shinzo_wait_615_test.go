@@ -3,7 +3,6 @@ package world
 import (
 	"math/rand/v2"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -44,6 +43,7 @@ func TestResidentShinzoWaitYieldsForOwnLevel615(t *testing.T) {
 func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary, bossEntry bool) {
 	t.Helper()
 	w, _, g := trainingCampaignTestWorld(t)
+	completed := false
 	w.Do(func() {
 		clock := w.now
 		start := clock()
@@ -246,6 +246,7 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 					return
 				}
 			}
+			completed = !t.Failed()
 			return
 		}
 
@@ -262,6 +263,7 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 			if wantPeer && (waits || e.party != nil || first.fares != before.fares || e.eventDone(69) || e.eventNow(70)) {
 				t.Error("fully eligible village pair waited for caves, bypassed preparation or consumed a fare on first decision")
 			}
+			completed = !t.Failed()
 			return // One decision only; this does not bless waiting forever.
 		}
 		if waits {
@@ -291,10 +293,12 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 			}
 			if after.xpAt.After(before.xpAt) && !after.xpAt.Before(start) && after.battleXP > 0 && (after.exp > before.exp || after.level > before.level) {
 				t.Logf("character XP settlement: %+d, level %d to %d", after.battleXP, before.level, after.level)
+				completed = !t.Failed()
 				return
 			}
 			if trainingAdvance && previous.pos != after.pos {
 				t.Log("same assist training step completed (not XP)")
+				completed = !t.Failed()
 				return
 			}
 			if shinzoWait615NativeProgress(w, e, now, previous, after) {
@@ -302,6 +306,7 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 					t.Error("the fixed resident's free training landing changed its bag")
 				}
 				t.Log("native training route or free landing advanced (not XP)")
+				completed = !t.Failed()
 				return
 			}
 			if next := w.aiActors.nextTick; next.After(now) && !next.After(until) {
@@ -316,31 +321,52 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 	if w.Panics() != 0 {
 		t.Fatal("native scheduler case did not complete without World panics")
 	}
+	if !completed && !t.Failed() {
+		t.Fatal("native scheduler case did not reach its success boundary")
+	}
 }
 
-// The trace is diagnostic only. Tick boundaries order observations; a net
-// delta, goal label or cursor change is not an action or a per-payment receipt.
+// Trace only the original resident at native phase boundaries. Pointer
+// identity stays in the test; the report uses local ordinals, typed states
+// and counts, never task identifiers, text or per-payment guesses.
+type shinzoWait615ObservedTask struct {
+	Kind                         assistTaskKind
+	State, HoldState             assistTaskState
+	Reason, HoldReason, Handback assistTaskReason
+	Bound, AdmissionPause        bool
+	Cursor                       int
+}
+
+type shinzoWait615ObservedPrep struct {
+	RouteAction, VillageGoal             string
+	Campaign, PairPractice, Strict       bool
+	Clinic, Stocked, Resting, Gate, Trio bool
+	GearLevel, Visits, Wins, Escapes     int
+	TrainingAreaBound                    bool
+}
+
 type shinzoWait615TraceFrame struct {
 	pos, fares                     [3]int
 	gold, level, exp, battleXP     int
-	bag                            map[int]int // bag quantities only: no slots, equipment or item text
+	bag                            map[int]int // aggregate public item types, used only to count changes
+	gear                           [data.EquipSlots]int
 	moved, rideAt, xpAt, goalRound time.Time
-	rideFloor, dungeonFloor        int
-	dungeonStep, nativeStep        int
-	nativeRoute                    string // compared only, not printed
+	rideFloor                      int
 	dungeon                        *residentDungeonRoute
+	nativeRoute                    string // compared only, not printed
 	fight                          *fight
 	task                           *playerAssistTask
+	hold                           *residentSharedAssist
 	training                       *playerAssistTraining
-	trainingStep                   int
 	goal                           *assistGoalRun
 	goalSpent                      int
 	goalArmed                      bool
-	kind                           assistTaskKind
-	state                          string
-	reason                         assistTaskReason
+	status                         shinzoWait615ObservedTask
+	prep                           shinzoWait615ObservedPrep
+	activity, intent               residentActivity
 	historySeq                     int
-	pendingGoldNote                string // compared only; may be overwritten before a save
+	scriptCooldown                 time.Time // compared only; a changed deadline is not a rejected start
+	pendingGoldNote                string    // compared only; not a receipt
 }
 
 func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
@@ -349,16 +375,25 @@ func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
 		pos: [3]int{e.floor, e.x, e.y}, fares: [3]int{w.countItem(e, 13062), w.countItem(e, 13065), w.countItem(e, 13045)},
 		gold: e.char.Gold, level: e.char.Level, exp: e.char.Exp, battleXP: r.lastBattleXP,
 		bag: make(map[int]int), moved: r.lastMoved, xpAt: r.lastXPAt, fight: e.fight,
-		dungeon: r.trainingRoute, dungeonStep: r.trainingRouteStep, nativeRoute: r.nativeRouteID, nativeStep: r.nativeRouteStep,
-		task: e.assistTask, pendingGoldNote: e.residentGoldReason,
+		dungeon: r.trainingRoute, nativeRoute: r.nativeRouteID, task: e.assistTask, hold: r.sharedAssist,
+		activity: r.activity, intent: residentIntentActivity[r.intent.Goal], pendingGoldNote: e.residentGoldReason,
+		scriptCooldown: r.lastScriptUntil,
+		status:         shinzoWait615ObservedTask{Cursor: -1, Handback: r.sharedAssistHandback.reason},
+	}
+	// Only fixed built-in village labels; do not emit the presentation goal.
+	switch e.aiActor.goal {
+	case "gear_shop", "market", "pet_shop", "rest":
+		f.prep.VillageGoal = e.aiActor.goal
+	}
+	for slot, item := range e.inv[:data.EquipSlots] {
+		if item != nil {
+			f.gear[slot] = item.ID
+		}
 	}
 	for _, item := range e.inv[data.EquipSlots:] {
 		if item != nil {
 			f.bag[item.ID] += item.count()
 		}
-	}
-	if f.dungeon != nil {
-		f.dungeonFloor = f.dungeon.floor
 	}
 	if ride := r.trainingRide.stops[r.trainingRide.last]; ride != nil {
 		f.rideAt, f.rideFloor = ride.at, ride.floor
@@ -366,10 +401,30 @@ func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
 	if history := e.aiActor.history; len(history) != 0 {
 		f.historySeq = history[len(history)-1].Seq
 	}
+	if hold := f.hold; hold != nil && hold.entity == e && !hold.closed {
+		f.status.Bound = f.task != nil && hold.task == f.task
+		f.status.HoldState, f.status.HoldReason = hold.lastResult.State, hold.lastResult.Reason
+		f.status.AdmissionPause = hold.admissionPause
+	}
 	if task := f.task; task != nil {
-		f.kind, f.state, f.reason, f.training = task.kind, task.state, task.reason, task.training
+		result := task.result()
+		f.status.Kind, f.status.State, f.status.Reason = task.kind, result.State, result.Reason
+		f.training = task.training
+		if task.hasRoute {
+			switch task.route.Action {
+			case activities.RouteWalk, activities.RouteBuy, activities.RouteWarp, activities.RoutePause, "charm-pet":
+				f.prep.RouteAction = task.route.Action
+			default:
+				f.prep.RouteAction = "other"
+			}
+		}
 		if training := f.training; training != nil {
-			f.trainingStep, f.goal = training.step, training.goal
+			f.status.Cursor, f.goal = training.step, training.goal
+			f.prep.Campaign, f.prep.PairPractice, f.prep.Strict = training.destination.campaign, training.pairPractice, training.strictOrder
+			f.prep.Clinic, f.prep.Stocked, f.prep.Resting = training.clinic, training.stocked, !training.restingSince.IsZero()
+			f.prep.Gate, f.prep.Trio = training.gate, training.destination.trio
+			f.prep.GearLevel, f.prep.Visits, f.prep.Wins, f.prep.Escapes = training.gearLevel, training.visits, training.wins, training.session.escapes
+			f.prep.TrainingAreaBound = training.area != 0
 			if goal := f.goal; goal != nil {
 				f.goalRound, f.goalSpent, f.goalArmed = goal.startedAt, goal.spent, goal.armed
 			}
@@ -379,126 +434,179 @@ func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
 }
 
 type shinzoWait615Trace struct {
-	start        time.Time
-	actor        *aiActorProfile
-	gap          bool
-	initial      shinzoWait615TraceFrame
-	previous     shinzoWait615TraceFrame
-	first        bool
-	details      int
-	omitted      int
-	assetChanges int
+	start                                    time.Time
+	actor                                    *aiActorProfile
+	gap, first, cooldownSeen                 bool
+	initial, previous                        shinzoWait615TraceFrame
+	seq                                      int // increments at every original native observation, even if not logged
+	instances                                map[any]int
+	lastAttached                             *playerAssistTask
+	creation, binding, switches, detachments int
+	preparation, rejection                   int
+	assets, gold, nonGold                    int
+}
+
+func (trace *shinzoWait615Trace) ordinal(instance any) int {
+	if trace.instances == nil {
+		trace.instances = make(map[any]int)
+	}
+	if number := trace.instances[instance]; number != 0 {
+		return number
+	}
+	number := len(trace.instances) + 1
+	trace.instances[instance] = number
+	return number
+}
+
+func (trace *shinzoWait615Trace) ordinals(f shinzoWait615TraceFrame) (ids [3]int) {
+	if f.task != nil {
+		ids[0] = trace.ordinal(f.task)
+	}
+	if f.training != nil {
+		ids[1] = trace.ordinal(f.training)
+	}
+	if f.hold != nil {
+		ids[2] = trace.ordinal(f.hold)
+	}
+	return
 }
 
 func (trace *shinzoWait615Trace) observe(t *testing.T, w *World, e *entity, now time.Time, stage string, wait, boundStep bool) {
 	if trace == nil || trace.gap {
 		return
 	}
+	trace.seq++
 	if e.aiActor != trace.actor || trace.actor.entity != e || trace.actor.resident == nil || e.inv == nil {
 		trace.gap = true
-		t.Log("r4 attribution gap: original resident or inventory no longer observed; stop diagnostic trace")
+		t.Logf("r5 seq=%d attribution gap: original resident or inventory no longer observed", trace.seq)
 		return
 	}
 	a, b := trace.previous, readShinzoWait615Trace(w, e)
 	trace.previous = b
+	aIDs, bIDs := trace.ordinals(a), trace.ordinals(b)
 	motion := b.moved.After(a.moved) && b.moved.Equal(now)
 	landing := a.rideAt != b.rideAt && b.rideAt.Equal(now) && a.pos[0] != b.pos[0] && b.pos[0] == b.rideFloor
 	fight := b.fight != nil && b.fight != a.fight
 	xp := b.xpAt.After(a.xpAt) && !b.xpAt.Before(trace.start) && b.battleXP > 0 && (b.level > a.level || b.exp > a.exp)
-	effect := motion || landing || fight || boundStep || xp
-	if effect && !trace.first {
+	if (motion || landing || fight || boundStep || xp) && !trace.first {
 		trace.first = true
-		// Co-occurring witnesses in this stage have no proven inner order.
-		t.Logf("r4 first action witnessed at boundary: +%s %s pos=%v→%v accepted_walk=%t native_ride=%t fight_started=%t bound_training_step=%t credited_xp=%t", now.Sub(trace.start), stage, a.pos, b.pos, motion, landing, fight, boundStep, xp)
+		t.Logf("r5 seq=%d +%s %s first_action pos=%v→%v walk=%t ride=%t fight=%t bound_step=%t xp=%t (no ordering inside phase)",
+			trace.seq, now.Sub(trace.start), stage, a.pos, b.pos, motion, landing, fight, boundStep, xp)
 	}
-	items := make([]int, 0)
-	for id, quantity := range a.bag {
-		if b.bag[id] != quantity {
-			items = append(items, id)
-		}
-	}
-	for id := range b.bag {
-		if _, present := a.bag[id]; !present {
-			items = append(items, id)
-		}
-	}
-	assets := a.gold != b.gold || a.fares != b.fares || len(items) != 0
-	if assets {
-		trace.assetChanges++
-	}
-	sameTraining := a.task != nil && a.task == b.task && a.training != nil && a.training == b.training
-	sameRound := sameTraining && a.goal != nil && a.goal == b.goal && a.goalArmed && b.goalArmed && a.goalRound.Equal(b.goalRound)
-	grossChanged := sameRound && b.goalSpent > a.goalSpent
-	trainingChanged := a.dungeon != b.dungeon || a.dungeonStep != b.dungeonStep || a.nativeRoute != b.nativeRoute || a.nativeStep != b.nativeStep ||
-		a.task != b.task || a.training != b.training || a.trainingStep != b.trainingStep || a.state != b.state || a.reason != b.reason
-	goldNote := b.pendingGoldNote != "" && b.pendingGoldNote != a.pendingGoldNote
-	// A save history line can itself be net and can include a stale label.
-	// Never print arbitrary text or bind a bag change to it as a purchase.
-	savedGoldRows := 0
-	var savedGold aiActorMilestone
-	for i := len(e.aiActor.history) - 1; i >= 0 && e.aiActor.history[i].Seq > a.historySeq; i-- {
-		if row := e.aiActor.history[i]; row.Kind == "石币流水" && row.GoldBalance != nil {
-			if savedGoldRows == 0 {
-				savedGold = row
-			}
-			savedGoldRows++
-		}
-	}
-	firstStage := now.Equal(trace.start) && stage == "resident"
-	if !firstStage && !effect && !assets && !trainingChanged && !grossChanged && !goldNote && savedGoldRows == 0 && a.pos == b.pos {
-		return
-	}
-	// Keep the first asset-changing boundary even if ordinary movement fills the detail budget.
-	if trace.details >= 12 && !(assets && trace.assetChanges == 1) {
-		trace.omitted++
-		return
-	}
-	trace.details++
-	t.Logf("r4 boundary +%s %s: first_resident_boundary=%t wait_label=%t pos=%v→%v gold=%d→%d fares(13062/13065/13045)=%v→%v dungeon_floor/step=%d/%d→%d/%d same_dungeon=%t native_route_present=%t→%t native_cursor=%d→%d same_native_route_key=%t task=%q/%q→%q/%q same_training=%t cursor=%d→%d bound_step=%t task_reason=%q→%q",
-		now.Sub(trace.start), stage, firstStage, firstStage && wait, a.pos, b.pos, a.gold, b.gold, a.fares, b.fares,
-		a.dungeonFloor, a.dungeonStep, b.dungeonFloor, b.dungeonStep, a.dungeon != nil && a.dungeon == b.dungeon,
-		a.nativeRoute != "", b.nativeRoute != "", a.nativeStep, b.nativeStep, a.nativeRoute != "" && a.nativeRoute == b.nativeRoute,
-		a.kind, a.state, b.kind, b.state, sameTraining, a.trainingStep, b.trainingStep, boundStep, shinzoWait615TaskReason(a.reason), shinzoWait615TaskReason(b.reason))
-	if len(items) != 0 {
-		slices.Sort(items)
-		for _, id := range items[:min(len(items), 8)] {
-			t.Logf("r4 bag quantity item=%d %d→%d", id, a.bag[id], b.bag[id])
-		}
-		if len(items) > 8 {
-			t.Logf("r4 additional changed item kinds omitted=%d", len(items)-8)
-		}
-	}
-	if grossChanged {
-		t.Logf("r4 same armed goal's gross charged counter=%d→%d; individual purpose/item/units unknown", a.goalSpent, b.goalSpent)
-	}
-	if savedGoldRows != 0 {
-		t.Logf("r4 existing save-net rows=%d latest balance=%d→%d; not per-payment", savedGoldRows, *savedGold.GoldBalance-savedGold.GoldDelta, *savedGold.GoldBalance)
-	}
-	if assets || goldNote || grossChanged || savedGoldRows != 0 {
-		t.Logf("r4 attribution: new pending label=%t; per-transaction purpose/item/units/amount unknown (net snapshots, no bound receipt)", goldNote)
-	}
-}
 
-func shinzoWait615TaskReason(reason assistTaskReason) string {
-	if reason == "" {
-		return "unknown"
+	// A rejected start may leave only a redacted milestone, not a task.
+	// Look at the category and the sequence; do not parse the free text.
+	rejectedRows, savedGoldRows := 0, 0
+	for i := len(e.aiActor.history) - 1; i >= 0 && e.aiActor.history[i].Seq > a.historySeq; i-- {
+		switch row := e.aiActor.history[i]; row.Kind {
+		case "辅助未启动":
+			rejectedRows++
+		case "石币流水":
+			if row.GoldBalance != nil {
+				savedGoldRows++
+			}
+		}
 	}
-	return string(reason) // executor status code, not detail, title or a reason inferred from candidate gates
+
+	logBoundary := func(category string, index int) {
+		t.Logf("r5 seq=%d +%s %s %s#%d activity=%q→%q intent=%q→%q pos=%v→%v task/training/hold=%v→%v state=%+v→%+v prep=%+v→%+v",
+			trace.seq, now.Sub(trace.start), stage, category, index, a.activity, b.activity, a.intent, b.intent,
+			a.pos, b.pos, aIDs, bIDs, a.status, b.status, a.prep, b.prep)
+	}
+	observed := func(counter *int, category string, limit int) {
+		*counter += 1
+		if *counter <= limit {
+			logBoundary(category, *counter)
+		}
+	}
+	if trace.seq == 1 {
+		logBoundary("first_resident_boundary", 1)
+		t.Logf("r5 seq=%d first_peer_wait=%t; history_enabled=%t", trace.seq, wait, w.RecordAIHistory)
+		trace.lastAttached = a.task // a fixture task is not a newly created task
+	}
+	if b.task != nil && a.task != b.task {
+		observed(&trace.creation, "task_attached", 3)
+		if prior := trace.lastAttached; prior != nil && prior != b.task {
+			observed(&trace.switches, "instance_replaced", 4)
+			if trace.switches <= 4 {
+				t.Logf("r5 seq=%d prior_attached=%d new_attached=%d", trace.seq, trace.ordinal(prior), bIDs[0])
+			}
+		}
+		trace.lastAttached = b.task
+	}
+	if a.task != nil && (b.task == nil || a.task == b.task && a.training != nil && b.training != a.training) {
+		observed(&trace.detachments, "instance_detached_or_training_changed", 4)
+	}
+	if b.status.Bound && b.training != nil && (!a.status.Bound || aIDs != bIDs) {
+		observed(&trace.binding, "training_bound", 3)
+	}
+	if (a.prep != b.prep && (b.task != nil || a.prep.VillageGoal != b.prep.VillageGoal)) ||
+		a.dungeon != b.dungeon || a.nativeRoute != b.nativeRoute || landing || boundStep {
+		observed(&trace.preparation, "prep_state_changed", 6)
+	}
+	if a.scriptCooldown != b.scriptCooldown {
+		// A cooldown is a clue that a script start/close path changed it,
+		// not an executor refusal. It cannot spend the refusal budget.
+		if !trace.cooldownSeen {
+			trace.cooldownSeen = true
+			logBoundary("first_script_cooldown_change", 1)
+		}
+	}
+	aReason, bReason := a.status, b.status
+	reasonChanged := bReason.Reason != "" && (aReason.Reason != bReason.Reason || aIDs[0] != bIDs[0]) ||
+		bReason.HoldReason != "" && (aReason.HoldReason != bReason.HoldReason || aIDs[2] != bIDs[2]) ||
+		bReason.Handback != "" && aReason.Handback != bReason.Handback
+	stateRejected := (bReason.State == assistTaskFailed || bReason.State == assistTaskPaused) && (aReason.State != bReason.State || aIDs[0] != bIDs[0])
+	if rejectedRows > 0 || reasonChanged || stateRejected || !aReason.AdmissionPause && bReason.AdmissionPause {
+		observed(&trace.rejection, "refusal_or_pause", 6)
+		if trace.rejection <= 6 && rejectedRows != 0 {
+			t.Logf("r5 seq=%d start_rejected_history=%d; specific reason unknown unless corroborated by this instance's executor status", trace.seq, rejectedRows)
+		}
+	}
+
+	added, removed, equipped := 0, 0, 0
+	for id, qty := range b.bag {
+		added += max(0, qty-a.bag[id])
+	}
+	for id, qty := range a.bag {
+		removed += max(0, qty-b.bag[id])
+	}
+	for slot, item := range a.gear {
+		if item != b.gear[slot] {
+			equipped++
+		}
+	}
+	if a.gold == b.gold && a.fares == b.fares && added == 0 && removed == 0 && equipped == 0 {
+		return // ordinary walking neither logs details nor uses any event budget
+	}
+	trace.assets++
+	// Non-gold changes can never evict the first two balance boundaries.
+	ordinal, category := 0, "non_gold_assets"
+	if a.gold != b.gold {
+		trace.gold++
+		ordinal, category = trace.gold, "gold_boundary"
+	} else {
+		trace.nonGold++
+		ordinal = trace.nonGold
+	}
+	if ordinal > 2 {
+		return
+	}
+	logBoundary(category, ordinal)
+	sameTraining := a.task != nil && a.task == b.task && a.training != nil && a.training == b.training && a.status.Bound && b.status.Bound && a.hold == b.hold
+	sameRound := sameTraining && a.goal != nil && a.goal == b.goal && a.goalArmed && b.goalArmed && a.goalRound.Equal(b.goalRound)
+	t.Logf("r5 seq=%d net_balance=%d→%d fare_counts=%v→%v bag_units_added=%d bag_units_removed=%d equipment_slots_changed=%d same_bound_training=%t save_net_rows=%d new_pending_label=%t; transaction purpose/item/units/amount unknown",
+		trace.seq, a.gold, b.gold, a.fares, b.fares, added, removed, equipped, sameTraining, savedGoldRows, b.pendingGoldNote != "" && b.pendingGoldNote != a.pendingGoldNote)
+	if sameRound && b.goalSpent > a.goalSpent {
+		t.Logf("r5 seq=%d same_armed_goal_gross_counter=%d→%d (not a per-payment receipt)", trace.seq, a.goalSpent, b.goalSpent)
+	}
 }
 
 func (trace *shinzoWait615Trace) finish(t *testing.T, now time.Time) {
 	b := trace.previous
-	if trace.gap {
-		t.Logf("r4 end +%s: final position/assets unknown; last attributable position=%v", now.Sub(trace.start), b.pos)
-		return
-	}
-	first := "see first witnessed boundary"
-	if !trace.first {
-		first = "unknown"
-	}
-	t.Logf("r4 end +%s: first_action=%s pos=%v→%v level=%d exp=%d gold=%d→%d fares(13062/13065/13045)=%v→%v dungeon_floor/step=%d/%d native_cursor=%d task=%q/%q cursor=%d task_reason=%q; asset_changed_boundaries=%d detail_omitted=%d; no credit from unbound movement or net money; exact controller/rejection or paid units unknown absent direct evidence",
-		now.Sub(trace.start), first, trace.initial.pos, b.pos, b.level, b.exp, trace.initial.gold, b.gold, trace.initial.fares, b.fares,
-		b.dungeonFloor, b.dungeonStep, b.nativeStep, b.kind, b.state, b.trainingStep, shinzoWait615TaskReason(b.reason), trace.assetChanges, trace.omitted)
+	t.Logf("r5 end +%s seq=%d observation_gap=%t first_action_seen=%t task_attachments=%d training_bindings=%d instance_switches=%d detached_or_training_changed=%d prep_changes=%d rejections_or_pauses=%d asset_boundaries=%d gold_boundaries=%d; last_observed pos=%v level=%d exp=%d balance=%d→%d fares=%v→%v task/training/hold=%v state=%+v; unobserved controller/rejection/transaction stays unknown",
+		now.Sub(trace.start), trace.seq, trace.gap, trace.first, trace.creation, trace.binding, trace.switches, trace.detachments, trace.preparation, trace.rejection, trace.assets, trace.gold,
+		b.pos, b.level, b.exp, trace.initial.gold, b.gold, trace.initial.fares, b.fares, trace.ordinals(b), b.status)
 }
 
 type shinzoWait615Frame struct {
