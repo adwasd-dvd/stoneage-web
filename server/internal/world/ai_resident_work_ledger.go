@@ -1062,11 +1062,11 @@ func (w *World) rebuildResidentWorkPlan(e *entity, l *residentWorkLedger, now ti
 		if t := residentWishTemplateByID(wish.ID); t != nil {
 			v, gap := t.progress(w, e)
 			var step string
-			// Rank only during a rebuild: scoring can record a script skip
-			// and look up wishes again, so it cannot live in the template table.
+			// Quote legal offers at runtime, without booking a script gap
+			// or settling another goal while rebuilding the wish rows.
 			if wish.ID == "quests" && w.residentLedgerPlannerEnabled() && residentLedgerQuestsDone(e) < len(residentLedgerQuestEvents) {
 				state := w.residentDecisionState(e)
-				_, step = w.residentLedgerMainQuestBid(e, w.residentLedgerPlanRanking(e, state), state)
+				_, step = w.residentLedgerMainQuestBid(e, w.evaluateResidentLedgerRanking(e, state, false), state)
 			}
 			if step == "" {
 				step = t.next(w, e)
