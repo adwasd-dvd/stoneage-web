@@ -10,6 +10,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 // Travel can return true from ordinary training instead of shared dispatch.
@@ -53,11 +54,99 @@ func dailySTWClockReady(t *testing.T, w *World, e *entity, task *playerAssistTas
 	return true
 }
 
+// Keep the no-pet fixture genuinely empty instead of merely clearing selection.
+func emptyDailySTWFixturePets(t *testing.T, e *entity) bool {
+	t.Helper()
+	e.pets = &petBag{Battle: -1, Ride: -1}
+	return checkEmptyDailySTWFixturePets(t, e)
+}
+
+func checkEmptyDailySTWFixturePets(t *testing.T, e *entity) bool {
+	t.Helper()
+	if e.pets == nil || e.pets.Battle != -1 || e.pets.Ride != -1 || e.pets.freeCount() != PetSlots {
+		t.Error("daily STW no-pet fixture retained a pet or a selected slot")
+		return false
+	}
+	return true
+}
+
+func dailySTWHistorySeq(p *aiActorProfile) int {
+	if n := len(p.history); n != 0 {
+		return p.history[n-1].Seq
+	}
+	return 0
+}
+
+func dailySTWHistorySince(p *aiActorProfile, after int, kind string) []string {
+	var lines []string
+	for _, entry := range p.history {
+		if entry.Seq > after && entry.Kind == kind {
+			lines = append(lines, entry.Text)
+		}
+	}
+	return lines
+}
+
+type dailySTWSettlementClient struct {
+	Client
+	ends []*proto.BattleEnd
+}
+
+func (c *dailySTWSettlementClient) Send(m proto.Message) {
+	if end, ok := m.(*proto.BattleEnd); ok {
+		c.ends = append(c.ends, end)
+	}
+	c.Client.Send(m)
+}
+
+// Observe the one native owner BattleEnd from this synchronous World callback,
+// not the sample's own XP or a balance delta used as an award proxy.
+func endDailySTWFixtureBattle(t *testing.T, w *World, e *entity, ft *fight, s *stwTrial, historySeq int) *proto.BattleEnd {
+	t.Helper()
+	if e.fight != ft || ft.room.no == 0 || len(ft.room.members) != 1 || ft.room.members[0] != e ||
+		(s != nil && s.battleID != ft.room.no) {
+		t.Error("settlement not bound to the same solo battle and owner")
+		return nil
+	}
+	pair := w.selectedTrainingPair(e)
+	slots := [2]int{e.pets.Battle, e.pets.Ride}
+	power := w.dailySTWPower(e, pair)
+	level, exp := e.char.Level, e.char.Exp
+	client := &dailySTWSettlementClient{Client: e.client}
+	e.client = client
+	defer func() { e.client = client.Client }()
+	w.endBattle(ft.room, 0)
+	after := w.selectedTrainingPair(e)
+	cancels := dailySTWHistorySince(e.aiActor, historySeq, "STW 日常复验取消")
+	var battles, xp int
+	if s != nil {
+		battles, xp = s.result.battles, s.result.xp
+	}
+	award := 0
+	if len(client.ends) == 1 {
+		award = client.ends[0].Exp
+	}
+	t.Logf("daily STW battle=%d slots before/after settlement=%v/%v samePets=%t samePower=%t level=%d->%d exp=%d->%d ownerAward=%d sample=%t battles=%d xp=%d cancels=%q",
+		ft.room.no, slots, [2]int{e.pets.Battle, e.pets.Ride}, after == pair, w.dailySTWPower(e, after) == power,
+		level, e.char.Level, exp, e.char.Exp, award, s != nil, battles, xp, cancels)
+	if len(client.ends) != 1 || client.ends[0].Result != "win" || award <= 0 || client.ends[0].Level != e.char.Level ||
+		client.ends[0].LevelUp != e.char.Level-level || (e.char.Level == level && e.char.Exp-exp != award) {
+		t.Error("native owner award and character settlement did not agree")
+		return nil
+	}
+	if after != pair || [2]int{e.pets.Battle, e.pets.Ride} != slots || (s != nil && (e.char.Level != level || w.dailySTWPower(e, after) != power)) {
+		t.Error("settlement changed the chosen lineup or measured combat power")
+		return nil
+	}
+	return client.ends[0]
+}
+
 // Seed only a past same-context report. Use actual route dispatch, native item
 // or magic execution, stationary encounter and World XP settlement this time.
 func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 	for _, arm := range []string{"no_consent", "dose", "spirit", "expired", "unaffordable", "verified_not_consent", "move_invalidates",
-		"same_floor_wrong_encounter", "unresolved_approach_step", "non_walk_tail"} {
+		"same_floor_wrong_encounter", "unresolved_approach_step", "non_walk_tail",
+		"unselected_starter_cancels_sample", "selected_same_starter_settles"} {
 		t.Run(arm, func(t *testing.T) {
 			g := *testWorldGame(t)
 			g.Items = maps.Clone(g.Items)
@@ -83,6 +172,26 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 				}
 				w.EnableResidentGoalSegments()
 				e.char.Level, e.char.Gold, e.char.Exp = 42, 0, 0
+				autoSelect := arm == "unselected_starter_cancels_sample"
+				selected := arm == "selected_same_starter_settles"
+				var starter *Pet
+				if autoSelect || selected {
+					// Retain the original roster in both controls; do not synthesize a pet.
+					starter = e.pets.Pets[0]
+					if w.aiActors.adaptiveTraining || starter == nil || e.pets.Battle != -1 || e.pets.Ride != -1 {
+						t.Error("original unselected starter fixture is unavailable")
+						return false
+					}
+					if selected {
+						chooseAIActorBattlePet(e.pets, true, &e.char)
+						if e.pets.Battle != 0 || w.selectedTrainingPair(e).battle != starter {
+							t.Error("native selection did not choose the original starter before sampling")
+							return false
+						}
+					}
+				} else if !emptyDailySTWFixturePets(t, e) {
+					return false
+				}
 				// A local, already landed goal must not ticket, travel or buy a dose.
 				if arm == "spirit" {
 					e.inv[0] = &Item{ID: gear, Pile: 1}
@@ -189,12 +298,51 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 					}
 					return true
 				}
+				historySeq := dailySTWHistorySeq(p)
+				sampleSlots := [2]int{e.pets.Battle, e.pets.Ride}
+				wantSamplePair := trainingPair{}
+				if selected {
+					wantSamplePair.battle = starter
+				}
+				if s.pair != wantSamplePair || w.selectedTrainingPair(e) != wantSamplePair ||
+					w.dailySTWPower(e, wantSamplePair) != s.key.daily.power || (!selected && sampleSlots != [2]int{-1, -1}) {
+					t.Error("sample did not freeze the expected original selection and power")
+					return false
+				}
 				now = now.Add(time.Second)
 				w.stepPlayerAssistTraining(e, task)
 				ft := e.fight
 				if ft == nil || ft.room.practiceArea != area {
 					t.Error("the same stationary practice did not enter wild battle")
 					return false
+				}
+				entryPair := w.selectedTrainingPair(e)
+				entryPower := w.dailySTWPower(e, entryPair)
+				t.Logf("daily STW battle=%d sample slots=%v entry slots=[%d %d] battlePetSlot=%d samePets=%t samePower=%t",
+					ft.room.no, sampleSlots, e.pets.Battle, e.pets.Ride, ft.pet, entryPair == s.pair, entryPower == s.key.daily.power)
+				if tr.dailySTW != s || s.battleID != ft.room.no || e.pets.Ride != -1 || ft.b.F[ft.slot].Ride != nil {
+					t.Error("sample did not bind the current solo wild encounter before settlement")
+					return false
+				}
+				if autoSelect || selected {
+					if e.pets.Battle != 0 || ft.pet != 0 || ft.b.F[ft.slot+5] == nil || entryPair.battle != starter ||
+						(entryPair != s.pair) != autoSelect || (entryPower != s.key.daily.power) != autoSelect {
+						t.Error("did not reproduce the expected native starter selection and power boundary")
+						return false
+					}
+				} else if !checkEmptyDailySTWFixturePets(t, e) || ft.pet != -1 || ft.b.F[ft.slot+5] != nil || entryPair != s.pair || entryPower != s.key.daily.power {
+					t.Error("empty lineup did not survive the native battle start")
+					return false
+				}
+				if autoSelect {
+					// Read-only counterfactual: only this copy gets current power.
+					// The real sample must still fail the earlier daily power gate.
+					probe := *s
+					probe.key.daily.power = entryPower
+					if w.dailySTWStillValid(e, task, s) || !w.dailySTWStillValid(e, task, &probe) || s.pair == entryPair {
+						t.Error("could not isolate the earlier power guard from the later lineup guard")
+						return false
+					}
 				}
 				// Freeze a winning result, not the award: the World computes and grants XP.
 				ft.b.ShareExp = false
@@ -205,9 +353,38 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 					}
 				}
 				beforeXP := e.char.Exp
-				w.endBattle(ft.room, 0)
+				award := endDailySTWFixtureBattle(t, w, e, ft, s, historySeq)
+				if award == nil {
+					return false
+				}
+				cancels := dailySTWHistorySince(p, historySeq, "STW 日常复验取消")
+				if autoSelect {
+					// The power check precedes pair identity in the daily guard. The
+					// original mismatch must cancel, not masquerade as missing XP.
+					if tr.dailySTW != nil || s.result.battles != 0 || s.result.xp != 0 ||
+						!slices.Equal(cancels, []string{"原练习或恢复条件已变"}) {
+						t.Error("automatic starter did not cancel on the first daily guard without recording the owner award")
+						return false
+					}
+					e.closeBattleScreen()
+					now = now.Add(time.Second)
+					w.stepPlayerAssistTraining(e, task)
+					if tr.dailySTW != nil || !tr.dailySTWUsed || e.assistTask != task || p.resident.sharedAssist != run || tr.step != pc ||
+						e.inv[data.EquipSlots].count() != 1 || e.char.MP != mp || e.char.Gold != 0 ||
+						len(w.aiActors.stwReports) != 1 || w.aiActors.stwReports[0].verified ||
+						len(dailySTWHistorySince(p, historySeq, "STW 日常原步交回")) != 0 {
+						t.Error("canceled sample spent again, displaced the task or claimed a verified handback")
+						return false
+					}
+					t.Logf("daily STW battle=%d canceled; original step=%d retained, medicine left=%d, MP spent=%d, verified handback=false", ft.room.no, pc, e.inv[data.EquipSlots].count(), mp-e.char.MP)
+					return true
+				}
 				if s.result.xp <= 0 || s.result.battles != 1 || e.char.Exp <= beforeXP {
 					t.Errorf("no settled owner XP: %+v -> %d", s.result, e.char.Exp)
+					return false
+				}
+				if s.result.xp != award.Exp || len(cancels) != 0 || tr.dailySTW != s || (!selected && !checkEmptyDailySTWFixturePets(t, e)) {
+					t.Error("the original sample did not retain the same native owner award and lineup")
 					return false
 				}
 				e.closeBattleScreen()
@@ -217,7 +394,8 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 					t.Error("original task/step not handed back")
 					return false
 				}
-				if (arm == "dose" && e.inv[data.EquipSlots].count() != 1) || (arm == "spirit" && e.char.MP != mp-8) {
+				if (arm == "dose" && e.inv[data.EquipSlots].count() != 1) || (arm == "spirit" && e.char.MP != mp-8) ||
+					(selected && (e.inv[data.EquipSlots].count() != 1 || e.char.MP != mp || w.selectedTrainingPair(e) != s.pair || w.dailySTWPower(e, s.pair) != s.key.daily.power)) {
 					t.Error("ordinary handback may not repeat the early debit")
 					return false
 				}
@@ -229,6 +407,7 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 					t.Error("missing explicit handback history")
 					return false
 				}
+				t.Logf("daily STW battle=%d original step=%d handed back, medicine spent=%d, MP spent=%d", ft.room.no, pc, s.result.items, mp-e.char.MP)
 				return true
 			}
 			complete := false
@@ -266,6 +445,9 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 						return false
 					}
 					w.EnableResidentGoalSegments()
+					if !emptyDailySTWFixturePets(t, e) {
+						return false
+					}
 					defer func() {
 						if ft := e.fight; ft != nil && ft.room.timer != nil {
 							ft.room.timer.Stop()
@@ -303,7 +485,13 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 						if ft == nil || ft.room.practiceArea == nil || ft.room.practiceArea.Index != d.script.Destination.Encounter {
 							return 0
 						}
+						s := e.activeSTWTrial()
 						owner := ft.b.F[ft.slot]
+						if !checkEmptyDailySTWFixturePets(t, e) || ft.pet != -1 || ft.b.F[ft.slot+5] != nil || owner.Ride != nil ||
+							(s != nil && (s.pair != (trainingPair{}) || s.key.daily.power != w.dailySTWPower(e, trainingPair{}))) {
+							t.Error("cold or measured fight did not retain the empty sampled lineup")
+							return 0
+						}
 						owner.HP -= damage
 						ft.b.ShareExp = false
 						for _, f := range ft.b.F {
@@ -312,8 +500,15 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 							}
 						}
 						before := e.char.Exp
-						w.endBattle(ft.room, 0)
+						historySeq := dailySTWHistorySeq(p)
+						award := endDailySTWFixtureBattle(t, w, e, ft, s, historySeq)
 						e.closeBattleScreen()
+						if award == nil || !checkEmptyDailySTWFixturePets(t, e) ||
+							(s != nil && (s.result.battles != 1 || s.result.xp != award.Exp ||
+								len(dailySTWHistorySince(p, historySeq, "STW 日常复验取消")) != 0)) {
+							t.Error("owner award, sample and retained lineup did not agree")
+							return 0
+						}
 						return e.char.Exp - before
 					}
 					task := dispatchDailySTWTraining(t, w, p, e, d)
@@ -372,6 +567,8 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 						t.Errorf("comparison did not yield measured improvement and original-step handback: base=%+v trial=%+v", base.result, trial.result)
 						return false
 					}
+					t.Logf("daily STW baseline battle=%d trial battle=%d original step=%d handed back, doses left=%d, medicine=%d, MP=%d",
+						base.battleID, trial.battleID, pc, doses(), trial.result.items, trial.result.mp)
 					// Even a freshly verified report must not spend twice on this
 					// same task when another eligible encounter comes around.
 					now = tr.next
