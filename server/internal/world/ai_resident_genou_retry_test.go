@@ -216,6 +216,9 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		"injured_mount_native_checkout", "injured_mount_shared_checkout",
 		"mount_temporarily_fights_at_checkout", "injured_pair_third_pet_at_checkout",
 		"wounded_mount_replaced_at_checkout", "wounded_pair_replaced_at_checkout",
+		"former_fighter_rides_then_falls", "former_fighter_rides_then_reviews",
+		"mount_wounded_before_fighter", "fighter_wounded_before_mount",
+		"mount_wounded_before_fighter_then_fall", "fighter_wounded_before_mount_then_fall",
 	} {
 		t.Run(name, func(t *testing.T) {
 			checkGenouTwoPetFare2703(t, 11208, false, false, false, false, name)
@@ -504,8 +507,16 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 	doubleInjury := paidCase == "injured_pair_third_pet_at_checkout"
 	restoredPair := paidCase == "mount_temporarily_fights_at_checkout" || doubleInjury
 	mountedPairReplaced := paidCase == "wounded_pair_replaced_at_checkout"
-	mountedSubstitute := paidCase == "wounded_mount_replaced_at_checkout" || mountedPairReplaced
-	sharedFirst := paidCase == "shared_first" || paidCase == "injured_main_shared_checkout" || paidCase == "injured_mount_shared_checkout" || doubleInjury || mountedPairReplaced
+	formerFalls := paidCase == "former_fighter_rides_then_falls"
+	roleSwap := formerFalls || paidCase == "former_fighter_rides_then_reviews"
+	mountFirstFalls, fighterFirstFalls := paidCase == "mount_wounded_before_fighter_then_fall", paidCase == "fighter_wounded_before_mount_then_fall"
+	falls := formerFalls || mountFirstFalls || fighterFirstFalls
+	mountFirst := mountFirstFalls || paidCase == "mount_wounded_before_fighter"
+	fighterFirst := fighterFirstFalls || paidCase == "fighter_wounded_before_mount"
+	splitInjury := mountFirst || fighterFirst
+	mountedSubstitute := paidCase == "wounded_mount_replaced_at_checkout" || mountedPairReplaced || roleSwap || splitInjury
+	sharedFirst := paidCase == "shared_first" || paidCase == "injured_main_shared_checkout" || paidCase == "injured_mount_shared_checkout" ||
+		doubleInjury || mountedPairReplaced || paidCase == "former_fighter_rides_then_reviews" || fighterFirst
 	w, _, _ := setup(t)
 	completed := false
 	w.Do(func() {
@@ -572,7 +583,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			return nil
 		}
 		count := func() int { return w.residentQuestFeatherCount(e, ticket) }
-		paidBattleSlot := 0
+		paidBattleSlot, paidRideSlot := 0, 3
 		recover := func() {
 			w.placeOnFloor(e, fishingVillage, x, y, 0)
 			e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -582,8 +593,13 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				main.HP, reserve.HP = w.petMaxHP(main), w.petMaxHP(&reserve)
 			}
 			r.returning, r.nextPetQuest = false, time.Time{}
-			reviewSubstitute := mountedSubstitute && !r.genouGuardLosses[floor].At.IsZero()
-			if reviewSubstitute && (e.pets.Ride != 3 || clock.Before(r.nextMountReview) || w.deferHeroBagClinicLineupReview(e)) {
+			reviewSubstitute := mountedSubstitute && !falls && !r.genouGuardLosses[floor].At.IsZero()
+			reselectOnFoot := falls && !r.genouGuardLosses[floor].At.IsZero()
+			reviewAt := r.nextMountReview
+			if reselectOnFoot && e.pets.Ride != -1 {
+				t.Fatal("the fall must already have removed the mount before the native selector runs")
+			}
+			if reviewSubstitute && (e.pets.Ride != paidRideSlot || clock.Before(r.nextMountReview) || w.deferHeroBagClinicLineupReview(e)) {
 				t.Fatal("post-treatment review must compare with a still-mounted healthy substitute")
 			}
 			if paidBattleSlot != 0 || reviewSubstitute {
@@ -591,6 +607,9 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			}
 			if reviewSubstitute && !r.nextMountReview.Equal(clock.Add(30*time.Second)) {
 				t.Fatal("the replacement must use the real timed mount review, not auto-mount from on foot")
+			}
+			if reselectOnFoot && !r.nextMountReview.Equal(reviewAt) {
+				t.Fatal("remounting after a fall must not go through the timed review")
 			}
 			w.improveResidentBattlePet(e)
 			if w.petAt(e, e.pets.Battle) != main {
@@ -627,7 +646,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			}
 			if mountedSubstitute {
 				rider := ft.b.F[ft.slot].Ride
-				if e.pets.Ride != 3 || rider == nil || rider.HP != w.petMaxHP(e.pets.Pets[3]) {
+				if e.pets.Ride != paidRideSlot || rider == nil || rider.HP != w.petMaxHP(e.pets.Pets[paidRideSlot]) {
 					t.Fatal("the guard must open with the healthy substitute actually mounted")
 				}
 			}
@@ -648,7 +667,15 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				}
 			} else {
 				ft.b.F[ft.slot].HP, ft.b.F[5].HP = 0, 0
+				paidRider := w.petAt(e, paidRideSlot)
+				if falls {
+					rider := ft.b.F[ft.slot].Ride
+					rider.HP, rider.Fell = 0, true // inject battle outcome, not the dismount or role change
+				}
 				w.endBattle(ft.room, 1)
+				if falls && (e.pets.Ride != -1 || paidRider.HP != 1) {
+					t.Fatal("guard settlement did not write the fall and the actual substitute rider's injury back")
+				}
 				if loss := r.genouGuardLosses[floor]; loss.At != *clock || e.fight != nil {
 					t.Fatal("real battle settlement did not record this defeat")
 				}
@@ -815,60 +842,105 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			substitute.Vital, substitute.Str, substitute.Tgh, substitute.Dex = 6500, 6600, 6200, 6000
 			irrelevant := *original // an injured same-species reserve is not the original rider
 			irrelevant.HP = 1
-			if mountedPairReplaced {
+			if mountedPairReplaced || splitInjury {
 				irrelevant = substitute // even a healthy compatible reserve is not evidence
-			} else {
+			} else if !roleSwap {
 				e.pets.Pets[1] = nil
 			}
 			e.pets.Pets[2], e.pets.Pets[3], e.pets.Pets[4] = original, &substitute, &irrelevant
+			if roleSwap {
+				// A and B are the only rideable pets. With B injured, the
+				// native backup branch can mount A only by letting D fight.
+				fighter := *original
+				main = &fighter
+				e.pets.Pets[0], e.pets.Pets[3], e.pets.Pets[4] = main, nil, nil
+				paidRideSlot = 0
+				original.Vital, original.Str, original.Tgh, original.Dex = 22000, 18800, 18000, 13000
+				if falls {
+					original.Dex = 8500 // better than A from on foot, below the optional 108% review
+				}
+			}
 			main.HP, reserve.HP = w.petMaxHP(main), w.petMaxHP(&reserve)
 			original.HP, substitute.HP = w.petMaxHP(original), w.petMaxHP(&substitute)
-			if mountedPairReplaced {
+			if mountedPairReplaced || splitInjury {
 				irrelevant.HP = w.petMaxHP(&irrelevant)
 			}
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			w.maintainAIActorMount(e)
-			if e.pets.Battle != 0 || e.pets.Ride != 2 || w.rideInfo(e, &substitute) != "ok" {
+			if e.pets.Battle != 0 || e.pets.Ride != 2 || w.rideInfo(e, &substitute) != "ok" ||
+				roleSwap && (w.rideInfo(e, main) != "ok" || w.rideInfo(e, &reserve) == "ok") {
 				t.Fatal("native selector must first choose A fighting and B riding")
 			}
-			originalBuild := w.residentTrainingLoadout(e)
+			originalBuild, firstWoundAt := w.residentTrainingLoadout(e), *clock
 			// Inject deterministic end-of-round HP, then let ordinary battle
 			// settlement write it back. No fabricated old role in paid state.
-			foe := enemyFighter(w, petByTemp(t, w.game, 193), 1, battle.EnemySlot(0))
-			w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {}, nil)
-			ft := e.fight
-			if ft == nil || ft.pet != 0 || ft.b.F[ft.slot].Ride == nil || ft.b.F[ft.slot+5] == nil {
-				t.Fatal("the pre-checkout fight must actually use the original pair")
+			wound := func(fightSlot, rideSlot int, injuryFighter, injuryMount bool) {
+				foe := enemyFighter(w, petByTemp(t, w.game, 193), 1, battle.EnemySlot(0))
+				w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {}, nil)
+				ft := e.fight
+				if ft == nil || ft.pet != fightSlot || e.pets.Ride != rideSlot || ft.b.F[ft.slot].Ride == nil ||
+					ft.b.F[ft.slot+5] == nil || !ft.b.F[ft.slot+5].Alive() {
+					t.Fatal("ordinary solo opener did not field the expected distinct, healthy pair")
+				}
+				player := ft.b.F[ft.slot]
+				player.Escaped = true
+				if injuryMount {
+					player.Ride.HP = 1
+				}
+				if injuryFighter {
+					ft.b.F[ft.slot+5].HP = 1
+				}
+				w.endBattle(ft.room, -1)
+				if e.fight != nil || injuryMount && e.pets.Pets[rideSlot].HP != 1 || injuryFighter && e.pets.Pets[fightSlot].HP != 1 ||
+					r.genouPaid.recent(e, *clock) || len(r.genouGuardLosses) != 0 || count() != 0 {
+					t.Fatal("pre-checkout injuries must settle without creating a paid fare or a guard loss")
+				}
+				w.maintainAIActorMount(e)
+				w.improveResidentBattlePet(e)
 			}
-			player := ft.b.F[ft.slot]
-			player.Ride.HP, player.Escaped = 1, true
-			if mountedPairReplaced {
-				ft.b.F[ft.slot+5].HP = 1
+			wound(0, 2, fighterFirst || mountedPairReplaced, !fighterFirst)
+			if splitInjury {
+				*clock = clock.Add(time.Minute)
+				if mountFirst {
+					if e.pets.Battle != 0 || e.pets.Ride != 3 || original.HP != 1 || main.HP != w.petMaxHP(main) {
+						t.Fatal("first battle must replace only B; A is still healthy and actually fights in battle two")
+					}
+					wound(0, 3, true, false)
+				} else {
+					if e.pets.Battle != 1 || e.pets.Ride != 2 || main.HP != 1 || original.HP != w.petMaxHP(original) {
+						t.Fatal("first battle must replace only A; B is still healthy and actually ridden in battle two")
+					}
+					wound(1, 2, false, true)
+				}
+			}
+			if mountedPairReplaced || roleSwap || splitInjury {
 				paidBattleSlot = 1
 			}
-			w.endBattle(ft.room, -1)
-			if e.fight != nil || original.HP != 1 || r.genouPaid.recent(e, *clock) || len(r.genouGuardLosses) != 0 || count() != 0 {
-				t.Fatal("pre-checkout injuries must settle without creating a paid fare or a guard loss")
-			}
-			w.maintainAIActorMount(e)
-			w.improveResidentBattlePet(e)
-			if e.pets.Battle != paidBattleSlot || e.pets.Ride != 3 || w.residentQuestTravelPet(e) != paidBattleSlot ||
+			if e.pets.Battle != paidBattleSlot || e.pets.Ride != paidRideSlot || w.residentQuestTravelPet(e) != paidBattleSlot ||
 				w.residentNeedsTrainingPetClinic(e) || w.residentQuestDepartureBlock(e) != "" {
 				t.Fatal("native selection must accept the mounted substitute and admit departure before healing")
 			}
 			w.maintainAIActorMount(e)
-			if e.pets.Ride != 3 || !r.nextMountReview.Equal(clock.Add(30*time.Second)) {
+			if e.pets.Ride != paidRideSlot || !r.nextMountReview.Equal(clock.Add(30*time.Second)) {
 				t.Fatal("the normal timed review must keep the substitute while the original is still injured")
 			}
 			paidBuild, cash := w.residentTrainingLoadout(e), e.char.Gold
 			ready := *original
 			ready.HP = w.petMaxHP(original)
-			if w.residentMountValue(e, &ready)*100 < w.residentMountValue(e, &substitute)*108 || !originalBuild.saferForPaidRetry(paidBuild) {
-				t.Fatal("fixture must independently cross the native review and the old paid retry thresholds")
+			riderNow := e.pets.Pets[paidRideSlot]
+			value, reviewBase := w.residentMountValue(e, &ready), w.residentMountValue(e, riderNow)
+			if (value*100 < reviewBase*108) != formerFalls || value <= w.residentMountValue(e, nil) || !originalBuild.saferForPaidRetry(paidBuild) {
+				t.Fatalf("fixture must separate walking/108%% review from the 112%% paid test: mount=%d review=%d; original=%+v paid=%+v", value, reviewBase, originalBuild, paidBuild)
+			}
+			var beforeExpiry, atExpiry genouPaidPair
+			if roleSwap || splitInjury {
+				boundary := firstWoundAt.Add(residentScriptFailMemory)
+				beforeExpiry = w.genouCheckoutRestoredPairs(e, r.genouPaid, boundary.Add(-time.Nanosecond))[0][2]
+				atExpiry = w.genouCheckoutRestoredPairs(e, r.genouPaid, boundary)[0][2]
 			}
 			for before := 0; before < 2; before++ {
 				quote, ok := w.residentQuestTravelQuote(e, plan)
-				if !ok || quote.offer != offer || e.pets.Battle != paidBattleSlot || e.pets.Ride != 3 || original.HP != 1 {
+				if !ok || quote.offer != offer || e.pets.Battle != paidBattleSlot || e.pets.Ride != paidRideSlot || original.HP != 1 {
 					t.Fatalf("checkout %d must reach the real quote with the substitute still mounted", before+1)
 				}
 				if sharedFirst == (before == 0) {
@@ -900,7 +972,11 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				checkout.restoredPair(e, main, &irrelevant, *clock).mount != nil {
 				t.Fatal("only the witnessed pair at the same checkout may bind a later refusal")
 			}
-			if mountedPairReplaced {
+			if (roleSwap || splitInjury) && (beforeExpiry.fighter != main || beforeExpiry.mount != original ||
+				beforeExpiry.build != originalBuild || atExpiry.mount != nil) {
+				t.Fatal("the witnessed pair must expire at the first injury deadline, even after a later wound")
+			}
+			if mountedPairReplaced || roleSwap || splitInjury {
 				original.Str += 15000
 				original.Tgh += 15000
 				original.Vital += 15000
