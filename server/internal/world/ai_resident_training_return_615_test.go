@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -20,6 +21,21 @@ func TestResidentPracticeLocalReturnFare615(t *testing.T) {
 			w.Do(func() { completed = practiceLocalReturnFare615(t, w, scenario) })
 			if panics := w.Panics(); !completed || panics != 0 {
 				t.Fatalf("return control did not reach its success boundary: completed=%t World panics=%d", completed, panics)
+			}
+		})
+	}
+}
+
+// Keep the four original arms independently runnable. These are additional
+// controls, with the same native kit, transport and return APIs.
+func TestResidentPracticeReturnRecordAndHandback615(t *testing.T) {
+	for _, scenario := range []string{"native_registered_fishing_record", "foreign_record_single_spare", "late_block_native_handback"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, _ := trainingCampaignTestWorld(t)
+			completed := false
+			w.Do(func() { completed = practiceLocalReturnFare615(t, w, scenario) })
+			if panics := w.Panics(); !completed || panics != 0 {
+				t.Fatalf("record/handback control did not reach its success boundary: completed=%t World panics=%d", completed, panics)
 			}
 		})
 	}
@@ -52,6 +68,21 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	prepareSharedAssistResident(w, e)
 	e.char.Level, e.char.Trans, e.char.Gold, e.char.Charm = 9, 0, 50000, 100
 	e.char.Hometown, e.char.Elder = 1, -1
+	registered := scenario == "native_registered_fishing_record"
+	foreign := scenario == "foreign_record_single_spare"
+	if registered || foreign {
+		village := fishingVillage
+		if foreign {
+			village = 1000
+		}
+		if !registerPracticeReturn615(t, w, e, village) {
+			return false
+		}
+		// The record control isolates the same kit counter after registration,
+		// not the journey between villages.
+		w.placeOnFloor(e, fishingVillage, 65, 64, e.dir)
+	}
+	wantRecord, wantBirth, wantElder, wantFlags := w.elderPos(e), e.char.Hometown, e.char.Elder, e.char.SavePoints
 	pet := w.residentLevelOnePet(w.game.Battle.Enemies[1479], e.char.ID)
 	if pet == nil {
 		t.Error("fixture: no ordinary home-raised prospect")
@@ -82,8 +113,8 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	gold := e.char.Gold
 	if why != "" || stop.floor == 0 || stop.floor == fishingVillage || noWarpFloors[stop.floor] ||
 		offer.shop == nil || offer.good.price <= 0 || offer.good.price > w.residentDiscretionaryGold(e) ||
-		!residentCounter(offer.shop).reached(e.x, e.y) || w.hasItem(e, 13062) || !w.trainingHasFreeLocalReturn(e, task) {
-		t.Error("fixture: nonlocal training landing, usable native recall and affordable 13062 at its counter required", why)
+		!residentCounter(offer.shop).reached(e.x, e.y) || w.hasItem(e, 13062) || w.trainingHasFreeLocalReturn(e, task) == foreign {
+		t.Error("fixture: nonlocal training landing, expected local-recall eligibility and affordable 13062 required", why)
 		return false
 	}
 	var protected *Item
@@ -106,8 +137,8 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		_, block := w.checkReturnHome(e)
 		return protectedSlot >= data.EquipSlots && block == returnHomeProtectedItem && !w.automaticWarpBlocked(e)
 	}
-	needSpare := scenario == "protected_carry_needs_spare" || scenario == "recall_blocked_before_departure"
-	if scenario != "protected_carry_needs_spare" {
+	needSpare := scenario == "protected_carry_needs_spare" || scenario == "recall_blocked_before_departure" || foreign
+	if scenario != "protected_carry_needs_spare" && !foreign {
 		bag := e.inv.String()
 		if w.stepTrainingKit(e, task) || e.char.Gold != gold || e.inv.String() != bag || !same("running") {
 			t.Error("safe local practice must pass the real kit gate without a purchase or counter walk")
@@ -115,9 +146,10 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		}
 	}
 	wantGold := gold
+	var spare *Item
 	if needSpare {
-		if !blockRecall() || w.trainingHasFreeLocalReturn(e, task) || !w.stepTrainingKit(e, task) || !same("running") {
-			t.Error("recall became blocked in the village, but the old necessary purchase path did not run")
+		if (!foreign && !blockRecall()) || w.trainingHasFreeLocalReturn(e, task) || !w.stepTrainingKit(e, task) || !same("running") {
+			t.Error("necessary native spare purchase did not run")
 			return false
 		}
 		wantGold -= offer.good.price
@@ -126,6 +158,7 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 			t.Error("necessary spare did not buy exactly one at the real price")
 			return false
 		}
+		spare = e.inv[slot]
 		bag := e.inv.String()
 		if w.stepTrainingKit(e, task) || e.char.Gold != wantGold || e.inv.String() != bag || !same("running") {
 			t.Error("the same kit task turned the already-held spare into a repeat purchase")
@@ -154,6 +187,13 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		t.Error("native free transport did not land the same resident and practice")
 		return false
 	}
+	if scenario == "late_block_native_handback" {
+		if !blockRecall() {
+			t.Error("fixture: failed to introduce native recall blocker after the landing")
+			return false
+		}
+		return observePracticeReturnHandback615(t, w, e, task, run, protected)
+	}
 	late := scenario == "recall_blocked_after_landing"
 	if late && !blockRecall() {
 		t.Error("fixture: could not introduce the native recall block at the field stop")
@@ -180,6 +220,20 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		t.Error("the single paid spare did not land at its original public destination")
 		return false
 	}
+	if foreign || registered {
+		if w.elderPos(e) != wantRecord || e.char.Hometown != wantBirth || e.char.Elder != wantElder || e.char.SavePoints != wantFlags {
+			t.Error("return changed the resident's birth village or real NPC record")
+			return false
+		}
+		if foreign {
+			for _, item := range e.inv {
+				if item == spare {
+					t.Error("the purchased spare instance survived the one-ticket return")
+					return false
+				}
+			}
+		}
+	}
 	if !needSpare && !late {
 		home := w.elderPos(e)
 		if e.x != home.X || e.y != home.Y {
@@ -188,4 +242,148 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 		}
 	}
 	return true
+}
+
+// Select the loaded totem whose ID actually resolves to the village's elder
+// house. Never assign Elder or SavePoints to force the desired resolution.
+func registerPracticeReturn615(t *testing.T, w *World, e *entity, village int) bool {
+	t.Helper()
+	e.char.Hometown = 0
+	if village == 1000 {
+		e.char.Hometown = 2
+	}
+	e.char.SavePoints = 1 << e.char.Hometown
+	birth := e.char.Hometown
+	var npc *entity
+	id := -1
+	for _, floor := range []int{village, village + 6} {
+		for _, n := range w.floors[floor] {
+			if n.npc == nil || n.npc.Function != "SavePoint" || n.hidden() {
+				continue
+			}
+			key, ok := savePointArg(n)
+			if ok && key >= 0 && key < 64 && !savePointFlag(e, key) && w.game.Elders[key].Floor == village+6 && (npc == nil || n.id < npc.id) {
+				npc, id = n, key
+			}
+		}
+	}
+	if npc == nil || e.char.Elder != -1 || w.elderPos(e).Floor == village+6 {
+		t.Errorf("fixture: no unregistered native totem resolving to %d from a different birth village", village+6)
+		return false
+	}
+	if spec, ok := data.ArgField(npc.npc.Arg, "GetItem"); ok && !strings.Contains(npc.npc.Arg, "NOITEM") {
+		needs := parseNeeds(strings.Split(spec, ",")[0], "&", false)
+		for _, need := range needs {
+			def := w.game.Items[need.ID]
+			if def == nil || need.N <= 0 {
+				t.Error("fixture: missing actual totem offering")
+				return false
+			}
+			for range need.N {
+				if w.addItem(e.inv, w.newItem(def)) < data.EquipSlots {
+					t.Error("fixture: could not carry the real totem offering")
+					return false
+				}
+			}
+		}
+	}
+	// The loaded fishing totem has no walkable one-tile ring. Use the
+	// original facing reach of two, with no warp under the resident.
+	for distance := 1; distance <= 2; distance++ {
+		for _, d := range [][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {-1, 1}, {1, -1}, {1, 1}} {
+			x, y := npc.x+distance*d[0], npc.y+distance*d[1]
+			if _, warp := w.game.WarpAt(npc.floor, x, y); warp || !w.aiWalkable(npc.floor, x, y) {
+				continue
+			}
+			w.placeOnFloor(e, npc.floor, x, y, e.dir)
+			w.talkNPC(e, npc)
+			if win := e.window; win != nil && win.npc == npc.id && win.seq == seqSavePoint && win.buttons&BtnYes != 0 {
+				w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
+			}
+			if e.char.Elder == id && savePointFlag(e, id) && e.char.Hometown == birth && w.elderPos(e) == w.game.Elders[id] {
+				w.dismissWindow(e)
+				return true
+			}
+		}
+	}
+	t.Errorf("native totem did not register the real %d landing", village+6)
+	return false
+}
+
+func observePracticeReturnHandback615(t *testing.T, w *World, e *entity, task *playerAssistTask, run *residentSharedAssist, protected *Item) bool {
+	t.Helper()
+	clock := w.now
+	start := clock()
+	now := start
+	w.now = func() time.Time { return now }
+	defer func() { w.now = clock }()
+	p, r := e.aiActor, e.aiActor.resident
+	w.aiActors.nextTick = start // open the fixture's first real beat only
+	p.suspended, p.nextStep = false, start
+	// Same field leg and original practice, now genuinely needs recovery.
+	// Do not call return, resume, drop, handback or cancellation from the test.
+	e.char.HP = 1
+	if !w.belowEncounterHP(e, 85) || w.residentCanFieldRecover(e) {
+		t.Error("fixture: need actual low HP without field recovery")
+		return false
+	}
+	before := readShinzoWait615Trace(w, e)
+	record := w.elderPos(e)
+	var paused, handed time.Time
+	for !now.After(start.Add(3 * time.Minute)) {
+		for _, step := range []func(){w.tickAIActors, w.tickConfiguredFieldRecovery, w.tickPlayerAssistTasks, w.tickHumanStayEncounters} {
+			old := r.sharedAssistHandback
+			step()
+			current := readShinzoWait615Trace(w, e)
+			originalItem := false
+			for _, it := range e.inv {
+				originalItem = originalItem || it == protected
+			}
+			if p.entity != e || e.aiActor != p || !originalItem || current.bag[protected.ID] != before.bag[protected.ID] || current.fares != before.fares ||
+				w.elderPos(e) != record || e.floor == before.pos[0] && (current.gold != before.gold || !maps.Equal(current.bag, before.bag)) {
+				t.Errorf("+%s original owner, protected goods, record or remote spend changed before safe return", now.Sub(start))
+				return false
+			}
+			if current.task == task && task.state == "paused" {
+				if task.reason != assistReasonAction || !strings.Contains(task.detail, returnHomeProtectedItem.message()) || run.closed || current.hold != run {
+					t.Error("unexpected pause or loss of the original blocked return")
+					return false
+				}
+				if paused.IsZero() {
+					paused = now
+				}
+			} else if !paused.IsZero() && current.task == task && task.state == "running" && e.floor == before.pos[0] {
+				t.Error("blocked return resumed while its original blocker remained")
+				return false
+			}
+			if current.task != nil && current.task != task && current.training != nil && current.training.destination.campaign && e.floor == before.pos[0] {
+				t.Error("blocked resident reselected a replacement training task while still out in the same field")
+				return false
+			}
+			if hb := r.sharedAssistHandback; (!hb.at.Equal(old.at) || hb.id != old.id || hb.reason != old.reason) && hb.id == run.id && hb.reason == assistReasonAction && hb.at.Equal(now) &&
+				!paused.IsZero() && run.closed && current.hold != run && current.task != task &&
+				(task.result().Reason == assistReasonStopped || hb.planTask == task && hb.planEntity == e) {
+				if !handed.IsZero() {
+					t.Error("duplicate handback of the original blocked practice")
+					return false
+				}
+				handed = now
+			}
+			if w.trainingBase(e) && e.floor != before.pos[0] && (current.task == task && current.hold == run || !handed.IsZero()) {
+				t.Logf("+%s normal scheduler brought resident with original item to supported floor %d", now.Sub(start), e.floor)
+				return true
+			}
+		}
+		if !handed.IsZero() && now.Sub(handed) >= 30*time.Second {
+			t.Logf("one explicit handback +%s; no replacement loop for 30s, still on floor %d (not a return)", handed.Sub(start), e.floor)
+			return true
+		}
+		next := w.aiActors.nextTick
+		if !next.After(now) {
+			break
+		}
+		now = next
+	}
+	t.Errorf("blocked return still unresolved: natural_pause=%t handback=%t floor=%d task_state=%q reason=%q", !paused.IsZero(), !handed.IsZero(), e.floor, task.state, task.reason)
+	return false
 }

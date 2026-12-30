@@ -58,6 +58,11 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 
 func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordinary, bossEntry, omitGearReturnKey bool) {
 	t.Helper()
+	runShinzoWaitWindow615(t, path, level, peerCaves, ordinary, bossEntry, omitGearReturnKey, nil)
+}
+
+func runShinzoWaitWindow615(t *testing.T, path string, level int, peerCaves, ordinary, bossEntry, omitGearReturnKey bool, long *shinzoPracticeLong615) {
+	t.Helper()
 	w, _, g := trainingCampaignTestWorld(t)
 	completed := false
 	w.Do(func() {
@@ -66,6 +71,9 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 		now := start
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
+		if long != nil {
+			w.RecordAIHistory = true // use the native debit ledger in this new arm only
+		}
 		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
 			t.Error(err)
 			return
@@ -187,7 +195,7 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 				beforeChoice = trace.readQuestProgress(e, now, "", 0)
 				r.practiceRankingTrace = &menu
 			}
-			w.tickAIActors()
+			long.phase(t, w, e, start, now, "resident", w.tickAIActors)
 			if sampleMenu {
 				r.practiceRankingTrace = nil
 			}
@@ -234,13 +242,13 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 			// Attribute the wait to this dispatch, before another executor runs.
 			waits, actorFrame = p.goal == peerWait, readShinzoWait615(w, e)
 			trace.observe(t, w, e, now, "resident", waits, false)
-			w.tickConfiguredFieldRecovery()
+			long.phase(t, w, e, start, now, "field_recovery", w.tickConfiguredFieldRecovery)
 			trace.observe(t, w, e, now, "field_recovery", false, false)
 			trainBefore := readShinzoTraining615(w, e)
-			w.tickPlayerAssistTasks()
+			long.phase(t, w, e, start, now, "assist_task", w.tickPlayerAssistTasks)
 			trainingAdvance = trainBefore.advancedTo(readShinzoTraining615(w, e))
 			trace.observe(t, w, e, now, "assist_task", false, trainingAdvance)
-			w.tickHumanStayEncounters()
+			long.phase(t, w, e, start, now, "stay_encounter", w.tickHumanStayEncounters)
 			trace.observe(t, w, e, now, "stay_encounter", false, false)
 			return
 		}
@@ -358,6 +366,20 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 		// A changed goal, partner lookup, movement alone or a fight handle
 		// cannot pass. Require a real credited settlement or bound preparation.
 		previous := before
+		if long != nil {
+			// Independent replay, not a grace period for the original red arm.
+			until := start.Add(6 * time.Minute)
+			for !long.complete() {
+				next := w.aiActors.nextTick
+				if !next.After(now) || next.After(until) {
+					break
+				}
+				now = next
+				pulse()
+			}
+			completed = long.finish(t, w, e, p, now.Sub(start), before.fares) && !t.Failed()
+			return
+		}
 		for until := start.Add(2 * time.Minute); ; {
 			after := readShinzoWait615(w, e)
 			if e.aiActor != p || p.entity != e || e.char.Trans != 0 || kingGateIncomplete(e) || !e.eventDone(4) ||
