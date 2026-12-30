@@ -43,14 +43,33 @@ const (
 type residentGuardAdvice struct {
 	Post            int
 	Level, PetLevel int
-	Won             int64 // when the witness won: which evidence this is
+	Won             int64 // when the witness won
 	Until           time.Time
+
+	// Witness is the fight behind the answer when it was adopted. It is never
+	// filled in later from what the thread carries by then.
+	Witness string `json:",omitempty"`
 }
 
-// from tells whether h still carries the exact evidence that was adopted. The
-// same levels won again later are other evidence.
+// from tells whether h still carries the exact fight that was adopted. The
+// same levels won again, or won by somebody else in the same second, are other
+// evidence. Without a readable mark on both sides nothing shows they are one.
 func (a residentGuardAdvice) from(h *residentQuestHelp) bool {
-	return h.Proof == questProofWin && h.WitnessAt == a.Won && h.WitnessLevel == a.Level && h.WitnessPet == a.PetLevel
+	return guardWitnessKnown(a.Witness) && h.Witness == a.Witness &&
+		h.Proof == questProofWin && h.WitnessAt == a.Won && h.WitnessLevel == a.Level && h.WitnessPet == a.PetLevel
+}
+
+// guardWitness marks one real fight: whose it was, against which guardian and
+// when. The witness's own record gives the same mark again after a reload. It
+// only tells two fights apart: it proves no win, and is never shown or put
+// into text.
+func guardWitness(e *entity, key string, note residentGuardNote) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "guard-win\x00%s\x00%s\x00%d", e.aiActor.key, key, note.WonAt.UnixNano()))
+	return fmt.Sprintf("%x", sum[:16])
+}
+
+func guardWitnessKnown(mark string) bool {
+	return len(mark) == 32 && strings.Trim(mark, "0123456789abcdef") == ""
 }
 
 // residentGuardNote is one resident's own record against one guardian,
@@ -283,8 +302,10 @@ func servesLife(trans int) func(*ResidentBBSPost) bool {
 	}
 }
 
+// usableWin: an answer that does not say which fight it came from holds nobody.
+// Its witness answers again from its own record.
 func (h *residentQuestHelp) usableWin(now time.Time) bool {
-	return h.Proof == questProofWin && h.WitnessAt > 0 && h.WitnessAt <= now.Unix() && h.WitnessLevel > 0 && h.WitnessLevel <= MaxLevel &&
+	return h.Proof == questProofWin && guardWitnessKnown(h.Witness) && h.WitnessAt > 0 && h.WitnessAt <= now.Unix() && h.WitnessLevel > 0 && h.WitnessLevel <= MaxLevel &&
 		h.WitnessPet >= 0 && h.WitnessPet <= MaxLevel && h.WitnessTrans >= 0 && !h.disputed()
 }
 
@@ -363,8 +384,8 @@ func guardWinRefuted(failed []residentGuardRefutal, note residentGuardNote) bool
 // there while the older thread still offers it. The threads hold copies of one
 // record, so the fullest counts are taken and never added up. An expired
 // thread still tells what happened, but offers nothing itself.
-func (w *World) guardWinRecord(key string, note residentGuardNote) (worked, failed int) {
-	win := residentGuardAdvice{Level: note.WonLevel, PetLevel: note.WonPet, Won: note.WonAt.Unix()}
+func (w *World) guardWinRecord(key, witness string, note residentGuardNote) (worked, failed int) {
+	win := residentGuardAdvice{Level: note.WonLevel, PetLevel: note.WonPet, Won: note.WonAt.Unix(), Witness: witness}
 	for i, p := range w.aiActors.bbs.posts {
 		if !w.guardThread(i, key) {
 			continue
@@ -394,7 +415,7 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 	}
 	changed := own && !h.Resolved
 	h.Resolved = h.Resolved || own
-	better := h.Proof != questProofWin || h.WitnessTrans != note.WonTrans
+	better := h.Proof != questProofWin || h.WitnessTrans != note.WonTrans || !guardWitnessKnown(h.Witness)
 	if !better {
 		better = h.disputed() || note.WonLevel <= h.WitnessLevel && note.WonPet <= h.WitnessPet &&
 			(note.WonLevel < h.WitnessLevel || note.WonPet < h.WitnessPet)
@@ -402,9 +423,10 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 	if better && !guardWinRefuted(w.guardRefutals(key), note) {
 		// Read before the win is written here, or this post would pass the
 		// record of the win it replaces off as this one's.
-		worked, failed := w.guardWinRecord(key, note)
+		witness := guardWitness(e, key, note)
+		worked, failed := w.guardWinRecord(key, witness, note)
 		h.Proof, h.WitnessLevel, h.WitnessPet, h.WitnessTrans = questProofWin, note.WonLevel, note.WonPet, note.WonTrans
-		h.Worked, h.Failed = worked, failed
+		h.Worked, h.Failed, h.Witness = worked, failed, witness
 		h.WitnessAt, changed = note.WonAt.Unix(), true
 		if !own {
 			w.recordAIProfile(e.aiActor, "论坛回帖", fmt.Sprintf("按本人胜场答复%s的%s：单人获胜时人物 %d 级、战宠 %d 级",
@@ -560,7 +582,7 @@ func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) 
 	if end := note.LostAt.Add(residentGuardAdviceLife); end.Before(until) {
 		until = end
 	}
-	advice := residentGuardAdvice{Post: p.ID, Level: h.WitnessLevel, PetLevel: h.WitnessPet, Won: h.WitnessAt, Until: until}
+	advice := residentGuardAdvice{Post: p.ID, Level: h.WitnessLevel, PetLevel: h.WitnessPet, Won: h.WitnessAt, Until: until, Witness: h.Witness}
 	if !w.guardAdviceUnmet(e, note, advice) {
 		return // keep an earlier adoption so the coming fight can report back
 	}

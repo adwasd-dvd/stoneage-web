@@ -863,6 +863,11 @@ func TestResidentGuardAdviceRejectsBadPosts(t *testing.T) {
 		{"win from the future", func(c *guardAdviceCase, p *ResidentBBSPost) {
 			p.Event.QuestHelp.WitnessAt = c.now.Add(24 * time.Hour).Unix()
 		}, false},
+		{"no witness mark", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Event.QuestHelp.Witness = "" }, false},
+		{"short witness mark", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Event.QuestHelp.Witness = "0123456789abcdef" }, false},
+		{"broken witness mark", func(_ *guardAdviceCase, p *ResidentBBSPost) {
+			p.Event.QuestHelp.Witness = strings.Repeat("?", 32)
+		}, false},
 		{"other board", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Board = "chat" }, false},
 		{"conflicting copy", func(c *guardAdviceCase, p *ResidentBBSPost) {
 			c.w.aiActors.bbs.conflictedIDs = map[int]bool{p.ID: true}
@@ -1830,5 +1835,435 @@ func TestResidentGuardAdviceRecordStaysWithItsWin(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// Two residents beat the guardian in the same instant at the same levels, in
+// fights of their own. What readers found out about one says nothing about the
+// other, whether the first thread has ended or both are live.
+func TestResidentGuardAdviceTwoFightsInOneSecond(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		for _, reloaded := range []bool{false, true} {
+			for _, fails := range []bool{false, true} {
+				t.Run(fmt.Sprintf("old thread ended=%v/reloaded=%v/fails=%v", ended, reloaded, fails), func(t *testing.T) {
+					runGuardAdvice(t, 6, true, func(c *guardAdviceCase) {
+						const first, late, a, b, third, winner = 0, 1, 2, 3, 4, 5
+						// Part of a second is all that a save could lose here.
+						*c.now = c.now.Add(123456789)
+						c.fight(c.es[first], "lose")
+						until, won := time.Unix(c.help()[0].Event.Until, 0), c.now.Unix()
+						for _, i := range []int{a, b} {
+							c.levels(c.es[i], 95, 92)
+							c.fight(c.es[i], "win")
+						}
+						c.fight(c.es[winner], "lose")
+						c.tick(time.Minute, c.es[winner])
+						c.levels(c.es[winner], 95, 92)
+						c.fight(c.es[winner], "win")
+						c.tick(until.Add(-3 * time.Hour).Sub(*c.now))
+						c.fight(c.es[third], "lose")
+						c.tick(time.Minute, c.es[third]) // it notes its native hold
+
+						if reloaded {
+							re, done := c.reload(c.w.game, *c.now)
+							defer done()
+							c = re
+						}
+						mark := func(i int) string { return guardWitness(c.es[i], c.key, c.es[i].aiActor.resident.guardNotes[c.key]) }
+						old := c.help()[0].Event.QuestHelp
+						if len(c.help()) != 1 || old.Witness != mark(a) || old.Witness == mark(b) || old.WitnessAt != won || old.Worked != 1 || old.Failed != 0 {
+							t.Fatalf("fixture needs the first fight with one real success %+v", old)
+						}
+
+						at := until.Add(-3 * time.Minute)
+						if ended {
+							at = until.Add(time.Minute)
+						}
+						c.tick(at.Sub(*c.now))
+						c.fight(c.es[late], "lose")
+						c.tick(time.Minute, c.es[b])
+						if len(c.help()) != 2 {
+							t.Fatalf("want one new question, have %d", len(c.help()))
+						}
+						post := c.help()[1]
+						h := post.Event.QuestHelp
+						same := func(when string, failed int) {
+							t.Helper()
+							if h.Witness != mark(b) || h.WitnessAt != won || h.WitnessLevel != 95 || h.WitnessPet != 92 || h.Worked != 0 || h.Failed != failed || len(h.Refutals) != failed {
+								t.Errorf("%s: want 0/%d for the second fight, got %+v", when, failed, h)
+							}
+							if old.Witness != mark(a) || old.Worked != 1 || old.Failed != 0 || len(old.Refutals) != 0 {
+								t.Errorf("%s: the first fight's record changed %+v", when, old)
+							}
+						}
+						same("answered", 0)
+						c.tick(time.Minute, c.es[late])
+						if got := c.es[late].aiActor.resident.guardNotes[c.key].Advice; got == nil || got.Post != post.ID || got.Witness != mark(b) {
+							t.Fatalf("fixture must adopt the second fight, got %+v", got)
+						}
+						failed := 0
+						if fails {
+							failed = 1
+							c.levels(c.es[late], 95, 92)
+							c.fight(c.es[late], "lose")
+						}
+						same("fought", failed)
+
+						if c.now.Before(c.hold(c.es[third])) {
+							t.Fatal("the third reader is held by something else")
+						}
+						if fails && !ended {
+							// The first fight's own answer still stands, to its own end.
+							c.w.stepResidentGuardAdvice(c.es[third])
+							if got, ok := c.w.residentGuardAdvice(c.es[third], c.plan.ID); !ok || got.Post != c.help()[0].ID {
+								t.Errorf("the first answer went with the second %+v %v", got, ok)
+							}
+							if c.buys(c.es[third]) {
+								t.Error("bought against the first answer")
+							}
+						}
+						// Past the old thread and one step of the hold. Both
+						// winners go on reading and must not revive the answer.
+						c.tick(2*time.Minute+residentGuardHoldStep+time.Minute, c.es[a], c.es[b], c.es[third])
+						same("later", failed)
+						if _, ok := c.w.residentGuardAdvice(c.es[third], c.plan.ID); ok == fails {
+							t.Errorf("advised=%v after failures=%d", ok, failed)
+						}
+						if got := c.buys(c.es[third]); got != fails {
+							t.Errorf("bought=%v after failures=%d", got, failed)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// The thread moves from the adopted win to an easier one, and back to the
+// first levels. Only the fight that was adopted takes the reader's result: a
+// peer's fight in the same second does not, nor does one nobody can tell
+// apart any more because an older version saved it without the mark.
+func TestResidentGuardAdviceSettlesTheAdoptedFight(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		other        bool // the peer's fight comes back instead
+		post, advice bool // the mark was dropped there
+		counted      bool
+	}{
+		{"same fight", false, false, false, true},
+		{"another fight", true, false, false, false},
+		{"post without a mark", false, true, false, false},
+		{"adoption without a mark", false, false, true, false},
+		{"neither has a mark", false, true, true, false},
+		{"another fight, neither has a mark", true, true, true, false},
+	} {
+		for _, reloaded := range []bool{false, true} {
+			for _, result := range []string{"win", "lose"} {
+				t.Run(fmt.Sprintf("%s/reloaded=%v/%s", tc.name, reloaded, result), func(t *testing.T) {
+					runGuardAdvice(t, 5, true, func(c *guardAdviceCase) {
+						reader, a, b, easier, other := c.es[0], c.es[1], c.es[2], c.es[3], c.es[4]
+						*c.now = c.now.Add(123456789)
+						c.fight(reader, "lose")
+						c.fight(other, "lose")
+						won := c.now.Unix()
+						for _, e := range []*entity{a, b} {
+							c.levels(e, 95, 92)
+							c.fight(e, "win")
+						}
+						c.tick(time.Minute, reader)
+						adopted := c.help()[0].Event.QuestHelp.Witness
+						c.levels(easier, 90, 88)
+						c.fight(easier, "win")
+						c.tick(time.Minute, other)
+						c.levels(other, 90, 88)
+						c.fight(other, "lose")
+						if h := c.help()[0].Event.QuestHelp; h.WitnessLevel != 90 || !h.disputed() {
+							t.Fatalf("fixture must refute the easier win %+v", h)
+						}
+						back := a
+						if tc.other {
+							back = b
+						}
+						c.tick(time.Minute, back)
+						h := c.help()[0].Event.QuestHelp
+						note := reader.aiActor.resident.guardNotes[c.key]
+						if h.WitnessAt != won || h.WitnessLevel != 95 || h.Worked != 0 || h.Failed != 0 || (h.Witness == adopted) == tc.other ||
+							note.Advice == nil || note.Advice.Witness != adopted || note.Advice.Won != won {
+							t.Fatalf("fixture must come back to the same second, got %+v and %+v", h, note.Advice)
+						}
+						// The save holds the mark. No text or history does.
+						saved, err := json.Marshal(c.help()[0])
+						if err != nil || !strings.Contains(string(saved), h.Witness) {
+							t.Fatalf("the post is saved without its mark: %v", err)
+						}
+						for _, e := range c.es {
+							for _, line := range e.aiActor.history {
+								if text := fmt.Sprint(line); strings.Contains(text, h.Witness) || strings.Contains(text, adopted) {
+									t.Fatalf("a mark reached the history: %s", text)
+								}
+							}
+						}
+						if text := residentBBSEventText(c.help()[0].Event); strings.Contains(text, h.Witness) {
+							t.Fatalf("a mark reached the text: %s", text)
+						}
+
+						if tc.post {
+							h.Witness = ""
+							c.w.saveResidentBBSPost(c.help()[0])
+						}
+						if tc.advice {
+							without := *note.Advice
+							without.Witness = ""
+							note.Advice = &without
+							reader.aiActor.resident.guardNotes[c.key] = note
+						}
+						if reloaded {
+							re, done := c.reload(c.w.game, *c.now)
+							defer done()
+							c = re
+							reader = c.es[0]
+						}
+						c.levels(reader, 95, 92)
+						c.fight(reader, result)
+						worked, failed := 0, 0
+						if tc.counted && result == "win" {
+							worked = 1
+						} else if tc.counted {
+							failed = 1
+						}
+						if h := c.help()[0].Event.QuestHelp; h.WitnessLevel != 95 || h.Worked != worked || h.Failed != failed {
+							t.Fatalf("want %d/%d, got %+v", worked, failed, h)
+						}
+						if reader.aiActor.resident.guardNotes[c.key].Advice != nil {
+							t.Fatal("the adoption must be settled once")
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// The post and the adoption are saved apart, each with the mark and the second
+// of the win. The same mark does not make up for a second that differs in one
+// of them: both must match before a result is counted or an answer holds.
+func TestResidentGuardAdviceNeedsTheSameSecond(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		advice, adopted, peer int64 // seconds the saved copy is off by
+		held                  bool  // the adopted answer still holds
+		counted               [2]bool
+	}{
+		{"all the same", 0, 0, 0, true, [2]bool{true, true}},
+		{"adoption earlier", -1, 0, 0, false, [2]bool{}},
+		{"adoption later", 1, 0, 0, false, [2]bool{}},
+		{"adopted thread earlier", 0, -1, 0, false, [2]bool{}},
+		{"adopted thread later", 0, 1, 0, false, [2]bool{}},
+		{"other thread earlier", 0, 0, -1, true, [2]bool{true, false}},
+		{"other thread later", 0, 0, 1, true, [2]bool{true, false}},
+	} {
+		for _, result := range []string{"win", "lose"} {
+			t.Run(tc.name+"/"+result, func(t *testing.T) {
+				runGuardAdvice(t, 3, true, func(c *guardAdviceCase) {
+					reader, late, peer := c.es[0], c.es[1], c.es[2]
+					c.fight(reader, "lose")
+					until, won := time.Unix(c.help()[0].Event.Until, 0), c.now.Unix()
+					c.levels(peer, 95, 92)
+					c.fight(peer, "win")
+					c.tick(time.Minute, reader)
+					c.tick(until.Add(-3 * time.Minute).Sub(*c.now))
+					c.fight(late, "lose")
+					c.tick(time.Minute, peer)
+
+					posts, note := c.help(), reader.aiActor.resident.guardNotes[c.key]
+					if len(posts) != 2 || note.Advice == nil || note.Advice.Post != posts[0].ID || note.Advice.Won != won {
+						t.Fatalf("want the first of two threads adopted, have %d and %+v", len(posts), note.Advice)
+					}
+					mark, times := note.Advice.Witness, [2]int64{won + tc.adopted, won + tc.peer}
+					for i, p := range posts {
+						if h := p.Event.QuestHelp; h.Witness != mark || h.WitnessAt != won || h.Worked != 0 || h.Failed != 0 {
+							t.Fatalf("thread %d must carry the same win %+v", i, h)
+						}
+						p.Event.QuestHelp.WitnessAt = times[i]
+						c.w.saveResidentBBSPost(p)
+					}
+					moved := *note.Advice
+					moved.Won += tc.advice
+					note.Advice = &moved
+					reader.aiActor.resident.guardNotes[c.key] = note
+
+					re, done := c.reload(c.w.game, *c.now)
+					defer done()
+					reader, posts = re.es[0], re.help()
+					// kept: the adoption is still the one loaded, and nothing but
+					// the second can keep it from its thread.
+					kept := func(when string) {
+						t.Helper()
+						note := reader.aiActor.resident.guardNotes[re.key]
+						a := note.Advice
+						if len(posts) != 2 || a == nil || a.Post != posts[0].ID || a.Witness != mark || !guardWitnessKnown(mark) || a.Won != won+tc.advice ||
+							a.Level != 95 || a.PetLevel != 92 || !re.now.Before(a.Until) || !re.w.guardLossStands(reader, re.key, note) {
+							t.Fatalf("%s: the adoption changed or ended: %+v", when, a)
+						}
+						for i, p := range posts {
+							h := p.Event.QuestHelp
+							if h.Witness != mark || h.WitnessAt != times[i] || h.WitnessLevel != 95 || h.WitnessPet != 92 || h.WitnessTrans != reader.char.Trans ||
+								!h.usableWin(*re.now) || re.now.Unix() >= p.Event.Until {
+								t.Fatalf("%s: thread %d is unusable for another reason: %+v", when, i, h)
+							}
+						}
+					}
+					kept("loaded")
+					if _, ok := re.w.residentGuardAdvice(reader, re.plan.ID); ok != tc.held {
+						t.Errorf("advised=%v, want %v", ok, tc.held)
+					}
+					// At the advised levels a step keeps the adoption as it was.
+					re.levels(reader, 95, 92)
+					re.tick(time.Minute, reader)
+					kept("after a step")
+
+					re.fight(reader, result)
+					for i, p := range posts {
+						worked, failed := 0, 0
+						if tc.counted[i] && result == "win" {
+							worked = 1
+						} else if tc.counted[i] {
+							failed = 1
+						}
+						if h := p.Event.QuestHelp; h.Worked != worked || h.Failed != failed || len(h.Refutals) != failed || h.Witness != mark || h.WitnessAt != times[i] {
+							t.Errorf("thread %d: want %d/%d and the same win, got %+v", i, worked, failed, h)
+						}
+					}
+					if reader.aiActor.resident.guardNotes[re.key].Advice != nil || len(re.help()) != 2 {
+						t.Error("the adoption must be settled once, on the two threads")
+					}
+				})
+			})
+		}
+	}
+}
+
+// The same resident repeats the same win on a newer thread after a reload. The
+// record goes with it, unless an older version saved the post without the
+// mark: then it starts empty. A refuted win stays refuted either way.
+func TestResidentGuardAdviceRecordSurvivesAReload(t *testing.T) {
+	unmarked := func(h *residentQuestHelp) { h.Witness = "" }
+	for _, tc := range []struct {
+		name           string
+		failures       int
+		change         func(*residentQuestHelp)
+		worked, failed int // on the new thread
+		refuted        bool
+	}{
+		{"one success", 0, nil, 1, 0, false},
+		{"one success, one failure", 1, nil, 1, 1, false},
+		{"one success, no mark", 0, unmarked, 0, 0, false},
+		{"one success, one failure, no mark", 1, unmarked, 0, 0, false},
+		{"broken mark", 1, func(h *residentQuestHelp) { h.Witness = strings.ToUpper(h.Witness[:31]) + "G" }, 0, 0, false},
+		{"refuted", 2, nil, 0, 0, true},
+		{"refuted, no mark", 2, unmarked, 0, 0, true},
+		{"refuted, only the count left", 2, func(h *residentQuestHelp) { h.Witness, h.Refutals = "", nil }, 0, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runGuardAdvice(t, 6, true, func(c *guardAdviceCase) {
+				peer, winner, losers := c.es[2], c.es[3], c.es[4:6]
+				*c.now = c.now.Add(123456789)
+				c.fight(c.es[0], "lose")
+				until := time.Unix(c.help()[0].Event.Until, 0)
+				c.levels(peer, 95, 92)
+				c.fight(peer, "win")
+				readers := append([]*entity{winner}, losers...)
+				for _, e := range readers {
+					c.fight(e, "lose")
+				}
+				c.tick(time.Minute, readers...)
+				c.levels(winner, 95, 92)
+				c.fight(winner, "win")
+				for _, e := range losers[:tc.failures] {
+					c.levels(e, 95, 92)
+					c.fight(e, "lose")
+				}
+				old := c.help()[0].Event.QuestHelp
+				mark := old.Witness
+				if !guardWitnessKnown(mark) || old.Worked != 1 || old.Failed != tc.failures || old.disputed() != tc.refuted {
+					t.Fatalf("fixture %+v", old)
+				}
+				if tc.change != nil {
+					tc.change(old)
+					c.w.saveResidentBBSPost(c.help()[0])
+				}
+
+				re, done := c.reload(c.w.game, until.Add(time.Minute))
+				defer done()
+				if re.help()[0].Event.QuestHelp.Witness != old.Witness {
+					t.Fatal("the reload changed the mark")
+				}
+				re.fight(re.es[1], "lose")
+				re.tick(time.Minute, re.es[2])
+				if len(re.help()) != 2 {
+					t.Fatalf("want one new question, have %d", len(re.help()))
+				}
+				h := re.help()[1].Event.QuestHelp
+				if tc.refuted {
+					if h.Proof != "" || h.Witness != "" || len(h.Refutals) != 1 {
+						t.Fatalf("a refuted win came back %+v", h)
+					}
+					return
+				}
+				if !h.usableWin(*re.now) || h.Witness != mark || h.Worked != tc.worked || h.Failed != tc.failed {
+					t.Fatalf("want %d/%d and the same mark, got %+v", tc.worked, tc.failed, h)
+				}
+			})
+		})
+	}
+}
+
+// An older version saved a live answer without its mark. It holds nobody until
+// the witness answers again from its own record.
+func TestResidentGuardAdviceUnmarkedAnswerIsGivenAgain(t *testing.T) {
+	runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+		c.fight(c.es[0], "lose")
+		c.levels(c.es[1], 95, 92)
+		c.fight(c.es[1], "win")
+		c.help()[0].Event.QuestHelp.Witness = ""
+		c.w.saveResidentBBSPost(c.help()[0])
+		c.tick(time.Minute, c.es[0]) // it notes its native hold
+		re, done := c.reload(c.w.game, *c.now)
+		defer done()
+		re.tick(residentScriptDeathHold+time.Minute, re.es[0])
+		if _, ok := re.w.residentGuardAdvice(re.es[0], re.plan.ID); ok || re.now.Before(re.hold(re.es[0])) {
+			t.Fatal("an unmarked answer holds a reader")
+		}
+		re.tick(time.Minute, re.es[1])
+		re.tick(time.Minute, re.es[0])
+		h := re.help()[0].Event.QuestHelp
+		if len(re.help()) != 1 || h.Witness != guardWitness(re.es[1], re.key, re.es[1].aiActor.resident.guardNotes[re.key]) || !h.usableWin(*re.now) {
+			t.Fatalf("not answered again %+v", h)
+		}
+		if a, ok := re.w.residentGuardAdvice(re.es[0], re.plan.ID); !ok || a.Witness != h.Witness || re.buys(re.es[0]) {
+			t.Fatalf("the new answer does not hold %+v %v", a, ok)
+		}
+	})
+}
+
+// A mark tells person, guardian and instant apart, and survives a save.
+func TestResidentGuardWitnessMarksOneFight(t *testing.T) {
+	one := &entity{aiActor: &aiActorProfile{key: "one"}}
+	two := &entity{aiActor: &aiActorProfile{key: "two"}}
+	note := residentGuardNote{WonAt: time.Date(2026, 12, 9, 21, 0, 0, 123456789, time.FixedZone("", 9*60*60)), WonLevel: 95, WonPet: 92}
+	mark := guardWitness(one, "guard", note)
+	later := note
+	later.WonAt = later.WonAt.Add(time.Nanosecond)
+	for name, other := range map[string]string{
+		"person": guardWitness(two, "guard", note), "guardian": guardWitness(one, "other", note), "instant": guardWitness(one, "guard", later),
+	} {
+		if !guardWitnessKnown(other) || other == mark {
+			t.Errorf("another %s has the same mark %q", name, other)
+		}
+	}
+	raw, err := json.Marshal(note)
+	var saved residentGuardNote
+	if err != nil || json.Unmarshal(raw, &saved) != nil || guardWitness(one, "guard", saved) != mark || !guardWitnessKnown(mark) {
+		t.Errorf("the save changed the mark %q: %s", mark, raw)
 	}
 }

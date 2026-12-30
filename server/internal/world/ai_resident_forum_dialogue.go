@@ -26,7 +26,8 @@ type residentQuestHelp struct {
 	// readers that fought again on this exact win. Refutals keeps the levels
 	// that failed, so an older win cannot bring them back (#713). Life is
 	// the transmigration that asks, plus one, and only that life answers.
-	// Posts from before it have none; see servesLife.
+	// Posts from before it have none; see servesLife. Witness marks the one
+	// fight an answer rests on; see guardWitness. It stays in the save.
 	Guard        string `json:"guard,omitempty"`
 	Life         int    `json:"life,omitempty"`
 	WitnessPet   int    `json:"witnessPet,omitempty"`
@@ -34,6 +35,7 @@ type residentQuestHelp struct {
 	WitnessAt    int64  `json:"witnessAt,omitempty"`
 	Worked       int    `json:"worked,omitempty"`
 	Failed       int    `json:"failed,omitempty"`
+	Witness      string `json:"witness,omitempty"`
 
 	Refutals []residentGuardRefutal `json:"refutals,omitempty"`
 	// The single record written before Refutals. Read, never written.
