@@ -422,7 +422,15 @@ func (w *World) stepResidentGuardAdvice(e *entity) {
 		return
 	}
 	r, now := e.aiActor.resident, w.now()
-	if len(r.guardNotes) == 0 || now.Before(r.nextGuardAdvice) && !guardAdviceReleased(e) {
+	if len(r.guardNotes) == 0 {
+		return
+	}
+	// Seen before the limit: a party shorter than a minute may start and end
+	// between two reads.
+	if guardAdviceBusy(e) {
+		r.guardAdviceWaits()
+	}
+	if now.Before(r.nextGuardAdvice) && !guardAdviceReleased(e) {
 		return
 	}
 	r.nextGuardAdvice = now.Add(residentGuardAdviceEvery)
@@ -446,6 +454,16 @@ func (w *World) stepResidentGuardAdvice(e *entity) {
 func guardAdviceBusy(e *entity) bool {
 	s := e.aiActor.resident.script
 	return e.party != nil || s != nil && s.activityID == residentGuardAdviceQuest
+}
+
+// guardAdviceWaits marks every loss whose answer cannot be applied now.
+func (r *aiResident) guardAdviceWaits() {
+	for key, note := range r.guardNotes {
+		if !note.waiting && !note.LostAt.IsZero() {
+			note.waiting = true
+			r.guardNotes[key] = note
+		}
+	}
 }
 
 func guardAdviceReleased(e *entity) bool {

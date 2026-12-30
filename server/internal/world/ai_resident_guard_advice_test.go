@@ -1346,3 +1346,105 @@ func TestResidentGuardAdviceAfterScriptOrParty(t *testing.T) {
 		}
 	}
 }
+
+// The whole interruption fits between two reads a minute apart, and the native
+// hold runs out inside it: read 24:55, step 24:59, answer 25:05, free 25:10.
+func TestResidentGuardAdviceAfterShortInterruption(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		busy          string // what the 24:59 step sees
+		answer        string
+		reads, bought bool
+	}{
+		{"party answered", "party", "win", true, false},
+		{"party unanswered", "party", "", true, true},
+		{"party other life", "party", "other life", true, true},
+		{"party already met", "party", "met", true, true},
+		{"own script answered", "own script", "win", true, false},
+		{"own script unanswered", "own script", "", true, true},
+		// Nothing kept these from reading, so the limit stands.
+		{"alone keeps the limit", "", "", false, true},
+		{"other script keeps the limit", "other script", "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+				author, peer := c.es[0], c.es[1]
+				r := author.aiActor.resident
+				lost := *c.now
+				step := func(at time.Duration) {
+					*c.now = lost.Add(at)
+					c.w.stepResidentGuardAdvice(author)
+				}
+				c.fight(author, "lose")
+				native := lost.Add(residentScriptDeathHold)
+				if !c.hold(author).Equal(native) || residentScriptDeathHold != 25*time.Minute {
+					t.Fatalf("native hold until %v", c.hold(author))
+				}
+				step(24*time.Minute + 55*time.Second)
+				next := lost.Add(25*time.Minute + 55*time.Second)
+				if !r.nextGuardAdvice.Equal(next) || r.guardNotes[c.key].Advice != nil {
+					t.Fatalf("first read: next %v", r.nextGuardAdvice)
+				}
+
+				switch tc.busy {
+				case "party":
+					author.party = &party{}
+				case "own script":
+					c.w.startResidentScript(author, c.prog)
+				case "other script":
+					c.w.startResidentScript(author, &activities.Script{ID: "test-other", Title: "别的活", Code: [][]string{{"delay", "1"}}})
+				}
+				step(24*time.Minute + 59*time.Second)
+				if !r.nextGuardAdvice.Equal(next) || !c.hold(author).Equal(native) {
+					t.Fatal("the busy step read or held")
+				}
+
+				*c.now = lost.Add(25*time.Minute + 5*time.Second)
+				if tc.answer != "" {
+					switch tc.answer {
+					case "met":
+						c.levels(peer, 80, 80)
+					case "other life":
+						c.levels(peer, 95, 92)
+						peer.char.Trans = author.char.Trans + 1
+					default:
+						c.levels(peer, 95, 92)
+					}
+					c.fight(peer, "win")
+				}
+				h := c.help()[0].Event.QuestHelp
+				if h.usableWin(*c.now) != (tc.answer == "win" || tc.answer == "met") {
+					t.Fatalf("answer %+v", h)
+				}
+
+				// Another fare drops expired entries from the table.
+				*c.now = lost.Add(25*time.Minute + 9*time.Second)
+				c.w.rememberResidentRouteFee(author, "test-fare")
+				if author.party = nil; r.script != nil {
+					c.w.finishResidentScript(author, "测试结束", false)
+				}
+				step(25*time.Minute + 10*time.Second)
+				if tc.reads {
+					next = c.now.Add(residentGuardAdviceEvery)
+				}
+				if !r.nextGuardAdvice.Equal(next) {
+					t.Fatalf("next read %v, want %v", r.nextGuardAdvice, next)
+				}
+				if held := c.now.Before(c.hold(author)); held == tc.bought {
+					t.Fatalf("held=%v", held)
+				}
+				if c.hold(author).After(lost.Add(residentGuardAdviceLife)) {
+					t.Fatal("held beyond its own loss")
+				}
+				// One release gives one early read.
+				step(25*time.Minute + 15*time.Second)
+				if !r.nextGuardAdvice.Equal(next) {
+					t.Fatal("the release lifted the limit twice")
+				}
+				if got := c.buys(author); got != tc.bought {
+					t.Fatalf("bought=%v want %v", got, tc.bought)
+				}
+			})
+		})
+	}
+}
