@@ -1,9 +1,13 @@
 package world
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 // Use the same legal supply answer for each model call. The test only
@@ -25,6 +29,9 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 		{name: "run advances before recheck", change: "pc"},
 		{name: "new question loses eligibility before checkout", change: "no funds"},
 		{name: "second stale reply does not rearm", change: "second stale"},
+		{name: "waiting price changes before reask", queued: true, change: "repriced"},
+		{name: "reply invalidated by newer counter price", queued: true, change: "repriced again"},
+		{name: "unrelated blocked goal waits for focused reply", queued: true, change: "independent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -58,9 +65,14 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				if tc.change == "rerank" {
 					r.intent.Goal = ""
 				}
+				const otherKey = "script:ledger-other-714"
 				option := "action/supply/" + key
 				model := ledgerPlannerTestModel{input: make(chan actorObservation, 4), reply: `{"goal":` + strconv.Quote(option) + `}`}
-				brain := NewAIDialogue(model, fishingVillage, "", "").NewActorBrain()
+				var client DialogueModel = model
+				if tc.change == "independent" {
+					client = ledger714FixedModel{option: option, input: model.input}
+				}
+				brain := NewAIDialogue(client, fishingVillage, "", "").NewActorBrain()
 				w.EnableResidentLedgerModel()
 				w.UseAIActorBrain(brain)
 				if !tc.queued {
@@ -87,7 +99,11 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 						t.Fatal("fixed reply did not post")
 					}
 					w.drain()
-					if q.replied != wantCurrent || wantCurrent && q.reply != option {
+					wantReply := option
+					if tc.change == "independent" && !slices.Contains(q.options, option) {
+						wantReply = "keep"
+					}
+					if q.replied != wantCurrent || wantCurrent && q.reply != wantReply {
 						t.Fatalf("callback recorded=%t expected=%t", q.replied, wantCurrent)
 					}
 					select {
@@ -100,6 +116,28 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				}
 				if !tc.beforeReply {
 					read(first, true)
+				}
+				wantPrice := f.price
+				var changePrice func(int)
+				if tc.change == "repriced" || tc.change == "repriced again" {
+					offer := first.supply[option]
+					if offer.fact.Gold != f.price || offer.remedy.npc == nil || f.price < 3 {
+						t.Fatal("fixture: quote must start with the real P1 counter")
+					}
+					seller, originalNPC := offer.remedy.npc, offer.remedy.npc.npc
+					defer func() { seller.npc = originalNPC }()
+					changePrice = func(price int) {
+						// Same NPC/item, new ordinary catalog. No mutation of shared
+						// game definitions, offered facts, or the resident's order.
+						local := *originalNPC
+						local.Source = "fixture-714"
+						local.Arg = fmt.Sprintf("ItemList:%d|ChangeItemCost:%d", offer.fact.ItemID, price)
+						seller.npc = &local
+						fresh := w.ledgerSupplyQuote(e, l.block(key), true)
+						if fresh.remedy.npc != seller || fresh.fact.ItemID != offer.fact.ItemID || fresh.fact.Gold != price {
+							t.Fatalf("fixture: new live quote=%d, want %d from original seller", fresh.fact.Gold, price)
+						}
+					}
 				}
 				switch tc.change {
 				case "rerank":
@@ -157,7 +195,29 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				}
 				// Advance to one tick before the existing planner cadence.
 				// Do not renew the original gap or the first question.
+				if changePrice != nil {
+					wantPrice = f.price - 1
+					changePrice(wantPrice)
+				}
+				if tc.change == "independent" {
+					since := now.Add(-30 * time.Second)
+					l.Blocked = append(l.Blocked, residentWorkBlock{
+						Key: otherKey, Title: "独立补件", Reason: residentBlockItem, Since: since, At: since,
+						RetryAfter: now.Add(5 * time.Minute), Fill: true,
+						NeedItem: activities.ContractItem{Name: "feather:3000", Count: 1}, NeedCount: 1,
+					})
+					w.observeResidentLedgerPlanner(e, l, *now)
+					if _, early := p.triggers[otherKey]; early {
+						t.Fatal("other goal should not ask before 60s")
+					}
+				}
 				*now = p.next.Add(-time.Second)
+				if tc.change == "independent" {
+					w.observeResidentLedgerPlanner(e, l, *now)
+					if b := l.block(otherKey); b == nil || p.triggers[otherKey] != ledgerGapOf(b) || p.events&ledgerPlanBlocked == 0 {
+						t.Fatal("fixture: other goal never naturally queued")
+					}
+				}
 				switch tc.change {
 				case "gift", "entry", "pc":
 					*now = p.next
@@ -173,6 +233,9 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				if second == nil || second == first || second.flightRecheck == nil || second.replied || stats.Calls != 2 || stats.Dispatched != 0 || p.events != 0 {
 					t.Fatalf("no distinct native recovery request: calls=%d floor=%d pending=%t", stats.Calls, e.floor, second != nil)
 				}
+				if tc.name == "native event after callback" && second.flightDeferred != nil {
+					t.Fatal("control: the same original event was treated as independent work")
+				}
 				// Just inside the live wait: no purchase and the same request.
 				*now = second.waitUntil.Add(-time.Nanosecond)
 				if !w.stepResidentLedgerPlanner(e) || p.pending != second || e.char.Gold != f.gold {
@@ -180,8 +243,26 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				}
 				input := read(second, true)
 				if len(input.Options) != 2 || input.Options[0] != "keep" || input.Options[1] != option ||
-					second.supply[option].run != f.run || second.supply[option].pc != 2 || second.supply[option].fact.Gold != f.price {
+					second.supply[option].run != f.run || second.supply[option].pc != 2 || second.supply[option].fact.Gold != wantPrice {
 					t.Fatal("fresh question did not isolate the currently priced original step")
+				}
+				if changePrice != nil && (input.LedgerPlanFacts == nil || len(input.LedgerPlanFacts.Supply) != 1 ||
+					input.LedgerPlanFacts.Supply[0].Gold != wantPrice || input.LedgerPlanFacts.Supply[0].Option != option) {
+					t.Fatal("fixed model did not see precisely the fresh P2 quote")
+				}
+				if tc.change == "repriced again" {
+					changePrice(f.price - 2)
+					if w.stepResidentLedgerPlanner(e) || p.pending != nil || p.flightRetry != nil || stats.Dispatched != 0 ||
+						stats.StaleAfterCallback.SupplyQuote != 1 || stats.FlightsPaid != 0 || stats.SuppliesBought != 0 || stats.SupplyGold != 0 || e.char.Gold != f.gold || w.contractItemCount(e, f.missing) != 0 {
+						t.Fatal("post-reply P3 did not retire the P2 authorization without an order or debit")
+					}
+					*now = p.next
+					w.stepResidentLedgerPlanner(e)
+					if p.pending != nil || p.flightRetry != nil || stats.Calls != 2 || stats.Dispatched != 0 || e.char.Gold != f.gold {
+						t.Fatal("P3 rejection reopened the original authorization at the next cadence")
+					}
+					completed = true
+					return
 				}
 				if tc.change == "no funds" || tc.change == "second stale" {
 					if tc.change == "no funds" {
@@ -202,7 +283,7 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				bought, advanced := false, false
 				for range 120 {
 					step()
-					if w.contractItemCount(e, f.missing) == 1 && e.char.Gold == f.gold-f.price && stats.FlightsPaid == 1 {
+					if w.contractItemCount(e, f.missing) == 1 && e.char.Gold == f.gold-wantPrice && stats.FlightsPaid == 1 {
 						bought = true
 					}
 					if r.script == f.run && f.run.pc == 3 && e.floor == 5000 {
@@ -216,8 +297,44 @@ func TestResidentLedgerStaleFlightRechecksOriginalStep(t *testing.T) {
 				x := l.find(residentTierShort, key)
 				if !bought || !advanced || x == nil || x.ID != f.entryID || stats.FlightsPaid != 1 || stats.FlightsAdvanced != 1 ||
 					stats.Calls != 2 || stats.Dispatched != 1 || w.contractItemCount(e, f.home) != 0 ||
-					w.contractItemCount(e, f.missing) != 0 || e.char.Gold != f.gold-f.price {
+					w.contractItemCount(e, f.missing) != 0 || e.char.Gold != f.gold-wantPrice {
 					t.Fatalf("expected one real debit, feather and use at the original PC: bought=%t advanced=%t paid=%d advanced receipts=%d debit=%d", bought, advanced, stats.FlightsPaid, stats.FlightsAdvanced, f.gold-e.char.Gold)
+				}
+				if tc.change == "repriced" && (stats.SuppliesBought != 1 || stats.SupplyGold != uint64(wantPrice)) {
+					t.Fatal("B1: counter did not receipt exactly one purchase at P2")
+				}
+				if tc.change == "independent" {
+					if b := l.block(otherKey); b == nil || p.triggers[otherKey] != ledgerGapOf(b) || p.events&ledgerPlanBlocked == 0 || stats.StaleAfterCallback.Event != 1 {
+						t.Fatal("focused reply must survive the earlier event and return the independent trigger once")
+					}
+					// Keep the prior purchase/PC assertions on the native path.
+					// The separate planning check uses a known idle counter after
+					// the native delay ends, so travel at destination is not C's gate.
+					for range 40 {
+						if r.script == nil {
+							break
+						}
+						step()
+					}
+					if r.script != nil || !w.warpForAny(e, fishingVillage, 91, 90, false) {
+						t.Fatal("fixture: other goal needs an idle resident at the counter")
+					}
+					if now.Before(p.next) {
+						*now = p.next
+					}
+					w.stepResidentLedgerPlanner(e)
+					third := p.pending
+					otherOption := "action/supply/" + otherKey
+					if third == nil || third.flightRecheck != nil || third.supply[otherOption].fact.Work != otherKey ||
+						stats.Calls != 3 || p.events&ledgerPlanBlocked != 0 || stats.Dispatched != 1 || e.char.Gold != f.gold-wantPrice {
+						t.Fatal("other goal missed its independent plan or the focused question ran again")
+					}
+					if thirdInput := read(third, true); !slices.Contains(thirdInput.Options, otherOption) {
+						t.Fatal("other goal was only a fact, not an actual choice")
+					}
+					if w.stepResidentLedgerPlanner(e) || p.pending != nil || stats.Kept != 1 || stats.Calls != 3 || stats.Dispatched != 1 {
+						t.Fatal("the independent planner did not settle its one fixed keep reply")
+					}
 				}
 				completed = true
 			})

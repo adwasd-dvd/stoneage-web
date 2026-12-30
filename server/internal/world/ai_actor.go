@@ -126,7 +126,8 @@ type aiActorRoster struct {
 	decisionPoint                                         bool
 	workLedger                                            residentLedgerMode // #615
 	ledgerPlanner                                         bool
-	workLedgerStats                                       ResidentWorkLedgerStats // #615, aggregate only
+	ledgerFlightTrace                                     func(*entity, string, int) // isolated diagnostic only
+	workLedgerStats                                       ResidentWorkLedgerStats    // #615, aggregate only
 	dangerRetry                                           bool
 	decisions                                             ResidentDecisionStats
 	trainingReturns                                       map[trainingReturnKey]trainingReturn

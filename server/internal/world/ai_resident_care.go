@@ -445,7 +445,7 @@ func (w *World) startResidentSupply(e *entity, gearSelected, deferGear bool) boo
 		def := lines[0].good.def
 		w.recordAIProfile(p, "战力准备", fmt.Sprintf("比较%s · 报价 %d 石币，能补足失败配置，先回店查看", def.Name, lines[0].good.price))
 	}
-	return w.holdResidentSupply(e, lines, goal, nil, func(w *World, e *entity, _ string) {
+	held := w.holdResidentSupply(e, lines, goal, nil, func(w *World, e *entity, _ string) {
 		// As before, a trip that could not reach or buy waits two minutes.
 		r := e.aiActor.resident
 		retry := w.now().Add(2 * time.Minute)
@@ -457,6 +457,16 @@ func (w *World) startResidentSupply(e *entity, gearSelected, deferGear bool) boo
 			}
 		}
 	})
+	if held && w.aiActors.ledgerFlightTrace != nil {
+		for _, line := range lines {
+			if line.category == supplyEnergy {
+				w.traceLedgerFlight(e, "supply:energy", 0)
+			} else if line.category == supplyGear {
+				w.traceLedgerFlight(e, "supply:gear", 0)
+			}
+		}
+	}
+	return held
 }
 
 // residentOutskirtsGearTrip is why a resident near the village door should
