@@ -10,7 +10,7 @@ import (
 func TestResidentWishReselection615W(t *testing.T) {
 	t.Run("reopen_real_gap_without_rewriting_old_rows", func(t *testing.T) {
 		w, _, _ := setup(t)
-		w.Do(func() {
+		checkedWishWorld615W(t, w, func() {
 			e, clock, _ := ledgerResident(t, w, "on")
 			e.pets.Pets[0] = &Pet{Level: 120}
 			l := w.ensureResidentWorkLedger(e)
@@ -77,7 +77,7 @@ func TestResidentWishReselection615W(t *testing.T) {
 
 	t.Run("legacy_closed_rebirth_row_is_not_an_absent_goal", func(t *testing.T) {
 		w, _, _ := setup(t)
-		w.Do(func() {
+		checkedWishWorld615W(t, w, func() {
 			e, clock, _ := ledgerResident(t, w, "on")
 			e.char.Trans, e.char.Level = 0, 140
 			step := "step:rebirth:完成第 1 次转生"
@@ -109,7 +109,7 @@ func TestResidentWishReselection615W(t *testing.T) {
 
 	t.Run("same_gap_across_cooldowns_and_reload_then_real_clearance", func(t *testing.T) {
 		w, _, _ := setup(t)
-		w.Do(func() {
+		checkedWishWorld615W(t, w, func() {
 			e, clock, _ := ledgerResident(t, w, "on")
 			r := e.aiActor.resident
 			r.disposition = residentDisposition{Style: "经商"}
@@ -179,7 +179,7 @@ func TestResidentWishReselection615W(t *testing.T) {
 
 	t.Run("planner_blocks_achieved_even_after_row_archived", func(t *testing.T) {
 		w, _, _ := setup(t)
-		w.Do(func() {
+		checkedWishWorld615W(t, w, func() {
 			e, clock, _ := ledgerResident(t, w, "on")
 			e.char.Gold = 500000
 			l := w.ensureResidentWorkLedger(e)
@@ -204,7 +204,7 @@ func TestResidentWishReselection615W(t *testing.T) {
 
 	t.Run("autonomous_main_quest_reselects_in_new_transmigration_cycle", func(t *testing.T) {
 		w, _, _ := setup(t)
-		w.Do(func() {
+		checkedWishWorld615W(t, w, func() {
 			e, clock, _ := ledgerResident(t, w, "on")
 			r := e.aiActor.resident
 			r.disposition = residentDisposition{Style: "做任务"}

@@ -160,9 +160,9 @@ func TestResidentWishAction615W(t *testing.T) {
 			askWish615W(t, w, e, wishAction615W, true)
 			e.setEventDone(4) // The previously offered task ceased to be the live step.
 			w.rebuildResidentWorkPlan(e, l, *now)
-			before := viewWish615W(e)
+			before, assets := viewWish615W(e), assetsWish615W(e)
 			m := &w.aiActors.workLedgerStats.Model
-			if w.stepResidentLedgerPlanner(e) || viewWish615W(e) != before || l.planner.wish != "" ||
+			if w.stepResidentLedgerPlanner(e) || viewWish615W(e) != before || assetsWish615W(e) != assets || l.planner.wish != "" ||
 				m.StaleAfterCallback.Wish != 1 || m.Dispatched != 0 || m.GoldSpentAtDispatch != 0 {
 				t.Fatal("stale wish reply substituted another action")
 			}
@@ -188,9 +188,9 @@ func TestResidentWishAction615W(t *testing.T) {
 			if e.eventDone(4) || i < 0 || residentLedgerBid(ranking[i]) != q.mainQuestBid || row == q.mainQuestStep {
 				t.Fatal("control requires the same still-legal quest and a new live row")
 			}
-			before, weights := viewWish615W(e), slices.Clone(l.Wishes)
+			before, assets, weights := viewWish615W(e), assetsWish615W(e), slices.Clone(l.Wishes)
 			m := &w.aiActors.workLedgerStats.Model
-			if w.stepResidentLedgerPlanner(e) || viewWish615W(e) != before || l.planner.wish != "" || !slices.Equal(l.Wishes, weights) ||
+			if w.stepResidentLedgerPlanner(e) || viewWish615W(e) != before || assetsWish615W(e) != assets || l.planner.wish != "" || !slices.Equal(l.Wishes, weights) ||
 				m.StaleAfterCallback.Wish != 1 || m.Dispatched != 0 || m.GoldSpentAtDispatch != 0 {
 				t.Fatal("still-legal quest must not carry consent to its new row")
 			}
@@ -347,6 +347,128 @@ func TestResidentWishCaveOffer615W(t *testing.T) {
 				}
 				if w.stepResidentLedgerPlanner(e) || m.Dispatched != 1 || viewWish615W(e) != after || assetsWish615W(e) != held {
 					t.Fatal("cave reply repeated a dispatch or a payment")
+				}
+			})
+		})
+	}
+}
+
+// Hold a genuinely queued detour resume across the periodic review boundary.
+// A scan can see that the script lacks space, but the dispatcher has not attempted
+// to resume the script on this tick. Merely reviewing must not cancel it.
+func TestResidentWishReviewPreservesScriptResume615W(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration // shift only the initialization/review schedule
+	}{{"no_review_yet", time.Second}, {"periodic_review", 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			checkedWishWorld615W(t, w, func() {
+				e, now := wishActionResident615W(t, w)
+				reviewAt := *now
+				*now = reviewAt.Add(-residentLedgerReviewEvery + tc.delay)
+				r := e.aiActor.resident
+				_, e.char.MP = w.maxHPMP(e)
+				w.EnableResidentLedgerModel()
+				w.observeResidentWorkLedger(e)
+				l := r.workLedger
+				if !w.residentLedgerPlannerEnabled() || l.wishWeight("quests") == 0 ||
+					residentLedgerQuestsDone(e) >= len(residentLedgerQuestEvents) || !l.Reviewed.Equal(*now) {
+					t.Fatal("fixture requires the planner and its existing unfinished main wish")
+				}
+
+				// This catalog program needs four slots. Fill with ordinary
+				// travel feathers that preparation must not sell as junk.
+				def := w.residentFeatherOffer(e, fishingVillage, "feather:3000", e.char.Gold).good.def
+				if !residentTravelFeather(def) {
+					t.Fatal("fixture needs a protected native travel feather")
+				}
+				e.inv = &inventory{}
+				fillTo := func(free int) {
+					for w.freeBagSlots(e) > free {
+						if w.addItem(e.inv, w.newItem(def)) < 0 {
+							t.Fatal("fixture could not add the protected bag stock")
+						}
+					}
+					if w.freeBagSlots(e) != free {
+						t.Fatal("fixture did not set the intended bag space")
+					}
+				}
+				fillTo(4)
+				p := contractProgram(e, activities.ContractRequires{FreeBag: 4})
+				p.ID, p.Category = "review-resume-615w", "任务"
+				p.Code = [][]string{{"delay", "30000"}, {"end"}}
+				w.aiActors.scripts[p.ID] = p
+				w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: p.Anchor, trial: true}}}
+				key := "script:" + p.ID
+				*now = reviewAt.Add(-21 * time.Minute)
+				offered, score := w.residentScriptOffer(e, w.residentDecisionState(e))
+				if offered != p || score <= 0 {
+					t.Fatal("the same program must be reachable and initially offered")
+				}
+				if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: offered.ID, Rate: score}) {
+					t.Fatal("the offered script did not start through the normal dispatcher")
+				}
+				w.observeResidentWorkLedger(e)
+				line := l.find(residentTierShort, key)
+				if r.script == nil || r.script.script != p || !now.Before(r.script.waitUntil) || line == nil || line.Status != residentWorkActive {
+					t.Fatal("the original program did not become active work")
+				}
+				id := line.ID
+				// Feed the same supply-detour boundaries as the resident loop.
+				// The production observer pushes and pops the frame; the test
+				// does not create or replace a resume or bypass its cooldown.
+				r.returning = true
+				if w.stepResidentScript(e) || r.script != nil {
+					t.Fatal("the running script did not pause through the supply-detour path")
+				}
+				w.observeResidentWorkLedger(e)
+				if len(l.Stack) != 1 || l.Stack[0].Entry != id || l.Stack[0].Key != key || !l.Stack[0].Resumable || l.Resume != nil {
+					t.Fatal("the detour must retain the original resumable work before return")
+				}
+				fillTo(2) // independent stock change while the work is paused
+				*now = reviewAt.Add(-time.Second)
+				r.returning = false
+				w.observeResidentWorkLedger(e)
+				head := l.Resume
+				if head == nil || head.Entry != id || head.Key != key || head.Bid.Goal != "script" || head.Bid.Script != p.ID ||
+					!reviewAt.Before(head.Deadline) || !reviewAt.Before(head.NextTry) ||
+					r.script != nil || r.sharedAssist != nil || e.aiActor.resident != r || r.workLedger != l ||
+					len(l.Stack)+len(l.ResumeNext) != 0 || l.block(key) != nil {
+					t.Fatal("return must leave the original live resume, with no retry due at review")
+				}
+				if row := l.entry(id); row == nil || residentWorkClosed(row.Status) || row.Key != key ||
+					w.aiActors.scripts[p.ID] != p || !w.residentScriptReady(e, p) ||
+					w.residentScriptStartDistance(e, aiWaypoint{x: p.Anchor[0], y: p.Anchor[1], radius: residentScriptStartRadius}) != 0 {
+					t.Fatal("ranking must be able to reach preparation of this same live program")
+				}
+				if remedies, gap := w.residentScriptPreparation(e, p); len(remedies) != 0 || gap == nil ||
+					gap.Kind != shortfallBag || gap.Have != 2 || gap.Need != 4 {
+					t.Fatalf("expected an unremedied four-slot requirement on that program: %+v", gap)
+				}
+
+				stats := &w.aiActors.workLedgerStats
+				before, assets, deadline, tries := viewWish615W(e), assetsWish615W(e), head.Deadline, head.Tries
+				reviews, missed, failed := stats.Reviews, stats.ResumeMisses.Blocked, stats.ResumeFailed
+				*now = reviewAt
+				w.observeResidentWorkLedger(e)
+				wantReviews := reviews
+				if tc.delay == 0 {
+					wantReviews++
+				}
+				if stats.Reviews != wantReviews || l.Reviewed.Equal(*now) != (tc.delay == 0) {
+					t.Fatalf("did not hit the expected review boundary: reviews=%d want=%d", stats.Reviews-reviews, wantReviews-reviews)
+				}
+				row := l.entry(id)
+				t.Logf("review=%t sameResume=%t sameWork=%t openRow=%t blockedMisses=%d failedResumes=%d unchangedAssets=%t",
+					tc.delay == 0, l.Resume == head, w.aiActors.scripts[p.ID] == p, row != nil && !residentWorkClosed(row.Status),
+					stats.ResumeMisses.Blocked-missed, stats.ResumeFailed-failed, viewWish615W(e) == before && assetsWish615W(e) == assets)
+				if l.Resume != head || head.Entry != id || head.Key != key || head.Bid.Script != p.ID ||
+					head.Deadline != deadline || head.Tries != tries || row == nil || row.Key != key || residentWorkClosed(row.Status) ||
+					e.aiActor.resident != r || r.workLedger != l || w.aiActors.scripts[p.ID] != p || l.block(key) != nil ||
+					stats.ResumeMisses.Blocked != missed || stats.ResumeFailed != failed || r.script != nil ||
+					viewWish615W(e) != before || assetsWish615W(e) != assets {
+					t.Fatal("review of an unmet contract must not evict the pending original work or treat it as a failed dispatch")
 				}
 			})
 		})
