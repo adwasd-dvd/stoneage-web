@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -289,13 +290,34 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, game := trainingCampaignTestWorld(t)
+			completed := false
 			w.Do(func() {
 				npc := w.fishingTrainingTransport()
 				if npc == nil {
 					t.Error("fixture: no native training transport")
 					return
 				}
-				e := contractTestResident(t, w, fishingVillage, npc.x, npc.y)
+				// Start every arm from the same nearby tile, outside the
+				// transport booth. Verify the route on the loaded overlay.
+				x, y := npc.x-2, npc.y
+				floor := game.Floors[fishingVillage]
+				if floor == nil || !floor.In(x, y) || !game.Tiles.Walkable(floor, x, y) || npcStandsAt(w, fishingVillage, x, y) {
+					t.Errorf("fixture: common departure tile is not available at (%d,%d)", x, y)
+					return
+				}
+				// Do not use a helper that can call Fatal in the world goroutine.
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Errorf("fixture: load resident: %v", err)
+					return
+				}
+				w.aiActors.nextTick = w.now().Add(time.Hour)
+				w.aiActors.scripts = map[string]*activities.Script{}
+				w.RecordAIHistory = true
+				e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, x, y)
+				if e == nil || e.x != x || e.y != y || !trainingTransportNearby(e, npc) {
+					t.Errorf("fixture: resident not at the common tile near transport (%d,%d)", x, y)
+					return
+				}
 				prepareSharedAssistResident(w, e)
 				if !tc.wantGear {
 					e.noenemy = 0 // This arm must enter and settle a native encounter.
@@ -347,6 +369,11 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 				train.session.escapes, train.visits, train.wins = tc.escapes, tc.visits, tc.wins
 				stop, why := w.trainingCampaignPlan(e, train.destination)
 				c := w.fishingResidentCircuit()
+				door, ok := game.WarpAt(fishingVillage, c.enterGearShop.x, c.enterGearShop.y)
+				if !ok || door.ToFloor != c.gearShopFloor || len(w.aiResidentPath(e, c.enterGearShop)) == 0 {
+					t.Errorf("fixture: loaded map has no route to equipment door from (%d,%d) to (%d,%d)", e.x, e.y, c.enterGearShop.x, c.enterGearShop.y)
+					return
+				}
 				if why != "" || stop.floor == fishingVillage || stop.floor == 0 || goals == nil ||
 					!trainingTransportNearby(e, npc) || w.trainingTransportTeamBlock(e, stop) != "" ||
 					w.residentCanFieldRecover(e) != tc.recovery || w.belowEncounterHP(e, 85) ||
@@ -366,7 +393,9 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 				if tc.wantGear {
 					if (e.floor != fishingVillage || task.goal != c.enterGearShop) && e.floor != c.gearShopFloor {
 						t.Errorf("training skipped the original kit route: recovery=%t escapes=%d visits=%d wins=%d floor=%d", tc.recovery, tc.escapes, tc.visits, tc.wins, e.floor)
+						return
 					}
+					completed = true
 					return
 				}
 				if e.floor != stop.floor || e.x != stop.x || e.y != stop.y {
@@ -401,12 +430,17 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 						if e.assistTask != task || task.training != train || train.destination.goals != goals || train.session.fees != 0 ||
 							w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 {
 							t.Error("the settled win spent the return ticket or changed the original task")
+							return
 						}
+						completed = true
 						return
 					}
 				}
 				t.Errorf("no positive settled character XP on the same task: entered=%t wins=%d xp=%d", entered, train.wins, train.session.xp[0])
 			})
+			if panics := w.Panics(); !completed || panics != 0 {
+				t.Fatalf("training kit case missed its success exit: completed=%t World panics=%d", completed, panics)
+			}
 		})
 	}
 }
