@@ -20,6 +20,7 @@ type scope2670Model struct {
 	calls   atomic.Int32
 	seen    chan scope2670Call
 	illegal bool
+	kind    string
 }
 
 type scope2670Call struct {
@@ -38,8 +39,12 @@ func (m *scope2670Model) Reply(ctx context.Context, prompt, body string) (string
 	if err := json.Unmarshal([]byte(body), &facts); err != nil {
 		return "", err
 	}
+	kind := m.kind
+	if kind == "" {
+		kind = "team"
+	}
 	for _, option := range facts.Options {
-		if option.Kind == "team" {
+		if option.Kind == kind {
 			return fmt.Sprintf(`{"goal":%q}`, option.ID), nil
 		}
 	}
@@ -81,6 +86,88 @@ func TestResidentAIScopeProjection2670(t *testing.T) {
 	if in.Ledger.Lesson != scope2670Canary || LedgerChoices(ctx)[1] != secret {
 		t.Fatal("outbound filtering must not rewrite stored data or original local choices")
 	}
+	t.Run("wish_aliases", checkScopeWishProjection2670)
+}
+
+func checkScopeWishProjection2670(t *testing.T) {
+	// Pin the contract independently of the projector and of template order.
+	kinds := map[string]string{
+		"wish/rebirth": "wish_reincarnate_and_level", "wish/main_pet": "wish_raise_main_pet",
+		"wish/wealth": "wish_save_gold", "wish/quests": "wish_finish_main_quests",
+		"wish/helper": "wish_help_others", "wish/crafter": "wish_learn_crafting",
+		"wish/collector": "wish_collect_pet_species",
+	}
+	ids := []string{"keep"}
+	for _, template := range residentWishTemplates {
+		id := "wish/" + template.ID
+		if kinds[id] == "" || slices.Contains(ids, id) {
+			t.Fatalf("native wish %q has no unique fixed projection", id)
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) != len(kinds)+1 {
+		t.Fatal("wish whitelist does not match the seven current templates")
+	}
+	kinds["keep"] = "keep"
+	for _, order := range []string{"original_order", "reversed_order"} {
+		t.Run(order, func(t *testing.T) {
+			options := slices.Clone(ids)
+			if order == "reversed_order" {
+				slices.Reverse(options[1:])
+			}
+			model := &scope2670Model{seen: make(chan scope2670Call, 1), kind: "wish_help_others"}
+			ctx := WithLedgerChoices(t.Context(), options)
+			input := actorObservation{Options: options, Ledger: &residentWorkLedgerBrief{Lesson: scope2670Canary}}
+			decision := askScopedResident(ctx, NewResidentOnlyActorBrain(model), input)
+			if decision.Goal != "wish/helper" {
+				t.Fatalf("selection by semantic kind resolved to %q", decision.Goal)
+			}
+			if model.calls.Load() != 1 {
+				t.Fatal("expected one provider call")
+			}
+			call := <-model.seen
+			facts := checkScopedLedgerCall2670(t, call)
+			if len(facts.Options) != len(options) {
+				t.Fatal("missing options")
+			}
+			for i, got := range facts.Options {
+				want := scopedResidentOption{ID: fmt.Sprintf("option-%d", i+1), Kind: kinds[options[i]]}
+				if got != want {
+					t.Fatalf("option %d = %+v, want %+v", i+1, got, want)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		options []string
+	}{
+		{"unknown", []string{"keep", "wish/" + scope2670Canary, "wish/helper/" + scope2670Canary}},
+		{"ambiguous", []string{"keep", "wish/helper", "wish/helper"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, answer := range []string{"option-1", "option-2", "wish/helper"} {
+				calls := 0
+				model := captureScopeHelp2670(func(ctx context.Context, prompt, body string) (string, error) {
+					calls++
+					facts := checkScopedLedgerCall2670(t, scope2670Call{prompt, body, LedgerChoices(ctx)})
+					if !slices.Equal(facts.Options, []scopedResidentOption{{ID: "option-1", Kind: "keep"}}) {
+						t.Fatalf("blind promotion was offered: %+v", facts.Options)
+					}
+					return fmt.Sprintf(`{"goal":%q}`, answer), nil
+				})
+				ctx := WithLedgerChoices(t.Context(), tc.options)
+				got := askScopedResident(ctx, NewResidentOnlyActorBrain(model), actorObservation{Options: tc.options})
+				want := ""
+				if answer == "option-1" {
+					want = "keep"
+				}
+				if calls != 1 || got.Goal != want {
+					t.Fatalf("answer %q resolved to %q, want %q and one call; calls=%d", answer, got.Goal, want, calls)
+				}
+			}
+		})
+	}
 }
 
 func TestResidentAIScopeHelpProjection2670(t *testing.T) {
@@ -115,10 +202,13 @@ func (f captureScopeHelp2670) Reply(ctx context.Context, prompt, body string) (s
 	return f(ctx, prompt, body)
 }
 
-func checkScopedLedgerCall2670(t *testing.T, c scope2670Call) {
+func checkScopedLedgerCall2670(t *testing.T, c scope2670Call) scopedResidentFacts {
 	t.Helper()
 	if strings.Contains(c.prompt, scope2670Canary) || strings.Contains(c.body, scope2670Canary) {
 		t.Fatal("private fixture reached the provider")
+	}
+	if strings.Contains(c.body, "wish/") {
+		t.Fatal("raw wish ID reached the provider")
 	}
 	var facts scopedResidentFacts
 	if err := json.Unmarshal([]byte(c.body), &facts); err != nil {
@@ -134,10 +224,12 @@ func checkScopedLedgerCall2670(t *testing.T, c scope2670Call) {
 	if len(ids) == 0 || !slices.Equal(c.choices, ids) {
 		t.Fatal("provider schema did not use the same scoped offers")
 	}
+	return facts
 }
 
 func TestResidentAIScopeWorld2670(t *testing.T) {
-	for _, name := range []string{"human_entries_then_legal_ledger", "illegal_choice", "expired_choice", "personal_budget", "ordinary_tell", "ordinary_nearby"} {
+	for _, name := range []string{"human_entries_then_legal_ledger", "illegal_choice", "expired_choice", "personal_budget", "ordinary_tell", "ordinary_nearby",
+		"wish_original_order", "wish_reversed_order", "wish_expired", "wish_replaced"} {
 		t.Run(name, func(t *testing.T) {
 			w, db, _ := setup(t)
 			checkScopeWorldPanics2670(t, w)
@@ -147,6 +239,10 @@ func TestResidentAIScopeWorld2670(t *testing.T) {
 			w.Enter(c, client)
 			id := int(c.ID)
 			m := &scope2670Model{seen: make(chan scope2670Call, 8), illegal: name == "illegal_choice"}
+			wish := strings.HasPrefix(name, "wish_")
+			if wish {
+				m.kind = "wish_help_others"
+			}
 			brain := NewResidentOnlyActorBrain(m)
 			var e, peer *entity
 			var now time.Time
@@ -175,6 +271,9 @@ func TestResidentAIScopeWorld2670(t *testing.T) {
 				w.observeResidentWorkLedger(e)
 				l := e.aiActor.resident.workLedger
 				l.Wishes = []residentWish{{ID: "rebirth", Weight: 65}, {ID: "helper", Weight: 35}}
+				if name == "wish_reversed_order" {
+					slices.Reverse(l.Wishes)
+				}
 				l.Lesson = scope2670Canary
 				l.planner.recentFailure = scope2670Canary
 				if name == "personal_budget" {
@@ -243,12 +342,33 @@ func TestResidentAIScopeWorld2670(t *testing.T) {
 			}
 			select {
 			case call := <-m.seen:
-				checkScopedLedgerCall2670(t, call)
+				facts := checkScopedLedgerCall2670(t, call)
+				if wish {
+					var kinds []string
+					for _, option := range facts.Options {
+						if strings.HasPrefix(option.Kind, "wish_") {
+							kinds = append(kinds, option.Kind)
+						}
+					}
+					want := []string{"wish_reincarnate_and_level", "wish_help_others"}
+					if name == "wish_reversed_order" {
+						slices.Reverse(want)
+					}
+					if !slices.Equal(kinds, want) {
+						t.Fatalf("wrong offered wish semantics/order: %v", kinds)
+					}
+				}
 			case <-time.After(time.Second):
 				t.Fatal("no autonomous ledger request")
 			}
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+			var completed bool
 			w.Do(func() {
+				if wish {
+					checkScopeWishSettlement2670(t, w, e, peer, &now, name)
+					completed = true
+					return
+				}
 				if name == "expired_choice" {
 					now = now.Add(residentLedgerPlanDeadline)
 				}
@@ -264,8 +384,53 @@ func TestResidentAIScopeWorld2670(t *testing.T) {
 				} else if stats.Dispatched != 0 || e.party != nil || name == "illegal_choice" && stats.Invalid != 1 || name == "expired_choice" && stats.Timeout != 1 {
 					t.Error("unsafe or expired scoped reply was not rejected by the original planner")
 				}
+				completed = true
 			})
+			if !completed {
+				t.Fatal("planner checks did not complete in World.Do")
+			}
 		})
+	}
+}
+
+func checkScopeWishSettlement2670(t *testing.T, w *World, e, peer *entity, now *time.Time, name string) {
+	t.Helper()
+	r := e.aiActor.resident
+	l := r.workLedger
+	q := l.planner.pending
+	if q == nil || !q.replied || q.reply != "wish/helper" || q.timedOut || l.wishWeight("helper") != 35 || l.wishWeight("rebirth") != 65 {
+		t.Error("expected an unapplied, locally bound helper reply before changing the live fixture")
+		return
+	}
+	intent := r.intent.Goal
+	switch name {
+	case "wish_expired":
+		*now = q.deadline
+	case "wish_replaced":
+		// Replace the wish at the same position. A request-local alias must
+		// never resolve to whatever happens to occupy that position now.
+		at := slices.IndexFunc(l.Wishes, func(w residentWish) bool { return w.ID == "helper" })
+		l.Wishes[at].ID = "wealth"
+	}
+	before := slices.Clone(l.Wishes)
+	w.stepResidentLedgerPlanner(e)
+	stats := w.aiActors.workLedgerStats.Model
+	if l.planner.pending != nil || stats.Calls != 1 || e.char.Gold != 10000 {
+		t.Error("expected one consumed pending request and no charge")
+	}
+	if name == "wish_expired" || name == "wish_replaced" {
+		if l.planner.wish != "" || !slices.EqualFunc(l.Wishes, before, func(a, b residentWish) bool { return a.ID == b.ID && a.Weight == b.Weight }) ||
+			stats.Wishes != 0 || stats.Dispatched != 0 || e.party != nil || r.intent.Goal != intent ||
+			name == "wish_expired" && (stats.Timeout != 1 || stats.TimeoutReasons.AfterCallback != 1) ||
+			name == "wish_replaced" && (stats.Stale != 1 || stats.StaleAfterCallback.Wish != 1) {
+			t.Errorf("old reply changed the live plan or was not rejected for the expected reason: %+v", stats)
+		}
+		return
+	}
+	if l.planner.wish != "helper" || l.wishWeight("helper") != 65 || l.wishWeight("rebirth") != 35 ||
+		stats.Wishes != 1 || stats.DispatchedFromWish != 1 || stats.Dispatched != 1 || stats.PartiesFormed != 1 ||
+		r.intent.Goal != "team" || e.party == nil || peer.party != e.party {
+		t.Errorf("wish priority did not lead to the original legal team action: %+v", stats)
 	}
 }
 
@@ -296,15 +461,21 @@ func checkScopeOrdinaryChat2670(t *testing.T, w *World, client *fakeClient, id i
 	})
 	client.take()
 	promptTag := "附近聊天"
+	message := e.name + " synthetic-nearby-message-2670?"
 	if name == "ordinary_tell" {
 		promptTag = AIActorTellPrompt(false)
-		w.Chat(id, "near", "/tell "+e.name+" "+scope2670Canary, colorWhite, 1)
+		message = "synthetic-tell-message-2670"
+		w.Chat(id, "near", "/tell "+e.name+" "+message, colorWhite, 1)
 	} else {
-		w.Chat(id, "near", e.name+" "+scope2670Canary+"?", colorWhite, 1)
+		w.Chat(id, "near", message, colorWhite, 1)
 	}
 	select {
 	case call := <-seen:
-		if !strings.Contains(call.prompt, promptTag) || !strings.Contains(call.body, scope2670Canary) {
+		var input actorObservation
+		if err := json.Unmarshal([]byte(call.body), &input); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(call.prompt, promptTag) || input.Message != message {
 			t.Fatal("ordinary chat did not call the fake provider with the correct entry and synthetic message")
 		}
 	case <-time.After(time.Second):

@@ -89,13 +89,34 @@ func askScopedResident(ctx context.Context, brain *AIActorBrain, in actorObserva
 	if in.Decision != nil {
 		facts.WaitMinutes = in.Decision.WaitMinutes
 	}
+	// A wish choice may change persisted priorities. Offer it only when a
+	// fixed kind identifies exactly one local choice in this request.
+	wishCounts := make(map[string]int)
+	for _, id := range in.Options {
+		if kind := scopedResidentWishKind(id); kind != "" {
+			wishCounts[kind]++
+		}
+	}
 	aliases := make([]string, 0, len(in.Options))
 	original := make(map[string]string, len(in.Options))
-	for n, id := range in.Options {
-		alias := "option-" + strconv.Itoa(n+1)
+	for _, id := range in.Options {
+		alias := "option-" + strconv.Itoa(len(aliases)+1)
+		var option scopedResidentOption
+		if strings.HasPrefix(id, "wish/") {
+			kind := scopedResidentWishKind(id)
+			if kind == "" || wishCounts[kind] != 1 {
+				continue // No blind promotion; keep the native fallback.
+			}
+			option = scopedResidentOption{ID: alias, Kind: kind}
+		} else {
+			option = projectScopedResidentOption(alias, id, in)
+		}
 		original[alias] = id
 		aliases = append(aliases, alias)
-		facts.Options = append(facts.Options, projectScopedResidentOption(alias, id, in))
+		facts.Options = append(facts.Options, option)
+	}
+	if len(aliases) == 0 {
+		return actorDecision{}
 	}
 	ctx = context.WithValue(ctx, scopedResidentRequest{}, true)
 	if len(LedgerChoices(ctx)) > 0 {
@@ -145,10 +166,30 @@ func projectScopedResidentOption(alias, id string, in actorObservation) scopedRe
 	return candidate
 }
 
-func scopedResidentAction(id string) string {
-	if strings.HasPrefix(id, "wish/") {
-		return "existing_wish"
+// Match full local IDs, but emit only fixed semantic labels. Do not derive
+// these labels from loaded IDs or copy the template's title or text.
+func scopedResidentWishKind(id string) string {
+	switch id {
+	case "wish/rebirth":
+		return "wish_reincarnate_and_level"
+	case "wish/main_pet":
+		return "wish_raise_main_pet"
+	case "wish/wealth":
+		return "wish_save_gold"
+	case "wish/quests":
+		return "wish_finish_main_quests"
+	case "wish/helper":
+		return "wish_help_others"
+	case "wish/crafter":
+		return "wish_learn_crafting"
+	case "wish/collector":
+		return "wish_collect_pet_species"
+	default:
+		return ""
 	}
+}
+
+func scopedResidentAction(id string) string {
 	kind, _, _ := strings.Cut(strings.TrimPrefix(id, "action/"), "/")
 	switch kind {
 	case "keep", "train", "explore", "rest", "team", "quest", "craft", "market", "freight", "forage", "help", "pet", "script", "build", "supply":
