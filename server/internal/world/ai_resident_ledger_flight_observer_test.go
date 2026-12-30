@@ -8,9 +8,10 @@ import (
 
 // Focused observer cases, not replacements for the 240s natural reask arms.
 // The virtual clock is sampled at the observer boundary; no planner event,
-// trigger, deadline, budget, or next-question time is seeded or cleared here.
+// trigger, deadline, budget, or next-question time is seeded or cleared by
+// the natural arms. The bare-block negative control adds only the generic bit.
 func TestResidentLedgerFlightObserver714(t *testing.T) {
-	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training"} {
+	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "blocked_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			completed := false
@@ -19,7 +20,9 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				actor, r := e.aiActor, e.aiActor.resident
 				key := "script:" + program.ID
 				option := "action/supply/" + key
-				mixedHome, unownedHome := mode == "mixed_life_and_gap_in_village", mode == "life_without_gap_owner_in_village"
+				mixedHome := mode == "mixed_life_and_gap_in_village"
+				bareBlocked := mode == "blocked_without_gap_owner_in_village"
+				unownedHome := mode == "life_without_gap_owner_in_village" || bareBlocked
 				answer := option
 				if mixedHome {
 					answer = "keep" // independent event is not a direction to buy
@@ -95,9 +98,24 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				if away || committed || mixed && !mixedHome || unowned && !unownedHome {
 					// Start inside the actual shop, away from its door. The return
 					// arm must use native movement/exit; no scripted return warp.
-					if !w.warpForAny(e, fishingCircuit.gearShopFloor, 10, 11, false) {
-						t.Fatal("fixture: cannot place inside the equipment shop")
+					const startX, startY = 16, 16 // (10,11) is an impassable tile in floor 2001.
+					shop, exit := fishingCircuit.gearShopFloor, fishingCircuit.leaveGearShop
+					floor := w.game.Floors[shop]
+					if floor == nil || !w.game.Tiles.Walkable(floor, startX, startY) {
+						t.Fatalf("fixture: shop floor %d start (%d,%d) is not walkable", shop, startX, startY)
 					}
+					warp, ok := w.game.WarpAt(shop, exit.x, exit.y)
+					if !ok || warp.ToFloor != fishingVillage || warp.Free != "" || w.warpClosedReason(warp) != "" {
+						t.Fatal("fixture: loaded shop exit does not lead publicly to the checkpoint floor")
+					}
+					if !w.warpForAny(e, shop, startX, startY, false) || e.floor != shop || e.x != startX || e.y != startY {
+						t.Fatal("fixture: cannot place at the walkable shop start")
+					}
+					path := w.searchAIResidentPath(e, startX, startY, exit, 16)
+					if len(path) <= 2 || len(path) > 16 {
+						t.Fatalf("fixture: wanted a native path of 3–16 steps to the real exit, got %d", len(path))
+					}
+					t.Logf("shop start=(%d,%d) public exit=(%d,%d) path_steps=%d", startX, startY, exit.x, exit.y, len(path))
 				}
 				due, gap := block.Since.Add(time.Minute), ledgerGapOf(block)
 				if now.After(due.Add(-time.Second)) {
@@ -123,6 +141,12 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					want |= ledgerPlanLife
 				} else if unowned {
 					want = ledgerPlanLife
+					if bareBlocked {
+						// A genuine life notification plus a legacy bare blocked bit
+						// must not borrow the real but still unattributed PC2 gap.
+						want |= ledgerPlanBlocked
+						p.queue(ledgerPlanBlocked, *now)
+					}
 				}
 				if p.events != want || (unowned && len(p.triggers) != 0) || (!unowned && (len(p.triggers) != 1 || p.triggers[key] != gap)) {
 					t.Fatalf("fixture: event ownership not separable: events=%d want=%d owners=%d", p.events, want, len(p.triggers))
@@ -153,11 +177,14 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					if mixedHome || unownedHome {
 						wantFloor = fishingVillage
 					}
-					if q == nil || q.floor != wantFloor || stats.Calls != calls+1 {
+					if q == nil || q.floor != wantFloor || q.blocked != (want&ledgerPlanBlocked != 0) || stats.Calls != calls+1 {
 						t.Fatal("independent life event did not reach its own decision")
 					}
 					obs := finish(q)
 					t.Log(ledger714Question(q, obs, option, f))
+					if obs.Reason != want.label() || !slices.Contains(obs.Options, "keep") || obs.ScoredOptions == nil {
+						t.Fatal("independent life decision or its native alternatives were removed")
+					}
 					if mixedHome || unownedHome {
 						if raw := w.ledgerSupplyQuote(e, block, true); raw.run != f.run || raw.fact.Option != option || raw.pc != 2 || raw.fact.Gold != f.price {
 							t.Fatal("control lacks a genuinely payable same-floor quote before attribution")
@@ -165,7 +192,7 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					}
 					offer, permitted := q.supply[option]
 					if permitted != mixedHome || slices.Contains(obs.Options, option) != mixedHome ||
-						mixedHome && (offer.run != f.run || offer.pc != 2 || offer.fact.Gold != f.price || obs.ScoredOptions == nil || q.flightRecheck != nil) {
+						mixedHome && (offer.run != f.run || offer.pc != 2 || offer.fact.Gold != f.price || q.flightRecheck != nil || q.afterMove == nil || q.afterMove.gaps[key] != gap) {
 						t.Fatal("independent decision suppressed options or acquired the wrong step's quote")
 					}
 					if unownedHome && !slices.ContainsFunc(obs.LedgerPlanFacts.Supply, func(s residentSupplyOption) bool {
@@ -174,7 +201,8 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 						t.Fatal("same-floor unowned quote was not explicitly refused")
 					}
 					w.stepResidentLedgerPlanner(e)
-					if q.reply != "keep" || p.pending != nil || stats.Dispatched != 0 || stats.FlightsPaid != 0 || e.char.Gold != f.gold || f.run.pc != 2 {
+					if q.reply != "keep" || p.pending != nil || stats.Dispatched != 0 || stats.FlightsPaid != 0 || stats.SuppliesBought != 0 ||
+						w.contractItemCount(e, f.missing) != 0 || e.char.Gold != f.gold || f.run.pc != 2 {
 						t.Fatal("mixed keep or unowned notification started checkout or advanced the original step")
 					}
 					completed = true
