@@ -196,8 +196,9 @@ type residentWorkLifeEnd struct {
 // A deferred wish is not a retry ticket. Keep only the unmet conditions,
 // not a work entry, script cursor, or payment permission.
 type residentWishDeferral struct {
-	Progress float64           `json:"progress"`
-	Gaps     []residentWishGap `json:"gaps,omitempty"`
+	Progress   float64           `json:"progress"`
+	Gaps       []residentWishGap `json:"gaps,omitempty"`
+	QuestCycle int               `json:"questCycle,omitempty"` // Trans + 1; zero is unstamped (legacy)
 }
 
 type residentWishGap struct {
@@ -1823,6 +1824,9 @@ func (w *World) reviewResidentWorkLedger(e *entity, l *residentWorkLedger, now t
 func (w *World) residentWishDeferral(e *entity, l *residentWorkLedger, t residentWishTemplate) residentWishDeferral {
 	v, _ := t.progress(w, e)
 	d := residentWishDeferral{Progress: v}
+	if t.ID == "quests" {
+		d.QuestCycle = e.char.Trans + 1
+	}
 	for _, b := range l.Blocked {
 		line := l.find(residentTierShort, b.Key)
 		if line == nil || !slices.Contains(line.Wishes, t.ID) {
@@ -1870,6 +1874,11 @@ func (w *World) residentWishReeligible(e *entity, l *residentWorkLedger, t resid
 		if !w.residentWishGapCleared(e, g) {
 			return false
 		}
+	}
+	// Transmigration clears the main quest flags. Progress from a prior
+	// cycle is no floor for the new one; actual gaps still gate it above.
+	if t.ID == "quests" && d.QuestCycle > 0 && e.char.Trans+1 > d.QuestCycle {
+		return true
 	}
 	// Time, review count, and a falling resource do not clear a deferral.
 	// A formerly fulfilled wish can legitimately need work after a loss.

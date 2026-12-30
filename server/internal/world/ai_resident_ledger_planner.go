@@ -513,8 +513,18 @@ func (w *World) residentLedgerPlanBidAllowed(e *entity, bid, best residentBid, s
 }
 
 func (l *residentWorkLedger) residentLedgerPlanWishAllowed(id string) bool {
-	x := l.find(residentTierLong, "wish:"+id)
-	return l.wishWeight(id) > 0 && residentWishTemplateByID(id) != nil && (x == nil || !residentWorkClosed(x.Status))
+	if l.wishWeight(id) <= 0 || residentWishTemplateByID(id) == nil {
+		return false
+	}
+	key := "wish:" + id
+	// A live row takes precedence over retired rows with the same key.
+	if l.currentPlanLine(residentTierLong, key) != nil {
+		return true
+	}
+	// Keep the pre-plan fallback for an unseen wish, not a closed-only wish.
+	return l.find(residentTierLong, key) == nil && !slices.ContainsFunc(l.WishHistory, func(x residentWorkEntry) bool {
+		return x.Tier == residentTierLong && x.Key == key && residentWorkClosed(x.Status)
+	})
 }
 
 func (l *residentWorkLedger) residentLedgerPlanPreferredWish() string {
