@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"testing"
@@ -270,7 +271,7 @@ func TestCustomTrainingResidentDispatch(t *testing.T) {
 
 // A shared self-selected training task must not spend its first ready
 // departure on equipment. Without usable recovery the original kit still owns
-// the step. Neither branch may replace the task or advance the training cursor.
+// the first step. The ready branch must continue until the same task settles XP.
 func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -291,7 +292,13 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 				prepareSharedAssistResident(w, e)
 				e.char.Level = 9
 				e.char.Hometown, e.char.Elder, e.char.Charm, e.char.Gold = 1, -1, 100, 50000
+				// Synthetic combat strength isolates the routing/kit branch from defeat.
+				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 100, 100, 100
 				e.char.HP, e.char.MP = w.maxHPMP(e)
+				now, clock := w.now(), w.now
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				w.rnd = rand.New(rand.NewPCG(615, 1))
 				p := w.residentLevelOnePet(game.Battle.Enemies[1479], e.char.ID)
 				e.pets = &petBag{Ride: -1, Battle: 1}
 				e.pets.Pets[1] = p
@@ -337,13 +344,45 @@ func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
 					t.Error("kit/departure replaced the original training, advanced its cursor, or changed assets")
 					return
 				}
-				if tc.recovery {
-					if e.floor != stop.floor || e.x != stop.x || e.y != stop.y {
-						t.Error("ready training did not use its native free landing; a shop walk is not progress")
+				if !tc.recovery {
+					if (e.floor != fishingVillage || task.goal != c.enterGearShop) && e.floor != c.gearShopFloor {
+						t.Error("training without usable field recovery skipped the original kit route")
 					}
-				} else if (e.floor != fishingVillage || task.goal != c.enterGearShop) && e.floor != c.gearShopFloor {
-					t.Error("training without usable field recovery skipped the original kit route")
+					return
 				}
+				if e.floor != stop.floor || e.x != stop.x || e.y != stop.y {
+					t.Error("ready training did not use its native free landing; a shop walk is not progress")
+					return
+				}
+				// Do not call the battle or award code directly. The original shared
+				// executor must bind the area and start an eligible native encounter.
+				var entered bool
+				for range 119 {
+					now = now.Add(time.Second)
+					if e.assistTask != task || task.training != train || train.destination.goals != goals || goals.target != targets ||
+						goals.pets[1] != p || task.state != "running" || train.session.fees != 0 {
+						t.Error("training lost its original task, goals, pet, or no-fee status before a win")
+						return
+					}
+					w.advanceAssistTask(e, task)
+					if ft := e.fight; ft != nil {
+						if ft.room.practiceArea != w.trainingTransportArea(stop) || train.area != stop.encounter || ft.pet != 1 {
+							t.Error("battle did not bind the original training area and pet")
+							return
+						}
+						entered = true
+						w.aiBattleCommands(e)
+						w.tryResolve(ft.room)
+					}
+					if train.wins > 0 && train.session.xp[0] > 0 {
+						if e.assistTask != task || task.training != train || train.destination.goals != goals || train.session.fees != 0 ||
+							w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 {
+							t.Error("the settled win spent the return ticket or changed the original task")
+						}
+						return
+					}
+				}
+				t.Errorf("no positive settled character XP on the same task: entered=%t wins=%d xp=%d", entered, train.wins, train.session.xp[0])
 			})
 		})
 	}
