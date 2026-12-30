@@ -1636,3 +1636,199 @@ func TestResidentGuardAdviceResultReachesBothThreads(t *testing.T) {
 		}
 	}
 }
+
+// One reader has already won at the advised levels when the threads change.
+// The next failure must mean the same on both: one win against one failure
+// still holds a third reader, a second failure frees it on both.
+func TestResidentGuardAdviceRecordSurvivesTheThreadChange(t *testing.T) {
+	const left = 3 * time.Hour
+	for _, tc := range []struct {
+		name             string
+		before, failures int // failures before the change, and in all
+	}{
+		{"failures=1", 0, 1},
+		{"failures=2", 0, 2},
+		{"failures=1, before the change", 1, 1},
+		{"failures=2, one before the change", 1, 2},
+	} {
+		failures := tc.failures
+		for _, ended := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/old thread ended=%v", tc.name, ended), func(t *testing.T) {
+				runGuardAdvice(t, 7, true, func(c *guardAdviceCase) {
+					// The seventh resident is at home in another village and can
+					// never pay at this counter, so it must not be the third reader.
+					first, late, peer, third := c.es[0], c.es[1], c.es[2], c.es[3]
+					onOld, onNew, winner := c.es[4], c.es[5], c.es[6]
+					adopted := func(e *entity, p *ResidentBBSPost) {
+						t.Helper()
+						if a := e.aiActor.resident.guardNotes[c.key].Advice; a == nil || a.Post != p.ID || a.Level != 95 || a.PetLevel != 92 {
+							t.Fatalf("fixture must adopt thread %d, got %+v", p.ID, a)
+						}
+					}
+					c.fight(first, "lose")
+					old, won := c.help()[0], c.now.Unix()
+					end := old.Event.Until
+					until := time.Unix(end, 0)
+					c.levels(peer, 95, 92)
+					c.fight(peer, "win")
+					c.fight(winner, "lose")
+					c.tick(time.Minute, winner)
+					adopted(winner, old)
+					c.levels(winner, 95, 92)
+					c.fight(winner, "win")
+					if h := old.Event.QuestHelp; h.Worked != 1 || h.Failed != 0 || h.WitnessAt != won {
+						t.Fatalf("fixture needs one real success %+v", h)
+					}
+
+					c.tick(until.Add(-left).Sub(*c.now))
+					for _, e := range []*entity{late, onOld, onNew, third} {
+						c.fight(e, "lose")
+					}
+					c.tick(time.Minute, onOld)
+					adopted(onOld, old)
+					losers := []*entity{onOld, onNew}
+					lose := func(i int) {
+						c.levels(losers[i], 95, 92)
+						c.fight(losers[i], "lose")
+					}
+					for i := range tc.before {
+						lose(i)
+					}
+					if h := old.Event.QuestHelp; h.Worked != 1 || h.Failed != tc.before {
+						t.Fatalf("fixture needs %d failures before the change %+v", tc.before, h)
+					}
+					c.tick(until.Add(-6 * time.Minute).Sub(*c.now))
+					c.overlap(until, until.Add(-2*time.Minute), map[*entity]time.Duration{late: 0, peer: 0, onNew: 0}, func() {})
+					posts := c.help()
+					if len(posts) != 2 || posts[0] != old || old.Event.Until != end || posts[1].Author != late.aiActor.key {
+						t.Fatalf("want one new question and the old one untouched, have %d", len(posts))
+					}
+					adopted(onNew, posts[1])
+
+					// Not fatal: the counter below shows what a split record does.
+					same := func(worked, failed int) {
+						t.Helper()
+						for i, p := range posts {
+							h := p.Event.QuestHelp
+							refutals := 0
+							if failed > worked {
+								refutals = 1
+							}
+							if h.WitnessAt != won || h.Worked != worked || h.Failed != failed || len(h.Refutals) != refutals || h.usableWin(*c.now) != (failed <= worked) {
+								t.Errorf("thread %d: want %d/%d, got %+v", i, worked, failed, h)
+							}
+						}
+					}
+					same(1, tc.before)
+					for i := tc.before; i < failures; i++ {
+						lose(i)
+						same(1, i+1)
+					}
+
+					// Its first read. Only the answer can hold it: the native hold
+					// ended hours ago.
+					if r := third.aiActor.resident; r.guardNotes[c.key].Advice != nil || c.now.Before(c.hold(third)) {
+						t.Fatal("the third reader is held by something else")
+					}
+					c.w.stepResidentGuardAdvice(third)
+					if ended {
+						// Longer than one step of the hold, so it has to be renewed. The
+						// witness repeats its win meanwhile and must not revive it.
+						c.tick(2*time.Minute+residentGuardHoldStep+time.Minute, peer, third)
+						if c.now.Before(until) || len(c.help()) != 2 || old.Event.Until != end {
+							t.Fatal("the old thread must have ended by itself")
+						}
+					}
+					held := failures == 1
+					if a := third.aiActor.resident.guardNotes[c.key].Advice; (a != nil && a.Post == posts[1].ID) != held {
+						t.Errorf("adopted %+v, want the new thread's answer: %v", a, held)
+					}
+					if _, ok := c.w.residentGuardAdvice(third, c.plan.ID); ok != held || c.now.Before(c.hold(third)) != held {
+						t.Errorf("advised=%v, hold for another %v, want held=%v", ok, c.hold(third).Sub(*c.now), held)
+					}
+					if got := c.buys(third); got == held {
+						t.Errorf("bought=%v after %d failures", got, failures)
+					}
+					if held {
+						// Nothing else kept it from paying: it does so once its own
+						// loss is six hours old, with the answer still on the board.
+						c.tick(until.Add(left+time.Minute).Sub(*c.now), third)
+						if !posts[1].Event.QuestHelp.usableWin(*c.now) || c.now.Unix() >= posts[1].Event.Until || !c.buys(third) {
+							t.Error("held beyond its own loss")
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// The record belongs to one win of one life against one guardian.
+func TestResidentGuardAdviceRecordStaysWithItsWin(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ask    time.Duration // from the end of the old thread
+		change func(*residentQuestHelp)
+		other  bool // another resident answers with its own win
+		worked int
+	}{
+		{"same win", -3 * time.Minute, nil, false, 1},
+		{"same win, old thread over", time.Minute, nil, false, 1},
+		{"another witness", -3 * time.Minute, nil, true, 0},
+		{"another time", -3 * time.Minute, func(h *residentQuestHelp) { h.WitnessAt-- }, false, 0},
+		{"another level", -3 * time.Minute, func(h *residentQuestHelp) { h.WitnessLevel++ }, false, 0},
+		{"another pet level", -3 * time.Minute, func(h *residentQuestHelp) { h.WitnessPet++ }, false, 0},
+		{"another life", -3 * time.Minute, func(h *residentQuestHelp) { h.WitnessTrans++ }, false, 0},
+		{"another guardian", -3 * time.Minute, func(h *residentQuestHelp) { h.Guard = "another" }, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runGuardAdvice(t, 4, true, func(c *guardAdviceCase) {
+				first, late, peer, winner := c.es[0], c.es[1], c.es[2], c.es[3]
+				c.fight(first, "lose")
+				old := c.help()[0]
+				end := old.Event.Until
+				until := time.Unix(end, 0)
+				c.levels(peer, 95, 92)
+				c.fight(peer, "win")
+				c.fight(winner, "lose")
+				c.tick(time.Minute, winner)
+				c.levels(winner, 95, 92)
+				c.fight(winner, "win")
+				if h := old.Event.QuestHelp; h.Worked != 1 || h.Failed != 0 {
+					t.Fatalf("fixture needs one real success %+v", h)
+				}
+				if tc.change != nil {
+					tc.change(old.Event.QuestHelp)
+				}
+				witness := peer
+				if tc.other {
+					witness = winner
+				}
+				won := witness.aiActor.resident.guardNotes[c.key].WonAt.Unix()
+				// next has e lose, ask and get the same witness's win.
+				next := func(e *entity, at time.Time, threads int) *ResidentBBSPost {
+					t.Helper()
+					c.tick(at.Sub(*c.now))
+					c.levels(e, 80, 80)
+					c.fight(e, "lose")
+					c.tick(time.Minute, witness)
+					posts := c.help()
+					if len(posts) != threads {
+						t.Fatalf("want %d threads, have %d", threads, len(posts))
+					}
+					p := posts[threads-1]
+					if h := p.Event.QuestHelp; p.Author != e.aiActor.key || !h.usableWin(*c.now) || h.WitnessAt != won ||
+						h.Worked != tc.worked || h.Failed != 0 || old.Event.Until != end {
+						t.Fatalf("want %d/0 for the win at %d, got %+v", tc.worked, won, h)
+					}
+					return p
+				}
+				p := next(late, until.Add(tc.ask), 2)
+				if tc.change == nil && !tc.other {
+					// Two earlier copies of one result are still one result.
+					next(first, time.Unix(p.Event.Until, 0).Add(-3*time.Minute), 3)
+				}
+			})
+		})
+	}
+}

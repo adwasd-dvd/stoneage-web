@@ -358,6 +358,24 @@ func guardWinRefuted(failed []residentGuardRefutal, note residentGuardNote) bool
 	})
 }
 
+// guardWinRecord is what readers have already reported about this exact win. A
+// win repeated on a newer thread keeps it, or one more failure would refute it
+// there while the older thread still offers it. The threads hold copies of one
+// record, so the fullest counts are taken and never added up. An expired
+// thread still tells what happened, but offers nothing itself.
+func (w *World) guardWinRecord(key string, note residentGuardNote) (worked, failed int) {
+	win := residentGuardAdvice{Level: note.WonLevel, PetLevel: note.WonPet, Won: note.WonAt.Unix()}
+	for i, p := range w.aiActors.bbs.posts {
+		if !w.guardThread(i, key) {
+			continue
+		}
+		if h := p.Event.QuestHelp; win.from(h) && h.WitnessTrans == note.WonTrans {
+			worked, failed = max(worked, h.Worked), max(failed, h.Failed)
+		}
+	}
+	return worked, failed
+}
+
 // answerGuardHelp reports e's own win on the live thread. One reply stays per
 // thread: an easier win replaces it, and a disputed one gives way to any win
 // the failure does not already refute.
@@ -382,8 +400,12 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 			(note.WonLevel < h.WitnessLevel || note.WonPet < h.WitnessPet)
 	}
 	if better && !guardWinRefuted(w.guardRefutals(key), note) {
+		// Read before the win is written here, or this post would pass the
+		// record of the win it replaces off as this one's.
+		worked, failed := w.guardWinRecord(key, note)
 		h.Proof, h.WitnessLevel, h.WitnessPet, h.WitnessTrans = questProofWin, note.WonLevel, note.WonPet, note.WonTrans
-		h.WitnessAt, h.Worked, h.Failed, changed = note.WonAt.Unix(), 0, 0, true
+		h.Worked, h.Failed = worked, failed
+		h.WitnessAt, changed = note.WonAt.Unix(), true
 		if !own {
 			w.recordAIProfile(e.aiActor, "论坛回帖", fmt.Sprintf("按本人胜场答复%s的%s：单人获胜时人物 %d 级、战宠 %d 级",
 				p.Event.Target, h.Item, note.WonLevel, note.WonPet))
