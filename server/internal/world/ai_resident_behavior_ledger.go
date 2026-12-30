@@ -251,7 +251,7 @@ func (w *World) askResidentModel(e *entity, pool aiModelPool, kind, instructions
 	p, brain, now := e.aiActor, w.aiActors.brain, w.now()
 	// Exchange/spend and life-review prompts include counterpart data or free-form history.
 	// Until they have a restricted projection, use their existing no-model fallback.
-	if brain == nil || brain.residentOnly || p.planning {
+	if !brain.acceptsUnscopedResidentPrompt() || p.planning {
 		return false
 	}
 	select {

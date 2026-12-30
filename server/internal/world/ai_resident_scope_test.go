@@ -137,9 +137,10 @@ func checkScopedLedgerCall2670(t *testing.T, c scope2670Call) {
 }
 
 func TestResidentAIScopeWorld2670(t *testing.T) {
-	for _, name := range []string{"human_entries_then_legal_ledger", "illegal_choice", "expired_choice", "personal_budget"} {
+	for _, name := range []string{"human_entries_then_legal_ledger", "illegal_choice", "expired_choice", "personal_budget", "ordinary_tell", "ordinary_nearby"} {
 		t.Run(name, func(t *testing.T) {
 			w, db, _ := setup(t)
+			checkScopeWorldPanics2670(t, w)
 			client := &fakeClient{}
 			const playerX, playerY = 633, 493
 			c := newChar(t, db, scope2670Canary, fishingOutskirts, playerX, playerY)
@@ -184,6 +185,10 @@ func TestResidentAIScopeWorld2670(t *testing.T) {
 			})
 			if e == nil || peer == nil {
 				t.Fatal("fixture did not place both residents")
+			}
+			if name == "ordinary_tell" || name == "ordinary_nearby" {
+				checkScopeOrdinaryChat2670(t, w, client, id, e, name)
+				return
 			}
 			if name == "human_entries_then_legal_ledger" {
 				const npcID = 7900000
@@ -260,6 +265,163 @@ func TestResidentAIScopeWorld2670(t *testing.T) {
 					t.Error("unsafe or expired scoped reply was not rejected by the original planner")
 				}
 			})
+		})
+	}
+}
+
+// World.Do shields the caller from panics in the world goroutine. Assert from
+// the test goroutine so a callback that never reached its checks cannot pass.
+func checkScopeWorldPanics2670(t *testing.T, w *World) {
+	t.Helper()
+	t.Cleanup(func() {
+		if got := w.Panics(); got != 0 {
+			t.Errorf("world swallowed %d panic(s)", got)
+		}
+	})
+}
+
+func checkScopeOrdinaryChat2670(t *testing.T, w *World, client *fakeClient, id int, e *entity, name string) {
+	t.Helper()
+	const reply = "synthetic-chat-reply-2670"
+	var calls atomic.Int32
+	seen := make(chan scope2670Call, 2)
+	model := captureScopeHelp2670(func(_ context.Context, prompt, body string) (string, error) {
+		calls.Add(1)
+		seen <- scope2670Call{prompt: prompt, body: body}
+		return `{"reply":"` + reply + `"}`, nil
+	})
+	w.Do(func() {
+		w.UseAIActorBrain((&AIDialogue{model: model}).NewActorBrain())
+		e.fs |= fsTell
+	})
+	client.take()
+	promptTag := "附近聊天"
+	if name == "ordinary_tell" {
+		promptTag = AIActorTellPrompt(false)
+		w.Chat(id, "near", "/tell "+e.name+" "+scope2670Canary, colorWhite, 1)
+	} else {
+		w.Chat(id, "near", e.name+" "+scope2670Canary+"?", colorWhite, 1)
+	}
+	select {
+	case call := <-seen:
+		if !strings.Contains(call.prompt, promptTag) || !strings.Contains(call.body, scope2670Canary) {
+			t.Fatal("ordinary chat did not call the fake provider with the correct entry and synthetic message")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ordinary chat did not call the fake provider")
+	}
+	waitActorCondition(t, w, func() bool { return !e.aiActor.chatting })
+	if calls.Load() != 1 || !slices.ContainsFunc(client.take(), func(m proto.Message) bool {
+		chat, ok := m.(*proto.ChatMsg)
+		return ok && strings.Contains(chat.Text, reply)
+	}) {
+		t.Fatal("ordinary chat did not deliver exactly one model reply")
+	}
+}
+
+func TestResidentAIScopeExchange2670(t *testing.T) {
+	type settlement struct {
+		kind, decider string
+		id, box       int
+		price, net    float64
+	}
+	var noModel settlement
+	for _, mode := range []string{"no_model", "resident", "ordinary_busy"} {
+		t.Run(mode, func(t *testing.T) {
+			w, p, e, now := residentExchangeFixture(t)
+			checkScopeWorldPanics2670(t, w)
+			if p == nil || e == nil {
+				t.Fatal("exchange fixture did not place a resident")
+			}
+			m := &scope2670Model{seen: make(chan scope2670Call, 8)}
+			busy := mode == "ordinary_busy"
+			var completed bool
+			var got settlement
+			w.Do(func() {
+				w.UseAIDialogue(t.Context())
+				switch mode {
+				case "resident":
+					w.UseAIActorBrain(NewResidentOnlyActorBrain(m))
+				case "ordinary_busy":
+					brain := (&AIDialogue{model: m}).NewActorBrain()
+					brain.decisions <- struct{}{} // a genuinely occupied admission slot
+					w.UseAIActorBrain(brain)
+				}
+				r := p.resident
+				stage := 0
+				r.ledger.GiftStage, r.ledger.GiftPick = &stage, 0
+				if !w.residentAtExchangeCounter(e) || len(w.residentGiftEligible(w.residentPetCatalog(), stage)) == 0 {
+					t.Error("fixture needs an exchange counter and an eligible gift")
+					return
+				}
+				free := e.pets.freeCount()
+				gift := w.stepResidentGiftPet(e)
+				if busy {
+					if gift || r.ledger.GiftStage != &stage || e.pets.freeCount() != free || !r.nextGift.Equal(now.Add(residentSpendRetryGap)) {
+						t.Error("ordinary busy brain must leave the gift pending for the original retry")
+					}
+				} else if !gift || r.ledger.GiftStage != nil || e.pets.freeCount() != free-1 || !r.nextGift.IsZero() {
+					t.Error("no applicable model must grant one gift immediately without scheduling a retry")
+				}
+				if r.spendPending || r.ledger.Spent != 0 {
+					t.Error("gift must neither hold a model slot nor spend points")
+				}
+
+				// Use identical strong battle pets for the spend control: a
+				// fix for a missing/weak pet would also pass on the busy path.
+				e.pets = parsePets("")
+				pet := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[1], e.char.Level, 10), e.char.ID)
+				e.pets.Battle, e.pets.Pets[0] = 0, pet
+				r.training.points = 2000
+				_, kind := w.residentSpendTrigger(e)
+				risk := w.residentSpendRisk(e)
+				if kind != spendTriggerSurplus || risk.Trigger || w.residentSpendShortfall(e, kind, risk) != "" {
+					t.Error("fixture must offer discretionary surplus only, not a shortfall")
+					return
+				}
+				before, freePets, freeBag := r.netPoints(), e.pets.freeCount(), w.freeBagSlots(e)
+				spent := w.stepResidentBehaviorSpend(e)
+				funnel := w.aiActors.spendFunnel
+				if funnel.AskedModel != 0 || r.spendPending || r.spendRoom != nil || funnel.Considered.Surplus != 1 || funnel.Fallback != 1 {
+					t.Error("surplus did not complete the local exchange decision")
+				}
+				if busy {
+					if spent || len(r.ledger.Entries) != 0 || r.netPoints() != before || funnel.ModelBusy != 1 || funnel.FallbackNone != 1 ||
+						freePets != e.pets.freeCount() || freeBag != w.freeBagSlots(e) || !r.nextBehaviorSpend.Equal(now.Add(residentSpendRetryGap)) {
+						t.Error("ordinary busy brain must defer a discretionary purchase")
+					}
+				} else if !spent || len(r.ledger.Entries) != 1 || funnel.ModelBusy != 0 || funnel.FallbackNone != 0 || funnel.Exchanged != 1 {
+					t.Error("no applicable model must settle a discretionary purchase without recording model busy")
+				} else {
+					last := r.ledger.Entries[0]
+					got = settlement{last.Kind, last.Decider, last.ID, last.Box, last.Price, r.netPoints()}
+					if last.Price <= 0 || r.ledger.Spent != last.Price || r.netPoints() != before-last.Price || last.Decider != "规则" {
+						t.Error("local exchange did not actually debit the expected points")
+					}
+					if last.Box != 0 {
+						if w.countItem(e, last.Box) != 1 || e.pets.freeCount() != freePets {
+							t.Error("the charged pet box was not delivered as a box")
+						}
+					} else if last.Kind == "item" {
+						if w.countItem(e, last.ID) != 1 || e.pets.freeCount() != freePets {
+							t.Error("the charged item was not delivered")
+						}
+					} else if e.pets.freeCount() != freePets-1 || !slices.ContainsFunc(e.pets.Pets[:], func(pet *Pet) bool {
+						return pet != nil && pet.TempNo == last.ID && pet.Level == 1
+					}) {
+						t.Error("the charged pet was not delivered")
+					}
+				}
+				completed = true
+			})
+			if !completed || m.calls.Load() != 0 || w.Panics() != 0 {
+				t.Fatal("exchange callback did not complete without a model or world panic")
+			}
+			if mode == "no_model" {
+				noModel = got
+			} else if mode == "resident" && (noModel.price <= 0 || got != noModel) {
+				t.Errorf("resident settlement %+v differs from no-model settlement %+v", got, noModel)
+			}
 		})
 	}
 }

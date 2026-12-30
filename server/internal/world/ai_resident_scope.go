@@ -27,6 +27,13 @@ func NewResidentOnlyActorBrain(provider DialogueModel) *AIActorBrain {
 	return brain
 }
 
+// Legacy prompts without a typed projection are deliberately unavailable in
+// resident-only mode. Callers that distinguish no model from a busy model must
+// take their no-model path before attempting admission.
+func (b *AIActorBrain) acceptsUnscopedResidentPrompt() bool {
+	return b != nil && !b.residentOnly
+}
+
 const scopedResidentPrompt = "自主居民决策。只从 options 选择一个 id 填入 goal。kind 是原生动作类别；收益、数量和花费只用于比较已核实的选择，不扩大授权。耐久不足先补给，保留诊费及待还本金。kind 为 keep 时保留原计划。只返回 JSON，可用简短中文说明 reason。"
 
 type scopedResidentOption struct {
