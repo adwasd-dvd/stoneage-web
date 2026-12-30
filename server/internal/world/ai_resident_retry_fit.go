@@ -127,3 +127,75 @@ func residentRetryOpening(e *entity, ft *fight, foe *battle.Fighter, normal, ris
 	}
 	return normal, b.EstimateNormalHit(foe, &stance)
 }
+
+// Compare a legal new opening with the old normal opening against the actual
+// NPC data. Unlike a random-training probe, this accepts only the exact single
+// guard and does not mutate the resident, world RNG or live battle.
+func (w *World) genouImprovedSkillRetry(e *entity, floor, failedSkill int) bool {
+	if failedSkill == 541 || w.aiActors == nil || !w.aiActors.adaptiveTraining || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return false
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + genouQuestID)
+	if !ok {
+		return false
+	}
+	var guard *entity
+	for _, step := range plan.Stage {
+		if step.Target.Floor == floor && step.Target.Action == "battle" {
+			guard = w.residentActivityGuard(step.Target, true)
+			break
+		}
+	}
+	if genouRetryGuard(guard) != floor {
+		return false
+	}
+	slot := e.pets.Battle
+	probe, bag, owned := *e, *e.pets, *e.pets.Pets[slot]
+	probe.pets, bag.Pets[slot] = &bag, &owned
+	player, pet := w.playerFighter(&probe, 0), w.petFighter(&probe, slot, 5)
+	if player == nil || pet == nil || !player.Alive() || !pet.Alive() {
+		return false
+	}
+	for i := range 3 {
+		rng := rand.New(rand.NewPCG(uint64(floor), uint64(i+1)))
+		view := &World{game: w.game, rnd: rng, Rules: w.Rules}
+		b := battle.New(rng)
+		p, q := *player, *pet
+		b.Add(&p)
+		b.Add(&q)
+		foes := view.npcEnemies(guard.npc.Arg)
+		if len(foes) != 1 {
+			return false
+		}
+		for _, foe := range foes {
+			b.Add(foe)
+		}
+		target := b.AutoAttackTarget(0)
+		if target < 0 {
+			return false
+		}
+		foe := b.F[target]
+		ft := &fight{b: b, room: &battleRoom{b: b, npc: guard, members: []*entity{&probe}}, pet: slot,
+			cmd: &battle.Command{Kind: battle.Attack, Target: target}}
+		s := genouRetryPhysicalSkill(ft, &q, foe)
+		if s == nil {
+			return false
+		}
+		ownerHit, petHit := b.EstimateNormalHit(&p, foe), b.EstimateNormalHit(&q, foe)
+		exposed := q.EstimatePhysicalStance(s)
+		first := ownerHit + (b.EstimateNormalHit(&exposed, foe)/10)*7
+		normal := ownerHit + petHit
+		if normal <= 0 || first <= normal {
+			return false
+		}
+		turns := 1 + (max(0, foe.HP-first)+normal-1)/normal
+		oldTurns := (foe.HP + normal - 1) / normal
+		// Account for the defense penalty on turn one and normal pressure
+		// afterwards; no credit for speed/dodge or an unproven last hit.
+		if turns >= oldTurns || residentConcentratedPressure(ft, &p, -1)*turns >= p.HP ||
+			residentConcentratedPressure(ft, &exposed, -1)+residentConcentratedPressure(ft, &q, -1)*(turns-1) >= q.HP {
+			return false
+		}
+	}
+	return true
+}

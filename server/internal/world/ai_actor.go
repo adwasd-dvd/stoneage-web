@@ -182,6 +182,7 @@ type aiActorSave struct {
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
 	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
 	QuarryPaidRoute    string                              `json:"aiQuarryPaidRoute,omitempty"`
+	GenouGuardLosses   map[int]genouGuardLoss              `json:"aiGenouGuardLosses,omitempty"`
 	GenouTrip          *residentGenouTrip                  `json:"aiGenouTrip,omitempty"`
 	HeroDeparture      *residentHeroDeparture              `json:"aiHeroDeparture,omitempty"`
 	HeroSaleExit       bool                                `json:"aiHeroSaleExit,omitempty"`
@@ -443,6 +444,9 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				}
 				p.resident.abuVisit = state.AbuVisit
 				p.resident.restoreTravelFees(&state, w.now())
+				if p.owner == nil {
+					p.resident.genouGuardLosses = validGenouLosses(state.GenouGuardLosses, p.char.ID, w.now())
+				}
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
 				if state.Fusion != nil {
@@ -727,6 +731,9 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			state.HeroGuard = loss
 		}
 		state.QuarryPaidRoute = p.resident.quarryPaidRoute
+		if p.owner == nil {
+			state.GenouGuardLosses = validGenouLosses(p.resident.genouGuardLosses, e.char.ID, w.now())
+		}
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
 			state.DeferredHunt = note
@@ -1651,7 +1658,10 @@ func (w *World) aiBattleCommands(e *entity) {
 		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && !canFinish && enemies == 1 && incoming*5 < player.HP && protected < 0 && baby < 0 {
 			command.Skill = residentDonationSkill(e, ft, pet, target)
 			if command.Skill == nil && !canRemoveThreat {
-				command.Skill = residentFieldAttack(e, ft, pet, target)
+				command.Skill = w.genouBattleSkill(e, ft, pet, target)
+				if command.Skill == nil {
+					command.Skill = residentFieldAttack(e, ft, pet, target)
+				}
 				if command.Skill != nil && (command.Skill.ID == 600 || command.Skill.ID == 612 || villageBoost(command.Skill)) {
 					command.Target = pet.Slot
 				}

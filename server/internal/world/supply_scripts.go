@@ -74,6 +74,7 @@ type supplyLine struct {
 	stockProgram   *activities.Script
 	ledgerOrder    *residentLedgerSupplyQuote
 	heroEntryFare  bool
+	genouRetryFare bool
 	freightResume  *residentWorkResume
 	freightReceipt *residentWorkResume // observation only, never authorizes a purchase
 	category       supplyCategory
@@ -596,6 +597,12 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		var live assistHelpFacts
 		if !w.nativeTravelKnowledge(&live, e, *line, plan.Need, plan.Have) || plan.TravelQuote == nil || *live.TravelQuote != *plan.TravelQuote || live.featherHistory != plan.featherHistory {
 			w.finishPlayerAssistTask(e, "stopped", "羽毛报价或论坛复验已变化，请重新核对")
+			return
+		}
+	}
+	if line.genouRetryFare && line.good.price > 0 {
+		if why := w.genouPaidRetryBlock(e); why != "" {
+			w.finishPlayerAssistTask(e, "stopped", why)
 			return
 		}
 	}

@@ -109,6 +109,7 @@ type fight struct {
 	trainingApproach        *data.EncountArea // destination of the step that started this encounter
 	residentGateReturn      bool              // this encounter started on a step back to the village
 	initialTrainingLoadout  *residentTrainingLoadout
+	genouUsedSkill          int
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
 	equipped     bool
@@ -235,7 +236,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinEncounter(room, m, i, departing && m == e)
 	}
-	if (dreamGuard(npc) || heroRescueGuard(npc)) && len(room.members) == 1 && isResident(e) {
+	if (dreamGuard(npc) || heroRescueGuard(npc) || genouRetryGuard(npc) != 0) && len(room.members) == 1 && isResident(e) {
 		build := w.residentTrainingLoadout(e)
 		e.fight.initialTrainingLoadout = &build
 	}
@@ -950,6 +951,17 @@ func (w *World) resolveTurn(room *battleRoom) {
 		}
 	}
 	ev := room.b.Resolve(cmds, waitingRescueSlots...)
+	if genouRetryGuard(room.npc) != 0 && len(room.members) == 1 {
+		ft := room.members[0].fight
+		if ft != nil && ft.petCmd != nil && ft.petCmd.Skill != nil && ft.petCmd.Skill.ID == 541 {
+			for _, x := range ev {
+				if x.Actor == ft.slot+5 && x.Skill == ft.petCmd.Skill.Name {
+					ft.genouUsedSkill = 541
+					break
+				}
+			}
+		}
+	}
 	room.lastEvents = len(ev)
 	w.observeResidentTeamRound(room, ev)
 	for _, m := range room.members {
@@ -1222,6 +1234,7 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
 	w.noteHeroGuardOutcome(e, ft, res.Result)
+	w.noteGenouGuardOutcome(e, ft, res.Result)
 	w.noteBridgeLoss(e, ft, res.Result)
 	if t := e.assistTask; t != nil && t.bridge != nil {
 		if t.bridge.token == "" && t.bridge.guard == ft.room.npc && res.Result == "win" && p.HP > 0 {

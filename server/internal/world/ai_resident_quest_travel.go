@@ -92,6 +92,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		// Price the whole itinerary even when the first ticket is beyond
 		// today's budget. A later leg may be unsold or already in the bag.
 		offer := w.residentFeatherOffer(e, e.floor, wanted, maxGold(e.char.Trans))
+		if offer.shop != nil && offer.good.price > 0 && plan.ID == genouQuestID && floor == plan.StartFeather && w.genouPaidRetryBlock(e) != "" {
+			return residentQuestFare{}, false
+		}
 		if offer.shop == nil || offer.good.price > 0 && plan.ID == "shinku-cave" && floor == 3300 &&
 			step.Phase == "collect" && w.holdShinkuFare(e) {
 			return residentQuestFare{}, false
@@ -525,6 +528,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 			return true
 		}
 		good := quote.offer.good
+		if plan.ID == genouQuestID && good.price > 0 {
+			if why := w.genouPaidRetryBlock(e); why != "" {
+				p.goal = why
+				return false
+			}
+		}
 		if plan.ID == "hero-island-entry" && good.price > 0 && needsHeroStorage(e) {
 			p.goal = heroStorageBlocked
 			// Do not keep bidding for a paid trip at a blocked counter.

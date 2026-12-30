@@ -374,6 +374,24 @@ func checkGenouCooldown(t *testing.T, old *World, before *entity, now *time.Time
 		y += MOVE[dir][1]
 	}
 	w.placeOnFloor(e, fishingVillage, x, y, 0)
+	cashAtCounter := e.char.Gold
+	*now = deadline
+	if _, ok := w.residentQuestTravelQuote(e, plan); ok || w.stepResidentQuestTravel(e, plan) ||
+		cashAtCounter != e.char.Gold || w.residentQuestFeatherCount(e, ticket) != 1 {
+		t.Error("expired clock alone paid for the same failed formation")
+		return
+	}
+	if len(r.genouGuardLosses) == 0 {
+		t.Error("private outcome was not recorded or lost on reload")
+		return
+	}
+	// Same fixture and fair price, now with a substantial real improvement.
+	// Keep the original positive 7500 and exactly one new ticket assertion.
+	e.char.Str += 400
+	e.char.Tgh += 400
+	e.char.Vital += 400
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	*now = deadline
 	quote, ok := w.residentQuestTravelQuote(e, plan)
 	if !goal.reached(e.x, e.y) || !ok || quote.cost != 7500 || quote.goldGap != nil {
 		t.Errorf("unready offer reached=%t quoteOK=%t price=%d pet=%d", goal.reached(e.x, e.y), ok, quote.cost, w.residentQuestTravelPet(e))
@@ -396,5 +414,11 @@ func checkGenouCooldown(t *testing.T, old *World, before *entity, now *time.Time
 	acted := w.runResidentScoredAction(e, bid)
 	if w.residentActivityCoolingAfterDeath(e, p) || !acted || cash-e.char.Gold != 7500 || w.residentQuestFeatherCount(e, ticket) != 2 {
 		t.Error("legitimate new purchase failed")
+		return
+	}
+	e.stepTokens = 2
+	w.runResidentScoredAction(e, bid)
+	if cash-e.char.Gold != 7500 {
+		t.Error("another tick charged again after settlement")
 	}
 }

@@ -1,0 +1,206 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+const genouQuestID = "genou-cave"
+
+// These are the two NPCEnemy contacts in the native Genou accept route,
+// not the entry WarpMan, random encounters, or the later quest turn-in.
+func genouRetryGuard(n *entity) int {
+	if n == nil || n.npc == nil || n.npc.Function != "NPCEnemy" {
+		return 0
+	}
+	switch {
+	case n.floor == 11208 && slices.Contains(n.npc.Args, "file:100/sb_kbu.arg"):
+		return n.floor
+	case n.floor == 11214 && slices.Contains(n.npc.Args, "file:100/sb_kgi.arg"):
+		return n.floor
+	}
+	return 0
+}
+
+// Private, negative evidence of the actual opening formation. No ticket,
+// authorization, user data, shared memory or executable checkpoint.
+type genouGuardLoss struct {
+	Life  int64                   `json:"life"`
+	At    time.Time               `json:"at"`
+	Build residentTrainingLoadout `json:"build"`
+	Skill int                     `json:"skill,omitempty"`
+}
+
+func genouAcceptPending(e *entity) bool {
+	return !e.eventNow(41) && !e.eventDone(41) && !e.eventNow(42) && !e.eventDone(42)
+}
+
+func (l genouGuardLoss) recent(life int64, now time.Time) bool {
+	return l.Life == life && !l.At.IsZero() && !now.Before(l.At) && now.Before(l.At.Add(residentScriptFailMemory))
+}
+
+func genouRetryResident(e *entity) bool { return isResident(e) && e.aiActor.owner == nil }
+
+func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
+	floor := genouRetryGuard(ft.room.npc)
+	if floor == 0 || !genouRetryResident(e) || len(ft.room.members) != 1 || !genouAcceptPending(e) {
+		return
+	}
+	r := e.aiActor.resident
+	switch result {
+	case "win":
+		delete(r.genouGuardLosses, floor)
+	case "lose":
+		if ft.initialTrainingLoadout == nil {
+			return
+		}
+		if r.genouGuardLosses == nil {
+			r.genouGuardLosses = make(map[int]genouGuardLoss, 2)
+		}
+		r.genouGuardLosses[floor] = genouGuardLoss{Life: e.char.ID, At: w.now(), Build: *ft.initialTrainingLoadout, Skill: ft.genouUsedSkill}
+		if r.nativeRouteFees == nil {
+			r.nativeRouteFees = make(map[string]time.Time)
+		}
+		until := w.now().Add(residentScriptDeathHold)
+		if until.After(r.nativeRouteFees[genouDeathHoldKey]) {
+			r.nativeRouteFees[genouDeathHoldKey] = until
+		}
+	}
+}
+
+func validGenouLosses(losses map[int]genouGuardLoss, life int64, now time.Time) map[int]genouGuardLoss {
+	var out map[int]genouGuardLoss
+	for _, floor := range [...]int{11208, 11214} {
+		if loss := losses[floor]; loss.recent(life, now) {
+			if out == nil {
+				out = make(map[int]genouGuardLoss, 2)
+			}
+			out[floor] = loss
+		}
+	}
+	return out
+}
+
+// Called again immediately before committing a positive fare, never for
+// held tickets or free travel. Advancing the clock or swapping back to the
+// very lineup that lost is not an improvement.
+func (w *World) genouPaidRetryBlock(e *entity) string {
+	if !genouRetryResident(e) {
+		return ""
+	}
+	r, now := e.aiActor.resident, w.now()
+	if now.Before(r.nativeRouteFees[genouDeathHoldKey]) {
+		return "玄黄战败保护未结束，暂不补票或接回"
+	}
+	if !genouAcceptPending(e) {
+		return ""
+	}
+	for _, floor := range [...]int{11208, 11214} {
+		loss := r.genouGuardLosses[floor]
+		if !loss.recent(e.char.ID, now) {
+			continue
+		}
+		if e.pets != nil && w.residentBattlePetAvailable(e, e.pets.Battle) && w.residentTrainingLoadout(e).saferForPaidRetry(loss.Build) {
+			continue
+		}
+		if w.genouImprovedSkillRetry(e, floor, loss.Skill) {
+			continue
+		}
+		return "玄黄曾以同等战力败给守护兽；先提升实际战力或换用经核对有效的技能，再买票"
+	}
+	return ""
+}
+
+// Restrict the changed tactic to the known solo NPC encounter. Use the
+// very same legality/benefit check in the read-only projection and combat.
+func genouRetryPhysicalSkill(ft *fight, pet, foe *battle.Fighter) *data.Skill {
+	if pet == nil || !pet.Alive() || pet.Loyalty < 70 || foe == nil || !foe.Alive() {
+		return nil
+	}
+	for i, s := range pet.Skills {
+		if s != nil && s.ID == 541 && villagePhysicalSkill(s) && pet.ForgottenSkillMask()&(1<<i) == 0 && worthwhilePhysicalTurn(ft, pet, foe, s) {
+			return s
+		}
+	}
+	return nil
+}
+
+func (w *World) genouBattleSkill(e *entity, ft *fight, pet *battle.Fighter, target int) *data.Skill {
+	floor := genouRetryGuard(ft.room.npc)
+	if floor == 0 || !genouRetryResident(e) || !w.aiActors.adaptiveTraining || len(ft.room.members) != 1 ||
+		ft.b.Turn != 0 || ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != target ||
+		target < 0 || target >= len(ft.b.F) || !genouAcceptPending(e) {
+		return nil
+	}
+	loss := e.aiActor.resident.genouGuardLosses[floor]
+	if loss.Skill == 541 || !loss.recent(e.char.ID, w.now()) {
+		return nil
+	}
+	return genouRetryPhysicalSkill(ft, pet, ft.b.F[target])
+}
+
+// The original checkpoint remains a separate fact: losing a fight does not
+// mint a checkpoint, and passing a projection does not resume or purchase.
+func (w *World) genouResumeBid(bid residentBid) bool {
+	genou := bid.Quest == genouQuestID
+	if !genou && bid.Script != "" {
+		p := w.aiActors.activityScripts[genouQuestID]
+		genou = p != nil && p.ID == bid.Script
+	}
+	return genou
+}
+
+func (w *World) genouResumeCooling(e *entity, bid residentBid, now time.Time) bool {
+	return w.genouResumeBid(bid) && now.Before(e.aiActor.resident.nativeRouteFees[genouDeathHoldKey])
+}
+
+func (w *World) genouResumeFareBlocked(e *entity, bid residentBid) bool {
+	if !w.genouResumeBid(bid) {
+		return false
+	}
+	p, ok := playerAssistPlan(playerQuestPrefix + genouQuestID)
+	if !ok || e.floor != fishingVillage || !genouAcceptPending(e) {
+		return false
+	}
+	// The native accept trip requires an outbound and a second held ticket.
+	name := fmt.Sprintf("feather:%d", p.StartFeather)
+	if w.residentQuestFeatherCount(e, name) >= 2 {
+		return false
+	}
+	offer := w.residentFeatherOffer(e, e.floor, name, maxGold(e.char.Trans))
+	return offer.shop != nil && offer.good.price > 0 && w.genouPaidRetryBlock(e) != ""
+}
+
+// Bind both the interpreter and native action. Coordinates are the existing
+// checkpoint coordinates; no new route or purchase is inferred on reload.
+type genouStepCheckpoint struct {
+	Life        int64 `json:"life"`
+	Stage       int   `json:"stage"`
+	Flags       uint8
+	Floor, To   int
+	At          activities.Point
+	Action, NPC string
+}
+
+func genouStepFlags(e *entity) uint8 {
+	var flags uint8
+	for i, event := range [...]int{4, 41, 42} {
+		if e.eventNow(event) {
+			flags |= 1 << (2 * i)
+		}
+		if e.eventDone(event) {
+			flags |= 1 << (2*i + 1)
+		}
+	}
+	return flags
+}
+
+func genouCheckpointStep(e *entity, p activities.Plan, step activities.Step) genouStepCheckpoint {
+	t := step.Target
+	return genouStepCheckpoint{Life: e.char.ID, Stage: activityStepNumber(p, step), Flags: genouStepFlags(e), Floor: t.Floor, To: t.To, At: t.At, Action: t.Action, NPC: t.NPC}
+}
