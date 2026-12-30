@@ -268,6 +268,87 @@ func TestCustomTrainingResidentDispatch(t *testing.T) {
 	})
 }
 
+// A shared self-selected training task must not spend its first ready
+// departure on equipment. Without usable recovery the original kit still owns
+// the step. Neither branch may replace the task or advance the training cursor.
+func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		recovery bool
+	}{
+		{"needs_kit", false},
+		{"ready_resumes_original_training", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := trainingCampaignTestWorld(t)
+			w.Do(func() {
+				npc := w.fishingTrainingTransport()
+				if npc == nil {
+					t.Error("fixture: no native training transport")
+					return
+				}
+				e := contractTestResident(t, w, fishingVillage, npc.x, npc.y)
+				prepareSharedAssistResident(w, e)
+				e.char.Level = 9
+				e.char.Hometown, e.char.Elder, e.char.Charm, e.char.Gold = 1, -1, 100, 50000
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				p := w.residentLevelOnePet(game.Battle.Enemies[1479], e.char.ID)
+				e.pets = &petBag{Ride: -1, Battle: 1}
+				e.pets.Pets[1] = p
+				if def := game.Items[13062]; def != nil {
+					w.addItem(e.inv, w.newItem(def)) // original spare, not the outbound fare
+				}
+				if tc.recovery {
+					// Seed a native field medicine, not recovery credits or a completed shopping step.
+					var chosen *data.ItemDef
+					for _, def := range game.Items {
+						if def.UseFunc == "ITEM_useRecovery" && def.Field != 1 && !def.DropAtLogout &&
+							argNum(def.Argument, "体", 0) >= 10 && (chosen == nil || def.ID < chosen.ID) {
+							chosen = def
+						}
+					}
+					if chosen == nil || w.addItem(e.inv, w.newItem(chosen)) < 0 {
+						t.Error("fixture: no native field medicine")
+						return
+					}
+				}
+				pets, _ := w.residentPracticeGoals(e)
+				bid := residentBid{Goal: "pet", Script: trainingCampaignID, practiceGoals: pets}
+				if pets[1] != p || !w.runResidentScoredAction(e, bid) {
+					t.Error("fixture: ordinary shared practice did not start")
+					return
+				}
+				task := e.assistTask
+				train := task.training
+				goals := train.destination.goals
+				stop, why := w.trainingCampaignPlan(e, train.destination)
+				c := w.fishingResidentCircuit()
+				if why != "" || stop.floor == fishingVillage || stop.floor == 0 || goals == nil ||
+					!trainingTransportNearby(e, npc) || w.trainingTransportTeamBlock(e, stop) != "" ||
+					w.residentCanFieldRecover(e) != tc.recovery || w.belowEncounterHP(e, 85) ||
+					w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 || w.residentSupplyAt(e, c.gearShopFloor, false).shop == nil {
+					t.Error("fixture: must distinguish the kit decision from an inadmissible stop or absent shop", why)
+					return
+				}
+				gold, bag, cursor, targets := e.char.Gold, e.inv.String(), train.step, goals.target
+				w.advanceAssistTask(e, task)
+				if e.assistTask != task || task.state != "running" || task.training != train || train.destination.goals != goals ||
+					goals.target != targets || goals.pets[1] != p || train.step != cursor || e.char.Gold != gold || e.inv.String() != bag {
+					t.Error("kit/departure replaced the original training, advanced its cursor, or changed assets")
+					return
+				}
+				if tc.recovery {
+					if e.floor != stop.floor || e.x != stop.x || e.y != stop.y {
+						t.Error("ready training did not use its native free landing; a shop walk is not progress")
+					}
+				} else if (e.floor != fishingVillage || task.goal != c.enterGearShop) && e.floor != c.gearShopFloor {
+					t.Error("training without usable field recovery skipped the original kit route")
+				}
+			})
+		})
+	}
+}
+
 // Seed both pets one point before their first level. Real encounter settlement
 // must advance each pet and the next non-combat tick must choose the other.
 func TestCustomTrainingBattleRotation(t *testing.T) {

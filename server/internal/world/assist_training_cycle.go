@@ -327,7 +327,12 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 		if w.aiActors.adaptiveTraining && (w.equipResidentLoot(e) || w.trainingExchange(e)) {
 			return true
 		}
-		if t.gearLevel != e.char.Level && w.residentSupplyAt(e, c.gearShopFloor, false).shop != nil {
+		// On this self-selected practice task, a usable field recovery kit
+		// makes the first equipment upgrade optional. Leave it until after
+		// the first win or retreat; still check the existing bottle supply.
+		readyForFirstPractice := t.pairPractice && t.destination.goals != nil &&
+			t.wins == 0 && t.retreats == 0 && w.residentCanFieldRecover(e)
+		if !readyForFirstPractice && t.gearLevel != e.char.Level && w.residentSupplyAt(e, c.gearShopFloor, false).shop != nil {
 			return leg(c.gearShopFloor)
 		}
 	}
