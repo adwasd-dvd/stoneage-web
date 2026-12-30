@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -1446,5 +1447,190 @@ func TestResidentGuardAdviceAfterShortInterruption(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// overlap walks everyone by the second, each reading at its own offset, up to
+// at. It starts six minutes before the old thread ends.
+func (c *guardAdviceCase) overlap(until, at time.Time, offsets map[*entity]time.Duration, check func()) {
+	c.t.Helper()
+	start := until.Add(-6 * time.Minute)
+	if c.now.After(start) {
+		c.t.Fatal("the walk starts too late")
+	}
+	*c.now = start
+	for e, offset := range offsets {
+		e.aiActor.resident.nextGuardAdvice = start.Add(offset)
+	}
+	for ; !c.now.After(at); *c.now = c.now.Add(time.Second) {
+		for _, e := range c.es {
+			if _, ok := offsets[e]; ok {
+				c.w.stepResidentGuardAdvice(e)
+			}
+		}
+		check()
+	}
+	*c.now = at
+}
+
+// A loser joins a thread that is three hours old. The native hold is long gone
+// when that thread ends, so only a new answer can bridge the change. Every
+// counter visit is a run of its own: a purchase changes what follows.
+func TestResidentGuardAdviceSurvivesTheThreadChange(t *testing.T) {
+	const left = 3 * time.Hour
+	type visit struct {
+		at   time.Duration // from the end of the old thread
+		buys bool
+	}
+	for _, tc := range []struct {
+		name                    string
+		answered, again, failed bool
+		visits                  []visit
+	}{
+		{"answered again", true, true, false, []visit{
+			{-time.Second, false}, {0, false}, {time.Second, false}, {90 * time.Second, false},
+			{left - time.Minute, false}, {left + time.Minute, true}, // six hours from its own loss
+		}},
+		{"not answered again", true, false, false, []visit{{-time.Second, false}, {0, true}, {time.Second, true}, {90 * time.Second, true}}},
+		{"never answered", false, false, false, []visit{{-time.Second, true}, {0, true}, {time.Second, true}}},
+		{"refuted before", true, true, true, []visit{{-time.Second, true}, {0, true}, {time.Second, true}, {90 * time.Second, true}}},
+	} {
+		// The late loser reads at the first offset, the peer at the second.
+		reads := [][2]time.Duration{{0, 0}, {0, 59}, {1, 0}, {30, 29}, {59, 58}}
+		if !tc.again || tc.failed {
+			reads = reads[:2]
+		}
+		for _, v := range tc.visits {
+			for _, offset := range reads {
+				t.Run(fmt.Sprintf("%s/%v/%d-%d", tc.name, v.at, offset[0], offset[1]), func(t *testing.T) {
+					runGuardAdvice(t, 4, true, func(c *guardAdviceCase) {
+						first, late, peer, reader := c.es[0], c.es[1], c.es[2], c.es[3]
+						c.fight(first, "lose")
+						old, won := c.help()[0], c.now.Unix()
+						end := old.Event.Until
+						until := time.Unix(end, 0)
+						if tc.answered {
+							c.levels(peer, 95, 92)
+							c.fight(peer, "win")
+						}
+						if tc.failed {
+							c.fight(reader, "lose")
+							c.tick(time.Minute, reader)
+							c.levels(reader, 95, 92)
+							c.fight(reader, "lose")
+							if !old.Event.QuestHelp.disputed() {
+								t.Fatal("fixture must refute the answer")
+							}
+						}
+						c.tick(until.Add(-left).Sub(*c.now))
+						c.fight(late, "lose")
+						if !c.now.Equal(until.Add(-left)) || len(c.help()) != 1 {
+							t.Fatalf("lost at %v with %d threads", *c.now, len(c.help()))
+						}
+						c.tick(left-6*time.Minute, late)
+						if len(c.help()) != 1 {
+							t.Fatal("asked again too early")
+						}
+
+						offsets := map[*entity]time.Duration{late: offset[0] * time.Second}
+						if tc.again {
+							offsets[peer] = offset[1] * time.Second
+						}
+						c.overlap(until, until.Add(v.at), offsets, func() {
+							open := c.now.Before(until.Add(left)) // its own loss still counts
+							if held := c.now.Before(c.hold(late)); tc.again && !tc.failed && open && !held {
+								t.Fatalf("free to pay %v from the end of the old thread", c.now.Sub(until))
+							}
+						})
+
+						posts := c.help()
+						if len(posts) != 2 || posts[1].Author != late.aiActor.key || old.Event.Until != end {
+							t.Fatalf("want one new question and the old one untouched, have %d", len(posts))
+						}
+						h := posts[1].Event.QuestHelp
+						if fresh := tc.again && !tc.failed; h.usableWin(*c.now) != fresh || fresh && h.WitnessAt != won {
+							t.Fatalf("answer %+v", h)
+						}
+						if c.hold(late).After(until.Add(left)) {
+							t.Fatal("held beyond its own loss")
+						}
+						if got := c.buys(late); got != v.buys {
+							t.Fatalf("bought=%v want %v", got, v.buys)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// Nobody asks ahead when the thread lasts as long as the loss does.
+func TestResidentGuardAdviceOwnThreadIsNotRepeated(t *testing.T) {
+	runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+		author, peer := c.es[0], c.es[1]
+		c.fight(author, "lose")
+		c.levels(peer, 95, 92)
+		c.fight(peer, "win")
+		until := time.Unix(c.help()[0].Event.Until, 0)
+		c.tick(until.Add(-6*time.Minute).Sub(*c.now), author, peer)
+		c.overlap(until, until.Add(5*time.Minute), map[*entity]time.Duration{author: 0, peer: 0}, func() {})
+		if len(c.help()) != 1 {
+			t.Fatalf("asked again for a loss that is over, have %d", len(c.help()))
+		}
+		if !c.buys(author) {
+			t.Fatal("held beyond its own loss")
+		}
+	})
+}
+
+// While two threads carry one win, a reader may have adopted it from either.
+// Its result has to reach both, or a refuted win keeps holding on the other.
+func TestResidentGuardAdviceResultReachesBothThreads(t *testing.T) {
+	for _, from := range []int{0, 1} {
+		for _, result := range []string{"win", "lose"} {
+			t.Run(fmt.Sprintf("adopted from %d/%s", from, result), func(t *testing.T) {
+				runGuardAdvice(t, 4, true, func(c *guardAdviceCase) {
+					first, late, peer, reader := c.es[0], c.es[1], c.es[2], c.es[3]
+					c.fight(first, "lose")
+					until := time.Unix(c.help()[0].Event.Until, 0)
+					c.levels(peer, 95, 92)
+					c.fight(peer, "win")
+					c.tick(3 * time.Hour)
+					c.fight(late, "lose")
+					c.fight(reader, "lose")
+					c.tick(until.Add(-6*time.Minute).Sub(*c.now), late, reader)
+					both := map[*entity]time.Duration{late: 0, peer: 0}
+					if from == 1 {
+						both[reader] = 0
+					}
+					c.overlap(until, until.Add(-time.Minute), both, func() {})
+					posts := c.help()
+					if len(posts) != 2 || !posts[0].Event.QuestHelp.usableWin(*c.now) || !posts[1].Event.QuestHelp.usableWin(*c.now) {
+						t.Fatalf("want one win on two live threads, have %d", len(posts))
+					}
+					if a := reader.aiActor.resident.guardNotes[c.key].Advice; a == nil || a.Post != posts[from].ID {
+						t.Fatalf("fixture must adopt thread %d, got %+v", from, a)
+					}
+
+					c.levels(reader, 95, 92)
+					c.fight(reader, result)
+					lost := result == "lose"
+					for i, p := range posts {
+						h := p.Event.QuestHelp
+						if h.disputed() != lost || h.Worked+h.Failed != 1 || len(h.Refutals) != h.Failed {
+							t.Fatalf("thread %d missed the result %+v", i, h)
+						}
+					}
+					if _, ok := c.w.residentGuardAdvice(late, c.plan.ID); ok == lost {
+						t.Fatalf("late loser advised=%v after a %s", ok, result)
+					}
+					// A step of the hold may still run. It is not renewed.
+					c.tick(residentGuardHoldStep, late, peer)
+					if got := c.buys(late); got != lost {
+						t.Fatalf("bought=%v after a %s", got, result)
+					}
+				})
+			})
+		}
 	}
 }

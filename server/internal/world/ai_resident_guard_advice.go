@@ -34,6 +34,9 @@ const (
 	residentGuardHoldStep    = 10 * time.Minute
 	residentGuardHoldRenew   = 5 * time.Minute
 	residentGuardNoteLimit   = 16
+
+	// Asking, answering and reading back each wait for a step of their own.
+	residentGuardAskAhead = 4 * residentGuardAdviceEvery
 )
 
 // residentGuardAdvice is a peer's evidence the resident is acting on.
@@ -206,14 +209,20 @@ func (w *World) noteResidentGuardFight(e *entity, ft *fight, result string) {
 	note.LostAt, note.LostTrans, note.Quest, note.Build, note.Held = now, e.char.Trans, plan.ID, ft.initialTrainingLoadout, false
 	r.saveGuardNote(key, note)
 	r.nextGuardAdvice = time.Time{}
-	w.askGuardHelp(e, plan, npc, key)
+	w.askGuardHelp(e, plan, npc, key, note.LostAt)
 }
 
 // askGuardHelp opens a question unless one is live. Everyone of one life
 // facing this guardian shares it; another life's answer would not help them.
 // The board's own rule still stops a resident from repeating its question.
-func (w *World) askGuardHelp(e *entity, plan activities.Plan, npc *entity, key string) {
-	if w.guardHelpPost(key, servesLife(e.char.Trans)) != nil {
+//
+// A thread that ends before this loss does is asked again shortly before, so
+// peers can answer the next one in time. Until they do, readers still use the
+// old answer, and only to its own end.
+func (w *World) askGuardHelp(e *entity, plan activities.Plan, npc *entity, key string, lost time.Time) {
+	serves := servesLife(e.char.Trans)
+	enough := min(lost.Add(residentGuardAdviceLife).Unix(), w.now().Add(residentGuardAskAhead).Unix())
+	if w.guardHelpPost(key, func(p *ResidentBBSPost) bool { return p.Event.Until >= enough && serves(p) }) != nil {
 		return
 	}
 	// What failed on earlier threads did not become evidence by their
@@ -387,32 +396,40 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 
 // settleGuardAdvice returns the result of a fight at the adopted levels. Only
 // the evidence that was adopted is counted: a thread that has moved on to
-// another win is neither backed nor refuted by a fight at the old levels.
+// another win is neither backed nor refuted by a fight at the old levels. Two
+// threads can carry the same win while one takes over from the other. Both
+// take the result, or the failed win would go on holding readers on one.
 func (w *World) settleGuardAdvice(e *entity, key string, a residentGuardAdvice, won bool) {
 	result := "再次战败，建议未奏效"
 	if won {
 		result = "获胜，建议有效"
 	}
-	p := w.guardHelpPost(key, func(p *ResidentBBSPost) bool {
-		return p.ID == a.Post && a.from(p.Event.QuestHelp) && p.Event.QuestHelp.WitnessTrans == e.char.Trans
-	})
-	if p == nil {
+	carries := func(p *ResidentBBSPost) bool {
+		return a.from(p.Event.QuestHelp) && p.Event.QuestHelp.WitnessTrans == e.char.Trans
+	}
+	adopted := w.guardHelpPost(key, func(p *ResidentBBSPost) bool { return p.ID == a.Post && carries(p) }) != nil
+	if !adopted {
 		result += "；原帖已换成别的胜场或失效，不计入"
 	}
 	w.recordAIProfile(e.aiActor, "论坛采信", fmt.Sprintf("按同伴建议练到人物 %d 级、战宠 %d 级后重试，%s", a.Level, a.PetLevel, result))
-	if p == nil {
+	if !adopted {
 		return
 	}
-	h := p.Event.QuestHelp
-	if won {
-		h.Worked++
-	} else {
-		h.Failed++
-		if h.disputed() {
-			h.refute(w.now())
+	for i, p := range w.aiActors.bbs.posts {
+		if !w.guardThread(i, key) || w.now().Unix() >= p.Event.Until || !carries(p) {
+			continue
 		}
+		h := p.Event.QuestHelp
+		if won {
+			h.Worked++
+		} else {
+			h.Failed++
+			if h.disputed() {
+				h.refute(w.now())
+			}
+		}
+		w.saveResidentBBSPost(p)
 	}
-	w.saveResidentBBSPost(p)
 }
 
 // stepResidentGuardAdvice answers other residents from memory and applies an
@@ -500,7 +517,7 @@ func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) 
 	if note.Build == nil || !w.residentTrainingLoadout(e).saferForPaidRetry(*note.Build) {
 		if plan, ok := playerAssistPlan(playerQuestPrefix + note.Quest); ok {
 			if npc := w.guardStillAhead(e, plan, key); npc != nil {
-				w.askGuardHelp(e, plan, npc, key)
+				w.askGuardHelp(e, plan, npc, key, note.LostAt)
 			}
 		}
 	}
