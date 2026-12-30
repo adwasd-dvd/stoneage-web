@@ -23,12 +23,18 @@ type residentQuestHelp struct {
 
 	// A lost guardian fight ("defeat") is matched by the guardian alone, so
 	// it can still be answered after a reload. Worked and Failed count
-	// readers that fought again at the witness's levels.
+	// readers that fought again on this exact win. Refuted keeps the levels
+	// that failed, so an older win cannot bring them back (#713).
 	Guard        string `json:"guard,omitempty"`
 	WitnessPet   int    `json:"witnessPet,omitempty"`
 	WitnessTrans int    `json:"witnessTrans,omitempty"`
+	WitnessAt    int64  `json:"witnessAt,omitempty"`
 	Worked       int    `json:"worked,omitempty"`
 	Failed       int    `json:"failed,omitempty"`
+	RefutedAt    int64  `json:"refutedAt,omitempty"`
+	RefutedLevel int    `json:"refutedLevel,omitempty"`
+	RefutedPet   int    `json:"refutedPet,omitempty"`
+	RefutedTrans int    `json:"refutedTrans,omitempty"`
 
 	owner               residentExperienceLife
 	task, phase         string

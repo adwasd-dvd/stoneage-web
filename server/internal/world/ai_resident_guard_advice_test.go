@@ -13,7 +13,10 @@ import (
 	"sa/server/internal/data"
 )
 
-const adviceGuardFile = "100/sb_dpd.arg"
+const (
+	adviceGuardFile = "100/sb_dpd.arg"
+	earlyGuardFile  = "100/sb_kbu.arg" // passed once event 41 is taken
+)
 
 // guardAdviceGame is a hand-made world: the fishing village with one feather
 // counter, and the Katan outskirts with the cave gate and its first guardian.
@@ -33,7 +36,7 @@ func guardAdviceGame() *data.Game {
 			2414:   {ID: 2414, Name: "不可思议的贝壳"},
 		},
 		Battle: &data.BattleData{LevelExp: slices.Repeat([]int{1 << 20}, 200),
-			Enemies: map[int]*data.Enemy{77: {ID: 77, TempNo: 7, LvMin: 90, LvMax: 90}},
+			Enemies: map[int]*data.Enemy{77: {ID: 77, TempNo: 7, LvMin: 90, LvMax: 90}, 78: {ID: 78, TempNo: 7, LvMin: 80, LvMax: 80}},
 			Temps:   map[int]*data.EnemyTemp{7: {TempNo: 7, Name: "守护兽"}}},
 		Quests: []data.JobDaily{{ID: 42, State: "已完成"}},
 		Ride:   &data.Ride{}, Elders: map[int]data.Hometown{1: data.Hometowns[1], 5: {Floor: 2000, X: 65, Y: 58}},
@@ -41,9 +44,10 @@ func guardAdviceGame() *data.Game {
 			fishingVillage: {npc(fishingVillage, 91, 88, "羽毛店", "ItemShop", "buy_rate:1.0|ItemList:900001")},
 			100: {npc(100, 278, 325, "守门人", "WarpMan", "FREE:LV>69&ENDEV=4|WARP:11201,10,10"),
 				npc(100, 343, 350, "守护兽", "NPCEnemy", "enemyno:77", "file:"+adviceGuardFile)},
+			11208: {npc(11208, 42, 38, "八楼守护兽", "NPCEnemy", "enemyno:78", "file:"+earlyGuardFile)},
 		},
 	}
-	for _, id := range []int{1000, 1006, 2006, 1400, 11201} {
+	for _, id := range []int{1000, 1006, 2006, 1400, 11201, 11208} {
 		g.Floors[id] = floor(id, 100)
 	}
 	g.Floors[fishingVillage] = floor(fishingVillage, 200)
@@ -60,6 +64,8 @@ type guardAdviceCase struct {
 	prog  *activities.Script
 	guard *entity
 	key   string
+	// during runs once, inside the next fight, before its result is settled.
+	during func()
 }
 
 func newGuardAdviceCase(t *testing.T, w *World, residents int, forum bool) *guardAdviceCase {
@@ -112,6 +118,10 @@ func (c *guardAdviceCase) fight(e *entity, result string) {
 	if ft.room.timer != nil {
 		ft.room.timer.Stop()
 	}
+	if during := c.during; during != nil {
+		c.during = nil
+		during()
+	}
 	win := 0
 	switch result {
 	case "lose":
@@ -126,6 +136,44 @@ func (c *guardAdviceCase) fight(e *entity, result string) {
 		w.finishResidentScript(e, "测试结束", false)
 	}
 	r.returning = false
+}
+
+// at runs fn against another guardian.
+func (c *guardAdviceCase) at(floor int, file string, fn func()) {
+	c.t.Helper()
+	old := c.guard
+	defer func() { c.guard = old }()
+	for _, n := range c.w.floors[floor] {
+		if n.npc != nil && slices.Contains(n.npc.Args, "file:"+file) {
+			c.guard = n
+			fn()
+			return
+		}
+	}
+	c.t.Fatalf("missing guardian %s", file)
+}
+
+// reload saves everyone and starts a new world from the database.
+func (c *guardAdviceCase) reload(g *data.Game, at time.Time) (*guardAdviceCase, func()) {
+	c.t.Helper()
+	for _, e := range c.es {
+		c.w.saveAIActor(e)
+	}
+	if !c.w.Flush(8 * time.Second) {
+		c.t.Fatal("flush timeout")
+	}
+	w := New(g, c.w.db, c.w.log, 1)
+	re := newGuardAdviceCase(c.t, w, len(c.es), true)
+	*re.now = at
+	for i, e := range re.es {
+		if e.aiActor.key != c.es[i].aiActor.key {
+			c.t.Fatal("residents changed places")
+		}
+	}
+	return re, func() {
+		w.Flush(8 * time.Second)
+		close(w.saves)
+	}
 }
 
 func (c *guardAdviceCase) help() []*ResidentBBSPost {
@@ -310,7 +358,7 @@ func TestResidentGuardAdviceThatFailsStopsHolding(t *testing.T) {
 		c.levels(author, 90, 88)
 		c.tick(time.Minute, author)
 		c.fight(author, "lose")
-		if h.Failed != 1 || h.usableWin() {
+		if h.Failed != 1 || h.usableWin(*c.now) {
 			t.Fatalf("failed advice still offered %+v", h)
 		}
 		lost := *c.now
@@ -325,10 +373,322 @@ func TestResidentGuardAdviceThatFailsStopsHolding(t *testing.T) {
 		}
 		c.levels(strong, 100, 98)
 		c.fight(strong, "win")
-		if !h.usableWin() || h.WitnessLevel != 100 || h.Failed != 0 {
+		if !h.usableWin(*c.now) || h.WitnessLevel != 100 || h.Failed != 0 {
 			t.Fatalf("new evidence ignored %+v", h)
 		}
 	})
+}
+
+// Two residents remember wins at different levels. Once the easier one has
+// failed a reader, only a new fight may put those levels forward again.
+func TestResidentGuardAdviceMemoryCannotReviveAFailure(t *testing.T) {
+	for _, swap := range []bool{false, true} {
+		runGuardAdvice(t, 3, true, func(c *guardAdviceCase) {
+			author, easy, hard := c.es[0], c.es[1], c.es[2]
+			c.levels(easy, 90, 88)
+			c.fight(easy, "win")
+			c.levels(hard, 95, 92)
+			c.fight(hard, "win")
+			peers := []*entity{easy, hard}
+			if swap {
+				slices.Reverse(peers)
+			}
+			c.tick(time.Minute)
+			c.fight(author, "lose")
+			c.tick(2*time.Minute, peers...)
+			h := c.help()[0].Event.QuestHelp
+			if h.WitnessLevel != 90 {
+				t.Fatalf("fixture must start from the easier win %+v", h)
+			}
+			c.tick(time.Minute, author)
+			c.levels(author, 90, 88)
+			c.fight(author, "lose")
+			if !h.disputed() {
+				t.Fatalf("failure not counted %+v", h)
+			}
+			stays := func(c *guardAdviceCase, h *residentQuestHelp, when string) {
+				t.Helper()
+				peers := []*entity{c.es[1], c.es[2]}
+				if swap {
+					slices.Reverse(peers)
+				}
+				for range 5 {
+					c.tick(time.Minute, peers...)
+					if h.WitnessLevel == 90 && h.usableWin(*c.now) {
+						t.Fatalf("%s: a remembered win revived the failed advice %+v", when, h)
+					}
+				}
+				if h.WitnessLevel != 95 || h.WitnessPet != 92 || !h.usableWin(*c.now) || h.RefutedLevel != 90 || h.RefutedPet != 88 {
+					t.Fatalf("%s: %+v", when, h)
+				}
+			}
+			stays(c, h, "live")
+			re, done := c.reload(c.w.game, *c.now)
+			defer done()
+			stays(re, re.help()[0].Event.QuestHelp, "reloaded")
+
+			// A later question about the same guardian starts from the
+			// failure too, not from an empty record.
+			re.tick(residentGuardAdviceLife + residentBBSDedupe)
+			re.fight(re.es[0], "lose")
+			posts := re.help()
+			if len(posts) != 2 || posts[1].Event.QuestHelp.Proof != "" {
+				t.Fatalf("want a new unanswered question, have %d", len(posts))
+			}
+			next := posts[1].Event.QuestHelp
+			stays(re, next, "next thread")
+
+			// Winning again at those levels is new evidence.
+			re.levels(re.es[1], 90, 88)
+			re.fight(re.es[1], "win")
+			if next.WitnessLevel != 90 || !next.usableWin(*re.now) || next.WitnessAt != re.now.Unix() {
+				t.Fatalf("a new win was refused %+v", next)
+			}
+		})
+	}
+}
+
+func TestResidentGuardRefutationsMergeUpwards(t *testing.T) {
+	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	h := &residentQuestHelp{Proof: questProofWin, WitnessLevel: 95, WitnessPet: 92, WitnessAt: at.Unix()}
+	h.refute(at.Add(time.Hour))
+	h.WitnessLevel, h.WitnessPet, h.WitnessAt = 85, 85, at.Add(2*time.Hour).Unix()
+	h.refute(at.Add(3 * time.Hour))
+	for _, tc := range []struct {
+		level, pet, trans int
+		won               time.Duration
+		want              bool
+	}{
+		{85, 85, 0, 0, true},
+		{90, 88, 0, 0, true},
+		{95, 92, 0, 0, true},
+		{100, 90, 0, 0, true}, // asks for less of the pet
+		{96, 92, 0, 0, false},
+		{95, 93, 0, 0, false},
+		{85, 85, 0, 4 * time.Hour, false}, // fought after the failure
+		{85, 85, 1, 0, false},             // another life
+	} {
+		note := residentGuardNote{WonAt: at.Add(tc.won), WonLevel: tc.level, WonPet: tc.pet, WonTrans: tc.trans}
+		if got := h.refuted(note); got != tc.want {
+			t.Errorf("%+v: refuted=%v", tc, got)
+		}
+	}
+}
+
+// A result belongs to the win that was adopted, not to whatever the thread
+// carries when the fight ends.
+func TestResidentGuardAdviceSettlesTheAdoptedWin(t *testing.T) {
+	easier := func(c *guardAdviceCase) { c.levels(c.es[2], 90, 88); c.fight(c.es[2], "win") }
+	for _, tc := range []struct {
+		name    string
+		before  func(*guardAdviceCase)
+		during  func(*guardAdviceCase)
+		counted bool
+		level   int
+	}{
+		{"same win", nil, nil, true, 95},
+		{"replaced before the fight", easier, nil, false, 90},
+		{"replaced during the fight", nil, easier, false, 90},
+		{"same levels, next round", func(c *guardAdviceCase) {
+			// Another reader fails at 95/92, then the witness wins there again.
+			c.levels(c.es[2], 95, 92)
+			c.fight(c.es[2], "lose")
+			c.tick(time.Minute)
+			c.fight(c.es[1], "win")
+		}, nil, false, 95},
+	} {
+		for _, result := range []string{"win", "lose"} {
+			t.Run(tc.name+"/"+result, func(t *testing.T) {
+				runGuardAdvice(t, 3, true, func(c *guardAdviceCase) {
+					author, peer, other := c.es[0], c.es[1], c.es[2]
+					c.fight(author, "lose")
+					c.fight(other, "lose")
+					c.levels(peer, 95, 92)
+					c.fight(peer, "win")
+					c.tick(time.Minute, author, other)
+					adopted, ok := c.w.residentGuardAdvice(author, c.plan.ID)
+					if !ok || adopted.Won != c.help()[0].Event.QuestHelp.WitnessAt {
+						t.Fatal("advice not adopted")
+					}
+					c.levels(author, 95, 92)
+					c.tick(time.Minute, author)
+					if tc.before != nil {
+						tc.before(c)
+					}
+					if tc.during != nil {
+						c.during = func() { tc.during(c) }
+					}
+					c.fight(author, result)
+					worked, failed := 0, 0
+					if tc.counted && result == "win" {
+						worked = 1
+					} else if tc.counted {
+						failed = 1
+					}
+					h := c.help()[0].Event.QuestHelp
+					if h.Worked != worked || h.Failed != failed || h.WitnessLevel != tc.level {
+						t.Fatalf("want %d/%d at %d, got %+v", worked, failed, tc.level, h)
+					}
+					if author.aiActor.resident.guardNotes[c.key].Advice != nil {
+						t.Fatal("adoption survives its fight")
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestResidentGuardAdviceSettlesOnce(t *testing.T) {
+	runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+		author, peer := c.es[0], c.es[1]
+		c.fight(author, "lose")
+		c.levels(peer, 95, 92)
+		c.fight(peer, "win")
+		c.tick(time.Minute, author)
+		c.levels(author, 95, 92)
+		// The quest finished meanwhile: the fight still ends the adoption.
+		author.setEventDone(c.plan.Event)
+		c.fight(author, "lose")
+		c.fight(author, "lose")
+		if h := c.help()[0].Event.QuestHelp; h.Failed != 1 || h.Worked != 0 {
+			t.Fatalf("one adoption settled more than once %+v", h)
+		}
+	})
+}
+
+// The view other code reads before paying must not lag behind the thread.
+func TestResidentGuardAdviceViewFollowsTheThread(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*guardAdviceCase)
+		held bool
+	}{
+		{"unchanged", func(*guardAdviceCase) {}, true},
+		{"refuted by another reader", func(c *guardAdviceCase) {
+			c.levels(c.es[2], 95, 92)
+			c.fight(c.es[2], "lose")
+		}, false},
+		{"replaced by an easier win", func(c *guardAdviceCase) {
+			c.levels(c.es[2], 90, 88)
+			c.fight(c.es[2], "win")
+		}, false},
+		{"thread expired", func(c *guardAdviceCase) { c.help()[0].Event.Until = c.now.Unix() }, false},
+		{"guardian passed", func(c *guardAdviceCase) { c.es[0].setEventNow(c.plan.Event) }, false},
+		{"in a party", func(c *guardAdviceCase) { c.es[0].party = &party{} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runGuardAdvice(t, 3, true, func(c *guardAdviceCase) {
+				author, peer, other := c.es[0], c.es[1], c.es[2]
+				c.fight(author, "lose")
+				c.fight(other, "lose")
+				c.levels(peer, 95, 92)
+				c.fight(peer, "win")
+				c.tick(time.Minute, author, other)
+				hold := c.hold(author)
+				tc.edit(c)
+				if _, ok := c.w.residentGuardAdvice(author, c.plan.ID); ok != tc.held {
+					t.Fatalf("view=%v want %v", ok, tc.held)
+				}
+				if !c.hold(author).Equal(hold) {
+					t.Fatal("reading moved the native hold")
+				}
+			})
+		})
+	}
+}
+
+// Losses to two guardians: the latest one speaks, until it is behind.
+func TestResidentGuardAdvicePicksOneGuardian(t *testing.T) {
+	runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+		author, peer := c.es[0], c.es[1]
+		c.fight(author, "lose")
+		c.levels(peer, 95, 92)
+		c.fight(peer, "win")
+		c.tick(time.Minute)
+		c.at(11208, earlyGuardFile, func() {
+			c.fight(author, "lose")
+			c.levels(peer, 85, 84)
+			c.fight(peer, "win")
+		})
+		c.tick(time.Minute, author)
+		if len(c.help()) != 2 {
+			t.Fatalf("want one question per guardian, got %d", len(c.help()))
+		}
+		for range 20 {
+			if a, ok := c.w.residentGuardAdvice(author, c.plan.ID); !ok || a.Level != 85 {
+				t.Fatalf("latest loss must speak, got %+v %v", a, ok)
+			}
+		}
+		author.setEventNow(41)
+		if a, ok := c.w.residentGuardAdvice(author, c.plan.ID); !ok || a.Level != 95 {
+			t.Fatalf("a passed guardian still speaks: %+v %v", a, ok)
+		}
+	})
+}
+
+// The record and the thread both survive, but the guardian they name does not.
+func TestResidentGuardAdviceDropsAChangedGuardian(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		runGuardAdvice(t, 2, true, func(c *guardAdviceCase) {
+			author, peer := c.es[0], c.es[1]
+			c.fight(author, "lose")
+			lost := *c.now
+			c.levels(peer, 95, 92)
+			c.fight(peer, "win")
+			c.tick(time.Minute, author)
+			g := guardAdviceGame()
+			if changed {
+				g.Battle.Enemies[77].LvMin, g.Battle.Enemies[77].LvMax = 95, 95
+			}
+			re, done := c.reload(g, lost.Add(time.Hour))
+			defer done()
+			again := re.es[0]
+			if len(again.aiActor.resident.guardNotes) != 1 || len(re.help()) != 1 || (re.key == c.key) == changed {
+				t.Fatal("fixture lost the old record, the thread or the change")
+			}
+			hold := re.hold(again)
+			if _, ok := re.w.residentGuardAdvice(again, re.plan.ID); ok == changed {
+				t.Fatalf("changed=%v, view=%v before the first step", changed, ok)
+			}
+			re.tick(20*time.Minute, again)
+			if moved := !re.hold(again).Equal(hold); moved == changed {
+				t.Fatalf("changed=%v, hold prolonged=%v", changed, moved)
+			}
+			if bought := re.buys(again); bought != changed {
+				t.Fatalf("changed=%v, bought=%v", changed, bought)
+			}
+		})
+	}
+}
+
+// Other guardian quests share one deadline with trials and failure streaks.
+// They get no question, no record and no longer wait, whichever guardian the
+// resident lost to while running one.
+func TestResidentGuardAdviceLeavesOtherQuestsAlone(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		runGuardAdvice(t, 1, true, func(c *guardAdviceCase) {
+			author, quest := c.es[0], "hekisei-cave"
+			plan := activityPlanByID(t, quest)
+			if !slices.ContainsFunc(plan.Stage, func(s activities.Stage) bool { return stageGuard(s) == "200/sb_mzl.arg" }) {
+				t.Fatal("fixture guardian is not part of the quest")
+			}
+			c.prog = &activities.Script{ID: "test-hekisei", Title: plan.Title, Code: [][]string{{"activity", quest}}}
+			c.w.aiActors.activityScripts[quest], c.w.aiActors.scripts[c.prog.ID] = c.prog, c.prog
+			if own {
+				other := *c.guard
+				other.npc = &data.NPC{Floor: 200, Name: "守护兽", Function: "NPCEnemy", Arg: "enemyno:77", Args: []string{"file:200/sb_mzl.arg"}}
+				c.guard = &other
+			}
+			c.fight(author, "lose")
+			r := author.aiActor.resident
+			until := c.now.Add(residentScriptDeathHold)
+			r.scriptExperience = map[string]residentScriptExperience{c.prog.ID: {Deaths: 1, Until: until}}
+			c.tick(time.Hour, author)
+			if len(c.help()) != 0 || len(r.guardNotes) != 0 || !r.scriptExperience[c.prog.ID].Until.Equal(until) {
+				t.Fatalf("own guardian=%v: posts %d notes %d hold %v", own, len(c.help()), len(r.guardNotes), r.scriptExperience[c.prog.ID].Until.Sub(until))
+			}
+		})
+	}
 }
 
 func TestResidentGuardAdviceRejectsBadPosts(t *testing.T) {
@@ -346,6 +706,10 @@ func TestResidentGuardAdviceRejectsBadPosts(t *testing.T) {
 		{"other proof", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Event.QuestHelp.Proof = "pass" }, false},
 		{"no level", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Event.QuestHelp.WitnessLevel = 0 }, false},
 		{"impossible level", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Event.QuestHelp.WitnessLevel = MaxLevel + 1 }, false},
+		{"no win time", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Event.QuestHelp.WitnessAt = 0 }, false},
+		{"win from the future", func(c *guardAdviceCase, p *ResidentBBSPost) {
+			p.Event.QuestHelp.WitnessAt = c.now.Add(24 * time.Hour).Unix()
+		}, false},
 		{"other board", func(_ *guardAdviceCase, p *ResidentBBSPost) { p.Board = "chat" }, false},
 		{"conflicting copy", func(c *guardAdviceCase, p *ResidentBBSPost) {
 			c.w.aiActors.bbs.conflictedIDs = map[int]bool{p.ID: true}
@@ -418,22 +782,12 @@ func TestResidentGuardAdviceReloadAndExpiry(t *testing.T) {
 		c.levels(peer, 95, 92)
 		c.fight(peer, "win")
 		c.tick(time.Minute, author)
-		c.w.saveAIActor(author)
-		c.w.saveAIActor(peer)
-		if !c.w.Flush(8 * time.Second) {
-			t.Fatal("flush timeout")
-		}
-		w := New(c.w.game, c.w.db, c.w.log, 1)
-		defer func() {
-			w.Flush(8 * time.Second)
-			close(w.saves)
-		}()
 		// Offline past the native hold: the first step restores it before
 		// anything can be chosen, and never beyond the evidence.
-		re := newGuardAdviceCase(t, w, 2, true)
-		*re.now = lost.Add(time.Hour)
-		again := re.es[0]
-		if again.aiActor.key != author.aiActor.key || len(again.aiActor.resident.guardNotes) != 1 || len(re.help()) != 1 {
+		re, done := c.reload(c.w.game, lost.Add(time.Hour))
+		defer done()
+		w, again := re.w, re.es[0]
+		if len(again.aiActor.resident.guardNotes) != 1 || len(re.help()) != 1 {
 			t.Fatal("record or thread not loaded")
 		}
 		if re.now.Before(re.hold(again)) {
@@ -512,9 +866,12 @@ func TestResidentGuardKeysMatchOriginalData(t *testing.T) {
 				}
 			}
 		}
-		for _, file := range []string{adviceGuardFile, "100/sb_kbu.arg", "100/sb_kgi.arg", "100/sb_go.arg"} {
-			if seen[file] == "" {
-				t.Errorf("no guardian key for %s", file)
+		// Each must also be found through its own quest stage, or a loss to
+		// it would be dropped at once.
+		plan, e := activityPlanByID(t, residentGuardAdviceQuest), &entity{}
+		for _, file := range []string{adviceGuardFile, earlyGuardFile, "100/sb_kgi.arg", "100/sb_go.arg"} {
+			if seen[file] == "" || !w.guardAhead(e, plan, seen[file]) {
+				t.Errorf("guardian %s: key %q not found on its stage", file, seen[file])
 			}
 		}
 	})

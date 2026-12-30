@@ -24,6 +24,11 @@ const (
 	questHelpDefeat = "defeat"
 	questProofWin   = "win"
 
+	// Only this quest has a death hold of its own. The other guardian
+	// quests share one deadline with trials, failure streaks and fares,
+	// so advice does not touch them.
+	residentGuardAdviceQuest = "genou-cave"
+
 	residentGuardAdviceLife  = residentBBSFresh
 	residentGuardAdviceEvery = time.Minute
 	residentGuardHoldStep    = 10 * time.Minute
@@ -35,7 +40,14 @@ const (
 type residentGuardAdvice struct {
 	Post            int
 	Level, PetLevel int
+	Won             int64 // when the witness won: which evidence this is
 	Until           time.Time
+}
+
+// from tells whether h still carries the exact evidence that was adopted. The
+// same levels won again later are other evidence.
+func (a residentGuardAdvice) from(h *residentQuestHelp) bool {
+	return h.Proof == questProofWin && h.WitnessAt == a.Won && h.WitnessLevel == a.Level && h.WitnessPet == a.PetLevel
 }
 
 // residentGuardNote is one resident's own record against one guardian,
@@ -58,37 +70,31 @@ func (n residentGuardNote) last() time.Time {
 	return n.LostAt
 }
 
-func planUsesGuard(plan activities.Plan, args []string) string {
-	for _, stage := range plan.Stage {
-		for _, file := range []string{stage.Target.ApproachGuard, stage.Target.NPC} {
-			if file == "" || file == stage.Target.NPC && stage.Target.Action != "battle" {
-				continue
-			}
-			if slices.Contains(args, "file:"+file) {
-				return file
-			}
-		}
+func stageGuard(stage activities.Stage) string {
+	if stage.Target.Action == "battle" {
+		return stage.Target.NPC
 	}
-	return ""
+	return stage.Target.ApproachGuard
 }
 
-// residentGuardKey names a guardian of a native activity together with the
+func isStageGuard(stage activities.Stage, n *entity) bool {
+	file := stageGuard(stage)
+	return file != "" && n != nil && n.npc != nil && slices.Contains(n.npc.Args, "file:"+file)
+}
+
+// residentGuardKey names a guardian of the advised quest together with the
 // enemies it fields. It is opaque and carries nothing about a resident.
 func (w *World) residentGuardKey(n *entity) string {
-	if n == nil || n.npc == nil || w.game.Battle == nil {
+	plan, ok := playerAssistPlan(playerQuestPrefix + residentGuardAdviceQuest)
+	if !ok || w.game.Battle == nil {
 		return ""
 	}
-	file := ""
-	for _, plan := range residentActivities {
-		if file = planUsesGuard(plan, n.npc.Args); file != "" {
-			break
-		}
-	}
-	if file == "" {
+	i := slices.IndexFunc(plan.Stage, func(stage activities.Stage) bool { return isStageGuard(stage, n) })
+	if i < 0 {
 		return ""
 	}
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s", file, n.npc.Arg)
+	fmt.Fprintf(h, "%s\x00%s", stageGuard(plan.Stage[i]), n.npc.Arg)
 	for _, id := range enemyNo(n.npc.Arg, 64) {
 		if enemy := w.game.Battle.Enemies[data.Atoi(id)]; enemy != nil {
 			fmt.Fprintf(h, "\x00%s:%d:%d:%d", id, enemy.TempNo, enemy.LvMin, enemy.LvMax)
@@ -97,19 +103,43 @@ func (w *World) residentGuardKey(n *entity) string {
 	return fmt.Sprintf("%x", h.Sum(nil)[:8])
 }
 
-// residentGuardQuest is the activity the resident was running at the guard.
-func residentGuardQuest(e *entity, n *entity) (activities.Plan, bool) {
+// guardAhead tells whether the guardian behind key stands in the world as it
+// is now and e has not already passed its part of the quest. A record or post
+// saved before the guardian's data changed names a key nobody has any more.
+func (w *World) guardAhead(e *entity, plan activities.Plan, key string) bool {
+	for _, stage := range plan.Stage {
+		if stageGuard(stage) == "" || stage.Require.NotActive != 0 && e.eventNow(stage.Require.NotActive) ||
+			stage.Phase == "accept" && e.eventNow(plan.Event) {
+			continue
+		}
+		for _, n := range w.floors[stage.Target.Floor] {
+			if isStageGuard(stage, n) && w.residentGuardKey(n) == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// guardLossStands tells whether e's recorded loss still concerns it: same
+// life, recent, quest unfinished, and that guardian still to be beaten.
+func (w *World) guardLossStands(e *entity, key string, note residentGuardNote) bool {
+	plan, ok := playerAssistPlan(playerQuestPrefix + residentGuardAdviceQuest)
+	return ok && note.Quest == plan.ID && !note.LostAt.IsZero() && note.LostTrans == e.char.Trans &&
+		w.now().Before(note.LostAt.Add(residentGuardAdviceLife)) && !w.nativeActivityComplete(e, plan) && w.guardAhead(e, plan, key)
+}
+
+// residentGuardQuest is the advised quest when the resident was running it.
+func residentGuardQuest(e *entity) (activities.Plan, bool) {
 	r := e.aiActor.resident
 	id := residentSelectedBid(r.intent).Quest
 	if r.script != nil && r.script.activityID != "" {
 		id = r.script.activityID
 	}
-	for _, plan := range residentActivities {
-		if plan.ID == id && planUsesGuard(plan, n.npc.Args) != "" {
-			return plan, true
-		}
+	if id != residentGuardAdviceQuest {
+		return activities.Plan{}, false
 	}
-	return activities.Plan{}, false
+	return playerAssistPlan(playerQuestPrefix + id)
 }
 
 func (w *World) guardAdviceActor(e *entity) bool {
@@ -144,10 +174,12 @@ func (w *World) noteResidentGuardFight(e *entity, ft *fight, result string) {
 	}
 	note := r.guardNotes[key]
 	if a := note.Advice; a != nil {
+		// One fight settles one adoption, whatever happens below.
+		note.Advice = nil
+		r.guardNotes[key] = note
 		if note.LostTrans == e.char.Trans && now.Before(a.Until) && e.char.Level >= a.Level && petLevel >= a.PetLevel {
 			w.settleGuardAdvice(e, key, *a, result == "win")
 		}
-		note.Advice = nil
 	}
 	if result == "win" {
 		note.WonAt, note.WonLevel, note.WonPet, note.WonTrans = now, e.char.Level, petLevel, e.char.Trans
@@ -156,7 +188,7 @@ func (w *World) noteResidentGuardFight(e *entity, ft *fight, result string) {
 		w.answerGuardHelp(e, key, note)
 		return
 	}
-	plan, ok := residentGuardQuest(e, npc)
+	plan, ok := residentGuardQuest(e)
 	if !ok || w.nativeActivityComplete(e, plan) {
 		return
 	}
@@ -165,9 +197,13 @@ func (w *World) noteResidentGuardFight(e *entity, ft *fight, result string) {
 	r.nextGuardAdvice = time.Time{}
 	// Everyone facing this guardian shares one open thread.
 	if w.guardHelpPost(key, func(*ResidentBBSPost) bool { return true }) == nil {
+		help := &residentQuestHelp{Quest: plan.ID, Reason: questHelpDefeat, Item: npc.name, Guard: key}
+		// What failed on the last thread did not become evidence by its expiry.
+		if old := w.lastGuardHelp(key); old != nil {
+			help.RefutedAt, help.RefutedLevel, help.RefutedPet, help.RefutedTrans = old.RefutedAt, old.RefutedLevel, old.RefutedPet, old.RefutedTrans
+		}
 		w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: questHelpEvent, Target: plan.Title,
-			Until:     now.Add(residentGuardAdviceLife).Unix(),
-			QuestHelp: &residentQuestHelp{Quest: plan.ID, Reason: questHelpDefeat, Item: npc.name, Guard: key}})
+			Until: now.Add(residentGuardAdviceLife).Unix(), QuestHelp: help})
 	}
 }
 
@@ -187,35 +223,66 @@ func (r *aiResident) saveGuardNote(key string, note residentGuardNote) {
 	r.guardNotes[key] = note
 }
 
-// guardHelpPost finds the newest live thread about this exact guardian.
-// Malformed, expired, future or conflicting posts are never evidence.
-func (w *World) guardHelpPost(key string, want func(*ResidentBBSPost) bool) *ResidentBBSPost {
+// guardThread tells whether post i is an intact question about this exact
+// guardian, live or not. Malformed or conflicting posts are never evidence.
+func (w *World) guardThread(i int, key string) bool {
 	bbs, now := w.aiActors.bbs, w.now().Unix()
-	for i := len(bbs.posts) - 1; i >= 0; i-- {
-		p := bbs.posts[i]
-		ev := p.Event
-		if p.Board != residentBBSBoardHelp || p.Author == "" || ev == nil || ev.Kind != questHelpEvent || ev.QuestHelp == nil ||
-			ev.QuestHelp.Reason != questHelpDefeat || ev.QuestHelp.Guard != key || !bbs.uniquePostID(i) ||
-			p.Created <= 0 || p.Created > now || now >= ev.Until || ev.Until-p.Created > int64(residentGuardAdviceLife/time.Second) {
-			continue
-		}
-		if want(p) {
-			return p
+	p := bbs.posts[i]
+	ev := p.Event
+	return p.Board == residentBBSBoardHelp && p.Author != "" && ev != nil && ev.Kind == questHelpEvent && ev.QuestHelp != nil &&
+		ev.QuestHelp.Reason == questHelpDefeat && ev.QuestHelp.Guard == key && bbs.uniquePostID(i) &&
+		p.Created > 0 && p.Created <= now && ev.Until-p.Created <= int64(residentGuardAdviceLife/time.Second)
+}
+
+// guardHelpPost finds the newest live thread about this exact guardian.
+func (w *World) guardHelpPost(key string, want func(*ResidentBBSPost) bool) *ResidentBBSPost {
+	posts := w.aiActors.bbs.posts
+	for i := len(posts) - 1; i >= 0; i-- {
+		if w.guardThread(i, key) && w.now().Unix() < posts[i].Event.Until && want(posts[i]) {
+			return posts[i]
 		}
 	}
 	return nil
 }
 
-func (h *residentQuestHelp) usableWin() bool {
-	return h.Proof == questProofWin && h.WitnessLevel > 0 && h.WitnessLevel <= MaxLevel &&
+func (w *World) lastGuardHelp(key string) *residentQuestHelp {
+	posts := w.aiActors.bbs.posts
+	for i := len(posts) - 1; i >= 0; i-- {
+		if w.guardThread(i, key) {
+			return posts[i].Event.QuestHelp
+		}
+	}
+	return nil
+}
+
+func (h *residentQuestHelp) usableWin(now time.Time) bool {
+	return h.Proof == questProofWin && h.WitnessAt > 0 && h.WitnessAt <= now.Unix() && h.WitnessLevel > 0 && h.WitnessLevel <= MaxLevel &&
 		h.WitnessPet >= 0 && h.WitnessPet <= MaxLevel && h.WitnessTrans >= 0 && !h.disputed()
 }
 
 func (h *residentQuestHelp) disputed() bool { return h.Failed > h.Worked }
 
+// refute records that the current advice failed. Several refuted levels merge
+// upwards, so one failure never lets an earlier one back in.
+func (h *residentQuestHelp) refute(now time.Time) {
+	level, pet := h.WitnessLevel, h.WitnessPet
+	if h.RefutedAt > 0 && h.RefutedTrans == h.WitnessTrans {
+		level, pet = max(level, h.RefutedLevel), max(pet, h.RefutedPet)
+	}
+	h.RefutedAt, h.RefutedLevel, h.RefutedPet, h.RefutedTrans = now.Unix(), level, pet, h.WitnessTrans
+}
+
+// refuted tells whether note's win is a memory from before the failure that
+// asks for no more than what failed. Only a later fight, or a win that asks
+// for more, is new evidence.
+func (h *residentQuestHelp) refuted(note residentGuardNote) bool {
+	more := note.WonLevel >= h.RefutedLevel && note.WonPet >= h.RefutedPet && (note.WonLevel > h.RefutedLevel || note.WonPet > h.RefutedPet)
+	return h.RefutedAt > 0 && note.WonTrans == h.RefutedTrans && note.WonAt.Unix() <= h.RefutedAt && !more
+}
+
 // answerGuardHelp reports e's own win on the live thread. One reply stays per
-// thread: an easier win replaces it, and a disputed one gives way only to a
-// win that asks for more than the advice that failed.
+// thread: an easier win replaces it, and a disputed one gives way to any win
+// the failure does not already refute.
 func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 	if note.WonAt.IsZero() || note.WonLevel <= 0 {
 		return
@@ -233,15 +300,12 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 	h.Resolved = h.Resolved || own
 	better := h.Proof != questProofWin
 	if !better && h.WitnessTrans == note.WonTrans {
-		if h.disputed() {
-			better = note.WonLevel >= h.WitnessLevel && note.WonPet >= h.WitnessPet && (note.WonLevel > h.WitnessLevel || note.WonPet > h.WitnessPet)
-		} else {
-			better = note.WonLevel <= h.WitnessLevel && note.WonPet <= h.WitnessPet && (note.WonLevel < h.WitnessLevel || note.WonPet < h.WitnessPet)
-		}
+		better = h.disputed() || note.WonLevel <= h.WitnessLevel && note.WonPet <= h.WitnessPet &&
+			(note.WonLevel < h.WitnessLevel || note.WonPet < h.WitnessPet)
 	}
-	if better {
+	if better && !h.refuted(note) {
 		h.Proof, h.WitnessLevel, h.WitnessPet, h.WitnessTrans = questProofWin, note.WonLevel, note.WonPet, note.WonTrans
-		h.Worked, h.Failed, changed = 0, 0, true
+		h.WitnessAt, h.Worked, h.Failed, changed = note.WonAt.Unix(), 0, 0, true
 		if !own {
 			w.recordAIProfile(e.aiActor, "论坛回帖", fmt.Sprintf("按本人胜场答复%s的%s：单人获胜时人物 %d 级、战宠 %d 级",
 				p.Event.Target, h.Item, note.WonLevel, note.WonPet))
@@ -252,24 +316,32 @@ func (w *World) answerGuardHelp(e *entity, key string, note residentGuardNote) {
 	}
 }
 
+// settleGuardAdvice returns the result of a fight at the adopted levels. Only
+// the evidence that was adopted is counted: a thread that has moved on to
+// another win is neither backed nor refuted by a fight at the old levels.
 func (w *World) settleGuardAdvice(e *entity, key string, a residentGuardAdvice, won bool) {
 	result := "再次战败，建议未奏效"
 	if won {
 		result = "获胜，建议有效"
 	}
+	p := w.guardHelpPost(key, func(p *ResidentBBSPost) bool {
+		return p.ID == a.Post && a.from(p.Event.QuestHelp) && p.Event.QuestHelp.WitnessTrans == e.char.Trans
+	})
+	if p == nil {
+		result += "；原帖已换成别的胜场或失效，不计入"
+	}
 	w.recordAIProfile(e.aiActor, "论坛采信", fmt.Sprintf("按同伴建议练到人物 %d 级、战宠 %d 级后重试，%s", a.Level, a.PetLevel, result))
-	p := w.guardHelpPost(key, func(p *ResidentBBSPost) bool { return p.ID == a.Post })
 	if p == nil {
 		return
 	}
 	h := p.Event.QuestHelp
-	if h.Proof != questProofWin || h.WitnessLevel > a.Level || h.WitnessPet > a.PetLevel || h.WitnessTrans != e.char.Trans {
-		return // the thread now carries other evidence than the one tried
-	}
 	if won {
 		h.Worked++
 	} else {
 		h.Failed++
+		if h.disputed() {
+			h.refute(w.now())
+		}
 	}
 	w.saveResidentBBSPost(p)
 }
@@ -300,11 +372,10 @@ func (w *World) stepResidentGuardAdvice(e *entity) {
 }
 
 func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) {
-	r, now := e.aiActor.resident, w.now()
-	plan, ok := playerAssistPlan(playerQuestPrefix + note.Quest)
-	if !ok || note.LostTrans != e.char.Trans || !now.Before(note.LostAt.Add(residentGuardAdviceLife)) || w.nativeActivityComplete(e, plan) {
-		// Another life, an old loss or a finished quest: forget the loss,
-		// keep any win for others.
+	r := e.aiActor.resident
+	if !w.guardLossStands(e, key, note) {
+		// Another life, an old loss, a finished quest, or a guardian that is
+		// passed or no longer exists: forget the loss, keep any win for others.
 		note.LostAt, note.LostTrans, note.Quest, note.Build, note.Advice = time.Time{}, 0, "", nil, nil
 		if note.WonAt.IsZero() {
 			delete(r.guardNotes, key)
@@ -318,7 +389,7 @@ func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) 
 	}
 	p := w.guardHelpPost(key, func(p *ResidentBBSPost) bool {
 		h := p.Event.QuestHelp
-		return h.usableWin() && h.WitnessTrans == e.char.Trans
+		return h.usableWin(w.now()) && h.WitnessTrans == e.char.Trans
 	})
 	if p == nil {
 		note.Advice = nil
@@ -330,14 +401,14 @@ func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) 
 	if end := note.LostAt.Add(residentGuardAdviceLife); end.Before(until) {
 		until = end
 	}
-	advice := residentGuardAdvice{Post: p.ID, Level: h.WitnessLevel, PetLevel: h.WitnessPet, Until: until}
+	advice := residentGuardAdvice{Post: p.ID, Level: h.WitnessLevel, PetLevel: h.WitnessPet, Won: h.WitnessAt, Until: until}
 	if !w.guardAdviceUnmet(e, note, advice) {
 		return // keep an earlier adoption so the coming fight can report back
 	}
-	if !w.holdGuardRetry(e, note.Quest, until) {
+	if !w.holdGuardRetry(e, until) {
 		return
 	}
-	if old := note.Advice; old == nil || old.Post != advice.Post || old.Level != advice.Level || old.PetLevel != advice.PetLevel {
+	if old := note.Advice; old == nil || old.Post != advice.Post || !old.from(h) {
 		var gaps []string
 		if e.char.Level < advice.Level {
 			gaps = append(gaps, fmt.Sprintf("人物 %d→%d 级", e.char.Level, advice.Level))
@@ -346,7 +417,7 @@ func (w *World) applyGuardAdvice(e *entity, key string, note residentGuardNote) 
 			gaps = append(gaps, fmt.Sprintf("战宠 %d→%d 级", own, advice.PetLevel))
 		}
 		w.recordAIProfile(e.aiActor, "论坛采信", fmt.Sprintf("%s：同伴单人胜过%s，本人还差%s，先练级，暂不重试",
-			plan.Title, h.Item, strings.Join(gaps, "、")))
+			p.Event.Target, h.Item, strings.Join(gaps, "、")))
 	}
 	note.Advice = &advice
 	r.guardNotes[key] = note
@@ -380,48 +451,45 @@ func (w *World) guardAdviceUnmet(e *entity, note residentGuardNote, a residentGu
 
 // holdGuardRetry prolongs the resident's existing death hold in short steps.
 // It reports false when there is no such hold to prolong.
-func (w *World) holdGuardRetry(e *entity, quest string, limit time.Time) bool {
+func (w *World) holdGuardRetry(e *entity, limit time.Time) bool {
 	r, now := e.aiActor.resident, w.now()
+	until, ok := r.nativeRouteFees[genouDeathHoldKey]
+	if !ok {
+		return false
+	}
 	next := now.Add(residentGuardHoldStep)
 	if limit.Before(next) {
 		next = limit
 	}
-	if quest == "genou-cave" {
-		until, ok := r.nativeRouteFees[genouDeathHoldKey]
-		if !ok {
-			return false
-		}
-		if until.Sub(now) < residentGuardHoldRenew && next.After(until) {
-			r.nativeRouteFees[genouDeathHoldKey] = next
-		}
-		return true
-	}
-	program := w.aiActors.activityScripts[quest]
-	if program == nil {
-		return false
-	}
-	outcome, ok := r.scriptExperience[program.ID]
-	if !ok || outcome.Deaths == 0 || outcome.Useful {
-		return false
-	}
-	if outcome.Until.Sub(now) < residentGuardHoldRenew && next.After(outcome.Until) {
-		outcome.Until = next
-		r.scriptExperience[program.ID] = outcome
+	if until.Sub(now) < residentGuardHoldRenew && next.After(until) {
+		r.nativeRouteFees[genouDeathHoldKey] = next
 	}
 	return true
 }
 
 // residentGuardAdvice is the read-only view for other decision code: the
-// advice e has adopted for quest and does not meet yet.
+// advice e has adopted for quest and does not meet yet. It checks the thread
+// as it is now, so advice refuted or replaced since e last read it is gone at
+// once. With several guardians the latest loss speaks, then the smaller key.
 func (w *World) residentGuardAdvice(e *entity, quest string) (residentGuardAdvice, bool) {
-	if !w.guardAdviceActor(e) {
-		return residentGuardAdvice{}, false
+	var found residentGuardAdvice
+	if !w.guardAdviceActor(e) || quest != residentGuardAdviceQuest || e.party != nil {
+		return found, false
 	}
-	for _, note := range e.aiActor.resident.guardNotes {
-		if note.Quest == quest && note.Advice != nil && note.LostTrans == e.char.Trans &&
-			w.now().Before(note.Advice.Until) && w.guardAdviceUnmet(e, note, *note.Advice) {
-			return *note.Advice, true
+	var lost time.Time
+	at := ""
+	for key, note := range e.aiActor.resident.guardNotes {
+		a := note.Advice
+		if a == nil || !w.now().Before(a.Until) || !w.guardLossStands(e, key, note) || !w.guardAdviceUnmet(e, note, *a) ||
+			at != "" && (note.LostAt.Before(lost) || note.LostAt.Equal(lost) && key > at) {
+			continue
+		}
+		if w.guardHelpPost(key, func(p *ResidentBBSPost) bool {
+			h := p.Event.QuestHelp
+			return p.ID == a.Post && a.from(h) && h.usableWin(w.now()) && h.WitnessTrans == e.char.Trans
+		}) != nil {
+			found, lost, at = *a, note.LostAt, key
 		}
 	}
-	return residentGuardAdvice{}, false
+	return found, at != ""
 }
