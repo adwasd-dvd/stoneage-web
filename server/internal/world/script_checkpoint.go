@@ -54,6 +54,65 @@ type scriptCheckpoint struct {
 	WalkPurpose string                `json:"walkPurpose,omitempty"`
 	Resident    *residentScriptResume `json:"resident,omitempty"`
 	Assist      *assistTaskResume     `json:"assist,omitempty"`
+
+	guarded checkpointGuard // #713: in memory only, never saved
+}
+
+// checkpointGuard measures how long a peer's advice really kept a paused
+// Genou step waiting (#713). The hold table keeps only the latest end, which
+// cannot tell a hold that was prolonged all along from one that ran out while
+// the resident was away. Time is counted once, only while the hold was live,
+// and never ahead of the clock, so the unguarded age never goes down.
+//
+// It lives and dies with its checkpoint. A roster pause keeps the checkpoint
+// object; a restart reads it back without this record, and the step then ages
+// from SavedAt as before.
+type checkpointGuard struct {
+	past              time.Duration // spans that have ended
+	from, seen, until time.Time     // the current span, last seen live at seen
+}
+
+// settle closes a span that ran out, or that was withdrawn before its end.
+func (g *checkpointGuard) settle(now, hold time.Time) {
+	end := g.until
+	switch {
+	case g.until.IsZero():
+		return
+	case !now.Before(g.until):
+	case hold.Before(g.until):
+		end = g.seen // nothing shows that it lasted any longer
+	default:
+		g.seen = now
+		return
+	}
+	g.past += end.Sub(g.from)
+	g.from, g.seen, g.until = time.Time{}, time.Time{}, time.Time{}
+}
+
+// guard records that a live hold keeps this native Genou step waiting.
+func (cp *scriptCheckpoint) guard(now, hold time.Time) {
+	if cp == nil || cp.Resident == nil || cp.Resident.ActivityID != genouQuestID || cp.Resident.GenouStep == nil {
+		return
+	}
+	g := &cp.guarded
+	g.settle(now, hold)
+	if !hold.After(now) {
+		return
+	}
+	if g.until.IsZero() {
+		g.from = now
+	}
+	g.seen, g.until = now, hold
+}
+
+// guardedFor is the guarded part of the checkpoint's age up to now.
+func (cp *scriptCheckpoint) guardedFor(now, hold time.Time) time.Duration {
+	g := &cp.guarded
+	g.settle(now, hold)
+	if g.until.IsZero() {
+		return g.past
+	}
+	return g.past + now.Sub(g.from)
 }
 
 // newScriptCheckpoint records the character's place and native progress.
@@ -353,7 +412,7 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 	switch {
 	case resume == nil || len(resume.Frames) == 0:
 		return "断点缺少脚本位置", false
-	case cp.expired(w.now(), residentCheckpointMaxAge):
+	case cp.expired(w.now().Add(-cp.guardedFor(w.now(), r.nativeRouteFees[genouDeathHoldKey])), residentCheckpointMaxAge):
 		return "断点已超过两小时", false
 	case !resume.validScriptPets(e.pets):
 		return "脚本指定的战宠或骑宠已变化", false

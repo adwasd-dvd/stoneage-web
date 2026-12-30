@@ -241,9 +241,22 @@ func TestResidentGenouPeerHoldKeepsOriginalStep713(t *testing.T) {
 	}
 }
 
-func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
-	t.Helper()
-	answered := arm == "unmet_advice" || arm == "advice_met" || arm == "old_thread_ends"
+// genouPaused713 is a resident whose healthy second trip has just been paused
+// in front of the guardian that beat it.
+type genouPaused713 struct {
+	*genouPeerHold713
+	e                 *entity
+	r                 *aiResident
+	loss              genouGuardLoss
+	native, threadEnd time.Time
+	cash              int
+	stamp             genouStepCheckpoint
+	cp                *scriptCheckpoint
+}
+
+// No t.Helper here or in the check functions: a failure must name its own line.
+func pauseGenouPeerHold713(t *testing.T, w *World, floor int, arm string) *genouPaused713 {
+	answered := arm != "no_forum" && arm != "unanswered"
 	c, es := newGenouPeerHold713(t, w, floor, 3, arm != "no_forum")
 	e, peer, earlier := es[0], es[1], es[2]
 	r := e.aiActor.resident
@@ -307,6 +320,13 @@ func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
 		*cp.Resident.GenouStep != stamp || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].Script != c.program.ID {
 		t.Fatal("the pause did not keep the original native step")
 	}
+	return &genouPaused713{genouPeerHold713: c, e: e, r: r, loss: loss, native: native, threadEnd: threadEnd, cash: cash, stamp: stamp, cp: cp}
+}
+
+func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
+	p := pauseGenouPeerHold713(t, w, floor, arm)
+	answered := arm == "unmet_advice" || arm == "advice_met" || arm == "old_thread_ends"
+	c, e, r, loss, native, threadEnd, cash, stamp, cp := p.genouPeerHold713, p.e, p.r, p.loss, p.native, p.threadEnd, p.cash, p.stamp, p.cp
 	frame := cp.Resident.Frames[0]
 	bag, before := e.inv.String(), w.aiActors.scriptResume
 	same := func(when string) {
@@ -318,7 +338,8 @@ func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
 	waiting := func(when string) {
 		t.Helper()
 		if r.scriptCheckpoint != cp || r.script != nil || !c.now.Before(c.hold(e)) {
-			t.Fatalf("%s: the step must wait behind a live hold, hold=%v", when, c.hold(e))
+			t.Fatalf("%s: the step must wait behind a live hold: checkpoint kept %v, running %v, hold=%v, counters %+v→%+v",
+				when, r.scriptCheckpoint == cp, r.script != nil, c.hold(e), before, w.aiActors.scriptResume)
 		}
 		same(when)
 	}
@@ -326,7 +347,8 @@ func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
 		t.Helper()
 		if run := r.script; run == nil || run.resumed != cp || r.scriptCheckpoint != nil || run.entryID != c.program.ID || run.pc != frame.PC ||
 			w.aiActors.scriptResume.Resumed != before.Resumed+1 || w.aiActors.scriptResume.Dropped != before.Dropped {
-			t.Fatalf("%s: the original step did not continue: %+v", when, w.aiActors.scriptResume)
+			t.Fatalf("%s: the original step did not continue: checkpoint left %v, running %v, hold=%v, counters %+v→%+v",
+				when, r.scriptCheckpoint != nil, run != nil, c.hold(e), before, w.aiActors.scriptResume)
 		}
 		step, ok := w.residentActivityStep(e, c.plan)
 		if !ok || genouCheckpointStep(e, c.plan, step) != stamp {
@@ -418,8 +440,32 @@ func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
 		step()
 		same("+7201s")
 		if r.scriptCheckpoint != cp && (r.script == nil || r.script.resumed != cp) {
-			t.Errorf("first deviation at +7201s: the peer's advice (hold until +%v after the defeat) outlived the checkpoint and the original step was dropped (dropped %d→%d, saved checkpoint left: %v)",
-				c.hold(e).Sub(loss.At), before.Dropped, w.aiActors.scriptResume.Dropped, c.saved(e).ScriptCheckpoint != nil)
+			t.Errorf("first deviation at +7201s: the peer's advice (hold until +%v after the defeat) outlived the checkpoint and the original step was dropped (counters %+v→%+v, saved checkpoint left: %v)",
+				c.hold(e).Sub(loss.At), before, w.aiActors.scriptResume, c.saved(e).ScriptCheckpoint != nil)
+		}
+		if r.scriptCheckpoint == cp {
+			// The wait was real all along, so the step outlasts it and goes
+			// on once, on the first tick after the protection.
+			waiting("+7201s")
+			walk(threadEnd.Add(-time.Second))
+			waiting("one second before the protection ends")
+			if !c.hold(e).Equal(threadEnd) {
+				t.Fatalf("the protection must end with its thread at %v, not %v", threadEnd, c.hold(e))
+			}
+			*c.now = threadEnd
+			step()
+			resumed("the protection just ended")
+			run := r.script
+			*c.now = threadEnd.Add(time.Minute)
+			step()
+			if r.script != run {
+				t.Fatal("one minute later another run took over the resumed step")
+			}
+			resumed("one minute later")
+			c.moves(e)
+			if e.char.Gold != cash || c.tickets(e) != 1 {
+				t.Fatalf("going on paid again: money %d→%d, tickets %d", cash, e.char.Gold, c.tickets(e))
+			}
 		}
 		// Where the protection really stops, whatever became of the step.
 		for r.script == nil && c.now.Before(c.hold(e)) && !c.now.After(loss.At.Add(residentGuardAdviceLife)) {
@@ -430,5 +476,231 @@ func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
 			t.Errorf("unmet advice must stop with its thread at %v, stopped at %v", threadEnd, c.hold(e))
 		}
 		same("after the protection")
+	}
+}
+
+// moves runs the resumed script until it really acts on its native step.
+func (c *genouPeerHold713) moves(e *entity) {
+	c.t.Helper()
+	r, x, y := e.aiActor.resident, e.x, e.y
+	run := r.script
+	for range 30 {
+		c.w.stepResidentScript(e)
+		if e.fight != nil && e.fight.room.npc == c.guard || r.script == run && e.floor == c.floor && (e.x != x || e.y != y) {
+			return
+		}
+		if r.script != run {
+			c.t.Fatalf("the resumed run ended before it acted: %+v", e.aiActor.history[max(0, len(e.aiActor.history)-3):])
+		}
+		*c.now = c.now.Add(time.Second)
+	}
+	c.t.Fatalf("the resumed run neither walked nor fought: at %d,%d, goal %q, retry %q", e.x, e.y, e.aiActor.goal, run.retryReason)
+}
+
+func (p *genouPaused713) step() {
+	p.w.stepResidentGuardAdvice(p.e)
+	p.w.resumeResidentScript(p.e)
+}
+
+// at walks the clock to sec after the pause, one minute at a time.
+func (p *genouPaused713) at(cp *scriptCheckpoint, sec int) {
+	until := cp.SavedAt.Add(time.Duration(sec) * time.Second)
+	for r := p.r; r.scriptCheckpoint == cp && p.now.Before(until); p.step() {
+		*p.now = p.now.Add(min(time.Minute, until.Sub(*p.now)))
+	}
+}
+
+// still checks that cp is kept, or dropped exactly once, and nothing was paid.
+func (p *genouPaused713) still(when string, cp *scriptCheckpoint, kept bool, dropped uint64) {
+	p.t.Helper()
+	if stats := p.w.aiActors.scriptResume; p.r.script != nil || kept != (p.r.scriptCheckpoint == cp) || !kept && p.r.scriptCheckpoint != nil || stats.Dropped != dropped {
+		p.t.Fatalf("%s: want kept %v and %d dropped, got checkpoint %v, running %v, hold %v, counters %+v", when, kept, dropped,
+			p.r.scriptCheckpoint == cp, p.r.script != nil, p.hold(p.e), stats)
+	}
+	if p.e.char.Gold != p.cash || p.tickets(p.e) != 1 || p.r.genouGuardLosses[p.floor] != p.loss {
+		p.t.Fatalf("%s: waiting changed money %d→%d, tickets %d or the defeat", when, p.cash, p.e.char.Gold, p.tickets(p.e))
+	}
+}
+
+// relog takes the resident off the roster and brings it back sec after the
+// pause. The entity is rebuilt; the profile and its checkpoint are not. This is
+// not a restart: nothing is read back from the save.
+func (p *genouPaused713) relog(sec int) {
+	p.t.Helper()
+	profile, old := p.e.aiActor, p.e
+	profile.suspended = true
+	p.w.removeAIActor(profile)
+	profile.suspended = false
+	*p.now = p.cp.SavedAt.Add(time.Duration(sec) * time.Second)
+	p.e = p.w.placeAIActor(profile, p.cp.Floor, p.cp.X, p.cp.Y)
+	if p.e == nil || p.e == old || p.e.aiActor.resident != p.r || p.r.scriptCheckpoint != p.cp {
+		p.t.Fatal("fixture: a relog must rebuild the entity around the same checkpoint")
+	}
+}
+
+// TestResidentGenouPeerHoldCountsOnlyRealProtection713 holds the other side of
+// unmet_advice: only time the hold was really live is taken off the age. The
+// clock logic does not depend on the guardian, so one floor is enough.
+func TestResidentGenouPeerHoldCountsOnlyRealProtection713(t *testing.T) {
+	for _, arm := range []string{"relog_7200", "relog_8160", "relog_8161", "relog_8400", "never_guarded", "slots_full", "quest_changed", "withdrawn", "gate_layover", "save_unchanged"} {
+		t.Run(arm, func(t *testing.T) {
+			w, _, _ := setup(t)
+			completed := false
+			w.Do(func() {
+				checkGenouRealProtection713(t, w, arm)
+				completed = true
+			})
+			if !completed || w.Panics() != 0 {
+				t.Fatalf("case ran to its end: %v, world panics: %d", completed, w.Panics())
+			}
+		})
+	}
+}
+
+func checkGenouRealProtection713(t *testing.T, w *World, arm string) {
+	prior := "unmet_advice"
+	if arm == "never_guarded" {
+		prior = "unanswered"
+	}
+	p := pauseGenouPeerHold713(t, w, 11208, prior)
+	cp, r, dropped := p.cp, p.r, w.aiActors.scriptResume.Dropped
+	end := int(p.threadEnd.Sub(cp.SavedAt) / time.Second)
+	if prior == "unmet_advice" {
+		p.step()
+		if !p.hold(p.e).Equal(cp.SavedAt.Add(residentGuardHoldStep)) {
+			t.Fatalf("fixture: the peer's advice must start a ten-minute hold, got %v", p.hold(p.e))
+		}
+	}
+
+	switch arm {
+	case "relog_7200", "relog_8160", "relog_8161", "relog_8400":
+		// Off the roster at +360s, just after the hold moved to +960s.
+		p.at(cp, 360)
+		if !p.hold(p.e).Equal(cp.SavedAt.Add(960 * time.Second)) {
+			t.Fatalf("fixture: the hold must reach +960s, got %v", p.hold(p.e).Sub(cp.SavedAt))
+		}
+		back := map[string]int{"relog_7200": 7200, "relog_8160": 8160, "relog_8161": 8161, "relog_8400": 8400}[arm]
+		p.relog(back)
+		p.step()
+		// The gap runs from +960s to the return: 7200 seconds are allowed.
+		kept := back-960 <= 7200
+		if !kept {
+			dropped++
+		}
+		p.still("back on the roster", cp, kept, dropped)
+		if arm != "relog_7200" {
+			return
+		}
+		p.at(cp, end-1)
+		p.still("one second before the protection ends", cp, true, dropped)
+		p.at(cp, end)
+		if run := r.script; run == nil || run.resumed != cp || r.scriptCheckpoint != nil || w.aiActors.scriptResume.Dropped != dropped {
+			t.Fatalf("a gap of 6240s must still continue the step: counters %+v", w.aiActors.scriptResume)
+		}
+		// The next pause is another checkpoint and inherits no protection.
+		if !w.suspendResidentScript(p.e, "居民下线") {
+			t.Fatal("the resumed run must be resumable again")
+		}
+		next := r.scriptCheckpoint
+		if next == cp || next.guarded != (checkpointGuard{}) {
+			t.Fatalf("a new checkpoint inherited protection: %+v", next.guarded)
+		}
+		w.aiActors.activeScriptTrials = 6
+		p.at(next, 7200)
+		p.still("new checkpoint, two hours", next, true, dropped)
+		p.at(next, 7201)
+		p.still("new checkpoint, past two hours", next, false, dropped+1)
+
+	case "never_guarded":
+		w.aiActors.activeScriptTrials = 6 // valid, but no slot to continue in
+		p.at(cp, 7200)
+		p.still("no protection, two hours", cp, true, dropped)
+		p.at(cp, 7201)
+		p.still("no protection, past two hours", cp, false, dropped+1)
+
+	case "slots_full":
+		w.aiActors.activeScriptTrials = 6
+		p.at(cp, end)
+		p.still("protection over, no slot", cp, true, dropped)
+		if !p.hold(p.e).Equal(p.threadEnd) {
+			t.Fatalf("the protection must end with its thread, got %v", p.hold(p.e))
+		}
+		// Overlapping renewals counted twice would keep it past this.
+		p.at(cp, end+7200)
+		p.still("two unprotected hours", cp, true, dropped)
+		p.at(cp, end+7201)
+		p.still("past two unprotected hours", cp, false, dropped+1)
+
+	case "quest_changed":
+		p.at(cp, 7201)
+		p.still("protected", cp, true, dropped)
+		p.e.setEventNow(p.plan.RepeatTripAfter)
+		if genouStepFlags(p.e) == p.stamp.Flags || !p.now.Before(p.hold(p.e)) {
+			t.Fatal("fixture: the quest flags must change behind a live hold")
+		}
+		p.step()
+		p.still("quest flags changed", cp, false, dropped+1)
+
+	case "withdrawn":
+		p.at(cp, 3600)
+		p.still("protected", cp, true, dropped)
+		if !p.hold(p.e).After(cp.SavedAt.Add(3660 * time.Second)) {
+			t.Fatal("fixture: the hold must reach past the next step")
+		}
+		w.aiActors.activeScriptTrials = 6
+		p.levels(p.e, 120) // no reason to prolong it again
+		delete(r.nativeRouteFees, genouDeathHoldKey)
+		p.at(cp, 3600+7200)
+		p.still("two hours after the withdrawal", cp, true, dropped)
+		p.at(cp, 3600+7201)
+		p.still("past two hours after the withdrawal", cp, false, dropped+1)
+
+	case "gate_layover":
+		// A resident held inside the village gate also waits for its
+		// checkpoint. Protection must not lengthen that stay.
+		p.at(cp, 7201)
+		w.placeOnFloor(p.e, fishingVillage, p.x, p.y, 0)
+		trial := &r.training
+		trial.gateBounces, trial.gateRecheck, trial.gateHoldState = 1, p.now.Add(90*time.Second), residentGateStateOf(p.e)
+		if !w.residentGateHeld(p.e) {
+			t.Fatal("fixture requires a held village gate")
+		}
+		if !w.stepResidentGateHold(p.e) || p.e.floor != fishingVillage || p.e.x != p.x || p.e.y != p.y {
+			t.Fatal("the held gate must wait in place for the protected step")
+		}
+		p.still("held at the gate", cp, true, dropped)
+		*p.now = p.now.Add(90 * time.Second)
+		if w.stepResidentGateHold(p.e) {
+			t.Fatal("the protected step kept the resident in the village past the gate's own recheck")
+		}
+		p.still("gate released", cp, true, dropped)
+
+	case "save_unchanged":
+		p.at(cp, 7201)
+		p.still("protected", cp, true, dropped)
+		if cp.guarded == (checkpointGuard{}) {
+			t.Fatal("fixture: the protection must be on record")
+		}
+		bare := *cp
+		bare.guarded = checkpointGuard{}
+		with, err := json.Marshal(cp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		without, err := json.Marshal(&bare)
+		if err != nil || string(with) != string(without) {
+			t.Fatalf("the protection record leaked into the save: %v", err)
+		}
+		// Known limit: a restart forgets it and the step ages from SavedAt.
+		loaded := p.saved(p.e).ScriptCheckpoint
+		if loaded == nil || !loaded.SavedAt.Equal(cp.SavedAt) || loaded.guarded != (checkpointGuard{}) {
+			t.Fatal("the save must keep the step without the protection record")
+		}
+		if why, wait := w.residentCheckpointProblem(p.e, loaded); why != "断点已超过两小时" || wait {
+			t.Fatalf("a reloaded checkpoint must age as before: %q wait=%v", why, wait)
+		}
+
+	default:
+		t.Fatalf("unknown arm %q", arm)
 	}
 }

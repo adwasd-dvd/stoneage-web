@@ -649,6 +649,7 @@ func (w *World) holdGuardRetry(e *entity, held bool, limit time.Time) bool {
 	if until.Sub(now) < residentGuardHoldRenew && next.After(until) {
 		r.nativeRouteFees[genouDeathHoldKey] = next
 	}
+	r.scriptCheckpoint.guard(now, r.nativeRouteFees[genouDeathHoldKey])
 	return true
 }
 
