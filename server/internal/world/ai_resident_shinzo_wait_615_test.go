@@ -212,6 +212,9 @@ func runShinzoWaitTrial615(t *testing.T, path string, level int, peerCaves, ordi
 						trace.seq+1, now.Sub(start), menu.quest, menu.questStage.observed, menu.questStage.phase, menu.questStage.routeAction, menu.questStage.targetFloor,
 						menu.questStage.quotedTravel, menu.questStage.event, menu.questStage.active, menu.questStage.done, beforeChoice)
 				}
+				if menu.freshQuestDeferred && (omitGearReturnKey || !menu.gearOwnLevelGap || !menu.nearFreshQuest || !menu.practiceWon || menu.fusionWon || !menu.nativePetListed) {
+					t.Error("fresh quote deferred without the same keyed, native own-level practice comparison")
+				}
 				if omitGearReturnKey && (r.intent != gearReturn.intent || !r.nextIntent.Equal(gearReturn.nextIntent) ||
 					e.assistTask != nil || r.sharedAssist != nil || r.gearShopRecheck != nil) {
 					t.Error("no-key control reopened the shop ranking or dispatched work at the first held beat")
@@ -436,6 +439,7 @@ func logShinzo615PracticeMenu(t *testing.T, seq int, elapsed time.Duration, noKe
 		seq, elapsed, menu.calls, noKey, menu.quest, menu.questRaw, menu.questHigh, menu.previousQuest,
 		gate(menu.continuationChecked, menu.continuing), menu.keepQuest, menu.free, free, gate(menu.free, menu.fixedPair),
 		gate(menu.practiceChecked, menu.practiceGenerated), menu.practiceGenerated)
+	t.Logf("r5 seq=%d +%s native_gear_return_comparison own_level_gap=%t fresh_near_quote=%t quest_deferred=%t", seq, elapsed, menu.gearOwnLevelGap, menu.nearFreshQuest, menu.freshQuestDeferred)
 	t.Logf("r5 seq=%d +%s native_pet_slot before=%+v after_practice=%+v practice_took_slot=%t fusion_raw=%g after_fusion=%+v fusion_took_slot=%t native_goal=%q native_pet_listed=%t native_pet_script=%q installed_rank_replaced=%t installed_goal=%q installed_quest=%q",
 		seq, elapsed, menu.beforePractice, menu.afterPractice, menu.practiceWon, menu.fusionRaw, menu.afterFusion, menu.fusionWon,
 		menu.nativeGoal, menu.nativePetListed, menu.nativePetScript, replaced, installed.Goal, residentSelectedBid(installed).Quest)

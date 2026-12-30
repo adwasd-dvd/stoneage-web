@@ -427,7 +427,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	}
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
-	ranking := w.rankResidentActionsObserved(e, state, r.practiceRankingTrace)
+	ranking := w.rankResidentActionsObserved(e, state, r.practiceRankingTrace, recheck && w.residentGearReturnOwnLevelGap(e))
 	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
 		w.residentLedgerPlanReady(e, r.workLedger) {
 		if w.revisitLedgerSupply(e, r.workLedger, ranking[0], state) {
@@ -456,7 +456,7 @@ func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool 
 		return w.setResidentIntent(e, goal, reason)
 	}
 	for _, candidate := range r.intent.Ranking {
-		if candidate.Goal == goal && candidate.Rate >= r.intent.Ranking[0].Rate-0.5 {
+		if candidate.Goal == goal && candidate.Rate >= r.intent.Ranking[0].Rate-residentChoiceNearTie {
 			ranking := *r.intent.Ranking
 			for i := range ranking {
 				if ranking[i].Goal == goal {
@@ -487,6 +487,8 @@ type residentPracticeRankingTrace struct {
 	fusionWon                                       bool
 	nativeGoal, nativePetScript                     string
 	nativePetListed                                 bool
+
+	gearOwnLevelGap, nearFreshQuest, freshQuestDeferred bool
 }
 
 // Filled only from the quest offer already evaluated by the native ranker.
@@ -515,10 +517,10 @@ func observeResidentPracticePetSlot(choices []residentChoice) residentPracticePe
 // Value is expected net points per minute. Setup costs (walking, supplies,
 // and the risk of having to retry) reduce the expected return.
 func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13]residentBid {
-	return w.rankResidentActionsObserved(e, state, nil)
+	return w.rankResidentActionsObserved(e, state, nil, false)
 }
 
-func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionState, trace *residentPracticeRankingTrace) *[13]residentBid {
+func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionState, trace *residentPracticeRankingTrace, gearOwnLevelGap bool) *[13]residentBid {
 	r, now := e.aiActor.resident, w.now()
 	options := w.residentOptions(e)
 	trainingRate, observedTraining := w.residentLocalTrainingEstimate(e)
@@ -579,6 +581,7 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 	var timedChoice residentChoice
 	var timedSeconds int
 	var timedStage residentQuestStageTrace
+	var timedFresh bool
 	bestQuestID := ""
 	var shinzoSavings int
 	blessing := w.residentPetBlessing(e)
@@ -615,10 +618,13 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 			var seconds int
 			step, local := w.residentActivityStep(e, plan)
 			local = local && step.Blocked == ""
+			fresh := false
 			if local {
-				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
+				remedies, blocked := w.residentActivityStartCheck(e, plan, step)
+				if blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
 					continue // the route ahead has a gap nothing fills (#660)
 				}
+				fresh = gearOwnLevelGap && freshGearReturnQuestOffer(e, plan, step, blocked == nil && len(remedies) == 0)
 				bid, seconds = w.timedQuestOpportunity(e, plan, step, state)
 				// A just-completed transfer may keep its chosen commission
 				// within the same half-point margin as scored advice.
@@ -673,7 +679,7 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 			}
 			if bid.value > bestQuest.value {
 				bestQuestID, bestQuest = plan.ID, bid
-				timedID, timedChoice, timedSeconds = plan.ID, bid, seconds
+				timedID, timedChoice, timedSeconds, timedFresh = plan.ID, bid, seconds, fresh
 				if trace != nil {
 					timedStage = residentQuestStageTrace{observed: true, event: plan.Event, quotedTravel: !local}
 					if plan.Event > 0 {
@@ -1198,7 +1204,9 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 		continuing = bestQuestID == previousQuest
 	}
 	keepQuest := questHigh || continuing
-	practiceChecked := freePractice && !fixedPair && !keepQuest
+	nearFreshQuest := questHigh && timedFresh && bestQuestID == timedID && bestQuest == timedChoice &&
+		bestQuestID != residentSelectedBid(r.intent).Quest && bestQuest.value <= practiceRate+residentChoiceNearTie
+	practiceChecked := freePractice && !fixedPair && (!keepQuest || nearFreshQuest)
 	if practiceChecked {
 		practiceGoals, _ = w.residentPracticeGoals(e)
 	}
@@ -1213,6 +1221,7 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 		}
 		trace.questHigh, trace.continuationChecked, trace.continuing = questHigh, continuationChecked, continuing
 		trace.practiceChecked, trace.practiceGenerated = practiceChecked, practiceGenerated
+		trace.gearOwnLevelGap, trace.nearFreshQuest = gearOwnLevelGap, nearFreshQuest
 		trace.beforePractice = observeResidentPracticePetSlot(choices)
 	}
 	if practiceGenerated {
@@ -1379,6 +1388,21 @@ func (w *World) rankResidentActionsObserved(e *entity, state residentDecisionSta
 			count++
 		}
 		clear(ranking[count:])
+	}
+	if nearFreshQuest && pairBid && !fusionBid && !finishMM {
+		practiceID := trainingCampaignID
+		if fixedPair {
+			practiceID = trioTrainingID
+		}
+		// The active work ledger can still veto either action. Do not bring
+		// a deferred/blocked practice bid forward through this comparison.
+		practiceBlocked := w.residentWorkBlocked(e, residentBid{Goal: "pet", Script: practiceID})
+		if !practiceBlocked && !w.residentWorkBlocked(e, ranking[0]) {
+			deferred := deferFreshGearReturnQuest(ranking, bestQuestID)
+			if trace != nil {
+				trace.freshQuestDeferred = deferred
+			}
+		}
 	}
 	if trace != nil {
 		trace.nativeGoal = ranking[0].Goal

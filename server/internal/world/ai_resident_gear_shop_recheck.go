@@ -1,6 +1,10 @@
 package world
 
-import "time"
+import (
+	"time"
+
+	"sa/server/internal/activities"
+)
 
 // Session-local evidence that an ordinary supply run, a shop-floor explore
 // selection and its native exit were all part of this resident's same visit.
@@ -162,4 +166,57 @@ func (w *World) takeResidentGearShopRecheck(e *entity, held bool) bool {
 		v.reopened = pets != [PetSlots]*Pet{}
 	}
 	return v.reopened
+}
+
+// Called only after taking the same visit's recheck, before a new bid is
+// installed. The visit already excludes running/checkpointed work and resumes.
+func (w *World) residentGearReturnOwnLevelGap(e *entity) bool {
+	p, r := e.aiActor, e.aiActor.resident
+	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && !l.fromPreviousLife(e) {
+		for _, resume := range l.ResumeNext {
+			if w.now().Before(resume.Deadline) {
+				return false // queued live work is not a new offer
+			}
+		}
+	}
+	return w.aiActors.petFirstCampaign && w.aiActors.adaptiveTraining && !residentCampaignProfile(e) &&
+		e.floor == fishingVillage && residentShinzoOwnLevelGap(e) && !e.eventDone(71) &&
+		p.commission.State != "accepted" && e.window == nil && e.follow == nil && e.assistOffer == nil && e.bus == nil &&
+		r.defeats == 0 && r.prepTrip == nil && r.pendingSupply == nil && r.supportRoute == "" && r.shinzoStorage == nil &&
+		r.intent.heroTakeoff == nil && r.intent.heroDeparture == nil && r.intent.heroRescue == nil && r.intent.heroReload == nil &&
+		r.intent.genouReload == nil && r.dispatchReceipt == nil &&
+		!w.hasItem(e, 19621) && !w.hasItem(e, 19622) && !w.hasItem(e, 19623) && !w.hasItem(e, 19624)
+}
+
+// An unstarted local accept with no prerequisite remedy is a quote, not
+// committed work. Synthetic travel, hand-ins and unknown event state are not.
+func freshGearReturnQuestOffer(e *entity, plan activities.Plan, step activities.Step, ready bool) bool {
+	return ready && step.Blocked == "" && plan.Event > 0 && !e.eventNow(plan.Event) && !e.eventDone(plan.Event) &&
+		!residentRebirthCavePlan(plan.ID) && step.Phase == "accept" && !step.ProtectedHandIn &&
+		step.Target.Floor == e.floor && (step.Target.Action == "talk" || step.Target.Action == "exchange")
+}
+
+const residentChoiceNearTie = 0.5
+
+// Only the new quest gives way in a near tie with existing, legal own-level
+// practice. Keep all scores and all other bids in their original order, so
+// a stronger or safety bid can still win. This does not dispatch practice.
+func deferFreshGearReturnQuest(ranking *[13]residentBid, quest string) bool {
+	if quest == "" || ranking[0].Goal != "quest" || ranking[0].Quest != quest {
+		return false
+	}
+	for i, bid := range ranking[1:] {
+		if bid.Goal == "" {
+			break
+		}
+		if bid.Goal == "pet" && (bid.Script == trioTrainingID || bid.Script == trainingCampaignID) &&
+			bid.Rate >= ranking[0].Rate-residentChoiceNearTie {
+			i++
+			fresh := ranking[0]
+			copy(ranking[:i], ranking[1:i+1])
+			ranking[i] = fresh
+			return true
+		}
+	}
+	return false
 }

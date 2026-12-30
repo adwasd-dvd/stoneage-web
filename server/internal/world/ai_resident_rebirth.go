@@ -388,14 +388,19 @@ func (w *World) restGuardianOffering(e *entity) {
 	}
 }
 
+// At the post-cave, pre-Shinzo checkpoint the campaign still needs the
+// character's own level cap. This is not authorization to enter Shinzo.
+func residentShinzoOwnLevelGap(e *entity) bool {
+	return e.char.Trans == 0 && e.char.Level < MaxLevel && e.eventDone(4) && !kingGateIncomplete(e) &&
+		!e.eventNow(69) && !e.eventDone(69) && !e.eventNow(70) && !e.eventDone(70) && !e.eventNow(71)
+}
+
 // A fixed campaign resident who already cleared the caves still needs its
 // own level cap. Give the free village training transport a chance before the
 // optional village spending below, without assigning a new quest or fare.
 // The caller has already run recovery and committed controllers for this tick.
 func (w *World) stepResidentShinzoOwnTraining(e *entity) bool {
-	if !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || e.floor != fishingVillage ||
-		e.char.Trans != 0 || e.char.Level >= MaxLevel || !e.eventDone(4) || kingGateIncomplete(e) ||
-		e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) || e.eventNow(71) {
+	if !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || e.floor != fishingVillage || !residentShinzoOwnLevelGap(e) {
 		return false
 	}
 	p, r := e.aiActor, e.aiActor.resident
