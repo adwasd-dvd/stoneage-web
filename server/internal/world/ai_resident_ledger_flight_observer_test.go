@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 // Focused observer cases, not replacements for the 240s natural reask arms.
@@ -11,7 +13,7 @@ import (
 // trigger, deadline, budget, or next-question time is seeded or cleared by
 // the natural arms. The bare-block negative control adds only the generic bit.
 func TestResidentLedgerFlightObserver714(t *testing.T) {
-	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "blocked_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training"} {
+	for _, mode := range []string{"same_floor_first_answer", "return_through_shop_exit", "mixed_life_and_gap", "life_without_gap_owner", "mixed_life_and_gap_in_village", "life_without_gap_owner_in_village", "blocked_without_gap_owner_in_village", "active_quest_keeps_its_turn", "expired_step_allows_training", "shop_sale_keeps_its_turn", "shop_sale_without_shortfall", "local_shortfall_keeps_choices", "local_low_hp_keeps_choices", "local_party_keeps_choices", "local_other_work_keeps_choices", "mixed_life_reply_after_move"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			completed := false
@@ -24,7 +26,11 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				bareBlocked := mode == "blocked_without_gap_owner_in_village"
 				unownedHome := mode == "life_without_gap_owner_in_village" || bareBlocked
 				answer := option
-				if mixedHome {
+				lateMove := mode == "mixed_life_reply_after_move"
+				sale := mode == "shop_sale_keeps_its_turn" || mode == "shop_sale_without_shortfall"
+				localNoQuote := mode == "local_shortfall_keeps_choices" || mode == "local_low_hp_keeps_choices" ||
+					mode == "local_party_keeps_choices" || mode == "local_other_work_keeps_choices"
+				if mixedHome || lateMove || localNoQuote {
 					answer = "keep" // independent event is not a direction to buy
 				}
 				input := make(chan actorObservation, 1)
@@ -56,7 +62,7 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					w.EnableResidentLedgerModel()
 					w.UseAIActorBrain(brain)
 				}
-				mixed, unowned := mode == "mixed_life_and_gap" || mixedHome, mode == "life_without_gap_owner" || unownedHome
+				mixed, unowned := mode == "mixed_life_and_gap" || mixedHome || lateMove, mode == "life_without_gap_owner" || unownedHome
 				away, expired := mode == "return_through_shop_exit", mode == "expired_step_allows_training"
 				committed := mode == "active_quest_keeps_its_turn"
 				e.char.Gold = 100000 // same opening balance as interruptLedgerFlight
@@ -95,7 +101,7 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					// Isolate the same-floor checkout from an unrelated training trip.
 					r.retryTrainingRoute = now.Add(time.Hour)
 				}
-				if away || committed || mixed && !mixedHome || unowned && !unownedHome {
+				if away || sale || committed || mixed && !mixedHome || unowned && !unownedHome {
 					// Start inside the actual shop, away from its door. The return
 					// arm must use native movement/exit; no scripted return warp.
 					const startX, startY = 16, 16 // (10,11) is an impassable tile in floor 2001.
@@ -168,21 +174,47 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					completed = true
 					return
 				}
-				if mixed || unowned {
+				if mixed || unowned || localNoQuote {
 					// Exercise the decision gate, not the route scheduler, for these controls.
 					r.intent = residentIntent{Goal: "explore", Until: now.Add(3 * time.Minute)}
+					switch mode {
+					case "local_shortfall_keeps_choices":
+						e.char.Gold = 0
+					case "local_low_hp_keeps_choices":
+						e.char.HP = 1
+					case "local_party_keeps_choices":
+						e.party = &party{slots: [partyMax]*entity{e}}
+						defer func() { e.party = nil }()
+					case "local_other_work_keeps_choices":
+						r.intent = residentIntent{Goal: "quest", Until: now.Add(3 * time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: "adult-rite"}}}
+						r.activity = activityQuest
+					}
+					gold, originalUntil := e.char.Gold, p.until
+					if localNoQuote {
+						if w.ledgerFirstFlightGap(e, l, *now) != block ||
+							w.ledgerFirstFlightUncommitted(e, block) && w.ledgerFirstFlightQuotable(e, block) {
+							t.Fatal("fixture: expected a genuine local gap but no payable first-flight decision")
+						}
+						if checked, used := w.stepOwnedLedgerFirstFlight(e, l); checked || used || p.pending != nil {
+							t.Fatal("unpayable local gap took priority over the native turn")
+						}
+					}
 					w.stepResidentLedgerPlanner(e)
 					q := p.pending
 					wantFloor := fishingCircuit.gearShopFloor
-					if mixedHome || unownedHome {
+					if mixedHome || unownedHome || localNoQuote {
 						wantFloor = fishingVillage
 					}
-					if q == nil || q.floor != wantFloor || q.blocked != (want&ledgerPlanBlocked != 0) || stats.Calls != calls+1 {
+					wantRequest := want
+					if mixed && !mixedHome {
+						wantRequest &^= ledgerPlanBlocked
+					}
+					if q == nil || q.floor != wantFloor || q.blocked != (wantRequest&ledgerPlanBlocked != 0) || stats.Calls != calls+1 {
 						t.Fatal("independent life event did not reach its own decision")
 					}
 					obs := finish(q)
 					t.Log(ledger714Question(q, obs, option, f))
-					if obs.Reason != want.label() || !slices.Contains(obs.Options, "keep") || obs.ScoredOptions == nil {
+					if obs.Reason != wantRequest.label() || !slices.Contains(obs.Options, "keep") || obs.ScoredOptions == nil {
 						t.Fatal("independent life decision or its native alternatives were removed")
 					}
 					if mixedHome || unownedHome {
@@ -200,10 +232,49 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					}) {
 						t.Fatal("same-floor unowned quote was not explicitly refused")
 					}
+					if mixed && !mixedHome && (q.afterMove != nil || q.flightCheck != nil || q.flightDeferred == nil ||
+						q.flightDeferred.gaps[key] != gap || q.flightDeferred.until != originalUntil) {
+						t.Fatal("independent question swallowed the owned gap or attached it to the wrong reply")
+					}
+					if localNoQuote && (q.afterMove != nil || q.flightCheck != nil || !q.waitUntil.IsZero()) {
+						t.Fatal("local unavailable quote held the rule turn or created a targeted retry")
+					}
+					if lateMove && !w.warpForAny(e, fishingVillage, 65, 58, false) {
+						t.Fatal("fixture could not move between the callback and application")
+					}
+					next := p.next
 					w.stepResidentLedgerPlanner(e)
+					if mixed && !mixedHome && (p.triggers[key] != gap || p.events != ledgerPlanBlocked ||
+						p.until != originalUntil || p.next != next || p.flightRetry != nil || p.gapRetry != nil) {
+						t.Fatal("retiring the independent reply did not restore just the original first check")
+					}
+					if lateMove && stats.StaleAfterCallback.Floor != 1 {
+						t.Fatal("late independent reply did not retire on the floor change")
+					}
 					if q.reply != "keep" || p.pending != nil || stats.Dispatched != 0 || stats.FlightsPaid != 0 || stats.SuppliesBought != 0 ||
-						w.contractItemCount(e, f.missing) != 0 || e.char.Gold != f.gold || f.run.pc != 2 {
+						w.contractItemCount(e, f.missing) != 0 || e.char.Gold != gold || f.run.pc != 2 {
 						t.Fatal("mixed keep or unowned notification started checkout or advanced the original step")
+					}
+					if lateMove {
+						// Sample the original cadence after the controlled floor
+						// change, not an early wake or an answer-derived retry.
+						*now = next.Add(-time.Nanosecond)
+						w.stepResidentLedgerPlanner(e)
+						if p.pending != nil || stats.Calls != calls+1 || p.next != next || p.triggers[key] != gap {
+							t.Fatal("the restored first check fired ahead of cadence")
+						}
+						*now = next
+						w.stepResidentLedgerPlanner(e)
+						first := p.pending
+						if first == nil || first == q || first.floor != fishingVillage || first.flightRecheck != nil ||
+							stats.Calls != calls+2 || first.supply[option].run != f.run || first.supply[option].pc != 2 {
+							t.Fatal("the first eligible home check was lost or issued as a stale-reply retry")
+						}
+						finish(first)
+						w.stepResidentLedgerPlanner(e)
+						if p.pending != nil || stats.FlightsPaid != 0 || e.char.Gold != gold || f.run.pc != 2 {
+							t.Fatal("keeping the fresh local offer changed the original order")
+						}
 					}
 					completed = true
 					return
@@ -231,6 +302,49 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 					t.Logf("observer tick=%s floor=%d>%d moved=%t returning=%t route=%t events=%d>%d owners=%d>%d next=%s>%s expiry_in=%s calls=%d stages=%v", now.Sub(due), floor, e.floor,
 						floor != e.floor || x != e.x || y != e.y, r.returning, r.nativeRouteID != "" || r.trainingRoute != nil, events, p.events, owners, len(p.triggers), next.Sub(*now), p.next.Sub(*now), p.until.Sub(*now), stats.Calls-calls, stages)
 				}
+				if sale {
+					// Real native weapon counter and a retired, lower-value weapon.
+					def := w.game.Items[10]
+					if def == nil {
+						t.Fatal("fixture: missing shop weapon")
+					}
+					slot := data.EquipSlot(def.Type)
+					if slot < 0 {
+						t.Fatal("fixture: no native equipment slot")
+					}
+					e.inv[slot] = w.newItem(def)
+					e.inv[slot].Mods[data.ModAtk] += 60
+					e.inv[data.EquipSlots] = w.newItem(def)
+					if mode == "shop_sale_keeps_its_turn" {
+						e.char.Gold = 0
+					}
+					low := w.residentCashShortfall(e) > 0
+					offer := w.residentGearOffer(e, e.floor, false)
+					if offer.shop == nil || offer.slot != data.EquipSlots || offer.total <= 0 ||
+						residentCounter(offer.shop).reached(e.x, e.y) || low != (mode == "shop_sale_keeps_its_turn") {
+						t.Fatal("fixture: no genuine local sale that needs a counter approach")
+					}
+					if path := w.searchAIResidentPath(e, e.x, e.y, residentCounter(offer.shop), 16); len(path) == 0 {
+						t.Fatal("fixture: local sale counter is unreachable")
+					}
+					r.intent = residentIntent{Goal: "market", Until: now.Add(3 * time.Minute)}
+					if w.ledgerFirstFlightGap(e, l, *now) != block || !w.ledgerFirstFlightUncommitted(e, block) {
+						t.Fatal("fixture: did not reach the original priority conflict")
+					}
+					gold, x, y := e.char.Gold, e.x, e.y
+					for i := 0; i < 32 && e.inv[offer.slot] != nil; i++ {
+						turn()
+						if e.floor != offer.shop.floor || slices.Contains(stages, "first_flight:walk_to_checkpoint_floor") ||
+							stats.Calls != calls || p.triggers[key] != gap || f.run.pc != 2 {
+							t.Fatal("first flight interrupted the native sale trip")
+						}
+					}
+					if e.inv[offer.slot] != nil || e.char.Gold != gold+offer.total || (e.x == x && e.y == y) {
+						t.Fatal("no actual counter movement and native sale settlement")
+					}
+					completed = true
+					return
+				}
 				if expired {
 					trained, travelled := false, false
 					for range 60 {
@@ -254,6 +368,9 @@ func TestResidentLedgerFlightObserver714(t *testing.T) {
 				}
 				var first *residentLedgerPlanRequest
 				if away {
+					if w.residentGearOffer(e, e.floor, false).shop != nil || w.residentJunkOffer(e, e.floor, false).shop != nil {
+						t.Fatal("fixture: the no-sale return control actually has a local sale")
+					}
 					returned, early, awayDueIdle := false, false, false
 					for range 120 {
 						floor, paced := e.floor, actor.pacedStep

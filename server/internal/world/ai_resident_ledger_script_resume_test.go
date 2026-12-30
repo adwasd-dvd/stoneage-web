@@ -282,7 +282,7 @@ func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, 
 					t.Fatal("stale flight displaced the current quote")
 				}
 			}
-			started = dispatchSharedFlight(t, w, e, l, model, option)
+			started = dispatchSharedFlight(t, w, e, l, model, key, option)
 		} else {
 			started = option != "" && w.applyResidentLedgerPlan(e, l, q)
 		}

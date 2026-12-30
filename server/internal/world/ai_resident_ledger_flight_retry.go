@@ -50,7 +50,8 @@ func (w *World) ledgerFlightRecheck(e *entity, l *residentWorkLedger, q *residen
 // from another floor. A generic blocked bit does not name an order.
 func (w *World) ledgerFirstFlightGap(e *entity, l *residentWorkLedger, now time.Time) *residentWorkBlock {
 	p, r := &l.planner, e.aiActor.resident
-	if p.events != ledgerPlanBlocked || len(p.triggers) != 1 || p.gapRetry != nil || p.flightRetry != nil ||
+	const ordinary = ledgerPlanLife | ledgerPlanCompleted | ledgerPlanChanged | ledgerPlanReview
+	if p.events&ledgerPlanBlocked == 0 || p.events&^(ledgerPlanBlocked|ordinary) != 0 || len(p.triggers) != 1 || p.gapRetry != nil || p.flightRetry != nil ||
 		l.fromPreviousLife(e) || !now.Before(p.until) || !w.ledgerQuestionReady(e, l) {
 		return nil
 	}
@@ -100,12 +101,13 @@ func (w *World) ledgerFirstFlightQuotable(e *entity, b *residentWorkBlock) bool 
 // can use this turn. The return itself carries no quote or authority to pay.
 func (w *World) stepOwnedLedgerFirstFlight(e *entity, l *residentWorkLedger) (checked, used bool) {
 	now, r := w.now(), e.aiActor.resident
+	w.pruneRestoredFirstFlight(e, l, now)
 	b := w.ledgerFirstFlightGap(e, l, now)
-	if b == nil || !w.ledgerFirstFlightUncommitted(e, b) {
+	if b == nil || l.planner.events != ledgerPlanBlocked || !w.ledgerFirstFlightUncommitted(e, b) {
 		return false, false
 	}
 	if e.floor == b.checkpoint.floor {
-		if now.Before(l.planner.next) {
+		if now.Before(l.planner.next) || !w.ledgerFirstFlightQuotable(e, b) {
 			return false, false
 		}
 		w.stepResidentLedgerPlanner(e)
@@ -113,6 +115,12 @@ func (w *World) stepOwnedLedgerFirstFlight(e *entity, l *residentWorkLedger) (ch
 	}
 	c := r.circuit
 	if e.floor != c.gearShopFloor || b.checkpoint.floor != c.villageFloor {
+		return false, false
+	}
+	// Let the same native sale controller reach the counter first. A
+	// real offer is stronger evidence than a stale market goal label.
+	if !w.residentClinicBeforeMarket(e) && (w.residentGearOffer(e, e.floor, false).shop != nil ||
+		w.residentJunkOffer(e, e.floor, false).shop != nil) {
 		return false, false
 	}
 	exit := c.leaveGearShop
@@ -230,7 +238,7 @@ func parkLedgerFlightTriggers(p *residentLedgerPlanState, origin string, now tim
 }
 
 func (w *World) restoreLedgerFlightTriggers(e *entity, l *residentWorkLedger, parked *ledgerGapRetry, now time.Time) {
-	if !parked.valid(w, e, l, now) {
+	if parked == nil || !parked.valid(w, e, l, now) {
 		return
 	}
 	p := &l.planner
@@ -247,6 +255,28 @@ func (w *World) restoreLedgerFlightTriggers(e *entity, l *residentWorkLedger, pa
 		}
 	}
 	p.events |= ledgerPlanBlocked
+	if parked.firstFlight {
+		p.firstFlightRestored = parked
+	}
+}
+
+// A concurrent life/review event may carry a later window. Its clock must
+// not extend the parked checkout trigger or remove a newer gap identity.
+func (w *World) pruneRestoredFirstFlight(e *entity, l *residentWorkLedger, now time.Time) {
+	p := &l.planner
+	old := p.firstFlightRestored
+	if old == nil || now.Before(old.until) && old.level == e.char.Level && old.trans == e.char.Trans {
+		return
+	}
+	for key, gap := range old.gaps {
+		if current, ok := p.triggers[key]; ok && current == gap {
+			delete(p.triggers, key)
+		}
+	}
+	if len(p.triggers) == 0 {
+		p.events &^= ledgerPlanBlocked
+	}
+	p.firstFlightRestored = nil
 }
 
 func (c *ledgerFlightRecheck) matches(offer residentLedgerSupplyQuote) bool {

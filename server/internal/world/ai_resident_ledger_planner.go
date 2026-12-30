@@ -270,6 +270,7 @@ type residentLedgerPlanState struct {
 	triggers                   map[string]ledgerGapIdentity
 	gapRetry                   *ledgerGapRetry
 	flightRetry                *ledgerFlightRecheck
+	firstFlightRestored        *ledgerGapRetry
 	huntRefresh                *ledgerHuntQuote
 	refresh                    *forumPriceRefresh
 	revisit                    *residentLedgerSupplyQuote
@@ -612,6 +613,7 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		return false
 	}
 	p := &l.planner
+	w.pruneRestoredFirstFlight(e, l, now)
 	stats := &w.aiActors.workLedgerStats.Model
 	if q := p.pending; q != nil {
 		w.traceLedgerFlight(e, "pending", 0)
@@ -710,20 +712,11 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 			return false
 		}
 	}
-	if b := w.ledgerFirstFlightGap(e, l, now); b != nil {
-		// Do not consume the trigger, model slot, original deadline, or
-		// cadence if the single interrupted step cannot be quoted here.
-		switch {
-		case b.checkpoint.floor != e.floor:
-			w.traceLedgerFlight(e, "first_flight:away", 0)
-			return false
-		case !w.ledgerFirstFlightUncommitted(e, b):
-			w.traceLedgerFlight(e, "first_flight:committed_or_unsafe", 0)
-			return false
-		case !w.ledgerFirstFlightQuotable(e, b):
-			w.traceLedgerFlight(e, "first_flight:no_local_quote", 0)
-			return false
-		}
+	if b := w.ledgerFirstFlightGap(e, l, now); b != nil && b.checkpoint.floor != e.floor && p.events == ledgerPlanBlocked {
+		// A sole unrelated-floor gap has nothing to ask yet. A mixed
+		// event goes through normal cadence, without its away-floor gap.
+		w.traceLedgerFlight(e, "first_flight:away", 0)
+		return false
 	}
 	// chooseResidentIntent runs before this step. A normal rerank changes
 	// the intent deadline even if it selects the same goal, invalidating
@@ -750,6 +743,7 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now time.Time) {
 	actor, brain := e.aiActor, w.aiActors.brain
 	p := &l.planner
+	first := w.ledgerFirstFlightGap(e, l, now)
 	p.next = now.Add(residentLedgerPlanRetry)
 	if brain == nil {
 		if p.flightRetry != nil {
@@ -770,6 +764,31 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		return
 	}
 	events := w.ledgerDispatchEvents(e, l) &^ ledgerPlanGapRetry
+	var deferred *ledgerGapRetry
+	var skipOwners bool
+	if b := first; b != nil {
+		if b.checkpoint.floor != e.floor {
+			// The independent request carries no quote or floor-retry
+			// authority for the away step. Restore only its original live
+			// identity on retirement, never its answer or an earlier clock.
+			if events&^ledgerPlanBlocked == 0 {
+				<-brain.decisions
+				return
+			}
+			until := p.until
+			if old := p.firstFlightRestored; old != nil && old.gaps[b.Key] == ledgerGapOf(b) {
+				until = minLedgerFlightTime(until, old.until)
+			}
+			deferred = &ledgerGapRetry{afterMove: true, firstFlight: true, level: e.char.Level, trans: e.char.Trans,
+				gaps: p.triggers, until: until, deadline: until}
+			events &^= ledgerPlanBlocked
+			skipOwners = true
+		} else if !w.ledgerFirstFlightUncommitted(e, b) || !w.ledgerFirstFlightQuotable(e, b) {
+			// Local but not payable: keep the decision and native alternatives,
+			// not a checkpoint purchase or a targeted follow-up.
+			skipOwners = true
+		}
+	}
 	retry := p.gapRetry
 	if retry != nil && retry.valid(w, e, l, now) {
 		events |= ledgerPlanBlocked
@@ -831,7 +850,11 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		// One chance per original blockage. Only a new trigger can arm
 		// another wait, even if somebody else used the predicted slot.
 		wait := ledgerGapRetry{gaps: p.triggers, refresh: p.refresh, until: p.until, deadline: now.Add(30 * time.Second)}
+		if old := p.firstFlightRestored; old != nil {
+			wait.until = minLedgerFlightTime(wait.until, old.until)
+		}
 		p.clearQueuedPlan()
+		w.restoreLedgerFlightTriggers(e, l, deferred, now)
 		if events&ledgerPlanBlocked != 0 && (len(wait.gaps) > 0 || wait.refresh != nil) {
 
 			if at.After(now) && !at.After(wait.deadline) && at.Before(wait.until) && wait.valid(w, e, l, now) {
@@ -853,22 +876,24 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	// A retry has no fresh triggers of its own, so repeated crossings
 	// cannot create a chain of new requests.
 	var afterMove *ledgerGapRetry
-	if recheck == nil && len(p.triggers) > 0 {
-		check := &ledgerGapRetry{afterMove: true, level: e.char.Level, trans: e.char.Trans, gaps: p.triggers, until: p.until, deadline: p.until}
+	window := p.until
+	if old := p.firstFlightRestored; !skipOwners && old != nil {
+		window = minLedgerFlightTime(window, old.until)
+	}
+	if recheck == nil && !skipOwners && len(p.triggers) > 0 {
+		check := &ledgerGapRetry{afterMove: true, level: e.char.Level, trans: e.char.Trans, gaps: p.triggers, until: window, deadline: window}
 		if check.valid(w, e, l, now) {
 			afterMove = check
 		}
 	}
-	window := p.until
 	var owners map[string]ledgerGapIdentity
-	if p.events&ledgerPlanBlocked != 0 {
+	if p.events&ledgerPlanBlocked != 0 && !skipOwners {
 		owners = p.triggers
 	}
 	var refresh *forumPriceRefresh
 	if p.events&ledgerPlanForumRefresh != 0 {
 		refresh = p.refresh // ledgerDispatchEvents has already checked it
 	}
-	var deferred *ledgerGapRetry
 	if recheck != nil {
 		deferred = parkLedgerFlightTriggers(p, recheck.key, now)
 	}
@@ -879,7 +904,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		ranking = w.residentLedgerPlanRanking(e, state)
 	}
 	q := &residentLedgerPlanRequest{
-		hunt: w.ledgerHuntQuote(e), afterMove: afterMove, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
+		hunt: w.ledgerHuntQuote(e), afterMove: afterMove, flightDeferred: deferred, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
 		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
 	}
 	input := w.actorObservation(e)
@@ -908,7 +933,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	// A training block with a verified remedy is a preparation decision.
 	// Keep native fallback and any confirmed supply offers, without diverting
 	// this request to unrelated quests or long-term wish changes.
-	if recheck == nil && (!q.blocked || q.training == nil || q.training.fact.Option == "") {
+	if recheck == nil && (skipOwners || !q.blocked || q.training == nil || q.training.fact.Option == "") {
 		n := 0
 		for _, bid := range ranking {
 			if w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) {
@@ -925,7 +950,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		}
 	}
 	if recheck != nil {
-		q.flightRecheck, q.flightDeferred = recheck, deferred
+		q.flightRecheck = recheck
 		q.deadline = minLedgerFlightTime(q.deadline, recheck.until)
 		q.options = []string{"keep", recheck.option}
 		q.supply = map[string]residentLedgerSupplyQuote{recheck.option: fresh}
@@ -939,13 +964,13 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		}
 		p.blocks[recheck.key] = recheck.gap.episode
 	} else {
-		if events == ledgerPlanBlocked && len(owners) <= 1 {
+		if !skipOwners && events == ledgerPlanBlocked && len(owners) <= 1 {
 			w.focusLedgerFlight(q, &input)
 		}
 		q.flightCheck = w.ledgerFlightRecheck(e, l, q, window)
 	}
 	p.revisit = nil // A new decision supersedes any earlier detour.
-	if q.blocked {
+	if q.blocked && !skipOwners {
 		q.waitUntil = now.Add(residentLedgerRequestTimeout)
 	}
 	p.pending = q

@@ -557,7 +557,7 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 	r := e.aiActor.resident
 	stats := &w.aiActors.workLedgerStats
 	before, gold, bag := stats.Model, e.char.Gold, e.inv.String()
-	dispatched := dispatchLedgerChoice(t, w, e, r.workLedger, model, choice, func(q *residentLedgerPlanRequest) {
+	dispatched := dispatchLedgerChoice(t, w, e, r.workLedger, model, "", choice, func(q *residentLedgerPlanRequest) {
 		if q != r.workLedger.planner.pending || q.hunt == nil || *q.hunt != *hunt || r.earnGoal == nil || *r.earnGoal != hunt.fare {
 			t.Fatal("reply lost the original active fare")
 		}

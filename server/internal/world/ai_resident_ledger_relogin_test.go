@@ -327,7 +327,7 @@ func checkLedgerCheckoutExit(t *testing.T, mode string) {
 		dispatch := func() *residentSupplyExperienceAttempt {
 			t.Helper()
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
-			if !dispatchSharedFlight(t, w, e, l, model, option) || r.sharedAssist == nil || r.sharedAssist.care != careSupply {
+			if !dispatchSharedFlight(t, w, e, l, model, key, option) || r.sharedAssist == nil || r.sharedAssist.care != careSupply {
 				t.Fatal("model did not dispatch the supply order")
 			}
 			select {
