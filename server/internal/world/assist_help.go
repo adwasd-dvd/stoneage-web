@@ -779,7 +779,8 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 // Both executors use the same per-actor and shared model budgets, prompt,
 // cooldown and counters. Apply replies only on the world loop.
 func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(string, bool)) bool {
-	if w.aiActors == nil || w.aiActors.brain == nil || w.aiContext == nil || w.aiContext.Err() != nil {
+	if w.aiActors == nil || w.aiActors.brain == nil || w.aiContext == nil || w.aiContext.Err() != nil ||
+		(w.aiActors.brain.residentOnly && !isResident(e)) {
 		if q.skips != nil {
 			q.skips.Provider++
 		}
@@ -838,7 +839,12 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		deadline, cancel := context.WithTimeout(w.aiContext, assistHelpDeadline)
 		defer cancel()
 		ctx, usage := WithDialogueTokenUsage(deadline)
-		reply := askActorModel(ctx, brain, q.plan.prompt(), q.plan.assistHelpFacts)
+		var reply actorDecision
+		if brain.residentOnly {
+			reply = askScopedResidentHelp(ctx, brain, q.plan)
+		} else {
+			reply = askActorModel(ctx, brain, q.plan.prompt(), q.plan.assistHelpFacts)
+		}
 		timedOut := deadline.Err() != nil
 		if w.aiContext.Err() != nil {
 			return

@@ -61,9 +61,10 @@ func AIActorTellPrompt(leader bool) string {
 }
 
 type AIActorBrain struct {
-	model     DialogueModel
-	decisions chan struct{}
-	chats     chan struct{}
+	residentOnly bool
+	model        DialogueModel
+	decisions    chan struct{}
+	chats        chan struct{}
 	// Model budget (#608); access is serialized by decisions across all lines.
 	planningCalls             [aiModelSharedCalls]time.Time
 	stallCalls, exchangeCalls [aiModelReservedCalls]time.Time
@@ -212,7 +213,7 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 
 func (w *World) planAIActorWithStall(e *entity, reason string, stall residentStall) bool {
 	p, brain := e.aiActor, w.aiActors.brain
-	if brain == nil || p.planning || w.now().Before(p.nextPlan) {
+	if brain == nil || p.planning || w.now().Before(p.nextPlan) || (brain.residentOnly && !isResident(e)) {
 		return false
 	}
 	activityReview := strings.HasPrefix(reason, "任务排查｜")
@@ -235,6 +236,10 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	var history *residentScriptReview
 	if r := p.resident; activityReview && ticket == nil && r != nil && r.scriptReview != nil && r.scriptReview.Event == reason {
+		if brain.residentOnly {
+			// Legacy script reviews contain free-form stored notes. Do not fetch them from the model.
+			return false
+		}
 		history = r.scriptReview
 		if history.life != e.char.ID || history.trans != e.char.Trans {
 			r.scriptReview = nil
@@ -437,6 +442,9 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 }
 
 func (w *World) askAIActor(ctx context.Context, brain *AIActorBrain, instructions string, input actorObservation) actorDecision {
+	if brain.residentOnly {
+		return askScopedResident(ctx, brain, input)
+	}
 	if input.Personality != nil {
 		instructions += "\npersonality 是虚构角色设定。可用 MBTI 轻微调整说话风格和同等可行选项之间的偏好。星座和血型只是背景，不能由此推断能力或改变游戏规则。"
 	}
@@ -484,7 +492,7 @@ func (w *World) modelAIActorTell(player, actor *entity, message string, color in
 func (w *World) startActorChat(player, actor *entity, input actorObservation, prompt string, deliver func(actorDecision)) bool {
 	p := actor.aiActor
 	brain := w.aiActors.brain
-	if brain == nil || p.chatting || w.now().Before(p.nextChat) {
+	if brain == nil || brain.residentOnly || p.chatting || w.now().Before(p.nextChat) {
 		return false
 	}
 	select {

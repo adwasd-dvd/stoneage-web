@@ -70,6 +70,24 @@ func chatGPTProvider() (*chatGPTDialogue, error) {
 	return p, nil
 }
 
+// Scope changes wiring, not the existing provider/AI-player switches.
+func wireAIModels(game *data.Game, provider world.DialogueModel, addr string, residentOnly, enableAIPlayers bool) ([]*world.AIDialogue, *world.AIActorBrain, error) {
+	if residentOnly {
+		if provider == nil || !enableAIPlayers {
+			return nil, nil, nil
+		}
+		return nil, world.NewResidentOnlyActorBrain(provider), nil
+	}
+	dialogues, err := readAIDialogue(game, provider)
+	if err != nil || len(dialogues) == 0 {
+		return dialogues, nil, err
+	}
+	if _, subscription := provider.(*chatGPTDialogue); subscription && !aiLoopbackListener(addr) {
+		return nil, nil, errors.New("ChatGPT 订阅模式需要仅监听本机回环地址")
+	}
+	return dialogues, dialogues[0].NewActorBrain(), nil
+}
+
 func readAIDialogue(game *data.Game, provider world.DialogueModel) ([]*world.AIDialogue, error) {
 	if provider == nil {
 		return nil, nil

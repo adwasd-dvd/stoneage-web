@@ -249,7 +249,9 @@ func (w *World) residentExchangeDay() string {
 // pool and kind pick the budget share and the usage counter (#608).
 func (w *World) askResidentModel(e *entity, pool aiModelPool, kind, instructions string, input any, deliver func(string, bool)) bool {
 	p, brain, now := e.aiActor, w.aiActors.brain, w.now()
-	if brain == nil || p.planning {
+	// Exchange/spend and life-review prompts include counterpart data or free-form history.
+	// Until they have a restricted projection, use their existing no-model fallback.
+	if brain == nil || brain.residentOnly || p.planning {
 		return false
 	}
 	select {
