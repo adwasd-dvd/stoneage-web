@@ -129,8 +129,8 @@ func residentRetryOpening(e *entity, ft *fight, foe *battle.Fighter, normal, ris
 }
 
 // Compare a legal new opening with the old normal opening against the actual
-// NPC data. Unlike a random-training probe, this accepts only the exact single
-// guard and does not mutate the resident, world RNG or live battle.
+// NPC data. Unlike a random-training probe, this uses only the exact selected NPC
+// formation and does not mutate the resident, world RNG or live battle.
 func (w *World) genouImprovedSkillRetry(e *entity, floor, failedSkill int) bool {
 	if failedSkill == 541 || w.aiActors == nil || !w.aiActors.adaptiveTraining || !w.residentBattlePetAvailable(e, e.pets.Battle) {
 		return false
@@ -164,7 +164,7 @@ func (w *World) genouImprovedSkillRetry(e *entity, floor, failedSkill int) bool 
 		b.Add(&p)
 		b.Add(&q)
 		foes := view.npcEnemies(guard.npc.Arg)
-		if len(foes) != 1 {
+		if len(foes) == 0 {
 			return false
 		}
 		for _, foe := range foes {
@@ -174,26 +174,8 @@ func (w *World) genouImprovedSkillRetry(e *entity, floor, failedSkill int) bool 
 		if target < 0 {
 			return false
 		}
-		foe := b.F[target]
-		ft := &fight{b: b, room: &battleRoom{b: b, npc: guard, members: []*entity{&probe}}, pet: slot,
-			cmd: &battle.Command{Kind: battle.Attack, Target: target}}
-		s := genouRetryPhysicalSkill(ft, &q, foe)
-		if s == nil {
-			return false
-		}
-		ownerHit, petHit := b.EstimateNormalHit(&p, foe), b.EstimateNormalHit(&q, foe)
-		exposed := q.EstimatePhysicalStance(s)
-		first := ownerHit + (b.EstimateNormalHit(&exposed, foe)/10)*7
-		normal := ownerHit + petHit
-		if normal <= 0 || first <= normal {
-			return false
-		}
-		turns := 1 + (max(0, foe.HP-first)+normal-1)/normal
-		oldTurns := (foe.HP + normal - 1) / normal
-		// Account for the defense penalty on turn one and normal pressure
-		// afterwards; no credit for speed/dodge or an unproven last hit.
-		if turns >= oldTurns || residentConcentratedPressure(ft, &p, -1)*turns >= p.HP ||
-			residentConcentratedPressure(ft, &exposed, -1)+residentConcentratedPressure(ft, &q, -1)*(turns-1) >= q.HP {
+		ft := &fight{b: b}
+		if genouFinishingSkill(ft, &q, target) == nil {
 			return false
 		}
 	}

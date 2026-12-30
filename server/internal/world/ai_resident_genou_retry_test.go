@@ -2,10 +2,13 @@ package world
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
 
 func TestResidentGenouRetry2703(t *testing.T) {
@@ -77,6 +80,41 @@ func TestResidentGenouRetry2703(t *testing.T) {
 				t.Fatal("expired evidence changed assets or still blocked the new decision")
 			}
 		})
+	})
+
+	t.Run("learned_tactic_requires_a_real_safe_extra_knockout", func(t *testing.T) {
+		skill := &data.Skill{ID: 541, Field: 1, Func: "PETSKILL_WildViolentAttack", Option: "攻%+100 防%-35 回避30", Target: data.MagicTargetOtherWithoutMyself}
+		b := battle.New(rand.New(rand.NewPCG(3, 9)))
+		owner := &battle.Fighter{Player: true, Slot: 0, Quick: 150, Atk: 85, Def: 80, HP: 600, MaxHP: 600, Weapon: -1}
+		pet := &battle.Fighter{Pet: true, Slot: 5, Quick: 155, Atk: 140, Def: 90, HP: 500, MaxHP: 500, Weapon: -1, Loyalty: 100}
+		foe := &battle.Fighter{Slot: 15, Quick: 10, Atk: 20, Def: 75, Weapon: -1}
+		for _, f := range []*battle.Fighter{owner, pet, foe, {Slot: 16, Atk: 22, HP: 200, MaxHP: 200}} {
+			b.Add(f)
+		}
+		ft := &fight{b: b}
+		stance := pet.EstimatePhysicalStance(skill)
+		normal := b.EstimateNormalHit(owner, foe) + b.EstimateNormalHit(pet, foe)
+		withSkill := b.EstimateNormalHit(owner, foe) + b.EstimateNormalHit(&stance, foe)/10*7
+		foe.HP, foe.MaxHP = normal+1, normal+1
+		if withSkill < foe.HP {
+			t.Fatal("fixture had no genuine damage margin")
+		}
+		if genouFinishingSkill(ft, pet, foe.Slot) != nil {
+			t.Fatal("unlearned tactic used")
+		}
+		pet.Skills[0] = skill
+		if genouFinishingSkill(ft, pet, foe.Slot) != skill {
+			t.Fatal("the faster safe knockout was ignored")
+		}
+		foe.HP = normal
+		if genouFinishingSkill(ft, pet, foe.Slot) != nil {
+			t.Fatal("overkill counted as improvement")
+		}
+		foe.HP = normal + 1
+		pet.Loyalty = 69
+		if genouFinishingSkill(ft, pet, foe.Slot) != nil {
+			t.Fatal("unreliable tactic accepted")
+		}
 	})
 
 	t.Run("protected_resume_keeps_attempt_step_and_deadline_untouched", func(t *testing.T) {

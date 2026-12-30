@@ -141,7 +141,30 @@ func (w *World) genouBattleSkill(e *entity, ft *fight, pet *battle.Fighter, targ
 	if loss.Skill == 541 || !loss.recent(e.char.ID, w.now()) {
 		return nil
 	}
-	return genouRetryPhysicalSkill(ft, pet, ft.b.F[target])
+	return genouFinishingSkill(ft, pet, target)
+}
+
+// Compare the same safe first knockout in both the native command and the
+// counterfactual. Count every enemy slot in the pressure, not just the target.
+func genouFinishingSkill(ft *fight, pet *battle.Fighter, target int) *data.Skill {
+	foe := ft.b.F[target]
+	if !foe.Alive() || ft.slot < 0 || ft.slot >= len(ft.b.F) || !ft.b.F[ft.slot].Alive() {
+		return nil
+	}
+	player := ft.b.F[ft.slot]
+	s := genouRetryPhysicalSkill(ft, pet, foe)
+	if s == nil || 9*min(player.NormalInitiative(), pet.NormalInitiative()) <= 10*foe.NormalInitiative() {
+		return nil
+	}
+	ownerHit := ft.b.EstimateNormalHit(player, foe)
+	stance := pet.EstimatePhysicalStance(s)
+	if foe.HP <= ownerHit+ft.b.EstimateNormalHit(pet, foe) ||
+		foe.HP > ownerHit+(ft.b.EstimateNormalHit(&stance, foe)/10)*7 ||
+		residentConcentratedPressure(ft, player, -1)*2 >= player.HP ||
+		residentConcentratedPressure(ft, &stance, -1)+residentConcentratedPressure(ft, pet, target) >= pet.HP {
+		return nil
+	}
+	return s
 }
 
 // The original checkpoint remains a separate fact: losing a fight does not
