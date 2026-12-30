@@ -165,6 +165,7 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 		return false
 	}
 	c := w.fishingResidentCircuit()
+	fare := w.liveResidentPracticeFare(e, task)
 	var goal aiWaypoint
 	switch e.floor {
 	case fishingElderHouse, fishingVillage:
@@ -191,6 +192,7 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 				w.pausePlayerAssistTaskFor(e, assistReasonBudget, fmt.Sprintf("战败回诊需 %d 石币，可用 %d，请手动治疗或补足诊费额度", cost, budget))
 				return true
 			}
+			careWasNeeded := fare != nil && fare.care == fareCareNurse && w.belowEncounterHP(e, 95)
 			paid := w.playerClinicTreatment(e, nurse, budget)
 			t.session.fees += paid
 			if paid > 0 {
@@ -208,6 +210,16 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 			}
 			t.clinic = false
 			t.visits++
+			if fare != nil && fare.care == fareCareNurse {
+				offer := w.trainingReturnOffer(e)
+				if careWasNeeded && fare.careGold-paid == e.char.Gold && !w.belowEncounterHP(e, 95) &&
+					offer.shop != nil && offer.good.price == fare.quote && fare.quote <= w.residentDiscretionaryGold(e) {
+					fare.care, fare.careGold = fareCareExit, e.char.Gold
+					w.liveResidentPracticeFare(e, task)
+				} else {
+					fare.clearTrip()
+				}
+			}
 			if t.retreats > 0 && !isResident(e) {
 				task.sendStatus(e, "running", "回诊完成，正在重新选区 · "+w.trainingReport(e, t), true)
 			}
@@ -222,7 +234,13 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 		return true
 	}
 	task.sendStatus(e, "running", "回渔村医院补给", false)
-	w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, Action: "care"}, goal)
+	from, epoch := e.floor, e.moveEpoch
+	w.walkPlayerAssistRoute(e, task, activities.Route{Floor: from, At: activities.Point{goal.x, goal.y}, Action: "care"}, goal)
+	if fare != nil && fare.care == fareCareEntry && from == fishingVillage &&
+		w.practiceFareCrossing(e, from, goal, epoch) && t.practiceFare == fare {
+		fare.care, fare.returnEpoch = fareCareNurse, e.moveEpoch
+		w.liveResidentPracticeFare(e, task)
+	}
 	return true
 }
 
@@ -296,6 +314,15 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 		}
 		return walk(goal, "walk")
 	}
+	if fare := w.liveResidentPracticeFare(e, task); fare != nil && fare.care == fareCareExit {
+		goal, epoch := c.leaveClinic[0], e.moveEpoch
+		walk(goal, "walk")
+		if w.practiceFareCrossing(e, fishingClinic, goal, epoch) && t.practiceFare == fare {
+			fare.care, fare.returned, fare.returnEpoch = fareCareNone, true, e.moveEpoch
+			w.liveResidentPracticeFare(e, task)
+		}
+		return true
+	}
 	if e.floor == c.gearShopFloor {
 		if !t.clinic && t.gearLevel != e.char.Level {
 			offer := w.residentSupplyAt(e, c.gearShopFloor, false)
@@ -363,7 +390,7 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 				canBuy := offer.shop != nil && offer.good.price <= cash && (!selfPractice || w.freeBagSlots(e) > 0)
 				if selfPractice {
 					fare := w.liveResidentPracticeFare(e, task)
-					funded := fare != nil && fare.returned && fare.quote == offer.good.price
+					funded := fare != nil && fare.returned && fare.quote == offer.good.price && !w.belowEncounterHP(e, 95)
 					canBuy = canBuy && task.start.ConfirmGold && offer.good.price > 0 && (offer.good.price <= task.start.GoldLimit || funded)
 					if !canBuy {
 						w.pausePlayerAssistTask(e, "缺少合法返村羽毛，须有报价、空位和足够预算")

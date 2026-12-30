@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 // Real bound resident practice and a native counter, on the loaded fishing
@@ -45,7 +46,9 @@ func TestResidentPracticeReturnRecordAndHandback615(t *testing.T) {
 // post-triage recovery are fixtures, not battle payout or travel telemetry.
 func TestResidentPracticeEarnsNativeReturnFare615(t *testing.T) {
 	for _, scenario := range []string{"funded_once", "narrowed_during_funding", "revoked_during_funding",
-		"cash_only_after_return", "low_hp_return_without_funding", "village_cash_without_gate"} {
+		"cash_only_after_return", "low_hp_return_without_funding", "village_cash_without_gate",
+		"new_gate_trip_after_clinic", "funded_gate_then_native_clinic", "clinic_fee_leaves_fare_short",
+		"equal_explicit_cap_after_clinic", "replacement_cannot_use_clinic_fare"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := trainingCampaignTestWorld(t)
 			completed := false
@@ -89,6 +92,23 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	case "funded_once", "narrowed_during_funding", "revoked_during_funding",
 		"cash_only_after_return", "low_hp_return_without_funding", "village_cash_without_gate":
 		funding = true
+	}
+	clinicFunding := false
+	switch scenario {
+	case "new_gate_trip_after_clinic", "funded_gate_then_native_clinic", "clinic_fee_leaves_fare_short",
+		"equal_explicit_cap_after_clinic", "replacement_cannot_use_clinic_fare":
+		clinicFunding, funding = true, true
+		nurse := w.careNurse(w.fishingResidentCircuit())
+		if nurse == nil {
+			t.Error("fixture: native fishing nurse absent")
+			return false
+		}
+		chargeFrom, _, _ := healerRates(nurse)
+		e.char.Level, e.char.Exp = max(e.char.Level, chargeFrom), 0
+		if e.char.Level >= MaxLevel {
+			t.Error("fixture: no chargeable non-max-level clinic control")
+			return false
+		}
 	}
 	registered := scenario == "native_registered_fishing_record" || scenario == "foreign_record_single_spare" || scenario == "foreign_record_late_warp_block"
 	foreign := funding || scenario == "foreign_record_single_spare" || scenario == "foreign_birth_single_spare" ||
@@ -147,7 +167,12 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 			return false
 		}
 	}
-	if pets[1] != pet || !w.runResidentScoredAction(e, residentBid{Goal: "pet", Script: trainingCampaignID, practiceGoals: pets}) {
+	if scenario == "equal_explicit_cap_after_clinic" {
+		if pets[1] != pet || explicitPracticeCap615(w, e, cmd, w.residentDiscretionaryGold(e)) == nil {
+			t.Error("fixture: equal explicit practice cap did not bind")
+			return false
+		}
+	} else if pets[1] != pet || !w.runResidentScoredAction(e, residentBid{Goal: "pet", Script: trainingCampaignID, practiceGoals: pets}) {
 		t.Error("fixture: native practice bid did not bind")
 		return false
 	}
@@ -163,6 +188,9 @@ func practiceLocalReturnFare615(t *testing.T, w *World, scenario string) bool {
 	same := func(state string) bool {
 		return e.assistTask == task && e.aiActor.resident.sharedAssist == run && task.state == state && task.training == train &&
 			train.destination.goals == goals && goals.pets[1] == pet && train.wins == 0 && train.session.fees == 0
+	}
+	if clinicFunding {
+		return observePracticeFareAfterClinic615(t, w, e, run, cmd, scenario)
 	}
 	if funding {
 		return observePracticeFareFunding615(t, w, e, task, scenario, same)
@@ -479,6 +507,200 @@ func observePracticeFareFunding615(t *testing.T, w *World, e *entity, task *play
 	beat()
 	if !same("running") || e.char.Gold != before-price || e.inv.String() != bag || e.inv[slot] != ticket || task.start.GoldLimit != cap {
 		t.Error("next beat must keep the same ticket without a second purchase or a budget change")
+		return false
+	}
+	return true
+}
+
+// Use the same internal practice destination and the same numeric cap,
+// without the scored planner's automatic-allowance binding.
+func explicitPracticeCap615(w *World, e *entity, cmd proto.AssistTaskControl, cap int) *residentSharedAssist {
+	cmd.ConfirmGold, cmd.GoldLimit = true, cap
+	run, _ := w.holdResidentAssistAt(e, cmd, "明确限制的自选练习对照", nil, nil, assistResidentPractice)
+	if run != nil {
+		run.task.training.pairPractice = true
+	}
+	return run
+}
+
+func observePracticeFareAfterClinic615(t *testing.T, w *World, e *entity, run *residentSharedAssist, cmd proto.AssistTaskControl, scenario string) bool {
+	t.Helper()
+	task, tr := run.task, run.task.training
+	goals := tr.destination.goals
+	c := w.fishingResidentCircuit()
+	offer, nurse := w.trainingReturnOffer(e), w.careNurse(c)
+	if offer.shop == nil || nurse == nil {
+		t.Error("fixture: native fare and nurse required")
+		return false
+	}
+	price, fee, cap := offer.good.price, healerCost(e, nurse, true, false), task.start.GoldLimit
+	entryGold, bag, home := e.char.Gold, e.inv.String(), w.elderPos(e)
+	birth, elder, flags := e.char.Hometown, e.char.Elder, e.char.SavePoints
+	if fee <= 0 || cap != price-1 || cap != w.residentDiscretionaryGold(e) || !task.start.ConfirmGold ||
+		(tr.practiceFare == nil) != (scenario == "equal_explicit_cap_after_clinic") {
+		t.Error("fixture: exact one-coin shortfall, paid care and the intended allowance source required")
+		return false
+	}
+	clock, now := w.now, w.now()
+	w.now = func() time.Time { return now }
+	defer func() { w.now = clock }()
+	same := func() bool {
+		return !run.closed && e.aiActor.resident.sharedAssist == run && e.assistTask == task && task.state == "running" && task.training == tr &&
+			tr.destination.goals == goals && goals.check(w, e) == "" && task.start.ConfirmGold && task.start.GoldLimit == cap &&
+			w.elderPos(e) == home && e.char.Hometown == birth && e.char.Elder == elder && e.char.SavePoints == flags
+	}
+	beat := func() {
+		now = now.Add(time.Second)
+		w.stepPlayerAssistTraining(e, task)
+	}
+	noFare := func() bool { return !w.hasItem(e, 13062) && e.inv.String() == bag }
+	walkDoor := func(goal aiWaypoint, gold int) bool {
+		from, epoch := e.floor, e.moveEpoch
+		warp, ok := w.game.WarpAt(from, goal.x, goal.y)
+		for i := 0; i < 200 && same() && e.floor == from && e.moveEpoch == epoch && e.char.Gold == gold && noFare(); i++ {
+			beat()
+		}
+		if !ok || warp.Free != "" || warp.ToFloor != goal.exitFloor || e.floor != warp.ToFloor || e.x != warp.ToX || e.y != warp.ToY ||
+			e.moveEpoch != epoch+1 || e.char.Gold != gold || !noFare() || !same() {
+			t.Errorf("expected native door %d→%d with no debit/warp substitution: floor=%d, %s", from, goal.exitFloor, e.floor, task.detail)
+			return false
+		}
+		return true
+	}
+	field := func(gold int) *data.EncountArea {
+		if !walkDoor(c.leaveVillage[0], gold) {
+			return nil
+		}
+		beat() // safe, still short, on the original task's stationary beat
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		if !same() || !tr.gate || tr.clinic || !noFare() || e.char.Gold != gold || e.floor != fishingOutskirts ||
+			area == nil || area.ProbMax <= 0 || tr.area != area.Index || !tr.next.After(now) {
+			t.Error("missing native short-of-fare beat at the actual gate encounter")
+			return nil
+		}
+		return area
+	}
+	// Controlled victory, with the isolated reward set to the exact needed
+	// difference. The real settlement owns both cash and earned; this is
+	// not a natural fight, income rate, or evidence for the 120 s window.
+	earn := func(area *data.EncountArea, credit int, low bool) bool {
+		gold, earned, wins := e.char.Gold, tr.session.earned, tr.wins
+		reward := w.Rules.BattleGold
+		w.Rules.BattleGold = credit
+		defer func() { w.Rules.BattleGold = reward }()
+		w.startBattle(e, area)
+		ft := e.fight
+		if ft == nil || ft.room.practiceArea != area || e.trainingBattle(ft) != task {
+			t.Error("controlled wild battle did not bind to the same gate/instance")
+			return false
+		}
+		if low {
+			ft.b.F[ft.slot].HP = 1
+		}
+		for _, foe := range ft.b.F {
+			if foe != nil && !foe.Player && !foe.Pet {
+				foe.HP, foe.Exp = 0, 0
+			}
+		}
+		w.endBattle(ft.room, 0)
+		if !same() || e.fight != nil || tr.wins != wins+1 || tr.session.earned-earned != credit || e.char.Gold-gold != credit ||
+			!noFare() || w.belowEncounterHP(e, 95) != low {
+			t.Errorf("native award/HP split differs: credit=%d/%d wallet=%d won=%d HP=%d", tr.session.earned-earned, credit, e.char.Gold-gold, tr.wins-wins, e.char.HP)
+			return false
+		}
+		return true
+	}
+	area := field(entryGold)
+	if area == nil {
+		return false
+	}
+	secondTrip := scenario == "new_gate_trip_after_clinic"
+	netShort := scenario == "clinic_fee_leaves_fare_short"
+	if secondTrip {
+		e.char.HP = 1 // force a short, low-HP return; no funding yet
+	} else {
+		credit := fee + 1
+		if netShort {
+			credit = fee
+		}
+		if !earn(area, credit, true) || w.residentDiscretionaryGold(e) < price {
+			t.Error("fixture: first return must cross the gross fare threshold while hurt")
+			return false
+		}
+	}
+	beforeCare := e.char.Gold
+	if !walkDoor(c.returnVillage[0], beforeCare) || !tr.clinic || !walkDoor(c.enterClinic[0], beforeCare) {
+		return false
+	}
+	for i := 0; i < 120 && same() && e.floor == fishingClinic && tr.visits == 0 && e.char.Gold == beforeCare && noFare(); i++ {
+		beat()
+	}
+	net := beforeCare - fee
+	if !same() || e.floor != fishingClinic || !noFare() || e.char.Gold != net || tr.clinic || w.belowEncounterHP(e, 95) ||
+		tr.visits != 1 || tr.session.fees != fee || tr.session.paidVisits != 1 || tr.session.freeVisits != 0 {
+		t.Errorf("expected the one actual paid visit before any fare decision: paid=%d visits=%d HP=%d gold=%d", tr.session.fees, tr.visits, e.char.HP, e.char.Gold)
+		return false
+	}
+	if !walkDoor(c.leaveClinic[0], net) {
+		return false
+	}
+	if secondTrip {
+		if w.residentDiscretionaryGold(e) >= price || tr.session.earned != 0 {
+			t.Error("healing without enough gold must still require a fresh outing")
+			return false
+		}
+		area = field(net)
+		if area == nil || !earn(area, price-w.residentDiscretionaryGold(e), false) {
+			return false
+		}
+		net = e.char.Gold
+		if !walkDoor(c.returnVillage[0], net) || tr.clinic {
+			return false
+		}
+	}
+	if scenario == "replacement_cannot_use_clinic_fare" {
+		w.finishPlayerAssistTask(e, "stopped", "换任务对照")
+		w.closeResidentSharedAssist(e.aiActor, run, "换任务对照")
+		next := explicitPracticeCap615(w, e, cmd, cap)
+		if next == nil || next == run || next.task == task || next.task.training.practiceFare != nil || !run.closed ||
+			next.task.start.GoldLimit != cap || !noFare() || e.char.Gold != net {
+			t.Error("replacement must bind separately without the old trip or spend")
+			return false
+		}
+		task = next.task
+	}
+	if netShort || scenario == "equal_explicit_cap_after_clinic" || scenario == "replacement_cannot_use_clinic_fare" {
+		want := price
+		if netShort {
+			want--
+		}
+		// Check the live counter gate before a short wallet can choose a
+		// fresh outing; the independent positive arm covers that outing.
+		if w.residentDiscretionaryGold(e) != want || !w.stepTrainingKit(e, task) || task.state != "paused" ||
+			!strings.Contains(task.detail, "足够预算") || !noFare() || e.char.Gold != net || e.floor != fishingVillage ||
+			w.elderPos(e) != home || task.start.GoldLimit != cap {
+			t.Errorf("insufficient net/explicit cap/new task must refuse without one fare debit: %s", task.detail)
+			return false
+		}
+		return true
+	}
+	if w.residentDiscretionaryGold(e) != price {
+		t.Error("positive control must pay at exactly the spendable fare boundary")
+		return false
+	}
+	for i := 0; i < 160 && same() && e.floor == fishingVillage && e.char.Gold == net && noFare(); i++ {
+		beat()
+	}
+	slot := w.marefiaSoloFeather(e, 13062, "0 2000 65 58")
+	if !same() || e.floor != fishingVillage || slot < data.EquipSlots || w.countItem(e, 13062) != 1 ||
+		e.char.Gold != net-price || tr.session.fees != fee || w.residentDiscretionaryGold(e) != 0 || !residentCounter(offer.shop).reached(e.x, e.y) {
+		t.Errorf("expected one actual sale exactly at the protected-cash boundary: %s", task.detail)
+		return false
+	}
+	ticket, paidBag := e.inv[slot], e.inv.String()
+	beat()
+	if !same() || e.inv[slot] != ticket || e.inv.String() != paidBag || e.char.Gold != net-price || tr.session.fees != fee {
+		t.Error("next beat must not debit the same funding decision again")
 		return false
 	}
 	return true
