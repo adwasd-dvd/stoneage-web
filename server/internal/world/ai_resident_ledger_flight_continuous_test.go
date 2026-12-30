@@ -215,8 +215,10 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 	start, life, trans := *now, e.char.ID, e.char.Trans
 	checkpoint, gap := originalBlock.checkpoint, ledgerGapOf(originalBlock)
 	var firstOwned *residentLedgerPlanRequest
-	var firstOwnedAt int
-	var firstOwnedBound, directPaid bool
+	var firstOwnedAt, appliedAt, repeatedOffers int
+	var firstOwnedBound, directPaid, checkoutMatches bool
+	var boundTask *playerAssistTask
+	var boundOrder *residentLedgerSupplyQuote
 	first, firstEligible, second, paidAt, advancedAt := 0, 0, 0, 0, 0
 	checkouts, debit, priorAnswers, reasks := 0, 0, 0, 0
 	covered, firstRetiredOnEvent, modelPaidThenAdvanced := false, false, false
@@ -240,6 +242,11 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 			checkouts++
 			debit += amount
 			chargeThisTick += amount
+			if naturalFirst && boundOrder != nil {
+				// The purchase callback runs before the supply cursor advances.
+				task, order := ledger714ActiveSupplyOrder(e)
+				checkoutMatches = task == boundTask && order == boundOrder && amount == boundOrder.fact.Gold
+			}
 		default:
 			if strings.HasPrefix(stage, "clear:") || strings.HasPrefix(stage, "not_armed:") || strings.HasPrefix(stage, "retire:") {
 				cleared = append(cleared, strconv.Itoa(n)+":"+stage)
@@ -255,7 +262,7 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		authorSample.init(e, f, program)
 	}
 	for i := 1; i <= 240; i++ {
-		stages, chargeThisTick = stages[:0], 0
+		stages, chargeThisTick, checkoutMatches = stages[:0], 0, false
 		next := now.Add(time.Second)
 		// Label actual outer scheduler exclusions. Inner gates arrive via
 		// the diagnostic hook; a branch not instrumented stays unknown.
@@ -276,6 +283,11 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		eventsBefore, dueBefore, untilBefore, pacedBefore := p.events, p.next, p.until, actor.pacedStep
 		pre := ledger714FlightFrame(e, l, key, checkpoint, gap, next)
 		pendingBefore := p.pending
+		var taskBefore *playerAssistTask
+		var orderBefore *residentLedgerSupplyQuote
+		if naturalFirst {
+			taskBefore, orderBefore = ledger714ActiveSupplyOrder(e)
+		}
 		spendableBefore, reservedBefore := 0, 0
 		if authorSample != nil {
 			spendableBefore, reservedBefore = w.residentDiscretionaryGold(e), w.residentProtectedGold(e)
@@ -311,17 +323,23 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 			t.Logf("714 flight edge t=%d %s before=[%+v] after=[%+v] deferred_original=%t %s", i, strings.Join(stages, "/"), pre,
 				ledger714FlightFrame(e, l, key, checkpoint, gap, *now), deferredOriginal, ledger714Question(q, offered, option, f))
 		}
-		wasOwned := pre.Owned && eventsBefore&ledgerPlanBlocked != 0 || pre.Parked || pre.Restored
-		if naturalFirst && asked && firstOwnedAt == 0 && wasOwned && q != nil && q.blocked &&
-			(q.flightDeferred == nil || q.flightDeferred.gaps[key] != gap) {
-			// Away mixed/life-only calls whose original owner was set aside
-			// are not original-step requests. They still use the real cadence.
-			firstOwnedAt, firstOwned = i, q
-			check, offer := q.flightCheck, q.supply[option]
-			firstOwnedBound = q.replied && q.reply == option && q.floor == fishingVillage && q.flightRecheck == nil &&
-				check != nil && check.life == life && check.entry == f.entryID && check.key == key && check.gap == gap &&
-				check.checkpoint == checkpoint && check.pc == 2 && offer.run == f.run && offer.pc == 2 &&
-				offer.fact.Count == 1 && offer.fact.Gold == f.price && slices.Contains(offered.Options, option)
+		wasOwned := pre.Owned && eventsBefore&ledgerPlanBlocked != 0 || pre.Parked || pre.Restored || pre.RetryOwned
+		if naturalFirst && asked && q != nil && q.blocked {
+			// A parked original gap can coexist with a real question for other
+			// work. Count only a request actually carrying its quote.
+			if offer, quoted := q.supply[option]; quoted {
+				switch {
+				case firstOwned != nil && offer.run == f.run && offer.pc == 2:
+					repeatedOffers++
+				case firstOwned == nil && wasOwned && (q.flightDeferred == nil || q.flightDeferred.gaps[key] != gap):
+					firstOwnedAt, firstOwned = i, q
+					check := q.flightCheck
+					firstOwnedBound = q.replied && q.reply == option && q.floor == fishingVillage && q.flightRecheck == nil &&
+						check != nil && check.life == life && check.entry == f.entryID && check.key == key && check.gap == gap &&
+						check.checkpoint == checkpoint && check.pc == 2 && offer.run == f.run && offer.pc == 2 &&
+						offer.fact.Count == 1 && offer.fact.Gold == f.price && slices.Contains(offered.Options, option)
+				}
+			}
 		}
 		if asked && firstSent == 0 {
 			firstSent = i
@@ -362,6 +380,17 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		afterItems := w.contractItemCount(e, f.missing)
 		same := actor.entity == e && e.char.ID == life && e.char.Trans == trans && actor.resident == r && r.workLedger == l
 		entry := l.find(residentTierShort, key)
+		// The native planner clears pending when it applies the answer. Bind
+		// the new order then, not on a later checkout step.
+		if naturalFirst && firstOwnedBound && pendingBefore == firstOwned && q == nil && !asked &&
+			slices.Contains(stages, "pending") && same && entry != nil && entry.ID == f.entryID && pre.SamePC2 && f.run.pc == 2 {
+			task, order := ledger714ActiveSupplyOrder(e)
+			offer := firstOwned.supply[option]
+			if task != nil && task != taskBefore && order != nil && order.directFlight() && order.run == f.run && order.pc == 2 &&
+				order.fact.Gold == f.price && order.sameSource(offer) && order.sameGuide(offer) {
+				boundTask, boundOrder, appliedAt = task, order, i
+			}
+		}
 		if authorSample != nil {
 			sameEntry := same && entry != nil && entry.ID == f.entryID
 			authorSample.observe(w, e, i, next, before, spendableBefore, reservedBefore, pc, items, afterItems, ticketBefore, sameEntry)
@@ -369,7 +398,9 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		if same && entry != nil && entry.ID == f.entryID && f.run.flight != nil && f.run.pc == 2 &&
 			slices.Contains(stages, "checkout") && items == 0 && afterItems == 1 && before-e.char.Gold == f.price {
 			acquired, paidAt = f.run.flight.ticket, i
-			directPaid = firstOwnedBound && pendingBefore == firstOwned
+			if naturalFirst {
+				directPaid = checkoutMatches && taskBefore == boundTask && orderBefore == boundOrder && appliedAt < i
+			}
 		}
 		if slices.Contains(stages, "advance") && acquired != nil && ticketBefore == acquired && paidAt < i && same && entry != nil && entry.ID == f.entryID &&
 			r.script == f.run && pc == 2 && f.run.pc == 3 && e.floor == 5000 && items == 1 && afterItems == 0 {
@@ -397,9 +428,10 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		t.Fatal("sample skipped a second, paid repeatedly, or credited an unbought ticket")
 	}
 	if naturalFirst {
-		t.Logf("714 natural first: first_owned=%d bound=%t direct_checkout=%t paid=%d advance=%d reasks=%d", firstOwnedAt, firstOwnedBound, directPaid, paidAt, advancedAt, reasks)
-		if firstOwnedAt == 0 || !directPaid || paidAt <= firstOwnedAt || advancedAt <= paidAt || !modelPaidThenAdvanced ||
-			reasks != 0 || firstRetiredOnEvent || checkouts != 1 || debit != f.price || stats.FlightsPaid != 1 || stats.FlightsAdvanced != 1 {
+		t.Logf("714 natural first: first_owned=%d bound=%t applied=%d direct_checkout=%t paid=%d advance=%d repeated_offers=%d reasks=%d",
+			firstOwnedAt, firstOwnedBound, appliedAt, directPaid, paidAt, advancedAt, repeatedOffers, reasks)
+		if firstOwnedAt == 0 || appliedAt <= firstOwnedAt || !directPaid || paidAt <= appliedAt || advancedAt <= paidAt || !modelPaidThenAdvanced ||
+			repeatedOffers != 0 || reasks != 0 || firstRetiredOnEvent || checkouts != 1 || debit != f.price || stats.FlightsPaid != 1 || stats.FlightsAdvanced != 1 {
 			t.Error("natural_first: no first owned answer with one bound debit and same-ticket PC2→3 without reasking within 240s")
 			return false
 		}
@@ -415,12 +447,25 @@ func ledgerFlightContinuous714(t *testing.T, w *World, e *entity, now *time.Time
 		stats.FlightsPaid == 1 && stats.FlightsAdvanced == 1
 }
 
+// Only the resident's held task and current line can identify the checkout.
+func ledger714ActiveSupplyOrder(e *entity) (*playerAssistTask, *residentLedgerSupplyQuote) {
+	task, hold := e.assistTask, e.aiActor.resident.sharedAssist
+	if task == nil || hold == nil || hold.task != task || task.care == nil || task.care.supply == nil {
+		return task, nil
+	}
+	supply := task.care.supply
+	if supply.next >= len(supply.lines) {
+		return task, nil
+	}
+	return task, supply.lines[supply.next].ledgerOrder
+}
+
 type ledger714FlightFrameState struct {
 	Floor, X, Y, Exit, Steps, Owners                    int
 	Events                                              residentLedgerPlanEvents
 	Activity                                            residentActivity
 	Intent                                              string
-	Owned, Parked, Restored, SamePC2                    bool
+	Owned, Parked, Restored, RetryOwned, SamePC2        bool
 	NativeRoute, Training, Returning                    bool
 	Age, NextIn, Window, RunLeft, BlockLeft, ResumeLeft time.Duration
 }
@@ -436,6 +481,10 @@ func ledger714FlightFrame(e *entity, l *residentWorkLedger, key string, checkpoi
 		Restored:    p.firstFlightRestored != nil && p.firstFlightRestored.gaps[key] == gap,
 		NativeRoute: r.nativeRouteID != "", Training: r.trainingRoute != nil, Returning: r.returning,
 		RunLeft: checkpoint.run.expires.Sub(at),
+	}
+	if retry := p.gapRetry; retry != nil {
+		owner, exists := retry.gaps[key]
+		s.RetryOwned = exists && owner == gap && at.Before(retry.until) && !at.After(retry.deadline)
 	}
 	if b != nil {
 		s.Age = at.Sub(b.Since)
