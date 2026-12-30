@@ -245,7 +245,7 @@ func TestResidentGenouPeerHoldKeepsOriginalStep713(t *testing.T) {
 // in front of the guardian that beat it.
 type genouPaused713 struct {
 	*genouPeerHold713
-	e                 *entity
+	e, reader         *entity // reader is a third resident with its own losses
 	r                 *aiResident
 	loss              genouGuardLoss
 	native, threadEnd time.Time
@@ -320,7 +320,7 @@ func pauseGenouPeerHold713(t *testing.T, w *World, floor int, arm string) *genou
 		*cp.Resident.GenouStep != stamp || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].Script != c.program.ID {
 		t.Fatal("the pause did not keep the original native step")
 	}
-	return &genouPaused713{genouPeerHold713: c, e: e, r: r, loss: loss, native: native, threadEnd: threadEnd, cash: cash, stamp: stamp, cp: cp}
+	return &genouPaused713{genouPeerHold713: c, e: e, reader: earlier, r: r, loss: loss, native: native, threadEnd: threadEnd, cash: cash, stamp: stamp, cp: cp}
 }
 
 func checkGenouPeerHold713(t *testing.T, w *World, floor int, arm string) {
@@ -662,6 +662,8 @@ func checkGenouRealProtection713(t *testing.T, w *World, arm string) {
 		}
 		w.aiActors.activeScriptTrials = 6
 		p.levels(p.e, 120) // no reason to prolong it again
+		// Made up by the test: no production event found so far removes a
+		// live hold. It says nothing about a late first look (#713).
 		delete(r.nativeRouteFees, genouDeathHoldKey)
 		p.at(cp, 3600+7200)
 		p.still("two hours after the withdrawal", cp, true, dropped)
@@ -715,5 +717,200 @@ func checkGenouRealProtection713(t *testing.T, w *World, arm string) {
 
 	default:
 		t.Fatalf("unknown arm %q", arm)
+	}
+}
+
+// TestResidentGenouPeerHoldFirstSeenLate713 first looks at the checkpoint long
+// after its hold ran out at +4200s. The clock jumps there: nothing steps in
+// between, so nothing settles the span early. The wait up to +4200s was real
+// whether the entry is still in the table, was swept with other expired ones,
+// or its advice was refuted while the hold was live.
+//
+// No arm removes a live hold. That a hold really withdrawn at +3600s would be
+// kept too long when first seen this late is a known, separate counterexample.
+func TestResidentGenouPeerHoldFirstSeenLate713(t *testing.T) {
+	for _, arm := range []struct {
+		name, how string
+		sec       int
+		kept      bool
+	}{
+		{"natural_11400", "natural", 11400, true},
+		{"natural_11401", "natural", 11401, false},
+		{"cleaned_11400", "cleaned", 11400, true},
+		{"cleaned_11401", "cleaned", 11401, false},
+		{"refuted_10801", "refuted", 10801, true},
+		{"refuted_11400", "refuted", 11400, true},
+		{"refuted_11401", "refuted", 11401, false},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			completed := false
+			w.Do(func() {
+				checkGenouFirstSeenLate713(t, w, arm.how, arm.sec, arm.kept)
+				completed = true
+			})
+			if !completed || w.Panics() != 0 {
+				t.Fatalf("case ran to its end: %v, world panics: %d", completed, w.Panics())
+			}
+		})
+	}
+}
+
+func checkGenouFirstSeenLate713(t *testing.T, w *World, how string, sec int, kept bool) {
+	p := pauseGenouPeerHold713(t, w, 11208, "unmet_advice")
+	cp, r, e := p.cp, p.r, p.e
+	savedAt, frame, bag, before := cp.SavedAt, cp.Resident.Frames[0], e.inv.String(), w.aiActors.scriptResume
+	end := savedAt.Add(4200 * time.Second)
+	p.step()
+	if how == "refuted" {
+		// Early enough for the reader's own hold to be over by +3600s.
+		p.at(cp, 1800)
+		p.readerAdopts()
+	}
+	p.at(cp, 3600)
+	p.still("protected", cp, true, before.Dropped)
+	if !p.now.Equal(savedAt.Add(3600*time.Second)) || !p.hold(e).Equal(end) || cp.guarded.past != 0 || !cp.guarded.until.Equal(end) {
+		t.Fatalf("fixture: at +3600s one unbroken hold must end at +4200s: now +%v, hold +%v, %+v", p.now.Sub(savedAt), p.hold(e).Sub(savedAt), cp.guarded)
+	}
+
+	switch how {
+	case "natural", "cleaned":
+		p.levels(e, 120) // no reason to prolong it again
+	case "refuted":
+		p.readerRefutes()
+	default:
+		t.Fatalf("unknown arm %q", how)
+	}
+	record := cp.guarded
+	left := end // what the table should still say at the first look
+	if how == "cleaned" {
+		// The bookkeeping another fare leaves behind. No fare is paid here.
+		*p.now = end
+		_, other := r.nativeRouteFees[fordeFeather]
+		if old, ok := r.nativeRouteFees[genouDeathHoldKey]; !ok || !old.Equal(end) || other {
+			t.Fatalf("fixture: only the expired hold may be there: %v", r.nativeRouteFees)
+		}
+		w.rememberResidentRouteFee(e, fordeFeather)
+		if _, ok := r.nativeRouteFees[genouDeathHoldKey]; ok || !r.nativeRouteFees[fordeFeather].Equal(end.Add(residentPaidRouteRetryDelay)) {
+			t.Fatalf("another entry must be written and the expired hold swept: %v", r.nativeRouteFees)
+		}
+		left = time.Time{}
+	}
+	same := func(when string) {
+		t.Helper()
+		if e.inv.String() != bag || e.char.Gold != p.cash || p.tickets(e) != 1 || r.genouGuardLosses[p.floor] != p.loss {
+			t.Fatalf("%s: waiting changed the bag, money %d→%d, tickets %d or the defeat", when, p.cash, e.char.Gold, p.tickets(e))
+		}
+		if !p.hold(e).Equal(left) || !cp.SavedAt.Equal(savedAt) || *cp.Resident.GenouStep != p.stamp || cp.Resident.Frames[0] != frame {
+			t.Fatalf("%s: the hold %v (want %v) or the saved step changed", when, p.hold(e), left)
+		}
+	}
+
+	// The first look, with no free slot: kept or dropped by age alone.
+	slots := w.aiActors.activeScriptTrials
+	w.aiActors.activeScriptTrials = 6
+	*p.now = savedAt.Add(time.Duration(sec) * time.Second)
+	if slots >= 6 || r.scriptCheckpoint != cp || cp.guarded != record || !p.now.Before(p.threadEnd) {
+		t.Fatalf("fixture: nothing may look at the step before +%ds, and its thread must still be live", sec)
+	}
+	p.step()
+	dropped := before.Dropped
+	if !kept {
+		dropped++
+	}
+	p.still("first look", cp, kept, dropped)
+	if got := w.aiActors.scriptResume.Resumed; got != before.Resumed {
+		t.Fatalf("first look: resumed %d→%d without a free slot", before.Resumed, got)
+	}
+	same("first look")
+
+	// The same instant with a slot: one resume, or none ever again.
+	w.aiActors.activeScriptTrials = slots
+	p.step()
+	run := r.script
+	p.step()
+	if !kept {
+		p.still("a slot after the drop", cp, false, dropped)
+		if got := w.aiActors.scriptResume.Resumed; got != before.Resumed || w.aiActors.activeScriptTrials != slots {
+			t.Fatalf("a dropped step came back: resumed %d→%d", before.Resumed, got)
+		}
+		same("a slot after the drop")
+		return
+	}
+	if stats := w.aiActors.scriptResume; run == nil || r.script != run || run.resumed != cp || r.scriptCheckpoint != nil ||
+		run.entryID != p.program.ID || run.pc != frame.PC || w.aiActors.activeScriptTrials != slots+1 ||
+		stats.Resumed != before.Resumed+1 || stats.Dropped != dropped {
+		t.Fatalf("the original step must continue exactly once: running %v, checkpoint left %v, counters %+v→%+v", run != nil, r.scriptCheckpoint != nil, before, stats)
+	}
+	if step, ok := w.residentActivityStep(e, p.plan); !ok || genouCheckpointStep(e, p.plan, step) != p.stamp {
+		t.Fatalf("a different native step continued: %+v", step)
+	}
+	same("resumed")
+}
+
+// readerAdopts lets a third resident lose to the same guardian and take up the
+// same answer as the paused one.
+func (p *genouPaused713) readerAdopts() {
+	p.t.Helper()
+	p.lose(p.reader)
+	p.w.stepResidentGuardAdvice(p.reader)
+	mine, theirs := p.r.guardNotes[p.key].Advice, p.reader.aiActor.resident.guardNotes[p.key].Advice
+	if mine == nil || theirs == nil || theirs.Post != mine.Post || theirs.Witness != mine.Witness || theirs.Won != mine.Won {
+		p.t.Fatalf("fixture: both must have adopted one win from one thread: %+v, %+v", mine, theirs)
+	}
+}
+
+// readerRefutes has the third resident lose again at the advised levels. The
+// fight is opened and settled by production code, which writes the feedback;
+// its result is set by the fixture. The thread is live before and after, so
+// what makes the advice unusable is the failure and not the thread's age.
+func (p *genouPaused713) readerRefutes() {
+	p.t.Helper()
+	w, e, reader := p.w, p.e, p.reader
+	advice, ok := w.residentGuardAdvice(e, genouQuestID)
+	if !ok {
+		p.t.Fatal("the advice must be usable right before the feedback")
+	}
+	thread := func() *ResidentBBSPost {
+		return w.guardHelpPost(p.key, func(post *ResidentBBSPost) bool { return post.ID == advice.Post })
+	}
+	post := thread()
+	if post == nil || !advice.from(post.Event.QuestHelp) || !post.Event.QuestHelp.usableWin(w.now()) ||
+		post.Event.QuestHelp.Worked != 0 || post.Event.QuestHelp.Failed != 0 {
+		p.t.Fatalf("fixture: a live thread must carry the adopted, unreported win: %+v", post)
+	}
+	if p.now.Before(p.hold(reader)) {
+		p.t.Fatalf("fixture: the reader may not retry before %v", p.hold(reader))
+	}
+	level, hold, record := e.char.Level, p.hold(e), p.cp.guarded
+
+	p.levels(reader, 120)
+	w.placeOnFloor(reader, p.floor, p.guard.x, p.guard.y, 0)
+	w.startBattleEncounter(reader, w.npcEnemies(p.guard.npc.Arg), p.guard, func(string, []*entity) {}, nil)
+	ft := reader.fight
+	if ft == nil || ft.pet < 0 || !ft.b.F[ft.slot+5].Alive() || ft.b.F[ft.slot+5].Level != 120 {
+		p.t.Fatal("the reader has no solo battle at the advised levels")
+	}
+	ft.b.F[ft.slot].HP, ft.b.F[ft.slot+5].HP = 0, 0
+	w.endBattle(ft.room, 1)
+	if reader.fight != nil || reader.aiActor.resident.guardNotes[p.key].Advice != nil {
+		p.t.Fatal("the reader's defeat did not settle its adoption")
+	}
+
+	if thread() != post || !advice.from(post.Event.QuestHelp) {
+		p.t.Fatal("the same live thread must still carry the same win")
+	}
+	h := post.Event.QuestHelp
+	if h.Failed != 1 || h.Worked != 0 || h.usableWin(w.now()) {
+		p.t.Fatalf("one failure must refute the win: worked %d, failed %d", h.Worked, h.Failed)
+	}
+	if _, ok := w.residentGuardAdvice(e, genouQuestID); ok {
+		p.t.Fatal("refuted advice is still offered")
+	}
+	if e.char.Level != level || !w.guardAdviceUnmet(e, p.r.guardNotes[p.key], advice) {
+		p.t.Fatal("the paused resident must still be short of the advised levels")
+	}
+	if !p.hold(e).Equal(hold) || p.cp.guarded != record || !w.genouResumeCooling(e, residentBid{Quest: genouQuestID}, *p.now) {
+		p.t.Fatalf("the refutation must leave the live hold alone: %v→%v", hold, p.hold(e))
 	}
 }
