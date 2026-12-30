@@ -185,6 +185,21 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { checkGenouTacticFare2703(t, tc.supply, tc.oldSkill) })
 	}
 
+	for _, tc := range []struct {
+		name                          string
+		floor                         int
+		held, supply, oldSkill, spent bool
+	}{
+		{name: "held_ticket_weaker_pet_does_not_lower_loss_baseline", floor: 11208, held: true},
+		{name: "native_paid_main_pet_then_weaker_opener_blocks_repeat", floor: 11208},
+		{name: "shared_paid_stronger_build_keeps_old_541_after_weaker_opener", floor: 11214, supply: true, oldSkill: true},
+		{name: "truly_stronger_than_paid_build_charges_once_after_weaker_opener", floor: 11214, supply: true, spent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkGenouTwoPetFare2703(t, tc.floor, tc.held, tc.supply, tc.oldSkill, tc.spent)
+		})
+	}
+
 	t.Run("protected_resume_keeps_attempt_step_and_deadline_untouched", func(t *testing.T) {
 		w, _, _ := setup(t)
 		w.Do(func() {
@@ -387,7 +402,8 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 			}
 			w.addItem(e.inv, w.newItem(offer.good.def)) // existing ticket, not a new debit
 		} else {
-			why, mask := w.genouPaidRetryQuote(e)
+			why, fare := w.genouPaidRetryQuote(e)
+			mask := fare.tacticFloors
 			if why != "" || mask != 1 || r.genouGuardLosses[floor].TacticFarePaid {
 				t.Fatalf("qualification must be projected but read-only: why=%q mask=%d", why, mask)
 			}
@@ -446,4 +462,215 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 			t.Fatal("real improvement did not open exactly one new payment")
 		}
 	})
+}
+
+// Counter -> held ticket -> real solo opening and pet choice -> deterministic
+// defeat. Restore health between trips without changing the resident's stats.
+func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, oldSpent bool) {
+	t.Helper()
+	w, _, _ := setup(t)
+	completed := false
+	w.Do(func() {
+		e, clock, _ := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		r.circuit = w.fishingResidentCircuit()
+		w.aiActors.adaptiveTraining = true
+		e.char.Level, e.char.Hometown, e.char.Elder, e.char.Gold = 104, 1, -1, 100000
+		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 45, 85, 160, 110
+		e.setEventDone(4)
+		e.inv = &inventory{}
+		main := w.petAt(e, e.pets.Battle)
+		if main == nil {
+			t.Fatal("fixture needs the resident's battle pet")
+		}
+		main.Level, main.VariableAI = 104, 10000
+		main.Vital, main.Str, main.Tgh, main.Dex = 22000, 18800, 18000, 11000
+		main.Items = nil
+		for i := range main.Skills {
+			main.Skills[i] = -1
+		}
+		reserve := *main
+		reserve.FreeName = "weaker reserve"
+		reserve.Vital, reserve.Str, reserve.Tgh, reserve.Dex = 3000, 4200, 5200, 3600
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = nil
+		}
+		e.pets.Pets[0], e.pets.Pets[1] = main, &reserve
+		e.pets.Battle, e.pets.Ride, e.pets.Standby = 0, -1, 0
+
+		plan := activityPlanByID(t, genouQuestID)
+		const ticket = "feather:1400"
+		offer := w.residentFeatherOffer(e, e.floor, ticket, e.char.Gold)
+		if offer.shop == nil || offer.good.price != 7500 {
+			t.Fatal("fixture needs the actual Genou departure ticket and price")
+		}
+		goal := residentCounter(offer.shop)
+		x, y := e.x, e.y
+		for _, dir := range w.aiResidentPath(e, goal) {
+			x += MOVE[dir][0]
+			y += MOVE[dir][1]
+		}
+		if !goal.reached(x, y) {
+			t.Fatal("fixture cannot reach the actual counter")
+		}
+		var guard *entity
+		for _, stage := range plan.Stage {
+			if stage.Target.Floor == floor && stage.Target.Action == "battle" {
+				guard = w.residentActivityGuard(stage.Target, true)
+				break
+			}
+		}
+		if genouRetryGuard(guard) != floor {
+			t.Fatal("fixture needs the actual guard at the selected floor")
+		}
+		count := func() int { return w.residentQuestFeatherCount(e, ticket) }
+		recover := func() {
+			w.placeOnFloor(e, fishingVillage, x, y, 0)
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			main.HP, reserve.HP = w.petMaxHP(main), w.petMaxHP(&reserve)
+			r.returning, r.nextPetQuest = false, time.Time{}
+			w.improveResidentBattlePet(e)
+			if w.petAt(e, e.pets.Battle) != main {
+				t.Fatal("recovered main pet was not chosen by the native selector")
+			}
+		}
+		lose := func(weak bool) residentTrainingLoadout {
+			w.placeOnFloor(e, floor, guard.x, guard.y, 0)
+			wantSlot := 0
+			if weak {
+				main.HP, wantSlot = 1, 1
+			}
+			foes := w.npcEnemies(guard.npc.Arg)
+			if len(foes) != 10 {
+				t.Fatalf("real guard formation has %d enemies; want 10", len(foes))
+			}
+			w.startBattleEncounter(e, foes, guard, func(string, []*entity) {}, nil)
+			ft := e.fight
+			if ft == nil || ft.pet != wantSlot || e.pets.Battle != wantSlot ||
+				ft.b.F[5] == nil || !ft.b.F[5].Alive() || ft.initialTrainingLoadout == nil ||
+				weak && (main.HP != 1 || reserve.HP*4 < 3*w.petMaxHP(&reserve)) {
+				t.Fatal("real solo opening did not use the expected healthy battle pet")
+			}
+			build := *ft.initialTrainingLoadout
+			if build != w.residentTrainingLoadout(e) || build.PetAttack == 0 || ft.genouUsedSkill != 0 {
+				t.Fatalf("opening did not snapshot the actual selected pet: %+v", build)
+			}
+			ft.b.F[ft.slot].HP, ft.b.F[5].HP = 0, 0
+			w.endBattle(ft.room, 1)
+			if loss := r.genouGuardLosses[floor]; loss.At != *clock || e.fight != nil {
+				t.Fatal("real battle settlement did not record this defeat")
+			}
+			*clock = clock.Add(residentScriptDeathHold)
+			recover()
+			return build
+		}
+		shared := func(budget int) int {
+			task := &playerAssistTask{goldRemaining: budget, care: &playerAssistCare{kind: careSupply, circuit: r.circuit,
+				supply: &playerAssistSupply{lines: []supplyLine{{category: supplyItem, shop: offer.shop,
+					good: offer.good, count: 1, item: activities.ContractItem{Name: ticket}, need: 2, genouRetryFare: true}}}}}
+			e.assistTask = task
+			w.stepCareSupply(e, task)
+			e.assistTask = nil
+			return task.care.supply.spent
+		}
+		depart := func() {
+			cash := e.char.Gold
+			if count() != 2 || !w.residentScriptUseItem(e, []string{ticket}) || e.floor != plan.StartFeather ||
+				count() != 1 || cash != e.char.Gold {
+				t.Fatal("held ticket did not fund one real departure without a new debit")
+			}
+		}
+		upgrade := func() {
+			main.Str += 16000
+			main.Tgh += 15000
+			main.Vital += 12000
+			recover()
+		}
+		pay := func(useShared bool) residentTrainingLoadout {
+			cash, bag, before := e.char.Gold, e.inv.String(), r.genouGuardLosses[floor]
+			current := w.residentTrainingLoadout(e)
+			why, fare := w.genouPaidRetryQuote(e)
+			if why != "" || count() != 1 || fare.improvedFloors == 0 || fare.tacticFloors != 0 ||
+				!current.saferForPaidRetry(before.Build) || before != r.genouGuardLosses[floor] {
+				t.Fatalf("expected a read-only quote based on real improvement: reason=%q basis=%+v", why, fare)
+			}
+			if shared(offer.good.price-1) != 0 || cash != e.char.Gold || bag != e.inv.String() || before != r.genouGuardLosses[floor] {
+				t.Fatal("failed checkout changed cash, tickets or the paid build")
+			}
+			if useShared {
+				if spent := shared(offer.good.price); spent != offer.good.price {
+					t.Fatalf("shared counter spent %d, want %d", spent, offer.good.price)
+				}
+			} else if !w.stepResidentQuestTravel(e, plan) {
+				t.Fatal("native counter failed to check out an improved build")
+			}
+			loss := r.genouGuardLosses[floor]
+			if cash-e.char.Gold != offer.good.price || count() != 2 || loss.PaidBuild == nil || *loss.PaidBuild != current ||
+				loss.Build != before.Build || loss.At != before.At || loss.Skill != before.Skill || loss.TacticSpent != before.TacticSpent || loss.TacticFarePaid {
+				t.Fatalf("checkout did not record one real fare without rewriting loss or skill: %+v", loss)
+			}
+			return current
+		}
+		blocked := func(want residentTrainingLoadout, skill int) {
+			cash, bag, loss := e.char.Gold, e.inv.String(), r.genouGuardLosses[floor]
+			if w.genouResumeCooling(e, residentBid{Quest: genouQuestID}, *clock) ||
+				loss.Build != want || loss.PaidBuild != nil || loss.Skill != skill || loss.TacticSpent != oldSpent ||
+				w.genouPaidRetryBlock(e) == "" || w.stepResidentQuestTravel(e, plan) || shared(offer.good.price) != 0 ||
+				cash != e.char.Gold || bag != e.inv.String() || count() != 1 || loss != r.genouGuardLosses[floor] {
+				t.Fatalf("restoring the paid or lost build reopened a fare after protection: loss=%+v expected=%+v", loss, want)
+			}
+		}
+
+		recover()
+		first := lose(!held && !oldSkill && !oldSpent)
+		skill := 0
+		if oldSkill || oldSpent {
+			// Import older evidence on top of the real prior loss, without
+			// pretending the reserve used a skill in the battles below.
+			loss := r.genouGuardLosses[floor]
+			if oldSkill {
+				skill, loss.Skill = 541, 541
+			}
+			loss.TacticSpent = oldSpent
+			r.genouGuardLosses[floor] = loss
+			upgrade()
+		}
+		w.addItem(e.inv, w.newItem(offer.good.def))
+		baseline := first
+		if held {
+			w.addItem(e.inv, w.newItem(offer.good.def))
+		} else {
+			baseline = pay(supply)
+			raw, err := json.Marshal(w.aiActorSnapshot(e, e.char))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved aiActorSave
+			if err := json.Unmarshal(raw, &saved); err != nil {
+				t.Fatal(err)
+			}
+			r.genouGuardLosses = validGenouLosses(saved.GenouGuardLosses, e.char.ID, e.char.Trans, *clock)
+			if loss := r.genouGuardLosses[floor]; loss.PaidBuild == nil || *loss.PaidBuild != baseline ||
+				len(validGenouLosses(saved.GenouGuardLosses, e.char.ID, e.char.Trans+1, *clock)) != 0 {
+				t.Fatal("paid build did not survive same-rebirth save or leaked to another life")
+			}
+		}
+		depart()
+		weak := lose(true)
+		if !baseline.saferForPaidRetry(weak) || w.residentTrainingLoadout(e) != baseline {
+			t.Fatal("fixture did not return from a meaningfully weaker opening to the same main build")
+		}
+		blocked(baseline, skill)
+		if oldSpent {
+			upgrade()
+			stronger := pay(false)
+			depart()
+			lose(true)
+			blocked(stronger, skill)
+		}
+		completed = true
+	})
+	if !completed || w.Panics() != 0 {
+		t.Fatalf("two-pet regression did not complete: panics=%d", w.Panics())
+	}
 }

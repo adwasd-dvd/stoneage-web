@@ -32,13 +32,14 @@ func genouRetryGuard(n *entity) int {
 // Private guard evidence; neither a ticket nor permission to buy one. Skill
 // records an observed use, never a projection or an unused paid opportunity.
 type genouGuardLoss struct {
-	Life           int64                   `json:"life"`
-	Rebirth        int                     `json:"rebirth,omitempty"`
-	At             time.Time               `json:"at"`
-	Build          residentTrainingLoadout `json:"build"`
-	Skill          int                     `json:"skill,omitempty"`
-	TacticFarePaid bool                    `json:"tacticFarePaid,omitempty"`
-	TacticSpent    bool                    `json:"tacticSpent,omitempty"`
+	Life           int64                    `json:"life"`
+	Rebirth        int                      `json:"rebirth,omitempty"`
+	At             time.Time                `json:"at"`
+	Build          residentTrainingLoadout  `json:"build"`
+	PaidBuild      *residentTrainingLoadout `json:"paidBuild,omitempty"`
+	Skill          int                      `json:"skill,omitempty"`
+	TacticFarePaid bool                     `json:"tacticFarePaid,omitempty"`
+	TacticSpent    bool                     `json:"tacticSpent,omitempty"`
 }
 
 func genouAcceptPending(e *entity) bool {
@@ -70,15 +71,19 @@ func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
 		now := w.now()
 		loss := genouGuardLoss{Life: e.char.ID, Rebirth: e.char.Trans, At: now, Build: *ft.initialTrainingLoadout, Skill: ft.genouUsedSkill}
 		previous := r.genouGuardLosses[floor]
-		if previous.recent(loss.Life, loss.Rebirth, now) && !loss.Build.saferForPaidRetry(previous.Build) {
-			loss.TacticSpent = previous.TacticSpent || previous.TacticFarePaid
-			if previous.Skill == 541 {
-				loss.Skill = 541 // an observed use is not erased by a later no-skill loss
+		if previous.recent(loss.Life, loss.Rebirth, now) {
+			baseline := previous.Build
+			if previous.PaidBuild != nil {
+				baseline = *previous.PaidBuild
 			}
-			if loss.TacticSpent || previous.Skill == 541 {
-				// A weaker opener must not let the resident repurchase by swapping
-				// back to the lineup for which the opportunity was already used.
-				loss.Build = previous.Build
+			if !loss.Build.saferForPaidRetry(baseline) {
+				// The lineup can weaken between checkout and the next opener.
+				// Neither a weaker loss nor recovering the same lineup resets the bar.
+				loss.Build = baseline
+				loss.TacticSpent = previous.TacticSpent || previous.TacticFarePaid
+				if previous.Skill == 541 {
+					loss.Skill = 541 // a real use survives a later no-skill loss
+				}
 			}
 		}
 		r.genouGuardLosses[floor] = loss
@@ -113,46 +118,65 @@ func (w *World) genouPaidRetryBlock(e *entity) string {
 	return why
 }
 
-// A quote can depend on a tactic at either guard. It does not spend the
-// opportunity. Both tickets for the same trip may still be prepared; a loss
-// at that guard with no real improvement closes it, even if no skill fired.
-func (w *World) genouPaidRetryQuote(e *entity) (why string, tacticFloors uint8) {
+// A quote is read-only. It freezes the build used to qualify at checkout,
+// separately from any tactic that only promises a different opener.
+type genouFareBasis struct {
+	tacticFloors, improvedFloors uint8
+	build                        residentTrainingLoadout
+}
+
+func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
+	var fare genouFareBasis
 	if !genouRetryResident(e) {
-		return "", 0
+		return "", fare
 	}
 	r, now := e.aiActor.resident, w.now()
 	if now.Before(r.nativeRouteFees[genouDeathHoldKey]) {
-		return "玄黄战败保护未结束，暂不补票或接回", 0
+		return "玄黄战败保护未结束，暂不补票或接回", fare
 	}
-	if !genouAcceptPending(e) {
-		return "", 0
+	if len(r.genouGuardLosses) == 0 || !genouAcceptPending(e) {
+		return "", fare
+	}
+	battlePetReady := e.pets != nil && w.residentBattlePetAvailable(e, e.pets.Battle)
+	if battlePetReady {
+		fare.build = w.residentTrainingLoadout(e)
 	}
 	for i, floor := range genouRetryFloors {
 		loss := r.genouGuardLosses[floor]
 		if !loss.recent(e.char.ID, e.char.Trans, now) {
 			continue
 		}
-		if e.pets != nil && w.residentBattlePetAvailable(e, e.pets.Battle) && w.residentTrainingLoadout(e).saferForPaidRetry(loss.Build) {
+		if battlePetReady && fare.build.saferForPaidRetry(loss.Build) {
+			fare.improvedFloors |= 1 << i
 			continue
 		}
 		if !loss.TacticSpent && e.pets != nil && w.genouImprovedSkillRetry(e, floor, loss.Skill) {
-			tacticFloors |= 1 << i
+			fare.tacticFloors |= 1 << i
 			continue
 		}
-		return "玄黄曾以同等战力败给守护兽；先提升实际战力或换用经核对有效的技能，再买票", 0
+		return "玄黄曾以同等战力败给守护兽；先提升实际战力或换用经核对有效的技能，再买票", genouFareBasis{}
 	}
-	return "", tacticFloors
+	return "", fare
 }
 
 // Only after a successful positive checkout, before the item/save update.
-// This marks the paid basis, not a battle command or an actual skill use.
-func noteGenouTacticFare(e *entity, floors uint8) {
+// Both tickets for the same trip may still be prepared. The next defeat
+// consumes this comparison basis; it is not a new loss or a battle command.
+func noteGenouPaidFare(e *entity, fare genouFareBasis) {
 	for i, floor := range genouRetryFloors {
-		if floors&(1<<i) != 0 {
-			loss := e.aiActor.resident.genouGuardLosses[floor]
-			loss.TacticFarePaid = true
-			e.aiActor.resident.genouGuardLosses[floor] = loss
+		bit := uint8(1 << i)
+		if (fare.tacticFloors|fare.improvedFloors)&bit == 0 {
+			continue
 		}
+		loss := e.aiActor.resident.genouGuardLosses[floor]
+		if fare.tacticFloors&bit != 0 {
+			loss.TacticFarePaid = true
+		}
+		if fare.improvedFloors&bit != 0 && (loss.PaidBuild == nil || fare.build.saferForPaidRetry(*loss.PaidBuild)) {
+			build := fare.build
+			loss.PaidBuild = &build
+		}
+		e.aiActor.resident.genouGuardLosses[floor] = loss
 	}
 }
 

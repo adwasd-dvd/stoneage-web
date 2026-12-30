@@ -528,14 +528,14 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 			return true
 		}
 		good := quote.offer.good
-		var genouTacticFloors uint8
+		var genouFare genouFareBasis
 		if plan.ID == genouQuestID && good.price > 0 {
-			why, floors := w.genouPaidRetryQuote(e)
+			why, fare := w.genouPaidRetryQuote(e)
 			if why != "" {
 				p.goal = why
 				return false
 			}
-			genouTacticFloors = floors
+			genouFare = fare
 		}
 		if plan.ID == "hero-island-entry" && good.price > 0 && needsHeroStorage(e) {
 			p.goal = heroStorageBlocked
@@ -567,11 +567,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 			return false
 		}
 		w.face(e, shop)
+		gold := e.char.Gold
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
 		}
-		if genouTacticFloors != 0 && scriptItemMatches(good.def, good.def.Name, fmt.Sprintf("feather:%d", plan.StartFeather)) {
-			noteGenouTacticFare(e, genouTacticFloors)
+		if (genouFare.tacticFloors|genouFare.improvedFloors) != 0 && gold-e.char.Gold > 0 && scriptItemMatches(good.def, good.def.Name, fmt.Sprintf("feather:%d", plan.StartFeather)) {
+			noteGenouPaidFare(e, genouFare)
 		}
 		if plan.ID == "shinku-cave" && good.price > 0 && e.floor == fishingVillage &&
 			e.eventNow(40) && !e.eventDone(40) && !w.hasItem(e, 2706) && e.aiActor.owner == nil &&
