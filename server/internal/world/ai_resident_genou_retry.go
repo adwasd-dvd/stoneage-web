@@ -133,7 +133,7 @@ func genouRetryPhysicalSkill(ft *fight, pet, foe *battle.Fighter) *data.Skill {
 func (w *World) genouBattleSkill(e *entity, ft *fight, pet *battle.Fighter, target int) *data.Skill {
 	floor := genouRetryGuard(ft.room.npc)
 	if floor == 0 || !genouRetryResident(e) || !w.aiActors.adaptiveTraining || len(ft.room.members) != 1 ||
-		ft.b.Turn != 0 || ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != target ||
+		ft.b.Turn != 0 || ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Skill != nil || ft.cmd.Target != target ||
 		target < 0 || target >= len(ft.b.F) || !genouAcceptPending(e) {
 		return nil
 	}

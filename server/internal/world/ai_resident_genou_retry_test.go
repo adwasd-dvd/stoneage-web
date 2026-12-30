@@ -87,9 +87,15 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		b := battle.New(rand.New(rand.NewPCG(3, 9)))
 		owner := &battle.Fighter{Player: true, Slot: 0, Quick: 150, Atk: 85, Def: 80, HP: 600, MaxHP: 600, Weapon: -1}
 		pet := &battle.Fighter{Pet: true, Slot: 5, Quick: 155, Atk: 140, Def: 90, HP: 500, MaxHP: 500, Weapon: -1, Loyalty: 100}
-		foe := &battle.Fighter{Slot: 15, Quick: 10, Atk: 20, Def: 75, Weapon: -1}
-		for _, f := range []*battle.Fighter{owner, pet, foe, {Slot: 16, Atk: 22, HP: 200, MaxHP: 200}} {
+		// EstimateNormalHit requires a living defender, before the calculated HP is set.
+		foe := &battle.Fighter{Slot: 15, Quick: 10, Atk: 20, Def: 75, HP: 1, MaxHP: 1, Weapon: -1}
+		for _, f := range []*battle.Fighter{owner, pet, foe} {
 			b.Add(f)
+		}
+		for slot := battle.SideOffset; slot < len(b.F); slot++ {
+			if slot != foe.Slot {
+				b.Add(&battle.Fighter{Slot: slot, Quick: 10, Atk: 22, HP: 800, MaxHP: 800})
+			}
 		}
 		ft := &fight{b: b}
 		stance := pet.EstimatePhysicalStance(skill)
@@ -97,7 +103,7 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		withSkill := b.EstimateNormalHit(owner, foe) + b.EstimateNormalHit(&stance, foe)/10*7
 		foe.HP, foe.MaxHP = normal+1, normal+1
 		if withSkill < foe.HP {
-			t.Fatal("fixture had no genuine damage margin")
+			t.Fatalf("fixture had no genuine damage margin: normal=%d skill=%d HP=%d", normal, withSkill, foe.HP)
 		}
 		if genouFinishingSkill(ft, pet, foe.Slot) != nil {
 			t.Fatal("unlearned tactic used")
@@ -115,6 +121,56 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		if genouFinishingSkill(ft, pet, foe.Slot) != nil {
 			t.Fatal("unreliable tactic accepted")
 		}
+		pet.Loyalty = 100
+		foe.Quick = 200
+		if genouFinishingSkill(ft, pet, foe.Slot) != nil {
+			t.Fatal("tactic cannot guarantee acting before a faster enemy")
+		}
+		foe.Quick = 10
+
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e, now, _ := ledgerResident(t, w, "on")
+			w.aiActors.adaptiveTraining = true
+			for _, s := range activityPlanByID(t, genouQuestID).Stage {
+				if s.Target.Action == "battle" && s.Target.Floor == 11208 {
+					ft.room = &battleRoom{b: b, npc: w.residentActivityGuard(s.Target, true), members: []*entity{e}}
+					break
+				}
+			}
+			if ft.room == nil || genouRetryGuard(ft.room.npc) != 11208 || b.AutoAttackTarget(0) != foe.Slot {
+				t.Fatal("fixture requires the Genou guard encounter and intended opening target")
+			}
+			e.fight, e.floor, ft.pet = ft, 11208, e.pets.Battle
+			e.aiActor.resident.genouGuardLosses = map[int]genouGuardLoss{11208: {Life: e.char.ID, At: *now}}
+			for _, tc := range []struct{ learned, fastEnough, sameLoss, want bool }{
+				{false, true, false, false}, {true, true, false, true},
+				{true, false, false, false}, {true, true, true, false},
+			} {
+				pet.Skills[0] = nil
+				if tc.learned {
+					pet.Skills[0] = skill
+				}
+				foe.Quick = 10
+				if !tc.fastEnough {
+					foe.Quick = 200
+				}
+				loss := e.aiActor.resident.genouGuardLosses[11208]
+				loss.Skill = 0
+				if tc.sameLoss {
+					loss.Skill = 541
+				}
+				e.aiActor.resident.genouGuardLosses[11208] = loss
+				ft.cmd, ft.petCmd = nil, nil
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != foe.Slot ||
+					ft.petCmd == nil || ft.petCmd.Kind != battle.Attack || ft.petCmd.Target != foe.Slot ||
+					(ft.petCmd.Skill == skill) != tc.want {
+					t.Fatalf("opening %+v: owner=%+v pet=%+v", tc, ft.cmd, ft.petCmd)
+				}
+			}
+			e.fight = nil
+		})
 	})
 
 	t.Run("protected_resume_keeps_attempt_step_and_deadline_untouched", func(t *testing.T) {

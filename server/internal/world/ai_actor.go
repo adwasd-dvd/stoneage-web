@@ -1655,13 +1655,15 @@ func (w *World) aiBattleCommands(e *entity) {
 		if ft.room.pvp && w.aiActors.adaptiveTraining && command.Kind == battle.Attack && command.Skill == nil {
 			command.Skill = residentDuelControl(e, ft, pet, target)
 		}
+		// The Genou guard is a full NPC formation, not a lone field enemy.
+		// Use its own full-formation safety test after ordinary guard/heal decisions.
+		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && protected < 0 && baby < 0 {
+			command.Skill = w.genouBattleSkill(e, ft, pet, target)
+		}
 		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && !canFinish && enemies == 1 && incoming*5 < player.HP && protected < 0 && baby < 0 {
 			command.Skill = residentDonationSkill(e, ft, pet, target)
 			if command.Skill == nil && !canRemoveThreat {
-				command.Skill = w.genouBattleSkill(e, ft, pet, target)
-				if command.Skill == nil {
-					command.Skill = residentFieldAttack(e, ft, pet, target)
-				}
+				command.Skill = residentFieldAttack(e, ft, pet, target)
 				if command.Skill != nil && (command.Skill.ID == 600 || command.Skill.ID == 612 || villageBoost(command.Skill)) {
 					command.Target = pet.Slot
 				}

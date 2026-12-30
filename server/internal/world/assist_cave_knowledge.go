@@ -146,12 +146,13 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 				}
 				want := caveEntryFeather(p, step, p.StartFeather)
 				have := w.residentQuestFeatherCount(e, want.Name)
-				c.Feathers = []caveFeatherFact{{p.StartFeather, w.assistFloorName(p.StartFeather), have, 2}}
 				if have < 2 {
 					if why := w.genouPaidRetryBlock(e); why != "" {
-						c.Blocked, k.Next = true, why
+						k.Next = why
+						return k
 					}
 				}
+				c.Feathers = []caveFeatherFact{{p.StartFeather, w.assistFloorName(p.StartFeather), have, 2}}
 				return k
 			}
 			k.Next = "核对当前地图和任务入口"
