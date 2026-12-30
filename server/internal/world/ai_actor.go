@@ -445,7 +445,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.abuVisit = state.AbuVisit
 				p.resident.restoreTravelFees(&state, w.now())
 				if p.owner == nil {
-					p.resident.genouGuardLosses = validGenouLosses(state.GenouGuardLosses, p.char.ID, w.now())
+					p.resident.genouGuardLosses = validGenouLosses(state.GenouGuardLosses, p.char.ID, p.char.Trans, w.now())
 				}
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
@@ -732,7 +732,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		}
 		state.QuarryPaidRoute = p.resident.quarryPaidRoute
 		if p.owner == nil {
-			state.GenouGuardLosses = validGenouLosses(p.resident.genouGuardLosses, e.char.ID, w.now())
+			state.GenouGuardLosses = validGenouLosses(p.resident.genouGuardLosses, e.char.ID, e.char.Trans, w.now())
 		}
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {

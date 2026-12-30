@@ -600,11 +600,14 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
+	var genouTacticFloors uint8
 	if line.genouRetryFare && line.good.price > 0 {
-		if why := w.genouPaidRetryBlock(e); why != "" {
+		why, floors := w.genouPaidRetryQuote(e)
+		if why != "" {
 			w.finishPlayerAssistTask(e, "stopped", why)
 			return
 		}
+		genouTacticFloors = floors
 	}
 	if line.heroEntryFare && line.good.price > 0 && needsHeroStorage(e) {
 		w.finishPlayerAssistTask(e, "stopped", heroStorageBlocked)
@@ -677,6 +680,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	spent := gold - e.char.Gold
+	if spent > 0 {
+		noteGenouTacticFare(e, genouTacticFloors)
+	}
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {
 		r := e.aiActor.resident

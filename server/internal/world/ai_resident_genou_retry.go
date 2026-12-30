@@ -12,6 +12,8 @@ import (
 
 const genouQuestID = "genou-cave"
 
+var genouRetryFloors = [...]int{11208, 11214}
+
 // These are the two NPCEnemy contacts in the native Genou accept route,
 // not the entry WarpMan, random encounters, or the later quest turn-in.
 func genouRetryGuard(n *entity) int {
@@ -27,21 +29,24 @@ func genouRetryGuard(n *entity) int {
 	return 0
 }
 
-// Private, negative evidence of the actual opening formation. No ticket,
-// authorization, user data, shared memory or executable checkpoint.
+// Private guard evidence; neither a ticket nor permission to buy one. Skill
+// records an observed use, never a projection or an unused paid opportunity.
 type genouGuardLoss struct {
-	Life  int64                   `json:"life"`
-	At    time.Time               `json:"at"`
-	Build residentTrainingLoadout `json:"build"`
-	Skill int                     `json:"skill,omitempty"`
+	Life           int64                   `json:"life"`
+	Rebirth        int                     `json:"rebirth,omitempty"`
+	At             time.Time               `json:"at"`
+	Build          residentTrainingLoadout `json:"build"`
+	Skill          int                     `json:"skill,omitempty"`
+	TacticFarePaid bool                    `json:"tacticFarePaid,omitempty"`
+	TacticSpent    bool                    `json:"tacticSpent,omitempty"`
 }
 
 func genouAcceptPending(e *entity) bool {
 	return !e.eventNow(41) && !e.eventDone(41) && !e.eventNow(42) && !e.eventDone(42)
 }
 
-func (l genouGuardLoss) recent(life int64, now time.Time) bool {
-	return l.Life == life && !l.At.IsZero() && !now.Before(l.At) && now.Before(l.At.Add(residentScriptFailMemory))
+func (l genouGuardLoss) recent(life int64, rebirth int, now time.Time) bool {
+	return l.Life == life && l.Rebirth == rebirth && !l.At.IsZero() && !now.Before(l.At) && now.Before(l.At.Add(residentScriptFailMemory))
 }
 
 func genouRetryResident(e *entity) bool { return isResident(e) && e.aiActor.owner == nil }
@@ -62,21 +67,35 @@ func (w *World) noteGenouGuardOutcome(e *entity, ft *fight, result string) {
 		if r.genouGuardLosses == nil {
 			r.genouGuardLosses = make(map[int]genouGuardLoss, 2)
 		}
-		r.genouGuardLosses[floor] = genouGuardLoss{Life: e.char.ID, At: w.now(), Build: *ft.initialTrainingLoadout, Skill: ft.genouUsedSkill}
+		now := w.now()
+		loss := genouGuardLoss{Life: e.char.ID, Rebirth: e.char.Trans, At: now, Build: *ft.initialTrainingLoadout, Skill: ft.genouUsedSkill}
+		previous := r.genouGuardLosses[floor]
+		if previous.recent(loss.Life, loss.Rebirth, now) && !loss.Build.saferForPaidRetry(previous.Build) {
+			loss.TacticSpent = previous.TacticSpent || previous.TacticFarePaid
+			if previous.Skill == 541 {
+				loss.Skill = 541 // an observed use is not erased by a later no-skill loss
+			}
+			if loss.TacticSpent || previous.Skill == 541 {
+				// A weaker opener must not let the resident repurchase by swapping
+				// back to the lineup for which the opportunity was already used.
+				loss.Build = previous.Build
+			}
+		}
+		r.genouGuardLosses[floor] = loss
 		if r.nativeRouteFees == nil {
 			r.nativeRouteFees = make(map[string]time.Time)
 		}
-		until := w.now().Add(residentScriptDeathHold)
+		until := now.Add(residentScriptDeathHold)
 		if until.After(r.nativeRouteFees[genouDeathHoldKey]) {
 			r.nativeRouteFees[genouDeathHoldKey] = until
 		}
 	}
 }
 
-func validGenouLosses(losses map[int]genouGuardLoss, life int64, now time.Time) map[int]genouGuardLoss {
+func validGenouLosses(losses map[int]genouGuardLoss, life int64, rebirth int, now time.Time) map[int]genouGuardLoss {
 	var out map[int]genouGuardLoss
-	for _, floor := range [...]int{11208, 11214} {
-		if loss := losses[floor]; loss.recent(life, now) {
+	for _, floor := range genouRetryFloors {
+		if loss := losses[floor]; loss.recent(life, rebirth, now) {
 			if out == nil {
 				out = make(map[int]genouGuardLoss, 2)
 			}
@@ -90,30 +109,51 @@ func validGenouLosses(losses map[int]genouGuardLoss, life int64, now time.Time) 
 // held tickets or free travel. Advancing the clock or swapping back to the
 // very lineup that lost is not an improvement.
 func (w *World) genouPaidRetryBlock(e *entity) string {
+	why, _ := w.genouPaidRetryQuote(e)
+	return why
+}
+
+// A quote can depend on a tactic at either guard. It does not spend the
+// opportunity. Both tickets for the same trip may still be prepared; a loss
+// at that guard with no real improvement closes it, even if no skill fired.
+func (w *World) genouPaidRetryQuote(e *entity) (why string, tacticFloors uint8) {
 	if !genouRetryResident(e) {
-		return ""
+		return "", 0
 	}
 	r, now := e.aiActor.resident, w.now()
 	if now.Before(r.nativeRouteFees[genouDeathHoldKey]) {
-		return "玄黄战败保护未结束，暂不补票或接回"
+		return "玄黄战败保护未结束，暂不补票或接回", 0
 	}
 	if !genouAcceptPending(e) {
-		return ""
+		return "", 0
 	}
-	for _, floor := range [...]int{11208, 11214} {
+	for i, floor := range genouRetryFloors {
 		loss := r.genouGuardLosses[floor]
-		if !loss.recent(e.char.ID, now) {
+		if !loss.recent(e.char.ID, e.char.Trans, now) {
 			continue
 		}
 		if e.pets != nil && w.residentBattlePetAvailable(e, e.pets.Battle) && w.residentTrainingLoadout(e).saferForPaidRetry(loss.Build) {
 			continue
 		}
-		if w.genouImprovedSkillRetry(e, floor, loss.Skill) {
+		if !loss.TacticSpent && e.pets != nil && w.genouImprovedSkillRetry(e, floor, loss.Skill) {
+			tacticFloors |= 1 << i
 			continue
 		}
-		return "玄黄曾以同等战力败给守护兽；先提升实际战力或换用经核对有效的技能，再买票"
+		return "玄黄曾以同等战力败给守护兽；先提升实际战力或换用经核对有效的技能，再买票", 0
 	}
-	return ""
+	return "", tacticFloors
+}
+
+// Only after a successful positive checkout, before the item/save update.
+// This marks the paid basis, not a battle command or an actual skill use.
+func noteGenouTacticFare(e *entity, floors uint8) {
+	for i, floor := range genouRetryFloors {
+		if floors&(1<<i) != 0 {
+			loss := e.aiActor.resident.genouGuardLosses[floor]
+			loss.TacticFarePaid = true
+			e.aiActor.resident.genouGuardLosses[floor] = loss
+		}
+	}
 }
 
 // Restrict the changed tactic to the known solo NPC encounter. Use the
@@ -138,7 +178,7 @@ func (w *World) genouBattleSkill(e *entity, ft *fight, pet *battle.Fighter, targ
 		return nil
 	}
 	loss := e.aiActor.resident.genouGuardLosses[floor]
-	if loss.Skill == 541 || !loss.recent(e.char.ID, w.now()) {
+	if loss.Skill == 541 || !loss.recent(e.char.ID, e.char.Trans, w.now()) {
 		return nil
 	}
 	return genouFinishingSkill(ft, pet, target)
