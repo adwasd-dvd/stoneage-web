@@ -19,6 +19,7 @@ func TestResidentPaidFeatherCheckoutBoundary2703(t *testing.T) {
 		{"cross_floor_return", 3}, {"cross_floor_wrong_counter", 3}, {"cross_floor_changed_origin", 3},
 		{"cross_floor_replaced_ticket", 3}, {"cross_floor_expired_on_return", 3},
 		{"free0_valid", 0}, {"free0_stale", 0}, {"free1_valid", 1}, {"free1_stale", 1}, {"free2_valid", 2}, {"free2_stale", 2},
+		{"free0_relogin", 0}, {"free1_replaced", 1}, {"free2_duplicate", 2}, {"free2_missing", 2}, {"free3_duplicate", 3},
 		{"bag_wait_accounting", 3}, {"bag_wait_then_resume", 3}, {"short_run_expires_before_backoff", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -29,6 +30,13 @@ func TestResidentPaidFeatherCheckoutBoundary2703(t *testing.T) {
 			}
 		})
 	}
+	t.Run("fresh_order_after_stale_checkpoint", func(t *testing.T) {
+		w, _, _ := setup(t)
+		w.Do(func() { checkFreshFeatherOrder2703(t, w) })
+		if w.Panics() != 0 {
+			t.Fatal("world callback panicked")
+		}
+	})
 }
 
 func checkResidentPaidFeatherCheckoutBoundary2703(t *testing.T, w *World, mode string, bag int) {
@@ -161,6 +169,65 @@ func checkResidentPaidFeatherCheckoutBoundary2703(t *testing.T, w *World, mode s
 		t.Fatal("actual checkout was not bound to the original run and exact ticket")
 	}
 	assertBalance(1)
+	switch mode {
+	case "free0_relogin", "free1_replaced", "free2_duplicate", "free2_missing", "free3_duplicate":
+		remaining := 0
+		slot, _ := w.residentScriptNamedItem(e, f.missing.Name)
+		switch mode {
+		case "free0_relogin":
+			actor, previous := e.aiActor, e
+			tick()
+			w.removeAIActor(actor)
+			tick()
+			e = w.placeAIActor(actor, origin, previous.x, previous.y)
+			if e == nil || e == previous || e.aiActor.resident.workLedger != l || queuedPaidBagFlight(l.Resume) != receipt {
+				t.Fatal("fixture lost the in-process original run on relogin")
+			}
+			if _, rebuilt := w.residentScriptNamedItem(e, f.missing.Name); rebuilt == nil || rebuilt == ticket || rebuilt.ID != ticket.ID {
+				t.Fatal("fixture did not rebuild the paid feather")
+			}
+		case "free1_replaced":
+			other := *ticket
+			e.inv[slot] = &other
+		case "free2_duplicate", "free3_duplicate":
+			if w.addItem(e.inv, w.newItem(f.awayDef)) < 0 || w.contractItemCount(e, f.missing) != 2 {
+				t.Fatal("fixture did not add a second matching feather")
+			}
+			remaining = 1
+		case "free2_missing":
+			e.inv[slot] = nil
+		}
+		w.observeResidentWorkLedger(e)
+		if mode == "free3_duplicate" || mode == "free2_missing" {
+			if stats.Resumed != 0 || stats.ResumeFailed != 1 || l.entry(f.entryID).Status != residentWorkDropped || f.run.pc != 2 {
+				t.Fatal("required feather proof or availability was bypassed")
+			}
+			want := 0
+			if mode == "free3_duplicate" {
+				want = 2
+			}
+			threeBeats(f.gold-f.price, want, 2)
+			return
+		}
+		for range 15 {
+			if f.run.pc != 2 {
+				break
+			}
+			tick()
+			w.observeResidentWorkLedger(e)
+			if r.script == nil {
+				w.stepResidentSelectedSkill(e)
+			} else {
+				w.stepResidentScript(e)
+			}
+		}
+		if row := l.find(residentTierShort, key); row == nil || row.ID != f.entryID || r.script != f.run || f.run.pc != 3 || e.floor != destination ||
+			stats.Resumed != 1 || stats.ResumeFailed != 0 || stats.Model.FlightsAdvanced != 0 || l.Resume != nil || l.block(key) != nil {
+			t.Fatal("legacy fallback did not advance the same run once without flight credit")
+		}
+		threeBeats(f.gold-f.price, remaining, 3)
+		return
+	}
 	if cross {
 		if w.residentItemContinuation(e, p) != nil || r.script != nil {
 			t.Fatal("order could enter the interpreter from the counter floor")
@@ -250,6 +317,85 @@ func checkResidentPaidFeatherCheckoutBoundary2703(t *testing.T, w *World, mode s
 
 	if !f.run.expires.Equal(originalExpiry) || !r.lastScriptUntil.Equal(originalCooldown) {
 		t.Fatal("checkout, return or backoff extended the original run window")
+	}
+}
+
+// A released item block is kept as history. Re-selecting the script after
+// cooldown starts a new run; the first normal counter visit must succeed.
+func checkFreshFeatherOrder2703(t *testing.T, w *World) {
+	t.Helper()
+	e, now, p := ledgerResident(t, w, "on")
+	r := e.aiActor.resident
+	r.nextPetQuest, r.nextGearSupply = now.Add(time.Hour), now.Add(time.Hour)
+	p.RunMinutes, p.Category, r.disposition.Style = 5, "任务", "做任务"
+	const destination = 3000
+	step := func() {
+		*now = now.Add(time.Second)
+		w.stepAIActors(*now, true, true, false)
+	}
+	f := interruptLedgerFlight(t, w, e, now, p, destination, false)
+	l, key := r.workLedger, "script:"+p.ID
+	b := l.block(key)
+	if b == nil || b.checkpoint == nil || b.checkpoint.run != f.run || !b.blocked(*now) {
+		t.Fatal("fixture lacks the live interrupted run")
+	}
+	*now = b.RetryAfter
+	w.observeResidentWorkLedger(e)
+	if b.Released.IsZero() || b.checkpoint == nil || l.Resume != nil || e.char.Gold != f.gold || w.contractItemCount(e, f.missing) != 0 {
+		t.Fatal("fixture did not release the unfilled gap while retaining history")
+	}
+	*now = r.lastScriptUntil.Add(time.Second)
+	w.observeResidentWorkLedger(e)
+	if now.Before(f.run.expires) || l.block(key) != b || w.residentItemContinuation(e, p) != nil {
+		t.Fatal("fixture did not retain an expired checkpoint past its cooldown")
+	}
+	bid := residentBid{Goal: "script", Script: p.ID, Rate: 1}
+	if !w.setResidentIntentRanking(e, "script", "重新选中普通起步", &[13]residentBid{bid}, nil) || !w.stepResidentSelectedSkill(e) {
+		t.Fatal("new selection did not start native preparation")
+	}
+	if r.sharedAssist == nil || r.sharedAssist.care != careSupply || e.char.Gold != f.gold {
+		t.Fatal("new selection failed to reach its first unpaid order")
+	}
+	order := r.sharedAssist.task.care.supply
+	if len(order.lines) != 1 {
+		t.Fatal("fixture did not quote a single feather for the fresh run")
+	}
+	bound := order.lines[0].paidBagOrder != nil || order.lines[0].ledgerOrder != nil
+	for range 150 {
+		if r.sharedAssist == nil {
+			break
+		}
+		*now = now.Add(time.Second)
+		w.stepResidentSharedAssist(e)
+	}
+	if got := w.contractItemCount(e, f.missing); r.sharedAssist != nil || e.char.Gold != f.gold-f.price || got != 1 || f.run.pc != 2 || bound {
+		t.Fatalf("first fresh checkout: stale binding=%t debit=%d item=%d oldPC=%d", bound, f.gold-e.char.Gold, got, f.run.pc)
+	}
+	for range 120 {
+		if e.floor == destination {
+			break
+		}
+		*now = now.Add(time.Second)
+		w.observeResidentWorkLedger(e)
+		if r.script != nil {
+			w.stepResidentScript(e)
+		} else {
+			if !now.Before(r.intent.Until) && !w.setResidentIntentRanking(e, "script", "继续已选普通起步", &[13]residentBid{bid}, nil) {
+				t.Fatal("could not renew the selection after the counter walk")
+			}
+			w.stepResidentSelectedSkill(e)
+		}
+	}
+	stats := &w.aiActors.workLedgerStats
+	if r.script == nil || r.script == f.run || r.script.pc != 3 || f.run.pc != 2 || e.floor != destination ||
+		e.char.Gold != f.gold-f.price || w.contractItemCount(e, f.missing) != 0 || stats.Resumed != 0 || stats.ResumeFailed != 0 {
+		t.Fatal("fresh run did not fly on its first purchase without settling the old run")
+	}
+	for range 3 {
+		step()
+	}
+	if f.run.pc != 2 || e.char.Gold != f.gold-f.price || w.contractItemCount(e, f.missing) != 0 || stats.Resumed != 0 || stats.ResumeFailed != 0 {
+		t.Fatal("later beats charged again or counted the old checkpoint")
 	}
 }
 

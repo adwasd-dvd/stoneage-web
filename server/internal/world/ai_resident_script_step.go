@@ -404,12 +404,23 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		}
 		flight := w.takeLedgerFlight(e, run, scriptArg(a, 0))
 		itemID, before := w.residentSupplyStepItem(e, run, scriptArg(a, 0))
+		var feather activities.ContractItem
+		var bagBefore int
+		if bag != nil {
+			feather.Name = bag.name
+			bagBefore = w.contractItemCount(e, feather)
+			if _, item := w.residentScriptNamedItem(e, bag.name); item != bag.ticket || bagBefore != 1 {
+				// A native step can use a substitute without proving that it
+				// spent the purchase credited by the model or guide.
+				flight, itemID, before = nil, 0, 0
+			}
+		}
 		use := func() bool {
 			if !w.residentScriptUseItem(e, a) {
 				return false
 			}
-			if bag != nil && w.contractItemCount(e, activities.ContractItem{Name: bag.name}) != 0 {
-				return false // movement alone is not consumption of the paid ticket
+			if bag != nil && (bagBefore < 1 || w.contractItemCount(e, feather) != bagBefore-1) {
+				return false // require one actual use; a legacy step may keep a spare
 			}
 			w.settleResidentSupplyStep(e, run, itemID, before)
 			native()

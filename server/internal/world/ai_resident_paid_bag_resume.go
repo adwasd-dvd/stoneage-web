@@ -26,6 +26,7 @@ type residentPaidBagFlight struct {
 	counter    int
 	itemID     int
 	price      int
+	strict     bool
 	circuit    *aiResidentCircuit
 	side       int
 	ticket     *Item
@@ -43,8 +44,11 @@ func (w *World) paidBagFlightOrder(e *entity, p *activities.Script, c *residentI
 	if l == nil || w.residentLedgerMode() != residentLedgerOn {
 		return nil
 	}
+	now := w.now()
 	b, x := l.block(key), l.find(residentTierShort, key)
-	if b == nil || b.checkpoint != c || b.NeedCount != 1 || b.NeedItem != line.item || x == nil {
+	// Retained gap history is not an order for a fresh run. Pin the original
+	// step only if it is live at dispatch; checkout still rechecks it.
+	if b == nil || !b.blocked(now) || b.checkpoint != c || b.NeedCount != 1 || b.NeedItem != line.item || x == nil {
 		return nil
 	}
 	if c.run.pc < 0 || c.run.pc >= len(p.Code) {
@@ -54,10 +58,14 @@ func (w *World) paidBagFlightOrder(e *entity, p *activities.Script, c *residentI
 	if scriptArg(code, 0) != "useitem" || scriptArg(c.run.args(e, code[1:]), 0) != line.item.Name {
 		return nil
 	}
-	return &residentPaidBagFlight{checkpoint: c, ledger: l, life: residentExperienceLifeOf(e), key: key,
+	f := &residentPaidBagFlight{checkpoint: c, ledger: l, life: residentExperienceLifeOf(e), key: key,
 		name: line.item.Name, entry: x.ID, frame: c.run.residentScriptFrame, revision: residentSupplyRevision(p),
 		cooldown: r.lastScriptUntil, trial: r.nextScriptTrial, origin: c.floor, shop: line.shop,
-		counter: line.shop.floor, itemID: line.good.def.ID, price: line.good.price}
+		counter: line.shop.floor, itemID: line.good.def.ID, price: line.good.price, strict: p.Requirements().FreeBag >= 3}
+	if !f.current(w, e, now) {
+		return nil
+	}
+	return f
 }
 
 func (f *residentPaidBagFlight) current(w *World, e *entity, now time.Time) bool {
@@ -104,16 +112,22 @@ func (f *residentPaidBagFlight) paid(w *World, e *entity, line *supplyLine, coun
 	}
 }
 
-func (f *residentPaidBagFlight) holdsTicket(w *World, e *entity, now time.Time) bool {
+func (f *residentPaidBagFlight) canResumeWithFeather(w *World, e *entity, now time.Time) bool {
 	if f.ticket == nil || !f.current(w, e, now) {
 		return false
 	}
 	_, it := w.residentScriptNamedItem(e, f.name)
+	if !f.strict {
+		// Legacy steps may use a matching feather from a rebuilt/replaced bag.
+		// This grants no payment, model or guide evidence: those receipts still
+		// verify the original unique item separately at useitem.
+		return it != nil
+	}
 	return it == f.ticket && it.ID == f.itemID && w.contractItemCount(e, activities.ContractItem{Name: f.name}) == 1
 }
 
 func (f *residentPaidBagFlight) readyAtOrigin(w *World, e *entity, now time.Time) bool {
-	return e.floor == f.origin && f.holdsTicket(w, e, now)
+	return e.floor == f.origin && f.canResumeWithFeather(w, e, now)
 }
 
 func queuedPaidBagFlight(res *residentWorkResume) *residentPaidBagFlight {
@@ -154,7 +168,7 @@ func (w *World) paidBagReturnDoor(e *entity, f *residentPaidBagFlight) (aiWaypoi
 // A different floor is not a stale receipt while returning by legal doors.
 // Interpreter entry is still restricted to the original floor.
 func (f *residentPaidBagFlight) canHold(w *World, e *entity, now time.Time) bool {
-	if !f.holdsTicket(w, e, now) {
+	if !f.canResumeWithFeather(w, e, now) {
 		return false
 	}
 	if e.floor == f.origin {
@@ -166,7 +180,7 @@ func (f *residentPaidBagFlight) canHold(w *World, e *entity, now time.Time) bool
 
 func (w *World) stepPaidBagReturn(e *entity, f *residentPaidBagFlight) bool {
 	r := e.aiActor.resident
-	if r.sharedAssist != nil || e.assistTask != nil || !f.holdsTicket(w, e, w.now()) {
+	if r.sharedAssist != nil || e.assistTask != nil || !f.canResumeWithFeather(w, e, w.now()) {
 		return false
 	}
 	door, ok := w.paidBagReturnDoor(e, f)
