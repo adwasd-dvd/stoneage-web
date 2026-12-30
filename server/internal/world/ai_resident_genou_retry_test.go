@@ -213,6 +213,7 @@ func TestResidentGenouRetry2703(t *testing.T) {
 	for _, name := range []string{
 		"native_first", "shared_first", "cross_floor_after_win", "paused_resume_after_guard_hold",
 		"injured_main_native_checkout", "injured_main_shared_checkout",
+		"injured_mount_native_checkout", "injured_mount_shared_checkout",
 	} {
 		t.Run(name, func(t *testing.T) {
 			checkGenouTwoPetFare2703(t, 11208, false, false, false, false, name)
@@ -497,7 +498,8 @@ func checkGenouTacticFare2703(t *testing.T, supply, oldSkill bool) {
 func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, oldSpent bool, paidCase string) {
 	t.Helper()
 	injuredAtCheckout := paidCase == "injured_main_native_checkout" || paidCase == "injured_main_shared_checkout"
-	sharedFirst := paidCase == "shared_first" || paidCase == "injured_main_shared_checkout"
+	injuredMountAtCheckout := paidCase == "injured_mount_native_checkout" || paidCase == "injured_mount_shared_checkout"
+	sharedFirst := paidCase == "shared_first" || paidCase == "injured_main_shared_checkout" || paidCase == "injured_mount_shared_checkout"
 	w, _, _ := setup(t)
 	completed := false
 	w.Do(func() {
@@ -562,7 +564,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 		recover := func() {
 			w.placeOnFloor(e, fishingVillage, x, y, 0)
 			e.char.HP, e.char.MP = w.maxHPMP(e)
-			if injuredAtCheckout {
+			if injuredAtCheckout || injuredMountAtCheckout {
 				w.healPets(e)
 			} else {
 				main.HP, reserve.HP = w.petMaxHP(main), w.petMaxHP(&reserve)
@@ -571,6 +573,9 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			w.improveResidentBattlePet(e)
 			if w.petAt(e, e.pets.Battle) != main {
 				t.Fatal("recovered main pet was not chosen by the native selector")
+			}
+			if injuredMountAtCheckout {
+				w.maintainAIActorMount(e)
 			}
 		}
 		settle := func(floor int, weak, win bool) residentTrainingLoadout {
@@ -594,6 +599,9 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			build := *ft.initialTrainingLoadout
 			if build != w.residentTrainingLoadout(e) || build.PetAttack == 0 || ft.genouUsedSkill != 0 {
 				t.Fatalf("opening did not snapshot the actual selected pet: %+v", build)
+			}
+			if injuredMountAtCheckout && ft.b.F[ft.slot].Ride != nil {
+				t.Fatal("the real guard opening must be on foot with the injured mount unused")
 			}
 			cash, tickets := e.char.Gold, count()
 			if win {
@@ -755,6 +763,90 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			if !w.stepResidentScript(e) || e.floor != plan.StartFeather || count() != 0 || e.char.Gold != cash {
 				t.Fatal("resumed native step must actually land using the held ticket, with no new charge")
 			}
+			completed = true
+			return
+		}
+		if injuredMountAtCheckout {
+			e.pets.Pets[1] = nil // only the independent fighter and the original mount
+			e.char.Sprite, e.char.Charm = 100005, 100
+			e.pets.LearnRide = RidePetLevel
+			if w.game.Ride == nil {
+				t.Fatal("fixture needs the real riding catalogue")
+			}
+			enemy := w.aiActorMountEnemy(e)
+			if enemy == 0 {
+				t.Fatal("fixture needs a native common mount for this character sprite")
+			}
+			mount := w.petFromEnemy(w.game.Battle.Enemies[enemy])
+			mount.Owner, mount.Level, mount.VariableAI = e.char.ID, 104, 10000
+			mount.Vital, mount.Str, mount.Tgh, mount.Dex = 15000, 14500, 15500, 11000
+			mount.HP = w.petMaxHP(mount)
+			e.pets.Pets[2] = mount
+			w.maintainAIActorMount(e)
+			if e.pets.Ride != 2 || e.pets.Battle != 0 {
+				t.Fatal("the native selector must ride this pet without replacing the main fighter")
+			}
+			mounted := w.residentTrainingLoadout(e)
+			mount.HP = 1
+			w.maintainAIActorMount(e)
+			if e.pets.Ride != -1 || e.pets.Battle != 0 || w.rideInfo(e, mount) != "ok" || mount.HP*10 >= w.petMaxHP(mount)*3 ||
+				w.residentQuestTravelPet(e) != 0 || w.residentNeedsTrainingPetClinic(e) || w.residentQuestDepartureBlock(e) != "" {
+				t.Fatal("only the mount injury should force walking; native departure must still be possible")
+			}
+			onFoot, cash := w.residentTrainingLoadout(e), e.char.Gold
+			if !mounted.saferForPaidRetry(onFoot) || mounted.PetAttack != onFoot.PetAttack || mounted.PetDefense != onFoot.PetDefense || mounted.PetHealth != onFoot.PetHealth {
+				t.Fatal("the restored mount alone must cross the old threshold without counting the same pet twice")
+			}
+			for before := 0; before < 2; before++ {
+				quote, ok := w.residentQuestTravelQuote(e, plan)
+				if !ok || quote.offer != offer || e.pets.Ride >= 0 || mount.HP != 1 {
+					t.Fatal("native counter must offer the ticket while the original mount is still injured")
+				}
+				if sharedFirst == (before == 0) {
+					if spent := shared(7500); spent != 7500 {
+						t.Fatalf("shared checkout %d spent %d, want 7500", before+1, spent)
+					}
+				} else if !w.stepResidentQuestTravel(e, plan) {
+					t.Fatalf("native checkout %d did not occur", before+1)
+				}
+				if e.char.Gold != cash-(before+1)*7500 || count() != before+1 || !r.genouPaid.recent(e, *clock) ||
+					r.genouPaid.build != onFoot || len(r.genouGuardLosses) != 0 || mount.HP != 1 || e.pets.Ride >= 0 {
+					t.Fatalf("checkout %d must charge once and record only the real on-foot purchase", before+1)
+				}
+			}
+			depart()
+			*clock = clock.Add(time.Second)
+			lost := lose(false)
+			if lost != onFoot || e.pets.Ride != 2 || e.pets.Pets[2] != mount || mount.HP != w.petMaxHP(mount) ||
+				w.residentTrainingLoadout(e) != mounted || w.genouImprovedSkillRetry(e, floor, 0) {
+				t.Fatal("the real loss must be on foot; the only later change is healing and remounting the original individual")
+			}
+			checkout := *r.genouPaid
+			blockedAt(floor, lost, 0)
+			if r.genouPaid == nil || *r.genouPaid != checkout {
+				t.Fatal("a refused remount purchase must not update checkout evidence")
+			}
+			if sharedFirst {
+				// A truly new individual may be the real upgrade even with
+				// the same species, name and stats. Do not match them by slot.
+				newMount := *mount
+				w.dismount(e)
+				e.pets.Pets[2] = &newMount
+				w.maintainAIActorMount(e)
+				if e.pets.Ride != 2 || w.residentTrainingLoadout(e) != mounted {
+					t.Fatal("new individual must actually be selected with the same mounted stats")
+				}
+			} else {
+				mount.Vital += 15000
+				mount.Str += 15000
+				mount.Tgh += 15000
+				mount.Dex += 15000
+				w.healPets(e)
+				if e.pets.Ride != 2 || !w.residentTrainingLoadout(e).saferForPaidRetry(mounted) {
+					t.Fatal("real mount growth must exceed the original mounted-capable build")
+				}
+			}
+			pay(sharedFirst)
 			completed = true
 			return
 		}

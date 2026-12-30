@@ -53,11 +53,12 @@ func (l genouGuardLoss) recent(life int64, rebirth int, now time.Time) bool {
 // A real checkout may precede any guard contact or a win on an earlier floor.
 // The session-local basis remains separate from actual guard outcomes.
 type genouPaidBuild struct {
-	life    int64
-	rebirth int
-	at      time.Time
-	build   residentTrainingLoadout
-	injured [PetSlots]genouPaidPet
+	life      int64
+	rebirth   int
+	at        time.Time
+	build     residentTrainingLoadout
+	injured   [PetSlots]genouPaidPet
+	unmounted [PetSlots]genouPaidPet
 }
 
 // This is the exact carried individual, not its slot, name or species.
@@ -80,15 +81,29 @@ func (p *genouPaidBuild) recent(e *entity, now time.Time) bool {
 	return p.sameLife(e) && recentGenouCheckout(p.at, now)
 }
 
-func (p *genouPaidBuild) injuredPet(e *entity, pet *Pet, now time.Time) genouPaidPet {
-	if pet != nil && p.sameLife(e) {
-		for _, entry := range p.injured {
+func genouRecentPaidPet(entries *[PetSlots]genouPaidPet, pet *Pet, now time.Time) genouPaidPet {
+	if pet != nil {
+		for _, entry := range entries {
 			if entry.pet == pet && recentGenouCheckout(entry.at, now) {
 				return entry
 			}
 		}
 	}
 	return genouPaidPet{}
+}
+
+func (p *genouPaidBuild) injuredPet(e *entity, pet *Pet, now time.Time) genouPaidPet {
+	if !p.sameLife(e) {
+		return genouPaidPet{}
+	}
+	return genouRecentPaidPet(&p.injured, pet, now)
+}
+
+func (p *genouPaidBuild) injuredMount(e *entity, pet *Pet, now time.Time) genouPaidPet {
+	if !p.sameLife(e) {
+		return genouPaidPet{}
+	}
+	return genouRecentPaidPet(&p.unmounted, pet, now)
 }
 
 func (w *World) genouCheckoutInjuredPets(e *entity, paid *genouPaidBuild, now time.Time) (out [PetSlots]genouPaidPet) {
@@ -108,6 +123,53 @@ func (w *World) genouCheckoutInjuredPets(e *entity, paid *genouPaidBuild, now ti
 		if !w.residentBattlePetAvailable(&probe, slot) || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
 			continue
 		}
+		build := w.residentTrainingLoadout(&probe)
+		if previous := out[slot]; previous.pet == nil || build == previous.build || build.saferForPaidRetry(previous.build) {
+			out[slot] = genouPaidPet{pet: pet, at: now, build: build}
+		}
+	}
+	return out
+}
+
+// Compare the original mounted-capable lineup, not a new mount added by
+// healing. Probe the original battle slot plus this exact rider on copies;
+// never assign the same pet both roles or take the best stats across mounts.
+func (w *World) genouCheckoutInjuredMounts(e *entity, paid *genouPaidBuild, now time.Time) (out [PetSlots]genouPaidPet) {
+	if e.pets == nil {
+		return out
+	}
+	for slot, pet := range e.pets.Pets {
+		out[slot] = paid.injuredMount(e, pet, now)
+	}
+	if w.game.Ride == nil || e.pets.Ride >= 0 || e.char.Pig > 0 ||
+		!w.residentBattlePetAvailable(e, e.pets.Battle) || e.assistOwnsLineup() || w.pendingScriptFormation(e) || e.busy() {
+		return out
+	}
+	r := e.aiActor.resident
+	petFirst := w.aiActors != nil && w.aiActors.petFirstCampaign
+	if petFirst && w.stoneCampaignOnFoot(e) || e.aiActor.goal == guardianHuntGoal && e.char.Trans == 0 &&
+		w.residentSeeksRebirthGuardian(e) && w.guardianAvailableHere(e) {
+		return out
+	}
+	baseline := w.residentMountValue(e, nil)
+	for slot, pet := range e.pets.Pets {
+		if pet == nil || slot == e.pets.Battle || pet.Away || pet.CommissionID != 0 ||
+			residentKeepsMarefia(pet) || katanAtTarget(&e.char, pet) || doctorRecruit(e, pet) ||
+			petFirst && residentCampaignProfile(e) && pet == e.aiActor.mmTarget ||
+			r.practicePet != nil && r.previousBattlePet != nil && (pet == r.practicePet || pet == r.previousBattlePet) {
+			continue
+		}
+		maxHP := w.petMaxHP(pet)
+		if pet.HP*10 >= maxHP*3 || w.rideInfo(e, pet) != "ok" {
+			continue
+		}
+		ready := *pet
+		ready.HP = maxHP
+		if w.residentMountValue(e, &ready) <= baseline {
+			continue
+		}
+		probe, bag := *e, *e.pets
+		probe.pets, bag.Ride, bag.Pets[slot] = &bag, slot, &ready
 		build := w.residentTrainingLoadout(&probe)
 		if previous := out[slot]; previous.pet == nil || build == previous.build || build.saferForPaidRetry(previous.build) {
 			out[slot] = genouPaidPet{pet: pet, at: now, build: build}
@@ -216,9 +278,10 @@ func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
 		fare.build = w.residentTrainingLoadout(e)
 	}
 	paid := r.genouPaid
-	var injured genouPaidPet
+	var injured, remount genouPaidPet
 	if fare.hasBuild {
 		injured = paid.injuredPet(e, w.petAt(e, e.pets.Battle), now)
+		remount = paid.injuredMount(e, w.petAt(e, e.pets.Ride), now)
 	}
 	for i, floor := range genouRetryFloors {
 		loss := r.genouGuardLosses[floor]
@@ -230,7 +293,8 @@ func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
 		// is strictly stronger across all relevant stats.
 		improvesPaid := !paid.recent(e, now) || loss.At.Before(paid.at) || fare.build.saferForPaidRetry(paid.build)
 		improvesInjured := injured.pet == nil || loss.At.Before(injured.at) || fare.build.saferForPaidRetry(injured.build)
-		if fare.hasBuild && improvesPaid && improvesInjured && fare.build.saferForPaidRetry(loss.Build) {
+		improvesRemount := remount.pet == nil || loss.At.Before(remount.at) || fare.build.saferForPaidRetry(remount.build)
+		if fare.hasBuild && improvesPaid && improvesInjured && improvesRemount && fare.build.saferForPaidRetry(loss.Build) {
 			fare.improvedFloors |= 1 << i
 			continue
 		}
@@ -252,14 +316,15 @@ func (w *World) noteGenouPaidFare(e *entity, fare genouFareBasis) {
 	}
 	r, now := e.aiActor.resident, w.now()
 	paid := r.genouPaid
-	next := genouPaidBuild{life: e.char.ID, rebirth: e.char.Trans, injured: w.genouCheckoutInjuredPets(e, paid, now)}
+	next := genouPaidBuild{life: e.char.ID, rebirth: e.char.Trans,
+		injured: w.genouCheckoutInjuredPets(e, paid, now), unmounted: w.genouCheckoutInjuredMounts(e, paid, now)}
 	if paid.recent(e, now) {
 		next.at, next.build = paid.at, paid.build
 	}
 	if fare.hasBuild && (next.at.IsZero() || fare.build == next.build || fare.build.saferForPaidRetry(next.build)) {
 		next.at, next.build = now, fare.build
 	}
-	if !next.at.IsZero() || next.injured != ([PetSlots]genouPaidPet{}) {
+	if !next.at.IsZero() || next.injured != ([PetSlots]genouPaidPet{}) || next.unmounted != ([PetSlots]genouPaidPet{}) {
 		r.genouPaid = &next
 	}
 	for i, floor := range genouRetryFloors {
