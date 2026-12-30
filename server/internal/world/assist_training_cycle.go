@@ -231,6 +231,34 @@ func (w *World) trainingReturnOffer(e *entity) residentSupplyPurchase {
 	})
 }
 
+// Only self-chosen solo practice with a usable fishing-village record
+// can omit the contingency purchase. Recheck on every village kit beat;
+// returnFromTraining still enforces the live native blockers at return time.
+func (w *World) trainingHasFreeLocalReturn(e *entity, task *playerAssistTask) bool {
+	t := task.training
+	if !isResident(e) || e.floor != fishingVillage || e.party != nil || e.bus != nil || e.follow != nil ||
+		e.assistTask != task || task.state != "running" || task.start.ID != trainingCampaignID || !t.pairPractice || !t.destination.campaign ||
+		t.destination.stage != 0 || t.destination.petPair || t.destination.trio ||
+		t.destination.goals == nil || t.destination.goals.target[0] <= 0 || w.automaticWarpBlocked(e) {
+		return false
+	}
+	run := e.aiActor.resident.sharedAssist
+	if run == nil || run.entity != e || run.task != task || run.id != trainingCampaignID {
+		return false
+	}
+	home, block := w.checkReturnHome(e)
+	if block != returnHomeAllowed || home.Floor != fishingElderHouse {
+		return false
+	}
+	floor := w.game.Floors[home.Floor]
+	if floor == nil || !floor.In(home.X, home.Y) || !w.game.Tiles.Walkable(floor, home.X, home.Y) ||
+		w.blockedByGround(home.Floor, home.X, home.Y) {
+		return false
+	}
+	_, warp := w.game.WarpAt(home.Floor, home.X, home.Y)
+	return !warp
+}
+
 func trainingBottles(w *World, e *entity) int {
 	n := 0
 	for _, it := range e.inv[data.EquipSlots:] {
@@ -309,7 +337,8 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 	}
 	cash := w.residentDiscretionaryGold(e)
 	if e.floor == fishingVillage {
-		if !t.destination.trioVillageTrip() && w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
+		if !t.destination.trioVillageTrip() && !w.trainingHasFreeLocalReturn(e, task) &&
+			w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
 			offer := w.trainingReturnOffer(e)
 			if offer.shop != nil && offer.good.price <= cash {
 				if walk(residentCounter(offer.shop), "buy") {

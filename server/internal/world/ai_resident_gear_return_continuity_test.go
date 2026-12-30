@@ -33,6 +33,7 @@ func TestResidentGearReturnAdjacentComparison615(t *testing.T) {
 		{"adjusted_exact_half", [13]residentBid{exact, practice, tail}, true},
 		{"adjusted_just_over_half", [13]residentBid{exact, outside, tail}, false},
 		{"practice_already_won", [13]residentBid{practice, fresh, tail}, false},
+		{"different_practice_id_unchanged", [13]residentBid{fresh, {Goal: "pet", Script: trioTrainingID, Rate: practice.Rate}, tail}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, want := tc.menu, tc.menu
@@ -44,6 +45,35 @@ func TestResidentGearReturnAdjacentComparison615(t *testing.T) {
 			}
 		})
 	}
+	t.Run("adjacent_trio_swaps", func(t *testing.T) {
+		pair := residentBid{Goal: "pet", Script: trioTrainingID, Rate: practice.Rate}
+		got, want := [13]residentBid{fresh, pair, tail}, [13]residentBid{pair, fresh, tail}
+		if !w.compareAdjacentGearReturnBids(e, &got, quest, trioTrainingID) || !reflect.DeepEqual(got, want) {
+			t.Fatal("eligible adjacent two-pet practice did not swap just the first two")
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		bid  residentBid
+	}{{"ledger_practice_veto", practice}, {"ledger_fresh_quest_veto", fresh}} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(615, 0)
+			blocked := &World{now: func() time.Time { return now }, aiActors: &aiActorRoster{workLedger: residentLedgerOn}}
+			actor := &entity{aiActor: &aiActorProfile{resident: &aiResident{workLedger: &residentWorkLedger{Blocked: []residentWorkBlock{{
+				Key: residentBidWorkKey(tc.bid), Reason: residentBlockRoute, At: now, RetryAfter: now.Add(time.Minute),
+			}}}}}}
+			got := [13]residentBid{fresh, practice, tail}
+			want := got
+			if !blocked.residentWorkBlocked(actor, tc.bid) || blocked.compareAdjacentGearReturnBids(actor, &got, quest, trainingCampaignID) || !reflect.DeepEqual(got, want) {
+				t.Fatal("a live ledger veto must keep the entire ranking unchanged")
+			}
+		})
+	}
+	t.Run("raw_exact_and_just_below_floor", func(t *testing.T) {
+		if !freshGearReturnQuestScoreWithinMargin(3.5, 3.5) || freshGearReturnQuestScoreWithinMargin(math.Nextafter(3.5, math.Inf(-1)), 3.5) {
+			t.Fatal("the lower edge must admit 3.5 but not the immediately lower score")
+		}
+	})
 	t.Run("raw_exact_four", func(t *testing.T) {
 		if !freshGearReturnQuestScoreWithinMargin(4, 3.5) {
 			t.Fatal("the unadjusted score at the upper edge must still allow comparison")
@@ -64,12 +94,16 @@ func TestResidentHeroShellMidwalkRecheck615(t *testing.T) {
 	for _, scenario := range []string{"natural_due_walk_without_rerank", "explicit_due_rank_keeps_live_run", "explicit_due_rank_keeps_real_checkpoint"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := trainingCampaignTestWorld(t)
-			w.Do(func() { heroShellMidwalkRecheck615(t, w, path, scenario) })
+			completed := false
+			w.Do(func() { heroShellMidwalkRecheck615(t, w, path, scenario, &completed) })
+			if panics := w.Panics(); !completed || panics != 0 {
+				t.Fatalf("midwalk control did not reach its success boundary: completed=%t World panics=%d", completed, panics)
+			}
 		})
 	}
 }
 
-func heroShellMidwalkRecheck615(t *testing.T, w *World, path, scenario string) {
+func heroShellMidwalkRecheck615(t *testing.T, w *World, path, scenario string, completed *bool) {
 	t.Helper()
 	clock, now := w.now, w.now()
 	w.now = func() time.Time { return now }
@@ -171,6 +205,7 @@ func heroShellMidwalkRecheck615(t *testing.T, w *World, path, scenario string) {
 	}
 	var trace residentPracticeRankingTrace
 	var checkpoint *scriptCheckpoint
+	var rankedFirst residentBid
 	if scenario == "explicit_due_rank_keeps_real_checkpoint" {
 		if why := w.trySuspendResidentScript(e, "midwalk test pause"); why != "" {
 			t.Errorf("native midwalk checkpoint refused: %s", why)
@@ -207,6 +242,11 @@ func heroShellMidwalkRecheck615(t *testing.T, w *World, path, scenario string) {
 			t.Errorf("expected a real ordinary ranking, not a return exception: calls=%d", trace.calls)
 			return
 		}
+		rankedFirst = r.intent.Ranking[0]
+		if rankedFirst.Goal == "" || rankedFirst.Rate <= 0 {
+			t.Error("explicit ranking did not produce an observable first bid")
+			return
+		}
 		if checkpoint == nil {
 			if !live(run) || r.scriptCheckpoint != nil {
 				t.Error("explicit ranking replaced the original live run or PC")
@@ -235,7 +275,9 @@ func heroShellMidwalkRecheck615(t *testing.T, w *World, path, scenario string) {
 			return
 		}
 		if r.lastMoved.After(lastMove) && distance() < midDistance {
-			t.Logf("shell approach continued at native PC0 after %d observed ranking call(s), resumed_checkpoint=%t", trace.calls, checkpoint != nil)
+			t.Logf("shell approach continued at native PC0 after %d observed ranking call(s), resumed_checkpoint=%t, first_goal=%q first_quest=%q first_script=%q first_rate=%.3f",
+				trace.calls, checkpoint != nil, rankedFirst.Goal, rankedFirst.Quest, rankedFirst.Script, rankedFirst.Rate)
+			*completed = true
 			return
 		}
 	}
