@@ -154,10 +154,11 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 		var trace *shinzoWait615Trace
 		if !bossEntry && level == MaxLevel-1 {
 			initial := readShinzoWait615Trace(w, e)
-			trace = &shinzoWait615Trace{start: start, actor: p, initial: initial, previous: initial}
+			trace = &shinzoWait615Trace{start: start, actor: p, initial: initial, previous: initial, ordinary: ordinary}
 			defer func() { trace.finish(t, now) }()
 		}
 		pulse := func() (waits bool, actorFrame shinzoWait615Frame, trainingAdvance bool) {
+			trace.beforeResident(t, w, e, now)
 			w.tickAIActors()
 			// Attribute the wait to this dispatch, before another executor runs.
 			waits, actorFrame = p.goal == peerWait, readShinzoWait615(w, e)
@@ -331,6 +332,8 @@ func runShinzoWait615(t *testing.T, path string, level int, peerCaves, ordinary,
 // and counts, never task identifiers, text or per-payment guesses.
 type shinzoWait615ObservedTask struct {
 	Kind                         assistTaskKind
+	Controller                   string // fixed test vocabulary, not the task ID
+	SupplyLine, SupplyLines      int
 	State, HoldState             assistTaskState
 	Reason, HoldReason, Handback assistTaskReason
 	Bound, AdmissionPause        bool
@@ -364,6 +367,7 @@ type shinzoWait615TraceFrame struct {
 	status                         shinzoWait615ObservedTask
 	prep                           shinzoWait615ObservedPrep
 	activity, intent               residentActivity
+	ranking                        *[13]residentBid // pointer compared, never printed
 	historySeq                     int
 	scriptCooldown                 time.Time // compared only; a changed deadline is not a rejected start
 	pendingGoldNote                string    // compared only; not a receipt
@@ -377,8 +381,8 @@ func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
 		bag: make(map[int]int), moved: r.lastMoved, xpAt: r.lastXPAt, fight: e.fight,
 		dungeon: r.trainingRoute, nativeRoute: r.nativeRouteID, task: e.assistTask, hold: r.sharedAssist,
 		activity: r.activity, intent: residentIntentActivity[r.intent.Goal], pendingGoldNote: e.residentGoldReason,
-		scriptCooldown: r.lastScriptUntil,
-		status:         shinzoWait615ObservedTask{Cursor: -1, Handback: r.sharedAssistHandback.reason},
+		scriptCooldown: r.lastScriptUntil, ranking: r.intent.Ranking,
+		status: shinzoWait615ObservedTask{Cursor: -1, Handback: r.sharedAssistHandback.reason},
 	}
 	// Only fixed built-in village labels; do not emit the presentation goal.
 	switch e.aiActor.goal {
@@ -410,6 +414,19 @@ func readShinzoWait615Trace(w *World, e *entity) shinzoWait615TraceFrame {
 		result := task.result()
 		f.status.Kind, f.status.State, f.status.Reason = task.kind, result.State, result.Reason
 		f.training = task.training
+		switch {
+		case task.start.ID == villageSupplyScript.ID && task.care != nil && task.care.supply != nil:
+			supply := task.care.supply
+			f.status.Controller = "village_supply"
+			f.status.SupplyLine, f.status.SupplyLines = supply.next, len(supply.lines)
+		case f.training != nil:
+			f.status.Controller = shinzo615PracticeFamily(task.start.ID)
+			if f.status.Controller == "" {
+				f.status.Controller = "other_training"
+			}
+		default:
+			f.status.Controller = "other_task"
+		}
 		if task.hasRoute {
 			switch task.route.Action {
 			case activities.RouteWalk, activities.RouteBuy, activities.RouteWarp, activities.RoutePause, "charm-pet":
@@ -444,6 +461,112 @@ type shinzoWait615Trace struct {
 	creation, binding, switches, detachments int
 	preparation, rejection                   int
 	assets, gold, nonGold                    int
+	ordinary                                 bool
+	shopEntered, shopLeft, villageReturned   bool
+	practiceEligible, rankSinceEligible      bool
+	precheckAfterReturn, rankingAfterReturn  bool
+	readinessLogged, rankings                int
+	previousReady                            shinzo615PracticeReady
+}
+
+func shinzo615PracticeFamily(id string) string {
+	switch id {
+	case trainingCampaignID:
+		return "self_practice"
+	case trioTrainingID:
+		return "trio_practice"
+	case petTrainingID:
+		return "pair_practice"
+	}
+	return ""
+}
+
+type shinzo615PracticeReady struct {
+	PracticeStartFloor, Busy, TaskAttached, SharedHold bool
+	Returning, IntentHeld, IntentThrottle, ClockDue    bool
+	PairEligible, SelfEligible                         bool
+}
+
+// Sample at the existing virtual time before the resident pulse, so an
+// expiring cooldown is not read at the previous tick's time. These are the
+// native local practice-candidate checks only: neither full ranking nor
+// dispatch is invoked. A positive does not prove that practice won a bid.
+func (trace *shinzoWait615Trace) beforeResident(t *testing.T, w *World, e *entity, now time.Time) {
+	if trace == nil || !trace.ordinary || trace.gap || e.aiActor != trace.actor || trace.actor.entity != e || trace.actor.resident == nil || e.inv == nil {
+		return // observe owns attribution gap reporting
+	}
+	p, r := trace.actor, trace.actor.resident
+	ready := shinzo615PracticeReady{
+		PracticeStartFloor: e.floor == fishingVillage || e.floor == fishingElderHouse,
+		Busy:               e.busy(), TaskAttached: e.assistTask != nil, SharedHold: r.sharedAssist != nil,
+		Returning: r.returning, IntentHeld: now.Before(r.intent.Until), IntentThrottle: now.Before(r.nextIntent),
+		ClockDue: !p.suspended && !now.Before(p.nextStep) && !now.Before(w.aiActors.nextTick),
+	}
+	if ready.PracticeStartFloor && !ready.Busy && !ready.TaskAttached && !ready.SharedHold {
+		ready.PairEligible = w.residentPairPractice(e)
+		if !ready.PairEligible { // self-practice is the normal fallback to pair practice
+			pets, _ := w.residentPracticeGoals(e)
+			ready.SelfEligible = pets != [PetSlots]*Pet{}
+		}
+	}
+	firstEligible := !trace.practiceEligible && (ready.PairEligible || ready.SelfEligible)
+	trace.practiceEligible = trace.practiceEligible || firstEligible
+	firstAfterReturn := trace.villageReturned && !trace.precheckAfterReturn
+	trace.precheckAfterReturn = trace.precheckAfterReturn || firstAfterReturn
+	if firstEligible || firstAfterReturn || trace.readinessLogged < 6 && (trace.seq == 0 || ready != trace.previousReady && ready.PracticeStartFloor) {
+		trace.readinessLogged++
+		t.Logf("r5 seq=%d +%s before_resident practice_precheck floor=%d first_eligible=%t first_after_return=%t state=%+v (local candidate checks, not ranking or dispatch)",
+			trace.seq+1, now.Sub(trace.start), e.floor, firstEligible, firstAfterReturn, ready)
+	}
+	trace.previousReady = ready
+}
+
+func (trace *shinzoWait615Trace) observeOrdinary(t *testing.T, now time.Time, stage string, a, b shinzoWait615TraceFrame, aIDs, bIDs [3]int, intent residentIntent) {
+	if !trace.ordinary {
+		return
+	}
+	from, to := a.pos[0], b.pos[0]
+	markFloor := func(label string) {
+		t.Logf("r5 seq=%d +%s %s %s floor=%d→%d task/training/hold=%v→%v state=%+v→%+v",
+			trace.seq, now.Sub(trace.start), stage, label, from, to, aIDs, bIDs, a.status, b.status)
+	}
+	switch {
+	case from != to && to == fishingCircuit.gearShopFloor && !trace.shopEntered:
+		trace.shopEntered = true
+		markFloor("first_gear_shop_entry")
+	case from != to && from == fishingCircuit.gearShopFloor && !trace.shopLeft:
+		trace.shopLeft = true
+		markFloor("first_gear_shop_exit")
+	}
+	if trace.shopLeft && from != to && to == fishingVillage && !trace.villageReturned {
+		trace.villageReturned = true
+		markFloor("first_village_return_after_gear_shop")
+	}
+	if b.ranking == nil || b.ranking == a.ranking {
+		return
+	}
+	trace.rankings++
+	firstSinceEligible := trace.practiceEligible && !trace.rankSinceEligible
+	trace.rankSinceEligible = trace.rankSinceEligible || firstSinceEligible
+	firstAfterReturn := trace.villageReturned && !trace.rankingAfterReturn
+	trace.rankingAfterReturn = trace.rankingAfterReturn || firstAfterReturn
+	if trace.rankings > 4 && !firstSinceEligible && !firstAfterReturn {
+		return
+	}
+	var self, pair, trio bool
+	for _, bid := range *b.ranking {
+		switch shinzo615PracticeFamily(bid.Script) {
+		case "self_practice":
+			self = true
+		case "pair_practice":
+			pair = true
+		case "trio_practice":
+			trio = true
+		}
+	}
+	t.Logf("r5 seq=%d +%s %s ranking_replaced#%d floor=%d first_since_eligible=%t first_after_return=%t intent=%q selected_practice=%q offers_self/pair/trio=%t/%t/%t task/training/hold=%v→%v (same phase does not imply intra-phase order)",
+		trace.seq, now.Sub(trace.start), stage, trace.rankings, to, firstSinceEligible, firstAfterReturn, b.intent,
+		shinzo615PracticeFamily(residentSelectedBid(intent).Script), self, pair, trio, aIDs, bIDs)
 }
 
 func (trace *shinzoWait615Trace) ordinal(instance any) int {
@@ -484,6 +607,7 @@ func (trace *shinzoWait615Trace) observe(t *testing.T, w *World, e *entity, now 
 	a, b := trace.previous, readShinzoWait615Trace(w, e)
 	trace.previous = b
 	aIDs, bIDs := trace.ordinals(a), trace.ordinals(b)
+	trace.observeOrdinary(t, now, stage, a, b, aIDs, bIDs, e.aiActor.resident.intent)
 	motion := b.moved.After(a.moved) && b.moved.Equal(now)
 	landing := a.rideAt != b.rideAt && b.rideAt.Equal(now) && a.pos[0] != b.pos[0] && b.pos[0] == b.rideFloor
 	fight := b.fight != nil && b.fight != a.fight
@@ -607,6 +731,10 @@ func (trace *shinzoWait615Trace) finish(t *testing.T, now time.Time) {
 	t.Logf("r5 end +%s seq=%d observation_gap=%t first_action_seen=%t task_attachments=%d training_bindings=%d instance_switches=%d detached_or_training_changed=%d prep_changes=%d rejections_or_pauses=%d asset_boundaries=%d gold_boundaries=%d; last_observed pos=%v level=%d exp=%d balance=%d→%d fares=%v→%v task/training/hold=%v state=%+v; unobserved controller/rejection/transaction stays unknown",
 		now.Sub(trace.start), trace.seq, trace.gap, trace.first, trace.creation, trace.binding, trace.switches, trace.detachments, trace.preparation, trace.rejection, trace.assets, trace.gold,
 		b.pos, b.level, b.exp, trace.initial.gold, b.gold, trace.initial.fares, b.fares, trace.ordinals(b), b.status)
+	if trace.ordinary {
+		t.Logf("r5 end ordinary shop_entry/exit/village_return=%t/%t/%t eligible_precheck=%t rankings_replaced=%d ranking_since_eligible=%t",
+			trace.shopEntered, trace.shopLeft, trace.villageReturned, trace.practiceEligible, trace.rankings, trace.rankSinceEligible)
+	}
 }
 
 type shinzoWait615Frame struct {
