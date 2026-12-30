@@ -308,6 +308,11 @@ func (l *residentWorkLedger) pendingResumes() uint64 {
 	if l.Resume != nil {
 		n++
 	}
+	for i := range l.Blocked {
+		if f := l.Blocked[i].paidBag; f != nil && !f.settled {
+			n++ // moved out of the dispatch queue, still the same attempt
+		}
+	}
 	return n
 }
 
@@ -1105,6 +1110,9 @@ type residentResumeProof struct {
 
 func (w *World) recordResidentWorkResume(e *entity, l *residentWorkLedger, work residentWorkItem) {
 	if res := l.Resume; res != nil && res.Key == work.Key {
+		if queuedPaidBagFlight(res) != nil {
+			return // only the native consumption of the bound item settles it
+		}
 		if r := e.aiActor.resident; r.unpaidHeroBagReturn() == res {
 			return // walking toward the unpaid counter is not a resumed script
 		}
@@ -1216,7 +1224,13 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	// Evicted entries and pre-start funding frames may legitimately
 	// have no entry. A missed handback is not a failed script attempt.
 	if res := l.Resume; res != nil {
-		if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
+		if f := queuedPaidBagFlight(res); f != nil {
+			if !now.Before(res.Deadline) {
+				w.abandonPaidBagFlight(e, f, "补购后接回超时", "deadline")
+			} else if !f.canHold(w, e, now) {
+				w.abandonPaidBagFlight(e, f, "补购物品、运行或条件已失效", "")
+			}
+		} else if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
 			stats.ResumeMisses.Closed++
 			stats.ResumeFailed++
 			l.Resume = nil
@@ -1340,6 +1354,13 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		kind = "背包"
 	}
 	item := l.current
+	if f := queuedPaidBagFlight(l.Resume); f != nil {
+		// An unrelated detour cannot requeue the paid exact step as a fresh script.
+		w.abandonPaidBagFlight(e, f, "已付原步骤又被打断："+kind, "interrupted")
+		if item.Key == f.key {
+			return
+		}
+	}
 	// A funded quest is a time-limited purchase authorization. A detour
 	// frame has no deadline, so leave a fresh decision to the planner.
 	requeue := l.Resume != nil && item.Key == "" && !l.Resume.fundedActivity()
@@ -1412,7 +1433,9 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 		return
 	}
 	// A restored detour can supersede an attempt saved alongside it.
-	if l.Resume != nil {
+	if f := queuedPaidBagFlight(l.Resume); f != nil {
+		w.abandonPaidBagFlight(e, f, "已付原步骤被另一个接回替换", "superseded")
+	} else if l.Resume != nil {
 		stats.ResumeMisses.Superseded++
 		stats.ResumeFailed++
 	}

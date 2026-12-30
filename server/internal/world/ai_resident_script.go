@@ -376,7 +376,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run == nil {
 		return false
 	}
-	if f := run.paidBagResume; f != nil && (!f.holdsTicket(w, e, now) || len(w.contractShortfalls(e, run.script.Requirements())) != 0) {
+	if f := run.paidBagResume; f != nil && (!f.readyAtOrigin(w, e, now) || len(w.contractShortfalls(e, run.script.Requirements())) != 0) {
 		w.finishResidentScript(e, "已付原步骤的道具或条件已变化", false)
 		return false
 	}
@@ -962,11 +962,9 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	if bag != nil {
 		w.clearResidentWorkBlock(e, bag.ledger, bag.key, w.now())
 		run.paidBagResume = nil
+		w.abandonPaidBagFlight(e, bag, reason, "")
 	}
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
-	if bag != nil {
-		w.abandonPaidBagFlight(e, bag, reason)
-	}
 	run.practice.restore(w, e)
 	if a := r.activityReview; a != nil && a.run == run {
 		// Pending diagnostics may still arrive. Drop the script and make

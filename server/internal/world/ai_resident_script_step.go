@@ -416,10 +416,14 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			w.confirmLedgerFlight(e, run, flight)
 			if bag != nil {
 				bag.settled = true
+				w.detachPaidBagResume(bag)
 				run.paidBagResume = nil
 				w.clearResidentWorkBlock(e, bag.ledger, bag.key, w.now())
 				w.aiActors.workLedgerStats.Resumed++
-				w.recordAIProfile(e.aiActor, "台账", "腾格后接回原步骤 · "+run.script.Title)
+				w.recordAIProfile(e.aiActor, "台账", "实耗羽毛，接回原步骤 · "+run.script.Title)
+				// The native warp saves money/pack before the interpreter advances.
+				// Save again only after the receipt has been settled and PC advanced.
+				w.saveProgress(e)
 			}
 			return true
 		}

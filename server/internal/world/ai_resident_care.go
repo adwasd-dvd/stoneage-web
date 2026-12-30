@@ -245,7 +245,11 @@ func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
 			}
 		} else if line.ledgerOrder == nil && len(source) > 0 && source[0] != nil {
 			p := source[0]
-			line.paidBagOrder = w.paidBagFlightOrder(e, p, w.residentItemContinuation(e, p), *line)
+			if l := r.workLedger; l != nil {
+				if b := l.block("script:" + p.ID); b != nil {
+					line.paidBagOrder = w.paidBagFlightOrder(e, p, b.checkpoint, *line)
+				}
+			}
 		}
 	}
 	var program *activities.Script

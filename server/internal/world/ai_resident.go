@@ -1677,6 +1677,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if w.fixedResidentReadyForRebirth(e) && residentUnrelatedActivityScript(program) {
 				return false
 			}
+			if w.residentGapScript(e) == program {
+				if f := queuedPaidBagFlight(r.workLedger.Resume); f != nil && e.floor != f.origin {
+					return w.stepPaidBagReturn(e, f)
+				}
+			}
 			start, reachable := w.residentScriptStart(e, program)
 			if !reachable {
 				if w.parkPaidBagFlight(e, program, bid) {
@@ -1747,7 +1752,14 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 					if w.residentGapScript(e) != program {
 						return false
 					}
-					r.workLedger.Resume.checkpoint = nil
+					if f := queuedPaidBagFlight(r.workLedger.Resume); f != nil {
+						if !f.readyAtOrigin(w, e, w.now()) || f.checkpoint != checkpoint {
+							return false
+						}
+						run.paidBagResume = f
+					} else {
+						r.workLedger.Resume.checkpoint = nil
+					}
 				}
 				run.retries, run.retryReason, run.backtrack = 0, "", true
 				e.aiActor.resident.script = run

@@ -676,7 +676,7 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	}
 	spent := gold - e.char.Gold
 	if f := line.paidBagOrder; f != nil {
-		f.paid(w, e, line, count, spent)
+		f.paid(w, e, line, count, spent, c, care.side)
 	}
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {

@@ -371,7 +371,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 				w.endResidentWorkBlock(e, l, &l.Blocked[victim], now, false)
 			}
 			if f := l.Blocked[victim].paidBag; f != nil {
-				w.abandonPaidBagFlight(e, f, "缺格等待记录被替换")
+				w.abandonPaidBagFlight(e, f, "缺格等待记录被替换", "blocked")
 			}
 			l.Blocked = slices.Delete(l.Blocked, victim, victim+1)
 		}
@@ -385,7 +385,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	b.freightFunded, b.freightSale = false, nil
 	if f := b.paidBag; f != nil {
 		b.paidBag = nil
-		w.abandonPaidBagFlight(e, f, "原步骤的缺格等待被替换")
+		w.abandonPaidBagFlight(e, f, "原步骤的缺格等待被替换", "blocked")
 	}
 	b.checkpoint, b.materialRetry = nil, nil
 	b.forumRefresh = nil
@@ -539,9 +539,14 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 	// An expired head may already be settled before this observation releases gaps.
 	if l.Resume != nil || len(l.ResumeNext) > 0 {
 		if len(l.ResumeNext) >= residentLedgerStackDepth {
-			stats.ResumeMisses.QueueFull++
-			w.failResidentWorkResume(l, l.ResumeNext[0], "接回排队过多")
+			evicted := l.ResumeNext[0]
 			l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
+			if f := queuedPaidBagFlight(&evicted); f != nil {
+				w.abandonPaidBagFlight(e, f, "已付原步骤接回排队过多", "queue_full")
+			} else {
+				stats.ResumeMisses.QueueFull++
+				w.failResidentWorkResume(l, evicted, "接回排队过多")
+			}
 		}
 		l.ResumeNext = append(l.ResumeNext, res)
 		return
@@ -571,6 +576,17 @@ func (w *World) staleFundedActivity(res *residentWorkResume, now time.Time) bool
 func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now time.Time) {
 	res := l.ResumeNext[0]
 	l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
+	paid := queuedPaidBagFlight(&res)
+	if paid != nil {
+		if !now.Before(res.Deadline) {
+			w.abandonPaidBagFlight(e, paid, "补购后等待接回超时", "deadline")
+			return
+		}
+		if !paid.canHold(w, e, now) {
+			w.abandonPaidBagFlight(e, paid, "补购物品、运行或条件已失效", "")
+			return
+		}
+	}
 	if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
 		w.aiActors.workLedgerStats.ResumeMisses.Closed++
 		w.aiActors.workLedgerStats.ResumeFailed++
@@ -582,7 +598,7 @@ func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now 
 		w.failResidentWorkResume(l, res, "筹款任务已变更或接回超时")
 		return
 	}
-	if !res.fundedActivity() {
+	if !res.fundedActivity() && paid == nil {
 		res.Deadline = now.Add(residentLedgerResumeWindow)
 	}
 	res.Since, res.Tries, res.NextTry = now, 0, time.Time{}
