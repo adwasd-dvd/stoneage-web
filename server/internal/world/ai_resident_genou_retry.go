@@ -258,7 +258,8 @@ func (w *World) noteGenouMountWound(e *entity, ft *fight) {
 	if paid.sameLife(e) {
 		for i := range paid.wounds {
 			for _, wound := range paid.wounds[i] {
-				if !wound.current(now) {
+				wound = wound.remaining(now)
+				if wound.at.IsZero() {
 					continue
 				}
 				f := slices.Index(e.pets.Pets[:], wound.fighter)
@@ -289,9 +290,22 @@ func (w *World) noteGenouMountWound(e *entity, ft *fight) {
 	paid.wounds = next
 }
 
-func (wound genouMountWound) current(now time.Time) bool {
-	return recentGenouCheckout(wound.at, now) && (wound.fighterHP == 0 || wound.fighter.HP == wound.fighterHP) &&
-		(wound.mountHP == 0 || wound.mount.HP == wound.mountHP)
+// An HP change retires only that individual's wound. The same witnessed
+// pair and its first deadline survive while either wound still matches.
+func (wound genouMountWound) remaining(now time.Time) genouMountWound {
+	if !recentGenouCheckout(wound.at, now) {
+		return genouMountWound{}
+	}
+	if wound.fighterHP != 0 && wound.fighter.HP != wound.fighterHP {
+		wound.fighterHP = 0
+	}
+	if wound.mountHP != 0 && wound.mount.HP != wound.mountHP {
+		wound.mountHP = 0
+	}
+	if wound.fighterHP == 0 && wound.mountHP == 0 {
+		return genouMountWound{}
+	}
+	return wound
 }
 
 // Whether an already-mounted substitute would be replaced in the next review
@@ -309,7 +323,11 @@ func (w *World) genouMountedRestoration(e *entity, paid *genouPaidBuild, fighter
 	}
 	for i := range paid.wounds {
 		for _, wound := range paid.wounds[i] {
-			if wound.fighter == fighter && wound.mount == rider && wound.mountHP != 0 && wound.current(now) &&
+			if wound.fighter != fighter || wound.mount != rider {
+				continue
+			}
+			wound = wound.remaining(now)
+			if wound.mountHP != 0 &&
 				(fighter == currentFighter || fighter == currentRider || wound.fighterHP != 0 && fighter.HP*2 < w.petMaxHP(fighter)) {
 				return true
 			}
@@ -513,7 +531,11 @@ func (w *World) noteGenouPaidFare(e *entity, fare genouFareBasis) {
 		injured: w.genouCheckoutInjuredPets(e, paid, now), unmounted: w.genouCheckoutInjuredMounts(e, paid, now),
 		restored: w.genouCheckoutRestoredPairs(e, paid, now)}
 	if paid.sameLife(e) {
-		next.wounds = paid.wounds
+		for i := range paid.wounds {
+			for j, wound := range paid.wounds[i] {
+				next.wounds[i][j] = wound.remaining(now)
+			}
+		}
 	}
 	if paid.recent(e, now) {
 		next.at, next.build = paid.at, paid.build

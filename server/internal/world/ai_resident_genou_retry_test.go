@@ -219,6 +219,8 @@ func TestResidentGenouRetry2703(t *testing.T) {
 		"former_fighter_rides_then_falls", "former_fighter_rides_then_reviews",
 		"mount_wounded_before_fighter", "fighter_wounded_before_mount",
 		"mount_wounded_before_fighter_then_fall", "fighter_wounded_before_mount_then_fall",
+		"same_battle_wounds_ration_heals_fighter", "mount_first_wounds_ration_heals_fighter",
+		"partial_mount_treatment_invalidates_only_mount_wound",
 	} {
 		t.Run(name, func(t *testing.T) {
 			checkGenouTwoPetFare2703(t, 11208, false, false, false, false, name)
@@ -511,12 +513,16 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 	roleSwap := formerFalls || paidCase == "former_fighter_rides_then_reviews"
 	mountFirstFalls, fighterFirstFalls := paidCase == "mount_wounded_before_fighter_then_fall", paidCase == "fighter_wounded_before_mount_then_fall"
 	falls := formerFalls || mountFirstFalls || fighterFirstFalls
-	mountFirst := mountFirstFalls || paidCase == "mount_wounded_before_fighter"
+	rationSplit := paidCase == "mount_first_wounds_ration_heals_fighter"
+	rationFighter := rationSplit || paidCase == "same_battle_wounds_ration_heals_fighter"
+	rationMount := paidCase == "partial_mount_treatment_invalidates_only_mount_wound"
+	mountFirst := mountFirstFalls || paidCase == "mount_wounded_before_fighter" || rationSplit
 	fighterFirst := fighterFirstFalls || paidCase == "fighter_wounded_before_mount"
 	splitInjury := mountFirst || fighterFirst
-	mountedSubstitute := paidCase == "wounded_mount_replaced_at_checkout" || mountedPairReplaced || roleSwap || splitInjury
+	replaceFighter := mountedPairReplaced || splitInjury && !rationFighter
+	mountedSubstitute := paidCase == "wounded_mount_replaced_at_checkout" || mountedPairReplaced || roleSwap || splitInjury || rationFighter || rationMount
 	sharedFirst := paidCase == "shared_first" || paidCase == "injured_main_shared_checkout" || paidCase == "injured_mount_shared_checkout" ||
-		doubleInjury || mountedPairReplaced || paidCase == "former_fighter_rides_then_reviews" || fighterFirst
+		doubleInjury || mountedPairReplaced || paidCase == "former_fighter_rides_then_reviews" || fighterFirst || rationSplit
 	w, _, _ := setup(t)
 	completed := false
 	w.Do(func() {
@@ -842,12 +848,15 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			substitute.Vital, substitute.Str, substitute.Tgh, substitute.Dex = 6500, 6600, 6200, 6000
 			irrelevant := *original // an injured same-species reserve is not the original rider
 			irrelevant.HP = 1
-			if mountedPairReplaced || splitInjury {
+			if replaceFighter {
 				irrelevant = substitute // even a healthy compatible reserve is not evidence
 			} else if !roleSwap {
 				e.pets.Pets[1] = nil
 			}
 			e.pets.Pets[2], e.pets.Pets[3], e.pets.Pets[4] = original, &substitute, &irrelevant
+			if rationFighter || rationMount {
+				e.pets.Pets[4] = nil // only A, B and C; no healthy fourth escort
+			}
 			if roleSwap {
 				// A and B are the only rideable pets. With B injured, the
 				// native backup branch can mount A only by letting D fight.
@@ -862,7 +871,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 			}
 			main.HP, reserve.HP = w.petMaxHP(main), w.petMaxHP(&reserve)
 			original.HP, substitute.HP = w.petMaxHP(original), w.petMaxHP(&substitute)
-			if mountedPairReplaced || splitInjury {
+			if replaceFighter {
 				irrelevant.HP = w.petMaxHP(&irrelevant)
 			}
 			e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -872,6 +881,22 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				t.Fatal("native selector must first choose A fighting and B riding")
 			}
 			originalBuild, firstWoundAt := w.residentTrainingLoadout(e), *clock
+			feed := func(id int, target, untouched *Pet) {
+				before, other, cash := target.HP, untouched.HP, e.char.Gold
+				item := w.game.Items[id]
+				if item == nil || e.inv[data.EquipSlots] != nil {
+					t.Fatalf("fixture needs one native recovery item %d in the empty bag", id)
+				}
+				e.inv[data.EquipSlots] = w.newItem(item)
+				if !w.recoverResidentFieldPet(e) || e.inv[data.EquipSlots] != nil || target.HP <= before ||
+					untouched.HP != other || e.char.Gold != cash || count() != 0 {
+					t.Fatalf("recovery item %d must be consumed on just the expected pet without a fare", id)
+				}
+			}
+			injuredFighterHP := 1
+			if rationFighter || rationMount {
+				injuredFighterHP = w.petMaxHP(main) * 45 / 100
+			}
 			// Inject deterministic end-of-round HP, then let ordinary battle
 			// settlement write it back. No fabricated old role in paid state.
 			wound := func(fightSlot, rideSlot int, injuryFighter, injuryMount bool) {
@@ -888,17 +913,22 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 					player.Ride.HP = 1
 				}
 				if injuryFighter {
-					ft.b.F[ft.slot+5].HP = 1
+					ft.b.F[ft.slot+5].HP = injuredFighterHP
 				}
 				w.endBattle(ft.room, -1)
-				if e.fight != nil || injuryMount && e.pets.Pets[rideSlot].HP != 1 || injuryFighter && e.pets.Pets[fightSlot].HP != 1 ||
+				if e.fight != nil || injuryMount && e.pets.Pets[rideSlot].HP != 1 || injuryFighter && e.pets.Pets[fightSlot].HP != injuredFighterHP ||
 					r.genouPaid.recent(e, *clock) || len(r.genouGuardLosses) != 0 || count() != 0 {
 					t.Fatal("pre-checkout injuries must settle without creating a paid fare or a guard loss")
+				}
+				if rationMount {
+					// B is still mounted until normal maintenance. A is hurt
+					// too, but B has the larger deficit and gets the food.
+					feed(1612, original, main)
 				}
 				w.maintainAIActorMount(e)
 				w.improveResidentBattlePet(e)
 			}
-			wound(0, 2, fighterFirst || mountedPairReplaced, !fighterFirst)
+			wound(0, 2, fighterFirst || mountedPairReplaced || rationFighter && !rationSplit || rationMount, !fighterFirst)
 			if splitInjury {
 				*clock = clock.Add(time.Minute)
 				if mountFirst {
@@ -913,7 +943,46 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 					wound(1, 2, false, true)
 				}
 			}
-			if mountedPairReplaced || roleSwap || splitInjury {
+			if rationFighter || rationMount {
+				if r.genouPaid == nil || e.pets.Battle != 0 || e.pets.Ride != 3 || w.residentQuestTravelPet(e) >= 0 {
+					t.Fatal("A must still fight and C must be mounted; the injured originals cannot yet furnish an eligible escort")
+				}
+				if rationMount {
+					wound := r.genouPaid.wounds[0][2].remaining(*clock)
+					if original.HP <= 1 || original.HP*10 >= w.petMaxHP(original)*3 ||
+						wound.fighter != main || wound.mount != original || wound.fighterHP != injuredFighterHP || wound.mountHP != 0 ||
+						!wound.at.Equal(firstWoundAt) || w.genouMountedRestoration(e, r.genouPaid, main, original, *clock) {
+						t.Fatal("partially treating B must retire only B's wound; A cannot vouch for a replaced mount")
+					}
+					completed = true
+					return
+				}
+				feed(1612, main, original)
+				partlyHealed := r.genouPaid.wounds[0][2].remaining(*clock)
+				if main.HP*2 >= w.petMaxHP(main) || partlyHealed.fighter != main || partlyHealed.mount != original ||
+					partlyHealed.fighterHP != 0 || partlyHealed.mountHP != 1 || !partlyHealed.at.Equal(firstWoundAt) {
+					t.Fatal("a changed HP retires A's precise wound even below half; B and the original deadline still stand")
+				}
+				feed(1507, main, original)
+				if rationSplit {
+					if main.HP*4 < w.petMaxHP(main)*3 {
+						t.Fatal("first real treatment must restore the qualifying fighter before it can be wounded again")
+					}
+					*clock = clock.Add(time.Minute)
+					injuredFighterHP--
+					wound(0, 3, true, false)
+					witness := r.genouPaid.wounds[0][2]
+					if witness.fighter != main || witness.mount != original || witness.fighterHP != injuredFighterHP ||
+						witness.mountHP != 1 || !witness.at.Equal(firstWoundAt) {
+						t.Fatal("later settlement may add A's fresh wound to the still-wounded original pair, never renew it")
+					}
+					feed(1507, main, original)
+				}
+				if main.HP*4 < w.petMaxHP(main)*3 || original.HP != 1 {
+					t.Fatal("only A's real recovery should make A+C eligible at the counter")
+				}
+			}
+			if replaceFighter || roleSwap {
 				paidBattleSlot = 1
 			}
 			if e.pets.Battle != paidBattleSlot || e.pets.Ride != paidRideSlot || w.residentQuestTravelPet(e) != paidBattleSlot ||
@@ -933,7 +1002,7 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				t.Fatalf("fixture must separate walking/108%% review from the 112%% paid test: mount=%d review=%d; original=%+v paid=%+v", value, reviewBase, originalBuild, paidBuild)
 			}
 			var beforeExpiry, atExpiry genouPaidPair
-			if roleSwap || splitInjury {
+			if roleSwap || splitInjury || rationFighter {
 				boundary := firstWoundAt.Add(residentScriptFailMemory)
 				beforeExpiry = w.genouCheckoutRestoredPairs(e, r.genouPaid, boundary.Add(-time.Nanosecond))[0][2]
 				atExpiry = w.genouCheckoutRestoredPairs(e, r.genouPaid, boundary)[0][2]
@@ -954,6 +1023,12 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 					r.genouPaid.build != paidBuild || len(r.genouGuardLosses) != 0 {
 					t.Fatalf("checkout %d did not debit exactly 7500 for one ticket", before+1)
 				}
+				if rationFighter {
+					witness := r.genouPaid.wounds[0][2]
+					if witness.fighter != main || witness.mount != original || witness.fighterHP != 0 || witness.mountHP != 1 || !witness.at.Equal(firstWoundAt) {
+						t.Fatalf("checkout %d failed to retain only the still-wounded original mount", before+1)
+					}
+				}
 			}
 			depart()
 			*clock = clock.Add(time.Second)
@@ -972,11 +1047,11 @@ func checkGenouTwoPetFare2703(t *testing.T, floor int, held, supply, oldSkill, o
 				checkout.restoredPair(e, main, &irrelevant, *clock).mount != nil {
 				t.Fatal("only the witnessed pair at the same checkout may bind a later refusal")
 			}
-			if (roleSwap || splitInjury) && (beforeExpiry.fighter != main || beforeExpiry.mount != original ||
+			if (roleSwap || splitInjury || rationFighter) && (beforeExpiry.fighter != main || beforeExpiry.mount != original ||
 				beforeExpiry.build != originalBuild || atExpiry.mount != nil) {
 				t.Fatal("the witnessed pair must expire at the first injury deadline, even after a later wound")
 			}
-			if mountedPairReplaced || roleSwap || splitInjury {
+			if mountedPairReplaced || roleSwap || splitInjury || rationFighter {
 				original.Str += 15000
 				original.Tgh += 15000
 				original.Vital += 15000
