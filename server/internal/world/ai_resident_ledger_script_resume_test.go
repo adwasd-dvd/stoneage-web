@@ -86,7 +86,7 @@ type blockedLedgerFlight struct {
 	run                  *residentScriptRun
 }
 
-func interruptLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away bool, step func()) blockedLedgerFlight {
+func interruptLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away bool, step func(), freeBag ...int) blockedLedgerFlight {
 	t.Cleanup(func() {
 		if w.Panics() != 0 {
 			t.Error("resident flight interrupted by world panic")
@@ -121,7 +121,11 @@ func interruptLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, pr
 		{"delay", "30000"},
 		{"end"},
 	}
-	program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{missing}}).Contract
+	req := activities.ContractRequires{Items: []activities.ContractItem{missing}}
+	if len(freeBag) > 0 {
+		req.FreeBag = freeBag[0]
+	}
+	program.Contract = contractProgram(e, req).Contract
 	w.aiActors.scriptStarts = map[int][]residentScriptEntry{
 		e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
 	}
