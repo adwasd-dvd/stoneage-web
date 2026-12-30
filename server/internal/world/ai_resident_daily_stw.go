@@ -23,15 +23,39 @@ func (w *World) dailySTWReady(e *entity, task *playerAssistTask) bool {
 	}
 	r := e.aiActor.resident
 	if r.script != nil || r.returning || r.sharedAssist == nil || r.sharedAssist.closed ||
-		r.sharedAssist.entity != e || r.sharedAssist.task != task {
+		r.sharedAssist.entity != e || r.sharedAssist.task != task || r.sharedAssist.id != fordeSouthTrainingRoute {
 		return false
 	}
 	t := task.training
 	d := t.destination
-	return d.script != nil && d.script.ID == fordeSouthTrainingRoute && !d.campaign && !playerAssistTransport(d) &&
-		len(d.script.Steps) == 1 && d.script.Steps[0].Action == activities.RouteWalk && d.script.Steps[0].Floor == d.floor &&
-		e.floor == d.floor && t.area == d.script.Destination.Encounter &&
-		t.goal != nil && t.goal.armed && t.goal.spent == 0 && task.residentFieldRecovery.pauseBelow > 0
+	route := d.script
+	const floor, encounter = 300, 306
+	at := activities.Point{264, 417}
+	if route == nil || route.ID != fordeSouthTrainingRoute || route.Approach != "giiru-sea" || d.campaign || d.program != nil ||
+		route.Destination != (activities.RouteDestination{Floor: floor, At: at, Encounter: encounter}) ||
+		d.floor != floor || (activities.Point{d.anchor.x, d.anchor.y}) != at || e.floor != floor || t.area != encounter ||
+		t.goal == nil || !t.goal.armed || t.goal.spent != 0 || task.residentFieldRecovery.pauseBelow <= 0 || w.game.Battle == nil {
+		return false
+	}
+	// The named sea approach stays in the route. The non-strict executor can
+	// arm the goal at the destination with the initial -1 cursor, or retain
+	// the local walk cursor. Neither is evidence of arrival on its own.
+	i := len(route.Steps) - 1
+	if i < 1 || t.strictOrder || t.step != -1 && t.step != i {
+		return false
+	}
+	entry, tail := route.Steps[i-1], route.Steps[i]
+	if entry.Action != activities.RouteWarp || entry.Floor != 5000 || entry.To != floor ||
+		tail.Action != activities.RouteWalk || tail.Floor != floor || tail.At != at || tail.To != 0 || tail.Item != 0 {
+		return false
+	}
+	for _, step := range route.Steps[:i] {
+		if step.Floor == floor {
+			return false // there is not a unique local tail
+		}
+	}
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	return area != nil && area.Index == encounter && area.ProbMax > 0
 }
 
 func (w *World) dailySTWStillValid(e *entity, task *playerAssistTask, s *stwTrial) bool {

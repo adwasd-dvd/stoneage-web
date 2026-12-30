@@ -3,17 +3,61 @@ package world
 import (
 	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
+
+// Travel can return true from ordinary training instead of shared dispatch.
+func dispatchDailySTWTraining(t *testing.T, w *World, p *aiActorProfile, e *entity, d residentTrainingDestination) *playerAssistTask {
+	t.Helper()
+	if w.aiActors == nil || !w.aiActors.goalSegments {
+		t.Error("goal segment flag did not take effect after roster load")
+		return nil
+	}
+	dispatched := w.travelResidentNativeRoute(e, d)
+	task, run := e.assistTask, p.resident.sharedAssist
+	if !dispatched {
+		t.Error("native route dispatch returned false")
+	}
+	bound := task != nil && run != nil && run.entity == e && run.task == task && !run.closed && run.id == d.script.ID
+	if !bound {
+		t.Error("native route dispatch did not bind the same shared task")
+	}
+	if !dispatched || !bound {
+		return nil
+	}
+	tr := task.training
+	if tr == nil || tr.destination.script != d.script || !tr.dailySTWEligible || tr.goal == nil || tr.goal.armed || !tr.next.IsZero() || tr.step != -1 {
+		t.Error("original native route did not bind with its original cursor and unarmed clocks")
+		return nil
+	}
+	return task
+}
+
+func dailySTWClockReady(t *testing.T, w *World, e *entity, task *playerAssistTask, start time.Time, pc int) bool {
+	t.Helper()
+	tr := task.training
+	if tr.next.IsZero() || !tr.next.After(start) || tr.dailySTW != nil || !tr.goal.armed || !tr.goal.startedAt.Equal(start) || tr.step != pc {
+		t.Error("original stationary encounter and goal clocks did not arm without advancing the route")
+		return false
+	}
+	if !w.dailySTWReady(e, task) {
+		t.Error("resident on the clocked original local tail is not eligible to sample")
+		return false
+	}
+	return true
+}
 
 // Seed only a past same-context report. Use actual route dispatch, native item
 // or magic execution, stationary encounter and World XP settlement this time.
 func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
-	for _, arm := range []string{"no_consent", "dose", "spirit", "expired", "unaffordable", "verified_not_consent", "move_invalidates"} {
+	for _, arm := range []string{"no_consent", "dose", "spirit", "expired", "unaffordable", "verified_not_consent", "move_invalidates",
+		"same_floor_wrong_encounter", "unresolved_approach_step", "non_walk_tail"} {
 		t.Run(arm, func(t *testing.T) {
 			g := *testWorldGame(t)
 			g.Items = maps.Clone(g.Items)
@@ -26,14 +70,18 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 			bd.Magics[heal] = &data.Magic{Idx: heal, Name: "耐久恢复", Func: "MAGIC_Recovery", Option: "100"}
 			w, _, _ := setupWithGame(t, &g)
 			check := func() bool {
-				w.EnableResidentGoalSegments()
 				w.Rules.EncounterRate, w.Rules.ExpRate, w.Rules.BattleGold = 1, 1, 0
 				d, ok := w.playerTrainingDestination(fordeSouthTrainingRoute)
-				if !ok {
+				if !ok || d.script == nil {
 					t.Error("missing Forde south route")
 					return false
 				}
 				p, e := goalSegmentResident(t, w, d.floor, d.anchor.x, d.anchor.y)
+				if len(w.aiActors.stwReports) != 0 {
+					t.Error("unexpected warm report before dispatch")
+					return false
+				}
+				w.EnableResidentGoalSegments()
 				e.char.Level, e.char.Gold, e.char.Exp = 42, 0, 0
 				// A local, already landed goal must not ticket, travel or buy a dose.
 				if arm == "spirit" {
@@ -46,21 +94,39 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 				now, clock := w.now(), w.now
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
-				if !w.travelResidentNativeRoute(e, d) || e.assistTask == nil {
-					t.Error("native local dispatch never bound the training task")
+				task := dispatchDailySTWTraining(t, w, p, e, d)
+				if task == nil {
 					return false
 				}
-				task := e.assistTask
 				tr, run := task.training, p.resident.sharedAssist
 				area := g.Battle.AreaAt(e.floor, e.x, e.y)
-				if area == nil || !tr.dailySTWEligible || !w.residentTrainingSpotAllowed(e, area) {
+				if area == nil || area.Index != d.script.Destination.Encounter || !tr.dailySTWEligible || !w.residentTrainingSpotAllowed(e, area) {
 					t.Errorf("training not eligible: area=%v", area)
 					return false
 				}
+				initialPC := tr.step
 				w.stepPlayerAssistTraining(e, task)
-				if tr.next.IsZero() || tr.dailySTW != nil {
-					t.Error("original stationary clock not armed")
+				if !dailySTWClockReady(t, w, e, task, now, initialPC) {
 					return false
+				}
+				// Perturb one condition after real arrival and clock start, keeping
+				// the original area argument to exercise the hook's own validation.
+				switch arm {
+				case "same_floor_wrong_encounter":
+					const x, y = 356, 178 // native Danna encounter on the same floor
+					wrong := g.Battle.AreaAt(e.floor, x, y)
+					if wrong == nil || wrong.Index != 478 {
+						t.Error("missing same-floor Danna wrong-zone fixture")
+						return false
+					}
+					w.placeOnFloor(e, e.floor, x, y, e.dir)
+				case "unresolved_approach_step":
+					tr.step = 1 // the original paid gate is still the cursor
+				case "non_walk_tail":
+					broken := *tr.destination.script
+					broken.Steps = slices.Clone(broken.Steps)
+					broken.Steps[len(broken.Steps)-1].Action = activities.RouteGate
+					tr.destination.script = &broken // never mutate the public catalog
 				}
 				sample := w.newDailySTWSample(e, task)
 				if sample == nil {
@@ -81,6 +147,17 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 					w.aiActors.stwReports = append(w.aiActors.stwReports, stwReport{key: sample.key, author: p.key, baseline: base, until: until, verified: arm == "verified_not_consent"})
 				}
 				pc, hp, mp := tr.step, e.char.HP, e.char.MP
+				switch arm {
+				case "same_floor_wrong_encounter", "unresolved_approach_step", "non_walk_tail":
+					deferred := w.stepDailySTW(e, task, area)
+					if w.dailySTWReady(e, task) || deferred || tr.dailySTW != nil || tr.dailySTWUsed || w.aiActors.stwReports[0].tried ||
+						e.inv[data.EquipSlots].count() != 2 || e.char.HP != hp || e.char.MP != mp || e.char.Gold != 0 || e.fight != nil ||
+						e.assistTask != task || p.resident.sharedAssist != run || tr.step != pc {
+						t.Error("non-local practice sampled, consumed an early attempt or changed the original task")
+						return false
+					}
+					return true
+				}
 				w.stepPlayerAssistTraining(e, task)
 				s := tr.dailySTW
 				if arm == "no_consent" || arm == "expired" || arm == "unaffordable" || arm == "verified_not_consent" {
@@ -163,11 +240,11 @@ func TestResidentDailySTWOriginalTrainingStep(t *testing.T) {
 	}
 }
 
-// No history is inserted. Only battlefield damage and the winning seat are
-// controlled, with the same encounter seed. Recovery, XP and original-step
-// continuation still go through World, not through fake report or award writes.
+// Start without preloaded history. Control battlefield damage and the winning
+// seat with the same encounter seed; recovery, XP and continuation run through
+// World. Apply negative controls only after a verified report actually exists.
 func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
-	for _, arm := range []string{"read_and_choose_again", "hide_only_report", "supplies_worsened"} {
+	for _, arm := range []string{"read_and_choose_again", "hide_only_report", "supplies_worsened", "verified_report_item_cap_insufficient"} {
 		t.Run(arm, func(t *testing.T) {
 			g := *testWorldGame(t)
 			g.Items = maps.Clone(g.Items)
@@ -177,14 +254,18 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 			complete := false
 			w.Do(func() {
 				complete = func() bool {
-					w.EnableResidentGoalSegments()
 					w.Rules.EncounterRate, w.Rules.ExpRate, w.Rules.BattleGold = 1, 1, 0
 					d, ok := w.playerTrainingDestination(fordeSouthTrainingRoute)
-					if !ok {
+					if !ok || d.script == nil {
 						t.Error("missing original Forde route")
 						return false
 					}
 					p, e := goalSegmentResident(t, w, d.floor, d.anchor.x, d.anchor.y)
+					if len(w.aiActors.stwReports) != 0 {
+						t.Error("unexpected warm report before dispatch")
+						return false
+					}
+					w.EnableResidentGoalSegments()
 					defer func() {
 						if ft := e.fight; ft != nil && ft.room.timer != nil {
 							ft.room.timer.Stop()
@@ -235,14 +316,16 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 						e.closeBattleScreen()
 						return e.char.Exp - before
 					}
-					if len(w.aiActors.stwReports) != 0 || !w.travelResidentNativeRoute(e, d) || e.assistTask == nil {
-						t.Error("expected cold resident to dispatch the original route without reports")
+					task := dispatchDailySTWTraining(t, w, p, e, d)
+					if task == nil {
 						return false
 					}
-					task, run := e.assistTask, p.resident.sharedAssist
-					tr := task.training
-					decide(task)
+					tr, run := task.training, p.resident.sharedAssist
 					pc := tr.step
+					decide(task)
+					if !dailySTWClockReady(t, w, e, task, now, pc) {
+						return false
+					}
 					now = tr.next
 					decide(task)
 					base := tr.dailySTW
@@ -305,12 +388,19 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 						return false
 					}
 					now = now.Add(residentGoalRetry)
-					if !now.Before(w.aiActors.stwReports[0].until) || !w.travelResidentNativeRoute(e, d) || e.assistTask == nil || e.assistTask == task {
+					if !now.Before(w.aiActors.stwReports[0].until) {
+						t.Error("original report expired before the distinct task")
+						return false
+					}
+					next := dispatchDailySTWTraining(t, w, p, e, d)
+					if next == nil || next == task {
 						t.Error("no distinct normal task before the original report expiry")
 						return false
 					}
-					next := e.assistTask
 					decide(next)
+					if !dailySTWClockReady(t, w, e, next, now, pc) {
+						return false
+					}
 					now = next.training.next
 					if arm == "hide_only_report" {
 						w.aiActors.stwReports = nil
@@ -320,6 +410,38 @@ func TestResidentDailySTWObservedRecoveryThenReuse(t *testing.T) {
 					before := doses()
 					reads := history("STW 日常读取本人报告")
 					choices := history("STW 日常本人一次选择")
+					if arm == "verified_report_item_cap_insufficient" {
+						candidate := w.newDailySTWSample(e, next)
+						if candidate == nil || before != 1 {
+							t.Error("missing current same-context native dose")
+							return false
+						}
+						report := w.dailySTWReportFor(e, candidate)
+						method := candidate.key.daily.method
+						if report == nil || !report.verified || !report.dailyOutcome.improves(report.baseline) || method.doses != 1 || !method.affordable(report.dailyOutcome) {
+							t.Error("missing real verified and initially affordable report")
+							return false
+						}
+						// The real report measures the dose and keys on the method.
+						// Inject just the item cap after verification, not cold history.
+						hp, mp, gold := e.char.HP, e.char.MP, e.char.Gold
+						currentRun := p.resident.sharedAssist
+						original := *report
+						defer func() { *report = original }()
+						report.dailyOutcome.items = 0
+						if !report.dailyOutcome.improves(report.baseline) || method.affordable(report.dailyOutcome) || !method.affordable(report.baseline) {
+							t.Error("fixture did not isolate the verified item budget")
+							return false
+						}
+						decide(next)
+						if history("STW 日常读取本人报告") != reads+1 || history("STW 日常本人一次选择") != choices ||
+							next.training.dailySTWUsed || next.training.dailySTW != nil || doses() != before || e.char.HP != hp || e.char.MP != mp || e.char.Gold != gold ||
+							e.assistTask != next || p.resident.sharedAssist != currentRun || next.training.step != pc || e.fight == nil {
+							t.Error("reading an insufficient verified budget caused a selection, debit or lost original step")
+							return false
+						}
+						return win(0) > 0 && doses() == before && next.training.step == pc && e.assistTask == next
+					}
 					decide(next)
 					if arm != "read_and_choose_again" {
 						if doses() != before || next.training.dailySTWUsed || e.fight == nil ||
