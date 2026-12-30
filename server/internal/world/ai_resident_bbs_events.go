@@ -136,6 +136,9 @@ func residentBBSEventText(event *ResidentBBSEvent) string {
 	place := fmt.Sprintf("%s (%d,%d)", strings.TrimSpace(event.FloorName), event.X, event.Y)
 	switch event.Kind {
 	case questHelpEvent:
+		if q := event.QuestHelp; q != nil && q.Reason == questHelpDefeat {
+			return "求助：" + event.Target + "单人挑战" + q.Item + "战败，询问同伴的取胜条件"
+		}
 		return "求助：" + event.Target + "的任务准备"
 	case fareCompletionEvent:
 		return "筹款后接回并完成" + event.Target

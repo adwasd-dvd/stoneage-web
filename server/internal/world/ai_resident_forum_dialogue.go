@@ -21,6 +21,15 @@ type residentQuestHelp struct {
 	Proof        string `json:"proof,omitempty"`
 	Resolved     bool   `json:"resolved,omitempty"`
 
+	// A lost guardian fight ("defeat") is matched by the guardian alone, so
+	// it can still be answered after a reload. Worked and Failed count
+	// readers that fought again at the witness's levels.
+	Guard        string `json:"guard,omitempty"`
+	WitnessPet   int    `json:"witnessPet,omitempty"`
+	WitnessTrans int    `json:"witnessTrans,omitempty"`
+	Worked       int    `json:"worked,omitempty"`
+	Failed       int    `json:"failed,omitempty"`
+
 	owner               residentExperienceLife
 	task, phase         string
 	destination, itemID int

@@ -187,6 +187,7 @@ type aiActorSave struct {
 	HeroSaleExit       bool                                `json:"aiHeroSaleExit,omitempty"`
 	HeroGateUntil      *time.Time                          `json:"aiHeroGateUntil,omitempty"`
 	HeroGuard          *heroGuardLoss                      `json:"aiHeroGuard,omitempty"`
+	GuardNotes         map[string]residentGuardNote        `json:"aiGuardNotes,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -434,6 +435,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.freightRoadSeconds = state.FreightRoadSeconds
 				p.resident.livelihood = state.Livelihood
 				p.resident.scriptExperience = state.ScriptExperience
+				p.resident.guardNotes = state.GuardNotes
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
 				p.resident.trio = state.Trio
@@ -723,6 +725,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		}
 		state.SouthFollowUp = w.southFollowUp(e, state.ScriptCheckpoint)
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
+		state.GuardNotes = maps.Clone(p.resident.guardNotes)
 		if loss := p.resident.heroGuard; loss.recent(w.now()) && e.eventNow(63) && !e.eventDone(63) {
 			state.HeroGuard = loss
 		}
