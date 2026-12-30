@@ -59,6 +59,7 @@ type genouPaidBuild struct {
 	build     residentTrainingLoadout
 	injured   [PetSlots]genouPaidPet
 	unmounted [PetSlots]genouPaidPet
+	restored  [PetSlots][PetSlots]genouPaidPair
 }
 
 // This is the exact carried individual, not its slot, name or species.
@@ -67,6 +68,28 @@ type genouPaidPet struct {
 	pet   *Pet
 	at    time.Time
 	build residentTrainingLoadout
+}
+
+// A pair is one complete comparison from one checkout, not two role records
+// that can be joined across purchases. The slots are only storage indices.
+type genouPaidPair struct {
+	fighter, mount *Pet
+	at             time.Time
+	build          residentTrainingLoadout
+}
+
+func (p *genouPaidBuild) restoredPair(e *entity, fighter, mount *Pet, now time.Time) genouPaidPair {
+	if fighter == nil || mount == nil || fighter == mount || !p.sameLife(e) {
+		return genouPaidPair{}
+	}
+	for i := range p.restored {
+		for _, pair := range p.restored[i] {
+			if pair.fighter == fighter && pair.mount == mount && recentGenouCheckout(pair.at, now) {
+				return pair
+			}
+		}
+	}
+	return genouPaidPair{}
 }
 
 func (p *genouPaidBuild) sameLife(e *entity) bool {
@@ -141,26 +164,16 @@ func (w *World) genouCheckoutInjuredMounts(e *entity, paid *genouPaidBuild, now 
 	for slot, pet := range e.pets.Pets {
 		out[slot] = paid.injuredMount(e, pet, now)
 	}
-	if w.game.Ride == nil || e.pets.Ride >= 0 || e.char.Pig > 0 ||
-		!w.residentBattlePetAvailable(e, e.pets.Battle) || e.assistOwnsLineup() || w.pendingScriptFormation(e) || e.busy() {
-		return out
-	}
-	r := e.aiActor.resident
-	petFirst := w.aiActors != nil && w.aiActors.petFirstCampaign
-	if petFirst && w.stoneCampaignOnFoot(e) || e.aiActor.goal == guardianHuntGoal && e.char.Trans == 0 &&
-		w.residentSeeksRebirthGuardian(e) && w.guardianAvailableHere(e) {
+	if !w.genouMayCompareOnFootLineup(e) {
 		return out
 	}
 	baseline := w.residentMountValue(e, nil)
 	for slot, pet := range e.pets.Pets {
-		if pet == nil || slot == e.pets.Battle || pet.Away || pet.CommissionID != 0 ||
-			residentKeepsMarefia(pet) || katanAtTarget(&e.char, pet) || doctorRecruit(e, pet) ||
-			petFirst && residentCampaignProfile(e) && pet == e.aiActor.mmTarget ||
-			r.practicePet != nil && r.previousBattlePet != nil && (pet == r.practicePet || pet == r.previousBattlePet) {
+		if slot == e.pets.Battle || !w.genouCheckoutMountEligible(e, pet) {
 			continue
 		}
 		maxHP := w.petMaxHP(pet)
-		if pet.HP*10 >= maxHP*3 || w.rideInfo(e, pet) != "ok" {
+		if pet.HP*10 >= maxHP*3 {
 			continue
 		}
 		ready := *pet
@@ -173,6 +186,69 @@ func (w *World) genouCheckoutInjuredMounts(e *entity, paid *genouPaidBuild, now 
 		build := w.residentTrainingLoadout(&probe)
 		if previous := out[slot]; previous.pet == nil || build == previous.build || build.saferForPaidRetry(previous.build) {
 			out[slot] = genouPaidPet{pet: pet, at: now, build: build}
+		}
+	}
+	return out
+}
+
+func (w *World) genouMayCompareOnFootLineup(e *entity) bool {
+	if w.game.Ride == nil || e.pets.Ride >= 0 || e.char.Pig > 0 ||
+		!w.residentBattlePetAvailable(e, e.pets.Battle) || e.assistOwnsLineup() || w.pendingScriptFormation(e) || e.busy() {
+		return false
+	}
+	petFirst := w.aiActors != nil && w.aiActors.petFirstCampaign
+	return !(petFirst && w.stoneCampaignOnFoot(e) || e.aiActor.goal == guardianHuntGoal && e.char.Trans == 0 &&
+		w.residentSeeksRebirthGuardian(e) && w.guardianAvailableHere(e))
+}
+
+func (w *World) genouCheckoutMountEligible(e *entity, pet *Pet) bool {
+	r := e.aiActor.resident
+	petFirst := w.aiActors != nil && w.aiActors.petFirstCampaign
+	return pet != nil && !pet.Away && pet.CommissionID == 0 &&
+		!residentKeepsMarefia(pet) && !katanAtTarget(&e.char, pet) && !doctorRecruit(e, pet) &&
+		!(petFirst && residentCampaignProfile(e) && pet == e.aiActor.mmTarget) &&
+		!(r.practicePet != nil && r.previousBattlePet != nil && (pet == r.practicePet || pet == r.previousBattlePet)) &&
+		w.rideInfo(e, pet) == "ok"
+}
+
+// A former mount may take the injured fighter's place, or both may be hurt
+// while a third pet fights. Compare the same two individuals restored together,
+// with checkout-time stats and eligibility.
+func (w *World) genouCheckoutRestoredPairs(e *entity, paid *genouPaidBuild, now time.Time) (out [PetSlots][PetSlots]genouPaidPair) {
+	if e.pets == nil {
+		return out
+	}
+	compare := w.genouMayCompareOnFootLineup(e)
+	for fightSlot, fighter := range e.pets.Pets {
+		if fighter == nil {
+			continue
+		}
+		for rideSlot, rider := range e.pets.Pets {
+			if rider == nil || fighter == rider {
+				continue
+			}
+			prior := paid.restoredPair(e, fighter, rider, now)
+			out[fightSlot][rideSlot] = prior
+			// Otherwise a healthy unrelated reserve would become a virtual
+			// mount. Only restore a mount displaced by this substitution or
+			// one which could not be ridden because of this second injury.
+			if !compare || fightSlot == e.pets.Battle || fighter.HP >= w.petMaxHP(fighter) ||
+				rideSlot != e.pets.Battle && rider.HP*10 >= w.petMaxHP(rider)*3 || !w.genouCheckoutMountEligible(e, rider) {
+				continue
+			}
+			probe, bag, battleReady, rideReady := *e, *e.pets, *fighter, *rider
+			battleReady.HP, rideReady.HP = w.petMaxHP(fighter), w.petMaxHP(rider)
+			probe.pets, bag.Battle = &bag, fightSlot
+			bag.Pets[fightSlot], bag.Pets[rideSlot] = &battleReady, &rideReady
+			if !w.residentBattlePetAvailable(&probe, fightSlot) || w.petLoyalty(e, fighter) < residentSafeBattleLoyalty ||
+				w.residentMountValue(&probe, &rideReady) <= w.residentMountValue(&probe, nil) {
+				continue
+			}
+			bag.Ride = rideSlot
+			build := w.residentTrainingLoadout(&probe)
+			if prior.mount == nil || build == prior.build || build.saferForPaidRetry(prior.build) {
+				out[fightSlot][rideSlot] = genouPaidPair{fighter: fighter, mount: rider, at: now, build: build}
+			}
 		}
 	}
 	return out
@@ -279,9 +355,12 @@ func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
 	}
 	paid := r.genouPaid
 	var injured, remount genouPaidPet
+	var restored genouPaidPair
 	if fare.hasBuild {
-		injured = paid.injuredPet(e, w.petAt(e, e.pets.Battle), now)
-		remount = paid.injuredMount(e, w.petAt(e, e.pets.Ride), now)
+		fighter, rider := w.petAt(e, e.pets.Battle), w.petAt(e, e.pets.Ride)
+		injured = paid.injuredPet(e, fighter, now)
+		remount = paid.injuredMount(e, rider, now)
+		restored = paid.restoredPair(e, fighter, rider, now)
 	}
 	for i, floor := range genouRetryFloors {
 		loss := r.genouGuardLosses[floor]
@@ -294,7 +373,8 @@ func (w *World) genouPaidRetryQuote(e *entity) (string, genouFareBasis) {
 		improvesPaid := !paid.recent(e, now) || loss.At.Before(paid.at) || fare.build.saferForPaidRetry(paid.build)
 		improvesInjured := injured.pet == nil || loss.At.Before(injured.at) || fare.build.saferForPaidRetry(injured.build)
 		improvesRemount := remount.pet == nil || loss.At.Before(remount.at) || fare.build.saferForPaidRetry(remount.build)
-		if fare.hasBuild && improvesPaid && improvesInjured && improvesRemount && fare.build.saferForPaidRetry(loss.Build) {
+		improvesRestored := restored.mount == nil || loss.At.Before(restored.at) || fare.build.saferForPaidRetry(restored.build)
+		if fare.hasBuild && improvesPaid && improvesInjured && improvesRemount && improvesRestored && fare.build.saferForPaidRetry(loss.Build) {
 			fare.improvedFloors |= 1 << i
 			continue
 		}
@@ -317,14 +397,16 @@ func (w *World) noteGenouPaidFare(e *entity, fare genouFareBasis) {
 	r, now := e.aiActor.resident, w.now()
 	paid := r.genouPaid
 	next := genouPaidBuild{life: e.char.ID, rebirth: e.char.Trans,
-		injured: w.genouCheckoutInjuredPets(e, paid, now), unmounted: w.genouCheckoutInjuredMounts(e, paid, now)}
+		injured: w.genouCheckoutInjuredPets(e, paid, now), unmounted: w.genouCheckoutInjuredMounts(e, paid, now),
+		restored: w.genouCheckoutRestoredPairs(e, paid, now)}
 	if paid.recent(e, now) {
 		next.at, next.build = paid.at, paid.build
 	}
 	if fare.hasBuild && (next.at.IsZero() || fare.build == next.build || fare.build.saferForPaidRetry(next.build)) {
 		next.at, next.build = now, fare.build
 	}
-	if !next.at.IsZero() || next.injured != ([PetSlots]genouPaidPet{}) || next.unmounted != ([PetSlots]genouPaidPet{}) {
+	if !next.at.IsZero() || next.injured != ([PetSlots]genouPaidPet{}) || next.unmounted != ([PetSlots]genouPaidPet{}) ||
+		next.restored != ([PetSlots][PetSlots]genouPaidPair{}) {
 		r.genouPaid = &next
 	}
 	for i, floor := range genouRetryFloors {
