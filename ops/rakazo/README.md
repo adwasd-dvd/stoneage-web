@@ -27,3 +27,16 @@
 ## 验证
 
 在本目录执行 python3 -B -m unittest -v test_sa_route。
+
+## 仅隔离验证的 Rakazo 0.42.0 首轮调度试验
+
+针对同席的卡片可跳过对话排队又占住后续收件的问题。两份输入均按摘要匹配，worker_patch.py 从标准输入读单文件，向标准输出写转换结果。不会改安装目录。部署前需在独立构建中同步检查以下两个输入。
+
+- packages/adapters/src/runs/lifecycle/chat-wait.ts
+- packages/db/src/threads/thread-steering.ts
+
+在本目录用 Node 24 运行 node test_worker_patch.mjs，标准输入传原版 chat-wait.ts。该测试只覆盖模拟的工作进程依赖和查询条件。thread-steering.ts 用 node test_steering.mjs 从标准输入核人工优先的条件。
+
+仅在隔离构建中用 RAKAZO_FAIR_TICKET_BOTS 指定试验工位 ID，逗号分隔，空值默认不变，API 和所有执行进程需一致。首轮卡片进入原有对话锁，已有未启动的同事消息和卡片按创建顺序，取消和完成时唤醒下一项。仅将无尝试、无重试的首次等待纳入提前唤醒。真人优先，等待人工答复和后台例程沿原规则。已开始的任务不抢占。
+
+覆盖范围仅限接单和唤醒。长任务仍可能占用会话，文件仍需核收。不得把两类任务的串行回放当作吞吐改善。上线前需真实 PostgreSQL 并发验收，含同毫秒竞争、队列取消、客户端与 API 一致、延后重试、人工插入和进程失联，另需对照两类排队时长、重复交件和净交付量。无改善时保留原实现。此试验不包含服务切换或部署许可。
