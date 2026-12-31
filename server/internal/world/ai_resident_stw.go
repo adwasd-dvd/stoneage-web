@@ -1,8 +1,6 @@
 package world
 
 import (
-	"strings"
-
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
@@ -66,29 +64,48 @@ func (w *World) residentSTWMedicine(e *entity, player *battle.Fighter) *battle.C
 	return nil
 }
 
-// Restrict autonomous use to ordinary meat and stock recovery medicines
-// (itemset6). Never spend an event item just because its text also matches.
+// residentTrainingDose is the resident's inventory policy, not a storage,
+// trade or drop permission. Use battle's existing effect parser; Memo is not
+// an effect. The shared planner counts only doses this path could select.
+func (w *World) residentTrainingDose(e *entity, slot int) (*data.ItemDef, string) {
+	it := e.inv[slot]
+	d := w.itemDef(it)
+	if d == nil || it.QuestReward || d.Field == 2 || d.UseFunc != "ITEM_useRecovery" ||
+		data.EquipSlot(d.Type) >= 0 || (e.char.Trans == 0 && e.char.Level < d.Level) || d.Target != 1 ||
+		d.ID == 2456 || w.reserveHaroHerb(e, d.ID) || w.protectedPersonalMaterial(e, slot) {
+		return nil, ""
+	}
+	kind, amount := battle.ItemRecovery(it.argument(d))
+	if amount <= 0 || !(kind == "hp" && (d.ID >= 1500 && d.ID <= 1507 || residentMeat(d)) ||
+		kind == "mp" && d.ID >= 1510 && d.ID <= 1514) {
+		return nil, ""
+	}
+	plain := *it
+	if plain.Merged {
+		// petMerge marks these ordinary single-ingredient cooking results;
+		// that alone must not disqualify their *use*. Keep every other
+		// custom-instance exclusion and leave the real item untouched.
+		if kind != "hp" || d.ID < 12888 || d.ID > 12897 || !residentMeat(d) || !d.CanMergeTo || len(d.Ings) != 1 || d.Ings[0].Name != "肉" {
+			return nil, ""
+		}
+		plain.Merged = false
+	}
+	if !plainPoolItem(&plain, d) || it.inlayArgumentCleared {
+		return nil, ""
+	}
+	return d, kind
+}
+
+// Use only the original target and native consumption path. No selection
+// consumes a stack; resolveTurn applies and settles the dose.
 func (w *World) residentSTWDose(e *entity, target int, kind string) *battle.Command {
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		it := e.inv[slot]
-		d := w.itemDef(it)
-		if d == nil || it.QuestReward || !plainPoolItem(it, d) || d.Field == 2 || d.UseFunc != "ITEM_useRecovery" ||
-			(e.char.Trans == 0 && e.char.Level < d.Level) || d.Target != 1 || !itemTargetValid(d, target, e.fight.slot) {
-			continue
-		}
-		resource, amount := battle.ItemRecovery(d.Argument)
-		if resource != kind || amount <= 0 {
-			continue
-		}
-		if kind == "hp" {
-			if !(d.ID >= 1500 && d.ID <= 1507 || residentMeat(d)) || !strings.Contains(d.Memo, "耐久力") {
-				continue
-			}
-		} else if d.ID < 1510 || d.ID > 1514 || !strings.Contains(d.Memo, "气力") || !strings.Contains(d.Memo, "回复") {
+		d, resource := w.residentTrainingDose(e, slot)
+		if d == nil || resource != kind || !itemTargetValid(d, target, e.fight.slot) {
 			continue
 		}
 		return &battle.Command{Kind: battle.UseItem, Target: target, ItemSlot: slot, ItemID: d.ID,
-			ItemFunc: d.UseFunc, ItemArg: d.Argument, ItemName: d.Name}
+			ItemFunc: d.UseFunc, ItemArg: e.inv[slot].argument(d), ItemName: d.Name}
 	}
 	return nil
 }

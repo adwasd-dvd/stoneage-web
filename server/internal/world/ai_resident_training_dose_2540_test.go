@@ -1,0 +1,238 @@
+package world
+
+import (
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+func TestResidentTrainingDose2540(t *testing.T) {
+	const first, second = data.ItemSlots - 2, data.ItemSlots - 1
+	for _, tc := range []struct {
+		name           string
+		a, b           Item
+		hp, mp         int
+		wantUse        string
+		wantHP, wantMP int
+	}{
+		{"two_cooked_one_bite", Item{ID: 12889, Merged: true}, Item{ID: 12889, Merged: true}, 599, 50, "hp", 2, 0},
+		{"short_memo_small_first", Item{ID: 12888, Merged: true}, Item{ID: 12896, Merged: true}, 599, 50, "hp", 2, 0},
+		{"short_memo_large_first", Item{ID: 12896, Merged: true}, Item{ID: 12888, Merged: true}, 599, 50, "hp", 2, 0},
+		{"ordinary_meat_one_from_pile", Item{ID: 1234, Pile: 2}, Item{ID: 1234}, 599, 50, "hp", 3, 0},
+		{"energy_and_loyalty_do_not_heal", Item{ID: 1512}, Item{ID: 1811}, 599, 50, "", 0, 1},
+		{"stock_energy_only_at_existing_trigger", Item{ID: 1512}, Item{ID: 1811}, 599, 19, "mp", 0, 1},
+		{"marked_and_modified_cooking_do_not_count", Item{ID: 12889, Merged: true, QuestReward: true}, Item{ID: 12888, Merged: true, Name: "保留"}, 599, 50, "", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, g := setup(t)
+			for _, id := range []int{tc.a.ID, tc.b.ID, 1500, 1501, 2456, 2401, 2500} {
+				if g.Items[id] == nil {
+					t.Fatalf("missing fixture definition %d", id)
+				}
+			}
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.Rules.TurnTime = time.Hour
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(p, fishingOutskirts, 118, 663)
+				if e == nil || e.pets == nil {
+					t.Error("resident did not arrive with its roster")
+					return
+				}
+				// No purchased/borrowed spirit or rider can hide the chosen dose.
+				e.char.Level, e.char.Trans, e.char.HP, e.char.Gold = 7, 0, -1, 10000
+				e.pets.Ride = -1
+				e.inv = &inventory{
+					data.EquipSlots:     {ID: 1500, QuestReward: true},
+					data.EquipSlots + 1: {ID: 1501, Merged: true},
+					data.EquipSlots + 2: {ID: 2456},
+					data.EquipSlots + 3: {ID: 2401},
+					data.EquipSlots + 4: {ID: 2500},
+					data.EquipSlots + 5: {ID: 99999999},
+					first:               &tc.a,
+					second:              &tc.b,
+				}
+				saved, a0, gold := *e.inv, tc.a, e.char.Gold
+				payload := make(map[int]Item)
+				for i, item := range saved {
+					if item != nil {
+						payload[i] = *item
+					}
+				}
+				for _, slot := range []int{first, second} {
+					if item := e.inv[slot]; item.Merged && plainPoolItem(item, g.Items[item.ID]) {
+						t.Error("a cooking result was admitted to the existing plain pool")
+					}
+				}
+				stock := w.residentDecisionState(e)
+				if stock.Recovery != tc.wantHP || stock.Energy != tc.wantMP || stock.canResumeTraining() != (tc.wantHP >= 2) {
+					t.Errorf("departure: HP/MP doses %d/%d ready=%t, want %d/%d ready=%t (state health=%d reserve=%d spirit=%t)",
+						stock.Recovery, stock.Energy, stock.canResumeTraining(), tc.wantHP, tc.wantMP, tc.wantHP >= 2, stock.HP, stock.Reserve, stock.HealingSpirit)
+				}
+				area := g.Battle.AreaAt(e.floor, e.x, e.y)
+				if area == nil || area.Index != 28 {
+					t.Errorf("expected the resident's real fishing practice cell: %v", area)
+					return
+				}
+				tr := &playerAssistTraining{step: 3, area: area.Index, destination: residentTrainingDestination{campaign: true, floor: area.Floor}}
+				task := &playerAssistTask{state: "running", training: tr}
+				run := &residentSharedAssist{entity: e, task: task}
+				e.assistTask, p.resident.sharedAssist = task, run
+				foe := &battle.Fighter{Slot: battle.EnemySlot(0), HP: 9999, MaxHP: 9999, Atk: 1, Def: 20, Tactics: "gu:1", Level: 10}
+				w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, nil, area)
+				ft := e.fight
+				if ft == nil || !w.residentSTWTraining(e) || !ft.b.F[ft.slot+5].Alive() {
+					t.Error("missing original solo campaign binding or deployed pet")
+					return
+				}
+				defer func() {
+					if ft.room.timer != nil {
+						ft.room.timer.Stop()
+					}
+				}()
+				pair, turn := w.selectedTrainingPair(e), ft.room.turn
+				me, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
+				me.MaxHP, me.HP, me.MaxMP, me.MP, me.Ride = 1000, tc.hp, 100, tc.mp, nil
+				pet.MaxHP, pet.HP = 1000, 1000
+				ft.b.Surprised, ft.b.NoEnemyGuard, ft.b.GuardScale = -1, false, 1
+				w.aiBattleCommands(e)
+				if ft.cmd == nil {
+					t.Error("no resident command")
+					return
+				}
+				amount := 0
+				if tc.wantUse != "" {
+					kind, nominal := battle.ItemRecovery(g.Items[tc.a.ID].Argument)
+					amount = nominal
+					if kind != tc.wantUse || amount <= 0 || ft.cmd.Kind != battle.UseItem || ft.cmd.ItemSlot != first || ft.cmd.Target != me.Slot {
+						t.Errorf("actual command=%+v, want %s in slot %d on self", ft.cmd, tc.wantUse, first)
+						return
+					}
+				} else if ft.cmd.Kind == battle.UseItem || ft.cmd.Kind == battle.Escape {
+					t.Errorf("ineligible stock changed this safe round: %+v", ft.cmd)
+					return
+				}
+				if *e.inv != saved || me.HP != tc.hp || me.MP != tc.mp {
+					t.Error("selection, before settlement, consumed a dose or changed HP/MP")
+					return
+				}
+				for i, before := range payload {
+					if *e.inv[i] != before {
+						t.Errorf("selection mutated slot %d before settlement", i)
+						return
+					}
+				}
+				// Isolate the selected owner's action from a possible pet attack;
+				// the original room, enemy AI, and item executor stay live.
+				ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+				w.resolveTurn(ft.room)
+				for i, item := range saved {
+					if i != first && (e.inv[i] != item || item != nil && *item != payload[i]) {
+						t.Errorf("unselected slot %d was changed", i)
+					}
+				}
+				hpGain, mpGain := me.HP-tc.hp, me.MP-tc.mp
+				switch tc.wantUse {
+				case "hp":
+					if hpGain < amount*9/10 || hpGain > amount*11/10 || mpGain != 0 {
+						t.Errorf("real HP/MP delta %d/%d for nominal HP %d", hpGain, mpGain, amount)
+					}
+				case "mp":
+					if mpGain < amount*9/10 || mpGain > amount*11/10 || hpGain != 0 {
+						t.Errorf("real HP/MP delta %d/%d for nominal MP %d", hpGain, mpGain, amount)
+					}
+				default:
+					if hpGain != 0 || mpGain != 0 {
+						t.Errorf("unexpected recovery HP/MP %d/%d", hpGain, mpGain)
+					}
+				}
+				switch {
+				case tc.wantUse == "":
+					if e.inv[first] != saved[first] || *saved[first] != a0 {
+						t.Error("ineligible first slot consumed")
+					}
+				case a0.count() == 1:
+					if e.inv[first] != nil {
+						t.Error("the native executor did not remove the selected unit")
+					}
+				default:
+					want := a0
+					want.Pile--
+					if e.inv[first] != saved[first] || *saved[first] != want {
+						t.Error("the native executor did not decrement precisely one unit")
+					}
+				}
+				if e.char.Gold != gold || e.fight != ft || ft.room.turn != turn+1 ||
+					e.assistTask != task || p.resident.sharedAssist != run || task.training.step != 3 || w.selectedTrainingPair(e) != pair {
+					t.Error("settlement rewrote protected stock, cash, lineup, or original step/room")
+					return
+				}
+				after := w.residentDecisionState(e)
+				wantHP, wantMP := tc.wantHP, tc.wantMP
+				if tc.wantUse == "hp" {
+					wantHP--
+				}
+				if tc.wantUse == "mp" {
+					wantMP--
+				}
+				if after.Recovery != wantHP || after.Energy != wantMP {
+					t.Errorf("next observation counts %d/%d, want %d/%d", after.Recovery, after.Energy, wantHP, wantMP)
+				}
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind == battle.UseItem || ft.cmd.Kind == battle.Escape ||
+					e.assistTask != task || task.training.step != 3 {
+					t.Errorf("next turn did not continue the same practice without redosing: %+v", ft.cmd)
+					return
+				}
+				afterBag := *e.inv
+				w.resolveTurn(ft.room)
+				if e.fight != ft || ft.room.turn != turn+2 || e.assistTask != task || p.resident.sharedAssist != run ||
+					task.training.step != 3 || *e.inv != afterBag || e.char.Gold != gold {
+					t.Error("the next native turn failed to continue this task without another dose")
+				}
+			})
+		})
+	}
+}
+
+func TestResidentTrainingSupplyShortfall2540(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 65, 58)
+		if e == nil {
+			t.Error("resident did not arrive at the village")
+			return
+		}
+		e.inv = &inventory{data.EquipSlots: {ID: 12889, Merged: true, QuestReward: true}, data.EquipSlots + 1: {ID: 1811}, data.EquipSlots + 2: {ID: 1512}}
+		e.pets.Battle, e.pets.Ride = -1, -1
+		hp, mp := w.maxHPMP(e)
+		e.char.HP, e.char.MP = max(1, hp/3), mp
+		tr := &playerAssistTraining{step: 3, area: 28, destination: residentTrainingDestination{campaign: true, floor: fishingOutskirts}}
+		task := &playerAssistTask{state: "running", training: tr}
+		run := &residentSharedAssist{entity: e, task: task}
+		e.assistTask, p.resident.sharedAssist = task, run
+		bag, marked, gold, beforeHP := *e.inv, *e.inv[data.EquipSlots], e.char.Gold, e.char.HP
+		state := w.residentDecisionState(e)
+		if state.Recovery != 0 || state.canResumeTraining() {
+			t.Errorf("protected stock reported as usable: %d, ready=%t", state.Recovery, state.canResumeTraining())
+		}
+		if !w.stepTrainingCycle(e, task) || !tr.clinic || e.assistTask != task || p.resident.sharedAssist != run || tr.step != 3 {
+			t.Error("shortfall did not divert the same task to its native clinic hold")
+		}
+		if *e.inv != bag || *bag[data.EquipSlots] != marked || e.char.Gold != gold || e.char.HP != beforeHP || e.fight != nil {
+			t.Error("choosing self-rescue treated, paid, fought, or spent the protected dose")
+		}
+	})
+}
