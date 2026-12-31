@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
@@ -12,10 +13,8 @@ import (
 
 func TestSTW2540FieldChoiceDefaultAndPossession(t *testing.T) {
 	w, db, g := setup(t)
-	c, cl := petOwner(t, w, db, "stw-2540-field-compat", 80, 80)
-	id := int(c.ID)
 	const slot = data.ItemSlots - 1
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		name                        string
 		id                          int
 		health, selected, wantDebit bool
@@ -37,6 +36,10 @@ func TestSTW2540FieldChoiceDefaultAndPossession(t *testing.T) {
 		{name: "changed effect old key refused", id: 12639, health: true, selected: true, edit: func(it *Item) { it.Arg = "体1000" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Inventory changes do not reset the per-character retry deadline.
+			// Every row starts with a fresh character, not just a fresh bag.
+			c, cl := petOwner(t, w, db, fmt.Sprintf("stw2540f%02d", i), 80, 80)
+			id := int(c.ID)
 			cl.take()
 			w.Do(func() {
 				e, d := w.players[id], g.Items[tc.id]
@@ -95,6 +98,142 @@ func TestSTW2540FieldChoiceDefaultAndPossession(t *testing.T) {
 				t.Error("inventory settlement did not match the same dose")
 			}
 		})
+	}
+}
+
+func TestSTW2540FieldSameReadingRetryBoundary(t *testing.T) {
+	w, db, g := setup(t)
+	const first, second = data.EquipSlots, data.ItemSlots - 1
+	for _, tc := range []struct {
+		name   string
+		item   int
+		health bool
+	}{
+		{"HP", 12639, true},
+		{"MP", 12517, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := g.Items[tc.item]
+			if d == nil {
+				t.Fatalf("missing loaded item %d", tc.item)
+			}
+			c, cl := petOwner(t, w, db, "stw2540retry"+tc.name, 80, 80)
+			w.Do(func() {
+				clock := w.now
+				start := clock()
+				now := start
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				e := w.players[int(c.ID)]
+				e.pets.Battle, e.pets.Ride = -1, -1
+				e.char.HP, e.char.MP, e.char.ProfessionBaseMP = 1, 1, 150
+				e.inv = &inventory{}
+				e.inv[first], e.inv[second] = w.newItem(d), w.newItem(d)
+				e.inv[first].Pile, e.inv[second].Pile = 1, 1
+				remaining := e.inv[second]
+				key := fieldMedicineKey(remaining, d, tc.health)
+				if key == "" {
+					t.Error("missing legacy key")
+					return
+				}
+				a := fieldRecovery{medicine: true, stwField: true}
+				reading := &e.char.MP
+				if tc.health {
+					a.healHP, a.hpKey = 95, key
+					reading = &e.char.HP
+				} else {
+					a.stwMP, a.mpKey = 95, key
+				}
+				healed := func() bool { return *reading > 1 || tc.health && *reading == -1 }
+				cl.take()
+				if !w.recoverWithAssist(e, a) || !healed() || e.inv[first] != nil || e.inv[second] != remaining || remaining.count() != 1 {
+					t.Error("initial dose must heal and debit only the first slot")
+					return
+				}
+				bag, ok := find[*proto.Inventory](cl.take())
+				if !ok || len(bag.Items) != 1 || bag.Items[0].Slot != second || bag.Items[0].Pile != 1 {
+					t.Error("initial inventory receipt must retain the second dose")
+				}
+				*reading = 1 // same player, target and pre-action reading again
+				now = start.Add(1999 * time.Millisecond)
+				if w.recoverWithAssist(e, a) || *reading != 1 || e.inv[second] != remaining || remaining.count() != 1 {
+					t.Error("1999ms must reject without healing or debiting")
+					return
+				}
+				if _, ok := find[*proto.Inventory](cl.take()); ok {
+					t.Error("1999ms refusal must not emit a debit receipt")
+				}
+				now = start.Add(2000 * time.Millisecond)
+				if !w.recoverWithAssist(e, a) || !healed() || e.inv[second] != nil {
+					t.Error("2000ms must heal and debit the second dose")
+				}
+				bag, ok = find[*proto.Inventory](cl.take())
+				if !ok || len(bag.Items) != 0 {
+					t.Error("2000ms receipt must show both doses spent")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world caught a panic")
+			}
+		})
+	}
+}
+
+func TestSTW2540FieldExplicitTargetTwoDoesNotRetarget(t *testing.T) {
+	w, db, g := setup(t)
+	owner, cl := petOwner(t, w, db, "stw2540owner", 80, 80)
+	peer, peerClient := petOwner(t, w, db, "stw2540peer", 80, 80)
+	const hpSlot, mpSlot = data.EquipSlots, data.ItemSlots - 1
+	hp, mp := g.Items[1974], g.Items[1596]
+	if hp == nil || mp == nil || hp.Target != 2 || mp.Target != 2 {
+		t.Fatal("missing loaded Target=2 field fixtures 1974/1596")
+	}
+	w.Do(func() {
+		e, other := w.players[int(owner.ID)], w.players[int(peer.ID)]
+		w.joinPartyMain(other, e)
+		e.char.HP, e.char.MP, e.char.ProfessionBaseMP = 1, 1, 150
+		other.char.HP, other.char.MP, other.char.ProfessionBaseMP = 1, 1, 150
+		pet := &Pet{Owner: owner.ID, Name: "test pet", HP: 1, Level: 30, Vital: 2000}
+		e.pets.Pets[0], e.pets.Battle, e.pets.Ride = pet, 0, -1
+		e.inv = &inventory{}
+		e.inv[hpSlot], e.inv[mpSlot] = w.newItem(hp), w.newItem(mp)
+		e.inv[hpSlot].Pile, e.inv[mpSlot].Pile = 1, 1
+		gold, mpDose := e.char.Gold, e.inv[mpSlot]
+		cl.take()
+		peerClient.take()
+		w.sendInventory(e)
+		bag, ok := find[*proto.Inventory](cl.take())
+		if !ok || len(bag.Items) != 2 || bag.Items[0].Slot != hpSlot || bag.Items[1].Slot != mpSlot ||
+			bag.Items[0].FieldHPKey == "" || bag.Items[1].FieldMPKey == "" || bag.Items[0].Pile != 1 || bag.Items[1].Pile != 1 {
+			t.Error("wanted both current field keys and one dose of each item")
+			return
+		}
+		hpRow, mpRow := bag.Items[0], bag.Items[1]
+		if !w.recoverWithAssist(e, fieldRecovery{medicine: true, stwField: true, petHP: 95, hpKey: hpRow.FieldHPKey}) ||
+			pet.HP <= 1 || pet.HP != w.petMaxHP(pet) || e.char.HP != 1 || e.char.MP != 1 ||
+			other.char.HP != 1 || other.char.MP != 1 || e.char.Gold != gold ||
+			e.inv[hpSlot] != nil || e.inv[mpSlot] != mpDose || mpDose.count() != 1 {
+			t.Error("1974: heal only the selected battle pet and debit exactly one 1974")
+			return
+		}
+		bag, ok = find[*proto.Inventory](cl.take())
+		if !ok || len(bag.Items) != 1 || bag.Items[0].Slot != mpSlot || bag.Items[0].Pile != 1 || bag.Items[0].Instance != mpRow.Instance {
+			t.Error("1974 inventory receipt must leave the original 1596")
+		}
+		pet.HP = 1 // also wounded during the owner's MP request
+		if !w.recoverWithAssist(e, fieldRecovery{medicine: true, stwField: true, stwMP: 95, mpKey: mpRow.FieldMPKey}) ||
+			e.char.MP < 28 || e.char.MP > 34 || e.char.HP != 1 || pet.HP != 1 ||
+			other.char.HP != 1 || other.char.MP != 1 || e.char.Gold != gold ||
+			e.inv[hpSlot] != nil || e.inv[mpSlot] != nil {
+			t.Error("1596: recover only the owner's MP and debit exactly one 1596")
+		}
+		bag, ok = find[*proto.Inventory](cl.take())
+		if !ok || len(bag.Items) != 0 {
+			t.Error("1596 inventory receipt must show both original doses spent")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world caught a panic")
 	}
 }
 
