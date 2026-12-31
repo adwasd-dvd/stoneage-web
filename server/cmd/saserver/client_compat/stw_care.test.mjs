@@ -576,6 +576,130 @@ test("STW #131-auto never moves an unanswered request on to a replacement in the
   assert.equal(f.auto.checked, false);
 });
 
+// The three events reach the client one by one, all between two care checks.
+const fullGround = f => stwCareChat(f.a, { t:"ChatMsg", channel:"near", text:"周围的地面已经满了。" });
+function bagNow(f, slot, change, receipt = 1) {
+  const { items, dropCounts } = f.d.inventory;
+  f.d.inventory = { items: items.map(i => i.slot === slot ? { ...i, ...change } : i).filter(i => i.pile),
+    dropCounts: { ...dropCounts, [slot]: (dropCounts?.[slot] ?? 0) + receipt } };
+}
+
+test("STW #131-auto keeps a confirmed piece when a drop by hand is refused before the next check", t => {
+  for (const after of [f => {}, f => bagNow(f, 9, { pile:2 }, 0)]) { // the player may also drop from that very cell
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.answer = false;
+    f.run(250);
+    bagNow(f, 9, { pile:3 });
+    fullGround(f);
+    after(f);
+    f.free = 0;
+    f.run(20000);
+    assert.deepEqual(f.calls.map(c => c[0] - 8), [1]);
+    assert.equal(f.auto.checked, true);
+    f.answer = true;
+    f.free = 8;
+    f.run(500);
+    assert.deepEqual(f.calls.map(c => c[0] - 8), [1,15]);
+    f.run(4000);
+    assert.equal(f.d.inventory.items.length, 0);
+  }
+  // The refusal by hand may also overtake the receipt. It must not close the request.
+  const g = dropServer(t, { 1:4, 15:1 });
+  g.answer = false;
+  g.run(250);
+  fullGround(g);
+  g.run(3000);
+  assert.equal(g.calls.length, 1);
+  bagNow(g, 9, { pile:3 });
+  g.answer = true;
+  g.run(500);
+  assert.deepEqual(g.calls.map(c => c[0] - 8), [1,15]);
+});
+
+test("STW #131-auto never blames the ground under the player for a refusal from an earlier spot", t => {
+  for (const late of [0, 1000]) {
+    const f = dropServer(t);
+    f.answer = false;
+    f.moving = true;
+    f.run(250);
+    f.field.self.x++;
+    f.run(late);
+    fullGround(f);
+    f.answer = true;
+    f.run(20000);
+    assert.equal(f.dropped, 4);
+    assert.deepEqual(f.calls.map(c => c[2]), [4,4,3,2,1]);
+  }
+  // Sent from a step the server took back, or walked away and returned: no lock on that evidence.
+  const r = dropServer(t);
+  r.answer = false;
+  r.run(250);
+  r.field.self.x++;
+  r.run(1000);
+  r.field.self.x--;
+  fullGround(r);
+  r.answer = true;
+  r.run(20000);
+  assert.equal(r.dropped, 4);
+  // Refused and still there: not asked again until the ground changes.
+  const g = dropServer(t);
+  g.answer = false;
+  g.run(250);
+  fullGround(g);
+  g.answer = true;
+  g.run(30000);
+  assert.equal(g.calls.length, 1);
+  g.free--;
+  g.run(500);
+  assert.equal(g.dropped, 1);
+});
+
+test("STW #131-auto stops when the receipt and the item disagree as a fight starts", t => {
+  const other = { instance:"two" };
+  for (const [change, receipt, go] of [
+    [{ ...other, pile:3 }, 1, false], [{ ...other, pile:4 }, 1, false], [{ ...other, pile:4 }, 0, false],
+    [{ pile:4 }, 1, false], [{ pile:2 }, 1, false], [{ pile:3 }, 2, false], // same item, wrong amount or count
+    [{ pile:3 }, 1, true], [{}, 0, true], [{ pile:3 }, 0, true], // dropped, turned away, player dropped one by hand
+  ]) for (const words of [false, true]) {
+    const f = dropServer(t);
+    f.answer = false;
+    f.run(250);
+    bagNow(f, 9, change, receipt);
+    if (words) fullGround(f);
+    stwCaptureStart(f.a, {});
+    f.battle = {};
+    f.run(20000);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.auto.checked, go);
+    if (!go) assert.match(f.a.careSession.note, /对不上/);
+    const left = f.d.inventory.items[0].pile;
+    f.battle = null;
+    f.answer = true;
+    f.run(20000);
+    assert.equal(f.calls.length, go ? 1 + left : 1);
+  }
+  // The receipt counts even if a round uses up a piece before the next check.
+  const u = dropServer(t, { 1:4, 15:1 });
+  u.answer = false;
+  u.run(250);
+  bagNow(u, 9, { pile:3 });
+  stwCaptureStart(u.a, {});
+  bagNow(u, 9, { pile:2 }, 0);
+  u.answer = true;
+  u.run(500);
+  assert.deepEqual(u.calls.map(c => c[0] - 8), [1,15]);
+  // Out of a fight the same words excuse nothing either.
+  const g = dropServer(t);
+  g.answer = false;
+  g.run(250);
+  bagNow(g, 9, { ...other, pile:3 });
+  fullGround(g);
+  g.answer = true;
+  g.run(30000);
+  assert.equal(g.calls.length, 1);
+  assert.equal(g.auto.checked, false);
+});
+
 test("STW #131-auto says why it is idle during a task, a route or a parcel grant", t => {
   const { a, d, page, arm, calls } = fixture(t);
   a.host.dropItem = (...args) => calls.push(args);

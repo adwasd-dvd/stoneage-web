@@ -425,7 +425,7 @@ export function stwCareTick(a, now, allow = true) {
   const at = slot => items.find(i => (i.slot ?? 0) === slot);
   if (s.pending) {
     const job = s.pending;
-    if (job.observed(pets, at, d)) {
+    if (job.landed || job.observed(pets, at, d)) {
       if (job.name === "eatMeat" && s.enabled.eatMeat)
         s.meatPick = {...s.meatPick,pile:s.meatPick.pile-1};
       if (job.name === "discard") s.discardFrom = job.slot + 1;
@@ -435,11 +435,17 @@ export function stwCareTick(a, now, allow = true) {
       s.note = "";
     } else if (job.fought) {
       // The server drops nothing in a fight, and an earlier drop would have
-      // sent its Inventory before BattleStart. So this one was turned away.
+      // sent its Inventory before BattleStart. Without a receipt this one was
+      // turned away. A receipt that does not fit the item proves nothing.
       s.pending = null;
-      s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
+      if (job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
+      else stwCareDisable(s, job.name, job.label + "的回执与道具对不上，已停用，请核对背包");
     } else if (now - job.at >= 8000) {
-      stwCareDisable(s, job.name, job.label + "未确认，已停用");
+      if (job.refused && job.untouched(at, d)) {
+        s.note = job.label + "被拒，地面已满";
+        // Only the spot it was sent from is full, and only if nothing changed there.
+        if (!job.moved) s.refusedAt = job.ground;
+      } else stwCareDisable(s, job.name, job.label + "未确认，已停用");
       s.pending = null;
     }
   }
@@ -456,14 +462,14 @@ export function stwCareTick(a, now, allow = true) {
   // After a refusal wait for another spot or other ground, not for time.
   const ground = field?.self && [field.floor, field.self.x, field.self.y, tiles].join();
   if (s.refusedAt && s.refusedAt !== ground) s.refusedAt = null;
-  s.ground = ground;
+  if (s.pending && s.pending.ground !== ground) s.pending.moved = true;
   s.groundFull = tiles === 0 || !!(s.enabled.discard && s.refusedAt);
   const waiting = stwDiscardWait(a, s);
   if (s.discardNote && s.discardNote.textContent !== waiting) s.discardNote.textContent = waiting;
   if (s.cells && a.settings?.open) stwCellNames(s, items);
   if (s.pending) return true;
-  function send(name, label, observed, act, slot) {
-    s.pending = { name, label, observed, at: now, slot };
+  function send(name, label, observed, act, extra) {
+    s.pending = { name, label, observed, at: now, ...extra };
     s.note = "等待回执 · " + label;
     act();
     return true;
@@ -485,7 +491,10 @@ export function stwCareTick(a, now, allow = true) {
       const left = find(item.slot);
       return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
         (!left || left.instance === item.instance) && stwCareConsumed(item, left);
-    }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile), item.slot);
+    }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile), { slot: item.slot, ground,
+      // No counted drop from this cell, and no other item put into it.
+      untouched: (find, live) => (live.inventory.dropCounts?.[item.slot] ?? 0) === count &&
+        (!find(item.slot) || find(item.slot).instance === item.instance) });
   }
   const ready = allow && !a.teamSession?.permit;
   if (!ready || !stwCareIdle(a, d, true)) {
@@ -589,7 +598,7 @@ function stwCareConsumed(item, remaining) {
 // successful action by this player AND a fresh server-issued wild catch ID.
 export function stwCaptureStart(a, m) {
   const s = a.careSession;
-  if (s?.pending?.name === "discard") s.pending.fought = true;
+  if (s?.pending?.name === "discard" && !stwDiscardLanded(a, s.pending)) s.pending.fought = true;
   if (!s?.enabled?.release) return;
   s.fight = null;
   if (s.hunt !== a.stwHunt || !m.wild || m.watch || m.pvp ||
@@ -648,15 +657,21 @@ export function stwReleaseReason(p, cfg) {
   return "";
 }
 
-// The server's own "ground is full" line answers a drop that took nothing.
-// Another drop may have caused it. Clearing is still safe: the next request
-// carries the live guard, instance and count, which the server checks again.
+// Messages arrive in order, so a receipt already here belongs to the request
+// and must not be lost to the next event or to a later drop by hand.
+function stwDiscardLanded(a, job) {
+  const d = a.host.details?.();
+  return job.landed ||= !!d?.inventory?.items && job.observed(d.pets, slot => d.inventory.items.find(i => (i.slot ?? 0) === slot), d);
+}
+
+// The server's "ground is full" line names neither the drop nor the spot, and
+// a drop by hand gets the same words. It settles nothing by itself. Only if no
+// receipt follows within the usual wait does the request count as refused.
 export function stwCareChat(a, m) {
-  const s = a.careSession;
-  if (m.from || m.text !== "周围的地面已经满了。" || s?.pending?.name !== "discard") return;
-  s.note = s.pending.label + "被拒，地面已满";
-  s.pending = null;
-  s.refusedAt = s.ground;
+  const job = a.careSession?.pending;
+  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard" || stwDiscardLanded(a, job)) return;
+  job.refused = true;
+  a.careSession.note = "地面已满，等待回执 · " + job.label;
 }
 
 // Say why an armed rule is idle. The server also refuses an automatic drop
