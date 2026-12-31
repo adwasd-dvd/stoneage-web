@@ -1,12 +1,26 @@
 // Map geometry lives in IndexedDB. The exploration bitmap lives separately in
 // localStorage and may be missing even when the current viewport is cached.
 import { Field as UpstreamField } from "./field-upstream.js";
+import { ANIM, findAction } from "./assets.js";
 export * from "./field-upstream.js";
 
 const VIEW_RADIUS = 15; // Matches the shipped client's visible-map request.
 
+// Riding images the server can send (gamedata familyridefunction.lua). An id
+// outside these ranges keeps the shipped behaviour.
+const RIDES = [
+  [100424, 100425], [100444, 100444], [101000, 101119], [101179, 101179],
+  [101305, 101400], [101965, 101986], [101988, 101989], [103262, 103273],
+  [104053, 104064], [104077, 104088], [104156, 104179], [104204, 104215],
+  [105957, 105961], [105963, 105969], [105971, 105975], [105977, 105978],
+  [105999, 105999],
+];
+const ANIMATED = 100000; // Below this a sprite is a still map image (pattern.cpp SPRSTART).
+const isRide = sprite => RIDES.some(([from, to]) => sprite >= from && sprite <= to);
+
 export class Field extends UpstreamField {
   markedView = "";
+  bodies = new Map(); // id -> last body drawn for someone who is still in view
 
   constructor(assets, net) {
     super(assets, net);
@@ -18,8 +32,13 @@ export class Field extends UpstreamField {
     });
     net.on("BattleStart", () => this.resetMapEffect());
     this.legacyBlockingGround = this.blockingGround === undefined ? new Map() : null;
+    net.on("Self", () => this.bodies.clear());
+    net.on("ObjDisappear", ({ ids }) => { for (const id of ids) this.bodies.delete(id); });
     net.on("ObjAppear", ({ objs }) => {
       for (const obj of objs) {
+        // A level-up resends the same player; anyone else starts without a body.
+        const body = this.bodies.get(obj.id);
+        if (body && (body.name !== obj.name || body.kind !== obj.kind)) this.bodies.delete(obj.id);
         const actor = this.actors.get(obj.id);
         if (actor) actor.transport = !!obj.transport;
         if (!this.legacyBlockingGround) continue;
@@ -42,6 +61,7 @@ export class Field extends UpstreamField {
 
   enterFloor(message) {
     this.resetMapEffect();
+    this.bodies.clear();
     this.legacyBlockingGround?.clear();
     // Apply the landing before asking for missing cells, including when
     // returning to an already restored floor at a different entrance.
@@ -112,12 +132,65 @@ export class Field extends UpstreamField {
     }
   }
 
+  // Whether nothing the actor's current direction and action needs is still on
+  // its way. Asks for every missing page of that action, and of no other.
+  bodyReady(actor, sprite, walking) {
+    if (sprite < ANIMATED) return true;
+    const a = this.assets, def = a.anim(sprite);
+    if (!def) return !!a.index; // a full index lists every animation there is
+    const act = findAction(def, actor.dir, walking ? ANIM.WALK : actor.act >= 0 ? actor.act : ANIM.STAND);
+    let ready = true;
+    for (const [image] of act?.frames ?? []) {
+      if (image < 0) continue;
+      const e = a.image(image);
+      if (!e) ready &&= !!(a.index || a.chunks.get(image >>> a.manifest.chunkShift));
+      else if (e.page >= 0 && !a.page(e.set, e.page)) ready = false;
+    }
+    return ready;
+  }
+
+  // Riding art comes in several pages. Until the whole action can be drawn the
+  // rider keeps the last body, so the picture and its click box never vanish
+  // or alternate between two bodies (#2778).
+  bodyFrame(actor, now, walking) {
+    const drawAs = sprite => {
+      const own = actor.sprite;
+      actor.sprite = sprite;
+      try {
+        return Object.getPrototypeOf(actor).frameOf.call(actor, this.assets, now, walking);
+      } finally {
+        actor.sprite = own;
+      }
+    };
+    const drawable = frame => {
+      const e = frame && this.assets.image(frame[0]);
+      return !!e && e.page >= 0 && !!this.assets.page(e.set, e.page);
+    };
+    const last = this.bodies.get(actor.id), riding = isRide(actor.sprite);
+    if (last && riding && !this.bodyReady(actor, actor.sprite, walking)) {
+      if (last.sprite !== actor.sprite && this.bodyReady(actor, last.sprite, walking)) {
+        const frame = drawAs(last.sprite);
+        if (drawable(frame)) last.frame = frame;
+      }
+      return last.frame;
+    }
+    const frame = drawAs(actor.sprite);
+    if (drawable(frame)) this.bodies.set(actor.id, { name: actor.name, kind: actor.kind, sprite: actor.sprite, frame });
+    else if (last && last.sprite !== actor.sprite) this.bodies.delete(actor.id);
+    return frame;
+  }
+
   // map.cpp mapEffectHalloweenProc / mapEffectDirHosei. Switching EF
   // changes new spawns only. Existing sprites finish their own animation.
   build(now, width, height, labels) {
     this.screenW = width;
     this.screenH = height;
     this.nearby = null;
+    for (const actor of [this.self, ...this.actors.values()]) {
+      if ((actor?.kind === "player" || actor?.kind === "npc") && !Object.hasOwn(actor, "frameOf")) {
+        actor.frameOf = (assets, at, walking) => this.bodyFrame(actor, at, walking);
+      }
+    }
     const out = super.build(now, width, height, labels);
     if (this.nearby && !this.assets.pending && now >= (this.nextWarm ?? 0)) {
       this.assets.page(this.nearby.set, this.nearby.page);
