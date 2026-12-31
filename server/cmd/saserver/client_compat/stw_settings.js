@@ -608,7 +608,7 @@ export function renderStwSettings(page, assist) {
     set("spirit", name);
     note.textContent = "";
   };
-  element("small", "按背包第 1–45 格顺序选药。补血查耐久力，复活先查复活药，再查装备格 1–5 的复活精灵，普通补气查气力回复或阿布的水。还会核对实际药效。", recovery);
+  element("small", "按背包第 1–45 格顺序选药。补血只用确实能回血的普通药和肉，不看说明写法，复活先查复活药，再查装备格 1–5 的复活精灵，普通补气查气力回复或阿布的水。还会核对实际药效。", recovery);
   select(items, "petHeal", "战宠补血", [[0, "关闭"], [602, "水之滋润（群体）"], [573, "救援（单体）"]], 1590);
   element("small", "水之滋润回复我方全体。救援要求战宠体力高于 20%，会消耗战宠当前约一半体力补给单体。人宠可能同时补同一目标。", recovery);
   const near = element("div", "", recovery, { class: "sa-stw-grid" });

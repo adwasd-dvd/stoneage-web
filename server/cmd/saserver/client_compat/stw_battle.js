@@ -10,7 +10,8 @@ function stwBattleSlot(i) {
 }
 
 // Shared by the #135 inventory watch and the #130 command picker. An item
-// needs both the STW text match and a compatible server effect / target.
+// needs a compatible server effect / target, then the server's ordinary stock
+// mark for HP or the STW text match for the rest.
 // The watch asks about stock for any valid recipient, before choosing one.
 export function stwBattleMedicine(i, kind, self = true) {
   const target = i.target === undefined ? 0 : i.target; // proto omits self (0)
@@ -26,7 +27,11 @@ export function stwBattleMedicine(i, kind, self = true) {
   const type = target % 100;
   if (![0, 1, 2].includes(type)) return false;
   if (kind === "hp") {
-    return (type !== 0 || self) && text.includes("耐久力") && !name.includes("阿布的水");
+    // The server marks ordinary recovery stock with 512. Its battle effect is
+    // checked above, so a short memo such as 耐 20 still counts and a long one
+    // proves nothing. Older snapshots carry no guard and no mark.
+    const ordinary = i.guard ? i.flags & 512 : text.includes("耐久力");
+    return (type !== 0 || self) && !!ordinary && !name.includes("阿布的水");
   }
   // #1097 40D4D9–40D545 uses exact names only for the cost-based second pass.
   if (kind === "costMP") return name === "气力回复药" || name === "阿布的水";

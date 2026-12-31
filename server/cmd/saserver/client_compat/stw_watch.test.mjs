@@ -119,6 +119,18 @@ test("STW #135 keeps 45-slot inventory conditions distinct from #130 battle stoc
   assert.deepEqual(check([hp, { ...mp, name: "阿布的水", memo: "" }, revive]), []);
 });
 
+test("STW #135 counts healing stock by effect and battle stock by the ordinary mark", () => {
+  const check = row => stwWatchReasons({ stockHP: true, hp: true, battleHP: true }, { inventory: { items: [row] } }, {});
+  const row = { slot: 53, name: "小点心肉", memo: "耐20回复(1体)", field: 0, target: 1, usable: true, pile: 1, guard: "g", instance: "i",
+    flags: 1536, fieldHPKey: "hp", battleRecovery: "hp", battleRecoveryAmount: 20 };
+  assert.deepEqual(check(row), []);
+  // Owned, but only for the meat the player names in 1375.
+  assert.deepEqual(check({ ...row, name: "坚硬的保存肉", flags: 1024 }), ["battleHP"]);
+  assert.deepEqual(check({ ...row, flags: 256 }), ["battleHP"]);
+  // Words without an effect are not stock.
+  assert.deepEqual(check({ ...row, memo: "耐久力20回复", fieldHPKey: undefined, battleRecovery: undefined }), ["stockHP", "hp", "battleHP"]);
+});
+
 test("STW #135 an opted-in battle supply pause clears when the last slot gains a usable dose", () => {
   const { a, details } = example();
   const stock = details.inventory.items[0];

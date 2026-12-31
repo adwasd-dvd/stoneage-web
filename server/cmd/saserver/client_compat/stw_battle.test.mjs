@@ -730,7 +730,7 @@ test("STW #130 safe opener still precedes supply and #133, without authorizing a
 });
 
 test("STW #130 native full restoratives, invalid doses and stack binding", () => {
-  const hp = {...item(9,"hp"), guard:"id",instance:"one",pile:2};
+  const hp = {...item(9,"hp"), guard:"id",instance:"one",pile:2,flags:512};
   const mp = {...item(11,"mp"), guard:"id",instance:"two",pile:1};
   const low = {party:[f(0,40,{mp:19})]};
   for (const n of [undefined,0,-2]) {
@@ -759,4 +759,34 @@ test("130: a replacement reports its real command for missing opener and fallbac
     assert.equal(result.petLabel,label);
     assert.ok(result.tacticFallback[0].endsWith(label));
   }
+});
+
+test("STW #2540 battle healing follows the server's effect and ordinary stock mark, not the memo", () => {
+  // Same effect, one memo spelled out and one short. Whichever cell is first wins.
+  const row = (slot, id, name, memo, more) => ({ slot, id, name, memo, field: 0, target: 1, usable: true, pile: 1,
+    guard: "g" + id, instance: "i" + id, flags: 1536, battleRecovery: "hp", battleRecoveryAmount: 20, ...more });
+  const short = [[12888, "小点心肉", "耐20回复(1体)"], [12896, "非常好吃的肉", "耐330回复(1体)"], [12897, "超级好吃的肉", "耐400回复(1体)"]];
+  for (const [id, name, memo] of short) for (const slot of [9, 24, 53]) {
+    const meat = row(slot, id, name, memo);
+    const result = fight({ inv: [meat] });
+    assert.deepEqual([result.kind, result.item, result.target, result.doseGuard], ["item", slot, 0, `g${id}:i${id}:1`]);
+    assert.equal(fight({ inv: [{ ...meat, slot: 9 }, row(10, 1234, "小块肉", "耐久力20前后回复")] }).item, 9);
+    assert.equal(fight({ inv: [row(9, 1234, "小块肉", "耐久力20前后回复"), { ...meat, slot: 10 }] }).item, 9);
+    for (const [party, target] of [[[f(0), f(5, 40)], 5], [[f(0, 100, { rideHp: 10, rideMaxHp: 100 }), f(5)], 0]]) {
+      const at = fight({ party, inv: [meat] });
+      assert.deepEqual([at.kind, at.item, at.target], ["item", slot, target]);
+    }
+  }
+  // Mixed meat is for 1375 only. A long memo, 256 or 1024 is no permission.
+  const mixed = row(9, 12575, "坚硬的保存肉", "耐300回复(1体)", { flags: 1024 });
+  for (const change of [{}, { flags: 0 }, { flags: undefined }, { flags: 1280 }, { memo: "耐久力300回复", flags: 1280 }]) {
+    assert.equal(fight({ inv: [{ ...mixed, ...change }] }).kind, "attack");
+  }
+  const good = row(9, 12888, "小点心肉", "耐20回复(1体)");
+  for (const change of [{ battleRecovery: undefined }, { battleRecoveryAmount: 0 }, { battleRecoveryAmount: undefined }, { instance: "" },
+    { pile: 0 }, { usable: false }, { field: 2 }, { target: 3 }, { name: "阿布的水" }]) {
+    assert.equal(fight({ inv: [{ ...good, ...change }] }).kind, "attack");
+  }
+  // The mark does not turn healing stock into MP stock.
+  assert.equal(fight({ party: [f(0, 100, { mp: 0 })], inv: [good] }).kind, "attack");
 });

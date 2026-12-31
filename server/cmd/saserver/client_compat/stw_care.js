@@ -57,10 +57,11 @@ function stwCareBottle(i, status) {
 function stwBottlePick(d, guard) {
   return stwCareBag(d.inventory?.items ?? []).find(i => i.guard === guard && stwCareBottle(i, d.status));
 }
+// #131-1375. 1024 is the server's mark for meat this player may name to heal.
+// Neither 256 (automatic disposal) nor 512 (automatic recovery) stands in for
+// it, and no name, picture or memo does. A mixed dish carries 1024 alone.
 function stwCareMeat(i, status) {
-  return (i.flags & 256) && i.fieldHPKey && i.pile > 0 &&
-    i.image >= 24000 && i.image <= 24044 && i.name?.includes("肉") &&
-    i.memo?.includes("耐久力") && stwCareUsable(i, status);
+  return !!(i.flags & 1024) && !!i.fieldHPKey && i.pile > 0 && !!stwCareUsable(i, status);
 }
 function stwSameMeat(i, pick, status) {
   return !!i && i.instance === pick.instance && i.guard === pick.guard &&

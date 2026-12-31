@@ -23,7 +23,7 @@ const stwWatchGroups = [
   ["战内可用药品 · 全部 45 格", [
     ["battleMP", "战内缺低气补药"], ["battleCostMP", "战内缺耗气补药"],
     ["battleHP", "战内缺补血药"], ["battleRevive", "战内缺复活药"],
-  ], "低气补药要求说明含「气力」和「回复」，或名称含「阿布的水」。按耗气补药只认全名「气力回复药」和「阿布的水」。这里只检查库存，不判断本回合目标。"],
+  ], "低气补药要求说明含「气力」和「回复」，或名称含「阿布的水」。按耗气补药只认全名「气力回复药」和「阿布的水」。补血药要能在战内自动使用，任务物和指定才能吃的混料肉不算。这里只检查库存，不判断本回合目标。"],
   ["队伍与时间", [
     ["left", "未组队或已离队"], ["members", "在队人数不足（含自己）", 5],
     ["field", "连续未战斗满（分钟）", 1440],
@@ -62,7 +62,9 @@ export function stwWatchReasons(cfg, state, time) {
     // so restoring MP alone must not release a pause that we own.
     check("stockMP", missingMP && (waiting("stockMP") || !cfg.stockBelow ||
       Number.isFinite(status?.mp) && status.mp < cfg.stockBelow));
-    check("stockHP", !stock.some(i => !water(i) && i.memo?.includes("耐久力")));
+    // Owning healing stock is about its effect. It grants no use of any kind.
+    check("stockHP", !stock.some(i => !water(i) && (i.guard ? i.fieldHPKey || i.battleRecovery === "hp" :
+      i.memo?.includes("耐久力"))));
     check("stockRevive", !stock.some(i => i.name?.includes("复活药")));
     check("stockFruit", (time.useFruit || waiting("stockFruit")) &&
       !stock.some(i => /^(智慧之果|聪明的豆子)/.test(i.name)));
