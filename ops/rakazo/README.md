@@ -4,7 +4,7 @@
 
 ## 多条消息指向同一件工作
 
-在本席将原生 board_tickets 返回的 tickets 数组与本空间五席 ID 到角色名的 people 映射组成 JSON 对象，交给下列命令。只需保留 number、ref、id、status、assigneeBotId、archivedAt 和 updatedAt。不要送入私信、令牌或附件正文。
+在本席将原生 board_tickets 翻完所有页后返回的 tickets 数组与本空间五席 ID 到角色名的 people 映射组成 JSON 对象，交给下列命令。只需保留 ref、id、status、assigneeBotId、archivedAt 和 updatedAt。不要送入私信、令牌或附件正文。
 
     python3 -IB sa_route.py inbox PM < 本席快照.json
 

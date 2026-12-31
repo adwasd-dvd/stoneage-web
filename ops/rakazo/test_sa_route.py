@@ -73,3 +73,13 @@ class TestInbox(unittest.TestCase):
                         dict(card(20, "review"), ref="RAK-21"), dict(card(20,"review"), archivedAt="1")]:
             with self.assertRaises(ValueError):
                 inbox(jobs + [invalid], "PM")
+
+    def test_native_board_no_number(self):
+        from sa_route import board
+        row = dict(id="abc",ref="RAK-21",assigneeBotId="p",updatedAt="2026-12-31",status="review")
+        page = dict(tickets=[row,row],people={"p":"PM"})
+        self.assertEqual([a["card"] for a in board(page,"PM")], [21])
+        for bad in [dict(page,nextCursor="x"),dict(page,tickets=[dict(row,number=20)]),
+                    dict(page,tickets=[dict(row,ref="abc")]),dict(page,tickets=None)]:
+            with self.assertRaises(ValueError):
+                board(bad,"PM")

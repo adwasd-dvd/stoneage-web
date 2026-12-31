@@ -135,14 +135,29 @@ def inbox(items, seat):
     return sorted(queue, key=lambda row: (rank.index(row["action"]), row["updatedAt"], row["card"]))
 
 
+def board(payload, seat):
+    if payload.get("nextCursor") or not isinstance(payload["tickets"], list):
+        raise ValueError("complete board pages required")
+    items = []
+    for row in payload["tickets"]:
+        ref = row["ref"]
+        if not re.fullmatch(r"RAK-[1-9][0-9]*", ref):
+            raise ValueError("resolve opaque references with ticket_get")
+        n = int(ref[4:])
+        if row.get("number", n) != n:
+            raise ValueError("number mismatch")
+        if n in AUTHORS or n == 19:
+            items.append(dict(number=n, ref=ref, id=row["id"], status=row["status"],
+                              owner=payload["people"][row["assigneeBotId"]],
+                              updatedAt=row["updatedAt"], archivedAt=row.get("archivedAt")))
+    return inbox(items, seat)
+
+
 def main():
     if sys.argv[1:2] == ["inbox"]:
         try:
             payload = json.load(sys.stdin)
-            people = payload["people"]
-            items = [dict(row, owner=people.get(row["assigneeBotId"]))
-                     for row in payload["tickets"] if row.get("number") in (18,19,20,21,22,23)]
-            print(json.dumps(inbox(items, sys.argv[2])))
+            print(json.dumps(board(payload, sys.argv[2])))
         except (ValueError, IndexError, TypeError, KeyError, AttributeError):
             sys.exit("STOP: refresh ticket snapshot and current seat mapping")
         return
