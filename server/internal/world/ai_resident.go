@@ -18,6 +18,8 @@ const (
 )
 
 type aiResident struct {
+	usedMemory                                                      []usedLesson
+	usedCheck, usedWalkUntil                                        time.Time
 	petBuffer                                                       *residentPetBufferTrip
 	bagBuffer                                                       *residentBagTrip
 	bagRetry                                                        time.Time
@@ -2169,6 +2171,9 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	if (e.floor == r.circuit.marketFloor && w.sellResidentHomeSupply(e)) ||
 		((e.floor == r.circuit.gearShopFloor || e.floor == r.circuit.accessoryShopFloor) && w.sellResidentGear(e)) {
+		return true
+	}
+	if w.visitDepartment(e) {
 		return true
 	}
 	if residentShopInterior(e) && e.floor != r.circuit.petShopFloor && w.sellResidentJunk(e) || w.dropResidentTownJunk(e) {
