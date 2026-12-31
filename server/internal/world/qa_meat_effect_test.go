@@ -632,7 +632,7 @@ func TestQAFoodResidentLoop(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
-				e, me, pet := qaResident(t, w, 110)
+				e, me, pet := qaResident(t, w, 250)
 				if e == nil {
 					return
 				}
