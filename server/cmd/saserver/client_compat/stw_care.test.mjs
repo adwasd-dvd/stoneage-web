@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareChat, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -355,6 +355,148 @@ test("STW #131-auto waits on full ground without sending or losing the setting",
   stwCareTick(a, 29000);
   assert.equal(auto.checked, false); // a real missing receipt still stops
   assert.equal(calls.length, 1);
+});
+
+// A stand-in for World.CheckedItemDrop: one piece, only for the exact stack.
+function dropServer(t) {
+  const f = fixture(t), { a, d, page, arm, calls } = f;
+  const field = f.field = { floor:1, self: { x:5, y:5, moving: () => f.moving }, target:null };
+  Object.assign(f, { free:8, moving:false, manual:false, dropped:0, answer:true });
+  a.host.state = () => ({ field, manual:f.manual, battle:f.battle, blocked:f.blocked });
+  a.freeDropTiles = () => f.free;
+  a.host.dropItem = (slot, guard, count) => {
+    calls.push([slot, guard, count]);
+    const i = d.inventory.items.find(i => i.slot === slot);
+    if (!f.answer || f.battle || !i || i.pile !== count || guard !== i.guard + ":stw:" + i.instance) return;
+    if (f.full) return stwCareChat(a, { t:"ChatMsg", channel:"near", text:"周围的地面已经满了。" });
+    f.dropped++;
+    d.inventory = { items: d.inventory.items.map(x => x === i ? { ...x, pile:x.pile - 1 } : x).filter(x => x.pile),
+      dropCounts: { ...d.inventory.dropCounts, [slot]: (d.inventory.dropCounts?.[slot] ?? 0) + 1 } };
+  };
+  d.inventory.items = [{ slot:9, pile:4, name:"矿", memo:"", guard:"g", flags:256, instance:"one" }];
+  pickCells(page, "131-1368", [1]);
+  page.get("131-1368-words").value = "矿";
+  arm("131-1368");
+  f.auto = arm("131-auto");
+  let now = 0;
+  f.run = ms => { for (const end = now + ms; now < end; now += 250) stwCareTick(a, now); };
+  return f;
+}
+
+test("STW #131-auto keeps dropping while the player walks, one confirmed piece at a time", t => {
+  for (const walk of [f => f.moving = true, f => f.field.target = [9,9], f => f.manual = true,
+    f => { f.moving = true; f.field.target = [9,9]; f.a.run = { mode:"train" }; }]) {
+    const f = dropServer(t);
+    walk(f);
+    f.run(4000);
+    assert.equal(f.dropped, 4);
+    assert.deepEqual(f.calls.map(c => c[2]), [4,3,2,1]);
+    assert.equal(f.auto.checked, true); // armed for whatever lands in the cell next
+  }
+});
+
+test("STW #131-auto walking lifts no other gate and no other automatic action", t => {
+  for (const gate of [f => f.blocked = true, f => f.battle = {}, f => f.field.locked = true, f => f.field.waitingWarp = true,
+    f => f.a.drops = {}, f => f.a.batchDrop = true, f => f.a.serverTask = { state:"running" }, f => f.a.run = { mode:"route" },
+    f => f.a.run = { mode:"train", paused:true }, f => f.a.teamSession = { permit:{} }, f => f.a.host.teamReady = () => false]) {
+    const f = dropServer(t);
+    f.moving = true;
+    gate(f);
+    f.run(2000);
+    assert.deepEqual(f.calls, []);
+  }
+  const f = dropServer(t);
+  f.d.inventory.items = [...[9,10].map(slot => ({ id:1, slot, guard:"same", name:"肉", flags:64, pile:1 })),
+    { slot:0, guard:"armor", damage:"9%", name:"铠甲" }];
+  f.arm("131-stack");
+  f.arm("131-wear");
+  f.moving = true;
+  f.run(2000);
+  assert.deepEqual(f.calls, []);
+  f.moving = false;
+  f.run(500);
+  assert.equal(f.calls[0][0], "move");
+});
+
+test("STW #131-auto goes on by itself after full ground, cleared on the spot or left on foot", t => {
+  for (const change of [f => f.free = 1, f => { f.moving = true; f.field.self.x++; f.free = 1; }]) {
+    const f = dropServer(t);
+    f.free = 0;
+    f.run(20000);
+    assert.deepEqual(f.calls, []);
+    change(f);
+    f.run(500);
+    assert.equal(f.dropped, 1);
+    assert.equal(f.auto.checked, true);
+  }
+});
+
+test("STW #131-auto takes the server's full-ground line as a refusal and waits for other ground", t => {
+  for (const change of [f => f.free = 2, f => { f.moving = true; f.field.self.y++; }]) {
+    const f = dropServer(t);
+    f.full = true;
+    f.free = 1; // the client still sees room
+    f.run(20000);
+    assert.equal(f.calls.length, 1); // refused once, not asked again on the same ground
+    assert.equal(f.auto.checked, true);
+    assert.match(f.page.get("131-auto-note").textContent, /地面已满/);
+    f.full = false;
+    change(f);
+    f.run(500);
+    assert.deepEqual(f.calls.map(c => c[2]), [4,4]);
+    assert.equal(f.dropped, 1);
+  }
+  // A player typing the same words is no refusal.
+  const f = dropServer(t);
+  f.answer = false;
+  f.run(500);
+  stwCareChat(f.a, { from:"甲", text:"周围的地面已经满了。" });
+  stwCareChat(f.a, { text:"周围的地面已经满了" });
+  assert.equal(f.a.careSession.pending.name, "discard");
+});
+
+test("STW #131-auto goes on after a fight took the request, and stops on a real silence", t => {
+  const f = dropServer(t);
+  f.battle = {};
+  f.a.host.state = () => ({ field:f.field, battle:null }); // the start has not reached the client
+  f.run(250);
+  assert.equal(f.calls.length, 1);
+  stwCaptureStart(f.a, {});
+  f.a.host.state = () => ({ field:f.field, battle:f.battle });
+  f.run(30000);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.auto.checked, true);
+  f.battle = null;
+  f.run(4000);
+  assert.deepEqual(f.calls.map(c => c[2]), [4,4,3,2,1]); // the one lost to the fight, then each piece once
+  // The receipt was already in: the fight changes nothing and nothing is repeated.
+  const g = dropServer(t);
+  g.run(250);
+  stwCaptureStart(g.a, {});
+  g.run(500);
+  assert.match(g.a.careSession.history[0], /已更新 · 丢弃 矿/);
+  g.run(3000);
+  assert.deepEqual(g.calls.map(c => c[2]), [4,3,2,1]);
+  // No receipt, no refusal and no fight: unknown. Stop, never repeat.
+  const h = dropServer(t);
+  h.answer = false;
+  h.moving = true;
+  h.run(30000);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.auto.checked, false);
+  assert.match(h.a.careSession.note, /未确认/);
+});
+
+test("STW #131-auto never moves an unanswered request on to a replacement in the same cell", t => {
+  const f = dropServer(t);
+  f.answer = false;
+  f.moving = true;
+  f.run(500);
+  f.d.inventory = { items: [{ slot:9, pile:3, name:"矿", memo:"", guard:"g", flags:256, instance:"two" }], dropCounts:{ 9:1 } };
+  f.answer = true;
+  f.run(20000);
+  assert.deepEqual(f.calls, [[9, "g:stw:one", 4]]);
+  assert.equal(f.auto.checked, false);
 });
 
 test("STW #131-auto says why it is idle during a task, a route or a parcel grant", t => {

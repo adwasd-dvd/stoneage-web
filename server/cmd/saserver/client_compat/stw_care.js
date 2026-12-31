@@ -36,11 +36,12 @@ export function stwCareAssess(p, cfg) {
     result || ([cfg.atk, cfg.def, cfg.agi, cfg.growth].some(n => n > 0) ? "达标" : ""),
     p.freeName ? "改名保护" : ""].filter(Boolean).join(" ");
 }
-function stwCareIdle(a, d, betweenFights = false) {
+// walking only lifts the player's own steps. Every other gate stays.
+function stwCareIdle(a, d, betweenFights = false, walking = false) {
   const s = a.host.state?.();
   return !!(a.key && s?.field?.self && d.inventory && d.pets && d.status?.hp > 0 &&
-    !d.battle && !s.battle && !s.blocked && !s.manual && !s.field.target &&
-    !s.field.locked && !s.field.waitingWarp && !s.field.self.moving?.(performance.now()) &&
+    !d.battle && !s.battle && !s.blocked && !s.field.locked && !s.field.waitingWarp &&
+    (walking || !s.manual && !s.field.target && !s.field.self.moving?.(performance.now())) &&
     a.host.teamReady?.() !== false && !a.host.workshopBusy?.() &&
     (!a.run || betweenFights && a.run.mode === "train" && !a.run.paused) && !a.serverTask && !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser);
 }
@@ -430,6 +431,11 @@ export function stwCareTick(a, now, allow = true) {
       s.history.length = Math.min(s.history.length, 4);
       s.pending = null;
       s.note = "";
+    } else if (job.fought) {
+      // The server drops nothing in a fight, and an earlier drop would have
+      // sent its Inventory before BattleStart. So this one was turned away.
+      s.pending = null;
+      s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
     } else if (now - job.at >= 8000) {
       stwCareDisable(s, job.name, job.label + "未确认，已停用");
       s.pending = null;
@@ -444,18 +450,16 @@ export function stwCareTick(a, now, allow = true) {
     stwCareDisable(s, "eatMeat", "选定的补血肉已变化，请重新选择。");
   stwCareReport(a, s, d, now);
   const field = a.host.state?.()?.field;
-  s.groundFull = !!(s.enabled.discard && field?.self && a.freeDropTiles?.(field) === 0);
+  const tiles = s.enabled.discard && field?.self ? a.freeDropTiles?.(field) : undefined;
+  // After a refusal wait for another spot or other ground, not for time.
+  const ground = field?.self && [field.floor, field.self.x, field.self.y, tiles].join();
+  if (s.refusedAt && s.refusedAt !== ground) s.refusedAt = null;
+  s.ground = ground;
+  s.groundFull = tiles === 0 || !!(s.enabled.discard && s.refusedAt);
   const waiting = stwDiscardWait(a, s);
   if (s.discardNote && s.discardNote.textContent !== waiting) s.discardNote.textContent = waiting;
   if (s.cells && a.settings?.open) stwCellNames(s, items);
   if (s.pending) return true;
-  if (!allow || a.teamSession?.permit || !stwCareIdle(a, d, true)) {
-    if (s.screen && s.catches?.size && now - s.screenAt >= 8000) {
-      stwCareDisable(s, "release", "未能安全筛宠，已保留并停止放宠");
-      if (a.run?.mode === "train") a.finish(s.note);
-    }
-    return false;
-  }
   function send(name, label, observed, act) {
     s.pending = { name, label, observed, at: now };
     s.note = "等待回执 · " + label;
@@ -463,6 +467,27 @@ export function stwCareTick(a, now, allow = true) {
     return true;
   }
   const bag = stwCareBag(items), free = 45 - bag.length;
+  function discard() {
+    if (!s.enabled.discard || s.groundFull) return false;
+    const candidate = bag.find(i => stwDiscardMatch(i, s.rules));
+    if (!candidate) return false;
+    const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
+    const count = d.inventory.dropCounts?.[item.slot] ?? 0;
+    return send("discard", "丢弃 " + item.name, (_, find) => {
+      const left = find(item.slot);
+      return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
+        (!left || left.instance === item.instance) && stwCareConsumed(item, left);
+    }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile));
+  }
+  const ready = allow && !a.teamSession?.permit;
+  if (!ready || !stwCareIdle(a, d, true)) {
+    if (s.screen && s.catches?.size && now - s.screenAt >= 8000) {
+      stwCareDisable(s, "release", "未能安全筛宠，已保留并停止放宠");
+      if (a.run?.mode === "train") a.finish(s.note);
+    }
+    // 4141C0 rescans on a timer whether or not the character is walking.
+    return ready && stwCareIdle(a, d, true, true) && discard();
+  }
   if (s.enabled.release) {
     if (s.hunt !== a.stwHunt) stwCareDisable(s, "release", "抓宠设置已变，自动放宠结束");
     else for (const [slot, id] of s.catches) {
@@ -481,18 +506,7 @@ export function stwCareTick(a, now, allow = true) {
         roster => !roster.pets.some(v => (v.slot ?? 0) === slot), () => a.host.petDrop(slot, p.releaseGuard));
     }
   }
-  if (s.enabled.discard && !s.groundFull) {
-    const candidate = bag.find(i => stwDiscardMatch(i, s.rules));
-    if (candidate) {
-      const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
-      const count = d.inventory.dropCounts?.[item.slot] ?? 0;
-      return send("discard", "丢弃 " + item.name, (_, find) => {
-        const left = find(item.slot);
-        return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
-          (!left || left.instance === item.instance) && stwCareConsumed(item, left);
-      }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile));
-    }
-  }
+  if (discard()) return true;
   if (s.enabled.lock) {
     const p = pets.pets.find(x => x.feedGuard === s.lock);
     const slot = p?.slot ?? 0, current = pets.battle ?? 0;
@@ -567,6 +581,7 @@ function stwCareConsumed(item, remaining) {
 // successful action by this player AND a fresh server-issued wild catch ID.
 export function stwCaptureStart(a, m) {
   const s = a.careSession;
+  if (s?.pending?.name === "discard") s.pending.fought = true;
   if (!s?.enabled?.release) return;
   s.fight = null;
   if (s.hunt !== a.stwHunt || !m.wild || m.watch || m.pvp ||
@@ -623,6 +638,17 @@ export function stwReleaseReason(p, cfg) {
   if (cfg.actual > 0 && p.level > 1 && r?.length === 4 && r.every(Number.isFinite) &&
       (r[0] + r[1] + r[2]) / 100 < cfg.actual) return "实测成长不足";
   return "";
+}
+
+// The server's own "ground is full" line answers a drop that took nothing.
+// Another drop may have caused it. Clearing is still safe: the next request
+// carries the live guard, instance and count, which the server checks again.
+export function stwCareChat(a, m) {
+  const s = a.careSession;
+  if (m.from || m.text !== "周围的地面已经满了。" || s?.pending?.name !== "discard") return;
+  s.note = s.pending.label + "被拒，地面已满";
+  s.pending = null;
+  s.refusedAt = s.ground;
 }
 
 // Say why an armed rule is idle. The server also refuses an automatic drop
