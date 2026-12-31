@@ -158,7 +158,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
   const info = stwGroup(root, "宠物评估与背包");
   s.page = page;
   s.report = element("output", "", info, { class: "sa-stw-location" });
-  element("small", "仅在本次登录的空闲地图执行，战斗、移动和任务中暂停。操作超时会关闭对应开关，请核对结果。", info);
+  element("small", "仅在本次登录的空闲地图执行，战斗和任务中暂停。自动丢弃在正常走路时也会丢，其他各项停下后才做。操作超时会关闭对应开关，请核对结果。", info);
   const bag = stwGroup(root, "背包整理");
   toggle(bag, "stack", "自动叠加相同道具", "131-stack");
   number(bag, "耐久低于（%）", "wear", 100);
@@ -273,7 +273,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
     else a.dropItems(slots);
   };
   const auto = stwGroup(root, "自动丢弃 · 本次登录");
-  element("small", "勾选后立即执行，无需逐件确认。先选格，再填关键词，多个关键词用 | 分隔，名称或说明含任一个就算包含。先看不含，再看包含，不含一行留下的物品仍可能被包含一行丢弃。两行都可能丢弃能补血的肉。", auto);
+  element("small", "勾选后立即执行，无需逐件确认。正常走路时也会丢，战斗中暂停，战后继续。先选格，再填关键词，多个关键词用 | 分隔，名称或说明含任一个就算包含。先看不含，再看包含，不含一行留下的物品仍可能被包含一行丢弃。两行都可能丢弃能补血的肉。", auto);
   const edited = () => {
     if (current() && s.enabled.discard) stwCareDisable(s, "discard", "条件已修改，重新开启自动丢弃");
   };

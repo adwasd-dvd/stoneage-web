@@ -1017,6 +1017,50 @@ test("STW #131-auto takes a refusal as its own only with both pongs in", t => {
   assert.deepEqual(f.calls.map(c => c[0] - 8), [1,15,1,1,1]);
 });
 
+// PM 8250992674. The overview used to list walking among the pauses, while the drop went out.
+test("STW #131-auto both pages say it drops on foot and pauses in a fight, as it does", t => {
+  const { a, d, page, arm, calls } = fixture(t);
+  // Only the tab in view, or every tab.
+  const text = (n, all) => (n.textContent ?? "") + n.children.filter(x => all || !x.hidden).map(x => text(x, all)).join("\n");
+  assert.match(text(page), /战斗和任务中暂停。自动丢弃在正常走路时也会丢，其他各项停下后才做。/);
+  assert.doesNotMatch(text(page, true), /移动和任务中暂停|任何操作|所有操作/);
+  for (const fieldOnly of [false, true]) {
+    renderStwCare(page, a, fieldOnly);
+    assert.match(text(page, true), /勾选后立即执行，无需逐件确认。正常走路时也会丢，战斗中暂停，战后继续。/);
+    assert.equal(/其他各项停下后才做/.test(text(page)), !fieldOnly);
+  }
+  renderStwCare(page, a);
+  let state = {}, field = {}, now = 0;
+  a.host.state = () => ({ ...state, field:{ self:{}, ...field } });
+  a.host.dropItem = (...args) => calls.push(["drop", ...args]);
+  const sent = (code, s, f, task) => {
+    stwCareReset(a);
+    d.battle = undefined;
+    a.serverTask = null;
+    renderStwCare(page, a);
+    d.inventory.items = [{ id:1245, slot:9, pile:1, name:"最棒的气力肉", image:24037, guard:"g", flags:256 | 64, instance:"one", fieldMPKey:"m", battleRecovery:"mp" },
+      ...code === "131-stack" ? [{ id:1245, slot:10, pile:1, name:"最棒的气力肉", image:24037, guard:"g", flags:256 | 64, instance:"two" }] : []];
+    calls.length = 0;
+    if (code === "131-auto") arm("131-1065");
+    arm(code);
+    [state, field, a.serverTask] = [s, f, task ?? null];
+    if (s.battle) d.battle = {};
+    for (let i = 0; i < 4; i++) stwCareTick(a, now += 500);
+    return calls.map(c => c[0]);
+  };
+  const walks = [[{ manual:true }, {}], [{}, { target:[9,9] }], [{}, { self:{ moving:() => true } }]];
+  assert.deepEqual(sent("131-auto", {}, {}), ["drop"]);
+  for (const w of walks) assert.deepEqual(sent("131-auto", ...w), ["drop"]);
+  for (const w of [[{}, {}], ...walks]) {
+    assert.deepEqual(sent("131-auto", { ...w[0], battle:{} }, w[1]), []);
+    assert.deepEqual(sent("131-auto", w[0], { ...w[1], locked:true }), []);
+    assert.deepEqual(sent("131-auto", ...w, { state:"running" }), []);
+  }
+  // The rest of the page does wait for the player to stop.
+  assert.deepEqual(sent("131-stack", {}, {}), ["move"]);
+  for (const w of walks) assert.deepEqual(sent("131-stack", ...w), []);
+});
+
 test("STW #131-auto says why it is idle during a task, a route or a parcel grant", t => {
   const { a, d, page, arm, calls } = fixture(t);
   a.host.dropItem = (...args) => calls.push(args);
