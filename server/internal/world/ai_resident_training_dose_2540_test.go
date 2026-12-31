@@ -24,6 +24,17 @@ func TestResidentTrainingDose2540(t *testing.T) {
 		{"energy_and_loyalty_do_not_heal", Item{ID: 1512}, Item{ID: 1811}, 599, 50, "", 0, 1},
 		{"stock_energy_only_at_existing_trigger", Item{ID: 1512}, Item{ID: 1811}, 599, 19, "mp", 0, 1},
 		{"marked_and_modified_cooking_do_not_count", Item{ID: 12889, Merged: true, QuestReward: true}, Item{ID: 12888, Merged: true, Name: "保留"}, 599, 50, "", 0, 0},
+		// Each mixed dish is tried both as an ordinary instance and as a
+		// petMerge product. Neither starts a trip or issues a battle item command.
+		{"mixed_meat_12531_is_explicit_only", Item{ID: 12531}, Item{ID: 12531, Merged: true}, 599, 50, "", 0, 0},
+		{"mixed_meat_12532_is_explicit_only", Item{ID: 12532}, Item{ID: 12532, Merged: true}, 599, 50, "", 0, 0},
+		{"mixed_meat_12533_is_explicit_only", Item{ID: 12533}, Item{ID: 12533, Merged: true}, 599, 50, "", 0, 0},
+		{"mixed_meat_12575_is_explicit_only", Item{ID: 12575}, Item{ID: 12575, Merged: true}, 599, 50, "", 0, 0},
+		{"mixed_meat_12741_is_explicit_only", Item{ID: 12741}, Item{ID: 12741, Merged: true}, 599, 50, "", 0, 0},
+		{"battle_fish_with_meat_in_name_is_not_stock", Item{ID: 12705}, Item{ID: 12705, Merged: true}, 599, 50, "", 0, 0},
+		{"field_fish_and_poison_with_meat_in_name_are_not_stock", Item{ID: 12510}, Item{ID: 12601}, 599, 50, "", 0, 0},
+		{"single_meat_12891_with_outside_image_is_stock", Item{ID: 12891, Merged: true}, Item{ID: 12889, Merged: true}, 599, 50, "hp", 2, 0},
+		{"old_plain_ration_keeps_scope_without_merged_waiver", Item{ID: 12530}, Item{ID: 12530, Merged: true}, 599, 50, "hp", 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, g := setup(t)

@@ -76,7 +76,13 @@ func (w *World) residentTrainingDose(e *entity, slot int) (*data.ItemDef, string
 		return nil, ""
 	}
 	kind, amount := battle.ItemRecovery(it.argument(d))
-	if amount <= 0 || !(kind == "hp" && (d.ID >= 1500 && d.ID <= 1507 || residentMeat(d)) ||
+	singleMeatRecipe := d.ID >= 12888 && d.ID <= 12897 && d.CanMergeTo && len(d.Ings) == 1 && d.Ings[0].Name == "肉"
+	// Keep the former automatic meat scope, plus the approved single-meat
+	// recipes. The old memo requirement only preserves that scope; actual HP
+	// still comes from the native effect. A plain copy of mixed food is not
+	// new automatic stock just because its name contains 肉.
+	allowedMeat := residentMeat(d) && (singleMeatRecipe || strings.Contains(d.Memo, "耐久力"))
+	if amount <= 0 || !(kind == "hp" && (d.ID >= 1500 && d.ID <= 1507 || allowedMeat) ||
 		kind == "mp" && d.ID >= 1510 && d.ID <= 1514) {
 		return nil, ""
 	}
@@ -85,7 +91,7 @@ func (w *World) residentTrainingDose(e *entity, slot int) (*data.ItemDef, string
 		// petMerge marks these ordinary single-ingredient cooking results;
 		// that alone must not disqualify their *use*. Keep every other
 		// custom-instance exclusion and leave the real item untouched.
-		if kind != "hp" || d.ID < 12888 || d.ID > 12897 || !residentMeat(d) || !d.CanMergeTo || len(d.Ings) != 1 || d.Ings[0].Name != "肉" {
+		if kind != "hp" || !singleMeatRecipe {
 			return nil, ""
 		}
 		plain.Merged = false
