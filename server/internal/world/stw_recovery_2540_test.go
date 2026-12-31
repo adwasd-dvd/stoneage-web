@@ -185,7 +185,7 @@ func TestSTW2540WorldDesignatedMeatAndFieldLimit(t *testing.T) {
 func TestSTW2540BattleTargetsAndLiveDose(t *testing.T) {
 	var b battle.Battle
 	e := &entity{fight: &fight{b: &b}, inv: &inventory{}}
-	d := &data.ItemDef{ID: 12891, Name: "丸丸肉", Type: data.ItemDish, Image: 24490, Target: 1,
+	d := &data.ItemDef{ID: 12891, Name: "丸丸肉", Memo: "耐久力80前后回复", Type: data.ItemDish, Image: 24490, Target: 1,
 		UseFunc: "ITEM_useRecovery", Argument: "体80", CanMergeTo: true, Ings: []data.Ingredient{{Name: "肉", Value: 90}}}
 	w := &World{game: &data.Game{Items: map[int]*data.ItemDef{d.ID: d}}}
 	const slot = data.ItemSlots - 1

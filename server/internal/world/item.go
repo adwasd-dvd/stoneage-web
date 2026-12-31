@@ -398,7 +398,7 @@ func (w *World) sendInventory(e *entity) {
 				if w.stwDiscardable(it, def) {
 					x.Flags |= 256
 				}
-				if stwRecoveryStock(it, def) && !w.reserveHaroHerb(e, def.ID) {
+				if w.stwHumanRecoveryHint(e, it, def) {
 					x.Flags |= stwRecoveryStockFlag
 				}
 				if w.stwSelectableMeat(it, def) {

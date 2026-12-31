@@ -681,8 +681,11 @@ func (w *World) validBattleDose(e *entity, slot int, guard string) bool {
 		return false
 	}
 	d := w.itemDef(it)
-	return !w.reserveHaroHerb(e, it.ID) && (stwRecoveryUsable(e, it, d, true, true) ||
-		stwRecoveryUsable(e, it, d, true, false) || stwRecoveryLevel(e, d) && stwBattleRevive(d) && stwRecoveryStock(it, d))
+	if stwRecoveryAmount(d, true, true) != 0 {
+		return w.stwHumanBattleHP(e, it, d)
+	}
+	return !w.reserveHaroHerb(e, it.ID) && (stwRecoveryUsable(e, it, d, true, false) ||
+		stwRecoveryLevel(e, d) && stwBattleRevive(d) && stwRecoveryStock(it, d))
 }
 
 func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
