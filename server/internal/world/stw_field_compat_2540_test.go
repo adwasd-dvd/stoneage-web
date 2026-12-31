@@ -280,12 +280,39 @@ func TestSTW2540MixedMeatKeepsOnlyExplicitLegacyFieldKeys(t *testing.T) {
 	}
 }
 
+func stw2540MustNPC(t *testing.T, w *World, fn, key string, floor, x, y int) *entity {
+	t.Helper()
+	var n *entity
+	w.Do(func() {
+		for _, es := range w.floors {
+			for _, e := range es {
+				if e.npc == nil || e.npc.Function != fn {
+					continue
+				}
+				for _, a := range e.npc.Args {
+					if strings.HasSuffix(a, key) {
+						n = e
+					}
+				}
+			}
+		}
+	})
+	if n == nil {
+		t.Fatalf("没有 %s（%s）", fn, key)
+	}
+	if floor > 0 && (n.floor != floor || (x|y != 0 && (n.x != x || n.y != y))) {
+		t.Errorf("%s 应在 %d(%d,%d)：%d(%d,%d)", key, floor, x, y, n.floor, n.x, n.y)
+	}
+	return n
+}
+
 func TestSTW2540Event63RefreshRejectsStaleDoseAndKeepsNextChoice(t *testing.T) {
 	w, db, g := setup(t)
 	c, cl := petOwner(t, w, db, "stw-2540-event63-stock", 60, 80)
 	id := int(c.ID)
-	npc := qMustNPC(t, w, "ExChangeMan", "file:poru/boy02", 5500, 12, 18)
-	qPlace(w, cl, id, qpos{npc.floor, npc.x - 1, npc.y}, 0)
+	npc := stw2540MustNPC(t, w, "ExChangeMan", "file:poru/boy02", 5500, 12, 18)
+	w.Do(func() { w.placeOnFloor(w.players[id], npc.floor, npc.x-1, npc.y, 0) })
+	cl.take()
 	const first, next = data.EquipSlots, data.ItemSlots - 1
 	od := petEnemy(t, g, 1)
 	ps := givePet(t, w, id, od, 30)
@@ -387,7 +414,7 @@ func TestSTW2540NewbieExchangeQualificationIsNotReservation(t *testing.T) {
 		file string
 		id   int
 	}{{"worksell_4014.conf", 12874}, {"worksell_1014.conf", 12879}} {
-		npc := qMustNPC(t, w, "WarpMan", "file:add80/sa60/newbie/"+tc.file, 0, 0, 0)
+		npc := stw2540MustNPC(t, w, "WarpMan", "file:add80/sa60/newbie/"+tc.file, 0, 0, 0)
 		w.Do(func() {
 			e := w.players[int(c.ID)]
 			e.inv = &inventory{}
