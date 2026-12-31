@@ -33,7 +33,7 @@ func (w *World) residentTurnRecovery(e *entity, player *battle.Fighter, safeTrai
 // resident campaign. A dormant or different task doesn't opt into STW stock.
 func (e *entity) residentSTWTrainingTask() *playerAssistTraining {
 	t := e.soloTraining()
-	if t == nil || e.aiActor.owner != nil || e.inv == nil || e.pets == nil {
+	if t == nil || t.clinic || e.aiActor.owner != nil || e.inv == nil || e.pets == nil {
 		return nil
 	}
 	r := e.aiActor.resident

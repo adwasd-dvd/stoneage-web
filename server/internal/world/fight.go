@@ -1333,10 +1333,11 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		res.Pets = w.battlePetResults(e, ft, petExp, rideExp)
 	}
+	campaignClinic := false
 	if campaign != nil && e.assistTask == campaign {
 		w.noteTrainingResult(e, campaign.training, ft, res, goldAfterReward-goldBefore)
 		if res.Result == "lose" {
-			w.handleTrainingDefeat(e, campaign, ft)
+			campaignClinic = w.handleTrainingDefeat(e, campaign, ft) && e.residentDefeatClinicOwnsReturn(campaign)
 		}
 	}
 	if c.Gold != goldBefore && len(res.Items) == 0 {
@@ -1408,7 +1409,8 @@ func (w *World) endMember(e *entity, win int) string {
 				w.noteResidentCharacterDown(e, area)
 			}
 			if dead || res.Result == "lose" {
-				w.markResidentTrainingDanger(e, ft.room.practiceArea, len(ft.room.members), ft.initialTrainingLoadout)
+				// Keep the danger evidence even when the same task owns the retreat.
+				w.recordResidentTrainingRisk(e, ft.room.practiceArea, len(ft.room.members), ft.initialTrainingLoadout, "战败", campaignClinic)
 			} else if ft.withdrawalLoadout != nil && res.Result == "escape" {
 				w.markResidentTrainingRisk(e, ft.room.practiceArea, 1, ft.withdrawalLoadout, residentTrainingWithdrawal)
 			} else if res.Result == "win" && loss.PetDowns > 0 && len(ft.room.members) == 1 {
@@ -1503,7 +1505,7 @@ func (w *World) endMember(e *entity, win int) string {
 			}
 		} else if res.Result == "lose" || p.HP <= 0 {
 			r.defeats++
-			if r.defeats == 2 {
+			if r.defeats == 2 && !(campaignClinic && e.residentDefeatClinicOwnsReturn(campaign)) {
 				r.returning = true
 				r.review = "连续战败两场，已按规则回村"
 			}

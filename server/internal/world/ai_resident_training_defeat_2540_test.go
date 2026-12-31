@@ -16,25 +16,30 @@ import (
 // returning flag. A forced down and a controlled enemy-round loss prove
 // settlement, not the rate of spontaneous defeats.
 func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
-	testResidentTrainingDefeatResumeDose2540(t, false)
+	testResidentTrainingDefeatResumeDose2540(t, false, false)
 }
 
 // The live startup order is LoadAIActors, then EnableAIResidentExpeditions,
 // then the first task. Opening expeditions only for the second fight misses
 // the adaptive danger report on the first loss.
 func TestResidentTrainingFirstDefeatWithExpeditions2540(t *testing.T) {
-	testResidentTrainingDefeatResumeDose2540(t, true)
+	testResidentTrainingDefeatResumeDose2540(t, true, false)
 }
 
-func testResidentTrainingDefeatResumeDose2540(t *testing.T, earlyExpeditions bool) {
+func TestResidentTrainingDefeatReturnOwnership2540(t *testing.T) {
+	testResidentTrainingDefeatResumeDose2540(t, true, true)
+}
+
+func testResidentTrainingDefeatResumeDose2540(t *testing.T, earlyExpeditions, returnControls bool) {
 	t.Helper()
 	plain, quest, merged := Item{ID: 1512}, Item{ID: 1512, QuestReward: true}, Item{ID: 1512, Merged: true}
 	type defeatCase struct {
-		name                   string
-		stock                  Item
-		prior                  int
-		buy, hp, round         bool
-		noZone, explicitReturn bool
+		name                    string
+		stock                   Item
+		prior                   int
+		buy, hp, round          bool
+		noZone, explicitReturn  bool
+		returnInClinic, petWins bool
 	}
 	cases := []defeatCase{
 		{name: "first_down_quest_1512_refills", stock: quest, buy: true},
@@ -51,6 +56,12 @@ func testResidentTrainingDefeatResumeDose2540(t *testing.T, earlyExpeditions boo
 		cases = []defeatCase{
 			{name: "first_enemy_round_mp_meat_1240_refills", stock: Item{ID: 1240}, buy: true, round: true},
 			{name: "first_enemy_round_plain_1512_no_refill", stock: plain, round: true},
+		}
+	}
+	if returnControls {
+		cases = []defeatCase{
+			{name: "independent_rest_between_loss_and_nurse", stock: plain, round: true, returnInClinic: true},
+			{name: "two_wins_with_pet_downs_keep_return", stock: plain, petWins: true},
 		}
 	}
 	var startClock time.Time
@@ -191,6 +202,50 @@ func testResidentTrainingDefeatResumeDose2540(t *testing.T, earlyExpeditions boo
 						return
 					}
 				}
+				if tc.petWins {
+					template := w.residentTemplateEnemy(161)
+					if template == nil {
+						t.Error("missing native battle pet template")
+						return
+					}
+					pet := w.residentLevelOnePet(template, e.char.ID)
+					if pet == nil {
+						t.Error("missing native battle pet fixture")
+						return
+					}
+					e.pets.Pets[0] = pet
+					for win := 1; win <= 2; win++ {
+						pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
+						e.pets.Battle = 0
+						pair = w.selectedTrainingPair(e)
+						foe := &battle.Fighter{Slot: battle.EnemySlot(0), HP: 100, MaxHP: 100, Atk: 1, Level: 20}
+						ft := startFight(foe)
+						if ft == nil {
+							return
+						}
+						if ft.room.timer != nil {
+							defer ft.room.timer.Stop()
+						}
+						fighter := ft.b.F[ft.slot+5]
+						if ft.pet != 0 || fighter == nil || !fighter.Alive() {
+							t.Error("fixture did not start the actual battle pet")
+							return
+						}
+						foe.HP, fighter.HP = 0, 0
+						w.endBattle(ft.room, 0)
+						sample := r.training.known[first]
+						if !held() || tr.wins != win || tr.session.petDown != win || tr.session.losses != 0 ||
+							r.defeats != 0 || tr.clinic || tr.visits != 0 || r.returning != (win == 2) ||
+							(win == 1 && (sample.PetDownAt.IsZero() || sample.UnsafeLoadout != nil)) ||
+							(win == 2 && (!sample.UnsafePetLoss || sample.UnsafeLoadout == nil || e.residentSTWTrainingTask() != nil)) {
+							t.Error("winning pet-down protection changed", win, tr.wins, tr.session, r.defeats, r.returning, sample)
+							return
+						}
+						now = now.Add(30 * time.Minute) // Within the repeated winning-pet-loss window.
+					}
+					checked = true
+					return
+				}
 				if tc.round {
 					ft := startFight(&battle.Fighter{Slot: battle.EnemySlot(0), HP: 9999, MaxHP: 9999, Atk: 120, Quick: 80, Level: 34})
 					if ft == nil {
@@ -246,6 +301,16 @@ func testResidentTrainingDefeatResumeDose2540(t *testing.T, earlyExpeditions boo
 					t.Error("native defeat did not keep the task and hand it to its own clinic", task.detail, r.defeats, r.returning)
 					return
 				}
+				if tc.returnInClinic {
+					if r.returning || e.residentSTWTrainingTask() != nil {
+						t.Error("the unfinished clinic leg must own the retreat without granting STW eligibility", r.returning)
+						return
+					}
+					if !w.setResidentIntent(e, "rest", "独立返村补给") || !r.returning || !held() {
+						t.Error("could not start an independent return before treatment", r.returning)
+						return
+					}
+				}
 				var buys, boughtID int
 				var nurseSeen bool
 				for n := 0; n < 900 && held() && task.state == "running" && !arrived(first); n++ {
@@ -266,6 +331,15 @@ func testResidentTrainingDefeatResumeDose2540(t *testing.T, earlyExpeditions boo
 							return
 						}
 						nurseSeen = true
+						if tc.returnInClinic {
+							if !held() || task.state != "running" || !r.returning || e.residentSTWTrainingTask() != nil ||
+								tr.session.losses != 1 || tr.retreats != 1 || *e.inv != bag || e.fight != nil {
+								t.Error("nurse cleared an independent return or touched retained assets", r.returning, tr.session)
+								return
+							}
+							checked = true
+							return
+						}
 						if earlyExpeditions {
 							t.Logf("first nurse clearance: task held=%t, returning=%t, eligible=%t, legacy=%d, usable=%d", held(), r.returning,
 								e.residentSTWTrainingTask() == tr, trainingBottles(w, e), w.residentSTWTrainingBottles(e))

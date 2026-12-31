@@ -744,6 +744,10 @@ func residentRiskRouteID(e *entity) string {
 }
 
 func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, partySize int, loadout *residentTrainingLoadout, reason string) {
+	w.recordResidentTrainingRisk(e, area, partySize, loadout, reason, false)
+}
+
+func (w *World) recordResidentTrainingRisk(e *entity, area *data.EncountArea, partySize int, loadout *residentTrainingLoadout, reason string, taskClinicOwnsReturn bool) {
 	r := e.aiActor.resident
 	if area == nil {
 		return
@@ -799,7 +803,9 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	r.training.assigned = false
 	r.training.replacementFloor = 0
 	r.nativeRouteID, r.trainingRoute = "", nil
-	r.returning = true
+	if !taskClinicOwnsReturn {
+		r.returning = true
+	}
 	floorName := fmt.Sprint(area.Floor)
 	if floor := w.game.Floors[area.Floor]; floor != nil {
 		floorName = floor.Name
