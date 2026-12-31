@@ -294,6 +294,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),
   itemMove: (from, to, guard) => app.net?.send({ t: "ItemMove", from, to, guard }),
   dropItem: (slot, guard, expected) => app.net?.send({ t: "ItemDrop", slot, guard, expected }),
+  ping: (seq) => app.net?.send({ t: "Ping", seq }),
   openMap: () => {
     if (screen instanceof FieldScreen && !screen.menus.mapOpen) screen.menus.toggleMap();
   },
@@ -367,6 +368,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistPlanResult", (m) => assist.reportPlan(m));
     c.on("AssistHelpStatus", (m) => assist.scriptHelp.report(m));
+    c.on("Pong", (m) => { if (app.net === c) assist.pong(m); });
     c.on("AssistConfigApplied", (m) => { if (app.net === c) assist.reportPolicy(m); });
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));

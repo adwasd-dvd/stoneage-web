@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareChat, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareChat, stwCarePong, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -368,9 +368,14 @@ test("STW #131-auto waits on full ground without sending or losing the setting",
 function dropServer(t, piles = { 1:4 }) {
   const f = fixture(t), { a, d, page, arm, calls } = f;
   const field = f.field = { floor:1, self: { x:5, y:5, moving: () => f.moving }, target:null };
-  Object.assign(f, { free:8, moving:false, manual:false, dropped:0, answer:true });
+  Object.assign(f, { free:8, moving:false, manual:false, dropped:0, answer:true, pings:[] });
   a.host.state = () => ({ field, manual:f.manual, battle:f.battle, blocked:f.blocked });
   a.freeDropTiles = () => f.free;
+  // One session answers in order. While the answer is held back, so are the pongs.
+  a.host.ping = seq => {
+    f.pings.push(seq);
+    if (f.answer) stwCarePong(a, { t:"Pong", seq });
+  };
   a.host.dropItem = (slot, guard, count) => {
     calls.push([slot, guard, count]);
     const i = d.inventory.items.find(i => i.slot === slot);
@@ -578,6 +583,9 @@ test("STW #131-auto never moves an unanswered request on to a replacement in the
 
 // The three events reach the client one by one, all between two care checks.
 const fullGround = f => stwCareChat(f.a, { t:"ChatMsg", channel:"near", text:"周围的地面已经满了。" });
+const pong = (f, n) => stwCarePong(f.a, { t:"Pong", seq:f.pings.at(n) });
+// The held back answer to the last automatic request: refused.
+const refused = f => { pong(f, -2); fullGround(f); pong(f, -1); };
 function bagNow(f, slot, change, receipt = 1) {
   const { items, dropCounts } = f.d.inventory;
   f.d.inventory = { items: items.map(i => i.slot === slot ? { ...i, ...change } : i).filter(i => i.pile),
@@ -624,7 +632,7 @@ test("STW #131-auto never blames the ground under the player for a refusal from 
     f.run(250);
     f.field.self.x++;
     f.run(late);
-    fullGround(f);
+    refused(f);
     f.answer = true;
     f.run(20000);
     assert.equal(f.dropped, 4);
@@ -637,7 +645,7 @@ test("STW #131-auto never blames the ground under the player for a refusal from 
   r.field.self.x++;
   r.run(1000);
   r.field.self.x--;
-  fullGround(r);
+  refused(r);
   r.answer = true;
   r.run(20000);
   assert.equal(r.dropped, 4);
@@ -645,7 +653,7 @@ test("STW #131-auto never blames the ground under the player for a refusal from 
   const g = dropServer(t);
   g.answer = false;
   g.run(250);
-  fullGround(g);
+  refused(g);
   g.answer = true;
   g.run(30000);
   assert.equal(g.calls.length, 1);
@@ -665,7 +673,7 @@ test("STW #131-auto stops when the receipt and the item disagree as a fight star
     f.answer = false;
     f.run(250);
     bagNow(f, 9, change, receipt);
-    if (words) fullGround(f);
+    if (words) refused(f);
     stwCaptureStart(f.a, {});
     f.battle = {};
     f.run(20000);
@@ -693,11 +701,90 @@ test("STW #131-auto stops when the receipt and the item disagree as a fight star
   g.answer = false;
   g.run(250);
   bagNow(g, 9, { ...other, pile:3 });
-  fullGround(g);
+  refused(g);
   g.answer = true;
   g.run(30000);
   assert.equal(g.calls.length, 1);
   assert.equal(g.auto.checked, false);
+});
+
+// PM 8249790625. The words of an earlier drop by hand arrive while the automatic one is still open.
+test("STW #131-auto never repeats a request on the words of somebody else's refusal", t => {
+  // Seen late, never seen, and the same with the first pong already in or both.
+  for (const lead of [f => fullGround(f), f => { fullGround(f); pong(f, -2); }, f => { fullGround(f); pong(f, -2); pong(f, -1); },
+    f => { pong(f, -2); pong(f, -1); fullGround(f); }, f => { fullGround(f); fullGround(f); }]) {
+    for (const seen of [2500, 8000, 9000, 0]) {
+      const f = dropServer(t, { 1:4, 15:1 });
+      f.answer = false;
+      f.run(250);
+      lead(f);
+      f.run(1500);
+      f.field.self.x++;
+      f.run((seen || 20000) - 1500);
+      assert.equal(f.calls.length, 1);
+      if (!seen) { assert.equal(f.auto.checked, false); continue; }
+      bagNow(f, 9, { pile:3 });
+      f.answer = true;
+      f.run(20000);
+      // In time it takes its turn. After the wait the rule is off and nothing more is sent.
+      assert.deepEqual(f.calls.map(c => c[0] - 8), seen < 8000 ? [1,15,1,1,1] : [1]);
+      assert.equal(f.auto.checked, seen < 8000);
+    }
+  }
+  // Waited out on the spot, then another item under the same name, then a step: still nothing for it.
+  const f = dropServer(t);
+  f.answer = false;
+  f.run(250);
+  fullGround(f);
+  f.run(8750);
+  bagNow(f, 9, { instance:"two" }, 0);
+  f.field.self.x++;
+  f.answer = true;
+  f.run(20000);
+  assert.deepEqual(f.calls, [[9, "g:stw:one", 4]]);
+  // Our own refusal needs no wait: room elsewhere is used at the next check, both lines or one.
+  for (const byHand of [false, true]) {
+    const g = dropServer(t, { 1:4, 15:1 });
+    g.answer = false;
+    g.run(250);
+    if (byHand) fullGround(g);
+    refused(g);
+    if (byHand) fullGround(g);
+    g.answer = true;
+    g.run(3000);
+    assert.equal(g.calls.length, 1);
+    g.field.self.x++;
+    g.run(500);
+    assert.deepEqual(g.calls.map(c => c[0] - 8), [1,1]);
+    g.run(5000);
+    assert.equal(g.dropped, 5);
+    // Every request is fenced by its own pair, never the heartbeat's numbers.
+    assert.equal(new Set(g.pings).size, g.calls.length * 2);
+    assert.ok(g.pings.every(n => n < 0));
+  }
+  // The receipt counts at its pong, before the player drops one more from that cell.
+  const u = dropServer(t, { 1:4, 15:1 });
+  u.answer = false;
+  u.run(250);
+  pong(u, -2);
+  bagNow(u, 9, { pile:3 });
+  pong(u, -1);
+  bagNow(u, 9, { pile:2 }, 0);
+  u.answer = true;
+  u.run(5000);
+  assert.deepEqual(u.calls.map(c => c[0] - 8), [1,15,1,1]);
+  // A pong that belongs to an earlier request opens nothing.
+  const h = dropServer(t, { 1:4, 15:1 });
+  h.run(250);
+  h.answer = false;
+  h.run(500);
+  stwCarePong(h.a, { t:"Pong", seq:h.pings[0] });
+  fullGround(h);
+  h.field.self.x++;
+  h.answer = true;
+  h.run(20000);
+  assert.deepEqual(h.calls.map(c => c[0] - 8), [1,15]);
+  assert.equal(h.auto.checked, false);
 });
 
 test("STW #131-auto says why it is idle during a task, a route or a parcel grant", t => {

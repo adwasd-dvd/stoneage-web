@@ -1,5 +1,6 @@
 // #131 1528 / 1529 list every bag cell, 15 to a page. Slot 9 is cell 1.
 const stwDiscardCells = 45;
+let stwPing = 0; // counts down, the connection's own heartbeat counts up from 1
 function stwCells(text) {
   return new Set(String(text ?? "").split(/[,，]/).map(v => v.trim())
     .filter(v => /^[1-9]\d?$/.test(v) && Number(v) <= stwDiscardCells).map(Number));
@@ -440,12 +441,13 @@ export function stwCareTick(a, now, allow = true) {
       s.pending = null;
       if (job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
       else stwCareDisable(s, job.name, job.label + "的回执与道具对不上，已停用，请核对背包");
+    } else if (job.refused && job.untouched(at, d)) {
+      s.note = job.label + "被拒，地面已满";
+      // Only the spot it was sent from is full, and only if nothing changed there.
+      if (!job.moved) s.refusedAt = job.ground;
+      s.pending = null;
     } else if (now - job.at >= 8000) {
-      if (job.refused && job.untouched(at, d)) {
-        s.note = job.label + "被拒，地面已满";
-        // Only the spot it was sent from is full, and only if nothing changed there.
-        if (!job.moved) s.refusedAt = job.ground;
-      } else stwCareDisable(s, job.name, job.label + "未确认，已停用");
+      stwCareDisable(s, job.name, job.label + "未确认，已停用");
       s.pending = null;
     }
   }
@@ -487,11 +489,16 @@ export function stwCareTick(a, now, allow = true) {
     }
     const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
     const count = d.inventory.dropCounts?.[item.slot] ?? 0;
+    const before = --stwPing, after = --stwPing;
     return send("discard", "丢弃 " + item.name, (_, find) => {
       const left = find(item.slot);
       return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
         (!left || left.instance === item.instance) && stwCareConsumed(item, left);
-    }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile), { slot: item.slot, ground,
+    }, () => {
+      a.host.ping?.(before);
+      a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile);
+      a.host.ping?.(after);
+    }, { slot: item.slot, ground, before,
       // No counted drop from this cell, and no other item put into it.
       untouched: (find, live) => (live.inventory.dropCounts?.[item.slot] ?? 0) === count &&
         (!find(item.slot) || find(item.slot).instance === item.instance) });
@@ -665,13 +672,20 @@ function stwDiscardLanded(a, job) {
 }
 
 // The server's "ground is full" line names neither the drop nor the spot, and
-// a drop by hand gets the same words. It settles nothing by itself. Only if no
-// receipt follows within the usual wait does the request count as refused.
+// a drop by hand gets the same words. A session handles one message at a time
+// and answers in order, so only a line between the two pongs around our own
+// request is ours. Anything else, or a missing pong, leaves it unknown.
 export function stwCareChat(a, m) {
   const job = a.careSession?.pending;
-  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard" || stwDiscardLanded(a, job)) return;
+  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard" || stwDiscardLanded(a, job) || !job.mine) return;
   job.refused = true;
-  a.careSession.note = "地面已满，等待回执 · " + job.label;
+  a.careSession.note = "地面已满 · " + job.label;
+}
+export function stwCarePong(a, m) {
+  const job = a.careSession?.pending;
+  if (job?.name !== "discard") return;
+  job.mine = m.seq === job.before;
+  stwDiscardLanded(a, job); // before a later drop by hand changes the same cell
 }
 
 // Say why an armed rule is idle. The server also refuses an automatic drop
