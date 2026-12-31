@@ -289,12 +289,19 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   candidate.pile = 1;
   d.inventory.dropCounts = {9:1};
   stwCareTick(a, 1500);
-  assert.deepEqual(calls[1], [9,"guard:stw:one",1]);
+  assert.deepEqual(calls[1], [53,"guard:stw:last",2]); // the next matching cell, then back to the first
+  stwCareTick(a, 2000);
+  assert.equal(calls.length, 2);
+  d.inventory.items.at(-1).pile = 1;
+  d.inventory.dropCounts[53] = 1;
+  stwCareTick(a, 2500);
+  assert.deepEqual(calls[2], [9,"guard:stw:one",1]);
   d.inventory.items.shift();
   d.inventory.dropCounts[9]++;
-  stwCareTick(a, 2000);
-  assert.deepEqual(calls[2], [53,"guard:stw:last",2]);
-  stwCareTick(a, 11000);
+  stwCareTick(a, 3000);
+  assert.deepEqual(calls[3], [53,"guard:stw:last",1]);
+  stwCareTick(a, 12000);
+  assert.equal(calls.length, 4);
   assert.equal(a.careSession.enabled.discard, false);
 });
 
@@ -358,7 +365,7 @@ test("STW #131-auto waits on full ground without sending or losing the setting",
 });
 
 // A stand-in for World.CheckedItemDrop: one piece, only for the exact stack.
-function dropServer(t) {
+function dropServer(t, piles = { 1:4 }) {
   const f = fixture(t), { a, d, page, arm, calls } = f;
   const field = f.field = { floor:1, self: { x:5, y:5, moving: () => f.moving }, target:null };
   Object.assign(f, { free:8, moving:false, manual:false, dropped:0, answer:true });
@@ -373,8 +380,10 @@ function dropServer(t) {
     d.inventory = { items: d.inventory.items.map(x => x === i ? { ...x, pile:x.pile - 1 } : x).filter(x => x.pile),
       dropCounts: { ...d.inventory.dropCounts, [slot]: (d.inventory.dropCounts?.[slot] ?? 0) + 1 } };
   };
-  d.inventory.items = [{ slot:9, pile:4, name:"矿", memo:"", guard:"g", flags:256, instance:"one" }];
-  pickCells(page, "131-1368", [1]);
+  const cells = Object.keys(piles).map(Number);
+  d.inventory.items = cells.map((n, i) => ({ slot:n + 8, pile:piles[n], name:"矿", memo:"", guard:"g", flags:256,
+    instance:i ? "one" + n : "one" }));
+  pickCells(page, "131-1368", cells);
   page.get("131-1368-words").value = "矿";
   arm("131-1368");
   f.auto = arm("131-auto");
@@ -393,6 +402,74 @@ test("STW #131-auto keeps dropping while the player walks, one confirmed piece a
     assert.deepEqual(f.calls.map(c => c[2]), [4,3,2,1]);
     assert.equal(f.auto.checked, true); // armed for whatever lands in the cell next
   }
+});
+
+// 412DA5 steps to the next cell after each drop and only then starts over, so
+// a lone piece in a late cell goes before the rest of an early stack.
+test("STW #131-auto takes one piece from each ticked cell in turn, then starts over", t => {
+  const cells = f => f.calls.map(c => c[0] - 8);
+  for (const [piles, want] of [[{ 1:4, 15:1 }, [1,15,1,1,1]], [{ 1:2, 15:3, 45:2 }, [1,15,45,1,15,45,15]]]) {
+    const f = dropServer(t, piles);
+    f.run(6000);
+    assert.deepEqual(cells(f), want);
+    assert.equal(f.dropped, want.length);
+    // The next find is a new scan from the first cell.
+    f.d.inventory.items = [1,15].map(n => ({ slot:n + 8, pile:1, name:"矿", memo:"", guard:"g", flags:256, instance:"new" + n }));
+    f.run(3000);
+    assert.deepEqual(cells(f).slice(want.length), [1,15]);
+  }
+  // Full ground holds the turn. Neither the known kind nor a refusal tries another cell.
+  for (const refused of [false, true]) {
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.run(250);
+    if (refused) f.full = true; else f.free = 0;
+    f.run(20000);
+    assert.deepEqual(cells(f), refused ? [1,15] : [1]);
+    f.full = false;
+    f.free = 2;
+    f.run(4000);
+    assert.deepEqual(cells(f), refused ? [1,15,15,1,1,1] : [1,15,1,1,1]);
+    assert.equal(f.dropped, 5);
+  }
+  // Lost to a fight: the same cell is still due.
+  const f = dropServer(t, { 1:4, 15:1 });
+  f.run(250);
+  f.battle = {};
+  f.a.host.state = () => ({ field:f.field, battle:null });
+  f.run(500);
+  stwCaptureStart(f.a, {});
+  f.battle = null;
+  f.run(4000);
+  assert.deepEqual(cells(f), [1,15,15,1,1,1]);
+  // By the time its turn comes the cell is judged afresh: protected or emptied is passed over.
+  for (const change of [i => ({ ...i, flags:0 }), i => ({ ...i, name:"石" }), () => null]) {
+    const g = dropServer(t, { 1:3, 15:1 });
+    g.run(250);
+    g.d.inventory.items = g.d.inventory.items.map(i => i.slot === 23 ? change(i) : i).filter(Boolean);
+    g.run(3000);
+    assert.deepEqual(cells(g), [1,1,1]);
+  }
+  // The player's own batch goes first. The turn is kept, the stack is read again.
+  const m = dropServer(t, { 1:2, 15:3 });
+  m.run(250);
+  m.a.batchDrop = true;
+  m.run(1000);
+  m.d.inventory.items = m.d.inventory.items.map(i => i.slot === 23 ? { ...i, pile:1, instance:"swapped" } : i);
+  m.a.batchDrop = null;
+  m.run(3000);
+  assert.deepEqual(m.calls, [[9,"g:stw:one",2], [23,"g:stw:swapped",1], [9,"g:stw:one",1]]);
+  // Silence stops everything, no other cell is tried. Ticked again, it starts at the first cell.
+  const h = dropServer(t, { 1:4, 15:1 });
+  h.run(250);
+  h.answer = false;
+  h.run(20000);
+  assert.deepEqual(cells(h), [1,15]);
+  assert.equal(h.auto.checked, false);
+  h.answer = true;
+  h.arm("131-auto");
+  h.a.careSession.next = 0;
+  h.run(3000);
+  assert.deepEqual(cells(h), [1,15,1,15,1,1]);
 });
 
 test("STW #131-auto walking lifts no other gate and no other automatic action", t => {

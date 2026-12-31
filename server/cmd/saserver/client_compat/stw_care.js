@@ -329,6 +329,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
       return false;
     }
     s.rules = rules;
+    s.discardFrom = 0;
     return true;
   });
   s.discardNote = element("output", stwDiscardWait(a, s), auto, { role: "status", "data-stw": "131-auto-note" });
@@ -427,6 +428,7 @@ export function stwCareTick(a, now, allow = true) {
     if (job.observed(pets, at, d)) {
       if (job.name === "eatMeat" && s.enabled.eatMeat)
         s.meatPick = {...s.meatPick,pile:s.meatPick.pile-1};
+      if (job.name === "discard") s.discardFrom = job.slot + 1;
       s.history.unshift("已更新 · " + job.label);
       s.history.length = Math.min(s.history.length, 4);
       s.pending = null;
@@ -460,8 +462,8 @@ export function stwCareTick(a, now, allow = true) {
   if (s.discardNote && s.discardNote.textContent !== waiting) s.discardNote.textContent = waiting;
   if (s.cells && a.settings?.open) stwCellNames(s, items);
   if (s.pending) return true;
-  function send(name, label, observed, act) {
-    s.pending = { name, label, observed, at: now };
+  function send(name, label, observed, act, slot) {
+    s.pending = { name, label, observed, at: now, slot };
     s.note = "等待回执 · " + label;
     act();
     return true;
@@ -469,15 +471,21 @@ export function stwCareTick(a, now, allow = true) {
   const bag = stwCareBag(items), free = 45 - bag.length;
   function discard() {
     if (!s.enabled.discard || s.groundFull) return false;
-    const candidate = bag.find(i => stwDiscardMatch(i, s.rules));
-    if (!candidate) return false;
+    // 412DA5 goes on to the next cell after a drop and starts over at the end.
+    // Only a receipt moves the turn, so a refusal never tries cell after cell.
+    const matched = bag.filter(i => stwDiscardMatch(i, s.rules));
+    const candidate = matched.find(i => i.slot >= s.discardFrom) ?? matched[0];
+    if (!candidate) {
+      s.discardFrom = 0;
+      return false;
+    }
     const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
     const count = d.inventory.dropCounts?.[item.slot] ?? 0;
     return send("discard", "丢弃 " + item.name, (_, find) => {
       const left = find(item.slot);
       return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
         (!left || left.instance === item.instance) && stwCareConsumed(item, left);
-    }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile));
+    }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile), item.slot);
   }
   const ready = allow && !a.teamSession?.permit;
   if (!ready || !stwCareIdle(a, d, true)) {
