@@ -398,6 +398,12 @@ func (w *World) sendInventory(e *entity) {
 				if w.stwDiscardable(it, def) {
 					x.Flags |= 256
 				}
+				if stwRecoveryStock(it, def) && !w.reserveHaroHerb(e, def.ID) {
+					x.Flags |= stwRecoveryStockFlag
+					if w.stwSelectableMeat(it, def) {
+						x.Flags |= stwMeatSelectionFlag
+					}
+				}
 			}
 			// Owner-only hints on the existing inventory message. ItemMove
 			// and ItemUse still recheck the live items before acting.

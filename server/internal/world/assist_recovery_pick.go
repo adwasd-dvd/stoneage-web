@@ -17,14 +17,7 @@ func recoveryKey(id int, name, memo, effect string) string {
 }
 
 func fieldMedicineKey(it *Item, def *data.ItemDef, hp bool) string {
-	if it == nil || def == nil || def.UseFunc != "ITEM_useRecovery" || def.Field == 1 {
-		return ""
-	}
-	resource := "气"
-	if hp {
-		resource = "体"
-	}
-	if !strings.Contains(def.Argument, "全") && (!strings.Contains(def.Argument, resource) || argNum(def.Argument, resource, 1) <= 0) {
+	if it == nil || stwRecoveryAmount(def, false, hp) == 0 {
 		return ""
 	}
 	name, memo := def.Name, def.Memo
