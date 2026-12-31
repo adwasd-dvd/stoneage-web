@@ -400,9 +400,9 @@ func (w *World) sendInventory(e *entity) {
 				}
 				if stwRecoveryStock(it, def) && !w.reserveHaroHerb(e, def.ID) {
 					x.Flags |= stwRecoveryStockFlag
-					if w.stwSelectableMeat(it, def) {
-						x.Flags |= stwMeatSelectionFlag
-					}
+				}
+				if w.stwSelectableMeat(it, def) {
+					x.Flags |= stwMeatSelectionFlag
 				}
 			}
 			// Owner-only hints on the existing inventory message. ItemMove

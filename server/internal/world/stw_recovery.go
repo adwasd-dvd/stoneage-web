@@ -73,20 +73,40 @@ func stwMeatKind(d *data.ItemDef) bool {
 		d.Ings[0].Name == "肉" && d.Ings[0].Value > 0
 }
 
+// Only an explicit 1375 choice can use the wider meat recipe family. A real
+// meat ingredient, not the display name, memo or icon, identifies mixed dishes.
+func stwMeatRecipe(d *data.ItemDef) bool {
+	if d == nil || d.Type != data.ItemDish || !d.CanMergeTo {
+		return false
+	}
+	for _, ing := range d.Ings {
+		if ing.Name == "肉" && ing.Value > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func stwBattleRevive(d *data.ItemDef) bool {
 	return d != nil && (d.Field == 0 || d.Field == 1) && d.Target == 101 &&
 		(d.UseFunc == "ITEM_useRessurect" || d.UseFunc == "ITEM_ResAndDef")
 }
 
-// stwRecoveryStock admits ordinary recovery medicines and unmodified meat
-// rations, including cooked instances. It is not a merchant/warehouse rule.
+// Shared exclusions only. These checks grant neither automatic recovery nor
+// eligibility for a 1375 choice by themselves.
+func stwOrdinaryRecoveryInstance(it *Item, d *data.ItemDef) bool {
+	return it != nil && d != nil && it.ID == d.ID && !stwSpecialFieldRecovery(d.Argument) && it.Pile >= 0 && !it.QuestReward && it.AngelMissionID == 0 &&
+		it.Name == "" && it.Arg == "" && it.Inlay == "" && it.Magic == nil && it.InlaidDamage == nil &&
+		!it.inlayArgumentCleared && it.Uses == 0 && it.Used == 0 && it.Crush == 0 &&
+		d.Name != "" && !strings.HasPrefix(d.Name, "*") && !strings.Contains(d.Name, "蛋糕") && !strings.Contains(d.Name, "巧克力") &&
+		!d.DropAtLogout && !d.VanishDrop && !d.BlocksWalk &&
+		!ranchItem(d.ID) && !radishQuestItem(d.ID) && !deliveryQuestItem(d.ID) && !mouseQuestItem(d.ID)
+}
+
+// stwRecoveryStock keeps the same automatic supply classes; mixed recipes
+// added to 1375 are not added here. It is not a merchant/warehouse rule.
 func stwRecoveryStock(it *Item, d *data.ItemDef) bool {
-	if it == nil || d == nil || it.ID != d.ID || stwSpecialFieldRecovery(d.Argument) || it.Pile < 0 || it.QuestReward || it.AngelMissionID != 0 ||
-		it.Name != "" || it.Arg != "" || it.Inlay != "" || it.Magic != nil || it.InlaidDamage != nil ||
-		it.inlayArgumentCleared || it.Uses != 0 || it.Used != 0 || it.Crush != 0 ||
-		d.Name == "" || strings.HasPrefix(d.Name, "*") || strings.Contains(d.Name, "蛋糕") || strings.Contains(d.Name, "巧克力") ||
-		d.DropAtLogout || d.VanishDrop || d.BlocksWalk || (d.Type != data.ItemOther && !stwMeatKind(d)) ||
-		(it.Merged && !stwMeatKind(d)) || ranchItem(d.ID) || radishQuestItem(d.ID) || deliveryQuestItem(d.ID) || mouseQuestItem(d.ID) {
+	if !stwOrdinaryRecoveryInstance(it, d) || (d.Type != data.ItemOther || it.Merged) && !stwMeatKind(d) {
 		return false
 	}
 	return stwRecoveryAmount(d, false, true) != 0 || stwRecoveryAmount(d, false, false) != 0 ||
@@ -103,7 +123,7 @@ func stwRecoveryUsable(e *entity, it *Item, d *data.ItemDef, combat, health bool
 }
 
 func (w *World) stwSelectableMeat(it *Item, d *data.ItemDef) bool {
-	return stwRecoveryStock(it, d) && stwMeatKind(d) && (d.Target == 0 || d.Target == 1) &&
+	return stwOrdinaryRecoveryInstance(it, d) && (stwMeatKind(d) || stwMeatRecipe(d)) && (d.Target == 0 || d.Target == 1) &&
 		stwRecoveryAmount(d, false, true) != 0 && (w.aiActors == nil || !w.residentProtectedItem(d))
 }
 
