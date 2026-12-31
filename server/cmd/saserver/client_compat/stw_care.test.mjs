@@ -9,6 +9,7 @@ function fixture(t) {
   class El {
     children = [];
     setAttribute(k, v) { this[k] = v; }
+    addEventListener(k, f, o) { (this.heard ??= {})[k] = [f, o]; }
     append(n) { this.children.push(n); }
     replaceChildren() { this.children = []; }
     contains(n) { return n === this || this.children.some(x => x.contains(n)); }
@@ -1669,6 +1670,51 @@ test("STW #131 a name can be taken out of an older, longer text", t => {
     assert.equal(f.get("131-auto").checked, false);
     assert.deepEqual(f.alerts, []);
     assert.deepEqual(f.run(), []);
+  }
+});
+test("STW #131 the two discard switches take a finger only on their own row, both ends", t => {
+  const { page } = fixture(t);
+  const box = (function find(n) { return n.heard?.touchend ? n : n.children.map(find).find(Boolean); })(page);
+  const row = code => ({ code, closest() { return this; }, querySelector: q => q.includes(code + '"') || null });
+  const plain = row("131-1065"), auto = row("131-auto"), other = row("131-1366"), text = { closest: () => null };
+  const under = { plain, auto, other, text };
+  document.elementFromPoint = x => under[x] ?? null;
+  let now = 5000;
+  const at = x => ({ clientX: x, clientY: 0 });
+  const touch = (type, touches, changed = touches) => box.heard[type][0]({ touches: touches.map(at), changedTouches: changed.map(at), timeStamp: now += 50 });
+  // The browser may hand the click to the row whatever the finger did.
+  const click = (target, how = { detail: 1, pointerType: "touch" }) => {
+    let stopped = false;
+    box.heard.click[0]({ target, timeStamp: now += 5, preventDefault: () => { stopped = true; }, ...how });
+    return !stopped;
+  };
+  const tap = (from, to, target) => { touch("touchstart", [from]); touch("touchend", [], [to]); return click(target); };
+  for (const type of ["touchstart", "touchend", "touchcancel"]) assert.equal(box.heard[type][1].passive, true);
+  for (const [name, own, near] of [["plain", plain, "auto"], ["auto", auto, "plain"]]) {
+    assert.equal(tap(name, name, own), true);
+    assert.equal(click(own), true, "the click the label passes to its box");
+    for (const [from, to] of [["text", "text"], ["text", name], [name, "text"], [near, name], [name, near], ["gone", name]])
+      assert.equal(tap(from, to, own), false, from + " to " + to);
+    assert.equal(tap("text", "text", other), true, "other rows stay native");
+    assert.equal(tap("text", "text", text), true);
+    // Two fingers never count, whichever leaves first.
+    touch("touchstart", [name]); touch("touchstart", [name, name]); touch("touchend", [name], [name]); touch("touchend", [], [name]);
+    assert.equal(click(own), false);
+    touch("touchstart", [name, name]); touch("touchend", [], [name, name]);
+    assert.equal(click(own), false);
+    touch("touchstart", [name]); touch("touchend", ["text"], [name]);
+    assert.equal(click(own), false);
+    touch("touchstart", [name]); touch("touchcancel", []);
+    assert.equal(click(own), false);
+    assert.equal(tap(name, name, own), true, "the next good tap works");
+    now += 2000;
+    assert.equal(click(own), false, "an old tap vouches for nothing");
+    assert.equal(tap("text", "text", own), false);
+    assert.equal(click(own, { detail: 0, pointerType: "" }), true, "space bar");
+    assert.equal(click(own, { detail: 1, pointerType: "mouse" }), true);
+    assert.equal(click(own, { detail: 1 }), false, "no pointerType, right after a miss");
+    now += 2000;
+    assert.equal(click(own, { detail: 1 }), true, "no pointerType, no touch: a mouse");
   }
 });
 test("Lv.1 limits apply independently to actual max HP, attack, defence and agility", () => {

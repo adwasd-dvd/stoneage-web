@@ -209,6 +209,34 @@ function stwCareReport(a, s, d, now) {
   if (report.textContent !== summary) report.textContent = summary;
 }
 
+// Touch browsers move a near miss onto the closest control, and the click then
+// carries the moved point. For these rows a finger counts only when it goes
+// down and comes up, alone, on the same row. Keys and the mouse stay native.
+function stwExactTap(box, codes) {
+  let tap = null;
+  const rowOf = node => {
+    const row = node?.closest("label");
+    return row && codes.some(c => row.querySelector('[data-stw="' + c + '"]')) ? row : null;
+  };
+  const rowAt = p => rowOf(document.elementFromPoint(p.clientX, p.clientY));
+  box.addEventListener("touchstart", e => {
+    tap = { row: e.touches.length === 1 ? rowAt(e.touches[0]) : null, at: e.timeStamp };
+  }, { passive: true });
+  box.addEventListener("touchend", e => {
+    if (!tap) return;
+    if (e.touches.length || rowAt(e.changedTouches[0]) !== tap.row) tap.row = null;
+    tap.at = e.timeStamp;
+  }, { passive: true });
+  box.addEventListener("touchcancel", () => { tap = null; }, { passive: true });
+  box.addEventListener("click", e => {
+    const row = rowOf(e.target);
+    if (!row || !e.detail || e.pointerType === "mouse") return;
+    const recent = tap && e.timeStamp - tap.at < 1000;
+    // Older Safari gives no pointerType: without a touch just now it is a mouse.
+    if (recent ? tap.row !== row : e.pointerType) e.preventDefault();
+  });
+}
+
 export function renderStwCare(page, a, fieldOnly = false) {
   page.replaceChildren();
   const s = stwCareState(a), key = a.key;
@@ -545,6 +573,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
     s.discardFrom = 0;
     return true;
   });
+  stwExactTap(auto, ["131-1065", "131-auto"]);
   const total = element("small", "", auto, { "data-stw": "131-preview" });
   s.previews.push([total, live => {
     if (stwDraftRow(s)) return "已勾选各项合计：先改好格段";
