@@ -23,7 +23,7 @@ const (
 // npcSay 是 CHAR_talkToCli(talker, npc, ...)：NPC 对玩家说一句（聊天栏 + 头顶气泡）。
 func (w *World) npcSay(p, n *entity, text string) {
 	p.rememberResidentNPC(n, text)
-	p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: text})
+	p.sendNPCTalk(n, text)
 }
 
 // npcText 把参数里写成 "\n" 两个字的换行换成真的换行（原客户端收到 WN 文字后做 makeStringFromEscaped）。

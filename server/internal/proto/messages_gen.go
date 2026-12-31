@@ -741,7 +741,8 @@ type Turn struct {
 func (*Turn) MsgType() string { return "Turn" }
 
 type Talk struct {
-	ID int `json:"id,omitempty"`
+	ID   int    `json:"id,omitempty"`
+	Text string `json:"text,omitempty"`
 }
 
 func (*Talk) MsgType() string { return "Talk" }

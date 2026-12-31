@@ -102,7 +102,7 @@
     "NpcListReq": [["floor", "int"]],
     "Move": [["x", "int"], ["y", "int"], ["dir", "int"], ["moveEpoch", "int?"]],
     "Turn": [["dir", "int"]],
-    "Talk": [["id", "int"]],
+    "Talk": [["id", "int"], ["text", "string?"]],
     "Chat": [["channel", "string"], ["text", "string"], ["color", "int"], ["area", "int"]],
     "ReturnHome": [],
     "BattleCommand": [["kind", "string"], ["target", "int"], ["item", "int"], ["timedGuard", "string?"], ["doseGuard", "string?"], ["swapGuard", "string?"], ["stwCapture", "bool?"]],

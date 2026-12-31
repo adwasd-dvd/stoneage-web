@@ -150,6 +150,10 @@ type entity struct {
 	equipmentSuit   equipmentSuit // suit work values are refreshed by equipment callbacks
 	toxicated       bool          // GMSV connection state, cleared on relogin
 	toxicationTicks int
+
+	npcTalk          *npcTalkObservation // scoped to a synchronous native talk
+	lastTalkAt       time.Time           // accepted wire click, for directed Talk deduplication
+	lastTalkDirected bool
 }
 
 // hidden：按时间出现的人不在的时候（图号 9999）看不到。
@@ -859,32 +863,44 @@ func (w *World) Talk(charID, npcID int) {
 		if p == nil {
 			return
 		}
-		p.cancelBridgeOffer()
-		n := w.floors[p.floor][npcID]
-		if n != nil && n.ground != nil && n.ground.pet != nil && !p.busy() { // 点地上的宠物：跟它说话（pettalk.go）
-			if max(abs(n.x-p.x), abs(n.y-p.y)) <= 1 {
-				w.face(p, n)
-				w.petTalk(p, n, "")
-			}
-			return
-		}
-		if n == nil || n.npc == nil || n.npc.Function == "" || n.hidden() || p.busy() { // 交易、摆摊中不能找 NPC（CHAR_WORKTRADEMODE）
-			return
-		}
-		if w.isAITrailGuard(n) && nearDialogueNPC(p, n) {
-			w.trailMenu(p, n)
-			return
-		}
-		if w.aiNPC(p, n) {
-			w.openAIMenu(p, n)
-			return
-		}
-		w.talkNPC(p, n)
+		w.legacyTalk(p, npcID)
 	})
+}
+
+func (w *World) legacyTalk(p *entity, npcID int) {
+	p.cancelBridgeOffer()
+	n := w.floors[p.floor][npcID]
+	if n != nil && n.ground != nil && n.ground.pet != nil && !p.busy() { // 点地上的宠物：跟它说话（pettalk.go）
+		if max(abs(n.x-p.x), abs(n.y-p.y)) <= 1 {
+			w.face(p, n)
+			w.petTalk(p, n, "")
+		}
+		return
+	}
+	if n == nil || n.npc == nil || n.npc.Function == "" || n.hidden() || p.busy() { // 交易、摆摊中不能找 NPC（CHAR_WORKTRADEMODE）
+		return
+	}
+	w.dispatchTalk(p, n, "")
+}
+
+func (w *World) dispatchTalk(p, n *entity, text string) {
+	if w.isAITrailGuard(n) && nearDialogueNPC(p, n) {
+		w.trailMenu(p, n)
+		return
+	}
+	if w.aiNPC(p, n) {
+		w.openAIMenu(p, n)
+		return
+	}
+	w.talkNPCText(p, n, text)
 }
 
 // talkNPC runs the ordinary NPC interaction on the world goroutine.
 func (w *World) talkNPC(p, n *entity) {
+	w.talkNPCText(p, n, "")
+}
+
+func (w *World) talkNPCText(p, n *entity, text string) {
 	dist := max(abs(n.x-p.x), abs(n.y-p.y))
 	switch n.npc.Function {
 	case "Alldoman":
@@ -899,11 +915,11 @@ func (w *World) talkNPC(p, n *entity) {
 			return
 		}
 		w.face(p, n)
-		if n.npc.Text == "" {
+		if n.npc.Text == "" || text != "" && !inFront(p, n, 3) {
 			return
 		}
 		lines := strings.Split(n.npc.Text, ",")
-		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: strings.TrimSpace(lines[w.rnd.IntN(len(lines))])})
+		p.sendNPCTalk(n, strings.TrimSpace(lines[w.rnd.IntN(len(lines))]))
 		if n.npc.Source == "genout/airway.create" || n.npc.Source == "genout/bus.create" {
 			w.busStationTalk(p, n)
 		}
@@ -915,6 +931,9 @@ func (w *World) talkNPC(p, n *entity) {
 		// npc_signboard.c：WINDOW_MESSAGETYPE_MESSAGE 加 OK，首行是看板标题；文字里写成两个字的 \n 是换行。
 		// 原版看过就算、不等回应，所以不记 p.window，免得挡住脚本和居民。
 		p.client.Send(&proto.NpcWindow{ID: n.id, Kind: "message", Buttons: BtnOK, Seq: signBoardSeq, Text: signBoardText(npcText(w.manorText(n.npc.Text)))})
+		if obs := p.npcTalk; obs != nil && obs.target == n {
+			obs.result.Notice = true
+		}
 	case "Healer":
 		if dist > 2 {
 			return
@@ -932,7 +951,7 @@ func (w *World) talkNPC(p, n *entity) {
 			return
 		}
 		w.face(p, n)
-		w.warpmanTalk(p, n, "")
+		w.warpmanTalk(p, n, text)
 	case "Windowman":
 		if dist > 1 {
 			return
@@ -956,7 +975,7 @@ func (w *World) talkNPC(p, n *entity) {
 			return
 		}
 		w.face(p, n)
-		w.shopTalk(p, n, "")
+		w.shopTalkMode(p, n, text, text != "")
 	case "PoolItemShop":
 		if dist > 2 {
 			return
@@ -1000,7 +1019,7 @@ func (w *World) talkNPC(p, n *entity) {
 			return
 		}
 		w.face(p, n)
-		w.exchangeTalk(p, n, "")
+		w.exchangeTalk(p, n, text)
 	case "NPCEnemy":
 		if dist > 2 {
 			return

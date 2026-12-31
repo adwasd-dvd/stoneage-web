@@ -558,7 +558,7 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.NpcListReq:
 		w.NpcList(id, m.Floor)
 	case *proto.Talk:
-		w.Talk(id, m.ID)
+		w.TalkFromClient(id, m.ID, m.Text)
 	case *proto.Chat:
 		w.Chat(id, m.Channel, strings.TrimSpace(m.Text), m.Color, m.Area)
 	case *proto.GmDetailReq:

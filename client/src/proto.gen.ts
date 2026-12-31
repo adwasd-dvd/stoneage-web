@@ -73,7 +73,7 @@ export interface C2SMapReq { t: "MapReq"; floor: number; x1: number; y1: number;
 export interface C2SNpcListReq { t: "NpcListReq"; floor: number; }
 export interface C2SMove { t: "Move"; x: number; y: number; dir: number; moveEpoch?: number; }
 export interface C2STurn { t: "Turn"; dir: number; }
-export interface C2STalk { t: "Talk"; id: number; }
+export interface C2STalk { t: "Talk"; id: number; text?: string; }
 export interface C2SChat { t: "Chat"; channel: string; text: string; color: number; area: number; }
 export interface C2SReturnHome { t: "ReturnHome"; }
 export interface C2SBattleCommand { t: "BattleCommand"; kind: string; target: number; item: number; timedGuard?: string; doseGuard?: string; swapGuard?: string; stwCapture?: boolean; }
