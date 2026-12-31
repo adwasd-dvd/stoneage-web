@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -15,14 +16,27 @@ import (
 // returning flag. A forced down and a controlled enemy-round loss prove
 // settlement, not the rate of spontaneous defeats.
 func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
+	testResidentTrainingDefeatResumeDose2540(t, false)
+}
+
+// The live startup order is LoadAIActors, then EnableAIResidentExpeditions,
+// then the first task. Opening expeditions only for the second fight misses
+// the adaptive danger report on the first loss.
+func TestResidentTrainingFirstDefeatWithExpeditions2540(t *testing.T) {
+	testResidentTrainingDefeatResumeDose2540(t, true)
+}
+
+func testResidentTrainingDefeatResumeDose2540(t *testing.T, earlyExpeditions bool) {
+	t.Helper()
 	plain, quest, merged := Item{ID: 1512}, Item{ID: 1512, QuestReward: true}, Item{ID: 1512, Merged: true}
-	for _, tc := range []struct {
+	type defeatCase struct {
 		name                   string
 		stock                  Item
 		prior                  int
 		buy, hp, round         bool
 		noZone, explicitReturn bool
-	}{
+	}
+	cases := []defeatCase{
 		{name: "first_down_quest_1512_refills", stock: quest, buy: true},
 		{name: "first_enemy_round_plain_1512_no_refill", stock: plain, round: true},
 		{name: "streak_quest_1512_refills", stock: quest, prior: 1, buy: true},
@@ -32,7 +46,15 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 		{name: "streak_safe_hp_cooking", stock: plain, prior: 1, hp: true},
 		{name: "explicit_rest_return_not_resume", stock: plain, explicitReturn: true},
 		{name: "no_lower_zone_closes_once", stock: quest, noZone: true},
-	} {
+	}
+	if earlyExpeditions {
+		cases = []defeatCase{
+			{name: "first_enemy_round_mp_meat_1240_refills", stock: Item{ID: 1240}, buy: true, round: true},
+			{name: "first_enemy_round_plain_1512_no_refill", stock: plain, round: true},
+		}
+	}
+	var startClock time.Time
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, game := trainingCampaignTestWorld(t)
 			for _, id := range []int{1001, 1240, 1512, 12889} {
@@ -46,7 +68,19 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 			checked := false
 			w.Do(func() {
 				const doseSlot, hpSlot = data.ItemSlots - 3, data.ItemSlots - 4
+				if earlyExpeditions {
+					rng := w.rnd
+					w.rnd = rand.New(rand.NewPCG(2540, 1))
+					defer func() { w.rnd = rng }()
+				}
 				e := contractTestResident(t, w, fishingVillage, 65, 58)
+				if earlyExpeditions {
+					w.EnableAIResidentExpeditions()
+					if !w.aiActors.expeditions || !w.aiActors.adaptiveTraining {
+						t.Error("startup did not enable adaptive resident training before dispatch")
+						return
+					}
+				}
 				prepareSharedAssistResident(w, e)
 				w.Rules.TurnTime = time.Hour
 				e.char.Hometown, e.char.Elder = 1, -1
@@ -63,6 +97,12 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 					return
 				}
 				now, clock := w.now(), w.now
+				if earlyExpeditions {
+					if startClock.IsZero() {
+						startClock = now
+					}
+					now = startClock
+				}
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
 				r := e.aiActor.resident
@@ -107,6 +147,9 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 					t.Error("missing first live training stop", tr.area, e.floor, task.state, task.detail)
 					return
 				}
+				// Leave the initial outward trip identical before splitting the
+				// two stocks at the same stop. A pre-departure purchase would
+				// erase the empty usable-stock side of the first-loss comparison.
 				for at := doseSlot; at < data.ItemSlots; at++ {
 					item := tc.stock
 					e.inv[at] = &item
@@ -115,7 +158,9 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 					e.inv[hpSlot] = &Item{ID: 12889, Merged: true}
 				}
 				bag := *e.inv
-				r.defeats = tc.prior // Seed only the pre-campaign streak count.
+				if !earlyExpeditions {
+					r.defeats = tc.prior // Seed only the pre-campaign streak count.
+				}
 				if !tc.noZone {
 					now = now.Add(20 * time.Minute)
 				}
@@ -134,10 +179,34 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 					t.Error("missing native battle for the original training task", tr.area)
 					return nil
 				}
+				if earlyExpeditions {
+					want := 3
+					if tc.buy {
+						want = 0
+					}
+					if r.defeats != 0 || tr.session.losses != 0 || tr.retreats != 0 || tr.visits != 0 || r.returning ||
+						len(w.residentAreaLosses[first]) != 0 || r.training.known[first].UnsafeLoadout != nil ||
+						e.residentSTWTrainingTask() != tr || trainingBottles(w, e) != 3 || w.residentSTWTrainingBottles(e) != want {
+						t.Error("first-loss inputs are not the same clean hold with legacy stock 3 and the expected usable stock", tc.stock.ID, want, r.defeats, tr.session.losses)
+						return
+					}
+				}
 				if tc.round {
 					ft := startFight(&battle.Fighter{Slot: battle.EnemySlot(0), HP: 9999, MaxHP: 9999, Atk: 120, Quick: 80, Level: 34})
 					if ft == nil {
 						return
+					}
+					initial := ft.initialTrainingLoadout
+					if earlyExpeditions {
+						defer func() {
+							if ft.room.timer != nil {
+								ft.room.timer.Stop()
+							}
+						}()
+						if initial == nil || !w.residentSTWTraining(e) {
+							t.Error("first room was not the same adaptive shared-training encounter")
+							return
+						}
 					}
 					me := ft.b.F[ft.slot]
 					me.HP, me.Def = 1, 0 // Low-health input; only Resolve can actually knock this fighter down.
@@ -152,6 +221,17 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 						}
 						t.Error("controlled enemy round did not resolve an ordinary down", me.HP, me.Flown)
 						return
+					}
+					if earlyExpeditions {
+						losses, sample := w.residentAreaLosses[first], r.training.known[first]
+						if r.defeats != 1 || sample.UnsafeLoadout != initial || len(losses) != 1 ||
+							losses[0].at != now || losses[0].loadout != *initial || losses[0].party != 1 {
+							t.Error("missing adaptive risk evidence from this first enemy-round loss, not the two-loss trigger", r.defeats, len(losses), r.returning)
+							return
+						}
+						// The risk observation is required; the return bit need not
+						// remain set after the same task is ready to depart again.
+						t.Logf("first native defeat: adaptive risk recorded for area %d, streak=%d, returning=%t", first, r.defeats, r.returning)
 					}
 				} else {
 					ft := startFight(nil)
@@ -186,6 +266,10 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 							return
 						}
 						nurseSeen = true
+						if earlyExpeditions {
+							t.Logf("first nurse clearance: task held=%t, returning=%t, eligible=%t, legacy=%d, usable=%d", held(), r.returning,
+								e.residentSTWTrainingTask() == tr, trainingBottles(w, e), w.residentSTWTrainingBottles(e))
+						}
 						if !tc.noZone && e.residentSTWTrainingTask() != tr {
 							t.Errorf("first post-nurse gate rejected the same outbound task: area=%d returning=%t", first, r.returning)
 						}
@@ -283,7 +367,9 @@ func TestResidentTrainingDefeatResumeDose2540(t *testing.T) {
 				}
 				t.Logf("settled %d campaign loss, %d nurse visit, area %d -> %d, refill batches %d, returning=%t",
 					tr.session.losses, tr.visits, first, tr.area, buys, r.returning)
-				w.EnableAIResidentExpeditions() // Use the shipping safe-turn selector, not residentSTWDose directly.
+				if !earlyExpeditions {
+					w.EnableAIResidentExpeditions() // Use the shipping safe-turn selector, not residentSTWDose directly.
+				}
 				ft := startFight(&battle.Fighter{Slot: battle.EnemySlot(0), HP: 9999, MaxHP: 9999, Atk: 1, Def: 20, Tactics: "gu:1", Level: 10})
 				if ft == nil {
 					return
