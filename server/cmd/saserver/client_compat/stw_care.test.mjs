@@ -393,7 +393,7 @@ test("STW #131-1065 drops only while ticked in this login, and nothing else gran
   });
   // Eating (1375) with the auto switch on drops nothing either.
   const eat = meatRun(t, all, ({ a, d, page, arm }) => {
-    d.inventory.items.push({ ...loose, slot:30, instance:"eat", id:1234, name:"小块肉", memo:"耐久力20前后回复", image:24008, fieldHPKey:"hp1234", battleRecovery:"hp", target:0 });
+    d.inventory.items.push({ ...loose, slot:30, instance:"eat", id:1234, name:"小块肉", memo:"耐久力20前后回复", image:24008, flags:1792, fieldHPKey:"hp1234", battleRecovery:"hp", target:0 });
     renderStwCare(page, a);
     arm("131-1375", page.get("131-1375-list").children[1].value);
     arm("131-auto");
@@ -1715,6 +1715,10 @@ test("STW #131 the two discard switches take a finger only on their own row, bot
     assert.equal(click(own, { detail: 1 }), false, "no pointerType, right after a miss");
     now += 2000;
     assert.equal(click(own, { detail: 1 }), true, "no pointerType, no touch: a mouse");
+    assert.equal(click(own, { detail: 1, pointerType: "pen" }), true, "a desktop pen sends no touch");
+    assert.equal(click(own), false, "a touch click without its touch");
+    assert.equal(tap("text", "text", own), false);
+    assert.equal(click(own, { detail: 1, pointerType: "pen" }), false, "a pen that does send touches is held to them");
   }
 });
 test("Lv.1 limits apply independently to actual max HP, attack, defence and agility", () => {

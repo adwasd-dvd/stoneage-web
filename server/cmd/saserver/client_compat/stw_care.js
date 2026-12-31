@@ -232,8 +232,9 @@ function stwExactTap(box, codes) {
     const row = rowOf(e.target);
     if (!row || !e.detail || e.pointerType === "mouse") return;
     const recent = tap && e.timeStamp - tap.at < 1000;
-    // Older Safari gives no pointerType: without a touch just now it is a mouse.
-    if (recent ? tap.row !== row : e.pointerType) e.preventDefault();
+    // Without a touch just now, only a click that claims one is refused. A desktop
+    // pen sends no touch events and is never moved. Older Safari gives no type.
+    if (recent ? tap.row !== row : e.pointerType === "touch") e.preventDefault();
   });
 }
 
