@@ -272,9 +272,9 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   a.host.dropItem = (...args) => calls.push(args);
   const candidate = { slot: 9, pile: 2, name: "肉", memo: "保留|普通", image: 24001,
     guard: "guard", flags: 256, instance: "one" };
-  d.inventory.items = [candidate, {...candidate, slot:10, flags:0}, {...candidate, slot:23, instance:"last"}];
+  d.inventory.items = [candidate, {...candidate, slot:10, flags:0}, {...candidate, slot:53, instance:"last"}];
   for (const [code, words] of [["131-1366", "石头|保留"], ["131-1368", "普通"]]) {
-    pickCells(page, code, [1,2,15]);
+    pickCells(page, code, [1,2,45]);
     page.get(code+"-words").value = words;
     arm(code);
   }
@@ -293,7 +293,7 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   d.inventory.items.shift();
   d.inventory.dropCounts[9]++;
   stwCareTick(a, 2000);
-  assert.deepEqual(calls[2], [23,"guard:stw:last",2]);
+  assert.deepEqual(calls[2], [53,"guard:stw:last",2]);
   stwCareTick(a, 11000);
   assert.equal(a.careSession.enabled.discard, false);
 });
@@ -410,7 +410,7 @@ test("STW #131 disposal text survives a login but every permission starts off", 
 
 test("STW #131 1528 and 1529 list the same cells apart and refill each of them", t => {
   const { a, d, page } = fixture(t);
-  const last = 15;
+  const last = 45;
   const both = ["131-1366", "131-1368"];
   for (const code of both) {
     assert.ok(page.get(lists[code] + "-" + last));
@@ -431,11 +431,30 @@ test("STW #131 1528 and 1529 list the same cells apart and refill each of them",
   renderStwCare(page, a);
   assert.deepEqual(both.map(c => cellsOf(page, c)), [[2,15],[1]]);
   // The list names what is in a cell now, and keeps naming it as the bag changes.
-  const label = () => page.get("131-1529").children[1].children[0].children[1].textContent;
+  const label = () => page.get("131-1529").children[1].children[1].children[1].textContent;
   assert.equal(label(), "1 肉");
   d.inventory.items = [];
   stwCareTick(a, 0);
   assert.equal(label(), "1");
+});
+
+test("STW #131 cells on the three pages never stand in for each other", t => {
+  for (const code of ["131-1366", "131-1368"]) for (const n of [1,15,16,30,31,45]) {
+    const { a, d, page, arm, calls } = fixture(t);
+    const bag = [1,15,16,30,31,45].map(c => ({ slot:c + 8, pile:1, guard:"g", flags:256, instance:"i" + c, usable:true, name:"矿" }));
+    d.inventory.items = bag;
+    a.host.dropItem = slot => {
+      calls.push(slot);
+      d.inventory.items = d.inventory.items.filter(i => i.slot !== slot);
+      d.inventory.dropCounts = { ...d.inventory.dropCounts, [slot]:1 };
+    };
+    pickCells(page, code, [n]);
+    page.get(code + "-words").value = code === "131-1366" ? "肉" : "矿";
+    arm(code);
+    arm("131-auto");
+    for (let now = 0; now < 5000; now += 500) stwCareTick(a, now);
+    assert.deepEqual(calls, [n + 8]);
+  }
 });
 
 test("STW #131 decides one request per item: meat, then not containing, then containing", t => {

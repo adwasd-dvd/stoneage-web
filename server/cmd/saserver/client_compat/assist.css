@@ -1749,6 +1749,7 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
 .sa-assist .sa-assist-settings .stw-cells > summary { min-height:28px; overflow-wrap:anywhere; }
 .sa-assist .sa-assist-settings .stw-cells > .sa-stw-grid { grid-template-columns:repeat(auto-fill,minmax(max(84px,18%),1fr)); gap:2px 4px; }
 .sa-assist .sa-assist-settings .stw-cells + label { grid-column:1/-1; }
+.sa-assist .sa-assist-settings .stw-cells strong { grid-column:1/-1; }
 .sa-assist .sa-assist-settings .stw-cells label { min-width:0; min-height:28px; }
 .sa-assist .sa-assist-settings .stw-cells span { min-width:0; overflow-wrap:anywhere; }
 @media (pointer:coarse) { .sa-assist .sa-assist-settings .stw-cells :is(summary,label) { min-height:44px; } }

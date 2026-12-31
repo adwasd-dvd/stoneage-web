@@ -1,5 +1,5 @@
-// #131 1528 / 1529 list the first bag page. Slot 9 is cell 1.
-const stwDiscardCells = 15;
+// #131 1528 / 1529 list every bag cell, 15 to a page. Slot 9 is cell 1.
+const stwDiscardCells = 45;
 function stwCells(text) {
   return new Set(String(text ?? "").split(/[,，]/).map(v => v.trim())
     .filter(v => /^[1-9]\d?$/.test(v) && Number(v) <= stwDiscardCells).map(Number));
@@ -287,6 +287,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
     const grid = element("div", "", picker, { class: "sa-stw-grid" });
     const picked = stwCells(s[mode].slots);
     const boxes = Array.from({ length: stwDiscardCells }, (_, i) => {
+      if (i % 15 === 0) element("strong", "第 " + (i / 15 + 1) + " 页 · " + (i + 1) + " 至 " + (i + 15), grid);
       const row = element("label", "", grid, { class: "sa-assist-check" });
       const box = element("input", "", row, { type: "checkbox", autocomplete: "off", "data-stw": list + "-" + (i + 1) });
       box.checked = picked.has(i + 1);
