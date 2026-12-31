@@ -498,7 +498,7 @@ export function stwCareTick(a, now, allow = true) {
       a.host.ping?.(before);
       a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile);
       a.host.ping?.(after);
-    }, { slot: item.slot, ground, before,
+    }, { slot: item.slot, ground, before, after, words: null,
       // No counted drop from this cell, and no other item put into it.
       untouched: (find, live) => (live.inventory.dropCounts?.[item.slot] ?? 0) === count &&
         (!find(item.slot) || find(item.slot).instance === item.instance) });
@@ -674,18 +674,24 @@ function stwDiscardLanded(a, job) {
 // The server's "ground is full" line names neither the drop nor the spot, and
 // a drop by hand gets the same words. A session handles one message at a time
 // and answers in order, so only a line between the two pongs around our own
-// request is ours. Anything else, or a missing pong, leaves it unknown.
+// request is ours. It stays a candidate until the second pong: the rate limit
+// can swallow any of the three, and then the line may be that of a drop made
+// by hand right after. A missing pong leaves the request unknown.
 export function stwCareChat(a, m) {
   const job = a.careSession?.pending;
-  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard" || stwDiscardLanded(a, job) || !job.mine) return;
-  job.refused = true;
-  a.careSession.note = "地面已满 · " + job.label;
+  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard" || stwDiscardLanded(a, job)) return;
+  if (job.words != null) job.words++;
 }
 export function stwCarePong(a, m) {
   const job = a.careSession?.pending;
-  if (job?.name !== "discard") return;
-  job.mine = m.seq === job.before;
+  if (job?.name !== "discard" || m.seq !== job.before && m.seq !== job.after) return;
   stwDiscardLanded(a, job); // before a later drop by hand changes the same cell
+  // One request gets one answer. More lines than that name nobody.
+  if (m.seq === job.after && job.words === 1) {
+    job.refused = true;
+    a.careSession.note = "地面已满 · " + job.label;
+  }
+  job.words = m.seq === job.before ? 0 : null;
 }
 
 // Say why an armed rule is idle. The server also refuses an automatic drop

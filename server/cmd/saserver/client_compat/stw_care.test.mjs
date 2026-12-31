@@ -787,6 +787,93 @@ test("STW #131-auto never repeats a request on the words of somebody else's refu
   assert.equal(h.auto.checked, false);
 });
 
+// PM 8250199123. The rate limit swallowed the second ping, or it and the drop,
+// and the drop made by hand right after was refused in the same words.
+test("STW #131-auto takes a refusal as its own only with both pongs in", t => {
+  const say = (f, seq) => stwCarePong(f.a, { t:"Pong", seq });
+  const open = [
+    f => { pong(f, -2); fullGround(f); },
+    f => { pong(f, -2); fullGround(f); say(f, 1); say(f, -f.pings.at(-1)); say(f, -f.pings.at(-2)); },
+    f => { pong(f, -2); fullGround(f); say(f, f.pings.at(-1) - 1); say(f, f.pings[0] + 1); say(f); },
+    f => { pong(f, -2); fullGround(f); pong(f, -2); },
+    f => { say(f, 1); fullGround(f); pong(f, -1); },
+    f => { fullGround(f); pong(f, -1); },
+    f => { pong(f, -1); pong(f, -2); fullGround(f); },
+    f => { pong(f, -1); pong(f, -2); fullGround(f); pong(f, -2); },
+    f => { pong(f, -2); fullGround(f); fullGround(f); pong(f, -1); },
+    f => { pong(f, -2); pong(f, -1); fullGround(f); pong(f, -1); },
+    f => { pong(f, -2); stwCareChat(f.a, { t:"ChatMsg", channel:"near", from:"路人", fromId:9, text:"周围的地面已经满了。" }); pong(f, -1); },
+  ];
+  const start = () => {
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.answer = false;
+    f.run(250);
+    return f;
+  };
+  for (const lead of open) {
+    // A step half a second later, or another item under the same name after the wait.
+    const f = start();
+    lead(f);
+    f.run(500);
+    f.field.self.x++;
+    f.run(7250);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.auto.checked, true);
+    f.run(20000);
+    pong(f, -1);
+    f.field.self.x++;
+    f.run(5000);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.auto.checked, false);
+    const g = start();
+    lead(g);
+    g.run(8750);
+    bagNow(g, 9, { instance:"two" }, 0);
+    g.field.self.x++;
+    g.answer = true;
+    g.run(20000);
+    assert.deepEqual(g.calls, [[9, "g:stw:one", 4]]);
+    // The receipt still wins whenever it is in time.
+    const h = start();
+    lead(h);
+    h.run(2250);
+    bagNow(h, 9, { pile:3 });
+    h.answer = true;
+    h.run(20000);
+    assert.deepEqual(h.calls.map(c => c[0] - 8), [1,15,1,1,1]);
+    assert.equal(h.auto.checked, true);
+  }
+  // The second pong some checks later: nothing goes out before it, and then the refusal is ours.
+  // A heartbeat in between changes nothing.
+  for (const beat of [false, true]) {
+    const f = start();
+    pong(f, -2);
+    if (beat) say(f, 1);
+    fullGround(f);
+    if (beat) say(f, 2);
+    f.run(500);
+    f.field.self.x++;
+    f.run(500);
+    assert.equal(f.calls.length, 1);
+    pong(f, -1);
+    f.answer = true;
+    f.run(500);
+    assert.deepEqual(f.calls.map(c => c[0] - 8), [1,1]);
+    f.run(5000);
+    assert.equal(f.dropped, 5);
+    assert.equal(f.auto.checked, true);
+  }
+  // Both pongs and the words, but the piece is gone by the receipt: a drop, not a refusal.
+  const f = start();
+  pong(f, -2);
+  fullGround(f);
+  bagNow(f, 9, { pile:3 });
+  pong(f, -1);
+  f.answer = true;
+  f.run(5000);
+  assert.deepEqual(f.calls.map(c => c[0] - 8), [1,15,1,1,1]);
+});
+
 test("STW #131-auto says why it is idle during a task, a route or a parcel grant", t => {
   const { a, d, page, arm, calls } = fixture(t);
   a.host.dropItem = (...args) => calls.push(args);
