@@ -332,7 +332,12 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 		}
 	}
 	if w.residentHasHealingSpirit(e) {
-		bottles := trainingBottles(w, e)
+		var bottles int
+		if e.assistTask == task && e.residentSTWTrainingTask() != nil {
+			bottles = w.residentSTWTrainingBottles(e)
+		} else {
+			bottles = trainingBottles(w, e)
+		}
 		if bottles <= 2 {
 			offer := w.energySupplyOffer(e, fishingClinic, cash/4, 80, 2)
 			if offer.shop != nil && offer.good.price > 0 {

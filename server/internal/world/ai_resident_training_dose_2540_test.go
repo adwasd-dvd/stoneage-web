@@ -27,6 +27,7 @@ func TestResidentTrainingDose2540(t *testing.T) {
 		// Each mixed dish is tried both as an ordinary instance and as a
 		// petMerge product. Neither starts a trip or issues a battle item command.
 		{"mixed_meat_12531_is_explicit_only", Item{ID: 12531}, Item{ID: 12531, Merged: true}, 599, 50, "", 0, 0},
+		{"dew_herb_1758_is_not_shared_safe_stock", Item{ID: 1758}, Item{ID: 1758}, 599, 50, "", 0, 0},
 		{"mixed_meat_12532_is_explicit_only", Item{ID: 12532}, Item{ID: 12532, Merged: true}, 599, 50, "", 0, 0},
 		{"mixed_meat_12533_is_explicit_only", Item{ID: 12533}, Item{ID: 12533, Merged: true}, 599, 50, "", 0, 0},
 		{"mixed_meat_12575_is_explicit_only", Item{ID: 12575}, Item{ID: 12575, Merged: true}, 599, 50, "", 0, 0},
@@ -68,6 +69,11 @@ func TestResidentTrainingDose2540(t *testing.T) {
 					data.EquipSlots + 5: {ID: 99999999},
 					first:               &tc.a,
 					second:              &tc.b,
+				}
+				if tc.a.ID == 1758 {
+					for slot := data.EquipSlots + 6; slot < data.EquipSlots+9; slot++ {
+						e.inv[slot] = &Item{ID: 1758}
+					}
 				}
 				saved, a0, gold := *e.inv, tc.a, e.char.Gold
 				payload := make(map[int]Item)
@@ -112,6 +118,20 @@ func TestResidentTrainingDose2540(t *testing.T) {
 				me.MaxHP, me.HP, me.MaxMP, me.MP, me.Ride = 1000, tc.hp, 100, tc.mp, nil
 				pet.MaxHP, pet.HP = 1000, 1000
 				ft.b.Surprised, ft.b.NoEnemyGuard, ft.b.GuardScale = -1, false, 1
+				// These items can still be selected by the old fallback below
+				// 50%. Test each ID separately without changing the safe-round input.
+				if tc.a.ID == 12531 || tc.a.ID == 1758 {
+					bag := e.inv
+					e.inv, me.HP = &inventory{first: bag[first]}, 499
+					safe := w.residentTurnRecovery(e, me, true)
+					fallback := w.residentTurnRecovery(e, me, false)
+					e.inv, me.HP = bag, tc.hp
+					if safe != nil || fallback == nil || fallback.Kind != battle.UseItem ||
+						fallback.ItemSlot != first || fallback.Target != me.Slot {
+						t.Errorf("safe/fallback selection=%+v/%+v for %d", safe, fallback, tc.a.ID)
+						return
+					}
+				}
 				w.aiBattleCommands(e)
 				if ft.cmd == nil {
 					t.Error("no resident command")
@@ -246,4 +266,112 @@ func TestResidentTrainingSupplyShortfall2540(t *testing.T) {
 			t.Error("choosing self-rescue treated, paid, fought, or spent the protected dose")
 		}
 	})
+}
+
+func TestResidentTrainingKitUsableBottles2540(t *testing.T) {
+	plain, marked := Item{ID: 1512}, Item{ID: 1512, QuestReward: true}
+	for _, tc := range []struct {
+		name           string
+		bag            []Item
+		usable, legacy int
+		closed, buy    bool
+	}{
+		{"three_marked_refill", []Item{marked, marked, marked}, 0, 3, false, true},
+		{"three_ordinary_no_refill", []Item{plain, plain, plain}, 3, 3, false, false},
+		{"two_ordinary_plus_one_marked_refill", []Item{plain, plain, marked}, 2, 3, false, true},
+		{"three_ordinary_plus_one_marked_no_refill", []Item{plain, plain, plain, marked}, 3, 4, false, false},
+		{"closed_hold_keeps_old_count", []Item{marked, marked, marked}, 0, 3, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, g := setup(t)
+			if g.Items[1001] == nil || g.Items[1512] == nil {
+				t.Fatal("missing native healing armor or 1512")
+			}
+			finished := false
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(p, fishingClinic, 14, 7)
+				if e == nil || e.pets == nil {
+					t.Error("resident did not arrive at the clinic with its roster")
+					return
+				}
+				e.char.Level, e.char.Trans, e.char.Gold, e.char.MP = 32, 0, 10000, 0
+				e.pets.Battle, e.pets.Ride = -1, -1 // avoid the separate loyalty gate
+				e.inv = &inventory{data.SlotBody: w.newItem(g.Items[1001])}
+				e.char.HP, _ = w.maxHPMP(e)
+				for i, item := range tc.bag {
+					e.inv[data.EquipSlots+i] = &item
+				}
+				if !w.residentHasHealingSpirit(e) {
+					t.Error("the native armor did not provide a healing spirit")
+					return
+				}
+				tr := &playerAssistTraining{step: 3, area: 28, destination: residentTrainingDestination{campaign: true, floor: fishingOutskirts}}
+				task := &playerAssistTask{state: "running", training: tr}
+				run := &residentSharedAssist{entity: e, task: task, closed: tc.closed}
+				e.assistTask, p.resident.sharedAssist = task, run
+				if stock := w.residentDecisionState(e); stock.Energy != tc.usable || !stock.HealingSpirit {
+					t.Errorf("decision stock=%d spirit=%t, want %d and a healing spirit", stock.Energy, stock.HealingSpirit, tc.usable)
+				}
+				if bottles, need := trainingBottles(w, e), w.energyShortfall(e, 80); bottles != tc.legacy || need != 80-60*tc.legacy {
+					t.Errorf("non-STW policies changed: legacy bottles=%d shortfall=%d", bottles, need)
+				}
+				budget := w.residentDiscretionaryGold(e) / 4
+				offer := w.energySupplyOffer(e, fishingClinic, budget, 80, 2)
+				if offer.shop == nil || offer.good.price <= 0 || !residentCounter(offer.shop).reached(e.x, e.y) {
+					t.Error("missing the live clinic's affordable offer at the original counter")
+					return
+				}
+				before, gold, hp, mp := *e.inv, e.char.Gold, e.char.HP, e.char.MP
+				wantUnits := 0
+				if tc.buy {
+					wantUnits = 4
+					if budget < wantUnits*offer.good.price || w.freeBagSlots(e) < 20 {
+						t.Error("fixture does not allow the native full four-unit refill")
+						return
+					}
+				}
+				if acted := w.stepTrainingKit(e, task); acted != tc.buy || tr.stocked != tc.buy {
+					t.Errorf("same-step refill acted=%t stocked=%t, want %t", acted, tr.stocked, tc.buy)
+				}
+				purchased := 0
+				for slot, item := range e.inv {
+					if old := before[slot]; old != nil {
+						if item != old || slot >= data.EquipSlots && *item != tc.bag[slot-data.EquipSlots] {
+							t.Errorf("refill changed original item at slot %d", slot)
+						}
+					} else if item != nil {
+						def, kind := w.residentTrainingDose(e, slot)
+						if def != offer.good.def || kind != "mp" {
+							t.Errorf("bought an unusable or different item: %d (kind=%q)", item.ID, kind)
+						}
+						purchased += item.count()
+					}
+				}
+				if spent := gold - e.char.Gold; purchased != wantUnits || spent != wantUnits*offer.good.price {
+					t.Errorf("native purchase units=%d spent=%d, want %d/%d", purchased, spent, wantUnits, wantUnits*offer.good.price)
+				}
+				if after := w.residentDecisionState(e).Energy; after != tc.usable+wantUnits {
+					t.Errorf("usable bottles after refill=%d, want %d", after, tc.usable+wantUnits)
+				}
+				afterBag, afterGold := *e.inv, e.char.Gold
+				if w.stepTrainingKit(e, task) || *e.inv != afterBag || e.char.Gold != afterGold {
+					t.Error("the next kit check bought a second batch")
+				}
+				if e.assistTask != task || p.resident.sharedAssist != run || task.state != "running" || tr.step != 3 ||
+					tr.clinic || e.char.HP != hp || e.char.MP != mp || e.fight != nil {
+					t.Error("restocking changed the original task/step or treated/fought")
+				}
+				finished = true
+			})
+			if !finished && !t.Failed() {
+				t.Error("world callback ended before checking its result")
+			}
+		})
+	}
 }

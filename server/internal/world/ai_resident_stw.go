@@ -29,15 +29,28 @@ func (w *World) residentTurnRecovery(e *entity, player *battle.Fighter, safeTrai
 	return w.prepareResidentBattleSpirit(e, player)
 }
 
-func (w *World) residentSTWTraining(e *entity) bool {
+// The in-town kit and the safe battle turn must belong to the same live
+// resident campaign. A dormant or different task doesn't opt into STW stock.
+func (e *entity) residentSTWTrainingTask() *playerAssistTraining {
 	t := e.soloTraining()
-	if t == nil || e.aiActor.owner != nil || e.inv == nil || e.pets == nil || e.fight == nil {
+	if t == nil || e.aiActor.owner != nil || e.inv == nil || e.pets == nil {
+		return nil
+	}
+	r := e.aiActor.resident
+	run := r.sharedAssist
+	if run == nil || run.closed || run.entity != e || run.task != e.assistTask || r.script != nil || r.returning {
+		return nil
+	}
+	return t
+}
+
+func (w *World) residentSTWTraining(e *entity) bool {
+	t := e.residentSTWTrainingTask()
+	if t == nil || e.fight == nil {
 		return false
 	}
-	ft, r := e.fight, e.aiActor.resident
-	run := r.sharedAssist
-	if run == nil || run.closed || run.entity != e || run.task != e.assistTask || r.script != nil || r.returning ||
-		ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
+	ft := e.fight
+	if ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
 		ft.room.practiceArea == nil || ft.room.practiceArea.Floor != e.floor ||
 		ft.pet != e.pets.Battle || t.destination.petPair && w.selectedTrainingPair(e) != t.pair {
 		return false
@@ -102,6 +115,18 @@ func (w *World) residentTrainingDose(e *entity, slot int) (*data.ItemDef, string
 		return nil, ""
 	}
 	return d, kind
+}
+
+// Kit restocking is measured in usable units, not the MP-total heuristic
+// used by standalone supply and quest scripts.
+func (w *World) residentSTWTrainingBottles(e *entity) int {
+	n := 0
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if _, kind := w.residentTrainingDose(e, slot); kind == "mp" {
+			n += e.inv[slot].count()
+		}
+	}
+	return n
 }
 
 // Use only the original target and native consumption path. No selection
