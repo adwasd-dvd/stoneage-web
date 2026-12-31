@@ -26,7 +26,7 @@ function fixture(t) {
       { slot: 0, guard: "armor", damage: "9%", name: "铠甲" },
       ...[9, 10].map(slot => ({ id: 1, slot, guard: "same", name: "肉", flags: 64, pile: 1 })),
       ...["feed", "medicine"].map((guard,i) => ({ id: 2+i, slot: 11+i, guard, instance: "stack"+i, name: i ? "气力回复药" : guard,
-        pile: 1, flags: i ? 0 : 128, fieldMPKey: i ? "mp" : "", target: 1, equip: -1, usable: true })),
+        pile: 1, flags: i ? 512 : 128, fieldMPKey: i ? "mp" : "", target: 1, equip: -1, usable: true })),
     ] } };
   const a = { settings: { open: true }, policy: { care: { free: 45 } }, key: "owner", savePolicy: () => {},
     host: { details: () => d, state: () => ({ field: { self: {} } }),
@@ -126,6 +126,40 @@ test("STW #131-1532 checks bottle names, available space, MP and the earliest ma
   d.status.mp--;
   stwCareTick(a, 1000);
   assert.deepEqual(calls, [["use", 12, 0, "medicine:mp:37:stack1"]]);
+});
+test("STW #131-1532 offers and spends only a bottle the server marks for automatic use", t => {
+  const bottle = { name: "气力回复药", memo: "气力60前后回复", guard: "mp", instance: "good", pile: 1, flags: 512, field: 0,
+    target: 1, equip: -1, usable: true, fieldMPKey: "mp", battleRecovery: "mp", battleRecoveryAmount: 60 };
+  const open = (...items) => {
+    const it = fixture(t);
+    it.d.inventory.items = items;
+    Object.assign(it.d.status, { hp: 50, maxHp: 50, mp: 1, maxMp: 100 });
+    renderStwCare(it.page, it.a);
+    it.offered = it.page.get("131-1532-list").children.map(el => el.value).slice(1);
+    return it;
+  };
+  // Same kind, same guard. The first cell is a task reward and the last is not.
+  const bad = { ...bottle, slot: 9, instance: "bad" }, good = { ...bottle, slot: 53 };
+  for (const change of [{ flags: 0 }, { flags: undefined }, { flags: 1280 }, { instance: "" }, { battleRecovery: "hp" }, { fieldMPKey: "" }]) {
+    assert.deepEqual(open({ ...bad, ...change }).offered, []);
+    const { a, calls, arm, offered } = open({ ...bad, ...change }, good);
+    assert.deepEqual(offered, ["mp"]);
+    arm("131-1532", "mp");
+    stwCareTick(a, 0);
+    stwCareTick(a, 9000);
+    assert.deepEqual(calls, [["use", 53, 0, "mp:mp:45:good"]]);
+  }
+  // A bottle for the field only carries no battle effect and still qualifies.
+  assert.deepEqual(open({ ...good, field: 2, battleRecovery: undefined, battleRecoveryAmount: undefined }).offered, ["mp"]);
+  // Losing the mark after the choice revokes it. Nothing is sent.
+  const { a, d, calls, arm, page } = open(good);
+  arm("131-1532", "mp");
+  d.inventory.items = [{ ...good, flags: 0 }];
+  stwCareTick(a, 0);
+  d.inventory.items = [good];
+  stwCareTick(a, 9000);
+  assert.deepEqual(calls, []);
+  assert.equal(page.get("131-1532").checked, false);
 });
 test("STW #131-1375 uses a selected recovery meat once, never grants discard or retries", t => {
   const { a, d, page, calls, arm } = fixture(t);

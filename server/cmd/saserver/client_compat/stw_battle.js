@@ -10,29 +10,25 @@ function stwBattleSlot(i) {
 }
 
 // Shared by the #135 inventory watch and the #130 command picker. An item
-// needs a compatible server effect / target, then the server's ordinary stock
-// mark for HP or the STW text match for the rest.
+// needs a compatible server effect / target, the server's current stock mark
+// (512) and a full stack binding. HP then needs no text; the rest keep the
+// STW name or memo match. An unbound row never becomes an automatic command.
 // The watch asks about stock for any valid recipient, before choosing one.
-export function stwBattleMedicine(i, kind, self = true) {
+// level is what the player may use, as the server checks it on receipt.
+export function stwBattleMedicine(i, kind, self = true, level = 0) {
   const target = i.target === undefined ? 0 : i.target; // proto omits self (0)
-  if (!stwBattleSlot(i) || i.usable === false || !Number.isInteger(target) || target < 0 ||
+  if (!stwBattleSlot(i) || i.usable === false ||
       i.battleRecovery !== (kind === "costMP" ? "mp" : kind)) return false;
+  if (!i.guard || !i.instance || !(i.pile > 0) || !(i.flags & 512) || i.level > level) return false;
   const name = i.name ?? "", text = i.memo ?? "";
-  if (i.guard && (!i.instance || !i.pile)) return false;
-  if (kind === "revive") return i.target === 101 && name.includes("复活药");
+  if (kind === "revive") return target === 101 && name.includes("复活药");
   // ITEM_useRecovery: HP -1 and MP 1 mean full recovery. Zero may be
-  // omitted on the wire. Older snapshots have no inventory guard.
+  // omitted on the wire.
   const amount = i.battleRecoveryAmount;
-  if ((i.guard || amount != null) && !(amount > 0 || kind === "hp" && amount === -1)) return false;
-  const type = target % 100;
-  if (![0, 1, 2].includes(type)) return false;
-  if (kind === "hp") {
-    // The server marks ordinary recovery stock with 512. Its battle effect is
-    // checked above, so a short memo such as 耐 20 still counts and a long one
-    // proves nothing. Older snapshots carry no guard and no mark.
-    const ordinary = i.guard ? i.flags & 512 : text.includes("耐久力");
-    return (type !== 0 || self) && !!ordinary && !name.includes("阿布的水");
-  }
+  if (!(amount > 0 || kind === "hp" && amount === -1) || ![0, 1, 2].includes(target)) return false;
+  // The battle effect is checked above, so a short memo such as 耐 20 still
+  // counts and a long one proves nothing.
+  if (kind === "hp") return (target !== 0 || self) && !name.includes("阿布的水");
   // #1097 40D4D9–40D545 uses exact names only for the cost-based second pass.
   if (kind === "costMP") return name === "气力回复药" || name === "阿布的水";
   return kind === "mp" && (name.includes("阿布的水") || text.includes("气力") && text.includes("回复"));
@@ -62,7 +58,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     (!p.spiritSlot || i.slot + 1 === p.spiritSlot));
   const unit = slot => slot === me ? "自己" : slot === pet ? "战宠" : fighter(slot)?.name || "位置 " + slot;
   const supplies = (i, target, label) => {
-    if (i.guard) out.doseGuard = [i.guard, i.instance, i.pile].join(":");
+    out.doseGuard = [i.guard, i.instance, i.pile].join(":");
     return send("item", target, label + " · " + i.name + "（第 " + (i.slot - 8) +
       " 格）→ " + (target === side ? "我方全体" : unit(target)), i.slot);
   };
@@ -77,7 +73,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
   const hasRoom = !(human.maxMp > 0 && human.mp >= human.maxMp);
   const mp = (limit, forSpell = false) => {
     if (!p.mpItem || !hasRoom || !(human.mp < limit)) return false;
-    const i = inv.find(i => stwBattleMedicine(i, forSpell ? "costMP" : "mp"));
+    const i = inv.find(i => stwBattleMedicine(i, forSpell ? "costMP" : "mp", true, human.level));
     if (i) return supplies(i, i.target % 100 === 2 ? side : me, forSpell ? "按耗气补药" : "补气");
     reasons.push(forSpell ? "施法需要 " + limit + " 气，背包 45 格没有可用的气力回复药或阿布的水" :
       "气力低于 " + limit + "，背包 45 格没有可用补气药");
@@ -88,7 +84,7 @@ export function stwChoose(s, c, magicTargetSlot, petTargetSlot) {
     if (!p[key]) return false;
     const t = revive ? stwTarget(c, p.targets[key], -1) : healing(key);
     if (t < 0) return false;
-    const i = inv.find(i => stwBattleMedicine(i, revive ? "revive" : "hp", t === me));
+    const i = inv.find(i => stwBattleMedicine(i, revive ? "revive" : "hp", t === me, human.level));
     if (i) return supplies(i, i.target % 100 === 2 ? side : t, revive ? "复活" : "补血");
     reasons.push(revive ? "倒地目标无可用复活药" : "已到血线，无可用补血药");
     return false;

@@ -50,8 +50,11 @@ function stwCareUsable(i, status) {
   // The wire may omit target zero (self).
   return i.guard && i.instance && itemActionKind(i.target === undefined ? {...i, target:0} : i, status).startsWith("use");
 }
+// #131-1532. fieldMPKey only says that the item restores MP. For a row whose
+// battle effect is not HP the server derives 512 from the same live-instance
+// check as its mp: guard. With an HP effect 512 answers another question.
 function stwCareBottle(i, status) {
-  return i.fieldMPKey && i.pile === 1 && (i.name === "气力回复药" || i.name === "阿布的水" ||
+  return !!(i.flags & 512) && i.battleRecovery !== "hp" && i.fieldMPKey && i.pile === 1 && (i.name === "气力回复药" || i.name === "阿布的水" ||
     i.name?.includes("气力肉")) && stwCareUsable(i, status);
 }
 function stwBottlePick(d, guard) {

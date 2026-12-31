@@ -23,7 +23,7 @@ const stwWatchGroups = [
   ["战内可用药品 · 全部 45 格", [
     ["battleMP", "战内缺低气补药"], ["battleCostMP", "战内缺耗气补药"],
     ["battleHP", "战内缺补血药"], ["battleRevive", "战内缺复活药"],
-  ], "低气补药要求说明含「气力」和「回复」，或名称含「阿布的水」。按耗气补药只认全名「气力回复药」和「阿布的水」。补血药要能在战内自动使用，任务物和指定才能吃的混料肉不算。这里只检查库存，不判断本回合目标。"],
+  ], "低气补药要求说明含「气力」和「回复」，或名称含「阿布的水」。按耗气补药只认全名「气力回复药」和「阿布的水」。四项都只计当前能自动使用的药，任务物、改动过的药和指定才能吃的混料肉不算。这里只检查库存，不判断本回合目标。"],
   ["队伍与时间", [
     ["left", "未组队或已离队"], ["members", "在队人数不足（含自己）", 5],
     ["field", "连续未战斗满（分钟）", 1440],
@@ -63,8 +63,7 @@ export function stwWatchReasons(cfg, state, time) {
     check("stockMP", missingMP && (waiting("stockMP") || !cfg.stockBelow ||
       Number.isFinite(status?.mp) && status.mp < cfg.stockBelow));
     // Owning healing stock is about its effect. It grants no use of any kind.
-    check("stockHP", !stock.some(i => !water(i) && (i.guard ? i.fieldHPKey || i.battleRecovery === "hp" :
-      i.memo?.includes("耐久力"))));
+    check("stockHP", !stock.some(i => !water(i) && (i.fieldHPKey || i.battleRecovery === "hp")));
     check("stockRevive", !stock.some(i => i.name?.includes("复活药")));
     check("stockFruit", (time.useFruit || waiting("stockFruit")) &&
       !stock.some(i => /^(智慧之果|聪明的豆子)/.test(i.name)));
@@ -81,8 +80,11 @@ export function stwWatchReasons(cfg, state, time) {
     for (const key of ["mp", "hp", "revive"]) {
       check(key, !bag.some(it => it.battleRecovery === key || key === "mp" && it.fieldMPKey || key === "hp" && it.fieldHPKey));
     }
+    // Holding a dose is not enough here. The server refuses task and altered
+    // stock, so only a row it marks for this player counts as usable.
+    const level = status?.trans ? Infinity : status?.level ?? 1;
     for (const [id, kind] of [["battleMP", "mp"], ["battleCostMP", "costMP"], ["battleHP", "hp"], ["battleRevive", "revive"]]) {
-      if (cfg[id] === true && !bag.some(it => stwBattleMedicine(it, kind))) found.push(id);
+      if (cfg[id] === true && !bag.some(it => stwBattleMedicine(it, kind, true, level))) found.push(id);
     }
     check("fruit", !bag.some(it => /智慧之果|聪明的豆子/.test(it.name)));
     check("broken", !free && inventory.items.some(it => it.slot < 9 && it.damage === "0%"));

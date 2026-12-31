@@ -102,14 +102,15 @@ test("STW #135 keeps 45-slot inventory conditions distinct from #130 battle stoc
   const check = items => stwWatchReasons(cfg, { inventory: { items } }, {});
   assert.deepEqual(check(undefined), []);
   assert.deepEqual(check([]), ["mp", "hp", "revive", ...missing]);
-  const hp = { slot: 23, battleRecovery: "hp", target: 1, memo: "耐久力回复" };
-  const mp = { slot: 9, battleRecovery: "mp", target: 0, name: "气力回复药", memo: "气力回复" };
-  const revive = { slot: 10, battleRecovery: "revive", name: "复活药（小）", target: 101 };
+  const live = { guard: "g", instance: "i", pile: 1, flags: 512, battleRecoveryAmount: 40 };
+  const hp = { ...live, slot: 23, battleRecovery: "hp", target: 1, memo: "耐久力回复" };
+  const mp = { ...live, slot: 9, battleRecovery: "mp", target: 0, name: "气力回复药", memo: "气力回复" };
+  const revive = { ...live, slot: 10, battleRecovery: "revive", name: "复活药（小）", target: 101 };
   assert.deepEqual(check([{ slot: 9, fieldHPKey: "hp" }, { slot: 11, fieldMPKey: "mp" }, { ...revive, slot: 53 }]), ["battleMP","battleCostMP","battleHP"]);
   assert.deepEqual(check([hp, mp, revive]), []);
   for (const slot of [24,38,39,53]) assert.deepEqual(check([{ ...hp, slot }, mp, revive]), []);
   assert.deepEqual(check([{ ...hp, slot:54 }, mp, revive]), ["hp","battleHP"]);
-  for (const diff of [{ field: 2 }, { pile: 0 }, { usable: false }, { target: 3 }, { name: "阿布的水" }, { memo: "" }]) {
+  for (const diff of [{ field: 2 }, { pile: 0 }, { usable: false }, { target: 3 }, { name: "阿布的水" }, { memo: "", guard: "" }]) {
     assert.deepEqual(check([{ ...hp, ...diff }, mp, revive]), ["battleHP"]);
   }
   assert.deepEqual(check([hp, mp, { ...revive, target: 1 }]), ["battleRevive"]);
@@ -134,7 +135,7 @@ test("STW #135 counts healing stock by effect and battle stock by the ordinary m
 test("STW #135 an opted-in battle supply pause clears when the last slot gains a usable dose", () => {
   const { a, details } = example();
   const stock = details.inventory.items[0];
-  Object.assign(stock, { slot: 24, field: 2, memo: "耐久力回复", target: 1 });
+  Object.assign(stock, { slot: 24, field: 2, memo: "耐久力回复", target: 1, guard: "g", instance: "i", flags: 512, battleRecoveryAmount: 40 });
   Object.assign(a.policy.watch, { hp: true });
   assert.equal(stwWatchTick(a, 0), false);
   a.policy.watch.battleHP = true;
@@ -152,7 +153,7 @@ test("STW #135 counts slots by name or memo on all three pages and gates fruit b
     { slot:9, pile:50, name:"蓝色阿布的水", memo:"耐久力 蓝" },
     { slot:10, name:"蓝色复活药", pile:0 },
     { slot:11, name:"陈年智慧之果" },
-    { slot:54, name:"复活药（小）", memo:"耐久力 蓝" },
+    { slot:54, name:"复活药（小）", memo:"耐久力 蓝", fieldHPKey:"hp" },
   ];
   const check = useFruit => stwWatchReasons(cfg,{inventory:{items}},{useFruit});
   assert.deepEqual(check(false), ["stockHP","stockRevive"]);
@@ -325,5 +326,33 @@ test("STW #135-1560 only clears the local patrol anchor on the transition, not t
     a.run.anchor = [5,6];
     stwWatchTick(a,500);
     assert.deepEqual(a.run.anchor,[5,6]);
+  }
+});
+
+test("STW #135 a held dose the server refuses is stock, but not a usable one", () => {
+  const cfg = { stockMP: true, stockHP: true, stockRevive: true, mp: true, hp: true, revive: true,
+    battleMP: true, battleCostMP: true, battleHP: true, battleRevive: true };
+  const check = (items, status) => stwWatchReasons(cfg, { inventory: { items }, status }, {});
+  const live = { guard: "g", instance: "i", pile: 1, flags: 512, field: 0, target: 1, usable: true, battleRecoveryAmount: 40 };
+  const rows = [{ ...live, slot: 9, name: "小块肉", memo: "耐久力40前后回复", battleRecovery: "hp", fieldHPKey: "hp" },
+    { ...live, slot: 10, name: "气力回复药", memo: "气力60前后回复", battleRecovery: "mp", fieldMPKey: "mp" },
+    { ...live, slot: 53, name: "复活药(100)", memo: "", field: 1, target: 101, battleRecovery: "revive", battleRecoveryAmount: undefined }];
+  const unusable = ["battleMP", "battleCostMP", "battleHP", "battleRevive"];
+  assert.deepEqual(check(rows), []);
+  for (const change of [{ flags: 0 }, { flags: 1024 }, { guard: "" }, { instance: "" }]) {
+    const held = rows.map(row => ({ ...row, ...change }));
+    assert.deepEqual(check(held), unusable);
+    assert.deepEqual(check([...held, ...rows.map((row, i) => ({ ...row, slot: 20 + i }))]), []);
+  }
+  // The level rule is the server's: a reborn player may use any of them.
+  const high = rows.map(row => ({ ...row, level: 80 }));
+  assert.deepEqual(check(high, { level: 79 }), unusable);
+  assert.deepEqual(check(high, { level: 80 }), []);
+  assert.deepEqual(check(high, { level: 1, trans: 1 }), []);
+  // A memo alone, bound or not, is no healing stock. 13103 has no effect at all.
+  const words = { slot: 9, name: "纪念品", memo: "耐久力100前后回复", usable: true, pile: 1 };
+  for (const row of [words, { ...words, guard: "g", instance: "i", flags: 512 }]) {
+    assert.deepEqual(stwWatchReasons({ stockHP: true, hp: true, battleHP: true }, { inventory: { items: [row] } }, {}),
+      ["stockHP", "hp", "battleHP"]);
   }
 });

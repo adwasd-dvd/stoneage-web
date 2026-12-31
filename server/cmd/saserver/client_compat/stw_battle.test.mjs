@@ -7,7 +7,9 @@ const load = name => import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODUL
 const { smartChoose } = await load("aismart");
 const { stwDefaults } = await load("assist");
 const f = (slot, hp = 100, more = {}) => ({ name: String(slot), slot, hp, maxHp: 100, level: 10, mp: 50, ...more });
+// An ordinary live row: bound to its stack and marked usable (512) by the server.
 const item = (slot, kind, name = kind === "revive" ? "复活药(100)" : kind) => ({
+  guard: "g" + slot, instance: "i" + slot, pile: 1, flags: 512, battleRecoveryAmount: kind === "revive" ? undefined : 40,
   slot, name, battleRecovery: kind, target: kind === "revive" ? 101 : 1, field: 1,
   memo: kind === "hp" ? "耐久力40前后回复" : kind === "mp" ? "气力20前后回复" : "",
 });
@@ -583,7 +585,7 @@ test("STW #133 chosen pet skill is re-read, heal wins and the hunter never hits 
 test("STW #130 description and actual effect must agree, ordinary and cost passes differ", () => {
   const pick=(inv,opts={})=>fight({inv, ...opts});
   const hp = item(23,"hp","普通的肉");
-  const invalid = [{...hp,slot:9,memo:"仅收藏"}, {...hp,slot:10,battleRecovery:""},
+  const invalid = [{...hp,slot:9,memo:"仅收藏",guard:"",instance:""}, {...hp,slot:10,battleRecovery:""},
     {...hp,slot:11,pile:0}, {...hp,slot:12,usable:false}, {...hp,slot:13,field:2},
     {...hp,slot:14,name:"阿布的水"}, {...hp,slot:54}];
   assert.equal(pick(invalid).kind,"attack");
@@ -789,4 +791,37 @@ test("STW #2540 battle healing follows the server's effect and ordinary stock ma
   }
   // The mark does not turn healing stock into MP stock.
   assert.equal(fight({ party: [f(0, 100, { mp: 0 })], inv: [good] }).kind, "attack");
+});
+
+test("STW #2540 every automatic dose needs the server's current mark and a full binding", () => {
+  // The first and last bag cells hold two bottles that differ only in the mark
+  // or the binding. The server refuses the first one, which costs the turn.
+  const down = [f(0), f(5, 0)], low = [f(0, 100, { mp: 10 })];
+  const lanes = {
+    hp: { kind: "hp", name: "小块肉", ctx: {} },
+    mp: { kind: "mp", name: "气力回复药", ctx: { party: low } },
+    costMP: { kind: "mp", name: "气力回复药", memo: "药品", ctx: { party: low, rules: { reserveMP: true, spirit: spell.magic } }, more: [spell] },
+    revive: { kind: "revive", name: "复活药(100)", ctx: { party: down } },
+  };
+  for (const [lane, { kind, name, memo, ctx, more = [] }] of Object.entries(lanes)) {
+    const row = (slot, change) => ({ ...item(slot, kind, name), ...(memo ? { memo } : {}), ...change });
+    const pick = (...inv) => {
+      const got = fight({ ...ctx, inv: [...more, ...inv] });
+      if (got.kind === "item") assert.equal(got.doseGuard, `g${got.item}:i${got.item}:1`, lane);
+      else assert.equal(got.doseGuard, undefined, lane);
+      return got.kind === "item" ? got.item : null;
+    };
+    assert.equal(pick(row(9)), 9, lane);
+    assert.equal(pick(row(53)), 53, lane);
+    assert.equal(pick(row(53), row(9)), 9, lane);
+    const refused = { none: { flags: 0 }, absent: { flags: undefined }, disposal: { flags: 256 }, named: { flags: 1024 },
+      both: { flags: 1280 }, guard: { guard: undefined }, instance: { instance: undefined }, unbound: { guard: "", instance: "" },
+      pile: { pile: undefined }, spent: { pile: 0 }, level: { level: 11 }, field: { field: 2 }, target: { target: 3 } };
+    for (const [why, change] of Object.entries(refused)) {
+      assert.equal(pick(row(9, change)), null, lane + " only " + why);
+      assert.equal(pick(row(9, change), row(53)), 53, lane + " then a good one, " + why);
+    }
+    assert.equal(pick(row(9, { level: 10 })), 9, lane);
+    assert.equal(pick(row(9, { flags: 1792 })), 9, lane);
+  }
 });
