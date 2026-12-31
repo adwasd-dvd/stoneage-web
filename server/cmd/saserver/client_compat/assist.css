@@ -1783,3 +1783,35 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > .stw-couriers { grid-area:1/1; }
   .sa-assist .sa-assist-settings [data-stw-page=parcel] .stw-mail > fieldset:first-of-type > details { grid-area:1/2; }
 }
+
+/* #2708. Touch room for the #131 discard controls only. A landscape dialog is
+   scaled with the game, so a size written here shrinks again on screen:
+   dividing by the same scale keeps it in real pixels. Nothing overlaps, the
+   rows just get taller. */
+@media (pointer:coarse) {
+  .sa-assist .sa-assist-settings {
+    --stw-tap:calc(40px / var(--stw-scale,1)); --stw-tap-cell:max(44px,calc(32px / var(--stw-scale,1)));
+  }
+  .sa-assist .sa-assist-settings label > :is([data-stw$="-range"],[data-stw="131-1366-words"],[data-stw="131-1368-words"]):is(input,select),
+  .sa-assist .sa-assist-settings button[data-stw$="-undo"]:not(.sa-assist-pet-state) { height:auto; min-height:var(--stw-tap); }
+  .sa-assist .sa-assist-settings label:has(> :is([data-stw="131-1366"],[data-stw="131-1368"],[data-stw="131-1065"],[data-stw="131-auto"])) { min-height:var(--stw-tap); }
+  .sa-assist .sa-assist-settings .stw-cells:is([data-stw="131-1528"],[data-stw="131-1529"],[data-stw$="-name"]) :is(summary,label) {
+    min-height:var(--stw-tap-cell); box-sizing:border-box;
+  }
+  .sa-assist .sa-assist-settings .stw-cells:is([data-stw="131-1528"],[data-stw="131-1529"],[data-stw$="-name"]) > summary { align-content:center; }
+  /* Two lines of the item's name. A bag change under the finger must not
+     move the cells; the preview below names every match in full. */
+  .sa-assist .sa-assist-settings .stw-cells:is([data-stw="131-1528"],[data-stw="131-1529"]) label { height:var(--stw-tap-cell); }
+  .sa-assist .sa-assist-settings .stw-cells:is([data-stw="131-1528"],[data-stw="131-1529"]) label > span {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; line-height:1.25;
+  }
+  /* These list whatever matches now. Grown under a held finger, they would
+     push another switch there, even the one that starts dropping. They keep
+     their place and scroll; the count comes first. */
+  .sa-assist .sa-assist-settings small:is([data-stw="131-1366-preview"],[data-stw="131-1368-preview"],[data-stw="131-preview"],[data-stw="131-manual-preview"]) {
+    display:block; box-sizing:border-box; height:3.2em; line-height:1.25; overflow:auto;
+  }
+}
+@media (pointer:coarse) and (orientation:landscape) {
+  .sa-assist .sa-assist-settings button[data-stw$="-undo"] { margin-inline-start:calc(8px / var(--stw-scale,1)); }
+}
