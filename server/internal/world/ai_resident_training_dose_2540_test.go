@@ -271,16 +271,23 @@ func TestResidentTrainingSupplyShortfall2540(t *testing.T) {
 func TestResidentTrainingKitUsableBottles2540(t *testing.T) {
 	plain, marked := Item{ID: 1512}, Item{ID: 1512, QuestReward: true}
 	for _, tc := range []struct {
-		name           string
-		bag            []Item
-		usable, legacy int
-		closed, buy    bool
+		name                    string
+		bag                     []Item
+		usable, legacy, free    int
+		budgetPrices, coinShort int
+		wantUnits               int // -1: the original 42-free-slot arms, limited by the native price
+		closed                  bool
 	}{
-		{"three_marked_refill", []Item{marked, marked, marked}, 0, 3, false, true},
-		{"three_ordinary_no_refill", []Item{plain, plain, plain}, 3, 3, false, false},
-		{"two_ordinary_plus_one_marked_refill", []Item{plain, plain, marked}, 2, 3, false, true},
-		{"three_ordinary_plus_one_marked_no_refill", []Item{plain, plain, plain, marked}, 3, 4, false, false},
-		{"closed_hold_keeps_old_count", []Item{marked, marked, marked}, 0, 3, true, false},
+		{"three_marked_refill", []Item{marked, marked, marked}, 0, 3, 42, 0, 0, -1, false},
+		{"three_ordinary_no_refill", []Item{plain, plain, plain}, 3, 3, 42, 0, 0, 0, false},
+		{"two_ordinary_plus_one_marked_refill", []Item{plain, plain, marked}, 2, 3, 42, 0, 0, -1, false},
+		{"three_ordinary_plus_one_marked_no_refill", []Item{plain, plain, plain, marked}, 3, 4, 41, 0, 0, 0, false},
+		{"closed_hold_keeps_old_count", []Item{marked, marked, marked}, 0, 3, 42, 0, 0, 0, true},
+		{"twenty_free_buys_four", []Item{marked, marked, marked}, 0, 3, 20, 0, 0, 4, false},
+		{"twenty_one_free_buys_five", []Item{marked, marked, marked}, 0, 3, 21, 0, 0, 5, false},
+		{"wide_budget_exactly_four", []Item{marked, marked, marked}, 0, 3, 42, 4, 0, 4, false},
+		{"wide_budget_one_coin_below_four", []Item{marked, marked, marked}, 0, 3, 42, 4, 1, 3, false},
+		{"wide_budget_one_coin_below_three", []Item{marked, marked, marked}, 0, 3, 42, 3, 1, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, g := setup(t)
@@ -307,6 +314,13 @@ func TestResidentTrainingKitUsableBottles2540(t *testing.T) {
 				for i, item := range tc.bag {
 					e.inv[data.EquipSlots+i] = &item
 				}
+				for i := len(tc.bag); i < data.BagSlots-tc.free; i++ {
+					e.inv[data.EquipSlots+i] = &Item{ID: 1001, QuestReward: true} // protected non-recovery filler
+				}
+				if free := w.freeBagSlots(e); free != tc.free {
+					t.Errorf("fixture free slots=%d, want %d", free, tc.free)
+					return
+				}
 				if !w.residentHasHealingSpirit(e) {
 					t.Error("the native armor did not provide a healing spirit")
 					return
@@ -327,22 +341,51 @@ func TestResidentTrainingKitUsableBottles2540(t *testing.T) {
 					t.Error("missing the live clinic's affordable offer at the original counter")
 					return
 				}
-				before, gold, hp, mp := *e.inv, e.char.Gold, e.char.HP, e.char.MP
-				wantUnits := 0
-				if tc.buy {
-					wantUnits = 4
-					if budget < wantUnits*offer.good.price || w.freeBagSlots(e) < 20 {
-						t.Error("fixture does not allow the native full four-unit refill")
+				price := offer.good.price
+				if tc.budgetPrices > 0 {
+					limit := tc.budgetPrices*price - tc.coinShort
+					e.char.Gold = w.residentProtectedGold(e) + 4*limit
+					budget = w.residentDiscretionaryGold(e) / 4
+					// The tight budget must still give the same shop and good;
+					// refusing a too-small batch is not a missing-offer test.
+					limited := w.energySupplyOffer(e, fishingClinic, budget, 80, 2)
+					if budget != limit || limited.shop != offer.shop || limited.good.def != offer.good.def || limited.good.price != price {
+						t.Error("tight budget did not preserve the original live quote")
 						return
 					}
 				}
-				if acted := w.stepTrainingKit(e, task); acted != tc.buy || tr.stocked != tc.buy {
-					t.Errorf("same-step refill acted=%t stocked=%t, want %t", acted, tr.stocked, tc.buy)
+				if tc.budgetPrices == 0 && tc.wantUnits > 0 && budget/price < 5 {
+					t.Error("the slot-bound controls must be able to afford at least five units")
+					return
+				}
+				wantUnits := tc.wantUnits
+				if wantUnits < 0 {
+					// 42 free slots reserve 16, giving 26 before the actual
+					// affordability cap. offer.count is only a suggestion.
+					wantUnits = min(26, budget/price)
+					if wantUnits <= 4 {
+						t.Error("the original wide-bag arm must distinguish the old four-unit expectation")
+						return
+					}
+				}
+				snapshotItems := func() (items [data.ItemSlots]Item) {
+					for slot, item := range e.inv {
+						if item != nil {
+							items[slot] = *item
+						}
+					}
+					return items
+				}
+				before, originalItems := *e.inv, snapshotItems()
+				gold, hp, mp := e.char.Gold, e.char.HP, e.char.MP
+				wantBuy := wantUnits > 0
+				if acted := w.stepTrainingKit(e, task); acted != wantBuy || tr.stocked != wantBuy {
+					t.Errorf("same-step refill acted=%t stocked=%t, want %t", acted, tr.stocked, wantBuy)
 				}
 				purchased := 0
 				for slot, item := range e.inv {
 					if old := before[slot]; old != nil {
-						if item != old || slot >= data.EquipSlots && *item != tc.bag[slot-data.EquipSlots] {
+						if item != old || *item != originalItems[slot] {
 							t.Errorf("refill changed original item at slot %d", slot)
 						}
 					} else if item != nil {
@@ -353,14 +396,14 @@ func TestResidentTrainingKitUsableBottles2540(t *testing.T) {
 						purchased += item.count()
 					}
 				}
-				if spent := gold - e.char.Gold; purchased != wantUnits || spent != wantUnits*offer.good.price {
-					t.Errorf("native purchase units=%d spent=%d, want %d/%d", purchased, spent, wantUnits, wantUnits*offer.good.price)
+				if spent, free := gold-e.char.Gold, w.freeBagSlots(e); purchased != wantUnits || spent != wantUnits*price || free != tc.free-wantUnits {
+					t.Errorf("native purchase units=%d spent=%d free=%d, want %d/%d/%d", purchased, spent, free, wantUnits, wantUnits*price, tc.free-wantUnits)
 				}
 				if after := w.residentDecisionState(e).Energy; after != tc.usable+wantUnits {
 					t.Errorf("usable bottles after refill=%d, want %d", after, tc.usable+wantUnits)
 				}
-				afterBag, afterGold := *e.inv, e.char.Gold
-				if w.stepTrainingKit(e, task) || *e.inv != afterBag || e.char.Gold != afterGold {
+				afterBag, afterItems, afterGold := *e.inv, snapshotItems(), e.char.Gold
+				if w.stepTrainingKit(e, task) || *e.inv != afterBag || snapshotItems() != afterItems || e.char.Gold != afterGold {
 					t.Error("the next kit check bought a second batch")
 				}
 				if e.assistTask != task || p.resident.sharedAssist != run || task.state != "running" || tr.step != 3 ||
