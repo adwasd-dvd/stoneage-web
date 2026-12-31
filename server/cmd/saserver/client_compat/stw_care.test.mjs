@@ -46,6 +46,20 @@ function fixture(t) {
   }
   return { a, calls, arm, d, page };
 }
+const lists = { "131-1366": "131-1528", "131-1368": "131-1529" };
+// Tick exactly these cells of one drop-down, as a click on each box does.
+function pickCells(page, code, cells) {
+  for (let n = 1, box; box = page.get(lists[code] + "-" + n); n++) {
+    if (!!box.checked === cells.includes(n)) continue;
+    box.checked = !box.checked;
+    box.onchange();
+  }
+}
+function cellsOf(page, code) {
+  const cells = [];
+  for (let n = 1, box; box = page.get(lists[code] + "-" + n); n++) if (box.checked) cells.push(n);
+  return cells;
+}
 test("STW #169 evaluates visible growth, protects names and treats missing samples as unknown", () => {
   const p = { name: "乌力", freeName: "小白", atk: 8, def: 6, agi: 5, level: 1, ext: { grow: [100, 100, 100, 400] } };
   assert.match(stwCareAssess(p, { agi: 6, growth: 4 }), /预计4\.00 实际— 敏不足 改名保护/);
@@ -258,9 +272,9 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   a.host.dropItem = (...args) => calls.push(args);
   const candidate = { slot: 9, pile: 2, name: "肉", memo: "保留|普通", image: 24001,
     guard: "guard", flags: 256, instance: "one" };
-  d.inventory.items = [candidate, {...candidate, slot:10, flags:0}, {...candidate, slot:53, instance:"last"}];
+  d.inventory.items = [candidate, {...candidate, slot:10, flags:0}, {...candidate, slot:23, instance:"last"}];
   for (const [code, words] of [["131-1366", "石头|保留"], ["131-1368", "普通"]]) {
-    page.get(code+"-slots").value = "1,2,45";
+    pickCells(page, code, [1,2,15]);
     page.get(code+"-words").value = words;
     arm(code);
   }
@@ -279,7 +293,7 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   d.inventory.items.shift();
   d.inventory.dropCounts[9]++;
   stwCareTick(a, 2000);
-  assert.deepEqual(calls[2], [53,"guard:stw:last",2]);
+  assert.deepEqual(calls[2], [23,"guard:stw:last",2]);
   stwCareTick(a, 11000);
   assert.equal(a.careSession.enabled.discard, false);
 });
@@ -313,7 +327,7 @@ test("STW #131-1065 keeps every meat of the item table that has a use, by hand a
   for (let now = 3000; now < 6000; now += 500) stwCareTick(a, now);
   assert.deepEqual([picked, calls], [[14], [14]]);
   // A keyword the player typed still reaches the loyalty meat.
-  page.get("131-1368-slots").value = "1";
+  pickCells(page, "131-1368", [1]);
   page.get("131-1368-words").value = "忠诚";
   arm("131-1368");
   arm("131-auto");
@@ -327,7 +341,7 @@ test("STW #131-auto waits on full ground without sending or losing the setting",
   d.inventory.items = [{ slot:9, pile:1, name:"肉", image:24001, guard:"guard", flags:256, instance:"one" }];
   let free = 0;
   a.freeDropTiles = () => free;
-  page.get("131-1368-slots").value = "1";
+  pickCells(page, "131-1368", [1]);
   page.get("131-1368-words").value = "肉";
   arm("131-1368");
   const auto = arm("131-auto");
@@ -347,7 +361,7 @@ test("STW #131-auto says why it is idle during a task, a route or a parcel grant
   const { a, d, page, arm, calls } = fixture(t);
   a.host.dropItem = (...args) => calls.push(args);
   d.inventory.items = [{ slot:9, pile:1, name:"肉", image:24001, guard:"guard", flags:256, instance:"one" }];
-  page.get("131-1368-slots").value = "1";
+  pickCells(page, "131-1368", [1]);
   page.get("131-1368-words").value = "肉";
   arm("131-1368");
   arm("131-auto");
@@ -374,7 +388,7 @@ test("STW #131 disposal text survives a login but every permission starts off", 
   const { a, d, page, arm, calls } = fixture(t);
   a.host.dropItem = (...args) => calls.push(args);
   d.inventory.items = [{ slot:9, pile:1, name:"肉", image:24001, guard:"guard", flags:256, instance:"one" }];
-  page.get("131-1368-slots").value = "1,2";
+  pickCells(page, "131-1368", [1,2]);
   page.get("131-1368-words").value = "肉|石头";
   arm("131-1368");
   arm("131-1065");
@@ -383,7 +397,7 @@ test("STW #131 disposal text survives a login but every permission starts off", 
   a.policy = JSON.parse(JSON.stringify(a.policy));
   stwCareReset(a);
   renderStwCare(page, a);
-  assert.equal(page.get("131-1368-slots").value, "1,2");
+  assert.deepEqual(cellsOf(page, "131-1368"), [1,2]);
   assert.equal(page.get("131-1368-words").value, "肉|石头");
   for (const code of ["131-1366", "131-1368", "131-1065", "131-auto"]) assert.equal(page.get(code).checked, false);
   stwCareTick(a, 0);
@@ -391,7 +405,72 @@ test("STW #131 disposal text survives a login but every permission starts off", 
   a.policy.care.discard = { include:{ slots:[1], words:null } };
   stwCareReset(a);
   renderStwCare(page, a);
-  assert.equal(page.get("131-1368-slots").value, "");
+  assert.deepEqual(cellsOf(page, "131-1368"), []);
+});
+
+test("STW #131 1528 and 1529 list the same cells apart and refill each of them", t => {
+  const { a, d, page } = fixture(t);
+  const last = 15;
+  const both = ["131-1366", "131-1368"];
+  for (const code of both) {
+    assert.ok(page.get(lists[code] + "-" + last));
+    assert.equal(page.get(lists[code] + "-" + (last + 1)), undefined);
+    assert.deepEqual(cellsOf(page, code), []);
+  }
+  for (const code of both) for (let n = 1; n <= last; n++) {
+    pickCells(page, code, [n]);
+    stwCareReset(a);
+    a.policy = JSON.parse(JSON.stringify(a.policy));
+    renderStwCare(page, a);
+    assert.deepEqual(both.map(c => cellsOf(page, c)), both.map(c => c === code ? [n] : []));
+    pickCells(page, code, []);
+  }
+  // A plan saved by the typed field opens as ticked cells. Bad text ticks none.
+  a.policy.care.discard = { except: { slots: "2， 15,0,46,1-3,x", words: "石头" }, include: { slots: "1", words: "肉" } };
+  stwCareReset(a);
+  renderStwCare(page, a);
+  assert.deepEqual(both.map(c => cellsOf(page, c)), [[2,15],[1]]);
+  // The list names what is in a cell now, and keeps naming it as the bag changes.
+  const label = () => page.get("131-1529").children[1].children[0].children[1].textContent;
+  assert.equal(label(), "1 肉");
+  d.inventory.items = [];
+  stwCareTick(a, 0);
+  assert.equal(label(), "1");
+});
+
+test("STW #131 decides one request per item: meat, then not containing, then containing", t => {
+  const item = (name, memo = "", more = {}) => ({ slot:9, pile:1, guard:"g", flags:256, instance:"i", usable:true, name, memo, ...more });
+  const run = (name, except, include, plain, bag, turns = 1) => {
+    const { a, d, page, arm, calls } = fixture(t);
+    d.inventory.items = [bag];
+    a.host.dropItem = slot => calls.push([slot, a.careSession.pending?.label]);
+    for (const [code, row] of [["131-1366", except], ["131-1368", include]]) if (row) {
+      pickCells(page, code, row[0]);
+      page.get(code + "-words").value = row[1];
+      arm(code);
+    }
+    if (plain) arm("131-1065");
+    globalThis.alert = () => {};
+    const on = arm("131-auto").checked;
+    for (let i = 0; i < turns; i++) stwCareTick(a, i * 500);
+    assert.ok(calls.length <= 1, name);
+    return on ? calls.length : "refused";
+  };
+  const both = [[1], "上"], low = [[1], "下"];
+  for (const [name, want] of [["上下", 1], ["上", 0], ["下", 1], ["无", 1]])
+    assert.equal(run(name, both, low, false, item(name), 6), want, name); // both lists hold the cell, still one request
+  assert.equal(run("memo", [[1], "矿"], null, false, item("石", "一块矿石")), 0);
+  assert.equal(run("memo", null, [[1], "矿"], false, item("石", "一块矿石")), 1);
+  assert.equal(run("one of several", null, [[1], "木|矿"], false, item("矿")), 1);
+  assert.equal(run("no words", [[1], " | "], null, false, item("石")), "refused");
+  assert.equal(run("first without words", [[1], ""], low, false, item("下")), 1);
+  assert.equal(run("first without cells", [[], "石"], low, false, item("上")), 0);
+  assert.equal(run("no cell", [[], "矿"], null, false, item("石")), "refused");
+  assert.equal(run("other cell", [[2], "矿"], [[3], "石"], false, item("石")), 0);
+  assert.equal(run("protected", [[1], "矿"], null, false, item("石", "", { flags:0 })), 0);
+  // 1065 looks at the whole bag and needs no cell. A stack is one request too.
+  assert.equal(run("meat", [[1], "肉"], null, true, item("肉", "", { usable:false, pile:9 }), 6), 1);
+  assert.equal(run("meat with a use", [[1], "肉"], null, true, item("肉", "耐久力20前后回复")), 0);
 });
 
 test("Lv.1 limits apply independently to actual max HP, attack, defence and agility", () => {

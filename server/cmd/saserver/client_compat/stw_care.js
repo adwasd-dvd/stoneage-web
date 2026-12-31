@@ -1,3 +1,17 @@
+// #131 1528 / 1529 list the first bag page. Slot 9 is cell 1.
+const stwDiscardCells = 15;
+function stwCells(text) {
+  return new Set(String(text ?? "").split(/[,，]/).map(v => v.trim())
+    .filter(v => /^[1-9]\d?$/.test(v) && Number(v) <= stwDiscardCells).map(Number));
+}
+// Name the item now in each listed cell. Selection never follows the item.
+function stwCellNames(s, items) {
+  for (const { slot, name } of s.cells ?? []) {
+    const item = items.find(i => i.slot === slot);
+    const text = (slot - 8) + (item ? " " + item.name : "");
+    if (name.textContent !== text) name.textContent = text;
+  }
+}
 // #2540. Only thresholds and the exact-name list survive logout. Each
 // automatic action must be armed anew, against the player's current roster.
 function stwCareState(a) {
@@ -109,6 +123,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
   const root = element("div", "", page, { class: "sa-assist-page" });
   const cfg = a.policy.care = { wear: 10, free: 1, ...a.policy.care };
   s.box = {};
+  s.cells = [];
   const current = () => key && key === a.key && a.careSession === s &&
     a.settings?.open && !page.hidden && page.contains(root) && cfg === a.policy.care;
   const details = () => a.host.details?.() ?? {};
@@ -256,40 +271,55 @@ export function renderStwCare(page, a, fieldOnly = false) {
     else a.dropItems(slots);
   };
   const auto = stwGroup(root, "自动丢弃 · 本次登录");
-  element("small", "勾选后立即执行，无需逐件确认。背包格号 1 至 45，以逗号分开。名称或说明按 | 分隔的任一关键词匹配。先排除、再包含，包含组可再次选中排除组保留的物品。两组都可能丢弃能补血的肉。", auto);
+  element("small", "勾选后立即执行，无需逐件确认。先选格，再填关键词，多个关键词用 | 分隔，名称或说明含任一个就算包含。先看不含，再看包含，不含一行留下的物品仍可能被包含一行丢弃。两行都可能丢弃能补血的肉。", auto);
   const edited = () => {
     if (current() && s.enabled.discard) stwCareDisable(s, "discard", "条件已修改，重新开启自动丢弃");
   };
-  for (const [mode, label, code] of [["except", "丢弃不匹配项", "131-1366"], ["include", "丢弃匹配项", "131-1368"]]) {
+  for (const [mode, label, code, list] of [["except", "丢弃道具栏 · 不含", "131-1366", "131-1528"],
+    ["include", "丢弃道具栏 · 包含", "131-1368", "131-1529"]]) {
     // Only the text outlives a login. Each group is ticked again by hand.
     const saved = cfg.discard?.[mode];
     const text = v => typeof v === "string" ? v.slice(0, 240) : "";
     s[mode] ??= { on: false, slots: text(saved?.slots), words: text(saved?.words) };
     const enabled = stwBox(auto, label, !!s[mode]?.on, code);
-    const edit = (field, title) => {
-      const input = element("input", "", element("label", label + title, auto), {
-        "data-stw": code + "-" + field, type: "text", maxlength: 240, autocomplete: "off",
-      });
-      input.value = s[mode]?.[field] ?? "";
-      return input;
-    };
-    const slots = edit("slots", " · 格号"), words = edit("words", " · 关键词");
+    const picker = element("details", "", auto, { class: "stw-cells", "data-stw": list });
+    const head = element("summary", "", picker);
+    const grid = element("div", "", picker, { class: "sa-stw-grid" });
+    const picked = stwCells(s[mode].slots);
+    const boxes = Array.from({ length: stwDiscardCells }, (_, i) => {
+      const row = element("label", "", grid, { class: "sa-assist-check" });
+      const box = element("input", "", row, { type: "checkbox", autocomplete: "off", "data-stw": list + "-" + (i + 1) });
+      box.checked = picked.has(i + 1);
+      s.cells.push({ slot: i + 9, name: element("span", "", row) });
+      return box;
+    });
+    const chosen = () => boxes.flatMap((box, i) => box.checked ? [i + 1] : []);
+    const show = () => { head.textContent = "选格：" + (chosen().join("、") || "未选"); };
+    show();
+    const words = element("input", "", element("label", mode === "except" ? "不含关键词" : "包含关键词", auto), {
+      "data-stw": code + "-words", type: "text", maxlength: 240, autocomplete: "off",
+    });
+    words.value = s[mode].words;
     const save = () => {
       if (!current()) return;
       edited();
-      s[mode] = { on: enabled.checked, slots: slots.value, words: words.value };
-      cfg.discard = { ...cfg.discard, [mode]: { slots: slots.value, words: words.value } };
+      const row = { slots: chosen().join(","), words: words.value };
+      show();
+      s[mode] = { on: enabled.checked, ...row };
+      cfg.discard = { ...cfg.discard, [mode]: row };
       a.savePolicy();
     };
-    enabled.onchange = slots.oninput = words.oninput = save;
+    for (const box of boxes) box.onchange = save;
+    enabled.onchange = words.oninput = save;
   }
+  stwCellNames(s, items);
   const plain = stwBox(auto, "丢弃无补血功能的肉 · 全背包", !!s.plain, "131-1065");
   element("small", "只丢没有任何使用效果且允许自动丢弃的肉。回血、回气、解状态、加忠诚的肉都保留。目前道具表里没有这种肉，单开这一项不会丢东西。要丢别的道具，请填写关键词。", auto);
   plain.onchange = () => { if (current()) { edited(); s.plain = plain.checked; } };
   toggle(auto, "discard", "自动丢弃以上匹配物品（含当前背包）", "131-auto", () => {
     const rules = stwDiscardRules(s);
     if (!rules || !a.host.dropItem || a.teamSession?.permit) {
-      alert("请先结束寄送授权，并完整填写已勾选组的格号和关键词，或选择无补血功能的肉。");
+      alert("请先结束寄送授权，并至少把一行勾选、选好格、填好关键词，或选择无补血功能的肉。");
       return false;
     }
     if ((s.enabled.eatMeat || s.pending?.name === "eatMeat") && (rules.except || rules.include)) {
@@ -416,6 +446,7 @@ export function stwCareTick(a, now, allow = true) {
   s.groundFull = !!(s.enabled.discard && field?.self && a.freeDropTiles?.(field) === 0);
   const waiting = stwDiscardWait(a, s);
   if (s.discardNote && s.discardNote.textContent !== waiting) s.discardNote.textContent = waiting;
+  if (s.cells && a.settings?.open) stwCellNames(s, items);
   if (s.pending) return true;
   if (!allow || a.teamSession?.permit || !stwCareIdle(a, d, true)) {
     if (s.screen && s.catches?.size && now - s.screenAt >= 8000) {
@@ -607,10 +638,10 @@ function stwDiscardRules(s) {
   for (const key of ["except", "include"]) {
     const row = s[key];
     if (!row?.on) continue;
-    const slots = row.slots.split(/[,，]/).map(v => v.trim());
+    const cells = stwCells(row.slots);
     const words = row.words.split("|").map(v => v.trim()).filter(Boolean);
-    if (!words.length || !slots.every(v => /^[1-9]\d?$/.test(v) && Number(v) <= 45)) return null;
-    rules[key] = { words, slots: new Set(slots.map(v => Number(v) + 8)) };
+    if (!words.length || !cells.size) continue; // an unfinished row drops nothing, the other still counts
+    rules[key] = { words, slots: new Set([...cells].map(v => v + 8)) };
   }
   return rules.except || rules.include || rules.plain ? rules : null;
 }

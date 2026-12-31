@@ -1746,6 +1746,12 @@ body:has(.sa-stw-login:not([hidden])) { height:100dvh; }
   .sa-assist .sa-assist-settings[open][data-category] > .sa-assist-tabs select { grid-area:1/4/3/5; align-self:stretch; width:100%; margin:0; min-width:0; }
   .sa-assist .sa-assist-settings :is([data-stw-page=parcel],[data-stw-page=supply]) .stw-mail { grid-template-columns:minmax(0,1fr); }
 }
+.sa-assist .sa-assist-settings .stw-cells > summary { min-height:28px; overflow-wrap:anywhere; }
+.sa-assist .sa-assist-settings .stw-cells > .sa-stw-grid { grid-template-columns:repeat(auto-fill,minmax(max(84px,18%),1fr)); gap:2px 4px; }
+.sa-assist .sa-assist-settings .stw-cells + label { grid-column:1/-1; }
+.sa-assist .sa-assist-settings .stw-cells label { min-width:0; min-height:28px; }
+.sa-assist .sa-assist-settings .stw-cells span { min-width:0; overflow-wrap:anywhere; }
+@media (pointer:coarse) { .sa-assist .sa-assist-settings .stw-cells :is(summary,label) { min-height:44px; } }
 .sa-assist-settings .stw-field-bag { grid-column:1/-1; min-width:0; }
 .sa-assist-settings .stw-field-bag .stw-sections { display:none; }
 .sa-assist .sa-assist-settings .stw-field-bag fieldset { display:grid; grid-template-columns:minmax(0,1fr); }
