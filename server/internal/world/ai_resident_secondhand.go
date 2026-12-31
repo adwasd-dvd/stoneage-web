@@ -192,15 +192,7 @@ func (w *World) visitDepartment(e *entity) bool {
 		return true
 	}
 	if offer.shop != nil {
-		name := w.itemName(e.inv[offer.slot])
-		w.face(e, shop)
-		if !w.shopSell(e, shop, fmt.Sprintf("%d|%d", offer.slot, offer.count)) {
-			return false
-		}
-		w.recordAIProfile(e.aiActor, "出售", fmt.Sprintf("百货店回收%s ×%d，收入%d石币", name, offer.count, offer.total))
-		r.usedCheck = now.Add(time.Second)
-		w.saveAIActor(e)
-		return true
+		return w.sellResidentDepartmentOffer(e, offer, now)
 	}
 	if q, why := w.departmentNeed(e, room); q.ID != 0 {
 		w.face(e, shop)
@@ -211,4 +203,17 @@ func (w *World) visitDepartment(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// The shared resident checkout does not look for other slots or buy stock.
+func (w *World) sellResidentDepartmentOffer(e *entity, offer residentShopOffer, now time.Time) bool {
+	name := w.itemName(e.inv[offer.slot])
+	w.face(e, offer.shop)
+	if !w.shopSell(e, offer.shop, fmt.Sprintf("%d|%d", offer.slot, offer.count)) {
+		return false
+	}
+	w.recordAIProfile(e.aiActor, "出售", fmt.Sprintf("百货店回收%s ×%d，收入%d石币", name, offer.count, offer.total))
+	e.aiActor.resident.usedCheck = now.Add(time.Second)
+	w.saveAIActor(e)
+	return true
 }

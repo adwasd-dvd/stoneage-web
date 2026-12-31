@@ -163,6 +163,7 @@ type aiResident struct {
 	heroSaleExit                                 bool
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
+	departmentSale                               *residentDepartmentSale // live counter stop, separate from the handoff
 	shinkuSale                                   *shinkuSaleTrip
 	shinkuArrival                                *residentWorkResume // one local check after a reloaded departure
 	gateSaleStopped                              bool
@@ -2172,6 +2173,11 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if (e.floor == r.circuit.marketFloor && w.sellResidentHomeSupply(e)) ||
 		((e.floor == r.circuit.gearShopFloor || e.floor == r.circuit.accessoryShopFloor) && w.sellResidentGear(e)) {
 		return true
+	}
+	if claimed, acted := w.stepLivelihoodDepartment(e, hurt); claimed {
+		// Stop before generic village sale/drop, even when this decision
+		// only releases the original goal for recheck.
+		return acted
 	}
 	if w.visitDepartment(e) {
 		return true
