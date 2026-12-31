@@ -21,8 +21,8 @@ func TestHumanFishingCampaignFieldRecovery(t *testing.T) {
 		t.Fatal("missing native village feather")
 	}
 	spirit := &data.ItemDef{ID: spiritID, Type: data.ItemNecklace, MagicID: magicID, MagicMP: 20}
-	bottle := &data.ItemDef{ID: bottleID, Name: "指定测试气瓶", UseFunc: "ITEM_useRecovery", Argument: "气60"}
-	otherBottle := &data.ItemDef{ID: otherBottleID, Name: "气力回复药", UseFunc: "ITEM_useRecovery", Argument: "气60"}
+	bottle := &data.ItemDef{ID: bottleID, Type: data.ItemOther, Name: "指定测试气瓶", UseFunc: "ITEM_useRecovery", Argument: "气60"}
+	otherBottle := &data.ItemDef{ID: otherBottleID, Type: data.ItemOther, Name: "气力回复药", UseFunc: "ITEM_useRecovery", Argument: "气60"}
 	w.Do(func() {
 		w.Rules.EncounterRate = 1
 		g.Items[spiritID], g.Items[bottleID], g.Items[otherBottleID] = spirit, bottle, otherBottle

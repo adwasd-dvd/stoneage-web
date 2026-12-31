@@ -126,15 +126,53 @@ func stwRecoveryUsable(e *entity, it *Item, d *data.ItemDef, combat, health bool
 		(d.Target == 0 || d.Target == 1 || combat && d.Target == 2)
 }
 
-// Only the human STW battle-HP lane restores the old selector's scope. The
-// original memo match is a compatibility *limit*: it cannot grant a use
-// without the native HP effect, targeting mode and an ordinary live instance.
-// Do not feed these dishes into field/AI recovery or into the item pool.
+// The legacy field key identifies the choice, not permission. In particular
+// it is possible to hold a useful dish without allowing the default selector
+// to spend it. Target=2 is a valid legacy selection (e.g. the MP pill); the
+// field assistant still passes its existing owner or pet to useRecoveryField.
+func (w *World) stwHumanFieldDose(e *entity, it *Item, d *data.ItemDef, health, explicit bool) bool {
+	if !stwOrdinaryRecoveryInstance(it, d) || !stwRecoveryLevel(e, d) ||
+		(d.Type != data.ItemDish && (d.Type != data.ItemOther || it.Merged)) ||
+		d.Target < 0 || d.Target > 2 || stwRecoveryAmount(d, false, health) == 0 || w.stwHumanRecoveryReserved(e, d.ID) {
+		return false
+	}
+	if explicit {
+		return true // pickRecoverySlot additionally requires the exact legacy key
+	}
+	if !health { // STW #131 40FE15..40FE76
+		return d.Name == "气力回复药" || d.Name == "阿布的水" || strings.Contains(d.Name, "气力肉")
+	}
+	if strings.Contains(d.Name, "阿布的水") || d.ID == 2186 || d.ID == 2187 {
+		return false
+	}
+	// Limit default consumption to the original set plus the approved short
+	// rations. A player's label can opt out, never add a new eligible drug.
+	// The real healing effect and current protections were already checked.
+	if stwShortRecoveryMeat(d) {
+		return it.Memo == "" || strings.Contains(it.Memo, "耐久力")
+	}
+	return strings.Contains(d.Memo, "耐久力") && (it.Memo == "" || strings.Contains(it.Memo, "耐久力"))
+}
+
+func stwShortRecoveryMeat(d *data.ItemDef) bool {
+	switch d.ID {
+	case 12888, 12896, 12897:
+		return stwMeatKind(d)
+	}
+	return false
+}
+
+// The battle lane has a separate selector and does not grant field or 1375
+// permission. A memo is a compatibility limit, never a healing effect.
 func (w *World) stwHumanBattleHP(e *entity, it *Item, d *data.ItemDef) bool {
+	return stwBattleHPCandidate(e, it, d) && !w.stwHumanRecoveryReserved(e, d.ID)
+}
+
+func stwBattleHPCandidate(e *entity, it *Item, d *data.ItemDef) bool {
 	if !stwRecoveryInstance(it, d) || !stwRecoveryLevel(e, d) || it.Memo != "" ||
 		(d.Type != data.ItemDish && (d.Type != data.ItemOther || it.Merged)) ||
 		d.Target < 0 || d.Target > 2 || stwRecoveryAmount(d, true, true) == 0 ||
-		strings.Contains(d.Name, "阿布的水") || w.stwHumanBattleHPReserved(e, d.ID) {
+		strings.Contains(d.Name, "阿布的水") {
 		return false
 	}
 	// Haro's herb has a known current-use guard. Keep all other existing
@@ -142,16 +180,13 @@ func (w *World) stwHumanBattleHP(e *entity, it *Item, d *data.ItemDef) bool {
 	if d.VanishDrop && d.ID != 2401 {
 		return false
 	}
-	switch d.ID {
-	case 2187: // Authentic 3000 HP effect, not an old automatic choice.
+	if d.ID == 2187 { // Authentic 3000 HP effect, not an old automatic choice.
 		return false
-	case 12888, 12896, 12897: // Explicitly retained short-memo ration recipes.
-		return stwMeatKind(d)
 	}
-	return strings.Contains(d.Memo, "耐久力")
+	return stwShortRecoveryMeat(d) || strings.Contains(d.Memo, "耐久力")
 }
 
-func (w *World) stwHumanBattleHPReserved(e *entity, id int) bool {
+func (w *World) stwHumanRecoveryReserved(e *entity, id int) bool {
 	// Check the current hand-in state, not a global list of recipes mentioned
 	// by NPCs. Protect the first required portion too, even if the player has
 	// not yet gathered every ingredient for that hand-in.
@@ -172,6 +207,22 @@ func (w *World) stwHumanBattleHPReserved(e *entity, id int) bool {
 		return w.hasItem(e, 20055)
 	}
 	return false
+}
+
+// Event 63 can change eligibility without changing the bag. Only refresh
+// owners whose current stock actually changes flags. This sends a snapshot,
+// not an item change, save, or an ammunition receipt.
+func (w *World) refreshSTWEvent63(e *entity, wasActive bool) {
+	if e.client == nil || e.aiActor != nil || e.inv == nil || wasActive == e.eventNow(63) ||
+		w.hasItem(e, 18542) || w.hasItem(e, 20025) {
+		return
+	}
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it != nil && it.ID == 12849 && stwBattleHPCandidate(e, it, w.itemDef(it)) {
+			w.sendInventory(e)
+			return
+		}
+	}
 }
 
 func (w *World) stwHumanRecoveryHint(e *entity, it *Item, d *data.ItemDef) bool {

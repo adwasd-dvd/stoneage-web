@@ -356,16 +356,6 @@ func (a fieldRecovery) needsHP(hp, maxHP, threshold int) bool {
 	return hp*100 < threshold*maxHP || a.stwField && hp*100 == threshold*maxHP
 }
 
-// Preserve #131 automatic MP preference; HP eligibility is checked from
-// the native recovery effect before applying the fallback preference.
-func (w *World) stwFieldMedicine(it *Item, def *data.ItemDef, health bool) bool {
-	name := w.itemName(it)
-	if !health { // 40FE15..40FE76
-		return name == "气力回复药" || name == "阿布的水" || strings.Contains(name, "气力肉")
-	}
-	return stwRecoveryAmount(def, false, true) != 0
-}
-
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	if (!a.medicine && !a.spirits) || e.busy() || e.window != nil {
 		return false

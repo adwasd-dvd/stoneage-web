@@ -30,7 +30,7 @@ func TestHumanTrainingRecoveryPolicyWorldTurns(t *testing.T) {
 		for _, flow := range []string{"default_rejected", "early_rejected", "already_paused", "running_drop", "B_applied_positive"} {
 			t.Run(flow+"/"+phase.name, func(t *testing.T) {
 				cl := &fakeClient{}
-				med := &data.ItemDef{ID: 990031, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体30"}
+				med := &data.ItemDef{ID: 990031, Type: data.ItemOther, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体30"}
 				feather := &Item{ID: 13062, Pile: 1}
 				e := &entity{id: 1, kind: "player", floor: 2000, x: 19, y: 21, client: cl,
 					char: store.Character{ID: 1, Vital: 80, Level: 20, HP: -1, Gold: 6000},
@@ -148,7 +148,7 @@ func TestRecoveryPolicyPreservesWalkingEncounterPause(t *testing.T) {
 	for _, flow := range []string{"applied", "dropped", "rejected", "unseen_edit", "legacy_dropped", "reapplied"} {
 		t.Run(flow, func(t *testing.T) {
 			cl := &fakeClient{}
-			med := &data.ItemDef{ID: 990031, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体30"}
+			med := &data.ItemDef{ID: 990031, Type: data.ItemOther, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体30"}
 			e := &entity{id: 1, kind: "player", floor: 2000, x: 19, y: 21, client: cl,
 				char: store.Character{ID: 1, Vital: 80, Level: 20, HP: -1, Gold: 6000},
 				inv:  new(inventory), pets: &petBag{Battle: -1, Ride: -1}}
