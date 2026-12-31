@@ -317,7 +317,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
   }
   stwCellNames(s, items);
   const plain = stwBox(auto, "丢弃无补血功能的肉 · 全背包", !!s.plain, "131-1065");
-  element("small", "只丢没有任何使用效果且允许自动丢弃的肉。回血、回气、解状态、加忠诚的肉都保留。目前道具表里没有这种肉，单开这一项不会丢东西。要丢别的道具，请填写关键词。", auto);
+  element("small", "会丢宠物忠诚肉片和六种只回气力的气力肉，整叠也会一件件丢完，气瓶选中的气力肉也不例外。能补血的肉都保留，解状态、全体回复等其他有用途的肉也保留。每次登录要重新勾选。要丢别的道具，请填写关键词。", auto);
   plain.onchange = () => { if (current()) { edited(); s.plain = plain.checked; } };
   toggle(auto, "discard", "自动丢弃以上匹配物品（含当前背包）", "131-auto", () => {
     const rules = stwDiscardRules(s);
@@ -720,15 +720,22 @@ function stwDiscardRules(s) {
 function stwDisposable(i) {
   return !!(i.guard && i.instance && i.pile && i.flags & 256 && i.slot >= 9 && i.slot <= 53);
 }
-// Any use effect keeps the meat. The loyalty meat (#1811) restores no HP,
-// but it feeds a pet and costs a pet to obtain.
+// Any use effect keeps the meat. The button that drops whole stacks by hand
+// uses only this rule.
 function stwPlainMeat(i) {
   return stwDisposable(i) && !i.usable && i.name.includes("肉") && !i.memo?.includes("耐久力") && !i.fieldHPKey && !i.battleRecovery;
+}
+// #2708, the owner's choice for 1065 alone: the loyalty meat and the six meats
+// that restore only MP. Listed by ID, because the memos of 12888, 12896 and
+// 12897 say 耐 instead of 耐久力 although they do restore HP.
+const stwNoHealMeats = new Set([1811, 1240, 1241, 1242, 1243, 1244, 1245]);
+function stwNoHealMeat(i) {
+  return stwNoHealMeats.has(i.id) && !i.fieldHPKey && i.battleRecovery !== "hp";
 }
 function stwDiscardMatch(i, rules) {
   if (!stwDisposable(i)) return false;
   const matches = row => row.words.some(word => i.name.includes(word) || i.memo?.includes(word));
   if (rules.except?.slots.has(i.slot) && !matches(rules.except)) return true;
   if (rules.include?.slots.has(i.slot) && matches(rules.include)) return true;
-  return rules.plain && stwPlainMeat(i);
+  return rules.plain && (stwPlainMeat(i) || stwNoHealMeat(i));
 }

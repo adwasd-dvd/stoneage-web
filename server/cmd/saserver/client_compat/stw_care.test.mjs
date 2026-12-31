@@ -305,41 +305,184 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   assert.equal(a.careSession.enabled.discard, false);
 });
 
-test("STW #131-1065 keeps every meat of the item table that has a use, by hand and automatically", t => {
+// Names, images, memos and server marks as the current item table yields them.
+const loose = { pile:1, guard:"g", flags:257, usable:true, equip:-1 };
+const mpMeat = (id, name, n, image) => ({ ...loose, id, name, image, memo:"气力" + n + "前后回复", battleRecovery:"mp", fieldMPKey:"mp" + id });
+const hpMeat = (id, name, n, image) => ({ ...loose, id, name, image, memo:"耐" + n + "回复(1体)", battleRecovery:"hp", fieldHPKey:"hp" + id });
+const noHeal = [
+  { ...loose, id:1811, name:"宠物忠诚肉片", memo:"肉汁丰富的肉片              宠物的忠诚度+10上升", image:24035, target:2 },
+  mpMeat(1240, "小块气力肉", 5, 24001), mpMeat(1241, "普通的气力肉", 10, 24028), mpMeat(1242, "带骨的气力肉", 15, 24010),
+  mpMeat(1243, "大片的气力肉", 25, 24019), mpMeat(1244, "大块气力肉", 40, 24037), mpMeat(1245, "最棒的气力肉", 65, 24037),
+];
+const healing = [hpMeat(12888, "小点心肉", 20, 24005), hpMeat(12896, "非常好吃的肉", 330, 24044), hpMeat(12897, "超级好吃的肉", 400, 24042)];
+// One item per bag, each with its own login: what does the rule send?
+function meatRun(t, items, setup, ticks = 6) {
   const { a, d, page, arm, calls } = fixture(t);
-  const meat = { pile:1, guard:"g", usable:true };
-  // Names, images, memos and server marks as the current item table yields them.
-  d.inventory.items = [
-    {...meat, slot:9, instance:"1811", id:1811, name:"宠物忠诚肉片", memo:"肉汁丰富的肉片              宠物的忠诚度+10上升", image:24035, flags:257},
-    {...meat, slot:10, instance:"1796", id:1796, name:"毒蛇的肉", memo:"前后10回合中毒              含有剧毒的蛇肉", image:24042, flags:1},
-    {...meat, slot:11, instance:"1816", id:1816, name:"超级补的肉", memo:"我方全体体力回复", image:24042, flags:1},
-    {...meat, slot:12, instance:"1234", id:1234, name:"小块肉", memo:"耐久力20前后回复", image:24008, flags:257, battleRecovery:"hp"},
-  ];
+  globalThis.alert = () => {};
+  d.status = { level:20, hp:50, maxHp:50, mp:100, maxMp:100 };
+  d.inventory.items = items.map((i, n) => ({ slot:9 + n, instance:"i" + n, ...i }));
+  d.inventory.dropCounts = Array(54).fill(0);
   const picked = [];
   a.dropItems = slots => picked.push(...slots);
-  a.host.dropItem = slot => {
+  a.host.dropItem = (slot, guard, pile) => {
+    const i = d.inventory.items.find(x => x.slot === slot);
+    assert.deepEqual([guard, pile], [i.guard + ":stw:" + i.instance, i.pile]);
     calls.push(slot);
-    d.inventory.items = d.inventory.items.filter(i => i.slot !== slot);
-    d.inventory.dropCounts = {...d.inventory.dropCounts, [slot]:1};
+    d.inventory.dropCounts[slot]++;
+    if (i.pile > 1) i.pile--;
+    else d.inventory.items = d.inventory.items.filter(x => x !== i);
   };
-  page.get("131-meat").checked = true;
-  page.get("131-manual").onclick();
-  arm("131-1065");
-  arm("131-auto");
-  for (let now = 0; now < 3000; now += 500) stwCareTick(a, now);
-  assert.deepEqual([picked, calls], [[], []]);
+  setup({ a, d, page, arm });
+  for (let n = 0; n < ticks; n++) stwCareTick(a, n * 500);
+  return { a, d, page, arm, calls, picked };
+}
+
+test("STW #131-1065 drops the seven chosen meats and keeps the three that heal, in each of the 45 cells", t => {
+  let sent = 0, kept = 0;
+  for (const item of [...noHeal, ...healing]) for (let slot = 9; slot <= 53; slot++) {
+    const { calls } = meatRun(t, [{ ...item, slot }], ({ arm }) => { arm("131-1065"); arm("131-auto"); }, 2);
+    assert.deepEqual(calls, noHeal.includes(item) ? [slot] : [], item.id + " in " + slot);
+    calls.length ? sent++ : kept++;
+  }
+  assert.deepEqual([sent, kept], [315, 135]);
+});
+
+test("STW #131-1065 drops only while ticked in this login, and nothing else grants it", t => {
+  const all = [...noHeal, ...healing];
+  const none = (name, setup) => assert.deepEqual(meatRun(t, all, setup, 12).calls, [], name);
+  none("auto alone", ({ arm }) => arm("131-auto"));
+  none("1065 alone", ({ arm }) => arm("131-1065"));
+  none("ticked, then unticked", ({ page, arm }) => {
+    arm("131-1065");
+    arm("131-auto");
+    const box = page.get("131-1065");
+    box.checked = false;
+    box.onchange();
+    assert.equal(page.get("131-auto").checked, false);
+    arm("131-auto");
+  });
+  none("auto off", ({ page, arm }) => {
+    arm("131-1065");
+    const auto = arm("131-auto");
+    auto.checked = false;
+    auto.onchange();
+  });
+  none("a new login", ({ a, page, arm }) => {
+    arm("131-1065");
+    arm("131-auto");
+    assert.doesNotMatch(JSON.stringify(a.policy), /plain/);
+    a.policy = JSON.parse(JSON.stringify(a.policy));
+    stwCareReset(a);
+    renderStwCare(page, a);
+    assert.equal(page.get("131-1065").checked, false);
+    arm("131-auto");
+  });
+  none("a saved plan that claims it", ({ a, page, arm }) => {
+    a.policy.care = { ...a.policy.care, plain:true, rules:{ plain:true }, discard:{ plain:true, on:true } };
+    stwCareReset(a);
+    renderStwCare(page, a);
+    assert.equal(page.get("131-1065").checked, false);
+    arm("131-auto");
+  });
+  none("a keyword row that names something else", ({ page, arm }) => {
+    pickCells(page, "131-1368", all.map((_, n) => n + 1));
+    page.get("131-1368-words").value = "石头";
+    arm("131-1368");
+    arm("131-auto");
+  });
+  // Eating (1375) with the auto switch on drops nothing either.
+  const eat = meatRun(t, all, ({ a, d, page, arm }) => {
+    d.inventory.items.push({ ...loose, slot:30, instance:"eat", id:1234, name:"小块肉", memo:"耐久力20前后回复", image:24008, fieldHPKey:"hp1234", battleRecovery:"hp", target:0 });
+    renderStwCare(page, a);
+    arm("131-1375", page.get("131-1375-list").children[1].value);
+    arm("131-auto");
+  }, 12);
+  assert.equal(eat.a.careSession.enabled.eatMeat, true);
+  assert.deepEqual(eat.calls, []);
+});
+
+test("STW #131-1065 still needs the server mark, an identity and a bag cell, and never doubts an HP effect", t => {
+  const on = ({ arm }) => { arm("131-1065"); arm("131-auto"); };
+  for (const [name, change] of [["no mark", { flags:1 }], ["no guard", { guard:"" }], ["no instance", { instance:"" }],
+    ["no quantity", { pile:0 }], ["worn", { slot:5 }], ["field HP", { fieldHPKey:"hp" }], ["battle HP", { battleRecovery:"hp" }],
+    ["another item with that name", { id:1246 }], ["id as text", { id:"1240" }]])
+    for (const item of noHeal) assert.deepEqual(meatRun(t, [{ ...item, ...change }], on).calls, [], name + " " + item.id);
+  // A stack goes one at a time, in turn with the other cells.
+  assert.deepEqual(meatRun(t, [{ ...noHeal[1], pile:3 }, healing[0], noHeal[0]], on, 12).calls, [9, 11, 9, 9]);
+  // Swapped for a healing meat while the first request is out: stop, touch nothing.
+  const swap = meatRun(t, [noHeal[1]], ({ a, d, arm }) => {
+    on({ arm });
+    a.host.dropItem = () => { d.inventory.items = [{ ...healing[1], slot:9, instance:"new" }]; };
+  }, 20);
+  assert.deepEqual(swap.calls, []);
+  assert.equal(swap.a.careSession.enabled.discard, false);
+});
+
+test("STW #131-meat by hand keeps every meat with a use, whatever 1065 says", t => {
+  const extra = [
+    { ...loose, id:1796, name:"毒蛇的肉", memo:"前后10回合中毒              含有剧毒的蛇肉", image:24042, flags:1 },
+    { ...loose, id:1816, name:"超级补的肉", memo:"我方全体体力回复", image:24042, flags:1 },
+    { ...loose, id:1234, name:"小块肉", memo:"耐久力20前后回复", image:24008, battleRecovery:"hp" },
+  ];
   // Invented: no such item exists today. A meat without any use would go.
-  d.inventory.items.push({ slot:14, pile:1, guard:"g", instance:"none", name:"无用途的肉", memo:"", image:24001, flags:257 });
-  page.get("131-manual").onclick();
-  for (let now = 3000; now < 6000; now += 500) stwCareTick(a, now);
-  assert.deepEqual([picked, calls], [[14], [14]]);
-  // A keyword the player typed still reaches the loyalty meat.
-  pickCells(page, "131-1368", [1]);
-  page.get("131-1368-words").value = "忠诚";
-  arm("131-1368");
-  arm("131-auto");
-  for (let now = 6000; now < 9000; now += 500) stwCareTick(a, now);
-  assert.deepEqual(calls, [14, 9]);
+  const useless = { ...loose, id:9, name:"无用途的肉", memo:"", image:24001, usable:false };
+  const bag = [...noHeal, ...healing, ...extra, useless];
+  const byHand = page => { page.get("131-meat").checked = true; page.get("131-manual").onclick(); };
+  for (const ticked of [false, true]) {
+    const { picked, calls } = meatRun(t, bag, ({ page, arm }) => { if (ticked) arm("131-1065"); byHand(page); });
+    assert.deepEqual([picked, calls], [[22], []]);
+  }
+  const auto = meatRun(t, bag, ({ arm }) => { arm("131-1065"); arm("131-auto"); }, 30);
+  assert.deepEqual([auto.picked, auto.calls], [[], [9, 10, 11, 12, 13, 14, 15, 22]]);
+});
+
+test("STW #131 keywords reach the loyalty meat without 1065, and only in the chosen cell", t => {
+  for (const [cells, want] of [[[1], [9]], [[2], []]]) {
+    const { calls } = meatRun(t, [noHeal[0], noHeal[1]], ({ page, arm }) => {
+      pickCells(page, "131-1368", cells);
+      page.get("131-1368-words").value = "忠诚";
+      arm("131-1368");
+      arm("131-auto");
+    }, 12);
+    assert.deepEqual(calls, want);
+  }
+});
+
+test("STW #131-1065 with the same meat chosen as a bottle: one request at a time, the drop comes first", t => {
+  // One meat leaves 44 cells free: below a floor of 45, exactly at a floor of 44.
+  const run = (floor, plain, early, receipt = true, ticks = 12) => {
+    const used = [], sent = [];
+    const r = meatRun(t, [noHeal[1]], ({ a, d, page, arm }) => {
+      a.policy.care.free = floor;
+      d.status.mp = 20;
+      d.inventory.items[0].target = 0;
+      renderStwCare(page, a);
+      arm("131-1532", "g");
+      a.host.itemUse = slot => {
+        used.push(slot);
+        if (!receipt) return;
+        d.inventory.items = d.inventory.items.filter(i => i.slot !== slot);
+        d.status.mp += 5;
+      };
+      if (!receipt) a.host.dropItem = slot => sent.push(slot);
+      if (early) stwCareTick(a, 0);
+      if (plain) { arm("131-1065"); arm("131-auto"); }
+    }, ticks);
+    const s = r.a.careSession;
+    return { sent:receipt ? r.calls : sent, used, done:s.history.map(h => h.split(" ")[2]), left:r.d.inventory.items.length,
+      mp:r.d.status.mp, pending:s.pending?.name ?? null, on:[s.enabled.discard, s.enabled.mp].map(Boolean) };
+  };
+  assert.deepEqual(run(45, false), { sent:[], used:[9], done:["使用"], left:0, mp:25, pending:null, on:[false, false] });
+  assert.deepEqual(run(44, false), { sent:[], used:[], done:[], left:1, mp:20, pending:null, on:[false, true] });
+  // Both on: the meat is dropped whether or not a bottle is due, and the bottle choice ends with it.
+  for (const floor of [45, 44])
+    assert.deepEqual(run(floor, true), { sent:[9], used:[], done:["丢弃"], left:0, mp:20, pending:null, on:[true, false] });
+  // A bottle already on its way is settled first, and the rule finds an empty cell.
+  assert.deepEqual(run(45, true, true), { sent:[], used:[9], done:["使用"], left:0, mp:25, pending:null, on:[true, false] });
+  // No receipt: nothing is confirmed or deducted, and the bottle waits for the drop to be given up.
+  assert.deepEqual(run(45, true, false, false), { sent:[9], used:[], done:[], left:1, mp:20, pending:"discard", on:[true, true] });
+  assert.deepEqual(run(45, true, false, false, 18), { sent:[9], used:[9], done:[], left:1, mp:20, pending:"mp", on:[false, false] });
+  assert.deepEqual(run(44, true, false, false, 18), { sent:[9], used:[], done:[], left:1, mp:20, pending:null, on:[false, true] });
 });
 
 test("STW #131-auto waits on full ground without sending or losing the setting", t => {
