@@ -70,6 +70,9 @@ type qaDiscardMeatWorld struct {
 	w  *World
 	id int
 	cl *fakeClient
+
+	theirs *entity      // another player's item of the same kind, put down by put
+	before map[int]bool // what already lay on the floor when the sample began
 }
 
 func newQADiscardWorld(t *testing.T) *qaDiscardMeatWorld {
@@ -88,29 +91,51 @@ func newQADiscardWorld(t *testing.T) *qaDiscardMeatWorld {
 		}
 	})
 	c, cl := petOwner(t, w, db, "qa-meat", 80, 60)
-	return &qaDiscardMeatWorld{w, int(c.ID), cl}
+	return &qaDiscardMeatWorld{w: w, id: int(c.ID), cl: cl}
 }
 
 // put hands over a fresh real item and returns the one frame this publish sent.
 func (q *qaDiscardMeatWorld) put(t *testing.T, slot int, m qaDiscardMeat, mark func(*Item)) (wire proto.InvItem, count int) {
 	t.Helper()
-	sent, room := 0, 0
+	sent, room, lost := 0, 0, false
 	q.w.Do(func() {
 		e := q.w.players[q.id]
+		def := q.w.game.Items[m.id]
+		free := func() (tiles [][2]int) {
+			for _, d := range MOVE {
+				if x, y := e.x+d[0], e.y+d[1]; !e.busy() && q.w.tileFree(e.floor, x, y, "item", "gold") {
+					tiles = append(tiles, [2]int{x, y})
+				}
+			}
+			return tiles
+		}
+		// Theirs is fresh for every sample, as the floor clears itself after 20
+		// seconds and loading the library takes time.
+		if o := q.theirs; o != nil && q.w.floors[e.floor][o.id] == o {
+			q.w.removeGround(o)
+		}
+		q.theirs = nil
+		if tiles := free(); len(tiles) != 0 {
+			one := q.w.newItem(def)
+			one.Pile = 1
+			q.theirs = q.w.putGround(e.floor, tiles[0][0], tiles[0][1], "item", def.Name, def.Image, &ground{item: one, owner: e.char.ID + 1})
+		}
 		// One tile holds one item and only eight are tried, so clear every item
 		// this player left, of any kind. Otherwise the ninth kind finds no tile
-		// and a full ground reads like a refusal.
+		// and a full ground reads like a refusal. Theirs must stay.
 		for _, o := range q.w.floors[e.floor] {
 			if o.ground != nil && o.ground.item != nil && o.ground.owner == e.char.ID {
 				q.w.removeGround(o)
 			}
 		}
-		for _, d := range MOVE {
-			if !e.busy() && q.w.tileFree(e.floor, e.x+d[0], e.y+d[1], "item", "gold") {
-				room++
+		lost = q.theirs == nil || q.w.floors[e.floor][q.theirs.id] != q.theirs
+		room = len(free())
+		q.before = map[int]bool{}
+		for id, o := range q.w.floors[e.floor] {
+			if o.ground != nil {
+				q.before[id] = true
 			}
 		}
-		def := q.w.game.Items[m.id]
 		it := q.w.newItem(def)
 		it.Pile = 1
 		if def.CanPile {
@@ -135,6 +160,9 @@ func (q *qaDiscardMeatWorld) put(t *testing.T, slot int, m qaDiscardMeat, mark f
 		}
 	})
 	t.Logf("QAROOM %d slot=%d free=%d", m.id, slot, room)
+	if lost {
+		t.Fatalf("%d slot %d: another player's item is not there, no verdict", m.id, slot)
+	}
 	if room == 0 {
 		t.Fatalf("%d slot %d: no free tile to start from, no verdict", m.id, slot)
 	}
@@ -144,10 +172,28 @@ func (q *qaDiscardMeatWorld) put(t *testing.T, slot int, m qaDiscardMeat, mark f
 	return wire, count
 }
 
+// landed counts what reached the floor since put: mine is this meat under this
+// player, other is anything else, or something gone that lay there before.
+func (q *qaDiscardMeatWorld) landed(m qaDiscardMeat) (mine, other int, last *entity) {
+	e, kept := q.w.players[q.id], 0
+	for id, o := range q.w.floors[e.floor] {
+		switch {
+		case o.ground == nil:
+		case q.before[id]:
+			kept++
+		case o.ground.item != nil && o.ground.item.ID == m.id && o.ground.owner == e.char.ID:
+			mine, last = mine+o.ground.item.count(), o
+		default:
+			other++
+		}
+	}
+	return mine, other + len(q.before) - kept, last
+}
+
 // expect checks bag, ground, server receipt and the receipt the client was sent.
 func (q *qaDiscardMeatWorld) expect(t *testing.T, label string, slot int, m qaDiscardMeat, left, dropped int) {
 	t.Helper()
-	pile, receipt, ground, other := 0, 0, 0, 0
+	pile, receipt, ground, other, blind := 0, 0, 0, 0, false
 	q.w.Do(func() {
 		e := q.w.players[q.id]
 		for i, it := range e.inv {
@@ -164,14 +210,21 @@ func (q *qaDiscardMeatWorld) expect(t *testing.T, label string, slot int, m qaDi
 				other += n
 			}
 		}
-		for _, o := range q.w.floors[e.floor] {
-			if o.ground != nil && o.ground.item != nil && o.ground.item.ID == m.id {
-				ground += o.ground.item.count()
-			} else if o.ground != nil && o.ground.item != nil && o.ground.owner == e.char.ID {
-				other++ // left over from another sample
-			}
+		n, strange, o := q.landed(m)
+		ground, other = n, other+strange
+		if o != nil { // control: the same item under another owner must not pass
+			o.ground.owner++
+			n, strange, _ = q.landed(m)
+			o.ground.owner--
+			blind = n != 0 || strange != 1
+		}
+		if v := q.theirs; v.ground.owner != e.char.ID+1 || v.ground.item.ID != m.id || v.ground.item.count() != 1 {
+			other++
 		}
 	})
+	if blind {
+		t.Errorf("%d slot %d %s: a wrong owner went unnoticed", m.id, slot, label)
+	}
 	told := -1
 	for _, msg := range q.cl.take() {
 		if v, ok := msg.(*proto.Inventory); ok && len(v.DropCounts) > slot {
