@@ -11,6 +11,14 @@ var fishingAreaFloors = []int{2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 20
 
 func IsFishingArea(floor int) bool { return slices.Contains(fishingAreaFloors, floor) }
 
+// Only the fishing-area overlay places this board under the item-shop roof (#2777).
+// Load keeps the base pack's normal board; board storage and other loaders are unchanged.
+func isMarinaShopRoofRumorBoard(n NPC) bool {
+	return n.Floor == 2000 && n.Source == "genout/2000npc_m.create" &&
+		n.X1 == 73 && n.Y1 == 69 && n.X2 == 73 && n.Y2 == 69 &&
+		n.Type == "npcgen_dengon" && n.Function == "Dengon" && n.Sprite == 10062 && n.Name == "玛丽娜丝的传言板"
+}
+
 type FishingMarket struct {
 	Prices   map[int]int // Pack item ID to base price.
 	Training *PetTraining
@@ -94,7 +102,7 @@ func (g *Game) ApplyFishingArea(dir string) error {
 	walling := make(map[int][]NPC)
 	var warnings []string
 	for _, n := range npcs {
-		if !IsFishingArea(n.Floor) || !showMapNPC(n) {
+		if !IsFishingArea(n.Floor) || !showMapNPC(n) || isMarinaShopRoofRumorBoard(n) {
 			continue
 		}
 		if !floors[n.Floor].In(n.X, n.Y) {
