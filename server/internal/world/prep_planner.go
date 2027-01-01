@@ -494,16 +494,22 @@ func (w *World) noteResidentEarnGoal(e *entity, purpose string, target, minutes 
 // residentEarnFactor is the decision layer's push toward earning while an
 // earn goal is open: sale, freight, foraging and battle gain weight.
 func (w *World) residentEarnFactor(e *entity, goal string) (residentScoreFactor, bool) {
+	return w.evaluateResidentEarnFactor(e, goal, true)
+}
+
+func (w *World) evaluateResidentEarnFactor(e *entity, goal string, observe bool) (residentScoreFactor, bool) {
 	r := e.aiActor.resident
 	g := r.earnGoal
 	if g == nil {
 		return residentScoreFactor{}, false
 	}
 	if e.char.Gold >= g.Target || !w.now().Before(g.Until) {
-		if e.char.Gold >= g.Target {
-			w.recordAIProfile(e.aiActor, "攒钱达成", fmt.Sprintf("%s · 已有 %d 石币", g.For, e.char.Gold))
+		if observe {
+			if e.char.Gold >= g.Target {
+				w.recordAIProfile(e.aiActor, "攒钱达成", fmt.Sprintf("%s · 已有 %d 石币", g.For, e.char.Gold))
+			}
+			r.earnGoal = nil
 		}
-		r.earnGoal = nil
 		return residentScoreFactor{}, false
 	}
 	switch goal {

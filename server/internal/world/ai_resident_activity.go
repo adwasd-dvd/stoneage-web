@@ -472,19 +472,25 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 // residentActivityRouteGap reports a ready native quest whose route ahead
 // has a gap nothing fills (#660): it is neither started nor walked.
 func (w *World) residentActivityRouteGap(e *entity, id string) bool {
+	purpose, blocked := w.residentActivityRouteBlock(e, id)
+	w.commitResidentGoldGap(e, purpose, blocked)
+	return blocked != nil
+}
+
+// Read-only counterpart for matching a wish to an existing native bid.
+func (w *World) residentActivityRouteBlock(e *entity, id string) (string, *scriptShortfall) {
 	for _, plan := range residentActivities {
 		if plan.ID != id {
 			continue
 		}
 		step, ok := w.residentActivityStep(e, plan)
 		if !ok || step.Blocked != "" {
-			return false
+			break
 		}
 		_, blocked := w.residentActivityStartCheck(e, plan, step)
-		w.commitResidentGoldGap(e, plan.Title, blocked)
-		return blocked != nil
+		return plan.Title, blocked
 	}
-	return false
+	return "", nil
 }
 
 func (w *World) resolveResidentActivityDeadline(e *entity, run *residentScriptRun) bool {

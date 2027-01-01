@@ -469,6 +469,11 @@ func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool 
 // Value is expected net points per minute. Setup costs (walking, supplies,
 // and the risk of having to retry) reduce the expected return.
 func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13]residentBid {
+	return w.evaluateResidentActions(e, state, true)
+}
+
+// A wish-plan preview ranks the same offers without recording a decision.
+func (w *World) evaluateResidentActions(e *entity, state residentDecisionState, observe bool) *[13]residentBid {
 	r, now := e.aiActor.resident, w.now()
 	options := w.residentOptions(e)
 	trainingRate, observedTraining := w.residentLocalTrainingEstimate(e)
@@ -933,7 +938,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if !readyToTrain && state.Spendable < state.Reserve && w.residentForageAvailable(e, state.HP) {
 		choices = append(choices, residentChoice{"forage", "用村口低风险的原生遇敌攒肉，留作口粮，多余的回村卖钱", 2.4})
 	}
-	program, value := w.residentScriptOffer(e, state)
+	program, value := w.evaluateResidentScriptOffer(e, state, observe)
 	transfer, rate := w.residentTransferOffer(e, state)
 	if transfer != nil && rate > value {
 		scriptID = transfer.last.ID
@@ -1248,7 +1253,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 			bid.Factors = append(bid.Factors, residentScoreFactor{label, delta})
 		}
-		if factor, ok := w.residentEarnFactor(e, choice.goal); ok {
+		if factor, ok := w.evaluateResidentEarnFactor(e, choice.goal, observe); ok {
 			bid.Factors = append(bid.Factors, factor)
 		} else if fare.Delta > 0 {
 			switch choice.goal {

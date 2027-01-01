@@ -275,6 +275,10 @@ func (w *World) residentScriptStartDistance(e *entity, at aiWaypoint) int {
 }
 
 func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*activities.Script, float64) {
+	return w.evaluateResidentScriptOffer(e, state, true)
+}
+
+func (w *World) evaluateResidentScriptOffer(e *entity, state residentDecisionState, observe bool) (*activities.Script, float64) {
 	var best *activities.Script
 	var score float64
 	var distances map[activities.Point]int
@@ -396,7 +400,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			best, score = p, value
 		}
 	}
-	if skipped != nil && (best == nil || skippedScore > score) {
+	if observe && skipped != nil && (best == nil || skippedScore > score) {
 		if optionalTrainingDeparture(e.aiActor.resident, skipped, skippedWhy) {
 			// No trip has been selected. Leave the diagnostic, but don't
 			// evict actual work or put a newly acquired ticket on cooldown.

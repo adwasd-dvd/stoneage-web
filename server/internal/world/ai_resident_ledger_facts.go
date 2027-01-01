@@ -399,7 +399,11 @@ func (w *World) residentLedgerForageAvailable(e *entity, state residentDecisionS
 }
 
 func (w *World) residentLedgerPlanRanking(e *entity, state residentDecisionState) *[13]residentBid {
-	ranking := w.rankResidentActions(e, state)
+	return w.evaluateResidentLedgerRanking(e, state, true)
+}
+
+func (w *World) evaluateResidentLedgerRanking(e *entity, state residentDecisionState, observe bool) *[13]residentBid {
+	ranking := w.evaluateResidentActions(e, state, observe)
 	// The ordinary scorer offers emergency foraging only below its own
 	// reserve threshold. A recorded script gold requirement can be higher.
 	if w.residentLedgerActiveBlock(e, residentBlockGold) && w.residentLedgerForageAvailable(e, state) &&

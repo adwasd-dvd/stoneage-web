@@ -193,16 +193,37 @@ type residentWorkLifeEnd struct {
 	Gaps     map[string]string  `json:"gaps,omitempty"`
 }
 
+// A deferred wish is not a retry ticket. Keep only the unmet conditions,
+// not a work entry, script cursor, or payment permission.
+type residentWishDeferral struct {
+	Progress   float64           `json:"progress"`
+	Gaps       []residentWishGap `json:"gaps,omitempty"`
+	QuestCycle int               `json:"questCycle,omitempty"` // Trans + 1; zero is unstamped (legacy)
+}
+
+type residentWishGap struct {
+	Reason string                  `json:"reason"`
+	Gold   int                     `json:"gold,omitempty"`
+	Item   activities.ContractItem `json:"item,omitzero"`
+	Count  int                     `json:"count,omitempty"`
+	Trans  int                     `json:"trans,omitempty"`
+	Level  int                     `json:"level,omitempty"`
+}
+
 type residentWorkLedger struct {
-	Wishes      []residentWish      `json:"wishes"`
-	WishChanged time.Time           `json:"wishChanged,omitzero"`
-	Reviewed    time.Time           `json:"reviewed,omitzero"`
-	Tidied      time.Time           `json:"tidied,omitzero"`
-	Trans       int                 `json:"trans"`
-	Lesson      string              `json:"lesson,omitempty"`
-	Entries     []residentWorkEntry `json:"entries,omitempty"`
-	Stack       []residentWorkFrame `json:"stack,omitempty"`
-	Resume      *residentWorkResume `json:"resume,omitempty"`
+	Wishes []residentWish `json:"wishes"`
+	// Optional and bounded by the fixed template list. Archived closed plan
+	// rows are evidence only; they never participate in dispatch or parenting.
+	WishDeferred map[string]residentWishDeferral `json:"wishDeferred,omitempty"`
+	WishHistory  []residentWorkEntry             `json:"wishHistory,omitempty"`
+	WishChanged  time.Time                       `json:"wishChanged,omitzero"`
+	Reviewed     time.Time                       `json:"reviewed,omitzero"`
+	Tidied       time.Time                       `json:"tidied,omitzero"`
+	Trans        int                             `json:"trans"`
+	Lesson       string                          `json:"lesson,omitempty"`
+	Entries      []residentWorkEntry             `json:"entries,omitempty"`
+	Stack        []residentWorkFrame             `json:"stack,omitempty"`
+	Resume       *residentWorkResume             `json:"resume,omitempty"`
 	// ResumeNext holds goals whose gap closed while another resume was
 	// pending (phase 2); they are picked up one at a time, in order.
 	ResumeNext  []residentWorkResume `json:"resumeNext,omitempty"`
@@ -234,6 +255,15 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 	c := *l
 	c.questProof = residentResumeProof{}
 	c.Wishes = slices.Clone(l.Wishes)
+	c.WishDeferred = maps.Clone(l.WishDeferred)
+	for id, d := range c.WishDeferred {
+		d.Gaps = slices.Clone(d.Gaps)
+		c.WishDeferred[id] = d
+	}
+	c.WishHistory = slices.Clone(l.WishHistory)
+	for i := range c.WishHistory {
+		c.WishHistory[i].Wishes = slices.Clone(c.WishHistory[i].Wishes)
+	}
 	c.Entries = slices.Clone(l.Entries)
 	for i := range c.Entries {
 		c.Entries[i].Wishes = slices.Clone(c.Entries[i].Wishes)
@@ -471,6 +501,7 @@ var residentWishTemplates = []residentWishTemplate{
 			return float64(done) / float64(len(residentLedgerQuestEvents)), fmt.Sprintf("主线 %d/%d", done, len(residentLedgerQuestEvents))
 		},
 		next: func(_ *World, e *entity) string {
+			// Without a legal bid this is still a progress reminder, not an offer.
 			for _, q := range residentLedgerQuestEvents {
 				if !e.eventDone(q.event) {
 					return "完成" + q.title
@@ -950,6 +981,15 @@ func (l *residentWorkLedger) makeRoom(tier string, room int, stats *ResidentWork
 		if !residentWorkClosed(l.Entries[victim].Status) && stats != nil {
 			stats.Dropped++
 		}
+		x := l.Entries[victim]
+		if residentWorkClosed(x.Status) && (strings.HasPrefix(x.Key, "wish:") || strings.HasPrefix(x.Key, "step:")) {
+			// Keep the latest retired plan rows without consuming an active slot.
+			if len(l.WishHistory) >= 2*len(residentWishTemplates) {
+				l.WishHistory = slices.Delete(l.WishHistory, 0, 1)
+			}
+			x.Bid = nil
+			l.WishHistory = append(l.WishHistory, x)
+		}
 		l.Entries = slices.Delete(l.Entries, victim, victim+1)
 	}
 }
@@ -983,76 +1023,146 @@ func (l *residentWorkLedger) parentFor(wishes []string) int {
 	return best
 }
 
-// rebuildResidentWorkPlan refreshes the long and mid lines from the wishes
-// and the career stage. Downward influence: the mid pool is filled in wish
-// weight order, so a light wish's step is the first to wait for a slot.
+// currentPlanLine deliberately ignores closed rows even with an identical
+// key: a prior choice may have been superseded rather than fulfilled.
+func (l *residentWorkLedger) currentPlanLine(tier, key string) *residentWorkEntry {
+	for i := range l.Entries {
+		x := &l.Entries[i]
+		if x.Tier == tier && x.Key == key && !residentWorkClosed(x.Status) {
+			return x
+		}
+	}
+	return nil
+}
+
+func (l *residentWorkLedger) completedWish(key string) bool {
+	for _, rows := range [][]residentWorkEntry{l.Entries, l.WishHistory} {
+		for _, x := range rows {
+			if x.Key == key && x.Tier == residentTierLong && x.Status == residentWorkDone {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rebuildResidentWorkPlan refreshes only live lines, ordered by wish weight.
 func (w *World) rebuildResidentWorkPlan(e *entity, l *residentWorkLedger, now time.Time) {
 	stats := &w.aiActors.workLedgerStats
 	wishes := slices.Clone(l.Wishes)
 	slices.SortStableFunc(wishes, func(a, b residentWish) int { return cmp.Compare(b.Weight, a.Weight) })
-	keep := map[int]bool{}
+	type wishPlan struct {
+		v         float64
+		gap, step string
+	}
+	plans := make(map[string]wishPlan, len(wishes))
+	career := w.residentCareer(e)
+	careerKey := "career:" + career.Name
 	for _, wish := range wishes {
-		t := residentWishTemplateByID(wish.ID)
-		if t == nil {
+		if t := residentWishTemplateByID(wish.ID); t != nil {
+			v, gap := t.progress(w, e)
+			var step string
+			// Quote legal offers at runtime, without booking a script gap
+			// or settling another goal while rebuilding the wish rows.
+			if wish.ID == "quests" && w.residentLedgerPlannerEnabled() && residentLedgerQuestsDone(e) < len(residentLedgerQuestEvents) {
+				state := w.residentDecisionState(e)
+				_, step = w.residentLedgerMainQuestBid(e, w.evaluateResidentLedgerRanking(e, state, false), state)
+			}
+			if step == "" {
+				step = t.next(w, e)
+			}
+			plans[wish.ID] = wishPlan{v, gap, step}
+		}
+	}
+	// Retire before allocating so an obsolete active row cannot take a
+	// slot or be selected as parent of a fresh step.
+	for i := range l.Entries {
+		x := &l.Entries[i]
+		if residentWorkClosed(x.Status) {
 			continue
 		}
-		v, gap := t.progress(w, e)
+		switch {
+		case x.Tier == residentTierLong && strings.HasPrefix(x.Key, "wish:"):
+			if _, held := plans[strings.TrimPrefix(x.Key, "wish:")]; !held {
+				x.Status, x.Drop, x.Touched = residentWorkDropped, "愿望已更换", now
+			}
+		case x.Tier == residentTierMid && strings.HasPrefix(x.Key, "step:"):
+			id, _, _ := strings.Cut(strings.TrimPrefix(x.Key, "step:"), ":")
+			plan, held := plans[id]
+			if held && plan.v < 1 && x.Key == "step:"+id+":"+plan.step {
+				continue
+			}
+			if held && (plan.v >= 1 || plan.v > x.Progress) {
+				x.Status = residentWorkDone
+			} else {
+				x.Status, x.Drop = residentWorkDropped, "步骤已替换，未达成"
+			}
+			x.Touched = now
+		case x.Tier == residentTierMid && strings.HasPrefix(x.Key, "career:") && x.Key != careerKey:
+			x.Status, x.Touched = residentWorkDone, now
+		}
+	}
+	parents := make(map[string]int, len(wishes))
+	for _, wish := range wishes {
+		plan, ok := plans[wish.ID]
+		if !ok {
+			continue
+		}
 		key := "wish:" + wish.ID
-		x := l.find(residentTierLong, key)
+		x := l.currentPlanLine(residentTierLong, key)
+		achieved := l.completedWish(key)
 		if x == nil {
+			if achieved && plan.v >= 1 {
+				continue
+			}
 			x = l.add(residentWorkEntry{Tier: residentTierLong, Key: key, Wishes: []string{wish.ID}, Status: residentWorkActive,
 				Created: now, Touched: now}, stats)
 		}
-		x.Title = t.Title + "（" + gap + "）"
-		if v > x.Progress {
+		x.Title = residentWishTitle(wish.ID) + "（" + plan.gap + "）"
+		if plan.v > x.Progress {
 			x.Touched = now
 		}
-		x.Progress = v
-		if v >= 1 && x.Status != residentWorkDone {
+		x.Progress = plan.v
+		if plan.v >= 1 {
 			x.Status = residentWorkDone
-			if w.residentLedgerPlannerEnabled() {
-				l.planner.queue(ledgerPlanCompleted, now)
+			if !achieved {
+				if w.residentLedgerPlannerEnabled() {
+					l.planner.queue(ledgerPlanCompleted, now)
+				}
+				l.adjustWish(wish.ID, 5)
 			}
-			l.adjustWish(wish.ID, 5)
+		} else {
+			parents[wish.ID] = x.ID
 		}
-		keep[x.ID] = true
 	}
-	career := w.residentCareer(e)
-	mids := []residentWorkEntry{{Tier: residentTierMid, Key: "career:" + career.Name, Title: career.Name + "：" + career.Next,
-		Wishes: []string{"rebirth", "quests"}}}
+	if l.currentPlanLine(residentTierMid, careerKey) == nil {
+		parent := cmp.Or(parents["rebirth"], parents["quests"])
+		l.add(residentWorkEntry{Tier: residentTierMid, Key: careerKey, Title: career.Name + "：" + career.Next,
+			Wishes: []string{"rebirth", "quests"}, Status: residentWorkActive, Parent: parent, Created: now, Touched: now}, stats)
+	}
+	used := 1
 	for _, wish := range wishes {
-		if t := residentWishTemplateByID(wish.ID); t != nil {
-			mids = append(mids, residentWorkEntry{Tier: residentTierMid, Key: "step:" + wish.ID + ":" + t.next(w, e),
-				Title: t.next(w, e), Wishes: []string{wish.ID}})
+		plan, ok := plans[wish.ID]
+		if !ok || plan.v >= 1 {
+			continue
 		}
-	}
-	for i, m := range mids {
-		x := l.find(residentTierMid, m.Key)
-		if i >= residentLedgerSlots[residentTierMid] {
-			if x != nil && !residentWorkClosed(x.Status) {
+		key := "step:" + wish.ID + ":" + plan.step
+		x := l.currentPlanLine(residentTierMid, key)
+		if used >= residentLedgerSlots[residentTierMid] {
+			if x != nil {
 				x.Status, x.Pause = residentWorkPaused, "愿望比重低，先让出坑位"
 			}
 			continue
 		}
+		used++
 		if x == nil {
-			m.Status, m.Created, m.Touched = residentWorkActive, now, now
-			m.Parent = l.parentFor(m.Wishes)
-			x = l.add(m, stats)
+			x = l.add(residentWorkEntry{Tier: residentTierMid, Key: key, Title: plan.step, Wishes: []string{wish.ID},
+				Status: residentWorkActive, Created: now, Touched: now}, stats)
 		} else if x.Status == residentWorkPaused && x.Pause == "愿望比重低，先让出坑位" {
 			x.Status, x.Pause = residentWorkActive, ""
 		}
-		keep[x.ID] = true
-	}
-	// A step whose key changed was reached or replaced.
-	for i := range l.Entries {
-		x := &l.Entries[i]
-		if (x.Tier == residentTierLong || x.Tier == residentTierMid) && !keep[x.ID] && !residentWorkClosed(x.Status) {
-			if x.Tier == residentTierMid && strings.HasPrefix(x.Key, "step:") || strings.HasPrefix(x.Key, "career:") {
-				x.Status, x.Touched = residentWorkDone, now
-			} else {
-				x.Status, x.Drop = residentWorkDropped, "愿望已更换"
-			}
-		}
+		x.Parent = parents[wish.ID]
+		x.Progress = max(x.Progress, plan.v)
 	}
 	for _, tier := range []string{residentTierLong, residentTierMid} {
 		l.makeRoom(tier, 0, nil)
@@ -1679,11 +1789,23 @@ func (w *World) reviewResidentWorkLedger(e *entity, l *residentWorkLedger, now t
 			for j := range l.Wishes {
 				held[j] = l.Wishes[j].ID
 			}
+			for _, t := range residentWishTemplates {
+				if !w.residentWishReeligible(e, l, t) {
+					held = append(held, t.ID)
+				}
+			}
 			next := chooseResidentWishes(e.aiActor.resident.disposition, e.aiActor.key, held, 1)
 			if len(next) == 0 {
 				break
 			}
 			old := l.Wishes[i]
+			if t := residentWishTemplateByID(old.ID); t != nil {
+				if l.WishDeferred == nil {
+					l.WishDeferred = make(map[string]residentWishDeferral)
+				}
+				l.WishDeferred[old.ID] = w.residentWishDeferral(e, l, *t)
+			}
+			delete(l.WishDeferred, next[0].ID)
 			cause := "比重连续两次复盘低于 15%"
 			if stuck {
 				cause = "下面的条目全部卡住"
@@ -1708,6 +1830,70 @@ func (w *World) reviewResidentWorkLedger(e *entity, l *residentWorkLedger, now t
 		w.recordAIProfile(e.aiActor, "台账", text)
 		l.RecordedMix = mix
 	}
+}
+
+func (w *World) residentWishDeferral(e *entity, l *residentWorkLedger, t residentWishTemplate) residentWishDeferral {
+	v, _ := t.progress(w, e)
+	d := residentWishDeferral{Progress: v}
+	if t.ID == "quests" {
+		d.QuestCycle = e.char.Trans + 1
+	}
+	for _, b := range l.Blocked {
+		line := l.find(residentTierShort, b.Key)
+		if line == nil || !slices.Contains(line.Wishes, t.ID) {
+			continue
+		}
+		g := residentWishGap{Reason: b.Reason}
+		switch b.Reason {
+		case residentBlockGold:
+			if b.NeedGold <= 0 {
+				continue
+			}
+			g.Gold = b.NeedGold
+		case residentBlockItem:
+			if b.NeedCount <= 0 {
+				continue
+			}
+			g.Item, g.Count = b.NeedItem, b.NeedCount
+		case residentBlockQuestLocation:
+			g.Trans, g.Level = b.Trans, b.Level
+		default:
+			continue // no proven positive clearance condition here
+		}
+		if !w.residentWishGapCleared(e, g) {
+			d.Gaps = append(d.Gaps, g)
+		}
+	}
+	return d
+}
+
+func (w *World) residentWishGapCleared(e *entity, g residentWishGap) bool {
+	return w.residentWorkGapClosed(e, &residentWorkBlock{Reason: g.Reason,
+		NeedGold: g.Gold, NeedItem: g.Item, NeedCount: g.Count, Trans: g.Trans, Level: g.Level})
+}
+
+func (w *World) residentWishReeligible(e *entity, l *residentWorkLedger, t residentWishTemplate) bool {
+	v, _ := t.progress(w, e)
+	if v >= 1 {
+		return false
+	}
+	d, deferred := l.WishDeferred[t.ID]
+	if !deferred {
+		return true
+	}
+	for _, g := range d.Gaps {
+		if !w.residentWishGapCleared(e, g) {
+			return false
+		}
+	}
+	// Transmigration clears the main quest flags. Progress from a prior
+	// cycle is no floor for the new one; actual gaps still gate it above.
+	if t.ID == "quests" && d.QuestCycle > 0 && e.char.Trans+1 > d.QuestCycle {
+		return true
+	}
+	// Time, review count, and a falling resource do not clear a deferral.
+	// A formerly fulfilled wish can legitimately need work after a loss.
+	return len(d.Gaps) > 0 || v > d.Progress || d.Progress >= 1
 }
 
 func residentWishTitle(id string) string {
