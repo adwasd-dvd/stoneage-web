@@ -116,9 +116,6 @@ func (w *World) dropLivelihoodDepartmentJunk(e *entity, keep []activities.Contra
 		// Protect potential department cash-out even with no live counter,
 		// and explicit original quotes even when a counter is hidden. Do not
 		// use a wallet-dependent offer as evidence of zero value.
-		if w.usedAllowed(e, it) && usedBase(d, it) >= 20 {
-			continue
-		}
 		payable := false
 		for _, n := range w.floors[e.floor] {
 			if n.npc != nil && n.npc.Function == "ItemShop" {
