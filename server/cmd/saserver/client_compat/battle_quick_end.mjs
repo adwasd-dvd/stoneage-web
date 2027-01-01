@@ -234,7 +234,8 @@ for (const quick of [true, false]) {
     const healing = scenario === "medicine" || scenario === "spirit";
     const items = [{slot:0,magic:"岩石撞击",magicField:1,magicTarget:1,magicFunc:"MAGIC_AttMagic",magicMp:10},
       {slot:3,magic:"滋润",magicField:1,magicTarget:1,magicFunc:"MAGIC_OtherRecovery",magicMp:10}];
-    if (scenario === "medicine") items.push({slot:14,name:"肉",field:1,target:1,memo:"耐久力20前后回复",battleRecovery:"hp"});
+    if (scenario === "medicine") items.push({slot:14,name:"肉",field:1,target:1,memo:"耐久力20前后回复",battleRecovery:"hp",
+      battleRecoveryAmount:20,guard:"g",instance:"i",pile:1,flags:512});
     assist.key="甲";
     assist.policy.stw={...stwDefaults(),spirit:"滋润"};
     assist.stwHunt={names:["f10"],level:1,player:scenario==="attack"?"attack":"spirit",
@@ -248,6 +249,7 @@ for (const quick of [true, false]) {
     Object.assign(screen.host, {
       assistReady:(s,now)=>assist.quickReady(s,now,start), assistOptions:()=>assist.battleOptions(start),place:()=>[1000,1,2], inventory:()=>({items}),
       send:(...args)=>sent.push(args),stwCatch:()=>false,
+      doseItem:(item,target)=>sent.push(["item",target,item]),
     });
     if (quick) {
       screen.quickFrame(1000);
@@ -426,8 +428,8 @@ for (const quick of [true, false]) {
   // The two openers must not hit the selected prey. MP takes the human
   // action first. The pet can independently choose to rescue the owner.
   const hunt = { names: ["f10"], level: 1, player: "direct", pet: "guard", hp: 45 };
-  const mp = { slot: 10, id: 31, guard:"mp", instance:"a", battleRecoveryAmount:20, pile: 1, name: "气力回复药", target: 1, memo: "气力回复", battleRecovery: "mp" };
-  const hp = { slot: 13, id: 32, guard:"hp", instance:"b", battleRecoveryAmount:40, pile: 2, name: "肉", target: 1, memo: "耐久力回复", battleRecovery: "hp" };
+  const mp = { slot: 10, id: 31, flags:512, guard:"mp", instance:"a", battleRecoveryAmount:20, pile: 1, name: "气力回复药", target: 1, memo: "气力回复", battleRecovery: "mp" };
+  const hp = { slot: 13, id: 32, flags:512, guard:"hp", instance:"b", battleRecoveryAmount:40, pile: 2, name: "肉", target: 1, memo: "耐久力回复", battleRecovery: "hp" };
   const { battle, assist, commands, receive, frame, app, c, me } =
     pairedBattle(quick, { petHeal: 573 }, hunt, [{ ...hp, slot: 23, id: 33 }, hp, mp]);
   me.hp = 40;

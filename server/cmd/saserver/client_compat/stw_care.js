@@ -156,17 +156,21 @@ function stwCareUsable(i, status) {
   // The wire may omit target zero (self).
   return i.guard && i.instance && itemActionKind(i.target === undefined ? {...i, target:0} : i, status).startsWith("use");
 }
+// #131-1532. fieldMPKey only says that the item restores MP. For a row whose
+// battle effect is not HP the server derives 512 from the same live-instance
+// check as its mp: guard. With an HP effect 512 answers another question.
 function stwCareBottle(i, status) {
-  return i.fieldMPKey && i.pile === 1 && (i.name === "气力回复药" || i.name === "阿布的水" ||
+  return !!(i.flags & 512) && i.battleRecovery !== "hp" && i.fieldMPKey && i.pile === 1 && (i.name === "气力回复药" || i.name === "阿布的水" ||
     i.name?.includes("气力肉")) && stwCareUsable(i, status);
 }
 function stwBottlePick(d, guard) {
   return stwCareBag(d.inventory?.items ?? []).find(i => i.guard === guard && stwCareBottle(i, d.status));
 }
+// #131-1375. 1024 is the server's mark for meat this player may name to heal.
+// Neither 256 (automatic disposal) nor 512 (automatic recovery) stands in for
+// it, and no name, picture or memo does. A mixed dish carries 1024 alone.
 function stwCareMeat(i, status) {
-  return (i.flags & 256) && i.fieldHPKey && i.pile > 0 &&
-    i.image >= 24000 && i.image <= 24044 && i.name?.includes("肉") &&
-    i.memo?.includes("耐久力") && stwCareUsable(i, status);
+  return !!(i.flags & 1024) && !!i.fieldHPKey && i.pile > 0 && !!stwCareUsable(i, status);
 }
 function stwSameMeat(i, pick, status) {
   return !!i && i.instance === pick.instance && i.guard === pick.guard &&

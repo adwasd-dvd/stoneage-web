@@ -17,6 +17,7 @@ test("default STW recovery matches resident training item and recipient", () => 
     const inv = ["耐久力100", "耐久力200", "气力60"].map((text, i) => ({
       slot: c.first + i, target: 1, field: 0, name: i === 2 ? "气力回复药" : "耐久力回复药",
       memo: text + "前后回复", battleRecovery: i === 2 ? "mp" : "hp",
+      guard: "g" + i, instance: "i" + i, pile: 1, flags: 512, battleRecoveryAmount: [100, 200, 60][i],
     }));
     const cmd = smartChoose({}, { stw: stwDefaults(), me: 0, first: true, fighters, inv });
     assert.deepEqual(cmd.kind === "item" ? [cmd.item, cmd.target] : [-1, -1], [c.slot, c.target], c.name);

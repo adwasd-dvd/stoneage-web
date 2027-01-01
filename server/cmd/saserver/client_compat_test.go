@@ -610,6 +610,15 @@ useFieldItem(53,0);answer(true);assert.equal(sent.pop().guard,"new:j:1:self");
 let asked=false;
 globalThis.window={confirm:()=>{asked=true;return false}};
 useFieldItem(53,3,"new",true);assert(asked);assert.equal(sent.length,0);
+useFieldItem(53,3,"new:meat:j:1",true);assert.equal(sent.length,0);
+delete item.necklace;
+for(const guard of ["new:meat:j:1","new:mp:3:j","new:egg:1:2:p","new"]){
+  useFieldItem(53,0,guard,true);
+  assert.deepEqual(sent.splice(0),[{t:"ItemUse",slot:53,target:0,guard}]);
+}
+for(const guard of ["old:meat:j:1","ne:meat:j:1","newer","meat:new"]) useFieldItem(53,0,guard,true);
+useFieldItem(52,0,"new:meat:j:1",true);
+assert.deepEqual(sent,[]);
 `)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)

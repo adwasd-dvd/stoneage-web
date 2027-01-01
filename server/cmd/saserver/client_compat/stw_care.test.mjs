@@ -27,7 +27,7 @@ function fixture(t) {
       { slot: 0, guard: "armor", damage: "9%", name: "铠甲" },
       ...[9, 10].map(slot => ({ id: 1, slot, guard: "same", name: "肉", flags: 64, pile: 1 })),
       ...["feed", "medicine"].map((guard,i) => ({ id: 2+i, slot: 11+i, guard, instance: "stack"+i, name: i ? "气力回复药" : guard,
-        pile: 1, flags: i ? 0 : 128, fieldMPKey: i ? "mp" : "", target: 1, equip: -1, usable: true })),
+        pile: 1, flags: i ? 512 : 128, fieldMPKey: i ? "mp" : "", target: 1, equip: -1, usable: true })),
     ] } };
   const a = { settings: { open: true }, policy: { care: { free: 45 } }, key: "owner", savePolicy: () => {},
     host: { details: () => d, state: () => ({ field: { self: {} } }),
@@ -142,11 +142,45 @@ test("STW #131-1532 checks bottle names, available space, MP and the earliest ma
   stwCareTick(a, 1000);
   assert.deepEqual(calls, [["use", 12, 0, "medicine:mp:37:stack1"]]);
 });
+test("STW #131-1532 offers and spends only a bottle the server marks for automatic use", t => {
+  const bottle = { name: "气力回复药", memo: "气力60前后回复", guard: "mp", instance: "good", pile: 1, flags: 512, field: 0,
+    target: 1, equip: -1, usable: true, fieldMPKey: "mp", battleRecovery: "mp", battleRecoveryAmount: 60 };
+  const open = (...items) => {
+    const it = fixture(t);
+    it.d.inventory.items = items;
+    Object.assign(it.d.status, { hp: 50, maxHp: 50, mp: 1, maxMp: 100 });
+    renderStwCare(it.page, it.a);
+    it.offered = it.page.get("131-1532-list").children.map(el => el.value).slice(1);
+    return it;
+  };
+  // Same kind, same guard. The first cell is a task reward and the last is not.
+  const bad = { ...bottle, slot: 9, instance: "bad" }, good = { ...bottle, slot: 53 };
+  for (const change of [{ flags: 0 }, { flags: undefined }, { flags: 1280 }, { instance: "" }, { battleRecovery: "hp" }, { fieldMPKey: "" }]) {
+    assert.deepEqual(open({ ...bad, ...change }).offered, []);
+    const { a, calls, arm, offered } = open({ ...bad, ...change }, good);
+    assert.deepEqual(offered, ["mp"]);
+    arm("131-1532", "mp");
+    stwCareTick(a, 0);
+    stwCareTick(a, 9000);
+    assert.deepEqual(calls, [["use", 53, 0, "mp:mp:45:good"]]);
+  }
+  // A bottle for the field only carries no battle effect and still qualifies.
+  assert.deepEqual(open({ ...good, field: 2, battleRecovery: undefined, battleRecoveryAmount: undefined }).offered, ["mp"]);
+  // Losing the mark after the choice revokes it. Nothing is sent.
+  const { a, d, calls, arm, page } = open(good);
+  arm("131-1532", "mp");
+  d.inventory.items = [{ ...good, flags: 0 }];
+  stwCareTick(a, 0);
+  d.inventory.items = [good];
+  stwCareTick(a, 9000);
+  assert.deepEqual(calls, []);
+  assert.equal(page.get("131-1532").checked, false);
+});
 test("STW #131-1375 uses a selected recovery meat once, never grants discard or retries", t => {
   const { a, d, page, calls, arm } = fixture(t);
   const meat = { slot: 13, name: "补血肉", memo: "回复耐久力", guard: "food", instance: "one",
-    fieldHPKey: "hp", target: 1, equip: -1, usable: true, image: 24001, flags: 256, pile: 2 };
-  d.inventory.items.push(meat, { ...meat, slot: 14, memo: "无", guard: "plain" },
+    fieldHPKey: "hp", target: 1, equip: -1, usable: true, image: 24001, flags: 1024 | 512 | 256, pile: 2 };
+  d.inventory.items.push(meat, { ...meat, slot: 14, memo: "无", guard: "plain", flags: 512 | 256 },
     { ...meat, slot: 15, flags: 0, guard: "protected" }, { ...meat, slot: 16, fieldHPKey: "", guard: "fake" });
   d.status.maxHp = d.status.hp;
   renderStwCare(page, a);
@@ -173,6 +207,116 @@ test("STW #131-1375 uses a selected recovery meat once, never grants discard or 
   stwCareTick(a, 2500);
   assert.equal(second.checked, false);
   assert.deepEqual(calls, [["use", 13, 0, "food:meat:one:2"]]);
+});
+// #2540. Rows as the 1.2.5 item table prints them, with the marks agreed for
+// the owner's bag: 256 may be dropped, 512 ordinary recovery, 1024 named meat.
+const recoveryRow = (id, name, memo, image, flags, more) => ({ id, name, memo, image, flags, type: 20, level: 1, field: 0,
+  target: 1, equip: -1, usable: true, pile: 2, guard: "g" + id, instance: "i" + id, fieldHPKey: "hp" + id, battleRecovery: "hp",
+  battleRecoveryAmount: 100, ...more });
+const mixedMeat = [[12531, "大块肉煮", "耐390回复(1体)", 24514], [12532, "肉片煮", "耐250回复(1体)", 24513],
+  [12533, "小块肉煮", "耐150回复(1体)", 24511], [12575, "坚硬的保存肉", "耐300回复(1体)", 24452],
+  [12741, "保存用晒干肉", "耐100回复(1体)", 24496]].map(row => recoveryRow(...row, 1024, { merged: true }));
+const cookedMeat = [[12888, "小点心肉", "耐20回复(1体)", 24005], [12889, "一口肉", "耐久力35回复(1人)", 24008],
+  [12891, "丸丸肉", "耐久力80回复(1人)", 24490], [12896, "非常好吃的肉", "耐330回复(1体)", 24044],
+  [12897, "超级好吃的肉", "耐400回复(1体)", 24042]].map(row => recoveryRow(...row, 1536, { merged: true }));
+const plainMeat = recoveryRow(1234, "小块肉", "耐久力20前后回复", 24008, 1792);
+const listed = page => page.get("131-1375-list").children.map(el => el.value).slice(1);
+
+test("STW #131-1375 lists meat by the server's own mark, whatever its words, picture or cell", t => {
+  const { a, d, page } = fixture(t);
+  d.status.maxHp = 100;
+  for (const row of [...mixedMeat, ...cookedMeat, plainMeat]) for (const slot of [9, 24, 53]) {
+    d.inventory.items = [{ ...row, slot }];
+    renderStwCare(page, a);
+    assert.deepEqual(listed(page), [row.instance], row.name + slot);
+  }
+  // Each mark answers one question. None stands in for another.
+  const meat = mixedMeat[3];
+  for (const [why, change] of Object.entries({ none: { flags: 0 }, absent: { flags: undefined }, disposal: { flags: 256 },
+    ordinary: { flags: 512 }, both: { flags: 768 }, effect: { fieldHPKey: "" }, instance: { instance: "" }, guard: { guard: "" },
+    spent: { pile: 0 }, unusable: { usable: false }, battle: { field: 1 }, level: { level: 21 }, party: { target: 2 }, worn: { slot: 3 } })) {
+    d.inventory.items = [{ ...meat, slot: 24, ...change }];
+    renderStwCare(page, a);
+    assert.deepEqual(listed(page), [], why);
+  }
+  d.inventory.items = [recoveryRow(1234, "小块肉", "耐久力20前后回复", 24008, 768, { slot: 9 }),
+    recoveryRow(1501, "耐久力回复药", "耐久力200前后回复", 23014, 512, { slot: 10 }),
+    recoveryRow(1245, "最棒的气力肉", "气力65前后回复", 24037, 768, { slot: 11, fieldHPKey: undefined, fieldMPKey: "mp", battleRecovery: "mp" })];
+  renderStwCare(page, a);
+  assert.deepEqual(listed(page), []);
+});
+test("STW #131-1375 eats the named mixed meat twice on two full receipts, then stops", t => {
+  for (const row of mixedMeat) {
+    const { a, d, page, calls, arm } = fixture(t);
+    const meat = { ...row, slot: 53, pile: 3 }, twin = { ...row, slot: 9, instance: "twin" };
+    d.inventory.items = [meat, twin];
+    Object.assign(d.status, { hp: 50, maxHp: 1000 });
+    renderStwCare(page, a);
+    page.get("131-1375-limit").value = "2";
+    const eat = arm("131-1375", row.instance);
+    assert.equal(eat.checked, true);
+    stwCareTick(a, 0);
+    const first = ["use", 53, 0, row.guard + ":meat:" + row.instance + ":3"];
+    assert.deepEqual(calls, [first]);
+    d.status.hp += 100; // health alone, the stack has not moved
+    stwCareTick(a, 500);
+    assert.deepEqual(calls, [first]);
+    meat.pile--;
+    stwCareTick(a, 1000);
+    assert.deepEqual(calls, [first, ["use", 53, 0, row.guard + ":meat:" + row.instance + ":2"]]);
+    meat.pile--;
+    d.status.hp += 100;
+    stwCareTick(a, 1500);
+    stwCareTick(a, 2000);
+    assert.equal(calls.length, 2);
+    assert.equal(eat.checked, false);
+    assert.ok(!a.careSession.enabled.discard);
+  }
+});
+test("STW #131-1375 a changed cell, item, mark or player sends nothing", t => {
+  const row = mixedMeat[3];
+  const cases = {
+    moved: d => { d.inventory.items[0].slot = 25; },
+    replaced: d => { d.inventory.items[0].instance = "other"; },
+    guarded: d => { d.inventory.items[0].guard = "other"; },
+    stacked: d => { d.inventory.items[0].pile++; },
+    unmarked: d => { d.inventory.items[0].flags = 768; },
+    healed: d => { d.status.hp = d.status.maxHp; },
+    relogin: (d, a) => { stwCareReset(a); },
+  };
+  for (const [why, change] of Object.entries(cases)) {
+    const { a, d, page, calls, arm } = fixture(t);
+    d.inventory.items = [{ ...row, slot: 24 }];
+    Object.assign(d.status, { hp: 50, maxHp: 1000 });
+    renderStwCare(page, a);
+    arm("131-1375", row.instance);
+    change(d, a);
+    stwCareTick(a, 0);
+    stwCareTick(a, 9000);
+    assert.deepEqual(calls, [], why);
+  }
+});
+test("STW #131-1375 an older saved plan never arms it, and 1024 never allows a drop", t => {
+  const { a, d, page, calls, arm } = fixture(t);
+  d.inventory.items = [...mixedMeat, ...cookedMeat].map((row, i) => ({ ...row, slot: 9 + i }));
+  Object.assign(d.status, { hp: 50, maxHp: 1000 });
+  a.policy = JSON.parse(JSON.stringify({ care: { free: 45, eatMeat: "i12575", meatPick: { ...mixedMeat[3], slot: 12 },
+    enabled: { eatMeat: true }, doses: { eatMeat: 10 }, limits: { eatMeat: 10 } } }));
+  stwCareReset(a);
+  renderStwCare(page, a);
+  for (const now of [0, 500, 9000]) stwCareTick(a, now);
+  assert.equal(page.get("131-1375").checked, false);
+  assert.deepEqual(calls, []);
+  a.host.dropItem = slot => calls.push(["drop", slot]);
+  arm("131-1065");
+  arm("131-auto");
+  for (const now of [9500, 10000, 19000]) stwCareTick(a, now);
+  assert.deepEqual(calls, []);
+  // The same switches do drop what the server lets go.
+  d.inventory.items.push({ slot: 40, pile: 1, guard: "g", instance: "none", name: "无用途的肉", memo: "", image: 24001, flags: 256 });
+  arm("131-auto");
+  stwCareTick(a, 19500);
+  assert.deepEqual(calls, [["drop", 40]]);
 });
 test("STW #187 restores only a vacant battle slot from standby, not ride or rest", t => {
   const { a, d, calls, arm } = fixture(t);
@@ -2151,7 +2295,7 @@ test("STW #131-1532 runs out before the threshold and does not spend restocked b
 test("STW #131-1375 preserves a selected full-health meat slot and rejects a different stack receipt", t => {
   const {a,d,arm,page,calls} = fixture(t);
   const meat = {slot:13, name:"补血肉", memo:"回复耐久力", guard:"food", instance:"one",
-    fieldHPKey:"hp", equip:-1, usable:true, image:24001, flags:256, pile:2};
+    fieldHPKey:"hp", equip:-1, usable:true, image:24001, flags:1792, pile:2};
   d.inventory.items.push(meat);
   d.status.maxHp = d.status.hp;
   renderStwCare(page,a);
@@ -2218,7 +2362,7 @@ test("131: a replacement cancels the remainder of the approved doses", t => {
 test("131: meat quota is bounded by one stack and stops on timeout", t => {
   const {a,d,arm,page,calls} = fixture(t);
   const meat = {slot:53,name:"补血肉",memo:"回复耐久力",guard:"food",instance:"one",
-    fieldHPKey:"hp",equip:-1,usable:true,image:24001,flags:256,pile:3};
+    fieldHPKey:"hp",equip:-1,usable:true,image:24001,flags:1792,pile:3};
   d.inventory.items.push(meat);
   d.status.maxHp = 100;
   renderStwCare(page,a);

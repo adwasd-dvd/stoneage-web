@@ -1,6 +1,8 @@
 function useFieldItem(slot, target, expected, assistPanel = false) {
   const item = inventory.items.find(i => i.slot === slot);
-  if (expected && item?.guard !== expected) return;
+  // #131 care binds more after the item guard (:egg:, :mp:, :meat:) and the
+  // server checks it. Comparing the whole text here dropped those silently.
+  if (expected && item?.guard !== (item?.necklace ? expected : expected.split(":")[0])) return;
   if (!item?.necklace) {
     app.net?.send({ t: "ItemUse", slot, target, guard: expected });
     return;
