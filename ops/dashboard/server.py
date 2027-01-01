@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import os
-from contextlib import closing
+from collections import deque
+from contextlib import closing, contextmanager
+from itertools import chain
 import fcntl
 import gzip
 import importlib.util
@@ -505,16 +507,28 @@ def resident_wallet(db, profile, actor, generation, lower=None, upper=None):
     }
 
 
-def game_history_archive(path, profile, money=False):
+@contextmanager
+def _history_source(path, profile):
+    """Pin the actor and the history high water mark in one read transaction."""
     if not path.is_file():
-        return None
+        yield None
+        return
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
         db.execute("BEGIN")
         row = db.execute("SELECT value FROM kv WHERE key=?", (profile,)).fetchone()
         if row is None:
-            return None
+            yield None
+            return
         actor = json.loads(row[0])
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE name='ai_resident_history' AND type='table'").fetchone()
+        yield db, actor, bool(exists)
+
+
+def game_history_archive(path, profile, money=False, *, story=False):
+    with _history_source(path, profile) as source:
+        if source is None:
+            return None
+        db, actor, exists = source
         if money:
             livelihood = actor.get("aiLivelihood") or {}
             generation = livelihood.get("generation")
@@ -542,11 +556,64 @@ def game_history_archive(path, profile, money=False):
                         past["market"].pop("events")
                         wallet["previous"] = past
             return wallet
-        saved = [json.loads(value) for value, in db.execute(
-            "SELECT event FROM ai_resident_history WHERE profile=? ORDER BY seq", (profile,)
-        )] if exists else []
-    return {"profile": profile, "name": actor.get("Name"), "source": "8801",
-            "has_archive": bool(saved), "events": saved or actor.get("aiHistory") or []}
+        rows = iter(db.execute("SELECT event FROM ai_resident_history WHERE profile=? ORDER BY seq",
+                               (profile,))) if exists else iter(())
+        first = next(rows, None)
+        events = (json.loads(value) for value, in chain((first,), rows)) if first else actor.get("aiHistory") or []
+        if story:
+            return {"profile": profile, "has_archive": bool(first), **resident_story(events)}
+        # Preserve the in-process API for callers that explicitly want a list.
+        # HTTP downloads use history_download, never this materialization.
+        return {"profile": profile, "name": actor.get("Name"), "source": "8801",
+                "has_archive": bool(first), "events": list(events)}
+
+
+def _history_chunks(db, profile, first, last, count, prefix):
+    yield prefix
+    left = count
+    while left:
+        # putAIProfile only appends higher sequence numbers. Bound each read
+        # by the original maximum and release its cursor before socket I/O.
+        page = db.execute(
+            "SELECT seq,CAST(event AS BLOB) FROM ai_resident_history "
+            "WHERE profile=? AND seq BETWEEN ? AND ? ORDER BY seq LIMIT 512",
+            (profile, first, last),
+        ).fetchall()
+        if not page or len(page) > left:
+            raise OSError("incomplete resident archive")
+        first = page[-1][0] + 1
+        yield (b"," if left != count else b"") + b",".join(value for _, value in page)
+        left -= len(page)
+    yield b"]}"
+
+
+@contextmanager
+def history_download(path, profile):
+    """Yield the exact response length and iterator. Never spill history to disk."""
+    with _history_source(path, profile) as source:
+        if source is None:
+            yield None
+            return
+        db, actor, exists = source
+        header = {"profile": profile, "name": actor.get("Name"), "source": "8801"}
+        count = 0
+        if exists:
+            first, last, count, size, valid = db.execute(
+                "SELECT MIN(seq), MAX(seq), COUNT(*), SUM(length(CAST(event AS BLOB))), "
+                "COUNT(CASE WHEN json_valid(event) THEN 1 END) "
+                "FROM ai_resident_history WHERE profile=?", (profile,)
+            ).fetchone()
+            if valid != count:
+                raise ValueError("invalid resident event")
+        db.commit()
+        if not count:
+            data = json.dumps(dict(header, has_archive=False, events=actor.get("aiHistory") or []),
+                              ensure_ascii=False, indent=2).encode()
+            yield len(data), (data,)
+            return
+        prefix = json.dumps(dict(header, has_archive=True), ensure_ascii=False).encode()[:-1] + b', "events":['
+        length = len(prefix) + size + count - 1 + 2
+        yield length, _history_chunks(db, profile, first, last, count, prefix)
 
 
 STORY_NOISE = {"打算", "补给", "治疗", "精灵续航", "整理背包", "路线补给", "练级开销", "石币流水", "练宠计划",
@@ -579,6 +646,7 @@ def resident_story(events):
     trans = level = None
     pet = None
     rebirth = False
+    last_at = day = None
     for event in events:
         at, kind, text = event.get("at") or 0, event.get("kind") or "", event.get("text") or ""
         action = HUMAN_MILESTONES.get((kind, text))
@@ -612,11 +680,13 @@ def resident_story(events):
                 rebirth = True
             else:
                 rebirth = False
-        day = time.strftime("%Y-%m-%d", time.localtime(at))
+        if at != last_at:
+            day = time.strftime("%Y-%m-%d", time.localtime(at))
+            last_at = at
         if day not in days:
             order.append(day)
             days[day] = {"day": day, "levels": [], "rebirths": 0, "freight": 0, "freight_gold": 0, "sales": 0,
-                         "stuck": 0, "stuck_reasons": {}, "social": 0, "places": [], "highlights": [],
+                         "stuck": 0, "stuck_reasons": {}, "social": 0, "places": [], "highlights": deque(maxlen=200),
                          "pet_swaps": 0, "pet": None}
         d = days[day]
         if kind == "升级" and curve:
@@ -654,7 +724,7 @@ def resident_story(events):
     for day in order:
         d = days[day]
         d["stuck_reasons"] = sorted(d["stuck_reasons"].items(), key=lambda item: -item[1])[:3]
-        d["highlights"] = d["highlights"][-200:]
+        d["highlights"] = list(d["highlights"])
         summary.append(d)
     cooperation["recent"].reverse()
     return {"curve": curve, "days": summary[::-1], "cooperation": cooperation}
@@ -834,6 +904,40 @@ def work_board():
         _work_lock.release()
 
 
+def recent_life_lower(db, key, generation, start):
+    """Return a verified lower bound for the latest 512-event window only."""
+    if generation <= 1:
+        return start
+    # Always prefer the newest marker within the window. In particular a
+    # previous incarnation may have left trades in these same 512 slots.
+    def marker_between(lo, hi):
+        return db.execute(
+            "SELECT MAX(seq) FROM ai_resident_history WHERE profile=? AND seq BETWEEN ? AND ? "
+            "AND json_extract(event,'$.kind')='新生涯' AND json_extract(event,'$.text') LIKE ?",
+            (key, lo, hi, f"第 {generation} 生涯%"),
+        ).fetchone()[0]
+
+    lower = marker_between(start, start + 511)
+    if lower is not None:
+        return lower
+    # A retirement snapshot is only a seek hint. Recheck the real marker
+    # in the archive. A positive hit before the window proves all of it is
+    # in this life. Missing/legacy evidence needs the original exact search.
+    if start == 0:
+        return None
+    hint = None
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kv'").fetchone():
+        hint = db.execute(
+            "SELECT CASE WHEN json_valid(value) THEN json_extract(value,'$.aiHistory[#-1].seq') END "
+            "FROM kv WHERE key=?", (f"retired-resident:v1:{key}:{generation-1}",)
+        ).fetchone()
+    if hint and type(hint[0]) is int and 0 <= hint[0] < start:
+        if marker_between(hint[0], min(hint[0] + 1, start - 1)) is not None:
+            return start
+    lower = life_marker(db, key, generation)
+    return max(lower, start) if lower is not None else None
+
+
 @lru_cache(maxsize=4)
 def recent_financial_archive(path, version, profiles, period):
     archived = {}
@@ -841,19 +945,18 @@ def recent_financial_archive(path, version, profiles, period):
         return archived
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+            db.execute("BEGIN")
             for key, generation in profiles:
-                lower = life_marker(db, key, generation) if generation > 1 else 0
-                # A reused profile must have a verified boundary before
-                # displaying archive entries as the current character.
-                if lower is None:
-                    continue
                 latest = db.execute("SELECT MAX(seq) FROM ai_resident_history WHERE profile=?", (key,)).fetchone()[0]
                 if latest is None:
                     continue
+                lower = recent_life_lower(db, key, generation, max(0, latest - 511))
+                if lower is None:
+                    continue
                 rows = db.execute(
-                    "SELECT event FROM ai_resident_history WHERE profile=? AND seq>=? "
+                    "SELECT event FROM ai_resident_history WHERE profile=? AND seq BETWEEN ? AND ? "
                     "AND json_extract(event,'$.kind') IN (?,?,?,?) ORDER BY seq DESC",
-                    (key, max(lower, latest - 511), *RESIDENT_TRADE_KINDS, "货运结算"),
+                    (key, lower, latest, *RESIDENT_TRADE_KINDS, "货运结算"),
                 )
                 archived[key] = tuple(json.loads(event) for event, in rows)
     except (OSError, ValueError, sqlite3.Error):
@@ -2011,6 +2114,43 @@ class Handler(BaseHTTPRequestHandler):
               "/work.js": ("work.js", "text/javascript"),
               "/bbs.js": ("bbs.js", "text/javascript")}
 
+    # Keep expensive reads away from the release, work and snapshot routes.
+    # Independent slots allow a wallet or a story while a download is slow.
+    _history_slots = {name: threading.BoundedSemaphore(1) for name in ("money", "story", "file")}
+
+    def end_response(self, length):
+        self.send_header("Content-Length", str(length))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+
+    def send_history(self, path, profile, send_body):
+        sent = False
+        try:
+            with history_download(path, profile) as download:
+                if download is None:
+                    self.send_error(404)
+                    return
+                length, chunks = download
+                attachment = profile.replace(":", "-") + ".json"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
+                self.send_header("Cache-Control", "no-store")
+                sent = True
+                self.end_response(length)
+                if send_body:
+                    if hasattr(self, "connection"):
+                        self.connection.settimeout(15)
+                    for chunk in chunks:
+                        self.wfile.write(chunk)
+        except (OSError, ValueError, sqlite3.Error):
+            self.close_connection = True
+            if not sent:
+                self.send_error(503)
+
     def respond(self, send_body):
         url = urlsplit(self.path)
         if url.path == self.PREFIX:
@@ -2022,7 +2162,6 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if path.startswith(self.PREFIX + "/"):
             path = path.removeprefix(self.PREFIX)
-        attachment = None
         if path == "/api/snapshot":
             campaign = parse_qs(url.query).get("campaign", [None])[0]
             if campaign is not None and not NAME.fullmatch(campaign):
@@ -2045,21 +2184,25 @@ class Handler(BaseHTTPRequestHandler):
             if not RESIDENT_PROFILE.fullmatch(profile):
                 self.send_error(400)
                 return
+            source = REPO / ".local" / "saserver-ai.db"
+            slot = self._history_slots.get(view, self._history_slots["file"])
+            if not slot.acquire(blocking=False):
+                self.send_error(503, "Resident history busy")
+                return
             try:
-                archive = game_history_archive(REPO / ".local" / "saserver-ai.db", profile, money)
+                if view not in ("money", "story"):
+                    return self.send_history(source, profile, send_body)
+                archive = game_history_archive(source, profile, money, story=view == "story")
+                if archive is None:
+                    self.send_error(404)
+                    return
+                data = json.dumps(archive, ensure_ascii=False, indent=2).encode()
+                mime = "application/json"
             except (OSError, ValueError, sqlite3.Error):
                 self.send_error(503)
                 return
-            if archive is None:
-                self.send_error(404)
-                return
-            if view == "story":
-                archive = {"profile": profile, "has_archive": archive.get("has_archive", False),
-                           **resident_story(archive.get("events") or [])}
-            data = json.dumps(archive, ensure_ascii=False, indent=2).encode()
-            mime = "application/json"
-            if not money and view != "story":
-                attachment = profile.replace(":", "-") + ".json"
+            finally:
+                slot.release()
         elif path in self.STATIC:
             file, mime = self.STATIC[path]
             data = (HERE / file).read_bytes()
@@ -2068,23 +2211,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Type", mime + "; charset=utf-8")
-        if attachment:
-            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.send_header("Cache-Control", "no-store")
         # Snapshots are a few hundred KB of JSON; compress them for phones on
         # the public proxy, where an uncompressed load can outlast the refresh.
-        compressible = len(data) > 1024 and not attachment
+        compressible = len(data) > 1024
         if compressible:
             self.send_header("Vary", "Accept-Encoding")
         if compressible and accepts_gzip(self.headers.get("Accept-Encoding", "")):
             data = gzip.compress(data, compresslevel=5)
             self.send_header("Content-Encoding", "gzip")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-        self.end_headers()
+        self.end_response(len(data))
         if send_body:
             self.wfile.write(data)
 

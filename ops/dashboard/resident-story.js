@@ -209,13 +209,23 @@ function renderStory(profile) {
   if (!box) return;
   if (!profile) { box.replaceChildren(); box.dataset.key = ""; return; }
   if (storyCache.profile !== profile || Date.now() - storyCache.at > 60000) {
-    if (storyCache.pending !== profile) {
+    // A long career can contain millions of rows. Keep one reader per
+    // page and follow the latest selection, even if it changed mid-read.
+    if (!storyCache.pending) {
       storyCache.pending = profile;
-      fetch("api/resident-history?view=story&profile=" + encodeURIComponent(profile), { signal: AbortSignal.timeout(8000) })
+      fetch("api/resident-history?view=story&profile=" + encodeURIComponent(profile), { signal: AbortSignal.timeout(90000) })
         .then((r) => r.ok ? r.json() : Promise.reject(r.status))
         .then((result) => { Object.assign(storyCache, { profile, at: Date.now(), data: result }); })
-        .catch(() => { Object.assign(storyCache, { profile, at: Date.now(), data: null }); })
-        .finally(() => { storyCache.pending = null; if (el("game-profile").value === profile) renderStory(profile); });
+        .catch((status) => {
+          // A busy reader can be tried on a later refresh. Keep only this
+          // resident's last good story while waiting.
+          const data = storyCache.profile === profile ? storyCache.data : null;
+          Object.assign(storyCache, { profile, at: Date.now() - (status === 503 ? 55000 : 0), data });
+        })
+        .finally(() => {
+          storyCache.pending = null;
+          renderStory(el("game-profile")?.value || "");
+        });
     }
     if (storyCache.profile !== profile) {
       box.dataset.key = "";
