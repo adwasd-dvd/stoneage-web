@@ -23,7 +23,14 @@ func (w *World) residentTravelWorkingGold(e *entity, plan activities.Plan) int {
 // Quote every missing feather before committing to the first purchase.
 // The final feather takes the resident to the original quest giver.
 func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (residentQuestFare, bool) {
+	return w.residentQuestTravelQuoteObserved(e, plan, nil)
+}
+
+func (w *World) residentQuestTravelQuoteObserved(e *entity, plan activities.Plan, row *quest615Row) (residentQuestFare, bool) {
 	if w.genouDepartureBlock(e, plan) != "" {
+		if row != nil {
+			row.travelExit = 1
+		}
 		return residentQuestFare{}, false
 	}
 	r := e.aiActor.resident
@@ -31,10 +38,16 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	// The Jaja leg needs two held tickets to the same village. A quote
 	// for just the first flight cannot resolve a blocked departure.
 	if plan.ID == foobaPlan && e.floor == 3000 && step.Blocked != "" {
+		if row != nil {
+			row.travelExit = 2
+		}
 		return residentQuestFare{}, false
 	}
 	featherRoute := stepOK && step.Target.Action == "feather"
 	if plan.ID == "dark-cave-entry" && (!featherRoute || step.Lack == nil || step.Lack.Name != fordeFeather || w.residentBlessingCandidate(e, nil) == nil || w.freeBagSlots(e) < 3 || w.automaticWarpBlocked(e)) {
+		if row != nil {
+			row.travelExit = 3
+		}
 		return residentQuestFare{}, false
 	}
 	resuming := w.canResumeFiveBrothersByFeather(e, plan)
@@ -43,12 +56,21 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		e.eventNow(plan.Event) && !resuming && !featherRoute ||
 		w.nativeActivityComplete(e, plan) || w.questFeatherWouldDiscardItems(e) ||
 		residentHasFreight(e) || !r.livelihoodDue().IsZero() || !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
+		if row != nil {
+			row.travelExit = 4
+		}
 		return residentQuestFare{}, false
 	}
 	if w.residentQuestDepartureBlock(e) != "" {
+		if row != nil {
+			row.travelExit = 5
+		}
 		return residentQuestFare{}, false
 	}
 	if w.residentQuestTrialBlock(e, plan) != "" {
+		if row != nil {
+			row.travelExit = 6
+		}
 		return residentQuestFare{}, false
 	}
 
@@ -57,6 +79,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	working := w.residentTravelWorkingGold(e, plan)
 	budget := w.residentDiscretionaryGold(e) - working
 	if plan.RepeatTripAfter > 0 && !w.residentQuestRecordInVillage(e) {
+		if row != nil {
+			row.travelExit = 7
+		}
 		return residentQuestFare{}, false
 	}
 	quote, missing := residentQuestFare{}, 0
@@ -87,6 +112,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 			continue
 		}
 		if w.holdHeroEntryFare(e, plan, wanted) {
+			if row != nil {
+				row.travelExit = 8
+			}
 			return residentQuestFare{}, false
 		}
 		// Price the whole itinerary even when the first ticket is beyond
@@ -94,6 +122,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		offer := w.residentFeatherOffer(e, e.floor, wanted, maxGold(e.char.Trans))
 		if offer.shop == nil || offer.good.price > 0 && plan.ID == "shinku-cave" && floor == 3300 &&
 			step.Phase == "collect" && w.holdShinkuFare(e) {
+			if row != nil {
+				row.travelExit = 9
+			}
 			return residentQuestFare{}, false
 		}
 		if quote.offer.shop == nil {
@@ -111,6 +142,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		// The spendable amount is clamped to zero. Include the protected
 		// balance only once, and never offer a partial purchase.
 		target := w.residentProtectedGold(e) + working + quote.cost
+		if row != nil {
+			row.travelExit = 10
+		}
 		return residentQuestFare{cost: quote.cost, goldGap: &scriptShortfall{
 			Kind: shortfallGold, Have: e.char.Gold, Need: target, Detail: plan.Title + "：羽毛与路费不足",
 		}}, false
@@ -123,6 +157,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		if w.hekiseiStackedFeather(e, plan.StartFeather) {
 			if w.freeBagSlots(e) < missing+bag {
 				// Do not trigger the spare-item disposal path for this new restriction.
+				if row != nil {
+					row.travelExit = 11
+				}
 				return residentQuestFare{}, false
 			}
 		} else {
@@ -148,10 +185,19 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		bag = 0
 	}
 	if w.freeBagSlots(e) < missing+bag && e.pets.freeCount() >= plan.PetSlots {
+		if row != nil {
+			row.travelExit = 12
+		}
 		return residentQuestFare{needsBagSpace: true}, false
 	}
 	if e.pets.freeCount() < plan.PetSlots {
+		if row != nil {
+			row.travelExit = 13
+		}
 		return residentQuestFare{}, false
+	}
+	if row != nil {
+		row.travelExit = 14
 	}
 	return quote, true
 }

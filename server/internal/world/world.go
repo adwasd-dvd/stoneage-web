@@ -178,6 +178,7 @@ func transNameColor(trans int) int {
 }
 
 type World struct {
+	quest615             *quest615Observation // private-copy test; nil by default
 	rideRoster           []data.RideEntry
 	playerRoutes         aiRouteSearch
 	learnedRoutes        map[string]learnedAssistRoute

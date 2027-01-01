@@ -362,6 +362,10 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 
 func (w *World) stepResidentScript(e *entity) bool {
 	p, r, now := e.aiActor, e.aiActor.resident, w.now()
+	if o := w.quest615; o != nil && o.actor == e && o.next {
+		o.executions++
+		o.executed = r.script
+	}
 	if run := r.script; run != nil && run.entryID == residentCaptureScript.ID && run.huntCaught {
 		w.finishResidentScript(e, "通过原生捕获收下 Lv.1 "+run.catchNames, true)
 		return true
@@ -639,6 +643,12 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 		text += " · " + p.Purpose
 	}
 	w.recordAIProfile(e.aiActor, "脚本开始", text)
+	if o := w.quest615; o != nil && o.actor == e {
+		o.starts++
+		o.started = r.script
+		o.startID, o.startActivity = r.script.entryID, r.script.activityID
+		o.startAfterCommit = o.commits == 1
+	}
 }
 
 func (w *World) newResidentScriptRun(e *entity, p *activities.Script, duration time.Duration) *residentScriptRun {

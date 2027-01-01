@@ -441,6 +441,7 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	}
 	if held {
+		w.traceLedgerFlight(e, "controller:assist_or_talk", 0)
 		return
 	}
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
@@ -486,6 +487,7 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.stepFirstDoctor(e) || w.stepDoctorOutbound(e) || w.stepDoctorTraining(e) {
+		w.traceLedgerFlight(e, "controller:doctor", 0)
 		return
 	}
 	if r.clinicVisited && w.walkResidentDannaClinicExit(e) {
@@ -554,7 +556,12 @@ func (w *World) stepAIResident(e *entity) {
 	if r.petBuffer != nil && w.stepResidentPetBuffer(e) || r.bagBuffer != nil && w.stepResidentBagBuffer(e) {
 		return
 	}
-	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) || w.prepareAIResident(e) {
+	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.stepQuarryExchange(e) {
+		w.traceLedgerFlight(e, "controller:storage_or_exchange", 0)
+		return
+	}
+	if w.prepareAIResident(e) {
+		w.traceLedgerFlight(e, "controller:prepare", 0)
 		return
 	}
 	if r.packedForage != nil && w.resumePackedForage(e) {
@@ -856,13 +863,17 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.stepResidentSpendRoom(e) {
+		w.traceLedgerFlight(e, "controller:points_room", 0)
 		return
 	}
 	if w.aiActors.adaptiveTraining {
 		// Gifts, exchanges and experience boosts are instant and leave the
 		// step to the resident's ordinary plan (#531).
-		w.stepResidentGiftPet(e)
+		if w.stepResidentGiftPet(e) {
+			w.traceLedgerFlight(e, "gift_action", 0)
+		}
 		if w.stepResidentBehaviorSpend(e) && r.spendPending {
+			w.traceLedgerFlight(e, "controller:points_pending", 0)
 			return
 		}
 		w.useResidentExperienceItem(e)
@@ -894,6 +905,7 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		entry := r.script
 		if run := r.script; run != nil && w.stepResidentScript(e) {
+			w.traceLedgerFlight(e, "controller:script", 0)
 			// A decision may land inside the gate NPC's two-second delay.
 			// Only that same entry script can retain the free onward walk.
 			// A takeover, a full-roster retry or a new fare cannot inherit it.
@@ -966,7 +978,16 @@ func (w *World) stepAIResident(e *entity) {
 		if entry != nil && entry.activityID == "hero-island-entry" && floor == 500 && e.floor == 500 && r.script == nil && !r.heroSlotMiss {
 			return
 		}
-		if w.resumeReloadedShinku(e, arrival) || w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
+		if w.resumeReloadedShinku(e, arrival) {
+			w.traceLedgerFlight(e, "controller:resume_market", 0)
+			return
+		}
+		if w.chooseResidentIntent(e) {
+			w.traceLedgerFlight(e, "controller:intent_action", 0)
+			return
+		}
+		if r.shinkuSale != nil && w.stepShinkuMarket(e) {
+			w.traceLedgerFlight(e, "controller:market", 0)
 			return
 		}
 		// Settle a pending decision before acting. For a new request, let
@@ -977,11 +998,21 @@ func (w *World) stepAIResident(e *entity) {
 				if w.stepResidentLedgerPlanner(e) {
 					return
 				}
-			} else if l.planner.events != 0 {
+			} else if l.planner.events != 0 || l.planner.flightRetry != nil || l.planner.localFirstFlight != nil {
+				checked, used := w.stepOwnedLedgerFirstFlight(e, l)
+				if used {
+					return
+				}
 				floor, x, y := e.floor, e.x, e.y
 				w.stepResidentRuleAction(e)
-				if e.aiActor == p && p.entity == e && p.resident == r && r.workLedger == l && e.floor == floor && l.planner.pending == nil &&
-					!w.ledgerExitNext(e, x, y) {
+				switch {
+				case e.aiActor != p || p.entity != e || p.resident != r || r.workLedger != l || l.planner.pending != nil:
+					w.traceLedgerFlight(e, "rule_changed_binding", 0)
+				case e.floor != floor:
+					w.traceLedgerFlight(e, "rule_changed_floor", 0)
+				case w.ledgerExitNext(e, x, y):
+					w.traceLedgerFlight(e, "rule_exit_next", 0)
+				case !checked:
 					w.stepResidentLedgerPlanner(e)
 				}
 				return
@@ -1003,6 +1034,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 	}
 	if w.aiActors.residentRescue && (r.returning || !w.aiActors.adaptiveTraining) {
 		if w.residentWorkStep(e) {
+			w.traceLedgerFlight(e, "rule:ledger_work", 0)
 			return
 		}
 	}
@@ -1017,6 +1049,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		}
 	}
 	if w.aiActors.adaptiveTraining && w.travelAIResident(e) {
+		w.traceLedgerFlight(e, "rule:training_travel", 0)
 		return
 	}
 	if w.aiActors.adaptiveTraining && e.floor != fishingOutskirts && w.stepResidentGateLayover(e) {

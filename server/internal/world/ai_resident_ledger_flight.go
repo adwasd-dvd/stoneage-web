@@ -78,6 +78,7 @@ func (w *World) noteLedgerFlight(e *entity, q residentLedgerSupplyQuote, spent i
 	}
 	stats := &w.aiActors.workLedgerStats.Model
 	stats.FlightsPaid++
+	w.traceLedgerFlight(e, "checkout", spent)
 	if a := q.attempt; a != nil && a.run == q.run {
 		// Keep the binding even after takeLedgerFlight consumes the receipt.
 		a.ticket = item
@@ -119,6 +120,7 @@ func (w *World) confirmLedgerFlight(e *entity, run *residentScriptRun, f *ledger
 	}
 	stats := &w.aiActors.workLedgerStats.Model
 	stats.FlightsAdvanced++
+	w.traceLedgerFlight(e, "advance", 0)
 	if f.personal {
 		stats.PersonalFlights.Advanced++
 	}

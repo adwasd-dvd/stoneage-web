@@ -1048,7 +1048,7 @@ func TestResidentPersonalFlightWithoutDispatch(t *testing.T) {
 				}
 				model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + choice + `"}`}
 				m := &w.aiActors.workLedgerStats.Model
-				acted := dispatchLedgerChoice(t, w, e, l, model, choice, func(q *residentLedgerPlanRequest) {
+				acted := dispatchLedgerChoice(t, w, e, l, model, "script:"+p.ID, choice, func(q *residentLedgerPlanRequest) {
 					offer := q.supply[option]
 					if !offer.personalFlight() || m.PersonalFlights != want {
 						t.Fatalf("unexpected personal evidence before recheck: %+v", m.PersonalFlights)
@@ -1074,7 +1074,7 @@ func TestResidentPersonalFlightReplacedAfterPayment(t *testing.T) {
 		f, option := prepareBlockedFlightChoice(t, w, e, now, p, 3000)
 		r := e.aiActor.resident
 		model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
-		if !dispatchSharedFlight(t, w, e, r.workLedger, model, option) {
+		if !dispatchSharedFlight(t, w, e, r.workLedger, model, "script:"+p.ID, option) {
 			t.Fatal("personal flight was not dispatched")
 		}
 		select {
@@ -1300,7 +1300,7 @@ func TestResidentSharedFlightWithoutDispatch(t *testing.T) {
 				}
 				model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + choice + `"}`}
 				m := &w.aiActors.workLedgerStats.Model
-				acted := dispatchLedgerChoice(t, w, e, l, model, choice, func(q *residentLedgerPlanRequest) {
+				acted := dispatchLedgerChoice(t, w, e, l, model, "script:"+program.ID, choice, func(q *residentLedgerPlanRequest) {
 					if q.supply[option].fact.PriorStep == "" || m.ForumFlights != want {
 						t.Fatalf("unexpected forum evidence or counters before recheck: %+v", m.ForumFlights)
 					}
@@ -1360,19 +1360,26 @@ func checkSharedFlightModelChoice(t *testing.T, model DialogueModel) {
 	})
 }
 
-func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string) bool {
+func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, gapKey, option string) bool {
 	t.Helper()
-	return dispatchLedgerChoice(t, w, e, l, model, option, nil)
+	return dispatchLedgerChoice(t, w, e, l, model, gapKey, option, nil)
 }
 
 // The fixture runs inside World.Do. Wait for the planner to post its
 // callback before draining the inbox on the world goroutine.
-func dispatchLedgerChoice(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string, beforeApply func(*residentLedgerPlanRequest)) bool {
+func dispatchLedgerChoice(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, gapKey, option string, beforeApply func(*residentLedgerPlanRequest)) bool {
 	t.Helper()
 	// The first resident enabled planning without a brain. Start this
 	// controlled request after the simulated retry gate opens.
 	l.planner.next = w.now()
 	l.planner.queue(ledgerPlanBlocked, w.now())
+	if gapKey != "" {
+		b := l.block(gapKey)
+		if b == nil || b.checkpoint == nil {
+			t.Fatalf("fixture: missing checkpoint for request owner %q", gapKey)
+		}
+		l.planner.triggers = map[string]ledgerGapIdentity{gapKey: ledgerGapOf(b)}
+	}
 	return dispatchQueuedLedgerChoice(t, w, e, l, model, option, beforeApply)
 }
 

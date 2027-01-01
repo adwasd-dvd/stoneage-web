@@ -87,6 +87,12 @@ type blockedLedgerFlight struct {
 }
 
 func interruptLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away bool, step func()) blockedLedgerFlight {
+	t.Helper()
+	return interruptLedgerFlightWithBag714(t, w, e, now, program, destination, away, step, &inventory{})
+}
+
+// A real listing must retain the same bag object while a new PC2 gap is made.
+func interruptLedgerFlightWithBag714(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away bool, step func(), bag *inventory) blockedLedgerFlight {
 	t.Cleanup(func() {
 		if w.Panics() != 0 {
 			t.Error("resident flight interrupted by world panic")
@@ -94,7 +100,7 @@ func interruptLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, pr
 	})
 	t.Helper()
 	r := e.aiActor.resident
-	e.inv = &inventory{}
+	e.inv = bag
 	e.char.Gold = 100000
 	// Keep routine gear shopping out of the purchase accounting.
 	r.nextGearSupply = now.Add(time.Hour)
@@ -282,7 +288,7 @@ func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, 
 					t.Fatal("stale flight displaced the current quote")
 				}
 			}
-			started = dispatchSharedFlight(t, w, e, l, model, option)
+			started = dispatchSharedFlight(t, w, e, l, model, key, option)
 		} else {
 			started = option != "" && w.applyResidentLedgerPlan(e, l, q)
 		}

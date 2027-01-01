@@ -19,16 +19,17 @@ func ledgerGapOf(b *residentWorkBlock) ledgerGapIdentity {
 }
 
 type ledgerGapRetry struct {
-	afterMove       bool
-	level, trans    int
-	gaps            map[string]ledgerGapIdentity
-	refresh         *forumPriceRefresh
-	until, deadline time.Time
+	afterMove, firstFlight bool
+	localFirstKey          string // A parked first offer keeps its original cutoff across retries.
+	level, trans           int
+	gaps                   map[string]ledgerGapIdentity
+	refresh                *forumPriceRefresh
+	until, deadline        time.Time
 }
 
 func (p *residentLedgerPlanState) clearQueuedPlan() {
 	p.waitedForIntent = false
-	p.huntRefresh = nil
+	p.huntRefresh, p.firstFlightRestored = nil, nil
 	p.events, p.triggers, p.refresh, p.gapRetry = 0, nil, nil, nil
 }
 
