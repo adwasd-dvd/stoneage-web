@@ -48,6 +48,8 @@ type aiResident struct {
 	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
 	heroGuard                    *heroGuardLoss
+	guardNotes                   map[string]residentGuardNote
+	nextGuardAdvice              time.Time
 	shinkuTicket                 *Item             // only the paid Uru feather, never travel authorization
 	shinkuLoss                   *residentAreaLoss // session-local, never shared with other residents
 	dreamGuard                   dreamGuardLoss
@@ -389,6 +391,7 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	}
 	w.expireResidentSupplyExperience(e)
+	w.stepResidentGuardAdvice(e)
 	p, r := e.aiActor, e.aiActor.resident
 	// An intervening controller also consumes the chance to resume on arrival.
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
