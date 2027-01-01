@@ -18,7 +18,8 @@ import (
 // in the village, a shop in another village (fly there, buy, fly back,
 // counting both fares), and for a travel feather the fishing village's
 // training transport when its drop point continues the quest. A character
-// with gold to spare values a minute more and takes the quicker way; one
+// with gold to spare values a minute more and takes the quicker way after
+// filtering for any source policy (e.g. take usable resident stock first); one
 // short of gold takes the cheaper way; one that cannot afford any way sets
 // "earn the gold" as the quest's prerequisite goal instead of waiting.
 
@@ -253,20 +254,64 @@ func (w *World) shopOffers(e *entity, s scriptShortfall, need int, floors []int,
 	return out
 }
 
+// residentPoolDrawQuote checks the prefix a native withdrawal can actually
+// draw. One pool row uses one free slot; a same-definition row with a wrong
+// display name would be drawn without closing a name-based gap. Don't prefer
+// that path over a usable shop. A useful partial draw still precedes buying.
+func (w *World) residentPoolDrawQuote(e *entity, s scriptShortfall, free int) bool {
+	if free <= 0 || s.Have >= s.Need || e.char.Pool == "" {
+		return false
+	}
+	pool := parsePool(e.char.Pool)
+	if poolString(pool) != e.char.Pool || len(pool) > itemPoolLimit(e) {
+		return false
+	}
+	have := s.Have
+	for _, it := range pool {
+		if it == nil {
+			continue
+		}
+		def := w.itemDef(it)
+		if !contractItemMatches(def, s.Item) {
+			continue
+		}
+		if s.Item.ID == 0 && !scriptItemMatches(def, w.itemName(it), s.Item.Name) {
+			return false
+		}
+		have += it.count()
+		free--
+		if have >= s.Need || free == 0 {
+			return true
+		}
+	}
+	return have > s.Have
+}
+
 // itemOptions lists the ways to come by a missing item from here.
 func (w *World) itemOptions(e *entity, s scriptShortfall, src remedySource) []residentScriptRemedy {
 	need := s.Need - s.Have
+	free := w.freeBagSlots(e)
 	var out []residentScriptRemedy
-	if stored := w.poolItemCount(e, s.Item); stored > 0 && w.freeBagSlots(e) > 0 {
+	var canDraw bool
+	if src.preferStored {
+		canDraw = w.residentPoolDrawQuote(e, s, free)
+	} else {
+		canDraw = free > 0 && w.poolItemCount(e, s.Item) > 0
+	}
+	if canDraw {
 		for _, n := range w.floors[e.floor] {
 			if n.npc != nil && !n.hidden() && n.npc.Function == "PoolItemShop" &&
 				w.residentScriptStartDistance(e, residentCounter(n)) >= 0 {
 				out = append(out, residentScriptRemedy{kind: remedyWithdraw, shortfall: s, npc: n, count: need, minutes: prepMinutesWithdraw})
+				if src.preferStored {
+					// Replan from the resulting inventory, not a purchase for the
+					// original deficit. Human quotes still compare both options.
+					return out
+				}
 				break
 			}
 		}
 	}
-	free := w.freeBagSlots(e)
 	if free < need {
 		return out
 	}
