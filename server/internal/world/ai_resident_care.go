@@ -147,6 +147,7 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 			r.nextCharmCare = w.now().Add(3 * time.Minute)
 		}
 	case careSupply:
+		w.noteResidentGearShopSupplyEnd(e, run, result.State)
 		if result.State == assistTaskCompleted && run.afterSupply != nil {
 			run.afterSupply.until = w.now().Add(30 * time.Second)
 			r.afterSupply = run.afterSupply
@@ -293,6 +294,7 @@ func (w *World) noteResidentSupplyBought(e *entity, line supplyLine, spent int) 
 	case supplyEnergy:
 		r.nextEnergySupply = now.Add(5 * time.Minute)
 	case supplyGear:
+		noteResidentGearShopPurchase(e, line)
 		if !residentGearFillsBoth(e, line.good.def) {
 			r.nextGearSupply = now.Add(10 * time.Minute)
 		}

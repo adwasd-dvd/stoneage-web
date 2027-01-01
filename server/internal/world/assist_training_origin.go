@@ -141,10 +141,117 @@ func (w *World) stepTrainingOrigin(e *entity, task *playerAssistTask, v int) {
 	w.assistStationary(e, &t.next)
 }
 
+// A one-shot redecision for the native visitor fare, not a new task budget.
+// It is never materialized in a checkpoint or copied to a replacement task.
+type residentPracticeFare struct {
+	run         *residentSharedAssist
+	goals       *trainingGoals
+	target      [1 + PetSlots]int
+	pets        [PetSlots]*Pet
+	record      data.Hometown
+	limit       int
+	quote       int // set only at the safe, still-short native funding stop
+	shortGold   int
+	returnEpoch int
+	returned    bool
+	fieldEpoch  int
+	shortEarned int
+	needsEarned bool // after an injury, only this trip's settled earnings can replace the old proof
+	care        practiceFareCare
+	careGold    int
+}
+
+type practiceFareCare uint8
+
+const (
+	fareCareNone practiceFareCare = iota
+	fareCareGate
+	fareCareEntry
+	fareCareNurse
+	fareCareExit
+)
+
+func (f *residentPracticeFare) clearTrip() {
+	f.quote, f.shortGold, f.shortEarned, f.fieldEpoch = 0, 0, 0, 0
+	f.returned, f.returnEpoch, f.care, f.careGold = false, 0, fareCareNone, 0
+}
+
+func (f *residentPracticeFare) coversGate(e *entity, t *playerAssistTraining, price int) bool {
+	gain := e.char.Gold - f.shortGold
+	return f.fieldEpoch == e.moveEpoch && f.quote == price && price > f.limit && gain > 0 &&
+		(!f.needsEarned || gain == t.session.earned-f.shortEarned)
+}
+
+// Called only around the owning task's synchronous walking step. An epoch
+// alone cannot distinguish the expected native door from another transfer.
+func (w *World) practiceFareCrossing(e *entity, from int, goal aiWaypoint, epoch int) bool {
+	warp, ok := w.game.WarpAt(from, goal.x, goal.y)
+	return ok && warp.Free == "" && goal.exitFloor == e.floor && warp.ToFloor == e.floor &&
+		warp.ToX == e.x && warp.ToY == e.y && e.moveEpoch == epoch+1
+}
+
+// Only the internal self-choice bid may remember the automatically clamped
+// starting allowance. Explicit starts must not infer provenance from gold.
+func (w *World) bindResidentPracticeFare(e *entity, task *playerAssistTask) {
+	t := task.training
+	if !t.destination.selfChosenResidentPractice(e) || !w.residentPracticeOwnsReturn(e, task) || !task.start.ConfirmGold {
+		return
+	}
+	record := w.elderPos(e)
+	if v := practiceRecordVillage(record.Floor); v == 0 || v == fishingVillage {
+		return
+	}
+	offer := w.trainingReturnOffer(e)
+	limit := task.start.GoldLimit
+	if offer.shop == nil || limit != w.residentDiscretionaryGold(e) || limit >= offer.good.price {
+		return
+	}
+	g := t.destination.goals
+	t.practiceFare = &residentPracticeFare{
+		run: e.aiActor.resident.sharedAssist, goals: g, target: g.target, pets: g.pets, record: record, limit: limit,
+	}
+}
+
+func (w *World) liveResidentPracticeFare(e *entity, task *playerAssistTask) *residentPracticeFare {
+	t := task.training
+	f := t.practiceFare
+	if f == nil {
+		return nil
+	}
+	g := t.destination.goals
+	if !t.destination.selfChosenResidentPractice(e) || !w.residentPracticeOwnsReturn(e, task) || w.players[e.id] != e ||
+		f.run != e.aiActor.resident.sharedAssist || f.goals != g || f.target != g.target || f.pets != g.pets || g.check(w, e) != "" ||
+		f.record != w.elderPos(e) || !task.start.ConfirmGold || task.start.GoldLimit != f.limit {
+		t.practiceFare = nil
+		return nil
+	}
+	if f.returned && (e.floor != fishingVillage || f.returnEpoch != e.moveEpoch || f.careGold != 0 && f.careGold != e.char.Gold) {
+		if !f.needsEarned {
+			t.practiceFare = nil // unchanged expiry for the ordinary healthy return
+			return nil
+		}
+		f.clearTrip()
+	}
+	if f.care != fareCareNone {
+		floor := fishingClinic
+		switch f.care {
+		case fareCareGate:
+			floor = fishingOutskirts
+		case fareCareEntry:
+			floor = fishingVillage
+		}
+		if e.floor != floor || f.returnEpoch != e.moveEpoch || f.careGold != e.char.Gold || t.clinic != (f.care != fareCareExit) {
+			f.clearTrip()
+		}
+	}
+	return f
+}
+
 // Visitors without a local record farm within walking distance of the
 // fishing gate until the next return ticket and treatment are covered.
 func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 	t, c := task.training, w.fishingResidentCircuit()
+	fare := w.liveResidentPracticeFare(e, task)
 	if !t.gate && e.floor != fishingVillage {
 		return false
 	}
@@ -159,7 +266,15 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 	}
 	if e.floor == fishingVillage {
 		t.gate = false
-		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") >= 0 || t.clinic {
+		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") >= 0 {
+			t.practiceFare = nil
+			return false
+		}
+		if t.clinic {
+			if fare != nil && fare.care != fareCareEntry {
+				fare.needsEarned = true
+				fare.clearTrip()
+			}
 			return false
 		}
 		if w.freeBagSlots(e) == 0 {
@@ -169,8 +284,15 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 		if ready {
 			return false
 		}
+		if fare != nil {
+			fare.clearTrip()
+		}
 		t.gate = true
-		walk(c.leaveVillage[0])
+		goal, epoch := c.leaveVillage[0], e.moveEpoch
+		walk(goal)
+		if fare != nil && w.practiceFareCrossing(e, fishingVillage, goal, epoch) && w.liveResidentPracticeFare(e, task) == fare {
+			fare.fieldEpoch = e.moveEpoch
+		}
 		return true
 	}
 	if e.floor != fishingOutskirts {
@@ -181,7 +303,29 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 		t.clinic = true
 	}
 	if ready || t.clinic {
-		walk(c.returnVillage[0])
+		if fare != nil && t.clinic {
+			fare.needsEarned = true
+			if !ready || !fare.coversGate(e, t, offer.good.price) {
+				// The resident may still heal and start another outing. No
+				// village cash or later clinic flag can rearm this one.
+				fare.clearTrip()
+			} else if fare.care == fareCareNone {
+				fare.care, fare.careGold, fare.returnEpoch = fareCareGate, e.char.Gold, e.moveEpoch
+			}
+		}
+		goal, epoch := c.returnVillage[0], e.moveEpoch
+		funded := fare != nil && ready && fare.coversGate(e, t, offer.good.price)
+		walk(goal)
+		if funded && w.practiceFareCrossing(e, fishingOutskirts, goal, epoch) && task.state == "running" &&
+			e.assistTask == task && t.practiceFare == fare && fare.quote <= w.residentDiscretionaryGold(e) {
+			switch {
+			case t.clinic && fare.care == fareCareGate && e.char.Gold == fare.careGold:
+				fare.care, fare.returnEpoch = fareCareEntry, e.moveEpoch
+			case !t.clinic && fare.care == fareCareNone:
+				fare.returned, fare.returnEpoch = true, e.moveEpoch
+			}
+			w.liveResidentPracticeFare(e, task)
+		}
 		return true
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
@@ -190,7 +334,12 @@ func (w *World) visitorFare(e *entity, task *playerAssistTask) bool {
 		return true
 	}
 	t.destination.floor, t.area = e.floor, area.Index
+	next, gold, earned := t.next, e.char.Gold, t.session.earned
 	w.assistStationary(e, &t.next)
+	if fare != nil && fare.fieldEpoch == e.moveEpoch && offer.good.price > fare.limit && !t.next.Equal(next) &&
+		w.liveResidentPracticeFare(e, task) == fare {
+		fare.quote, fare.shortGold, fare.shortEarned = offer.good.price, gold, earned
+	}
 	return true
 }
 

@@ -482,6 +482,7 @@ const (
 	assistRadishReturn
 	assistSOTWalkResume
 	assistResidentWalkResume
+	assistResidentPractice
 )
 
 func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*playerAssistTask, assistTaskResult) {
@@ -1014,6 +1015,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			if why != "" {
 				return nil, task.rejectStart(e, assistReasonUnavailable, why)
 			}
+			g.residentPractice = mode == assistResidentPractice
 			destination.goals = g
 			if _, why := w.trainingCampaignPlan(e, destination); why != "" {
 				return nil, task.rejectStart(e, assistReasonUnavailable, why)
@@ -1200,6 +1202,10 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		e.assistOffer = nil // a different task replaces the unanswered offer
 	}
 	e.assistTask = task
+	if isResident(e) {
+		// An accepted replacement never inherits the previous shop visit.
+		e.aiActor.resident.gearShopRecheck = nil
+	}
 	w.dropResidentDecisionQuestion(e)
 	task.sendStatus(e, "running", "读取角色的任务进度", true)
 	return task, task.result()

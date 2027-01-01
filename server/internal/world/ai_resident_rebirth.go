@@ -388,6 +388,49 @@ func (w *World) restGuardianOffering(e *entity) {
 	}
 }
 
+// At the post-cave, pre-Shinzo checkpoint the campaign still needs the
+// character's own level cap. This is not authorization to enter Shinzo.
+func residentShinzoOwnLevelGap(e *entity) bool {
+	return e.char.Trans == 0 && e.char.Level < MaxLevel && e.eventDone(4) && !kingGateIncomplete(e) &&
+		!e.eventNow(69) && !e.eventDone(69) && !e.eventNow(70) && !e.eventDone(70) && !e.eventNow(71)
+}
+
+// A fixed campaign resident who already cleared the caves still needs its
+// own level cap. Give the free village training transport a chance before the
+// optional village spending below, without assigning a new quest or fare.
+// The caller has already run recovery and committed controllers for this tick.
+func (w *World) stepResidentShinzoOwnTraining(e *entity) bool {
+	if !w.aiActors.petFirstCampaign || !w.aiActors.adaptiveTraining || e.floor != fishingVillage || !residentShinzoOwnLevelGap(e) {
+		return false
+	}
+	p, r := e.aiActor, e.aiActor.resident
+	if r.circuit == nil || r.circuit.villageFloor != fishingVillage || p.owner != nil || p.commission.State == "accepted" ||
+		e.party != nil || e.busy() || e.window != nil || e.bus != nil || e.follow != nil || e.assistTask != nil || e.assistOffer != nil ||
+		r.returning || r.defeats != 0 || r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil ||
+		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil || r.stockTrip != nil ||
+		r.nativeRouteID != "" || r.trainingRoute != nil || r.supportRoute != "" || r.shinzoStorage != nil ||
+		w.residentTripCommitment(e) != "" || w.residentWorkResumePending(e) {
+		return false
+	}
+	if r.intent.Goal != "" && (r.intent.Goal != "train" || residentSelectedBid(r.intent).trainingPets != (trainingPair{})) {
+		return false
+	}
+	// A carried departure ticket or quest property is not authority to
+	// redirect a trip, even if the owner is not ready for a new one.
+	if _, held := w.playerHeldFeather(e, 5000); held != nil || w.hasItem(e, 19621) || w.hasItem(e, 19622) || w.hasItem(e, 19623) {
+		return false
+	}
+	now := w.now()
+	if now.Before(r.nextTravel) || now.Before(r.retryTrainingRoute) || now.Before(r.nativeRouteFees[heroEntryFareKey]) ||
+		w.residentCashShortfall(e) > 0 || w.freeBagSlots(e) == 0 || w.residentReturnNeedsClinic(e) || w.automaticWarpBlocked(e) {
+		return false
+	}
+	// The normal selector checks experience yield, risk, legal landing,
+	// reachability and per-stop backoff; an unavailable stop gives way.
+	floor, x, y := e.floor, e.x, e.y
+	return w.takeResidentNativeTrainingTransport(e) && (e.floor != floor || e.x != x || e.y != y)
+}
+
 func (w *World) firstPetCampaignStep(e *entity) bool {
 	if w.aiActors.petFirstCampaign && e.floor == 30607 && e.isLeader() && !e.busy() && e.party.slots[1] != nil && e.party.slots[1] == w.shinzoPartner(e) && e.party.slots[2] == nil {
 		w.leaveParty(e, false)
@@ -401,7 +444,8 @@ func (w *World) firstPetCampaignStep(e *entity) bool {
 		return false
 	}
 	if !e.eventDone(70) {
-		if e.floor == fishingVillage && !e.eventNow(69) && w.shinzoPartner(e) == nil && !w.belowEncounterHP(e, 75) {
+		// A nil partner also means that this resident is not eligible yet.
+		if e.floor == fishingVillage && !e.eventNow(69) && w.shinzoParticipant(e) && w.shinzoPartner(e) == nil && !w.belowEncounterHP(e, 75) {
 			e.aiActor.goal = "等同伴完成四洞"
 			return true
 		}

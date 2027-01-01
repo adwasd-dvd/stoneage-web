@@ -21,6 +21,7 @@ type trainingCycle struct {
 	session                     trainingSession
 	avoidUntil                  time.Time
 	gate                        bool
+	practiceFare                *residentPracticeFare
 	clinic                      bool
 	visits                      int
 	restingSince, checkAgain    time.Time
@@ -94,14 +95,17 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 		return w.holdTrainingFieldRecovery(e, policy, 85, t.earlyFieldRecovery)
 	}
 	origin := w.trainingOrigin(e)
-	if origin != 0 {
-		if t.gate && e.floor != fishingVillage {
-			return w.visitorFare(e, task)
-		}
-		if !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
-			w.stepTrainingOrigin(e, task, origin)
-			return true
-		}
+	visitor := origin != 0
+	if t.destination.selfChosenResidentPractice(e) {
+		village := practiceRecordVillage(w.elderPos(e).Floor)
+		visitor = village != 0 && village != fishingVillage
+	}
+	if visitor && t.gate && e.floor != fishingVillage {
+		return w.visitorFare(e, task)
+	}
+	if origin != 0 && !w.trainingBase(e) && !w.trainingCampaignAtStop(e) {
+		w.stepTrainingOrigin(e, task, origin)
+		return true
 	}
 	threshold := 85
 	if policy.pauseBelow > 0 {
@@ -139,7 +143,7 @@ func (w *World) stepTrainingCycle(e *entity, task *playerAssistTask) bool {
 	if resident && w.stepTrainingOverflow(e, task) {
 		return true
 	}
-	if origin != 0 && w.visitorFare(e, task) {
+	if visitor && w.visitorFare(e, task) {
 		return true
 	}
 	if resident && w.stepTrainingKit(e, task) {
@@ -161,6 +165,7 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 		return false
 	}
 	c := w.fishingResidentCircuit()
+	fare := w.liveResidentPracticeFare(e, task)
 	var goal aiWaypoint
 	switch e.floor {
 	case fishingElderHouse, fishingVillage:
@@ -187,6 +192,7 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 				w.pausePlayerAssistTaskFor(e, assistReasonBudget, fmt.Sprintf("战败回诊需 %d 石币，可用 %d，请手动治疗或补足诊费额度", cost, budget))
 				return true
 			}
+			careWasNeeded := fare != nil && fare.care == fareCareNurse && w.belowEncounterHP(e, 95)
 			paid := w.playerClinicTreatment(e, nurse, budget)
 			t.session.fees += paid
 			if paid > 0 {
@@ -204,6 +210,16 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 			}
 			t.clinic = false
 			t.visits++
+			if fare != nil && fare.care == fareCareNurse {
+				offer := w.trainingReturnOffer(e)
+				if careWasNeeded && fare.careGold-paid == e.char.Gold && !w.belowEncounterHP(e, 95) &&
+					offer.shop != nil && offer.good.price == fare.quote && fare.quote <= w.residentDiscretionaryGold(e) {
+					fare.care, fare.careGold = fareCareExit, e.char.Gold
+					w.liveResidentPracticeFare(e, task)
+				} else {
+					fare.clearTrip()
+				}
+			}
 			if t.retreats > 0 && !isResident(e) {
 				task.sendStatus(e, "running", "回诊完成，正在重新选区 · "+w.trainingReport(e, t), true)
 			}
@@ -218,7 +234,13 @@ func (w *World) stepTrainingClinic(e *entity, task *playerAssistTask) bool {
 		return true
 	}
 	task.sendStatus(e, "running", "回渔村医院补给", false)
-	w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, Action: "care"}, goal)
+	from, epoch := e.floor, e.moveEpoch
+	w.walkPlayerAssistRoute(e, task, activities.Route{Floor: from, At: activities.Point{goal.x, goal.y}, Action: "care"}, goal)
+	if fare != nil && fare.care == fareCareEntry && from == fishingVillage &&
+		w.practiceFareCrossing(e, from, goal, epoch) && t.practiceFare == fare {
+		fare.care, fare.returnEpoch = fareCareNurse, e.moveEpoch
+		w.liveResidentPracticeFare(e, task)
+	}
 	return true
 }
 
@@ -229,6 +251,38 @@ func (w *World) trainingReturnOffer(e *entity) residentSupplyPurchase {
 		def := good.def
 		return good.fame <= 0 && def.ID == 13062 && def.UseFunc == "ITEM_useWarp" && def.Argument == "0 2000 65 58" && def.Field != 1
 	})
+}
+
+// Only self-chosen solo practice with a usable fishing-village record
+// can omit the contingency purchase. Recheck on every village kit beat;
+// returnFromTraining still enforces the live native blockers at return time.
+func (w *World) trainingHasFreeLocalReturn(e *entity, task *playerAssistTask) bool {
+	t := task.training
+	if !isResident(e) || e.floor != fishingVillage || e.party != nil || e.bus != nil || e.follow != nil ||
+		e.assistTask != task || task.state != "running" || task.start.ID != trainingCampaignID || !t.pairPractice || !t.destination.campaign ||
+		t.destination.stage != 0 || t.destination.petPair || t.destination.trio ||
+		t.destination.goals == nil || t.destination.goals.target[0] <= 0 || w.automaticWarpBlocked(e) {
+		return false
+	}
+	run := e.aiActor.resident.sharedAssist
+	if run == nil || run.entity != e || run.task != task || run.id != trainingCampaignID {
+		return false
+	}
+	home, block := w.checkReturnHome(e)
+	if t.destination.selfChosenResidentPractice(e) {
+		return w.practiceFreeReturnAllowed(e, home, block)
+	}
+	return block == returnHomeAllowed && home.Floor == fishingElderHouse && w.practiceReturnLandingUsable(home)
+}
+
+func (w *World) practiceReturnLandingUsable(home data.Hometown) bool {
+	floor := w.game.Floors[home.Floor]
+	if floor == nil || !floor.In(home.X, home.Y) || !w.game.Tiles.Walkable(floor, home.X, home.Y) ||
+		w.blockedByGround(home.Floor, home.X, home.Y) {
+		return false
+	}
+	_, warp := w.game.WarpAt(home.Floor, home.X, home.Y)
+	return !warp
 }
 
 func trainingBottles(w *World, e *entity) int {
@@ -259,6 +313,15 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 			return true
 		}
 		return walk(goal, "walk")
+	}
+	if fare := w.liveResidentPracticeFare(e, task); fare != nil && fare.care == fareCareExit {
+		goal, epoch := c.leaveClinic[0], e.moveEpoch
+		walk(goal, "walk")
+		if w.practiceFareCrossing(e, fishingClinic, goal, epoch) && t.practiceFare == fare {
+			fare.care, fare.returned, fare.returnEpoch = fareCareNone, true, e.moveEpoch
+			w.liveResidentPracticeFare(e, task)
+		}
+		return true
 	}
 	if e.floor == c.gearShopFloor {
 		if !t.clinic && t.gearLevel != e.char.Level {
@@ -309,25 +372,60 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 	}
 	cash := w.residentDiscretionaryGold(e)
 	if e.floor == fishingVillage {
-		if !t.destination.trioVillageTrip() && w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && w.freeBagSlots(e) > 0 {
-			offer := w.trainingReturnOffer(e)
-			if offer.shop != nil && offer.good.price <= cash {
-				if walk(residentCounter(offer.shop), "buy") {
+		selfPractice := t.destination.selfChosenResidentPractice(e)
+		if !t.destination.trioVillageTrip() && !w.trainingHasFreeLocalReturn(e, task) {
+			if selfPractice {
+				if !w.residentPracticeOwnsReturn(e, task) {
+					w.pausePlayerAssistTask(e, "原自选练级任务已不持有返程")
 					return true
 				}
-				w.face(e, offer.shop)
-				if !w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
-					w.pausePlayerAssistTask(e, "返村羽毛购买失败，请检查余额和空位")
-				} else {
-					w.itemsChanged(e)
+				stop, why := w.trainingCampaignPlan(e, t.destination)
+				if why != "" || stop.floor == 0 || noWarpFloors[stop.floor] || !w.practiceFeatherAllowed(e) {
+					w.pausePlayerAssistTask(e, "当前练级点或携带物不允许单人羽毛返村")
+					return true
 				}
-				return true
+			}
+			if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 && (selfPractice || w.freeBagSlots(e) > 0) {
+				offer := w.trainingReturnOffer(e)
+				canBuy := offer.shop != nil && offer.good.price <= cash && (!selfPractice || w.freeBagSlots(e) > 0)
+				if selfPractice {
+					fare := w.liveResidentPracticeFare(e, task)
+					funded := fare != nil && fare.returned && fare.quote == offer.good.price && !w.belowEncounterHP(e, 95)
+					canBuy = canBuy && task.start.ConfirmGold && offer.good.price > 0 && (offer.good.price <= task.start.GoldLimit || funded)
+					if !canBuy {
+						w.pausePlayerAssistTask(e, "缺少合法返村羽毛，须有报价、空位和足够预算")
+						return true
+					}
+				}
+				if canBuy {
+					if walk(residentCounter(offer.shop), "buy") {
+						return true
+					}
+					if selfPractice {
+						// Spend this task-local decision once, even if the native sale refuses.
+						t.practiceFare = nil
+					}
+					w.face(e, offer.shop)
+					if !w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
+						w.pausePlayerAssistTask(e, "返村羽毛购买失败，请检查余额和空位")
+					} else {
+						w.itemsChanged(e)
+					}
+					return true
+				}
+			} else if selfPractice {
+				t.practiceFare = nil
 			}
 		}
 		if w.aiActors.adaptiveTraining && (w.equipResidentLoot(e) || w.trainingExchange(e)) {
 			return true
 		}
-		if t.gearLevel != e.char.Level && w.residentSupplyAt(e, c.gearShopFloor, false).shop != nil {
+		// Defer the equipment trip only on the first ready departure of
+		// self-selected practice. After a win, defeat, escape or clinic visit,
+		// reconsider equipment normally. Still check the existing bottle supply.
+		readyForFirstPractice := t.pairPractice && t.destination.goals != nil &&
+			t.wins == 0 && t.retreats == 0 && t.session.escapes == 0 && t.visits == 0 && w.residentCanFieldRecover(e)
+		if !readyForFirstPractice && t.gearLevel != e.char.Level && w.residentSupplyAt(e, c.gearShopFloor, false).shop != nil {
 			return leg(c.gearShopFloor)
 		}
 	}
@@ -376,6 +474,10 @@ func (w *World) returnFromTraining(e *entity) {
 		w.returnTrioVillage(e, task)
 		return
 	}
+	if task := e.assistTask; task != nil && task.training != nil && task.training.destination.selfChosenResidentPractice(e) {
+		w.returnResidentPractice(e, task)
+		return
+	}
 	if !isResident(e) && w.elderPos(e).Floor != fishingElderHouse {
 		w.pausePlayerAssistTask(e, "记录点不在渔村，请自行回渔村或村长家后继续")
 		return
@@ -397,6 +499,58 @@ func (w *World) returnFromTraining(e *entity) {
 	}
 	if block := w.tryReturnHome(e); block != returnHomeAllowed {
 		w.pausePlayerAssistTask(e, block.message())
+	}
+}
+
+// Keep the existing native bans and only use the same ordinary solo ticket
+// the fishing counter can quote. This is not a new warp rule.
+func (w *World) practiceFeatherAllowed(e *entity) bool {
+	return e.party == nil && e.bus == nil && e.follow == nil && e.fight == nil && e.watch == nil && !e.isFollower() &&
+		!noWarpFloors[e.floor] && !w.automaticWarpBlocked(e) &&
+		w.practiceReturnLandingUsable(data.Hometown{Floor: fishingVillage, X: 65, Y: 58})
+}
+
+func (w *World) practiceFreeReturnAllowed(e *entity, home data.Hometown, block returnHomeBlock) bool {
+	return practiceRecordVillage(home.Floor) == fishingVillage && block == returnHomeAllowed && e.party == nil && e.bus == nil &&
+		e.follow == nil && !w.automaticWarpBlocked(e) && w.practiceReturnLandingUsable(home)
+}
+
+func (w *World) residentPracticeOwnsReturn(e *entity, task *playerAssistTask) bool {
+	run := e.aiActor.resident.sharedAssist
+	return e.assistTask == task && task.state == "running" && task.start.ID == trainingCampaignID && task.training.pairPractice &&
+		run != nil && !run.closed && run.entity == e && run.task == task && run.id == trainingCampaignID
+}
+
+func (w *World) returnResidentPractice(e *entity, task *playerAssistTask) {
+	if !w.residentPracticeOwnsReturn(e, task) {
+		w.pausePlayerAssistTask(e, "原自选练级任务已不持有返程")
+		return
+	}
+	home, block := w.checkReturnHome(e)
+	village := practiceRecordVillage(home.Floor)
+	if village == 0 { // The live record no longer belongs to this practice.
+		w.pausePlayerAssistTask(e, "当前记录点不支持这条渔村自选练级返程。")
+		return
+	}
+	if w.practiceFreeReturnAllowed(e, home, block) {
+		if block := w.tryReturnHome(e); block != returnHomeAllowed {
+			w.pausePlayerAssistTask(e, block.message())
+		}
+		return
+	}
+	if w.practiceFeatherAllowed(e) {
+		if slot := w.marefiaSoloFeather(e, 13062, "0 2000 65 58"); slot >= 0 {
+			w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+			if e.floor != fishingVillage || e.x != 65 || e.y != 58 {
+				w.pausePlayerAssistTask(e, "未能使用备用羽毛回渔村")
+			}
+			return
+		}
+	}
+	if block != returnHomeAllowed {
+		w.pausePlayerAssistTask(e, block.message())
+	} else {
+		w.pausePlayerAssistTask(e, "缺少可用的回渔村单人羽毛")
 	}
 }
 

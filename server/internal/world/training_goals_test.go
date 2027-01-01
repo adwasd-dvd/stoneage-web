@@ -1,11 +1,13 @@
 package world
 
 import (
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -266,6 +268,181 @@ func TestCustomTrainingResidentDispatch(t *testing.T) {
 			t.Error("resident dispatch failed")
 		}
 	})
+}
+
+// A shared self-selected training task must not spend its first ready
+// departure on equipment. Without usable recovery the original kit still owns
+// the first step. The ready branch must continue until the same task settles XP.
+func TestResidentCustomTrainingKitDeparture615(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		recovery bool
+		wantGear bool
+		escapes  int
+		visits   int
+		wins     int
+	}{
+		{name: "needs_kit", wantGear: true},
+		{name: "ready_resumes_original_training", recovery: true},
+		{name: "after_escape", recovery: true, wantGear: true, escapes: 1},
+		{name: "after_clinic_without_win", recovery: true, wantGear: true, visits: 1},
+		{name: "after_first_win", recovery: true, wantGear: true, wins: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := trainingCampaignTestWorld(t)
+			completed := false
+			w.Do(func() {
+				npc := w.fishingTrainingTransport()
+				if npc == nil {
+					t.Error("fixture: no native training transport")
+					return
+				}
+				// Start every arm from the same nearby tile, outside the
+				// transport booth. Verify the route on the loaded overlay.
+				x, y := npc.x-2, npc.y
+				floor := game.Floors[fishingVillage]
+				if floor == nil || !floor.In(x, y) || !game.Tiles.Walkable(floor, x, y) || npcStandsAt(w, fishingVillage, x, y) {
+					t.Errorf("fixture: common departure tile is not available at (%d,%d)", x, y)
+					return
+				}
+				// Do not use a helper that can call Fatal in the world goroutine.
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Errorf("fixture: load resident: %v", err)
+					return
+				}
+				w.aiActors.nextTick = w.now().Add(time.Hour)
+				w.aiActors.scripts = map[string]*activities.Script{}
+				w.RecordAIHistory = true
+				e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, x, y)
+				if e == nil || e.x != x || e.y != y || !trainingTransportNearby(e, npc) {
+					t.Errorf("fixture: resident not at the common tile near transport (%d,%d)", x, y)
+					return
+				}
+				prepareSharedAssistResident(w, e)
+				if !tc.wantGear {
+					e.noenemy = 0 // This arm must enter and settle a native encounter.
+				}
+				e.char.Level = 9
+				e.char.Hometown, e.char.Elder, e.char.Charm, e.char.Gold = 1, -1, 100, 50000
+				// Synthetic combat strength isolates the routing/kit branch from defeat.
+				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 100, 100, 100
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				now, clock := w.now(), w.now
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				w.rnd = rand.New(rand.NewPCG(615, 1))
+				p := w.residentLevelOnePet(game.Battle.Enemies[1479], e.char.ID)
+				e.pets = &petBag{Ride: -1, Battle: 1}
+				e.pets.Pets[1] = p
+				if def := game.Items[13062]; def != nil {
+					w.addItem(e.inv, w.newItem(def)) // original spare, not the outbound fare
+				}
+				if tc.recovery {
+					// Seed a native field medicine, not recovery credits or a completed shopping step.
+					var chosen *data.ItemDef
+					for _, def := range game.Items {
+						if def.UseFunc == "ITEM_useRecovery" && def.Field != 1 && !def.DropAtLogout &&
+							argNum(def.Argument, "体", 0) >= 10 && (chosen == nil || def.ID < chosen.ID) {
+							chosen = def
+						}
+					}
+					if chosen == nil || w.addItem(e.inv, w.newItem(chosen)) < 0 {
+						t.Error("fixture: no native field medicine")
+						return
+					}
+				}
+				pets, _ := w.residentPracticeGoals(e)
+				bid := residentBid{Goal: "pet", Script: trainingCampaignID, practiceGoals: pets}
+				if pets[1] != p || !w.runResidentScoredAction(e, bid) {
+					t.Error("fixture: ordinary shared practice did not start")
+					return
+				}
+				task := e.assistTask
+				if task == nil || task.training == nil {
+					t.Error("fixture: ordinary shared practice did not bind a training task")
+					return
+				}
+				train := task.training
+				goals := train.destination.goals
+				// Isolate each completed outcome at the village boundary. These
+				// counters do not simulate the prior battle or treatment itself.
+				train.session.escapes, train.visits, train.wins = tc.escapes, tc.visits, tc.wins
+				stop, why := w.trainingCampaignPlan(e, train.destination)
+				c := w.fishingResidentCircuit()
+				door, ok := game.WarpAt(fishingVillage, c.enterGearShop.x, c.enterGearShop.y)
+				if !ok || door.ToFloor != c.gearShopFloor || len(w.aiResidentPath(e, c.enterGearShop)) == 0 {
+					t.Errorf("fixture: loaded map has no route to equipment door from (%d,%d) to (%d,%d)", e.x, e.y, c.enterGearShop.x, c.enterGearShop.y)
+					return
+				}
+				if why != "" || stop.floor == fishingVillage || stop.floor == 0 || goals == nil ||
+					!trainingTransportNearby(e, npc) || w.trainingTransportTeamBlock(e, stop) != "" ||
+					w.residentCanFieldRecover(e) != tc.recovery || w.belowEncounterHP(e, 85) ||
+					w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 || w.residentSupplyAt(e, c.gearShopFloor, false).shop == nil {
+					t.Error("fixture: must distinguish the kit decision from an inadmissible stop or absent shop", why)
+					return
+				}
+				gold, bag, cursor, targets := e.char.Gold, e.inv.String(), train.step, goals.target
+				w.advanceAssistTask(e, task)
+				if e.assistTask != task || task.state != "running" || task.training != train || train.destination.goals != goals ||
+					goals.target != targets || goals.pets[1] != p || train.step != cursor || e.char.Gold != gold || e.inv.String() != bag {
+					t.Errorf("kit/departure replaced the original training, advanced its cursor, or changed assets: sameTask=%t state=%q reason=%q detail=%q sameTraining=%t sameGoals=%t sameTargets=%t samePet=%t cursor=%d→%d gold=%d→%d sameBag=%t floor=%d",
+						e.assistTask == task, task.state, task.reason, task.result().Detail, task.training == train, train.destination.goals == goals,
+						goals.target == targets, goals.pets[1] == p, cursor, train.step, gold, e.char.Gold, e.inv.String() == bag, e.floor)
+					return
+				}
+				if tc.wantGear {
+					if (e.floor != fishingVillage || task.goal != c.enterGearShop) && e.floor != c.gearShopFloor {
+						t.Errorf("training skipped the original kit route: recovery=%t escapes=%d visits=%d wins=%d floor=%d", tc.recovery, tc.escapes, tc.visits, tc.wins, e.floor)
+						return
+					}
+					completed = true
+					return
+				}
+				if e.floor != stop.floor || e.x != stop.x || e.y != stop.y {
+					t.Error("ready training did not use its native free landing; a shop walk is not progress")
+					return
+				}
+				if w.encounterBlocked(e) {
+					t.Errorf("fixture: native encounter blocked after landing: floor=%d noenemy=%d", e.floor, e.noenemy)
+					return
+				}
+				// Do not call the battle or award code directly. The original shared
+				// executor must bind the area and start an eligible native encounter.
+				var entered bool
+				for range 119 {
+					now = now.Add(time.Second)
+					if e.assistTask != task || task.training != train || train.destination.goals != goals || goals.target != targets ||
+						goals.pets[1] != p || task.state != "running" || train.session.fees != 0 {
+						t.Error("training lost its original task, goals, pet, or no-fee status before a win")
+						return
+					}
+					w.advanceAssistTask(e, task)
+					if ft := e.fight; ft != nil {
+						if ft.room.practiceArea != w.trainingTransportArea(stop) || train.area != stop.encounter || ft.pet != 1 {
+							t.Error("battle did not bind the original training area and pet")
+							return
+						}
+						entered = true
+						w.aiBattleCommands(e)
+						w.tryResolve(ft.room)
+					}
+					if train.wins > 0 && train.session.xp[0] > 0 {
+						if e.assistTask != task || task.training != train || train.destination.goals != goals || train.session.fees != 0 ||
+							w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 {
+							t.Error("the settled win spent the return ticket or changed the original task")
+							return
+						}
+						completed = true
+						return
+					}
+				}
+				t.Errorf("no positive settled character XP on the same task: entered=%t wins=%d xp=%d", entered, train.wins, train.session.xp[0])
+			})
+			if panics := w.Panics(); !completed || panics != 0 {
+				t.Fatalf("training kit case missed its success exit: completed=%t World panics=%d", completed, panics)
+			}
+		})
+	}
 }
 
 // Seed both pets one point before their first level. Real encounter settlement

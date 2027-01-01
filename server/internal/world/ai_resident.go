@@ -18,6 +18,9 @@ const (
 )
 
 type aiResident struct {
+	practiceRankingTrace *residentPracticeRankingTrace // test-only native selection snapshot; nil unless sampled
+
+	gearShopRecheck                                                 *residentGearShopRecheck // current visit only, never saved
 	petBuffer                                                       *residentPetBufferTrip
 	bagBuffer                                                       *residentBagTrip
 	bagRetry                                                        time.Time
@@ -390,6 +393,10 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
+	if r.gearShopRecheck != nil {
+		w.checkResidentGearShopRecheck(e, r)
+		defer w.checkResidentGearShopRecheck(e, r)
+	}
 	// An intervening controller also consumes the chance to resume on arrival.
 	heroGate, original, reload := r.intent.heroGate, r.intent.Ranking, r.intent.heroReload
 	r.intent.heroGate = false
@@ -416,6 +423,7 @@ func (w *World) stepAIResident(e *entity) {
 	// storage walk may displace its only opportunity to run.
 	bufferAllowed := !heroGate && reload == nil && rescue == nil && takeoff == nil && departure == nil && genou == nil && arrival == nil
 	if !bufferAllowed {
+		r.gearShopRecheck = nil
 		r.petBuffer, r.bagBuffer = nil, nil
 	}
 	r.shinkuArrival = nil
@@ -658,8 +666,10 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 	}
-	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) && (w.prepareResidentGuardianSlot(e) || !focusedMM && w.firstPetCampaignStep(e)) {
-		return
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && !w.residentOnPetCaveTrip(e) {
+		if w.prepareResidentGuardianSlot(e) || !focusedMM && (bufferAllowed && w.stepResidentShinzoOwnTraining(e) || w.firstPetCampaignStep(e)) {
+			return
+		}
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
 		(e.char.Trans == 0 || e.char.Trans > 0 && e.char.Trans < len(transGuardians) && e.char.Level >= 100) && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
@@ -876,6 +886,7 @@ func (w *World) stepAIResident(e *entity) {
 		departure != nil && departure.valid(w.now(), r.nativeRouteFees[heroEntryFareKey])
 	deferGear := paidDeparture && e.floor == r.circuit.villageFloor && r.intent == (residentIntent{})
 	if w.aiActors.adaptiveTraining && w.startResidentSupply(e, false, deferGear) {
+		w.noteResidentGearShopSupplyStart(e)
 		return
 	}
 	if w.aiActors.residentRescue && (w.residentCreditStep(e) || w.stepResidentEmergencyForage(e)) {
@@ -1202,6 +1213,9 @@ func (w *World) stepResidentRuleAction(e *entity) {
 			})
 			return
 		}
+	}
+	if w.walkResidentGearShopReturn(e, goal) {
+		return
 	}
 	w.walkAIResident(e, goal)
 }
@@ -1788,10 +1802,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "pet":
 		if bid.Script == trainingCampaignID {
 			pets, cmd := w.residentPracticeGoals(e)
-			if pets == [PetSlots]*Pet{} || pets != bid.practiceGoals || !w.startResidentSharedGoal(e, cmd, "渔村自选练级", nil) {
+			if pets == [PetSlots]*Pet{} || pets != bid.practiceGoals || !w.startResidentSharedGoalAt(e, cmd, "渔村自选练级", nil, false, assistResidentPractice) {
 				return false
 			}
-			e.assistTask.training.pairPractice = true
+			task := e.assistTask
+			task.training.pairPractice = true
+			w.bindResidentPracticeFare(e, task)
 			return true
 		}
 		if bid.Script == trioTrainingID {
