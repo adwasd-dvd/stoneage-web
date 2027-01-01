@@ -675,7 +675,8 @@ export function stwCareTick(a, now, allow = true) {
   const at = slot => items.find(i => (i.slot ?? 0) === slot);
   if (s.pending) {
     const job = s.pending;
-    if (job.landed || job.observed(pets, at, d)) {
+    stwDiscardSeen(a, job);
+    if (job.name === "discard" ? job.landed : job.observed(pets, at, d)) {
       if (job.name === "eatMeat" && s.enabled.eatMeat)
         s.meatPick = {...s.meatPick,pile:s.meatPick.pile-1};
       if (job.name === "discard") s.discardFrom = job.slot + 1;
@@ -684,9 +685,9 @@ export function stwCareTick(a, now, allow = true) {
       s.pending = null;
       s.note = "";
     } else if (job.fought) {
-      // The server drops nothing in a fight, and an earlier drop would have
-      // sent its Inventory before BattleStart. Without a receipt this one was
-      // turned away. A receipt that does not fit the item proves nothing.
+      // The server drops nothing in a fight. This one started before the second
+      // pong and no receipt came in between, so the request was turned away.
+      // A receipt that does not fit the item proves nothing.
       s.pending = null;
       if (job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
       else stwCareDisable(s, job.name, job.label + "的回执与道具对不上，已停用，请核对背包");
@@ -742,15 +743,15 @@ export function stwCareTick(a, now, allow = true) {
     const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
     const count = d.inventory.dropCounts?.[item.slot] ?? 0;
     const before = --stwPing, after = --stwPing;
-    return send("discard", "丢弃 " + item.name, (_, find) => {
+    return send("discard", "丢弃 " + item.name, (_, find, live) => {
       const left = find(item.slot);
-      return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
+      return live.inventory.dropCounts?.[item.slot] === s.pending.opened + 1 &&
         (!left || left.instance === item.instance) && stwCareConsumed(item, left);
     }, () => {
       a.host.ping?.(before);
       a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile);
       a.host.ping?.(after);
-    }, { slot: item.slot, ground, before, after, words: null,
+    }, { slot: item.slot, ground, before, after,
       // No counted drop from this cell, and no other item put into it.
       untouched: (find, live) => (live.inventory.dropCounts?.[item.slot] ?? 0) === count &&
         (!find(item.slot) || find(item.slot).instance === item.instance) });
@@ -857,7 +858,10 @@ function stwCareConsumed(item, remaining) {
 // successful action by this player AND a fresh server-issued wild catch ID.
 export function stwCaptureStart(a, m) {
   const s = a.careSession;
-  if (s?.pending?.name === "discard" && !stwDiscardLanded(a, s.pending)) s.pending.fought = true;
+  if (s?.pending?.name === "discard") {
+    stwDiscardSeen(a, s.pending);
+    s.pending.battled = true; // the reason only if the second pong is still to come
+  }
   if (!s?.enabled?.release) return;
   s.fight = null;
   if (s.hunt !== a.stwHunt || !m.wild || m.watch || m.pvp ||
@@ -916,34 +920,47 @@ export function stwReleaseReason(p, cfg) {
   return "";
 }
 
-// Messages arrive in order, so a receipt already here belongs to the request
-// and must not be lost to the next event or to a later drop by hand.
-function stwDiscardLanded(a, job) {
+// Nothing in an Inventory, a chat line or a BattleStart names the request it
+// answers. A session handles one message at a time and answers in order, so
+// only what arrives between the two pongs around our own request is ours. Before
+// the first it belongs to a drop by hand still in flight. After the second it
+// belongs to something later. The rate limit can swallow any of the three
+// messages, so nothing counts until both pongs are in, in order. A missing one
+// leaves the request unknown: no turn, no repeat, and the rule stops.
+function stwDiscardSeen(a, job) {
+  if (job?.name !== "discard" || job.opened == null) return;
   const d = a.host.details?.();
-  return job.landed ||= !!d?.inventory?.items && job.observed(d.pets, slot => d.inventory.items.find(i => (i.slot ?? 0) === slot), d);
+  // Kept at once: a round may use up a piece of the same stack before the second pong.
+  if (d?.inventory?.items) job.seen ||= job.observed(d.pets, slot => d.inventory.items.find(i => (i.slot ?? 0) === slot), d);
 }
-
-// The server's "ground is full" line names neither the drop nor the spot, and
-// a drop by hand gets the same words. A session handles one message at a time
-// and answers in order, so only a line between the two pongs around our own
-// request is ours. It stays a candidate until the second pong: the rate limit
-// can swallow any of the three, and then the line may be that of a drop made
-// by hand right after. A missing pong leaves the request unknown.
 export function stwCareChat(a, m) {
   const job = a.careSession?.pending;
-  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard" || stwDiscardLanded(a, job)) return;
-  if (job.words != null) job.words++;
+  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard") return;
+  stwDiscardSeen(a, job);
+  if (job.opened != null) job.words++;
 }
 export function stwCarePong(a, m) {
   const job = a.careSession?.pending;
-  if (job?.name !== "discard" || m.seq !== job.before && m.seq !== job.after) return;
-  stwDiscardLanded(a, job); // before a later drop by hand changes the same cell
+  // The second pong settles it once. Whatever is noted later changes nothing.
+  if (job?.name !== "discard" || job.closed || m.seq !== job.before && m.seq !== job.after) return;
+  if (m.seq === job.before) {
+    // The count as the server was about to read our request.
+    const bag = a.host.details?.()?.inventory;
+    if (bag?.items) job.opened = bag.dropCounts?.[job.slot] ?? 0;
+    job.words = 0;
+    return;
+  }
+  stwDiscardSeen(a, job); // before a later drop by hand changes the same cell
+  job.closed = true;
+  if (job.opened == null) return;
+  job.landed = job.seen;
+  if (job.landed) return;
+  job.fought = job.battled;
   // One request gets one answer. More lines than that name nobody.
-  if (m.seq === job.after && job.words === 1) {
+  if (job.words === 1) {
     job.refused = true;
     a.careSession.note = "地面已满 · " + job.label;
   }
-  job.words = m.seq === job.before ? 0 : null;
 }
 
 // Say why an armed rule is idle. The server also refuses an automatic drop

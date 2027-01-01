@@ -270,7 +270,11 @@ test("STW #133 requires an actual own capture and never releases a pre-existing 
 
 test("STW #131 first excludes, second can reselect by memo, each drop requires a receipt", t => {
   const { a, d, page, arm, calls } = fixture(t);
+  const pings = [];
+  a.host.ping = seq => pings.push(seq);
   a.host.dropItem = (...args) => calls.push(args);
+  // The receipt of the last request comes between its two pongs.
+  const receipt = change => { for (const step of [() => stwCarePong(a, { seq:pings.at(-2) }), change, () => stwCarePong(a, { seq:pings.at(-1) })]) step(); };
   const candidate = { slot: 9, pile: 2, name: "肉", memo: "保留|普通", image: 24001,
     guard: "guard", flags: 256, instance: "one" };
   d.inventory.items = [candidate, {...candidate, slot:10, flags:0}, {...candidate, slot:53, instance:"last"}];
@@ -287,18 +291,24 @@ test("STW #131 first excludes, second can reselect by memo, each drop requires a
   stwCareTick(a, 500);
   stwCareTick(a, 1000);
   assert.deepEqual(calls, [[9,"guard:stw:one",2]]);
-  candidate.pile = 1;
-  d.inventory.dropCounts = {9:1};
+  receipt(() => {
+    candidate.pile = 1;
+    d.inventory.dropCounts = {9:1};
+  });
   stwCareTick(a, 1500);
   assert.deepEqual(calls[1], [53,"guard:stw:last",2]); // the next matching cell, then back to the first
   stwCareTick(a, 2000);
   assert.equal(calls.length, 2);
-  d.inventory.items.at(-1).pile = 1;
-  d.inventory.dropCounts[53] = 1;
+  receipt(() => {
+    d.inventory.items.at(-1).pile = 1;
+    d.inventory.dropCounts[53] = 1;
+  });
   stwCareTick(a, 2500);
   assert.deepEqual(calls[2], [9,"guard:stw:one",1]);
-  d.inventory.items.shift();
-  d.inventory.dropCounts[9]++;
+  receipt(() => {
+    d.inventory.items.shift();
+    d.inventory.dropCounts[9]++;
+  });
   stwCareTick(a, 3000);
   assert.deepEqual(calls[3], [53,"guard:stw:last",1]);
   stwCareTick(a, 12000);
@@ -325,6 +335,7 @@ function meatRun(t, items, setup, ticks = 6) {
   d.inventory.dropCounts = Array(54).fill(0);
   const picked = [];
   a.dropItems = slots => picked.push(...slots);
+  a.host.ping = seq => stwCarePong(a, { t:"Pong", seq });
   a.host.dropItem = (slot, guard, pile) => {
     const i = d.inventory.items.find(x => x.slot === slot);
     assert.deepEqual([guard, pile], [i.guard + ":stw:" + i.instance, i.pile]);
@@ -584,10 +595,14 @@ test("STW #131-auto takes one piece from each ticked cell in turn, then starts o
   const f = dropServer(t, { 1:4, 15:1 });
   f.run(250);
   f.battle = {};
+  f.answer = false; // the start and both pongs are still on the way, in that order
   f.a.host.state = () => ({ field:f.field, battle:null });
   f.run(500);
   stwCaptureStart(f.a, {});
+  pong(f, -2);
+  pong(f, -1);
   f.battle = null;
+  f.answer = true;
   f.run(4000);
   assert.deepEqual(cells(f), [1,15,15,1,1,1]);
   // By the time its turn comes the cell is judged afresh: protected or emptied is passed over.
@@ -684,10 +699,14 @@ test("STW #131-auto takes the server's full-ground line as a refusal and waits f
 test("STW #131-auto goes on after a fight took the request, and stops on a real silence", t => {
   const f = dropServer(t);
   f.battle = {};
+  f.answer = false;
   f.a.host.state = () => ({ field:f.field, battle:null }); // the start has not reached the client
   f.run(250);
   assert.equal(f.calls.length, 1);
   stwCaptureStart(f.a, {});
+  pong(f, -2);
+  pong(f, -1);
+  f.answer = true;
   f.a.host.state = () => ({ field:f.field, battle:f.battle });
   f.run(30000);
   assert.equal(f.calls.length, 1);
@@ -741,7 +760,9 @@ test("STW #131-auto keeps a confirmed piece when a drop by hand is refused befor
     const f = dropServer(t, { 1:4, 15:1 });
     f.answer = false;
     f.run(250);
+    pong(f, -2);
     bagNow(f, 9, { pile:3 });
+    pong(f, -1);
     fullGround(f);
     after(f);
     f.free = 0;
@@ -762,7 +783,9 @@ test("STW #131-auto keeps a confirmed piece when a drop by hand is refused befor
   fullGround(g);
   g.run(3000);
   assert.equal(g.calls.length, 1);
+  pong(g, -2);
   bagNow(g, 9, { pile:3 });
+  pong(g, -1);
   g.answer = true;
   g.run(500);
   assert.deepEqual(g.calls.map(c => c[0] - 8), [1,15]);
@@ -816,9 +839,11 @@ test("STW #131-auto stops when the receipt and the item disagree as a fight star
     const f = dropServer(t);
     f.answer = false;
     f.run(250);
+    pong(f, -2);
     bagNow(f, 9, change, receipt);
-    if (words) refused(f);
+    if (words) fullGround(f);
     stwCaptureStart(f.a, {});
+    pong(f, -1);
     f.battle = {};
     f.run(20000);
     assert.equal(f.calls.length, 1);
@@ -834,9 +859,11 @@ test("STW #131-auto stops when the receipt and the item disagree as a fight star
   const u = dropServer(t, { 1:4, 15:1 });
   u.answer = false;
   u.run(250);
+  pong(u, -2);
   bagNow(u, 9, { pile:3 });
   stwCaptureStart(u.a, {});
   bagNow(u, 9, { pile:2 }, 0);
+  pong(u, -1);
   u.answer = true;
   u.run(500);
   assert.deepEqual(u.calls.map(c => c[0] - 8), [1,15]);
@@ -844,8 +871,10 @@ test("STW #131-auto stops when the receipt and the item disagree as a fight star
   const g = dropServer(t);
   g.answer = false;
   g.run(250);
+  pong(g, -2);
   bagNow(g, 9, { ...other, pile:3 });
-  refused(g);
+  fullGround(g);
+  pong(g, -1);
   g.answer = true;
   g.run(30000);
   assert.equal(g.calls.length, 1);
@@ -855,8 +884,8 @@ test("STW #131-auto stops when the receipt and the item disagree as a fight star
 // PM 8249790625. The words of an earlier drop by hand arrive while the automatic one is still open.
 test("STW #131-auto never repeats a request on the words of somebody else's refusal", t => {
   // Seen late, never seen, and the same with the first pong already in or both.
-  for (const lead of [f => fullGround(f), f => { fullGround(f); pong(f, -2); }, f => { fullGround(f); pong(f, -2); pong(f, -1); },
-    f => { pong(f, -2); pong(f, -1); fullGround(f); }, f => { fullGround(f); fullGround(f); }]) {
+  for (const [lead, pongs] of [[f => fullGround(f), 0], [f => { fullGround(f); pong(f, -2); }, 1], [f => { fullGround(f); pong(f, -2); pong(f, -1); }, 2],
+    [f => { pong(f, -2); pong(f, -1); fullGround(f); }, 2], [f => { fullGround(f); fullGround(f); }, 0]]) {
     for (const seen of [2500, 8000, 9000, 0]) {
       const f = dropServer(t, { 1:4, 15:1 });
       f.answer = false;
@@ -867,12 +896,15 @@ test("STW #131-auto never repeats a request on the words of somebody else's refu
       f.run((seen || 20000) - 1500);
       assert.equal(f.calls.length, 1);
       if (!seen) { assert.equal(f.auto.checked, false); continue; }
+      if (!pongs) pong(f, -2);
       bagNow(f, 9, { pile:3 });
+      if (pongs < 2) pong(f, -1);
       f.answer = true;
       f.run(20000);
-      // In time it takes its turn. After the wait the rule is off and nothing more is sent.
-      assert.deepEqual(f.calls.map(c => c[0] - 8), seen < 8000 ? [1,15,1,1,1] : [1]);
-      assert.equal(f.auto.checked, seen < 8000);
+      // In time it takes its turn. After the wait, or after the second pong, the rule goes off and nothing more is sent.
+      const ours = seen < 8000 && pongs < 2;
+      assert.deepEqual(f.calls.map(c => c[0] - 8), ours ? [1,15,1,1,1] : [1]);
+      assert.equal(f.auto.checked, ours);
     }
   }
   // Waited out on the spot, then another item under the same name, then a step: still nothing for it.
@@ -954,7 +986,7 @@ test("STW #131-auto takes a refusal as its own only with both pongs in", t => {
     f.run(250);
     return f;
   };
-  for (const lead of open) {
+  for (const [n, lead] of open.entries()) {
     // A step half a second later, or another item under the same name after the wait.
     const f = start();
     lead(f);
@@ -977,15 +1009,16 @@ test("STW #131-auto takes a refusal as its own only with both pongs in", t => {
     g.answer = true;
     g.run(20000);
     assert.deepEqual(g.calls, [[9, "g:stw:one", 4]]);
-    // The receipt still wins whenever it is in time.
+    // The receipt still wins whenever it is in time: the first four still wait for their second pong.
     const h = start();
     lead(h);
     h.run(2250);
     bagNow(h, 9, { pile:3 });
+    if (n < 4) pong(h, -1);
     h.answer = true;
     h.run(20000);
-    assert.deepEqual(h.calls.map(c => c[0] - 8), [1,15,1,1,1]);
-    assert.equal(h.auto.checked, true);
+    assert.deepEqual(h.calls.map(c => c[0] - 8), n < 4 ? [1,15,1,1,1] : [1]);
+    assert.equal(h.auto.checked, n < 4);
   }
   // The second pong some checks later: nothing goes out before it, and then the refusal is ours.
   // A heartbeat in between changes nothing.
@@ -1019,6 +1052,87 @@ test("STW #131-auto takes a refusal as its own only with both pongs in", t => {
 });
 
 // PM 8250992674. The overview used to list walking among the pauses, while the drop went out.
+// #2803 review 8274434326. A drop by hand still in flight lands in the same
+// cell before the server reaches the automatic request, which the guard then
+// turns away: the expected count is stale. Its receipt must not be ours.
+test("STW #131-auto credits only a receipt between its own two pongs", t => {
+  const start = () => {
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.answer = false;
+    f.run(250);
+    assert.deepEqual(f.calls.map(c => c[0] - 8), [1]);
+    return f;
+  };
+  const gaps = [0, 1000]; // all at once, or with care checks in between
+  for (const gap of gaps) for (const steps of [
+    [f => bagNow(f, 9, { pile:3 }), f => pong(f, -2), f => pong(f, -1)], // by hand first, then ours turned away
+    [f => pong(f, -2), f => pong(f, -1), f => bagNow(f, 9, { pile:3 })], // ours lost to the rate limit, then by hand
+    [f => bagNow(f, 9, { pile:3 })], // neither pong: nobody's
+    [f => bagNow(f, 9, { pile:3 }), f => pong(f, -2)],
+    [f => pong(f, -2), f => bagNow(f, 9, { pile:3 })], // the tail is missing: may be a later drop by hand
+    [f => bagNow(f, 9, { pile:3 }), f => pong(f, -1)],
+    [f => pong(f, -1), f => bagNow(f, 9, { pile:3 }), f => pong(f, -2)],
+    [f => pong(f, -2), f => pong(f, -1), f => pong(f, -2), f => bagNow(f, 9, { pile:3 }), f => pong(f, -1)], // closed is closed
+    [f => bagNow(f, 9, { pile:3 }), f => stwCaptureStart(f.a, {}), f => pong(f, -2), f => pong(f, -1)],
+  ]) {
+    const f = start();
+    for (const step of steps) { step(f); f.run(gap); }
+    f.run(1000);
+    assert.equal(f.a.careSession.history.length, 0);
+    assert.equal(f.calls.length, 1);
+    f.answer = true;
+    f.run(30000);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.dropped, 0);
+    assert.equal(f.auto.checked, false);
+  }
+  // The same receipt inside the window is ours, and the turn goes on.
+  for (const gap of gaps) {
+    const f = start();
+    for (const step of [f => pong(f, -2), f => bagNow(f, 9, { pile:3 }), f => { pong(f, -1); f.answer = true; }]) {
+      assert.equal(f.calls.length, 1);
+      step(f);
+      f.run(gap);
+    }
+    f.run(5000);
+    assert.match(f.a.careSession.history.at(-1), /已更新 · 丢弃 矿/);
+    assert.deepEqual(f.calls.map(c => c[0] - 8), [1,15,1,1,1]);
+    assert.equal(f.auto.checked, true);
+  }
+});
+
+// The rate limit can swallow the pings and the drop before they reach the
+// world. A fight that starts later turned nothing away.
+test("STW #131-auto takes a fight as the reason only when it starts before the second pong", t => {
+  const fight = f => { stwCaptureStart(f.a, {}); f.battle = {}; };
+  const go = (steps, gap) => {
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.answer = false;
+    f.run(250);
+    for (const step of steps) { step(f); f.run(gap); }
+    f.run(1000);
+    f.battle = null;
+    f.answer = true;
+    f.run(30000);
+    return f;
+  };
+  for (const gap of [0, 1000]) {
+    for (const steps of [[fight], [f => pong(f, -2), fight], [fight, f => pong(f, -2)], [fight, f => pong(f, -1)],
+      [f => pong(f, -2), f => pong(f, -1), fight], [f => pong(f, -2), f => pong(f, -1), fight, f => pong(f, -1)]]) {
+      const f = go(steps, gap);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), [1]);
+      assert.equal(f.auto.checked, false);
+      assert.match(f.a.careSession.note, /未确认/);
+    }
+    for (const steps of [[fight, f => pong(f, -2), f => pong(f, -1)], [f => pong(f, -2), fight, f => pong(f, -1)]]) {
+      const f = go(steps, gap);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), [1,1,15,1,1,1]); // turned away once, then each piece once
+      assert.equal(f.dropped, 5);
+      assert.equal(f.auto.checked, true);
+    }
+  }
+});
+
 test("STW #131-auto both pages say it drops on foot and pauses in a fight, as it does", t => {
   const { a, d, page, arm, calls } = fixture(t);
   // Only the tab in view, or every tab.
@@ -1340,7 +1454,7 @@ test("STW #131 previews name exactly what the rules match, before anything is ar
       f.d.inventory.items = f.d.inventory.items.filter(i => i.slot !== slot);
       f.d.inventory.dropCounts = { ...f.d.inventory.dropCounts, [slot]:1 };
     };
-    f.a.host.ping = () => {};
+    f.a.host.ping = seq => stwCarePong(f.a, { t:"Pong", seq });
     f.arm("131-auto");
     for (let now = 0; now < 9000; now += 500) stwCareTick(f.a, now);
     assert.deepEqual(f.calls, want);
