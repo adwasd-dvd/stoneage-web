@@ -262,6 +262,9 @@ type World struct {
 
 	// featureNPCs 是 .create 写了 feature= 的 NPC（data.NPC.Feature）：对应的设定关着时藏起来（petfusion.go）
 	featureNPCs []*entity
+
+	// Installed by the world goroutine only while enqueueing final resident saves.
+	finalResidentSaveFailed func(error)
 }
 
 // New 创建一条线路的世界。seed 决定 NPC 的随机出生位置（不同线路的 NPC 站位可以不同）。
@@ -327,7 +330,8 @@ func (w *World) bornPoint(n *data.NPC) (int, int) {
 }
 
 // Run 处理指令直到 ctx 结束；退出前保存所有在线角色的位置。
-func (w *World) Run(ctx context.Context) {
+// 返回居民末次存档错误或存档队列等待超时；普通取消不算失败。
+func (w *World) Run(ctx context.Context) error {
 	save := time.NewTicker(SaveInterval)
 	defer save.Stop()
 	clock := time.NewTicker(timeManInterval)
@@ -371,6 +375,13 @@ func (w *World) Run(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
+			var residentErr error
+			w.finalResidentSaveFailed = func(err error) {
+				// The single save worker is the only writer.
+				if residentErr == nil {
+					residentErr = err
+				}
+			}
 			for _, e := range w.players {
 				if e.aiActor == nil && e.assistTask != nil {
 					if _, ok := villageCrossings[e.assistTask.start.ID]; ok {
@@ -380,15 +391,20 @@ func (w *World) Run(ctx context.Context) {
 				w.save(e)
 				w.saveProgress(e)
 			}
+			w.finalResidentSaveFailed = nil
 			w.saveFlightLessons()
-			// 等存档队列写完再退出
+			// The fence synchronizes the worker result; after a timeout it is not safe to read it.
 			done := make(chan struct{})
 			w.saves <- func() { close(done) }
 			select {
 			case <-done:
+				if residentErr != nil {
+					return fmt.Errorf("final resident profile save: %w", residentErr)
+				}
+				return nil
 			case <-time.After(10 * time.Second):
+				return fmt.Errorf("shutdown save queue: %w", context.DeadlineExceeded)
 			}
-			return
 		case f := <-w.cmds:
 			f() // Do 包好的，里面已经 safe
 		case <-w.wake:
