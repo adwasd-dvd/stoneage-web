@@ -45,7 +45,8 @@ type npcWindow struct {
 	aiOffer      *aiOffer
 	aiRequest    *aiDialogueRequest
 	npc, seq     int
-	wireSeq      int // unique for each pet hand-in page, zero elsewhere
+	wireSeq      int  // unique for each bound presentation, zero for legacy windows
+	closeOnly    bool // this specific NPC presentation accepts the explicit discard reply
 	kind         string
 	text         string
 	buttons      int
@@ -76,9 +77,48 @@ func (w *World) nextWindowSeq() int {
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
 	p.window = &npcWindow{npc: n.id, seq: seq, kind: kind, buttons: buttons, text: text}
+	if n.npc != nil && n.id != 0 && supportsWindowDiscard(n.npc.Function, kind, seq) {
+		w.bindWindowDiscard(p.window)
+	}
 	noteWindowSpot(p)
 	p.rememberResidentNPC(n, text)
-	p.client.Send(&proto.NpcWindow{ID: n.id, Kind: kind, Buttons: buttons, Seq: seq, Text: text})
+	p.client.Send(&proto.NpcWindow{ID: n.id, Kind: kind, Buttons: buttons, Seq: p.window.clientSeq(), Text: text, CancelOnClose: p.window.closeOnly})
+}
+
+// Only audited window encodings opt in; other windows can send the same
+// zero/empty tuple for business (notably the separate ID 0 trio prompt).
+// Select and item/skill prompts keep their existing cancellation semantics.
+func supportsWindowDiscard(function, kind string, seq int) bool {
+	switch function {
+	case "Dengon":
+		return kind == "wideinput" && seq == seqDengon
+	case "ItemShop":
+		return kind == "message" && seq == seqShopLimit
+	case "PetSkillShop":
+		return kind == "petskillshop" && seq == seqPetSkillShop
+	case "NPC_FreePetSkill":
+		return kind == "petskillshop" && seq == seqFreePetSkillTeach
+	case "PetShop":
+		return kind == "petselect" && (seq == seqPetShopPetSelect || seq == seqPetShopPetSelect2 || seq == seqPetDepotAdd)
+	case "PetFusion":
+		return kind == "petfusion" && seq == seqFusionSelect
+	default:
+		return false
+	}
+}
+
+func (w *World) bindWindowDiscard(win *npcWindow) {
+	if win.npc != 0 {
+		win.wireSeq, win.closeOnly = w.nextWindowSeq(), true
+	}
+}
+
+// Keep this scoped to the same opt-in windows: ID 0 prompts and other native
+// windows have their own cancellation/settlement paths.
+func dropDiscardableWindow(p *entity) {
+	if win := p.window; win != nil && win.npc != 0 && win.closeOnly {
+		p.window, p.windowSeen = nil, nil
+	}
 }
 
 type residentNPCResult struct {
@@ -132,15 +172,23 @@ func residentNPCDialogue(reason, npc, dialogue string) string {
 // NpcWindowReply 处理窗口的回传（NPC_WindowHealerWindowTalked、NPC_WarpManWindowTalked 等）。离 NPC 超过 范围+4 格不处理。
 // 这是客户端自己点的按钮：原版客户端点下去就关掉窗口（login.cpp serverWindowType0 送出 WN 后 windowTypeWN = -1）。
 func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
-	w.Do(func() {
-		if p := w.players[charID]; p != nil && p.window != nil && p.window.wireSeq != 0 {
-			if seq != p.window.wireSeq {
+	w.Do(func() { w.answerClientNpcWindow(charID, npcID, seq, button, data) })
+}
+
+func (w *World) answerClientNpcWindow(charID, npcID, seq, button int, data string) {
+	if p := w.players[charID]; p != nil {
+		if win := p.window; win != nil && win.wireSeq != 0 {
+			if npcID != win.npc || seq != win.wireSeq {
 				return
 			}
-			seq = p.window.seq
+			if win.npc != 0 && win.closeOnly && button == 0 && data == "" {
+				dropDiscardableWindow(p)
+				return // local dismissal, not a purchase, page or business cancellation
+			}
+			seq = win.seq
 		}
-		w.answerNpcWindow(charID, npcID, seq, button, data)
-	})
+	}
+	w.answerNpcWindow(charID, npcID, seq, button, data)
 }
 
 // windowClosed is the NpcWindow kind that tells a client the window it shows

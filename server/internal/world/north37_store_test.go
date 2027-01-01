@@ -38,15 +38,15 @@ func TestNorth37StorePlayer(t *testing.T) {
 	}
 	w.Talk(id, seller)
 	shop, ok := find[*proto.ShopWindow](cl.take())
-	if !ok || shop.Seq != seqShopStart {
+	if !ok {
 		t.Fatal("no shop")
 	}
-	w.NpcWindowReply(id, seller, shop.Seq, 0, "1")
+	w.NpcWindowReply(id, seller, windowWire2799(t, w, id, seller, seqShopStart, shop.Seq), 0, "1")
 	buy, ok := find[*proto.ShopWindow](cl.take())
-	if !ok || buy.Seq != seqShopBuy || len(buy.Items) == 0 || buy.Items[0].Price != 2000 {
+	if !ok || len(buy.Items) == 0 || buy.Items[0].Price != 2000 {
 		t.Fatal("single ticket")
 	}
-	w.NpcWindowReply(id, seller, buy.Seq, 0, "1|1")
+	w.NpcWindowReply(id, seller, windowWire2799(t, w, id, seller, seqShopBuy, buy.Seq), 0, "1|1")
 	cl.take()
 	clerk := 0
 	var slots []int
@@ -89,9 +89,10 @@ func TestNorth37StorePlayer(t *testing.T) {
 	w.NpcWindowReply(id, clerk, menu.Seq, 0, "1")
 	for _, slot := range slots {
 		m, ok := find[*proto.ShopWindow](cl.take())
-		if !ok || m.Seq != seqPoolPool || m.Mode != "pool" {
+		if !ok || m.Mode != "pool" {
 			t.Fatal("no deposit")
 		}
+		windowWire2799(t, w, id, clerk, seqPoolPool, m.Seq)
 		quoted := false
 		for _, it := range m.Items {
 			if it.Slot == slot && !it.Sealed && it.Price == 50 {

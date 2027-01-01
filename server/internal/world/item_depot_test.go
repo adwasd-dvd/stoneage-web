@@ -70,7 +70,8 @@ func TestNativeAccountItemDepot(t *testing.T) {
 		return list
 	}
 	list := open(id, cl, "1")
-	if list.Seq != seqItemDepotAdd || list.Rest != 50 || len(list.Items) != 2 ||
+	windowWire2799(t, w, id, n.id, seqItemDepotAdd, list.Seq)
+	if list.Rest != 50 || len(list.Items) != 2 ||
 		list.Items[0].Price != 50 || list.Items[0].Pile != 3 || !list.Items[1].Sealed {
 		t.Fatalf("incorrect original deposit listing: %+v", list)
 	}
@@ -84,7 +85,8 @@ func TestNativeAccountItemDepot(t *testing.T) {
 		t.Fatalf("deposit must move an entire stack and charge the vendor's fee once: %+v", inv)
 	}
 	list = open(sid, sc, "2")
-	if list.Seq != seqItemDepotGet || len(list.Items) != 1 || list.Items[0].Name != item.Name || list.Items[0].Pile != item.Pile {
+	windowWire2799(t, w, sid, n.id, seqItemDepotGet, list.Seq)
+	if len(list.Items) != 1 || list.Items[0].Name != item.Name || list.Items[0].Pile != item.Pile {
 		t.Fatalf("the other character must see the same stack: %+v", list)
 	}
 	if foreign, err := db.GetItemDepot(ctx, other.AccountID); err != nil || foreign != "" {

@@ -115,10 +115,10 @@ func north37FinishPlayer(t *testing.T, w *World, id int, cl *fakeClient, reload 
 			w.NpcWindowReply(id, clerk, menu.Seq, 0, "1")
 			for _, slot := range slots {
 				m, ok := find[*proto.ShopWindow](cl.take())
-				if !ok || m.Seq != seqPoolPool {
+				if !ok {
 					t.Fatal("no shop")
 				}
-				w.NpcWindowReply(id, clerk, m.Seq, 0, strconv.Itoa(slot))
+				w.NpcWindowReply(id, clerk, windowWire2799(t, w, id, clerk, seqPoolPool, m.Seq), 0, strconv.Itoa(slot))
 			}
 			reload()
 			exChar(w, id, func(e *entity) {

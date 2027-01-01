@@ -325,14 +325,16 @@ func TestPoolItemShop(t *testing.T) {
 	if it.Sealed != !poolable(g.Items[0]) {
 		t.Fatalf("能不能寄放应照道具的旗标：%+v", it)
 	}
+	windowWire2799(t, w, id, n.id, seqPoolPool, pool.Seq)
 	w.NpcWindowReply(id, n.id, pool.Seq, 0, itoa(it.Slot))
 	msgs := cl.take()
 	refusal, _ := find[*proto.ChatMsg](msgs)
 	retry, _ := find[*proto.ShopWindow](msgs)
 	if refusal == nil || !strings.Contains(refusal.Text, "钱不够") || retry == nil ||
-		retry.Seq != pool.Seq || retry.Rest != 10 || len(retry.Items) != 1 {
-		t.Fatalf("余额不足应保留同一个寄放清单：%+v / %+v", refusal, retry)
+		retry.Seq == pool.Seq || retry.Rest != 10 || len(retry.Items) != 1 {
+		t.Fatalf("余额不足应重发同业务寄放清单，不能沿用旧实例：%+v / %+v", refusal, retry)
 	}
+	windowWire2799(t, w, id, n.id, seqPoolPool, retry.Seq)
 	w.Do(func() {
 		e := w.players[id]
 		if e.char.Gold != 49 || e.char.Pool != "" {

@@ -88,8 +88,11 @@ func testAccountPetDepot(t *testing.T, sameCharacter, reborn bool) {
 	})
 	open(did, dc)
 	reply(did, seqPetDepotMenu, 0, "1")
-	expect(dc, seqPetDepotAdd, "")
-	reply(did, seqPetDepotAdd, 0, "1")
+	pick, _ := find[*proto.NpcWindow](dc.take())
+	if pick == nil || pick.Kind != "petselect" || !pick.CancelOnClose {
+		t.Fatalf("expected pet selection: %+v", pick)
+	}
+	reply(did, windowWire2799(t, w, did, n.id, seqPetDepotAdd, pick.Seq), 0, "1")
 	expect(dc, seqPetDepotAskAdd, "130 stone")
 	reply(did, seqPetDepotAskAdd, BtnYes, "")
 	expect(dc, seqPetShopEnd, "希望你再度光临")

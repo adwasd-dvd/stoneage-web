@@ -565,10 +565,14 @@ func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
 		e := w.players[int(c.ID)]
 		npc := &entity{id: 990661, name: "测试商店"}
 		w.sendShop(e, npc, &proto.ShopWindow{Seq: seqShopStart, Mode: "menu", Title: npc.name})
-		if e.window == nil || e.window.kind != "shop" {
+		if e.window == nil || e.window.kind != "shop" || e.window.seq != seqShopStart || e.window.wireSeq == 0 {
 			t.Fatalf("the shop should be the open window: %+v", e.window)
 		}
-		cl.take()
+		shown, _ := find[*proto.ShopWindow](cl.take())
+		if shown == nil || shown.Seq != e.window.wireSeq || !shown.CancelOnClose {
+			t.Error("shop wire identity mismatch")
+			return
+		}
 		w.dismissWindow(e)
 		var closed *proto.NpcWindow
 		for _, m := range cl.take() {
@@ -576,7 +580,7 @@ func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
 				closed = win
 			}
 		}
-		if e.window != nil || closed == nil || closed.Kind != windowClosed || closed.ID != npc.id || closed.Seq != seqShopStart {
+		if e.window != nil || closed == nil || closed.Kind != windowClosed || closed.ID != npc.id || closed.Seq != shown.Seq {
 			t.Errorf("dismissing the shop should close it on screen with its id and seq: %+v", closed)
 		}
 		// Nothing is open now: a second dismiss sends no stray close that

@@ -161,7 +161,7 @@ func TestPetSkillShop(t *testing.T) {
 	short := cl.take()
 	balance, _ := find[*proto.Inventory](short)
 	retry, _ := find[*proto.NpcWindow](short)
-	if balance == nil || balance.Gold != 1499 || retry == nil || retry.Seq != win.Seq {
+	if balance == nil || balance.Gold != 1499 || retry == nil || retry.Seq == win.Seq {
 		t.Fatalf("余额不足应保持余额并恢复技能清单：%+v / %+v", balance, retry)
 	}
 	w.Do(func() { w.players[id].char.Gold = 5000 })
@@ -181,12 +181,13 @@ func TestPetSkillShop(t *testing.T) {
 	if inv, _ := find[*proto.Inventory](msgs); inv == nil || inv.Gold != 3500 {
 		t.Errorf("应扣 1500 石币：%+v", inv)
 	}
-	if again, _ := find[*proto.NpcWindow](msgs); again == nil || again.Kind != "petskillshop" {
-		t.Error("买完应重新显示窗口")
+	again, _ := find[*proto.NpcWindow](msgs)
+	if again == nil || again.Kind != "petskillshop" {
+		t.Fatal("买完应重新显示窗口")
 	}
 	// 钱不够不卖
 	w.Do(func() { w.players[id].char.Gold = 10 })
-	w.NpcWindowReply(id, n.id, win.Seq, 0, "4|1|3|0")
+	w.NpcWindowReply(id, n.id, windowWire2799(t, w, id, n.id, seqPetSkillShop, again.Seq), 0, "4|1|3|0")
 	w.Do(func() {
 		if s := w.players[id].pets.Pets[slot].Skills[2]; s == 3 {
 			t.Error("钱不够不应学到")

@@ -85,9 +85,10 @@ func TestDonationLessonPair(t *testing.T) {
 					t.Fatalf("intro %+v", intro)
 				}
 				menu, _ := exReply(w, cl, id, n, intro, BtnNext)
-				if menu == nil || menu.Seq != seqFreePetSkillTeach {
+				if menu == nil || !menu.CancelOnClose {
 					t.Fatalf("menu %+v", menu)
 				}
+				windowWire2799(t, w, id, n.id, seqFreePetSkillTeach, menu.Seq)
 				fields := strings.Split(menu.Text, "|")
 				row := 0
 				for j := 3; j+2 < len(fields); j += 3 {

@@ -185,6 +185,11 @@ func (w *World) sendShop(p, n *entity, m *proto.ShopWindow) {
 		prompt = m.Main
 	}
 	p.window = &npcWindow{npc: n.id, seq: m.Seq, kind: "shop", text: m.Title + "\n" + prompt}
+	// Each ShopWindow presentation is a menu or a list whose business
+	// replies carry a non-empty selection (including the "0" Back action).
+	w.bindWindowDiscard(p.window)
+	m.Seq, m.CancelOnClose = p.window.clientSeq(), p.window.closeOnly
+	noteWindowSpot(p)
 	p.client.Send(m)
 }
 

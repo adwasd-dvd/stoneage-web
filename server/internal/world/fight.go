@@ -361,6 +361,7 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 			p.Ride.ShareHP(pf) // one pet in both roles has one HP (#623)
 		}
 	}
+	dropDiscardableWindow(m) // BattleStart closes these windows client-side without a reply.
 	m.fight = &fight{room: room, b: b, slot: slot, pet: pet}
 	room.members = append(room.members, m)
 }
