@@ -1,8 +1,10 @@
 # Stoneage development and research workflow
 
+**Start with [CORE.md](CORE.md).** Codex, Claude and Rakazo share one delivery process [#2771](https://github.com/adwasd-dvd/stoneage-web/issues/2771). Use the rules below for authority, review and safety. Neither a merge, a document nor a scheduled reminder authorizes a switch.
+
 Use GitHub Issues in `adwasd-dvd/stoneage-web` for development work, maintenance, requests, regressions and research questions. Find and link an existing issue or open one before making changes. Record the evidence, scope, and acceptance conditions. Update the issue during implementation and after testing.
 
-Distinguish local tests, isolated replay, staged binaries, deployed builds and results verified in the live world. Close a work item after its acceptance conditions are met. Reopen or link another issue for a regression. If GitHub is temporarily unavailable, preserve the pending issue/update locally and synchronize when available.
+Distinguish local tests, isolated replay, staged binaries, deployed builds and results verified in the live world. Agree the acceptance level on the original issue. For work needing deployment or later verification use `Refs #<number>` in the PR. QA records evidence for the original scenario. PM closes each item promptly once its own acceptance conditions are met and checks the resulting state. Never close a whole batch by merge or age. Reopen or link another issue for a regression. If GitHub is temporarily unavailable, preserve the pending issue/update locally and synchronize when available.
 
 Avoid restarting the live game while human players are online. Validate routine releases in isolation first. Immediately before a restart, check the timestamp and the human count for every line in the live world status. Defer a routine restart if players are online or the status cannot be verified. Record only aggregate counts.
 
@@ -10,9 +12,9 @@ Research reporting goes to the overview in issue #6 every six hours. Method and 
 
 ## Branch workflow
 
-Start each development topic from the current origin/ai-game in its own worktree. Use issue-<number>/<short-topic> for new topic branches and link the issue in the PR. Target ai-game for integration. For a stacked PR, record its parent PR and retarget the child after the parent lands.
+Split work by independently verifiable outcome and primary module (S/C/T/A/D/Q/K/P). Start each new outcome from current `origin/ai-game` in its own worktree on `issue-<number>/<module>-<topic>`. Link the original issue, declare actual interface dependencies and test the changed module and consumers in parallel where safe. Reuse matching evidence. Keep shared heavy tests serialized. PM integrates ready work without waiting for unrelated modules. Target ai-game for integration. For a stacked PR, record its parent PR and retarget the child after the parent lands.
 
-At issue closeout, record the merged commit and verification level. Review the remote branch tip against the integration branch, both ends of open PRs, worktree use, and release-source references before retiring a topic branch. Preserve the tip in the issue and use a deletion lease tied to that exact commit. Track deferred cleanup in #204.
+At issue closeout, record the merged commit and verification level. Review the remote branch tip against the integration branch, both ends of open PRs, worktree use, and release-source references before retiring a topic branch. Preserve the tip in the issue and use a deletion lease tied to that exact commit. Track deferred cleanup in #2493, the continuation of #204.
 
 ## Repository and upstream
 
@@ -44,7 +46,7 @@ Claude and Codex both work on this repository through the same GitHub account. T
 1. **Identify the author.** Start every issue comment, PR description, PR review and scheduled-task comment with `（Claude）` or `（Codex）`. The shared account does not show which agent wrote it.
 2. **Claim before working.** Claim an issue with a comment and the `agent:claude` or `agent:codex` label. Add the label when implementation actually starts.
    - Scheduled coordination re-reads the current labels before assigning or handing off work and skips issues claimed by the other agent.
-   - A shared issue such as #204 may be split. The claim comment then names the sub-scope, and the label covers only that sub-scope.
+   - A shared issue such as #2493 may be split. The claim comment then names the sub-scope, and the label covers only that sub-scope.
    - If both labels are present or claims conflict, pause hand-offs on that issue and ask the owner.
    - Do not work on an issue claimed by the other agent unless asked in that issue. Record hand-offs in the issue, then swap the label.
 3. **Cross-review every PR.** Before merging, the other agent reviews the PR.
@@ -60,7 +62,7 @@ Claude and Codex both work on this repository through the same GitHub account. T
 
    - **Independent review fallback.** If the other agent has not reviewed the exact head within 2 hours of the review request, the author may ask a fresh Claude subagent for an independent review. The subagent did not write the change and gets only the PR, its issue and the code, without the author's reasoning. Its review must meet the same requirements as above and starts with `（Claude 独立审核）`. It may stand in for the other agent's review in the high-confidence merge only when the PR changes nothing that is on by default (new behaviour behind a flag that is off by default, or tests only). Turning a flag on, releasing, or anything in rule 4 still needs the other agent's review. The other agent may still review later; a blocking finding then gets a follow-up PR.
 
-     Record the merge in the issue with the merge commit and verification level. Ask the owner instead when confidence is lower, the agents disagree, or the owner has asked to decide that topic. Merging into `ai-game` does not release anything; releases follow rule 4.
+     Record the merge in the issue with the merge commit and verification level. Ask the owner instead when confidence is lower, the agents disagree, or the owner has asked to decide that topic. Every merge into `ai-game` triggers immediate trial release assessment under rule 4. Record the actual deployment separately.
 4. **Double-check destructive and live-affecting actions.** These need a published plan or list, an independent check by the other agent, and the owner's approval of that exact commit, release artifact or deletion list before execution:
    - bulk deletion of data, directories, branches or worktrees,
    - releases, rollouts and service restarts,
@@ -78,8 +80,11 @@ Claude and Codex both work on this repository through the same GitHub account. T
    - a health check runs right after the switch, and a failure means switching back to the previous program and configuration at once;
    - the batch contains no save-format or schema migration, irreversible data change, deletion, timer or prompt change, or change to this file. Those still need the owner's approval first.
 
-   Report the release commit afterwards and record it in the release issue. With each report, give the owner a short hands-on check list for the changes players can see, and track those items in the owner-acceptance issue until the owner has tried them. A change stays at verification level "deployed, not owner-verified" until then. Keep batches small: prepare a release after every three or four merged changes. Ask the owner instead when any condition is in doubt. Scheduled tasks, including the scheduled PM run, still only gather evidence and coordinate; they do not perform the switch.
-5. **Default roles.** Either agent may take any issue after claiming it.
+   Report the release commit afterwards and record it in the release issue. With each report, give the owner a short hands-on check list for the changes players can see, and track those items in the owner-acceptance issue until the owner has tried them. A change stays at verification level "deployed, not owner-verified" until then. Follow [CORE.md](CORE.md) for each release.
+   - **7640 trial (#2520).** Account for every merge. Ship each independently playable change as soon as the gates pass. Never wait for a batch or a clock. Document why any change needs no rollout. The 4 h check and 8 h PM status report are fallbacks.
+   - **5150 production (#2347).** Recheck eligibility after 8 continuous healthy trial hours on the same artifact. Promote at most one qualified version per Tokyo day, with independent target checks and authorization. After QA verifies the actual rollout, PM must publish or reconcile the GitHub Release at the deployed commit, read back the tag and public link, and update the source issues. Retry missing records without redeploying.
+   - If an approval or safety condition is unclear, ask the owner. Scheduled tasks only gather evidence and coordinate. They do not perform the switch.
+5. **Default roles.** In Rakazo, PM owns integration, release follow-through and issue closure, QA owns independent acceptance, and developers own their modules as listed in [CORE.md](CORE.md). Authorship determines cross-review. Outside the studio either agent may take an unclaimed issue after claiming it.
    - Codex: live operations, releases and rollouts, scheduled research reports, monitoring, and long-running simulations.
    - Claude: feature development and bug fixes, code review, and independent verification of inventories, cleanup lists and research conclusions.
 
@@ -104,7 +109,7 @@ Claude and Codex both work on this repository through the same GitHub account. T
 4. Run the live game using binaries and data in fixed release directories outside temporary locations such as `.local/simulation/*`.
 5. Use `/dev/shm` only for short-lived builds, keep total usage at or below 1 GB, and clean up immediately after each build. Keep persistent worktrees on disk.
 6. Create worktrees under `~/project/stoneage-game/worktrees/issue-<number>-<topic>/`. Keep them outside simulation directories and `/dev/shm`. Remove a worktree with `git worktree remove` after its PR is merged or the task is abandoned. Use detached HEAD worktrees only for short reviews or builds and remove them the same day after use.
-7. After a PR merges into `ai-game`, record the topic branch tip in its issue, remove its worktree, and retire the remote and local branches following the checks and deletion lease in the branch workflow above. Use `git branch -d` for local branches. Review and clear deferred merged branches weekly through #204.
+7. After a PR merges into `ai-game`, record the topic branch tip in its issue, remove its worktree, and retire the remote and local branches following the checks and deletion lease in the branch workflow above. Use `git branch -d` for local branches. Review and clear deferred merged branches weekly through #2493 (index in #204).
 
 ## Simulation snapshot and rollback retention
 

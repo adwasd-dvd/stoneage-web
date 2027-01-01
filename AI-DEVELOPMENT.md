@@ -1,5 +1,7 @@
 # AI 玩法开发
 
+居民 A、共用脚本 Q 和 STW 客户端 T 按 [模块交付规则](CORE.md) 分开开发。行为变更用相同起点、种子与输入核对居民实际动作、资源净变化和原任务接回。接口不兼容时和对应服务端同验。普通开发服启动不能证明已在试玩或正式服启用。
+
 本分支起点为上游 v0.2.3（`b28455e`），包含本地已有的出生宠物修改。开发服使用独立存档。
 
 ## 启动开发服
@@ -151,7 +153,7 @@ go run ./tools/gmsvref -md -src code,go 20613       # 输出 Markdown 表，贴�
 
 用 `pause`、`resume`、`stop` 控制任务，读取 `AssistTaskStatus` 的状态和原因。等待交通道具的暂停会附 `ticket`。只有用户确认后才在 `resume` 附 `confirmTicket: true`。其他开支确认以目录和[协议定义](proto/messages.json)为准。
 
-这里记录的是 `ai-game` 分支的功能。实服版本见 [发布与验收记录](https://github.com/adwasd-dvd/stoneage-web/issues/124)。
+这里记录 `ai-game` 的功能。实际启用情况分别查 [7640 试玩验收](https://github.com/adwasd-dvd/stoneage-web/issues/2520)、[5150 正式验收](https://github.com/adwasd-dvd/stoneage-web/issues/2347) 和 [正式发行记录](https://github.com/adwasd-dvd/stoneage-web/releases)。[历史记录](https://github.com/adwasd-dvd/stoneage-web/issues/124) 仅作追溯。
 
 ## 自由对话入口
 

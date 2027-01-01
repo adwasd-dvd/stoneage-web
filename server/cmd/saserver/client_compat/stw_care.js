@@ -1,7 +1,112 @@
+// #131 1528 / 1529 list every bag cell, 15 to a page. Slot 9 is cell 1.
+const stwDiscardCells = 45;
+const stwWordsLimit = 240;
+let stwPing = 0; // counts down, the connection's own heartbeat counts up from 1
+function stwCells(text) {
+  return new Set(String(text ?? "").split(/[,，]/).map(v => v.trim())
+    .filter(v => /^[1-9]\d?$/.test(v) && Number(v) <= stwDiscardCells).map(Number));
+}
+// Cells typed by hand, such as 1-15,25-35. Any mistake refuses the whole text
+// and says why. stwCells above only reads back what an older plan saved.
+// Only full-width digits, commas and hyphens are folded. NFKC would also turn
+// 1-1⑤ or 1-1⁵ into 1-15 and drop cells nobody asked for.
+function stwCellRange(text) {
+  const cells = new Set();
+  const source = String(text ?? "").replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[，、]/g, ",").replace(/－/g, "-").replace(/[\t\r\n\u00a0\u3000]/g, " ").replace(/ *- */g, "-").trim();
+  if (!source) return { cells };
+  for (const part of source.split(/ *, *| +/)) {
+    if (!part) return { error: "多了一个逗号" };
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    const shown = part.length > 20 ? part.slice(0, 20) + "…" : part;
+    if (!m) return { error: "「" + shown + "」不是格号" };
+    const from = Number(m[1]), to = Number(m[2] ?? m[1]);
+    if (![from, to].every(n => n >= 1 && n <= stwDiscardCells)) return { error: "「" + shown + "」超出 1 至 " + stwDiscardCells };
+    if (from > to) return { error: "「" + shown + "」前大后小" };
+    for (let n = from; n <= to; n++) cells.add(n);
+  }
+  return { cells };
+}
+function stwCellText(cells) {
+  const runs = [];
+  for (const n of [...cells].sort((a,b) => a - b)) {
+    if (runs.at(-1)?.[1] === n - 1) runs.at(-1)[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs.map(([a,b]) => a === b ? String(a) : a + "-" + b).join(",");
+}
+// Tick the names now in the bag instead of typing them. Ticking changes the
+// text and nothing else. A name holding the separator would turn into several
+// wide words, so it stays out.
+function stwNamePicker(parent, title, code, input, separator, bag, changed, limit = 0, refused) {
+  const box = element("details", "", parent, { class: "stw-cells", "data-stw": code });
+  const head = element("summary", title, box);
+  const grid = element("div", "", box, { class: "sa-stw-grid" });
+  const parts = () => input.value.split(separator);
+  let picks = [];
+  const sync = () => {
+    const has = new Set(parts().map(v => v.trim()));
+    for (const [pick, name] of picks) pick.checked = !pick.disabled && has.has(name);
+  };
+  const fill = () => {
+    grid.replaceChildren();
+    const names = [...new Set(stwCareBag(bag()).map(i => i.name?.trim()).filter(Boolean))];
+    if (!names.length) element("small", "背包里没有道具", grid);
+    picks = names.map((name, n) => {
+      const row = element("label", "", grid, { class: "sa-assist-check" });
+      const pick = element("input", "", row, { type: "checkbox", autocomplete: "off", "data-stw": code + "-" + (n + 1) });
+      const split = name.includes(separator);
+      element("span", split ? name + "（名称含 " + separator + "，请手写其中一段）" : name, row);
+      pick.disabled = split;
+      pick.onchange = () => {
+        const next = pick.checked ? (input.value.trim() ? input.value + separator : "") + name
+          : parts().filter(v => v.trim() !== name).join(separator);
+        // Never cut a word short. Half a name matches more than the whole one.
+        // Taking one out of an older, longer text always counts.
+        if (limit > 0 && pick.checked && next.length > limit) {
+          pick.checked = false;
+          refused();
+          return alert("关键词最多 " + limit + " 字，放不下「" + name + "」。");
+        }
+        input.value = next;
+        changed();
+      };
+      return [pick, name];
+    });
+    sync();
+  };
+  fill();
+  // The bag may have changed since. Refill before it opens. The toggle event
+  // comes later and would replace a name already under the finger.
+  head.onclick = () => { if (!box.open) fill(); };
+  return sync;
+}
+// The same rules that decide a drop, read against the bag as it is now.
+function stwMatchText(items) {
+  if (!items.length) return "现在没有匹配";
+  const names = new Map();
+  for (const i of items) names.set(i.name, [...names.get(i.name) ?? [], i.slot - 8]);
+  return items.length + " 格 · " + [...names].map(([name, cells]) => stwCellText(cells) + " " + name).join("、");
+}
+function stwDiscardPreview(s, items) {
+  const bag = stwCareBag(items);
+  for (const [output, text] of s.previews ?? []) {
+    const value = text(bag);
+    if (output.textContent !== value) output.textContent = value;
+  }
+}
+// Name the item now in each listed cell. Selection never follows the item.
+function stwCellNames(s, items) {
+  for (const { slot, name } of s.cells ?? []) {
+    const item = items.find(i => i.slot === slot);
+    const text = (slot - 8) + (item ? " " + item.name : "");
+    if (name.textContent !== text) name.textContent = text;
+  }
+}
 // #2540. Only thresholds and the exact-name list survive logout. Each
 // automatic action must be armed anew, against the player's current roster.
 function stwCareState(a) {
-  return a.careSession ??= { enabled: {}, next: 0, note: "", history: [], eggs: new WeakMap() };
+  return a.careSession ??= { enabled: {}, next: 0, note: "", history: [], drafts: {}, eggs: new WeakMap() };
 }
 export function stwCareReset(a) {
   a.careSession = null;
@@ -22,11 +127,12 @@ export function stwCareAssess(p, cfg) {
     result || ([cfg.atk, cfg.def, cfg.agi, cfg.growth].some(n => n > 0) ? "达标" : ""),
     p.freeName ? "改名保护" : ""].filter(Boolean).join(" ");
 }
-function stwCareIdle(a, d, betweenFights = false) {
+// walking only lifts the player's own steps. Every other gate stays.
+function stwCareIdle(a, d, betweenFights = false, walking = false) {
   const s = a.host.state?.();
   return !!(a.key && s?.field?.self && d.inventory && d.pets && d.status?.hp > 0 &&
-    !d.battle && !s.battle && !s.blocked && !s.manual && !s.field.target &&
-    !s.field.locked && !s.field.waitingWarp && !s.field.self.moving?.(performance.now()) &&
+    !d.battle && !s.battle && !s.blocked && !s.field.locked && !s.field.waitingWarp &&
+    (walking || !s.manual && !s.field.target && !s.field.self.moving?.(performance.now())) &&
     a.host.teamReady?.() !== false && !a.host.workshopBusy?.() &&
     (!a.run || betweenFights && a.run.mode === "train" && !a.run.paused) && !a.serverTask && !a.drops && !a.batchDrop && !a.pendingEquip?.length && !a.useChooser);
 }
@@ -103,12 +209,43 @@ function stwCareReport(a, s, d, now) {
   if (report.textContent !== summary) report.textContent = summary;
 }
 
+// Touch browsers move a near miss onto the closest control, and the click then
+// carries the moved point. For these rows a finger counts only when it goes
+// down and comes up, alone, on the same row. Keys and the mouse stay native.
+function stwExactTap(box, codes) {
+  let tap = null;
+  const rowOf = node => {
+    const row = node?.closest("label");
+    return row && codes.some(c => row.querySelector('[data-stw="' + c + '"]')) ? row : null;
+  };
+  const rowAt = p => rowOf(document.elementFromPoint(p.clientX, p.clientY));
+  box.addEventListener("touchstart", e => {
+    tap = { row: e.touches.length === 1 ? rowAt(e.touches[0]) : null, at: e.timeStamp };
+  }, { passive: true });
+  box.addEventListener("touchend", e => {
+    if (!tap) return;
+    if (e.touches.length || rowAt(e.changedTouches[0]) !== tap.row) tap.row = null;
+    tap.at = e.timeStamp;
+  }, { passive: true });
+  box.addEventListener("touchcancel", () => { tap = null; }, { passive: true });
+  box.addEventListener("click", e => {
+    const row = rowOf(e.target);
+    if (!row || !e.detail || e.pointerType === "mouse") return;
+    const recent = tap && e.timeStamp - tap.at < 1000;
+    // Without a touch just now, only a click that claims one is refused. A desktop
+    // pen sends no touch events and is never moved. Older Safari gives no type.
+    if (recent ? tap.row !== row : e.pointerType === "touch") e.preventDefault();
+  });
+}
+
 export function renderStwCare(page, a, fieldOnly = false) {
   page.replaceChildren();
   const s = stwCareState(a), key = a.key;
   const root = element("div", "", page, { class: "sa-assist-page" });
   const cfg = a.policy.care = { wear: 10, free: 1, ...a.policy.care };
   s.box = {};
+  s.cells = [];
+  s.previews = [];
   const current = () => key && key === a.key && a.careSession === s &&
     a.settings?.open && !page.hidden && page.contains(root) && cfg === a.policy.care;
   const details = () => a.host.details?.() ?? {};
@@ -141,7 +278,7 @@ export function renderStwCare(page, a, fieldOnly = false) {
   const info = stwGroup(root, "宠物评估与背包");
   s.page = page;
   s.report = element("output", "", info, { class: "sa-stw-location" });
-  element("small", "仅在本次登录的空闲地图执行，战斗、移动和任务中暂停。操作超时会关闭对应开关，请核对结果。", info);
+  element("small", "仅在本次登录的空闲地图执行，战斗和任务中暂停。自动丢弃在正常走路时也会丢，其他各项停下后才做。操作超时会关闭对应开关，请核对结果。", info);
   const bag = stwGroup(root, "背包整理");
   toggle(bag, "stack", "自动叠加相同道具", "131-stack");
   number(bag, "耐久低于（%）", "wear", 100);
@@ -245,51 +382,188 @@ export function renderStwCare(page, a, fieldOnly = false) {
     cfg.names = list.value;
     a.savePolicy();
   };
+  const bagNow = () => details().inventory?.items ?? [];
+  const syncNames = stwNamePicker(bag, "从背包选名 · 丢弃名单", "131-manual-name", list, "\n", bagNow, () => {
+    list.onchange();
+    refresh();
+  });
   const meat = stwBox(bag, "另选没有使用效果的肉", false, "131-meat");
+  const whole = live => {
+    const names = list.value.split("\n").map(n => n.trim()).filter(Boolean);
+    return live.filter(i => i.slot >= 9 && i.guard && (names.includes(i.name) || meat.checked && stwPlainMeat(i)));
+  };
+  const refresh = () => stwDiscardPreview(s, bagNow());
+  list.oninput = () => { syncNames(); refresh(); };
+  meat.onchange = refresh;
+  element("small", "这里只认完整名称，全背包同名的都会选中，点下面按钮再确认一次后整堆丢弃，不按自动丢弃选的格。", bag);
+  s.previews.push([element("small", "", bag, { "data-stw": "131-manual-preview" }), live => {
+    const hit = whole(live);
+    return "整堆丢弃范围：" + stwMatchText(hit) + (hit.length ? "，共 " + hit.reduce((n, i) => n + (i.pile || 1), 0) + " 个" : "");
+  }]);
   element("button", "核对并丢弃", bag, { type: "button", "data-stw": "131-manual" }).onclick = () => {
     const live = details();
     if (!current() || !stwCareIdle(a, live) || s.pending) return;
-    const names = list.value.split("\n").map(n => n.trim()).filter(Boolean);
-    const slots = live.inventory.items.filter(i => i.slot >= 9 && i.guard &&
-      (names.includes(i.name) || meat.checked && stwPlainMeat(i))).map(i => i.slot);
+    const slots = whole(live.inventory.items).map(i => i.slot);
     if (!slots.length) s.note = "没有符合名单的道具";
     else a.dropItems(slots);
   };
   const auto = stwGroup(root, "自动丢弃 · 本次登录");
-  element("small", "勾选后立即执行，无需逐件确认。背包格号 1 至 45，以逗号分开。名称或说明按 | 分隔的任一关键词匹配。先排除、再包含，包含组可再次选中排除组保留的物品。两组都可能丢弃能补血的肉。", auto);
-  const edited = () => {
-    if (current() && s.enabled.discard) stwCareDisable(s, "discard", "条件已修改，重新开启自动丢弃");
+  element("small", "勾选后立即执行，无需逐件确认。正常走路时也会丢，战斗中暂停，战后继续。先选格，再填关键词，多个关键词用 | 分隔，名称或说明含任一个就算包含。先看不含，再看包含，不含一行留下的物品仍可能被包含一行丢弃。两行都可能丢弃能补血的肉。", auto);
+  const edited = (reason = "条件已修改，重新开启自动丢弃") => {
+    if (current() && s.enabled.discard) stwCareDisable(s, "discard", reason);
   };
-  for (const [mode, label, code] of [["except", "丢弃不匹配项", "131-1366"], ["include", "丢弃匹配项", "131-1368"]]) {
+  // The word may be one to keep. The old words must not go on dropping it.
+  const refused = () => edited("关键词没有收下，自动丢弃已关闭，核对后重新开启");
+  for (const [mode, label, code, list] of [["except", "丢弃道具栏 · 不含", "131-1366", "131-1528"],
+    ["include", "丢弃道具栏 · 包含", "131-1368", "131-1529"]]) {
     // Only the text outlives a login. Each group is ticked again by hand.
     const saved = cfg.discard?.[mode];
-    const text = v => typeof v === "string" ? v.slice(0, 240) : "";
+    // Read back whole. Cut at the limit, the last word could match more items.
+    const text = v => typeof v === "string" ? v : "";
     s[mode] ??= { on: false, slots: text(saved?.slots), words: text(saved?.words) };
+    const start = { cells: stwCells(s[mode].slots), words: s[mode].words, on: s[mode].on };
     const enabled = stwBox(auto, label, !!s[mode]?.on, code);
-    const edit = (field, title) => {
-      const input = element("input", "", element("label", label + title, auto), {
-        "data-stw": code + "-" + field, type: "text", maxlength: 240, autocomplete: "off",
-      });
-      input.value = s[mode]?.[field] ?? "";
-      return input;
-    };
-    const slots = edit("slots", " · 格号"), words = edit("words", " · 关键词");
+    // No maxlength on either box. A long paste would be cut without a word, and
+    // the end of ",45" cut to ",4" or half a keyword picks other items.
+    const range = element("input", "", element("label", "格段", auto), { "data-stw": list + "-range", type: "text",
+      autocomplete: "off", placeholder: "如 1-15,25-35，也可在下面点选" });
+    const picker = element("details", "", auto, { class: "stw-cells", "data-stw": list });
+    const head = element("summary", "", picker);
+    const grid = element("div", "", picker, { class: "sa-stw-grid" });
+    let picked = stwCells(s[mode].slots), span = null;
+    const spans = [], pages = [];
+    const boxes = Array.from({ length: stwDiscardCells }, (_, i) => {
+      if (i % 15 === 0) element("strong", "第 " + (i / 15 + 1) + " 页 · " + (i + 1) + " 至 " + (i + 15), grid);
+      const row = element("label", "", grid, { class: "sa-assist-check" });
+      const box = element("input", "", row, { type: "checkbox", autocomplete: "off", "data-stw": list + "-" + (i + 1) }), n = i + 1;
+      s.cells.push({ slot: i + 9, name: element("span", "", row) });
+      box.onchange = () => {
+        if (!current()) return;
+        const cells = new Set(picked);
+        if (span === null) box.checked ? cells.add(n) : cells.delete(n);
+        else for (let c = Math.min(span || n, n); c <= Math.max(span, n); c++) cells.add(c);
+        setSpan(span === 0 ? n : null);
+        choose(cells);
+      };
+      if (n % 15 === 0) {
+        const all = Array.from({ length: 15 }, (_, c) => n - c), id = n / 15;
+        const page = stwBox(grid, "整页", false, list + "-page-" + id);
+        page.onchange = () => {
+          setSpan(null);
+          choose([...picked].filter(c => !all.includes(c)).concat(page.checked ? all : []));
+        };
+        pages.push([page, all]);
+        const line = element("label", "", grid, { class: "sa-assist-check" });
+        const run = element("input", "", line, { type: "checkbox", autocomplete: "off", "data-stw": list + "-span-" + id });
+        run.onchange = () => setSpan(run.checked ? 0 : null);
+        spans.push([run, element("span", "", line)]);
+      }
+      return box;
+    });
+    // 连选: the first cell stays ticked, the second one fills the run between.
+    function setSpan(value) {
+      span = value;
+      for (const [run, name] of spans) {
+        run.checked = span !== null;
+        name.textContent = span === null ? "连选" : span ? "从 " + span + " 起，点终点" : "点起点";
+      }
+    }
+    setSpan(null);
+    const rangeNote = element("small", "", auto, { role: "status", "data-stw": list + "-range-note" });
+    const words = element("input", "", element("label", mode === "except" ? "不含关键词" : "包含关键词", auto), {
+      "data-stw": code + "-words", type: "text", autocomplete: "off",
+    });
+    words.value = s[mode].words;
+    // Beside its own words, not next to the tick that starts the following row.
+    const undo = element("button", "撤回这行的改动", auto, { type: "button", "data-stw": code + "-undo" });
     const save = () => {
       if (!current()) return;
       edited();
-      s[mode] = { on: enabled.checked, slots: slots.value, words: words.value };
-      cfg.discard = { ...cfg.discard, [mode]: { slots: slots.value, words: words.value } };
+      const row = { slots: [...picked].sort((a,b) => a - b).join(","), words: words.value };
+      s[mode] = { on: enabled.checked, ...row };
+      cfg.discard = { ...cfg.discard, [mode]: row };
       a.savePolicy();
+      show();
     };
-    enabled.onchange = slots.oninput = words.oninput = save;
+    const syncWords = stwNamePicker(auto, "从背包选名 · 加进关键词", code + "-name", words, "|", bagNow, save, stwWordsLimit, refused);
+    const preview = element("small", "", auto, { "data-stw": code + "-preview" });
+    function show() {
+      const draft = s.drafts[mode], text = stwCellText(picked);
+      boxes.forEach((box, n) => { box.checked = picked.has(n + 1); });
+      for (const [page, all] of pages) page.checked = all.every(c => picked.has(c));
+      head.textContent = "点选格子：" + (text ? text + "（" + picked.size + " 格）" : "未选");
+      rangeNote.textContent = draft ? "格段没有生效：" + stwCellRange(draft.text).error + "。改好前不能开启自动丢弃。" : "";
+      range.setAttribute("aria-invalid", String(!!draft));
+      syncWords();
+      undo.disabled = !draft && (start.on || !enabled.checked) && start.words === words.value && stwCellText(start.cells) === text;
+      refresh();
+    }
+    function choose(cells) {
+      if (!current()) return;
+      picked = new Set(cells);
+      typing = null;
+      delete s.drafts[mode];
+      range.value = stwCellText(picked);
+      save();
+    }
+    // Typing takes effect only as a whole. While the text is wrong the row keeps
+    // the cells it had before the typing began, never the part that did parse.
+    let typing = s.drafts[mode] ? picked : null;
+    range.oninput = () => {
+      if (!current()) return;
+      const { cells, error } = stwCellRange(range.value);
+      typing ??= picked;
+      setSpan(null);
+      picked = cells ?? typing;
+      if (error) s.drafts[mode] = { text: range.value };
+      else delete s.drafts[mode];
+      save();
+    };
+    range.onchange = () => {
+      if (s.drafts[mode]) return;
+      typing = null;
+      range.value = stwCellText(picked);
+    };
+    enabled.onchange = save;
+    words.oninput = () => {
+      // An older plan may hold more. It can still be shortened step by step.
+      if (words.value.length > Math.max(stwWordsLimit, s[mode].words.length)) {
+        words.value = s[mode].words;
+        refused();
+        return alert("关键词最多 " + stwWordsLimit + " 字，这次的改动没有收下。");
+      }
+      save();
+    };
+    undo.onclick = () => {
+      if (!current()) return;
+      words.value = start.words;
+      // A tick added since then goes too. Undo never adds one back.
+      if (!start.on) enabled.checked = false;
+      setSpan(null);
+      choose(start.cells);
+    };
+    range.value = s.drafts[mode]?.text ?? stwCellText(picked);
+    s.previews.push([preview, live => {
+      const rules = s.drafts[mode] ? null : stwDiscardRules({ [mode]: { ...s[mode], on: true } });
+      const why = s.drafts[mode] ? "格段写错，这行先不算" : rules ? stwMatchText(live.filter(i => stwDiscardMatch(i, rules)))
+        : "还没" + (picked.size ? "填关键词" : "选格");
+      return "这行匹配：" + why + (enabled.checked || !rules ? "" : "（这行未勾选，不会丢）");
+    }]);
+    show();
   }
+  stwCellNames(s, items);
   const plain = stwBox(auto, "丢弃无补血功能的肉 · 全背包", !!s.plain, "131-1065");
-  element("small", "只丢没有任何使用效果且允许自动丢弃的肉。回血、回气、解状态、加忠诚的肉都保留。目前道具表里没有这种肉，单开这一项不会丢东西。要丢别的道具，请填写关键词。", auto);
-  plain.onchange = () => { if (current()) { edited(); s.plain = plain.checked; } };
+  element("small", "会丢宠物忠诚肉片和六种只回气力的气力肉，整叠也会一件件丢完，气瓶选中的气力肉也不例外。能补血的肉都保留，解状态、全体回复等其他有用途的肉也保留。每次登录要重新勾选。要丢别的道具，请填写关键词。", auto);
+  plain.onchange = () => { if (current()) { edited(); s.plain = plain.checked; refresh(); } };
   toggle(auto, "discard", "自动丢弃以上匹配物品（含当前背包）", "131-auto", () => {
+    const wrong = stwDraftRow(s);
+    if (wrong) {
+      alert("「丢弃道具栏 · " + wrong + "」的格段写错了，请先改好或撤回。");
+      return false;
+    }
     const rules = stwDiscardRules(s);
     if (!rules || !a.host.dropItem || a.teamSession?.permit) {
-      alert("请先结束寄送授权，并完整填写已勾选组的格号和关键词，或选择无补血功能的肉。");
+      alert("请先结束寄送授权，并至少把一行勾选、选好格、填好关键词，或选择无补血功能的肉。");
       return false;
     }
     if ((s.enabled.eatMeat || s.pending?.name === "eatMeat") && (rules.except || rules.include)) {
@@ -297,8 +571,17 @@ export function renderStwCare(page, a, fieldOnly = false) {
       return false;
     }
     s.rules = rules;
+    s.discardFrom = 0;
     return true;
   });
+  stwExactTap(auto, ["131-1065", "131-auto"]);
+  const total = element("small", "", auto, { "data-stw": "131-preview" });
+  s.previews.push([total, live => {
+    if (stwDraftRow(s)) return "已勾选各项合计：先改好格段";
+    const rules = stwDiscardRules(s);
+    return "已勾选各项合计：" + (rules ? stwMatchText(live.filter(i => stwDiscardMatch(i, rules))) : "还没有可用的条件");
+  }]);
+  stwDiscardPreview(s, items);
   s.discardNote = element("output", stwDiscardWait(a, s), auto, { role: "status", "data-stw": "131-auto-note" });
   element("small", "仅普通可丢材料和肉。装备、任务保护物、改名与加工品跳过。取消不会撤回已发请求。仅执行这里选定的规则。", auto);
   if (fieldOnly) {
@@ -392,13 +675,34 @@ export function stwCareTick(a, now, allow = true) {
   const at = slot => items.find(i => (i.slot ?? 0) === slot);
   if (s.pending) {
     const job = s.pending;
-    if (job.observed(pets, at, d)) {
+    stwDiscardSeen(a, job);
+    if (job.name === "discard" ? job.landed : job.observed(pets, at, d)) {
       if (job.name === "eatMeat" && s.enabled.eatMeat)
         s.meatPick = {...s.meatPick,pile:s.meatPick.pile-1};
+      if (job.name === "discard") s.discardFrom = job.slot + 1;
       s.history.unshift("已更新 · " + job.label);
       s.history.length = Math.min(s.history.length, 4);
       s.pending = null;
       s.note = "";
+    } else if (job.closed && job.lost) {
+      s.pending = null;
+      stwCareDisable(s, job.name, job.label + "发送过快，服务器没有收下，已停用");
+    } else if (job.fought) {
+      // The server drops nothing in a fight. This one started before the second
+      // pong, the request did reach the world and no receipt came in between,
+      // so it was turned away. The cell still fitted the request until then, or
+      // the world may have turned it away for that, without a word.
+      // So does a trade or a stall it may have met first.
+      // A receipt that does not fit the item proves nothing.
+      s.pending = null;
+      if (job.held) stwCareDisable(s, job.name, job.label + "撞上交易或摆摊，没有等到结果，已停用，请核对背包");
+      else if (!job.stale && job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
+      else stwCareDisable(s, job.name, job.label + "的回执与道具对不上，已停用，请核对背包");
+    } else if (job.refused && !job.stale && job.untouched(at, d)) {
+      s.note = job.label + "被拒，地面已满";
+      // Only the spot it was sent from is full, and only if nothing changed there.
+      if (!job.moved) s.refusedAt = job.ground;
+      s.pending = null;
     } else if (now - job.at >= 8000) {
       stwCareDisable(s, job.name, job.label + "未确认，已停用");
       s.pending = null;
@@ -413,24 +717,64 @@ export function stwCareTick(a, now, allow = true) {
     stwCareDisable(s, "eatMeat", "选定的补血肉已变化，请重新选择。");
   stwCareReport(a, s, d, now);
   const field = a.host.state?.()?.field;
-  s.groundFull = !!(s.enabled.discard && field?.self && a.freeDropTiles?.(field) === 0);
+  const tiles = s.enabled.discard && field?.self ? a.freeDropTiles?.(field) : undefined;
+  // After a refusal wait for another spot or other ground, not for time.
+  const ground = field?.self && [field.floor, field.self.x, field.self.y, tiles].join();
+  if (s.refusedAt && s.refusedAt !== ground) s.refusedAt = null;
+  if (s.pending && s.pending.ground !== ground) s.pending.moved = true;
+  s.groundFull = tiles === 0 || !!(s.enabled.discard && s.refusedAt);
   const waiting = stwDiscardWait(a, s);
   if (s.discardNote && s.discardNote.textContent !== waiting) s.discardNote.textContent = waiting;
-  if (s.pending) return true;
-  if (!allow || a.teamSession?.permit || !stwCareIdle(a, d, true)) {
-    if (s.screen && s.catches?.size && now - s.screenAt >= 8000) {
-      stwCareDisable(s, "release", "未能安全筛宠，已保留并停止放宠");
-      if (a.run?.mode === "train") a.finish(s.note);
-    }
-    return false;
+  if (s.cells && a.settings?.open) {
+    stwCellNames(s, items);
+    stwDiscardPreview(s, items);
   }
-  function send(name, label, observed, act) {
-    s.pending = { name, label, observed, at: now };
+  if (s.pending) return true;
+  function send(name, label, observed, act, extra) {
+    s.pending = { name, label, observed, at: now, ...extra };
     s.note = "等待回执 · " + label;
     act();
     return true;
   }
   const bag = stwCareBag(items), free = 45 - bag.length;
+  function discard() {
+    if (!s.enabled.discard || s.groundFull) return false;
+    // 412DA5 goes on to the next cell after a drop and starts over at the end.
+    // Only a receipt moves the turn, so a refusal never tries cell after cell.
+    const matched = bag.filter(i => stwDiscardMatch(i, s.rules));
+    const candidate = matched.find(i => i.slot >= s.discardFrom) ?? matched[0];
+    if (!candidate) {
+      s.discardFrom = 0;
+      return false;
+    }
+    const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
+    const count = d.inventory.dropCounts?.[item.slot] ?? 0;
+    const before = --stwPing, after = --stwPing;
+    return send("discard", "丢弃 " + item.name, (_, find, live) => {
+      const left = find(item.slot);
+      return live.inventory.dropCounts?.[item.slot] === s.pending.opened + 1 &&
+        (!left || left.instance === item.instance) && stwCareConsumed(item, left);
+    }, () => {
+      a.host.ping?.(before);
+      a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile);
+      a.host.ping?.(after);
+    }, { slot: item.slot, ground, before, after,
+      // All that the world compares with the request before it looks for a fight.
+      fits: live => live.inventory.items.some(i => i.slot === item.slot && i.instance === item.instance &&
+        i.guard === item.guard && i.pile === item.pile && stwDisposable(i)),
+      // No counted drop from this cell, and no other item put into it.
+      untouched: (find, live) => (live.inventory.dropCounts?.[item.slot] ?? 0) === count &&
+        (!find(item.slot) || find(item.slot).instance === item.instance) });
+  }
+  const ready = allow && !a.teamSession?.permit;
+  if (!ready || !stwCareIdle(a, d, true)) {
+    if (s.screen && s.catches?.size && now - s.screenAt >= 8000) {
+      stwCareDisable(s, "release", "未能安全筛宠，已保留并停止放宠");
+      if (a.run?.mode === "train") a.finish(s.note);
+    }
+    // 4141C0 rescans on a timer whether or not the character is walking.
+    return ready && stwCareIdle(a, d, true, true) && discard();
+  }
   if (s.enabled.release) {
     if (s.hunt !== a.stwHunt) stwCareDisable(s, "release", "抓宠设置已变，自动放宠结束");
     else for (const [slot, id] of s.catches) {
@@ -449,18 +793,7 @@ export function stwCareTick(a, now, allow = true) {
         roster => !roster.pets.some(v => (v.slot ?? 0) === slot), () => a.host.petDrop(slot, p.releaseGuard));
     }
   }
-  if (s.enabled.discard && !s.groundFull) {
-    const candidate = bag.find(i => stwDiscardMatch(i, s.rules));
-    if (candidate) {
-      const item = { ...candidate }; // keep the pre-drop quantity even for in-place receipts
-      const count = d.inventory.dropCounts?.[item.slot] ?? 0;
-      return send("discard", "丢弃 " + item.name, (_, find) => {
-        const left = find(item.slot);
-        return a.host.details()?.inventory?.dropCounts?.[item.slot] === count + 1 &&
-          (!left || left.instance === item.instance) && stwCareConsumed(item, left);
-      }, () => a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile));
-    }
-  }
+  if (discard()) return true;
   if (s.enabled.lock) {
     const p = pets.pets.find(x => x.feedGuard === s.lock);
     const slot = p?.slot ?? 0, current = pets.battle ?? 0;
@@ -535,6 +868,11 @@ function stwCareConsumed(item, remaining) {
 // successful action by this player AND a fresh server-issued wild catch ID.
 export function stwCaptureStart(a, m) {
   const s = a.careSession;
+  if (s?.pending?.name === "discard") {
+    stwDiscardSeen(a, s.pending);
+    stwDiscardFits(a, s.pending);
+    s.pending.battled = true; // the reason only if the second pong is still to come
+  }
   if (!s?.enabled?.release) return;
   s.fight = null;
   if (s.hunt !== a.stwHunt || !m.wild || m.watch || m.pvp ||
@@ -593,6 +931,75 @@ export function stwReleaseReason(p, cfg) {
   return "";
 }
 
+// Nothing in an Inventory, a chat line or a BattleStart names the request it
+// answers. A session handles one message at a time and answers in order, so
+// only what arrives between the two pongs around our own request is ours. Before
+// the first it belongs to a drop by hand still in flight. After the second it
+// belongs to something later. The rate limit can swallow any of the three
+// messages, so nothing counts until both pongs are in, in order. A missing one
+// leaves the request unknown: no turn, no repeat, and the rule stops.
+// The limit can also take the drop alone. It says so in the same order, so its
+// error between the two pongs is about our request, which then met no fight.
+function stwDiscardSeen(a, job) {
+  if (job?.name !== "discard" || job.opened == null) return;
+  const d = a.host.details?.();
+  // Kept at once: a round may use up a piece of the same stack before the second pong.
+  if (d?.inventory?.items) job.seen ||= job.observed(d.pets, slot => d.inventory.items.find(i => (i.slot ?? 0) === slot), d);
+}
+// Checked at the first pong and as a fight starts. A cell that no longer fits by
+// then gives the request a second possible reason, and nothing tells them apart.
+// What a round uses up after that changes nothing.
+function stwDiscardFits(a, job) {
+  const d = a.host.details?.();
+  if (!d?.inventory?.items || !job.fits(d)) job.stale = true;
+}
+export function stwCareChat(a, m) {
+  const job = a.careSession?.pending;
+  if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard") return;
+  stwDiscardSeen(a, job);
+  if (job.opened != null) job.words++;
+}
+export function stwCareError(a, m) {
+  const job = a.careSession?.pending;
+  // Only these two come from the session itself, before the world sees anything.
+  if (job?.name === "discard" && job.opened != null && !job.closed && (m.code === "rate" || m.code === "bad_message")) job.lost = true;
+}
+// The world also turns a drop away in silence during a trade, at a stall of our
+// own and while we look at someone else's. A fight that starts next ends the
+// trade first, so nothing of it is left to see by then. Every change sends our
+// own mark, in the same order as the pongs, so it is kept as it comes in.
+export function stwCareMark(a, m) {
+  const job = a.careSession?.pending;
+  if (job?.name === "discard" && job.opened != null && !job.closed && (m.trade || m.vendor) &&
+      m.id === a.host.state?.()?.field?.self?.id) job.held = true;
+}
+export function stwCarePong(a, m) {
+  const job = a.careSession?.pending;
+  // The second pong settles it once. Whatever is noted later changes nothing.
+  if (job?.name !== "discard" || job.closed || m.seq !== job.before && m.seq !== job.after) return;
+  if (m.seq === job.before) {
+    // The count as the server was about to read our request.
+    const bag = a.host.details?.()?.inventory;
+    if (bag?.items) job.opened = bag.dropCounts?.[job.slot] ?? 0;
+    job.words = 0;
+    const self = a.host.state?.()?.field?.self;
+    if (self?.trade || self?.vendor) job.held = true; // since before our request
+    stwDiscardFits(a, job);
+    return;
+  }
+  stwDiscardSeen(a, job); // before a later drop by hand changes the same cell
+  job.closed = true;
+  if (job.opened == null || job.lost) return;
+  job.landed = job.seen;
+  if (job.landed) return;
+  job.fought = job.battled;
+  // One request gets one answer. More lines than that name nobody.
+  if (job.words === 1) {
+    job.refused = true;
+    a.careSession.note = "地面已满 · " + job.label;
+  }
+}
+
 // Say why an armed rule is idle. The server also refuses an automatic drop
 // during a task, so nothing is queued for later.
 function stwDiscardWait(a, s) {
@@ -602,15 +1009,19 @@ function stwDiscardWait(a, s) {
   if (a.run && a.run.mode !== "train") return "路线脚本运行中，自动丢弃暂停。";
   return s.groundFull ? "周围地面已满，移动或等地上的东西消失后继续。" : "";
 }
+// A ticked row whose typed cells are wrong keeps the whole rule from starting.
+function stwDraftRow(s) {
+  return s.except?.on && s.drafts.except ? "不含" : s.include?.on && s.drafts.include ? "包含" : "";
+}
 function stwDiscardRules(s) {
   const rules = { plain: s.plain };
   for (const key of ["except", "include"]) {
     const row = s[key];
     if (!row?.on) continue;
-    const slots = row.slots.split(/[,，]/).map(v => v.trim());
+    const cells = stwCells(row.slots);
     const words = row.words.split("|").map(v => v.trim()).filter(Boolean);
-    if (!words.length || !slots.every(v => /^[1-9]\d?$/.test(v) && Number(v) <= 45)) return null;
-    rules[key] = { words, slots: new Set(slots.map(v => Number(v) + 8)) };
+    if (!words.length || !cells.size) continue; // an unfinished row drops nothing, the other still counts
+    rules[key] = { words, slots: new Set([...cells].map(v => v + 8)) };
   }
   return rules.except || rules.include || rules.plain ? rules : null;
 }
@@ -619,15 +1030,22 @@ function stwDiscardRules(s) {
 function stwDisposable(i) {
   return !!(i.guard && i.instance && i.pile && i.flags & 256 && i.slot >= 9 && i.slot <= 53);
 }
-// Any use effect keeps the meat. The loyalty meat (#1811) restores no HP,
-// but it feeds a pet and costs a pet to obtain.
+// Any use effect keeps the meat. The button that drops whole stacks by hand
+// uses only this rule.
 function stwPlainMeat(i) {
   return stwDisposable(i) && !i.usable && i.name.includes("肉") && !i.memo?.includes("耐久力") && !i.fieldHPKey && !i.battleRecovery;
+}
+// #2708, the owner's choice for 1065 alone: the loyalty meat and the six meats
+// that restore only MP. Listed by ID, because the memos of 12888, 12896 and
+// 12897 say 耐 instead of 耐久力 although they do restore HP.
+const stwNoHealMeats = new Set([1811, 1240, 1241, 1242, 1243, 1244, 1245]);
+function stwNoHealMeat(i) {
+  return stwNoHealMeats.has(i.id) && !i.fieldHPKey && i.battleRecovery !== "hp";
 }
 function stwDiscardMatch(i, rules) {
   if (!stwDisposable(i)) return false;
   const matches = row => row.words.some(word => i.name.includes(word) || i.memo?.includes(word));
   if (rules.except?.slots.has(i.slot) && !matches(rules.except)) return true;
   if (rules.include?.slots.has(i.slot) && matches(rules.include)) return true;
-  return rules.plain && stwPlainMeat(i);
+  return rules.plain && (stwPlainMeat(i) || stwNoHealMeat(i));
 }
