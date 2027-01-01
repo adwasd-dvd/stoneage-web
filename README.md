@@ -195,7 +195,7 @@ bin/saserver                                              # 设定在 config.yam
 
 ## 开发流程
 
-[协作规则](AGENTS.md) · [居民与模型接入](AI-DEVELOPMENT.md) · [研究看板](ops/dashboard/README.md)
+[模块分工、两服发布与关单](CORE.md) · [协作规则](AGENTS.md) · [居民与模型接入](AI-DEVELOPMENT.md) · [研究看板](ops/dashboard/README.md)
 
 <details>
 <summary>分支、提交与持续集成</summary>
@@ -203,13 +203,14 @@ bin/saserver                                              # 设定在 config.yam
 协作规则以 [AGENTS.md](AGENTS.md) 为准，摘要如下：
 
 1. **先有工单**：在 [Issues](https://github.com/adwasd-dvd/stoneage-web/issues) 找到或新开一个，写清证据、范围和验收条件，开发与测试过程中持续更新。
-2. **主题分支**：从最新的 `origin/ai-game` 开独立的 worktree，分支名 `issue-<编号>/<主题>`。
+2. **按模块拆分**。一个可独立验收的成果从最新 `origin/ai-game` 开一个工作树和 `issue-<编号>/<模块>-<主题>` 短分支。跨模块只绑定真实依赖。
 3. **PR 指向默认主线 `ai-game`**，在说明里链接工单。叠在其他 PR 上时写明父 PR。`main` 仅保留为 [OpenGameSys/stoneage-web](https://github.com/OpenGameSys/stoneage-web) 的上游镜像。
 4. **标签**：`agent:claude` / `agent:codex` 表示谁认领；`needs-review:codex` / `needs-review:claude` 请另一方交叉评审；`needs-owner` 等所有者决定。
 5. **写明验证层级**：本地测试、隔离回放、候选二进制、已部署、实服验证要分开写。实服有真人在线时不重启。
-6. 提交前在 `server/` 下跑 `go vet ./...` 与 `go test ./...`，并运行 `bash scripts/check-secrets.sh`。
+6. 开发时跑模块和接口用例，推送前运行 `bash scripts/check-secrets.sh`。服务端候选在 `server/` 下跑 `go vet ./...` 和 `go test -p 1 ./...`，重测按共享锁执行。按仓库规则核准最终候选全测结果。
+7. 7640 每次合并即核对发布去向，可玩变更验过就发。5150 每日最多晋级一个已连续稳定满 8 小时的试玩制品。QA 独验后，PM 按正式运行提交更新 GitHub Release，并逐张核验关闭达到目标的 Issue。
 
-CI：指向 `ai-game` / `main` 的 PR 会跑密钥检查（`.github/workflows/check-secrets.yml`）；推送 `v*` 标签会测试、构建并发布（`.github/workflows/release.yml`）。
+PR 运行 [密钥检查](.github/workflows/check-secrets.yml)。正式服发行沿用 `live-YYYYMMDD-<短提交>` 标签并核对对应 Release。推送 `v*` 会另行触发[跨平台构建与发布](.github/workflows/release.yml)，不要用它补正式服记录。
 
 </details>
 
