@@ -834,7 +834,8 @@ test("STW #131-auto stops when the receipt and the item disagree as a fight star
   for (const [change, receipt, go] of [
     [{ ...other, pile:3 }, 1, false], [{ ...other, pile:4 }, 1, false], [{ ...other, pile:4 }, 0, false],
     [{ pile:4 }, 1, false], [{ pile:2 }, 1, false], [{ pile:3 }, 2, false], // same item, wrong amount or count
-    [{ pile:3 }, 1, true], [{}, 0, true], [{ pile:3 }, 0, true], // dropped, turned away, player dropped one by hand
+    [{ pile:3 }, 0, false], // changed first and uncounted: the world may have turned the old amount away in silence
+    [{ pile:3 }, 1, true], [{}, 0, true], // dropped, turned away
   ]) for (const words of [false, true]) {
     const f = dropServer(t);
     f.answer = false;
@@ -1178,6 +1179,70 @@ test("STW #131-auto never blames a fight for a drop the rate limit took", t => {
     const g = go([error, first, f => bagNow(f, 9, { pile:3 }), f => { second(f); error(f); f.answer = true; }], gap);
     assert.deepEqual(g.calls.map(c => c[0] - 8), [1,15,1,1,1]);
     assert.equal(g.auto.checked, true);
+  }
+});
+
+// #2803 review 8275947976. The world also turns away a count, an item or a flag
+// that no longer fits, and says nothing. A fight that starts after that had no
+// part in it, so the request stays without a known reason.
+test("STW #131-auto never blames a fight for a drop the changed cell turned away", t => {
+  const fight = f => { stwCaptureStart(f.a, {}); f.battle = {}; };
+  const first = f => pong(f, -2), second = f => pong(f, -1);
+  const go = (steps, gap) => {
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.answer = false;
+    f.run(250);
+    for (const step of steps) { step(f); f.run(gap); }
+    f.run(1000);
+    f.battle = null;
+    f.answer = true;
+    f.run(30000);
+    return f;
+  };
+  // One dropped by hand before our request, a fuller stack, an empty cell,
+  // another item, and the same item no longer free to drop.
+  for (const change of [{ pile:3 }, { pile:5 }, { pile:0 }, { instance:"two" }, { guard:"h" }, { flags:0 }]) {
+    let was;
+    const hand = f => { was = f.d.inventory; bagNow(f, 9, change, 0); }, back = f => { f.d.inventory = was; };
+    for (const gap of [0, 1000]) for (const steps of [
+      [hand, first, second], [hand, first, fight, second], [hand, fight, first, second],
+      // After the first pong but before the fight: which came first, our request
+      // or the change, does not show. Unknown, so no repeat.
+      [first, hand, second], [first, hand, fight, second],
+      // Fitting again later does not show what the world saw.
+      [hand, first, back, fight, second], [first, hand, fight, back, second],
+      // The ground is looked at last, so this line answers something else.
+      [hand, first, fullGround, second]]) {
+      const f = go(steps, gap);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), [1]); // no repeat and no other cell
+      assert.equal(f.dropped, 0);
+      assert.equal(f.a.careSession.history.length, 0);
+      assert.equal(f.auto.checked, false);
+      assert.match(f.a.careSession.note, steps.includes(fight) ? /对不上/ : /未确认/);
+    }
+  }
+  for (const gap of [0, 1000]) {
+    // The fight met the very stack we asked for. What a round uses up later
+    // is no part of the reason.
+    for (const [steps, want] of [[[first, fight, second], [1,1,15,1,1,1]], [[fight, first, second], [1,1,15,1,1,1]],
+      [[first, fight, f => bagNow(f, 9, { pile:3 }, 0), second], [1,1,15,1,1]],
+      [[first, fight, second, f => bagNow(f, 9, { pile:3 }, 0)], [1,1,15,1,1]],
+      [[first, fight, second, f => bagNow(f, 9, { pile:0 }, 0)], [1,15]]]) {
+      const f = go(steps, gap);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), want);
+      assert.equal(f.dropped, want.length - 1);
+      assert.equal(f.auto.checked, true);
+    }
+    // Dropped first, fight second: the receipt moves the turn on.
+    const g = go([first, f => bagNow(f, 9, { pile:3 }), fight, second], gap);
+    assert.deepEqual(g.calls.map(c => c[0] - 8), [1,15,1,1,1]);
+    assert.equal(g.auto.checked, true);
+    // Refused on full ground: the same cell waits for other ground.
+    for (const late of [f => {}, f => bagNow(f, 9, { pile:3 }, 0)]) {
+      const h = go([first, fullGround, late, second, f => { f.free = 0; }], gap);
+      assert.deepEqual(h.calls.map(c => c[0] - 8), [1]);
+      assert.equal(h.auto.checked, true);
+    }
   }
 });
 

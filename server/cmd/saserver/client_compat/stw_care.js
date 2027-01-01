@@ -690,12 +690,13 @@ export function stwCareTick(a, now, allow = true) {
     } else if (job.fought) {
       // The server drops nothing in a fight. This one started before the second
       // pong, the request did reach the world and no receipt came in between,
-      // so it was turned away.
+      // so it was turned away. The cell still fitted the request until then, or
+      // the world may have turned it away for that, without a word.
       // A receipt that does not fit the item proves nothing.
       s.pending = null;
-      if (job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
+      if (!job.stale && job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
       else stwCareDisable(s, job.name, job.label + "的回执与道具对不上，已停用，请核对背包");
-    } else if (job.refused && job.untouched(at, d)) {
+    } else if (job.refused && !job.stale && job.untouched(at, d)) {
       s.note = job.label + "被拒，地面已满";
       // Only the spot it was sent from is full, and only if nothing changed there.
       if (!job.moved) s.refusedAt = job.ground;
@@ -756,6 +757,9 @@ export function stwCareTick(a, now, allow = true) {
       a.host.dropItem(item.slot, item.guard + ":stw:" + item.instance, item.pile);
       a.host.ping?.(after);
     }, { slot: item.slot, ground, before, after,
+      // All that the world compares with the request before it looks for a fight.
+      fits: live => live.inventory.items.some(i => i.slot === item.slot && i.instance === item.instance &&
+        i.guard === item.guard && i.pile === item.pile && stwDisposable(i)),
       // No counted drop from this cell, and no other item put into it.
       untouched: (find, live) => (live.inventory.dropCounts?.[item.slot] ?? 0) === count &&
         (!find(item.slot) || find(item.slot).instance === item.instance) });
@@ -864,6 +868,7 @@ export function stwCaptureStart(a, m) {
   const s = a.careSession;
   if (s?.pending?.name === "discard") {
     stwDiscardSeen(a, s.pending);
+    stwDiscardFits(a, s.pending);
     s.pending.battled = true; // the reason only if the second pong is still to come
   }
   if (!s?.enabled?.release) return;
@@ -939,6 +944,13 @@ function stwDiscardSeen(a, job) {
   // Kept at once: a round may use up a piece of the same stack before the second pong.
   if (d?.inventory?.items) job.seen ||= job.observed(d.pets, slot => d.inventory.items.find(i => (i.slot ?? 0) === slot), d);
 }
+// Checked at the first pong and as a fight starts. A cell that no longer fits by
+// then gives the request a second possible reason, and nothing tells them apart.
+// What a round uses up after that changes nothing.
+function stwDiscardFits(a, job) {
+  const d = a.host.details?.();
+  if (!d?.inventory?.items || !job.fits(d)) job.stale = true;
+}
 export function stwCareChat(a, m) {
   const job = a.careSession?.pending;
   if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard") return;
@@ -959,6 +971,7 @@ export function stwCarePong(a, m) {
     const bag = a.host.details?.()?.inventory;
     if (bag?.items) job.opened = bag.dropCounts?.[job.slot] ?? 0;
     job.words = 0;
+    stwDiscardFits(a, job);
     return;
   }
   stwDiscardSeen(a, job); // before a later drop by hand changes the same cell
