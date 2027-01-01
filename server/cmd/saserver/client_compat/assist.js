@@ -5510,7 +5510,10 @@ export class FieldAssist {
     this.showTimedItem(timed, applied ? "已生效" : "未确认生效，本小时不重试");
   }
 
-  teamChat(m) { stwTeamChat(this, m); }
+  pong(m) { stwCarePong(this, m); }
+  serverError(m) { stwCareError(this, m); }
+  marked(m) { stwCareMark(this, m); }
+  teamChat(m) { stwCareChat(this, m); stwTeamChat(this, m); }
   quizReply(m) { return stwQuizReply(this,m); }
   teamChanged(m) {
     const rule = this.teamSession?.rosterRule;
