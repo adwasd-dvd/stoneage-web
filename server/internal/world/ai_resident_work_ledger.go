@@ -1411,7 +1411,7 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	if res.fundedActivity() {
 		bid.fundedDispatch = res
 	}
-	if w.deferHeroFeatherDispatch(e, bid) {
+	if w.genouResumeCooling(e, bid, now) || w.genouResumeFareBlocked(e, bid) || w.deferHeroFeatherDispatch(e, bid) {
 		return
 	}
 	bid.Reason = "接回：" + res.Title
@@ -1439,7 +1439,7 @@ func (w *World) residentWorkResumePending(e *entity) bool {
 		return false
 	}
 	l := e.aiActor.resident.workLedger
-	return l != nil && !l.fromPreviousLife(e) && (l.Resume != nil && w.now().Before(l.Resume.Deadline) || w.residentWorkFillerPending(e))
+	return l != nil && !l.fromPreviousLife(e) && (l.Resume != nil && w.now().Before(l.Resume.Deadline) && !w.genouResumeCooling(e, l.Resume.Bid, w.now()) && !w.genouResumeFareBlocked(e, l.Resume.Bid) || w.residentWorkFillerPending(e))
 }
 
 // noteResidentWorkScriptEnd books a script's end on its short line.

@@ -44,7 +44,7 @@ func (w *World) settleBattleDonation(recipient, payer *entity, gold int) bool {
 		if e.aiActor != nil {
 			c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
 			c.Items = e.inv.String()
-			raw, err := json.Marshal(w.aiActorSnapshot(e, c))
+			raw, err := json.Marshal(w.aiActorSnapshotWithPets(e, c, &pets))
 			if err != nil {
 				return change, err
 			}

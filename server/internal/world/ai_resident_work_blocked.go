@@ -684,6 +684,14 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 	// resume queued here is known before any filler is considered.
 	for i := 0; i < len(l.Blocked); {
 		b := &l.Blocked[i]
+		// A pet swap can appear to fill the old level gap while the native
+		// task cannot start. Keep the original block and do other work rather
+		// than minting a ten-minute resume that will expire during protection.
+		if b.Released.IsZero() && b.Reason == residentBlockPetWeak &&
+			(w.genouResumeCooling(e, b.Bid, now) || w.genouResumeFareBlocked(e, b.Bid)) {
+			i++
+			continue
+		}
 		// An outbound receipt may still fund a return load. Don't count
 		// that cash as available for the quest until freight settles.
 		if b.earnQuest != "" && now.Before(b.earnStartUntil) && (r.freightAccount.ReturnClerk != 0 || residentHasFreight(e)) {

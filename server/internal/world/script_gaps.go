@@ -642,6 +642,18 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 	if why := after.checkoutBlock(w, e); why != "" {
 		return nil, why
 	}
+	if after.genouFirst {
+		for i := range order {
+			line := &order[i]
+			line.genouRetryFare = line.item.Name == "feather:1400" && line.good.price > 0
+			if line.genouRetryFare {
+				if why := w.genouPaidRetryBlock(e); why != "" {
+					return nil, why
+				}
+			}
+		}
+	}
+
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,
 		care: &playerAssistCare{kind: careSupply, circuit: c, side: side, started: w.now(), supply: &playerAssistSupply{lines: order}}}
 	if after.resume != nil {
