@@ -428,3 +428,43 @@ func TestSecondhandScriptBagFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestSecondhandCraftedDishCannotCashOut(t *testing.T) {
+	w, n, seller, _, _ := usedFixture(t)
+	w.Do(func() {
+		const dish = 12759
+		def := &data.ItemDef{ID: dish, Type: data.ItemDish, Name: "俄式宠物食物1", Cost: 50000, CanPetMail: true, UseFunc: "ITEM_useRecovery"}
+		w.game.Items[dish] = def
+		w.usedPrices[dish] = usedBounds{checked: true}
+		_, raw, ok := w.readUsedShelf()
+		if !ok || seller.aiActor != nil {
+			t.Error("fixture requires a live shelf and the human checkout")
+			return
+		}
+		for i := 0; i < 2; i++ {
+			it := &Item{ID: dish, Merged: true}
+			seller.inv[bagFirst] = it
+			if w.shopSell(seller, n, strconv.Itoa(bagFirst)) || seller.char.Gold != 0 || seller.inv[bagFirst] != it {
+				t.Errorf("crafted dish %d changed the bag or paid out: gold %d", i, seller.char.Gold)
+				return
+			}
+		}
+		if _, after, ok := w.readUsedShelf(); !ok || after != raw {
+			t.Error("refused dish changed the shelf")
+		}
+		// An unmarked instance still uses the ordinary fallback quote.
+		if got, ok := w.instanceSalePrice(seller, n, &Item{ID: dish}); !ok || got != 2500 {
+			t.Errorf("ordinary fallback changed: %d, %t", got, ok)
+		}
+		// A synthetic explicitly listed rate models c_can_mm precedence;
+		// this is not evidence that the real 26 entries include 12759.
+		n.npc.Arg = "EVENT|sell_rate:0.8|LimitItemNo:19629-19632,12759|ItemList:0"
+		listed, ok := w.npcSellPrice(n, def)
+		if got, accepted := w.instanceSalePrice(seller, n, seller.inv[bagFirst]); !ok || listed <= 0 || !accepted || got != listed {
+			t.Errorf("explicit native bid not preserved: got %d/%t native %d/%t", got, accepted, listed, ok)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("World panicked")
+	}
+}

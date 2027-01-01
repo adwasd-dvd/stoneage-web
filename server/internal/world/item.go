@@ -777,8 +777,10 @@ func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 				return
 			}
 		}
-		// 同种可堆叠的道具叠在一起
-		if other != nil && other.ID == it.ID && from >= data.EquipSlots && to >= data.EquipSlots {
+		// In the manual bag move, unlike a checked stack, differing provenance
+		// falls through to the existing whole-slot exchange.
+		if other != nil && other.ID == it.ID && from >= data.EquipSlots && to >= data.EquipSlots &&
+			it.Merged == other.Merged && it.QuestReward == other.QuestReward && it.AngelMissionID == other.AngelMissionID {
 			if def := w.game.Items[it.ID]; def != nil && def.CanPile {
 				limit := w.inventoryPileLimit(e)
 				if e.mergeBagPile(from, to, limit) {

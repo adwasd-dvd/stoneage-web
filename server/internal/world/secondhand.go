@@ -109,6 +109,12 @@ func (w *World) instanceSalePrice(p, n *entity, it *Item) (int, bool) {
 	if accepted {
 		return price, price >= 0
 	}
+	// Unlisted manufactured consumables have no guaranteed cash-out.
+	// Keep original bids, gear prices, and the verified raw inputs that a
+	// failed merge can return but a recipe cannot manufacture as products.
+	if it.Merged && !usedEquipment(d) && !usedReturnedInput(d) {
+		return 0, false
+	}
 	divisor := 20
 	if usedEquipment(d) {
 		divisor = 10
@@ -120,6 +126,13 @@ func (w *World) instanceSalePrice(p, n *entity, it *Item) (int, bool) {
 		}
 	}
 	return price, true
+}
+
+// Limit the exception to reviewed ordinary inputs; Merged alone does not
+// distinguish returned ingredients from products. Require the live definition
+// to remain a non-dish input that cannot also be a recipe output.
+func usedReturnedInput(d *data.ItemDef) bool {
+	return (d.ID == 1540 || d.ID == 1545) && d.Type == data.ItemOther && d.CanMergeFrom && !d.CanMergeTo
 }
 
 const usedLimit = 16
@@ -280,6 +293,69 @@ func saleSignature(it *Item, price int) string {
 	return fmt.Sprintf("%d/%t/%s", price, it.inlayArgumentCleared, raw)
 }
 
+// List and quantity views both show Name; only the focused list row shows Info.
+func departmentSaleRow(row *proto.ShopItem, d *data.ItemDef, it *Item) {
+	status := ""
+	switch {
+	case row.Sealed:
+		status = "[拒收]"
+	case row.Price == 0:
+		status = "[无偿]"
+	}
+	kind := ""
+	if usedInlaid(it) {
+		kind += "镶"
+	}
+	if it.Crush > 0 {
+		kind += "损"
+	}
+	row.Name = fmt.Sprintf("%s[格%d%s]%s", status, row.Slot-data.EquipSlots+1, kind, row.Name)
+	detail := strings.TrimSpace(itemParams(d, it, 100) + " " + itemDamage(d, it))
+	if row.Sealed {
+		detail = "此物拒收。\n" + detail
+	} else if row.Price == 0 {
+		detail = "无偿回收，不返还石币。\n" + detail
+	}
+	row.Info = detail + "\n" + row.Info
+}
+
+func usedInlaid(it *Item) bool {
+	return it.Inlay != "" || it.Magic != nil || it.InlaidDamage != nil
+}
+
+// Display only the public count; a stored destination or recipient is not
+// shop copy. Uses is remaining for recording travel; Used counts spent uses
+// for magic and encounter items. One-use goods need no separate counter.
+func usedChargeInfo(d *data.ItemDef, it *Item) string {
+	if d.Uses <= 0 {
+		return ""
+	}
+	left := d.Uses
+	switch d.UseFunc {
+	case "ITEM_useWarpForNum":
+		if it.Arg != "" {
+			left = it.Uses
+		}
+	case "ITEM_LoverSelectUser":
+		if it.Arg == "" {
+			return fmt.Sprintf("设定对象后可用%d次", left)
+		}
+		left = it.Uses
+		if left > d.Uses {
+			return "次数无效"
+		}
+	case "ITEM_useMagic":
+		// At zero, the next cast consumes the item instead of decrementing.
+		left = max(0, left-max(0, it.Used)) + 1
+	case "ITEM_useDeathcounter":
+		// The last use consumes the item instead of decrementing.
+		left = max(1, left-max(0, it.Used))
+	default:
+		return ""
+	}
+	return fmt.Sprintf("可用余%d次", max(0, left))
+}
+
 func (w *World) sendDepartmentPage(p, n *entity, m *proto.ShopWindow) {
 	if !department(n) {
 		w.sendShop(p, n, m)
@@ -290,10 +366,8 @@ func (w *World) sendDepartmentPage(p, n *entity, m *proto.ShopWindow) {
 		m.Main = "普通物品可回收，0 石币表示无偿处理。"
 		for i := range m.Items {
 			row := &m.Items[i]
-			if !row.Sealed && row.Price == 0 {
-				row.Name = "[无偿]" + row.Name
-				row.Info = "无偿回收，不返还石币。" + row.Info
-			}
+			it := p.inv[row.Slot]
+			departmentSaleRow(row, w.itemDef(it), it)
 		}
 		page.sales = map[int]string{}
 		for _, row := range m.Items {
@@ -311,9 +385,13 @@ func (w *World) sendDepartmentPage(p, n *entity, m *proto.ShopWindow) {
 				continue
 			}
 			d := w.itemDef(&l.Item)
-			info := fmt.Sprintf("大黑屋余%d件 单价%d %s %s", l.Item.Pile, price, itemParams(d, &l.Item, 100), itemDamage(d, &l.Item))
+			info := fmt.Sprintf("大黑屋余%d件 单价%d", l.Item.Pile, price)
+			if charges := usedChargeInfo(d, &l.Item); charges != "" {
+				info += "\n" + charges
+			}
+			info += "\n" + strings.TrimSpace(itemParams(d, &l.Item, 100)+" "+itemDamage(d, &l.Item))
 			label := "[二手]"
-			if l.Item.Inlay != "" || l.Item.Magic != nil || l.Item.InlaidDamage != nil {
+			if usedInlaid(&l.Item) {
 				label = "[精品]"
 			}
 			if l.Item.Crush > 0 {

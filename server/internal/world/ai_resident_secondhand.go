@@ -45,8 +45,12 @@ func (w *World) departmentJunkPrice(e, n *entity, slot int, d *data.ItemDef) (in
 	if it == nil || it.Merged || it.Inlay != "" || it.Magic != nil || it.Name != "" || usedEquipment(d) || residentExchangeDrop(d.ID) || personalMaterial(d.ID) || w.residentProtectedItem(d) {
 		return 0, false
 	}
+	gold, ceiling := e.char.Gold, maxGold(e.char.Trans)
+	if gold >= ceiling {
+		return 0, false // A negative remainder rounds to zero for multi-item piles.
+	}
 	price, ok := w.instanceSalePrice(e, n, it)
-	if !ok || price > (maxGold(e.char.Trans)-1-e.char.Gold)/it.count() || price < w.residentBuybackQuote(e, d) {
+	if !ok || price > (ceiling-1-gold)/it.count() || price < w.residentBuybackQuote(e, d) {
 		return 0, false
 	}
 	if price == 0 && (d.Cost >= residentFieldKeepValue || d.CanMergeFrom) {

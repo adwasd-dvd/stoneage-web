@@ -288,3 +288,119 @@ func TestResidentDepartmentNextDecision2178(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentDepartmentZeroPriceSpace2178(t *testing.T) {
+	for _, tc := range []string{"zero_only", "paid_deadline_then_zero", "protected_only", "zero_refusal_is_not_retried"} {
+		t.Run(tc, func(t *testing.T) {
+			w, n, _, _, _ := usedFixture(t)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				r := e.aiActor.resident
+				w.removeFromFloor(e)
+				e.x, e.y = n.x-1, n.y
+				w.addToFloor(e)
+				e.char.Level, e.char.Gold, e.char.HP, e.char.Trans = 102, 1197, -1, 1
+				e.setEventDone(4)
+				e.eqRand = 100 // room is not proof that the hunt started
+				e.inv = &inventory{}
+				for slot := bagFirst; slot < len(e.inv); slot++ {
+					e.inv[slot] = &Item{ID: testTrash, QuestReward: true}
+				}
+				for i := 0; i < 3; i++ {
+					e.inv[bagFirst+i] = &Item{ID: testTrash, QuestReward: tc == "protected_only"}
+				}
+				if tc == "paid_deadline_then_zero" {
+					for _, offset := range []int{0, 3} {
+						e.inv[bagFirst+offset] = &Item{ID: testMaterial, Pile: 4}
+					}
+				}
+				pool := make([]*Item, itemPoolLimit(e))
+				for i := range pool {
+					pool[i] = &Item{ID: testMaterial}
+				}
+				e.char.Pool = poolString(pool)
+				poolBefore := e.char.Pool
+				before := *e.inv
+				w.aiActors.workLedger = residentLedgerOn
+				const quest = "hero-island-entry"
+				prog := &residentHeroIslandEntryScript
+				w.aiActors.activityScripts = map[string]*activities.Script{quest: prog}
+				w.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
+				goal := &residentEarnGoal{For: residentLedgerQuestTitle(quest), Target: 8680, Until: now.Add(time.Hour)}
+				r.earnGoal = goal
+				r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{
+					Key: "script:" + prog.ID, Bid: residentBid{Goal: "quest", Quest: quest, Script: prog.ID},
+					Reason: residentBlockGold, NeedGold: goal.Target, At: *now, RetryAfter: goal.Until,
+					earnStartUntil: goal.Until, earnQuest: quest,
+				}}}
+				block := &r.workLedger.Blocked[0]
+				shelf, _, ok := w.readUsedShelf()
+				price, quoted := w.instanceSalePrice(e, n, e.inv[bagFirst+1])
+				if !ok || quoted != (tc != "protected_only") || price != 0 || w.residentFareBlock(e) != block ||
+					!r.training.gateLayover || !dispositionReady(e) || w.freeBagSlots(e) != 0 {
+					t.Error("fixture did not expose a full bag, live zero quote and original fare block")
+					return
+				}
+				step := func(delay time.Duration) bool {
+					*now = now.Add(delay)
+					e.stepTokens = StepBurst
+					return w.prepareAIResident(e)
+				}
+				gold, serial, lots := e.char.Gold, shelf.Serial, len(shelf.Lots)
+				check := func(free int) {
+					t.Helper()
+					got, _, ok := w.readUsedShelf()
+					if !ok || got.Serial != serial+uint64(free) || len(got.Lots) != lots || e.char.Gold != gold ||
+						w.freeBagSlots(e) != free || e.char.Pool != poolBefore || r.earnGoal != goal || w.residentFareBlock(e) != block {
+						t.Errorf("wrong settlement: free=%d/%d gold=%d/%d shelf=%+v", w.freeBagSlots(e), free, e.char.Gold, gold, got)
+					}
+					for slot := bagFirst; slot < len(e.inv); slot++ {
+						it := e.inv[slot]
+						if slot < bagFirst+free && it != nil || slot >= bagFirst+free && (it != before[slot] || (slot >= bagFirst+4 || tc == "protected_only") && !it.QuestReward) {
+							t.Errorf("wrong resident slot %d: %+v", slot, it)
+						}
+					}
+				}
+				switch tc {
+				case "zero_only":
+					step(time.Second)
+					check(1)
+					step(time.Second)
+					check(2)
+				case "paid_deadline_then_zero":
+					q := w.quoteLivelihoodDepartmentSlot(e, n, bagFirst, prog.Requirements().Items)
+					if q.offer.total <= 0 || !step(time.Second) || r.packedForage == nil || e.inv[bagFirst] != nil || e.char.Gold != gold+q.offer.total {
+						t.Error("positive checkout must settle before the paid handoff expires")
+						return
+					}
+					gold, lots = e.char.Gold, lots+1
+					check(1)
+					step(r.packedForage.until.Sub(*now))
+					check(2)
+					if p := r.packedForage; r.departmentSale == nil || !r.departmentSale.stopped || p == nil || p.department || p.savings != goal {
+						t.Error("zero recovery must not reopen paid commerce")
+					}
+				case "protected_only":
+					step(time.Second)
+					check(0)
+					return
+				case "zero_refusal_is_not_retried":
+					e.savingFollowTalk = true
+					if !step(time.Second) || r.departmentSale == nil || !r.departmentSale.zeroFailed {
+						t.Error("fixture did not exercise the native zero checkout refusal")
+					}
+					check(0)
+					e.savingFollowTalk = false
+					step(time.Second)
+					check(0)
+					return
+				}
+				step(time.Second)
+				check(2) // no third zero disposal or second positive sale
+			})
+			if w.Panics() != 0 {
+				t.Error("World panicked")
+			}
+		})
+	}
+}

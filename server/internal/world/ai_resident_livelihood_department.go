@@ -11,7 +11,8 @@ import (
 // A quote describes this slot and this counter for the current World decision.
 // Even an empty offer is not evidence that the resident may drop the item.
 type livelihoodDepartmentQuote struct {
-	offer  residentShopOffer
+	offer  residentShopOffer // positive bid only
+	zero   residentShopOffer // independently eligible zero-price disposal
 	reason string
 }
 
@@ -50,8 +51,11 @@ func (w *World) quoteLivelihoodDepartmentSlot(e, shop *entity, slot int, keep []
 			return livelihoodDepartmentQuote{reason: "unresolved-refusal"}
 		}
 	}
-	if price <= 0 {
-		return livelihoodDepartmentQuote{reason: "zero-recovery"}
+	if price == 0 {
+		return livelihoodDepartmentQuote{
+			zero:   residentShopOffer{shop: shop, slot: slot, count: it.count()},
+			reason: "zero-recovery",
+		}
 	}
 	return livelihoodDepartmentQuote{
 		offer:  residentShopOffer{shop: shop, slot: slot, count: it.count(), total: price * it.count()},
@@ -66,10 +70,13 @@ type residentDepartmentSale struct {
 	key         string
 	at, until   time.Time
 	need        int
+	intent      residentIntent
 	savings     *residentEarnGoal
 	purpose     string
 	savingsEnds time.Time
 	stopped     bool
+	zeroFailed  bool
+	zeroWalkEnd time.Time
 }
 
 func (s *residentDepartmentSale) sameBlock(b *residentWorkBlock) bool {
@@ -138,12 +145,10 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 		return false, false
 	}
 	free := w.freeBagSlots(e)
-	if w.stopLivelihoodDepartment(e, now, free) {
-		return true, false
-	}
+	paidStopped := w.stopLivelihoodDepartment(e, now, free)
 	p := r.packedForage
 	if p != nil && !p.department {
-		return false, false
+		return paidStopped, false
 	}
 	if p != nil {
 		if !now.Before(p.until) || r.intent != p.intent || p.savings != r.earnGoal {
@@ -154,13 +159,13 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 			return true, false // do not sell again; ordinary work/hunt rechecks next
 		}
 	} else if !r.training.gateLayover || free >= residentForageSlots {
-		return false, false
+		return paidStopped, false
 	}
 	if w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || r.workLedger.fromPreviousLife(e) {
 		if p != nil {
 			r.packedForage = nil
 		}
-		return p != nil, false
+		return paidStopped || p != nil, false
 	}
 	b := w.residentFareBlock(e)
 	if b == nil || b.Key == "" || !b.blocked(now) || b.filling(now) || !w.packedForageSavings(b, r.earnGoal, now) ||
@@ -168,7 +173,11 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 		if p != nil {
 			r.packedForage = nil
 		}
-		return p != nil, false
+		return paidStopped || p != nil, false
+	}
+	if s := r.departmentSale; paidStopped && (s.zeroFailed || !s.sameBlock(b) || s.need != b.NeedGold ||
+		s.savings != r.earnGoal || s.purpose != r.earnGoal.For || !s.savingsEnds.Equal(r.earnGoal.Until) || s.intent != r.intent) {
+		return true, false
 	}
 	if hurt || !w.aiActors.adaptiveTraining || !dispositionReady(e) || e.aiActor.entity != e ||
 		e.stall != nil || activeWalkGear(e).item != nil || !w.residentLedgerPlanReady(e, r.workLedger) || w.residentClinicBeforeMarket(e) ||
@@ -178,7 +187,7 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 	}
 	pool := parsePool(e.char.Pool)
 	if len(pool) < itemPoolLimit(e) || poolString(pool) != e.char.Pool {
-		return p != nil, false
+		return paidStopped || p != nil, false
 	}
 	if now.Before(r.usedCheck) || p != nil && p.saleFailed {
 		return true, false
@@ -195,46 +204,73 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 		return true, false
 	}
 	keep := w.aiActors.scripts[b.Bid.Script].Requirements().Items // bound by packedForageSavings above
-	var offer residentShopOffer
+	var offer, zero residentShopOffer
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		q := w.quoteLivelihoodDepartmentSlot(e, shop, slot, keep)
-		if q.offer.shop != nil && (offer.shop == nil || q.offer.total < offer.total) {
+		if !paidStopped && q.offer.shop != nil && (offer.shop == nil || q.offer.total < offer.total) {
 			offer = q.offer // same ascending positive price order as bagJunkAt
 		}
+		if zero.shop == nil && q.zero.shop != nil {
+			zero = q.zero
+		}
+	}
+	if offer.shop == nil && r.training.gateLayover && free < residentForageSlots {
+		offer = zero // no implicit permission from a refused or unknown quote
 	}
 	if offer.shop == nil {
-		return true, false // no eligible offer here, not evidence of no outlet
+		return true, false
 	}
 	counter := residentCounter(shop)
 	near := counter.reached(e.x, e.y)
 	if !near && len(w.aiResidentPath(e, counter)) == 0 {
 		return true, false
 	}
-	if p == nil {
+	goal := r.earnGoal // the independently checked original fare binding
+	newHandoff := func(department bool) *packedForage {
 		until := now.Add(45 * time.Second)
-		if r.earnGoal.Until.Before(until) {
-			until = r.earnGoal.Until
+		if goal.Until.Before(until) {
+			until = goal.Until
 		}
-		p = &packedForage{key: b.Key, at: b.At, until: until, need: b.NeedGold, intent: r.intent, savings: r.earnGoal, department: true}
+		return &packedForage{key: b.Key, at: b.At, until: until, need: b.NeedGold, intent: r.intent, savings: goal, department: department}
+	}
+	if p == nil && !paidStopped {
+		p = newHandoff(true)
 		r.packedForage = p
 		r.departmentSale = &residentDepartmentSale{
-			character: e.char.ID, key: b.Key, at: b.At, until: until, need: b.NeedGold, savings: r.earnGoal,
-			purpose: r.earnGoal.For, savingsEnds: r.earnGoal.Until,
+			character: e.char.ID, key: p.key, at: p.at, until: p.until, need: p.need, intent: p.intent, savings: goal,
+			purpose: goal.For, savingsEnds: goal.Until,
 		}
 	}
 	if !near {
+		if paidStopped {
+			s := r.departmentSale
+			if s.zeroWalkEnd.IsZero() {
+				s.zeroWalkEnd = now.Add(45 * time.Second)
+			}
+			if !now.Before(s.zeroWalkEnd) {
+				return true, false
+			}
+		}
 		w.walkAIResident(e, counter)
 		return true, true // movement is not a sale; reselect/reprice on arrival
 	}
 	// We priced this exact live slot at this counter in the same World call.
 	// Full-slot sale only. All goods and money still go through native checkout.
 	if !w.sellResidentDepartmentOffer(e, offer, now) {
-		p.saleFailed = true
+		if p != nil {
+			p.saleFailed = true
+		}
 		r.departmentSale.stopped = true
+		r.departmentSale.zeroFailed = offer.total == 0
 		return true, true // no alternate slot, drop, or generic replay this tick
 	}
-	if e.char.Gold >= p.need || w.freeBagSlots(e) >= residentForageSlots {
+	if e.char.Gold >= b.NeedGold || w.freeBagSlots(e) >= residentForageSlots {
 		r.departmentSale.stopped = true
+		if paidStopped && w.freeBagSlots(e) >= residentForageSlots {
+			// Real empty slots can request the ordinary one-shot hunt recheck.
+			// No paid counter order or expired allowance is restored.
+			r.packedForage = newHandoff(false)
+		}
 	}
 	return true, true // the next decision reads real money and free slots
 }
