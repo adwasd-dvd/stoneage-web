@@ -438,7 +438,11 @@ func TestResidentDepartmentIndependentDrop2810(t *testing.T) {
 				case "absent_counter", "positive_for_later":
 					w.removeFromFloor(n)
 					if tc == "positive_for_later" {
-						id = testMaterial
+						// Use transferable, non-stackable grit cheap enough for the
+						// old junk policy but still worth a future department quote.
+						d := *w.game.Items[id]
+						d.Cost = 30
+						w.game.Items[id] = &d
 					}
 				case "script_and_quest_keep":
 					prog := &activities.Script{ID: "still-blocked-2810", RequiredItems: []int{id}}
@@ -449,6 +453,24 @@ func TestResidentDepartmentIndependentDrop2810(t *testing.T) {
 				}
 				for offset := range 4 {
 					e.inv[bagFirst+offset] = &Item{ID: id}
+				}
+				if tc == "positive_for_later" {
+					it := e.inv[bagFirst]
+					d := w.itemDef(it)
+					_, _, canDrop := w.dropTile(e, false, "item", "gold")
+					if d.CanPile || !canDrop || !w.usedAllowed(e, it) || usedBase(d, it) != 30 || len(w.residentFieldJunk(e, true)) != 4 {
+						t.Error("fixture must leave four separate, droppable slots worth a future department quote")
+						return
+					}
+					for _, shop := range w.floors[e.floor] {
+						if shop.npc != nil && shop.npc.Function == "ItemShop" {
+							price, quoted := w.npcSellPrice(shop, d)
+							if department(shop) && !shop.hidden() || quoted && price > 0 {
+								t.Error("fixture must not leave a live department counter or an original positive quote")
+								return
+							}
+						}
+					}
 				}
 				if tc == "ground_full" {
 					for _, m := range MOVE {
