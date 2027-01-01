@@ -120,6 +120,11 @@ func main() {
 		log.Error("log 要是 debug / info / warn / error", "log", cfg.Log)
 		os.Exit(1)
 	}
+	residentAIScope, err := readAIScope(os.Getenv("STONEAGE_AI_SCOPE"), cfg.Addr)
+	if err != nil {
+		log.Error("AI 模型范围配置错误", "err", err)
+		os.Exit(1)
+	}
 	saveLock, err := lockSave(cfg.DB)
 	if err != nil {
 		log.Error("无法独占游戏存档", "err", err)
@@ -224,21 +229,12 @@ func main() {
 		log.Error("AI 模型配置错误", "err", err)
 		os.Exit(1)
 	}
-	dialogues, err := readAIDialogue(game, provider)
+	dialogues, actorBrain, err := wireAIModels(game, provider, cfg.Addr, residentAIScope, enableAIPlayers)
 	if err != nil {
 		log.Error("AI 对话配置错误", "err", err)
 		os.Exit(1)
 	}
-	var actorBrain *world.AIActorBrain
-	if len(dialogues) > 0 {
-		if _, usesSubscription := provider.(*chatGPTDialogue); usesSubscription {
-			host, _, err := net.SplitHostPort(cfg.Addr)
-			if err != nil || (host != "localhost" && !net.ParseIP(host).IsLoopback()) {
-				log.Error("ChatGPT 订阅模式需要仅监听本机回环地址")
-				os.Exit(1)
-			}
-		}
-		actorBrain = dialogues[0].NewActorBrain()
+	if actorBrain != nil {
 		actorBrain.LoadMarefiaGuide(game.PetTalk)
 		actorBrain.LoadMaterialGuide(game)
 		if enableAIPlayers {

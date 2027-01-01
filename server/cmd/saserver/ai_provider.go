@@ -23,6 +23,25 @@ const (
 	aiReplyTokenLimit = 768
 )
 
+func aiLoopbackListener(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	return err == nil && (host == "localhost" || net.ParseIP(host).IsLoopback())
+}
+
+func readAIScope(value, addr string) (residentOnly bool, err error) {
+	switch value {
+	case "":
+		return false, nil
+	case "resident":
+		if !aiLoopbackListener(addr) {
+			return false, errors.New("STONEAGE_AI_SCOPE=resident 要求服务仅监听回环地址")
+		}
+		return true, nil
+	default:
+		return false, errors.New("STONEAGE_AI_SCOPE 只允许 resident 或未设置")
+	}
+}
+
 func readAIProvider() (world.DialogueModel, error) {
 	mode, model := strings.ToLower(strings.TrimSpace(os.Getenv("STONEAGE_AI_PROVIDER"))), strings.TrimSpace(os.Getenv("STONEAGE_AI_MODEL"))
 	switch mode {

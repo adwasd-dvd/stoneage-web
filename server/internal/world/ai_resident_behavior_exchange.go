@@ -412,7 +412,7 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 			}
 		}
 	}
-	if w.aiActors.brain == nil {
+	if !w.aiActors.brain.acceptsUnscopedResidentPrompt() {
 		return w.giveResidentGiftPet(e, pool[w.rnd.IntN(len(pool))], occasion, "随机", "")
 	}
 	candidates := make([]residentSpendCandidate, len(pool))
@@ -959,7 +959,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		funnel.FallbackNone++
 		return false
 	}
-	if w.aiActors.brain == nil {
+	if !w.aiActors.brain.acceptsUnscopedResidentPrompt() {
 		return rule("没有模型", false)
 	}
 	candidates := make([]residentSpendCandidate, len(offers))
