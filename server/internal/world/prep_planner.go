@@ -432,7 +432,7 @@ func (w *World) junkSaleRemedy(e *entity, keep []activities.ContractItem) (resid
 	best, bestValue := residentScriptRemedy{}, 0
 	for i, floor := range append([]int{e.floor}, floors...) {
 		for _, n := range w.floors[floor] {
-			if n.npc == nil || n.hidden() || !ordinaryAIShop(n) {
+			if n.npc == nil || n.hidden() || !ordinaryAIShop(n) && !department(n) {
 				continue
 			}
 			if i == 0 && w.residentScriptStartDistance(e, residentCounter(n)) < 0 {
@@ -440,10 +440,15 @@ func (w *World) junkSaleRemedy(e *entity, keep []activities.ContractItem) (resid
 			}
 			slots := w.bagJunkAt(e, n, keep)
 			value := 0
+			var paid []int
 			for _, slot := range slots {
-				if price, ok := w.npcSellPrice(n, w.itemDef(e.inv[slot])); ok {
+				if price, ok := w.instanceSalePrice(e, n, e.inv[slot]); ok && price > 0 {
+					paid = append(paid, slot)
 					value += price * e.inv[slot].count()
 				}
+			}
+			if department(n) {
+				slots = paid
 			}
 			if value <= bestValue {
 				continue

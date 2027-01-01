@@ -861,6 +861,20 @@ func (w *World) bagJunkAt(e, shop *entity, keep []activities.ContractItem) []int
 	type sale struct{ slot, price int }
 	var sales []sale
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if department(shop) {
+			if !isResident(e) {
+				continue
+			}
+			d := w.residentJunk(e, slot)
+			if d == nil || slices.ContainsFunc(keep, func(k activities.ContractItem) bool { return contractItemMatches(d, k) }) {
+				continue
+			}
+			price, ok := w.departmentJunkPrice(e, shop, slot, d)
+			if ok {
+				sales = append(sales, sale{slot, price * e.inv[slot].count()})
+			}
+			continue
+		}
 		def := w.bagJunk(e, slot, keep)
 		if def == nil {
 			continue
@@ -910,7 +924,7 @@ func (w *World) bagRemedy(e *entity, need int, src remedySource, keep []activiti
 	}
 	best, bestJunk := residentScriptRemedy{}, 0
 	consider := func(n *entity, reachable func() bool) {
-		if n.npc == nil || n.hidden() || !ordinaryAIShop(n) {
+		if n.npc == nil || n.hidden() || !ordinaryAIShop(n) && !(isResident(e) && department(n)) {
 			return
 		}
 		junk := len(w.bagJunkAt(e, n, keep))

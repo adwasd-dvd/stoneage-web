@@ -165,8 +165,9 @@ func (w *World) EnableMMTrainingCampaign() {
 }
 
 type aiActorSave struct {
-	Trio      *trioResume       `json:"trioTraining,omitempty"`
-	MMBinding *mmVeteranBinding `json:"aiMMBinding,omitempty"`
+	UsedMemory []usedLesson      `json:"aiUsedMemory,omitempty"`
+	Trio       *trioResume       `json:"trioTraining,omitempty"`
+	MMBinding  *mmVeteranBinding `json:"aiMMBinding,omitempty"`
 	store.Character
 	SouthFollowUp      *southFollowUp                      `json:"aiSouthFollowUp,omitempty"`
 	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
@@ -433,6 +434,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.freightAccount = state.FreightAccount
 				p.resident.freightRoadSeconds = state.FreightRoadSeconds
 				p.resident.livelihood = state.Livelihood
+				p.resident.usedMemory = state.UsedMemory
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
@@ -709,6 +711,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.TrainingPoints = p.resident.training.points
 		state.BehaviorScore = p.resident.behaviorScore
 		state.BehaviorLedger = p.resident.ledger.clone()
+		state.UsedMemory = slices.Clone(p.resident.usedMemory)
 		state.ScriptExperience = maps.Clone(p.resident.scriptExperience)
 		state.AssistWorkflow = p.resident.assistWorkflow.checkpoint()
 		// A running script is saved as a checkpoint too, so a server restart
