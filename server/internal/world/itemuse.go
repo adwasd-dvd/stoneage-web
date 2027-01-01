@@ -120,10 +120,9 @@ func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
 				def := w.itemDef(it)
 				maxHP, _ := w.maxHPMP(e)
 				if e.aiActor != nil || slot < data.EquipSlots || target != 0 || e.assistTask != nil ||
-					e.char.HP <= 0 || e.char.HP >= maxHP || extra != fmt.Sprintf("meat:%s:%d", necklaceID(it), it.count()) ||
-					!w.stwDiscardable(it, def) || def.Image < 24000 || def.Image > 24044 ||
-					!strings.Contains(def.Name, "肉") || !strings.Contains(invItem(slot, it, def).Memo, "耐久力") ||
-					fieldMedicineKey(it, def, true) == "" {
+					e.toxicated || e.char.HP <= 0 || e.char.HP >= maxHP ||
+					extra != fmt.Sprintf("meat:%s:%d", necklaceID(it), it.count()) ||
+					!stwRecoveryLevel(e, def) || !w.stwSelectableMeat(it, def) {
 					return
 				}
 			} else if checked && strings.HasPrefix(extra, "mp:") {
@@ -136,7 +135,7 @@ func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
 				_, maxMP := w.maxHPMP(e)
 				if err != nil || threshold < 1 || threshold > data.BagSlots || target != 0 ||
 					e.assistTask != nil || it.count() != 1 || e.char.MP >= maxMP || e.char.HP == 0 ||
-					fieldMedicineKey(it, w.itemDef(it), false) == "" {
+					!stwRecoveryUsable(e, it, w.itemDef(it), false, false) || w.reserveHaroHerb(e, it.ID) {
 					return
 				}
 				free := 0

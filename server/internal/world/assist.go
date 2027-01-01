@@ -1,7 +1,6 @@
 package world
 
 import (
-	"strings"
 	"time"
 
 	"sa/server/internal/data"
@@ -354,21 +353,6 @@ func (a fieldRecovery) needsHP(hp, maxHP, threshold int) bool {
 		return false
 	}
 	return hp*100 < threshold*maxHP || a.stwField && hp*100 == threshold*maxHP
-}
-
-// STW #131 checks the displayed label in addition to the game's field
-// usability and effect checks. Explicit supply choices bypass this filter.
-func (w *World) stwFieldMedicine(it *Item, def *data.ItemDef, health bool) bool {
-	name := w.itemName(it)
-	if !health { // 40FE15..40FE76
-		return name == "气力回复药" || name == "阿布的水" || strings.Contains(name, "气力肉")
-	}
-	// 40FC89..40FCD2 and 41004C..410095 use the same test for owner and pets.
-	memo := it.Memo
-	if memo == "" {
-		memo = def.Memo
-	}
-	return strings.Contains(memo, "耐久力") && !strings.Contains(name, "阿布的水")
 }
 
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {

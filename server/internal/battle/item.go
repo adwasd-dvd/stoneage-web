@@ -93,9 +93,66 @@ func ChikulaRecovery(arg string) (hp, mp int) {
 	return 0, 0
 }
 
+// CanSTWRecoveryTarget is a read-only test of the recipient the player
+// picked. Reuse it at receipt and at actual action time; unlike native
+// manual target selection it must not redirect a stale choice to an ally.
+func (b *Battle) CanSTWRecoveryTarget(actor, target int, useFunc, arg string) bool {
+	kind, amount := ItemRecovery(arg)
+	switch useFunc {
+	case "ITEM_useRecovery":
+		if amount <= 0 && !(kind == "hp" && amount == -1) {
+			return false
+		}
+	case "ITEM_useRessurect", "ITEM_ResAndDef":
+		kind = "revive"
+	default:
+		return false
+	}
+	side := actor / SideOffset
+	valid := func(f *Fighter) bool {
+		if f == nil || f.Escaped || f.Flown || f.hidden {
+			return false
+		}
+		if kind == "revive" {
+			return f.HP <= 0
+		}
+		if !f.Alive() {
+			return false
+		}
+		if kind == "mp" {
+			return f.MP < f.MaxMP
+		}
+		if f.Toxicated {
+			return false
+		}
+		if m := f.Ride; m != nil && !m.Fell {
+			hp := m.effectiveHP()
+			if hp > 0 && hp < m.MaxHP {
+				return true
+			}
+		}
+		return f.HP < f.MaxHP
+	}
+	if target >= 0 && target < Slots {
+		return target/SideOffset == side && valid(b.F[target])
+	}
+	if target == 20+side {
+		for i := side * SideOffset; i < (side+1)*SideOffset; i++ {
+			if valid(b.F[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	none := func() {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: UseItem, Target: -1, Guardian: -1, Skill: c.ItemName, HP: f.HP, Status: f.Status()})
+	}
+	if c.DoseGuard != "" && !b.CanSTWRecoveryTarget(f.Slot, c.Target, c.ItemFunc, c.ItemArg) {
+		none() // no fallback target, no Consume event
+		return
 	}
 	if c.EquipGuard != "" {
 		if !f.Player || c.Target != f.Slot || b.OnEquip == nil || !b.OnEquip(f, c) {

@@ -673,7 +673,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 // A human STW dose is bound to one visible stack across all three bag pages.
 // Replacing it with an identical item or changing its count cancels the dose.
 func (w *World) validBattleDose(e *entity, slot int, guard string) bool {
-	if e.aiActor != nil || e.inv == nil || slot < data.EquipSlots || slot >= data.ItemSlots {
+	if e == nil || e.aiActor != nil || e.inv == nil || slot < data.EquipSlots || slot >= data.ItemSlots {
 		return false
 	}
 	it := e.inv[slot]
@@ -681,19 +681,11 @@ func (w *World) validBattleDose(e *entity, slot int, guard string) bool {
 		return false
 	}
 	d := w.itemDef(it)
-	if d == nil || data.EquipSlot(d.Type) >= 0 {
-		return false
+	if stwRecoveryAmount(d, true, true) != 0 {
+		return w.stwHumanBattleHP(e, it, d)
 	}
-	x := invItem(slot, it, d)
-	switch x.BattleRecovery {
-	case "revive":
-		return true
-	case "hp":
-		return x.BattleRecoveryAmount == -1 || x.BattleRecoveryAmount > 0
-	case "mp":
-		return x.BattleRecoveryAmount > 0
-	}
-	return false
+	return !w.reserveHaroHerb(e, it.ID) && (stwRecoveryUsable(e, it, d, true, false) ||
+		stwRecoveryLevel(e, d) && stwBattleRevive(d) && stwRecoveryStock(it, d))
 }
 
 func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
@@ -739,7 +731,7 @@ func (w *World) CheckedBattleCommand(charID int, msg proto.BattleCommand) {
 			c = w.prepareProfessionCommand(e, item, target)
 		case battle.UseItem:
 			if msg.DoseGuard != "" {
-				if timedGuard != "" || !w.validBattleDose(e, item, msg.DoseGuard) {
+				if timedGuard != "" || !w.validSTWBattleDose(e, item, target, msg.DoseGuard) {
 					c = battle.Command{Kind: battle.None}
 					break
 				}
@@ -941,7 +933,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		if ft.cmd != nil {
 			cmds[ft.slot] = *ft.cmd
 			if ft.cmd.SwapGuard != "" && !m.validBattleSwap(ft.swapTo, ft.cmd.SwapGuard) ||
-				ft.cmd.DoseGuard != "" && !w.validBattleDose(m, ft.cmd.ItemSlot, ft.cmd.DoseGuard) {
+				ft.cmd.DoseGuard != "" && !w.validSTWBattleDose(m, ft.cmd.ItemSlot, ft.cmd.Target, ft.cmd.DoseGuard) {
 				cmds[ft.slot] = battle.Command{Kind: battle.None}
 			}
 		}

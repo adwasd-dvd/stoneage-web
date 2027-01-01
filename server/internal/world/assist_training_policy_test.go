@@ -17,7 +17,7 @@ func TestHumanTrainingRecoveryPolicyStart(t *testing.T) {
 	if g.Items[13062] == nil {
 		t.Fatal("missing native village feather")
 	}
-	med := &data.ItemDef{ID: 990031, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体60"}
+	med := &data.ItemDef{ID: 990031, Type: data.ItemOther, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体60"}
 	w.Do(func() { g.Items[med.ID] = med })
 	for i, tc := range []struct {
 		name        string
@@ -101,7 +101,7 @@ func TestHumanTrainingRecoveryPolicyRuntime(t *testing.T) {
 	if g.Items[13062] == nil {
 		t.Fatal("missing native village feather")
 	}
-	med := &data.ItemDef{ID: 990032, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体60"}
+	med := &data.ItemDef{ID: 990032, Type: data.ItemOther, Name: "体力回复药", Memo: "恢复耐久力", UseFunc: "ITEM_useRecovery", Argument: "体60"}
 	c := newChar(t, db, "policy-runtime", stop.floor, stop.x, stop.y)
 	c.Hometown, c.Elder, c.Level, c.Vital, c.Charm, c.Gold = 1, -1, 20, 80, 100, 6000
 	id, cl := int(c.ID), &fakeClient{}
