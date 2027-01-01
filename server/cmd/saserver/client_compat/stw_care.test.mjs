@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareChat, stwCarePong, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareChat, stwCarePong, stwCareError, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -1130,6 +1130,54 @@ test("STW #131-auto takes a fight as the reason only when it starts before the s
       assert.equal(f.dropped, 5);
       assert.equal(f.auto.checked, true);
     }
+  }
+});
+
+// #2803 review 8275539796. Both pongs in do not show that the drop reached the
+// world: the limit can take the drop alone, and the leader of the party can
+// start a fight without us. The limit answers in the same order as the pongs,
+// so its error between them names our request.
+test("STW #131-auto never blames a fight for a drop the rate limit took", t => {
+  const fight = f => { stwCaptureStart(f.a, {}); f.battle = {}; };
+  const error = (f, code = "rate") => stwCareError(f.a, { t:"Error", code, message:"发送过快" });
+  const first = f => pong(f, -2), second = f => pong(f, -1);
+  const go = (steps, gap) => {
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.answer = false;
+    f.run(250);
+    for (const step of steps) { step(f); f.run(gap); }
+    f.run(1000);
+    f.battle = null;
+    f.answer = true;
+    f.run(30000);
+    return f;
+  };
+  for (const gap of [0, 1000]) {
+    for (const steps of [[first, error, fight, second], [first, fight, error, second], [fight, first, error, second],
+      [first, error, second, fight], [first, error, second], [first, f => error(f, "bad_message"), fight, second],
+      [first, error, fullGround, second], [first, error, f => bagNow(f, 9, { pile:3 }), second]]) {
+      const f = go(steps, gap);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), [1]); // no repeat and no other cell
+      assert.equal(f.dropped, 0);
+      assert.equal(f.a.careSession.history.length, 0);
+      assert.equal(f.auto.checked, false);
+      assert.match(f.a.careSession.note, /发送过快，服务器没有收下/);
+    }
+    // Without the second pong the request stays unknown, as before.
+    const u = go([first, error, fight], gap);
+    assert.deepEqual(u.calls.map(c => c[0] - 8), [1]);
+    assert.match(u.a.careSession.note, /未确认/);
+    // An error outside the window is about another message, and other errors
+    // come from the world. The fight did turn these requests away.
+    for (const steps of [[error, first, fight, second], [first, fight, second, error], [first, f => error(f, "trade"), fight, second]]) {
+      const f = go(steps, gap);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), [1,1,15,1,1,1]);
+      assert.equal(f.dropped, 5);
+      assert.equal(f.auto.checked, true);
+    }
+    const g = go([error, first, f => bagNow(f, 9, { pile:3 }), f => { second(f); error(f); f.answer = true; }], gap);
+    assert.deepEqual(g.calls.map(c => c[0] - 8), [1,15,1,1,1]);
+    assert.equal(g.auto.checked, true);
   }
 });
 

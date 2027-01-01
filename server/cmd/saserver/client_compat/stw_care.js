@@ -684,9 +684,13 @@ export function stwCareTick(a, now, allow = true) {
       s.history.length = Math.min(s.history.length, 4);
       s.pending = null;
       s.note = "";
+    } else if (job.closed && job.lost) {
+      s.pending = null;
+      stwCareDisable(s, job.name, job.label + "发送过快，服务器没有收下，已停用");
     } else if (job.fought) {
       // The server drops nothing in a fight. This one started before the second
-      // pong and no receipt came in between, so the request was turned away.
+      // pong, the request did reach the world and no receipt came in between,
+      // so it was turned away.
       // A receipt that does not fit the item proves nothing.
       s.pending = null;
       if (job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
@@ -927,6 +931,8 @@ export function stwReleaseReason(p, cfg) {
 // belongs to something later. The rate limit can swallow any of the three
 // messages, so nothing counts until both pongs are in, in order. A missing one
 // leaves the request unknown: no turn, no repeat, and the rule stops.
+// The limit can also take the drop alone. It says so in the same order, so its
+// error between the two pongs is about our request, which then met no fight.
 function stwDiscardSeen(a, job) {
   if (job?.name !== "discard" || job.opened == null) return;
   const d = a.host.details?.();
@@ -938,6 +944,11 @@ export function stwCareChat(a, m) {
   if (m.from || m.text !== "周围的地面已经满了。" || job?.name !== "discard") return;
   stwDiscardSeen(a, job);
   if (job.opened != null) job.words++;
+}
+export function stwCareError(a, m) {
+  const job = a.careSession?.pending;
+  // Only these two come from the session itself, before the world sees anything.
+  if (job?.name === "discard" && job.opened != null && !job.closed && (m.code === "rate" || m.code === "bad_message")) job.lost = true;
 }
 export function stwCarePong(a, m) {
   const job = a.careSession?.pending;
@@ -952,7 +963,7 @@ export function stwCarePong(a, m) {
   }
   stwDiscardSeen(a, job); // before a later drop by hand changes the same cell
   job.closed = true;
-  if (job.opened == null) return;
+  if (job.opened == null || job.lost) return;
   job.landed = job.seen;
   if (job.landed) return;
   job.fought = job.battled;

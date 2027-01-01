@@ -5511,6 +5511,7 @@ export class FieldAssist {
   }
 
   pong(m) { stwCarePong(this, m); }
+  serverError(m) { stwCareError(this, m); }
   teamChat(m) { stwCareChat(this, m); stwTeamChat(this, m); }
   quizReply(m) { return stwQuizReply(this,m); }
   teamChanged(m) {

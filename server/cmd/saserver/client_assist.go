@@ -369,6 +369,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     c.on("AssistPlanResult", (m) => assist.reportPlan(m));
     c.on("AssistHelpStatus", (m) => assist.scriptHelp.report(m));
     c.on("Pong", (m) => { if (app.net === c) assist.pong(m); });
+    c.on("Error", (m) => { if (app.net === c) assist.serverError(m); });
     c.on("AssistConfigApplied", (m) => { if (app.net === c) assist.reportPolicy(m); });
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
