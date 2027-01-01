@@ -65,6 +65,21 @@ func TestGenouGuideByTrip(t *testing.T) {
 						}
 					}
 				}
+				if tc.need == 2 {
+					r, now := resident.aiActor.resident, w.now()
+					originalFees := r.nativeRouteFees
+					defer func() { r.nativeRouteFees = originalFees }()
+					r.nativeRouteFees = map[string]time.Time{genouDeathHoldKey: now.Add(time.Hour)}
+					cash, bag := resident.char.Gold, resident.inv.String()
+					k := w.questKnowledgeFor(resident, "quest:genou-cave")
+					if k == nil || k.Caves == nil || !k.Caves.Blocked || len(k.Caves.Feathers) != 0 ||
+						!strings.Contains(k.Next, "暂不补票") || strings.Contains(k.summary(), "还缺羽毛") {
+						t.Error("protected first trip must explain the block without suggesting more tickets")
+					}
+					if cash != resident.char.Gold || bag != resident.inv.String() || !r.nativeRouteFees[genouDeathHoldKey].Equal(now.Add(time.Hour)) {
+						t.Error("reading the guide changed assets or protection")
+					}
+				}
 			})
 			entry := gapEntry(t, w, client, id, caveCampaignID)
 			if strings.Contains(entry.Purpose, tc.omit) {

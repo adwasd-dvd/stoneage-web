@@ -129,6 +129,7 @@ func activityStepNumber(plan activities.Plan, step activities.Step) int {
 // program at the line it stopped: the call stack, the variables, the switches
 // set by earlier lines and the entry measurements its outcome is judged by.
 type residentScriptResume struct {
+	GenouStep             *genouStepCheckpoint    `json:"genouStep,omitempty"`
 	OrdersKnown           bool                    `json:"ordersKnown,omitempty"`
 	BattleOrder           *scriptPetOrder         `json:"battleOrder,omitempty"`
 	RideOrder             *scriptPetOrder         `json:"rideOrder,omitempty"`
@@ -240,6 +241,14 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 		Acted: run.acted, EscapeEncounters: run.escapeEncounters, RegularEncounters: run.regularEncounters,
 		SuppressWaterBreath: run.suppressWaterBreath, StationaryWithoutItem: run.stationaryWithoutItem,
 		CatchNames: run.catchNames, CatchLevel: run.catchLevel, CatchHP: run.catchHP}
+	if run.activityID == genouQuestID {
+		if p, ok := playerAssistPlan(playerQuestPrefix + genouQuestID); ok {
+			if step, ok := w.residentActivityStep(e, p); ok && step.Target.Action != "" {
+				stamp := genouCheckpointStep(e, p, step)
+				cp.Resident.GenouStep = &stamp
+			}
+		}
+	}
 	// A patrol belongs to the checkpoint floor. Never carry an old map's
 	// coordinates into a new map or resurrect a stopped patrol.
 	if run.patrolFloor != 0 && run.patrolFloor == cp.Floor && (run.walk || run.fast || run.protect) {
@@ -348,6 +357,10 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		return "断点已超过两小时", false
 	case !resume.validScriptPets(e.pets):
 		return "脚本指定的战宠或骑宠已变化", false
+	case resume.ActivityID == genouQuestID && (resume.GenouStep == nil || resume.GenouStep.Life != e.char.ID || resume.EntryRebirth != e.char.Trans || resume.GenouStep.Flags != genouStepFlags(e)):
+		return "玄黄原位置或任务进度不能核实，请重新评估", false
+	case resume.ActivityID == genouQuestID && w.genouResumeCooling(e, residentBid{Quest: genouQuestID}, w.now()):
+		return "", true
 	case cp.riteWalk() && (e.char.HP == 0 || r.defeats != 0 || resume.CasualtyCost != 0 || resume.EntryRebirth != e.char.Trans ||
 		w.residentActivityCoolingAfterDeath(e, w.aiActors.scripts[cp.Program])):
 		return "成人礼途中战损或转生，重新评估", false
@@ -398,6 +411,14 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 				return "原生任务已完成", false
 			}
 			step, ok := w.residentActivityStep(e, plan)
+			if plan.ID == genouQuestID {
+				if !ok || *resume.GenouStep != genouCheckpointStep(e, plan, step) {
+					return "玄黄原步骤已变化，请重新评估", false
+				}
+				if e.floor != cp.Floor || max(abs(e.x-cp.X), abs(e.y-cp.Y)) > 20 {
+					return "", true
+				}
+			}
 			switch {
 			case ok && step.Blocked != "" && step.Lack != nil:
 				// Short of something the resident can fetch (a feather, an

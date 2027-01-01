@@ -297,7 +297,7 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 	}
 	pc.Pets, ac.Pets = playerPets.String(), actorPets.String()
 	profile := actor.e.aiActor.key
-	state := w.aiActorSnapshot(actor.e, ac)
+	state := w.aiActorSnapshotWithPets(actor.e, ac, actorPets)
 	tradePoints := 0
 	useful := ""
 	beforePoints := 0

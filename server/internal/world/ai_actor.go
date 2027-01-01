@@ -57,6 +57,8 @@ type aiActorProfile struct {
 	resident           *aiResident
 	history            []aiActorMilestone
 	lastStateLine      aiStateLine // transient, never copied into the save
+
+	genouPaidSnapshot json.RawMessage // bound to char, then resolved on final pet instances
 }
 
 type aiActorRoster struct {
@@ -182,6 +184,8 @@ type aiActorSave struct {
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
 	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
 	QuarryPaidRoute    string                              `json:"aiQuarryPaidRoute,omitempty"`
+	GenouPaid          json.RawMessage                     `json:"aiGenouPaid,omitempty"`
+	GenouGuardLosses   map[int]genouGuardLoss              `json:"aiGenouGuardLosses,omitempty"`
 	GenouTrip          *residentGenouTrip                  `json:"aiGenouTrip,omitempty"`
 	HeroDeparture      *residentHeroDeparture              `json:"aiHeroDeparture,omitempty"`
 	HeroSaleExit       bool                                `json:"aiHeroSaleExit,omitempty"`
@@ -443,6 +447,10 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				}
 				p.resident.abuVisit = state.AbuVisit
 				p.resident.restoreTravelFees(&state, w.now())
+				if p.owner == nil {
+					p.resident.genouGuardLosses = validGenouLosses(state.GenouGuardLosses, p.char.ID, p.char.Trans, w.now())
+					p.genouPaidSnapshot = state.GenouPaid
+				}
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
 				if state.Fusion != nil {
@@ -551,6 +559,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			}
 		}
 		bag := w.loginPets(p.char.Pets)
+		paid := loadGenouPaid(p.genouPaidSnapshot, p.char, bag, w.now())
 		storedBattle := bag.Battle
 		if w.RecordAIHistory && len(p.history) == 0 {
 			if saved == "" {
@@ -607,6 +616,10 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 		}
 		p.mmBattleFallback = p.char.Level == MaxLevel && storedBattle != bag.Battle
 		p.char.Pets = bag.String()
+		// Load-time care can update the bag. Re-encode only references whose
+		// original parsed instances are still carried; do not bind them to a
+		// fresh slot occupant or leave a pointer into this provisional bag.
+		p.genouPaidSnapshot = paid.saved(p.char, bag, w.now())
 		roster.profiles = append(roster.profiles, p)
 	}
 	roster.workLedgerStats.ResumeInherited = roster.pendingResumes()
@@ -629,6 +642,7 @@ func (w *World) saveAIActor(e *entity) {
 	e.residentGoldReason = ""
 	p.char = c
 	state := w.aiActorSnapshot(e, c)
+	p.genouPaidSnapshot = state.GenouPaid
 	p.mmBinding = state.MMBinding
 	if p.mmBinding == nil || p.mmBinding.Revoked {
 		p.mmTarget = nil
@@ -691,6 +705,10 @@ func (w *World) saveAIActor(e *entity) {
 }
 
 func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
+	return w.aiActorSnapshotWithPets(e, c, e.pets)
+}
+
+func (w *World) aiActorSnapshotWithPets(e *entity, c store.Character, pets *petBag) aiActorSave {
 	p := e.aiActor
 	state := aiActorSave{Character: c, Goal: p.goal, PetCareInitialized: p.petCareInitialized,
 		History: slices.Clone(p.history), MMBinding: p.savedMMBinding(e)}
@@ -727,6 +745,13 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			state.HeroGuard = loss
 		}
 		state.QuarryPaidRoute = p.resident.quarryPaidRoute
+		if p.owner == nil {
+			now := w.now()
+			state.GenouGuardLosses = validGenouLosses(p.resident.genouGuardLosses, e.char.ID, e.char.Trans, now)
+			if genouAcceptPending(e) {
+				state.GenouPaid = p.resident.genouPaid.saved(c, pets, now)
+			}
+		}
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
 			state.DeferredHunt = note
@@ -859,6 +884,10 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	if r := p.resident; r != nil {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
 		r.petBuffer, r.bagBuffer = nil, nil
+		r.genouPaid = nil
+		if p.owner == nil && genouAcceptPending(e) {
+			r.genouPaid = loadGenouPaid(p.genouPaidSnapshot, c, e.pets, w.now())
+		}
 		if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil {
 			cp.Resident.BattleOrder.bind(e.pets)
 			cp.Resident.RideOrder.bind(e.pets)
@@ -1647,6 +1676,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		if ft.room.pvp && w.aiActors.adaptiveTraining && command.Kind == battle.Attack && command.Skill == nil {
 			command.Skill = residentDuelControl(e, ft, pet, target)
+		}
+		// The Genou guard is a full NPC formation, not a lone field enemy.
+		// Use its own full-formation safety test after ordinary guard/heal decisions.
+		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && protected < 0 && baby < 0 {
+			command.Skill = w.genouBattleSkill(e, ft, pet, target)
 		}
 		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && !canFinish && enemies == 1 && incoming*5 < player.HP && protected < 0 && baby < 0 {
 			command.Skill = residentDonationSkill(e, ft, pet, target)

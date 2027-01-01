@@ -35,7 +35,7 @@ func (w *World) commitResidentVendorSale(buyer, seller, buyerAfter, sellerAfter 
 		}
 		c := next.char
 		c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
-		s := w.aiActorSnapshot(e, c)
+		s := w.aiActorSnapshotWithPets(e, c, next.pets)
 		other := before[1-i]
 		kind, receipt := "摊位买入", fmt.Sprintf("摊位:%d:%d:%d", other.char.ID, entry.kind, entry.itemID)
 		goods := fmt.Sprintf("item:%d", entry.itemID)

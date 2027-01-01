@@ -118,6 +118,13 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 		return nil, &scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable, Detail: blocked}
 	}
 	for _, gap := range missing {
+		if plan.ID == genouQuestID && gap.Kind == shortfallItem && gap.Item.Name == fmt.Sprintf("feather:%d", plan.StartFeather) {
+			if offer := w.residentFeatherOffer(e, e.floor, gap.Item.Name, maxGold(e.char.Trans)); offer.shop != nil && offer.good.price > 0 {
+				if why := w.genouPaidRetryBlock(e); why != "" {
+					return nil, &scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable, Detail: why}
+				}
+			}
+		}
 		if gap.Kind == shortfallItem && w.holdHeroEntryFare(e, plan, gap.Item.Name) {
 			return nil, &scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable, Detail: "近期已走过英雄岛入岛，暂不重复购买萨村羽毛"}
 		}

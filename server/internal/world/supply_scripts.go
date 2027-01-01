@@ -74,6 +74,7 @@ type supplyLine struct {
 	stockProgram   *activities.Script
 	ledgerOrder    *residentLedgerSupplyQuote
 	heroEntryFare  bool
+	genouRetryFare bool
 	freightResume  *residentWorkResume
 	freightReceipt *residentWorkResume // observation only, never authorizes a purchase
 	category       supplyCategory
@@ -599,6 +600,15 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
+	var genouFare genouFareBasis
+	if line.genouRetryFare && line.good.price > 0 {
+		why, fare := w.genouPaidRetryQuote(e)
+		if why != "" {
+			w.finishPlayerAssistTask(e, "stopped", why)
+			return
+		}
+		genouFare = fare
+	}
 	if line.heroEntryFare && line.good.price > 0 && needsHeroStorage(e) {
 		w.finishPlayerAssistTask(e, "stopped", heroStorageBlocked)
 		return
@@ -670,6 +680,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	spent := gold - e.char.Gold
+	if line.genouRetryFare && spent > 0 && spent == line.good.price*count {
+		w.noteGenouPaidFare(e, genouFare)
+	}
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {
 		r := e.aiActor.resident
