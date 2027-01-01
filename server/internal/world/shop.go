@@ -79,6 +79,10 @@ func idRange(s string) (int, int, bool) {
 // 含 other_msg 的词回 hint_msg。点选店员（talk 为空）时：LIMITSHOP 显示 sellonly_msg 的确认、EVENT 店说 sellonly_msg、
 // EXPRESS 显示长毛象快递的选单，其余打开买卖选单。
 func (w *World) shopTalk(p, n *entity, talk string) {
+	w.shopTalkMode(p, n, talk, false)
+}
+
+func (w *World) shopTalkMode(p, n *entity, talk string, directed bool) {
 	if !faceToFace(n, p, 2) && max(abs(n.x-p.x), abs(n.y-p.y)) > 1 {
 		return
 	}
@@ -97,33 +101,49 @@ func (w *World) shopTalk(p, n *entity, talk string) {
 		}
 		return false
 	}
-	switch {
-	case words("buy_msg"):
+	if words("buy_msg") {
 		if !limit {
 			w.shopBuyList(p, n)
-		} else if hasSellOnly {
-			w.shopLimit(p, n)
+			return
 		}
-		return
-	case words("sell_msg"):
+		if hasSellOnly {
+			w.shopLimit(p, n)
+			return
+		}
+		if !directed || strings.Contains(arg, "EVENT") {
+			return
+		}
+		// NPC_ItemShopTalked: a non-event LIMITSHOP without sellonly_msg
+		// still checks the sell and other words for a targeted utterance.
+	}
+	if words("sell_msg") {
 		w.shopSellList(p, n)
 		return
-	case words("other_msg"):
+	}
+	if words("other_msg") {
 		if hint, ok := data.ArgField(arg, "hint_msg"); ok {
 			w.npcSay(p, n, hint)
+			return
 		}
-		return
-	case talk != "":
-		return // 原版说了其它话也会走到下面开选单；这里只有点选店员才开，免得附近聊天一直弹窗
+		if !directed {
+			return
+		}
 	}
-	w.shopOpen(p, n)
+	// Nearby chat must not open a menu just because no keyword matched.
+	if directed || talk == "" {
+		w.shopOpenMode(p, n, !directed)
+	}
 }
 
 // shopOpen 是 NPC_ItemShopTalked 末尾按店的种类打开的第一个窗口。
 func (w *World) shopOpen(p, n *entity) {
+	w.shopOpenMode(p, n, true)
+}
+
+func (w *World) shopOpenMode(p, n *entity, legacyMenu bool) {
 	arg := n.npc.Arg
 	limit, event := strings.Contains(arg, "LIMITSHOP"), strings.Contains(arg, "EVENT")
-	if w.game.FishingMarket != nil && n.floor == fishingVillage && n.npc.Source == "scipt_plus/test2nd/test2nd.create" {
+	if legacyMenu && w.game.FishingMarket != nil && n.floor == fishingVillage && n.npc.Source == "scipt_plus/test2nd/test2nd.create" {
 		event = false // The two village merchants use the regular buy/sell menu.
 	}
 	sellOnly, hasSellOnly := data.ArgField(arg, "sellonly_msg")
@@ -165,6 +185,11 @@ func (w *World) sendShop(p, n *entity, m *proto.ShopWindow) {
 		prompt = m.Main
 	}
 	p.window = &npcWindow{npc: n.id, seq: m.Seq, kind: "shop", text: m.Title + "\n" + prompt}
+	// Each ShopWindow presentation is a menu or a list whose business
+	// replies carry a non-empty selection (including the "0" Back action).
+	w.bindWindowDiscard(p.window)
+	m.Seq, m.CancelOnClose = p.window.clientSeq(), p.window.closeOnly
+	noteWindowSpot(p)
 	p.client.Send(m)
 }
 

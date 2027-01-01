@@ -74,15 +74,15 @@ func TestGemTrainerTeachesInslayToKekeerFamily(t *testing.T) {
 	}
 	w.NpcWindowReply(id, n.id, intro.Seq, BtnNext, "")
 	menu, _ := find[*proto.NpcWindow](client.take())
-	if menu == nil || menu.Seq != seqFreePetSkillTeach || !strings.Contains(menu.Text, "|镶宝石|3000|") {
+	if menu == nil || !menu.CancelOnClose || !strings.Contains(menu.Text, "|镶宝石|3000|") {
 		t.Fatalf("wrong training menu: %+v", menu)
 	}
 
-	w.NpcWindowReply(id, n.id, menu.Seq, 0, fmt.Sprintf("1|%d|3|1", other+1))
+	w.NpcWindowReply(id, n.id, windowWire2799(t, w, id, n.id, seqFreePetSkillTeach, menu.Seq), 0, fmt.Sprintf("1|%d|3|1", other+1))
 	if msgs := fmtMsgs(client.take()); !strings.Contains(msgs, "条件不足!!") {
 		t.Fatalf("a pet outside the 克克尔 family must be refused: %s", msgs)
 	}
-	w.NpcWindowReply(id, n.id, menu.Seq, 0, fmt.Sprintf("1|%d|3|1", kekeer+1))
+	w.NpcWindowReply(id, n.id, windowWire2799(t, w, id, n.id, seqFreePetSkillTeach, -1), 0, fmt.Sprintf("1|%d|3|1", kekeer+1))
 	w.Do(func() {
 		p := w.players[id]
 		if p.char.Gold != initialGold-3000 || p.pets.Pets[kekeer].Skills[2] != 572 || p.pets.Pets[other].Skills[2] == 572 {

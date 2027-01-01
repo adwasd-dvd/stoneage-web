@@ -90,11 +90,17 @@ func TestSpecialLessonWindows(t *testing.T) {
 		}
 		w.NpcWindowReply(id, n.id, intro.Seq, BtnNext, "")
 		menu, _ := find[*proto.NpcWindow](cl.take())
-		if menu == nil || menu.Seq != seqFreePetSkillTeach || len(strings.Split(menu.Text, "|")) != 3+3*tc.count || !strings.Contains(menu.Text, fmt.Sprintf("|%s|%d|", list[row-1].Name, tc.price)) {
+		if menu == nil || !menu.CancelOnClose || len(strings.Split(menu.Text, "|")) != 3+3*tc.count || !strings.Contains(menu.Text, fmt.Sprintf("|%s|%d|", list[row-1].Name, tc.price)) {
 			t.Fatal(tc, "menu", menu)
 		}
-		for _, slot := range []int{other, student, student} {
-			w.NpcWindowReply(id, n.id, menu.Seq, 0, fmt.Sprintf("%d|%d|1|1", row, slot+1))
+		windowWire2799(t, w, id, n.id, seqFreePetSkillTeach, menu.Seq)
+		w.NpcWindowReply(id, n.id, menu.Seq, 0, fmt.Sprintf("%d|%d|1|1", row, other+1))
+		seq := windowWire2799(t, w, id, n.id, seqFreePetSkillTeach, -1)
+		if seq == menu.Seq {
+			t.Fatal("refusal reused the first lesson presentation")
+		}
+		for range 2 { // repeat the same packet, including after a successful warp
+			w.NpcWindowReply(id, n.id, seq, 0, fmt.Sprintf("%d|%d|1|1", row, student+1))
 		}
 		<-w.Leave(id, cl)
 		if !w.Flush(8 * time.Second) {

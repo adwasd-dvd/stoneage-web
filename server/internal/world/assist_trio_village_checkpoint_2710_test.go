@@ -855,6 +855,12 @@ func TestTrioVillageCheckpointTransactions2710(t *testing.T) {
 				switch kind {
 				case "client_dismissal":
 					r.reply(p, 0) // closing an H5 window is not a strategy choice or payment
+					r.w.Do(func() {
+						e := r.w.players[r.id]
+						if e.window != nil || e.assistTask == nil || e.assistTask.state != "paused" || e.assistTask.training == nil || e.assistTask.training.village.prompt != nil {
+							t.Error("ID 0 dismissal must run the real confirmation-cancel path before any tick or retry")
+						}
+					})
 				case "manual_pause", "manual_stop":
 					r.w.AssistTaskControl(r.id, proto.AssistTaskControl{ID: trioTrainingID, Action: strings.TrimPrefix(kind, "manual_")})
 				case "expiry_tick", "expiry_reply":

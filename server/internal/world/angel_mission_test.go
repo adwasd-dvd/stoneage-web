@@ -289,14 +289,16 @@ func cookAngelEarthDishes(t *testing.T, w *World, heroID int, client *fakeClient
 				})
 				client.take()
 				w.Talk(heroID, g.shop.id)
-				if menu, _ := find[*proto.ShopWindow](client.take()); menu == nil || menu.Seq != seqShopStart {
+				menu, _ := find[*proto.ShopWindow](client.take())
+				if menu == nil {
 					t.Fatalf("shop %s did not open its regular menu: %+v", g.shop.name, menu)
 				}
-				w.NpcWindowReply(heroID, g.shop.id, seqShopStart, BtnOK, "1")
-				if list, _ := find[*proto.ShopWindow](client.take()); list == nil || list.Seq != seqShopBuy || len(list.Items) < g.line {
+				w.NpcWindowReply(heroID, g.shop.id, windowWire2799(t, w, heroID, g.shop.id, seqShopStart, menu.Seq), BtnOK, "1")
+				list, _ := find[*proto.ShopWindow](client.take())
+				if list == nil || len(list.Items) < g.line {
 					t.Fatalf("shop %s did not display ingredient %d at line %d", g.shop.name, ingredient, g.line)
 				}
-				w.NpcWindowReply(heroID, g.shop.id, seqShopBuy, BtnOK, strconv.Itoa(g.line)+"|1")
+				w.NpcWindowReply(heroID, g.shop.id, windowWire2799(t, w, heroID, g.shop.id, seqShopBuy, list.Seq), BtnOK, strconv.Itoa(g.line)+"|1")
 				w.Do(func() {
 					h := w.players[heroID]
 					if w.countItem(h, ingredient) != 1 || h.char.Gold != before-g.price {

@@ -60,11 +60,12 @@ func TestDengon(t *testing.T) {
 	// 另一个角色也看得到（存在库里）
 	c2, cl2 := besideNPC(t, w, db, "reader", n)
 	w.Talk(int(c2.ID), n.id)
-	if win, _ := find[*proto.NpcWindow](cl2.take()); win == nil || !strings.Contains(win.Text, "第8则留言") {
+	win, _ = find[*proto.NpcWindow](cl2.take())
+	if win == nil || !strings.Contains(win.Text, "第8则留言") {
 		t.Fatal("别人也应看到留言")
 	}
 	// 空白不留
-	w.NpcWindowReply(int(c2.ID), n.id, seqDengon, BtnOK, "   ")
+	w.NpcWindowReply(int(c2.ID), n.id, windowWire2799(t, w, int(c2.ID), n.id, seqDengon, win.Seq), BtnOK, "   ")
 	if _, again := find[*proto.NpcWindow](cl2.take()); again {
 		t.Fatal("空白留言不应写入")
 	}

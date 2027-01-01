@@ -741,7 +741,8 @@ type Turn struct {
 func (*Turn) MsgType() string { return "Turn" }
 
 type Talk struct {
-	ID int `json:"id,omitempty"`
+	ID   int    `json:"id,omitempty"`
+	Text string `json:"text,omitempty"`
 }
 
 func (*Talk) MsgType() string { return "Talk" }
@@ -1458,22 +1459,23 @@ type NpcWindow struct {
 func (*NpcWindow) MsgType() string { return "NpcWindow" }
 
 type ShopWindow struct {
-	ID       int        `json:"id,omitempty"`
-	Seq      int        `json:"seq,omitempty"`
-	Mode     string     `json:"mode,omitempty"`
-	Title    string     `json:"title,omitempty"`
-	Msg      string     `json:"msg,omitempty"`
-	Main     string     `json:"main,omitempty"`
-	What     string     `json:"what,omitempty"`
-	Level    string     `json:"level,omitempty"`
-	Realy    string     `json:"realy,omitempty"`
-	Full     string     `json:"full,omitempty"`
-	Stone    string     `json:"stone,omitempty"`
-	SellOnly bool       `json:"sellOnly,omitempty"`
-	MaxGold  int        `json:"maxGold,omitempty"`
-	Fame     int        `json:"fame,omitempty"`
-	Rest     int        `json:"rest,omitempty"`
-	Items    []ShopItem `json:"items,omitempty"`
+	ID            int        `json:"id,omitempty"`
+	Seq           int        `json:"seq,omitempty"`
+	Mode          string     `json:"mode,omitempty"`
+	Title         string     `json:"title,omitempty"`
+	Msg           string     `json:"msg,omitempty"`
+	Main          string     `json:"main,omitempty"`
+	What          string     `json:"what,omitempty"`
+	Level         string     `json:"level,omitempty"`
+	Realy         string     `json:"realy,omitempty"`
+	Full          string     `json:"full,omitempty"`
+	Stone         string     `json:"stone,omitempty"`
+	SellOnly      bool       `json:"sellOnly,omitempty"`
+	MaxGold       int        `json:"maxGold,omitempty"`
+	Fame          int        `json:"fame,omitempty"`
+	Rest          int        `json:"rest,omitempty"`
+	Items         []ShopItem `json:"items,omitempty"`
+	CancelOnClose bool       `json:"cancelOnClose,omitempty"`
 }
 
 func (*ShopWindow) MsgType() string { return "ShopWindow" }

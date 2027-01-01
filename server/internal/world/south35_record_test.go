@@ -65,8 +65,8 @@ func TestSouth35RecordReturn(t *testing.T) {
 	})
 	shop := at(94, 94, "ItemShop")
 	w.Talk(id, shop)
-	w.NpcWindowReply(id, shop, seqShopStart, 0, "1")
-	w.NpcWindowReply(id, shop, seqShopBuy, 0, "1|1")
+	w.NpcWindowReply(id, shop, windowWire2799(t, w, id, shop, seqShopStart, -1), 0, "1")
+	w.NpcWindowReply(id, shop, windowWire2799(t, w, id, shop, seqShopBuy, -1), 0, "1|1")
 	exChar(w, id, func(e *entity) {
 		if w.countItem(e, 13063) != 1 || e.char.Gold != 48000 {
 			t.Error("buy")
@@ -85,16 +85,17 @@ func TestSouth35RecordReturn(t *testing.T) {
 	w.Talk(id, deposit)
 	w.NpcWindowReply(id, deposit, seqPoolStart, 0, "1")
 	list, ok := find[*proto.ShopWindow](cl.take())
-	if !ok || list.Seq != seqPoolPool {
+	if !ok {
 		t.Fatal("deposit list")
 	}
+	windowWire2799(t, w, id, deposit, seqPoolPool, list.Seq)
 	for _, item := range list.Items {
 		if item.Info == g.Items[13063].Memo && !item.Sealed && item.Price == 50 {
 			w.NpcWindowReply(id, deposit, list.Seq, 0, itoa(item.Slot))
 			break
 		}
 	}
-	w.NpcWindowReply(id, deposit, seqPoolPool, 0, "0")
+	w.NpcWindowReply(id, deposit, windowWire2799(t, w, id, deposit, seqPoolPool, -1), 0, "0")
 	w.NpcWindowReply(id, deposit, seqPoolStart, 0, "4")
 	use := func(dest int) {
 		var slot int
@@ -172,9 +173,9 @@ func TestSouth35RecordReturn(t *testing.T) {
 		w.Talk(id, draw)
 		w.NpcWindowReply(id, draw, seqPoolStart, 0, "2")
 		for _, slot := range slots {
-			w.NpcWindowReply(id, draw, seqPoolDraw, 0, slot)
+			w.NpcWindowReply(id, draw, windowWire2799(t, w, id, draw, seqPoolDraw, -1), 0, slot)
 		}
-		w.NpcWindowReply(id, draw, seqPoolDraw, 0, "0")
+		w.NpcWindowReply(id, draw, windowWire2799(t, w, id, draw, seqPoolDraw, -1), 0, "0")
 		w.NpcWindowReply(id, draw, seqPoolStart, 0, "4")
 	}
 	karutaStored := func(e *entity) bool {
@@ -235,8 +236,8 @@ func TestSouth35RecordReturn(t *testing.T) {
 	var before int
 	shop = at(68, 57, "ItemShop")
 	w.Talk(id, shop)
-	w.NpcWindowReply(id, shop, seqShopStart, 0, "1")
-	w.NpcWindowReply(id, shop, seqShopBuy, 0, "1|1")
+	w.NpcWindowReply(id, shop, windowWire2799(t, w, id, shop, seqShopStart, -1), 0, "1")
+	w.NpcWindowReply(id, shop, windowWire2799(t, w, id, shop, seqShopBuy, -1), 0, "1|1")
 	reload()
 	exChar(w, id, func(e *entity) {
 		if w.countItem(e, 13064) != 1 || e.char.Gold != 43950 || len(parsePool(e.char.Pool)) != 0 {

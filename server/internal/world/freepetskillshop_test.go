@@ -58,9 +58,10 @@ func TestFishingAreaSpecialPetTraining(t *testing.T) {
 	}
 	w.NpcWindowReply(id, n.id, intro.Seq, BtnNext, "")
 	window, _ := find[*proto.NpcWindow](client.take())
-	if window == nil || window.Seq != seqFreePetSkillTeach {
+	if window == nil || !window.CancelOnClose {
 		t.Fatalf("wrong training menu: %+v", window)
 	}
+	windowWire2799(t, w, id, n.id, seqFreePetSkillTeach, window.Seq)
 	fields := strings.Split(window.Text, "|")
 	row := 0
 	for i := 3; i+2 < len(fields); i += 3 {
