@@ -220,20 +220,12 @@ func (w *World) quoteTrainingSale(e, probe *entity, q *residentTrainingQuote) bo
 		if !ok {
 			break
 		}
-		after, bag := *probe, *probe.inv
-		after.inv = &bag
-		for _, item := range remedy.sell {
-			slot := slices.Index(bag[:], item)
-			price, ok := w.npcSellPrice(remedy.npc, w.itemDef(item))
-			if slot < 0 || !ok || price < 0 {
-				return false
-			}
-			after.char.Gold += price * item.count()
-			if after.char.Gold >= maxGold(e.char.Trans) {
-				return false
-			}
-			bag[slot] = nil
+		bag, gold, ok := w.previewTrainingSale(e, remedy.npc, *probe.inv, remedy.sell)
+		if !ok {
+			return false
 		}
+		after := *probe
+		after.inv, after.char.Gold = &bag, gold
 		if d, ok := w.inspectResidentNativeTraining(&after, nil); ok {
 			q.fact.Option, q.fact.Route, q.route = ledgerSellJunk, d.script.Title, d.script.ID
 			q.fact.Recoverable = len(remedy.sell)
@@ -244,6 +236,25 @@ func (w *World) quoteTrainingSale(e, probe *entity, q *residentTrainingQuote) bo
 		}
 	}
 	return false
+}
+
+// Project whole-pile checkout on a value copy, using the same instance quote
+// as checkout. A declined bid is not a zero-price disposal.
+func (w *World) previewTrainingSale(e, shop *entity, bag inventory, items []*Item) (inventory, int, bool) {
+	gold, ceiling := e.char.Gold, maxGold(e.char.Trans)
+	for _, item := range items {
+		slot := slices.Index(bag[:], item)
+		if item == nil || slot < data.EquipSlots {
+			return inventory{}, 0, false
+		}
+		price, ok := w.instanceSalePrice(e, shop, item)
+		if !ok || price < 0 || gold >= ceiling || price > (ceiling-1-gold)/item.count() {
+			return inventory{}, 0, false
+		}
+		gold += price * item.count()
+		bag[slot] = nil
+	}
+	return bag, gold, true
 }
 
 // A replacement commitment, even for the same pet in the same tick, no
