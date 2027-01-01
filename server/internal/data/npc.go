@@ -3,6 +3,7 @@ package data
 import (
 	"bufio"
 	"bytes"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,8 +46,10 @@ type NPC struct {
 	Feature string
 }
 
+func (n NPC) isWarp() bool { return n.Function == "Warp" }
+
 func showMapNPC(n NPC) bool {
-	if n.Sprite <= 0 || n.Type == "npcgen_warp" {
+	if n.Sprite <= 0 || n.isWarp() {
 		return false
 	}
 	if n.Function == "SignBoard" && (n.Floor == 1000 || n.Floor == 2000 || n.Floor == 3000 || n.Floor == 4000) {
@@ -83,32 +86,118 @@ var Implemented = map[string]bool{"Alldoman": true, "TownPeople": true, "SignBoa
 	"Bus": true, "Airplane": true, "ManorSman": true, "Scheduleman": true, "FMWarpMan": true, "FMPKMan": true, "FMPKCallMan": true,
 	"Transmigration": true, "welfare": true, "TrainingTransport": true, "PetFusion": true}
 
-// LoadNPCTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
-func LoadNPCTemplates(dir string) map[string]string {
-	out := map[string]string{}
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".template") {
+// The original scanners identify files by their first line, not the extension.
+// NPC_IsNPCCreateFile folds case, but NPC_readCreateFile requires NPCCREATE
+// exactly. Go also accepts CRLF and headerless .create/.template fragments.
+func npcSources(dir string) (templates, creates []string, err error) {
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		name := d.Name()
+		if d.IsDir() || !d.Type().IsRegular() || strings.HasPrefix(name, "#") || strings.HasSuffix(name, "~") || strings.HasSuffix(name, ".bak") {
 			return nil
 		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil
+		f, e := os.Open(p)
+		if e != nil {
+			return e
 		}
-		name := ""
-		for _, line := range strings.Split(GBK(b), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-			switch {
-			case strings.HasPrefix(strings.TrimSpace(line), "{"):
-				name = ""
-			case ok && k == "templatename":
-				name = v
-			case ok && k == "functionset" && name != "":
-				out[name] = v
+		var header [16]byte
+		n, e := io.ReadFull(f, header[:])
+		f.Close()
+		if e != nil && e != io.EOF && e != io.ErrUnexpectedEOF {
+			return e
+		}
+		line, _, _ := strings.Cut(string(header[:n]), "\n")
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case line == "NPCTEMPLATE":
+			templates = append(templates, p)
+		case line == "NPCCREATE":
+			creates = append(creates, p)
+		case strings.EqualFold(line, "NPCCREATE") || strings.EqualFold(line, "NPCTEMPLATE"),
+			strings.EqualFold(line, "#NPCTEMPLATE") || strings.EqualFold(line, "#NPCCREATE"):
+			// A bad or disabled header must not pass the headerless suffix fallback.
+		default:
+			switch filepath.Ext(name) {
+			case ".template":
+				templates = append(templates, p)
+			case ".create":
+				creates = append(creates, p)
 			}
 		}
 		return nil
 	})
+	sort.Strings(creates)
+	return
+}
+
+func LoadNPCTemplates(dir string) map[string]string {
+	paths, _, _ := npcSources(dir)
+	return parseNPCTemplates(paths)
+}
+
+func parseNPCTemplates(paths []string) map[string]string {
+	out := map[string]string{}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var name, fn string
+		var declared bool
+		for _, line := range strings.Split(GBK(b), "\n") {
+			line = strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(line, "{"):
+				name, fn, declared = "", "", false
+			case strings.HasPrefix(line, "}"):
+				if name != "" && declared {
+					out[name] = fn
+				}
+				name, fn, declared = "", "", false
+			default:
+				k, v, ok := strings.Cut(line, "=")
+				if !ok {
+					continue
+				}
+				switch strings.ToLower(strings.TrimSpace(k)) {
+				case "templatename":
+					name = strings.TrimSpace(v)
+				case "functionset":
+					fn, declared = strings.TrimSpace(v), true
+				}
+			}
+		}
+	}
 	return out
+}
+
+// Explicit declarations take precedence, including unknown or empty sets.
+// Only a missing template can use a legacy pack fallback.
+func npcFunction(name string, templates map[string]string) string {
+	fn, exists := templates[name]
+	if !exists {
+		if missingBattleTemplates[name] {
+			return "NPCEnemy"
+		}
+		if name == "npcgen_warp" {
+			return "Warp"
+		}
+		return npcFunctions[name]
+	}
+	if strings.EqualFold(fn, "Warp") {
+		return "Warp"
+	}
+	if Implemented[fn] {
+		return fn
+	}
+	for canonical, enabled := range Implemented {
+		if enabled && strings.EqualFold(canonical, fn) {
+			return canonical
+		}
+	}
+	return ""
 }
 
 // resolveArg 是 npc/npcutil.c NPC_Util_GetArgStr：参数里某段含 "file" 时，读取 npc 目录下 "file:" 之后的文件并把各行拼起来；
@@ -161,22 +250,15 @@ func LoadMapWarps(path string) ([]Warp, error) {
 	return out, nil
 }
 
-// LoadNPCs 读取 dir 下所有 .create 文件。块格式：NPCCREATE 后若干 { key=value ... }。
+// LoadNPCs 读取 dir 下的 NPC 摆放。块格式：NPCCREATE 后若干 { key=value ... }。
 func LoadNPCs(dir string) ([]NPC, error) {
-	var paths []string
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".create") {
-			paths = append(paths, p)
-		}
-		return err
-	})
+	templatePaths, paths, err := npcSources(dir)
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(paths)
 	var out []NPC
 	confs := map[string]map[int]*WinDef{}
-	templates := LoadNPCTemplates(dir)
+	templates := parseNPCTemplates(templatePaths)
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -184,25 +266,17 @@ func LoadNPCs(dir string) ([]NPC, error) {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		for _, n := range parseCreate(GBK(b), filepath.ToSlash(rel)) {
-			fn, ok := npcFunctions[n.Type]
-			if !ok { // 其余模板按 .template 的 functionset（NPCEnemy 的 sb_* 有六十几种）
-				template, exists := templates[n.Type]
-				if !exists && missingBattleTemplates[n.Type] {
-					template = "NPCEnemy"
-				}
-				if Implemented[template] {
-					fn, ok = template, true
-				}
-			}
-			if ok {
+			fn := npcFunction(n.Type, templates)
+			if fn == "Warp" {
+				n.Function = "Warp"
+				n.Arg = argString(dir, n.Args)
+			} else if fn != "" {
 				n.Function, n.Text, n.Arg = fn, resolveArg(dir, n.Args), argString(dir, n.Args)
 				// Both packs join the fifth question's no-paper reward to
 				// ItemFullMsg. Restore only this missing field separator.
 				if fn == "ExChangeMan" && slices.Contains(n.Args, "file:giiru/event/ev28_21") {
 					n.Arg = strings.Replace(n.Arg, "！GetItem:2516*1|", "！|GetItem:2516*1|", 1)
 				}
-			} else if n.Type == "npcgen_warp" { // 参数写在档案里的传送点（FREEMORE）
-				n.Arg = argString(dir, n.Args)
 			}
 			if n.Function == "Windowman" || n.Function == "Bankman" || n.Function == "Riderman" || n.Function == "Familyman" || n.Function == "FmLetter" { // NPC_BankmanInit、NPC_RidermanInit 读一样格式的设定档
 				// NPC_WindowmanInit：参数的 conff 指定设定档；读不到时这个 NPC 不做（原版初始化失败）
@@ -243,7 +317,7 @@ func parseCreate(text, source string) []NPC {
 			cur = nil
 		case cur != nil:
 			if k, v, ok := strings.Cut(line, "="); ok {
-				cur[strings.TrimSpace(k)] = strings.TrimSpace(v)
+				cur[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
 			}
 		}
 	}
@@ -288,12 +362,12 @@ func npcFrom(kv map[string]string, source string) (NPC, bool) {
 func NPCWarps(npcs []NPC) []Warp {
 	var out []Warp
 	for _, n := range npcs {
-		if n.Type == "npcgen_warp" && strings.Contains(n.Arg, "FREEMORE") {
+		if n.isWarp() && strings.Contains(n.Arg, "FREEMORE") {
 			// NPC_WarpWarpCharacter 的 FREEMORE：踩上去时才按条件挑目的地（world.freeWarpDest）；都不成立就传回这一格
 			out = append(out, Warp{"", n.Floor, n.X, n.Y, n.Floor, n.X, n.Y, n.Source, n.Arg})
 			continue
 		}
-		if n.Type != "npcgen_warp" || len(n.Args) < 3 {
+		if !n.isWarp() || len(n.Args) < 3 {
 			continue
 		}
 		fl, e1 := strconv.Atoi(n.Args[0])
