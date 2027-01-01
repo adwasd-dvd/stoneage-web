@@ -94,12 +94,20 @@ func newQADiscardWorld(t *testing.T) *qaDiscardMeatWorld {
 // put hands over a fresh real item and returns the one frame this publish sent.
 func (q *qaDiscardMeatWorld) put(t *testing.T, slot int, m qaDiscardMeat, mark func(*Item)) (wire proto.InvItem, count int) {
 	t.Helper()
-	sent := 0
+	sent, room := 0, 0
 	q.w.Do(func() {
 		e := q.w.players[q.id]
+		// One tile holds one item and only eight are tried, so clear every item
+		// this player left, of any kind. Otherwise the ninth kind finds no tile
+		// and a full ground reads like a refusal.
 		for _, o := range q.w.floors[e.floor] {
-			if o.ground != nil && o.ground.item != nil && o.ground.item.ID == m.id {
+			if o.ground != nil && o.ground.item != nil && o.ground.owner == e.char.ID {
 				q.w.removeGround(o)
+			}
+		}
+		for _, d := range MOVE {
+			if !e.busy() && q.w.tileFree(e.floor, e.x+d[0], e.y+d[1], "item", "gold") {
+				room++
 			}
 		}
 		def := q.w.game.Items[m.id]
@@ -126,6 +134,10 @@ func (q *qaDiscardMeatWorld) put(t *testing.T, slot int, m qaDiscardMeat, mark f
 			}
 		}
 	})
+	t.Logf("QAROOM %d slot=%d free=%d", m.id, slot, room)
+	if room == 0 {
+		t.Fatalf("%d slot %d: no free tile to start from, no verdict", m.id, slot)
+	}
 	if sent != 1 || wire.ID != m.id || wire.Guard == "" || wire.Instance == "" {
 		t.Fatalf("%d slot %d: bad frame (%d): %+v", m.id, slot, sent, wire)
 	}
@@ -155,6 +167,8 @@ func (q *qaDiscardMeatWorld) expect(t *testing.T, label string, slot int, m qaDi
 		for _, o := range q.w.floors[e.floor] {
 			if o.ground != nil && o.ground.item != nil && o.ground.item.ID == m.id {
 				ground += o.ground.item.count()
+			} else if o.ground != nil && o.ground.item != nil && o.ground.owner == e.char.ID {
+				other++ // left over from another sample
 			}
 		}
 	})
