@@ -20,6 +20,8 @@ sample AS (
       CROSS JOIN t
      WHERE r."createdAt" >= until - interval '54 hours'
        AND r."createdAt" < until
+       AND b."spaceId" = (SELECT id FROM spaces WHERE name = '石器时代工作室')
+       AND r."spaceId" = b."spaceId"
        AND b.name IN ('PM','DEV-01','DEV-02','DEV-03','QA')
      ORDER BY r."createdAt", r.id
 )

@@ -1,4 +1,5 @@
 """Local, advisory plan. Does not read messages, send, grant or write."""
+import hashlib
 import json
 import re
 import sys
@@ -18,6 +19,7 @@ def plan(rows):
     if not isinstance(rows, list) or not rows or len(rows) > 200:
         raise ValueError("expected 1..200 receipts")
     output, seen = [], {}
+    evidence = set()
     for i, row in enumerate(rows):
         if (not isinstance(row, dict) or set(row) != KEYS
                 or not all(token(row[k]) for k in KEYS)
@@ -31,6 +33,10 @@ def plan(rows):
         key = group + (row["part"],)
         if key in seen:
             raise ValueError("conflicting or repeated evidence; verify original at index " + str(i))
+        proof = row["evidence"].lower()
+        if (group, proof) in evidence or proof in (hashlib.sha256(b"").hexdigest(), hashlib.sha1(b"").hexdigest()):
+            raise ValueError("duplicate or empty evidence at index " + str(i))
+        evidence.add((group, proof))
         seen[key] = i
         if row["kind"] != "complete":
             output.append({"action":"SEPARATE_NOW", "indices":[i]})

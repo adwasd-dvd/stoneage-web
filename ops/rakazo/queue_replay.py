@@ -38,6 +38,9 @@ def replay(rows, mode="fifo", credit=0):
                 group.append(waiting.popleft())
         for j, w in enumerate(group):
             d = w["ended"] - w["started"]
+            while e < len(events) and events[e][0] <= t:
+                t = max(t, events[e][1])
+                e += 1
             start = t
             # Conservative sensitivity only. No parallelism or work dropping.
             t += d - (min(credit, d * 0.25) if j else 0)
@@ -57,7 +60,10 @@ def gate(fifo, candidate):
     """Commit to the stock scheduler if work moves to a slower queue or proof is missing."""
     reasons = []
     for key, before in fifo.items():
-        if key[2] not in {"bot_message", "tickets", "user"}:
+        if key[2]=="tickets":
+            reasons.append(("incomparable: fifo tickets observed, serial simulated", key))
+            continue
+        if key[2] not in {"bot_message", "user"}:
             continue
         prior = stats(before)
         after = stats(candidate.get(key, []))
@@ -78,10 +84,11 @@ def run(stream):
             raise ValueError("unexpected seat")
         if (x["status"] != "completed" or x["ended"] is None or x["started"] is None
                 or not x["arrival"] <= x["started"] <= x["ended"] < END):
-            omitted[x["seat"]] += 1
+            omitted[x["seat"],int(x["arrival"]//DAY),x["trigger"]] += 1
             continue
         channels[x["seat"], x["channel"]].append(x)
     print("omitted",dict(omitted))
+    results = {}
     for mode, credit in [("observed",0), ("fifo",0), ("serial",0), ("batch",0), ("batch",30), ("batch",60)]:
         data = defaultdict(list)
         for (seat,_), rows in channels.items():
@@ -98,9 +105,14 @@ def run(stream):
         if mode == "fifo":
             fifo = data
         if mode == "serial":
-            print("serial_regressions", gate(fifo, data))
-        print(mode, credit, sorted((k,stats(v)) for k,v in data.items() if k[2] in {"bot_message","tickets","user"}))
+            reasons = gate(fifo, data)
+            if omitted:
+                reasons.append("incomplete records")
+            print("serial_regressions", reasons)
+        results[mode, credit] = data
+        print(mode, credit, "tickets=simulated" if mode=="serial" else "tickets=observed", sorted((k,stats(v)) for k,v in data.items() if k[2] in {"bot_message","tickets","user"}))
 
+    return results
 
 if __name__ == "__main__":
     run(sys.stdin)
