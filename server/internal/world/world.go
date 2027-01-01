@@ -178,6 +178,8 @@ func transNameColor(trans int) int {
 }
 
 type World struct {
+	usedShops            []*entity
+	usedPrices           map[int]usedBounds
 	rideRoster           []data.RideEntry
 	playerRoutes         aiRouteSearch
 	learnedRoutes        map[string]learnedAssistRoute

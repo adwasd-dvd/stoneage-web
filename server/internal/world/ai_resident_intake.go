@@ -207,7 +207,15 @@ func (w *World) residentItemIntake(e *entity, item *Item, room residentIntake) r
 	if room.bag <= resaleRoom || item.QuestReward || item.Merged || e.aiActor.resident.circuit == nil {
 		return residentIntakeOffer{}
 	}
-	if price := w.residentBuybackQuote(e, def); price > 0 && item.count() <= (maxGold(e.char.Trans)-e.char.Gold-1)/price {
+	price := w.residentBuybackQuote(e, def)
+	// Only remembered paying trades justify carrying an otherwise useless drop.
+	// A zero-value disposal does not create demand.
+	if r := e.aiActor.resident; r.circuit.villageFloor == fishingVillage && price == 0 {
+		if bid, known := r.usedRecall(def.ID, false, w.now()); known && bid > 0 && w.usedAllowed(e, item) {
+			price = bid
+		}
+	}
+	if price > 0 && item.count() <= (maxGold(e.char.Trans)-e.char.Gold-1)/price {
 		return residentIntakeOffer{10, "商店可回收"}
 	}
 	return residentIntakeOffer{}
