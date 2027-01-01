@@ -37,7 +37,7 @@ func TestClientStwHost(t *testing.T) {
 			}
 			return src[i : i+strings.Index(src[i:], end)]
 		}
-		for _, marker := range []string{"waitForPlayer: true", "assist.enterWorld(selfStatus.name)", "assist.leaveWorld()", "if (app.net === c) assist.serverError(m);", "stwPowered: () => assist.powered", "if (on && !assist.powered) return;"} {
+		for _, marker := range []string{"waitForPlayer: true", "assist.enterWorld(selfStatus.name)", "assist.leaveWorld()", "if (app.net === c) assist.serverError(m);", "if (app.net === c) assist.marked(m);", "stwPowered: () => assist.powered", "if (on && !assist.powered) return;"} {
 			if !strings.Contains(src, marker) {
 				t.Fatalf("missing STW login guard %q", marker)
 			}

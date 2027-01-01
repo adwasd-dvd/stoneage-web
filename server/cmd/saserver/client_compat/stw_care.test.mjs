@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareChat, stwCarePong, stwCareError, stwCareTick, stwCareReset, renderStwCare } = await import(
+const { stwScreening, stwLevelOneReason, stwCaptureStart, stwCaptureTurn, stwCaptureEnd, stwReleaseReason, stwCareAssess, stwCareChat, stwCarePong, stwCareError, stwCareMark, stwCareTick, stwCareReset, renderStwCare } = await import(
   pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
 
 function fixture(t) {
@@ -1243,6 +1243,63 @@ test("STW #131-auto never blames a fight for a drop the changed cell turned away
       assert.deepEqual(h.calls.map(c => c[0] - 8), [1]);
       assert.equal(h.auto.checked, true);
     }
+  }
+});
+
+// #2803 review 8276516104. A neighbour can open a trade between our first ping
+// and the drop. The world turns the drop away in silence, and the next fight
+// closes the trade before it starts. The cell never changes. A stall of our own
+// or a visit to one does the same.
+test("STW #131-auto never blames a fight for a drop a trade or a stall turned away", t => {
+  const fight = f => { stwCaptureStart(f.a, {}); f.battle = {}; };
+  const first = f => pong(f, -2), second = f => pong(f, -1);
+  // World.broadcastMark tells us too, and the field keeps the latest one.
+  const mark = (change, id = 7) => f => {
+    if (id === 7) Object.assign(f.field.self, { trade:false, vendor:"" }, change);
+    stwCareMark(f.a, { t:"ObjMark", id, ...change });
+  };
+  const trade = mark({ trade:true }), stall = mark({ vendor:"[石]店" }), free = mark({});
+  const go = (steps, gap, before) => {
+    const f = dropServer(t, { 1:4, 15:1 });
+    f.field.self.id = 7;
+    before?.(f);
+    f.answer = false;
+    f.run(250);
+    for (const step of steps) { step(f); f.run(gap); }
+    f.run(1000);
+    f.battle = null;
+    f.answer = true;
+    f.run(30000);
+    return f;
+  };
+  for (const gap of [0, 1000]) for (const on of [trade, stall]) {
+    for (const [steps, before] of [[[first, on, free, fight, second]], [[on, first, free, fight, second]],
+      [[first, free, fight, second], on], [[first, fight, second], on], [[first, on, free, second, fight]], [[first, on, second]]]) {
+      const f = go(steps, gap, before);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), [1]); // no repeat and no other cell
+      assert.deepEqual([f.dropped, f.d.inventory.dropCounts?.[9] ?? 0, f.d.inventory.items[0].pile], [0,0,4]);
+      assert.equal(f.a.careSession.history.length, 0);
+      assert.equal(f.auto.checked, false);
+    }
+  }
+  for (const gap of [0, 1000]) for (const on of [trade, stall]) {
+    // Over before the first pong, someone else's, or only after the second:
+    // the fight is still the one reason left.
+    for (const steps of [[on, free, first, fight, second], [first, mark({ trade:true, vendor:"[石]店" }, 8), fight, second],
+      [first, fight, second, on, free], [first, free, fight, second]]) {
+      const f = go(steps, gap);
+      assert.deepEqual(f.calls.map(c => c[0] - 8), [1,1,15,1,1,1]);
+      assert.equal(f.dropped, 5);
+      assert.equal(f.auto.checked, true);
+    }
+    // Dropped before the trade opened: the receipt still counts.
+    const g = go([first, f => bagNow(f, 9, { pile:3 }), on, free, fight, second], gap);
+    assert.deepEqual(g.calls.map(c => c[0] - 8), [1,15,1,1,1]);
+    assert.equal(g.auto.checked, true);
+    // Full ground answers before a trade: no repeat on the same ground.
+    const h = go([first, fullGround, on, free, second, f => { f.free = 0; }], gap);
+    assert.deepEqual(h.calls.map(c => c[0] - 8), [1]);
+    assert.equal(h.auto.checked, true);
   }
 });
 

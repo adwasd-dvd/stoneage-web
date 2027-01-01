@@ -692,9 +692,11 @@ export function stwCareTick(a, now, allow = true) {
       // pong, the request did reach the world and no receipt came in between,
       // so it was turned away. The cell still fitted the request until then, or
       // the world may have turned it away for that, without a word.
+      // So does a trade or a stall it may have met first.
       // A receipt that does not fit the item proves nothing.
       s.pending = null;
-      if (!job.stale && job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
+      if (job.held) stwCareDisable(s, job.name, job.label + "撞上交易或摆摊，没有等到结果，已停用，请核对背包");
+      else if (!job.stale && job.untouched(at, d)) s.note = job.label + "遇上战斗，没有丢出，战后继续检查";
       else stwCareDisable(s, job.name, job.label + "的回执与道具对不上，已停用，请核对背包");
     } else if (job.refused && !job.stale && job.untouched(at, d)) {
       s.note = job.label + "被拒，地面已满";
@@ -962,6 +964,15 @@ export function stwCareError(a, m) {
   // Only these two come from the session itself, before the world sees anything.
   if (job?.name === "discard" && job.opened != null && !job.closed && (m.code === "rate" || m.code === "bad_message")) job.lost = true;
 }
+// The world also turns a drop away in silence during a trade, at a stall of our
+// own and while we look at someone else's. A fight that starts next ends the
+// trade first, so nothing of it is left to see by then. Every change sends our
+// own mark, in the same order as the pongs, so it is kept as it comes in.
+export function stwCareMark(a, m) {
+  const job = a.careSession?.pending;
+  if (job?.name === "discard" && job.opened != null && !job.closed && (m.trade || m.vendor) &&
+      m.id === a.host.state?.()?.field?.self?.id) job.held = true;
+}
 export function stwCarePong(a, m) {
   const job = a.careSession?.pending;
   // The second pong settles it once. Whatever is noted later changes nothing.
@@ -971,6 +982,8 @@ export function stwCarePong(a, m) {
     const bag = a.host.details?.()?.inventory;
     if (bag?.items) job.opened = bag.dropCounts?.[job.slot] ?? 0;
     job.words = 0;
+    const self = a.host.state?.()?.field?.self;
+    if (self?.trade || self?.vendor) job.held = true; // since before our request
     stwDiscardFits(a, job);
     return;
   }
