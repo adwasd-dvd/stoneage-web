@@ -83,6 +83,62 @@ func (s *residentDepartmentSale) sameBlock(b *residentWorkBlock) bool {
 	return b != nil && b.Key == s.key && b.At.Equal(s.at)
 }
 
+// This is a narrow reuse of the normal town discard policy, not a second
+// checkout. Keep whole piles, the earliest plain exchange copy, and anything
+// the pending script or intake still needs. A non-quote is not discard proof.
+func (w *World) dropLivelihoodDepartmentJunk(e *entity, keep []activities.ContractItem) bool {
+	need := residentForageSlots - w.freeBagSlots(e)
+	if need <= 0 || e.busy() || !residentInTown(e) || residentHasFreight(e) || e.aiActor.resident.script != nil {
+		return false
+	}
+	room := w.residentIntakeRoom(e)
+	var slots []int
+	for _, slot := range w.residentFieldJunk(e, true) {
+		it := e.inv[slot]
+		d := w.itemDef(it)
+		if d == nil || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) ||
+			(!residentExchangeDrop(d.ID) && w.residentProtectedItem(d)) || residentReservesQuestItem(e, d.ID) || w.residentMaterialNeeded(e, d) ||
+			room.reserves(d) || slices.ContainsFunc(keep, func(k activities.ContractItem) bool { return contractItemMatches(d, k) }) {
+			continue
+		}
+		if residentExchangeDrop(d.ID) {
+			first := true
+			for i := data.EquipSlots; i < slot; i++ {
+				if prev := e.inv[i]; prev != nil && prev.ID == it.ID && *prev == (Item{ID: it.ID, Pile: prev.Pile}) {
+					first = false
+					break
+				}
+			}
+			if first {
+				continue
+			}
+		}
+		// Protect potential department cash-out even with no live counter,
+		// and explicit original quotes even when a counter is hidden. Do not
+		// use a wallet-dependent offer as evidence of zero value.
+		if w.usedAllowed(e, it) && usedBase(d, it) >= 20 {
+			continue
+		}
+		payable := false
+		for _, n := range w.floors[e.floor] {
+			if n.npc != nil && n.npc.Function == "ItemShop" {
+				if price, ok := w.npcSellPrice(n, d); ok && price > 0 {
+					payable = true
+					break
+				}
+			}
+		}
+		if payable {
+			continue
+		}
+		slots = append(slots, slot)
+		if len(slots) == need {
+			break
+		}
+	}
+	return len(slots) != 0 && w.recordResidentJunkDrop(e, slots, "丢掉无价余物%s，空出打猎所需的背包格")
+}
+
 // Called before the limited and ordinary village sale/drop branches. A nil
 // handoff (including after a failed hunt) cannot reopen the same counter order.
 func (w *World) stopLivelihoodDepartment(e *entity, now time.Time, free int) bool {
@@ -192,6 +248,36 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 	if now.Before(r.usedCheck) || p != nil && p.saleFailed {
 		return true, false
 	}
+	goal := r.earnGoal // the independently checked original fare binding
+	keep := w.aiActors.scripts[b.Bid.Script].Requirements().Items
+	newHandoff := func(department bool) *packedForage {
+		until := now.Add(45 * time.Second)
+		if goal.Until.Before(until) {
+			until = goal.Until
+		}
+		return &packedForage{key: b.Key, at: b.At, until: until, need: b.NeedGold, intent: r.intent, savings: goal, department: department}
+	}
+	newOrder := func(p *packedForage) *residentDepartmentSale {
+		return &residentDepartmentSale{
+			character: e.char.ID, key: p.key, at: p.at, until: p.until, need: p.need, intent: p.intent, savings: goal,
+			purpose: goal.For, savingsEnds: goal.Until,
+		}
+	}
+	discard := func() bool {
+		if !r.training.gateLayover || free >= residentForageSlots || !w.dropLivelihoodDepartmentJunk(e, keep) {
+			return false
+		}
+		if w.freeBagSlots(e) >= residentForageSlots {
+			h := newHandoff(false)
+			if r.departmentSale == nil {
+				r.departmentSale = newOrder(h)
+			}
+			r.departmentSale.stopped = true
+			r.departmentSale.zeroWalkEnd = time.Time{}
+			r.packedForage = h // the ordinary one-shot forage recheck; no paid quote
+		}
+		return true
+	}
 	// Use the live village entity and native walker. Do not run the ordinary
 	// department visit as a probe: it can commit a sale or purchase.
 	var shop *entity
@@ -201,9 +287,8 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 		}
 	}
 	if shop == nil {
-		return true, false
+		return true, discard()
 	}
-	keep := w.aiActors.scripts[b.Bid.Script].Requirements().Items // bound by packedForageSavings above
 	var offer, zero residentShopOffer
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		q := w.quoteLivelihoodDepartmentSlot(e, shop, slot, keep)
@@ -218,37 +303,26 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 		offer = zero // no implicit permission from a refused or unknown quote
 	}
 	if offer.shop == nil {
-		return true, false
+		return true, discard()
 	}
 	counter := residentCounter(shop)
 	near := counter.reached(e.x, e.y)
 	if !near && len(w.aiResidentPath(e, counter)) == 0 {
-		return true, false
+		return true, discard()
 	}
-	goal := r.earnGoal // the independently checked original fare binding
-	newHandoff := func(department bool) *packedForage {
-		until := now.Add(45 * time.Second)
-		if goal.Until.Before(until) {
-			until = goal.Until
-		}
-		return &packedForage{key: b.Key, at: b.At, until: until, need: b.NeedGold, intent: r.intent, savings: goal, department: department}
+	if paidStopped && !r.departmentSale.zeroWalkEnd.IsZero() && !now.Before(r.departmentSale.zeroWalkEnd) {
+		return true, discard() // expired walking permission never renews on a retry
 	}
 	if p == nil && !paidStopped {
 		p = newHandoff(true)
 		r.packedForage = p
-		r.departmentSale = &residentDepartmentSale{
-			character: e.char.ID, key: p.key, at: p.at, until: p.until, need: p.need, intent: p.intent, savings: goal,
-			purpose: goal.For, savingsEnds: goal.Until,
-		}
+		r.departmentSale = newOrder(p)
 	}
 	if !near {
 		if paidStopped {
 			s := r.departmentSale
 			if s.zeroWalkEnd.IsZero() {
-				s.zeroWalkEnd = now.Add(45 * time.Second)
-			}
-			if !now.Before(s.zeroWalkEnd) {
-				return true, false
+				s.zeroWalkEnd = newHandoff(false).until
 			}
 		}
 		w.walkAIResident(e, counter)
@@ -267,6 +341,7 @@ func (w *World) stepLivelihoodDepartment(e *entity, hurt bool) (claimed, acted b
 	if e.char.Gold >= b.NeedGold || w.freeBagSlots(e) >= residentForageSlots {
 		r.departmentSale.stopped = true
 		if paidStopped && w.freeBagSlots(e) >= residentForageSlots {
+			r.departmentSale.zeroWalkEnd = time.Time{}
 			// Real empty slots can request the ordinary one-shot hunt recheck.
 			// No paid counter order or expired allowance is restored.
 			r.packedForage = newHandoff(false)

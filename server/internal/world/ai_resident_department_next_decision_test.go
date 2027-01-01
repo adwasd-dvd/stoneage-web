@@ -404,3 +404,250 @@ func TestResidentDepartmentZeroPriceSpace2178(t *testing.T) {
 		})
 	}
 }
+
+// Same blocked PC0 funding goal as the counter tests, but these items have
+// no usable counter order. The native drop must change the bag, not the shelf.
+func TestResidentDepartmentIndependentDrop2810(t *testing.T) {
+	for _, tc := range []string{"four_plain_2010", "vanish_no_mail", "no_mail_zero", "hidden_counter", "absent_counter", "script_and_quest_keep", "ground_full", "positive_for_later"} {
+		t.Run(tc, func(t *testing.T) {
+			w, n, _, _, _ := usedFixture(t)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				if !prepareDepartment2810(t, w, e, n, *now) {
+					return
+				}
+				r := e.aiActor.resident
+				goal, block, gold, pool := r.earnGoal, w.residentFareBlock(e), e.char.Gold, e.char.Pool
+				id := testTrash
+				expectedSlots := []int{bagFirst, bagFirst + 1}
+				switch tc {
+				case "four_plain_2010":
+					id = 2010
+					d := w.game.Items[id]
+					if d == nil || !d.VanishDrop || d.Cost != 0 || poolable(d) {
+						t.Error("fixture requires the native 2010 exchange drop")
+						return
+					}
+					expectedSlots = []int{bagFirst + 1, bagFirst + 2}
+				case "vanish_no_mail", "no_mail_zero", "ground_full":
+					d := *w.game.Items[id]
+					d.CanPetMail, d.VanishDrop = false, tc == "vanish_no_mail"
+					w.game.Items[id] = &d
+				case "hidden_counter":
+					n.sprite = timeManHidden
+				case "absent_counter", "positive_for_later":
+					w.removeFromFloor(n)
+					if tc == "positive_for_later" {
+						id = testMaterial
+					}
+				case "script_and_quest_keep":
+					prog := &activities.Script{ID: "still-blocked-2810", RequiredItems: []int{id}}
+					w.aiActors.scripts[prog.ID] = prog
+					r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{Key: "script:" + prog.ID,
+						Bid: residentBid{Goal: "script", Script: prog.ID}, NeedItem: activities.ContractItem{ID: id}, NeedCount: 4, At: *now})
+					block = w.residentFareBlock(e) // append can relocate the backed slice
+				}
+				for offset := range 4 {
+					e.inv[bagFirst+offset] = &Item{ID: id}
+				}
+				if tc == "ground_full" {
+					for _, m := range MOVE {
+						x, y := e.x+m[0], e.y+m[1]
+						if w.tileFree(e.floor, x, y, "item", "gold") {
+							w.putGround(e.floor, x, y, "item", "blocker", 0, &ground{item: &Item{ID: testTrash}})
+						}
+					}
+					if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+						t.Error("fixture did not block native drop")
+						return
+					}
+				}
+				if tc == "ground_full" || tc == "script_and_quest_keep" || tc == "positive_for_later" {
+					expectedSlots = nil
+				}
+				before := *e.inv
+				shelf, _, ok := w.readUsedShelf()
+				if !ok || block == nil || w.freeBagSlots(e) != 0 {
+					t.Error("fixture missing full bag, funding binding or shelf")
+					return
+				}
+				for range 3 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.prepareAIResident(e)
+				}
+				after, _, ok := w.readUsedShelf()
+				if !ok || after.Serial != shelf.Serial || len(after.Lots) != len(shelf.Lots) || e.char.Gold != gold || e.char.Pool != pool ||
+					w.freeBagSlots(e) != len(expectedSlots) || r.earnGoal != goal || w.residentFareBlock(e) != block {
+					t.Errorf("wrong drop settlement: slots=%d want %d gold=%d want %d serial=%d want %d", w.freeBagSlots(e), len(expectedSlots), e.char.Gold, gold, after.Serial, shelf.Serial)
+				}
+				for slot := bagFirst; slot < len(e.inv); slot++ {
+					want := before[slot]
+					for _, cleared := range expectedSlots {
+						if slot == cleared {
+							want = nil
+						}
+					}
+					if e.inv[slot] != want {
+						t.Errorf("slot %d changed incorrectly", slot)
+					}
+				}
+				if !r.nativeRouteFees[heroEntryFareKey].IsZero() || r.script != nil || len(expectedSlots) == 0 && r.packedForage != nil {
+					t.Error("disposal must not invent funds, handoff or script progress")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("World panicked")
+			}
+		})
+	}
+}
+
+func prepareDepartment2810(t *testing.T, w *World, e, n *entity, now time.Time) bool {
+	t.Helper()
+	w.removeFromFloor(e)
+	e.x, e.y = n.x-1, n.y
+	w.addToFloor(e)
+	e.char.Level, e.char.Gold, e.char.HP, e.char.Trans = 102, 1197, -1, 1
+	e.setEventDone(4)
+	e.eqRand = 100 // only the full route test may claim original-step progress
+	e.inv = &inventory{}
+	for slot := bagFirst; slot < len(e.inv); slot++ {
+		e.inv[slot] = &Item{ID: testTrash, QuestReward: true}
+	}
+	pool := make([]*Item, itemPoolLimit(e))
+	for i := range pool {
+		pool[i] = &Item{ID: testMaterial}
+	}
+	e.char.Pool = poolString(pool)
+	w.aiActors.workLedger = residentLedgerOn
+	const quest = "hero-island-entry"
+	p := &residentHeroIslandEntryScript
+	w.aiActors.activityScripts = map[string]*activities.Script{quest: p}
+	w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+	r := e.aiActor.resident
+	goal := &residentEarnGoal{For: residentLedgerQuestTitle(quest), Target: 8680, Until: now.Add(time.Hour)}
+	r.earnGoal = goal
+	r.workLedger = &residentWorkLedger{Life: e.char.ID, Blocked: []residentWorkBlock{{
+		Key: "script:" + p.ID, Bid: residentBid{Goal: "quest", Quest: quest, Script: p.ID},
+		Reason: residentBlockGold, NeedGold: goal.Target, At: now, RetryAfter: goal.Until,
+		earnStartUntil: goal.Until, earnQuest: quest,
+	}}}
+	if w.residentFareBlock(e) == nil || !r.training.gateLayover || !dispositionReady(e) {
+		t.Error("fixture missing native department admission")
+		return false
+	}
+	return true
+}
+
+// First walk completes just before expiry, the next visit gets a new 45s
+// clock; reaching the counter at exactly the second cutoff is not a sale.
+func TestResidentDepartmentZeroWalkVisits2810(t *testing.T) {
+	for _, tc := range []string{"second_visit_finishes", "second_visit_expires"} {
+		t.Run(tc, func(t *testing.T) { checkResidentDepartmentZeroWalkVisit2810(t, tc == "second_visit_expires") })
+	}
+}
+
+func checkResidentDepartmentZeroWalkVisit2810(t *testing.T, expires bool) {
+	t.Helper()
+	w, n, _, _, _ := usedFixture(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		if !prepareDepartment2810(t, w, e, n, *now) {
+			return
+		}
+		r := e.aiActor.resident
+		b := w.residentFareBlock(e)
+		// Existing paid order expired. No paid authorization is restored.
+		s := &residentDepartmentSale{character: e.char.ID, key: b.Key, at: b.At, need: b.NeedGold,
+			savings: r.earnGoal, purpose: r.earnGoal.For, savingsEnds: r.earnGoal.Until, stopped: true}
+		r.departmentSale = s
+		d := *w.game.Items[testTrash]
+		d.BlocksWalk = true // zero counter quote, but explicitly not town-drop eligible
+		w.game.Items[testTrash] = &d
+		step := func(at time.Time) bool {
+			*now = at
+			e.stepTokens = StepBurst
+			claimed, acted := w.stepLivelihoodDepartment(e, false)
+			if !claimed {
+				t.Error("fell through to ordinary disposal")
+				return false
+			}
+			return acted
+		}
+		move := func(x, y int) {
+			w.removeFromFloor(e)
+			e.x, e.y = x, y
+			w.addToFloor(e)
+			r.path = nil
+		}
+		away := func() bool {
+			for x := n.x - 5; x <= n.x+5; x++ {
+				for y := n.y - 5; y <= n.y+5; y++ {
+					if !residentCounter(n).reached(x, y) && w.residentWalkable(e, x, y) {
+						move(x, y)
+						if len(w.aiResidentPath(e, residentCounter(n))) > 0 {
+							return true
+						}
+					}
+				}
+			}
+			t.Error("no controlled approach to counter")
+			return false
+		}
+		shelf, _, ok := w.readUsedShelf()
+		if !ok {
+			t.Error("missing original shelf")
+			return
+		}
+		start := *now
+		e.inv[bagFirst], e.inv[bagFirst+1] = nil, &Item{ID: testTrash}
+		if !away() {
+			return
+		}
+		if !step(start) || !s.zeroWalkEnd.Equal(start.Add(45*time.Second)) {
+			t.Error("first visit did not start one bounded walk")
+			return
+		}
+		move(n.x-1, n.y)
+		if !step(start.Add(44*time.Second)) || w.freeBagSlots(e) != 2 || !s.zeroWalkEnd.IsZero() {
+			t.Error("actual second empty slot did not finish the first walk allowance")
+			return
+		}
+		// Isolate the next village return at bag full; do not credit a simulated hunt.
+		r.packedForage = nil
+		e.inv[bagFirst], e.inv[bagFirst+1] = &Item{ID: testTrash}, &Item{ID: testTrash}
+		if !away() {
+			return
+		}
+		second := start.Add(time.Minute)
+		if !step(second) || !s.zeroWalkEnd.Equal(second.Add(45*time.Second)) {
+			t.Error("second visit incorrectly inherited the first walk cutoff")
+			return
+		}
+		move(n.x-1, n.y)
+		end := s.zeroWalkEnd
+		settlements := uint64(1)
+		if expires {
+			if step(end) || step(end.Add(time.Second)) || !s.zeroWalkEnd.Equal(end) || w.freeBagSlots(e) != 0 {
+				t.Error("expiration did not stop checkout or silently renewed the visit")
+				return
+			}
+		} else {
+			if !step(end.Add(-2*time.Second)) || w.freeBagSlots(e) != 1 || !s.zeroWalkEnd.Equal(end) ||
+				!step(end.Add(-time.Second)) || w.freeBagSlots(e) != 2 || !s.zeroWalkEnd.IsZero() {
+				t.Error("second visit did not actually finish within its own allowance")
+				return
+			}
+			settlements += 2
+		}
+		after, _, ok := w.readUsedShelf()
+		if !ok || after.Serial != shelf.Serial+settlements || len(after.Lots) != len(shelf.Lots) || e.char.Gold != 1197 ||
+			!s.stopped || s.zeroFailed || r.earnGoal != s.savings || w.residentFareBlock(e) != b {
+			t.Error("visit changed commerce or the original funding binding")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("World panicked")
+	}
+}

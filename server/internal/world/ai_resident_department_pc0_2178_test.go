@@ -1,6 +1,7 @@
 package world
 
 import (
+	"log/slog"
 	"os"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestResidentDepartmentHeroPC0OneSlot2178(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, counter, _, _, _ := usedFixture(t)
 			w.Do(func() {
-				checkResidentDepartmentHeroPC0OneSlot2178(t, w, counter, tc.shell)
+				checkResidentDepartmentHeroPC0OneSlot2178(t, w, counter, tc.shell, nil)
 			})
 			if w.Panics() != 0 {
 				t.Fatal("world panic is not a preflight result")
@@ -34,7 +35,7 @@ func TestResidentDepartmentHeroPC0OneSlot2178(t *testing.T) {
 	}
 }
 
-func checkResidentDepartmentHeroPC0OneSlot2178(t *testing.T, w *World, counter *entity, shell bool) {
+func checkResidentDepartmentHeroPC0OneSlot2178(t *testing.T, w *World, counter *entity, shell bool, afterSale func(*entity, *time.Time, *residentWorkBlock, int)) {
 	t.Helper()
 	const quest, feather, shellID = "hero-island-entry", "feather:1000", 2414
 	e, now, _ := waitCapResident(t, w, false)
@@ -236,5 +237,132 @@ func checkResidentDepartmentHeroPC0OneSlot2178(t *testing.T, w *World, counter *
 		t.Errorf("same paid leg without a shell must still need bag space, not another gold remedy: %+v ready=%t", post, ready)
 		return
 	}
-	checkAssets("post-settlement quote must not buy, start, or move", true)
+	if checkAssets("post-settlement quote must not buy, start, or move", true) && afterSale != nil {
+		afterSale(e, now, b, fo.good.price)
+	}
+}
+
+// Reuse the exact shell preflight and checked native counter settlement. Do
+// not inject later gold, tickets, movement, or a resume row. Restart the
+// resident from the saved SQLite roster in a fresh World after the original
+// native run advances, then let the scheduler make more decisions.
+func TestResidentDepartmentHeroPaidReload2810(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatal("required isolated game data unavailable; paid reload not run")
+	}
+	const quest, feather = "hero-island-entry", "feather:1000"
+	w, counter, _, _, _ := usedFixture(t)
+	plan := activityPlanByID(t, quest)
+	var (
+		clock, paidUntil time.Time
+		life             int64
+		wallet           int
+		pool             string
+		advanced         bool
+	)
+	w.Do(func() {
+		checkResidentDepartmentHeroPC0OneSlot2178(t, w, counter, true, func(e *entity, now *time.Time, b *residentWorkBlock, fare int) {
+			r, actor := e.aiActor.resident, e.aiActor
+			l, from := r.workLedger, b.At
+			resumeKey := residentBidWorkKey(residentBid{Goal: "quest", Quest: quest, Script: b.Bid.Script})
+			for _, p := range w.aiActors.profiles {
+				p.suspended = p != actor
+			}
+			funded, resumeCount := e.char.Gold, w.aiActors.workLedgerStats.Resumed
+			life, pool = e.char.ID, e.char.Pool
+			*now = now.Add(time.Second)
+			w.observeResidentWorkLedger(e)
+			order := l.Resume
+			if order == nil || order.Key != resumeKey || order.Bid.Quest != quest || order.Bid.Script != residentHeroIslandEntryScript.ID ||
+				!order.Since.Equal(*now) || order.Away != int(now.Sub(from).Seconds()) || order.ticketPaid || e.floor != fishingVillage {
+				t.Error("sale did not release the original unpaid PC0 work")
+				return
+			}
+			var run *residentScriptRun
+			payments, departures := 0, 0
+			for tick := 1; tick <= 900; tick++ {
+				*now = now.Add(time.Second)
+				before, floor := e.char.Gold, e.floor
+				w.stepAIActors(*now, false, true, false)
+				if e.char.ID != life || e.char.Pool != pool || actor.entity != e {
+					t.Errorf("resident or stored goods changed at step %d", tick)
+					return
+				}
+				if e.char.Gold != before {
+					payments++
+					paidUntil = r.nativeRouteFees[heroEntryFareKey]
+					if payments != 1 || before-e.char.Gold != fare || floor != fishingVillage ||
+						!now.Before(paidUntil) || w.residentQuestFeatherCount(e, feather) != 1 {
+						t.Errorf("step %d: not one actual purchase, delta=%d fare=%d count=%d", tick, before-e.char.Gold, fare, payments)
+						return
+					}
+				}
+				if floor == fishingVillage && e.floor != fishingVillage {
+					departures++
+					if departures != 1 || payments != 1 || e.floor != 1000 || w.residentQuestFeatherCount(e, feather) != 0 {
+						t.Errorf("step %d: expected actual ticket consumption and one native village departure, got floor %d", tick, e.floor)
+						return
+					}
+				}
+				if candidate := r.script; candidate != nil && candidate.script == &residentHeroIslandEntryScript && run == nil {
+					if candidate.pc != 0 || w.aiActors.workLedgerStats.Resumed != resumeCount+1 {
+						t.Error("not the original run at PC 0")
+						return
+					}
+					run = candidate
+				}
+				if run != nil && run.pc > 0 && e.floor == 500 && w.nativeActivityComplete(e, plan) {
+					if payments != 1 || departures != 1 || e.char.Gold != funded-fare || !w.hasItem(e, 2414) {
+						t.Error("PC advance was not backed by exactly one fare and the original shell")
+						return
+					}
+					advanced, wallet, clock = true, e.char.Gold, *now
+					w.removeAIActor(actor)
+					return
+				}
+			}
+			t.Errorf("original work did not complete: payments=%d departures=%d run=%v floor=%d", payments, departures, run != nil, e.floor)
+		})
+	})
+	if !advanced || w.Panics() != 0 || !w.Flush(8*time.Second) {
+		t.Fatal("no saved native advance to reload")
+	}
+	next := New(w.game, w.db, slog.Default(), 1)
+	defer close(next.fam.saves)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	next.now = func() time.Time { return clock }
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	if err := next.EnableResidentWorkLedger("on"); err != nil {
+		t.Fatal(err)
+	}
+	prog := &residentHeroIslandEntryScript
+	next.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
+	next.aiActors.activityScripts = map[string]*activities.Script{quest: prog}
+	actor := next.aiActors.profiles[aiCompanionProfiles]
+	for _, p := range next.aiActors.profiles {
+		p.suspended = p != actor
+	}
+	next.startAIResident(actor)
+	e := actor.entity
+	if e == nil || e.char.ID != life || e.floor != 500 || e.char.Gold != wallet || e.char.Pool != pool ||
+		!next.nativeActivityComplete(e, plan) || !next.hasItem(e, 2414) || !actor.resident.nativeRouteFees[heroEntryFareKey].Equal(paidUntil) ||
+		next.residentQuestFeatherCount(e, feather) != 0 {
+		t.Fatal("new World did not reload the paid resident, wallet and consumed ticket")
+	}
+	for range 30 {
+		clock = clock.Add(time.Second)
+		next.stepAIActors(clock, false, true, false)
+		if actor.entity != e || actor.entity.char.Gold != wallet || next.residentQuestFeatherCount(e, feather) != 0 ||
+			!actor.resident.nativeRouteFees[heroEntryFareKey].Equal(paidUntil) || next.aiActors.workLedgerStats.Resumed != 0 {
+			t.Fatal("reload permitted a repeated debit, ticket or resumed old dispatch")
+		}
+	}
 }
