@@ -5628,6 +5628,34 @@ test("Marju checkpoint preserves free delivery and never rebills an owned ticket
   assert.match(prompts[0], /萨村.*仍会送信/);
 });
 
+// #2734: 继续 stays up until this task runs, so its place is only known then.
+test("a checkpoint waiting for its fresh start keeps both buttons' places", t => {
+  withConfirm(t, () => true);
+  for (const id of ["quest:marju-mail", "quest:yam-trip"]) {
+    const { assist } = harness();
+    const row = { id, title: "马祖", native: true, goldBudget: 2000 };
+    const checks = catalogChecks(t, assist, row);
+    assist.host.controlTask = () => {};
+    const button = left => ({ getBoundingClientRect: () => ({ left, width: 30 }) });
+    Object.assign(assist, { resumeBox: {}, resumeText: {}, resumeButton: button(0), discardButton: button(40) });
+    const places = () => { assist.renderCheckpoint(); return assist.taskButtonPlaces().map(({ button }) => button); };
+    assist.reportTask({ id, state: "checkpoint", step: 2 });
+    assert.deepEqual(places(), []); // 继续 itself is still to be pressed
+    assist.resumeCheckpoint(0);
+    if (checks.length) assist.setCatalog([row], [], checks[0]);
+    assert.deepEqual(places(), [assist.resumeButton, assist.discardButton]);
+    assist.panel.hidden = true; // on the bar nothing takes their place
+    assert.deepEqual(places(), []);
+    assist.panel.hidden = false;
+    const shown = assist.taskButtonPlaces();
+    assist.reportTask({ id, state: "running" });
+    assert.deepEqual(places(), []);
+    assist.guardGonePlaces(shown);
+    assert.deepEqual(assist.gonePlaces.map(({ button, inPanel }) => [button, inPanel]),
+      [[assist.resumeButton, true], [assist.discardButton, true]]);
+  }
+});
+
 test("discarding the Marju checkpoint invalidates its outstanding price request", t => {
   const { assist } = harness();
   const row = { id: "quest:marju-approach", native: true, goldBudget: 2000 };
