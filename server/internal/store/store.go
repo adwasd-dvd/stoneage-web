@@ -127,6 +127,7 @@ type Store interface {
 	GetPetDepot(ctx context.Context, accountID int64) (string, error)
 	CommitPetDepot(ctx context.Context, c Character, before, after string) error
 	GetItemDepot(ctx context.Context, accountID int64) (string, error)
+	CommitSecondhand(ctx context.Context, c Character, profileKey, profile, before, after string) error
 	CommitItemDepot(ctx context.Context, c Character, before, after string) error
 	// AllCharacters 列出所有没删除的角色（开机时换算旧存档用）；SaveExpPets 只写回经验与宠物栏
 	AllCharacters(ctx context.Context) ([]Character, error)
