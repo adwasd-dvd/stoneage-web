@@ -224,6 +224,7 @@ type residentWorkLedger struct {
 	current      residentWorkItem
 	lastGold     int
 	lastPets     int
+	seenPetKinds map[int]bool // TempNo observed in this profile during the current life
 	planner      residentLedgerPlanState
 }
 
@@ -233,6 +234,7 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 	}
 	c := *l
 	c.questProof = residentResumeProof{}
+	c.seenPetKinds = nil // snapshots do not own this live observation state
 	c.Wishes = slices.Clone(l.Wishes)
 	c.Entries = slices.Clone(l.Entries)
 	for i := range c.Entries {
@@ -529,6 +531,10 @@ func residentLedgerBestPet(e *entity) int {
 }
 
 func residentLedgerPetKinds(e *entity) int {
+	return len(residentLedgerPetKindSet(e))
+}
+
+func residentLedgerPetKindSet(e *entity) map[int]bool {
 	kinds := map[int]bool{}
 	for _, pet := range e.pets.Pets {
 		if pet != nil {
@@ -540,7 +546,26 @@ func residentLedgerPetKinds(e *entity) int {
 			kinds[pet.TempNo] = true
 		}
 	}
-	return len(kinds)
+	return kinds
+}
+
+// Count only net growth that includes a kind new to this live ledger. A
+// returned kind, even if it brings the count to a new peak, is not a windfall.
+func (l *residentWorkLedger) observePetKindGrowth(kinds map[int]bool) bool {
+	grew := len(kinds) > l.lastPets
+	l.lastPets = len(kinds)
+	if l.seenPetKinds == nil {
+		l.seenPetKinds = kinds
+		return false
+	}
+	newKind := false
+	for kind := range kinds {
+		if !l.seenPetKinds[kind] {
+			l.seenPetKinds[kind] = true
+			newKind = true
+		}
+	}
+	return grew && newKind
 }
 
 func residentLedgerQuestsDone(e *entity) int {
@@ -1176,7 +1201,8 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		w.measureResidentWishes(e, l)
 		l.observed, l.wasReturning, l.current = true, r.returning, work
 		w.observeResidentLedgerPlanner(e, l, now)
-		l.lastGold, l.lastPets = e.char.Gold, residentLedgerPetKinds(e)
+		l.lastGold = e.char.Gold
+		l.observePetKindGrowth(residentLedgerPetKindSet(e))
 		if !r.returning && len(l.Stack) > 0 {
 			// Restored mid-detour after the detour ended; settle it now.
 			w.popResidentWork(e, l, now)
@@ -1257,12 +1283,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		w.promoteResidentWorkResume(e, l, now)
 	}
 	// Upward influence from windfalls: a new kind of pet, a large income.
-	if kinds := residentLedgerPetKinds(e); kinds > l.lastPets {
+	if l.observePetKindGrowth(residentLedgerPetKindSet(e)) {
 		l.adjustWish("collector", residentLedgerWeightNudge)
 		l.adjustWish("main_pet", residentLedgerWeightNudge)
-		l.lastPets = kinds
-	} else if kinds < l.lastPets {
-		l.lastPets = kinds
 	}
 	if e.char.Gold-l.lastGold >= residentLedgerGoldWindfall {
 		l.adjustWish("wealth", residentLedgerWeightNudge)
