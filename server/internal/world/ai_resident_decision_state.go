@@ -1,7 +1,6 @@
 package world
 
 import (
-	"strings"
 	"time"
 
 	"sa/server/internal/data"
@@ -105,15 +104,14 @@ func (w *World) residentDecisionState(e *entity) residentDecisionState {
 			s.Gear++
 			continue
 		}
-		if def.Field != 2 && isEnergyRecovery(def) {
-			s.Energy += item.count()
-		}
 		if residentTravelFeather(def) {
 			s.Feathers += item.count()
 		}
-		if residentMeat(def) || def.UseFunc == "ITEM_useRecovery" &&
-			(strings.Contains(def.Argument, "体") || strings.Contains(def.Argument, "全")) {
+		switch _, kind := w.residentTrainingDose(e, slot); kind {
+		case "hp":
 			s.Recovery += item.count()
+		case "mp":
+			s.Energy += item.count()
 		}
 	}
 	return s

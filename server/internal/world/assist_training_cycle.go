@@ -31,7 +31,7 @@ type trainingCycle struct {
 
 // Only the selected solo encounter may start a return trip. Keep the
 // original task, goals and fee allowance, even across a second retreat.
-func (w *World) handleTrainingDefeat(e *entity, task *playerAssistTask, ft *fight) {
+func (w *World) handleTrainingDefeat(e *entity, task *playerAssistTask, ft *fight) (clinicAccepted bool) {
 	t := task.training
 	switch {
 	case e.party != nil || len(ft.room.members) != 1:
@@ -49,7 +49,22 @@ func (w *World) handleTrainingDefeat(e *entity, task *playerAssistTask, ft *figh
 		t.avoidLevel = w.trainingLevel(e, t.destination)
 		t.avoidUntil = w.now().Add(25 * time.Minute)
 		task.sendStatus(e, "running", fmt.Sprintf("练级战败，回诊后改去较低等级区域（%d/2） · %s", t.retreats, w.trainingReport(e, t)), true)
+		return true
 	}
+	return false
+}
+
+// The task's clinic leg already provides a retreat. This is not a license
+// to clear another return, and does not apply to travel or handed-back tasks.
+func (e *entity) residentDefeatClinicOwnsReturn(task *playerAssistTask) bool {
+	if task == nil || task.training == nil || !isResident(e) || e.aiActor.owner != nil || e.assistTask != task ||
+		e.soloTraining() != task.training || !task.training.clinic {
+		return false
+	}
+	r := e.aiActor.resident
+	run := r.sharedAssist
+	return run != nil && !run.closed && run.entity == e && run.task == task && run.trainingApproach == 0 &&
+		run.transferObjective == "" && r.script == nil && r.nativeRouteID == "" && r.trainingRoute == nil
 }
 
 func (w *World) trainingStatus(e *entity, t *playerAssistTraining, stop trainingTransportStop) string {
@@ -332,7 +347,12 @@ func (w *World) stepTrainingKit(e *entity, task *playerAssistTask) bool {
 		}
 	}
 	if w.residentHasHealingSpirit(e) {
-		bottles := trainingBottles(w, e)
+		var bottles int
+		if e.assistTask == task && e.residentSTWTrainingTask() != nil {
+			bottles = w.residentSTWTrainingBottles(e)
+		} else {
+			bottles = trainingBottles(w, e)
+		}
 		if bottles <= 2 {
 			offer := w.energySupplyOffer(e, fishingClinic, cash/4, 80, 2)
 			if offer.shop != nil && offer.good.price > 0 {

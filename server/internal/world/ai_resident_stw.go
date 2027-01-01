@@ -29,15 +29,28 @@ func (w *World) residentTurnRecovery(e *entity, player *battle.Fighter, safeTrai
 	return w.prepareResidentBattleSpirit(e, player)
 }
 
-func (w *World) residentSTWTraining(e *entity) bool {
+// The in-town kit and the safe battle turn must belong to the same live
+// resident campaign. A dormant or different task doesn't opt into STW stock.
+func (e *entity) residentSTWTrainingTask() *playerAssistTraining {
 	t := e.soloTraining()
-	if t == nil || e.aiActor.owner != nil || e.inv == nil || e.pets == nil || e.fight == nil {
+	if t == nil || t.clinic || e.aiActor.owner != nil || e.inv == nil || e.pets == nil {
+		return nil
+	}
+	r := e.aiActor.resident
+	run := r.sharedAssist
+	if run == nil || run.closed || run.entity != e || run.task != e.assistTask || r.script != nil || r.returning {
+		return nil
+	}
+	return t
+}
+
+func (w *World) residentSTWTraining(e *entity) bool {
+	t := e.residentSTWTrainingTask()
+	if t == nil || e.fight == nil {
 		return false
 	}
-	ft, r := e.fight, e.aiActor.resident
-	run := r.sharedAssist
-	if run == nil || run.closed || run.entity != e || run.task != e.assistTask || r.script != nil || r.returning ||
-		ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
+	ft := e.fight
+	if ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
 		ft.room.practiceArea == nil || ft.room.practiceArea.Floor != e.floor ||
 		ft.pet != e.pets.Battle || t.destination.petPair && w.selectedTrainingPair(e) != t.pair {
 		return false
@@ -66,29 +79,66 @@ func (w *World) residentSTWMedicine(e *entity, player *battle.Fighter) *battle.C
 	return nil
 }
 
-// Restrict autonomous use to ordinary meat and stock recovery medicines
-// (itemset6). Never spend an event item just because its text also matches.
+// residentTrainingDose is the resident's inventory policy, not a storage,
+// trade or drop permission. Use battle's existing effect parser; Memo is not
+// an effect. The shared planner counts only doses this path could select.
+func (w *World) residentTrainingDose(e *entity, slot int) (*data.ItemDef, string) {
+	it := e.inv[slot]
+	d := w.itemDef(it)
+	if d == nil || it.QuestReward || d.Field == 2 || d.UseFunc != "ITEM_useRecovery" ||
+		data.EquipSlot(d.Type) >= 0 || (e.char.Trans == 0 && e.char.Level < d.Level) || d.Target != 1 ||
+		d.ID == 2456 || w.reserveHaroHerb(e, d.ID) || w.protectedPersonalMaterial(e, slot) {
+		return nil, ""
+	}
+	kind, amount := battle.ItemRecovery(it.argument(d))
+	singleMeatRecipe := d.ID >= 12888 && d.ID <= 12897 && d.CanMergeTo && len(d.Ings) == 1 && d.Ings[0].Name == "肉"
+	// Keep the former automatic meat scope, plus the approved single-meat
+	// recipes. The old memo requirement only preserves that scope; actual HP
+	// still comes from the native effect. A plain copy of mixed food is not
+	// new automatic stock just because its name contains 肉.
+	allowedMeat := residentMeat(d) && (singleMeatRecipe || strings.Contains(d.Memo, "耐久力"))
+	if amount <= 0 || !(kind == "hp" && (d.ID >= 1500 && d.ID <= 1507 || allowedMeat) ||
+		kind == "mp" && d.ID >= 1510 && d.ID <= 1514) {
+		return nil, ""
+	}
+	plain := *it
+	if plain.Merged {
+		// petMerge marks these ordinary single-ingredient cooking results;
+		// that alone must not disqualify their *use*. Keep every other
+		// custom-instance exclusion and leave the real item untouched.
+		if kind != "hp" || !singleMeatRecipe {
+			return nil, ""
+		}
+		plain.Merged = false
+	}
+	if !plainPoolItem(&plain, d) || it.inlayArgumentCleared {
+		return nil, ""
+	}
+	return d, kind
+}
+
+// Kit restocking is measured in usable units, not the MP-total heuristic
+// used by standalone supply and quest scripts.
+func (w *World) residentSTWTrainingBottles(e *entity) int {
+	n := 0
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if _, kind := w.residentTrainingDose(e, slot); kind == "mp" {
+			n += e.inv[slot].count()
+		}
+	}
+	return n
+}
+
+// Use only the original target and native consumption path. No selection
+// consumes a stack; resolveTurn applies and settles the dose.
 func (w *World) residentSTWDose(e *entity, target int, kind string) *battle.Command {
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		it := e.inv[slot]
-		d := w.itemDef(it)
-		if d == nil || it.QuestReward || !plainPoolItem(it, d) || d.Field == 2 || d.UseFunc != "ITEM_useRecovery" ||
-			(e.char.Trans == 0 && e.char.Level < d.Level) || d.Target != 1 || !itemTargetValid(d, target, e.fight.slot) {
-			continue
-		}
-		resource, amount := battle.ItemRecovery(d.Argument)
-		if resource != kind || amount <= 0 {
-			continue
-		}
-		if kind == "hp" {
-			if !(d.ID >= 1500 && d.ID <= 1507 || residentMeat(d)) || !strings.Contains(d.Memo, "耐久力") {
-				continue
-			}
-		} else if d.ID < 1510 || d.ID > 1514 || !strings.Contains(d.Memo, "气力") || !strings.Contains(d.Memo, "回复") {
+		d, resource := w.residentTrainingDose(e, slot)
+		if d == nil || resource != kind || !itemTargetValid(d, target, e.fight.slot) {
 			continue
 		}
 		return &battle.Command{Kind: battle.UseItem, Target: target, ItemSlot: slot, ItemID: d.ID,
-			ItemFunc: d.UseFunc, ItemArg: d.Argument, ItemName: d.Name}
+			ItemFunc: d.UseFunc, ItemArg: e.inv[slot].argument(d), ItemName: d.Name}
 	}
 	return nil
 }
