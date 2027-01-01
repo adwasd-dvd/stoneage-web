@@ -32,6 +32,9 @@ type playerAssistTraining struct {
 	boughtFeather  bool
 
 	earlyFieldRecovery bool // only for the current explicit human start
+	dailySTWEligible   bool // only set by an accepted resident-selected local goal
+	dailySTWUsed       bool // the one early attempt, not the ordinary sample
+	dailySTW           *stwTrial
 	// goal is set when the route ends in a goal segment.
 	goal *assistGoalRun
 	// What an imported program started with, to measure its contract.
@@ -587,6 +590,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				task.sendStatus(e, "running", w.assistGoalProgress(e, t.goal), false)
 			} else {
 				task.sendStatus(e, "running", fmt.Sprintf("已到达练级点 · 胜利 %d/%d", t.wins, assistTrainingWins), false)
+			}
+			if w.stepDailySTW(e, task, target) {
+				return
 			}
 			w.assistStationary(e, &t.next)
 			return
