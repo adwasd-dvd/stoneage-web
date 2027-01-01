@@ -242,6 +242,11 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 			c.Entries[i].Bid = &bid
 		}
 	}
+	dropUnverifiableFlight := func(f *residentPaidBagFlight) {
+		if x := c.entry(f.entry); x != nil && !residentWorkClosed(x.Status) {
+			x.Status, x.Drop = residentWorkDropped, "重载后无法核对已付原步骤"
+		}
+	}
 	c.Stack = slices.Clone(l.Stack)
 	if l.Ended != nil {
 		ended := *l.Ended
@@ -249,7 +254,10 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		c.Ended = &ended
 	}
 	if l.Resume != nil {
-		if l.Resume.heroBagReturn != nil && !l.Resume.ticketPaid {
+		if cp := l.Resume.checkpoint; cp != nil && cp.paidFlight != nil {
+			dropUnverifiableFlight(cp.paidFlight)
+			c.Resume = nil
+		} else if l.Resume.heroBagReturn != nil && !l.Resume.ticketPaid {
 			// An unpaid detour has no authority in a new session.
 			c.Resume = nil
 		} else {
@@ -258,13 +266,30 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 			c.Resume = &resume
 		}
 	}
-	c.ResumeNext = slices.Clone(l.ResumeNext)
+	c.ResumeNext = slices.DeleteFunc(slices.Clone(l.ResumeNext), func(res residentWorkResume) bool {
+		if cp := res.checkpoint; cp != nil && cp.paidFlight != nil {
+			dropUnverifiableFlight(cp.paidFlight)
+			return true
+		}
+		return false
+	})
 	for i := range c.ResumeNext {
 		c.ResumeNext[i].heroBagFare = nil
 	}
 	c.Blocked = slices.Clone(l.Blocked)
 	for i := range c.Blocked {
-		c.Blocked[i].heroBagFare = nil
+		b := &c.Blocked[i]
+		// A new process cannot verify the exact paid item or run. Keep the
+		// ordinary backoff, but no action that can repurchase or replay it.
+		f := b.paidBag
+		if f == nil && b.checkpoint != nil {
+			f = b.checkpoint.paidFlight
+		}
+		if f != nil {
+			dropUnverifiableFlight(f)
+			b.NeedCount, b.checkpoint, b.Filler = 0, nil, nil
+		}
+		b.heroBagFare, b.paidBag = nil, nil
 		if f := c.Blocked[i].Filler; f != nil {
 			filler := *f
 			c.Blocked[i].Filler = &filler
@@ -282,6 +307,11 @@ func (l *residentWorkLedger) pendingResumes() uint64 {
 	n := uint64(len(l.ResumeNext))
 	if l.Resume != nil {
 		n++
+	}
+	for i := range l.Blocked {
+		if f := l.Blocked[i].paidBag; f != nil && !f.settled {
+			n++ // moved out of the dispatch queue, still the same attempt
+		}
 	}
 	return n
 }
@@ -1080,6 +1110,9 @@ type residentResumeProof struct {
 
 func (w *World) recordResidentWorkResume(e *entity, l *residentWorkLedger, work residentWorkItem) {
 	if res := l.Resume; res != nil && res.Key == work.Key {
+		if queuedPaidBagFlight(res) != nil {
+			return // only the native consumption of the bound item settles it
+		}
 		if r := e.aiActor.resident; r.unpaidHeroBagReturn() == res {
 			return // walking toward the unpaid counter is not a resumed script
 		}
@@ -1191,7 +1224,13 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	// Evicted entries and pre-start funding frames may legitimately
 	// have no entry. A missed handback is not a failed script attempt.
 	if res := l.Resume; res != nil {
-		if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
+		if f := queuedPaidBagFlight(res); f != nil {
+			if !now.Before(res.Deadline) {
+				w.abandonPaidBagFlight(e, f, "补购后接回超时", "deadline")
+			} else if !f.canHold(w, e, now) {
+				w.abandonPaidBagFlight(e, f, "补购物品、运行或条件已失效", "")
+			}
+		} else if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
 			stats.ResumeMisses.Closed++
 			stats.ResumeFailed++
 			l.Resume = nil
@@ -1315,6 +1354,13 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		kind = "背包"
 	}
 	item := l.current
+	if f := queuedPaidBagFlight(l.Resume); f != nil {
+		// An unrelated detour cannot requeue the paid exact step as a fresh script.
+		w.abandonPaidBagFlight(e, f, "已付原步骤又被打断："+kind, "interrupted")
+		if item.Key == f.key {
+			return
+		}
+	}
 	// A funded quest is a time-limited purchase authorization. A detour
 	// frame has no deadline, so leave a fresh decision to the planner.
 	requeue := l.Resume != nil && item.Key == "" && !l.Resume.fundedActivity()
@@ -1387,7 +1433,9 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 		return
 	}
 	// A restored detour can supersede an attempt saved alongside it.
-	if l.Resume != nil {
+	if f := queuedPaidBagFlight(l.Resume); f != nil {
+		w.abandonPaidBagFlight(e, f, "已付原步骤被另一个接回替换", "superseded")
+	} else if l.Resume != nil {
 		stats.ResumeMisses.Superseded++
 		stats.ResumeFailed++
 	}

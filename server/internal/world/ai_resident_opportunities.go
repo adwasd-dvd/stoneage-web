@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,6 +110,9 @@ func (w *World) residentItemContinuation(e *entity, p *activities.Script) *resid
 	if b := l.block("script:" + p.ID); b != nil && b.checkpoint.valid(e, p, now) && w.residentScriptItemFiller(e, p, now) {
 		return b.checkpoint
 	}
+	if b := w.paidBagBlock(e, p); w.paidBagReady(e, p, b) {
+		return b.paidBag.checkpoint
+	}
 	if w.residentGapScript(e) == p && l.Resume.checkpoint.valid(e, p, now) {
 		return l.Resume.checkpoint
 	}
@@ -136,6 +140,15 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 	return w.residentScriptReadyWithSpace(e, program, 2)
 }
 func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
+	return w.residentScriptReadyWithBagCheck(e, program, free, nil)
+}
+
+func (w *World) residentScriptReadyForPaidBagCheck(e *entity, program *activities.Script, c *residentItemCheckpoint) bool {
+	return w.freeBagSlots(e) >= 2 && fordMountSource(program.ID) == "" &&
+		w.residentScriptReadyWithBagCheck(e, program, 2, c)
+}
+
+func (w *World) residentScriptReadyWithBagCheck(e *entity, program *activities.Script, free int, bagCheck *residentItemCheckpoint) bool {
 	if s, ok := mmHunts[program.ID]; ok && (!s.wanted(w, e) || s.keeper(w) == nil) {
 		return false
 	}
@@ -168,6 +181,10 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 		program.Unavailable != "" {
 		return false
 	}
+	bag := w.paidBagBlock(e, program)
+	if bag != nil && !w.paidBagReady(e, program, bag) {
+		return false
+	}
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
 	// A paid flight books one specific follow-up, not another trial.
 	booked := program.ID == jiajiaMountHunt && e.floor == 3000 && r.lastScript == jiajiaMountFlight && now.Before(r.mountHuntUntil)
@@ -198,10 +215,10 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 				return false
 			}
 		} else if c := w.residentItemContinuation(e, program); c != nil {
-			if w.residentGapScript(e) == program && len(w.contractShortfalls(e, program.Requirements())) != 0 {
+			if c != bagCheck && w.residentGapScript(e) == program && len(w.contractShortfalls(e, program.Requirements())) != 0 {
 				return false
 			}
-		} else if !w.residentScriptItemFiller(e, program, now) &&
+		} else if bag == nil && !w.residentScriptItemFiller(e, program, now) &&
 			(w.residentGapScript(e) != program || len(w.scriptShortfalls(e, program)) != 0) {
 			return false
 		}
@@ -284,7 +301,20 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 	var skippedScore float64
 	var skippedWhy *scriptShortfall
 	rebirthReady := w.fixedResidentReadyForRebirth(e)
-	for _, entry := range w.aiActors.scriptStarts[e.floor] {
+	starts := w.aiActors.scriptStarts[e.floor]
+	if l := e.aiActor.resident.workLedger; l != nil && w.residentLedgerMode() == residentLedgerOn {
+		for i := range l.Blocked {
+			b := &l.Blocked[i]
+			if b.paidBag == nil {
+				continue
+			}
+			p := b.paidBag.checkpoint.run.script
+			if w.paidBagReady(e, p, b) {
+				starts = append(slices.Clip(starts), residentScriptEntry{program: p, anchor: activities.Point{e.x, e.y}, trial: true})
+			}
+		}
+	}
+	for _, entry := range starts {
 		if !(entry.trial || w.residentEquipmentRoute(e, entry.program) || w.canStartVillageWalk(e, entry.program)) || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
 			!w.residentScriptReady(e, entry.program) {
 			continue
@@ -380,7 +410,11 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		}
 		value -= float64(min(distance, residentScriptStartRadius))/20 +
 			float64(max(0, distance-residentScriptStartRadius))/40 + .04*float64(max(0, p.RunMinutes-5))
-		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil && !(blocked.Kind == shortfallPetSlot && w.captureStorageSlot(e, p) >= 0) {
+		prepare := w.residentScriptPreparation
+		if b := w.paidBagBlock(e, p); b != nil {
+			prepare = w.residentInterruptedPreparation
+		}
+		if _, blocked := prepare(e, p); blocked != nil && !(blocked.Kind == shortfallPetSlot && w.captureStorageSlot(e, p) >= 0) {
 			if blocked.Kind == shortfallGold {
 				if !w.canBidToEarn(e) {
 					continue

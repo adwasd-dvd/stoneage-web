@@ -235,6 +235,23 @@ func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
 			return false
 		}
 	}
+	if len(lines) == 1 {
+		line := &lines[0]
+		if q := line.ledgerOrder; q != nil && q.directFlight() {
+			if l := r.workLedger; l != nil {
+				if b := l.block(q.fact.Work); b != nil && b.checkpoint != nil && b.checkpoint.run == q.run {
+					line.paidBagOrder = w.paidBagFlightOrder(e, q.run.script, b.checkpoint, *line)
+				}
+			}
+		} else if line.ledgerOrder == nil && len(source) > 0 && source[0] != nil {
+			p := source[0]
+			if l := r.workLedger; l != nil {
+				if b := l.block("script:" + p.ID); b != nil {
+					line.paidBagOrder = w.paidBagFlightOrder(e, p, b.checkpoint, *line)
+				}
+			}
+		}
+	}
 	var program *activities.Script
 	if w.experienceLearningEnabled() && len(lines) == 1 && lines[0].category == supplyItem {
 		if len(source) > 0 {

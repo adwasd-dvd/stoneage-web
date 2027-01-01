@@ -73,6 +73,7 @@ type supplyLine struct {
 	campPet        *Pet
 	stockProgram   *activities.Script
 	ledgerOrder    *residentLedgerSupplyQuote
+	paidBagOrder   *residentPaidBagFlight
 	heroEntryFare  bool
 	freightResume  *residentWorkResume
 	freightReceipt *residentWorkResume // observation only, never authorizes a purchase
@@ -616,6 +617,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "原步骤或补给条件已变化，停止购买")
 		return
 	}
+	if f := line.paidBagOrder; f != nil && !f.checkout(w, e, line) {
+		w.finishPlayerAssistTask(e, "stopped", "原步骤或羽毛订单已失效，停止购买")
+		return
+	}
 	if res := line.freightResume; res != nil {
 		if !isResident(e) || e.aiActor.resident.workLedger == nil || e.aiActor.resident.workLedger.Resume != res ||
 			line.category != supplySell && line.good.price*count > w.residentDiscretionaryGold(e) ||
@@ -670,6 +675,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	spent := gold - e.char.Gold
+	if f := line.paidBagOrder; f != nil {
+		f.paid(w, e, line, count, spent, c, care.side)
+	}
 	// The first post-purchase snapshot must include the fare deadline.
 	if line.heroEntryFare && spent > 0 && isResident(e) {
 		r := e.aiActor.resident

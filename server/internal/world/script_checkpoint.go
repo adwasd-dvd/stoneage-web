@@ -177,6 +177,8 @@ func residentCheckpointExclusion(run *residentScriptRun) string {
 	switch {
 	case run == nil || run.script == nil || run.entryID == "":
 		return "缺少脚本信息"
+	case run.paidBagResume != nil:
+		return "已付羽毛的原步骤尚未执行，不能转存断点"
 	case run.deaths != 0:
 		return "途中战斗倒下"
 	case run.recruitment != nil:

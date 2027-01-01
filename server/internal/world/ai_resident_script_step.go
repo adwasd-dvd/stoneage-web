@@ -397,15 +397,45 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail(reason)
 		})
 	case "useitem":
+		bag := run.paidBagResume
+		if bag != nil && scriptArg(a, 0) != bag.name {
+			w.finishResidentScript(e, "原步骤选中的羽毛已变更", false)
+			return true
+		}
 		flight := w.takeLedgerFlight(e, run, scriptArg(a, 0))
 		itemID, before := w.residentSupplyStepItem(e, run, scriptArg(a, 0))
+		var feather activities.ContractItem
+		var bagBefore int
+		if bag != nil {
+			feather.Name = bag.name
+			bagBefore = w.contractItemCount(e, feather)
+			if _, item := w.residentScriptNamedItem(e, bag.name); item != bag.ticket || bagBefore != 1 {
+				// A native step can use a substitute without proving that it
+				// spent the purchase credited by the model or guide.
+				flight, itemID, before = nil, 0, 0
+			}
+		}
 		use := func() bool {
 			if !w.residentScriptUseItem(e, a) {
 				return false
 			}
+			if bag != nil && (bagBefore < 1 || w.contractItemCount(e, feather) != bagBefore-1) {
+				return false // require one actual use; a legacy step may keep a spare
+			}
 			w.settleResidentSupplyStep(e, run, itemID, before)
 			native()
 			w.confirmLedgerFlight(e, run, flight)
+			if bag != nil {
+				bag.settled = true
+				w.detachPaidBagResume(bag)
+				run.paidBagResume = nil
+				w.clearResidentWorkBlock(e, bag.ledger, bag.key, w.now())
+				w.aiActors.workLedgerStats.Resumed++
+				w.recordAIProfile(e.aiActor, "台账", "实耗羽毛，接回原步骤 · "+run.script.Title)
+				// The native warp saves money/pack before the interpreter advances.
+				// Save again only after the receipt has been settled and PC advanced.
+				w.saveProgress(e)
+			}
 			return true
 		}
 		if fordMountSource(run.entryID) != "" && run.script.ID == run.entryID && scriptArg(a, 0) == "feather:5000" {
@@ -415,6 +445,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return true
 		}
 		if !use() {
+			if bag != nil {
+				w.finishResidentScript(e, "原羽毛未能使用，放弃原步骤", false)
+				return true
+			}
 			return fail("找不到道具，或其用途需要单独核对")
 		}
 		return true
