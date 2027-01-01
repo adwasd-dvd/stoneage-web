@@ -4,11 +4,12 @@ import "time"
 
 // One local handoff, never saved or renewed by subsequent packing.
 type packedForage struct {
-	key       string
-	at, until time.Time
-	need      int
-	intent    residentIntent
-	savings   *residentEarnGoal // only the full-bag, nonzero-discretionary path
+	key                    string
+	at, until              time.Time
+	need                   int
+	intent                 residentIntent
+	savings                *residentEarnGoal // bound savings goal, if any
+	department, saleFailed bool              // local native sale handoff, never saved
 }
 
 // A funding quote alone must not let a full bag bypass ordinary sorting.
@@ -81,6 +82,14 @@ func (w *World) packBeforeForage(e *entity) bool {
 func (w *World) resumePackedForage(e *entity) bool {
 	r := e.aiActor.resident
 	p, now := r.packedForage, w.now()
+	if p != nil && p.department && e.char.Gold < p.need && w.freeBagSlots(e) < residentForageSlots {
+		// A one-slot sale is real but doesn't open a hunt. Recheck the
+		// same handoff on the next village decision, not this route.
+		if e.floor != fishingVillage || !now.Before(p.until) || r.intent != p.intent {
+			r.packedForage = nil
+		}
+		return false
+	}
 	// Consume first so every failed check cancels the handoff.
 	r.packedForage = nil
 	if p == nil || !now.Before(p.until) || r.intent != p.intent || w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || !w.aiActors.adaptiveTraining ||
