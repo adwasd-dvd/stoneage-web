@@ -364,7 +364,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 		`    c.on("Inventory", (m) => {`, `    c.on("Inventory", (m) => { assist.questProgressChanged(m);`,
 		`    c.on("Pets", (m) => {`, `    c.on("Pets", (m) => { assist.questProgressChanged(m);`,
 		`    c.on("PartyResult", (m) => {`, `    c.on("PartyResult", (m) => { if (m.ok) assist.questProgressChanged(m);`,
-		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? [], m.handoffs ?? [], m.checkSeq));
+		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => { if (app.net === c) assist.setCatalog(m.scripts ?? [], m.handoffs ?? [], m.checkSeq); });
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistPlanResult", (m) => assist.reportPlan(m));
     c.on("AssistHelpStatus", (m) => assist.scriptHelp.report(m));

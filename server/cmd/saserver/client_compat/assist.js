@@ -1993,7 +1993,7 @@ export class FieldAssist {
         if (this.page === "script" && (!chosen?.id || (!chosen.native && !chosen.steps?.length))) return;
         if (this.page === "script" && this.taskOptions.some(g => g.title === this.taskPicker.value && journeys.has(g.handoff))) {
           if (chosen?.native) this.checkTarget(chosen);
-          else this.host.requestCatalog?.();
+          else this.askCatalog();
           return;
         }
         if (this.page === "script" && chosen?.native) {
@@ -2340,6 +2340,7 @@ export class FieldAssist {
     }
     if (this.pages?.size) this.syncPaneTabs();
     if (this.serverTask?.replyBy) this.render(); // turning the phone can hide the script page
+    this.ensureCatalog(); // or show it for the first time since logging in
   }
 
   // #186 uses a SysTreeView32, not the #150 script editor. The tree
@@ -3146,6 +3147,7 @@ export class FieldAssist {
     // Status can arrive before the field. character() then sees the same key.
     this.commitStwMigration();
     this.syncPolicy();
+    this.ensureCatalog(); // a panel left open shows the script page from the start
   }
 
   commitStwMigration() {
@@ -3253,7 +3255,7 @@ export class FieldAssist {
     } else stwLoadPlaces(this);
     this.panel.hidden = !open;
     this.placeBattleLog?.();
-    if (open) { this.syncView(); this.questProgressChanged(); }
+    if (open) { this.syncView(); this.questProgressChanged(); this.ensureCatalog(); }
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 
@@ -3268,18 +3270,50 @@ export class FieldAssist {
     }
   }
 
+  // The server sends the scripts only when asked, and logging in again clears
+  // them while the page stays chosen (#2822). Ask once when they come into view.
+  // An empty answer counts. A request lost or overtaken by a new map or task may
+  // be made again.
+  ensureCatalog() {
+    if (this.powered && this.key && leftVisible(this, "script") && !this.catalogComing() &&
+        (this.catalog === this.catalogBlank || this.catalogAsked)) this.askCatalog();
+  }
+
+  // The server returns the checkSeq of a request with its answer. Price, launch
+  // and resume checks count up from 1 and can start a script. Plain requests
+  // count down from -1 and only refresh the list. Never reuse a number, so an
+  // answer to an earlier request, map or login matches nothing.
+  catalogSeq = 0;
+  catalogAsked = 0; // the newest plain request while unanswered
+  catalogAskedUntil = 0;
+  // Set when the map or the task changed after the newest request was made.
+  catalogOutdated = false;
+
+  askCatalog() {
+    this.catalogAsked = --this.catalogSeq;
+    this.catalogAskedUntil = performance.now() + 8000;
+    this.catalogOutdated = false;
+    this.host.requestCatalog?.(this.catalogAsked);
+  }
+
+  catalogComing() {
+    return !!this.catalogAsked && !this.catalogOutdated && performance.now() < this.catalogAskedUntil;
+  }
+
   activatePage(id) {
-    if (id === this.page) return;
+    if (id === this.page) return id === "script" ? this.ensureCatalog() : undefined;
     this.cancelTargetCheck();
     this.page = id;
     this.panel.dataset.side = this.pages.get(id).side;
     this.syncPaneTabs();
     this.message.textContent = "";
     this.render();
-    if (id === "script") this.host.requestCatalog?.();
+    // Focus moving between two open columns only retries a missing list.
+    if (id === "script") this.ensureCatalog();
   }
 
   selectPage(id) {
+    const turned = id !== this.page;
     if (id === "map" || id === "talk") stwLoadPlaces(this);
     const side = this.pages.get(id).side;
     if (side === "left") this.leftPage = id;
@@ -3290,6 +3324,7 @@ export class FieldAssist {
     }
     this.pages.get(id).pane.scrollTop = 0;
     this.activatePage(id);
+    if (id === "script" && turned && !this.catalogComing()) this.askCatalog();
     if (id === "report") this.syncQuickReport();
     if (id === "secondary") this.syncWorkshop?.();
     if (id === "party" || id === "player") this.renderDetails();
@@ -3418,7 +3453,7 @@ export class FieldAssist {
     if (!this.earlyStale || this.earlyStale !== this.catalog || !this.earlyTerms ||
       !this.earlyRecoveryRow(this.earlyRecovery?.id)) return;
     this.earlyStale = null;
-    if (leftVisible(this, "script")) this.host.requestCatalog?.();
+    if (leftVisible(this, "script")) this.askCatalog();
   }
 
   // Only the server's answer to the settings sent last counts (#2709). A
@@ -3803,6 +3838,10 @@ export class FieldAssist {
   }
 
   setCatalog(entries, handoffs = [], checkSeq) {
+    if (checkSeq < 0) {
+      if (checkSeq !== this.catalogAsked || this.catalogOutdated) return;
+      this.catalogAsked = checkSeq = 0; // from here on an ordinary refresh
+    } else if (!checkSeq && this.catalogAsked) return; // names no request
     // A normal catalog refresh cannot authorize a checkpoint restart.
     const quote = this.checkpointQuote;
     if (quote && quote.checkSeq === checkSeq) {
@@ -4349,7 +4388,10 @@ export class FieldAssist {
       const text = message.title ? `${message.title} · ${progress}` : progress;
       this.lastScriptResult = done ? {id:message.id, title:message.title, detail:progress, text, tally:tally?.[1]} : null;
       this.show(text);
-      if (this.page === "script" || leftVisible(this, "script")) this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
+      const visible = this.page === "script" || leftVisible(this, "script");
+      if (visible && !this.checkingTarget) this.askCatalog();
+      else this.catalogOutdated = true;
+      if (visible && this.checkingTarget) this.host.requestCatalog?.(this.checkingTarget.checkSeq);
     }
     if (this.policy?.stwPlans?.length) this.syncPolicy();
     this.render();
@@ -4371,7 +4413,7 @@ export class FieldAssist {
     if (!offer.route && offer.id === "quest:yam-trip") {
       const entry = this.catalog?.find(item => item.id === offer.id);
       if (!entry) {
-        this.host.requestCatalog?.();
+        this.askCatalog();
         throw new Error("正在读取当前票款，请稍后再点「继续」");
       }
       return this.startNative(entry);
@@ -4392,7 +4434,7 @@ export class FieldAssist {
     }
     const entry = offer.id ? this.catalog?.find((item) => item.id === offer.id) : null;
     if (offer.id && !entry) {
-      this.host.requestCatalog?.();
+      this.askCatalog();
       throw new Error("正在读取脚本列表，请稍后再点「继续」");
     }
     const source = entry ? entry.steps?.join("\n") ?? "" : this.profile.route;
@@ -4956,7 +4998,7 @@ export class FieldAssist {
     if (this.progressTimer) return;
     this.progressTimer = setTimeout(() => {
       this.progressTimer = null;
-      if (visible() && !this.checkingTarget && !this.checkpointQuote) this.host.requestCatalog?.();
+      if (visible() && !this.checkingTarget && !this.checkpointQuote) this.askCatalog();
     }, 250);
   }
 
@@ -5035,8 +5077,10 @@ export class FieldAssist {
       if (this.catalogUse) this.catalogUse.value = this.catalogSource.value = "";
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
+      this.catalogAsked = 0;
       this.setCatalog([]);
-      if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
+      this.catalogBlank = this.catalog;
+      if (this.powered && leftVisible(this, "script")) this.askCatalog();
     }
     this.selected = null;
     this.profile = { ...initial };
@@ -5584,7 +5628,8 @@ export class FieldAssist {
     for (const input of this.bookmarkCoords ?? []) input.value = "";
     this.selected = null;
     this.render();
-    if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
+    if (this.powered && leftVisible(this, "script")) this.askCatalog();
+    else this.catalogOutdated = true;
   }
 
 
