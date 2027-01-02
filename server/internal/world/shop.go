@@ -314,7 +314,7 @@ func (w *World) shopBuyList(p, n *entity) {
 		m.Items = append(m.Items, proto.ShopItem{Name: g.def.Name, Level: g.def.Level, Price: g.price, Image: g.def.Image,
 			Info: g.def.Memo, Fame: fame})
 	}
-	w.sendShop(p, n, m)
+	w.sendDepartmentPage(p, n, m)
 }
 
 // sellPrice 是 NPC_GetLimtItemList + NPC_GetSellItemList：符合 LimitItemType / LimitItemNo 的才收（ok），
@@ -442,15 +442,16 @@ func (w *World) shopSellList(p, n *entity) {
 		if def == nil {
 			continue
 		}
-		price, ok := w.npcSellPrice(n, def)
+		price, ok := w.instanceSalePrice(p, n, it)
 		m.Items = append(m.Items, proto.ShopItem{Name: def.Name, Level: def.Level, Price: price, Image: def.Image,
 			Info: def.Memo, Sealed: !ok || price < 0, Slot: i, Pile: it.count(), Fame: -1})
 	}
-	w.sendShop(p, n, m)
+	w.sendDepartmentPage(p, n, m)
 }
 
 // shopReply 是 NPC_ItemShopWindowTalked。离店员超过 3 格不处理。
-func (w *World) shopReply(p, n *entity, seq, button int, sel string) {
+func (w *World) shopReply(p, n *entity, win *npcWindow, button int, sel string) {
+	seq := win.seq
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 3 {
 		return
 	}
@@ -463,7 +464,9 @@ func (w *World) shopReply(p, n *entity, seq, button int, sel string) {
 			w.shopSellList(p, n)
 		}
 	case seqShopBuy:
-		if w.shopBuy(p, n, sel) {
+		if page := win.secondhand; page != nil && page.buy(w, p, n, sel) {
+			w.shopBuyList(p, n)
+		} else if w.shopBuy(p, n, sel) {
 			w.shopBuyList(p, n)
 		} else {
 			w.shopOpen(p, n)
@@ -473,6 +476,10 @@ func (w *World) shopReply(p, n *entity, seq, button int, sel string) {
 			if !strings.Contains(n.npc.Arg, "LIMITSHOP") {
 				w.shopOpen(p, n)
 			}
+			return
+		}
+		if win.secondhand != nil && !win.secondhand.matchesSale(w, p, n, sel) {
+			w.shopSellList(p, n)
 			return
 		}
 		if w.shopSell(p, n, sel) {
@@ -573,6 +580,9 @@ func (w *World) applyShopSale(p, n *entity, sel string) bool {
 	def := w.game.Items[it.ID]
 	if def == nil || count > it.count() {
 		return false
+	}
+	if department(n) {
+		return w.departmentSell(p, n, slot, count)
 	}
 	price, ok := w.npcSellPrice(n, def)
 	if !ok || price < 0 || price*count+p.char.Gold >= maxGold(p.char.Trans) {

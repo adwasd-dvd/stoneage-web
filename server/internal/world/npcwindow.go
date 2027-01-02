@@ -35,6 +35,7 @@ const (
 // npcWindow 记下玩家当前打开的 NPC 窗口，回传时核对。cost、event 是传送员记的价钱（-1 免费）与 TALKEVENT 段号
 // （原版 CHAR_WORKSHOPRELEVANTTRD / CHAR_WORKSHOPRELEVANT）。
 type npcWindow struct {
+	secondhand   *usedPage
 	ridePage     int
 	petTrans     *petTransOffer
 	exchange     *exchangeOffer
@@ -155,6 +156,9 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 	clientSeq := seq
 	if p := w.players[charID]; p != nil && p.window != nil {
 		clientSeq = p.window.clientSeq()
+		if p.window.secondhand != nil && seq == clientSeq {
+			seq = p.window.seq
+		}
 	}
 	w.answerNpcWindow(charID, npcID, seq, button, data)
 	if p := w.players[charID]; p != nil && p.window == nil && p.aiActor == nil {
@@ -251,7 +255,7 @@ func (w *World) answerNpcWindow(charID, npcID, seq, button int, data string) {
 	case "SavePoint":
 		w.savePointReply(p, n, seq, button)
 	case "ItemShop":
-		w.shopReply(p, n, seq, button, data)
+		w.shopReply(p, n, win, button, data)
 	case "PoolItemShop":
 		if !p.busy() {
 			w.poolShopReply(p, n, win, data)
