@@ -3284,7 +3284,7 @@ test("the script page asks for its scripts once after logging in again", t => {
   Object.assign(assist, { entered: true, requested: true, toggle: button, panel: { hidden: true, dataset: {} },
     pages: new Map(), page: "script", leftPage: "script", message: {}, taskOptions: [], syncView() {}, render() {}, closeTasks() {} });
   // character() does this on every login.
-  const login = key => { assist.key = key; assist.catalogBlank = assist.catalog = []; assist.catalogAskedUntil = 0; asked = 0; };
+  const login = key => { assist.key = key; assist.catalogBlank = assist.catalog = []; assist.catalogWaiting = assist.catalogAskedUntil = 0; asked = 0; };
   const answer = rows => { assist.catalog = rows; };
   const reopen = () => { assist.togglePanel(false); assist.togglePanel(true); };
 
@@ -3332,6 +3332,100 @@ test("the script page asks for its scripts once after logging in again", t => {
   assist.enterWorld("sa.assist.t");
   assist.enterWorld("sa.assist.t");
   assert.equal(asked, 1);
+});
+
+// The same wait holds across pages. Only a new map, a finished task, an answer
+// already received or a lost request makes coming back ask again.
+for (const single of [true, false]) {
+  test(`coming back to the script page joins the request on its way, ${single ? "one column" : "two columns"}`, t => {
+    let now = 1000;
+    t.mock.method(performance, "now", () => now);
+    const { assist: a, requests, commands } = journeyPanel(t);
+    a.singleColumn = { matches: single };
+    a.character("甲");
+    a.entered = a.requested = true;
+    a.selectPage("script"); // stays chosen while the panel is closed
+    const rows = [{ id: "quest:check", title: "现成任务", native: true, category: "任务" }];
+    const login = () => { a.togglePanel(false); a.character(""); a.character("甲"); requests.length = 0; a.togglePanel(true); };
+    const away = () => { a.selectPage("map"); a.selectPage("script"); };
+    const asks = (n, why) => assert.deepEqual(requests, Array(n).fill(undefined), why);
+
+    login(); asks(1);
+    away(); now += 7999; away(); asks(1, "on its way");
+    now += 1; away(); asks(2, "the first was lost");
+    a.setCatalog(rows);
+    away(); asks(3, "a later visit refreshes");
+
+    login();
+    a.setCatalog([]); // no scripts is an answer too
+    now += 60000;
+    a.togglePanel(false); a.togglePanel(true); a.activatePage("script"); asks(1);
+
+    login();
+    a.floorEntered(); asks(2, "a new map while in view");
+    a.setCatalog(rows); // the old map's answer
+    away(); asks(2, "the new map's answer is still on its way");
+    a.setCatalog(rows);
+    away(); asks(3);
+
+    login();
+    a.selectPage("map");
+    a.floorEntered(); asks(1, "a new map while out of view");
+    a.selectPage("script"); asks(2, "the answer on its way is for the old map");
+    a.setCatalog(rows); away(); asks(2);
+
+    login();
+    a.selectPage("map");
+    a.reportTask({ id: "quest:check", state: "done", detail: "完成" }); asks(1);
+    a.selectPage("script"); asks(2, "a task ended out of view");
+
+    // A price check is its own request, and its answer does not stand in for a plain one.
+    login();
+    a.checkTarget(rows[0]);
+    const seq = a.checkingTarget.checkSeq;
+    assert.deepEqual(requests, [undefined, seq]);
+    away();
+    a.checkTarget(rows[0]);
+    assert.deepEqual(requests, [undefined, seq, seq + 1]);
+    a.cancelTargetCheck();
+    a.setCatalog(rows, [], seq + 1);
+    away();
+    assert.deepEqual(requests, [undefined, seq, seq + 1]);
+    a.setCatalog(rows);
+    a.checkTarget(rows[0]);
+    away();
+    assert.deepEqual(requests, [undefined, seq, seq + 1, seq + 2, undefined], "a check on its way does not hold back a plain request");
+    assert.deepEqual(commands, []);
+  });
+}
+
+test("focus moving between two open columns does not ask for the scripts again", t => {
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const { assist: a, requests } = journeyPanel(t);
+  a.singleColumn = { matches: false };
+  a.character("甲");
+  a.entered = a.requested = true;
+  a.togglePanel(true);
+  a.selectPage("script");
+  a.setCatalog([{ id: "quest:check", title: "现成任务", native: true, category: "任务" }]);
+  const focus = id => a.activatePage(id); // what focusin runs
+  for (let i = 0; i < 3; i++) { now += 60000; focus("general"); focus("script"); }
+  assert.equal(a.page, "script");
+  assert.equal(requests.length, 1);
+  focus("general");
+  a.selectPage("script"); // pressing the tab is asking for the page
+  assert.equal(requests.length, 2);
+
+  a.togglePanel(false);
+  a.character(""); a.character("甲");
+  requests.length = 0;
+  a.togglePanel(true);
+  focus("general"); focus("script");
+  assert.equal(requests.length, 1);
+  now += 8000; // lost
+  focus("general"); focus("script");
+  assert.equal(requests.length, 2);
 });
 
 test("changing characters retires preparation without reusing its sequence", () => {
