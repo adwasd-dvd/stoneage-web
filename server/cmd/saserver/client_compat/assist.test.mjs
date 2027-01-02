@@ -3272,6 +3272,68 @@ test("goal checks time out without losing the selection or authorizing a late ro
   assert.equal(prompts.length, 0);
 });
 
+// #2822: logging in again clears the scripts while the page stays chosen, and the
+// server sends them only when asked. Opening the panel has to ask, once.
+test("the script page asks for its scripts once after logging in again", t => {
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const { assist } = harness();
+  let asked = 0;
+  assist.host.requestCatalog = () => asked++;
+  const button = { setAttribute() {} };
+  Object.assign(assist, { entered: true, requested: true, toggle: button, panel: { hidden: true, dataset: {} },
+    pages: new Map(), page: "script", leftPage: "script", message: {}, taskOptions: [], syncView() {}, render() {}, closeTasks() {} });
+  // character() does this on every login.
+  const login = key => { assist.key = key; assist.catalogBlank = assist.catalog = []; assist.catalogAskedUntil = 0; asked = 0; };
+  const answer = rows => { assist.catalog = rows; };
+  const reopen = () => { assist.togglePanel(false); assist.togglePanel(true); };
+
+  login("sa.assist.t");
+  assert.equal(asked, 0); // not while the panel is closed
+  reopen(); reopen(); reopen();
+  assist.activatePage("script");
+  assert.equal(asked, 1); // on its way
+  answer([{ id: "a" }]);
+  now += 60000;
+  reopen();
+  assert.equal(asked, 1);
+
+  login("sa.assist.t");
+  reopen();
+  answer([]); // no scripts is an answer too
+  now += 60000;
+  reopen();
+  assert.equal(asked, 1);
+
+  login("sa.assist.t");
+  reopen();
+  now += 7999;
+  reopen();
+  assert.equal(asked, 1);
+  now += 1; // the request was lost
+  assist.activatePage("script");
+  assert.equal(asked, 2);
+
+  for (const away of [{ key: "" }, { entered: false }, { page: "general", singleColumn: { matches: true } }]) {
+    login("sa.assist.t");
+    assist.panel.hidden = false;
+    const before = Object.fromEntries(Object.keys(away).map(k => [k, assist[k]]));
+    Object.assign(assist, away);
+    assist.ensureCatalog();
+    assert.equal(asked, 0);
+    Object.assign(assist, before);
+    assist.ensureCatalog(); // back in view
+    assert.equal(asked, 1);
+  }
+
+  // The panel was left open: nothing else opens the page once in the world.
+  login("");
+  Object.assign(assist, { entered: false, character: login, commitStwMigration() {}, syncPolicy() {} });
+  assist.enterWorld("sa.assist.t");
+  assist.enterWorld("sa.assist.t");
+  assert.equal(asked, 1);
+});
+
 test("changing characters retires preparation without reusing its sequence", () => {
   const { assist } = harness();
   assist.message = {};

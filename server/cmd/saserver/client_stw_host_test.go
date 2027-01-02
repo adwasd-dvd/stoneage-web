@@ -294,6 +294,25 @@ assert.deepEqual(sent, []);
 			t.Fatalf("STW host callbacks: %v\n%s", err, out)
 		}
 
+		// A list from the last connection must not stand in for this one (#2822).
+		program = `import assert from "node:assert/strict";
+let received;
+const lists = [], assist = {setCatalog: (...list) => lists.push(list)};
+const c = {on: (_, fn) => received = fn}, app = {net: {}};
+` + fragment(`    c.on("AssistCatalog",`, "\n") + `
+received({scripts: [{id: "old"}]});
+app.net = null;
+received({scripts: [{id: "old"}]});
+assert.deepEqual(lists, []);
+app.net = c;
+received({scripts: [{id: "new"}], checkSeq: 3});
+received({});
+assert.deepEqual(lists, [[[{id: "new"}], [], 3], [[], [], undefined]]);
+`
+		if out, err := exec.Command(node, "--input-type=module", "-e", program).CombinedOutput(); err != nil {
+			t.Fatalf("script list from another connection: %v\n%s", err, out)
+		}
+
 		// Run the actual socket callback with MailWindow.receive. Disabling
 		// notifications must leave history, unread lamp and the reply hook intact.
 		onMail := fragment(`    c.on("MailRecv",`, "\n    });") + "\n    });"

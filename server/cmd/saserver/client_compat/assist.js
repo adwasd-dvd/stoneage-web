@@ -2340,6 +2340,7 @@ export class FieldAssist {
     }
     if (this.pages?.size) this.syncPaneTabs();
     if (this.serverTask?.replyBy) this.render(); // turning the phone can hide the script page
+    this.ensureCatalog(); // or show it for the first time since logging in
   }
 
   // #186 uses a SysTreeView32, not the #150 script editor. The tree
@@ -3146,6 +3147,7 @@ export class FieldAssist {
     // Status can arrive before the field. character() then sees the same key.
     this.commitStwMigration();
     this.syncPolicy();
+    this.ensureCatalog(); // a panel left open shows the script page from the start
   }
 
   commitStwMigration() {
@@ -3253,7 +3255,7 @@ export class FieldAssist {
     } else stwLoadPlaces(this);
     this.panel.hidden = !open;
     this.placeBattleLog?.();
-    if (open) { this.syncView(); this.questProgressChanged(); }
+    if (open) { this.syncView(); this.questProgressChanged(); this.ensureCatalog(); }
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 
@@ -3268,15 +3270,29 @@ export class FieldAssist {
     }
   }
 
+  // The server sends the scripts only when asked, and logging in again clears
+  // them while the page stays chosen (#2822). Ask once when they come into view.
+  // An empty answer counts. A lost request may be made again after 8 seconds.
+  ensureCatalog() {
+    if (!this.powered || !this.key || !leftVisible(this, "script") || this.catalog !== this.catalogBlank ||
+        performance.now() < this.catalogAskedUntil) return;
+    this.askCatalog();
+  }
+
+  askCatalog() {
+    this.catalogAskedUntil = performance.now() + 8000;
+    this.host.requestCatalog?.();
+  }
+
   activatePage(id) {
-    if (id === this.page) return;
+    if (id === this.page) return id === "script" ? this.ensureCatalog() : undefined;
     this.cancelTargetCheck();
     this.page = id;
     this.panel.dataset.side = this.pages.get(id).side;
     this.syncPaneTabs();
     this.message.textContent = "";
     this.render();
-    if (id === "script") this.host.requestCatalog?.();
+    if (id === "script") this.askCatalog();
   }
 
   selectPage(id) {
@@ -5036,7 +5052,9 @@ export class FieldAssist {
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
       this.setCatalog([]);
-      if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
+      this.catalogBlank = this.catalog;
+      this.catalogAskedUntil = 0;
+      if (this.powered && leftVisible(this, "script")) this.askCatalog();
     }
     this.selected = null;
     this.profile = { ...initial };
@@ -5584,7 +5602,7 @@ export class FieldAssist {
     for (const input of this.bookmarkCoords ?? []) input.value = "";
     this.selected = null;
     this.render();
-    if (this.powered && leftVisible(this, "script")) this.host.requestCatalog?.();
+    if (this.powered && leftVisible(this, "script")) this.askCatalog();
   }
 
 
