@@ -3272,31 +3272,32 @@ export class FieldAssist {
 
   // The server sends the scripts only when asked, and logging in again clears
   // them while the page stays chosen (#2822). Ask once when they come into view.
-  // An empty answer counts. A lost request may be made again after 8 seconds.
+  // An empty answer counts. A request lost or overtaken by a new map or task may
+  // be made again.
   ensureCatalog() {
-    if (this.powered && this.key && leftVisible(this, "script") && this.catalog === this.catalogBlank &&
-        !this.catalogComing()) this.askCatalog();
+    if (this.powered && this.key && leftVisible(this, "script") && !this.catalogComing() &&
+        (this.catalog === this.catalogBlank || this.catalogAsked)) this.askCatalog();
   }
 
-  // Every plain request gets one plain answer, in order. Price and launch
-  // checks carry a checkSeq and are never merged with these.
-  catalogWaiting = 0;
+  // The server returns the checkSeq of a request with its answer. Price, launch
+  // and resume checks count up from 1 and can start a script. Plain requests
+  // count down from -1 and only refresh the list. Never reuse a number, so an
+  // answer to an earlier request, map or login matches nothing.
+  catalogSeq = 0;
+  catalogAsked = 0; // the newest plain request while unanswered
   catalogAskedUntil = 0;
-  // Set when the map or the task changed with the page out of view: an answer
-  // still on its way was asked for before that.
+  // Set when the map or the task changed after the newest request was made.
   catalogOutdated = false;
 
   askCatalog() {
-    const now = performance.now();
-    if (now >= this.catalogAskedUntil) this.catalogWaiting = 0;
-    this.catalogWaiting++;
-    this.catalogAskedUntil = now + 8000;
+    this.catalogAsked = --this.catalogSeq;
+    this.catalogAskedUntil = performance.now() + 8000;
     this.catalogOutdated = false;
-    this.host.requestCatalog?.();
+    this.host.requestCatalog?.(this.catalogAsked);
   }
 
   catalogComing() {
-    return this.catalogWaiting > 0 && !this.catalogOutdated && performance.now() < this.catalogAskedUntil;
+    return !!this.catalogAsked && !this.catalogOutdated && performance.now() < this.catalogAskedUntil;
   }
 
   activatePage(id) {
@@ -3837,7 +3838,10 @@ export class FieldAssist {
   }
 
   setCatalog(entries, handoffs = [], checkSeq) {
-    if (!checkSeq && this.catalogWaiting > 0) this.catalogWaiting--;
+    if (checkSeq < 0) {
+      if (checkSeq !== this.catalogAsked || this.catalogOutdated) return;
+      this.catalogAsked = checkSeq = 0; // from here on an ordinary refresh
+    } else if (!checkSeq && this.catalogAsked) return; // names no request
     // A normal catalog refresh cannot authorize a checkpoint restart.
     const quote = this.checkpointQuote;
     if (quote && quote.checkSeq === checkSeq) {
@@ -4385,9 +4389,9 @@ export class FieldAssist {
       this.lastScriptResult = done ? {id:message.id, title:message.title, detail:progress, text, tally:tally?.[1]} : null;
       this.show(text);
       const visible = this.page === "script" || leftVisible(this, "script");
-      if (visible && this.checkingTarget) this.host.requestCatalog?.(this.checkingTarget.checkSeq);
-      else if (visible) this.askCatalog();
+      if (visible && !this.checkingTarget) this.askCatalog();
       else this.catalogOutdated = true;
+      if (visible && this.checkingTarget) this.host.requestCatalog?.(this.checkingTarget.checkSeq);
     }
     if (this.policy?.stwPlans?.length) this.syncPolicy();
     this.render();
@@ -5073,9 +5077,9 @@ export class FieldAssist {
       if (this.catalogUse) this.catalogUse.value = this.catalogSource.value = "";
       this.beforeChainUnavailable = false;
       this.showUnavailable.checked = true;
+      this.catalogAsked = 0;
       this.setCatalog([]);
       this.catalogBlank = this.catalog;
-      this.catalogWaiting = this.catalogAskedUntil = 0;
       if (this.powered && leftVisible(this, "script")) this.askCatalog();
     }
     this.selected = null;

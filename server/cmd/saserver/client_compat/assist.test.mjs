@@ -54,6 +54,10 @@ test("custom training binds goals by slot and asks separately for saved points",
   }
 });
 
+// Answer a plain request as the server does, with the number it came with. With
+// none on its way the list names no request.
+const listed = (assist, rows, handoffs) => assist.setCatalog(rows, handoffs, assist.catalogAsked || undefined);
+
 const earlyZone = { id: "fishing-training-zone-478", title: "渔村练级", native: true, goldBudget: 2000, earlyFieldRecoveryId: "offer-1" };
 
 function earlyRecoveryHarness(t, row = earlyZone, answer = () => true) {
@@ -73,7 +77,7 @@ function earlyRecoveryHarness(t, row = earlyZone, answer = () => true) {
   // refresh stands for the server's next AssistCatalog, with or without a new offer.
   // It answers the settings sent before that catalog first, on one ordered link.
   const applied = (ok = true, recoveryPolicyId = assist.policyId) => assist.reportPolicy({ recoveryPolicyId, applied: ok });
-  const refresh = (...rows) => { if (assist.policyState === "pending") applied(); assist.setCatalog(rows); };
+  const refresh = (...rows) => { if (assist.policyState === "pending") applied(); listed(assist, rows); };
   let offer = 1;
   return { assist, sent, refresh, applied, prompts: withConfirm(t, answer), noted: () => !assist.earlyRecovery.note.hidden,
     ended() { assist.serverTask = null; row = { ...row, earlyFieldRecoveryId: "offer-" + ++offer }; refresh(row); return row; },
@@ -289,7 +293,7 @@ test("changing recovery settings fetches a new offer after the settings are sent
   h.box().checked = true;
   h.assist.policy.keepMP = 5;
   h.assist.syncPolicy();
-  assert.deepEqual(calls, [["config", 5], ["catalog", undefined]]);
+  assert.deepEqual(calls, [["config", 5], ["catalog", -1]]);
   assert.ok(!h.shown()); // the old offer is void
   h.assist.syncPolicy();
   assert.equal(calls.length, 2);
@@ -340,11 +344,11 @@ test("the login catalog precedes the first settings, so the offer is fetched onc
   Object.assign(h.assist, { entered: true, requested: true, key: "sa.assist.甲", panel: { hidden: false, dataset: { scriptVisible: "true" } } });
   h.assist.host.requestCatalog = () => calls.push("catalog");
   h.assist.syncPolicy();
-  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: undefined }]);
+  listed(h.assist, [{ ...earlyZone, earlyFieldRecoveryId: undefined }]);
   assert.deepEqual(calls, []);
   h.applied();
   assert.deepEqual(calls, ["catalog"]);
-  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
+  listed(h.assist, [{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
   for (let i = 0; i < 3; i++) h.assist.syncPolicy();
   assert.ok(h.shown());
   assert.equal(calls.length, 1);
@@ -355,11 +359,11 @@ test("only the answer to the latest settings confirms them", t => {
   h.applied(true, h.ids[0]); // late
   h.assist.reportPolicy({ applied: true });
   assert.equal(h.assist.policyState, "pending");
-  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]); // a catalog confirms nothing
+  listed(h.assist, [{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]); // a catalog confirms nothing
   assert.ok(!h.shown());
   h.applied();
   assert.ok(!h.shown()); // that offer came before these settings applied
-  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-3" }]);
+  listed(h.assist, [{ ...earlyZone, earlyFieldRecoveryId: "offer-3" }]);
   assert.ok(h.shown() && !h.box().checked);
   assert.equal(h.notice(), "");
 });
@@ -371,7 +375,7 @@ const forced = h => { h.assist.blockedByPolicy = () => false; return h; };
 
 test("forced past the panel, a start before any answer names the settings it relies on and carries no early consent", t => {
   const h = forced(policyChange(t));
-  h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
+  listed(h.assist, [{ ...earlyZone, earlyFieldRecoveryId: "offer-2" }]);
   h.box().checked = true;
   h.assist.startNative(h.row());
   assert.deepEqual([h.sent.length, h.sent[0].recoveryPolicyId, h.sent[0].earlyFieldRecovery], [1, h.ids[1], undefined]);
@@ -552,7 +556,7 @@ const unconfirmed = {
   "an answer to older settings": h => h.applied(true, h.ids[0]),
   "an answer with no number": h => h.assist.reportPolicy({ applied: true }),
   "an answer from another series": h => h.applied(true, "f".repeat(32) + ".2"),
-  "a newer catalog": h => h.assist.setCatalog([{ ...earlyZone, earlyFieldRecoveryId: "offer-9" }]),
+  "a newer catalog": h => listed(h.assist, [{ ...earlyZone, earlyFieldRecoveryId: "offer-9" }]),
   "a refusal": h => h.applied(false),
   "a confirmation on another connection": h => { h.applied(); h.assist.host.connection = () => h; },
   "nothing sent yet": h => { h.assist.policyId = h.assist.policyState = ""; },
@@ -740,7 +744,7 @@ for (const [name, before, after] of earlyRecoveryEnabled) {
     Object.assign(h.assist.policy, after);
     h.assist.syncPolicy();
     assert.deepEqual(h.kinds(), ["config", "catalog"]);
-    assert.equal(h.calls[1][1], undefined);
+    assert.ok(h.calls[1][1] < 0); // a plain request
     assert.ok(!h.shown());
     h.assist.syncPolicy();
     h.assist.describeCatalog();
@@ -3284,8 +3288,8 @@ test("the script page asks for its scripts once after logging in again", t => {
   Object.assign(assist, { entered: true, requested: true, toggle: button, panel: { hidden: true, dataset: {} },
     pages: new Map(), page: "script", leftPage: "script", message: {}, taskOptions: [], syncView() {}, render() {}, closeTasks() {} });
   // character() does this on every login.
-  const login = key => { assist.key = key; assist.catalogBlank = assist.catalog = []; assist.catalogWaiting = assist.catalogAskedUntil = 0; asked = 0; };
-  const answer = rows => { assist.catalog = rows; };
+  const login = key => { assist.key = key; assist.catalogBlank = assist.catalog = []; assist.catalogAsked = 0; asked = 0; };
+  const answer = rows => { assist.catalog = rows; assist.catalogAsked = 0; };
   const reopen = () => { assist.togglePanel(false); assist.togglePanel(true); };
 
   login("sa.assist.t");
@@ -3348,31 +3352,35 @@ for (const single of [true, false]) {
     const rows = [{ id: "quest:check", title: "现成任务", native: true, category: "任务" }];
     const login = () => { a.togglePanel(false); a.character(""); a.character("甲"); requests.length = 0; a.togglePanel(true); };
     const away = () => { a.selectPage("map"); a.selectPage("script"); };
-    const asks = (n, why) => assert.deepEqual(requests, Array(n).fill(undefined), why);
+    const asks = (n, why) => {
+      assert.equal(requests.length, n, why);
+      assert.ok(requests.every(seq => seq < 0) && new Set(requests).size === n, "each with its own number below zero");
+    };
 
     login(); asks(1);
     away(); now += 7999; away(); asks(1, "on its way");
     now += 1; away(); asks(2, "the first was lost");
-    a.setCatalog(rows);
+    listed(a, rows);
     away(); asks(3, "a later visit refreshes");
 
     login();
-    a.setCatalog([]); // no scripts is an answer too
+    listed(a, []); // no scripts is an answer too
     now += 60000;
     a.togglePanel(false); a.togglePanel(true); a.activatePage("script"); asks(1);
 
     login();
     a.floorEntered(); asks(2, "a new map while in view");
-    a.setCatalog(rows); // the old map's answer
+    a.setCatalog(rows, [], requests[0]); // the old map's answer
+    assert.deepEqual(a.catalog, []);
     away(); asks(2, "the new map's answer is still on its way");
-    a.setCatalog(rows);
+    listed(a, rows);
     away(); asks(3);
 
     login();
     a.selectPage("map");
     a.floorEntered(); asks(1, "a new map while out of view");
     a.selectPage("script"); asks(2, "the answer on its way is for the old map");
-    a.setCatalog(rows); away(); asks(2);
+    a.setCatalog(rows, [], requests[0]); away(); asks(2);
 
     login();
     a.selectPage("map");
@@ -3383,21 +3391,198 @@ for (const single of [true, false]) {
     login();
     a.checkTarget(rows[0]);
     const seq = a.checkingTarget.checkSeq;
-    assert.deepEqual(requests, [undefined, seq]);
+    const plain = requests[0];
+    assert.deepEqual(requests, [plain, seq]);
     away();
     a.checkTarget(rows[0]);
-    assert.deepEqual(requests, [undefined, seq, seq + 1]);
+    assert.deepEqual(requests, [plain, seq, seq + 1]);
     a.cancelTargetCheck();
     a.setCatalog(rows, [], seq + 1);
     away();
-    assert.deepEqual(requests, [undefined, seq, seq + 1]);
-    a.setCatalog(rows);
+    assert.deepEqual(requests, [plain, seq, seq + 1]);
+    listed(a, rows);
     a.checkTarget(rows[0]);
     away();
-    assert.deepEqual(requests, [undefined, seq, seq + 1, seq + 2, undefined], "a check on its way does not hold back a plain request");
+    assert.deepEqual(requests, [plain, seq, seq + 1, seq + 2, plain - 1], "a check on its way does not hold back a plain request");
     assert.deepEqual(commands, []);
   });
 }
+
+// A answers late, or A was lost and B has answered: the same list arrives after
+// the same time. Only the returned number tells them apart.
+for (const single of [true, false]) for (const open of [true, false]) for (const turn of ["lost", "map", "task"]) {
+  test(`only the newest plain request can be answered: ${single ? "one column" : "two columns"}, ${open ? "left open" : "opened again"}, ${turn}`, t => {
+    let now = 1000;
+    t.mock.method(performance, "now", () => now);
+    const { assist: a, requests: sent, commands } = journeyPanel(t);
+    const rows = [{ id: "quest:check", title: "现成任务", native: true, category: "任务" }];
+    a.singleColumn = { matches: single };
+    a.character("甲");
+    a.entered = a.requested = true;
+    a.togglePanel(true);
+    a.selectPage("script");
+    const away = () => { a.selectPage("map"); a.selectPage("script"); };
+    const asks = (n, why) => assert.equal(sent.length, n, why);
+    const shows = (list, why) => assert.equal(a.catalog, list, why);
+    const second = () => { // A, then B made over it
+      if (!open) a.togglePanel(false);
+      a.character("");
+      sent.length = 0;
+      a.character("甲");
+      if (!open) a.togglePanel(true);
+      asks(1);
+      if (turn === "lost") { now += 8000; away(); }
+      else {
+        a.selectPage("map");
+        if (turn === "map") a.floorEntered();
+        else a.reportTask({ id: "quest:check", state: "done", detail: "完成" });
+        a.setCatalog([...rows], [], sent[0]);
+        assert.deepEqual(a.catalog, [], "asked before the change");
+        a.selectPage("script");
+      }
+      asks(2);
+      now += 1;
+      return [...sent];
+    };
+
+    for (const empty of [false, true]) {
+      const late = empty ? [] : [...rows], list = empty ? [] : [...rows];
+      let [A, B] = second();
+      const blank = a.catalog;
+      for (const seq of [A, undefined, 0, B - 1, 7]) {
+        a.setCatalog(late, [], seq);
+        shows(blank, "answers something else");
+      }
+      now += 1; away(); asks(2, "B is still on its way");
+      a.setCatalog(list, [], B);
+      shows(list);
+      for (const seq of [A, B]) a.setCatalog(late, [], seq);
+      shows(list, "each answer counts once");
+      away(); asks(3, "a later visit refreshes");
+
+      [A, B] = second(); // A was lost
+      a.setCatalog(list, [], B);
+      shows(list);
+      now += 1; away(); asks(3, "a later visit refreshes");
+    }
+
+    // B was lost too: it keeps its own 8 seconds, and then showing the page asks once.
+    const [A] = second();
+    a.setCatalog(rows, [], A);
+    now += 7998; a.togglePanel(false); a.togglePanel(true); asks(2);
+    now += 1; a.togglePanel(false); a.togglePanel(true); asks(3);
+    a.setCatalog(rows, [], sent[2]);
+    shows(rows);
+
+    // Nor does an answer from before logging in again count.
+    away();
+    const old = sent.at(-1);
+    second();
+    a.setCatalog(rows, [], old);
+    assert.deepEqual(a.catalog, []);
+    assert.deepEqual(commands, []);
+  });
+}
+
+test("a refresh overtaken by a new map while the panel is closed is made again", t => {
+  const { assist: a, requests: sent } = journeyPanel(t);
+  a.character("甲");
+  a.entered = a.requested = true;
+  a.togglePanel(true);
+  a.selectPage("script");
+  const rows = [{ id: "quest:check", title: "现成任务", native: true, category: "任务" }];
+  listed(a, rows);
+  a.selectPage("map"); a.selectPage("script"); // refresh
+  a.togglePanel(false);
+  a.floorEntered();
+  a.setCatalog([], [], sent.at(-1)); // the old map's
+  assert.equal(a.catalog, rows);
+  a.togglePanel(true);
+  assert.equal(sent.length, 3);
+  listed(a, [...rows]);
+  a.togglePanel(false); a.togglePanel(true);
+  assert.equal(sent.length, 3);
+});
+
+test("a task that ends during a check voids the plain request made before it", t => {
+  const { assist: a, requests: sent, commands } = journeyPanel(t);
+  a.character("甲");
+  a.entered = a.requested = true;
+  a.togglePanel(true);
+  a.selectPage("script");
+  const row = { id: "quest:check", title: "现成任务", native: true, category: "任务" };
+  const rows = [row];
+  listed(a, rows);
+  a.selectCatalogScript(row.id);
+  a.selectPage("map"); a.selectPage("script");
+  const plain = sent.at(-1);
+  a.checkTarget(row);
+  a.checkingTarget.inspect = true; // read only
+  const check = sent.at(-1);
+  a.reportTask({ id: "quest:other", state: "done", detail: "完成" });
+  assert.deepEqual(sent.slice(1), [plain, check, check]);
+  a.setCatalog([], [], plain);
+  assert.equal(a.catalog, rows);
+  const fresh = [{ ...row }];
+  a.setCatalog(fresh, [], check);
+  assert.equal(a.catalog, fresh);
+  a.selectPage("map"); a.selectPage("script");
+  assert.equal(sent.at(-1), plain - 1);
+  assert.deepEqual(commands, []);
+});
+
+test("a list that names no request still shows with none on its way", t => {
+  const { assist: a, requests: sent } = journeyPanel(t);
+  a.character("甲");
+  a.entered = a.requested = true;
+  a.togglePanel(true);
+  a.selectPage("script");
+  listed(a, []);
+  for (const seq of [undefined, 0]) {
+    const rows = [{ id: "quest:check", title: "现成任务", native: true, category: "任务" }];
+    a.setCatalog(rows, [], seq);
+    assert.equal(a.catalog, rows);
+  }
+  assert.equal(sent.length, 1);
+});
+
+// Numbers of the two kinds never stand in for each other.
+test("plain answers neither start a checked script nor continue a checkpoint", t => {
+  const { assist: a, requests: sent, commands } = journeyPanel(t);
+  a.character("甲");
+  a.entered = a.requested = true;
+  a.togglePanel(true);
+  a.selectPage("script");
+  const row = { id: "quest:yam-trip", title: "送货", native: true, category: "任务", goldBudget: 20 };
+  const started = [];
+  a.startNative = a.prepareTarget = entry => started.push(entry.id);
+  listed(a, [row]);
+  a.selectCatalogScript(row.id);
+  a.selectPage("map"); a.selectPage("script");
+  const plain = sent.at(-1);
+  a.checkTarget(row);
+  const check = sent.at(-1);
+  assert.ok(plain < 0 && check > 0);
+  for (const seq of [-check, plain - 1, undefined, 0]) a.setCatalog([{ ...row }], [], seq);
+  a.setCatalog([{ ...row }], [], plain);
+  assert.equal(a.checkingTarget?.checkSeq, check);
+  assert.deepEqual(started, []);
+  a.setCatalog([{ ...row }], [], check);
+  a.setCatalog([{ ...row }], [], check);
+  assert.deepEqual(started, [row.id]);
+
+  a.selectPage("map"); a.selectPage("script");
+  const next = sent.at(-1);
+  const offer = a.checkpointOffer = { id: row.id };
+  a.checkpointQuote = { offer, checkSeq: ++a.preparationSeq, until: performance.now() + 8000 };
+  const quote = a.preparationSeq;
+  for (const seq of [-quote, undefined, next]) a.setCatalog([{ ...row }], [], seq);
+  assert.equal(a.checkpointQuote?.checkSeq, quote);
+  assert.deepEqual(started, [row.id]);
+  a.setCatalog([{ ...row }], [], quote);
+  assert.deepEqual(started, [row.id, row.id]);
+  assert.deepEqual(commands, []);
+});
 
 test("focus moving between two open columns does not ask for the scripts again", t => {
   let now = 1000;
@@ -3408,7 +3593,7 @@ test("focus moving between two open columns does not ask for the scripts again",
   a.entered = a.requested = true;
   a.togglePanel(true);
   a.selectPage("script");
-  a.setCatalog([{ id: "quest:check", title: "现成任务", native: true, category: "任务" }]);
+  listed(a, [{ id: "quest:check", title: "现成任务", native: true, category: "任务" }]);
   const focus = id => a.activatePage(id); // what focusin runs
   for (let i = 0; i < 3; i++) { now += 60000; focus("general"); focus("script"); }
   assert.equal(a.page, "script");
@@ -4553,7 +4738,7 @@ test("refresh hand-ins on submit and authorize only the selected stage once", t 
   assist.submitNative(row);
   assert.equal(checks.length, 2);
   assist.setCatalog([row], [], checks[0]);
-  assist.setCatalog([row]);
+  listed(assist, [row]);
   assert.equal(prompts.length, 0);
   assist.setCatalog([reply], [], checks[1]);
   assert.equal(prompts.length, 1);
@@ -4628,7 +4813,7 @@ test("the zoo gardener exchange is optional and requires both ingredients", t =>
   const checks = catalogChecks(t, assist, row);
   assist.submitNative(row);
   assert.equal(checks.length, 1);
-  assist.setCatalog([row]);
+  listed(assist, [row]);
   assert.equal(prompts.length, 0);
   assist.setCatalog([blocked], [], checks[0]);
   assert.equal(warnings.length, 1);
@@ -5423,14 +5608,14 @@ test("withdrawn ticket offer leaves only a navigation button until its station d
     catalogCount: {}, showUnavailable: { checked: true }, manualRoute: picker(), render() {}, setFirstPart() {},
     catalogDetails: { replaceChildren() { buttons.length = 0; }, append(node) { if (node.tag === "button") buttons.push(node); } } });
   assist.host.controlTask = cmd => sent.push(cmd);
-  assist.setCatalog([step, buy]);
+  listed(assist, [step, buy]);
   assert.match(buttons[0].textContent, /可选补购.*霍特尔/);
   buttons[0].onclick();
   assert.equal(assist.catalogID, buy.id);
   assert.equal(buttons.length, 1);
   assist.beginPreparation(buy.id, "检查中");
   const seq = assist.checkingTarget.checkSeq;
-  assist.setCatalog([step]);
+  listed(assist, [step]);
   assert.equal(assist.catalogID, null);
   assert.equal(assist.checkingTarget, null);
   assert.equal(buttons.length, 1);
@@ -5440,11 +5625,11 @@ test("withdrawn ticket offer leaves only a navigation button until its station d
   assert.equal(assist.catalogID, null);
   buttons[0].onclick();
   assert.equal(assist.catalogID, step.id);
-  assist.setCatalog([step, buy]);
+  listed(assist, [step, buy]);
   assist.selectCatalogScript(buy.id);
-  assist.setCatalog([step]);
+  listed(assist, [step]);
   assert.equal(buttons.length, 1);
-  assist.setCatalog([other]);
+  listed(assist, [other]);
   assert.equal(buttons.length, 0);
   stale.onclick();
   assert.equal(assist.catalogID, null);
@@ -5614,7 +5799,7 @@ test("Haro stays selectable after the completed Dragon return disappears", t => 
   assist.host.controlTask = cmd => sent.push(cmd);
   assist.reportTask({ id: flight.id, state: "done", detail: "已返回加加村" });
   assert.equal(checks.length, 1);
-  assist.setCatalog([herb]);
+  listed(assist, [herb]);
   assert.equal(assist.catalogID, null);
   const next = nodes.find(node => node.onclick && /塔姆塔姆.*步行/.test(node.textContent));
   assert.ok(next);
@@ -5745,7 +5930,7 @@ test("Marju checkpoint rejects a stale quote and starts once after fresh consent
   assist.resumeCheckpoint(0);
   assist.resumeCheckpoint(1);
   assist.setCatalog([row], [], requests[0]);
-  assist.setCatalog([row]);
+  listed(assist, [row]);
   assert.equal(prompts.length, 0);
   assist.setCatalog([{ ...row, reason: "请先腾出空位" }], [], requests[1]);
   assert.match(assist.resumeError, /空位/);
@@ -6390,7 +6575,7 @@ test("Giiru rechecks the optional statue trade on submit and retires it after mo
     {group:"giiru-39-optional",script:prize.id}];
   assist.panel.hidden = false;
   assist.selectPage("script");
-  assist.setCatalog(rows, handoffs);
+  listed(assist, rows, handoffs);
   assist.taskPicker.value = "吉鲁岛五连 · 按进度继续";
   assist.taskPicker.onchange();
   assert.equal(assist.catalogID,brothers.id);
@@ -6424,7 +6609,7 @@ test("South leaves the reward unselected and rechecks the chosen exchange before
     {group:"south-35",script:"quest:forestry-permit",hint:"八连"}];
   assist.panel.hidden = false;
   assist.selectPage("script");
-  assist.setCatalog(rows, handoffs);
+  listed(assist, rows, handoffs);
   assist.taskPicker.value = "南岛七连 · 按进度继续";
   assist.taskPicker.onchange();
   assert.equal(assist.catalogID,null);
@@ -6439,7 +6624,7 @@ test("South leaves the reward unselected and rechecks the chosen exchange before
   assist.setCatalog(rows,[handoffs[0]],stale);
   assert.equal(assist.catalogID,null);
   assert.equal(commands.length,0);
-  assist.setCatalog(rows,handoffs);
+  listed(assist, rows,handoffs);
   const fresh = submit();
   assert.ok(fresh>stale);
   assist.setCatalog(rows,handoffs,fresh);
@@ -6646,7 +6831,7 @@ test("player catalogue keeps prerequisites visible and separates fragments and l
     { id: "assa-start", title: "天梯", category: "任务", reason: "请先到脚本的起始地图" },
     { id: "quest:adult-rite", title: "成年任务", category: "任务", native: true, reason: "等级还不足" },
   ];
-  assist.setCatalog(rows);
+  listed(assist, rows);
   const ids = () => assist.catalogSelect.options.map(o => o.value);
   assert.deepEqual(ids(), [rows[1].id, rows[0].id, rows[7].id, rows[6].id]);
   assert.equal(assist.catalogID, null, "wait for an explicit selection");
@@ -6679,7 +6864,7 @@ test("task goal, chain, step, preparation and travel stay distinct without armin
     ["quest:genou-cave", "玄黄", "单段"], ["quest:forestry-permit", "伐木证", "准备"],
     ["s2-163beb2c0536-walk874", "福村出发", "带路"],
   ];
-  assist.setCatalog(rows.map(([id, title]) => ({ id, title, category: "任务", native: true })));
+  listed(assist, rows.map(([id, title]) => ({ id, title, category: "任务", native: true })));
   for (const [id, , kind] of rows) {
     assist.catalogUse.value = kind;
     assist.catalogUse.onchange();
@@ -6719,7 +6904,7 @@ test("MM 35 and 40 prefer the Kinzo crossing while old legs and ordinary transpo
     ];
   });
   const ids = () => assist.catalogSelect.options.map(o => o.value);
-  assist.setCatalog(rows);
+  listed(assist, rows);
   assert.deepEqual(ids().sort(), [1,3,5,7].map(i => rows[i].id).sort());
   assist.catalogSource.value = "STW";
   assist.catalogSource.onchange();
@@ -6740,7 +6925,7 @@ test("MM 35 and 40 prefer the Kinzo crossing while old legs and ordinary transpo
   assist.catalogSearch.oninput();
   assert.equal(assist.catalogSelect.value, rows[0].id);
   assist.serverTask = { id: rows[6].id, state: "paused" };
-  assist.setCatalog(rows);
+  listed(assist, rows);
   assert.equal(assist.catalogSelect.value, rows[0].id);
   assert.ok(ids().includes(rows[6].id));
   assert.equal(assist.serverTask.state, "paused");
@@ -6757,11 +6942,11 @@ test("MM keeps a ready south-bank continuation and never folds by title or a mis
     { ...mm, id: "mm-kinzo-40", title: "到景点" },
     { ...mm, id: "other", title: "到关口" },
   ];
-  assist.setCatalog(rows);
+  listed(assist, rows);
   assert.equal(assist.catalogSelect.options.length, rows.length);
   assert.equal(assist.catalogID, null);
   assist.selectCatalogScript("mm-kinzo-35");
-  assist.setCatalog([{ ...rows[0], reason: "" }, ...rows.slice(1)]);
+  listed(assist, [{ ...rows[0], reason: "" }, ...rows.slice(1)]);
   assert.equal(assist.catalogSelect.value, "mm-kinzo-35");
 });
 
@@ -6770,7 +6955,7 @@ test("MM gate-only routes remain when the extension needs the adult rite, level 
   const rows = ["s2-dbbdab93d932", "mm-katan-15", "s2-182c05b12c2c", "mm-blue-45", "mm-katan-from-camp-15"]
     .map(id => ({ id, title: id, native: true, category: "宠物培养", folder: "玛蕾菲雅 › 带MM看风景脚本" }));
   const ids = () => assist.catalogSelect.options.map(o => o.value);
-  assist.setCatalog(rows);
+  listed(assist, rows);
   assert.deepEqual(ids(), ["mm-katan-15", "mm-blue-45", "mm-katan-from-camp-15"]);
   assert.match(assist.catalogSelect.options[0].textContent, /愿藏默认手动挑战/);
   assert.doesNotMatch(assist.catalogSelect.options[1].textContent, /挑战/);
@@ -6780,7 +6965,7 @@ test("MM gate-only routes remain when the extension needs the adult rite, level 
   assist.catalogSource.value = "";
   assist.catalogSource.onchange();
   for (const reason of ["建议 65 级后使用", "请先完成成人礼"]) {
-    assist.setCatalog(rows.map(r => r.id === "mm-blue-45" ? { ...r, reason, startAnyway: true } :
+    listed(assist, rows.map(r => r.id === "mm-blue-45" ? { ...r, reason, startAnyway: true } :
       r.id === "mm-katan-15" ? { ...r, reason: "请先到路线入口（地图 1000）" } : r));
     assert.equal(ids().length, rows.length);
   }
@@ -7182,7 +7367,7 @@ test("STW left pane refreshes without reactivating a script after focus moves ri
   a.selectPage("general");
   assert.equal(a.checkingTarget, null);
   a.floorEntered();
-  assert.deepEqual(requests, [undefined, undefined]);
+  assert.deepEqual(requests, [-1, -2]);
   assert.equal(a.page, "general");
   assert.equal(a.startButton.hidden, true);
   narrow.matches = true;
@@ -7303,7 +7488,7 @@ test("STW catalog keeps task and guide entries without exposing or overwriting t
   a.profile.points = ["kept"];
   const rows = [{ id: "quest:check", title: "现成任务", native: true, category: "任务" },
     { id: "walk", title: "带路", steps: ["walkpos 2 3", "end"], category: "带路" }];
-  a.setCatalog(rows);
+  listed(a, rows);
   assert.equal(a.selectCatalogScript(rows[0].id), true);
   assert.equal(a.selectCatalogScript(rows[1].id), true);
   assert.equal(a.appendPoint, undefined);
@@ -7678,7 +7863,7 @@ test("a catalog inspection cannot launch, pay or revive a superseded start reque
   const row = {id:"quest:shinku-cave", category:"任务", title:"深红洞窟", native:true, reason:"缺票", fillItems:[13062], fillGold:100};
   assist.panel.hidden = false;
   assist.selectPage("script");
-  assist.setCatalog([row]);
+  listed(assist, [row]);
   assert.equal(assist.catalogID, null);
   assert.equal(assist.startButton.disabled, true);
   assist.selectCatalogScript(row.id);
@@ -8105,7 +8290,7 @@ test("STW #186 keeps the selected catalog ID when labels collide and never start
   const control = code => [...runner.children,...runner.children.flatMap(n=>n.children)].find(n=>n["data-stw"]==="186-"+code);
   const first = {title:"同名路线",category:"交通",id:"route-a",steps:["waitbattle","end"]};
   const second = {...first,id:"route-b"};
-  a.setCatalog([first,second,{...first,id:"hidden",category:"片段"}]);
+  listed(a, [first,second,{...first,id:"hidden",category:"片段"}]);
   assert.match(control(1042).textContent,/村外 100/);
   assert.match(control(1045).textContent,/21, 15/);
   assert.equal(control(1043).disabled,true);
@@ -8131,7 +8316,7 @@ test("STW #186 keeps the selected catalog ID when labels collide and never start
   a.startButton.click = () => { starts++; };
   control(1043).onclick();
   assert.equal(starts,1);
-  a.setCatalog([first]);
+  listed(a, [first]);
   one.onclick(); // detached tree from the old catalog
   control(1043).onclick();
   assert.equal(a.catalogID,null);
@@ -8146,7 +8331,7 @@ test("STW #186 keeps preparation in the dialog, and controls the original paused
   const controls = runner.children.find(n=>n.class==="stw-script-buttons");
   const [run,pause,stop] = controls.children;
   const row = {title:"过愿藏桥",id:"capture:74",category:"抓宠",native:true,reason:"缺票"};
-  a.setCatalog([row]);
+  listed(a, [row]);
   a.selectCatalogScript(row.id);
   assert.equal(a.taskGuard.hidden,false);
   assert.equal(a.taskGuard.open,true);
